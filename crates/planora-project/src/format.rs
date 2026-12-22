@@ -2046,7 +2046,8 @@ pub struct SkizzenkurveDto {
 /// Was „3D-Geometrie einbeziehen“ einzieht (ab Format 20): Kante, Rand einer Fläche, Ecke
 /// (Anfang oder Ende einer Kante), Grund- oder Konstruktionsebene, Ursprungsachse (`x`, `y`,
 /// `z`), Konstruktionspunkt (Feature), Ursprung oder Kurve einer anderen Skizze; ab Format 41 auch
-/// Achse oder Ursprung eines Benutzerkoordinatensystems.
+/// Achse oder Ursprung eines Benutzerkoordinatensystems, ab Format 42 eine Konstruktionsachse
+/// (Feature).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
 pub enum EinbezugDto {
@@ -2060,6 +2061,7 @@ pub enum EinbezugDto {
     Skizzenkurve { skizze: u64, kurve: usize },
     BksAchse { bks: u64, achse: String },
     BksUrsprung { bks: u64 },
+    Konstruktionsachse { feature: u64 },
 }
 
 /// „Auf Fläche projizieren“ (ab Format 20): Quellkurven, Zielflächen und Projektionsart.
@@ -2074,7 +2076,8 @@ pub struct AufFlaecheDto {
 
 /// Quelle von „Auf Fläche projizieren“ (ab Format 20): Kurve einer anderen Skizze, Körperkante,
 /// Ecke (Anfang oder Ende einer Kante) oder Konstruktionspunkt (Feature); ab Format 41 auch der
-/// Ursprung eines Benutzerkoordinatensystems.
+/// Ursprung eines Benutzerkoordinatensystems; ab Format 42 eine Achse: Konstruktionsachse
+/// (Feature), Ursprungsachse (`x`, `y`, `z`) oder Achse eines Benutzerkoordinatensystems.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
 pub enum KurvenquelleDto {
@@ -2083,6 +2086,9 @@ pub enum KurvenquelleDto {
     Ecke { kante: EdgeRefDto, ende: bool },
     Konstruktionspunkt { feature: u64 },
     BksUrsprung { bks: u64 },
+    Konstruktionsachse { feature: u64 },
+    Achse { achse: String },
+    BksAchse { bks: u64, achse: String },
 }
 
 /// Zielfläche von „Auf Fläche projizieren“ (ab Format 20): Körperfläche oder Grund- bzw.

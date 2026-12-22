@@ -42,6 +42,23 @@ pub struct AxisDialog {
     error: Option<Msg>,
     /// Ergebnis der letzten Vorschau ([`AxisDialog::sync`]); `None` vor dem ersten Bild.
     previewed: Option<Result<(), Msg>>,
+    /// Zwischenspeicher der Vorschau: Gleiche Definition am gleichen Stand von Dokument und
+    /// Körpern rechnet [`AxisDialog::sync`] nicht in jedem Bild neu (das Triangulieren der Körper
+    /// für die Strecke ist teuer).
+    cache: Option<(PreviewKey, Result<AxisLine, Msg>)>,
+    /// Zahl der gerechneten Vorschauen in [`AxisDialog::sync`] (für Tests des Zwischenspeichers).
+    preview_runs: usize,
+}
+
+/// Woran sich eine Vorschau erkennen lässt: Definition, Stand des Modells
+/// ([`planora_feature::Document::model_edit_count`]), der Körperliste
+/// ([`AppState::bodies_revision`]) und Rückrollmarker.
+#[derive(Clone, Debug, PartialEq)]
+struct PreviewKey {
+    def: AxisDef,
+    model: u64,
+    bodies: u64,
+    marker: usize,
 }
 
 /// Passt der Inhalt `v` zur Art `kind` des Felds?
@@ -85,6 +102,8 @@ impl AxisDialog {
             active: 0,
             error: None,
             previewed: None,
+            cache: None,
+            preview_runs: 0,
         }
     }
 
@@ -106,6 +125,8 @@ impl AxisDialog {
             active: 0,
             error: None,
             previewed: None,
+            cache: None,
+            preview_runs: 0,
         })
     }
 
@@ -288,6 +309,40 @@ impl AxisDialog {
         .map_err(|e| Msg::Raw(e.to_string()))
     }
 
+    /// Wie [`AxisDialog::preview`], aber aus dem Zwischenspeicher, solange Definition, Modell,
+    /// Körperliste und Marker gleich sind.
+    fn cached_preview(&mut self, state: &AppState) -> Result<AxisLine, Msg> {
+        let def = self.definition(state)?;
+        let key = PreviewKey {
+            def,
+            model: state.document.model_edit_count(),
+            bodies: state.bodies_revision,
+            marker: state.document.marker(),
+        };
+        if let Some((k, r)) = &self.cache
+            && *k == key
+        {
+            return r.clone();
+        }
+        self.preview_runs += 1;
+        let r = compute_axis(
+            &state.document,
+            &AxisFeature {
+                def: key.def.clone(),
+            },
+            &solids(state),
+            &state.kernel.tolerance,
+        )
+        .map_err(|e| Msg::Raw(e.to_string()));
+        self.cache = Some((key, r.clone()));
+        r
+    }
+
+    /// Zahl der in [`AxisDialog::sync`] gerechneten Vorschauen (Zwischenspeicher, Tests).
+    pub fn preview_runs(&self) -> usize {
+        self.preview_runs
+    }
+
     /// „OK“: legt die Achse an bzw. ändert sie (ein Schritt). Lässt sie sich nicht berechnen,
     /// bleibt das Dokument unverändert und die Meldung steht im Fenster.
     pub fn ok(&mut self, state: &mut AppState) -> Result<FeatureId, String> {
@@ -333,7 +388,7 @@ impl AxisDialog {
         if let Some(click) = state.plane_pick.as_mut().and_then(|p| p.clicked.take()) {
             self.take_click(state, click);
         }
-        let result = self.preview(state);
+        let result = self.cached_preview(state);
         let axis_preview = result.as_ref().ok().and_then(|l| state.axis_display(l));
         state.plane_pick = Some(PlanePick {
             filter: self.command.slots()[self.active].filter(),

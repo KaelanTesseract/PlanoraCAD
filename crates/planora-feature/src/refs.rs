@@ -153,6 +153,36 @@ pub fn resolve_face(
     resolve_face_cached(solids, r, tol, &RefCache::new())
 }
 
+/// Wie [`resolve_face`], aber nur Körperindex und Fläche: Trägt genau eine Fläche die Marke, ist
+/// sie es, und ihr Prüfpunkt wird nicht gerechnet (bei einer Fläche mit hunderten Löchern kostet
+/// er über 200 ms). Bei mehreren entscheidet wie dort der Abstand.
+pub(crate) fn find_face(
+    solids: &[&Solid],
+    r: &FaceRef,
+    tol: &Tolerance,
+) -> Result<FoundFace, FeatureError> {
+    let tag = r.tag();
+    let mut tagged = solids.iter().enumerate().flat_map(|(body, s)| {
+        s.faces_with_tag(&tag)
+            .into_iter()
+            .map(move |face| FoundFace { body, face })
+    });
+    if let (Some(only), None) = (tagged.next(), tagged.next()) {
+        return Ok(only);
+    }
+    resolve_face(solids, r, tol).map(|f| FoundFace {
+        body: f.body,
+        face: f.face,
+    })
+}
+
+/// Eine gefundene Fläche ohne Prüfpunkt ([`find_face`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FoundFace {
+    pub(crate) body: usize,
+    pub(crate) face: Id<Face>,
+}
+
 /// Wie [`resolve_face`], mit Prüfpunkten aus `cache`.
 pub(crate) fn resolve_face_cached<'a>(
     solids: &[&'a Solid],
@@ -415,4 +445,56 @@ pub fn first_face(solid: &Solid, edge: Id<Edge>, r: &FaceRef) -> Option<Id<Face>
         .iter()
         .copied()
         .find(|f| solid.faces.get(*f).and_then(|x| x.tag.as_ref()) == Some(&tag))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use planora_kernel::{AnalyticKernel, BoolOp, Kernel};
+    use planora_math::DMat4;
+
+    /// Platte 20 × 20 × 5 (Herkunft 1), deren Deckel eine Nut in zwei Stücke teilt.
+    fn grooved_plate() -> Solid {
+        let k = AnalyticKernel::default();
+        let mut plate = k.make_box(DVec3::new(20.0, 20.0, 5.0)).unwrap();
+        plate.assign_origin(1);
+        let at = DMat4::from_translation(DVec3::new(8.0, -5.0, 3.0));
+        let groove = k.make_box(DVec3::new(4.0, 30.0, 2.0)).unwrap();
+        let mut groove = k.transform(&groove, &at).unwrap();
+        groove.assign_origin(2);
+        k.boolean(&plate, &groove, BoolOp::Difference).unwrap()
+    }
+
+    /// `find_face` findet dieselbe Fläche wie `resolve_face`: bei einer, bei mehreren (im selben
+    /// und in verschiedenen Körpern) und meldet bei keiner denselben Fehler.
+    #[test]
+    fn find_face_agrees_with_resolve_face() {
+        let tol = Tolerance::default();
+        let (a, k) = (grooved_plate(), AnalyticKernel::default());
+        let far = DMat4::from_translation(DVec3::new(100.0, 0.0, 0.0));
+        let b = k.transform(&a, &far).unwrap();
+        let solids = [&a, &b];
+        let mut several = 0;
+        for (body, s) in solids.iter().enumerate() {
+            for (id, _) in s.faces.iter() {
+                let r = FaceRef::from_face(s, id, &tol).unwrap();
+                for of in [&solids[..], &solids[body..=body]] {
+                    let want = resolve_face(of, &r, &tol).unwrap();
+                    let got = find_face(of, &r, &tol).unwrap();
+                    assert_eq!((got.body, got.face), (want.body, want.face), "{r:?}");
+                    several += usize::from(s.faces_with_tag(&r.tag()).len() > 1);
+                }
+            }
+        }
+        assert!(several > 0, "der geteilte Deckel fehlt");
+        let gone = FaceRef {
+            origin: 9,
+            role: "Deckel".into(),
+            hint: DVec3::ZERO,
+        };
+        assert!(matches!(
+            find_face(&solids, &gone, &tol),
+            Err(FeatureError::FaceNotFound { origin: 9, .. })
+        ));
+    }
 }

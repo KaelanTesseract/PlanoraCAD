@@ -287,7 +287,7 @@ fn a_construction_point_projects_onto_a_plane() {
     assert_eq!(got, vec![Included::Point(DVec3::new(40.0, 0.0, 0.0))]);
     // Als Herkunft einer Kopie ist der Punkt ein schwacher Bezug der Skizze, kein harter.
     let source = CopySource::OnSurface(spec.clone());
-    assert_eq!(source.construction_points(), vec![b]);
+    assert_eq!(source.weak_sources(), vec![b]);
     assert!(!source.origins().contains(&b));
     let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
     let ids = sk.add_included(&got[0]).unwrap();

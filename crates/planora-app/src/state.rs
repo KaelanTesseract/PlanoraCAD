@@ -1300,6 +1300,12 @@ impl PickFilter {
         ucs: false,
         ucs_axes: true,
     };
+    /// Werkzeug „3D-Geometrie einbeziehen“ und „Neu verknüpfen“ eingezogener 3D-Geometrie: wie
+    /// [`PickFilter::INCLUDE`], dazu Konstruktionsachsen (TP 7 Nachtrag, wie Fusion).
+    pub const INCLUDE_TOOL: PickFilter = PickFilter {
+        axes: true,
+        ..PickFilter::INCLUDE
+    };
     /// „Im Modell wählen“ einer Skizze (Plug-in-Dialog): nur Kurven und Punkte fertiger Skizzen
     /// (Körper verdecken sie weiter).
     pub const SKETCHES: PickFilter = PickFilter {
@@ -4708,11 +4714,14 @@ impl AppState {
     }
 
     /// Wird die Achse `id` hervorgehoben gezeichnet? Gewählt in der Ansicht, im Browser
-    /// (`selected_feature`) oder unter dem Mauszeiger.
+    /// (`selected_feature`), unter dem Mauszeiger oder in einem Feld eines offenen Dialogs (etwa
+    /// „Kurven“ von „Auf Fläche projizieren“, [`AppState::dialog_marked`]).
     pub fn axis_highlighted(&self, id: FeatureId) -> bool {
-        let this = Some(Pick::Axis(id));
-        this.is_some_and(|p| self.selection.contains(&p) || self.is_hovered(&p))
+        let this = Pick::Axis(id);
+        self.selection.contains(&this)
+            || self.is_hovered(&this)
             || self.selected_feature == Some(id)
+            || self.dialog_marked(&IncludePick::ConstructionAxis(id))
     }
 
     /// Alle sichtbaren, berechneten Konstruktionspunkte (TP 7 E2) in der Reihenfolge des
@@ -7894,9 +7903,15 @@ impl AppState {
                 IncludeRef::Plane(p)
             }
             IncludePick::Axis(a) => IncludeRef::Axis(a),
-            // Eine Konstruktionsachse wird nicht in die Skizze eingezogen (gewollt, TP 5c Task 10).
-            IncludePick::ConstructionAxis(_) => {
-                return Err(crate::msg!("sketch-include-failed"));
+            // Eine Konstruktionsachse muss vor der Skizze stehen und berechnet sein (TP 7 Nachtrag;
+            // dieselbe Regel wie die Neuberechnung).
+            IncludePick::ConstructionAxis(id) => {
+                if planora_feature::axes::construction_axis_before(&self.document, id, idx)
+                    .is_none()
+                {
+                    return Err(crate::msg!("sketch-include-failed"));
+                }
+                IncludeRef::ConstructionAxis(id)
             }
             // Ein Konstruktionspunkt muss vor der Skizze stehen und berechnet sein (TP 7 E2;
             // dieselbe Regel wie die Neuberechnung).
@@ -9260,6 +9275,20 @@ pub fn relink_pickable(source: &CopySource) -> bool {
 /// „Projizieren“.
 pub fn relink_picks_like_include(family: &CopySource) -> bool {
     matches!(family, CopySource::Include(_))
+}
+
+/// Was ein Klick bei „Neu verknüpfen“ für die Herkunft `family` treffen darf: eingezogene
+/// 3D-Geometrie wie das Werkzeug „3D-Geometrie einbeziehen“ (Ecken, Ebenen, Achsen samt
+/// Konstruktionsachsen, Ursprung; Ruling T18-1), die Isokurve eine neue Fläche (Skizzen 11b),
+/// alles andere wie „Projizieren“ (Ruling F9).
+pub fn relink_pick_filter(family: &CopySource) -> PickFilter {
+    if relink_picks_like_include(family) {
+        PickFilter::INCLUDE_TOOL
+    } else if matches!(family, CopySource::Isoparametric { .. }) {
+        PickFilter::FACES
+    } else {
+        PickFilter::GEOMETRY
+    }
 }
 
 /// Der Körper, den ein Feature fortführt (sein Ergebnis ist für den Nutzer „derselbe Körper“):

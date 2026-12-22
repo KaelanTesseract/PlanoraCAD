@@ -1160,3 +1160,319 @@ fn source_in_symmetry_plane_gives_one_piece() {
         assert!(p.y.abs() <= tol().linear, "{p:?}");
     }
 }
+
+// --- TP 7 Nachtrag Achsstrecken, Task 3: Achsen als Quelle ---
+
+/// Quader (−50, −50, 0)–(50, 50, 20); liefert ihn und seine Deckfläche (z = 20) als Ziel.
+fn big_box(d: &mut Document) -> (FeatureId, FaceTarget) {
+    let bx = d
+        .add_feature(
+            "Quader",
+            FeatureKind::Box {
+                size: DVec3::new(100.0, 100.0, 20.0),
+                origin: DVec3::new(-50.0, -50.0, 0.0),
+            },
+        )
+        .unwrap();
+    let face = FaceTarget::Face(top_face(&body(d, bx)));
+    (bx, face)
+}
+
+/// Die Quelle `source` nach dem nächsten Punkt auf `face`.
+fn axis_spec(source: CurveSource, face: FaceTarget) -> SurfaceProjection {
+    SurfaceProjection {
+        sources: vec![source],
+        faces: vec![face],
+        kind: ProjectType::ClosestPoint,
+    }
+}
+
+/// Genau ein Stück, gerade von `a` nach `b` (Linie oder Spline entlang der Geraden).
+fn assert_segment(got: &[Included], a: DVec3, b: DVec3) {
+    assert_eq!(got.len(), 1, "{got:?}");
+    let (p0, p1) = ends(&got[0]);
+    let eps = 1e-3;
+    assert!(p0.distance(a) < eps, "Anfang {p0} statt {a}");
+    assert!(p1.distance(b) < eps, "Ende {p1} statt {b}");
+    for p in samples(&got[0]) {
+        let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+        assert!(p.distance(a.lerp(b, t)) < eps, "nicht auf der Strecke: {p}");
+    }
+}
+
+/// Konstruktionsachse durch die Skizzenlinie (0, 10, 0)–(30, 10, 0) (Überstand 10 % je Ende);
+/// liefert die Quellskizze und die Achse.
+fn sketch_line_axis(d: &mut Document) -> (FeatureId, FeatureId) {
+    use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature};
+    let (s, curve) = line_sketch(d, (0.0, 10.0), (30.0, 10.0));
+    let a = d
+        .add_feature(
+            "Achse 1",
+            FeatureKind::Axis(AxisFeature {
+                def: AxisDef::Edge(AxisEdgeRef::Sketch { sketch: s, curve }),
+            }),
+        )
+        .unwrap();
+    assert_eq!(d.feature(a).unwrap().status, FeatureStatus::Ok);
+    (s, a)
+}
+
+/// BKS ohne Drehung mit dem Ursprung (0, 10, 0).
+fn shifted_ucs(d: &mut Document) -> FeatureId {
+    let mut u = UcsFeature::new(SnapRef::Point(planora_feature::planes::PointRef::Origin));
+    u.offsets = [0.0, 10.0, 0.0];
+    let id = d.add_feature("BKS 1", FeatureKind::Ucs(u)).unwrap();
+    let f = d.ucs_frame(id).unwrap();
+    assert!(
+        f.origin.distance(DVec3::new(0.0, 10.0, 0.0)) < 1e-9,
+        "{f:?}"
+    );
+    id
+}
+
+/// Fusion-Messung: Die X-Achse des Ursprungs ist als Quelle die feste Strecke 1,75…22,5 mm.
+#[test]
+fn an_origin_axis_projects_onto_a_face() {
+    let mut d = Document::new();
+    let (_, face) = big_box(&mut d);
+    let spec = axis_spec(
+        CurveSource::OriginAxis(planora_feature::planes::StdAxis::X),
+        face,
+    );
+    assert_segment(
+        &run(&d, &spec).unwrap(),
+        DVec3::new(1.75, 0.0, 20.0),
+        DVec3::new(22.5, 0.0, 20.0),
+    );
+}
+
+/// Die X-Achse eines BKS ist die feste Strecke 11,75…22,5 mm ab seinem Ursprung.
+#[test]
+fn a_ucs_axis_projects_onto_a_face() {
+    let mut d = Document::new();
+    let (_, face) = big_box(&mut d);
+    let u = shifted_ucs(&mut d);
+    let spec = axis_spec(
+        CurveSource::UcsAxis(u, planora_feature::planes::StdAxis::X),
+        face,
+    );
+    assert_segment(
+        &run(&d, &spec).unwrap(),
+        DVec3::new(11.75, 10.0, 20.0),
+        DVec3::new(22.5, 10.0, 20.0),
+    );
+    // Vor dem BKS im Verlauf gibt es die Achse nicht.
+    let early = project_to_surface(
+        &DocView::new(&d, d.index_of(u).unwrap(), Frame::WORLD),
+        &spec,
+        &tol(),
+        SURFACE_PROJECT_BUDGET,
+    );
+    assert_eq!(early, Err(ProjectError::Lost));
+}
+
+/// Eine Konstruktionsachse ist ihre angezeigte Strecke samt Überstand.
+#[test]
+fn a_construction_axis_projects_onto_a_face() {
+    let mut d = Document::new();
+    let (_, face) = big_box(&mut d);
+    let (_, a) = sketch_line_axis(&mut d);
+    let spec = axis_spec(CurveSource::ConstructionAxis(a), face);
+    assert_segment(
+        &run(&d, &spec).unwrap(),
+        DVec3::new(-3.0, 10.0, 20.0),
+        DVec3::new(33.0, 10.0, 20.0),
+    );
+    // Vor der Achse im Verlauf ist der Bezug verloren.
+    let early = project_to_surface(
+        &DocView::new(&d, d.index_of(a).unwrap(), Frame::WORLD),
+        &spec,
+        &tol(),
+        SURFACE_PROJECT_BUDGET,
+    );
+    assert_eq!(early, Err(ProjectError::Lost));
+}
+
+/// Gelöscht ist die Konstruktionsachse ein verlorener Bezug: Die Skizze bleibt ohne Fehler mit
+/// Warnung, die Kurve bleibt liegen, und eine Skizze, die die Kurve einzieht, rechnet weiter.
+#[test]
+fn a_deleted_construction_axis_source_is_lost_not_an_error() {
+    let mut d = Document::new();
+    let (_, face) = big_box(&mut d);
+    let (_, a) = sketch_line_axis(&mut d);
+    let spec = axis_spec(CurveSource::ConstructionAxis(a), face);
+    let pieces = run(&d, &spec).unwrap();
+    let mut sk = Sketch::new(Frame::WORLD, "Ziel", Tolerance::default());
+    let ids = sk.add_included(&pieces[0]).unwrap();
+    let c = ids.curves[0];
+    let copy = EdgeCopy {
+        target: CopyTarget::Curve(c),
+        source: CopySource::OnSurface(spec),
+        piece: 0,
+        of: 1,
+    };
+    let t = d
+        .add_feature(
+            "Ziel",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![copy],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    assert_eq!(warning_of(&d, t), "");
+    // Abhängig: eine Skizze, die die projizierte Kurve einzieht.
+    let r = IncludeRef::SketchCurve {
+        sketch: t,
+        curve: c,
+    };
+    let got = included_pieces(&d, d.features().len(), &Frame::WORLD, &r).unwrap();
+    let mut sk = Sketch::new(Frame::WORLD, "Folge", Tolerance::default());
+    let follow = sk.add_included(&got[0]).unwrap().curves[0];
+    let dep = d
+        .add_feature(
+            "Folge",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![EdgeCopy {
+                    target: CopyTarget::Curve(follow),
+                    source: CopySource::Include(r),
+                    piece: 0,
+                    of: 1,
+                }],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    assert_eq!(warning_of(&d, dep), "");
+    let line = |d: &Document, s: FeatureId, c: CurveId| {
+        let (curve, t0, t1) = d.sketch_of(s).unwrap().curve_world(c).unwrap();
+        (curve.point(t0), curve.point(t1))
+    };
+    let before = line(&d, t, c);
+    d.delete(a).unwrap();
+    let w = warning_of(&d, t);
+    assert!(
+        w.contains(&planora_i18n::tr!(
+            "feature-sketch-projection-lost",
+            count = 1
+        )),
+        "{w}"
+    );
+    let after = line(&d, t, c);
+    assert!(after.0.distance(before.0) < 1e-9 && after.1.distance(before.1) < 1e-9);
+    assert_eq!(warning_of(&d, dep), "");
+    let (f0, f1) = line(&d, dep, follow);
+    assert!(f0.distance(before.0) < 1e-6 && f1.distance(before.1) < 1e-6);
+    d.check_invariants().unwrap();
+}
+
+/// Unterdrückt oder fehlerhaft ist die Konstruktionsachse ebenso ein verlorener Bezug: Warnung
+/// an der Skizze, kein Fehler, die Kurve bleibt liegen; wieder gültig rechnet sie ohne Warnung.
+#[test]
+fn a_suppressed_or_failed_construction_axis_source_is_lost_not_an_error() {
+    use planora_feature::axes::AxisDef;
+    use planora_feature::planes::PointRef;
+    let mut d = Document::new();
+    let (_, face) = big_box(&mut d);
+    let (_, a) = sketch_line_axis(&mut d);
+    let spec = axis_spec(CurveSource::ConstructionAxis(a), face);
+    let pieces = run(&d, &spec).unwrap();
+    let mut sk = Sketch::new(Frame::WORLD, "Ziel", Tolerance::default());
+    let c = sk.add_included(&pieces[0]).unwrap().curves[0];
+    let t = d
+        .add_feature(
+            "Ziel",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![EdgeCopy {
+                    target: CopyTarget::Curve(c),
+                    source: CopySource::OnSurface(spec),
+                    piece: 0,
+                    of: 1,
+                }],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    assert_eq!(warning_of(&d, t), "");
+    let line = |d: &Document| {
+        let (curve, t0, t1) = d.sketch_of(t).unwrap().curve_world(c).unwrap();
+        (curve.point(t0), curve.point(t1))
+    };
+    let before = line(&d);
+    let lost = planora_i18n::tr!("feature-sketch-projection-lost", count = 1);
+    let assert_lost = |d: &Document, wie: &str| {
+        assert_eq!(d.feature(t).unwrap().status, FeatureStatus::Ok, "{wie}");
+        let w = warning_of(d, t);
+        assert!(w.contains(&lost), "{wie}: {w}");
+        let after = line(d);
+        assert!(
+            after.0.distance(before.0) < 1e-9 && after.1.distance(before.1) < 1e-9,
+            "{wie}: {after:?}"
+        );
+    };
+    // Unterdrückt.
+    d.set_suppressed(a, true).unwrap();
+    assert_lost(&d, "unterdrückt");
+    d.set_suppressed(a, false).unwrap();
+    assert_eq!(warning_of(&d, t), "");
+    // Fehlerhaft: zwei gleiche Punkte geben keine Gerade.
+    let _ = d.update(a, |k| {
+        if let FeatureKind::Axis(af) = k {
+            af.def = AxisDef::TwoPoints(PointRef::Origin, PointRef::Origin);
+        }
+    });
+    assert!(
+        matches!(d.feature(a).unwrap().status, FeatureStatus::Error(_)),
+        "{:?}",
+        d.feature(a).unwrap().status
+    );
+    assert_lost(&d, "fehlerhaft");
+    d.check_invariants().unwrap();
+}
+
+/// Die Achse eines BKS ist ein fester Verweis wie sein Ursprung, die Konstruktionsachse ein
+/// loser (schwacher) wie der Konstruktionspunkt; Ursprungsachsen haben keinen Verweis.
+#[test]
+fn a_ucs_axis_source_is_a_hard_reference() {
+    use planora_feature::planes::StdAxis;
+    use planora_feature::spun_profile::{SpunAxis, SpunSelection, SpunSpec};
+    let mut d = Document::new();
+    let u = shifted_ucs(&mut d);
+    let (_, a) = sketch_line_axis(&mut d);
+    let sources = vec![
+        CurveSource::UcsAxis(u, StdAxis::X),
+        CurveSource::ConstructionAxis(a),
+        CurveSource::OriginAxis(StdAxis::Y),
+    ];
+    let all = [
+        CopySource::OnSurface(SurfaceProjection {
+            sources: sources.clone(),
+            faces: vec![FaceTarget::Plane(PlaneId::Standard(StandardPlane::XY))],
+            kind: ProjectType::ClosestPoint,
+        }),
+        CopySource::Intersection(IntersectionSpec {
+            curves: sources.clone(),
+            targets: vec![],
+        }),
+        CopySource::SpunProfile(SpunSpec {
+            selection: SpunSelection::Elements(sources),
+            axis: SpunAxis::Ref(planora_feature::planes::AxisRef::Standard(StdAxis::Z)),
+            tolerance: 0.1,
+            flip: false,
+        }),
+    ];
+    for source in all {
+        assert_eq!(source.origins(), vec![u], "{source:?}");
+        assert_eq!(source.loose_origins(), vec![a], "{source:?}");
+        assert_eq!(source.weak_sources(), vec![a], "{source:?}");
+    }
+}

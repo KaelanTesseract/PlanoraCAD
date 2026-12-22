@@ -10,10 +10,10 @@
 //! Die Rechnung ist rein: Sie liest die sichtbaren Körper, Konstruktionsebenen und die schon
 //! berechneten Skizzen vor der Skizze im Verlauf.
 
+use crate::axes::{AxisSource, axis_source_segment};
 use crate::model::{
     CopySource, Document, FeatureKind, IncludeRef, PlaneId, VertexRef, include_plane_half,
 };
-use crate::planes::StdAxis;
 use crate::refs::{EdgeRef, FaceRef, resolve_edge, resolve_face};
 use planora_kernel::boolean::{CurveSurface, curve_surface_roots};
 use planora_kernel::{Curve, Solid, Surface};
@@ -366,28 +366,18 @@ fn include_ref_pieces(ctx: &IncludeCtx<'_>, r: &IncludeRef) -> Option<(IncludeRe
                 .collect();
             Some((r.clone(), lines))
         }
-        IncludeRef::Axis(a) => {
-            let dir = match a {
-                StdAxis::X => DVec3::X,
-                StdAxis::Y => DVec3::Y,
-                StdAxis::Z => DVec3::Z,
+        // Achsen werden wie in Fusion endliche Strecken (TP 7 Nachtrag): Ursprungs- und
+        // BKS-Achsen fest in Plusrichtung, Konstruktionsachsen (loser Verweis wie der
+        // Konstruktionspunkt) ihre angezeigte Strecke.
+        IncludeRef::Axis(_) | IncludeRef::UcsAxis(..) | IncludeRef::ConstructionAxis(_) => {
+            let src = match r {
+                IncludeRef::Axis(a) => AxisSource::Origin(*a),
+                IncludeRef::UcsAxis(id, a) => AxisSource::Ucs(*id, *a),
+                IncludeRef::ConstructionAxis(id) => AxisSource::Construction(*id),
+                _ => return None,
             };
-            let h = include_plane_half(ctx.solids);
-            Some((
-                r.clone(),
-                vec![Included::Line(local(-dir * h), local(dir * h))],
-            ))
-        }
-        IncludeRef::UcsAxis(id, a) => {
-            let ucs = crate::ucs::ucs_frame_before(ctx.doc, *id, ctx.idx)?;
-            let reach = crate::ucs::child_axis(&ucs, *a) * include_plane_half(ctx.solids);
-            Some((
-                r.clone(),
-                vec![Included::Line(
-                    local(ucs.origin - reach),
-                    local(ucs.origin + reach),
-                )],
-            ))
+            let (p0, p1) = axis_source_segment(ctx.doc, src, ctx.idx, ctx.solids)?;
+            Some((r.clone(), vec![Included::Line(local(p0), local(p1))]))
         }
         IncludeRef::UcsOrigin(id) => {
             let ucs = crate::ucs::ucs_frame_before(ctx.doc, *id, ctx.idx)?;

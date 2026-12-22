@@ -357,7 +357,8 @@ fn face_target(state: &AppState, pick: IncludePick) -> Result<FaceTarget, Msg> {
 }
 
 /// Feld „Kurven“: Kurve einer früheren Skizze (nie der aktiven), Körperkante, -ecke oder ein
-/// Konstruktionspunkt davor (TP 7 E2), auch der Ursprung eines BKS (TP 7 E3).
+/// Konstruktionspunkt davor (TP 7 E2), auch der Ursprung eines BKS (TP 7 E3); seit dem TP 7
+/// Nachtrag auch eine Achse (Ursprungs-, Konstruktions- oder BKS-Achse) als gerade Strecke.
 pub(crate) fn curve_source(state: &AppState, pick: IncludePick) -> Result<CurveSource, Msg> {
     refuse_active(state, &pick)?;
     if !matches!(
@@ -367,6 +368,9 @@ pub(crate) fn curve_source(state: &AppState, pick: IncludePick) -> Result<CurveS
             | IncludePick::Vertex { .. }
             | IncludePick::ConstructionPoint(_)
             | IncludePick::UcsOrigin(_)
+            | IncludePick::Axis(_)
+            | IncludePick::ConstructionAxis(_)
+            | IncludePick::UcsAxis(..)
     ) {
         return Err(crate::msg!("surface-pick-curves"));
     }
@@ -379,6 +383,9 @@ pub(crate) fn curve_source(state: &AppState, pick: IncludePick) -> Result<CurveS
         IncludeRef::Vertex(v) => Ok(CurveSource::Vertex(v)),
         IncludeRef::ConstructionPoint(id) => Ok(CurveSource::ConstructionPoint(id)),
         IncludeRef::UcsOrigin(id) => Ok(CurveSource::UcsOrigin(id)),
+        IncludeRef::Axis(a) => Ok(CurveSource::OriginAxis(a)),
+        IncludeRef::ConstructionAxis(id) => Ok(CurveSource::ConstructionAxis(id)),
+        IncludeRef::UcsAxis(id, a) => Ok(CurveSource::UcsAxis(id, a)),
         _ => Err(crate::msg!("surface-pick-curves")),
     }
 }
@@ -529,7 +536,8 @@ fn face_target_label(state: &AppState, t: &FaceTarget) -> String {
     }
 }
 
-pub(crate) fn curve_source_label(state: &AppState, c: &CurveSource) -> String {
+/// Der Name einer Quelle im Feld „Kurven“.
+pub fn curve_source_label(state: &AppState, c: &CurveSource) -> String {
     match c {
         CurveSource::SketchCurve { sketch, .. } => sketch_curve_label(state, *sketch),
         CurveSource::Edge(e) => edge_label(state, e),
@@ -539,6 +547,18 @@ pub(crate) fn curve_source_label(state: &AppState, c: &CurveSource) -> String {
         ),
         CurveSource::ConstructionPoint(id) => feature_name(state, *id),
         CurveSource::UcsOrigin(id) => part_label(state, *id, UcsPart::Origin),
+        CurveSource::ConstructionAxis(id) => feature_name(state, *id),
+        CurveSource::OriginAxis(a) => origin_axis_label(*a),
+        CurveSource::UcsAxis(id, a) => part_label(state, *id, UcsPart::Axis(*a)),
+    }
+}
+
+/// Der Name einer Ursprungsachse („X-Achse“ usw.).
+fn origin_axis_label(a: StdAxis) -> String {
+    match a {
+        StdAxis::X => tr!("plane-axis-x"),
+        StdAxis::Y => tr!("plane-axis-y"),
+        StdAxis::Z => tr!("plane-axis-z"),
     }
 }
 
@@ -555,9 +575,7 @@ fn direction_label(state: &AppState, d: &DirectionSource) -> String {
         DirectionSource::Edge(e) => edge_label(state, e),
         DirectionSource::Face(r) => face_label(state, r),
         DirectionSource::Plane(p) => plane_label(state, p),
-        DirectionSource::Axis(StdAxis::X) => tr!("plane-axis-x"),
-        DirectionSource::Axis(StdAxis::Y) => tr!("plane-axis-y"),
-        DirectionSource::Axis(StdAxis::Z) => tr!("plane-axis-z"),
+        DirectionSource::Axis(a) => origin_axis_label(*a),
         DirectionSource::SketchLine { sketch, .. } => tr!(
             "plane-value-sketch-line",
             name = feature_name(state, *sketch)

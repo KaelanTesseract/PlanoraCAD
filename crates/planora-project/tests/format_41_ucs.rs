@@ -250,7 +250,8 @@ fn assert_41_roundtrip(snap: &Snapshot) -> serde_json::Value {
 
 #[test]
 fn a_ucs_needs_format_41() {
-    // Format 42 (Sperre und Isolierung, TP 8 Etappe 3) kam danach.
+    // Format 42 (Achsstrecken, TP 7 Nachtrag) und 43 (Sperre und Isolierung, TP 8 Etappe 3)
+    // kamen danach.
     const { assert!(FORMAT_VERSION >= UCS_FORMAT) };
     let (d, _, _, _) = base();
     assert!(required_format(&d.snapshot()) < UCS_FORMAT);

@@ -16,6 +16,8 @@ mod app_perf_timing;
 mod appearances;
 #[path = "axes.rs"]
 mod axes;
+#[path = "axis_segment_rule.rs"]
+mod axis_segment_rule;
 #[path = "balloons.rs"]
 mod balloons;
 #[path = "blend_features.rs"]

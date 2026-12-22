@@ -135,7 +135,7 @@ fn axis_segment_uses_the_display_rule() {
         .add_axis(AxisDef::TwoPoints(PointRef::Origin, to))
         .unwrap();
     assert_eq!(s.document.feature(id).unwrap().status, FeatureStatus::Ok);
-    // Quelle (0,0,0) → (10,0,0): je Ende um max(1, 2) mm verlängert, also −2 … 12 auf x.
+    // Quelle (0,0,0) → (10,0,0): je Ende um 20 % der Länge verlängert, also −2 … 12 auf x.
     let segs = s.axis_segments();
     assert_eq!(segs.len(), 1);
     let (sid, a, b, _) = segs[0];

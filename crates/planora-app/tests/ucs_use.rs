@@ -995,6 +995,13 @@ fn sketch_fields() -> Vec<SketchField> {
             filled: |s, u| project(s).curves == [CurveSource::UcsOrigin(u)],
         },
         SketchField {
+            name: "Auf Fläche projizieren: Kurven (Achse)",
+            part: X,
+            tool: ToolKind::ProjectToSurface,
+            focus: |s| focus_project(s, Field::Curves),
+            filled: |s, u| project(s).curves == [CurveSource::UcsAxis(u, StdAxis::X)],
+        },
+        SketchField {
             name: "Auf Fläche projizieren: Richtung",
             part: XY,
             tool: ToolKind::ProjectToSurface,

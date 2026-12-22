@@ -5025,7 +5025,7 @@ Kennzeichnung je Punkt: „gemessen, Quelle: Fusion-Messung 2026-12-21“ oder �
 - **Eigenschaften:** Sind mehrere Flächen (Kanten) eines Körpers gewählt, steht dort deren Anzahl statt der Art der zuletzt gewählten.
 
 ### Benutzerkoordinatensystem in der Bedienung (Gesamtprüfung, nach dem Merge von TP 7 Etappe 3)
-- **Dateiformat 42 statt 41:** TP 7 Etappe 3 kam mit Format 41 (BKS) zuerst nach master; Sperre und Isolierung rücken darum auf 42 (`needs_format_42`, geprüft vor `needs_format_41`). Eine Datei nur mit BKS bleibt bei 41 und bytegleich, eine ohne beides bei ihrer alten Nummer. Eine Isolierung ohne isolierten Körper wird nie geschrieben (auch nicht als leeres `isolierung`), eine leere Sperre ebenso wenig. Grund: Projektregel für Dateiformate (Spec §9).
+- **Dateiformat 43 statt 41:** TP 7 Etappe 3 kam mit Format 41 (BKS) zuerst nach master, danach der TP 7 Nachtrag Achsstrecken mit Format 42 (Achsen als Quelle); Sperre und Isolierung rücken darum auf 43 (`needs_format_43`, geprüft vor `needs_format_42` und `needs_format_41`). Eine Datei nur mit BKS bleibt bei 41, eine mit Achsen als Quelle (ohne Sperre und Isolierung) bei 42, beide bytegleich; eine ohne all das bei ihrer alten Nummer. Eine Isolierung ohne isolierten Körper wird nie geschrieben (auch nicht als leeres `isolierung`), eine leere Sperre ebenso wenig. Grund: Projektregel für Dateiformate (Spec §9).
 - **BKS zählt als Konstruktionsobjekt** (**nicht gegen Fusion gemessen**, Prüfpunkt Handtest). Grund: nächste vorhandene Regel für Konstruktionsgeometrie (Spec §8). Im Einzelnen:
   - „Isolieren“ blendet BKS aus, ihre Kinder (Ursprung, Achsen, Ebenen) fallen mit dem BKS weg. Das Auge eines Kinds während einer Isolierung nimmt das BKS nicht aus der Schicht (wie ohne Isolierung: Ein Kind ist nur mit seinem BKS zu sehen).
   - „Auswählbar/Nicht auswählbar“ sperrt das BKS samt seinen Kindern für die Wahl in der Ansicht, in Fenster/Freihand/Malen, in Wahlfeldern und für „Auswahl invertieren“. Die Kinder haben keine eigene Sperre (wie Grundebenen); in ihrer Liste fehlt „Auswählbar“.
@@ -5037,3 +5037,34 @@ Kennzeichnung je Punkt: „gemessen, Quelle: Fusion-Messung 2026-12-21“ oder �
 - **Alle Startwege füttern dasselbe Gedächtnis:** Taste, Menü, untere Leiste, Befehlsbox, Rad und Liste laufen durch `run_action_from`; die untere Leiste ruft „Vereinigen/Abziehen/Schneiden“ jetzt ebenso darüber auf (vorher am Gedächtnis vorbei). Neu wiederholbar: Quader, Zylinder, Kugel, Kegel, Fase, Vereinigen, Abziehen, Schneiden (vorher fehlten sie in `Action::repeatable`). Gemerkt wird, was das Fenster wirklich angelegt hat (Fase statt Verrunden, die gewählte boolesche Art).
 - **Abgebrochen zählt nicht, auch nicht bei Körpern und Skizzenwerkzeugen** (Regel wie bisher, **nicht gegen Fusion gemessen**, Prüfpunkt Handtest). Ein Skizzenwerkzeug, das gewählt wurde, aber nichts angelegt hat (etwa „Linie“, Ebene wählen, nichts zeichnen, OK), steht danach nicht im Platz „Wiederholen“. Ob Fusion einen gestarteten, aber leeren Befehl merkt, ist unbekannt; fehlt dort der Name, ist hier `observe_sketch` zu lockern.
 - **Liste unter dem Rad:** Breite aus dem längsten Namen samt Kürzel gemessen (`list::list_width`, wie `command_box::box_width`), höchstens `LIST_W_MAX` (420) und höchstens die Ansicht; darüber mit „…“ gekürzt, der ganze Name steht im Hinweistext. Die Liste bleibt mit dem Rad in der Ansicht (`layout_with`).
+
+## TP 7 Nachtrag Achsstrecken (2026-12-22, Zweig `feature/tp7-achsen`)
+
+Stand: 2026-12-22. Spec: `specs/2026-12-22-tp7-achsstrecken-design.md`. Die Strecke jeder Achse folgt der gemessenen Fusion-Regel (`compute_axis`/`display_segment` für Konstruktionsachsen, `origin_axis_segment`/`ucs_axis_segment` für Ursprungs- und BKS-Achsen als Quelle); Achsen sind Quelle für „3D-Geometrie einbeziehen“ und „Auf Fläche projizieren“.
+
+### Festlegungen ohne Messung (Claudes Entscheidungen, von Dennis prüfbar)
+1. **Mindestlänge bei zwei Körperflächen:** `M = 0,423 × größte Kante der Körper-Hüllbox` (zwei Messungen, ±0,1 mm).
+2. **Zwei Ebenen mit Konstruktions-, BKS- oder Ursprungsebene** (außer zwei Ursprungsebenen): Überlappung der gezeichneten Ebenenrechtecke entlang der Schnittgeraden, ±20 %.
+3. **Ausdehnung entlang der Achse:** kleinster und größter Wert der Netzprojektion auf die Achse. Bei achsparallelen Körpern gemessen, bei schrägen Annahme.
+4. **Lotrecht zur Fläche mit Konstruktions-, Ursprungs- oder BKS-Ebene** (ohne Körperfläche): Fußpunkt ± halbe Kante des gezeichneten Ebenenrechtecks der Körper an der Stelle der Achse (ohne Körper 25 mm), fest als `span`.
+5. **Kreis oder Kreisbogen als Kante** (Mittelachse): Mittelpunkt ± Radius. Die Fusion-API lehnt das ab.
+6. **Kegel und Torus** folgen der Zylinderregel (±50 %).
+7. **Alte Dokumente:** Einbezogene Ursprungs- und BKS-Achsen werden beim Neuberechnen kürzer und gehen nicht mehr durch den (BKS-)Ursprung; Bemaßungen und andere Abhängigkeiten an den Linienenden können sich verschieben. **Gehört in die Versionshinweise.**
+8. **A:** Anzeige der Ursprungs- und BKS-Achsen bleibt (dass Fusion beide in Bildschirmgröße zeichnet, ist beobachtet, nicht gemessen). Die feste Strecke gilt nur als Quelle. `Document::ucs_axis` behält `span: None`.
+9. **B:** Bei „Lotrecht an Punkt“ und „Lotrecht zur Fläche“ enthält die Bezugsstrecke immer den Achspunkt (t = 0); außerhalb des Körpers reicht die Achse durch ihn.
+10. **C:** Zwei Ebenen ohne gemeinsame Überlappung entlang der Geraden nehmen die Hülle beider Intervalle.
+11. **D:** Mindestlänge bei zwei Körperflächen aus zwei Körpern: größte Hüllbox-Kante beider Körper.
+
+### Offen
+- **„Projizieren“ (P) von Achsen** fehlt. Fusion kann es (gleiche Strecke, in die Skizzenebene geworfen).
+- **Anzeigelänge von Ursprungs- und BKS-Achsen** in Fusion nicht gemessen; „Bildschirmgröße“ ist eine Beobachtung (Festlegung A).
+- **Ebenengrößen wie Fusion:** Fusions Ursprungsebenen sind kleine Quadrate. Eigener Punkt.
+- **Rechteckregel für „zwei Ebenen“** nutzt `include_plane_half`; eine eigene „Größe“ der Konstruktionsebene fließt nicht ein.
+- **Drehprofil** („Achse projizieren“, `spun_axis_include`) zieht Konstruktionsachsen nicht ein.
+- **Browserbaum:** Konstruktionsachsen sind (wie Konstruktionspunkte) dort nicht als Quelle für Einbeziehen und „Auf Fläche projizieren“ wählbar.
+- **Auf eine Körperfläche projizierte Achse** wird eine angenäherte Kurve (Spline), keine exakte Linie.
+- **Schnittkurve** nimmt Achsen nicht als Quelle (Fusion-Verhalten ungeprüft).
+- **Tempo an Freiformkörpern (Handtest):** Die Länge der Achse wird ohne ganzes Netz gerechnet (`SolidExtents`; Freiformplatte mit 490 Flächen: 1,8 s → 0,06 s). Vernetzt wird nur noch eine gekrümmte Fläche, deren Hülle über den Körperrand ragt. Weiter so lange wie ein Netz dauert der Klick, wenn viele Hüllen hinausragen: Freiformflächen, deren Kontrollpunkte weit über den Körper reichen, oder viele Kugelmulden (256 Mulden: 0,2 s). Dann hülfe eine auf den Flächenrand begrenzte Hülle.
+- **Jede Modelländerung an der Freiformplatte hält das Fenster rund 1 s an (Nachtest):** OK bei „Achse lotrecht an Punkt“ 1,2 s, „Punkt an Scheitelpunkt“ 1,0 s, Rückgängig und Wiederholen je 1,0 s. Es hängt nicht an der Achse; Ursache nicht untersucht. Die Vorschau je Klick braucht noch 0,25 s, der Großteil davon ist vermutlich der Prüfpunkt des Flächenverweises (`FaceRef::from_face`).
+- **Klick auf den Lochrand (Handtest, schon vorher so):** „Achse lotrecht an Punkt“ meldet „Der Punkt liegt nicht auf der Fläche“, obwohl die Fläche markiert ist (vermutlich trifft der Klick das Sehnennetz knapp innerhalb des Lochs).
+- **Verdeckte Skizzenlinie (Handtest, schon vorher so):** Bei „Auf Fläche projizieren“ fängt eine Linie einer früheren Skizze hinter der Fläche den Klick auf die Fläche ab.

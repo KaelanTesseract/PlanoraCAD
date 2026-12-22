@@ -509,6 +509,40 @@ fn perpendicular_at_point_stores_the_clicked_point() {
     assert_eq!(s.document.features().len(), features);
 }
 
+/// Die Vorschau rechnet nicht in jedem Bild neu: Gleiche Felder am gleichen Stand nehmen den
+/// Zwischenspeicher; ein neuer Klick oder ein geändertes Modell rechnen neu.
+#[test]
+fn preview_is_cached_until_fields_or_model_change() {
+    let mut w = ws();
+    with_box(&mut w);
+    let s = &mut w.active_tab_mut().state;
+    let mut d = AxisDialog::new(AxisCommand::PerpAtPoint);
+    let click = face_click_at(s, top_face(s), DVec3::new(5.0, 5.0, 20.0));
+    assert!(d.take_click(s, click));
+    let first = d.sync(s).expect("Vorschau");
+    assert_eq!(d.preview_runs(), 1);
+    for _ in 0..5 {
+        assert_eq!(d.sync(s).expect("Vorschau"), first);
+    }
+    assert_eq!(
+        d.preview_runs(),
+        1,
+        "gleicher Stand: aus dem Zwischenspeicher"
+    );
+    // Ein anderer Punkt: neu gerechnet.
+    let click = face_click_at(s, top_face(s), DVec3::new(8.0, 5.0, 20.0));
+    assert!(d.take_click(s, click));
+    let second = d.sync(s).expect("Vorschau");
+    assert_eq!(d.preview_runs(), 2);
+    assert!(second.point.distance(DVec3::new(8.0, 5.0, 20.0)) < 1e-9);
+    // Das Modell ändert sich: neu gerechnet.
+    s.create_box(DVec3::splat(5.0)).unwrap();
+    let _ = d.sync(s);
+    assert_eq!(d.preview_runs(), 3);
+    let _ = d.sync(s);
+    assert_eq!(d.preview_runs(), 3);
+}
+
 #[test]
 fn the_view_hands_the_hit_point_to_the_slot() {
     let mut s = AppState::new();

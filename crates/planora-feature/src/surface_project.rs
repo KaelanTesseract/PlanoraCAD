@@ -25,7 +25,9 @@
 //! Die Rechnung ist rein und hält eine Zeitgrenze ein; wird sie überschritten, gibt es
 //! [`ProjectError::TooSlow`] und kein Ergebnis.
 
+use crate::axes::AxisSource;
 use crate::model::{Document, FeatureId, FeatureKind, PlaneId, PointRefId, VertexRef};
+use crate::planes::StdAxis;
 use crate::refs::{EdgeRef, FaceRef, resolve_edge, resolve_face};
 use planora_i18n::tr;
 use planora_kernel::boolean::{
@@ -71,7 +73,9 @@ pub enum ProjectType {
 }
 
 /// Quelle der Projektion: Kurve einer früheren Skizze, Körperkante, Körperecke,
-/// Konstruktionspunkt (loser Verweis, siehe [`PointRefId`]) oder Ursprung eines BKS.
+/// Konstruktionspunkt (loser Verweis, siehe [`PointRefId`]) oder Ursprung eines BKS; seit dem
+/// TP 7 Nachtrag auch eine Achse als gerade Strecke wie beim Einbeziehen: Konstruktionsachse
+/// (loser Verweis), Ursprungsachse (ohne Verweis) oder Achse eines BKS (fester Verweis).
 #[derive(Clone, Debug, PartialEq)]
 pub enum CurveSource {
     SketchCurve { sketch: FeatureId, curve: CurveId },
@@ -79,6 +83,9 @@ pub enum CurveSource {
     Vertex(VertexRef),
     ConstructionPoint(PointRefId),
     UcsOrigin(FeatureId),
+    ConstructionAxis(FeatureId),
+    OriginAxis(StdAxis),
+    UcsAxis(FeatureId, StdAxis),
 }
 
 /// Ziel der Projektion: eine Körperfläche (getrimmt) oder eine Grund- bzw. Konstruktionsebene
@@ -107,8 +114,11 @@ impl SurfaceProjection {
                     out.push(FeatureId(e.a.origin));
                     out.push(FeatureId(e.b.origin));
                 }
-                CurveSource::UcsOrigin(id) => out.push(*id),
-                CurveSource::SketchCurve { .. } | CurveSource::ConstructionPoint(_) => {}
+                CurveSource::UcsOrigin(id) | CurveSource::UcsAxis(id, _) => out.push(*id),
+                CurveSource::SketchCurve { .. }
+                | CurveSource::ConstructionPoint(_)
+                | CurveSource::ConstructionAxis(_)
+                | CurveSource::OriginAxis(_) => {}
             }
         }
         for f in &self.faces {
@@ -127,8 +137,12 @@ impl SurfaceProjection {
             .iter()
             .filter_map(|s| match s {
                 CurveSource::SketchCurve { sketch, .. } => Some(*sketch),
-                CurveSource::ConstructionPoint(id) => Some(*id),
-                CurveSource::Edge(_) | CurveSource::Vertex(_) | CurveSource::UcsOrigin(_) => None,
+                CurveSource::ConstructionPoint(id) | CurveSource::ConstructionAxis(id) => Some(*id),
+                CurveSource::Edge(_)
+                | CurveSource::Vertex(_)
+                | CurveSource::UcsOrigin(_)
+                | CurveSource::OriginAxis(_)
+                | CurveSource::UcsAxis(..) => None,
             })
             .collect()
     }
@@ -167,7 +181,10 @@ impl CurveSource {
             }),
             CurveSource::SketchCurve { .. }
             | CurveSource::ConstructionPoint(_)
-            | CurveSource::UcsOrigin(_) => self.clone(),
+            | CurveSource::UcsOrigin(_)
+            | CurveSource::ConstructionAxis(_)
+            | CurveSource::OriginAxis(_)
+            | CurveSource::UcsAxis(..) => self.clone(),
         }
     }
 }
@@ -220,8 +237,11 @@ impl IntersectionSpec {
                     out.push(FeatureId(e.a.origin));
                     out.push(FeatureId(e.b.origin));
                 }
-                CurveSource::UcsOrigin(id) => out.push(*id),
-                CurveSource::SketchCurve { .. } | CurveSource::ConstructionPoint(_) => {}
+                CurveSource::UcsOrigin(id) | CurveSource::UcsAxis(id, _) => out.push(*id),
+                CurveSource::SketchCurve { .. }
+                | CurveSource::ConstructionPoint(_)
+                | CurveSource::ConstructionAxis(_)
+                | CurveSource::OriginAxis(_) => {}
             }
         }
         for t in &self.targets {
@@ -239,8 +259,12 @@ impl IntersectionSpec {
     pub(crate) fn loose_origins(&self) -> Vec<FeatureId> {
         let curves = self.curves.iter().filter_map(|s| match s {
             CurveSource::SketchCurve { sketch, .. } => Some(*sketch),
-            CurveSource::ConstructionPoint(id) => Some(*id),
-            CurveSource::Edge(_) | CurveSource::Vertex(_) | CurveSource::UcsOrigin(_) => None,
+            CurveSource::ConstructionPoint(id) | CurveSource::ConstructionAxis(id) => Some(*id),
+            CurveSource::Edge(_)
+            | CurveSource::Vertex(_)
+            | CurveSource::UcsOrigin(_)
+            | CurveSource::OriginAxis(_)
+            | CurveSource::UcsAxis(..) => None,
         });
         let targets = self.targets.iter().filter_map(|t| match t {
             IntersectTarget::SketchCurve { sketch, .. } => Some(*sketch),
@@ -408,7 +432,10 @@ pub fn intersection_curve(
             CurveSource::Edge(_)
             | CurveSource::Vertex(_)
             | CurveSource::ConstructionPoint(_)
-            | CurveSource::UcsOrigin(_) => None,
+            | CurveSource::UcsOrigin(_)
+            | CurveSource::ConstructionAxis(_)
+            | CurveSource::OriginAxis(_)
+            | CurveSource::UcsAxis(..) => None,
         })
         .collect::<Option<Vec<_>>>()
         .ok_or(ProjectError::Lost)?;
@@ -736,7 +763,27 @@ pub(crate) fn resolve_source(
         CurveSource::UcsOrigin(id) => Some(Source::Point(
             crate::ucs::ucs_frame_before(view.doc, *id, view.at)?.origin,
         )),
+        // Achsen sind gerade Strecken wie beim Einbeziehen: Ursprungs- und BKS-Achsen die feste
+        // Fusion-Strecke in Plusrichtung, Konstruktionsachsen ihre angezeigte Strecke (loser
+        // Verweis wie der Konstruktionspunkt).
+        CurveSource::OriginAxis(a) => axis_segment(view, AxisSource::Origin(*a), solids),
+        CurveSource::UcsAxis(id, a) => axis_segment(view, AxisSource::Ucs(*id, *a), solids),
+        CurveSource::ConstructionAxis(id) => {
+            axis_segment(view, AxisSource::Construction(*id), solids)
+        }
     }
+}
+
+/// Die Achse `src` als gerade Quelle ([`crate::axes::axis_source_segment`]).
+fn axis_segment(view: &DocView, src: AxisSource, solids: &[&Solid]) -> Option<Source> {
+    crate::axes::axis_source_segment(view.doc, src, view.at, solids).map(segment)
+}
+
+/// Die Strecke `p0`–`p1` als gerade Quelle (Parameter = Weg ab `p0`, wie eine gerade Kante).
+fn segment((p0, p1): (DVec3, DVec3)) -> Source {
+    let len = p0.distance(p1);
+    let dir = if len > 0.0 { (p1 - p0) / len } else { DVec3::X };
+    Source::Curve(Curve::Line { origin: p0, dir }, 0.0, len)
 }
 
 /// Ein Treffer: Punkt, Ziel (Index) und Flächenparameter (Startwert für Nachbarpunkte).
