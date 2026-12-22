@@ -153,6 +153,36 @@ pub fn resolve_face(
     resolve_face_cached(solids, r, tol, &RefCache::new())
 }
 
+/// Wie [`resolve_face`], aber nur Körperindex und Fläche: Trägt genau eine Fläche die Marke, ist
+/// sie es, und ihr Prüfpunkt wird nicht gerechnet (bei einer Fläche mit hunderten Löchern kostet
+/// er über 200 ms). Bei mehreren entscheidet wie dort der Abstand.
+pub(crate) fn find_face(
+    solids: &[&Solid],
+    r: &FaceRef,
+    tol: &Tolerance,
+) -> Result<FoundFace, FeatureError> {
+    let tag = r.tag();
+    let mut tagged = solids.iter().enumerate().flat_map(|(body, s)| {
+        s.faces_with_tag(&tag)
+            .into_iter()
+            .map(move |face| FoundFace { body, face })
+    });
+    if let (Some(only), None) = (tagged.next(), tagged.next()) {
+        return Ok(only);
+    }
+    resolve_face(solids, r, tol).map(|f| FoundFace {
+        body: f.body,
+        face: f.face,
+    })
+}
+
+/// Eine gefundene Fläche ohne Prüfpunkt ([`find_face`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FoundFace {
+    pub(crate) body: usize,
+    pub(crate) face: Id<Face>,
+}
+
 /// Wie [`resolve_face`], mit Prüfpunkten aus `cache`.
 pub(crate) fn resolve_face_cached<'a>(
     solids: &[&'a Solid],

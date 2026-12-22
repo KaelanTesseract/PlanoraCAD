@@ -9,12 +9,12 @@
 
 use crate::error::FeatureError;
 use crate::model::{Document, FeatureId, FeatureKind, FeatureStatus, include_plane_half};
-use crate::plane_rect::SolidMeshes;
+use crate::plane_rect::{SolidExtents, interval};
 use crate::planes::{
     PlaneBase, PointRef, StdAxis, computed_sketch, edge_dependencies, fusion_normal,
     resolve_plane_base, resolve_point, sketch_fusion_normal,
 };
-use crate::refs::{EdgeRef, FaceRef, resolve_edge, resolve_face};
+use crate::refs::{EdgeRef, FaceRef, find_face, resolve_edge};
 use planora_i18n::tr;
 use planora_kernel::boolean::{Containment, face_geom, face_polys, point_in_face_at};
 use planora_kernel::{Curve, Solid, Surface};
@@ -161,18 +161,18 @@ fn invalid(key: String) -> FeatureError {
 }
 
 /// Berechnet die Gerade der Achse aus den sichtbaren Körpern `solids` (rein; die App nutzt es
-/// auch für die Vorschau ihres Fensters, ohne das Dokument zu ändern). Je Aufruf wird jeder
-/// Körper höchstens einmal trianguliert ([`SolidMeshes`]).
+/// auch für die Vorschau ihres Fensters, ohne das Dokument zu ändern). Körper werden
+/// dabei nicht ganz trianguliert ([`SolidExtents`]).
 pub fn compute_axis(
     doc: &Document,
     af: &AxisFeature,
     solids: &[&Solid],
     tol: &Tolerance,
 ) -> Result<AxisLine, FeatureError> {
-    let meshes = SolidMeshes::new(solids);
+    let extents = SolidExtents::new(solids);
     match &af.def {
         AxisDef::Revolved(face) => revolved_axis(face, solids, tol),
-        AxisDef::PerpAtPoint { face, at } => perp_at_point(face, *at, solids, &meshes, tol),
+        AxisDef::PerpAtPoint { face, at } => perp_at_point(face, *at, solids, &extents, tol),
         AxisDef::TwoPlanes(a, b) => {
             let fa = resolve_plane_base(doc, a, solids, tol)?;
             let fb = resolve_plane_base(doc, b, solids, tol)?;
@@ -191,7 +191,7 @@ pub fn compute_axis(
             if dir == DVec3::ZERO {
                 return Err(invalid(tr!("feature-axis-parallel-planes")));
             }
-            let span = two_planes_span(doc, (a, &fa), (b, &fb), (point, dir), &meshes, tol);
+            let span = two_planes_span(doc, (a, &fa), (b, &fb), (point, dir), &extents, tol);
             Ok(AxisLine { point, dir, span })
         }
         AxisDef::TwoPoints(a, b) => {
@@ -220,13 +220,13 @@ pub fn compute_axis(
             // Ursprungs- oder BKS-Ebene, Spec-Festlegung 4) der Fußpunkt ± halbe Kante des
             // gezeichneten Ebenenrechtecks der Körper an dieser Stelle.
             let span = match plane {
-                PlaneBase::Face(r) => resolve_face(solids, r, tol).ok().and_then(|found| {
-                    let mut pts = meshes.points(found.body)?.to_vec();
-                    pts.push(p);
-                    body_span(&pts, foot, dir, PERP_TO_FACE_AXIS_OVERHANG)
+                PlaneBase::Face(r) => find_face(solids, r, tol).ok().and_then(|found| {
+                    let (lo, hi) = extents.interval(found.body, foot, dir)?;
+                    let t = (p - foot).dot(dir);
+                    body_span((lo.min(t), hi.max(t)), PERP_TO_FACE_AXIS_OVERHANG)
                 }),
                 _ => {
-                    let h = meshes.include_half();
+                    let h = extents.include_half();
                     Some((-h, h))
                 }
             };
@@ -245,7 +245,7 @@ fn revolved_axis(
     solids: &[&Solid],
     tol: &Tolerance,
 ) -> Result<AxisLine, FeatureError> {
-    let found = resolve_face(solids, face, tol)?;
+    let found = find_face(solids, face, tol)?;
     let solid = solids[found.body];
     let f = &solid.faces[found.face];
     let (Surface::Cylinder { frame, .. }
@@ -284,11 +284,11 @@ fn perp_at_point(
     face: &FaceRef,
     at: DVec3,
     solids: &[&Solid],
-    meshes: &SolidMeshes,
+    extents: &SolidExtents,
     tol: &Tolerance,
 ) -> Result<AxisLine, FeatureError> {
     let off = || invalid(tr!("feature-axis-point-off-face"));
-    let found = resolve_face(solids, face, tol)?;
+    let found = find_face(solids, face, tol)?;
     let solid = solids[found.body];
     let f = &solid.faces[found.face];
     let (u, v) = match &f.surface {
@@ -314,9 +314,9 @@ fn perp_at_point(
         return Err(off());
     }
     // Strecke: der Körper, zu dem die Fläche gehört, um 0 erweitert.
-    let span = meshes
-        .points(found.body)
-        .and_then(|pts| body_span(pts, point, dir, PERP_AT_POINT_AXIS_OVERHANG));
+    let span = extents
+        .interval(found.body, point, dir)
+        .and_then(|span| body_span(span, PERP_AT_POINT_AXIS_OVERHANG));
     Ok(AxisLine { point, dir, span })
 }
 
@@ -479,24 +479,11 @@ fn with_overhang(lo: f64, hi: f64, p: f64) -> (f64, f64) {
     (lo - over, hi + over)
 }
 
-/// Strecke aus den Punkten `pts` entlang `dir` ab `point`: kleinster und größter Wert, um 0
-/// erweitert, mit Überstand `p`.
-fn body_span(pts: &[DVec3], point: DVec3, dir: DVec3, p: f64) -> Option<(f64, f64)> {
-    let (lo, hi) = interval(pts.iter().copied(), point, dir)?;
+/// Strecke aus dem Bereich `(lo, hi)` eines Körpers entlang der Achse: um 0 erweitert, mit
+/// Überstand `p`.
+fn body_span((lo, hi): (f64, f64), p: f64) -> Option<(f64, f64)> {
     let (lo, hi) = (lo.min(0.0), hi.max(0.0));
     (hi > lo).then(|| with_overhang(lo, hi, p))
-}
-
-/// Kleinster und größter Wert von `(q − point) · dir` über `pts`; `None` ohne endlichen Wert.
-fn interval(pts: impl IntoIterator<Item = DVec3>, point: DVec3, dir: DVec3) -> Option<(f64, f64)> {
-    let (lo, hi) = pts
-        .into_iter()
-        .map(|q| (q - point).dot(dir))
-        .filter(|t| t.is_finite())
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| {
-            (lo.min(t), hi.max(t))
-        });
-    (lo <= hi).then_some((lo, hi))
 }
 
 /// Das Intervall einer Ebene entlang der Geraden: bei einer Körperfläche ihre Netzpunkte, sonst
@@ -506,28 +493,28 @@ fn plane_interval(
     base: &PlaneBase,
     frame: &Frame,
     line: (DVec3, DVec3),
-    meshes: &SolidMeshes,
+    extents: &SolidExtents,
     tol: &Tolerance,
 ) -> Option<(f64, f64)> {
     let (point, dir) = line;
-    let solids = meshes.solids();
+    let solids = extents.solids();
     let anchor = match base {
         PlaneBase::Face(r) => {
-            let found = resolve_face(solids, r, tol).ok()?;
-            let pts = meshes.face_points(found.body, found.face)?;
+            let found = find_face(solids, r, tol).ok()?;
+            let pts = extents.face_points(found.body, found.face)?;
             return interval(pts, point, dir);
         }
         PlaneBase::Standard(_) => None,
         PlaneBase::Ucs(..) => Some(frame.origin),
         PlaneBase::Plane(id) => match &doc.feature(*id)?.kind {
             FeatureKind::Plane(pf) => crate::plane_rect::plane_base_face(&pf.def)
-                .and_then(|r| resolve_face(solids, r, tol).ok())
-                .and_then(|f| meshes.face_points(f.body, f.face))
+                .and_then(|r| find_face(solids, r, tol).ok())
+                .and_then(|f| extents.face_points(f.body, f.face))
                 .and_then(|pts| crate::plane_rect::outline_anchor(&pts)),
             _ => None,
         },
     };
-    let h = meshes.include_half();
+    let h = extents.include_half();
     let c = crate::plane_rect::plane_rect_center(frame, anchor);
     interval(
         [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
@@ -545,7 +532,7 @@ fn two_planes_span(
     a: (&PlaneBase, &Frame),
     b: (&PlaneBase, &Frame),
     (point, dir): (DVec3, DVec3),
-    meshes: &SolidMeshes,
+    extents: &SolidExtents,
     tol: &Tolerance,
 ) -> Option<(f64, f64)> {
     if matches!((a.0, b.0), (PlaneBase::Standard(_), PlaneBase::Standard(_))) {
@@ -560,8 +547,8 @@ fn two_planes_span(
             (-hi, -lo)
         });
     }
-    let ia = plane_interval(doc, a.0, a.1, (point, dir), meshes, tol)?;
-    let ib = plane_interval(doc, b.0, b.1, (point, dir), meshes, tol)?;
+    let ia = plane_interval(doc, a.0, a.1, (point, dir), extents, tol)?;
+    let ib = plane_interval(doc, b.0, b.1, (point, dir), extents, tol)?;
     let (lo, hi) = (ia.0.max(ib.0), ia.1.min(ib.1));
     let (lo, hi) = if lo < hi {
         (lo, hi)
@@ -571,8 +558,8 @@ fn two_planes_span(
     let (mut lo, mut hi) = with_overhang(lo, hi, TWO_PLANES_AXIS_OVERHANG);
     if let (PlaneBase::Face(ra), PlaneBase::Face(rb)) = (a.0, b.0) {
         let bounds = [ra, rb].into_iter().filter_map(|r| {
-            let found = resolve_face(meshes.solids(), r, tol).ok()?;
-            meshes.bounds(found.body)
+            let found = find_face(extents.solids(), r, tol).ok()?;
+            extents.bounds(found.body)
         });
         let (blo, bhi) = bounds.reduce(|(l, h), (l2, h2)| (l.min(l2), h.max(h2)))?;
         let min_len = TWO_FACES_MIN_PER_BOX_EDGE * (bhi - blo).max_element();

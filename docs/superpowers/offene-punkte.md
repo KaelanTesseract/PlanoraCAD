@@ -4950,3 +4950,6 @@ Stand: 2026-12-22. Spec: `specs/2026-12-22-tp7-achsstrecken-design.md`. Die Stre
 - **Browserbaum:** Konstruktionsachsen sind (wie Konstruktionspunkte) dort nicht als Quelle für Einbeziehen und „Auf Fläche projizieren“ wählbar.
 - **Auf eine Körperfläche projizierte Achse** wird eine angenäherte Kurve (Spline), keine exakte Linie.
 - **Schnittkurve** nimmt Achsen nicht als Quelle (Fusion-Verhalten ungeprüft).
+- **Tempo an Freiformkörpern (Handtest):** Die Länge der Achse wird ohne ganzes Netz gerechnet (`SolidExtents`; Freiformplatte mit 490 Flächen: 1,8 s → 0,06 s). Vernetzt wird nur noch eine gekrümmte Fläche, deren Hülle über den Körperrand ragt. Bei stark beschnittenen Freiformflächen, deren Kontrollpunkte weit über den Körper reichen, kann der Klick weiter dauern.
+- **Klick auf den Lochrand (Handtest, schon vorher so):** „Achse lotrecht an Punkt“ meldet „Der Punkt liegt nicht auf der Fläche“, obwohl die Fläche markiert ist (vermutlich trifft der Klick das Sehnennetz knapp innerhalb des Lochs).
+- **Verdeckte Skizzenlinie (Handtest, schon vorher so):** Bei „Auf Fläche projizieren“ fängt eine Linie einer früheren Skizze hinter der Fläche den Klick auf die Fläche ab.

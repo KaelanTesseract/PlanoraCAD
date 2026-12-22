@@ -446,7 +446,7 @@ fn circle_edge_of_a_body_spans_the_radius() {
     assert_segment(&l, (v(0.0, 0.0, 15.0), v(0.0, 0.0, 25.0)));
 }
 
-/// Messung (Gesamtreview, Important 2): `compute_axis` trianguliert je Körper höchstens einmal.
+/// Messung (Gesamtreview, Important 2): `compute_axis` kostet höchstens ein Netz je Körper.
 /// „Lotrecht an Punkt“ und „Lotrecht zur Fläche“ (Ursprungsebene, halbe Ebenenkante) an einer
 /// großen Kugel kosten je Aufruf höchstens so viel wie ein Netz des Körpers (Median aus 21
 /// Läufen, Release; Grenze 1,5 × Netz + 1 ms); „Zwei Ebenen“ (Zylinderdeckfläche und XZ) ein
