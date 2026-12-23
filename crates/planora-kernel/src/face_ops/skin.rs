@@ -3,10 +3,13 @@
 use super::carrier::feet;
 use crate::blend::chain::leaving_direction;
 use crate::boolean::uv::{FaceAccel, point_in_face_at_with};
-use crate::boolean::{Containment, FaceGeom, Location, Seg, face_box, solid_contains, solid_faces};
+use crate::boolean::{
+    Containment, FaceGeom, Location, Prefilter, Seg, face_box, solid_contains_in, solid_faces,
+};
+use crate::geometry::Curve;
 use crate::ids::Id;
 use crate::topology::{Face, Solid, edge_uses};
-use planora_math::{DVec3, Tolerance};
+use planora_math::{DVec3, TAU, Tolerance};
 
 /// Seite, auf der die Wand entsteht.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,7 +44,9 @@ struct VertexRule {
 /// Abstandsregel für einen Körper. Behaltene Flächen haben den Versatz `t`, entfernte 0.
 pub struct SkinRule {
     faces: Vec<FaceGeom>,
-    accel: Vec<FaceAccel>,
+    pre: Prefilter,
+    /// Breite des Streifens am Rand, in dem das Randpolygon ungenau ist (0: nur Geraden).
+    bands: Vec<f64>,
     boxes: Vec<(DVec3, DVec3)>,
     kept: Vec<bool>,
     edges: Vec<EdgeRule>,
@@ -52,8 +57,40 @@ pub struct SkinRule {
     tol: Tolerance,
 }
 
+/// Sinus des Kantenwinkels, unter dem ein Übergang als glatt gilt (0,5° wie `CHAIN_ANGLE`).
+const SMOOTH_SIN: f64 = 0.008_727;
+
+/// So weit (Vielfaches der größten Wandtiefe an der Kante) wirkt der schräge Rand. Über 1, damit
+/// auch die Ecken zwischen zwei schrägen Rändern gefüllt sind.
+const RIM_REACH: f64 = 1.5;
+
 /// Spielraum (Kosinus), in dem ein Fußpunkt noch als lotrecht zur Kante gilt.
 const FOOT_SLACK: f64 = 1e-6;
+
+/// Größte Abweichung des Randpolygons (Schritte von 5°) von den Bögen des Randes, reichlich
+/// bemessen: der Pfeil `r·(1 − cos 2,5°)` mit `r` = Diagonale des Hüllquaders.
+fn rim_band(g: &FaceGeom, (lo, hi): &(DVec3, DVec3)) -> f64 {
+    let straight = |s: &Seg| matches!(s.curve, Curve::Line { .. });
+    if g.loops.iter().flatten().all(straight) {
+        return 0.0;
+    }
+    1e-3 * (*hi - *lo).length()
+}
+
+/// Wie [`Seg::closest`], auf Kreisen aber gerechnet statt gesucht: Nahe der Kreisachse ist der
+/// Abstand fast überall gleich, die Suche fände dort nur ungefähr den Lotfußpunkt.
+fn closest(s: &Seg, p: DVec3) -> (f64, f64) {
+    if let Curve::Circle { .. } = &s.curve {
+        let (lo, hi) = (s.t0.min(s.t1), s.t0.max(s.t1));
+        let t = lo + (s.curve.project(p) - lo).rem_euclid(TAU);
+        if t <= hi {
+            return ((t - s.t0) / (s.t1 - s.t0), s.curve.point(t).distance(p));
+        }
+        let (a, b) = (s.start().distance(p), s.end().distance(p));
+        return if a <= b { (0.0, a) } else { (1.0, b) };
+    }
+    s.closest(p)
+}
 
 impl SkinRule {
     pub fn new(
@@ -109,9 +146,19 @@ impl SkinRule {
             })
             .filter(|v| !v.faces.is_empty())
             .collect();
+        let boxes: Vec<_> = faces.iter().map(|g| face_box(g, tol)).collect();
         SkinRule {
-            boxes: faces.iter().map(|g| face_box(g, tol)).collect(),
-            accel: faces.iter().map(|_| FaceAccel::new()).collect(),
+            pre: Prefilter::with_accel(
+                &faces,
+                boxes.clone(),
+                faces.iter().map(|_| FaceAccel::new()).collect(),
+            ),
+            bands: faces
+                .iter()
+                .zip(&boxes)
+                .map(|(g, b)| rim_band(g, b))
+                .collect(),
+            boxes,
             kept: ids.iter().map(|f| !removed.contains(f)).collect(),
             faces,
             edges,
@@ -131,9 +178,21 @@ impl SkinRule {
         }
     }
 
+    /// Der gesuchte Körper: der Hohlraum (`Inside`) bzw. der Körper samt Mantel (`Outside`).
+    pub(crate) fn body(&self, p: DVec3) -> bool {
+        match self.side {
+            Side::Inside => self.contains(p),
+            Side::Outside => self.blocked(p) || self.is_in_solid(p),
+        }
+    }
+
+    pub(crate) fn is_in_solid(&self, p: DVec3) -> bool {
+        self.in_solid(p) == Some(true)
+    }
+
     /// Liegt `p` im Körper? `None` auf der Haut.
     fn in_solid(&self, p: DVec3) -> Option<bool> {
-        match solid_contains(&self.faces, p, &self.tol) {
+        match solid_contains_in(&self.faces, Some(&self.pre), p, &self.tol) {
             Ok(Location::Inside) => Some(true),
             Ok(Location::Outside) => Some(false),
             Ok(Location::OnBoundary) | Err(_) => None,
@@ -142,7 +201,7 @@ impl SkinRule {
 
     /// Schließt eine Bedingung aus §5.1 den Punkt aus (liegt er „in der Wand“)?
     fn blocked(&self, p: DVec3) -> bool {
-        self.near_face(p) || self.near_edge(p) || self.near_vertex(p)
+        self.near_face(p) || self.near_edge(p) || self.near_vertex(p) || self.near_rim(p)
     }
 
     /// Außennormale der Fläche `i` am Flächenpunkt `q`, zur betrachteten Seite gedreht.
@@ -174,23 +233,61 @@ impl SkinRule {
                 return false;
             }
             let (lo, hi) = self.boxes[i];
-            if (p.clamp(lo, hi) - p).length() >= self.t {
+            // Der Quader einer Fläche mit Freiformkante ist nicht sicher; der Streifen deckt sie.
+            if (p.clamp(lo, hi) - p).length() >= self.t + self.bands[i] {
                 return false;
             }
             feet(&f.surface, p).into_iter().any(|q| {
                 (p - q).length() < self.t
                     && (p - q).dot(self.toward(i, q)) >= 0.0
-                    && point_in_face_at_with(f, &self.accel[i], q, f.surface.project(q), &self.tol)
-                        == Containment::Inside
+                    && self.foot_in_face(i, q)
             })
         })
     }
 
-    /// Scharfe Regel: näher an **allen** Trägern als deren Versatz (entfernte Fläche: 0).
+    /// Liegt der Fußpunkt `q` im Inneren der Fläche `i` (nicht auf ihrem Rand)?
+    ///
+    /// Das Randpolygon des üblichen Tests folgt Bögen nur in Schritten von 5°. Dicht am Rand
+    /// entscheidet deshalb die Seite des nächsten Randstücks.
+    fn foot_in_face(&self, i: usize, q: DVec3) -> bool {
+        let f = &self.faces[i];
+        let band = self.bands[i];
+        let mut near: Option<(f64, &Seg, f64)> = None;
+        if band > 0.0 {
+            for s in f.loops.iter().flatten() {
+                if s.surely_beyond(q, band) {
+                    continue;
+                }
+                let (at, dist) = closest(s, q);
+                if dist <= band && near.is_none_or(|n| dist < n.0) {
+                    near = Some((dist, s, at));
+                }
+            }
+        }
+        // An einem Eckpunkt ist die Seite nicht eindeutig; dort bleibt es beim Polygon.
+        if let Some((dist, s, at)) = near
+            && at > 0.0
+            && at < 1.0
+        {
+            let (u, v) = f.surface.project(q);
+            let n = f.surface.normal(u, v) * if f.same_sense { 1.0 } else { -1.0 };
+            return dist > self.tol.linear && n.cross(s.tangent_at(at)).dot(q - s.at(at)) > 0.0;
+        }
+        point_in_face_at_with(f, self.pre.face_accel(i), q, f.surface.project(q), &self.tol)
+            == Containment::Inside
+    }
+
+    /// Scharfe Regel: näher an **allen** Trägern als deren Versatz (entfernte Fläche: 0), und vor
+    /// jedem behaltenen Träger, nicht dahinter.
     fn in_mitre(&self, faces: &[usize], p: DVec3) -> bool {
-        faces
-            .iter()
-            .all(|&i| self.depth(i, p) < if self.kept[i] { self.t } else { 0.0 })
+        faces.iter().all(|&i| {
+            let d = self.depth(i, p);
+            if self.kept[i] {
+                d >= -self.tol.linear && d < self.t
+            } else {
+                d < 0.0
+            }
+        })
     }
 
     /// Gilt an dieser Kante oder Ecke der runde Abstand?
@@ -204,7 +301,7 @@ impl SkinRule {
             if e.faces.is_empty() || (!round && !self.in_mitre(&e.faces, p)) {
                 return false;
             }
-            let (f, dist) = e.seg.closest(p);
+            let (f, dist) = closest(&e.seg, p);
             if (round && dist >= self.t) || dist <= self.tol.linear {
                 return false;
             }
@@ -242,6 +339,34 @@ impl SkinRule {
                     .then(|| outward.cross(along))
             })
             .collect()
+    }
+
+    /// Schräger Rand: Endet eine behaltene Fläche an einer entfernten in einem stumpfen Winkel,
+    /// reicht ihre Wand über das Lot am Rand hinaus bis zur entfernten Fläche.
+    fn near_rim(&self, p: DVec3) -> bool {
+        self.edges.iter().any(|e| {
+            let [i, j] = e.faces[..] else { return false };
+            let (kept, gone) = match (self.kept[i], self.kept[j]) {
+                (true, false) => (i, j),
+                (false, true) => (j, i),
+                _ => return false,
+            };
+            let depth = self.depth(kept, p);
+            if depth <= 0.0 || depth >= self.t || self.depth(gone, p) <= 0.0 {
+                return false;
+            }
+            let (f, dist) = closest(&e.seg, p);
+            let (q, t) = (e.seg.at(f), e.seg.tangent_at(f));
+            let (n, m) = (self.toward(kept, q), self.toward(gone, q));
+            // Sinus des Kantenwinkels; glatte Übergänge haben einen lotrechten Rand.
+            let sin = n.cross(m).length();
+            if sin < SMOOTH_SIN || dist > RIM_REACH * self.t / sin {
+                return false;
+            }
+            self.inward_directions(kept, q, t, n)
+                .into_iter()
+                .all(|w| w.dot(m) > 0.0 && (p - q).dot(w) <= FOOT_SLACK * dist)
+        })
     }
 
     fn near_vertex(&self, p: DVec3) -> bool {

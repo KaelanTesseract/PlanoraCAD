@@ -208,3 +208,26 @@ fn tangent_faces_follow_smooth_edges() {
     let side = face_at(&s, v3(40.0, 15.0, 10.0), DVec3::X);
     assert_eq!(tangent_faces(&s, side, &tol()), vec![side]);
 }
+
+/// Eine Ecke am Bohrungsrand sperrt nichts, was hinter der Bohrungswand liegt.
+#[test]
+fn corner_does_not_reach_behind_a_face() {
+    let bore = k()
+        .extrude(
+            &Profile {
+                outer: ProfileLoop::circle(DVec2::new(20.0, 15.0), 4.0),
+                holes: vec![],
+            },
+            &Frame {
+                origin: v3(0.0, 0.0, -5.0),
+                ..Frame::WORLD
+            },
+            30.0,
+        )
+        .unwrap();
+    let s = k().boolean(&quader(), &bore, BoolOp::Difference).unwrap();
+    let r = SkinRule::new(&s, &[], 5.0, Side::Outside, Corner::Sharp, &tol());
+    // Auf der Höhe der Naht (y = 15), knapp außerhalb der Wand vor x = 40.
+    assert!(!r.contains(v3(45.001, 15.0, -4.9999)));
+    assert!(r.contains(v3(44.999, 15.0, -4.9)));
+}

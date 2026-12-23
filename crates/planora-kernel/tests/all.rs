@@ -136,6 +136,10 @@ mod roots;
 mod section_cone;
 #[path = "seg_closest.rs"]
 mod seg_closest;
+#[path = "shell_fusion.rs"]
+mod shell_fusion;
+#[path = "shell_timing.rs"]
+mod shell_timing;
 #[path = "spindle_project.rs"]
 mod spindle_project;
 #[path = "spindle_torus.rs"]

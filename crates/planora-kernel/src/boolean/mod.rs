@@ -1,7 +1,7 @@
 //! Boolesche Operationen (Vereinigen, Abziehen, Schneiden) für Körper mit analytischen Flächen.
 
 mod breaks;
-mod budget;
+pub(crate) mod budget;
 mod classify;
 mod compare;
 mod contact;
@@ -27,11 +27,11 @@ pub use budget::{
     CancelAtCheckGuard, MAX_FREEFORM_EVALUATIONS, cancel_at_check_for_tests, cancelled,
     checks_for_tests, too_expensive,
 };
-pub(crate) use classify::interior_point;
 pub use classify::{
     Class, Location, classify_region, edge_probe_point, face_probe_point, solid_contains,
     solid_faces,
 };
+pub(crate) use classify::{Prefilter, interior_point, solid_contains_in};
 pub use compare::{LegacyPathsGuard, legacy_paths_for_tests};
 pub use contact::{ContactReport, coincident_contacts, coincident_contacts_cancellable};
 pub use error::{BoolOp, BooleanError};

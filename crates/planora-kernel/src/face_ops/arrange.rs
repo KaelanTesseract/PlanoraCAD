@@ -62,6 +62,7 @@ pub fn arrange(
 
     let mut pieces: Vec<Piece> = Vec::new();
     for (i, face) in faces.iter().enumerate() {
+        crate::boolean::budget::check()?;
         let probe = Probe { face, inside, tol };
         // Wo eine glatte Kante diesen Träger trifft, berühren sich seine Schnittkurven.
         let touch = touch_points(&all_extras, face, tol);

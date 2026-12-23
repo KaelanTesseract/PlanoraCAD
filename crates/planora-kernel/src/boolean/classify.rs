@@ -137,6 +137,11 @@ impl Prefilter {
         }
     }
 
+    /// Hilfen für Punkt-in-Fläche der Fläche `i`.
+    pub(crate) fn face_accel(&self, i: usize) -> &FaceAccel {
+        &self.accel[i]
+    }
+
     /// Index über die Flächenquader (für die Weitergabe der Lage, [`super::propagate`]).
     pub(super) fn index(&self) -> &BoxIndex {
         &self.faces
@@ -192,7 +197,7 @@ impl Prefilter {
     }
 }
 
-type Pre<'a> = Option<&'a Prefilter>;
+pub(crate) type Pre<'a> = Option<&'a Prefilter>;
 
 /// Liegt `p` im Quader `b`?
 pub(super) fn in_box(b: &(DVec3, DVec3), p: DVec3) -> bool {
@@ -531,15 +536,26 @@ pub fn solid_contains(
     p: DVec3,
     tol: &Tolerance,
 ) -> Result<Location, BooleanError> {
+    solid_contains_in(other, None, p, tol)
+}
+
+/// Wie [`solid_contains`], mit den Hilfen `pre` zum Körper (für viele Punkte gegen denselben
+/// Körper). Das Ergebnis ist dasselbe.
+pub(crate) fn solid_contains_in(
+    other: &[FaceGeom],
+    pre: Pre,
+    p: DVec3,
+    tol: &Tolerance,
+) -> Result<Location, BooleanError> {
     if !p.is_finite() {
         return Err(BooleanError::InvalidInput(tr!(
             "kernel-boolean-point-not-finite"
         )));
     }
-    if on_surface(other, p, tol).is_some() {
+    if on_surface_face(other, pre, p, tol).is_some() {
         return Ok(Location::OnBoundary);
     }
-    Ok(if cast_all(other, None, p, tol)? {
+    Ok(if cast_all(other, pre, p, tol)? {
         Location::Inside
     } else {
         Location::Outside
