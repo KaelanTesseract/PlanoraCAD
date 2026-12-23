@@ -451,7 +451,6 @@ Die Schale steht in der Zeitleiste und lässt sich dort bearbeiten, unterdrücke
 - Freiformflächen (etwa aus STEP-Dateien) lassen sich noch nicht aushöhlen.
 - „Abgerundet“ geht nur an geraden Kanten und Kreiskanten.
 - Ein Körper, der schon einen geschlossenen Hohlraum hat, wird abgelehnt. Ein offener lässt sich nochmals aushöhlen.
-- Sehr flache Bögen (Radius ab etwa dem 800-Fachen der Dicke) können mit einer Meldung scheitern.
 
 ## Netz-Austausch (Export und Import)
 

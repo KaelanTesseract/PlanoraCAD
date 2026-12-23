@@ -148,3 +148,37 @@ fn ellipse_edge_far_away() {
         assert!((v - here).abs() <= 1e-6 * here, "{i}: {v} {here}");
     }
 }
+
+/// Dünne Wand an einem sehr flachen Bogen (R 1000), nach außen und innen gewölbt, oben offen.
+#[test]
+fn thin_wall_along_a_very_flat_arc() {
+    let (w, h, z, radius) = (100.0_f64, 60.0_f64, 20.0_f64, 1000.0_f64);
+    let half = 0.5 * w;
+    for sign in [1.0, -1.0] {
+        let cy = h - sign * (radius * radius - half * half).sqrt();
+        // Fläche des Profils, Seiten, Boden und Bogen um `t` nach innen versetzt.
+        let area = |t: f64| {
+            let (r, x) = (radius - sign * t, half - t);
+            let rise = (r * r - x * x).sqrt();
+            2.0 * x * (cy + sign * rise - t) + sign * (r * r * (x / r).asin() - x * rise)
+        };
+        let p = DVec2::new;
+        let profile = ProfileLoop {
+            start: p(0.0, 0.0),
+            segments: vec![
+                Segment::Line { to: p(w, 0.0) },
+                Segment::Line { to: p(w, h) },
+                Segment::Arc {
+                    center: p(half, cy),
+                    sweep: sign * 2.0 * (half / radius).asin(),
+                },
+                Segment::Line { to: p(0.0, 0.0) },
+            ],
+        };
+        let s = extrude_at(profile, 0.0, z);
+        for t in [0.2, 0.5, 1.0, 1.2, 2.0] {
+            let want = area(0.0) * z - area(t) * (z - t);
+            check(&s, &inside(&[top(&s)], t), &[(want, 11)]);
+        }
+    }
+}

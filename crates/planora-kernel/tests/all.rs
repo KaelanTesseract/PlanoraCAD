@@ -50,6 +50,8 @@ mod boolean_cancel;
 mod boolean_cone_sphere;
 #[path = "boolean_cross_hole.rs"]
 mod boolean_cross_hole;
+#[path = "boolean_flat_arc.rs"]
+mod boolean_flat_arc;
 #[path = "boolean_gap_stress.rs"]
 mod boolean_gap_stress;
 #[path = "boolean_thin_wall.rs"]
