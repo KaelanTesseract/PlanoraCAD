@@ -156,6 +156,8 @@ mod selection_sets;
 mod shape_comb;
 #[path = "sheet_info.rs"]
 mod sheet_info;
+#[path = "shell_feature.rs"]
+mod shell_feature;
 #[path = "sketch_display.rs"]
 mod sketch_display;
 #[path = "sketch_dxf.rs"]

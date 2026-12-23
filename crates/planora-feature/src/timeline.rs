@@ -663,6 +663,7 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
     match kind {
         FeatureKind::Boolean { target, tool, .. } => vec![target, tool],
         FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![body],
+        FeatureKind::Shell(s) => s.targets.iter_mut().map(|t| &mut t.body).collect(),
         FeatureKind::Extrude {
             options: Some(o), ..
         } if o.op != crate::extrude_options::BodyOp::NewBody => match &mut o.participants {
@@ -696,6 +697,7 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
 /// Die Körperbezüge einer Art in derselben Reihenfolge wie [`body_refs_mut`].
 pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
     match kind {
+        FeatureKind::Shell(s) => s.bodies(),
         FeatureKind::Boolean { target, tool, .. } => vec![*target, *tool],
         FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![*body],
         FeatureKind::Extrude {

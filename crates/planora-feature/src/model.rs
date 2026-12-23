@@ -655,6 +655,8 @@ pub enum FeatureKind {
         art: BlendArt,
         tangentenkette: bool,
     },
+    /// Schale (TP 13): höhlt Körper aus und ersetzt sie.
+    Shell(crate::shell::ShellSpec),
     /// Eingelesenes Netz („Netz-Körper“, Spec §6, Plan P10): Verweis in die Netztabelle des
     /// Dokuments und Lage (erst skalieren, dann drehen, dann verschieben). Erzeugt keinen
     /// Kernel-Körper.
@@ -698,6 +700,7 @@ impl FeatureKind {
             FeatureKind::Boolean { .. } => tr!("feature-label-boolean"),
             FeatureKind::Move { .. } => tr!("feature-label-move"),
             FeatureKind::Verrunden { art, .. } => art.label(),
+            FeatureKind::Shell(_) => tr!("feature-label-shell"),
             FeatureKind::MeshBody { .. } => tr!("feature-label-mesh"),
             FeatureKind::StepBody { .. } => tr!("feature-label-step"),
             FeatureKind::Plane(_) => tr!("feature-label-plane"),
@@ -767,6 +770,7 @@ impl FeatureKind {
                 }
                 d
             }
+            FeatureKind::Shell(s) => s.dependencies(),
             FeatureKind::Plane(p) => p.dependencies(),
             FeatureKind::Axis(a) => a.dependencies(),
             FeatureKind::Point(p) => p.dependencies(),
@@ -822,6 +826,7 @@ impl FeatureKind {
         match self {
             FeatureKind::Boolean { target, tool, .. } => vec![*target, *tool],
             FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![*body],
+            FeatureKind::Shell(s) => s.bodies(),
             FeatureKind::Sketch(_)
             | FeatureKind::Box { .. }
             | FeatureKind::Cylinder { .. }
@@ -841,9 +846,10 @@ impl FeatureKind {
     }
 
     /// Eine Extrusion oder Drehung mit Verbinden, Ausschneiden oder Schnittmenge (Spec §6): Sie
-    /// verrechnet ihre Werkzeuge mit vorhandenen Körpern und ersetzt diese.
+    /// verrechnet ihre Werkzeuge mit vorhandenen Körpern und ersetzt diese. Ebenso die Schale:
+    /// Auch sie hat einen Platz je beteiligtem Körper und feste Kennungen für weitere Stücke.
     pub fn combines_bodies(&self) -> bool {
-        self.combine_data().is_some()
+        matches!(self, FeatureKind::Shell(_)) || self.combine_data().is_some()
     }
 
     /// Operation und Beteiligte einer Extrusion oder eines Drehens mit Operation ≠ „Neuer

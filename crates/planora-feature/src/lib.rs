@@ -43,6 +43,7 @@ pub mod refs;
 mod revolve_build;
 pub mod revolve_options;
 pub mod selection_sets;
+pub mod shell;
 mod sketch_display;
 pub mod sketch_dxf;
 pub mod sketch_groups;
@@ -168,6 +169,7 @@ pub use revolve_options::{
 pub use selection_sets::{
     MAX_SELECTION_SET_NAME_CHARS, SelectionSet, SelectionSetId, SelectionSets, SetItem,
 };
+pub use shell::{MAX_SHELL_PICKS, ShellDirection, ShellKind, ShellSpec, ShellTarget};
 pub use sketch_dxf::{SketchDxfError, SketchDxfOptions, sketch_dxf};
 pub use sketch_groups::{GroupItem, SketchGroup, SketchGroupId, SketchGroups};
 pub use snapshot::{RestoreKind, Snapshot, SnapshotFeature, mesh_validations};

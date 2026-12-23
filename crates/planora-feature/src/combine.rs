@@ -561,7 +561,7 @@ fn lumps(kernel: &AnalyticKernel, s: &Solid) -> usize {
 /// übrigen dahinter); tauschen zwei Stücke desselben Körpers ihre Größenfolge, tauschen sie
 /// auch ihre Kennung (vermerkt in offene-punkte.md). Bei einem Zusammenstoß innerhalb des
 /// Features weicht sie auf die nächste freie Zahl aus.
-fn piece_key(id: FeatureId, owner: BodyKey, n: usize, taken: &[BodyKey]) -> BodyKey {
+pub(crate) fn piece_key(id: FeatureId, owner: BodyKey, n: usize, taken: &[BodyKey]) -> BodyKey {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let words = [id.0, owner.feature, u64::from(owner.index), n as u64];
     for w in words {
@@ -662,7 +662,7 @@ impl Document {
                 }
                 out
             }
-            _ => Vec::new(),
+            _ => f.kind.consumed_bodies(),
         }
     }
 
@@ -673,7 +673,11 @@ impl Document {
         if !f.kind.combines_bodies() {
             return None;
         }
-        let res = f.result.as_ref()?;
+        let Some(res) = f.result.as_ref() else {
+            // Nur die Schale kennt ihre Plätze schon ohne Rechnung (ein Körper je Ziel).
+            let bodies = f.kind.consumed_bodies();
+            return bodies.get(r.index).map(|b| Owner::Participant(*b));
+        };
         if let Some(p) = res.participants.get(r.index) {
             return Some(Owner::Participant(*p));
         }

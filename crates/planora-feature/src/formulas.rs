@@ -76,13 +76,16 @@ pub enum FieldKey {
     VersatzX,
     VersatzY,
     VersatzZ,
+    /// Innere und äußere Dicke der Schale (mm, TP 13; ab Format 46).
+    InnereDicke,
+    AeussereDicke,
 }
 
 /// Formeln eines Features: Feld → Formeltext.
 pub type Formulas = BTreeMap<FieldKey, String>;
 
 impl FieldKey {
-    const ALL: [FieldKey; 27] = [
+    const ALL: [FieldKey; 29] = [
         FieldKey::Breite,
         FieldKey::Tiefe,
         FieldKey::Hoehe,
@@ -110,6 +113,8 @@ impl FieldKey {
         FieldKey::VersatzX,
         FieldKey::VersatzY,
         FieldKey::VersatzZ,
+        FieldKey::InnereDicke,
+        FieldKey::AeussereDicke,
     ];
 
     /// Schlüssel in der Projektdatei.
@@ -142,6 +147,8 @@ impl FieldKey {
             FieldKey::VersatzX => "versatz_x",
             FieldKey::VersatzY => "versatz_y",
             FieldKey::VersatzZ => "versatz_z",
+            FieldKey::InnereDicke => "innere_dicke",
+            FieldKey::AeussereDicke => "aeussere_dicke",
         }
     }
 
@@ -183,6 +190,17 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
             // Die Punkte der variablen Rundung bleiben ohne Formeln (Spec §4a.2).
             BlendArt::RundungVariabel { .. } => Vec::new(),
         },
+        // Nur die Dicken, die in dieser Richtung gelten (wie im Fenster).
+        FeatureKind::Shell(s) => {
+            let mut keys = Vec::new();
+            if s.uses_inside() {
+                keys.push(InnereDicke);
+            }
+            if s.uses_outside() {
+                keys.push(AeussereDicke);
+            }
+            keys
+        }
         // Konstruktionsebenen: das Zahlenfeld der Methode, dazu der Versatz, wo es ihn gibt (TP 7). Entlang Pfad
         // ist der Wert je nach Ausdehnung ein Anteil (eigener Schlüssel ohne Einheit) oder eine
         // Länge; bei „Auf Objekt“ hat er kein Feld.
@@ -269,6 +287,8 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
         (_, FieldKey::VersatzX) => tr!("ucs-field-offset-x"),
         (_, FieldKey::VersatzY) => tr!("ucs-field-offset-y"),
         (_, FieldKey::VersatzZ) => tr!("ucs-field-offset-z"),
+        (_, FieldKey::InnereDicke) => tr!("shell-field-inside"),
+        (_, FieldKey::AeussereDicke) => tr!("shell-field-outside"),
     }
 }
 
@@ -354,6 +374,11 @@ macro_rules! field_table {
                 Y => Some($($r)+ offset.y),
                 Z => Some($($r)+ offset.z),
                 Massstab => Some($($r)+ *scale),
+                _ => None,
+            },
+            FeatureKind::Shell(s) => match $key {
+                InnereDicke => Some($($r)+ s.inside),
+                AeussereDicke => Some($($r)+ s.outside),
                 _ => None,
             },
             FeatureKind::Verrunden { art, .. } => match (art, $key) {

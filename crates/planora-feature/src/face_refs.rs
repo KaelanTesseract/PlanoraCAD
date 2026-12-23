@@ -132,6 +132,11 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
                 edge(e, out);
             }
         }
+        FeatureKind::Shell(s) => {
+            for t in &mut s.targets {
+                t.faces.iter_mut().for_each(&mut *out);
+            }
+        }
         FeatureKind::Plane(p) => match &mut p.def {
             PlaneDef::Offset { base: b, to, .. } => {
                 base(b, out);
