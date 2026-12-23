@@ -1,20 +1,22 @@
 //! Gewindebibliothek: genormte Größen, Bezeichnungen, Klassen und mittlere Maße.
 //! Reine Zahlen und Formeln; die Quellen stehen im Kopf der Datei je Gewindefamilie.
 
+mod inch;
 mod iso;
+mod pipe;
 
 /// Gewindefamilie.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ThreadStandard {
     /// ISO metrisch (ISO 261, ISO 965).
     IsoMetric,
-    /// Unified (UNC/UNF).
+    /// Unified (UNC, UNF, UNEF; ASME B1.1).
     Unified,
-    /// Zylindrisches Rohrgewinde.
+    /// Zylindrisches Rohrgewinde G (ISO 228-1).
     PipeParallel,
-    /// Kegeliges Rohrgewinde NPT.
+    /// Kegeliges Rohrgewinde NPT (ASME B1.20.1).
     Npt,
-    /// Kegeliges Rohrgewinde Rc.
+    /// Kegeliges Rohrgewinde Rc (ISO 7-1).
     RcTaper,
 }
 
@@ -35,6 +37,15 @@ pub struct ThreadDims {
     pub pitch: f64,
 }
 
+/// Kegeliges Innengewinde: Kernloch, nutzbare Länge, Steigung in mm; halber Kegelwinkel in Grad.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TaperDims {
+    pub drill: f64,
+    pub useful_length: f64,
+    pub pitch: f64,
+    pub half_angle: f64,
+}
+
 /// Familien für zylindrische (`tapered = false`) oder kegelige Gewinde.
 pub fn standards(tapered: bool) -> &'static [ThreadStandard] {
     use ThreadStandard::*;
@@ -49,7 +60,10 @@ pub fn standards(tapered: bool) -> &'static [ThreadStandard] {
 pub fn sizes(s: ThreadStandard) -> &'static [ThreadSize] {
     match s {
         ThreadStandard::IsoMetric => iso::SIZES,
-        _ => &[],
+        ThreadStandard::Unified => inch::SIZES,
+        ThreadStandard::PipeParallel => pipe::G_SIZES,
+        ThreadStandard::Npt => pipe::NPT_SIZES,
+        ThreadStandard::RcTaper => pipe::RC_SIZES,
     }
 }
 
@@ -57,7 +71,8 @@ pub fn sizes(s: ThreadStandard) -> &'static [ThreadSize] {
 pub fn designations(s: ThreadStandard, size: &str) -> Vec<String> {
     match s {
         ThreadStandard::IsoMetric => iso::designations(size),
-        _ => Vec::new(),
+        ThreadStandard::Unified => inch::designations(size),
+        _ => pipe::designations(s, size),
     }
 }
 
@@ -65,7 +80,10 @@ pub fn designations(s: ThreadStandard, size: &str) -> Vec<String> {
 pub fn classes(s: ThreadStandard, internal: bool) -> &'static [&'static str] {
     match s {
         ThreadStandard::IsoMetric => iso::classes(internal),
-        _ => &[],
+        ThreadStandard::Unified => inch::classes(internal),
+        ThreadStandard::PipeParallel => pipe::g_classes(internal),
+        // Kegelige Gewinde haben keine Toleranzklasse zur Wahl.
+        ThreadStandard::Npt | ThreadStandard::RcTaper => &[],
     }
 }
 
@@ -78,6 +96,18 @@ pub fn dims(
 ) -> Option<ThreadDims> {
     match s {
         ThreadStandard::IsoMetric => iso::dims(designation, class, internal),
+        ThreadStandard::Unified => inch::dims(designation, class, internal),
+        ThreadStandard::PipeParallel => pipe::g_dims(designation, class, internal),
+        ThreadStandard::Npt | ThreadStandard::RcTaper => None,
+    }
+}
+
+/// Maße eines kegeligen Innengewindes; `None` bei zylindrischer Familie oder unbekannter
+/// Bezeichnung.
+pub fn taper_dims(s: ThreadStandard, designation: &str) -> Option<TaperDims> {
+    match s {
+        ThreadStandard::Npt => pipe::npt_dims(designation),
+        ThreadStandard::RcTaper => pipe::rc_dims(designation),
         _ => None,
     }
 }

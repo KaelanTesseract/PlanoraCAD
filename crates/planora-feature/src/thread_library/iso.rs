@@ -4,14 +4,18 @@
 //! - Durchmesser und Steigungen: ISO 261:1998, Tabelle 2, als IS 4218 (Part 2):2001,
 //!   https://law.resource.org/pub/in/bis/S01/is.4218.2.2001.pdf
 //! - es (Lage g), TD1, Td: ISO 965-1:2013, Tabellen 1 bis 3, öffentliche Vorschau
-//!   https://cdn.standards.iteh.ai/catalog/standards/sist/7569b74a-66b1-4c25-b2d4-70cac97b2741/iso-965-1-2013
+//!   https://standards.iteh.ai/catalog/standards/sist/7569b74a-66b1-4c25-b2d4-70cac97b2741/iso-965-1-2013
+//!   (Katalogseite, Inhalt per Skript geladen; die frühere Adresse unter cdn.standards.iteh.ai
+//!   liefert 404). Der erste Durchmesserbereich der Tabellen beginnt „über 0,99 bis 1,4“, frei
+//!   lesbar in ISO 965-1:1998, Tabelle 2:
+//!   https://cdn.standards.iteh.ai/samples/5393/ad1e2a0a01c44650a1f949cf71b076e1/ISO-965-1-1998.pdf
 //! - TD2 (und zur Gegenprobe TD1): ISO/R 965-1:1969, Tabellen 3 und 5,
 //!   https://cdn.standards.iteh.ai/samples/1467/0260bea191744da9aa047a8cba64ae00/ISO-R-965-1-1969.pdf
 //! - Klassen der kleinen Größen: ISO 965-2:2024, Abschnitt 5 (bis 1,4 mm 5H und 6h),
 //!   https://cdn.standards.iteh.ai/samples/87890/690c4af45f494dbea186bd921fa9132e/ISO-965-2-2024.pdf
 //!
-//! - Formeln Td2, TD2 und Profilmaße: ASME B1.13M-2005 (R2015), Tabelle 2 und Rechenbeispiele,
-//!   https://fpg-co.com/Standards/ASME%20B1.13M%20(2005%20Reaffirmed%202015)%20for%20Thread%20in%20Metric.pdf
+//! - Formeln Td2, TD2 und Profilmaße: ASME B1.13M-2005 (R2015), Tabelle 2 und Rechenbeispiele
+//!   (nur mit Namen genannt; keine frei lesbare Ausgabe der Norm verlinkt).
 //! - dm (geometrisches Mittel des Durchmesserbereichs) und Grundprofil: RoyMech,
 //!   https://www.roymech.co.uk/Useful_Tables/Screws/iso-metric-thread-tolerances/
 //!
@@ -162,6 +166,7 @@ fn external_pitch_tolerance(nominal: f64, pitch: f64, td2_6: u16) -> Option<u16>
         return r40_down(td2_6, 5);
     }
     // Nur für P = 0,25 belegt: Formel mit dem Durchmesserbereich der Größe, auf R40 gerundet.
+    // Untergrenze 0,99: erster Bereich „über 0,99 bis 1,4“ in ISO 965-1 (Adresse im Kopf).
     if pitch != 0.25 {
         return None;
     }
@@ -217,7 +222,7 @@ pub(super) fn dims(designation: &str, class: &str, internal: bool) -> Option<Thr
     // Bis 1,4 mm gelten 5H und die Lage h (ISO 965-2).
     let small = d <= 1.4;
     let mm = |um: u16| f64::from(um) / 1000.0;
-    // Grundprofil (ISO 724): Flankendurchmesser.
+    // Grundprofil (Profilmaße im Kopf): Flankendurchmesser.
     let d2 = d - 0.649519 * pitch;
 
     if internal {

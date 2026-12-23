@@ -5068,3 +5068,33 @@ Stand: 2026-12-22. Spec: `specs/2026-12-22-tp7-achsstrecken-design.md`. Die Stre
 - **Jede Modelländerung an der Freiformplatte hält das Fenster rund 1 s an (Nachtest):** OK bei „Achse lotrecht an Punkt“ 1,2 s, „Punkt an Scheitelpunkt“ 1,0 s, Rückgängig und Wiederholen je 1,0 s. Es hängt nicht an der Achse; Ursache nicht untersucht. Die Vorschau je Klick braucht noch 0,25 s, der Großteil davon ist vermutlich der Prüfpunkt des Flächenverweises (`FaceRef::from_face`).
 - **Klick auf den Lochrand (Handtest, schon vorher so):** „Achse lotrecht an Punkt“ meldet „Der Punkt liegt nicht auf der Fläche“, obwohl die Fläche markiert ist (vermutlich trifft der Klick das Sehnennetz knapp innerhalb des Lochs).
 - **Verdeckte Skizzenlinie (Handtest, schon vorher so):** Bei „Auf Fläche projizieren“ fängt eine Linie einer früheren Skizze hinter der Fläche den Klick auf die Fläche ab.
+
+## TP 11 Bohrung (2026-12-23, Zweig `feature/tp11-bohrung`)
+
+Gewindebibliothek (`crates/planora-feature/src/thread_library/`). Was nur eine Quelle hat oder
+nicht genormt ist, fehlt oder ist hier vermerkt:
+
+- **Metrisch, kleine Größen:** Bis 1,4 mm rechnen die Klassen mit den Graden 5H und 6h (so verlangt
+  es ISO 965-2), heißen in der Liste aber 6H und 6g.
+- **Metrisch, Steigung 0,2** (M1 bis M1,8) fehlt: Innen ist nur Grad 4 genormt, Td2(6) ist nicht
+  belegt.
+- **Metrisch, 3. Wahl:** Nur M9 und M11 stehen in der Reihe (die mit Regelgewinde).
+- **Unified, Kern außen:** Die Norm gibt nur einen Richtwert. Die Bibliothek nimmt die Mitte
+  zwischen flachem Grund (d1 - Spiel) und d2 min - 0,649519 P; die zweite Grenze ist nur bei einer
+  Quelle (cw-mfg) belegt.
+- **Unified, Abweichungen zur Tabelle:** #12-32 UNEF 2A (Tabelle rechnet mit LE = D statt 9 P,
+  0,0001 bis 0,0002 Zoll) und 1 1/2-18 UNEF 2B Kern max (Tabelle 1,452, Formel 1,453 Zoll). Sonst
+  höchstens 0,0001 Zoll Rundungsunterschied.
+- **Unified, Klasse 1A/1B** gibt es nur für UNC und UNF ab 1/4 Zoll, wie in ASME B1.1. Für kleinere
+  Größen und UNEF liefert die Bibliothek dort keine Maße; die Klassenliste zeigt sie trotzdem.
+- **G innen:** ISO 228-1 kennt innen keinen Klassennamen. Die Innenklasse heißt deshalb leer ("").
+  Außendurchmesser innen und Kern außen haben in der Norm keine Grenze (Nennmaß bzw. Grundkern um
+  die halbe Flankentoleranz verschoben).
+- **G, Rc und NPT, zweite Quelle:** Die Toleranzen von G und die nutzbare Länge von Rc stehen nur in
+  der Norm selbst (ISO 228-1 und ISO 7-1, je als Vorschau und als gleichlautende indische Norm);
+  Wikipedia bestätigt nur Grundmaße, Gangzahl und Prüflänge.
+- **NPT:** 4 1/2 und 12 bis 24 fehlen (L3 nur in einer Quelle). Das Kernloch ist der Kern am Ende
+  von L1 + L3 (1/4 NPT: 10,732 mm); Fusion zeigt 10,7188 mm (Plan, Task 4). Die nutzbare Länge
+  L1 + L3 trifft Fusion (10,0203 mm).
+- **Rc:** Die Lehrebene liegt laut ISO 7-1 eine halbe Steigung hinter der Stirnfläche; die
+  Bibliothek setzt sie an die Stirnfläche. Rp (zylindrisch innen nach ISO 7-1) fehlt.
