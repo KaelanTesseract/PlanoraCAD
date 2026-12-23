@@ -232,6 +232,37 @@ fn corner_does_not_reach_behind_a_face() {
     assert!(r.contains(v3(44.999, 15.0, -4.9)));
 }
 
+/// Flacher Bogen als Rand (R = 1000, 15°): Nahe der Bogenmitte liegt der Punkt noch im Deckel,
+/// obwohl das Randpolygon dort fast 1 mm zu kurz ist.
+#[test]
+fn face_reaches_up_to_a_flat_arc() {
+    let (r, half) = (1000.0_f64, 7.5_f64.to_radians());
+    let (x, sag) = (r * half.sin(), r * (1.0 - half.cos()));
+    let p = DVec2::new;
+    let outer = ProfileLoop {
+        start: p(-x, 0.0),
+        segments: vec![
+            Segment::Line { to: p(x, 0.0) },
+            Segment::Line { to: p(x, 40.0) },
+            Segment::Arc {
+                center: p(0.0, 40.0 + sag - r),
+                sweep: 2.0 * half,
+            },
+            Segment::Line { to: p(-x, 0.0) },
+        ],
+    };
+    let profile = Profile {
+        outer,
+        holes: vec![],
+    };
+    let s = k().extrude(&profile, &Frame::WORLD, 10.0).unwrap();
+    let rule = SkinRule::new(&s, &[], 0.5, Side::Inside, Corner::Sharp, &tol());
+    // 0,7 vom Bogen, 0,2 unter dem Deckel: in der Wand; 0,7 darunter: im Hohlraum.
+    let y = 40.0 + sag - 0.7;
+    assert!(!rule.contains(v3(1.0, y, 9.8)));
+    assert!(rule.contains(v3(1.0, y, 9.3)));
+}
+
 /// Punkte genau auf einer Körperfläche gehören zum gewachsenen Körper, auch wenn sie durch
 /// Rundung um Bruchteile der Toleranz vor oder hinter ihr liegen.
 #[test]

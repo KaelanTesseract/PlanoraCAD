@@ -47,6 +47,8 @@ pub struct SkinRule {
     pre: Prefilter,
     /// Breite des Streifens am Rand, in dem das Randpolygon ungenau ist (0: nur Geraden).
     bands: Vec<f64>,
+    /// Rand je Fläche ohne ihre Nähte.
+    rims: Vec<Vec<Seg>>,
     boxes: Vec<(DVec3, DVec3)>,
     kept: Vec<bool>,
     /// Hüllquader des Körpers.
@@ -70,13 +72,28 @@ const RIM_REACH: f64 = 1.5;
 const FOOT_SLACK: f64 = 1e-6;
 
 /// Größte Abweichung des Randpolygons (Schritte von 5°) von den Bögen des Randes, reichlich
-/// bemessen: der Pfeil `r·(1 − cos 2,5°)` mit `r` = Diagonale des Hüllquaders.
-fn rim_band(g: &FaceGeom, (lo, hi): &(DVec3, DVec3)) -> f64 {
-    let straight = |s: &Seg| matches!(s.curve, Curve::Line { .. });
-    if g.loops.iter().flatten().all(straight) {
-        return 0.0;
-    }
-    1e-3 * (*hi - *lo).length()
+/// bemessen: der Pfeil `r·(1 − cos 2,5°)`, bei Freiformkurven mit `r` = Diagonale des Hüllquaders.
+pub(crate) fn rim_band(g: &FaceGeom, (lo, hi): &(DVec3, DVec3)) -> f64 {
+    let radius = |s: &Seg| match &s.curve {
+        Curve::Line { .. } => 0.0,
+        Curve::Circle { radius, .. } => *radius,
+        Curve::Ellipse { major, minor, .. } => major.max(*minor),
+        Curve::Nurbs(_) => (*hi - *lo).length(),
+    };
+    1e-3 * g.loops.iter().flatten().map(radius).fold(0.0, f64::max)
+}
+
+/// Rand der Fläche ohne Nähte: Eine Naht wird zweimal durchlaufen und trennt nichts, beiderseits
+/// liegt dieselbe Fläche.
+pub(crate) fn true_rim(g: &FaceGeom, tol: &Tolerance) -> Vec<Seg> {
+    let all: Vec<&Seg> = g.loops.iter().flatten().collect();
+    let near = |p: DVec3, q: DVec3| p.distance(q) <= tol.linear;
+    let back = |a: &Seg, b: &Seg| {
+        near(a.start(), b.end()) && near(a.end(), b.start()) && near(a.at(0.5), b.at(0.5))
+    };
+    let seam = |i: usize| (0..all.len()).any(|j| j != i && back(all[i], all[j]));
+    let rim = (0..all.len()).filter(|&i| !seam(i));
+    rim.map(|i| all[i].clone()).collect()
 }
 
 /// Zuschlag zum Hüllquader des Körpers (Quader mit gekrümmten Rändern sind nicht ganz sicher).
@@ -97,7 +114,36 @@ pub(crate) fn closest(s: &Seg, p: DVec3) -> (f64, f64) {
         let (a, b) = (s.start().distance(p), s.end().distance(p));
         return if a <= b { (0.0, a) } else { (1.0, b) };
     }
-    s.closest(p)
+    let (f, dist) = s.closest(p);
+    if matches!(s.curve, Curve::Line { .. }) || f <= 0.0 || f >= 1.0 {
+        return (f, dist);
+    }
+    // Die Suche kennt den Fußpunkt nur auf die Wurzel der Rechengenauigkeit; das Lot zur Kurve
+    // (Sekantenverfahren) bestimmt ihn genau.
+    let lean = |f: f64| (s.at(f) - p).dot(s.tangent_at(f));
+    let (mut a, mut b) = (f, (f + 1e-4).min(1.0));
+    let (mut la, mut lb) = (lean(a), lean(b));
+    for _ in 0..8 {
+        let step = lb * (b - a) / (lb - la);
+        if !step.is_finite() {
+            break; // Gleiche Werte: gefunden.
+        }
+        if step.abs() > 1e-2 {
+            return (f, dist);
+        }
+        (a, la) = (b, lb);
+        b = (b - step).clamp(0.0, 1.0);
+        lb = lean(b);
+        if (b - a).abs() <= f64::EPSILON {
+            break;
+        }
+    }
+    let exact = s.at(b).distance(p);
+    if exact <= dist + 1e-9 * (1.0 + dist) {
+        (b, exact)
+    } else {
+        (f, dist)
+    }
 }
 
 impl SkinRule {
@@ -171,6 +217,7 @@ impl SkinRule {
                 .zip(&boxes)
                 .map(|(g, b)| rim_band(g, b))
                 .collect(),
+            rims: faces.iter().map(|g| true_rim(g, tol)).collect(),
             hull,
             boxes,
             kept: ids.iter().map(|f| !removed.contains(f)).collect(),
@@ -279,7 +326,7 @@ impl SkinRule {
         let band = self.bands[i];
         let mut near: Option<(f64, &Seg, f64)> = None;
         if band > 0.0 {
-            for s in f.loops.iter().flatten() {
+            for s in &self.rims[i] {
                 if s.surely_beyond(q, band) {
                     continue;
                 }
@@ -298,13 +345,15 @@ impl SkinRule {
             let n = f.surface.normal(u, v) * if f.same_sense { 1.0 } else { -1.0 };
             return dist > self.tol.linear && n.cross(s.tangent_at(at)).dot(q - s.at(at)) > 0.0;
         }
-        point_in_face_at_with(
-            f,
-            self.pre.face_accel(i),
-            q,
-            f.surface.project(q),
-            &self.tol,
-        ) == Containment::Inside
+        let uv = f.surface.project(q);
+        match point_in_face_at_with(f, self.pre.face_accel(i), q, uv, &self.tol) {
+            Containment::Inside => true,
+            Containment::Outside => false,
+            // Auf einer Naht liegt der Punkt mitten in der Fläche.
+            Containment::Boundary => self.rims[i]
+                .iter()
+                .all(|s| closest(s, q).1 > self.tol.linear),
+        }
     }
 
     /// Scharfe Regel: näher an **allen** Trägern als deren Versatz (entfernte Fläche: 0), und vor
@@ -328,7 +377,8 @@ impl SkinRule {
     fn near_edge(&self, p: DVec3) -> bool {
         self.edges.iter().any(|e| {
             let round = self.is_round(&e.faces);
-            if e.faces.is_empty() || (!round && !self.in_mitre(&e.faces, p)) {
+            // Eine Naht (nur eine Fläche) ist keine Kante der Haut.
+            if e.faces.len() < 2 || (!round && !self.in_mitre(&e.faces, p)) {
                 return false;
             }
             if round && e.seg.surely_beyond(p, self.t) {

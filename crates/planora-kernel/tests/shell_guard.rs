@@ -5,7 +5,7 @@ mod shell_common;
 
 use planora_kernel::face_ops::{FaceOpError, ShellWall};
 use planora_kernel::*;
-use planora_math::{DMat4, DVec2, DVec3, Frame};
+use planora_math::{DMat4, DVec2, DVec3, Frame, PI};
 use shell_common::*;
 use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
@@ -106,4 +106,45 @@ fn new_faces_are_named_after_their_source() {
     // Die alten Flächen behalten Namen und Herkunft, auch die geöffnete mit ihrem Rest.
     let before: BTreeSet<_> = roles(&s).into_iter().collect();
     assert_eq!(old.into_iter().collect::<BTreeSet<_>>(), before);
+}
+
+/// Die Innenwände y = 2 und y = 28 schneiden die versetzten Bohrungen genau an ihrer Naht.
+#[test]
+fn wall_through_the_seam_of_a_bore() {
+    let bore = |y| extrude_at(ProfileLoop::circle(DVec2::new(20.0, y), 1.0), -5.0, 30.0);
+    let s = minus(&minus(&quader(), &bore(2.0)), &bore(28.0));
+    // Hohlraum 36×26×18 minus zwei halbe Zylinder r3; Körper minus zwei Bohrungen r1.
+    let solid = 24000.0 - 2.0 * PI * 20.0;
+    let hollow = (36.0 * 26.0 - PI * 9.0) * 18.0;
+    check(&s, &inside(&[top(&s)], 2.0), &[(solid - hollow, 17)]);
+}
+
+/// „Abgerundet“ rundet auch die Spitze eines Kegels (Steiner-Formel des Parallelkörpers).
+#[test]
+fn round_shell_rounds_the_tip_of_a_cone() {
+    let s = k().make_cone(10.0, 20.0).unwrap();
+    let (r, h, t) = (10.0_f64, 20.0_f64, 2.0_f64);
+    let area = PI * r * r + PI * r * r.hypot(h);
+    let bend = PI * h + PI * r * (PI - (h / r).atan());
+    let want = area * t + bend * t * t + 4.0 / 3.0 * PI * t.powi(3);
+    let q = round(request(&[], ShellWall::Outside(t)));
+    check(&s, &q, &[(want, 6)]);
+}
+
+/// Ellipsenkante, dünne Wand, weit vom Ursprung: wie am Ursprung.
+#[test]
+fn ellipse_edge_far_away() {
+    let s = oblique_cylinder();
+    let r = request(&[], ShellWall::Outside(0.5));
+    let here = volume(&shell(&s, &r).unwrap()[0]);
+    for (i, at) in [v3(5000.0, -3000.0, 800.0), v3(-41234.5, 777.7, 9001.3)]
+        .into_iter()
+        .enumerate()
+    {
+        let far = DMat4::from_translation(at)
+            * DMat4::from_axis_angle(v3(1.0, 2.0, 3.0).normalize(), 0.7 + i as f64);
+        let there = shell(&moved(&s, &far), &r).unwrap_or_else(|e| panic!("{i}: {e:?}"));
+        let v = volume(&there[0]);
+        assert!((v - here).abs() <= 1e-6 * here, "{i}: {v} {here}");
+    }
 }

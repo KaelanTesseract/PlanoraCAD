@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 #[test]
 #[ignore = "Messtest, nur im Release sinnvoll"]
 fn housing_with_sixty_faces() {
-    // Gerundeter Quader (10 Flächen), 8 Taschen (je 5) und 10 Bohrungen im Boden: 60 Flächen.
+    // Quader (6 Flächen), 8 Taschen (je 5) und 14 Bohrungen: 60 Flächen.
     let mut s = extrude_at(rect(0.0, 0.0, 120.0, 80.0), 0.0, 40.0);
     for i in 0..8 {
         let (x, y) = (

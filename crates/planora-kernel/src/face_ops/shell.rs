@@ -6,12 +6,12 @@
 use super::arrange::{Carrier, arrange_in};
 use super::carrier::{feet, offset_surface, smooth_between, tangent_faces};
 use super::error::FaceOpError;
-use super::skin::{Corner, Side, SkinRule};
+use super::skin::{Corner, Side, SkinRule, closest, rim_band, true_rim};
 use crate::blend::build::has_cavity;
 use crate::blend::topo::outward_normal;
 use crate::boolean::{
-    BoolOp, BooleanError, Containment, FaceGeom, budget, face_box, face_geom, face_probe_point,
-    point_in_face,
+    BoolOp, BooleanError, Containment, FaceGeom, Seg, budget, face_box, face_geom,
+    face_probe_point, point_in_face,
 };
 use crate::geometry::{Curve, Surface, UvRect};
 use crate::ids::Id;
@@ -101,6 +101,11 @@ pub fn shell(
         };
         (hollow, grown)
     };
+    for (skin, t) in [(&hollow, inside), (&grown, outside)] {
+        if let (Some(skin), Some(t)) = (skin, t) {
+            job.check_distance(skin, t)?;
+        }
+    }
     let body = grown.as_ref().unwrap_or(solid);
     let tool = hollow.as_ref().unwrap_or(solid);
     let result = match cancel {
@@ -183,10 +188,13 @@ impl Job<'_> {
     }
 
     fn bounds(&self) -> (DVec3, DVec3) {
-        self.solid.vertices.iter().fold(
-            (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)),
-            |(lo, hi), (_, v)| (lo.min(v.point), hi.max(v.point)),
-        )
+        let boxes = self.solid.faces.iter();
+        boxes
+            .map(|(id, _)| face_box(&face_geom(self.solid, id), self.tol))
+            .fold(
+                (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)),
+                |(lo, hi), b| (lo.min(b.0), hi.max(b.1)),
+            )
     }
 
     /// Alle Träger: versetzte behaltene Flächen, entfernte Flächen, Streifen an glatten Kanten
@@ -300,6 +308,9 @@ impl Job<'_> {
             });
         }
         self.corner_balls(&pipes, t, &mut carriers);
+        if self.corner == Corner::Round {
+            self.tip_balls(&of_face, t, out, &mut carriers);
+        }
         Ok((carriers, sources))
     }
 
@@ -334,12 +345,70 @@ impl Job<'_> {
             }
             carriers.push(Carrier {
                 surface: Surface::Sphere {
-                    frame: ball_frame(v.point, &faces),
+                    frame: ball_frame(
+                        v.point,
+                        faces.iter().map(|f| outward_normal(f, v.point)).sum(),
+                    ),
                     radius: t,
                 },
                 patch: full_turn(-1.0, 1.0, TAU),
                 tag: Some(own_tag("ecke", &faces)),
                 extra,
+            });
+        }
+    }
+
+    /// Kugeln an Kegelspitzen, die sich öffnen (außen an einer Spitze, innen an einer Kuhle);
+    /// Kugel und versetzter Kegel berühren sich in einem Kreis.
+    fn tip_balls(&self, of_face: &[Option<usize>], t: f64, out: f64, carriers: &mut Vec<Carrier>) {
+        for (id, f) in self.solid.faces.iter() {
+            let (
+                Surface::Cone {
+                    frame,
+                    radius,
+                    slope,
+                },
+                Some(i),
+            ) = (&f.surface, of_face[id.index()])
+            else {
+                continue;
+            };
+            // Spitze und Achse von ihr in den Kegel hinein.
+            let tip = frame.origin - frame.z * (radius / slope);
+            let axis = frame.z * slope.signum();
+            let mut on_tip = self.solid.vertices.iter().map(|(_, v)| v.point);
+            if self.is_removed(id) || !on_tip.any(|p| p.distance(tip) <= self.tol.linear) {
+                continue;
+            }
+            let geom = face_geom(self.solid, id);
+            let Some(q) = geom
+                .loops
+                .iter()
+                .flatten()
+                .map(|s| s.at(0.5))
+                .find(|q| q.distance(tip) > self.tol.linear)
+            else {
+                continue;
+            };
+            // Die Wand liegt vor der Mantelfläche, die Kugelkuppe also gegen die Achse.
+            let n = outward_normal(f, q) * out;
+            let along = n.dot(axis);
+            if along >= -self.tol.angular {
+                continue; // Die Kuhle schließt sich auf dieser Seite.
+            }
+            let c = Curve::Circle {
+                frame: Frame::from_origin_normal(tip + axis * (along * t), axis),
+                radius: t * (1.0 - along * along).sqrt(),
+            };
+            carriers[i].extra.push(c.clone());
+            carriers.push(Carrier {
+                surface: Surface::Sphere {
+                    frame: ball_frame(tip, -axis),
+                    radius: t,
+                },
+                patch: full_turn(-1.0, 1.0, TAU),
+                tag: Some(own_tag("ecke", &[f])),
+                extra: vec![c],
             });
         }
     }
@@ -366,6 +435,63 @@ impl Job<'_> {
             }
         }
         s
+    }
+
+    /// Misst nach, unabhängig von der Abstandsregel: Die neuen Flächen liegen nirgends näher als
+    /// `t` an der Haut, und bei „abgerundet“ ohne Öffnung liegt auch jede ihrer Ecken genau in
+    /// diesem Abstand. Der Rand zu einer entfernten Fläche zählt nicht zur Haut.
+    fn check_distance(&self, skin: &Solid, t: f64) -> Result<(), FaceOpError> {
+        let solid = self.solid;
+        let kept: Vec<(FaceGeom, Vec<Seg>, f64)> = solid
+            .faces
+            .iter()
+            .filter(|(id, _)| !self.is_removed(*id))
+            .map(|(id, _)| {
+                let g = face_geom(solid, id);
+                let band = rim_band(&g, &face_box(&g, self.tol));
+                let rim = true_rim(&g, self.tol);
+                (g, rim, band)
+            })
+            .collect();
+        let uses = edge_uses(solid);
+        let rims: Vec<Seg> = solid
+            .edges
+            .iter()
+            .filter(|(id, _)| !uses[id.index()].iter().any(|u| self.is_removed(u.0)))
+            .map(|(_, e)| Seg::new(e.curve.clone(), e.t0, e.t1))
+            .collect();
+        let distance = |q: DVec3| {
+            let inner = kept.iter().flat_map(|(g, rim, band)| {
+                feet(&g.surface, q)
+                    .into_iter()
+                    .filter(|&p| {
+                        // Dicht am Rand ist das Randpolygon ungenau; dort misst der Rand selbst.
+                        point_in_face(g, p, self.tol) == Containment::Inside
+                            && (*band == 0.0 || rim.iter().all(|s| closest(s, p).1 > *band))
+                    })
+                    .map(|p| p.distance(q))
+                    .collect::<Vec<_>>()
+            });
+            inner
+                .chain(rims.iter().map(|s| closest(s, q).1))
+                .fold(f64::MAX, f64::min)
+        };
+        let slack = DISTANCE_SLACK * self.tol.linear;
+        let new = skin.faces.iter().filter(|(_, f)| {
+            let rim = |tag: &FaceTag| tag.role.starts_with("rand/");
+            !f.tag.as_ref().is_some_and(rim)
+        });
+        let probes = new.filter_map(|(id, _)| face_probe_point(skin, id, self.tol));
+        let mut ok = probes.map(distance).all(|d| d >= t - slack);
+        if self.removed.is_empty() {
+            let exact = self.corner == Corner::Round;
+            ok &= skin
+                .vertices
+                .iter()
+                .map(|(_, v)| distance(v.point))
+                .all(|d| d >= t - slack && (!exact || d <= t + slack));
+        }
+        if ok { Ok(()) } else { Err(check_failed()) }
     }
 
     /// Gegenprobe: Dicht vor jeder Ergebnisfläche ist Leere, dicht dahinter Wand.
@@ -395,9 +521,7 @@ impl Job<'_> {
             };
             let step = outward_normal(f, q) * (CHECK_STEP * self.tol.linear);
             if wall(q + step) || !wall(q - step) {
-                return Err(FaceOpError::Boolean(BooleanError::ResultInvalid(tr!(
-                    "kernel-face-op-check-failed"
-                ))));
+                return Err(check_failed());
             }
         }
         Ok(())
@@ -423,6 +547,15 @@ fn own_tag(prefix: &str, sources: &[&Face]) -> FaceTag {
         role: format!("{prefix}/{}", names.join("|")),
     }
 }
+
+fn check_failed() -> FaceOpError {
+    FaceOpError::Boolean(BooleanError::ResultInvalid(tr!(
+        "kernel-face-op-check-failed"
+    )))
+}
+
+/// Spielraum der Abstandsmessung (Vielfaches von `tol.linear`).
+const DISTANCE_SLACK: f64 = 10.0;
 
 /// Abstand von `q` zur Fläche: zum nächsten Lotfußpunkt in ihr oder zu ihrem Rand.
 fn distance_to_face(g: &FaceGeom, q: DVec3, tol: &Tolerance) -> f64 {
@@ -455,11 +588,10 @@ fn opens(solid: &Solid, edge: Id<Edge>, a: Id<Face>, b: Id<Face>, out: f64) -> b
     na.cross(along).dot(nb) * out < 0.0
 }
 
-/// Achsen der Eckkugel: Pole und Naht liegen abseits des gebrauchten Stücks, das in Richtung der
-/// gemittelten Flächennormalen (oder genau gegenüber) sitzt.
-fn ball_frame(p: DVec3, faces: &[&Face]) -> Frame {
-    let mean: DVec3 = faces.iter().map(|f| outward_normal(f, p)).sum();
-    let y = mean.normalize_or(DVec3::Y);
+/// Achsen einer Eckkugel: Pole und Naht liegen abseits des gebrauchten Stücks, das in Richtung
+/// `toward` (oder genau gegenüber) sitzt.
+fn ball_frame(p: DVec3, toward: DVec3) -> Frame {
+    let y = toward.normalize_or(DVec3::Y);
     let x = y.any_orthonormal_vector();
     Frame {
         origin: p,
