@@ -233,9 +233,15 @@ action_table! {
     PressPull, "modell.druecken_ziehen", "action-press-pull", Model, [];
     /// Fusion „Bohrung“; kommt mit einem späteren Teilprojekt.
     Hole, "modell.bohrung", "action-hole", Model, [];
-    /// Fusion „Verschieben/Kopieren“ im Modell; kommt mit einem späteren Teilprojekt. In der
-    /// Skizze gilt [`Action::SketchMoveCopy`].
-    MoveCopy, "modell.verschieben", "action-move-copy", Model, [];
+    /// Fusion „Verschieben/Kopieren“ im Modell (M); das Fenster kommt mit einer späteren Aufgabe.
+    /// In der Skizze gilt [`Action::SketchMoveCopy`].
+    MoveCopy, "modell.verschieben", "action-move-copy", Model, [key(Key::M)];
+    /// Merkt sich die gewählten Körper. In der Skizze gilt [`Action::SketchCopy`].
+    BodyCopy, "modell.kopieren", "action-body-copy", Model, [ctrl(Key::C)];
+    /// Fügt die gemerkten Körper als Kopien ein. In der Skizze gilt [`Action::SketchPaste`].
+    BodyPaste, "modell.einfuegen", "action-body-paste", Model, [ctrl(Key::V)];
+    /// Fusion „Entfernen“ (Ändern): nimmt die gewählten Körper mit je einem Schritt weg.
+    RemoveBody, "modell.entfernen", "action-remove-body", Model, [];
     /// Befehlsbox (Fusion „Konstruktion-Verknüpfungen“), im Modell S.
     CommandBox, "modell.befehlsbox", "action-command-box", Model, [key(Key::S)];
     /// Befehlsbox in der Skizze („Skizze-Verknüpfungen“), S.

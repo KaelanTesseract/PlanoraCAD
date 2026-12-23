@@ -528,6 +528,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 state.toggle_selectable_items(&bodies, &features);
             }
         }
+        Action::BodyCopy | Action::BodyPaste | Action::RemoveBody => body_action(ws, a),
         Action::DeleteSelection => {
             let state = &mut ws.active_tab_mut().state;
             // In der offenen Skizze (Markierungsmenü, TP 8 E3): löscht die gewählten Kurven und
@@ -928,6 +929,29 @@ fn toggle_visibility(state: &mut AppState) {
     }
 }
 
+/// Körper kopieren, einfügen oder entfernen (TP 9); geht es nicht, steht der Grund als Hinweis da.
+fn body_action(ws: &mut Workspace, a: Action) {
+    let ready = crate::command_catalog::availability(ws, a);
+    let state = &mut ws.active_tab_mut().state;
+    if let Err(why) = ready {
+        hint(state, &why);
+        return;
+    }
+    state.message = None;
+    // Einen Fehler zeigt die Statuszeile (`message`).
+    match a {
+        Action::BodyCopy => {
+            state.copy_bodies();
+        }
+        Action::BodyPaste => {
+            let _ = state.paste_bodies();
+        }
+        _ => {
+            let _ = state.remove_bodies();
+        }
+    }
+}
+
 /// „Löschen“ wie im Kontextmenü ([`crate::browser::request_delete`]): die gewählte Analyse, der
 /// gewählte Schritt (Baum, Verlaufsleiste), sonst der gewählte Körper (sein Ursprung, wie die Körperzeile im
 /// Baum). Zurückgesetzte Körper sind nicht gesperrt.
@@ -951,19 +975,14 @@ fn delete_selection(state: &mut AppState) {
     // P1-10: Eine Mehrfachauswahl von Körpern (Strg-Klick, auch Netzkörper und im Browser
     // gewählte ausgeblendete Körper) löscht alle ihre Ursprünge, mit einer gemeinsamen
     // Rückfrage und einem Rückgängig-Schritt.
-    let bodies = state.body_selection();
+    let bodies: Vec<_> = state
+        .body_selection()
+        .into_iter()
+        .filter_map(|j| state.bodies.get(j))
+        .map(|b| b.source)
+        .collect();
     if bodies.len() > 1 {
-        let mut ids: Vec<FeatureId> = Vec::new();
-        for b in bodies {
-            let Some(body) = state.bodies.get(b) else {
-                continue;
-            };
-            let id = state.document.naming_origin(body.source).feature;
-            if !ids.contains(&id) {
-                ids.push(id);
-            }
-        }
-        crate::browser::request_delete_many(state, &ids);
+        crate::browser::request_delete_bodies(state, &bodies);
         return;
     }
     // Zeitleiste (Spec §4.9): Entf löscht die ganze Auswahl, mit einer gemeinsamen Rückfrage.
@@ -972,15 +991,16 @@ fn delete_selection(state: &mut AppState) {
         crate::browser::request_delete_many(state, &picked);
         return;
     }
-    let target = state
+    let step = state
         .selected_feature
-        .filter(|id| state.document.feature(*id).is_some())
-        .or_else(|| {
-            let b = state.bodies.get(state.chosen_body()?)?;
-            Some(state.document.naming_origin(b.source).feature)
-        });
-    match target {
-        Some(id) => crate::browser::request_delete(state, id),
+        .filter(|id| state.document.feature(*id).is_some());
+    if let Some(id) = step {
+        crate::browser::request_delete(state, id);
+        return;
+    }
+    let body = state.chosen_body().and_then(|j| state.bodies.get(j));
+    match body.map(|b| b.source) {
+        Some(r) => crate::browser::request_delete_bodies(state, &[r]),
         None => hint(state, &need_selection()),
     }
 }

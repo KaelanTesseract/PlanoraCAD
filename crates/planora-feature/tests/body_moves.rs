@@ -498,7 +498,7 @@ fn removing_a_filleted_body_keeps_the_tip_of_the_other() {
     let (mut d, a, b) = two_boxes();
     let m = add_move(&mut d, &[a, b], translate(DVec3::X));
     let f = fillet(&mut d, body(m, 1));
-    tips_cover_visible(&d, &[f]);
+    tips_cover_visible(&d, &[m, f]);
     remove(&mut d, body(f, 0));
     assert_eq!(visible(&d), vec![body(m, 0)]);
     tips_cover_visible(&d, &[m]);

@@ -99,11 +99,12 @@ fn bodies_of_feature(state: &AppState, id: FeatureId) -> Vec<usize> {
     let Some(row) = history_bar::browser_row_of(state, id) else {
         return Vec::new();
     };
+    let ends = state.document.body_ends();
     state
         .bodies
         .iter()
         .enumerate()
-        .filter(|(_, b)| history_bar::browser_row_of(state, b.source.feature) == Some(row))
+        .filter(|(_, b)| ends.end(b.source).feature == row)
         .map(|(j, _)| j)
         .collect()
 }
@@ -189,6 +190,23 @@ fn target_feature(state: &AppState, t: Target) -> Option<FeatureId> {
     }
 }
 
+/// Der Körper (Index in `bodies`), zu dem das Ziel gehört.
+fn target_body(t: Target) -> Option<usize> {
+    match t {
+        Target::Pick(p) => crate::state::pick_body_of(p),
+        Target::Sketch(_) => None,
+    }
+}
+
+/// Alle Schritte, die den Körper `j` bilden, bis zu seinem Ende in der Zeitleiste.
+fn body_steps(state: &AppState, j: usize) -> Vec<FeatureId> {
+    let doc = &state.document;
+    let Some(b) = state.bodies.get(j) else {
+        return Vec::new();
+    };
+    doc.body_chain(doc.body_ends().end(b.source))
+}
+
 /// Die Schritte der Zeitleiste zu den Zielen: bei Körpern die Kette ihrer Spitze (wie die
 /// Körperzeile im Browser), sonst der Schritt selbst.
 fn timeline_steps(state: &AppState, targets: &[Target]) -> Vec<FeatureId> {
@@ -199,6 +217,8 @@ fn timeline_steps(state: &AppState, targets: &[Target]) -> Vec<FeatureId> {
         };
         if own_row(t) {
             steps.push(id);
+        } else if let Some(j) = target_body(*t) {
+            steps.extend(body_steps(state, j));
         } else if let Some(tip) = history_bar::browser_row_of(state, id) {
             steps.extend(state.document.chain(tip));
         }
@@ -584,7 +604,11 @@ pub fn run_row(state: &mut AppState, row: FindRow, to: FindIn) {
             find_targets_in_window(state, &targets);
         }
         FindIn::Timeline => match row {
-            // Körperzeile: die Kette ihrer Spitze (wie bisher).
+            // Körperzeile: die Kette des Körpers, ohne sichtbaren Körper die ihrer Spitze.
+            FindRow::Body(_, Some(j)) => {
+                let steps = body_steps(state, j);
+                history_bar::find_steps_in_timeline(state, steps);
+            }
             FindRow::Body(tip, _) => history_bar::find_in_timeline(state, tip),
             _ => {
                 let steps = timeline_steps(state, &targets);

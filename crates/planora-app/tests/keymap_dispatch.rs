@@ -925,23 +925,55 @@ fn ctx_frame(area: Area, events: Vec<Event>, held: Modifiers) -> (Vec<Action>, V
 
 #[test]
 fn without_an_open_sketch_copy_and_cut_events_stay_untouched() {
-    // Strg+C aus markiertem Label-Text (egui) darf nicht verschluckt werden.
-    for area in [Area::Model, Area::Drawing] {
-        let (got, left) = ctx_frame(
-            area,
-            vec![Event::Copy, Event::Cut, Event::Paste("x".into())],
-            Modifiers::COMMAND,
-        );
-        assert!(got.is_empty());
-        assert_eq!(
-            left,
-            vec![Event::Copy, Event::Cut, Event::Paste("x".into())],
-            "{area:?}"
-        );
-    }
+    let events = || vec![Event::Copy, Event::Cut, Event::Paste("x".into())];
+    let (got, left) = ctx_frame(Area::Drawing, events(), Modifiers::COMMAND);
+    assert!(got.is_empty());
+    assert_eq!(left, events());
+    // Im Modell gelten sie Körpern (TP 9).
+    let (got, _) = ctx_frame(Area::Model, events(), Modifiers::COMMAND);
+    assert_eq!(got, vec![Action::BodyCopy, Action::BodyPaste]);
     // Mit offener Skizze werden sie zu Tasten.
     let (got, _) = ctx_frame(Area::Sketch, vec![Event::Copy], Modifiers::COMMAND);
     assert_eq!(got, vec![Action::SketchCopy]);
+}
+
+/// Strg+C aus markiertem Text einer Beschriftung (egui) darf im Modell nicht verschluckt werden.
+#[test]
+fn marked_label_text_keeps_copy_in_the_model() {
+    let ctx = egui::Context::default();
+    let km = Keymap::defaults();
+    let frame = |events: Vec<Event>| {
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+            events,
+            ..Default::default()
+        };
+        let mut got = Vec::new();
+        let mut copied = false;
+        let mut text = Rect::NOTHING;
+        let out = ctx.run_ui(raw, |ui| {
+            got = dispatch::pressed(ui.ctx(), &km, Area::Model);
+            text = ui.add(egui::Label::new("Meldung").selectable(true)).rect;
+            copied = ui.input(|i| i.events.contains(&Event::Copy));
+        });
+        out.drop_without_applying_deltas();
+        (got, copied, text)
+    };
+    let text = frame(vec![]).2;
+    let (from, to) = (text.left_center(), text.right_center());
+    frame(vec![Event::PointerMoved(from), button(from, true)]);
+    frame(vec![Event::PointerMoved(to)]);
+    frame(vec![button(to, false)]);
+    let copy = || vec![Event::ModifiersChanged(Modifiers::COMMAND), Event::Copy];
+    let (got, copied, _) = frame(copy());
+    assert!(got.is_empty() && copied, "{got:?}");
+    // Ein Klick daneben hebt die Markierung auf: Jetzt gilt Strg+C den Körpern.
+    let away = to + Vec2::new(200.0, 200.0);
+    let none = Event::ModifiersChanged(Modifiers::NONE);
+    frame(vec![none, Event::PointerMoved(away), button(away, true)]);
+    frame(vec![button(away, false)]);
+    frame(vec![]);
+    assert_eq!(frame(copy()).0, vec![Action::BodyCopy]);
 }
 
 #[test]

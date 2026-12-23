@@ -5,7 +5,9 @@ use crate::icons::FeatureIcon;
 use crate::state::AppState;
 pub use crate::theme::BodyColor;
 use crate::workspace::Workspace;
-use planora_feature::{FeatureId, FeatureKind, FeatureStatus, PluginRecipe, TimelineGroupId};
+use planora_feature::{
+    BodyRef, FeatureId, FeatureKind, FeatureStatus, PluginRecipe, TimelineGroupId,
+};
 use planora_i18n::tr;
 use std::collections::HashSet;
 
@@ -104,16 +106,20 @@ struct Colors {
 impl Colors {
     fn of(state: &AppState) -> Colors {
         let doc = &state.document;
-        let mut tips: Vec<(FeatureId, BodyColor, HashSet<FeatureId>)> = doc
-            .body_tips()
+        // Körper eines Schritts mit derselben Kette zählen einmal.
+        let mut ends: Vec<BodyRef> = doc
+            .body_ends()
+            .open()
+            .iter()
+            .map(|r| doc.chain_key(*r))
+            .collect();
+        ends.dedup();
+        let mut tips: Vec<(FeatureId, BodyColor, HashSet<FeatureId>)> = ends
             .into_iter()
-            .filter_map(|tip| {
-                let root = body_root(state, tip)?;
-                Some((
-                    root,
-                    body_color(state, tip),
-                    doc.chain(tip).into_iter().collect(),
-                ))
+            .filter_map(|end| {
+                let chain = doc.body_chain(end);
+                let root = first_body_step(state, &chain)?;
+                Some((root, root_color(Some(root)), chain.into_iter().collect()))
             })
             .collect();
         tips.sort_by_key(|(root, _, _)| *root);
@@ -420,7 +426,8 @@ fn browser_rows(state: &AppState, ids: &[FeatureId]) -> Vec<FeatureId> {
 }
 
 /// Die Baumzeile des Features `id`: das Feature selbst, wenn es eine eigene Zeile hat (Skizze,
-/// Ebene, Achse, Punkt, Leinwand), sonst die Spitze des ersten Körpers, zu dessen Kette es gehört
+/// Ebene, Achse, Punkt, Leinwand), sonst die Spitze seines ersten Körpers
+/// ([`planora_feature::Document::end_of_step`])
 /// (ohne einen solchen `id` selbst). `None` für ein unbekanntes Feature.
 pub fn browser_row_of(state: &AppState, id: FeatureId) -> Option<FeatureId> {
     let doc = &state.document;
@@ -428,12 +435,7 @@ pub fn browser_row_of(state: &AppState, id: FeatureId) -> Option<FeatureId> {
     if has_own_row(&f.kind) {
         return Some(id);
     }
-    Some(
-        doc.body_tips()
-            .into_iter()
-            .find(|t| doc.chain(*t).contains(&id))
-            .unwrap_or(id),
-    )
+    Some(doc.end_of_step(id).map_or(id, |end| end.feature))
 }
 
 /// Hat das Feature eine eigene Zeile im Baum (sonst gilt die Körperspitze)?
@@ -525,18 +527,31 @@ pub fn find_steps_in_timeline(state: &mut AppState, mut steps: Vec<FeatureId>) {
 /// einer Skizze dieselbe Farbe) modulo Länge. Ändert sich nicht, wenn andere Körper gelöscht
 /// werden; ein unbekannter Körper bekommt die erste Farbe.
 pub fn body_color(state: &AppState, tip: FeatureId) -> BodyColor {
-    let colors = &crate::theme::BODY_COLORS;
-    let first = body_root(state, tip).map_or(0, |id| id.0);
-    colors[(first % colors.len() as u64) as usize]
+    let end = BodyRef {
+        feature: tip,
+        index: 0,
+    };
+    root_color(body_root(state, end))
 }
 
-/// Der erste Körperschritt der Kette von `tip` (kleinste Kennung, Skizzen und Ebenen zählen
-/// nicht): Grundlage der Körperfarbe und der festen Reihenfolge im Feature-Baum. `None` für einen
-/// unbekannten Körper.
-pub fn body_root(state: &AppState, tip: FeatureId) -> Option<FeatureId> {
+/// Farbe eines Körpers mit dem ersten Körperschritt `root` ([`body_root`]).
+pub fn root_color(root: Option<FeatureId>) -> BodyColor {
+    let colors = &crate::theme::BODY_COLORS;
+    colors[(root.map_or(0, |id| id.0) % colors.len() as u64) as usize]
+}
+
+/// Der erste Körperschritt der Kette des Körpers `end` (kleinste Kennung, Skizzen und Ebenen
+/// zählen nicht): Grundlage der Körperfarbe und der festen Reihenfolge im Feature-Baum. `None` für
+/// einen unbekannten Körper.
+pub fn body_root(state: &AppState, end: BodyRef) -> Option<FeatureId> {
+    first_body_step(state, &state.document.body_chain(end))
+}
+
+fn first_body_step(state: &AppState, chain: &[FeatureId]) -> Option<FeatureId> {
     let doc = &state.document;
-    doc.chain(tip)
-        .into_iter()
+    chain
+        .iter()
+        .copied()
         .filter(|id| {
             doc.feature(*id)
                 // Konstruktionsebenen (Skizzen 6) und -achsen erzeugen wie Skizzen keinen Körper.

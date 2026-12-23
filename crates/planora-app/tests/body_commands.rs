@@ -1,0 +1,638 @@
+//! Befehle an Körpern (TP 9 E1): Entfernen, Kopieren und Einfügen, die Taste M; dazu das Löschen
+//! einzelner Kopien und die Zeilen der Körper im Baum.
+
+use std::sync::Arc;
+
+use egui::{Event, Key, Modifiers};
+use planora_app::browser::{self, BodyRowFacts, body_row_facts};
+use planora_app::command_catalog::availability;
+use planora_app::commands::{self, Origin};
+use planora_app::keymap::{Action, Area, Binding, KeyChord, Keymap, SetResult, dispatch};
+use planora_app::state::*;
+use planora_app::workspace::Workspace;
+use planora_app::{history_bar, icons, undo_labels};
+use planora_exchange::ExchangeMesh;
+use planora_feature::{BodyMove, BodyRef, FeatureId, FeatureKind, FeatureStatus, Motion, Space};
+use planora_i18n::tr;
+use planora_kernel::boolean::BoolOp;
+use planora_math::{DVec2, DVec3};
+use planora_project::config::Config;
+
+/// Arbeitsbereich mit zwei Quadern „KoerperA“ und „KoerperB“, nichts gewählt.
+fn two_boxes() -> Workspace {
+    let mut w = Workspace::new(None, Config::default());
+    let s = st(&mut w);
+    for name in ["KoerperA", "KoerperB"] {
+        let id = s.create_box(DVec3::splat(10.0)).unwrap();
+        s.rename_feature(id, name).unwrap();
+    }
+    s.select_single_body(None);
+    w.active_tab_mut().observe_history(false);
+    w
+}
+
+fn st(w: &mut Workspace) -> &mut AppState {
+    &mut w.active_tab_mut().state
+}
+
+/// Beendet das Bild; liefert die Zahl der Rückgängig-Schritte.
+fn undo_len(w: &mut Workspace) -> usize {
+    let tab = w.active_tab_mut();
+    tab.observe_history(false);
+    tab.history().undo_len()
+}
+
+fn names(s: &AppState) -> Vec<String> {
+    s.bodies.iter().map(|b| b.name.clone()).collect()
+}
+
+fn step_names(s: &AppState) -> Vec<String> {
+    let steps = s.document.features().iter();
+    steps.map(|f| f.name.clone()).collect()
+}
+
+fn body(feature: FeatureId, index: usize) -> BodyRef {
+    BodyRef { feature, index }
+}
+
+/// Ein Schritt „Verschieben“ für `bodies` um 5 mm in X.
+fn move_bodies(s: &mut AppState, bodies: Vec<BodyRef>) -> FeatureId {
+    let motion = Motion::Translate {
+        space: Space::Design,
+        delta: DVec3::new(5.0, 0.0, 0.0),
+    };
+    let kind = FeatureKind::MoveBodies(BodyMove { bodies, motion });
+    let id = s.add_feature(None, kind).unwrap();
+    let status = &s.document.feature(id).unwrap().status;
+    assert_eq!(*status, FeatureStatus::Ok);
+    id
+}
+
+/// Zwei Körper aus einer Extrusion (zwei getrennte Rechtecke).
+fn two_from_one_step(s: &mut AppState) -> FeatureId {
+    let plane = planora_feature::SketchPlane::Standard(StandardPlane::XY);
+    let sk = s.add_sketch(plane).unwrap();
+    s.open_sketch(sk).unwrap();
+    for x in [0.0, 20.0] {
+        let lo = DVec2::new(x, 0.0);
+        let sketch = s.session_sketch_mut().unwrap().1;
+        sketch.add_rectangle(lo, lo + DVec2::splat(10.0)).unwrap();
+    }
+    s.close_sketch();
+    let profiles = {
+        let sketch = s.document.sketch_of(sk).unwrap();
+        planora_feature::ProfileSel::Refs(sketch.profiles().refs)
+    };
+    let kind = FeatureKind::Extrude {
+        sketch: sk,
+        profiles,
+        height: 5.0,
+        taper: 0.0,
+        options: None,
+    };
+    let e = s.add_feature(None, kind).unwrap();
+    assert_eq!(s.bodies.len(), 2);
+    e
+}
+
+fn tetra() -> Arc<ExchangeMesh> {
+    Arc::new(ExchangeMesh {
+        positions: vec![
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [0.0, 0.0, 10.0],
+        ],
+        indices: vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3],
+    })
+}
+
+fn row<'a>(rows: &'a [BodyRowFacts], name: &str) -> &'a BodyRowFacts {
+    let found: Vec<_> = rows.iter().filter(|r| r.name == name).collect();
+    assert_eq!(found.len(), 1, "genau eine Zeile „{name}“: {rows:?}");
+    found[0]
+}
+
+// ---- Entfernen --------------------------------------------------------------------------------
+
+#[test]
+fn remove_adds_one_step_per_body_and_one_undo() {
+    let mut w = two_boxes();
+    let before = undo_len(&mut w);
+    st(&mut w).set_body_selection(vec![0, 1]);
+    commands::run_action_from(&mut w, Action::RemoveBody, Origin::Menu);
+    assert_eq!(undo_len(&mut w), before + 1, "ein Rückgängig-Schritt");
+    let label = w.active_tab().history().undo_label().map(str::to_string);
+    assert_eq!(label, Some(tr!("feature-label-remove-body")));
+    let s = st(&mut w);
+    assert_eq!(
+        step_names(s)[2..],
+        ["Körper entfernen-KoerperA", "Körper entfernen-KoerperB"]
+    );
+    assert!(s.bodies.is_empty());
+    assert!(s.body_selection().is_empty());
+    // Löschen des Schritts bringt den Körper zurück.
+    let step = s.document.features()[2].id;
+    s.delete_feature(step).unwrap();
+    assert_eq!(names(s), ["KoerperA"]);
+    undo_len(&mut w);
+    commands::run_action(&mut w, Action::Undo);
+    commands::run_action(&mut w, Action::Undo);
+    assert_eq!(names(st(&mut w)), ["KoerperA", "KoerperB"]);
+}
+
+/// Vor einem späteren Verbraucher eingefügt: Der spätere Schritt nennt den Grund, das Entfernen
+/// selbst gelingt.
+#[test]
+fn remove_in_the_middle_names_the_later_step() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let a = s.bodies[0].source;
+    let m = move_bodies(s, vec![a]);
+    history_bar::move_marker(s, 2).unwrap();
+    s.select_single_body(Some(0));
+    s.remove_bodies().unwrap();
+    assert_eq!(names(s), ["KoerperB"]);
+    browser::roll_to_end(s).unwrap();
+    let status = s.document.feature(m).unwrap().status.clone();
+    assert!(
+        matches!(&status, FeatureStatus::Error(e) if e.contains("Körper entfernen-KoerperA")),
+        "{status:?}"
+    );
+}
+
+#[test]
+fn mesh_only_selection_gives_a_reason() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    s.import_mesh("Netz", tetra(), 1.0).unwrap();
+    let mesh = s.bodies.iter().position(|b| b.kind == BodyKind::Mesh);
+    s.select_single_body(mesh);
+    let steps = s.document.features().len();
+    assert!(s.selected_body_refs().is_empty());
+    assert_eq!(s.copy_bodies(), 0);
+    assert_eq!(s.remove_bodies(), Err(mesh_locked_hint()));
+    assert_eq!(s.document.features().len(), steps);
+    for a in [Action::RemoveBody, Action::BodyCopy] {
+        assert_eq!(availability(&w, a), Err(mesh_locked_hint()), "{a:?}");
+    }
+    // Mit einem gewöhnlichen Körper dabei gilt der Befehl für diesen.
+    let s = st(&mut w);
+    s.set_body_selection(vec![0, mesh.unwrap()]);
+    assert_eq!(s.selected_body_refs(), [s.bodies[0].source]);
+    assert_eq!(availability(&w, Action::RemoveBody), Ok(()));
+    // Ohne Wahl nennt der Befehl, was fehlt.
+    st(&mut w).select_single_body(None);
+    st(&mut w).selection.clear();
+    let need = commands::need_body();
+    assert_eq!(availability(&w, Action::RemoveBody), Err(need.clone()));
+    commands::run_action(&mut w, Action::RemoveBody);
+    assert_eq!(st(&mut w).info, Some(need));
+}
+
+// ---- Kopieren und Einfügen --------------------------------------------------------------------
+
+#[test]
+fn paste_adds_the_copy_step_at_once() {
+    let mut w = two_boxes();
+    let before = undo_len(&mut w);
+    let s = st(&mut w);
+    s.set_body_selection(vec![0, 1]);
+    assert_eq!(s.copy_bodies(), 2);
+    assert_eq!(undo_len(&mut w), before, "Kopieren ändert nichts");
+    let s = st(&mut w);
+    let copies = s.paste_bodies().unwrap();
+    let step = s.document.features().last().unwrap();
+    assert_eq!(step.name, "Körper kopieren/einfügen 1");
+    assert_eq!(copies, [body(step.id, 0), body(step.id, 1)]);
+    assert_eq!(names(s)[2..], ["KoerperA (1)", "KoerperB (1)"]);
+    assert_eq!(s.selected_body_refs(), copies, "die Kopien sind gewählt");
+    assert_eq!(undo_len(&mut w), before + 1, "ein Rückgängig-Schritt");
+}
+
+#[test]
+fn paste_without_copy_does_nothing() {
+    let mut w = two_boxes();
+    let before = undo_len(&mut w);
+    assert_eq!(st(&mut w).paste_bodies(), Ok(Vec::new()));
+    let empty = tr!("sketch-paste-empty");
+    assert_eq!(availability(&w, Action::BodyPaste), Err(empty.clone()));
+    commands::run_action(&mut w, Action::BodyPaste);
+    assert_eq!(st(&mut w).info, Some(empty));
+    assert_eq!(undo_len(&mut w), before);
+    // Kopieren ohne Wahl lässt die Zwischenablage, wie sie ist.
+    let s = st(&mut w);
+    s.select_single_body(Some(0));
+    assert_eq!(s.copy_bodies(), 1);
+    s.select_single_body(None);
+    s.selection.clear();
+    assert_eq!(s.copy_bodies(), 0);
+    assert_eq!(s.paste_bodies().unwrap().len(), 1);
+}
+
+#[test]
+fn a_vanished_body_is_skipped_on_paste() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    s.set_body_selection(vec![0, 1]);
+    s.copy_bodies();
+    // Ein seitdem verschobener Körper zählt an seinem neuen Platz, ein entfernter nicht.
+    let b = s.bodies[1].source;
+    let m = move_bodies(s, vec![b]);
+    s.select_single_body(Some(0));
+    s.remove_bodies().unwrap();
+    s.paste_bodies().unwrap();
+    let last = s.document.features().last().unwrap();
+    let FeatureKind::CopyBodies(c) = &last.kind else {
+        panic!("{:?}", last.kind);
+    };
+    assert_eq!(c.bodies().collect::<Vec<_>>(), [body(m, 0)]);
+    // Ist keiner mehr da, entsteht kein Schritt.
+    s.set_body_selection(vec![0, 1]);
+    s.remove_bodies().unwrap();
+    let steps = s.document.features().len();
+    assert_eq!(s.paste_bodies(), Ok(Vec::new()));
+    assert_eq!(s.document.features().len(), steps);
+    assert_eq!(s.info, Some(tr!("body-paste-gone")));
+}
+
+/// Rückgängig gibt Kennungen wieder frei: Ein neuer Körper mit der alten Kennung ist nicht der
+/// kopierte.
+#[test]
+fn a_body_with_a_reused_id_is_not_pasted() {
+    let mut w = two_boxes();
+    st(&mut w).create_sphere(3.0).unwrap();
+    undo_len(&mut w);
+    let s = st(&mut w);
+    s.select_single_body(Some(2));
+    let old = s.bodies[2].source;
+    assert_eq!(s.copy_bodies(), 1);
+    commands::run_action(&mut w, Action::Undo);
+    let s = st(&mut w);
+    s.create_cylinder(1.0, 2.0).unwrap();
+    assert_eq!(s.bodies[2].source, old, "dieselbe Kennung");
+    assert_eq!(s.paste_bodies(), Ok(Vec::new()));
+    assert_eq!(s.bodies.len(), 3);
+}
+
+/// Eine Nummer wird auch nach dem Löschen des letzten Schritts nicht noch einmal vergeben.
+#[test]
+fn copy_steps_are_numbered_like_every_other_step() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    s.select_single_body(Some(0));
+    s.copy_bodies();
+    for _ in 0..2 {
+        s.paste_bodies().unwrap();
+    }
+    let last = s.document.features().last().unwrap().id;
+    s.delete_feature(last).unwrap();
+    s.paste_bodies().unwrap();
+    assert_eq!(
+        step_names(s)[2..],
+        ["Körper kopieren/einfügen 1", "Körper kopieren/einfügen 3"]
+    );
+}
+
+// ---- Tasten -----------------------------------------------------------------------------------
+
+/// Ein Bild mit Strg gehalten: die Aktionen und die übrigen Ereignisse. `want` wie in der App.
+fn frame(area: Area, event: Event, want: impl Fn(Action) -> bool) -> (Vec<Action>, Vec<Event>) {
+    let raw = egui::RawInput {
+        events: vec![Event::ModifiersChanged(Modifiers::COMMAND), event],
+        ..Default::default()
+    };
+    let mut got = (Vec::new(), Vec::new());
+    let out = egui::Context::default().run_ui(raw, |ui| {
+        got.0 = dispatch::pressed_if(ui.ctx(), &Keymap::defaults(), area, &want);
+        got.1 = ui.input(|i| i.events[1..].to_vec());
+    });
+    out.drop_without_applying_deltas();
+    got
+}
+
+fn chord(key: Key, command: bool) -> KeyChord {
+    KeyChord {
+        key,
+        ctrl: command,
+        shift: false,
+        alt: false,
+    }
+}
+
+#[test]
+fn m_moves_bodies_in_the_model_and_curves_in_the_sketch() {
+    let km = Keymap::defaults();
+    let at = |area, key, ctrl| km.action_for_key(area, &chord(key, ctrl));
+    assert_eq!(at(Area::Model, Key::M, false), Some(Action::MoveCopy));
+    assert_eq!(
+        at(Area::Sketch, Key::M, false),
+        Some(Action::SketchMoveCopy)
+    );
+    assert_eq!(at(Area::Model, Key::C, true), Some(Action::BodyCopy));
+    assert_eq!(at(Area::Model, Key::V, true), Some(Action::BodyPaste));
+    assert_eq!(at(Area::Sketch, Key::C, true), Some(Action::SketchCopy));
+    assert_eq!(at(Area::Sketch, Key::V, true), Some(Action::SketchPaste));
+}
+
+/// egui meldet Strg+C und Strg+V nicht als Tasten: Auch im Modell werden sie umgewandelt.
+#[test]
+fn copy_and_paste_events_reach_the_model() {
+    let all = |_: Action| true;
+    let paste = || Event::Paste("x".into());
+    assert_eq!(frame(Area::Model, Event::Copy, all).0, [Action::BodyCopy]);
+    assert_eq!(frame(Area::Model, paste(), all).0, [Action::BodyPaste]);
+    assert_eq!(
+        frame(Area::Sketch, Event::Copy, all).0,
+        [Action::SketchCopy]
+    );
+    // Ist ein Fenster offen, gelten die Tasten des Modells nicht: Das Ereignis bleibt ihm.
+    let none = |a: Action| a.area() == Area::All;
+    assert_eq!(
+        frame(Area::Model, Event::Copy, none),
+        (vec![], vec![Event::Copy])
+    );
+}
+
+#[test]
+fn the_new_keys_can_be_rebound() {
+    let mut km = Keymap::defaults();
+    let actions = [
+        Action::MoveCopy,
+        Action::BodyCopy,
+        Action::BodyPaste,
+        Action::RemoveBody,
+    ];
+    for (a, key) in actions
+        .into_iter()
+        .zip([Key::F2, Key::F3, Key::F4, Key::F7])
+    {
+        assert_eq!(a.area(), Area::Model);
+        assert_eq!(Action::from_id(a.id()), Some(a));
+        for b in a.default_bindings() {
+            assert_eq!(Keymap::defaults().conflict_for(a, b), None, "{a:?}");
+        }
+        let new = Binding::Key(chord(key, true));
+        assert_eq!(km.set(a, 0, new), SetResult::Ok, "{a:?}");
+        assert_eq!(
+            km.action_for_key(Area::Model, &chord(key, true)),
+            Some(a),
+            "{a:?}"
+        );
+    }
+    assert_eq!(km.action_for_key(Area::Model, &chord(Key::M, false)), None);
+}
+
+// ---- Löschen einzelner Kopien -----------------------------------------------------------------
+
+/// Kopierschritt mit zwei Kopien; liefert ihn. Die Kopien sind die Körper 2 und 3.
+fn two_copies(w: &mut Workspace) -> FeatureId {
+    let s = st(w);
+    s.set_body_selection(vec![0, 1]);
+    s.copy_bodies();
+    let step = s.paste_bodies().unwrap()[0].feature;
+    undo_len(w);
+    step
+}
+
+#[test]
+fn deleting_one_of_several_copies_keeps_the_others() {
+    let mut w = two_boxes();
+    let step = two_copies(&mut w);
+    let before = undo_len(&mut w);
+    st(&mut w).select_single_body(Some(2));
+    commands::run_action(&mut w, Action::DeleteSelection);
+    let s = st(&mut w);
+    assert_eq!(s.pending_delete, None, "keine Rückfrage");
+    assert_eq!(names(s), ["KoerperA", "KoerperB", "KoerperB (1)"]);
+    let last = s.document.features().last().unwrap();
+    assert_eq!(last.name, "Körper entfernen-KoerperA (1)");
+    assert_eq!(undo_len(&mut w), before + 1);
+    commands::run_action(&mut w, Action::Undo);
+    // Über den Zustand genauso.
+    let s = st(&mut w);
+    s.delete_body(3).unwrap();
+    assert_eq!(names(s), ["KoerperA", "KoerperB", "KoerperA (1)"]);
+    assert!(s.document.feature(step).is_some());
+}
+
+#[test]
+fn deleting_every_copy_deletes_the_step() {
+    let mut w = two_boxes();
+    let step = two_copies(&mut w);
+    st(&mut w).set_body_selection(vec![2, 3]);
+    commands::run_action(&mut w, Action::DeleteSelection);
+    let s = st(&mut w);
+    assert!(s.document.feature(step).is_none());
+    assert_eq!(s.document.features().len(), 2);
+    // Ein Schritt mit nur einer Kopie geht wie bisher ganz.
+    s.select_single_body(Some(0));
+    s.copy_bodies();
+    s.paste_bodies().unwrap();
+    commands::run_action(&mut w, Action::DeleteSelection);
+    assert_eq!(st(&mut w).document.features().len(), 2);
+}
+
+/// Eine Kopie zusammen mit einem anderen Körper: der andere wird gelöscht, die Kopie entfernt,
+/// alles in einem Rückgängig-Schritt.
+#[test]
+fn a_copy_and_a_box_go_together_in_one_undo_step() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    s.create_sphere(3.0).unwrap();
+    let step = two_copies(&mut w);
+    let before = undo_len(&mut w);
+    let s = st(&mut w);
+    assert_eq!(
+        names(s),
+        [
+            "KoerperA",
+            "KoerperB",
+            "Kugel 1",
+            "KoerperA (1)",
+            "KoerperB (1)"
+        ]
+    );
+    s.set_body_selection(vec![2, 3]);
+    commands::run_action(&mut w, Action::DeleteSelection);
+    let s = st(&mut w);
+    assert_eq!(names(s), ["KoerperA", "KoerperB", "KoerperB (1)"]);
+    assert!(s.document.feature(step).is_some());
+    assert_eq!(undo_len(&mut w), before + 1);
+    let label = w.active_tab().history().undo_label().map(str::to_string);
+    assert_eq!(label, Some(tr!("undo-feature-delete")));
+}
+
+/// Mit Rückfrage: Sie nennt den Körper, und das Entfernen gehört zum bestätigten Schritt.
+#[test]
+fn the_question_covers_the_removed_copy() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    s.create_sphere(3.0).unwrap();
+    two_copies(&mut w);
+    let s = st(&mut w);
+    let ball = s.bodies[2].source;
+    let m = move_bodies(s, vec![ball]);
+    s.set_body_selection(vec![2, 3]);
+    commands::run_action(&mut w, Action::DeleteSelection);
+    let s = st(&mut w);
+    let plan = s.pending_delete.clone().expect("eine Rückfrage");
+    assert_eq!(plan.dependents, [m]);
+    assert!(plan.text().contains("KoerperA (1)"), "{}", plan.text());
+    assert_eq!(s.bodies.len(), 5, "noch nichts geändert");
+    browser::apply_delete(s, &plan).unwrap();
+    assert_eq!(names(s), ["KoerperA", "KoerperB", "KoerperB (1)"]);
+}
+
+/// Löschen eines Körpers nimmt sein Verschieben mit, aber keines, das noch andere bewegt.
+#[test]
+fn delete_body_takes_its_own_moves_only() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let a = s.bodies[0].source;
+    move_bodies(s, vec![a]);
+    s.delete_body(0).unwrap();
+    assert_eq!(step_names(s), ["KoerperB"]);
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let both = s.bodies.iter().map(|b| b.source).collect();
+    move_bodies(s, both);
+    assert!(s.delete_body(0).is_err());
+    assert_eq!(s.bodies.len(), 2);
+}
+
+// ---- Körper durch den Schritt verfolgen -------------------------------------------------------
+
+#[test]
+fn the_chosen_body_follows_a_move_of_several_bodies() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let both: Vec<_> = s.bodies.iter().map(|b| b.source).collect();
+    s.set_body_hidden(0, true);
+    undo_len(&mut w);
+    let s = st(&mut w);
+    s.select_single_body(Some(1));
+    move_bodies(s, both.clone());
+    assert!(s.is_body_hidden(0) && !s.is_body_hidden(1));
+    s.select_single_body(Some(1));
+    undo_len(&mut w);
+    commands::run_action(&mut w, Action::Undo);
+    let s = st(&mut w);
+    assert_eq!(s.bodies[1].source, both[1]);
+    assert_eq!(s.selected_body, Some(1), "zurück zum Original");
+    assert_eq!(s.chosen_body(), Some(1));
+    assert!(s.is_body_hidden(0) && !s.is_body_hidden(1));
+    commands::run_action(&mut w, Action::Redo);
+    let s = st(&mut w);
+    assert_eq!(s.bodies[1].source.index, 1);
+    assert_eq!(s.selected_body, Some(1), "wieder zum verschobenen Körper");
+    assert!(s.is_body_hidden(0) && !s.is_body_hidden(1));
+}
+
+// ---- Zeilen im Baum ---------------------------------------------------------------------------
+
+/// Ein Körper einer Extrusion ist kopiert, der andere verschoben: jede Zeile einmal, mit eigener
+/// Spitze und eigenem Status, auch mit dem Marker vor dem Verschieben.
+#[test]
+fn every_visible_body_has_one_row_and_its_own_chain() {
+    let mut w = Workspace::new(None, Config::default());
+    let s = st(&mut w);
+    let e = two_from_one_step(s);
+    s.select_single_body(Some(0));
+    s.copy_bodies();
+    let c = s.paste_bodies().unwrap()[0].feature;
+    let m = move_bodies(s, vec![body(e, 1)]);
+    let (first, second) = ("Extrusion 1 1", "Extrusion 1 2");
+    let copy = format!("{first} (1)");
+    for back in [false, true] {
+        if back {
+            history_bar::move_marker(s, 3).unwrap();
+        }
+        let rows = body_row_facts(s);
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert_eq!(row(&rows, first).tip, e);
+        assert_eq!(row(&rows, first).status, FeatureStatus::Ok);
+        assert_eq!(row(&rows, &copy).tip, c);
+        assert_eq!(row(&rows, second).tip, m);
+        assert_eq!(row(&rows, second).status == FeatureStatus::Ok, !back);
+        assert!(rows.iter().all(|r| r.index.is_some()));
+    }
+    // Eine fehlgeschlagene Kopie färbt nicht auf das Original ab.
+    browser::roll_to_end(s).unwrap();
+    s.document.set_suppressed(c, true).unwrap();
+    s.refresh();
+    let rows = body_row_facts(s);
+    assert_eq!(row(&rows, first).status, FeatureStatus::Ok);
+    assert_eq!(row(&rows, &copy).status, FeatureStatus::Suppressed);
+}
+
+/// Mehrere Körper aus verschiedenen Schritten behalten durch ein gemeinsames Verschieben oder
+/// Kopieren ihre eigene Farbe und Kette.
+#[test]
+fn moved_together_the_bodies_keep_their_colors() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let both: Vec<_> = s.bodies.iter().map(|b| b.source).collect();
+    let before = body_row_facts(s);
+    let (a, b) = (
+        row(&before, "KoerperA").color,
+        row(&before, "KoerperB").color,
+    );
+    assert_ne!(a, b);
+    s.set_body_selection(vec![0, 1]);
+    s.copy_bodies();
+    s.paste_bodies().unwrap();
+    let m = move_bodies(s, both.clone());
+    let rows = body_row_facts(s);
+    assert_eq!(rows.len(), 4);
+    assert_eq!(row(&rows, "KoerperA").color, a);
+    assert_eq!(row(&rows, "KoerperB").color, b);
+    assert_eq!(
+        history_bar::step_color(s, both[1].feature).get(s.dark),
+        b,
+        "Zeitleiste und Baum zeigen dieselbe Farbe"
+    );
+    // „In Zeitachse suchen“ nennt nur die eigenen Schritte, „Im Browser suchen“ das Ende.
+    let j = s.body_index(body(m, 1)).unwrap();
+    let find = planora_app::find_in::FindRow::Body(m, Some(j));
+    planora_app::find_in::run_row(s, find, planora_app::find_in::FindIn::Timeline);
+    assert_eq!(history_bar::effective_selection(s), [both[1].feature, m]);
+    assert_eq!(history_bar::browser_row_of(s, both[0].feature), Some(m));
+}
+
+/// Art und Symbol einer Kopie kommen vom Original, auch wenn sie gerade nicht zu sehen ist.
+#[test]
+fn a_copy_has_the_kind_of_its_source() {
+    let mut w = Workspace::new(None, Config::default());
+    let s = st(&mut w);
+    s.create_cylinder(3.0, 10.0).unwrap();
+    s.select_single_body(Some(0));
+    s.copy_bodies();
+    s.paste_bodies().unwrap();
+    // Die Kopie der Kopie.
+    s.copy_bodies();
+    let c = s.paste_bodies().unwrap()[0].feature;
+    assert!(s.bodies.iter().all(|b| b.kind == BodyKind::Cylinder));
+    let icon = icons::FeatureIcon::Body(BodyKind::Cylinder);
+    assert!(body_row_facts(s).iter().all(|r| r.icon == icon));
+    s.document.set_suppressed(c, true).unwrap();
+    s.refresh();
+    assert_eq!(s.bodies.len(), 2);
+    assert!(body_row_facts(s).iter().all(|r| r.icon == icon));
+    // Eine Vereinigung ist keine Kopie eines Zylinders.
+    s.add_boolean(0, 1, BoolOp::Union).unwrap();
+    assert_eq!(s.bodies[0].kind, BodyKind::Combined);
+}
+
+#[test]
+fn undo_names_the_removal() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let before = s.document.snapshot();
+    s.select_single_body(Some(1));
+    s.remove_bodies().unwrap();
+    assert_eq!(
+        undo_labels::describe_change(&before, &s.document.snapshot()),
+        tr!("feature-label-remove-body")
+    );
+}

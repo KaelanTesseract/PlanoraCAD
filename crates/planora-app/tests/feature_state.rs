@@ -206,7 +206,7 @@ fn renaming_a_copy_leaves_its_step_and_the_other_copy() {
     s.create_box(DVec3::splat(4.0)).unwrap();
     s.create_cylinder(1.0, 4.0).unwrap();
     let bodies: Vec<_> = s.bodies.iter().map(|b| b.source).collect();
-    let step = s.document.add_body_copy(&bodies).unwrap();
+    let step = s.document.add_body_copy("Kopie 1", &bodies).unwrap();
     s.refresh();
     let names = |s: &AppState| -> Vec<String> { s.bodies.iter().map(|b| b.name.clone()).collect() };
     assert_eq!(

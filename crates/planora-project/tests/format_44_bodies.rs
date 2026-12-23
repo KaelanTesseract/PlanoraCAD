@@ -183,7 +183,8 @@ fn copies_and_removals_roundtrip() {
     let mut d = Document::new();
     let a = add_box(&mut d, "A", 0.0);
     let b = add_box(&mut d, "B", 100.0);
-    d.add_body_copy(&[a, b]).unwrap();
+    d.add_body_copy("Körper kopieren/einfügen 1", &[a, b])
+        .unwrap();
     let name = d.removal_name(a);
     d.add_feature(name, FeatureKind::RemoveBody { body: a })
         .unwrap();
@@ -205,7 +206,7 @@ fn with_step(which: usize) -> Document {
             d.add_feature("Verschieben 1", moved(&[a], motion)).unwrap();
         }
         1 => {
-            d.add_body_copy(&[a]).unwrap();
+            d.add_body_copy("Körper kopieren/einfügen 1", &[a]).unwrap();
         }
         _ => {
             d.add_feature("Entfernen", FeatureKind::RemoveBody { body: a })
@@ -243,7 +244,7 @@ fn documents_without_new_steps_stay_byte_identical() {
     d.set_visibility(v);
     let before = encode_version(&d.snapshot()).unwrap();
     assert_eq!(format_of(&before), 43);
-    let copy = d.add_body_copy(&[a]).unwrap();
+    let copy = d.add_body_copy("Körper kopieren/einfügen 1", &[a]).unwrap();
     assert_eq!(required_format(&d.snapshot()), 44);
     d.delete(copy).unwrap();
     assert_eq!(required_format(&d.snapshot()), 43);

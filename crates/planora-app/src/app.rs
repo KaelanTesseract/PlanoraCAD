@@ -1465,6 +1465,12 @@ impl PlanoraApp {
             ctx,
             self.ws.active_tab().state.sketch_session.is_some(),
         );
+        // Strg+C und Strg+V für Körper gelten auch aus den abgedockten Fenstern.
+        let model = keymap::dispatch::current_area(&self.ws.active_tab().state)
+            == keymap::Area::Model
+            && self.ws.prompt.is_none()
+            && !(self.windows_open() || self.projects.is_open());
+        keymap::clipboard_keys::set_body_clip(ctx, model);
         keymap::clipboard_keys::set_canvas_clip(
             ctx,
             crate::plugin_canvas::clip_target(&self.ws).is_some(),
@@ -3632,6 +3638,21 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
             run_blend(ws, chamfer);
             ui.close();
         }
+    }
+    // Fusion „Entfernen“ (TP 9): nimmt die gewählten Körper mit je einem Schritt weg.
+    let remove = crate::command_catalog::availability(ws, Action::RemoveBody);
+    if icons::source_entry_keys(
+        ui,
+        icons::IconSource::Font(Icon::Close),
+        &Action::RemoveBody.label(),
+        &keymap::shortcut_hint(&ws.keymap, Action::RemoveBody),
+        remove.is_ok(),
+    )
+    .on_disabled_hover_text(remove.err().unwrap_or_default())
+    .clicked()
+    {
+        commands::run_action_from(ws, Action::RemoveBody, commands::Origin::Menu);
+        ui.close();
     }
     sketch_modify_menu(ui, ws);
     ui.separator();

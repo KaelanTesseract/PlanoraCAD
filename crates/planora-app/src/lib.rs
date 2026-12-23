@@ -11,6 +11,8 @@ pub mod axis_info;
 pub mod balloon_browser;
 pub mod balloon_tool;
 pub mod blend_dialog;
+mod body_clipboard;
+mod body_delete;
 pub mod boolean_dialog;
 pub mod browser;
 pub mod build_info;

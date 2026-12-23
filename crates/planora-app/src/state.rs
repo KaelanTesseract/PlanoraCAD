@@ -514,6 +514,9 @@ pub struct AppState {
     /// Von Plug-ins hervorgehobene Körper (`model.highlight`, Ersteller-Kennungen, sortiert):
     /// ihre Flächen gehen als Markierung in die Szene ([`AppState::plugin_marks`]).
     pub plugin_highlight: Vec<FeatureId>,
+    /// Mit „Kopieren“ gemerkte Körper ([`AppState::copy_bodies`]). Die Kennung folgt dem Körper
+    /// durch spätere Schritte; kein Teil des Dokuments.
+    pub(crate) body_clipboard: Vec<planora_drawing::BodyKey>,
     /// Besitzer der Plug-in-Körper des Dokuments: läuft das Plug-in, welches Symbol hat es (vom
     /// Arbeitsbereich je Bild aufgefrischt, [`crate::plugin_look::refresh_owners`]). Ohne Eintrag
     /// gilt ein Besitzer als nicht laufend.
@@ -1752,6 +1755,7 @@ impl AppState {
             edit_before: None,
             marked_edges: Vec::new(),
             plugin_highlight: Vec::new(),
+            body_clipboard: Vec::new(),
             plugin_owners: BTreeMap::new(),
             plugin_body_folders_closed: BTreeSet::new(),
             edge_picking: false,
@@ -3052,15 +3056,15 @@ impl AppState {
             .selected_body
             .and_then(|i| self.bodies.get(i))
             .map(|b| b.source);
-        let old_inputs: Vec<(FeatureId, BodyRef)> = self
-            .document
-            .features()
-            .iter()
-            .filter_map(|f| carried_body(&f.kind).map(|b| (f.id, b)))
-            .collect();
+        let old_inputs = carried_bodies(&self.document);
         let visibility_before = self.document.visibility().clone();
         let groups_before = self.document.sketch_groups().clone();
         let kind = self.document.restore(s).map_err(|e| e.to_string())?;
+        // Die Kennung eines Körpers, den es nicht mehr gibt, kann neu vergeben werden: Er fällt
+        // aus der Zwischenablage, sonst fügte Strg+V später einen anderen ein.
+        let doc = &self.document;
+        self.body_clipboard
+            .retain(|k| doc.feature(FeatureId(k.feature)).is_some());
         // Eine Bearbeitung endet ohne Rückkehr: Es gilt der Marker des zurückgeholten Bilds
         // (Ruling F1).
         self.edit_marker = None;
@@ -3144,7 +3148,7 @@ impl AppState {
     /// bzw. vorwärts zum Ergebnis eines solchen Features im neuen Stand, das ihn fortführt. Ein
     /// Körper ohne solche Herkunft (etwa ein zurückgenommener Quader) bleibt `from` und
     /// entfällt dann bei der Abbildung.
-    fn same_body_after(&self, from: BodyRef, old_inputs: &[(FeatureId, BodyRef)]) -> BodyRef {
+    fn same_body_after(&self, from: BodyRef, old_inputs: &[(BodyRef, BodyRef)]) -> BodyRef {
         let visible: Vec<BodyRef> = self
             .document
             .visible_bodies()
@@ -3152,27 +3156,20 @@ impl AppState {
             .map(|v| v.body)
             .chain(self.document.visible_meshes().iter().map(|v| v.body))
             .collect();
+        let new_inputs = carried_bodies(&self.document);
         let mut r = from;
         // Jeder Schritt führt zu einem anderen Feature; mehr Schritte als Features gibt es nicht.
         for _ in 0..=self.document.features().len() + old_inputs.len() {
             if visible.contains(&r) {
                 break;
             }
-            let forward = self
-                .document
-                .features()
-                .iter()
-                .find(|f| carried_body(&f.kind) == Some(r));
-            if let Some(f) = forward {
-                r = BodyRef {
-                    feature: f.id,
-                    index: 0,
-                };
+            if let Some((output, _)) = new_inputs.iter().find(|(_, input)| *input == r) {
+                r = *output;
                 continue;
             }
             let back = old_inputs
                 .iter()
-                .find(|(id, _)| r.index == 0 && *id == r.feature)
+                .find(|(output, _)| *output == r)
                 .filter(|_| self.document.feature(r.feature).is_none());
             match back {
                 Some((_, input)) => r = *input,
@@ -3204,7 +3201,7 @@ impl AppState {
     }
 
     /// Nächster Name `{Bezeichnung} {Nummer}` für `label`, ohne den Zähler zu erhöhen.
-    fn next_name(&self, label: &str) -> String {
+    pub(crate) fn next_name(&self, label: &str) -> String {
         let n = self
             .name_counters
             .get(label)
@@ -3215,7 +3212,7 @@ impl AppState {
     }
 
     /// Zählt den Namenszähler für `label` weiter (nur nach erfolgreichem Anlegen).
-    fn count_name(&mut self, label: &str) {
+    pub(crate) fn count_name(&mut self, label: &str) {
         let c = self.name_counters.entry(label.to_string()).or_insert(0);
         *c = c.saturating_add(1);
     }
@@ -3499,7 +3496,7 @@ impl AppState {
     }
 
     /// Wie [`AppState::add_checked_with`], mit festem Namen (ohne Zähler).
-    fn add_checked_named(
+    pub(crate) fn add_checked_named(
         &mut self,
         name: String,
         kind: FeatureKind,
@@ -3844,7 +3841,8 @@ impl AppState {
     /// Löscht das Feature, das den Körper erzeugt hat, samt seiner Verschiebungen. Bauen
     /// andere Features darauf auf, bleibt alles unverändert und die Meldung nennt sie (in der
     /// Oberfläche läuft Löschen über den Feature-Baum mit Rückfrage). Eine offene Skizze wird
-    /// vorher beendet.
+    /// vorher beendet. Eine von mehreren Kopien eines Schritts wird nur entfernt
+    /// ([`crate::body_delete`]).
     pub fn delete_body(&mut self, index: usize) -> Result<(), String> {
         let Some(r) = self.bodies.get(index).map(|b| b.source) else {
             return self.fail(tr!("state-body-not-found"));
@@ -3854,10 +3852,19 @@ impl AppState {
         let Some(id) = self.body_index(r).and_then(|i| self.naming_feature(i)) else {
             return self.fail(tr!("state-body-not-found"));
         };
-        let only_moves = self.document.dependents(id).iter().all(|d| {
-            self.document
-                .feature(*d)
-                .is_some_and(|f| matches!(f.kind, FeatureKind::Move { .. }))
+        if !crate::body_delete::split(self, &[r]).remove.is_empty() {
+            return self.remove_body_refs(&[r]);
+        }
+        let doc = &self.document;
+        let only_moves = doc.dependents(id).iter().all(|d| {
+            doc.feature(*d).is_some_and(|f| match &f.kind {
+                FeatureKind::Move { .. } => true,
+                // Bewegt der Schritt noch andere Körper, baut mehr als dieser darauf auf.
+                FeatureKind::MoveBodies(m) => {
+                    m.bodies.iter().all(|b| doc.naming_origin(*b).feature == id)
+                }
+                _ => false,
+            })
         });
         if only_moves {
             self.delete_feature_with_dependents(id).map(|_| ())
@@ -9215,17 +9222,17 @@ pub(crate) fn mesh_stamp(mesh: &Mesh) -> u64 {
 }
 
 /// Meldung zu einem Feature, das nicht berechnet werden konnte.
-fn status_message(status: Option<FeatureStatus>) -> String {
+pub(crate) fn status_message(status: Option<FeatureStatus>) -> String {
     match status {
         Some(FeatureStatus::Error(e) | FeatureStatus::Skipped(e)) => e,
         _ => tr!("state-feature-failed"),
     }
 }
 
-/// Art eines Körpers aus dem Feature, das ihn erzeugt hat; Verschieben übernimmt die Art des
-/// verschobenen Körpers.
+/// Art eines Körpers aus dem Feature, das ihn erzeugt hat; Verschieben und Kopieren übernehmen
+/// die Art des Körpers.
 fn body_kind(doc: &Document, r: BodyRef) -> BodyKind {
-    match doc.feature(doc.naming_origin(r).feature).map(|f| &f.kind) {
+    match doc.feature(doc.shape_origin(r).feature).map(|f| &f.kind) {
         Some(FeatureKind::Box { .. }) => BodyKind::Box,
         Some(FeatureKind::Cylinder { .. }) => BodyKind::Cylinder,
         Some(FeatureKind::Sphere { .. }) => BodyKind::Sphere,
@@ -9315,14 +9322,28 @@ pub fn relink_pick_filter(family: &CopySource) -> PickFilter {
     }
 }
 
-/// Der Körper, den ein Feature fortführt (sein Ergebnis ist für den Nutzer „derselbe Körper“):
-/// Verschieben, Verrunden/Fase, bei Booleschen Operationen das Ziel.
-fn carried_body(kind: &FeatureKind) -> Option<BodyRef> {
-    match kind {
-        FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => Some(*body),
-        FeatureKind::Boolean { target, .. } => Some(*target),
-        _ => None,
+/// Die Körper, die Schritte fortführen (Ergebnis, Eingang; für den Nutzer „derselbe Körper“):
+/// Verschieben, auch mehrerer Körper, Verrunden/Fase, bei Booleschen Operationen das Ziel.
+fn carried_bodies(doc: &Document) -> Vec<(BodyRef, BodyRef)> {
+    let mut out = Vec::new();
+    for f in doc.features() {
+        let count = match &f.kind {
+            FeatureKind::MoveBodies(m) => m.bodies.len(),
+            _ => 1,
+        };
+        for index in 0..count {
+            let input = match &f.kind {
+                FeatureKind::Boolean { target, .. } => Some(*target),
+                kind => kind.carried_body(index),
+            };
+            let output = BodyRef {
+                feature: f.id,
+                index,
+            };
+            out.extend(input.map(|b| (output, b)));
+        }
     }
+    out
 }
 
 /// Schreibt die Lage `t` in einen Netz-Körper (bei einem Plug-in-Netzkörper als Lage des

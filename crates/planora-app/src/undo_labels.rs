@@ -426,9 +426,18 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
         .filter(|f| !has(&before.features, f))
         .collect();
     // 1. Genau ein Feature neu (hat Vorrang vor allem anderen); mehrere neu: Ändern, außer es sind
-    //    lauter STEP-Körper (ein Import legt alle Körper der Datei in einem Schritt an).
+    //    lauter STEP-Körper (ein Import legt alle Körper der Datei in einem Schritt an) oder lauter
+    //    „Entfernen“ (je Körper ein Schritt). Mit gelöschten Schritten zusammen zählt „Entfernen“
+    //    zum Löschen (eine von mehreren Kopien, `body_delete`).
+    let removes = |f: &&SnapshotFeature| matches!(f.kind, FeatureKind::RemoveBody { .. });
+    let deleted = before.features.iter().any(|f| !has(&after.features, f));
     match added.as_slice() {
         [] => {}
+        many if many.iter().all(removes) => {
+            if !deleted {
+                return Some(created_label(&many[0].kind));
+            }
+        }
         [f] => return Some(created_label(&f.kind)),
         many if many
             .iter()
@@ -439,7 +448,7 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
         _ => return Some(fallback()),
     }
     // 2. Features fehlen.
-    if before.features.iter().any(|f| !has(&after.features, f)) {
+    if deleted {
         return Some(tr!("undo-feature-delete"));
     }
     // 3. Gleiche Kennungen: das erste geänderte Feature je Art der Änderung.

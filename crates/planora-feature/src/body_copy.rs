@@ -101,8 +101,13 @@ impl Document {
 
     /// Legt am Marker den Schritt „Körper kopieren/einfügen“ für `bodies` an und gibt den Kopien
     /// Material, Darstellung und Flächendarstellungen ihrer Originale. Alles zusammen ist ein
-    /// Rückgängig-Schritt; bei einem Fehler bleibt das Dokument unverändert.
-    pub fn add_body_copy(&mut self, bodies: &[BodyRef]) -> Result<FeatureId, FeatureError> {
+    /// Rückgängig-Schritt; bei einem Fehler bleibt das Dokument unverändert. Der Schritt heißt
+    /// `name` (die Nummern vergibt die Oberfläche wie bei jedem Schritt).
+    pub fn add_body_copy(
+        &mut self,
+        name: impl Into<String>,
+        bodies: &[BodyRef],
+    ) -> Result<FeatureId, FeatureError> {
         let visible = self.visible_at(self.marker);
         for r in bodies {
             visible_body(self, &visible, *r)
@@ -112,27 +117,19 @@ impl Document {
         let mut items = Vec::with_capacity(bodies.len());
         for &body in bodies {
             let original = self.body_display_name(body).unwrap_or_default();
-            let name = free_name(original, &taken);
-            taken.insert(name.clone());
-            items.push(CopyItem { body, name });
+            let copy_name = free_name(original, &taken);
+            taken.insert(copy_name.clone());
+            items.push(CopyItem {
+                body,
+                name: copy_name,
+            });
         }
         let copy = BodyCopy { items };
         copy.check()?;
         self.check_copied_looks(bodies)?;
-        let id = self.add_feature(self.copy_step_name(), FeatureKind::CopyBodies(copy))?;
+        let id = self.add_feature(name, FeatureKind::CopyBodies(copy))?;
         self.take_looks(bodies, id);
         Ok(id)
-    }
-
-    /// „Körper kopieren/einfügen n“ mit der Nummer nach der höchsten vergebenen.
-    fn copy_step_name(&self) -> String {
-        let label = tr!("feature-label-copy-bodies");
-        let numbers = self.features().iter().filter_map(|f| {
-            let n = f.name.strip_prefix(label.as_str())?;
-            n.trim_start().parse::<u32>().ok()
-        });
-        let next = numbers.max().unwrap_or(0).saturating_add(1);
-        format!("{label} {next}")
     }
 
     /// Haben Material und Darstellungen der Kopien noch Platz im Dokument?
@@ -228,6 +225,24 @@ impl Document {
             self.sync_parts_sheets();
         }
         Ok(())
+    }
+
+    /// Wie [`Document::naming_origin`], auch durch Kopien hindurch: der Körper, von dem die Form
+    /// ursprünglich stammt (Grundlage von Art und Symbol).
+    pub fn shape_origin(&self, r: BodyRef) -> BodyRef {
+        let mut r = self.naming_origin(r);
+        // Verweise zeigen nur nach vorn: Die Kette endet nach höchstens so vielen Schritten.
+        for _ in 0..self.features.len() {
+            let source = match self.feature(r.feature).map(|f| &f.kind) {
+                Some(FeatureKind::CopyBodies(c)) => c.items.get(r.index).map(|i| i.body),
+                _ => None,
+            };
+            match source {
+                Some(body) => r = self.naming_origin(body),
+                None => break,
+            }
+        }
+        r
     }
 
     /// Der Bezug `r`, zurückverfolgt durch die Kopien bis zu einer Fläche des Features `id`;

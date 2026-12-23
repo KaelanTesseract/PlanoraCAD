@@ -28,7 +28,7 @@ fn add_box(d: &mut Document, name: &str, x: f64) -> BodyRef {
 }
 
 fn copy(d: &mut Document, bodies: &[BodyRef]) -> FeatureId {
-    let id = d.add_body_copy(bodies).unwrap();
+    let id = d.add_body_copy("Kopie", bodies).unwrap();
     ok(d, id);
     id
 }
@@ -172,25 +172,6 @@ fn the_copy_stands_beside_the_original() {
     same_place(&d, a, body(c, 0));
     same_place(&d, b, body(c, 1));
     assert!(d.consumed_by(c).is_empty());
-}
-
-#[test]
-fn the_steps_are_numbered() {
-    let mut d = Document::new();
-    let a = add_box(&mut d, "Platte", 0.0);
-    let ids = [copy(&mut d, &[a]), copy(&mut d, &[a])];
-    let names = ids.map(|id| d.feature(id).unwrap().name.clone());
-    assert_eq!(
-        names,
-        ["Körper kopieren/einfügen 1", "Körper kopieren/einfügen 2"]
-    );
-    d.delete(ids[0]).unwrap();
-    let next = copy(&mut d, &[a]);
-    assert_eq!(
-        d.feature(next).unwrap().name,
-        "Körper kopieren/einfügen 3",
-        "nie zweimal derselbe Name"
-    );
 }
 
 #[test]
@@ -496,6 +477,56 @@ fn a_copy_is_no_tip_for_its_original() {
     assert_eq!(d.body_tips(), [first.feature, c]);
 }
 
+/// Von zwei Körpern eines Schritts ist einer kopiert, der andere verschoben: Das Original gehört
+/// weder der Kopie noch dem Verschieben, auch nicht mit dem Marker vor dem Verschieben.
+#[test]
+fn each_body_of_a_step_has_its_own_end() {
+    let mut d = Document::new();
+    let [first, second] = two_from_one_step(&mut d);
+    let c = body(copy(&mut d, &[first]), 0);
+    let m = move_x(&mut d, second, 5.0);
+    for marker in [d.features().len(), d.features().len() - 1] {
+        d.set_marker(marker).unwrap();
+        assert_eq!(d.body_tips(), [first.feature, c.feature, m.feature]);
+        let ends = d.body_ends();
+        assert_eq!(ends.open(), [first, c, m]);
+        assert_eq!(ends.end(first), first);
+        assert_eq!(ends.end(second), m);
+        assert_eq!(ends.end(c), c);
+        assert_eq!(d.end_of_step(first.feature), Some(first));
+    }
+}
+
+/// Die Kette eines Körpers geht in Schritten mit mehreren Körpern nur seinen eigenen Weg.
+#[test]
+fn the_chain_of_a_body_skips_its_neighbours() {
+    let mut d = Document::new();
+    let a = add_box(&mut d, "Platte", 0.0);
+    let b = add_box(&mut d, "Klotz", 100.0);
+    let c = copy(&mut d, &[a, b]);
+    assert_eq!(d.body_chain(body(c, 0)), [a.feature, c]);
+    assert_eq!(d.body_chain(body(c, 1)), [b.feature, c]);
+    let m = move_x(&mut d, body(c, 1), 5.0);
+    assert_eq!(d.body_chain(m), [b.feature, c, m.feature]);
+    assert_eq!(d.body_tips(), [a.feature, b.feature, c, m.feature]);
+    // Ein kopierter und dann verschobener Körper führt zum Verschieben, nicht zur Kopie.
+    let moved = move_x(&mut d, a, 5.0);
+    assert_eq!(d.end_of_step(a.feature), Some(moved));
+}
+
+/// Die Art eines Körpers kommt durch alle Kopien vom Original.
+#[test]
+fn the_shape_of_a_copy_comes_from_its_source() {
+    let mut d = Document::new();
+    let a = add_box(&mut d, "Platte", 0.0);
+    let first = body(copy(&mut d, &[a]), 0);
+    let moved = move_x(&mut d, first, 5.0);
+    let second = body(copy(&mut d, &[moved]), 0);
+    assert_eq!(d.naming_origin(second), second);
+    assert_eq!(d.shape_origin(second), a);
+    assert_eq!(d.shape_origin(a), a);
+}
+
 /// Wie oben ohne Kopie: Von zwei Körpern eines Schritts ist einer entfernt, auf dem anderen
 /// entsteht aus einer Skizze ein neuer Körper. Beide brauchen ihre eigene Spitze.
 #[test]
@@ -539,7 +570,7 @@ fn a_missing_body_names_itself() {
     let step = d.feature(r).unwrap().name.clone();
     let removed = tr!("move-error-body-removed", name = "Platte", step = step);
     assert_eq!(
-        d.add_body_copy(&[a]).unwrap_err(),
+        d.add_body_copy("Kopie", &[a]).unwrap_err(),
         FeatureError::InvalidInput(removed)
     );
     assert_eq!(d.edit_count(), edits);
@@ -547,7 +578,7 @@ fn a_missing_body_names_itself() {
     move_x(&mut d, b, 5.0);
     let missing = tr!("move-error-body-missing", name = "Klotz");
     assert_eq!(
-        d.add_body_copy(&[b]).unwrap_err(),
+        d.add_body_copy("Kopie", &[b]).unwrap_err(),
         FeatureError::InvalidInput(missing)
     );
 }
@@ -556,7 +587,7 @@ fn a_missing_body_names_itself() {
 fn an_empty_selection_is_rejected() {
     let mut d = Document::new();
     let want = FeatureError::InvalidInput(tr!("move-error-no-body"));
-    assert_eq!(d.add_body_copy(&[]).unwrap_err(), want);
+    assert_eq!(d.add_body_copy("Kopie", &[]).unwrap_err(), want);
     assert!(d.features().is_empty());
 }
 
@@ -576,7 +607,7 @@ fn a_mesh_body_is_rejected_with_a_reason() {
         .add_mesh_body("Netz", mesh, MeshTransform::default())
         .unwrap();
     let locked = FeatureError::MeshBodyLocked;
-    assert_eq!(d.add_body_copy(&[body(n, 0)]).unwrap_err(), locked);
+    assert_eq!(d.add_body_copy("Kopie", &[body(n, 0)]).unwrap_err(), locked);
     let items = vec![CopyItem {
         body: body(n, 0),
         name: "Netz (1)".into(),

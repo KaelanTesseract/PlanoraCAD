@@ -1059,11 +1059,7 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
         renamed = name_field(ui, state.naming_feature(index), &body.name);
         ui.add_space(6.0);
         // STEP-Körper (auch verschoben): Art, Angaben zur Form und bei grober Datei die Warnung.
-        let step = (body.kind == BodyKind::Step)
-            .then(|| state.naming_feature(index))
-            .flatten()
-            .and_then(|f| state.document.step_body(f));
-        if let Some(shape) = step {
+        if let Some(shape) = body_step_shape(state, index) {
             row(ui, &tr!("props-kind"), theme::value(step_label()));
             // Der Körper kann seit dem Import gerundet oder verrechnet sein: Die Zahl der Form
             // aus der Datei heißt hier ausdrücklich so, „Flächen / Kanten“ unten zählt den
@@ -1498,6 +1494,21 @@ fn mesh_formula_rows(
         }
     });
     commit
+}
+
+/// Die STEP-Form, von der der Körper `index` stammt (auch verschoben oder kopiert); `None` bei
+/// anderen Körpern.
+#[doc(hidden)]
+pub fn body_step_shape(
+    state: &AppState,
+    index: usize,
+) -> Option<&std::sync::Arc<planora_feature::StepShape>> {
+    let body = state.bodies.get(index)?;
+    if body.kind != BodyKind::Step {
+        return None;
+    }
+    let origin = state.document.shape_origin(body.source);
+    state.document.step_body(origin.feature)
 }
 
 #[cfg(test)]

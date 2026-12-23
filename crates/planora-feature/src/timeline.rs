@@ -138,7 +138,7 @@ impl MoveCheck {
 }
 
 /// Erzeugt die Art einen Körper (Skizzen und Konstruktionsebenen nicht)?
-fn produces_body(kind: &FeatureKind) -> bool {
+pub(crate) fn produces_body(kind: &FeatureKind) -> bool {
     // Leinwände (Skizzen 9) sind nur Zeichenhilfe und erzeugen keinen Körper; ein Plug-in-Körper
     // aus einem Netz ebenso wenig (kein Kernel-Körper).
     match kind {
@@ -167,61 +167,15 @@ impl Document {
     /// Fehler oder beim Unterdrücken (kein Ergebnis) verbraucht sie nichts, die Körper davor
     /// sind dann wieder Spitzen, so wie sie auch sichtbar sind.
     ///
-    /// „Entfernen“ verbraucht einen Körper, ohne selbst Spitze zu werden. Darum zählt es nur, wenn
-    /// es wirkt (vor dem Marker, ohne Fehler), und ein Schritt mit mehreren Körpern ist auch dann
-    /// Spitze, wenn einer davon übrig ist und in keine andere Spitze mündet
-    /// ([`Document::body_line`]). Eine Kopie oder ein Körper aus einer Skizze auf seiner Fläche
-    /// führt ihn nicht fort.
+    /// „Entfernen“ verbraucht einen Körper, ohne selbst Spitze zu werden, und nur, wenn es wirkt.
+    /// Gezählt wird je Körper ([`Document::body_ends`]): Ein Schritt mit mehreren Körpern bleibt
+    /// Spitze, solange einer davon übrig ist. Eine Kopie oder ein Körper aus einer Skizze auf
+    /// seiner Fläche führt ihn nicht fort.
     pub fn body_tips(&self) -> Vec<FeatureId> {
-        let consumed: HashSet<BodyRef> = self
-            .features
-            .iter()
-            .enumerate()
-            .filter(|(idx, f)| {
-                !matches!(f.kind, FeatureKind::RemoveBody { .. })
-                    || (*idx < self.marker && f.status == FeatureStatus::Ok)
-            })
-            .flat_map(|(_, f)| self.consumed_by(f.id))
-            .collect();
-        let steps: HashSet<FeatureId> = consumed.iter().map(|r| r.feature).collect();
-        let mut tips: HashSet<FeatureId> = self
-            .features
-            .iter()
-            .filter(|f| produces_body(&f.kind) && !steps.contains(&f.id))
-            .map(|f| f.id)
-            .collect();
-        let left_over: Vec<FeatureId> = self
-            .features
-            .iter()
-            .filter(|f| {
-                let bodies = f.result.as_ref().map_or(0, |r| r.bodies.len());
-                steps.contains(&f.id)
-                    && (0..bodies).any(|index| {
-                        !consumed.contains(&BodyRef {
-                            feature: f.id,
-                            index,
-                        })
-                    })
-            })
-            .map(|f| f.id)
-            .collect();
-        if !left_over.is_empty() {
-            let pos = self.position_map();
-            let mut covered: HashSet<FeatureId> =
-                tips.iter().flat_map(|t| self.body_line(*t, &pos)).collect();
-            // Von hinten: Der späteste Schritt deckt seine Vorgänger mit ab.
-            for id in left_over.into_iter().rev() {
-                if !covered.contains(&id) {
-                    covered.extend(self.body_line(id, &pos));
-                    tips.insert(id);
-                }
-            }
-        }
-        self.features
-            .iter()
-            .map(|f| f.id)
-            .filter(|id| tips.contains(id))
-            .collect()
+        let mut tips: Vec<FeatureId> = self.body_ends().open().iter().map(|r| r.feature).collect();
+        // Die Körper eines Schritts stehen beieinander.
+        tips.dedup();
+        tips
     }
 
     /// `tip` und alles, wovon er (auch über Umwege) abhängt, in Listenordnung; Skizzen
@@ -672,7 +626,7 @@ impl Document {
     }
 
     /// Stelle jedes Features in der Liste (einmal gebaut, statt `index_of` in Schleifen).
-    fn position_map(&self) -> std::collections::HashMap<FeatureId, usize> {
+    pub(crate) fn position_map(&self) -> std::collections::HashMap<FeatureId, usize> {
         self.features
             .iter()
             .enumerate()
@@ -782,7 +736,7 @@ pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
 
 /// Die schwachen Bezüge von `kind` an der Stelle `idx`, deren Quelle vor `idx` steht (`pos`:
 /// Stelle jedes Features, siehe [`Document::position_map`]).
-fn weak_before<'a>(
+pub(crate) fn weak_before<'a>(
     kind: &FeatureKind,
     idx: usize,
     pos: &'a std::collections::HashMap<FeatureId, usize>,

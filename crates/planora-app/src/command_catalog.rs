@@ -96,6 +96,22 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
     match a {
         // Wirkung kommt mit späteren Aufgaben oder Teilprojekten.
         Action::PressPull | Action::Hole | Action::MoveCopy => Err(tr!("catalog-not-yet")),
+        // Körper kopieren, einfügen, entfernen (TP 9): Netz-Körper zählen nicht.
+        Action::BodyCopy | Action::BodyPaste | Action::RemoveBody => {
+            if read_only {
+                old()
+            } else if in_drawing {
+                not_in_drawing()
+            } else if a == Action::BodyPaste {
+                if state.can_paste_bodies() {
+                    Ok(())
+                } else {
+                    Err(tr!("sketch-paste-empty"))
+                }
+            } else {
+                state.body_command_blocked().map_or(Ok(()), Err)
+            }
+        }
         // Suchen (Spec §8): ohne Ziel grau; ändern das Dokument nicht, gelten also auch in alten
         // Versionen (`Action::selection_tool`).
         Action::FindInBrowser | Action::FindInWindow | Action::FindInTimeline => {
@@ -359,6 +375,8 @@ fn icon_of(a: Action) -> Option<IconSource> {
         A::InsertCanvas | A::CanvasCalibrate => Some(IconSource::Feature(FeatureIcon::Canvas)),
         A::CreateSketch | A::SketchRedefinePlane => font(Icon::SketchOnPlane),
         A::MoveCopy => hand(HandIcon::MoveCopy),
+        A::BodyCopy | A::BodyPaste => font(Icon::File),
+        A::RemoveBody => font(Icon::Close),
         A::PressPull => font(Icon::Extrude),
         A::Hole => font(Icon::Cylinder),
         A::ToggleVisibility | A::Isolate | A::Unisolate | A::ShowAll => font(Icon::Visible),
