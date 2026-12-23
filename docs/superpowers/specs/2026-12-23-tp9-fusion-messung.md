@@ -79,6 +79,8 @@ L = L-Teil (130,0,0)–(180,30,20), Z2 = Zylinder Ø20 mit Achse Y durch (140,·
 | O11 | Bearbeiten: Objektart fest, Auswahl und Typ änderbar, kein „Kopie erstellen“. Bei freier Verschiebung stehen die Felder auf 0, Neues kommt zur alten Lage dazu |
 | O12 | Kopie = zwei Schritte: „Körper kopieren/einfügen1“ und „Verschieben1“; zwei Körper ergeben auch nur einen Kopierschritt. Name „KoerperA (1)“. Die Kopie folgt dem Original (Höhe 20 → 30 mm: Kopie auch 30 mm) |
 | O13 | Strg+C, Strg+V: legt „Körper kopieren/einfügen“ sofort an und öffnet Verschieben mit der Kopie. OK ohne Bewegung lässt nur den Kopierschritt; auch nach Esc bleibt die Kopie stehen |
+| O23 | Name der Kopie: Name des Originals beim Kopieren plus „ (1)“, ist er vergeben, noch einmal „ (1)“ („Neu (1) (1)“). Der Name steht fest: Umbenennen des Originals oder Löschen anderer Kopien ändert ihn nicht (API) |
+| O24 | Die Kopie bekommt Material, Darstellung und Darstellungen einzelner Flächen des Originals. Spätere Änderungen am Original gelten nicht für die Kopie (API) |
 
 ### Ausrichten
 
@@ -90,7 +92,7 @@ L = L-Teil (130,0,0)–(180,30,20), Z2 = Zylinder Ø20 mit Achse Y durch (140,·
 | O17 | Schritt 1: Achse „aus“ mit kleinster Drehung gleichgerichtet auf Achse „Bis“ (nicht gegensinnig), um den Ursprung von „aus“ |
 | O18 | Schritt 2: kürzeste Verschiebung, bis die Geometrie aufeinanderliegt. Punkt/Kreis/Fangpunkt: Ursprung auf Ursprung. Linie als Ziel: Ursprung auf die Gerade. Ebene als Ziel: Ursprung auf die Ebene. Linie/Ebene auf Punkt: sie geht durch den Punkt |
 
-Belege zu O17/O18 (Lage danach in mm):
+Belege zu O17/O18 (Lage danach in mm; B war dabei 50 mm hoch, also (80,0,0)–(110,30,50)):
 
 | aus → Bis | Ergebnis |
 |---|---|
