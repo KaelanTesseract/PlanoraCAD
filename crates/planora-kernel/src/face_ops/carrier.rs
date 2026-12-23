@@ -2,10 +2,11 @@
 
 use crate::blend::chain::CHAIN_ANGLE;
 use crate::blend::topo::outward_normal;
-use crate::geometry::Surface;
+use crate::boolean::{FaceGeom, Seg};
+use crate::geometry::{Curve, Surface, UvRect};
 use crate::ids::Id;
-use crate::topology::{Face, Solid, edge_uses};
-use planora_math::{DVec3, Frame, PI, Tolerance};
+use crate::topology::{Edge, Face, FaceTag, Solid, edge_uses};
+use planora_math::{DVec3, Frame, PI, TAU, Tolerance};
 
 /// Kleinster Radius, den eine versetzte Fläche haben darf (mm).
 const MIN_RADIUS: f64 = 1e-6;
@@ -134,7 +135,7 @@ pub fn tangent_faces(solid: &Solid, seed: Id<Face>, tol: &Tolerance) -> Vec<Id<F
 /// Gehen `f` und `g` an der Kante überall glatt ineinander über (gleiche Außennormale)?
 pub(crate) fn smooth_between(
     solid: &Solid,
-    edge: Id<crate::topology::Edge>,
+    edge: Id<Edge>,
     f: Id<Face>,
     g: Id<Face>,
     tol: &Tolerance,
@@ -145,4 +146,113 @@ pub(crate) fn smooth_between(
         let p = e.curve.point(e.t0 + (e.t1 - e.t0) * s);
         outward_normal(&solid.faces[f], p).dot(outward_normal(&solid.faces[g], p)) >= limit
     })
+}
+
+/// Kreis der Drehfläche bei `v` mit Radius `r` um die Achse, Höhe `h`; Parameter = `u`.
+fn parallel(frame: &Frame, r: f64, h: f64) -> Curve {
+    Curve::Circle {
+        frame: Frame {
+            origin: frame.origin + frame.z * h,
+            ..*frame
+        },
+        radius: r,
+    }
+}
+
+/// Die Fläche `s`, begrenzt auf den Parameterbereich `r`, mit der natürlichen Normale nach außen.
+/// Drehflächen umfassen den ganzen Umlauf (`u0`, `u1` ohne Bedeutung) und haben eine Naht bei
+/// `u = 0`; `v` endet spätestens an den Polen.
+pub(crate) fn patch_face(s: &Surface, r: UvRect, tag: Option<FaceTag>) -> FaceGeom {
+    let line = |a: DVec3, b: DVec3| {
+        Seg::new(
+            Curve::Line {
+                origin: a,
+                dir: (b - a).normalize_or_zero(),
+            },
+            0.0,
+            a.distance(b),
+        )
+    };
+    let face = |domain: Option<UvRect>, outer: Vec<Seg>| FaceGeom {
+        surface: s.clone(),
+        same_sense: true,
+        domain,
+        loops: vec![outer],
+        tag: tag.clone(),
+    };
+    if let Surface::Plane { .. } = s {
+        let c =
+            [(r.u0, r.v0), (r.u1, r.v0), (r.u1, r.v1), (r.u0, r.v1)].map(|(u, v)| s.point(u, v));
+        return face(None, (0..4).map(|i| line(c[i], c[(i + 1) % 4])).collect());
+    }
+    let frame = *s.frame();
+    let whole_tube = matches!(s, Surface::Torus { major, minor, .. } if major > minor);
+    let (mut v0, mut v1) = (r.v0, r.v1);
+    let mut poles = (false, false);
+    if whole_tube {
+        (v0, v1) = (0.0, TAU);
+    } else {
+        // Der Bereich zwischen den Polen, in dem der Achsabstand positiv ist.
+        let mid = match s {
+            Surface::Cone { radius, slope, .. } if radius + slope * 0.5 * (v0 + v1) <= 0.0 => {
+                if *slope > 0.0 {
+                    v1
+                } else {
+                    v0
+                }
+            }
+            Surface::Torus { .. } | Surface::Sphere { .. } => 0.0,
+            _ => 0.5 * (v0 + v1),
+        };
+        for p in s.pole_vs() {
+            if p <= mid && v0 <= p {
+                (v0, poles.0) = (p, true);
+            } else if p >= mid && v1 >= p {
+                (v1, poles.1) = (p, true);
+            }
+        }
+    }
+    let meridian = match s {
+        Surface::Sphere { radius, .. } => Some((frame.origin, *radius)),
+        Surface::Torus { major, minor, .. } => Some((frame.origin + frame.x * *major, *minor)),
+        _ => None,
+    };
+    let seam = match meridian {
+        Some((origin, radius)) => Seg::new(
+            Curve::Circle {
+                frame: Frame {
+                    origin,
+                    x: frame.x,
+                    y: frame.z,
+                    z: -frame.y,
+                },
+                radius,
+            },
+            v0,
+            v1,
+        ),
+        None => line(s.point(0.0, v0), s.point(0.0, v1)),
+    };
+    let ring = |v: f64| {
+        let l = frame.to_local(s.point(0.0, v));
+        Seg::new(parallel(&frame, l.x, l.z), 0.0, TAU)
+    };
+    let mut outer = Vec::new();
+    if !poles.0 {
+        outer.push(ring(v0));
+    }
+    outer.push(seam.clone());
+    if !poles.1 {
+        outer.push(ring(v1).reversed());
+    }
+    outer.push(seam.reversed());
+    face(
+        Some(UvRect {
+            u0: 0.0,
+            u1: TAU,
+            v0,
+            v1,
+        }),
+        outer,
+    )
 }

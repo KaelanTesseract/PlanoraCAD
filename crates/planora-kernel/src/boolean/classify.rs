@@ -560,7 +560,7 @@ fn shifts(surface: &Surface) -> Vec<DVec2> {
 
 /// Ein Punkt im Inneren der Region mit möglichst großem Abstand zum Rand (auch zu Nähten, die
 /// keine echten Kanten sind: dort wären Randtests mehrdeutig).
-fn interior_point(face: &FaceGeom, region: &Region, tol: &Tolerance) -> Option<DVec3> {
+pub(crate) fn interior_point(face: &FaceGeom, region: &Region, tol: &Tolerance) -> Option<DVec3> {
     let outer = points_to_uv(&face.surface, face.same_sense, &loop_points(&region.outer));
     let holes: Vec<Vec<DVec2>> = region
         .holes

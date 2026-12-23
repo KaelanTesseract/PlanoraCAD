@@ -72,6 +72,8 @@ mod extrude;
 mod extrude_taper;
 #[path = "face_merge.rs"]
 mod face_merge;
+#[path = "face_ops_arrange.rs"]
+mod face_ops_arrange;
 #[path = "face_ops_skin.rs"]
 mod face_ops_skin;
 #[path = "face_profile.rs"]

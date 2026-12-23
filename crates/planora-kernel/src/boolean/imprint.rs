@@ -288,25 +288,92 @@ pub(super) fn prepare(solid: &Solid, tol: &Tolerance) -> Result<Vec<Prepared>, B
     solid
         .faces
         .iter()
-        .map(|(id, _)| {
-            let geom = face_geom(solid, id);
-            check_loops_on_surface(&geom, tol)?;
-            let boundary: Vec<Seg> = geom.loops.iter().flatten().cloned().collect();
-            let seams = seam_segments(
-                &geom,
-                &boundary,
-                &pipeline_tol(tol, face_is_freeform(&geom)),
-            );
-            let bbox = bbox(&geom, tol);
-            let accel = FaceAccel::new();
-            Ok(Prepared {
-                geom,
-                seams,
-                bbox,
-                accel,
-            })
-        })
+        .map(|(id, _)| prepare_face(face_geom(solid, id), tol))
         .collect()
+}
+
+/// Eine Fläche samt Nähten und Hüllquader (siehe [`prepare`]).
+fn prepare_face(geom: FaceGeom, tol: &Tolerance) -> Result<Prepared, BooleanError> {
+    check_loops_on_surface(&geom, tol)?;
+    let boundary: Vec<Seg> = geom.loops.iter().flatten().cloned().collect();
+    let seams = seam_segments(
+        &geom,
+        &boundary,
+        &pipeline_tol(tol, face_is_freeform(&geom)),
+    );
+    let bbox = bbox(&geom, tol);
+    let accel = FaceAccel::new();
+    Ok(Prepared {
+        geom,
+        seams,
+        bbox,
+        accel,
+    })
+}
+
+/// Lose Flächen gegeneinander (Teilprojekt 13, `face_ops::arrange`): je Fläche alle Stücke der
+/// Schnittkurven mit den übrigen Flächen, die in beiden Flächen liegen. Anders als bei
+/// [`imprint`] dürfen Stücke im Inneren enden (am Rand der anderen Fläche), und die Flächen
+/// dürfen nicht auf demselben Träger liegen (solche Paare werden übergangen).
+pub(crate) fn mutual_sections(
+    faces: &[FaceGeom],
+    tol: &Tolerance,
+) -> Result<Vec<Vec<Seg>>, BooleanError> {
+    let prepared: Vec<Prepared> = faces
+        .iter()
+        .map(|g| prepare_face(g.clone(), tol))
+        .collect::<Result<_, _>>()?;
+    let mut out: Vec<Vec<Seg>> = vec![Vec::new(); faces.len()];
+    for i in 0..prepared.len() {
+        for j in i + 1..prepared.len() {
+            let (fa, fb) = (&prepared[i], &prepared[j]);
+            if !candidate(fa, fb, tol) {
+                continue;
+            }
+            let Some(m) = meeting(fa, fb, tol)? else {
+                continue;
+            };
+            let Meeting::Curves { ptol, .. } = &m else {
+                continue;
+            };
+            let hits = pair_hits(fa, fb, ptol, None);
+            let s = pair_sections(fa, fb, &m, &hits);
+            out[i].extend(s.to_a);
+            out[j].extend(s.to_b);
+        }
+    }
+    Ok(out)
+}
+
+/// Die Stücke der ganzen Kurve `c`, die im Inneren der Fläche liegen (`c` liegt auf ihr).
+pub(crate) fn curve_in_face(
+    c: &Curve,
+    geom: &FaceGeom,
+    tol: &Tolerance,
+) -> Result<Vec<Seg>, BooleanError> {
+    let f = prepare_face(geom.clone(), tol)?;
+    // Haltepunkte: Kreuzungen und Enden der Randkanten auf der Kurve. Eine Gerade wird dafür auf
+    // die Ausdehnung der Fläche begrenzt.
+    let mid = 0.5 * (f.bbox.0 + f.bbox.1);
+    let reach = (f.bbox.1 - f.bbox.0).length();
+    let whole = match c.period() {
+        Some(p) => Seg::new(c.clone(), 0.0, p),
+        None => {
+            let t = c.project(mid);
+            Seg::new(c.clone(), t - reach, t + reach)
+        }
+    };
+    let mut hits = Vec::new();
+    for e in f.geom.loops.iter().flatten() {
+        for (x, _) in super::roots::seg_intersections(&whole, e, tol) {
+            hits.push(whole.at(x));
+        }
+    }
+    let (ts, _) = breakpoints_counted(c, &hits, &[&f.geom.surface], tol);
+    Ok(split_at(c, ts, tol)
+        .into_iter()
+        .filter(|s| classify(&f, s, tol) == Containment::Inside)
+        .collect())
 }
 
 /// Berechnet für jede Fläche beider Körper die Schnittsegmente in ihrem Inneren.
