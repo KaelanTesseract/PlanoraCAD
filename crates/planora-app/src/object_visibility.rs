@@ -46,6 +46,7 @@ pub struct ObjectVisibility {
     pub construction_points: bool,
     pub sketches: bool,
     pub ucs: bool,
+    pub cosmetic_threads: bool,
 }
 
 impl Default for ObjectVisibility {
@@ -59,6 +60,7 @@ impl Default for ObjectVisibility {
             construction_points: true,
             sketches: true,
             ucs: true,
+            cosmetic_threads: true,
         }
     }
 }
@@ -74,11 +76,12 @@ pub enum ObjectKind {
     ConstructionPoints,
     Sketches,
     Ucs,
+    CosmeticThreads,
 }
 
 impl ObjectKind {
     /// Alle Einträge in Fusions Reihenfolge des Menüs.
-    pub const ALL: [ObjectKind; 8] = [
+    pub const ALL: [ObjectKind; 9] = [
         ObjectKind::OriginPlanes,
         ObjectKind::OriginPlaneNames,
         ObjectKind::ConstructionPlanes,
@@ -87,6 +90,7 @@ impl ObjectKind {
         ObjectKind::ConstructionPoints,
         ObjectKind::Sketches,
         ObjectKind::Ucs,
+        ObjectKind::CosmeticThreads,
     ];
 
     /// Feste Kennung in der Konfiguration (nie ändern).
@@ -100,6 +104,7 @@ impl ObjectKind {
             ObjectKind::ConstructionPoints => "construction_points",
             ObjectKind::Sketches => "sketches",
             ObjectKind::Ucs => "ucs",
+            ObjectKind::CosmeticThreads => "cosmetic_threads",
         }
     }
 
@@ -116,6 +121,7 @@ impl ObjectKind {
             ObjectKind::ConstructionPoints => tr!("object-visibility-construction-points"),
             ObjectKind::Sketches => tr!("object-visibility-sketches"),
             ObjectKind::Ucs => tr!("object-visibility-ucs"),
+            ObjectKind::CosmeticThreads => tr!("object-visibility-cosmetic-threads"),
         }
     }
 
@@ -130,6 +136,7 @@ impl ObjectKind {
             ObjectKind::ConstructionPoints => Action::ObjectVisibilityConstructionPoints,
             ObjectKind::Sketches => Action::ObjectVisibilitySketches,
             ObjectKind::Ucs => Action::ObjectVisibilityUcs,
+            ObjectKind::CosmeticThreads => Action::ObjectVisibilityCosmeticThreads,
         }
     }
 }
@@ -145,6 +152,7 @@ impl ObjectVisibility {
             ObjectKind::ConstructionPoints => &mut self.construction_points,
             ObjectKind::Sketches => &mut self.sketches,
             ObjectKind::Ucs => &mut self.ucs,
+            ObjectKind::CosmeticThreads => &mut self.cosmetic_threads,
         }
     }
 

@@ -233,7 +233,8 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         | Action::ObjectVisibilityConstructionAxes
         | Action::ObjectVisibilityConstructionPoints
         | Action::ObjectVisibilitySketches
-        | Action::ObjectVisibilityUcs => {
+        | Action::ObjectVisibilityUcs
+        | Action::ObjectVisibilityCosmeticThreads => {
             if let Some(cmd) = a.view_command() {
                 cmd.run(&mut ws.active_tab_mut().state);
             }

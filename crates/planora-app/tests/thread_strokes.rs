@@ -1,0 +1,280 @@
+//! TP 11, Task 10: Kosmetische Gewinde in der Ansicht. Die Schraubenlinie liegt 0,02 mm innerhalb
+//! der Bohrungswand; Körper aus oder Schalter aus zeichnen nichts, der Schalter steht in der
+//! Programmeinstellung (`hidden_objects`), und ein Bild ohne Änderung rechnet nichts neu.
+//! 1920×1080.
+
+mod common;
+
+use planora_app::commands;
+use planora_app::object_visibility::ObjectKind;
+use planora_app::state::AppState;
+use planora_app::theme;
+use planora_app::thread_strokes::{self, POINTS_PER_TURN, WALL_INSET, thread_polyline};
+use planora_app::viewport::stroke_view;
+use planora_app::workspace::Workspace;
+use planora_feature::thread_library::ThreadStandard;
+use planora_feature::{
+    BodyRef, CosmeticThread, FaceRef, FeatureId, FeatureKind, FeatureStatus, HoleExtent,
+    HoleFeature, HolePlacement, HoleShape, HoleTap, Participants, SketchFeature, SketchPlane,
+    ThreadSpec, cosmetic_threads,
+};
+use planora_math::{DVec3, Frame, Tolerance};
+use planora_project::config::Config;
+use planora_project::library::Library;
+use planora_render::StrokeVertex;
+use planora_sketch::model::{PointId, Sketch};
+
+const SCREEN: egui::Rect =
+    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1920.0, 1080.0));
+
+fn thread(right_handed: bool, half_angle: f64) -> CosmeticThread {
+    CosmeticThread {
+        feature: FeatureId(1),
+        body: BodyRef {
+            feature: FeatureId(1),
+            index: 0,
+        },
+        origin: DVec3::new(5.0, 6.0, 40.0),
+        dir: -DVec3::Z,
+        start: 2.0,
+        end: 12.0,
+        radius: 4.2,
+        pitch: 1.5,
+        half_angle,
+        right_handed,
+    }
+}
+
+fn depth(t: &CosmeticThread, p: DVec3) -> f64 {
+    (p - t.origin).dot(t.dir)
+}
+
+fn radius_of(t: &CosmeticThread, p: DVec3) -> f64 {
+    let d = p - t.origin;
+    (d - t.dir * d.dot(t.dir)).length()
+}
+
+/// Drehwinkel von `a` nach `b` um die Achse `dir`.
+fn turn(t: &CosmeticThread, a: DVec3, b: DVec3) -> f64 {
+    let (a, b) = (a - t.origin, b - t.origin);
+    let (a, b) = (a - t.dir * a.dot(t.dir), b - t.dir * b.dot(t.dir));
+    t.dir.dot(a.cross(b)).atan2(a.dot(b))
+}
+
+#[test]
+fn polyline_runs_from_start_to_end_with_24_points_per_turn() {
+    let t = thread(true, 0.0);
+    let line = thread_polyline(&t);
+    // 10 mm / 1,5 mm = 6,67 Gänge · 24 = 160 Schritte.
+    assert_eq!(line.len(), 161);
+    assert!((depth(&t, line[0]) - t.start).abs() < 1e-9);
+    assert!((depth(&t, line[160]) - t.end).abs() < 1e-9);
+    for p in &line {
+        assert!((radius_of(&t, *p) - (t.radius - WALL_INSET)).abs() < 1e-9);
+    }
+    // Gleicher Winkelabstand: 15° je Schritt.
+    let step = std::f64::consts::TAU / POINTS_PER_TURN as f64;
+    for w in line.windows(2) {
+        assert!((turn(&t, w[0], w[1]).abs() - step).abs() < 1e-9);
+    }
+    // Die Drehung hängt von der Tiefe ab, nicht von `start`: eine Länge mehr ändert die Punkte
+    // davor nicht.
+    let longer = thread_polyline(&CosmeticThread { end: 14.0, ..t });
+    assert!((longer[3] - line[3]).length() < 1e-9);
+}
+
+#[test]
+fn a_left_hand_thread_turns_the_other_way() {
+    let right = thread(true, 0.0);
+    let left = thread(false, 0.0);
+    let (r, l) = (thread_polyline(&right), thread_polyline(&left));
+    assert_eq!(r.len(), l.len());
+    let (tr, tl) = (turn(&right, r[0], r[1]), turn(&left, l[0], l[1]));
+    assert!(tr > 0.0 && tl < 0.0, "{tr} {tl}");
+    // Rechtsgewinde: Rechte-Hand-Regel um `dir`.
+    assert!((tr + tl).abs() < 1e-9);
+}
+
+#[test]
+fn a_tapered_thread_follows_the_shrinking_wall() {
+    let t = thread(true, 1.7899);
+    let line = thread_polyline(&t);
+    let slope = t.half_angle.to_radians().tan();
+    for p in &line {
+        let want = t.radius - (depth(&t, *p) - t.start) * slope - WALL_INSET;
+        assert!((radius_of(&t, *p) - want).abs() < 1e-9);
+    }
+    assert!(radius_of(&t, line[160]) < radius_of(&t, line[0]));
+}
+
+// ---- mit einem Dokument -----------------------------------------------------------------------
+
+fn m10() -> HoleTap {
+    HoleTap::Tapped {
+        thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", false)
+            .unwrap(),
+        range: None,
+    }
+}
+
+/// Quader 200×200×40 mit `n` Gewindebohrungen in einem Raster, Abstand 16 mm.
+fn scene(n: usize) -> (AppState, FeatureId) {
+    let mut s = AppState::new();
+    let q = s
+        .document
+        .add_feature(
+            "Quader",
+            FeatureKind::Box {
+                size: DVec3::new(200.0, 200.0, 40.0),
+                origin: DVec3::ZERO,
+            },
+        )
+        .unwrap();
+    let solid = s
+        .document
+        .body(BodyRef {
+            feature: q,
+            index: 0,
+        })
+        .unwrap();
+    let (top, _) = solid
+        .faces
+        .iter()
+        .find(|(id, _)| {
+            planora_sketch::plane_of_face(solid, *id).is_some_and(|p| p.z.dot(DVec3::Z) > 0.999)
+        })
+        .unwrap();
+    let face = FaceRef::from_face(solid, top, &Tolerance::default()).unwrap();
+    let mut frame = Frame::WORLD;
+    frame.origin.z = 40.0;
+    let mut sketch = Sketch::new(frame, "Skizze", Tolerance::default());
+    let ids: Vec<PointId> = (0..n)
+        .map(|i| {
+            let (x, y) = ((i % 10) as f64 * 16.0 + 20.0, (i / 10) as f64 * 16.0 + 20.0);
+            sketch.add_point(x, y).unwrap()
+        })
+        .collect();
+    let sk = s
+        .document
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch,
+                plane: SketchPlane::OnFace(face),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let hole = HoleFeature {
+        placement: HolePlacement::FromSketch(ids.iter().map(|p| (sk, *p)).collect()),
+        shape: HoleShape::Simple,
+        tap: m10(),
+        diameter: 10.0,
+        tip_angle: None,
+        extent: HoleExtent::Distance(25.0),
+        flip: false,
+        participants: Participants::Auto,
+    };
+    let h = s
+        .document
+        .add_feature("Bohrung 1", FeatureKind::Hole(Box::new(hole)))
+        .unwrap();
+    assert_eq!(s.document.feature(h).unwrap().status, FeatureStatus::Ok);
+    s.refresh();
+    s.camera_mut().set_viewport(SCREEN.width(), SCREEN.height());
+    s.camera_mut().set_iso_view();
+    (s, q)
+}
+
+fn strokes(s: &AppState) -> Vec<StrokeVertex> {
+    let mut out = Vec::new();
+    thread_strokes::thread_strokes(s, &stroke_view(s.camera(), SCREEN, 1.0), &mut out);
+    out
+}
+
+fn hide_body(s: &mut AppState, q: FeatureId, hidden: bool) {
+    let key = s.document.body_key(BodyRef {
+        feature: q,
+        index: 0,
+    });
+    let mut v = s.document.visibility().clone();
+    if hidden {
+        v.bodies.insert(key);
+    } else {
+        v.bodies.remove(&key);
+    }
+    s.document.set_visibility(v);
+}
+
+#[test]
+fn a_thread_is_drawn_in_the_theme_colour_and_follows_the_body_and_the_switch() {
+    let (mut s, q) = scene(1);
+    assert_eq!(cosmetic_threads(&s.document).len(), 1);
+    for dark in [true, false] {
+        s.dark = dark;
+        let out = strokes(&s);
+        assert!(!out.is_empty());
+        let want = planora_app::sketch_view::stroke_rgba(theme::sketch_colors(dark).thread);
+        assert!(out.iter().all(|v| v.color == want), "dark={dark}");
+    }
+    // Hell und dunkel unterscheiden sich.
+    assert_ne!(
+        theme::sketch_colors(true).thread,
+        theme::sketch_colors(false).thread
+    );
+    hide_body(&mut s, q, true);
+    assert!(strokes(&s).is_empty(), "Körper aus");
+    hide_body(&mut s, q, false);
+    assert!(!strokes(&s).is_empty());
+    let edits = s.document.edit_count();
+    s.toggle_object_kind(ObjectKind::CosmeticThreads);
+    assert!(strokes(&s).is_empty(), "Schalter aus");
+    assert_eq!(s.document.edit_count(), edits);
+    s.toggle_object_kind(ObjectKind::CosmeticThreads);
+    assert!(!strokes(&s).is_empty());
+}
+
+#[test]
+fn the_switch_is_stored_in_the_program_setting() {
+    let root = common::temp_root("planora-thread-switch");
+    let config = Config::read_from(&root.join("config.json")).unwrap_or_default();
+    let mut w = Workspace::new(Some(Library::open(&root).unwrap()), config);
+    w.config_path = root.join("config.json");
+    commands::observe(&mut w);
+    w.active_tab_mut()
+        .state
+        .toggle_object_kind(ObjectKind::CosmeticThreads);
+    commands::observe(&mut w);
+    let c = Config::read_from(&w.config_path).unwrap();
+    assert_eq!(c.hidden_objects, ["cosmetic_threads"]);
+    assert!(!w.active_tab().state.object_visibility.cosmetic_threads);
+}
+
+#[test]
+fn an_unchanged_frame_or_a_moving_camera_computes_nothing_again() {
+    let (mut s, _) = scene(100);
+    let first = strokes(&s);
+    assert!(!first.is_empty());
+    assert_eq!(cosmetic_threads(&s.document).len(), 100);
+    assert_eq!(s.thread_cache.computations(), 1);
+    // Zweites Bild und Kamerabewegung: kein neues Rechnen.
+    let _ = strokes(&s);
+    s.camera_mut().orbit(0.3, 0.1);
+    let _ = strokes(&s);
+    assert_eq!(s.thread_cache.computations(), 1);
+    // Eine Änderung am Dokument rechnet einmal neu.
+    s.document
+        .add_feature(
+            "Klotz",
+            FeatureKind::Box {
+                size: DVec3::new(5.0, 5.0, 5.0),
+                origin: DVec3::new(300.0, 0.0, 0.0),
+            },
+        )
+        .unwrap();
+    let _ = strokes(&s);
+    let _ = strokes(&s);
+    assert_eq!(s.thread_cache.computations(), 2);
+}

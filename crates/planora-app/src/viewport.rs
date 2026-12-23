@@ -1850,6 +1850,8 @@ fn paint_pane(
     sketch_view::section_contour_strokes(state, &view, &mut strokes);
     // Isokurven und Krümmungskämme (10h) laufen als Weltstriche über den Shader-Weg.
     sketch_view::finished_sketch_strokes(state, &view, &mut strokes);
+    // Kosmetische Gewinde der Bohrungen (TP 11).
+    crate::thread_strokes::thread_strokes(state, &view, &mut strokes);
     sketch_view::open_sketch_strokes(state, &cam, &view, &mut strokes);
     // Messlinien des Fensters „Messen“ (10a), zuletzt, damit sie über den Skizzen liegen.
     if let Some(v) = &state.measure_view {

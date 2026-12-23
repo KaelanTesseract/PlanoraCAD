@@ -446,6 +446,8 @@ pub struct AppState {
     /// Abgetastete Kurven und feste Mengen der fertigen Skizzen je Stand (Skizzen 12, Task 12b),
     /// damit nicht jedes Bild jede Kurve neu abtastet.
     pub finished_cache: crate::finished_cache::FinishedSketchCache,
+    /// Zwischenspeicher der kosmetischen Gewinde ([`crate::thread_strokes`], TP 11).
+    pub thread_cache: crate::thread_strokes::ThreadCache,
     /// Profile der fertigen Skizzen je Feature für die Auswahl von „Messen“ (Teilprojekt 10a).
     pub measure_profiles: crate::measure_target::MeasureProfiles,
     /// Geteilte Körper für „Messen“ je Stand der Körperliste (siehe `bodies_revision`).
@@ -1723,6 +1725,7 @@ impl AppState {
             sketch_request: None,
             profile_cache: ProfileCache::default(),
             finished_cache: Default::default(),
+            thread_cache: Default::default(),
             measure_profiles: Default::default(),
             measure_bodies: Default::default(),
             bodies_revision: 0,

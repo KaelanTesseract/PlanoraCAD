@@ -133,6 +133,8 @@ action_table! {
         "action-object-visibility-construction-points", All, [];
     ObjectVisibilitySketches, "ansicht.objekte_skizzen", "action-object-visibility-sketches", All, [];
     ObjectVisibilityUcs, "ansicht.objekte_bks", "action-object-visibility-ucs", All, [];
+    ObjectVisibilityCosmeticThreads, "ansicht.objekte_gewinde",
+        "action-object-visibility-cosmetic-threads", All, [];
     /// Wie „Erzeugen → Skizze extrudieren …“; über die Taste nur mit einer gewählten Skizze,
     /// die ein geschlossenes Profil hat.
     ExtrudeSketch, "modell.extrudieren", "action-extrude-sketch", Model, [key(Key::E)];
