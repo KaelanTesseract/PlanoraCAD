@@ -103,17 +103,23 @@ impl ShellForm {
     pub fn new_create(state: &mut AppState) -> ShellForm {
         let mut f = ShellForm::blank(state);
         let mut bodies: Vec<usize> = state.selected_body.into_iter().collect();
+        let mut with_face = Vec::new();
         for p in state.selection.items().to_vec() {
             match p {
-                Pick::Face(at) => f.click_face(state, at),
+                // Nur dazunehmen: Ein Klick nähme eine Wand derselben Kette wieder heraus.
+                Pick::Face(at) => {
+                    with_face.push(at.body);
+                    if !f.covers(state, at) {
+                        f.click_face(state, at);
+                    }
+                }
                 Pick::Body(b) if !bodies.contains(&b) => bodies.push(b),
                 _ => {}
             }
         }
         for b in bodies {
             // `selected_body` folgt auch einer gewählten Fläche: Die Fläche gilt dann.
-            let source = state.bodies.get(b).map(|b| b.source);
-            if !f.picks.iter().any(|p| Some(p.body()) == source) {
+            if !with_face.contains(&b) {
                 f.click_body(state, b);
             }
         }
@@ -197,6 +203,15 @@ impl ShellForm {
             }
         }
         out
+    }
+
+    /// Gehört die Fläche `at` schon zur Wahl (auch als Glied einer Kette)?
+    fn covers(&self, state: &AppState, at: planora_render::FaceRef) -> bool {
+        let source = state.bodies.get(at.body).map(|b| b.source);
+        self.picks.iter().any(|p| {
+            matches!(p, ShellPick::Face(b, _) if Some(*b) == source)
+                && faces_of(state, p, self.tangent_chain).contains(&at.face)
+        })
     }
 
     /// Klick auf die Fläche `at`: wählt sie, statt des ganzen Körpers; gehört sie schon zur Wahl
@@ -358,14 +373,18 @@ impl ShellForm {
         }
         let scope = state.document.param_scope();
         let mut formulas = Formulas::new();
+        let hidden = |n: &Num| match n.read(&scope) {
+            Ok((v, _)) if v >= 0.0 => v,
+            _ => n.value,
+        };
         let mut spec = ShellSpec {
             targets: self.targets(),
             tangent_chain: self.tangent_chain,
             kind: self.kind,
             direction: self.direction,
-            // Die gerade nicht geltende Dicke bleibt gespeichert.
-            inside: self.inside.value,
-            outside: self.outside.value,
+            // Die gerade nicht geltende Dicke bleibt gespeichert, wie getippt.
+            inside: hidden(&self.inside),
+            outside: hidden(&self.outside),
         };
         for &key in self.keys() {
             let n = self.num(key).expect("Dickenfeld");

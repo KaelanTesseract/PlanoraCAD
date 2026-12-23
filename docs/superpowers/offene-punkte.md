@@ -5078,6 +5078,8 @@ Stand: 2026-12-23. Spec: `specs/2026-12-23-tp13-direkt-aendern-design.md`, Plan:
 - **„Abgerundet“** nur an geraden Kanten und Kreiskanten; sonst Meldung mit Hinweis auf „Scharfkantig“.
 - **Sehr flache Bögen** (Radius ab rund 800 × Dicke) scheitern an der vorhandenen Booleschen Differenz (`NotClosed`), auf `master` `756d6069` genauso. Eigene Aufgabe im Kernel.
 - **Tangentiale Berührung** gekrümmter Flächen, die keine Nachbarn sind, lehnt der Kernel wie bisher ab.
+- **Körper nachträglich in eine Schale aufnehmen:** Baut ein späterer Schritt (etwa „Verschieben“) auf diesem Körper auf, meldet er danach „Körper … ist nicht vorhanden“ und muss neu gewählt werden. Bei „Extrudieren“ mit festen Beteiligten ist es genauso, schon auf `master`: `rewire_combined_consumers` hängt spätere Bezüge nur beim Einfügen eines Schritts um, nicht beim Bearbeiten. Eigene Aufgabe für beide.
+- **Eingabe vor fertiger Vorschau:** Beim Bearbeiten übernimmt die Eingabetaste auch eine Dicke, die sich danach als zu groß erweist. Der Schritt meldet den Fehler, Rückgängig hilft. Wie bei „Extrudieren“.
 
 ### Nachzumessen in Fusion
 - Rand an schrägen Nachbarn der entfernten Fläche (Entwurf §5.1): Hier liegt er auf der entfernten Fläche oder ihrer Verlängerung.

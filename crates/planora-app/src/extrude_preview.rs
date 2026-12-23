@@ -330,7 +330,6 @@ impl ExtrudePreview {
         self.shown.tool.len()
     }
 
-    /// Anzahl der gezeigten Netze des Ergebnisses.
     /// Die Netze des Ergebnisses.
     pub fn result(&self) -> &[Mesh] {
         &self.shown.result
@@ -341,6 +340,7 @@ impl ExtrudePreview {
         &self.shown.marks
     }
 
+    /// Anzahl der gezeigten Netze des Ergebnisses.
     pub fn result_count(&self) -> usize {
         self.shown.result.len()
     }

@@ -3043,6 +3043,7 @@ fn open_boolean_inner(ws: &mut Workspace, op: BoolOp) {
     let tab = ws.active_tab_mut();
     if tab.state.try_close_sketch().is_ok() {
         tab.state.cancel_pending_pick();
+        close_view_forms(tab);
         tab.boolean_dialog = Some(BooleanDialog::with_op(&tab.state, op));
     }
 }
@@ -3085,6 +3086,7 @@ fn close_view_forms(tab: &mut crate::workspace::DocTab) {
         tab.dialog = None;
         crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
     }
+    tab.state.profile_pick = None;
 }
 
 /// Öffnet das Fenster „Schale“ (TP 13). Es wählt in der Ansicht: Andere Fenster und Wahlmodi, die
@@ -3095,6 +3097,7 @@ pub fn open_shell(ws: &mut Workspace) {
         return;
     }
     tab.close_construct_dialog();
+    tab.close_blend_dialog();
     tab.dxf_dialog = None;
     tab.svg_dialog = None;
     tab.canvas_dialog = None;
@@ -3133,6 +3136,7 @@ fn make_room_for_construct(tab: &mut crate::workspace::DocTab) -> bool {
     if tab.state.try_close_sketch().is_err() {
         return false;
     }
+    close_view_forms(tab);
     tab.feature_dialog = None;
     tab.close_blend_dialog();
     tab.state.cancel_pending_pick();

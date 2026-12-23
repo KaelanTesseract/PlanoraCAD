@@ -19,10 +19,11 @@ use planora_app::workspace::*;
 use planora_app::{fonts, theme};
 use planora_feature::{
     BodyRef, FeatureId, FeatureKind, FeatureStatus, FieldKey, ShellDirection, ShellKind, ShellSpec,
+    SketchPlane, StandardPlane,
 };
 use planora_i18n::{english, with_lang};
 use planora_kernel::{Face, Id};
-use planora_math::DVec3;
+use planora_math::{DVec2, DVec3};
 use planora_project::config::Config;
 use planora_project::library::Library;
 use planora_render::{FaceRef, Pick};
@@ -705,4 +706,146 @@ fn wait_ready(rig: &mut Rig) {
         assert!(start.elapsed().as_secs() < 60, "Vorschau hängt");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+}
+
+// ---- Ein Befehl zur Zeit (Gesamtprüfung) ------------------------------------------------------
+
+fn run_action(rig: &mut Rig, a: Action) {
+    commands::run_action_from(rig.app.ws_mut(), a, commands::Origin::Menu);
+    rig.settle();
+}
+
+#[test]
+fn shell_closes_an_open_fillet() {
+    let (mut rig, _) = open_rig();
+    rig.press(Key::Escape);
+    run_action(&mut rig, Action::Fillet);
+    assert!(rig.tab().blend_dialog.is_some());
+    rig.open();
+    assert!(rig.tab().blend_dialog.is_none() && !rig.st().edge_picking);
+    assert!(rig.tab().dialog.is_some());
+}
+
+#[test]
+fn editing_a_shell_closes_an_open_fillet() {
+    let (mut rig, _, id) = edit_rig(|_| {});
+    rig.press(Key::Escape);
+    run_action(&mut rig, Action::Fillet);
+    assert!(rig.tab().blend_dialog.is_some());
+    planora_app::browser::open_editor(rig.st(), id);
+    rig.settle();
+    assert!(rig.tab().blend_dialog.is_none() && !rig.st().edge_picking);
+    assert_eq!(marked(&mut rig), 1);
+}
+
+#[test]
+fn shell_ends_the_profile_pick_of_an_extrusion() {
+    let (mut rig, _) = open_rig();
+    rig.press(Key::Escape);
+    let s = rig.st();
+    let xy = SketchPlane::Standard(StandardPlane::XY);
+    let sk = s.add_sketch(xy).unwrap();
+    s.open_sketch(sk).unwrap();
+    let (a, b) = (DVec2::ZERO, DVec2::splat(10.0));
+    let (_, sketch) = s.session_sketch_mut().unwrap();
+    sketch.add_rectangle(a, b).unwrap();
+    s.close_sketch();
+    s.selected_feature = Some(sk);
+    run_action(&mut rig, Action::ExtrudeSketch);
+    assert!(rig.st().profile_pick.is_some());
+    rig.open();
+    assert!(rig.st().profile_pick.is_none());
+    let top = face(rig.st(), 0, DVec3::Z);
+    rig.pick(0, top);
+    assert_eq!(rig.form().pick_count(), 1);
+}
+
+#[test]
+fn plane_and_combine_close_the_shell() {
+    for a in [Action::PlaneOffset, Action::BooleanUnion] {
+        let (mut rig, _) = open_rig();
+        rig.press(Key::Escape);
+        // „Kombinieren“ braucht zwei Körper.
+        quader(rig.st(), "Quader 2", DVec3::X * 100.0);
+        rig.settle();
+        rig.open();
+        let top = face(rig.st(), 0, DVec3::Z);
+        rig.pick(0, top);
+        assert_eq!(marked(&mut rig), 1);
+        run_action(&mut rig, a);
+        assert!(rig.tab().dialog.is_none(), "{a:?}");
+        assert_eq!(marked(&mut rig), 0, "{a:?}");
+    }
+}
+
+/// Zwei vorgewählte Wände derselben Tangentenkette heben sich nicht gegenseitig auf.
+#[test]
+fn preselected_faces_of_one_chain_stay_picked() {
+    let (mut rig, b) = open_rig();
+    rig.press(Key::Escape);
+    let s = rig.st();
+    let edge = {
+        let solid = &s.bodies[0].solid;
+        let corner = DVec3::new(40.0, 30.0, 0.0);
+        let far = |v| {
+            let d: DVec3 = solid.vertices[v].point - corner;
+            d.truncate().length()
+        };
+        let mut all = solid.edges.iter();
+        let hit = all.find(|(_, e)| far(e.start) < 1e-9 && far(e.end) < 1e-9);
+        hit.expect("senkrechte Kante").0
+    };
+    let art = planora_feature::BlendArt::Rundung { radius: 5.0 };
+    s.add_blend(0, &[edge], art, false).unwrap();
+    let sides = [DVec3::X, DVec3::Y].map(|n| {
+        let face = face(s, 0, n);
+        Pick::Face(FaceRef { body: 0, face })
+    });
+    s.set_selection(None);
+    for p in sides {
+        s.selection.toggle(p);
+    }
+    assert_eq!(s.selection.items().len(), 2);
+    rig.open();
+    let t = rig.form().targets();
+    assert_eq!(
+        (t.len(), t[0].faces.len()),
+        (1, 1),
+        "offen, nicht {b:?} ganz"
+    );
+    assert_eq!(marked(&mut rig), 3, "beide Wände und die Rundung");
+}
+
+/// Nochmals „Bearbeiten“ an der schon offenen Schale lässt das Fenster, wie es ist.
+#[test]
+fn editing_the_same_shell_again_keeps_the_window() {
+    let (mut rig, b, id) = edit_rig(|_| {});
+    let side = face(rig.st(), 0, DVec3::X);
+    rig.pick(0, side);
+    let marker = rig.st().document.marker();
+    planora_app::browser::open_editor(rig.st(), id);
+    rig.settle();
+    assert_eq!(rig.st().document.marker(), marker);
+    assert_eq!(rig.st().bodies[0].source, b);
+    assert_eq!(marked(&mut rig), 2);
+    rig.press(Key::Escape);
+    let s = rig.st();
+    assert_eq!(s.document.marker(), s.document.features().len());
+    assert!(s.dialog_marks.is_empty());
+}
+
+/// Eine getippte Dicke bleibt gespeichert, auch wenn die Richtung ihr Feld ausblendet.
+#[test]
+fn hidden_thickness_is_kept() {
+    let (mut rig, _) = open_rig();
+    let top = face(rig.st(), 0, DVec3::Z);
+    rig.pick(0, top);
+    rig.form().direction = ShellDirection::Both;
+    rig.form().set_text(FieldKey::InnereDicke, "2");
+    rig.form().set_text(FieldKey::AeussereDicke, "1");
+    rig.form().direction = ShellDirection::Inside;
+    rig.settle();
+    rig.press(Key::Enter);
+    let (_, spec) = rig.shell();
+    assert_eq!((spec.inside, spec.outside), (2.0, 1.0));
 }
