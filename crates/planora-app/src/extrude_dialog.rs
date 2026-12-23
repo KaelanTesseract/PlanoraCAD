@@ -59,6 +59,8 @@ pub(crate) fn label_of(key: FieldKey) -> String {
             tr!("extrude-offset")
         }
         FieldKey::Wandstaerke => tr!("extrude-wall-thickness"),
+        FieldKey::InnereDicke => tr!("shell-field-inside"),
+        FieldKey::AeussereDicke => tr!("shell-field-outside"),
         _ => tr!("extrude-distance"),
     }
 }
@@ -1386,6 +1388,8 @@ impl ExtrudeForm {
             state.plane_pick = None;
             state.extrude_view_pick = false;
             state.set_hover(None);
+            // Hervorhebung des Fensters „Schale“.
+            state.set_dialog_marks(Vec::new());
         }
     }
 
@@ -1896,8 +1900,19 @@ pub(crate) fn number_row(
     errors: &mut Vec<String>,
     field_enter: &mut bool,
 ) {
+    named_number_row(ui, n, scope, errors, field_enter);
+}
+
+/// Wie [`number_row`]; liefert die Bezeichnung (für einen Hilfetext).
+pub(crate) fn named_number_row(
+    ui: &mut egui::Ui,
+    n: &mut Num,
+    scope: &ParamScope,
+    errors: &mut Vec<String>,
+    field_enter: &mut bool,
+) -> egui::Response {
     let label = label_of(n.key);
-    ui.label(&label);
+    let name = ui.label(&label);
     let out = FormulaField::new(("extrude-field", n.key), &mut n.text, unit_of(n.key))
         .error_below(false)
         .label(&label)
@@ -1907,6 +1922,7 @@ pub(crate) fn number_row(
         errors.push(tr!("field-error", label = label, error = e));
     }
     ui.end_row();
+    name
 }
 
 /// Auswahl der Skizze (nur Skizzen vor dem Feature an Stelle `own`).

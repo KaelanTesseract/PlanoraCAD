@@ -326,6 +326,7 @@ tab-close = Close
 ## Menüs
 menu-blend-fillet = Fillet …
 menu-blend-chamfer = Chamfer …
+menu-shell = Shell …
 menu-file-projects = Projects …
 menu-export-busy = Please finish the export first.
 menu-file-settings = Settings …
@@ -5510,6 +5511,8 @@ action-create-cylinder = Cylinder
 action-create-sphere = Sphere
 action-create-cone = Cone
 action-chamfer = Chamfer
+action-shell = Shell
+search-words-shell = wall thickness hollow
 action-boolean-union = Union
 action-boolean-subtract = Subtract
 action-boolean-intersect = Intersect
@@ -5633,6 +5636,24 @@ ucs-field-angle-z = Z angle
 ucs-field-offset-x = Offset X
 ucs-field-offset-y = Offset Y
 ucs-field-offset-z = Offset Z
+shell-title = Shell
+shell-field-picks = Faces/Body
+shell-field-chain = Tangent Chain
+shell-pick-first = Select faces to open or whole bodies
+shell-picked-faces = { $n ->
+    [one] 1 face
+   *[other] { $n } faces
+}
+shell-picked-bodies = { $n ->
+    [one] 1 body
+   *[other] { $n } bodies
+}
+shell-tip-picks = Selected faces are opened. A whole body becomes hollow without an opening.
+shell-tip-chain = Includes all faces that continue smoothly from the selected one.
+shell-tip-kind = Sharp extends the walls to the corner, rounded rounds the corner with the thickness.
+shell-tip-inside = Wall thickness from the surface inwards.
+shell-tip-outside = Wall thickness from the surface outwards.
+shell-tip-direction = On which side of the surface the wall is created.
 shell-field-inside = Inside Thickness
 shell-field-outside = Outside Thickness
 shell-field-kind = Shell Type

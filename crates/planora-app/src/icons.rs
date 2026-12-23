@@ -738,6 +738,14 @@ pub fn blend_entries() -> [(String, IconSource, bool); 2] {
     })
 }
 
+/// Eintrag „Schale“ für Menü und Befehlsfeld: Beschriftung und Symbol.
+pub fn shell_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-shell"),
+        IconSource::Feature(FeatureIcon::Shell),
+    )
+}
+
 /// Zeichnet das Symbol eines Features in `rect`.
 pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, color: Color32) {
     match icon {

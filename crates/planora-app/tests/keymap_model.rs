@@ -401,6 +401,8 @@ fn model_defaults_and_conflicts_with_all_actions() {
             Action::CreateSphere,
             Action::CreateCone,
             Action::Chamfer,
+            // TP 13 E1.
+            Action::Shell,
             Action::BooleanUnion,
             Action::BooleanSubtract,
             Action::BooleanIntersect,

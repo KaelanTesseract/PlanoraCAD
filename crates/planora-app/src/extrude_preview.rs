@@ -11,12 +11,17 @@
 //! rechnen, steht dieselbe Meldung wie beim Übernehmen im Fenster ([`ExtrudePreview::error`]).
 
 use crate::jobs::{Job, Poll};
+use crate::shell_step::{ShellStep, shell_on_copy};
 use crate::state::{
     AppState, CHORD_TOLERANCE, ExtrudeSpec, RevolveSpec, extrude_on_copy, revolve_on_copy,
 };
 use planora_exchange::Progress;
-use planora_feature::{BodyOp, BodyRef, Document, FeatureId, Participants};
-use planora_math::DVec3;
+use planora_feature::{
+    BodyOp, BodyRef, Document, FeatureId, Participants, ShellTarget, resolve_face,
+};
+use planora_kernel::face_ops::tangent_faces;
+use planora_kernel::{Face, Id, Solid};
+use planora_math::{DVec3, Tolerance};
 use planora_mesh::{Mesh, TessellationOptions, tessellate};
 use planora_render::{OverlayDraw, Palette, overlay_edges, overlay_triangles};
 use std::time::{Duration, Instant};
@@ -39,16 +44,19 @@ pub struct Shown {
     pub result: Vec<Mesh>,
     /// Beteiligte Körper bzw. beim Bearbeiten das alte Ergebnis der Extrusion.
     pub hidden: Vec<BodyRef>,
+    /// Gewählte Flächen, die das Ergebnis nicht mehr hat (Schale), in der Auswahlfarbe.
+    pub marks: Vec<Mesh>,
 }
 
 /// Ergebnis eines Auftrags oder die Meldung des Scheiterns.
 pub type Outcome = Result<Shown, String>;
 
-/// Die Eingaben, für die die Vorschau gerechnet wird: Extrusion oder Drehung.
+/// Die Eingaben, für die die Vorschau gerechnet wird: Extrusion, Drehung oder Schale.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PreviewSpec {
     Extrude(ExtrudeSpec),
     Revolve(RevolveSpec),
+    Shell(ShellStep),
 }
 
 impl From<ExtrudeSpec> for PreviewSpec {
@@ -63,12 +71,20 @@ impl From<RevolveSpec> for PreviewSpec {
     }
 }
 
+impl From<ShellStep> for PreviewSpec {
+    fn from(step: ShellStep) -> PreviewSpec {
+        PreviewSpec::Shell(step)
+    }
+}
+
 impl PreviewSpec {
     /// Die Operation der Eingaben (Farbe und Auswahl der Netze).
     pub fn op(&self) -> BodyOp {
         match self {
             PreviewSpec::Extrude(s) => s.options.op,
             PreviewSpec::Revolve(s) => s.options.op,
+            // Das Ergebnis erscheint in der Körperfarbe.
+            PreviewSpec::Shell(_) => BodyOp::Join,
         }
     }
 
@@ -76,7 +92,7 @@ impl PreviewSpec {
     pub fn as_extrude(&self) -> Option<&ExtrudeSpec> {
         match self {
             PreviewSpec::Extrude(s) => Some(s),
-            PreviewSpec::Revolve(_) => None,
+            _ => None,
         }
     }
 
@@ -84,7 +100,7 @@ impl PreviewSpec {
     pub fn as_revolve(&self) -> Option<&RevolveSpec> {
         match self {
             PreviewSpec::Revolve(s) => Some(s),
-            PreviewSpec::Extrude(_) => None,
+            _ => None,
         }
     }
 
@@ -100,6 +116,8 @@ impl PreviewSpec {
                 s.options.op = BodyOp::NewBody;
                 s.options.participants = Participants::default();
             }
+            // Eine Schale hat kein Werkzeug (`compute` fragt nicht danach).
+            PreviewSpec::Shell(_) => {}
         }
         alone
     }
@@ -115,6 +133,7 @@ impl PreviewSpec {
         match self {
             PreviewSpec::Extrude(s) => extrude_on_copy(doc, tol, s, editing, cancelled),
             PreviewSpec::Revolve(s) => revolve_on_copy(doc, tol, s, editing, cancelled),
+            PreviewSpec::Shell(s) => shell_on_copy(doc, s, editing, cancelled),
         }
     }
 }
@@ -312,6 +331,16 @@ impl ExtrudePreview {
     }
 
     /// Anzahl der gezeigten Netze des Ergebnisses.
+    /// Die Netze des Ergebnisses.
+    pub fn result(&self) -> &[Mesh] {
+        &self.shown.result
+    }
+
+    /// Die Netze der gewählten Flächen, die das Ergebnis nicht mehr hat.
+    pub fn marks(&self) -> &[Mesh] {
+        &self.shown.marks
+    }
+
     pub fn result_count(&self) -> usize {
         self.shown.result.len()
     }
@@ -353,6 +382,10 @@ impl ExtrudePreview {
         for m in &self.shown.result {
             faces.push((m, [body[0], body[1], body[2], RESULT_ALPHA]));
         }
+        let picked = palette(dark).face_selected;
+        for m in &self.shown.marks {
+            faces.push((m, [picked[0], picked[1], picked[2], FACE_ALPHA]));
+        }
         out.triangles = overlay_triangles(&faces, eye);
         for m in &self.shown.tool {
             out.lines.extend(overlay_edges(m, tool));
@@ -364,17 +397,20 @@ impl ExtrudePreview {
     }
 }
 
+fn palette(dark: bool) -> Palette {
+    if dark {
+        Palette::dark()
+    } else {
+        Palette::light()
+    }
+}
+
 /// Farbe (RGBA, voll deckend) der Vorschau zur Operation.
 pub fn color_of(op: BodyOp, dark: bool) -> [f32; 4] {
     match op {
         BodyOp::Cut => [CUT_RGB[0], CUT_RGB[1], CUT_RGB[2], 1.0],
         _ => {
-            let p = if dark {
-                Palette::dark()
-            } else {
-                Palette::light()
-            };
-            let c = p.face_base;
+            let c = palette(dark).face_base;
             [c[0], c[1], c[2], 1.0]
         }
     }
@@ -430,6 +466,17 @@ fn compute(
         .into_iter()
         .filter(|r| !after.contains(r) || editing == Some(r.feature))
         .collect();
+    if let PreviewSpec::Shell(step) = spec {
+        let Some(result) = meshes_of(&real, id, progress)? else {
+            return gone();
+        };
+        return Ok(Shown {
+            result,
+            hidden,
+            marks: opened_faces(doc, step),
+            ..Shown::default()
+        });
+    }
     let (result, tool) = if new_body {
         let Some(t) = meshes_of(&real, id, progress)? else {
             return gone();
@@ -455,5 +502,48 @@ fn compute(
         tool,
         result,
         hidden,
+        ..Shown::default()
     })
+}
+
+/// Je Ziel der Schale ein Netz seiner geöffneten Flächen (mit Tangentenkette alle der Kette).
+/// Sie zeigen die Wahl, während der volle Körper der Vorschau weicht.
+fn opened_faces(doc: &Document, step: &ShellStep) -> Vec<Mesh> {
+    let options = TessellationOptions {
+        chord_tolerance: CHORD_TOLERANCE,
+    };
+    let mut out = Vec::new();
+    for t in &step.spec.targets {
+        let Some(solid) = doc.body(t.body).filter(|_| !t.faces.is_empty()) else {
+            continue;
+        };
+        let faces = opened_of(solid, t, step.spec.tangent_chain);
+        let Ok(mut mesh) = tessellate(solid, &options) else {
+            continue;
+        };
+        let ranges = std::mem::take(&mut mesh.face_ranges);
+        let kept = ranges.iter().filter(|r| faces.contains(&r.face));
+        mesh.indices = kept
+            .flat_map(|r| {
+                let first = r.first_index as usize;
+                mesh.indices[first..first + r.index_count as usize].to_vec()
+            })
+            .collect();
+        out.push(mesh);
+    }
+    out
+}
+
+fn opened_of(solid: &Solid, target: &ShellTarget, chain: bool) -> Vec<Id<Face>> {
+    let tol = Tolerance::default();
+    let hits = target.faces.iter();
+    let hits = hits.filter_map(|r| resolve_face(&[solid], r, &tol).ok());
+    hits.flat_map(|at| {
+        if chain {
+            tangent_faces(solid, at.face, &tol)
+        } else {
+            vec![at.face]
+        }
+    })
+    .collect()
 }

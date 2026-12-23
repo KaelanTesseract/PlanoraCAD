@@ -1275,6 +1275,7 @@ enum Command {
     Create(CreateKind),
     /// `true`: Fase, sonst Verrunden.
     Blend(bool),
+    Shell,
 }
 
 /// Warum Befehlsfeld und Knöpfe Rückgängig/Wiederholen gerade gesperrt sind (wie das Menü).
@@ -1359,6 +1360,7 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
     let lock = edit_lock(&app.ws);
     let boolean_blocked = app.ws.active_tab().state.boolean_blocked();
     let blend_blocked = app.ws.active_tab().state.blend_blocked();
+    let shell_blocked = app.ws.active_tab().state.shell_blocked();
     let mut command = None;
     let mut create_sketch = false;
     // Befehle der Plug-ins in der Leiste: gesperrt wie das Feld und bei gesperrtem Dokument.
@@ -1377,7 +1379,7 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
                 ui.set_max_width(TABS_UNWRAPPED);
                 ui.set_height(inner.y);
                 // Eng gesetzt, damit alle Knöpfe schon bei 1100 px Fensterbreite sichtbar sind.
-                ui.spacing_mut().item_spacing.x = theme::SPACE_1;
+                ui.spacing_mut().item_spacing.x = theme::SPACE_1 / 2.0;
                 ui.spacing_mut().button_padding.x = theme::SPACE_1;
                 let start = ui.cursor().left();
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -1399,7 +1401,7 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
                         }
                         seen.push((label.to_owned(), r.rect));
                     }
-                    ui.separator();
+                    ui.add(egui::Separator::default().spacing(theme::SPACE_1));
                     chips_end = ui.cursor().left() - start;
                     // „Skizze erstellen“ vorn wie in der Werkzeugleiste von Fusion.
                     {
@@ -1424,7 +1426,7 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
                         }
                         seen.push((label, r.rect));
                     }
-                    ui.separator();
+                    ui.add(egui::Separator::default().spacing(theme::SPACE_1));
                     type Item = (
                         String,
                         icons::IconSource,
@@ -1449,6 +1451,14 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
                             action,
                         ));
                     }
+                    let (label, source) = icons::shell_entry();
+                    items.push((
+                        label,
+                        source,
+                        Command::Shell,
+                        shell_blocked.clone(),
+                        Some(Action::Shell),
+                    ));
                     for (i, (label, source, cmd, own, action)) in items.into_iter().enumerate() {
                         if i == CreateKind::ALL.len() {
                             // Plug-in-Knöpfe `toolbar.create` hinter den Erstellen-Knöpfen.
@@ -1461,7 +1471,7 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
                                 &mut seen,
                             );
                             plugin_pick = picked.or(plugin_pick.take());
-                            ui.separator();
+                            ui.add(egui::Separator::default().spacing(theme::SPACE_1));
                         }
                         let reason = lock.clone().or(own);
                         let r = ui
@@ -1511,6 +1521,10 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
         }
         Some(Command::Create(kind)) => app::run_create(&mut app.ws, kind),
         Some(Command::Blend(chamfer)) => app::run_blend(&mut app.ws, chamfer),
+        Some(Command::Shell) => {
+            use crate::commands::{Origin, run_action_from};
+            run_action_from(&mut app.ws, Action::Shell, Origin::Menu);
+        }
         None => {}
     }
     if create_sketch {

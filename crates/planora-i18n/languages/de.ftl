@@ -326,6 +326,7 @@ tab-close = Schließen
 ## Menüs
 menu-blend-fillet = Verrunden …
 menu-blend-chamfer = Fase …
+menu-shell = Schale …
 menu-file-projects = Projekte …
 menu-export-busy = Bitte erst den Export beenden.
 menu-file-settings = Einstellungen …
@@ -5491,6 +5492,8 @@ action-create-cylinder = Zylinder
 action-create-sphere = Kugel
 action-create-cone = Kegel
 action-chamfer = Fase
+action-shell = Schale
+search-words-shell = Wandstärke Aushöhlen Hohl
 action-boolean-union = Vereinigen
 action-boolean-subtract = Abziehen
 action-boolean-intersect = Schneiden
@@ -5614,6 +5617,21 @@ ucs-field-angle-z = Z-Winkel
 ucs-field-offset-x = Versatz X
 ucs-field-offset-y = Versatz Y
 ucs-field-offset-z = Versatz Z
+shell-title = Schale
+shell-field-picks = Flächen/Körper
+shell-field-chain = Tangentenkette
+shell-pick-first = Flächen zum Öffnen oder ganze Körper wählen
+shell-picked-faces = { $n ->
+    [one] 1 Fläche
+   *[other] { $n } Flächen
+}
+shell-picked-bodies = { $n } Körper
+shell-tip-picks = Gewählte Flächen werden geöffnet. Ein ganzer Körper wird hohl ohne Öffnung.
+shell-tip-chain = Nimmt alle Flächen mit, die glatt an die gewählte anschließen.
+shell-tip-kind = Scharfkantig verlängert die Wände bis zur Ecke, abgerundet rundet die Ecke mit der Dicke.
+shell-tip-inside = Wanddicke von der Oberfläche nach innen.
+shell-tip-outside = Wanddicke von der Oberfläche nach außen.
+shell-tip-direction = Auf welcher Seite der Oberfläche die Wand entsteht.
 shell-field-inside = Innere Dicke
 shell-field-outside = Äußere Dicke
 shell-field-kind = Wandungstyp

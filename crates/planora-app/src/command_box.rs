@@ -195,7 +195,8 @@ fn enabled(ws: &Workspace, a: &HitAction) -> Result<(), String> {
 }
 
 /// Sucht `query` in den Namen der Befehle des Bereichs `area` (Spec §6): ohne Groß-/
-/// Kleinschreibung, alle Wörter der Anfrage müssen vorkommen. Ordnung: verfügbar vor grau, dann
+/// Kleinschreibung, alle Wörter der Anfrage müssen vorkommen (im Namen oder in den weiteren
+/// Suchwörtern des Befehls, [`crate::command_catalog::search_words`]). Ordnung: verfügbar vor grau, dann
 /// Name beginnt mit der Anfrage, ein Wort beginnt so, Teilwort; darin nach Name. Höchstens
 /// [`MAX_HITS`]. Eine leere Anfrage findet nichts.
 pub fn search(query: &str, area: Area, ws: &Workspace) -> Vec<Hit> {
@@ -212,7 +213,11 @@ pub fn search(query: &str, area: Area, ws: &Workspace) -> Vec<Hit> {
         .chain(plugins)
         .filter_map(|(action, label)| {
             let low = norm(&label);
-            if !words.iter().all(|w| low.contains(w)) {
+            let more = match &action {
+                HitAction::App(a) => norm(&crate::command_catalog::search_words(*a)),
+                HitAction::Plugin(_) => String::new(),
+            };
+            if !words.iter().all(|w| low.contains(w) || more.contains(w)) {
                 return None;
             }
             let enabled = enabled(ws, &action);
