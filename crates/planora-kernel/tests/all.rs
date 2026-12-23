@@ -138,6 +138,8 @@ mod section_cone;
 mod seg_closest;
 #[path = "shell_fusion.rs"]
 mod shell_fusion;
+#[path = "shell_guard.rs"]
+mod shell_guard;
 #[path = "shell_timing.rs"]
 mod shell_timing;
 #[path = "spindle_project.rs"]

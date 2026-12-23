@@ -3287,6 +3287,11 @@ kernel-role-chamfer = Fase { $n }
 kernel-role-hole = Loch { $n }
 kernel-role-compound = { $key }: { $rest }
 kernel-role-compound-n = { $key } { $n }: { $rest }
+kernel-role-inside = { $rest }, innen
+kernel-role-outside = { $rest }, außen
+kernel-role-rim = { $rest }, Rand
+kernel-role-edge-of = Kante { $rest }
+kernel-role-corner-of = Ecke { $rest }
 kernel-quoted = „{ $text }“
 
 ## Fehlermeldungen des STEP-Moduls

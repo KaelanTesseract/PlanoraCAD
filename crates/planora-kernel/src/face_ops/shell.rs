@@ -1,9 +1,9 @@
 //! Schale (Entwurf §5): Körper mit gleichmäßiger Wand aushöhlen.
 //!
 //! Innen entsteht der Hohlraum, außen der um den Mantel gewachsene Körper, beide aus versetzten
-//! Trägern ([`arrange`]). Das Ergebnis ist ihre Boolesche Differenz.
+//! Trägern ([`super::arrange`]). Das Ergebnis ist ihre Boolesche Differenz.
 
-use super::arrange::{Carrier, arrange};
+use super::arrange::{Carrier, arrange_in};
 use super::carrier::{feet, offset_surface, smooth_between, tangent_faces};
 use super::error::FaceOpError;
 use super::skin::{Corner, Side, SkinRule};
@@ -86,13 +86,17 @@ pub fn shell(
         tol,
     };
     let (hollow, grown) = {
-        let _scope = budget::Scope::start(None, cancel);
+        let scope = budget::Scope::start(None, cancel);
+        let handle = scope.fork();
         let hollow = match inside {
-            Some(t) => Some(job.skin(t, Side::Inside)?.ok_or(FaceOpError::TooThick)?),
+            Some(t) => Some(
+                job.skin(t, Side::Inside, &handle)?
+                    .ok_or(FaceOpError::TooThick)?,
+            ),
             None => None,
         };
         let grown = match outside {
-            Some(t) => job.skin(t, Side::Outside)?,
+            Some(t) => job.skin(t, Side::Outside, &handle)?,
             None => None,
         };
         (hollow, grown)
@@ -157,13 +161,18 @@ impl Job<'_> {
 
     /// Der Hohlraum (`Inside`) oder der gewachsene Körper (`Outside`) bei Dicke `t`; `None`, wenn
     /// kein Hohlraum bleibt.
-    fn skin(&self, t: f64, side: Side) -> Result<Option<Solid>, FaceOpError> {
+    fn skin(
+        &self,
+        t: f64,
+        side: Side,
+        handle: &budget::ScopeHandle<'_>,
+    ) -> Result<Option<Solid>, FaceOpError> {
         let rule = SkinRule::new(self.solid, self.removed, t, side, self.corner, self.tol);
         let (lo, hi) = self.bounds();
         let mut last = None;
         for reach in [PATCH_REACH * t, (hi - lo).length() + PATCH_REACH * t] {
             let (carriers, sources) = self.carriers(t, side, reach)?;
-            match arrange(&carriers, &|p| rule.body(p), self.tol) {
+            match arrange_in(&carriers, &|p| rule.body(p), self.tol, handle) {
                 Ok(None) => return Ok(None),
                 Ok(Some(s)) => return Ok(Some(self.name_by_source(s, &sources))),
                 Err(FaceOpError::Boolean(e)) => last = Some(FaceOpError::Boolean(e)),
@@ -325,10 +334,7 @@ impl Job<'_> {
             }
             carriers.push(Carrier {
                 surface: Surface::Sphere {
-                    frame: Frame {
-                        origin: v.point,
-                        ..Frame::WORLD
-                    },
+                    frame: ball_frame(v.point, &faces),
                     radius: t,
                 },
                 patch: full_turn(-1.0, 1.0, TAU),
@@ -447,6 +453,20 @@ fn opens(solid: &Solid, edge: Id<Edge>, a: Id<Face>, b: Id<Face>, out: f64) -> b
         * if forward { 1.0 } else { -1.0 };
     // Quer zur Kante in Fläche a hinein; konvex, wenn b's Normale davon weg zeigt.
     na.cross(along).dot(nb) * out < 0.0
+}
+
+/// Achsen der Eckkugel: Pole und Naht liegen abseits des gebrauchten Stücks, das in Richtung der
+/// gemittelten Flächennormalen (oder genau gegenüber) sitzt.
+fn ball_frame(p: DVec3, faces: &[&Face]) -> Frame {
+    let mean: DVec3 = faces.iter().map(|f| outward_normal(f, p)).sum();
+    let y = mean.normalize_or(DVec3::Y);
+    let x = y.any_orthonormal_vector();
+    Frame {
+        origin: p,
+        x,
+        y,
+        z: x.cross(y),
+    }
 }
 
 /// Rohr vom Radius `t` um eine gerade Kante oder Kreiskante.

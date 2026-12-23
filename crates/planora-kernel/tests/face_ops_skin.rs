@@ -231,3 +231,14 @@ fn corner_does_not_reach_behind_a_face() {
     assert!(!r.contains(v3(45.001, 15.0, -4.9999)));
     assert!(r.contains(v3(44.999, 15.0, -4.9)));
 }
+
+/// Punkte genau auf einer Körperfläche gehören zum gewachsenen Körper, auch wenn sie durch
+/// Rundung um Bruchteile der Toleranz vor oder hinter ihr liegen.
+#[test]
+fn points_on_a_face_belong_to_the_grown_body() {
+    let s = quader();
+    let r = SkinRule::new(&s, &[], 2.0, Side::Outside, Corner::Round, &tol());
+    for z in [-1e-15, 0.0, 1e-15, -1e-9, 1e-9] {
+        assert!(r.body(v3(18.0, 15.0, z)), "z = {z}");
+    }
+}

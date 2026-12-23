@@ -3,6 +3,8 @@
 
 use super::carrier::{feet, patch_face};
 use super::error::FaceOpError;
+use super::skin::closest;
+use crate::boolean::budget::{self, ScopeHandle};
 use crate::boolean::{CurveSurface, Region};
 use crate::boolean::{
     FaceGeom, Piece, Seg, SurfaceIntersection, curve_in_face, curve_surface_roots, interior_point,
@@ -12,7 +14,7 @@ use crate::face_merge::merge_same_faces;
 use crate::geometry::{Curve, Surface, UvRect};
 use crate::topology::{FaceTag, Solid};
 use crate::validate::validate_with;
-use planora_math::{DVec3, Tolerance};
+use planora_math::{DVec3, Frame, Tolerance};
 
 /// Eine Trägerfläche mit dem Stück, auf dem Zellen gesucht werden. Das Stück muss über die
 /// gesuchten Zellen hinausreichen. Bei Drehflächen gilt immer der ganze Umlauf.
@@ -37,12 +39,25 @@ const SIDE_STEPS: [f64; 3] = [1e-3, 1e-2, 1e-1];
 /// Berühren sich zwei Kurven, liegen sie dort auf langer Strecke fast aufeinander.
 const TOUCH_REACH: f64 = 0.05;
 
+/// Sinus, unter dem zwei Richtungen als parallel gelten.
+const PARALLEL: f64 = 1e-7;
+
 /// Vernähter Körper aus allen Zellen, vor und hinter denen `inside` verschieden ausfällt (die
 /// Außenseite zeigt von `inside` weg). `None`: keine solche Zelle.
 pub fn arrange(
     carriers: &[Carrier],
-    inside: &dyn Fn(DVec3) -> bool,
+    inside: &(dyn Fn(DVec3) -> bool + Sync),
     tol: &Tolerance,
+) -> Result<Option<Solid>, FaceOpError> {
+    arrange_in(carriers, inside, tol, &ScopeHandle::detached())
+}
+
+/// Wie [`arrange`], abbrechbar über das Flag in `handle`; die Träger werden parallel zerlegt.
+pub(crate) fn arrange_in(
+    carriers: &[Carrier],
+    inside: &(dyn Fn(DVec3) -> bool + Sync),
+    tol: &Tolerance,
+    handle: &ScopeHandle<'_>,
 ) -> Result<Option<Solid>, FaceOpError> {
     let carriers = unite_coincident(carriers, tol);
     let faces: Vec<FaceGeom> = carriers
@@ -59,30 +74,26 @@ pub fn arrange(
         extras.push(own);
     }
     let all_extras: Vec<Seg> = extras.iter().flatten().cloned().collect();
-
+    let work: Vec<(&FaceGeom, Vec<(Seg, bool)>)> = faces
+        .iter()
+        .zip(sections.drain(..).zip(extras))
+        .map(|(face, (own, extra))| {
+            let own = own.into_iter().map(|s| (s, false));
+            let extra = extra.into_iter().map(|s| (s, true));
+            (face, own.chain(extra).collect())
+        })
+        .collect();
+    let cells = |(face, segs): &(&FaceGeom, Vec<(Seg, bool)>)| {
+        face_cells(face, segs, &all_extras, inside, tol)
+    };
+    let found: Vec<Result<Vec<Piece>, FaceOpError>> = if budget::parallel_allowed() {
+        budget::par_map(handle, &work, cells)
+    } else {
+        work.iter().map(cells).collect()
+    };
     let mut pieces: Vec<Piece> = Vec::new();
-    for (i, face) in faces.iter().enumerate() {
-        crate::boolean::budget::check()?;
-        let probe = Probe { face, inside, tol };
-        // Wo eine glatte Kante diesen Träger trifft, berühren sich seine Schnittkurven.
-        let touch = touch_points(&all_extras, face, tol);
-        let segs: Vec<(Seg, bool)> = std::mem::take(&mut sections[i])
-            .into_iter()
-            .map(|s| (s, false))
-            .chain(extras[i].iter().map(|s| (s.clone(), true)))
-            .collect();
-        let segs = split_mutually(segs, &touch, tol);
-        let segs: Vec<Seg> = segs
-            .into_iter()
-            .filter(|(s, always)| *always || probe.changes_across(s))
-            .map(|(s, _)| s)
-            .collect();
-        let segs = without_loose_ends(segs, face, tol);
-        for region in split_face(face, &segs, tol)? {
-            if let Some(p) = probe.cell(region)? {
-                pieces.push(p);
-            }
-        }
+    for p in found {
+        pieces.extend(p?);
     }
     if pieces.is_empty() {
         return Ok(None);
@@ -92,6 +103,33 @@ pub fn arrange(
     validate_with(&solid, tol)
         .map_err(|e| FaceOpError::Boolean(crate::BooleanError::ResultInvalid(e.to_string())))?;
     Ok(Some(solid))
+}
+
+/// Die Zellen eines Trägers, die den Körper begrenzen. `segs`: Kurvenstücke auf ihm mit dem
+/// Merker „Berührkante“, `extras`: die Berührkanten aller Träger.
+fn face_cells(
+    face: &FaceGeom,
+    segs: &[(Seg, bool)],
+    extras: &[Seg],
+    inside: &(dyn Fn(DVec3) -> bool + Sync),
+    tol: &Tolerance,
+) -> Result<Vec<Piece>, FaceOpError> {
+    budget::check()?;
+    let probe = Probe { face, inside, tol };
+    // Wo eine glatte Kante diesen Träger trifft, berühren sich seine Schnittkurven.
+    let touch = touch_points(extras, face, tol);
+    let segs: Vec<Seg> = split_mutually(segs.to_vec(), &touch, tol)
+        .into_iter()
+        .filter(|(s, touching)| probe.matters(s, *touching))
+        .map(|(s, _)| s)
+        .collect();
+    let segs = without_loose_ends(segs, face, tol);
+    let mut out = Vec::new();
+    for region in split_face(face, &segs, tol)? {
+        budget::check()?;
+        out.extend(probe.cell(region)?);
+    }
+    Ok(out)
 }
 
 /// Fasst Träger auf derselben Fläche zusammen: das Stück umschließt alle, die Marke ist die des
@@ -164,14 +202,13 @@ fn split_mutually(segs: Vec<(Seg, bool)>, touch: &[DVec3], tol: &Tolerance) -> V
     for i in 0..segs.len() {
         for j in i + 1..segs.len() {
             let (a, b) = (&segs[i].0, &segs[j].0);
-            for (fa, fb) in seg_intersections(a, b, tol) {
-                let p = a.at(fa);
+            for (fa, fb, p) in crossings(a, b, tol) {
                 let flat = a.tangent_at(fa).cross(b.tangent_at(fb)).length() < TOUCH_REACH;
                 if flat
                     && touch.iter().any(|q| {
                         q.distance(p) < TOUCH_REACH
-                            && a.closest(*q).1 <= tol.linear
-                            && b.closest(*q).1 <= tol.linear
+                            && closest(a, *q).1 <= tol.linear
+                            && closest(b, *q).1 <= tol.linear
                     })
                 {
                     continue;
@@ -187,7 +224,7 @@ fn split_mutually(segs: Vec<(Seg, bool)>, touch: &[DVec3], tol: &Tolerance) -> V
             .into_iter()
             .filter(|p| p.distance(s.start()) > tol.linear && p.distance(s.end()) > tol.linear)
             .filter_map(|p| {
-                let (f, d) = s.closest(p);
+                let (f, d) = closest(&s, p);
                 (d <= 2.0 * tol.linear && f > 0.0 && f < 1.0).then_some(f)
             })
             .collect();
@@ -210,17 +247,158 @@ fn split_mutually(segs: Vec<(Seg, bool)>, touch: &[DVec3], tol: &Tolerance) -> V
     out
 }
 
+/// Gemeinsame Punkte zweier Stücke derselben Fläche mit ihren Bruchteilen. Geraden, Kreise
+/// und Ellipsen werden gerechnet, alles andere sucht [`seg_intersections`].
+fn crossings(a: &Seg, b: &Seg, tol: &Tolerance) -> Vec<(f64, f64, DVec3)> {
+    let Some(points) = conic_points(a, b, tol) else {
+        return seg_intersections(a, b, tol)
+            .into_iter()
+            .map(|(fa, fb)| (fa, fb, a.at(fa)))
+            .collect();
+    };
+    // Enden, die auf dem anderen Stück liegen, gehören immer dazu (auch bei Überdeckung).
+    let ends = [a.start(), a.end(), b.start(), b.end()];
+    let mut out: Vec<(f64, f64, DVec3)> = Vec::new();
+    for p in ends.into_iter().chain(points) {
+        let ((fa, da), (fb, db)) = (closest(a, p), closest(b, p));
+        if da <= tol.linear
+            && db <= tol.linear
+            && !out.iter().any(|o| o.2.distance(p) <= tol.linear)
+        {
+            out.push((fa, fb, p));
+        }
+    }
+    out
+}
+
+/// Schnittpunkt zweier Geraden (keiner bei gleicher Richtung).
+fn line_line(a: &Seg, b: &Seg) -> Vec<DVec3> {
+    let (p, d) = (a.start(), a.tangent_at(0.0));
+    let (q, e) = (b.start(), b.tangent_at(0.0));
+    let n = d.cross(e);
+    if n.length_squared() < 1e-18 {
+        return vec![];
+    }
+    vec![p + d * ((q - p).cross(e).dot(n) / n.length_squared())]
+}
+
+/// Kandidaten für gemeinsame Punkte zweier Geraden, Kreise oder Ellipsen; `None`, wenn die
+/// Suche nötig ist (Freiformkurven, zwei Kegelschnitte einer Ebene außer Kreisen).
+fn conic_points(a: &Seg, b: &Seg, tol: &Tolerance) -> Option<Vec<DVec3>> {
+    let plane = |c: &Curve| match c {
+        Curve::Circle { frame, .. } | Curve::Ellipse { frame, .. } => Some(*frame),
+        _ => None,
+    };
+    let flat = !matches!(a.curve, Curve::Nurbs(_)) && !matches!(b.curve, Curve::Nurbs(_));
+    if !flat {
+        return None;
+    }
+    let (pa, pb) = (plane(&a.curve), plane(&b.curve));
+    let (Some(f), other) = (match (pa, pb) {
+        (None, None) => return Some(line_line(a, b)),
+        (Some(f), _) => (Some(f), b),
+        (None, f) => (f, a),
+    }) else {
+        return None;
+    };
+    if let Some(points) = conic_meets_plane(&other.curve, &f, tol) {
+        return Some(points);
+    }
+    // Beide in einer Ebene.
+    match (&a.curve, &b.curve) {
+        (Curve::Line { .. }, Curve::Circle { frame, radius }) => {
+            Some(line_circle(a, frame, *radius))
+        }
+        (Curve::Circle { frame, radius }, Curve::Line { .. }) => {
+            Some(line_circle(b, frame, *radius))
+        }
+        (
+            Curve::Circle {
+                frame: fa,
+                radius: ra,
+            },
+            Curve::Circle {
+                frame: fb,
+                radius: rb,
+            },
+        ) => Some(circle_circle((fa, *ra), (fb, *rb), tol)),
+        _ => None,
+    }
+}
+
+/// Punkte der Kurve in der Ebene `f`; `None`, wenn die Kurve in ihr (oder parallel zu ihr) liegt.
+fn conic_meets_plane(c: &Curve, f: &Frame, tol: &Tolerance) -> Option<Vec<DVec3>> {
+    let (center, u, v) = match c {
+        Curve::Line { origin, dir } => {
+            let across = dir.dot(f.z);
+            return (across.abs() > PARALLEL)
+                .then(|| vec![*origin + *dir * ((f.origin - *origin).dot(f.z) / across)]);
+        }
+        Curve::Circle { frame, radius } => (frame.origin, frame.x * *radius, frame.y * *radius),
+        Curve::Ellipse {
+            frame,
+            major,
+            minor,
+        } => (frame.origin, frame.x * *major, frame.y * *minor),
+        Curve::Nurbs(_) => return None,
+    };
+    // `a·cos t + b·sin t = d`
+    let (a, b) = (u.dot(f.z), v.dot(f.z));
+    let d = (f.origin - center).dot(f.z);
+    let size = a.hypot(b);
+    if size <= PARALLEL * u.length().max(v.length()) {
+        return if d.abs() <= tol.linear {
+            None
+        } else {
+            Some(vec![])
+        };
+    }
+    if d.abs() > size + tol.linear {
+        return Some(vec![]);
+    }
+    let (mid, half) = (b.atan2(a), (d / size).clamp(-1.0, 1.0).acos());
+    Some(
+        [mid - half, mid + half]
+            .iter()
+            .map(|t| center + u * t.cos() + v * t.sin())
+            .collect(),
+    )
+}
+
+/// Schnittpunkte einer Geraden mit einem Kreis in derselben Ebene.
+fn line_circle(l: &Seg, f: &Frame, r: f64) -> Vec<DVec3> {
+    let (p, d) = (l.start(), l.tangent_at(0.0));
+    let foot = p + d * (f.origin - p).dot(d);
+    let half = (r * r - foot.distance_squared(f.origin)).max(0.0).sqrt();
+    vec![foot - d * half, foot + d * half]
+}
+
+/// Schnittpunkte zweier Kreise einer Ebene (keine, wenn es derselbe ist).
+fn circle_circle((fa, ra): (&Frame, f64), (fb, rb): (&Frame, f64), tol: &Tolerance) -> Vec<DVec3> {
+    let between = fb.origin - fa.origin;
+    let gap = between.length();
+    if gap <= tol.linear {
+        return vec![];
+    }
+    let to_b = between / gap;
+    let x = (gap * gap + ra * ra - rb * rb) / (2.0 * gap);
+    let y = (ra * ra - x * x).max(0.0).sqrt();
+    let side = fa.z.cross(to_b);
+    let mid = fa.origin + to_b * x;
+    vec![mid + side * y, mid - side * y]
+}
+
 fn same_piece(a: &Seg, b: &Seg, tol: &Tolerance) -> bool {
     let near = |p: DVec3, q: DVec3| p.distance(q) <= 4.0 * tol.linear;
     ((near(a.start(), b.start()) && near(a.end(), b.end()))
         || (near(a.start(), b.end()) && near(a.end(), b.start())))
-        && a.closest(b.at(0.5)).1 <= 4.0 * tol.linear
+        && closest(a, b.at(0.5)).1 <= 4.0 * tol.linear
 }
 
 /// Entfernt Stücke mit einem freien Ende im Inneren der Fläche, bis keines mehr übrig ist.
 fn without_loose_ends(mut segs: Vec<Seg>, face: &FaceGeom, tol: &Tolerance) -> Vec<Seg> {
     let near = 4.0 * tol.linear;
-    let on_rim = |p: DVec3| face.loops.iter().flatten().any(|s| s.closest(p).1 <= near);
+    let on_rim = |p: DVec3| face.loops.iter().flatten().any(|s| closest(s, p).1 <= near);
     loop {
         let ends: Vec<DVec3> = segs.iter().flat_map(|s| [s.start(), s.end()]).collect();
         let held =
@@ -240,7 +418,7 @@ fn without_loose_ends(mut segs: Vec<Seg>, face: &FaceGeom, tol: &Tolerance) -> V
 /// Proben vor und hinter den Zellen eines Trägers.
 struct Probe<'a> {
     face: &'a FaceGeom,
-    inside: &'a dyn Fn(DVec3) -> bool,
+    inside: &'a (dyn Fn(DVec3) -> bool + Sync),
     tol: &'a Tolerance,
 }
 
@@ -252,8 +430,10 @@ impl Probe<'_> {
         ((self.inside)(q + step), (self.inside)(q - step))
     }
 
-    /// Fällt die Probe links und rechts des Stücks verschieden aus?
-    fn changes_across(&self, s: &Seg) -> bool {
+    /// Grenzt das Stück eine Zelle des Körpers ab? Es muss links und rechts verschieden
+    /// aussehen; bei Berührkanten (`touching`) reicht eine Körperzelle auf einer der Seiten, denn
+    /// dicht neben ihnen sind beide Träger noch nicht zu unterscheiden.
+    fn matters(&self, s: &Seg, touching: bool) -> bool {
         let q = s.at(0.5);
         let (u, v) = self.face.surface.project(q);
         let across = self
@@ -271,7 +451,8 @@ impl Probe<'_> {
                     .unwrap_or(p);
                 self.sides(foot)
             };
-            at(1.0) != at(-1.0)
+            let (left, right) = (at(1.0), at(-1.0));
+            left != right || (touching && left.0 != left.1)
         })
     }
 

@@ -49,6 +49,8 @@ pub struct SkinRule {
     bands: Vec<f64>,
     boxes: Vec<(DVec3, DVec3)>,
     kept: Vec<bool>,
+    /// Hüllquader des Körpers.
+    hull: (DVec3, DVec3),
     edges: Vec<EdgeRule>,
     vertices: Vec<VertexRule>,
     t: f64,
@@ -77,9 +79,15 @@ fn rim_band(g: &FaceGeom, (lo, hi): &(DVec3, DVec3)) -> f64 {
     1e-3 * (*hi - *lo).length()
 }
 
+/// Zuschlag zum Hüllquader des Körpers (Quader mit gekrümmten Rändern sind nicht ganz sicher).
+fn bands_hull(faces: &[FaceGeom], boxes: &[(DVec3, DVec3)]) -> f64 {
+    let bands = faces.iter().zip(boxes).map(|(g, b)| rim_band(g, b));
+    bands.fold(0.0, f64::max)
+}
+
 /// Wie [`Seg::closest`], auf Kreisen aber gerechnet statt gesucht: Nahe der Kreisachse ist der
 /// Abstand fast überall gleich, die Suche fände dort nur ungefähr den Lotfußpunkt.
-fn closest(s: &Seg, p: DVec3) -> (f64, f64) {
+pub(crate) fn closest(s: &Seg, p: DVec3) -> (f64, f64) {
     if let Curve::Circle { .. } = &s.curve {
         let (lo, hi) = (s.t0.min(s.t1), s.t0.max(s.t1));
         let t = lo + (s.curve.project(p) - lo).rem_euclid(TAU);
@@ -147,6 +155,11 @@ impl SkinRule {
             .filter(|v| !v.faces.is_empty())
             .collect();
         let boxes: Vec<_> = faces.iter().map(|g| face_box(g, tol)).collect();
+        let slack = bands_hull(&faces, &boxes);
+        let hull = boxes.iter().fold(
+            (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)),
+            |(lo, hi), b| (lo.min(b.0 - slack), hi.max(b.1 + slack)),
+        );
         SkinRule {
             pre: Prefilter::with_accel(
                 &faces,
@@ -158,6 +171,7 @@ impl SkinRule {
                 .zip(&boxes)
                 .map(|(g, b)| rim_band(g, b))
                 .collect(),
+            hull,
             boxes,
             kept: ids.iter().map(|f| !removed.contains(f)).collect(),
             faces,
@@ -173,13 +187,19 @@ impl SkinRule {
     /// Punkt gehört zum Hohlraum (`Inside`) bzw. zum Mantel (`Outside`).
     pub fn contains(&self, p: DVec3) -> bool {
         match self.side {
-            Side::Inside => !self.blocked(p) && self.in_solid(p) == Some(true),
+            Side::Inside => {
+                let (lo, hi) = self.hull;
+                p.cmpge(lo).all()
+                    && p.cmple(hi).all()
+                    && !self.blocked(p)
+                    && self.in_solid(p) == Some(true)
+            }
             Side::Outside => self.blocked(p) && self.in_solid(p) == Some(false),
         }
     }
 
     /// Der gesuchte Körper: der Hohlraum (`Inside`) bzw. der Körper samt Mantel (`Outside`).
-    pub(crate) fn body(&self, p: DVec3) -> bool {
+    pub fn body(&self, p: DVec3) -> bool {
         match self.side {
             Side::Inside => self.contains(p),
             Side::Outside => self.blocked(p) || self.is_in_solid(p),
@@ -192,6 +212,11 @@ impl SkinRule {
 
     /// Liegt `p` im Körper? `None` auf der Haut.
     fn in_solid(&self, p: DVec3) -> Option<bool> {
+        // Außerhalb des Hüllquaders braucht es keinen Strahl.
+        let (lo, hi) = self.hull;
+        if p.cmplt(lo).any() || p.cmpgt(hi).any() {
+            return Some(false);
+        }
         match solid_contains_in(&self.faces, Some(&self.pre), p, &self.tol) {
             Ok(Location::Inside) => Some(true),
             Ok(Location::Outside) => Some(false),
@@ -239,7 +264,7 @@ impl SkinRule {
             }
             feet(&f.surface, p).into_iter().any(|q| {
                 (p - q).length() < self.t
-                    && (p - q).dot(self.toward(i, q)) >= 0.0
+                    && (p - q).dot(self.toward(i, q)) >= -self.tol.linear
                     && self.foot_in_face(i, q)
             })
         })
@@ -273,8 +298,13 @@ impl SkinRule {
             let n = f.surface.normal(u, v) * if f.same_sense { 1.0 } else { -1.0 };
             return dist > self.tol.linear && n.cross(s.tangent_at(at)).dot(q - s.at(at)) > 0.0;
         }
-        point_in_face_at_with(f, self.pre.face_accel(i), q, f.surface.project(q), &self.tol)
-            == Containment::Inside
+        point_in_face_at_with(
+            f,
+            self.pre.face_accel(i),
+            q,
+            f.surface.project(q),
+            &self.tol,
+        ) == Containment::Inside
     }
 
     /// Scharfe Regel: näher an **allen** Trägern als deren Versatz (entfernte Fläche: 0), und vor
@@ -299,6 +329,9 @@ impl SkinRule {
         self.edges.iter().any(|e| {
             let round = self.is_round(&e.faces);
             if e.faces.is_empty() || (!round && !self.in_mitre(&e.faces, p)) {
+                return false;
+            }
+            if round && e.seg.surely_beyond(p, self.t) {
                 return false;
             }
             let (f, dist) = closest(&e.seg, p);

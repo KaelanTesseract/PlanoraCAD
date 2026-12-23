@@ -83,11 +83,6 @@ fn outward_normal(g: &FaceGeom, p: DVec3) -> DVec3 {
     g.surface.normal(u, v) * if g.same_sense { 1.0 } else { -1.0 }
 }
 
-/// Liegt `p` auf einer Fläche von `other`? Liefert die Außennormale dieser Fläche.
-fn on_surface(other: &[FaceGeom], p: DVec3, tol: &Tolerance) -> Option<DVec3> {
-    on_surface_face(other, None, p, tol).map(|g| outward_normal(g, p))
-}
-
 /// Einmal je Boolescher Operation berechnete Hilfen zum anderen Körper: die Hüllquader seiner
 /// Flächen (gleiche Reihenfolge wie die Flächen), ob sie sicher sind, und die Randpunkte für
 /// [`reach`].
