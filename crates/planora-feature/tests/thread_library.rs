@@ -107,6 +107,25 @@ fn small_sizes_use_norm_classes() {
 }
 
 #[test]
+fn external_pitch_diameter_from_formula() {
+    // P = 0,25: Td2(6) = 90 P^0,4 dm^0,1 auf R40, das sind 53 µm (M1) und 56 µm (M2).
+    let m1 = dims(IsoMetric, "M1x0.25", "6g", false).unwrap();
+    near(
+        m1.pitch_diameter,
+        1.0 - 0.162380 - 0.0265,
+        0.0005,
+        "M1x0.25 d2",
+    );
+    let m2 = dims(IsoMetric, "M2x0.25", "6g", false).unwrap();
+    near(
+        m2.pitch_diameter,
+        2.0 - 0.162380 - 0.018 - 0.028,
+        0.0005,
+        "M2x0.25 d2",
+    );
+}
+
+#[test]
 fn every_designation_has_dims() {
     let mut last = 0.0;
     for size in sizes(IsoMetric) {

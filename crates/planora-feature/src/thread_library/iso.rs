@@ -10,11 +10,26 @@
 //! - Klassen der kleinen Größen: ISO 965-2:2024, Abschnitt 5 (bis 1,4 mm 5H und 6h),
 //!   https://cdn.standards.iteh.ai/samples/87890/690c4af45f494dbea186bd921fa9132e/ISO-965-2-2024.pdf
 //!
-//! Td2 steht in keiner der frei lesbaren Seiten als Tabelle. Er folgt aus der Vorzahlreihe
-//! R40: Td2(6) liegt 5 Stufen unter TD2(6) (TD2 = 1,32 Td2), Td2(4) 8 Stufen unter Td2(6)
-//! (Td2(4) = 0,63 Td2(6)). Wo TD2(6) nicht genormt ist (P = 0,25), gilt die Formel
-//! Td2(6) = 90 P^0,4 dm^0,1, auf R40 gerundet. Die Tests vergleichen mit Grenzmaßen aus
-//! einer zweiten Quelle.
+//! - Formeln Td2, TD2 und Profilmaße: ASME B1.13M-2005 (R2015), Tabelle 2 und Rechenbeispiele,
+//!   https://fpg-co.com/Standards/ASME%20B1.13M%20(2005%20Reaffirmed%202015)%20for%20Thread%20in%20Metric.pdf
+//! - dm (geometrisches Mittel des Durchmesserbereichs) und Grundprofil: RoyMech,
+//!   https://www.roymech.co.uk/Useful_Tables/Screws/iso-metric-thread-tolerances/
+//!
+//! Td2 steht in keiner der frei lesbaren Seiten als Tabelle. Belegt sind (ASME B1.13M)
+//! Td2(6) = 90 P^0,4 d^0,1 µm, TD2(6) = 1,32 Td2(6) und Td2(4) = 0,63 Td2(6). Die Norm rundet
+//! auf die Vorzahlreihe R40 (Stufenverhältnis 10^(1/40)) und auf ganze µm (ISO/R 965-1:1969,
+//! Abschnitt 12, Adresse oben). Daraus folgt: 1/1,32 sind 5 Stufen, also Td2(6) = 5 Stufen
+//! unter dem Tabellenwert TD2(6); 0,63 sind 8 Stufen, also Td2(4) = 8 Stufen unter Td2(6).
+//! Wo TD2(6) nicht genormt ist (P = 0,25), wird die Formel gerechnet und auf R40 gerundet.
+//! Die Tests vergleichen mit Grenzmaßen aus einer zweiten Quelle.
+//!
+//! Profilmaße (H = 0,866025 P):
+//! - d2 = D2 = d - 0,649519 P (= 3/4 H), D1 = d - 1,082532 P (= 5/4 H): Grundprofil.
+//! - Größtes Außenmaß innen: D_max = D2_max + 11/12 H = D2_max + 0,793857 P (ASME B1.13M).
+//! - Mittlerer Kern außen: d2_mittel - 0,524519 P. ASME B1.13M gibt den flachen Kern als
+//!   oberes Grenzmaß d1_max = d2_max - 0,433013 P (= H/2) und den gerundeten Kern als
+//!   unteres d3_min = d2_min - 0,616025 P (= H - 2 · 0,125 P). Die Mitte beider ist
+//!   d2_mittel - (0,433013 + 0,616025)/2 · P = d2_mittel - 0,524519 P.
 //!
 //! Nicht enthalten: Steigung 0,2 (M1 bis M1,8). Für sie ist innen nur Grad 4 genormt, und
 //! Td2(6) ist nicht belegt. Von den Durchmessern der 3. Wahl stehen nur die mit
@@ -146,8 +161,22 @@ fn external_pitch_tolerance(nominal: f64, pitch: f64, td2_6: u16) -> Option<u16>
     if td2_6 != 0 {
         return r40_down(td2_6, 5);
     }
-    // Formelwerte für P = 0,25 (dm = 1,18 bzw. 1,98).
-    (pitch == 0.25).then_some(if nominal <= 1.4 { 53 } else { 56 })
+    // Nur für P = 0,25 belegt: Formel mit dem Durchmesserbereich der Größe, auf R40 gerundet.
+    if pitch != 0.25 {
+        return None;
+    }
+    let (over, up_to) = if nominal <= 1.4 {
+        (0.99_f64, 1.4_f64)
+    } else {
+        (1.4, 2.8)
+    };
+    let dm = (over * up_to).sqrt();
+    let formula = 90.0 * pitch.powf(0.4) * dm.powf(0.1);
+    R40.iter().copied().min_by(|&a, &b| {
+        (f64::from(a) - formula)
+            .abs()
+            .total_cmp(&(f64::from(b) - formula).abs())
+    })
 }
 
 fn label_of(size: &ThreadSize, pitch: f64) -> String {
