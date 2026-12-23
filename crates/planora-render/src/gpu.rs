@@ -3871,7 +3871,8 @@ pub struct ViewportCallback {
     /// Größe des Callback-Rechtecks in physischen Pixeln (Breite, Höhe); der Strichabstand der
     /// verdeckten Kanten rechnet damit. `prepare` kennt das Rechteck nicht, darum hier.
     pub viewport_px: [f32; 2],
-    /// Vorschau beim Verschieben (TP 9): Körper, die nur im Bild an anderer Stelle stehen;
+    /// Vorschau beim Verschieben (TP 9): Körper, die nur im Bild an anderer Stelle stehen (mit
+    /// [`MovedBodies::keep_original`] zusätzlich zu ihrer eigenen);
     /// `None` = keine. Analysierte Körper zeichnet die Analyse an der alten Stelle, darum gibt
     /// die App währenddessen keine `analysis` mit.
     pub moved: Option<MovedBodies>,

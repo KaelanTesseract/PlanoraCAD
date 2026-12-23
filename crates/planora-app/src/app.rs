@@ -4318,6 +4318,11 @@ impl eframe::App for PlanoraApp {
             // „Extrudieren …“ im Kontextmenü des Baums zählt wie der Menüeintrag.
             commands::track(&mut self.ws, Action::ExtrudeSketch);
         }
+        // „Verschieben/Kopieren“ im Kontextmenü eines Körpers: wie der Menüeintrag, und bevor ein
+        // schon offenes Fenster seine alte Auswahl wieder zeigt.
+        if std::mem::take(&mut self.ws.active_tab_mut().state.move_request) {
+            commands::run_action_from(&mut self.ws, Action::MoveCopy, commands::Origin::Menu);
+        }
         // Plug-in-Körper bearbeiten geht über den Besitzer (`on-edit-body`).
         crate::plugin_bodies::deliver_edits(&mut self.ws);
         let dir = self.ws.exchange_dir.clone();

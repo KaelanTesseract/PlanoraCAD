@@ -16,14 +16,22 @@ pub(crate) const MOVED_INSTANCE: u32 = 1;
 pub struct MovedBodies {
     pub bodies: Vec<usize>,
     pub matrix: Mat4,
+    /// Die Körper stehen zusätzlich an ihrer alten Stelle („Kopie erstellen“).
+    pub keep_original: bool,
 }
 
-/// Instanznummer für den Körper `body`.
-fn instance(moved: Option<&MovedBodies>, body: usize) -> u32 {
-    if moved.is_some_and(|m| m.bodies.contains(&body)) {
-        MOVED_INSTANCE
-    } else {
-        0
+/// Instanznummern, mit denen der Körper `body` gezeichnet wird: mit
+/// [`MovedBodies::keep_original`] an der alten und an der neuen Stelle.
+fn instances(moved: Option<&MovedBodies>, body: usize) -> &'static [u32] {
+    match moved {
+        Some(m) if m.bodies.contains(&body) => {
+            if m.keep_original {
+                &[0, MOVED_INSTANCE]
+            } else {
+                &[MOVED_INSTANCE]
+            }
+        }
+        _ => &[0],
     }
 }
 
@@ -33,14 +41,17 @@ pub(crate) fn face_draws(
     skip: &[usize],
     moved: Option<&MovedBodies>,
 ) -> Vec<(Range<u32>, u32)> {
-    let away = moved.map_or(&[][..], |m| &m.bodies);
-    let still: Vec<usize> = skip.iter().chain(away).copied().collect();
-    let mut draws: Vec<_> = face_ranges_for(bodies, Some(&still))
+    let placed = moved.map_or(&[][..], |m| &m.bodies);
+    let away = placed
+        .iter()
+        .filter(|_| moved.is_some_and(|m| !m.keep_original));
+    let not_here: Vec<usize> = skip.iter().chain(away).copied().collect();
+    let mut draws: Vec<_> = face_ranges_for(bodies, Some(&not_here))
         .into_iter()
         .map(|r| (r, 0))
         .collect();
     for b in bodies {
-        if away.contains(&b.body) && !skip.contains(&b.body) {
+        if placed.contains(&b.body) && !skip.contains(&b.body) {
             draws.push((face_range(b), MOVED_INSTANCE));
         }
     }
@@ -55,10 +66,11 @@ pub(crate) fn line_draws(
 ) -> Vec<(Range<u32>, u32)> {
     let mut draws: Vec<(Range<u32>, u32)> = Vec::new();
     for (body, range) in lines {
-        let i = instance(moved, *body);
-        match draws.last_mut() {
-            Some((last, j)) if *j == i && last.end == range.start => last.end = range.end,
-            _ => draws.push((range.clone(), i)),
+        for &i in instances(moved, *body) {
+            match draws.last_mut() {
+                Some((last, j)) if *j == i && last.end == range.start => last.end = range.end,
+                _ => draws.push((range.clone(), i)),
+            }
         }
     }
     draws
@@ -70,15 +82,15 @@ pub(crate) fn face_range(b: &BodyRange) -> Range<u32> {
 }
 
 /// Die Körper mit den Hüllquadern ihrer gezeichneten Lage (Füllung des Querschnitts) und ihre
-/// Instanznummern.
+/// Instanznummern; ein Körper an zwei Stellen steht zweimal darin.
 pub(crate) fn placed_bodies(
     bodies: &[BodyRange],
     moved: Option<&MovedBodies>,
 ) -> (Vec<BodyRange>, Vec<u32>) {
     bodies
         .iter()
-        .map(|b| {
-            let i = instance(moved, b.body);
+        .flat_map(|b| instances(moved, b.body).iter().map(move |&i| (b, i)))
+        .map(|(b, i)| {
             let bounds = match moved {
                 Some(m) if i == MOVED_INSTANCE => moved_bounds(b.bounds, m.matrix),
                 _ => b.bounds,
@@ -122,7 +134,29 @@ mod tests {
         MovedBodies {
             bodies: bodies.to_vec(),
             matrix: Mat4::from_translation(Vec3::X * 5.0),
+            keep_original: false,
         }
+    }
+
+    #[test]
+    fn a_kept_body_is_drawn_twice() {
+        let bodies = [body(0, 0), body(2, 3), body(3, 6)];
+        let m = MovedBodies {
+            keep_original: true,
+            ..moved(&[2])
+        };
+        assert_eq!(face_draws(&bodies, &[], Some(&m)), [(0..9, 0), (3..6, 1)]);
+        assert_eq!(face_draws(&bodies, &[2], Some(&m)), [(0..3, 0), (6..9, 0)]);
+        let mut lines = line_draws(&[(0, 0..4), (2, 4..6), (3, 6..10)], Some(&m));
+        lines.sort_by_key(|(r, i)| (*i, r.start));
+        let still = lines.iter().filter(|(_, i)| *i == 0);
+        assert_eq!(still.map(|(r, _)| r.len()).sum::<usize>(), 10);
+        assert_eq!(lines.last(), Some(&(4..6, 1)));
+        let (placed, instances) = placed_bodies(&bodies, Some(&m));
+        assert_eq!(instances, [0, 0, 1, 0]);
+        assert_eq!((placed[1].body, placed[2].body), (2, 2));
+        assert_eq!(placed[1].bounds.0, Vec3::ZERO);
+        assert_eq!(placed[2].bounds.0, Vec3::X * 5.0);
     }
 
     #[test]

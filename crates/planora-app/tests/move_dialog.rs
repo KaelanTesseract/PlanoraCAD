@@ -2,11 +2,15 @@
 //! Matrix ohne Neuberechnung, OK als ein Rückgängig-Schritt, Abbrechen ohne Spur, die Wege zum
 //! Fenster und die Kopien nach Strg+V.
 
+mod common;
+
 use std::sync::Arc;
 
+use common::Seen;
 use eframe::App as _;
-use egui::{Event, Key, Modifiers, Pos2, Rect, vec2};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use planora_app::app::PlanoraApp;
+use planora_app::browser;
 use planora_app::command_box::{self, HitAction};
 use planora_app::command_catalog::availability;
 use planora_app::commands::{self, Origin};
@@ -453,6 +457,33 @@ fn the_preview_does_not_recompute() {
     assert!(d.sync(s).is_err() && s.moved_bodies().is_none());
 }
 
+/// „Kopie erstellen“ lässt das Original stehen: Die Vorschau zeigt es an beiden Stellen.
+#[test]
+fn a_copy_preview_keeps_the_original() {
+    let keeps = |d: &mut MoveDialog, s: &mut AppState| {
+        d.sync(s).unwrap();
+        let shown = s.moved_bodies().expect("Vorschau").keep_original;
+        assert_eq!(s.move_preview.as_ref().unwrap().keep_original, shown);
+        shown
+    };
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let mut d = MoveDialog::new(s);
+    d.set_type(s, MoveType::Translate);
+    d.set_text(s, FieldKey::X, "5");
+    assert!(!keeps(&mut d, s));
+    d.set_copy(s, true);
+    assert!(keeps(&mut d, s), "mit Haken");
+    d.set_copy(s, false);
+    assert!(!keeps(&mut d, s), "ohne Haken");
+    // Nach Strg+V bewegen sich die Kopien selbst; erst der Haken legt weitere an.
+    let mut d = MoveDialog::after_paste(s, s.selected_body_refs());
+    d.set_text(s, FieldKey::X, "5");
+    assert!(!keeps(&mut d, s), "nach dem Einfügen");
+    d.set_copy(s, true);
+    assert!(keeps(&mut d, s), "nach dem Einfügen mit Haken");
+}
+
 #[test]
 fn a_click_adds_and_removes_bodies() {
     let mut w = two_boxes();
@@ -572,7 +603,7 @@ impl Rig {
         &mut self.tab().state
     }
 
-    fn frame(&mut self, events: Vec<Event>) {
+    fn frame(&mut self, events: Vec<Event>) -> Vec<Seen> {
         self.time += 1.0 / 60.0;
         let raw = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
@@ -583,13 +614,69 @@ impl Rig {
         let mut f = eframe::Frame::_new_kittest();
         let app = &mut self.app;
         let out = self.ctx.run_ui(raw, |ui| app.ui(ui, &mut f));
+        let seen = common::collect_seen(&out.shapes);
         out.drop_without_applying_deltas();
+        seen
     }
 
-    fn settle(&mut self) {
-        for _ in 0..3 {
-            self.frame(vec![]);
-        }
+    fn settle(&mut self) -> Vec<Seen> {
+        self.frame(vec![]);
+        self.frame(vec![]);
+        self.frame(vec![])
+    }
+
+    /// Klickt auf `pos`; die Pause davor verhindert einen Doppelklick.
+    fn click(&mut self, pos: Pos2, button: PointerButton, modifiers: Modifiers) {
+        self.time += 1.0;
+        let ev = |pressed| Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers,
+        };
+        self.frame(vec![
+            Event::ModifiersChanged(modifiers),
+            Event::PointerMoved(pos),
+        ]);
+        self.frame(vec![ev(true)]);
+        self.frame(vec![ev(false)]);
+        self.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+        self.settle();
+    }
+
+    /// Klickt auf den zuletzt gezeichneten Text `text` (Menüs liegen zuoberst).
+    fn click_text(&mut self, text: &str) {
+        let seen = self.settle();
+        let at = seen.iter().rfind(|s| s.text == text);
+        let at = at.unwrap_or_else(|| panic!("„{text}“: {}", common::join(&seen)));
+        self.click(at.rect.center(), PointerButton::Primary, Modifiers::NONE);
+    }
+
+    /// Stelle in der Browserzeile des Körpers `name`, neben dem Auge.
+    fn row(&mut self, name: &str) -> Pos2 {
+        self.settle();
+        let rows = browser::eye_rects(&self.ctx);
+        let row = rows.iter().find(|(n, _)| n == name);
+        let (_, eye) = row.unwrap_or_else(|| panic!("Zeile „{name}“ fehlt"));
+        eye.center() + vec2(80.0, 0.0)
+    }
+
+    fn click_row(&mut self, name: &str, modifiers: Modifiers) {
+        let at = self.row(name);
+        self.click(at, PointerButton::Primary, modifiers);
+    }
+
+    /// Wählt im Rechtsklickmenü der Zeile `name` „Verschieben/Kopieren“.
+    fn move_from_menu(&mut self, name: &str) {
+        let at = self.row(name);
+        self.click(at, PointerButton::Secondary, Modifiers::NONE);
+        self.click_text(&Action::MoveCopy.label());
+    }
+
+    /// Die Körper im offenen Fenster.
+    fn chosen(&mut self) -> Vec<BodyRef> {
+        let dialog = self.st().move_dialog.as_ref();
+        dialog.expect("Fenster").bodies().to_vec()
     }
 
     fn press(&mut self, key: Key) {
@@ -653,6 +740,108 @@ fn every_way_opens_the_window() {
     rig.press(Key::Escape);
     rig.run(Action::MoveCopy);
     assert!(rig.st().move_dialog.is_some(), "Menü");
+}
+
+/// Ein Klick auf eine Körperzeile des Browsers gilt dem Feld „Auswahl“, wie in der Ansicht.
+#[test]
+fn browser_rows_fill_the_selection() {
+    let mut w = two_boxes();
+    st(&mut w).import_mesh("Netz", tetra(), 1.0).unwrap();
+    st(&mut w).set_body_selection(vec![0]);
+    let mut rig = Rig::new(w);
+    let [a, b] = [0, 1].map(|j| rig.st().bodies[j].source);
+    let mesh = rig.st().bodies[2].name.clone();
+    rig.run(Action::MoveCopy);
+    assert_eq!(rig.chosen(), [a]);
+    for (row, ctrl, want) in [
+        ("B", false, vec![a, b]),
+        ("A", false, vec![b]),
+        ("A", true, vec![b, a]),
+        ("B", true, vec![a]),
+    ] {
+        let modifiers = if ctrl {
+            Modifiers::CTRL
+        } else {
+            Modifiers::NONE
+        };
+        rig.click_row(row, modifiers);
+        assert_eq!(rig.chosen(), want, "{row}, Strg {ctrl}");
+        assert_eq!(rig.st().selected_body_refs(), want, "{row}, Strg {ctrl}");
+    }
+    for modifiers in [Modifiers::NONE, Modifiers::CTRL] {
+        rig.click_row(&mesh, modifiers);
+        assert_eq!(rig.chosen(), [a]);
+        let dialog = rig.st().move_dialog.as_ref().unwrap();
+        assert_eq!(dialog.error(), Some(mesh_locked_hint()));
+        // Ein gültiger Klick nimmt die Meldung weg; zweimal B lässt nur A.
+        rig.click_row("B", Modifiers::NONE);
+        rig.click_row("B", Modifiers::NONE);
+        assert_eq!(rig.st().move_dialog.as_ref().unwrap().error(), None);
+    }
+}
+
+/// Wartet ein anderes Feld, bleibt das Fenster beim Klick auf eine Körperzeile, wie es ist.
+#[test]
+fn browser_rows_leave_other_fields_alone() {
+    let mut rig = Rig::new(two_boxes());
+    rig.run(Action::MoveCopy);
+    let s = rig.st();
+    let a = s.bodies[0].source;
+    let mut d = s.move_dialog.take().unwrap();
+    d.set_type(s, MoveType::Rotate);
+    s.move_dialog = Some(d);
+    for modifiers in [Modifiers::NONE, Modifiers::CTRL] {
+        rig.click_row("B", modifiers);
+        assert_eq!(rig.chosen(), [a]);
+        assert_eq!(rig.st().selected_body_refs(), [a]);
+        let d = rig.st().move_dialog.as_ref().unwrap();
+        assert_eq!((d.active(), d.error()), (MoveSlot::Axis, None));
+    }
+}
+
+#[test]
+fn the_browser_menu_opens_the_window() {
+    let mut w = two_boxes();
+    st(&mut w).import_mesh("Netz", tetra(), 1.0).unwrap();
+    st(&mut w).set_body_selection(vec![0]);
+    let mut rig = Rig::new(w);
+    let [a, b] = [0, 1].map(|j| rig.st().bodies[j].source);
+    let mesh = rig.st().bodies[2].name.clone();
+    // Ein nicht gewählter Körper geht allein.
+    rig.move_from_menu("B");
+    assert_eq!(rig.chosen(), [b]);
+    // Auch bei offenem Fenster: Es beginnt mit diesem Körper neu.
+    rig.move_from_menu("A");
+    assert_eq!(rig.chosen(), [a]);
+    rig.press(Key::Escape);
+    rig.assert_released("Esc");
+    // Gehört der Körper zur Auswahl, gilt der Eintrag ihr.
+    rig.st().set_body_selection(vec![0, 1]);
+    rig.move_from_menu("B");
+    assert_eq!(rig.chosen(), [a, b]);
+    rig.press(Key::Escape);
+    // Ein Netz-Körper lässt sich nicht verschieben: Der Eintrag ist grau.
+    rig.st().select_single_body(None);
+    rig.move_from_menu(&mesh);
+    assert!(rig.st().move_dialog.is_none(), "Netz");
+}
+
+/// Der Haken im Fenster ändert die Vorschau sofort.
+#[test]
+fn the_copy_box_updates_the_preview() {
+    let mut rig = Rig::new(two_boxes());
+    rig.run(Action::MoveCopy);
+    // In der freien Verschiebung sperrt die Bewegung den Haken.
+    let s = rig.st();
+    let mut d = s.move_dialog.take().unwrap();
+    d.set_type(s, MoveType::Translate);
+    s.move_dialog = Some(d);
+    rig.move_x();
+    for want in [true, false] {
+        rig.click_text(&tr!("sketch-move-copy"));
+        let shown = rig.st().moved_bodies().expect("Vorschau");
+        assert_eq!(shown.keep_original, want);
+    }
 }
 
 #[test]

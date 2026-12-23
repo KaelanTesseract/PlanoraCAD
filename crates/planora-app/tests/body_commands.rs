@@ -1,6 +1,8 @@
 //! Befehle an Körpern (TP 9 E1): Entfernen, Kopieren und Einfügen, die Taste M; dazu das Löschen
 //! einzelner Kopien und die Zeilen der Körper im Baum.
 
+mod common;
+
 use std::sync::Arc;
 
 use egui::{Event, Key, Modifiers};
@@ -12,7 +14,7 @@ use planora_app::keymap::{Action, Area, Binding, KeyChord, Keymap, SetResult, di
 use planora_app::select_tools::NameDialog;
 use planora_app::state::*;
 use planora_app::workspace::Workspace;
-use planora_app::{history_bar, icons, undo_labels};
+use planora_app::{app, history_bar, icons, undo_labels};
 use planora_exchange::ExchangeMesh;
 use planora_feature::planes::PointRef;
 use planora_feature::{
@@ -150,6 +152,95 @@ fn remove_adds_one_step_per_body_and_one_undo() {
 
 /// Vor einem späteren Verbraucher eingefügt: Der spätere Schritt nennt den Grund, das Entfernen
 /// selbst gelingt.
+/// Klickt mit `button` auf `pos`; `show` zeichnet je ein Bild. Liefert die Texte danach.
+fn click_in(
+    ctx: &egui::Context,
+    pos: egui::Pos2,
+    button: egui::PointerButton,
+    mut show: impl FnMut(&mut egui::Ui),
+) -> Vec<common::Seen> {
+    let ev = |pressed| Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let mut seen = Vec::new();
+    for events in [
+        vec![Event::PointerMoved(pos)],
+        vec![ev(true)],
+        vec![ev(false)],
+        vec![],
+        vec![],
+    ] {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1920.0, 1080.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run_ui(raw, |ui| show(ui));
+        seen = common::collect_seen(&out.shapes);
+        out.drop_without_applying_deltas();
+    }
+    seen
+}
+
+fn context() -> egui::Context {
+    let ctx = egui::Context::default();
+    ctx.set_fonts(planora_app::fonts::definitions());
+    ctx
+}
+
+fn place_of(seen: &[common::Seen], text: &str) -> egui::Pos2 {
+    let found = seen.iter().rfind(|s| s.text == text);
+    let found = found.unwrap_or_else(|| panic!("„{text}“: {}", common::join(seen)));
+    found.rect.center()
+}
+
+/// „Entfernen“ im Menü „Ändern“ gilt den gewählten Körpern.
+#[test]
+fn remove_from_the_modify_menu() {
+    let mut w = two_boxes();
+    st(&mut w).set_body_selection(vec![0]);
+    let ctx = context();
+    let primary = egui::PointerButton::Primary;
+    let far = egui::pos2(1900.0, 1000.0);
+    let seen = click_in(&ctx, far, primary, |ui| app::edit_menu(ui, &mut w));
+    let at = place_of(&seen, &Action::RemoveBody.label());
+    click_in(&ctx, at, primary, |ui| app::edit_menu(ui, &mut w));
+    let left: Vec<_> = st(&mut w).bodies.iter().map(|b| b.name.clone()).collect();
+    assert_eq!(left, ["KoerperB"]);
+}
+
+/// „Entfernen“ im Rechtsklickmenü: der Körper der Zeile oder, gehört er dazu, die Auswahl.
+#[test]
+fn remove_from_the_tree_menu() {
+    for (chosen, left) in [(vec![0], vec!["KoerperA"]), (vec![0, 1], vec![])] {
+        let mut w = two_boxes();
+        let s = st(&mut w);
+        s.set_body_selection(chosen.clone());
+        let ctx = context();
+        let far = egui::pos2(1900.0, 1000.0);
+        let primary = egui::PointerButton::Primary;
+        click_in(&ctx, far, egui::PointerButton::Middle, |ui| {
+            browser::show(ui, s);
+        });
+        let rows = browser::eye_rects(&ctx);
+        let eye = rows.iter().find(|(n, _)| n == "KoerperB").expect("Zeile").1;
+        let row = eye.center() + egui::vec2(80.0, 0.0);
+        let menu = click_in(&ctx, row, egui::PointerButton::Secondary, |ui| {
+            browser::show(ui, s);
+        });
+        let at = place_of(&menu, &Action::RemoveBody.label());
+        click_in(&ctx, at, primary, |ui| browser::show(ui, s));
+        let names: Vec<_> = s.bodies.iter().map(|b| b.name.clone()).collect();
+        assert_eq!(names, left, "gewählt {chosen:?}");
+    }
+}
+
 #[test]
 fn remove_in_the_middle_names_the_later_step() {
     let mut w = two_boxes();

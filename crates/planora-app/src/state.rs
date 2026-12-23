@@ -541,6 +541,9 @@ pub struct AppState {
     /// Offenes Fenster „Verschieben/Kopieren“ (TP 9). Nie gleichzeitig mit einem Fenster der
     /// Konstruktionsgeometrie: Alle wählen in der Ansicht.
     pub move_dialog: Option<crate::move_dialog::MoveDialog>,
+    /// Wunsch aus dem Rechtsklickmenü eines Körpers, „Verschieben/Kopieren“ mit der Auswahl zu
+    /// öffnen; der Arbeitsbereich setzt ihn im selben Bild um.
+    pub move_request: bool,
     /// Typ und Richtung des letzten Aufrufs von „Verschieben/Kopieren“.
     pub move_memory: crate::move_dialog::MoveMemory,
     /// Vorschau von „Verschieben/Kopieren“: Körper, die nur beim Zeichnen woanders stehen.
@@ -1769,6 +1772,7 @@ impl AppState {
             chain_marking: true,
             plane_pick: None,
             move_dialog: None,
+            move_request: false,
             move_memory: crate::move_dialog::MoveMemory::default(),
             move_preview: None,
             construct_editing: None,

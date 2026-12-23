@@ -812,6 +812,16 @@ fn wireframe_draws_the_outline_of_a_cylinder() {
 /// Querschnitt, aus wie das ebenso umgerechnete Netz, ohne dass die Szene neu gebaut wird.
 #[test]
 fn a_moved_body_looks_like_its_transformed_mesh() {
+    check_moved_body(false);
+}
+
+/// Mit „Kopie erstellen“ steht der Körper an beiden Stellen, wie zwei Netze in einer Szene.
+#[test]
+fn a_kept_original_and_its_copy_look_like_two_meshes() {
+    check_moved_body(true);
+}
+
+fn check_moved_body(keep_original: bool) {
     let matrix = glam::DMat4::from_rotation_translation(
         glam::DQuat::from_rotation_z(0.5),
         DVec3::new(0.7, -0.3, 0.2),
@@ -844,17 +854,20 @@ fn a_moved_body_looks_like_its_transformed_mesh() {
                     hatch: false,
                 });
             };
+            let both = [&mesh, &placed];
+            let meshes = if keep_original { &both[..] } else { &both[1..] };
             let still = shoot_with(style, &mesh, 128, 128, |cb, _| section(cb));
             let moved = shoot_with(style, &mesh, 128, 128, |cb, _| {
                 section(cb);
                 cb.moved = Some(MovedBodies {
                     bodies: vec![0],
                     matrix: matrix.as_mat4(),
+                    keep_original,
                 });
             });
             let wanted = shoot_with(style, &mesh, 128, 128, |cb, _| {
                 section(cb);
-                let scene = build_scene(&[&placed], &Highlight::default(), &palette);
+                let scene = build_scene(meshes, &Highlight::default(), &palette);
                 cb.scene = std::sync::Arc::new(scene);
             });
             let (Some(still), Some(moved), Some(wanted)) = (still, moved, wanted) else {
@@ -869,7 +882,9 @@ fn a_moved_body_looks_like_its_transformed_mesh() {
             let off = differing(&moved.img, &wanted.img);
             assert!(off < 20, "{what}: {off} Bildpunkte anders");
             let away = differing(&moved.img, &still.img);
-            assert!(away > 200, "{what}: nur {away} Bildpunkte bewegt");
+            // Bleibt das Original stehen, kommt nur der Teil der Kopie daneben dazu.
+            let least = if keep_original { 100 } else { 200 };
+            assert!(away > least, "{what}: nur {away} Bildpunkte bewegt");
         }
     }
 }

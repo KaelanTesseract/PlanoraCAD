@@ -711,6 +711,8 @@ enum Action {
     DeleteBody(BodyRef),
     /// „Entfernen“ für die Körper (Indizes in `bodies`).
     RemoveBodies(Vec<usize>),
+    /// „Verschieben/Kopieren“ für die Körper (Indizes in `bodies`).
+    MoveBodies(Vec<usize>),
     /// Auge einer Skizze oder Konstruktionsebene (Handtest Skizzen 6).
     ToggleFeatureHidden(FeatureId),
     /// Haken „Maße anzeigen“ im Kontextmenü einer fertigen Skizze.
@@ -1992,6 +1994,7 @@ fn body_row(
             if copy.is_some() && matches!(action, Some(Action::Delete(_))) {
                 *action = Some(Action::DeleteBody(state.bodies[j].source));
             }
+            move_entry(ui, state, action, j, chosen);
             remove_entry(ui, state, action, j, chosen);
         }
         // TP 8 E3: „Isolieren“, beim isolierten Körper „Isolierung aufheben“ (wie Fusion).
@@ -2135,6 +2138,27 @@ fn remove_entry(
     j: usize,
     chosen: &[usize],
 ) {
+    let (targets, block) = body_targets(state, j, chosen);
+    let key = crate::keymap::Action::RemoveBody;
+    menu_entry(ui, action, key, block, Action::RemoveBodies(targets));
+}
+
+/// Eintrag „Verschieben/Kopieren“ (TP 9) am Körper `j`, sonst wie [`remove_entry`].
+fn move_entry(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    action: &mut Option<Action>,
+    j: usize,
+    chosen: &[usize],
+) {
+    let (targets, block) = body_targets(state, j, chosen);
+    let key = crate::keymap::Action::MoveCopy;
+    menu_entry(ui, action, key, block, Action::MoveBodies(targets));
+}
+
+/// Die Körper, denen ein Eintrag am Körper `j` gilt (ist er gewählt, allen gewählten), und der
+/// Grund, warum er grau ist: alte Version oder nur Netz-Körper.
+fn body_targets(state: &AppState, j: usize, chosen: &[usize]) -> (Vec<usize>, Option<String>) {
     let targets = if chosen.contains(&j) {
         chosen.to_vec()
     } else {
@@ -2148,8 +2172,7 @@ fn remove_entry(
             .all(|t| state.is_mesh(*t))
             .then(crate::state::mesh_locked_hint)
     };
-    let key = crate::keymap::Action::RemoveBody;
-    menu_entry(ui, action, key, block, Action::RemoveBodies(targets));
+    (targets, block)
 }
 
 /// Eintrag „Auswählbar/Nicht auswählbar“ (Spec §8) für die Körper `bodies` (Indizes in
@@ -4192,6 +4215,10 @@ fn run(state: &mut AppState, action: Action) {
                 p.clicked.push(j);
             }
         }
+        // Offenes Befehlsfenster „Verschieben/Kopieren“: ebenso, solange „Auswahl“ wartet.
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.picking_move_bodies() => {
+            state.pick_move_body(j);
+        }
         Action::SelectAnalysis(id) => state.select_analysis(id),
         Action::ToggleAnalysis(id) => {
             let on = state
@@ -4466,6 +4493,10 @@ fn run(state: &mut AppState, action: Action) {
             state.set_body_selection(bodies);
             state.message = None;
             let _ = state.remove_bodies();
+        }
+        Action::MoveBodies(bodies) => {
+            state.set_body_selection(bodies);
+            state.move_request = true;
         }
         Action::ToggleSketch(id) => state.toggle_browser_sketch(id),
         Action::SelectGroup(g) => {

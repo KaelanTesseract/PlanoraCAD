@@ -213,6 +213,8 @@ struct Number {
 /// Körper, die die Ansicht gerade nur mit einer Matrix an anderer Stelle zeichnet.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MovePreview {
+    /// Die Körper bleiben zusätzlich an ihrer Stelle stehen („Kopie erstellen“).
+    pub keep_original: bool,
     pub bodies: Vec<BodyRef>,
     pub matrix: DMat4,
 }
@@ -551,13 +553,16 @@ impl MoveDialog {
         let wrong = |slot: MoveSlot| crate::msg!("plane-wrong-pick", what = slot.prompt());
         match self.active {
             MoveSlot::Bodies => {
-                let PlaneClick::View(Pick::Face(f)) = click else {
-                    return Err(wrong(self.active));
+                // Fläche in der Ansicht oder Körperzeile im Browser.
+                let j = match click {
+                    PlaneClick::View(Pick::Face(f)) => f.body,
+                    PlaneClick::View(Pick::Body(j)) => j,
+                    _ => return Err(wrong(self.active)),
                 };
-                if state.is_mesh(f.body) {
+                if state.is_mesh(j) {
                     return Err(crate::msg!("state-mesh-locked"));
                 }
-                let body = state.bodies.get(f.body);
+                let body = state.bodies.get(j);
                 let body = body.ok_or_else(|| wrong(self.active))?.source;
                 self.toggle_body(state, body);
                 Ok(())
@@ -815,6 +820,7 @@ impl MoveDialog {
         let result = self.preview(state);
         state.move_preview = match &result {
             Ok(m) if moves(m) && !self.bodies.is_empty() => Some(MovePreview {
+                keep_original: self.copy,
                 bodies: self.bodies.clone(),
                 matrix: *m,
             }),
@@ -1105,7 +1111,22 @@ impl AppState {
         (!bodies.is_empty()).then(|| MovedBodies {
             bodies,
             matrix: p.matrix.as_mat4(),
+            keep_original: p.keep_original,
         })
+    }
+
+    /// Wartet im offenen Fenster das Feld „Auswahl“ auf Körper?
+    pub(crate) fn picking_move_bodies(&self) -> bool {
+        let dialog = self.move_dialog.as_ref();
+        dialog.is_some_and(|d| d.active == MoveSlot::Bodies)
+    }
+
+    /// Reicht den Klick auf die Browserzeile des Körpers `body` an das offene Fenster weiter.
+    pub(crate) fn pick_move_body(&mut self, body: usize) {
+        if let Some(mut dialog) = self.move_dialog.take() {
+            dialog.take_click(self, PlaneClick::View(Pick::Body(body)));
+            self.move_dialog = Some(dialog);
+        }
     }
 
     /// Hebt genau die Körper `bodies` als gewählt hervor.

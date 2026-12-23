@@ -34,7 +34,8 @@ pub(crate) fn placed_silhouette_lines(
         .iter()
         .copied()
         .partition(|e| ranges.iter().any(|r| r.contains(&(e.tris[0] * 3))));
-    let mut lines = silhouette_lines(scene, &still, eye);
+    let here = if m.keep_original { edges } else { &still };
+    let mut lines = silhouette_lines(scene, here, eye);
     // Der Umriss entsteht in der alten Lage, vom ebenso zurückbewegten Auge aus.
     let local_eye = m.matrix.inverse().transform_point3(eye);
     let away = silhouette_lines(scene, &away, local_eye);
