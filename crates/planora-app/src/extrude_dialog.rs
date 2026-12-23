@@ -62,6 +62,7 @@ pub(crate) fn label_of(key: FieldKey) -> String {
             tr!("extrude-offset")
         }
         FieldKey::Wandstaerke => tr!("extrude-wall-thickness"),
+        FieldKey::Tiefe => tr!("feature-field-depth"),
         FieldKey::Durchmesser => tr!("hole-field-diameter"),
         FieldKey::SenkDurchmesser => tr!("hole-field-sink-diameter"),
         FieldKey::SenkTiefe => tr!("hole-field-sink-depth"),
@@ -107,6 +108,15 @@ impl Num {
 
     /// Wert und Formel wie getippt; sonst die Meldung „Abstand: …“.
     pub(crate) fn read(&self, scope: &ParamScope) -> Result<(f64, Option<String>), Msg> {
+        self.read_as(&label_of(self.key), scope)
+    }
+
+    /// Wie [`Num::read`]; die Meldung nennt das Feld `label`.
+    pub(crate) fn read_as(
+        &self,
+        label: &str,
+        scope: &ParamScope,
+    ) -> Result<(f64, Option<String>), Msg> {
         resolve_kept(
             &self.text,
             unit_of(self.key),
@@ -114,7 +124,7 @@ impl Num {
             self.value,
             self.formula.as_deref(),
         )
-        .map_err(|e| Msg::Raw(tr!("field-error", label = label_of(self.key), error = e)))
+        .map_err(|e| Msg::Raw(tr!("field-error", label = label, error = e)))
     }
 }
 

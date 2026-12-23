@@ -13,6 +13,7 @@ use crate::formula_field::{
     FieldInput, FormulaField, classify, exact_field_text, names_hint, resolve_kept, stored_text,
     value_field_text,
 };
+use crate::hole_dialog::HoleForm;
 use crate::msg::{Msg, MsgArg};
 use crate::revolve_dialog::RevolveForm;
 use crate::state::{AppState, MAX_COORD_MM};
@@ -49,6 +50,8 @@ pub struct FeatureDialog {
     extrude: Option<Box<ExtrudeForm>>,
     /// Das Fenster „Drehen“ bei einer Drehung (TP 5b).
     revolve: Option<Box<RevolveForm>>,
+    /// Das Fenster „Bohrung“ bei einer Bohrung (TP 11).
+    hole: Option<Box<HoleForm>>,
     /// Körper, die der Nutzer in diesem Dialog ausdrücklich gewählt hat (auch denselben Platz wie
     /// vorher): Beim Übernehmen entfällt deren gemerkte Kennung (Spec §6.1), ein Bezug „nicht
     /// mehr vorhanden“ meint danach den Körper an diesem Platz.
@@ -306,8 +309,8 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         | FeatureKind::Axis(_)
         | FeatureKind::Point(_)
         | FeatureKind::Ucs(_)
-        | FeatureKind::Canvas(_)
-        | FeatureKind::Hole(_) => "edit_feature",
+        | FeatureKind::Canvas(_) => "edit_feature",
+        FeatureKind::Hole(_) => "hole",
     }
 }
 
@@ -332,8 +335,6 @@ impl FeatureDialog {
                 | FeatureKind::Point(_)
                 // Benutzerkoordinatensysteme ebenso (ucs_dialog.rs, TP 7 E3).
                 | FeatureKind::Ucs(_)
-                // Die Bohrung bekommt ihr eigenes Fenster (TP 11, `hole_dialog`).
-                | FeatureKind::Hole(_)
         ) {
             return None;
         }
@@ -349,6 +350,7 @@ impl FeatureDialog {
             profiles: ProfileChoice::of(state, &f.kind),
             extrude: ExtrudeForm::edit(state, id).map(Box::new),
             revolve: RevolveForm::edit(state, id).map(Box::new),
+            hole: HoleForm::edit(state, id).map(Box::new),
             repicked: Vec::new(),
         })
     }
@@ -373,6 +375,16 @@ impl FeatureDialog {
         self.revolve.as_deref_mut()
     }
 
+    /// Das Fenster „Bohrung“, wenn der Dialog eine Bohrung bearbeitet.
+    pub fn hole_form(&self) -> Option<&HoleForm> {
+        self.hole.as_deref()
+    }
+
+    /// Wie [`FeatureDialog::hole_form`], änderbar.
+    pub fn hole_form_mut(&mut self) -> Option<&mut HoleForm> {
+        self.hole.as_deref_mut()
+    }
+
     /// Schließt das Fenster von außen (ein anderes Fenster mit Profilwahl öffnet): Wahlmodus,
     /// Griffe und Vorschau enden, der Marker der Bearbeitung kehrt zurück; ohne Spuren im Modell.
     pub fn close_from_outside(&self, state: &mut AppState) {
@@ -380,9 +392,10 @@ impl FeatureDialog {
         state.end_edit_of(self.id);
     }
 
-    /// Wählt das Feature Profile einer Skizze (Extrusion, Rotation)?
+    /// Wählt das Fenster in der Ansicht: Profile einer Skizze (Extrusion, Rotation) oder die Lage
+    /// einer Bohrung?
     pub fn picks_profiles(&self) -> bool {
-        self.profile_sketch().is_some()
+        self.profile_sketch().is_some() || self.hole.is_some()
     }
 
     /// Skizze der Profilwahl (Extrusion, Rotation).
@@ -781,6 +794,18 @@ impl FeatureDialog {
                     .unwrap_or_default())
             };
         }
+        // Eine Bohrung übernimmt das Fenster „Bohrung“.
+        if let Some(form) = &self.hole {
+            let mut form = form.clone();
+            return if form.run(state) {
+                Ok(())
+            } else {
+                Err(form
+                    .error(state)
+                    .or(state.message.clone())
+                    .unwrap_or_default())
+            };
+        }
         self.apply_msg(state).map_err(|m| m.text())?;
         state.end_edit_of(self.id);
         Ok(())
@@ -855,6 +880,10 @@ impl FeatureDialog {
         }
         // Drehungen bearbeitet das Fenster „Drehen“ (TP 5b).
         if let Some(form) = self.revolve.as_mut() {
+            return form.show(ctx, state);
+        }
+        // Bohrungen bearbeitet das Fenster „Bohrung“ (TP 11).
+        if let Some(form) = self.hole.as_mut() {
             return form.show(ctx, state);
         }
         let mut open = true;

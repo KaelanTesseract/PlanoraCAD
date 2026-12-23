@@ -362,6 +362,19 @@ pub fn icon_combo_enabled<T: Copy + PartialEq>(
     choices: &[(T, Option<IconSource>, String)],
     enabled: impl Fn(&T) -> bool,
 ) -> bool {
+    let blocked = |v: &T| (!enabled(v)).then(String::new);
+    icon_combo_blocked(ui, salt, value, choices, blocked)
+}
+
+/// Wie [`icon_combo`]; ein Eintrag, für den `blocked` einen Grund nennt, steht gesperrt in der
+/// Liste und zeigt den Grund beim Überfahren (leer: ohne Hinweis).
+pub fn icon_combo_blocked<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut T,
+    choices: &[(T, Option<IconSource>, String)],
+    blocked: impl Fn(&T) -> Option<String>,
+) -> bool {
     let before = *value;
     let entry = |icon: Option<IconSource>, label: &str| -> egui::Atoms<'static> {
         match icon {
@@ -378,9 +391,15 @@ pub fn icon_combo_enabled<T: Copy + PartialEq>(
         .selected_text(current)
         .show_ui(ui, |ui| {
             for (v, icon, label) in choices {
-                ui.add_enabled_ui(enabled(v), |ui| {
-                    ui.selectable_value(value, *v, entry(*icon, label));
-                });
+                let reason = blocked(v);
+                let response = ui
+                    .add_enabled_ui(reason.is_none(), |ui| {
+                        ui.selectable_value(value, *v, entry(*icon, label))
+                    })
+                    .inner;
+                if let Some(reason) = reason.filter(|r| !r.is_empty()) {
+                    response.on_disabled_hover_text(reason);
+                }
             }
         });
     *value != before

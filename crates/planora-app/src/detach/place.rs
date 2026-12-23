@@ -25,6 +25,8 @@ pub const DIALOG_KEYS: &[&str] = &[
     "cone",
     "extrude",
     "revolve",
+    // Bohrung (`hole_dialog`, TP 11): Anlegen und Bearbeiten in einem Fenster
+    "hole",
     // Verrunden und Fase (`blend_dialog`)
     "fillet",
     "chamfer",

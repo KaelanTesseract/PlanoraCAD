@@ -294,7 +294,7 @@ fn units_and_labels() {
             "Senkdurchmesser",
             "Senktiefe",
             "Senkwinkel",
-            "Spitzenwinkel",
+            "Winkel der Spitze",
             "Gewindelänge",
             "Gewindeversatz"
         ]

@@ -1,0 +1,948 @@
+//! Fenster „Bohrung“ (TP 11, Task 11, Spec §3 und §6): Startwerte und zuletzt benutzte Werte,
+//! Felder je Bohrungs- und Gewindetyp, Durchgangslöcher, Fehler am Feld, Bearbeiten aus der
+//! Zeitleiste und Esc ohne Spuren. Mit der ganzen App und echten Tasten.
+
+mod common;
+
+use eframe::App as _;
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, vec2};
+use planora_app::app::PlanoraApp;
+use planora_app::create_dialog::CreateDialog;
+use planora_app::detach::DIALOG_KEYS;
+use planora_app::hole_dialog::{
+    HoleExtentKind, HoleForm, HolePlacementKind, HoleShapeKind, HoleTapKind,
+};
+use planora_app::hole_state::HoleSpec;
+use planora_app::state::*;
+use planora_app::workspace::*;
+use planora_app::{fonts, theme};
+use planora_feature::clearance::{ClearanceStandard, Fastener, Fit};
+use planora_feature::planes::PlaneBase;
+use planora_feature::thread_library::{TaperDims, ThreadDims, ThreadStandard};
+use planora_feature::*;
+use planora_i18n::{DisplayUnit, english, tr, with_lang, with_unit};
+use planora_math::{DVec2, DVec3, Tolerance};
+use planora_project::config::Config;
+use planora_project::library::Library;
+
+const SIZE: Vec2 = vec2(1920.0, 1080.0);
+const TITLE: &str = "Bohrung";
+
+// ---- Hilfen ---------------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+struct Seen {
+    text: String,
+    rect: Rect,
+}
+
+fn walk(shape: &egui::epaint::Shape, out: &mut Vec<Seen>) {
+    match shape {
+        egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+        egui::epaint::Shape::Text(t) => out.push(Seen {
+            text: t.galley.text().to_string(),
+            rect: Rect::from_min_size(t.pos, t.galley.size()),
+        }),
+        _ => {}
+    }
+}
+
+fn has(seen: &[Seen], text: &str) -> bool {
+    seen.iter().any(|s| s.text == text)
+}
+
+fn all(seen: &[Seen]) -> String {
+    let texts: Vec<&str> = seen.iter().map(|s| s.text.as_str()).collect();
+    texts.join(" | ")
+}
+
+fn key(k: Key) -> Event {
+    Event::Key {
+        key: k,
+        physical_key: Some(k),
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+struct Rig {
+    ctx: egui::Context,
+    app: PlanoraApp,
+    time: f64,
+}
+
+impl Rig {
+    fn new(w: Workspace) -> Rig {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts::definitions());
+        theme::apply(&ctx, true);
+        PlanoraApp::setup_context(&ctx);
+        let mut rig = Rig {
+            ctx,
+            app: PlanoraApp::for_tests(w),
+            time: 0.0,
+        };
+        rig.settle();
+        rig
+    }
+
+    /// Arbeitsbereich mit einem Quader; das Fenster ist offen und die Bohrung liegt mitten auf
+    /// der Oberseite.
+    fn placed() -> Rig {
+        let (w, q) = box_ws();
+        let mut rig = Rig::new(w);
+        rig.open();
+        let at = placement(rig.st(), q);
+        rig.form().set_placement(at);
+        rig.settle();
+        rig
+    }
+
+    fn open(&mut self) {
+        self.st().request_hole_dialog();
+        self.settle();
+    }
+
+    fn tab(&mut self) -> &mut DocTab {
+        self.app.ws_mut().active_tab_mut()
+    }
+
+    fn st(&mut self) -> &mut AppState {
+        &mut self.tab().state
+    }
+
+    fn frame(&mut self, events: Vec<Event>) -> Vec<Seen> {
+        // Zeit genug, dass Hinweise beim Überfahren erscheinen.
+        self.time += 0.2;
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let mut f = eframe::Frame::_new_kittest();
+        let app = &mut self.app;
+        let out = self.ctx.run_ui(raw, |ui| app.ui(ui, &mut f));
+        let mut seen = Vec::new();
+        for c in &out.shapes {
+            walk(&c.shape, &mut seen);
+        }
+        out.drop_without_applying_deltas();
+        seen
+    }
+
+    fn settle(&mut self) -> Vec<Seen> {
+        self.frame(vec![]);
+        self.frame(vec![]);
+        self.frame(vec![])
+    }
+
+    fn press(&mut self, k: Key) {
+        self.frame(vec![key(k)]);
+        self.settle();
+    }
+
+    fn click(&mut self, p: Pos2) {
+        let button = |pressed| Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![Event::PointerMoved(p)]);
+        self.frame(vec![button(true)]);
+        self.frame(vec![button(false)]);
+        self.frame(vec![]);
+    }
+
+    /// Der oberste Text `text` unterhalb des Fenstertitels.
+    fn rect_of(&mut self, text: &str) -> Rect {
+        let seen = self.settle();
+        let top = seen
+            .iter()
+            .rfind(|s| s.text == TITLE || s.text.ends_with("bearbeiten"))
+            .map_or(0.0, |t| t.rect.top());
+        seen.iter()
+            .rfind(|s| s.text == text && s.rect.top() >= top)
+            .unwrap_or_else(|| panic!("„{text}“ fehlt: {}", all(&seen)))
+            .rect
+    }
+
+    fn click_text(&mut self, text: &str) {
+        let at = self.rect_of(text).center();
+        self.click(at);
+    }
+
+    /// Wählt in der Liste, die gerade `current` zeigt, den Eintrag `choice`.
+    fn choose(&mut self, current: &str, choice: &str) {
+        self.click_text(current);
+        self.click_text(choice);
+        self.settle();
+    }
+
+    /// Alles, was beim Überfahren von `text` zu lesen ist.
+    fn hover(&mut self, text: &str) -> Vec<Seen> {
+        let at = self.rect_of(text).center();
+        self.frame(vec![Event::PointerMoved(at)]);
+        for _ in 0..8 {
+            self.frame(vec![]);
+        }
+        self.frame(vec![])
+    }
+
+    fn form(&mut self) -> &mut HoleForm {
+        match self.tab().dialog.as_mut() {
+            Some(CreateDialog::Hole(f)) => f,
+            d => panic!("kein Fenster „Bohrung“: {d:?}"),
+        }
+    }
+
+    /// Fenster samt Zustand der App (für Aufrufe, die beides brauchen).
+    fn with<R>(&mut self, f: impl FnOnce(&mut HoleForm, &AppState) -> R) -> R {
+        let tab = self.tab();
+        let form = match (tab.dialog.as_mut(), tab.feature_dialog.as_mut()) {
+            (Some(CreateDialog::Hole(form)), _) => form,
+            (None, Some(d)) => d.hole_form_mut().expect("Fenster „Bohrung“ (Bearbeiten)"),
+            (d, _) => panic!("kein Fenster „Bohrung“: {d:?}"),
+        };
+        f(form, &tab.state)
+    }
+
+    fn feature(&mut self) -> HoleFeature {
+        self.with(|f, s| f.spec(s)).expect("vollständig").feature
+    }
+
+    fn text(&mut self, k: FieldKey) -> String {
+        self.with(|f, _| f.text(k).map(str::to_string))
+            .expect("Feld")
+    }
+
+    fn set(&mut self, k: FieldKey, text: &str) {
+        assert!(self.with(|f, _| f.set_text(k, text)), "{k:?}");
+        self.settle();
+    }
+
+    fn steps(&mut self) -> usize {
+        self.tab().history().undo_len()
+    }
+
+    fn last(&mut self) -> (FeatureId, HoleFeature, Formulas) {
+        let f = self.st().document.features().last().unwrap().clone();
+        let FeatureKind::Hole(h) = &f.kind else {
+            panic!("keine Bohrung: {:?}", f.kind)
+        };
+        (f.id, (**h).clone(), f.formulas().clone())
+    }
+}
+
+/// Quader 60×60×`height` ab der Höhe `z`.
+fn quader(s: &mut AppState, name: &str, z: f64, height: f64) -> FeatureId {
+    let kind = FeatureKind::Box {
+        size: DVec3::new(60.0, 60.0, height),
+        origin: DVec3::new(0.0, 0.0, z),
+    };
+    let id = s.document.add_feature(name, kind).unwrap();
+    s.refresh();
+    id
+}
+
+fn box_ws() -> (Workspace, FeatureId) {
+    let root = common::temp_root("planora-hole-dialog");
+    let mut w = Workspace::new(Some(Library::open(&root).unwrap()), Config::default());
+    let q = quader(&mut w.active_tab_mut().state, "Quader", 0.0, 40.0);
+    w.observe_history(false);
+    (w, q)
+}
+
+fn erster(feature: FeatureId) -> BodyRef {
+    BodyRef { feature, index: 0 }
+}
+
+fn placement(s: &AppState, q: FeatureId) -> HolePlacement {
+    let solid = s.document.body(erster(q)).unwrap();
+    let (top, _) = solid
+        .faces
+        .iter()
+        .find(|(f, _)| {
+            planora_sketch::plane_of_face(solid, *f).is_some_and(|p| p.z.dot(DVec3::Z) > 0.999)
+        })
+        .unwrap();
+    HolePlacement::AtPoint {
+        plane: PlaneBase::Face(FaceRef::from_face(solid, top, &Tolerance::default()).unwrap()),
+        point: HolePoint::Free(DVec2::ZERO),
+        edges: Vec::new(),
+    }
+}
+
+/// Zwei gerade Kanten der Oberseite, die nicht parallel sind.
+fn top_edges(s: &AppState, q: FeatureId) -> [EdgeRef; 2] {
+    let solid = s.document.body(erster(q)).unwrap();
+    let find = |axis: DVec3| {
+        let (id, _) = solid
+            .edges
+            .iter()
+            .find(|(_, e)| {
+                let (a, b) = (e.curve.point(e.t0), e.curve.point(e.t1));
+                a.z > 39.0 && b.z > 39.0 && (b - a).normalize().dot(axis).abs() > 0.999
+            })
+            .unwrap();
+        EdgeRef::from_edge(solid, id, &Tolerance::default()).unwrap()
+    };
+    [find(DVec3::X), find(DVec3::Y)]
+}
+
+fn edge(e: &EdgeRef, distance: f64) -> HoleEdge {
+    HoleEdge {
+        edge: e.clone(),
+        distance,
+        opposite: false,
+    }
+}
+
+fn simple(at: HolePlacement) -> HoleFeature {
+    HoleFeature {
+        placement: at,
+        shape: HoleShape::Simple,
+        tap: HoleTap::None,
+        diameter: 10.0,
+        tip_angle: Some(118.0),
+        extent: HoleExtent::Distance(20.0),
+        flip: false,
+        participants: Participants::Auto,
+    }
+}
+
+// ---- Anlegen --------------------------------------------------------------------------------
+
+#[test]
+fn opens_with_the_start_values_and_esc_leaves_nothing() {
+    let (w, _) = box_ws();
+    let mut rig = Rig::new(w);
+    let (steps, n) = (rig.steps(), rig.st().document.features().len());
+    rig.open();
+    let seen = rig.settle();
+    for text in [
+        TITLE,
+        "Platzierung",
+        "An Punkt (einzelne Bohrung)",
+        "Grenzen",
+        "Abstand",
+        "Richtung umkehren",
+        "Bohrungstyp",
+        "Gewindetyp",
+        "Einfach",
+        "Bohrungspunkt",
+        "Winkel",
+        "Winkel der Spitze",
+        "Tiefe",
+        "Durchmesser",
+    ] {
+        assert!(has(&seen, text), "„{text}“ fehlt: {}", all(&seen));
+    }
+    assert_eq!(rig.text(FieldKey::Durchmesser), "10");
+    assert_eq!(rig.text(FieldKey::Tiefe), "20");
+    assert_eq!(rig.text(FieldKey::SpitzenWinkel), "118");
+    // Ohne Fläche und Punkt fehlt noch etwas: Eingabe legt nichts an.
+    assert_eq!(rig.form().placement_kind(), HolePlacementKind::AtPoint);
+    assert!(rig.with(|f, s| f.spec(s)).is_err());
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_some());
+    rig.press(Key::Escape);
+    assert!(rig.tab().dialog.is_none());
+    assert_eq!(rig.st().document.features().len(), n);
+    assert_eq!(rig.steps(), steps);
+}
+
+#[test]
+fn enter_creates_one_step_and_the_next_window_starts_with_the_last_values() {
+    let mut rig = Rig::placed();
+    let steps = rig.steps();
+    let want = rig.feature();
+    assert_eq!(want, simple(want.placement.clone()));
+    rig.set(FieldKey::Durchmesser, "12");
+    rig.set(FieldKey::Tiefe, "10+15");
+    rig.with(|f, _| f.set_flat(true));
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
+    assert_eq!(rig.steps(), steps + 1);
+    let (_, h, formulas) = rig.last();
+    assert_eq!((h.diameter, h.tip_angle), (12.0, None));
+    assert_eq!(h.extent, HoleExtent::Distance(25.0));
+    assert_eq!(formulas[&FieldKey::Tiefe], "10+15");
+    // Der zuletzt benutzte Wert zählt, nicht seine Formel; die Lage beginnt leer.
+    rig.open();
+    assert_eq!(rig.text(FieldKey::Durchmesser), "12");
+    assert_eq!(rig.text(FieldKey::Tiefe), "25");
+    assert_eq!(rig.text(FieldKey::SpitzenWinkel), "118");
+    assert!(rig.with(|f, _| f.is_flat()));
+    assert!(rig.with(|f, s| f.spec(s)).is_err());
+}
+
+#[test]
+fn tapped_shows_the_thread_fields_and_the_core_size() {
+    let mut rig = Rig::placed();
+    rig.with(|f, s| f.set_tap(s, HoleTapKind::Tapped));
+    let seen = rig.settle();
+    for text in [
+        "Norm",
+        "ISO metrisch (ISO 261, ISO 965)",
+        "Größe",
+        "M10",
+        "Bezeichnung",
+        "M10x1.5",
+        "Klasse",
+        "6H",
+        "Richtung",
+        "Rechts",
+        "Volle Länge",
+        "Gewindelänge",
+        "Gewindeversatz",
+        "Modelliert",
+        "Kerndurchmesser",
+        "8,53 mm",
+    ] {
+        assert!(has(&seen, text), "„{text}“ fehlt: {}", all(&seen));
+    }
+    assert!(!has(&seen, "Durchmesser"), "{}", all(&seen));
+    let h = rig.feature();
+    let HoleTap::Tapped { thread, range } = &h.tap else {
+        panic!("{:?}", h.tap)
+    };
+    assert!(thread.right_handed);
+    assert_eq!(
+        *range,
+        Some(ThreadRange {
+            length: 10.0,
+            offset: 0.0
+        })
+    );
+    // „Modelliert“ ist grau und nennt den Grund.
+    let reason = tr!("hole-modeled-later");
+    let seen = rig.hover("Modelliert");
+    assert!(has(&seen, &reason), "{}", all(&seen));
+    rig.click_text("Modelliert");
+    assert_eq!(rig.feature(), h);
+    // Volle Länge blendet Länge und Versatz aus.
+    rig.click_text("Volle Länge");
+    let seen = rig.settle();
+    assert!(!has(&seen, "Gewindelänge") && !has(&seen, "Gewindeversatz"));
+    assert!(matches!(
+        rig.feature().tap,
+        HoleTap::Tapped { range: None, .. }
+    ));
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
+}
+
+#[test]
+fn thread_choices_follow_each_other() {
+    let mut rig = Rig::placed();
+    let thread = |rig: &mut Rig| match rig.feature().tap {
+        HoleTap::Tapped { thread, .. } => (thread.designation, thread.class),
+        t => panic!("{t:?}"),
+    };
+    let want = |a: &str, b: &str| (a.to_string(), b.to_string());
+    rig.set(FieldKey::Durchmesser, "8.5");
+    rig.with(|f, s| f.set_tap(s, HoleTapKind::Tapped));
+    assert_eq!(thread(&mut rig), want("M8x1.25", "6H"));
+    rig.with(|f, _| f.set_thread_size("M10"));
+    rig.with(|f, _| f.set_thread_designation("M10x1"));
+    assert_eq!(thread(&mut rig), want("M10x1", "6H"));
+    // Andere Norm: die nächste Größe zum Nenndurchmesser, Klasse 2B.
+    rig.with(|f, _| f.set_thread_standard(ThreadStandard::Unified));
+    assert_eq!(thread(&mut rig).1, "2B");
+    rig.with(|f, _| f.set_thread_size("1/4"));
+    rig.with(|f, _| f.set_thread_class("1B"));
+    assert_eq!(thread(&mut rig), want("1/4-20 UNC", "1B"));
+    // UNEF kennt 1B nicht: zurück zur üblichen Klasse.
+    let unef = planora_app::hole_state::thread_designations(ThreadStandard::Unified, "1/4");
+    rig.with(|f, _| f.set_thread_designation(unef.last().unwrap()));
+    assert_eq!(thread(&mut rig).1, "2B");
+    // G hat innen keine Klasse zur Wahl.
+    rig.with(|f, _| f.set_thread_standard(ThreadStandard::PipeParallel));
+    assert_eq!(thread(&mut rig).1, "");
+    let seen = rig.settle();
+    assert!(!has(&seen, "Klasse"), "{}", all(&seen));
+    // Links- statt Rechtsgewinde über die Liste.
+    rig.choose("Rechts", "Links");
+    assert!(matches!(
+        rig.feature().tap,
+        HoleTap::Tapped { thread, .. } if !thread.right_handed
+    ));
+}
+
+#[test]
+fn taper_is_only_for_simple_and_countersink() {
+    let mut rig = Rig::placed();
+    let tap = |rig: &mut Rig| rig.with(|f, _| f.tap());
+    rig.with(|f, s| f.set_shape(s, HoleShapeKind::Counterbore));
+    rig.with(|f, s| f.set_tap(s, HoleTapKind::Tapered));
+    assert_eq!(tap(&mut rig), HoleTapKind::Simple);
+    for shape in [HoleShapeKind::Simple, HoleShapeKind::Countersink] {
+        rig.with(|f, s| f.set_tap(s, HoleTapKind::Simple));
+        rig.with(|f, s| f.set_shape(s, shape));
+        rig.with(|f, s| f.set_tap(s, HoleTapKind::Tapered));
+        assert_eq!(tap(&mut rig), HoleTapKind::Tapered, "{shape:?}");
+        // Umgekehrt lässt das kegelige Gewinde keine zylindrische Senkung zu.
+        rig.with(|f, s| f.set_shape(s, HoleShapeKind::Counterbore));
+        assert_eq!(rig.with(|f, _| f.shape()), shape);
+    }
+    let seen = rig.settle();
+    assert!(has(&seen, "Kernlochdurchmesser"), "{}", all(&seen));
+    assert!(!has(&seen, "Modelliert") && !has(&seen, "Durchmesser"));
+    assert!(matches!(rig.feature().tap, HoleTap::Tapered { .. }));
+}
+
+#[test]
+fn clearance_fills_the_sizes_and_they_stay_editable() {
+    let mut rig = Rig::placed();
+    rig.choose("Einfach", "Durchgang");
+    assert_eq!(rig.with(|f, _| f.tap()), HoleTapKind::Clearance);
+    let m10 = HoleTap::Clearance {
+        standard: ClearanceStandard::Iso,
+        fastener: Fastener::SocketHead,
+        size: "M10".into(),
+        fit: Fit::Normal,
+    };
+    assert_eq!(rig.feature().tap, m10);
+    assert_eq!(rig.text(FieldKey::Durchmesser), "11");
+    rig.set(FieldKey::Durchmesser, "11.5");
+    let h = rig.feature();
+    assert_eq!((h.diameter, h.tap), (11.5, m10));
+    // Die zylindrische Senkung zur Schraube steht bereit; die Bohrung selbst bleibt einfach.
+    assert_eq!(h.shape, HoleShape::Simple);
+    rig.with(|f, s| f.set_shape(s, HoleShapeKind::Counterbore));
+    let sunk = rig.feature().shape;
+    assert_eq!(
+        sunk,
+        HoleShape::Counterbore {
+            diameter: 18.0,
+            depth: 10.6,
+        }
+    );
+    // Sechskantschrauben haben keine belegte Senkung: Die Maße bleiben.
+    rig.with(|f, s| {
+        f.set_clearance(
+            s,
+            ClearanceStandard::Iso,
+            Fastener::HexHead,
+            "M12",
+            Fit::Loose,
+        );
+    });
+    let h = rig.feature();
+    assert_eq!(h.shape, sunk);
+    assert_eq!(h.diameter, 14.5);
+}
+
+#[test]
+fn an_error_names_its_field_and_blocks_ok() {
+    let mut rig = Rig::placed();
+    rig.with(|f, s| f.set_shape(s, HoleShapeKind::Counterbore));
+    rig.set(FieldKey::SenkDurchmesser, "18");
+    rig.set(FieldKey::SenkTiefe, "30");
+    let want = format!("Tiefe: {}", tr!("hole-error-counterbore-depth"));
+    let seen = rig.settle();
+    assert!(has(&seen, &want), "{}", all(&seen));
+    let n = rig.st().document.features().len();
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_some());
+    // Auch der direkte Weg legt nichts an.
+    let mut form = rig.form().clone();
+    assert!(!form.run(rig.st()));
+    assert_eq!(rig.st().message.clone(), Some(want.clone()));
+    assert_eq!(rig.st().document.features().len(), n);
+    // Die Statuszeile behält die Meldung; hier zählt das Fenster.
+    rig.st().message = None;
+    rig.set(FieldKey::SenkTiefe, "6");
+    assert!(!has(&rig.settle(), &want));
+    // Gewinde länger als die Bohrung: erst das Rechnen am Körper weiß es.
+    rig.with(|f, s| f.set_tap(s, HoleTapKind::Tapped));
+    rig.set(FieldKey::GewindeLaenge, "30");
+    let want = format!("Gewindelänge: {}", tr!("hole-error-thread-length"));
+    let seen = rig.settle();
+    assert!(has(&seen, &want), "{}", all(&seen));
+    // Ein unlesbarer Text ebenso.
+    rig.set(FieldKey::GewindeLaenge, "x+");
+    let seen = rig.settle();
+    assert!(
+        seen.iter().any(|s| s.text.starts_with("Gewindelänge: ")),
+        "{}",
+        all(&seen)
+    );
+}
+
+#[test]
+fn all_greys_the_tip_and_hidden_fields_keep_no_formula() {
+    let mut rig = Rig::placed();
+    rig.set(FieldKey::Tiefe, "10+15");
+    rig.set(FieldKey::SpitzenWinkel, "300");
+    rig.with(|f, _| f.set_extent(HoleExtentKind::All));
+    let spec: HoleSpec = rig.with(|f, s| f.spec(s)).unwrap();
+    assert_eq!(spec.feature.extent, HoleExtent::All);
+    // Der Winkel wirkt hier nicht; ein ungültiger Text darf darum nichts sperren.
+    assert_eq!(spec.feature.tip_angle, Some(118.0));
+    assert!(spec.formulas.is_empty(), "{:?}", spec.formulas);
+    let seen = rig.hover("Winkel der Spitze");
+    assert!(has(&seen, &tr!("hole-tip-no-effect")), "{}", all(&seen));
+    assert_eq!(rig.with(|f, s| f.error(s)), None);
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
+}
+
+#[test]
+fn to_needs_a_target() {
+    let mut rig = Rig::placed();
+    rig.choose("Abstand", "Bis");
+    assert!(rig.with(|f, s| f.spec(s)).is_err());
+    let target = HoleTarget::Base(PlaneBase::Standard(StandardPlane::XY));
+    rig.with(|f, _| f.set_target(target.clone()));
+    assert_eq!(
+        rig.feature().extent,
+        HoleExtent::To {
+            target,
+            offset: 0.0
+        }
+    );
+    let seen = rig.settle();
+    assert!(has(&seen, "Versatz") && !has(&seen, "Tiefe"));
+}
+
+/// Eine ausgeblendete Körperhälfte wird nicht mitgebohrt; sonst bleibt die Wahl automatisch.
+#[test]
+fn hidden_bodies_make_the_choice_fixed() {
+    let (mut w, q) = box_ws();
+    let s = &mut w.active_tab_mut().state;
+    let unten = quader(s, "Unten", -20.0, 20.0);
+    let mut rig = Rig::new(w);
+    rig.open();
+    let at = placement(rig.st(), q);
+    rig.form().set_placement(at);
+    rig.set(FieldKey::Tiefe, "50");
+    let same = |rig: &mut Rig| {
+        let h = rig.feature();
+        assert_eq!(
+            h.participants,
+            default_participants(&rig.st().document, &h, None)
+        );
+        h.participants
+    };
+    assert_eq!(same(&mut rig), Participants::Auto);
+    let seen = rig.settle();
+    assert!(has(&seen, "Objekte zum Ausschneiden"), "{}", all(&seen));
+    // Haken weg: feste Liste; wieder dran: wie zuvor.
+    rig.with(|f, _| f.set_body_checked(erster(unten), false));
+    assert_eq!(
+        rig.feature().participants,
+        Participants::Fixed(vec![erster(q)])
+    );
+    rig.with(|f, _| f.set_body_checked(erster(unten), true));
+    assert_eq!(rig.feature().participants, Participants::Auto);
+    // Neu geöffnet mit ausgeblendetem unteren Quader.
+    rig.press(Key::Escape);
+    let j = |s: &AppState| {
+        s.bodies
+            .iter()
+            .position(|b| b.source.feature == unten)
+            .unwrap()
+    };
+    let j = j(rig.st());
+    rig.st().set_body_hidden(j, true);
+    rig.open();
+    let at = placement(rig.st(), q);
+    rig.form().set_placement(at);
+    rig.set(FieldKey::Tiefe, "50");
+    assert_eq!(same(&mut rig), Participants::Fixed(vec![erster(q)]));
+}
+
+// ---- Bezugskanten ---------------------------------------------------------------------------
+
+#[test]
+fn edge_formulas_follow_their_edge() {
+    let mut rig = Rig::placed();
+    let q = rig.st().document.features()[0].id;
+    let [x, y] = top_edges(rig.st(), q);
+    rig.with(|f, s| f.add_edge(s, edge(&x, 20.0)));
+    rig.with(|f, s| f.add_edge(s, edge(&y, 20.0)));
+    rig.set(FieldKey::Abstand1, "10+5");
+    rig.set(FieldKey::Abstand2, "10+15");
+    let edges = |rig: &mut Rig| {
+        let s = rig.with(|f, s| f.spec(s)).unwrap();
+        let HolePlacement::AtPoint { edges, .. } = s.feature.placement else {
+            panic!()
+        };
+        (edges, s.formulas)
+    };
+    let (list, formulas) = edges(&mut rig);
+    assert_eq!(list, [edge(&x, 15.0), edge(&y, 25.0)]);
+    assert_eq!(formulas.len(), 2);
+    // Eine dritte Kante ersetzt die zweite samt ihrer Formel.
+    rig.with(|f, s| f.add_edge(s, edge(&y, 22.0)));
+    let (list, formulas) = edges(&mut rig);
+    assert_eq!(list, [edge(&x, 15.0), edge(&y, 22.0)]);
+    assert_eq!(
+        formulas,
+        Formulas::from([(FieldKey::Abstand1, "10+5".into())])
+    );
+    // Die erste geht: Die zweite rückt mit ihrer Formel auf.
+    rig.set(FieldKey::Abstand2, "10+15");
+    rig.with(|f, _| f.remove_edge(0));
+    let (list, formulas) = edges(&mut rig);
+    assert_eq!(list, [edge(&y, 25.0)]);
+    assert_eq!(
+        formulas,
+        Formulas::from([(FieldKey::Abstand1, "10+15".into())])
+    );
+    let seen = rig.settle();
+    assert!(has(&seen, "Abstand 1") && !has(&seen, "Abstand 2"));
+}
+
+// ---- Bearbeiten -----------------------------------------------------------------------------
+
+/// Legt `h` an und öffnet sein Fenster wie der Doppelklick in der Zeitleiste.
+fn edited(change: impl FnOnce(&mut HoleFeature), formulas: Formulas) -> (Rig, FeatureId) {
+    let (mut w, q) = box_ws();
+    let s = &mut w.active_tab_mut().state;
+    let mut feature = simple(placement(s, q));
+    change(&mut feature);
+    let id = s.create_hole(HoleSpec { feature, formulas }).unwrap();
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    rig.st().edit_request = Some(id);
+    rig.settle();
+    assert!(rig.tab().feature_dialog.is_some());
+    (rig, id)
+}
+
+#[test]
+fn timeline_opens_the_stored_values_and_keeps_formulas() {
+    let formulas = Formulas::from([
+        (FieldKey::Durchmesser, "4+4".to_string()),
+        (FieldKey::Tiefe, "30/2".to_string()),
+    ]);
+    let (mut rig, id) = edited(|_| {}, formulas);
+    let steps = rig.steps();
+    let seen = rig.settle();
+    for text in ["4+4", "30/2", "Übernehmen", "Automatisch auswählen"] {
+        assert!(has(&seen, text), "„{text}“ fehlt: {}", all(&seen));
+    }
+    // Unverändert übernehmen ergibt keinen Schritt.
+    rig.press(Key::Enter);
+    assert!(rig.tab().feature_dialog.is_none(), "{:?}", rig.st().message);
+    assert_eq!(rig.steps(), steps);
+    // Ändern: ein Schritt, die unberührte Formel bleibt.
+    rig.st().edit_request = Some(id);
+    rig.settle();
+    rig.set(FieldKey::Tiefe, "22");
+    rig.press(Key::Enter);
+    let (_, h, formulas) = rig.last();
+    assert_eq!((h.diameter, h.extent), (8.0, HoleExtent::Distance(22.0)));
+    assert_eq!(
+        formulas,
+        Formulas::from([(FieldKey::Durchmesser, "4+4".into())])
+    );
+    assert_eq!(rig.steps(), steps + 1);
+    // Esc verwirft.
+    rig.st().edit_request = Some(id);
+    rig.settle();
+    rig.set(FieldKey::Tiefe, "5");
+    rig.press(Key::Escape);
+    assert!(rig.tab().feature_dialog.is_none());
+    assert_eq!(rig.last().1.extent, HoleExtent::Distance(22.0));
+    assert_eq!(rig.steps(), steps + 1);
+}
+
+/// Was die Bibliothek nicht kennt, steht im Fenster und bleibt mit seinen Maßen erhalten.
+#[test]
+fn unknown_threads_stay_as_stored() {
+    let dims = ThreadDims {
+        major: 9.8,
+        pitch_diameter: 9.0,
+        minor: 8.4,
+        pitch: 1.4,
+    };
+    let thread = |standard, designation: &str, class: &str| HoleTap::Tapped {
+        thread: ThreadSpec {
+            standard,
+            designation: designation.into(),
+            class: class.into(),
+            right_handed: true,
+            dims,
+        },
+        range: None,
+    };
+    let taper = HoleTap::Tapered {
+        standard: ThreadStandard::IsoMetric,
+        designation: "Kegel 7".into(),
+        dims: TaperDims {
+            drill: 9.0,
+            useful_length: 6.0,
+            pitch: 1.0,
+            half_angle: 1.79,
+        },
+    };
+    let unknown = HoleTap::Clearance {
+        standard: ClearanceStandard::Iso,
+        fastener: Fastener::SocketHead,
+        size: "M11".into(),
+        fit: Fit::Normal,
+    };
+    for (tap, shown) in [
+        (thread(ThreadStandard::IsoMetric, "M10 Werk", "9Z"), "9Z"),
+        (thread(ThreadStandard::Npt, "1/8-27 NPT", "k"), "1/8-27 NPT"),
+        (taper, "Kegel 7"),
+        (unknown, "M11"),
+    ] {
+        let (mut rig, _) = edited(|h| h.tap = tap.clone(), Formulas::new());
+        let seen = rig.settle();
+        assert!(has(&seen, shown), "„{shown}“ fehlt: {}", all(&seen));
+        rig.set(FieldKey::Tiefe, "24");
+        rig.press(Key::Enter);
+        assert!(rig.tab().feature_dialog.is_none(), "{:?}", rig.st().message);
+        let (_, h, _) = rig.last();
+        assert_eq!(h.tap, tap);
+        assert_eq!(h.extent, HoleExtent::Distance(24.0));
+    }
+}
+
+/// Öffnen ohne Änderung gibt genau das gespeicherte Feature zurück.
+#[test]
+fn unchanged_window_returns_the_stored_feature() {
+    let shapes = [
+        HoleShape::Simple,
+        HoleShape::Counterbore {
+            diameter: 17.123456789,
+            depth: 5.0,
+        },
+        HoleShape::Countersink {
+            diameter: 20.0,
+            angle: 82.0,
+        },
+    ];
+    let taps = [
+        HoleTap::None,
+        HoleTap::Tapped {
+            thread: ThreadSpec::from_library(ThreadStandard::Unified, "1/4-20 UNC", "3B", false)
+                .unwrap(),
+            range: Some(ThreadRange {
+                length: 11.0,
+                offset: 1.0,
+            }),
+        },
+    ];
+    let extents = [
+        HoleExtent::Distance(21.0),
+        HoleExtent::All,
+        HoleExtent::To {
+            target: HoleTarget::Base(PlaneBase::Standard(StandardPlane::XY)),
+            offset: 5.0,
+        },
+    ];
+    let (mut w, q) = box_ws();
+    let s = &mut w.active_tab_mut().state;
+    for shape in shapes {
+        for tap in &taps {
+            for extent in &extents {
+                let feature = HoleFeature {
+                    shape,
+                    tap: tap.clone(),
+                    extent: extent.clone(),
+                    tip_angle: (shape != HoleShape::Simple).then_some(135.0),
+                    participants: Participants::Fixed(vec![erster(q)]),
+                    ..simple(placement(s, q))
+                };
+                let spec = HoleSpec {
+                    feature,
+                    formulas: Formulas::new(),
+                };
+                let id = s.create_hole(spec.clone()).unwrap();
+                let form = HoleForm::edit(s, id).unwrap();
+                assert_eq!(form.spec(s), Ok(spec));
+                s.delete_feature(id).unwrap();
+            }
+        }
+    }
+}
+
+// ---- Fenster --------------------------------------------------------------------------------
+
+#[test]
+fn window_has_its_dock_key_and_english_names() {
+    assert!(DIALOG_KEYS.contains(&"hole"));
+    let mut rig = Rig::placed();
+    assert_eq!(rig.form().dock_key(), "hole");
+    rig.with(|f, s| f.set_tap(s, HoleTapKind::Tapped));
+    let seen = with_lang(&english(), || rig.settle());
+    for text in [
+        "Hole",
+        "Placement",
+        "At Point (Single Hole)",
+        "Extents",
+        "Distance",
+        "Flip Direction",
+        "Hole Type",
+        "Hole Tap Type",
+        "Tapped",
+        "Drill Point",
+        "Tip Angle",
+        "Size",
+        "Designation",
+        "Class",
+        "Full Length",
+        "Modeled",
+    ] {
+        assert!(has(&seen, text), "“{text}” missing: {}", all(&seen));
+    }
+}
+
+/// Wechselt die Anzeigeeinheit bei offenem Fenster, bleiben die Maße gleich.
+#[test]
+fn a_new_display_unit_keeps_the_sizes() {
+    let mut rig = Rig::placed();
+    rig.set(FieldKey::Tiefe, "25.4");
+    with_unit(DisplayUnit::Zoll, || {
+        rig.settle();
+        assert_eq!(rig.text(FieldKey::Tiefe), "1");
+        assert_eq!(rig.feature().extent, HoleExtent::Distance(25.4));
+    });
+}
+
+/// Nur ein Fenster „Bohrung“ zur Zeit: Das neue schließt das Bearbeiten ohne Spuren.
+#[test]
+fn a_new_hole_closes_the_edit_window() {
+    let (mut rig, _) = edited(|_| {}, Formulas::new());
+    assert!(rig.tab().feature_dialog.is_some());
+    let steps = rig.steps();
+    rig.open();
+    assert!(rig.tab().feature_dialog.is_none());
+    assert!(matches!(rig.tab().dialog, Some(CreateDialog::Hole(_))));
+    assert_eq!(rig.steps(), steps);
+}
+
+/// Die Eigenschaften nennen Art, Gewinde, Kernmaß und die Maße, die die Bohrung hat.
+#[test]
+fn properties_list_the_hole() {
+    let (mut rig, id) = edited(
+        |h| {
+            h.tap = HoleTap::Tapped {
+                thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true)
+                    .unwrap(),
+                range: None,
+            }
+        },
+        Formulas::new(),
+    );
+    let state = rig.st();
+    let kind = state.document.feature(id).unwrap().kind.clone();
+    let rows = planora_app::properties::parameter_rows(state, &kind);
+    let value = |label: &str| {
+        let row = rows.iter().find(|(l, _)| l == label);
+        row.map(|(_, v)| v.as_str())
+    };
+    assert_eq!(value("Bohrungstyp"), Some("Einfach"), "{rows:?}");
+    assert_eq!(value("Gewinde"), Some("M10x1.5 6H"), "{rows:?}");
+    assert_eq!(value("Kerndurchmesser"), Some("8,53 mm"), "{rows:?}");
+    assert_eq!(value("Durchmesser"), None, "{rows:?}");
+    assert!(value("Tiefe").is_some(), "{rows:?}");
+}

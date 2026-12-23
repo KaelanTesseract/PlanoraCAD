@@ -1,0 +1,300 @@
+//! Bohrung im App-Zustand (TP 11, Task 11, Spec §6): Anlegen und Bearbeiten als je ein
+//! Rückgängig-Schritt, Meldungen mit Feld, Auswahl aus der Gewindebibliothek.
+
+mod common;
+
+use planora_app::hole_state::*;
+use planora_app::state::*;
+use planora_app::workspace::*;
+use planora_feature::clearance::{ClearanceStandard, Fastener};
+use planora_feature::planes::PlaneBase;
+use planora_feature::thread_library::{self, ThreadStandard};
+use planora_feature::*;
+use planora_i18n::tr;
+use planora_math::{DVec2, DVec3, Tolerance};
+use planora_project::config::Config;
+use planora_project::library::Library;
+
+fn ws() -> Workspace {
+    let root = common::temp_root("planora-hole-state");
+    Workspace::new(Some(Library::open(&root).unwrap()), Config::default())
+}
+
+/// Quader 60×60×40 mit einer Ecke im Ursprung.
+fn quader(s: &mut AppState) -> FeatureId {
+    let kind = FeatureKind::Box {
+        size: DVec3::new(60.0, 60.0, 40.0),
+        origin: DVec3::ZERO,
+    };
+    let id = s.document.add_feature("Quader", kind).unwrap();
+    s.refresh();
+    id
+}
+
+fn oberseite(s: &AppState, q: FeatureId) -> PlaneBase {
+    let r = BodyRef {
+        feature: q,
+        index: 0,
+    };
+    let solid = s.document.body(r).unwrap();
+    let (id, _) = solid
+        .faces
+        .iter()
+        .find(|(f, _)| {
+            planora_sketch::plane_of_face(solid, *f).is_some_and(|p| p.z.dot(DVec3::Z) > 0.999)
+        })
+        .unwrap();
+    PlaneBase::Face(FaceRef::from_face(solid, id, &Tolerance::default()).unwrap())
+}
+
+fn bohrung(s: &AppState, q: FeatureId) -> HoleSpec {
+    HoleSpec {
+        feature: HoleFeature {
+            placement: HolePlacement::AtPoint {
+                plane: oberseite(s, q),
+                point: HolePoint::Free(DVec2::ZERO),
+                edges: Vec::new(),
+            },
+            shape: HoleShape::Simple,
+            tap: HoleTap::None,
+            diameter: 10.0,
+            tip_angle: Some(118.0),
+            extent: HoleExtent::Distance(20.0),
+            flip: false,
+            participants: Participants::Auto,
+        },
+        formulas: Formulas::new(),
+    }
+}
+
+fn status(s: &AppState, id: FeatureId) -> FeatureStatus {
+    s.document.feature(id).unwrap().status.clone()
+}
+
+fn schritte(w: &mut Workspace) -> usize {
+    w.observe_history(false);
+    w.active_tab().history().undo_len()
+}
+
+#[test]
+fn create_is_one_undo_step_and_a_failure_none() {
+    let mut w = ws();
+    let q = quader(&mut w.active_tab_mut().state);
+    let vorher = schritte(&mut w);
+    let s = &mut w.active_tab_mut().state;
+    let spec = bohrung(s, q);
+    let id = s.create_hole(spec.clone()).unwrap();
+    assert_eq!(status(s, id), FeatureStatus::Ok);
+    assert_eq!(s.document.feature(id).unwrap().kind, spec.kind());
+    assert_eq!(
+        s.document.feature(id).unwrap().name,
+        format!("{} 1", tr!("feature-label-hole"))
+    );
+    assert_eq!(schritte(&mut w), vorher + 1);
+
+    // Neben dem Körper: nichts bleibt, auch kein Schritt und kein verbrauchter Name.
+    let s = &mut w.active_tab_mut().state;
+    let mut daneben = spec.clone();
+    if let HolePlacement::AtPoint { point, .. } = &mut daneben.feature.placement {
+        *point = HolePoint::Free(DVec2::new(500.0, 0.0));
+    }
+    let n = s.document.features().len();
+    let e = s.create_hole(daneben).unwrap_err();
+    assert!(e.ends_with(&tr!("extrude-no-target")), "{e}");
+    assert_eq!(s.document.features().len(), n);
+    assert_eq!(schritte(&mut w), vorher + 1);
+    let s = &mut w.active_tab_mut().state;
+    // Größer als die erste an derselben Stelle: sonst bliebe nichts wegzunehmen.
+    let mut groesser = spec;
+    groesser.feature.diameter += 2.0;
+    let zweite = s.create_hole(groesser).unwrap();
+    assert_eq!(
+        s.document.feature(zweite).unwrap().name,
+        format!("{} 2", tr!("feature-label-hole"))
+    );
+}
+
+#[test]
+fn edit_is_one_undo_step_and_only_takes_holes() {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let q = quader(s);
+    let mut spec = bohrung(s, q);
+    let id = s.create_hole(spec.clone()).unwrap();
+    let vorher = schritte(&mut w);
+    let s = &mut w.active_tab_mut().state;
+    spec.formulas.insert(FieldKey::Tiefe, "10+15".into());
+    assert_eq!(
+        s.apply_hole_edit(id, spec.clone(), &[]),
+        Ok(EditOutcome::default())
+    );
+    let f = s.document.feature(id).unwrap();
+    assert_eq!(field_value(&f.kind, FieldKey::Tiefe), Some(25.0));
+    assert_eq!(f.formulas()[&FieldKey::Tiefe], "10+15");
+    assert!(s.apply_hole_edit(q, spec, &[]).is_err());
+    assert_eq!(schritte(&mut w), vorher + 1);
+}
+
+#[test]
+fn copy_reports_the_same_error_and_leaves_the_document() {
+    let mut s = AppState::new();
+    let q = quader(&mut s);
+    let mut spec = bohrung(&s, q);
+    let n = s.document.features().len();
+    assert!(hole_on_copy(&s.document, &spec, None, &[], &|| false).is_ok());
+    spec.feature.shape = HoleShape::Counterbore {
+        diameter: 18.0,
+        depth: 25.0,
+    };
+    let e = hole_on_copy(&s.document, &spec, None, &[], &|| false).unwrap_err();
+    assert!(e.ends_with(&tr!("hole-error-counterbore-depth")), "{e}");
+    assert_eq!(s.document.features().len(), n);
+}
+
+/// Jede Meldung zu einem Maß nennt das Feld, in dem es steht.
+#[test]
+fn errors_name_their_field() {
+    let mut s = AppState::new();
+    let q = quader(&mut s);
+    let grund = bohrung(&s, q).feature;
+    let gewinde = |length, offset| HoleTap::Tapped {
+        thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true).unwrap(),
+        range: Some(ThreadRange { length, offset }),
+    };
+    let faelle: Vec<(FieldKey, HoleFeature)> = vec![
+        (
+            FieldKey::Durchmesser,
+            HoleFeature {
+                diameter: 0.0,
+                ..grund.clone()
+            },
+        ),
+        (
+            FieldKey::Tiefe,
+            HoleFeature {
+                extent: HoleExtent::Distance(-1.0),
+                ..grund.clone()
+            },
+        ),
+        (
+            FieldKey::Tiefe,
+            HoleFeature {
+                shape: HoleShape::Counterbore {
+                    diameter: 18.0,
+                    depth: 20.0,
+                },
+                ..grund.clone()
+            },
+        ),
+        (
+            FieldKey::SenkDurchmesser,
+            HoleFeature {
+                shape: HoleShape::Countersink {
+                    diameter: 9.0,
+                    angle: 90.0,
+                },
+                ..grund.clone()
+            },
+        ),
+        (
+            FieldKey::SenkWinkel,
+            HoleFeature {
+                shape: HoleShape::Countersink {
+                    diameter: 20.0,
+                    angle: 180.0,
+                },
+                ..grund.clone()
+            },
+        ),
+        (
+            FieldKey::SpitzenWinkel,
+            HoleFeature {
+                tip_angle: Some(200.0),
+                ..grund.clone()
+            },
+        ),
+        (
+            FieldKey::GewindeLaenge,
+            HoleFeature {
+                tap: gewinde(21.0, 0.0),
+                ..grund.clone()
+            },
+        ),
+        (
+            FieldKey::GewindeVersatz,
+            HoleFeature {
+                tap: gewinde(10.0, -1.0),
+                ..grund.clone()
+            },
+        ),
+    ];
+    for (key, feature) in faelle {
+        let spec = HoleSpec {
+            feature,
+            formulas: Formulas::new(),
+        };
+        let e = hole_on_copy(&s.document, &spec, None, &[], &|| false).unwrap_err();
+        let label = field_label(&spec.kind(), key);
+        let intro = tr!("feature-err-invalid-input", detail = "");
+        let detail = e.strip_prefix(&intro).expect("ohne Einleitung");
+        assert_eq!(
+            named_error(&spec.feature, &e),
+            tr!("field-error", label = label, error = detail),
+            "{key:?}"
+        );
+    }
+    // Ohne Feld bleibt die Meldung, wie sie ist.
+    assert_eq!(named_error(&grund, "Irgendwas"), "Irgendwas");
+}
+
+#[test]
+fn thread_lists_hold_only_entries_with_dimensions() {
+    use ThreadStandard::*;
+    for s in [IsoMetric, Unified, PipeParallel, Npt, RcTaper] {
+        assert!(!thread_sizes(s).is_empty(), "{s:?}");
+        for size in thread_sizes(s) {
+            let list = thread_designations(s, size);
+            assert!(!list.is_empty(), "{s:?} {size}");
+            for d in list {
+                assert_eq!(size_of(s, &d).map(|z| z.label), Some(size), "{d}");
+                if matches!(s, Npt | RcTaper) {
+                    assert!(thread_library::taper_dims(s, &d).is_some());
+                    continue;
+                }
+                let classes = thread_classes(s, &d);
+                assert!(!classes.is_empty(), "{d}");
+                for c in &classes {
+                    assert!(
+                        thread_library::dims(s, &d, c, true).is_some(),
+                        "{d} {c:?} hat keine Maße"
+                    );
+                }
+                assert!(classes.contains(&default_class(s, &d).unwrap().as_str()));
+            }
+        }
+    }
+    assert_eq!(default_class(IsoMetric, "M10x1.5").as_deref(), Some("6H"));
+    assert_eq!(default_class(Unified, "1/4-20 UNC").as_deref(), Some("2B"));
+    assert_eq!(thread_classes(Unified, "1/4-20 UNC"), ["1B", "2B", "3B"]);
+    // UNEF kennt 1B nicht, G hat innen nur die Klasse ohne Namen.
+    let unef = thread_designations(Unified, "1/4").pop().unwrap();
+    assert_eq!(thread_classes(Unified, &unef), ["2B", "3B"], "{unef}");
+    let g = &thread_designations(PipeParallel, thread_sizes(PipeParallel)[0])[0];
+    assert_eq!(thread_classes(PipeParallel, g), [""]);
+    assert_eq!(default_class(IsoMetric, "M7,3 von Hand"), None);
+}
+
+/// Vorschlag wie Fusion: verglichen wird mit dem Nenndurchmesser (Spec §3).
+#[test]
+fn size_proposal_uses_the_nominal_diameter() {
+    let iso = |d| propose(ThreadStandard::IsoMetric, d);
+    assert_eq!(iso(8.5), Some(("M8", "M8x1.25".to_string())));
+    for d in [9.9, 10.0, 10.3] {
+        assert_eq!(iso(d), Some(("M10", "M10x1.5".to_string())));
+    }
+    assert!(propose(ThreadStandard::Npt, 10.0).is_some());
+    let c = |s, d| propose_clearance(s, Fastener::SocketHead, d);
+    assert_eq!(c(ClearanceStandard::Iso, 10.0), Some("M10"));
+    assert_eq!(c(ClearanceStandard::Asme, 6.35), Some("1/4"));
+    assert_eq!(c(ClearanceStandard::Iso, f64::NAN), None);
+}

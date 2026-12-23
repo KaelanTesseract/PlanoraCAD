@@ -251,6 +251,8 @@ pub enum SketchRequest {
     Extrude(FeatureId),
     /// „Skizze drehen“ für dieses Skizzen-Feature.
     Revolve(FeatureId),
+    /// Fenster „Bohrung“ ([`AppState::request_hole_dialog`]).
+    Hole,
 }
 
 /// Ein Wahlmodus ohne Fenster: Der nächste Klick in der 3D-Ansicht oder im Browser wählt etwas
@@ -546,6 +548,9 @@ pub struct AppState {
     /// Winkelgriffe des Fensters „Drehen“ ([`crate::revolve_grip`]); die Vorschau teilt sich das
     /// Fenster mit `extrude_preview`.
     pub revolve_grip: Option<crate::revolve_grip::RevolveGrips>,
+    /// Zuletzt benutzte Werte des Fensters „Bohrung“ in dieser Sitzung (weder im Dokument noch in
+    /// den Einstellungen).
+    pub hole_last: Option<crate::hole_dialog::HoleValues>,
     /// Griffe des Fensters „Benutzerkoordinatensystem (BKS)“ ([`crate::ucs_grip`]); zugleich die
     /// Vorschau.
     pub ucs_grip: Option<crate::ucs_grip::UcsGrip>,
@@ -1762,6 +1767,7 @@ impl AppState {
             extrude_view_pick: false,
             extrude_grip: None,
             revolve_grip: None,
+            hole_last: None,
             ucs_grip: None,
             extrude_preview: None,
             browser_select: None,
@@ -1957,7 +1963,7 @@ impl AppState {
         self.refresh_with(None, false);
     }
 
-    fn refresh_with(&mut self, follow: Option<(BodyRef, BodyRef)>, fit: bool) {
+    pub(crate) fn refresh_with(&mut self, follow: Option<(BodyRef, BodyRef)>, fit: bool) {
         let old: Vec<BodyRef> = self.bodies.iter().map(|b| b.source).collect();
         // Geometrie der markierten Kanten vor der Neuberechnung: Ändert sich der Körper, können
         // Kanten-Ids umnummeriert sein; eine Markierung darf dann nicht still auf eine andere
@@ -3203,7 +3209,7 @@ impl AppState {
     }
 
     /// Nächster Name `{Bezeichnung} {Nummer}` für `label`, ohne den Zähler zu erhöhen.
-    fn next_name(&self, label: &str) -> String {
+    pub(crate) fn next_name(&self, label: &str) -> String {
         let n = self
             .name_counters
             .get(label)
@@ -3214,7 +3220,7 @@ impl AppState {
     }
 
     /// Zählt den Namenszähler für `label` weiter (nur nach erfolgreichem Anlegen).
-    fn count_name(&mut self, label: &str) {
+    pub(crate) fn count_name(&mut self, label: &str) {
         let c = self.name_counters.entry(label.to_string()).or_insert(0);
         *c = c.saturating_add(1);
     }
@@ -3498,7 +3504,7 @@ impl AppState {
     }
 
     /// Wie [`AppState::add_checked_with`], mit festem Namen (ohne Zähler).
-    fn add_checked_named(
+    pub(crate) fn add_checked_named(
         &mut self,
         name: String,
         kind: FeatureKind,
@@ -8247,7 +8253,9 @@ impl AppState {
     /// die offene Skizze, wählt die Skizze im Browser und hebt die Auswahl von Körpern und in
     /// der 3D-Ansicht auf (wie ein einfacher Klick auf die Skizze).
     pub fn request_sketch_dialog(&mut self, request: SketchRequest) {
-        let (SketchRequest::Extrude(id) | SketchRequest::Revolve(id)) = request;
+        let (SketchRequest::Extrude(id) | SketchRequest::Revolve(id)) = request else {
+            return self.request_hole_dialog();
+        };
         // Wird der Entwurf abgelehnt, bleibt die Skizze offen und es öffnet sich kein Dialog.
         if self.try_close_sketch().is_err() {
             return;
@@ -8502,7 +8510,7 @@ impl AppState {
     /// Übernimmt die neue Art `kind` des Körper-Features `id` (Extrusion oder Drehung) mit
     /// Umhängen der späteren Körperbezüge über ihre Kennung. Gemeinsamer Rumpf von
     /// [`AppState::apply_extrude_edit_repicked`] und [`AppState::apply_revolve_edit`].
-    fn apply_kind_edit(
+    pub(crate) fn apply_kind_edit(
         &mut self,
         id: FeatureId,
         kind: FeatureKind,

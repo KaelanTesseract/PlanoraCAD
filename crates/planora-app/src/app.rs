@@ -4004,11 +4004,10 @@ pub fn clear_profile_pick_without_dialog(tab: &mut crate::workspace::DocTab) {
     // sein Wahlmodus endet mit ihm.
     let extruding = matches!(
         tab.dialog,
-        Some(CreateDialog::Extrude(_) | CreateDialog::Revolve(_))
-    ) || tab
-        .feature_dialog
-        .as_ref()
-        .is_some_and(|d| d.extrude_form().is_some() || d.revolve_form().is_some());
+        Some(CreateDialog::Extrude(_) | CreateDialog::Revolve(_) | CreateDialog::Hole(_))
+    ) || tab.feature_dialog.as_ref().is_some_and(|d| {
+        d.extrude_form().is_some() || d.revolve_form().is_some() || d.hole_form().is_some()
+    });
     if !extruding {
         crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
     }
@@ -4023,6 +4022,7 @@ pub fn dialog_for_request(state: &mut AppState) -> Option<CreateDialog> {
     match request {
         SketchRequest::Extrude(i) => Some(CreateDialog::extrude_sketch(state, i)),
         SketchRequest::Revolve(i) => Some(CreateDialog::revolve_sketch(state, i)),
+        SketchRequest::Hole => Some(CreateDialog::hole(state)),
     }
 }
 
@@ -4255,9 +4255,28 @@ impl eframe::App for PlanoraApp {
         // aktive Tab dieses Bilds. (Das Fenster Projekte öffnet Dokumente erst weiter unten.)
         let tab = self.ws.active_tab_mut();
         if let Some(dialog) = dialog_for_request(&mut tab.state) {
+            // „Extrudieren …“ im Kontextmenü des Baums zählt wie der Menüeintrag. Die Bohrung
+            // merkt sich ihr eigener Befehl.
+            let extrude = !matches!(dialog, CreateDialog::Hole(_));
+            // „Bohrung“ schließt ein offenes Fenster, das in der Ansicht wählt (auch das
+            // Bearbeiten einer anderen Bohrung): ein Befehl zur Zeit.
+            if !extrude {
+                if tab
+                    .feature_dialog
+                    .as_ref()
+                    .is_some_and(FeatureDialog::picks_profiles)
+                    && let Some(d) = tab.feature_dialog.take()
+                {
+                    d.close_from_outside(&mut tab.state);
+                }
+                if tab.dialog.as_ref().is_some_and(CreateDialog::picks_in_view) {
+                    crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
+                }
+            }
             tab.dialog = Some(dialog);
-            // „Extrudieren …“ im Kontextmenü des Baums zählt wie der Menüeintrag.
-            commands::track(&mut self.ws, Action::ExtrudeSketch);
+            if extrude {
+                commands::track(&mut self.ws, Action::ExtrudeSketch);
+            }
         }
         // Plug-in-Körper bearbeiten geht über den Besitzer (`on-edit-body`).
         crate::plugin_bodies::deliver_edits(&mut self.ws);
