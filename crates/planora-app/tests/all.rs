@@ -334,6 +334,8 @@ mod min_radius_view;
 mod modelling_english;
 #[path = "move_dialog.rs"]
 mod move_dialog;
+#[path = "move_triad.rs"]
+mod move_triad;
 #[path = "named_views_ui.rs"]
 mod named_views_ui;
 #[path = "nav_bar.rs"]

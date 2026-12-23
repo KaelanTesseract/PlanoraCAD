@@ -150,8 +150,6 @@ fn remove_adds_one_step_per_body_and_one_undo() {
     assert_eq!(names(st(&mut w)), ["KoerperA", "KoerperB"]);
 }
 
-/// Vor einem späteren Verbraucher eingefügt: Der spätere Schritt nennt den Grund, das Entfernen
-/// selbst gelingt.
 /// Klickt mit `button` auf `pos`; `show` zeichnet je ein Bild. Liefert die Texte danach.
 fn click_in(
     ctx: &egui::Context,
@@ -241,6 +239,8 @@ fn remove_from_the_tree_menu() {
     }
 }
 
+/// Vor einem späteren Verbraucher eingefügt: Der spätere Schritt nennt den Grund, das Entfernen
+/// selbst gelingt.
 #[test]
 fn remove_in_the_middle_names_the_later_step() {
     let mut w = two_boxes();

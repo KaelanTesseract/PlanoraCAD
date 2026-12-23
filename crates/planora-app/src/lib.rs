@@ -95,6 +95,7 @@ pub(crate) mod method_fields;
 pub mod min_radius_cache;
 pub mod min_radius_dialog;
 pub mod move_dialog;
+pub mod move_triad;
 pub mod msg;
 pub mod named_views;
 pub mod nav_bar;

@@ -14,6 +14,7 @@ use planora_app::browser;
 use planora_app::command_box::{self, HitAction};
 use planora_app::command_catalog::availability;
 use planora_app::commands::{self, Origin};
+use planora_app::drawing_state::WorkArea;
 use planora_app::keymap::{Action, Area};
 use planora_app::marking_menu::{Slot, slot_action};
 use planora_app::move_dialog::{MoveDialog, MoveDirection, MoveField, MoveSlot, MoveType};
@@ -22,6 +23,7 @@ use planora_app::snap_pick::snap_candidates;
 use planora_app::state::{AppState, BodyKind, StandardPlane, mesh_locked_hint};
 use planora_app::theme;
 use planora_app::workspace::{DocTab, Workspace};
+use planora_drawing::{Paper, Projection, Sheet};
 use planora_exchange::ExchangeMesh;
 use planora_feature::planes::PointRef;
 use planora_feature::{
@@ -125,7 +127,7 @@ fn origin() -> SnapRef {
 #[test]
 fn fields_match_each_type() {
     use FieldKey::{Abstand, Winkel, WinkelX, WinkelY, WinkelZ, X, Y, Z};
-    use MoveField::{Copy, Direction, Number, ResetPosition, Slot, Space, Type};
+    use MoveField::{Copy, Direction, Number, Pivot, ResetPosition, Slot, Space, Type};
     let mut w = two_boxes();
     let s = st(&mut w);
     let head = [Slot(MoveSlot::Bodies), Type];
@@ -139,7 +141,7 @@ fn fields_match_each_type() {
     assert_eq!(d.move_type(), MoveType::Free);
     let xyz = [Number(X), Number(Y), Number(Z)];
     let angles = [Number(WinkelX), Number(WinkelY), Number(WinkelZ)];
-    assert_eq!(of(&d), [&xyz[..], &angles, &[Copy]].concat());
+    assert_eq!(of(&d), [&[Pivot][..], &xyz, &angles, &[Copy]].concat());
 
     d.set_type(s, MoveType::Translate);
     assert_eq!(d.direction(), MoveDirection::Component);
@@ -177,7 +179,7 @@ fn type_and_direction_are_remembered_but_not_the_copy() {
     let mut d = MoveDialog::new(s);
     d.set_type(s, MoveType::Translate);
     d.set_direction(MoveDirection::Design);
-    d.set_copy(s, true);
+    d.set_copy(true);
     d.set_text(s, FieldKey::X, "4");
     let _ = d.sync(s);
     // Auch nach „Abbrechen“.
@@ -194,14 +196,14 @@ fn the_copy_box_locks_once_a_free_move_has_moved() {
     let mut w = two_boxes();
     let s = st(&mut w);
     let mut d = MoveDialog::new(s);
-    d.set_copy(s, true);
+    d.set_copy(true);
     d.set_text(s, FieldKey::WinkelZ, "30");
-    assert!(d.copy_locked(s));
-    d.set_copy(s, false);
+    assert!(d.copy_locked());
+    d.set_copy(false);
     assert!(d.copy(), "gesperrt: der Haken bleibt");
     d.set_type(s, MoveType::Translate);
     d.set_text(s, FieldKey::X, "4");
-    assert!(!d.copy_locked(s));
+    assert!(!d.copy_locked());
 }
 
 // ---- OK ---------------------------------------------------------------------------------------
@@ -234,7 +236,7 @@ fn copy_without_motion_adds_only_the_copy_step() {
     let undo = undo_len(&mut w);
     let s = st(&mut w);
     let mut d = MoveDialog::new(s);
-    d.set_copy(s, true);
+    d.set_copy(true);
     assert!(d.ready(s));
     let copies = d.ok(s).unwrap();
     assert_eq!(kinds(s), ["Kopie"]);
@@ -253,7 +255,7 @@ fn copy_and_move_are_two_steps_and_one_undo() {
     let b = extent(s, originals[1]).0;
     let mut d = MoveDialog::new(s);
     d.set_type(s, MoveType::Translate);
-    d.set_copy(s, true);
+    d.set_copy(true);
     d.set_text(s, FieldKey::Y, "50");
     let done = d.ok(s).unwrap();
     assert_eq!(kinds(s), ["Kopie", "Verschieben"]);
@@ -279,7 +281,7 @@ fn a_failing_move_takes_the_copy_back_and_keeps_the_message() {
     let s = st(&mut w);
     let mut d = MoveDialog::new(s);
     d.set_type(s, MoveType::Translate);
-    d.set_copy(s, true);
+    d.set_copy(true);
     // Der Weg selbst ist gerade noch erlaubt, der Körper läge danach außerhalb.
     d.set_text(s, FieldKey::X, &planora_feature::MAX_COORD_MM.to_string());
     assert!(d.preview(s).is_ok());
@@ -472,15 +474,15 @@ fn a_copy_preview_keeps_the_original() {
     d.set_type(s, MoveType::Translate);
     d.set_text(s, FieldKey::X, "5");
     assert!(!keeps(&mut d, s));
-    d.set_copy(s, true);
+    d.set_copy(true);
     assert!(keeps(&mut d, s), "mit Haken");
-    d.set_copy(s, false);
+    d.set_copy(false);
     assert!(!keeps(&mut d, s), "ohne Haken");
     // Nach Strg+V bewegen sich die Kopien selbst; erst der Haken legt weitere an.
     let mut d = MoveDialog::after_paste(s, s.selected_body_refs());
     d.set_text(s, FieldKey::X, "5");
     assert!(!keeps(&mut d, s), "nach dem Einfügen");
-    d.set_copy(s, true);
+    d.set_copy(true);
     assert!(keeps(&mut d, s), "nach dem Einfügen mit Haken");
 }
 
@@ -673,6 +675,27 @@ impl Rig {
         self.click_text(&Action::MoveCopy.label());
     }
 
+    /// Der graue Eintrag `action` im Rechtsklickmenü der Zeile `name` zeigt beim Zeigen den Grund
+    /// `text`; danach ist das Menü wieder zu.
+    fn assert_menu_hint(&mut self, name: &str, action: Action, text: &str) {
+        let at = self.row(name);
+        self.click(at, PointerButton::Secondary, Modifiers::NONE);
+        let seen = self.settle();
+        let entry = seen.iter().rfind(|s| s.text == action.label());
+        let entry = entry.expect("Eintrag").rect.center();
+        self.frame(vec![Event::PointerMoved(entry)]);
+        self.frame(vec![Event::PointerMoved(entry + vec2(1.0, 0.0))]);
+        self.time += 2.0;
+        self.settle();
+        let seen = self.settle();
+        assert!(
+            seen.iter().any(|s| s.text == text),
+            "{}",
+            common::join(&seen)
+        );
+        self.press(Key::Escape);
+    }
+
     /// Die Körper im offenen Fenster.
     fn chosen(&mut self) -> Vec<BodyRef> {
         let dialog = self.st().move_dialog.as_ref();
@@ -822,8 +845,36 @@ fn the_browser_menu_opens_the_window() {
     rig.press(Key::Escape);
     // Ein Netz-Körper lässt sich nicht verschieben: Der Eintrag ist grau.
     rig.st().select_single_body(None);
+    rig.assert_menu_hint(&mesh, Action::MoveCopy, &mesh_locked_hint());
     rig.move_from_menu(&mesh);
     assert!(rig.st().move_dialog.is_none(), "Netz");
+}
+
+/// Bei offener Zeichnung sind „Verschieben/Kopieren“ und „Entfernen“ im Baum mit demselben Grund
+/// gesperrt wie die Befehle.
+#[test]
+fn the_browser_menu_is_locked_in_a_drawing() {
+    let mut rig = Rig::new(two_boxes());
+    let s = rig.st();
+    let sheet = Sheet {
+        paper: Paper::A4,
+        landscape: true,
+    };
+    let drawing = s.document.add_drawing("Blatt 1", sheet, Projection::First);
+    let d = drawing.unwrap();
+    s.drawing_ui.area = WorkArea::Drawing(d);
+    rig.settle();
+    let reason = tr!("catalog-not-in-drawing");
+    for action in [Action::MoveCopy, Action::RemoveBody] {
+        assert_eq!(availability(rig.app.ws_mut(), action), Err(reason.clone()));
+        rig.assert_menu_hint("B", action, &reason);
+        let at = rig.row("B");
+        rig.click(at, PointerButton::Secondary, Modifiers::NONE);
+        rig.click_text(&action.label());
+        assert!(rig.st().move_dialog.is_none());
+        assert_eq!(rig.st().bodies.len(), 2, "{action:?}");
+        rig.press(Key::Escape);
+    }
 }
 
 /// Der Haken im Fenster ändert die Vorschau sofort.

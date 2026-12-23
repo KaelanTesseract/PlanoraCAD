@@ -4443,10 +4443,23 @@ impl AppState {
         viewport: Vec2,
         filter: PickFilter,
     ) -> Option<Pick> {
+        self.pick_placed_in(cam, cursor, viewport, filter)
+            .map(|(pick, _)| pick)
+    }
+
+    /// Wie [`AppState::pick_with_in`]; dazu, ob der Körper des Treffers an seiner Stelle in der
+    /// Vorschau getroffen ist ([`AppState::placed_pick`]).
+    pub(crate) fn pick_placed_in(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+        filter: PickFilter,
+    ) -> Option<(Pick, bool)> {
         if viewport.x < 1.0 || viewport.y < 1.0 {
             return None;
         }
-        let nearest_face = self.nearest_face_hit(cam, cursor, viewport);
+        let nearest_face = self.nearest_face_placed(cam, cursor, viewport);
         // Slice und Querschnitt: weggeschnittene Kanten(-teile) und Ecken zählen nicht und
         // verdrängen keine sichtbaren (die Flächen schon in `nearest_face_hit`).
         let cuts = self.active_cuts_for(cam);
@@ -4456,7 +4469,7 @@ impl AppState {
             None
         };
         let plane_distance = nearest_plane.map(|(_, d)| d as f32);
-        let occluder = match (nearest_face.map(|(_, h)| h.distance), plane_distance) {
+        let occluder = match (nearest_face.map(|(_, _, h)| h.distance), plane_distance) {
             (Some(f), Some(p)) => Some(f.min(p)),
             (f, p) => f.or(p),
         };
@@ -4472,6 +4485,19 @@ impl AppState {
         // Konstruktionspunkt (TP 7 E2): wie ein Eckpunkt nach Pixelabstand, noch vor den Ecken
         // und Kanten (ein Punkt auf einer Körperecke oder -kante bleibt wählbar, Handtest
         // 2026-12-21); was Fläche oder Ebene verdeckt, zählt nicht.
+        // Kanten und Ecken eines Körpers in der Vorschau: mit der ebenso zurückbewegten Kamera
+        // gegen sein unbewegtes Netz.
+        let placed = self.placed_pick();
+        let at_place =
+            |j: usize, moved: bool| crate::move_triad::places(placed.as_ref(), j).contains(&moved);
+        let views: Vec<(bool, OrbitCamera, planora_render::Cuts)> =
+            std::iter::once((false, *cam, cuts))
+                .chain(
+                    placed
+                        .as_ref()
+                        .map(|p| (true, cam.moved(&p.back), cuts.moved(&p.back))),
+                )
+                .collect();
         let in_front =
             |t: f64| occluder.is_none_or(|o| self.axis_in_front(cam, t, f64::from(o), viewport));
         if filter.points {
@@ -4488,22 +4514,39 @@ impl AppState {
                         .filter(|(_, t)| in_front(*t))
                 });
             if let Some((pick, _)) = hit {
-                return Some(pick);
+                return Some((pick, false));
             }
         }
         if filter.vertices {
-            let meshes: Vec<(usize, &Mesh, &planora_render::EdgeBoxes)> =
-                shown().map(|(j, b)| (j, &b.mesh, &*b.edge_boxes)).collect();
-            if let Some((body, edge, end)) = pick_vertex_boxed(
-                &meshes,
-                cam,
-                viewport,
-                cursor,
-                PICK_VERTEX_PX,
-                occluder,
-                cuts,
-            ) {
-                return Some(Pick::Vertex { body, edge, end });
+            let mut best: Option<(Pick, bool, f32)> = None;
+            for (moved, cam, cuts) in &views {
+                let meshes: Vec<(usize, &Mesh, &planora_render::EdgeBoxes)> = shown()
+                    .filter(|(j, _)| at_place(*j, *moved))
+                    .map(|(j, b)| (j, &b.mesh, &*b.edge_boxes))
+                    .collect();
+                let hit = pick_vertex_boxed(
+                    &meshes,
+                    cam,
+                    viewport,
+                    cursor,
+                    PICK_VERTEX_PX,
+                    occluder,
+                    *cuts,
+                );
+                let Some((body, edge, end)) = hit else {
+                    continue;
+                };
+                // Nur zwischen beiden Lagen zählt der Abstand noch einmal.
+                let away = self
+                    .edge_end(body, edge, end)
+                    .and_then(|p| cam.project(p.as_vec3(), viewport))
+                    .map_or(0.0, |s| s.distance(cursor));
+                if best.is_none_or(|(_, _, d)| away < d) {
+                    best = Some((Pick::Vertex { body, edge, end }, *moved, away));
+                }
+            }
+            if let Some((pick, moved, _)) = best {
+                return Some((pick, moved));
             }
         }
         // Dreibein (TP 7 E3): nach den Ecken, denn ein BKS sitzt meist genau auf einer und die
@@ -4519,30 +4562,33 @@ impl AppState {
                         .filter(|(_, t)| in_front(*t))
                 });
             if let Some((pick, _)) = hit {
-                return Some(pick);
+                return Some((pick, false));
             }
         }
-        let mut best_edge: Option<(usize, planora_render::EdgeHit)> = None;
+        let mut best_edge: Option<(usize, bool, planora_render::EdgeHit)> = None;
         for (body, b) in shown().filter(|_| filter.edges) {
-            if let Some(hit) = pick_edge_boxed(
-                &b.mesh,
-                &b.edge_boxes,
-                cam,
-                viewport,
-                cursor,
-                PICK_EDGE_PX,
-                occluder,
-                cuts,
-            ) && best_edge.is_none_or(|(_, h)| hit.pixel_distance < h.pixel_distance)
-            {
-                best_edge = Some((body, hit));
+            for (moved, cam, cuts) in &views {
+                if !at_place(body, *moved) {
+                    continue;
+                }
+                if let Some(hit) = pick_edge_boxed(
+                    &b.mesh,
+                    &b.edge_boxes,
+                    cam,
+                    viewport,
+                    cursor,
+                    PICK_EDGE_PX,
+                    occluder,
+                    *cuts,
+                ) && best_edge.is_none_or(|(_, _, h)| hit.pixel_distance < h.pixel_distance)
+                {
+                    best_edge = Some((body, *moved, hit));
+                }
             }
         }
-        if let Some((body, hit)) = best_edge {
-            return Some(Pick::Edge(EdgeRef {
-                body,
-                edge: hit.edge,
-            }));
+        if let Some((body, moved, hit)) = best_edge {
+            let edge = hit.edge;
+            return Some((Pick::Edge(EdgeRef { body, edge }), moved));
         }
         // Skizzenpunkt, dann Skizzenkurve einer fertigen, sichtbaren Skizze (Skizzen 12); was ein
         // Körper verdeckt, zählt nicht.
@@ -4563,7 +4609,7 @@ impl AppState {
                 filter.sketch_points,
                 filter.sketch_curves,
             ) {
-                return Some(hit);
+                return Some((hit, false));
             }
         }
         // Konstruktionsachse (TP 5c), Kinderachse eines BKS (TP 7 E3): wie eine Kante nach
@@ -4572,18 +4618,24 @@ impl AppState {
             && let Some((pick, t)) = self.nearest_axis_hit(cam, cursor, viewport, filter.axes)
             && in_front(t)
         {
-            return Some(pick);
+            return Some((pick, false));
         }
         match (nearest_face, nearest_plane) {
-            (Some((_, f)), Some((pick, p))) if p < f.distance as f64 => Some(pick),
-            (None, Some((pick, _))) => Some(pick),
-            (face, _) => face.filter(|_| filter.faces).map(|(body, hit)| {
-                Pick::Face(FaceRef {
-                    body,
-                    face: hit.face,
-                })
+            (Some((_, _, f)), Some((pick, p))) if p < f.distance as f64 => Some((pick, false)),
+            (None, Some((pick, _))) => Some((pick, false)),
+            (face, _) => face.filter(|_| filter.faces).map(|(body, moved, hit)| {
+                let face = hit.face;
+                (Pick::Face(FaceRef { body, face }), moved)
             }),
         }
+    }
+
+    /// Lage des Anfangs bzw. Endes der Kante `edge` im Dokument.
+    fn edge_end(&self, body: usize, edge: Id<Edge>, end: bool) -> Option<DVec3> {
+        let solid = &self.bodies.get(body)?.solid;
+        let e = solid.edges.get(edge)?;
+        let v = if end { e.end } else { e.start };
+        Some(solid.vertices.get(v)?.point)
     }
 
     /// Die vorderste gezeichnete Konstruktionsebene oder Kinderebene eines BKS unter dem Zeiger
@@ -5341,6 +5393,23 @@ impl AppState {
         self.nearest_face_along(origin, dir, self.active_cuts_for(cam))
     }
 
+    /// Wie [`Self::nearest_face_hit`]; dazu, ob der Körper an seiner Stelle in der Vorschau
+    /// getroffen ist ([`AppState::placed_pick`]).
+    pub(crate) fn nearest_face_placed(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+    ) -> Option<(usize, bool, planora_render::FaceHit)> {
+        let ndc = Vec2::new(
+            2.0 * cursor.x / viewport.x - 1.0,
+            1.0 - 2.0 * cursor.y / viewport.y,
+        );
+        let (origin, dir) = cam.ray(ndc);
+        let shown = (0..self.bodies.len()).filter(|j| self.is_body_pickable(*j));
+        self.nearest_placed_in(origin, dir, self.active_cuts_for(cam), shown)
+    }
+
     /// Strahllänge bis zum ersten Körpertreffer des Strahls `origin` + t · `dir` (derselbe Treffer
     /// wie beim Anklicken von Flächen, auch bei Slice und Querschnitt: Was `cuts` wegschneidet,
     /// zählt nicht; ausgeblendete und gesperrte Körper fehlen). `None`, wenn der Strahl keinen
@@ -5390,27 +5459,53 @@ impl AppState {
         cuts: planora_render::Cuts,
         bodies: impl Iterator<Item = usize>,
     ) -> Option<(usize, planora_render::FaceHit)> {
+        self.nearest_placed_in(origin, dir, cuts, bodies)
+            .map(|(body, _, hit)| (body, hit))
+    }
+
+    /// Die vorderste Fläche der Körper `bodies` und ob ihr Körper dabei an seiner Stelle in der
+    /// Vorschau steht ([`AppState::placed_pick`]; sonst gelten alle, wo das Dokument sie hat).
+    fn nearest_placed_in(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        cuts: planora_render::Cuts,
+        bodies: impl Iterator<Item = usize>,
+    ) -> Option<(usize, bool, planora_render::FaceHit)> {
         // Slice und Querschnitt: Was sie wegschneiden, zählt nicht; der Strahl beginnt erst dort,
         // wo er ins Sichtbare kommt (knapp davor, so dass Flächen in den Ebenen zählen).
         let skip = cuts.ray_start(origin.as_dvec3(), dir.as_dvec3())?;
         let start = origin + dir * skip;
-        let mut nearest_face: Option<(usize, planora_render::FaceHit)> = None;
+        // Ein bewegter Körper: der zurückbewegte Strahl gegen sein unbewegtes Netz, die Länge
+        // bis zum Treffer ist dieselbe.
+        let placed = self.placed_pick();
+        let back = placed.as_ref().map_or((start, dir), |p| {
+            let from = p.back.transform_point3(start.as_dvec3());
+            let along = p.back.transform_vector3(dir.as_dvec3());
+            (to_vec3(from), to_vec3(along))
+        });
+        let mut nearest: Option<(usize, bool, planora_render::FaceHit)> = None;
         for body in bodies {
             let Some(b) = self.bodies.get(body) else {
                 continue;
             };
-            if let Some(mut hit) = pick_face_indexed(&b.mesh, &b.pick_index, start, dir) {
+            for &moved in crate::move_triad::places(placed.as_ref(), body) {
+                let (from, along) = if moved { back } else { (start, dir) };
+                let hit = pick_face_indexed(&b.mesh, &b.pick_index, from, along);
+                let Some(mut hit) = hit else {
+                    continue;
+                };
                 hit.distance += skip;
                 let at = (origin + dir * hit.distance).as_dvec3();
                 if cuts.cuts(at) {
                     continue;
                 }
-                if nearest_face.is_none_or(|(_, h)| hit.distance < h.distance) {
-                    nearest_face = Some((body, hit));
+                if nearest.is_none_or(|(_, _, h)| hit.distance < h.distance) {
+                    nearest = Some((body, moved, hit));
                 }
             }
         }
-        nearest_face
+        nearest
     }
 }
 

@@ -2157,7 +2157,7 @@ fn move_entry(
 }
 
 /// Die Körper, denen ein Eintrag am Körper `j` gilt (ist er gewählt, allen gewählten), und der
-/// Grund, warum er grau ist: alte Version oder nur Netz-Körper.
+/// Grund, warum er grau ist: alte Version, offene Zeichnung oder nur Netz-Körper.
 fn body_targets(state: &AppState, j: usize, chosen: &[usize]) -> (Vec<usize>, Option<String>) {
     let targets = if chosen.contains(&j) {
         chosen.to_vec()
@@ -2166,6 +2166,11 @@ fn body_targets(state: &AppState, j: usize, chosen: &[usize]) -> (Vec<usize>, Op
     };
     let block = if state.read_only_view {
         Some(tr!("shell-old-version-readonly"))
+    } else if matches!(
+        crate::keymap::dispatch::current_area(state),
+        crate::keymap::Area::Drawing | crate::keymap::Area::Canvas
+    ) {
+        Some(tr!("catalog-not-in-drawing"))
     } else {
         targets
             .iter()

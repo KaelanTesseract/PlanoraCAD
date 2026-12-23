@@ -1120,7 +1120,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             | crate::extrude_grip::input(ui, rect, state, grip_hover)
             | crate::revolve_grip::input(ui, rect, state, grip_hover)
             | crate::select_boundary::input(ui, rect, state, grip_hover)
-            | crate::ucs_grip::input(ui, rect, state, grip_hover));
+            | crate::ucs_grip::input(ui, rect, state, grip_hover)
+            | crate::move_triad::input(ui, rect, state, grip_hover));
     if sketching {
         // Die Skizzenflächen der anderen Fenster nur anmelden (gleiche Ids in jedem Bild): egui
         // trifft einen Druck gegen die Flächen des letzten Bildes, so landet er in der Fläche
@@ -1993,6 +1994,8 @@ fn paint_pane(
         crate::select_boundary::paint(painter, rect, state);
         // Versatzpfeile und Winkelbögen des Fensters „Benutzerkoordinatensystem (BKS)“.
         crate::ucs_grip::paint(painter, rect, state);
+        // Triade der freien Verschiebung (TP 9).
+        crate::move_triad::paint(painter, rect, state);
         // Pfeil der Zugrichtung des Fensters „Entformschräge“ (10g).
         crate::draft_dialog::paint_arrow(painter, rect, state);
     }

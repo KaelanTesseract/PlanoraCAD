@@ -25,7 +25,7 @@ use planora_feature::{
     CurveAt, EdgeRef, FaceAt, FeatureId, ProfileSel, RefCache, SnapRef, UcsFeature, UcsPart,
 };
 use planora_kernel::{Edge, Id, Solid, Surface};
-use planora_math::DVec3;
+use planora_math::{DMat4, DVec3};
 use planora_render::{FaceRef, Pick};
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
@@ -49,6 +49,9 @@ const SAME_PLACE: f64 = 1e-7;
 pub struct SnapHit {
     pub snap: SnapRef,
     pub pos: DVec3,
+    /// Bewegung der Vorschau, in der `pos` liegt ([`AppState::placed_pick`]); `None`: `pos` ist die
+    /// Lage im Dokument.
+    pub moved: Option<DMat4>,
 }
 
 /// Was Ansicht und Fenster „Benutzerkoordinatensystem (BKS)“ teilen, solange es offen ist
@@ -59,6 +62,8 @@ pub struct SnapPick {
     pub active: bool,
     /// Die mit Strg gehaltene Fläche.
     pub held: Option<FaceRef>,
+    /// Steht die gehaltene Fläche an ihrer Stelle in der Vorschau?
+    pub(crate) held_moved: bool,
     /// Die Fangpunkte der Geometrie unter dem Zeiger (als Punktsymbole gezeichnet).
     pub hits: Arc<[SnapHit]>,
     /// Das Profil unter dem Zeiger, dessen Mitte der Fangpunkt ist (hervorgehoben).
@@ -76,6 +81,7 @@ impl SnapPick {
         *self = SnapPick {
             active: self.active,
             held: self.held.filter(|_| hold),
+            held_moved: self.held_moved,
             clicked: self.clicked.take(),
             ..SnapPick::default()
         };
@@ -143,6 +149,7 @@ fn snap_hit<'a>(
     Some(SnapHit {
         snap: uf.snap,
         pos: frame.origin,
+        moved: None,
     })
 }
 
@@ -308,13 +315,33 @@ fn cached(state: &AppState, target: Target) -> Arc<[SnapHit]> {
     hits
 }
 
-/// Die Geometrie unter dem Zeiger mit ihren Fangpunkten. Ein Punkt, ein BKS oder eine Skizze ohne
+/// Die Fangpunkte `hits` an ihrer Stelle in der Vorschau, wenn ihr Körper dort getroffen ist
+/// (`moved`).
+fn placed(state: &AppState, moved: bool, hits: Arc<[SnapHit]>) -> Arc<[SnapHit]> {
+    let Some(p) = state.placed_pick().filter(|_| moved) else {
+        return hits;
+    };
+    let at = |h: &SnapHit| SnapHit {
+        snap: h.snap.clone(),
+        pos: p.matrix.transform_point3(h.pos),
+        moved: Some(p.matrix),
+    };
+    hits.iter().map(at).collect()
+}
+
+/// Die Geometrie unter dem Zeiger mit ihren Fangpunkten (und ob ihr Körper an seiner Stelle in
+/// der Vorschau getroffen ist). Ein Punkt, ein BKS oder eine Skizze ohne
 /// Fangpunkt (beim Bearbeiten: später im Verlauf) steht nicht im Weg, was dahinter liegt, zählt;
 /// Körper verdecken wie sonst.
-fn hovered(state: &AppState, pointer: Vec2, viewport: Vec2) -> Option<(Target, Arc<[SnapHit]>)> {
+fn hovered(
+    state: &AppState,
+    pointer: Vec2,
+    viewport: Vec2,
+) -> Option<(Target, bool, Arc<[SnapHit]>)> {
     let mut filter = SNAP_FILTER;
     loop {
-        let pick = state.pick_with(pointer, viewport, filter);
+        let found = state.pick_placed_in(state.camera(), pointer, viewport, filter);
+        let pick = found.map(|(pick, _)| pick);
         // Nur eine Fläche oder eine leere Stelle weicht einem Profil. Skizzen, die beim Bearbeiten
         // nicht wählbar sind, stehen einem Profil dahinter nicht im Weg.
         if matches!(pick, None | Some(Pick::Face(_))) {
@@ -325,11 +352,11 @@ fn hovered(state: &AppState, pointer: Vec2, viewport: Vec2) -> Option<(Target, A
                 let target = Target::Profile(ProfileHover { sketch, index });
                 let hits = cached(state, target);
                 if !hits.is_empty() {
-                    return Some((target, hits));
+                    return Some((target, false, hits));
                 }
             }
         }
-        let pick = pick?;
+        let (pick, moved) = found?;
         // Die Pfeile eines BKS sind keine Fangpunkte: Dort liegt oft eine Kante.
         let on_target = match pick {
             Pick::Ucs(id) => state
@@ -343,7 +370,7 @@ fn hovered(state: &AppState, pointer: Vec2, viewport: Vec2) -> Option<(Target, A
             let target = Target::Pick(pick);
             let hits = cached(state, target);
             if !hits.is_empty() {
-                return Some((target, hits));
+                return Some((target, moved, placed(state, moved, hits)));
             }
         }
         // Jede Runde schaltet eine Art ab: Die Schleife endet.
@@ -378,7 +405,7 @@ pub fn snap_at(
 ) -> Option<SnapHit> {
     let hits = match held_face {
         Some(f) => cached(state, Target::Pick(Pick::Face(*f))),
-        None => hovered(state, pointer, viewport)?.1,
+        None => hovered(state, pointer, viewport)?.2,
     };
     nearest(state, pointer, viewport, &hits)
 }
@@ -401,24 +428,30 @@ pub(crate) fn view_input(
         .as_ref()
         .and_then(|p| p.held)
         .filter(|_| hold);
+    let mut held_moved = state.snap_pick.as_ref().is_some_and(|p| p.held_moved);
     if hold && held.is_none() {
-        held = pointer
-            .and_then(|p| state.face_point_under(p, viewport))
-            .map(|(body, face, _)| FaceRef { body, face })
+        let found = pointer.and_then(|p| state.nearest_face_placed(state.camera(), p, viewport));
+        held_moved = found.is_some_and(|(_, moved, _)| moved);
+        held = found
+            .map(|(body, _, hit)| FaceRef {
+                body,
+                face: hit.face,
+            })
             .filter(|f| !cached(state, Target::Pick(Pick::Face(*f))).is_empty());
     }
     let found = pointer.and_then(|p| {
-        let (target, hits) = match held.map(|f| Target::Pick(Pick::Face(f))) {
-            Some(face) => (face, cached(state, face)),
+        let (target, moved, hits) = match held.map(|f| Target::Pick(Pick::Face(f))) {
+            Some(face) => {
+                let hits = placed(state, held_moved, cached(state, face));
+                (face, held_moved, hits)
+            }
             None => hovered(state, p, viewport)?,
         };
         let hover = nearest(state, p, viewport, &hits);
-        Some((target, hits, hover))
+        // Hervorgehoben wird an der Stelle im Dokument: für einen bewegten Körper falsch.
+        Some(((!moved).then_some(target), hits, hover))
     });
-    let (target, hits, hover) = match found {
-        Some((target, hits, hover)) => (Some(target), hits, hover),
-        None => (None, Arc::default(), None),
-    };
+    let (target, hits, hover) = found.unwrap_or_default();
     let (pick, profile) = match target {
         Some(Target::Pick(pick)) => (Some(pick), None),
         Some(Target::Profile(p)) => (None, Some(p)),
@@ -431,6 +464,7 @@ pub(crate) fn view_input(
             s.clicked.clone_from(&hover);
         }
         s.held = held;
+        s.held_moved = held_moved;
         s.hits = hits;
         s.profile = profile;
         s.hover = hover;

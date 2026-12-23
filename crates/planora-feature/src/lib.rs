@@ -183,8 +183,8 @@ pub use step_bodies::{
     step_text_sum_limit,
 };
 pub use ucs::{
-    CurveAt, DirRef, FaceAt, SnapRef, UcsFeature, UcsPart, compute_ucs, hint_dir, snap_frame,
-    snap_frame_cached, ucs_stages,
+    CurveAt, DirRef, FaceAt, SnapRef, UcsFeature, UcsPart, compute_ucs, face_point_frame, hint_dir,
+    snap_frame, snap_frame_cached, ucs_stages,
 };
 // `ProjectError` bleibt im Modul (`surface_project::ProjectError`), damit es nicht mit
 // `planora_project::ProjectError` in Glob-Imports zusammenstößt.

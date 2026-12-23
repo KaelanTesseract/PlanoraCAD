@@ -1,5 +1,5 @@
 use crate::viewcube::{CubeRegion, ISO_VIEW, ViewFace};
-use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
+use glam::{DMat4, Mat3, Mat4, Quat, Vec2, Vec3};
 use std::f32::consts::FRAC_PI_2;
 
 /// Ab diesem Betrag von `back().z` ist die Drehung um z aus der Blickrichtung nicht mehr
@@ -540,6 +540,15 @@ impl OrbitCamera {
         }
         let mut c = *self;
         c.rotation = (frame.inverse() * self.rotation).normalize();
+        c
+    }
+
+    /// Die Kamera, starr mit `m` bewegt: Sie sieht einen ebenso bewegten Körper im selben Bild.
+    pub fn moved(&self, m: &DMat4) -> OrbitCamera {
+        let (_, turn, _) = m.to_scale_rotation_translation();
+        let mut c = *self;
+        c.target = m.transform_point3(self.target.as_dvec3()).as_vec3();
+        c.rotation = (turn.as_quat() * self.rotation).normalize();
         c
     }
 

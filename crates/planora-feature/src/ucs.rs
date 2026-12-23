@@ -430,6 +430,22 @@ fn face_normal(solid: &Solid, face: planora_kernel::Id<planora_kernel::Face>, p:
     if f.same_sense { n } else { -n }
 }
 
+/// Koordinatensystem an der Stelle `p` der Fläche `face`: Z ist die Flächennormale nach außen, X
+/// nach derselben Regel wie bei einem Fangpunkt. Auf einer Ebene liegt der Ursprung genau in ihr.
+pub fn face_point_frame(
+    solid: &Solid,
+    face: planora_kernel::Id<planora_kernel::Face>,
+    p: DVec3,
+    tol: &Tolerance,
+) -> Frame {
+    let p = match plane_of_face(solid, face) {
+        Some(f) => p - f.z * f.z.dot(p - f.origin),
+        None => p,
+    };
+    let z = face_normal(solid, face, p).normalize_or(DVec3::Z);
+    frame_of(p, hint_dir(z, DVec3::X, DVec3::Z, *tol), z)
+}
+
 /// Stelle auf einer Körperfläche.
 fn face_spot<'a>(
     doc: &Document,

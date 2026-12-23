@@ -189,3 +189,56 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod view_tests {
+    use crate::{Cuts, OrbitCamera, Projection, slice_cuts};
+    use glam::{DMat4, DQuat, DVec3, Vec2, Vec3};
+
+    fn motion() -> DMat4 {
+        let turn = DQuat::from_axis_angle(DVec3::new(1.0, 2.0, -0.5).normalize(), 0.7);
+        DMat4::from_rotation_translation(turn, DVec3::new(30.0, -12.0, 8.0))
+    }
+
+    #[test]
+    fn a_moved_camera_sees_the_moved_point_at_the_same_pixel() {
+        let size = Vec2::new(1920.0, 1080.0);
+        let m = motion();
+        for projection in [Projection::Perspective, Projection::Orthographic] {
+            let mut cam = OrbitCamera::from_yaw_pitch(Vec3::new(5.0, 3.0, 1.0), 120.0, 0.4, 0.5);
+            cam.projection = projection;
+            cam.set_viewport(size.x, size.y);
+            for p in [DVec3::ZERO, DVec3::new(20.0, 10.0, -5.0)] {
+                let here = cam.project(p.as_vec3(), size).unwrap();
+                let there = m.transform_point3(p).as_vec3();
+                let there = cam.moved(&m).project(there, size).unwrap();
+                assert!(here.distance(there) < 0.05, "{here} {there}");
+            }
+        }
+    }
+
+    #[test]
+    fn moved_cuts_take_the_same_side() {
+        let cuts = Cuts {
+            slice: Some([1.0, 0.0, 0.0, -4.0]),
+            section: Some([0.0, 0.6, 0.8, 2.0]),
+        };
+        let m = motion();
+        let moved = cuts.moved(&m);
+        for p in [
+            DVec3::ZERO,
+            DVec3::new(9.0, 0.0, -9.0),
+            DVec3::new(0.0, -9.0, 1.0),
+            DVec3::new(3.0, 5.0, 5.0),
+        ] {
+            let there = m.transform_point3(p);
+            for (a, b) in [(cuts.slice, moved.slice), (cuts.section, moved.section)] {
+                assert_eq!(
+                    slice_cuts(a.unwrap(), p),
+                    slice_cuts(b.unwrap(), there),
+                    "{p}"
+                );
+            }
+        }
+    }
+}

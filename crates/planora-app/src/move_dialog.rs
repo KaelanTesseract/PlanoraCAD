@@ -12,11 +12,11 @@ use std::collections::BTreeMap;
 
 use planora_feature::{
     BodyMove, BodyRef, DirRef, FeatureKind, FieldKey, Formulas, LineRef, Motion, ParamUnit,
-    SnapRef, Space, snap_frame,
+    SnapRef, Space, face_point_frame, snap_frame,
 };
 use planora_i18n::tr;
-use planora_math::{DMat4, DQuat, DVec3};
-use planora_render::{MovedBodies, Pick};
+use planora_math::{DMat4, DVec3, Frame};
+use planora_render::{FaceRef, MovedBodies, Pick};
 
 use crate::browser::error_color;
 use crate::dialog::{Dialog, DialogSize};
@@ -24,10 +24,12 @@ use crate::formula_field::{FormulaField, names_hint, stored_text};
 use crate::icons::{self, HandIcon, Icon, IconSource};
 use crate::keymap::Action;
 use crate::method_fields::number_value;
+use crate::move_triad::{MoveTriad, TriadGrip};
 use crate::msg::Msg;
 use crate::plane_dialog::{
     PlaneClick, PlanePick, SlotKind, SlotValue, convert_raw, extra_choice, solids,
 };
+use crate::sketch_triad::Triad;
 use crate::snap_pick::{SNAP_FILTER, SnapPick, snap_candidates};
 use crate::state::{AppState, PickFilter};
 use crate::ucs_dialog::{describe_dir, describe_snap, direction};
@@ -143,6 +145,8 @@ pub enum MoveSlot {
     To,
     /// „Punkt“ bei Punkt zu Position.
     Point,
+    /// „Drehpunkt festlegen“ der freien Verschiebung (O10).
+    Pivot,
 }
 
 impl MoveSlot {
@@ -154,6 +158,7 @@ impl MoveSlot {
             MoveSlot::From => tr!("move-slot-from"),
             MoveSlot::To => tr!("move-slot-to"),
             MoveSlot::Point => tr!("move-slot-point"),
+            MoveSlot::Pivot => tr!("move-pivot"),
         }
     }
 
@@ -163,12 +168,17 @@ impl MoveSlot {
             MoveSlot::Bodies => tr!("move-pick-bodies"),
             MoveSlot::Direction => SlotKind::Direction.prompt(),
             MoveSlot::Axis => tr!("move-pick-axis"),
-            MoveSlot::From | MoveSlot::To | MoveSlot::Point => tr!("ucs-pick-snap"),
+            MoveSlot::From | MoveSlot::To | MoveSlot::Point | MoveSlot::Pivot => {
+                tr!("ucs-pick-snap")
+            }
         }
     }
 
     fn snaps(self) -> bool {
-        matches!(self, MoveSlot::From | MoveSlot::To | MoveSlot::Point)
+        matches!(
+            self,
+            MoveSlot::From | MoveSlot::To | MoveSlot::Point | MoveSlot::Pivot
+        )
     }
 
     fn filter(self) -> PickFilter {
@@ -179,7 +189,7 @@ impl MoveSlot {
                 faces: true,
                 ..SlotKind::Line.filter()
             },
-            MoveSlot::From | MoveSlot::To | MoveSlot::Point => SNAP_FILTER,
+            MoveSlot::From | MoveSlot::To | MoveSlot::Point | MoveSlot::Pivot => SNAP_FILTER,
         }
     }
 }
@@ -194,6 +204,8 @@ pub enum MoveField {
     /// „Richtung“.
     Direction,
     Slot(MoveSlot),
+    /// „Drehpunkt“ mit dem Knopf „Drehpunkt festlegen“.
+    Pivot,
     /// „Koordinatenraum“.
     Space,
     Number(FieldKey),
@@ -208,6 +220,25 @@ pub enum MoveField {
 struct Number {
     text: String,
     value: f64,
+}
+
+/// Wer den Drehpunkt der freien Verschiebung gesetzt hat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PivotOrigin {
+    /// Noch niemand: Es ist kein Körper gewählt.
+    Unset,
+    /// Kleinste Ecke dieses Körpers (O5).
+    Corner(BodyRef),
+    /// Klick auf den ersten Körper oder „Drehpunkt festlegen“: bleibt.
+    Chosen,
+}
+
+/// Stand beim Greifen eines Griffs: Ein abgebrochener Zug stellt ihn wieder her.
+#[derive(Clone, Debug)]
+struct BeforeDrag {
+    triad: MoveTriad,
+    numbers: BTreeMap<FieldKey, Number>,
+    error: Option<Msg>,
 }
 
 /// Körper, die die Ansicht gerade nur mit einer Matrix an anderer Stelle zeichnet.
@@ -233,9 +264,12 @@ pub struct MoveDialog {
     to: Option<SnapRef>,
     point: Option<SnapRef>,
     numbers: BTreeMap<FieldKey, Number>,
-    /// Punkt, um den die freie Verschiebung dreht: die kleinste Ecke des ersten Körpers, solange
-    /// die Auswahl nicht leer war (O5).
-    pivot: Option<DVec3>,
+    /// Drehpunkt, Achsen und bisherige Bewegung der freien Verschiebung.
+    triad: MoveTriad,
+    pivot_from: PivotOrigin,
+    /// Zustand der Griffe in der Ansicht.
+    pub(crate) grip: TriadGrip,
+    before_drag: Option<BeforeDrag>,
     copy: bool,
     /// Nach Strg+V: „OK“ geht auch ohne Bewegung (O13).
     pasted: bool,
@@ -304,7 +338,10 @@ impl MoveDialog {
             to: None,
             point: None,
             numbers: BTreeMap::new(),
-            pivot: None,
+            triad: MoveTriad::default(),
+            pivot_from: PivotOrigin::Unset,
+            grip: TriadGrip::default(),
+            before_drag: None,
             copy: false,
             pasted,
             active: MoveSlot::Bodies,
@@ -351,7 +388,9 @@ impl MoveDialog {
         self.point = None;
         self.numbers.clear();
         self.error = None;
-        self.pivot = None;
+        self.triad = MoveTriad::default();
+        self.pivot_from = PivotOrigin::Unset;
+        self.before_drag = None;
         self.place_pivot(state);
         self.active = MoveSlot::Bodies;
         self.advance();
@@ -374,13 +413,13 @@ impl MoveDialog {
     }
 
     /// Ist „Kopie erstellen“ gesperrt? In der freien Verschiebung, sobald bewegt wurde (O9).
-    pub fn copy_locked(&self, state: &AppState) -> bool {
-        self.kind == MoveType::Free && self.preview(state).is_ok_and(|m| moves(&m))
+    pub fn copy_locked(&self) -> bool {
+        self.kind == MoveType::Free && moves(&self.triad.total())
     }
 
     /// Schaltet „Kopie erstellen“; gesperrt ohne Wirkung.
-    pub fn set_copy(&mut self, state: &AppState, copy: bool) {
-        if !self.copy_locked(state) {
+    pub fn set_copy(&mut self, copy: bool) {
+        if !self.copy_locked() {
             self.copy = copy;
         }
     }
@@ -405,6 +444,7 @@ impl MoveDialog {
         let xyz = [X, Y, Z].map(MoveField::Number);
         match self.kind {
             MoveType::Free => {
+                out.push(MoveField::Pivot);
                 out.extend(xyz);
                 out.extend([WinkelX, WinkelY, WinkelZ].map(MoveField::Number));
             }
@@ -481,6 +521,7 @@ impl MoveDialog {
         number.text = text.to_string();
         self.numbers.insert(key, number);
         self.error = None;
+        self.follow_fields(state);
     }
 
     fn filled(&self, slot: MoveSlot) -> bool {
@@ -491,6 +532,8 @@ impl MoveDialog {
             MoveSlot::From => self.from.is_some(),
             MoveSlot::To => self.to.is_some(),
             MoveSlot::Point => self.point.is_some(),
+            // Der Drehpunkt steht immer.
+            MoveSlot::Pivot => true,
         }
     }
 
@@ -505,15 +548,70 @@ impl MoveDialog {
         }
     }
 
-    /// Setzt den Drehpunkt der freien Verschiebung, sobald ein Körper gewählt ist.
+    /// Drehpunkt, Achsen und Bewegung der freien Verschiebung.
+    pub fn triad(&self) -> &MoveTriad {
+        &self.triad
+    }
+
+    /// Setzt den Drehpunkt der freien Verschiebung auf die kleinste Ecke des ersten Körpers (O5).
+    /// Nach einer Bewegung oder einer eigenen Wahl bleibt er, wo er ist.
     fn place_pivot(&mut self, state: &AppState) {
-        let Some(first) = self.bodies.first() else {
-            self.pivot = None;
+        let Some(first) = self.bodies.first().copied() else {
+            self.forget_pivot();
             return;
         };
-        if self.pivot.is_none() {
-            let extent = state.body_index(*first).and_then(|j| state.body_extent(j));
-            self.pivot = extent.map(|e| e.min);
+        if self.pivot_from == PivotOrigin::Chosen
+            || self.pivot_from == PivotOrigin::Corner(first)
+            || moves(&self.triad.total())
+        {
+            return;
+        }
+        let extent = state.body_index(first).and_then(|j| state.body_extent(j));
+        if let Some(e) = extent {
+            self.triad.triad = Triad {
+                origin: e.min,
+                ..Triad::default()
+            };
+            self.pivot_from = PivotOrigin::Corner(first);
+        }
+    }
+
+    /// Es ist kein Körper mehr gewählt: Ohne Bewegung beginnt der nächste mit eigenem Drehpunkt.
+    fn forget_pivot(&mut self) {
+        if !moves(&self.triad.total()) {
+            self.triad = MoveTriad::default();
+            self.pivot_from = PivotOrigin::Unset;
+        }
+    }
+
+    /// Stellt die Triade auf `frame`: Die Körper bleiben stehen, die Felder beginnen bei 0 (O10).
+    fn set_pivot(&mut self, state: &AppState, frame: &Frame) {
+        self.follow_fields(state);
+        self.triad.place(frame);
+        self.numbers.clear();
+        self.pivot_from = PivotOrigin::Chosen;
+    }
+
+    /// Wert und Formel des Zahlenfelds `key`.
+    fn value(&self, state: &AppState, key: FieldKey) -> Result<(f64, Option<String>), Msg> {
+        let n = self.number(state, key);
+        let label = self.number_label(key);
+        number_value(state, &n.text, (n.value, None), unit_of(key), &label)
+    }
+
+    /// Bewegung aus den Feldern der freien Verschiebung, entlang der Triade (O6).
+    fn free_motion(&self, state: &AppState) -> Result<DMat4, Msg> {
+        use FieldKey::{WinkelX, WinkelY, WinkelZ, X, Y, Z};
+        let value = |key| self.value(state, key).map(|(v, _)| v);
+        let distance = DVec3::new(value(X)?, value(Y)?, value(Z)?);
+        let angles = [value(WinkelX)?, value(WinkelY)?, value(WinkelZ)?];
+        Ok(self.triad.motion(distance, angles))
+    }
+
+    /// Führt die Triade den Feldern nach; ist eines ungültig, zählen die Felder nicht.
+    fn follow_fields(&mut self, state: &AppState) {
+        if self.kind == MoveType::Free {
+            self.triad.live = self.free_motion(state).unwrap_or(DMat4::IDENTITY);
         }
     }
 
@@ -532,7 +630,7 @@ impl MoveDialog {
     /// Leert die Auswahl der Körper.
     pub fn clear_bodies(&mut self) {
         self.bodies.clear();
-        self.pivot = None;
+        self.forget_pivot();
         self.active = MoveSlot::Bodies;
         self.error = None;
     }
@@ -546,6 +644,22 @@ impl MoveDialog {
                 self.error = Some(e);
                 false
             }
+        }
+    }
+
+    /// Wie [`MoveDialog::take_click`]; `at` ist die getroffene Stelle einer Fläche. Der Klick auf
+    /// den ersten Körper setzt die Triade dorthin, Z ist die Flächennormale (O5).
+    fn take_click_at(&mut self, state: &AppState, click: PlaneClick, at: Option<DVec3>) {
+        let first = self.active == MoveSlot::Bodies && self.bodies.is_empty();
+        if self.take_click(state, click)
+            && first
+            && !moves(&self.triad.total())
+            && let PlaneClick::View(Pick::Face(FaceRef { body, face })) = click
+            && let Some(at) = at
+            && let Some(b) = state.bodies.get(body)
+        {
+            let frame = face_point_frame(&b.solid, face, at, &state.kernel.tolerance);
+            self.set_pivot(state, &frame);
         }
     }
 
@@ -585,7 +699,7 @@ impl MoveDialog {
                 self.take_axis(axis);
                 Ok(())
             }
-            MoveSlot::From | MoveSlot::To | MoveSlot::Point => {
+            MoveSlot::From | MoveSlot::To | MoveSlot::Point | MoveSlot::Pivot => {
                 let hits = match click {
                     PlaneClick::View(pick) => snap_candidates(state, &pick),
                     PlaneClick::Standard(_) => Vec::new(),
@@ -593,7 +707,7 @@ impl MoveDialog {
                 let Ok([hit]) = <[_; 1]>::try_from(hits) else {
                     return Err(wrong(self.active));
                 };
-                self.snap(state, hit.snap)
+                self.snap(state, hit.snap, hit.moved)
             }
         }
     }
@@ -620,12 +734,13 @@ impl MoveDialog {
     /// Übernimmt den Fangpunkt `snap` in das aktive Punktfeld; sonst sagt die Meldung, warum
     /// nicht.
     pub fn take_snap(&mut self, state: &AppState, snap: SnapRef) -> bool {
-        let result = self.snap(state, snap);
+        let result = self.snap(state, snap, None);
         self.error = result.as_ref().err().cloned();
         result.is_ok()
     }
 
-    fn snap(&mut self, state: &AppState, snap: SnapRef) -> Result<(), Msg> {
+    /// `moved`: Der Fangpunkt ist in der Vorschau getroffen, um diese Bewegung versetzt.
+    fn snap(&mut self, state: &AppState, snap: SnapRef, moved: Option<DMat4>) -> Result<(), Msg> {
         match self.active {
             MoveSlot::From => self.from = Some(snap),
             MoveSlot::To => self.to = Some(snap),
@@ -633,6 +748,10 @@ impl MoveDialog {
                 let at = position_of(state, &snap)?;
                 self.point = Some(snap);
                 self.set_position(state, at);
+            }
+            MoveSlot::Pivot => {
+                let frame = frame_at(state, &snap)?;
+                self.set_pivot(state, &moved.map_or(frame, |m| frame.transformed(&m)));
             }
             _ => return Err(crate::msg!("plane-wrong-pick", what = self.active.prompt())),
         }
@@ -667,12 +786,10 @@ impl MoveDialog {
     /// Die Bewegung aus den Feldern mit ihren Formeln; fehlt ein Bezug oder ist eine Zahl
     /// ungültig, eine Meldung.
     pub fn motion(&self, state: &AppState) -> Result<(Motion, Formulas), Msg> {
-        use FieldKey::{Abstand, Winkel, WinkelX, WinkelY, WinkelZ, X, Y, Z};
+        use FieldKey::{Abstand, Winkel, X, Y, Z};
         let mut formulas = Formulas::new();
         let mut value = |key: FieldKey| -> Result<f64, Msg> {
-            let n = self.number(state, key);
-            let label = self.number_label(key);
-            let (v, formula) = number_value(state, &n.text, (n.value, None), unit_of(key), &label)?;
+            let (v, formula) = self.value(state, key)?;
             if let Some(f) = formula {
                 formulas.insert(key, f);
             }
@@ -681,17 +798,12 @@ impl MoveDialog {
         let missing = |slot: MoveSlot| crate::msg!("move-slot-empty", what = slot.label());
         let motion = match self.kind {
             MoveType::Free => {
-                let delta = DVec3::new(value(X)?, value(Y)?, value(Z)?);
-                let [x, y, z] = [value(WinkelX)?, value(WinkelY)?, value(WinkelZ)?];
-                let rotation = DQuat::from_rotation_x(x.to_radians())
-                    * DQuat::from_rotation_y(y.to_radians())
-                    * DQuat::from_rotation_z(z.to_radians());
-                let pivot = self.pivot.unwrap_or_default();
                 // Der Schritt speichert eine Matrix, keine Formeln (V6).
-                formulas.clear();
+                let total = self.free_motion(state)? * self.triad.done;
+                let (_, rotation, translation) = total.to_scale_rotation_translation();
                 Motion::Free {
-                    rotation,
-                    translation: delta + (pivot - rotation * pivot),
+                    rotation: rotation.normalize(),
+                    translation,
                 }
             }
             MoveType::Translate if self.direction == MoveDirection::Pick => Motion::Along {
@@ -794,10 +906,15 @@ impl MoveDialog {
         if let Some(hit) = pick.clicked.take()
             && self.active.snaps()
         {
-            self.take_snap(state, hit.snap);
+            let result = self.snap(state, hit.snap, hit.moved);
+            self.error = result.err();
         }
-        if let Some(click) = state.plane_pick.as_mut().and_then(|p| p.clicked.take()) {
-            self.take_click(state, click);
+        let clicked = state.plane_pick.as_mut();
+        if let Some((click, at)) = clicked.and_then(|p| Some((p.clicked.take()?, p.hit.take()))) {
+            self.take_click_at(state, click, at);
+        }
+        if self.bodies.is_empty() && self.active == MoveSlot::Pivot {
+            self.active = MoveSlot::Bodies;
         }
         // Wechselt das Feld von einem Punkt weg, gelten Fangpunkte und gehaltene Fläche nicht mehr.
         if !self.active.snaps() {
@@ -817,17 +934,74 @@ impl MoveDialog {
             point_preview: None,
         });
         state.show_chosen_bodies(&self.bodies);
+        self.follow_fields(state);
         let result = self.preview(state);
-        state.move_preview = match &result {
-            Ok(m) if moves(m) && !self.bodies.is_empty() => Some(MovePreview {
-                keep_original: self.copy,
-                bodies: self.bodies.clone(),
-                matrix: *m,
-            }),
-            _ => None,
-        };
+        self.show_preview(state, &result);
         self.previewed = Some(result.clone());
         result
+    }
+
+    /// Gibt die Bewegung an die Ansicht. Ist in der freien Verschiebung ein Feld gerade ungültig,
+    /// stehen die Körper wie die Triade dort, wo die früheren Griffe sie hingestellt haben.
+    fn show_preview(&self, state: &mut AppState, result: &Result<DMat4, Msg>) {
+        let matrix = match result {
+            Ok(m) => Some(*m),
+            Err(_) if self.kind == MoveType::Free => Some(self.triad.total()),
+            Err(_) => None,
+        };
+        state.move_preview = matrix
+            .filter(|m| moves(m) && !self.bodies.is_empty())
+            .map(|matrix| MovePreview {
+                keep_original: self.copy,
+                bodies: self.bodies.clone(),
+                matrix,
+            });
+    }
+
+    /// Zeigt die Ansicht die Triade? Nur in der freien Verschiebung mit gewähltem Körper.
+    pub(crate) fn triad_shown(&self) -> bool {
+        self.kind == MoveType::Free && !self.bodies.is_empty()
+    }
+
+    /// Ein Griff ist gefasst: merkt den Stand für den Abbruch.
+    pub(crate) fn begin_drag(&mut self) {
+        self.before_drag = Some(BeforeDrag {
+            triad: self.triad,
+            numbers: self.numbers.clone(),
+            error: self.error.clone(),
+        });
+    }
+
+    /// Der Zug steht bei `values`: Die Bewegung davor ist übernommen, die übrigen Felder stehen
+    /// auf 0 (O8).
+    pub(crate) fn set_drag(&mut self, state: &mut AppState, values: &[(FieldKey, f64)]) {
+        let Some(before) = &self.before_drag else {
+            return;
+        };
+        self.triad = before.triad;
+        self.triad.commit_handle();
+        self.numbers.clear();
+        self.error = None;
+        for (key, value) in values {
+            self.set_number(state, *key, *value);
+        }
+        self.follow_fields(state);
+        self.show_preview(state, &self.preview(state));
+    }
+
+    /// Der Griff ist losgelassen: Der Stand gilt.
+    pub(crate) fn end_drag(&mut self) {
+        self.before_drag = None;
+    }
+
+    /// Der Zug ist abgebrochen: Felder und Körper stehen wieder wie vor dem Greifen.
+    pub(crate) fn restore_drag(&mut self, state: &mut AppState) {
+        if let Some(before) = self.before_drag.take() {
+            self.triad = before.triad;
+            self.numbers = before.numbers;
+            self.error = before.error;
+            self.show_preview(state, &self.preview(state));
+        }
     }
 
     /// Beendet Auswahl und Vorschau (Fenster geschlossen).
@@ -841,7 +1015,7 @@ impl MoveDialog {
     pub fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
         let _ = self.sync(state);
         let mut open = true;
-        let (mut ok, mut cancel) = (false, false);
+        let (mut ok, mut cancel, mut escape) = (false, false, false);
         Dialog::new(Action::MoveCopy.label(), DialogSize::Normal)
             .dock_key("move_bodies")
             .id(egui::Id::unique("move_dialog"))
@@ -866,8 +1040,16 @@ impl MoveDialog {
                 // Esc bricht ab, Enter übernimmt (wie Fusion, auch direkt im Feld).
                 let (enter, esc) = crate::surface_project_dialog::keys(ui, ready);
                 ok |= enter || (field_enter && ready);
-                cancel |= esc;
+                escape = esc;
             });
+        // Im Zug nimmt Esc nur den Zug zurück, auch aus dem abgedockten Fenster.
+        if escape && !self.grip.esc_taken {
+            if self.grip.cancel() {
+                self.restore_drag(state);
+            } else {
+                cancel = true;
+            }
+        }
         let keep = if ok {
             self.ok(state).is_err()
         } else {
@@ -905,7 +1087,8 @@ impl MoveDialog {
                                 self.reset_position(state);
                             }
                         }
-                        MoveField::Copy => self.copy_row(ui, state),
+                        MoveField::Copy => self.copy_row(ui),
+                        MoveField::Pivot => self.pivot_row(ui, state),
                     }
                     ui.end_row();
                 }
@@ -1001,6 +1184,7 @@ impl MoveDialog {
                     },
                     MoveSlot::Direction => self.dir.as_ref().map(|d| describe_dir(state, d)),
                     MoveSlot::Axis => self.axis.as_ref().map(|a| describe_line(state, a)),
+                    MoveSlot::Pivot => None,
                     MoveSlot::From => self.from.as_ref().map(point),
                     MoveSlot::To => self.to.as_ref().map(point),
                     MoveSlot::Point => self.point.as_ref().map(point),
@@ -1020,7 +1204,9 @@ impl MoveDialog {
                     }
                     MoveSlot::Direction => SlotKind::Direction,
                     MoveSlot::Axis => SlotKind::Axis,
-                    MoveSlot::From | MoveSlot::To | MoveSlot::Point => SlotKind::Point,
+                    MoveSlot::From | MoveSlot::To | MoveSlot::Point | MoveSlot::Pivot => {
+                        SlotKind::Point
+                    }
                 };
                 // Ursprung, Grundachsen und Grundebenen ohne Klick.
                 if let Some(value) = extra_choice(ui, kind) {
@@ -1034,6 +1220,28 @@ impl MoveDialog {
                 }
             });
         });
+    }
+
+    /// „Drehpunkt“: Der Knopf schaltet auf die Punktwahl um und wird dabei zum Haken (O10).
+    fn pivot_row(&mut self, ui: &mut egui::Ui, state: &AppState) {
+        ui.label(tr!("move-pivot"));
+        let picking = self.active == MoveSlot::Pivot;
+        let (icon, label) = if picking {
+            (Icon::EndSketch, tr!("move-pivot-done"))
+        } else {
+            (Icon::Coincident, tr!("move-pivot-set"))
+        };
+        let icon = IconSource::Font(icon);
+        if icons::source_toggle(ui, icon, &label, state.dark, picking)
+            .on_hover_text(label.as_str())
+            .clicked()
+        {
+            self.active = if picking {
+                MoveSlot::Bodies
+            } else {
+                MoveSlot::Pivot
+            };
+        }
     }
 
     /// Zeile eines Zahlenfelds; liefert dessen Fehler.
@@ -1061,27 +1269,30 @@ impl MoveDialog {
             .map(|e| tr!("field-error", label = label.as_str(), error = e))
     }
 
-    fn copy_row(&mut self, ui: &mut egui::Ui, state: &AppState) {
+    fn copy_row(&mut self, ui: &mut egui::Ui) {
         let label = tr!("sketch-move-copy");
         ui.label("");
         let mut copy = self.copy;
-        let free = !self.copy_locked(state);
+        let free = !self.copy_locked();
         if ui
             .add_enabled(free, egui::Checkbox::new(&mut copy, label))
             .on_disabled_hover_text(tr!("move-copy-locked"))
             .changed()
         {
-            self.set_copy(state, copy);
+            self.set_copy(copy);
         }
     }
 }
 
 /// Jetzige Lage des Fangpunkts `snap`.
 fn position_of(state: &AppState, snap: &SnapRef) -> Result<DVec3, Msg> {
+    frame_at(state, snap).map(|f| f.origin)
+}
+
+/// Lage und Achsen am Fangpunkt `snap`.
+fn frame_at(state: &AppState, snap: &SnapRef) -> Result<Frame, Msg> {
     let tol = &state.kernel.tolerance;
-    snap_frame(&state.document, snap, &solids(state), tol)
-        .map(|f| f.origin)
-        .map_err(|e| Msg::Raw(e.to_string()))
+    snap_frame(&state.document, snap, &solids(state), tol).map_err(|e| Msg::Raw(e.to_string()))
 }
 
 impl AppState {
