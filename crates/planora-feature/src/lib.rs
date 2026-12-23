@@ -22,6 +22,7 @@ mod extrude_thin;
 mod face_refs;
 pub mod formulas;
 pub mod georef;
+pub mod hole_profile;
 mod include;
 pub mod isocurves;
 pub mod isoparametric;
@@ -184,6 +185,9 @@ pub use ucs::{
 };
 // `ProjectError` bleibt im Modul (`surface_project::ProjectError`), damit es nicht mit
 // `planora_project::ProjectError` in Glob-Imports zusammenstößt.
+pub use hole_profile::{
+    HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile, profile_volume,
+};
 pub use sketch_display::SketchDisplay;
 pub use spun_profile::{SpunAxis, SpunError, SpunSelection, SpunSpec, spun_profile};
 pub use surface_project::{

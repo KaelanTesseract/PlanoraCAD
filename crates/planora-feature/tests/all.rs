@@ -80,6 +80,8 @@ mod formulas_ops;
 mod formulas_sketch;
 #[path = "georef.rs"]
 mod georef;
+#[path = "hole_profile.rs"]
+mod hole_profile;
 #[path = "include_3d.rs"]
 mod include_3d;
 #[path = "isocurve_model.rs"]

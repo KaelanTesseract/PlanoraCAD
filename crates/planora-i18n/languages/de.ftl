@@ -5610,3 +5610,7 @@ ucs-part-yz = YZ
 ucs-value-part = { $name }, { $part }
 ucs-part-failed = Dieses Benutzerkoordinatensystem ist nicht berechnet (Fehler, unterdrückt oder hinter der Verlaufsmarke).
 ucs-part-later = Dieses Benutzerkoordinatensystem steht im Verlauf nicht davor; wähle ein früheres.
+hole-error-size = Jedes Maß der Bohrung muss größer als 0 sein.
+hole-error-angle = Der Winkel der Bohrung liegt außerhalb des gültigen Bereichs.
+hole-error-counterbore-depth = Die Tiefe der Bohrung muss größer als die Tiefe der zylindrischen Senkung sein.
+hole-error-sink-diameter = Der Durchmesser der Senkung muss größer als der Durchmesser der Bohrung sein.

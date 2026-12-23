@@ -5629,3 +5629,7 @@ ucs-part-yz = YZ
 ucs-value-part = { $name }, { $part }
 ucs-part-failed = This user coordinate system is not computed (error, suppressed or behind the history marker).
 ucs-part-later = This user coordinate system does not come before it in the timeline; pick an earlier one.
+hole-error-size = Every size of the hole must be greater than 0.
+hole-error-angle = The angle of the hole is outside the valid range.
+hole-error-counterbore-depth = The hole depth must be greater than the counterbore depth.
+hole-error-sink-diameter = The counterbore or countersink diameter must be greater than the hole diameter.
