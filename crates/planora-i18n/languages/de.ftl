@@ -5642,9 +5642,14 @@ hole-error-thread-unknown = Das Gewinde „{ $designation }“ mit der Klasse �
 hole-error-taper-unknown = Das kegelige Gewinde „{ $designation }“ ist nicht in der Gewindebibliothek.
 hole-error-thread-length = Das Gewinde ist länger als die Bohrung tief ist.
 hole-error-thread-offset = Die Gewindelänge muss größer sein als Senktiefe und Gewindeversatz zusammen, und der Versatz darf nicht negativ sein.
+hole-error-not-cut = Die Bohrung lässt sich an keinem Körper schneiden. { $cause }
 hole-warning-missing = { $n ->
-    [one] 1 Bohrung fehlt: Ihr Skizzenpunkt ist gelöscht, oder ihre Wand berührt eine vorhandene Fläche nur tangential.
-   *[other] { $n } Bohrungen fehlen: Ihre Skizzenpunkte sind gelöscht, oder ihre Wände berühren vorhandene Flächen nur tangential.
+    [one] 1 Bohrung fehlt: Ihr Skizzenpunkt ist gelöscht, oder sie lässt sich am Körper nicht schneiden, etwa weil ihre Wand eine Fläche nur tangential berührt.
+   *[other] { $n } Bohrungen fehlen: Ihre Skizzenpunkte sind gelöscht, oder sie lassen sich am Körper nicht schneiden, etwa weil ihre Wand eine Fläche nur tangential berührt.
+}
+hole-warning-partial = { $n ->
+    [one] 1 Bohrung ist unvollständig: Sie lässt sich an einem der Körper nicht schneiden, etwa weil ihre Wand dort eine Fläche nur tangential berührt.
+   *[other] { $n } Bohrungen sind unvollständig: Sie lassen sich an einem der Körper nicht schneiden, etwa weil ihre Wand dort eine Fläche nur tangential berührt.
 }
 hole-field-diameter = Durchmesser
 hole-field-sink-diameter = Senkdurchmesser

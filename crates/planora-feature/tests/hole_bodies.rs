@@ -1,7 +1,8 @@
 //! Bohrung (TP 11, Task 7): Wahl der Körper, Warnung bei fehlenden Bohrungen, Gewindelänge und
 //! kosmetische Gewinde. Der Quader ist 60×60×40 mit einer Ecke im Ursprung, gebohrt wird von oben.
 
-use planora_feature::thread_library::{ThreadStandard, sizes};
+use planora_feature::planes::{AxisRef, PlaneDef, PlaneFeature, StdAxis};
+use planora_feature::thread_library::ThreadStandard;
 use planora_feature::*;
 use planora_i18n::tr;
 use planora_kernel::{Curve, Solid};
@@ -195,7 +196,9 @@ fn only_tangential_points_are_an_error() {
     let (mut d, s, ids) = zylinder(&[(25.0, 0.0), (-25.0, 0.0)]);
     let id = bohre(&mut d, bohrung(s, &ids));
     let e = fehler(&d, id);
-    assert!(e.contains(&tr!("extrude-no-target")), "{e}");
+    let reason = tr!("hole-error-not-cut", cause = "");
+    assert!(e.contains(reason.trim()), "{e}");
+    assert!(!e.contains(&tr!("extrude-no-target")), "{e}");
 }
 
 #[test]
@@ -239,8 +242,44 @@ fn a_body_the_kernel_cannot_cut_is_never_skipped_silently() {
     let id = bohre(&mut d, h);
     assert_ok(&d, id);
     assert_eq!(d.consumed_by(id), vec![erster(q)]);
-    assert_eq!(warnung(&d, id), fehlen(1));
+    // Sie fehlt nur dort, nicht ganz.
+    assert_eq!(warnung(&d, id), Some(tr!("hole-warning-partial", n = 1)));
     assert_volumen(&d, erster(z), PI * 625.0 * 40.0);
+
+    // Als fester Beteiligter gilt er nicht zusätzlich als „nicht berührt“.
+    d.update(id, |k| {
+        if let FeatureKind::Hole(h) = k {
+            h.participants = Participants::Fixed(vec![erster(q), erster(z)]);
+        }
+    })
+    .unwrap();
+    assert_ok(&d, id);
+    assert_eq!(warnung(&d, id), Some(tr!("hole-warning-partial", n = 1)));
+}
+
+#[test]
+fn a_hidden_body_that_cannot_be_cut_is_left_out_of_auto() {
+    let mut d = Document::new();
+    let q = quader(&mut d, 0.0, 40.0);
+    let z = d
+        .add_feature(
+            "Zylinder",
+            FeatureKind::Cylinder {
+                radius: 25.0,
+                height: 40.0,
+                origin: DVec3::new(30.0, 30.0, -40.0),
+            },
+        )
+        .unwrap();
+    let (s, ids) = skizze(&mut d, q, 40.0, &[(50.0, 30.0)]);
+    let mut h = bohrung(s, &ids);
+    h.extent = HoleExtent::All;
+    assert_eq!(default_participants(&d, &h, None), Participants::Auto);
+    blende(&mut d, erster(z), true);
+    h.participants = default_participants(&d, &h, None);
+    assert_eq!(h.participants, Participants::Fixed(vec![erster(q)]));
+    let id = bohre(&mut d, h);
+    assert_eq!(warnung(&d, id), None);
 }
 
 #[test]
@@ -481,6 +520,167 @@ fn only_bodies_the_hole_cuts_count_for_all() {
     assert_bereich((all[0].start, all[0].end), (0.0, 40.0));
 }
 
+/// Bohrt M10 „Alle“ am ersten Punkt von `s`; ohne `range` volle Länge.
+fn alle_mit_gewinde(
+    d: &mut Document,
+    s: FeatureId,
+    ids: &[PointId],
+    range: Option<(f64, f64)>,
+) -> FeatureId {
+    let mut h = bohrung(s, ids);
+    h.extent = HoleExtent::All;
+    h.tap = m10(range);
+    bohre(d, h)
+}
+
+#[test]
+fn all_ends_at_the_last_exit_of_the_hole_not_at_the_far_end_of_the_body() {
+    // Winkel: Flansch 10 dick, Schenkel 60 hoch neben der Bohrung.
+    let winkel = |range| {
+        let mut d = Document::new();
+        let flansch = quader(&mut d, 30.0, 10.0);
+        let schenkel = d
+            .add_feature(
+                "Schenkel",
+                FeatureKind::Box {
+                    size: DVec3::new(10.0, 60.0, 60.0),
+                    origin: DVec3::new(0.0, 0.0, -20.0),
+                },
+            )
+            .unwrap();
+        let w = d
+            .add_feature(
+                "Winkel",
+                FeatureKind::Boolean {
+                    target: erster(flansch),
+                    tool: erster(schenkel),
+                    op: planora_kernel::BoolOp::Union,
+                },
+            )
+            .unwrap();
+        let (s, ids) = skizze(&mut d, w, 40.0, &[(40.0, 30.0)]);
+        let id = alle_mit_gewinde(&mut d, s, &ids, range);
+        (d, id)
+    };
+    let (d, id) = winkel(None);
+    assert_ok(&d, id);
+    let all = cosmetic_threads(&d);
+    assert_eq!(all.len(), 1);
+    assert_bereich((all[0].start, all[0].end), (0.0, 10.0));
+    let (d, id) = winkel(Some((10.0, 0.0)));
+    assert_ok(&d, id);
+    let (d, id) = winkel(Some((11.0, 0.0)));
+    assert!(fehler(&d, id).contains(&tr!("hole-error-thread-length")));
+}
+
+#[test]
+fn all_from_a_tilted_plane_ends_at_the_lowest_point_of_the_exit() {
+    let schraeg = |range| {
+        let mut d = Document::new();
+        quader(&mut d, 0.0, 40.0);
+        let p = d
+            .add_feature(
+                "Ebene 1",
+                FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle {
+                    axis: AxisRef::Standard(StdAxis::X),
+                    angle: 30.0,
+                })),
+            )
+            .unwrap();
+        let mut sketch = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+        let at = sketch.add_point(30.0, 30.0).unwrap();
+        let s = d
+            .add_feature(
+                "Skizze 1",
+                FeatureKind::Sketch(SketchFeature {
+                    sketch,
+                    plane: SketchPlane::OnPlane(p),
+                    copies: vec![],
+                    formulas: Default::default(),
+                    text_formulas: Default::default(),
+                }),
+            )
+            .unwrap();
+        assert_ok(&d, s);
+        let id = alle_mit_gewinde(&mut d, s, &[at], range);
+        (d, id)
+    };
+    let (d, id) = schraeg(None);
+    assert_ok(&d, id);
+    let [t] = cosmetic_threads(&d)[..] else {
+        panic!("ein Gewinde erwartet");
+    };
+    // Der Austritt liegt im Boden z = 0; die Wand reicht um r·tan über die Achse hinaus.
+    assert!(t.dir.z < 0.0 && t.origin.z > 0.0, "{t:?}");
+    let HoleTap::Tapped { thread, .. } = m10(None) else {
+        unreachable!()
+    };
+    let tan = (1.0 - t.dir.z * t.dir.z).sqrt() / -t.dir.z;
+    let exit = t.origin.z / -t.dir.z + thread.dims.minor / 2.0 * tan;
+    assert_bereich((t.start, t.end), (0.0, exit));
+    let (d, id) = schraeg(Some((exit - 0.01, 0.0)));
+    assert_ok(&d, id);
+    let (d, id) = schraeg(Some((exit + 0.01, 0.0)));
+    assert!(fehler(&d, id).contains(&tr!("hole-error-thread-length")));
+}
+
+#[test]
+fn stacked_bodies_share_the_thread_at_their_border() {
+    let stapel = |tap: HoleTap| {
+        let mut d = Document::new();
+        quader(&mut d, -10.0, 10.0);
+        let q = quader(&mut d, 0.0, 40.0);
+        let (s, ids) = skizze(&mut d, q, 40.0, &[(30.0, 30.0)]);
+        let mut h = bohrung(s, &ids);
+        h.extent = HoleExtent::All;
+        h.tap = tap;
+        let id = bohre(&mut d, h);
+        assert_ok(&d, id);
+        let mut all = cosmetic_threads(&d);
+        all.sort_by(|a, b| a.start.total_cmp(&b.start));
+        all
+    };
+    let bereiche = |range| -> Vec<(f64, f64)> {
+        stapel(m10(range))
+            .iter()
+            .map(|t| (t.start, t.end))
+            .collect()
+    };
+    let full = bereiche(None);
+    assert_eq!(full.len(), 2);
+    assert_bereich(full[0], (0.0, 40.0));
+    assert_bereich(full[1], (40.0, 50.0));
+    let part = bereiche(Some((45.0, 5.0)));
+    assert_eq!(part.len(), 2);
+    assert_bereich(part[0], (5.0, 40.0));
+    assert_bereich(part[1], (40.0, 45.0));
+    let upper = bereiche(Some((30.0, 0.0)));
+    assert_eq!(upper.len(), 1);
+    assert_bereich(upper[0], (0.0, 30.0));
+}
+
+#[test]
+fn a_tapered_thread_keeps_its_cone_across_a_border() {
+    // Oben 5 mm, darunter 40 mm: Der Kegel läuft über die Grenze.
+    let mut d = Document::new();
+    quader(&mut d, 0.0, 40.0);
+    let q = quader(&mut d, 40.0, 5.0);
+    let (s, ids) = skizze(&mut d, q, 45.0, &[(30.0, 30.0)]);
+    let mut h = bohrung(s, &ids);
+    h.tap = HoleTap::tapered(ThreadStandard::RcTaper, "Rc 1/4").unwrap();
+    let id = bohre(&mut d, h);
+    assert_ok(&d, id);
+    let mut all = cosmetic_threads(&d);
+    all.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let [a, b] = all[..] else {
+        panic!("zwei Gewinde erwartet");
+    };
+    assert_bereich((a.start, a.end), (0.0, 5.0));
+    assert!((b.start - 5.0).abs() < 1e-6 && b.end > 5.0);
+    // Kegel 1:16 auf den Durchmesser.
+    assert!((a.radius - b.radius - 5.0 / 32.0).abs() < 1e-9);
+}
+
 #[test]
 fn an_offset_that_leaves_no_thread_is_an_error() {
     let text = |shape: HoleShape, range: (f64, f64)| {
@@ -509,7 +709,7 @@ fn an_offset_that_leaves_no_thread_is_an_error() {
 // --- Kosmetische Gewinde --------------------------------------------------------------------
 
 #[test]
-fn a_cosmetic_thread_carries_the_library_dimensions() {
+fn a_cosmetic_thread_lies_on_the_wall_of_the_hole() {
     let (d, id) = mitte(|h| h.tap = m10(Some((15.0, 5.0))));
     let [t] = cosmetic_threads(&d)[..] else {
         panic!("ein Gewinde erwartet");
@@ -520,7 +720,7 @@ fn a_cosmetic_thread_carries_the_library_dimensions() {
     assert_eq!((t.feature, t.body), (id, erster(id)));
     assert!(t.origin.distance(DVec3::new(30.0, 30.0, 40.0)) < 1e-9);
     assert!(t.dir.distance(-DVec3::Z) < 1e-9);
-    assert_eq!((t.radius, t.pitch), (dims.major / 2.0, 1.5));
+    assert_eq!((t.radius, t.pitch), (dims.minor / 2.0, 1.5));
     assert_eq!((t.half_angle, t.right_handed), (0.0, false));
 }
 
@@ -546,13 +746,9 @@ fn a_tapered_thread_runs_over_its_useful_length_at_most_to_the_shoulder() {
     assert_bereich((t.start, t.end), (0.0, dims.useful_length));
     assert_eq!((t.half_angle, t.pitch), (dims.half_angle, dims.pitch));
     assert!(t.right_handed);
-    // An der Lehrebene hat das Gewinde den Nenndurchmesser.
-    let nominal = sizes(ThreadStandard::RcTaper)
-        .iter()
-        .find(|s| s.label == "1/4")
-        .unwrap()
-        .nominal;
-    assert!((t.radius - nominal / 2.0).abs() < 2e-3, "{}", t.radius);
+    // Radius der Wand am Beginn: Kernloch am Ende der nutzbaren Länge, Kegel 1:16.
+    let wall = dims.drill / 2.0 + dims.useful_length / 32.0;
+    assert!((t.radius - wall).abs() < 1e-9, "{}", t.radius);
 
     let sunk = gewinde(
         HoleShape::Counterbore {

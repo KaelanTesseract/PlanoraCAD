@@ -37,13 +37,19 @@ pub(crate) struct Combined {
     pub piece_keys: Vec<BodyKey>,
     /// Warnung bei festen Beteiligten, die das Werkzeug nicht berührt.
     pub warning: Option<String>,
-    /// Beim Ausschneiden: Nummern der Werkzeuge, die einen Beteiligten nur gekrümmt tangential
-    /// berühren und dort nichts wegnehmen (je Körper ein Eintrag; andere Körper können sie
-    /// geschnitten haben). Nur die Bohrung wertet sie aus.
-    pub tangent_tools: Vec<usize>,
-    /// Nummern der Werkzeuge, deren Schnitt mit einem Beteiligten keinen gültigen Körper ergibt,
-    /// weil sich beide zu knapp berühren; nur mit [`Refused::Skip`], sonst ist das ein Fehler.
-    pub refused_tools: Vec<usize>,
+    /// Beim Ausschneiden: Werkzeuge, die einen Körper nur gekrümmt tangential berühren, und mit
+    /// [`Refused::Skip`] alle, deren Schnitt mit ihm sonst scheitert. Nur die Bohrung wertet
+    /// sie aus.
+    pub tangent_tools: Vec<Uncut>,
+}
+
+/// Ein Körper, den ein Werkzeug nicht schneiden konnte; er bleibt dort, wie er ist.
+#[derive(Clone, Debug)]
+pub(crate) struct Uncut {
+    /// Nummer des Werkzeugs.
+    pub tool: usize,
+    pub body: BodyRef,
+    pub cause: FeatureError,
 }
 
 /// Was gilt, wenn ein Schnitt wegen zu knapper Berührung keinen gültigen Körper ergibt, etwa eine
@@ -53,7 +59,8 @@ pub(crate) struct Combined {
 pub(crate) enum Refused {
     /// Fehler des Features (Extrudieren, Drehen).
     Error,
-    /// Das Werkzeug lässt diesen Körper aus und steht in [`Combined::refused_tools`] (Bohrung).
+    /// Das Werkzeug lässt diesen Körper aus und steht in [`Combined::tangent_tools`] (Bohrung).
+    /// Schneidet dann keines, ist auch das kein Fehler, solange dort ein Grund steht.
     Skip,
 }
 
@@ -224,7 +231,12 @@ pub fn extrude_touched_bodies(
     };
     Ok(visible
         .into_iter()
-        .filter(|r| probe.participants.contains(r) || probe.absorbed.contains(r))
+        .filter(|r| {
+            probe.participants.contains(r)
+                || probe.absorbed.contains(r)
+                // Berührt, aber nicht schneidbar: gehört bei der Bohrung zur Auswahl dazu.
+                || refused == Refused::Skip && probe.tangent_tools.iter().any(|u| u.body == *r)
+        })
         .collect())
 }
 
@@ -312,7 +324,6 @@ pub(crate) fn combine_with(
                 piece_keys: Vec::new(),
                 warning: None,
                 tangent_tools: Vec::new(),
-                refused_tools: Vec::new(),
             });
         }
         BodyOp::Join => BoolOp::Union,
@@ -356,17 +367,23 @@ pub(crate) fn combine_with(
     // Je Kandidat das Ergebnis, falls ein Werkzeug ihn wirklich berührt.
     let mut results: Vec<Outcome> = Vec::with_capacity(candidates.len());
     let mut united: Option<Solid> = None;
-    let mut tangent_tools: Vec<usize> = Vec::new();
-    let mut refused_tools: Vec<usize> = Vec::new();
+    let mut tangent_tools: Vec<Uncut> = Vec::new();
     match bool_op {
         BoolOp::Difference => {
-            'candidate: for (_, s, hull) in &candidates {
+            'candidate: for (r, s, hull) in &candidates {
                 let mut current: Option<Solid> = None;
                 for (i, (t, th)) in tools.iter().zip(&tool_hulls).enumerate() {
                     if !hull.meets(th) {
                         continue;
                     }
                     let before = current.as_ref().unwrap_or(s);
+                    let mut uncut = |cause: FeatureError| {
+                        tangent_tools.push(Uncut {
+                            tool: i,
+                            body: *r,
+                            cause,
+                        })
+                    };
                     let cut = match kernel.boolean(before, t, BoolOp::Difference) {
                         Ok(cut) => cut,
                         // Ganz verschluckt: berührt und entfernt (Handtest F2).
@@ -375,12 +392,12 @@ pub(crate) fn combine_with(
                             continue 'candidate;
                         }
                         // Gekrümmt tangential: nichts weggenommen, keine Berührung.
-                        Err(BooleanError::AmbiguousContact) => {
-                            tangent_tools.push(i);
+                        Err(e @ BooleanError::AmbiguousContact) => {
+                            uncut(boolean_error(before, t, &e));
                             continue;
                         }
-                        Err(BooleanError::ResultInvalid(_)) if refused == Refused::Skip => {
-                            refused_tools.push(i);
+                        Err(e @ BooleanError::ResultInvalid(_)) if refused == Refused::Skip => {
+                            uncut(boolean_error(before, t, &e));
                             continue;
                         }
                         Err(e) => return Err(boolean_error(before, t, &e)),
@@ -393,9 +410,7 @@ pub(crate) fn combine_with(
                     match check_volume(doc, BoolOp::Difference, before, t, &cut) {
                         Ok(()) => current = Some(cut),
                         // An der Berührlinie entartet, das Ergebnis lässt sich nicht vernetzen.
-                        Err(FeatureError::Kernel(_)) if refused == Refused::Skip => {
-                            refused_tools.push(i);
-                        }
+                        Err(e @ FeatureError::Kernel(_)) if refused == Refused::Skip => uncut(e),
                         Err(e) => return Err(e),
                     }
                 }
@@ -484,11 +499,18 @@ pub(crate) fn combine_with(
     let mut extra: Vec<Solid> = Vec::new();
     let mut piece_keys: Vec<BodyKey> = Vec::new();
     let mut untouched: Vec<String> = Vec::new();
+    let mut unchanged = 0;
+    let skipped =
+        |r: &BodyRef| refused == Refused::Skip && tangent_tools.iter().any(|u| u.body == *r);
     for ((r, s, _), result) in candidates.iter().zip(results) {
         let solid = match result {
             Outcome::Untouched if auto => continue,
             Outcome::Untouched => {
-                untouched.push(doc.body_display_name(*r).unwrap_or_default());
+                unchanged += 1;
+                // Ein nicht schneidbarer Körper ist berührt; dafür steht er in `tangent_tools`.
+                if !skipped(r) {
+                    untouched.push(doc.body_display_name(*r).unwrap_or_default());
+                }
                 slots.push(*r);
                 bodies.push((*s).clone());
                 continue;
@@ -537,7 +559,8 @@ pub(crate) fn combine_with(
             extra.push(piece);
         }
     }
-    if bool_op != BoolOp::Union && untouched.len() == slots.len() && absorbed.is_empty() {
+    let has_reason = refused == Refused::Skip && !tangent_tools.is_empty();
+    if bool_op != BoolOp::Union && unchanged == slots.len() && absorbed.is_empty() && !has_reason {
         return Err(no_target());
     }
     bodies.extend(extra);
@@ -556,7 +579,6 @@ pub(crate) fn combine_with(
         piece_keys,
         warning,
         tangent_tools,
-        refused_tools,
     })
 }
 

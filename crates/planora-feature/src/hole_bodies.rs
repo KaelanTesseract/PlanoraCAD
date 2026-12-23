@@ -52,8 +52,8 @@ fn on_view(doc: &Document, r: BodyRef) -> bool {
 }
 
 /// Zieht die Bohrungen von den Beteiligten ab; `visible` sind die Körper vor dem Feature `id`.
-/// Eine Bohrung, die wegen eines gelöschten Punkts oder einer tangentialen Berührung fehlt, ist
-/// eine Warnung, solange eine andere schneidet.
+/// Eine Bohrung, die wegen eines gelöschten Punkts oder eines gescheiterten Schnitts ganz oder an
+/// einem Körper fehlt, ist eine Warnung, solange überhaupt etwas geschnitten wird.
 pub(crate) fn compute(
     doc: &Document,
     kernel: &AnalyticKernel,
@@ -73,24 +73,42 @@ pub(crate) fn compute(
         false,
         Refused::Skip,
     )?;
+    // Schneidet diese Bohrung einen Körper?
+    let cuts = |key| {
+        let mut bodies = combined.bodies.iter();
+        bodies.any(|s| hole_face(s, id, key, None).is_some())
+    };
+    if let Some(first) = combined.tangent_tools.first()
+        && combined.absorbed.is_empty()
+        && !drills.all.iter().any(|d| cuts(d.key))
+    {
+        let cause = match &first.cause {
+            FeatureError::Kernel(text) => text.clone(),
+            other => other.to_string(),
+        };
+        return Err(FeatureError::InvalidInput(tr!(
+            "hole-error-not-cut",
+            cause = cause
+        )));
+    }
     hole_thread::check(doc, id, h, &drills, &combined.bodies)?;
 
-    let tangential = drills.all.iter().enumerate().filter(|(i, d)| {
-        // Ein abgelehnter Schnitt fehlt immer; eine bloße Berührung nur, wenn die Bohrung auch
-        // sonst nichts geschnitten hat.
-        combined.refused_tools.contains(i)
-            || combined.tangent_tools.contains(i)
-                && !combined
-                    .bodies
-                    .iter()
-                    .any(|s| hole_face(s, id, d.key, None).is_some())
-    });
-    let missing = drills.missing + tangential.count();
-    let warnings: Vec<String> = (missing > 0)
-        .then(|| tr!("hole-warning-missing", n = missing))
-        .into_iter()
-        .chain(combined.warning)
-        .collect();
+    // Nicht geschnitten: an einem von mehreren Körpern oder ganz.
+    let failed = drills
+        .all
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| combined.tangent_tools.iter().any(|u| u.tool == *i));
+    let (partial, whole): (Vec<_>, Vec<_>) = failed.partition(|(_, d)| cuts(d.key));
+    let (partial, missing) = (partial.len(), drills.missing + whole.len());
+    let warnings: Vec<String> = [
+        (missing > 0).then(|| tr!("hole-warning-missing", n = missing)),
+        (partial > 0).then(|| tr!("hole-warning-partial", n = partial)),
+        combined.warning,
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     Ok(Computed {
         bodies: combined.bodies,
         warning: (!warnings.is_empty()).then(|| warnings.join("; ")),

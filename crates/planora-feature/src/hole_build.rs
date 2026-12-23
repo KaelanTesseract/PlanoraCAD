@@ -472,7 +472,7 @@ fn nearest(hits: &[f64], linear: f64) -> Result<f64, FeatureError> {
 }
 
 /// Größte Tiefe der Hüllen `bounds` ab der Ebene von `frame` in Bohrrichtung.
-pub(crate) fn far_depth(bounds: &[(DVec3, DVec3)], frame: &Frame) -> f64 {
+fn far_depth(bounds: &[(DVec3, DVec3)], frame: &Frame) -> f64 {
     bounds
         .iter()
         .map(|(lo, hi)| {
@@ -488,16 +488,26 @@ fn face_role(key: HoleKey, zone: &str) -> String {
     format!("Bohrung {key} {zone}")
 }
 
-/// Erste Fläche von `s`, die die Bohrung `key` des Features `id` dort hinterlassen hat; mit `zone`
-/// nur eine Fläche dieses Teils.
+/// Erste Fläche aus [`hole_faces`].
 pub(crate) fn hole_face(
     s: &Solid,
     id: FeatureId,
     key: HoleKey,
     zone: Option<HoleZone>,
 ) -> Option<&Face> {
+    hole_faces(s, id, key, zone).next()
+}
+
+/// Flächen von `s`, die die Bohrung `key` des Features `id` dort hinterlassen hat; mit `zone` nur
+/// die Flächen dieses Teils.
+pub(crate) fn hole_faces(
+    s: &Solid,
+    id: FeatureId,
+    key: HoleKey,
+    zone: Option<HoleZone>,
+) -> impl Iterator<Item = &Face> {
     let wanted = face_role(key, zone.map_or("", zone_name));
-    s.faces.iter().map(|(_, f)| f).find(|f| {
+    s.faces.iter().map(|(_, f)| f).filter(move |f| {
         f.tag.as_ref().is_some_and(|t| {
             t.origin == id.0
                 && match zone {

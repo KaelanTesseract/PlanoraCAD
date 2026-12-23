@@ -5661,9 +5661,14 @@ hole-error-thread-unknown = The thread "{ $designation }" with class "{ $class }
 hole-error-taper-unknown = The taper thread "{ $designation }" is not in the thread library.
 hole-error-thread-length = The thread is longer than the hole is deep.
 hole-error-thread-offset = The thread length must be greater than the recess depth and the thread offset together, and the offset must not be negative.
+hole-error-not-cut = The hole cannot be cut into any body. { $cause }
 hole-warning-missing = { $n ->
-    [one] 1 hole is missing: its sketch point was deleted, or its wall only touches an existing face tangentially.
-   *[other] { $n } holes are missing: their sketch points were deleted, or their walls only touch existing faces tangentially.
+    [one] 1 hole is missing: its sketch point was deleted, or the body cannot be cut there, for example because the hole wall only touches a face tangentially.
+   *[other] { $n } holes are missing: their sketch points were deleted, or the body cannot be cut there, for example because the hole wall only touches a face tangentially.
+}
+hole-warning-partial = { $n ->
+    [one] 1 hole is incomplete: one of the bodies cannot be cut there, for example because the hole wall only touches a face tangentially.
+   *[other] { $n } holes are incomplete: one of the bodies cannot be cut there, for example because the hole wall only touches a face tangentially.
 }
 hole-field-diameter = Diameter
 hole-field-sink-diameter = Counterbore/Countersink Diameter
