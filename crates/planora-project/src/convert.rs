@@ -278,7 +278,8 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     }
 }
 /// Braucht der Stand Format 44? Ein Schritt aus TP 9, der Körper bewegt, kopiert oder entfernt,
-/// auch unterdrückt oder hinter dem Marker. Gegenstück beim Lesen: [`has_body_step_44`].
+/// auch unterdrückt oder hinter dem Marker. [`decode_version`] prüft damit auch gelesene Dateien:
+/// Eine Liste für beide Richtungen.
 pub fn needs_format_44(s: &Snapshot) -> bool {
     s.features.iter().any(|f| {
         matches!(
@@ -286,18 +287,6 @@ pub fn needs_format_44(s: &Snapshot) -> bool {
             FeatureKind::MoveBodies(_)
                 | FeatureKind::CopyBodies(_)
                 | FeatureKind::RemoveBody { .. }
-        )
-    })
-}
-
-/// Steht in der Datei ein Schritt aus TP 9 (Gegenstück zu [`needs_format_44`])?
-fn has_body_step_44(file: &VersionFile) -> bool {
-    file.features.iter().any(|f| {
-        matches!(
-            f.art,
-            KindDto::KoerperVerschieben { .. }
-                | KindDto::KoerperKopieren { .. }
-                | KindDto::KoerperEntfernen { .. }
         )
     })
 }
@@ -4318,7 +4307,9 @@ fn motion_to(m: &Motion) -> BewegungDto {
             rotation,
             translation,
         } => BewegungDto::Frei {
-            drehung: rotation.to_array(),
+            // Gespeichert wird nach derselben Regel wie beim Lesen, sonst läse sich eine
+            // nicht normierte Drehung nicht mehr.
+            drehung: near_unit(*rotation).to_array(),
             versatz: v3(*translation),
         },
         Motion::Translate { space, delta } => BewegungDto::Versatz {
@@ -4399,8 +4390,7 @@ fn motion_from(origin: &str, name: &str, d: &BewegungDto) -> Result<Motion> {
     })
 }
 
-/// Freie Drehung aus vier Zahlen: Länge 1 ± 1e-6, sonst Fehler. Normiert wird nur bei mehr als
-/// Rundungsabweichung, damit erneutes Speichern dieselben Bytes schreibt.
+/// Freie Drehung aus vier Zahlen: Länge 1 ± 1e-6, sonst Fehler, dann [`near_unit`].
 fn rotation_from(origin: &str, name: &str, q: [f64; 4]) -> Result<DQuat> {
     let rotation = DQuat::from_array(q);
     let length = rotation.length();
@@ -4414,11 +4404,17 @@ fn rotation_from(origin: &str, name: &str, q: [f64; 4]) -> Result<DQuat> {
             ),
         ));
     }
-    Ok(if (length - 1.0).abs() > 1e-12 {
-        rotation.normalize()
+    Ok(near_unit(rotation))
+}
+
+/// Normiert nur bei mehr als Rundungsabweichung, damit erneutes Speichern dieselben Bytes
+/// schreibt.
+fn near_unit(q: DQuat) -> DQuat {
+    if (q.length() - 1.0).abs() > 1e-12 {
+        q.normalize()
     } else {
-        rotation
-    })
+        q
+    }
 }
 
 fn space_to(s: Space) -> RaumDto {
@@ -8478,17 +8474,6 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             ),
         ));
     }
-    // Schritte, die Körper bewegen, kopieren oder entfernen, in einer Datei vor Format 44 ebenso.
-    if file.format < 44 && has_body_step_44(&file) {
-        return Err(ProjectError::corrupt(
-            origin,
-            tr!(
-                "proj-since-format",
-                what = tr!("proj-l-body-steps"),
-                format = "44"
-            ),
-        ));
-    }
     // Benutzerkoordinatensysteme, Bezüge auf ihre Kinder und deren Augen in einer Datei vor
     // Format 41 ebenso.
     if file.format < 41 && has_ucs_41_data(&file) {
@@ -8721,7 +8706,7 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             ),
         ));
     }
-    Ok(Snapshot {
+    let snapshot = Snapshot {
         features,
         marker: file.marker,
         next_id: file.naechste_id,
@@ -8745,7 +8730,20 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         selection_sets,
         views,
         plugin_sections,
-    })
+    };
+    // Schritte aus Format 44 in einer älteren Datei: erst am fertigen Stand geprüft, damit es nur
+    // die eine Liste in [`needs_format_44`] gibt.
+    if file.format < 44 && needs_format_44(&snapshot) {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-body-steps"),
+                format = "44"
+            ),
+        ));
+    }
+    Ok(snapshot)
 }
 
 /// Verweise der Plug-in-Abschnitte für die Versionsdatei: ein geladener Abschnitt mit dem Namen

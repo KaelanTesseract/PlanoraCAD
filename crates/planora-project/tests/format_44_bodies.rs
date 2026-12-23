@@ -5,6 +5,7 @@
 use planora_drawing::BodyKey;
 use planora_feature::planes::{AxisRef, PointRef, StdAxis};
 use planora_feature::*;
+use planora_i18n::tr;
 use planora_kernel::Surface;
 use planora_math::{DQuat, DVec3, Tolerance};
 use planora_project::{
@@ -256,8 +257,10 @@ fn format_43_with_a_new_step_is_rejected() {
             v["format"] = format.into();
             let got = decode_version(&v.to_string(), "v");
             match got {
-                Err(e @ ProjectError::Corrupt { .. }) => {
-                    assert!(e.to_string().contains("44"), "{e}");
+                Err(ProjectError::Corrupt { msg, .. }) => {
+                    let what = tr!("proj-l-body-steps");
+                    let want = tr!("proj-since-format", what = what, format = "44");
+                    assert_eq!(msg, want, "{which}/{format}");
                 }
                 other => panic!("{which}/{format}: {other:?}"),
             }
@@ -346,4 +349,31 @@ fn a_nearly_unit_rotation_is_normalised_on_reading() {
     let text = encode_version(&snap).unwrap();
     let again = decode_version(&text, "v").unwrap();
     assert_eq!(encode_version(&again).unwrap(), text);
+}
+
+/// Der Kern nimmt jede Drehung ungleich null an; gespeichert wird sie normiert, sonst ließe
+/// sich die Datei nicht mehr öffnen.
+#[test]
+fn a_rotation_of_length_two_is_saved_normalised() {
+    let mut d = Document::new();
+    let a = add_box(&mut d, "A", 10.0);
+    let unit = DQuat::from_axis_angle(DVec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
+    let motion = Motion::Free {
+        rotation: unit * 2.0,
+        translation: DVec3::X,
+    };
+    let id = d.add_feature("Verschieben 1", moved(&[a], motion)).unwrap();
+    let pose = |d: &Document| -> Vec<DVec3> {
+        let solid = d.body(body(id)).unwrap();
+        solid.vertices.iter().map(|(_, v)| v.point).collect()
+    };
+    let text = encode_version(&d.snapshot()).unwrap();
+    let back = decode_version(&text, "v").unwrap();
+    assert_eq!(encode_version(&back).unwrap(), text);
+    let loaded = Document::from_snapshot(back, 0.05).unwrap();
+    let (want, got) = (pose(&d), pose(&loaded));
+    assert_eq!(want.len(), got.len());
+    for (w, g) in want.iter().zip(&got) {
+        assert!(w.distance(*g) < 1e-9, "{w} {g}");
+    }
 }
