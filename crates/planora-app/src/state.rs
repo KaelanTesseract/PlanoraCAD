@@ -548,6 +548,12 @@ pub struct AppState {
     /// Winkelgriffe des Fensters „Drehen“ ([`crate::revolve_grip`]); die Vorschau teilt sich das
     /// Fenster mit `extrude_preview`.
     pub revolve_grip: Option<crate::revolve_grip::RevolveGrips>,
+    /// Griffe des Fensters „Bohrung“ ([`crate::hole_grip`]).
+    pub hole_grip: Option<crate::hole_grip::HoleGrips>,
+    /// Punktwahl des Fensters „Bohrung“ ([`crate::hole_pick`]); gilt nur zusammen mit `plane_pick`.
+    pub hole_pick: Option<crate::hole_pick::HolePick>,
+    /// Wo die gewählte Fläche angeklickt wurde ([`crate::hole_pick::FaceClick`]).
+    pub face_click: Option<crate::hole_pick::FaceClick>,
     /// Zuletzt benutzte Werte des Fensters „Bohrung“ in dieser Sitzung (weder im Dokument noch in
     /// den Einstellungen).
     pub hole_last: Option<crate::hole_dialog::HoleValues>,
@@ -1767,6 +1773,9 @@ impl AppState {
             extrude_view_pick: false,
             extrude_grip: None,
             revolve_grip: None,
+            hole_grip: None,
+            hole_pick: None,
+            face_click: None,
             hole_last: None,
             ucs_grip: None,
             extrude_preview: None,

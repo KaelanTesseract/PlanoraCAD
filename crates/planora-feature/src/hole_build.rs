@@ -15,7 +15,7 @@ use crate::hole::{
     HoleEdge, HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap, HoleTarget,
 };
 use crate::hole_profile::{HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile};
-use crate::model::{BodyRef, Document, FeatureId};
+use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
 use crate::planes::{
     PARALLEL_SIN, PlaneBase, base_turn_normal, resolve_plane_base, resolve_point,
     sketch_turn_normal,
@@ -578,6 +578,19 @@ pub(crate) fn tools(
     visible: &[BodyRef],
 ) -> Result<Vec<Solid>, FeatureError> {
     tools_of_drills(doc, kernel, id, &drills(doc, kernel, h, visible)?)
+}
+
+/// Die Werkzeugkörper der berechneten Bohrung `id`, je Bohrung einer (für die Vorschau).
+pub fn hole_tools(doc: &Document, id: FeatureId) -> Result<Vec<Solid>, FeatureError> {
+    let Some(FeatureKind::Hole(h)) = doc.feature(id).map(|f| &f.kind) else {
+        return Err(FeatureError::UnknownFeature);
+    };
+    let before: Vec<BodyRef> = doc
+        .visible_bodies_before(id)
+        .iter()
+        .map(|v| v.body)
+        .collect();
+    tools(doc, &doc.kernel, id, h, &before)
 }
 
 pub(crate) fn tools_of_drills(

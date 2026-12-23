@@ -1,0 +1,658 @@
+//! Fenster „Bohrung“ (TP 11, Task 12, Spec §3 und §6): Vorauswahl, Wahl von Fläche, Punkt,
+//! Skizzenpunkten, Bezugskanten und Ziel in der Ansicht, Griffe und Vorschau. Mit echten Klicks in
+//! die Ansicht; das Fenster selbst zeichnet `hole_dialog.rs`. Bilder bei 1920×1080.
+
+mod common;
+
+use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2};
+use planora_app::extrude_grip::Pointer;
+use planora_app::hole_dialog::{
+    HoleExtentKind, HoleField, HoleForm, HolePlacementKind, HoleTapKind,
+};
+use planora_app::hole_grip::{self, DEPTH, DIAMETER};
+use planora_app::hole_state::HoleSpec;
+use planora_app::plane_dialog::PlaneClick;
+use planora_app::selection::SelectMode;
+use planora_app::state::AppState;
+use planora_app::{fonts, viewport};
+use planora_feature::planes::{PlaneBase, PlaneDef, PointRef};
+use planora_feature::*;
+use planora_i18n::tr;
+use planora_math::{DVec2, DVec3};
+use planora_render::{OrbitCamera, Pick};
+use planora_sketch::model::PointId;
+
+const SCREEN: Rect = Rect {
+    min: pos2(0.0, 0.0),
+    max: pos2(1920.0, 1080.0),
+};
+const VIEW: glam::Vec2 = glam::Vec2::new(1920.0, 1080.0);
+
+// ---- Hilfen ---------------------------------------------------------------------------------
+
+/// Zustand mit Fenster; ein Bild läuft wie [`HoleForm::show`] ohne dessen Zeichnung.
+struct Rig {
+    ctx: egui::Context,
+    s: AppState,
+    f: HoleForm,
+}
+
+/// Quader 60×60×40, in x und y mittig um den Ursprung, Ansicht schräg von oben.
+fn quader() -> AppState {
+    planora_i18n::set_global(planora_i18n::german());
+    let mut s = AppState::new();
+    let kind = FeatureKind::Box {
+        size: DVec3::new(60.0, 60.0, 40.0),
+        origin: DVec3::new(-30.0, -30.0, 0.0),
+    };
+    s.document.add_feature("Quader", kind).unwrap();
+    s.refresh();
+    s.set_selection(None);
+    look(&mut s);
+    s
+}
+
+fn look(s: &mut AppState) {
+    let target = glam::Vec3::new(0.0, 0.0, 40.0);
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(target, 200.0, OrbitCamera::DEFAULT_YAW, 1.2);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
+    // Das erste Bild stellt die Projektion ein; erst danach stimmen berechnete Klickorte.
+    view_frame(&context(), s, vec![]);
+}
+
+fn context() -> egui::Context {
+    let c = egui::Context::default();
+    c.set_fonts(fonts::definitions());
+    c
+}
+
+fn screen(s: &AppState, p: DVec3) -> Pos2 {
+    let v = s.camera().project(p.as_vec3(), VIEW).expect("im Bild");
+    pos2(v.x, v.y)
+}
+
+fn view_frame(ctx: &egui::Context, s: &mut AppState, events: Vec<Event>) {
+    let raw = egui::RawInput {
+        screen_rect: Some(SCREEN),
+        events,
+        ..Default::default()
+    };
+    let out = ctx.run_ui(raw, |ui| viewport::show_in(ui, s, None));
+    out.drop_without_applying_deltas();
+}
+
+fn click_events(p: Pos2) -> [Vec<Event>; 3] {
+    let button = |pressed| Event::PointerButton {
+        pos: p,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    [
+        vec![Event::PointerMoved(p)],
+        vec![button(true)],
+        vec![button(false)],
+    ]
+}
+
+impl Rig {
+    fn new(s: AppState) -> Rig {
+        let f = HoleForm::new_create(&s);
+        Rig::with(s, f)
+    }
+
+    fn with(s: AppState, f: HoleForm) -> Rig {
+        let mut rig = Rig {
+            ctx: context(),
+            s,
+            f,
+        };
+        rig.window();
+        rig
+    }
+
+    fn window(&mut self) {
+        self.f.take_clicks(&mut self.s);
+        self.f.take_grip(&mut self.s);
+        self.f.publish(&mut self.s);
+        self.f.publish_grip(&mut self.s);
+        self.f.sync_preview(&mut self.s);
+    }
+
+    fn click(&mut self, p: DVec3) {
+        let at = screen(&self.s, p);
+        self.click_px(at);
+    }
+
+    fn click_px(&mut self, at: Pos2) {
+        for e in click_events(at) {
+            view_frame(&self.ctx, &mut self.s, e);
+        }
+        self.window();
+    }
+
+    fn settle_preview(&mut self) {
+        let mut pv = self.s.extrude_preview.take().expect("Vorschau");
+        pv.settle(&self.s);
+        self.s.extrude_preview = Some(pv);
+    }
+
+    fn error(&self) -> Option<String> {
+        self.f.error(&self.s)
+    }
+
+    fn feature(&self) -> HoleFeature {
+        self.f.spec(&self.s).expect("vollständig").feature
+    }
+
+    fn edges(&self) -> Vec<HoleEdge> {
+        match self.feature().placement {
+            HolePlacement::AtPoint { edges, .. } => edges,
+            p => panic!("{p:?}"),
+        }
+    }
+
+    /// Die Bohrachse der ersten Bohrung.
+    fn origin(&self) -> DVec3 {
+        let bodies: Vec<BodyRef> = self
+            .s
+            .document
+            .visible_bodies()
+            .iter()
+            .map(|v| v.body)
+            .collect();
+        hole_axes(&self.s.document, &self.feature(), &bodies).unwrap()[0].origin
+    }
+
+    /// Zieht den Griff `i` auf den Wert `v`; `end`: der letzte Zeigerzustand.
+    fn drag(&mut self, i: usize, v: f64, end: Pointer) {
+        let from = hole_grip::grip_point(&self.s, SCREEN, i).expect("Griff im Bild");
+        let to = hole_grip::screen_for(&self.s, SCREEN, i, from, v).expect("Ziel im Bild");
+        let held = |p, pressed| Pointer {
+            down: true,
+            pressed,
+            pos: Some(p),
+            ..Pointer::default()
+        };
+        hole_grip::grip_input(&mut self.s, SCREEN, Some(from), held(from, true));
+        self.window();
+        hole_grip::grip_input(&mut self.s, SCREEN, Some(to), held(to, false));
+        self.window();
+        hole_grip::grip_input(&mut self.s, SCREEN, Some(to), end);
+        self.window();
+    }
+}
+
+fn near(a: DVec3, b: DVec3) {
+    assert!(a.distance(b) < 0.01, "{a:?} statt {b:?}");
+}
+
+/// Skizze auf `plane` mit freien Punkten.
+fn sketch(s: &mut AppState, plane: SketchPlane, at: &[DVec2]) -> (FeatureId, Vec<PointId>) {
+    let id = s.add_sketch(plane).unwrap();
+    s.open_sketch(id).unwrap();
+    let session = s.session_sketch_mut().unwrap().1;
+    let points = at
+        .iter()
+        .map(|p| session.add_point(p.x, p.y).unwrap())
+        .collect();
+    s.close_sketch();
+    s.set_selection(None);
+    look(s);
+    (id, points)
+}
+
+fn above(s: &mut AppState, z: f64) -> SketchPlane {
+    let plane = s
+        .add_plane(PlaneDef::Offset {
+            base: PlaneBase::Standard(StandardPlane::XY),
+            distance: z,
+            to: None,
+        })
+        .unwrap();
+    SketchPlane::OnPlane(plane)
+}
+
+/// Quader mit einer durchgehenden Bohrung Ø 20 bei (10, 10).
+fn drilled() -> (AppState, FeatureId) {
+    let mut rig = Rig::new(quader());
+    rig.click(DVec3::new(10.0, 10.0, 40.0));
+    let mut feature = rig.feature();
+    feature.diameter = 20.0;
+    feature.extent = HoleExtent::All;
+    let mut s = rig.s;
+    HoleForm::finish(&mut s);
+    let spec = HoleSpec {
+        feature,
+        formulas: Formulas::new(),
+    };
+    let id = s.create_hole(spec).unwrap();
+    s.set_selection(None);
+    look(&mut s);
+    (s, id)
+}
+
+// ---- Vorauswahl -----------------------------------------------------------------------------
+
+#[test]
+fn nothing_selected_starts_empty_at_a_point() {
+    let rig = Rig::new(quader());
+    assert_eq!(rig.f.placement_kind(), HolePlacementKind::AtPoint);
+    assert_eq!((rig.f.plane(), rig.f.point()), (None, None));
+    assert_eq!(rig.f.active(), HoleField::Points);
+    assert!(rig.s.hole_grip.is_none());
+}
+
+#[test]
+fn a_selected_face_starts_at_the_click() {
+    let mut s = quader();
+    let at = DVec3::new(8.0, -5.0, 40.0);
+    let c = context();
+    for e in click_events(screen(&s, at)) {
+        view_frame(&c, &mut s, e);
+    }
+    assert!(matches!(s.primary_pick(), Some(Pick::Face(_))));
+    let rig = Rig::new(s);
+    assert_eq!(rig.f.placement_kind(), HolePlacementKind::AtPoint);
+    assert!(matches!(rig.f.point(), Some(HolePoint::Free(_))));
+    near(rig.origin(), at);
+}
+
+/// Ohne Klickort (etwa aus der Fensterauswahl) steht nur die Fläche.
+#[test]
+fn a_face_without_a_click_leaves_the_point_open() {
+    let mut s = quader();
+    let p = screen(&s, DVec3::new(8.0, -5.0, 40.0));
+    let click = s.view_click_at(glam::Vec2::new(p.x, p.y), VIEW);
+    let Some(PlaneClick::View(face @ Pick::Face(_))) = click else {
+        panic!("{click:?}")
+    };
+    s.set_selection(Some(face));
+    let rig = Rig::new(s);
+    assert!(rig.f.plane().is_some());
+    assert_eq!(rig.f.point(), None);
+}
+
+#[test]
+fn selected_sketch_points_start_from_sketch() {
+    let mut s = quader();
+    let plane = above(&mut s, 40.0);
+    let at = [DVec2::new(5.0, 5.0), DVec2::new(-10.0, 0.0)];
+    let (sk, ids) = sketch(&mut s, plane, &at);
+    let picks: Vec<Pick> = ids
+        .iter()
+        .map(|p| Pick::SketchPoint {
+            sketch: sk,
+            point: *p,
+        })
+        .collect();
+    s.apply_selection(&picks, SelectMode::Replace);
+    let rig = Rig::new(s);
+    assert_eq!(rig.f.placement_kind(), HolePlacementKind::FromSketch);
+    assert_eq!(rig.f.sketch_points(), [(sk, ids[0]), (sk, ids[1])]);
+    assert_eq!(rig.error(), None);
+}
+
+// ---- Aus Skizze -----------------------------------------------------------------------------
+
+#[test]
+fn a_second_click_removes_a_sketch_point() {
+    let mut s = quader();
+    let plane = above(&mut s, 40.0);
+    let (sk, ids) = sketch(
+        &mut s,
+        plane,
+        &[DVec2::new(5.0, 5.0), DVec2::new(-10.0, 0.0)],
+    );
+    let world = ids.iter().map(|p| {
+        let sketch = s.document.sketch_of(sk).unwrap();
+        let q = sketch.point_xyz(*p).unwrap();
+        sketch.frame().point(q.x, q.y, q.z)
+    });
+    let world: Vec<DVec3> = world.collect();
+    let mut rig = Rig::new(s);
+    rig.f.set_placement_kind(HolePlacementKind::FromSketch);
+    rig.window();
+    rig.click(world[0]);
+    rig.click(world[1]);
+    assert_eq!(rig.f.sketch_points(), [(sk, ids[0]), (sk, ids[1])]);
+    rig.click(world[0]);
+    assert_eq!(rig.f.sketch_points(), [(sk, ids[1])]);
+}
+
+#[test]
+fn sketch_points_need_parallel_planes() {
+    let mut s = quader();
+    let plane = above(&mut s, 40.0);
+    let (a, pa) = sketch(&mut s, plane, &[DVec2::new(5.0, 5.0)]);
+    let plane = above(&mut s, 60.0);
+    let (b, pb) = sketch(&mut s, plane, &[DVec2::new(1.0, 2.0)]);
+    let xz = SketchPlane::Standard(StandardPlane::XZ);
+    let (c, pc) = sketch(&mut s, xz, &[DVec2::new(3.0, 3.0)]);
+    let pick = |sketch, point| Pick::SketchPoint { sketch, point };
+    // Als Vorauswahl …
+    let all = [pick(a, pa[0]), pick(b, pb[0]), pick(c, pc[0])];
+    s.apply_selection(&all, SelectMode::Replace);
+    let mut rig = Rig::new(s);
+    let want = Some(tr!("hole-error-planes-parallel"));
+    assert_eq!(rig.f.sketch_points(), [(a, pa[0]), (b, pb[0])]);
+    assert_eq!(rig.error(), want);
+    // … und als Klick; die bisherige Wahl bleibt.
+    rig.f.take_click(&rig.s, PlaneClick::View(pick(b, pb[0])));
+    assert_eq!(rig.error(), None);
+    rig.f.take_click(&rig.s, PlaneClick::View(pick(c, pc[0])));
+    assert_eq!(rig.f.sketch_points(), [(a, pa[0])]);
+    assert_eq!(rig.error(), want);
+}
+
+// ---- An Punkt -------------------------------------------------------------------------------
+
+#[test]
+fn clicks_snap_to_middles_and_corners_else_stay_free() {
+    let mut rig = Rig::new(quader());
+    let at = DVec3::new(7.0, 3.0, 40.0);
+    rig.click(at);
+    assert!(matches!(rig.f.point(), Some(HolePoint::Free(_))));
+    near(rig.origin(), at);
+    // Etwas neben der Stelle, noch auf der Fläche.
+    rig.click(DVec3::new(0.0, -29.5, 40.0));
+    assert!(matches!(rig.f.point(), Some(HolePoint::EdgeMid(_))));
+    near(rig.origin(), DVec3::new(0.0, -30.0, 40.0));
+    rig.click(DVec3::new(29.6, -29.6, 40.0));
+    assert!(
+        matches!(rig.f.point(), Some(HolePoint::At(PointRef::EdgeEnd { .. }))),
+        "{:?}",
+        rig.f.point()
+    );
+    near(rig.origin(), DVec3::new(30.0, -30.0, 40.0));
+}
+
+#[test]
+fn round_edges_give_their_centre() {
+    let centre = DVec3::new(10.0, 10.0, 40.0);
+    let is_centre = |rig: &Rig| {
+        assert!(
+            matches!(rig.f.point(), Some(HolePoint::Center(CenterRef::Edge(_)))),
+            "{:?}",
+            rig.f.point()
+        );
+        near(rig.origin(), centre);
+    };
+    // Klick auf den Rand.
+    let mut rig = Rig::new(drilled().0);
+    rig.click(centre + DVec3::new(0.0, -10.0, 0.0));
+    is_centre(&rig);
+    // Klick über dem Loch: Die gewählte Fläche kennt die Mitte.
+    let mut rig = Rig::new(drilled().0);
+    rig.click(DVec3::new(-15.0, -12.0, 40.0));
+    rig.click(centre);
+    is_centre(&rig);
+}
+
+#[test]
+fn a_construction_plane_takes_the_place_of_the_click() {
+    let mut s = quader();
+    let SketchPlane::OnPlane(plane) = above(&mut s, 40.0) else {
+        panic!()
+    };
+    let mut rig = Rig::new(s);
+    // Aus dem Browser: nur die Ebene.
+    rig.f
+        .take_click(&rig.s, PlaneClick::View(Pick::Plane(plane)));
+    assert_eq!(rig.f.plane(), Some(&PlaneBase::Plane(plane)));
+    assert_eq!(rig.f.point(), None);
+}
+
+/// Eine Mantelfläche taugt nicht als Platzierung; die Wahl bleibt, der Grund steht im Fenster.
+#[test]
+fn an_unsuitable_click_keeps_the_choice_and_says_why() {
+    let mut rig = Rig::new(drilled().0);
+    rig.click(DVec3::new(-15.0, -12.0, 40.0));
+    let before = rig.feature().placement;
+    let wall = (0..rig.s.bodies.len()).find_map(|body| {
+        let solid = &rig.s.bodies[body].solid;
+        let mut faces = solid.faces.iter();
+        let (face, _) = faces.find(|(f, _)| planora_sketch::plane_of_face(solid, *f).is_none())?;
+        Some(Pick::Face(planora_render::FaceRef { body, face }))
+    });
+    rig.f
+        .take_click(&rig.s, PlaneClick::View(wall.expect("Mantel")));
+    assert_eq!(rig.error(), Some(tr!("plane-face-not-flat")));
+    assert_eq!(rig.feature().placement, before);
+}
+
+// ---- Bezugskanten ---------------------------------------------------------------------------
+
+#[test]
+fn edges_become_references_with_the_present_distance() {
+    let mut rig = Rig::new(quader());
+    let at = DVec3::new(10.0, -5.0, 40.0);
+    rig.click(at);
+    rig.f.set_active(HoleField::Edges);
+    rig.window();
+    // Vordere Kante (y = −30), rechte (x = 30), dann hintere (y = 30).
+    rig.click(DVec3::new(5.0, -30.0, 40.0));
+    let d = |rig: &Rig| -> Vec<f64> { rig.edges().iter().map(|e| e.distance).collect() };
+    assert!((d(&rig)[0] - 25.0).abs() < 0.01, "{:?}", rig.edges());
+    near(rig.origin(), at);
+    rig.click(DVec3::new(30.0, 5.0, 40.0));
+    assert!((d(&rig)[1] - 20.0).abs() < 0.01, "{:?}", rig.edges());
+    near(rig.origin(), at);
+    let second = rig.edges()[1].edge.clone();
+    // Ein geänderter Abstand rückt die Bohrung; die nächste Kante misst von dort.
+    assert!(rig.f.set_text(FieldKey::Abstand1, "15"));
+    rig.window();
+    rig.f.remove_edge(1);
+    rig.click(DVec3::new(-30.0, 5.0, 40.0));
+    assert_eq!(rig.edges().len(), 2);
+    near(rig.origin(), DVec3::new(10.0, -15.0, 40.0));
+    rig.click(DVec3::new(30.0, 5.0, 40.0));
+    let list = rig.edges();
+    assert_eq!(list.len(), 2, "die dritte ersetzt die zweite");
+    assert_eq!((list[0].distance, &list[1].edge), (15.0, &second));
+    // Dieselbe Kante noch einmal nimmt sie weg.
+    rig.click(DVec3::new(30.0, 5.0, 40.0));
+    assert_eq!(rig.edges().len(), 1);
+}
+
+#[test]
+fn a_new_point_keeps_the_distances_a_new_plane_does_not() {
+    let mut rig = Rig::new(quader());
+    rig.click(DVec3::new(10.0, -5.0, 40.0));
+    rig.f.set_active(HoleField::Edges);
+    rig.window();
+    rig.click(DVec3::new(5.0, -30.0, 40.0));
+    rig.f.set_active(HoleField::Points);
+    rig.window();
+    let before = rig.edges();
+    rig.click(DVec3::new(-12.0, 6.0, 40.0));
+    assert_eq!(rig.edges(), before);
+    rig.f
+        .take_click(&rig.s, PlaneClick::Standard(StandardPlane::XZ));
+    assert_eq!(rig.f.point(), None);
+    rig.f.set_placement_kind(HolePlacementKind::AtPoint);
+    assert!(rig.f.text(FieldKey::Abstand1).is_none());
+}
+
+// ---- „Bis“ ----------------------------------------------------------------------------------
+
+#[test]
+fn the_target_takes_curved_faces_planes_and_corners() {
+    let mut rig = Rig::new(drilled().0);
+    rig.click(DVec3::new(-15.0, -12.0, 40.0));
+    rig.f.set_extent(HoleExtentKind::To);
+    rig.f.set_active(HoleField::Target);
+    rig.window();
+    assert!(rig.s.hole_pick.as_ref().is_some_and(|p| !p.active));
+    let solid = &rig.s.bodies[0].solid;
+    let (wall, _) = solid
+        .faces
+        .iter()
+        .find(|(f, _)| planora_sketch::plane_of_face(solid, *f).is_none())
+        .unwrap();
+    let wall = Pick::Face(planora_render::FaceRef {
+        body: 0,
+        face: wall,
+    });
+    rig.f.take_click(&rig.s, PlaneClick::View(wall));
+    assert!(matches!(
+        rig.f.target(),
+        Some(HoleTarget::Base(PlaneBase::Face(_)))
+    ));
+    assert_eq!(rig.f.active(), HoleField::Points);
+    rig.f.set_active(HoleField::Target);
+    rig.f
+        .take_click(&rig.s, PlaneClick::Standard(StandardPlane::XY));
+    assert_eq!(
+        rig.f.target(),
+        Some(&HoleTarget::Base(PlaneBase::Standard(StandardPlane::XY)))
+    );
+    rig.f.set_active(HoleField::Target);
+    rig.window();
+    rig.click(DVec3::new(30.0, -30.0, 40.0));
+    assert!(
+        matches!(
+            rig.f.target(),
+            Some(HoleTarget::Point(PointRef::EdgeEnd { .. }))
+        ),
+        "{:?} {:?}",
+        rig.f.target(),
+        rig.error()
+    );
+}
+
+#[test]
+fn later_geometry_is_refused_when_editing() {
+    let (mut s, id) = drilled();
+    let SketchPlane::OnPlane(late) = above(&mut s, 5.0) else {
+        panic!()
+    };
+    let mut f = HoleForm::edit(&s, id).unwrap();
+    f.set_extent(HoleExtentKind::To);
+    f.set_active(HoleField::Target);
+    f.take_click(&s, PlaneClick::View(Pick::Plane(late)));
+    assert_eq!(f.target(), None);
+    assert_eq!(f.error(&s), Some(tr!("hole-later-geometry")));
+}
+
+// ---- Griffe ---------------------------------------------------------------------------------
+
+#[test]
+fn grips_change_depth_and_diameter_and_replace_the_formula() {
+    let mut rig = Rig::new(quader());
+    rig.click(DVec3::new(0.0, 0.0, 40.0) + DVec3::new(6.0, 4.0, 0.0));
+    assert!(rig.f.set_text(FieldKey::Tiefe, "10+5"));
+    assert!(rig.f.set_text(FieldKey::Durchmesser, "4+4"));
+    rig.window();
+    assert_eq!(rig.f.spec(&rig.s).unwrap().formulas.len(), 2);
+    rig.drag(DEPTH, 22.0, Pointer::default());
+    let HoleExtent::Distance(depth) = rig.feature().extent else {
+        panic!()
+    };
+    assert!((depth - 22.0).abs() < 0.11, "{depth}");
+    let steps = depth * 10.0;
+    assert!((steps - steps.round()).abs() < 1e-6, "gerastert: {depth}");
+    rig.drag(DIAMETER, 14.0, Pointer::default());
+    let d = rig.feature().diameter;
+    assert!((d - 14.0).abs() < 0.11, "{d}");
+    assert!(rig.f.spec(&rig.s).unwrap().formulas.is_empty());
+}
+
+#[test]
+fn esc_takes_back_only_the_drag() {
+    let mut rig = Rig::new(quader());
+    rig.click(DVec3::new(6.0, 4.0, 40.0));
+    assert!(rig.f.set_text(FieldKey::Tiefe, "10+5"));
+    rig.window();
+    let before = rig.f.spec(&rig.s).unwrap();
+    let esc = Pointer {
+        down: true,
+        esc: true,
+        ..Pointer::default()
+    };
+    rig.drag(DEPTH, 25.0, esc);
+    assert_eq!(rig.f.spec(&rig.s).unwrap(), before);
+    assert_eq!(rig.f.text(FieldKey::Tiefe), Some("10+5"));
+}
+
+#[test]
+fn grips_only_for_what_the_window_can_change() {
+    let mut rig = Rig::new(quader());
+    rig.click(DVec3::new(6.0, 4.0, 40.0));
+    let shown = |rig: &mut Rig| {
+        rig.window();
+        let g = rig.s.hole_grip;
+        [DEPTH, DIAMETER].map(|i| g.is_some_and(|g| g.grip(i).is_some()))
+    };
+    assert_eq!(shown(&mut rig), [true, true]);
+    rig.f.set_tap(&rig.s, HoleTapKind::Tapped);
+    assert_eq!(shown(&mut rig), [true, false]);
+    rig.f.set_tap(&rig.s, HoleTapKind::Tapered);
+    assert_eq!(shown(&mut rig), [true, false]);
+    rig.f.set_tap(&rig.s, HoleTapKind::Clearance);
+    assert_eq!(shown(&mut rig), [true, true]);
+    rig.f.set_extent(HoleExtentKind::All);
+    assert_eq!(shown(&mut rig), [false, true]);
+}
+
+// ---- Vorschau -------------------------------------------------------------------------------
+
+#[test]
+fn the_preview_shows_the_cut_and_finish_removes_it() {
+    let mut rig = Rig::new(quader());
+    assert_eq!(rig.s.extrude_preview.as_ref().unwrap().mesh_count(), 0);
+    rig.click(DVec3::new(6.0, 4.0, 40.0));
+    rig.settle_preview();
+    let body = rig.s.document.visible_bodies()[0].body;
+    let pv = rig.s.extrude_preview.as_ref().unwrap();
+    assert_eq!(pv.error(), None);
+    assert_eq!((pv.mesh_count(), pv.result_count()), (1, 1));
+    assert!(pv.hides(body));
+    assert!(pv.threads().is_empty());
+    let n = rig.s.document.features().len();
+    HoleForm::finish(&mut rig.s);
+    let s = &rig.s;
+    assert!(s.extrude_preview.is_none() && s.hole_grip.is_none() && s.hole_pick.is_none());
+    assert!(s.plane_pick.is_none() && !s.extrude_view_pick);
+    assert_eq!(s.document.features().len(), n);
+}
+
+#[test]
+fn the_preview_shows_thread_lines_and_names_the_field_of_an_error() {
+    let mut rig = Rig::new(quader());
+    rig.click(DVec3::new(6.0, 4.0, 40.0));
+    rig.f.set_tap(&rig.s, HoleTapKind::Tapped);
+    rig.window();
+    rig.settle_preview();
+    let pv = rig.s.extrude_preview.as_ref().unwrap();
+    assert_eq!(pv.error(), None);
+    assert!(!pv.threads().is_empty());
+    rig.f.set_full_length(false);
+    assert!(rig.f.set_text(FieldKey::GewindeLaenge, "300"));
+    rig.window();
+    rig.settle_preview();
+    let want = format!("Gewindelänge: {}", tr!("hole-error-thread-length"));
+    assert_eq!(rig.error(), Some(want));
+    // Übernehmen geht damit nicht.
+    let n = rig.s.document.features().len();
+    assert!(!rig.f.clone().run(&mut rig.s));
+    assert_eq!(rig.s.document.features().len(), n);
+}
+
+#[test]
+fn editing_replaces_the_old_hole_in_the_preview() {
+    let (s, id) = drilled();
+    let f = HoleForm::edit(&s, id).unwrap();
+    let mut rig = Rig::with(s, f);
+    assert!(rig.f.set_text(FieldKey::Durchmesser, "12"));
+    rig.window();
+    rig.settle_preview();
+    let pv = rig.s.extrude_preview.as_ref().unwrap();
+    assert_eq!(pv.error(), None);
+    assert_eq!(pv.result_count(), 1);
+    let old = BodyRef {
+        feature: id,
+        index: 0,
+    };
+    assert!(pv.hides(old), "{:?}", pv.hidden());
+}

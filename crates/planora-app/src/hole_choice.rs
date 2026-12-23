@@ -376,6 +376,9 @@ pub struct HoleValues {
     /// Die Schraube aus der Datei mit ihren Maßen und die letzte der anderen Norm.
     stored_screw: Option<ClearanceKept>,
     kept_screw: Option<ClearanceKept>,
+    /// Senkmaße der anderen Seite: beim Durchgang die der übrigen Gewindetypen und umgekehrt, wie
+    /// `diameter` und `clear_diameter`. `None`, solange die andere Seite noch nicht dran war.
+    other_sinks: Option<[Kept; 4]>,
     /// Gewindetypen mit eigener Wahl in diesem Fenster.
     chosen: Vec<HoleTapKind>,
     /// Nennmaß beim Wechsel zum jetzigen Gewindetyp.
@@ -436,6 +439,7 @@ impl HoleValues {
             taper,
             stored_screw: None,
             kept_screw: None,
+            other_sinks: None,
             chosen: vec![HoleTapKind::Simple],
             origin: DEFAULT_DIAMETER,
             stale: Vec::new(),
@@ -478,6 +482,7 @@ impl HoleValues {
     pub(crate) fn start(&mut self, scope: &ParamScope) {
         self.chosen = vec![self.tap];
         self.stale.clear();
+        self.other_sinks = None;
         self.origin = self.nominal(scope);
     }
 
@@ -527,11 +532,14 @@ impl HoleValues {
         let nominal = self.nominal(scope);
         if nominal != self.origin {
             for k in [Simple, Clearance, Tapped, Tapered] {
-                self.stale.push((from, k));
+                self.mark_stale(from, k);
             }
         }
         let fresh = !self.chosen.contains(&to) || self.stale.contains(&(from, to));
         self.tap = to;
+        if (from == Clearance) != (to == Clearance) {
+            self.swap_sinks(scope);
+        }
         if fresh {
             match to {
                 Simple => {}
@@ -542,7 +550,9 @@ impl HoleValues {
             if to != Simple {
                 // Der Vorschlag trägt eine Änderung weiter: Auch von hier aus gilt sie als neu.
                 let on: Vec<_> = self.stale.iter().filter(|s| s.0 == from).copied().collect();
-                self.stale.extend(on.into_iter().map(|(_, k)| (to, k)));
+                for (_, k) in on {
+                    self.mark_stale(to, k);
+                }
             }
         }
         self.stale.retain(|(_, k)| *k != to && *k != from);
@@ -550,6 +560,33 @@ impl HoleValues {
             self.chosen.push(to);
         }
         self.origin = self.nominal(scope);
+    }
+
+    /// Merkt den Wechsel `from` → `to` als neu zu rechnen, jeden nur einmal.
+    fn mark_stale(&mut self, from: HoleTapKind, to: HoleTapKind) {
+        if !self.stale.contains(&(from, to)) {
+            self.stale.push((from, to));
+        }
+    }
+
+    fn sink_numbers(&mut self) -> [&mut Num; 4] {
+        [
+            &mut self.bore_diameter,
+            &mut self.bore_depth,
+            &mut self.sink_diameter,
+            &mut self.sink_angle,
+        ]
+    }
+
+    /// Wechselt zwischen den Senkmaßen des Durchgangs und denen der übrigen Gewindetypen; beim
+    /// ersten Mal gelten die jetzigen weiter.
+    fn swap_sinks(&mut self, scope: &ParamScope) {
+        let left = self.sink_numbers().map(|n| quiet(n, scope));
+        if let Some(kept) = self.other_sinks.replace(left) {
+            for (n, (value, formula)) in self.sink_numbers().into_iter().zip(kept) {
+                *n = Num::new(n.key, value, formula, scope);
+            }
+        }
     }
 
     fn propose_clearance(&mut self, nominal: f64, scope: &ParamScope) {
@@ -562,13 +599,15 @@ impl HoleValues {
     }
 
     /// Wählt die Schraube und füllt Durchmesser und, soweit belegt, die Senkung vor. Eine
-    /// unbekannte Schraube aus der Datei bringt ihre gespeicherten Maße mit.
+    /// unbekannte Schraube aus der Datei bringt ihre gespeicherten Maße mit; ändern sich an ihr
+    /// nur Schraubenart oder Passung, bleiben die Maße, wie sie sind.
     pub(crate) fn set_clearance(&mut self, c: ClearanceChoice, scope: &ParamScope) {
-        self.clearance = c;
+        let old = std::mem::replace(&mut self.clearance, c);
         let c = &self.clearance;
         let Some(dims) = clearance(c.standard, c.fastener, &c.size, c.fit) else {
             let stored = self.stored_screw.as_ref().map(|k| &k.choice);
-            if stored.is_some_and(|s| (s.standard, &s.size) == (c.standard, &c.size)) {
+            let resized = (old.standard, &old.size) != (c.standard, &c.size);
+            if resized && stored.is_some_and(|s| (s.standard, &s.size) == (c.standard, &c.size)) {
                 let sizes = self.stored_screw.as_ref().map(|k| k.sizes.clone());
                 self.set_screw_sizes(sizes.unwrap_or_default(), scope);
             }
@@ -703,5 +742,90 @@ pub(crate) fn commit(n: &mut Num, scope: &ParamScope) {
     {
         n.value = v;
         n.formula = f;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn screw(fastener: Fastener, size: &str, fit: Fit) -> ClearanceChoice {
+        ClearanceChoice {
+            standard: ClearanceStandard::Iso,
+            fastener,
+            size: size.into(),
+            fit,
+        }
+    }
+
+    /// Eine Schraube aus der Datei, die die Norm nicht kennt: Andere Schraubenart und Passung
+    /// lassen die Maße stehen, erst eine andere Größe oder Norm bringt die gespeicherten zurück.
+    #[test]
+    fn head_and_fit_of_an_unknown_screw_keep_the_sizes() {
+        let scope = ParamScope::default();
+        let mut v = HoleValues::new(&scope);
+        v.tap = HoleTapKind::Clearance;
+        v.clear_diameter.set_value(8.2, &scope);
+        v.bore_diameter.set_value(14.0, &scope);
+        let stored = screw(Fastener::SocketHead, "M8 Werk", Fit::Normal);
+        v.set_stored_clearance(stored.clone(), &scope);
+        v.start(&scope);
+        v.clear_diameter = Num::new(FieldKey::Durchmesser, 8.6, Some("8+0.6".into()), &scope);
+        v.bore_diameter.set_value(15.0, &scope);
+        for c in [
+            screw(Fastener::SocketHead, "M8 Werk", Fit::Close),
+            screw(Fastener::Countersunk, "M8 Werk", Fit::Close),
+        ] {
+            v.set_clearance(c, &scope);
+            assert_eq!(v.clear_diameter.value, 8.6);
+            assert_eq!(v.clear_diameter.formula.as_deref(), Some("8+0.6"));
+            assert_eq!(v.bore_diameter.value, 15.0);
+        }
+        v.set_clearance(screw(Fastener::SocketHead, "M8", Fit::Normal), &scope);
+        assert_eq!(v.clear_diameter.value, 9.0);
+        v.set_clearance(stored, &scope);
+        assert_eq!(v.clear_diameter.value, 8.2);
+        assert_eq!(v.bore_diameter.value, 14.0);
+    }
+
+    /// Hin und her mit immer neuem Durchmesser: Jeder Wechsel steht höchstens einmal da.
+    #[test]
+    fn stale_changes_are_kept_once() {
+        use HoleTapKind::*;
+        let scope = ParamScope::default();
+        let mut v = HoleValues::new(&scope);
+        for i in 0..20 {
+            let d = 6.0 + f64::from(i);
+            v.diameter.set_value(d, &scope);
+            v.set_tap(Tapped, &scope);
+            v.thread.propose(d + 3.0);
+            v.set_tap(Simple, &scope);
+            for (k, s) in v.stale.iter().enumerate() {
+                assert!(!v.stale[..k].contains(s), "doppelt: {:?}", v.stale);
+            }
+        }
+    }
+
+    /// Der Durchgang hat eigene Senkmaße wie seinen eigenen Durchmesser.
+    #[test]
+    fn sink_sizes_survive_a_clearance_hole() {
+        use HoleTapKind::*;
+        let scope = ParamScope::default();
+        let mut v = HoleValues::new(&scope);
+        v.shape = HoleShapeKind::Counterbore;
+        let own = Num::new(FieldKey::SenkDurchmesser, 25.0, Some("20+5".into()), &scope);
+        v.bore_diameter = own.clone();
+        v.sink_angle.set_value(82.0, &scope);
+        v.set_tap(Clearance, &scope);
+        assert_eq!(v.bore_diameter.value, 18.0);
+        v.bore_diameter.set_value(19.0, &scope);
+        v.set_tap(Simple, &scope);
+        assert_eq!(v.bore_diameter, own);
+        assert_eq!(v.sink_angle.value, 82.0);
+        v.set_tap(Clearance, &scope);
+        assert_eq!(v.bore_diameter.value, 19.0);
+        // Vom Durchgang zum Gewinde zählen ebenfalls die eigenen Maße.
+        v.set_tap(Tapped, &scope);
+        assert_eq!(v.bore_diameter, own);
     }
 }

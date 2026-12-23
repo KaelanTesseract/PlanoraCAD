@@ -130,7 +130,7 @@ pub use hole::{
     ThreadRange, ThreadSpec,
 };
 pub use hole_bodies::default_participants;
-pub use hole_build::{HoleAxis, hole_axes, hole_edge_at};
+pub use hole_build::{HoleAxis, hole_axes, hole_edge_at, hole_tools};
 pub use hole_profile::{
     HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile, profile_volume,
 };

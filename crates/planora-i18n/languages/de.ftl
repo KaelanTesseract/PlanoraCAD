@@ -5728,3 +5728,6 @@ hole-fit-loose = Grob
 hole-pick-face = Wähle eine Fläche oder Ebene für die Bohrung.
 hole-pick-point = Wähle den Punkt der Bohrung.
 hole-pick-target = Wähle das Ziel der Bohrung.
+hole-pick-edge = Wähle eine gerade Körperkante als Bezug.
+hole-error-planes-parallel = Die Skizzen der gewählten Punkte müssen parallel liegen.
+hole-later-geometry = Diese Geometrie entsteht erst nach der Bohrung im Verlauf.

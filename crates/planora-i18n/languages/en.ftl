@@ -5747,3 +5747,6 @@ hole-fit-loose = Loose
 hole-pick-face = Select a face or plane for the hole.
 hole-pick-point = Select the point of the hole.
 hole-pick-target = Select the target of the hole.
+hole-pick-edge = Select a straight body edge as reference.
+hole-error-planes-parallel = The sketches of the selected points must be parallel.
+hole-later-geometry = This geometry is created after the hole in the timeline.

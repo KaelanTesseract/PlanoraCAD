@@ -1522,7 +1522,22 @@ pub fn construction_point_strokes(
     let snaps = others
         .map(|p| (p, false, &on_top))
         .chain(hover.map(|p| (p, true, &on_top)));
-    for (p, lit, lifted) in markers.chain(snaps) {
+    // Fenster „Bohrung“ (TP 11): gewählte Punkte und die Stelle unter dem Zeiger hervorgehoben,
+    // dazu die Fangpunkte der Fläche.
+    let hole = state
+        .hole_pick
+        .as_ref()
+        .filter(|_| state.plane_pick.is_some());
+    let at = hole.and_then(|h| h.hover.as_ref()).map(|h| h.pos);
+    let lit = hole.map_or(&[][..], |h| &h.marks);
+    let near = hole.map_or(&[][..], |h| &*h.hits);
+    let holes = near
+        .iter()
+        .map(|h| h.pos)
+        .filter(|p| Some(*p) != at)
+        .map(|p| (p, false, &on_top))
+        .chain(lit.iter().copied().chain(at).map(|p| (p, true, &on_top)));
+    for (p, lit, lifted) in markers.chain(snaps).chain(holes) {
         let (color, width) = if lit {
             (col.axis_line_active, CONSTRUCTION_POINT_WIDTH_ACTIVE)
         } else {

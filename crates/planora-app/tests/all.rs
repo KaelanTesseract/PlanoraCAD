@@ -246,6 +246,8 @@ mod history_perf;
 mod hole_command;
 #[path = "hole_dialog.rs"]
 mod hole_dialog;
+#[path = "hole_pick.rs"]
+mod hole_pick;
 #[path = "hole_state.rs"]
 mod hole_state;
 #[path = "icons.rs"]

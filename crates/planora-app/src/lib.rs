@@ -64,6 +64,8 @@ pub mod history;
 pub mod history_bar;
 mod hole_choice;
 pub mod hole_dialog;
+pub mod hole_grip;
+pub mod hole_pick;
 pub mod hole_state;
 pub mod icons;
 pub mod import_dialog;

@@ -1401,6 +1401,9 @@ impl ExtrudeForm {
         state.extrude_grip = None;
         // Auch die Winkelgriffe des Fensters „Drehen“ (gemeinsamer Aufräumpfad).
         state.revolve_grip = None;
+        // Ebenso Griffe und Punktwahl des Fensters „Bohrung“.
+        state.hole_grip = None;
+        state.hole_pick = None;
         state.extrude_preview = None;
         if state.extrude_view_pick {
             state.plane_pick = None;

@@ -133,8 +133,16 @@ impl Rig {
         seen
     }
 
+    /// Zeichnet, bis auch die Vorschau fertig gerechnet hat (ihre Meldung steht dann im Fenster).
     fn settle(&mut self) -> Vec<Seen> {
-        self.frame(vec![]);
+        for _ in 0..2 {
+            self.frame(vec![]);
+            let st = self.st();
+            if let Some(mut pv) = st.extrude_preview.take() {
+                pv.settle(st);
+                st.extrude_preview = Some(pv);
+            }
+        }
         self.frame(vec![]);
         self.frame(vec![])
     }
@@ -1319,4 +1327,103 @@ fn unchanged_apply_keeps_every_kind_of_hole() {
         let (_, h, f) = rig.last();
         assert_eq!((h, f), (stored, formulas), "Fall {case}");
     }
+}
+
+// ---- Vorschau, Griffe und Wahl der Ansicht ----------------------------------------------------
+
+/// Nichts vom Fenster steht noch in der Ansicht.
+fn clean(s: &AppState) -> bool {
+    s.extrude_preview.is_none()
+        && s.hole_grip.is_none()
+        && s.hole_pick.is_none()
+        && s.plane_pick.is_none()
+        && !s.extrude_view_pick
+}
+
+#[test]
+fn esc_and_enter_clear_the_view() {
+    let mut rig = Rig::placed();
+    let n = rig.st().document.features().len();
+    let shown = rig.st().extrude_preview.as_ref().map(|p| p.result_count());
+    assert_eq!(shown, Some(1));
+    assert!(rig.st().hole_grip.is_some() && rig.st().hole_pick.is_some());
+    rig.press(Key::Escape);
+    assert!(rig.tab().dialog.is_none());
+    assert!(clean(rig.st()));
+    assert_eq!(rig.st().document.features().len(), n);
+    let mut rig = Rig::placed();
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
+    assert!(clean(rig.st()));
+}
+
+#[test]
+fn another_tab_shows_nothing_of_the_window() {
+    let mut rig = Rig::placed();
+    let old = rig.app.ws_mut().active;
+    let new = rig.app.ws_mut().new_tab();
+    rig.app.ws_mut().active = new;
+    rig.settle();
+    assert!(clean(rig.st()));
+    // Zurück im Tab steht das Fenster samt Vorschau wieder da; Esc räumt auch dann auf.
+    rig.app.ws_mut().active = old;
+    rig.settle();
+    assert!(rig.tab().dialog.is_some());
+    let shown = rig.st().extrude_preview.as_ref().map(|p| p.result_count());
+    assert_eq!(shown, Some(1));
+    rig.press(Key::Escape);
+    assert!(clean(rig.st()));
+}
+
+#[test]
+fn undo_clears_the_view() {
+    // Beim Anlegen: Der Sprung im Verlauf schließt das Fenster.
+    let mut rig = Rig::placed();
+    rig.tab().undo().unwrap();
+    rig.settle();
+    assert!(rig.tab().dialog.is_none());
+    assert!(rig.st().document.features().is_empty());
+    assert!(clean(rig.st()));
+    // Beim Bearbeiten bricht Strg+Z nur das Fenster ab.
+    let (mut rig, id) = edited(|_| {}, Formulas::new());
+    let stored = rig.last();
+    // Über die Zeitleiste, samt Sprung des Markers.
+    rig.press(Key::Escape);
+    planora_app::history_bar::open_step(rig.app.ws_mut(), id);
+    rig.settle();
+    rig.set(FieldKey::Durchmesser, "14");
+    let old = BodyRef {
+        feature: id,
+        index: 0,
+    };
+    assert!(rig.st().extrude_preview.as_ref().unwrap().hides(old));
+    let undo = Event::Key {
+        key: Key::Z,
+        physical_key: Some(Key::Z),
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    };
+    // Mit der Tastatur in einem Feld gehört Strg+Z dem Feld.
+    rig.ctx.memory_mut(|m| m.stop_text_input());
+    rig.settle();
+    rig.frame(vec![undo]);
+    rig.settle();
+    assert!(rig.tab().feature_dialog.is_none());
+    assert_eq!(rig.last(), stored);
+    assert!(clean(rig.st()));
+}
+
+/// Eine Änderung ohne fertige Vorschau (Enter kam schneller): Die Prüfung läuft beim Übernehmen.
+#[test]
+fn enter_before_the_preview_still_checks() {
+    let mut rig = Rig::placed();
+    rig.with(|f, s| f.set_shape(s, HoleShapeKind::Counterbore));
+    rig.with(|f, _| f.set_text(FieldKey::SenkTiefe, "300"));
+    let n = rig.st().document.features().len();
+    let mut form = rig.form().clone();
+    assert!(!form.run(rig.st()));
+    assert_eq!(rig.st().document.features().len(), n);
+    let want = format!("Tiefe: {}", tr!("hole-error-counterbore-depth"));
+    assert_eq!(rig.st().message.clone(), Some(want));
 }

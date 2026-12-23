@@ -134,11 +134,17 @@ pub fn thread_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeV
     }
     let lines = state.thread_cache.get(&state.document);
     let color = stroke_rgba(theme::sketch_colors(state.dark).thread);
-    for line in lines.iter().filter(|l| state.body_ref_shown(l.thread.body)) {
+    // Körper, die eine Vorschau ersetzt, tragen deren Gewinde (Fenster „Bohrung“).
+    let preview = state.extrude_preview.as_ref();
+    let kept = lines.iter().filter(|l| {
+        state.body_ref_shown(l.thread.body) && !preview.is_some_and(|p| p.hides(l.thread.body))
+    });
+    let previewed = preview.map_or(&[][..], |p| p.threads());
+    for points in kept.map(|l| &l.points).chain(previewed) {
         push_stroke(
             out,
             view,
-            &line.points,
+            points,
             THREAD_WIDTH * view.pixels_per_point,
             color,
             None,
