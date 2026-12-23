@@ -514,30 +514,28 @@ fn the_chain_of_a_body_skips_its_neighbours() {
     assert_eq!(d.end_of_step(a.feature), Some(moved));
 }
 
-/// Die Enden eines Schritts sind genau die offenen Körper, in deren Kette er liegt.
+/// Die Enden eines Schritts folgen nur seinen eigenen Körpern, nicht Kopien und nicht Körpern,
+/// die auf ihnen aufbauen.
 #[test]
-fn the_ends_of_a_step_match_the_chains() {
+fn the_ends_of_a_step_follow_its_own_bodies() {
     let mut d = Document::new();
     let [first, second] = two_from_one_step(&mut d);
     let a = add_box(&mut d, "Platte", 0.0);
     let c = copy(&mut d, &[first, a]);
     let v = fillet(&mut d, second);
     let m = move_x(&mut d, body(c, 1), 5.0);
-    let c2 = copy(&mut d, &[m, v]);
-    remove(&mut d, a);
-    let open = d.body_ends().open().to_vec();
-    for f in d.features() {
-        let by_chain: Vec<_> = open
-            .iter()
-            .copied()
-            .filter(|r| d.body_chain(*r).contains(&f.id))
-            .collect();
-        assert_eq!(d.ends_of_step(f.id), by_chain, "{}", f.name);
-    }
-    assert_eq!(
-        d.ends_of_step(first.feature),
-        [first, body(c, 0), v, body(c2, 1)]
-    );
+    let plane = SketchPlane::OnFace(top(&d, a));
+    let empty = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    let sk = sketch_on(&mut d, plane, empty);
+    assert_eq!(d.ends_of_step(first.feature), [first, v]);
+    assert_eq!(d.ends_of_step(a.feature), [a]);
+    assert_eq!(d.ends_of_step(c), [body(c, 0), m]);
+    assert_eq!(d.ends_of_step(v.feature), [v]);
+    assert_eq!(d.ends_of_step(sk), []);
+    // Unterdrückt führt das Verschieben den Körper weiter.
+    d.set_suppressed(m.feature, true).unwrap();
+    assert_eq!(d.ends_of_step(m.feature), [m]);
+    assert_eq!(d.ends_of_step(c), [body(c, 0), m]);
 }
 
 /// Die Art eines Körpers kommt durch alle Kopien vom Original.

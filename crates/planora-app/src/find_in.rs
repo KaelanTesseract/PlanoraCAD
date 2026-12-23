@@ -105,8 +105,8 @@ fn bodies_ending(state: &AppState, keep: impl Fn(BodyRef) -> bool) -> Vec<usize>
         .collect()
 }
 
-/// Alle Körper (Indizes in `bodies`), zu deren Kette der Schritt `id` gehört. Seine Körper können
-/// danach getrennte Wege gehen.
+/// Die eigenen Körper des Schritts `id` (Indizes in `bodies`) am Ende ihrer Linie; sie können
+/// getrennte Wege gehen ([`planora_feature::Document::ends_of_step`]).
 fn bodies_of_feature(state: &AppState, id: FeatureId) -> Vec<usize> {
     let of_step: HashSet<BodyRef> = state.document.ends_of_step(id).into_iter().collect();
     bodies_ending(state, |end| of_step.contains(&end))

@@ -9,16 +9,18 @@ use planora_app::command_catalog::availability;
 use planora_app::commands::{self, Origin};
 use planora_app::find_in::{FindIn, FindRow, run_row};
 use planora_app::keymap::{Action, Area, Binding, KeyChord, Keymap, SetResult, dispatch};
+use planora_app::select_tools::NameDialog;
 use planora_app::state::*;
 use planora_app::workspace::Workspace;
 use planora_app::{history_bar, icons, undo_labels};
 use planora_exchange::ExchangeMesh;
 use planora_feature::{
-    BlendArt, BodyMove, BodyRef, FeatureId, FeatureKind, FeatureStatus, Motion, Space,
+    BlendArt, BodyMove, BodyRef, FaceRef, FeatureId, FeatureKind, FeatureStatus, Motion,
+    SketchPlane, Space,
 };
 use planora_i18n::tr;
 use planora_kernel::boolean::BoolOp;
-use planora_math::{DVec2, DVec3};
+use planora_math::{DVec2, DVec3, Tolerance};
 use planora_project::config::Config;
 use planora_render::Pick;
 
@@ -698,7 +700,7 @@ fn find_follows_each_body_of_an_extrusion() {
     let s = st(&mut w);
     let e = two_from_one_step(s);
     let v = fillet(s, 1);
-    // Der Schritt trägt auch zur Kopie bei, wie in ihrer Kette in der Zeitleiste.
+    // Eine Kopie gehört zu ihrem eigenen Schritt, nicht zu dem des Originals.
     s.select_single_body(Some(0));
     s.copy_bodies();
     let c = s.paste_bodies().unwrap()[0].feature;
@@ -707,10 +709,8 @@ fn find_follows_each_body_of_an_extrusion() {
         if back {
             history_bar::move_marker(s, 2).unwrap();
         }
-        let count = if back { 2 } else { 3 };
-        assert_eq!(s.bodies.len(), count);
-        let all: Vec<Pick> = (0..count).map(Pick::Body).collect();
-        assert_eq!(found_in_window(s, e), all);
+        assert_eq!(s.bodies.len(), if back { 2 } else { 3 });
+        assert_eq!(found_in_window(s, e), [Pick::Body(0), Pick::Body(1)]);
         assert_eq!(found_in_window(s, v), [Pick::Body(1)]);
         assert_eq!(found_in_browser(&mut w, 0), Some(e));
         assert_eq!(found_in_browser(&mut w, 1), Some(v));
@@ -735,6 +735,66 @@ fn find_follows_each_body_of_a_move() {
     assert_eq!(found_in_window(s, both[1].feature), [Pick::Body(1)]);
     assert_eq!(found_in_browser(&mut w, 0), Some(v));
     assert_eq!(found_in_browser(&mut w, 1), Some(m));
+}
+
+/// Ein neuer Körper aus einer Skizze auf einer Fläche von A gehört nicht zum Schritt von A.
+#[test]
+fn find_skips_bodies_built_on_the_body() {
+    let mut w = Workspace::new(None, Config::default());
+    let s = st(&mut w);
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    let a = s.bodies[0].source;
+    let solid = s.document.body(a).unwrap().clone();
+    let mut faces = solid.faces.iter();
+    let (id, _) = faces
+        .find(|(_, f)| f.tag.as_ref().unwrap().role.starts_with("Deckel"))
+        .unwrap();
+    let top = FaceRef::from_face(&solid, id, &Tolerance::default()).unwrap();
+    let sk = s.add_sketch(SketchPlane::OnFace(top)).unwrap();
+    s.open_sketch(sk).unwrap();
+    let sketch = s.session_sketch_mut().unwrap().1;
+    sketch
+        .add_rectangle(DVec2::splat(1.0), DVec2::splat(4.0))
+        .unwrap();
+    s.close_sketch();
+    let b = s.extrude_sketch(sk, 0, 5.0).unwrap();
+    assert_eq!(s.bodies.len(), 2);
+    assert_eq!(found_in_window(s, a.feature), [Pick::Body(0)]);
+    assert_eq!(found_in_window(s, b), [Pick::Body(1)]);
+}
+
+/// Original und Kopie: jeder Schritt findet nur seinen Körper.
+#[test]
+fn find_keeps_original_and_copy_apart() {
+    let mut w = Workspace::new(None, Config::default());
+    let s = st(&mut w);
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    let a = s.bodies[0].source.feature;
+    s.select_single_body(Some(0));
+    s.copy_bodies();
+    let c = s.paste_bodies().unwrap()[0].feature;
+    assert_eq!(found_in_window(s, a), [Pick::Body(0)]);
+    assert_eq!(found_in_window(s, c), [Pick::Body(1)]);
+}
+
+/// „Nach Name wählen“ rollt zur Zeile des gefundenen Körpers, nicht zu der seines Nachbarn aus
+/// demselben Schritt.
+#[test]
+fn select_by_name_reveals_the_row_of_the_body() {
+    let mut w = Workspace::new(None, Config::default());
+    let s = st(&mut w);
+    let e = two_from_one_step(s);
+    let v = fillet(s, 0);
+    let names = names(s);
+    for (j, row) in [(0, v), (1, e)] {
+        s.tree_reveal = None;
+        let mut dialog = NameDialog::open(s);
+        dialog.text = names[j].clone();
+        dialog.search(s);
+        assert!(s.selection.items().contains(&Pick::Body(j)), "{names:?}");
+        assert_eq!(s.selection.items().len(), 1, "{names:?}");
+        assert_eq!(s.tree_reveal, Some(row), "{names:?}");
+    }
 }
 
 /// Ein unterdrücktes Verschieben an einem Körper, der anders weitergeht, bekommt keine zweite

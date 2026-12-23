@@ -48,6 +48,18 @@ fn body_count(f: &Feature) -> usize {
     f.result.as_ref().map_or(0, |r| r.bodies.len()).max(planned)
 }
 
+/// Die eigenen Körper des Schritts, auch die geplanten ohne Ergebnis; leer, wenn seine Art keine
+/// Körper erzeugt.
+fn own_bodies(f: &Feature) -> impl Iterator<Item = BodyRef> + use<> {
+    let count = if produces_body(&f.kind) {
+        body_count(f)
+    } else {
+        0
+    };
+    let feature = f.id;
+    (0..count).map(move |index| BodyRef { feature, index })
+}
+
 impl Document {
     /// Nachfolger und Enden aller Körper. „Entfernen“ führt keinen Körper fort und verbraucht ihn
     /// nur, wenn es wirkt (vor dem Marker, ohne Fehler). Verbrauchen zwei Schritte denselben
@@ -105,69 +117,34 @@ impl Document {
     pub fn end_of_step(&self, id: FeatureId) -> Option<BodyRef> {
         let f = self.feature(id)?;
         let ends = self.body_ends();
-        let own = (0..if produces_body(&f.kind) {
-            body_count(f)
-        } else {
-            0
-        })
-            .map(|index| ends.end(BodyRef { feature: id, index }))
+        let own = own_bodies(f)
+            .map(|r| ends.end(r))
             .find(|r| ends.open.contains(r));
-        own.or_else(|| self.ends_of_step(id).first().copied())
+        own.or_else(|| {
+            let mut seen = HashSet::new();
+            ends.open
+                .iter()
+                .copied()
+                .filter(|r| seen.insert(self.chain_key(*r)))
+                .find(|r| self.body_chain(*r).contains(&id))
+        })
     }
 
-    /// Alle offenen Enden, in deren [`Document::body_chain`] der Schritt `id` liegt: jeder Körper,
-    /// zu dem er beiträgt, auch Kopien davon. Ein Durchlauf vorwärts statt einer Kette je Körper
-    /// (Kontextmenüs fragen das je Bild).
+    /// Die Enden der eigenen Körper des Schritts `id`, jedes einmal. Kopien davon und Körper, die
+    /// nur darauf aufbauen (Skizze auf einer Fläche, Projektion), gehören nicht dazu. Ein Schritt
+    /// ohne eigene Körper hat das Ende aus [`Document::end_of_step`].
     pub fn ends_of_step(&self, id: FeatureId) -> Vec<BodyRef> {
-        let Some(start) = self.index_of(id) else {
+        let Some(f) = self.feature(id) else {
             return Vec::new();
         };
-        let pos = self.position_map();
-        // Erreichte Schritte und Körper (als `chain_key`).
-        let mut steps = HashSet::from([id]);
-        let mut bodies: HashSet<BodyRef> = HashSet::new();
-        for (idx, f) in self.features.iter().enumerate().skip(start) {
-            let own = |index| BodyRef {
-                feature: f.id,
-                index,
-            };
-            let hit = |r: &BodyRef| bodies.contains(&self.chain_key(*r));
-            let reached: Vec<BodyRef> = match &f.kind {
-                FeatureKind::MoveBodies(m) => {
-                    let all =
-                        f.id == id || m.motion.dependencies().iter().any(|d| steps.contains(d));
-                    let hits = m.bodies.iter().enumerate();
-                    hits.filter(|(_, b)| all || hit(b))
-                        .map(|(i, _)| own(i))
-                        .collect()
-                }
-                FeatureKind::CopyBodies(c) => {
-                    let hits = c.bodies().enumerate();
-                    hits.filter(|(_, b)| f.id == id || hit(b))
-                        .map(|(i, _)| own(i))
-                        .collect()
-                }
-                kind => {
-                    let used = self.consumed_by(f.id);
-                    let by_body = |d: &FeatureId| used.iter().any(|b| b.feature == *d);
-                    let whole = |d: &FeatureId| !by_body(d) && steps.contains(d);
-                    let any = f.id == id
-                        || used.iter().any(hit)
-                        || kind.dependencies().iter().any(whole)
-                        || weak_before(kind, idx, &pos)
-                            .into_iter()
-                            .any(|d| steps.contains(&d));
-                    if any { vec![own(0)] } else { Vec::new() }
-                }
-            };
-            if !reached.is_empty() {
-                steps.insert(f.id);
-                bodies.extend(reached);
-            }
+        if own_bodies(f).next().is_none() {
+            return self.end_of_step(id).into_iter().collect();
         }
         let ends = self.body_ends();
-        let open = ends.open.iter().copied();
-        open.filter(|r| bodies.contains(&self.chain_key(*r)))
+        let mut seen = HashSet::new();
+        own_bodies(f)
+            .map(|r| ends.end(r))
+            .filter(|r| seen.insert(*r))
             .collect()
     }
 
