@@ -12,9 +12,10 @@
 //!   https://calibr.pro/tables/counterbore-size-chart/
 //!   https://premsaindustries.com/en/resources/counterbore-countersink-chart
 //!   https://schraube-mutter.de/bohrtabelle-fuer-zylinderschrauben/
-//! - Tiefe: M3 bis M12, M16, M20 und M24 wie in den ersten drei Seiten. Für M2, M2,5 und M14
-//!   gilt die daraus abgelesene Regel Kopfhöhe + Zugabe: Kopfhöhe = Gewindedurchmesser
-//!   (ISO 4762, in der Seite von premsaindustries), Zugabe 0,4 bis M6 und 0,6 von M8 bis M20.
+//! - Tiefe: wie in den ersten drei Seiten. Nur M3 bis M12, M16, M20 und M24 sind so belegt;
+//!   alle anderen Größen haben keine zylindrische Senkung.
+//! - Abweichung: schraube-mutter.de nennt für M2, M2,5 und M3 andere Durchmesser (4,3, 5,0 und
+//!   6,0 statt 4,4, 5,5 und 6,5).
 //!
 //! ISO, konische Senkung 90°:
 //! - ISO 15065:2005, Tabelle 1 (Senkschrauben mit Kopf nach ISO 7721, etwa ISO 2009),
@@ -90,8 +91,8 @@ const ISO: &[Row] = &[
     ("M1.4", [1.5, 1.6, 1.8],    NONE,         0.0),
     ("M1.6", [1.7, 1.8, 2.0],    NONE,         0.0),
     ("M1.8", [2.0, 2.1, 2.2],    NONE,         0.0),
-    ("M2",   [2.2, 2.4, 2.6],    (4.4, 2.4),   4.4),
-    ("M2.5", [2.7, 2.9, 3.1],    (5.5, 2.9),   5.5),
+    ("M2",   [2.2, 2.4, 2.6],    NONE,         4.4),
+    ("M2.5", [2.7, 2.9, 3.1],    NONE,         5.5),
     ("M3",   [3.2, 3.4, 3.6],    (6.5, 3.4),   6.3),
     ("M3.5", [3.7, 3.9, 4.2],    NONE,         8.2),
     ("M4",   [4.3, 4.5, 4.8],    (8.0, 4.4),   9.4),
@@ -102,7 +103,7 @@ const ISO: &[Row] = &[
     ("M8",   [8.4, 9.0, 10.0],   (15.0, 8.6),  17.3),
     ("M10",  [10.5, 11.0, 12.0], (18.0, 10.6), 20.0),
     ("M12",  [13.0, 13.5, 14.5], (20.0, 12.6), 0.0),
-    ("M14",  [15.0, 15.5, 16.5], (24.0, 14.6), 0.0),
+    ("M14",  [15.0, 15.5, 16.5], NONE,         0.0),
     ("M16",  [17.0, 17.5, 18.5], (26.0, 16.6), 0.0),
     ("M18",  [19.0, 20.0, 21.0], NONE,         0.0),
     ("M20",  [21.0, 22.0, 24.0], (33.0, 20.6), 0.0),

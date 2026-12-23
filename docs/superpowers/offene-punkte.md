@@ -5100,12 +5100,11 @@ Durchgangslöcher und Senkmaße (`crates/planora-feature/src/clearance.rs`). Feh
 trotzdem das Durchgangsloch; die Senkung trägt man dann selbst ein:
 
 - **Sechskantschrauben:** keine Senkung. Für DIN 974-2 gibt es nur eine Quelle, für Zoll keine.
-- **ISO, zylindrische Senkung** fehlt für M1 bis M1,8, M3,5, M4,5, M7, M18, M22 und ab M27. Bei M27,
-  M30 und M36 widersprechen sich die Tiefen, sonst gibt es nur eine oder keine Quelle.
-- **ISO, Tiefe M2, M2,5 und M14:** nicht aus DIN 974-1 abgeschrieben, sondern nach der Regel
-  Kopfhöhe + Zugabe (0,4 bis M6, 0,6 von M8 bis M20).
-- **ISO, konische Senkung** gibt es nur von M2 bis M10 (ISO 15065 endet bei M10; M1,6 hat keine
-  zweite Quelle). Die Werte gelten für Köpfe nach ISO 7721; Köpfe nach ISO 10642 sind etwas größer.
+- **ISO, zylindrische Senkung** fehlt für M1 bis M2,5, M3,5, M4,5, M7, M14, M18, M22 und ab M27.
+  Bei M2, M2,5 und M14 ist die Tiefe nicht belegt, bei M27, M30 und M36 widersprechen sich die
+  Tiefen, sonst gibt es nur eine oder keine Quelle.
+- **ISO, konische Senkung** gibt es nur von M2 bis M10, dort nicht für M4,5 und M7 (ISO 15065
+  endet bei M10; M1,6 hat keine zweite Quelle). Die Werte gelten für Köpfe nach ISO 7721; Köpfe nach ISO 10642 sind etwas größer.
 - **Zoll, zylindrische Senkung** fehlt für #1 und #3 (nur eine Quelle).
 - **Zoll, Größen über 1 Zoll** fehlen ganz: Die Durchgangslöcher haben nur eine Quelle.
   Ebenso fehlen #12 und 9/16 (keine zwei übereinstimmenden Quellen).

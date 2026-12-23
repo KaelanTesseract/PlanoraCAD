@@ -1,6 +1,7 @@
 //! Durchgangslöcher und Senkmaße.
 //!
-//! Zweite, von der Tabelle unabhängige Quellen (Zugriff 2026-12-23, nur Zahlen):
+//! Vergleichsquellen (Zugriff 2026-12-23, nur Zahlen). Außer amesweb.info stehen sie auch im Kopf
+//! von `clearance.rs`, sind also nicht von der Tabelle unabhängig:
 //! - ISO-Durchgangslöcher: https://dswerk.de/zylinderschrauben-din-912-iso-4762/ und
 //!   https://amesweb.info/Screws/Metric-Clearance-Hole-Chart.aspx
 //! - DIN 974-1, Reihe 1: https://neue-physik.de/353.9_Senkungen.php
@@ -68,9 +69,6 @@ fn iso_counterbore() {
         ("M6", (11.0, 6.4)),
         ("M10", (18.0, 10.6)),
         ("M24", (40.0, 24.8)),
-        // Tiefe nach der Regel Kopfhöhe + Zugabe.
-        ("M2", (4.4, 2.4)),
-        ("M14", (24.0, 14.6)),
     ] {
         let d = clearance(Iso, SocketHead, size, Normal).unwrap();
         near(d.counterbore.unwrap(), want, size);
@@ -107,6 +105,9 @@ fn asme_counterbore_and_countersink() {
 fn unsourced_sinks_are_none() {
     for (s, f, size) in [
         (Iso, SocketHead, "M1.6"),
+        (Iso, SocketHead, "M2"),
+        (Iso, SocketHead, "M2.5"),
+        (Iso, SocketHead, "M14"),
         (Iso, SocketHead, "M18"),
         (Iso, SocketHead, "M30"),
         (Iso, Countersunk, "M1.6"),
