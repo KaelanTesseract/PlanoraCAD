@@ -153,6 +153,7 @@ fn produces_body(kind: &FeatureKind) -> bool {
                 | FeatureKind::Point(_)
                 | FeatureKind::Ucs(_)
                 | FeatureKind::Canvas(_)
+                | FeatureKind::RemoveBody { .. }
         ),
     }
 }
@@ -227,8 +228,9 @@ impl Document {
     /// Schreibt hinter `new_idx` jeden `BodyRef`, der einen von N verbrauchten Stand meint, auf
     /// den neuen Stand von N um; liefert die umgeschriebenen Features (je neue Version).
     ///
-    /// N ist das Feature an `new_idx` (eben am Marker eingefügt, Spec §4.3). Neuer Stand ist
-    /// `BodyRef { feature: N, index: 0 }`: bei Verschieben und Verrunden für den Körper, bei
+    /// N ist das Feature an `new_idx` (eben am Marker eingefügt, Spec §4.3). Neuer Stand ist bei
+    /// Verschieben und Verrunden je Körper das Ergebnis, das ihn fortführt
+    /// ([`FeatureKind::carried_body`]), sonst `BodyRef { feature: N, index: 0 }`: bei
     /// Vereinigen für das Ziel und – nur bei [`BoolOp::Union`] – für das Werkzeug; sonst ist das
     /// Werkzeug weg und Verbraucher dahinter werden rot wie in Fusion. Umgeschrieben werden nur
     /// Verbraucher (Vereinigen, Verschieben, Verrunden); Leser (Skizze auf Fläche, Ebene an
@@ -238,21 +240,22 @@ impl Document {
         let Some(new) = self.features.get(new_idx) else {
             return Vec::new();
         };
-        let result = BodyRef {
+        let result = |index| BodyRef {
             feature: new.id,
-            index: 0,
+            index,
         };
         // Alter Stand → neuer Stand.
-        let map: Vec<BodyRef> = match &new.kind {
-            FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![*body],
+        let map: HashMap<BodyRef, BodyRef> = match &new.kind {
             FeatureKind::Boolean { target, tool, op } => {
                 if *op == BoolOp::Union {
-                    vec![*target, *tool]
+                    HashMap::from([(*target, result(0)), (*tool, result(0))])
                 } else {
-                    vec![*target]
+                    HashMap::from([(*target, result(0))])
                 }
             }
-            _ => Vec::new(),
+            kind => (0..kind.consumed_bodies().len())
+                .filter_map(|i| Some((kind.carried_body(i)?, result(i))))
+                .collect(),
         };
         if map.is_empty() {
             return Vec::new();
@@ -261,8 +264,8 @@ impl Document {
         for idx in new_idx + 1..self.features.len() {
             let mut hit = false;
             for r in body_refs_mut(&mut self.features[idx].kind) {
-                if map.contains(r) {
-                    *r = result;
+                if let Some(new) = map.get(r) {
+                    *r = *new;
                     hit = true;
                 }
             }
@@ -555,35 +558,42 @@ impl Document {
             for b in &consumed {
                 consumers.entry(*b).or_default().push(f.id);
             }
+            // Sichtbare Körper, zu deren Körperlinie eine der Herkünfte gehört. Nur Körper
+            // erzeugende Herkünfte: Eine Skizzenebene auf einer Konstruktionsebene liest keinen
+            // Körper.
+            let read_through = |sources: Vec<FeatureId>| -> Vec<BodyRef> {
+                let origins: HashSet<FeatureId> = sources
+                    .into_iter()
+                    .filter(|id| {
+                        pos.get(id)
+                            .is_some_and(|&i| produces_body(&self.features[i].kind))
+                    })
+                    .collect();
+                if origins.is_empty() {
+                    return Vec::new();
+                }
+                self.visible_at(idx)
+                    .into_iter()
+                    .filter(|b| {
+                        self.body_line(b.feature, &pos)
+                            .iter()
+                            .any(|c| origins.contains(c))
+                    })
+                    .collect()
+            };
             let read: Vec<BodyRef> = match &f.kind {
                 FeatureKind::Boolean { .. }
                 | FeatureKind::Move { .. }
-                | FeatureKind::Verrunden { .. } => consumed,
-                kind if kind.combines_bodies() => consumed,
-                kind if Document::reads_visible(kind) => {
-                    // Nur Körper erzeugende Herkünfte: Eine Skizzenebene auf einer
-                    // Konstruktionsebene liest keinen Körper.
-                    let origins: HashSet<FeatureId> = kind
-                        .all_dependencies()
-                        .into_iter()
-                        .filter(|id| {
-                            pos.get(id)
-                                .is_some_and(|&i| produces_body(&self.features[i].kind))
-                        })
-                        .collect();
-                    if origins.is_empty() {
-                        Vec::new()
-                    } else {
-                        self.visible_at(idx)
-                            .into_iter()
-                            .filter(|b| {
-                                self.body_line(b.feature, &pos)
-                                    .iter()
-                                    .any(|c| origins.contains(c))
-                            })
-                            .collect()
-                    }
+                | FeatureKind::Verrunden { .. }
+                | FeatureKind::RemoveBody { .. } => consumed,
+                // Die Punkte, Kanten und Flächen der Bewegung können an anderen Körpern liegen.
+                FeatureKind::MoveBodies(m) => {
+                    let mut read = read_through(m.motion.dependencies());
+                    read.extend(consumed);
+                    read
                 }
+                kind if kind.combines_bodies() => consumed,
+                kind if Document::reads_visible(kind) => read_through(kind.all_dependencies()),
                 _ => Vec::new(),
             };
             if !read.is_empty() {
@@ -662,7 +672,10 @@ fn violations(facts: &OrderFacts, order: &[FeatureId]) -> BTreeSet<Violation> {
 pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
     match kind {
         FeatureKind::Boolean { target, tool, .. } => vec![target, tool],
-        FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![body],
+        FeatureKind::Move { body, .. }
+        | FeatureKind::Verrunden { body, .. }
+        | FeatureKind::RemoveBody { body } => vec![body],
+        FeatureKind::MoveBodies(m) => m.bodies.iter_mut().collect(),
         FeatureKind::Extrude {
             options: Some(o), ..
         } if o.op != crate::extrude_options::BodyOp::NewBody => match &mut o.participants {
@@ -697,7 +710,10 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
 pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
     match kind {
         FeatureKind::Boolean { target, tool, .. } => vec![*target, *tool],
-        FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![*body],
+        FeatureKind::Move { body, .. }
+        | FeatureKind::Verrunden { body, .. }
+        | FeatureKind::RemoveBody { body } => vec![*body],
+        FeatureKind::MoveBodies(m) => m.bodies.clone(),
         FeatureKind::Extrude {
             options: Some(o), ..
         } if o.op != crate::extrude_options::BodyOp::NewBody => match &o.participants {

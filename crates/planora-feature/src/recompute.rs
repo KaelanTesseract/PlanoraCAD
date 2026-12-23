@@ -447,6 +447,8 @@ impl Document {
         match kind {
             FeatureKind::Boolean { .. }
             | FeatureKind::Move { .. }
+            | FeatureKind::MoveBodies(_)
+            | FeatureKind::RemoveBody { .. }
             | FeatureKind::Verrunden { .. } => true,
             FeatureKind::Sketch(s) => {
                 matches!(s.plane, SketchPlane::OnFace(_)) || !s.copies.is_empty()

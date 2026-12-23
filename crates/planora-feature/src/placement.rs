@@ -1,16 +1,20 @@
 //! Bewegung von Körpern (TP 9 E1): [`Motion`] beschreibt, wie verschoben oder gedreht wird, und
 //! wird gegen den Stand direkt vor dem Schritt zu einer starren Matrix ausgewertet.
 
+use std::collections::HashSet;
+
 use planora_i18n::tr;
 use planora_kernel::{Solid, Surface};
 use planora_math::{DMat4, DQuat, DVec3, Tolerance};
 
+use crate::axes::AxisEdgeRef;
+use crate::compute::{in_range, visible_body};
 use crate::error::FeatureError;
-use crate::model::{BodyRef, Document, FeatureId};
-use crate::planes::{AxisRef, computed_sketch, resolve_axis};
-use crate::refs::{FaceRef, resolve_edge, resolve_face};
-use crate::ucs::{DirRef, SnapRef, resolve_dir, snap_frame};
-use planora_sketch::CurveKind;
+use crate::model::{BodyRef, Document, FeatureId, FeatureKind, FeatureStatus};
+use crate::planes::{AxisRef, PointRef, computed_sketch, resolve_axis, resolve_point};
+use crate::refs::{FaceRef, resolve_face};
+use crate::ucs::{DirRef, SnapRef, resolve_dir, snap_origin};
+use planora_sketch::{CurveId, CurveKind};
 
 /// Schritt „Verschieben“: dieselbe Bewegung für alle Körper.
 #[derive(Clone, Debug, PartialEq)]
@@ -81,27 +85,26 @@ impl LineRef {
             LineRef::Axis(axis) => {
                 // Richtung und Prüfungen (gerade, Länge) wie bei den Achsen des BKS; so zählt auch
                 // die Höhe von 3D-Skizzenlinien.
-                let dir = resolve_dir(doc, &DirRef::Axis(axis.clone()), solids, tol)?;
-                let point = match axis {
-                    AxisRef::Edge(e) => {
-                        let found = resolve_edge(solids, e, tol)?;
-                        let solid = solids[found.body];
-                        solid.vertices[solid.edges[found.edge].start].point
-                    }
+                let dir = direction(doc, &DirRef::Axis(axis.clone()), solids, tol)?;
+                let start = match axis {
+                    AxisRef::Edge(e) => PointRef::EdgeEnd {
+                        edge: e.clone(),
+                        end: false,
+                    },
                     AxisRef::SketchLine { sketch, curve } => {
-                        let sk = computed_sketch(doc, *sketch)?;
-                        let missing = || FeatureError::InvalidInput(tr!("ucs-error-curve-missing"));
-                        let Some(CurveKind::Line { a, .. }) =
-                            sk.curve(*curve).map(|c| c.kind.clone())
-                        else {
-                            return Err(missing());
+                        let CurveKind::Line { a, .. } = sketch_curve(doc, *sketch, *curve)? else {
+                            return Err(FeatureError::InvalidInput(tr!("ucs-error-axis-not-line")));
                         };
-                        let l = sk.point_xyz(a).map_err(|_| missing())?;
-                        sk.frame().point(l.x, l.y, l.z)
+                        PointRef::SketchPoint {
+                            sketch: *sketch,
+                            point: a,
+                        }
                     }
-                    _ => resolve_axis(doc, axis, solids, tol)?.0,
+                    AxisRef::Standard(_) | AxisRef::Construction(_) | AxisRef::Ucs(..) => {
+                        return Ok((resolve_axis(doc, axis, solids, tol)?.0, dir));
+                    }
                 };
-                Ok((point, dir))
+                Ok((resolve_point(doc, &start, solids, tol)?, dir))
             }
             LineRef::Revolved(face) => {
                 let found = resolve_face(solids, face, tol)?;
@@ -120,6 +123,73 @@ impl LineRef {
             LineRef::Axis(a) => DirRef::Axis(a.clone()).dependencies(out),
             LineRef::Revolved(f) => out.push(FeatureId(f.origin)),
         }
+    }
+}
+
+/// Kurve einer Skizze; fehlt sie, nennt der Fehler die Skizze.
+fn sketch_curve(
+    doc: &Document,
+    sketch: FeatureId,
+    curve: CurveId,
+) -> Result<CurveKind, FeatureError> {
+    let found = computed_sketch(doc, sketch)?.curve(curve);
+    found.map(|c| c.kind.clone()).ok_or_else(|| {
+        FeatureError::InvalidInput(tr!(
+            "move-error-curve-missing",
+            name = step_name(doc, sketch)
+        ))
+    })
+}
+
+fn step_name(doc: &Document, id: FeatureId) -> String {
+    doc.feature(id).map_or_else(String::new, |f| f.name.clone())
+}
+
+/// Richtung wie [`resolve_dir`]; eine fehlende Skizzenlinie wird benannt.
+fn direction(
+    doc: &Document,
+    dir: &DirRef,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<DVec3, FeatureError> {
+    if let DirRef::Axis(AxisRef::SketchLine { sketch, curve }) = dir {
+        sketch_curve(doc, *sketch, *curve)?;
+    }
+    resolve_dir(doc, dir, solids, tol)
+}
+
+/// Lage eines Fangpunkts; fehlende Skizzenpunkte und -kurven werden benannt.
+fn snap_point(
+    doc: &Document,
+    snap: &SnapRef,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<DVec3, FeatureError> {
+    match snap {
+        SnapRef::Point(PointRef::SketchPoint { sketch, point })
+            if computed_sketch(doc, *sketch)?.point_xyz(*point).is_err() =>
+        {
+            return Err(FeatureError::InvalidInput(tr!(
+                "move-error-point-missing",
+                name = step_name(doc, *sketch)
+            )));
+        }
+        SnapRef::Curve {
+            curve: AxisEdgeRef::Sketch { sketch, curve },
+            ..
+        } => {
+            sketch_curve(doc, *sketch, *curve)?;
+        }
+        SnapRef::Point(_)
+        | SnapRef::Curve { .. }
+        | SnapRef::Face { .. }
+        | SnapRef::Profile { .. } => {}
+    }
+    let p = snap_origin(doc, snap, solids, tol)?;
+    if p.is_finite() {
+        Ok(p)
+    } else {
+        Err(FeatureError::InvalidInput(tr!("move-error-point")))
     }
 }
 
@@ -158,7 +228,7 @@ impl Motion {
             Motion::Translate { space: _, delta } => DMat4::from_translation(*delta),
             Motion::Along { dir, distance } => {
                 finite(distance.is_finite())?;
-                DMat4::from_translation(resolve_dir(doc, dir, solids, tol)? * *distance)
+                DMat4::from_translation(direction(doc, dir, solids, tol)? * *distance)
             }
             Motion::Rotate { axis, angle_deg } => {
                 finite(angle_deg.is_finite())?;
@@ -168,8 +238,8 @@ impl Motion {
                 DMat4::from_rotation_translation(q, point - q * point)
             }
             Motion::PointToPoint { from, to } => {
-                let a = snap_frame(doc, from, solids, tol)?.origin;
-                let b = snap_frame(doc, to, solids, tol)?.origin;
+                let a = snap_point(doc, from, solids, tol)?;
+                let b = snap_point(doc, to, solids, tol)?;
                 DMat4::from_translation(b - a)
             }
             Motion::PointToPosition {
@@ -177,7 +247,7 @@ impl Motion {
                 space: _,
                 position,
             } => {
-                let a = snap_frame(doc, point, solids, tol)?.origin;
+                let a = snap_point(doc, point, solids, tol)?;
                 DMat4::from_translation(*position - a)
             }
         };
@@ -199,5 +269,93 @@ impl Motion {
             Motion::PointToPosition { point, .. } => point.dependencies(&mut out),
         }
         out
+    }
+}
+
+impl BodyMove {
+    /// Prüft Auswahl und Zahlen, bevor der Kernel rechnet.
+    pub(crate) fn check(&self) -> Result<(), FeatureError> {
+        if self.bodies.is_empty() {
+            return Err(FeatureError::InvalidInput(tr!("move-error-no-body")));
+        }
+        let mut seen = HashSet::new();
+        if !self.bodies.iter().all(|r| seen.insert(*r)) {
+            return Err(FeatureError::InvalidInput(tr!("move-error-body-twice")));
+        }
+        let lengths = match &self.motion {
+            Motion::Free { translation, .. } => translation.to_array(),
+            Motion::Translate { delta, .. } => delta.to_array(),
+            Motion::Along { distance, .. } => [*distance, 0.0, 0.0],
+            Motion::PointToPosition { position, .. } => position.to_array(),
+            Motion::Rotate { .. } | Motion::PointToPoint { .. } => [0.0; 3],
+        };
+        if lengths.into_iter().all(in_range) {
+            Ok(())
+        } else {
+            Err(FeatureError::OutOfRange(tr!("feature-what-move")))
+        }
+    }
+
+    /// Die bewegten Körper in der Reihenfolge von `bodies`; `visible` ist der Stand direkt vor
+    /// dem Schritt.
+    pub(crate) fn compute(
+        &self,
+        doc: &Document,
+        visible: &[BodyRef],
+    ) -> Result<Vec<Solid>, FeatureError> {
+        let bodies = self
+            .bodies
+            .iter()
+            .map(|r| visible_body(doc, visible, *r))
+            .collect::<Result<Vec<_>, _>>()?;
+        let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
+        let matrix = self.motion.matrix(doc, &solids, &doc.kernel.tolerance)?;
+        bodies
+            .into_iter()
+            .map(|s| {
+                s.transformed(&matrix)
+                    .map_err(|e| FeatureError::Kernel(e.to_string()))
+            })
+            .collect()
+    }
+}
+
+/// Nennt einen fehlenden Körper beim Namen: bei „Verschieben“ und „Entfernen“ immer, bei allen
+/// anderen Schritten, wenn ihn ein Schritt „Entfernen“ vor `idx` weggenommen hat.
+pub(crate) fn name_missing_body(doc: &Document, idx: usize, e: FeatureError) -> FeatureError {
+    let FeatureError::BodyNotFound { feature, index } = e else {
+        return e;
+    };
+    let body = BodyRef {
+        feature: FeatureId(feature),
+        index,
+    };
+    let Some(name) = doc.body_display_name(body) else {
+        return e;
+    };
+    let remover = doc.features[..idx].iter().find(|f| {
+        f.status == FeatureStatus::Ok
+            && matches!(&f.kind, FeatureKind::RemoveBody { body: b } if *b == body)
+    });
+    if let Some(f) = remover {
+        return FeatureError::InvalidInput(tr!(
+            "move-error-body-removed",
+            name = name,
+            step = f.name.as_str()
+        ));
+    }
+    match &doc.features[idx].kind {
+        FeatureKind::MoveBodies(_) | FeatureKind::RemoveBody { .. } => {
+            FeatureError::InvalidInput(tr!("move-error-body-missing", name = name))
+        }
+        _ => e,
+    }
+}
+
+impl Document {
+    /// Vorgabename des Schritts, der `body` entfernt: „Körper entfernen-<Name>“, ohne Nummer.
+    pub fn removal_name(&self, body: BodyRef) -> String {
+        let name = self.body_display_name(body).unwrap_or_default();
+        tr!("remove-body-step-name", name = name)
     }
 }

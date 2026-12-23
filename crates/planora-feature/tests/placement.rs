@@ -383,3 +383,72 @@ fn every_motion_is_rigid() {
         }
     }
 }
+
+/// Punkt und Richtung einer Geraden gegen den Stand `solids`.
+fn line(l: &LineRef, d: &Document, solids: &[&Solid]) -> (DVec3, DVec3) {
+    l.resolve(d, solids, &Tolerance::default()).unwrap()
+}
+
+#[test]
+fn rotate_about_a_cone_face_uses_its_axis() {
+    let mut d = Document::default();
+    let c = d
+        .add_feature(
+            "Kegel1",
+            FeatureKind::Cone {
+                radius: 10.0,
+                height: 30.0,
+                origin: v(80.0, 0.0, 0.0),
+            },
+        )
+        .unwrap();
+    let s = solid(&d, c);
+    let l = LineRef::Revolved(face(s, |s| matches!(s, Surface::Cone { .. })));
+    let (p, dir) = line(&l, &d, &[s]);
+    assert!((p - v(80.0, 0.0, p.z)).length() < EPS, "{p}");
+    assert!((dir.z.abs() - 1.0).abs() < EPS, "{dir}");
+    let t = matrix(&rotate(l, 90.0), &d, &[s]);
+    maps(t, v(80.0, 0.0, 12.0), v(80.0, 0.0, 12.0));
+    maps(t, DVec3::ZERO, v(80.0, -80.0 * dir.z, 0.0));
+}
+
+#[test]
+fn a_construction_axis_gives_its_own_point() {
+    let mut d = Document::default();
+    let b = add_box(&mut d);
+    let e = edge(solid(&d, b), v(40.0, 30.0, 0.0), v(40.0, 30.0, 20.0));
+    let a = d
+        .add_feature(
+            "Achse1",
+            FeatureKind::Axis(axes::AxisFeature {
+                def: axes::AxisDef::Edge(axes::AxisEdgeRef::Body(e)),
+            }),
+        )
+        .unwrap();
+    let l = LineRef::Axis(AxisRef::Construction(a));
+    let (p, dir) = line(&l, &d, &[]);
+    assert!((p - v(40.0, 30.0, p.z)).length() < EPS, "{p}");
+    assert!(dir.distance(DVec3::Z) < EPS, "{dir}");
+    maps(
+        matrix(&rotate(l, 180.0), &d, &[]),
+        DVec3::ZERO,
+        v(80.0, 60.0, 0.0),
+    );
+}
+
+#[test]
+fn a_ucs_axis_starts_at_the_ucs_origin() {
+    let mut d = Document::default();
+    let mut u = ucs::UcsFeature::new(SnapRef::Point(PointRef::Origin));
+    u.offsets = [10.0, 20.0, 5.0];
+    let u = d.add_feature("BKS1", FeatureKind::Ucs(u)).unwrap();
+    let l = LineRef::Axis(AxisRef::Ucs(u, StdAxis::Z));
+    let (p, dir) = line(&l, &d, &[]);
+    assert!(p.distance(v(10.0, 20.0, 5.0)) < EPS, "{p}");
+    assert!(dir.distance(DVec3::Z) < EPS, "{dir}");
+    maps(
+        matrix(&rotate(l, 180.0), &d, &[]),
+        DVec3::ZERO,
+        v(20.0, 40.0, 0.0),
+    );
+}

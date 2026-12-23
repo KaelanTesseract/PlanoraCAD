@@ -2294,6 +2294,54 @@ pub enum BksRichtungDto {
     Rotationsflaeche { flaeche: FaceRefDto },
 }
 
+/// Bewegung von Körpern (ab Format 44): Längen in mm, Winkel in Grad, freie Drehung als
+/// Quaternion [x, y, z, w].
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum BewegungDto {
+    Frei {
+        drehung: [f64; 4],
+        versatz: V3,
+    },
+    Versatz {
+        raum: RaumDto,
+        versatz: V3,
+    },
+    EntlangRichtung {
+        richtung: BksRichtungDto,
+        abstand: f64,
+    },
+    Drehen {
+        achse: DrehgeradeDto,
+        winkel: f64,
+    },
+    PunktZuPunkt {
+        von: BksFangDto,
+        nach: BksFangDto,
+    },
+    PunktZuPosition {
+        punkt: BksFangDto,
+        raum: RaumDto,
+        position: V3,
+    },
+}
+
+/// Koordinatenraum einer Bewegung (ab Format 44).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RaumDto {
+    Komponente,
+    Konstruktion,
+}
+
+/// Drehachse einer Bewegung (ab Format 44): Achse oder Kante, sonst die Achse einer Drehfläche.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum DrehgeradeDto {
+    Achse { achse: AchseDto },
+    Rotationsflaeche { flaeche: FaceRefDto },
+}
+
 /// Kante als Quelle einer Konstruktionsachse (ab Format 36): Körperkante oder Kurve einer Skizze.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
@@ -3063,6 +3111,15 @@ pub enum KindDto {
     Verschieben {
         koerper: BodyRefDto,
         versatz: V3,
+    },
+    /// Mehrere Körper bewegen (ab Format 44, TP 9).
+    KoerperVerschieben {
+        koerper: Vec<BodyRefDto>,
+        bewegung: Box<BewegungDto>,
+    },
+    /// Körper entfernen (ab Format 44, TP 9).
+    KoerperEntfernen {
+        koerper: BodyRefDto,
     },
     Verrunden {
         koerper: BodyRefDto,

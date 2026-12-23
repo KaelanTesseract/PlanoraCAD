@@ -594,19 +594,7 @@ pub fn snap_frame_cached<'a>(
     tol: &Tolerance,
     cache: &RefCache<'a>,
 ) -> Result<Frame, FeatureError> {
-    let spot = match snap {
-        SnapRef::Point(p) => Spot {
-            origin: resolve_point(doc, p, solids, tol)?,
-            z: DVec3::Z,
-            x: Some(DVec3::X),
-        },
-        SnapRef::Curve { curve, at } => {
-            let (origin, z, _) = curve_spot(doc, curve, *at, solids, tol, cache)?;
-            Spot { origin, z, x: None }
-        }
-        SnapRef::Face { face, at } => face_spot(doc, face, at, solids, tol, cache)?,
-        SnapRef::Profile { sketch, profile } => profile_spot(doc, *sketch, profile)?,
-    };
+    let spot = snap_spot(doc, snap, solids, tol, cache)?;
     let z = spot.z.normalize_or_zero();
     if z.length() < MIN_LEN || !spot.origin.is_finite() {
         return Err(invalid(tr!("ucs-error-no-result")));
@@ -616,6 +604,38 @@ pub fn snap_frame_cached<'a>(
         None => hint_dir(z, DVec3::X, DVec3::Z, *tol),
     };
     Ok(frame_of(spot.origin, x, z))
+}
+
+/// Nur die Lage des Fangpunkts, ohne Achsen.
+pub(crate) fn snap_origin(
+    doc: &Document,
+    snap: &SnapRef,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<DVec3, FeatureError> {
+    Ok(snap_spot(doc, snap, solids, tol, &RefCache::new())?.origin)
+}
+
+fn snap_spot<'a>(
+    doc: &Document,
+    snap: &SnapRef,
+    solids: &[&'a Solid],
+    tol: &Tolerance,
+    cache: &RefCache<'a>,
+) -> Result<Spot, FeatureError> {
+    match snap {
+        SnapRef::Point(p) => Ok(Spot {
+            origin: resolve_point(doc, p, solids, tol)?,
+            z: DVec3::Z,
+            x: Some(DVec3::X),
+        }),
+        SnapRef::Curve { curve, at } => {
+            let (origin, z, _) = curve_spot(doc, curve, *at, solids, tol, cache)?;
+            Ok(Spot { origin, z, x: None })
+        }
+        SnapRef::Face { face, at } => face_spot(doc, face, at, solids, tol, cache),
+        SnapRef::Profile { sketch, profile } => profile_spot(doc, *sketch, profile),
+    }
 }
 
 /// Richtung einer Achsvorgabe (Einheitsvektor).

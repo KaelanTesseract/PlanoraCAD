@@ -483,7 +483,9 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
                 tr!("undo-sketch-redefine-plane")
             }
             (_, kind) => match kind {
-                FeatureKind::Move { .. } | FeatureKind::MeshBody { .. } => tr!("undo-move"),
+                FeatureKind::Move { .. }
+                | FeatureKind::MoveBodies(_)
+                | FeatureKind::MeshBody { .. } => tr!("undo-move"),
                 FeatureKind::Sketch(_) => tr!("undo-sketch-edit"),
                 FeatureKind::Plane(_) => tr!("undo-plane-edit"),
                 FeatureKind::Axis(_) => tr!("undo-axis-edit"),
@@ -513,7 +515,8 @@ fn created_label(kind: &FeatureKind) -> String {
             BoolOp::Difference => tr!("undo-subtract"),
             BoolOp::Intersection => tr!("undo-intersect"),
         },
-        FeatureKind::Move { .. } => tr!("undo-move"),
+        FeatureKind::Move { .. } | FeatureKind::MoveBodies(_) => tr!("undo-move"),
+        FeatureKind::RemoveBody { .. } => tr!("feature-label-remove-body"),
         FeatureKind::Verrunden { art, .. } => {
             if art.is_chamfer() {
                 tr!("undo-chamfer")

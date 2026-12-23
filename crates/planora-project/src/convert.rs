@@ -26,6 +26,7 @@ use planora_exchange::{
     MAX_IMAGES_TOTAL_BYTES, probe_image,
 };
 use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature};
+use planora_feature::placement::{BodyMove, LineRef, Motion, Space};
 use planora_feature::planes::{
     AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PlaneFeature, PlaneSize, PointRef,
     StdAxis, UvDirection,
@@ -2423,6 +2424,13 @@ fn kind_to(
             }
             .into(),
         },
+        FeatureKind::MoveBodies(m) => KindDto::KoerperVerschieben {
+            koerper: m.bodies.iter().map(body_to).collect(),
+            bewegung: Box::new(motion_to(&m.motion)),
+        },
+        FeatureKind::RemoveBody { body } => KindDto::KoerperEntfernen {
+            koerper: body_to(body),
+        },
         FeatureKind::Move { body, delta } => KindDto::Verschieben {
             koerper: body_to(body),
             versatz: v3(*delta),
@@ -4242,6 +4250,115 @@ fn ucs_direction_from(origin: &str, name: &str, d: &BksRichtungDto) -> Result<Di
     })
 }
 
+fn motion_to(m: &Motion) -> BewegungDto {
+    match m {
+        Motion::Free {
+            rotation,
+            translation,
+        } => BewegungDto::Frei {
+            drehung: rotation.to_array(),
+            versatz: v3(*translation),
+        },
+        Motion::Translate { space, delta } => BewegungDto::Versatz {
+            raum: space_to(*space),
+            versatz: v3(*delta),
+        },
+        Motion::Along { dir, distance } => BewegungDto::EntlangRichtung {
+            richtung: ucs_direction_to(dir),
+            abstand: *distance,
+        },
+        Motion::Rotate { axis, angle_deg } => BewegungDto::Drehen {
+            achse: match axis {
+                LineRef::Axis(a) => DrehgeradeDto::Achse {
+                    achse: axis_ref_to(a),
+                },
+                LineRef::Revolved(f) => DrehgeradeDto::Rotationsflaeche {
+                    flaeche: face_to(f),
+                },
+            },
+            winkel: *angle_deg,
+        },
+        Motion::PointToPoint { from, to } => BewegungDto::PunktZuPunkt {
+            von: snap_to(from),
+            nach: snap_to(to),
+        },
+        Motion::PointToPosition {
+            point,
+            space,
+            position,
+        } => BewegungDto::PunktZuPosition {
+            punkt: snap_to(point),
+            raum: space_to(*space),
+            position: v3(*position),
+        },
+    }
+}
+
+fn motion_from(origin: &str, name: &str, d: &BewegungDto) -> Result<Motion> {
+    let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
+    let v = |label: Label, x: V3| dv3(origin, &|| field_label(name, label()), x);
+    Ok(match d {
+        BewegungDto::Frei { drehung, versatz } => {
+            let [x, y, z, w] = *drehung;
+            Motion::Free {
+                rotation: DQuat::from_xyzw(
+                    n(|| tr!("proj-l-rotation"), x)?,
+                    n(|| tr!("proj-l-rotation"), y)?,
+                    n(|| tr!("proj-l-rotation"), z)?,
+                    n(|| tr!("proj-l-rotation"), w)?,
+                ),
+                translation: v(|| tr!("proj-l-offset"), *versatz)?,
+            }
+        }
+        BewegungDto::Versatz { raum, versatz } => Motion::Translate {
+            space: space_from(*raum),
+            delta: v(|| tr!("proj-l-offset"), *versatz)?,
+        },
+        BewegungDto::EntlangRichtung { richtung, abstand } => Motion::Along {
+            dir: ucs_direction_from(origin, name, richtung)?,
+            distance: n(|| tr!("proj-l-distance"), *abstand)?,
+        },
+        BewegungDto::Drehen { achse, winkel } => Motion::Rotate {
+            axis: match achse {
+                DrehgeradeDto::Achse { achse } => {
+                    LineRef::Axis(axis_ref_from(origin, name, achse)?)
+                }
+                DrehgeradeDto::Rotationsflaeche { flaeche } => {
+                    LineRef::Revolved(face_from(origin, name, flaeche)?)
+                }
+            },
+            angle_deg: n(|| tr!("proj-l-angle"), *winkel)?,
+        },
+        BewegungDto::PunktZuPunkt { von, nach } => Motion::PointToPoint {
+            from: snap_from(origin, name, von)?,
+            to: snap_from(origin, name, nach)?,
+        },
+        BewegungDto::PunktZuPosition {
+            punkt,
+            raum,
+            position,
+        } => Motion::PointToPosition {
+            point: snap_from(origin, name, punkt)?,
+            space: space_from(*raum),
+            position: v(|| tr!("proj-l-position"), *position)?,
+        },
+    })
+}
+
+fn space_to(s: Space) -> RaumDto {
+    match s {
+        Space::Component => RaumDto::Komponente,
+        Space::Design => RaumDto::Konstruktion,
+    }
+}
+
+fn space_from(d: RaumDto) -> Space {
+    match d {
+        RaumDto::Komponente => Space::Component,
+        RaumDto::Konstruktion => Space::Design,
+    }
+}
+
 fn snap_to(s: &SnapRef) -> BksFangDto {
     match s {
         SnapRef::Point(p) => BksFangDto::Punkt { punkt: point_to(p) },
@@ -4519,6 +4636,13 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
                     ));
                 }
             },
+        },
+        KindDto::KoerperVerschieben { koerper, bewegung } => FeatureKind::MoveBodies(BodyMove {
+            bodies: koerper.iter().map(body_from).collect(),
+            motion: motion_from(origin, name, bewegung)?,
+        }),
+        KindDto::KoerperEntfernen { koerper } => FeatureKind::RemoveBody {
+            body: body_from(koerper),
         },
         KindDto::Verschieben { koerper, versatz } => FeatureKind::Move {
             body: body_from(koerper),

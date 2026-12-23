@@ -37,10 +37,12 @@ impl Document {
     pub fn naming_origin(&self, mut r: BodyRef) -> BodyRef {
         // Verweise zeigen nur nach vorn: spätestens nach so vielen Schritten ist die Kette zu Ende.
         for _ in 0..self.features().len() {
-            match self.feature(r.feature).map(|f| &f.kind) {
-                Some(FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. }) => {
-                    r = *body
-                }
+            let kind = self.feature(r.feature).map(|f| &f.kind);
+            if let Some(body) = kind.and_then(|k| k.carried_body(r.index)) {
+                r = body;
+                continue;
+            }
+            match kind {
                 Some(FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. }) => {
                     match self.owner_of(r) {
                         Some(crate::combine::Owner::Participant(p)) => r = p,
@@ -75,10 +77,12 @@ impl Document {
     /// Stücke dahinter haben eine feste eigene Kennung, unabhängig von ihrem Platz (Spec §6.1).
     pub fn body_key(&self, mut r: BodyRef) -> BodyKey {
         for _ in 0..self.features().len() {
-            match self.feature(r.feature).map(|f| &f.kind) {
-                Some(FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. }) => {
-                    r = *body
-                }
+            let kind = self.feature(r.feature).map(|f| &f.kind);
+            if let Some(body) = kind.and_then(|k| k.carried_body(r.index)) {
+                r = body;
+                continue;
+            }
+            match kind {
                 Some(FeatureKind::Boolean { target, .. }) if r.index == 0 => r = *target,
                 Some(FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. }) => {
                     match self.owner_of(r) {
@@ -291,7 +295,7 @@ impl Document {
 /// Feature mehrere Körper erzeugt ([`Document::body_display_name`]).
 pub(crate) fn numbered_body_name(name: &str, index: usize, several: bool) -> String {
     if several {
-        format!("{name} {}", index + 1)
+        format!("{name} {}", index.saturating_add(1))
     } else {
         name.to_string()
     }

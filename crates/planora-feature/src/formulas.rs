@@ -27,6 +27,7 @@ use crate::model::{
     MIN_CHAMFER_ANGLE_DEG, MIN_MESH_SCALE, SketchFeature,
 };
 use crate::params::ParamScope;
+use crate::placement::Motion;
 use crate::planes::{PathExtent, PlaneDef};
 use crate::points::PointDef;
 use planora_i18n::tr;
@@ -170,6 +171,12 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
             .map(|o| o.field_keys())
             .unwrap_or_default(),
         FeatureKind::Move { .. } => vec![X, Y, Z],
+        FeatureKind::MoveBodies(m) => match m.motion {
+            Motion::Translate { .. } | Motion::PointToPosition { .. } => vec![X, Y, Z],
+            Motion::Along { .. } => vec![Abstand],
+            Motion::Rotate { .. } => vec![Winkel],
+            Motion::Free { .. } | Motion::PointToPoint { .. } => Vec::new(),
+        },
         // Die Drehung bleibt ein Ziehfeld (P10); nur ihre Winkel aus den Optionen (TP 5b) sind
         // Formelfelder.
         FeatureKind::MeshBody { .. } => vec![X, Y, Z, Massstab],
@@ -229,6 +236,7 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
         // Leinwand über das Fenster und Kalibrieren).
         FeatureKind::Sketch(_)
         | FeatureKind::Boolean { .. }
+        | FeatureKind::RemoveBody { .. }
         | FeatureKind::StepBody { .. }
         | FeatureKind::PluginBody(_)
         | FeatureKind::Axis(_)
@@ -242,6 +250,15 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
         (FeatureKind::Move { .. }, FieldKey::X) => "Δx".to_string(),
         (FeatureKind::Move { .. }, FieldKey::Y) => "Δy".to_string(),
         (FeatureKind::Move { .. }, FieldKey::Z) => "Δz".to_string(),
+        (FeatureKind::MoveBodies(m), FieldKey::X | FieldKey::Y | FieldKey::Z)
+            if matches!(m.motion, Motion::Translate { .. }) =>
+        {
+            match key {
+                FieldKey::X => tr!("move-field-distance-x"),
+                FieldKey::Y => tr!("move-field-distance-y"),
+                _ => tr!("move-field-distance-z"),
+            }
+        }
         (_, FieldKey::Breite) => tr!("feature-field-width"),
         (_, FieldKey::Tiefe) => tr!("feature-field-depth"),
         (_, FieldKey::Hoehe) => tr!("create-field-height"),
@@ -347,6 +364,17 @@ macro_rules! field_table {
                 X => Some($($r)+ delta.x),
                 Y => Some($($r)+ delta.y),
                 Z => Some($($r)+ delta.z),
+                _ => None,
+            },
+            FeatureKind::MoveBodies(m) => match ($($r)+ m.motion, $key) {
+                (Motion::Translate { delta, .. }, X) => Some($($r)+ delta.x),
+                (Motion::Translate { delta, .. }, Y) => Some($($r)+ delta.y),
+                (Motion::Translate { delta, .. }, Z) => Some($($r)+ delta.z),
+                (Motion::PointToPosition { position, .. }, X) => Some($($r)+ position.x),
+                (Motion::PointToPosition { position, .. }, Y) => Some($($r)+ position.y),
+                (Motion::PointToPosition { position, .. }, Z) => Some($($r)+ position.z),
+                (Motion::Along { distance, .. }, Abstand) => Some($($r)+ *distance),
+                (Motion::Rotate { angle_deg, .. }, Winkel) => Some($($r)+ *angle_deg),
                 _ => None,
             },
             FeatureKind::MeshBody { offset, scale, .. } => match $key {

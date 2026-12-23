@@ -648,6 +648,12 @@ pub enum FeatureKind {
         body: BodyRef,
         delta: DVec3,
     },
+    /// Körper bewegen (TP 9): ersetzt jeden Körper; Ergebnis `i` gehört zu `bodies[i]`.
+    MoveBodies(crate::placement::BodyMove),
+    /// Körper entfernen (TP 9): verbraucht den Körper und erzeugt keinen.
+    RemoveBody {
+        body: BodyRef,
+    },
     /// Rundung oder Fase an Kanten eines Körpers; ersetzt den Körper (wie Verschieben).
     Verrunden {
         body: BodyRef,
@@ -696,7 +702,8 @@ impl FeatureKind {
             FeatureKind::Extrude { .. } => tr!("feature-label-extrude"),
             FeatureKind::Revolve { .. } => tr!("feature-label-revolve"),
             FeatureKind::Boolean { .. } => tr!("feature-label-boolean"),
-            FeatureKind::Move { .. } => tr!("feature-label-move"),
+            FeatureKind::Move { .. } | FeatureKind::MoveBodies(_) => tr!("feature-label-move"),
+            FeatureKind::RemoveBody { .. } => tr!("feature-label-remove-body"),
             FeatureKind::Verrunden { art, .. } => art.label(),
             FeatureKind::MeshBody { .. } => tr!("feature-label-mesh"),
             FeatureKind::StepBody { .. } => tr!("feature-label-step"),
@@ -758,7 +765,14 @@ impl FeatureKind {
                 d
             }
             FeatureKind::Boolean { target, tool, .. } => vec![target.feature, tool.feature],
-            FeatureKind::Move { body, .. } => vec![body.feature],
+            FeatureKind::Move { body, .. } | FeatureKind::RemoveBody { body } => {
+                vec![body.feature]
+            }
+            FeatureKind::MoveBodies(m) => {
+                let mut d = m.motion.dependencies();
+                d.extend(m.bodies.iter().map(|b| b.feature));
+                d
+            }
             FeatureKind::Verrunden { body, edges, .. } => {
                 let mut d = vec![body.feature];
                 for e in edges {
@@ -815,13 +829,16 @@ impl FeatureKind {
     }
 
     /// Körper, die diese Art verbraucht (ersetzt): Ziel und Werkzeug einer Booleschen
-    /// Operation, der Körper von Verschieben und Verrunden. Grundlage der Sichtbarkeit und der
+    /// Operation, die Körper von Verschieben, Verrunden und Entfernen. Grundlage der Sichtbarkeit und der
     /// Körperspitzen ([`Document::body_tips`]). Eine Extrusion mit Operation verbraucht Körper
     /// erst nach ihrer Berechnung; das liefert [`Document::consumed_by`], hier ist sie leer.
     pub fn consumed_bodies(&self) -> Vec<BodyRef> {
         match self {
             FeatureKind::Boolean { target, tool, .. } => vec![*target, *tool],
-            FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![*body],
+            FeatureKind::Move { body, .. }
+            | FeatureKind::Verrunden { body, .. }
+            | FeatureKind::RemoveBody { body } => vec![*body],
+            FeatureKind::MoveBodies(m) => m.bodies.clone(),
             FeatureKind::Sketch(_)
             | FeatureKind::Box { .. }
             | FeatureKind::Cylinder { .. }
@@ -837,6 +854,33 @@ impl FeatureKind {
             | FeatureKind::Point(_)
             | FeatureKind::Ucs(_)
             | FeatureKind::Canvas(_) => Vec::new(),
+        }
+    }
+
+    /// Der Körper, dessen Name und Kennung das Ergebnis `index` trägt (Verschieben, Verrunden).
+    /// `None`, wenn die Art keinen Körper unverändert fortführt; Boolesche Operationen und
+    /// Operationen von Extrusion und Drehung haben eigene Regeln ([`Document::body_key`]).
+    pub fn carried_body(&self, index: usize) -> Option<BodyRef> {
+        match self {
+            FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => Some(*body),
+            FeatureKind::MoveBodies(m) => m.bodies.get(index).copied(),
+            FeatureKind::Sketch(_)
+            | FeatureKind::Box { .. }
+            | FeatureKind::Cylinder { .. }
+            | FeatureKind::Sphere { .. }
+            | FeatureKind::Cone { .. }
+            | FeatureKind::Extrude { .. }
+            | FeatureKind::Revolve { .. }
+            | FeatureKind::Boolean { .. }
+            | FeatureKind::RemoveBody { .. }
+            | FeatureKind::MeshBody { .. }
+            | FeatureKind::StepBody { .. }
+            | FeatureKind::PluginBody(_)
+            | FeatureKind::Plane(_)
+            | FeatureKind::Axis(_)
+            | FeatureKind::Point(_)
+            | FeatureKind::Ucs(_)
+            | FeatureKind::Canvas(_) => None,
         }
     }
 
