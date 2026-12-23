@@ -69,6 +69,16 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "gespeicherte Rolle der Flächenmarke (Dateiformat), angezeigt per tr!",
     ),
     (
+        "crates/planora-feature/src/hole_build.rs",
+        "Fläche ",
+        "gespeicherte Flächenmarke des Drehkörpers lesen (FaceTag.role)",
+    ),
+    (
+        "crates/planora-feature/src/hole_build.rs",
+        "Verjüngung",
+        "gespeicherte Flächenmarke der Bohrung (FaceTag.role)",
+    ),
+    (
         "crates/planora-kernel/src/revolve.rs",
         "Fläche {}",
         "gespeicherte Rolle der Flächenmarke (Dateiformat), angezeigt per tr!",

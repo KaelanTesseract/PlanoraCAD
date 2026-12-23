@@ -1,4 +1,7 @@
-use planora_feature::{Document, FeatureKind, Snapshot};
+use planora_feature::{
+    Document, FeatureKind, HoleExtent, HoleFeature, HolePlacement, HoleShape, HoleTap,
+    Participants, Snapshot,
+};
 use planora_math::DVec3;
 use planora_project::ProjectError;
 use planora_project::docstore::*;
@@ -47,6 +50,48 @@ fn create_save_and_load_back_versions() {
     assert_eq!(st.info().versions.len(), 3);
     assert_eq!(st.info().version(2).unwrap().comment, "Zwei");
     assert_eq!(count(&st.load_version(3).unwrap()), 3);
+}
+
+/// Bis Dateiformat 45 (TP 11, Task 9) lässt sich eine Bohrung nicht speichern: klarer Fehler, und
+/// auf der Platte bleibt alles, wie es war.
+#[test]
+fn a_document_with_a_hole_is_refused_and_leaves_the_files_alone() {
+    let p = dir();
+    let mut st = DocStore::create(&p, &snap(1), "").unwrap();
+    let mut d = Document::new();
+    d.add_feature(
+        "Bohrung 1",
+        FeatureKind::Hole(Box::new(HoleFeature {
+            placement: HolePlacement::FromSketch(vec![]),
+            shape: HoleShape::Simple,
+            tap: HoleTap::None,
+            diameter: 10.0,
+            tip_angle: Some(118.0),
+            extent: HoleExtent::Distance(20.0),
+            flip: false,
+            participants: Participants::Auto,
+        })),
+    )
+    .unwrap();
+    let hole = d.snapshot();
+    for r in [
+        st.save(Some(1), &hole, "", None).map(|_| ()),
+        st.write_autosave(Some(1), &hole),
+    ] {
+        assert_eq!(
+            r.unwrap_err().to_string(),
+            planora_i18n::tr!("proj-hole-not-yet")
+        );
+    }
+    assert_eq!(st.info().versions.len(), 1);
+    drop(st);
+    let (st, report) = DocStore::open(&p, LockMode::Acquire).unwrap();
+    assert!(report.orphans.is_empty() && report.missing.is_empty());
+    assert_eq!(count(&st.load_version(1).unwrap()), 1);
+
+    let fresh = dir();
+    assert!(DocStore::create(&fresh, &hole, "").is_err());
+    assert!(!fresh.exists());
 }
 
 #[test]

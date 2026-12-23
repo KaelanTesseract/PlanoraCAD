@@ -306,7 +306,8 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         | FeatureKind::Axis(_)
         | FeatureKind::Point(_)
         | FeatureKind::Ucs(_)
-        | FeatureKind::Canvas(_) => "edit_feature",
+        | FeatureKind::Canvas(_)
+        | FeatureKind::Hole(_) => "edit_feature",
     }
 }
 
@@ -331,6 +332,8 @@ impl FeatureDialog {
                 | FeatureKind::Point(_)
                 // Benutzerkoordinatensysteme ebenso (ucs_dialog.rs, TP 7 E3).
                 | FeatureKind::Ucs(_)
+                // Die Bohrung bekommt ihr eigenes Fenster (TP 11, `hole_dialog`).
+                | FeatureKind::Hole(_)
         ) {
             return None;
         }

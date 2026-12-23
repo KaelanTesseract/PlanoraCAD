@@ -103,8 +103,8 @@ fn end_before(doc: &Document, before: Option<FeatureId>) -> usize {
         .unwrap_or_else(|| doc.marker())
 }
 
-/// Werkzeugkörper der Extrusion oder Drehung `kind` (Verteiler auf `extrude_build` bzw.
-/// `revolve_build`); für andere Arten ein Fehler.
+/// Werkzeugkörper der Extrusion, Drehung oder Bohrung `kind` (Verteiler auf `extrude_build`,
+/// `revolve_build` und `hole_build`); für andere Arten ein Fehler.
 fn tools_of(
     doc: &Document,
     kernel: &planora_kernel::AnalyticKernel,
@@ -115,6 +115,7 @@ fn tools_of(
     match kind {
         FeatureKind::Extrude { .. } => crate::extrude_build::tools(doc, kernel, id, kind, visible),
         FeatureKind::Revolve { .. } => crate::revolve_build::tools(doc, kernel, id, kind, visible),
+        FeatureKind::Hole(h) => crate::hole_build::tools(doc, kernel, id, h, visible),
         _ => Err(FeatureError::InvalidInput(tr!("feature-kind-fixed"))),
     }
 }
@@ -171,6 +172,7 @@ pub fn extrude_touched_bodies(
     let op = match kind {
         FeatureKind::Extrude { options, .. } => options.as_deref().map(|o| o.op),
         FeatureKind::Revolve { options, .. } => options.as_ref().map(|o| o.op),
+        FeatureKind::Hole(_) => Some(BodyOp::Cut),
         _ => return Err(FeatureError::InvalidInput(tr!("feature-kind-fixed"))),
     };
     let op = match op {
@@ -700,7 +702,7 @@ impl Document {
             };
             let extrude = matches!(
                 producer.kind,
-                FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. }
+                FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. } | FeatureKind::Hole(_)
             );
             let Some(res) = producer.result.as_ref() else {
                 continue; // Fehler oder unterdrückt: meldet der normale Weg.
@@ -831,7 +833,9 @@ impl Document {
                         // neuen Körper an seinem Platz.
                         || (matches!(
                             p.kind,
-                            FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. }
+                            FeatureKind::Extrude { .. }
+                                | FeatureKind::Revolve { .. }
+                                | FeatureKind::Hole(_)
                         ) && *k != natural_key(*r))
                 })
             })

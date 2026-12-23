@@ -850,6 +850,7 @@ fn slots_may_move(old: &FeatureKind, new: &FeatureKind) -> bool {
         FeatureKind::Extrude {
             options: Some(o), ..
         } if k.combines_bodies() => Some((o.op, o.participants.clone())),
+        FeatureKind::Hole(h) => Some((crate::extrude_options::BodyOp::Cut, h.participants.clone())),
         _ => None,
     };
     let (a, b) = (parts(old), parts(new));

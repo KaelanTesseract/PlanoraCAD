@@ -705,6 +705,8 @@ impl FeatureIcon {
             K::Cone { .. } => FeatureIcon::Body(BodyKind::Cone),
             K::Extrude { .. } => FeatureIcon::Body(BodyKind::Extrusion),
             K::Revolve { .. } => FeatureIcon::Body(BodyKind::Revolution),
+            // Eigenes Symbol kommt mit dem Befehl (TP 11).
+            K::Hole(_) => FeatureIcon::Body(BodyKind::Combined),
             K::Boolean { .. } => FeatureIcon::Body(BodyKind::Combined),
             K::Move { .. } => FeatureIcon::Move,
             K::Verrunden { art, .. } => FeatureIcon::for_blend(art.is_chamfer()),

@@ -2393,6 +2393,11 @@ fn kind_to(
                 .filter(|o| !o.is_default())
                 .map(|o| Box::new(options_to(o))),
         },
+        // Dateiformat 45 (TP 11, Task 9) speichert Bohrungen; bis dahin ein klarer Fehler, bevor
+        // etwas geschrieben wird.
+        FeatureKind::Hole(_) => {
+            return Err(ProjectError::Invalid(tr!("proj-hole-not-yet")));
+        }
         FeatureKind::Revolve {
             sketch,
             axis,

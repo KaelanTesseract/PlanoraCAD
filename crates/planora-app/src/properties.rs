@@ -654,6 +654,8 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
                 tr!("props-curve-n", n = axis.index() + 1),
             ),
         ],
+        // Die Zeilen der Bohrung kommen mit ihrem Fenster (TP 11).
+        FeatureKind::Hole(_) => Vec::new(),
         FeatureKind::Boolean { target, tool, op } => vec![
             (tr!("edit-target"), state.body_ref_name(*target)),
             (tr!("edit-tool"), state.body_ref_name(*tool)),

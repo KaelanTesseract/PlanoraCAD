@@ -22,6 +22,8 @@ mod extrude_thin;
 mod face_refs;
 pub mod formulas;
 pub mod georef;
+pub mod hole;
+mod hole_build;
 pub mod hole_profile;
 mod include;
 pub mod isocurves;
@@ -120,6 +122,12 @@ pub use georef::{
     from_edge_ref, from_face_ref, geo_ref_for_edge, geo_ref_for_edge_cached, geo_ref_for_face,
     geo_ref_for_face_cached, resolve_geo, resolve_geo_cached, to_edge_ref, to_face_ref,
 };
+pub use hole::{
+    HoleExtent, HoleFeature, HolePlacement, HolePoint, HoleTap, HoleTarget, ThreadRange, ThreadSpec,
+};
+pub use hole_profile::{
+    HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile, profile_volume,
+};
 pub use include::{included_pieces, sketch_curve_points};
 pub use isocurves::{
     FaceIso, FaceOutline, IsoError, IsoParams, IsoPiece, IsoUv, face_isocurves, face_outline,
@@ -171,9 +179,11 @@ pub use revolve_options::{
 pub use selection_sets::{
     MAX_SELECTION_SET_NAME_CHARS, SelectionSet, SelectionSetId, SelectionSets, SetItem,
 };
+pub use sketch_display::SketchDisplay;
 pub use sketch_dxf::{SketchDxfError, SketchDxfOptions, sketch_dxf};
 pub use sketch_groups::{GroupItem, SketchGroup, SketchGroupId, SketchGroups};
 pub use snapshot::{RestoreKind, Snapshot, SnapshotFeature, mesh_validations};
+pub use spun_profile::{SpunAxis, SpunError, SpunSelection, SpunSpec, spun_profile};
 pub use step_bodies::{
     MAX_STEP_TEXT_SUM_BYTES, NewStepBody, StepShape, StepShapeId, StepTextSumLimitGuard,
     limit_step_text_sum_for_tests, step_builds, step_text_megabytes, step_text_sum,
@@ -185,11 +195,6 @@ pub use ucs::{
 };
 // `ProjectError` bleibt im Modul (`surface_project::ProjectError`), damit es nicht mit
 // `planora_project::ProjectError` in Glob-Imports zusammenstößt.
-pub use hole_profile::{
-    HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile, profile_volume,
-};
-pub use sketch_display::SketchDisplay;
-pub use spun_profile::{SpunAxis, SpunError, SpunSelection, SpunSpec, spun_profile};
 pub use surface_project::{
     CurveSource, DocView, FaceTarget, IntersectTarget, IntersectionSpec, MAX_SURFACE_SAMPLES,
     ProjectType, SURFACE_PROJECT_BUDGET, SurfaceProjection, intersection_curve, project_to_surface,

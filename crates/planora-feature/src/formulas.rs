@@ -232,7 +232,9 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
         | FeatureKind::StepBody { .. }
         | FeatureKind::PluginBody(_)
         | FeatureKind::Axis(_)
-        | FeatureKind::Canvas(_) => Vec::new(),
+        | FeatureKind::Canvas(_)
+        // Die Felder der Bohrung folgen mit ihren Formeln (TP 11, Task 8).
+        | FeatureKind::Hole(_) => Vec::new(),
     }
 }
 

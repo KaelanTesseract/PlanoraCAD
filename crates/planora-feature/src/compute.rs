@@ -287,6 +287,7 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
                 crate::revolve_build::check_options(o)?;
             }
         }
+        FeatureKind::Hole(h) => h.check()?,
         FeatureKind::Sketch(_) | FeatureKind::Boolean { .. } | FeatureKind::StepBody { .. } => {}
     }
     Ok(())
@@ -506,6 +507,28 @@ fn compute_unchecked(
                 &o.participants,
                 visible,
                 o.merge_faces,
+            )?;
+            Ok(Computed {
+                bodies: combined.bodies,
+                warning: combined.warning,
+                participants: combined.participants,
+                absorbed: combined.absorbed,
+                joined: combined.joined,
+                piece_keys: combined.piece_keys,
+                ..Computed::default()
+            })
+        }
+        FeatureKind::Hole(h) => {
+            let tools = crate::hole_build::tools(doc, kernel, id, h, visible)?;
+            let combined = crate::combine::combine(
+                doc,
+                kernel,
+                id,
+                BodyOp::Cut,
+                tools,
+                &h.participants,
+                visible,
+                false,
             )?;
             Ok(Computed {
                 bodies: combined.bodies,
