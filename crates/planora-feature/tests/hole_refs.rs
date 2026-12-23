@@ -6,7 +6,7 @@ use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, PointR
 use planora_feature::points::{CenterRef, PointDef, PointFeature};
 use planora_feature::*;
 use planora_i18n::tr;
-use planora_kernel::{Curve, Solid, Surface};
+use planora_kernel::{BoolOp, Curve, Solid, Surface};
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_mesh::{TessellationOptions, mass_properties, tessellate};
 use planora_sketch::Sketch;
@@ -111,7 +111,7 @@ fn frei(d: &Document, f: FeatureId, x: f64, y: f64) -> HolePoint {
 }
 
 /// Bohrung Ø 10, Tiefe 25, Spitze 118° an `point` auf `plane`.
-fn an_punkt(plane: PlaneBase, point: HolePoint, edges: Vec<(EdgeRef, f64)>) -> HoleFeature {
+fn an_punkt(plane: PlaneBase, point: HolePoint, edges: Vec<HoleEdge>) -> HoleFeature {
     HoleFeature {
         placement: HolePlacement::AtPoint {
             plane,
@@ -126,6 +126,40 @@ fn an_punkt(plane: PlaneBase, point: HolePoint, edges: Vec<(EdgeRef, f64)>) -> H
         flip: false,
         participants: Participants::Auto,
     }
+}
+
+/// Bezugskante mit Abstand zur Innenseite.
+fn innen(edge: EdgeRef, distance: f64) -> HoleEdge {
+    HoleEdge {
+        edge,
+        distance,
+        opposite: false,
+    }
+}
+
+/// Setzt die Bezugskanten von `h`.
+fn mit_kanten(mut h: HoleFeature, list: Vec<HoleEdge>) -> HoleFeature {
+    let HolePlacement::AtPoint { edges, .. } = &mut h.placement else {
+        unreachable!()
+    };
+    *edges = list;
+    h
+}
+
+/// Die Bezugskante, wie das Fenster sie zum Punkt von `h` vorschlägt.
+fn vorschlag(d: &Document, h: &HoleFeature, edge: EdgeRef) -> HoleEdge {
+    let HolePlacement::AtPoint { plane, point, .. } = &h.placement else {
+        unreachable!()
+    };
+    let visible: Vec<BodyRef> = d.visible_bodies().into_iter().map(|v| v.body).collect();
+    hole_edge_at(d, plane, point, edge, &visible).unwrap()
+}
+
+#[track_caller]
+fn assert_seite(e: &HoleEdge, distance: f64, opposite: bool) {
+    assert!((e.distance - distance).abs() < 1e-9, "{}", e.distance);
+    assert!(e.distance >= 0.0);
+    assert_eq!(e.opposite, opposite);
 }
 
 /// Bohrung auf der Oberseite des Quaders `q` am Punkt (x, y).
@@ -212,11 +246,10 @@ fn two_reference_edges_place_the_hole() {
     let (mut d, q) = quader();
     let (vorn, _) = kante(&d, q, [0.0, 0.0, 40.0], [60.0, 0.0, 40.0]);
     let (links, _) = kante(&d, q, [0.0, 0.0, 40.0], [0.0, 60.0, 40.0]);
-    let mut h = oben(&d, q, 30.0, 30.0);
-    let HolePlacement::AtPoint { edges, .. } = &mut h.placement else {
-        unreachable!()
-    };
-    *edges = vec![(vorn, 12.0), (links, 17.0)];
+    let h = mit_kanten(
+        oben(&d, q, 30.0, 30.0),
+        vec![innen(vorn, 12.0), innen(links, 17.0)],
+    );
     assert_achse(&d, &h, [17.0, 12.0, 40.0], -DVec3::Z);
     assert_eq!(h.dependencies(), vec![q]);
     let id = bohre(&mut d, h);
@@ -229,17 +262,178 @@ fn one_reference_edge_moves_the_point_across_the_edge_only() {
     let (d, q) = quader();
     let (vorn, _) = kante(&d, q, [0.0, 0.0, 40.0], [60.0, 0.0, 40.0]);
     let (hinten, _) = kante(&d, q, [0.0, 60.0, 40.0], [60.0, 60.0, 40.0]);
-    let mut h = oben(&d, q, 10.0, 10.0);
-    let mut mit = |e: Vec<(EdgeRef, f64)>| {
-        if let HolePlacement::AtPoint { edges, .. } = &mut h.placement {
-            *edges = e;
-        }
-        h.clone()
+    let h = oben(&d, q, 10.0, 10.0);
+    let vor = mit_kanten(h.clone(), vec![innen(vorn, 12.0)]);
+    assert_achse(&d, &vor, [10.0, 12.0, 40.0], -DVec3::Z);
+    // Von der hinteren Kante aus geht es ebenfalls nach innen.
+    let zurueck = mit_kanten(h, vec![innen(hinten, 12.0)]);
+    assert_achse(&d, &zurueck, [10.0, 48.0, 40.0], -DVec3::Z);
+}
+
+#[test]
+fn the_side_of_a_reference_edge_survives_a_smaller_body() {
+    // Punkt bei x = 55, 5 vor der rechten Kante; bei Breite 50 liegt er jenseits von ihr.
+    let (mut d, q) = quader();
+    let (rechts, _) = kante(&d, q, [60.0, 0.0, 40.0], [60.0, 60.0, 40.0]);
+    let h = oben(&d, q, 55.0, 30.0);
+    let e = vorschlag(&d, &h, rechts);
+    assert_seite(&e, 5.0, false);
+    let h = mit_kanten(h, vec![e]);
+    assert_achse(&d, &h, [55.0, 30.0, 40.0], -DVec3::Z);
+    let id = bohre(&mut d, h);
+    d.update(q, |k| *k = block([50.0, 60.0, 40.0], [0.0; 3]))
+        .unwrap();
+    assert_eq!(d.feature(id).unwrap().status, FeatureStatus::Ok);
+    assert!((schulter(&d, id, 45.0, 30.0) - 15.0).abs() < 1e-6);
+}
+
+#[test]
+fn two_reference_edges_keep_their_quadrant() {
+    let (mut d, q) = quader();
+    let (vorn, _) = kante(&d, q, [0.0, 0.0, 40.0], [60.0, 0.0, 40.0]);
+    let (links, _) = kante(&d, q, [0.0, 0.0, 40.0], [0.0, 60.0, 40.0]);
+    let h = mit_kanten(
+        oben(&d, q, 30.0, 30.0),
+        vec![innen(vorn, 12.0), innen(links, 17.0)],
+    );
+    let id = bohre(&mut d, h);
+    for (size, origin) in [
+        ([90.0, 80.0, 40.0], [0.0; 3]),
+        ([90.0, 80.0, 40.0], [100.0, 70.0, 0.0]),
+        ([90.0, 80.0, 40.0], [-200.0, -150.0, 0.0]),
+    ] {
+        d.update(q, |k| *k = block(size, origin)).unwrap();
+        assert_eq!(d.feature(id).unwrap().status, FeatureStatus::Ok);
+        let (x, y) = (origin[0] + 17.0, origin[1] + 12.0);
+        assert!((schulter(&d, id, x, y) - 15.0).abs() < 1e-6, "{origin:?}");
+    }
+}
+
+#[test]
+fn a_negative_distance_takes_the_other_side() {
+    let (d, q) = quader();
+    let (hinten, _) = kante(&d, q, [0.0, 60.0, 40.0], [60.0, 60.0, 40.0]);
+    let bei = |distance, opposite| {
+        let e = HoleEdge {
+            edge: hinten.clone(),
+            distance,
+            opposite,
+        };
+        let h = mit_kanten(oben(&d, q, 10.0, 10.0), vec![e]);
+        achse(&d, &h).unwrap().origin.y
     };
-    assert_achse(&d, &mit(vec![(vorn, 12.0)]), [10.0, 12.0, 40.0], -DVec3::Z);
-    // Der Punkt legt die Seite fest: von der hinteren Kante aus nach innen.
-    let h = mit(vec![(hinten, 12.0)]);
-    assert_achse(&d, &h, [10.0, 48.0, 40.0], -DVec3::Z);
+    for (distance, opposite, y) in [
+        (12.0, false, 48.0),
+        (-12.0, false, 72.0),
+        (12.0, true, 72.0),
+        (-12.0, true, 48.0),
+        (0.0, false, 60.0),
+    ] {
+        assert!((bei(distance, opposite) - y).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn a_point_on_the_reference_edge_takes_the_inside() {
+    let (d, q) = quader();
+    let (vorn, _) = kante(&d, q, [0.0, 0.0, 40.0], [60.0, 0.0, 40.0]);
+    let plane = PlaneBase::Face(flaeche(&d, q, DVec3::Z));
+    let h = an_punkt(plane, HolePoint::EdgeMid(vorn.clone()), vec![]);
+    let mut e = vorschlag(&d, &h, vorn);
+    assert_seite(&e, 0.0, false);
+    e.distance = 12.0;
+    let h = mit_kanten(h, vec![e]);
+    assert_achse(&d, &h, [30.0, 12.0, 40.0], -DVec3::Z);
+}
+
+/// Quader minus Block; das Ergebnis ist ein neuer Körper.
+fn minus(
+    d: &mut Document,
+    q: FeatureId,
+    size: [f64; 3],
+    origin: [f64; 3],
+) -> (FeatureId, FeatureId) {
+    let b = neu(d, "Block", block(size, origin));
+    let kind = FeatureKind::Boolean {
+        target: erster(q),
+        tool: erster(b),
+        op: BoolOp::Difference,
+    };
+    (neu(d, "Schnitt", kind), b)
+}
+
+#[test]
+fn beyond_the_line_of_an_inner_corner_the_other_side_is_kept() {
+    // L-Form: Der Schenkel x < 20 reicht über die Linie der Kante y = 20 hinaus.
+    let (mut d, q) = quader();
+    let (l, b) = minus(&mut d, q, [50.0, 50.0, 60.0], [20.0, 20.0, -10.0]);
+    let (knick, _) = kante(&d, l, [20.0, 20.0, 40.0], [60.0, 20.0, 40.0]);
+    let h = oben(&d, l, 10.0, 45.0);
+    let e = vorschlag(&d, &h, knick.clone());
+    assert_seite(&e, 25.0, true);
+    assert_seite(&vorschlag(&d, &oben(&d, l, 40.0, 8.0), knick), 12.0, false);
+    let h = mit_kanten(h, vec![e]);
+    assert_achse(&d, &h, [10.0, 45.0, 40.0], -DVec3::Z);
+    let id = bohre(&mut d, h);
+    d.update(b, |k| *k = block([50.0, 50.0, 60.0], [20.0, 25.0, -10.0]))
+        .unwrap();
+    assert_eq!(d.feature(id).unwrap().status, FeatureStatus::Ok);
+    assert!((schulter(&d, id, 10.0, 50.0) - 15.0).abs() < 1e-6);
+}
+
+#[test]
+fn at_the_rim_of_an_opening_the_inside_is_where_the_face_lies() {
+    let (mut d, q) = quader();
+    let (r, _) = minus(&mut d, q, [20.0, 20.0, 60.0], [20.0, 20.0, -10.0]);
+    let (rand, _) = kante(&d, r, [20.0, 20.0, 40.0], [40.0, 20.0, 40.0]);
+    let h = mit_kanten(oben(&d, r, 30.0, 50.0), vec![innen(rand.clone(), 8.0)]);
+    assert_achse(&d, &h, [30.0, 12.0, 40.0], -DVec3::Z);
+    // Ein Punkt über der Öffnung liegt auf der anderen Seite.
+    assert_seite(&vorschlag(&d, &oben(&d, r, 30.0, 25.0), rand), 5.0, true);
+}
+
+#[test]
+fn an_edge_off_the_placement_face_has_a_steady_inside_too() {
+    let (mut d, q) = quader();
+    let e = versatzebene(&mut d, 50.0);
+    let ebene = PlaneBase::Plane(e);
+    let auf = |edge, plane: &PlaneBase| {
+        let point = HolePoint::Free(DVec2::new(30.0, 30.0));
+        an_punkt(plane.clone(), point, vec![innen(edge, 12.0)])
+    };
+    // Ebene über dem Quader: Es zählt die Fläche, die flacher zur Ebene liegt, hier die Oberseite.
+    let (hinten, _) = kante(&d, q, [0.0, 60.0, 40.0], [60.0, 60.0, 40.0]);
+    assert_achse(
+        &d,
+        &auf(hinten.clone(), &ebene),
+        [30.0, 48.0, 50.0],
+        -DVec3::Z,
+    );
+    // Die Reihenfolge der beiden Flächen im Bezug ändert nichts.
+    let gedreht = EdgeRef {
+        a: hinten.b.clone(),
+        b: hinten.a.clone(),
+        hint: hinten.hint,
+    };
+    assert_achse(&d, &auf(gedreht, &ebene), [30.0, 48.0, 50.0], -DVec3::Z);
+    // Kante der Unterseite, Platzierung auf der Oberseite.
+    let (unten, _) = kante(&d, q, [0.0, 60.0, 0.0], [60.0, 60.0, 0.0]);
+    let h = mit_kanten(oben(&d, q, 30.0, 30.0), vec![innen(unten, 12.0)]);
+    assert_achse(&d, &h, [30.0, 48.0, 40.0], -DVec3::Z);
+    // Wand geht glatt in eine Rundung über: Beide Flächen stehen dort senkrecht, innen ist im
+    // Material.
+    let r = neu(
+        &mut d,
+        "Rundung",
+        FeatureKind::Verrunden {
+            body: erster(q),
+            edges: vec![hinten],
+            art: BlendArt::Rundung { radius: 5.0 },
+            tangentenkette: true,
+        },
+    );
+    let (glatt, _) = kante(&d, r, [0.0, 60.0, 35.0], [60.0, 60.0, 35.0]);
+    assert_achse(&d, &auf(glatt, &ebene), [30.0, 48.0, 50.0], -DVec3::Z);
 }
 
 #[test]
@@ -318,20 +512,20 @@ fn bad_reference_edges_are_errors_with_a_reason() {
     let plane = PlaneBase::Face(flaeche(&d, q, DVec3::Z));
     let point = frei(&d, q, 30.0, 30.0);
     let mit = |edges| an_punkt(plane.clone(), point.clone(), edges);
-    let text = fehler(&d, &mit(vec![(vorn.clone(), 12.0), (hinten.clone(), 5.0)]));
-    assert!(text.contains(&tr!("hole-error-edges-parallel")), "{text}");
-    let text = fehler(&d, &mit(vec![(hoch, 12.0)]));
-    assert!(text.contains(&tr!("hole-error-edge-tilted")), "{text}");
-    let drei = vec![(vorn.clone(), 1.0), (hinten, 1.0), (links, 1.0)];
-    let text = fehler(&d, &mit(drei));
-    assert!(text.contains(&tr!("hole-error-edges-count")), "{text}");
-    // Punkt genau auf der Bezugskante: Die Seite ist offen.
-    let mitte = HolePoint::EdgeMid(vorn.clone());
     let text = fehler(
         &d,
-        &an_punkt(plane.clone(), mitte, vec![(vorn.clone(), 12.0)]),
+        &mit(vec![innen(vorn.clone(), 12.0), innen(hinten.clone(), 5.0)]),
     );
-    assert!(text.contains(&tr!("hole-error-edge-side")), "{text}");
+    assert!(text.contains(&tr!("hole-error-edges-parallel")), "{text}");
+    let text = fehler(&d, &mit(vec![innen(hoch, 12.0)]));
+    assert!(text.contains(&tr!("hole-error-edge-tilted")), "{text}");
+    let drei = vec![
+        innen(vorn.clone(), 1.0),
+        innen(hinten, 1.0),
+        innen(links, 1.0),
+    ];
+    let text = fehler(&d, &mit(drei));
+    assert!(text.contains(&tr!("hole-error-edges-count")), "{text}");
     // Runde Kante als Bezugskante.
     let z = neu(
         &mut d,
@@ -345,7 +539,7 @@ fn bad_reference_edges_are_errors_with_a_reason() {
     let rund = kreiskante(&d, z, 40.0);
     let text = fehler(
         &d,
-        &an_punkt(plane.clone(), point.clone(), vec![(rund, 1.0)]),
+        &an_punkt(plane.clone(), point.clone(), vec![innen(rund, 1.0)]),
     );
     assert!(text.contains(&tr!("point-error-not-line")), "{text}");
     // Verlorene Kante: Der Fehler nennt ihre Flächen.

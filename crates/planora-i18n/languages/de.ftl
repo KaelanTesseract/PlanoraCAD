@@ -5632,7 +5632,6 @@ feature-role-hole-top = Deckel
 hole-error-edges-count = Die Bohrung nimmt höchstens zwei Bezugskanten.
 hole-error-edge-tilted = Die Bezugskante liegt nicht parallel zur Platzierungsebene.
 hole-error-edges-parallel = Die beiden Bezugskanten sind parallel und legen den Punkt nicht fest.
-hole-error-edge-side = Der Punkt liegt auf der Bezugskante. Wähle einen Punkt auf der Seite, auf der die Bohrung liegen soll.
 hole-error-edge-mid = Die Mitte gibt es nur bei geraden und runden Kanten.
 hole-error-target-miss = Die Bohrachse trifft das Ziel von „Bis“ nicht.
 hole-error-target-at-start = Das Ziel von „Bis“ liegt in der Platzierungsebene.

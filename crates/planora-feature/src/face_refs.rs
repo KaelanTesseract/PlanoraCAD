@@ -297,8 +297,8 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
                     HolePoint::Center(CenterRef::Edge(e)) | HolePoint::EdgeMid(e) => edge(e, out),
                     HolePoint::Center(CenterRef::Face(f)) => out(f),
                 }
-                for (e, _) in edges {
-                    edge(e, out);
+                for e in edges {
+                    edge(&mut e.edge, out);
                 }
             }
             match &mut h.extent {
@@ -414,7 +414,7 @@ impl Document {
 mod tests {
     use super::*;
     use crate::extrude_options::Participants;
-    use crate::hole::{HoleFeature, HoleTap};
+    use crate::hole::{HoleEdge, HoleFeature, HoleTap};
     use crate::hole_profile::HoleShape;
     use planora_math::DVec3;
 
@@ -439,7 +439,13 @@ mod tests {
             placement: HolePlacement::AtPoint {
                 plane: PlaneBase::Face(face("P")),
                 point,
-                edges: vec![(edge_of("a", "b"), 1.0), (edge_of("c", "d"), 2.0)],
+                edges: [("a", "b"), ("c", "d")]
+                    .map(|(a, b)| HoleEdge {
+                        edge: edge_of(a, b),
+                        distance: 1.0,
+                        opposite: false,
+                    })
+                    .to_vec(),
             },
             shape: HoleShape::Simple,
             tap: HoleTap::None,

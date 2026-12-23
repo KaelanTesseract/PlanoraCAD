@@ -2,7 +2,9 @@
 //! Profils aus `hole_profile`. Abgezogen wird über `combine`, wie beim Drehen.
 
 use planora_i18n::tr;
-use planora_kernel::{AnalyticKernel, Curve, ProfileLoop, Segment, Solid, Surface, revolve};
+use planora_kernel::{
+    AnalyticKernel, Curve, Face, Id, ProfileLoop, Segment, Solid, Surface, revolve,
+};
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
 
 use crate::combine::body_bounds;
@@ -10,19 +12,23 @@ use crate::compute::{MAX_COORD_MM, checked, input_sketch};
 use crate::error::FeatureError;
 use crate::extrude_options::Participants;
 use crate::hole::{
-    HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap, HoleTarget,
+    HoleEdge, HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap, HoleTarget,
 };
 use crate::hole_profile::{HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile};
 use crate::model::{BodyRef, Document, FeatureId};
 use crate::planes::{
-    AxisRef, PARALLEL_SIN, PlaneBase, base_turn_normal, resolve_plane_base, resolve_point,
+    PARALLEL_SIN, PlaneBase, base_turn_normal, resolve_plane_base, resolve_point,
     sketch_turn_normal,
 };
-use crate::points::{center, straight};
-use crate::refs::{EdgeRef, resolve_edge, resolve_face};
+use crate::points::{center, straight_edge};
+use crate::refs::{EdgeRef, FaceRef, first_face, resolve_edge, resolve_face};
+use crate::ucs::face_normal;
 
 /// So weit ragt eine Bohrung „Alle“ über die ferne Hülle der Körper hinaus (mm).
 const ALL_OVERSHOOT: f64 = 1.0;
+
+/// Bis hierhin gelten zwei Flächen als gleich flach zur Platzierungsebene bzw. eine als senkrecht.
+const SAME_SLOPE: f64 = 1e-6;
 
 /// Lage einer Bohrung.
 struct Placed {
@@ -132,7 +138,7 @@ fn starts(
             edges,
         } => {
             let f = resolve_plane_base(doc, plane, solids, tol)?;
-            let p = plane_point(doc, &f, point, edges, solids, tol)?;
+            let p = plane_point(doc, plane, &f, point, edges, solids, tol)?;
             return Ok(vec![Start {
                 key: HoleKey::Single,
                 origin: f.point_2d(p),
@@ -169,41 +175,28 @@ fn starts(
     Ok(out)
 }
 
-/// Punkt „An Punkt“ in Koordinaten der Platzierungsebene `f`. Ein Bezug neben der Ebene wird
-/// senkrecht auf sie gelegt. Jede Bezugskante schiebt den Punkt quer zu ihr auf ihren Abstand;
-/// der Punkt selbst legt dann nur die Seite fest (ein negativer Abstand die andere).
+/// Punkt „An Punkt“ in Koordinaten der Platzierungsebene `plane` mit dem Rahmen `f`. Jede
+/// Bezugskante schiebt den gemerkten Punkt quer zu ihr auf ihren Abstand; auf welcher Seite,
+/// steht in [`HoleEdge`] und hängt nicht am Punkt.
 fn plane_point(
     doc: &Document,
+    plane: &PlaneBase,
     f: &Frame,
     point: &HolePoint,
-    edges: &[(EdgeRef, f64)],
+    edges: &[HoleEdge],
     solids: &[&Solid],
     tol: &Tolerance,
 ) -> Result<DVec2, FeatureError> {
-    let flat = |v: DVec3| DVec2::new(v.dot(f.x), v.dot(f.y));
-    let p = match point {
-        HolePoint::Free(p) => *p,
-        HolePoint::At(r) => flat(resolve_point(doc, r, solids, tol)? - f.origin),
-        HolePoint::Center(c) => flat(center(doc, c, solids, tol)? - f.origin),
-        HolePoint::EdgeMid(e) => flat(edge_mid(e, solids, tol)? - f.origin),
-    };
+    let p = raw_point(doc, f, point, solids, tol)?;
     if edges.len() > 2 {
         return Err(invalid(tr!("hole-error-edges-count")));
     }
     // Je Bezugskante die Gerade n·q = c, auf der die Bohrung liegt.
     let mut lines = Vec::with_capacity(edges.len());
-    for (edge, distance) in edges {
-        let (a, dir) = straight(doc, &AxisRef::Edge(edge.clone()), solids, tol)?;
-        if dir.dot(f.z).abs() > tol.angular.max(PARALLEL_SIN) {
-            return Err(invalid(tr!("hole-error-edge-tilted")));
-        }
-        let n = flat(dir).normalize().perp();
-        let at = n.dot(flat(a - f.origin));
-        let side = n.dot(p) - at;
-        if side.abs() <= tol.linear && *distance != 0.0 {
-            return Err(invalid(tr!("hole-error-edge-side")));
-        }
-        lines.push((n, at + side.signum() * distance));
+    for e in edges {
+        let (n, at) = edge_line(plane, f, &e.edge, solids, tol)?;
+        let d = if e.opposite { -e.distance } else { e.distance };
+        lines.push((n, at + d));
     }
     match lines[..] {
         [] => Ok(p),
@@ -216,6 +209,116 @@ fn plane_point(
             Ok(DVec2::new(c1 * n2.y - c2 * n1.y, c2 * n1.x - c1 * n2.x) / det)
         }
     }
+}
+
+/// Anteile von `v` in der Ebene von `f`.
+fn flat(f: &Frame, v: DVec3) -> DVec2 {
+    DVec2::new(v.dot(f.x), v.dot(f.y))
+}
+
+/// Der gemerkte Punkt ohne Bezugskanten; ein Bezug neben der Ebene wird senkrecht auf sie gelegt.
+fn raw_point(
+    doc: &Document,
+    f: &Frame,
+    point: &HolePoint,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<DVec2, FeatureError> {
+    let p = match point {
+        HolePoint::Free(p) => return Ok(*p),
+        HolePoint::At(r) => resolve_point(doc, r, solids, tol)?,
+        HolePoint::Center(c) => center(doc, c, solids, tol)?,
+        HolePoint::EdgeMid(e) => edge_mid(e, solids, tol)?,
+    };
+    Ok(flat(f, p - f.origin))
+}
+
+/// Bezugskante mit dem Abstand und der Seite, die `point` auf der Platzierungsebene `plane` jetzt
+/// hat (Startwert für das Fenster); `visible` sind die Körper vor dem Feature. Der Abstand ist nie
+/// negativ; liegt der Punkt auf der Kante, gilt die Innenseite.
+///
+/// Innenseite einer Kante der Platzierungsfläche ist die Seite, auf der die Fläche liegt, am
+/// Außenrand wie am Rand eines Lochs. Gehört die Kante nicht zu ihr oder ist die Platzierung keine
+/// Körperfläche, zählt von den beiden Flächen der Kante die, die von der Kante aus flacher zur
+/// Platzierungsebene verläuft (gleich flach: `EdgeRef::a`). Stehen beide senkrecht auf der Ebene,
+/// ist innen gegen die Außennormale von `EdgeRef::a`, also ins Material.
+pub fn hole_edge_at(
+    doc: &Document,
+    plane: &PlaneBase,
+    point: &HolePoint,
+    edge: EdgeRef,
+    visible: &[BodyRef],
+) -> Result<HoleEdge, FeatureError> {
+    let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
+    let tol = &doc.kernel.tolerance;
+    let f = resolve_plane_base(doc, plane, &solids, tol)?;
+    let p = raw_point(doc, &f, point, &solids, tol)?;
+    let (n, at) = edge_line(plane, &f, &edge, &solids, tol)?;
+    let side = n.dot(p) - at;
+    Ok(HoleEdge {
+        edge,
+        distance: side.abs(),
+        opposite: side < -tol.linear,
+    })
+}
+
+/// Gerade n·q = c einer Bezugskante in der Platzierungsebene; `n` hat die Länge 1 und zeigt zur
+/// Innenseite (Regel bei [`hole_edge_at`]).
+fn edge_line(
+    plane: &PlaneBase,
+    f: &Frame,
+    edge: &EdgeRef,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<(DVec2, f64), FeatureError> {
+    let found = resolve_edge(solids, edge, tol)?;
+    let solid = solids[found.body];
+    let (a, dir) = straight_edge(solid, found.edge)?;
+    if dir.dot(f.z).abs() > tol.angular.max(PARALLEL_SIN) {
+        return Err(invalid(tr!("hole-error-edge-tilted")));
+    }
+    let end = &solid.edges[found.edge].end;
+    let mid = (a + solid.vertices[*end].point) / 2.0;
+    // Von der Kante in die Fläche hinein: Schleifen haben die Fläche links, von außen gesehen.
+    let into = |face: Id<Face>| {
+        let x = &solid.faces[face];
+        let forward = std::iter::once(&x.outer)
+            .chain(&x.inner)
+            .flat_map(|l| &l.half_edges)
+            .find(|h| h.edge == found.edge)?
+            .forward;
+        let along = if forward { dir } else { -dir };
+        Some(flat(f, face_normal(solid, face, mid).cross(along)))
+    };
+    let own = match plane {
+        PlaneBase::Face(r) => {
+            let p = resolve_face(solids, r, tol)?;
+            (p.body == found.body).then_some(p.face).and_then(into)
+        }
+        _ => None,
+    };
+    let inside = match own {
+        Some(v) => v,
+        None => {
+            let side = |r: &FaceRef| first_face(solid, found.edge, r).and_then(into);
+            let va = side(&edge.a).unwrap_or(DVec2::ZERO);
+            let vb = side(&edge.b).unwrap_or(DVec2::ZERO);
+            let best = if vb.length() > va.length() + SAME_SLOPE {
+                vb
+            } else {
+                va
+            };
+            if best.length() > SAME_SLOPE {
+                best
+            } else {
+                first_face(solid, found.edge, &edge.a)
+                    .map_or(best, |x| -flat(f, face_normal(solid, x, mid)))
+            }
+        }
+    };
+    let n = flat(f, dir).normalize().perp();
+    let n = if n.dot(inside) < 0.0 { -n } else { n };
+    Ok((n, n.dot(flat(f, a - f.origin))))
 }
 
 /// Mitte einer geraden Kante, bei einer runden die Mitte ihres Kreises.

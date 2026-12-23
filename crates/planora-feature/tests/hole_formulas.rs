@@ -103,6 +103,14 @@ fn kegel() -> HoleTap {
     HoleTap::tapered(ThreadStandard::RcTaper, "Rc 1/4").unwrap()
 }
 
+fn bezug(edge: EdgeRef, distance: f64) -> HoleEdge {
+    HoleEdge {
+        edge,
+        distance,
+        opposite: false,
+    }
+}
+
 #[test]
 fn field_keys_follow_the_kind_of_hole() {
     let (d, q) = quader();
@@ -167,12 +175,12 @@ fn field_keys_follow_the_kind_of_hole() {
     let HolePlacement::AtPoint { edges, .. } = &mut h.placement else {
         unreachable!()
     };
-    edges.push((e.clone(), 3.0));
+    edges.push(bezug(e.clone(), 3.0));
     assert_eq!(keys(&h), vec![Durchmesser, Tiefe, Abstand1]);
     let HolePlacement::AtPoint { edges, .. } = &mut h.placement else {
         unreachable!()
     };
-    edges.push((e, 4.0));
+    edges.push(bezug(e, 4.0));
     assert_eq!(keys(&h), vec![Durchmesser, Tiefe, Abstand1, Abstand2]);
 
     h.placement = HolePlacement::FromSketch(vec![]);
@@ -187,7 +195,7 @@ fn every_key_reads_and_writes_its_own_value() {
     h.placement = HolePlacement::AtPoint {
         plane: PlaneBase::Face(oberseite(&d, q)),
         point: HolePoint::Free(DVec2::ZERO),
-        edges: vec![(e.clone(), 3.0), (e, 4.0)],
+        edges: vec![bezug(e.clone(), 3.0), bezug(e, 4.0)],
     };
     h.shape = HoleShape::Counterbore {
         diameter: 16.0,
@@ -409,7 +417,7 @@ fn a_reference_distance_of_zero_is_not_a_value_error() {
     let HolePlacement::AtPoint { edges, .. } = &mut h.placement else {
         unreachable!()
     };
-    edges.push((e, 5.0));
+    edges.push(bezug(e, 5.0));
     // Ob der Abstand zur Kante passt, entscheidet die Rechnung, nicht die Wertprüfung.
     let kind = FeatureKind::Hole(Box::new(h));
     with_lang(&german(), || {

@@ -124,10 +124,10 @@ pub use georef::{
     geo_ref_for_face_cached, resolve_geo, resolve_geo_cached, to_edge_ref, to_face_ref,
 };
 pub use hole::{
-    HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap, HoleTarget, ThreadRange,
-    ThreadSpec,
+    HoleEdge, HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap, HoleTarget,
+    ThreadRange, ThreadSpec,
 };
-pub use hole_build::{HoleAxis, hole_axes};
+pub use hole_build::{HoleAxis, hole_axes, hole_edge_at};
 pub use hole_profile::{
     HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile, profile_volume,
 };

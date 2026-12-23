@@ -473,8 +473,8 @@ macro_rules! field_table {
                 },
                 Abstand1 | Abstand2 => match $($r)+ h.placement {
                     HolePlacement::AtPoint { edges, .. } => match $($r)+ edges[..] {
-                        [(_, d), ..] if $key == Abstand1 => Some($($r)+ *d),
-                        [_, (_, d), ..] if $key == Abstand2 => Some($($r)+ *d),
+                        [e, ..] if $key == Abstand1 => Some($($r)+ e.distance),
+                        [_, e, ..] if $key == Abstand2 => Some($($r)+ e.distance),
                         _ => None,
                     },
                     _ => None,

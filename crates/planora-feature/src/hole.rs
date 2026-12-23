@@ -48,14 +48,26 @@ pub enum HolePoint {
     EdgeMid(EdgeRef),
 }
 
+/// Bezugskante der Platzierung „An Punkt“. Die Seite steht fest und hängt nicht am Punkt, damit
+/// die Bohrung beim Ändern des Körpers auf ihrer Seite bleibt.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HoleEdge {
+    pub edge: EdgeRef,
+    /// Abstand in mm zur Innenseite: dorthin, wo an dieser Kante die Platzierungsfläche liegt
+    /// (für fremde Kanten siehe [`crate::hole_edge_at`]). Negativ nimmt die andere Seite.
+    pub distance: f64,
+    /// Der Abstand zählt zur anderen Seite, von der Fläche weg.
+    pub opposite: bool,
+}
+
 /// Lage der Bohrungen.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HolePlacement {
     AtPoint {
         plane: PlaneBase,
         point: HolePoint,
-        /// Bezugskanten mit Abstand in mm, höchstens zwei.
-        edges: Vec<(EdgeRef, f64)>,
+        /// Höchstens zwei Bezugskanten.
+        edges: Vec<HoleEdge>,
     },
     /// Je Skizzenpunkt eine Bohrung.
     FromSketch(Vec<(FeatureId, PointId)>),
@@ -201,8 +213,8 @@ impl HoleFeature {
                     HolePoint::Center(CenterRef::SketchCurve { sketch, .. }) => d.push(*sketch),
                     HolePoint::Center(CenterRef::Face(f)) => d.push(FeatureId(f.origin)),
                 }
-                for (e, _) in edges {
-                    edge_dependencies(e, &mut d);
+                for e in edges {
+                    edge_dependencies(&e.edge, &mut d);
                 }
             }
             HolePlacement::FromSketch(points) => d.extend(points.iter().map(|(s, _)| *s)),
@@ -240,7 +252,7 @@ impl HoleFeature {
             if let HolePoint::Free(p) = point {
                 values.extend([p.x, p.y]);
             }
-            values.extend(edges.iter().map(|(_, v)| *v));
+            values.extend(edges.iter().map(|e| e.distance));
         }
         if let HoleTap::Tapped { range: Some(r), .. } = &self.tap {
             values.extend([r.length, r.offset]);

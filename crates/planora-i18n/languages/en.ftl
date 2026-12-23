@@ -5651,7 +5651,6 @@ feature-role-hole-top = Top
 hole-error-edges-count = The hole takes at most two reference edges.
 hole-error-edge-tilted = The reference edge is not parallel to the placement plane.
 hole-error-edges-parallel = The two reference edges are parallel and do not define the point.
-hole-error-edge-side = The point lies on the reference edge. Select a point on the side where the hole should be.
 hole-error-edge-mid = Only straight and round edges have a midpoint.
 hole-error-target-miss = The hole axis does not hit the "To" target.
 hole-error-target-at-start = The "To" target lies in the placement plane.
