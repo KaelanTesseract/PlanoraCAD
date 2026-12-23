@@ -84,6 +84,8 @@ mod georef;
 mod hole;
 #[path = "hole_profile.rs"]
 mod hole_profile;
+#[path = "hole_refs.rs"]
+mod hole_refs;
 #[path = "include_3d.rs"]
 mod include_3d;
 #[path = "isocurve_model.rs"]

@@ -127,6 +127,7 @@ pub use hole::{
     HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap, HoleTarget, ThreadRange,
     ThreadSpec,
 };
+pub use hole_build::{HoleAxis, hole_axes};
 pub use hole_profile::{
     HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile, profile_volume,
 };

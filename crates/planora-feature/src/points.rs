@@ -192,7 +192,7 @@ pub fn compute_point(
 
 /// Gerade einer Kante bzw. Achse als Punkt und Einheitsrichtung. Eine Körperkante muss gerade
 /// sein; eine Bezugsfläche (wie bei der Ebene unter Winkel) braucht der Punkt nicht.
-fn straight(
+pub(crate) fn straight(
     doc: &Document,
     axis: &AxisRef,
     solids: &[&Solid],
@@ -269,7 +269,7 @@ fn line_plane_point(
 }
 
 /// Mitte einer kreisförmigen Quelle.
-fn center(
+pub(crate) fn center(
     doc: &Document,
     c: &CenterRef,
     solids: &[&Solid],

@@ -3,7 +3,7 @@
 //! (Spec §3). Der Quader ist 60×60×40 mit einer Ecke im Ursprung.
 
 use planora_feature::clearance::{ClearanceStandard, Fastener, Fit};
-use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature, PointRef};
+use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature};
 use planora_feature::thread_library::ThreadStandard;
 use planora_feature::*;
 use planora_i18n::{english, german, tr, with_lang};
@@ -625,25 +625,6 @@ fn bad_input_is_an_error_with_a_reason() {
             }
         },
         tr!("feature-plane-point-missing"),
-    );
-    check(
-        &|h| {
-            h.placement = HolePlacement::AtPoint {
-                plane: PlaneBase::Standard(StandardPlane::XY),
-                point: HolePoint::At(PointRef::Origin),
-                edges: vec![],
-            }
-        },
-        tr!("hole-error-not-yet"),
-    );
-    check(
-        &|h| {
-            h.extent = HoleExtent::To {
-                target: HoleTarget::Point(PointRef::Origin),
-                offset: 0.0,
-            }
-        },
-        tr!("hole-error-not-yet"),
     );
 }
 
