@@ -49,9 +49,10 @@ fn body_count(f: &Feature) -> usize {
 }
 
 /// Die eigenen Körper des Schritts, auch die geplanten ohne Ergebnis; leer, wenn seine Art keine
-/// Körper erzeugt.
+/// Körper erzeugt. Ein Netz aus einem Plug-in zählt mit: kein Kernel-Körper, aber ein sichtbarer
+/// ([`Document::visible_meshes`]).
 fn own_bodies(f: &Feature) -> impl Iterator<Item = BodyRef> + use<> {
-    let count = if produces_body(&f.kind) {
+    let count = if produces_body(&f.kind) || f.kind.mesh_ref().is_some() {
         body_count(f)
     } else {
         0
@@ -131,15 +132,12 @@ impl Document {
     }
 
     /// Die Enden der eigenen Körper des Schritts `id`, jedes einmal. Kopien davon und Körper, die
-    /// nur darauf aufbauen (Skizze auf einer Fläche, Projektion), gehören nicht dazu. Ein Schritt
-    /// ohne eigene Körper hat das Ende aus [`Document::end_of_step`].
+    /// nur darauf aufbauen (Skizze auf einer Fläche, Projektion), gehören nicht dazu. Leer für
+    /// Schritte ohne eigene Körper (Skizze, BKS, „Entfernen“).
     pub fn ends_of_step(&self, id: FeatureId) -> Vec<BodyRef> {
         let Some(f) = self.feature(id) else {
             return Vec::new();
         };
-        if own_bodies(f).next().is_none() {
-            return self.end_of_step(id).into_iter().collect();
-        }
         let ends = self.body_ends();
         let mut seen = HashSet::new();
         own_bodies(f)

@@ -7,20 +7,21 @@ use egui::{Event, Key, Modifiers};
 use planora_app::browser::{self, BodyRowFacts, body_row_facts};
 use planora_app::command_catalog::availability;
 use planora_app::commands::{self, Origin};
-use planora_app::find_in::{FindIn, FindRow, run_row};
+use planora_app::find_in::{FindIn, FindRow, row_entries, run_row};
 use planora_app::keymap::{Action, Area, Binding, KeyChord, Keymap, SetResult, dispatch};
 use planora_app::select_tools::NameDialog;
 use planora_app::state::*;
 use planora_app::workspace::Workspace;
 use planora_app::{history_bar, icons, undo_labels};
 use planora_exchange::ExchangeMesh;
+use planora_feature::planes::PointRef;
 use planora_feature::{
-    BlendArt, BodyMove, BodyRef, FaceRef, FeatureId, FeatureKind, FeatureStatus, Motion,
-    SketchPlane, Space,
+    BlendArt, BodyMove, BodyRef, FaceRef, FeatureId, FeatureKind, FeatureStatus, Formulas, Motion,
+    NewPluginBody, NewRecipe, PluginBodyOp, SketchPlane, SnapRef, Space, UcsFeature,
 };
 use planora_i18n::tr;
 use planora_kernel::boolean::BoolOp;
-use planora_math::{DVec2, DVec3, Tolerance};
+use planora_math::{DQuat, DVec2, DVec3, Tolerance};
 use planora_project::config::Config;
 use planora_render::Pick;
 
@@ -775,6 +776,80 @@ fn find_keeps_original_and_copy_apart() {
     let c = s.paste_bodies().unwrap()[0].feature;
     assert_eq!(found_in_window(s, a), [Pick::Body(0)]);
     assert_eq!(found_in_window(s, c), [Pick::Body(1)]);
+}
+
+/// „In Fenster suchen“ ist an der Zeile gesperrt, weil nichts berechnet ist, und wählt nichts.
+fn window_is_locked(s: &mut AppState, row: FindRow) {
+    let entries = row_entries(s, row);
+    let window = entries.iter().find(|e| e.to == FindIn::Window).unwrap();
+    assert_eq!(window.blocked, Some(tr!("find-not-computed")), "{row:?}");
+    s.set_selection(None);
+    run_row(s, row, FindIn::Window);
+    assert!(s.selection.items().is_empty(), "{row:?}");
+}
+
+/// Ein BKS hat keinen Körper: Der Körper aus einer Skizze darauf gehört nicht zu ihm.
+#[test]
+fn find_on_a_ucs_gives_no_body() {
+    let mut w = Workspace::new(None, Config::default());
+    let s = st(&mut w);
+    let ucs = UcsFeature::new(SnapRef::Point(PointRef::Origin));
+    let ucs = s.add_ucs(ucs, Formulas::new()).unwrap();
+    let plane = SketchPlane::OnUcs(ucs, StandardPlane::XY);
+    let sk = s.add_sketch(plane).unwrap();
+    s.open_sketch(sk).unwrap();
+    let sketch = s.session_sketch_mut().unwrap().1;
+    sketch
+        .add_rectangle(DVec2::ZERO, DVec2::splat(4.0))
+        .unwrap();
+    s.close_sketch();
+    let e = s.extrude_sketch(sk, 0, 5.0).unwrap();
+    assert_eq!(found_in_window(s, e), [Pick::Body(0)]);
+    window_is_locked(s, FindRow::Step(ucs));
+    window_is_locked(s, FindRow::Feature(ucs));
+}
+
+/// „Entfernen“ hat keinen Körper, auch nicht mit dem Marker davor.
+#[test]
+fn find_on_a_removal_gives_no_body() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    s.select_single_body(Some(0));
+    s.remove_bodies().unwrap();
+    let r = s.document.features().last().unwrap().id;
+    window_is_locked(s, FindRow::Step(r));
+    history_bar::move_marker(s, 2).unwrap();
+    assert_eq!(s.bodies.len(), 2);
+    window_is_locked(s, FindRow::Step(r));
+}
+
+/// Ein Netz aus einem Plug-in ist kein Kernel-Körper, steht aber in der Ansicht: Sein Schritt
+/// findet es.
+#[test]
+fn find_on_a_plugin_mesh_gives_the_mesh() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let id = FeatureId(s.document.next_id());
+    let body = NewPluginBody {
+        recipe: NewRecipe::Mesh {
+            mesh: tetra(),
+            rotation: DQuat::IDENTITY,
+            offset: DVec3::ZERO,
+        },
+        color: None,
+        folder: None,
+        note: None,
+        params: b"x".to_vec().into(),
+        probe: None,
+    };
+    let name = "Netz".to_string();
+    let ops = vec![PluginBodyOp::Insert { id, name, body }];
+    s.document
+        .apply_plugin_bodies("planora.test", "Test", ops)
+        .unwrap();
+    s.refresh();
+    assert_eq!(s.bodies.len(), 3);
+    assert_eq!(found_in_window(s, id), [Pick::Body(2)]);
 }
 
 /// „Nach Name wählen“ rollt zur Zeile des gefundenen Körpers, nicht zu der seines Nachbarn aus
