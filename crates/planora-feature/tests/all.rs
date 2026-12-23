@@ -108,6 +108,8 @@ mod parts;
 mod parts_sheets;
 #[path = "parts_sheets_languages.rs"]
 mod parts_sheets_languages;
+#[path = "placement.rs"]
+mod placement;
 #[path = "planes.rs"]
 mod planes;
 #[path = "plugin_bodies.rs"]

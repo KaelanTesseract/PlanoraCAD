@@ -104,7 +104,7 @@ impl UcsPart {
 }
 
 impl DirRef {
-    fn dependencies(&self, out: &mut Vec<FeatureId>) {
+    pub(crate) fn dependencies(&self, out: &mut Vec<FeatureId>) {
         match self {
             DirRef::Axis(a) => axis_dependencies(a, out),
             DirRef::Plane(p) => p.dependencies(out),
@@ -122,7 +122,7 @@ impl DirRef {
 }
 
 impl SnapRef {
-    fn dependencies(&self, out: &mut Vec<FeatureId>) {
+    pub(crate) fn dependencies(&self, out: &mut Vec<FeatureId>) {
         match self {
             SnapRef::Point(p) => p.dependencies(out),
             SnapRef::Curve { curve, .. } => curve_dependencies(curve, out),
@@ -619,7 +619,7 @@ pub fn snap_frame_cached<'a>(
 }
 
 /// Richtung einer Achsvorgabe (Einheitsvektor).
-fn resolve_dir(
+pub(crate) fn resolve_dir(
     doc: &Document,
     dir: &DirRef,
     solids: &[&Solid],

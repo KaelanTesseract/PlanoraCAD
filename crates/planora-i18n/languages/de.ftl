@@ -2671,6 +2671,7 @@ point-error-no-result = Der Punkt lässt sich nicht berechnen
 feature-what-mesh-position = Die Position des Netz-Körpers
 feature-mesh-scale-range = Der Maßstab muss zwischen 0,000001 und 1 000 000 liegen
 feature-mesh-rotation = Die Drehung des Netz-Körpers ist ungültig
+move-error-rotation = Die Drehung ist ungültig
 feature-what-mesh = Der Netz-Körper
 feature-label-canvas = Leinwand
 feature-canvas-face-lost = Die Fläche der Leinwand wurde nicht gefunden; die Leinwand bleibt an ihrer letzten Stelle.

@@ -2688,6 +2688,7 @@ point-error-no-result = The point cannot be computed
 feature-what-mesh-position = The position of the mesh body
 feature-mesh-scale-range = The scale must be between 0.000001 and 1,000,000
 feature-mesh-rotation = The rotation of the mesh body is invalid
+move-error-rotation = The rotation is invalid
 feature-what-mesh = The mesh body
 feature-label-canvas = Canvas
 feature-canvas-face-lost = The face of the canvas was not found; the canvas stays where it was.

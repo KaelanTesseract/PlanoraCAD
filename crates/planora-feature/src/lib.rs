@@ -31,6 +31,7 @@ mod ops;
 pub mod params;
 mod parts;
 mod parts_sheets;
+pub mod placement;
 pub mod plane_rect;
 pub mod planes;
 pub mod plugin_bodies;
@@ -141,6 +142,7 @@ pub use parts_sheets::{
     follow_page_delete, parts_name_taken, parts_page_name_taken, parts_sheet_exists,
     parts_sheet_rename,
 };
+pub use placement::{BodyMove, LineRef, Motion, Space};
 pub use plugin_bodies::{
     CompoundBuild, DocumentMeshLimitGuard, ExtrudeDirection, MAX_BODY_OPS,
     MAX_DOCUMENT_PLUGIN_MESH_BYTES, MAX_FOLDER_CHARS, MAX_NOTE_CHARS, MAX_PARAMS_BYTES,
