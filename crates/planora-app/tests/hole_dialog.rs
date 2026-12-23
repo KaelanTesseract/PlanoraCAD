@@ -21,9 +21,10 @@ use planora_feature::planes::PlaneBase;
 use planora_feature::thread_library::{TaperDims, ThreadDims, ThreadStandard};
 use planora_feature::*;
 use planora_i18n::{DisplayUnit, english, tr, with_lang, with_unit};
-use planora_math::{DVec2, DVec3, Tolerance};
+use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_project::config::Config;
 use planora_project::library::Library;
+use planora_sketch::model::Sketch;
 
 const SIZE: Vec2 = vec2(1920.0, 1080.0);
 const TITLE: &str = "Bohrung";
@@ -945,4 +946,377 @@ fn properties_list_the_hole() {
     assert_eq!(value("Kerndurchmesser"), Some("8,53 mm"), "{rows:?}");
     assert_eq!(value("Durchmesser"), None, "{rows:?}");
     assert!(value("Tiefe").is_some(), "{rows:?}");
+}
+
+// ---- Korrekturrunde 1: Wechsel von Gewindetyp und Norm ------------------------------------------
+
+fn iso(size: &str) -> impl FnOnce(&mut HoleForm, &AppState) + '_ {
+    move |f, s| {
+        f.set_clearance(
+            s,
+            ClearanceStandard::Iso,
+            Fastener::SocketHead,
+            size,
+            Fit::Normal,
+        )
+    }
+}
+
+fn to(rig: &mut Rig, k: HoleTapKind) {
+    rig.with(|f, s| f.set_tap(s, k));
+    rig.settle();
+}
+
+/// Bezeichnung des Gewindes bzw. Größe der Schraube.
+fn choice(rig: &mut Rig) -> String {
+    match rig.feature().tap {
+        HoleTap::None => String::new(),
+        HoleTap::Clearance { size, .. } => size,
+        HoleTap::Tapped { thread, .. } => thread.designation,
+        HoleTap::Tapered { designation, .. } => designation,
+    }
+}
+
+const ISO_SCREWS: &str = "Metrisch (ISO 273)";
+const INCH_SCREWS: &str = "Zoll (ASME B18.2.8)";
+
+/// Der Vorschlag geht vom Nennmaß der Schraube aus, nicht vom größeren Durchgangsloch.
+#[test]
+fn clearance_hands_on_the_nominal_size_of_the_screw() {
+    let mut rig = Rig::placed();
+    to(&mut rig, HoleTapKind::Clearance);
+    rig.with(iso("M10"));
+    to(&mut rig, HoleTapKind::Tapped);
+    assert_eq!(choice(&mut rig), "M10x1.5");
+
+    let mut rig = Rig::placed();
+    to(&mut rig, HoleTapKind::Clearance);
+    rig.with(iso("M12"));
+    for _ in 0..3 {
+        to(&mut rig, HoleTapKind::Simple);
+        to(&mut rig, HoleTapKind::Clearance);
+        assert_eq!(choice(&mut rig), "M12");
+    }
+    for _ in 0..3 {
+        rig.choose(ISO_SCREWS, INCH_SCREWS);
+        assert_eq!(choice(&mut rig), "1/2");
+        rig.choose(INCH_SCREWS, ISO_SCREWS);
+        assert_eq!(choice(&mut rig), "M12");
+    }
+}
+
+/// Kennt die Bibliothek die Schraube nicht, gilt ersatzweise der Durchmesser.
+#[test]
+fn unknown_screws_hand_on_the_diameter() {
+    let (mut rig, _) = edited(
+        |h| {
+            h.diameter = 8.2;
+            h.tap = HoleTap::Clearance {
+                standard: ClearanceStandard::Iso,
+                fastener: Fastener::SocketHead,
+                size: "M8 Werk".into(),
+                fit: Fit::Normal,
+            }
+        },
+        Formulas::new(),
+    );
+    to(&mut rig, HoleTapKind::Tapped);
+    assert_eq!(choice(&mut rig), "M8x1.25");
+    // Zurück steht wieder die gespeicherte Schraube mit ihrem Durchmesser da.
+    to(&mut rig, HoleTapKind::Clearance);
+    assert_eq!(choice(&mut rig), "M8 Werk");
+    assert_eq!(rig.feature().diameter, 8.2);
+    // Auch nach einem Wechsel der Norm und über die Liste.
+    rig.choose(ISO_SCREWS, INCH_SCREWS);
+    rig.choose(INCH_SCREWS, ISO_SCREWS);
+    assert_eq!(choice(&mut rig), "M8 Werk");
+    assert_eq!(rig.feature().diameter, 8.2);
+    rig.with(iso("M8"));
+    assert_eq!(rig.feature().diameter, 9.0);
+    rig.choose("M8", "M8 Werk");
+    assert_eq!(choice(&mut rig), "M8 Werk");
+    assert_eq!(rig.feature().diameter, 8.2);
+}
+
+fn tapped(standard: ThreadStandard, designation: &str, class: &str) -> HoleTap {
+    HoleTap::Tapped {
+        thread: ThreadSpec::from_library(standard, designation, class, true).unwrap(),
+        range: None,
+    }
+}
+
+/// Ein Gewinde, das nur in der Datei steht.
+fn own_thread() -> HoleTap {
+    HoleTap::Tapped {
+        thread: ThreadSpec {
+            standard: ThreadStandard::IsoMetric,
+            designation: "M10 Werk".into(),
+            class: "9Z".into(),
+            right_handed: true,
+            dims: ThreadDims {
+                major: 9.8,
+                pitch_diameter: 9.0,
+                minor: 8.4,
+                pitch: 1.4,
+            },
+        },
+        range: None,
+    }
+}
+
+/// Hin und zurück ändert die Wahl nicht, auch nicht über mehrere Gewindetypen.
+#[test]
+fn a_thread_survives_other_tap_types() {
+    use HoleTapKind::*;
+    for tap in [
+        tapped(ThreadStandard::IsoMetric, "M10x1", "6H"),
+        tapped(ThreadStandard::Unified, "1/2-20 UNF", "1B"),
+        own_thread(),
+    ] {
+        let (mut rig, _) = edited(|h| h.tap = tap.clone(), Formulas::new());
+        for way in [&[Simple][..], &[Clearance], &[Tapered, Simple, Clearance]] {
+            for k in way {
+                to(&mut rig, *k);
+            }
+            to(&mut rig, Tapped);
+            assert_eq!(rig.feature().tap, tap, "{way:?}");
+        }
+    }
+    // Im Fenster gewählt statt gespeichert.
+    let mut rig = Rig::placed();
+    to(&mut rig, Tapped);
+    rig.with(|f, _| f.set_thread_designation("M10x1"));
+    to(&mut rig, Simple);
+    to(&mut rig, Tapped);
+    assert_eq!(choice(&mut rig), "M10x1");
+    // Kegelig ebenso.
+    to(&mut rig, Tapered);
+    rig.with(|f, _| f.set_taper_size("1/2"));
+    let picked = choice(&mut rig);
+    assert!(picked.starts_with("1/2"), "{picked}");
+    to(&mut rig, Simple);
+    to(&mut rig, Tapered);
+    assert_eq!(choice(&mut rig), picked);
+}
+
+/// Ein seitdem geänderter Ausgangsdurchmesser schlägt neu vor.
+#[test]
+fn a_changed_diameter_proposes_again() {
+    use HoleTapKind::*;
+    let (mut rig, _) = edited(
+        |h| h.tap = tapped(ThreadStandard::IsoMetric, "M10x1", "6H"),
+        Formulas::new(),
+    );
+    to(&mut rig, Simple);
+    rig.set(FieldKey::Durchmesser, "6");
+    to(&mut rig, Tapped);
+    assert_eq!(choice(&mut rig), "M6x1");
+    // Die andere Schraube ändert den Ausgang von „Einfach“ nicht, wohl aber den vom Durchgang.
+    to(&mut rig, Clearance);
+    assert_eq!(choice(&mut rig), "M6");
+    rig.with(iso("M16"));
+    to(&mut rig, Simple);
+    to(&mut rig, Tapped);
+    assert_eq!(choice(&mut rig), "M6x1");
+    to(&mut rig, Clearance);
+    assert_eq!(choice(&mut rig), "M16");
+    rig.with(iso("M20"));
+    to(&mut rig, Tapped);
+    assert_eq!(choice(&mut rig), "M20x2.5");
+    // Auch über einen Typ dazwischen, der selbst neu vorschlägt.
+    to(&mut rig, Simple);
+    rig.set(FieldKey::Durchmesser, "8");
+    to(&mut rig, Clearance);
+    assert_eq!(choice(&mut rig), "M8");
+    to(&mut rig, Tapped);
+    assert_eq!(choice(&mut rig), "M8x1.25");
+}
+
+/// „Einfach“ und „Durchgang“ haben je ihren Durchmesser samt Formel; die Senkung bleibt.
+#[test]
+fn simple_and_clearance_keep_their_own_diameter() {
+    use HoleTapKind::*;
+    let formulas = Formulas::from([(FieldKey::Durchmesser, "4+6".to_string())]);
+    let (mut rig, _) = edited(|_| {}, formulas);
+    rig.with(|f, s| f.set_shape(s, HoleShapeKind::Counterbore));
+    to(&mut rig, Clearance);
+    assert_eq!(rig.text(FieldKey::Durchmesser), "11");
+    rig.set(FieldKey::Durchmesser, "11+0.5");
+    rig.set(FieldKey::SenkDurchmesser, "19");
+    rig.set(FieldKey::SenkTiefe, "7+1");
+    to(&mut rig, Simple);
+    assert_eq!(rig.text(FieldKey::Durchmesser), "4+6");
+    assert_eq!(rig.feature().diameter, 10.0);
+    to(&mut rig, Clearance);
+    let spec = rig.with(|f, s| f.spec(s)).unwrap();
+    assert_eq!(spec.feature.diameter, 11.5);
+    assert_eq!(
+        spec.feature.shape,
+        HoleShape::Counterbore {
+            diameter: 19.0,
+            depth: 8.0
+        }
+    );
+    let keys: Vec<FieldKey> = spec.formulas.keys().copied().collect();
+    assert_eq!(keys, [FieldKey::Durchmesser, FieldKey::SenkTiefe]);
+    // Der Normwechsel hin und zurück verliert sie auch nicht.
+    rig.choose(ISO_SCREWS, INCH_SCREWS);
+    assert_ne!(rig.feature().diameter, 11.5);
+    rig.choose(INCH_SCREWS, ISO_SCREWS);
+    assert_eq!(rig.with(|f, s| f.spec(s)), Ok(spec));
+}
+
+/// Je Norm bleibt die letzte Wahl; die gespeicherte steht weiter in den Listen.
+#[test]
+fn each_thread_standard_keeps_its_choice() {
+    use ThreadStandard::*;
+    for tap in [tapped(IsoMetric, "M10x1", "6H"), own_thread()] {
+        let (mut rig, _) = edited(|h| h.tap = tap.clone(), Formulas::new());
+        rig.with(|f, _| f.set_thread_standard(Unified));
+        rig.with(|f, _| f.set_thread_designation("1/2-20 UNF"));
+        rig.with(|f, _| f.set_thread_standard(IsoMetric));
+        assert_eq!(rig.feature().tap, tap);
+        rig.with(|f, _| f.set_thread_standard(Unified));
+        assert_eq!(choice(&mut rig), "1/2-20 UNF");
+    }
+    // Eine unbekannte Bezeichnung lässt sich wieder wählen und behält ihre Maße.
+    let (mut rig, _) = edited(|h| h.tap = own_thread(), Formulas::new());
+    rig.with(|f, _| f.set_thread_size("M12"));
+    assert_eq!(choice(&mut rig), "M12x1.75");
+    rig.choose("M12", "M10 Werk");
+    assert_eq!(rig.feature().tap, own_thread());
+
+    let taper = HoleTap::tapered(Npt, "1/4 - 18 NPT").unwrap();
+    let (mut rig, _) = edited(|h| h.tap = taper.clone(), Formulas::new());
+    rig.with(|f, _| f.set_taper_standard(RcTaper));
+    rig.with(|f, _| f.set_taper_size("1"));
+    let rc = choice(&mut rig);
+    rig.with(|f, _| f.set_taper_standard(Npt));
+    assert_eq!(rig.feature().tap, taper);
+    rig.with(|f, _| f.set_taper_standard(RcTaper));
+    assert_eq!(choice(&mut rig), rc);
+}
+
+/// Eine gespeicherte Norm, die nicht zum Gewindetyp passt, bleibt wählbar.
+#[test]
+fn a_foreign_standard_stays_selectable() {
+    let tap = HoleTap::Tapered {
+        standard: ThreadStandard::IsoMetric,
+        designation: "Kegel 7".into(),
+        dims: TaperDims {
+            drill: 9.0,
+            useful_length: 6.0,
+            pitch: 1.0,
+            half_angle: 1.79,
+        },
+    };
+    let (mut rig, _) = edited(|h| h.tap = tap.clone(), Formulas::new());
+    let (iso, npt) = (tr!("hole-thread-iso"), tr!("hole-thread-npt"));
+    rig.choose(&iso, &npt);
+    assert_ne!(rig.feature().tap, tap);
+    rig.choose(&npt, &iso);
+    assert_eq!(rig.feature().tap, tap);
+    // Ein neuer Vorschlag nimmt eine Norm, die es zum Gewindetyp gibt.
+    to(&mut rig, HoleTapKind::Simple);
+    rig.set(FieldKey::Durchmesser, "20");
+    to(&mut rig, HoleTapKind::Tapered);
+    assert!(rig.with(|f, s| f.spec(s)).is_ok());
+    assert_ne!(rig.feature().tap, tap);
+}
+
+/// Ein neues Fenster beginnt mit den letzten Werten, schlägt die übrigen Typen aber neu vor.
+#[test]
+fn a_new_window_proposes_the_other_types_again() {
+    use HoleTapKind::*;
+    let mut rig = Rig::placed();
+    to(&mut rig, Tapped);
+    rig.with(|f, _| f.set_thread_designation("M10x1"));
+    to(&mut rig, Simple);
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
+    rig.open();
+    to(&mut rig, Tapped);
+    rig.with(|f, _| assert_eq!(f.tap(), Tapped));
+    rig.with(|f, s| {
+        f.set_placement(HolePlacement::AtPoint {
+            plane: PlaneBase::Standard(StandardPlane::XY),
+            point: HolePoint::Free(DVec2::ZERO),
+            edges: Vec::new(),
+        });
+        let HoleTap::Tapped { thread, .. } = f.spec(s).unwrap().feature.tap else {
+            panic!()
+        };
+        assert_eq!(thread.designation, "M10x1.5");
+    });
+}
+
+/// Unverändert übernehmen: kein Schritt und genau das gespeicherte Feature, auch bei eigenem
+/// Durchmesser im Durchgang, Bezugskanten, „Aus Skizze“ und kegeligem Gewinde.
+#[test]
+fn unchanged_apply_keeps_every_kind_of_hole() {
+    let clearance = HoleTap::Clearance {
+        standard: ClearanceStandard::Iso,
+        fastener: Fastener::HexHead,
+        size: "M10".into(),
+        fit: Fit::Loose,
+    };
+    for case in 0..4 {
+        let (mut w, q) = box_ws();
+        let s = &mut w.active_tab_mut().state;
+        let mut feature = simple(placement(s, q));
+        let mut formulas = Formulas::new();
+        match case {
+            0 => {
+                feature.tap = clearance.clone();
+                feature.diameter = 11.3;
+                formulas.insert(FieldKey::Durchmesser, "11+0.3".into());
+            }
+            1 => {
+                let [a, b] = top_edges(s, q);
+                let HolePlacement::AtPoint { edges, .. } = &mut feature.placement else {
+                    panic!()
+                };
+                *edges = vec![edge(&a, 12.25), edge(&b, 15.0)];
+                formulas.insert(FieldKey::Abstand2, "3*5".into());
+            }
+            2 => {
+                let mut frame = Frame::WORLD;
+                frame.origin.z = 40.0;
+                let mut sketch = Sketch::new(frame, "Skizze", Tolerance::default());
+                let points = [(15.0, 30.0), (45.0, 30.0)];
+                let ids = points.map(|(x, y)| sketch.add_point(x, y).unwrap());
+                let HolePlacement::AtPoint { plane, .. } = &feature.placement else {
+                    panic!()
+                };
+                let PlaneBase::Face(face) = plane.clone() else {
+                    panic!()
+                };
+                let kind = FeatureKind::Sketch(SketchFeature {
+                    sketch,
+                    plane: SketchPlane::OnFace(face),
+                    copies: vec![],
+                    formulas: Default::default(),
+                    text_formulas: Default::default(),
+                });
+                let id = s.document.add_feature("Skizze", kind).unwrap();
+                s.refresh();
+                feature.placement = HolePlacement::FromSketch(ids.map(|p| (id, p)).to_vec());
+            }
+            _ => feature.tap = HoleTap::tapered(ThreadStandard::Npt, "1/4 - 18 NPT").unwrap(),
+        }
+        let id = s.create_hole(HoleSpec { feature, formulas }).unwrap();
+        w.observe_history(false);
+        let mut rig = Rig::new(w);
+        let (_, stored, formulas) = rig.last();
+        rig.st().edit_request = Some(id);
+        rig.settle();
+        let spec = rig.with(|f, s| f.spec(s)).unwrap();
+        assert_eq!((&spec.feature, &spec.formulas), (&stored, &formulas));
+        let steps = rig.steps();
+        rig.press(Key::Enter);
+        assert!(rig.tab().feature_dialog.is_none(), "{:?}", rig.st().message);
+        assert_eq!(rig.steps(), steps, "Fall {case}");
+        let (_, h, f) = rig.last();
+        assert_eq!((h, f), (stored, formulas), "Fall {case}");
+    }
 }

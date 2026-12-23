@@ -235,17 +235,19 @@ pub fn propose(s: ThreadStandard, diameter: f64) -> Option<(&'static str, String
     Some((label, list.into_iter().next()?))
 }
 
-/// Schraubengröße, deren Nenndurchmesser `diameter` am nächsten liegt.
-pub fn propose_clearance(s: ClearanceStandard, f: Fastener, diameter: f64) -> Option<&'static str> {
+/// Nennmaß der Schraubengröße (mm); `None`, wenn die Bibliothek sie nicht kennt.
+pub fn clearance_nominal(s: ClearanceStandard, size: &str) -> Option<f64> {
     // Die Nennmaße der Schrauben sind die der Gewinde mit demselben Namen.
     let threads = thread_library::sizes(match s {
         ClearanceStandard::Iso => ThreadStandard::IsoMetric,
         ClearanceStandard::Asme => ThreadStandard::Unified,
     });
-    let nominal = |label: &'static str| {
-        let z = threads.iter().find(|z| z.label == label)?;
-        Some((label, z.nominal))
-    };
+    threads.iter().find(|z| z.label == size).map(|z| z.nominal)
+}
+
+/// Schraubengröße, deren Nenndurchmesser `diameter` am nächsten liegt.
+pub fn propose_clearance(s: ClearanceStandard, f: Fastener, diameter: f64) -> Option<&'static str> {
+    let nominal = |label: &'static str| Some((label, clearance_nominal(s, label)?));
     nearest(
         clearance_sizes(s, f).into_iter().filter_map(nominal),
         diameter,

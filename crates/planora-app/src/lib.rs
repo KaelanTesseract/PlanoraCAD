@@ -62,6 +62,7 @@ pub mod formula_field;
 pub mod hard_crash;
 pub mod history;
 pub mod history_bar;
+mod hole_choice;
 pub mod hole_dialog;
 pub mod hole_state;
 pub mod icons;

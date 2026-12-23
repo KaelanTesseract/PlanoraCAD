@@ -11,59 +11,33 @@
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::{ExtrudeForm, Num, label_of, number_row, unit_of};
 use crate::formula_field::{FormulaField, names_hint};
-use crate::hole_state::{
-    HoleSpec, affected_later_steps_hole, default_class, hole_on_copy, named_error, propose,
-    propose_clearance, size_of, thread_classes, thread_designations, thread_sizes,
+use crate::hole_choice::{ClearanceChoice, commit, quiet, quiet_tip};
+pub use crate::hole_choice::{
+    DEFAULT_DEPTH, DEFAULT_DIAMETER, DEFAULT_THREAD_LENGTH, DEFAULT_TIP_ANGLE, HoleExtentKind,
+    HoleShapeKind, HoleTapKind, HoleValues,
 };
+use crate::hole_state::{HoleSpec, affected_later_steps_hole, hole_on_copy, named_error};
 use crate::icons::{ExtrudeIcon, HoleIcon, IconSource};
 use crate::msg::Msg;
 use crate::operation_ui::{self, OpChoice, combo, icon_combo, icon_combo_blocked};
 use crate::plane_dialog::{SlotValue, describe};
 use crate::profile_pick_ui;
 use crate::state::AppState;
-use planora_feature::clearance::{ClearanceStandard, Fastener, Fit, clearance, clearance_sizes};
+use planora_feature::clearance::{ClearanceStandard, Fastener, Fit};
 use planora_feature::planes::PlaneBase;
-use planora_feature::thread_library::{TaperDims, ThreadStandard, standards};
+use planora_feature::thread_library::ThreadStandard;
 use planora_feature::{
     AxisEdgeRef, BodyOp, BodyRef, FeatureId, FeatureKind, FieldKey, Formulas, HoleEdge, HoleExtent,
     HoleFeature, HolePlacement, HolePoint, HoleShape, HoleTap, HoleTarget, ParamScope,
-    Participants, ThreadRange, ThreadSpec, field_keys,
+    Participants, ThreadRange, field_keys,
 };
 use planora_i18n::{DisplayUnit, current_unit, fmt_len, tr};
 use planora_sketch::model::PointId;
-
-/// Vorgaben beim ersten Öffnen der Sitzung (Spec §6): Maße in mm, Winkel in Grad.
-pub const DEFAULT_DIAMETER: f64 = 10.0;
-pub const DEFAULT_DEPTH: f64 = 20.0;
-pub const DEFAULT_TIP_ANGLE: f64 = 118.0;
-pub const DEFAULT_THREAD_LENGTH: f64 = 10.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HolePlacementKind {
     AtPoint,
     FromSketch,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HoleExtentKind {
-    Distance,
-    To,
-    All,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HoleShapeKind {
-    Simple,
-    Counterbore,
-    Countersink,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HoleTapKind {
-    Simple,
-    Clearance,
-    Tapped,
-    Tapered,
 }
 
 /// Auswahlfeld, das die nächsten Klicks bekommt.
@@ -75,273 +49,6 @@ pub enum HoleField {
     Edges,
     /// Ziel der Grenze „Bis“.
     Target,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct ClearanceChoice {
-    standard: ClearanceStandard,
-    fastener: Fastener,
-    size: String,
-    fit: Fit,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct ThreadChoice {
-    standard: ThreadStandard,
-    designation: String,
-    class: String,
-    right_handed: bool,
-    /// Volle Länge statt Länge und Versatz.
-    full: bool,
-    /// Das gespeicherte Gewinde: Seine Maße gelten, solange die Wahl dieselbe ist.
-    stored: Option<ThreadSpec>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct TaperChoice {
-    standard: ThreadStandard,
-    designation: String,
-    /// Wie [`ThreadChoice::stored`].
-    stored: Option<(ThreadStandard, String, TaperDims)>,
-}
-
-/// Größe zur Bezeichnung; eine unbekannte Bezeichnung steht selbst da.
-fn size_text(s: ThreadStandard, designation: &str) -> String {
-    size_of(s, designation).map_or_else(|| designation.to_string(), |z| z.label.to_string())
-}
-
-impl ThreadChoice {
-    /// Die Größe, deren Nennmaß `diameter` am nächsten liegt; ohne Vorschlag bleibt die Wahl.
-    fn propose(&mut self, diameter: f64) {
-        if let Some((_, d)) = propose(self.standard, diameter) {
-            self.set_designation(d);
-        }
-    }
-
-    /// Wählt die Bezeichnung; die Klasse bleibt, wenn es sie dort gibt, sonst gilt die übliche.
-    fn set_designation(&mut self, d: String) {
-        if !thread_classes(self.standard, &d).contains(&self.class.as_str())
-            && let Some(c) = default_class(self.standard, &d)
-        {
-            self.class = c;
-        }
-        self.designation = d;
-    }
-
-    /// Nenndurchmesser der Wahl.
-    fn nominal(&self) -> f64 {
-        match (size_of(self.standard, &self.designation), &self.stored) {
-            (Some(z), _) => z.nominal,
-            (None, Some(t)) => t.dims.major,
-            (None, None) => DEFAULT_DIAMETER,
-        }
-    }
-
-    fn spec(&self) -> Result<ThreadSpec, Msg> {
-        if let Some(t) = &self.stored
-            && (t.standard, &t.designation, &t.class)
-                == (self.standard, &self.designation, &self.class)
-        {
-            return Ok(ThreadSpec {
-                right_handed: self.right_handed,
-                ..t.clone()
-            });
-        }
-        ThreadSpec::from_library(
-            self.standard,
-            &self.designation,
-            &self.class,
-            self.right_handed,
-        )
-        .map_err(|e| Msg::Raw(e.to_string()))
-    }
-}
-
-impl TaperChoice {
-    fn propose(&mut self, diameter: f64) {
-        if let Some((_, d)) = propose(self.standard, diameter) {
-            self.designation = d;
-        }
-    }
-
-    fn nominal(&self) -> f64 {
-        match (size_of(self.standard, &self.designation), &self.stored) {
-            (Some(z), _) => z.nominal,
-            (None, Some((_, _, dims))) => dims.drill,
-            (None, None) => DEFAULT_DIAMETER,
-        }
-    }
-
-    fn tap(&self) -> Result<HoleTap, Msg> {
-        if let Some((standard, designation, dims)) = &self.stored
-            && (standard, designation) == (&self.standard, &self.designation)
-        {
-            return Ok(HoleTap::Tapered {
-                standard: *standard,
-                designation: designation.clone(),
-                dims: *dims,
-            });
-        }
-        HoleTap::tapered(self.standard, &self.designation).map_err(|e| Msg::Raw(e.to_string()))
-    }
-}
-
-/// Die Eingaben ohne die Lage. Was das Fenster zuletzt anlegte, bleibt für das nächste Öffnen in
-/// [`AppState::hole_last`].
-#[derive(Clone, Debug, PartialEq)]
-pub struct HoleValues {
-    shape: HoleShapeKind,
-    tap: HoleTapKind,
-    extent: HoleExtentKind,
-    diameter: Num,
-    depth: Num,
-    /// Versatz am Ziel von „Bis“.
-    target_offset: Num,
-    /// Zylindrische Senkung.
-    bore_diameter: Num,
-    bore_depth: Num,
-    /// Konische Senkung.
-    sink_diameter: Num,
-    sink_angle: Num,
-    flat: bool,
-    tip: Num,
-    thread_length: Num,
-    thread_offset: Num,
-    clearance: ClearanceChoice,
-    thread: ThreadChoice,
-    taper: TaperChoice,
-}
-
-impl HoleValues {
-    fn new(scope: &ParamScope) -> HoleValues {
-        let num = |key, v| Num::new(key, v, None, scope);
-        let sinks = |f| clearance(ClearanceStandard::Iso, f, "M10", Fit::Normal);
-        // Senkmaße einer M10-Schraube, passend zu Ø 10; Fusions Vorgabe ist nicht gemessen.
-        let bore = sinks(Fastener::SocketHead).and_then(|c| c.counterbore);
-        let sink = sinks(Fastener::Countersunk).and_then(|c| c.countersink);
-        let (bore_d, bore_t) = bore.unwrap_or((2.0 * DEFAULT_DIAMETER, 0.5 * DEFAULT_DEPTH));
-        let (sink_d, sink_a) = sink.unwrap_or((2.0 * DEFAULT_DIAMETER, 90.0));
-        let mut thread = ThreadChoice {
-            standard: ThreadStandard::IsoMetric,
-            designation: String::new(),
-            class: String::new(),
-            right_handed: true,
-            full: false,
-            stored: None,
-        };
-        thread.propose(DEFAULT_DIAMETER);
-        let mut taper = TaperChoice {
-            standard: ThreadStandard::Npt,
-            designation: String::new(),
-            stored: None,
-        };
-        taper.propose(DEFAULT_DIAMETER);
-        HoleValues {
-            shape: HoleShapeKind::Simple,
-            tap: HoleTapKind::Simple,
-            extent: HoleExtentKind::Distance,
-            diameter: num(FieldKey::Durchmesser, DEFAULT_DIAMETER),
-            depth: num(FieldKey::Tiefe, DEFAULT_DEPTH),
-            target_offset: num(FieldKey::ZielVersatz, 0.0),
-            bore_diameter: num(FieldKey::SenkDurchmesser, bore_d),
-            bore_depth: num(FieldKey::SenkTiefe, bore_t),
-            sink_diameter: num(FieldKey::SenkDurchmesser, sink_d),
-            sink_angle: num(FieldKey::SenkWinkel, sink_a),
-            flat: false,
-            tip: num(FieldKey::SpitzenWinkel, DEFAULT_TIP_ANGLE),
-            thread_length: num(FieldKey::GewindeLaenge, DEFAULT_THREAD_LENGTH),
-            thread_offset: num(FieldKey::GewindeVersatz, 0.0),
-            clearance: ClearanceChoice {
-                standard: ClearanceStandard::Iso,
-                fastener: Fastener::SocketHead,
-                size: "M10".into(),
-                fit: Fit::Normal,
-            },
-            thread,
-            taper,
-        }
-    }
-
-    fn numbers_mut(&mut self) -> [&mut Num; 10] {
-        [
-            &mut self.diameter,
-            &mut self.depth,
-            &mut self.target_offset,
-            &mut self.bore_diameter,
-            &mut self.bore_depth,
-            &mut self.sink_diameter,
-            &mut self.sink_angle,
-            &mut self.tip,
-            &mut self.thread_length,
-            &mut self.thread_offset,
-        ]
-    }
-
-    /// Dieselben Werte für ein neues Fenster: Zahlen statt Formeln, kein Ziel.
-    fn reused(mut self, scope: &ParamScope) -> HoleValues {
-        for n in self.numbers_mut() {
-            n.set_value(n.value, scope);
-        }
-        self.target_offset.set_value(0.0, scope);
-        if self.extent == HoleExtentKind::To {
-            self.extent = HoleExtentKind::Distance;
-        }
-        self
-    }
-
-    fn number(&self, key: FieldKey) -> Option<&Num> {
-        Some(match key {
-            FieldKey::Durchmesser => &self.diameter,
-            FieldKey::Tiefe => &self.depth,
-            FieldKey::ZielVersatz => &self.target_offset,
-            FieldKey::SenkDurchmesser if self.shape == HoleShapeKind::Countersink => {
-                &self.sink_diameter
-            }
-            FieldKey::SenkDurchmesser => &self.bore_diameter,
-            FieldKey::SenkTiefe => &self.bore_depth,
-            FieldKey::SenkWinkel => &self.sink_angle,
-            FieldKey::SpitzenWinkel => &self.tip,
-            FieldKey::GewindeLaenge => &self.thread_length,
-            FieldKey::GewindeVersatz => &self.thread_offset,
-            _ => return None,
-        })
-    }
-
-    fn number_mut(&mut self, key: FieldKey) -> Option<&mut Num> {
-        // Dieselbe Zuordnung wie `number`: das Feld an seiner Adresse wiederfinden.
-        let at: *const Num = self.number(key)?;
-        self.numbers_mut()
-            .into_iter()
-            .find(|n| std::ptr::eq::<Num>(&**n, at))
-    }
-}
-
-/// Wert und Formel eines Felds, das gerade nicht zählt: ein unlesbarer Text sperrt nichts, der
-/// letzte gültige Stand bleibt.
-fn quiet(n: &Num, scope: &ParamScope) -> (f64, Option<String>) {
-    n.read(scope).unwrap_or((n.value, n.formula.clone()))
-}
-
-/// Wie [`quiet`] für den Winkel der Spitze bei „Alle“: auch ein Wert außerhalb des Bereichs.
-fn quiet_tip(n: &Num, scope: &ParamScope) -> (f64, Option<String>) {
-    match n.read(scope) {
-        Ok(read) if tip_valid(read.0) => read,
-        _ => (n.value, n.formula.clone()),
-    }
-}
-
-fn tip_valid(v: f64) -> bool {
-    v > 0.0 && v < 180.0
-}
-
-/// Merkt den gültig gelesenen Stand des Felds. Der Text bleibt; er ergibt danach dasselbe.
-fn commit(n: &mut Num, scope: &ParamScope) {
-    if let Ok((v, f)) = n.read(scope)
-        && (n.key != FieldKey::SpitzenWinkel || tip_valid(v))
-    {
-        n.value = v;
-        n.formula = f;
-    }
 }
 
 /// Bezeichnung eines Zahlenfelds; die Abstände zählen nach der Stelle der Bezugskante.
@@ -456,6 +163,7 @@ impl HoleForm {
         f.set_placement_with(h.placement.clone(), &num);
         let v = &mut f.values;
         v.diameter = num(FieldKey::Durchmesser, h.diameter);
+        v.clear_diameter = v.diameter.clone();
         match h.shape {
             HoleShape::Simple => {}
             HoleShape::Counterbore { diameter, depth } => {
@@ -491,23 +199,23 @@ impl HoleForm {
                 fit,
             } => {
                 v.tap = HoleTapKind::Clearance;
-                v.clearance = ClearanceChoice {
+                let screw = ClearanceChoice {
                     standard: *standard,
                     fastener: *fastener,
                     size: size.clone(),
                     fit: *fit,
                 };
+                v.set_stored_clearance(screw, &scope);
             }
             HoleTap::Tapped { thread, range } => {
                 v.tap = HoleTapKind::Tapped;
-                v.thread = ThreadChoice {
-                    standard: thread.standard,
-                    designation: thread.designation.clone(),
-                    class: thread.class.clone(),
-                    right_handed: thread.right_handed,
-                    full: range.is_none(),
-                    stored: Some(thread.clone()),
-                };
+                let t = &mut v.thread;
+                t.standard = thread.standard;
+                t.designation = thread.designation.clone();
+                t.class = thread.class.clone();
+                t.right_handed = thread.right_handed;
+                t.full = range.is_none();
+                t.stored = Some(thread.clone());
                 if let Some(r) = range {
                     v.thread_length = num(FieldKey::GewindeLaenge, r.length);
                     v.thread_offset = num(FieldKey::GewindeVersatz, r.offset);
@@ -519,13 +227,13 @@ impl HoleForm {
                 dims,
             } => {
                 v.tap = HoleTapKind::Tapered;
-                v.taper = TaperChoice {
-                    standard: *standard,
-                    designation: designation.clone(),
-                    stored: Some((*standard, designation.clone(), *dims)),
-                };
+                let t = &mut v.taper;
+                t.standard = *standard;
+                t.designation = designation.clone();
+                t.stored = Some((*standard, designation.clone(), *dims));
             }
         }
+        v.start(&scope);
         f.flip = h.flip;
         let stored = match &h.participants {
             Participants::Auto => None,
@@ -698,7 +406,7 @@ impl HoleForm {
         }
         self.values.shape = s;
         let scope = state.document.param_scope();
-        let bore = self.drill_diameter(&scope);
+        let bore = self.values.drill_diameter(&scope);
         if s != HoleShapeKind::Simple
             && let Some(n) = self.values.number_mut(FieldKey::SenkDurchmesser)
             && quiet(n, &scope).0 <= bore
@@ -711,47 +419,14 @@ impl HoleForm {
         self.values.tap
     }
 
-    /// Wählt den Gewindetyp und schlägt die Größe vor, deren Nenndurchmesser dem jetzigen am
-    /// nächsten liegt (wie Fusion). Das kegelige Gewinde gibt es nicht zur zylindrischen Senkung.
+    /// Wählt den Gewindetyp ([`HoleValues::set_tap`]). Das kegelige Gewinde gibt es nicht zur
+    /// zylindrischen Senkung.
     pub fn set_tap(&mut self, state: &AppState, t: HoleTapKind) {
         let v = &mut self.values;
         let bore = v.shape == HoleShapeKind::Counterbore;
-        if t == v.tap || bore && t == HoleTapKind::Tapered {
-            return;
+        if t != v.tap && !(bore && t == HoleTapKind::Tapered) {
+            v.set_tap(t, &state.document.param_scope());
         }
-        let nominal = match v.tap {
-            HoleTapKind::Simple | HoleTapKind::Clearance => {
-                quiet(&v.diameter, &state.document.param_scope()).0
-            }
-            HoleTapKind::Tapped => v.thread.nominal(),
-            HoleTapKind::Tapered => v.taper.nominal(),
-        };
-        v.tap = t;
-        match t {
-            HoleTapKind::Simple => {}
-            HoleTapKind::Tapped => v.thread.propose(nominal),
-            HoleTapKind::Tapered => v.taper.propose(nominal),
-            HoleTapKind::Clearance => {
-                let c = v.clearance.clone();
-                let size = propose_clearance(c.standard, c.fastener, nominal);
-                let size = size.map_or(c.size, str::to_string);
-                self.set_clearance(state, c.standard, c.fastener, &size, c.fit);
-            }
-        }
-    }
-
-    /// Durchmesser, den die Eingaben bohren.
-    fn drill_diameter(&self, scope: &ParamScope) -> f64 {
-        let v = &self.values;
-        let threaded = match v.tap {
-            HoleTapKind::Simple | HoleTapKind::Clearance => None,
-            HoleTapKind::Tapped => v.thread.spec().ok().map(|t| t.dims.minor),
-            HoleTapKind::Tapered => match v.taper.tap() {
-                Ok(HoleTap::Tapered { dims, .. }) => Some(dims.drill),
-                _ => None,
-            },
-        };
-        threaded.unwrap_or_else(|| quiet(&v.diameter, scope).0)
     }
 
     /// Wählt die Schraube des Durchgangslochs und füllt Durchmesser und, soweit belegt, die Maße
@@ -764,44 +439,30 @@ impl HoleForm {
         size: &str,
         fit: Fit,
     ) {
-        let scope = state.document.param_scope();
-        let v = &mut self.values;
-        v.clearance = ClearanceChoice {
+        let screw = ClearanceChoice {
             standard,
             fastener,
             size: size.to_string(),
             fit,
         };
-        let Some(dims) = clearance(standard, fastener, size, fit) else {
-            return;
-        };
-        v.diameter.set_value(dims.diameter, &scope);
-        if let Some((diameter, depth)) = dims.counterbore {
-            v.bore_diameter.set_value(diameter, &scope);
-            v.bore_depth.set_value(depth, &scope);
-        }
-        if let Some((diameter, angle)) = dims.countersink {
-            v.sink_diameter.set_value(diameter, &scope);
-            v.sink_angle.set_value(angle, &scope);
-        }
+        let scope = state.document.param_scope();
+        self.values.set_clearance(screw, &scope);
     }
 
-    /// Wechselt die Gewindenorm und schlägt darin die nächste Größe vor.
+    /// Wechselt die Norm der Schraube; jede behält ihre letzte Wahl.
+    pub fn set_clearance_standard(&mut self, state: &AppState, s: ClearanceStandard) {
+        let scope = state.document.param_scope();
+        self.values.set_clearance_standard(s, &scope);
+    }
+
+    /// Wechselt die Gewindenorm; jede behält ihre letzte Wahl.
     pub fn set_thread_standard(&mut self, s: ThreadStandard) {
-        let t = &mut self.values.thread;
-        if t.standard != s {
-            let nominal = t.nominal();
-            t.standard = s;
-            t.propose(nominal);
-        }
+        self.values.thread.set_standard(s);
     }
 
     /// Wählt die Größe mit ihrem Regelgewinde.
     pub fn set_thread_size(&mut self, size: &str) {
-        let t = &mut self.values.thread;
-        if let Some(d) = thread_designations(t.standard, size).into_iter().next() {
-            t.set_designation(d);
-        }
+        self.values.thread.set_size(size);
     }
 
     pub fn set_thread_designation(&mut self, d: &str) {
@@ -821,21 +482,13 @@ impl HoleForm {
         self.values.thread.full = full;
     }
 
-    /// Wechselt die Norm des kegeligen Gewindes und schlägt darin die nächste Größe vor.
+    /// Wechselt die Norm des kegeligen Gewindes; jede behält ihre letzte Wahl.
     pub fn set_taper_standard(&mut self, s: ThreadStandard) {
-        let t = &mut self.values.taper;
-        if t.standard != s {
-            let nominal = t.nominal();
-            t.standard = s;
-            t.propose(nominal);
-        }
+        self.values.taper.set_standard(s);
     }
 
     pub fn set_taper_size(&mut self, size: &str) {
-        let t = &mut self.values.taper;
-        if let Some(d) = thread_designations(t.standard, size).into_iter().next() {
-            t.designation = d;
-        }
+        self.values.taper.set_size(size);
     }
 
     pub fn is_flat(&self) -> bool {
@@ -963,7 +616,7 @@ impl HoleForm {
         };
         // Bei Gewinden zählt der Durchmesser nicht; er bleibt für später gemerkt.
         let diameter = match v.tap {
-            HoleTapKind::Simple | HoleTapKind::Clearance => value(&v.diameter)?,
+            HoleTapKind::Simple | HoleTapKind::Clearance => value(v.bore())?,
             HoleTapKind::Tapped | HoleTapKind::Tapered => quiet(&v.diameter, &scope).0,
         };
         let tap = match v.tap {
@@ -1518,12 +1171,8 @@ impl HoleForm {
             (ClearanceStandard::Asme, tr!("hole-clearance-asme")),
         ];
         if combo(ui, ("hole-standard", id), &mut c.standard, &standards) {
-            // Dieselbe Schraube gibt es dort nicht: die nächste Größe.
-            let v = &self.values;
-            let nominal = quiet(&v.diameter, &state.document.param_scope()).0;
-            if let Some(size) = propose_clearance(c.standard, c.fastener, nominal) {
-                c.size = size.to_string();
-            }
+            self.set_clearance_standard(state, c.standard);
+            c = self.values.clearance.clone();
         }
         ui.end_row();
         ui.label(tr!("hole-fastener"));
@@ -1557,7 +1206,7 @@ impl HoleForm {
         combo(ui, ("hole-fastener", id), &mut c.fastener, &fasteners);
         ui.end_row();
         ui.label(tr!("hole-size"));
-        let sizes = || strings(clearance_sizes(c.standard, c.fastener));
+        let sizes = || self.values.clearance_size_list();
         if let Some(size) = text_combo(ui, ("hole-size", id), &c.size, sizes) {
             c.size = size;
         }
@@ -1578,36 +1227,25 @@ impl HoleForm {
     fn thread_rows(&mut self, ui: &mut egui::Ui, scope: &ParamScope, rows: &mut Rows) {
         let id = self.editing();
         let t = self.values.thread.clone();
-        let s = t.standard;
-        // Eine Norm aus der Datei, die nicht zum Gewindetyp passt, hat hier keine Listen.
-        let known = standards(false).contains(&s);
-        if let Some(s) = standard_row(ui, id, s, false) {
+        if let Some(s) = standard_row(ui, id, t.standard, t.standard_list()) {
             self.set_thread_standard(s);
         }
-        let size = size_text(s, &t.designation);
-        let sizes = || strings(if known { thread_sizes(s) } else { Vec::new() });
         ui.label(tr!("hole-size"));
-        if let Some(size) = text_combo(ui, ("hole-size", id), &size, sizes) {
+        if let Some(size) = text_combo(ui, ("hole-size", id), &t.size(), || t.size_list()) {
             self.set_thread_size(&size);
         }
         ui.end_row();
         ui.label(tr!("hole-designation"));
-        let list = || {
-            if known {
-                thread_designations(s, &size)
-            } else {
-                Vec::new()
-            }
-        };
+        let list = || t.designation_list();
         if let Some(d) = text_combo(ui, ("hole-designation", id), &t.designation, list) {
             self.set_thread_designation(&d);
         }
         ui.end_row();
         // G hat innen nur eine Klasse ohne Namen: kein Feld.
-        let classes = thread_classes(s, &t.designation);
+        let classes = t.class_list();
         if !t.class.is_empty() || classes.iter().any(|c| !c.is_empty()) {
             ui.label(tr!("hole-class"));
-            if let Some(c) = text_combo(ui, ("hole-class", id), &t.class, || strings(classes)) {
+            if let Some(c) = text_combo(ui, ("hole-class", id), &t.class, || classes) {
                 self.set_thread_class(&c);
             }
             ui.end_row();
@@ -1639,15 +1277,11 @@ impl HoleForm {
     fn taper_rows(&mut self, ui: &mut egui::Ui) {
         let id = self.editing();
         let t = self.values.taper.clone();
-        let s = t.standard;
-        let known = standards(true).contains(&s);
-        if let Some(s) = standard_row(ui, id, s, true) {
+        if let Some(s) = standard_row(ui, id, t.standard, t.standard_list()) {
             self.set_taper_standard(s);
         }
         ui.label(tr!("hole-size"));
-        let sizes = || strings(if known { thread_sizes(s) } else { Vec::new() });
-        let size = size_text(s, &t.designation);
-        if let Some(size) = text_combo(ui, ("hole-size", id), &size, sizes) {
+        if let Some(size) = text_combo(ui, ("hole-size", id), &t.size(), || t.size_list()) {
             self.set_taper_size(&size);
         }
         ui.end_row();
@@ -1670,18 +1304,20 @@ impl HoleForm {
         };
         match v.tap {
             HoleTapKind::Simple | HoleTapKind::Clearance => {
-                rows.number(ui, &mut v.diameter, scope);
+                let clear = v.tap == HoleTapKind::Clearance;
+                let n = if clear {
+                    &mut v.clear_diameter
+                } else {
+                    &mut v.diameter
+                };
+                rows.number(ui, n, scope);
             }
             HoleTapKind::Tapped => {
                 let minor = v.thread.spec().ok().map(|t| t.dims.minor);
                 core(ui, tr!("hole-minor-diameter"), minor);
             }
             HoleTapKind::Tapered => {
-                let drill = match v.taper.tap() {
-                    Ok(HoleTap::Tapered { dims, .. }) => Some(dims.drill),
-                    _ => None,
-                };
-                core(ui, tr!("hole-taper-drill"), drill);
+                core(ui, tr!("hole-taper-drill"), v.taper.drill());
             }
         }
         match v.shape {
@@ -1755,27 +1391,18 @@ fn standard_text(s: ThreadStandard) -> String {
     }
 }
 
-/// Zeile „Norm“ der Gewinde; liefert die neu gewählte. Eine gespeicherte Norm der anderen Art steht
-/// mit in der Liste.
+/// Zeile „Norm“ der Gewinde mit den Normen `list`; liefert die neu gewählte.
 fn standard_row(
     ui: &mut egui::Ui,
     id: Option<FeatureId>,
     mut s: ThreadStandard,
-    tapered: bool,
+    list: Vec<ThreadStandard>,
 ) -> Option<ThreadStandard> {
     ui.label(tr!("hole-standard"));
-    let mut list = standards(tapered).to_vec();
-    if !list.contains(&s) {
-        list.push(s);
-    }
     let entries: Vec<_> = list.into_iter().map(|s| (s, standard_text(s))).collect();
     let changed = combo(ui, ("hole-standard", id), &mut s, &entries);
     ui.end_row();
     changed.then_some(s)
-}
-
-fn strings(list: Vec<&'static str>) -> Vec<String> {
-    list.into_iter().map(str::to_string).collect()
 }
 
 /// Auswahlliste aus Texten; `list` läuft nur, solange sie aufgeklappt ist. Der jetzige Text steht

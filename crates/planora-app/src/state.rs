@@ -8252,6 +8252,8 @@ impl AppState {
     /// Wunsch aus dem Kontextmenü des Browsers, „Skizze extrudieren/drehen“ zu öffnen: beendet
     /// die offene Skizze, wählt die Skizze im Browser und hebt die Auswahl von Körpern und in
     /// der 3D-Ansicht auf (wie ein einfacher Klick auf die Skizze).
+    /// „Bohrung“ ([`SketchRequest::Hole`]) gehört zu keiner Skizze: Sie geht unverändert an
+    /// [`AppState::request_hole_dialog`], die Auswahl bleibt.
     pub fn request_sketch_dialog(&mut self, request: SketchRequest) {
         let (SketchRequest::Extrude(id) | SketchRequest::Revolve(id)) = request else {
             return self.request_hole_dialog();
