@@ -496,6 +496,32 @@ fn a_copy_is_no_tip_for_its_original() {
     assert_eq!(d.body_tips(), [first.feature, c]);
 }
 
+/// Wie oben ohne Kopie: Von zwei Körpern eines Schritts ist einer entfernt, auf dem anderen
+/// entsteht aus einer Skizze ein neuer Körper. Beide brauchen ihre eigene Spitze.
+#[test]
+fn a_body_from_a_sketch_on_the_remaining_body_has_its_own_tip() {
+    let mut d = Document::new();
+    let [first, second] = two_from_one_step(&mut d);
+    remove(&mut d, second);
+    let face = top(&d, first);
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    sk.add_rectangle(DVec2::new(2.0, 2.0), DVec2::new(5.0, 5.0))
+        .unwrap();
+    let refs = sk.profiles().refs;
+    let sketch = sketch_on(&mut d, SketchPlane::OnFace(face), sk);
+    let kind = FeatureKind::Extrude {
+        sketch,
+        profiles: ProfileSel::Refs(refs),
+        height: 5.0,
+        taper: 0.0,
+        options: None,
+    };
+    let new = d.add_feature("Extrusion 2", kind).unwrap();
+    ok(&d, new);
+    assert_eq!(visible(&d), [first, body(new, 0)]);
+    assert_eq!(d.body_tips(), [first.feature, new]);
+}
+
 #[test]
 fn a_missing_body_names_itself() {
     let mut d = Document::new();

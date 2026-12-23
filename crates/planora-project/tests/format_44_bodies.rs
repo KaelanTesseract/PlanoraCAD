@@ -1,0 +1,349 @@
+//! Dateiformat 44 (TP 9 E1): die Schritte „Verschieben“, „Körper kopieren/einfügen“ und
+//! „Entfernen“ für Körper. Nur ein Dokument mit einem solchen Schritt wird mit Format 44
+//! geschrieben; alle anderen bleiben bytegleich im alten Format.
+
+use planora_drawing::BodyKey;
+use planora_feature::planes::{AxisRef, PointRef, StdAxis};
+use planora_feature::*;
+use planora_kernel::Surface;
+use planora_math::{DQuat, DVec3, Tolerance};
+use planora_project::{
+    FORMAT_VERSION, ProjectError, decode_version, encode_version, needs_format_44, required_format,
+};
+use serde_json::Value;
+
+#[path = "common/old_files.rs"]
+mod old_files;
+use old_files::old_files;
+
+fn value(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+fn format_of(text: &str) -> u64 {
+    value(text)["format"].as_u64().unwrap()
+}
+
+fn body(feature: FeatureId) -> BodyRef {
+    BodyRef { feature, index: 0 }
+}
+
+fn add_box(d: &mut Document, name: &str, x: f64) -> BodyRef {
+    let kind = FeatureKind::Box {
+        size: DVec3::new(40.0, 30.0, 20.0),
+        origin: DVec3::new(x, 0.0, 0.0),
+    };
+    body(d.add_feature(name, kind).unwrap())
+}
+
+fn moved(bodies: &[BodyRef], motion: Motion) -> FeatureKind {
+    FeatureKind::MoveBodies(BodyMove {
+        bodies: bodies.to_vec(),
+        motion,
+    })
+}
+
+/// Schreibt, liest und schreibt erneut: gleiche Schritte und Formeln, gleiche Bytes, Format 44.
+#[track_caller]
+fn roundtrip(d: &Document) -> String {
+    let snap = d.snapshot();
+    assert!(needs_format_44(&snap));
+    assert_eq!(required_format(&snap), 44);
+    let text = encode_version(&snap).unwrap();
+    assert_eq!(format_of(&text), 44);
+    let back = decode_version(&text, "v").unwrap();
+    assert_eq!(back.features.len(), snap.features.len());
+    for (a, b) in back.features.iter().zip(&snap.features) {
+        assert_eq!(a.kind, b.kind, "{}", b.name);
+        assert_eq!(a.formulas, b.formulas, "{}", b.name);
+    }
+    assert_eq!(encode_version(&back).unwrap(), text);
+    text
+}
+
+/// Zylindermantel des Körpers `r` als stabiler Bezug.
+fn mantle(d: &Document, r: BodyRef) -> FaceRef {
+    let s = d.body(r).unwrap();
+    let id = s
+        .faces
+        .iter()
+        .find(|(_, f)| matches!(f.surface, Surface::Cylinder { .. }))
+        .unwrap()
+        .0;
+    FaceRef::from_face(s, id, &Tolerance::default()).unwrap()
+}
+
+#[test]
+fn every_motion_roundtrips() {
+    use FieldKey::{Abstand, Winkel, X, Y, Z};
+    let mut d = Document::new();
+    d.add_parameter("a", "7", ParamUnit::Length, "").unwrap();
+    d.add_parameter("w", "33", ParamUnit::Angle, "").unwrap();
+    let a = add_box(&mut d, "A", 0.0);
+    let b = add_box(&mut d, "B", 100.0);
+    let cylinder = FeatureKind::Cylinder {
+        radius: 5.0,
+        height: 10.0,
+        origin: DVec3::new(0.0, 100.0, 0.0),
+    };
+    let c = body(d.add_feature("Zylinder", cylinder).unwrap());
+    let origin = || SnapRef::Point(PointRef::Origin);
+    let delta = DVec3::new(0.1, -2.0 / 3.0, 1e-7);
+    let x_axis = || AxisRef::Standard(StdAxis::X);
+    // Nicht glatt darstellbare Drehungen: die Bytes dürfen sich beim erneuten Speichern
+    // trotzdem nicht ändern.
+    let turned = DQuat::from_axis_angle(DVec3::new(1.0, 2.0, 3.0).normalize(), 0.7);
+    let twice = turned * DQuat::from_rotation_y(1.0 / 3.0) * turned;
+    let motions: Vec<(Motion, Vec<(FieldKey, &str)>)> = vec![
+        (
+            Motion::Free {
+                rotation: turned,
+                translation: delta,
+            },
+            vec![],
+        ),
+        (
+            Motion::Free {
+                rotation: twice,
+                translation: DVec3::ZERO,
+            },
+            vec![],
+        ),
+        (
+            Motion::Translate {
+                space: Space::Component,
+                delta,
+            },
+            vec![(X, "a"), (Y, "2*a"), (Z, "3*a")],
+        ),
+        (
+            Motion::Along {
+                dir: DirRef::Axis(x_axis()),
+                distance: 1.0,
+            },
+            vec![(Abstand, "a/3")],
+        ),
+        (
+            Motion::Rotate {
+                axis: LineRef::Axis(x_axis()),
+                angle_deg: 1.0,
+            },
+            vec![(Winkel, "w")],
+        ),
+        (
+            Motion::Rotate {
+                axis: LineRef::Revolved(mantle(&d, c)),
+                angle_deg: -45.5,
+            },
+            vec![],
+        ),
+        (
+            Motion::PointToPoint {
+                from: origin(),
+                to: origin(),
+            },
+            vec![],
+        ),
+        (
+            Motion::PointToPosition {
+                point: origin(),
+                space: Space::Design,
+                position: delta,
+            },
+            vec![(X, "a"), (Y, "2*a"), (Z, "3*a")],
+        ),
+    ];
+    // Jeder Schritt bewegt die Körper, wie sie nach dem vorigen heißen.
+    let mut bodies = [a, b];
+    for (i, (motion, formulas)) in motions.into_iter().enumerate() {
+        let formulas = formulas
+            .into_iter()
+            .map(|(k, t)| (k, t.to_string()))
+            .collect();
+        let id = d
+            .add_feature_with_formulas(format!("Verschieben {i}"), moved(&bodies, motion), formulas)
+            .unwrap();
+        bodies = [
+            BodyRef {
+                feature: id,
+                index: 0,
+            },
+            BodyRef {
+                feature: id,
+                index: 1,
+            },
+        ];
+    }
+    roundtrip(&d);
+}
+
+#[test]
+fn copies_and_removals_roundtrip() {
+    let mut d = Document::new();
+    let a = add_box(&mut d, "A", 0.0);
+    let b = add_box(&mut d, "B", 100.0);
+    d.add_body_copy(&[a, b]).unwrap();
+    let name = d.removal_name(a);
+    d.add_feature(name, FeatureKind::RemoveBody { body: a })
+        .unwrap();
+    let text = roundtrip(&d);
+    assert!(text.contains("koerper_kopieren"));
+    assert!(text.contains("koerper_entfernen"));
+}
+
+/// Ein Dokument mit genau einem neuen Schritt; `which`: verschieben, kopieren, entfernen.
+fn with_step(which: usize) -> Document {
+    let mut d = Document::new();
+    let a = add_box(&mut d, "A", 0.0);
+    match which {
+        0 => {
+            let motion = Motion::Free {
+                rotation: DQuat::IDENTITY,
+                translation: DVec3::X,
+            };
+            d.add_feature("Verschieben 1", moved(&[a], motion)).unwrap();
+        }
+        1 => {
+            d.add_body_copy(&[a]).unwrap();
+        }
+        _ => {
+            d.add_feature("Entfernen", FeatureKind::RemoveBody { body: a })
+                .unwrap();
+        }
+    }
+    d
+}
+
+fn text_with_step(which: usize) -> String {
+    roundtrip(&with_step(which))
+}
+
+#[test]
+fn documents_without_new_steps_stay_byte_identical() {
+    assert_eq!(FORMAT_VERSION, 44);
+    for (name, text, exact) in old_files() {
+        let text = text.trim_end_matches('\n');
+        let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(!needs_format_44(&snap), "{name}");
+        let back = encode_version(&snap).unwrap();
+        assert!(format_of(&back) <= 43, "{name}");
+        if exact {
+            assert_eq!(back, text, "{name}");
+        }
+    }
+    // Eine Sperre bleibt bei 43; erst ein neuer Schritt hebt auf 44, Löschen senkt wieder.
+    let mut d = Document::new();
+    let a = add_box(&mut d, "A", 0.0);
+    let mut v = d.visibility().clone();
+    v.locked.bodies.insert(BodyKey {
+        feature: a.feature.0,
+        index: 0,
+    });
+    d.set_visibility(v);
+    let before = encode_version(&d.snapshot()).unwrap();
+    assert_eq!(format_of(&before), 43);
+    let copy = d.add_body_copy(&[a]).unwrap();
+    assert_eq!(required_format(&d.snapshot()), 44);
+    d.delete(copy).unwrap();
+    assert_eq!(required_format(&d.snapshot()), 43);
+}
+
+#[test]
+fn format_43_with_a_new_step_is_rejected() {
+    for which in 0..3 {
+        let mut v = value(&text_with_step(which));
+        for format in [43, 1] {
+            v["format"] = format.into();
+            let got = decode_version(&v.to_string(), "v");
+            match got {
+                Err(e @ ProjectError::Corrupt { .. }) => {
+                    assert!(e.to_string().contains("44"), "{e}");
+                }
+                other => panic!("{which}/{format}: {other:?}"),
+            }
+        }
+        v["format"] = 45.into();
+        assert!(matches!(
+            decode_version(&v.to_string(), "v"),
+            Err(ProjectError::TooNew { found: 45, .. })
+        ));
+    }
+}
+
+/// Das erste Objekt mit dem Feld `key`, und darin dieses Feld.
+fn field<'a>(v: &'a mut Value, key: &str) -> Option<&'a mut Value> {
+    match v {
+        Value::Object(m) => {
+            if m.contains_key(key) {
+                return m.get_mut(key);
+            }
+            m.values_mut().find_map(|x| field(x, key))
+        }
+        Value::Array(a) => a.iter_mut().find_map(|x| field(x, key)),
+        _ => None,
+    }
+}
+
+/// Die Datei `which` mit geändertem Schritt (zweites Feature) muss als beschädigt gelten.
+#[track_caller]
+fn rejected(which: usize, key: &str, new: Value) {
+    let mut v = value(&text_with_step(which));
+    *field(&mut v["features"][1], key).expect(key) = new.clone();
+    let got = decode_version(&v.to_string(), "v");
+    assert!(
+        matches!(got, Err(ProjectError::Corrupt { .. })),
+        "{key} = {new}: {got:?}"
+    );
+}
+
+#[test]
+fn non_finite_and_empty_values_are_rejected() {
+    use serde_json::json;
+    rejected(0, "koerper", json!([]));
+    rejected(1, "kopien", json!([]));
+    for name in ["", "  "] {
+        rejected(
+            1,
+            "kopien",
+            json!([{ "koerper": { "feature": 1, "index": 0 }, "name": name }]),
+        );
+    }
+    for index in [json!(usize::MAX), json!(1_000_000), json!(-1)] {
+        let body = json!({ "feature": 1, "index": index });
+        rejected(0, "koerper", json!([body]));
+        rejected(1, "kopien", json!([{ "koerper": body, "name": "n" }]));
+        rejected(2, "koerper", body);
+    }
+    rejected(0, "drehung", json!([0.0, 0.0, 0.0, 0.0]));
+    rejected(0, "drehung", json!([0.0, 0.0, 0.0, 1.000002]));
+    rejected(0, "drehung", json!([0.0, 0.0, 0.0, 0.999998]));
+    rejected(0, "versatz", json!([1e300, 0.0, 0.0]));
+    // Eine nicht endliche Zahl lässt sich in JSON nur als Überlauf schreiben.
+    let text = text_with_step(0);
+    for (from, to) in [
+        ("\"drehung\"", "\"drehung\": [1e999, 0, 0, 1], \"alt\""),
+        ("\"versatz\"", "\"versatz\": [1e999, 0, 0], \"alt\""),
+    ] {
+        let got = decode_version(&text.replacen(from, to, 1), "v");
+        assert!(matches!(got, Err(ProjectError::Corrupt { .. })), "{got:?}");
+    }
+}
+
+#[test]
+fn a_nearly_unit_rotation_is_normalised_on_reading() {
+    let mut v = value(&text_with_step(0));
+    *field(&mut v["features"][1], "drehung").unwrap() =
+        serde_json::json!([0.0, 0.0, 0.6000003, 0.8000004]);
+    let snap = decode_version(&v.to_string(), "v").unwrap();
+    let FeatureKind::MoveBodies(m) = &snap.features[1].kind else {
+        panic!("Verschieben erwartet");
+    };
+    let Motion::Free { rotation, .. } = m.motion else {
+        panic!("freie Bewegung erwartet");
+    };
+    assert!((rotation.length() - 1.0).abs() < 1e-12);
+    assert!((rotation.z - 0.6).abs() < 1e-12);
+    let text = encode_version(&snap).unwrap();
+    let again = decode_version(&text, "v").unwrap();
+    assert_eq!(encode_version(&again).unwrap(), text);
+}

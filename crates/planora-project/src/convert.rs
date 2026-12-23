@@ -87,7 +87,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 43;
+pub const FORMAT_VERSION: u32 = 44;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -98,7 +98,8 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 43
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 44
+/// mit einem Schritt, der Körper bewegt, kopiert oder entfernt ([`needs_format_44`], TP 9), 43
 /// mit einem gesperrten Objekt oder einer Isolierung ([`needs_format_43`], TP 8 Etappe 3), 42
 /// mit einer Achse als neuer Quelle ([`needs_format_42`], TP 7 Nachtrag Achsstrecken), 41
 /// mit einem Benutzerkoordinatensystem (BKS), einem Bezug auf eines seiner Kinder oder einem
@@ -169,7 +170,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_43(s) {
+    if needs_format_44(s) {
+        44
+    } else if needs_format_43(s) {
         43
     } else if needs_format_42(s) {
         42
@@ -274,6 +277,31 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         1
     }
 }
+/// Braucht der Stand Format 44? Ein Schritt aus TP 9, der Körper bewegt, kopiert oder entfernt,
+/// auch unterdrückt oder hinter dem Marker. Gegenstück beim Lesen: [`has_body_step_44`].
+pub fn needs_format_44(s: &Snapshot) -> bool {
+    s.features.iter().any(|f| {
+        matches!(
+            f.kind,
+            FeatureKind::MoveBodies(_)
+                | FeatureKind::CopyBodies(_)
+                | FeatureKind::RemoveBody { .. }
+        )
+    })
+}
+
+/// Steht in der Datei ein Schritt aus TP 9 (Gegenstück zu [`needs_format_44`])?
+fn has_body_step_44(file: &VersionFile) -> bool {
+    file.features.iter().any(|f| {
+        matches!(
+            f.art,
+            KindDto::KoerperVerschieben { .. }
+                | KindDto::KoerperKopieren { .. }
+                | KindDto::KoerperEntfernen { .. }
+        )
+    })
+}
+
 /// Braucht der Stand Format 43? Mindestens ein gesperrtes Objekt („Nicht auswählbar“) oder eine
 /// laufende Isolierung (TP 8 Etappe 3). Nach dem Entsperren bzw. Aufheben fällt die Datei auf das
 /// alte Format zurück. Eine Isolierung ohne isolierten Körper zählt nicht (sie wird nie
@@ -804,6 +832,29 @@ fn body_from(d: &BodyRefDto) -> BodyRef {
         feature: FeatureId(d.feature),
         index: d.index,
     }
+}
+
+/// Die Körperliste eines Schritts aus Format 44 ist weder leer noch übergroß.
+fn check_bodies(origin: &str, name: &str, n: usize) -> Result<()> {
+    check_len(origin, &|| field_label(name, tr!("props-body")), n)?;
+    if n == 0 {
+        return Err(feature_corrupt(origin, name, tr!("move-error-no-body")));
+    }
+    Ok(())
+}
+
+/// [`body_from`] für die Schritte aus Format 44, mit Grenze für die Körpernummer.
+fn step_body_from(origin: &str, name: &str, d: &BodyRefDto) -> Result<BodyRef> {
+    if d.index >= MAX_LIST {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-number-invalid",
+                what = field_label(name, tr!("props-body"))
+            ),
+        ));
+    }
+    Ok(body_from(d))
 }
 
 // ---- Skizze -----------------------------------------------------------------------------
@@ -4309,18 +4360,10 @@ fn motion_from(origin: &str, name: &str, d: &BewegungDto) -> Result<Motion> {
     let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
     let v = |label: Label, x: V3| dv3(origin, &|| field_label(name, label()), x);
     Ok(match d {
-        BewegungDto::Frei { drehung, versatz } => {
-            let [x, y, z, w] = *drehung;
-            Motion::Free {
-                rotation: DQuat::from_xyzw(
-                    n(|| tr!("proj-l-rotation"), x)?,
-                    n(|| tr!("proj-l-rotation"), y)?,
-                    n(|| tr!("proj-l-rotation"), z)?,
-                    n(|| tr!("proj-l-rotation"), w)?,
-                ),
-                translation: v(|| tr!("proj-l-offset"), *versatz)?,
-            }
-        }
+        BewegungDto::Frei { drehung, versatz } => Motion::Free {
+            rotation: rotation_from(origin, name, *drehung)?,
+            translation: v(|| tr!("proj-l-offset"), *versatz)?,
+        },
         BewegungDto::Versatz { raum, versatz } => Motion::Translate {
             space: space_from(*raum),
             delta: v(|| tr!("proj-l-offset"), *versatz)?,
@@ -4353,6 +4396,28 @@ fn motion_from(origin: &str, name: &str, d: &BewegungDto) -> Result<Motion> {
             space: space_from(*raum),
             position: v(|| tr!("proj-l-position"), *position)?,
         },
+    })
+}
+
+/// Freie Drehung aus vier Zahlen: Länge 1 ± 1e-6, sonst Fehler. Normiert wird nur bei mehr als
+/// Rundungsabweichung, damit erneutes Speichern dieselben Bytes schreibt.
+fn rotation_from(origin: &str, name: &str, q: [f64; 4]) -> Result<DQuat> {
+    let rotation = DQuat::from_array(q);
+    let length = rotation.length();
+    // Ein NaN fällt durch den Bereich und wird damit auch abgelehnt.
+    if !(1.0 - 1e-6..=1.0 + 1e-6).contains(&length) {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-number-invalid",
+                what = field_label(name, tr!("proj-l-rotation"))
+            ),
+        ));
+    }
+    Ok(if (length - 1.0).abs() > 1e-12 {
+        rotation.normalize()
+    } else {
+        rotation
     })
 }
 
@@ -4648,21 +4713,33 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
                 }
             },
         },
-        KindDto::KoerperVerschieben { koerper, bewegung } => FeatureKind::MoveBodies(BodyMove {
-            bodies: koerper.iter().map(body_from).collect(),
-            motion: motion_from(origin, name, bewegung)?,
-        }),
-        KindDto::KoerperKopieren { kopien } => FeatureKind::CopyBodies(BodyCopy {
-            items: kopien
-                .iter()
-                .map(|k| CopyItem {
-                    body: body_from(&k.koerper),
+        KindDto::KoerperVerschieben { koerper, bewegung } => {
+            check_bodies(origin, name, koerper.len())?;
+            FeatureKind::MoveBodies(BodyMove {
+                bodies: koerper
+                    .iter()
+                    .map(|b| step_body_from(origin, name, b))
+                    .collect::<Result<_>>()?,
+                motion: motion_from(origin, name, bewegung)?,
+            })
+        }
+        KindDto::KoerperKopieren { kopien } => {
+            check_bodies(origin, name, kopien.len())?;
+            let item = |k: &KopieDto| {
+                if k.name.trim().is_empty() {
+                    return Err(feature_corrupt(origin, name, tr!("feature-name-empty")));
+                }
+                Ok(CopyItem {
+                    body: step_body_from(origin, name, &k.koerper)?,
                     name: k.name.clone(),
                 })
-                .collect(),
-        }),
+            };
+            FeatureKind::CopyBodies(BodyCopy {
+                items: kopien.iter().map(item).collect::<Result<_>>()?,
+            })
+        }
         KindDto::KoerperEntfernen { koerper } => FeatureKind::RemoveBody {
-            body: body_from(koerper),
+            body: step_body_from(origin, name, koerper)?,
         },
         KindDto::Verschieben { koerper, versatz } => FeatureKind::Move {
             body: body_from(koerper),
@@ -8398,6 +8475,17 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
                 "proj-since-format",
                 what = tr!("proj-l-axis-source"),
                 format = "42"
+            ),
+        ));
+    }
+    // Schritte, die Körper bewegen, kopieren oder entfernen, in einer Datei vor Format 44 ebenso.
+    if file.format < 44 && has_body_step_44(&file) {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-body-steps"),
+                format = "44"
             ),
         ));
     }
