@@ -5079,9 +5079,6 @@ nicht genormt ist, fehlt oder ist hier vermerkt:
 - **Metrisch, Steigung 0,2** (M1 bis M1,8) fehlt: Innen ist nur Grad 4 genormt, Td2(6) ist nicht
   belegt.
 - **Metrisch, 3. Wahl:** Nur M9 und M11 stehen in der Reihe (die mit Regelgewinde).
-- **Unified, Kern außen:** Die Norm gibt nur einen Richtwert. Die Bibliothek nimmt die Mitte
-  zwischen flachem Grund (d1 - Spiel) und d2 min - 0,649519 P; die zweite Grenze ist nur bei einer
-  Quelle (cw-mfg) belegt.
 - **Unified, Abweichungen zur Tabelle:** #12-32 UNEF 2A (Tabelle rechnet mit LE = D statt 9 P,
   0,0001 bis 0,0002 Zoll) und 1 1/2-18 UNEF 2B Kern max (Tabelle 1,452, Formel 1,453 Zoll). Sonst
   höchstens 0,0001 Zoll Rundungsunterschied.

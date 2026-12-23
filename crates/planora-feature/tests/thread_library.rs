@@ -511,3 +511,92 @@ fn every_inch_and_pipe_designation_has_dims() {
     assert_eq!(designations(RcTaper, "1/2"), ["Rc 1/2"]);
     assert!(classes(Npt, true).is_empty() && classes(RcTaper, false).is_empty());
 }
+
+#[test]
+fn unified_external_minor_is_unr_max() {
+    // Fusion-Abgleich (Korrekturrunde 1), mm.
+    for (d, class, want) in [
+        ("1/4-20 UNC", "1A", 4.8108),
+        ("1/4-20 UNC", "2A", 4.8108),
+        ("1/4-20 UNC", "3A", 4.8387),
+        ("1/4-28 UNF", "1A", 5.2426),
+        ("1/4-28 UNF", "2A", 5.2426),
+        ("1/4-28 UNF", "3A", 5.268),
+    ] {
+        let t = dims(Unified, d, class, false).unwrap();
+        near(t.minor, want, 0.003, &format!("{d} {class} Kern"));
+    }
+    // „UNR Minor Dia“ (Größtmaß, Referenz) aus efunda, Zoll.
+    for (d, class, unr) in [
+        ("#0-80 UNF", "2A", 0.0446),
+        ("#4-40 UNC", "3A", 0.0822),
+        ("#10-24 UNC", "2A", 0.1394),
+        ("#10-32 UNF", "3A", 0.1528),
+        ("1/4-32 UNEF", "2A", 0.2118),
+        ("3/8-16 UNC", "1A", 0.2992),
+        ("1/2-20 UNF", "3A", 0.4405),
+        ("9/16-24 UNEF", "2A", 0.5117),
+        ("1 1/4-7 UNC", "2A", 1.0777),
+        ("1 3/8-12 UNF", "1A", 1.2739),
+        ("1 1/2-18 UNEF", "3A", 1.4339),
+    ] {
+        let t = dims(Unified, d, class, false).unwrap();
+        near(t.minor, unr * IN, 1e-9, &format!("{d} {class} UNR-Kern"));
+    }
+}
+
+/// Rc: nutzbare Länge bei größter Prüflänge (ISO 7-1:1994, Tabelle 1, Spalte 16), mm.
+const RC_USEFUL: &[(&str, f64)] = &[
+    ("Rc 1/16", 7.4),
+    ("Rc 1/8", 7.4),
+    ("Rc 1/4", 11.0),
+    ("Rc 3/8", 11.4),
+    ("Rc 1/2", 15.0),
+    ("Rc 3/4", 16.3),
+    ("Rc 1", 19.1),
+    ("Rc 1 1/4", 21.4),
+    ("Rc 1 1/2", 21.4),
+    ("Rc 2", 25.7),
+    ("Rc 2 1/2", 30.2),
+    ("Rc 3", 33.3),
+    ("Rc 4", 39.3),
+    ("Rc 5", 43.6),
+    ("Rc 6", 43.6),
+];
+
+#[test]
+fn rc_useful_length_from_table() {
+    let all: Vec<String> = sizes(RcTaper)
+        .iter()
+        .flat_map(|s| designations(RcTaper, s.label))
+        .collect();
+    assert_eq!(all.len(), RC_USEFUL.len());
+    for &(d, useful) in RC_USEFUL {
+        let t = taper_dims(RcTaper, d).unwrap_or_else(|| panic!("{d}"));
+        near(t.useful_length, useful, 1e-9, d);
+    }
+}
+
+/// G: d, d2, d1, TD2 (= Td2 Klasse A), TD1, Td in mm (ISO 228-1:2000, Tabelle 1).
+const G_TABLE: &[(&str, [f64; 6])] = &[
+    ("G 1/16", [7.723, 7.142, 6.561, 0.107, 0.282, 0.214]),
+    ("G 1/4", [13.157, 12.301, 11.445, 0.125, 0.445, 0.250]),
+    ("G 7/8", [30.201, 29.039, 27.877, 0.142, 0.541, 0.284]),
+    ("G 1", [33.249, 31.770, 30.291, 0.180, 0.640, 0.360]),
+    ("G 2 1/4", [65.710, 64.231, 62.752, 0.217, 0.640, 0.434]),
+];
+
+#[test]
+fn g_tolerances_from_table() {
+    for &(g, [d, d2, d1, td2, td1, td]) in G_TABLE {
+        let inner = dims(PipeParallel, g, "", true).unwrap();
+        near(inner.major, d, 1e-9, g);
+        near(inner.pitch_diameter, d2 + td2 / 2.0, 1e-9, g);
+        near(inner.minor, d1 + td1 / 2.0, 1e-9, g);
+        let a = dims(PipeParallel, g, "A", false).unwrap();
+        near(a.major, d - td / 2.0, 1e-9, g);
+        near(a.pitch_diameter, d2 - td2 / 2.0, 1e-9, g);
+        let b = dims(PipeParallel, g, "B", false).unwrap();
+        near(b.pitch_diameter, d2 - td2, 1e-9, g);
+    }
+}

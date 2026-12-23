@@ -33,10 +33,14 @@
 //!
 //! Mittlere Maße: Mitte der Grenzmaße, auf 0,0001 Zoll aufgerundet (Tabellengenauigkeit; so
 //! treffen die Abgleichwerte aus Fusion für 1/4-20 UNC und 1/4-28 UNF genau). Innen gibt die Norm
-//! kein Größtmaß für den Außendurchmesser: es gilt das Nennmaß. Außen gibt die Norm für den Kern
-//! nur einen Richtwert: Hergeleitet wird er als Mitte zwischen dem flachen Grund des UN-Profils
-//! (d1 - Spiel, Abschnitt 8.3.1(e)) und d2_min - 0,649519 P (Abschnitt 8.3.1(f), nur bei cw-mfg
-//! belegt).
+//! kein Größtmaß für den Außendurchmesser: es gilt das Nennmaß. Außen gilt für den Kern wie in
+//! Fusion das UNR-Größtmaß „Minor Diameter max. (Reference)“ (Tabelle 2, Abschnitt 8.3.1(e)):
+//! d - Spiel - 1,190786 P = d1 - H/8 - Spiel mit H/8 = 0,108253 P, gerundet wie die übrigen
+//! Grenzmaße (d1 und H/8 je auf 0,0001 Zoll). Frei lesbare Tabellen mit dieser Spalte:
+//! https://www.efunda.com/designstandards/screws/unified.cfm (Spalte „UNR Minor Dia“, alle
+//! Klassen) und https://amesweb.info/screws/unc-thread-chart.aspx („Minor max“, 2A); Formel bei
+//! cw-mfg (oben). Gegen 145 Tabellenzeilen stimmen alle bis auf #12-32 UNEF (Spiel, siehe unten),
+//! einen Druckfehler und zwei amesweb-Zeilen (je 0,0001 Zoll).
 //!
 //! Klasse 1A/1B nennt die Norm nur für UNC und UNF ab 1/4 Zoll; sonst gibt es keine Maße.
 
@@ -239,7 +243,7 @@ pub(super) fn dims(designation: &str, class: &str, internal: bool) -> Option<Thr
         Some(ThreadDims {
             major: mean_mm(major_max, major_max - major_tol),
             pitch_diameter: mean_mm(pitch_max, pitch_min),
-            minor: mean_mm(d1 - allowance, pitch_min - u4(0.649519 * p)),
+            minor: mm(d1 - u4(0.108253 * p) - allowance),
             pitch: INCH * p,
         })
     }
