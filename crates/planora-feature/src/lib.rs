@@ -51,6 +51,7 @@ pub mod spun_profile;
 mod step_bodies;
 pub mod surface_project;
 pub mod text_refs;
+pub mod thread_library;
 mod timeline;
 pub mod timeline_groups;
 pub mod ucs;
