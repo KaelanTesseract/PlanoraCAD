@@ -452,7 +452,7 @@ fn has_own_row(kind: &FeatureKind) -> bool {
 }
 
 /// Klappt die Ordner der Zeilen `rows` auf und lässt den Baum im nächsten Bild zur ersten rollen.
-fn reveal_rows(state: &mut AppState, rows: &[FeatureId]) {
+pub(crate) fn reveal_rows(state: &mut AppState, rows: &[FeatureId]) {
     for row in rows {
         let Some(f) = state.document.feature(*row) else {
             continue;

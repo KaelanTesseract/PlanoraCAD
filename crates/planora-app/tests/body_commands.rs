@@ -7,16 +7,20 @@ use egui::{Event, Key, Modifiers};
 use planora_app::browser::{self, BodyRowFacts, body_row_facts};
 use planora_app::command_catalog::availability;
 use planora_app::commands::{self, Origin};
+use planora_app::find_in::{FindIn, FindRow, run_row};
 use planora_app::keymap::{Action, Area, Binding, KeyChord, Keymap, SetResult, dispatch};
 use planora_app::state::*;
 use planora_app::workspace::Workspace;
 use planora_app::{history_bar, icons, undo_labels};
 use planora_exchange::ExchangeMesh;
-use planora_feature::{BodyMove, BodyRef, FeatureId, FeatureKind, FeatureStatus, Motion, Space};
+use planora_feature::{
+    BlendArt, BodyMove, BodyRef, FeatureId, FeatureKind, FeatureStatus, Motion, Space,
+};
 use planora_i18n::tr;
 use planora_kernel::boolean::BoolOp;
 use planora_math::{DVec2, DVec3};
 use planora_project::config::Config;
+use planora_render::Pick;
 
 /// Arbeitsbereich mit zwei Quadern „KoerperA“ und „KoerperB“, nichts gewählt.
 fn two_boxes() -> Workspace {
@@ -484,6 +488,30 @@ fn the_question_covers_the_removed_copy() {
     assert_eq!(names(s), ["KoerperA", "KoerperB", "KoerperB (1)"]);
 }
 
+/// Scheitert das Entfernen nach dem Löschen der Schritte, bleibt alles stehen. Der Fehler wird
+/// erzwungen: Der Plan nennt dieselbe Kopie zweimal.
+#[test]
+fn a_failed_delete_leaves_everything() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    s.create_sphere(3.0).unwrap();
+    two_copies(&mut w);
+    let s = st(&mut w);
+    let ball = s.bodies[2].source;
+    move_bodies(s, vec![ball]);
+    s.set_body_selection(vec![2, 3]);
+    let before = undo_len(&mut w);
+    commands::run_action(&mut w, Action::DeleteSelection);
+    let s = st(&mut w);
+    let mut plan = s.pending_delete.clone().expect("eine Rückfrage");
+    plan.remove.push(plan.remove[0]);
+    let (bodies, steps) = (names(s), step_names(s));
+    assert!(browser::apply_delete(s, &plan).is_err());
+    assert_eq!((names(s), step_names(s)), (bodies, steps));
+    assert!(s.message.is_some());
+    assert_eq!(undo_len(&mut w), before);
+}
+
 /// Löschen eines Körpers nimmt sein Verschieben mit, aber keines, das noch andere bewegt.
 #[test]
 fn delete_body_takes_its_own_moves_only() {
@@ -594,8 +622,8 @@ fn moved_together_the_bodies_keep_their_colors() {
     );
     // „In Zeitachse suchen“ nennt nur die eigenen Schritte, „Im Browser suchen“ das Ende.
     let j = s.body_index(body(m, 1)).unwrap();
-    let find = planora_app::find_in::FindRow::Body(m, Some(j));
-    planora_app::find_in::run_row(s, find, planora_app::find_in::FindIn::Timeline);
+    let find = FindRow::Body(m, Some(j));
+    run_row(s, find, FindIn::Timeline);
     assert_eq!(history_bar::effective_selection(s), [both[1].feature, m]);
     assert_eq!(history_bar::browser_row_of(s, both[0].feature), Some(m));
 }
@@ -635,4 +663,100 @@ fn undo_names_the_removal() {
         undo_labels::describe_change(&before, &s.document.snapshot()),
         tr!("feature-label-remove-body")
     );
+}
+
+// ---- Suchen -----------------------------------------------------------------------------------
+
+/// Rundet eine Kante des Körpers `j`; liefert den Schritt.
+fn fillet(s: &mut AppState, j: usize) -> FeatureId {
+    let edge = s.bodies[j].solid.edges.iter().next().unwrap().0;
+    let art = BlendArt::Rundung { radius: 1.0 };
+    s.add_blend(j, &[edge], art, false).unwrap()
+}
+
+/// „In Fenster suchen“ am Schritt `id`: die gewählten Körper.
+fn found_in_window(s: &mut AppState, id: FeatureId) -> Vec<Pick> {
+    s.set_selection(None);
+    run_row(s, FindRow::Step(id), FindIn::Window);
+    s.selection.items().to_vec()
+}
+
+/// „In Browser suchen“ am Körper `j` der Ansicht: die Zeile, zu der der Baum rollt.
+fn found_in_browser(w: &mut Workspace, j: usize) -> Option<FeatureId> {
+    let s = st(w);
+    s.tree_reveal = None;
+    s.set_selection(Some(Pick::Body(j)));
+    commands::run_action_from(w, Action::FindInBrowser, Origin::Menu);
+    st(w).tree_reveal
+}
+
+/// Zwei Körper einer Extrusion, nur der zweite ist gerundet: Der Schritt findet beide, jeder
+/// Körper seine eigene Zeile, auch mit dem Marker vor der Rundung.
+#[test]
+fn find_follows_each_body_of_an_extrusion() {
+    let mut w = Workspace::new(None, Config::default());
+    let s = st(&mut w);
+    let e = two_from_one_step(s);
+    let v = fillet(s, 1);
+    // Der Schritt trägt auch zur Kopie bei, wie in ihrer Kette in der Zeitleiste.
+    s.select_single_body(Some(0));
+    s.copy_bodies();
+    let c = s.paste_bodies().unwrap()[0].feature;
+    for back in [false, true] {
+        let s = st(&mut w);
+        if back {
+            history_bar::move_marker(s, 2).unwrap();
+        }
+        let count = if back { 2 } else { 3 };
+        assert_eq!(s.bodies.len(), count);
+        let all: Vec<Pick> = (0..count).map(Pick::Body).collect();
+        assert_eq!(found_in_window(s, e), all);
+        assert_eq!(found_in_window(s, v), [Pick::Body(1)]);
+        assert_eq!(found_in_browser(&mut w, 0), Some(e));
+        assert_eq!(found_in_browser(&mut w, 1), Some(v));
+    }
+    let s = st(&mut w);
+    browser::roll_to_end(s).unwrap();
+    assert_eq!(found_in_window(s, c), [Pick::Body(2)]);
+    assert_eq!(found_in_browser(&mut w, 2), Some(c));
+}
+
+/// Wie oben mit einem gemeinsamen Verschieben, nach dem der erste Körper gerundet wird.
+#[test]
+fn find_follows_each_body_of_a_move() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let both: Vec<_> = s.bodies.iter().map(|b| b.source).collect();
+    let m = move_bodies(s, both.clone());
+    let v = fillet(s, 0);
+    assert_eq!(found_in_window(s, m), [Pick::Body(0), Pick::Body(1)]);
+    assert_eq!(found_in_window(s, v), [Pick::Body(0)]);
+    assert_eq!(found_in_window(s, both[0].feature), [Pick::Body(0)]);
+    assert_eq!(found_in_window(s, both[1].feature), [Pick::Body(1)]);
+    assert_eq!(found_in_browser(&mut w, 0), Some(v));
+    assert_eq!(found_in_browser(&mut w, 1), Some(m));
+}
+
+/// Ein unterdrücktes Verschieben an einem Körper, der anders weitergeht, bekommt keine zweite
+/// Zeile für denselben Körper; sein Schritt bleibt in der Zeitleiste.
+#[test]
+fn a_suppressed_move_beside_the_line_has_no_row() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let a = s.bodies[0].source;
+    let delta = DVec3::X;
+    let first = s
+        .add_feature(None, FeatureKind::Move { body: a, delta })
+        .unwrap();
+    s.document.set_suppressed(first, true).unwrap();
+    s.refresh();
+    let second = s
+        .add_feature(None, FeatureKind::Move { body: a, delta })
+        .unwrap();
+    let rows = body_row_facts(s);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(row(&rows, "KoerperA").tip, second);
+    assert_eq!(row(&rows, "KoerperA").status, FeatureStatus::Ok);
+    let steps = history_bar::steps(s);
+    assert!(steps.iter().any(|v| v.id == first));
 }

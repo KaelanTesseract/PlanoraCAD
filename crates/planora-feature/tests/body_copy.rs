@@ -514,6 +514,32 @@ fn the_chain_of_a_body_skips_its_neighbours() {
     assert_eq!(d.end_of_step(a.feature), Some(moved));
 }
 
+/// Die Enden eines Schritts sind genau die offenen Körper, in deren Kette er liegt.
+#[test]
+fn the_ends_of_a_step_match_the_chains() {
+    let mut d = Document::new();
+    let [first, second] = two_from_one_step(&mut d);
+    let a = add_box(&mut d, "Platte", 0.0);
+    let c = copy(&mut d, &[first, a]);
+    let v = fillet(&mut d, second);
+    let m = move_x(&mut d, body(c, 1), 5.0);
+    let c2 = copy(&mut d, &[m, v]);
+    remove(&mut d, a);
+    let open = d.body_ends().open().to_vec();
+    for f in d.features() {
+        let by_chain: Vec<_> = open
+            .iter()
+            .copied()
+            .filter(|r| d.body_chain(*r).contains(&f.id))
+            .collect();
+        assert_eq!(d.ends_of_step(f.id), by_chain, "{}", f.name);
+    }
+    assert_eq!(
+        d.ends_of_step(first.feature),
+        [first, body(c, 0), v, body(c2, 1)]
+    );
+}
+
 /// Die Art eines Körpers kommt durch alle Kopien vom Original.
 #[test]
 fn the_shape_of_a_copy_comes_from_its_source() {

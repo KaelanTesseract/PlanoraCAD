@@ -12,6 +12,7 @@ use crate::selection::SelectMode;
 use crate::state::{AppState, SketchRequest};
 use crate::theme;
 use egui::{Color32, Sense, vec2};
+use planora_drawing::BodyKey;
 use planora_feature::planes::{PlaneBase, StdAxis};
 use planora_feature::{
     BodyRef, DirectionRef, FeatureId, FeatureKind, FeatureStatus, GroupItem, NamedViewId,
@@ -283,7 +284,24 @@ pub fn apply_delete(state: &mut AppState, plan: &DeletePlan) -> Result<(), Strin
         .collect();
     // Alles in einem Bild: ein Rückgängig-Schritt. Ein Ziel kann schon als Folge eines früheren
     // gegangen sein.
-    for target in &plan.targets {
+    // Scheitert ein Teil, bleibt alles stehen.
+    let before = state.document.snapshot();
+    let done = delete_parts(state, &plan.targets, &copies);
+    if let Err(e) = done {
+        let _ = state.document.restore(before);
+        state.refresh();
+        return state.fail(e);
+    }
+    Ok(())
+}
+
+/// Löscht die Schritte `targets` und entfernt danach die übrigen Körper `copies`.
+fn delete_parts(
+    state: &mut AppState,
+    targets: &[FeatureId],
+    copies: &[BodyKey],
+) -> Result<(), String> {
+    for target in targets {
         if state.document.feature(*target).is_some() {
             state.delete_feature_with_dependents(*target)?;
         }
@@ -291,7 +309,7 @@ pub fn apply_delete(state: &mut AppState, plan: &DeletePlan) -> Result<(), Strin
     if copies.is_empty() {
         return Ok(());
     }
-    let left = state.visible_with_keys(&copies);
+    let left = state.visible_with_keys(copies);
     state.remove_body_refs(&left)
 }
 

@@ -112,14 +112,63 @@ impl Document {
         })
             .map(|index| ends.end(BodyRef { feature: id, index }))
             .find(|r| ends.open.contains(r));
-        own.or_else(|| {
-            let mut seen = HashSet::new();
-            ends.open
-                .iter()
-                .copied()
-                .filter(|r| seen.insert(self.chain_key(*r)))
-                .find(|r| self.body_chain(*r).contains(&id))
-        })
+        own.or_else(|| self.ends_of_step(id).first().copied())
+    }
+
+    /// Alle offenen Enden, in deren [`Document::body_chain`] der Schritt `id` liegt: jeder Körper,
+    /// zu dem er beiträgt, auch Kopien davon. Ein Durchlauf vorwärts statt einer Kette je Körper
+    /// (Kontextmenüs fragen das je Bild).
+    pub fn ends_of_step(&self, id: FeatureId) -> Vec<BodyRef> {
+        let Some(start) = self.index_of(id) else {
+            return Vec::new();
+        };
+        let pos = self.position_map();
+        // Erreichte Schritte und Körper (als `chain_key`).
+        let mut steps = HashSet::from([id]);
+        let mut bodies: HashSet<BodyRef> = HashSet::new();
+        for (idx, f) in self.features.iter().enumerate().skip(start) {
+            let own = |index| BodyRef {
+                feature: f.id,
+                index,
+            };
+            let hit = |r: &BodyRef| bodies.contains(&self.chain_key(*r));
+            let reached: Vec<BodyRef> = match &f.kind {
+                FeatureKind::MoveBodies(m) => {
+                    let all =
+                        f.id == id || m.motion.dependencies().iter().any(|d| steps.contains(d));
+                    let hits = m.bodies.iter().enumerate();
+                    hits.filter(|(_, b)| all || hit(b))
+                        .map(|(i, _)| own(i))
+                        .collect()
+                }
+                FeatureKind::CopyBodies(c) => {
+                    let hits = c.bodies().enumerate();
+                    hits.filter(|(_, b)| f.id == id || hit(b))
+                        .map(|(i, _)| own(i))
+                        .collect()
+                }
+                kind => {
+                    let used = self.consumed_by(f.id);
+                    let by_body = |d: &FeatureId| used.iter().any(|b| b.feature == *d);
+                    let whole = |d: &FeatureId| !by_body(d) && steps.contains(d);
+                    let any = f.id == id
+                        || used.iter().any(hit)
+                        || kind.dependencies().iter().any(whole)
+                        || weak_before(kind, idx, &pos)
+                            .into_iter()
+                            .any(|d| steps.contains(&d));
+                    if any { vec![own(0)] } else { Vec::new() }
+                }
+            };
+            if !reached.is_empty() {
+                steps.insert(f.id);
+                bodies.extend(reached);
+            }
+        }
+        let ends = self.body_ends();
+        let open = ends.open.iter().copied();
+        open.filter(|r| bodies.contains(&self.chain_key(*r)))
+            .collect()
     }
 
     /// Wie [`Document::chain`] für den einen Körper `r`: Bei „Verschieben“ und „Kopieren“ mit
