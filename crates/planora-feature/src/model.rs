@@ -1071,6 +1071,10 @@ pub struct Document {
     /// Solange wahr, rechnet [`Document::recompute`] nicht: ein Schritt mit vielen Änderungen
     /// ([`Document::apply_plugin_bodies`]) rechnet am Ende einmal. Gehört nicht zum Zustand.
     pub(crate) defer_recompute: bool,
+    /// Der eben eingefügte oder bearbeitete Schritt: Gleich nach seiner Berechnung hängen die
+    /// Körperbezüge dahinter um ([`Document::rewire_combined_consumers`]). Nur während dieser
+    /// einen Rechnung gesetzt, gehört nicht zum Zustand.
+    pub(crate) rewire_after: Option<FeatureId>,
     /// Zurückgestellte Verbund-Bauten und die Körper eines Vorbaus
     /// ([`Document::set_defer_compound_builds`]). Gehört nicht zum Zustand.
     pub(crate) compound_builds: crate::plugin_bodies::CompoundBuilds,
@@ -1177,6 +1181,7 @@ impl Document {
             next_version: 1,
             kernel: AnalyticKernel::default(),
             defer_recompute: false,
+            rewire_after: None,
             compound_builds: Default::default(),
             chord_tolerance,
             edits: 0,

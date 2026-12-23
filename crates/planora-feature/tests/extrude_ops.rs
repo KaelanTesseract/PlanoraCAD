@@ -2374,3 +2374,202 @@ fn an_old_new_body_with_a_stored_list_computes_the_same_and_is_kept() {
     assert_eq!(kind_of(&back), kind_of(&listed));
     assert_eq!(status(&back, le), FeatureStatus::Ok);
 }
+
+// --- Beteiligte nachträglich aufnehmen und herausnehmen -------------------------------------
+
+/// A (0…10) und B (20…30) mit einem Werkzeug durch beide; die Extrusion nimmt nur A, danach
+/// verschiebt M den freien Körper B. Liefert (Dokument, [A, B, Extrusion, M]).
+fn free_neighbour_model(op: BodyOp) -> (Document, [FeatureId; 4]) {
+    let mut d = Document::new();
+    let a = quader(&mut d, "Quader 1", DVec3::splat(10.0), DVec3::ZERO);
+    let b = quader(
+        &mut d,
+        "Quader 2",
+        DVec3::splat(10.0),
+        DVec3::new(20.0, 0.0, 0.0),
+    );
+    let (s, refs) = skizze(&mut d, &[rect(5.0, 2.0, 25.0, 8.0)]);
+    let only_a = Participants::Fixed(vec![body(a, 0)]);
+    let ext = extrusion(&mut d, s, refs, 10.0, op, only_a);
+    let m = verschieben(&mut d, body(b, 0), DVec3::new(0.0, 0.0, 100.0));
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    (d, [a, b, ext, m])
+}
+
+/// Nimmt man B nachträglich in das Ausschneiden auf, folgt das spätere Verschieben dem Platz
+/// von B; beim Herausnehmen hängt es wieder an B selbst. Je eine Änderung.
+#[test]
+fn body_taken_into_a_cut_later_keeps_its_later_move() {
+    let (mut d, [a, b, ext, m]) = free_neighbour_model(BodyOp::Cut);
+    let start = d.snapshot();
+    let edits = d.model_edit_count();
+    let both = Participants::Fixed(vec![body(a, 0), body(b, 0)]);
+    set_op(&mut d, ext, BodyOp::Cut, both);
+    assert_eq!(d.model_edit_count(), edits + 1, "ein Rückgängig-Schritt");
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    assert_eq!(move_body(&d, m), body(ext, 1));
+    assert_eq!(d.body_key(body(m, 0)), d.body_key(body(b, 0)));
+    // B ohne den Schlitz 5 × 6 × 5.
+    assert_volume(d.body(body(m, 0)).unwrap(), 850.0);
+    d.check_invariants().unwrap();
+
+    // Rückgängig und Wiederholen über das Bild.
+    let taken = d.snapshot();
+    d.restore(start.clone()).unwrap();
+    assert_eq!(move_body(&d, m), body(b, 0));
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    d.restore(taken.clone()).unwrap();
+    assert_eq!(move_body(&d, m), body(ext, 1));
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+
+    // Herausnehmen, auch nach dem Laden: genau der Stand von vorher.
+    for mut d in [d, Document::from_snapshot(taken, 0.05).unwrap()] {
+        let only_a = Participants::Fixed(vec![body(a, 0)]);
+        set_op(&mut d, ext, BodyOp::Cut, only_a);
+        assert_eq!(status(&d, m), FeatureStatus::Ok);
+        assert_eq!(move_body(&d, m), body(b, 0));
+        assert_volume(d.body(body(m, 0)).unwrap(), 1000.0);
+        assert!(d.snapshot().same_content(&start), "wie vor dem Aufnehmen");
+    }
+}
+
+/// Beim Verbinden geht B in A auf: Das Verschieben meint dann die Vereinigung, nach dem
+/// Herausnehmen wieder B und nie still A.
+#[test]
+fn body_taken_into_a_join_later_and_out_again() {
+    let (mut d, [a, b, ext, m]) = free_neighbour_model(BodyOp::Join);
+    let both = Participants::Fixed(vec![body(a, 0), body(b, 0)]);
+    set_op(&mut d, ext, BodyOp::Join, both);
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    assert_eq!(move_body(&d, m), body(ext, 0));
+    assert_eq!(visible(&d), vec![body(m, 0)]);
+    let reloaded = Document::from_snapshot(d.snapshot(), 0.05).unwrap();
+    for mut d in [d, reloaded] {
+        let only_a = Participants::Fixed(vec![body(a, 0)]);
+        set_op(&mut d, ext, BodyOp::Join, only_a);
+        assert_eq!(status(&d, m), FeatureStatus::Ok);
+        assert_eq!(move_body(&d, m), body(b, 0), "B, nicht A");
+        assert_volume(d.body(body(m, 0)).unwrap(), 1000.0);
+    }
+}
+
+/// Wie im Bearbeiten-Fenster: Der Marker steht hinter der Extrusion, das Verschieben dahinter
+/// rechnet erst, wenn er zurückkehrt.
+#[test]
+fn body_taken_in_while_the_marker_stands_at_the_edited_step() {
+    for op in [BodyOp::Cut, BodyOp::Join] {
+        let (mut d, [a, b, ext, m]) = free_neighbour_model(op);
+        // Aus dem Bild mit zurückgestelltem Verschieben: Es hat noch keine gemerkte Kennung.
+        let at = d.features().iter().position(|f| f.id == ext).unwrap() + 1;
+        d.set_marker(at).unwrap();
+        let mut d = Document::from_snapshot(d.snapshot(), 0.05).unwrap();
+        let end = d.features().len();
+        let both = Participants::Fixed(vec![body(a, 0), body(b, 0)]);
+        set_op(&mut d, ext, op, both);
+        let mut open = d.clone();
+        d.set_marker(end).unwrap();
+        assert_eq!(status(&d, m), FeatureStatus::Ok);
+        assert_eq!(move_body(&d, m).feature, ext);
+        // Herausnehmen, bevor das Verschieben je gerechnet hat.
+        let only_a = Participants::Fixed(vec![body(a, 0)]);
+        set_op(&mut open, ext, op, only_a);
+        open.set_marker(end).unwrap();
+        assert_eq!(status(&open, m), FeatureStatus::Ok);
+        assert_eq!(move_body(&open, m), body(b, 0));
+    }
+}
+
+/// Was hinter dem umgehängten Schritt steht, sieht keinen Zwischenstand: Eine zweite Extrusion
+/// und ein weiteres Verschieben behalten ihre Bezüge.
+#[test]
+fn steps_behind_the_rewired_one_keep_their_references() {
+    let (mut d, [a, b, ext, m]) = free_neighbour_model(BodyOp::Cut);
+    let (s, refs) = skizze(&mut d, &[rect(21.0, 3.0, 23.0, 5.0)]);
+    let second = extrusion(&mut d, s, refs, 200.0, BodyOp::Cut, Participants::Auto);
+    let last = verschieben(&mut d, body(second, 0), DVec3::new(0.0, 50.0, 0.0));
+    assert_eq!(status(&d, last), FeatureStatus::Ok);
+    assert_eq!(d.body_key(body(last, 0)), d.body_key(body(b, 0)));
+    for list in [vec![body(a, 0), body(b, 0)], vec![body(a, 0)]] {
+        set_op(&mut d, ext, BodyOp::Cut, Participants::Fixed(list));
+        for id in [ext, m, second, last] {
+            assert_eq!(status(&d, id), FeatureStatus::Ok);
+        }
+        assert_eq!(move_body(&d, last), body(second, 0));
+        assert_eq!(d.body_key(body(last, 0)), d.body_key(body(b, 0)));
+    }
+}
+
+/// Ein späteres Ausschneiden mit fester Liste [A, B]: Gehen beide in einer Vereinigung auf,
+/// zeigen beide Bezüge auf denselben Platz; beim Herausnehmen von B trennen sie sich wieder.
+#[test]
+fn two_references_into_one_join_separate_again() {
+    let mut d = Document::new();
+    let a = quader(&mut d, "Quader 1", DVec3::splat(10.0), DVec3::ZERO);
+    let b = quader(
+        &mut d,
+        "Quader 2",
+        DVec3::splat(10.0),
+        DVec3::new(20.0, 0.0, 0.0),
+    );
+    let (s, refs) = skizze(&mut d, &[rect(5.0, 2.0, 25.0, 8.0)]);
+    let only_a = Participants::Fixed(vec![body(a, 0)]);
+    let join = extrusion(&mut d, s, refs, 10.0, BodyOp::Join, only_a.clone());
+    let (s, refs) = skizze(
+        &mut d,
+        &[rect(1.0, 1.0, 2.0, 2.0), rect(28.0, 1.0, 29.0, 2.0)],
+    );
+    let list = Participants::Fixed(vec![body(join, 0), body(b, 0)]);
+    let cut = extrusion(&mut d, s, refs, 30.0, BodyOp::Cut, list);
+    assert_eq!(status(&d, cut), FeatureStatus::Ok);
+    let both = Participants::Fixed(vec![body(a, 0), body(b, 0)]);
+    set_op(&mut d, join, BodyOp::Join, both);
+    assert_eq!(status(&d, cut), FeatureStatus::Ok);
+    assert_eq!(d.body_refs_of(cut), vec![body(join, 0); 2]);
+    let reloaded = Document::from_snapshot(d.snapshot(), 0.05).unwrap();
+    for mut d in [d, reloaded] {
+        set_op(&mut d, join, BodyOp::Join, only_a.clone());
+        assert_eq!(status(&d, cut), FeatureStatus::Ok);
+        assert_eq!(d.body_refs_of(cut), vec![body(join, 0), body(b, 0)]);
+    }
+}
+
+/// Schneidet das Werkzeug den aufgenommenen Körper ganz weg, bleibt der spätere Bezug ein
+/// benannter Fehler (nie still ein anderer Körper); nach dem Herausnehmen rechnet er wieder.
+#[test]
+fn body_cut_away_when_taken_in_is_a_named_error() {
+    let mut d = Document::new();
+    let a = quader(&mut d, "Quader 1", DVec3::splat(10.0), DVec3::ZERO);
+    let b = quader(
+        &mut d,
+        "Quader 2",
+        DVec3::splat(2.0),
+        DVec3::new(20.0, 4.0, 0.0),
+    );
+    let (s, refs) = skizze(&mut d, &[rect(5.0, 2.0, 25.0, 8.0)]);
+    let only_a = Participants::Fixed(vec![body(a, 0)]);
+    let ext = extrusion(&mut d, s, refs, 10.0, BodyOp::Cut, only_a.clone());
+    let m = verschieben(&mut d, body(b, 0), DVec3::new(0.0, 0.0, 100.0));
+    let both = Participants::Fixed(vec![body(a, 0), body(b, 0)]);
+    set_op(&mut d, ext, BodyOp::Cut, both);
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    assert!(matches!(status(&d, m), FeatureStatus::Error(_)));
+    assert_eq!(move_body(&d, m), body(b, 0));
+    set_op(&mut d, ext, BodyOp::Cut, only_a);
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+}
+
+/// Umstellen von „Neuer Körper“ auf Ausschneiden an B und zurück: Das Verschieben von B folgt.
+#[test]
+fn switching_to_cut_takes_the_later_move_along() {
+    let (mut d, [_, b, ext, m]) = free_neighbour_model(BodyOp::NewBody);
+    let only_b = Participants::Fixed(vec![body(b, 0)]);
+    set_op(&mut d, ext, BodyOp::Cut, only_b);
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    assert_eq!(move_body(&d, m), body(ext, 0));
+    assert_volume(d.body(body(m, 0)).unwrap(), 850.0);
+    set_op(&mut d, ext, BodyOp::NewBody, Participants::default());
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    assert_eq!(move_body(&d, m), body(b, 0));
+}

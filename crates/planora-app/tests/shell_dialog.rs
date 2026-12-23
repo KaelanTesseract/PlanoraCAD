@@ -849,3 +849,56 @@ fn hidden_thickness_is_kept() {
     let (_, spec) = rig.shell();
     assert_eq!((spec.inside, spec.outside), (2.0, 1.0));
 }
+
+/// Einen Körper beim Bearbeiten aufnehmen und wieder herausnehmen: Das spätere Verschieben
+/// bleibt heil, je ein Rückgängig-Schritt, und Rückgängig stellt beides zusammen her.
+#[test]
+fn body_taken_in_while_editing_keeps_later_steps() {
+    let (mut rig, _) = open_rig();
+    let b = quader(rig.st(), "Quader 2", DVec3::new(100.0, 0.0, 0.0));
+    let top = face(rig.st(), 0, DVec3::Z);
+    rig.pick(0, top);
+    rig.form().set_text(FieldKey::InnereDicke, "2");
+    rig.press(Key::Enter);
+    let (id, _) = rig.shell();
+    let s = rig.st();
+    let delta = DVec3::new(0.0, 0.0, 100.0);
+    let kind = FeatureKind::Move { body: b, delta };
+    let m = s.document.add_feature("Verschieben 1", kind).unwrap();
+    s.refresh();
+    rig.settle();
+    let steps = rig.tab().history().undo_len();
+    let taken = BodyRef {
+        feature: id,
+        index: 1,
+    };
+    let check = |rig: &mut Rig, want: BodyRef| {
+        let f = rig.st().document.feature(m).unwrap();
+        assert_eq!(f.status, FeatureStatus::Ok);
+        assert!(
+            matches!(f.kind, FeatureKind::Move { body, .. } if body == want),
+            "{:?} statt {want:?}",
+            f.kind
+        );
+    };
+    for (n, want) in [taken, b].into_iter().enumerate() {
+        planora_app::browser::open_editor(rig.st(), id);
+        rig.settle();
+        let at = rig.st().body_index(b).expect("Quader 2");
+        rig.pick_body(at);
+        wait_ready(&mut rig);
+        rig.press(Key::Enter);
+        assert!(rig.tab().feature_dialog.is_none());
+        let FeatureKind::Shell(spec) = &rig.st().document.feature(id).unwrap().kind else {
+            panic!("keine Schale");
+        };
+        assert_eq!(spec.targets.len(), 2 - n);
+        check(&mut rig, want);
+        assert_eq!(rig.tab().history().undo_len(), steps + n + 1);
+    }
+    for want in [taken, b] {
+        commands::run_action(rig.app.ws_mut(), Action::Undo);
+        rig.settle();
+        check(&mut rig, want);
+    }
+}

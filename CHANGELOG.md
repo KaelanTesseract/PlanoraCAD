@@ -11,6 +11,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 ### Behoben
 
 - Dünne Wände an sehr flachen Bögen lassen sich jetzt ausschneiden. Vorher brach das Programm zum Beispiel bei Radius 1000 mm und 1 mm Wand mit einer Fehlermeldung ab.
+- Nimmst du beim Bearbeiten einer Extrusion oder Drehung einen weiteren Körper auf, bleiben spätere Schritte an diesem Körper heil. Vorher meldeten sie „Körper … ist nicht vorhanden“.
 
 ### Hinweise
 

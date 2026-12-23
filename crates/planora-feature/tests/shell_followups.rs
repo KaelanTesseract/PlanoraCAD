@@ -297,3 +297,64 @@ fn undo_redo() {
     assert!(d.snapshot().same_model(&after));
     assert_close(volume_of(&d, f), 7152.0);
 }
+
+/// Nimmt man einen Körper nachträglich in die Schale auf, folgt ein späteres Verschieben seinem
+/// neuen Platz; nach dem Herausnehmen hängt es wieder am Körper selbst. Je eine Änderung.
+#[test]
+fn body_taken_in_later_keeps_its_later_move() {
+    let mut d = Document::new();
+    let kind = FeatureKind::Box {
+        size: DVec3::splat(20.0),
+        origin: DVec3::new(100.0, 0.0, 0.0),
+    };
+    let b = result(d.add_feature("Quader 2", kind).unwrap());
+    let (_, f) = open_box(&mut d);
+    let delta = DVec3::new(0.0, 0.0, 100.0);
+    let m = d
+        .add_feature("Verschieben 1", FeatureKind::Move { body: b, delta })
+        .unwrap();
+    let start = d.snapshot();
+    let edits = d.model_edit_count();
+    let moved = |d: &Document| match d.feature(m).unwrap().kind {
+        FeatureKind::Move { body, .. } => body,
+        _ => unreachable!(),
+    };
+    let set = |d: &mut Document, with_b: bool| {
+        d.update(f, |k| {
+            let FeatureKind::Shell(s) = k else {
+                unreachable!()
+            };
+            s.targets.truncate(1);
+            if with_b {
+                s.targets.push(ShellTarget {
+                    body: b,
+                    faces: vec![],
+                });
+            }
+        })
+        .unwrap();
+    };
+    set(&mut d, true);
+    assert_eq!(d.model_edit_count(), edits + 1, "ein Rückgängig-Schritt");
+    assert_eq!(
+        moved(&d),
+        BodyRef {
+            feature: f,
+            index: 1
+        }
+    );
+    assert_close(volume_of(&d, m), 8000.0 - 16.0_f64.powi(3));
+    let taken = d.snapshot();
+    d.restore(start.clone()).unwrap();
+    assert_eq!(moved(&d), b);
+    assert_close(volume_of(&d, m), 8000.0);
+    d.restore(taken.clone()).unwrap();
+    assert_close(volume_of(&d, m), 8000.0 - 16.0_f64.powi(3));
+    for mut d in [d, Document::from_snapshot(taken, 0.05).unwrap()] {
+        set(&mut d, false);
+        assert_eq!(moved(&d), b);
+        assert_close(volume_of(&d, m), 8000.0);
+        assert_close(volume_of(&d, f), 7152.0);
+        assert!(d.snapshot().same_content(&start), "wie vor dem Aufnehmen");
+    }
+}
