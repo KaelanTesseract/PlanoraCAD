@@ -42,9 +42,12 @@ pub const DEFAULT_WALL: f64 = 1.0;
 /// Einheit einer Formel im Feld `key` (Konuswinkel: Winkel, sonst Länge).
 pub(crate) fn unit_of(key: FieldKey) -> ParamUnit {
     match key {
-        FieldKey::Verjuengung | FieldKey::Verjuengung2 | FieldKey::Winkel | FieldKey::Winkel2 => {
-            ParamUnit::Angle
-        }
+        FieldKey::Verjuengung
+        | FieldKey::Verjuengung2
+        | FieldKey::Winkel
+        | FieldKey::Winkel2
+        | FieldKey::SenkWinkel
+        | FieldKey::SpitzenWinkel => ParamUnit::Angle,
         _ => ParamUnit::Length,
     }
 }
@@ -59,6 +62,13 @@ pub(crate) fn label_of(key: FieldKey) -> String {
             tr!("extrude-offset")
         }
         FieldKey::Wandstaerke => tr!("extrude-wall-thickness"),
+        FieldKey::Durchmesser => tr!("hole-field-diameter"),
+        FieldKey::SenkDurchmesser => tr!("hole-field-sink-diameter"),
+        FieldKey::SenkTiefe => tr!("hole-field-sink-depth"),
+        FieldKey::SenkWinkel => tr!("hole-field-sink-angle"),
+        FieldKey::SpitzenWinkel => tr!("hole-field-tip-angle"),
+        FieldKey::GewindeLaenge => tr!("hole-field-thread-length"),
+        FieldKey::GewindeVersatz => tr!("hole-field-thread-offset"),
         _ => tr!("extrude-distance"),
     }
 }
