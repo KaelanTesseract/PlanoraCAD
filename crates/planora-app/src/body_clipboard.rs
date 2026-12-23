@@ -93,30 +93,43 @@ impl AppState {
             self.info = Some(tr!("body-paste-gone"));
             return Ok(Vec::new());
         }
-        let label = tr!("feature-label-copy-bodies");
-        let name = self.next_name(&label);
         let before = self.document.snapshot();
-        let id = match self.document.add_body_copy(name, &bodies) {
-            Ok(id) => id,
-            Err(e) => return self.fail(e.to_string()),
+        let copies = match self.add_copy_step(&bodies) {
+            Ok(copies) => copies,
+            Err(e) => {
+                let _ = self.document.restore(before);
+                self.refresh();
+                return self.fail(e);
+            }
         };
-        let status = self.document.feature(id).map(|f| f.status.clone());
-        if status != Some(FeatureStatus::Ok) {
-            let _ = self.document.restore(before);
-            self.refresh();
-            return self.fail(status_message(status));
-        }
-        self.count_name(&label);
+        self.count_name(&tr!("feature-label-copy-bodies"));
         self.refresh();
-        let copies: Vec<BodyRef> = (0..bodies.len())
-            .map(|index| BodyRef { feature: id, index })
-            .collect();
-        let picked = copies.iter().filter_map(|r| self.body_index(*r)).collect();
+        self.choose_bodies(&copies);
+        Ok(copies)
+    }
+
+    /// Legt den Schritt „Körper kopieren/einfügen“ für `bodies` an und liefert die Kopien. Bei
+    /// einem Fehler stellt der Aufrufer das Bild von vorher wieder her; Namenszähler, Körperliste
+    /// und Auswahl sind ebenso seine Sache.
+    pub(crate) fn add_copy_step(&mut self, bodies: &[BodyRef]) -> Result<Vec<BodyRef>, String> {
+        let name = self.next_name(&tr!("feature-label-copy-bodies"));
+        let added = self.document.add_body_copy(name, bodies);
+        let id = added.map_err(|e| e.to_string())?;
+        match self.document.feature(id).map(|f| f.status.clone()) {
+            Some(FeatureStatus::Ok) => Ok((0..bodies.len())
+                .map(|index| BodyRef { feature: id, index })
+                .collect()),
+            status => Err(status_message(status)),
+        }
+    }
+
+    /// Wählt genau die Körper `bodies` ganz.
+    pub(crate) fn choose_bodies(&mut self, bodies: &[BodyRef]) {
+        let picked = bodies.iter().filter_map(|r| self.body_index(*r)).collect();
         self.set_selection(None);
         self.selected_feature = None;
         self.set_body_selection(picked);
         self.rebuild_scene();
-        Ok(copies)
     }
 
     /// Die sichtbaren Körper zu den Kennungen `keys`, in deren Reihenfolge; fehlende entfallen.

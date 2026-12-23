@@ -538,6 +538,13 @@ pub struct AppState {
     /// Fangpunkte unter dem Zeiger und Vorschau des Fensters „Benutzerkoordinatensystem (BKS)“
     /// (TP 7 E3); gilt nur zusammen mit `plane_pick`.
     pub snap_pick: Option<crate::snap_pick::SnapPick>,
+    /// Offenes Fenster „Verschieben/Kopieren“ (TP 9). Nie gleichzeitig mit einem Fenster der
+    /// Konstruktionsgeometrie: Alle wählen in der Ansicht.
+    pub move_dialog: Option<crate::move_dialog::MoveDialog>,
+    /// Typ und Richtung des letzten Aufrufs von „Verschieben/Kopieren“.
+    pub move_memory: crate::move_dialog::MoveMemory,
+    /// Vorschau von „Verschieben/Kopieren“: Körper, die nur beim Zeichnen woanders stehen.
+    pub move_preview: Option<crate::move_dialog::MovePreview>,
     /// Zuletzt berechnete Fangpunkte ([`crate::snap_pick`]).
     pub(crate) snap_cache: crate::snap_pick::SnapCache,
     /// `plane_pick` stammt vom Fenster „Extrudieren“ (Start-, Zielobjekt, Flächen oder Kurven als
@@ -1761,6 +1768,9 @@ impl AppState {
             edge_picking: false,
             chain_marking: true,
             plane_pick: None,
+            move_dialog: None,
+            move_memory: crate::move_dialog::MoveMemory::default(),
+            move_preview: None,
             construct_editing: None,
             snap_pick: None,
             snap_cache: Default::default(),
@@ -3079,6 +3089,7 @@ impl AppState {
         self.marked_edges.clear();
         self.edge_picking = false;
         self.plane_pick = None;
+        self.move_preview = None;
         self.pending_pick = None;
         self.calibrate = None;
         self.drag_move = None;

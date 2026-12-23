@@ -184,6 +184,7 @@ fn flat_view() -> StrokeView {
 
 fn frame(world: Option<WorldStrokeDraw>, strokes: Vec<StrokeVertex>) -> ViewportCallback {
     ViewportCallback {
+        moved: None,
         view_proj: Mat4::IDENTITY.to_cols_array_2d(),
         light_dir: [0.0, 0.0, 1.0],
         eye: [0.0, 0.0, 10.0],

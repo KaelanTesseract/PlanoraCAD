@@ -95,7 +95,18 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
     let not_in_drawing = || Err(tr!("catalog-not-in-drawing"));
     match a {
         // Wirkung kommt mit späteren Aufgaben oder Teilprojekten.
-        Action::PressPull | Action::Hole | Action::MoveCopy => Err(tr!("catalog-not-yet")),
+        Action::PressPull | Action::Hole => Err(tr!("catalog-not-yet")),
+        // Verschieben/Kopieren (TP 9): braucht einen Körper, der kein Netz-Körper ist; gewählt
+        // sein muss er noch nicht.
+        Action::MoveCopy => {
+            if read_only {
+                old()
+            } else if in_drawing {
+                not_in_drawing()
+            } else {
+                state.move_bodies_blocked().map_or(Ok(()), Err)
+            }
+        }
         // Körper kopieren, einfügen, entfernen (TP 9): Netz-Körper zählen nicht.
         Action::BodyCopy | Action::BodyPaste | Action::RemoveBody => {
             if read_only {

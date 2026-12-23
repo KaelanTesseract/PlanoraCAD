@@ -70,7 +70,7 @@ fn every_grey_reason_has_de_and_en() {
 
 #[test]
 fn press_pull_is_grey_with_reason() {
-    for a in [Action::PressPull, Action::Hole, Action::MoveCopy] {
+    for a in [Action::PressPull, Action::Hole] {
         let why = availability(&ws(), a).expect_err("grau");
         assert!(!why.is_empty() && !why.starts_with("catalog-"), "{why}");
     }
@@ -89,7 +89,7 @@ fn press_pull_is_grey_with_reason() {
 #[test]
 fn later_actions_are_grey_and_do_nothing() {
     assert_eq!(availability(&ws(), Action::SelectSeedBoundary), Ok(()));
-    for a in [Action::PressPull, Action::Hole, Action::MoveCopy] {
+    for a in [Action::PressPull, Action::Hole] {
         assert_eq!(
             availability(&ws(), a),
             Err(planora_i18n::t("catalog-not-yet")),

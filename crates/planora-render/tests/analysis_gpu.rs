@@ -1460,6 +1460,7 @@ fn high_quality_averages_four_offsets() {
 /// Ein Bild der Modellansicht mit der Analyse `draw` und sonst leerer Szene.
 fn frame_with(draw: planora_render::gpu::AnalysisDraw) -> planora_render::gpu::ViewportCallback {
     planora_render::gpu::ViewportCallback {
+        moved: None,
         view_proj: DMat4::IDENTITY.as_mat4().to_cols_array_2d(),
         light_dir: [0.0, 0.0, 1.0],
         eye: [0.0, 0.0, 10.0],
@@ -1972,6 +1973,7 @@ fn render_analysis(
         exact,
     ));
     let cb = planora_render::gpu::ViewportCallback {
+        moved: None,
         view_proj: cam.view_proj().to_cols_array_2d(),
         light_dir: cam.light_dir().to_array(),
         eye: cam.eye().to_array(),

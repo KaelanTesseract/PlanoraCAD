@@ -1857,6 +1857,7 @@ fn paint_pane(
     }
     // Form des Fensters „Nach Begrenzung auswählen“ (TP 8 E3); Körper verdecken sie.
     crate::select_boundary::strokes(state, &view, &mut strokes);
+    let moved = state.moved_bodies();
     painter.set(
         scene_slot,
         eframe::egui_wgpu::Callback::new_paint_callback(
@@ -1889,7 +1890,10 @@ fn paint_pane(
                 // Überschneidungen der Interferenz: durchscheinend über dem Modell.
                 overlay: overlay_with_extrude(state, cam.shading_eye().as_dvec3()),
                 // Zebra-Analysen der Modellansicht (nie Zeichnungen, Exporte, Vorschaubilder).
-                analysis: crate::zebra::draw(state, &cam),
+                // Während der Vorschau beim Verschieben entfallen sie: Sie zeichnen die Körper an
+                // der alten Stelle.
+                analysis: crate::zebra::draw(state, &cam).filter(|_| moved.is_none()),
+                moved,
                 // Darstellungsstil dieses Fensters.
                 style: state.panes().panes()[pane].style,
                 viewport_px: (rect.size() * ui.ctx().pixels_per_point()).into(),

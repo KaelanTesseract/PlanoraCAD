@@ -2601,6 +2601,17 @@ pub fn source_icon_button(
     source_button_impl(ui, source, label, false, dark, false)
 }
 
+/// Wie [`source_icon_button`] als Schalter einer Reihe; `selected` zeichnet ihn als aktiv.
+pub fn source_toggle(
+    ui: &mut egui::Ui,
+    source: IconSource,
+    label: &str,
+    dark: bool,
+    selected: bool,
+) -> egui::Response {
+    source_button_impl(ui, source, label, false, dark, selected)
+}
+
 fn source_button_impl(
     ui: &mut egui::Ui,
     source: IconSource,

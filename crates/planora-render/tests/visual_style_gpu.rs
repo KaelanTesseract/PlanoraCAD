@@ -105,6 +105,7 @@ fn shoot_with(
     };
     let scene = build_scene(&[mesh], &Highlight::default(), &palette);
     let mut cb = ViewportCallback {
+        moved: None,
         view_proj: cam.view_proj().to_cols_array_2d(),
         light_dir: cam.light_dir().to_array(),
         eye: cam.eye().to_array(),
@@ -803,6 +804,72 @@ fn wireframe_draws_the_outline_of_a_cylinder() {
             let d = Vec2::from_angle(sign * turn).rotate(to_eye / dist);
             let p = darkest(&shot.img, shot.pixel_of(d.extend(1.0)));
             assert!(sum(p) < LINE_SUM, "{style:?}: {p:?}");
+        }
+    }
+}
+
+/// Vorschau beim Verschieben (TP 9): Ein Körper mit Matrix sieht in jedem Stil, mit und ohne
+/// Querschnitt, aus wie das ebenso umgerechnete Netz, ohne dass die Szene neu gebaut wird.
+#[test]
+fn a_moved_body_looks_like_its_transformed_mesh() {
+    let matrix = glam::DMat4::from_rotation_translation(
+        glam::DQuat::from_rotation_z(0.5),
+        DVec3::new(0.7, -0.3, 0.2),
+    );
+    for (mesh, what) in [(cube(), "Würfel"), (cylinder(), "Zylinder")] {
+        let mut placed = mesh.clone();
+        for p in &mut placed.positions {
+            *p = matrix.transform_point3(*p);
+        }
+        for n in &mut placed.normals {
+            *n = matrix.transform_vector3(*n);
+        }
+        for p in placed.edge_lines.iter_mut().flat_map(|l| &mut l.points) {
+            *p = matrix.transform_point3(*p);
+        }
+        let palette = Palette {
+            face_base: BLUE,
+            edge_base: BLACK,
+            ..Palette::light()
+        };
+        for (style, cut) in VisualStyle::ALL
+            .into_iter()
+            .flat_map(|s| [(s, false), (s, true)])
+        {
+            let section = |cb: &mut ViewportCallback| {
+                cb.section = cut.then(|| SectionDraw {
+                    plane: section_plane(DVec3::Z, DVec3::Z),
+                    origin: DVec3::Z,
+                    fill: SectionFill::FromBody,
+                    hatch: false,
+                });
+            };
+            let still = shoot_with(style, &mesh, 128, 128, |cb, _| section(cb));
+            let moved = shoot_with(style, &mesh, 128, 128, |cb, _| {
+                section(cb);
+                cb.moved = Some(MovedBodies {
+                    bodies: vec![0],
+                    matrix: matrix.as_mat4(),
+                });
+            });
+            let wanted = shoot_with(style, &mesh, 128, 128, |cb, _| {
+                section(cb);
+                let scene = build_scene(&[&placed], &Highlight::default(), &palette);
+                cb.scene = std::sync::Arc::new(scene);
+            });
+            let (Some(still), Some(moved), Some(wanted)) = (still, moved, wanted) else {
+                return;
+            };
+            let differing = |a: &Image, b: &Image| {
+                let far = |(p, q): (&[u8; 4], &[u8; 4])| (sum(*p) - sum(*q)).abs() > 120;
+                a.px.iter().zip(&b.px).filter(|pair| far(*pair)).count()
+            };
+            let what = format!("{what}, {style:?}, Schnitt {cut}");
+            // Rundung verschiebt höchstens einzelne Linienpunkte.
+            let off = differing(&moved.img, &wanted.img);
+            assert!(off < 20, "{what}: {off} Bildpunkte anders");
+            let away = differing(&moved.img, &still.img);
+            assert!(away > 200, "{what}: nur {away} Bildpunkte bewegt");
         }
     }
 }

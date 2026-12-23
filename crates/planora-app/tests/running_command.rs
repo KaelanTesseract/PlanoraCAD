@@ -33,6 +33,7 @@ const SIZE: Vec2 = vec2(1920.0, 1080.0);
 /// Einfügen, Messen, Prüfen, Skizzenbefehle mit Fenster, Plug-in-Befehle). Spätere Fenster (etwa
 /// die Auswahlwerkzeuge, Tasks 10–14) kommen hier dazu.
 const COMMAND_WINDOWS: &[&str] = &[
+    "move_bodies",
     "boolean",
     "box",
     "cylinder",
@@ -385,6 +386,7 @@ fn cancel_leaves_nothing(rig: &mut Rig, key: &str, before: (usize, usize)) {
         ("edge_picking", s.edge_picking),
         ("marked_edges", !s.marked_edges.is_empty()),
         ("plane_pick", s.plane_pick.is_some()),
+        ("move_preview", s.move_preview.is_some()),
         ("extrude_view_pick", s.extrude_view_pick),
         ("profile_pick", s.profile_pick.is_some()),
         ("insert_preview", s.insert_preview.is_some()),
@@ -453,6 +455,7 @@ fn every_command_window_reports() {
         (Action::BooleanUnion, "boolean"),
         (Action::PlaneOffset, "construct"),
         (Action::Ucs, "ucs"),
+        (Action::MoveCopy, "move_bodies"),
         (Action::Measure, "measure"),
         (Action::CenterOfMass, "center_of_mass"),
         (Action::SectionAnalysis, "section_analysis"),

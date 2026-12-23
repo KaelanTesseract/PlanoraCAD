@@ -22,6 +22,7 @@ use crate::insert::svg_dialog::SvgDialog;
 use crate::install_mode::{self, InstallMode};
 use crate::keymap::overview::{OverviewEvent, OverviewState};
 use crate::keymap::{self, Action};
+use crate::move_dialog::MoveDialog;
 use crate::plane_dialog::PlaneCommand;
 use crate::point_info::PointCommand;
 use crate::project_actions::ProjectsUi;
@@ -3095,6 +3096,28 @@ pub fn open_ucs(ws: &mut Workspace) {
     }
 }
 
+/// Öffnet das Fenster „Verschieben/Kopieren“ (TP 9) mit den gewählten Körpern, wie
+/// [`open_construct`].
+pub fn open_move(ws: &mut Workspace) {
+    let tab = ws.active_tab_mut();
+    if make_room_for_construct(tab) {
+        tab.state.move_dialog = Some(MoveDialog::new(&tab.state));
+    }
+}
+
+/// Fügt die kopierten Körper ein (ein eigener, sofort fertiger Schritt) und öffnet
+/// „Verschieben/Kopieren“ mit den Kopien (Messung O13).
+pub fn paste_bodies(ws: &mut Workspace) {
+    let tab = ws.active_tab_mut();
+    // Einen Fehler zeigt die Statuszeile (`message`).
+    let Ok(copies) = tab.state.paste_bodies() else {
+        return;
+    };
+    if !copies.is_empty() && make_room_for_construct(tab) {
+        tab.state.move_dialog = Some(MoveDialog::after_paste(&tab.state, copies));
+    }
+}
+
 /// Beendet eine offene Skizze und schließt die Fenster, die in der Ansicht wählen; `false`, wenn
 /// sich die Skizze nicht beenden lässt (dann bleibt alles, wie es ist).
 fn make_room_for_construct(tab: &mut crate::workspace::DocTab) -> bool {
@@ -3638,6 +3661,21 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
             run_blend(ws, chamfer);
             ui.close();
         }
+    }
+    // Fusion „Verschieben/Kopieren“ (TP 9).
+    let moving = crate::command_catalog::availability(ws, Action::MoveCopy);
+    if icons::source_entry_keys(
+        ui,
+        icons::IconSource::Hand(icons::HandIcon::MoveCopy),
+        &Action::MoveCopy.label(),
+        &keymap::shortcut_hint(&ws.keymap, Action::MoveCopy),
+        moving.is_ok(),
+    )
+    .on_disabled_hover_text(moving.err().unwrap_or_default())
+    .clicked()
+    {
+        commands::run_action_from(ws, Action::MoveCopy, commands::Origin::Menu);
+        ui.close();
     }
     // Fusion „Entfernen“ (TP 9): nimmt die gewählten Körper mit je einem Schritt weg.
     let remove = crate::command_catalog::availability(ws, Action::RemoveBody);
@@ -4369,11 +4407,22 @@ impl eframe::App for PlanoraApp {
         {
             tab.ucs_dialog = Some(dialog);
         }
+        if let Some(mut dialog) = tab.state.move_dialog.take()
+            && dialog.show(&ctx, &mut tab.state)
+            && tab.state.move_dialog.is_none()
+        {
+            tab.state.move_dialog = Some(dialog);
+        }
         // Ohne Fenster (auch wenn ein anderer Befehl es ohne `finish` schloss) zeigt die
         // Ansicht das bearbeitete Feature wieder und keine Fangpunkte mehr.
         if tab.ucs_dialog.is_none() {
-            tab.state.snap_pick = None;
             tab.state.ucs_grip = None;
+        }
+        if tab.state.move_dialog.is_none() {
+            tab.state.move_preview = None;
+        }
+        if tab.ucs_dialog.is_none() && tab.state.move_dialog.is_none() {
+            tab.state.snap_pick = None;
         }
         if tab.construct_dialog.is_none() && tab.ucs_dialog.is_none() {
             tab.state.construct_editing = None;
@@ -4391,6 +4440,7 @@ impl eframe::App for PlanoraApp {
         // erst danach).
         if tab.construct_dialog.is_none()
             && tab.ucs_dialog.is_none()
+            && tab.state.move_dialog.is_none()
             && tab.dxf_dialog.is_none()
             && tab.svg_dialog.is_none()
             && tab.canvas_dialog.is_none()

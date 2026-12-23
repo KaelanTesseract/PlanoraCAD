@@ -14,6 +14,7 @@ use crate::insert::canvas_dialog::CanvasDialog;
 use crate::insert::dxf_dialog::DxfDialog;
 use crate::insert::svg_dialog::SvgDialog;
 use crate::keymap::Keymap;
+use crate::move_dialog::MoveDialog;
 use crate::parameter_dialog::ParameterDialog;
 use crate::places::{FavoriteChange, Places};
 use crate::state::{AppState, redo_failed, undo_failed};
@@ -1156,14 +1157,18 @@ impl DocTab {
         self.settle_edit_marker();
     }
 
-    /// Schließt die Fenster „Konstruktionsgeometrie“ und „Benutzerkoordinatensystem (BKS)“
-    /// (falls offen) und gibt Ansicht und Browser wieder frei; es bleibt nichts zurück.
+    /// Schließt die Fenster „Konstruktionsgeometrie“, „Benutzerkoordinatensystem (BKS)“ und
+    /// „Verschieben/Kopieren“ (falls offen) und gibt Ansicht und Browser wieder frei; es bleibt
+    /// nichts zurück.
     pub fn close_construct_dialog(&mut self) {
         if self.construct_dialog.take().is_some() {
             ConstructDialog::finish(&mut self.state);
         }
         if self.ucs_dialog.take().is_some() {
             UcsDialog::finish(&mut self.state);
+        }
+        if self.state.move_dialog.take().is_some() {
+            MoveDialog::finish(&mut self.state);
         }
     }
 
@@ -1319,6 +1324,7 @@ impl DocTab {
             || self.drawing_dialog.is_some()
             || s.dimension_dialog.is_some()
             || s.sheet_dialog.is_some()
+            || s.move_dialog.is_some()
             || s.pending_delete.is_some()
             || s.pending_delete_drawing.is_some()
             || s.pending_delete_dimension.is_some()

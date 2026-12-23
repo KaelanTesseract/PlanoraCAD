@@ -367,7 +367,15 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         Action::ImportStep => timed("Import STEP", || app::open_step_import(ws)),
         // Wirkung kommt mit späteren Aufgaben bzw. Teilprojekten (`command_catalog::availability`
         // meldet „noch nicht“); bis dahin tun sie nichts.
-        Action::PressPull | Action::Hole | Action::MoveCopy => {}
+        Action::PressPull | Action::Hole => {}
+        // Fenster „Verschieben/Kopieren“ (TP 9); geht es nicht, steht der Grund als Hinweis da.
+        Action::MoveCopy => match crate::command_catalog::availability(ws, a) {
+            Ok(()) => {
+                app::open_move(ws);
+                track(ws, a);
+            }
+            Err(why) => hint(&mut ws.active_tab_mut().state, &why),
+        },
         // Suchen (Spec §8): Ansicht, Browser oder Zeitleiste, ohne Rückgängig-Schritt; gesperrt
         // (`command_catalog::availability`) ohne Wirkung.
         Action::FindInBrowser | Action::FindInWindow | Action::FindInTimeline => {
@@ -943,9 +951,7 @@ fn body_action(ws: &mut Workspace, a: Action) {
         Action::BodyCopy => {
             state.copy_bodies();
         }
-        Action::BodyPaste => {
-            let _ = state.paste_bodies();
-        }
+        Action::BodyPaste => app::paste_bodies(ws),
         _ => {
             let _ = state.remove_bodies();
         }
@@ -1030,6 +1036,7 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
             .ucs_dialog
             .as_ref()
             .is_some_and(|d| d.editing().is_none()),
+        Action::MoveCopy => tab.state.move_dialog.is_some(),
         Action::CreateSketch => matches!(
             tab.state.pending_pick,
             Some(crate::state::PendingPick::NewSketch)
@@ -1101,6 +1108,12 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
         Action::CreateSphere => matches!(kind, FeatureKind::Sphere { .. }),
         Action::CreateCone => matches!(kind, FeatureKind::Cone { .. }),
         Action::Ucs => matches!(kind, FeatureKind::Ucs(_)),
+        Action::MoveCopy => {
+            matches!(
+                kind,
+                FeatureKind::MoveBodies(_) | FeatureKind::CopyBodies(_)
+            )
+        }
         Action::CreateSketch => matches!(kind, FeatureKind::Sketch(_)),
         _ => false,
     }
