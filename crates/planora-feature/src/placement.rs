@@ -330,9 +330,24 @@ impl BodyMove {
     }
 }
 
-/// Nennt einen fehlenden Körper beim Namen: bei „Verschieben“ und „Entfernen“ immer, bei allen
+/// Nennt einen fehlenden Körper beim Namen: bei „Verschieben“, „Kopieren“ und „Entfernen“ immer, bei allen
 /// anderen Schritten, wenn ihn ein Schritt „Entfernen“ vor `idx` weggenommen hat.
 pub(crate) fn name_missing_body(doc: &Document, idx: usize, e: FeatureError) -> FeatureError {
+    let always = matches!(
+        doc.features[idx].kind,
+        FeatureKind::MoveBodies(_) | FeatureKind::CopyBodies(_) | FeatureKind::RemoveBody { .. }
+    );
+    name_body_missing_at(doc, idx, always, e)
+}
+
+/// Wie [`name_missing_body`] für eine Stelle der Zeitleiste, an der noch kein Schritt stehen muss;
+/// `always`: auch ohne „Entfernen“ davor.
+pub(crate) fn name_body_missing_at(
+    doc: &Document,
+    idx: usize,
+    always: bool,
+    e: FeatureError,
+) -> FeatureError {
     let FeatureError::BodyNotFound { feature, index } = e else {
         return e;
     };
@@ -354,11 +369,10 @@ pub(crate) fn name_missing_body(doc: &Document, idx: usize, e: FeatureError) -> 
             step = f.name.as_str()
         ));
     }
-    match &doc.features[idx].kind {
-        FeatureKind::MoveBodies(_) | FeatureKind::RemoveBody { .. } => {
-            FeatureError::InvalidInput(tr!("move-error-body-missing", name = name))
-        }
-        _ => e,
+    if always {
+        FeatureError::InvalidInput(tr!("move-error-body-missing", name = name))
+    } else {
+        e
     }
 }
 

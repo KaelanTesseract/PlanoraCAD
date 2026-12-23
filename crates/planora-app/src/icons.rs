@@ -707,7 +707,7 @@ impl FeatureIcon {
             K::Revolve { .. } => FeatureIcon::Body(BodyKind::Revolution),
             K::Boolean { .. } => FeatureIcon::Body(BodyKind::Combined),
             K::Move { .. } | K::MoveBodies(_) => FeatureIcon::Move,
-            K::RemoveBody { .. } => FeatureIcon::Body(BodyKind::Combined),
+            K::CopyBodies(_) | K::RemoveBody { .. } => FeatureIcon::Body(BodyKind::Combined),
             K::Verrunden { art, .. } => FeatureIcon::for_blend(art.is_chamfer()),
             K::MeshBody { .. } => FeatureIcon::Body(BodyKind::Mesh),
             K::StepBody { .. } => FeatureIcon::Body(BodyKind::Step),

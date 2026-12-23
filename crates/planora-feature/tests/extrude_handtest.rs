@@ -142,6 +142,99 @@ fn top_of(e: FeatureId, at: DVec3) -> FaceRef {
     }
 }
 
+/// Quader daneben, bewegt mit `motion`.
+fn move_far_box(d: &mut Document, motion: Motion) -> FeatureId {
+    let size = DVec3::ONE;
+    let origin = DVec3::splat(100.0);
+    let feature = d
+        .add_feature("Quader", FeatureKind::Box { size, origin })
+        .unwrap();
+    let bodies = vec![BodyRef { feature, index: 0 }];
+    let m = d
+        .add_feature(
+            "Verschieben",
+            FeatureKind::MoveBodies(BodyMove { bodies, motion }),
+        )
+        .unwrap();
+    assert_eq!(d.feature(m).unwrap().status, FeatureStatus::Ok);
+    m
+}
+
+/// Stellt die Extrusion `e` auf das Profil `p` um.
+fn switch_profile(d: &mut Document, e: FeatureId, p: &ProfileRef) {
+    d.update(e, |k| {
+        if let FeatureKind::Extrude { profiles, .. } = k {
+            *profiles = ProfileSel::Refs(vec![p.clone()]);
+        }
+    })
+    .unwrap();
+}
+
+/// Drehung um eine Körperkante: Die Kante des Rings ist nach dem Wechsel auf das Innenteil weg.
+#[test]
+fn profile_change_never_moves_a_rotation_edge() {
+    let (mut d, s, [ring, _, inner]) = nested();
+    let sel = ProfileSel::Refs(vec![ring]);
+    let r = extrude(&mut d, "Ring", s, sel, 10.0, 0.0, None);
+    let body = one_body(&d, r);
+    let id = body
+        .edges
+        .iter()
+        .find(|(_, e)| {
+            let (a, b) = (body.vertices[e.start].point, body.vertices[e.end].point);
+            a.z == 10.0 && b.z == 10.0
+        })
+        .unwrap()
+        .0;
+    let edge = EdgeRef::from_edge(body, id, &Tolerance::default()).unwrap();
+    let motion = Motion::Rotate {
+        axis: LineRef::Axis(planes::AxisRef::Edge(edge.clone())),
+        angle_deg: 30.0,
+    };
+    let m = move_far_box(&mut d, motion);
+    switch_profile(&mut d, r, &inner);
+    let lost = FeatureError::EdgeNotFound {
+        a: edge.a.role,
+        b: edge.b.role,
+    };
+    assert_error(&d, m, &lost.to_string());
+}
+
+/// Drehung um eine Drehfläche: Der Mantel des einen Zylinders wird nie still der des anderen.
+#[test]
+fn profile_change_never_moves_a_revolved_face() {
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    for x in [0.0, 40.0] {
+        let center = sk.add_point(x, 0.0).unwrap();
+        sk.add_circle(center, 5.0).unwrap();
+    }
+    let refs = sk.profiles().refs;
+    let mut d = Document::new();
+    let s = add_sketch(&mut d, sk);
+    let sel = ProfileSel::Refs(vec![refs[0].clone()]);
+    let r = extrude(&mut d, "Zylinder", s, sel, 10.0, 0.0, None);
+    let body = one_body(&d, r);
+    let id = body
+        .faces
+        .iter()
+        .find(|(_, f)| f.tag.as_ref().unwrap().role.starts_with("Wand"))
+        .unwrap()
+        .0;
+    let face = FaceRef::from_face(body, id, &Tolerance::default()).unwrap();
+    let motion = Motion::Rotate {
+        axis: LineRef::Revolved(face.clone()),
+        angle_deg: 30.0,
+    };
+    let m = move_far_box(&mut d, motion);
+    switch_profile(&mut d, r, &refs[1]);
+    let dropped = tr!(
+        "feature-err-face-profile-dropped",
+        role = face.role,
+        origin = r.0.to_string()
+    );
+    assert_error(&d, m, &dropped);
+}
+
 /// Auch die Bezüge einer Bewegung (TP 9) wandern nie still auf ein anderes Profil.
 #[test]
 fn profile_change_never_moves_a_motion_reference() {
@@ -174,29 +267,9 @@ fn profile_change_never_moves_a_motion_reference() {
         let (mut d, s, [ring, _, inner]) = nested();
         let sel = |p: &ProfileRef| ProfileSel::Refs(vec![p.clone()]);
         let r = extrude(&mut d, "Ring", s, sel(&ring), 10.0, 0.0, None);
-        let size = DVec3::ONE;
-        let origin = DVec3::splat(100.0);
-        let b = d
-            .add_feature("Quader", FeatureKind::Box { size, origin })
-            .unwrap();
-        let bodies = vec![BodyRef {
-            feature: b,
-            index: 0,
-        }];
         let motion = motion(r);
-        let m = d
-            .add_feature(
-                "Verschieben",
-                FeatureKind::MoveBodies(BodyMove { bodies, motion }),
-            )
-            .unwrap();
-        assert_eq!(d.feature(m).unwrap().status, FeatureStatus::Ok);
-        d.update(r, |k| {
-            if let FeatureKind::Extrude { profiles, .. } = k {
-                *profiles = sel(&inner);
-            }
-        })
-        .unwrap();
+        let m = move_far_box(&mut d, motion);
+        switch_profile(&mut d, r, &inner);
         let dropped = tr!(
             "feature-err-face-profile-dropped",
             role = "Deckel",

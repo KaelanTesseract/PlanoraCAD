@@ -4,6 +4,7 @@
 mod analyses;
 mod appearances;
 pub mod axes;
+pub mod body_copy;
 mod body_extent;
 pub mod canvas;
 pub mod clipboard;
@@ -83,6 +84,7 @@ pub use axes::{
     TWO_POINTS_AXIS_OVERHANG, UCS_AXIS_SPAN_MM, compute_axis, construction_axis_before,
     display_segment, origin_axis_segment, ucs_axis_segment,
 };
+pub use body_copy::{BodyCopy, CopyItem};
 pub use body_extent::{BodyExtent, extent_of};
 pub use canvas::{
     CanvasBase, CanvasFeature, CanvasImage, ImageId, MAX_CANVAS_OPACITY, MAX_CANVAS_SCALE,

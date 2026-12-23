@@ -199,6 +199,54 @@ fn rename_goes_through_the_feature() {
     assert!(s.rename_feature(a, "  ").is_err());
 }
 
+/// Ein Kopierschritt mit zwei Kopien (TP 9): Umbenennen trifft nur die gewählte.
+#[test]
+fn renaming_a_copy_leaves_its_step_and_the_other_copy() {
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(4.0)).unwrap();
+    s.create_cylinder(1.0, 4.0).unwrap();
+    let bodies: Vec<_> = s.bodies.iter().map(|b| b.source).collect();
+    let step = s.document.add_body_copy(&bodies).unwrap();
+    s.refresh();
+    let names = |s: &AppState| -> Vec<String> { s.bodies.iter().map(|b| b.name.clone()).collect() };
+    assert_eq!(
+        names(&s),
+        ["Quader 1", "Zylinder 1", "Quader 1 (1)", "Zylinder 1 (1)"]
+    );
+    let step_name = s.document.feature(step).unwrap().name.clone();
+    let before = s.document.snapshot();
+
+    s.rename_body(3, "Bolzen").unwrap();
+    assert_eq!(
+        names(&s),
+        ["Quader 1", "Zylinder 1", "Quader 1 (1)", "Bolzen"]
+    );
+    let after = s.document.snapshot();
+    assert_eq!(
+        planora_app::undo_labels::describe_change(&before, &after),
+        planora_i18n::tr!("undo-rename")
+    );
+
+    // Über das Fenster „Umbenennen“; ein leerer Name lässt es offen.
+    s.rename_draft = Some((step, " ".into()));
+    s.rename_copy = Some(s.bodies[2].source);
+    assert!(planora_app::browser::apply_rename(&mut s).is_err());
+    assert_eq!(s.rename_copy, Some(s.bodies[2].source));
+    s.rename_draft = Some((step, "Klotz".into()));
+    planora_app::browser::apply_rename(&mut s).unwrap();
+    assert_eq!(names(&s), ["Quader 1", "Zylinder 1", "Klotz", "Bolzen"]);
+    assert_eq!(s.document.feature(step).unwrap().name, step_name);
+
+    // Ein übrig gebliebener Körper zählt nicht für das Umbenennen eines anderen Schritts.
+    s.rename_copy = Some(s.bodies[2].source);
+    s.rename_draft = Some((s.bodies[0].source.feature, "Platte".into()));
+    planora_app::browser::apply_rename(&mut s).unwrap();
+    assert_eq!(names(&s), ["Platte", "Zylinder 1", "Klotz", "Bolzen"]);
+
+    s.rename_body(0, "Quader").unwrap();
+    assert_eq!(names(&s)[0], "Quader");
+}
+
 // Zusätzliche Tests (über den Brief hinaus).
 
 #[test]

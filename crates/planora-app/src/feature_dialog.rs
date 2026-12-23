@@ -303,6 +303,7 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         | FeatureKind::StepBody { .. }
         | FeatureKind::PluginBody(_)
         | FeatureKind::MoveBodies(_)
+        | FeatureKind::CopyBodies(_)
         | FeatureKind::RemoveBody { .. }
         | FeatureKind::Plane(_)
         | FeatureKind::Axis(_)
@@ -325,8 +326,10 @@ impl FeatureDialog {
                 | FeatureKind::MeshBody { .. }
                 | FeatureKind::StepBody { .. }
                 | FeatureKind::PluginBody(_)
-                // „Verschieben“ bekommt ein eigenes Fenster (TP 9); „Entfernen“ hat keine Felder.
+                // „Verschieben“ bekommt ein eigenes Fenster (TP 9); „Kopieren“ und „Entfernen“ haben
+                // keine Felder.
                 | FeatureKind::MoveBodies(_)
+                | FeatureKind::CopyBodies(_)
                 | FeatureKind::RemoveBody { .. }
                 | FeatureKind::Plane(_)
                 // Konstruktionsachsen haben ein eigenes Fenster (axis_dialog.rs).

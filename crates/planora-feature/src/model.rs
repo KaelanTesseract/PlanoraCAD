@@ -650,6 +650,9 @@ pub enum FeatureKind {
     },
     /// Körper bewegen (TP 9): ersetzt jeden Körper; Ergebnis `i` gehört zu `bodies[i]`.
     MoveBodies(crate::placement::BodyMove),
+    /// Körper kopieren/einfügen (TP 9): Ergebnis `i` ist die Kopie von `items[i]`; die Originale
+    /// bleiben stehen.
+    CopyBodies(crate::body_copy::BodyCopy),
     /// Körper entfernen (TP 9): verbraucht den Körper und erzeugt keinen.
     RemoveBody {
         body: BodyRef,
@@ -703,6 +706,7 @@ impl FeatureKind {
             FeatureKind::Revolve { .. } => tr!("feature-label-revolve"),
             FeatureKind::Boolean { .. } => tr!("feature-label-boolean"),
             FeatureKind::Move { .. } | FeatureKind::MoveBodies(_) => tr!("feature-label-move"),
+            FeatureKind::CopyBodies(_) => tr!("feature-label-copy-bodies"),
             FeatureKind::RemoveBody { .. } => tr!("feature-label-remove-body"),
             FeatureKind::Verrunden { art, .. } => art.label(),
             FeatureKind::MeshBody { .. } => tr!("feature-label-mesh"),
@@ -768,6 +772,7 @@ impl FeatureKind {
             FeatureKind::Move { body, .. } | FeatureKind::RemoveBody { body } => {
                 vec![body.feature]
             }
+            FeatureKind::CopyBodies(c) => c.bodies().map(|b| b.feature).collect(),
             FeatureKind::MoveBodies(m) => {
                 let mut d = m.motion.dependencies();
                 d.extend(m.bodies.iter().map(|b| b.feature));
@@ -846,6 +851,7 @@ impl FeatureKind {
             | FeatureKind::Cone { .. }
             | FeatureKind::Extrude { .. }
             | FeatureKind::Revolve { .. }
+            | FeatureKind::CopyBodies(_)
             | FeatureKind::MeshBody { .. }
             | FeatureKind::StepBody { .. }
             | FeatureKind::PluginBody(_)
@@ -858,7 +864,8 @@ impl FeatureKind {
     }
 
     /// Der Körper, dessen Name und Kennung das Ergebnis `index` trägt (Verschieben, Verrunden).
-    /// `None`, wenn die Art keinen Körper unverändert fortführt; Boolesche Operationen und
+    /// `None`, wenn die Art keinen Körper unverändert fortführt (auch eine Kopie ist ein neuer
+    /// Körper); Boolesche Operationen und
     /// Operationen von Extrusion und Drehung haben eigene Regeln ([`Document::body_key`]).
     pub fn carried_body(&self, index: usize) -> Option<BodyRef> {
         match self {
@@ -872,6 +879,7 @@ impl FeatureKind {
             | FeatureKind::Extrude { .. }
             | FeatureKind::Revolve { .. }
             | FeatureKind::Boolean { .. }
+            | FeatureKind::CopyBodies(_)
             | FeatureKind::RemoveBody { .. }
             | FeatureKind::MeshBody { .. }
             | FeatureKind::StepBody { .. }

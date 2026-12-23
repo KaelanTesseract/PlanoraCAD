@@ -2928,6 +2928,7 @@ feature-label-axis = Achse
 feature-label-point = Punkt
 feature-label-boolean = Kombinieren
 feature-label-move = Verschieben
+feature-label-copy-bodies = Körper kopieren/einfügen
 feature-label-remove-body = Körper entfernen
 feature-label-mesh = Netz-Körper
 feature-label-chamfer = Fase

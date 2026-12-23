@@ -236,6 +236,7 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
         // Leinwand über das Fenster und Kalibrieren).
         FeatureKind::Sketch(_)
         | FeatureKind::Boolean { .. }
+        | FeatureKind::CopyBodies(_)
         | FeatureKind::RemoveBody { .. }
         | FeatureKind::StepBody { .. }
         | FeatureKind::PluginBody(_)

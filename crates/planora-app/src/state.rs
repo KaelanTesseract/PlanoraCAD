@@ -487,6 +487,9 @@ pub struct AppState {
     pub pending_delete: Option<crate::browser::DeletePlan>,
     /// Offenes Fenster „Umbenennen“: Feature und Entwurf des Namens.
     pub rename_draft: Option<(FeatureId, String)>,
+    /// Gilt `rename_draft` einem kopierten Körper (TP 9), dieser: Seinen Namen trägt nicht der
+    /// Schritt, der mehrere Kopien haben kann.
+    pub rename_copy: Option<BodyRef>,
     /// Offenes Fenster „Umbenennen“ einer Skizzengruppe (Skizzen 11b): Gruppe und Entwurf.
     pub group_rename_draft: Option<(planora_feature::SketchGroupId, String)>,
     /// Offene Rückfrage „Zeichnung oder Ansicht löschen“ aus dem Abschnitt „Zeichnungen“.
@@ -1739,6 +1742,7 @@ impl AppState {
             model_pick: None,
             pending_delete: None,
             rename_draft: None,
+            rename_copy: None,
             group_rename_draft: None,
             pending_delete_drawing: None,
             rename_drawing_draft: None,
@@ -3730,7 +3734,27 @@ impl AppState {
 
     /// Benennt ein Feature um (leere Namen sind ungültig) und aktualisiert die Körpernamen.
     pub fn rename_feature(&mut self, id: FeatureId, name: &str) -> Result<(), String> {
-        match self.document.rename(id, name) {
+        let renamed = self.document.rename(id, name);
+        self.show_new_names(renamed)
+    }
+
+    /// Benennt den Körper `index` um: eine Kopie selbst, sonst das Feature, das den Namen trägt.
+    pub fn rename_body(&mut self, index: usize, name: &str) -> Result<(), String> {
+        let Some(r) = self.bodies.get(index).map(|b| b.source) else {
+            return self.fail(tr!("state-body-not-found"));
+        };
+        self.rename_body_ref(r, name)
+    }
+
+    /// Wie [`AppState::rename_body`] für einen Körper, der nicht sichtbar sein muss.
+    pub fn rename_body_ref(&mut self, r: BodyRef, name: &str) -> Result<(), String> {
+        let renamed = self.document.rename_body(r, name);
+        self.show_new_names(renamed)
+    }
+
+    /// Nach einem Umbenennen: die Körpernamen nachziehen oder den Fehler melden.
+    fn show_new_names(&mut self, renamed: Result<(), FeatureError>) -> Result<(), String> {
+        match renamed {
             Ok(()) => {
                 for i in 0..self.bodies.len() {
                     if let Some(n) = self.document.body_display_name(self.bodies[i].source) {

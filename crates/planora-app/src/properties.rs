@@ -671,6 +671,10 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
             .iter()
             .map(|b| (tr!("props-body"), state.body_ref_name(*b)))
             .collect(),
+        FeatureKind::CopyBodies(c) => c
+            .bodies()
+            .map(|b| (tr!("props-body"), state.body_ref_name(b)))
+            .collect(),
         FeatureKind::RemoveBody { body } => vec![(tr!("props-body"), state.body_ref_name(*body))],
         FeatureKind::Move { body, delta } => vec![
             (tr!("props-body"), state.body_ref_name(*body)),
@@ -1051,7 +1055,7 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
     {
         let body = &state.bodies[index];
         ui.label(tr!("props-name"));
-        // Der Name gehört dem erzeugenden Feature.
+        // Der Name gehört dem erzeugenden Feature, bei einer Kopie ihr selbst.
         renamed = name_field(ui, state.naming_feature(index), &body.name);
         ui.add_space(6.0);
         // STEP-Körper (auch verschoben): Art, Angaben zur Form und bei grober Datei die Warnung.
@@ -1194,8 +1198,8 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
 
     // Erst nach dem Zeichnen anwenden, wenn der Körper nicht mehr geliehen ist. Fehler legt
     // `AppState` in `message` ab.
-    if let (Some(name), Some(id)) = (renamed, state.naming_feature(index)) {
-        let _ = state.rename_feature(id, &name);
+    if let Some(name) = renamed {
+        let _ = state.rename_body(index, &name);
     }
     if let Some((creator, edit)) = look {
         let _ = crate::plugin_look::apply_look(state, creator, edit);

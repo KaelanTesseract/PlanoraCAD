@@ -353,7 +353,7 @@ impl Document {
         let refers = |k: &FeatureKind| {
             let mut k = k.clone();
             let mut hit = false;
-            for_each_face_ref(&mut k, &mut |r| hit |= r.origin == id.0);
+            for_each_face_ref(&mut k, &mut |r| hit |= self.original_on(r, id).is_some());
             hit
         };
         if !self.features.iter().skip(idx + 1).any(|g| refers(&g.kind)) {
@@ -376,13 +376,17 @@ impl Document {
             for_each_face_ref(&mut kind, &mut |r| {
                 let this = n;
                 n += 1;
-                if r.origin != id.0 || strip_dropped(&r.role).1 {
+                if strip_dropped(&r.role).1 {
                     return;
                 }
-                let Ok(before) = resolve_face(&old_refs, r, &tol) else {
+                // Auch die Fläche einer Kopie kommt aus dem Werkzeugkörper ihres Originals.
+                let Some(r) = self.original_on(r, id) else {
                     return;
                 };
-                let kept = resolve_face(&new_refs, r, &tol).is_ok_and(|after| {
+                let Ok(before) = resolve_face(&old_refs, &r, &tol) else {
+                    return;
+                };
+                let kept = resolve_face(&new_refs, &r, &tol).is_ok_and(|after| {
                     same_tool(old_refs[before.body], new_refs[after.body], tol.linear)
                 });
                 if !kept {

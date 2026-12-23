@@ -56,10 +56,13 @@ impl Document {
     }
 
     /// Anzeigename eines Körpers: der Name des Features, das ihn ursprünglich erzeugt hat (mit
-    /// laufender Nummer, wenn es mehrere Körper erzeugt).
+    /// laufender Nummer, wenn es mehrere Körper erzeugt); bei einer Kopie ihr gespeicherter Name.
     pub fn body_display_name(&self, r: BodyRef) -> Option<String> {
         let r = self.naming_origin(r);
         let f = self.feature(r.feature)?;
+        if let FeatureKind::CopyBodies(c) = &f.kind {
+            return c.items.get(r.index).map(|i| i.name.clone());
+        }
         let several = r.index > 0
             || self
                 .body(BodyRef {

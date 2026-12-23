@@ -26,6 +26,7 @@ use planora_exchange::{
     MAX_IMAGES_TOTAL_BYTES, probe_image,
 };
 use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature};
+use planora_feature::body_copy::{BodyCopy, CopyItem};
 use planora_feature::placement::{BodyMove, LineRef, Motion, Space};
 use planora_feature::planes::{
     AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PlaneFeature, PlaneSize, PointRef,
@@ -2428,6 +2429,16 @@ fn kind_to(
             koerper: m.bodies.iter().map(body_to).collect(),
             bewegung: Box::new(motion_to(&m.motion)),
         },
+        FeatureKind::CopyBodies(c) => KindDto::KoerperKopieren {
+            kopien: c
+                .items
+                .iter()
+                .map(|i| KopieDto {
+                    koerper: body_to(&i.body),
+                    name: i.name.clone(),
+                })
+                .collect(),
+        },
         FeatureKind::RemoveBody { body } => KindDto::KoerperEntfernen {
             koerper: body_to(body),
         },
@@ -4640,6 +4651,15 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
         KindDto::KoerperVerschieben { koerper, bewegung } => FeatureKind::MoveBodies(BodyMove {
             bodies: koerper.iter().map(body_from).collect(),
             motion: motion_from(origin, name, bewegung)?,
+        }),
+        KindDto::KoerperKopieren { kopien } => FeatureKind::CopyBodies(BodyCopy {
+            items: kopien
+                .iter()
+                .map(|k| CopyItem {
+                    body: body_from(&k.koerper),
+                    name: k.name.clone(),
+                })
+                .collect(),
         }),
         KindDto::KoerperEntfernen { koerper } => FeatureKind::RemoveBody {
             body: body_from(koerper),

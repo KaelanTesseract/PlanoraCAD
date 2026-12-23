@@ -3117,6 +3117,10 @@ pub enum KindDto {
         koerper: Vec<BodyRefDto>,
         bewegung: Box<BewegungDto>,
     },
+    /// Körper kopieren/einfügen (ab Format 44, TP 9).
+    KoerperKopieren {
+        kopien: Vec<KopieDto>,
+    },
     /// Körper entfernen (ab Format 44, TP 9).
     KoerperEntfernen {
         koerper: BodyRefDto,
@@ -3151,6 +3155,13 @@ pub enum KindDto {
     Leinwand(Box<LeinwandDto>),
     /// Körper eines Plug-ins (ab Format 26, Plug-ins Etappe 6).
     PluginKoerper(Box<PluginKoerperDto>),
+}
+
+/// Ein kopierter Körper (ab Format 44): Original und fester Name der Kopie.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct KopieDto {
+    pub koerper: BodyRefDto,
+    pub name: String,
 }
 
 /// Körper eines Plug-ins (ab Format 26): Besitzer, Bauanleitung, Eigenschaften und `params`.

@@ -482,6 +482,12 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
             (FeatureKind::Sketch(bs), FeatureKind::Sketch(as_)) if bs.plane != as_.plane => {
                 tr!("undo-sketch-redefine-plane")
             }
+            // Nur der Name einer Kopie geändert (`Document::rename_body`).
+            (FeatureKind::CopyBodies(b), FeatureKind::CopyBodies(a))
+                if b.bodies().eq(a.bodies()) =>
+            {
+                tr!("undo-rename")
+            }
             (_, kind) => match kind {
                 FeatureKind::Move { .. }
                 | FeatureKind::MoveBodies(_)
@@ -516,6 +522,7 @@ fn created_label(kind: &FeatureKind) -> String {
             BoolOp::Intersection => tr!("undo-intersect"),
         },
         FeatureKind::Move { .. } | FeatureKind::MoveBodies(_) => tr!("undo-move"),
+        FeatureKind::CopyBodies(_) => tr!("feature-label-copy-bodies"),
         FeatureKind::RemoveBody { .. } => tr!("feature-label-remove-body"),
         FeatureKind::Verrunden { art, .. } => {
             if art.is_chamfer() {

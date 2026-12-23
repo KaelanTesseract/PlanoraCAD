@@ -448,6 +448,7 @@ impl Document {
             FeatureKind::Boolean { .. }
             | FeatureKind::Move { .. }
             | FeatureKind::MoveBodies(_)
+            | FeatureKind::CopyBodies(_)
             | FeatureKind::RemoveBody { .. }
             | FeatureKind::Verrunden { .. } => true,
             FeatureKind::Sketch(s) => {

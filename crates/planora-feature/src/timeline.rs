@@ -169,7 +169,9 @@ impl Document {
     ///
     /// „Entfernen“ verbraucht einen Körper, ohne selbst Spitze zu werden. Darum zählt es nur, wenn
     /// es wirkt (vor dem Marker, ohne Fehler), und ein Schritt mit mehreren Körpern ist auch dann
-    /// Spitze, wenn einer davon übrig ist und in keiner Kette einer anderen Spitze liegt.
+    /// Spitze, wenn einer davon übrig ist und in keine andere Spitze mündet
+    /// ([`Document::body_line`]). Eine Kopie oder ein Körper aus einer Skizze auf seiner Fläche
+    /// führt ihn nicht fort.
     pub fn body_tips(&self) -> Vec<FeatureId> {
         let consumed: HashSet<BodyRef> = self
             .features
@@ -204,12 +206,13 @@ impl Document {
             .map(|f| f.id)
             .collect();
         if !left_over.is_empty() {
+            let pos = self.position_map();
             let mut covered: HashSet<FeatureId> =
-                tips.iter().flat_map(|t| self.chain(*t)).collect();
+                tips.iter().flat_map(|t| self.body_line(*t, &pos)).collect();
             // Von hinten: Der späteste Schritt deckt seine Vorgänger mit ab.
             for id in left_over.into_iter().rev() {
                 if !covered.contains(&id) {
-                    covered.extend(self.chain(id));
+                    covered.extend(self.body_line(id, &pos));
                     tips.insert(id);
                 }
             }
@@ -273,8 +276,9 @@ impl Document {
     /// Verschieben und Verrunden je Körper das Ergebnis, das ihn fortführt
     /// ([`FeatureKind::carried_body`]), sonst `BodyRef { feature: N, index: 0 }`: bei
     /// Vereinigen für das Ziel und – nur bei [`BoolOp::Union`] – für das Werkzeug; sonst ist das
-    /// Werkzeug weg und Verbraucher dahinter werden rot wie in Fusion. Umgeschrieben werden nur
-    /// Verbraucher (Vereinigen, Verschieben, Verrunden); Leser (Skizze auf Fläche, Ebene an
+    /// Werkzeug weg und Verbraucher dahinter werden rot wie in Fusion. Eine Kopie verbraucht
+    /// nichts und bekommt darum nie einen Bezug ab. Umgeschrieben werden nur Verbraucher
+    /// (Vereinigen, Verschieben, Verrunden) und Kopien; Leser (Skizze auf Fläche, Ebene an
     /// Körper, Leinwand auf Fläche, Kopierquellen) tragen `FaceRef`/`EdgeRef` mit `origin` und
     /// finden ihre Fläche über die sichtbaren Körper an ihrer Stelle, folgen also von selbst.
     pub(crate) fn rewire_consumers(&mut self, new_idx: usize) -> Vec<FeatureId> {
@@ -633,6 +637,8 @@ impl Document {
                     read.extend(consumed);
                     read
                 }
+                // Eine Kopie liest ihre Originale nur.
+                FeatureKind::CopyBodies(c) => c.bodies().collect(),
                 kind if kind.combines_bodies() => consumed,
                 kind if Document::reads_visible(kind) => read_through(kind.all_dependencies()),
                 _ => Vec::new(),
@@ -707,7 +713,8 @@ fn violations(facts: &OrderFacts, order: &[FeatureId]) -> BTreeSet<Violation> {
 }
 
 /// Die Körperbezüge (`BodyRef`) einer Art zum Umschreiben; dieselben wie in
-/// [`FeatureKind::consumed_bodies`], bei der Extrusion die feste Liste der Beteiligten.
+/// [`FeatureKind::consumed_bodies`], beim Kopieren die Originale und bei der Extrusion die feste
+/// Liste der Beteiligten.
 /// Vollständig ausgeschrieben, damit eine neue Art mit Körperbezug hier auffällt. Bei „Neuer
 /// Körper“ zählt eine gespeicherte Liste nicht (inaktiv, wie in `dependencies`; TP 5c M3).
 pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
@@ -717,6 +724,7 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
         | FeatureKind::Verrunden { body, .. }
         | FeatureKind::RemoveBody { body } => vec![body],
         FeatureKind::MoveBodies(m) => m.bodies.iter_mut().collect(),
+        FeatureKind::CopyBodies(c) => c.items.iter_mut().map(|i| &mut i.body).collect(),
         FeatureKind::Extrude {
             options: Some(o), ..
         } if o.op != crate::extrude_options::BodyOp::NewBody => match &mut o.participants {
@@ -755,6 +763,7 @@ pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
         | FeatureKind::Verrunden { body, .. }
         | FeatureKind::RemoveBody { body } => vec![*body],
         FeatureKind::MoveBodies(m) => m.bodies.clone(),
+        FeatureKind::CopyBodies(c) => c.bodies().collect(),
         FeatureKind::Extrude {
             options: Some(o), ..
         } if o.op != crate::extrude_options::BodyOp::NewBody => match &o.participants {

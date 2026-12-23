@@ -2945,6 +2945,7 @@ feature-label-axis = Axis
 feature-label-point = Point
 feature-label-boolean = Combine
 feature-label-move = Move
+feature-label-copy-bodies = Copy/Paste Bodies
 feature-label-remove-body = Remove Body
 feature-label-mesh = Mesh body
 feature-label-chamfer = Chamfer

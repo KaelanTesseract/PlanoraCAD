@@ -409,13 +409,20 @@ pub fn apply_rename(state: &mut AppState) -> Result<(), String> {
     let Some((id, name)) = state.rename_draft.take() else {
         return Ok(());
     };
-    match state.rename_feature(id, name.trim()) {
+    // Ein Rest aus einem abgebrochenen Fenster gilt nie einem anderen Schritt.
+    let copy = state.rename_copy.take().filter(|r| r.feature == id);
+    let renamed = match copy {
+        Some(r) => state.rename_body_ref(r, name.trim()),
+        None => state.rename_feature(id, name.trim()),
+    };
+    match renamed {
         Ok(()) => {
             state.message = None;
             Ok(())
         }
         Err(e) => {
             state.rename_draft = Some((id, name));
+            state.rename_copy = copy;
             Err(e)
         }
     }
@@ -662,6 +669,8 @@ enum Action {
     Fold(Folder),
     Edit(FeatureId),
     Rename(FeatureId),
+    /// Einen kopierten Körper umbenennen (nicht seinen Schritt).
+    RenameCopy(BodyRef),
     ToggleSuppress(FeatureId),
     Extrude(FeatureId),
     Revolve(FeatureId),
@@ -800,6 +809,8 @@ struct BodyRow {
     /// Ursprung des Körpers (das Feature, das ihn erzeugt hat): Ziel von Bearbeiten,
     /// Umbenennen, Unterdrücken und Löschen.
     target: FeatureId,
+    /// Ist der Körper eine Kopie (TP 9), ihr Platz im Kopierschritt: Umbenennen gilt nur ihr.
+    copy: Option<BodyRef>,
     /// Das Feature, das den Körper angelegt hat ([`planora_feature::Document::body_creator`],
     /// folgt auch Booleschen Operationen): die Körper-Kennung der Plug-ins (Festlegung 2).
     creator: FeatureId,
@@ -880,9 +891,14 @@ fn body_rows(state: &AppState, dark: bool) -> Vec<BodyRow> {
                 folder: crate::plugin_look::folder_of(b).map(str::to_string),
                 hint: crate::plugin_look::missing_hint(state, b),
             });
+            let copy = doc
+                .feature(target)
+                .is_some_and(|f| matches!(f.kind, FeatureKind::CopyBodies(_)))
+                .then(|| doc.naming_origin(r));
             rows.push(BodyRow {
                 tip,
                 target,
+                copy,
                 creator,
                 index,
                 name,
@@ -1863,8 +1879,12 @@ fn body_row(
     let target = r.target;
     let suppressed = r.suppressed;
     let tip = r.tip;
+    let copy = r.copy;
     resp.context_menu(|ui| {
         feature_menu(ui, action, target, suppressed, None);
+        if let (Some(Action::Rename(_)), Some(copy)) = (&*action, copy) {
+            *action = Some(Action::RenameCopy(copy));
+        }
         // TP 8 E3: „Isolieren“, beim isolierten Körper „Isolierung aufheben“ (wie Fusion).
         if let Some(j) = r.index {
             isolate_entry(ui, state, action, j, chosen);
@@ -4292,7 +4312,12 @@ fn run(state: &mut AppState, action: Action) {
         Action::Rename(id) => {
             if let Some(f) = state.document.feature(id) {
                 state.rename_draft = Some((id, f.name.clone()));
+                state.rename_copy = None;
             }
+        }
+        Action::RenameCopy(r) => {
+            state.rename_draft = Some((r.feature, state.body_ref_name(r)));
+            state.rename_copy = Some(r);
         }
         Action::ToggleSuppress(id) => {
             let _ = toggle_suppress(state, id);

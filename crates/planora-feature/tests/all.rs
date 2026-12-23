@@ -22,6 +22,8 @@ mod axis_segment_rule;
 mod balloons;
 #[path = "blend_features.rs"]
 mod blend_features;
+#[path = "body_copy.rs"]
+mod body_copy;
 #[path = "body_moves.rs"]
 mod body_moves;
 #[path = "canvas.rs"]
