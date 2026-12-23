@@ -740,7 +740,9 @@ fn a_section_cap_covers_what_is_behind_it() {
             // Unter der Deckfläche (z = 1) liegt der Prüfpunkt auf demselben Sehstrahl.
             let mut probe = Vec3::ZERO;
             let point = |cam: &OrbitCamera| {
-                let on_cap = Vec3::new(1.0, 1.0, 1.0);
+                // Nicht die Mitte: Dort läuft die hintere Würfelkante, die im Drahtkörper zu
+                // sehen ist, je nach Grafikweg (DX12, WARP) einen Bildpunkt daneben vorbei.
+                let on_cap = Vec3::new(1.3, 1.3, 1.0);
                 let dir = (on_cap - cam.eye()).normalize();
                 (on_cap, on_cap + dir * ((z - 1.0) / dir.z))
             };
