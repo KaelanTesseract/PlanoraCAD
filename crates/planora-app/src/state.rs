@@ -8519,6 +8519,7 @@ impl AppState {
                 (f, pos, r, key)
             })
             .collect();
+        let refs_before: Vec<(FeatureId, Vec<BodyRef>)> = later_refs(&self.document, id).collect();
         self.message = None;
         if let Err(e) =
             self.document
@@ -8538,6 +8539,16 @@ impl AppState {
             .take_while(|&index| doc.body(BodyRef { feature: id, index }).is_some())
             .count();
         let has_key = |r: BodyRef, key| doc.body(r).is_some() && doc.body_key(r) == key;
+        // Herausgenommene Körper liegen wieder frei vor dem Schritt.
+        let free = doc.visible_bodies_before(id);
+        let waiting = |f| {
+            doc.feature(f).is_some_and(|f| {
+                matches!(
+                    f.status,
+                    FeatureStatus::NotComputed | FeatureStatus::Suppressed
+                )
+            })
+        };
         let mut out = EditOutcome::default();
         for (f, pos, old, key) in before {
             let now = doc.body_refs_of(f).get(pos).copied().unwrap_or(old);
@@ -8545,12 +8556,23 @@ impl AppState {
                 out.remapped += 1;
             } else if has_key(now, key) {
                 // unverändert
-            } else if (0..produced).any(|index| has_key(BodyRef { feature: id, index }, key)) {
+            } else if (0..produced).any(|index| has_key(BodyRef { feature: id, index }, key))
+                || (waiting(f) && free.iter().any(|v| doc.body_key(v.body) == key))
+            {
                 // Noch nicht gerechnet (unterdrückt, hinter dem Marker): folgt erst beim Rechnen,
                 // ist also noch nicht umgehängt und auch nicht verloren.
             } else {
                 out.lost += 1;
             }
+        }
+        // Bezüge auf einen eben aufgenommenen Körper: Sie zeigen jetzt auf diesen Schritt.
+        for (f, refs) in refs_before {
+            let now = doc.body_refs_of(f);
+            out.remapped += refs
+                .iter()
+                .zip(&now)
+                .filter(|(old, now)| old.feature != id && now.feature == id)
+                .count();
         }
         Ok(out)
     }
@@ -8983,9 +9005,9 @@ fn suggest_by_rule(
 }
 
 /// Wie viele spätere Features die Bearbeitung der Extrusion `id` mit `spec` betrifft (Hinweis
-/// im Fenster vor dem Übernehmen, Spec §6.1): Features mit Körperbezug auf die Extrusion, wenn
-/// sich Operation oder beteiligte Körper ändern (bei Neuer Körper auch die Profile, denn sie
-/// bestimmen die Plätze). Sonst 0.
+/// im Fenster vor dem Übernehmen, Spec §6.1): Features mit Körperbezug auf die Extrusion oder
+/// auf einen neu aufgenommenen Körper, wenn sich Operation oder beteiligte Körper ändern (bei
+/// Neuer Körper auch die Profile, denn sie bestimmen die Plätze). Sonst 0.
 pub fn affected_later_steps(state: &AppState, id: FeatureId, spec: &ExtrudeSpec) -> usize {
     let doc = &state.document;
     let Some(FeatureKind::Extrude {
@@ -9003,13 +9025,35 @@ pub fn affected_later_steps(state: &AppState, id: FeatureId, spec: &ExtrudeSpec)
     if !slots_change {
         return 0;
     }
-    let mut later: Vec<FeatureId> = doc
-        .later_body_refs_to(id)
-        .into_iter()
-        .map(|(f, _, _)| f)
-        .collect();
-    later.dedup();
-    later.len()
+    later_steps_of(doc, id, new.op, &new.participants)
+}
+
+/// Spätere Features mit einem Körperbezug auf `id` oder auf einen Körper, den die feste Liste
+/// `participants` jetzt aufnimmt (er wird Körper dieses Schritts, der Bezug hängt um).
+fn later_steps_of(
+    doc: &Document,
+    id: FeatureId,
+    op: BodyOp,
+    participants: &planora_feature::Participants,
+) -> usize {
+    let taken: &[BodyRef] = match participants {
+        planora_feature::Participants::Fixed(list) if op != BodyOp::NewBody => list,
+        _ => &[],
+    };
+    later_refs(doc, id)
+        .filter(|(_, refs)| refs.iter().any(|r| r.feature == id || taken.contains(r)))
+        .count()
+}
+
+/// Die Features hinter `id` mit ihren Körperbezügen.
+fn later_refs(
+    doc: &Document,
+    id: FeatureId,
+) -> impl Iterator<Item = (FeatureId, Vec<BodyRef>)> + '_ {
+    let from = doc.index_of(id).map_or(doc.features().len(), |idx| idx + 1);
+    doc.features()[from..]
+        .iter()
+        .map(|f| (f.id, doc.body_refs_of(f.id)))
 }
 
 /// Vorschlag der Operation für die Drehung mit derselben Regel wie [`suggest_op`]: Liegt das
@@ -9076,13 +9120,7 @@ pub fn affected_later_steps_revolve(state: &AppState, id: FeatureId, spec: &Revo
     if !slots_change {
         return 0;
     }
-    let mut later: Vec<FeatureId> = doc
-        .later_body_refs_to(id)
-        .into_iter()
-        .map(|(f, _, _)| f)
-        .collect();
-    later.dedup();
-    later.len()
+    later_steps_of(doc, id, new.op, &new.participants)
 }
 
 fn bounds_of(mesh: &Mesh) -> (DVec3, DVec3) {
