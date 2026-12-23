@@ -1,6 +1,6 @@
 # TP 11: Bohrung und Gewinde wie Fusion – Entwurf
 
-Stand: 2026-12-23. Zweig `feature/tp11-bohrung`, von master `756d6069`. **Noch nicht freigegeben.**
+Stand: 2026-12-23. Zweig `feature/tp11-bohrung`, von master `756d6069`. **Von Dennis freigegeben am 2026-12-23** (eigene Tabellen, drei Etappen).
 
 ## 1. Worum es geht
 
