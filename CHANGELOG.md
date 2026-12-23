@@ -2,6 +2,16 @@
 
 Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht oben.
 
+## Unveröffentlicht
+
+### Neu
+
+- Schale (Wandstärke) wie in Fusion: Körper mit gleichmäßiger Wand aushöhlen, zum Beispiel Gehäuse für den 3D-Druck. Flächen zum Öffnen oder ganze Körper wählen, Wand nach innen, außen oder beiden Seiten, Ecken scharfkantig oder abgerundet, mit Vorschau und Pfeil zum Ziehen (Menü „Bearbeiten“ → „Schale …“).
+
+### Hinweise
+
+- Dateien mit einer Schale haben das Dateiformat 46 und lassen sich in älteren Versionen nicht öffnen. Alle anderen Dateien bleiben unverändert.
+
 ## 0.0.2-dev.9
 
 **Wichtig vor dem Update:** Diese Version liest und schreibt Dateien bis Dateiformat 43, die Version 0.0.2-dev.8 nur bis Format 36. Sobald du in einem Dokument etwas Neues benutzt (siehe „Hinweise“), lässt sich diese Datei in 0.0.2-dev.8 nicht mehr öffnen. Dateien ohne neue Funktionen bleiben im alten Format. Sichere wichtige Projekte vor dem Update.

@@ -5068,3 +5068,22 @@ Stand: 2026-12-22. Spec: `specs/2026-12-22-tp7-achsstrecken-design.md`. Die Stre
 - **Jede Modelländerung an der Freiformplatte hält das Fenster rund 1 s an (Nachtest):** OK bei „Achse lotrecht an Punkt“ 1,2 s, „Punkt an Scheitelpunkt“ 1,0 s, Rückgängig und Wiederholen je 1,0 s. Es hängt nicht an der Achse; Ursache nicht untersucht. Die Vorschau je Klick braucht noch 0,25 s, der Großteil davon ist vermutlich der Prüfpunkt des Flächenverweises (`FaceRef::from_face`).
 - **Klick auf den Lochrand (Handtest, schon vorher so):** „Achse lotrecht an Punkt“ meldet „Der Punkt liegt nicht auf der Fläche“, obwohl die Fläche markiert ist (vermutlich trifft der Klick das Sehnennetz knapp innerhalb des Lochs).
 - **Verdeckte Skizzenlinie (Handtest, schon vorher so):** Bei „Auf Fläche projizieren“ fängt eine Linie einer früheren Skizze hinter der Fläche den Klick auf die Fläche ab.
+
+## TP 13 Etappe 1 – Schale (Zweig `feature/tp13-direkt`)
+
+Stand: 2026-12-23. Spec: `specs/2026-12-23-tp13-direkt-aendern-design.md`, Plan: `plans/2026-12-23-tp13-etappe1-schale.md`.
+
+### Lücken gegen Fusion
+- **Freiformflächen** (NURBS, etwa aus STEP) werden mit Meldung abgelehnt; Fusion kann sie aushöhlen. Ein genähertes Versetzen ist eine eigene Aufgabe (frühestens nach Etappe 2).
+- **„Abgerundet“** nur an geraden Kanten und Kreiskanten; sonst Meldung mit Hinweis auf „Scharfkantig“.
+- **Sehr flache Bögen** (Radius ab rund 800 × Dicke) scheitern an der vorhandenen Booleschen Differenz (`NotClosed`), auf `master` `756d6069` genauso. Eigene Aufgabe im Kernel.
+- **Tangentiale Berührung** gekrümmter Flächen, die keine Nachbarn sind, lehnt der Kernel wie bisher ab.
+
+### Nachzumessen in Fusion
+- Rand an schrägen Nachbarn der entfernten Fläche (Entwurf §5.1): Hier liegt er auf der entfernten Fläche oder ihrer Verlängerung.
+- Lage der Pfeilgriffe an der Fläche (Entwurf §6.1).
+- „Abgerundet“ an einer Kegelspitze: Hier entsteht eine Kugelkuppe.
+
+### Festlegungen ohne Messung (Claudes Entscheidungen, von Dennis prüfbar)
+- Beim Bearbeiten steht der Zeitmarker vor der Schale; nur dort sind die geöffneten Flächen zu sehen und zu wählen.
+- Eine Dicke 0 in der Datei (etwa aus einer Formel) ist ein Fehler am Schritt, kein Ladefehler.

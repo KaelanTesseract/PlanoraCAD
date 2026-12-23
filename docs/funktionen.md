@@ -12,6 +12,7 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 - [Skizzen](#skizzen)
 - [Freiformflächen](#freiformflächen)
 - [Rundungen und Fasen](#rundungen-und-fasen)
+- [Schale (Wandstärke)](#schale-wandstärke)
 - [Netz-Austausch (Export und Import)](#netz-austausch-export-und-import)
 - [STEP-Export (exakte Körper)](#step-export-exakte-körper)
 - [STEP-Import (exakte Körper)](#step-import-exakte-körper)
@@ -401,6 +402,25 @@ Rundungen stehen wie alle Schritte in der Zeitleiste, lassen sich nachträglich 
 - Die Kantenverweise im Schritt werden nach einer Neuberechnung nicht aktualisiert; „Fläche 1“ wird über den Flächennamen gewählt und wirkt bei zwei gleich benannten Flächen nicht. Der Hinweis zum Mindestmaß erscheint erst, nachdem eine Kante gewählt ist.
 
 Einzelheiten und Messwerte: `docs/superpowers/offene-punkte.md`, Abschnitt „Teilprojekt 8 – Rundungen und Fasen“.
+
+## Schale (Wandstärke)
+
+Eine Schale macht aus einem vollen Körper ein Gehäuse mit gleichmäßiger Wand, zum Beispiel für den 3D-Druck (Menü „Bearbeiten“ → „Schale …“, Werkzeugleiste oder Rechtsklick auf eine Fläche; in der Befehlsbox auch unter „Wandstärke“ und „Aushöhlen“). Im Fenster:
+
+- **Flächen/Körper:** Angeklickte Flächen werden geöffnet. Ein ganzer Körper wird hohl, ohne Öffnung. Mehrere Körper gehen in einem Schritt. Ein zweiter Klick nimmt die Auswahl zurück.
+- **Tangentenkette:** nimmt alle Flächen mit, die glatt an die gewählte anschließen.
+- **Wandungstyp:** „Scharfkantig“ verlängert die Wände bis zur Ecke. „Abgerundet“ rundet die Ecken, die sich beim Versetzen öffnen: außen an Außenkanten, innen an einspringenden Kanten.
+- **Richtung und Dicke:** „Innen“, „Außen“ oder „Beide“ mit eigener Dicke je Seite. Die Dicke lässt sich eintippen (auch als Formel) oder am Pfeil in der Ansicht ziehen. Die Vorschau zeigt das Ergebnis.
+
+Die Schale steht in der Zeitleiste und lässt sich dort bearbeiten, unterdrücken und löschen. Beim Bearbeiten zeigt die Ansicht den Körper vor der Schale, damit die geöffneten Flächen wieder wählbar sind. Eine Schale kann einen Körper in mehrere Stücke trennen; dann werden es mehrere Körper. STL-, 3MF- und STEP-Ausgabe, Schnittansicht, Masse und Zeichnung berücksichtigen den Hohlraum. Dokumente mit einer Schale speichert das Programm im Dateiformat 46, alle anderen bleiben im bisherigen Format.
+
+**Grenzen**
+
+- Ist die Wand so dick, dass kein Hohlraum bleibt, meldet das Programm das und ändert keinen Körper.
+- Freiformflächen (etwa aus STEP-Dateien) lassen sich noch nicht aushöhlen.
+- „Abgerundet“ geht nur an geraden Kanten und Kreiskanten.
+- Ein Körper, der schon einen geschlossenen Hohlraum hat, wird abgelehnt. Ein offener lässt sich nochmals aushöhlen.
+- Sehr flache Bögen (Radius ab etwa dem 800-Fachen der Dicke) können mit einer Meldung scheitern.
 
 ## Netz-Austausch (Export und Import)
 
