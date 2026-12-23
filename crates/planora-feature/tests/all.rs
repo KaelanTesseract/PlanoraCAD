@@ -26,6 +26,8 @@ mod blend_features;
 mod canvas;
 #[path = "chain.rs"]
 mod chain;
+#[path = "clearance.rs"]
+mod clearance;
 #[path = "clipboard.rs"]
 mod clipboard;
 #[path = "compute.rs"]
