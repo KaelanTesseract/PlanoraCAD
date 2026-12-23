@@ -2,8 +2,8 @@
 
 Stand 2026-12-23, Zweig `feature/tp9-verschieben`, Dateiformat 44. Grundlage ist die Messung in
 `2026-12-23-tp9-fusion-messung.md` (Nummern V, A, S, E, O verweisen dorthin).
-Status: **wartet auf Freigabe durch Dennis**. Entschieden hat Dennis bisher nur den Weg beim ungleichmäßigen Maßstab
-(„So wie in Fusion“, 2026-12-23). Alles unter „Eigene Festlegungen“ ist mein Vorschlag.
+Status: **freigegeben von Dennis am 2026-12-23**, samt den eigenen Festlegungen F1 bis F10. Vorher entschieden: der Weg beim ungleichmäßigen Maßstab
+(„So wie in Fusion“).
 
 ## Absicht
 
