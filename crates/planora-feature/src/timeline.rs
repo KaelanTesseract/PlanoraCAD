@@ -166,17 +166,58 @@ impl Document {
     /// was ihre letzte gelungene Berechnung berührt hat ([`Document::consumed_by`]); nach einem
     /// Fehler oder beim Unterdrücken (kein Ergebnis) verbraucht sie nichts, die Körper davor
     /// sind dann wieder Spitzen, so wie sie auch sichtbar sind.
+    ///
+    /// „Entfernen“ verbraucht einen Körper, ohne selbst Spitze zu werden. Darum zählt es nur, wenn
+    /// es wirkt (vor dem Marker, ohne Fehler), und ein Schritt mit mehreren Körpern ist auch dann
+    /// Spitze, wenn einer davon übrig ist und in keiner Kette einer anderen Spitze liegt.
     pub fn body_tips(&self) -> Vec<FeatureId> {
-        let consumed: HashSet<FeatureId> = self
+        let consumed: HashSet<BodyRef> = self
             .features
             .iter()
-            .flat_map(|f| self.consumed_by(f.id))
-            .map(|r| r.feature)
+            .enumerate()
+            .filter(|(idx, f)| {
+                !matches!(f.kind, FeatureKind::RemoveBody { .. })
+                    || (*idx < self.marker && f.status == FeatureStatus::Ok)
+            })
+            .flat_map(|(_, f)| self.consumed_by(f.id))
             .collect();
+        let steps: HashSet<FeatureId> = consumed.iter().map(|r| r.feature).collect();
+        let mut tips: HashSet<FeatureId> = self
+            .features
+            .iter()
+            .filter(|f| produces_body(&f.kind) && !steps.contains(&f.id))
+            .map(|f| f.id)
+            .collect();
+        let left_over: Vec<FeatureId> = self
+            .features
+            .iter()
+            .filter(|f| {
+                let bodies = f.result.as_ref().map_or(0, |r| r.bodies.len());
+                steps.contains(&f.id)
+                    && (0..bodies).any(|index| {
+                        !consumed.contains(&BodyRef {
+                            feature: f.id,
+                            index,
+                        })
+                    })
+            })
+            .map(|f| f.id)
+            .collect();
+        if !left_over.is_empty() {
+            let mut covered: HashSet<FeatureId> =
+                tips.iter().flat_map(|t| self.chain(*t)).collect();
+            // Von hinten: Der späteste Schritt deckt seine Vorgänger mit ab.
+            for id in left_over.into_iter().rev() {
+                if !covered.contains(&id) {
+                    covered.extend(self.chain(id));
+                    tips.insert(id);
+                }
+            }
+        }
         self.features
             .iter()
-            .filter(|f| produces_body(&f.kind) && !consumed.contains(&f.id))
             .map(|f| f.id)
+            .filter(|id| tips.contains(id))
             .collect()
     }
 

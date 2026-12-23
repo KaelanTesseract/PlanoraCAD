@@ -8,7 +8,7 @@ use planora_kernel::{Solid, Surface};
 use planora_math::{DMat4, DQuat, DVec3, Tolerance};
 
 use crate::axes::AxisEdgeRef;
-use crate::compute::{in_range, visible_body};
+use crate::compute::{in_range, selected_profiles, visible_body};
 use crate::error::FeatureError;
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, FeatureStatus};
 use crate::planes::{AxisRef, PointRef, computed_sketch, resolve_axis, resolve_point};
@@ -158,7 +158,7 @@ fn direction(
     resolve_dir(doc, dir, solids, tol)
 }
 
-/// Lage eines Fangpunkts; fehlende Skizzenpunkte und -kurven werden benannt.
+/// Lage eines Fangpunkts; bei fehlenden Punkten, Kurven und Profilen nennt der Fehler die Skizze.
 fn snap_point(
     doc: &Document,
     snap: &SnapRef,
@@ -180,10 +180,15 @@ fn snap_point(
         } => {
             sketch_curve(doc, *sketch, *curve)?;
         }
-        SnapRef::Point(_)
-        | SnapRef::Curve { .. }
-        | SnapRef::Face { .. }
-        | SnapRef::Profile { .. } => {}
+        SnapRef::Profile { sketch, profile } => {
+            if selected_profiles(computed_sketch(doc, *sketch)?, profile).is_err() {
+                return Err(FeatureError::InvalidInput(tr!(
+                    "move-error-profile-missing",
+                    name = step_name(doc, *sketch)
+                )));
+            }
+        }
+        SnapRef::Point(_) | SnapRef::Curve { .. } | SnapRef::Face { .. } => {}
     }
     let p = snap_origin(doc, snap, solids, tol)?;
     if p.is_finite() {
@@ -278,10 +283,6 @@ impl BodyMove {
         if self.bodies.is_empty() {
             return Err(FeatureError::InvalidInput(tr!("move-error-no-body")));
         }
-        let mut seen = HashSet::new();
-        if !self.bodies.iter().all(|r| seen.insert(*r)) {
-            return Err(FeatureError::InvalidInput(tr!("move-error-body-twice")));
-        }
         let lengths = match &self.motion {
             Motion::Free { translation, .. } => translation.to_array(),
             Motion::Translate { delta, .. } => delta.to_array(),
@@ -308,6 +309,15 @@ impl BodyMove {
             .iter()
             .map(|r| visible_body(doc, visible, *r))
             .collect::<Result<Vec<_>, _>>()?;
+        // Doppelt wird ein Körper auch ohne Zutun des Nutzers: Ein davor eingefügtes Vereinigen
+        // hängt beide Bezüge auf sein Ergebnis um.
+        let mut seen = HashSet::new();
+        if let Some(r) = self.bodies.iter().find(|r| !seen.insert(**r)) {
+            return Err(FeatureError::InvalidInput(tr!(
+                "move-error-body-twice",
+                name = doc.body_display_name(*r).unwrap_or_default()
+            )));
+        }
         let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
         let matrix = self.motion.matrix(doc, &solids, &doc.kernel.tolerance)?;
         bodies

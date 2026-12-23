@@ -6,7 +6,7 @@ use planora_exchange::{ExchangeMesh, MeshTransform};
 use planora_feature::planes::{AxisRef, PointRef, StdAxis};
 use planora_feature::*;
 use planora_kernel::Curve;
-use planora_math::{DQuat, DVec3, Frame, Tolerance};
+use planora_math::{DQuat, DVec2, DVec3, Frame, Tolerance};
 use planora_sketch::Sketch;
 
 const EPS: f64 = 1e-9;
@@ -294,6 +294,22 @@ fn a_missing_sketch_reference_names_the_sketch() {
         error(&d, m),
         invalid(planora_i18n::tr!("move-error-point-missing", name = "Bahn"))
     );
+    d.delete(m).unwrap();
+    // Profil einer anderen Skizze: In „Bahn“ gibt es seine Kurven nicht.
+    let mut other = Sketch::new(Frame::WORLD, "Andere", Tolerance::default());
+    other.add_rectangle(DVec2::ZERO, DVec2::splat(5.0)).unwrap();
+    let profile = SnapRef::Profile {
+        sketch,
+        profile: ProfileSel::Refs(other.profiles().refs),
+    };
+    let m = add_move(&mut d, &[a], to_origin(profile));
+    assert_eq!(
+        error(&d, m),
+        invalid(planora_i18n::tr!(
+            "move-error-profile-missing",
+            name = "Bahn"
+        ))
+    );
 }
 
 #[test]
@@ -302,9 +318,37 @@ fn the_same_body_twice_is_rejected() {
     let m = add_move(&mut d, &[a, b, a], translate(DVec3::X));
     assert_eq!(
         error(&d, m),
-        invalid(planora_i18n::tr!("move-error-body-twice"))
+        invalid(planora_i18n::tr!("move-error-body-twice", name = "Platte"))
     );
     assert_eq!(visible(&d), vec![a, b]);
+}
+
+#[test]
+fn joining_two_moved_bodies_earlier_names_the_joined_body() {
+    let mut d = Document::new();
+    let a = add_box(&mut d, "Platte", DVec3::ZERO);
+    let b = add_box(&mut d, "Klotz", v(20.0, 0.0, 0.0));
+    let m = add_move(&mut d, &[a, b], translate(DVec3::X));
+    d.set_marker(2).unwrap();
+    let u = d
+        .add_feature(
+            "Vereinigen 1",
+            FeatureKind::Boolean {
+                target: a,
+                tool: b,
+                op: planora_kernel::BoolOp::Union,
+            },
+        )
+        .unwrap();
+    d.set_marker(d.features().len()).unwrap();
+    ok(&d, u);
+    // Beide Plätze bleiben stehen, damit sich spätere Bezüge nicht verschieben.
+    match &d.feature(m).unwrap().kind {
+        FeatureKind::MoveBodies(k) => assert_eq!(k.bodies, vec![body(u, 0); 2]),
+        k => panic!("{k:?}"),
+    }
+    let want = planora_i18n::tr!("move-error-body-twice", name = "Vereinigen 1");
+    assert_eq!(error(&d, m), invalid(want));
 }
 
 #[test]
@@ -426,6 +470,89 @@ fn removing_hides_the_body_and_deleting_brings_it_back() {
     assert_eq!(d.body_tips(), vec![b.feature]);
     d.delete(r).unwrap();
     assert_eq!(visible(&d), vec![a, b]);
+}
+
+/// Jeder sichtbare Körper gehört zur Kette einer Spitze.
+#[track_caller]
+fn tips_cover_visible(d: &Document, tips: &[FeatureId]) {
+    assert_eq!(d.body_tips(), tips);
+    for r in visible(d) {
+        assert!(tips.iter().any(|t| d.chain(*t).contains(&r.feature)));
+    }
+}
+
+#[test]
+fn the_other_moved_body_keeps_a_tip() {
+    let (mut d, a, b) = two_boxes();
+    let m = add_move(&mut d, &[a, b], translate(DVec3::X));
+    tips_cover_visible(&d, &[m]);
+    remove(&mut d, body(m, 1));
+    assert_eq!(visible(&d), vec![body(m, 0)]);
+    tips_cover_visible(&d, &[m]);
+    remove(&mut d, body(m, 0));
+    tips_cover_visible(&d, &[]);
+}
+
+#[test]
+fn removing_a_filleted_body_keeps_the_tip_of_the_other() {
+    let (mut d, a, b) = two_boxes();
+    let m = add_move(&mut d, &[a, b], translate(DVec3::X));
+    let f = fillet(&mut d, body(m, 1));
+    tips_cover_visible(&d, &[f]);
+    remove(&mut d, body(f, 0));
+    assert_eq!(visible(&d), vec![body(m, 0)]);
+    tips_cover_visible(&d, &[m]);
+}
+
+#[test]
+fn removing_one_body_of_an_extrusion_keeps_its_tip() {
+    let mut d = Document::new();
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    for x in [0.0, 50.0] {
+        let lo = DVec2::new(x, 0.0);
+        sk.add_rectangle(lo, lo + DVec2::splat(10.0)).unwrap();
+    }
+    let profiles = ProfileSel::Refs(sk.profiles().refs);
+    let sketch = d
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let e = d
+        .add_feature(
+            "Extrusion 1",
+            FeatureKind::Extrude {
+                sketch,
+                profiles,
+                height: 5.0,
+                taper: 0.0,
+                options: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(visible(&d), vec![body(e, 0), body(e, 1)]);
+    remove(&mut d, body(e, 1));
+    assert_eq!(visible(&d), vec![body(e, 0)]);
+    tips_cover_visible(&d, &[e]);
+}
+
+#[test]
+fn a_removal_without_effect_leaves_the_tip() {
+    let (mut d, a, b) = two_boxes();
+    let r = remove(&mut d, a);
+    tips_cover_visible(&d, &[b.feature]);
+    d.set_marker(2).unwrap();
+    tips_cover_visible(&d, &[a.feature, b.feature]);
+    d.set_marker(3).unwrap();
+    d.set_suppressed(r, true).unwrap();
+    tips_cover_visible(&d, &[a.feature, b.feature]);
 }
 
 #[test]

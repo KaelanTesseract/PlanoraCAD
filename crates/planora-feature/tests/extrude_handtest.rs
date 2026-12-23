@@ -142,6 +142,70 @@ fn top_of(e: FeatureId, at: DVec3) -> FaceRef {
     }
 }
 
+/// Auch die Bezüge einer Bewegung (TP 9) wandern nie still auf ein anderes Profil.
+#[test]
+fn profile_change_never_moves_a_motion_reference() {
+    let at = DVec3::new(2.5, 15.0, 10.0);
+    let snap = |r| SnapRef::Face {
+        face: top_of(r, at),
+        at: ucs::FaceAt::Center,
+    };
+    let origin = || SnapRef::Point(planes::PointRef::Origin);
+    let motions: [&dyn Fn(FeatureId) -> Motion; 4] = [
+        &|r| Motion::Along {
+            dir: DirRef::Plane(planes::PlaneBase::Face(top_of(r, at))),
+            distance: 1.0,
+        },
+        &|r| Motion::PointToPoint {
+            from: snap(r),
+            to: origin(),
+        },
+        &|r| Motion::PointToPoint {
+            from: origin(),
+            to: snap(r),
+        },
+        &|r| Motion::PointToPosition {
+            point: snap(r),
+            space: Space::Design,
+            position: DVec3::ZERO,
+        },
+    ];
+    for motion in motions {
+        let (mut d, s, [ring, _, inner]) = nested();
+        let sel = |p: &ProfileRef| ProfileSel::Refs(vec![p.clone()]);
+        let r = extrude(&mut d, "Ring", s, sel(&ring), 10.0, 0.0, None);
+        let size = DVec3::ONE;
+        let origin = DVec3::splat(100.0);
+        let b = d
+            .add_feature("Quader", FeatureKind::Box { size, origin })
+            .unwrap();
+        let bodies = vec![BodyRef {
+            feature: b,
+            index: 0,
+        }];
+        let motion = motion(r);
+        let m = d
+            .add_feature(
+                "Verschieben",
+                FeatureKind::MoveBodies(BodyMove { bodies, motion }),
+            )
+            .unwrap();
+        assert_eq!(d.feature(m).unwrap().status, FeatureStatus::Ok);
+        d.update(r, |k| {
+            if let FeatureKind::Extrude { profiles, .. } = k {
+                *profiles = sel(&inner);
+            }
+        })
+        .unwrap();
+        let dropped = tr!(
+            "feature-err-face-profile-dropped",
+            role = "Deckel",
+            origin = r.0.to_string()
+        );
+        assert_error(&d, m, &dropped);
+    }
+}
+
 /// Handtest F3: Ring und Innenteil je als Neuer Körper, dann beide Oberseiten als Flächen
 /// extrudiert. Die Ring-Extrusion wechselt auf das Innenteil-Profil. Die Flächen-Extrusion darf
 /// danach nie still eine Kopie des Innenteils werden: Ihr Bezug auf die Ringoberseite ist
