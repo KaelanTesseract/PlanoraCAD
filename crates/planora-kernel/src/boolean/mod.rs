@@ -22,6 +22,7 @@ mod split;
 mod surfsurf;
 pub(crate) mod uv;
 
+pub(crate) use breaks::bbox as face_box;
 pub use budget::{
     CancelAtCheckGuard, MAX_FREEFORM_EVALUATIONS, cancel_at_check_for_tests, cancelled,
     checks_for_tests, too_expensive,
