@@ -39,6 +39,24 @@ struct Placed {
     to_depth: Option<f64>,
 }
 
+/// Eine Bohrung mit Lage und Profil, noch ohne Werkzeugkörper.
+pub(crate) struct Drill {
+    pub key: HoleKey,
+    /// Ursprung in der Platzierungsebene, z in Bohrrichtung.
+    pub frame: Frame,
+    pub profile: HoleProfile,
+    /// Bohrtiefe bis zur Schulter; `None` bei „Alle“ (geht durch).
+    pub shoulder: Option<f64>,
+}
+
+/// Alle Bohrungen eines Features.
+pub(crate) struct Drills {
+    /// In der Reihenfolge der Auswahl.
+    pub all: Vec<Drill>,
+    /// So viele gewählte Skizzenpunkte gibt es nicht mehr.
+    pub missing: usize,
+}
+
 fn invalid(text: String) -> FeatureError {
     FeatureError::InvalidInput(text)
 }
@@ -56,14 +74,14 @@ pub struct HoleAxis {
 
 /// Die Bohrachsen von `h` in der Reihenfolge der Auswahl; `visible` sind die Körper vor dem
 /// Feature. Dieselbe Rechnung wie für die Werkzeugkörper ([`placed`]). „Alle“ liefert auch
-/// Punkte, vor denen kein Körper liegt.
+/// Punkte, vor denen kein Körper liegt; gelöschte Skizzenpunkte fehlen.
 pub fn hole_axes(
     doc: &Document,
     h: &HoleFeature,
     visible: &[BodyRef],
 ) -> Result<Vec<HoleAxis>, FeatureError> {
     let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
-    let all = placed(doc, h, &solids, &doc.kernel.tolerance)?;
+    let (all, _) = placed(doc, h, &solids, &doc.kernel.tolerance)?;
     Ok(all
         .into_iter()
         .map(|p| HoleAxis {
@@ -77,12 +95,13 @@ pub fn hole_axes(
 /// Lage, Richtung und bei „Bis“ die Tiefe jeder Bohrung, in der Reihenfolge der Auswahl. Einzige
 /// Stelle, die das rechnet. Gebohrt wird gegen die Normale der Platzierungsebene, wie Fusion sie
 /// sieht, mit `flip` umgekehrt; liegt das Ziel von „Bis“ nur dahinter, dreht die Bohrung um.
+/// Dazu die Zahl der gelöschten Skizzenpunkte.
 fn placed(
     doc: &Document,
     h: &HoleFeature,
     solids: &[&Solid],
     tol: &Tolerance,
-) -> Result<Vec<Placed>, FeatureError> {
+) -> Result<(Vec<Placed>, usize), FeatureError> {
     h.check()?;
     let target = match &h.extent {
         HoleExtent::To { target, offset } => {
@@ -90,7 +109,8 @@ fn placed(
         }
         _ => None,
     };
-    starts(doc, &h.placement, solids, tol)?
+    let (starts, missing) = starts(doc, &h.placement, solids, tol)?;
+    let all = starts
         .into_iter()
         .map(|s| {
             let mut z = if h.flip { s.normal } else { -s.normal };
@@ -114,7 +134,8 @@ fn placed(
                 to_depth,
             })
         })
-        .collect()
+        .collect::<Result<_, FeatureError>>()?;
+    Ok((all, missing))
 }
 
 /// Ansatzpunkt einer Bohrung; `x` liegt in der Platzierungsebene, `normal` ist ihre Normale.
@@ -125,12 +146,14 @@ struct Start {
     normal: DVec3,
 }
 
+/// Die Ansatzpunkte und die Zahl der gewählten Skizzenpunkte, die es nicht mehr gibt. Fehlen alle,
+/// ist das ein Fehler.
 fn starts(
     doc: &Document,
     placement: &HolePlacement,
     solids: &[&Solid],
     tol: &Tolerance,
-) -> Result<Vec<Start>, FeatureError> {
+) -> Result<(Vec<Start>, usize), FeatureError> {
     let points = match placement {
         HolePlacement::AtPoint {
             plane,
@@ -139,12 +162,13 @@ fn starts(
         } => {
             let f = resolve_plane_base(doc, plane, solids, tol)?;
             let p = plane_point(doc, plane, &f, point, edges, solids, tol)?;
-            return Ok(vec![Start {
+            let start = Start {
                 key: HoleKey::Single,
                 origin: f.point_2d(p),
                 x: f.x,
                 normal: base_turn_normal(doc, plane, &f, solids, tol),
-            }]);
+            };
+            return Ok((vec![start], 0));
         }
         HolePlacement::FromSketch(points) => points,
     };
@@ -152,15 +176,17 @@ fn starts(
         return Err(invalid(tr!("hole-error-no-point")));
     }
     let mut out = Vec::with_capacity(points.len());
+    let mut missing = 0;
     for (i, (sketch, point)) in points.iter().enumerate() {
         // Derselbe Punkt zweimal gewählt gibt eine Bohrung.
         if points[..i].contains(&(*sketch, *point)) {
             continue;
         }
         let sk = input_sketch(doc, *sketch)?;
-        let p = sk
-            .point_xyz(*point)
-            .map_err(|_| invalid(tr!("feature-plane-point-missing")))?;
+        let Ok(p) = sk.point_xyz(*point) else {
+            missing += 1;
+            continue;
+        };
         let f = sk.frame();
         out.push(Start {
             key: HoleKey::Sketch {
@@ -172,7 +198,10 @@ fn starts(
             normal: sketch_turn_normal(doc, *sketch, f, solids, tol),
         });
     }
-    Ok(out)
+    if out.is_empty() {
+        return Err(invalid(tr!("feature-plane-point-missing")));
+    }
+    Ok((out, missing))
 }
 
 /// Punkt „An Punkt“ in Koordinaten der Platzierungsebene `plane` mit dem Rahmen `f`. Jede
@@ -443,7 +472,7 @@ fn nearest(hits: &[f64], linear: f64) -> Result<f64, FeatureError> {
 }
 
 /// Größte Tiefe der Hüllen `bounds` ab der Ebene von `frame` in Bohrrichtung.
-fn far_depth(bounds: &[(DVec3, DVec3)], frame: &Frame) -> f64 {
+pub(crate) fn far_depth(bounds: &[(DVec3, DVec3)], frame: &Frame) -> f64 {
     bounds
         .iter()
         .map(|(lo, hi)| {
@@ -454,14 +483,45 @@ fn far_depth(bounds: &[(DVec3, DVec3)], frame: &Frame) -> f64 {
         .fold(f64::NEG_INFINITY, f64::max)
 }
 
+/// Marke der Fläche `zone` der Bohrung `key`. Gespeicherter Bezeichner, bleibt deutsch.
+fn face_role(key: HoleKey, zone: &str) -> String {
+    format!("Bohrung {key} {zone}")
+}
+
+/// Erste Fläche von `s`, die die Bohrung `key` des Features `id` dort hinterlassen hat; mit `zone`
+/// nur eine Fläche dieses Teils.
+pub(crate) fn hole_face(
+    s: &Solid,
+    id: FeatureId,
+    key: HoleKey,
+    zone: Option<HoleZone>,
+) -> Option<&Face> {
+    let wanted = face_role(key, zone.map_or("", zone_name));
+    s.faces.iter().map(|(_, f)| f).find(|f| {
+        f.tag.as_ref().is_some_and(|t| {
+            t.origin == id.0
+                && match zone {
+                    Some(_) => t.role == wanted,
+                    None => t.role.starts_with(&wanted),
+                }
+        })
+    })
+}
+
+fn zone_name(zone: HoleZone) -> &'static str {
+    match zone {
+        HoleZone::Wall => "Wand",
+        HoleZone::Counterbore | HoleZone::Countersink => "Senkung",
+        HoleZone::CounterboreFloor => "Senkboden",
+        HoleZone::Taper => "Verjüngung",
+        HoleZone::Tip => "Spitze",
+    }
+}
+
 /// Name der Fläche zur Strecke `i` des Profils. Gespeicherter Bezeichner, bleibt deutsch.
 fn zone_role(profile: &HoleProfile, i: usize) -> &'static str {
     match profile.zones[i] {
-        Some(HoleZone::Wall) => "Wand",
-        Some(HoleZone::Counterbore | HoleZone::Countersink) => "Senkung",
-        Some(HoleZone::CounterboreFloor) => "Senkboden",
-        Some(HoleZone::Taper) => "Verjüngung",
-        Some(HoleZone::Tip) => "Spitze",
+        Some(zone) => zone_name(zone),
         None if i == 0 => "Deckel",
         None => "Boden",
     }
@@ -476,11 +536,8 @@ fn segment_of(role: &str, profile: &HoleProfile) -> Option<usize> {
 
 /// Dreht das Profil um die Bohrachse und benennt die Flächen `Bohrung {key} {Zone}`. Lässt sich eine
 /// Fläche keiner Strecke zuordnen, ist das ein Fehler: Ohne ihren Namen hielte kein Bezug.
-fn tool(
-    kernel: &AnalyticKernel,
-    profile: &HoleProfile,
-    placed: &Placed,
-) -> Result<Solid, FeatureError> {
+fn tool(kernel: &AnalyticKernel, drill: &Drill) -> Result<Solid, FeatureError> {
+    let profile = &drill.profile;
     let chain = ProfileLoop {
         start: profile.points[0],
         segments: profile.points[1..]
@@ -488,7 +545,7 @@ fn tool(
             .map(|p: &DVec2| Segment::Line { to: *p })
             .collect(),
     };
-    let mut solid = revolve(&chain, &placed.frame, &kernel.tolerance)
+    let mut solid = revolve(&chain, &drill.frame, &kernel.tolerance)
         .map_err(|e| FeatureError::Kernel(e.to_string()))?;
     let faces: Vec<_> = solid.faces.iter().map(|(id, _)| id).collect();
     for f in faces {
@@ -497,13 +554,12 @@ fn tool(
         let Some((tag, i)) = role else {
             return Err(FeatureError::Kernel(tr!("hole-error-face-name")));
         };
-        tag.role = format!("Bohrung {} {}", placed.key, zone_role(profile, i));
+        tag.role = face_role(drill.key, zone_role(profile, i));
     }
     Ok(solid)
 }
 
-/// Die Werkzeugkörper der Bohrung `h`, einer je Punkt; `visible` sind die Körper vor dem Feature.
-/// Bei „Alle“ entfällt ein Punkt, vor dem in Bohrrichtung kein Körper liegt.
+/// Die Werkzeugkörper der Bohrung `h`, einer je Bohrung aus [`drills`] und in deren Reihenfolge.
 pub(crate) fn tools(
     doc: &Document,
     kernel: &AnalyticKernel,
@@ -511,8 +567,32 @@ pub(crate) fn tools(
     h: &HoleFeature,
     visible: &[BodyRef],
 ) -> Result<Vec<Solid>, FeatureError> {
+    tools_of_drills(doc, kernel, id, &drills(doc, kernel, h, visible)?)
+}
+
+pub(crate) fn tools_of_drills(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    id: FeatureId,
+    drills: &Drills,
+) -> Result<Vec<Solid>, FeatureError> {
+    drills
+        .all
+        .iter()
+        .map(|d| checked(doc, tool(kernel, d)?, id.0))
+        .collect()
+}
+
+/// Lage und Profil je Punkt; `visible` sind die Körper vor dem Feature. Bei „Alle“ entfällt ein
+/// Punkt, vor dem in Bohrrichtung kein Körper liegt.
+pub(crate) fn drills(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    h: &HoleFeature,
+    visible: &[BodyRef],
+) -> Result<Drills, FeatureError> {
     let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
-    let all = placed(doc, h, &solids, &kernel.tolerance)?;
+    let (all, missing) = placed(doc, h, &solids, &kernel.tolerance)?;
     let bounds: Vec<(DVec3, DVec3)> = match (&h.extent, &h.participants) {
         (HoleExtent::All, Participants::Auto) => {
             solids.iter().filter_map(|s| body_bounds(doc, s)).collect()
@@ -529,11 +609,14 @@ pub(crate) fn tools(
         _ => None,
     };
     let mut out = Vec::with_capacity(all.len());
-    for p in &all {
-        let (depth, tip_angle) = match (&h.extent, p.to_depth) {
-            (HoleExtent::Distance(d), _) => (*d, h.tip_angle),
-            (_, Some(d)) => (d, h.tip_angle),
-            (_, None) => {
+    for p in all {
+        let shoulder = match &h.extent {
+            HoleExtent::Distance(d) => Some(*d),
+            _ => p.to_depth,
+        };
+        let (depth, tip_angle) = match shoulder {
+            Some(d) => (d, h.tip_angle),
+            None => {
                 let far = far_depth(&bounds, &p.frame);
                 if far <= kernel.tolerance.linear {
                     continue;
@@ -554,9 +637,14 @@ pub(crate) fn tools(
             tip_angle,
             taper,
         })?;
-        out.push(checked(doc, tool(kernel, &profile, p)?, id.0)?);
+        out.push(Drill {
+            key: p.key,
+            frame: p.frame,
+            profile,
+            shoulder,
+        });
     }
-    Ok(out)
+    Ok(Drills { all: out, missing })
 }
 
 #[cfg(test)]

@@ -82,6 +82,8 @@ mod formulas_sketch;
 mod georef;
 #[path = "hole.rs"]
 mod hole;
+#[path = "hole_bodies.rs"]
+mod hole_bodies;
 #[path = "hole_formulas.rs"]
 mod hole_formulas;
 #[path = "hole_profile.rs"]

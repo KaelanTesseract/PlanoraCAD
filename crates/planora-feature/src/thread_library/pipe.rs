@@ -23,6 +23,7 @@
 //!   ISO 7-1, Abschnitt 7.2.2, verlangt innen Platz für diese Länge. Kegel 1:16 auf den
 //!   Durchmesser, halber Winkel atan(1/32). Lehrebene an der Stirnfläche, dort hat der Kern d1;
 //!   Kernloch = Kern am Ende der nutzbaren Länge = d1 - Länge/16.
+//! - Gewindehöhe h = 0,6403 P: Wikipedia wie oben, Abschnitt „Thread form“.
 //!
 //! NPT (ASME B1.20.1-2013, Tabelle 2, Größen 1/16 bis 10; Zoll):
 //! - E1 (Flankendurchmesser in der Ebene der Handfestverschraubung, innen an der Stirnfläche) und
@@ -42,6 +43,10 @@ use super::{TaperDims, ThreadDims, ThreadSize, ThreadStandard};
 
 /// Zoll in mm.
 const INCH: f64 = 25.4;
+
+/// Gewindehöhe h / P bei NPT und beim Whitworth-Profil (G, Rc).
+const NPT_HEIGHT: f64 = 0.8;
+const WHITWORTH_HEIGHT: f64 = 0.6403;
 
 /// Halber Kegelwinkel in Grad (Kegel 1:16 auf den Durchmesser).
 fn half_angle() -> f64 {
@@ -209,6 +214,14 @@ pub(super) fn g_dims(designation: &str, class: &str, internal: bool) -> Option<T
     })
 }
 
+/// Gewindehöhe je Seite.
+pub(super) fn taper_height(s: ThreadStandard, pitch: f64) -> f64 {
+    match s {
+        ThreadStandard::Npt => NPT_HEIGHT * pitch,
+        _ => WHITWORTH_HEIGHT * pitch,
+    }
+}
+
 pub(super) fn rc_dims(designation: &str) -> Option<TaperDims> {
     let (_, &(n, d1, useful)) = RC_SIZES
         .iter()
@@ -233,7 +246,7 @@ pub(super) fn npt_dims(designation: &str) -> Option<TaperDims> {
     let length = f64::from(l1 + l3) / 1e4;
     let e3 = f64::from(e1) / 1e5 - length / 16.0;
     Some(TaperDims {
-        drill: (e3 - 0.8 * p) * INCH,
+        drill: (e3 - NPT_HEIGHT * p) * INCH,
         useful_length: length * INCH,
         pitch: INCH * p,
         half_angle: half_angle(),

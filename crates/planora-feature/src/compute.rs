@@ -518,28 +518,7 @@ fn compute_unchecked(
                 ..Computed::default()
             })
         }
-        FeatureKind::Hole(h) => {
-            let tools = crate::hole_build::tools(doc, kernel, id, h, visible)?;
-            let combined = crate::combine::combine(
-                doc,
-                kernel,
-                id,
-                BodyOp::Cut,
-                tools,
-                &h.participants,
-                visible,
-                false,
-            )?;
-            Ok(Computed {
-                bodies: combined.bodies,
-                warning: combined.warning,
-                participants: combined.participants,
-                absorbed: combined.absorbed,
-                joined: combined.joined,
-                piece_keys: combined.piece_keys,
-                ..Computed::default()
-            })
-        }
+        FeatureKind::Hole(h) => crate::hole_bodies::compute(doc, kernel, id, h, visible),
         FeatureKind::Boolean { target, tool, op } => {
             let a = visible_body(doc, visible, *target)?;
             let b = visible_body(doc, visible, *tool)?;

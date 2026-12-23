@@ -46,6 +46,11 @@ pub struct TaperDims {
     pub half_angle: f64,
 }
 
+/// Gewindehöhe (Kern bis Außendurchmesser, je Seite) eines kegeligen Gewindes in mm.
+pub(crate) fn taper_height(s: ThreadStandard, pitch: f64) -> f64 {
+    pipe::taper_height(s, pitch)
+}
+
 /// Familien für zylindrische (`tapered = false`) oder kegelige Gewinde.
 pub fn standards(tapered: bool) -> &'static [ThreadStandard] {
     use ThreadStandard::*;

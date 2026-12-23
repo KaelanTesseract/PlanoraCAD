@@ -618,10 +618,11 @@ fn bad_input_is_an_error_with_a_reason() {
         &|h| h.placement = HolePlacement::FromSketch(vec![]),
         tr!("hole-error-no-point"),
     );
+    // Fehlt nur einer von mehreren Punkten, ist das eine Warnung (`hole_bodies.rs`).
     check(
         &|h| {
             if let HolePlacement::FromSketch(list) = &mut h.placement {
-                list.push((list[0].0, PointId::from_index(999)));
+                list[0].1 = PointId::from_index(999);
             }
         },
         tr!("feature-plane-point-missing"),

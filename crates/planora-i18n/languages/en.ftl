@@ -5657,6 +5657,12 @@ hole-error-target-at-start = The "To" target lies in the placement plane.
 hole-error-target-surface = A hole cannot end at a torus or freeform face. Select a planar, cylindrical, conical or spherical face, a plane or a point.
 hole-error-thread-unknown = The thread "{ $designation }" with class "{ $class }" is not in the thread library.
 hole-error-taper-unknown = The taper thread "{ $designation }" is not in the thread library.
+hole-error-thread-length = The thread is longer than the hole is deep.
+hole-error-thread-offset = The thread length must be greater than the recess depth and the thread offset together, and the offset must not be negative.
+hole-warning-missing = { $n ->
+    [one] 1 hole is missing: its sketch point was deleted, or its wall only touches an existing face tangentially.
+   *[other] { $n } holes are missing: their sketch points were deleted, or their walls only touch existing faces tangentially.
+}
 hole-field-diameter = Diameter
 hole-field-sink-diameter = Counterbore/Countersink Diameter
 hole-field-sink-depth = Counterbore Depth

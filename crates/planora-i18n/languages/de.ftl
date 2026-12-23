@@ -5638,6 +5638,12 @@ hole-error-target-at-start = Das Ziel von „Bis“ liegt in der Platzierungsebe
 hole-error-target-surface = Bis zu einer Torus- oder Freiformfläche kann nicht gebohrt werden. Wähle eine ebene, zylindrische, konische oder kugelige Fläche, eine Ebene oder einen Punkt.
 hole-error-thread-unknown = Das Gewinde „{ $designation }“ mit der Klasse „{ $class }“ ist nicht in der Gewindebibliothek.
 hole-error-taper-unknown = Das kegelige Gewinde „{ $designation }“ ist nicht in der Gewindebibliothek.
+hole-error-thread-length = Das Gewinde ist länger als die Bohrung tief ist.
+hole-error-thread-offset = Die Gewindelänge muss größer sein als Senktiefe und Gewindeversatz zusammen, und der Versatz darf nicht negativ sein.
+hole-warning-missing = { $n ->
+    [one] 1 Bohrung fehlt: Ihr Skizzenpunkt ist gelöscht, oder ihre Wand berührt eine vorhandene Fläche nur tangential.
+   *[other] { $n } Bohrungen fehlen: Ihre Skizzenpunkte sind gelöscht, oder ihre Wände berühren vorhandene Flächen nur tangential.
+}
 hole-field-diameter = Durchmesser
 hole-field-sink-diameter = Senkdurchmesser
 hole-field-sink-depth = Senktiefe

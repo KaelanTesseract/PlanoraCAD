@@ -23,8 +23,10 @@ mod face_refs;
 pub mod formulas;
 pub mod georef;
 pub mod hole;
+mod hole_bodies;
 mod hole_build;
 pub mod hole_profile;
+mod hole_thread;
 mod include;
 pub mod isocurves;
 pub mod isoparametric;
@@ -127,10 +129,12 @@ pub use hole::{
     HoleEdge, HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap, HoleTarget,
     ThreadRange, ThreadSpec,
 };
+pub use hole_bodies::default_participants;
 pub use hole_build::{HoleAxis, hole_axes, hole_edge_at};
 pub use hole_profile::{
     HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile, profile_volume,
 };
+pub use hole_thread::{CosmeticThread, cosmetic_threads};
 pub use include::{included_pieces, sketch_curve_points};
 pub use isocurves::{
     FaceIso, FaceOutline, IsoError, IsoParams, IsoPiece, IsoUv, face_isocurves, face_outline,
