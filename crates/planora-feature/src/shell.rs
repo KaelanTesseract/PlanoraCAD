@@ -82,7 +82,7 @@ impl ShellSpec {
         self.targets.iter().flat_map(of).collect()
     }
 
-    pub(crate) fn bodies(&self) -> Vec<BodyRef> {
+    pub fn bodies(&self) -> Vec<BodyRef> {
         self.targets.iter().map(|t| t.body).collect()
     }
 

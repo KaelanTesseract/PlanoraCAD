@@ -528,6 +528,8 @@ mod shell_app;
 mod shell_commands;
 #[path = "shell_english.rs"]
 mod shell_english;
+#[path = "shell_info.rs"]
+mod shell_info;
 #[path = "shell_layout.rs"]
 mod shell_layout;
 #[path = "shell_panels.rs"]

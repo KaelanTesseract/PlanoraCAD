@@ -669,6 +669,8 @@ pub enum FeatureIcon {
     Move,
     Blend,
     Chamfer,
+    /// Schale (TP 13): offener Kasten mit Wandstärke im Schnitt.
+    Shell,
     /// Konstruktionsebene (Skizzen 6).
     Plane,
     /// Konstruktionsachse (TP 5c): eine Gerade mit zwei Endpunkten.
@@ -708,6 +710,7 @@ impl FeatureIcon {
             K::Boolean { .. } => FeatureIcon::Body(BodyKind::Combined),
             K::Move { .. } => FeatureIcon::Move,
             K::Verrunden { art, .. } => FeatureIcon::for_blend(art.is_chamfer()),
+            K::Shell(_) => FeatureIcon::Shell,
             K::MeshBody { .. } => FeatureIcon::Body(BodyKind::Mesh),
             K::StepBody { .. } => FeatureIcon::Body(BodyKind::Step),
             K::PluginBody(b) => FeatureIcon::Body(crate::plugin_look::recipe_kind(&b.recipe)),
@@ -743,6 +746,7 @@ pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, colo
         FeatureIcon::Move => paint_move_icon(painter, rect, color),
         FeatureIcon::Blend => paint_blend_icon(painter, rect, color),
         FeatureIcon::Chamfer => paint_chamfer_icon(painter, rect, color),
+        FeatureIcon::Shell => paint_shell_icon(painter, rect, color),
         FeatureIcon::Plane => paint_plane_icon(painter, rect, None, color),
         FeatureIcon::Axis => paint_axis_icon(painter, rect, color),
         FeatureIcon::Point => paint_point_icon(painter, rect, color),
@@ -1141,6 +1145,25 @@ fn paint_chamfer_icon(painter: &Painter, rect: Rect, color: Color32) {
         c + vec2(r, r),
     ];
     painter.add(egui::Shape::line(pts, stroke));
+}
+
+/// Zeichnet das Symbol „Schale“ in `rect`: oben offener Kasten im Schnitt, die Wand als Doppellinie.
+fn paint_shell_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.38;
+    let (wall, top) = (r * 0.55, -r * 0.8);
+    let pts: Vec<Pos2> = vec![
+        c + vec2(-r, top),
+        c + vec2(-r, r),
+        c + vec2(r, r),
+        c + vec2(r, top),
+        c + vec2(r - wall, top),
+        c + vec2(r - wall, r - wall),
+        c + vec2(wall - r, r - wall),
+        c + vec2(wall - r, top),
+    ];
+    painter.add(egui::Shape::closed_line(pts, stroke));
 }
 
 /// Zeichnet das Skizzensymbol in `rect`: ein Rechteck mit Eckpunkten und ein Kreis.

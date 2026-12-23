@@ -156,6 +156,7 @@ pub mod shape_view;
 pub mod sharp_edges;
 pub mod sheet_dialog;
 pub mod shell;
+pub mod shell_info;
 pub mod shell_panels;
 pub mod sketch_blend;
 pub mod sketch_cursor;

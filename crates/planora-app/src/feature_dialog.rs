@@ -306,6 +306,7 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         | FeatureKind::Axis(_)
         | FeatureKind::Point(_)
         | FeatureKind::Ucs(_)
+        | FeatureKind::Shell(_)
         | FeatureKind::Canvas(_) => "edit_feature",
     }
 }
