@@ -284,6 +284,11 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 track(ws, a);
             }
         },
+        // Gemerkt wird sie, sobald ihr Fenster offen ist (`app::dialog_for_request`).
+        Action::Hole => match app::create_blocked(ws, CreateKind::Hole) {
+            Some(why) => hint(&mut ws.active_tab_mut().state, &why),
+            None => app::do_create(ws, CreateKind::Hole),
+        },
         Action::CreateSketch => {
             // Die Taste gilt überall außer in der Zeichnung (dort gibt es den Befehl nicht, wie in
             // Fusion); bei offener Skizze schließt der Befehl sie erst.
@@ -368,7 +373,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         Action::ImportStep => timed("Import STEP", || app::open_step_import(ws)),
         // Wirkung kommt mit späteren Aufgaben bzw. Teilprojekten (`command_catalog::availability`
         // meldet „noch nicht“); bis dahin tun sie nichts.
-        Action::PressPull | Action::Hole | Action::MoveCopy => {}
+        Action::PressPull | Action::MoveCopy => {}
         // Suchen (Spec §8): Ansicht, Browser oder Zeitleiste, ohne Rückgängig-Schritt; gesperrt
         // (`command_catalog::availability`) ohne Wirkung.
         Action::FindInBrowser | Action::FindInWindow | Action::FindInTimeline => {
@@ -997,6 +1002,7 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
             tab.dialog,
             Some(CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_))
         ),
+        Action::Hole => matches!(tab.dialog, Some(CreateDialog::Hole(_))),
         Action::Fillet | Action::Chamfer => tab.blend_dialog.is_some(),
         Action::CreateBox => matches!(tab.dialog, Some(CreateDialog::Box { .. })),
         Action::CreateCylinder => matches!(tab.dialog, Some(CreateDialog::Cylinder { .. })),
@@ -1076,6 +1082,7 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
     match a {
         Action::ExtrudeSketch => matches!(kind, FeatureKind::Extrude { .. }),
         Action::RevolveSketch => matches!(kind, FeatureKind::Revolve { .. }),
+        Action::Hole => matches!(kind, FeatureKind::Hole(_)),
         Action::Fillet | Action::Chamfer => matches!(kind, FeatureKind::Verrunden { .. }),
         Action::CreateBox => matches!(kind, FeatureKind::Box { .. }),
         Action::CreateCylinder => matches!(kind, FeatureKind::Cylinder { .. }),

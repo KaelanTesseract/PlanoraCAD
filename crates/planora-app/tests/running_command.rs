@@ -449,6 +449,7 @@ fn every_command_window_reports() {
         (Action::CreateCone, "cone"),
         (Action::ExtrudeSketch, "extrude"),
         (Action::RevolveSketch, "revolve"),
+        (Action::Hole, "hole"),
         (Action::Fillet, "fillet"),
         (Action::Chamfer, "chamfer"),
         (Action::BooleanUnion, "boolean"),

@@ -404,6 +404,7 @@ fn model_defaults_and_conflicts_with_all_actions() {
             Action::BooleanUnion,
             Action::BooleanSubtract,
             Action::BooleanIntersect,
+            Action::Hole,
             // TP 7 E3: das Benutzerkoordinatensystem, im Menü „Konstruieren“ zuerst.
             Action::Ucs,
             Action::PlaneOffset,
@@ -433,9 +434,9 @@ fn model_defaults_and_conflicts_with_all_actions() {
 #[test]
 fn fusion_keys_without_a_function_are_not_bound() {
     let km = Keymap::defaults();
-    // M Verschieben, H Bohrung, Q Drücken/Ziehen, Strg+B Alles neu berechnen, Strg+C/X/V:
+    // M Verschieben, Q Drücken/Ziehen, Strg+B Alles neu berechnen, Strg+C/X/V:
     // gibt es (noch) nicht. A Erscheinungsbild gibt es seit Task 5, 1/2/3 Auswahlwerkzeuge seit
-    // TP 8.
+    // TP 8, H Bohrung seit TP 11.
     assert_eq!(
         km.action_for_key(Area::Model, &chord(Key::A, false, false, false)),
         Some(Action::Appearance)
@@ -444,6 +445,7 @@ fn fusion_keys_without_a_function_are_not_bound() {
         (Key::Num1, Action::SelectWindow),
         (Key::Num2, Action::SelectFreehand),
         (Key::Num3, Action::SelectPaint),
+        (Key::H, Action::Hole),
     ] {
         assert_eq!(
             km.action_for_key(Area::Model, &chord(k, false, false, false)),
@@ -452,7 +454,6 @@ fn fusion_keys_without_a_function_are_not_bound() {
     }
     for c in [
         chord(Key::M, false, false, false),
-        chord(Key::H, false, false, false),
         chord(Key::Q, false, false, false),
         chord(Key::B, true, false, false),
         chord(Key::C, true, false, false),

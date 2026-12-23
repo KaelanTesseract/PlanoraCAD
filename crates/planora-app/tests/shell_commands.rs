@@ -276,18 +276,20 @@ fn menu_entry(c: &egui::Context, app: &mut PlanoraApp, size: Vec2, menu: &str, e
     click(c, app, size, e, false);
 }
 
+/// Offene Fenster und der Wunsch nach dem Fenster „Bohrung“ (`app::dialog_for_request` öffnet es in
+/// der App im selben Bild; hier laufen nur die Felder).
 fn dialogs(app: &mut PlanoraApp) -> String {
     let t = app.ws_mut().active_tab_mut();
     format!(
-        "{:?} | {:?} | {:?}",
-        t.dialog, t.boolean_dialog, t.blend_dialog
+        "{:?} | {:?} | {:?} | {:?}",
+        t.dialog, t.boolean_dialog, t.blend_dialog, t.state.sketch_request
     )
 }
 
-const NONE: &str = "None | None | None";
+const NONE: &str = "None | None | None | None";
 
 /// Alle Knöpfe des Befehlsfelds in der Reihenfolge der Anzeige.
-const ALL_LABELS: [&str; 12] = [
+const ALL_LABELS: [&str; 13] = [
     "Vereinigen",
     "Abziehen",
     "Schneiden",
@@ -298,6 +300,7 @@ const ALL_LABELS: [&str; 12] = [
     "Kegel …",
     "Extrudieren …",
     "Drehen …",
+    "Bohrung …",
     "Verrunden …",
     "Fase …",
 ];
@@ -307,13 +310,14 @@ const ALL_LABELS: [&str; 12] = [
 #[test]
 fn every_bottom_action_matches_a_menu_action() {
     // (Knopf, Menü, Menüeintrag)
-    let cases: [(&str, &str, &str); 11] = [
+    let cases: [(&str, &str, &str); 12] = [
         ("Quader …", "Erzeugen", "Quader …"),
         ("Zylinder …", "Erzeugen", "Zylinder …"),
         ("Kugel …", "Erzeugen", "Kugel …"),
         ("Kegel …", "Erzeugen", "Kegel …"),
         ("Extrudieren …", "Erzeugen", "Extrudieren …"),
         ("Drehen …", "Erzeugen", "Drehen …"),
+        ("Bohrung …", "Erzeugen", "Bohrung …"),
         ("Verrunden …", "Bearbeiten", "Verrunden …"),
         ("Fase …", "Bearbeiten", "Fase …"),
         ("Vereinigen", "Bearbeiten", "Vereinigen …"),
@@ -438,6 +442,7 @@ fn tooltips_name_the_action_in_german() {
         let want = match label {
             "Vereinigen" | "Abziehen" | "Schneiden" => format!("{label} …"),
             "Extrudieren …" => format!("{label} (E)"),
+            "Bohrung …" => format!("{label} (H)"),
             "Verrunden …" => format!("{label} (F)"),
             other => other.to_string(),
         };

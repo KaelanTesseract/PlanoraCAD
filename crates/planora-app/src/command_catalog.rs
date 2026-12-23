@@ -95,7 +95,7 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
     let not_in_drawing = || Err(tr!("catalog-not-in-drawing"));
     match a {
         // Wirkung kommt mit späteren Aufgaben oder Teilprojekten.
-        Action::PressPull | Action::Hole | Action::MoveCopy => Err(tr!("catalog-not-yet")),
+        Action::PressPull | Action::MoveCopy => Err(tr!("catalog-not-yet")),
         // Suchen (Spec §8): ohne Ziel grau; ändern das Dokument nicht, gelten also auch in alten
         // Versionen (`Action::selection_tool`).
         Action::FindInBrowser | Action::FindInWindow | Action::FindInTimeline => {
@@ -185,14 +185,14 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
                 Ok(())
             }
         }
-        Action::ExtrudeSketch | Action::RevolveSketch => {
+        Action::ExtrudeSketch | Action::RevolveSketch | Action::Hole => {
             if read_only {
                 return old();
             }
-            let kind = if a == Action::ExtrudeSketch {
-                CreateKind::Extrusion
-            } else {
-                CreateKind::Revolution
+            let kind = match a {
+                Action::ExtrudeSketch => CreateKind::Extrusion,
+                Action::RevolveSketch => CreateKind::Revolution,
+                _ => CreateKind::Hole,
             };
             crate::app::create_blocked(ws, kind).map_or(Ok(()), Err)
         }
@@ -360,7 +360,7 @@ fn icon_of(a: Action) -> Option<IconSource> {
         A::CreateSketch | A::SketchRedefinePlane => font(Icon::SketchOnPlane),
         A::MoveCopy => hand(HandIcon::MoveCopy),
         A::PressPull => font(Icon::Extrude),
-        A::Hole => font(Icon::Cylinder),
+        A::Hole => Some(IconSource::Feature(FeatureIcon::Hole)),
         A::ToggleVisibility | A::Isolate | A::Unisolate | A::ShowAll => font(Icon::Visible),
         A::ToggleSelectable => font(Icon::Lock),
         // Stift auf Blatt (Phosphor `note-pencil`): Bearbeiten.

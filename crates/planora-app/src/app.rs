@@ -2856,16 +2856,18 @@ pub enum CreateKind {
     Cone,
     Extrusion,
     Revolution,
+    Hole,
 }
 
 impl CreateKind {
-    pub const ALL: [CreateKind; 6] = [
+    pub const ALL: [CreateKind; 7] = [
         CreateKind::Box,
         CreateKind::Cylinder,
         CreateKind::Sphere,
         CreateKind::Cone,
         CreateKind::Extrusion,
         CreateKind::Revolution,
+        CreateKind::Hole,
     ];
 
     /// Beschriftung im Menü (und Hinweistext im Befehlsfeld).
@@ -2877,6 +2879,7 @@ impl CreateKind {
             CreateKind::Cone => tr!("menu-create-cone"),
             CreateKind::Extrusion => tr!("menu-create-extrude"),
             CreateKind::Revolution => tr!("menu-create-revolve"),
+            CreateKind::Hole => tr!("menu-create-hole"),
         }
     }
 
@@ -2889,11 +2892,12 @@ impl CreateKind {
             CreateKind::Cone => "Create cone",
             CreateKind::Extrusion => "Extrude sketch",
             CreateKind::Revolution => "Revolve sketch",
+            CreateKind::Hole => "Hole",
         }
     }
 
-    /// Die Aktion der Tastenbelegung zu diesem Befehl (Befehlskatalog); nur Skizze extrudieren
-    /// hat eine Vorgabetaste.
+    /// Die Aktion der Tastenbelegung zu diesem Befehl (Befehlskatalog); Vorgabetasten
+    /// haben nur Skizze extrudieren (E) und Bohrung (H).
     pub fn action(self) -> Option<Action> {
         Some(match self {
             CreateKind::Box => Action::CreateBox,
@@ -2902,6 +2906,7 @@ impl CreateKind {
             CreateKind::Cone => Action::CreateCone,
             CreateKind::Extrusion => Action::ExtrudeSketch,
             CreateKind::Revolution => Action::RevolveSketch,
+            CreateKind::Hole => Action::Hole,
         })
     }
 
@@ -2914,6 +2919,8 @@ impl CreateKind {
             CreateKind::Cone => BodyKind::Cone,
             CreateKind::Extrusion => BodyKind::Extrusion,
             CreateKind::Revolution => BodyKind::Revolution,
+            // Die Bohrung ist keine Körperart: das Symbol ihres Features.
+            CreateKind::Hole => return icons::IconSource::Feature(icons::FeatureIcon::Hole),
         })
     }
 }
@@ -2955,6 +2962,12 @@ pub fn create_blocked(ws: &Workspace, kind: CreateKind) -> Option<String> {
         CreateKind::Extrusion | CreateKind::Revolution => sketch_target(state)
             .is_none()
             .then(|| tr!("menu-create-need-sketch")),
+        // Die Bohrung geht immer, nur nicht bei offener Skizze und nicht in der Zeichnung.
+        CreateKind::Hole => match keymap::dispatch::current_area(state) {
+            keymap::Area::Sketch => Some(crate::state::sketch_open_lock()),
+            keymap::Area::Drawing | keymap::Area::Canvas => Some(tr!("catalog-not-in-drawing")),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -2979,6 +2992,8 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
             radius: 20.0,
             height: 40.0,
         },
+        // Das Fenster öffnet [`dialog_for_request`] noch im selben Bild.
+        CreateKind::Hole => return tab.state.request_hole_dialog(),
         CreateKind::Extrusion | CreateKind::Revolution => {
             let picked = extrude_pick(&tab.state)
                 .filter(|(_, p)| kind == CreateKind::Extrusion || matches!(p, Pick::Face(_)));
@@ -3407,7 +3422,8 @@ pub fn create_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     sketch_kinds_menu(ui, ws);
     sketch_create_entries(ui, ws);
     ui.separator();
-    // Körper aus Skizzen: die gewählte (sonst die geöffnete, sonst die letzte) Skizze.
+    // Körper aus Skizzen: die gewählte (sonst die geöffnete, sonst die letzte) Skizze; danach
+    // die Bohrung (wie in Fusion hinter „Drehen“).
     for kind in &CreateKind::ALL[4..] {
         let action = kind.action();
         let blocked = action
@@ -4255,8 +4271,8 @@ impl eframe::App for PlanoraApp {
         // aktive Tab dieses Bilds. (Das Fenster Projekte öffnet Dokumente erst weiter unten.)
         let tab = self.ws.active_tab_mut();
         if let Some(dialog) = dialog_for_request(&mut tab.state) {
-            // „Extrudieren …“ im Kontextmenü des Baums zählt wie der Menüeintrag. Die Bohrung
-            // merkt sich ihr eigener Befehl.
+            // „Extrudieren …“ im Kontextmenü des Baums zählt wie der Menüeintrag; „Bohrung“
+            // merkt sich hier, weil ihr Fenster erst jetzt offen ist.
             let extrude = !matches!(dialog, CreateDialog::Hole(_));
             // „Bohrung“ schließt ein offenes Fenster, das in der Ansicht wählt (auch das
             // Bearbeiten einer anderen Bohrung): ein Befehl zur Zeit.
@@ -4274,9 +4290,12 @@ impl eframe::App for PlanoraApp {
                 }
             }
             tab.dialog = Some(dialog);
-            if extrude {
-                commands::track(&mut self.ws, Action::ExtrudeSketch);
-            }
+            let action = if extrude {
+                Action::ExtrudeSketch
+            } else {
+                Action::Hole
+            };
+            commands::track(&mut self.ws, action);
         }
         // Plug-in-Körper bearbeiten geht über den Besitzer (`on-edit-body`).
         crate::plugin_bodies::deliver_edits(&mut self.ws);

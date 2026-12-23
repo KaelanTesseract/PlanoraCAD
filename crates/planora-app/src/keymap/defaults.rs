@@ -233,8 +233,8 @@ action_table! {
     ImportStep, "datei.step_importieren", "action-import-step", Model, [];
     /// Fusion „Drücken/Ziehen“; kommt mit einem späteren Teilprojekt.
     PressPull, "modell.druecken_ziehen", "action-press-pull", Model, [];
-    /// Fusion „Bohrung“; kommt mit einem späteren Teilprojekt.
-    Hole, "modell.bohrung", "action-hole", Model, [];
+    /// Fenster „Bohrung“ (wie „Erzeugen → Bohrung …“), in Fusion H.
+    Hole, "modell.bohrung", "action-hole", Model, [key(Key::H)];
     /// Fusion „Verschieben/Kopieren“ im Modell; kommt mit einem späteren Teilprojekt. In der
     /// Skizze gilt [`Action::SketchMoveCopy`].
     MoveCopy, "modell.verschieben", "action-move-copy", Model, [];
@@ -647,6 +647,7 @@ impl Action {
             self,
             Action::ExtrudeSketch
                 | Action::RevolveSketch
+                | Action::Hole
                 | Action::Fillet
                 | Action::Chamfer
                 | Action::CreateSketch

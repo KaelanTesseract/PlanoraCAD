@@ -1376,8 +1376,14 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
             .show(ui, |ui| {
                 ui.set_max_width(TABS_UNWRAPPED);
                 ui.set_height(inner.y);
-                // Eng gesetzt, damit alle Knöpfe schon bei 1100 px Fensterbreite sichtbar sind.
-                ui.spacing_mut().item_spacing.x = theme::SPACE_1;
+                // Eng gesetzt, damit alle Knöpfe schon bei 1100 px Fensterbreite sichtbar sind; in
+                // schmalen Fenstern noch enger (seit dem Knopf „Bohrung“). Maß ist das Fenster,
+                // nicht das Feld: Dessen Breite folgt dem Inhalt.
+                ui.spacing_mut().item_spacing.x = if ui.ctx().content_rect().width() < 1200.0 {
+                    theme::SPACE_1 / 2.0
+                } else {
+                    theme::SPACE_1
+                };
                 ui.spacing_mut().button_padding.x = theme::SPACE_1;
                 let start = ui.cursor().left();
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
