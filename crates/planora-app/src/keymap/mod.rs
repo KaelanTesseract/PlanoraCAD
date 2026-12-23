@@ -711,10 +711,11 @@ impl Keymap {
                 // Fläche vor, solange der Befehl angemeldet ist (nur in der Laufzeit-Belegung).
                 // Ebenso dem Einpassen in Modell und Skizze: Sie haben F6 erst seit TP 8 E2 (wie
                 // die Fläche); ein schon gespeichertes F6 eines Befehls sollen sie nicht verdrängen.
+                // Und der Bohrung: Sie hat H erst seit TP 11.
                 for o in self.conflicts(&who, b) {
                     if let Target::Builtin(a) = o
                         && (a.area() == Area::Canvas
-                            || matches!(a, Action::ViewFit | Action::SketchFit))
+                            || matches!(a, Action::ViewFit | Action::SketchFit | Action::Hole))
                         && self.is_default(a)
                         && a.default_bindings().contains(b)
                     {
@@ -800,6 +801,25 @@ impl Keymap {
                 })
             })
             .collect();
+        // Vorgeschlagene Tasten, die schon vergeben waren; hat der Nutzer über den Befehl selbst
+        // entschieden (eigener Eintrag, auch „ohne Belegung“), gibt es nichts zu melden.
+        for (id, slot) in &self.plugin_commands {
+            if self.plugin.contains_key(id) {
+                continue;
+            }
+            let Some(b) = &slot.suggested else { continue };
+            if let Some(o) = self.conflict_target(&Target::Plugin(id.clone()), b) {
+                notes.push(planora_i18n::tr!(
+                    "keymap-note-suggestion-taken",
+                    binding = text::binding_text(b),
+                    action = label(id),
+                    other = match &o {
+                        Target::Builtin(a) => a.label(),
+                        Target::Plugin(p) => label(p),
+                    }
+                ));
+            }
+        }
         // Voreinstellungen, die ein angemeldeter Befehl den Aktionen der Fläche abnimmt: nur zur
         // Laufzeit (die Datei bleibt), ohne das Plug-in gilt die Taste wieder für die Aktion.
         notes.extend(self.plugin_lent.iter().map(|(a, b, id)| {

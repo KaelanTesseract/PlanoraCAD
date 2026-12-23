@@ -219,6 +219,7 @@ keymap-note-taken = „{ $binding }“ bei „{ $action }“ übergangen: schon 
 keymap-note-default-lost = „{ $binding }“ gilt nicht mehr für „{ $action }“: in der Datei für „{ $other }“ belegt.
 keymap-note-default-lent = „{ $binding }“ gilt gerade nicht für „{ $action }“: Der Plug-in-Befehl „{ $other }“ nutzt die Taste. Ohne das Plug-in gilt sie wieder für „{ $action }“.
 keymap-note-plugin-inactive = „{ $binding }“ bei „{ $action }“ ruht: schon für „{ $other }“ belegt. Die Belegung bleibt gespeichert und gilt wieder, sobald die Taste frei ist.
+keymap-note-suggestion-taken = „{ $binding }“, vom Plug-in für „{ $action }“ vorgeschlagen, gilt nicht: schon für „{ $other }“ belegt.
 keymap-note-plugin-inactive-fixed = „{ $binding }“ bei „{ $action }“ ruht: { $reason } Die Belegung bleibt gespeichert.
 keymap-fixed-sketch = in der Skizze
 keymap-fixed-drawing = in der Zeichnung

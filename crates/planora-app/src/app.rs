@@ -4271,12 +4271,18 @@ impl eframe::App for PlanoraApp {
         // aktive Tab dieses Bilds. (Das Fenster Projekte öffnet Dokumente erst weiter unten.)
         let tab = self.ws.active_tab_mut();
         if let Some(dialog) = dialog_for_request(&mut tab.state) {
-            // „Extrudieren …“ im Kontextmenü des Baums zählt wie der Menüeintrag; „Bohrung“
-            // merkt sich hier, weil ihr Fenster erst jetzt offen ist.
-            let extrude = !matches!(dialog, CreateDialog::Hole(_));
+            // „Extrudieren …“ und „Drehen …“ im Kontextmenü des Baums zählen wie der Menüeintrag;
+            // „Bohrung“ wird hier gemerkt, weil ihr Fenster erst jetzt offen ist.
+            let action = match dialog {
+                CreateDialog::Hole(_) => Action::Hole,
+                CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_) => {
+                    Action::RevolveSketch
+                }
+                _ => Action::ExtrudeSketch,
+            };
             // „Bohrung“ schließt ein offenes Fenster, das in der Ansicht wählt (auch das
             // Bearbeiten einer anderen Bohrung): ein Befehl zur Zeit.
-            if !extrude {
+            if action == Action::Hole {
                 if tab
                     .feature_dialog
                     .as_ref()
@@ -4290,11 +4296,6 @@ impl eframe::App for PlanoraApp {
                 }
             }
             tab.dialog = Some(dialog);
-            let action = if extrude {
-                Action::ExtrudeSketch
-            } else {
-                Action::Hole
-            };
             commands::track(&mut self.ws, action);
         }
         // Plug-in-Körper bearbeiten geht über den Besitzer (`on-edit-body`).

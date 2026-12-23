@@ -219,6 +219,7 @@ keymap-note-taken = "{ $binding }" for "{ $action }" skipped: already used by "{
 keymap-note-default-lost = "{ $binding }" no longer applies to "{ $action }": used by "{ $other }" in the file.
 keymap-note-default-lent = "{ $binding }" currently does not apply to "{ $action }": the plug-in command "{ $other }" uses the key. Without the plug-in it applies to "{ $action }" again.
 keymap-note-plugin-inactive = "{ $binding }" for "{ $action }" is inactive: already used by "{ $other }". The binding stays saved and applies again once the key is free.
+keymap-note-suggestion-taken = "{ $binding }", suggested by the plug-in for "{ $action }", does not apply: already used by "{ $other }".
 keymap-note-plugin-inactive-fixed = "{ $binding }" for "{ $action }" is inactive: { $reason } The binding stays saved.
 keymap-fixed-sketch = in the sketch
 keymap-fixed-drawing = in the drawing

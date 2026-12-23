@@ -5,7 +5,7 @@
 mod common;
 
 use eframe::App as _;
-use egui::{Event, Key, Modifiers, Pos2, Rect, Vec2, vec2};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, vec2};
 use planora_app::app::{self, CreateKind, PlanoraApp};
 use planora_app::command_catalog::{availability, entry};
 use planora_app::commands::{self, Origin};
@@ -13,6 +13,7 @@ use planora_app::create_dialog::CreateDialog;
 use planora_app::icons::{FeatureIcon, IconSource};
 use planora_app::keymap::{Action, Area, Binding, KeyChord, Keymap, SetResult, shortcut_hint};
 use planora_app::marking_menu::{Slot, view, wheel::slot_action};
+use planora_app::properties::position_label;
 use planora_app::state::*;
 use planora_app::viewport;
 use planora_app::workspace::*;
@@ -69,7 +70,7 @@ impl Rig {
         &mut self.tab().state
     }
 
-    fn frame(&mut self, events: Vec<Event>) {
+    fn frame(&mut self, events: Vec<Event>) -> Vec<common::Seen> {
         self.time += 0.2;
         let raw = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
@@ -80,7 +81,9 @@ impl Rig {
         let mut f = eframe::Frame::_new_kittest();
         let app = &mut self.app;
         let out = self.ctx.run_ui(raw, |ui| app.ui(ui, &mut f));
+        let seen = common::collect_seen(&out.shapes);
         out.drop_without_applying_deltas();
+        seen
     }
 
     fn settle(&mut self) {
@@ -97,6 +100,19 @@ impl Rig {
             repeat: false,
             modifiers: Modifiers::default(),
         }]);
+        self.settle();
+    }
+
+    fn click(&mut self, pos: Pos2) {
+        self.frame(vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            self.frame(vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::default(),
+            }]);
+        }
         self.settle();
     }
 
@@ -202,16 +218,53 @@ fn h_opens_the_window_and_esc_leaves_nothing() {
     assert_eq!(rig.steps(), steps);
 }
 
-#[test]
-fn h_types_into_a_focused_field() {
+/// Die Felder der Eigenschaften gehören zu keinem Fenster: Nur der Schutz beim Tippen
+/// (`viewport::typing`) hält H dort zurück.
+fn h_goes_to_the_field(number: bool) {
     let (w, q) = box_ws();
     let mut rig = Rig::new(w);
-    rig.st().rename_draft = Some((q, "Neu".into()));
+    rig.st().selected_feature = Some(q);
+    rig.st().selected_body = Some(0);
     rig.settle();
-    assert!(viewport::typing(&rig.ctx), "das Namensfeld hat den Fokus");
+    let seen = rig.frame(vec![]);
+    let head = seen
+        .iter()
+        .find(|s| s.text == position_label())
+        .unwrap_or_else(|| panic!("Eigenschaften fehlen: {}", common::join(&seen)))
+        .rect;
+    let name = rig.st().document.feature(q).unwrap().name.clone();
+    let at = seen
+        .iter()
+        .filter(|s| (s.rect.left() - head.left()).abs() < 120.0)
+        .find(|s| {
+            if number {
+                s.rect.top() >= head.bottom() && s.text.starts_with(|c: char| c.is_numeric())
+            } else {
+                s.text == name
+            }
+        })
+        .unwrap_or_else(|| panic!("Feld fehlt: {}", common::join(&seen)))
+        .rect
+        .center();
+    rig.click(at);
+    assert!(
+        viewport::typing(&rig.ctx),
+        "Zahl {number}: Feld hat den Fokus"
+    );
     rig.press(Key::H);
-    assert!(!rig.hole_open());
-    assert!(rig.st().rename_draft.is_some(), "Umbenennen läuft weiter");
+    assert!(!rig.hole_open(), "Zahl {number}: H gehört dem Feld");
+}
+
+#[test]
+fn h_types_into_a_focused_text_field() {
+    // Name des Quaders.
+    h_goes_to_the_field(false);
+}
+
+#[test]
+fn h_does_nothing_in_a_focused_number_field() {
+    // Lage des Quaders.
+    h_goes_to_the_field(true);
 }
 
 #[test]
@@ -246,6 +299,51 @@ fn a_users_own_h_binding_stays_and_the_settings_report_it() {
         km.set(Action::Hole, 0, Binding::Key(chord(Key::H))),
         SetResult::Conflict(Action::Fillet)
     );
+}
+
+/// Ein H, das der Nutzer vor TP 11 einem Plug-in-Befehl gegeben hat, bleibt dort (wie F6 beim
+/// Einpassen): geladen vor dem Anmelden des Plug-ins, mit Hinweis, die Datei bleibt gleich.
+#[test]
+fn a_saved_plugin_binding_of_h_stays_with_the_plugin() {
+    const CMD: &str = "firma.werkzeug.eins";
+    let h = Binding::Key(chord(Key::H));
+    let (mut km, notes) = keys(CMD, "H");
+    let stored = km.to_overrides();
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(km.bindings(Action::Hole), [h], "ohne das Plug-in gilt H");
+    km.set_plugin_commands(&[(CMD.into(), None)]);
+    assert_eq!(km.plugin_bindings(CMD), [h]);
+    assert!(km.bindings(Action::Hole).is_empty());
+    let notes = km.parked_notes_with(|_| "Rechteck".into());
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    for part in ["„H“", "„Bohrung“", "„Rechteck“"] {
+        assert!(notes[0].contains(part), "{part}: {notes:?}");
+    }
+    assert_eq!(km.to_overrides(), stored, "die Datei bleibt gleich");
+    // Ohne das Plug-in gehört H wieder der Bohrung.
+    km.set_plugin_commands(&[]);
+    assert_eq!(km.bindings(Action::Hole), [h]);
+    assert!(km.parked_notes().is_empty());
+}
+
+/// Die Vorgabe H geht dem bloßen Vorschlag eines Plug-ins vor. Der entfallene Vorschlag steht als Hinweis in den Einstellungen, bis der
+/// Nutzer über den Befehl entschieden hat.
+#[test]
+fn a_plugin_that_only_suggests_h_loses_it_with_a_note() {
+    const CMD: &str = "firma.werkzeug.eins";
+    let h = Binding::Key(chord(Key::H));
+    let mut km = Keymap::defaults();
+    km.set_plugin_commands(&[(CMD.into(), Some(h))]);
+    assert_eq!(km.bindings(Action::Hole), [h]);
+    assert!(km.plugin_bindings(CMD).is_empty());
+    let notes = km.parked_notes_with(|_| "Rechteck".into());
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    for part in ["„H“", "„Bohrung“", "„Rechteck“"] {
+        assert!(notes[0].contains(part), "{part}: {notes:?}");
+    }
+    assert!(km.to_overrides().is_empty());
+    km.set_plugin(CMD, 0, Binding::Key(chord(Key::J))).unwrap();
+    assert!(km.parked_notes().is_empty(), "selbst belegt: kein Hinweis");
 }
 
 #[test]
@@ -370,4 +468,41 @@ fn hole_is_remembered_and_can_be_repeated() {
     commands::run_action_from(rig.ws(), Action::RepeatLast, Origin::Menu);
     rig.settle();
     assert!(rig.hole_open(), "Wiederholen öffnet das Fenster");
+}
+
+/// „Drehen …“ und „Extrudieren …“ aus dem Kontextmenü des Baums zählen wie der Menüeintrag.
+#[test]
+fn revolve_and_extrude_from_the_tree_are_remembered() {
+    for (revolve, want) in [
+        (true, Action::RevolveSketch),
+        (false, Action::ExtrudeSketch),
+    ] {
+        let mut w = ws();
+        let s = &mut w.active_tab_mut().state;
+        let sk = s
+            .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+            .unwrap();
+        s.open_sketch(sk).unwrap();
+        let sketch = s.session_sketch_mut().unwrap().1;
+        sketch
+            .add_rectangle(DVec2::new(5.0, 0.0), DVec2::new(15.0, 10.0))
+            .unwrap();
+        // Hilfslinie: die Drehachse.
+        let a = sketch.add_point(0.0, 0.0).unwrap();
+        let b = sketch.add_point(0.0, 20.0).unwrap();
+        let axis = sketch.add_line(a, b).unwrap();
+        sketch.set_construction(axis, true).unwrap();
+        s.close_sketch();
+        w.observe_history(false);
+        let mut rig = Rig::new(w);
+        rig.st().request_sketch_dialog(if revolve {
+            SketchRequest::Revolve(sk)
+        } else {
+            SketchRequest::Extrude(sk)
+        });
+        rig.settle();
+        rig.press(Key::Enter);
+        assert!(rig.tab().dialog.is_none(), "{want:?}: angelegt");
+        assert_eq!(rig.ws().last_command.last(), Some(want));
+    }
 }
