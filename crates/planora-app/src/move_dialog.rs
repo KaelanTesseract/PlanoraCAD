@@ -502,8 +502,19 @@ impl MoveDialog {
         self.numbers.insert(key, Number { text, value });
     }
 
-    /// Das Zahlenfeld `key`; noch unberührt steht es auf 0.
+    /// Das Zahlenfeld `key`; noch unberührt steht es auf 0. Zu einem gewählten Punkt gehört immer
+    /// eine Lage: Fehlt sie, ist das Feld leer und sperrt OK, statt den Körper zum Ursprung zu
+    /// schieben.
     fn number(&self, state: &AppState, key: FieldKey) -> Number {
+        if self.kind == MoveType::PointToPosition
+            && self.point.is_some()
+            && !self.numbers.contains_key(&key)
+        {
+            return Number {
+                text: String::new(),
+                value: 0.0,
+            };
+        }
         self.numbers.get(&key).cloned().unwrap_or_else(|| Number {
             text: stored_text(0.0, None, unit_of(key), &state.document.param_scope()),
             value: 0.0,
@@ -648,9 +659,12 @@ impl MoveDialog {
     }
 
     /// Wie [`MoveDialog::take_click`]; `at` ist die getroffene Stelle einer Fläche. Der Klick auf
-    /// den ersten Körper setzt die Triade dorthin, Z ist die Flächennormale (O5).
+    /// den ersten Körper setzt die Triade dorthin, Z ist die Flächennormale (O5). Die anderen Typen
+    /// haben keine Triade: Dort bleiben die Zahlen stehen.
     fn take_click_at(&mut self, state: &AppState, click: PlaneClick, at: Option<DVec3>) {
-        let first = self.active == MoveSlot::Bodies && self.bodies.is_empty();
+        let first = self.kind == MoveType::Free
+            && self.active == MoveSlot::Bodies
+            && self.bodies.is_empty();
         if self.take_click(state, click)
             && first
             && !moves(&self.triad.total())
@@ -1399,5 +1413,25 @@ impl AppState {
             bodies = (0..count).map(|index| BodyRef { feature, index }).collect();
         }
         Ok(bodies)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fehlt zu einem gewählten Punkt eine Koordinate, ist sie leer und nicht 0.
+    #[test]
+    fn a_missing_coordinate_is_no_zero() {
+        let mut s = AppState::new();
+        s.create_box(DVec3::splat(20.0)).unwrap();
+        let mut d = MoveDialog::with(&s, vec![s.bodies[0].source], false);
+        d.set_type(&s, MoveType::PointToPosition);
+        d.point = Some(SnapRef::Point(planora_feature::planes::PointRef::Origin));
+        d.set_position(&s, DVec3::new(5.0, 0.0, 0.0));
+        assert!(d.ready(&s));
+        d.numbers.remove(&FieldKey::Y);
+        assert_eq!(d.text(&s, FieldKey::Y), "");
+        assert!(d.preview(&s).is_err() && !d.ready(&s));
     }
 }

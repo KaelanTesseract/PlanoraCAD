@@ -416,6 +416,25 @@ fn position_fields_start_at_the_point() {
     assert_eq!(d.preview(s), Ok(DMat4::IDENTITY));
 }
 
+/// Ein leeres Feld ist keine 0: OK ist gesperrt, nichts springt zum Ursprung.
+#[test]
+fn an_empty_coordinate_locks_ok() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let steps = s.document.features().len();
+    for key in [FieldKey::X, FieldKey::Y, FieldKey::Z] {
+        let mut d = MoveDialog::new(s);
+        d.set_type(s, MoveType::PointToPosition);
+        assert!(d.take_snap(s, corner(s, 0, v(20.0, 0.0, 20.0))));
+        d.set_text(s, FieldKey::X, "30");
+        assert!(d.ready(s));
+        d.set_text(s, key, "");
+        assert!(d.preview(s).is_err() && !d.ready(s), "{key:?}");
+        assert!(d.ok(s).is_err());
+        assert_eq!(s.document.features().len(), steps);
+    }
+}
+
 #[test]
 fn reset_position_restores_them() {
     let mut w = two_boxes();

@@ -5,10 +5,10 @@ mod common;
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use planora_app::detach::{self, DetachState, Place};
-use planora_app::move_dialog::{MoveDialog, MoveSlot, MoveType};
-use planora_app::move_triad::{ANGLE_STEP_DEG, drag_step_mm, grip_point};
+use planora_app::move_dialog::{MoveDialog, MoveDirection, MoveSlot, MoveType};
+use planora_app::move_triad::{ANGLE_STEP_DEG, MoveTriad, drag_step_mm, grip_point};
 use planora_app::plane_dialog::PlaneClick;
-use planora_app::sketch_triad::{TriadAxis, TriadPart, TriadPlane};
+use planora_app::sketch_triad::{Triad, TriadAxis, TriadPart, TriadPlane};
 use planora_app::state::AppState;
 use planora_app::{fonts, viewport};
 use planora_feature::{CameraMode, FieldKey, StandardPlane};
@@ -275,6 +275,59 @@ fn preselection_uses_the_low_corner_of_the_first_body() {
     assert!(near(r.origin(), b + v(5.0, 0.0, 0.0)));
 }
 
+/// Nur die freie Verschiebung hat eine Triade: In den anderen Typen lässt das Ab- und Anwählen
+/// des Körpers in der Ansicht die Zahlen stehen.
+#[test]
+fn picking_the_body_again_keeps_the_component_fields() {
+    let mut r = Rig::new(&[0]);
+    r.edit(|d, s| {
+        d.set_type(s, MoveType::Translate);
+        d.set_direction(MoveDirection::Component);
+        d.set_active(MoveSlot::Bodies);
+    });
+    r.set(FieldKey::X, "5");
+    let pose = r.total();
+    r.click(r.px(v(12.0, 7.0, 20.0)));
+    assert!(r.d().bodies().is_empty());
+    assert_eq!(r.number(FieldKey::X), 5.0, "abgewählt");
+    r.click(r.px(v(12.0, 7.0, 20.0)));
+    assert_eq!(r.d().bodies(), [r.s.bodies[0].source]);
+    assert_eq!(r.number(FieldKey::X), 5.0, "wieder gewählt");
+    assert_eq!(r.total(), pose);
+    // Zurück zur freien Verschiebung: Alles beginnt neu, die Triade an der Ecke.
+    r.edit(|d, s| d.set_type(s, MoveType::Free));
+    assert_eq!(r.numbers(), [0.0; 6]);
+    assert!(near(r.origin(), DVec3::ZERO));
+}
+
+#[test]
+fn picking_the_body_again_keeps_the_position() {
+    let mut r = Rig::new(&[0, 1]);
+    r.edit(|d, s| {
+        d.set_type(s, MoveType::PointToPosition);
+        d.set_active(MoveSlot::Point);
+    });
+    r.click(r.px(v(20.0, 20.0, 20.0)));
+    assert_eq!(DISTANCES.map(|k| r.number(k)), [20.0; 3], "Punkt gewählt");
+    r.set(FieldKey::Z, "45");
+    let pose = r.total();
+    r.edit(|d, _| d.set_active(MoveSlot::Bodies));
+    let (a, b) = (v(12.0, 7.0, 20.0), low(&r.s, 1) + v(5.0, 5.0, 10.0));
+    for (at, left) in [(a, 1), (b, 0), (a, 1), (b, 2)] {
+        r.click(r.px(at));
+        assert_eq!(r.d().bodies().len(), left);
+        assert_eq!(DISTANCES.map(|k| r.number(k)), [20.0, 20.0, 45.0]);
+        assert_eq!(r.total(), pose);
+    }
+    // Der Typwechsel hin und zurück nimmt Punkt und Zahlen zusammen weg: OK ist gesperrt.
+    r.edit(|d, s| {
+        d.set_type(s, MoveType::Free);
+        d.set_type(s, MoveType::PointToPosition);
+    });
+    assert!(r.d().preview(&r.s).is_err());
+    assert!(!r.d().ready(&r.s));
+}
+
 #[test]
 fn only_a_free_move_shows_the_triad() {
     let mut r = Rig::new(&[0]);
@@ -365,7 +418,9 @@ fn a_plane_drags_both_axes() {
         // Das Raster ist hier 1 bis 2 mm, dazu die Perspektive.
         assert!(got.distance(by) < 3.0, "{plane:?}: {got}");
         assert_eq!(got.to_array()[zero], 0.0, "{plane:?}");
-        assert_eq!(got.x.fract(), 0.0);
+        for c in got.to_array() {
+            assert_eq!(c.fract(), 0.0, "{plane:?}: {got}");
+        }
     }
 }
 
@@ -407,6 +462,44 @@ fn the_next_handle_starts_at_zero_and_keeps_the_pose() {
     assert_eq!(r.s.document.features().len(), steps + 1);
     let j = r.s.body_index(done[0]).unwrap();
     assert!(near(low(&r.s, j), v(-20.0, x, 0.0)));
+}
+
+/// Viele Griffe nacheinander: Die Lage ist das Produkt aller Schritte im Anfangssystem der Triade
+/// (`F · L1 · … · Ln · F⁻¹`), die Drehungen bleiben Drehungen.
+#[test]
+fn a_hundred_handles_keep_the_pose_rigid() {
+    let start = Triad {
+        origin: v(12.0, -7.0, 30.0),
+        rot: glam::DQuat::from_axis_angle(v(1.0, 2.0, -0.5).normalize(), 0.7),
+        ..Triad::default()
+    };
+    let mut m = MoveTriad {
+        triad: start,
+        ..MoveTriad::default()
+    };
+    let frame = DMat4::from_rotation_translation(start.rot, start.origin);
+    let mut steps = DMat4::IDENTITY;
+    for i in 0..100 {
+        let f = f64::from(i);
+        let d = v(f % 7.0 - 3.0, f % 5.0 - 1.0, f % 3.0);
+        let deg = [f % 11.0 * 5.0, f % 13.0 * -5.0, f % 17.0 * 5.0];
+        m.live = m.motion(d, deg);
+        let [x, y, z] = deg.map(f64::to_radians);
+        steps *= DMat4::from_translation(d)
+            * DMat4::from_rotation_x(x)
+            * DMat4::from_rotation_y(y)
+            * DMat4::from_rotation_z(z);
+        m.commit_handle();
+        assert_eq!(m.live, DMat4::IDENTITY);
+    }
+    let want = frame * steps * frame.inverse();
+    assert!(m.total().abs_diff_eq(want, 1e-8), "{} {want}", m.total());
+    let turn = glam::DMat3::from_mat4(m.done);
+    let unit = turn.transpose() * turn;
+    assert!(unit.abs_diff_eq(glam::DMat3::IDENTITY, 1e-12), "{unit}");
+    assert!((turn.determinant() - 1.0).abs() < 1e-12);
+    assert!((m.triad.rot.length() - 1.0).abs() < 1e-12);
+    assert!(m.triad.origin.distance(want.transform_point3(start.origin)) < 1e-8);
 }
 
 #[test]
@@ -491,20 +584,39 @@ fn handles_work_in_parallel_and_split_views() {
     // Das aktive Viertel zeigt die Triade frei neben dem Fenster in der Mitte.
     let before = r.total();
     let t = r.d().triad().shown();
-    let part = [TriadAxis::X, TriadAxis::Y, TriadAxis::Z]
-        .map(TriadPart::Axis)
+    let len = |a: TriadAxis| r.grip(TriadPart::Axis(a)).distance(r.px(t.origin));
+    let axis = TriadAxis::ALL
         .into_iter()
-        .max_by(|a, b| {
-            let len = |p: &TriadPart| r.grip(*p).distance(r.px(t.origin));
-            len(a).total_cmp(&len(b))
-        })
+        .max_by(|a, b| len(*a).total_cmp(&len(*b)))
         .unwrap();
-    let (from, tip) = (r.px(t.origin), r.grip(part));
+    let (from, tip) = (r.px(t.origin), r.grip(TriadPart::Axis(axis)));
+    // Parallelprojektion: Bildpunkte je mm entlang des Pfeils und quer zum Blick.
+    let per_mm = |a: TriadAxis| f64::from(r.px(t.origin + t.axis(a) * 10.0).distance(from)) / 10.0;
+    let across = (TriadAxis::ALL
+        .map(|a| per_mm(a).powi(2))
+        .iter()
+        .sum::<f64>()
+        / 2.0)
+        .sqrt();
+    let (way, step) = (
+        f64::from(tip.distance(from)) / per_mm(axis),
+        drag_step_mm(1.0 / across),
+    );
     let at = from + (tip - from) * 0.95;
     r.press(at);
     r.move_to(at + (tip - from));
     r.release(at + (tip - from));
-    assert_ne!(r.total(), before, "Griff im Viertel");
+    // Der Pfeil folgt dem Zeiger bis auf eine halbe Stufe; die anderen Felder bleiben auf 0.
+    let i = TriadAxis::ALL.iter().position(|a| *a == axis).unwrap();
+    let mut got = r.numbers();
+    assert!(
+        (got[i] - way).abs() <= step * 0.55,
+        "{got:?} statt {way}, Stufe {step}"
+    );
+    let want = DMat4::from_translation(t.axis(axis) * got[i]) * before;
+    assert!(r.total().abs_diff_eq(want, 1e-9), "Griff im Viertel");
+    got[i] = 0.0;
+    assert_eq!(got, [0.0; 6]);
 }
 
 // ---- Drehpunkt --------------------------------------------------------------------------------

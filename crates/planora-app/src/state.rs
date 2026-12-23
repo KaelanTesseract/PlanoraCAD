@@ -4482,9 +4482,6 @@ impl AppState {
                 .enumerate()
                 .filter(|(j, _)| self.is_body_pickable(*j))
         };
-        // Konstruktionspunkt (TP 7 E2): wie ein Eckpunkt nach Pixelabstand, noch vor den Ecken
-        // und Kanten (ein Punkt auf einer Körperecke oder -kante bleibt wählbar, Handtest
-        // 2026-12-21); was Fläche oder Ebene verdeckt, zählt nicht.
         // Kanten und Ecken eines Körpers in der Vorschau: mit der ebenso zurückbewegten Kamera
         // gegen sein unbewegtes Netz.
         let placed = self.placed_pick();
@@ -4500,6 +4497,9 @@ impl AppState {
                 .collect();
         let in_front =
             |t: f64| occluder.is_none_or(|o| self.axis_in_front(cam, t, f64::from(o), viewport));
+        // Konstruktionspunkt (TP 7 E2): wie ein Eckpunkt nach Pixelabstand, noch vor den Ecken
+        // und Kanten (ein Punkt auf einer Körperecke oder -kante bleibt wählbar, Handtest
+        // 2026-12-21); was Fläche oder Ebene verdeckt, zählt nicht.
         if filter.points {
             let points = self.point_markers().into_iter();
             let points = points.map(|(id, p, _)| (Pick::Point(id), p));
