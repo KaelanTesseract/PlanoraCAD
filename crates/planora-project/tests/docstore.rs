@@ -52,10 +52,10 @@ fn create_save_and_load_back_versions() {
     assert_eq!(count(&st.load_version(3).unwrap()), 3);
 }
 
-/// Bis Dateiformat 45 (TP 11, Task 9) lässt sich eine Bohrung nicht speichern: klarer Fehler, und
-/// auf der Platte bleibt alles, wie es war.
+/// Eine Bohrung (Dateiformat 45, TP 11) kommt über Version, Zwischenspeicher und ein neues
+/// Dokument unverändert zurück.
 #[test]
-fn a_document_with_a_hole_is_refused_and_leaves_the_files_alone() {
+fn a_document_with_a_hole_is_saved_and_loads_back() {
     let p = dir();
     let mut st = DocStore::create(&p, &snap(1), "").unwrap();
     let mut d = Document::new();
@@ -74,24 +74,21 @@ fn a_document_with_a_hole_is_refused_and_leaves_the_files_alone() {
     )
     .unwrap();
     let hole = d.snapshot();
-    for r in [
-        st.save(Some(1), &hole, "", None).map(|_| ()),
-        st.write_autosave(Some(1), &hole),
-    ] {
-        assert_eq!(
-            r.unwrap_err().to_string(),
-            planora_i18n::tr!("proj-hole-not-yet")
-        );
-    }
-    assert_eq!(st.info().versions.len(), 1);
+    let v2 = st.save(Some(1), &hole, "", None).unwrap();
+    st.write_autosave(Some(v2), &hole).unwrap();
+    assert_eq!(
+        st.read_autosave().unwrap().unwrap().snapshot.features,
+        hole.features
+    );
     drop(st);
     let (st, report) = DocStore::open(&p, LockMode::Acquire).unwrap();
     assert!(report.orphans.is_empty() && report.missing.is_empty());
+    assert_eq!(st.load_version(v2).unwrap().features, hole.features);
     assert_eq!(count(&st.load_version(1).unwrap()), 1);
 
     let fresh = dir();
-    assert!(DocStore::create(&fresh, &hole, "").is_err());
-    assert!(!fresh.exists());
+    let st = DocStore::create(&fresh, &hole, "").unwrap();
+    assert_eq!(st.load_version(1).unwrap().features, hole.features);
 }
 
 #[test]
@@ -331,22 +328,22 @@ fn newer_files_with_changed_structure_report_too_new() {
     st.write_autosave(Some(1), &snap(2)).unwrap();
     std::fs::write(
         p.join(".autosave.json"),
-        r#"{"format": 44,"basiert_auf":{"neu":1}}"#,
+        r#"{"format": 46,"basiert_auf":{"neu":1}}"#,
     )
     .unwrap();
     assert!(matches!(
         st.read_autosave(),
-        Err(ProjectError::TooNew { found: 44, .. })
+        Err(ProjectError::TooNew { found: 46, .. })
     ));
     drop(st);
     std::fs::write(
         p.join("dokument.json"),
-        r#"{"format": 44,"versionen":{"neu":true}}"#,
+        r#"{"format": 46,"versionen":{"neu":true}}"#,
     )
     .unwrap();
     assert!(matches!(
         peek(&p),
-        Err(ProjectError::TooNew { found: 44, .. })
+        Err(ProjectError::TooNew { found: 46, .. })
     ));
     assert!(matches!(
         DocStore::open(&p, LockMode::Acquire),

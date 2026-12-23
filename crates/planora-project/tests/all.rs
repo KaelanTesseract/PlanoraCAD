@@ -122,6 +122,8 @@ mod format_40_named_views;
 mod format_41_ucs;
 #[path = "format_42_axes.rs"]
 mod format_42_axes;
+#[path = "format_45_hole.rs"]
+mod format_45_hole;
 #[path = "format_voll.rs"]
 mod format_voll;
 #[path = "fsutil.rs"]
