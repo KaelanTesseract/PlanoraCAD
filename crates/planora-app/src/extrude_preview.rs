@@ -43,8 +43,9 @@ pub struct Shown {
     pub result: Vec<Mesh>,
     /// Beteiligte Körper bzw. beim Bearbeiten das alte Ergebnis der Extrusion.
     pub hidden: Vec<BodyRef>,
-    /// Linien der Gewinde an den Körpern in `result`, wie sie nach dem Übernehmen stehen.
-    pub threads: Vec<Vec<DVec3>>,
+    /// Linien der Gewinde an den Körpern in `result`, wie sie nach dem Übernehmen stehen; nur bei
+    /// der Bohrung. `None`: Die Linien des Dokuments bleiben, auch an ersetzten Körpern.
+    pub threads: Option<Vec<Vec<DVec3>>>,
 }
 
 /// Ergebnis eines Auftrags oder die Meldung des Scheiterns.
@@ -168,6 +169,8 @@ pub struct ExtrudePreview {
     /// Operation des laufenden Auftrags (gilt für die Netze erst mit seinem Ergebnis).
     run_op: Option<BodyOp>,
     error: Option<String>,
+    /// Der letzte Auftrag endete ohne Ergebnis ([`Poll::Lost`]).
+    lost: bool,
     started: usize,
 }
 
@@ -201,26 +204,28 @@ impl ExtrudePreview {
         });
         // Die alte Meldung gehört zu alten Eingaben.
         self.error = None;
+        self.lost = false;
         true
     }
 
     /// Was die Vorschau zu genau diesen Eingaben am jetzigen Modellstand weiß; `None`, solange
-    /// sie dafür nicht fertig gerechnet hat.
+    /// sie dafür nicht fertig gerechnet hat (auch, wenn der Auftrag ohne Ergebnis endete).
     pub fn verdict(
         &self,
         state: &AppState,
         spec: &PreviewSpec,
         editing: Option<FeatureId>,
     ) -> Option<Result<(), String>> {
-        let key = self.key.as_ref().filter(|_| !self.busy())?;
+        let key = self.key.as_ref().filter(|_| !self.busy() && !self.lost)?;
         let model = state.document.model_edit_count();
         (key.spec == *spec && key.editing == editing && key.model == model)
             .then(|| self.error.clone().map_or(Ok(()), Err))
     }
 
-    /// Linien der Gewinde an den gezeigten Körpern ([`Shown::threads`]).
-    pub fn threads(&self) -> &[Vec<DVec3>] {
-        &self.shown.threads
+    /// Linien der Gewinde, die an den ersetzten Körpern statt der alten gelten
+    /// ([`Shown::threads`]).
+    pub fn threads(&self) -> Option<&[Vec<DVec3>]> {
+        self.shown.threads.as_deref()
     }
 
     /// Bricht den laufenden Auftrag ab; sein Thread läuft aus, bevor ein neuer startet.
@@ -273,9 +278,13 @@ impl ExtrudePreview {
         if let Some(job) = &self.run {
             match job.poll() {
                 Poll::Pending => {}
-                Poll::Lost => self.run = None,
+                Poll::Lost => {
+                    self.run = None;
+                    self.lost = true;
+                }
                 Poll::Ready(result) => {
                     self.run = None;
+                    self.lost = false;
                     changed = true;
                     match result {
                         Ok(shown) => {
@@ -484,7 +493,7 @@ fn compute(
         .into_iter()
         .filter(|r| !after.contains(r) || editing == Some(r.feature))
         .collect();
-    let mut threads = Vec::new();
+    let mut threads = None;
     let (result, tool) = if new_body {
         let Some(t) = meshes_of(&real, id, progress)? else {
             return gone();
@@ -496,11 +505,9 @@ fn compute(
         };
         let t = if matches!(spec, PreviewSpec::Hole { .. }) {
             // Alle Gewinde der gezeigten Körper: Die Ansicht blendet deren alte mit aus.
-            threads = planora_feature::cosmetic_threads(&real)
-                .iter()
-                .filter(|t| t.body.feature == id)
-                .map(crate::thread_strokes::thread_polyline)
-                .collect();
+            let lines = planora_feature::cosmetic_threads(&real);
+            let own = lines.iter().filter(|t| t.body.feature == id);
+            threads = Some(own.map(crate::thread_strokes::thread_polyline).collect());
             tool_meshes(&real, id, progress)?
         } else {
             // Bei „Neuer Körper“ spielt die Liste keine Rolle; mit Vorgaben allein (auch bei
@@ -523,4 +530,46 @@ fn compute(
         hidden,
         threads,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Endet der Auftrag ohne Ergebnis (Panik, kein Thread), weiß die Vorschau nichts über die
+    /// Eingaben; ein „Ok“ ließe eine ungeprüfte Bohrung ins Dokument.
+    #[test]
+    fn a_lost_job_gives_no_verdict() {
+        let state = AppState::new();
+        let feature = planora_feature::HoleFeature {
+            placement: planora_feature::HolePlacement::FromSketch(Vec::new()),
+            shape: planora_feature::HoleShape::Simple,
+            tap: planora_feature::HoleTap::None,
+            diameter: 1.0,
+            tip_angle: None,
+            extent: planora_feature::HoleExtent::All,
+            flip: false,
+            participants: Participants::Auto,
+        };
+        let spec = PreviewSpec::Hole {
+            spec: HoleSpec {
+                feature,
+                formulas: Default::default(),
+            },
+            repicked: Vec::new(),
+        };
+        let mut pv = ExtrudePreview::default();
+        pv.request(&state, spec.clone(), None);
+        pv.wanted = None;
+        pv.run = Some(Job::spawn(|_| -> Outcome { panic!("gewollt") }));
+        pv.settle(&state);
+        assert!(!pv.busy());
+        assert_eq!(pv.verdict(&state, &spec, None), None);
+        // Mit einem Ergebnis steht das Urteil; neue Eingaben nehmen es zurück.
+        pv.run = Some(Job::spawn(|_| Ok(Shown::default())));
+        pv.settle(&state);
+        assert_eq!(pv.verdict(&state, &spec, None), Some(Ok(())));
+        pv.clear();
+        assert_eq!(pv.verdict(&state, &spec, None), None);
+    }
 }

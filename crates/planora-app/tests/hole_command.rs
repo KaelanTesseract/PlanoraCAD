@@ -506,3 +506,192 @@ fn revolve_and_extrude_from_the_tree_are_remembered() {
         assert_eq!(rig.ws().last_command.last(), Some(want));
     }
 }
+
+// ---- Wechsel zu einem anderen Fenster, das in der Ansicht wählt ---------------------------------
+
+/// Quader mit einer Skizze daneben (Rechteck und Achse), Fenster „Bohrung“ offen und gesetzt.
+fn placed_beside_a_sketch() -> (Rig, FeatureId, FeatureId) {
+    let (mut w, q) = box_ws();
+    let s = &mut w.active_tab_mut().state;
+    let xy = SketchPlane::Standard(StandardPlane::XY);
+    let sk = s.add_sketch(xy).unwrap();
+    s.open_sketch(sk).unwrap();
+    let session = s.session_sketch_mut().unwrap().1;
+    session
+        .add_rectangle(DVec2::new(100.0, 0.0), DVec2::new(110.0, 10.0))
+        .unwrap();
+    let a = session.add_point(95.0, 0.0).unwrap();
+    let b = session.add_point(95.0, 20.0).unwrap();
+    let axis = session.add_line(a, b).unwrap();
+    session.set_construction(axis, true).unwrap();
+    s.close_sketch();
+    s.set_selection(None);
+    s.selected_feature = None;
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    rig.press(Key::H);
+    let at = top_center(rig.st(), q);
+    let Some(CreateDialog::Hole(form)) = rig.tab().dialog.as_mut() else {
+        panic!("Fenster „Bohrung“ ist nicht offen");
+    };
+    form.set_placement(at);
+    rig.settle();
+    assert!(rig.st().hole_grip.is_some() && rig.st().hole_pick.is_some());
+    (rig, q, sk)
+}
+
+/// Bildpunkt auf der Oberseite des Quaders, den kein Fenster verdeckt.
+fn on_top(rig: &mut Rig) -> Pos2 {
+    let rect = rig.st().panes().active().rect;
+    let (lo, hi) = rig.st().bodies[0].bounds;
+    let size = glam::Vec2::new(rect.width(), rect.height());
+    // Von der Mitte aus: An der Ecke sitzt die Bohrung.
+    for i in 10..20 {
+        for j in 10..20 {
+            let part = |k: i32| f64::from(k) / 20.0;
+            let p = DVec3::new(
+                lo.x + (hi.x - lo.x) * part(i),
+                lo.y + (hi.y - lo.y) * part(j),
+                hi.z,
+            );
+            let Some(v) = rig.st().camera().project(p.as_vec3(), size) else {
+                continue;
+            };
+            let at = rect.min + vec2(v.x, v.y);
+            let free = rig
+                .ctx
+                .layer_id_at(at)
+                .is_none_or(|l| l.order == egui::Order::Background);
+            if free && rect.contains(at) {
+                return at;
+            }
+        }
+    }
+    panic!("Oberseite verdeckt")
+}
+
+/// Befund 1: Der Wechsel über das Kontextmenü des Baums räumt die Bohrung aus der Ansicht; ein
+/// Klick füllt danach das Feld des neuen Fensters.
+#[test]
+fn the_tree_commands_take_the_view_over_from_the_hole() {
+    use planora_app::extrude_dialog::StartKind;
+    use planora_app::revolve_dialog::{RevolveField, RevolveKind};
+    for (revolve, editing) in [(false, false), (true, false), (false, true), (true, true)] {
+        let (mut rig, q, sk) = placed_beside_a_sketch();
+        if editing {
+            rig.finish(q);
+            let id = rig.st().document.features().last().unwrap().id;
+            planora_app::history_bar::open_step(rig.ws(), id);
+            rig.settle();
+            assert!(rig.tab().feature_dialog.is_some());
+            assert!(rig.st().hole_grip.is_some());
+        }
+        rig.st().request_sketch_dialog(if revolve {
+            SketchRequest::Revolve(sk)
+        } else {
+            SketchRequest::Extrude(sk)
+        });
+        rig.settle();
+        let case = format!("Drehen {revolve}, Bearbeiten {editing}");
+        assert!(rig.tab().feature_dialog.is_none(), "{case}");
+        assert!(rig.st().edit_marker.is_none(), "{case}");
+        assert!(rig.st().hole_grip.is_none(), "{case}: Griffe");
+        assert!(rig.st().hole_pick.is_none(), "{case}: Punktwahl");
+        match rig.tab().dialog.as_mut() {
+            Some(CreateDialog::Extrude(f)) => f.set_start(StartKind::Object),
+            Some(CreateDialog::Revolve(f)) => {
+                f.set_kind(RevolveKind::ToObject);
+                f.set_active(RevolveField::Target(0));
+            }
+            d => panic!("{case}: {d:?}"),
+        }
+        rig.settle();
+        let at = on_top(&mut rig);
+        rig.click(at);
+        let filled = match rig.tab().dialog.as_ref() {
+            Some(CreateDialog::Extrude(f)) => f.start_object().is_some(),
+            Some(CreateDialog::Revolve(f)) => f.target(0).is_some(),
+            d => panic!("{case}: {d:?}"),
+        };
+        assert!(filled, "{case}: Klick kommt im neuen Fenster an");
+    }
+}
+
+/// Die Gegenrichtung: „Bohrung“ räumt „Extrudieren“ und „Drehen“ weg.
+#[test]
+fn the_hole_takes_the_view_over_from_extrude_and_revolve() {
+    for revolve in [false, true] {
+        let (mut rig, _, sk) = placed_beside_a_sketch();
+        rig.press(Key::Escape);
+        rig.st().request_sketch_dialog(if revolve {
+            SketchRequest::Revolve(sk)
+        } else {
+            SketchRequest::Extrude(sk)
+        });
+        rig.settle();
+        rig.st().request_hole_dialog();
+        rig.settle();
+        assert!(rig.hole_open());
+        assert!(rig.st().extrude_grip.is_none() && rig.st().revolve_grip.is_none());
+        let at = on_top(&mut rig);
+        rig.click(at);
+        let Some(CreateDialog::Hole(f)) = rig.tab().dialog.as_ref() else {
+            panic!()
+        };
+        assert!(f.point().is_some(), "Drehen {revolve}");
+    }
+}
+
+/// Befund 5: Neben der Bohrung nimmt kein Fenster „Konstruktionsgeometrie“ oder „BKS“ Klicks an;
+/// wer zuletzt öffnet, hat die Ansicht.
+#[test]
+fn construction_and_hole_never_share_the_view() {
+    use planora_app::construct_dialog::ConstructMethod;
+    use planora_app::plane_dialog::PlaneCommand;
+    let method = ConstructMethod::Plane(PlaneCommand::Offset);
+    let (mut rig, ..) = placed_beside_a_sketch();
+    app::open_construct(rig.ws(), method);
+    rig.settle();
+    assert!(!rig.hole_open());
+    assert!(rig.st().hole_pick.is_none() && rig.st().hole_grip.is_none());
+    let at = on_top(&mut rig);
+    rig.click(at);
+    let d = format!("{:?}", rig.tab().construct_dialog);
+    assert!(d.contains("Base(Face("), "{d}");
+    // Umgekehrt.
+    rig.st().request_hole_dialog();
+    rig.settle();
+    assert!(rig.hole_open() && rig.tab().construct_dialog.is_none());
+    let at = on_top(&mut rig);
+    rig.click(at);
+    let Some(CreateDialog::Hole(f)) = rig.tab().dialog.as_ref() else {
+        panic!()
+    };
+    assert!(f.point().is_some());
+    // Das Fenster „BKS“ ebenso.
+    app::open_ucs(rig.ws());
+    rig.settle();
+    assert!(!rig.hole_open() && rig.st().hole_pick.is_none());
+    rig.st().request_hole_dialog();
+    rig.settle();
+    assert!(rig.hole_open() && rig.tab().ucs_dialog.is_none());
+}
+
+/// Bearbeiten einer Konstruktionsebene aus der Zeitleiste schließt die Bohrung ebenso.
+#[test]
+fn editing_a_plane_closes_the_hole() {
+    let (mut rig, ..) = placed_beside_a_sketch();
+    let plane = rig
+        .st()
+        .add_plane(planora_feature::planes::PlaneDef::Offset {
+            base: PlaneBase::Standard(StandardPlane::XY),
+            distance: 10.0,
+            to: None,
+        })
+        .unwrap();
+    planora_app::history_bar::open_step(rig.ws(), plane);
+    rig.settle();
+    assert!(rig.tab().construct_dialog.is_some());
+    assert!(!rig.hole_open());
+    assert!(rig.st().hole_pick.is_none() && rig.st().hole_grip.is_none());
+}

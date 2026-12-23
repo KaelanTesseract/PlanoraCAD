@@ -1363,8 +1363,8 @@ fn another_tab_shows_nothing_of_the_window() {
     let old = rig.app.ws_mut().active;
     let new = rig.app.ws_mut().new_tab();
     rig.app.ws_mut().active = new;
-    rig.settle();
-    assert!(clean(rig.st()));
+    let seen = rig.settle();
+    assert!(!has(&seen, TITLE), "{}", all(&seen));
     // Zurück im Tab steht das Fenster samt Vorschau wieder da; Esc räumt auch dann auf.
     rig.app.ws_mut().active = old;
     rig.settle();
@@ -1426,4 +1426,66 @@ fn enter_before_the_preview_still_checks() {
     assert_eq!(rig.st().document.features().len(), n);
     let want = format!("Tiefe: {}", tr!("hole-error-counterbore-depth"));
     assert_eq!(rig.st().message.clone(), Some(want));
+}
+
+/// Eine gültige Änderung und sofort Enter: Gespeichert ist die neue, nicht die der Vorschau.
+#[test]
+fn enter_right_after_a_change_stores_the_new_values() {
+    let mut rig = Rig::placed();
+    rig.with(|f, _| f.set_text(FieldKey::Durchmesser, "13.5"));
+    rig.with(|f, _| f.set_text(FieldKey::Tiefe, "17"));
+    rig.frame(vec![key(Key::Enter)]);
+    rig.settle();
+    assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
+    let (_, h, _) = rig.last();
+    assert_eq!((h.diameter, h.extent), (13.5, HoleExtent::Distance(17.0)));
+}
+
+/// Esc im Zug nimmt nur den Zug zurück, das Fenster bleibt; erst das nächste Esc schließt.
+#[test]
+fn esc_while_dragging_a_grip_keeps_the_window() {
+    use planora_app::hole_grip::{DEPTH, grip_point, screen_for};
+    let mut rig = Rig::placed();
+    rig.set(FieldKey::Tiefe, "10+5");
+    let rect = rig.st().panes().active().rect;
+    // Schräg von der Seite, so verschoben, dass das Fenster den Griff nicht verdeckt.
+    let mut from = None;
+    for x in [-120.0, -60.0, 0.0, 60.0, 120.0] {
+        let target = glam::Vec3::new(x, -x, 40.0);
+        *rig.st().camera_mut() =
+            planora_render::OrbitCamera::from_yaw_pitch(target, 400.0, 0.6, 0.5);
+        rig.settle();
+        from = grip_point(rig.st(), rect, DEPTH).filter(|p| {
+            let layer = rig.ctx.layer_id_at(*p);
+            rect.contains(*p) && layer.is_none_or(|l| l.order == egui::Order::Background)
+        });
+        if from.is_some() {
+            break;
+        }
+    }
+    let from = from.expect("Griff frei im Bild");
+    let to = screen_for(rig.st(), rect, DEPTH, from, 25.0).expect("Ziel im Bild");
+    rig.frame(vec![Event::PointerMoved(from)]);
+    rig.frame(vec![Event::PointerButton {
+        pos: from,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    }]);
+    rig.frame(vec![Event::PointerMoved(to)]);
+    rig.frame(vec![]);
+    let depth: f64 = rig.text(FieldKey::Tiefe).replace(',', ".").parse().unwrap();
+    assert!((depth - 25.0).abs() < 0.2, "gezogen: {depth}");
+    rig.frame(vec![key(Key::Escape)]);
+    rig.frame(vec![Event::PointerButton {
+        pos: to,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    rig.settle();
+    assert!(rig.tab().dialog.is_some(), "Fenster bleibt offen");
+    assert_eq!(rig.text(FieldKey::Tiefe), "10+5");
+    rig.press(Key::Escape);
+    assert!(rig.tab().dialog.is_none());
 }

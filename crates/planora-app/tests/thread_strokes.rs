@@ -278,3 +278,46 @@ fn an_unchanged_frame_or_a_moving_camera_computes_nothing_again() {
     let _ = strokes(&s);
     assert_eq!(s.thread_cache.computations(), 2);
 }
+
+/// Befund 2: Eine Vorschau von „Extrudieren“ oder „Drehen“, die den Körper mit der Gewindebohrung
+/// ersetzt, lässt dessen Linien stehen; nur die der Bohrung bringt eigene mit.
+#[test]
+fn previews_of_extrude_and_revolve_keep_the_thread_lines() {
+    use planora_app::extrude_dialog::ExtrudeForm;
+    use planora_app::revolve_dialog::RevolveForm;
+    use planora_feature::BodyOp;
+    use planora_math::DVec2;
+    for revolve in [false, true] {
+        let (mut s, _) = scene(1);
+        let plane = SketchPlane::Standard(planora_feature::StandardPlane::XY);
+        let sk = s.add_sketch(plane).unwrap();
+        s.open_sketch(sk).unwrap();
+        let session = s.session_sketch_mut().unwrap().1;
+        session
+            .add_rectangle(DVec2::new(60.0, 60.0), DVec2::new(80.0, 80.0))
+            .unwrap();
+        let a = session.add_point(100.0, 60.0).unwrap();
+        let b = session.add_point(100.0, 80.0).unwrap();
+        let axis = session.add_line(a, b).unwrap();
+        session.set_construction(axis, true).unwrap();
+        s.close_sketch();
+        let body = cosmetic_threads(&s.document)[0].body;
+        let before = strokes(&s);
+        assert!(!before.is_empty());
+        if revolve {
+            let mut f = RevolveForm::new_create(&s, sk, None);
+            f.set_op(BodyOp::Cut);
+            f.sync_preview(&mut s);
+        } else {
+            let mut f = ExtrudeForm::new_create(&s, sk, None);
+            f.set_op(BodyOp::Cut);
+            f.sync_preview(&mut s);
+        }
+        let mut pv = s.extrude_preview.take().unwrap();
+        pv.settle(&s);
+        assert_eq!(pv.error(), None, "Drehen {revolve}");
+        assert!(pv.hides(body), "Drehen {revolve}: Körper ersetzt");
+        s.extrude_preview = Some(pv);
+        assert_eq!(strokes(&s).len(), before.len(), "Drehen {revolve}");
+    }
+}

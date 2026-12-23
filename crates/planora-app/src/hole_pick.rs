@@ -583,12 +583,19 @@ impl HoleForm {
             self.edges.clear();
         } else if let Some(plane) = &plane {
             let before = bodies_before(state, editing);
-            for e in &mut self.edges {
-                let doc = &state.document;
-                let at = planora_feature::hole_edge_at(doc, plane, &point, e.edge.clone(), &before);
-                if let Ok(at) = at {
-                    e.opposite = at.opposite;
-                }
+            let doc = &state.document;
+            // Erst alle Seiten bestimmen: Scheitert eine Kante, bleibt die Wahl, wie sie war.
+            let sides: Vec<bool> = self
+                .edges
+                .iter()
+                .map(|e| {
+                    planora_feature::hole_edge_at(doc, plane, &point, e.edge.clone(), &before)
+                        .map(|at| at.opposite)
+                        .map_err(|e| Msg::Raw(e.to_string()))
+                })
+                .collect::<Result<_, _>>()?;
+            for (e, opposite) in self.edges.iter_mut().zip(sides) {
+                e.opposite = opposite;
             }
         }
         self.plane = plane;

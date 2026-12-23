@@ -1167,6 +1167,15 @@ impl DocTab {
         }
     }
 
+    /// Schließt ein Fenster „Bohrung“ zum Anlegen: Seine Punktwahl nähme den Fenstern
+    /// „Konstruktionsgeometrie“ und „BKS“ die Klicks in der Ansicht weg.
+    pub fn close_hole_dialog(&mut self) {
+        if matches!(self.dialog, Some(CreateDialog::Hole(_))) {
+            self.dialog = None;
+            crate::extrude_dialog::ExtrudeForm::finish(&mut self.state);
+        }
+    }
+
     /// Schließt das Fenster „Verrunden“/„Fase“ samt Kantenmarkierung (ein Ebenen-Fenster
     /// übernimmt die Klicks in der Ansicht; beide gleichzeitig gibt es nicht).
     pub fn close_blend_dialog(&mut self) {
@@ -1267,6 +1276,7 @@ impl DocTab {
             self.feature_dialog = None;
             self.close_blend_dialog();
             self.state.cancel_pending_pick();
+            self.close_hole_dialog();
             self.close_construct_dialog();
             self.construct_dialog = construct;
             self.ucs_dialog = ucs;

@@ -3111,6 +3111,7 @@ fn make_room_for_construct(tab: &mut crate::workspace::DocTab) -> bool {
         return false;
     }
     tab.feature_dialog = None;
+    tab.close_hole_dialog();
     tab.close_blend_dialog();
     tab.state.cancel_pending_pick();
     if tab.dxf_dialog.take().is_some() {
@@ -4280,20 +4281,22 @@ impl eframe::App for PlanoraApp {
                 }
                 _ => Action::ExtrudeSketch,
             };
-            // „Bohrung“ schließt ein offenes Fenster, das in der Ansicht wählt (auch das
-            // Bearbeiten einer anderen Bohrung): ein Befehl zur Zeit.
+            // Ein offenes Fenster, das in der Ansicht wählt (Anlegen oder Bearbeiten), schließt
+            // mit Griffen, Vorschau und Punktwahl: ein Befehl zur Zeit.
+            if tab
+                .feature_dialog
+                .as_ref()
+                .is_some_and(FeatureDialog::picks_profiles)
+                && let Some(d) = tab.feature_dialog.take()
+            {
+                d.close_from_outside(&mut tab.state);
+            }
+            if tab.dialog.as_ref().is_some_and(CreateDialog::picks_in_view) {
+                crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
+            }
             if action == Action::Hole {
-                if tab
-                    .feature_dialog
-                    .as_ref()
-                    .is_some_and(FeatureDialog::picks_profiles)
-                    && let Some(d) = tab.feature_dialog.take()
-                {
-                    d.close_from_outside(&mut tab.state);
-                }
-                if tab.dialog.as_ref().is_some_and(CreateDialog::picks_in_view) {
-                    crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
-                }
+                // „Konstruktionsgeometrie“ und „BKS“ nähmen sonst dieselben Klicks.
+                tab.close_construct_dialog();
             }
             tab.dialog = Some(dialog);
             commands::track(&mut self.ws, action);

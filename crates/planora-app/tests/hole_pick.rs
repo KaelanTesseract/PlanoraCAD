@@ -565,12 +565,29 @@ fn esc_takes_back_only_the_drag() {
     assert!(rig.f.set_text(FieldKey::Tiefe, "10+5"));
     rig.window();
     let before = rig.f.spec(&rig.s).unwrap();
-    let esc = Pointer {
+    // Zuerst nur ziehen: Die Tiefe hat sich wirklich geändert.
+    let from = hole_grip::grip_point(&rig.s, SCREEN, DEPTH).unwrap();
+    let to = hole_grip::screen_for(&rig.s, SCREEN, DEPTH, from, 25.0).unwrap();
+    let held = |p, pressed| Pointer {
         down: true,
-        esc: true,
+        pressed,
+        pos: Some(p),
         ..Pointer::default()
     };
-    rig.drag(DEPTH, 25.0, esc);
+    for (p, pressed) in [(from, true), (to, false)] {
+        hole_grip::grip_input(&mut rig.s, SCREEN, Some(p), held(p, pressed));
+        rig.window();
+    }
+    let HoleExtent::Distance(depth) = rig.feature().extent else {
+        panic!()
+    };
+    assert!((depth - 25.0).abs() < 0.11, "{depth}");
+    let esc = Pointer {
+        esc: true,
+        ..held(to, false)
+    };
+    hole_grip::grip_input(&mut rig.s, SCREEN, Some(to), esc);
+    rig.window();
     assert_eq!(rig.f.spec(&rig.s).unwrap(), before);
     assert_eq!(rig.f.text(FieldKey::Tiefe), Some("10+5"));
 }
@@ -608,7 +625,7 @@ fn the_preview_shows_the_cut_and_finish_removes_it() {
     assert_eq!(pv.error(), None);
     assert_eq!((pv.mesh_count(), pv.result_count()), (1, 1));
     assert!(pv.hides(body));
-    assert!(pv.threads().is_empty());
+    assert!(pv.threads().is_some_and(<[_]>::is_empty));
     let n = rig.s.document.features().len();
     HoleForm::finish(&mut rig.s);
     let s = &rig.s;
@@ -626,7 +643,7 @@ fn the_preview_shows_thread_lines_and_names_the_field_of_an_error() {
     rig.settle_preview();
     let pv = rig.s.extrude_preview.as_ref().unwrap();
     assert_eq!(pv.error(), None);
-    assert!(!pv.threads().is_empty());
+    assert!(pv.threads().is_some_and(|t| !t.is_empty()));
     rig.f.set_full_length(false);
     assert!(rig.f.set_text(FieldKey::GewindeLaenge, "300"));
     rig.window();
@@ -655,4 +672,113 @@ fn editing_replaces_the_old_hole_in_the_preview() {
         index: 0,
     };
     assert!(pv.hides(old), "{:?}", pv.hidden());
+}
+
+// ---- Korrekturrunde 1 -------------------------------------------------------------------------
+
+/// Skizzenpunkte gewinnen vor Flächen; Kurven und Kanten zählen nicht.
+#[test]
+fn a_mixed_selection_takes_only_the_sketch_points() {
+    let mut s = quader();
+    let plane = above(&mut s, 40.0);
+    let (sk, ids) = sketch(&mut s, plane, &[DVec2::new(5.0, 5.0)]);
+    let solid = &s.bodies[0].solid;
+    let face = Pick::Face(planora_render::FaceRef {
+        body: 0,
+        face: solid.faces.iter().next().unwrap().0,
+    });
+    let edge = Pick::Edge(planora_render::EdgeRef {
+        body: 0,
+        edge: solid.edges.iter().next().unwrap().0,
+    });
+    let point = Pick::SketchPoint {
+        sketch: sk,
+        point: ids[0],
+    };
+    s.apply_selection(&[face, point, edge], SelectMode::Replace);
+    let rig = Rig::new(s);
+    assert_eq!(rig.f.placement_kind(), HolePlacementKind::FromSketch);
+    assert_eq!(rig.f.sketch_points(), [(sk, ids[0])]);
+    assert_eq!(rig.f.plane(), None);
+    assert_eq!(rig.error(), None);
+}
+
+/// Ein gelöschter Skizzenpunkt lässt sich nicht wählen. Steckt er in einer Bohrung, bleiben deren
+/// übrige Punkte gültig, und er lässt sich abwählen; ohne übrige nennt das Fenster den Fehler.
+#[test]
+fn a_deleted_sketch_point_is_named_and_can_be_removed() {
+    let mut s = quader();
+    let plane = above(&mut s, 40.0);
+    let at = [DVec2::new(5.0, 5.0), DVec2::new(-10.0, 0.0)];
+    let (sk, ids) = sketch(&mut s, plane, &at);
+    let mut f = HoleForm::new_create(&s);
+    f.set_placement(HolePlacement::FromSketch(vec![(sk, ids[0]), (sk, ids[1])]));
+    let spec = f.spec(&s).unwrap();
+    let id = s.create_hole(spec).unwrap();
+    s.open_sketch(sk).unwrap();
+    s.session_sketch_mut()
+        .unwrap()
+        .1
+        .remove_point(ids[1])
+        .unwrap();
+    s.close_sketch();
+    look(&mut s);
+    let gone = Pick::SketchPoint {
+        sketch: sk,
+        point: ids[1],
+    };
+    let mut fresh = HoleForm::new_create(&s);
+    fresh.set_placement_kind(HolePlacementKind::FromSketch);
+    fresh.take_click(&s, PlaneClick::View(gone));
+    assert!(fresh.sketch_points().is_empty());
+    assert_eq!(fresh.error(&s), Some(tr!("hole-error-no-point")));
+    let f = HoleForm::edit(&s, id).unwrap();
+    let mut rig = Rig::with(s, f);
+    rig.settle_preview();
+    assert_eq!(rig.error(), None);
+    rig.f.take_click(&rig.s, PlaneClick::View(gone));
+    assert_eq!(rig.f.sketch_points(), [(sk, ids[0])]);
+    rig.f
+        .set_placement(HolePlacement::FromSketch(vec![(sk, ids[1])]));
+    rig.window();
+    rig.settle_preview();
+    let error = rig.error().expect("der Verlust steht im Fenster");
+    assert!(
+        error.contains(&tr!("feature-plane-point-missing")),
+        "{error}"
+    );
+    assert!(!rig.f.clone().run(&mut rig.s));
+}
+
+/// Befund 4: Lässt sich die Seite einer Bezugskante am neuen Punkt nicht bestimmen, bleibt die
+/// Wahl, wie sie war, und der Grund steht im Fenster.
+#[test]
+fn a_new_point_reports_an_edge_it_cannot_measure() {
+    let mut rig = Rig::new(quader());
+    rig.click(DVec3::new(10.0, -5.0, 40.0));
+    let mut feature = rig.feature();
+    let solid = &rig.s.bodies[0].solid;
+    let (e, _) = solid.edges.iter().next().unwrap();
+    let mut lost = EdgeRef::from_edge(solid, e, &planora_math::Tolerance::default()).unwrap();
+    lost.a.role = "Weg".into();
+    lost.b.role = "Fort".into();
+    lost.a.origin = 999;
+    lost.b.origin = 999;
+    let HolePlacement::AtPoint { edges, .. } = &mut feature.placement else {
+        panic!()
+    };
+    edges.push(HoleEdge {
+        edge: lost,
+        distance: 5.0,
+        opposite: true,
+    });
+    rig.f.set_placement(feature.placement);
+    rig.window();
+    let before = rig.f.point().cloned();
+    rig.click(DVec3::new(-12.0, 6.0, 40.0));
+    assert_eq!(rig.f.point().cloned(), before);
+    let own = rig.error().expect("Meldung");
+    // Die Meldung kommt vom Klick, nicht erst aus der Vorschau.
+    rig.s.extrude_preview = None;
+    assert_eq!(rig.error(), Some(own));
 }
