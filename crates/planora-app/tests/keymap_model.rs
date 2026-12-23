@@ -434,8 +434,8 @@ fn model_defaults_and_conflicts_with_all_actions() {
 fn fusion_keys_without_a_function_are_not_bound() {
     let km = Keymap::defaults();
     // H Bohrung, Q Drücken/Ziehen, Strg+B Alles neu berechnen, Strg+X: gibt es (noch) nicht.
-    // M Verschieben, Strg+C und Strg+V für Körper gibt es seit TP 9, A Erscheinungsbild gibt es seit Task 5, 1/2/3 Auswahlwerkzeuge seit
-    // TP 8.
+    // M Verschieben, Strg+C und Strg+V für Körper gibt es seit TP 9, A Erscheinungsbild seit
+    // Task 5, 1/2/3 Auswahlwerkzeuge seit TP 8.
     assert_eq!(
         km.action_for_key(Area::Model, &chord(Key::A, false, false, false)),
         Some(Action::Appearance)
