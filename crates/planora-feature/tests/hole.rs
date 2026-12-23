@@ -6,7 +6,7 @@ use planora_feature::clearance::{ClearanceStandard, Fastener, Fit};
 use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature, PointRef};
 use planora_feature::thread_library::ThreadStandard;
 use planora_feature::*;
-use planora_i18n::tr;
+use planora_i18n::{english, german, tr, with_lang};
 use planora_kernel::Solid;
 use planora_math::{DVec3, Frame, Tolerance};
 use planora_mesh::{TessellationOptions, mass_properties, tessellate};
@@ -375,7 +375,6 @@ fn rollen(d: &Document, id: FeatureId, r: BodyRef) -> Vec<String> {
         .map(|t| t.role.clone())
         .collect();
     out.sort();
-    out.dedup();
     out
 }
 
@@ -391,7 +390,7 @@ fn faces_are_named_after_the_sketch_point() {
     let of = |p: PointId, zones: &[&str]| -> Vec<String> {
         zones
             .iter()
-            .map(|z| format!("Bohrung {} {z}", p.index()))
+            .map(|z| format!("Bohrung {}.{} {z}", s.0, p.index()))
             .collect()
     };
     let zones = ["Senkboden", "Senkung", "Spitze", "Wand"];
@@ -409,6 +408,146 @@ fn faces_are_named_after_the_sketch_point() {
         rollen(&d, id, r),
         of(ids[1], &["Boden", "Senkboden", "Senkung", "Wand"])
     );
+}
+
+/// Bezug auf die Fläche mit der Rolle `role`; sie muss genau einmal vorkommen.
+fn bezug(d: &Document, id: FeatureId, r: BodyRef, role: &str) -> FaceRef {
+    let solid = d.body(r).unwrap();
+    let hits: Vec<_> = solid
+        .faces
+        .iter()
+        .filter(|(_, f)| {
+            f.tag
+                .as_ref()
+                .is_some_and(|t| t.origin == id.0 && t.role == role)
+        })
+        .map(|(f, _)| f)
+        .collect();
+    assert_eq!(hits.len(), 1, "{role}");
+    FaceRef::from_face(solid, hits[0], &Tolerance::default()).unwrap()
+}
+
+#[test]
+fn points_of_two_sketches_with_the_same_id_stay_apart() {
+    let (mut d, q, a, pa) = mit_punkten(&[(15.0, 30.0)]);
+    let face = oberseite(&d, q);
+    let (b, pb) = skizze(&mut d, SketchPlane::OnFace(face), 40.0, &[(45.0, 30.0)]);
+    assert_eq!(
+        pa[0], pb[0],
+        "beide Skizzen beginnen mit derselben Punkt-Id"
+    );
+    let mut h = einfach(a, &pa);
+    h.placement = HolePlacement::FromSketch(vec![(a, pa[0]), (b, pb[0])]);
+    let (id, r) = bohre(&mut d, h.clone());
+    assert_eq!(status(&d, id), FeatureStatus::Ok);
+    let wall = |sketch, point| format!("Bohrung {} Wand", HoleKey::Sketch { sketch, point });
+    let ref_a = bezug(&d, id, r, &wall(a, pa[0]));
+    let ref_b = bezug(&d, id, r, &wall(b, pb[0]));
+
+    // Ohne den Punkt aus A: B bleibt, A geht verloren und springt nicht auf das Loch aus B.
+    h.placement = HolePlacement::FromSketch(vec![(b, pb[0])]);
+    d.update(id, |k| *k = FeatureKind::Hole(Box::new(h)))
+        .unwrap();
+    assert_eq!(status(&d, id), FeatureStatus::Ok);
+    let solids = [d.body(r).unwrap()];
+    let tol = Tolerance::default();
+    let found = resolve_face(&solids, &ref_b, &tol).unwrap();
+    assert!((found.hint.x - 45.0).abs() < 5.1, "{:?}", found.hint);
+    assert!(matches!(
+        resolve_face(&solids, &ref_a, &tol),
+        Err(FeatureError::FaceNotFound { .. })
+    ));
+}
+
+#[test]
+fn hole_keys_read_as_sketch_and_point() {
+    let key = HoleKey::Sketch {
+        sketch: FeatureId(3),
+        point: PointId::from_index(7),
+    };
+    assert_eq!(key.to_string(), "3.7");
+    assert_eq!(HoleKey::Single.to_string(), "0");
+}
+
+#[test]
+fn face_names_of_the_hole_follow_the_language() {
+    let cases = [
+        ("Bohrung 3.7 Wand", "Hole 3.7 Wall"),
+        ("Bohrung 0 Senkung", "Hole 0 Recess"),
+        ("Bohrung 3.7 Senkboden", "Hole 3.7 Recess Floor"),
+        ("Bohrung 3.7 Verjüngung", "Hole 3.7 Taper"),
+        ("Bohrung 3.7 Spitze", "Hole 3.7 Tip"),
+        ("Bohrung 3.7 Boden", "Hole 3.7 Bottom"),
+        ("Bohrung 3.7 Deckel", "Hole 3.7 Top"),
+        // Alles andere macht der Kernel; Unbekanntes bleibt.
+        ("Wand 3", "Wall 3"),
+        ("Loch 2, Wand 1", "Hole 2, Wall 1"),
+        ("Bohrung 3.7 Unbekannt", "Bohrung 3.7 Unbekannt"),
+    ];
+    with_lang(&german(), || {
+        for (role, _) in cases {
+            assert_eq!(role_label(role), role);
+        }
+        assert_eq!(
+            role_label("korpus/Bohrung 3.7 Wand"),
+            "korpus: Bohrung 3.7 Wand"
+        );
+    });
+    with_lang(&english(), || {
+        for (role, label) in cases {
+            assert_eq!(role_label(role), label);
+        }
+        assert_eq!(
+            role_label("korpus/Bohrung 3.7 Wand"),
+            "korpus: Hole 3.7 Wall"
+        );
+        assert_eq!(
+            role_label("magnet#3/Bohrung 0 Spitze"),
+            "magnet 3: Hole 0 Tip"
+        );
+        assert_eq!(role_label("korpus/Deckel"), "korpus: Top");
+    });
+}
+
+#[test]
+fn all_through_a_plate_thinner_than_the_counterbore() {
+    let (mut d, q) = quader();
+    d.update(q, |k| {
+        *k = FeatureKind::Box {
+            size: DVec3::new(60.0, 60.0, 5.0),
+            origin: DVec3::ZERO,
+        }
+    })
+    .unwrap();
+    let face = oberseite(&d, q);
+    let (s, ids) = skizze(&mut d, SketchPlane::OnFace(face), 5.0, &[(30.0, 30.0)]);
+    let mut h = einfach(s, &ids);
+    h.diameter = 6.0;
+    h.shape = HoleShape::Counterbore {
+        diameter: 11.0,
+        depth: 8.0,
+    };
+    h.extent = HoleExtent::All;
+    let (id, r) = bohre(&mut d, h);
+    assert_eq!(status(&d, id), FeatureStatus::Ok);
+    assert_volume(&d, r, 18_000.0 - std::f64::consts::PI * 5.5 * 5.5 * 5.0);
+}
+
+#[test]
+fn the_unused_diameter_field_does_not_block_a_tapped_hole() {
+    let r = m10().dims.minor / 2.0;
+    let pi = std::f64::consts::PI;
+    let hole = pi * r * r * 25.0 + pi / 3.0 * r.powi(3) / 59.0_f64.to_radians().tan();
+    for unused in [0.0, 1e12, f64::NAN] {
+        pruefe(mit_gewinde(unused, m10()), 144_000.0 - hole);
+    }
+    let tap = HoleTap::tapered(ThreadStandard::RcTaper, "Rc 1/4").unwrap();
+    let (mut d, _, s, ids) = mit_punkten(&[(30.0, 30.0)]);
+    let mut h = einfach(s, &ids);
+    h.tap = tap;
+    h.diameter = 1e12;
+    let (id, _) = bohre(&mut d, h);
+    assert_eq!(status(&d, id), FeatureStatus::Ok);
 }
 
 #[test]

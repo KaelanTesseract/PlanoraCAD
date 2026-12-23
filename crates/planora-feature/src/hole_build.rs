@@ -9,8 +9,8 @@ use crate::combine::body_bounds;
 use crate::compute::{checked, input_sketch};
 use crate::error::FeatureError;
 use crate::extrude_options::Participants;
-use crate::hole::{HoleExtent, HoleFeature, HolePlacement, HoleTap};
-use crate::hole_profile::{HoleProfile, HoleZone, ProfileInput, hole_profile};
+use crate::hole::{HoleExtent, HoleFeature, HoleKey, HolePlacement, HoleTap};
+use crate::hole_profile::{HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile};
 use crate::model::{BodyRef, Document, FeatureId};
 use crate::planes::sketch_turn_normal;
 
@@ -19,8 +19,7 @@ const ALL_OVERSHOOT: f64 = 1.0;
 
 /// Lage einer Bohrung.
 struct Placed {
-    /// Nummer in den Flächennamen: der Index des Skizzenpunkts.
-    key: usize,
+    key: HoleKey,
     /// Ursprung in der Platzierungsebene, z in Bohrrichtung.
     frame: Frame,
 }
@@ -57,7 +56,10 @@ fn placed(
         let normal = sketch_turn_normal(doc, *sketch, f, solids, &kernel.tolerance);
         let z = if h.flip { normal } else { -normal };
         out.push(Placed {
-            key: point.index(),
+            key: HoleKey::Sketch {
+                sketch: *sketch,
+                point: *point,
+            },
             frame: Frame {
                 origin: f.point(p.x, p.y, p.z),
                 x: f.x,
@@ -94,7 +96,15 @@ fn zone_role(profile: &HoleProfile, i: usize) -> &'static str {
     }
 }
 
-/// Dreht das Profil um die Bohrachse und benennt die Flächen `Bohrung {key} {Zone}`.
+/// Strecke des Profils zur Fläche mit der Marke `role`; `revolve` nennt die Fläche der Strecke i
+/// „Fläche {i + 1}“.
+fn segment_of(role: &str, profile: &HoleProfile) -> Option<usize> {
+    let n: usize = role.strip_prefix("Fläche ")?.parse().ok()?;
+    n.checked_sub(1).filter(|i| *i < profile.zones.len())
+}
+
+/// Dreht das Profil um die Bohrachse und benennt die Flächen `Bohrung {key} {Zone}`. Lässt sich eine
+/// Fläche keiner Strecke zuordnen, ist das ein Fehler: Ohne ihren Namen hielte kein Bezug.
 fn tool(
     kernel: &AnalyticKernel,
     profile: &HoleProfile,
@@ -111,19 +121,12 @@ fn tool(
         .map_err(|e| FeatureError::Kernel(e.to_string()))?;
     let faces: Vec<_> = solid.faces.iter().map(|(id, _)| id).collect();
     for f in faces {
-        let Some(tag) = solid.faces[f].tag.as_mut() else {
-            continue;
+        let tag = solid.faces[f].tag.as_mut();
+        let role = tag.and_then(|t| segment_of(&t.role, profile).map(|i| (t, i)));
+        let Some((tag, i)) = role else {
+            return Err(FeatureError::Kernel(tr!("hole-error-face-name")));
         };
-        // `revolve` nennt die Fläche der Strecke i „Fläche {i + 1}“.
-        let i = tag
-            .role
-            .strip_prefix("Fläche ")
-            .and_then(|n| n.parse::<usize>().ok())
-            .and_then(|n| n.checked_sub(1))
-            .filter(|i| *i < profile.zones.len());
-        if let Some(i) = i {
-            tag.role = format!("Bohrung {} {}", placed.key, zone_role(profile, i));
-        }
+        tag.role = format!("Bohrung {} {}", placed.key, zone_role(profile, i));
     }
     Ok(solid)
 }
@@ -165,7 +168,13 @@ pub(crate) fn tools(
                 if far <= kernel.tolerance.linear {
                     continue;
                 }
-                (far + ALL_OVERSHOOT, None)
+                // In einer Platte, die dünner als die zylindrische Senkung ist, geht schon die
+                // Senkung durch; die Bohrung muss trotzdem unter ihr enden.
+                let sink = match h.shape {
+                    HoleShape::Counterbore { depth, .. } => depth,
+                    _ => 0.0,
+                };
+                (far.max(sink) + ALL_OVERSHOOT, None)
             }
         };
         let profile = hole_profile(&ProfileInput {
@@ -178,4 +187,27 @@ pub(crate) fn tools(
         out.push(checked(doc, tool(kernel, &profile, p)?, id.0)?);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_numbered_faces_of_the_profile_have_a_segment() {
+        let profile = hole_profile(&ProfileInput {
+            shape: HoleShape::Simple,
+            diameter: 10.0,
+            depth: 25.0,
+            tip_angle: None,
+            taper: None,
+        })
+        .unwrap();
+        assert_eq!(profile.zones.len(), 3);
+        assert_eq!(segment_of("Fläche 1", &profile), Some(0));
+        assert_eq!(segment_of("Fläche 3", &profile), Some(2));
+        for role in ["Fläche 0", "Fläche 4", "Fläche x", "Wand 1", ""] {
+            assert_eq!(segment_of(role, &profile), None, "{role}");
+        }
+    }
 }

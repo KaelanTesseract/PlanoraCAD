@@ -46,6 +46,7 @@ pub mod recompute;
 pub mod refs;
 mod revolve_build;
 pub mod revolve_options;
+mod role_label;
 pub mod selection_sets;
 mod sketch_display;
 pub mod sketch_dxf;
@@ -123,7 +124,8 @@ pub use georef::{
     geo_ref_for_face_cached, resolve_geo, resolve_geo_cached, to_edge_ref, to_face_ref,
 };
 pub use hole::{
-    HoleExtent, HoleFeature, HolePlacement, HolePoint, HoleTap, HoleTarget, ThreadRange, ThreadSpec,
+    HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap, HoleTarget, ThreadRange,
+    ThreadSpec,
 };
 pub use hole_profile::{
     HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile, profile_volume,
@@ -176,6 +178,7 @@ pub use revolve_build::{ROTATION_SIGN, RevolveAxisGeometry};
 pub use revolve_options::{
     RevolveAxisRef, RevolveDirection, RevolveExtent, RevolveOptions, RevolveSide2,
 };
+pub use role_label::role_label;
 pub use selection_sets::{
     MAX_SELECTION_SET_NAME_CHARS, SelectionSet, SelectionSetId, SelectionSets, SetItem,
 };

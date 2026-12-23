@@ -1,6 +1,8 @@
 //! Feature „Bohrung“ (TP 11): Datentypen, Bezüge und Prüfung der Eingaben. Das Profil rechnet
 //! `hole_profile`, die Werkzeugkörper baut `hole_build`.
 
+use std::fmt;
+
 use planora_i18n::tr;
 use planora_math::DVec2;
 use planora_sketch::PointId;
@@ -15,6 +17,27 @@ use crate::planes::{PlaneBase, PointRef, edge_dependencies};
 use crate::points::CenterRef;
 use crate::refs::EdgeRef;
 use crate::thread_library::{self, TaperDims, ThreadDims, ThreadStandard};
+
+/// Beständige Nummer einer Bohrung in ihren Flächennamen (`Bohrung {Nummer} {Zone}`). Punkt-Ids
+/// beginnen in jeder Skizze von vorn, darum gehört die Id der Skizze dazu. Beide Ids werden nicht
+/// neu vergeben: Punkte bleiben nach dem Löschen als leerer Platz stehen, Feature-Ids zählen nur
+/// hoch und stehen in der Datei.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HoleKey {
+    /// Einzelne Bohrung „An Punkt“; Anzeige „0“.
+    Single,
+    /// Bohrung aus einem Skizzenpunkt; Anzeige „{Skizze}.{Punkt}“, etwa „3.7“.
+    Sketch { sketch: FeatureId, point: PointId },
+}
+
+impl fmt::Display for HoleKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            HoleKey::Single => f.write_str("0"),
+            HoleKey::Sketch { sketch, point } => write!(f, "{}.{}", sketch.0, point.index()),
+        }
+    }
+}
 
 /// Punkt der Platzierung „An Punkt“: frei in Koordinaten der Platzierungsebene oder als Bezug.
 #[derive(Clone, Debug, PartialEq)]
@@ -201,7 +224,8 @@ impl HoleFeature {
     /// Prüft vor jeder Rechnung, dass alle Zahlen endlich und im darstellbaren Bereich sind. Ob
     /// die Maße zueinander passen, prüft `hole_profile`.
     pub(crate) fn check(&self) -> Result<(), FeatureError> {
-        let mut values = vec![self.diameter, self.drill_diameter()];
+        // Beim Gewinde zählt das Feld `diameter` nicht.
+        let mut values = vec![self.drill_diameter()];
         values.extend(self.tip_angle);
         match self.shape {
             HoleShape::Simple => {}
