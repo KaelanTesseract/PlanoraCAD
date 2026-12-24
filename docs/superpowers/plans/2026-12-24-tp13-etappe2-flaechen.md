@@ -44,7 +44,7 @@ Dennis gibt diese Punkte mit dem Plan frei. Sie kommen in `offene-punkte.md`.
 |---|---|---|---|
 | Zwei Rundungen passen nicht mehr nebeneinander (N1 −32, N19 +8) | baut eine Form, deren Regel sich aus den Messwerten nicht ableiten lässt | Fehler „Die Rundung passt nicht mehr“ | lieber eine klare Meldung als eine geratene Form |
 | Zapfendeckel ganz durch den Körper geschoben (N4 −35) | der Zapfen verschwindet | Durchgangsloch | folgt aus derselben Regel wie N4 −13, das Fusion genauso rechnet |
-| Pyramidenstumpf über die Spitze hinaus (U3 +6) | zwei Pyramiden, die sich in einem Punkt berühren | Fehler | kein gültiger Volumenkörper, nicht druckbar |
+| Ebene berührt eine Bohrung genau längs einer Linie (N18 −6) | baut den Körper | Fehler „berühren sich nur längs einer Linie“ | Keile mit Winkel null kennt die Gültigkeitsprüfung des Kernels seit TP 5a nicht; 0,01 mm daneben geht es (bei der Umsetzung gefunden) |
 | Kegeldeckel genau bis zur Spitze (N16 +10) | Fehler | Kegel mit Spitze | Fusion baut dieselbe Form bei +12 selbst |
 
 ## Dateien
@@ -83,9 +83,9 @@ An Ecken mit vier Flächen (Pyramide) entsteht eine kurze neue Kante zwischen de
 
 - [ ] **Step 1: Failing test** `prisms`: Volumen auf 1e-6 relativ und Flächenzahl für O1 (+5 → 30000, −5 → 18000, −20 → `Vanished`), O6 (+3 → 23800, +5 → 24000, +8 → 24300, −15 und −17 → 22000), O8 (→ 35904), N5 (+3 → 23650/11, +10 und +12 → 24000/6, −15 und −18 → 22750/10), N17 (Stufe +5 → 21000/8, +10 → 24000/6, +13 → 25800/8, −10 und −12 → 12000/6; oben −13 → 10200/8).
 - [ ] **Step 2:** `cargo nextest run -p planora-kernel -E 'test(/^face_edit_sharp::/)'` → FAIL.
-- [ ] **Step 3: Failing test** `round_faces`: O3 (r3, r5, weg, weg), N4 (Mantel +2 → 25130,9734, −2 → 24125,6637, −4 und −6 → 24000/6; Deckel −5 → 24251,3274, −10 → 24000/6, −13 → 23849,2036/8), N16 (+5 → 2061,6702, +12 → 2094,3951/2, −5 → 1210,8222; Mantel +2 → 3043,3976, −3 → 605,4416, −5 → 179,6074/2), N18 (−6 → 19394,6904/8, −8 → 18391,2295/8, −14 → 15600/6), N20 → `Vanished`, N21 (+3 → 22853,3187/9, +4 → 22994,6904/7, +5 → 23104,6461/9, Boden +7 → 23296,2832/9, −15 → 19978,7614/7).
+- [ ] **Step 3: Failing test** `round_faces`: O3 (r3, r5, weg, weg), N4 (Mantel +2 → 25130,9734, −2 → 24125,6637, −4 und −6 → 24000/6; Deckel −5 → 24251,3274, −10 → 24000/6, −13 → 23849,2036/8), N16 (+5 → 2061,6702, +12 → 2094,3951/2, −5 → 1210,8222; Mantel +2 → 3043,3976, −3 → 605,4416, −5 → 179,6074/2), N18 (−6 → Meldung, −8 → 18391,2295/8, −14 → 15600/6), N20 → `Vanished`, N21 (+3 → 22853,3187/9, +4 → 22994,6904/7, +5 → 23104,6461/9, Boden +7 → 23296,2832/9, −15 → 19978,7614/7).
 - [ ] **Step 4: Failing test** `split_corner`: N3 (eine Seite +1 → 1474,7547, −1 → 1192,1477, alle +1 → 1982,7900, je 5 Flächen).
-- [ ] **Step 5: Failing test** `turned_twice`: U1 (vier Zapfenwände −4 → 24040/11, −5 → 24000/6, −6 → 24040/11), U1b und U1c (→ 24000/6), U2 (→ 23980/11), U2b (vier Wände und Boden +8 → 24108/11), U2c (→ 23608/11), U3 (+3 → 1332/6, +4 → 1333,3333/5, +6 → Fehler), U4 (−9 → 528/6, −11 und −16 → `Vanished`), U5 (−14 → 480/6, −16 → `Vanished`), U6 (→ `Vanished`).
+- [ ] **Step 5: Failing test** `turned_twice`: U1 (vier Zapfenwände −4 → 24040/11, −5 → 24000/6, −6 → 24040/11), U1b und U1c (→ 24000/6), U2 (→ 23980/11), U2b (vier Wände und Boden +8 → 24108/11), U2c (→ 23608/11), U3 (+3 → 1332/6, +4 → 1333,3333/5, +6 → 1344/10), U4 (−9 → 528/6, −11 und −16 → `Vanished`), U5 (−14 → 480/6, −16 → `Vanished`), U6 (→ `Vanished`).
 - [ ] **Step 6:** `hull.rs` und `edit.rs` für `Offset` umsetzen → alle PASS, Tests der Schale grün.
 - [ ] **Step 7:** Commit.
 

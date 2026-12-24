@@ -704,7 +704,7 @@ fn full_turn(v0: f64, v1: f64, reach: f64) -> UvRect {
 }
 
 /// Parameterbereich des Trägers `s`, der die Punkte `pts` um `reach` überragt.
-fn patch_around(s: &Surface, pts: &[DVec3], reach: f64) -> UvRect {
+pub(super) fn patch_around(s: &Surface, pts: &[DVec3], reach: f64) -> UvRect {
     if matches!(s, Surface::Sphere { .. } | Surface::Torus { .. }) {
         return full_turn(0.0, 0.0, TAU);
     }
