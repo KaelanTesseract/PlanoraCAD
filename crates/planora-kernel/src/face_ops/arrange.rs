@@ -12,9 +12,10 @@ use crate::boolean::{
 };
 use crate::face_merge::merge_same_faces;
 use crate::geometry::{Curve, Surface, UvRect};
-use crate::topology::{FaceTag, Solid};
+use crate::topology::{Face, FaceTag, Solid};
 use crate::validate::validate_with;
-use planora_math::{DVec3, Frame, Tolerance};
+use planora_math::{DVec2, DVec3, Frame, Tolerance};
+use std::f64::consts::TAU;
 
 /// Eine Trägerfläche mit dem Stück, auf dem Zellen gesucht werden. Das Stück muss über die
 /// gesuchten Zellen hinausreichen. Bei Drehflächen gilt immer der ganze Umlauf.
@@ -26,6 +27,27 @@ pub struct Carrier {
     /// Kurven auf dem Träger, an denen er einen anderen nur berührt (mitgewanderte glatte
     /// Kanten). Der Flächenschnitt findet sie nicht.
     pub extra: Vec<Curve>,
+}
+
+impl Carrier {
+    /// Merkt sich eine Berührkurve, jede nur einmal.
+    pub(super) fn add_touching(&mut self, c: Curve, tol: &Tolerance) {
+        let same = |k: &Curve| match (k, &c) {
+            (Curve::Line { .. }, Curve::Line { origin, dir }) => [*origin, *origin + *dir * 100.0]
+                .iter()
+                .all(|p| k.point(k.project(*p)).distance(*p) <= tol.linear),
+            (Curve::Circle { radius: r, .. }, Curve::Circle { radius, .. }) => {
+                (r - radius).abs() <= tol.linear
+                    && [0.0, 2.0, 4.0].iter().all(|t| {
+                        k.point(k.project(c.point(*t))).distance(c.point(*t)) <= tol.linear
+                    })
+            }
+            _ => false,
+        };
+        if !self.extra.iter().any(same) {
+            self.extra.push(c);
+        }
+    }
 }
 
 /// Abstand der Proben vor und hinter einer Zelle, als Vielfaches von `tol.linear`.
@@ -99,10 +121,59 @@ pub(crate) fn arrange_in(
         return Ok(None);
     }
     let solid = sew(pieces, tol)?;
-    let solid = merge_same_faces(&solid, tol).unwrap_or(solid);
+    let solid = merge_same_faces(&with_patches(&solid, tol), tol).unwrap_or(solid);
     validate_with(&solid, tol)
         .map_err(|e| FaceOpError::Boolean(crate::BooleanError::ResultInvalid(e.to_string())))?;
     Ok(Some(solid))
+}
+
+/// Der Körper mit genauem Parameterbereich (statt des ganzen Umlaufs) an allen Zylinder- und Kegelstücken, die ein
+/// Rechteck aus Mantellinien und Kreisbögen sind. Nur solche führt [`merge_same_faces`] zusammen.
+fn with_patches(solid: &Solid, tol: &Tolerance) -> Solid {
+    let mut out = solid.clone();
+    for (id, f) in solid.faces.iter() {
+        if f.inner.is_empty()
+            && let Some(patch) = rectangle(solid, f, tol)
+        {
+            out.faces[id].patch = Some(patch);
+        }
+    }
+    out
+}
+
+fn rectangle(solid: &Solid, f: &Face, tol: &Tolerance) -> Option<UvRect> {
+    let (Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. }) = &f.surface else {
+        return None;
+    };
+    // Winkel fortlaufend entlang des Rands.
+    let mut u_last: Option<f64> = None;
+    let (mut lo, mut hi) = (DVec2::INFINITY, DVec2::NEG_INFINITY);
+    let mut levels: Vec<f64> = Vec::new();
+    for h in &f.outer.half_edges {
+        let e = &solid.edges[h.edge];
+        let steps = match &e.curve {
+            Curve::Line { .. } => 1,
+            Curve::Circle { frame: c, .. } if c.z.cross(frame.z).length() <= tol.angular => 8,
+            _ => return None,
+        };
+        for i in 0..=steps {
+            let k = i as f64 / steps as f64;
+            let k = if h.forward { k } else { 1.0 - k };
+            let (u, v) = f.surface.project(e.curve.point(e.t0 + (e.t1 - e.t0) * k));
+            let u = u_last.map_or(u, |l| u + TAU * ((l - u) / TAU).round());
+            u_last = Some(u);
+            (lo, hi) = (lo.min(DVec2::new(u, v)), hi.max(DVec2::new(u, v)));
+            if steps > 1 && !levels.iter().any(|l| (l - v).abs() <= tol.linear) {
+                levels.push(v);
+            }
+        }
+    }
+    (levels.len() == 2 && hi.x - lo.x < TAU - 1e-6).then_some(UvRect {
+        u0: lo.x,
+        u1: hi.x,
+        v0: lo.y,
+        v1: hi.y,
+    })
 }
 
 /// Die Zellen eines Trägers, die den Körper begrenzen. `segs`: Kurvenstücke auf ihm mit dem
@@ -147,7 +218,9 @@ fn unite_coincident(carriers: &[Carrier], tol: &Tolerance) -> Vec<Carrier> {
         match same {
             Some(o) => {
                 o.patch = united_patch(o, c);
-                o.extra.extend(c.extra.iter().cloned());
+                for e in &c.extra {
+                    o.add_touching(e.clone(), tol);
+                }
             }
             None => out.push(c.clone()),
         }

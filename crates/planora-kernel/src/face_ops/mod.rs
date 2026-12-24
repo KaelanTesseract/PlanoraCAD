@@ -3,6 +3,7 @@
 
 pub mod arrange;
 pub mod carrier;
+mod detail;
 pub mod edit;
 pub mod error;
 mod hull;

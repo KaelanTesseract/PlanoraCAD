@@ -2,6 +2,7 @@
 //! Entwurf §7.1). Jede Kante wird zur Schnittkurve der neuen Träger ihrer beiden Flächen. Die Ringe
 //! dürfen sich dabei umstülpen: Material ist, wo die Umlaufzahl der Hülle positiv ist.
 
+use super::carrier::smooth_between;
 use super::error::FaceOpError;
 
 use crate::boolean::{
@@ -10,7 +11,7 @@ use crate::boolean::{
 };
 use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
-use crate::topology::{Edge, Face, FaceTag, HalfEdge, Solid, edge_uses};
+use crate::topology::{Edge, Face, FaceTag, HalfEdge, Solid, Vertex, edge_uses};
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3, PI, Tolerance};
 
@@ -29,10 +30,13 @@ const ARC_SPANS: f64 = 96.0;
 const MAX_HALVINGS: usize = 24;
 
 /// Die Lage eines Trägers unterwegs: `s` = 0 alt, 1 neu.
-pub(crate) trait Path: Sync {
+pub(crate) trait Path {
     /// Der Träger der Fläche bei `s`.
     fn surface(&self, face: Id<Face>, s: f64) -> Option<Surface>;
     fn moves(&self, face: Id<Face>) -> bool;
+    fn is_round(&self, face: Id<Face>) -> bool;
+    /// Eine Rundung, deren Radius auf 0 gesunken ist: ihre Stützflächen treffen sich scharf.
+    fn sharpened(&self, face: Id<Face>) -> Option<[Id<Face>; 2]>;
 }
 
 /// Ein Stück Rand einer Fläche in Durchlaufrichtung, mit seinem Verlauf im Parameterraum.
@@ -48,6 +52,8 @@ pub(crate) struct HullFace {
     borders: Vec<Border>,
     /// Umlaufzahl am Bezugsort der Zählung (Pol der Kugel, Nahtpunkt des Torus).
     base: i32,
+    /// Kurven, an denen die Fläche glatt in einen Nachbarn übergeht.
+    pub touching: Vec<Curve>,
 }
 
 pub(crate) struct Hull {
@@ -63,7 +69,7 @@ fn crowded_corner() -> FaceOpError {
 }
 
 /// Lösung dreier Bedingungen `implicit = 0` nahe `p` (Newton).
-fn meet(mut p: DVec3, surfaces: [&Surface; 3]) -> Option<DVec3> {
+pub(crate) fn meet(mut p: DVec3, surfaces: [&Surface; 3]) -> Option<DVec3> {
     let value = |p: DVec3| surfaces.map(|s| s.implicit(p));
     let size = |v: [f64; 3]| v.iter().fold(0.0f64, |m, x| m.max(x.abs()));
     let mut r = value(p);
@@ -153,6 +159,10 @@ struct Builder<'a> {
     last: Vec<Option<Surface>>,
     /// Die beiden Flächen jeder Kante (gleich an einer Naht).
     pairs: Vec<Option<(Id<Face>, Id<Face>)>>,
+    /// Glatte Kanten.
+    smooth: Vec<bool>,
+    /// Kanten am Ende einer scharf gewordenen Rundung; sie schrumpfen auf einen Punkt.
+    shrunk: Vec<bool>,
 }
 
 impl Hull {
@@ -161,23 +171,61 @@ impl Hull {
         path: &dyn Path,
         tol: &Tolerance,
     ) -> Result<Hull, FaceOpError> {
-        let pairs = edge_uses(solid)
+        let mut pairs: Vec<Option<(Id<Face>, Id<Face>)>> = edge_uses(solid)
             .iter()
             .map(|u| match u[..] {
                 [(a, ..), (b, ..)] => Some((a, b)),
                 _ => None,
             })
             .collect();
+        let mut smooth = vec![false; pairs.len()];
+        let mut shrunk = vec![false; pairs.len()];
+        for (i, pair) in pairs.iter_mut().enumerate() {
+            let Some((a, b)) = *pair else { continue };
+            if a == b {
+                continue;
+            }
+            let gone = [(a, b), (b, a)]
+                .into_iter()
+                .find_map(|(r, f)| Some((path.sharpened(r)?, f)));
+            match gone {
+                Some((two, f)) if two.contains(&f) => *pair = Some((two[0], two[1])),
+                Some(_) => shrunk[i] = true,
+                None => smooth[i] = smooth_between(solid, Id::from_index(i), a, b, tol),
+            }
+        }
+        let mut last: Vec<Option<Surface>> = solid
+            .faces
+            .iter()
+            .map(|(id, _)| path.surface(id, 1.0))
+            .collect();
+        // Schließt sich der Bogen eines Langlochs, verschwindet die ganze glatte Kette.
+        let mut todo: Vec<Id<Face>> = solid
+            .faces
+            .iter()
+            .map(|(id, _)| id)
+            .filter(|f| last[f.index()].is_none() && path.sharpened(*f).is_none())
+            .collect();
+        while let Some(gone) = todo.pop() {
+            for (i, pair) in pairs.iter().enumerate() {
+                let next = match *pair {
+                    Some((a, b)) if smooth[i] && a == gone => b,
+                    Some((a, b)) if smooth[i] && b == gone => a,
+                    _ => continue,
+                };
+                if !path.is_round(next) && last[next.index()].take().is_some() {
+                    todo.push(next);
+                }
+            }
+        }
         Builder {
             solid,
             path,
             tol,
-            last: solid
-                .faces
-                .iter()
-                .map(|(id, _)| path.surface(id, 1.0))
-                .collect(),
+            last,
             pairs,
+            smooth,
+            shrunk,
         }
         .build()
     }
@@ -265,6 +313,7 @@ impl Builder<'_> {
                 sense,
                 borders: Vec::new(),
                 base: 0,
+                touching: self.touching(id, f, &segs),
             };
             if whole {
                 face.base = self.base(id, f, sense);
@@ -294,6 +343,7 @@ impl Builder<'_> {
                 .map(|s| Border::new(s.clone(), &f.surface))
                 .collect(),
             base: 0,
+            touching: Vec::new(),
         };
         match face_probe_point(self.solid, id, self.tol) {
             Some(q) => {
@@ -302,6 +352,17 @@ impl Builder<'_> {
             }
             None => 1,
         }
+    }
+
+    fn touching(&self, id: Id<Face>, f: &Face, segs: &[Option<Seg>]) -> Vec<Curve> {
+        let loops = std::iter::once(&f.outer).chain(&f.inner);
+        loops
+            .filter(|lp| !self.solid.is_vertex_loop(lp))
+            .flat_map(|lp| &lp.half_edges)
+            .map(|h| h.edge.index())
+            .filter(|e| self.smooth[*e] && self.pairs[*e] != Some((id, id)))
+            .filter_map(|e| Some(segs[e].as_ref()?.curve.clone()))
+            .collect()
     }
 
     fn is_seam_piece(&self, id: Id<Face>, s: &Seg) -> bool {
@@ -336,7 +397,8 @@ impl Builder<'_> {
             match &segs[he.edge.index()] {
                 Some(s) if he.forward => kept.push((s.clone(), *he)),
                 Some(s) => kept.push((s.reversed(), *he)),
-                None if self.is_ring(&self.solid.edges[he.edge]) => {}
+                None if self.is_ring(&self.solid.edges[he.edge])
+                    || self.shrunk[he.edge.index()] => {}
                 None => lost = true,
             }
         }
@@ -402,6 +464,11 @@ impl Builder<'_> {
     }
 
     fn corner(&self, p: DVec3, edges: &[Id<Edge>]) -> Result<Corner, FaceOpError> {
+        let edges: Vec<Id<Edge>> = edges
+            .iter()
+            .copied()
+            .filter(|e| !self.shrunk[e.index()])
+            .collect();
         let pairs: Vec<(Id<Face>, Id<Face>)> = edges
             .iter()
             .filter_map(|e| self.pairs[e.index()])
@@ -420,6 +487,14 @@ impl Builder<'_> {
         }
         if faces.len() < 3 {
             return Ok(Corner::Free);
+        }
+        let touching: Vec<(Id<Face>, Id<Face>)> = edges
+            .iter()
+            .filter(|e| self.smooth[e.index()])
+            .filter_map(|e| self.pairs[e.index()])
+            .collect();
+        if !touching.is_empty() {
+            return self.smooth_corner(p, &faces, &touching);
         }
         // Verschwindet eine der Flächen, verschwinden ihre Kanten; die Ecke wird nicht gebraucht.
         if faces.iter().any(|f| self.last[f.index()].is_none()) {
@@ -470,6 +545,70 @@ impl Builder<'_> {
             }
         }
         Err(crowded_corner())
+    }
+
+    /// Ecke an einer glatten Kante. Flächen, die sich berühren, bestimmen zusammen keine Lage; dazu
+    /// kommt je glatter Kante die Fläche quer durch sie. Es zählen die drei, die am steilsten
+    /// zueinander stehen; alle übrigen müssen am Ziel dazu passen.
+    fn smooth_corner(
+        &self,
+        p: DVec3,
+        faces: &[Id<Face>],
+        touching: &[(Id<Face>, Id<Face>)],
+    ) -> Result<Corner, FaceOpError> {
+        if faces.iter().any(|f| self.last[f.index()].is_none()) {
+            return Ok(Corner::Free);
+        }
+        let n = faces.len();
+        let count = n + touching.len();
+        let at = |i: usize, s: f64| {
+            if i < n {
+                self.path.surface(faces[i], s)
+            } else {
+                let (a, b) = touching[i - n];
+                contact_surface(
+                    &self.path.surface(a, s)?,
+                    &self.path.surface(b, s)?,
+                    self.tol,
+                )
+            }
+        };
+        let normals: Vec<Option<DVec3>> = (0..count)
+            .map(|i| {
+                let s = at(i, 0.0)?;
+                let (u, v) = s.project(p);
+                Some(s.normal(u, v))
+            })
+            .collect();
+        let mut best = (1e-3, [0; 3]);
+        for i in 0..count {
+            for j in 0..i {
+                for k in 0..j {
+                    if let (Some(a), Some(b), Some(c)) = (normals[i], normals[j], normals[k]) {
+                        let det = a.dot(b.cross(c)).abs();
+                        if det > best.0 + 1e-6 {
+                            best = (det, [i, j, k]);
+                        }
+                    }
+                }
+            }
+        }
+        let [i, j, k] = best.1;
+        if i == j {
+            return Ok(Corner::Free);
+        }
+        let q = track(p, &|s| Some([at(i, s)?, at(j, s)?, at(k, s)?]))
+            .ok_or(FaceOpError::RoundTooBig)?;
+        let fits = faces.iter().all(|f| {
+            self.last[f.index()]
+                .as_ref()
+                .is_some_and(|s| s.implicit(q).abs() <= ON_CURVE)
+        });
+        if fits {
+            Ok(Corner::One(q))
+        } else {
+            Err(FaceOpError::Unsupported(tr!("kernel-face-op-corner-radii")))
+        }
     }
 
     /// Die Flächen um eine Ecke der Reihe nach; `None`, wenn sie keinen einfachen Kreis bilden.
@@ -539,9 +678,10 @@ impl Builder<'_> {
                 Err(crowded_corner())
             };
         };
-        if a == b {
+        if a == b || self.shrunk[eid.index()] {
             return Ok(None);
         }
+        let smooth = self.smooth[eid.index()];
         let (Some(sa), Some(sb)) = (&self.last[a.index()], &self.last[b.index()]) else {
             return Ok(None);
         };
@@ -571,7 +711,7 @@ impl Builder<'_> {
             let q = match known {
                 Some(q) => Some(q),
                 None if still => Some(old.at(f)),
-                None => self.slide(a, b, old.at(f), old.tangent_at(f)),
+                None => self.slide((a, b), smooth, old.at(f), old.tangent_at(f)),
             };
             match q {
                 Some(q) => points.push(q),
@@ -590,33 +730,156 @@ impl Builder<'_> {
         let curve = if still {
             e.curve.clone()
         } else {
-            match intersect_surfaces(sa, sb, self.tol) {
-                SurfaceIntersection::Curves(cs) => cs
-                    .into_iter()
-                    .find(|c| {
+            let contact = smooth.then(|| contact_surface(sa, sb, self.tol)).flatten();
+            let tries = match &contact {
+                Some(c) => vec![(sa, c), (sb, c)],
+                None => vec![(sa, sb)],
+            };
+            tries
+                .into_iter()
+                .find_map(|(x, y)| {
+                    let SurfaceIntersection::Curves(cs) = intersect_surfaces(x, y, self.tol) else {
+                        return None;
+                    };
+                    cs.into_iter().find(|c| {
                         points
                             .iter()
                             .all(|p| c.point(c.project(*p)).distance(*p) <= ON_CURVE)
                     })
-                    .ok_or_else(no_contact)?,
-                _ => return Err(no_contact()),
-            }
+                })
+                .ok_or_else(no_contact)?
         };
+        // Läuft eine Kante neben einer Rundung rückwärts, haben sich zwei Rundungen überholt.
+        if !ring && !smooth && [e.start, e.end].iter().any(|v| self.at_round(*v)) {
+            let chord = points[points.len() - 1] - points[0];
+            if chord.dot(old.tangent_at(0.5).normalize_or_zero()) < -self.tol.linear {
+                return Err(FaceOpError::RoundTooBig);
+            }
+        }
         Ok(Some(seg_through(curve, &points, ring)))
     }
 
-    /// Verfolgt einen Punkt einer Kante quer zu ihrer Richtung.
-    fn slide(&self, a: Id<Face>, b: Id<Face>, p: DVec3, along: DVec3) -> Option<DVec3> {
-        let across = Surface::Plane {
-            frame: planora_math::Frame::from_origin_normal(p, along.try_normalize()?),
-        };
-        track(p, &|s| {
-            Some([
-                self.path.surface(a, s)?,
-                self.path.surface(b, s)?,
-                across.clone(),
-            ])
+    /// Liegt an der Ecke eine glatte Kante einer Rundung?
+    fn at_round(&self, v: Id<Vertex>) -> bool {
+        self.solid.edges.iter().any(|(eid, e)| {
+            self.smooth[eid.index()]
+                && (e.start == v || e.end == v)
+                && self.pairs[eid.index()]
+                    .is_some_and(|(a, b)| self.path.is_round(a) || self.path.is_round(b))
         })
+    }
+
+    /// Verfolgt einen Punkt einer Kante quer zu ihrer Richtung. Neben einer Rundung wandert die
+    /// Querebene mit deren Achse.
+    fn slide(
+        &self,
+        (a, b): (Id<Face>, Id<Face>),
+        smooth: bool,
+        p: DVec3,
+        along: DVec3,
+    ) -> Option<DVec3> {
+        let along = along.try_normalize()?;
+        let rank = |f: &Id<Face>| match self.last[f.index()] {
+            Some(Surface::Sphere { .. }) => 0,
+            Some(Surface::Cylinder { .. }) => 1,
+            _ => 2,
+        };
+        let guide = [a, b]
+            .into_iter()
+            .filter(|f| self.path.is_round(*f))
+            .min_by_key(rank);
+        let from = guide.and_then(|f| Some(self.path.surface(f, 0.0)?.frame().origin));
+        track(p, &|s| {
+            let shift = match (guide, from) {
+                (Some(f), Some(o)) => self.path.surface(f, s)?.frame().origin - o,
+                _ => DVec3::ZERO,
+            };
+            let across = Surface::Plane {
+                frame: planora_math::Frame::from_origin_normal(p + shift, along),
+            };
+            let (x, y) = (self.path.surface(a, s)?, self.path.surface(b, s)?);
+            if smooth {
+                let c = contact_surface(&x, &y, self.tol)?;
+                let flat = matches!(x, Surface::Plane { .. } | Surface::Cylinder { .. });
+                Some([if flat { x } else { y }, c, across])
+            } else {
+                Some([x, y, across])
+            }
+        })
+    }
+}
+
+/// Die Fläche quer durch die Kurve, an der sich `a` und `b` glatt berühren: beide schneiden sie dort
+/// steil, sodass sich die Kurve damit bestimmen lässt. `None`: keine bekannte Lage.
+pub(crate) fn contact_surface(a: &Surface, b: &Surface, tol: &Tolerance) -> Option<Surface> {
+    use Surface::{Cone, Cylinder, Plane, Sphere, Torus};
+    let plane = |origin: DVec3, normal: DVec3| {
+        Some(Plane {
+            frame: planora_math::Frame::from_origin_normal(origin, normal.try_normalize()?),
+        })
+    };
+    let parallel = |x: DVec3, y: DVec3| x.cross(y).length() <= 1e-6;
+    match (a, b) {
+        (Cylinder { frame, .. } | Cone { frame, .. }, Plane { frame: p }) => {
+            plane(frame.origin, frame.z.cross(p.z))
+        }
+        (Cylinder { frame: f, .. }, Cylinder { frame: g, .. }) if parallel(f.z, g.z) => {
+            plane(f.origin, f.z.cross(g.origin - f.origin))
+        }
+        (Torus { frame, major, .. }, Plane { frame: p }) if parallel(frame.z, p.z) => {
+            Some(Cylinder {
+                frame: *frame,
+                radius: *major,
+            })
+        }
+        // Rohr an Zylinder: entweder um dieselbe Achse oder als Verlängerung des Rohrs.
+        (Torus { frame, .. }, Cylinder { frame: g, .. }) => plane(
+            frame.origin,
+            if parallel(frame.z, g.z) { frame.z } else { g.z },
+        ),
+        (
+            Torus {
+                frame,
+                major,
+                minor,
+            },
+            Cone { slope, .. },
+        ) => {
+            // Der Berührkreis liegt vom Rohrkreis aus senkrecht auf dem Kegel.
+            let n = (1.0 + slope * slope).sqrt();
+            let rim = Surface::implicit(b, frame.origin + frame.x * *major).signum();
+            let up = if let Cone { frame: g, .. } = b {
+                g.z
+            } else {
+                frame.z
+            };
+            plane(frame.origin + up * (rim * minor * slope / n), frame.z)
+        }
+        (Torus { frame: f, .. }, Torus { frame: g, .. }) => {
+            let d = g.origin - f.origin;
+            if d.cross(f.z).length() <= tol.linear {
+                None
+            } else {
+                plane(f.origin, f.z.cross(d))
+            }
+        }
+        (Sphere { frame, .. }, Cylinder { frame: g, .. }) => plane(frame.origin, g.z),
+        (Sphere { frame, .. }, Torus { frame: g, .. }) => {
+            plane(g.origin, g.z.cross(frame.origin - g.origin))
+        }
+        (
+            Sphere { frame, radius },
+            Cone {
+                frame: g, slope, ..
+            },
+        ) => {
+            let n = (1.0 + slope * slope).sqrt();
+            plane(frame.origin + g.z * (-radius * slope / n), g.z)
+        }
+        (Plane { .. }, Cylinder { .. } | Cone { .. } | Torus { .. })
+        | (Cylinder { .. } | Cone { .. } | Torus { .. }, Sphere { .. })
+        | (Cylinder { .. } | Cone { .. }, Torus { .. }) => contact_surface(b, a, tol),
+        _ => None,
     }
 }
 
