@@ -5696,7 +5696,6 @@ hole-taper-no-counterbore = Gewinde mit Verjüngung gibt es nur bei einfacher Bo
 hole-drill-point = Bohrungspunkt
 hole-point-flat = Flach
 hole-point-angle = Winkel
-hole-tip-no-effect = Bei „Alle“ geht die Bohrung durch den Körper; die Spitze ändert nichts.
 hole-standard = Norm
 hole-size = Größe
 hole-designation = Bezeichnung

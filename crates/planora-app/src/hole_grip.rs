@@ -31,7 +31,7 @@ pub struct HoleGripSpec {
     pub dir: DVec3,
     /// Tiefe bis zur Schulter; `None` bei „Bis“ und „Alle“.
     pub depth: Option<f64>,
-    /// Durchmesser; `None` bei Gewinden, dort kommt er aus der Bibliothek.
+    /// Durchmesser; `None` bei Gewinden und beim Durchgang, dort kommt er aus der Bibliothek.
     pub diameter: Option<f64>,
 }
 

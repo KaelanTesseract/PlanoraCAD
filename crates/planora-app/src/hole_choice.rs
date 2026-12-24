@@ -1,27 +1,54 @@
 //! Was das Fenster „Bohrung“ zu Bohrungstyp, Grenzen, Gewinde und Schraube eingestellt hat
 //! ([`HoleValues`]), und wie sich die Wahl beim Wechsel von Gewindetyp und Norm verhält (TP 11):
 //!
-//! - Ein Gewindetyp schlägt die Größe zum bisherigen Nennmaß vor, solange er im Fenster noch keine
-//!   eigene Wahl hat. Danach behält er sie, bis sich das Nennmaß ändert, von dem der Wechsel ausgeht.
+//! - Von „Einfach“ aus schlägt ein Gewinde immer die Größe vor, deren Kernmaß dem Durchmesser am
+//!   nächsten liegt; zurück wird das Kernmaß der Durchmesser.
+//! - Von den übrigen Gewindetypen aus zählt das Nennmaß, solange das Gewinde im Fenster noch keine
+//!   eigene Wahl hat. Danach behält es sie, bis sich das Nennmaß ändert, von dem der Wechsel ausgeht.
+//! - Der Durchgang beginnt mit der kleinsten Größe der Norm und behält danach seine Wahl. Seine Maße
+//!   kommen aus der Norm, die Felder sind grau.
 //! - Jede Norm behält ihre letzte Wahl.
 //! - Was aus einer Datei stammt, bleibt mit seinen Maßen in den Listen, auch wenn es die Bibliothek
 //!   nicht kennt.
 
 use crate::extrude_dialog::Num;
 use crate::hole_state::{
-    clearance_nominal, default_class, propose, propose_clearance, size_of, thread_classes,
+    clearance_nominal, default_class, propose, propose_for_hole, size_of, thread_classes,
     thread_designations, thread_sizes,
 };
 use crate::msg::Msg;
 use planora_feature::clearance::{ClearanceStandard, Fastener, Fit, clearance, clearance_sizes};
 use planora_feature::thread_library::{TaperDims, ThreadStandard, standards};
 use planora_feature::{FieldKey, HoleTap, MAX_COORD_MM, ParamScope, ThreadSpec};
+use planora_i18n::current_unit;
 
 /// Vorgaben beim ersten Öffnen der Sitzung (Spec §6): Maße in mm, Winkel in Grad.
 pub const DEFAULT_DIAMETER: f64 = 10.0;
 pub const DEFAULT_DEPTH: f64 = 20.0;
 pub const DEFAULT_TIP_ANGLE: f64 = 118.0;
 pub const DEFAULT_THREAD_LENGTH: f64 = 10.0;
+/// Startmaße der Senkung (gemessen in Fusion): Durchmesser als Vielfaches der Bohrung, Tiefe der
+/// zylindrischen und Winkel der konischen Senkung.
+const SINK_FACTOR: f64 = 1.1;
+const SINK_DEPTH: f64 = 1.0;
+const SINK_ANGLE: f64 = 90.0;
+
+/// Auf 0,001 gerundet, wie Fusion abgeleitete Maße einträgt (M10: Kern 8,526).
+fn rounded(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
+/// Startdurchmesser der Senkung zur Bohrung `bore`.
+fn sink_start(bore: f64) -> f64 {
+    rounded(bore * SINK_FACTOR)
+}
+
+/// Ein gemessenes oder gezogenes Maß, wie es das Feld zeigt: höchstens drei Nachkommastellen in der
+/// Anzeigeeinheit. Gespeichert wird dieser Wert.
+pub(crate) fn as_shown(mm: f64) -> f64 {
+    let unit = current_unit();
+    unit.from_display(rounded(unit.to_display(mm)))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HoleExtentKind {
@@ -52,6 +79,37 @@ pub(crate) struct ClearanceChoice {
     pub(crate) fastener: Fastener,
     pub(crate) size: String,
     pub(crate) fit: Fit,
+}
+
+/// Die Schrauben, die zum Bohrungstyp passen; die erste ist die Vorgabe.
+pub(crate) fn fasteners(shape: HoleShapeKind) -> &'static [Fastener] {
+    match shape {
+        HoleShapeKind::Simple => &[
+            Fastener::SocketHead,
+            Fastener::Countersunk,
+            Fastener::HexHead,
+        ],
+        HoleShapeKind::Counterbore => &[Fastener::SocketHead, Fastener::HexHead],
+        HoleShapeKind::Countersink => &[Fastener::Countersunk],
+    }
+}
+
+/// Senkmaße der Schraube zum Loch `bore`: Durchmesser und Tiefe, Durchmesser und Winkel. Fehlt ein
+/// Normmaß, gelten die Startmaße; der Nutzer könnte die grauen Felder nicht berichtigen.
+fn screw_sinks(c: &ClearanceChoice, bore: f64) -> [f64; 4] {
+    let dims = clearance(c.standard, c.fastener, &c.size, c.fit);
+    let fits = |s: &(f64, f64)| s.0 > bore;
+    let cylinder = dims.and_then(|d| d.counterbore).filter(fits);
+    let cone = dims.and_then(|d| d.countersink).filter(fits);
+    let (bore_d, bore_t) = cylinder.unwrap_or((sink_start(bore), SINK_DEPTH));
+    let (sink_d, sink_a) = cone.unwrap_or((sink_start(bore), SINK_ANGLE));
+    [bore_d, bore_t, sink_d, sink_a]
+}
+
+/// Die kleinste Größe der Norm.
+fn smallest(s: ClearanceStandard, f: Fastener) -> String {
+    let first = clearance_sizes(s, f).into_iter().next();
+    first.unwrap_or_default().to_string()
 }
 
 /// Wert und Formel eines Felds, gemerkt ohne seinen Text (der hängt an der Anzeigeeinheit).
@@ -146,6 +204,14 @@ impl ThreadChoice {
             self.standard = ThreadStandard::IsoMetric;
         }
         self.propose_here(diameter);
+    }
+
+    /// Wie [`ThreadChoice::propose`], aber nach dem Kerndurchmesser.
+    fn propose_core(&mut self, diameter: f64) {
+        self.propose(diameter);
+        if let Some((_, d)) = propose_for_hole(self.standard, diameter) {
+            self.set_designation(d);
+        }
     }
 
     fn propose_here(&mut self, diameter: f64) {
@@ -267,6 +333,14 @@ impl TaperChoice {
         self.propose_here(diameter);
     }
 
+    /// Wie [`ThreadChoice::propose_core`], hier zählt der Kernlochdurchmesser.
+    fn propose_core(&mut self, diameter: f64) {
+        self.propose(diameter);
+        if let Some((_, d)) = propose_for_hole(self.standard, diameter) {
+            self.designation = d;
+        }
+    }
+
     fn propose_here(&mut self, diameter: f64) {
         if let Some((_, d)) = propose(self.standard, diameter) {
             self.designation = d;
@@ -353,9 +427,9 @@ pub struct HoleValues {
     pub(crate) shape: HoleShapeKind,
     pub(crate) tap: HoleTapKind,
     pub(crate) extent: HoleExtentKind,
-    /// Durchmesser bei „Einfach“; Gewinde merken ihn nur.
+    /// Durchmesser bei „Einfach“; Gewinde merken ihn, bis ihn der Rückweg durch ihr Kernmaß ersetzt.
     pub(crate) diameter: Num,
-    /// Durchmesser beim Durchgang.
+    /// Durchmesser beim Durchgang (grau).
     pub(crate) clear_diameter: Num,
     pub(crate) depth: Num,
     /// Zylindrische Senkung.
@@ -374,6 +448,12 @@ pub struct HoleValues {
     /// Die Schraube aus der Datei mit ihren Maßen und die letzte der anderen Norm.
     stored_screw: Option<ClearanceKept>,
     kept_screw: Option<ClearanceKept>,
+    /// Bohrungstyp, zu dem die Schraube zuletzt gepasst hat.
+    screw_shape: HoleShapeKind,
+    /// Selbst eingetragener Startdurchmesser der zylindrischen und der konischen Senkung (ohne
+    /// Durchgang). Steht er noch im Feld, folgt die Senkung der Bohrung; `None` bei Maßen aus einer
+    /// Datei.
+    sink_starts: [Option<f64>; 2],
     /// Senkmaße der anderen Seite: beim Durchgang die der übrigen Gewindetypen und umgekehrt, wie
     /// `diameter` und `clear_diameter`. `None`, solange die andere Seite noch nicht dran war.
     other_sinks: Option<[Kept; 4]>,
@@ -388,29 +468,24 @@ pub struct HoleValues {
 impl HoleValues {
     pub(crate) fn new(scope: &ParamScope) -> HoleValues {
         let num = |key, v| Num::new(key, v, None, scope);
-        let sinks = |f| clearance(ClearanceStandard::Iso, f, "M10", Fit::Normal);
-        // Senkmaße einer M10-Schraube, passend zu Ø 10; Fusions Vorgabe ist nicht gemessen.
-        let bore = sinks(Fastener::SocketHead).and_then(|c| c.counterbore);
-        let sink = sinks(Fastener::Countersunk).and_then(|c| c.countersink);
-        let (bore_d, bore_t) = bore.unwrap_or((2.0 * DEFAULT_DIAMETER, 0.5 * DEFAULT_DEPTH));
-        let (sink_d, sink_a) = sink.unwrap_or((2.0 * DEFAULT_DIAMETER, 90.0));
+        let sink = sink_start(DEFAULT_DIAMETER);
         let mut thread = ThreadChoice {
             standard: ThreadStandard::IsoMetric,
             designation: String::new(),
             class: String::new(),
             right_handed: true,
-            full: false,
+            full: true,
             stored: None,
             kept: Vec::new(),
         };
-        thread.propose(DEFAULT_DIAMETER);
+        thread.propose_core(DEFAULT_DIAMETER);
         let mut taper = TaperChoice {
             standard: ThreadStandard::Npt,
             designation: String::new(),
             stored: None,
             kept: Vec::new(),
         };
-        taper.propose(DEFAULT_DIAMETER);
+        taper.propose_core(DEFAULT_DIAMETER);
         HoleValues {
             shape: HoleShapeKind::Simple,
             tap: HoleTapKind::Simple,
@@ -418,10 +493,10 @@ impl HoleValues {
             diameter: num(FieldKey::Durchmesser, DEFAULT_DIAMETER),
             clear_diameter: num(FieldKey::Durchmesser, DEFAULT_DIAMETER),
             depth: num(FieldKey::Tiefe, DEFAULT_DEPTH),
-            bore_diameter: num(FieldKey::SenkDurchmesser, bore_d),
-            bore_depth: num(FieldKey::SenkTiefe, bore_t),
-            sink_diameter: num(FieldKey::SenkDurchmesser, sink_d),
-            sink_angle: num(FieldKey::SenkWinkel, sink_a),
+            bore_diameter: num(FieldKey::SenkDurchmesser, sink),
+            bore_depth: num(FieldKey::SenkTiefe, SINK_DEPTH),
+            sink_diameter: num(FieldKey::SenkDurchmesser, sink),
+            sink_angle: num(FieldKey::SenkWinkel, SINK_ANGLE),
             flat: false,
             tip: num(FieldKey::SpitzenWinkel, DEFAULT_TIP_ANGLE),
             thread_length: num(FieldKey::GewindeLaenge, DEFAULT_THREAD_LENGTH),
@@ -429,13 +504,15 @@ impl HoleValues {
             clearance: ClearanceChoice {
                 standard: ClearanceStandard::Iso,
                 fastener: Fastener::SocketHead,
-                size: "M10".into(),
+                size: smallest(ClearanceStandard::Iso, Fastener::SocketHead),
                 fit: Fit::Normal,
             },
             thread,
             taper,
             stored_screw: None,
             kept_screw: None,
+            screw_shape: HoleShapeKind::Simple,
+            sink_starts: [Some(sink); 2],
             other_sinks: None,
             chosen: vec![HoleTapKind::Simple],
             origin: DEFAULT_DIAMETER,
@@ -469,7 +546,21 @@ impl HoleValues {
         self.thread.kept.clear();
         self.taper.kept.clear();
         self.kept_screw = None;
+        self.stored_screw = None;
         self.start(scope);
+        if self.tap == HoleTapKind::Clearance {
+            // Die grauen Maße gehören zur Schraube; die übrigen Gewindetypen beginnen neu.
+            let screw = self.sink_numbers().map(|n| quiet(n, scope));
+            for i in 0..2 {
+                self.set_sink_start(i, self.diameter.value, scope);
+            }
+            let own = self.sink_numbers().map(|n| quiet(n, scope));
+            self.other_sinks = Some(own);
+            self.set_sinks(screw, scope);
+        } else {
+            let c = &mut self.clearance;
+            c.size = smallest(c.standard, c.fastener);
+        }
         self
     }
 
@@ -482,9 +573,32 @@ impl HoleValues {
     }
 
     /// Das Durchgangsloch aus der Datei; seine Maße stehen schon in den Feldern.
+    /// Die Senkung der anderen Bohrungstypen richtet sich nach der Schraube.
     pub(crate) fn set_stored_clearance(&mut self, c: ClearanceChoice, scope: &ParamScope) {
+        let sinks = screw_sinks(&c, self.clear_diameter.value);
         self.clearance = c;
+        self.screw_shape = self.shape;
+        let own = self.sink_index();
+        for (i, (n, v)) in self.sink_numbers().into_iter().zip(sinks).enumerate() {
+            if own != Some(i / 2) {
+                n.set_value(v, scope);
+            }
+        }
         self.stored_screw = Some(self.screw(scope));
+    }
+
+    /// Die Maße der jetzigen Senkung kommen aus einer Datei und folgen der Bohrung nicht.
+    pub(crate) fn keep_sink(&mut self) {
+        if let Some(i) = self.sink_index() {
+            self.sink_starts[i] = None;
+        }
+    }
+
+    /// Ist das Feld grau? Beim Durchgang kommen Durchmesser und Senkmaße aus der Norm.
+    pub(crate) fn is_fixed(&self, key: FieldKey) -> bool {
+        use FieldKey::{Durchmesser, SenkDurchmesser, SenkTiefe, SenkWinkel};
+        self.tap == HoleTapKind::Clearance
+            && matches!(key, Durchmesser | SenkDurchmesser | SenkTiefe | SenkWinkel)
     }
 
     /// Feld „Durchmesser“ zum Gewindetyp.
@@ -509,50 +623,86 @@ impl HoleValues {
         named.unwrap_or_else(|| quiet(self.bore(), scope).0)
     }
 
-    /// Durchmesser, den die Eingaben bohren.
-    pub(crate) fn drill_diameter(&self, scope: &ParamScope) -> f64 {
-        let threaded = match self.tap {
+    /// Kernmaß des Gewindes; `None` ohne Gewinde oder wenn es die Wahl nicht gibt.
+    fn core(&self) -> Option<f64> {
+        match self.tap {
             HoleTapKind::Simple | HoleTapKind::Clearance => None,
             HoleTapKind::Tapped => self.thread.spec().ok().map(|t| t.dims.minor),
             HoleTapKind::Tapered => self.taper.drill(),
-        };
-        threaded.unwrap_or_else(|| quiet(self.bore(), scope).0)
+        }
     }
 
-    /// Wechselt den Gewindetyp. Er behält seine Wahl; ohne eigene Wahl oder nach einer Änderung am
-    /// Ausgang schlägt er die Größe vor, deren Nennmaß dem jetzigen am nächsten liegt.
+    /// Durchmesser, den die Eingaben bohren.
+    fn drill_diameter(&self, scope: &ParamScope) -> f64 {
+        self.core().unwrap_or_else(|| quiet(self.bore(), scope).0)
+    }
+
+    /// Wechselt den Bohrungstyp. Beim Durchgang folgt ihm die Schraube; sonst beginnt eine noch
+    /// unberührte oder zu kleine Senkung mit den Startmaßen.
+    pub(crate) fn set_shape(&mut self, s: HoleShapeKind, scope: &ParamScope) {
+        self.shape = s;
+        if self.tap == HoleTapKind::Clearance {
+            self.match_screw(scope);
+        } else if let Some(i) = self.sink_index() {
+            let bore = self.drill_diameter(scope);
+            let small = quiet(self.sink_numbers()[2 * i], scope).0 <= bore;
+            if small || self.sink_untouched(i, scope) {
+                self.set_sink_start(i, bore, scope);
+            }
+        }
+    }
+
+    /// Wechselt den Gewindetyp (Regeln siehe Modulkopf).
     pub(crate) fn set_tap(&mut self, to: HoleTapKind, scope: &ParamScope) {
         use HoleTapKind::*;
         let from = self.tap;
         let nominal = self.nominal(scope);
         if nominal != self.origin {
-            for k in [Simple, Clearance, Tapped, Tapered] {
+            for k in [Tapped, Tapered] {
                 self.mark_stale(from, k);
             }
         }
-        let fresh = !self.chosen.contains(&to) || self.stale.contains(&(from, to));
+        let core = self.core();
+        let first = !self.chosen.contains(&to);
+        let fresh = from == Simple || first || self.stale.contains(&(from, to));
         self.tap = to;
         if (from == Clearance) != (to == Clearance) {
             self.swap_sinks(scope);
         }
-        if fresh {
-            match to {
-                Simple => {}
-                Tapped => self.thread.propose(nominal),
-                Tapered => self.taper.propose(nominal),
-                Clearance => self.propose_clearance(nominal, scope),
-            }
-            if to != Simple {
-                // Der Vorschlag trägt eine Änderung weiter: Auch von hier aus gilt sie als neu.
-                let on: Vec<_> = self.stale.iter().filter(|s| s.0 == from).copied().collect();
-                for (_, k) in on {
-                    self.mark_stale(to, k);
+        match to {
+            Simple => {
+                if let Some(d) = core {
+                    self.diameter.set_value(rounded(d), scope);
                 }
+            }
+            Clearance => {
+                self.match_screw(scope);
+                if first {
+                    self.fill_clearance(self.clearance.clone(), scope);
+                }
+            }
+            Tapped if from == Simple => self.thread.propose_core(nominal),
+            Tapered if from == Simple => self.taper.propose_core(nominal),
+            Tapped if fresh => self.thread.propose(nominal),
+            Tapered if fresh => self.taper.propose(nominal),
+            Tapped | Tapered => {}
+        }
+        if fresh && matches!(to, Tapped | Tapered) {
+            // Der Vorschlag trägt eine Änderung weiter: Auch von hier aus gilt sie als neu.
+            let on: Vec<_> = self.stale.iter().filter(|s| s.0 == from).copied().collect();
+            for (_, k) in on {
+                self.mark_stale(to, k);
             }
         }
         self.stale.retain(|(_, k)| *k != to && *k != from);
-        if !self.chosen.contains(&to) {
+        if first {
             self.chosen.push(to);
+        }
+        if to != Clearance
+            && let Some(i) = self.sink_index()
+            && self.sink_untouched(i, scope)
+        {
+            self.set_sink_start(i, self.drill_diameter(scope), scope);
         }
         self.origin = self.nominal(scope);
     }
@@ -573,38 +723,86 @@ impl HoleValues {
         ]
     }
 
-    /// Wechselt zwischen den Senkmaßen des Durchgangs und denen der übrigen Gewindetypen; beim
-    /// ersten Mal gelten die jetzigen weiter.
+    fn set_sinks(&mut self, sinks: [Kept; 4], scope: &ParamScope) {
+        for (n, (value, formula)) in self.sink_numbers().into_iter().zip(sinks) {
+            *n = Num::new(n.key, value, formula, scope);
+        }
+    }
+
+    /// Stelle der jetzigen Senkung in [`HoleValues::sink_starts`].
+    fn sink_index(&self) -> Option<usize> {
+        match self.shape {
+            HoleShapeKind::Simple => None,
+            HoleShapeKind::Counterbore => Some(0),
+            HoleShapeKind::Countersink => Some(1),
+        }
+    }
+
+    /// Trägt die Startmaße der Senkung `i` zur Bohrung `bore` ein.
+    fn set_sink_start(&mut self, i: usize, bore: f64, scope: &ParamScope) {
+        let start = sink_start(bore);
+        let numbers = self.sink_numbers();
+        for (n, v) in numbers
+            .into_iter()
+            .skip(2 * i)
+            .zip([start, [SINK_DEPTH, SINK_ANGLE][i]])
+        {
+            n.set_value(v, scope);
+        }
+        self.sink_starts[i] = Some(start);
+    }
+
+    /// Stehen in der Senkung `i` noch die selbst eingetragenen Startmaße?
+    fn sink_untouched(&mut self, i: usize, scope: &ParamScope) -> bool {
+        let Some(start) = self.sink_starts[i] else {
+            return false;
+        };
+        let numbers = self.sink_numbers();
+        let now = [&*numbers[2 * i], &*numbers[2 * i + 1]].map(|n| quiet(n, scope));
+        now == [(start, None), ([SINK_DEPTH, SINK_ANGLE][i], None)]
+    }
+
+    /// Wechselt zwischen den Senkmaßen des Durchgangs und denen der übrigen Gewindetypen. Verlässt
+    /// eine Bohrung aus der Datei den Durchgang zum ersten Mal, behält sie ihre Senkung.
     fn swap_sinks(&mut self, scope: &ParamScope) {
         let left = self.sink_numbers().map(|n| quiet(n, scope));
         if let Some(kept) = self.other_sinks.replace(left) {
-            for (n, (value, formula)) in self.sink_numbers().into_iter().zip(kept) {
-                *n = Num::new(n.key, value, formula, scope);
+            self.set_sinks(kept, scope);
+        } else if self.tap != HoleTapKind::Clearance {
+            let own = self.sink_index();
+            let bore = self.drill_diameter(scope);
+            for i in (0..2).filter(|i| own != Some(*i)) {
+                self.set_sink_start(i, bore, scope);
             }
         }
     }
 
-    fn propose_clearance(&mut self, nominal: f64, scope: &ParamScope) {
-        self.kept_screw = None;
-        let mut c = self.clearance.clone();
-        if let Some(size) = propose_clearance(c.standard, c.fastener, nominal) {
-            c.size = size.to_string();
+    /// Nach einem neuen Bohrungstyp: Passt die Schraube nicht dazu, gilt dessen Vorgabe.
+    fn match_screw(&mut self, scope: &ParamScope) {
+        if self.shape == self.screw_shape {
+            return;
         }
-        self.fill_clearance(c, true, scope);
+        self.screw_shape = self.shape;
+        let list = fasteners(self.shape);
+        if !list.contains(&self.clearance.fastener) {
+            let c = ClearanceChoice {
+                fastener: list[0],
+                ..self.clearance.clone()
+            };
+            self.set_clearance(c, scope);
+        }
     }
 
-    /// Wählt die Schraube und füllt Durchmesser und, soweit belegt, die Senkung vor. Die Senkung
-    /// hängt nicht an der Passung: Ändert sich nur sie, bleiben die eingetragenen Senkmaße. Eine
-    /// unbekannte Schraube aus der Datei bringt ihre gespeicherten Maße mit; ändern sich an ihr
-    /// nur Schraubenart oder Passung, bleiben die Maße, wie sie sind.
+    /// Wählt die Schraube und trägt ihre Maße ein. Eine unbekannte Schraube aus der Datei bringt
+    /// ihre gespeicherten Maße mit; ändern sich an ihr nur Schraubenart oder Passung, bleiben die
+    /// Maße, wie sie sind.
     pub(crate) fn set_clearance(&mut self, c: ClearanceChoice, scope: &ParamScope) {
-        let old = &self.clearance;
-        let head = |c: &ClearanceChoice| (c.standard, c.fastener, c.size.clone());
-        let sinks = head(old) != head(&c);
-        self.fill_clearance(c, sinks, scope);
+        if c != self.clearance {
+            self.fill_clearance(c, scope);
+        }
     }
 
-    fn fill_clearance(&mut self, c: ClearanceChoice, sinks: bool, scope: &ParamScope) {
+    fn fill_clearance(&mut self, c: ClearanceChoice, scope: &ParamScope) {
         let old = std::mem::replace(&mut self.clearance, c);
         let c = &self.clearance;
         let Some(dims) = clearance(c.standard, c.fastener, &c.size, c.fit) else {
@@ -616,28 +814,19 @@ impl HoleValues {
             }
             return;
         };
+        let sinks = screw_sinks(c, dims.diameter);
         self.clear_diameter.set_value(dims.diameter, scope);
-        if !sinks {
-            return;
-        }
-        if let Some((diameter, depth)) = dims.counterbore {
-            self.bore_diameter.set_value(diameter, scope);
-            self.bore_depth.set_value(depth, scope);
-        }
-        if let Some((diameter, angle)) = dims.countersink {
-            self.sink_diameter.set_value(diameter, scope);
-            self.sink_angle.set_value(angle, scope);
+        for (n, v) in self.sink_numbers().into_iter().zip(sinks) {
+            n.set_value(v, scope);
         }
     }
 
-    /// Wechselt die Norm der Schraube: Dort gilt die letzte Wahl mit ihren Maßen (nach einer
-    /// anderen Schraubenart deren Vorgabe, nach einer anderen Passung deren Durchmesser), sonst die
-    /// Größe mit dem nächsten Nennmaß.
+    /// Wechselt die Norm der Schraube: Dort gilt die letzte Größe (samt ihren Maßen, wenn auch
+    /// Schraubenart und Passung dieselben sind), sonst die kleinste.
     pub(crate) fn set_clearance_standard(&mut self, s: ClearanceStandard, scope: &ParamScope) {
         if s == self.clearance.standard {
             return;
         }
-        let nominal = self.nominal(scope);
         let left = self.screw(scope);
         let mut c = ClearanceChoice {
             standard: s,
@@ -655,9 +844,7 @@ impl HoleValues {
                 }
             }
             None => {
-                if let Some(size) = propose_clearance(s, c.fastener, nominal) {
-                    c.size = size.to_string();
-                }
+                c.size = smallest(s, c.fastener);
                 self.set_clearance(c, scope);
             }
         }
@@ -730,6 +917,12 @@ pub(crate) fn quiet(n: &Num, scope: &ParamScope) -> (f64, Option<String>) {
     n.read(scope).unwrap_or((n.value, n.formula.clone()))
 }
 
+/// Wie [`quiet`] für ein graues Feld, das trotzdem zählt: Eine Formel, die nicht mehr aufgeht,
+/// weicht ihrem letzten Wert.
+pub(crate) fn quiet_fixed(n: &Num, scope: &ParamScope) -> (f64, Option<String>) {
+    n.read(scope).unwrap_or((n.value, None))
+}
+
 /// Wie [`quiet`] für den Winkel der Spitze bei „Alle“: auch ein Wert außerhalb des Bereichs.
 pub(crate) fn quiet_tip(n: &Num, scope: &ParamScope) -> (f64, Option<String>) {
     match n.read(scope) {
@@ -776,27 +969,24 @@ mod tests {
         }
     }
 
-    /// Die Passung ändert nur den Durchmesser, auch wenn sie bei der anderen Norm gewechselt hat.
+    /// Der Normwechsel hin und zurück behält die Größe; die Passung gilt für beide Normen.
     #[test]
-    fn the_fit_changes_only_the_diameter() {
+    fn each_screw_standard_keeps_its_size() {
         let scope = ParamScope::default();
         let mut v = HoleValues::new(&scope);
-        v.tap = HoleTapKind::Clearance;
-        v.set_clearance(screw(Fastener::SocketHead, "M8", Fit::Normal), &scope);
-        v.bore_diameter = Num::new(FieldKey::SenkDurchmesser, 21.0, Some("20+1".into()), &scope);
+        v.set_tap(HoleTapKind::Clearance, &scope);
         v.set_clearance(screw(Fastener::SocketHead, "M8", Fit::Close), &scope);
-        assert_eq!(v.clear_diameter.value, 8.4);
-        assert_eq!(v.bore_diameter.formula.as_deref(), Some("20+1"));
+        assert_eq!((v.clear_diameter.value, v.bore_diameter.value), (8.4, 15.0));
         v.set_clearance_standard(ClearanceStandard::Asme, &scope);
+        assert_eq!(v.clearance.size, "#0");
         let inch = ClearanceChoice {
             fit: Fit::Normal,
             ..v.clearance.clone()
         };
         v.set_clearance(inch, &scope);
         v.set_clearance_standard(ClearanceStandard::Iso, &scope);
-        assert_eq!(v.clearance.size, "M8");
-        assert_eq!(v.clear_diameter.value, 9.0);
-        assert_eq!(v.bore_diameter.formula.as_deref(), Some("20+1"));
+        assert_eq!(v.clearance, screw(Fastener::SocketHead, "M8", Fit::Normal));
+        assert_eq!((v.clear_diameter.value, v.bore_diameter.value), (9.0, 15.0));
     }
 
     /// Eine Schraube aus der Datei, die die Norm nicht kennt: Andere Schraubenart und Passung
@@ -806,6 +996,7 @@ mod tests {
         let scope = ParamScope::default();
         let mut v = HoleValues::new(&scope);
         v.tap = HoleTapKind::Clearance;
+        v.shape = HoleShapeKind::Counterbore;
         v.clear_diameter.set_value(8.2, &scope);
         v.bore_diameter.set_value(14.0, &scope);
         let stored = screw(Fastener::SocketHead, "M8 Werk", Fit::Normal);
@@ -840,6 +1031,8 @@ mod tests {
             v.diameter.set_value(d, &scope);
             v.set_tap(Tapped, &scope);
             v.thread.propose(d + 3.0);
+            v.set_tap(Clearance, &scope);
+            v.clear_diameter.set_value(d, &scope);
             v.set_tap(Simple, &scope);
             for (k, s) in v.stale.iter().enumerate() {
                 assert!(!v.stale[..k].contains(s), "doppelt: {:?}", v.stale);
@@ -858,13 +1051,13 @@ mod tests {
         v.bore_diameter = own.clone();
         v.sink_angle.set_value(82.0, &scope);
         v.set_tap(Clearance, &scope);
+        v.set_clearance(screw(Fastener::SocketHead, "M10", Fit::Normal), &scope);
         assert_eq!(v.bore_diameter.value, 18.0);
-        v.bore_diameter.set_value(19.0, &scope);
         v.set_tap(Simple, &scope);
         assert_eq!(v.bore_diameter, own);
         assert_eq!(v.sink_angle.value, 82.0);
         v.set_tap(Clearance, &scope);
-        assert_eq!(v.bore_diameter.value, 19.0);
+        assert_eq!(v.bore_diameter.value, 18.0);
         // Vom Durchgang zum Gewinde zählen ebenfalls die eigenen Maße.
         v.set_tap(Tapped, &scope);
         assert_eq!(v.bore_diameter, own);

@@ -18,7 +18,7 @@ use planora_app::state::AppState;
 use planora_app::{fonts, viewport};
 use planora_feature::planes::{PlaneBase, PlaneDef, PointRef};
 use planora_feature::*;
-use planora_i18n::tr;
+use planora_i18n::{DisplayUnit, tr, with_unit};
 use planora_math::{DVec2, DVec3};
 use planora_render::{OrbitCamera, Pick};
 use planora_sketch::model::PointId;
@@ -457,7 +457,7 @@ fn edges_become_references_with_the_present_distance() {
 }
 
 #[test]
-fn a_new_point_keeps_the_distances_a_new_plane_does_not() {
+fn a_new_point_measures_the_distances_again_a_new_plane_drops_them() {
     let mut rig = Rig::new(quader());
     rig.click(DVec3::new(10.0, -5.0, 40.0));
     rig.f.set_active(HoleField::Edges);
@@ -466,8 +466,11 @@ fn a_new_point_keeps_the_distances_a_new_plane_does_not() {
     rig.f.set_active(HoleField::Points);
     rig.window();
     let before = rig.edges();
-    rig.click(DVec3::new(-12.0, 6.0, 40.0));
-    assert_eq!(rig.edges(), before);
+    let at = DVec3::new(-12.0, 6.0, 40.0);
+    rig.click(at);
+    assert_eq!(rig.edges()[0].edge, before[0].edge);
+    assert!((rig.edges()[0].distance - 36.0).abs() < 0.01);
+    near(rig.origin(), at);
     rig.f
         .take_click(&rig.s, PlaneClick::Standard(StandardPlane::XZ));
     assert_eq!(rig.f.point(), None);
@@ -607,9 +610,12 @@ fn grips_only_for_what_the_window_can_change() {
     assert_eq!(shown(&mut rig), [true, false]);
     rig.f.set_tap(&rig.s, HoleTapKind::Tapered);
     assert_eq!(shown(&mut rig), [true, false]);
+    // Beim Durchgang kommt der Durchmesser aus der Norm.
     rig.f.set_tap(&rig.s, HoleTapKind::Clearance);
-    assert_eq!(shown(&mut rig), [true, true]);
+    assert_eq!(shown(&mut rig), [true, false]);
     rig.f.set_extent(HoleExtentKind::All);
+    assert_eq!(shown(&mut rig), [false, false]);
+    rig.f.set_tap(&rig.s, HoleTapKind::Simple);
     assert_eq!(shown(&mut rig), [false, true]);
 }
 
@@ -954,30 +960,37 @@ fn editing_lists_newly_hit_bodies_from_the_job() {
 
 // ---- Abschlussprüfung: Seite der Bezugskante ------------------------------------------------------
 
-/// Ein neuer Punkt legt nur die Seite fest, auch bei negativem Abstand (als Zahl oder Formel).
+/// Ein neuer Punkt misst den Abstand positiv neu, die Seite ist die des Klicks; auch nach einem
+/// negativen Abstand (als Zahl oder Formel). Ein positiver Wert zählt danach zur selben Seite.
 #[test]
-fn a_new_point_sets_the_side_also_for_a_negative_distance() {
+fn a_new_point_measures_from_its_own_side() {
     for text in ["-5", "2-7", "5"] {
         let mut rig = Rig::new(quader());
         rig.click(DVec3::new(10.0, -5.0, 40.0));
         rig.f.set_active(HoleField::Edges);
         rig.window();
         rig.click(DVec3::new(30.0, 5.0, 40.0));
-        assert!(rig.f.set_text(FieldKey::Abstand1, text));
         rig.f.set_active(HoleField::Points);
-        rig.window();
         for x in [12.0, 38.0, 12.0] {
+            assert!(rig.f.set_text(FieldKey::Abstand1, text));
+            rig.window();
             // Außerhalb des Quaders gibt es nichts anzuklicken: derselbe Weg mit fertiger Stelle.
+            let pos = DVec3::new(x, 6.0, 40.0);
             let hit = HoleHit {
                 plane: None,
                 point: None,
-                pos: DVec3::new(x, 6.0, 40.0),
+                pos,
             };
             rig.f.take_point(&rig.s, hit).unwrap();
             rig.window();
+            near(rig.origin(), pos);
+            let shown = if x < 30.0 { "18" } else { "8" };
+            assert_eq!(rig.f.text(FieldKey::Abstand1), Some(shown));
+            assert!(rig.f.spec(&rig.s).unwrap().formulas.is_empty());
+            assert!(rig.f.set_text(FieldKey::Abstand1, "5"));
+            rig.window();
             let want = if x < 30.0 { 25.0 } else { 35.0 };
             near(rig.origin(), DVec3::new(want, 6.0, 40.0));
-            assert_eq!(rig.f.text(FieldKey::Abstand1), Some(text));
         }
     }
 }
@@ -1078,4 +1091,144 @@ fn hidden_sizes_out_of_range_never_reach_the_document() {
     let snapshot = rig.s.document.snapshot();
     let text = planora_project::encode_version(&snapshot).expect("speicherbar");
     planora_project::decode_version(&text, "test").expect("lesbar");
+}
+
+// ---- Angleich an Fusion, Aufgabe 2 ----------------------------------------------------------------
+
+/// Nachkommastellen eines Felds.
+fn places(text: &str) -> usize {
+    text.split_once([',', '.']).map_or(0, |(_, d)| d.len())
+}
+
+/// Gemessene Abstände haben höchstens drei Stellen, und gespeichert wird genau das Gezeigte.
+#[test]
+fn measured_distances_are_stored_as_shown() {
+    for unit in [DisplayUnit::Millimeter, DisplayUnit::Zoll] {
+        with_unit(unit, || {
+            let mut rig = Rig::new(quader());
+            rig.click(DVec3::new(10.123456, -5.654321, 40.0));
+            rig.f.set_active(HoleField::Edges);
+            rig.window();
+            rig.click(DVec3::new(5.0, -30.0, 40.0));
+            rig.click(DVec3::new(30.0, 5.0, 40.0));
+            let check = |rig: &Rig| {
+                let edges = rig.edges();
+                assert_eq!(edges.len(), 2);
+                for (e, key) in edges.iter().zip([FieldKey::Abstand1, FieldKey::Abstand2]) {
+                    let text = rig.f.text(key).unwrap();
+                    assert!(places(text) <= 3, "{text}");
+                    let shown = unit.from_display(planora_i18n::parse_num(text).unwrap());
+                    assert!((e.distance - shown).abs() < 1e-12, "{} {text}", e.distance);
+                }
+            };
+            check(&rig);
+            rig.f.set_active(HoleField::Points);
+            rig.window();
+            rig.click(DVec3::new(-12.345678, 6.789123, 40.0));
+            check(&rig);
+            rig.drag(DEPTH, 21.7, Pointer::default());
+            rig.drag(DIAMETER, 13.3, Pointer::default());
+            for key in [FieldKey::Tiefe, FieldKey::Durchmesser] {
+                let text = rig.f.text(key).unwrap();
+                assert!(places(text) <= 3, "{text}");
+            }
+            let shown = |k| {
+                let v = planora_i18n::parse_num(rig.f.text(k).unwrap()).unwrap();
+                unit.from_display(v)
+            };
+            let h = rig.feature();
+            assert!((h.diameter - shown(FieldKey::Durchmesser)).abs() < 1e-12);
+            assert!((h.diameter - 13.3).abs() < 0.12, "{}", h.diameter);
+        });
+    }
+}
+
+/// Quader mit zwei Skizzenpunkten auf der Oberseite.
+fn with_points() -> (AppState, FeatureId, Vec<PointId>) {
+    let mut s = quader();
+    let plane = above(&mut s, 40.0);
+    let at = [DVec2::new(5.0, 5.0), DVec2::new(-10.0, 0.0)];
+    let (sk, ids) = sketch(&mut s, plane, &at);
+    (s, sk, ids)
+}
+
+const POINT_A: DVec3 = DVec3::new(5.0, 5.0, 40.0);
+const POINT_B: DVec3 = DVec3::new(-10.0, 0.0, 40.0);
+
+#[test]
+fn a_sketch_point_without_a_face_switches_to_from_sketch() {
+    let (s, sk, ids) = with_points();
+    let mut rig = Rig::new(s);
+    assert_eq!(rig.f.placement_kind(), HolePlacementKind::AtPoint);
+    rig.click(POINT_A);
+    assert_eq!(rig.f.placement_kind(), HolePlacementKind::FromSketch);
+    assert_eq!(rig.f.sketch_points(), [(sk, ids[0])]);
+    assert_eq!(rig.error(), None);
+    rig.click(POINT_B);
+    assert_eq!(rig.f.sketch_points(), [(sk, ids[0]), (sk, ids[1])]);
+    // Mit gewählten Punkten stellt ein Klick auf die Fläche nichts um.
+    rig.click(DVec3::new(20.0, -20.0, 40.0));
+    assert_eq!(rig.f.placement_kind(), HolePlacementKind::FromSketch);
+    assert_eq!(rig.f.sketch_points().len(), 2);
+    // Von Hand zurück ohne Fläche: Der Klick wählt den gemerkten Punkt, er nimmt ihn nicht weg.
+    rig.f.set_placement_kind(HolePlacementKind::AtPoint);
+    rig.window();
+    rig.click(POINT_A);
+    assert_eq!(rig.f.placement_kind(), HolePlacementKind::FromSketch);
+    assert_eq!(rig.f.sketch_points().len(), 2);
+}
+
+#[test]
+fn a_face_without_a_sketch_point_switches_to_at_a_point() {
+    let (s, sk, ids) = with_points();
+    let mut rig = Rig::new(s);
+    rig.f.set_placement_kind(HolePlacementKind::FromSketch);
+    rig.window();
+    rig.click(POINT_A);
+    assert_eq!(rig.f.sketch_points(), [(sk, ids[0])]);
+    // Der letzte Punkt geht wieder: Jetzt zählt die Fläche.
+    rig.click(POINT_A);
+    assert!(rig.f.sketch_points().is_empty());
+    let at = DVec3::new(20.0, -20.0, 40.0);
+    rig.click(at);
+    assert_eq!(rig.f.placement_kind(), HolePlacementKind::AtPoint);
+    near(rig.origin(), at);
+    // Ist die Fläche gewählt, bleibt der Skizzenpunkt ein Punktbezug.
+    rig.click(POINT_B);
+    assert_eq!(rig.f.placement_kind(), HolePlacementKind::AtPoint);
+    assert!(
+        matches!(rig.f.point(), Some(HolePoint::At(PointRef::SketchPoint { sketch, point }))
+            if (*sketch, *point) == (sk, ids[1])),
+        "{:?}",
+        rig.f.point()
+    );
+}
+
+/// Ein Klick, der nicht passt, stellt nichts um.
+#[test]
+fn a_refused_click_does_not_switch() {
+    // Eine Skizze, die nach der Bohrung kommt.
+    let (mut s, id) = drilled();
+    let plane = above(&mut s, 40.0);
+    let (sk, ids) = sketch(&mut s, plane, &[DVec2::new(-10.0, 0.0)]);
+    let mut f = HoleForm::edit(&s, id).unwrap();
+    f.set_placement_kind(HolePlacementKind::FromSketch);
+    let mut rig = Rig::with(s, f);
+    let pick = Pick::SketchPoint {
+        sketch: sk,
+        point: ids[0],
+    };
+    rig.f.take_click(&rig.s, PlaneClick::View(pick));
+    assert_eq!(rig.error(), Some(tr!("hole-later-geometry")));
+    assert!(rig.f.sketch_points().is_empty());
+    // Eine Mantelfläche ist keine Platzierung.
+    let solid = &rig.s.bodies[0].solid;
+    let mut faces = solid.faces.iter();
+    let (face, _) = faces
+        .find(|(f, _)| planora_sketch::plane_of_face(solid, *f).is_none())
+        .unwrap();
+    let wall = Pick::Face(planora_render::FaceRef { body: 0, face });
+    rig.f.take_click(&rig.s, PlaneClick::View(wall));
+    assert_eq!(rig.f.placement_kind(), HolePlacementKind::FromSketch);
+    assert_eq!(rig.error(), Some(tr!("plane-face-not-flat")));
 }

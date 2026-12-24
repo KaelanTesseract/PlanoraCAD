@@ -5715,7 +5715,6 @@ hole-taper-no-counterbore = Taper tapped holes are only available for simple and
 hole-drill-point = Drill Point
 hole-point-flat = Flat
 hole-point-angle = Angle
-hole-tip-no-effect = With "All" the hole goes through the body; the tip changes nothing.
 hole-standard = Standard
 hole-size = Size
 hole-designation = Designation

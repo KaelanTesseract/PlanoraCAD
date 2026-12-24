@@ -2,6 +2,8 @@
 //! ([`HoleField`]) nimmt die Klicks der Ansicht: Fläche und Punkt bzw. Skizzenpunkte, Bezugskanten
 //! oder das Ziel von „Bis“.
 //!
+//! Ohne Fläche stellt ein Skizzenpunkt auf „Aus Skizze“, ohne Skizzenpunkt eine Fläche auf „An Punkt“.
+//!
 //! „An Punkt“ rastet auf Ecken, Mitten gerader Kanten und Mittelpunkte runder Kanten ein und
 //! speichert sie als Bezug; daneben gilt der Klickort in der Ebene. Dafür braucht die Ansicht den
 //! Zeiger, sie liest ihn über [`HolePick`] ([`view_input`]). Die übrigen Felder wählen über
@@ -9,7 +11,7 @@
 //! [`ExtrudeForm::finish`](crate::extrude_dialog::ExtrudeForm::finish).
 
 use crate::extrude_dialog::NOTHING;
-use crate::hole_choice::{HoleExtentKind, HoleTapKind, HoleValues, quiet};
+use crate::hole_choice::{HoleExtentKind, HoleTapKind, HoleValues, as_shown};
 use crate::hole_dialog::{HoleField, HoleForm, HolePlacementKind};
 use crate::hole_grip::{HoleGripMove, HoleGripSpec, HoleGrips};
 use crate::msg::Msg;
@@ -66,7 +68,8 @@ type SnapKey = (planora_render::FaceRef, u64, u64, Option<FeatureId>);
 /// Was Ansicht und Fenster „Bohrung“ teilen, solange es offen ist.
 #[derive(Clone, Debug, Default)]
 pub struct HolePick {
-    /// Nimmt die Ansicht Fläche und Punkt für „An Punkt“?
+    /// Nimmt die Ansicht Fläche und Punkt? Auch bei „Aus Skizze“ ohne Punkt: Eine Fläche stellt
+    /// dann auf „An Punkt“ um.
     pub active: bool,
     /// Die gewählten Bohrungspunkte (hervorgehoben gezeichnet).
     pub marks: Vec<DVec3>,
@@ -554,8 +557,53 @@ impl HoleForm {
         Ok(())
     }
 
-    /// Nimmt die Stelle `hit` als Fläche und Punkt. Auf derselben Ebene behalten die Bezugskanten
-    /// ihren Abstand, der Punkt legt nur ihre Seite neu fest; auf einer anderen entfallen sie.
+    /// Wählt den Skizzenpunkt und stellt dafür auf „Aus Skizze“; dort nimmt ein zweiter Klick ihn
+    /// wieder weg.
+    fn take_sketch_point(
+        &mut self,
+        state: &AppState,
+        sketch: FeatureId,
+        point: PointId,
+    ) -> Result<(), Msg> {
+        let switched = self.placement != HolePlacementKind::FromSketch;
+        if !(switched && self.points.contains(&(sketch, point))) {
+            self.toggle_sketch_point(state, sketch, point)?;
+        }
+        if switched {
+            self.set_placement_kind(HolePlacementKind::FromSketch);
+        }
+        Ok(())
+    }
+
+    /// Zählt ein Klick auf einen Skizzenpunkt für „Aus Skizze“? Auch bei „An Punkt“, solange die
+    /// Fläche fehlt; danach ist er ein Punktbezug.
+    fn wants_sketch_point(&self) -> bool {
+        self.placement == HolePlacementKind::FromSketch || self.plane.is_none()
+    }
+
+    /// Nimmt bei „Aus Skizze“ ein Klick auf eine Fläche noch die Platzierung „An Punkt“?
+    fn wants_face(&self) -> bool {
+        self.placement == HolePlacementKind::AtPoint || self.points.is_empty()
+    }
+
+    /// Nimmt eine Stelle aus der Ansicht und stellt dafür, wenn nötig, die Platzierung um.
+    fn take_hit(&mut self, state: &AppState, hit: HoleHit) -> Result<(), Msg> {
+        if let Some(HolePoint::At(PointRef::SketchPoint { sketch, point })) = hit.point
+            && self.wants_sketch_point()
+        {
+            return self.take_sketch_point(state, sketch, point);
+        }
+        let from_sketch = self.placement == HolePlacementKind::FromSketch;
+        if from_sketch && (hit.plane.is_none() || !self.wants_face()) {
+            return Err(crate::msg!("hole-error-no-point"));
+        }
+        self.take_point(state, hit)?;
+        self.placement = HolePlacementKind::AtPoint;
+        Ok(())
+    }
+
+    /// Nimmt die Stelle `hit` als Fläche und Punkt. Auf derselben Ebene messen die Bezugskanten
+    /// ihren Abstand und ihre Seite neu; auf einer anderen entfallen sie.
     pub fn take_point(&mut self, state: &AppState, hit: HoleHit) -> Result<(), Msg> {
         let editing = self.editing();
         if let Some(HolePoint::At(p)) = &hit.point {
@@ -584,21 +632,19 @@ impl HoleForm {
         } else if let Some(plane) = &plane {
             let before = bodies_before(state, editing);
             let doc = &state.document;
-            // Erst alle Seiten bestimmen: Scheitert eine Kante, bleibt die Wahl, wie sie war.
-            let sides: Vec<bool> = self
+            // Erst alle Abstände messen: Scheitert eine Kante, bleibt die Wahl, wie sie war.
+            let measured: Vec<HoleEdge> = self
                 .edges
                 .iter()
                 .map(|e| {
                     planora_feature::hole_edge_at(doc, plane, &point, e.edge.clone(), &before)
-                        .map(|at| at.opposite)
                         .map_err(|e| Msg::Raw(e.to_string()))
                 })
                 .collect::<Result<_, _>>()?;
-            // Ein negativer Abstand zählt schon zur anderen Seite; der Klick soll sie trotzdem
-            // treffen.
             let scope = state.document.param_scope();
-            for (e, opposite) in self.edges.iter_mut().zip(sides) {
-                e.opposite = opposite != (quiet(&e.distance, &scope).0 < 0.0);
+            for (e, at) in self.edges.iter_mut().zip(measured) {
+                e.distance.set_value(as_shown(at.distance), &scope);
+                e.opposite = at.opposite;
             }
         }
         self.plane = plane;
@@ -650,7 +696,9 @@ impl HoleForm {
         let before = bodies_before(state, editing);
         let doc = &state.document;
         let found = planora_feature::hole_edge_at(doc, &plane, &point, edge, &before);
-        self.add_edge(state, found.map_err(raw)?);
+        let mut found = found.map_err(raw)?;
+        found.distance = as_shown(found.distance);
+        self.add_edge(state, found);
         Ok(())
     }
 
@@ -658,15 +706,14 @@ impl HoleForm {
     /// ist, und hinterlässt die Meldung.
     pub fn take_click(&mut self, state: &AppState, click: PlaneClick) {
         let result = match (self.active, self.placement) {
-            (HoleField::Points, HolePlacementKind::FromSketch) => match click {
-                PlaneClick::View(Pick::SketchPoint { sketch, point }) => {
-                    self.toggle_sketch_point(state, sketch, point)
+            (HoleField::Points, placement) => match (click, named_point(state, Some(click))) {
+                (PlaneClick::View(Pick::SketchPoint { sketch, point }), _)
+                    if self.wants_sketch_point() =>
+                {
+                    self.take_sketch_point(state, sketch, point)
                 }
-                _ => Err(crate::msg!("hole-error-no-point")),
-            },
-            (HoleField::Points, HolePlacementKind::AtPoint) => {
-                match named_point(state, Some(click)) {
-                    Some((point, pos)) => self.take_point(
+                (_, Some((point, pos))) if placement == HolePlacementKind::AtPoint => self
+                    .take_point(
                         state,
                         HoleHit {
                             plane: None,
@@ -674,9 +721,11 @@ impl HoleForm {
                             pos,
                         },
                     ),
-                    None => self.take_plane(state, click),
-                }
-            }
+                (_, None) if self.wants_face() => self.take_plane(state, click).map(|()| {
+                    self.placement = HolePlacementKind::AtPoint;
+                }),
+                _ => Err(crate::msg!("hole-error-no-point")),
+            },
             (HoleField::Edges, _) => self.take_edge(state, click),
             (HoleField::Target, _) => target_of_click(state, click, self.editing()).map(|t| {
                 self.target = Some(t);
@@ -689,7 +738,7 @@ impl HoleForm {
     /// Holt die Klicks aus Ansicht und Browser ab.
     pub fn take_clicks(&mut self, state: &mut AppState) {
         if let Some(hit) = state.hole_pick.as_mut().and_then(|p| p.clicked.take()) {
-            self.error = self.take_point(state, hit).err();
+            self.error = self.take_hit(state, hit).err();
         }
         if let Some(click) = crate::profile_pick_ui::take_view_click(state) {
             self.take_click(state, click);
@@ -703,8 +752,8 @@ impl HoleForm {
     /// Was ein Klick in der Ansicht für das aktive Feld treffen kann.
     fn view_filter(&self) -> PickFilter {
         match (self.active, self.placement) {
-            (HoleField::Points, HolePlacementKind::AtPoint) => POINT_FILTER,
-            (HoleField::Points, HolePlacementKind::FromSketch) => PickFilter {
+            (HoleField::Points, _) if self.wants_face() => POINT_FILTER,
+            (HoleField::Points, _) => PickFilter {
                 sketch_points: true,
                 ..NOTHING
             },
@@ -739,8 +788,7 @@ impl HoleForm {
         });
         state.extrude_view_pick = true;
         let mut pick = state.hole_pick.take().unwrap_or_default();
-        pick.active =
-            (self.active, self.placement) == (HoleField::Points, HolePlacementKind::AtPoint);
+        pick.active = self.active == HoleField::Points && self.wants_face();
         if !pick.active {
             pick.hits = Arc::default();
             pick.hover = None;
@@ -805,14 +853,13 @@ impl HoleForm {
         self.axes.as_ref().and_then(|(_, all)| all.first())
     }
 
-    /// Lage der Griffe an der ersten Bohrung: Tiefe nur bei „Abstand“, Durchmesser nicht bei
-    /// Gewinden.
+    /// Lage der Griffe an der ersten Bohrung: Tiefe nur bei „Abstand“, Durchmesser nur bei
+    /// „Einfach“.
     pub fn grip(&self) -> Option<HoleGripSpec> {
         let axis = self.first_axis()?;
         let v: &HoleValues = &self.values;
         let depth = (v.extent == HoleExtentKind::Distance).then_some(v.depth.value);
-        let sized = matches!(v.tap, HoleTapKind::Simple | HoleTapKind::Clearance);
-        let diameter = sized.then_some(v.bore().value);
+        let diameter = (v.tap == HoleTapKind::Simple).then_some(v.diameter.value);
         (depth.is_some() || diameter.is_some()).then_some(HoleGripSpec {
             origin: axis.origin,
             dir: axis.dir,
@@ -852,7 +899,9 @@ impl HoleForm {
             if self.grip_backup.is_none() {
                 self.grip_backup = self.number_mut(key).map(|n| n.clone());
             }
-            self.set_value(state, key, v);
+            // In einer groben Einheit rundet der kleinste Schritt auf 0: Dann bleibt er genau.
+            let shown = as_shown(v);
+            self.set_value(state, key, if shown > 0.0 { shown } else { v });
             self.error = None;
             changed = true;
         }

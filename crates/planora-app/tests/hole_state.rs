@@ -6,7 +6,6 @@ mod common;
 use planora_app::hole_state::*;
 use planora_app::state::*;
 use planora_app::workspace::*;
-use planora_feature::clearance::{ClearanceStandard, Fastener};
 use planora_feature::planes::PlaneBase;
 use planora_feature::thread_library::{self, ThreadStandard};
 use planora_feature::*;
@@ -294,17 +293,21 @@ fn thread_lists_hold_only_entries_with_dimensions() {
     assert_eq!(default_class(IsoMetric, "M7,3 von Hand"), None);
 }
 
-/// Vorschlag wie Fusion: verglichen wird mit dem Nenndurchmesser (Spec §3).
+/// Vorschlag wie Fusion: In der Bohrung zählt der Kerndurchmesser, sonst (etwa beim Wechsel der
+/// Norm) der Nenndurchmesser.
 #[test]
-fn size_proposal_uses_the_nominal_diameter() {
+fn size_proposal_uses_the_core_or_the_nominal_diameter() {
+    let some = |size, d: &str| Some((size, d.to_string()));
     let iso = |d| propose(ThreadStandard::IsoMetric, d);
-    assert_eq!(iso(8.5), Some(("M8", "M8x1.25".to_string())));
+    assert_eq!(iso(8.5), some("M8", "M8x1.25"));
     for d in [9.9, 10.0, 10.3] {
-        assert_eq!(iso(d), Some(("M10", "M10x1.5".to_string())));
+        assert_eq!(iso(d), some("M10", "M10x1.5"));
     }
+    let hole = |d| propose_for_hole(ThreadStandard::IsoMetric, d);
+    assert_eq!(hole(8.5), some("M10", "M10x1.5"));
+    assert_eq!(hole(10.0), some("M12", "M12x1.75"));
+    assert_eq!(hole(20.0), some("M22", "M22x2.5"));
+    assert_eq!(hole(f64::NAN), None);
     assert!(propose(ThreadStandard::Npt, 10.0).is_some());
-    let c = |s, d| propose_clearance(s, Fastener::SocketHead, d);
-    assert_eq!(c(ClearanceStandard::Iso, 10.0), Some("M10"));
-    assert_eq!(c(ClearanceStandard::Asme, 6.35), Some("1/4"));
-    assert_eq!(c(ClearanceStandard::Iso, f64::NAN), None);
+    assert!(propose_for_hole(ThreadStandard::Npt, 10.0).is_some());
 }

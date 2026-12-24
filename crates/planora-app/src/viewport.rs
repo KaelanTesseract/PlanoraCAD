@@ -1380,7 +1380,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         && state.plane_pick.is_some()
         && state.hole_pick.as_ref().is_some_and(|p| p.active)
     {
-        // Fenster „Bohrung“, Platzierung „An Punkt“ (TP 11).
+        // Fenster „Bohrung“, Fläche und Punkt (TP 11).
         crate::hole_pick::view_input(&response, rect, state);
     } else if !sketching && let Some(filter) = state.plane_pick.map(|p| p.filter) {
         // Fenster einer Konstruktionsebene (Skizzen 6): Ein Klick füllt dessen aktives

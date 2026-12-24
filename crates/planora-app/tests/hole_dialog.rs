@@ -417,49 +417,48 @@ fn tapped_shows_the_thread_fields_and_the_core_size() {
         "Norm",
         "ISO metrisch (ISO 261, ISO 965)",
         "Größe",
-        "M10",
+        "M12",
         "Bezeichnung",
-        "M10x1.5",
+        "M12x1.75",
         "Klasse",
         "6H",
         "Richtung",
         "Rechts",
         "Volle Länge",
-        "Gewindelänge",
-        "Gewindeversatz",
         "Modelliert",
         "Kerndurchmesser",
-        "8,53 mm",
+        "10,27 mm",
     ] {
         assert!(has(&seen, text), "„{text}“ fehlt: {}", all(&seen));
     }
     assert!(!has(&seen, "Durchmesser"), "{}", all(&seen));
+    assert!(!has(&seen, "Gewindelänge") && !has(&seen, "Gewindeversatz"));
     let h = rig.feature();
     let HoleTap::Tapped { thread, range } = &h.tap else {
         panic!("{:?}", h.tap)
     };
     assert!(thread.right_handed);
-    assert_eq!(
-        *range,
-        Some(ThreadRange {
-            length: 10.0,
-            offset: 0.0
-        })
-    );
+    assert_eq!(*range, None);
     // „Modelliert“ ist grau und nennt den Grund.
     let reason = tr!("hole-modeled-later");
     let seen = rig.hover("Modelliert");
     assert!(has(&seen, &reason), "{}", all(&seen));
     rig.click_text("Modelliert");
     assert_eq!(rig.feature(), h);
-    // Volle Länge blendet Länge und Versatz aus.
+    // Ohne volle Länge gelten Länge und Versatz.
     rig.click_text("Volle Länge");
     let seen = rig.settle();
-    assert!(!has(&seen, "Gewindelänge") && !has(&seen, "Gewindeversatz"));
-    assert!(matches!(
-        rig.feature().tap,
-        HoleTap::Tapped { range: None, .. }
-    ));
+    assert!(has(&seen, "Gewindelänge") && has(&seen, "Gewindeversatz"));
+    let HoleTap::Tapped { range, .. } = rig.feature().tap else {
+        panic!()
+    };
+    assert_eq!(
+        range,
+        Some(ThreadRange {
+            length: 10.0,
+            offset: 0.0
+        })
+    );
     rig.press(Key::Enter);
     assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
 }
@@ -474,7 +473,7 @@ fn thread_choices_follow_each_other() {
     let want = |a: &str, b: &str| (a.to_string(), b.to_string());
     rig.set(FieldKey::Durchmesser, "8.5");
     rig.with(|f, s| f.set_tap(s, HoleTapKind::Tapped));
-    assert_eq!(thread(&mut rig), want("M8x1.25", "6H"));
+    assert_eq!(thread(&mut rig), want("M10x1.5", "6H"));
     rig.with(|f, _| f.set_thread_size("M10"));
     rig.with(|f, _| f.set_thread_designation("M10x1"));
     assert_eq!(thread(&mut rig), want("M10x1", "6H"));
@@ -523,46 +522,306 @@ fn taper_is_only_for_simple_and_countersink() {
     assert!(matches!(rig.feature().tap, HoleTap::Tapered { .. }));
 }
 
-#[test]
-fn clearance_fills_the_sizes_and_they_stay_editable() {
-    let mut rig = Rig::placed();
-    rig.choose("Einfach", "Durchgang");
-    assert_eq!(rig.with(|f, _| f.tap()), HoleTapKind::Clearance);
-    let m10 = HoleTap::Clearance {
+fn screw(fastener: Fastener, size: &str, fit: Fit) -> HoleTap {
+    HoleTap::Clearance {
         standard: ClearanceStandard::Iso,
-        fastener: Fastener::SocketHead,
-        size: "M10".into(),
-        fit: Fit::Normal,
-    };
-    assert_eq!(rig.feature().tap, m10);
-    assert_eq!(rig.text(FieldKey::Durchmesser), "11");
-    rig.set(FieldKey::Durchmesser, "11.5");
+        fastener,
+        size: size.into(),
+        fit,
+    }
+}
+
+const GREY: [FieldKey; 4] = [
+    FieldKey::Durchmesser,
+    FieldKey::SenkDurchmesser,
+    FieldKey::SenkTiefe,
+    FieldKey::SenkWinkel,
+];
+
+/// Der Durchgang beginnt mit der kleinsten Größe; seine Maße kommen nur aus der Norm.
+#[test]
+fn clearance_starts_small_and_its_sizes_are_grey() {
+    let mut rig = Rig::placed();
+    rig.set(FieldKey::Durchmesser, "20");
+    rig.choose("Einfach", "Durchgang");
     let h = rig.feature();
-    assert_eq!((h.diameter, h.tap), (11.5, m10));
-    // Die zylindrische Senkung zur Schraube steht bereit; die Bohrung selbst bleibt einfach.
-    assert_eq!(h.shape, HoleShape::Simple);
+    assert_eq!(h.tap, screw(Fastener::SocketHead, "M1", Fit::Normal));
+    assert_eq!(h.diameter, 1.2);
+    rig.with(iso("M10"));
     rig.with(|f, s| f.set_shape(s, HoleShapeKind::Counterbore));
-    let sunk = rig.feature().shape;
+    let want = HoleShape::Counterbore {
+        diameter: 18.0,
+        depth: 10.6,
+    };
+    assert_eq!((rig.feature().diameter, rig.feature().shape), (11.0, want));
+    let seen = rig.settle();
+    for text in ["Durchmesser", "Senkdurchmesser", "Senktiefe", "18", "10,6"] {
+        assert!(has(&seen, text), "„{text}“ fehlt: {}", all(&seen));
+    }
+    // Grau: Weder Klick und Tippen noch ein gesetzter Text ändern etwas.
+    for k in GREY {
+        assert!(!rig.with(|f, _| f.set_text(k, "5")), "{k:?}");
+    }
+    rig.click_text("18");
+    rig.frame(vec![Event::Text("7".into())]);
+    rig.settle();
+    assert_eq!(rig.feature().shape, want);
+    // Die Tiefe bleibt frei, und Enter legt an.
+    rig.set(FieldKey::Tiefe, "25");
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
+    assert_eq!(rig.last().1.shape, want);
+}
+
+/// Jede Größe, Schraube und Passung ergibt eine gültige Senkung, auch ohne belegtes Normmaß:
+/// Der Nutzer könnte sie nicht berichtigen.
+#[test]
+fn every_screw_has_a_valid_sink() {
+    use planora_feature::clearance::clearance_sizes;
+    let mut rig = Rig::placed();
+    rig.with(|f, s| {
+        f.set_tap(s, HoleTapKind::Clearance);
+        for (shape, fasteners) in [
+            (
+                HoleShapeKind::Counterbore,
+                &[Fastener::SocketHead, Fastener::HexHead][..],
+            ),
+            (HoleShapeKind::Countersink, &[Fastener::Countersunk]),
+        ] {
+            f.set_shape(s, shape);
+            for std in [ClearanceStandard::Iso, ClearanceStandard::Asme] {
+                for &head in fasteners {
+                    for size in clearance_sizes(std, head) {
+                        for fit in [Fit::Close, Fit::Normal, Fit::Loose] {
+                            f.set_clearance(s, std, head, size, fit);
+                            let h = f.spec(s).unwrap().feature;
+                            let (d, second) = match h.shape {
+                                HoleShape::Counterbore { diameter, depth } => (diameter, depth),
+                                HoleShape::Countersink { diameter, angle } => (diameter, angle),
+                                HoleShape::Simple => panic!(),
+                            };
+                            assert!(d > h.diameter && second > 0.0, "{std:?} {size} {h:?}");
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// Die Schrauben zum Bohrungstyp; eine unpassende weicht der Vorgabe.
+#[test]
+fn the_screw_list_follows_the_hole_type() {
+    let mut rig = Rig::placed();
+    to(&mut rig, HoleTapKind::Clearance);
+    let names = [
+        tr!("hole-fastener-socket-iso"),
+        tr!("hole-fastener-countersunk-iso"),
+        tr!("hole-fastener-hex-iso"),
+    ];
+    let listed = |rig: &mut Rig, current: &str| {
+        rig.click_text(current);
+        let seen = rig.settle();
+        // Das Feld selbst zeigt die Wahl, die Liste noch einmal.
+        let found = names.each_ref().map(|n| {
+            let n_seen = seen.iter().filter(|s| s.text == *n).count();
+            n_seen > usize::from(n == current)
+        });
+        rig.click_text(current);
+        rig.settle();
+        found
+    };
+    let head = |rig: &mut Rig| match rig.feature().tap {
+        HoleTap::Clearance { fastener, .. } => fastener,
+        t => panic!("{t:?}"),
+    };
+    let shape = |rig: &mut Rig, k| {
+        rig.with(|f, s| f.set_shape(s, k));
+        rig.settle();
+    };
+    let set = |rig: &mut Rig, h| {
+        rig.with(|f, s| f.set_clearance(s, ClearanceStandard::Iso, h, "M8", Fit::Normal));
+        rig.settle();
+    };
+    assert_eq!(listed(&mut rig, &names[0]), [true; 3]);
+    set(&mut rig, Fastener::Countersunk);
+    shape(&mut rig, HoleShapeKind::Counterbore);
+    assert_eq!(head(&mut rig), Fastener::SocketHead);
+    assert_eq!(listed(&mut rig, &names[0]), [true, false, true]);
+    // Die Sechskantschraube passt weiter, auch zurück bei „Einfach“.
+    set(&mut rig, Fastener::HexHead);
+    shape(&mut rig, HoleShapeKind::Simple);
+    shape(&mut rig, HoleShapeKind::Counterbore);
+    assert_eq!(head(&mut rig), Fastener::HexHead);
+    shape(&mut rig, HoleShapeKind::Countersink);
+    assert_eq!(head(&mut rig), Fastener::Countersunk);
+    assert_eq!(listed(&mut rig, &names[1]), [false, true, false]);
     assert_eq!(
-        sunk,
-        HoleShape::Counterbore {
-            diameter: 18.0,
-            depth: 10.6,
+        rig.feature().shape,
+        HoleShape::Countersink {
+            diameter: 17.3,
+            angle: 90.0
         }
     );
-    // Sechskantschrauben haben keine belegte Senkung: Die Maße bleiben.
-    rig.with(|f, s| {
-        f.set_clearance(
-            s,
-            ClearanceStandard::Iso,
-            Fastener::HexHead,
-            "M12",
-            Fit::Loose,
-        );
-    });
+    // Der Bohrungstyp wechselt, während ein anderer Gewindetyp gewählt ist.
+    to(&mut rig, HoleTapKind::Simple);
+    shape(&mut rig, HoleShapeKind::Counterbore);
+    to(&mut rig, HoleTapKind::Clearance);
     let h = rig.feature();
-    assert_eq!(h.shape, sunk);
-    assert_eq!(h.diameter, 14.5);
+    assert_eq!(h.tap, screw(Fastener::SocketHead, "M8", Fit::Normal));
+    assert_eq!(
+        h.shape,
+        HoleShape::Counterbore {
+            diameter: 15.0,
+            depth: 8.6
+        }
+    );
+}
+
+/// Gespeicherte Maße, die nicht zur Norm passen, überstehen Öffnen und Übernehmen, auch neben
+/// einer Änderung an einem freien Feld.
+#[test]
+fn stored_clearance_sizes_stay_until_the_screw_changes() {
+    for size in ["M10", "M8 Werk"] {
+        let shape = HoleShape::Counterbore {
+            diameter: 21.0,
+            depth: 7.0,
+        };
+        // Auch eine Schraube, die zum Bohrungstyp nicht wählbar wäre.
+        let tap = screw(Fastener::Countersunk, size, Fit::Normal);
+        let formulas = Formulas::from([(FieldKey::SenkDurchmesser, "20+1".to_string())]);
+        let (mut rig, id) = edited(
+            |h| {
+                h.tap = tap.clone();
+                h.shape = shape;
+                h.diameter = 11.3;
+            },
+            formulas.clone(),
+        );
+        let steps = rig.steps();
+        rig.press(Key::Enter);
+        assert!(rig.tab().feature_dialog.is_none(), "{:?}", rig.st().message);
+        assert_eq!(rig.steps(), steps);
+        rig.st().edit_request = Some(id);
+        rig.settle();
+        rig.set(FieldKey::Tiefe, "24");
+        rig.press(Key::Enter);
+        let (_, h, f) = rig.last();
+        assert_eq!((h.tap, h.shape, h.diameter), (tap, shape, 11.3));
+        assert_eq!(h.extent, HoleExtent::Distance(24.0));
+        assert_eq!(f, formulas);
+        // Ein anderer Bohrungstyp bekommt gültige Maße.
+        rig.st().edit_request = Some(id);
+        rig.settle();
+        rig.with(|f, s| f.set_shape(s, HoleShapeKind::Countersink));
+        rig.press(Key::Enter);
+        assert!(rig.tab().feature_dialog.is_none(), "{:?}", rig.st().message);
+    }
+}
+
+fn on_a_micron(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
+
+/// Hin und zurück über „Gewinde“: Vorschlag nach dem Kern, Rückweg mit dem Kern.
+#[test]
+fn threads_follow_the_core_size() {
+    use HoleTapKind::*;
+    let mut rig = Rig::placed();
+    for (d, size) in [
+        ("10", "M12x1.75"),
+        ("20", "M22x2.5"),
+        ("8.5", "M10x1.5"),
+        ("10", "M12x1.75"),
+    ] {
+        rig.set(FieldKey::Durchmesser, d);
+        to(&mut rig, Tapped);
+        assert_eq!(choice(&mut rig), size);
+        let HoleTap::Tapped { thread, range } = rig.feature().tap else {
+            panic!()
+        };
+        assert_eq!(range, None);
+        to(&mut rig, Simple);
+        assert_eq!(rig.feature().diameter, on_a_micron(thread.dims.minor));
+    }
+    // Auch eine eigene Wahl weicht beim nächsten Wechsel von „Einfach“.
+    to(&mut rig, Tapped);
+    rig.with(|f, _| f.set_thread_designation("M12x1"));
+    to(&mut rig, Simple);
+    rig.set(FieldKey::Durchmesser, "10");
+    to(&mut rig, Tapped);
+    assert_eq!(choice(&mut rig), "M12x1.75");
+    // Kegelig ebenso.
+    to(&mut rig, Tapered);
+    let HoleTap::Tapered { dims, .. } = rig.feature().tap else {
+        panic!()
+    };
+    to(&mut rig, Simple);
+    assert_eq!(rig.feature().diameter, on_a_micron(dims.drill));
+}
+
+/// Startmaße der Senkung: 1,1 × Bohrung, 1 mm tief bzw. 90°.
+#[test]
+fn a_sink_starts_from_the_drill_size() {
+    let mut rig = Rig::placed();
+    let shape = |rig: &mut Rig, k| {
+        rig.with(|f, s| f.set_shape(s, k));
+        rig.feature().shape
+    };
+    let bore = |diameter| HoleShape::Counterbore {
+        diameter,
+        depth: 1.0,
+    };
+    let sink = |diameter| HoleShape::Countersink {
+        diameter,
+        angle: 90.0,
+    };
+    assert_eq!(shape(&mut rig, HoleShapeKind::Counterbore), bore(11.0));
+    assert_eq!(shape(&mut rig, HoleShapeKind::Countersink), sink(11.0));
+    assert_eq!(rig.text(FieldKey::SenkDurchmesser), "11");
+    shape(&mut rig, HoleShapeKind::Simple);
+    // Unberührt folgen sie einem neuen Durchmesser, auch einem kleineren.
+    rig.set(FieldKey::Durchmesser, "6");
+    assert_eq!(shape(&mut rig, HoleShapeKind::Counterbore), bore(6.6));
+    // Ein eigenes Maß bleibt, solange es passt.
+    rig.set(FieldKey::SenkDurchmesser, "15");
+    shape(&mut rig, HoleShapeKind::Countersink);
+    assert_eq!(shape(&mut rig, HoleShapeKind::Counterbore), bore(15.0));
+    // Gewinde: Ausgang ist der Kern.
+    let mut rig = Rig::placed();
+    to(&mut rig, HoleTapKind::Tapped);
+    let minor = rig.with(|f, s| match f.spec(s).unwrap().feature.tap {
+        HoleTap::Tapped { thread, .. } => thread.dims.minor,
+        _ => panic!(),
+    });
+    let HoleShape::Countersink { diameter, angle } = shape(&mut rig, HoleShapeKind::Countersink)
+    else {
+        panic!()
+    };
+    assert!((diameter - 1.1 * minor).abs() < 5.1e-4, "{diameter}");
+    assert_eq!(angle, 90.0);
+}
+
+/// Ein neues Fenster nach einem Durchgang: Bei „Einfach“ gelten wieder die Startmaße.
+#[test]
+fn a_new_window_after_a_clearance_hole_starts_its_sinks() {
+    let mut rig = Rig::placed();
+    to(&mut rig, HoleTapKind::Clearance);
+    rig.with(iso("M8"));
+    rig.with(|f, s| f.set_shape(s, HoleShapeKind::Counterbore));
+    let at = rig.feature().placement;
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
+    rig.open();
+    rig.form().set_placement(at);
+    assert_eq!(choice(&mut rig), "M8");
+    to(&mut rig, HoleTapKind::Simple);
+    let h = rig.feature();
+    let want = HoleShape::Counterbore {
+        diameter: 11.0,
+        depth: 1.0,
+    };
+    assert_eq!((h.diameter, h.shape), (10.0, want));
 }
 
 #[test]
@@ -588,6 +847,7 @@ fn an_error_names_its_field_and_blocks_ok() {
     assert!(!has(&rig.settle(), &want));
     // Gewinde länger als die Bohrung: erst das Rechnen am Körper weiß es.
     rig.with(|f, s| f.set_tap(s, HoleTapKind::Tapped));
+    rig.with(|f, _| f.set_full_length(false));
     rig.set(FieldKey::GewindeLaenge, "30");
     let want = format!("Gewindelänge: {}", tr!("hole-error-thread-length"));
     let seen = rig.settle();
@@ -603,7 +863,7 @@ fn an_error_names_its_field_and_blocks_ok() {
 }
 
 #[test]
-fn all_greys_the_tip_and_hidden_fields_keep_no_formula() {
+fn all_hides_the_tip_and_hidden_fields_keep_no_formula() {
     let mut rig = Rig::placed();
     rig.set(FieldKey::Tiefe, "10+15");
     rig.set(FieldKey::SpitzenWinkel, "300");
@@ -613,8 +873,11 @@ fn all_greys_the_tip_and_hidden_fields_keep_no_formula() {
     // Der Winkel wirkt hier nicht; ein ungültiger Text darf darum nichts sperren.
     assert_eq!(spec.feature.tip_angle, Some(118.0));
     assert!(spec.formulas.is_empty(), "{:?}", spec.formulas);
-    let seen = rig.hover("Winkel der Spitze");
-    assert!(has(&seen, &tr!("hole-tip-no-effect")), "{}", all(&seen));
+    let seen = rig.settle();
+    for text in ["Bohrungspunkt", "Winkel der Spitze"] {
+        assert!(!has(&seen, text), "„{text}“ steht noch da: {}", all(&seen));
+    }
+    assert!(has(&seen, "Richtung umkehren"));
     assert_eq!(rig.with(|f, s| f.error(s)), None);
     rig.press(Key::Enter);
     assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
@@ -630,6 +893,8 @@ fn to_needs_a_target() {
     assert_eq!(rig.feature().extent, HoleExtent::To { target });
     let seen = rig.settle();
     assert!(!has(&seen, "Versatz") && !has(&seen, "Tiefe"));
+    assert!(!has(&seen, "Richtung umkehren"), "{}", all(&seen));
+    assert!(has(&seen, "Bohrungspunkt") && has(&seen, "Winkel der Spitze"));
 }
 
 /// Eine ausgeblendete Körperhälfte wird nicht mitgebohrt; sonst bleibt die Wahl automatisch.
@@ -1020,7 +1285,7 @@ fn clearance_hands_on_the_nominal_size_of_the_screw() {
     }
     for _ in 0..3 {
         rig.choose(ISO_SCREWS, INCH_SCREWS);
-        assert_eq!(choice(&mut rig), "1/2");
+        assert_eq!(choice(&mut rig), "#0");
         rig.choose(INCH_SCREWS, ISO_SCREWS);
         assert_eq!(choice(&mut rig), "M12");
     }
@@ -1085,7 +1350,8 @@ fn own_thread() -> HoleTap {
     }
 }
 
-/// Hin und zurück ändert die Wahl nicht, auch nicht über mehrere Gewindetypen.
+/// Hin und zurück ändert die Wahl nicht, auch nicht über mehrere Gewindetypen. Nur der Wechsel
+/// von „Einfach“ schlägt immer neu vor.
 #[test]
 fn a_thread_survives_other_tap_types() {
     use HoleTapKind::*;
@@ -1095,7 +1361,11 @@ fn a_thread_survives_other_tap_types() {
         own_thread(),
     ] {
         let (mut rig, _) = edited(|h| h.tap = tap.clone(), Formulas::new());
-        for way in [&[Simple][..], &[Clearance], &[Tapered, Simple, Clearance]] {
+        for way in [
+            &[Clearance][..],
+            &[Tapered, Clearance],
+            &[Tapered, Simple, Clearance],
+        ] {
             for k in way {
                 to(&mut rig, *k);
             }
@@ -1107,7 +1377,7 @@ fn a_thread_survives_other_tap_types() {
     let mut rig = Rig::placed();
     to(&mut rig, Tapped);
     rig.with(|f, _| f.set_thread_designation("M10x1"));
-    to(&mut rig, Simple);
+    to(&mut rig, Clearance);
     to(&mut rig, Tapped);
     assert_eq!(choice(&mut rig), "M10x1");
     // Kegelig ebenso.
@@ -1115,7 +1385,7 @@ fn a_thread_survives_other_tap_types() {
     rig.with(|f, _| f.set_taper_size("1/2"));
     let picked = choice(&mut rig);
     assert!(picked.starts_with("1/2"), "{picked}");
-    to(&mut rig, Simple);
+    to(&mut rig, Clearance);
     to(&mut rig, Tapered);
     assert_eq!(choice(&mut rig), picked);
 }
@@ -1131,26 +1401,23 @@ fn a_changed_diameter_proposes_again() {
     to(&mut rig, Simple);
     rig.set(FieldKey::Durchmesser, "6");
     to(&mut rig, Tapped);
-    assert_eq!(choice(&mut rig), "M6x1");
-    // Die andere Schraube ändert den Ausgang von „Einfach“ nicht, wohl aber den vom Durchgang.
+    assert_eq!(choice(&mut rig), "M7x1");
+    // Der Durchgang bekommt keinen Vorschlag und behält danach seine Wahl.
     to(&mut rig, Clearance);
-    assert_eq!(choice(&mut rig), "M6");
+    assert_eq!(choice(&mut rig), "M1");
     rig.with(iso("M16"));
     to(&mut rig, Simple);
+    assert_eq!(rig.feature().diameter, 6.0);
     to(&mut rig, Tapped);
-    assert_eq!(choice(&mut rig), "M6x1");
+    assert_eq!(choice(&mut rig), "M7x1");
     to(&mut rig, Clearance);
     assert_eq!(choice(&mut rig), "M16");
+    // Eine andere Schraube schlägt dem Gewinde ihr Nennmaß vor.
     rig.with(iso("M20"));
     to(&mut rig, Tapped);
     assert_eq!(choice(&mut rig), "M20x2.5");
-    // Auch über einen Typ dazwischen, der selbst neu vorschlägt.
-    to(&mut rig, Simple);
-    rig.set(FieldKey::Durchmesser, "8");
     to(&mut rig, Clearance);
-    assert_eq!(choice(&mut rig), "M8");
-    to(&mut rig, Tapped);
-    assert_eq!(choice(&mut rig), "M8x1.25");
+    assert_eq!(choice(&mut rig), "M20");
 }
 
 /// „Einfach“ und „Durchgang“ haben je ihren Durchmesser samt Formel; die Senkung bleibt.
@@ -1160,29 +1427,21 @@ fn simple_and_clearance_keep_their_own_diameter() {
     let formulas = Formulas::from([(FieldKey::Durchmesser, "4+6".to_string())]);
     let (mut rig, _) = edited(|_| {}, formulas);
     rig.with(|f, s| f.set_shape(s, HoleShapeKind::Counterbore));
+    rig.set(FieldKey::SenkDurchmesser, "10+3");
+    let own = rig.with(|f, s| f.spec(s)).unwrap();
     to(&mut rig, Clearance);
-    assert_eq!(rig.text(FieldKey::Durchmesser), "11");
-    rig.set(FieldKey::Durchmesser, "11+0.5");
-    rig.set(FieldKey::SenkDurchmesser, "19");
-    rig.set(FieldKey::SenkTiefe, "7+1");
+    rig.with(iso("M10"));
+    let spec = rig.with(|f, s| f.spec(s)).unwrap();
+    assert_eq!(spec.feature.diameter, 11.0);
+    assert!(spec.formulas.is_empty(), "{:?}", spec.formulas);
     to(&mut rig, Simple);
     assert_eq!(rig.text(FieldKey::Durchmesser), "4+6");
-    assert_eq!(rig.feature().diameter, 10.0);
+    assert_eq!(rig.with(|f, s| f.spec(s)), Ok(own));
     to(&mut rig, Clearance);
-    let spec = rig.with(|f, s| f.spec(s)).unwrap();
-    assert_eq!(spec.feature.diameter, 11.5);
-    assert_eq!(
-        spec.feature.shape,
-        HoleShape::Counterbore {
-            diameter: 19.0,
-            depth: 8.0
-        }
-    );
-    let keys: Vec<FieldKey> = spec.formulas.keys().copied().collect();
-    assert_eq!(keys, [FieldKey::Durchmesser, FieldKey::SenkTiefe]);
-    // Der Normwechsel hin und zurück verliert sie auch nicht.
+    assert_eq!(rig.with(|f, s| f.spec(s)), Ok(spec.clone()));
+    // Der Normwechsel hin und zurück behält die Schraube.
     rig.choose(ISO_SCREWS, INCH_SCREWS);
-    assert_ne!(rig.feature().diameter, 11.5);
+    assert_ne!(rig.feature().diameter, 11.0);
     rig.choose(INCH_SCREWS, ISO_SCREWS);
     assert_eq!(rig.with(|f, s| f.spec(s)), Ok(spec));
 }
@@ -1250,25 +1509,27 @@ fn a_foreign_standard_stays_selectable() {
 fn a_new_window_proposes_the_other_types_again() {
     use HoleTapKind::*;
     let mut rig = Rig::placed();
+    to(&mut rig, Clearance);
+    rig.with(iso("M8"));
     to(&mut rig, Tapped);
     rig.with(|f, _| f.set_thread_designation("M10x1"));
     to(&mut rig, Simple);
+    rig.set(FieldKey::Durchmesser, "10");
     rig.press(Key::Enter);
     assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
     rig.open();
-    to(&mut rig, Tapped);
-    rig.with(|f, _| assert_eq!(f.tap(), Tapped));
-    rig.with(|f, s| {
+    to(&mut rig, Clearance);
+    rig.with(|f, _| {
         f.set_placement(HolePlacement::AtPoint {
             plane: PlaneBase::Standard(StandardPlane::XY),
             point: HolePoint::Free(DVec2::ZERO),
             edges: Vec::new(),
         });
-        let HoleTap::Tapped { thread, .. } = f.spec(s).unwrap().feature.tap else {
-            panic!()
-        };
-        assert_eq!(thread.designation, "M10x1.5");
     });
+    assert_eq!(choice(&mut rig), "M1");
+    to(&mut rig, Simple);
+    to(&mut rig, Tapped);
+    assert_eq!(choice(&mut rig), "M12x1.75");
 }
 
 /// Unverändert übernehmen: kein Schritt und genau das gespeicherte Feature, auch bei eigenem
@@ -1561,36 +1822,70 @@ fn a_formula_in_the_grey_tip_has_no_effect() {
     assert_eq!(status, FeatureStatus::Ok);
 }
 
-/// Eine andere Passung ändert nur das Durchgangsloch, nicht die eingetragene Senkung.
+/// Eine geänderte Schraube, auch nur ihre Passung, zeigt wieder die Normmaße.
 #[test]
-fn another_fit_keeps_the_own_sink() {
-    let mut rig = Rig::placed();
-    let screw = |rig: &mut Rig, size: &str, fit| {
-        rig.with(|f, s| {
-            f.set_clearance(s, ClearanceStandard::Iso, Fastener::SocketHead, size, fit)
-        });
-        rig.settle();
-    };
-    to(&mut rig, HoleTapKind::Clearance);
-    rig.with(|f, s| f.set_shape(s, HoleShapeKind::Counterbore));
-    screw(&mut rig, "M10", Fit::Normal);
-    rig.set(FieldKey::SenkDurchmesser, "20+1");
-    rig.set(FieldKey::SenkTiefe, "7");
-    let before = rig.feature().diameter;
-    screw(&mut rig, "M10", Fit::Loose);
-    let spec = rig.with(|f, s| f.spec(s)).unwrap();
-    assert!(spec.feature.diameter > before);
+fn a_changed_screw_shows_the_standard_sizes() {
     let own = HoleShape::Counterbore {
         diameter: 21.0,
         depth: 7.0,
     };
-    assert_eq!(spec.feature.shape, own);
-    let formula = spec.formulas.get(&FieldKey::SenkDurchmesser);
-    assert_eq!(formula.map(String::as_str), Some("20+1"));
-    // Eine andere Größe bringt ihre Senkung mit.
-    screw(&mut rig, "M12", Fit::Loose);
-    assert_ne!(rig.feature().shape, own);
-    assert!(rig.with(|f, s| f.spec(s)).unwrap().formulas.is_empty());
+    let (mut rig, _) = edited(
+        |h| {
+            h.tap = screw(Fastener::SocketHead, "M10", Fit::Normal);
+            h.shape = own;
+            h.diameter = 11.3;
+        },
+        Formulas::from([(FieldKey::SenkDurchmesser, "20+1".to_string())]),
+    );
+    assert_eq!((rig.feature().shape, rig.feature().diameter), (own, 11.3));
+    rig.with(|f, s| {
+        f.set_clearance(
+            s,
+            ClearanceStandard::Iso,
+            Fastener::SocketHead,
+            "M10",
+            Fit::Loose,
+        )
+    });
+    let spec = rig.with(|f, s| f.spec(s)).unwrap();
+    assert_eq!(spec.feature.diameter, 12.0);
+    let norm = HoleShape::Counterbore {
+        diameter: 18.0,
+        depth: 10.6,
+    };
+    assert_eq!(spec.feature.shape, norm);
+    assert!(spec.formulas.is_empty());
+}
+
+/// Eine nicht mehr lesbare Formel in einem grauen Feld sperrt das Übernehmen nicht.
+#[test]
+fn a_broken_formula_in_a_grey_field_does_not_block() {
+    let (mut w, q) = box_ws();
+    let s = &mut w.active_tab_mut().state;
+    param_n(s, "2");
+    let mut feature = simple(placement(s, q));
+    feature.tap = screw(Fastener::SocketHead, "M10", Fit::Normal);
+    feature.diameter = 11.0;
+    let formulas = Formulas::from([(FieldKey::Durchmesser, "22/n".to_string())]);
+    let id = s.create_hole(HoleSpec { feature, formulas }).unwrap();
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    rig.st().edit_request = Some(id);
+    rig.settle();
+    // Der Parameter heißt bei offenem Fenster plötzlich anders.
+    let p = rig.st().document.parameters()[0].id;
+    let edit = ParamEdit {
+        name: "m".into(),
+        formula: "2".into(),
+        unit: ParamUnit::Number,
+        comment: String::new(),
+    };
+    rig.st().edit_parameter(p, edit).unwrap();
+    rig.settle();
+    rig.press(Key::Enter);
+    assert!(rig.tab().feature_dialog.is_none(), "{:?}", rig.st().message);
+    let (_, h, formulas) = rig.last();
+    assert_eq!((h.diameter, formulas), (11.0, Formulas::new()));
 }
 
 /// Die fertige Vorschau erscheint ohne Mausbewegung: Im Bild, in dem das Ergebnis eintrifft,

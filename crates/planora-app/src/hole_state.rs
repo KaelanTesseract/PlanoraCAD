@@ -5,7 +5,7 @@
 use crate::operation_ui::OpChoice;
 use crate::state::{AppState, EditOutcome, SketchRequest};
 use planora_drawing::BodyKey;
-use planora_feature::clearance::{ClearanceStandard, Fastener, clearance_sizes};
+use planora_feature::clearance::ClearanceStandard;
 use planora_feature::thread_library::{self, ThreadSize, ThreadStandard};
 use planora_feature::{
     BodyOp, BodyRef, Document, FeatureError, FeatureId, FeatureKind, FeatureStatus, FieldKey,
@@ -342,6 +342,13 @@ pub fn propose(s: ThreadStandard, diameter: f64) -> Option<(&'static str, String
     Some((label, list.into_iter().next()?))
 }
 
+/// Größe und Bezeichnung (Regelgewinde), deren Kernmaß `drill` am nächsten liegt: der Vorschlag der
+/// Bohrung beim Wechsel von „Einfach“ (wie Fusion).
+pub fn propose_for_hole(s: ThreadStandard, drill: f64) -> Option<(&'static str, String)> {
+    let designation = thread_library::suggest_for_hole(s, drill)?;
+    Some((size_of(s, &designation)?.label, designation))
+}
+
 /// Nennmaß der Schraubengröße (mm); `None`, wenn die Bibliothek sie nicht kennt.
 pub fn clearance_nominal(s: ClearanceStandard, size: &str) -> Option<f64> {
     // Die Nennmaße der Schrauben sind die der Gewinde mit demselben Namen.
@@ -350,15 +357,6 @@ pub fn clearance_nominal(s: ClearanceStandard, size: &str) -> Option<f64> {
         ClearanceStandard::Asme => ThreadStandard::Unified,
     });
     threads.iter().find(|z| z.label == size).map(|z| z.nominal)
-}
-
-/// Schraubengröße, deren Nenndurchmesser `diameter` am nächsten liegt.
-pub fn propose_clearance(s: ClearanceStandard, f: Fastener, diameter: f64) -> Option<&'static str> {
-    let nominal = |label: &'static str| Some((label, clearance_nominal(s, label)?));
-    nearest(
-        clearance_sizes(s, f).into_iter().filter_map(nominal),
-        diameter,
-    )
 }
 
 /// Der Eintrag mit dem nächsten Maß; bei Gleichstand der erste, `None` ohne brauchbares Maß.

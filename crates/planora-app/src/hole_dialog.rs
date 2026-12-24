@@ -12,7 +12,9 @@ use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::{ExtrudeForm, Num, label_of, number_row, unit_of};
 use crate::extrude_preview::PreviewSpec;
 use crate::formula_field::{FormulaField, names_hint};
-use crate::hole_choice::{ClearanceChoice, commit, quiet, quiet_diameter, quiet_tip};
+use crate::hole_choice::{
+    ClearanceChoice, commit, fasteners, quiet_diameter, quiet_fixed, quiet_tip,
+};
 pub use crate::hole_choice::{
     DEFAULT_DEPTH, DEFAULT_DIAMETER, DEFAULT_THREAD_LENGTH, DEFAULT_TIP_ANGLE, HoleExtentKind,
     HoleShapeKind, HoleTapKind, HoleValues,
@@ -233,6 +235,7 @@ impl HoleForm {
                 t.stored = Some((*standard, designation.clone(), *dims));
             }
         }
+        v.keep_sink();
         v.start(&scope);
         f.flip = h.flip;
         let stored = match &h.participants {
@@ -399,21 +402,13 @@ impl HoleForm {
     }
 
     /// Wählt den Bohrungstyp; eine zylindrische Senkung gibt es nicht zum kegeligen Gewinde (wie
-    /// Fusion). Eine Senkung, die nicht größer als die Bohrung ist, beginnt doppelt so groß.
+    /// Fusion).
     pub fn set_shape(&mut self, state: &AppState, s: HoleShapeKind) {
         let taper = self.values.tap == HoleTapKind::Tapered;
         if s == self.values.shape || taper && s == HoleShapeKind::Counterbore {
             return;
         }
-        self.values.shape = s;
-        let scope = state.document.param_scope();
-        let bore = self.values.drill_diameter(&scope);
-        if s != HoleShapeKind::Simple
-            && let Some(n) = self.values.number_mut(FieldKey::SenkDurchmesser)
-            && quiet(n, &scope).0 <= bore
-        {
-            n.set_value(2.0 * bore, &scope);
-        }
+        self.values.set_shape(s, &state.document.param_scope());
     }
 
     pub fn tap(&self) -> HoleTapKind {
@@ -430,8 +425,8 @@ impl HoleForm {
         }
     }
 
-    /// Wählt die Schraube des Durchgangslochs und füllt Durchmesser und, soweit belegt, die Maße
-    /// der Senkung vor; ohne belegtes Maß bleibt die Senkung. Den Bohrungstyp ändert sie nicht.
+    /// Wählt die Schraube des Durchgangslochs; Durchmesser und Senkmaße kommen aus der Norm. Den
+    /// Bohrungstyp ändert sie nicht.
     pub fn set_clearance(
         &mut self,
         state: &AppState,
@@ -500,8 +495,12 @@ impl HoleForm {
         self.values.flat = flat;
     }
 
-    /// Setzt den Text eines Zahlenfelds wie getippt; `false`, wenn das Fenster das Feld nicht hat.
+    /// Setzt den Text eines Zahlenfelds wie getippt; `false`, wenn das Fenster das Feld nicht hat
+    /// oder es grau ist.
     pub fn set_text(&mut self, key: FieldKey, text: &str) -> bool {
+        if self.values.is_fixed(key) {
+            return false;
+        }
         match self.number_mut(key) {
             Some(n) => {
                 n.text = text.to_string();
@@ -599,7 +598,15 @@ impl HoleForm {
             }
             HolePlacementKind::FromSketch => HolePlacement::FromSketch(self.points.clone()),
         };
-        let mut value = |n: &Num| -> Result<f64, Msg> { Ok(keep(n.key, read(n)?)) };
+        let mut value = |n: &Num| -> Result<f64, Msg> {
+            // Graue Felder sperren nichts.
+            let found = if v.is_fixed(n.key) {
+                quiet_fixed(n, &scope)
+            } else {
+                read(n)?
+            };
+            Ok(keep(n.key, found))
+        };
         let shape = match v.shape {
             HoleShapeKind::Simple => HoleShape::Simple,
             HoleShapeKind::Counterbore => HoleShape::Counterbore {
@@ -650,7 +657,7 @@ impl HoleForm {
         let tip_angle = if v.flat {
             None
         } else if v.extent == HoleExtentKind::All {
-            // Das Feld ist grau: Sein Text sperrt nichts.
+            // Das Feld ist ausgeblendet: Sein Text sperrt nichts.
             Some(keep(v.tip.key, quiet_tip(&v.tip, &scope)))
         } else {
             Some(keep(v.tip.key, read(&v.tip)?))
@@ -1055,9 +1062,12 @@ impl HoleForm {
             });
             self.slot_row(ui, tr!("revolve-target"), text, HoleField::Target);
         }
-        ui.label("");
-        ui.checkbox(&mut self.flip, tr!("hole-flip"));
-        ui.end_row();
+        // Bei „Bis“ gibt das Ziel die Richtung vor (wie Fusion).
+        if self.values.extent != HoleExtentKind::To {
+            ui.label("");
+            ui.checkbox(&mut self.flip, tr!("hole-flip"));
+            ui.end_row();
+        }
     }
 
     /// Bohrungstyp, Gewindetyp und Bohrungspunkt.
@@ -1129,23 +1139,20 @@ impl HoleForm {
             self.set_tap(state, tap);
         }
         ui.end_row();
-        ui.label(tr!("hole-drill-point"));
         // Bei „Alle“ tritt die Spitze hinten aus: Sie ändert nichts.
-        let through = self.values.extent == HoleExtentKind::All;
-        let row = ui.add_enabled_ui(!through, |ui| {
-            icon_combo(
-                ui,
-                ("hole-drill-point", self.editing()),
-                &mut self.values.flat,
-                &[
-                    (true, hole(HoleIcon::TipFlat), tr!("hole-point-flat")),
-                    (false, hole(HoleIcon::TipAngle), tr!("hole-point-angle")),
-                ],
-            );
-        });
-        if through {
-            row.response.on_hover_text(tr!("hole-tip-no-effect"));
+        if self.values.extent == HoleExtentKind::All {
+            return;
         }
+        ui.label(tr!("hole-drill-point"));
+        icon_combo(
+            ui,
+            ("hole-drill-point", self.editing()),
+            &mut self.values.flat,
+            &[
+                (true, hole(HoleIcon::TipFlat), tr!("hole-point-flat")),
+                (false, hole(HoleIcon::TipAngle), tr!("hole-point-angle")),
+            ],
+        );
         ui.end_row();
     }
 
@@ -1180,7 +1187,7 @@ impl HoleForm {
         ui.end_row();
         ui.label(tr!("hole-fastener"));
         let iso = c.standard == ClearanceStandard::Iso;
-        let fasteners = [
+        let mut heads = vec![
             (
                 Fastener::SocketHead,
                 if iso {
@@ -1206,7 +1213,10 @@ impl HoleForm {
                 },
             ),
         ];
-        combo(ui, ("hole-fastener", id), &mut c.fastener, &fasteners);
+        // Eine unpassende Schraube aus der Datei bleibt sichtbar, bis der Nutzer etwas ändert.
+        let now = c.fastener;
+        heads.retain(|(f, _)| *f == now || fasteners(self.values.shape).contains(f));
+        combo(ui, ("hole-fastener", id), &mut c.fastener, &heads);
         ui.end_row();
         ui.label(tr!("hole-size"));
         let sizes = || self.values.clearance_size_list();
@@ -1294,7 +1304,8 @@ impl HoleForm {
         ui.end_row();
     }
 
-    /// Tiefe, Durchmesser (bei Gewinden das Kernmaß), Senkung und Spitze.
+    /// Tiefe, Durchmesser (bei Gewinden das Kernmaß), Senkung und Spitze. Beim Durchgang sind
+    /// Durchmesser und Senkung grau und zeigen die Normmaße.
     fn size_rows(&mut self, ui: &mut egui::Ui, scope: &ParamScope, rows: &mut Rows) {
         let v = &mut self.values;
         if v.extent == HoleExtentKind::Distance {
@@ -1306,15 +1317,8 @@ impl HoleForm {
             ui.end_row();
         };
         match v.tap {
-            HoleTapKind::Simple | HoleTapKind::Clearance => {
-                let clear = v.tap == HoleTapKind::Clearance;
-                let n = if clear {
-                    &mut v.clear_diameter
-                } else {
-                    &mut v.diameter
-                };
-                rows.number(ui, n, scope);
-            }
+            HoleTapKind::Simple => rows.number(ui, &mut v.diameter, scope),
+            HoleTapKind::Clearance => fixed_row(ui, &mut v.clear_diameter, scope),
             HoleTapKind::Tapped => {
                 let minor = v.thread.spec().ok().map(|t| t.dims.minor);
                 core(ui, tr!("hole-minor-diameter"), minor);
@@ -1323,40 +1327,34 @@ impl HoleForm {
                 core(ui, tr!("hole-taper-drill"), v.taper.drill());
             }
         }
-        match v.shape {
-            HoleShapeKind::Simple => {}
-            HoleShapeKind::Counterbore => {
-                rows.number(ui, &mut v.bore_diameter, scope);
-                rows.number(ui, &mut v.bore_depth, scope);
-            }
-            HoleShapeKind::Countersink => {
-                rows.number(ui, &mut v.sink_diameter, scope);
-                rows.number(ui, &mut v.sink_angle, scope);
+        let sink = match v.shape {
+            HoleShapeKind::Simple => None,
+            HoleShapeKind::Counterbore => Some([&mut v.bore_diameter, &mut v.bore_depth]),
+            HoleShapeKind::Countersink => Some([&mut v.sink_diameter, &mut v.sink_angle]),
+        };
+        for n in sink.into_iter().flatten() {
+            if v.tap == HoleTapKind::Clearance {
+                fixed_row(ui, n, scope);
+            } else {
+                rows.number(ui, n, scope);
             }
         }
-        if v.flat {
-            return;
-        }
-        if v.extent != HoleExtentKind::All {
+        if !v.flat && v.extent != HoleExtentKind::All {
             rows.number(ui, &mut v.tip, scope);
-            return;
         }
-        let label = field_text(v.tip.key);
-        let reason = tr!("hole-tip-no-effect");
-        ui.label(&label).on_hover_text(&reason);
-        FormulaField::new(
-            ("extrude-field", v.tip.key),
-            &mut v.tip.text,
-            unit_of(v.tip.key),
-        )
+    }
+}
+
+/// Zeile eines grauen Zahlenfelds; ein Fehler darin sperrt nichts.
+fn fixed_row(ui: &mut egui::Ui, n: &mut Num, scope: &ParamScope) {
+    let label = field_text(n.key);
+    ui.label(&label);
+    FormulaField::new(("extrude-field", n.key), &mut n.text, unit_of(n.key))
         .enabled(false)
         .error_below(false)
         .label(&label)
-        .show(ui, scope)
-        .response
-        .on_disabled_hover_text(reason);
-        ui.end_row();
-    }
+        .show(ui, scope);
+    ui.end_row();
 }
 
 /// Was die Zahlenzeilen eines Bilds melden.
