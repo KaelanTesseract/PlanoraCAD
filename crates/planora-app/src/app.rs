@@ -2994,6 +2994,7 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
                 .filter(|(_, p)| kind == CreateKind::Extrusion || matches!(p, Pick::Face(_)));
             let Some(i) = picked.map_or_else(|| sketch_target(&tab.state), |(sk, _)| Some(sk))
             else {
+                tab.state.info = Some(tr!("menu-create-need-sketch"));
                 return;
             };
             if tab.state.try_close_sketch().is_err() {
@@ -3027,6 +3028,8 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
                     .filter(|(_, p)| kind == CreateKind::Extrusion || matches!(p, Pick::Face(_)));
                 let target = picked.map_or_else(|| sketch_target(&tab.state), |(sk, _)| Some(sk));
                 let Some(i) = target else {
+                    // Der gewählte Körper ist am Ende des Verlaufs in einem anderen aufgegangen.
+                    tab.state.info = Some(tr!("menu-create-need-sketch"));
                     return;
                 };
                 (i, picked)
@@ -3193,14 +3196,20 @@ pub fn open_scale(ws: &mut Workspace) {
 /// „Verschieben/Kopieren“ mit den Kopien (Messung O13).
 pub fn paste_bodies(ws: &mut Workspace) {
     let tab = ws.active_tab_mut();
+    if tab.state.body_clipboard.is_empty() {
+        return;
+    }
     tab.cancel_move_edit();
-    // Auch das Bearbeiten einer Schale zeigt den Stand vor dem Schritt; die Kopien kommen dahinter.
-    close_view_forms(tab);
+    // Jedes Bearbeiten-Fenster zeigt den Stand vor seinem Schritt. Erst zurück ans Ende des
+    // Verlaufs, dann einfügen: Die Kopien kommen hinter den letzten Schritt.
+    if !make_room_for_construct(tab) {
+        return;
+    }
     // Einen Fehler zeigt die Statuszeile (`message`).
     let Ok(copies) = tab.state.paste_bodies() else {
         return;
     };
-    if !copies.is_empty() && make_room_for_construct(tab) {
+    if !copies.is_empty() {
         tab.state.move_dialog = Some(MoveDialog::after_paste(&tab.state, copies));
     }
 }

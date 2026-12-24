@@ -16,11 +16,11 @@ use planora_feature::{
     ScaleFactors, SnapRef, snap_frame,
 };
 use planora_i18n::{localize_decimal, tr};
-use planora_kernel::{Edge, Face, Id, Solid};
+use planora_kernel::{Edge, Face, Id};
 use planora_math::{DMat4, DVec3};
 use planora_render::Pick;
 
-use crate::align_dialog::{ALIGN_CATCH_PX, in_view, is_seam, snap_choice};
+use crate::align_dialog::{ALIGN_CATCH_PX, in_view, seams, snap_choice};
 use crate::browser::error_color;
 use crate::dialog::{Dialog, DialogSize};
 use crate::formula_field::{FormulaField, names_hint, resolve_kept, stored_text, value_field_text};
@@ -125,6 +125,8 @@ pub struct ScaleDialog {
     editing: Option<StepEdit>,
     bodies: Vec<BodyRef>,
     point: Option<(PointRef, PointFrom)>,
+    /// Letzte vergebliche Suche nach einer Ecke für `point`.
+    no_corner: Option<NoCorner>,
     kind: ScaleType,
     /// Berührte Faktorfelder; die übrigen stehen auf 1.
     factors: HashMap<FieldKey, Factor>,
@@ -169,25 +171,21 @@ fn corners(state: &AppState, body: usize, face: Option<Id<Face>>) -> Vec<Corner>
             faces.entry(h.edge).or_default().insert(id);
         }
     }
-    let ends = |solid: &Solid| -> Vec<Corner> {
-        let between = |id: &Id<Edge>| faces.get(id).is_some_and(|f| f.len() > 1);
-        solid
-            .edges
-            .iter()
-            .filter(|(id, e)| between(id) && !e.is_point())
-            .flat_map(|(id, e)| [(id, false, e.start), (id, true, e.end)])
-            .map(|(id, end, v)| (id, end, solid.vertices[v].point))
-            .collect()
-    };
-    let mut all = ends(solid);
-    let real = |c: &Corner| !is_seam(state, body, c.0, c.1);
-    if all.iter().any(real) {
-        all.retain(real);
+    let between = |id: &Id<Edge>| faces.get(id).is_some_and(|f| f.len() > 1);
+    let edges = solid.edges.iter();
+    let mut all: Vec<_> = edges
+        .filter(|(id, e)| between(id) && !e.is_point())
+        .flat_map(|(id, e)| [(id, false, e.start), (id, true, e.end)])
+        .collect();
+    let seams = seams(solid);
+    if all.iter().any(|(.., v)| !seams.contains(v)) {
+        all.retain(|(.., v)| !seams.contains(v));
     }
     if let Some(face) = face {
-        all.retain(|c| faces.get(&c.0).is_some_and(|f| f.contains(&face)));
+        all.retain(|(id, ..)| faces.get(id).is_some_and(|f| f.contains(&face)));
     }
-    all
+    let place = |(id, end, v)| (id, end, solid.vertices[v].point);
+    all.into_iter().map(place).collect()
 }
 
 /// Die vorbelegte Ecke des Körpers `body` (F5); `clicked`: angeklickte Fläche und Stelle an ihr.
@@ -196,19 +194,41 @@ fn first_corner(
     body: usize,
     clicked: Option<(Id<Face>, DVec3)>,
 ) -> Option<PointRef> {
-    let mut found = Vec::new();
-    if let Some((face, at)) = clicked {
-        found = corners(state, body, Some(face));
-        found.sort_by(|a, b| a.2.distance(at).total_cmp(&b.2.distance(at)));
-    }
-    found.extend(corners(state, body, None));
-    found.into_iter().find_map(|(edge, end, _)| {
-        let hits = snap_candidates(state, &Pick::Vertex { body, edge, end });
-        hits.into_iter().find_map(|h| match h.snap {
-            SnapRef::Point(p) => Some(p),
-            _ => None,
+    let usable = |found: Vec<Corner>| {
+        found.into_iter().find_map(|(edge, end, _)| {
+            let hits = snap_candidates(state, &Pick::Vertex { body, edge, end });
+            hits.into_iter().find_map(|h| match h.snap {
+                SnapRef::Point(p) => Some(p),
+                _ => None,
+            })
         })
-    })
+    };
+    let on_face = clicked.and_then(|(face, at)| {
+        let mut found = corners(state, body, Some(face));
+        found.sort_by(|a, b| a.2.distance(at).total_cmp(&b.2.distance(at)));
+        usable(found)
+    });
+    on_face.or_else(|| usable(corners(state, body, None)))
+}
+
+/// Körper und Stand, zu denen es keine Ecke gibt: Dieselbe Suche lohnt nicht noch einmal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NoCorner {
+    body: BodyRef,
+    edits: u64,
+    bodies: u64,
+    editing: Option<FeatureId>,
+}
+
+impl NoCorner {
+    fn of(state: &AppState, body: BodyRef) -> NoCorner {
+        NoCorner {
+            body,
+            edits: state.document.edit_count(),
+            bodies: state.bodies_revision,
+            editing: state.construct_editing,
+        }
+    }
 }
 
 /// Der Punkt zu `pick`; sonst sagt die Meldung, warum er hier nicht geht.
@@ -255,6 +275,7 @@ impl ScaleDialog {
             editing: None,
             bodies,
             point: None,
+            no_corner: None,
             kind: ScaleType::Uniform,
             factors: HashMap::new(),
             active: ScaleSlot::Bodies,
@@ -448,12 +469,18 @@ impl ScaleDialog {
             }
             _ => {}
         }
+        let now = first.map(|b| NoCorner::of(state, b));
+        if now.is_some() && now == self.no_corner {
+            self.point = None;
+            return;
+        }
         self.point = first.and_then(|b| {
             let clicked = clicked.filter(|(body, ..)| *body == b);
             let at = clicked.map(|(_, face, at)| (face, at));
             let corner = first_corner(state, state.body_index(b)?, at)?;
             Some((corner, PointFrom::Corner(b)))
         });
+        self.no_corner = now.filter(|_| self.point.is_none());
     }
 
     /// Fehlt nur noch der Punkt, wartet das Fenster auf ihn.
@@ -778,10 +805,17 @@ impl ScaleDialog {
                 cancel = false;
                 let field_enter = self.rows(ui, state);
                 let ready = self.ready(state);
+                // Beim Faktor 1 ist alles ausgefüllt und doch nichts zu tun: Das sagt der Knopf.
+                // Andere Gründe stehen schon an oder unter den Feldern.
+                let idle = !ready && self.step(state).is_ok();
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     let button = egui::Button::new(tr!("common-ok"));
-                    ok = ui.add_enabled(ready, button).clicked();
+                    let mut button = ui.add_enabled(ready, button);
+                    if idle {
+                        button = button.on_disabled_hover_text(tr!("scale-factor-one"));
+                    }
+                    ok = button.clicked();
                     cancel = ui.button(tr!("common-cancel")).clicked();
                 });
                 // Esc bricht ab, Enter übernimmt (wie Fusion, auch direkt im Feld).

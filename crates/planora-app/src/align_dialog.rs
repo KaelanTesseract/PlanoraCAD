@@ -10,6 +10,7 @@
 //! Die Vorschau ist eine Matrix beim Zeichnen ([`AppState::move_preview`], wie bei
 //! „Verschieben/Kopieren“); erst „OK“ ändert das Dokument, als ein Rückgängig-Schritt.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use glam::Vec2;
@@ -19,7 +20,7 @@ use planora_feature::{
     SnapRef, align_frame, angle_allowed, check_align_sides,
 };
 use planora_i18n::tr;
-use planora_kernel::{Edge, Id};
+use planora_kernel::{Edge, Id, Solid, Vertex};
 use planora_math::DMat4;
 use planora_render::Pick;
 
@@ -166,17 +167,22 @@ fn spot_at(state: &AppState, cursor: Vec2, viewport: Vec2, slot: AlignSlot) -> O
     Some(Spot { pick, snap, shown })
 }
 
-/// Ist das Ende der Kante nur die Naht einer geschlossenen Kante (Kreis, Ellipse) und keine Ecke?
-pub(crate) fn is_seam(state: &AppState, body: usize, edge: Id<Edge>, end: bool) -> bool {
+/// Die Nähte eines Körpers: Punkte, an denen eine geschlossene Kante (Kreis, Ellipse) beginnt und
+/// endet.
+pub(crate) fn seams(solid: &Solid) -> HashSet<Id<Vertex>> {
+    let closed = solid.edges.iter().filter(|(_, e)| e.start == e.end);
+    closed.map(|(_, e)| e.start).collect()
+}
+
+/// Ist das Ende der Kante nur die Naht einer geschlossenen Kante und keine Ecke?
+fn is_seam(state: &AppState, body: usize, edge: Id<Edge>, end: bool) -> bool {
     let Some(solid) = state.bodies.get(body).map(|b| &b.solid) else {
         return false;
     };
     let Some(e) = solid.edges.get(edge) else {
         return false;
     };
-    let vertex = if end { e.end } else { e.start };
-    let mut edges = solid.edges.iter();
-    edges.any(|(_, e)| e.start == vertex && e.end == vertex)
+    seams(solid).contains(if end { &e.end } else { &e.start })
 }
 
 /// Der Bezug zu `pick`; `snap` ist der getroffene Fangpunkt dieser Fläche. Sonst sagt die Meldung,

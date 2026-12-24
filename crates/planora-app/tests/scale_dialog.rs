@@ -363,6 +363,29 @@ fn a_body_without_corners_leaves_the_point_empty() {
     assert!(d.ready(s));
 }
 
+/// Eine vergebliche Suche nach der Ecke gilt nur für diesen Stand: Bekommt der Körper Ecken, sitzt
+/// der Punkt im nächsten Bild an einer.
+#[test]
+fn a_body_that_gains_corners_fills_the_point() {
+    let (mut other, boxed) = single(FeatureKind::Box {
+        size: DVec3::splat(10.0),
+        origin: DVec3::ZERO,
+    });
+    let (mut w, r) = ball();
+    assert_eq!(boxed, r);
+    let s = st(&mut w);
+    let mut d = dialog(s, &[r]);
+    for _ in 0..2 {
+        let _ = d.sync(s);
+        assert!(d.point().is_none());
+    }
+    let boxed = st(&mut other).document.snapshot();
+    s.document.restore(boxed).unwrap();
+    s.refresh();
+    let _ = d.sync(s);
+    assert!(d.point().is_some());
+}
+
 /// Körperecke, Skizzenpunkt, Konstruktionspunkt und Ursprung eines BKS gehen als Punkt; Flächen,
 /// ganze Körper und Ebenen nennen den Grund.
 #[test]
@@ -825,6 +848,8 @@ struct View {
     ctx: egui::Context,
     w: Workspace,
     time: f64,
+    /// Texte des letzten Bilds.
+    seen: Vec<common::Seen>,
 }
 
 impl View {
@@ -837,7 +862,12 @@ impl View {
             OrbitCamera::from_yaw_pitch(glam::Vec3::new(150.0, 110.0, 0.0), 420.0, -0.8, 0.5);
         s.camera_mut().set_viewport(SCREEN.width(), SCREEN.height());
         s.scale_dialog = Some(dialog(s, chosen));
-        let mut r = View { ctx, w, time: 0.0 };
+        let mut r = View {
+            ctx,
+            w,
+            time: 0.0,
+            seen: Vec::new(),
+        };
         r.frame(vec![]);
         r.frame(vec![]);
         r
@@ -865,7 +895,37 @@ impl View {
                 s.scale_dialog = Some(d);
             }
         });
+        self.seen = common::collect_seen(&out.shapes);
         out.drop_without_applying_deltas();
+    }
+
+    /// Parallelprojektion mit Blick entlang der Raumdiagonale aus der Richtung `side`·(1, 1, 1),
+    /// um `off` (Bogenmaß) davon weg gekippt. Der Ursprung steht links neben dem Fenster.
+    fn look_from_corner(&mut self, side: f32, off: f32) {
+        let from = glam::Vec3::splat(side).normalize();
+        let at =
+            |yaw: f32, pitch: f32| OrbitCamera::from_yaw_pitch(glam::Vec3::ZERO, 420.0, yaw, pitch);
+        let tilt = from.z.abs().asin();
+        let turns = (0..8).map(|k| k as f32 * std::f32::consts::FRAC_PI_4);
+        let all = turns.flat_map(|yaw| [(yaw, tilt), (yaw, -tilt)]);
+        let along = |&(yaw, pitch): &(f32, f32)| at(yaw, pitch).view_dir().dot(-from);
+        let (yaw, pitch) = all.max_by(|a, b| along(a).total_cmp(&along(b))).unwrap();
+        assert!(along(&(yaw, pitch)) > 0.9999);
+        let mut camera = at(yaw, pitch - off * pitch.signum());
+        camera.target = camera.rotation() * glam::Vec3::X * 170.0;
+        camera.set_viewport(SCREEN.width(), SCREEN.height());
+        let s = self.s();
+        s.set_camera_mode(CameraMode::Orthographic);
+        *s.camera_mut() = camera;
+        self.frame(vec![]);
+        self.frame(vec![]);
+    }
+
+    /// Zeigt der eine Pfeil entlang (1, 1, 1)?
+    fn main_diagonal(&mut self) -> bool {
+        let (foot, tip) = self.arrow(Massstab).expect("Pfeil");
+        let along = self.px(DVec3::splat(20.0)) - foot;
+        along.length() > 1.0 && along.normalized().dot((tip - foot).normalized()) > 0.999
     }
 
     fn edit(&mut self, change: impl FnOnce(&mut ScaleDialog, &mut AppState)) {
@@ -966,6 +1026,110 @@ fn one_arrow_or_three() {
         let turn = along.normalized().dot((tip - foot).normalized());
         assert!(turn > 0.999, "{key:?}: {turn}");
     }
+}
+
+/// Auch genau über Eck ist der eine Pfeil zu sehen und zu ziehen; eine Pfeillänge zählt wie sonst
+/// 1.
+#[test]
+fn the_uniform_arrow_works_in_the_corner_views() {
+    let (w, [a, ..]) = boxes();
+    let mut r = View::new(w, &[a]);
+    r.edit(|d, s| assert!(d.take_point(s, PointRef::Origin)));
+    for side in [1.0, -1.0] {
+        r.look_from_corner(side, 0.0);
+        r.edit(|d, _| d.set_text(Massstab, "1"));
+        let (foot, tip) = r.arrow(Massstab).expect("Pfeil");
+        assert!(foot.distance(tip) > 60.0, "{side}: {foot} bis {tip}");
+        r.drag(Massstab, 0.5);
+        let f = r.number(Massstab);
+        assert!((f - 1.5).abs() < 0.05, "{side}: {f}");
+    }
+}
+
+/// Der eine Pfeil folgt (1, 1, 1), solange sie deutlich quer zum Blick steht. An der Grenze springt
+/// er nicht hin und her: Zurück kommt er erst ein gutes Stück später.
+#[test]
+fn the_uniform_arrow_does_not_flicker() {
+    let (w, [a, ..]) = boxes();
+    let mut r = View::new(w, &[a]);
+    r.edit(|d, s| assert!(d.take_point(s, PointRef::Origin)));
+    r.look_from_corner(1.0, 0.0);
+    let steps: Vec<f32> = (0..=40).map(|i| i as f32 * 0.02).collect();
+    let mut change = |order: &mut dyn Iterator<Item = &f32>, end: bool| {
+        let mut at = None;
+        for off in order {
+            r.look_from_corner(1.0, *off);
+            let main = r.main_diagonal();
+            assert!(at.is_none() || main == end, "{off}: zweiter Wechsel");
+            if main == end && at.is_none() {
+                at = Some(*off);
+            }
+        }
+        at.expect("Wechsel")
+    };
+    let there = change(&mut steps.iter(), true);
+    let back = change(&mut steps.iter().rev(), false);
+    assert!(there > 0.2 && back > 0.2, "{there} und {back}");
+    assert!(there - back > 0.1, "{there} und {back}");
+}
+
+/// Dreht sich die Ansicht im Zug, bleibt der gefasste Pfeil; erst danach wählt er neu.
+#[test]
+fn the_uniform_arrow_stays_during_a_drag() {
+    let (w, [a, ..]) = boxes();
+    let mut r = View::new(w, &[a]);
+    r.edit(|d, s| assert!(d.take_point(s, PointRef::Origin)));
+    r.look_from_corner(1.0, 0.0);
+    let end = r.pull(Massstab, 0.3);
+    r.look_from_corner(1.0, 0.8);
+    assert!(!r.main_diagonal(), "im Zug");
+    r.release(end);
+    r.frame(vec![]);
+    assert!(r.main_diagonal(), "nach dem Zug");
+}
+
+/// Dicht am Punkt gehört der Klick schon dem Pfeil: Er nimmt den Körper dahinter nicht heraus.
+#[test]
+fn a_click_close_to_the_foot_keeps_the_body() {
+    let (w, [a, ..]) = boxes();
+    let mut r = View::new(w, &[a]);
+    for (kind, keys) in [
+        (ScaleType::Uniform, &[Massstab][..]),
+        (ScaleType::NonUniform, &AXES[..]),
+    ] {
+        r.edit(|d, _| d.set_type(kind));
+        for key in keys {
+            let (foot, tip) = r.arrow(*key).unwrap();
+            for px in [3.0, 9.0] {
+                r.click(foot + (tip - foot).normalized() * px);
+                assert_eq!(r.d().bodies(), [a], "{key:?} bei {px}");
+                assert_eq!(r.text(*key), "1,00", "{key:?} bei {px}");
+            }
+        }
+    }
+}
+
+/// Beim Faktor 1 sagt das graue „OK“ unter dem Zeiger, warum es nicht geht.
+#[test]
+fn the_locked_ok_names_the_factor_one() {
+    let (w, [a, ..]) = boxes();
+    let mut r = View::new(w, &[a]);
+    r.ctx.all_styles_mut(|s| s.interaction.tooltip_delay = 0.0);
+    let mut hint = |text: &str| {
+        r.edit(|d, _| d.set_text(Massstab, text));
+        let ok = tr!("common-ok");
+        let button = r.seen.iter().find(|s| s.text == ok).expect("OK").rect;
+        for _ in 0..4 {
+            r.time += 1.0;
+            r.move_to(button.center());
+        }
+        let hint = r.seen.iter().any(|s| s.text == tr!("scale-factor-one"));
+        r.move_to(Pos2::ZERO);
+        hint
+    };
+    assert!(hint("1"));
+    assert!(!hint("2"));
+    assert!(!hint("0"), "das steht schon am Feld");
 }
 
 /// O21: Der gezogene Wert rastet nicht; er steht mit höchstens drei Nachkommastellen da.

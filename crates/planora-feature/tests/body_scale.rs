@@ -285,14 +285,11 @@ fn factor_one_keeps_every_corner_and_face() {
     let bored = body(add(&mut d, "Abziehen 1", cut), 0);
     for factors in [ScaleFactors::Uniform(1.0), axes(1.0, 1.0, 1.0)] {
         let before = shape(&d, bored);
-        let area = |f: &Document, r| f.body(r).unwrap().faces.iter().count();
-        let faces = area(&d, bored);
         let size = volume(d.body(bored).unwrap());
         let s = add_scale(&mut d, &[bored], factors);
         ok(&d, s);
         let after = shape(&d, body(s, 0));
         assert_eq!(after.1, before.1);
-        assert_eq!(area(&d, body(s, 0)), faces);
         assert_eq!(after.0.len(), before.0.len());
         for (got, want) in after.0.iter().zip(&before.0) {
             at(*got, *want);

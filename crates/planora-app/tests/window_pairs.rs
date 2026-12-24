@@ -5,10 +5,11 @@ mod common;
 
 use eframe::App as _;
 use egui::{Pos2, Rect, vec2};
-use planora_app::app::PlanoraApp;
+use planora_app::app::{self, PlanoraApp};
 use planora_app::browser;
 use planora_app::commands::{self, Origin};
 use planora_app::create_dialog::CreateDialog;
+use planora_app::extrude_dialog::ProfileInput;
 use planora_app::feature_dialog::FeatureDialog;
 use planora_app::keymap::Action;
 use planora_app::state::{AppState, SketchRequest};
@@ -17,8 +18,10 @@ use planora_app::{fonts, theme};
 use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature, PointRef};
 use planora_feature::ucs::UcsFeature;
 use planora_feature::*;
+use planora_i18n::tr;
 use planora_math::{DVec2, DVec3, Tolerance};
 use planora_project::config::Config;
+use planora_render::Pick;
 
 struct Rig {
     ctx: egui::Context,
@@ -319,6 +322,115 @@ fn a_new_window_starts_at_the_end_of_the_timeline() {
             rig.tab().close_dialogs();
             rig.settle(1);
         }
+    }
+}
+
+/// Quader A und B, eine Ebene und danach `last`; die Ebene (sonst `last` selbst) ist zum Bearbeiten
+/// offen und eine Fläche des Körpers an der Stelle `body` gewählt. Eine Skizze gibt es nicht.
+fn face_in_an_edit(
+    last: impl Fn(BodyRef) -> FeatureKind,
+    edit_plane: bool,
+    body: usize,
+) -> (Rig, FaceRef) {
+    let mut w = Workspace::new(None, Config::default());
+    let s = &mut w.active_tab_mut().state;
+    let [a, _] = [("A", 0.0), ("B", 100.0)].map(|(name, x)| {
+        let kind = FeatureKind::Box {
+            size: DVec3::splat(20.0),
+            origin: DVec3::new(x, 0.0, 0.0),
+        };
+        let feature = s.document.add_feature(name, kind).unwrap();
+        BodyRef { feature, index: 0 }
+    });
+    let plane = FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+        base: PlaneBase::Standard(StandardPlane::XY),
+        distance: 10.0,
+        to: None,
+    }));
+    let plane = s.document.add_feature("Ebene 1", plane).unwrap();
+    let last = s.document.add_feature("Zuletzt", last(a)).unwrap();
+    s.refresh();
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    browser::open_editor(rig.st(), if edit_plane { plane } else { last });
+    rig.settle(2);
+    let s = rig.st();
+    assert!(s.edit_marker.is_some());
+    assert_eq!(s.bodies.len(), 2);
+    let solid = &s.bodies[body].solid;
+    let (face, _) = solid.faces.iter().next().unwrap();
+    let want = FaceRef::from_face(solid, face, &Tolerance::default()).unwrap();
+    s.set_selection(Some(Pick::Face(planora_render::FaceRef { body, face })));
+    (rig, want)
+}
+
+/// Eine gewählte Fläche bleibt das Profil, auch wenn der Marker beim Schließen des alten Fensters
+/// zurückkehrt und ihr Körper dabei seine Stelle in der Liste wechselt.
+#[test]
+fn a_selected_face_survives_the_end_of_an_edit() {
+    for action in [Action::ExtrudeSketch, Action::RevolveSketch] {
+        let (mut rig, want) = face_in_an_edit(|body| FeatureKind::RemoveBody { body }, true, 1);
+        commands::run_action_from(rig.app.ws_mut(), action, Origin::Menu);
+        let s = rig.st();
+        assert!(s.edit_marker.is_none(), "{action:?}");
+        assert_eq!(s.bodies.len(), 1, "B steht jetzt vorn");
+        match &rig.tab().dialog {
+            Some(CreateDialog::Extrude(form)) => {
+                assert_eq!(form.profiles(), &ProfileInput::Faces(vec![want]));
+            }
+            Some(CreateDialog::Revolve(_)) => assert_eq!(action, Action::RevolveSketch),
+            _ => panic!("{action:?}: kein Fenster"),
+        }
+    }
+}
+
+/// Gibt es die gewählte Fläche am Ende des Verlaufs nicht mehr und auch keine Skizze, sagt die
+/// Statuszeile, was fehlt.
+#[test]
+fn a_face_lost_with_the_edit_is_named() {
+    let moved = |body| {
+        let (space, delta) = (Space::Component, DVec3::X * 50.0);
+        FeatureKind::MoveBodies(BodyMove {
+            bodies: vec![body],
+            motion: Motion::Translate { space, delta },
+        })
+    };
+    for action in [Action::ExtrudeSketch, Action::RevolveSketch] {
+        for edit_plane in [true, false] {
+            let (mut rig, _) = face_in_an_edit(moved, edit_plane, 0);
+            commands::run_action_from(rig.app.ws_mut(), action, Origin::Menu);
+            assert!(rig.tab().dialog.is_none());
+            let s = rig.st();
+            assert!(s.edit_marker.is_none());
+            let want = Some(tr!("menu-create-need-sketch"));
+            assert_eq!(s.info, want, "{action:?} {edit_plane}");
+        }
+    }
+}
+
+/// Kopien kommen ans Ende des Verlaufs, gleich welches Fenster gerade einen Schritt bearbeitet.
+/// (Das Tastenkürzel ist dabei gesperrt; geprüft ist die Funktion selbst.)
+#[test]
+fn pasted_bodies_land_at_the_end_of_the_timeline() {
+    let ways = setup().1.ways;
+    for (_, edit) in ways.into_iter().filter(|(_, w)| matches!(w, Way::Edit(_))) {
+        let (mut rig, p) = setup();
+        let s = rig.st();
+        let j = s.body_index(p.b);
+        s.select_single_body(j);
+        assert_eq!(s.copy_bodies(), 1);
+        let steps = s.document.features().len();
+        go(&mut rig, p.sketch, edit, 2);
+        assert!(rig.st().edit_marker.is_some(), "{edit:?}");
+        app::paste_bodies(rig.app.ws_mut());
+        let s = rig.st();
+        assert!(s.edit_marker.is_none(), "{edit:?}");
+        let doc = &s.document;
+        let ends = (doc.features().len(), doc.marker());
+        assert_eq!(ends, (steps + 1, steps + 1), "{edit:?}");
+        let last = doc.features().last().unwrap();
+        assert!(matches!(last.kind, FeatureKind::CopyBodies(_)), "{edit:?}");
+        assert!(s.move_dialog.is_some(), "{edit:?}");
     }
 }
 

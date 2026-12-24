@@ -15,11 +15,24 @@ use crate::sketch_triad::{
 };
 use crate::state::AppState;
 use crate::theme::{lighten, sketch_colors};
-use crate::ucs_grip::{CENTRE_FREE_PX, grab_at, mapper};
+use crate::ucs_grip::{grab_at, mapper};
 
 /// Kleinster und größter Faktor, den ein Zug erreicht. Der größte ist der größte gemessene (S3);
 /// tippen lässt sich jeder über 0.
 const DRAG_RANGE: (f64, f64) = (0.001, 100_000.0);
+
+/// Die Raumdiagonalen für den Pfeil bei „Einheitlich“, in der Reihenfolge der Wahl.
+const DIAGONALS: [DVec3; 4] = [
+    DVec3::new(1.0, 1.0, 1.0),
+    DVec3::new(-1.0, 1.0, 1.0),
+    DVec3::new(1.0, -1.0, 1.0),
+    DVec3::new(1.0, 1.0, -1.0),
+];
+
+/// Anteil der Pfeillänge, der auf dem Bildschirm zu sehen ist (Sinus des Winkels zum Blick): Unter
+/// dem ersten Wert (etwa 20°) wechselt die Diagonale, ab dem zweiten (30°) ist eine wieder
+/// wählbar. Der Abstand hält den Pfeil an der Grenze ruhig.
+const ACROSS: (f64, f64) = (0.35, 0.5);
 
 /// Ein Pfeil in der Ansicht.
 #[derive(Clone, Copy, Debug)]
@@ -53,6 +66,8 @@ struct ScaleDrag {
 pub(crate) struct ScaleGrip {
     hot: Option<FieldKey>,
     drag: Option<ScaleDrag>,
+    /// Stelle der Diagonale des einen Pfeils in [`DIAGONALS`]; sie wechselt nie im Zug.
+    diagonal: usize,
     /// Der Zug ist abgebrochen oder war nicht möglich: Der Zeiger gehört den Pfeilen noch, bis die
     /// Tasten los sind.
     swallow: bool,
@@ -75,10 +90,35 @@ impl ScaleGrip {
     }
 }
 
-/// Richtung des Pfeils zu `key`. Die des einen Pfeils bei „Einheitlich“ ist nicht gemessen: Die
+/// Richtung des Pfeils zu `key`. Die des einen Pfeils bei „Einheitlich“ ist nicht gemessen: Eine
 /// Raumdiagonale ist in allen sechs Grundansichten zu sehen und zu ziehen.
-fn direction(key: FieldKey) -> DVec3 {
-    axis_of(key).map_or_else(|| DVec3::ONE.normalize(), TriadAxis::unit)
+fn direction(key: FieldKey, diagonal: usize) -> DVec3 {
+    axis_of(key).map_or_else(|| DIAGONALS[diagonal].normalize(), TriadAxis::unit)
+}
+
+/// Die Diagonale für diese Ansicht: die erste, solange sie deutlich quer zum Blick steht, sonst die
+/// nächste, die es tut. `now` ist die bisherige.
+fn diagonal(rect: Rect, state: &AppState, now: usize) -> usize {
+    let of = || {
+        let (at, _) = state.scale_dialog.as_ref()?.grips(state)?;
+        let map = mapper(rect, state);
+        let length = units_per_px_at(&map, at)? * f64::from(TRIAD_SIZE_PX);
+        let foot = map.to_screen3(at)?;
+        let across = |k: usize| {
+            let tip = map.to_screen3(at + DIAGONALS[k].normalize() * length);
+            tip.map_or(0.0, |t| f64::from(foot.distance(t) / TRIAD_SIZE_PX))
+        };
+        let (leave, enter) = ACROSS;
+        let first = across(0);
+        if first >= enter || (now == 0 && first >= leave) {
+            return Some(0);
+        }
+        if now != 0 && across(now) >= leave {
+            return Some(now);
+        }
+        (1..DIAGONALS.len()).find(|k| across(*k) >= enter)
+    };
+    of().unwrap_or(now)
 }
 
 fn axis_of(key: FieldKey) -> Option<TriadAxis> {
@@ -93,12 +133,13 @@ fn axis_of(key: FieldKey) -> Option<TriadAxis> {
 /// Die Pfeile des offenen Fensters; leer ohne Körper oder Punkt.
 fn arrows(rect: Rect, state: &AppState) -> Vec<Arrow> {
     let of = || {
-        let (at, keys) = state.scale_dialog.as_ref()?.grips(state)?;
+        let dialog = state.scale_dialog.as_ref()?;
+        let (at, keys) = dialog.grips(state)?;
         let map = mapper(rect, state);
         let length = units_per_px_at(&map, at)? * f64::from(TRIAD_SIZE_PX);
         let foot = map.to_screen3(at)?;
         let arrow = |&key: &FieldKey| {
-            let dir = direction(key);
+            let dir = direction(key, dialog.grip.diagonal);
             Some(Arrow {
                 key,
                 at,
@@ -113,11 +154,11 @@ fn arrows(rect: Rect, state: &AppState) -> Vec<Arrow> {
     of().unwrap_or_default()
 }
 
-/// Der Pfeil unter `p`. Um den Punkt herum nimmt keiner den Zeiger: Die Ecke bleibt anklickbar.
+/// Der Pfeil unter `p`. Er nimmt den Zeiger bis an den Punkt heran, sonst träfe der Klick dort den
+/// Körper dahinter; solange das Feld „Punkt“ wartet, nimmt keiner etwas (siehe [`input`]).
 fn hit(arrows: &[Arrow], p: Pos2) -> Option<Arrow> {
     let near = arrows
         .iter()
-        .filter(|a| a.foot.distance(p) > CENTRE_FREE_PX)
         .map(|a| (segment_distance(p, a.foot, a.tip), a))
         .filter(|(d, _)| *d <= TRIAD_HIT_PX);
     near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, a)| *a)
@@ -161,8 +202,14 @@ fn drag_to(rect: Rect, state: &AppState, d: &mut ScaleDrag, p: Pos2) -> Option<f
 /// `true`, solange ein Pfeil den Zeiger nimmt: Dann wählt ein Klick nichts und die Ansicht dreht
 /// nicht.
 pub(crate) fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2>) -> bool {
-    if state.scale_dialog.is_none() {
+    let Some(before) = state.scale_dialog.as_ref().map(|d| d.grip) else {
         return false;
+    };
+    if before.drag.is_none() {
+        let next = diagonal(rect, state, before.diagonal);
+        if let Some(d) = &mut state.scale_dialog {
+            d.grip.diagonal = next;
+        }
     }
     let arrows = arrows(rect, state);
     let Some(mut dialog) = state.scale_dialog.take() else {
