@@ -1,12 +1,13 @@
-//! „Ausrichten“ rechnen (TP 9 E2). Die Tests `row_…` sind die Belegtabelle zu O17/O18 der
-//! Fusion-Messung, Zeile für Zeile mit denselben Maßen.
+//! „Ausrichten“ rechnen (TP 9 E2). Je Zeile der Belegtabelle zu O17/O18 der Fusion-Messung gibt es
+//! einen Test `row_…` mit denselben Maßen. Oft nennt die Tabelle nur einen Teil der Lage; was darüber
+//! hinaus geprüft wird, folgt aus den Regeln und ist mit „Gerechnet“ gekennzeichnet.
 
 use planora_feature::planes::PointRef;
 use planora_feature::ucs::{FaceAt, SnapRef};
 use planora_feature::*;
 use planora_i18n::tr;
 use planora_kernel::{BoolOp, Curve, Solid, Surface};
-use planora_math::{DMat3, DMat4, DQuat, DVec3, Frame, Tolerance};
+use planora_math::{DMat3, DMat4, DQuat, DVec2, DVec3, Frame, Tolerance};
 use planora_sketch::{Sketch, plane_of_face};
 
 /// Genauigkeit der Lagen in mm.
@@ -51,6 +52,11 @@ fn add_l(d: &mut Document) -> BodyRef {
     for (i, p) in outline.iter().enumerate() {
         sk.add_line(*p, outline[(i + 1) % outline.len()]).unwrap();
     }
+    extrude_all(d, sk, 20.0)
+}
+
+/// Extrusion aller Profile der Skizze in der XY-Ebene.
+fn extrude_all(d: &mut Document, sk: Sketch, height: f64) -> BodyRef {
     let profiles = ProfileSel::Refs(sk.profiles().refs);
     let sketch = SketchFeature {
         sketch: sk,
@@ -60,16 +66,16 @@ fn add_l(d: &mut Document) -> BodyRef {
         text_formulas: Default::default(),
     };
     let sketch = d
-        .add_feature("Skizze1", FeatureKind::Sketch(sketch))
+        .add_feature("Skizze", FeatureKind::Sketch(sketch))
         .unwrap();
     let extrude = FeatureKind::Extrude {
         sketch,
         profiles,
-        height: 20.0,
+        height,
         taper: 0.0,
         options: None,
     };
-    body(d.add_feature("L-Teil", extrude).unwrap())
+    body(d.add_feature("Extrusion", extrude).unwrap())
 }
 
 /// Die Körper der Belegtabelle; B ist `b_height` hoch.
@@ -309,10 +315,12 @@ fn row_02_l_front_on_a_right_side() {
     assert_box(s.after(s.l, m), v(10.0, 0.0, 0.0), v(40.0, 50.0, 20.0));
 }
 
+/// Gemessen: reine Verschiebung; umgekehrt um X gedreht; Winkel −90° um Z.
 #[test]
 fn row_03_l_corner_on_a_corner() {
     let s = bodies();
     let m = |flip, turns| aligned(s.l_corner(), s.corner(s.a, v(0.0, 0.0, 20.0)), flip, turns);
+    // Gerechnet: die Boxen dazu.
     assert_box(
         s.after(s.l, m(false, 0)),
         v(-50.0, 0.0, 0.0),
@@ -330,6 +338,7 @@ fn row_03_l_corner_on_a_corner() {
     );
 }
 
+/// Gemessen: Kante auf (40, 0, ·), Kantenmitte bei Z = 20.
 #[test]
 fn row_04_l_edge_on_a_upright_edge() {
     let s = bodies();
@@ -338,13 +347,16 @@ fn row_04_l_edge_on_a_upright_edge() {
         s.matrix(&m).transform_point3(v(155.0, 0.0, 20.0)),
         v(40.0, 0.0, 20.0),
     );
+    // Gerechnet: die Box, also auch, welches Ende der Kante oben liegt.
     assert_box(s.after(s.l, m), v(40.0, 0.0, -5.0), v(60.0, 30.0, 45.0));
 }
 
+/// Gemessen: Mitten aufeinander, Normalen gleich, X bleibt X.
 #[test]
 fn row_05_l_face_middle_on_a_top_middle() {
     let s = bodies();
     let m = aligned(s.middle(s.l, DVec3::Z), s.middle(s.a, DVec3::Z), false, 0);
+    // Gerechnet: die Box dazu.
     assert_box(s.after(s.l, m), v(-5.0, 0.0, 0.0), v(45.0, 30.0, 20.0));
 }
 
@@ -368,6 +380,7 @@ fn row_07_z_mantle_on_z2_mantle() {
     assert_at(m.transform_vector3(DVec3::Z), DVec3::Y);
 }
 
+/// Gemessen: Die Kante steht senkrecht auf der Ebene, ihre Mitte auf Z = 20.
 #[test]
 fn row_08_l_edge_on_a_top() {
     let s = bodies();
@@ -378,6 +391,7 @@ fn row_08_l_edge_on_a_top() {
         matrix.transform_point3(v(155.0, 0.0, 20.0)),
         v(155.0, 0.0, 20.0),
     );
+    // Gerechnet: die Box, die Richtung nach oben und X, Y der Kantenmitte.
     assert_box(s.after(s.l, m), v(155.0, 0.0, -5.0), v(175.0, 30.0, 45.0));
 }
 
@@ -413,6 +427,7 @@ fn a_tilted_face_on_a_line_only_turns() {
     }
 }
 
+/// Gemessen: Die Ecke liegt auf dem nächsten Punkt (40, 0, 20).
 #[test]
 fn row_10_l_corner_on_a_upright_edge() {
     let s = bodies();
@@ -421,17 +436,21 @@ fn row_10_l_corner_on_a_upright_edge() {
         s.matrix(&m).transform_point3(v(180.0, 0.0, 20.0)),
         v(40.0, 0.0, 20.0),
     );
+    // Gerechnet: die Box.
     assert_box(s.after(s.l, m), v(-10.0, 0.0, 0.0), v(40.0, 30.0, 20.0));
 }
 
+/// Gemessen: Welt-Z des Körpers zeigt danach nach −Y.
 #[test]
 fn row_11_l_corner_on_a_front() {
     let s = bodies();
     let m = aligned(s.l_corner(), s.face(s.a, -DVec3::Y), false, 0);
     assert_at(s.matrix(&m).transform_vector3(DVec3::Z), -DVec3::Y);
+    // Gerechnet: die Box.
     assert_box(s.after(s.l, m), v(130.0, 0.0, 20.0), v(180.0, 20.0, 50.0));
 }
 
+/// Gemessen: Ecke auf (140, 0, 60), Welt-Z zeigt danach nach +Y.
 #[test]
 fn row_12_l_corner_on_z2_circle() {
     let s = bodies();
@@ -442,6 +461,7 @@ fn row_12_l_corner_on_z2_circle() {
         v(140.0, 0.0, 60.0),
     );
     assert_at(matrix.transform_vector3(DVec3::Z), DVec3::Y);
+    // Gerechnet: die Box.
     assert_box(s.after(s.l, m), v(90.0, -20.0, 30.0), v(140.0, 0.0, 60.0));
 }
 
@@ -467,10 +487,17 @@ fn row_14_z2_circle_on_a_top() {
     assert_at(m.transform_vector3(DVec3::Y), DVec3::Z);
 }
 
+/// Gemessen: Die Kante läuft parallel zu Z durch (0, 0).
 #[test]
 fn row_15_l_edge_on_a_corner() {
     let s = bodies();
     let m = aligned(s.l_edge(), s.corner(s.a, v(0.0, 0.0, 20.0)), false, 0);
+    let matrix = s.matrix(&m);
+    for x in [130.0, 180.0] {
+        let end = matrix.transform_point3(v(x, 0.0, 20.0));
+        assert_at(v(end.x, end.y, 0.0), DVec3::ZERO);
+    }
+    // Gerechnet: die Box, also auch die Höhe und welches Ende oben liegt.
     assert_box(s.after(s.l, m), v(0.0, 0.0, -5.0), v(20.0, 30.0, 45.0));
 }
 
@@ -685,16 +712,32 @@ fn an_edge_keeps_its_direction() {
     };
     let cut = body(s.d.add_feature("Schnitt", cut).unwrap());
     let tol = Tolerance::default();
-    // Alle geraden Kanten von A und vom Schnitt mit ihrer Richtung am Anfang.
-    let mut edges = Vec::new();
-    for r in [s.a, cut] {
+    let block = add_box(&mut s.d, "Block", v(0.0, -190.0, 0.0), v(50.0, 30.0, 20.0));
+    let drill = FeatureKind::Cylinder {
+        radius: 6.0,
+        height: 80.0,
+        origin: v(20.0, -175.0, -5.0),
+    };
+    let drill = body(s.d.add_feature("Bohrer", drill).unwrap());
+    let hole = FeatureKind::Boolean {
+        target: block,
+        tool: drill,
+        op: BoolOp::Difference,
+    };
+    let hole = body(s.d.add_feature("Loch", hole).unwrap());
+    // Alle Kanten mit ihrer Richtung am Anfang: gerade an A und am Schnitt, dazu Kreise am Zylinder
+    // und am Loch.
+    let (mut edges, mut circles) = (Vec::new(), 0);
+    for r in [s.a, cut, s.z, hole] {
         let solid = s.solid(r);
         for (id, _) in solid.edges.iter() {
             let e = AlignRef::Edge(EdgeRef::from_edge(solid, id, &tol).unwrap());
-            let z = align_frame(&s.d, &e, &[solid], &tol).unwrap().z;
-            edges.push((r, e, z));
+            let f = align_frame(&s.d, &e, &[solid], &tol).unwrap();
+            circles += usize::from(f.kind == AlignKind::Circle);
+            edges.push((r, e, f.z));
         }
     }
+    assert_eq!(circles, 4, "zwei am Zylinder, zwei am Loch");
     let same = |d: &Document, when: &str| {
         for (r, e, z) in &edges {
             let got = align_frame(d, e, &[d.body(*r).unwrap()], &tol).unwrap().z;
@@ -711,13 +754,23 @@ fn an_edge_keeps_its_direction() {
     let loaded = Document::from_snapshot(s.d.snapshot(), 0.05).unwrap();
     same(&loaded, "geladen");
     for height in [35.0, 5.0, 20.0] {
-        for (f, lo, x) in [(s.a, DVec3::ZERO, 40.0), (plate, v(0.0, -90.0, 0.0), 50.0)] {
+        for (f, lo, x) in [
+            (s.a, DVec3::ZERO, 40.0),
+            (plate, v(0.0, -90.0, 0.0), 50.0),
+            (block, v(0.0, -190.0, 0.0), 50.0),
+        ] {
             let kind = FeatureKind::Box {
                 size: v(x, 30.0, height),
                 origin: lo,
             };
             s.d.update(f.feature, |k| *k = kind).unwrap();
         }
+        let taller = FeatureKind::Cylinder {
+            radius: 10.0,
+            height: height + 10.0,
+            origin: v(20.0, 80.0, 0.0),
+        };
+        s.d.update(s.z.feature, |k| *k = taller).unwrap();
         same(&s.d, &format!("Höhe {height}"));
         // Die Kante des Ziels wird nur länger; der Körper bleibt, wo er war.
         assert_box(s.box_of(body(id)), before.0, before.1);
@@ -742,7 +795,7 @@ fn a_sphere_has_no_axis_to_align() {
     );
 }
 
-/// Kegelflächen zählen wie Zylinder (Achse), Ellipsenkanten haben keine gemessene Regel.
+/// Kegelflächen zählen wie Zylinder: Ursprung und Richtung der Achse.
 #[test]
 fn a_cone_uses_its_axis() {
     let mut s = bodies();
@@ -766,12 +819,150 @@ fn a_cone_uses_its_axis() {
     assert_at(f.z.abs(), DVec3::Z);
 }
 
+/// Torus- und Freiformflächen, Ellipsen- und Freiformkanten: keine gemessene Regel, darum ein Fehler
+/// mit Grund.
+#[test]
+fn geometry_without_a_rule_is_rejected() {
+    let mut s = bodies();
+    let AlignRef::Edge(rim) = s.circle(s.z, v(20.0, 80.0, 30.0)) else {
+        panic!("kein Kreis")
+    };
+    let round = FeatureKind::Verrunden {
+        body: s.z,
+        edges: vec![rim],
+        art: BlendArt::Rundung { radius: 2.0 },
+        tangentenkette: true,
+    };
+    let round = body(s.d.add_feature("Rundung", round).unwrap());
+
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze2", Tolerance::default());
+    let center = sk.add_point(0.0, 300.0).unwrap();
+    sk.add_ellipse(center, DVec2::new(10.0, 0.0), 5.0).unwrap();
+    let freeform = extrude_all(&mut s.d, sk, 20.0);
+
+    // Schräger Schnitt durch einen Zylinder: Seine Kante ist eine Ellipse.
+    let rod = FeatureKind::Cylinder {
+        radius: 5.0,
+        height: 40.0,
+        origin: v(0.0, 400.0, 0.0),
+    };
+    let rod = body(s.d.add_feature("Stab", rod).unwrap());
+    let half = v(-50.0, -50.0, 0.0);
+    let knife = add_box(&mut s.d, "Messer", half, v(100.0, 100.0, 60.0));
+    let tilt = Motion::Free {
+        rotation: DQuat::from_rotation_x(0.5),
+        translation: v(0.0, 400.0, 20.0),
+    };
+    let knife = body(s.d.add_feature("Kippen", moved(knife, tilt)).unwrap());
+    let cut = FeatureKind::Boolean {
+        target: rod,
+        tool: knife,
+        op: BoolOp::Difference,
+    };
+    let cut = body(s.d.add_feature("Schnitt", cut).unwrap());
+
+    let tol = Tolerance::default();
+    let face = |r: BodyRef, want: fn(&Surface) -> bool| {
+        let solid = s.solid(r);
+        let (id, _) = solid.faces.iter().find(|(_, f)| want(&f.surface)).unwrap();
+        AlignRef::Face(FaceRef::from_face(solid, id, &tol).unwrap())
+    };
+    let edge = |r: BodyRef, want: fn(&Curve) -> bool| {
+        let solid = s.solid(r);
+        let (id, _) = solid.edges.iter().find(|(_, e)| want(&e.curve)).unwrap();
+        AlignRef::Edge(EdgeRef::from_edge(solid, id, &tol).unwrap())
+    };
+    let (no_face, no_edge) = (tr!("align-error-face-kind"), tr!("align-error-edge-kind"));
+    let cases = [
+        (
+            face(round, |f| matches!(f, Surface::Torus { .. })),
+            &no_face,
+        ),
+        (face(freeform, |f| matches!(f, Surface::Nurbs(_))), &no_face),
+        (edge(freeform, |c| matches!(c, Curve::Nurbs(_))), &no_edge),
+        (edge(cut, |c| matches!(c, Curve::Ellipse { .. })), &no_edge),
+    ];
+    for (to, want) in cases {
+        let m = aligned(s.l_corner(), to.clone(), false, 0);
+        assert_eq!(s.rejects(s.l, m), Some(invalid(want.clone())), "{to:?}");
+    }
+}
+
+/// Ändert das Ziel seine Profile, bleibt der Bezug an seinem Körper oder geht verloren; er springt
+/// nie still auf die gleichnamige Fläche oder Kante des anderen Profils.
+#[test]
+fn a_changed_profile_never_moves_the_target() {
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze2", Tolerance::default());
+    for x in [0.0, 20.0] {
+        let lo = DVec2::new(x, 300.0);
+        sk.add_rectangle(lo, lo + DVec2::splat(10.0)).unwrap();
+    }
+    let refs = sk.profiles().refs;
+    assert_eq!(refs.len(), 2);
+    let pick = |which: &[usize]| ProfileSel::Refs(which.iter().map(|i| refs[*i].clone()).collect());
+    let mut s = bodies();
+    let target = extrude_all(&mut s.d, sk, 20.0);
+    let change = |d: &mut Document, new: ProfileSel| {
+        d.update(target.feature, |k| {
+            if let FeatureKind::Extrude { profiles, .. } = k {
+                *profiles = new;
+            }
+        })
+        .unwrap();
+    };
+    change(&mut s.d, pick(&[0]));
+    // Welches Profil zuerst kommt, legt die Skizze fest.
+    let x = s.box_of(target).0.x;
+    let (p, q) = (v(x + 10.0, 300.0, 0.0), v(x + 10.0, 300.0, 20.0));
+    let targets = [
+        s.face(target, DVec3::X),
+        s.edge(target, p, q),
+        s.corner(target, q),
+        s.middle(target, DVec3::X),
+    ];
+    let lost_face = |r: &AlignRef| match r {
+        AlignRef::Face(face) | AlignRef::Snap(SnapRef::Face { face, .. }) => {
+            FeatureError::FaceNotFound {
+                origin: face.origin,
+                // Vorsatz eines verlorenen Bezugs (`DROPPED_PREFIX`).
+                role: format!("∅{}", face.role),
+            }
+        }
+        AlignRef::Edge(edge) | AlignRef::Point(PointRef::EdgeEnd { edge, .. }) => {
+            FeatureError::EdgeNotFound {
+                a: edge.a.role.clone(),
+                b: edge.b.role.clone(),
+            }
+        }
+        other => panic!("{other:?}"),
+    };
+    let lost = targets.each_ref().map(lost_face);
+    let start = s.d.snapshot();
+    for (i, to) in targets.into_iter().enumerate() {
+        s.d.restore(start.clone()).unwrap();
+        let id = s.align(s.l, aligned(s.l_corner(), to, false, 0));
+        assert_eq!(s.error(id), None, "{i}");
+        let before = s.box_of(body(id));
+        for more in [&[0, 1][..], &[1, 0], &[0]] {
+            change(&mut s.d, pick(more));
+            assert_eq!(s.error(id), None, "{i} {more:?}");
+            assert_box(s.box_of(body(id)), before.0, before.1);
+        }
+        change(&mut s.d, pick(&[1]));
+        assert_eq!(s.error(id), Some(lost[i].to_string()), "{i}");
+    }
+}
+
 /// Beide Seiten zählen als Bezüge; verschwindet das Ziel, meldet der Schritt es.
 #[test]
 fn a_lost_target_is_an_error() {
     let mut s = bodies();
     let (a, l) = (s.a, s.l);
-    let m = aligned(s.l_corner(), s.corner(a, v(40.0, 30.0, 20.0)), false, 0);
+    let corner = s.corner(a, v(40.0, 30.0, 20.0));
+    let AlignRef::Point(PointRef::EdgeEnd { edge: target, .. }) = corner.clone() else {
+        panic!("keine Ecke")
+    };
+    let m = aligned(s.l_corner(), corner, false, 0);
     assert!(m.dependencies().contains(&a.feature));
     let id = s.align(l, m);
     assert!(s.d.dependents(a.feature).contains(&id));
@@ -780,8 +971,11 @@ fn a_lost_target_is_an_error() {
     s.d.add_feature("Entfernen", FeatureKind::RemoveBody { body: a })
         .unwrap();
     s.d.set_marker(s.d.features().len()).unwrap();
-    let status = &s.d.feature(id).unwrap().status;
-    assert!(matches!(status, FeatureStatus::Error(_)), "{status:?}");
+    let lost = FeatureError::EdgeNotFound {
+        a: target.a.role,
+        b: target.b.role,
+    };
+    assert_eq!(s.error(id), Some(lost.to_string()));
 }
 
 /// Ändern an derselben Stelle, auch nach einem ungültigen „Nach“.
