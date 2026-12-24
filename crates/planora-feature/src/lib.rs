@@ -1,6 +1,7 @@
 //! Feature-Baum von PlanoraCAD: Datenmodell, stabile Verweise auf Flächen und Kanten,
 //! Berechnung und Neuberechnung mit Zwischenspeicher, Änderungsoperationen, Netz-Körper und STEP-Körper.
 
+pub mod align;
 mod analyses;
 mod appearances;
 pub mod axes;
@@ -61,6 +62,9 @@ pub mod ucs;
 mod views;
 mod visibility;
 
+pub use align::{
+    AlignFrame, AlignKind, AlignRef, align_frame, align_matrix, angle_allowed, check_align_sides,
+};
 pub use analyses::{
     ANALYSIS_COMB_DEFAULT, ANALYSIS_COMB_SCALE_MIN, ANALYSIS_VALUE_MAX, ANALYSIS_VALUE_MIN,
     AccessSides, AccessibilityDef, Analysis, AnalysisKind, CURVATURE_LIMIT_DEFAULT,

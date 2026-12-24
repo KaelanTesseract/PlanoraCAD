@@ -4608,6 +4608,10 @@ pub fn face_feature(state: &AppState) -> Result<FeatureId, String> {
 /// (OK, Abbrechen, „Skizze fertig stellen“, Ergebnis oder Abbruch des Plug-ins) setzen den Marker
 /// zurück.
 pub fn open_editor(state: &mut AppState, id: FeatureId) {
+    if let Some(why) = state.step_edit_lock(id) {
+        state.message = Some(why);
+        return;
+    }
     let sketch = state
         .document
         .feature(id)

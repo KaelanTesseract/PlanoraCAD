@@ -10,6 +10,8 @@
 #![allow(clippy::duplicate_mod)]
 
 // --- BEGIN Testliste (tools/bundle-tests.py) ---
+#[path = "align.rs"]
+mod align;
 #[path = "app_perf_timing.rs"]
 mod app_perf_timing;
 #[path = "appearances.rs"]

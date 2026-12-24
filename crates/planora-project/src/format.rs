@@ -2324,6 +2324,23 @@ pub enum BewegungDto {
         raum: RaumDto,
         position: V3,
     },
+    /// „Ausrichten“; `vierteldrehungen` (0 bis 3) sind je −90° um die Achse.
+    Ausrichten {
+        von: AusrichtBezugDto,
+        nach: AusrichtBezugDto,
+        umkehren: bool,
+        vierteldrehungen: u8,
+    },
+}
+
+/// Auswahl „Von“ oder „Nach“ beim Ausrichten (ab Format 44).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum AusrichtBezugDto {
+    Punkt { punkt: PunktDto },
+    Kante { kante: EdgeRefDto },
+    Flaeche { flaeche: FaceRefDto },
+    Fangpunkt { fang: BksFangDto },
 }
 
 /// Koordinatenraum einer Bewegung (ab Format 44).

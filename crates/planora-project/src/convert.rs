@@ -25,6 +25,7 @@ use planora_exchange::{
     ExchangeError, ExchangeMesh, ImageFormat, MAX_FILE_BYTES, MAX_IMAGE_BYTES,
     MAX_IMAGES_TOTAL_BYTES, probe_image,
 };
+use planora_feature::align::AlignRef;
 use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature};
 use planora_feature::body_copy::{BodyCopy, CopyItem};
 use planora_feature::placement::{BodyMove, LineRef, Motion, Space};
@@ -4344,7 +4345,39 @@ fn motion_to(m: &Motion) -> BewegungDto {
             raum: space_to(*space),
             position: v3(*position),
         },
+        Motion::Align {
+            from,
+            to,
+            flip,
+            quarter_turns,
+        } => BewegungDto::Ausrichten {
+            von: align_ref_to(from),
+            nach: align_ref_to(to),
+            umkehren: *flip,
+            // Gerechnet wird modulo 4; gelesen werden nur 0 bis 3.
+            vierteldrehungen: *quarter_turns % 4,
+        },
     }
+}
+
+fn align_ref_to(r: &AlignRef) -> AusrichtBezugDto {
+    match r {
+        AlignRef::Point(p) => AusrichtBezugDto::Punkt { punkt: point_to(p) },
+        AlignRef::Edge(e) => AusrichtBezugDto::Kante { kante: edge_to(e) },
+        AlignRef::Face(f) => AusrichtBezugDto::Flaeche {
+            flaeche: face_to(f),
+        },
+        AlignRef::Snap(s) => AusrichtBezugDto::Fangpunkt { fang: snap_to(s) },
+    }
+}
+
+fn align_ref_from(origin: &str, name: &str, d: &AusrichtBezugDto) -> Result<AlignRef> {
+    Ok(match d {
+        AusrichtBezugDto::Punkt { punkt } => AlignRef::Point(point_from(origin, name, punkt)?),
+        AusrichtBezugDto::Kante { kante } => AlignRef::Edge(edge_from(origin, name, kante)?),
+        AusrichtBezugDto::Flaeche { flaeche } => AlignRef::Face(face_from(origin, name, flaeche)?),
+        AusrichtBezugDto::Fangpunkt { fang } => AlignRef::Snap(snap_from(origin, name, fang)?),
+    })
 }
 
 fn motion_from(origin: &str, name: &str, d: &BewegungDto) -> Result<Motion> {
@@ -4387,6 +4420,24 @@ fn motion_from(origin: &str, name: &str, d: &BewegungDto) -> Result<Motion> {
             space: space_from(*raum),
             position: v(|| tr!("proj-l-position"), *position)?,
         },
+        BewegungDto::Ausrichten {
+            von,
+            nach,
+            umkehren,
+            vierteldrehungen,
+        } => {
+            if *vierteldrehungen > 3 {
+                let value = vierteldrehungen.to_string();
+                let msg = tr!("proj-align-turns", value = value);
+                return Err(feature_corrupt(origin, name, msg));
+            }
+            Motion::Align {
+                from: align_ref_from(origin, name, von)?,
+                to: align_ref_from(origin, name, nach)?,
+                flip: *umkehren,
+                quarter_turns: *vierteldrehungen,
+            }
+        }
     })
 }
 

@@ -2990,6 +2990,19 @@ impl AppState {
         })
     }
 
+    /// Grund, warum sich der Schritt `id` nicht bearbeiten lässt: „Ausrichten“ hat noch kein
+    /// Fenster, und das von „Verschieben“ zeigte falsche Werte.
+    pub(crate) fn step_edit_lock(&self, id: FeatureId) -> Option<String> {
+        let align = self.document.feature(id).is_some_and(|f| {
+            matches!(
+                &f.kind,
+                FeatureKind::MoveBodies(m)
+                    if matches!(m.motion, planora_feature::Motion::Align { .. })
+            )
+        });
+        align.then(|| tr!("align-edit-later"))
+    }
+
     /// Ändert den Schritt „Verschieben“ `id` auf `new` ([`Document::edit_move`]). Der Marker steht
     /// danach hinter dem Schritt. Lässt er sich nicht berechnen, bleibt das Dokument unverändert.
     pub(crate) fn update_move(

@@ -30,13 +30,15 @@ pub(super) struct Editing {
 
 impl MoveDialog {
     /// Fenster „Bearbeiten“ für den Schritt „Verschieben“ `id` (alt oder neu); `None` für andere
-    /// Schritte. Die Ansicht muss den Stand direkt vor dem Schritt zeigen
+    /// Schritte, auch „Ausrichten“. Die Ansicht muss den Stand direkt vor dem Schritt zeigen
     /// ([`AppState::begin_edit_marker`]). Bei der freien Verschiebung stehen die Felder auf 0,
     /// Neues kommt zur gespeicherten Lage dazu (O11).
     pub fn edit(state: &AppState, id: FeatureId) -> Option<MoveDialog> {
         let f = state.document.feature(id)?;
         let (bodies, motion) = match &f.kind {
-            FeatureKind::MoveBodies(m) => (m.bodies.clone(), m.motion.clone()),
+            FeatureKind::MoveBodies(m) if !matches!(m.motion, Motion::Align { .. }) => {
+                (m.bodies.clone(), m.motion.clone())
+            }
             FeatureKind::Move { body, delta } => {
                 let motion = Motion::Translate {
                     space: Space::Component,
@@ -120,6 +122,8 @@ impl MoveDialog {
                 numbers = xyz(position);
                 MoveType::PointToPosition
             }
+            // „Ausrichten“ hat eigene Felder; [`MoveDialog::edit`] weist es vorher ab.
+            Motion::Align { .. } => return,
         };
         let scope = state.document.param_scope();
         for (key, value) in numbers {

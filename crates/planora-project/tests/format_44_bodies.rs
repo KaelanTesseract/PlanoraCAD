@@ -178,6 +178,108 @@ fn every_motion_roundtrips() {
     roundtrip(&d);
 }
 
+/// Kante und ebene Fläche des Quaders `r` als stabile Bezüge.
+fn edge_and_face(d: &Document, r: BodyRef) -> (EdgeRef, FaceRef) {
+    let s = d.body(r).unwrap();
+    let tol = Tolerance::default();
+    let edge = s.edges.iter().next().unwrap().0;
+    let face = s.faces.iter().next().unwrap().0;
+    (
+        EdgeRef::from_edge(s, edge, &tol).unwrap(),
+        FaceRef::from_face(s, face, &tol).unwrap(),
+    )
+}
+
+fn aligned(from: AlignRef, to: AlignRef, flip: bool, quarter_turns: u8) -> Motion {
+    Motion::Align {
+        from,
+        to,
+        flip,
+        quarter_turns,
+    }
+}
+
+/// Jede Art der Auswahl auf beiden Seiten, „Umkehren“ und alle Winkel.
+#[test]
+fn align_roundtrips_in_format_44() {
+    let mut d = Document::new();
+    let a = add_box(&mut d, "A", 0.0);
+    let b = add_box(&mut d, "B", 100.0);
+    let (edge, face) = edge_and_face(&d, a);
+    let point = PointRef::EdgeEnd {
+        edge: edge.clone(),
+        end: true,
+    };
+    let middle = SnapRef::Face {
+        face: face.clone(),
+        at: FaceAt::Center,
+    };
+    let from = [
+        AlignRef::Point(point),
+        AlignRef::Edge(edge),
+        AlignRef::Face(face),
+        AlignRef::Snap(middle),
+    ];
+    let (edge, face) = edge_and_face(&d, b);
+    let to = [
+        AlignRef::Point(PointRef::Origin),
+        AlignRef::Edge(edge),
+        AlignRef::Face(face),
+        AlignRef::Snap(SnapRef::Point(PointRef::Origin)),
+    ];
+    let mut body_now = a;
+    for (i, from) in from.iter().enumerate() {
+        for (j, to) in to.iter().enumerate() {
+            let motion = aligned(from.clone(), to.clone(), i % 2 == 0, j as u8);
+            let id = d
+                .add_feature(format!("Ausrichten {i} {j}"), moved(&[body_now], motion))
+                .unwrap();
+            assert_eq!(d.feature(id).unwrap().status, FeatureStatus::Ok, "{i} {j}");
+            body_now = body(id);
+        }
+    }
+    let text = roundtrip(&d);
+    assert!(text.contains("ausrichten"));
+    // Nach dem Laden liegt der Körper an derselben Stelle.
+    let back = Document::from_snapshot(decode_version(&text, "v").unwrap(), 0.05).unwrap();
+    let points = |d: &Document| -> Vec<DVec3> {
+        let s = d.body(body_now).unwrap();
+        s.vertices.iter().map(|(_, v)| v.point).collect()
+    };
+    for (p, q) in points(&d).into_iter().zip(points(&back)) {
+        assert!(p.distance(q) < 1e-9, "{p} {q}");
+    }
+}
+
+/// Mehr als drei Vierteldrehungen zählen modulo 4 und werden so gespeichert; in einer Datei sind
+/// sie ein Fehler.
+#[test]
+fn quarter_turns_above_three() {
+    let mut d = Document::new();
+    let a = add_box(&mut d, "A", 0.0);
+    let origin = || AlignRef::Point(PointRef::Origin);
+    d.add_feature(
+        "Ausrichten 1",
+        moved(&[a], aligned(origin(), origin(), false, 7)),
+    )
+    .unwrap();
+    let text = encode_version(&d.snapshot()).unwrap();
+    let mut v = value(&text);
+    assert_eq!(*field(&mut v, "vierteldrehungen").unwrap(), 3);
+    decode_version(&text, "v").unwrap();
+    for (turns, own_message) in [(4, true), (255, true), (256, false), (-1, false)] {
+        *field(&mut v, "vierteldrehungen").unwrap() = turns.into();
+        match decode_version(&v.to_string(), "v") {
+            Err(ProjectError::Corrupt { msg, .. }) if own_message => {
+                let want = tr!("proj-align-turns", value = turns.to_string());
+                assert!(msg.contains(&want), "{msg}");
+            }
+            Err(ProjectError::Corrupt { .. }) => {}
+            other => panic!("{turns}: {other:?}"),
+        }
+    }
+}
+
 #[test]
 fn copies_and_removals_roundtrip() {
     let mut d = Document::new();
@@ -193,7 +295,7 @@ fn copies_and_removals_roundtrip() {
     assert!(text.contains("koerper_entfernen"));
 }
 
-/// Ein Dokument mit genau einem neuen Schritt; `which`: verschieben, kopieren, entfernen.
+/// Ein Dokument mit genau einem neuen Schritt; `which`: verschieben, kopieren, entfernen, ausrichten.
 fn with_step(which: usize) -> Document {
     let mut d = Document::new();
     let a = add_box(&mut d, "A", 0.0);
@@ -207,6 +309,12 @@ fn with_step(which: usize) -> Document {
         }
         1 => {
             d.add_body_copy("Körper kopieren/einfügen 1", &[a]).unwrap();
+        }
+        3 => {
+            let (edge, _) = edge_and_face(&d, a);
+            let to = AlignRef::Point(PointRef::Origin);
+            let motion = aligned(AlignRef::Edge(edge), to, true, 2);
+            d.add_feature("Ausrichten 1", moved(&[a], motion)).unwrap();
         }
         _ => {
             d.add_feature("Entfernen", FeatureKind::RemoveBody { body: a })
@@ -252,7 +360,7 @@ fn documents_without_new_steps_stay_byte_identical() {
 
 #[test]
 fn format_43_with_a_new_step_is_rejected() {
-    for which in 0..3 {
+    for which in 0..4 {
         let mut v = value(&text_with_step(which));
         for format in [43, 1] {
             v["format"] = format.into();
@@ -322,6 +430,12 @@ fn non_finite_and_empty_values_are_rejected() {
     rejected(0, "drehung", json!([0.0, 0.0, 0.0, 1.000002]));
     rejected(0, "drehung", json!([0.0, 0.0, 0.0, 0.999998]));
     rejected(0, "versatz", json!([1e300, 0.0, 0.0]));
+    for side in ["von", "nach"] {
+        rejected(3, side, Value::Null);
+        rejected(3, side, json!({ "typ": "unbekannt" }));
+    }
+    rejected(3, "umkehren", json!(1));
+    rejected(3, "vierteldrehungen", json!(1.5));
     // Eine nicht endliche Zahl lässt sich in JSON nur als Überlauf schreiben.
     let text = text_with_step(0);
     for (from, to) in [

@@ -7,6 +7,7 @@ use planora_i18n::tr;
 use planora_kernel::{Solid, Surface};
 use planora_math::{DMat4, DQuat, DVec3, Tolerance};
 
+use crate::align::{AlignRef, align_frame, align_matrix, check_align_sides};
 use crate::axes::AxisEdgeRef;
 use crate::compute::{in_range, selected_profiles, visible_body};
 use crate::error::FeatureError;
@@ -70,6 +71,15 @@ pub enum Motion {
         point: SnapRef,
         space: Space,
         position: DVec3,
+    },
+    /// „Ausrichten“: „Von“ am bewegten Körper wird auf „Nach“ gelegt (siehe [`crate::align`]).
+    Align {
+        from: AlignRef,
+        to: AlignRef,
+        /// „Umkehren“: 180° um die X-Richtung.
+        flip: bool,
+        /// „Winkel“: je −90° um die Achse.
+        quarter_turns: u8,
     },
 }
 
@@ -158,13 +168,8 @@ fn direction(
     resolve_dir(doc, dir, solids, tol)
 }
 
-/// Lage eines Fangpunkts; bei fehlenden Punkten, Kurven und Profilen nennt der Fehler die Skizze.
-fn snap_point(
-    doc: &Document,
-    snap: &SnapRef,
-    solids: &[&Solid],
-    tol: &Tolerance,
-) -> Result<DVec3, FeatureError> {
+/// Fehlt der Punkt, die Kurve oder das Profil einer Skizze, nennt der Fehler die Skizze.
+pub(crate) fn check_snap(doc: &Document, snap: &SnapRef) -> Result<(), FeatureError> {
     match snap {
         SnapRef::Point(PointRef::SketchPoint { sketch, point })
             if computed_sketch(doc, *sketch)?.point_xyz(*point).is_err() =>
@@ -190,6 +195,17 @@ fn snap_point(
         }
         SnapRef::Point(_) | SnapRef::Curve { .. } | SnapRef::Face { .. } => {}
     }
+    Ok(())
+}
+
+/// Lage eines Fangpunkts; Fehler wie bei [`check_snap`].
+fn snap_point(
+    doc: &Document,
+    snap: &SnapRef,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<DVec3, FeatureError> {
+    check_snap(doc, snap)?;
     let p = snap_origin(doc, snap, solids, tol)?;
     if p.is_finite() {
         Ok(p)
@@ -255,6 +271,16 @@ impl Motion {
                 let a = snap_point(doc, point, solids, tol)?;
                 DMat4::from_translation(*position - a)
             }
+            Motion::Align {
+                from,
+                to,
+                flip,
+                quarter_turns,
+            } => {
+                let a = align_frame(doc, from, solids, tol)?;
+                let b = align_frame(doc, to, solids, tol)?;
+                align_matrix(&a, &b, *flip, *quarter_turns)
+            }
         };
         finite(m.is_finite())?;
         Ok(m)
@@ -272,6 +298,10 @@ impl Motion {
                 to.dependencies(&mut out);
             }
             Motion::PointToPosition { point, .. } => point.dependencies(&mut out),
+            Motion::Align { from, to, .. } => {
+                from.dependencies(&mut out);
+                to.dependencies(&mut out);
+            }
         }
         out
     }
@@ -288,7 +318,7 @@ impl BodyMove {
             Motion::Translate { delta, .. } => delta.to_array(),
             Motion::Along { distance, .. } => [*distance, 0.0, 0.0],
             Motion::PointToPosition { position, .. } => position.to_array(),
-            Motion::Rotate { .. } | Motion::PointToPoint { .. } => [0.0; 3],
+            Motion::Rotate { .. } | Motion::PointToPoint { .. } | Motion::Align { .. } => [0.0; 3],
         };
         if lengths.into_iter().all(in_range) {
             Ok(())
@@ -318,8 +348,18 @@ impl BodyMove {
                 name = doc.body_display_name(*r).unwrap_or_default()
             )));
         }
-        let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
-        let matrix = self.motion.matrix(doc, &solids, &doc.kernel.tolerance)?;
+        let tol = &doc.kernel.tolerance;
+        let (refs, solids): (Vec<BodyRef>, Vec<&Solid>) = visible
+            .iter()
+            .filter_map(|r| Some((*r, doc.body(*r)?)))
+            .unzip();
+        if let Motion::Align { from, to, .. } = &self.motion {
+            let moved: Vec<usize> = (0..refs.len())
+                .filter(|i| self.bodies.contains(&refs[*i]))
+                .collect();
+            check_align_sides(from, to, &solids, &moved, tol)?;
+        }
+        let matrix = self.motion.matrix(doc, &solids, tol)?;
         bodies
             .into_iter()
             .map(|s| {

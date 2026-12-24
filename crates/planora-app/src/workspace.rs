@@ -1266,6 +1266,10 @@ impl DocTab {
     /// Wie [`Self::open_edit`]; `dir` ist der zuletzt benutzte Ordner der Austauschfenster
     /// (wie beim Einfügen), sonst der Standardordner.
     pub fn open_edit_in(&mut self, id: FeatureId, dir: Option<std::path::PathBuf>) {
+        if let Some(why) = self.state.step_edit_lock(id) {
+            self.state.message = Some(why);
+            return;
+        }
         if self.state.is_canvas(id) {
             // „Leinwand bearbeiten“: gesperrt, solange eine Skizze offen ist.
             if let Some(why) = self.state.canvas_lock() {

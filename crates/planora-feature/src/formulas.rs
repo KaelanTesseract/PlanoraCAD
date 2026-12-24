@@ -175,7 +175,7 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
             Motion::Translate { .. } | Motion::PointToPosition { .. } => vec![X, Y, Z],
             Motion::Along { .. } => vec![Abstand],
             Motion::Rotate { .. } => vec![Winkel],
-            Motion::Free { .. } | Motion::PointToPoint { .. } => Vec::new(),
+            Motion::Free { .. } | Motion::PointToPoint { .. } | Motion::Align { .. } => Vec::new(),
         },
         // Die Drehung bleibt ein Ziehfeld (P10); nur ihre Winkel aus den Optionen (TP 5b) sind
         // Formelfelder.

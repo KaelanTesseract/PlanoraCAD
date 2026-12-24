@@ -8,6 +8,7 @@
 //! verloren markiert (Rolle mit [`DROPPED_PREFIX`]) und das spätere Feature meldet einen Fehler
 //! (Spec: nie still eine andere Fläche). Rückgängig stellt den alten Bezug über das Bild her.
 
+use crate::align::AlignRef;
 use crate::axes::{AxisDef, AxisEdgeRef};
 use crate::model::{CopySource, Document, FeatureId, FeatureKind, IncludeRef, VertexRef};
 use crate::placement::{LineRef, Motion};
@@ -299,6 +300,16 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
                 snap(to, out);
             }
             Motion::PointToPosition { point, .. } => snap(point, out),
+            Motion::Align { from, to, .. } => {
+                for r in [from, to] {
+                    match r {
+                        AlignRef::Point(p) => point(p, out),
+                        AlignRef::Edge(e) => edge(e, out),
+                        AlignRef::Face(f) => out(f),
+                        AlignRef::Snap(s) => snap(s, out),
+                    }
+                }
+            }
         },
         FeatureKind::Canvas(c) => {
             if let crate::canvas::CanvasBase::Face(r) = &mut c.base {

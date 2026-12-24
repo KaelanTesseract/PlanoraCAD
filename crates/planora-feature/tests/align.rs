@@ -1,0 +1,729 @@
+//! „Ausrichten“ rechnen (TP 9 E2). Die Tests `row_…` sind die Belegtabelle zu O17/O18 der
+//! Fusion-Messung, Zeile für Zeile mit denselben Maßen.
+
+use planora_feature::planes::PointRef;
+use planora_feature::ucs::{FaceAt, SnapRef};
+use planora_feature::*;
+use planora_i18n::tr;
+use planora_kernel::{Curve, Solid, Surface};
+use planora_math::{DMat3, DMat4, DQuat, DVec3, Frame, Tolerance};
+use planora_sketch::{Sketch, plane_of_face};
+
+/// Genauigkeit der Lagen in mm.
+const EPS: f64 = 1e-6;
+
+fn v(x: f64, y: f64, z: f64) -> DVec3 {
+    DVec3::new(x, y, z)
+}
+
+fn body(feature: FeatureId) -> BodyRef {
+    BodyRef { feature, index: 0 }
+}
+
+/// Testkörper der Messung: A, B, L, Z und Z2 (Achse +Y durch (140, ·, 60)).
+struct Bodies {
+    d: Document,
+    a: BodyRef,
+    b: BodyRef,
+    l: BodyRef,
+    z: BodyRef,
+    z2: BodyRef,
+}
+
+fn add_box(d: &mut Document, name: &str, lo: DVec3, size: DVec3) -> BodyRef {
+    let kind = FeatureKind::Box { size, origin: lo };
+    body(d.add_feature(name, kind).unwrap())
+}
+
+/// L-Teil als Extrusion eines L in der XY-Ebene: 50 × 30, Schenkel 15 und 20 breit, 20 hoch.
+/// Die Kante vorn oben läuft dabei nach +X, wie in der Messung („Z Kreis → L Kante“: Achse +X).
+fn add_l(d: &mut Document) -> BodyRef {
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze1", Tolerance::default());
+    let outline = [
+        (130.0, 0.0),
+        (180.0, 0.0),
+        (180.0, 15.0),
+        (150.0, 15.0),
+        (150.0, 30.0),
+        (130.0, 30.0),
+    ]
+    .map(|(x, y)| sk.add_point(x, y).unwrap());
+    for (i, p) in outline.iter().enumerate() {
+        sk.add_line(*p, outline[(i + 1) % outline.len()]).unwrap();
+    }
+    let profiles = ProfileSel::Refs(sk.profiles().refs);
+    let sketch = SketchFeature {
+        sketch: sk,
+        plane: SketchPlane::Standard(StandardPlane::XY),
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    };
+    let sketch = d
+        .add_feature("Skizze1", FeatureKind::Sketch(sketch))
+        .unwrap();
+    let extrude = FeatureKind::Extrude {
+        sketch,
+        profiles,
+        height: 20.0,
+        taper: 0.0,
+        options: None,
+    };
+    body(d.add_feature("L-Teil", extrude).unwrap())
+}
+
+/// Die Körper der Belegtabelle; B ist `b_height` hoch.
+fn bodies_with(b_height: f64) -> Bodies {
+    let mut d = Document::new();
+    let a = add_box(&mut d, "A", DVec3::ZERO, v(40.0, 30.0, 20.0));
+    let b = add_box(&mut d, "B", v(80.0, 0.0, 0.0), v(30.0, 30.0, b_height));
+    let l = add_l(&mut d);
+    let cylinder = |origin| FeatureKind::Cylinder {
+        radius: 10.0,
+        height: 30.0,
+        origin,
+    };
+    let z = body(d.add_feature("Z", cylinder(v(20.0, 80.0, 0.0))).unwrap());
+    let upright = body(d.add_feature("Z2", cylinder(DVec3::ZERO)).unwrap());
+    let lie = Motion::Free {
+        rotation: DQuat::from_rotation_x(-std::f64::consts::FRAC_PI_2),
+        translation: v(140.0, 0.0, 60.0),
+    };
+    let z2 = body(d.add_feature("Z2 legen", moved(upright, lie)).unwrap());
+    let all = Bodies { d, a, b, l, z, z2 };
+    assert_box(all.box_of(l), v(130.0, 0.0, 0.0), v(180.0, 30.0, 20.0));
+    all
+}
+
+fn bodies() -> Bodies {
+    bodies_with(50.0)
+}
+
+fn moved(b: BodyRef, motion: Motion) -> FeatureKind {
+    FeatureKind::MoveBodies(BodyMove {
+        bodies: vec![b],
+        motion,
+    })
+}
+
+fn aligned(from: AlignRef, to: AlignRef, flip: bool, quarter_turns: u8) -> Motion {
+    Motion::Align {
+        from,
+        to,
+        flip,
+        quarter_turns,
+    }
+}
+
+fn invalid(text: String) -> String {
+    FeatureError::InvalidInput(text).to_string()
+}
+
+/// Hüllbox der Ecken.
+fn corners(s: &Solid) -> (DVec3, DVec3) {
+    s.vertices.iter().fold(
+        (DVec3::INFINITY, DVec3::NEG_INFINITY),
+        |(lo, hi), (_, x)| (lo.min(x.point), hi.max(x.point)),
+    )
+}
+
+#[track_caller]
+fn assert_box(got: (DVec3, DVec3), lo: DVec3, hi: DVec3) {
+    let near = got.0.distance(lo) < EPS && got.1.distance(hi) < EPS;
+    assert!(near, "{} – {}, erwartet {lo} – {hi}", got.0, got.1);
+}
+
+#[track_caller]
+fn assert_at(got: DVec3, want: DVec3) {
+    assert!(got.distance(want) < EPS, "{got}, erwartet {want}");
+}
+
+impl Bodies {
+    fn solid(&self, r: BodyRef) -> &Solid {
+        self.d.body(r).unwrap()
+    }
+
+    fn box_of(&self, r: BodyRef) -> (DVec3, DVec3) {
+        corners(self.solid(r))
+    }
+
+    /// Ebene Fläche mit Außennormale `n`, am weitesten außen.
+    fn face_ref(&self, r: BodyRef, n: DVec3) -> FaceRef {
+        let s = self.solid(r);
+        let (id, _) = s
+            .faces
+            .iter()
+            .filter_map(|(id, _)| Some((id, plane_of_face(s, id)?)))
+            .filter(|(_, f)| f.z.distance(n) < 1e-9)
+            .max_by(|(_, f), (_, g)| f.origin.dot(n).total_cmp(&g.origin.dot(n)))
+            .expect("Fläche fehlt");
+        FaceRef::from_face(s, id, &Tolerance::default()).unwrap()
+    }
+
+    fn face(&self, r: BodyRef, n: DVec3) -> AlignRef {
+        AlignRef::Face(self.face_ref(r, n))
+    }
+
+    fn mantle(&self, r: BodyRef) -> AlignRef {
+        let s = self.solid(r);
+        let is_mantle = |f: &Surface| matches!(f, Surface::Cylinder { .. });
+        let (id, _) = s.faces.iter().find(|(_, f)| is_mantle(&f.surface)).unwrap();
+        AlignRef::Face(FaceRef::from_face(s, id, &Tolerance::default()).unwrap())
+    }
+
+    fn middle(&self, r: BodyRef, n: DVec3) -> AlignRef {
+        AlignRef::Snap(SnapRef::Face {
+            face: self.face_ref(r, n),
+            at: FaceAt::Center,
+        })
+    }
+
+    /// Gerade Kante von `p` nach `q`, in dieser Richtung des Kernels.
+    fn edge(&self, r: BodyRef, p: DVec3, q: DVec3) -> AlignRef {
+        let s = self.solid(r);
+        let (id, _) = s
+            .edges
+            .iter()
+            .find(|(_, e)| {
+                s.vertices[e.start].point.distance(p) < EPS
+                    && s.vertices[e.end].point.distance(q) < EPS
+            })
+            .unwrap_or_else(|| {
+                let all: Vec<_> = s
+                    .edges
+                    .iter()
+                    .map(|(_, e)| (s.vertices[e.start].point, s.vertices[e.end].point))
+                    .collect();
+                panic!("Kante {p} → {q} fehlt: {all:?}")
+            });
+        AlignRef::Edge(EdgeRef::from_edge(s, id, &Tolerance::default()).unwrap())
+    }
+
+    /// Runde Kante mit der Mitte `c`.
+    fn circle(&self, r: BodyRef, c: DVec3) -> AlignRef {
+        let s = self.solid(r);
+        let (id, _) = s
+            .edges
+            .iter()
+            .find(|(_, e)| {
+                matches!(&e.curve, Curve::Circle { frame, .. } if frame.origin.distance(c) < EPS)
+            })
+            .expect("Kreis fehlt");
+        AlignRef::Edge(EdgeRef::from_edge(s, id, &Tolerance::default()).unwrap())
+    }
+
+    fn corner(&self, r: BodyRef, p: DVec3) -> AlignRef {
+        let s = self.solid(r);
+        let (id, e) = s
+            .edges
+            .iter()
+            .find(|(_, e)| {
+                s.vertices[e.start].point.distance(p) < EPS
+                    || s.vertices[e.end].point.distance(p) < EPS
+            })
+            .expect("Ecke fehlt");
+        AlignRef::Point(PointRef::EdgeEnd {
+            edge: EdgeRef::from_edge(s, id, &Tolerance::default()).unwrap(),
+            end: s.vertices[e.end].point.distance(p) < EPS,
+        })
+    }
+
+    /// „L Kante“ der Messung: vorn oben.
+    fn l_edge(&self) -> AlignRef {
+        self.edge(self.l, v(130.0, 0.0, 20.0), v(180.0, 0.0, 20.0))
+    }
+
+    fn l_corner(&self) -> AlignRef {
+        self.corner(self.l, v(180.0, 0.0, 20.0))
+    }
+
+    /// „A senkrechte Kante“ bei (40, 0).
+    fn a_edge(&self) -> AlignRef {
+        self.edge(self.a, v(40.0, 0.0, 0.0), v(40.0, 0.0, 20.0))
+    }
+
+    fn align(&mut self, b: BodyRef, m: Motion) -> FeatureId {
+        self.d.add_feature("Ausrichten1", moved(b, m)).unwrap()
+    }
+
+    /// Fehlertext, wenn der Schritt nicht rechnet.
+    fn rejects(&mut self, b: BodyRef, m: Motion) -> Option<String> {
+        let id = self.align(b, m);
+        let error = self.error(id);
+        self.d.delete(id).unwrap();
+        error
+    }
+
+    fn error(&self, id: FeatureId) -> Option<String> {
+        match &self.d.feature(id).unwrap().status {
+            FeatureStatus::Error(e) => Some(e.clone()),
+            _ => None,
+        }
+    }
+
+    /// Hüllbox von `b` nach dem Schritt.
+    #[track_caller]
+    fn after(&self, b: BodyRef, m: Motion) -> (DVec3, DVec3) {
+        let mut d = Document::from_snapshot(self.d.snapshot(), 0.05).unwrap();
+        let id = d.add_feature("Ausrichten1", moved(b, m)).unwrap();
+        assert_eq!(d.feature(id).unwrap().status, FeatureStatus::Ok);
+        corners(d.body(body(id)).unwrap())
+    }
+
+    fn matrix(&self, m: &Motion) -> DMat4 {
+        let solids: Vec<&Solid> = [self.a, self.b, self.l, self.z, self.z2]
+            .into_iter()
+            .map(|r| self.solid(r))
+            .collect();
+        m.matrix(&self.d, &solids, &Tolerance::default()).unwrap()
+    }
+}
+
+// ---- Belegtabelle ------------------------------------------------------------------------
+
+/// Die gemessenen Boxen sind in Y nur 30 mm lang; das passt nur zum 30 mm hohen B aus Abschnitt 5,
+/// nicht zu 50 mm. Mit 50 mm ergibt dieselbe Regel in Y 50 statt 30.
+#[test]
+fn row_01_b_front_on_a_top() {
+    for (height, turned) in [(30.0, 30.0), (50.0, 50.0)] {
+        let s = bodies_with(height);
+        let m = |flip| aligned(s.face(s.b, -DVec3::Y), s.face(s.a, DVec3::Z), flip, 0);
+        assert_box(
+            s.after(s.b, m(false)),
+            v(80.0, 0.0, -10.0),
+            v(110.0, turned, 20.0),
+        );
+        assert_box(
+            s.after(s.b, m(true)),
+            v(80.0, -turned, 20.0),
+            v(110.0, 0.0, 50.0),
+        );
+    }
+}
+
+#[test]
+fn row_02_l_front_on_a_right_side() {
+    let s = bodies();
+    let m = aligned(s.face(s.l, -DVec3::Y), s.face(s.a, DVec3::X), false, 0);
+    assert_box(s.after(s.l, m), v(10.0, 0.0, 0.0), v(40.0, 50.0, 20.0));
+}
+
+#[test]
+fn row_03_l_corner_on_a_corner() {
+    let s = bodies();
+    let m = |flip, turns| aligned(s.l_corner(), s.corner(s.a, v(0.0, 0.0, 20.0)), flip, turns);
+    assert_box(
+        s.after(s.l, m(false, 0)),
+        v(-50.0, 0.0, 0.0),
+        v(0.0, 30.0, 20.0),
+    );
+    assert_box(
+        s.after(s.l, m(true, 0)),
+        v(-50.0, -30.0, 20.0),
+        v(0.0, 0.0, 40.0),
+    );
+    assert_box(
+        s.after(s.l, m(false, 1)),
+        v(0.0, 0.0, 0.0),
+        v(30.0, 50.0, 20.0),
+    );
+}
+
+#[test]
+fn row_04_l_edge_on_a_upright_edge() {
+    let s = bodies();
+    let m = aligned(s.l_edge(), s.a_edge(), false, 0);
+    assert_at(
+        s.matrix(&m).transform_point3(v(155.0, 0.0, 20.0)),
+        v(40.0, 0.0, 20.0),
+    );
+    assert_box(s.after(s.l, m), v(40.0, 0.0, -5.0), v(60.0, 30.0, 45.0));
+}
+
+#[test]
+fn row_05_l_face_middle_on_a_top_middle() {
+    let s = bodies();
+    let m = aligned(s.middle(s.l, DVec3::Z), s.middle(s.a, DVec3::Z), false, 0);
+    assert_box(s.after(s.l, m), v(-5.0, 0.0, 0.0), v(45.0, 30.0, 20.0));
+}
+
+#[test]
+fn row_06_z_circle_on_z2_circle() {
+    let s = bodies();
+    let from = s.circle(s.z, v(20.0, 80.0, 30.0));
+    let m = aligned(from, s.circle(s.z2, v(140.0, 0.0, 60.0)), false, 0);
+    s.after(s.z, m.clone());
+    let m = s.matrix(&m);
+    assert_at(m.transform_point3(v(20.0, 80.0, 30.0)), v(140.0, 0.0, 60.0));
+    assert_at(m.transform_vector3(DVec3::Z), DVec3::Y);
+}
+
+#[test]
+fn row_07_z_mantle_on_z2_mantle() {
+    let s = bodies();
+    let m = s.matrix(&aligned(s.mantle(s.z), s.mantle(s.z2), false, 0));
+    // Der Achsursprung von Z ist die Mitte des Bodens; sein Y bleibt 80.
+    assert_at(m.transform_point3(v(20.0, 80.0, 0.0)), v(140.0, 80.0, 60.0));
+    assert_at(m.transform_vector3(DVec3::Z), DVec3::Y);
+}
+
+#[test]
+fn row_08_l_edge_on_a_top() {
+    let s = bodies();
+    let m = aligned(s.l_edge(), s.face(s.a, DVec3::Z), false, 0);
+    let matrix = s.matrix(&m);
+    assert_at(matrix.transform_vector3(DVec3::X), DVec3::Z);
+    assert_at(
+        matrix.transform_point3(v(155.0, 0.0, 20.0)),
+        v(155.0, 0.0, 20.0),
+    );
+    assert_box(s.after(s.l, m), v(155.0, 0.0, -5.0), v(175.0, 30.0, 45.0));
+}
+
+/// Gemessen: keine Bewegung. Die Regel „Linie als Ziel: Ursprung auf die Gerade“ (O18) schiebt den
+/// Ursprung der Fläche dagegen auf die Kante.
+#[test]
+#[ignore = "Messung und Regel O18 widersprechen sich (Fläche auf Linie), Entscheidung offen"]
+fn row_09_l_top_on_a_upright_edge() {
+    let s = bodies();
+    let m = aligned(s.face(s.l, DVec3::Z), s.a_edge(), false, 0);
+    assert_box(s.after(s.l, m), v(130.0, 0.0, 0.0), v(180.0, 30.0, 20.0));
+}
+
+#[test]
+fn row_10_l_corner_on_a_upright_edge() {
+    let s = bodies();
+    let m = aligned(s.l_corner(), s.a_edge(), false, 0);
+    assert_at(
+        s.matrix(&m).transform_point3(v(180.0, 0.0, 20.0)),
+        v(40.0, 0.0, 20.0),
+    );
+    assert_box(s.after(s.l, m), v(-10.0, 0.0, 0.0), v(40.0, 30.0, 20.0));
+}
+
+#[test]
+fn row_11_l_corner_on_a_front() {
+    let s = bodies();
+    let m = aligned(s.l_corner(), s.face(s.a, -DVec3::Y), false, 0);
+    assert_at(s.matrix(&m).transform_vector3(DVec3::Z), -DVec3::Y);
+    assert_box(s.after(s.l, m), v(130.0, 0.0, 20.0), v(180.0, 20.0, 50.0));
+}
+
+#[test]
+fn row_12_l_corner_on_z2_circle() {
+    let s = bodies();
+    let m = aligned(s.l_corner(), s.circle(s.z2, v(140.0, 0.0, 60.0)), false, 0);
+    let matrix = s.matrix(&m);
+    assert_at(
+        matrix.transform_point3(v(180.0, 0.0, 20.0)),
+        v(140.0, 0.0, 60.0),
+    );
+    assert_at(matrix.transform_vector3(DVec3::Z), DVec3::Y);
+    assert_box(s.after(s.l, m), v(90.0, -20.0, 30.0), v(140.0, 0.0, 60.0));
+}
+
+#[test]
+fn row_13_z_circle_on_l_edge() {
+    let s = bodies();
+    let m = s.matrix(&aligned(
+        s.circle(s.z, v(20.0, 80.0, 30.0)),
+        s.l_edge(),
+        false,
+        0,
+    ));
+    assert_at(m.transform_point3(v(20.0, 80.0, 30.0)), v(20.0, 0.0, 20.0));
+    assert_at(m.transform_vector3(DVec3::Z), DVec3::X);
+}
+
+#[test]
+fn row_14_z2_circle_on_a_top() {
+    let s = bodies();
+    let from = s.circle(s.z2, v(140.0, 0.0, 60.0));
+    let m = s.matrix(&aligned(from, s.face(s.a, DVec3::Z), false, 0));
+    assert_at(m.transform_point3(v(140.0, 0.0, 60.0)), v(140.0, 0.0, 20.0));
+    assert_at(m.transform_vector3(DVec3::Y), DVec3::Z);
+}
+
+#[test]
+fn row_15_l_edge_on_a_corner() {
+    let s = bodies();
+    let m = aligned(s.l_edge(), s.corner(s.a, v(0.0, 0.0, 20.0)), false, 0);
+    assert_box(s.after(s.l, m), v(0.0, 0.0, -5.0), v(20.0, 30.0, 45.0));
+}
+
+#[test]
+fn row_16_l_top_on_b_corner() {
+    let s = bodies();
+    let m = aligned(
+        s.face(s.l, DVec3::Z),
+        s.corner(s.b, v(80.0, 0.0, 50.0)),
+        false,
+        0,
+    );
+    assert_box(s.after(s.l, m), v(130.0, 0.0, 30.0), v(180.0, 30.0, 50.0));
+}
+
+// ---- Umkehren, Winkel, Sonderfälle --------------------------------------------------------
+
+/// Lage mit der Achse `z`; X nach F8.
+fn frame(kind: AlignKind, origin: DVec3, z: DVec3) -> AlignFrame {
+    AlignFrame::new(origin, z, kind, &Tolerance::default()).unwrap()
+}
+
+#[test]
+fn the_x_direction_is_world_x_or_z() {
+    let x = |z| frame(AlignKind::Plane, DVec3::ZERO, z).x;
+    assert_at(x(DVec3::Z), DVec3::X);
+    assert_at(x(-DVec3::Y), DVec3::X);
+    assert_at(x(DVec3::X), DVec3::Z);
+    assert_at(x(-DVec3::X), DVec3::Z);
+    assert_at(x(v(1.0, 0.0, 1.0)), v(1.0, 0.0, -1.0).normalize());
+    // Fast genau X: weiter ein rechtwinkliger Einheitsvektor.
+    for tilt in [1e-15, 1e-10, 1e-8, 1e-5] {
+        let f = frame(AlignKind::Plane, DVec3::ZERO, v(1.0, tilt, 0.0));
+        assert!(
+            (f.x.length() - 1.0).abs() < 1e-12 && f.x.dot(f.z).abs() < 1e-12,
+            "{tilt}"
+        );
+    }
+    let tol = Tolerance::default();
+    for z in [DVec3::ZERO, DVec3::NAN, DVec3::INFINITY] {
+        assert!(AlignFrame::new(DVec3::ZERO, z, AlignKind::Line, &tol).is_err());
+    }
+    assert!(AlignFrame::new(DVec3::NAN, DVec3::Z, AlignKind::Line, &tol).is_err());
+}
+
+#[test]
+fn flip_turns_about_x() {
+    let from = frame(AlignKind::Point, v(1.0, 2.0, 3.0), DVec3::Z);
+    let to = frame(AlignKind::Point, v(5.0, 5.0, 5.0), DVec3::Z);
+    let m = align_matrix(&from, &to, true, 0);
+    assert_at(m.transform_point3(from.origin), to.origin);
+    assert_at(m.transform_vector3(DVec3::X), DVec3::X);
+    assert_at(m.transform_vector3(DVec3::Y), -DVec3::Y);
+    assert_at(m.transform_vector3(DVec3::Z), -DVec3::Z);
+}
+
+#[test]
+fn each_click_turns_minus_ninety_degrees() {
+    for kind in [AlignKind::Point, AlignKind::Snap] {
+        let from = frame(kind, v(1.0, 2.0, 3.0), DVec3::Z);
+        let to = frame(kind, v(5.0, 5.0, 5.0), DVec3::Z);
+        let want = [DVec3::X, -DVec3::Y, -DVec3::X, DVec3::Y];
+        for turns in 0..=u8::MAX {
+            let m = align_matrix(&from, &to, false, turns);
+            assert_at(m.transform_vector3(DVec3::X), want[usize::from(turns % 4)]);
+            assert_at(m.transform_vector3(DVec3::Z), DVec3::Z);
+            assert_at(m.transform_point3(from.origin), to.origin);
+        }
+    }
+}
+
+#[test]
+fn the_angle_exists_only_for_equal_points() {
+    use AlignKind::{Axis, Circle, Line, Plane, Point, Snap};
+    let all = [Point, Line, Plane, Circle, Axis, Snap];
+    for a in all {
+        for b in all {
+            let want = a == b && matches!(a, Point | Snap);
+            assert_eq!(angle_allowed(a, b), want, "{a:?} {b:?}");
+            // Ohne „Winkel“ zählt eine gespeicherte Zahl nicht.
+            let from = frame(a, v(1.0, 2.0, 3.0), DVec3::Y);
+            let to = frame(b, v(4.0, 4.0, 4.0), DVec3::Z);
+            let same = align_matrix(&from, &to, false, 1)
+                .abs_diff_eq(align_matrix(&from, &to, false, 0), 1e-9);
+            assert_eq!(same, !want, "{a:?} {b:?}");
+        }
+    }
+}
+
+#[test]
+fn opposite_axes_turn_about_x() {
+    // Quer zu Z und Y liegt Welt-X, quer zu X liegt Welt-Z.
+    for (z, x) in [
+        (DVec3::Z, DVec3::X),
+        (DVec3::Y, DVec3::X),
+        (DVec3::X, DVec3::Z),
+    ] {
+        let from = frame(AlignKind::Plane, v(1.0, 2.0, 3.0), z);
+        let to = frame(AlignKind::Plane, v(1.0, 2.0, 3.0), -z);
+        let m = align_matrix(&from, &to, false, 0);
+        assert_at(m.transform_vector3(z), -z);
+        assert_at(m.transform_vector3(x), x);
+        // Umgekehrt steht der Körper wieder wie vorher.
+        assert!(align_matrix(&from, &to, true, 0).abs_diff_eq(DMat4::IDENTITY, 1e-9));
+    }
+}
+
+#[test]
+fn snap_on_snap_also_aligns_x() {
+    let from = frame(AlignKind::Snap, v(1.0, 2.0, 3.0), DVec3::X);
+    let to = frame(AlignKind::Snap, v(9.0, 8.0, 7.0), DVec3::Y);
+    let m = align_matrix(&from, &to, false, 0);
+    assert_at(m.transform_point3(from.origin), to.origin);
+    assert_at(m.transform_vector3(from.z), to.z);
+    assert_at(m.transform_vector3(from.x), to.x);
+}
+
+/// Alle Paare, auch entartete Achsen und zusammenfallende Punkte: endlich, starr, Achsen
+/// gleichgerichtet (umgekehrt: gegensinnig).
+#[test]
+fn every_pair_is_rigid() {
+    use AlignKind::{Axis, Circle, Line, Plane, Point, Snap};
+    let kinds = [Point, Line, Plane, Circle, Axis, Snap];
+    let axes = [
+        DVec3::X,
+        -DVec3::X,
+        DVec3::Y,
+        DVec3::Z,
+        -DVec3::Z,
+        v(1.0, 2.0, -3.0),
+        v(-1.0, -2.0, 3.0),
+        v(1.0, 1e-9, 0.0),
+        v(-1.0, 1e-7, 1e-7),
+        v(-1.0, 1e-10, 0.0),
+    ];
+    for a in kinds {
+        for b in kinds {
+            for za in axes {
+                for zb in axes {
+                    for (flip, turns) in [(false, 0), (true, 0), (false, 3), (true, 7)] {
+                        for target in [v(1.0, 2.0, 3.0), v(-40.0, 7.0, 0.5)] {
+                            let from = frame(a, v(1.0, 2.0, 3.0), za);
+                            let to = frame(b, target, zb);
+                            let m = align_matrix(&from, &to, flip, turns);
+                            assert!(m.is_finite(), "{a:?} {b:?} {za} {zb}");
+                            let r = DMat3::from_mat4(m);
+                            let unit = r.transpose() * r;
+                            assert!(unit.abs_diff_eq(DMat3::IDENTITY, 1e-9));
+                            assert!((r.determinant() - 1.0).abs() < 1e-9);
+                            let want = if flip { -to.z } else { to.z };
+                            assert_at(r * from.z, want);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- Schritt in der Zeitleiste ------------------------------------------------------------
+
+#[test]
+fn it_follows_the_target() {
+    let mut s = bodies();
+    let m = aligned(s.middle(s.l, DVec3::Z), s.middle(s.a, DVec3::Z), false, 0);
+    let l = s.l;
+    let id = s.align(l, m);
+    assert_box(s.box_of(body(id)), v(-5.0, 0.0, 0.0), v(45.0, 30.0, 20.0));
+    // A wird 5 mm höher: L wandert mit.
+    let taller = FeatureKind::Box {
+        size: v(40.0, 30.0, 25.0),
+        origin: DVec3::ZERO,
+    };
+    s.d.update(s.a.feature, |k| *k = taller).unwrap();
+    assert_box(s.box_of(body(id)), v(-5.0, 0.0, 5.0), v(45.0, 30.0, 25.0));
+}
+
+/// „Nach“ am bewegten Körper würde sich mitbewegen, „Von“ gehört zum bewegten Körper.
+#[test]
+fn both_sides_must_lie_on_the_right_body() {
+    let mut s = bodies();
+    let (a, l) = (s.a, s.l);
+    let own = aligned(s.l_corner(), s.face(l, DVec3::Z), false, 0);
+    assert_eq!(
+        s.rejects(l, own),
+        Some(invalid(tr!("align-error-to-same-body")))
+    );
+    for from in [s.face(a, DVec3::Z), AlignRef::Point(PointRef::Origin)] {
+        let other = aligned(from, s.face(s.b, DVec3::Z), false, 0);
+        assert_eq!(
+            s.rejects(l, other),
+            Some(invalid(tr!("align-error-from-other-body")))
+        );
+    }
+    // Der Ursprung gehört zu keinem Körper und ist als Ziel erlaubt.
+    let to_origin = aligned(s.l_corner(), AlignRef::Point(PointRef::Origin), false, 0);
+    let id = s.align(l, to_origin);
+    assert_box(s.box_of(body(id)), v(-50.0, 0.0, -20.0), v(0.0, 30.0, 0.0));
+}
+
+#[test]
+fn a_sphere_has_no_axis_to_align() {
+    let mut s = bodies();
+    let ball = FeatureKind::Sphere {
+        radius: 5.0,
+        origin: v(0.0, 200.0, 0.0),
+    };
+    let ball = body(s.d.add_feature("Kugel", ball).unwrap());
+    let solid = s.solid(ball);
+    let (id, _) = solid.faces.iter().next().unwrap();
+    let face = FaceRef::from_face(solid, id, &Tolerance::default()).unwrap();
+    let m = aligned(AlignRef::Face(face), s.face(s.a, DVec3::Z), false, 0);
+    assert_eq!(
+        s.rejects(ball, m),
+        Some(invalid(tr!("align-error-face-kind")))
+    );
+}
+
+/// Kegelflächen zählen wie Zylinder (Achse), Ellipsenkanten haben keine gemessene Regel.
+#[test]
+fn a_cone_uses_its_axis() {
+    let mut s = bodies();
+    let cone = FeatureKind::Cone {
+        radius: 5.0,
+        height: 10.0,
+        origin: v(7.0, 200.0, 3.0),
+    };
+    let cone = body(s.d.add_feature("Kegel", cone).unwrap());
+    let solid = s.solid(cone);
+    let is_cone = |f: &Surface| matches!(f, Surface::Cone { .. });
+    let (id, _) = solid
+        .faces
+        .iter()
+        .find(|(_, f)| is_cone(&f.surface))
+        .unwrap();
+    let r = AlignRef::Face(FaceRef::from_face(solid, id, &Tolerance::default()).unwrap());
+    let f = align_frame(&s.d, &r, &[solid], &Tolerance::default()).unwrap();
+    assert_eq!(f.kind, AlignKind::Axis);
+    assert_at(v(f.origin.x, f.origin.y, 0.0), v(7.0, 200.0, 0.0));
+    assert_at(f.z.abs(), DVec3::Z);
+}
+
+/// Beide Seiten zählen als Bezüge; verschwindet das Ziel, meldet der Schritt es.
+#[test]
+fn a_lost_target_is_an_error() {
+    let mut s = bodies();
+    let (a, l) = (s.a, s.l);
+    let m = aligned(s.l_corner(), s.corner(a, v(40.0, 30.0, 20.0)), false, 0);
+    assert!(m.dependencies().contains(&a.feature));
+    let id = s.align(l, m);
+    assert!(s.d.dependents(a.feature).contains(&id));
+    let at = s.d.features().iter().position(|f| f.id == id).unwrap();
+    s.d.set_marker(at).unwrap();
+    s.d.add_feature("Entfernen", FeatureKind::RemoveBody { body: a })
+        .unwrap();
+    s.d.set_marker(s.d.features().len()).unwrap();
+    let status = &s.d.feature(id).unwrap().status;
+    assert!(matches!(status, FeatureStatus::Error(_)), "{status:?}");
+}
+
+/// Ändern an derselben Stelle, auch nach einem ungültigen „Nach“.
+#[test]
+fn an_align_step_can_be_edited() {
+    let mut s = bodies();
+    let (l, b) = (s.l, s.b);
+    let good = aligned(s.l_corner(), s.corner(s.a, v(0.0, 0.0, 20.0)), false, 0);
+    let bad = aligned(s.l_corner(), s.face(l, DVec3::Z), false, 0);
+    let other = aligned(s.l_corner(), s.corner(b, v(80.0, 0.0, 50.0)), false, 0);
+    let id = s.align(l, good);
+    let new = |motion| BodyMove {
+        bodies: vec![l],
+        motion,
+    };
+    // Wie bei den anderen Bewegungen steht der Fehler am Schritt, und er bleibt änderbar.
+    s.d.edit_move(id, new(bad), Formulas::new(), &[]).unwrap();
+    assert_eq!(s.error(id), Some(invalid(tr!("align-error-to-same-body"))));
+    s.d.edit_move(id, new(other), Formulas::new(), &[]).unwrap();
+    assert_box(s.box_of(body(id)), v(30.0, 0.0, 30.0), v(80.0, 30.0, 50.0));
+}
