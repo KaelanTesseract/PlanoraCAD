@@ -485,7 +485,11 @@ fn too_small_results_are_refused() {
         make_torus(3.0, 1.0),
     ];
     for s in cases {
-        for k in [v(1e-7, 1.0, 1.0), v(1.0, 1.0, 1e-7), DVec3::splat(1e-7)] {
+        let equal = [1e-7, 1e-11, 1e-12, 1e-13, 1e-100].map(DVec3::splat);
+        for k in [v(1e-7, 1.0, 1.0), v(1.0, 1.0, 1e-7)]
+            .into_iter()
+            .chain(equal)
+        {
             match s.scaled(DVec3::ZERO, k) {
                 Err(KernelError::InvalidDimension(x)) => assert!(x <= 1e-6, "{x}"),
                 other => panic!("{:?}: {other:?}", kinds(&s)),
@@ -973,4 +977,41 @@ fn points_beside_the_pole_of_an_open_surface_keep_their_distance() {
         }
     }
     assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
+}
+
+/// Ein Rohrstück mit vollem Umlauf: `start + TAU − start` rundet je nach Lage knapp über TAU.
+#[test]
+fn a_cut_torus_scales_wherever_it_is_cut() {
+    let pose = DMat4::from_translation(v(
+        1.9667474435396324,
+        -1.8002904597272122,
+        2.029640123970279,
+    )) * DMat4::from_rotation_x(1.5 * PI)
+        * DMat4::from_rotation_y(0.5 * PI);
+    let torus = make_torus(6.080851391545014, 2.926920785111868);
+    let torus = torus.transformed(&pose).unwrap();
+    let axis = v(
+        -0.169_028_177_637_427_56,
+        -0.984_925_539_097_013_3,
+        -0.036_758_095_693_709_594,
+    );
+    let place = DMat4::from_axis_angle(axis, 1.0)
+        * DMat4::from_translation(v(0.31237027779877313, -15.0, -15.0));
+    let block = make_box(DVec3::splat(30.0), &TOL).unwrap();
+    let k = v(1.4310133265011356, 0.4301963362092165, 2.5730775574920766);
+    let mut refused = Vec::new();
+    for i in 0..=40 {
+        let shift = DMat4::from_translation(DVec3::X * 1e-3 * f64::from(i));
+        let block = block.transformed(&(shift * place)).unwrap();
+        let cut = K.boolean(&torus, &block, BoolOp::Difference).unwrap();
+        if let Err(e) = cut.scaled(DVec3::ZERO, k) {
+            refused.push(format!("{i}: {e}"));
+        }
+    }
+    assert!(
+        refused.is_empty(),
+        "{}\n{}",
+        refused.len(),
+        refused.join("\n")
+    );
 }

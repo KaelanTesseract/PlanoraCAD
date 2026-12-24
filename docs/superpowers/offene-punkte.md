@@ -5161,3 +5161,12 @@ In Fusion nicht gemessen, eigene Festlegungen; Prüfpunkte Handtest:
 - **Dateiformat:** Schale 44, die Schritte aus TP 9 45. Ein Dokument mit beidem hat 45, eines nur mit einer Schale weiter 44.
 - **Kette eines Körpers:** Eine Schale mit mehreren Körpern zählt je Körper, wie „Verschieben“. Bei einem abgetrennten Stück steht nicht fest, von welchem Körper es stammt; „In Zeitachse suchen“ wählt dann die Schritte aller Körper der Schale.
 - **Menü „Bearbeiten“ in niedrigen Fenstern:** Bei etwa 600 Punkten Höhe rückt das Menü nach oben, und „Rückgängig“ liegt nach dem Öffnen unter dem Zeiger. Ein weiterer Klick an derselben Stelle nimmt dann einen Schritt zurück (mit „Wiederherstellen“ umkehrbar).
+
+### Gesamtprüfung TP 9 (2026-12-24)
+- **Begrenzung in den Eigenschaften:** Lässt sich der Rahmen einer Freiformfläche nicht auf 1e-7 mm nachweisen, steht die Genauigkeit auf „nicht erreicht“; geraten wird nicht. Auch die Randintegrale für Volumen und Fläche erreichen ihr Ziel bei gestreckten Kugeln und Tori nicht immer; das gab es schon vor TP 9.
+
+Bekannte Grenzen, älter als TP 9 (dieselben Körper scheitern ohne die neuen Schritte genauso):
+- **M1, STEP lesen:** Manche selbst geschriebenen Dateien mit angeschnittenem Torus werden abgelehnt („Parameterbereich … mehr als einen Umlauf“), wenn der abgerollte Rand über mehr als eine Periode reicht (`read/topo.rs`); 4 von 150 Versuchen. Beispiel: Torus (4,432; 1,383) minus Quader bei (-2,060; -5,230; -2,022), Größe (5,650; 8,356; 3,360).
+- **M2, dünne Spitze im Netz:** Eine sehr dünne Spitze kann im Anzeigenetz fehlen; Netz geschlossen, exakter Körper richtig. Beispiel: Kegel (6,702361; 3,7255704) minus Kugel r 4,439 bei (2,34052; -0,58374; -0,14121): Netzvolumen 75,59 statt 75,71.
+- **M3, STEP lesen:** „Kante läuft falsch herum“ bei einem von 520 Zufallskörpern.
+- **M4, Masseneigenschaften:** Einer von 520 gültigen Zufallskörpern meldet „nicht messbar“.

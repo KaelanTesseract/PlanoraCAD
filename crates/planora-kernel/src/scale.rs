@@ -23,6 +23,8 @@ use planora_math::{DMat3, DMat4, DVec3, Frame, PI, TAU, Tolerance};
 
 /// Faktoren, die sich relativ um höchstens so viel unterscheiden, sind gleich (nur Rundung).
 const EQUAL_FACTORS: f64 = 1e-12;
+/// Bis hierher schrumpft jedes Modell unter die Längentoleranz.
+const TINY_FACTOR: f64 = 2e-12;
 /// Durchläufe des Jacobi-Verfahrens; es konvergiert quadratisch, meist reichen vier.
 const JACOBI_SWEEPS: usize = 30;
 
@@ -51,6 +53,10 @@ impl Solid {
             m.w_axis = (point - point * k).extend(1.0);
             m
         };
+        // So klein gilt eine Matrix nicht mehr als Ähnlichkeit; genannt wird das zu kleine Maß.
+        if most <= TINY_FACTOR {
+            return Err(KernelError::InvalidDimension(largest(self) * most));
+        }
         let out = if most - least <= EQUAL_FACTORS * most {
             self.transformed(&shift(DVec3::splat(factors.x)))?
         } else {
@@ -386,7 +392,12 @@ impl Meridian<'_> {
             x * self.radius,
             f.z * self.radius,
             self.span.0,
-            self.span.1 - self.span.0,
+            // `start + TAU − start` rundet manchmal knapp über einen vollen Umlauf.
+            if self.closed {
+                TAU
+            } else {
+                (self.span.1 - self.span.0).min(TAU)
+            },
         )
         .map_err(|e| KernelError::InvalidCurve(e.to_string()))?;
         let s = NurbsSurface::revolve(&circle, f.origin, f.z, 0.0, TAU)
@@ -416,6 +427,12 @@ fn same_side(old: &FaceGeom, new: &FaceGeom, m: &DMat4) -> bool {
             |best: f64, d| if d.abs() > best.abs() { d } else { best },
         );
     old.same_sense == (agreement >= 0.0)
+}
+
+/// Längste Kante, für Meldungen.
+fn largest(s: &Solid) -> f64 {
+    let length = |e: &Edge| Seg::new(e.curve.clone(), e.t0, e.t1).length();
+    s.edges.iter().map(|(_, e)| length(e)).fold(0.0, f64::max)
 }
 
 /// Lehnt Ergebnisse ab, bei denen ein Maß unter die Längentoleranz fällt (wie bei den

@@ -516,7 +516,9 @@ fn with_a_cone(
         found @ SurfaceIntersection::Curves(_) => {
             let found = back(&stretch.to_real(), found, tol);
             // Ein Ast, an dem sich die Flächen nirgends deutlich kreuzen, könnte eine Berührung
-            // innerhalb der wirklichen Toleranz sein.
+            // innerhalb der wirklichen Toleranz sein. Das ist vorsichtig: Manche echte flache
+            // Kreuzung von Kegel und Zylinder wird mit abgelehnt (99 von 1140 gezielten Fällen;
+            // die übrigen waren alle richtig).
             match &found {
                 SurfaceIntersection::Curves(cs) if cs.iter().all(|c| crosses_clearly(c, a, b)) => {
                     found

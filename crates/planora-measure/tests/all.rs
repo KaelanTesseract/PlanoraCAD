@@ -34,6 +34,8 @@ mod nonmanifold_mass;
 mod periodic_holes;
 #[path = "point_distance.rs"]
 mod point_distance;
+#[path = "scaled_extent.rs"]
+mod scaled_extent;
 #[path = "section.rs"]
 mod section;
 #[path = "values.rs"]
