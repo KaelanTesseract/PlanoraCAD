@@ -4234,6 +4234,11 @@ fn run(state: &mut AppState, action: Action) {
         Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.picking_move_bodies() => {
             state.pick_move_body(j);
         }
+        // Offenes Befehlsfenster „Ausrichten“: Ein ganzer Körper ist keine Stelle, das Fenster
+        // sagt es.
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.align_dialog.is_some() => {
+            state.pick_align_body(j);
+        }
         Action::SelectAnalysis(id) => state.select_analysis(id),
         Action::ToggleAnalysis(id) => {
             let on = state

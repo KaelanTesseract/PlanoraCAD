@@ -404,6 +404,9 @@ fn model_defaults_and_conflicts_with_all_actions() {
             Action::BooleanUnion,
             Action::BooleanSubtract,
             Action::BooleanIntersect,
+            // TP 9: „Verschieben/Kopieren“ und „Ausrichten“.
+            Action::MoveCopy,
+            Action::Align,
             // TP 7 E3: das Benutzerkoordinatensystem, im Menü „Konstruieren“ zuerst.
             Action::Ucs,
             Action::PlaneOffset,
@@ -836,6 +839,8 @@ fn save_undo_navigation_are_not_repeatable() {
         Action::ViewZoom,
         Action::ToggleVisibility,
         Action::DeleteSelection,
+        // „Entfernen“ hat kein Fenster und wirkt sofort, wie „Löschen“.
+        Action::RemoveBody,
         Action::RepeatLast,
     ] {
         assert!(!a.repeatable(), "{a:?}");

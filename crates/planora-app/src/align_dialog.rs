@@ -362,12 +362,18 @@ impl AlignDialog {
 
     /// Gibt es „Winkel“ für das gewählte Paar (O14)?
     pub fn angle_shown(&self, state: &AppState) -> bool {
-        let (Some(from), Some(to)) = (&self.from, &self.to) else {
-            return false;
-        };
+        self.angle_of_pair(state) == Some(true)
+    }
+
+    /// Wie [`AlignDialog::angle_shown`]; `None`, solange eine der beiden Stellen fehlt oder sich
+    /// ihre Lage nicht bestimmen lässt.
+    fn angle_of_pair(&self, state: &AppState) -> Option<bool> {
         let (solids, tol) = (solids(state), &state.kernel.tolerance);
-        let kind = |r| align_frame(&state.document, r, &solids, tol).map(|f| f.kind);
-        matches!((kind(from), kind(to)), (Ok(a), Ok(b)) if angle_allowed(a, b))
+        let kind = |r: &Option<AlignRef>| {
+            let frame = align_frame(&state.document, r.as_ref()?, &solids, tol);
+            frame.ok().map(|f| f.kind)
+        };
+        Some(angle_allowed(kind(&self.from)?, kind(&self.to)?))
     }
 
     /// Nimmt einen Klick für das aktive Feld. Ein unpassender lässt es, wie es ist, und
@@ -451,7 +457,8 @@ impl AlignDialog {
             self.active = AlignSlot::From;
         } else if self.to.is_none() {
             self.active = AlignSlot::To;
-        } else if !self.angle_shown(state) {
+        } else if self.angle_of_pair(state) == Some(false) {
+            // Ist eine Stelle verloren, bleibt „Winkel“ für die nächste Wahl stehen.
             self.quarter_turns = 0;
         }
         Ok(())
@@ -578,6 +585,7 @@ impl AlignDialog {
             // Für den Browser: Punkte füllen ein Feld, Achsen und Ebenen nennen den Grund.
             filter: PickFilter {
                 axes: true,
+                planes: true,
                 points: true,
                 ..PickFilter::POINTS
             },
@@ -746,7 +754,15 @@ pub(crate) fn view_input(response: &egui::Response, rect: egui::Rect, state: &mu
         let choice = dialog.check_spot(state, &spot);
         Some((spot, choice))
     });
-    show_spot(state, spot.as_ref());
+    // Auch eine Fläche, die selbst nicht geht (Kugel, Torus, Freiform), zeigt ihre Fangpunkte;
+    // an einem bewegten Körper nimmt „Nach“ keinen.
+    let points = spot.as_ref().is_some_and(|(spot, choice)| {
+        let body = crate::state::pick_body_of(spot.pick).and_then(|j| state.bodies.get(j));
+        let moved = body.is_some_and(|b| dialog.bodies.contains(&b.source));
+        choice.is_ok()
+            || matches!(spot.pick, Pick::Face(_)) && !(dialog.active == AlignSlot::To && moved)
+    });
+    show_spot(state, spot.as_ref(), points);
     if response.clicked() {
         match spot {
             Some((_, choice)) => {
@@ -768,12 +784,14 @@ pub(crate) fn view_input(response: &egui::Response, rect: egui::Rect, state: &mu
     state.align_dialog = Some(dialog);
 }
 
-/// Hebt hervor, was der Klick nähme; was er ablehnt, bleibt dunkel.
-fn show_spot(state: &mut AppState, spot: Option<&(Spot, Result<Choice, Msg>)>) {
+/// Hebt hervor, was der Klick nähme; was er ablehnt, bleibt dunkel. `points`: Fangpunkte zeigen.
+fn show_spot(state: &mut AppState, spot: Option<&(Spot, Result<Choice, Msg>)>, points: bool) {
     let mut marks = SnapPick::default();
     let mut hover = None;
-    if let Some((spot, Ok(_))) = spot {
+    if let Some((spot, _)) = spot.filter(|_| points) {
         marks.hits = Arc::clone(&spot.shown);
+    }
+    if let Some((spot, Ok(_))) = spot {
         match (&spot.snap, &spot.pick) {
             (Some(hit), _) => marks.hover = Some(hit.clone()),
             (None, pick) => {
@@ -794,6 +812,14 @@ impl AppState {
     /// sonst `None`.
     pub fn align_blocked(&self) -> Option<String> {
         self.moving_blocked(|| tr!("align-no-body"))
+    }
+
+    /// Reicht den Klick auf die Browserzeile des Körpers `body` an das offene Fenster weiter.
+    pub(crate) fn pick_align_body(&mut self, body: usize) {
+        if let Some(mut dialog) = self.align_dialog.take() {
+            dialog.take_click(self, PlaneClick::View(Pick::Body(body)));
+            self.align_dialog = Some(dialog);
+        }
     }
 
     /// Der Schritt, den das offene Fenster „Verschieben/Kopieren“ oder „Ausrichten“ bearbeitet.

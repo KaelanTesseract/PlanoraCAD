@@ -369,16 +369,17 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         // meldet „noch nicht“); bis dahin tun sie nichts.
         Action::PressPull | Action::Hole => {}
         // Fenster „Verschieben/Kopieren“ (TP 9); geht es nicht, steht der Grund als Hinweis da.
-        Action::Align => match crate::command_catalog::availability(ws, a) {
+        Action::MoveCopy => match crate::command_catalog::availability(ws, a) {
             Ok(()) => {
-                crate::app::open_align(ws);
+                app::open_move(ws);
                 track(ws, a);
             }
             Err(why) => hint(&mut ws.active_tab_mut().state, &why),
         },
-        Action::MoveCopy => match crate::command_catalog::availability(ws, a) {
+        // Fenster „Ausrichten“ (TP 9), ebenso.
+        Action::Align => match crate::command_catalog::availability(ws, a) {
             Ok(()) => {
-                app::open_move(ws);
+                app::open_align(ws);
                 track(ws, a);
             }
             Err(why) => hint(&mut ws.active_tab_mut().state, &why),

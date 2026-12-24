@@ -646,8 +646,8 @@ impl Action {
 
     /// Merkt sich „Letzten Befehl wiederholen“ diese Aktion? Nur Erzeugen- und
     /// Bearbeiten-Befehle mit eigenem Fenster oder Werkzeug und die Werkzeuge der Skizze (mit
-    /// eigenem Gedächtnis); nicht Datei, Rückgängig, Ansicht, Sichtbarkeit, Löschen, die
-    /// Schalter der Zeichnung und das Wiederholen selbst.
+    /// eigenem Gedächtnis); nicht Datei, Rückgängig, Ansicht, Sichtbarkeit, Löschen
+    /// und Entfernen (ohne Fenster), die Schalter der Zeichnung und das Wiederholen selbst.
     pub fn repeatable(self) -> bool {
         matches!(
             self,
@@ -663,6 +663,8 @@ impl Action {
                 | Action::BooleanUnion
                 | Action::BooleanSubtract
                 | Action::BooleanIntersect
+                | Action::MoveCopy
+                | Action::Align
         ) || self == Action::Ucs
             || crate::plane_dialog::PlaneCommand::for_action(self).is_some()
             || crate::axis_info::AxisCommand::for_action(self).is_some()

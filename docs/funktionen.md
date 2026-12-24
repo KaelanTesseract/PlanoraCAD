@@ -415,7 +415,7 @@ Einzelheiten und Messwerte: `docs/superpowers/offene-punkte.md`, Abschnitt „Te
 In den Zahlenfeldern gehen auch Formeln und Parameter; nur die freie Verschiebung merkt sich das Ergebnis statt der Formel. Mit dem Haken „Kopie erstellen“ bleibt der alte Körper stehen, und eine Kopie wird bewegt. Bei der freien Verschiebung setzt du den Haken, bevor du etwas bewegst; danach ist er gesperrt.
 
 **Ausrichten.** Legt einen Körper mit einer Stelle genau an einen anderen. Der Befehl steht im Menü „Bearbeiten“, in der Befehlsbox und im Browser per Rechtsklick auf den Körper; er hat keine Taste, du kannst ihm aber in den Einstellungen eine geben. Er bewegt einen Körper auf einmal.
-- **Von:** eine Stelle an dem Körper, der sich bewegen soll. Ist beim Start genau eine Fläche oder Kante gewählt, steht sie schon im Feld.
+- **Von:** eine Stelle an dem Körper, der sich bewegen soll. Ist beim Start genau eine Fläche, Kante oder Ecke gewählt, steht sie schon im Feld.
 - **Nach:** das Ziel. Es liegt an einem anderen Körper; möglich sind auch der Ursprung, Skizzenpunkte, Konstruktionspunkte und der Ursprung eines Benutzerkoordinatensystems.
 
 Ein Klick nimmt eine Ecke, wenn eine höchstens 8 Bildpunkte entfernt ist, sonst eine Kante, sonst einen angezeigten Fangpunkt der Fläche, sonst die Fläche selbst. Was gerade leuchtet, nimmt der Klick. Eine runde Kante zählt als Kreis, eine Zylinder- oder Kegelfläche mit ihrer Achse. Der Körper wird so gedreht, dass beide Stellen in dieselbe Richtung zeigen, und dann auf kürzestem Weg angelegt. Zwei Flächen zeigen danach also in dieselbe Richtung, sie liegen nicht gegeneinander.

@@ -4,6 +4,8 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use common::Seen;
 use eframe::App as _;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
@@ -22,10 +24,13 @@ use planora_app::state::AppState;
 use planora_app::theme;
 use planora_app::viewport;
 use planora_app::workspace::Workspace;
-use planora_feature::planes::PointRef;
+use planora_exchange::ExchangeMesh;
+use planora_feature::planes::{PlaneBase, PlaneDef, PointRef, StdAxis};
+use planora_feature::points::PointDef;
 use planora_feature::{
-    AlignRef, BodyMove, BodyRef, FaceAt, FeatureId, FeatureKind, FeatureStatus, Motion, SnapRef,
-    Space, StandardPlane, UcsFeature, recompute_runs,
+    AlignRef, AxisDef, BodyMove, BodyRef, FaceAt, FeatureId, FeatureKind, FeatureStatus, FieldKey,
+    Formulas, Motion, SketchPlane, SnapRef, Space, StandardPlane, UcsFeature, UcsPart,
+    recompute_runs,
 };
 use planora_i18n::{english, tr, with_lang};
 use planora_math::DVec3;
@@ -468,6 +473,14 @@ fn an_align_without_motion_still_follows_the_target() {
     assert!(d.ready(s));
     let done = d.ok(s).unwrap();
     at(low(s, done[0]), v(100.0, 0.0, 0.0));
+    // A rückt 7 mm nach oben: B folgt seiner Unterseite.
+    let raised = FeatureKind::Box {
+        size: v(40.0, 30.0, 20.0),
+        origin: v(0.0, 0.0, 7.0),
+    };
+    s.document.update(a.feature, |k| *k = raised).unwrap();
+    s.refresh();
+    at(low(s, done[0]), v(100.0, 0.0, 7.0));
 }
 
 // ---- Bearbeiten -------------------------------------------------------------------------------
@@ -607,6 +620,40 @@ fn a_lost_reference_is_named_and_locks_ok() {
     confirm(&mut w);
     let f = st(&mut w).document.feature(id).unwrap();
     assert!(matches!(f.status, FeatureStatus::Ok));
+}
+
+/// Solange „Nach“ verloren ist, bleibt „Winkel“ bei einer neuen Wahl von „Von“ stehen. Erst ein
+/// Paar ohne „Winkel“ setzt ihn zurück.
+#[test]
+fn a_lost_target_keeps_the_angle() {
+    let (mut w, [a, b]) = boxes();
+    let id = aligned(&mut w, [a, b]);
+    let doc = &mut st(&mut w).document;
+    doc.set_suppressed(a.feature, true).unwrap();
+    settled(&mut w);
+    open(&mut w, id);
+    with(&mut w, |d, s| {
+        d.activate(AlignSlot::From);
+        assert!(d.take_click(s, corner(s, b, v(110.0, 20.0, 30.0))));
+        d.activate(AlignSlot::To);
+        assert!(d.take_origin(s));
+    });
+    confirm(&mut w);
+    let turns = |w: &mut Workspace| match &st(w).document.feature(id).unwrap().kind {
+        FeatureKind::MoveBodies(BodyMove {
+            motion: Motion::Align { quarter_turns, .. },
+            ..
+        }) => *quarter_turns,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(turns(&mut w), 1);
+    open(&mut w, id);
+    with(&mut w, |d, s| {
+        d.activate(AlignSlot::From);
+        assert!(d.take_click(s, face(s, b, DVec3::Z)));
+    });
+    confirm(&mut w);
+    assert_eq!(turns(&mut w), 0);
 }
 
 /// Nach einem abgelehnten „OK“ geht es mit einer anderen Eingabe weiter.
@@ -805,6 +852,142 @@ fn the_highlight_is_what_a_click_takes() {
     assert_eq!(view.d().bodies(), [b]);
 }
 
+/// Fenster mit gewähltem „Von“ (Ecke von B), „Nach“ wartet.
+fn waiting_for_target(mut s: AppState, b: BodyRef) -> View {
+    look(&mut s);
+    let mut view = View::new(s);
+    let mut d = view.s.align_dialog.take().unwrap();
+    assert!(d.take_click(&view.s, corner(&view.s, b, v(100.0, 0.0, 0.0))));
+    view.s.align_dialog = Some(d);
+    view.frame(vec![]);
+    view
+}
+
+/// Eine Kugelfläche ist selbst kein Ziel, ihr Mittelpunkt schon: Die Ansicht zeigt ihn, sobald der
+/// Zeiger auf der Fläche steht. Am bewegten Körper zeigt „Nach“ nichts.
+#[test]
+fn a_round_face_shows_its_snap_points() {
+    let (mut w, [_, b]) = boxes();
+    let s = st(&mut w);
+    let center = v(70.0, 15.0, 10.0);
+    let kind = FeatureKind::Sphere {
+        radius: 10.0,
+        origin: center,
+    };
+    let ball = body(s.document.add_feature("K", kind).unwrap());
+    s.refresh();
+    let mut view = waiting_for_target(std::mem::take(s), b);
+    let hits = |view: &View| view.s.snap_pick.as_ref().map_or(0, |p| p.hits.len());
+    let beside = view.at(center) + vec2(25.0, 0.0);
+    view.hover(beside);
+    assert!(hits(&view) > 0, "Fangpunkte der Kugel");
+    assert!(view.s.hover.is_none(), "die Fläche selbst leuchtet nicht");
+    assert!(view.s.snap_pick.as_ref().unwrap().hover.is_none());
+    view.click(beside);
+    let said = view.d().error().expect("Grund");
+    assert!(said.contains(&tr!("align-error-face-kind")), "{said}");
+    view.click(view.at(center));
+    assert!(matches!(view.d().to(), Some(AlignRef::Snap(_))));
+    // Die Kugel ist jetzt „Von“ und damit bewegt.
+    let mut d = view.s.align_dialog.take().unwrap();
+    d.activate(AlignSlot::From);
+    view.s.align_dialog = Some(d);
+    view.hover(beside);
+    assert!(hits(&view) > 0, "auch für „Von“");
+    view.click(view.at(center));
+    assert_eq!(view.d().bodies(), [ball]);
+    assert_eq!(view.d().active(), AlignSlot::To);
+    view.hover(beside);
+    assert_eq!(hits(&view), 0, "am bewegten Körper");
+}
+
+/// Skizze in der Grundebene XY mit einem freien Punkt.
+fn point_sketch(s: &mut AppState, p: DVec3) -> (FeatureId, PointRef) {
+    let plane = SketchPlane::Standard(StandardPlane::XY);
+    let sketch = s.add_sketch(plane).unwrap();
+    s.open_sketch(sketch).unwrap();
+    let point = s.session_sketch_mut().unwrap().1.add_point(p.x, p.y);
+    s.observe_sketch(false);
+    s.close_sketch();
+    let point = point.unwrap();
+    (sketch, PointRef::SketchPoint { sketch, point })
+}
+
+/// „Nach“ nimmt in der Ansicht auch Punkte, die an keinem Körper liegen.
+#[test]
+fn the_view_takes_free_points_as_target() {
+    let place = v(65.0, -20.0, 0.0);
+    type Make = fn(&mut AppState, DVec3) -> PointRef;
+    let cases: [(&str, Make); 3] = [
+        ("Skizzenpunkt", |s, p| point_sketch(s, p).1),
+        ("Konstruktionspunkt", |s, p| {
+            let (sketch, at) = point_sketch(s, p);
+            let id = s.add_point(PointDef::AtPoint(at), Formulas::new()).unwrap();
+            s.set_feature_hidden(sketch, true);
+            PointRef::Construction(id)
+        }),
+        ("Ursprung eines BKS", |s, p| {
+            let mut uf = UcsFeature::new(SnapRef::Point(PointRef::Origin));
+            uf.offsets = p.to_array();
+            PointRef::Ucs(s.add_ucs(uf, Formulas::new()).unwrap())
+        }),
+    ];
+    for (name, make) in cases {
+        let (mut w, [_, b]) = boxes();
+        let s = st(&mut w);
+        let want = AlignRef::Point(make(s, place));
+        s.refresh();
+        let mut view = waiting_for_target(std::mem::take(s), b);
+        view.hover(view.at(place));
+        let hover = view.s.snap_pick.as_ref().and_then(|p| p.hover.as_ref());
+        at(
+            hover.unwrap_or_else(|| panic!("{name} leuchtet")).pos,
+            place,
+        );
+        view.click(view.at(place));
+        assert_eq!(view.d().to(), Some(&want), "{name}: {:?}", view.d().error());
+        assert!(view.s.move_preview.is_some(), "{name}");
+    }
+}
+
+/// Auf einer gezeigten Ebene oder Achse nennt der Klick den Grund; daneben nimmt er ihn zurück.
+#[test]
+fn a_click_on_a_plane_or_axis_says_why() {
+    type Make = fn(&mut AppState) -> DVec3;
+    let cases: [(&str, Make); 2] = [
+        ("Ebene", |s| {
+            let id = s.add_plane(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XY),
+                distance: 15.0,
+                to: None,
+            });
+            let id = id.unwrap();
+            assert!(s.plane_rects().iter().any(|(p, _)| *p == id));
+            v(70.0, 15.0, 15.0)
+        }),
+        ("Achse", |s| {
+            let from = v(70.0, -10.0, 0.0);
+            let at = point_sketch(s, from).1;
+            let axis = AxisDef::TwoPoints(PointRef::Origin, at);
+            s.add_axis(axis).unwrap();
+            from * 0.8
+        }),
+    ];
+    for (name, make) in cases {
+        let (mut w, [_, b]) = boxes();
+        let s = st(&mut w);
+        let place = make(s);
+        s.refresh();
+        let mut view = waiting_for_target(std::mem::take(s), b);
+        view.click(view.at(place));
+        let why = Some(tr!("align-error-pick"));
+        assert_eq!(view.d().error(), why, "{name}");
+        assert!(view.d().to().is_none(), "{name}");
+        view.click(SCREEN.min + vec2(20.0, 20.0));
+        assert_eq!(view.d().error(), None, "{name}: daneben");
+    }
+}
+
 // ---- Ganze Oberfläche -------------------------------------------------------------------------
 
 struct Rig {
@@ -830,20 +1013,25 @@ impl Rig {
     }
 
     fn frames(&mut self, key: Option<Key>) -> Vec<Seen> {
+        let key = key.map(|key| Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::default(),
+        });
+        self.play(key.into_iter().collect())
+    }
+
+    /// Vier Bilder; `events` kommen im ersten.
+    fn play(&mut self, mut events: Vec<Event>) -> Vec<Seen> {
         let mut seen = Vec::new();
-        for n in 0..4 {
+        for _ in 0..4 {
             self.time += 1.0 / 60.0;
-            let events = key.filter(|_| n == 0).map(|key| Event::Key {
-                key,
-                physical_key: Some(key),
-                pressed: true,
-                repeat: false,
-                modifiers: Modifiers::default(),
-            });
             let raw = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
                 time: Some(self.time),
-                events: events.into_iter().collect(),
+                events: std::mem::take(&mut events),
                 ..Default::default()
             };
             let app = &mut self.app;
@@ -862,6 +1050,24 @@ impl Rig {
     fn run(&mut self, a: Action) {
         commands::run_action_from(self.app.ws_mut(), a, Origin::Menu);
         self.frames(None);
+    }
+
+    /// Klickt auf die Zeile `name` des Browsers; die letzte mit diesem Namen gilt.
+    fn click_row(&mut self, name: &str) {
+        self.time += 1.0;
+        self.frames(None);
+        let rows = browser::row_rects(&self.ctx);
+        let row = rows.iter().rfind(|(n, _)| n == name);
+        let pos = row.unwrap_or_else(|| panic!("Zeile „{name}“")).1.center();
+        self.play(vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            self.play(vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::default(),
+            }]);
+        }
     }
 
     /// Füllt beide Felder des offenen Fensters.
@@ -973,6 +1179,78 @@ fn escape_cancels_and_enter_confirms_an_edit() {
         rig.assert_released("Bearbeiten");
         assert!(rig.st().edit_marker.is_none());
         assert_eq!(undo_len(rig.app.ws_mut()), undo + more, "{key:?}");
+    }
+}
+
+/// „Letzten Befehl wiederholen“ öffnet nach „OK“ dasselbe Fenster noch einmal.
+#[test]
+fn repeat_last_opens_the_same_window_again() {
+    let (w, bodies) = boxes();
+    let mut rig = Rig::new(w);
+    rig.run(Action::Align);
+    rig.fill(bodies);
+    rig.frames(Some(Key::Enter));
+    rig.assert_released("Enter");
+    rig.run(Action::RepeatLast);
+    let s = rig.st();
+    assert!(s.align_dialog.is_some() && s.move_dialog.is_none());
+    rig.frames(Some(Key::Escape));
+    // Abgebrochen zählt nicht, „Verschieben/Kopieren“ mit „OK“ schon.
+    rig.st().set_body_selection(vec![0]);
+    rig.run(Action::MoveCopy);
+    let s = rig.st();
+    let mut d = s.move_dialog.take().expect("Fenster");
+    d.set_text(s, FieldKey::X, "5");
+    s.move_dialog = Some(d);
+    rig.frames(None);
+    rig.frames(Some(Key::Enter));
+    rig.assert_released("Verschieben");
+    rig.run(Action::RepeatLast);
+    let s = rig.st();
+    assert!(s.move_dialog.is_some() && s.align_dialog.is_none());
+}
+
+/// Zeilen des Browsers, die kein Ziel sind, nennen den Grund: Körper, Netz-Körper und die Ebenen
+/// und Achsen eines BKS. Sein Ursprung ist ein Ziel.
+#[test]
+fn browser_rows_say_why_they_are_no_target() {
+    let (mut w, [_, b]) = boxes();
+    let s = st(&mut w);
+    let uf = UcsFeature::new(SnapRef::Point(PointRef::Origin));
+    let ucs = s.add_ucs(uf, Formulas::new()).unwrap();
+    s.tree_ucs_open.insert(ucs);
+    let mesh = ExchangeMesh {
+        positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        indices: vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3],
+    };
+    s.import_mesh("Netz", Arc::new(mesh), 1.0).unwrap();
+    // Allein gewählt, sperrte das Netz den Befehl.
+    s.set_body_selection(vec![0]);
+    settled(&mut w);
+    let mut rig = Rig::new(w);
+    let mesh = rig.st().bodies[2].name.clone();
+    rig.run(Action::Align);
+    with(rig.app.ws_mut(), |d, s| {
+        assert!(d.take_click(s, corner(s, b, v(100.0, 0.0, 0.0))));
+    });
+    let part = browser::ucs_part_name;
+    let no = tr!("align-error-pick");
+    let rows = [
+        ("A".to_string(), Some(no.clone())),
+        (mesh, Some(tr!("state-mesh-locked"))),
+        (part(UcsPart::Plane(StandardPlane::XY)), Some(no.clone())),
+        (part(UcsPart::Plane(StandardPlane::YZ)), Some(no.clone())),
+        (part(UcsPart::Axis(StdAxis::X)), Some(no)),
+        (part(UcsPart::Origin), None),
+    ];
+    for (row, why) in rows {
+        with(rig.app.ws_mut(), |d, _| d.activate(AlignSlot::To));
+        rig.click_row(&row);
+        let d = rig.st().align_dialog.as_ref().expect("Fenster");
+        assert_eq!(d.error(), why, "{row}");
+        assert_eq!(d.to().is_some(), why.is_none(), "{row}");
+        assert_eq!(d.bodies(), [b], "{row}");
+        assert_eq!(rig.st().selected_body_refs(), [b], "{row}");
     }
 }
 

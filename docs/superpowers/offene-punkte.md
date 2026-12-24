@@ -5106,4 +5106,4 @@ Eigene Entscheidungen, in Fusion nicht gemessen; Prüfpunkte Handtest:
 - **OK ohne sichtbare Bewegung** ist erlaubt, anders als bei „Verschieben/Kopieren“: Der Schritt hält den Körper am Ziel, wenn es sich ändert (O15).
 - **Naht einer runden Kante** ist keine Ecke: Dort zählt der Kreis. Eine echte Ecke, an der auch eine geschlossene Kante beginnt, ist darum nicht wählbar.
 - **Punkte ohne Körper** (Skizzen- und Konstruktionspunkt, Ursprung eines Benutzerkoordinatensystems) gehen als „Nach“ den Kanten vor, wie eine Ecke.
-- **Ebenen, Achsen und Skizzenkurven** sind keine Ziele: `AlignRef` kennt sie nicht. Der Klick nennt den Grund.
+- **Ebenen, Achsen und Skizzenkurven** sind keine Ziele: `AlignRef` kennt sie nicht. Der Klick nennt den Grund, in der Ansicht und im Browser. Nicht gemessen ist, ob Fusion Grundebenen, Achsen und Skizzenkurven als Ziel nimmt.
