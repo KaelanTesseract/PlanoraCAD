@@ -232,7 +232,6 @@ fn distances_match_a_fine_mesh() {
     }
 }
 
-/// Flache Ellipsen: Der nächste Punkt liegt am schmalen Ende, wo das Grobnetz am gröbsten ist.
 /// Nur die ferne Hälfte des Mantels ist da: Ihr nächster Punkt darf auch dicht neben der
 /// Symmetrieebene nicht fehlen.
 #[test]
@@ -262,6 +261,7 @@ fn the_far_half_is_found_next_to_a_symmetry_plane() {
     }
 }
 
+/// Flache Ellipsen: Der nächste Punkt liegt am schmalen Ende, wo das Grobnetz am gröbsten ist.
 #[test]
 fn the_narrow_end_of_a_flat_ellipse_is_found() {
     for k in [0.4, 0.01, 0.001] {

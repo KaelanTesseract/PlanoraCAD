@@ -22,6 +22,9 @@ const STEPS_PER_DEGREE: usize = 2;
 /// Schritte der Verfeinerung einer Extremstelle; die Klammer schrumpft je Schritt um 0,618.
 const REFINE_STEPS: usize = 50;
 
+/// Höhenunterschied benachbarter Abtastpunkte, der noch Rundung ist, bezogen auf die Größe der Zahlen.
+const ROUNDING: f64 = 1e-12;
+
 /// Größte Abweichung einer ebenen Grundkurve von ihrer Ebene, bezogen auf ihre Ausdehnung.
 const FLAT_EPS: f64 = 1e-9;
 
@@ -79,8 +82,11 @@ impl EdgePiece<'_> {
         out
     }
 
-    /// Bereich einer beliebigen stetigen Höhe über der Kante: abtasten, dann jede Extremstelle
-    /// zwischen ihren Nachbarn einschachteln.
+    /// Bereich einer beliebigen stetigen Höhe über der Kante: gleichmäßig und je Knotenabschnitt
+    /// abtasten, dann jede Extremstelle zwischen ihren Nachbarn einschachteln. Eine geschlossene
+    /// Kante läuft über das Ende der Kurve hinaus (`t1` bis eine Periode daneben); dort zählen die
+    /// um eine Periode verschobenen Knoten. Unterscheiden sich beide Nachbarn nur durch Rundung, ist
+    /// der Rand dort eben und wird nicht verfeinert.
     fn searched(&self, height: &dyn Fn(DVec3) -> f64) -> Range {
         let mut ts: Vec<f64> = (0..=STEPS)
             .map(|k| self.t0 + (self.t1 - self.t0) * k as f64 / STEPS as f64)
@@ -88,19 +94,38 @@ impl EdgePiece<'_> {
         if let Curve::Nurbs(n) = self.curve {
             let (lo, hi) = (self.t0.min(self.t1), self.t0.max(self.t1));
             let parts = STEPS_PER_DEGREE * n.degree();
+            let shifts = match self.curve.period() {
+                Some(period) => vec![0.0, -period, period],
+                None => vec![0.0],
+            };
             for w in n.knots().knots().windows(2).filter(|w| w[1] > w[0]) {
                 let inner = (0..parts).map(|k| w[0] + (w[1] - w[0]) * k as f64 / parts as f64);
-                ts.extend(inner.filter(|t| *t > lo && *t < hi));
+                for t in inner {
+                    let shifted = shifts.iter().map(|shift| t + shift);
+                    ts.extend(shifted.filter(|t| *t > lo && *t < hi));
+                }
             }
         }
         ts.sort_by(f64::total_cmp);
+        ts.dedup();
         let at = |t: f64| height(self.curve.point(t));
-        let h: Vec<f64> = ts.iter().map(|t| at(*t)).collect();
+        let mut size = 0.0_f64;
+        let mut h = Vec::with_capacity(ts.len());
+        for t in &ts {
+            let p = self.curve.point(*t);
+            let w = height(p);
+            size = size.max(p.length()).max(w.abs());
+            h.push(w);
+        }
+        let level = |a: f64, b: f64| (a - b).abs() <= ROUNDING * size;
         let mut out = h.iter().copied().fold(EMPTY, widen);
         let last = ts.len() - 1;
         for sign in [1.0, -1.0] {
             for k in 0..=last {
                 let (i, j) = (k.saturating_sub(1), (k + 1).min(last));
+                if level(h[k], h[i]) && level(h[k], h[j]) {
+                    continue;
+                }
                 if sign * h[k] >= sign * h[i] && sign * h[k] >= sign * h[j] {
                     out = widen(out, peak(&at, sign, ts[i], ts[j]));
                 }
@@ -273,6 +298,101 @@ mod tests {
                 let off = surface.point(u, v).distance(p);
                 assert!(off < 1e-9, "{twist} {k}: {off:e}");
             }
+        }
+    }
+    /// Ein Knotenvektor mit `spans` gleichen Abschnitten und fester Klemmung (Grad 3).
+    fn clamped(spans: usize) -> Vec<f64> {
+        let mut knots = vec![0.0; 3];
+        knots.extend((0..=spans).map(|k| k as f64));
+        knots.extend([spans as f64; 3]);
+        knots
+    }
+
+    /// Eine geschlossene Kante, die mitten in der Kurve beginnt, läuft über deren Ende hinaus;
+    /// auch dort wird je Knotenabschnitt gesucht.
+    #[test]
+    fn a_wrapped_edge_is_searched_in_every_span() {
+        const SPANS: usize = 60;
+        let mut control: Vec<DVec3> = (0..SPANS + 3)
+            .map(|i| {
+                let (sin, cos) = (TAU * i as f64 / (SPANS + 2) as f64).sin_cos();
+                // Ungleiche Zacken: Der höchste Punkt sitzt je nach `i` anderswo.
+                let z = 3.0 * (i as f64 * 2.4).sin() + if i % 2 == 0 { 2.0 } else { -2.0 };
+                DVec3::new(20.0 * cos, 20.0 * sin, z)
+            })
+            .collect();
+        *control.last_mut().unwrap() = control[0];
+        let n = NurbsCurve::new(3, clamped(SPANS), control, vec![1.0; SPANS + 3]).unwrap();
+        let curve = Curve::Nurbs(std::sync::Arc::new(n));
+        let period = curve.period().unwrap();
+        for i in 0..50 {
+            let t0 = period * f64::from(i) / 50.0 + 0.013;
+            for t1 in [
+                t0 + period,
+                t0 - period,
+                t0 + 0.4 * period,
+                t0 - 0.4 * period,
+            ] {
+                let n = 20_000;
+                let want = (0..=n)
+                    .map(|k| curve.point(t0 + (t1 - t0) * f64::from(k) / f64::from(n)).z)
+                    .fold(EMPTY, widen);
+                let edge = EdgePiece {
+                    curve: &curve,
+                    t0,
+                    t1,
+                };
+                let got = searched(&[edge], &|p| p.z);
+                assert!(
+                    got.0 <= want.0 + 1e-9 && got.1 >= want.1 - 1e-9,
+                    "{t0} {t1}: {got:?} statt {want:?}"
+                );
+            }
+        }
+    }
+
+    /// Ränder gleicher Höhe: Rundungsrauschen ist keine Extremstelle und wird nicht verfeinert.
+    #[test]
+    fn a_level_rim_is_not_refined() {
+        const SPANS: usize = 60;
+        let dir = DVec3::new(0.2, 0.1, 1.0).normalize();
+        for straight in [false, true] {
+            let base: Vec<DVec3> = (0..SPANS + 3)
+                .map(|i| {
+                    let x = i as f64;
+                    if straight {
+                        DVec3::new(100.0 + x, 0.3 * x, 0.1 * x)
+                    } else {
+                        DVec3::new(100.0 + x, 5.0 * (0.3 * x).sin(), (0.7 * x).cos())
+                    }
+                })
+                .collect();
+            let line = |w: f64| {
+                let points = base.iter().map(|p| *p + dir * w).collect();
+                NurbsCurve::new(3, clamped(SPANS), points, vec![1.0; SPANS + 3]).unwrap()
+            };
+            let curve = line(0.0);
+            assert!(linear_height(&curve, dir).is_none());
+            let rims = [2.0, 9.0].map(|w| Curve::Nurbs(std::sync::Arc::new(line(w))));
+            let edges = rims.each_ref().map(|curve| EdgePiece {
+                curve,
+                t0: 0.0,
+                t1: SPANS as f64,
+            });
+            let Ok(surface) = crate::read::spline::finish_extrusion(&curve, dir, &edges, 0.0)
+            else {
+                panic!("keine Fläche");
+            };
+            let count = std::cell::Cell::new(0_usize);
+            let height = |p: DVec3| {
+                count.set(count.get() + 1);
+                2.0 + 7.0 * surface.project(p).1
+            };
+            let got = searched(&edges, &height);
+            assert!((got.0 - 2.0).abs() + (got.1 - 9.0).abs() < 1e-4, "{got:?}");
+            // Nur die Abtastung selbst: je Rand 6 je Abschnitt und die gleichmäßigen.
+            let samples = 2 * (SPANS * 6 + STEPS + 1);
+            assert!(count.get() <= samples, "{straight}: {}", count.get());
         }
     }
 }
