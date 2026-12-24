@@ -5108,7 +5108,7 @@ Stand: 2026-12-23. Spec: `specs/2026-12-23-tp13-direkt-aendern-design.md`, Plan:
 - **Freie Verschiebung:** Eingaben kommen zur alten Lage dazu (O11, gemessen). Der Drehpunkt sitzt an der kleinsten Ecke des bewegten ersten Körpers, mit den Weltachsen; nicht gemessen, Prüfpunkt Handtest.
 - **Nach OK ist nichts gewählt**; nicht gemessen, Prüfpunkt Handtest.
 - **Geänderte Auswahl:** Spätere Schritte folgen dem Körper, nicht dem Platz (`Document::edit_move`). Ein herausgenommener Körper gilt für sie im Stand vor dem Verschieben.
-- **Altes `Move`** bleibt in der Datei, solange die neue Eingabe hineinpasst (ein Körper, nur Verschiebung in X, Y, Z). Erst eine andere Bewegung oder mehrere Körper machen daraus an derselben Stelle einen neuen Schritt (Format 45). Grund: Alte Dateien bleiben in alten Versionen lesbar.
+- **Altes `Move`** bleibt in der Datei, solange die neue Eingabe hineinpasst (ein Körper, nur Verschiebung in X, Y, Z). Erst eine andere Bewegung oder mehrere Körper machen daraus an derselben Stelle einen neuen Schritt (Format 46). Grund: Alte Dateien bleiben in alten Versionen lesbar.
 
 ## TP 9 Etappe 2 – Ausrichten rechnen (2026-12-24, Task 9)
 
@@ -5158,7 +5158,7 @@ In Fusion nicht gemessen, eigene Festlegungen; Prüfpunkte Handtest:
 
 ### Zusammen mit der Schale (Merge mit TP 13, 2026-12-24)
 - **Schale an elliptischen Flächen** lehnt das Programm mit dem Namen der Fläche ab: Die versetzte Fläche ist keine elliptische mehr, gleichmäßig dick ginge es nur genähert (wie bei Freiformflächen).
-- **Dateiformat:** Schale 44, die Schritte aus TP 9 45. Ein Dokument mit beidem hat 45, eines nur mit einer Schale weiter 44.
+- **Dateiformat:** Schale 44, versetzte und ersetzte Flächen 45, die Schritte aus TP 9 46. Es gilt die höchste Nummer, die das Dokument braucht.
 - **Kette eines Körpers:** Eine Schale mit mehreren Körpern zählt je Körper, wie „Verschieben“. Bei einem abgetrennten Stück steht nicht fest, von welchem Körper es stammt; „In Zeitachse suchen“ wählt dann die Schritte aller Körper der Schale.
 - **Menü „Bearbeiten“ in niedrigen Fenstern:** Bei etwa 600 Punkten Höhe rückt das Menü nach oben, und „Rückgängig“ liegt nach dem Öffnen unter dem Zeiger. Ein weiterer Klick an derselben Stelle nimmt dann einen Schritt zurück (mit „Wiederherstellen“ umkehrbar).
 

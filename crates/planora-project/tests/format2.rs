@@ -148,8 +148,8 @@ fn a_format_1_file_with_a_blend_is_corrupt_and_format_3_is_too_new() {
     assert!(e.contains("Dateiformat 2"), "{e}");
     // Gültig ist bis Format 20 (seit der 3D-Skizze); „zu neu“ ist jetzt 22.
     assert!(matches!(
-        bad(&good.replacen("\"format\": 2", "\"format\": 46", 1)),
-        ProjectError::TooNew { found: 46, .. }
+        bad(&good.replacen("\"format\": 2", "\"format\": 47", 1)),
+        ProjectError::TooNew { found: 47, .. }
     ));
 }
 

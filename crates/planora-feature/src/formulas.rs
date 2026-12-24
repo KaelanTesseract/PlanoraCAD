@@ -51,7 +51,7 @@ pub enum FieldKey {
     Abstand2,
     Winkel,
     Massstab,
-    /// Faktoren je Weltachse beim Skalieren von Körpern (ohne Einheit, TP 9; ab Format 45).
+    /// Faktoren je Weltachse beim Skalieren von Körpern (ohne Einheit, TP 9; ab Format 46).
     /// „Einheitlich“ nutzt `Massstab`.
     MassstabX,
     MassstabY,

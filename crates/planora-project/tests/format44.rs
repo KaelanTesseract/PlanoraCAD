@@ -110,7 +110,7 @@ fn formula_and_later_reference_survive() {
 
 #[test]
 fn old_files_stay_the_same() {
-    assert_eq!(FORMAT_VERSION, 45);
+    assert_eq!(FORMAT_VERSION, 46);
     for (name, text, exact) in old_files() {
         let text = text.trim_end_matches('\n');
         let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));

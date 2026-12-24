@@ -503,7 +503,7 @@ Streckst du runde Körper je Achse verschieden, werden aus Zylindern und Kegeln 
 - Fehlt ein Körper, hilft nur eine neue Auswahl: Klick einen anderen Körper an, dann fällt der fehlende heraus.
 - „Abbrechen“ lässt alles, wie es war. Eine Änderung ist ein einziger Rückgängig-Schritt.
 
-**Grenzen:** Netz-Körper (etwa aus STL) lassen sich mit diesen Befehlen nicht bewegen; ihre Lage änderst du im Eigenschaftenfenster. Analysen wie Zebra sind während der Vorschau ausgeblendet. Dokumente mit diesen neuen Schritten haben das Dateiformat 45; ältere Programmversionen können sie nicht öffnen.
+**Grenzen:** Netz-Körper (etwa aus STL) lassen sich mit diesen Befehlen nicht bewegen; ihre Lage änderst du im Eigenschaftenfenster. Analysen wie Zebra sind während der Vorschau ausgeblendet. Dokumente mit diesen neuen Schritten haben das Dateiformat 46; ältere Programmversionen können sie nicht öffnen.
 
 ## Flächen direkt ändern
 

@@ -4,7 +4,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ## 0.0.2-dev.10
 
-**Wichtig vor dem Update:** Diese Version liest und schreibt Dateien bis Dateiformat 45, die Version 0.0.2-dev.9 nur bis Format 43. Sobald du in einem Dokument Körper mit den neuen Befehlen verschiebst, ausrichtest, skalierst, kopierst oder entfernst (Format 45) oder eine Schale anlegst (Format 44), lässt sich diese Datei in älteren Versionen nicht mehr öffnen. Dateien ohne diese Schritte bleiben im alten Format. Sichere wichtige Projekte vor dem Update.
+**Wichtig vor dem Update:** Diese Version liest und schreibt Dateien bis Dateiformat 46, die Version 0.0.2-dev.9 nur bis Format 43. Sobald du in einem Dokument Körper mit den neuen Befehlen verschiebst, ausrichtest, skalierst, kopierst oder entfernst (Format 46), Flächen versetzt oder ersetzt (Format 45) oder eine Schale anlegst (Format 44), lässt sich diese Datei in älteren Versionen nicht mehr öffnen. Dateien ohne diese Schritte bleiben im alten Format. Sichere wichtige Projekte vor dem Update.
 
 ### Neu
 
@@ -36,7 +36,6 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 - Neue Tasten im Modell: Q, M, Strg+C und Strg+V. Du kannst sie wie alle anderen in „Datei → Einstellungen …“ ändern.
 - Bekannte Grenzen: Netz-Körper lassen sich mit den neuen Befehlen nicht bewegen (das geht nur im Eigenschaftenfenster) und nicht skalieren. Runden, Fasen, Schalen und das Versetzen oder Ersetzen von Flächen gehen an Körpern mit ovalen Flächen nicht. Aus STEP-Dateien kommen ovale Flächen als Freiformflächen zurück, Form und Volumen bleiben gleich. Ausrichten geht nicht an Kugel-, Torus- und Freiformflächen und nicht an Ebenen und Achsen. Analysen sind ausgeblendet, solange die Vorschau läuft. „Bohrung“ ist im Markierungsmenü weiter grau.
-- Dateien mit einer Schale haben das Dateiformat 44, Dateien mit „Fläche versetzen“ oder „Fläche ersetzen“ das Dateiformat 45, Dateien mit einem neuen Körperschritt (Verschieben, Ausrichten, Maßstab, Kopieren, Entfernen) das Dateiformat 46. Sie lassen sich in älteren Versionen nicht öffnen. Alle anderen Dateien bleiben unverändert.
 
 ## 0.0.2-dev.9
 
