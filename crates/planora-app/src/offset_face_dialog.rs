@@ -89,7 +89,7 @@ impl OffsetFaceForm {
         self.synced = Some(now);
         let source = match t {
             OffsetType::New => None,
-            _ => common_source(state, &self.faces.tags(state)),
+            _ => common_source(state, &self.faces.faces(state)),
         };
         if source == self.source {
             return;

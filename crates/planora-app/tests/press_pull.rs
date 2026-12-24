@@ -12,7 +12,7 @@ use planora_app::create_dialog::CreateDialog;
 use planora_app::keymap::Action;
 use planora_app::offset_face_dialog::{OffsetFaceForm, OffsetType};
 use planora_feature::{
-    BlendArt, ExtrudeOptions, FeatureId, FeatureKind, FeatureStatus, FieldKey, ProfileSel,
+    BlendArt, BodyRef, ExtrudeOptions, FeatureId, FeatureKind, FeatureStatus, FieldKey, ProfileSel,
     SketchPlane, StandardPlane,
 };
 use planora_kernel::{Face, Id};
@@ -510,4 +510,125 @@ fn menu_command_always_offsets() {
     run_action(&mut rig, Action::OffsetFace);
     assert_eq!(form(&mut rig).offset_type(), None);
     assert_eq!(form(&mut rig).value(D), 0.0);
+}
+
+/// Rechteck auf XY, `height` hoch als eigener Körper.
+fn block(s: &mut planora_app::state::AppState, a: DVec2, b: DVec2, height: f64) -> FeatureId {
+    let sk = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(sk).unwrap();
+    let (_, sketch) = s.session_sketch_mut().unwrap();
+    sketch.add_rectangle(a, b).unwrap();
+    s.close_sketch();
+    let kind = FeatureKind::Extrude {
+        sketch: sk,
+        profiles: ProfileSel::Index(0),
+        height,
+        taper: 0.0,
+        options: Some(Box::new(ExtrudeOptions::default())),
+    };
+    let id = s.document.add_feature("Werkzeug", kind).unwrap();
+    s.refresh();
+    s.selected_feature = None;
+    id
+}
+
+/// Die Tasche entstand über „Abziehen“ eines eigenen Körpers: Der Pfeil zeigt trotzdem in die
+/// Richtung, in der der Abstand wächst.
+#[test]
+fn subtracted_tool_keeps_the_arrow_direction() {
+    let (mut rig, base) = extruded(20.0);
+    let s = rig.st();
+    let tool = block(s, DVec2::splat(10.0), DVec2::splat(20.0), 5.0);
+    let body = |feature| BodyRef { feature, index: 0 };
+    let kind = FeatureKind::Boolean {
+        op: planora_kernel::boolean::BoolOp::Difference,
+        target: body(base),
+        tool: body(tool),
+    };
+    s.document.add_feature("Abziehen", kind).unwrap();
+    s.refresh();
+    let faces = &s.bodies[0].solid.faces;
+    let floor = faces.iter().find(|(_, f)| {
+        let tag = f.tag.as_ref();
+        tag.is_some_and(|t| t.origin == tool.0 && t.role == "Deckel")
+    });
+    let floor = floor.unwrap().0;
+    select(&mut rig, 0, floor);
+    rig.press(Key::Q);
+    assert_eq!(form(&mut rig).value(D), 5.0);
+    let g = rig.st().extrude_grip.expect("Pfeil").spec;
+    assert!(g.origin.z.abs() < 1e-9 && (g.dir - DVec3::Z).length() < 1e-9);
+}
+
+/// Ein ausgeblendeter Körper, der sich mit ändert, bleibt in der Vorschau weg.
+#[test]
+fn preview_leaves_hidden_bodies_out() {
+    let (mut rig, _) = extruded(20.0);
+    let s = rig.st();
+    let top = face(s, 0, DVec3::Z);
+    let at = FaceRef { body: 0, face: top };
+    let r = planora_feature::FaceRef::from_face(&s.bodies[0].solid, top, &s.kernel.tolerance);
+    let on_top = SketchPlane::OnFace(r.unwrap());
+    let sk = s.add_sketch(on_top).unwrap();
+    s.open_sketch(sk).unwrap();
+    let (_, sketch) = s.session_sketch_mut().unwrap();
+    sketch
+        .add_rectangle(DVec2::splat(1.0), DVec2::splat(5.0))
+        .unwrap();
+    s.close_sketch();
+    let kind = FeatureKind::Extrude {
+        sketch: sk,
+        profiles: ProfileSel::Index(0),
+        height: 50.0,
+        taper: 0.0,
+        options: Some(Box::new(ExtrudeOptions::default())),
+    };
+    s.document.add_feature("Aufsatz", kind).unwrap();
+    s.refresh();
+    s.selected_feature = None;
+    s.set_selection(None);
+    s.selected_body = Some(1);
+    s.toggle_selected_visibility();
+    s.selected_body = None;
+    assert!(!s.body_ref_shown(s.bodies[1].source));
+    s.set_selection(Some(Pick::Face(at)));
+    rig.press(Key::Q);
+    form(&mut rig).set_text(D, "25");
+    wait_ready(&mut rig);
+    rig.settle();
+    let pv = rig.st().extrude_preview.as_ref().unwrap();
+    assert_eq!(pv.error(), None);
+    assert!((mesh_top(pv.marks()) - 25.0).abs() < 1e-6);
+    assert!(mesh_top(pv.result()) < 25.1, "{}", mesh_top(pv.result()));
+}
+
+/// Geht ein späterer Schritt durch die Änderung kaputt, sagt das die Statuszeile.
+#[test]
+fn broken_later_step_is_reported() {
+    let (mut rig, id) = extruded(20.0);
+    let s = rig.st();
+    let solid = &s.bodies[0].solid;
+    let edge = solid
+        .edges
+        .iter()
+        .find(|(_, e)| {
+            let z = |v| solid.vertices.get(v).unwrap().point.z;
+            z(e.start) == 20.0 && z(e.end) == 20.0
+        })
+        .unwrap()
+        .0;
+    s.add_blend(0, &[edge], BlendArt::Rundung { radius: 5.0 }, false)
+        .unwrap();
+    s.selected_body = None;
+    s.selected_feature = None;
+    let top = face(s, 0, DVec3::Z);
+    select(&mut rig, 0, top);
+    rig.press(Key::Q);
+    form(&mut rig).set_text(D, "3");
+    rig.press(Key::Enter);
+    assert_eq!(height(&mut rig, id), 3.0);
+    let said = rig.st().message.clone().unwrap_or_default();
+    assert!(said.contains("späterer Schritt"), "{said}");
 }

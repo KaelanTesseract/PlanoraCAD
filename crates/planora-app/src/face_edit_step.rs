@@ -10,7 +10,7 @@ use crate::profile_pick_ui;
 use crate::shell_step::kind_on_copy;
 use crate::state::{AppState, EditOutcome, status_message};
 use planora_feature::{
-    Document, FacePick, FeatureError, FeatureId, FeatureKind, FeatureStatus, Formulas,
+    Document, FacePick, Feature, FeatureError, FeatureId, FeatureKind, FeatureStatus, Formulas,
 };
 use planora_i18n::tr;
 
@@ -40,7 +40,14 @@ impl AppState {
                 return self.fail(e);
             }
             self.end_sketch_for(None)?;
+            let before = broken_steps(&self.document);
             self.apply_kind_edit(id, step.kind, step.formulas, &[])?;
+            // Der Schritt liegt oft weit zurück: Was danach neu scheitert, soll nicht still bleiben.
+            let now = broken_steps(&self.document);
+            let n = now.iter().filter(|f| !before.contains(f)).count();
+            if n > 0 {
+                self.message = Some(tr!("press-pull-later-broken", n = n));
+            }
             return Ok(id);
         }
         self.try_close_sketch()?;
@@ -65,6 +72,11 @@ impl AppState {
         self.edit_marker_behind(id);
         self.apply_kind_edit(id, step.kind, step.formulas, &[])
     }
+}
+
+fn broken_steps(doc: &Document) -> Vec<FeatureId> {
+    let broken = |f: &&Feature| matches!(f.status, FeatureStatus::Error(_));
+    doc.features().iter().filter(broken).map(|f| f.id).collect()
 }
 
 /// Rechnet den Schritt auf einer Kopie des Dokuments wie das Übernehmen; dieselben Meldungen.

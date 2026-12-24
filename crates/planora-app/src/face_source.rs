@@ -4,9 +4,10 @@
 
 use crate::state::AppState;
 use planora_feature::{
-    BlendArt, Extent, ExtrudeDirection2, Feature, FeatureId, FeatureKind, FieldKey, Formulas,
+    BlendArt, BodyRef, Extent, ExtrudeDirection2, Feature, FeatureId, FeatureKind, FieldKey,
+    Formulas,
 };
-use planora_kernel::FaceTag;
+use planora_kernel::{Face, FaceTag};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FaceSource {
@@ -47,15 +48,16 @@ impl FaceSource {
     }
 }
 
-/// Der gemeinsame Ursprung aller Flächen mit den Marken `tags`; `None`, wenn eine keinen hat oder
-/// sie verschiedene haben.
-pub fn common_source(state: &AppState, tags: &[Option<FaceTag>]) -> Option<FaceSource> {
-    let mut all = tags.iter().map(|t| source_of(state, t.as_ref()?));
+/// Der gemeinsame Ursprung der Flächen `faces` (mit Lücken für fehlende); `None`, wenn eine keinen
+/// hat oder sie verschiedene haben.
+pub fn common_source(state: &AppState, faces: &[Option<&Face>]) -> Option<FaceSource> {
+    let mut all = faces.iter().map(|f| source_of(state, (*f)?));
     let first = all.next()??;
     all.all(|s| s.as_ref() == Some(&first)).then_some(first)
 }
 
-fn source_of(state: &AppState, tag: &FaceTag) -> Option<FaceSource> {
+fn source_of(state: &AppState, face: &Face) -> Option<FaceSource> {
+    let tag = face.tag.as_ref()?;
     let feature = state.document.feature(FeatureId(tag.origin))?;
     let (key, value, against) = match &feature.kind {
         FeatureKind::Extrude {
@@ -72,7 +74,9 @@ fn source_of(state: &AppState, tag: &FaceTag) -> Option<FaceSource> {
             let cut = options
                 .as_ref()
                 .is_some_and(|o| o.op == planora_feature::BodyOp::Cut);
-            (FieldKey::Hoehe, *height, (*height < 0.0) != cut)
+            // Als Werkzeug abgezogen, zeigt die Fläche später nach der anderen Seite.
+            let turned = own_face(state, tag).is_some_and(|f| f.same_sense != face.same_sense);
+            (FieldKey::Hoehe, *height, ((*height < 0.0) != cut) != turned)
         }
         FeatureKind::Verrunden {
             art: BlendArt::Rundung { radius },
@@ -90,6 +94,15 @@ fn source_of(state: &AppState, tag: &FaceTag) -> Option<FaceSource> {
         formula: feature.formulas().get(&key).cloned(),
         against,
     })
+}
+
+/// Die Fläche mit der Marke `tag` am Ergebnis des Schritts, der sie angelegt hat.
+fn own_face<'a>(state: &'a AppState, tag: &FaceTag) -> Option<&'a Face> {
+    let feature = FeatureId(tag.origin);
+    (0..)
+        .map_while(|index| state.document.body(BodyRef { feature, index }))
+        .flat_map(|solid| solid.faces.iter())
+        .find_map(|(_, f)| (f.tag.as_ref() == Some(tag)).then_some(f))
 }
 
 /// Hat ein späterer Schritt genau diese Fläche versetzt oder ersetzt? Dann steht sie nicht mehr

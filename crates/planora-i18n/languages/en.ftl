@@ -5698,6 +5698,10 @@ offset-face-type-automatic = Automatic
 press-pull-selection = Selection
 press-pull-tip = Face: offset. Edge: fillet. Sketch: extrude.
 press-pull-no-existing = This selection has no existing feature that can be changed
+press-pull-later-broken = { $n ->
+    [one] A later step can no longer be computed after this change (see timeline). Undo restores everything.
+   *[other] { $n } later steps can no longer be computed after this change (see timeline). Undo restores everything.
+}
 press-pull-need-something = This needs a body or a sketch
 replace-face-title = Replace Face
 replace-face-sources = Source Faces

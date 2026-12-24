@@ -5113,3 +5113,10 @@ Stand: 2026-12-24. Plan: `plans/2026-12-24-tp13-etappe2-flaechen.md`, Messwerte:
 - „Automatisch“ an einer schon versetzten oder ersetzten Fläche: Hier entsteht ein weiterer Versatz.
 - Oberseite mit einer Tasche durch eine Ebene unterhalb des Taschenbodens ersetzen.
 - Schräg gekippte Bohrung ab etwa 8,9 Grad an schrägen Nachbarn.
+- Verbundener Zapfen, dessen Extrusionsabstand mit Q negativ wird: Hier verschwindet der Zapfen ohne Meldung, es entsteht keine Tasche, und an der Oberseite bleiben zusätzliche Teilflächen.
+
+### Kleinigkeiten aus der Gesamtprüfung (2026-12-24)
+- „Fläche ersetzen“ weist eine Zielfläche am selben Körper nur beim Wählen des Ziels ab. Wird danach eine Quellfläche an diesem Körper gewählt, kommt erst „Die Zielfläche ist zu klein“.
+- Q ohne Auswahl, dann Klick auf einen Netzkörper: „Fläche versetzen“ öffnet sich mit leerer Wahl, ohne den Hinweis zu Netzkörpern (nur gelesen, nicht nachgestellt).
+- „Drücken/Ziehen“, „Fläche versetzen“ und „Fläche ersetzen“ haben keinen Knopf in der Werkzeugleiste und keinen Eintrag in der Rechtsklick-Liste einer Fläche. Das Rad hat „Drücken/Ziehen“.
+- Kein Test für einen schnellen Griffzug über den Punkt, an dem eine Tasche zum Zapfen wird.

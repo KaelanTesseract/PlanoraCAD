@@ -235,7 +235,7 @@ action_table! {
     ImportMesh, "datei.netz_importieren", "action-import-mesh", Model, [];
     /// „STEP importieren“ (Datei).
     ImportStep, "datei.step_importieren", "action-import-step", Model, [];
-    /// Fusion „Drücken/Ziehen“; kommt mit einem späteren Teilprojekt.
+    /// Fusion „Drücken/Ziehen“ (TP 13).
     PressPull, "modell.druecken_ziehen", "action-press-pull", Model, [key(Key::Q)];
     /// Fusion „Bohrung“; kommt mit einem späteren Teilprojekt.
     Hole, "modell.bohrung", "action-hole", Model, [];

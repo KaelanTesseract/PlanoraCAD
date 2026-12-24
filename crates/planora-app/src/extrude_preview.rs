@@ -514,6 +514,7 @@ fn compute(
                 after
                     .into_iter()
                     .filter(|r| doc.body(*r).is_none() || version(doc, r) != version(&real, r))
+                    .filter(|r| !crate::state::body_key_hidden(&real, &real.body_key(*r), true))
                     .collect()
             }
         };

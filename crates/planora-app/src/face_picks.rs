@@ -156,14 +156,14 @@ impl FaceList {
         });
     }
 
-    /// Die Marken der gewählten Flächen am jetzigen Körper (`None`: Fläche fehlt oder ohne Marke).
-    pub fn tags(&self, state: &AppState) -> Vec<Option<planora_kernel::FaceTag>> {
-        let tag = |p: &Picked| {
+    /// Die gewählten Flächen am jetzigen Körper (`None`: Fläche fehlt).
+    pub fn faces<'a>(&self, state: &'a AppState) -> Vec<Option<&'a Face>> {
+        let find = |p: &Picked| {
             let solid = &state.bodies.get(state.body_index(p.0)?)?.solid;
             let face = *faces_of(state, p, false).first()?;
-            solid.faces.get(face)?.tag.clone()
+            solid.faces.get(face)
         };
-        self.list.iter().map(tag).collect()
+        self.list.iter().map(find).collect()
     }
 
     pub fn marks(&self) -> Vec<IncludePick> {

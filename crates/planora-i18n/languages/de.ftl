@@ -5676,6 +5676,10 @@ offset-face-type-automatic = Automatisch
 press-pull-selection = Auswahl
 press-pull-tip = Fläche: versetzen. Kante: abrunden. Skizze: extrudieren.
 press-pull-no-existing = Zu dieser Auswahl gibt es kein vorhandenes Element, das sich ändern lässt
+press-pull-later-broken = { $n ->
+    [one] Ein späterer Schritt lässt sich danach nicht mehr rechnen (siehe Zeitleiste). Rückgängig stellt alles wieder her.
+   *[other] { $n } spätere Schritte lassen sich danach nicht mehr rechnen (siehe Zeitleiste). Rückgängig stellt alles wieder her.
+}
 press-pull-need-something = Dafür braucht es einen Körper oder eine Skizze
 replace-face-title = Fläche ersetzen
 replace-face-sources = Quellflächen

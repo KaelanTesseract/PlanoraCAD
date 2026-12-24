@@ -2139,16 +2139,7 @@ impl AppState {
 
     /// Ist der Körper mit dem Schlüssel `k` ausgeblendet? `folder`: zählt der Ordner „Körper“ mit?
     fn key_hidden(&self, k: &planora_drawing::BodyKey, folder: bool) -> bool {
-        let v = self.document.visibility();
-        if let Some(iso) = &v.isolation {
-            if iso.isolated.contains(k) {
-                return false;
-            }
-            if iso.hidden_bodies.contains(k) {
-                return true;
-            }
-        }
-        (folder && v.folders.bodies) || v.bodies.contains(k)
+        body_key_hidden(&self.document, k, folder)
     }
 
     /// Ersetzt die Vorschau des Fensters „Extrudieren“ den Körper `j` (beteiligter Körper bzw.
@@ -9260,6 +9251,19 @@ pub(crate) fn mesh_stamp(mesh: &Mesh) -> u64 {
 }
 
 /// Meldung zu einem Feature, das nicht berechnet werden konnte.
+pub(crate) fn body_key_hidden(doc: &Document, k: &planora_drawing::BodyKey, folder: bool) -> bool {
+    let v = doc.visibility();
+    if let Some(iso) = &v.isolation {
+        if iso.isolated.contains(k) {
+            return false;
+        }
+        if iso.hidden_bodies.contains(k) {
+            return true;
+        }
+    }
+    (folder && v.folders.bodies) || v.bodies.contains(k)
+}
+
 pub(crate) fn status_message(status: Option<FeatureStatus>) -> String {
     match status {
         Some(FeatureStatus::Error(e) | FeatureStatus::Skipped(e)) => e,
