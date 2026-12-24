@@ -5145,6 +5145,9 @@ offen, genähert oder nicht gemessen ist.
   Tiefe die halbe Tiefe; die Gewindelänge ist 10 mm, höchstens aber die Bohrungstiefe; ein Senkkegel reicht
   höchstens bis zur halben Tiefe. Gibt beim Durchgang die Norm eine Senkung vor, die so tief wie die Bohrung
   oder tiefer ist, wird die unberührte Bohrungstiefe doppelt so groß wie die Senkung.
+- Reste davon: Eine so vergrößerte Tiefe gilt nach OK als „zuletzt benutzt“ und weicht im nächsten Fenster nicht
+  mehr aus. Wer beim Durchgang die Norm wechselt, dort die Tiefe verkleinert und zurückwechselt, muss die
+  Senktiefe selbst anpassen. In beiden Fällen meldet das Fenster den Fehler.
 - Beim Wechsel von „Durchgang“ zu „Gewinde“ zählt das Nennmaß der Schraube, solange das Gewinde noch keine
   eigene Wahl hat. Ein Wechsel der Norm beim Durchgang beginnt mit ihrer kleinsten Größe.
 - „Gewinde mit Verjüngung“ schlägt die Größe wie „Gewinde“ nach dem Kerndurchmesser vor.
