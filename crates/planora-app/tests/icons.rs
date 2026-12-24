@@ -249,6 +249,7 @@ fn every_hand_drawn_icon_draws_with_the_theme_width() {
     for fi in [
         icons::FeatureIcon::Sketch,
         icons::FeatureIcon::Move,
+        icons::FeatureIcon::Scale,
         icons::FeatureIcon::Blend,
         icons::FeatureIcon::Chamfer,
         icons::FeatureIcon::Shell,

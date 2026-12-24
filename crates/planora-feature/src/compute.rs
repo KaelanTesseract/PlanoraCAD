@@ -184,6 +184,7 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
             }
         }
         FeatureKind::MoveBodies(m) => m.check()?,
+        FeatureKind::ScaleBodies(s) => s.check()?,
         FeatureKind::CopyBodies(c) => c.check()?,
         FeatureKind::Verrunden { edges, art, .. } => {
             if edges.is_empty() {
@@ -551,6 +552,7 @@ fn compute_unchecked(
             Ok(Computed::bodies(vec![moved]))
         }
         FeatureKind::MoveBodies(m) => Ok(Computed::bodies(m.compute(doc, visible)?)),
+        FeatureKind::ScaleBodies(s) => Ok(Computed::bodies(s.compute(doc, visible)?)),
         FeatureKind::CopyBodies(c) => Ok(Computed::bodies(c.compute(doc, id, visible)?)),
         FeatureKind::RemoveBody { body } => {
             visible_body(doc, visible, *body)?;

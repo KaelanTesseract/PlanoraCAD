@@ -42,6 +42,7 @@ impl BodyEnds {
 fn body_count(f: &Feature) -> usize {
     let planned = match &f.kind {
         FeatureKind::MoveBodies(m) => m.bodies.len(),
+        FeatureKind::ScaleBodies(s) => s.bodies.len(),
         FeatureKind::CopyBodies(c) => c.items.len(),
         FeatureKind::Shell(s) => s.targets.len(),
         _ => 1,
@@ -104,6 +105,7 @@ impl Document {
     fn carried_into(&self, f: &Feature, r: BodyRef) -> BodyRef {
         let index = match (&f.kind, &f.result) {
             (FeatureKind::MoveBodies(m), _) => m.bodies.iter().position(|b| *b == r),
+            (FeatureKind::ScaleBodies(s), _) => s.bodies.iter().position(|b| *b == r),
             (FeatureKind::Shell(s), _) => s.targets.iter().position(|t| t.body == r),
             // Aufgenommene Körper (nicht beteiligt) stecken im ersten Ergebnis.
             (k, Some(res)) if k.combines_bodies() => res.participants.iter().position(|b| *b == r),
@@ -148,8 +150,8 @@ impl Document {
             .collect()
     }
 
-    /// Wie [`Document::chain`] für den einen Körper `r`: Bei „Verschieben“ und „Kopieren“ mit
-    /// mehreren Körpern zählt nur der Körper, zu dem `r` gehört.
+    /// Wie [`Document::chain`] für den einen Körper `r`: Bei „Verschieben“, „Maßstab“ und
+    /// „Kopieren“ mit mehreren Körpern zählt nur der Körper, zu dem `r` gehört.
     pub fn body_chain(&self, r: BodyRef) -> Vec<FeatureId> {
         let Some(end) = self.index_of(r.feature) else {
             return Vec::new();
@@ -170,6 +172,10 @@ impl Document {
                 FeatureKind::MoveBodies(m) => {
                     whole.extend(m.motion.dependencies());
                     m.bodies.clone()
+                }
+                FeatureKind::ScaleBodies(s) => {
+                    whole.extend(s.point_dependencies());
+                    s.bodies.clone()
                 }
                 FeatureKind::CopyBodies(c) => c.bodies().collect(),
                 // Die geöffneten Flächen liegen am Körper selbst. Bei einem abgetrennten Stück
@@ -205,12 +211,15 @@ impl Document {
     }
 
     /// Körper mit gleichem Schlüssel haben dieselbe [`Document::body_chain`]: Nur bei
-    /// „Verschieben“, „Kopieren“ und „Schale“ hängt sie vom Platz im Schritt ab.
+    /// „Verschieben“, „Maßstab“, „Kopieren“ und „Schale“ hängt sie vom Platz im Schritt ab.
     pub fn chain_key(&self, r: BodyRef) -> BodyRef {
         let by_body = self.feature(r.feature).is_some_and(|f| {
             matches!(
                 f.kind,
-                FeatureKind::MoveBodies(_) | FeatureKind::CopyBodies(_) | FeatureKind::Shell(_)
+                FeatureKind::MoveBodies(_)
+                    | FeatureKind::ScaleBodies(_)
+                    | FeatureKind::CopyBodies(_)
+                    | FeatureKind::Shell(_)
             )
         });
         BodyRef {

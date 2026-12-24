@@ -8,6 +8,7 @@ pub mod axes;
 pub mod body_copy;
 mod body_ends;
 mod body_extent;
+pub mod body_scale;
 pub mod canvas;
 pub mod clipboard;
 mod combine;
@@ -94,6 +95,7 @@ pub use axes::{
 pub use body_copy::{BodyCopy, CopyItem};
 pub use body_ends::BodyEnds;
 pub use body_extent::{BodyExtent, extent_of};
+pub use body_scale::{BodyScale, ScaleFactors};
 pub use canvas::{
     CanvasBase, CanvasFeature, CanvasImage, ImageId, MAX_CANVAS_OPACITY, MAX_CANVAS_SCALE,
     MIN_CANVAS_SCALE, image_hash,

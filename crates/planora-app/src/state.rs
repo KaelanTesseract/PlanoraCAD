@@ -3974,6 +3974,9 @@ impl AppState {
                 FeatureKind::MoveBodies(m) => {
                     m.bodies.iter().all(|b| doc.naming_origin(*b).feature == id)
                 }
+                FeatureKind::ScaleBodies(s) => {
+                    s.bodies.iter().all(|b| doc.naming_origin(*b).feature == id)
+                }
                 _ => false,
             })
         });
@@ -9579,13 +9582,14 @@ pub fn relink_pick_filter(family: &CopySource) -> PickFilter {
 }
 
 /// Die Körper, die Schritte fortführen (Ergebnis, Eingang; für den Nutzer „derselbe Körper“):
-/// Verschieben, auch mehrerer Körper, Verrunden/Fase, bei Booleschen Operationen das Ziel, bei der
+/// Verschieben und Maßstab, auch mehrerer Körper, Verrunden/Fase, bei Booleschen Operationen das Ziel, bei der
 /// Schale jeder ihrer Körper. Platz im Ergebnis = Platz in der Liste.
 fn carried_bodies(doc: &Document) -> Vec<(BodyRef, BodyRef)> {
     let mut out = Vec::new();
     for f in doc.features() {
         let count = match &f.kind {
             FeatureKind::MoveBodies(m) => m.bodies.len(),
+            FeatureKind::ScaleBodies(s) => s.bodies.len(),
             FeatureKind::Shell(s) => s.targets.len(),
             _ => 1,
         };

@@ -669,6 +669,8 @@ pub enum FeatureIcon {
     Move,
     /// „Ausrichten“ (TP 9).
     Align,
+    /// „Maßstab“ (TP 9), dasselbe Zeichen wie der Skizzenmaßstab.
+    Scale,
     Blend,
     Chamfer,
     /// Schale (TP 13): offener Kasten mit Wandstärke im Schnitt.
@@ -714,6 +716,7 @@ impl FeatureIcon {
                 FeatureIcon::Align
             }
             K::Move { .. } | K::MoveBodies(_) => FeatureIcon::Move,
+            K::ScaleBodies(_) => FeatureIcon::Scale,
             K::CopyBodies(_) | K::RemoveBody { .. } => FeatureIcon::Body(BodyKind::Combined),
             K::Verrunden { art, .. } => FeatureIcon::for_blend(art.is_chamfer()),
             K::Shell(_) => FeatureIcon::Shell,
@@ -759,6 +762,7 @@ pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, colo
         FeatureIcon::Body(kind) => paint_body_icon(painter, rect, kind, color),
         FeatureIcon::Move => paint_move_icon(painter, rect, color),
         FeatureIcon::Align => paint_align_icon(painter, rect, color),
+        FeatureIcon::Scale => paint_hand_icon(painter, rect, HandIcon::Scale, color),
         FeatureIcon::Blend => paint_blend_icon(painter, rect, color),
         FeatureIcon::Chamfer => paint_chamfer_icon(painter, rect, color),
         FeatureIcon::Shell => paint_shell_icon(painter, rect, color),

@@ -1,4 +1,4 @@
-//! Dateiformat 45 (TP 9 E1): die Schritte „Verschieben“, „Körper kopieren/einfügen“ und
+//! Dateiformat 45 (TP 9): die Schritte „Verschieben“, „Maßstab“, „Körper kopieren/einfügen“ und
 //! „Entfernen“ für Körper. Nur ein Dokument mit einem solchen Schritt wird mit Format 45
 //! geschrieben; alle anderen bleiben bytegleich im alten Format.
 
@@ -11,6 +11,7 @@ use planora_math::{DQuat, DVec3, Tolerance};
 use planora_project::{
     FORMAT_VERSION, ProjectError, decode_version, encode_version, needs_format_45, required_format,
 };
+use planora_sketch::PointId;
 use serde_json::Value;
 
 #[path = "common/old_files.rs"]
@@ -295,7 +296,65 @@ fn copies_and_removals_roundtrip() {
     assert!(text.contains("koerper_entfernen"));
 }
 
-/// Ein Dokument mit genau einem neuen Schritt; `which`: verschieben, kopieren, entfernen, ausrichten.
+fn scaled(bodies: &[BodyRef], point: PointRef, factors: ScaleFactors) -> FeatureKind {
+    FeatureKind::ScaleBodies(BodyScale {
+        bodies: bodies.to_vec(),
+        point,
+        factors,
+    })
+}
+
+/// Beide Skalierungstypen, Punkte jeder Art, Formeln und Fehlerwerte (sie bleiben im Dokument).
+#[test]
+fn scale_roundtrips_in_format_45() {
+    use FieldKey::{Massstab, MassstabX, MassstabZ};
+    let mut d = Document::new();
+    d.add_parameter("f", "3", ParamUnit::Number, "").unwrap();
+    let a = add_box(&mut d, "A", 0.0);
+    let b = add_box(&mut d, "B", 100.0);
+    let (edge, _) = edge_and_face(&d, a);
+    let feature = FeatureId(1);
+    let points = [
+        PointRef::Origin,
+        PointRef::EdgeEnd { edge, end: true },
+        PointRef::SketchPoint {
+            sketch: feature,
+            point: PointId::from_index(2),
+        },
+        PointRef::Construction(feature),
+        PointRef::Ucs(feature),
+    ];
+    for point in points {
+        for factors in [
+            ScaleFactors::Uniform(0.1),
+            ScaleFactors::Axes(DVec3::new(1.0 / 3.0, 1.0, 1e5)),
+            ScaleFactors::Uniform(3e6),
+            ScaleFactors::Uniform(0.0),
+            ScaleFactors::Axes(DVec3::new(1.0, -1.0, 1e-9)),
+        ] {
+            let kind = scaled(&[b, a], point.clone(), factors);
+            let id = d.add_feature("Maßstab", kind).unwrap();
+            let text = roundtrip(&d);
+            assert!(text.contains("koerper_skalieren"));
+            d.delete(id).unwrap();
+        }
+    }
+    for (factors, keys) in [
+        (ScaleFactors::Uniform(1.0), vec![Massstab]),
+        (ScaleFactors::Axes(DVec3::ONE), vec![MassstabX, MassstabZ]),
+    ] {
+        let texts = keys.iter().map(|k| (*k, "f/2".to_string())).collect();
+        let kind = scaled(&[a], PointRef::Origin, factors);
+        let id = d.add_feature_with_formulas("Maßstab", kind, texts).unwrap();
+        let back = decode_version(&roundtrip(&d), "v").unwrap();
+        let back = Document::from_snapshot(back, 0.05).unwrap();
+        assert_eq!(back.feature(id).unwrap().status, FeatureStatus::Ok);
+        d.delete(id).unwrap();
+    }
+}
+
+/// Ein Dokument mit genau einem neuen Schritt; `which`: verschieben, kopieren, entfernen,
+/// ausrichten, skalieren.
 fn with_step(which: usize) -> Document {
     let mut d = Document::new();
     let a = add_box(&mut d, "A", 0.0);
@@ -315,6 +374,10 @@ fn with_step(which: usize) -> Document {
             let to = AlignRef::Point(PointRef::Origin);
             let motion = aligned(AlignRef::Edge(edge), to, true, 2);
             d.add_feature("Ausrichten 1", moved(&[a], motion)).unwrap();
+        }
+        4 => {
+            let kind = scaled(&[a], PointRef::Origin, ScaleFactors::Uniform(2.0));
+            d.add_feature("Maßstab 1", kind).unwrap();
         }
         _ => {
             d.add_feature("Entfernen", FeatureKind::RemoveBody { body: a })
@@ -360,7 +423,7 @@ fn documents_without_new_steps_stay_byte_identical() {
 
 #[test]
 fn an_older_format_with_a_new_step_is_rejected() {
-    for which in 0..4 {
+    for which in 0..5 {
         let mut v = value(&text_with_step(which));
         for format in [44, 43, 1] {
             v["format"] = format.into();
@@ -424,7 +487,8 @@ fn non_finite_and_empty_values_are_rejected() {
         let body = json!({ "feature": 1, "index": index });
         rejected(0, "koerper", json!([body]));
         rejected(1, "kopien", json!([{ "koerper": body, "name": "n" }]));
-        rejected(2, "koerper", body);
+        rejected(2, "koerper", body.clone());
+        rejected(4, "koerper", json!([body]));
     }
     rejected(0, "drehung", json!([0.0, 0.0, 0.0, 0.0]));
     rejected(0, "drehung", json!([0.0, 0.0, 0.0, 1.000002]));
@@ -434,6 +498,10 @@ fn non_finite_and_empty_values_are_rejected() {
         rejected(3, side, Value::Null);
         rejected(3, side, json!({ "typ": "unbekannt" }));
     }
+    rejected(4, "koerper", json!([]));
+    rejected(4, "punkt", Value::Null);
+    rejected(4, "faktoren", Value::Null);
+    rejected(4, "faktoren", json!({ "typ": "einheitlich" }));
     rejected(3, "umkehren", json!(1));
     rejected(3, "vierteldrehungen", json!(1.5));
     // Eine nicht endliche Zahl lässt sich in JSON nur als Überlauf schreiben.
@@ -445,6 +513,10 @@ fn non_finite_and_empty_values_are_rejected() {
         let got = decode_version(&text.replacen(from, to, 1), "v");
         assert!(matches!(got, Err(ProjectError::Corrupt { .. })), "{got:?}");
     }
+    let text = text_with_step(4);
+    let huge = text.replacen("\"faktor\"", "\"faktor\": 1e999, \"alt\"", 1);
+    let got = decode_version(&huge, "v");
+    assert!(matches!(got, Err(ProjectError::Corrupt { .. })), "{got:?}");
 }
 
 #[test]

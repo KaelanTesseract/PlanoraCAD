@@ -227,12 +227,12 @@ impl Document {
     /// den neuen Stand von N um; liefert die umgeschriebenen Features (je neue Version).
     ///
     /// N ist das Feature an `new_idx` (eben am Marker eingefügt, Spec §4.3). Neuer Stand ist bei
-    /// Verschieben und Verrunden je Körper das Ergebnis, das ihn fortführt
+    /// Verschieben, Maßstab und Verrunden je Körper das Ergebnis, das ihn fortführt
     /// ([`FeatureKind::carried_body`]), sonst `BodyRef { feature: N, index: 0 }`: bei
     /// Vereinigen für das Ziel und – nur bei [`BoolOp::Union`] – für das Werkzeug; sonst ist das
     /// Werkzeug weg und Verbraucher dahinter werden rot wie in Fusion. Eine Kopie verbraucht
     /// nichts und bekommt darum nie einen Bezug ab. Umgeschrieben werden nur Verbraucher
-    /// (Vereinigen, Verschieben, Verrunden) und Kopien; Leser (Skizze auf Fläche, Ebene an
+    /// (Vereinigen, Verschieben, Maßstab, Verrunden) und Kopien; Leser (Skizze auf Fläche, Ebene an
     /// Körper, Leinwand auf Fläche, Kopierquellen) tragen `FaceRef`/`EdgeRef` mit `origin` und
     /// finden ihre Fläche über die sichtbaren Körper an ihrer Stelle, folgen also von selbst.
     pub(crate) fn rewire_consumers(&mut self, new_idx: usize) -> Vec<FeatureId> {
@@ -596,6 +596,12 @@ impl Document {
                     read.extend(consumed);
                     read
                 }
+                // Auch der Punkt der Skalierung.
+                FeatureKind::ScaleBodies(s) => {
+                    let mut read = read_through(s.point_dependencies());
+                    read.extend(consumed);
+                    read
+                }
                 // Eine Kopie liest ihre Originale nur.
                 FeatureKind::CopyBodies(c) => c.bodies().collect(),
                 kind if kind.combines_bodies() => consumed,
@@ -683,6 +689,7 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
         | FeatureKind::Verrunden { body, .. }
         | FeatureKind::RemoveBody { body } => vec![body],
         FeatureKind::MoveBodies(m) => m.bodies.iter_mut().collect(),
+        FeatureKind::ScaleBodies(s) => s.bodies.iter_mut().collect(),
         FeatureKind::CopyBodies(c) => c.items.iter_mut().map(|i| &mut i.body).collect(),
         FeatureKind::Shell(s) => s.targets.iter_mut().map(|t| &mut t.body).collect(),
         FeatureKind::Extrude {
@@ -724,6 +731,7 @@ pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
         | FeatureKind::Verrunden { body, .. }
         | FeatureKind::RemoveBody { body } => vec![*body],
         FeatureKind::MoveBodies(m) => m.bodies.clone(),
+        FeatureKind::ScaleBodies(s) => s.bodies.clone(),
         FeatureKind::CopyBodies(c) => c.bodies().collect(),
         FeatureKind::Extrude {
             options: Some(o), ..

@@ -28,6 +28,7 @@ use planora_exchange::{
 use planora_feature::align::AlignRef;
 use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature};
 use planora_feature::body_copy::{BodyCopy, CopyItem};
+use planora_feature::body_scale::{BodyScale, ScaleFactors};
 use planora_feature::placement::{BodyMove, LineRef, Motion, Space};
 use planora_feature::planes::{
     AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PlaneFeature, PlaneSize, PointRef,
@@ -282,14 +283,15 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     }
 }
 
-/// Braucht der Stand Format 45? Ein Schritt aus TP 9, der Körper bewegt, kopiert oder entfernt,
-/// auch unterdrückt oder hinter dem Marker. [`decode_version`] prüft damit auch gelesene Dateien:
+/// Braucht der Stand Format 45? Ein Schritt aus TP 9, der Körper bewegt, skaliert, kopiert oder
+/// entfernt, auch unterdrückt oder hinter dem Marker. [`decode_version`] prüft damit auch gelesene Dateien:
 /// Eine Liste für beide Richtungen.
 pub fn needs_format_45(s: &Snapshot) -> bool {
     s.features.iter().any(|f| {
         matches!(
             f.kind,
             FeatureKind::MoveBodies(_)
+                | FeatureKind::ScaleBodies(_)
                 | FeatureKind::CopyBodies(_)
                 | FeatureKind::RemoveBody { .. }
         )
@@ -2481,6 +2483,11 @@ fn kind_to(
             koerper: m.bodies.iter().map(body_to).collect(),
             bewegung: Box::new(motion_to(&m.motion)),
         },
+        FeatureKind::ScaleBodies(s) => KindDto::KoerperSkalieren {
+            koerper: s.bodies.iter().map(body_to).collect(),
+            punkt: Box::new(point_to(&s.point)),
+            faktoren: factors_to(s.factors),
+        },
         FeatureKind::CopyBodies(c) => KindDto::KoerperKopieren {
             kopien: c
                 .items
@@ -4392,6 +4399,35 @@ fn align_ref_from(origin: &str, name: &str, d: &AusrichtBezugDto) -> Result<Alig
     })
 }
 
+fn factors_to(f: ScaleFactors) -> FaktorenDto {
+    match f {
+        ScaleFactors::Uniform(faktor) => FaktorenDto::Einheitlich { faktor },
+        ScaleFactors::Axes(f) => FaktorenDto::NichtEinheitlich { achsen: v3(f) },
+    }
+}
+
+/// Die Faktoren müssen nur endlich sein: Eine Null (etwa aus einer Formel) oder ein sehr großer
+/// Faktor steht als Fehler am Schritt und darf die Datei nicht unlesbar machen.
+fn factors_from(origin: &str, name: &str, d: &FaktorenDto) -> Result<ScaleFactors> {
+    let (factors, all) = match d {
+        FaktorenDto::Einheitlich { faktor } => (ScaleFactors::Uniform(*faktor), [*faktor; 3]),
+        FaktorenDto::NichtEinheitlich { achsen } => {
+            (ScaleFactors::Axes(DVec3::from_array(*achsen)), *achsen)
+        }
+    };
+    if all.into_iter().all(f64::is_finite) {
+        Ok(factors)
+    } else {
+        Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-number-invalid",
+                what = field_label(name, tr!("proj-l-scale"))
+            ),
+        ))
+    }
+}
+
 fn motion_from(origin: &str, name: &str, d: &BewegungDto) -> Result<Motion> {
     let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
     let v = |label: Label, x: V3| dv3(origin, &|| field_label(name, label()), x);
@@ -4855,6 +4891,21 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
                     .map(|b| step_body_from(origin, name, b))
                     .collect::<Result<_>>()?,
                 motion: motion_from(origin, name, bewegung)?,
+            })
+        }
+        KindDto::KoerperSkalieren {
+            koerper,
+            punkt,
+            faktoren,
+        } => {
+            check_bodies(origin, name, koerper.len())?;
+            FeatureKind::ScaleBodies(BodyScale {
+                bodies: koerper
+                    .iter()
+                    .map(|b| step_body_from(origin, name, b))
+                    .collect::<Result<_>>()?,
+                point: point_from(origin, name, punkt)?,
+                factors: factors_from(origin, name, faktoren)?,
             })
         }
         KindDto::KoerperKopieren { kopien } => {

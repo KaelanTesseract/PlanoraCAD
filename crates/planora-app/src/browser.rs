@@ -165,6 +165,7 @@ pub fn delete_plan(state: &AppState, id: FeatureId) -> DeletePlan {
             FeatureKind::Boolean { .. }
                 | FeatureKind::Move { .. }
                 | FeatureKind::MoveBodies(_)
+                | FeatureKind::ScaleBodies(_)
                 | FeatureKind::Verrunden { .. }
                 | FeatureKind::Shell(_)
         )

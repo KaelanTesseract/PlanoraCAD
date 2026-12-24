@@ -3141,6 +3141,12 @@ pub enum KindDto {
         koerper: Vec<BodyRefDto>,
         bewegung: Box<BewegungDto>,
     },
+    /// Körper skalieren (ab Format 45, TP 9); `punkt` bleibt liegen.
+    KoerperSkalieren {
+        koerper: Vec<BodyRefDto>,
+        punkt: Box<PunktDto>,
+        faktoren: FaktorenDto,
+    },
     /// Körper kopieren/einfügen (ab Format 45, TP 9).
     KoerperKopieren {
         kopien: Vec<KopieDto>,
@@ -3189,6 +3195,19 @@ pub enum KindDto {
     Leinwand(Box<LeinwandDto>),
     /// Körper eines Plug-ins (ab Format 26, Plug-ins Etappe 6).
     PluginKoerper(Box<PluginKoerperDto>),
+}
+
+/// Faktoren beim Skalieren von Körpern (ab Format 45), ohne Einheit.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum FaktorenDto {
+    Einheitlich {
+        faktor: f64,
+    },
+    /// Je Weltachse X, Y, Z.
+    NichtEinheitlich {
+        achsen: V3,
+    },
 }
 
 /// Ein kopierter Körper (ab Format 45): Original und fester Name der Kopie.

@@ -456,6 +456,7 @@ impl Document {
             FeatureKind::Boolean { .. }
             | FeatureKind::Move { .. }
             | FeatureKind::MoveBodies(_)
+            | FeatureKind::ScaleBodies(_)
             | FeatureKind::CopyBodies(_)
             | FeatureKind::RemoveBody { .. }
             | FeatureKind::Verrunden { .. }

@@ -20,6 +20,7 @@
 //! Winkelformeln ergeben Grad, gespeichert wird Bogenmaß. Ein Wert, den die Skizze ablehnt
 //! (etwa ein Abstand 0), ist ein Wertfehler; das Maß behält dann seinen letzten Wert.
 
+use crate::body_scale::{ScaleFactors, valid_factor};
 use crate::error::FeatureError;
 use crate::expr::{self, ParamUnit};
 use crate::model::{
@@ -50,6 +51,11 @@ pub enum FieldKey {
     Abstand2,
     Winkel,
     Massstab,
+    /// Faktoren je Weltachse beim Skalieren von Körpern (ohne Einheit, TP 9; ab Format 45).
+    /// „Einheitlich“ nutzt `Massstab`.
+    MassstabX,
+    MassstabY,
+    MassstabZ,
     /// Verjüngungswinkel der Extrusion (Grad).
     Verjuengung,
     /// Versatz des Starts der Extrusion (mm).
@@ -86,7 +92,7 @@ pub enum FieldKey {
 pub type Formulas = BTreeMap<FieldKey, String>;
 
 impl FieldKey {
-    const ALL: [FieldKey; 29] = [
+    const ALL: [FieldKey; 32] = [
         FieldKey::Breite,
         FieldKey::Tiefe,
         FieldKey::Hoehe,
@@ -99,6 +105,9 @@ impl FieldKey {
         FieldKey::Abstand2,
         FieldKey::Winkel,
         FieldKey::Massstab,
+        FieldKey::MassstabX,
+        FieldKey::MassstabY,
+        FieldKey::MassstabZ,
         FieldKey::Verjuengung,
         FieldKey::StartVersatz,
         FieldKey::ZielVersatz,
@@ -133,6 +142,9 @@ impl FieldKey {
             FieldKey::Abstand2 => "abstand2",
             FieldKey::Winkel => "winkel",
             FieldKey::Massstab => "massstab",
+            FieldKey::MassstabX => "massstab_x",
+            FieldKey::MassstabY => "massstab_y",
+            FieldKey::MassstabZ => "massstab_z",
             FieldKey::Verjuengung => "verjuengung",
             FieldKey::StartVersatz => "startversatz",
             FieldKey::ZielVersatz => "zielversatz",
@@ -183,6 +195,10 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
             Motion::Along { .. } => vec![Abstand],
             Motion::Rotate { .. } => vec![Winkel],
             Motion::Free { .. } | Motion::PointToPoint { .. } | Motion::Align { .. } => Vec::new(),
+        },
+        FeatureKind::ScaleBodies(s) => match s.factors {
+            ScaleFactors::Uniform(_) => vec![Massstab],
+            ScaleFactors::Axes(_) => vec![MassstabX, MassstabY, MassstabZ],
         },
         // Die Drehung bleibt ein Ziehfeld (P10); nur ihre Winkel aus den Optionen (TP 5b) sind
         // Formelfelder.
@@ -300,7 +316,11 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
         (_, FieldKey::Abstand1) => tr!("blend-field-distance-1"),
         (_, FieldKey::Abstand2) => tr!("blend-field-distance-2"),
         (_, FieldKey::Winkel) => tr!("feature-unit-angle"),
+        (FeatureKind::ScaleBodies(_), FieldKey::Massstab) => tr!("scale-field-factor"),
         (_, FieldKey::Massstab) => tr!("props-scale"),
+        (_, FieldKey::MassstabX) => tr!("scale-field-x"),
+        (_, FieldKey::MassstabY) => tr!("scale-field-y"),
+        (_, FieldKey::MassstabZ) => tr!("scale-field-z"),
         (_, FieldKey::Verjuengung) => tr!("extrude-taper"),
         (_, FieldKey::StartVersatz) => tr!("extrude-field-start-offset"),
         (_, FieldKey::ZielVersatz) => tr!("extrude-field-target-offset"),
@@ -333,7 +353,11 @@ pub fn field_unit(_kind: &FeatureKind, key: FieldKey) -> ParamUnit {
         | FieldKey::WinkelX
         | FieldKey::WinkelY
         | FieldKey::WinkelZ => ParamUnit::Angle,
-        FieldKey::Massstab | FieldKey::Anteil => ParamUnit::Number,
+        FieldKey::Massstab
+        | FieldKey::MassstabX
+        | FieldKey::MassstabY
+        | FieldKey::MassstabZ
+        | FieldKey::Anteil => ParamUnit::Number,
         _ => ParamUnit::Length,
     }
 }
@@ -407,6 +431,13 @@ macro_rules! field_table {
                 (Motion::PointToPosition { position, .. }, Z) => Some($($r)+ position.z),
                 (Motion::Along { distance, .. }, Abstand) => Some($($r)+ *distance),
                 (Motion::Rotate { angle_deg, .. }, Winkel) => Some($($r)+ *angle_deg),
+                _ => None,
+            },
+            FeatureKind::ScaleBodies(s) => match ($($r)+ s.factors, $key) {
+                (ScaleFactors::Uniform(f), Massstab) => Some($($r)+ *f),
+                (ScaleFactors::Axes(f), MassstabX) => Some($($r)+ f.x),
+                (ScaleFactors::Axes(f), MassstabY) => Some($($r)+ f.y),
+                (ScaleFactors::Axes(f), MassstabZ) => Some($($r)+ f.z),
                 _ => None,
             },
             FeatureKind::MeshBody { offset, scale, .. } => match $key {
@@ -555,6 +586,16 @@ fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Opt
             | FeatureKind::Revolve { .. }
     ) {
         return None;
+    }
+    // Körper skalieren (TP 9): jeder Faktor über 0 (S3, S4), ohne die Grenzen des Netz-Maßstabs.
+    if matches!(kind, FeatureKind::ScaleBodies(_)) {
+        return (!valid_factor(v)).then(|| {
+            tr!(
+                "feature-value-scale-positive",
+                field = field_label(kind, key),
+                value = expr::display_number(&scale_text(v))
+            )
+        });
     }
     match key {
         FieldKey::Breite

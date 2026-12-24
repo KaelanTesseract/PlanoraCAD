@@ -197,7 +197,7 @@ pub(crate) fn check_snap(doc: &Document, snap: &SnapRef) -> Result<(), FeatureEr
 }
 
 /// Lage eines Fangpunkts; Fehler wie bei [`check_snap`].
-fn snap_point(
+pub(crate) fn snap_point(
     doc: &Document,
     snap: &SnapRef,
     solids: &[&Solid],
@@ -313,6 +313,40 @@ impl Motion {
     }
 }
 
+/// Die gewählten Körper eines Schritts aus `visible`, dem Stand direkt vor ihm. Ein fehlender und
+/// ein doppelt gewählter Körper sind ein Fehler.
+pub(crate) fn chosen_bodies<'a>(
+    doc: &'a Document,
+    visible: &[BodyRef],
+    chosen: &[BodyRef],
+) -> Result<Vec<&'a Solid>, FeatureError> {
+    let bodies = chosen
+        .iter()
+        .map(|r| visible_body(doc, visible, *r))
+        .collect::<Result<Vec<_>, _>>()?;
+    // Doppelt wird ein Körper auch ohne Zutun des Nutzers: Ein davor eingefügtes Vereinigen
+    // hängt beide Bezüge auf sein Ergebnis um.
+    let mut seen = HashSet::new();
+    if let Some(r) = chosen.iter().find(|r| !seen.insert(**r)) {
+        return Err(FeatureError::InvalidInput(tr!(
+            "move-error-body-twice",
+            name = doc.body_display_name(*r).unwrap_or_default()
+        )));
+    }
+    Ok(bodies)
+}
+
+/// Die sichtbaren Körper mit ihrer Form.
+pub(crate) fn solids_at<'a>(
+    doc: &'a Document,
+    visible: &[BodyRef],
+) -> (Vec<BodyRef>, Vec<&'a Solid>) {
+    visible
+        .iter()
+        .filter_map(|r| Some((*r, doc.body(*r)?)))
+        .unzip()
+}
+
 impl BodyMove {
     /// Prüft Auswahl und Zahlen, bevor der Kernel rechnet.
     pub(crate) fn check(&self) -> Result<(), FeatureError> {
@@ -340,25 +374,9 @@ impl BodyMove {
         doc: &Document,
         visible: &[BodyRef],
     ) -> Result<Vec<Solid>, FeatureError> {
-        let bodies = self
-            .bodies
-            .iter()
-            .map(|r| visible_body(doc, visible, *r))
-            .collect::<Result<Vec<_>, _>>()?;
-        // Doppelt wird ein Körper auch ohne Zutun des Nutzers: Ein davor eingefügtes Vereinigen
-        // hängt beide Bezüge auf sein Ergebnis um.
-        let mut seen = HashSet::new();
-        if let Some(r) = self.bodies.iter().find(|r| !seen.insert(**r)) {
-            return Err(FeatureError::InvalidInput(tr!(
-                "move-error-body-twice",
-                name = doc.body_display_name(*r).unwrap_or_default()
-            )));
-        }
+        let bodies = chosen_bodies(doc, visible, &self.bodies)?;
         let tol = &doc.kernel.tolerance;
-        let (refs, solids): (Vec<BodyRef>, Vec<&Solid>) = visible
-            .iter()
-            .filter_map(|r| Some((*r, doc.body(*r)?)))
-            .unzip();
+        let (refs, solids) = solids_at(doc, visible);
         if let Motion::Align { from, to, .. } = &self.motion {
             let moved: Vec<usize> = (0..refs.len())
                 .filter(|i| self.bodies.contains(&refs[*i]))
@@ -376,12 +394,15 @@ impl BodyMove {
     }
 }
 
-/// Nennt einen fehlenden Körper beim Namen: bei „Verschieben“, „Kopieren“ und „Entfernen“ immer, bei allen
-/// anderen Schritten, wenn ihn ein Schritt „Entfernen“ vor `idx` weggenommen hat.
+/// Nennt einen fehlenden Körper beim Namen: bei „Verschieben“, „Maßstab“, „Kopieren“ und „Entfernen“
+/// immer, bei allen anderen Schritten, wenn ihn ein Schritt „Entfernen“ vor `idx` weggenommen hat.
 pub(crate) fn name_missing_body(doc: &Document, idx: usize, e: FeatureError) -> FeatureError {
     let always = matches!(
         doc.features[idx].kind,
-        FeatureKind::MoveBodies(_) | FeatureKind::CopyBodies(_) | FeatureKind::RemoveBody { .. }
+        FeatureKind::MoveBodies(_)
+            | FeatureKind::ScaleBodies(_)
+            | FeatureKind::CopyBodies(_)
+            | FeatureKind::RemoveBody { .. }
     );
     name_body_missing_at(doc, idx, always, e)
 }

@@ -28,6 +28,8 @@ mod blend_features;
 mod body_copy;
 #[path = "body_moves.rs"]
 mod body_moves;
+#[path = "body_scale.rs"]
+mod body_scale;
 #[path = "canvas.rs"]
 mod canvas;
 #[path = "chain.rs"]

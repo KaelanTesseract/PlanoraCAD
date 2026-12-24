@@ -480,6 +480,8 @@ mod rotate_grip_angle;
 mod running_command;
 #[path = "save_step.rs"]
 mod save_step;
+#[path = "scale_step.rs"]
+mod scale_step;
 #[path = "sdk_gleich.rs"]
 mod sdk_gleich;
 #[path = "section_analysis_view.rs"]

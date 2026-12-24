@@ -650,6 +650,8 @@ pub enum FeatureKind {
     },
     /// Körper bewegen (TP 9): ersetzt jeden Körper; Ergebnis `i` gehört zu `bodies[i]`.
     MoveBodies(crate::placement::BodyMove),
+    /// Körper skalieren (TP 9): ersetzt jeden Körper; Ergebnis `i` gehört zu `bodies[i]`.
+    ScaleBodies(crate::body_scale::BodyScale),
     /// Körper kopieren/einfügen (TP 9): Ergebnis `i` ist die Kopie von `items[i]`; die Originale
     /// bleiben stehen.
     CopyBodies(crate::body_copy::BodyCopy),
@@ -709,6 +711,7 @@ impl FeatureKind {
             FeatureKind::Boolean { .. } => tr!("feature-label-boolean"),
             FeatureKind::Move { .. } => tr!("feature-label-move"),
             FeatureKind::MoveBodies(m) => m.motion.label(),
+            FeatureKind::ScaleBodies(_) => tr!("feature-label-scale"),
             FeatureKind::CopyBodies(_) => tr!("feature-label-copy-bodies"),
             FeatureKind::RemoveBody { .. } => tr!("feature-label-remove-body"),
             FeatureKind::Verrunden { art, .. } => art.label(),
@@ -782,6 +785,7 @@ impl FeatureKind {
                 d.extend(m.bodies.iter().map(|b| b.feature));
                 d
             }
+            FeatureKind::ScaleBodies(s) => s.dependencies(),
             FeatureKind::Verrunden { body, edges, .. } => {
                 let mut d = vec![body.feature];
                 for e in edges {
@@ -839,8 +843,8 @@ impl FeatureKind {
     }
 
     /// Körper, die diese Art verbraucht (ersetzt): Ziel und Werkzeug einer Booleschen
-    /// Operation, die Körper von Verschieben, Verrunden und Entfernen. Grundlage der Sichtbarkeit und der
-    /// Körperspitzen ([`Document::body_tips`]). Eine Extrusion mit Operation verbraucht Körper
+    /// Operation, die Körper von Verschieben, Maßstab, Verrunden und Entfernen. Grundlage der
+    /// Sichtbarkeit und der Körperspitzen ([`Document::body_tips`]). Eine Extrusion mit Operation verbraucht Körper
     /// erst nach ihrer Berechnung; das liefert [`Document::consumed_by`], hier ist sie leer.
     pub fn consumed_bodies(&self) -> Vec<BodyRef> {
         match self {
@@ -849,6 +853,7 @@ impl FeatureKind {
             | FeatureKind::Verrunden { body, .. }
             | FeatureKind::RemoveBody { body } => vec![*body],
             FeatureKind::MoveBodies(m) => m.bodies.clone(),
+            FeatureKind::ScaleBodies(s) => s.bodies.clone(),
             FeatureKind::Shell(s) => s.bodies(),
             FeatureKind::Sketch(_)
             | FeatureKind::Box { .. }
@@ -869,7 +874,8 @@ impl FeatureKind {
         }
     }
 
-    /// Der Körper, dessen Name und Kennung das Ergebnis `index` trägt (Verschieben, Verrunden).
+    /// Der Körper, dessen Name und Kennung das Ergebnis `index` trägt (Verschieben,
+    /// Maßstab, Verrunden).
     /// `None`, wenn die Art keinen Körper unverändert fortführt (auch eine Kopie ist ein neuer
     /// Körper); Boolesche Operationen,
     /// Operationen von Extrusion und Drehung und die Schale haben eigene Regeln
@@ -879,6 +885,7 @@ impl FeatureKind {
         match self {
             FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => Some(*body),
             FeatureKind::MoveBodies(m) => m.bodies.get(index).copied(),
+            FeatureKind::ScaleBodies(s) => s.bodies.get(index).copied(),
             FeatureKind::Sketch(_)
             | FeatureKind::Box { .. }
             | FeatureKind::Cylinder { .. }

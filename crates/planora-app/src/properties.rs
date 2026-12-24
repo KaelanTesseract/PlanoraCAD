@@ -1,14 +1,15 @@
 use crate::browser::error_color;
 use crate::formula_field::{FormulaField, formula_text, stored_input, value_field_text};
 use crate::mesh_body::{euler_degrees, report_text, rotation_from_degrees, warning_color};
+use crate::plane_dialog::{SlotValue, describe};
 use crate::sketch_view::format_number;
 use crate::state::{AppState, BodyKind, step_label};
 use crate::theme;
 use planora_exchange::MeshTransform;
 use planora_feature::expr::number_text;
 use planora_feature::{
-    BlendArt, FeatureId, FeatureKind, FeatureStatus, FieldKey, ParamUnit, ProfileSel, SketchPlane,
-    StandardPlane, StepShape, UcsPart, field_unit, field_value,
+    BlendArt, BodyRef, BodyScale, FeatureId, FeatureKind, FeatureStatus, FieldKey, ParamUnit,
+    ProfileSel, SketchPlane, StandardPlane, StepShape, UcsPart, field_unit, field_value,
 };
 use planora_i18n::{DisplayUnit, current_unit, fmt_num, localize_decimal, tr};
 use planora_kernel::bounds::ExactBounds;
@@ -556,6 +557,19 @@ pub fn feature_rows(state: &AppState, f: &planora_feature::Feature) -> Vec<(Stri
     }
 }
 
+/// „Maßstab“: die Körper, der Punkt und die Faktoren.
+fn scale_rows(state: &AppState, kind: &FeatureKind, s: &BodyScale) -> Vec<(String, String)> {
+    let body = |b: &BodyRef| (tr!("props-body"), state.body_ref_name(*b));
+    let mut rows: Vec<_> = s.bodies.iter().map(body).collect();
+    let point = SlotValue::Point(s.point.clone());
+    rows.push((tr!("move-slot-point"), describe(state, &point)));
+    rows.extend(planora_feature::field_keys(kind).into_iter().map(|key| {
+        let v = field_value(kind, key).unwrap_or_default();
+        (planora_feature::field_label(kind, key), field_text(v))
+    }));
+    rows
+}
+
 /// Parameter einer Feature-Art als Text (Bezeichnung, Wert). Ohne das Feature fehlt beim BKS,
 /// was an ihm hängt (Formeln, berechnete Lage); dafür [`feature_rows`].
 pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, String)> {
@@ -671,6 +685,7 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
             .iter()
             .map(|b| (tr!("props-body"), state.body_ref_name(*b)))
             .collect(),
+        FeatureKind::ScaleBodies(s) => scale_rows(state, kind, s),
         FeatureKind::CopyBodies(c) => c
             .bodies()
             .map(|b| (tr!("props-body"), state.body_ref_name(b)))

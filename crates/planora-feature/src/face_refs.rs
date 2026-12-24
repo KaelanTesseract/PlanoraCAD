@@ -316,6 +316,7 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
                 }
             }
         },
+        FeatureKind::ScaleBodies(s) => point(&mut s.point, out),
         FeatureKind::Canvas(c) => {
             if let crate::canvas::CanvasBase::Face(r) = &mut c.base {
                 out(r);
