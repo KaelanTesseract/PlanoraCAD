@@ -554,9 +554,9 @@ pub struct AppState {
     pub hole_pick: Option<crate::hole_pick::HolePick>,
     /// Wo die gewählte Fläche angeklickt wurde ([`crate::hole_pick::FaceClick`]).
     pub face_click: Option<crate::hole_pick::FaceClick>,
-    /// Zuletzt benutzte Werte des Fensters „Bohrung“ in dieser Sitzung (weder im Dokument noch in
-    /// den Einstellungen).
-    pub hole_last: Option<crate::hole_dialog::HoleValues>,
+    /// Zuletzt benutzte Werte des Fensters „Bohrung“; alle Tabs teilen den Speicher des
+    /// Arbeitsbereichs ([`AppState::share_hole_memory`]).
+    pub hole_last: crate::hole_dialog::HoleMemory,
     /// Griffe des Fensters „Benutzerkoordinatensystem (BKS)“ ([`crate::ucs_grip`]); zugleich die
     /// Vorschau.
     pub ucs_grip: Option<crate::ucs_grip::UcsGrip>,
@@ -1776,7 +1776,7 @@ impl AppState {
             hole_grip: None,
             hole_pick: None,
             face_click: None,
-            hole_last: None,
+            hole_last: Default::default(),
             ucs_grip: None,
             extrude_preview: None,
             browser_select: None,
@@ -1901,6 +1901,12 @@ impl AppState {
         if let Some(se) = self.sketch_session.as_mut() {
             se.text_memory = share.clone();
         }
+    }
+
+    /// Teilt die zuletzt benutzten Werte des Fensters „Bohrung“ mit `share`, dem Speicher des
+    /// Arbeitsbereichs.
+    pub fn share_hole_memory(&mut self, share: &crate::hole_dialog::HoleMemory) {
+        self.hole_last = share.clone();
     }
 
     /// Der Speicher der gemerkten Werte des Werkzeugs „Text“.

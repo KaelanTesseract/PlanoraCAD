@@ -23,10 +23,11 @@ use planora_feature::clearance::{ClearanceStandard, Fastener, Fit, clearance, cl
 use planora_feature::thread_library::{TaperDims, ThreadStandard, standards};
 use planora_feature::{FieldKey, HoleTap, MAX_COORD_MM, ParamScope, ParamUnit, ThreadSpec};
 use planora_i18n::{DisplayUnit, current_unit};
+use std::sync::{Arc, Mutex};
 
-/// Vorgaben beim ersten Öffnen der Sitzung (Spec §6): Maße in mm, Winkel in Grad.
+/// Vorgaben beim ersten Öffnen der Sitzung (Spec §6): Maße in mm, Winkel in Grad. Tiefe und
+/// Durchmesser kommen aus dem Ausschnitt ([`start_size`]).
 pub const DEFAULT_DIAMETER: f64 = 10.0;
-pub const DEFAULT_DEPTH: f64 = 20.0;
 pub const DEFAULT_TIP_ANGLE: f64 = 118.0;
 pub const DEFAULT_THREAD_LENGTH: f64 = 10.0;
 /// Startmaße der Senkung (gemessen in Fusion): Durchmesser als Vielfaches der Bohrung, Tiefe der
@@ -34,16 +35,50 @@ pub const DEFAULT_THREAD_LENGTH: f64 = 10.0;
 const SINK_FACTOR: f64 = 1.1;
 const SINK_DEPTH: f64 = 1.0;
 const SINK_ANGLE: f64 = 90.0;
+/// Anteil der sichtbaren Kante für Tiefe und Durchmesser und der kleinste sinnvolle Wert.
+const START_FRACTION: f64 = 0.15;
+const START_MIN: f64 = 1e-3;
+
+/// Startwert für Tiefe und Durchmesser bei der kleineren sichtbaren Kantenlänge `visible` (mm).
+/// Genähert aus zwei Messungen in Fusion (121,7 → 18 und 243,4 → 40): 0,15 der Kante, gerundet
+/// auf die Zehnerstelle ihrer Hälfte. Ohne brauchbare Ansicht gilt [`DEFAULT_DIAMETER`].
+pub fn start_size(visible: f64) -> f64 {
+    let w = START_FRACTION * visible;
+    if !w.is_finite() || w < START_MIN {
+        return DEFAULT_DIAMETER;
+    }
+    let w = w.min(MAX_COORD_MM);
+    let k = (w * 0.5).log10().floor() as i32;
+    let size = if k >= 0 {
+        let step = 10f64.powi(k);
+        (w / step).round() * step
+    } else {
+        // Durch eine ganze Zahl geteilt, damit 1,8 genau 1,8 ist.
+        let scale = 10f64.powi(-k);
+        (w * scale).round() / scale
+    };
+    size.min(MAX_COORD_MM)
+}
 
 /// Startdurchmesser der Senkung zur Bohrung `bore`.
 fn sink_start(bore: f64) -> f64 {
     as_shown(bore * SINK_FACTOR)
 }
 
+/// Ist `v` der Startdurchmesser zur Bohrung `bore`? In welcher Einheit er gerundet wurde, sieht man
+/// ihm nicht an: Er kann vor einem Einheitenwechsel oder in einer Datei entstanden sein.
+fn is_sink_start(v: f64, bore: f64) -> bool {
+    let start = bore * SINK_FACTOR;
+    DisplayUnit::ALL.iter().any(|u| v == shown_in(start, *u))
+}
+
 /// Ein gemessenes, gezogenes oder abgeleitetes Maß, wie es das Feld zeigt: in der Anzeigeeinheit
 /// gerundet, mit so vielen Stellen, dass es auf 0,001 mm stimmt. Gespeichert wird dieser Wert.
 pub(crate) fn as_shown(mm: f64) -> f64 {
-    let unit = current_unit();
+    shown_in(mm, current_unit())
+}
+
+fn shown_in(mm: f64, unit: DisplayUnit) -> f64 {
     let step = match unit {
         DisplayUnit::Millimeter => 1e3,
         DisplayUnit::Zentimeter => 1e4,
@@ -424,8 +459,25 @@ impl TaperChoice {
     }
 }
 
+/// Speicher der zuletzt benutzten Werte: einer je Arbeitsbereich, also bis zum Programmende; alle Tabs
+/// teilen ihn ([`crate::state::AppState::hole_last`]). Er steht weder im Dokument noch in den
+/// Einstellungen.
+#[derive(Clone, Debug, Default)]
+pub struct HoleMemory(Arc<Mutex<Option<HoleValues>>>);
+
+impl HoleMemory {
+    /// Die gemerkten Werte; `None` vor dem ersten gelungenen OK.
+    pub fn get(&self) -> Option<HoleValues> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(crate) fn set(&self, values: HoleValues) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(values);
+    }
+}
+
 /// Die Eingaben ohne die Lage. Was das Fenster zuletzt anlegte, bleibt für das nächste Öffnen in
-/// [`crate::state::AppState::hole_last`].
+/// [`HoleMemory`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct HoleValues {
     pub(crate) shape: HoleShapeKind,
@@ -473,9 +525,10 @@ pub struct HoleValues {
 }
 
 impl HoleValues {
-    pub(crate) fn new(scope: &ParamScope) -> HoleValues {
+    /// Startwerte; Tiefe und Durchmesser beginnen beide mit `size`.
+    pub(crate) fn new(scope: &ParamScope, size: f64) -> HoleValues {
         let num = |key, v| Num::new(key, v, None, scope);
-        let sink = sink_start(DEFAULT_DIAMETER);
+        let sink = sink_start(size);
         let mut thread = ThreadChoice {
             standard: ThreadStandard::IsoMetric,
             designation: String::new(),
@@ -485,21 +538,21 @@ impl HoleValues {
             stored: None,
             kept: Vec::new(),
         };
-        thread.propose_core(DEFAULT_DIAMETER);
+        thread.propose_core(size);
         let mut taper = TaperChoice {
             standard: ThreadStandard::Npt,
             designation: String::new(),
             stored: None,
             kept: Vec::new(),
         };
-        taper.propose_core(DEFAULT_DIAMETER);
+        taper.propose_core(size);
         HoleValues {
             shape: HoleShapeKind::Simple,
             tap: HoleTapKind::Simple,
             extent: HoleExtentKind::Distance,
-            diameter: num(FieldKey::Durchmesser, DEFAULT_DIAMETER),
-            clear_diameter: num(FieldKey::Durchmesser, DEFAULT_DIAMETER),
-            depth: num(FieldKey::Tiefe, DEFAULT_DEPTH),
+            diameter: num(FieldKey::Durchmesser, size),
+            clear_diameter: num(FieldKey::Durchmesser, size),
+            depth: num(FieldKey::Tiefe, size),
             bore_diameter: num(FieldKey::SenkDurchmesser, sink),
             bore_depth: num(FieldKey::SenkTiefe, SINK_DEPTH),
             sink_diameter: num(FieldKey::SenkDurchmesser, sink),
@@ -519,11 +572,11 @@ impl HoleValues {
             stored_screw: None,
             kept_screw: None,
             screw_shape: HoleShapeKind::Simple,
-            sink_starts: [Some((DEFAULT_DIAMETER, sink)); 2],
+            sink_starts: [Some((size, sink)); 2],
             from_screw: None,
             other_sinks: None,
             chosen: vec![HoleTapKind::Simple],
-            origin: DEFAULT_DIAMETER,
+            origin: size,
             stale: Vec::new(),
         }
     }
@@ -872,7 +925,8 @@ impl HoleValues {
             if same_size && free(&old, before) && free(&self.clearance, dims.diameter) {
                 let n = &mut *self.sink_numbers()[2 * i];
                 let now = quiet(n, scope);
-                if now == (sink_start(before), None) || now.0 <= dims.diameter {
+                let untouched = now.1.is_none() && is_sink_start(now.0, before);
+                if untouched || now.0 <= dims.diameter {
                     n.set_value(sink_start(dims.diameter), scope);
                 }
             } else {
@@ -1058,7 +1112,7 @@ mod tests {
     #[test]
     fn each_screw_standard_keeps_its_size() {
         let scope = ParamScope::default();
-        let mut v = HoleValues::new(&scope);
+        let mut v = HoleValues::new(&scope, DEFAULT_DIAMETER);
         v.set_tap(HoleTapKind::Clearance, &scope);
         v.set_clearance(screw(Fastener::SocketHead, "M8", Fit::Close), &scope);
         assert_eq!((v.clear_diameter.value, v.bore_diameter.value), (8.4, 15.0));
@@ -1079,7 +1133,7 @@ mod tests {
     #[test]
     fn head_and_fit_of_an_unknown_screw_keep_the_sizes() {
         let scope = ParamScope::default();
-        let mut v = HoleValues::new(&scope);
+        let mut v = HoleValues::new(&scope, DEFAULT_DIAMETER);
         v.tap = HoleTapKind::Clearance;
         v.shape = HoleShapeKind::Counterbore;
         v.clear_diameter.set_value(8.2, &scope);
@@ -1110,7 +1164,7 @@ mod tests {
     fn stale_changes_are_kept_once() {
         use HoleTapKind::*;
         let scope = ParamScope::default();
-        let mut v = HoleValues::new(&scope);
+        let mut v = HoleValues::new(&scope, DEFAULT_DIAMETER);
         for i in 0..20 {
             let d = 6.0 + f64::from(i);
             v.diameter.set_value(d, &scope);
@@ -1130,7 +1184,7 @@ mod tests {
     fn sink_sizes_survive_a_clearance_hole() {
         use HoleTapKind::*;
         let scope = ParamScope::default();
-        let mut v = HoleValues::new(&scope);
+        let mut v = HoleValues::new(&scope, DEFAULT_DIAMETER);
         v.shape = HoleShapeKind::Counterbore;
         let own = Num::new(FieldKey::SenkDurchmesser, 25.0, Some("20+5".into()), &scope);
         v.bore_diameter = own.clone();

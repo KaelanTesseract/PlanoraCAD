@@ -10,7 +10,8 @@ use planora_app::app::PlanoraApp;
 use planora_app::create_dialog::CreateDialog;
 use planora_app::detach::DIALOG_KEYS;
 use planora_app::hole_dialog::{
-    HoleExtentKind, HoleForm, HolePlacementKind, HoleShapeKind, HoleTapKind,
+    DEFAULT_DIAMETER, HoleExtentKind, HoleForm, HolePlacementKind, HoleShapeKind, HoleTapKind,
+    start_size,
 };
 use planora_app::hole_state::HoleSpec;
 use planora_app::state::*;
@@ -93,12 +94,17 @@ impl Rig {
     }
 
     /// Arbeitsbereich mit einem Quader; das Fenster ist offen und die Bohrung liegt mitten auf
-    /// der Oberseite.
+    /// der Oberseite, Ø 10 und 20 tief (die Startwerte hängen vom Ausschnitt ab).
     fn placed() -> Rig {
         let (w, q) = box_ws();
         let mut rig = Rig::new(w);
-        rig.open();
         let at = placement(rig.st(), q);
+        rig.st().request_hole_dialog();
+        rig.settle();
+        rig.with(|f, s| {
+            f.set_value(s, FieldKey::Durchmesser, 10.0);
+            f.set_value(s, FieldKey::Tiefe, 20.0);
+        });
         rig.form().set_placement(at);
         rig.settle();
         rig
@@ -349,6 +355,7 @@ fn opens_with_the_start_values_and_esc_leaves_nothing() {
     let (w, _) = box_ws();
     let mut rig = Rig::new(w);
     let (steps, n) = (rig.steps(), rig.st().document.features().len());
+    show_edge(&mut rig, 243.4);
     rig.open();
     let seen = rig.settle();
     for text in [
@@ -369,8 +376,8 @@ fn opens_with_the_start_values_and_esc_leaves_nothing() {
     ] {
         assert!(has(&seen, text), "„{text}“ fehlt: {}", all(&seen));
     }
-    assert_eq!(rig.text(FieldKey::Durchmesser), "10");
-    assert_eq!(rig.text(FieldKey::Tiefe), "20");
+    assert_eq!(rig.text(FieldKey::Durchmesser), "40");
+    assert_eq!(rig.text(FieldKey::Tiefe), "40");
     assert_eq!(rig.text(FieldKey::SpitzenWinkel), "118");
     // Ohne Fläche und Punkt fehlt noch etwas: Eingabe legt nichts an.
     assert_eq!(rig.form().placement_kind(), HolePlacementKind::AtPoint);
@@ -2213,4 +2220,157 @@ fn a_failed_or_lost_preview_requests_the_next_frame() {
         assert_eq!(rig.delay, Duration::ZERO, "verloren: {lost}");
         rig.assert_quiet();
     }
+}
+
+// ---- Startwerte aus dem Ausschnitt, zuletzt benutzte Werte, Esc (Angleich an Fusion) -----------
+
+#[test]
+fn start_size_follows_the_measured_rule() {
+    for (visible, want) in [
+        (121.7, 18.0),
+        (243.4, 40.0),
+        (12.17, 1.8),
+        (0.6, 0.09),
+        (1000.0, 150.0),
+        (24000.0, 4000.0),
+    ] {
+        assert_eq!(start_size(visible), want, "{visible}");
+    }
+    // Ohne brauchbare Ansicht gilt die Vorgabe.
+    for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, 1e-30] {
+        assert_eq!(start_size(bad), DEFAULT_DIAMETER, "{bad}");
+    }
+    // Nie außerhalb des Zahlenbereichs.
+    assert!(start_size(1e30) <= planora_feature::MAX_COORD_MM);
+}
+
+/// Stellt die Kamera so, dass die kleinere sichtbare Kante `mm` lang ist.
+fn show_edge(rig: &mut Rig, mm: f32) {
+    rig.settle();
+    let cam = rig.st().camera_mut();
+    cam.distance *= mm / cam.visible_extent();
+    rig.settle();
+    let now = rig.st().camera().visible_extent();
+    assert!((now - mm).abs() < 1e-3 * mm, "{now}");
+}
+
+/// Tiefe und Durchmesser starten mit dem Wert aus dem Ausschnitt; die Senkung folgt mit dem
+/// 1,1-Fachen, solange niemand sie anfasst.
+#[test]
+fn the_first_window_starts_from_the_visible_area() {
+    let (w, q) = box_ws();
+    let mut rig = Rig::new(w);
+    show_edge(&mut rig, 121.7);
+    rig.st().request_hole_dialog();
+    rig.settle();
+    let at = placement(rig.st(), q);
+    rig.form().set_placement(at);
+    assert_eq!(rig.text(FieldKey::Durchmesser), "18");
+    assert_eq!(rig.text(FieldKey::Tiefe), "18");
+    rig.with(|f, s| f.set_shape(s, HoleShapeKind::Counterbore));
+    assert_eq!(rig.feature().shape, bore(19.8, 1.0));
+    rig.set(FieldKey::Durchmesser, "20");
+    assert_eq!(rig.feature().shape, bore(22.0, 1.0));
+    rig.press(Key::Escape);
+    // Zoomen im offenen Fenster ändert nichts, erst das nächste Öffnen; Abbrechen merkt nichts.
+    show_edge(&mut rig, 243.4);
+    rig.st().request_hole_dialog();
+    rig.settle();
+    assert_eq!(rig.text(FieldKey::Durchmesser), "40");
+    show_edge(&mut rig, 121.7);
+    assert_eq!(rig.text(FieldKey::Durchmesser), "40");
+    assert_eq!(rig.text(FieldKey::Tiefe), "40");
+}
+
+/// Die Werte nach OK gelten in allen Tabs, auch in später geöffneten; Abbrechen merkt nichts.
+#[test]
+fn the_last_values_count_in_every_tab() {
+    let mut rig = Rig::placed();
+    let other = rig.app.ws_mut().new_tab();
+    rig.app.ws_mut().active = 0;
+    rig.settle();
+    rig.set(FieldKey::Durchmesser, "12");
+    rig.set(FieldKey::Tiefe, "33");
+    rig.with(|f, s| f.set_shape(s, HoleShapeKind::Counterbore));
+    assert_eq!(rig.feature().shape, bore(13.2, 1.0));
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
+    let late = rig.app.ws_mut().new_tab();
+    for tab in [other, late] {
+        rig.app.ws_mut().active = tab;
+        show_edge(&mut rig, 121.7);
+        rig.st().request_hole_dialog();
+        rig.settle();
+        assert_eq!(rig.text(FieldKey::Durchmesser), "12");
+        assert_eq!(rig.text(FieldKey::Tiefe), "33");
+        // Zuletzt benutzt gilt als angefasst: Die Senkung bleibt.
+        rig.set(FieldKey::Durchmesser, "10");
+        assert_eq!(rig.text(FieldKey::SenkDurchmesser), "13,2");
+        rig.press(Key::Escape);
+        rig.st().request_hole_dialog();
+        rig.settle();
+        assert_eq!(
+            rig.text(FieldKey::Durchmesser),
+            "12",
+            "Abbrechen merkt nichts"
+        );
+        rig.press(Key::Escape);
+    }
+}
+
+/// Ein ersetzter Stand (Version wiederhergestellt) vergisst die zuletzt benutzten Werte nicht.
+#[test]
+fn the_last_values_survive_a_replaced_state() {
+    let mut rig = Rig::placed();
+    rig.set(FieldKey::Durchmesser, "12");
+    rig.press(Key::Enter);
+    rig.tab().replace_state(AppState::new());
+    rig.settle();
+    rig.st().request_hole_dialog();
+    rig.settle();
+    assert_eq!(rig.text(FieldKey::Durchmesser), "12");
+}
+
+/// Esc schließt zuerst nur die offene Auswahlliste, erst das nächste Esc das Fenster.
+#[test]
+fn esc_closes_an_open_list_before_the_window() {
+    let mut rig = Rig::placed();
+    rig.click_text("Abstand");
+    assert!(egui::Popup::is_any_open(&rig.ctx), "Liste offen");
+    rig.frame(vec![key(Key::Escape)]);
+    rig.settle();
+    assert!(!egui::Popup::is_any_open(&rig.ctx), "Liste zu");
+    assert!(rig.tab().dialog.is_some(), "das Fenster bleibt");
+    assert_eq!(rig.form().extent(), HoleExtentKind::Distance);
+    rig.press(Key::Escape);
+    assert!(rig.tab().dialog.is_none());
+}
+
+/// Der Startwert der Senkung gilt auch nach einem Einheitenwechsel als unberührt (Fund N1).
+#[test]
+fn an_untouched_free_sink_follows_the_fit_in_another_unit() {
+    let mut rig = Rig::placed();
+    to(&mut rig, HoleTapKind::Clearance);
+    rig.with(|f, s| f.set_shape(s, HoleShapeKind::Counterbore));
+    pick(&mut rig, Fastener::HexHead, "M12", Fit::Normal);
+    assert_eq!(rig.feature().shape, bore(14.85, 1.0));
+    with_unit(DisplayUnit::Zoll, || {
+        rig.settle();
+        pick(&mut rig, Fastener::HexHead, "M12", Fit::Loose);
+        let HoleShape::Counterbore { diameter, .. } = rig.feature().shape else {
+            panic!("Senkung");
+        };
+        assert!((diameter - 15.95).abs() < 1e-3, "{diameter}");
+    });
+    // Zurück in mm folgt auch der in Zoll gerundete Wert.
+    rig.settle();
+    pick(&mut rig, Fastener::HexHead, "M12", Fit::Normal);
+    assert_eq!(rig.feature().shape, bore(14.85, 1.0));
+    // Ein eigenes Maß bleibt, auch in Zoll.
+    rig.set(FieldKey::SenkDurchmesser, "30");
+    with_unit(DisplayUnit::Zoll, || {
+        rig.settle();
+        pick(&mut rig, Fastener::HexHead, "M12", Fit::Loose);
+        assert_eq!(rig.feature().shape, bore(30.0, 1.0));
+    });
 }

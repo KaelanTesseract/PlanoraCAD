@@ -2,7 +2,7 @@
 //! zwischen den Feldern (Verschiebung in normierten Gerätekoordinaten nach der Perspektive).
 
 use glam::{Vec2, Vec3};
-use planora_render::OrbitCamera;
+use planora_render::{OrbitCamera, Projection};
 
 const FULL: Vec2 = Vec2::new(1000.0, 600.0);
 const VIS_MIN: Vec2 = Vec2::new(250.0, 80.0);
@@ -207,4 +207,27 @@ fn frame_points_fills_the_visible_rect_and_keeps_the_view_direction() {
     c.frame_points(&[]);
     c.frame_points(&[Vec3::NAN]);
     assert_eq!(c, cam());
+}
+
+/// Die kleinere sichtbare Kante am Blickziel, mit und ohne freies Rechteck, in beiden Projektionen.
+#[test]
+fn visible_extent_is_the_shorter_edge_at_the_target() {
+    for projection in [Projection::Perspective, Projection::Orthographic] {
+        let mut c = cam();
+        c.projection = projection;
+        c.set_viewport(FULL.x, FULL.y);
+        let full = c.view_height();
+        assert!((c.visible_extent() - full).abs() < 1e-3, "{projection:?}");
+        c.set_viewport(300.0, 600.0);
+        assert!((c.visible_extent() - full * 0.5).abs() < 1e-3);
+        c.set_visible(FULL, (VIS_MIN, VIS_SIZE));
+        assert!((c.visible_extent() - full * 400.0 / 600.0).abs() < 1e-3);
+        c.set_visible(FULL, (VIS_MIN, Vec2::new(300.0, 400.0)));
+        assert!((c.visible_extent() - full * 0.5).abs() < 1e-3);
+        // Gemessen am Bild: zwei Punkte am Ziel, so weit auseinander wie die Kante.
+        let half = c.right() * c.visible_extent() * 0.5;
+        let a = c.project(c.target - half, FULL).unwrap();
+        let b = c.project(c.target + half, FULL).unwrap();
+        assert!(((b - a).length() - 300.0).abs() < 0.1, "{projection:?}");
+    }
 }

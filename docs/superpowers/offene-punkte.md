@@ -5139,14 +5139,12 @@ mit **[Abgleich]** stehen.
   Senkmaße sind grau; der Schraubentyp wechselt mit der Senkung (zylindrisch: Innensechskant, konisch:
   Senkkopf). Bei uns sind die Maße frei und die Schraube bleibt stehen.
 - **Gewindelänge:** Fusion beginnt mit „Vollständig“, wir mit 10 mm.
-- **Startwerte:** Tiefe und Durchmesser hängen in Fusion vom Ausschnitt ab (Ausschnitt 12,2 cm: 18/18 mm,
-  24,3 cm: 40/40 mm). Zylindrische Senkung: Ø 10 gibt 11 und Tiefe 1. „Zuletzt benutzt“ gilt nach OK
-  über Dokumente hinweg, bei uns je Tab.
+- **Startwerte, genähert:** Tiefe und Durchmesser hängen in Fusion vom Ausschnitt ab (Ausschnitt 12,2 cm:
+  18/18 mm, 24,3 cm: 40/40 mm). Unsere Regel (0,15 der kleineren sichtbaren Kante, gerundet auf die
+  Zehnerstelle ihrer Hälfte) ist nur aus diesen zwei Messungen genähert; andere Ausschnitte können
+  abweichen. Gerundet wird in mm, auch bei anderer Anzeigeeinheit (in Fusion nicht gemessen).
 - **„Alle“:** Fusion blendet Bohrungspunkt und Winkel aus, bei uns sind sie grau.
 - **Bezugskante:** Fusion zeigt den gemessenen Abstand mit drei Stellen, wir mit acht.
-- **Einzelne Skizzenpunkte** einer fertigen Skizze sind in Fusion als Punkte zu sehen, bei uns erst beim
-  Überfahren.
-- **Esc bei offener Auswahlliste** schließt bei uns das ganze Fenster.
 - **Negativer Kantenabstand, dann Klick auf die Fläche:** Ein danach eingegebener positiver Wert zählt
   nach außen. Nur bei uns beobachtet; in Fusion nicht nachgestellt.
 

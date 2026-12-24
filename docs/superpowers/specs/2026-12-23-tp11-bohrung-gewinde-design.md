@@ -183,8 +183,14 @@ und Durchmesser (nur bei „Einfach“). Enter übernimmt, Esc verwirft alles. D
 Fenster. Ein Befehl ist ein Rückgängig-Schritt. H startet; ein vorgewählter Skizzenpunkt oder eine
 Fläche wird übernommen. Ist H schon belegt, zeigt die Einstellung den Konflikt wie bei anderen Tasten.
 
-**Vorgaben.** Tiefe und Durchmesser beginnen mit den zuletzt benutzten Werten, beim ersten Mal mit
-Ø 10 und 20 mm. **[Abgleich]**
+**Vorgaben.** Die Maße beginnen mit den zuletzt benutzten Werten: Sie gelten nach OK für alle Tabs bis
+zum Programmende, Abbrechen merkt nichts. Beim ersten Mal bekommen Tiefe und Durchmesser denselben Wert
+aus dem Ausschnitt: S ist die kleinere sichtbare Kantenlänge der Ansicht in mm in der Entfernung des
+Blickziels (ohne die Bereiche unter den Feldern), w = 0,15 · S, gerundet auf die Schrittweite
+10^⌊log10(w/2)⌋ (S 121,7 → 18; S 243,4 → 40). Die Regel ist aus zwei Messungen genähert.
+
+**Ansicht.** Einzelne Skizzenpunkte (keine Kurve benutzt sie) fertiger Skizzen sind dauerhaft zu sehen
+und sehen aus wie in der offenen Skizze. Körper verdecken sie; Auge und „Punkte anzeigen“ gelten.
 
 ## 7. Gewindebibliothek
 

@@ -3,7 +3,8 @@
 //! ihren Maßen, dazu die Körper zum Ausschneiden. Angelegt und übernommen wird über
 //! [`AppState::create_hole`] und [`AppState::apply_hole_edit`], je ein Rückgängig-Schritt; Abbrechen
 //! ändert nichts. Die Maße starten mit den zuletzt benutzten Werten der Sitzung
-//! ([`AppState::hole_last`]).
+//! ([`AppState::hole_last`]), davor Tiefe und Durchmesser mit einem Wert aus dem Ausschnitt
+//! ([`start_size`]).
 //!
 //! Gewinde und kegelige Gewinde aus einer Datei, die die Bibliothek nicht kennt, stehen mit ihrem
 //! gespeicherten Text im Fenster und behalten ihre Maße, solange niemand sie ändert.
@@ -16,8 +17,8 @@ use crate::hole_choice::{
     ClearanceChoice, commit, fasteners, quiet_diameter, quiet_fixed, quiet_tip,
 };
 pub use crate::hole_choice::{
-    DEFAULT_DEPTH, DEFAULT_DIAMETER, DEFAULT_THREAD_LENGTH, DEFAULT_TIP_ANGLE, HoleExtentKind,
-    HoleShapeKind, HoleTapKind, HoleValues,
+    DEFAULT_DIAMETER, DEFAULT_THREAD_LENGTH, DEFAULT_TIP_ANGLE, HoleExtentKind, HoleMemory,
+    HoleShapeKind, HoleTapKind, HoleValues, start_size,
 };
 use crate::hole_grip::HoleGrips;
 use crate::hole_pick::AxesFor;
@@ -120,6 +121,7 @@ pub struct HoleForm {
 impl HoleForm {
     fn blank(state: &AppState) -> HoleForm {
         let scope = state.document.param_scope();
+        let size = start_size(f64::from(state.camera().visible_extent()));
         HoleForm {
             editing: None,
             placement: HolePlacementKind::AtPoint,
@@ -129,7 +131,7 @@ impl HoleForm {
             points: Vec::new(),
             target: None,
             flip: false,
-            values: HoleValues::new(&scope),
+            values: HoleValues::new(&scope, size),
             choice: OpChoice::stored(BodyOp::Cut, false),
             active: HoleField::Points,
             touched: Vec::new(),
@@ -145,8 +147,8 @@ impl HoleForm {
     /// sie Skizzenpunkte oder eine ebene Fläche enthält.
     pub fn new_create(state: &AppState) -> HoleForm {
         let mut f = HoleForm::blank(state);
-        if let Some(last) = &state.hole_last {
-            f.values = last.clone().reused(&state.document.param_scope());
+        if let Some(last) = state.hole_last.get() {
+            f.values = last.reused(&state.document.param_scope());
         }
         f.preselect(state);
         f
@@ -807,7 +809,7 @@ impl HoleForm {
             |st, spec, id, picked| st.apply_hole_edit(id, spec, picked).map(|_| ()),
         );
         if done && editing.is_none() {
-            state.hole_last = Some(self.values.clone());
+            state.hole_last.set(self.values.clone());
         }
         done
     }
