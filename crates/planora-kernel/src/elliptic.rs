@@ -159,8 +159,15 @@ impl EllipticShape {
         let mut angles: Vec<f64> = ends.into_iter().filter(|e| h(*e).abs() <= flat).collect();
         for e in ends.windows(2) {
             let (mut lo, mut hi) = (e[0], e[1]);
-            let (at_lo, at_hi) = (h(lo + END_STEP), h(hi - END_STEP));
-            if hi - lo <= 2.0 * END_STEP || (at_lo > 0.0) == (at_hi > 0.0) {
+            // Nur wo das Ende selbst schon Nullstelle ist, zählt das Vorzeichen daneben: Eine
+            // Nullstelle zwischen Ende und Schritt bliebe sonst unbemerkt.
+            let step = END_STEP.min(0.25 * (hi - lo));
+            let sign = |end: f64, inside: f64| {
+                let at = h(end);
+                if at.abs() > flat { at } else { h(inside) }
+            };
+            let (at_lo, at_hi) = (sign(lo, lo + step), sign(hi, hi - step));
+            if (at_lo > 0.0) == (at_hi > 0.0) {
                 continue;
             }
             for _ in 0..ANGLE_STEPS {

@@ -5122,4 +5122,5 @@ Sie entstehen, wenn ein Körper je Achse verschieden gestreckt wird. Achse, Rich
 - **Extreme Faktoren** wie (100; 0,02; 1): Verknüpfungen können abgelehnt werden. Die flachen Enden sind dann feiner gekrümmt, als die Suche auflöst.
 - **Sehr flach gedrückte Körper in der Zeichnung:** Liegen zwei Kanten näher zusammen, als die Sichtbarkeit unterscheiden kann, kommt die vorhandene Meldung (Beispiel: Quader mit schräger Bohrung, auf 0,28 mm gedrückt).
 - **STEP-Import:** Beim Zurücklesen werden elliptische Flächen zu Freiformflächen, wie bei jeder gezogenen Ellipse aus einem anderen Programm. Form und Volumen bleiben gleich.
+- **Achsenkreuz eines schräg liegenden Ovals:** Das Kreuz in der Zeichnung steht immer waagrecht und senkrecht. Liegt das Oval schräg im Blatt (zum Beispiel um 45° gedreht), reichen beide Linien bis zum Rechteck um das Oval und nicht genau bis zu seinem Rand. Ein mitgedrehtes Kreuz gibt es noch nicht.
 - **Lotrechte Ebene und Tangentialebene** an elliptischen Flächen sind nach den gemessenen Regeln der runden Fläche gerechnet (Normale der Fläche, Bogenlänge auf der Ellipse), nicht in Fusion gemessen.

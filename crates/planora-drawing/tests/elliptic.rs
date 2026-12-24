@@ -238,3 +238,21 @@ fn centerlines_are_drawn_as_for_round_ones() {
     assert!(spans[0].distance(DVec2::new(10.0, 0.0)) < 1e-9, "{spans:?}");
     assert!(spans[1].distance(DVec2::new(0.0, 4.0)) < 1e-9, "{spans:?}");
 }
+
+/// Kreis und Oval um dieselbe Mitte: ein Kreuz, das in jeder Richtung bis zum weiteren reicht.
+#[test]
+fn a_circle_and_an_oval_share_one_cross() {
+    let base = placed(
+        k().make_box(DVec3::new(30.0, 30.0, 4.0)).unwrap(),
+        at(-15.0, -15.0, 0.0),
+    );
+    let boss = k().make_cylinder(6.0, 9.0).unwrap();
+    let oval = stretched(&k().make_cylinder(10.0, 10.0).unwrap(), 0.2);
+    let both = k().boolean(&base, &boss, BoolOp::Union).unwrap();
+    let both = k().boolean(&both, &oval, BoolOp::Union).unwrap();
+    let lines = view(&both, ViewKind::Top).centerlines;
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    let size = |i: usize| (lines[i].b - lines[i].a).abs();
+    assert!(size(0).distance(DVec2::new(20.0, 0.0)) < 1e-9, "{lines:?}");
+    assert!(size(1).distance(DVec2::new(0.0, 12.0)) < 1e-9, "{lines:?}");
+}

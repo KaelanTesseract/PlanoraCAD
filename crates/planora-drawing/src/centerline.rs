@@ -5,14 +5,15 @@
 //! - Je **Kreiskante** (voller Kreis oder Bogen) mit `|Normale·d| ≥ 1 − 1e-9`: Achsenkreuz am
 //!   projizierten Mittelpunkt, waagrecht und senkrecht, Halblänge = Radius. Ebenso je
 //!   **Ellipsenkante** am Ende eines elliptischen Zylinders oder Kegels, der seine Achse in
-//!   Blickrichtung hat; die Halblängen reichen dann bis zum Rand der Ellipse.
+//!   Blickrichtung hat; die Halblängen reichen dann bis zum waagrechten und senkrechten Rechteck
+//!   um die Ellipse. Liegen ihre Halbachsen schräg im Blatt, endet das Kreuz also neben ihrem Rand.
 //! - Je **Zylinder-/Kegelfläche** (auch elliptisch) mit `|Achse·d| ≤ 1e-9`: eine Linie entlang der projizierten
 //!   Achse zwischen den Enden der Fläche (Höhenbereich ihrer Randkanten längs der Achse).
 //! - Je **Kugel**: Achsenkreuz am projizierten Mittelpunkt, Halblänge = Radius.
 //! - Je **Torus** mit `|Achse·d| ≥ 1 − 1e-9`: Achsenkreuz, Halblänge = großer + kleiner Radius.
 //!
 //! Kreuze mit derselben Mitte (konzentrische Kreise, übereinanderliegende Kreise, Kugel und
-//! Kreis) ergeben **ein** Kreuz mit der größten Halblänge; Achsenlinien auf derselben Geraden,
+//! Kreis) ergeben **ein** Kreuz mit der größten Halblänge je Richtung; Achsenlinien auf derselben Geraden,
 //! die sich überlappen oder berühren, werden zu einer Linie vereint. Toleranz:
 //! `geom_tol(max(Ausdehnung, Lage))` – bei weit vom Ursprung entfernten Körpern bestimmt die
 //! Rechengenauigkeit der Lage die kleinste unterscheidbare Strecke.
@@ -436,7 +437,7 @@ fn union(parent: &mut [usize], a: usize, b: usize) {
 }
 
 /// Kreuze mit derselben Mitte (Abstand je Koordinate ≤ `tol`) zu einem zusammenfassen:
-/// Halblänge und Herkunft vom größten (bei Gleichstand vom ersten).
+/// Herkunft vom größten (bei Gleichstand vom ersten), in jeder Richtung die größte Halblänge.
 fn merge_crosses(
     crosses: Vec<Cross>,
     tol: f64,
@@ -460,8 +461,10 @@ fn merge_crosses(
         }
     }
     let mut best: Vec<Option<usize>> = vec![None; n];
+    let mut half = vec![DVec2::ZERO; n];
     for i in 0..n {
         let r = find(&mut parent, i);
+        half[r] = half[r].max(crosses[i].half);
         match best[r] {
             Some(b) if crosses[b].half.max_element() >= crosses[i].half.max_element() => {}
             _ => best[r] = Some(i),
@@ -473,7 +476,7 @@ fn merge_crosses(
             let b = best[r].unwrap_or(r);
             Cross {
                 c: crosses[r].c,
-                half: crosses[b].half,
+                half: half[r],
                 source: crosses[b].source,
             }
         })

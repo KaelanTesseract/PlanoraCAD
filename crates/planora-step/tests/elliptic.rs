@@ -28,7 +28,7 @@ fn cut(a: &Solid, b: &Solid, op: BoolOp) -> Solid {
 
 /// Ganze, gelochte, angeschnittene und geschlitzte Mäntel; die Naht liegt je nach Streckung am Ende
 /// der großen oder der kleinen Halbachse. Dazu eine elliptische Bohrung (Fläche nach innen).
-fn bodies() -> Vec<(&'static str, Solid)> {
+fn bodies() -> Vec<(String, Solid)> {
     let tilt = at(4.0, -3.0, 2.0) * DMat4::from_rotation_x(0.6) * DMat4::from_rotation_y(0.4);
     let (wide, narrow) = (DVec3::new(1.0, 0.4, 1.0), DVec3::new(1.0, 2.5, 1.2));
     let post = k().make_cylinder(5.0, 12.0).unwrap();
@@ -90,6 +90,36 @@ fn bodies() -> Vec<(&'static str, Solid)> {
         .map(|(n, s)| (*n, s.transformed(&tilt).unwrap()))
         .collect();
     out.extend(turned);
+    let mut out: Vec<(String, Solid)> = out.into_iter().map(|(n, s)| (n.into(), s)).collect();
+    out.extend(oblique_cuts());
+    out
+}
+
+/// Zylinder, schräg zur Achse angeschnitten: Der höchste und der tiefste Punkt der Schnittellipse
+/// liegt mitten in der Kante, nicht an einer Ecke.
+fn oblique_cuts() -> Vec<(String, Solid)> {
+    let post = k().make_cylinder(5.0, 12.0).unwrap();
+    let mut out = Vec::new();
+    for factor in [0.4, 0.8, 2.0] {
+        let oval = squeezed(&post, DVec3::new(1.0, factor, 1.0));
+        for turn in 0..12 {
+            let angle = f64::from(turn) * 0.52 + 0.1;
+            for offset in [-1.5, 0.7] {
+                let corner = DVec3::new(offset * factor.min(1.0), -20.0, -20.0);
+                let size = DVec3::new(20.0 - corner.x, 40.0, 50.0);
+                let pose = DMat4::from_rotation_x(0.3)
+                    * DMat4::from_rotation_z(angle)
+                    * DMat4::from_translation(corner);
+                let block = k().make_box(size).unwrap().transformed(&pose).unwrap();
+                for op in [BoolOp::Difference, BoolOp::Intersection] {
+                    if let Ok(s) = k().boolean(&oval, &block, op) {
+                        out.push((format!("{op:?} y {factor} {turn} {offset}"), s));
+                    }
+                }
+            }
+        }
+    }
+    assert!(out.len() > 120, "{}", out.len());
     out
 }
 
@@ -97,13 +127,10 @@ fn has(s: &Solid, kind: SurfaceKind) -> bool {
     s.faces.iter().any(|(_, f)| f.surface.kind() == kind)
 }
 
+/// Volumen aus den Flächen selbst, ohne Netz.
 fn volume(s: &Solid) -> f64 {
-    let options = planora_mesh::TessellationOptions {
-        chord_tolerance: 0.002,
-    };
-    let mesh = planora_mesh::tessellate(s, &options).unwrap();
-    assert!(planora_mesh::is_watertight(&mesh, 1e-5));
-    planora_mesh::mass_properties(&mesh).volume
+    let m = planora_measure::mass_properties(s, 1e-10, &|| false).unwrap();
+    m.volume
 }
 
 #[test]
@@ -136,7 +163,14 @@ fn step_roundtrip_keeps_volume_and_closes() {
             !has(&back, SurfaceKind::EllipticCylinder) && !has(&back, SurfaceKind::EllipticCone)
         );
         let (a, b) = (volume(&s), volume(&back));
-        assert!((a - b).abs() < 2e-3 * a, "{name}: {b} statt {a}");
+        assert!((a - b).abs() < 1e-7 * a, "{name}: {b} statt {a}");
+        // Der gelesene Körper hat auch ein geschlossenes Netz.
+        let options = planora_mesh::TessellationOptions {
+            chord_tolerance: 0.02,
+        };
+        let mesh =
+            planora_mesh::tessellate(&back, &options).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(planora_mesh::is_watertight(&mesh, 1e-5), "{name}");
     }
 }
 
@@ -144,7 +178,7 @@ fn step_roundtrip_keeps_volume_and_closes() {
 #[test]
 fn names_stay_with_their_bodies() {
     let list = bodies();
-    let named: Vec<(&str, &Solid)> = list.iter().take(4).map(|(n, s)| (*n, s)).collect();
+    let named: Vec<(&str, &Solid)> = list.iter().take(4).map(|(n, s)| (n.as_str(), s)).collect();
     let (text, _) = export(&named);
     let quiet = Progress::new();
     let file = StepFile::parse(text.into_bytes(), &ReadLimits::DEFAULT, &quiet).unwrap();

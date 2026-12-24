@@ -217,6 +217,58 @@ fn stationary_points_contain_every_local_minimum() {
     assert!(several > 10, "{several}");
 }
 
+/// Dicht neben einer Symmetrieebene bleiben alle Fußpunkte erhalten, die es auf ihr gibt.
+#[test]
+fn stationary_points_survive_next_to_a_symmetry_plane() {
+    let f = frame();
+    for ratio in [0.1, 0.4, 0.9] {
+        let mut shapes = Vec::new();
+        shapes.push(Surface::EllipticCylinder {
+            frame: f,
+            major: 5.0,
+            minor: 5.0 * ratio,
+        });
+        shapes.push(Surface::EllipticCone {
+            frame: f,
+            radius: 5.0,
+            slope: -0.3,
+            ratio,
+        });
+        for s in &shapes {
+            let distances = |p: DVec3| -> Vec<f64> {
+                s.elliptic_stationary_points(p)
+                    .into_iter()
+                    .map(|(u, v)| s.point(u, v).distance(p))
+                    .collect()
+            };
+            for far in [0.7, 1.0, 3.0, 8.0, -1.0, -8.0] {
+                for along_x in [false, true] {
+                    let at = |off: f64| {
+                        if along_x {
+                            f.point(far, off, 1.0)
+                        } else {
+                            f.point(off, far, 1.0)
+                        }
+                    };
+                    let on = distances(at(0.0));
+                    for power in 0..=24 {
+                        let off = 10f64.powf(-13.0 + 0.25 * f64::from(power));
+                        for off in [off, -off] {
+                            let near = distances(at(off));
+                            for d in &on {
+                                assert!(
+                                    near.iter().any(|n| (n - d).abs() < 1e-5),
+                                    "{s:?} {far} {off:e}: {d} fehlt in {near:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Punkte hinter und neben der Kegelspitze: Liegt der Fußpunkt auf der nächsten Mantellinie hinter
 /// der Spitze, ist dann wirklich die Spitze der nächste Punkt, oder läge auf einer anderen
 /// Mantellinie einer davor? Zufällige Lagen (fester Startwert) über Verhältnisse und Steigungen.

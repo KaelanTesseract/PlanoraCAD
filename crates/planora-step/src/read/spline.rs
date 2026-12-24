@@ -16,6 +16,7 @@
 //! liefern im Fehlerfall nur den Grund; der Resolver setzt „Eine Freiformfläche lässt sich nicht
 //! übernehmen: …“ (bzw. „…kurve…“) und die Zeile davor. Die übrigen liefern ganze Sätze.
 
+use crate::read::extent::{self, EdgePiece};
 use crate::read::geom::{Skip, SurfaceGeom};
 use planora_i18n::tr;
 use planora_kernel::{Curve, KernelError, Surface};
@@ -923,58 +924,44 @@ fn extrude_between(
     Ok(s)
 }
 
-/// Strangfläche über den Bereich der Schleifenpunkte entlang `dir` (Rand 1e-6 relativ).
-/// Erst eine sichere Hülle (Schleifen gegen Kontrollpunkte entlang `dir`), dann der genaue
-/// Bereich aus den Fußpunkten der Schleifenpunkte. u = Kurvenparameter, v ∈ [0, 1] steigt mit
-/// `dir`; geschlossen in u, wenn die Kurve geschlossen ist. Die natürliche Normale ist damit
-/// stets `λ'(u) × dir` – genau die Normale von STEP (ISO 10303-42, `surface_of_linear_extrusion`):
-/// Die Fläche ist nie gekippt (ein Tausch von u und v kann nicht vorkommen, keine Spalte
-/// `P_i, P_i + d` fällt zusammen).
+/// Strangfläche über den Bereich der Randkanten `edges` entlang `dir` (Rand 1e-6 relativ). Über
+/// einer ebenen Kurve folgt die Höhe jeder Kante unmittelbar; sonst gibt erst eine sichere Hülle
+/// (Kanten gegen Kontrollpunkte entlang `dir`) eine vorläufige Fläche, auf der die Fußpunkte den
+/// genauen Bereich ergeben. u = Kurvenparameter, v ∈ [0, 1] steigt mit `dir`; geschlossen in u,
+/// wenn die Kurve bis `weld_tol` geschlossen ist. Die natürliche Normale ist damit stets
+/// `λ'(u) × dir` – genau die Normale von STEP (ISO 10303-42, `surface_of_linear_extrusion`): Die
+/// Fläche ist nie gekippt (ein Tausch von u und v kann nicht vorkommen, keine Spalte `P_i, P_i + d`
+/// fällt zusammen).
+// Der negierte Vergleich lehnt absichtlich auch NaN ab.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn finish_extrusion(
     curve: &NurbsCurve,
     dir: DVec3,
-    loops: &[Vec<DVec3>],
-) -> Result<Surface, Skip> {
-    finish_extrusion_with_tol(curve, dir, loops, 0.0)
-}
-
-/// Wie [`finish_extrusion`]; eine bis `weld_tol` geschlossene Kurve ergibt eine geschlossene
-/// Fläche.
-// Der negierte Vergleich lehnt absichtlich auch NaN ab.
-#[allow(clippy::neg_cmp_op_on_partial_ord)]
-pub fn finish_extrusion_with_tol(
-    curve: &NurbsCurve,
-    dir: DVec3,
-    loops: &[Vec<DVec3>],
+    edges: &[EdgePiece],
     weld_tol: f64,
 ) -> Result<Surface, Skip> {
     let d = dir.normalize();
     if !d.is_finite() {
         return Err(skip(tr!("step-r-extrusion-no-extent")));
     }
-    let pts: Vec<DVec3> = loops.iter().flatten().copied().collect();
-    if pts.is_empty() {
+    if edges.is_empty() {
         return Err(skip(tr!("step-r-face-no-rim")));
     }
-    let range = |it: &mut dyn Iterator<Item = f64>| {
-        it.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
-            (lo.min(x), hi.max(x))
-        })
+    let (lo, hi) = match extent::over_plane(curve, d, edges) {
+        Some(range) => range,
+        None => {
+            let along = curve.control_points().iter().map(|p| p.dot(d));
+            let (c0, c1) = along.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
+                (lo.min(x), hi.max(x))
+            });
+            let (p0, p1) = extent::hull(edges, d);
+            let (w0, w1) = (p0 - c1, p1 - c0);
+            let pad = EXTRUSION_MARGIN * (w1 - w0).abs().max(1.0);
+            let rough = extrude_between(curve, d, w0 - pad, w1 + pad, weld_tol)?;
+            let span = w1 - w0 + 2.0 * pad;
+            extent::searched(edges, &|p| w0 - pad + rough.project(p).1 * span)
+        }
     };
-    let (c0, c1) = range(&mut curve.control_points().iter().map(|p| p.dot(d)));
-    let (p0, p1) = range(&mut pts.iter().map(|p| p.dot(d)));
-    let (w0, w1) = (p0 - c1, p1 - c0);
-    let pad = EXTRUSION_MARGIN * (w1 - w0).abs().max(1.0);
-    let rough = extrude_between(curve, d, w0 - pad, w1 + pad, weld_tol)?;
-    let span = w1 - w0 + 2.0 * pad;
-    let mut lo = f64::INFINITY;
-    let mut hi = f64::NEG_INFINITY;
-    for p in &pts {
-        let (_, v) = rough.project(*p);
-        let w = w0 - pad + v * span;
-        lo = lo.min(w);
-        hi = hi.max(w);
-    }
     if !(hi > lo) {
         return Err(skip(tr!("step-r-extrusion-no-extent")));
     }

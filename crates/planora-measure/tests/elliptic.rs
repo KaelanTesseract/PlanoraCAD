@@ -233,6 +233,35 @@ fn distances_match_a_fine_mesh() {
 }
 
 /// Flache Ellipsen: Der nächste Punkt liegt am schmalen Ende, wo das Grobnetz am gröbsten ist.
+/// Nur die ferne Hälfte des Mantels ist da: Ihr nächster Punkt darf auch dicht neben der
+/// Symmetrieebene nicht fehlen.
+#[test]
+fn the_far_half_is_found_next_to_a_symmetry_plane() {
+    for k in [0.4, 0.1] {
+        let whole = squashed(&make_cylinder(5.0, 12.0, &TOL).unwrap(), k);
+        let keep = block(
+            DVec3::new(-20.0, -20.0, -10.0),
+            DVec3::new(20.0, 0.3 * k, 30.0),
+        );
+        let half = AnalyticKernel::default()
+            .boolean(&whole, &keep, BoolOp::Intersection)
+            .unwrap();
+        let face = elliptic_face(&half);
+        let solid = Arc::new(half);
+        for x in [0.0, 1e-13, 1e-11, 3e-11, 1e-10, 1e-9, 3e-9, 1e-8, 1e-7] {
+            for x in [x, -x] {
+                let p = Element::Point(DVec3::new(x, 1.0, 6.0));
+                let on = Element::Face {
+                    solid: solid.clone(),
+                    face,
+                };
+                let d = closest(&on, &p, &|| false).unwrap().distance;
+                assert!((d - 1.0 - 5.0 * k).abs() < 1e-6, "{k} {x:e}: {d}");
+            }
+        }
+    }
+}
+
 #[test]
 fn the_narrow_end_of_a_flat_ellipse_is_found() {
     for k in [0.4, 0.01, 0.001] {
