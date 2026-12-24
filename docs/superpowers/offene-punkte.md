@@ -5141,6 +5141,10 @@ offen, genähert oder nicht gemessen ist.
 
 - Fehlt der Norm ein Senkmaß, sind die Senkfelder frei und beginnen mit den Startmaßen.
 - Ein unberührter Senkdurchmesser folgt der Bohrung (1,1 × Durchmesser), auch bei anderer Gewindegröße.
+- Unberührte Startmaße ergeben immer eine gültige Bohrung: Die Senktiefe ist 1 mm, bei Bohrungen bis 1 mm
+  Tiefe die halbe Tiefe; die Gewindelänge ist 10 mm, höchstens aber die Bohrungstiefe; ein Senkkegel reicht
+  höchstens bis zur halben Tiefe. Gibt beim Durchgang die Norm eine Senkung vor, die so tief wie die Bohrung
+  oder tiefer ist, wird die unberührte Bohrungstiefe doppelt so groß wie die Senkung.
 - Beim Wechsel von „Durchgang“ zu „Gewinde“ zählt das Nennmaß der Schraube, solange das Gewinde noch keine
   eigene Wahl hat. Ein Wechsel der Norm beim Durchgang beginnt mit ihrer kleinsten Größe.
 - „Gewinde mit Verjüngung“ schlägt die Größe wie „Gewinde“ nach dem Kerndurchmesser vor.
@@ -5152,6 +5156,11 @@ offen, genähert oder nicht gemessen ist.
 
 **Ansicht, offen:** Einzelne Punkte einer 3D-Skizze und Punkte einer fast von der Kante gesehenen Ebene kann
 eine schräge Fläche durch den Punkt teilweise verdecken: Der Kreis liegt dort in einer Tiefe quer zum Blick.
+
+**Alte Ecke nach einer Skizzenfase, nicht in Fusion gemessen:** Eine Skizzenfase mit zwei Abständen oder mit
+Abstand und Winkel behält die alte Ecke als Punkt ohne Kurve, an dem ihre Maße hängen. Seit einzelne Punkte
+fertiger Skizzen zu sehen sind, bleibt er auch nach dem Schließen der Skizze sichtbar (bei gleichen Abständen
+gibt es ihn nicht). Ob Fusion ihn dann zeigt, ist offen; „Punkte anzeigen“ blendet ihn aus.
 
 **Bestätigt:** „Alle“ räumt auch in dünner Platte die ganze Senkung weg; auf einer XZ-Skizze bohrt
 Fusion nach −Y wie wir; „Gewinde mit Verjüngung“ ist bei zylindrischer Senkung gesperrt; „Bohrung“ steht
