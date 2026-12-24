@@ -5121,26 +5121,42 @@ trotzdem das Durchgangsloch; die Senkung trägt man dann selbst ein:
   denselben Formeln und Tabellen wie die geprüften. Die Formel für Td2 ist nur mit dem Namen der Norm
   belegt.
 
-### Im Handtest mit Fusion abzugleichen
+### Handtest mit Fusion am 24.12.2026
 
-Diese Stellen sind Festlegungen ohne Messung (**[Abgleich]** in der Spec):
+Stand `7e0ad5f2`, 1920×1080, Fusion 2707.1.23. Die Messwerte ersetzen die Festlegungen, die in der Spec
+mit **[Abgleich]** stehen.
 
-- Felder und Werte nach dem Umschalten auf „Durchgang“ und „Gewinde“; Größenvorschlag beim Durchgang.
-- Startwerte: Ø 10, Tiefe 20 mm, danach die zuletzt benutzten Werte je Tab (Fusion vielleicht je
-  Programmstart); Startmaße der Senkungen; Gewindelänge 10 mm statt voller Länge.
-- „Bis“: Maßgeblich ist der Treffpunkt der Bohrachse, auch bei schrägen und gewölbten Zielen. Offen
-  ist, ob der Versatz bei schrägem Ziel entlang der Achse oder der Flächennormalen zählt, und was bei
-  einem Start im Zylinder gilt. Liegt das Ziel hinter der Ebene, dreht die Bohrung um.
-- „Alle“ bohrt mindestens bis unter die Senkung, auch in einer dünneren Platte; das Feld „Winkel“ ist
-  dabei grau.
-- „Gewinde mit Verjüngung“ mit zylindrischer Senkung: Die Rechnung kann es, das Fenster bietet es wie
-  in der Hilfe beschrieben nicht an.
-- Senkmaße zu den Schrauben, vor allem die konische Senkung bei ISO 10642.
-- Bohrrichtung auf einer Skizze der XZ-Ebene.
-- „Aus Skizze“ nimmt jeden Skizzenpunkt, auch Endpunkte und Mittelpunkte.
-- Aussehen der Schraubenlinie; „Alle Arbeitselemente“ schaltet die Gewinde mit.
-- Ob „Bohrung“ in Fusion auch im Kontextmenü der Skizze steht (Baum und Liste unter dem Rad).
-- Berührung von innen (nächster Abschnitt).
+**Abweichungen von Fusion, noch zu beheben:**
+
+- **„Bis“ mit schrägem oder gewölbtem Ziel:** Fusion schneidet die Bohrung an der Zielfläche ab. Der
+  Boden folgt der Fläche, eine Spitze gibt es dann nicht. Nur bei parallelem Ziel endet die Schulter am
+  Ziel und die Spitze kommt dazu. Wir rechnen immer mit dem Treffpunkt der Achse.
+- **„Bis“ im Fenster:** Fusion hat weder Versatz noch „Richtung umkehren“, dafür „Form anpassen“.
+- **Skizzenpunkt anklicken:** Fusion hat ein Feld „Flächen-/Skizzierpunkte“ und stellt beim Klick auf
+  einen Skizzenpunkt selbst auf „Aus Skizze“. Bei uns bleibt „An Punkt“ stehen.
+- **Größenvorschlag „Gewinde“:** Fusion nimmt in der Bohrung die Größe mit dem nächsten
+  Kerndurchmesser (Ø 10 → M12, Ø 20 → M22, Ø 1,875 → M2,3). Wir vergleichen mit dem Nenndurchmesser.
+- **„Durchgang“:** Fusion schlägt keine Größe vor, sondern beginnt mit der kleinsten. Durchmesser und
+  Senkmaße sind grau; der Schraubentyp wechselt mit der Senkung (zylindrisch: Innensechskant, konisch:
+  Senkkopf). Bei uns sind die Maße frei und die Schraube bleibt stehen.
+- **Gewindelänge:** Fusion beginnt mit „Vollständig“, wir mit 10 mm.
+- **Startwerte:** Tiefe und Durchmesser hängen in Fusion vom Ausschnitt ab (Ausschnitt 12,2 cm: 18/18 mm,
+  24,3 cm: 40/40 mm). Zylindrische Senkung: Ø 10 gibt 11 und Tiefe 1. „Zuletzt benutzt“ gilt nach OK
+  über Dokumente hinweg, bei uns je Tab.
+- **„Alle“:** Fusion blendet Bohrungspunkt und Winkel aus, bei uns sind sie grau.
+- **Bezugskante:** Fusion zeigt den gemessenen Abstand mit drei Stellen, wir mit acht.
+- **Einzelne Skizzenpunkte** einer fertigen Skizze sind in Fusion als Punkte zu sehen, bei uns erst beim
+  Überfahren.
+- **Esc bei offener Auswahlliste** schließt bei uns das ganze Fenster.
+- **Negativer Kantenabstand, dann Klick auf die Fläche:** Ein danach eingegebener positiver Wert zählt
+  nach außen. Nur bei uns beobachtet; in Fusion nicht nachgestellt.
+
+**Bestätigt:** „Alle“ räumt auch in dünner Platte die ganze Senkung weg; auf einer XZ-Skizze bohrt
+Fusion nach −Y wie wir; „Gewinde mit Verjüngung“ ist bei zylindrischer Senkung gesperrt; „Bohrung“ steht
+im Rad an derselben Stelle und nicht in der Liste darunter.
+
+**Nicht verglichen:** „Bohrung“ im Kontextmenü der Skizze im Baum, Start im Zylinder, Berührung von
+innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „Alle Arbeitselemente“.
 
 ### Grenzen der Bohrung
 
