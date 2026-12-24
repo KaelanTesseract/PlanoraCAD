@@ -15,6 +15,7 @@ use crate::formula_field::{
 };
 use crate::msg::{Msg, MsgArg};
 use crate::revolve_dialog::RevolveForm;
+use crate::shell_dialog::ShellForm;
 use crate::state::{AppState, MAX_COORD_MM};
 use crate::theme;
 use planora_feature::expr::number_text;
@@ -49,6 +50,8 @@ pub struct FeatureDialog {
     extrude: Option<Box<ExtrudeForm>>,
     /// Das Fenster „Drehen“ bei einer Drehung (TP 5b).
     revolve: Option<Box<RevolveForm>>,
+    /// Das Fenster „Schale“, wenn der Dialog eine Schale bearbeitet (TP 13).
+    shell: Option<Box<ShellForm>>,
     /// Körper, die der Nutzer in diesem Dialog ausdrücklich gewählt hat (auch denselben Platz wie
     /// vorher): Beim Übernehmen entfällt deren gemerkte Kennung (Spec §6.1), ein Bezug „nicht
     /// mehr vorhanden“ meint danach den Körper an diesem Platz.
@@ -306,6 +309,7 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         | FeatureKind::Axis(_)
         | FeatureKind::Point(_)
         | FeatureKind::Ucs(_)
+        | FeatureKind::Shell(_)
         | FeatureKind::Canvas(_) => "edit_feature",
     }
 }
@@ -346,6 +350,7 @@ impl FeatureDialog {
             profiles: ProfileChoice::of(state, &f.kind),
             extrude: ExtrudeForm::edit(state, id).map(Box::new),
             revolve: RevolveForm::edit(state, id).map(Box::new),
+            shell: ShellForm::edit(state, id).map(Box::new),
             repicked: Vec::new(),
         })
     }
@@ -370,6 +375,16 @@ impl FeatureDialog {
         self.revolve.as_deref_mut()
     }
 
+    /// Das Fenster „Schale“, wenn der Dialog eine Schale bearbeitet.
+    pub fn shell_form(&self) -> Option<&ShellForm> {
+        self.shell.as_deref()
+    }
+
+    /// Wie [`FeatureDialog::shell_form`], änderbar.
+    pub fn shell_form_mut(&mut self) -> Option<&mut ShellForm> {
+        self.shell.as_deref_mut()
+    }
+
     /// Schließt das Fenster von außen (ein anderes Fenster mit Profilwahl öffnet): Wahlmodus,
     /// Griffe und Vorschau enden, der Marker der Bearbeitung kehrt zurück; ohne Spuren im Modell.
     pub fn close_from_outside(&self, state: &mut AppState) {
@@ -377,9 +392,10 @@ impl FeatureDialog {
         state.end_edit_of(self.id);
     }
 
-    /// Wählt das Feature Profile einer Skizze (Extrusion, Rotation)?
+    /// Wählt das Fenster in der Ansicht: Profile einer Skizze (Extrusion, Rotation) oder Flächen
+    /// und Körper (Schale)?
     pub fn picks_profiles(&self) -> bool {
-        self.profile_sketch().is_some()
+        self.profile_sketch().is_some() || self.shell.is_some()
     }
 
     /// Skizze der Profilwahl (Extrusion, Rotation).
@@ -758,6 +774,20 @@ impl FeatureDialog {
                 Err(form.error().or(state.message.clone()).unwrap_or_default())
             };
         }
+        // Eine Schale übernimmt das Fenster „Schale“ (mit den Texten der Felder).
+        if let Some(form) = &self.shell {
+            let mut form = (**form).clone();
+            for n in &self.numbers {
+                if let Some(key) = n.key {
+                    form.set_text(key, &n.text);
+                }
+            }
+            return if form.run(state) {
+                Ok(())
+            } else {
+                Err(form.error().or(state.message.clone()).unwrap_or_default())
+            };
+        }
         // Eine Drehung übernimmt das Fenster „Drehen“ (mit den Texten der Felder).
         if let Some(form) = &self.revolve {
             let mut form = (**form).clone();
@@ -852,6 +882,9 @@ impl FeatureDialog {
         }
         // Drehungen bearbeitet das Fenster „Drehen“ (TP 5b).
         if let Some(form) = self.revolve.as_mut() {
+            return form.show(ctx, state);
+        }
+        if let Some(form) = self.shell.as_mut() {
             return form.show(ctx, state);
         }
         let mut open = true;

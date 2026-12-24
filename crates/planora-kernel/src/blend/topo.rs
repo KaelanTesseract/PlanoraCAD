@@ -258,6 +258,9 @@ pub fn role_label(role: &str) -> String {
     if let Some(label) = numbered_role(role) {
         return label;
     }
+    if let Some(label) = shell_role(role) {
+        return label;
+    }
     // Verbund-Marke „korpus/Deckel“ oder „magnete#3/Wand 1“: Schlüssel und Rest einzeln.
     if let Some((key, rest)) = role.split_once('/')
         && !key.is_empty()
@@ -281,4 +284,28 @@ pub fn role_label(role: &str) -> String {
         return format!("{h}, {}", role_label(rest));
     }
     role.to_string()
+}
+
+/// Kennungen der Schale (`face_ops`): „innen/3/Wand 1“ (Vorsilbe, Herkunft, Rolle der
+/// Quellfläche) und „kante/0/Boden|0/Wand 4“ mit mehreren Quellen. `None` für alles andere,
+/// auch für eine Verbund-Marke, deren Schlüssel zufällig so heißt (ihr fehlt die Nummer).
+fn shell_role(role: &str) -> Option<String> {
+    let (prefix, sources) = role.split_once('/')?;
+    let source = |s: &str| {
+        let (origin, rest) = s.split_once('/')?;
+        let number = !origin.is_empty() && origin.chars().all(|c| c.is_ascii_digit());
+        number.then(|| role_label(rest))
+    };
+    let all = || {
+        let names: Option<Vec<String>> = sources.split('|').map(source).collect();
+        names.map(|n| n.join(" / "))
+    };
+    Some(match prefix {
+        "innen" => tr!("kernel-role-inside", rest = source(sources)?),
+        "aussen" => tr!("kernel-role-outside", rest = source(sources)?),
+        "rand" => tr!("kernel-role-rim", rest = source(sources)?),
+        "kante" => tr!("kernel-role-edge-of", rest = all()?),
+        "ecke" => tr!("kernel-role-corner-of", rest = all()?),
+        _ => return None,
+    })
 }

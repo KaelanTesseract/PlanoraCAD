@@ -41,12 +41,14 @@ impl Document {
                 Some(FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. }) => {
                     r = *body
                 }
-                Some(FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. }) => {
-                    match self.owner_of(r) {
-                        Some(crate::combine::Owner::Participant(p)) => r = p,
-                        _ => break,
-                    }
-                }
+                Some(
+                    FeatureKind::Extrude { .. }
+                    | FeatureKind::Revolve { .. }
+                    | FeatureKind::Shell(_),
+                ) => match self.owner_of(r) {
+                    Some(crate::combine::Owner::Participant(p)) => r = p,
+                    _ => break,
+                },
                 _ => break,
             }
         }
@@ -80,13 +82,15 @@ impl Document {
                     r = *body
                 }
                 Some(FeatureKind::Boolean { target, .. }) if r.index == 0 => r = *target,
-                Some(FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. }) => {
-                    match self.owner_of(r) {
-                        Some(crate::combine::Owner::Participant(p)) => r = p,
-                        Some(crate::combine::Owner::Piece(key)) => return key,
-                        None => break,
-                    }
-                }
+                Some(
+                    FeatureKind::Extrude { .. }
+                    | FeatureKind::Revolve { .. }
+                    | FeatureKind::Shell(_),
+                ) => match self.owner_of(r) {
+                    Some(crate::combine::Owner::Participant(p)) => r = p,
+                    Some(crate::combine::Owner::Piece(key)) => return key,
+                    None => break,
+                },
                 _ => break,
             }
         }

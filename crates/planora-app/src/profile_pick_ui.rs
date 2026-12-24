@@ -133,6 +133,13 @@ pub fn publish(
             f
         }
     };
+    // Diese Fenster heben selbst nichts hervor: Reste eines anderen Fensters weg.
+    state.set_dialog_marks(Vec::new());
+    publish_filter(state, filter);
+}
+
+/// Wahlmodus der Ansicht mit dem Filter `filter`, ohne Profilwahl.
+pub fn publish_filter(state: &mut AppState, filter: PickFilter) {
     state.plane_pick = Some(PlanePick {
         filter,
         clicked: None,

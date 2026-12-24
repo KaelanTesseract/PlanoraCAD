@@ -2,6 +2,22 @@
 
 Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht oben.
 
+## 0.0.2-dev.10
+
+### Neu
+
+- Schale (Wandstärke) wie in Fusion: Körper mit gleichmäßiger Wand aushöhlen, zum Beispiel Gehäuse für den 3D-Druck. Flächen zum Öffnen oder ganze Körper wählen, Wand nach innen, außen oder beiden Seiten, Ecken scharfkantig oder abgerundet, mit Vorschau und Pfeil zum Ziehen (Menü „Bearbeiten“ → „Schale …“).
+
+### Behoben
+
+- Dünne Wände an sehr flachen Bögen lassen sich jetzt ausschneiden. Vorher brach das Programm zum Beispiel bei Radius 1000 mm und 1 mm Wand mit einer Fehlermeldung ab.
+- Nimmst du beim Bearbeiten einer Extrusion oder Drehung einen weiteren Körper auf, bleiben spätere Schritte an diesem Körper heil. Vorher meldeten sie „Körper … ist nicht vorhanden“.
+- Die Vorschau in „Extrudieren“ und „Drehen“ erscheint jetzt sofort, wenn sie fertig gerechnet ist. Vorher blieb manchmal die alte stehen, bis du die Maus bewegt hast.
+
+### Hinweise
+
+- Dateien mit einer Schale haben das Dateiformat 44 und lassen sich in älteren Versionen nicht öffnen. Alle anderen Dateien bleiben unverändert.
+
 ## 0.0.2-dev.9
 
 **Wichtig vor dem Update:** Diese Version liest und schreibt Dateien bis Dateiformat 43, die Version 0.0.2-dev.8 nur bis Format 36. Sobald du in einem Dokument etwas Neues benutzt (siehe „Hinweise“), lässt sich diese Datei in 0.0.2-dev.8 nicht mehr öffnen. Dateien ohne neue Funktionen bleiben im alten Format. Sichere wichtige Projekte vor dem Update.

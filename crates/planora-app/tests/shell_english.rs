@@ -190,6 +190,7 @@ fn shell_speaks_english() {
                 "Intersect …",
                 "Fillet …",
                 "Chamfer …",
+                "Shell …",
                 "To end of timeline",
                 "Ctrl+Z",
                 "Ctrl+Y",

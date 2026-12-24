@@ -3043,6 +3043,7 @@ fn open_boolean_inner(ws: &mut Workspace, op: BoolOp) {
     let tab = ws.active_tab_mut();
     if tab.state.try_close_sketch().is_ok() {
         tab.state.cancel_pending_pick();
+        close_view_forms(tab);
         tab.boolean_dialog = Some(BooleanDialog::with_op(&tab.state, op));
     }
 }
@@ -3062,12 +3063,52 @@ pub fn open_blend(ws: &mut Workspace, chamfer: bool) {
         tab.state.insert_grips = None;
         tab.state.canvas_preview = None;
         tab.state.cancel_pending_pick();
+        close_view_forms(tab);
         tab.blend_dialog = Some(if chamfer {
             BlendDialog::chamfer()
         } else {
             BlendDialog::fillet()
         });
     }
+}
+
+/// Schließt „Extrudieren“, „Drehen“ und „Schale“ (Anlegen und Bearbeiten) samt Vorschau, Griffen
+/// und Hervorhebung: Nur ein Befehl wählt in der Ansicht.
+fn close_view_forms(tab: &mut crate::workspace::DocTab) {
+    let editing = tab.feature_dialog.as_ref();
+    if editing.is_some_and(FeatureDialog::picks_profiles)
+        && let Some(d) = tab.feature_dialog.take()
+    {
+        d.close_from_outside(&mut tab.state);
+    }
+    let creating = tab.dialog.as_ref();
+    if creating.is_some_and(CreateDialog::picks_in_view) {
+        tab.dialog = None;
+        crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
+    }
+    tab.state.profile_pick = None;
+}
+
+/// Öffnet das Fenster „Schale“ (TP 13). Es wählt in der Ansicht: Andere Fenster und Wahlmodi, die
+/// das tun, enden vorher ohne Rest.
+pub fn open_shell(ws: &mut Workspace) {
+    let tab = ws.active_tab_mut();
+    if tab.state.try_close_sketch().is_err() {
+        return;
+    }
+    tab.close_construct_dialog();
+    tab.close_blend_dialog();
+    tab.dxf_dialog = None;
+    tab.svg_dialog = None;
+    tab.canvas_dialog = None;
+    tab.state.insert_preview = None;
+    tab.state.insert_grips = None;
+    tab.state.canvas_preview = None;
+    tab.state.cancel_pending_pick();
+    close_view_forms(tab);
+    tab.state.plane_pick = None;
+    let form = crate::shell_dialog::ShellForm::new_create(&mut tab.state);
+    tab.dialog = Some(CreateDialog::Shell(Box::new(form)));
 }
 
 /// Öffnet das Fenster „Konstruktionsgeometrie“ mit vorgewählter Methode (Menü „Konstruieren“,
@@ -3095,6 +3136,7 @@ fn make_room_for_construct(tab: &mut crate::workspace::DocTab) -> bool {
     if tab.state.try_close_sketch().is_err() {
         return false;
     }
+    close_view_forms(tab);
     tab.feature_dialog = None;
     tab.close_blend_dialog();
     tab.state.cancel_pending_pick();
@@ -3633,6 +3675,16 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
             ui.close();
         }
     }
+    let (label, source) = icons::shell_entry();
+    let shell = crate::command_catalog::availability(ws, Action::Shell);
+    let keys = keymap::shortcut_hint(&ws.keymap, Action::Shell);
+    if icons::source_entry_keys(ui, source, &label, &keys, shell.is_ok())
+        .on_disabled_hover_text(shell.err().unwrap_or_default())
+        .clicked()
+    {
+        commands::run_action_from(ws, Action::Shell, commands::Origin::Menu);
+        ui.close();
+    }
     sketch_modify_menu(ui, ws);
     ui.separator();
     let tab = ws.active_tab_mut();
@@ -4004,11 +4056,10 @@ pub fn clear_profile_pick_without_dialog(tab: &mut crate::workspace::DocTab) {
     // sein Wahlmodus endet mit ihm.
     let extruding = matches!(
         tab.dialog,
-        Some(CreateDialog::Extrude(_) | CreateDialog::Revolve(_))
-    ) || tab
-        .feature_dialog
-        .as_ref()
-        .is_some_and(|d| d.extrude_form().is_some() || d.revolve_form().is_some());
+        Some(CreateDialog::Extrude(_) | CreateDialog::Revolve(_) | CreateDialog::Shell(_))
+    ) || tab.feature_dialog.as_ref().is_some_and(|d| {
+        d.extrude_form().is_some() || d.revolve_form().is_some() || d.shell_form().is_some()
+    });
     if !extruding {
         crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
     }

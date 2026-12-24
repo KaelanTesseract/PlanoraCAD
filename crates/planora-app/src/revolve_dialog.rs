@@ -1340,10 +1340,9 @@ impl RevolveForm {
         }
         self.publish(state);
         self.publish_grip(state);
+        let was_busy = crate::extrude_preview::busy(state);
         self.sync_preview(state);
-        if state.extrude_preview.as_ref().is_some_and(|p| p.busy()) {
-            ctx.request_repaint_after(std::time::Duration::from_millis(30));
-        }
+        crate::extrude_preview::request_frames(ctx, state, was_busy);
         if run {
             if self.run(state) {
                 RevolveForm::finish(state);

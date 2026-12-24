@@ -526,12 +526,20 @@ mod sheet_view;
 mod shell_app;
 #[path = "shell_commands.rs"]
 mod shell_commands;
+#[path = "shell_dialog.rs"]
+mod shell_dialog;
 #[path = "shell_english.rs"]
 mod shell_english;
+#[path = "shell_info.rs"]
+mod shell_info;
 #[path = "shell_layout.rs"]
 mod shell_layout;
+#[path = "shell_outputs.rs"]
+mod shell_outputs;
 #[path = "shell_panels.rs"]
 mod shell_panels;
+#[path = "shell_preview.rs"]
+mod shell_preview;
 #[path = "side_field_width.rs"]
 mod side_field_width;
 #[path = "sketch_auto.rs"]
