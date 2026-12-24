@@ -2838,7 +2838,11 @@ pub(crate) fn menu_bar_measured(
             let bar = ui.max_rect().bottom();
             ui.menu_button(tr!("menu-edit"), |ui| {
                 let room = ui.ctx().content_rect().bottom() - bar - MENU_FRAME;
-                let area = egui::ScrollArea::vertical().max_height(room);
+                // Ein Menü kennt beim ersten Bild seine Höhe noch nicht; ohne die Mindesthöhe
+                // bliebe es bei wenigen Zeilen.
+                let area = egui::ScrollArea::vertical()
+                    .max_height(room)
+                    .min_scrolled_height(room);
                 theme::scroll_area(ui, area, |ui| edit_menu_with(ui, ws, read_only));
             });
             ui.add_enabled_ui(!read_only, |ui| {

@@ -70,10 +70,9 @@ fn every_grey_reason_has_de_and_en() {
 
 #[test]
 fn later_commands_are_grey_with_reason() {
-    for a in [Action::Hole] {
-        let why = availability(&ws(), a).expect_err("grau");
-        assert!(!why.is_empty() && !why.starts_with("catalog-"), "{why}");
-    }
+    let a = Action::Hole;
+    let why = availability(&ws(), a).expect_err("grau");
+    assert!(!why.is_empty() && !why.starts_with("catalog-"), "{why}");
     // In der Skizze ist „Verschieben/Kopieren“ die eigene Skizzenaktion.
     assert_eq!(
         entry(Action::SketchMoveCopy).unwrap().areas,
@@ -89,17 +88,16 @@ fn later_commands_are_grey_with_reason() {
 #[test]
 fn later_actions_are_grey_and_do_nothing() {
     assert_eq!(availability(&ws(), Action::SelectSeedBoundary), Ok(()));
-    for a in [Action::Hole] {
-        assert_eq!(
-            availability(&ws(), a),
-            Err(planora_i18n::t("catalog-not-yet")),
-            "{a:?}"
-        );
-        let (mut w, _) = sketch_ws();
-        let before = w.active_tab().state.document.features().len();
-        commands::run_action_from(&mut w, a, Origin::Menu);
-        assert_eq!(w.active_tab().state.document.features().len(), before);
-    }
+    let a = Action::Hole;
+    assert_eq!(
+        availability(&ws(), a),
+        Err(planora_i18n::t("catalog-not-yet")),
+        "{a:?}"
+    );
+    let (mut w, _) = sketch_ws();
+    let before = w.active_tab().state.document.features().len();
+    commands::run_action_from(&mut w, a, Origin::Menu);
+    assert_eq!(w.active_tab().state.document.features().len(), before);
     for a in [
         Action::FindInBrowser,
         Action::FindInWindow,

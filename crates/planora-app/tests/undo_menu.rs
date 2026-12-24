@@ -551,6 +551,11 @@ fn menu_fits_and_themes() {
         let bar = seen.iter().filter(|s| s.text == "Bearbeiten");
         let bar = bar.map(|s| s.rect.bottom()).fold(f32::INFINITY, f32::min);
         assert!(u.rect.top() > bar, "{:?} liegt unter dem Zeiger", u.rect);
+        // Es nutzt die Höhe des Fensters aus.
+        let below = |s: &&Seen| (s.rect.left() - u.rect.left()).abs() < 2.0 && s.rect.top() > bar;
+        let last = seen.iter().filter(below).map(|s| s.rect.bottom());
+        let last = last.fold(0.0, f32::max);
+        assert!((SMALL.y - 60.0..SMALL.y).contains(&last), "Menü bis {last}");
         // „Zum Ende der Zeitleiste“ und der letzte Eintrag des Menüs sind durch Rollen zu sehen.
         rig.frame(vec![Event::PointerMoved(u.rect.center())]);
         rig.frame(vec![Event::MouseWheel {
