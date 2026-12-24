@@ -1182,6 +1182,37 @@ fn oblique_branches_touch_within_the_real_tolerance() {
     }
 }
 
+/// Bei Eindringtiefen um 1e-4 und darunter kann der Schnitt abgelehnt werden; ob, darf nicht davon
+/// abhängen, welcher Körper zuerst genannt ist.
+#[test]
+fn shallow_branches_do_not_depend_on_the_order() {
+    let f = frame();
+    for along in [f.x, f.z, dir(&f, 0.4, -0.7, 0.6)] {
+        for factor in [0.5, 1.5, 0.05] {
+            for angle in [45.0, 80.0] {
+                let a = scaled(f.origin, tilted(0.0), 5.0, along, factor);
+                let b = scaled(f.origin, tilted(angle), 3.0, along, factor);
+                let n = a.frame().z.cross(b.frame().z).normalize();
+                let sum = half_width(&a, n) + half_width(&b, n);
+                for depth in [1e-3, 1e-4, 5e-5, 2e-5, 1e-5, 5e-6, 2e-6] {
+                    let mut b = b.clone();
+                    if let Surface::Cylinder { frame, .. }
+                    | Surface::EllipticCylinder { frame, .. } = &mut b
+                    {
+                        frame.origin += n * (sum - depth);
+                    }
+                    let one = format!("{:?}", intersect_surfaces(&a, &b, &TOL));
+                    let other = format!("{:?}", intersect_surfaces(&b, &a, &TOL));
+                    assert!(
+                        one == other,
+                        "{along} {factor} {angle} {depth}\n{one}\n{other}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Rohr schräg in einen Kegel, entlang der Kegelachse oder quer dazu gestreckt.
 #[test]
 fn a_scaled_cone_with_a_branch_is_exact_in_both_orders() {

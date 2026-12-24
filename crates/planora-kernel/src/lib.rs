@@ -25,6 +25,7 @@ pub mod revolve;
 pub mod revolve_chain;
 pub mod revolve_offset;
 pub mod revolve_sweep;
+mod scale;
 pub mod topology;
 mod transform;
 pub mod validate;

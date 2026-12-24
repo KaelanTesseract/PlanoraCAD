@@ -132,6 +132,8 @@ mod revolve_sweep_freeform;
 mod roles;
 #[path = "roots.rs"]
 mod roots;
+#[path = "scale.rs"]
+mod scale;
 #[path = "section_cone.rs"]
 mod section_cone;
 #[path = "seg_closest.rs"]

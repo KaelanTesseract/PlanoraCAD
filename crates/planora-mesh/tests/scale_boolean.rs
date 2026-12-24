@@ -1,0 +1,511 @@
+//! Boolesche Operationen mit ungleichmäßig skalierten Körpern (TP 9 E3): Quader und runder Zylinder
+//! gegen elliptische Zylinder und Kegel sowie gegen Freiformflächen aus Kugel und Torus. Geprüft
+//! wird immer der Aufbau, das Netz und das Volumen gegen einen unabhängigen Wert.
+
+use planora_kernel::primitives::{make_box, make_cone, make_cylinder, make_sphere, make_torus};
+use planora_kernel::{
+    AnalyticKernel, BoolOp, BooleanError, Kernel, Solid, SurfaceKind, merge_same_faces, validate,
+};
+use planora_math::{DMat4, DVec3, PI, Tolerance};
+use planora_measure::mass_properties;
+use planora_mesh::{TessellationOptions, is_watertight, tessellate};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+
+const TOL: Tolerance = Tolerance {
+    linear: 1e-6,
+    angular: 1e-9,
+};
+const K: AnalyticKernel = AnalyticKernel { tolerance: TOL };
+const OPS: [BoolOp; 3] = [BoolOp::Union, BoolOp::Difference, BoolOp::Intersection];
+
+fn v(x: f64, y: f64, z: f64) -> DVec3 {
+    DVec3::new(x, y, z)
+}
+
+fn volume(s: &Solid) -> f64 {
+    mass_properties(s, 1e-8, &|| false).unwrap().volume
+}
+
+fn moved(s: &Solid, m: DMat4) -> Solid {
+    s.transformed(&m).unwrap()
+}
+
+fn at(x: f64, y: f64, z: f64) -> DMat4 {
+    DMat4::from_translation(v(x, y, z))
+}
+
+/// Quader von `lo` bis `hi`.
+fn block(lo: DVec3, hi: DVec3) -> Solid {
+    moved(
+        &make_box(hi - lo, &TOL).unwrap(),
+        DMat4::from_translation(lo),
+    )
+}
+
+fn squeezed(s: &Solid, k: DVec3) -> Solid {
+    s.scaled(DVec3::ZERO, k).unwrap()
+}
+
+/// Zylinder um z, Höhe von −`h` bis `h`.
+fn post(r: f64, h: f64) -> Solid {
+    moved(&make_cylinder(r, 2.0 * h, &TOL).unwrap(), at(0.0, 0.0, -h))
+}
+
+/// Zylinder, dessen Achse in der xy-Ebene um `turn` gegen x gedreht liegt, mittig in `c`.
+fn bore(r: f64, h: f64, turn: f64, c: DVec3) -> Solid {
+    moved(
+        &post(r, h),
+        DMat4::from_translation(c)
+            * DMat4::from_rotation_z(turn)
+            * DMat4::from_rotation_y(FRAC_PI_2),
+    )
+}
+
+fn check(name: &str, s: &Solid, want: f64, rel: f64) {
+    validate(s).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let options = TessellationOptions {
+        chord_tolerance: 0.01,
+    };
+    let mesh = tessellate(s, &options).unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert!(is_watertight(&mesh, 1e-7), "{name}: Netz offen");
+    let got = volume(s);
+    assert!(
+        (got - want).abs() < rel * want,
+        "{name}: {got} statt {want}"
+    );
+    let rough = planora_mesh::mass_properties(&mesh).volume;
+    assert!(
+        (rough - want).abs() < 0.02 * want,
+        "{name}: Netz {rough} statt {want}"
+    );
+}
+
+/// Alle drei Operationen in beiden Reihenfolgen gegen die Volumen von `a`, `b` und ihrem Schnitt.
+fn check_all(name: &str, a: &Solid, b: &Solid, common: f64, rel: f64) {
+    let (va, vb) = (volume(a), volume(b));
+    for (x, y, vx, name) in [
+        (a, b, va, format!("{name}, a·b")),
+        (b, a, vb, format!("{name}, b·a")),
+    ] {
+        for op in OPS {
+            let want = match op {
+                BoolOp::Union => va + vb - common,
+                BoolOp::Difference => vx - common,
+                BoolOp::Intersection => common,
+            };
+            let name = format!("{name} {op:?}");
+            let s = K
+                .boolean(x, y, op)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            check(&name, &s, want, rel);
+        }
+    }
+}
+
+/// Vergleich mit dem nicht skalierten Paar: Das gemeinsame Volumen ist das Produkt der Faktoren.
+fn check_scaled_pair(name: &str, a: &Solid, b: &Solid, k: DVec3, rel: f64) {
+    let common = volume(&K.boolean(a, b, BoolOp::Intersection).unwrap()) * k.element_product();
+    check_all(name, &squeezed(a, k), &squeezed(b, k), common, rel);
+}
+
+/// ∫ über die gemeinsame y-Richtung: elliptischer Zylinder (Halbachsen `a`, `b`) um z und runder
+/// Zylinder (Radius `r`) um x, beide länger als der Schnitt.
+fn crossing_volume(a: f64, b: f64, r: f64) -> f64 {
+    let m = b.min(r);
+    let n = 20_000;
+    let h = PI / n as f64;
+    (0..n)
+        .map(|i| {
+            let t = -FRAC_PI_2 + (i as f64 + 0.5) * h;
+            let y = m * t.sin();
+            let x = 2.0 * a * (1.0 - (y / b).powi(2)).max(0.0).sqrt();
+            let z = 2.0 * (r * r - y * y).max(0.0).sqrt();
+            x * z * m * t.cos() * h
+        })
+        .sum()
+}
+
+#[test]
+fn an_elliptic_cylinder_and_a_box() {
+    let k = v(2.0, 1.0, 1.0);
+    let c = post(5.0, 8.0);
+    // Schräg angeschnitten, ganz durchstoßen, bündig aufsitzend.
+    for (name, lo, hi) in [
+        ("Ecke", v(2.0, 1.0, 3.0), v(9.0, 9.0, 12.0)),
+        ("Schlitz", v(-9.0, -1.0, -2.0), v(9.0, 1.5, 2.0)),
+        ("bündig", v(-9.0, -2.0, 8.0 - 3.0), v(1.0, 2.0, 8.0)),
+        ("Kern", v(-1.0, -1.0, -9.0), v(1.0, 1.0, 9.0)),
+    ] {
+        check_scaled_pair(name, &c, &block(lo, hi), k, 1e-6);
+    }
+    // Aufgesetzt: nur eine gemeinsame Fläche.
+    let e = squeezed(&c, k);
+    let foot = block(v(-12.0, -7.0, 8.0), v(12.0, 7.0, 10.0));
+    let s = K.boolean(&e, &foot, BoolOp::Union).unwrap();
+    check("aufgesetzt", &s, volume(&e) + volume(&foot), 1e-6);
+}
+
+#[test]
+fn an_oblique_elliptic_cylinder_and_a_box() {
+    let turn = DMat4::from_axis_angle(v(1.0, 2.0, 0.5).normalize(), 0.8);
+    let c = moved(&post(5.0, 9.0), turn);
+    let b = block(v(-1.0, -3.0, -4.0), v(12.0, 6.0, 5.0));
+    check_scaled_pair("schräg", &c, &b, v(2.0, 1.0, 0.7), 1e-6);
+}
+
+#[test]
+fn an_elliptic_and_a_round_cylinder() {
+    let e = squeezed(&post(5.0, 8.0), v(2.0, 1.0, 1.0));
+    // Quer: dünner und dicker als der elliptische.
+    for r in [2.0, 7.0] {
+        let b = bore(r, 14.0, 0.0, DVec3::ZERO);
+        check_all(
+            &format!("quer r = {r}"),
+            &e,
+            &b,
+            crossing_volume(10.0, 5.0, r),
+            2e-6,
+        );
+    }
+    // Gleiche Achse, der runde ganz innen: ein Rohr.
+    check_all("Rohr", &e, &post(3.0, 10.0), PI * 9.0 * 16.0, 1e-6);
+    // Gleiche Achse, die Mäntel schneiden sich in vier Mantellinien: r² = 100·25 / (25c² + 100s²).
+    let r: f64 = 7.0;
+    let s = ((2500.0 / (r * r) - 25.0) / 75.0).sqrt();
+    let t = s.asin();
+    // Kreissektoren um x innen, Ellipsensektoren um y.
+    let round = 2.0 * r * r * t;
+    let elliptic = 2.0 * 50.0 * (FRAC_PI_2 - (t.sin() / 5.0).atan2(t.cos() / 10.0));
+    check_all(
+        "gleiche Achse",
+        &e,
+        &post(r, 10.0),
+        (round + elliptic) * 16.0,
+        1e-6,
+    );
+}
+
+#[test]
+fn an_elliptic_cone_and_a_box() {
+    let k = v(2.0, 1.0, 1.0);
+    let c = make_cone(6.0, 10.0, &TOL).unwrap();
+    for (name, lo, hi) in [
+        ("Spitze ab", v(-9.0, -9.0, 5.0), v(9.0, 9.0, 12.0)),
+        ("Viertel", v(0.5, 0.7, -1.0), v(9.0, 9.0, 12.0)),
+        ("Durchbruch", v(-9.0, -1.0, 2.0), v(9.0, 1.0, 4.0)),
+    ] {
+        check_scaled_pair(name, &c, &block(lo, hi), k, 2e-6);
+    }
+}
+
+#[test]
+fn an_elliptic_cone_and_a_round_cylinder() {
+    let c = make_cone(6.0, 10.0, &TOL).unwrap();
+    let e = squeezed(&c, v(2.0, 1.0, 1.0));
+    let b = bore(1.2, 14.0, 0.0, v(0.0, 0.0, 3.0));
+    let cut = K.boolean(&e, &b, BoolOp::Intersection).unwrap();
+    // Länge entlang x durch den Kegel, über den Kreis summiert.
+    let (n, m) = (400, 400);
+    let mut want = 0.0;
+    for i in 0..n {
+        let rho = 1.2 * (i as f64 + 0.5) / n as f64;
+        for j in 0..m {
+            let t = 2.0 * PI * j as f64 / m as f64;
+            let (y, z) = (rho * t.cos(), 3.0 + rho * t.sin());
+            let r = 6.0 - 0.6 * z;
+            want += 4.0 * (r * r - y * y).sqrt() * rho;
+        }
+    }
+    want *= (1.2 / n as f64) * (2.0 * PI / m as f64);
+    check("Schnitt", &cut, want, 1e-5);
+    check_all("Kegel quer", &e, &b, volume(&cut), 1e-5);
+}
+
+#[test]
+fn sphere_and_torus_as_freeform() {
+    let k = v(1.5, 1.0, 0.8);
+    let ball = make_sphere(5.0, &TOL).unwrap();
+    let ring = make_torus(7.0, 2.0);
+    let b = block(v(1.0, -2.0, -1.0), v(12.0, 12.0, 9.0));
+    check_scaled_pair("Kugel", &ball, &b, k, 1e-5);
+    check_scaled_pair("Torus", &ring, &b, k, 1e-5);
+    // Auch rund: Wo sich die beiden Nähte kreuzen, bleibt von einer ein Schlitz stehen.
+    let common = volume(&K.boolean(&ring, &b, BoolOp::Intersection).unwrap());
+    check_all("runder Torus", &ring, &b, common, 1e-5);
+}
+
+/// Zwei Hälften desselben elliptischen Zylinders oder Kegels werden wieder ein Mantel mit einer
+/// Naht, wie beim runden (`merge_same_faces`).
+#[test]
+fn two_halves_of_an_elliptic_cylinder_join_again() {
+    let cone = make_cone(6.0, 10.0, &TOL).unwrap();
+    let stub = K
+        .boolean(
+            &cone,
+            &block(v(-9.0, -9.0, 5.0), v(9.0, 9.0, 12.0)),
+            BoolOp::Difference,
+        )
+        .unwrap();
+    for (name, whole) in [("Zylinder", post(5.0, 8.0)), ("Kegelstumpf", stub)] {
+        for k in [v(2.0, 1.0, 1.0), v(1.0, 3.0, 0.5)] {
+            for cut in [0.0, 1.3] {
+                let e = squeezed(&whole, k);
+                let side = block(v(-40.0, cut, -40.0), v(40.0, 40.0, 40.0));
+                let a = K.boolean(&e, &side, BoolOp::Difference).unwrap();
+                let b = K.boolean(&e, &side, BoolOp::Intersection).unwrap();
+                let name = format!("{name} {k} {cut}");
+                assert!((volume(&a) + volume(&b) - volume(&e)).abs() < 1e-6 * volume(&e));
+                let joined = K.boolean(&a, &b, BoolOp::Union).unwrap();
+                check(&name, &joined, volume(&e), 1e-6);
+                // Der Kegel zerfällt neben der Achse längs einer Hyperbel; solche Stücke bleiben
+                // getrennt, auch beim runden.
+                if cut != 0.0 && name.starts_with("Kegel") {
+                    continue;
+                }
+                let one = merge_same_faces(&joined, &TOL).expect("gleiche Flächen");
+                check(&name, &one, volume(&e), 1e-6);
+                assert_eq!(one.faces.len(), 3, "{name}");
+                // Neben der alten Naht geschnitten, bleiben deren Ecken auf den Rändern stehen
+                // (wie beim runden Zylinder).
+                let edges = if cut == 0.0 { 3 } else { 5 };
+                assert_eq!(one.edges.len(), edges, "{name}");
+            }
+        }
+    }
+}
+
+/// Getrennt stehende Flächen gleicher Art verschmelzen nicht.
+#[test]
+fn different_elliptic_mantles_stay_apart() {
+    let half = |k: DVec3, up: bool| {
+        let (lo, hi) = if up { (0.0, 40.0) } else { (-40.0, 0.0) };
+        K.boolean(
+            &squeezed(&post(5.0, 8.0), k),
+            &block(v(-40.0, lo, -40.0), v(40.0, hi, 40.0)),
+            BoolOp::Intersection,
+        )
+        .unwrap()
+    };
+    // Gleiche große Halbachse, verschiedene kleine.
+    let (a, b) = (half(v(2.0, 1.0, 1.0), true), half(v(2.0, 0.6, 1.0), false));
+    let joined = K.boolean(&a, &b, BoolOp::Union).unwrap();
+    let one = merge_same_faces(&joined, &TOL).expect("die Deckel werden eins");
+    check("verschieden", &one, volume(&a) + volume(&b), 1e-6);
+    let mantles = one
+        .faces
+        .iter()
+        .filter(|(_, f)| f.surface.kind() == SurfaceKind::EllipticCylinder);
+    assert_eq!(mantles.count(), 2);
+}
+
+/// Zwei gleiche, sich kreuzende Bohrungen: erst bohren und dann skalieren oder umgekehrt.
+#[test]
+fn equal_crossing_bores_in_a_scaled_body() {
+    for turn in [FRAC_PI_2, FRAC_PI_4] {
+        let body = block(v(-30.0, -15.0, -5.0), v(30.0, 15.0, 5.0));
+        let bores = [
+            bore(2.0, 40.0, 0.0, DVec3::ZERO),
+            bore(2.0, 40.0, turn, DVec3::ZERO),
+        ];
+        let drill = |body: &Solid, bores: &[Solid]| {
+            bores.iter().fold(body.clone(), |s, b| {
+                K.boolean(&s, b, BoolOp::Difference)
+                    .unwrap_or_else(|e| panic!("{turn}: {e}"))
+            })
+        };
+        let plain = drill(&body, &bores);
+        // Gemeinsam ist beiden der Steinmetzkörper: 16 r³ / (3 sin). Die zweite Bohrung tritt durch
+        // die Längsseiten aus (y = ±15).
+        let common = 16.0 * 8.0 / (3.0 * turn.sin());
+        let (l1, l2) = (60.0, 30.0 / turn.sin());
+        let want = 18000.0 - PI * 4.0 * (l1 + l2) + common;
+        check("ohne Maßstab", &plain, want, 1e-6);
+        for k in [v(2.0, 1.0, 1.0), v(1.0, 1.0, 1.7), v(1.0, 0.4, 1.0)] {
+            let name = format!("{turn} {k}");
+            let want = want * k.element_product();
+            check(&format!("{name} danach"), &squeezed(&plain, k), want, 1e-6);
+            let bores: Vec<Solid> = bores.iter().map(|b| squeezed(b, k)).collect();
+            let first = drill(&squeezed(&body, k), &bores);
+            check(&format!("{name} davor"), &first, want, 1e-6);
+        }
+    }
+}
+
+/// Ein Körper mit elliptischen Flächen bleibt nach mehreren Schritten brauchbar.
+#[test]
+fn a_scaled_body_can_be_worked_on() {
+    let e = squeezed(&post(5.0, 8.0), v(2.0, 1.0, 1.0));
+    let tube = K.boolean(&e, &post(3.0, 10.0), BoolOp::Difference).unwrap();
+    let half = K
+        .boolean(
+            &tube,
+            &block(v(-20.0, 0.0, -20.0), v(20.0, 20.0, 20.0)),
+            BoolOp::Intersection,
+        )
+        .unwrap();
+    let plain = 0.5 * PI * (50.0 - 9.0) * 16.0;
+    check("halbes Rohr", &half, plain, 1e-6);
+    let again = half.scaled(v(1.0, 2.0, 3.0), v(0.5, 1.0, 1.0)).unwrap();
+    check("zurück", &again, 0.5 * plain, 1e-6);
+    let kinds: Vec<SurfaceKind> = again.faces.iter().map(|(_, f)| f.surface.kind()).collect();
+    assert!(
+        kinds.contains(&SurfaceKind::Cylinder) && kinds.contains(&SurfaceKind::EllipticCylinder)
+    );
+    let slot = block(v(-9.0, -1.0, -2.0), v(9.0, 9.0, 2.0));
+    let cut = K.boolean(&again, &slot, BoolOp::Difference).unwrap();
+    check("geschlitzt", &cut, 0.5 * plain * 0.75, 1e-6);
+}
+
+/// Berührung ohne Durchdringung ändert nichts; nicht lösbare Schnitte sind Fehler, kein Körper.
+#[test]
+fn touching_changes_nothing() {
+    let e = squeezed(&post(5.0, 8.0), v(2.0, 1.0, 1.0));
+    let beside = block(v(-3.0, 5.0, -3.0), v(3.0, 9.0, 3.0));
+    let s = K.boolean(&e, &beside, BoolOp::Difference).unwrap();
+    check("berührt", &s, volume(&e), 1e-9);
+    assert_eq!(s.faces.len(), 3);
+    match K.boolean(&e, &beside, BoolOp::Intersection) {
+        Err(BooleanError::EmptyResult) => {}
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Volumen aus einem feinen Netz, mit seiner Genauigkeit; sonst genau. Eine Freiformfläche mit
+/// Loch misst planora-measure falsch, wenn das Loch in einer anderen Periode liegt als der Rand.
+fn sure_volume(s: &Solid) -> (f64, f64) {
+    let holes =
+        |f: &planora_kernel::Face| f.surface.kind() == SurfaceKind::Nurbs && !f.inner.is_empty();
+    if !s.faces.iter().any(|(_, f)| holes(f)) {
+        return (volume(s), 1e-5);
+    }
+    let options = TessellationOptions {
+        chord_tolerance: 0.01,
+    };
+    let volume = tessellate(s, &options)
+        .map_or(f64::NAN, |mesh| planora_mesh::mass_properties(&mesh).volume);
+    (volume, 1e-2)
+}
+
+/// Zufällige Paare (feste Startwerte) aus skalierten und runden Körpern in beliebiger Lage: Jedes
+/// Ergebnis ist ein gültiger, dichter Körper, und die Volumen von Vereinigung, Differenz und Schnitt
+/// passen zusammen. Eine Ablehnung ist erlaubt, aber selten; ein stiller Fehler nie.
+#[test]
+fn random_pairs_are_consistent_or_refused() {
+    const PAIRS: usize = 60;
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = move |lo: f64, hi: f64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        lo + (hi - lo) * (state >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let mut pairs = Vec::new();
+    for i in 0..PAIRS {
+        let mut place = |s: Solid, by: f64| {
+            let axis = v(next(-1.0, 1.0), next(-1.0, 1.0), next(-1.0, 1.0)).normalize();
+            let to = v(next(-by, by), next(-by, by), next(-by, by));
+            moved(
+                &s,
+                DMat4::from_translation(to) * DMat4::from_axis_angle(axis, next(0.0, 3.0)),
+            )
+        };
+        let shape = |k: usize| match k {
+            0 => post(4.0, 7.0),
+            1 => make_cone(5.0, 12.0, &TOL).unwrap(),
+            _ => block(v(-4.0, -3.0, -5.0), v(4.0, 3.0, 5.0)),
+        };
+        // Zylinder und Kegel gegen Zylinder, Kegel, Quader, Kugel und Torus; der Partner jedes
+        // zweite Mal ebenfalls skaliert (Kugel und Torus dann Freiform).
+        let (kind, both) = (i / 2 % 5, i / 10 % 2 == 1);
+        let a = place(shape(i % 2), 1.0);
+        let b = place(
+            match kind {
+                3 => make_sphere(4.0, &TOL).unwrap(),
+                4 => make_torus(5.0, 1.5),
+                k => shape(k),
+            },
+            4.0,
+        );
+        let mut k = || next(0.3, 2.5);
+        let a = squeezed(&a, v(k(), k(), k()));
+        let b = if both {
+            squeezed(&b, v(k(), k(), k()))
+        } else {
+            b
+        };
+        pairs.push((format!("Paar {i}"), a, b));
+    }
+    let threads = 4;
+    let found: Vec<Found> = std::thread::scope(|scope| {
+        let work: Vec<_> = (0..threads)
+            .map(|t| {
+                let pairs = &pairs;
+                scope.spawn(move || {
+                    let mine = pairs.iter().skip(t).step_by(threads);
+                    mine.map(|(name, a, b)| try_pair(name, a, b))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        work.into_iter().flat_map(|w| w.join().unwrap()).collect()
+    });
+    let wrong: Vec<_> = found.iter().flat_map(|f| &f.wrong).collect();
+    let refused: Vec<_> = found.iter().flat_map(|f| &f.refused).collect();
+    assert!(wrong.is_empty(), "{wrong:#?}\n{refused:#?}");
+    assert!(refused.len() <= PAIRS / 20, "{refused:#?}");
+}
+
+#[derive(Default)]
+struct Found {
+    wrong: Vec<String>,
+    refused: Vec<String>,
+}
+
+fn try_pair(name: &str, a: &Solid, b: &Solid) -> Found {
+    let mut found = Found::default();
+    let (va, vb) = (volume(a), volume(b));
+    let (common, common_rel) = match K.boolean(a, b, BoolOp::Intersection) {
+        Ok(s) => sure_volume(&s),
+        Err(BooleanError::EmptyResult) => (0.0, 0.0),
+        Err(e) => {
+            found.refused.push(format!("{name}: {e}"));
+            return found;
+        }
+    };
+    for (x, y, op, want) in [
+        (a, b, BoolOp::Union, va + vb - common),
+        (a, b, BoolOp::Difference, va - common),
+        (b, a, BoolOp::Difference, vb - common),
+        (b, a, BoolOp::Intersection, common),
+    ] {
+        let s = match K.boolean(x, y, op) {
+            Ok(s) => s,
+            Err(BooleanError::EmptyResult) if want < 1e-5 * (va + vb) => continue,
+            Err(e) => {
+                found.refused.push(format!("{name} {op:?}: {e}"));
+                continue;
+            }
+        };
+        let mut wrong = |what: String| found.wrong.push(format!("{name} {op:?}: {what}"));
+        if let Err(e) = validate(&s) {
+            wrong(e.to_string());
+        }
+        let options = TessellationOptions {
+            chord_tolerance: 0.01,
+        };
+        match tessellate(&s, &options) {
+            Ok(mesh) if is_watertight(&mesh, 1e-7) => {}
+            Ok(_) => wrong("Netz offen".into()),
+            Err(e) => {
+                wrong(e.to_string());
+                continue;
+            }
+        }
+        let (got, rel) = sure_volume(&s);
+        let near = (got - want).abs() < rel.max(common_rel) * (va + vb);
+        if !near {
+            wrong(format!("Volumen {got} statt {want}"));
+        }
+    }
+    found
+}

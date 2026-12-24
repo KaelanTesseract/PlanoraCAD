@@ -550,6 +550,22 @@ fn support(s: &EllipticShape, v: DVec3, w: DVec3) -> f64 {
     v.dot(x) * w.dot(x) + s.ratio * s.ratio * v.dot(y) * w.dot(y)
 }
 
+/// Ordnet zwei Mäntel nach ihren Zahlen (Größe, Verhältnis, Lage), unabhängig vom Aufrufer.
+fn before(a: &EllipticShape, b: &EllipticShape) -> bool {
+    let key = |s: &EllipticShape| {
+        let (o, z, x) = (s.frame.origin, s.frame.z, s.frame.x);
+        [
+            s.radius, s.ratio, o.x, o.y, o.z, z.x, z.y, z.z, x.x, x.y, x.z,
+        ]
+    };
+    key(a)
+        .iter()
+        .zip(&key(b))
+        .map(|(x, y)| x.total_cmp(y))
+        .find(|o| o.is_ne())
+        .is_some_and(|o| o.is_lt())
+}
+
 /// Zwei Zylinder, deren Achsen nicht parallel sind. Ganz verfehlen oder nur berühren können sie
 /// sich allein am gemeinsamen Lot der Achsen: Eine trennende Ebene enthält beide Achsrichtungen.
 /// Das entscheidet sich ganz im wirklichen Raum.
@@ -558,6 +574,9 @@ fn crossing_cylinders(
     b: &EllipticShape,
     tol: &Tolerance,
 ) -> SurfaceIntersection {
+    // Feste Reihenfolge: Bei Eindringtiefen um 1e-4 und darunter entscheidet sonst die Rundung der
+    // Rechnung, ob ein Weg gefunden wird, und die hängt davon ab, wer zuerst genannt ist.
+    let (a, b) = if before(b, a) { (b, a) } else { (a, b) };
     let across = a.frame.z.cross(b.frame.z);
     let sin = across.length();
     if sin < MIN_AXIS_SINE {
@@ -733,9 +752,54 @@ fn freeform_section(
         }
     }
     match bounded_nurbs(e, &corners) {
-        Some(n) => intersect_nurbs_within(&n, other, tol, ELLIPTIC_FIT_TOL).into(),
+        Some(n) => {
+            let found = intersect_nurbs_within(&n, other, tol, ELLIPTIC_FIT_TOL).into();
+            retried(found, || in_the_round(e, other, tol))
+        }
         None => SurfaceIntersection::Unsupported,
     }
+}
+
+/// `found`, oder das Ergebnis von `again`, wenn der Schnittrechner die Lage abgelehnt hat und der
+/// zweite Weg eine Antwort hat.
+pub(super) fn retried(
+    found: SurfaceIntersection,
+    again: impl FnOnce() -> Option<SurfaceIntersection>,
+) -> SurfaceIntersection {
+    let refused = |s: &SurfaceIntersection| {
+        matches!(
+            s,
+            SurfaceIntersection::Unsupported | SurfaceIntersection::UnsupportedBecause(_)
+        )
+    };
+    if refused(&found)
+        && let Some(second) = again()
+        && !refused(&second)
+    {
+        return second;
+    }
+    found
+}
+
+/// Schnitt der elliptischen Fläche `e` mit der Freiformfläche `other` im runden Raum: `e` ist dort
+/// ein exakter runder Mantel ohne Ränder und Naht, an denen die Ersatzfläche aus
+/// [`bounded_nurbs`] den Schnittrechner scheitern lässt; `other` geht über seine Kontrollpunkte
+/// genau hinüber. Der runde Raum ist gedehnt, eine Abweichung schrumpft also auf dem Rückweg.
+pub(super) fn in_the_round(
+    e: &Surface,
+    other: &Surface,
+    tol: &Tolerance,
+) -> Option<SurfaceIntersection> {
+    let Surface::Nurbs(d) = other else {
+        return None;
+    };
+    let (to_round, to_real) = (e.round_map()?, e.round_unmap()?);
+    let shape = e.elliptic_shape()?;
+    let round = rounded(&shape, shape.frame);
+    let d = d.transformed(|p| to_round.transform_point3(p)).ok()?;
+    let other = Surface::Nurbs(std::sync::Arc::new(d));
+    let found = intersect_nurbs_within(&round, &other, tol, ELLIPTIC_FIT_TOL).into();
+    Some(back(&to_real, found, tol))
 }
 
 /// Ecken des Quaders `(lo, hi)`.

@@ -1,7 +1,8 @@
 //! Gleiche Flächen nach dem Verbinden zusammenführen (TP 5b, Handtest Drehen Befund 5).
 //!
 //! Zwei Flächen auf demselben Träger (dieselbe Ebene; derselbe Zylinder oder Kegel um dieselbe
-//! Achse), gleich orientiert und durch eine Kante getrennt, werden wie in Fusion eine Fläche. Deckt
+//! Achse, rund oder elliptisch), gleich orientiert und durch eine Kante getrennt, werden
+//! wie in Fusion eine Fläche. Deckt
 //! ein Zylinder- oder Kegelband danach den vollen Umlauf, bleibt eine der trennenden Kanten als
 //! Naht (wie bei einer vollen Drehung). Danach werden Kanten, die sich an einer Ecke nur noch
 //! fortsetzen (Geraden auf einer Geraden, Bögen auf einem Kreis), zu einer Kante.
@@ -9,9 +10,11 @@
 //! Gilt für jedes Verbinden (Extrudieren, Drehen); das Ergebnis wird geprüft, sonst bleibt der
 //! Körper unverändert.
 
+use crate::boolean::face_geom;
 use crate::boolean::sew::{merge_collinear_at, without_unused};
 use crate::geometry::{Curve, Surface, UvRect};
 use crate::ids::{Arena, Id};
+use crate::scale::rim_range;
 use crate::topology::{
     Edge, Face, HalfEdge, Loop, Solid, UnionFind, Vertex, connected_shells, edge_uses,
 };
@@ -238,8 +241,49 @@ fn same_carrier(a: &Face, b: &Face, tol: &Tolerance) -> Option<Carrier> {
             },
         ) => (same_axis(fa, fb) && (ra - rb).abs() <= tol.linear && (sa - sb).abs() <= DIR_TOL)
             .then_some(Carrier::Revolved),
+        (
+            Surface::EllipticCylinder {
+                frame: fa,
+                major: aa,
+                minor: ba,
+            },
+            Surface::EllipticCylinder {
+                frame: fb,
+                major: ab,
+                minor: bb,
+            },
+        ) => (same_axis(fa, fb)
+            && same_line(fa.x, fb.x)
+            && (aa - ab).abs() <= tol.linear
+            && (ba - bb).abs() <= tol.linear)
+            .then_some(Carrier::Revolved),
+        (
+            Surface::EllipticCone {
+                frame: fa,
+                radius: ra,
+                slope: sa,
+                ratio: ka,
+            },
+            Surface::EllipticCone {
+                frame: fb,
+                radius: rb,
+                slope: sb,
+                ratio: kb,
+            },
+        ) => (same_axis(fa, fb)
+            && same_line(fa.x, fb.x)
+            && (ra - rb).abs() <= tol.linear
+            && (ra * ka - rb * kb).abs() <= tol.linear
+            && (sa - sb).abs() <= DIR_TOL
+            && (sa * ka - sb * kb).abs() <= DIR_TOL)
+            .then_some(Carrier::Revolved),
         _ => None,
     }
+}
+
+/// Liegen die Richtungen auf einer Geraden? Die große Halbachse zeigt nach beiden Seiten.
+fn same_line(a: DVec3, b: DVec3) -> bool {
+    a.dot(b).abs() > 1.0 - DIR_TOL
 }
 
 /// Alle Halbkanten der Flächen `faces` ohne die Kanten `skip`.
@@ -347,7 +391,14 @@ fn merge_revolved(
     let (mut v0, mut v1) = (f64::INFINITY, f64::NEG_INFINITY);
     for &f in faces {
         let face = &solid.faces[f];
-        let p = face.patch?;
+        // Nach einem Schnitt trägt ein Stück noch den Bereich der ganzen Fläche. Elliptische
+        // Flächen zählen deshalb ihren wirklichen Rand; runde bleiben wie bisher, damit sich die
+        // Flächen alter Dateien nicht ändern.
+        let p = if face.surface.is_elliptic() {
+            rim_range(&face_geom(solid, f))?
+        } else {
+            face.patch?
+        };
         let phi = angle_in(&base, face.surface.frame().x);
         spans.push((phi + p.u0, p.u1 - p.u0));
         v0 = v0.min(p.v0);
@@ -383,28 +434,38 @@ fn merge_revolved(
             return None;
         }
     }
-    let with_frame = |frame: Frame| match &first.surface {
-        Surface::Cylinder { radius, .. } => Some(Surface::Cylinder {
-            frame,
-            radius: *radius,
-        }),
-        Surface::Cone { radius, slope, .. } => Some(Surface::Cone {
-            frame,
-            radius: *radius,
-            slope: *slope,
-        }),
+    // Runde Flächen beginnen danach bei `u = 0`; der Rahmen einer elliptischen liegt fest, bei ihr
+    // beginnt der Bereich beim Winkel selbst.
+    let starting_at = |angle: f64| match &first.surface {
+        Surface::Cylinder { radius, .. } => Some((
+            Surface::Cylinder {
+                frame: rotated(&base, angle),
+                radius: *radius,
+            },
+            0.0,
+        )),
+        Surface::Cone { radius, slope, .. } => Some((
+            Surface::Cone {
+                frame: rotated(&base, angle),
+                radius: *radius,
+                slope: *slope,
+            },
+            0.0,
+        )),
+        s if s.is_elliptic() => Some((s.clone(), angle)),
         _ => None,
     };
     if !full {
         let loops = chain(solid, &pool(solid, faces, inside))?;
         let [outer] = <[Loop; 1]>::try_from(loops).ok()?;
+        let (surface, u0) = starting_at(start)?;
         let face = Face {
-            surface: with_frame(rotated(&base, start))?,
+            surface,
             outer,
             inner: vec![],
             patch: Some(UvRect {
-                u0: 0.0,
-                u1: total,
+                u0,
+                u1: u0 + total,
                 v0,
                 v1,
             }),
@@ -445,14 +506,14 @@ fn merge_revolved(
     });
     half_edges.extend(at_a);
     let p = solid.vertices[sa].point;
-    let theta = angle_in(&base, p - base.origin);
+    let (surface, u0) = starting_at(first.surface.project(p).0)?;
     let face = Face {
-        surface: with_frame(rotated(&base, theta))?,
+        surface,
         outer: Loop { half_edges },
         inner: vec![],
         patch: Some(UvRect {
-            u0: 0.0,
-            u1: TAU,
+            u0,
+            u1: u0 + TAU,
             v0,
             v1,
         }),
@@ -491,7 +552,21 @@ fn loop_area(solid: &Solid, lp: &Loop, n: DVec3) -> f64 {
         * 0.5
 }
 
-/// Treffen sich an der Ecke `v` genau zwei Bögen desselben Kreises, die in jeder Schleife
+/// Rahmen und Halbachsen eines Kreises oder einer Ellipse.
+fn conic(c: &Curve) -> Option<(Frame, f64, f64)> {
+    match c {
+        Curve::Circle { frame, radius } => Some((*frame, *radius, *radius)),
+        Curve::Ellipse {
+            frame,
+            major,
+            minor,
+        } => Some((*frame, *major, *minor)),
+        Curve::Line { .. } | Curve::Nurbs(_) => None,
+    }
+}
+
+/// Treffen sich an der Ecke `v` genau zwei Bögen desselben Kreises oder derselben Ellipse,
+/// die in jeder Schleife
 /// unmittelbar aufeinander folgen, werden sie ein Bogen (ein ganzer Kreis, wenn sie den Umlauf
 /// schließen). Sonst bleibt alles, wie es ist.
 fn merge_cocircular_at(solid: &mut Solid, v: Id<Vertex>, tol: &Tolerance) {
@@ -511,31 +586,24 @@ fn merge_cocircular_at(solid: &mut Solid, v: Id<Vertex>, tol: &Tolerance) {
         return;
     };
     let (c1, c2) = (&solid.edges[e1], &solid.edges[e2]);
-    let (
-        Curve::Circle {
-            frame: f1,
-            radius: r1,
-        },
-        Curve::Circle {
-            frame: f2,
-            radius: r2,
-        },
-    ) = (&c1.curve, &c2.curve)
-    else {
+    let (Some((f1, a1, b1)), Some((f2, a2, b2))) = (conic(&c1.curve), conic(&c2.curve)) else {
         return;
     };
+    let round = |c: &Curve| matches!(c, Curve::Circle { .. });
     if c1.start == c1.end
         || c2.start == c2.end
-        || (r1 - r2).abs() > tol.linear
+        || round(&c1.curve) != round(&c2.curve)
+        || (a1 - a2).abs() > tol.linear
+        || (b1 - b2).abs() > tol.linear
         || (f1.origin - f2.origin).length() > tol.linear
-        || f1.z.dot(f2.z).abs() < 1.0 - DIR_TOL
+        || !same_line(f1.z, f2.z)
+        || !(round(&c1.curve) || same_line(f1.x, f2.x))
     {
         return;
     }
-    let (f1, r1) = (*f1, *r1);
     // Bogenlängen (Bogenmaß) im Drehsinn von `f1`: e1 von a nach v, e2 von v nach b.
     let sense = |e: &Edge, from: Id<Vertex>| {
-        let Curve::Circle { frame, .. } = &e.curve else {
+        let Some((frame, ..)) = conic(&e.curve) else {
             return 0.0;
         };
         let k = if frame.z.dot(f1.z) > 0.0 { 1.0 } else { -1.0 };
@@ -562,9 +630,18 @@ fn merge_cocircular_at(solid: &mut Solid, v: Id<Vertex>, tol: &Tolerance) {
             ..f1
         }
     };
-    let t0 = angle_in(&frame, solid.vertices[a].point - frame.origin);
+    let curve = if round(&c1.curve) {
+        Curve::Circle { frame, radius: a1 }
+    } else {
+        Curve::Ellipse {
+            frame,
+            major: a1,
+            minor: b1,
+        }
+    };
+    let t0 = curve.project(solid.vertices[a].point);
     let t1 = if closed { t0 + TAU } else { t0 + total.abs() };
-    let merged = solid.add_edge(Curve::Circle { frame, radius: r1 }, t0, t1, a, b);
+    let merged = solid.add_edge(curve, t0, t1, a, b);
     replace_pair(solid, v, e1, e2, merged);
 }
 

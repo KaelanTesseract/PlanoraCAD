@@ -527,11 +527,15 @@ pub fn blend_limited(
     if has_cavity(solid) {
         return Err(BlendError::Unsupported(cavity()));
     }
-    if let Some(msg) = crate::elliptic::unsupported_in(solid) {
-        return Err(BlendError::Unsupported(msg));
-    }
     validate_with(solid, tol).map_err(|e| BlendError::InvalidInput(e.to_string()))?;
     let chained = select_edges(solid, request)?;
+    // Elliptische Flächen weiter weg stören nicht, nur an der Kante selbst und an ihren Enden.
+    if let Some(msg) = chained
+        .iter()
+        .find_map(|c| crate::elliptic::unsupported_at(solid, c.edge.edge))
+    {
+        return Err(BlendError::Unsupported(msg));
+    }
     if let Some(l) = &law {
         check_closed_chains(solid, &chained, l, tol)?;
     }

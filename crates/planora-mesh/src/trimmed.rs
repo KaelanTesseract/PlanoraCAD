@@ -646,6 +646,31 @@ impl Builder {
     }
 }
 
+/// Abstand (mm), bis zu dem zwei Randpunkte einer Schleife derselbe Punkt sind.
+const SLIT_JOIN: f64 = 1e-9;
+
+/// Läuft die Schleife einen Schlitz hin und zurück (etwa den Rest einer Naht), bekommen seine
+/// Punkte auf Hin- und Rückweg dieselben Parameter. Aufgerollt weichen sie um Rundungsfehler ab;
+/// die beiden Seiten des Schlitzes kreuzten sich dann und dem Netz fehlte ein Dreieck.
+fn join_slits(ring: &mut [(DVec2, Option<usize>)], scale: DVec2) {
+    let n = ring.len();
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&i, &j| ring[i].0.x.total_cmp(&ring[j].0.x).then(i.cmp(&j)));
+    for (k, &i) in order.iter().enumerate() {
+        for &j in &order[k + 1..] {
+            let d = (ring[j].0 - ring[i].0) * scale;
+            if d.x > SLIT_JOIN {
+                break;
+            }
+            // Aufeinanderfolgende Punkte bleiben, wie sie sind.
+            let apart = i.abs_diff(j);
+            if d.y.abs() <= SLIT_JOIN && apart > 1 && apart < n - 1 {
+                ring[j].0 = ring[i].0;
+            }
+        }
+    }
+}
+
 /// Verschiebt die Löcher einer periodischen Fläche um ganze Perioden (`u_period`/`v_period`),
 /// sodass sie in der äußeren Schleife liegen (jede Schleife wird für sich aufgerollt). Liegt ein
 /// Loch bei keiner Verschiebung in der äußeren Schleife, ist die Fläche widersprüchlich: `Err`.
@@ -1030,10 +1055,17 @@ pub fn tessellate_trimmed(
         }
     }
     align_holes(&g.surface, &mut indexed).map_err(|_| fail())?;
-    let polys: Vec<Vec<DVec2>> = indexed
-        .iter()
-        .map(|r| r.iter().map(|(p, _)| *p).collect())
-        .collect();
+    let polygons = |rings: &[Vec<(DVec2, Option<usize>)>]| -> Vec<Vec<DVec2>> {
+        rings
+            .iter()
+            .map(|r| r.iter().map(|(p, _)| *p).collect())
+            .collect()
+    };
+    let scale = uv_map(&g.surface, &polygons(&indexed)).mean();
+    for ring in &mut indexed {
+        join_slits(ring, scale);
+    }
+    let polys = polygons(&indexed);
     let map = uv_map(&g.surface, &polys);
     let scale = map.mean();
     let mut b = Builder {
@@ -1099,11 +1131,26 @@ pub fn tessellate_trimmed(
         b.add(q, g.surface.point(q.x, q.y)).map_err(|_| fail())?;
     }
 
-    // Randkanten als Zwangskanten; sich kreuzende Randkanten wären ein Fehler der Eingabe.
+    // Randkanten als Zwangskanten; sich kreuzende Randkanten wären ein Fehler der Eingabe. Ein
+    // Schlitz (hin und zurück durchlaufen) begrenzt nichts: Seine Punkte bleiben, als Zwangskante
+    // kehrte er innen und außen um.
+    let sides = |hs: &[FixedVertexHandle]| -> Vec<[FixedVertexHandle; 2]> {
+        (0..hs.len())
+            .map(|i| [hs[i], hs[(i + 1) % hs.len()]])
+            .collect()
+    };
+    let key = |[p, q]: [FixedVertexHandle; 2]| {
+        let (i, j) = (p.index(), q.index());
+        (i.min(j), i.max(j))
+    };
+    let mut uses: std::collections::HashMap<(usize, usize), usize> =
+        std::collections::HashMap::new();
+    for side in handles.iter().flat_map(|hs| sides(hs)) {
+        *uses.entry(key(side)).or_default() += 1;
+    }
     for hs in &handles {
-        for i in 0..hs.len() {
-            let (p, q) = (hs[i], hs[(i + 1) % hs.len()]);
-            if p == q || b.cdt.exists_constraint(p, q) {
+        for [p, q] in sides(hs) {
+            if p == q || uses[&key([p, q])].is_multiple_of(2) || b.cdt.exists_constraint(p, q) {
                 continue;
             }
             if !b.cdt.can_add_constraint(p, q) {

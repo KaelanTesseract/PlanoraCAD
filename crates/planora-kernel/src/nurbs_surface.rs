@@ -55,6 +55,14 @@ const PATCH_TREE_MAX: usize = 4096;
 /// … und nur für Abstände zwischen diesen Vielfachen der größten Rasterzelle.
 const PATCH_CHECK_MIN: f64 = 0.05;
 const PATCH_CHECK_REACH: f64 = 2.0;
+/// Dünne geschlossene Flächen (flach gedrückte Kugel oder Torus): Ihre dünnste Ausdehnung liegt
+/// unter diesem Vielfachen der größten Rasterzelle, das Raster trennt Ober- und Unterseite also
+/// nicht. Dort gilt die Gegenprobe für jeden Abstand über der Rundung, mit mehr Newton-Starts.
+const THIN_CELLS: f64 = 1.0;
+const THIN_ROUNDING: f64 = 1e-9;
+const THIN_CHECK_WORK: usize = 64;
+/// Rasternormalen, entlang derer die Ausdehnung gemessen wird.
+const THIN_DIRECTIONS: usize = 64;
 /// Feineres Raster je Richtung über den Zellen um den besten Rasterpunkt, wenn die grobe Suche
 /// nichts oder nur einen Randpunkt findet.
 const REFINE_SAMPLES: usize = 16;
@@ -102,6 +110,26 @@ struct Grid {
     /// Größte Diagonale einer Rasterzelle: jeder Flächenpunkt liegt höchstens so weit von einem
     /// Eckpunkt seiner Zelle entfernt (bis auf die Wölbung innerhalb der Zelle).
     cell_reach: f64,
+    /// Dünne geschlossene Fläche (siehe [`THIN_CELLS`]).
+    thin: bool,
+}
+
+/// Dünnste Ausdehnung der Punkte entlang einiger der Normalen.
+fn thinnest(points: &[DVec3], normals: &[DVec3]) -> f64 {
+    normals
+        .iter()
+        .step_by(normals.len().div_ceil(THIN_DIRECTIONS).max(1))
+        .filter(|n| **n != DVec3::ZERO)
+        .map(|n| {
+            let (lo, hi) = points
+                .iter()
+                .map(|p| p.dot(*n))
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| {
+                    (a.min(x), b.max(x))
+                });
+            hi - lo
+        })
+        .fold(f64::INFINITY, f64::min)
 }
 
 /// Quadrat des Abstands von `p` zum Quader `[lo, hi]` (untere Schranke für alle Punkte darin).
@@ -359,7 +387,10 @@ impl NurbsSurfaceData {
                             .max(at(i + 1, j).distance(at(i, j + 1)));
                     }
                 }
+                let thin = (self.periodic_u || self.periodic_v)
+                    && thinnest(&points, &normals) < THIN_CELLS * cell_reach;
                 Grid {
+                    thin,
                     nu,
                     nv,
                     us,
@@ -567,11 +598,22 @@ impl NurbsSurfaceData {
         // sehr nahe an der Fläche (unter `PATCH_CHECK_MIN` Zellen) müsste sich die Fläche auf
         // kürzestem Abstand zurückfalten (die Suche um den gefundenen Fußpunkt ist dort sicher).
         let reach = self.grid().cell_reach;
-        if r.2 >= PATCH_CHECK_MIN * reach && r.2 < PATCH_CHECK_REACH * reach {
-            Some(self.patch_check(p, r))
+        if self.wrong_sheet_possible(p, r.2) {
+            Some(self.patch_check(p, r, THIN_CHECK_WORK))
+        } else if r.2 >= PATCH_CHECK_MIN * reach && r.2 < PATCH_CHECK_REACH * reach {
+            Some(self.patch_check(p, r, PATCH_CHECK_WORK))
         } else {
             Some(r)
         }
+    }
+
+    /// Kann ein Fußpunkt im Abstand `d` auf der falschen Seite einer dünnen Fläche liegen
+    /// (siehe [`THIN_CELLS`])?
+    fn wrong_sheet_possible(&self, p: DVec3, d: f64) -> bool {
+        let g = self.grid();
+        g.thin
+            && d > THIN_ROUNDING * p.abs().max_element().max(g.cell_reach)
+            && d < PATCH_CHECK_REACH * g.cell_reach
     }
 
     /// Gegenprobe über einen beim ersten Gebrauch aufgebauten Baum aus Hüllquadern: die
@@ -579,7 +621,7 @@ impl NurbsSurfaceData {
     /// Parametermitte, keine Kopien zur Laufzeit). Ein Blatt, dessen Quader näher als
     /// `(1 − PATCH_CHECK_GAP) · Abstand` an `p` liegt, kann einen deutlich näheren Fußpunkt
     /// enthalten: Newton aus seiner Mitte. Nie ein schlechteres Ergebnis.
-    fn patch_check(&self, p: DVec3, mut best: (f64, f64, f64)) -> (f64, f64, f64) {
+    fn patch_check(&self, p: DVec3, mut best: (f64, f64, f64), work: usize) -> (f64, f64, f64) {
         let tree = self
             .patches
             .get_or_init(|| uncounted(|| self.build_patch_tree()));
@@ -595,7 +637,7 @@ impl NurbsSurfaceData {
                     continue;
                 }
                 newtons += 1;
-                if newtons > PATCH_CHECK_WORK {
+                if newtons > work {
                     return best;
                 }
                 if let Some(r) = self.newton(p, uv.0, uv.1)
@@ -766,6 +808,7 @@ impl NurbsSurfaceData {
         if let Some(r) = self.newton_from_hint(p, hint)
             && self.pole_at(r.1).is_none()
             && !self.grid_has_closer(p, r.2 * r.2 * (1.0 - VERIFY_RATIO))
+            && !self.wrong_sheet_possible(p, r.2)
         {
             return Some(r);
         }

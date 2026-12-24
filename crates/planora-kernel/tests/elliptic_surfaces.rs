@@ -5,11 +5,10 @@ use planora_kernel::boolean::{
 };
 use planora_kernel::bounds::exact_bounds;
 use planora_kernel::curvature::{MinRadiusHit, from_derivatives, limit_normal, min_radius};
-use planora_kernel::primitives::{make_box, make_cone, make_cylinder};
+use planora_kernel::primitives::{make_cone, make_cylinder};
 use planora_kernel::{
-    AnalyticKernel, BlendEdge, BlendError, BlendKind, BlendRequest, BoolOp, BooleanError, Curve,
-    Face, Kernel, KernelError, Loop, SectionError, Solid, Surface, SurfaceKind, UvRect, silhouette,
-    validate,
+    AnalyticKernel, BlendEdge, BlendError, BlendKind, BlendRequest, Curve, Face, Kernel,
+    KernelError, Loop, SectionError, Solid, Surface, SurfaceKind, UvRect, silhouette, validate,
 };
 use planora_math::{DMat4, DVec3, Frame, PI, TAU, Tolerance};
 use std::f64::consts::FRAC_PI_2;
@@ -663,7 +662,6 @@ fn the_smallest_radius_is_at_the_vertex_of_the_ellipse() {
 #[test]
 fn unfinished_operations_name_the_surface() {
     let k = AnalyticKernel::default();
-    let block = make_box(DVec3::splat(3.0), &TOL).unwrap();
     for (s, name) in [
         (
             squashed(&make_cylinder(5.0, 12.0, &TOL).unwrap(), 0.4),
@@ -674,14 +672,6 @@ fn unfinished_operations_name_the_surface() {
             "Elliptischer Kegel",
         ),
     ] {
-        for op in [BoolOp::Union, BoolOp::Difference, BoolOp::Intersection] {
-            for (a, b) in [(&s, &block), (&block, &s)] {
-                match k.boolean(a, b, op) {
-                    Err(BooleanError::Unsupported(m)) => assert!(m.contains(name), "{m}"),
-                    other => panic!("{other:?}"),
-                }
-            }
-        }
         let edge = s
             .edges
             .iter()

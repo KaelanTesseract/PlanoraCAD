@@ -4,7 +4,7 @@
 //! der beiden Flächen **exakt** als rationale NURBS-Drehfläche dargestellt (Strecke bzw. Kreis um
 //! die Achse), begrenzt auf den Bereich ihrer Fläche im Körper.
 
-use super::elliptic_pair::ELLIPTIC_FIT_TOL;
+use super::elliptic_pair::{ELLIPTIC_FIT_TOL, in_the_round, retried};
 use super::nurbs_ssi::{intersect_nurbs, intersect_nurbs_within};
 use super::surfsurf::SurfaceIntersection;
 use crate::geometry::Surface;
@@ -74,20 +74,28 @@ pub(crate) fn intersect_general(
 ) -> Option<SurfaceIntersection> {
     #[cfg(test)]
     CALLS.with(|c| c.set(c.get() + 1));
-    let (conv, other, pts) = if rank(b) > rank(a) {
-        (bounded_nurbs(b, pts_b)?, a, pts_a)
+    let (first, conv, other, pts) = if rank(b) > rank(a) {
+        (b, bounded_nurbs(b, pts_b)?, a, pts_a)
     } else {
-        (bounded_nurbs(a, pts_a)?, b, pts_b)
+        (a, bounded_nurbs(a, pts_a)?, b, pts_b)
     };
+    if !first.is_elliptic() {
+        return Some(intersect_nurbs(&conv, other, tol).into());
+    }
+    let other_nurbs = bounded_nurbs(other, pts);
     let found = if other.is_elliptic() {
-        let other = bounded_nurbs(other, pts)?;
-        intersect_nurbs_within(&conv, &other, tol, ELLIPTIC_FIT_TOL)
-    } else if a.is_elliptic() || b.is_elliptic() {
-        intersect_nurbs_within(&conv, other, tol, ELLIPTIC_FIT_TOL)
+        intersect_nurbs_within(&conv, other_nurbs.as_ref()?, tol, ELLIPTIC_FIT_TOL)
     } else {
-        intersect_nurbs(&conv, other, tol)
+        intersect_nurbs_within(&conv, other, tol, ELLIPTIC_FIT_TOL)
     };
-    Some(found.into())
+    // Abgelehnt: dieselbe Lage im runden Raum der einen, dann der anderen elliptischen Fläche.
+    Some(retried(found.into(), || {
+        let round = other_nurbs.and_then(|n| in_the_round(first, &n, tol));
+        match round {
+            Some(found) => Some(retried(found, || in_the_round(other, &conv, tol))),
+            None => in_the_round(other, &conv, tol),
+        }
+    }))
 }
 
 /// Quader im runden Raum ([`Surface::round_map`]) um den Bereich des elliptischen Kegels `s`, den

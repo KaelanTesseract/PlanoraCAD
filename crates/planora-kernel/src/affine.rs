@@ -51,7 +51,7 @@ pub(crate) fn largest_stretch(m: &DMat4) -> f64 {
 
 /// Ellipse `center + p·cos t + q·sin t` aus zwei beliebigen (konjugierten) Halbmessern, auf ihre
 /// Hauptachsen gebracht.
-fn ellipse(center: DVec3, p: DVec3, q: DVec3) -> Result<Curve, KernelError> {
+pub(crate) fn ellipse(center: DVec3, p: DVec3, q: DVec3) -> Result<Curve, KernelError> {
     let phase = 0.5 * (2.0 * p.dot(q)).atan2(p.dot(p) - q.dot(q));
     let (sin, cos) = phase.sin_cos();
     let along = p * cos + q * sin;

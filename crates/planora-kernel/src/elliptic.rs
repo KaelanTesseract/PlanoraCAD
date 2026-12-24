@@ -4,11 +4,13 @@
 //! Die große Halbachse liegt immer entlang `x`. Mantel hinter der Kegelspitze (`r + s·v < 0`)
 //! gehört nicht zur Fläche, wie beim runden Kegel.
 
+use crate::blend::topo::vertex_faces;
 use crate::boolean::{surface_label, surface_name};
 use crate::curvature::{Curvature, from_derivatives};
 use crate::error::KernelError;
 use crate::geometry::Surface;
-use crate::topology::Solid;
+use crate::ids::Id;
+use crate::topology::{Edge, Solid};
 use planora_i18n::tr;
 use planora_math::{DMat4, DVec3, Frame, PI, Tolerance};
 use std::f64::consts::FRAC_PI_2;
@@ -186,13 +188,16 @@ pub fn unsupported(s: &Surface) -> String {
     )
 }
 
-/// [`unsupported`] zur ersten elliptischen Fläche des Körpers; `None`, wenn er keine hat.
-pub(crate) fn unsupported_in(solid: &Solid) -> Option<String> {
-    solid
-        .faces
-        .iter()
-        .find(|(_, f)| f.surface.is_elliptic())
-        .map(|(_, f)| unsupported(&f.surface))
+/// [`unsupported`] zur ersten elliptischen Fläche, die an der Kante `edge` oder an einer ihrer
+/// Ecken anliegt; `None`, wenn keine das tut.
+pub(crate) fn unsupported_at(solid: &Solid, edge: Id<Edge>) -> Option<String> {
+    let e = solid.edges.get(edge)?;
+    [e.start, e.end]
+        .into_iter()
+        .flat_map(|v| vertex_faces(solid, v))
+        .map(|f| &solid.faces[f].surface)
+        .find(|s| s.is_elliptic())
+        .map(unsupported)
 }
 
 fn invalid_axes() -> KernelError {

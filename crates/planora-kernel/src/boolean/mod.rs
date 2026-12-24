@@ -233,11 +233,6 @@ fn run(
     check_input(b, tol)
         .map_err(|e| BooleanError::InvalidInput(tr!("kernel-boolean-body-b", e = e)))?;
 
-    // Vorläufig: Einordnen, Teilen und Vernähen sind mit elliptischen Flächen nicht geprüft.
-    if let Some(msg) = [a, b].into_iter().find_map(crate::elliptic::unsupported_in) {
-        return Err(BooleanError::Unsupported(msg));
-    }
-
     let freeform = has_freeform(a) || has_freeform(b);
     // Die Arbeitsgrenze gilt nur mit Freiformflächen; das Abbruchflag immer.
     let _scope = (freeform || cancel.is_some())
