@@ -132,6 +132,20 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
                 edge(e, out);
             }
         }
+        FeatureKind::OffsetFaces(s) => {
+            for p in &mut s.picks {
+                p.faces.iter_mut().for_each(&mut *out);
+            }
+        }
+        FeatureKind::ReplaceFaces(s) => {
+            for p in &mut s.picks {
+                p.faces.iter_mut().for_each(&mut *out);
+            }
+            match &mut s.target {
+                crate::face_edit::ReplaceWith::Plane(b) => base(b, out),
+                crate::face_edit::ReplaceWith::Face(f) => out(f),
+            }
+        }
         FeatureKind::Shell(s) => {
             for t in &mut s.targets {
                 t.faces.iter_mut().for_each(&mut *out);

@@ -311,12 +311,24 @@ fn prepare_face(geom: FaceGeom, tol: &Tolerance) -> Result<Prepared, BooleanErro
     })
 }
 
+/// Wie zwei lose Flächen zueinander stehen (für [`mutual_sections`]).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum PairKind {
+    /// Ihre gebrauchten Stücke kommen sich nicht nahe.
+    Apart,
+    /// Sie gehen längs einer bekannten Kurve glatt ineinander über.
+    Smooth,
+    Any,
+}
+
 /// Lose Flächen gegeneinander (Teilprojekt 13, `face_ops::arrange`): je Fläche alle Stücke der
 /// Schnittkurven mit den übrigen Flächen, die in beiden Flächen liegen. Anders als bei
 /// [`imprint`] dürfen Stücke im Inneren enden (am Rand der anderen Fläche), und die Flächen
-/// dürfen nicht auf demselben Träger liegen (solche Paare werden übergangen).
+/// dürfen nicht auf demselben Träger liegen (solche Paare werden übergangen). `kind` sagt je Paar,
+/// ob der Schnitt gebraucht wird.
 pub(crate) fn mutual_sections(
     faces: &[FaceGeom],
+    kind: &dyn Fn(usize, usize) -> PairKind,
     tol: &Tolerance,
 ) -> Result<Vec<Vec<Seg>>, BooleanError> {
     let prepared: Vec<Prepared> = faces
@@ -327,10 +339,20 @@ pub(crate) fn mutual_sections(
     for i in 0..prepared.len() {
         for j in i + 1..prepared.len() {
             let (fa, fb) = (&prepared[i], &prepared[j]);
-            if !candidate(fa, fb, tol) {
+            let kind = kind(i, j);
+            if kind == PairKind::Apart || !candidate(fa, fb, tol) {
                 continue;
             }
-            let Some(m) = meeting(fa, fb, tol)? else {
+            let found = match meeting(fa, fb, tol) {
+                // Die Berührkurve ist bekannt; mehr braucht es an einem glatten Übergang nicht.
+                Err(BooleanError::FreeformLimit(_) | BooleanError::AmbiguousContact)
+                    if kind == PairKind::Smooth =>
+                {
+                    None
+                }
+                found => found?,
+            };
+            let Some(m) = found else {
                 continue;
             };
             let Meeting::Curves { ptol, .. } = &m else {
@@ -962,6 +984,19 @@ fn plane_cone(
     let ((lo_a, hi_a), (lo_b, hi_b)) = boxes;
     let bounds = (lo_a.max(lo_b), hi_a.min(hi_b));
     Some(plane_cone_conic(plane, frame, *radius, *slope, bounds, tol))
+}
+
+/// Schnittkurven zweier unbegrenzter Träger auf den exakten Wegen; leer, wenn sie sich nicht
+/// schneiden oder nur der numerische Weg hilft.
+pub(crate) fn exact_curves(a: &Surface, b: &Surface, tol: &Tolerance) -> Vec<Curve> {
+    let got = match intersect_surfaces(a, b, tol) {
+        SurfaceIntersection::Unsupported => quadrics(a, b, tol),
+        got => Some(got),
+    };
+    match got {
+        Some(SurfaceIntersection::Curves(cs)) => cs,
+        _ => Vec::new(),
+    }
 }
 
 /// Schnitt zweier Quadriken ohne Freiform (Zylinder, Kegel, Kugel) über

@@ -191,17 +191,36 @@ Die Einzelheiten stehen im Plan der jeweiligen Etappe. Festgelegt ist hier:
 **Etappe 2**
 - *Drücken/Ziehen* ist kein eigener Schritt. Es öffnet je nach Auswahl Extrudieren (Profil),
   Abrunden (Kante) oder Fläche versetzen (Fläche). Q wird Vorgabetaste, der graue Platz im
-  Markierungsmenü wird belegt. Eine Rundungsfläche ändert wie in Fusion die Rundung **[Abgleich]**.
+  Markierungsmenü wird belegt. Bei Flächen steht im
+  Fenster zusätzlich „Versatztyp“ (gemessen 2026-12-24): „Automatisch“ zeigt an der Endfläche einer
+  Extrusion deren Abstand und an einer Rundung deren Radius und ändert diesen Schritt ohne neuen
+  Eintrag in der Zeitleiste; sonst und bei „Neuer Versatz“ beginnt der Abstand bei 0 und es entsteht
+  ein Schritt. Fasen, „Symmetrisch“ und „Zwei Seiten“ sind ungemessen und werden neu versetzt.
 - *Fläche versetzen:* positiv = aus dem Körper heraus. Rundungen zu versetzten Nachbarn ziehen mit
   und behalten ihren Radius (O4, O5). 0 wird abgewiesen. Löst sich der Körper auf: Fehler (O1c).
 - *Fläche ersetzen:* Ziel ist eine Ebene oder eine Fläche, die den Bereich ganz überdeckt; sonst Fehler
   (E2b). Eine Fläche eines anderen Volumenkörpers nimmt Fusion nur als „Fläche“, nicht über die
-  API (E2) **[Abgleich]**.
+  API (E2, X6–X8). Laut Hilfe sind Volumenflächen, Flächen und Ebenen erlaubt; so bauen wir es.
 - *Flächen verschieben:* Verschieben und Drehen von Flächen, die Nachbarn verlängern sich (M1–M4).
   Der Kernel-Teil nimmt eine starre Bewegung (`DMat4`), wie mit TP 9 abgesprochen; er und der Schritt
   entstehen hier. Der Eintrag im Dialog „Verschieben/Kopieren“ kommt
   dazu, sobald TP 9 in `master` ist; TP 9 hält die Objektart erweiterbar. Eine Bohrung, die ganz aus
   dem Körper geschoben wird, ist ein Fehler (M4b).
+
+**7.1 Kernel-Regel der Etappe 2** (festgelegt am 2026-12-24, an den Messwerten in §9 geprüft)
+- Jede bewegte Fläche bekommt einen neuen Träger, alle Ränder werden als Schnitt der neuen Träger
+  nachgezogen. Material ist, wo diese Hülle eine positive Umlaufzahl hat. So wird eine über die
+  Oberkante geschobene Tasche zum Zapfen (O6) und ein eingedrückter Zapfen zur Tasche (N4 −13). Fusion
+  rechnet auch doppelt umgestülpte Formen so (U1–U5).
+- Die in §4 verworfene Auswahl nach Umlaufzahl betraf die Schale. Ihr Gegenbeispiel, der
+  umschlagende Zylinder, ist hier eigens geregelt: Radius ≤ 0 fällt weg, ein Kegel endet an der Spitze.
+- Rundungen und gleichschenklige Fasen werden an der Form erkannt, nicht am Verlauf, und behalten
+  ihre Größe (Y1–Y4). Sie werden nicht entfernt und neu gesetzt, sondern als rollende Kugel bzw. mit
+  gleichen Schenkeln zwischen den neuen Trägern mitgeführt. Als Fase gilt eine Fläche nur, wenn
+  keine ihrer Stützflächen selbst eine gleich schmale Fase wäre (H4–H6, H8). Neigen sich die
+  Stützflächen gegeneinander, bleibt die Fase liegen (Z3). Ungleiche Fasen bleiben liegen (Y3). Glatte Nachbarn, die keine Rundung sind,
+  wandern beim Versetzen als ganze Kette mit (L1–L5).
+- Die bewussten Abweichungen stehen im Plan der Etappe 2 und in `offene-punkte.md`.
 
 **Etappe 3**
 - *Körper teilen:* mehrere Körper, mehrere Werkzeuge (Ebene, Fläche, Skizzenkurve), „Trennwerkzeuge
@@ -290,6 +309,59 @@ Quader 40×30×20 mit Ecke im Ursprung, falls nichts anderes steht. V in mm³, F
 | M1 oben: z+5 / x+5 / 10° um Y durch (20,15,20) | V 30000 / 24000 (unverändert) / 24000, höchster Punkt 23,527 |
 | M4 Bohrung x+18 / x+40 | V 23191,2295, F 8 / Fehler |
 | M3b Taschenboden z−5 | V 23000 |
+
+**Nachmessung zu Etappe 2** (2026-12-24, nur über die API; „weg“ = Fläche verschwindet)
+
+| Fall | Ergebnis |
+|---|---|
+| N1 senkrechte Kanten r5, Seite −24 / −29 / −30 / −32 | V 9170,7963, F 10 / 6170,7963, F 10 / 5570,7963, F 6 / 4431,8258, F 8 |
+| N2 r5, eine Rundung +2 / −2 / −5 / −6 | V 26347,7874 / 20919,4689 / 17178,0972, F 9 / 15998,0972, F 9 |
+| N2b nur eine Kante r5, Rundung +2 / −5 / −6 | V 26669,6902 / 17500, F 6 / 16320, F 6 |
+| N3 Pyramide 20×20×10, eine Seite +1 / −1 / alle +1 | V 1474,7547 / 1192,1477 / 1982,7900, je F 5 |
+| N4 Zapfen r4 h10, Mantel +2 / −2 / −4 / −6 | V 25130,9734 / 24125,6637 / 24000 / 24000 |
+| N4 Zapfendeckel −5 / −10 / −13 / −35 | V 24251,3274 / 24000 / 23849,2036, F 8 / 24000 |
+| N5 Taschenwand (10×10×5) +3 / +10 / +12 / −15 / −18 | V 23650, F 11 / 24000 / 24000 / 22750, F 10 / 22750, F 10 |
+| N6 Fase 2 an einer Oberkante, oben +5 / −1 / −2 / −3; Fase selbst +1 | V 29940 / 22740 / 21540 / 20340; 23994,8528 |
+| N7 Rundung 3 an einer Oberkante, oben +5 / −2 / −3 / −4; Seite +5 | V 29942,0575 / 21542,0575 / 20342,0575 / 19142,0575; 26942,0575 |
+| N8 alle Kanten r3, oben +5 / −5; eine Kugelecke +1 | V 29302,2210 / 17379,4777; unverändert (23340,8494), alle F 26 |
+| N9 Bohrung r4, Rand r1: Bohrung +1 / −1; oben +5; Rand +0,5 | V 23430,1670 / 22422,1606; 28737,6682; 23799,4325 (Rand r1,5, Bohrung r3,5, oben 20,5) |
+| N13 Deckel zweier Würfel 10, je +2 | je V 1200, ein Schritt |
+| N16 Kegelstumpf r10→r5 h10, Deckel +5 / +9 / +10 / +12 / −5 | V 2061,6702 / 2094,1333 / Fehler / 2094,3951, F 2 / 1210,8222 |
+| N16 Kegelmantel +2 / −3 / −5 | V 3043,3976 / 605,4416 / 179,6074, F 2 |
+| N17 L-Körper, Stufe z=10: +5 / +10 / +13 / −10 / −12; oben −10 / −13 | V 21000 / 24000 / 25800 / 12000 / 12000; 12000 / 10200 |
+| N18 Bohrung r4 bei (30,15), rechts −6 / −8 / −14 / −16 | V 19394,6904, F 8 / 18391,2295, F 8 / 15600 / 14400 |
+| N19 Tasche mit Eckrundung 2, Wand +3 / −3 / +8 | V 23667,1681, F 15 / 23367,1681, F 15 / 23908,5841, F 11 |
+| N20 Zylinder r10 h20, Mantel −10 | Fehler |
+| N21 Senkung r8 t5 über r4, Mantel +3 / +4 / +5 / −2; Boden +5 / +7 / −15 | V 22853,3187 / 22994,6904 / 23104,6461 / 21675,2214; 22994,6904 / 23296,2832 / 19978,7614 |
+| L1–L3 Langloch r4, Mitten (14,15) und (26,15): beliebige Wand +1 / −1 | V 21994,5133 / 20029,2037, alles wandert mit |
+| L4/L5 Stadion (gleiche Form als Körper): +1 / −1 | V 3970,7963 / 2005,4867 |
+| F1 Pyramidenstumpf 45°, h6: oben +2 / −2 | V 1322,6667 / 1045,3333 |
+| F2 Zylinder r10 h20, Deckelrundung 3: Mantel +2 | V 8910,2935, F 4, Rundung bleibt 3 |
+| U1 Zapfen 10×10×10, vier Wände −4 / −5 / −6 | V 24040, F 11 / 24000 / 24040, F 11 |
+| U1b Zapfen 10×16, vier Wände −6 / U1c Zapfen 10×10, zwei Wände −6 | V 24000 / 24000 |
+| U2 Tasche 10×10×5, vier Wände +6 / U2b vier Wände und Boden +8 | V 23980, F 11 / 24108, F 11 |
+| U2c Zapfen, vier Wände und Deckel −12 | V 23608, F 11 |
+| U3 Pyramidenstumpf h6, oben +3 / +4 / +6 | V 1332 / 1333,3333, F 5 / 1344, F 10 (Doppelpyramide) |
+| U4 Quader, alle −9 / −11 / −16 | V 528 / Fehler / Fehler |
+| U5 Quader, vier Seiten −14 / −16; U6 rechts und links je −21 | V 480 / Fehler; Fehler |
+| Y1/Y2 Fase 2 oder 12 ohne Verlauf, oben +5 | V 29940 / 27840, wie mit Verlauf |
+| Y3/Y5 Fase 2×4, oben +5 | V 29392,5, Fase bleibt liegen und wird verlängert |
+| Y4 Rundung 3 ohne Verlauf, oben +5; Rundung selbst +2 | V 29942,0575; 27559,0486 |
+| Y7 Fase 2, Seite an der Fase +5 / −5 | V 26940 / 20940 |
+| X2/X3/X4 zwei Seiten, Bohrung oder Seitenfläche durch waagrechte Ebene ersetzen | Fehler „glatte Verbindungen“ |
+| X5 Stufe durch Ebene z=5 / X10 Rundung 3, oben durch Ebene z=25 | V 15000 / 29942,0575 |
+| X6–X8 Ziel ist Fläche eines Volumenkörpers (API) | abgewiesen: „surface face or body“ |
+| Z1 oben durch schräge Fläche z=24+0,2x / z=12+0,2x | V 33600 / 19200 |
+| Z2 r5, oben durch z=24+0,2x / Z3 Fase 2 rechts, ebenso | V 32999,1149, F 10 / 31150, F 7 |
+| Z4 beide Deckflächen des L-Körpers durch z=25 / Z5 Zapfendeckel durch z=26 | V 30000, F 6 / 24301,5929 |
+| H4 Quader mit vier Fasen 5, Seite ±3 / H5 zwei Fasen | V 24800 / 21200; 25300 / 21700 |
+| H6 Sechskantprisma SW 20 h10, eine Seite ±2 / H8 | V 3671,9477 / 3210,0675; 3439,3939 / 3108,0231 (keine Fasen) |
+| K1 Bohrung mit Fase 1: Bohrung ±1 / oben +5 | V 23424,0413 / 22412,4485; 28729,7494 |
+| K2 Zylinder r10 mit Fase 3: Mantel +2 / Deckel +2 | V 8736,7692 / 6657,0348 |
+| K3 r5, oben und rechts +2 | V 27247,8760 |
+| K4 alle Kanten r3, eine Rundung +1 | V 25111,9896, F 26 (wir: Meldung) |
+| K5 Hohlkehle r3, Stufe ±3 / Kehle +1; K6 Fase in der Kehle, Stufe +3 | V 19857,9425 / 16257,9425; 18895,7522; 19935 |
+| L6 Langloch, Bogen +4 / +5; L7 Stadion −4 / −5 | V 24000 / 24000, F 6; Fehler |
 
 **Teilen, Kombinieren, Verjüngung**
 

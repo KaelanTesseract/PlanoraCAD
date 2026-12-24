@@ -327,3 +327,112 @@ fn s20_chamfered_uprights() {
     let s = quader_r(3.0, true);
     check(&s, &inside(&[top(&s)], 2.0), &[(6912.3532, 19)]);
 }
+
+/// Quader 60×60×40 mit Sackbohrung Ø 8, 20 tief, und Kegelspitze.
+fn drilled(half: f64, at: planora_math::DVec3) -> Solid {
+    let h = 4.0 / half.tan();
+    let line = |x, y| Segment::Line {
+        to: DVec2::new(x, y),
+    };
+    let chain = ProfileLoop {
+        start: DVec2::new(0.0, 20.0 - h),
+        segments: vec![line(4.0, 20.0), line(4.0, 41.0), line(0.0, 41.0)],
+    };
+    let tool = k().revolve(&chain, &planora_math::Frame::WORLD).unwrap();
+    let tool = moved(&tool, &planora_math::DMat4::from_translation(at));
+    let block = extrude_at(rect(-30.0, -30.0, 30.0, 30.0), 0.0, 40.0);
+    minus(&block, &tool)
+}
+
+/// Sackbohrung Ø 8, 20 tief, mit Kegelspitze: „Innen“ und „Scharfkantig“ schieben die Spitze um
+/// t/sin(halber Winkel) weiter.
+#[test]
+fn blind_hole_with_drill_point() {
+    for (degrees, t) in [(118.0, 2.0), (118.0, 0.5), (118.0, 3.0), (90.0, 1.0)] {
+        let half = f64::to_radians(degrees / 2.0);
+        let h = 4.0 / half.tan();
+        for at in [v3(0.0, 0.0, 0.0), v3(11.0, 7.0, 0.0)] {
+            let s = drilled(half, at);
+            let r = 4.0 + t;
+            let (tip, cone) = (20.0 - h - t / half.sin(), r / half.tan());
+            let area = std::f64::consts::PI * r * r;
+            let grown = area * (40.0 - t - tip - cone) + area * cone / 3.0;
+            let hollow = (60.0 - 2.0 * t).powi(2) * (40.0 - 2.0 * t) - grown;
+            check(&s, &inside(&[], t), &[(volume(&s) - hollow, 16)]);
+        }
+    }
+}
+
+/// Dieselbe Bohrung mit offener Oberseite, nach beiden Seiten und schräg weit weg vom Ursprung.
+#[test]
+fn blind_hole_with_drill_point_other_ways() {
+    let half = f64::to_radians(59.0);
+    let s = drilled(half, v3(11.0, 7.0, 0.0));
+    let (h, t) = (4.0 / half.tan(), 2.0);
+    let (tip, cone) = (20.0 - h - t / half.sin(), 6.0 / half.tan());
+    let area = std::f64::consts::PI * 36.0;
+    let grown = |top: f64| area * (top - tip - cone) + area * cone / 3.0;
+    // Ohne Oberseite hängt die Hülse der Bohrung an nichts mehr: Wanne und Hülse.
+    let tub = 60.0 * 60.0 * 40.0 - 56.0 * 56.0 * 38.0;
+    let sleeve = grown(40.0) - (60.0 * 60.0 * 40.0 - volume(&s));
+    let lid = face_at(&s, v3(-20.0, -20.0, 40.0), DVec3::Z);
+    check(&s, &inside(&[lid], t), &[(tub, 11), (sleeve, 5)]);
+
+    let turn = planora_math::DMat4::from_rotation_x(0.4)
+        * planora_math::DMat4::from_rotation_z(0.7)
+        * planora_math::DMat4::from_translation(v3(900.0, -700.0, 300.0));
+    let closed = 56.0 * 56.0 * 36.0 - grown(38.0);
+    let far = moved(&s, &turn);
+    check(&far, &inside(&[], t), &[(volume(&s) - closed, 16)]);
+
+    let both = request(
+        &[],
+        Both {
+            inside: t,
+            outside: 1.0,
+        },
+    );
+    let narrow = {
+        let (tip, cone) = (20.0 - h + 1.0 / half.sin(), 3.0 / half.tan());
+        let area = std::f64::consts::PI * 9.0;
+        area * (41.0 - tip - cone) + area * cone / 3.0
+    };
+    let outer = 62.0 * 62.0 * 42.0 - narrow;
+    check(&s, &both, &[(outer - closed, 16)]);
+}
+
+/// Stumpfer Kegel, Wand außen und scharf: Die Spitze wandert um t/sin(halber Winkel) hinaus.
+#[test]
+fn blunt_cone_grows_a_sharp_tip() {
+    let s = k().make_cone(10.0, 4.0).unwrap();
+    let half = 2.5f64.atan();
+    let t = 2.0;
+    let high = 4.0 + t / half.sin() + t;
+    let grown = std::f64::consts::PI / 3.0 * (high * half.tan()).powi(2) * high;
+    let r = request(&[], Outside(t));
+    check(&s, &r, &[(grown - volume(&s), 4)]);
+}
+
+/// Die Bohrung liegt zur Hälfte in der Seitenwand; vom Kegel bleibt ein halber Mantel mit Spitze.
+#[test]
+fn half_drill_point_in_the_side() {
+    let half = f64::to_radians(59.0);
+    let s = drilled(half, v3(30.0, 0.0, 0.0));
+    let t = 2.0;
+    let tip = 20.0 - 4.0 / half.tan() - t / half.sin();
+    // Kreisabschnitt der verbreiterten Bohrung vor der inneren Wand (Abstand 2 zur Achse).
+    let cut = |r: f64| {
+        if r <= t {
+            0.0
+        } else {
+            r * r * (t / r).acos() - t * (r * r - t * t).sqrt()
+        }
+    };
+    let n = 200_000;
+    let step = (38.0 - tip) / n as f64;
+    let grown: f64 = (0..n)
+        .map(|i| cut(((i as f64 + 0.5) * step * half.tan()).min(6.0)) * step)
+        .sum();
+    let hollow = 56.0 * 56.0 * 36.0 - grown;
+    check(&s, &inside(&[], t), &[(volume(&s) - hollow, 16)]);
+}

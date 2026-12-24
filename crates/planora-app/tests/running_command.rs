@@ -41,6 +41,9 @@ const COMMAND_WINDOWS: &[&str] = &[
     "extrude",
     "revolve",
     "shell",
+    "offset_face",
+    "press_pull",
+    "replace_face",
     "fillet",
     "chamfer",
     "edit_box",
@@ -452,6 +455,9 @@ fn every_command_window_reports() {
         (Action::Fillet, "fillet"),
         (Action::Chamfer, "chamfer"),
         (Action::Shell, "shell"),
+        (Action::OffsetFace, "offset_face"),
+        (Action::ReplaceFace, "replace_face"),
+        (Action::PressPull, "press_pull"),
         (Action::BooleanUnion, "boolean"),
         (Action::PlaneOffset, "construct"),
         (Action::Ucs, "ucs"),
@@ -478,6 +484,10 @@ fn every_command_window_reports() {
     for (a, key) in model {
         let (w, _) = model_ws();
         let mut rig = Rig::new(w);
+        if a == Action::PressPull {
+            // Mit gewählter Skizze öffnete es „Extrudieren“.
+            rig.st().selected_feature = None;
+        }
         if a == Action::BooleanUnion {
             // Kombinieren braucht einen zweiten Körper.
             rig.st().create_box(DVec3::splat(5.0)).unwrap();

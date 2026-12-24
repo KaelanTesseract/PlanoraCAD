@@ -3092,6 +3092,48 @@ fn close_view_forms(tab: &mut crate::workspace::DocTab) {
 /// Öffnet das Fenster „Schale“ (TP 13). Es wählt in der Ansicht: Andere Fenster und Wahlmodi, die
 /// das tun, enden vorher ohne Rest.
 pub fn open_shell(ws: &mut Workspace) {
+    open_face_window(ws, |s| {
+        CreateDialog::Shell(Box::new(crate::shell_dialog::ShellForm::new_create(s)))
+    });
+}
+
+/// Öffnet das Fenster „Fläche versetzen“ (TP 13 Etappe 2).
+pub fn open_offset_face(ws: &mut Workspace) {
+    use crate::offset_face_dialog::OffsetFaceForm;
+    open_face_window(ws, |s| {
+        CreateDialog::OffsetFace(Box::new(OffsetFaceForm::new_create(s)))
+    });
+}
+
+/// Öffnet „Fläche versetzen“ mit „Versatztyp“ (aus „Drücken/Ziehen“).
+pub fn open_press_pull_faces(ws: &mut Workspace) {
+    use crate::offset_face_dialog::OffsetFaceForm;
+    open_face_window(ws, |s| {
+        CreateDialog::OffsetFace(Box::new(OffsetFaceForm::new_press_pull(s)))
+    });
+}
+
+/// Öffnet „Extrudieren“ mit dem Profil, das im Fenster „Drücken/Ziehen“ angeklickt wurde.
+pub fn open_press_pull_profile(ws: &mut Workspace, p: crate::state::ProfileHover) {
+    let tab = ws.active_tab_mut();
+    crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
+    tab.dialog = Some(CreateDialog::extrude_profile(&tab.state, p));
+}
+
+/// Öffnet das Fenster „Drücken/Ziehen“, das nach der Auswahl fragt.
+pub fn open_press_pull_ask(ws: &mut Workspace) {
+    open_face_window(ws, |_| CreateDialog::PressPull);
+}
+
+/// Öffnet das Fenster „Fläche ersetzen“ (TP 13 Etappe 2).
+pub fn open_replace_face(ws: &mut Workspace) {
+    use crate::replace_face_dialog::ReplaceFaceForm;
+    open_face_window(ws, |s| {
+        CreateDialog::ReplaceFace(Box::new(ReplaceFaceForm::new_create(s)))
+    });
+}
+
+fn open_face_window(ws: &mut Workspace, form: impl FnOnce(&mut AppState) -> CreateDialog) {
     let tab = ws.active_tab_mut();
     if tab.state.try_close_sketch().is_err() {
         return;
@@ -3107,8 +3149,7 @@ pub fn open_shell(ws: &mut Workspace) {
     tab.state.cancel_pending_pick();
     close_view_forms(tab);
     tab.state.plane_pick = None;
-    let form = crate::shell_dialog::ShellForm::new_create(&mut tab.state);
-    tab.dialog = Some(CreateDialog::Shell(Box::new(form)));
+    tab.dialog = Some(form(&mut tab.state));
 }
 
 /// Öffnet das Fenster „Konstruktionsgeometrie“ mit vorgewählter Methode (Menü „Konstruieren“,
@@ -3675,15 +3716,21 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
             ui.close();
         }
     }
-    let (label, source) = icons::shell_entry();
-    let shell = crate::command_catalog::availability(ws, Action::Shell);
-    let keys = keymap::shortcut_hint(&ws.keymap, Action::Shell);
-    if icons::source_entry_keys(ui, source, &label, &keys, shell.is_ok())
-        .on_disabled_hover_text(shell.err().unwrap_or_default())
-        .clicked()
-    {
-        commands::run_action_from(ws, Action::Shell, commands::Origin::Menu);
-        ui.close();
+    for (action, (label, source)) in [
+        (Action::PressPull, icons::press_pull_entry()),
+        (Action::Shell, icons::shell_entry()),
+        (Action::OffsetFace, icons::offset_face_entry()),
+        (Action::ReplaceFace, icons::replace_face_entry()),
+    ] {
+        let free = crate::command_catalog::availability(ws, action);
+        let keys = keymap::shortcut_hint(&ws.keymap, action);
+        if icons::source_entry_keys(ui, source, &label, &keys, free.is_ok())
+            .on_disabled_hover_text(free.err().unwrap_or_default())
+            .clicked()
+        {
+            commands::run_action_from(ws, action, commands::Origin::Menu);
+            ui.close();
+        }
     }
     sketch_modify_menu(ui, ws);
     ui.separator();
@@ -4056,9 +4103,19 @@ pub fn clear_profile_pick_without_dialog(tab: &mut crate::workspace::DocTab) {
     // sein Wahlmodus endet mit ihm.
     let extruding = matches!(
         tab.dialog,
-        Some(CreateDialog::Extrude(_) | CreateDialog::Revolve(_) | CreateDialog::Shell(_))
+        Some(
+            CreateDialog::Extrude(_)
+                | CreateDialog::Revolve(_)
+                | CreateDialog::Shell(_)
+                | CreateDialog::OffsetFace(_)
+                | CreateDialog::ReplaceFace(_)
+                | CreateDialog::PressPull
+        )
     ) || tab.feature_dialog.as_ref().is_some_and(|d| {
-        d.extrude_form().is_some() || d.revolve_form().is_some() || d.shell_form().is_some()
+        d.extrude_form().is_some()
+            || d.revolve_form().is_some()
+            || d.shell_form().is_some()
+            || d.edits_faces()
     });
     if !extruding {
         crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
@@ -4309,6 +4366,10 @@ impl eframe::App for PlanoraApp {
             tab.dialog = Some(dialog);
             // „Extrudieren …“ im Kontextmenü des Baums zählt wie der Menüeintrag.
             commands::track(&mut self.ws, Action::ExtrudeSketch);
+        }
+        // Im Fenster „Drücken/Ziehen“ wurde gewählt: Jetzt gehört ein anderes Fenster dazu.
+        if std::mem::take(&mut self.ws.active_tab_mut().state.press_pull_picked) {
+            crate::press_pull::open(&mut self.ws);
         }
         // Plug-in-Körper bearbeiten geht über den Besitzer (`on-edit-body`).
         crate::plugin_bodies::deliver_edits(&mut self.ws);

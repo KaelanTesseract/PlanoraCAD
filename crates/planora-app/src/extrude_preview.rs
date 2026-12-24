@@ -10,6 +10,7 @@
 //! alte beendet ist (beim Ziehen erst nach einer kurzen Ruhe). Lässt sich die Extrusion nicht
 //! rechnen, steht dieselbe Meldung wie beim Übernehmen im Fenster ([`ExtrudePreview::error`]).
 
+use crate::face_edit_step::{FaceStep, face_step_on_copy};
 use crate::jobs::{Job, Poll};
 use crate::shell_step::{ShellStep, shell_on_copy};
 use crate::state::{
@@ -17,10 +18,10 @@ use crate::state::{
 };
 use planora_exchange::Progress;
 use planora_feature::{
-    BodyOp, BodyRef, Document, FeatureId, Participants, ShellTarget, resolve_face,
+    BodyOp, BodyRef, Document, FeatureId, FeatureKind, Participants, ShellTarget, resolve_face,
 };
 use planora_kernel::face_ops::tangent_faces;
-use planora_kernel::{Face, Id, Solid};
+use planora_kernel::{Face, FaceTag, Id, Solid};
 use planora_math::{DVec3, Tolerance};
 use planora_mesh::{Mesh, TessellationOptions, tessellate};
 use planora_render::{OverlayDraw, Palette, overlay_edges, overlay_triangles};
@@ -44,19 +45,22 @@ pub struct Shown {
     pub result: Vec<Mesh>,
     /// Beteiligte Körper bzw. beim Bearbeiten das alte Ergebnis der Extrusion.
     pub hidden: Vec<BodyRef>,
-    /// Gewählte Flächen, die das Ergebnis nicht mehr hat (Schale), in der Auswahlfarbe.
+    /// In der Auswahlfarbe: gewählte Flächen, die das Ergebnis nicht mehr hat (Schale), oder die
+    /// geänderten Flächen am Ergebnis; `result` lässt sie dann aus.
     pub marks: Vec<Mesh>,
 }
 
 /// Ergebnis eines Auftrags oder die Meldung des Scheiterns.
 pub type Outcome = Result<Shown, String>;
 
-/// Die Eingaben, für die die Vorschau gerechnet wird: Extrusion, Drehung oder Schale.
+/// Die Eingaben, für die die Vorschau gerechnet wird: Extrusion, Drehung, Schale
+/// oder geänderte Flächen.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PreviewSpec {
     Extrude(ExtrudeSpec),
     Revolve(RevolveSpec),
     Shell(ShellStep),
+    Faces(FaceStep),
 }
 
 impl From<ExtrudeSpec> for PreviewSpec {
@@ -77,6 +81,12 @@ impl From<ShellStep> for PreviewSpec {
     }
 }
 
+impl From<FaceStep> for PreviewSpec {
+    fn from(step: FaceStep) -> PreviewSpec {
+        PreviewSpec::Faces(step)
+    }
+}
+
 impl PreviewSpec {
     /// Die Operation der Eingaben (Farbe und Auswahl der Netze).
     pub fn op(&self) -> BodyOp {
@@ -84,7 +94,7 @@ impl PreviewSpec {
             PreviewSpec::Extrude(s) => s.options.op,
             PreviewSpec::Revolve(s) => s.options.op,
             // Das Ergebnis erscheint in der Körperfarbe.
-            PreviewSpec::Shell(_) => BodyOp::Join,
+            PreviewSpec::Shell(_) | PreviewSpec::Faces(_) => BodyOp::Join,
         }
     }
 
@@ -116,8 +126,8 @@ impl PreviewSpec {
                 s.options.op = BodyOp::NewBody;
                 s.options.participants = Participants::default();
             }
-            // Eine Schale hat kein Werkzeug (`compute` fragt nicht danach).
-            PreviewSpec::Shell(_) => {}
+            // Schale und Flächen haben kein Werkzeug (`compute` fragt nicht danach).
+            PreviewSpec::Shell(_) | PreviewSpec::Faces(_) => {}
         }
         alone
     }
@@ -134,6 +144,7 @@ impl PreviewSpec {
             PreviewSpec::Extrude(s) => extrude_on_copy(doc, tol, s, editing, cancelled),
             PreviewSpec::Revolve(s) => revolve_on_copy(doc, tol, s, editing, cancelled),
             PreviewSpec::Shell(s) => shell_on_copy(doc, s, editing, cancelled),
+            PreviewSpec::Faces(s) => face_step_on_copy(doc, s, editing, cancelled),
         }
     }
 }
@@ -335,7 +346,8 @@ impl ExtrudePreview {
         &self.shown.result
     }
 
-    /// Die Netze der gewählten Flächen, die das Ergebnis nicht mehr hat.
+    /// Die hervorgehobenen Netze: Flächen, die der Schritt öffnet (Schale) oder ändert
+    /// (Fläche versetzen, Fläche ersetzen).
     pub fn marks(&self) -> &[Mesh] {
         &self.shown.marks
     }
@@ -421,13 +433,29 @@ fn meshes_of(
     id: FeatureId,
     progress: &Progress,
 ) -> Result<Option<Vec<Mesh>>, String> {
+    meshes_of_bodies(doc, &bodies_of(doc, id), progress)
+}
+
+/// Die Ergebniskörper des Schritts `id`.
+fn bodies_of(doc: &Document, id: FeatureId) -> Vec<BodyRef> {
+    (0..)
+        .map(|index| BodyRef { feature: id, index })
+        .take_while(|r| doc.body(*r).is_some())
+        .collect()
+}
+
+fn meshes_of_bodies(
+    doc: &Document,
+    bodies: &[BodyRef],
+    progress: &Progress,
+) -> Result<Option<Vec<Mesh>>, String> {
     let mut meshes = Vec::new();
-    for index in 0.. {
+    for body in bodies {
         if progress.is_cancelled() {
             return Ok(None);
         }
-        let Some(solid) = doc.body(BodyRef { feature: id, index }) else {
-            break;
+        let Some(solid) = doc.body(*body) else {
+            continue;
         };
         let mesh = tessellate(
             solid,
@@ -462,7 +490,7 @@ fn compute(
     let new_body = spec.op() == BodyOp::NewBody;
     let before: Vec<BodyRef> = doc.visible_bodies().iter().map(|v| v.body).collect();
     let after: Vec<BodyRef> = real.visible_bodies().iter().map(|v| v.body).collect();
-    let hidden = before
+    let mut hidden: Vec<BodyRef> = before
         .into_iter()
         .filter(|r| !after.contains(r) || editing == Some(r.feature))
         .collect();
@@ -474,6 +502,34 @@ fn compute(
             result,
             hidden,
             marks: opened_faces(doc, step),
+            ..Shown::default()
+        });
+    }
+    if let PreviewSpec::Faces(step) = spec {
+        // Ein geänderter vorhandener Schritt kann viele Schritte zurückliegen: Es zählen die
+        // Körper, die danach anders aussehen.
+        let shown: Vec<BodyRef> = match step.existing {
+            None => bodies_of(&real, id),
+            Some(_) => {
+                let version = |d: &Document, r: &BodyRef| d.result_version(r.feature);
+                after
+                    .into_iter()
+                    .filter(|r| doc.body(*r).is_none() || version(doc, r) != version(&real, r))
+                    .filter(|r| !crate::state::body_key_hidden(&real, &real.body_key(*r), true))
+                    .collect()
+            }
+        };
+        if step.existing.is_some() {
+            hidden.extend(shown.iter().copied());
+        }
+        let Some(mut result) = meshes_of_bodies(&real, &shown, progress)? else {
+            return gone();
+        };
+        let marks = split_changed(doc, &real, &shown, step, &mut result);
+        return Ok(Shown {
+            result,
+            hidden,
+            marks,
             ..Shown::default()
         });
     }
@@ -521,15 +577,64 @@ fn opened_faces(doc: &Document, step: &ShellStep) -> Vec<Mesh> {
         let Ok(mut mesh) = tessellate(solid, &options) else {
             continue;
         };
-        let ranges = std::mem::take(&mut mesh.face_ranges);
-        let kept = ranges.iter().filter(|r| faces.contains(&r.face));
-        mesh.indices = kept
-            .flat_map(|r| {
-                let first = r.first_index as usize;
-                mesh.indices[first..first + r.index_count as usize].to_vec()
-            })
-            .collect();
+        keep_faces(&mut mesh, |f| faces.contains(&f));
         out.push(mesh);
+    }
+    out
+}
+
+/// Lässt im Netz nur die Dreiecke der Flächen mit `keep`.
+fn keep_faces(mesh: &mut Mesh, keep: impl Fn(Id<Face>) -> bool) {
+    let ranges = std::mem::take(&mut mesh.face_ranges);
+    let kept = ranges.iter().filter(|r| keep(r.face));
+    mesh.indices = kept
+        .flat_map(|r| {
+            let first = r.first_index as usize;
+            mesh.indices[first..first + r.index_count as usize].to_vec()
+        })
+        .collect();
+}
+
+/// Nimmt die geänderten Flächen aus den Netzen `result` des Schritts heraus und liefert sie für
+/// sich. Sie sind an der Marke zu erkennen, die jede Fläche beim Ändern behält.
+fn split_changed(
+    doc: &Document,
+    real: &Document,
+    shown: &[BodyRef],
+    step: &FaceStep,
+    result: &mut [Mesh],
+) -> Vec<Mesh> {
+    let (picks, chain) = match (&step.existing, &step.kind) {
+        (Some((_, picks)), _) => (picks, false),
+        (None, FeatureKind::OffsetFaces(s)) => (&s.picks, false),
+        (None, FeatureKind::ReplaceFaces(s)) => (&s.picks, s.tangent_chain),
+        _ => return Vec::new(),
+    };
+    let mut tags: Vec<FaceTag> = Vec::new();
+    for p in picks {
+        let Some(solid) = doc.body(p.body) else {
+            continue;
+        };
+        let target = ShellTarget {
+            body: p.body,
+            faces: p.faces.clone(),
+        };
+        let faces = opened_of(solid, &target, chain).into_iter();
+        tags.extend(faces.filter_map(|f| solid.faces.get(f)?.tag.clone()));
+    }
+    let mut out = Vec::new();
+    for (body, mesh) in shown.iter().zip(result) {
+        let Some(solid) = real.body(*body) else {
+            continue;
+        };
+        let changed = |f: Id<Face>| {
+            let tag = solid.faces.get(f).and_then(|f| f.tag.as_ref());
+            tag.is_some_and(|t| tags.contains(t))
+        };
+        let mut marks = mesh.clone();
+        keep_faces(&mut marks, changed);
+        keep_faces(mesh, |f| !changed(f));
+        out.push(marks);
     }
     out
 }

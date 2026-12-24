@@ -104,7 +104,7 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
     let not_in_drawing = || Err(tr!("catalog-not-in-drawing"));
     match a {
         // Wirkung kommt mit späteren Aufgaben oder Teilprojekten.
-        Action::PressPull | Action::Hole | Action::MoveCopy => Err(tr!("catalog-not-yet")),
+        Action::Hole | Action::MoveCopy => Err(tr!("catalog-not-yet")),
         // Suchen (Spec §8): ohne Ziel grau; ändern das Dokument nicht, gelten also auch in alten
         // Versionen (`Action::selection_tool`).
         Action::FindInBrowser | Action::FindInWindow | Action::FindInTimeline => {
@@ -212,7 +212,14 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
                 state.blend_blocked().map_or(Ok(()), Err)
             }
         }
-        Action::Shell => {
+        Action::PressPull => {
+            if read_only {
+                old()
+            } else {
+                crate::press_pull::blocked(state).map_or(Ok(()), Err)
+            }
+        }
+        Action::Shell | Action::OffsetFace | Action::ReplaceFace => {
             if read_only {
                 old()
             } else {
@@ -364,6 +371,8 @@ fn icon_of(a: Action) -> Option<IconSource> {
         A::Fillet => Some(IconSource::Feature(FeatureIcon::Blend)),
         A::Chamfer => Some(IconSource::Feature(FeatureIcon::Chamfer)),
         A::Shell => Some(IconSource::Feature(FeatureIcon::Shell)),
+        A::OffsetFace => Some(IconSource::Feature(FeatureIcon::OffsetFaces)),
+        A::ReplaceFace => Some(IconSource::Feature(FeatureIcon::ReplaceFaces)),
         A::CreateBox => Some(crate::icons::body_icon(BodyKind::Box)),
         A::CreateCylinder => Some(crate::icons::body_icon(BodyKind::Cylinder)),
         A::CreateSphere => Some(crate::icons::body_icon(BodyKind::Sphere)),

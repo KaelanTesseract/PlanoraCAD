@@ -206,6 +206,13 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
                 return out(tr!("feature-what-blend-size"));
             }
         }
+        FeatureKind::OffsetFaces(s) => {
+            if !in_range(s.distance) {
+                return out(tr!("feature-what-offset-distance"));
+            }
+            s.check()?;
+        }
+        FeatureKind::ReplaceFaces(s) => s.check()?,
         FeatureKind::Shell(s) => {
             if !s.numbers().iter().all(|v| in_range(*v)) {
                 return out(tr!("feature-what-shell-thickness"));
@@ -570,6 +577,12 @@ fn compute_unchecked(
             let mut result = blended.solid;
             result.assign_origin(id.0);
             Ok(Computed::bodies(vec![result]))
+        }
+        FeatureKind::OffsetFaces(spec) => {
+            crate::face_edit::compute_offset(doc, visible, id, spec, kernel, cancel)
+        }
+        FeatureKind::ReplaceFaces(spec) => {
+            crate::face_edit::compute_replace(doc, visible, id, spec, kernel, cancel)
         }
         FeatureKind::Shell(spec) => {
             crate::shell::compute_shell(doc, visible, id, spec, kernel, cancel)

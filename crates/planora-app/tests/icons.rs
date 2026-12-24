@@ -252,6 +252,8 @@ fn every_hand_drawn_icon_draws_with_the_theme_width() {
         icons::FeatureIcon::Blend,
         icons::FeatureIcon::Chamfer,
         icons::FeatureIcon::Shell,
+        icons::FeatureIcon::OffsetFaces,
+        icons::FeatureIcon::ReplaceFaces,
         icons::FeatureIcon::Plane,
         icons::FeatureIcon::Axis,
         icons::FeatureIcon::Point,

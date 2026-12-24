@@ -177,7 +177,13 @@ impl Job<'_> {
         let mut last = None;
         for reach in [PATCH_REACH * t, (hi - lo).length() + PATCH_REACH * t] {
             let (carriers, sources) = self.carriers(t, side, reach)?;
-            match arrange_in(&carriers, &|p| rule.body(p), self.tol, handle) {
+            match arrange_in(
+                &carriers,
+                &|_, _| false,
+                &|p| rule.body(p),
+                self.tol,
+                handle,
+            ) {
                 Ok(None) => return Ok(None),
                 Ok(Some(s)) => return Ok(Some(self.name_by_source(s, &sources))),
                 Err(FaceOpError::Boolean(e)) => last = Some(FaceOpError::Boolean(e)),
@@ -704,7 +710,7 @@ fn full_turn(v0: f64, v1: f64, reach: f64) -> UvRect {
 }
 
 /// Parameterbereich des Trägers `s`, der die Punkte `pts` um `reach` überragt.
-fn patch_around(s: &Surface, pts: &[DVec3], reach: f64) -> UvRect {
+pub(super) fn patch_around(s: &Surface, pts: &[DVec3], reach: f64) -> UvRect {
     if matches!(s, Surface::Sphere { .. } | Surface::Torus { .. }) {
         return full_turn(0.0, 0.0, TAU);
     }

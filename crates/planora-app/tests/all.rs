@@ -184,6 +184,10 @@ mod extrude_grip;
 mod extrude_state;
 #[path = "extrude_taper.rs"]
 mod extrude_taper;
+#[path = "face_edit_info.rs"]
+mod face_edit_info;
+#[path = "face_edit_outputs.rs"]
+mod face_edit_outputs;
 #[path = "feature_dialog.rs"]
 mod feature_dialog;
 #[path = "feature_state.rs"]
@@ -350,6 +354,8 @@ mod nonmanifold_app;
 mod nurbs_app;
 #[path = "object_visibility.rs"]
 mod object_visibility;
+#[path = "offset_face_dialog.rs"]
+mod offset_face_dialog;
 #[path = "open_sketch_strokes.rs"]
 mod open_sketch_strokes;
 #[path = "pane_camera_param.rs"]
@@ -430,6 +436,8 @@ mod plugins_language;
 mod point_dialog;
 #[path = "point_state.rs"]
 mod point_state;
+#[path = "press_pull.rs"]
+mod press_pull;
 #[path = "profile_pick.rs"]
 mod profile_pick;
 #[path = "profile_pick_text.rs"]
@@ -454,6 +462,8 @@ mod projects_window_ui;
 mod properties_dialog;
 #[path = "redefine.rs"]
 mod redefine;
+#[path = "replace_face_dialog.rs"]
+mod replace_face_dialog;
 #[path = "reports_english.rs"]
 mod reports_english;
 #[path = "revolve_dialog.rs"]

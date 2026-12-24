@@ -671,6 +671,10 @@ pub enum FeatureIcon {
     Chamfer,
     /// Schale (TP 13): offener Kasten mit Wandstärke im Schnitt.
     Shell,
+    /// Fläche versetzen (TP 13 E2): Körper, darüber die versetzte Fläche und ein Pfeil.
+    OffsetFaces,
+    /// Fläche ersetzen (TP 13 E2): Körper, dessen Oberseite an einer schrägen Fläche endet.
+    ReplaceFaces,
     /// Konstruktionsebene (Skizzen 6).
     Plane,
     /// Konstruktionsachse (TP 5c): eine Gerade mit zwei Endpunkten.
@@ -711,6 +715,8 @@ impl FeatureIcon {
             K::Move { .. } => FeatureIcon::Move,
             K::Verrunden { art, .. } => FeatureIcon::for_blend(art.is_chamfer()),
             K::Shell(_) => FeatureIcon::Shell,
+            K::OffsetFaces(_) => FeatureIcon::OffsetFaces,
+            K::ReplaceFaces(_) => FeatureIcon::ReplaceFaces,
             K::MeshBody { .. } => FeatureIcon::Body(BodyKind::Mesh),
             K::StepBody { .. } => FeatureIcon::Body(BodyKind::Step),
             K::PluginBody(b) => FeatureIcon::Body(crate::plugin_look::recipe_kind(&b.recipe)),
@@ -746,6 +752,30 @@ pub fn shell_entry() -> (String, IconSource) {
     )
 }
 
+/// Eintrag „Drücken/Ziehen“ für das Menü.
+pub fn press_pull_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-press-pull"),
+        IconSource::Font(Icon::Extrude),
+    )
+}
+
+/// Eintrag „Fläche versetzen“ für das Menü.
+pub fn offset_face_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-offset-face"),
+        IconSource::Feature(FeatureIcon::OffsetFaces),
+    )
+}
+
+/// Eintrag „Fläche ersetzen“ für das Menü.
+pub fn replace_face_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-replace-face"),
+        IconSource::Feature(FeatureIcon::ReplaceFaces),
+    )
+}
+
 /// Zeichnet das Symbol eines Features in `rect`.
 pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, color: Color32) {
     match icon {
@@ -755,6 +785,8 @@ pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, colo
         FeatureIcon::Blend => paint_blend_icon(painter, rect, color),
         FeatureIcon::Chamfer => paint_chamfer_icon(painter, rect, color),
         FeatureIcon::Shell => paint_shell_icon(painter, rect, color),
+        FeatureIcon::OffsetFaces => paint_offset_faces_icon(painter, rect, color),
+        FeatureIcon::ReplaceFaces => paint_replace_faces_icon(painter, rect, color),
         FeatureIcon::Plane => paint_plane_icon(painter, rect, None, color),
         FeatureIcon::Axis => paint_axis_icon(painter, rect, color),
         FeatureIcon::Point => paint_point_icon(painter, rect, color),
@@ -1172,6 +1204,40 @@ fn paint_shell_icon(painter: &Painter, rect: Rect, color: Color32) {
         c + vec2(wall - r, top),
     ];
     painter.add(egui::Shape::closed_line(pts, stroke));
+}
+
+/// Zeichnet „Fläche versetzen“: ein Körper, darüber die versetzte Fläche, dazwischen ein Pfeil.
+fn paint_offset_faces_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.38;
+    let body = Rect::from_min_max(c + vec2(-r, r * 0.25), c + vec2(r, r));
+    painter.rect_stroke(body, 0.0, stroke, egui::StrokeKind::Middle);
+    let line = |a, b| painter.line_segment([c + a, c + b], stroke);
+    line(vec2(-r, -r), vec2(r, -r));
+    let tip = -r * 0.65;
+    line(vec2(0.0, r * 0.25), vec2(0.0, tip));
+    for side in [-1.0, 1.0] {
+        line(vec2(0.0, tip), vec2(side * r * 0.35, tip + r * 0.35));
+    }
+}
+
+/// Zeichnet „Fläche ersetzen“: ein Körper, dessen Oberseite an einer schrägen Fläche endet.
+fn paint_replace_faces_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.38;
+    // Die Zielfläche ragt beidseits über den Körper hinaus.
+    let height = |x: f32| -r * 0.35 - x * 0.45;
+    let (left, right) = (-r * 0.6, r * 0.6);
+    let pts = vec![
+        c + vec2(left, height(left)),
+        c + vec2(left, r),
+        c + vec2(right, r),
+        c + vec2(right, height(right)),
+    ];
+    painter.add(egui::Shape::line(pts, stroke));
+    painter.line_segment([c + vec2(-r, height(-r)), c + vec2(r, height(r))], stroke);
 }
 
 /// Zeichnet das Skizzensymbol in `rect`: ein Rechteck mit Eckpunkten und ein Kreis.
