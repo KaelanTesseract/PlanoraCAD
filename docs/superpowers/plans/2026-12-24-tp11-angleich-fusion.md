@@ -68,8 +68,9 @@ die nächste vorhandene. `suggest` (Nenndurchmesser) bleibt für den Befehl „G
       Umschalten nicht mehr, kommt die Vorgabe.
 - [ ] Startmaße der Senkung bei „Einfach“ und „Gewinde“: Durchmesser 1,1 × Bohrungsdurchmesser; zylindrisch
       Tiefe 1 mm; konisch 90°.
-- [ ] Abstände zu Bezugskanten und mit dem Griff gesetzte Werte zeigen höchstens drei Nachkommastellen,
-      und der gespeicherte Wert ist der gezeigte.
+- [ ] Abstände zu Bezugskanten und mit dem Griff gesetzte Werte werden in der Anzeigeeinheit auf mindestens
+      0,001 mm genau gerundet (Nachkommastellen: mm 3, cm 4, Zoll 5, m 6), und der gespeicherte Wert ist der
+      gezeigte.
 - [ ] Klick auf einen neuen Punkt der Fläche: Die Abstände werden positiv neu gemessen, die Seite ist die des
       Klicks. Ein danach eingetippter positiver Wert zählt zur selben Seite.
 

@@ -425,8 +425,8 @@ impl HoleForm {
         }
     }
 
-    /// Wählt die Schraube des Durchgangslochs; Durchmesser und Senkmaße kommen aus der Norm. Den
-    /// Bohrungstyp ändert sie nicht.
+    /// Wählt die Schraube des Durchgangslochs; Durchmesser und Senkmaße kommen aus der Norm,
+    /// soweit sie die Maße hat. Den Bohrungstyp ändert sie nicht.
     pub fn set_clearance(
         &mut self,
         state: &AppState,
@@ -500,6 +500,9 @@ impl HoleForm {
     pub fn set_text(&mut self, key: FieldKey, text: &str) -> bool {
         if self.values.is_fixed(key) {
             return false;
+        }
+        if key == FieldKey::SenkDurchmesser && self.values.tap != HoleTapKind::Clearance {
+            self.values.keep_sink();
         }
         match self.number_mut(key) {
             Some(n) => {
@@ -733,6 +736,7 @@ impl HoleForm {
             }
         }
         self.unit = current_unit();
+        self.values.follow_hole(&scope);
         let inputs = self.preview_spec(state).ok();
         if let Some(PreviewSpec::Hole { spec, .. }) = &inputs
             && let Some(list) = self.known_touched(state, spec)
@@ -1305,7 +1309,7 @@ impl HoleForm {
     }
 
     /// Tiefe, Durchmesser (bei Gewinden das Kernmaß), Senkung und Spitze. Beim Durchgang sind
-    /// Durchmesser und Senkung grau und zeigen die Normmaße.
+    /// Durchmesser und Senkung grau und zeigen die Normmaße; ohne Normmaß ist die Senkung frei.
     fn size_rows(&mut self, ui: &mut egui::Ui, scope: &ParamScope, rows: &mut Rows) {
         let v = &mut self.values;
         if v.extent == HoleExtentKind::Distance {
@@ -1327,13 +1331,14 @@ impl HoleForm {
                 core(ui, tr!("hole-taper-drill"), v.taper.drill());
             }
         }
+        let fixed = v.is_fixed(FieldKey::SenkDurchmesser);
         let sink = match v.shape {
             HoleShapeKind::Simple => None,
             HoleShapeKind::Counterbore => Some([&mut v.bore_diameter, &mut v.bore_depth]),
             HoleShapeKind::Countersink => Some([&mut v.sink_diameter, &mut v.sink_angle]),
         };
         for n in sink.into_iter().flatten() {
-            if v.tap == HoleTapKind::Clearance {
+            if fixed {
                 fixed_row(ui, n, scope);
             } else {
                 rows.number(ui, n, scope);

@@ -122,17 +122,18 @@ Bis Etappe 3 steht „Modelliert“ grau da und nennt den Grund. Jede Etappe bek
 - „An Punkt“ rastet auf Mitten runder Kanten, Kantenmitten und Ecken ein und **speichert das als
   Bezug**: Wandert die Kante, wandert die Bohrung mit. Ein freier Punkt wird in Koordinaten der
   Platzierungsebene gespeichert. Mit Bezugskanten zählen die Abstände, der Punkt legt nur die Seite fest.
-- Ist noch keine Fläche gewählt, stellt ein Klick auf einen Skizzenpunkt auf „Aus Skizze“. Ist dort noch
-  kein Punkt gewählt, stellt ein Klick auf eine Fläche oder Ebene auf „An Punkt“. Mit gewählter Fläche
-  ist der Skizzenpunkt ein Punktbezug.
-- Ein Klick auf einen neuen Punkt derselben Fläche misst die Abstände zu den Bezugskanten positiv neu; die
-  Seite ist die des Klicks. Gemessene Abstände und mit dem Griff gezogene Maße haben höchstens drei
-  Nachkommastellen in der Anzeigeeinheit, und gespeichert wird der gezeigte Wert.
+- Ist noch keine Fläche gewählt, stellt ein Klick auf einen Skizzenpunkt auf „Aus Skizze“ und wählt nur
+  ihn. Ist dort noch kein Punkt gewählt, stellt ein Klick auf eine Körperfläche auf „An Punkt“, eine
+  Ebene nicht. Mit gewählter Fläche ist der Skizzenpunkt ein Punktbezug.
+- Ein Klick auf einen neuen Punkt derselben Fläche misst die Abstände zu den Bezugskanten positiv neu;
+  die Seite ist die des Klicks. Gemessene Abstände, mit dem Griff gezogene Maße und das übernommene
+  Kernmaß werden in der Anzeigeeinheit auf mindestens 0,001 mm genau gerundet (Nachkommastellen: mm 3, cm
+  4, Zoll 5, m 6). Gespeichert wird der gezeigte Wert.
 - Typ, Gewindetyp, Spitze, Ausdehnung (Abstand, Bis ohne Versatz, Alle), Richtung umkehren, Teilnehmer.
   „Richtung umkehren“ fehlt bei „Bis“, Bohrungspunkt und Winkel der Spitze fehlen bei „Alle“.
 - Startmaße der Senkung bei „Einfach“ und Gewinden: Durchmesser 1,1 × Bohrung, zylindrisch 1 mm tief,
-  konisch 90°. Solange sie niemand ändert, folgen sie beim Wechsel von Bohrungs- oder Gewindetyp der
-  Bohrung.
+  konisch 90°. Solange niemand den Senkdurchmesser anfasst, folgt er der Bohrung, auch bei einer anderen
+  Gewindegröße. Maße aus einer Datei und zuletzt benutzte bleiben stehen.
 - Die Datentypen `Extent`, `ExtentTarget` und `Participants` kommen aus dem Extrudieren. Die Länge
   rechnet die Bohrung selbst. Ist das Ziel ein Punkt oder eine Ebene senkrecht zur Bohrachse, liegt
   dort die Schulter, und die Spitze geht darüber hinaus. An jeder anderen Fläche endet das Bohrloch
@@ -173,8 +174,9 @@ ISO 4017 und die entsprechenden ASME-Schrauben. Zur zylindrischen Senkung passen
 Senkschraube (Vorgabe Zylinderschraube), zur konischen nur die Senkschraube; passt die Schraube nach dem
 Umschalten nicht mehr, gilt die Vorgabe. Jede Norm beginnt mit ihrer kleinsten Größe und behält danach
 ihre Wahl. Durchmesser und Senkmaße sind grau und zeigen die Normmaße nach DIN 974 (zylindrisch) und
-ISO 15065 (konisch), einen Durchmessergriff gibt es nicht. Fehlt ein frei zugängliches Senkmaß, gelten die
-Startmaße der Senkung. Abweichende Maße aus einer Datei bleiben, bis der Nutzer die Schraube ändert.
+ISO 15065 (konisch), einen Durchmessergriff gibt es nicht. Fehlt ein frei zugängliches Senkmaß, sind die
+Senkfelder frei und beginnen mit den Startmaßen der Senkung. Abweichende Maße aus einer Datei bleiben,
+bis der Nutzer die Schraube ändert.
 
 **Bedienung.** Fenster `hole_dialog.rs` mit den Feldern aus §3, Vorschau des Schnitts, Griffe für Tiefe
 und Durchmesser (nur bei „Einfach“). Enter übernimmt, Esc verwirft alles. Doppelklick in der Zeitleiste öffnet dasselbe

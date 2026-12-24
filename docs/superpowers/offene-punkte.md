@@ -5097,7 +5097,8 @@ nicht genormt ist, fehlt oder ist hier vermerkt:
   Bibliothek setzt sie an die Stirnfläche. Rp (zylindrisch innen nach ISO 7-1) fehlt.
 
 Durchgangslöcher und Senkmaße (`crates/planora-feature/src/clearance.rs`). Fehlt ein Maß, gibt es
-trotzdem das Durchgangsloch; die Senkung trägt man dann selbst ein:
+trotzdem das Durchgangsloch. Die Senkfelder sind dann nicht grau: Sie beginnen mit 1,1 × Durchmesser,
+1 mm und 90°, und man trägt das richtige Maß selbst ein:
 
 - **Sechskantschrauben:** keine Senkung. Für DIN 974-2 gibt es nur eine Quelle, für Zoll keine.
 - **ISO, zylindrische Senkung** fehlt für M1 bis M2,5, M3,5, M4,5, M7, M14, M18, M22 und ab M27.
