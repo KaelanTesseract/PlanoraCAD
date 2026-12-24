@@ -316,6 +316,56 @@ impl BezierPatch {
         ]
     }
 
+    /// Teilung in zwei Hälften quer zur räumlich längeren Richtung. Bei Flicken, die sich in einer
+    /// Richtung zu einem Punkt zusammenziehen (Pol), entstehen so keine Splitter.
+    pub fn split_longer(&self) -> [BezierPatch; 2] {
+        let (nu, nv) = (self.degree_u + 1, self.degree_v + 1);
+        let at = |i: usize, j: usize| self.control[i * nv + j];
+        let along_u = (0..nv)
+            .map(|j| {
+                (1..nu)
+                    .map(|i| at(i, j).distance(at(i - 1, j)))
+                    .sum::<f64>()
+            })
+            .fold(0.0, f64::max);
+        let along_v = (0..nu)
+            .map(|i| {
+                (1..nv)
+                    .map(|j| at(i, j).distance(at(i, j - 1)))
+                    .sum::<f64>()
+            })
+            .fold(0.0, f64::max);
+        let h = self.homogeneous();
+        let (mut lo, mut hi) = (vec![DVec4::ZERO; nu * nv], vec![DVec4::ZERO; nu * nv]);
+        let (du, dv) = (self.degree_u, self.degree_v);
+        if along_u > along_v {
+            for j in 0..nv {
+                let col: Vec<DVec4> = (0..nu).map(|i| h[i * nv + j]).collect();
+                let (l, r) = split_row_half(&col);
+                for i in 0..nu {
+                    lo[i * nv + j] = l[i];
+                    hi[i * nv + j] = r[i];
+                }
+            }
+            let m = 0.5 * (self.u.0 + self.u.1);
+            [
+                BezierPatch::from_homogeneous((self.u.0, m), self.v, du, dv, &lo),
+                BezierPatch::from_homogeneous((m, self.u.1), self.v, du, dv, &hi),
+            ]
+        } else {
+            for i in 0..nu {
+                let (l, r) = split_row_half(&h[i * nv..(i + 1) * nv]);
+                lo[i * nv..(i + 1) * nv].copy_from_slice(&l);
+                hi[i * nv..(i + 1) * nv].copy_from_slice(&r);
+            }
+            let m = 0.5 * (self.v.0 + self.v.1);
+            [
+                BezierPatch::from_homogeneous(self.u, (self.v.0, m), du, dv, &lo),
+                BezierPatch::from_homogeneous(self.u, (m, self.v.1), du, dv, &hi),
+            ]
+        }
+    }
+
     /// Ebenheitsmaß: größter Abstand der kartesischen Kontrollpunkte zur besten Ebene.
     ///
     /// Kandidaten für die Ebenennormale sind die kleinste Eigenrichtung der Kovarianz der

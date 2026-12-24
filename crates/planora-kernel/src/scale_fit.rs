@@ -13,7 +13,7 @@ use crate::ids::Id;
 use crate::scale::symmetric_axes;
 use crate::topology::{Edge, Solid, Vertex, edge_uses};
 use crate::validate::{edge_surface_tol, validate_with};
-use planora_math::nurbs::{NurbsCurve, NurbsError};
+use planora_math::nurbs::{MAX_CONTROL_POINTS, NurbsCurve, NurbsError};
 use planora_math::{DMat3, DVec3, Tolerance};
 use std::cell::Cell;
 
@@ -32,9 +32,9 @@ const PEAK_STEPS: usize = 10;
 /// Hochpunkt nicht genau.
 const REFINE_FROM: f64 = 0.8;
 /// Versuche, eine Kante neu anzunähern; jeder halbiert die Abschnitte, die noch nicht passen.
-/// Höchstens so viele Abschnitte.
+/// Höchstens so viele Abschnitte: Jeder bringt mindestens zwei Kontrollpunkte mit.
 const REFIT_ROUNDS: usize = 14;
-const MAX_REFIT_SPANS: usize = 4000;
+const MAX_REFIT_SPANS: usize = MAX_CONTROL_POINTS / 2 - 1;
 /// Schritt für die Ableitung der Verschiebung als Anteil eines Abschnitts.
 const SLOPE_STEP: f64 = 1e-3;
 /// Unterschied der Ableitungen vor und hinter einem Knoten (Anteil), der noch als glatt gilt.
@@ -131,7 +131,7 @@ fn check_fit(old: &Solid, new: &Solid, tol: &Tolerance) -> Result<(), KernelErro
 
 fn end_gap(s: &Solid, e: &Edge) -> f64 {
     let gap = |t: f64, v: Id<Vertex>| e.curve.point(t).distance(s.vertices[v].point);
-    gap(e.t0, e.start).max(gap(e.t1, e.end))
+    larger(gap(e.t0, e.start), gap(e.t1, e.end))
 }
 
 /// Größter Abstand der Kante zur Fläche an den Stellen [`sample_params`]; NaN bleibt NaN.
@@ -140,9 +140,7 @@ fn surface_gap(e: &Edge, s: &Surface) -> f64 {
     let gap = |t: f64| s.implicit_hinted(e.curve.point(t), &hint).abs();
     let params = sample_params(e, SAMPLES_PER_SPAN);
     let gaps: Vec<f64> = params.iter().map(|&t| gap(t)).collect();
-    let mut worst = gaps
-        .iter()
-        .fold(0.0, |m: f64, &d| if m.is_nan() || d <= m { m } else { d });
+    let mut worst = gaps.iter().fold(0.0, |m, &d| larger(m, d));
     let last = params.len() - 1;
     let from = PEAK_FROM * worst;
     for i in 0..=last {
@@ -156,7 +154,7 @@ fn surface_gap(e: &Edge, s: &Surface) -> f64 {
         for _ in 0..PEAK_STEPS {
             let (c, d) = (hi - golden * (hi - lo), lo + golden * (hi - lo));
             let (gc, gd) = (gap(c), gap(d));
-            worst = worst.max(gc).max(gd);
+            worst = larger(larger(worst, gc), gd);
             if gc >= gd {
                 hi = d;
             } else {
@@ -165,6 +163,11 @@ fn surface_gap(e: &Edge, s: &Surface) -> f64 {
         }
     }
     worst
+}
+
+/// Der größere Wert; NaN gewinnt (anders als bei `f64::max`).
+fn larger(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b <= a { a } else { b }
 }
 
 /// Parameter von `t0` bis `t1`: je Knotenabschnitt `per_span` Schritte, im Ganzen mindestens
@@ -477,7 +480,7 @@ impl<'a> Refit<'a> {
                 return Ok(());
             }
             nodes = self.halved(&e, faces, &nodes);
-            if nodes.len() > MAX_REFIT_SPANS {
+            if nodes.len() - 1 > MAX_REFIT_SPANS {
                 break;
             }
         }

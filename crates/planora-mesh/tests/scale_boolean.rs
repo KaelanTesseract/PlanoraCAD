@@ -711,3 +711,114 @@ fn ring_cuts_scale_without_refusal() {
     });
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// Eiförmiger Körper minus Zylinder, dessen Wand durch den Pol geht: Radius und Drehung um Z.
+fn cut_through_pole(radius: f64, turn: f64) -> Solid {
+    let egg = squeezed(&make_sphere(4.0, &TOL).unwrap(), v(1.3, 1.0, 0.8));
+    let place = DMat4::from_rotation_z(turn) * at(radius, 0.0, -15.0);
+    let tool = moved(&make_cylinder(radius, 30.0, &TOL).unwrap(), place);
+    K.boolean(&egg, &tool, BoolOp::Difference).unwrap()
+}
+
+/// Kanten durch den Pol einer Freiformfläche: Stauchen wird nie abgelehnt, Vergrößern gelingt, und
+/// jedes Ergebnis ist gültig, dicht vernetzt und hat das Volumen mal die Faktoren.
+#[test]
+fn cuts_through_a_pole_scale() {
+    let factors = [
+        v(1.0, 1.0, 0.5),
+        v(1.0, 1.0, 0.1),
+        v(1.0, 1.0, 0.05),
+        v(1.0, 1.0, 0.02),
+        v(1.0, 0.1, 1.0),
+        v(0.05, 1.0, 1.0),
+        v(0.3, 0.7, 0.1),
+        v(10.0, 1.0, 1.0),
+        v(1.0, 10.0, 1.0),
+        v(10.0, 10.0, 1.0),
+        DVec3::splat(10.0),
+    ];
+    let check = |radius: f64, turn: f64| {
+        let body = cut_through_pole(radius, turn);
+        let measure = |s: &Solid, chord_tolerance: f64| {
+            let mesh = tessellate(s, &TessellationOptions { chord_tolerance })?;
+            let volume = planora_mesh::mass_properties(&mesh).volume;
+            Ok::<_, planora_mesh::MeshError>((volume, is_watertight(&mesh, 1e-5)))
+        };
+        let (before, _) = measure(&body, 0.004).unwrap();
+        let mut wrong = Vec::new();
+        for k in factors {
+            let mut fail = |what: String| wrong.push(format!("r {radius} um {turn} {k}: {what}"));
+            let out = match body.scaled(DVec3::ZERO, k) {
+                Ok(s) => s,
+                Err(e) => {
+                    fail(format!("{e:?}"));
+                    continue;
+                }
+            };
+            if let Err(e) = validate(&out) {
+                fail(e.to_string());
+            }
+            let chord = 0.004 * k.max_element().max(1.0).sqrt() * k.min_element().min(1.0).sqrt();
+            match measure(&out, chord) {
+                Ok((got, dense)) => {
+                    let want = before * k.element_product();
+                    if !dense {
+                        fail("Netz offen".into());
+                    }
+                    let near = (got - want).abs() < 0.02 * want;
+                    if !near {
+                        fail(format!("Volumen {got} statt {want}"));
+                    }
+                }
+                Err(e) => fail(e.to_string()),
+            }
+        }
+        wrong
+    };
+    let cuts = [
+        (1.5, 0.0),
+        (1.5, 0.7),
+        (1.5, 2.68),
+        (1.5, 5.69),
+        (1.0, 2.0),
+        (2.0, 4.0),
+        (1.2, 5.0),
+    ];
+    let wrong: Vec<String> = std::thread::scope(|scope| {
+        let work: Vec<_> = cuts
+            .map(|(r, a)| scope.spawn(move || check(r, a)))
+            .into_iter()
+            .collect();
+        work.into_iter().flat_map(|w| w.join().unwrap()).collect()
+    });
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Schnitte durch den Pol schon gestauchter Kugeln: Der Fußpunkt neben dem Pol muss als Pol gelten,
+/// sonst findet der Beschnitt dort keinen eindeutigen Anschluss.
+#[test]
+fn a_squashed_ball_can_be_cut_through_its_pole() {
+    let mut wrong = Vec::new();
+    for k in [
+        v(1.3, 1.0, 0.8),
+        v(1.0, 1.0, 0.1),
+        v(1.3, 1.0, 0.05),
+        v(1.0, 0.1, 1.0),
+    ] {
+        let ball = squeezed(&make_sphere(4.0, &TOL).unwrap(), k);
+        for radius in [0.7, 1.0, 1.5] {
+            for turn in [0.1, 0.65, 0.82, 5.69] {
+                let place = DMat4::from_rotation_z(turn) * at(radius, 0.0, -15.0);
+                let tool = moved(&make_cylinder(radius, 30.0, &TOL).unwrap(), place);
+                let valid = K
+                    .boolean(&ball, &tool, BoolOp::Difference)
+                    .map_err(|e| format!("{e:?}"))
+                    .and_then(|s| validate(&s).map_err(|e| e.to_string()));
+                if let Err(e) = valid {
+                    wrong.push(format!("{k} r {radius} um {turn}: {e}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

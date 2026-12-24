@@ -2,6 +2,7 @@
 //! (Naht wie beim Zylinder), erkannte Pole und ein beim ersten Gebrauch aufgebautes Raster aus
 //! Stützpunkten für die Suche nach dem nächsten Punkt.
 
+mod pole;
 mod ray;
 
 pub use ray::RAY_GRAZING_COS;
@@ -66,7 +67,10 @@ const THIN_ROUNDING: f64 = 1e-9;
 /// um etwa 15°.
 const FOLD_COS: f64 = 0.7;
 /// Höchstzahl geteilter Flicken je Suche in [`NurbsSurfaceData::deep_check`].
-const DEEP_WORK: usize = 600;
+const DEEP_WORK: usize = 1200;
+/// So viel näher (Anteil) muss ein Flicken liegen, damit die Suche ihn noch prüft: höchstens so
+/// weit kann ihr Ergebnis über dem kleinsten Abstand liegen.
+const DEEP_GAP: f64 = 0.01;
 /// Rasternormalen, entlang derer die Ausdehnung gemessen wird.
 const THIN_DIRECTIONS: usize = 64;
 /// Feineres Raster je Richtung über den Zellen um den besten Rasterpunkt, wenn die grobe Suche
@@ -108,6 +112,8 @@ type Tile = (usize, usize, usize, usize, DVec3, DVec3);
 /// Raster aus Stützpunkten mit Position und Normale, Index `i * nv + j`, dazu Kacheln mit dem
 /// Hüllquader ihrer Rasterpunkte.
 struct Grid {
+    /// Punkte der Pole, wie `poles_v`.
+    poles: Vec<DVec3>,
     nu: usize,
     nv: usize,
     us: Vec<f64>,
@@ -407,8 +413,14 @@ impl NurbsSurfaceData {
                 };
                 let thin = (self.periodic_u || self.periodic_v)
                     && (thinnest(&points, &normals) < THIN_CELLS * cell_reach || folded());
+                let poles = self
+                    .poles_v
+                    .iter()
+                    .map(|v| self.surface.point(u0, *v))
+                    .collect();
                 Grid {
                     thin,
+                    poles,
                     nu,
                     nv,
                     us,
@@ -597,7 +609,7 @@ impl NurbsSurfaceData {
         {
             return Some(r);
         }
-        self.global_closest(p)
+        self.global_closest(p).map(|r| self.on_pole(p, r))
     }
 
     fn newton_from_hint(&self, p: DVec3, hint: Option<(f64, f64)>) -> Option<(f64, f64, f64)> {
@@ -610,7 +622,15 @@ impl NurbsSurfaceData {
     /// (`patch_check`): Das Raster kann an steilen Stellen einen deutlich näheren Fußpunkt
     /// übersehen.
     fn global_closest(&self, p: DVec3) -> Option<(f64, f64, f64)> {
-        let r = self.grid_search(p)?;
+        let mut r = self.grid_search(p).or_else(|| {
+            // Auf dünnen Flächen und an Polen finden die Suchen unten auch vom nächsten
+            // Rasterpunkt aus zum Fußpunkt.
+            let (u, v, _, d) = self.nearest_grid_point(p);
+            (self.grid().thin || self.pole_doubt(p, d)).then_some((u, v, d))
+        })?;
+        if self.wrong_sheet_possible(p, r.2) || self.pole_doubt(p, r.2) {
+            r = self.pole_check(p, r);
+        }
         // Nur wenn der Abstand in der Größenordnung der Rasterzellen liegt, kann das Raster
         // einen näheren Fußpunkt grob verfehlen: weiter weg ist jede Zelle klein dagegen, und
         // sehr nahe an der Fläche (unter `PATCH_CHECK_MIN` Zellen) müsste sich die Fläche auf
@@ -672,45 +692,58 @@ impl NurbsSurfaceData {
     /// am nächsten liegt, immer weiter. So trennt die Suche auch Seiten, die enger als jedes Raster
     /// beieinanderliegen, und beginnt Newton erst dicht neben dem Fußpunkt.
     fn deep_check(&self, p: DVec3, mut best: (f64, f64, f64)) -> (f64, f64, f64) {
-        let limit = |d: f64| d * (1.0 - PATCH_CHECK_GAP);
-        let bound = |q: &BezierPatch| {
+        let limit = |d: f64| d * (1.0 - DEEP_GAP);
+        // Untere Schranke: Abstand zum Quader oder, neben dem Fußpunkt viel schärfer, zur Ebene
+        // quer zur Richtung `toward`, hinter der alle Kontrollpunkte liegen.
+        let bound = |q: &BezierPatch, toward: DVec3| {
             let (lo, hi) = q.bounds();
-            box_distance2(p, lo, hi).sqrt()
+            let behind = |c: &DVec3| toward.dot(*c - p);
+            let plane = q.control.iter().map(behind).fold(f64::INFINITY, f64::min);
+            box_distance2(p, lo, hi).sqrt().max(plane)
         };
+        let toward = |b: &(f64, f64, f64)| (self.surface.point(b.0, b.1) - p).normalize_or_zero();
+        let mut ahead = toward(&best);
         let mut open: Vec<(f64, BezierPatch)> = self
             .patch_tree()
             .iter()
             .filter_map(|node| node.patch.as_ref())
-            .map(|q| (bound(q), q.clone()))
+            .map(|q| (bound(q, ahead), q.clone()))
             .collect();
         for _ in 0..DEEP_WORK {
+            if self.at_rounding(p, best.2) {
+                return best;
+            }
             // Kleinste Schranke zuerst, bei gleicher der kleinere Flicken.
             let next = (0..open.len()).min_by(|&i, &j| {
-                let size = |k: usize| open[k].1.u.1 - open[k].1.u.0;
+                let size =
+                    |k: usize| (open[k].1.u.1 - open[k].1.u.0) * (open[k].1.v.1 - open[k].1.v.0);
                 (open[i].0.total_cmp(&open[j].0)).then(size(i).total_cmp(&size(j)))
             });
-            if self.at_rounding(p, best.2) {
-                break;
-            }
             let Some(k) = next.filter(|&k| open[k].0 < limit(best.2)) else {
-                break;
+                return best;
             };
             let (_, q) = open.swap_remove(k);
-            let (u, v) = (0.5 * (q.u.0 + q.u.1), 0.5 * (q.v.0 + q.v.1));
-            if self.surface.point(u, v).distance(p) < limit(best.2)
-                && let Some(r) = self.newton(p, u, v)
-                && r.2 < best.2
-            {
-                best = r;
+            if bound(&q, ahead) >= limit(best.2) {
+                continue;
             }
-            for part in q.subdivide() {
-                let d = bound(&part);
+            let (u, v) = (0.5 * (q.u.0 + q.u.1), 0.5 * (q.v.0 + q.v.1));
+            let d = self.surface.point(u, v).distance(p);
+            if d < limit(best.2) {
+                // Am Pol kommt Newton nicht voran: Dann zählt der Punkt selbst.
+                best = match self.newton(p, u, v) {
+                    Some(r) if r.2 < d => r,
+                    _ => (u, v, d),
+                };
+                ahead = toward(&best);
+            }
+            for part in q.split_longer() {
+                let d = bound(&part, ahead);
                 if d < limit(best.2) {
                     open.push((d, part));
                 }
             }
         }
-        best
+        self.patch_check(p, best)
     }
 
     fn patch_tree(&self) -> &[PatchNode] {

@@ -738,3 +738,84 @@ fn points_on_a_squashed_surface_have_no_distance() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// An und dicht neben den Polen: Dort fällt eine Parameterrichtung zusammen, und auf einer flachen
+/// Kugel liegt die Gegenseite nahe. Punkte auf der Fläche haben den Abstand 0, Punkte knapp darüber
+/// ihren Abstand; nie den zur Gegenseite.
+#[test]
+fn points_near_a_pole_have_no_distance() {
+    let heights = [0.0, 1e-9, 1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3];
+    let mut wrong = Vec::new();
+    let mut check =
+        |name: &str, face: &planora_kernel::Face, size: f64, points: &[(DVec3, f64)]| {
+            let (mut worst, mut count): (f64, usize) = (0.0, 0);
+            for (p, want) in points {
+                let gap = (face.surface.implicit(*p).abs() - want).abs();
+                // Rundungsgrenze der Suche: 1e-9 der Größe.
+                if gap.is_nan() || gap > 1e-8_f64.max(1e-9 * size) {
+                    count += 1;
+                    worst = worst.max(gap);
+                }
+            }
+            if count > 0 {
+                wrong.push(format!(
+                    "{name}: {count} von {} Punkten, bis {worst:.2e}",
+                    points.len()
+                ));
+            }
+        };
+    let r = 4.0;
+    let ball = make_sphere(r, &TOL).unwrap();
+    for f in [0.01, 0.02, 0.05, 0.1, 0.3, 1.2, 25.4, 100.0] {
+        for k in [v(1.0, 1.0, f), v(f, 1.0, 1.0), v(1.0, f, 1.0)] {
+            let out = ball.scaled(DVec3::ZERO, k).unwrap();
+            let (_, face) = out.faces.iter().next().unwrap();
+            let size = 2.0 * r * k.max_element();
+            let mut on = Vec::new();
+            let mut off = Vec::new();
+            for h in heights {
+                for i in 0..40 {
+                    let a = 0.37 + f64::from(i) * TAU / 40.0;
+                    let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+                    let q = v(h * a.cos(), h * a.sin(), side * (r * r - h * h).sqrt());
+                    let up = (q / k).normalize();
+                    on.push((q * k, 0.0));
+                    off.extend([1e-7, 1e-5, 1e-3].map(|d| (q * k + up * d, d)));
+                }
+            }
+            check(&format!("Kugel {k} auf"), face, size, &on);
+            check(&format!("Kugel {k} über"), face, size, &off);
+        }
+    }
+    let spindle = bodies()
+        .into_iter()
+        .find(|b| b.0 == "Spindeltorus")
+        .unwrap()
+        .1;
+    for f in [0.02, 0.1, 25.4] {
+        for k in [v(1.0, 1.0, f), v(f, 1.0, 1.0), v(1.0, f, 1.0)] {
+            let out = spindle.scaled(DVec3::ZERO, k).unwrap();
+            for (_, face) in out.faces.iter() {
+                let Surface::Nurbs(d) = &face.surface else {
+                    continue;
+                };
+                let ((u0, u1), (v0, v1)) = d.surface().domain();
+                let (lo, hi) = d.control_bounds();
+                let size = (hi - lo).max_element();
+                let mut on = Vec::new();
+                for pole in d.poles_v() {
+                    let inward = if *pole <= v0 { 1.0 } else { -1.0 };
+                    for h in heights {
+                        for i in 0..40 {
+                            let u = u0 + (u1 - u0) * (f64::from(i) + 0.37) / 40.0;
+                            on.push((d.point(u, pole + inward * h * (v1 - v0)), 0.0));
+                        }
+                    }
+                }
+                assert!(!on.is_empty(), "kein Pol");
+                check(&format!("Spindeltorus {k}"), face, size, &on);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
