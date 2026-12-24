@@ -91,6 +91,7 @@ impl Approach {
         };
         let against = normal(old, from).dot(normal(new, to)) < 0.0;
         let (new, flipped) = match (old, new) {
+            (_, new) if new.is_elliptic() => return None,
             (Surface::Plane { .. }, Surface::Nurbs(_)) => return None,
             (Surface::Plane { .. }, Surface::Plane { frame }) if against => (
                 Surface::Plane {

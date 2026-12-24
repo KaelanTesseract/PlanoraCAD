@@ -80,6 +80,8 @@ mod extrude_taper;
 mod face_edit_closed;
 #[path = "face_edit_detail.rs"]
 mod face_edit_detail;
+#[path = "face_edit_elliptic.rs"]
+mod face_edit_elliptic;
 #[path = "face_edit_move.rs"]
 mod face_edit_move;
 #[path = "face_edit_replace.rs"]
