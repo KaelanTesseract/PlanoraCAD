@@ -41,12 +41,13 @@ impl AppState {
         self.remove_body_refs(&bodies)
     }
 
-    /// Wie [`AppState::remove_bodies`] für die Körper `bodies`. Eine offene Skizze wird vorher
-    /// beendet.
+    /// Wie [`AppState::remove_bodies`] für die Körper `bodies`. Eine Bearbeitung und eine offene
+    /// Skizze enden vorher.
     pub(crate) fn remove_body_refs(&mut self, bodies: &[BodyRef]) -> Result<(), String> {
+        let bodies = self.leave_edit_with(bodies)?;
         self.try_close_sketch()?;
         let before = self.document.snapshot();
-        for &body in bodies {
+        for body in bodies {
             let name = self.document.removal_name(body);
             let kind = FeatureKind::RemoveBody { body };
             if let Err(e) = self.add_checked_named(name, kind, Formulas::new()) {
@@ -87,6 +88,7 @@ impl AppState {
         if self.body_clipboard.is_empty() {
             return Ok(Vec::new());
         }
+        self.leave_edit()?;
         self.try_close_sketch()?;
         let bodies = self.visible_with_keys(&self.body_clipboard);
         if bodies.is_empty() {

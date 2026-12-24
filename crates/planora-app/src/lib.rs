@@ -47,6 +47,7 @@ pub mod drawing_browser;
 pub mod drawing_dialog;
 pub mod drawing_state;
 pub mod drawing_view;
+mod edit_leave;
 pub mod exit;
 pub mod export_dialog;
 pub mod extrude_dialog;

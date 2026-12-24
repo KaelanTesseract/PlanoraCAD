@@ -174,6 +174,12 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
     {
         return MenuRequest::None;
     }
+    if crate::command_catalog::inserts_step(a)
+        && let Some(why) = ws.active_tab().state.insert_lock()
+    {
+        hint(&mut ws.active_tab_mut().state, &why);
+        return MenuRequest::None;
+    }
     // Das Öffnen der Rückmeldung ist kein Arbeitsschritt (das Menü legt auch keinen ab).
     if a == Action::FeedbackOpen {
         return MenuRequest::Feedback;
@@ -297,7 +303,10 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 return MenuRequest::None;
             }
             // Fehler (offene Skizze nicht schließbar, gesperrte Vorauswahl) stehen in `message`.
-            match ws.active_tab_mut().state.start_create_sketch() {
+            let tab = ws.active_tab_mut();
+            let started = tab.state.start_create_sketch();
+            tab.close_left_edit();
+            match started {
                 // Mit Vorauswahl: die Skizze ist schon da.
                 Ok(Some(_)) => ws.last_command.remember(a),
                 // Wahlmodus: gemerkt, sobald er eine Skizze angelegt hat ([`observe`]).
@@ -965,9 +974,6 @@ fn toggle_visibility(state: &mut AppState) {
 
 /// Körper kopieren, einfügen oder entfernen (TP 9); geht es nicht, steht der Grund als Hinweis da.
 fn body_action(ws: &mut Workspace, a: Action) {
-    if a == Action::RemoveBody {
-        ws.active_tab_mut().cancel_move_edit();
-    }
     let ready = crate::command_catalog::availability(ws, a);
     let state = &mut ws.active_tab_mut().state;
     if let Err(why) = ready {
@@ -983,6 +989,7 @@ fn body_action(ws: &mut Workspace, a: Action) {
         Action::BodyPaste => app::paste_bodies(ws),
         _ => {
             let _ = state.remove_bodies();
+            ws.active_tab_mut().close_left_edit();
         }
     }
 }

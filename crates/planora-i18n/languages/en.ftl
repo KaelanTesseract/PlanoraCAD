@@ -5566,6 +5566,7 @@ action-scale = Scale
 action-body-copy = Copy
 action-body-paste = Paste
 action-remove-body = Remove
+edit-left-bodies-gone = No longer present at the end of the timeline: { $names }.
 body-paste-gone = The copied bodies no longer exist.
 action-command-box = Design Shortcuts
 action-sketch-command-box = Sketch Shortcuts

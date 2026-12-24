@@ -19,7 +19,7 @@ use planora_app::plugins::{self, Plugins};
 use planora_app::state::*;
 use planora_app::workspace::{SaveOutcome, Workspace};
 use planora_app::{fonts, theme};
-use planora_feature::{FeatureId, FeatureStatus, SketchPlane};
+use planora_feature::{FeatureId, FeatureKind, FeatureStatus, SketchPlane};
 use planora_math::{DVec2, DVec3};
 use planora_plugin_host::package::Package;
 use planora_plugin_host::places::{self as plugin_places, Places};
@@ -223,14 +223,20 @@ fn speichern_waehrend_der_bearbeitung_schreibt_m0() {
 
 #[test]
 fn rueckkehr_auf_m0_bleibt_in_der_liste() {
-    // Eingefügt vor m0: zählt mit, der neue Schritt ist danach aktiv.
+    // Eingefügt vor m0 (das darf nur noch der Besitzer eines Plug-in-Körpers, siehe
+    // `insert_place`): zählt mit, der neue Schritt ist danach aktiv.
     let mut s = AppState::new();
     let ids: Vec<FeatureId> = (0..4)
         .map(|i| s.create_box(DVec3::splat(10.0 + i as f64)).unwrap())
         .collect();
     s.begin_edit_marker(ids[1]).unwrap();
     assert_eq!(s.document.marker(), 2);
-    let new = s.create_box(DVec3::splat(5.0)).unwrap();
+    let kind = FeatureKind::Box {
+        size: DVec3::splat(5.0),
+        origin: DVec3::ZERO,
+    };
+    let new = s.document.add_feature("Zusatz", kind).unwrap();
+    s.refresh();
     assert_eq!(
         s.document.index_of(new),
         Some(2),

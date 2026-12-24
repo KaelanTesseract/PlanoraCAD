@@ -256,6 +256,8 @@ mod import_dialog;
 mod insert_canvas;
 #[path = "insert_dxf.rs"]
 mod insert_dxf;
+#[path = "insert_place.rs"]
+mod insert_place;
 #[path = "insert_svg.rs"]
 mod insert_svg;
 #[path = "install_mode.rs"]

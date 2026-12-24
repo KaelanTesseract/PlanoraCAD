@@ -1357,7 +1357,7 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
     let frame = bar_frame(dark, shell::BOTTOM_H);
     let inner = inner_size(&frame, rects.bottom.size());
     let margin = frame.total_margin().sum().x;
-    let lock = edit_lock(&app.ws);
+    let lock = edit_lock(&app.ws).or_else(|| app.ws.active_tab().state.insert_lock());
     let boolean_blocked = app.ws.active_tab().state.boolean_blocked();
     let blend_blocked = app.ws.active_tab().state.blend_blocked();
     let shell_blocked = app.ws.active_tab().state.shell_blocked();

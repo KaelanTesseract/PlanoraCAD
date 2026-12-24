@@ -1056,6 +1056,7 @@ impl AppState {
     /// Skaliert die Körper in einem neuen Schritt „Maßstab“ und wählt das Ergebnis. Bei einem
     /// Fehler bleibt das Dokument unverändert.
     fn add_scale(&mut self, scale: BodyScale, formulas: Formulas) -> Result<Vec<BodyRef>, String> {
+        self.leave_edit()?;
         self.try_close_sketch()?;
         let before = self.document.snapshot();
         let label = tr!("feature-label-scale");

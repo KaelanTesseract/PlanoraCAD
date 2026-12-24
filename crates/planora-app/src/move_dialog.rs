@@ -1513,10 +1513,11 @@ impl AppState {
         copy: bool,
         motion: Option<(Motion, Formulas)>,
     ) -> Result<Vec<BodyRef>, String> {
+        let bodies = self.leave_edit_with(bodies)?;
         self.try_close_sketch()?;
         let before = self.document.snapshot();
         let moved = motion.as_ref().map(|(m, _)| m.label());
-        match self.add_copy_and_move(bodies, copy, motion) {
+        match self.add_copy_and_move(&bodies, copy, motion) {
             Ok(done) => {
                 if copy {
                     self.count_name(&tr!("feature-label-copy-bodies"));

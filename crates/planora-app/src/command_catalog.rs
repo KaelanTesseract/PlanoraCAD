@@ -92,6 +92,42 @@ pub fn searchable(area: Area) -> impl Iterator<Item = Action> {
         .filter(move |a| entry(*a).is_some_and(|e| e.searchable && e.areas.contains(&area)))
 }
 
+/// Fügt `a` (selbst oder über sein Fenster) einen Schritt in die Zeitleiste ein? Solche Befehle
+/// warten, solange ein Plug-in einen Körper bearbeitet ([`crate::state::AppState::insert_lock`]).
+/// „Löschen“ zählt nicht: Es fügt nur bei einer von mehreren Kopien etwas ein und prüft das selbst.
+pub(crate) fn inserts_step(a: Action) -> bool {
+    use Action as A;
+    matches!(
+        a,
+        A::CreateSketch
+            | A::ExtrudeSketch
+            | A::RevolveSketch
+            | A::CreateBox
+            | A::CreateCylinder
+            | A::CreateSphere
+            | A::CreateCone
+            | A::Fillet
+            | A::Chamfer
+            | A::Shell
+            | A::BooleanUnion
+            | A::BooleanSubtract
+            | A::BooleanIntersect
+            | A::MoveCopy
+            | A::Align
+            | A::Scale
+            | A::BodyPaste
+            | A::RemoveBody
+            | A::Ucs
+            | A::ImportMesh
+            | A::ImportStep
+            | A::InsertDxf
+            | A::InsertSvg
+            | A::InsertCanvas
+    ) || crate::plane_dialog::PlaneCommand::for_action(a).is_some()
+        || crate::axis_info::AxisCommand::for_action(a).is_some()
+        || crate::point_info::PointCommand::for_action(a).is_some()
+}
+
 /// Geht `a` jetzt? `Err` trägt den Grund in der Sprache der Oberfläche (Tooltip am grauen
 /// Eintrag). Die Menüs fragen dieselbe Prüfung, wo sie für denselben Befehl eine eigene hatten.
 pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
@@ -102,6 +138,12 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
     let area = current_area(state);
     let in_drawing = matches!(area, Area::Drawing | Area::Canvas);
     let not_in_drawing = || Err(tr!("catalog-not-in-drawing"));
+    if !read_only
+        && inserts_step(a)
+        && let Some(why) = state.insert_lock()
+    {
+        return Err(why);
+    }
     match a {
         // Wirkung kommt mit späteren Aufgaben oder Teilprojekten.
         Action::PressPull | Action::Hole => Err(tr!("catalog-not-yet")),

@@ -5547,6 +5547,7 @@ action-scale = Maßstab
 action-body-copy = Kopieren
 action-body-paste = Einfügen
 action-remove-body = Entfernen
+edit-left-bodies-gone = Am Ende des Verlaufs gibt es nicht mehr: { $names }.
 body-paste-gone = Die kopierten Körper gibt es nicht mehr.
 action-command-box = Konstruktion-Verknüpfungen
 action-sketch-command-box = Skizze-Verknüpfungen

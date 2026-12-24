@@ -2342,7 +2342,7 @@ pub fn show_windows(
 pub(crate) fn open_import(ws: &mut Workspace) {
     let dir = ws.exchange_dir.clone().unwrap_or_else(default_dir);
     let tab = ws.active_tab_mut();
-    if tab.read_only || tab.state.try_close_sketch().is_err() {
+    if tab.read_only || !tab.start_insert() || tab.state.try_close_sketch().is_err() {
         return;
     }
     tab.state.cancel_pending_pick();
@@ -2356,7 +2356,7 @@ pub(crate) fn open_import(ws: &mut Workspace) {
 pub(crate) fn open_step_import(ws: &mut Workspace) {
     let dir = ws.exchange_dir.clone().unwrap_or_else(default_dir);
     let tab = ws.active_tab_mut();
-    if tab.read_only || tab.state.try_close_sketch().is_err() {
+    if tab.read_only || !tab.start_insert() || tab.state.try_close_sketch().is_err() {
         return;
     }
     tab.state.cancel_pending_pick();
@@ -2373,6 +2373,10 @@ pub(crate) fn open_insert_dxf(ws: &mut Workspace) {
     let tab = ws.active_tab_mut();
     // Schon offen (etwa die Taste noch einmal): das Fenster bleibt, wie es ist.
     if tab.read_only || tab.dxf_dialog.is_some() {
+        return;
+    }
+    // Die bearbeitete Skizze bleibt offen: In sie wird eingefügt, kein neuer Schritt entsteht.
+    if tab.state.open_sketch_id().is_none() && !tab.start_insert() {
         return;
     }
     // Wie beim Ebenen-Fenster: andere Befehlsfenster schließen.
@@ -2400,6 +2404,10 @@ pub(crate) fn open_insert_svg(ws: &mut Workspace) {
     let dir = ws.exchange_dir.clone().unwrap_or_else(default_dir);
     let tab = ws.active_tab_mut();
     if tab.read_only || tab.svg_dialog.is_some() {
+        return;
+    }
+    // Wie bei „DXF einfügen“.
+    if tab.state.open_sketch_id().is_none() && !tab.start_insert() {
         return;
     }
     tab.feature_dialog = None;
@@ -2430,6 +2438,9 @@ pub(crate) fn open_insert_canvas(ws: &mut Workspace) {
     }
     if let Some(why) = tab.state.canvas_lock() {
         tab.state.message = Some(why);
+        return;
+    }
+    if !tab.start_insert() {
         return;
     }
     tab.feature_dialog = None;
@@ -2973,6 +2984,10 @@ pub fn create_blocked(ws: &Workspace, kind: CreateKind) -> Option<String> {
 /// Skizze offen und der Dialog entfällt.
 pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
     let tab = ws.active_tab_mut();
+    // Eine offene Skizze endet weiter unten: „Extrudieren“ und „Drehen“ nehmen sie als Ziel.
+    if tab.state.open_sketch_id().is_none() && !tab.start_insert() {
+        return;
+    }
     let dialog = match kind {
         CreateKind::Box => CreateDialog::Box {
             x: 40.0,
@@ -2989,7 +3004,6 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
             height: 40.0,
         },
         CreateKind::Extrusion | CreateKind::Revolution => {
-            tab.cancel_move_edit();
             let picked = extrude_pick(&tab.state)
                 .filter(|(_, p)| kind == CreateKind::Extrusion || matches!(p, Pick::Face(_)));
             let Some(i) = picked.map_or_else(|| sketch_target(&tab.state), |(sk, _)| Some(sk))
@@ -3020,22 +3034,6 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
             if tab.dialog.as_ref().is_some_and(CreateDialog::picks_in_view) {
                 crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
             }
-            // Das Fenster liest den ganzen Verlauf: Lief eine Bearbeitung, zählt die Wahl neu, denn
-            // die Körper liegen jetzt an anderen Stellen der Liste.
-            let (i, picked) = if tab.state.edit_marker.is_some() {
-                tab.settle_edit_marker();
-                let picked = extrude_pick(&tab.state)
-                    .filter(|(_, p)| kind == CreateKind::Extrusion || matches!(p, Pick::Face(_)));
-                let target = picked.map_or_else(|| sketch_target(&tab.state), |(sk, _)| Some(sk));
-                let Some(i) = target else {
-                    // Der gewählte Körper ist am Ende des Verlaufs in einem anderen aufgegangen.
-                    tab.state.info = Some(tr!("menu-create-need-sketch"));
-                    return;
-                };
-                (i, picked)
-            } else {
-                (i, picked)
-            };
             tab.dialog = Some(if kind == CreateKind::Revolution {
                 if picked.is_none() && tab.state.selected_feature == Some(i) {
                     CreateDialog::revolve_whole_sketch(&tab.state, i)
@@ -3071,7 +3069,7 @@ pub fn open_boolean(ws: &mut Workspace, op: BoolOp) {
 
 fn open_boolean_inner(ws: &mut Workspace, op: BoolOp) {
     let tab = ws.active_tab_mut();
-    if tab.state.try_close_sketch().is_ok() {
+    if tab.start_insert() && tab.state.try_close_sketch().is_ok() {
         tab.state.cancel_pending_pick();
         close_view_forms(tab);
         tab.boolean_dialog = Some(BooleanDialog::with_op(&tab.state, op));
@@ -3081,7 +3079,7 @@ fn open_boolean_inner(ws: &mut Workspace, op: BoolOp) {
 /// Öffnet den Dialog Verrunden (`chamfer == false`) oder Fase.
 pub fn open_blend(ws: &mut Workspace, chamfer: bool) {
     let tab = ws.active_tab_mut();
-    if tab.state.try_close_sketch().is_ok() {
+    if tab.start_insert() && tab.state.try_close_sketch().is_ok() {
         // Nur ein Fenster wählt in der Ansicht: ein offenes Ebenen-Fenster schließt, ebenso
         // der Wahlmodus „Skizzenebene neu festlegen“.
         tab.close_construct_dialog();
@@ -3123,8 +3121,7 @@ pub(crate) fn close_view_forms(tab: &mut crate::workspace::DocTab) {
 /// das tun, enden vorher ohne Rest.
 pub fn open_shell(ws: &mut Workspace) {
     let tab = ws.active_tab_mut();
-    tab.cancel_move_edit();
-    if tab.state.try_close_sketch().is_err() {
+    if !tab.start_insert() || tab.state.try_close_sketch().is_err() {
         return;
     }
     tab.close_construct_dialog();
@@ -3138,8 +3135,6 @@ pub fn open_shell(ws: &mut Workspace) {
     tab.state.cancel_pending_pick();
     close_view_forms(tab);
     tab.state.plane_pick = None;
-    // Wie in `make_room_for_construct`.
-    tab.settle_edit_marker();
     let form = crate::shell_dialog::ShellForm::new_create(&mut tab.state);
     tab.dialog = Some(CreateDialog::Shell(Box::new(form)));
 }
@@ -3167,7 +3162,6 @@ pub fn open_ucs(ws: &mut Workspace) {
 /// [`open_construct`].
 pub fn open_move(ws: &mut Workspace) {
     let tab = ws.active_tab_mut();
-    tab.cancel_move_edit();
     if make_room_for_construct(tab) {
         tab.state.move_dialog = Some(MoveDialog::new(&tab.state));
     }
@@ -3177,7 +3171,6 @@ pub fn open_move(ws: &mut Workspace) {
 /// Kante oder Ecke füllt „Von“.
 pub fn open_align(ws: &mut Workspace) {
     let tab = ws.active_tab_mut();
-    tab.cancel_move_edit();
     if make_room_for_construct(tab) {
         tab.state.align_dialog = Some(AlignDialog::new(&tab.state));
     }
@@ -3186,7 +3179,6 @@ pub fn open_align(ws: &mut Workspace) {
 /// Öffnet das Fenster „Maßstab“ (TP 9) mit den gewählten Körpern, wie [`open_construct`].
 pub fn open_scale(ws: &mut Workspace) {
     let tab = ws.active_tab_mut();
-    tab.cancel_move_edit();
     if make_room_for_construct(tab) {
         tab.state.scale_dialog = Some(ScaleDialog::new(&tab.state));
     }
@@ -3199,9 +3191,6 @@ pub fn paste_bodies(ws: &mut Workspace) {
     if tab.state.body_clipboard.is_empty() {
         return;
     }
-    tab.cancel_move_edit();
-    // Jedes Bearbeiten-Fenster zeigt den Stand vor seinem Schritt. Erst zurück ans Ende des
-    // Verlaufs, dann einfügen: Die Kopien kommen hinter den letzten Schritt.
     if !make_room_for_construct(tab) {
         return;
     }
@@ -3214,10 +3203,11 @@ pub fn paste_bodies(ws: &mut Workspace) {
     }
 }
 
-/// Beendet eine offene Skizze und schließt die Fenster, die in der Ansicht wählen; `false`, wenn
-/// sich die Skizze nicht beenden lässt (dann bleibt alles, wie es ist).
+/// Beendet eine Bearbeitung ([`crate::workspace::DocTab::start_insert`]) und eine offene Skizze
+/// und schließt die Fenster, die in der Ansicht wählen; `false`, wenn das nicht geht (dann bleibt
+/// alles, wie es ist).
 fn make_room_for_construct(tab: &mut crate::workspace::DocTab) -> bool {
-    if tab.state.try_close_sketch().is_err() {
+    if !tab.start_insert() || tab.state.try_close_sketch().is_err() {
         return false;
     }
     close_view_forms(tab);
@@ -3226,9 +3216,6 @@ fn make_room_for_construct(tab: &mut crate::workspace::DocTab) -> bool {
     tab.state.cancel_pending_pick();
     tab.close_insert_dialogs();
     tab.close_construct_dialog();
-    // Das neue Fenster entsteht mit dem ganzen Verlauf, nicht mit dem Stand vor dem Schritt, den
-    // ein geschlossenes Fenster bearbeitet hat.
-    tab.settle_edit_marker();
     true
 }
 
@@ -4445,14 +4432,18 @@ impl eframe::App for PlanoraApp {
         // Die Felder (Tab-Leiste, Menü) können den aktiven Tab gewechselt haben; ab hier gilt der
         // aktive Tab dieses Bilds. (Das Fenster Projekte öffnet Dokumente erst weiter unten.)
         let tab = self.ws.active_tab_mut();
+        // Der Baum kann eine Bearbeitung beendet haben; ihre Fenster schließen, bevor sie sich
+        // noch einmal zeigen.
+        tab.close_left_edit();
         if tab.state.sketch_request.is_some() {
-            // Wie beim Menüeintrag schließen die anderen Fenster, die in der Ansicht wählen.
-            tab.cancel_move_edit();
-            close_view_forms(tab);
-            tab.close_construct_dialog();
-            tab.close_blend_dialog();
-            // Wie in `make_room_for_construct`.
-            tab.settle_edit_marker();
+            if tab.start_insert() {
+                // Wie beim Menüeintrag schließen die anderen Fenster, die in der Ansicht wählen.
+                close_view_forms(tab);
+                tab.close_construct_dialog();
+                tab.close_blend_dialog();
+            } else {
+                tab.state.sketch_request = None;
+            }
         }
         if let Some(dialog) = dialog_for_request(&mut tab.state) {
             tab.dialog = Some(dialog);

@@ -624,6 +624,7 @@ impl DocTab {
     /// Anfang jedes Beobachtens des Verlaufs, also am Ende jedes Bilds. Plug-in-Körper enden über
     /// [`crate::plugin_bodies::settle_edits`].
     pub fn settle_edit_marker(&mut self) {
+        self.close_left_edit();
         let Some(e) = self.state.edit_marker else {
             return;
         };
@@ -1196,21 +1197,6 @@ impl DocTab {
         }
     }
 
-    /// Bricht das Bearbeiten eines Schritts „Verschieben“, „Ausrichten“ oder „Maßstab“ ab, bevor
-    /// ein Befehl mit den Körpern arbeitet: Solange es läuft, zeigt das Dokument den Stand vor dem
-    /// Schritt.
-    pub fn cancel_move_edit(&mut self) {
-        if let Some(id) = self.state.editing_body_step() {
-            let chosen = self.state.selected_body_refs();
-            self.close_construct_dialog();
-            self.state.end_edit_of(id);
-            // Dieselben Körper bleiben gewählt, jetzt in ihrem Stand nach dem Schritt.
-            let ends = self.state.document.body_ends();
-            let chosen: Vec<_> = chosen.into_iter().map(|r| ends.end(r)).collect();
-            self.state.choose_bodies(&chosen);
-        }
-    }
-
     /// Schließt das Fenster „Verrunden“/„Fase“ samt Kantenmarkierung (ein Ebenen-Fenster
     /// übernimmt die Klicks in der Ansicht; beide gleichzeitig gibt es nicht).
     pub fn close_blend_dialog(&mut self) {
@@ -1279,11 +1265,13 @@ impl DocTab {
     /// Wie [`Self::open_edit`]; `dir` ist der zuletzt benutzte Ordner der Austauschfenster
     /// (wie beim Einfügen), sonst der Standardordner.
     pub fn open_edit_in(&mut self, id: FeatureId, dir: Option<std::path::PathBuf>) {
+        self.close_left_edit();
         let open = self.feature_dialog.as_ref();
         if open.is_some_and(|d| d.picks_profiles() && d.feature() == id) {
             // Das Fenster dieses Schritts ist schon offen: Es behält seine Eingaben und den Marker.
             return;
         }
+        self.close_create_windows();
         if self.state.is_canvas(id) {
             // „Leinwand bearbeiten“: gesperrt, solange eine Skizze offen ist.
             if let Some(why) = self.state.canvas_lock() {

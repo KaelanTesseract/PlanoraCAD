@@ -268,6 +268,7 @@ pub fn apply_delete(state: &mut AppState, plan: &DeletePlan) -> Result<(), Strin
         state.pending_delete = None;
         return state.fail(tr!("tree-feature-gone"));
     }
+    leave_edit_to_delete(state, &[])?;
     if let Err(e) = state.end_sketch_before_delete(plan.target) {
         state.pending_delete = None;
         return Err(e);
@@ -319,7 +320,17 @@ fn delete_parts(
 /// eines Schritts wird nur entfernt ([`crate::body_delete`]). Mit einer gemeinsamen Rückfrage,
 /// wenn etwas davon abhängt.
 pub fn request_delete_bodies(state: &mut AppState, bodies: &[BodyRef]) {
-    let parts = crate::body_delete::split(state, bodies);
+    let Ok(bodies) = leave_edit_to_delete(state, bodies) else {
+        return;
+    };
+    let parts = crate::body_delete::split(state, &bodies);
+    if !parts.remove.is_empty()
+        && let Some(why) = state.insert_lock()
+    {
+        // Das Entfernen einer Kopie ist ein neuer Schritt.
+        state.message = Some(why);
+        return;
+    }
     if parts.remove.is_empty() {
         request_delete_many(state, &parts.steps);
     } else if parts.steps.is_empty() {
@@ -328,6 +339,25 @@ pub fn request_delete_bodies(state: &mut AppState, bodies: &[BodyRef]) {
     } else {
         request_delete_with(state, &parts.steps, &parts.remove);
     }
+}
+
+/// Löschen beendet eine Bearbeitung wie jeder andere Befehl ([`AppState::leave_edit`]) und
+/// liefert `bodies` in ihrem Stand danach. Eine offene Skizze endet erst, wenn feststeht, ob sie
+/// mit gelöscht wird; ein Plug-in behält seine Bearbeitung.
+fn leave_edit_to_delete(state: &mut AppState, bodies: &[BodyRef]) -> Result<Vec<BodyRef>, String> {
+    if state.open_sketch_id().is_some() || state.insert_lock().is_some() {
+        return Ok(bodies.to_vec());
+    }
+    state.leave_edit_with(bodies)
+}
+
+/// „Entfernen“ im Kontextmenü einer Körperzeile, für die Körper an den Stellen `bodies`.
+#[doc(hidden)]
+pub fn remove_rows(state: &mut AppState, bodies: Vec<usize>) {
+    state.set_body_selection(bodies);
+    state.message = None;
+    // Einen Fehler zeigt die Statuszeile (`message`).
+    let _ = state.remove_bodies();
 }
 
 /// „Löschen“ für mehrere Schritte: wie [`request_delete`], mit einer gemeinsamen Rückfrage.
@@ -343,6 +373,9 @@ pub fn request_delete_many(state: &mut AppState, ids: &[FeatureId]) {
 }
 
 fn request_delete_with(state: &mut AppState, ids: &[FeatureId], remove: &[BodyRef]) {
+    if leave_edit_to_delete(state, &[]).is_err() {
+        return;
+    }
     let plan = delete_plan_with(state, ids, remove);
     state.message = None;
     // Eine offene Skizze, die mit gelöscht wird, bleibt offen; sonst wird sie genau einmal
@@ -407,7 +440,7 @@ pub fn toggle_suppress_many(state: &mut AppState, ids: &[FeatureId]) -> Result<(
 /// Kantenkopien aus ihrem Entwurf als Folgen erscheinen), plant das Löschen und löscht sofort,
 /// wenn es keine Folgen gibt; sonst steht die Rückfrage in `pending_delete`.
 pub fn request_delete(state: &mut AppState, id: FeatureId) {
-    if state.document.feature(id).is_none() {
+    if state.document.feature(id).is_none() || leave_edit_to_delete(state, &[]).is_err() {
         return;
     }
     state.message = None;
@@ -4531,11 +4564,7 @@ fn run(state: &mut AppState, action: Action) {
         Action::Revolve(id) => state.request_sketch_dialog(SketchRequest::Revolve(id)),
         Action::Delete(id) => request_delete(state, id),
         Action::DeleteBody(r) => request_delete_bodies(state, &[r]),
-        Action::RemoveBodies(bodies) => {
-            state.set_body_selection(bodies);
-            state.message = None;
-            let _ = state.remove_bodies();
-        }
+        Action::RemoveBodies(bodies) => remove_rows(state, bodies),
         Action::MoveBodies(bodies) => {
             state.set_body_selection(bodies);
             state.move_request = true;

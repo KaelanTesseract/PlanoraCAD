@@ -504,6 +504,9 @@ pub struct AppState {
     /// Vorübergehender Markersprung beim Bearbeiten eines Schritts (Spec §4.10, wie Fusion):
     /// gesetzt von [`AppState::begin_edit_marker`], beendet von [`AppState::end_edit_marker`].
     pub edit_marker: Option<EditMarker>,
+    /// Ein Befehl hat eine Bearbeitung beendet ([`AppState::leave_edit`]); der Tab schließt noch
+    /// ihre Fenster.
+    pub(crate) edit_left: bool,
     /// Bild des Dokuments vor dem Öffnen der Bearbeitung (echter Marker `m0`) und Bild gleich
     /// nach dem Sprung (Marker `m0`, mit allem, was das Nachrechnen der übersprungenen Schritte
     /// in die Definitionen zurückschreibt). Gleicht das Dokument beim Ende noch dem zweiten,
@@ -1771,6 +1774,7 @@ impl AppState {
             edit_request: None,
             plugin_edit_requests: Vec::new(),
             edit_marker: None,
+            edit_left: false,
             edit_before: None,
             marked_edges: Vec::new(),
             plugin_highlight: Vec::new(),
@@ -3356,6 +3360,7 @@ impl AppState {
         kind: FeatureKind,
         formulas: Formulas,
     ) -> Result<FeatureId, String> {
+        self.leave_edit()?;
         let label = base_name.map_or_else(|| kind.label(), str::to_string);
         let name = self.next_name(&label);
         match self
@@ -3620,6 +3625,7 @@ impl AppState {
         kind: FeatureKind,
         formulas: Formulas,
     ) -> Result<FeatureId, String> {
+        self.leave_edit()?;
         // Steht der Marker vor dem Ende, hängt das Einfügen spätere Verbraucher auf den neuen
         // Schritt um (Spec §4.3). Löschen wäre dann keine Umkehr mehr: Es nähme die umgehängten
         // Verbraucher als Abhängige mit. Bei einem Fehlschlag kommt darum das Bild von vorher
@@ -3708,6 +3714,9 @@ impl AppState {
         if self.is_mesh(index) {
             return self.move_mesh_body(r, delta);
         }
+        let Some(r) = self.leave_edit_with(&[r])?.pop() else {
+            return self.fail(tr!("state-body-invisible"));
+        };
         // Beim Übernehmen des Entwurfs kann sich die Körperliste ändern (etwa wenn eine
         // Extrusion der Skizze danach fehlschlägt): den Körper über seinen Verweis neu suchen.
         self.try_close_sketch()?;
@@ -6285,6 +6294,7 @@ impl AppState {
     /// geschlossen; scheitert das oder ist die Vorauswahl gesperrt, kommt der Grund zurück (auch
     /// in `message`) und es gibt keinen Wahlmodus.
     pub fn start_create_sketch(&mut self) -> Result<Option<FeatureId>, String> {
+        self.leave_edit()?;
         self.try_close_sketch()?;
         self.message = None;
         let origin = self.selected_origin_plane();
@@ -9834,6 +9844,7 @@ impl AppState {
         mesh: Arc<ExchangeMesh>,
         unit_scale: f64,
     ) -> Result<FeatureId, String> {
+        self.leave_edit()?;
         self.try_close_sketch()?;
         let trimmed = name.trim();
         let label = mesh_label();
@@ -10074,6 +10085,7 @@ impl AppState {
         &mut self,
         bodies: Vec<(String, Arc<StepShape>)>,
     ) -> Result<Vec<FeatureId>, String> {
+        self.leave_edit()?;
         self.try_close_sketch()?;
         if bodies.is_empty() {
             return Ok(Vec::new());

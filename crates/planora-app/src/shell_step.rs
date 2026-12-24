@@ -30,6 +30,7 @@ impl AppState {
     /// Legt eine Schale an: ein Rückgängig-Schritt, die Körper behalten Platz und Namen. Lässt
     /// sie sich nicht rechnen, bleibt das Dokument unverändert, die Meldung steht in `message`.
     pub fn add_shell(&mut self, step: ShellStep) -> Result<FeatureId, String> {
+        self.leave_edit()?;
         self.try_close_sketch()?;
         let kind = step.kind();
         let id = self.add_checked_with(&kind.label(), kind, step.formulas)?;
