@@ -1,0 +1,304 @@
+//! Fenster, die auf Klicks in der Ansicht oder auf die Auswahl hören, gibt es nur einzeln: Jedes
+//! schließt beim Öffnen jedes andere, beim Anlegen wie beim Bearbeiten und ohne Rückgängig-Schritt.
+
+mod common;
+
+use eframe::App as _;
+use egui::{Pos2, Rect, vec2};
+use planora_app::app::PlanoraApp;
+use planora_app::browser;
+use planora_app::commands::{self, Origin};
+use planora_app::create_dialog::CreateDialog;
+use planora_app::feature_dialog::FeatureDialog;
+use planora_app::keymap::Action;
+use planora_app::state::{AppState, SketchRequest};
+use planora_app::workspace::{DocTab, Workspace};
+use planora_app::{fonts, theme};
+use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature, PointRef};
+use planora_feature::ucs::UcsFeature;
+use planora_feature::*;
+use planora_math::{DVec2, DVec3, Tolerance};
+use planora_project::config::Config;
+
+struct Rig {
+    ctx: egui::Context,
+    app: PlanoraApp,
+    time: f64,
+}
+
+impl Rig {
+    fn new(w: Workspace) -> Rig {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts::definitions());
+        theme::apply(&ctx, true);
+        PlanoraApp::setup_context(&ctx);
+        let app = PlanoraApp::for_tests(w);
+        let mut rig = Rig {
+            ctx,
+            app,
+            time: 0.0,
+        };
+        rig.settle(3);
+        rig
+    }
+
+    fn tab(&mut self) -> &mut DocTab {
+        self.app.ws_mut().active_tab_mut()
+    }
+
+    fn st(&mut self) -> &mut AppState {
+        &mut self.tab().state
+    }
+
+    /// Zeichnet `frames` Bilder.
+    fn settle(&mut self, frames: usize) {
+        for _ in 0..frames {
+            self.time += 1.0 / 60.0;
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+                time: Some(self.time),
+                ..Default::default()
+            };
+            let mut f = eframe::Frame::_new_kittest();
+            let app = &mut self.app;
+            let out = self.ctx.run_ui(raw, |ui| app.ui(ui, &mut f));
+            out.drop_without_applying_deltas();
+        }
+    }
+
+    fn undo_len(&mut self) -> usize {
+        self.tab().history().undo_len()
+    }
+
+    /// Die offenen Fenster, die in der Ansicht wählen.
+    fn open(&mut self) -> Vec<&'static str> {
+        let tab = self.tab();
+        let s = &tab.state;
+        let creating = |f: fn(&CreateDialog) -> bool| tab.dialog.as_ref().is_some_and(f);
+        let editing = tab.feature_dialog.as_ref();
+        [
+            ("Verschieben", s.move_dialog.is_some()),
+            ("Ausrichten", s.align_dialog.is_some()),
+            ("Verrunden", tab.blend_dialog.is_some()),
+            ("Konstruktion", tab.construct_dialog.is_some()),
+            ("BKS", tab.ucs_dialog.is_some()),
+            ("Messen", tab.measure_dialog.is_some()),
+            ("Anlegen", creating(CreateDialog::picks_in_view)),
+            (
+                "Bearbeiten",
+                editing.is_some_and(FeatureDialog::picks_profiles),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(name, open)| open.then_some(name))
+        .collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Way {
+    New(Action),
+    /// Kontextmenü einer Skizze im Baum.
+    Request(SketchRequest),
+    Edit(FeatureId),
+}
+
+struct Parts {
+    sketch: FeatureId,
+    /// Körper B; die Schale gehört nur zu A.
+    b: BodyRef,
+    shell: FeatureId,
+    ways: Vec<(&'static str, Way)>,
+}
+
+fn setup() -> (Rig, Parts) {
+    let mut w = Workspace::new(None, Config::default());
+    let s = &mut w.active_tab_mut().state;
+    let block = |s: &mut AppState, name: &str, x: f64| {
+        let kind = FeatureKind::Box {
+            size: DVec3::new(40.0, 30.0, 20.0),
+            origin: DVec3::new(x, 0.0, 0.0),
+        };
+        let feature = s.document.add_feature(name, kind).unwrap();
+        BodyRef { feature, index: 0 }
+    };
+    let [a, b, c, e] =
+        [("A", 0.0), ("B", 100.0), ("C", 200.0), ("D", 300.0)].map(|(name, x)| block(s, name, x));
+    let xy = SketchPlane::Standard(StandardPlane::XY);
+    let sketch = s.add_sketch(xy).unwrap();
+    s.open_sketch(sketch).unwrap();
+    let (_, sk) = s.session_sketch_mut().unwrap();
+    sk.add_rectangle(DVec2::new(10.0, 100.0), DVec2::new(20.0, 110.0))
+        .unwrap();
+    let ends = [(0.0, 100.0), (0.0, 110.0)].map(|(x, y)| sk.add_point(x, y).unwrap());
+    let axis = sk.add_line(ends[0], ends[1]).unwrap();
+    s.close_sketch();
+    let extrude = s.extrude_sketch(sketch, 0, 5.0).unwrap();
+    let revolve = s.revolve_sketch(sketch, 0, axis).unwrap();
+    let solid = s.document.body(e).unwrap();
+    let (face, _) = solid.faces.iter().next().unwrap();
+    let from = AlignRef::Face(FaceRef::from_face(solid, face, &Tolerance::default()).unwrap());
+    let mut add = |name: &str, kind| s.document.add_feature(name, kind).unwrap();
+    let shell = add(
+        "Schale 1",
+        FeatureKind::Shell(ShellSpec {
+            targets: vec![ShellTarget {
+                body: a,
+                faces: vec![],
+            }],
+            tangent_chain: true,
+            kind: ShellKind::Sharp,
+            direction: ShellDirection::Inside,
+            inside: 2.0,
+            outside: 0.0,
+        }),
+    );
+    let mut moved = |name: &str, body, motion| {
+        let bodies = vec![body];
+        add(name, FeatureKind::MoveBodies(BodyMove { bodies, motion }))
+    };
+    let delta = DVec3::new(0.0, 0.0, 50.0);
+    let space = Space::Component;
+    let mv = moved("Verschieben 1", c, Motion::Translate { space, delta });
+    let align = moved(
+        "Ausrichten 1",
+        e,
+        Motion::Align {
+            from,
+            to: AlignRef::Point(PointRef::Origin),
+            flip: false,
+            quarter_turns: 0,
+        },
+    );
+    let plane = FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+        base: PlaneBase::Standard(StandardPlane::XY),
+        distance: 10.0,
+        to: None,
+    }));
+    let plane = add("Ebene 1", plane);
+    let ucs = FeatureKind::Ucs(UcsFeature::new(SnapRef::Point(PointRef::Origin)));
+    let ucs = add("BKS 1", ucs);
+    for f in s.document.features() {
+        assert_eq!(f.status, FeatureStatus::Ok, "{}", f.name);
+    }
+    s.refresh();
+    s.set_selection(None);
+    s.selected_body = None;
+    w.observe_history(false);
+    let ways = vec![
+        ("Verschieben", Way::New(Action::MoveCopy)),
+        ("Ausrichten", Way::New(Action::Align)),
+        ("Verrunden", Way::New(Action::Fillet)),
+        ("Konstruktion", Way::New(Action::PlaneOffset)),
+        ("BKS", Way::New(Action::Ucs)),
+        ("Messen", Way::New(Action::Measure)),
+        ("Anlegen", Way::New(Action::Shell)),
+        ("Anlegen", Way::New(Action::ExtrudeSketch)),
+        ("Anlegen", Way::New(Action::RevolveSketch)),
+        ("Anlegen", Way::Request(SketchRequest::Extrude(sketch))),
+        ("Anlegen", Way::Request(SketchRequest::Revolve(sketch))),
+        ("Verschieben", Way::Edit(mv)),
+        ("Ausrichten", Way::Edit(align)),
+        ("Bearbeiten", Way::Edit(shell)),
+        ("Bearbeiten", Way::Edit(extrude)),
+        ("Bearbeiten", Way::Edit(revolve)),
+        ("Konstruktion", Way::Edit(plane)),
+        ("BKS", Way::Edit(ucs)),
+    ];
+    let parts = Parts {
+        sketch,
+        b,
+        shell,
+        ways,
+    };
+    (Rig::new(w), parts)
+}
+
+fn go(rig: &mut Rig, sketch: FeatureId, way: Way, frames: usize) {
+    match way {
+        Way::New(a) => {
+            if matches!(a, Action::ExtrudeSketch | Action::RevolveSketch) {
+                rig.st().selected_feature = Some(sketch);
+            }
+            commands::run_action_from(rig.app.ws_mut(), a, Origin::Menu);
+        }
+        Way::Request(r) => rig.st().sketch_request = Some(r),
+        Way::Edit(id) => browser::open_editor(rig.st(), id),
+    }
+    rig.settle(frames);
+}
+
+/// Der Weg über den Baum öffnet dieselben Fenster und zählt deshalb nur als zweiter.
+#[test]
+fn a_window_for_a_new_step_is_closed_by_every_other() {
+    pairs(|a| matches!(a, Way::New(_)));
+}
+
+#[test]
+fn a_window_for_an_old_step_is_closed_by_every_other() {
+    pairs(|a| matches!(a, Way::Edit(_)));
+}
+
+/// Jedes Fenster schließt jedes andere, hier für die zuerst offenen mit `first`; danach ist das
+/// Dokument, wie es war.
+#[track_caller]
+fn pairs(first: impl Fn(Way) -> bool) {
+    let (mut rig, p) = setup();
+    let steps = rig.undo_len();
+    let before = rig.st().document.snapshot();
+    let mut wrong = Vec::new();
+    for (first, a) in p.ways.iter().filter(|(_, a)| first(*a)) {
+        for (second, b) in &p.ways {
+            go(&mut rig, p.sketch, *a, 1);
+            assert_eq!(rig.open(), [*first], "{a:?}");
+            go(&mut rig, p.sketch, *b, 2);
+            let open = rig.open();
+            if open != [*second] {
+                wrong.push(format!("{a:?} dann {b:?}: {open:?}"));
+            } else if let Way::Edit(id) = b {
+                let marker = rig.st().edit_marker.map(|e| e.step);
+                assert_eq!(marker, Some(*id), "{a:?} dann {b:?}");
+            }
+            let tab = rig.tab();
+            tab.close_blend_dialog();
+            tab.close_dialogs();
+            tab.measure_dialog = None;
+            tab.state.measure_pick = None;
+            tab.state.set_selection(None);
+            tab.state.selected_body = None;
+            tab.state.selected_feature = None;
+            rig.settle(1);
+            assert_eq!(rig.open(), [""; 0], "{a:?} dann {b:?}");
+            assert_eq!(rig.undo_len(), steps, "{a:?} dann {b:?}");
+            let same = rig.st().document.snapshot().same_content(&before);
+            assert!(same, "{a:?} dann {b:?}");
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// „Verschieben/Kopieren“ mit B wählt B in jedem Bild neu; die Schale von A darf B nicht aufnehmen.
+#[test]
+fn editing_a_shell_keeps_the_moved_body_out() {
+    let (mut rig, p) = setup();
+    let steps = rig.undo_len();
+    let j = rig.st().body_index(p.b);
+    assert!(j.is_some());
+    rig.st().select_single_body(j);
+    go(&mut rig, p.sketch, Way::New(Action::MoveCopy), 3);
+    let s = rig.st();
+    let mut d = s.move_dialog.take().expect("Fenster");
+    assert_eq!(d.bodies(), [p.b]);
+    d.set_text(s, FieldKey::X, "7");
+    s.move_dialog = Some(d);
+    rig.settle(1);
+    assert!(rig.st().move_preview.is_some());
+    go(&mut rig, p.sketch, Way::Edit(p.shell), 3);
+    assert!(rig.st().move_preview.is_none());
+    for _ in 0..2 {
+        rig.settle(1);
+        let d = rig.tab().feature_dialog.as_mut().expect("Schale");
+        assert_eq!(d.shell_form_mut().unwrap().pick_count(), 1);
+        assert_eq!(rig.undo_len(), steps);
+    }
+}

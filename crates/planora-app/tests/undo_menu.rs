@@ -550,12 +550,10 @@ fn menu_fits_and_themes() {
             .unwrap();
         assert_eq!(u.color, enabled.color, "Eintrag wie die anderen ({dark})");
         assert_ne!(r.color, u.color, "gesperrter Eintrag gedämpft ({dark})");
-        // Der unterste Eintrag des Menüs liegt ebenfalls im Bild.
-        let lowest = seen
-            .iter()
-            .filter(|s| s.rect.top() < 400.0 && s.rect.left() > u.rect.left() - 40.0)
-            .map(|s| s.rect.bottom())
-            .fold(0.0, f32::max);
-        assert!(lowest < SMALL.y, "Menü reicht aus dem Bild");
+        // „Zum Ende der Zeitleiste“ und der letzte Eintrag des Menüs liegen ebenfalls im Bild.
+        for text in ["Zum Ende der Zeitleiste", "Erscheinungsbild …"] {
+            let s = seen.iter().find(|s| s.text == text).expect(text);
+            assert!(screen.contains_rect(s.rect), "{text}: {:?}", s.rect);
+        }
     }
 }

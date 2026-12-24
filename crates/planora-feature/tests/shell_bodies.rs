@@ -208,3 +208,96 @@ fn a_shell_inserted_before_a_move_is_taken_along() {
     assert_eq!(step.bodies, [body(s, 1), body(s, 0)]);
     is(&d, body(m, 1), OPEN, DVec3::new(100.0, 50.0, 0.0));
 }
+
+/// B kommt nachträglich in die Schale und wieder heraus: Verschieben, Kopie und Entfernen dahinter
+/// bleiben bei ihrem Körper.
+#[test]
+fn later_body_steps_keep_a_body_taken_in_and_out() {
+    let mut d = Document::new();
+    let a = block(&mut d, "A", 0.0);
+    let b = block(&mut d, "B", 100.0);
+    let s = shell(&mut d, &[(a, true)]);
+    let at = DVec3::new(100.0, 50.0, 0.0);
+    let m = moved(&mut d, &[b], by(DVec3::new(0.0, 50.0, 0.0)));
+    let c = d.add_body_copy("Kopie", &[body(m, 0)]).unwrap();
+    let name = d.removal_name(body(m, 0));
+    let r = add(&mut d, &name, FeatureKind::RemoveBody { body: body(m, 0) });
+    let start = d.snapshot();
+    let edits = d.model_edit_count();
+    let bodies = |d: &Document, id| match &d.feature(id).unwrap().kind {
+        FeatureKind::MoveBodies(m) => m.bodies.clone(),
+        FeatureKind::CopyBodies(c) => c.bodies().collect(),
+        FeatureKind::RemoveBody { body } => vec![*body],
+        _ => unreachable!(),
+    };
+    let set = |d: &mut Document, with_b: bool| {
+        d.update(s, |k| {
+            let FeatureKind::Shell(spec) = k else {
+                unreachable!()
+            };
+            spec.targets.truncate(1);
+            if with_b {
+                spec.targets.push(ShellTarget {
+                    body: b,
+                    faces: vec![],
+                });
+            }
+        })
+        .unwrap();
+        for id in [s, m, c, r] {
+            ok(d, id);
+        }
+    };
+    set(&mut d, true);
+    assert_eq!(d.model_edit_count(), edits + 1, "ein Rückgängig-Schritt");
+    assert_eq!(bodies(&d, m), [body(s, 1)]);
+    assert_eq!(bodies(&d, c), [body(m, 0)]);
+    assert_eq!(bodies(&d, r), [body(m, 0)]);
+    is(&d, body(c, 0), 24000.0 - 36.0 * 26.0 * 16.0, at);
+    let left: Vec<_> = d.visible_bodies().iter().map(|b| b.body).collect();
+    assert_eq!(left, [body(s, 0), body(c, 0)]);
+
+    set(&mut d, false);
+    assert_eq!(bodies(&d, m), [b]);
+    is(&d, body(c, 0), 24000.0, at);
+    assert!(d.snapshot().same_content(&start), "wie vor dem Aufnehmen");
+}
+
+/// Ebenso, wenn Kopie und Entfernen den Körper selbst nennen.
+#[test]
+fn a_copy_and_a_removal_of_the_body_itself_follow_too() {
+    for remove in [false, true] {
+        let mut d = Document::new();
+        let a = block(&mut d, "A", 0.0);
+        let b = block(&mut d, "B", 100.0);
+        let s = shell(&mut d, &[(a, true)]);
+        let last = if remove {
+            let name = d.removal_name(b);
+            add(&mut d, &name, FeatureKind::RemoveBody { body: b })
+        } else {
+            d.add_body_copy("Kopie", &[b]).unwrap()
+        };
+        for (with_b, want) in [(true, body(s, 1)), (false, b)] {
+            d.update(s, |k| {
+                let FeatureKind::Shell(spec) = k else {
+                    unreachable!()
+                };
+                spec.targets.truncate(1);
+                if with_b {
+                    spec.targets.push(ShellTarget {
+                        body: b,
+                        faces: vec![],
+                    });
+                }
+            })
+            .unwrap();
+            ok(&d, last);
+            let got = match &d.feature(last).unwrap().kind {
+                FeatureKind::RemoveBody { body } => *body,
+                FeatureKind::CopyBodies(c) => c.bodies().next().unwrap(),
+                _ => unreachable!(),
+            };
+            assert_eq!(got, want, "{remove} {with_b}");
+        }
+    }
+}

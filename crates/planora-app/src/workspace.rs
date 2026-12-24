@@ -1311,7 +1311,9 @@ impl DocTab {
         let ucs = UcsDialog::edit(&self.state, id);
         if construct.is_some() || ucs.is_some() {
             // Ebenen, Achsen und Punkte bearbeitet das Fenster „Konstruktionsgeometrie“, ein
-            // Benutzerkoordinatensystem sein eigenes.
+            // Benutzerkoordinatensystem sein eigenes. Auch „Extrudieren“, „Drehen“ und „Schale“
+            // (Anlegen) schließen: Sie wählen in derselben Ansicht.
+            crate::app::close_view_forms(self);
             self.feature_dialog = None;
             self.close_blend_dialog();
             self.state.cancel_pending_pick();
@@ -1332,6 +1334,9 @@ impl DocTab {
             // Das Bearbeiten-Fenster kann Profile wählen: ein Wahlmodus endet.
             self.state.cancel_pending_pick();
             self.close_blend_dialog();
+            // „Verschieben/Kopieren“, „Ausrichten“, „Konstruktionsgeometrie“ und BKS wählen in
+            // derselben Ansicht. Der Marker gehört schon zu diesem Schritt und bleibt.
+            self.close_construct_dialog();
             self.feature_dialog = FeatureDialog::new(&self.state, id);
             // Wählt es Profile, schließt sich ein offenes Fenster „Extrudieren“ bzw. „Drehen“
             // (Anlegen): ein Befehl zur Zeit.

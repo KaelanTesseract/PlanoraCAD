@@ -802,6 +802,8 @@ mod visibility;
 mod visual_style;
 #[path = "wide_dialogs.rs"]
 mod wide_dialogs;
+#[path = "window_pairs.rs"]
+mod window_pairs;
 #[path = "window_select.rs"]
 mod window_select;
 #[path = "window_select_ortho.rs"]

@@ -2988,6 +2988,7 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
             height: 40.0,
         },
         CreateKind::Extrusion | CreateKind::Revolution => {
+            tab.cancel_move_edit();
             let picked = extrude_pick(&tab.state)
                 .filter(|(_, p)| kind == CreateKind::Extrusion || matches!(p, Pick::Face(_)));
             let Some(i) = picked.map_or_else(|| sketch_target(&tab.state), |(sk, _)| Some(sk))
@@ -2998,9 +2999,12 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
                 return;
             }
             // Die Profilwahl wählt in der Ansicht: ein Wahlmodus endet. Ein anderes Fenster mit
-            // Profilwahl (Bearbeiten einer Extrusion oder Drehung) schließt sich dabei: ein
+            // Profilwahl (Bearbeiten einer Extrusion oder Drehung) schließt sich dabei, ebenso
+            // „Verschieben/Kopieren“, „Ausrichten“, Konstruktion, BKS und „Verrunden“: ein
             // Befehl zur Zeit.
             tab.state.cancel_pending_pick();
+            tab.close_construct_dialog();
+            tab.close_blend_dialog();
             if tab
                 .feature_dialog
                 .as_ref()
@@ -4396,6 +4400,13 @@ impl eframe::App for PlanoraApp {
         // Die Felder (Tab-Leiste, Menü) können den aktiven Tab gewechselt haben; ab hier gilt der
         // aktive Tab dieses Bilds. (Das Fenster Projekte öffnet Dokumente erst weiter unten.)
         let tab = self.ws.active_tab_mut();
+        if tab.state.sketch_request.is_some() {
+            // Wie beim Menüeintrag schließen die anderen Fenster, die in der Ansicht wählen.
+            tab.cancel_move_edit();
+            close_view_forms(tab);
+            tab.close_construct_dialog();
+            tab.close_blend_dialog();
+        }
         if let Some(dialog) = dialog_for_request(&mut tab.state) {
             tab.dialog = Some(dialog);
             // „Extrudieren …“ im Kontextmenü des Baums zählt wie der Menüeintrag.

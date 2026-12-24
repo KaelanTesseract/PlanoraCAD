@@ -5150,3 +5150,4 @@ Sie entstehen, wenn ein Körper je Achse verschieden gestreckt wird. Achse, Rich
 - **Schale an elliptischen Flächen** lehnt das Programm mit dem Namen der Fläche ab: Die versetzte Fläche ist keine elliptische mehr, gleichmäßig dick ginge es nur genähert (wie bei Freiformflächen).
 - **Dateiformat:** Schale 44, die Schritte aus TP 9 45. Ein Dokument mit beidem hat 45, eines nur mit einer Schale weiter 44.
 - **Kette eines Körpers:** Eine Schale mit mehreren Körpern zählt je Körper, wie „Verschieben“. Bei einem abgetrennten Stück steht nicht fest, von welchem Körper es stammt; „In Zeitachse suchen“ wählt dann die Schritte aller Körper der Schale.
+- **Menü „Bearbeiten“ in niedrigen Fenstern:** Bei etwa 600 Punkten Höhe rückt das Menü nach oben, und „Rückgängig“ liegt nach dem Öffnen unter dem Zeiger. Ein weiterer Klick an derselben Stelle nimmt dann einen Schritt zurück (mit „Wiederherstellen“ umkehrbar).

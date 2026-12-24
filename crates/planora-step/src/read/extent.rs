@@ -85,20 +85,25 @@ impl EdgePiece<'_> {
     /// Bereich einer beliebigen stetigen Höhe über der Kante: gleichmäßig und je Knotenabschnitt
     /// abtasten, dann jede Extremstelle zwischen ihren Nachbarn einschachteln. Eine geschlossene
     /// Kante läuft über das Ende der Kurve hinaus (`t1` bis eine Periode daneben); dort zählen die
-    /// um eine Periode verschobenen Knoten. Unterscheiden sich beide Nachbarn nur durch Rundung, ist
-    /// der Rand dort eben und wird nicht verfeinert.
+    /// um eine Periode verschobenen Knoten. Ein Abschnitt zwischen zwei Knoten, dessen Höhen sich
+    /// nur durch Rundung unterscheiden, ist eben und wird nicht verfeinert.
     fn searched(&self, height: &dyn Fn(DVec3) -> f64) -> Range {
         let mut ts: Vec<f64> = (0..=STEPS)
             .map(|k| self.t0 + (self.t1 - self.t0) * k as f64 / STEPS as f64)
             .collect();
+        let (lo, hi) = (self.t0.min(self.t1), self.t0.max(self.t1));
+        // Grenzen der Abschnitte und der Grad der Kurve darin.
+        let (mut breaks, mut degree) = (Vec::new(), 1);
         if let Curve::Nurbs(n) = self.curve {
-            let (lo, hi) = (self.t0.min(self.t1), self.t0.max(self.t1));
-            let parts = STEPS_PER_DEGREE * n.degree();
+            degree = n.degree();
+            let parts = STEPS_PER_DEGREE * degree;
             let shifts = match self.curve.period() {
                 Some(period) => vec![0.0, -period, period],
                 None => vec![0.0],
             };
             for w in n.knots().knots().windows(2).filter(|w| w[1] > w[0]) {
+                let start = shifts.iter().map(|shift| w[0] + shift);
+                breaks.extend(start.filter(|t| *t > lo && *t < hi));
                 let inner = (0..parts).map(|k| w[0] + (w[1] - w[0]) * k as f64 / parts as f64);
                 for t in inner {
                     let shifted = shifts.iter().map(|shift| t + shift);
@@ -117,15 +122,28 @@ impl EdgePiece<'_> {
             size = size.max(p.length()).max(w.abs());
             h.push(w);
         }
-        let level = |a: f64, b: f64| (a - b).abs() <= ROUNDING * size;
+        // Ganz eben ist ein Abschnitt erst mit mehr Punkten gleicher Höhe als dem Grad: Eine Welle
+        // kann mehrere Nachbarn auf gleicher Höhe treffen.
+        breaks.extend([ts[0], ts[ts.len() - 1]]);
+        breaks.sort_by(f64::total_cmp);
+        breaks.dedup();
+        let mut level = vec![true; ts.len()];
+        for w in breaks.windows(2) {
+            let first = ts.partition_point(|t| *t < w[0]);
+            let end = ts.partition_point(|t| *t <= w[1]);
+            let (low, high) = h[first..end].iter().copied().fold(EMPTY, widen);
+            if end - first <= degree || high - low > ROUNDING * size {
+                level[first..end].fill(false);
+            }
+        }
         let mut out = h.iter().copied().fold(EMPTY, widen);
         let last = ts.len() - 1;
         for sign in [1.0, -1.0] {
             for k in 0..=last {
-                let (i, j) = (k.saturating_sub(1), (k + 1).min(last));
-                if level(h[k], h[i]) && level(h[k], h[j]) {
+                if level[k] {
                     continue;
                 }
+                let (i, j) = (k.saturating_sub(1), (k + 1).min(last));
                 if sign * h[k] >= sign * h[i] && sign * h[k] >= sign * h[j] {
                     out = widen(out, peak(&at, sign, ts[i], ts[j]));
                 }
@@ -393,6 +411,52 @@ mod tests {
             // Nur die Abtastung selbst: je Rand 6 je Abschnitt und die gleichmäßigen.
             let samples = 2 * (SPANS * 6 + STEPS + 1);
             assert!(count.get() <= samples, "{straight}: {}", count.get());
+        }
+    }
+
+    /// Eben vor einem Knoten, dahinter eine Welle, die drei Abtastpunkte in gleicher Höhe trifft:
+    /// Nur ein ganz ebener Abschnitt wird nicht verfeinert. In beiden Richtungen.
+    #[test]
+    fn a_wave_through_level_samples_is_searched() {
+        const SPAN: f64 = 8.0;
+        // So lang, dass die gleichmäßigen Abtastpunkte die Welle verfehlen.
+        const FLAT: f64 = 80.0;
+        // s(s−1)(s−2)(s−2.5) mit s = 8u, als Polynom in u.
+        let a = [0.0, -40.0, 608.0, -2816.0, 4096.0];
+        let binomial =
+            |n: usize, k: usize| (0..k).fold(1.0, |r, i| r * (n - i) as f64 / (i + 1) as f64);
+        let wave = (1..=4).map(|i| {
+            (0..=i)
+                .map(|k| binomial(i, k) / binomial(4, k) * a[k])
+                .sum::<f64>()
+        });
+        let heights: Vec<f64> = [0.0; 5].into_iter().chain(wave).collect();
+        let points = heights
+            .iter()
+            .enumerate()
+            .map(|(i, z)| DVec3::new(2.0 * i as f64, 0.0, *z))
+            .collect();
+        let mut knots = vec![-FLAT; 5];
+        knots.extend([0.0; 4]);
+        knots.extend([SPAN; 5]);
+        let n = NurbsCurve::new(4, knots, points, vec![1.0; 9]).unwrap();
+        let curve = Curve::Nurbs(std::sync::Arc::new(n));
+        let n = 100_000;
+        let want = (0..=n)
+            .map(|k| curve.point(SPAN * f64::from(k) / f64::from(n)).z)
+            .fold(EMPTY, widen);
+        assert!((want.0 + 0.81).abs() < 0.01, "{want:?}");
+        for (t0, t1) in [(-FLAT, SPAN), (SPAN, -FLAT)] {
+            let edge = EdgePiece {
+                curve: &curve,
+                t0,
+                t1,
+            };
+            let got = searched(&[edge], &|p| p.z);
+            assert!(
+                got.0 <= want.0 + 1e-9 && got.1 >= want.1 - 1e-9,
+                "{t0} {t1}: {got:?} statt {want:?}"
+            );
         }
     }
 }
