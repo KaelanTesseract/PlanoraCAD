@@ -2803,6 +2803,19 @@ pub fn menu_bar(ui: &mut egui::Ui, ws: &mut Workspace, shell: &mut ShellState) -
 /// Platz für Abstand und Rahmen eines Menüs unter der Leiste (Punkte).
 const MENU_FRAME: f32 = 28.0;
 
+/// Rollt zu dem Eintrag dieses Menüs, den die Tastatur gerade erreicht hat.
+fn scroll_to_new_focus(ui: &egui::Ui) {
+    let Some(id) = ui.memory(|m| m.focused()) else {
+        return;
+    };
+    if let Some(r) = ui.ctx().read_response(id)
+        && r.gained_focus()
+        && r.layer_id == ui.layer_id()
+    {
+        ui.scroll_to_rect(r.rect, None);
+    }
+}
+
 /// Wie [`menu_bar`], dazu die Breite, die die Menüknöpfe selbst brauchen (die Leiste füllt sonst
 /// die ganze verfügbare Breite).
 pub(crate) fn menu_bar_measured(
@@ -2843,7 +2856,10 @@ pub(crate) fn menu_bar_measured(
                 let area = egui::ScrollArea::vertical()
                     .max_height(room)
                     .min_scrolled_height(room);
-                theme::scroll_area(ui, area, |ui| edit_menu_with(ui, ws, read_only));
+                theme::scroll_area(ui, area, |ui| {
+                    edit_menu_with(ui, ws, read_only);
+                    scroll_to_new_focus(ui);
+                });
             });
             ui.add_enabled_ui(!read_only, |ui| {
                 ui.menu_button(tr!("menu-construct"), |ui| construct_menu(ui, ws));

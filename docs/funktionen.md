@@ -526,7 +526,8 @@ Diese Befehle ändern einen fertigen Körper an seinen Flächen, ohne dass du di
 
 - Körper mit Freiformflächen (etwa aus STEP-Dateien) oder ovalen Flächen lassen sich so noch nicht ändern.
 - Passt eine Rundung nach dem Versetzen nicht mehr, meldet das Programm das und ändert nichts.
-- Bei Extrusionen „Symmetrisch“ oder „Zwei Seiten“, bei Fasen und an skalierten Körpern ändert „Automatisch“ nicht den vorhandenen Schritt, sondern versetzt die Fläche neu.
+- Bei Extrusionen „Symmetrisch“ oder „Zwei Seiten“, bei Fasen und an skalierten Körpern ändert „Automatisch“ nicht den vorhandenen Schritt, sondern versetzt die Fläche neu. Das gilt auch, wenn ein späteres Verschieben oder Ausrichten seinen Bezug auf der gezogenen Fläche hat.
+- Hast du einen runden Körper je Achse verschieden skaliert, sind seine Seiten oval, und auch der neue Versatz an der Endfläche geht nicht. Ändere dann die Extrusion direkt in der Zeitleiste.
 
 ## Netz-Austausch (Export und Import)
 

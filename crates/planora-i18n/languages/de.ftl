@@ -5724,6 +5724,8 @@ offset-face-type-automatic = Automatisch
 press-pull-selection = Auswahl
 press-pull-tip = Fläche: versetzen. Kante: abrunden. Skizze: extrudieren.
 press-pull-no-existing = Zu dieser Auswahl gibt es kein vorhandenes Element, das sich ändern lässt
+press-pull-scaled-later = Der Körper wurde nach „{ $step }“ skaliert. Ändere „{ $step }“ direkt in der Zeitleiste.
+press-pull-changed-later = „{ $later }“ hat die Lage dieser Fläche nach „{ $step }“ geändert. Ändere „{ $step }“ direkt in der Zeitleiste.
 press-pull-later-broken = { $n ->
     [one] Ein späterer Schritt lässt sich danach nicht mehr rechnen (siehe Zeitleiste). Rückgängig stellt alles wieder her.
    *[other] { $n } spätere Schritte lassen sich danach nicht mehr rechnen (siehe Zeitleiste). Rückgängig stellt alles wieder her.

@@ -5746,6 +5746,8 @@ offset-face-type-automatic = Automatic
 press-pull-selection = Selection
 press-pull-tip = Face: offset. Edge: fillet. Sketch: extrude.
 press-pull-no-existing = This selection has no existing feature that can be changed
+press-pull-scaled-later = The body was scaled after "{ $step }". Edit "{ $step }" directly in the timeline.
+press-pull-changed-later = "{ $later }" changed the position of this face after "{ $step }". Edit "{ $step }" directly in the timeline.
 press-pull-later-broken = { $n ->
     [one] A later step can no longer be computed after this change (see timeline). Undo restores everything.
    *[other] { $n } later steps can no longer be computed after this change (see timeline). Undo restores everything.

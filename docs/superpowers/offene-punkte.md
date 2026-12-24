@@ -5160,8 +5160,9 @@ In Fusion nicht gemessen, eigene Festlegungen; Prüfpunkte Handtest:
 - **Schale, „Fläche versetzen“ und „Fläche ersetzen“ an elliptischen Flächen** lehnt das Programm mit dem Namen der Fläche ab, auch wenn nur ein Nachbar am Körper elliptisch ist: Die versetzte Fläche ist keine elliptische mehr, gleichmäßig dick ginge es nur genähert (wie bei Freiformflächen).
 - **Dateiformat:** Schale 44, versetzte und ersetzte Flächen 45, die Schritte aus TP 9 46. Es gilt die höchste Nummer, die das Dokument braucht.
 - **Kette eines Körpers:** Eine Schale mit mehreren Körpern zählt je Körper, wie „Verschieben“. Bei einem abgetrennten Stück steht nicht fest, von welchem Körper es stammt; „In Zeitachse suchen“ wählt dann die Schritte aller Körper der Schale.
-- **Menü „Bearbeiten“ in niedrigen Fenstern:** Bei etwa 600 Punkten Höhe passen nicht alle Einträge ins Bild; das Menü rollt dann mit dem Mausrad.
-- **„Automatisch“ nach „Maßstab“:** Die Zahl der Extrusion oder Rundung passt nicht mehr zum Weg der Fläche; „Drücken/Ziehen“ legt deshalb einen neuen Versatz an. An verschobenen und ausgerichteten Körpern ändert es weiter den Ursprung, an einer Kopie entsteht ein neuer Versatz. In Fusion nicht gemessen.
+- **Menü „Bearbeiten“ in niedrigen Fenstern:** Bei etwa 600 Punkten Höhe passen nicht alle Einträge ins Bild; das Menü rollt dann mit dem Mausrad und folgt den Pfeiltasten.
+- **„Automatisch“ nach „Maßstab“:** Die Zahl der Extrusion oder Rundung passt nicht mehr zum Weg der Fläche; „Drücken/Ziehen“ legt deshalb einen neuen Versatz an. An verschobenen und ausgerichteten Körpern ändert es weiter den Ursprung (Ausnahme: nächster Punkt), an einer Kopie entsteht ein neuer Versatz. In Fusion nicht gemessen.
+- **„Automatisch“ nach einer Bewegung mit Bezug auf der gezogenen Fläche** (Ausrichten „Von“, Punkt zu Punkt, Punkt zu Position, Drehen um eine ihrer Kanten): Auch hier entsteht ein neuer Versatz, sonst bliebe die gezogene Fläche stehen und die Gegenseite wanderte. In Fusion nicht gemessen.
 - **„Fläche ersetzen“ liest seine Zielfläche:** Der Schritt lässt sich in der Zeitleiste nicht vor den Schritt ziehen, der den Zielkörper zuletzt geändert hat.
 - **„Löschen“ im Baum, während eine Skizze bearbeitet wird,** meint den Schritt, der den Körper angelegt hat, mit der üblichen Rückfrage zu Abhängigem.
 
