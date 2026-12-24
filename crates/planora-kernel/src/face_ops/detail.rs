@@ -4,7 +4,7 @@
 //! lassen sich deshalb zu jeder Lage der Stützflächen neu bestimmen.
 
 use super::carrier::{offset_surface, smooth_between};
-use super::hull::meet;
+use super::hull::{Path, meet};
 use crate::boolean::face_probe_point;
 use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
@@ -107,14 +107,38 @@ pub(super) fn radius_of(s: &Surface) -> Option<f64> {
     }
 }
 
-/// Folgt dem gemeinsamen Punkt dreier Flächen von 0 bis `s`.
-fn follow(mut p: DVec3, s: f64, at: &dyn Fn(f64) -> Option<[Surface; 3]>) -> Option<DVec3> {
+/// Folgt dem gemeinsamen Punkt dreier Flächen von 0 bis `s`. `drift`: wie weit die Achse, um die
+/// er liegt, bis dahin gewandert ist.
+fn follow(
+    p: DVec3,
+    s: f64,
+    drift: &dyn Fn(f64) -> DVec3,
+    at: &dyn Fn(f64) -> Option<[Surface; 3]>,
+) -> Option<DVec3> {
     let n = (FOLLOW_STEPS * s).ceil().max(1.0);
+    let (mut p, mut before) = (p, DVec3::ZERO);
     for i in 1..=n as usize {
-        let [a, b, c] = at(s * i as f64 / n)?;
-        p = meet(p, [&a, &b, &c])?;
+        let s = s * i as f64 / n;
+        let [a, b, c] = at(s)?;
+        let now = drift(s);
+        p = meet(p + now - before, [&a, &b, &c])?;
+        before = now;
     }
     Some(p)
+}
+
+fn moved_frame(f: &Frame, by: DVec3) -> Frame {
+    Frame {
+        origin: f.origin + by,
+        ..*f
+    }
+}
+
+/// Eine Ebene, um `by` verschoben.
+fn shifted_plane(s: &Surface, by: DVec3) -> Surface {
+    Surface::Plane {
+        frame: moved_frame(s.frame(), by),
+    }
 }
 
 impl Details {
@@ -193,6 +217,10 @@ impl Details {
         self.list[face.index()].as_ref()
     }
 
+    pub(crate) fn smooth_neighbours(&self, face: Id<Face>) -> impl Iterator<Item = Id<Face>> {
+        self.smooth[face.index()].iter().map(|(_, g)| *g)
+    }
+
     pub(crate) fn is_round(&self, face: Id<Face>) -> bool {
         matches!(
             self.get(face),
@@ -237,16 +265,37 @@ impl Detail {
         }
     }
 
-    /// Der Träger bei `s`. `carrier` liefert die Stützflächen, `radius` den Radius der Rundung.
+    /// Der Träger bei `s`. `path` liefert die Stützflächen, `radius` den Radius der Rundung.
     pub(crate) fn surface(
         &self,
         old: &Surface,
         s: f64,
-        carrier: &dyn Fn(Id<Face>, f64) -> Option<Surface>,
+        path: &dyn Path,
         radius: &dyn Fn(f64) -> Option<f64>,
     ) -> Option<Surface> {
+        let carrier = |f: Id<Face>, s: f64| path.surface(f, s);
         let shifted = |f: Id<Face>, side: f64, s: f64| {
-            offset_surface(&carrier(f, s)?, true, side * radius(s)?)
+            offset_surface(&carrier(f, s)?, true, side * path.turn(f, s) * radius(s)?)
+        };
+        let facing =
+            |f: Id<Face>, p: DVec3, s: f64| Some(natural(&carrier(f, s)?, p) * path.turn(f, s));
+        // Um eine Bohrung oder einen Zapfen wandern Rundung und Fase mit deren Achse.
+        let round_about = match old {
+            Surface::Torus { .. } | Surface::Cone { .. } => {
+                self.supports().iter().copied().find(|f| {
+                    matches!(
+                        carrier(*f, 0.0),
+                        Some(Surface::Cylinder { .. } | Surface::Cone { .. })
+                    )
+                })
+            }
+            _ => None,
+        };
+        let drift = |s: f64| {
+            let origin = |f: Id<Face>, s: f64| Some(carrier(f, s)?.frame().origin);
+            round_about
+                .and_then(|f| Some(origin(f, s)? - origin(f, 0.0)?))
+                .unwrap_or(DVec3::ZERO)
         };
         match self {
             Detail::Round {
@@ -255,11 +304,11 @@ impl Detail {
                 across,
                 sides,
             } => {
-                let c = follow(*center, s, &|s| {
+                let c = follow(*center, s, &drift, &|s| {
                     Some([
                         shifted(*a, sides[0], s)?,
                         shifted(*b, sides[1], s)?,
-                        across.clone(),
+                        shifted_plane(across, drift(s)),
                     ])
                 })?;
                 match old {
@@ -281,6 +330,7 @@ impl Detail {
                         major: before,
                         minor: r0,
                     } => {
+                        let frame = &moved_frame(frame, drift(s));
                         let (major, z) = meridian(frame, c);
                         let minor = radius(s)?;
                         // Die Rundung liefe über die Achse hinaus.
@@ -304,7 +354,7 @@ impl Detail {
                 center,
                 sides,
             } => {
-                let origin = follow(*center, s, &|s| {
+                let origin = follow(*center, s, &drift, &|s| {
                     Some([
                         shifted(*a, sides[0], s)?,
                         shifted(*b, sides[1], s)?,
@@ -326,12 +376,16 @@ impl Detail {
                 across,
                 leg,
             } => {
-                let p = follow(*corner, s, &|s| {
-                    Some([carrier(*a, s)?, carrier(*b, s)?, across.clone()])
+                let p = follow(*corner, s, &drift, &|s| {
+                    Some([
+                        carrier(*a, s)?,
+                        carrier(*b, s)?,
+                        shifted_plane(across, drift(s)),
+                    ])
                 })?;
                 let m = across.frame().z;
                 let end = |f: Id<Face>, contact: DVec3| {
-                    let along = natural(&carrier(f, s)?, p).cross(m).try_normalize()?;
+                    let along = facing(f, p, s)?.cross(m).try_normalize()?;
                     // Bei s = 0 zeigt dieselbe Richtung zum alten Randpunkt.
                     let first = natural(&carrier(f, 0.0)?, *corner).cross(m);
                     Some(p + along * (leg * (contact - *corner).dot(first).signum()))
@@ -339,13 +393,14 @@ impl Detail {
                 let (pa, pb) = (end(*a, contacts[0])?, end(*b, contacts[1])?);
                 match old {
                     Surface::Plane { frame } => {
-                        let edge = natural(&carrier(*a, s)?, p).cross(natural(&carrier(*b, s)?, p));
+                        let edge = facing(*a, p, s)?.cross(facing(*b, p, s)?);
                         let z = (pb - pa).cross(edge);
                         Some(Surface::Plane {
                             frame: turned(frame, pa, z * z.dot(frame.z).signum())?,
                         })
                     }
                     Surface::Cone { frame, .. } => {
+                        let frame = &moved_frame(frame, drift(s));
                         let (x, y) = (meridian(frame, pa), meridian(frame, pb));
                         let (rho, z) = if x.0 > y.0 { x } else { y };
                         Some(Surface::Cone {

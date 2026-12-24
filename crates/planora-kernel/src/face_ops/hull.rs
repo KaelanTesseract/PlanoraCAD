@@ -6,7 +6,7 @@ use super::carrier::smooth_between;
 use super::error::FaceOpError;
 
 use crate::boolean::{
-    CurveSurface, Seg, SurfaceIntersection, curve_surface_roots, face_geom, face_probe_point,
+    CurveSurface, Seg, SurfaceIntersection, curve_surface_roots, face_probe_point,
     intersect_surfaces,
 };
 use crate::geometry::{Curve, Surface};
@@ -37,6 +37,13 @@ pub(crate) trait Path {
     fn is_round(&self, face: Id<Face>) -> bool;
     /// Eine Rundung, deren Radius auf 0 gesunken ist: ihre Stützflächen treffen sich scharf.
     fn sharpened(&self, face: Id<Face>) -> Option<[Id<Face>; 2]>;
+    /// −1, wenn die natürliche Normale des Trägers bei `s` andersherum zeigt als am Anfang.
+    fn turn(&self, face: Id<Face>, s: f64) -> f64;
+    /// Wohin die Bewegung einer gekrümmten Fläche einen Punkt und eine Richtung auf ihr mitnimmt;
+    /// `None`: Er bleibt, wo er ist.
+    fn carry(&self, face: Id<Face>, p: DVec3, along: DVec3, s: f64) -> Option<(DVec3, DVec3)>;
+    /// Bleiben gerade Kanten gerade?
+    fn keeps_lines(&self) -> bool;
 }
 
 /// Ein Stück Rand einer Fläche in Durchlaufrichtung, mit seinem Verlauf im Parameterraum.
@@ -46,6 +53,7 @@ struct Border {
 }
 
 pub(crate) struct HullFace {
+    pub id: Id<Face>,
     pub surface: Surface,
     pub tag: Option<FaceTag>,
     sense: f64,
@@ -60,7 +68,7 @@ pub(crate) struct Hull {
     pub faces: Vec<HullFace>,
 }
 
-fn no_contact() -> FaceOpError {
+pub(super) fn no_contact() -> FaceOpError {
     FaceOpError::Unsupported(tr!("kernel-face-op-no-contact"))
 }
 
@@ -296,7 +304,7 @@ impl Builder<'_> {
             let Some(surface) = self.last[id.index()].clone() else {
                 continue;
             };
-            let sense = if f.same_sense { 1.0 } else { -1.0 };
+            let sense = natural_sense(f) * self.path.turn(id, 1.0);
             let mut list: Vec<Seg> = Vec::new();
             for lp in std::iter::once(&f.outer).chain(&f.inner) {
                 if !self.solid.is_vertex_loop(lp) {
@@ -308,6 +316,7 @@ impl Builder<'_> {
                 continue;
             }
             let mut face = HullFace {
+                id,
                 surface,
                 tag: f.tag.clone(),
                 sense,
@@ -315,43 +324,31 @@ impl Builder<'_> {
                 base: 0,
                 touching: self.touching(id, f, &segs),
             };
-            if whole {
-                face.base = self.base(id, f, sense);
-            }
             face.borders = list
                 .into_iter()
                 .map(|s| Border::new(s, &face.surface))
                 .collect();
+            if whole {
+                face.base = self.base(id, f, &face);
+            }
             faces.push(face);
         }
         Ok(Hull { faces })
     }
 
-    /// Umlaufzahl am Bezugsort der alten Fläche. Sie bleibt beim Bewegen gleich.
-    fn base(&self, id: Id<Face>, f: &Face, sense: f64) -> i32 {
-        let geom = face_geom(self.solid, id);
-        let seam = |s: &Seg| self.is_seam_piece(id, s);
-        let old = HullFace {
-            surface: f.surface.clone(),
-            tag: None,
-            sense,
-            borders: geom
-                .loops
-                .iter()
-                .flatten()
-                .filter(|s| !seam(s))
-                .map(|s| Border::new(s.clone(), &f.surface))
-                .collect(),
-            base: 0,
-            touching: Vec::new(),
+    /// Umlaufzahl am Bezugsort. Sie bleibt beim Bewegen gleich; hat die Fläche eine andere Art
+    /// bekommen, zählt der Punkt, der dem Inneren der alten am nächsten liegt.
+    fn base(&self, id: Id<Face>, f: &Face, new: &HullFace) -> i32 {
+        let Some(q) = face_probe_point(self.solid, id, self.tol) else {
+            return 1;
         };
-        match face_probe_point(self.solid, id, self.tol) {
-            Some(q) => {
-                let (u, v) = f.surface.project(q);
-                1 - old.turns(DVec2::new(u, v))
-            }
-            None => 1,
+        let same = std::mem::discriminant(&f.surface) == std::mem::discriminant(&new.surface);
+        if same {
+            let (u, v) = f.surface.project(q);
+            return 1 - HullFace::of(self.solid, id).turns(DVec2::new(u, v));
         }
+        let (u, v) = new.surface.project(q);
+        1 - new.turns(DVec2::new(u, v))
     }
 
     fn touching(&self, id: Id<Face>, f: &Face, segs: &[Option<Seg>]) -> Vec<Curve> {
@@ -363,20 +360,6 @@ impl Builder<'_> {
             .filter(|e| self.smooth[*e] && self.pairs[*e] != Some((id, id)))
             .filter_map(|e| Some(segs[e].as_ref()?.curve.clone()))
             .collect()
-    }
-
-    fn is_seam_piece(&self, id: Id<Face>, s: &Seg) -> bool {
-        let (a, b, m) = (s.start(), s.end(), s.at(0.5));
-        self.solid.edges.iter().any(|(eid, e)| {
-            self.pairs[eid.index()] == Some((id, id)) && {
-                let old = Seg::new(e.curve.clone(), e.t0, e.t1);
-                let ends = [old.start(), old.end()];
-                let near = |p: DVec3, q: DVec3| p.distance(q) <= self.tol.linear;
-                near(old.at(0.5), m)
-                    && (near(ends[0], a) && near(ends[1], b)
-                        || near(ends[0], b) && near(ends[1], a))
-            }
-        })
     }
 
     /// Hängt die neuen Randstücke einer Schleife an. Wo sich eine Ecke geteilt hat, schließt ein
@@ -525,11 +508,7 @@ impl Builder<'_> {
         // erhabenen Ecke gilt die, deren Punkte hinter allen vier Flächen liegen, sonst umgekehrt.
         let side = self.corner_side(p, &ring).ok_or_else(crowded_corner)?;
         let out = |f: Id<Face>, q: DVec3| {
-            let sense = if self.solid.faces[f].same_sense {
-                1.0
-            } else {
-                -1.0
-            };
+            let sense = natural_sense(&self.solid.faces[f]) * self.path.turn(f, 1.0);
             self.last[f.index()]
                 .as_ref()
                 .map_or(0.0, |s| s.implicit(q) * sense)
@@ -695,7 +674,7 @@ impl Builder<'_> {
             return Ok(Some(old));
         }
         // Zwischenpunkte zeigen, auf welchem Weg der Bogen vom Anfang zum Ende läuft.
-        let straight = matches!(e.curve, Curve::Line { .. });
+        let straight = matches!(e.curve, Curve::Line { .. }) && (still || self.path.keeps_lines());
         let inner = if straight && !ring { 0 } else { TRACK_SAMPLES };
         let mut points: Vec<DVec3> = Vec::new();
         for i in 0..=inner.max(1) {
@@ -769,8 +748,8 @@ impl Builder<'_> {
         })
     }
 
-    /// Verfolgt einen Punkt einer Kante quer zu ihrer Richtung. Neben einer Rundung wandert die
-    /// Querebene mit deren Achse.
+    /// Verfolgt einen Punkt einer Kante quer zu ihrer Richtung. Neben einer Rundung und
+    /// auf einer bewegten gekrümmten Fläche wandert die Querebene mit.
     fn slide(
         &self,
         (a, b): (Id<Face>, Id<Face>),
@@ -784,18 +763,15 @@ impl Builder<'_> {
             Some(Surface::Cylinder { .. }) => 1,
             _ => 2,
         };
-        let guide = [a, b]
-            .into_iter()
-            .filter(|f| self.path.is_round(*f))
-            .min_by_key(rank);
-        let from = guide.and_then(|f| Some(self.path.surface(f, 0.0)?.frame().origin));
+        let mut guides = [a, b];
+        guides.sort_by_key(rank);
         track(p, &|s| {
-            let shift = match (guide, from) {
-                (Some(f), Some(o)) => self.path.surface(f, s)?.frame().origin - o,
-                _ => DVec3::ZERO,
-            };
+            let (q, n) = guides
+                .iter()
+                .find_map(|f| self.path.carry(*f, p, along, s))
+                .unwrap_or((p, along));
             let across = Surface::Plane {
-                frame: planora_math::Frame::from_origin_normal(p + shift, along),
+                frame: planora_math::Frame::from_origin_normal(q, n),
             };
             let (x, y) = (self.path.surface(a, s)?, self.path.surface(b, s)?);
             if smooth {
@@ -942,7 +918,56 @@ fn uv_near(surface: &Surface, p: DVec3, near: Option<DVec2>) -> DVec2 {
     }
 }
 
+fn natural_sense(f: &Face) -> f64 {
+    if f.same_sense { 1.0 } else { -1.0 }
+}
+
 impl HullFace {
+    /// Die Fläche eines fertigen Körpers. Nähte zählen nicht zum Rand.
+    pub(crate) fn of(solid: &Solid, id: Id<Face>) -> HullFace {
+        let f = &solid.faces[id];
+        let all: Vec<HalfEdge> = std::iter::once(&f.outer)
+            .chain(&f.inner)
+            .filter(|lp| !solid.is_vertex_loop(lp))
+            .flat_map(|lp| lp.half_edges.iter().copied())
+            .collect();
+        let seam = |h: &HalfEdge| all.iter().filter(|g| g.edge == h.edge).count() > 1;
+        let borders = all
+            .iter()
+            .filter(|h| !seam(h) && !solid.edges[h.edge].is_point())
+            .map(|h| {
+                let e = &solid.edges[h.edge];
+                let s = Seg::new(e.curve.clone(), e.t0, e.t1);
+                Border::new(if h.forward { s } else { s.reversed() }, &f.surface)
+            })
+            .collect();
+        HullFace {
+            id,
+            surface: f.surface.clone(),
+            tag: f.tag.clone(),
+            sense: natural_sense(f),
+            borders,
+            base: 0,
+            touching: Vec::new(),
+        }
+    }
+
+    /// Liegt `q` auf dem Rand der Fläche?
+    pub(crate) fn at_border(&self, q: DVec3, tol: &Tolerance) -> bool {
+        self.borders.iter().any(|b| {
+            let c = &b.seg.curve;
+            let (lo, hi) = (b.seg.t0.min(b.seg.t1), b.seg.t0.max(b.seg.t1));
+            let mut t = c.project(q);
+            if let Some(w) = c.period() {
+                t += w * ((lo - t) / w).ceil();
+                if t > hi && (t - w - lo).abs() < (t - hi) {
+                    t -= w;
+                }
+            }
+            c.point(t.clamp(lo, hi)).distance(q) <= 10.0 * tol.linear
+        })
+    }
+
     /// Länge (mm) je Einheit von `u`, für Umrechnungen zwischen Winkel und Strecke.
     fn scale(&self) -> f64 {
         match &self.surface {

@@ -1,11 +1,11 @@
-//! Einzelne Flächen ändern: versetzen, später ersetzen und verschieben (Teilprojekt 13,
+//! Einzelne Flächen ändern: versetzen, ersetzen und verschieben (Teilprojekt 13,
 //! Entwurf §7.1).
 
 use super::arrange::{Carrier, arrange_in};
-use super::carrier::offset_surface;
-use super::detail::{Detail, Details, radius_of};
+use super::detail::Details;
 use super::error::FaceOpError;
-use super::hull::{Hull, Path};
+use super::hull::{Hull, HullFace, Path, no_contact};
+use super::motion::{Approach, EditPath, Motion, Rigid, inner_point};
 use super::shell::patch_around;
 use crate::boolean::{BooleanError, budget, face_probe_point};
 use crate::geometry::{Curve, Surface};
@@ -13,8 +13,7 @@ use crate::ids::Id;
 use crate::lumps::split_lumps;
 use crate::topology::{Face, Solid};
 use planora_i18n::tr;
-use planora_math::{DVec3, Tolerance};
-use std::cell::RefCell;
+use planora_math::{DMat4, DVec3, Frame, Tolerance};
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 
@@ -23,6 +22,8 @@ use std::sync::atomic::AtomicBool;
 pub enum FaceChange {
     /// Versatz in mm, positiv aus dem Körper heraus.
     Offset(f64),
+    /// Verschieben und Drehen.
+    Move(DMat4),
 }
 
 #[derive(Clone, Debug)]
@@ -35,6 +36,15 @@ pub struct FaceEdit {
 /// Versuch mehr, falls sich Schnittkurven ungünstig mit den Rändern treffen.
 const MARGINS: [f64; 2] = [0.0837, 0.2713];
 
+/// Wodurch eine Fläche ersetzt wird.
+#[derive(Clone, Copy, Debug)]
+pub enum ReplaceTarget<'a> {
+    /// Unbegrenzte Ebene (Rahmen mit `z` als Normale).
+    Plane(Frame),
+    /// Eine Fläche eines anderen (oder desselben) Körpers; die neue Fläche muss ganz auf ihr liegen.
+    Face(&'a Solid, Id<Face>),
+}
+
 /// Ändert die Flächen. Zerfällt der Körper dabei, kommen mehrere zurück.
 pub fn edit_faces(
     solid: &Solid,
@@ -42,6 +52,128 @@ pub fn edit_faces(
     tol: &Tolerance,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Solid>, FaceOpError> {
+    check_input(solid, &edit.faces)?;
+    let details = Details::find(solid, tol);
+    let (moved, motion) = match &edit.change {
+        FaceChange::Offset(d) => {
+            if !d.is_finite() || d.abs() <= tol.linear {
+                return Err(FaceOpError::Unsupported(tr!("kernel-face-op-distance")));
+            }
+            (details.moved_with(&edit.faces), Motion::Offset(*d))
+        }
+        FaceChange::Move(m) => {
+            let pivot = inner_point(solid, edit.faces[0], tol)?;
+            let rigid = Rigid::new(m, pivot)
+                .ok_or_else(|| FaceOpError::Unsupported(tr!("kernel-face-op-not-rigid")))?;
+            check_borders(&details, &edit.faces)?;
+            (edit.faces.clone(), Motion::Rigid(rigid))
+        }
+    };
+    if moved.is_empty() {
+        return Ok(vec![solid.clone()]);
+    }
+    let path = EditPath::new(solid, &details, moved, motion);
+    path.check_details()?;
+    let hull = Hull::new(solid, &path, tol)?;
+    let body = fill(&hull, tol, cancel)?.ok_or(FaceOpError::Vanished)?;
+    match &edit.change {
+        // Wandern alle Flächen und stülpt sich der Körper um, bleibt nichts übrig, auch wenn sich
+        // zwei Richtungen zugleich umkehren (Fusion, U4). Ein umgestülpter Zapfen an einem stehenden
+        // Körper dagegen zählt (U1).
+        FaceChange::Offset(_) => {
+            if solid.faces.iter().all(|(id, _)| path.moves(id)) && hull.turned(&body, tol) {
+                return Err(FaceOpError::Vanished);
+            }
+        }
+        // Wer eine Bohrung ganz aus dem Körper schiebt, bekommt wie in Fusion einen Fehler (M4b).
+        FaceChange::Move(_) => {
+            let points: Vec<DVec3> = body
+                .faces
+                .iter()
+                .filter_map(|(id, _)| face_probe_point(&body, id, tol))
+                .collect();
+            let left = |id: &Id<Face>| {
+                let own = |f: &&HullFace| f.id == *id;
+                hull.faces
+                    .iter()
+                    .find(own)
+                    .is_some_and(|f| points.iter().any(|q| f.covers(*q, tol)))
+            };
+            if !edit.faces.iter().all(left) {
+                return Err(FaceOpError::Vanished);
+            }
+        }
+    }
+    Ok(split_lumps(&body, tol))
+}
+
+/// Legt die Flächen auf einen anderen Träger. Ihre Nachbarn werden bis dorthin verlängert.
+pub fn replace_faces(
+    solid: &Solid,
+    faces: &[Id<Face>],
+    target: ReplaceTarget<'_>,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Solid>, FaceOpError> {
+    check_input(solid, faces)?;
+    let details = Details::find(solid, tol);
+    check_borders(&details, faces)?;
+    if faces.iter().any(|f| details.is_round(*f)) {
+        return Err(FaceOpError::SmoothNeighbour);
+    }
+    let surface = match target {
+        ReplaceTarget::Plane(frame) => Surface::Plane { frame },
+        ReplaceTarget::Face(s, f) => match s.faces.get(f) {
+            Some(f) => f.surface.clone(),
+            None => return Err(FaceOpError::Unsupported(tr!("kernel-face-op-unknown-face"))),
+        },
+    };
+    if matches!(surface, Surface::Nurbs(_)) {
+        return Err(FaceOpError::Unsupported(tr!(
+            "kernel-face-op-edit-freeform"
+        )));
+    }
+    let mut ways = HashMap::new();
+    for f in faces {
+        let from = inner_point(solid, *f, tol)?;
+        let way = Approach::new(&solid.faces[*f].surface, &surface, from)
+            .ok_or(FaceOpError::SmoothNeighbour)?;
+        ways.insert(*f, way);
+    }
+    let path = EditPath::new(solid, &details, faces.to_vec(), Motion::Replace(ways));
+    path.check_details()?;
+    let hull = Hull::new(solid, &path, tol).map_err(|e| {
+        if e == no_contact() {
+            FaceOpError::SmoothNeighbour
+        } else {
+            e
+        }
+    })?;
+    if let ReplaceTarget::Face(s, f) = target {
+        let whole = HullFace::of(s, f);
+        let fits = |new: &HullFace| {
+            new.rim()
+                .iter()
+                .all(|q| whole.covers(*q, tol) || whole.at_border(*q, tol))
+                && !whole
+                    .rim()
+                    .iter()
+                    .any(|q| new.covers(*q, tol) && !new.at_border(*q, tol))
+        };
+        if !hull
+            .faces
+            .iter()
+            .filter(|h| faces.contains(&h.id))
+            .all(fits)
+        {
+            return Err(FaceOpError::TargetTooSmall);
+        }
+    }
+    let body = fill(&hull, tol, cancel)?.ok_or(FaceOpError::Vanished)?;
+    Ok(split_lumps(&body, tol))
+}
+
+fn check_input(solid: &Solid, faces: &[Id<Face>]) -> Result<(), FaceOpError> {
     if solid
         .faces
         .iter()
@@ -51,112 +183,24 @@ pub fn edit_faces(
             "kernel-face-op-edit-freeform"
         )));
     }
-    if edit.faces.iter().any(|f| solid.faces.get(*f).is_none()) {
+    if faces.is_empty() || faces.iter().any(|f| solid.faces.get(*f).is_none()) {
         return Err(FaceOpError::Unsupported(tr!("kernel-face-op-unknown-face")));
     }
-    let FaceChange::Offset(d) = edit.change;
-    if !d.is_finite() || d.abs() <= tol.linear || edit.faces.is_empty() {
-        return Err(FaceOpError::Unsupported(tr!("kernel-face-op-distance")));
-    }
-    let details = Details::find(solid, tol);
-    let moved = details.moved_with(&edit.faces);
-    if moved.is_empty() {
-        return Ok(vec![solid.clone()]);
-    }
-    let path = OffsetPath {
-        solid,
-        details: &details,
-        moved,
-        distance: d,
-        known: RefCell::default(),
+    Ok(())
+}
+
+/// Beim Ersetzen und Verschieben reißt eine glatte Kante auf, wenn nur eine ihrer Flächen
+/// mitkommt; nur Rundungen neben der Fläche passen sich an.
+fn check_borders(details: &Details, faces: &[Id<Face>]) -> Result<(), FaceOpError> {
+    let torn = |f: &Id<Face>| {
+        details
+            .smooth_neighbours(*f)
+            .any(|g| !faces.contains(&g) && (details.is_round(*f) || !details.is_round(g)))
     };
-    let stuck = |f: Id<Face>| path.surface(f, 1.0).is_none() && path.sharpened(f).is_none();
-    if solid
-        .faces
-        .iter()
-        .any(|(id, _)| details.get(id).is_some() && stuck(id))
-    {
-        return Err(FaceOpError::RoundTooBig);
+    if faces.iter().any(torn) {
+        return Err(FaceOpError::SmoothNeighbour);
     }
-    let hull = Hull::new(solid, &path, tol)?;
-    let body = fill(&hull, tol, cancel)?.ok_or(FaceOpError::Vanished)?;
-    // Wandern alle Flächen und stülpt sich der Körper um, bleibt nichts übrig, auch wenn sich
-    // zwei Richtungen zugleich umkehren (Fusion, U4). Ein umgestülpter Zapfen an einem stehenden
-    // Körper dagegen zählt (U1).
-    if solid.faces.iter().all(|(id, _)| path.moves(id)) && hull.turned(&body, tol) {
-        return Err(FaceOpError::Vanished);
-    }
-    Ok(split_lumps(&body, tol))
-}
-
-/// Träger nach Fläche und `s` (als Bitmuster).
-type Known = HashMap<(Id<Face>, u64), Option<Surface>>;
-
-struct OffsetPath<'a> {
-    solid: &'a Solid,
-    details: &'a Details,
-    moved: Vec<Id<Face>>,
-    distance: f64,
-    /// Schon berechnete Lagen von Rundungen und Fasen, nach Fläche und `s`.
-    known: RefCell<Known>,
-}
-
-impl OffsetPath<'_> {
-    fn chosen(&self, face: Id<Face>) -> bool {
-        self.moved.contains(&face)
-    }
-
-    /// Der Träger der Fläche für sich allein, ohne Rücksicht auf Nachbarn.
-    fn plain(&self, face: Id<Face>, s: f64) -> Option<Surface> {
-        let f = &self.solid.faces[face];
-        if self.chosen(face) {
-            offset_surface(&f.surface, f.same_sense, self.distance * s)
-        } else {
-            Some(f.surface.clone())
-        }
-    }
-
-    /// Rundung oder Fase, die ihren Nachbarn folgt. Eine gewählte Fase ist eine gewöhnliche Fläche.
-    fn follower(&self, face: Id<Face>) -> Option<&Detail> {
-        self.details
-            .get(face)
-            .filter(|d| !(self.chosen(face) && matches!(d, Detail::Chamfer { .. })))
-    }
-}
-
-impl Path for OffsetPath<'_> {
-    fn surface(&self, face: Id<Face>, s: f64) -> Option<Surface> {
-        let Some(detail) = self.follower(face).filter(|_| self.moves(face)) else {
-            return self.plain(face, s);
-        };
-        let key = (face, s.to_bits());
-        if let Some(found) = self.known.borrow().get(&key) {
-            return found.clone();
-        }
-        let radius = |s: f64| radius_of(&self.plain(face, s)?);
-        let old = &self.solid.faces[face].surface;
-        let got = detail.surface(old, s, &|f, s| self.surface(f, s), &radius);
-        self.known.borrow_mut().insert(key, got.clone());
-        got
-    }
-
-    fn moves(&self, face: Id<Face>) -> bool {
-        self.chosen(face)
-            || self
-                .follower(face)
-                .is_some_and(|d| d.supports().iter().any(|f| self.moves(*f)))
-    }
-
-    fn is_round(&self, face: Id<Face>) -> bool {
-        self.details.is_round(face)
-    }
-
-    fn sharpened(&self, face: Id<Face>) -> Option<[Id<Face>; 2]> {
-        match self.follower(face)? {
-            Detail::Round { supports, .. } if self.plain(face, 1.0).is_none() => Some(*supports),
-            _ => None,
-        }
-    }
+    Ok(())
 }
 
 /// Der Körper überall dort, wo die Hülle eine positive Umlaufzahl hat; `None`: nirgends.
