@@ -284,7 +284,7 @@ fn app_perf_timing() {
     });
 }
 
-/// Grenzwert für (j): das Doppelte des höchsten Werts der ersten Messung (4432,0 ms).
+/// Grenzwert für (j): das Doppelte des höchsten Werts der gültigen Messreihe vom 24.12.2026 (4432,0 ms).
 const HOLES_LIMIT_MS: f64 = 8864.0;
 
 /// (j) 100 Bohrungen M6 in einem Raster 10×10.

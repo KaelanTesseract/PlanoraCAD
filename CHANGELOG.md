@@ -4,14 +4,14 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ## 0.0.2-dev.10
 
-**Wichtig vor dem Update:** Diese Version liest und schreibt Dateien bis Dateiformat 45, die Version 0.0.2-dev.9 nur bis Format 43. Ein Dokument mit einer Bohrung lässt sich in 0.0.2-dev.9 nicht mehr öffnen. Dateien ohne Bohrung bleiben im alten Format. Sichere wichtige Projekte vor dem Update.
+**Wichtig vor dem Update:** Diese Version liest und schreibt die Dateiformate bis 43 und dazu Format 45, die Version 0.0.2-dev.9 nur die Formate bis 43. Format 44 gibt es hier noch nicht. Ein Dokument mit einer Bohrung lässt sich in 0.0.2-dev.9 nicht mehr öffnen. Dateien ohne Bohrung bleiben im alten Format. Sichere wichtige Projekte vor dem Update.
 
 **Plattformen:** Windows (64 Bit) mit Installer und Updates aus dem Programm. Ubuntu wird auch unterstützt: Dort baust du das Programm selbst und holst neue Versionen von Hand, Updates aus dem Programm gibt es dort nicht.
 
 ### Neu
 
 - „Bohrung“ (Taste H) wie in Fusion: an einem Punkt mit bis zu zwei Bezugskanten oder an vielen Skizzenpunkten auf einmal. Es gibt einfache Bohrungen, zylindrische und konische Senkungen, mit Spitze oder flachem Boden, auf Tiefe, bis zu einem Ziel oder ganz durch.
-- Durchgangslöcher für metrische Schrauben und Zollschrauben: Du wählst Schraube, Größe und Passung, das Programm trägt die Maße ein.
+- Durchgangslöcher für metrische Schrauben und Zollschrauben: Du wählst Schraube, Größe und Passung, das Programm trägt den Durchmesser ein und, wo es sie kennt, auch die Maße der Senkung.
 - Gewindebohrungen: metrisch, Zoll (UNC, UNF, UNEF) und Rohrgewinde (G, NPT, Rc). Das Loch bekommt den passenden Durchmesser, die Ansicht zeichnet das Gewinde als Linie. Der Körper selbst bleibt glatt, auch in STEP und STL.
 - „Objektsichtbarkeit“ kann Gewinde aus- und einblenden.
 

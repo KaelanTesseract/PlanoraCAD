@@ -380,7 +380,7 @@ Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Teilprojekt 7 �
 
 ## Bohrung
 
-Mit „Bohrung“ setzt du Löcher in vorhandene Körper: einfach, mit Senkung, als Durchgangsloch für eine Schraube oder mit Gewinde. Du startest den Befehl mit H, über „Erzeugen → Bohrung …“, im Markierungsmenü oder über die Befehlsbox (S). Eine vorher gewählte Fläche oder gewählte Skizzenpunkte übernimmt das Fenster. Alle Löcher aus einem Fenster sind ein Schritt in der Zeitleiste.
+Mit „Bohrung“ setzt du Löcher in vorhandene Körper: einfach, mit Senkung, als Durchgangsloch für eine Schraube oder mit Gewinde. Du startest den Befehl mit H, über „Erzeugen → Bohrung …“, im Markierungsmenü oder über die Befehlsbox (S). Vorher gewählte Skizzenpunkte übernimmt das Fenster, ebenso eine ebene Fläche: Hast du sie angeklickt, sitzt das Loch an dieser Stelle; hast du sie anders gewählt (etwa mit dem Auswahlfenster), klickst du den Punkt danach an. Alle Löcher aus einem Fenster sind ein Schritt in der Zeitleiste.
 
 - **Platzierung:** „An Punkt (einzelne Bohrung)“ setzt ein Loch auf eine Fläche oder Ebene. Der Klick rastet auf Ecken, Mitten gerader Kanten und Mittelpunkten runder Kanten ein; wandert die Kante, wandert das Loch mit. Sonst gilt die Stelle, die du angeklickt hast. „Aus Skizze (mehrere Bohrungen)“ bohrt an jedem gewählten Skizzenpunkt. Die Punkte dürfen aus mehreren Skizzen kommen, wenn diese parallel liegen. Ein Punkt neben dem Körper stört nicht, solange ein anderer trifft.
 - **Bezugskanten:** „An Punkt“ nimmt bis zu zwei gerade Kanten mit Abstand. Das Loch hält diesen Abstand, auch wenn der Körper größer oder kleiner wird.
@@ -394,7 +394,7 @@ Mit „Bohrung“ setzt du Löcher in vorhandene Körper: einfach, mit Senkung, 
 - **Gewinde sind nur gezeichnet:** In der Ansicht liegt eine dünne Schraubenlinie auf der Wand, der Körper selbst bleibt dort glatt. STEP- und STL-Dateien enthalten das Gewinde nicht. „Modelliert“ steht deshalb noch grau im Fenster. Unter „Objektsichtbarkeit“ blendest du alle Gewinde aus und ein. Bei sehr vielen oder sehr langen Gewinden wird die Linie gröber gezeichnet; die Maße ändern sich dadurch nicht.
 - **Körper:** Ausgeschnitten wird aus den sichtbaren Körpern, die das Loch trifft. In der Liste nimmst du einzelne heraus.
 - **Vorschau und Griffe:** Solange das Fenster offen ist, zeigt die Ansicht das Ergebnis samt Gewindelinien. An zwei Pfeilen ziehst du Tiefe und Durchmesser. In die Felder kannst du auch Formeln mit Parametern schreiben.
-- **Bearbeiten:** Ein Doppelklick in der Zeitleiste oder im Baum öffnet dasselbe Fenster. Fehlt später ein Skizzenpunkt oder lässt sich ein Loch nicht schneiden, bleiben die anderen Löcher stehen, und der Schritt zeigt eine Warnung.
+- **Bearbeiten:** Ein Doppelklick in der Zeitleiste oder im Baum öffnet dasselbe Fenster. Fehlt später ein Skizzenpunkt oder lässt sich ein Loch nicht schneiden, bleiben die anderen Löcher stehen, und der Schritt zeigt eine Warnung. Bleibt kein Loch übrig, ist es ein Fehler.
 - **Datei:** Ein Dokument mit einer Bohrung hat das Dateiformat 45; ältere Programmversionen können es nicht öffnen. Dokumente ohne Bohrung bleiben im alten Format. Das gilt für Windows und Ubuntu gleich.
 
 **Grenzen**
@@ -1304,7 +1304,7 @@ Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Teilprojekt 13�
 Die Tasten sind ab Werk wie in gängigen CAD-Programmen: zum Beispiel E extrudiert, H bohrt, F rundet, V blendet einen Körper ein oder aus, Entf löscht, die Leertaste wiederholt den letzten Befehl; in der Skizze wählen L, R und C die Werkzeuge Linie, Rechteck und Kreis; in der Zeichnung setzen D ein Maß und B eine Position. Die bisherigen Kürzel für Dateien und Rückgängig gelten weiter. Nicht jeder Befehl hat eine Taste ab Werk: „Drehen“ hat wie in Fusion keine; in den Einstellungen steht er dann „ohne Belegung“, und du kannst ihm eine Taste geben.
 
 - **Ändern:** Menü „Datei → Einstellungen …“, Abschnitt „Tastenkürzel“. In der Zeile „Ändern“ wählen, dann die neue Taste drücken. Ist die Taste schon vergeben, fragt das Programm, ob getauscht werden soll. „Zurücksetzen“ holt die Voreinstellung zurück.
-- **Nachschlagen:** „Ansicht → Tastenkürzel …“ oder die Taste S öffnet eine Übersicht mit Suchfeld. Man kann nach dem Namen oder nach der Taste suchen.
+- **Nachschlagen:** „Ansicht → Tastenkürzel …“ öffnet eine Übersicht mit Suchfeld. Eine Taste dafür kannst du in den Einstellungen vergeben; S öffnet die Befehlsbox. Man kann nach dem Namen oder nach der Taste suchen.
 - **Maus in der 3D-Ansicht:** Die mittlere Taste schwenkt, Umschalt und mittlere Taste drehen, das Rad zoomt. Ein Doppelklick mit der mittleren Taste oder F6 passt ein (siehe [Ansicht und Navigation](#ansicht-und-navigation)). Die linke Taste wählt (Klick, Fenster, Freihand oder Malen, siehe [3D-Auswahl](#3d-auswahl)) und dreht nur noch am Navigationswürfel; auch Umschalt und linke Taste schwenken nicht mehr. In der Skizze mit dem Auswahlwerkzeug zieht Umschalt und linke Taste auf freier Fläche einen Rahmen. Auch die Mausbewegungen lassen sich in den Einstellungen ändern.
 - Während du in ein Feld tippst oder ein Fenster offen ist, lösen die Tasten für Modell, Skizze und Zeichnung nichts aus.
 
