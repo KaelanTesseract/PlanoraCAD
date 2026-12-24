@@ -1,11 +1,10 @@
-//! Dateiformat 46 (TP 13 Etappe 1): Schritt „Schale“. Nur ein Dokument mit einer Schale wird mit
-//! Format 46 geschrieben, alle anderen bleiben bytegleich im alten Format. Die Nummern 44 und 45
-//! gehören TP 9 und TP 11.
+//! Dateiformat 44 (TP 13 Etappe 1): Schritt „Schale“. Nur ein Dokument mit einer Schale wird mit
+//! Format 44 geschrieben, alle anderen bleiben bytegleich im alten Format.
 
 use planora_feature::*;
 use planora_math::{DVec3, Tolerance};
 use planora_project::{
-    FORMAT_VERSION, ProjectError, decode_version, encode_version, needs_format_46, required_format,
+    FORMAT_VERSION, ProjectError, decode_version, encode_version, needs_format_44, required_format,
 };
 
 #[path = "common/old_files.rs"]
@@ -76,10 +75,10 @@ fn round_trip_keeps_every_field() {
                 s.tangent_chain = kind == ShellKind::Sharp;
             });
             let snap = d.snapshot();
-            assert!(needs_format_46(&snap));
-            assert_eq!(required_format(&snap), 46);
+            assert!(needs_format_44(&snap));
+            assert_eq!(required_format(&snap), 44);
             let text = encode_version(&snap).unwrap();
-            assert_eq!(value(&text)["format"], 46);
+            assert_eq!(value(&text)["format"], 44);
             let back = decode_version(&text, "x.json").unwrap();
             assert_eq!(back.features[2].kind, snap.features[2].kind);
             assert_eq!(encode_version(&back).unwrap(), text);
@@ -111,11 +110,11 @@ fn formula_and_later_reference_survive() {
 
 #[test]
 fn old_files_stay_the_same() {
-    assert_eq!(FORMAT_VERSION, 46);
+    assert_eq!(FORMAT_VERSION, 44);
     for (name, text, exact) in old_files() {
         let text = text.trim_end_matches('\n');
         let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert!(!needs_format_46(&snap), "{name}");
+        assert!(!needs_format_44(&snap), "{name}");
         let back = encode_version(&snap).unwrap();
         assert!(value(&back)["format"].as_u64().unwrap() < 44, "{name}");
         if exact {
@@ -179,5 +178,5 @@ fn bad_values_are_a_clear_error() {
     corrupt(&v.to_string());
     let mut v = value(&text);
     v["format"] = 43.into();
-    assert!(corrupt(&v.to_string()).contains("46"));
+    assert!(corrupt(&v.to_string()).contains("44"));
 }

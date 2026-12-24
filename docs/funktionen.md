@@ -443,7 +443,7 @@ Eine Schale macht aus einem vollen Körper ein Gehäuse mit gleichmäßiger Wand
 - **Wandungstyp:** „Scharfkantig“ verlängert die Wände bis zur Ecke. „Abgerundet“ rundet die Ecken, die sich beim Versetzen öffnen: außen an Außenkanten, innen an einspringenden Kanten.
 - **Richtung und Dicke:** „Innen“, „Außen“ oder „Beide“ mit eigener Dicke je Seite. Die Dicke lässt sich eintippen (auch als Formel) oder am Pfeil in der Ansicht ziehen. Die Vorschau zeigt das Ergebnis.
 
-Die Schale steht in der Zeitleiste und lässt sich dort bearbeiten, unterdrücken und löschen. Beim Bearbeiten zeigt die Ansicht den Körper vor der Schale, damit die geöffneten Flächen wieder wählbar sind. Eine Schale kann einen Körper in mehrere Stücke trennen; dann werden es mehrere Körper. STL-, 3MF- und STEP-Ausgabe, Schnittansicht, Masse und Zeichnung berücksichtigen den Hohlraum. Dokumente mit einer Schale speichert das Programm im Dateiformat 46, alle anderen bleiben im bisherigen Format.
+Die Schale steht in der Zeitleiste und lässt sich dort bearbeiten, unterdrücken und löschen. Beim Bearbeiten zeigt die Ansicht den Körper vor der Schale, damit die geöffneten Flächen wieder wählbar sind. Eine Schale kann einen Körper in mehrere Stücke trennen; dann werden es mehrere Körper. STL-, 3MF- und STEP-Ausgabe, Schnittansicht, Masse und Zeichnung berücksichtigen den Hohlraum. Dokumente mit einer Schale speichert das Programm im Dateiformat 44, alle anderen bleiben im bisherigen Format.
 
 **Grenzen**
 

@@ -85,7 +85,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 46;
+pub const FORMAT_VERSION: u32 = 44;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -96,9 +96,9 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 46
-/// mit einer Schale ([`needs_format_46`], TP 13 Etappe 1; 44 und 45 gehören TP 9 und TP 11), 43
-/// mit einem gesperrten Objekt oder einer Isolierung ([`needs_format_43`], TP 8 Etappe 3), 42
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 44
+/// mit einer Schale ([`needs_format_44`], TP 13 Etappe 1), 43 mit
+/// einem gesperrten Objekt oder einer Isolierung ([`needs_format_43`], TP 8 Etappe 3), 42
 /// mit einer Achse als neuer Quelle ([`needs_format_42`], TP 7 Nachtrag Achsstrecken), 41
 /// mit einem Benutzerkoordinatensystem (BKS), einem Bezug auf eines seiner Kinder oder einem
 /// eingeblendeten Kind ([`needs_format_41`], TP 7 Etappe 3), 40
@@ -168,8 +168,8 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_46(s) {
-        46
+    if needs_format_44(s) {
+        44
     } else if needs_format_43(s) {
         43
     } else if needs_format_42(s) {
@@ -276,8 +276,8 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     }
 }
 
-/// Braucht der Stand Format 46? Mindestens eine Schale (TP 13 Etappe 1), auch unterdrückt.
-pub fn needs_format_46(s: &Snapshot) -> bool {
+/// Braucht der Stand Format 44? Mindestens eine Schale (TP 13 Etappe 1), auch unterdrückt.
+pub fn needs_format_44(s: &Snapshot) -> bool {
     s.features
         .iter()
         .any(|f| matches!(f.kind, FeatureKind::Shell(_)))
@@ -8348,8 +8348,8 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             ),
         ));
     }
-    // Eine Schale in einer Datei vor Format 46 ebenso.
-    if file.format < 46
+    // Eine Schale in einer Datei vor Format 44 ebenso.
+    if file.format < 44
         && file
             .features
             .iter()
@@ -8360,7 +8360,7 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             tr!(
                 "proj-since-format",
                 what = tr!("proj-l-shell"),
-                format = "46"
+                format = "44"
             ),
         ));
     }

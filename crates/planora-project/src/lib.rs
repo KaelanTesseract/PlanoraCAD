@@ -12,6 +12,6 @@ pub mod protokoll;
 
 pub use convert::{
     CONTAINER_FORMAT, FORMAT_VERSION, decode_version, encode_version, needs_format_43,
-    needs_format_46, required_format,
+    needs_format_44, required_format,
 };
 pub use error::{ProjectError, Result};

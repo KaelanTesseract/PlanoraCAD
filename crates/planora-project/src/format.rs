@@ -3077,7 +3077,7 @@ pub enum KindDto {
         art: BlendArtDto,
         tangentenkette: bool,
     },
-    /// Schale (ab Format 46), Dicken in mm; `wandungstyp`: `scharf`, `abgerundet`; `richtung`:
+    /// Schale (ab Format 44), Dicken in mm; `wandungstyp`: `scharf`, `abgerundet`; `richtung`:
     /// `innen`, `aussen`, `beide`.
     Schale {
         ziele: Vec<SchaleZielDto>,

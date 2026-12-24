@@ -76,7 +76,7 @@ pub enum FieldKey {
     VersatzX,
     VersatzY,
     VersatzZ,
-    /// Innere und äußere Dicke der Schale (mm, TP 13; ab Format 46).
+    /// Innere und äußere Dicke der Schale (mm, TP 13; ab Format 44).
     InnereDicke,
     AeussereDicke,
 }

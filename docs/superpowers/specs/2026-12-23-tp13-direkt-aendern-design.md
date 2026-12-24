@@ -177,7 +177,7 @@ Beide Dicken werden gespeichert, auch wenn eine gerade nicht gilt. Innere und Ä
 Formelfelder.
 
 Geht eine Fläche verloren, ist das ein Fehler am Schritt (harter Bezug, wie bei Verrunden).
-Dateiformat 46 wird nur geschrieben, wenn eine Schale im Dokument steht.
+Dateiformat 44 wird nur geschrieben, wenn eine Schale im Dokument steht.
 
 ### 6.4 Zusammenspiel
 Browser, Zeitleiste, Eigenschaften, Rückgängig-Text, Symbol, Masse, Schnittansicht, Zeichnung, STEP und STL/3MF müssen

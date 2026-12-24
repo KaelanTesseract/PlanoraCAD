@@ -6,7 +6,7 @@
 
 **Goal:** Der Befehl „Schale“ höhlt Körper aus wie in Autodesk Fusion, als bearbeitbarer Schritt in der Zeitleiste.
 
-**Architecture:** Ein neues Kernel-Modul `face_ops` versetzt Trägerflächen, ordnet sie an und wählt die Zellen nach Abstand zur Haut aus; den Rest erledigen Vernähen und Boolescher Kern. Darauf sitzt `FeatureKind::Shell` mit eigener Datei, Dateiformat 46 und ein Fenster mit den Feldern aus Fusion.
+**Architecture:** Ein neues Kernel-Modul `face_ops` versetzt Trägerflächen, ordnet sie an und wählt die Zellen nach Abstand zur Haut aus; den Rest erledigen Vernähen und Boolescher Kern. Darauf sitzt `FeatureKind::Shell` mit eigener Datei, Dateiformat 44 und ein Fenster mit den Feldern aus Fusion.
 
 **Tech Stack:** Rust-Workspace, egui/eframe mit wgpu, cargo-nextest.
 
@@ -18,7 +18,7 @@
 
 - Verhalten, Namen und Vorgaben wie Fusion; Abweichungen stehen mit Grund in Spec und `docs/superpowers/offene-punkte.md`.
 - Texte nur über `tr!`/`msg!`, Schlüssel in `de.ftl` und `en.ftl`. Kommentare deutsch.
-- Alte Dateien bleiben bytegleich. Format 46 nur, wenn eine Schale im Dokument steht; belegt `master` die 46 schon, die nächste freie.
+- Alte Dateien bleiben bytegleich. Format 44 nur, wenn eine Schale im Dokument steht; belegt `master` die 44 schon, die nächste freie.
 - Ein Befehl = ein Rückgängig-Schritt; Abbruch hinterlässt nichts.
 - Funktionen in `planora-kernel/src/boolean/` werden nur sichtbar gemacht oder herausgezogen, nicht umgeschrieben.
 - Gemeinsame Dateien (`model.rs`, `compute.rs`, `recompute.rs`, `app.rs`, Menüs, `.ftl`) klein und gezielt ändern; TP 9 und TP 11 arbeiten parallel daran.
@@ -121,9 +121,9 @@ fn shell(&self, solid: &Solid, request: &ShellRequest, cancel: Option<&AtomicBoo
 - [ ] **Step 7:** `shell_timing.rs` (`#[ignore]`, Release): Gehäuse mit rund 60 Flächen < 500 ms. Messwert notieren.
 - [ ] **Step 8:** Alle Kernel-Tests und vorhandenen Messtests → PASS. Commit. Unabhängige Prüfung durch frischen Subagenten; Befunde einarbeiten.
 
-### Task 4: Schritt im Dokument und Dateiformat 46
+### Task 4: Schritt im Dokument und Dateiformat 44
 
-**Files:** Create `planora-feature/src/shell.rs`; Modify `planora-feature/src/{model,compute,face_refs,formulas,parts,plugin_bodies,recompute,timeline,lib}.rs`, `planora-project/src/{convert,format}.rs`; Test `planora-feature/tests/shell_feature.rs`, `planora-project/tests/format46.rs`
+**Files:** Create `planora-feature/src/shell.rs`; Modify `planora-feature/src/{model,compute,face_refs,formulas,parts,plugin_bodies,recompute,timeline,lib}.rs`, `planora-project/src/{convert,format}.rs`; Test `planora-feature/tests/shell_feature.rs`, `planora-project/tests/format44.rs`
 
 **Interfaces – Produces:**
 ```rust
@@ -134,12 +134,12 @@ pub struct ShellSpec { pub targets: Vec<ShellTarget>, pub tangent_chain: bool, p
 FeatureKind::Shell(ShellSpec)
 FieldKey::InnereDicke, FieldKey::AeussereDicke
 pub(crate) fn compute_shell(doc: &Document, visible: &[…], id: FeatureId, spec: &ShellSpec, kernel: &AnalyticKernel) -> Result<Computed, FeatureError>;
-pub fn needs_format_46(s: &Snapshot) -> bool;
+pub fn needs_format_44(s: &Snapshot) -> bool;
 ```
 
 - [ ] **Step 1: Failing tests** `shell_feature.rs`: `one_body` (V 7152); `two_bodies_mixed` (S11b: 3904 und 3392, Reihenfolge der Ziele); `splits_into_two` (S6: zwei Körper je 2357,0796); `consumes_like_fillet` (`consumed_bodies` liefert alle Ziele); `body_name_survives`; `rejects_zero_negative_empty` (0, −1, NaN, keine Ziele, derselbe Körper zweimal → Fehlertext); `unused_thickness_may_be_zero` (Richtung Innen, außen 0).
 - [ ] **Step 2:** Lauf → FAIL. **Step 3: Umsetzen**; `shell.rs` rechnet, die übrigen Dateien bekommen nur ihren Arm.
-- [ ] **Step 4: Format-Tests** `format46.rs`: Hin und zurück mit allen Feldern; Dokument ohne Schale schreibt dieselbe Nummer und dieselben Bytes wie vorher (vorhandene Fixtures); Format 46 mit Dicke 0 in gültiger Richtung oder unbekanntem Wandungstyp → verständlicher Ladefehler, kein Absturz.
+- [ ] **Step 4: Format-Tests** `format44.rs`: Hin und zurück mit allen Feldern; Dokument ohne Schale schreibt dieselbe Nummer und dieselben Bytes wie vorher (vorhandene Fixtures); Format 44 mit Dicke 0 in gültiger Richtung oder unbekanntem Wandungstyp → verständlicher Ladefehler, kein Absturz.
 - [ ] **Step 5:** Umsetzen, Tests beider Crates → PASS. Commit.
 
 ### Task 5: Bezüge, Formeln, Folgeschritte
