@@ -483,6 +483,9 @@ impl Scene {
                     || f.region.geom.surface.implicit(o).abs(),
                 )?
             }
+            Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
+                return Err("elliptic faces are not supported yet");
+            }
             Surface::Torus { minor, .. } => {
                 let lo_s = sa.max(min_s);
                 let hi_s = sb.min(self.reach);
@@ -1430,13 +1433,18 @@ fn ray_box(o: DVec3, d: DVec3, s0: f64, s1: f64, lo: DVec3, hi: DVec3) -> Option
     Some((t0, t1))
 }
 
-/// Hüllbox der Fläche (nicht aufgebläht). Ebene, Zylinder, Kegel sind Regelflächen: Jede
+/// Hüllbox der Fläche (nicht aufgebläht). Ebene, Zylinder, Kegel (auch elliptisch) sind
+/// Regelflächen: Jede
 /// Mantellinie durch einen Flächenpunkt verlässt die Fläche zu beiden Seiten über den Rand, der
 /// Punkt liegt also zwischen zwei Randpunkten – die Hüllbox des Randes enthält die Fläche. Kugel
 /// und Torus: Hüllbox der ganzen Fläche. Freiform: Hüllbox der Kontrollpunkte.
 fn face_bbox(g: &FaceGeom) -> (DVec3, DVec3) {
     match &g.surface {
-        Surface::Plane { .. } | Surface::Cylinder { .. } | Surface::Cone { .. } => {
+        Surface::Plane { .. }
+        | Surface::Cylinder { .. }
+        | Surface::Cone { .. }
+        | Surface::EllipticCylinder { .. }
+        | Surface::EllipticCone { .. } => {
             let mut lo = DVec3::splat(f64::INFINITY);
             let mut hi = DVec3::splat(f64::NEG_INFINITY);
             for s in g.loops.iter().flatten() {
@@ -1518,7 +1526,15 @@ fn check_finite(s: &Surface) -> Result<(), DrawError> {
         }
         Surface::Cylinder { radius, .. } | Surface::Sphere { radius, .. } => radius.is_finite(),
         Surface::Cone { radius, slope, .. } => radius.is_finite() && slope.is_finite(),
-        Surface::Torus { major, minor, .. } => major.is_finite() && minor.is_finite(),
+        Surface::Torus { major, minor, .. } | Surface::EllipticCylinder { major, minor, .. } => {
+            major.is_finite() && minor.is_finite()
+        }
+        Surface::EllipticCone {
+            radius,
+            slope,
+            ratio,
+            ..
+        } => radius.is_finite() && slope.is_finite() && ratio.is_finite(),
     };
     if frame_ok && nums_ok {
         Ok(())

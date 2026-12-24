@@ -226,8 +226,8 @@ impl BodyPoints {
 
 impl CurvedFace {
     /// Bereich von `(q − point) · dir`, den die Fläche nicht verlässt: Kugel und Torus ganz,
-    /// Zylinder und Kegel zwischen den Kreisen an den Enden von `v`, Freiformflächen über ihre
-    /// Kontrollpunkte (die Gewichte sind positiv).
+    /// Zylinder und Kegel (auch elliptisch) zwischen den Kreisen oder Ellipsen an den
+    /// Enden von `v`, Freiformflächen über ihre Kontrollpunkte (die Gewichte sind positiv).
     fn hull(&self, surface: &Surface, point: DVec3, dir: DVec3) -> (f64, f64) {
         let around = |frame: &Frame, v: f64, r: f64| {
             let c = (frame.origin + frame.z * v - point).dot(dir);
@@ -236,6 +236,8 @@ impl CurvedFace {
         let join = |a: (f64, f64), b: (f64, f64)| (a.0.min(b.0), a.1.max(b.1));
         // Anteil von `dir` quer zur Flächenachse: So weit reicht ein Kreis vom Radius 1.
         let across = |frame: &Frame| frame.x.dot(dir).hypot(frame.y.dot(dir));
+        // Dasselbe für eine Ellipse mit den Halbachsen 1 und `ratio`.
+        let squeezed = |frame: &Frame, ratio: f64| frame.x.dot(dir).hypot(ratio * frame.y.dot(dir));
         match surface {
             // Ebene Flächen stehen nicht in `BodyPoints::curved`; ihre Punkte sind Kantenpunkte.
             Surface::Plane { .. } => (f64::INFINITY, f64::NEG_INFINITY),
@@ -249,6 +251,26 @@ impl CurvedFace {
                 slope,
             } => {
                 let r = |v: f64| (radius + slope * v).abs() * across(frame);
+                join(
+                    around(frame, self.v.0, r(self.v.0)),
+                    around(frame, self.v.1, r(self.v.1)),
+                )
+            }
+            Surface::EllipticCylinder {
+                frame,
+                major,
+                minor,
+            } => {
+                let r = major * squeezed(frame, minor / major);
+                join(around(frame, self.v.0, r), around(frame, self.v.1, r))
+            }
+            Surface::EllipticCone {
+                frame,
+                radius,
+                slope,
+                ratio,
+            } => {
+                let r = |v: f64| (radius + slope * v).abs() * squeezed(frame, *ratio);
                 join(
                     around(frame, self.v.0, r(self.v.0)),
                     around(frame, self.v.1, r(self.v.1)),
@@ -278,7 +300,11 @@ impl CurvedFace {
 /// Bei einem Kegel ohne Innenschleife und ohne Naht kann die Spitze im Inneren liegen, sie zählt
 /// dann mit.
 fn axial_range(solid: &Solid, f: &Face, disc: &Discretizer) -> (f64, f64) {
-    let (Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. }) = &f.surface else {
+    let (Surface::Cylinder { frame, .. }
+    | Surface::Cone { frame, .. }
+    | Surface::EllipticCylinder { frame, .. }
+    | Surface::EllipticCone { frame, .. }) = &f.surface
+    else {
         return (0.0, 0.0);
     };
     let height = |p: DVec3| (p - frame.origin).dot(frame.z);
@@ -292,7 +318,8 @@ fn axial_range(solid: &Solid, f: &Face, disc: &Discretizer) -> (f64, f64) {
         v.extend([e.start, e.end].map(|i| height(solid.vertices[i].point)));
         v.extend(disc.edge_polyline(solid, he.edge).into_iter().map(height));
     }
-    if let Surface::Cone { radius, slope, .. } = &f.surface
+    if let Surface::Cone { radius, slope, .. } | Surface::EllipticCone { radius, slope, .. } =
+        &f.surface
         && *slope != 0.0
         && f.inner.is_empty()
     {
@@ -382,7 +409,7 @@ impl<'a> SolidExtents<'a> {
 mod tests {
     use super::*;
     use planora_kernel::boolean::{BoolOp, boolean};
-    use planora_kernel::{AnalyticKernel, Kernel, Profile, ProfileLoop, Segment};
+    use planora_kernel::{AnalyticKernel, Curve, Kernel, Profile, ProfileLoop, Segment};
     use planora_math::nurbs::NurbsCurve;
     use planora_math::{DMat4, DVec2, PI, TAU, Tolerance};
     use std::sync::Arc;
@@ -456,6 +483,43 @@ mod tests {
         cut(&k().make_box(DVec3::new(40.0, 30.0, 20.0)).unwrap(), &tool)
     }
 
+    /// `solid` (Zylinder oder Kegel um die Weltachse z) entlang y auf `k` gestaucht: Kreise werden
+    /// Ellipsen, die Mantelfläche elliptisch. Naht und Ecken liegen bei y = 0 und bleiben.
+    fn squashed(solid: &Solid, k: f64) -> Solid {
+        let mut out = solid.clone();
+        for (id, e) in solid.edges.iter() {
+            if let Curve::Circle { frame, radius } = &e.curve {
+                assert!(frame.x.cross(DVec3::X).length() < 1e-12, "{frame:?}");
+                out.edges[id].curve = Curve::Ellipse {
+                    frame: *frame,
+                    major: *radius,
+                    minor: k * radius,
+                };
+            }
+        }
+        for (id, f) in solid.faces.iter() {
+            out.faces[id].surface = match &f.surface {
+                Surface::Cylinder { frame, radius } => Surface::EllipticCylinder {
+                    frame: *frame,
+                    major: *radius,
+                    minor: k * radius,
+                },
+                Surface::Cone {
+                    frame,
+                    radius,
+                    slope,
+                } => Surface::EllipticCone {
+                    frame: *frame,
+                    radius: *radius,
+                    slope: *slope,
+                    ratio: k,
+                },
+                s => s.clone(),
+            };
+        }
+        out
+    }
+
     fn bodies() -> Vec<(&'static str, Solid)> {
         let cone = k().make_cone(12.0, 30.0).unwrap();
         let half_space = moved(
@@ -470,6 +534,8 @@ mod tests {
                 k().make_box(DVec3::new(40.0, 30.0, 20.0)).unwrap(),
             ),
             ("Quader mit Bohrung", bored_box()),
+            ("Zylinder, elliptisch", squashed(&cylinder, 0.4)),
+            ("Kegel, elliptisch", squashed(&cone, 0.4)),
             ("Zylinder, beschnitten", cut(&cylinder, &half_space)),
             ("Zylinder", cylinder),
             ("Kegel, beschnitten", cut(&cone, &half_space)),

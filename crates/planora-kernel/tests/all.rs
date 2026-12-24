@@ -64,6 +64,8 @@ mod classify;
 mod contact;
 #[path = "curvature.rs"]
 mod curvature;
+#[path = "elliptic_surfaces.rs"]
+mod elliptic_surfaces;
 #[path = "exact_quadric_flag.rs"]
 mod exact_quadric_flag;
 #[path = "extrude.rs"]

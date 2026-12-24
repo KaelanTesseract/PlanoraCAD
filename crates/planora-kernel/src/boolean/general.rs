@@ -9,6 +9,7 @@ use super::surfsurf::SurfaceIntersection;
 use crate::geometry::Surface;
 use planora_math::nurbs::{NurbsCurve, NurbsSurface};
 use planora_math::{DVec3, TAU, Tolerance};
+use std::sync::Arc;
 
 /// Zugabe über den Hüllquader der Fläche hinaus, als Anteil seiner Diagonale: Die Schnittkurven
 /// enden am Rand der Ersatzfläche; mit Zugabe liegt dieser Rand sicher außerhalb der Fläche, deren
@@ -20,10 +21,12 @@ const PAD_MIN: f64 = 1e-3;
 const MIN_LENGTH: f64 = 1e-6;
 
 /// Rang beim Umwandeln: Die Fläche mit dem höheren Rang wird NURBS, die andere bleibt exakt.
+/// Elliptische Flächen kommen zuerst: Als exakte Gegenseite kennt der Schnittrechner sie nicht.
 /// Die Ebene wird nie umgewandelt, die Kugel nur, wenn nichts anderes geht (kommt nicht vor:
 /// Kugel–Kugel und Ebene–Kugel rechnet der exakte Weg).
 fn rank(s: &Surface) -> u8 {
     match s {
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => 5,
         Surface::Torus { .. } => 4,
         Surface::Cone { .. } => 3,
         Surface::Cylinder { .. } => 2,
@@ -84,8 +87,9 @@ pub(crate) fn intersect_general(
 }
 
 /// Exakte NURBS-Darstellung von `s`, begrenzt auf den Bereich der Randpunkte `pts` seiner Fläche
-/// (Zylinder und Kegel entlang der Achse, mit Zugabe; der Torus ganz). Auf Zylinder und Kegel ist
-/// die Höhe entlang der Achse eine Koordinate der Fläche, ihr Bereich wird also am Rand erreicht.
+/// (Zylinder und Kegel, rund oder elliptisch, entlang der Achse, mit Zugabe; der Torus
+/// ganz). Auf Zylinder und Kegel ist die Höhe entlang der Achse eine Koordinate der Fläche,
+/// ihr Bereich wird also am Rand erreicht.
 /// `None` für Ebene, Kugel, Freiformfläche, einen Torus mit Rohrradius ≥ großem Radius oder wenn
 /// die Begrenzung keine Fläche übrig lässt.
 pub fn bounded_nurbs(s: &Surface, pts: &[DVec3]) -> Option<Surface> {
@@ -138,8 +142,43 @@ pub fn bounded_nurbs(s: &Surface, pts: &[DVec3]) -> Option<Surface> {
             .ok()?;
             revolved(&meridian, &frame, true)
         }
+        // Die runde Fläche mit der großen Halbachse, danach gestaucht: Eine NURBS-Fläche bleibt
+        // unter jeder affinen Abbildung ihrer Kontrollpunkte exakt. Die Höhe entlang der Achse
+        // und damit der Bereich ändern sich dabei nicht.
+        Surface::EllipticCylinder { frame, major, .. } => squeezed(
+            s,
+            &Surface::Cylinder {
+                frame,
+                radius: major,
+            },
+            pts,
+        ),
+        Surface::EllipticCone {
+            frame,
+            radius,
+            slope,
+            ..
+        } => squeezed(
+            s,
+            &Surface::Cone {
+                frame,
+                radius,
+                slope,
+            },
+            pts,
+        ),
         Surface::Plane { .. } | Surface::Sphere { .. } | Surface::Nurbs(_) => None,
     }
+}
+
+/// Ersatzfläche der runden Fläche `round`, zur elliptischen Fläche `s` gestaucht.
+fn squeezed(s: &Surface, round: &Surface, pts: &[DVec3]) -> Option<Surface> {
+    let m = s.round_unmap()?;
+    let Surface::Nurbs(d) = bounded_nurbs(round, pts)? else {
+        return None;
+    };
+    let d = d.transformed(|p| m.transform_point3(p)).ok()?;
+    Some(Surface::Nurbs(Arc::new(d)))
 }
 
 /// Bereich entlang der Achse `frame.z`, den die Punkte überdecken (ohne Zugabe).

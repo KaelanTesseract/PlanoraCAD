@@ -337,6 +337,9 @@ pub(crate) fn surface(
             radius,
             slope,
         } => cone(e, frame, *radius, *slope, patch),
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
+            Err(reject(planora_kernel::elliptic_unsupported(s)))
+        }
         Surface::Nurbs(d) => nurbs_surface(e, d),
     }
 }

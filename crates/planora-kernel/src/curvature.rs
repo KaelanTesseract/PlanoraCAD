@@ -8,6 +8,7 @@ use crate::boolean::{
     Containment, FaceGeom, face_geom, face_polys, on_face_boundary, winding_containment,
 };
 use crate::curvature_bound::{BOUND_MAX_CELLS, BOUND_REL, nurbs_max};
+use crate::elliptic::EllipticShape;
 use crate::geometry::Surface;
 use crate::ids::Id;
 use crate::nurbs_surface::NurbsSurfaceData;
@@ -387,7 +388,7 @@ fn nurbs_limit_curvature(d: &NurbsSurfaceData, u: f64, v: f64) -> Curvature {
 /// Normalen laufen auseinander, kein Grenzwert (`None`).
 pub fn limit_normal(surface: &Surface, u: f64, v: f64) -> Option<DVec3> {
     match surface {
-        Surface::Cone { radius, slope, .. } => {
+        Surface::Cone { radius, slope, .. } | Surface::EllipticCone { radius, slope, .. } => {
             let rho = radius + slope * v;
             let regular = rho.abs() > APEX_RATIO * radius.abs().max(1.0);
             regular.then(|| surface.normal(u, v))
@@ -465,6 +466,24 @@ impl Surface {
                     v.cos() / (major + minor * v.cos()),
                     around(frame, u),
                 )
+            }
+            Surface::EllipticCylinder {
+                frame,
+                major,
+                minor,
+            } => EllipticShape::cylinder(frame, *major, *minor).curvature(u, v),
+            Surface::EllipticCone {
+                frame,
+                radius,
+                slope,
+                ratio,
+            } => {
+                let rho = radius + slope * v;
+                let regular = rho.abs() > APEX_RATIO * radius.abs().max(1.0);
+                if !regular {
+                    return Curvature::nan();
+                }
+                EllipticShape::cone(frame, *radius, *slope, *ratio).curvature(u, v)
             }
             Surface::Nurbs(d) => nurbs_curvature(d, u, v),
         }
@@ -591,7 +610,8 @@ pub fn min_radius(
 
 /// Kleinster Radius einer Fläche, nur innerhalb der begrenzten Fläche (Rand zählt mit).
 /// Ebene: keiner; Zylinder und Kugel: Radius; Torus: geschlossen über die `v`-Werte der Fläche
-/// (aus den Randkanten); Kegel: über die Randkanten, die Spitze als [`MinRadiusHit::Sharp`];
+/// (aus den Randkanten); Kegel und elliptische Flächen: über die Randkanten, die Spitze als
+/// [`MinRadiusHit::Sharp`];
 /// NURBS: Raster und Netz-Startwerte `seeds`, danach Mustersuche als Startwert der Schrankensuche
 /// ([`crate::curvature_bound`]): Der wahre kleinste Radius liegt höchstens `BOUND_REL` (1 %)
 /// unter dem gemeldeten (oder die Suche hat `BOUND_MAX_CELLS` erreicht). `Ok(None)`: die Fläche
@@ -617,6 +637,9 @@ pub fn face_min_radius(
             radius(Some(torus_min_radius(f, *major, *minor, &geom)))
         }
         Surface::Cone { radius, slope, .. } => cone_min_radius(&geom, *radius, *slope),
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
+            elliptic_min_radius(&geom)
+        }
         Surface::Nurbs(d) => {
             let found = nurbs_max(&geom, d, seeds, BOUND_REL, BOUND_MAX_CELLS, cancel)?;
             radius(found.map(|b| (1.0 / b.value, f.surface.point(b.at.0, b.at.1))))
@@ -764,6 +787,52 @@ fn cone_min_radius(geom: &FaceGeom, radius: f64, slope: f64) -> Option<(MinRadiu
         },
         p,
     ))
+}
+
+/// Elliptischer Zylinder und Kegel: Entlang jeder Mantellinie ist der Radius fest (Zylinder)
+/// oder wächst mit dem Abstand von der Spitze, also liegt das Minimum auf dem Rand. Je Randkante
+/// `EDGE_SAMPLES` Punkte und um den besten Goldener Schnitt, denn bei schlanken Ellipsen ist der
+/// Scheitel viel schmaler als der Probenabstand. An der Spitze wie [`cone_min_radius`].
+fn elliptic_min_radius(geom: &FaceGeom) -> Option<(MinRadiusHit, DVec3)> {
+    let at = |s: &crate::boolean::Seg, t: f64| {
+        let p = s.at(t);
+        let (u, v) = geom.surface.project(p);
+        let k = geom.surface.curvature(u, v);
+        // NaN nur in der Spitze: Radius 0.
+        let r = if k.is_finite() {
+            1.0 / k.max_abs()
+        } else {
+            0.0
+        };
+        (r, p)
+    };
+    let less = |x: &(f64, DVec3), y: &(f64, DVec3)| x.0.total_cmp(&y.0);
+    let (r, p) = geom
+        .loops
+        .iter()
+        .flatten()
+        .filter_map(|s| {
+            let t = |k: usize| k as f64 / EDGE_SAMPLES as f64;
+            let k = (0..=EDGE_SAMPLES).min_by(|&i, &j| less(&at(s, t(i)), &at(s, t(j))))?;
+            let (mut a, mut b) = (t(k.saturating_sub(1)), t((k + 1).min(EDGE_SAMPLES)));
+            let g = 0.5 * (5f64.sqrt() - 1.0);
+            for _ in 0..GOLDEN_STEPS {
+                let (x1, x2) = (b - g * (b - a), a + g * (b - a));
+                if at(s, x1).0 <= at(s, x2).0 {
+                    b = x2;
+                } else {
+                    a = x1;
+                }
+            }
+            [at(s, t(k)), at(s, 0.5 * (a + b))].into_iter().min_by(less)
+        })
+        .min_by(less)?;
+    let hit = if r > 0.0 {
+        MinRadiusHit::Radius(r)
+    } else {
+        MinRadiusHit::Sharp
+    };
+    Some((hit, p))
 }
 
 /// Suche des kleinsten Radius auf einer NURBS-Fläche: größtes `max(|k1|, |k2|)` innerhalb der

@@ -565,6 +565,15 @@ fn point_normal(surface: &Surface, u: f64, v: f64) -> (DVec3, DVec3) {
         let (s, c) = u.sin_cos();
         (f.x * c + f.y * s, f.y * c - f.x * s)
     };
+    // Große Halbachse `rho` an der Höhe `v`, ihre Steigung, Verhältnis der Halbachsen.
+    let elliptic = |f: &planora_math::Frame, rho: f64, slope: f64, ratio: f64| {
+        let (s, c) = u.sin_cos();
+        let (rad, drad) = (f.x * c + f.y * (ratio * s), f.y * (ratio * c) - f.x * s);
+        (
+            f.origin + rad * rho + f.z * v,
+            (drad * rho).cross(rad * slope + f.z),
+        )
+    };
     match surface {
         Surface::Plane { frame } => (
             frame.origin + frame.x * u + frame.y * v,
@@ -610,6 +619,17 @@ fn point_normal(surface: &Surface, u: f64, v: f64) -> (DVec3, DVec3) {
                 (drad * rho).cross((frame.z * cv - rad * sv) * *minor),
             )
         }
+        Surface::EllipticCylinder {
+            frame,
+            major,
+            minor,
+        } => elliptic(frame, *major, 0.0, minor / major),
+        Surface::EllipticCone {
+            frame,
+            radius,
+            slope,
+            ratio,
+        } => elliptic(frame, radius + slope * v, *slope, *ratio),
         Surface::Nurbs(d) => {
             let (u, v) = d.wrap(u, v);
             let s = d.surface().derivs(u, v, 1);

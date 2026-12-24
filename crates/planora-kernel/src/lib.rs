@@ -5,6 +5,7 @@ pub mod boolean;
 pub mod bounds;
 pub mod curvature;
 pub mod curvature_bound;
+mod elliptic;
 pub mod error;
 pub mod extrude;
 pub mod extrude_taper;
@@ -34,6 +35,7 @@ pub use boolean::{
     edge_probe_point, face_probe_point, section_by_plane, section_by_plane_partial, silhouette,
 };
 pub use curvature::Curvature;
+pub use elliptic::unsupported as elliptic_unsupported;
 pub use error::KernelError;
 pub use extrude::extrude;
 pub use extrude_taper::extrude_tapered;

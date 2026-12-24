@@ -321,7 +321,10 @@ fn revolved(solid: &Solid, a: DVec3, d: DVec3, tol: &Tolerance) -> bool {
         | Surface::Cone { frame, .. }
         | Surface::Torus { frame, .. } => parallel(frame.z) && on_axis(frame.origin),
         Surface::Sphere { frame, .. } => on_axis(frame.origin),
-        Surface::Nurbs(_) => false,
+        // Elliptisch: keine Drehfläche.
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
+            false
+        }
     })
 }
 
@@ -330,7 +333,8 @@ fn reach(s: &Surface) -> f64 {
     let o = s.frame().origin.length();
     o + match s {
         Surface::Cylinder { radius, .. } | Surface::Sphere { radius, .. } => *radius,
-        Surface::Cone { radius, .. } => radius.abs(),
+        Surface::Cone { radius, .. } | Surface::EllipticCone { radius, .. } => radius.abs(),
+        Surface::EllipticCylinder { major, .. } => *major,
         Surface::Torus { major, minor, .. } => major + minor,
         Surface::Plane { .. } | Surface::Nurbs(_) => 0.0,
     }

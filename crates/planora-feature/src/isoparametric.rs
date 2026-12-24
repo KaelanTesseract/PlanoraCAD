@@ -479,7 +479,7 @@ impl<'a> IsoLine<'a> {
 
     /// Kernkurve der Linie: Kurve, Maßstab (Kurvenparameter = Maßstab · Laufparameter) und der
     /// (bei Freiformflächen in den Bereich gebrachte) Laufbereich.
-    fn curve(&self, t0: f64, t1: f64) -> Option<(Curve, f64, (f64, f64))> {
+    pub(crate) fn curve(&self, t0: f64, t1: f64) -> Option<(Curve, f64, (f64, f64))> {
         let (c, u_dir) = (self.c, self.dir == IsoDirection::U);
         let circle = |origin: DVec3, x: DVec3, y: DVec3, radius: f64| {
             // Negativer Radius: dieselben Punkte mit gedrehten Achsen.
@@ -495,6 +495,29 @@ impl<'a> IsoLine<'a> {
             })
         };
         let radial = |f: &Frame, u: f64| f.x * u.cos() + f.y * u.sin();
+        // Elliptischer Zylinder und Kegel: Mantellinie oder Ellipse, `r` = große Halbachse bei 0.
+        let elliptic = |f: &Frame, r: f64, slope: f64, ratio: f64| {
+            if u_dir {
+                let out = f.x * c.cos() + f.y * (ratio * c.sin());
+                let d = out * slope + f.z;
+                let len = d.length();
+                let line = Curve::Line {
+                    origin: f.origin + out * r,
+                    dir: d / len,
+                };
+                return Some((line, len, (t0, t1)));
+            }
+            let circle = circle(f.origin + f.z * c, f.x, f.y, r + slope * c)?;
+            let Curve::Circle { frame, radius } = circle else {
+                return None;
+            };
+            let ellipse = Curve::Ellipse {
+                frame,
+                major: radius,
+                minor: radius * ratio,
+            };
+            Some((ellipse, 1.0, (t0, t1)))
+        };
         let plain = |curve: Option<Curve>| curve.map(|k| (k, 1.0, (t0, t1)));
         match &self.geom.surface {
             Surface::Plane { frame: f } => plain(Some(if u_dir {
@@ -533,6 +556,17 @@ impl<'a> IsoLine<'a> {
                     plain(circle(f.origin + f.z * c, f.x, f.y, radius + slope * c))
                 }
             }
+            Surface::EllipticCylinder {
+                frame: f,
+                major,
+                minor,
+            } => elliptic(f, *major, 0.0, minor / major),
+            Surface::EllipticCone {
+                frame: f,
+                radius,
+                slope,
+                ratio,
+            } => elliptic(f, *radius, *slope, *ratio),
             Surface::Sphere { frame: f, radius } => plain(if u_dir {
                 circle(f.origin, radial(f, c), f.z, *radius)
             } else {

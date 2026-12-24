@@ -960,7 +960,8 @@ pub struct AnalysisData {
     pub knots: Vec<f32>,
     /// Körperindizes, die die Analyse zeichnet (in der Reihenfolge der Puffer).
     pub bodies: Vec<usize>,
-    /// Flächen mit [`FACE_MESH`] wegen der Grenzen (nicht wegen Netzkörpern).
+    /// Flächen mit [`FACE_MESH`] wegen der Grenzen (nicht wegen Netzkörpern) und elliptische
+    /// Flächen (vorläufig).
     pub fallback_faces: usize,
     /// NURBS-Flächen, deren Kernel-Normale an mindestens einem ihrer Netzpunkte `DVec3::ZERO`
     /// ist; dort greift im Shader die Grenzwert-Regel ([`LIMIT_STEP`]), die Flächen sind nicht
@@ -1058,6 +1059,10 @@ pub fn gpu_face(
             major,
             minor,
         } => analytic_face(FACE_TORUS, frame, *major, *minor, sign),
+        // Vorläufig ohne eigene Zeile: Netznormalen wie eine NURBS-Fläche über den Grenzen.
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
+            return mesh_face(sign, uv_bounds);
+        }
         Surface::Nurbs(d) => match nurbs_face(d, sign, limits, controls, knots) {
             Some(face) => face,
             None => return mesh_face(sign, uv_bounds),
@@ -1411,6 +1416,8 @@ fn add_faces(
             }) {
                 data.pole_faces += 1;
             }
+        } else if face.surface.is_elliptic() {
+            data.fallback_faces += 1;
         }
         if gpu.kind != FACE_MESH {
             let tris = &mut indices[start.min(end)..end];
@@ -1457,7 +1464,7 @@ pub fn degenerate_curvature_faces(body: &AnalysisBody<'_>) -> usize {
             corners.dedup();
             let uvs = corners.iter().map(|&i| mesh.uvs[i]);
             match &face.surface {
-                Surface::Cone { .. } => {
+                Surface::Cone { .. } | Surface::EllipticCone { .. } => {
                     let lowest = uvs.clone().min_by(|a, b| a.y.total_cmp(&b.y));
                     let highest = uvs.max_by(|a, b| a.y.total_cmp(&b.y));
                     lowest
@@ -1480,7 +1487,7 @@ pub fn degenerate_curvature_faces(body: &AnalysisBody<'_>) -> usize {
 fn is_singular(surface: &Surface, uv: DVec2) -> bool {
     match surface {
         Surface::Sphere { .. } => uv.y.cos().abs() < 1e-9,
-        Surface::Cone { radius, slope, .. } => {
+        Surface::Cone { radius, slope, .. } | Surface::EllipticCone { radius, slope, .. } => {
             let r = radius + slope * uv.y;
             r.abs() <= 1e-9 * radius.abs().max((slope * uv.y).abs())
         }

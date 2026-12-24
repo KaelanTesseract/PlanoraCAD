@@ -37,7 +37,7 @@ use crate::stroke::{Stroke, StrokeOrigin};
 use planora_exchange::Progress;
 use planora_i18n::tr;
 use planora_kernel::boolean::{Containment, FaceGeom, face_geom, loop_points, point_in_face};
-use planora_kernel::{Curve, NurbsSurfaceData, Surface};
+use planora_kernel::{Curve, NurbsSurfaceData, Surface, elliptic_unsupported};
 use planora_math::nurbs::{NurbsCurve, NurbsSurface};
 use planora_math::{DVec2, DVec3, Frame, TAU, Tolerance};
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -223,6 +223,9 @@ pub fn silhouette_strokes(
                         }
                     }
                     Vec::new()
+                }
+                Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
+                    return Err(DrawError::Unsupported(elliptic_unsupported(surface)));
                 }
                 Surface::Plane { .. } => Vec::new(),
             };
@@ -1035,7 +1038,15 @@ fn check_finite(surface: &Surface) -> Result<(), DrawError> {
     let dims_ok = match surface {
         Surface::Cylinder { radius, .. } | Surface::Sphere { radius, .. } => radius.is_finite(),
         Surface::Cone { radius, slope, .. } => radius.is_finite() && slope.is_finite(),
-        Surface::Torus { major, minor, .. } => major.is_finite() && minor.is_finite(),
+        Surface::Torus { major, minor, .. } | Surface::EllipticCylinder { major, minor, .. } => {
+            major.is_finite() && minor.is_finite()
+        }
+        Surface::EllipticCone {
+            radius,
+            slope,
+            ratio,
+            ..
+        } => radius.is_finite() && slope.is_finite() && ratio.is_finite(),
         Surface::Nurbs(n) => {
             let sf = n.surface();
             let (nu, nv) = sf.counts();

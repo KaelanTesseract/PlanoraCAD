@@ -18,8 +18,8 @@ pub(crate) const PAD_ULPS: f64 = 4.0;
 /// - Freiform: Kontrollpunkte (konvexe Hülle bei positiven Gewichten).
 /// - Analytische Flächen: Quader aus Patch-Rechteck und Flächenart (Kreisbögen genau, Kugel und
 ///   Ring ganz), dazu die Kantenquader.
-/// - Ebene: Vereinigung der Kantenquader (eine ebene Fläche liegt in der konvexen Hülle ihres
-///   Rands).
+/// - Ebene, elliptischer Zylinder und Kegel: Vereinigung der Kantenquader (die Fläche
+///   liegt in der konvexen Hülle ihres Rands).
 ///
 /// Zuschlag für Rundung: [`PAD_ULPS`] Einheiten der letzten Stelle des größten Koordinatenbetrags
 /// (mindestens 1). Nicht endliche Eingaben geben den ganzen Raum.
@@ -37,7 +37,10 @@ pub(crate) fn face_box(solid: &Solid, face: Id<Face>) -> (DVec3, DVec3) {
         }
     }
     match &f.surface {
-        Surface::Plane { .. } => {}
+        // Elliptischer Zylinder und Kegel: Jeder Punkt liegt auf einer Mantellinie zwischen zwei
+        // Randpunkten, also ebenfalls in der konvexen Hülle des Rands.
+        Surface::Plane { .. } | Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
+        }
         Surface::Nurbs(d) => b.join(d.control_bounds()),
         Surface::Cylinder { frame, radius } => {
             let (u, v) = rect(f.patch, &b, frame);

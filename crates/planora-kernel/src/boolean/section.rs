@@ -211,6 +211,16 @@ pub fn section_by_plane_partial(
             }
             continue;
         }
+        // Vorläufig: elliptische Flächen ebenso, mit ihrem Namen.
+        if geom.surface.is_elliptic() {
+            if box_meets_plane(bbox(&geom, tol), plane, tol) {
+                failed.push(SectionError::Unsupported {
+                    face: id,
+                    surface: surface_name(&geom.surface),
+                });
+            }
+            continue;
+        }
         // Randkanten aus Freiformkurven: Haltepunkte und Lage mit der weiteren Toleranz.
         let mut ptol = pipeline_tol(tol, face_is_freeform(&geom));
         let mut found: Vec<Seg> = Vec::new();
@@ -795,7 +805,9 @@ fn silhouette_curves(
                 .collect();
             Ok(Some((circles, *frame)))
         }
-        Surface::Nurbs(_) => Err(()),
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
+            Err(())
+        }
     }
 }
 

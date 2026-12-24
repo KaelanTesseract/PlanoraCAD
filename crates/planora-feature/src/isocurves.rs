@@ -403,6 +403,19 @@ fn around(frame: &Frame, u: f64) -> DVec3 {
 /// gerade Linien (Ebene, Mantellinie) auch gedreht und weit vom Ursprung exakt gerade
 /// (Regel F2).
 fn iso_jet(surface: &Surface, dir: IsoDirection, (u, v): (f64, f64)) -> Jet {
+    // Große Halbachse `rho` an der Höhe `v`, ihre Steigung, Verhältnis der Halbachsen.
+    let elliptic = |f: &Frame, rho: f64, slope: f64, ratio: f64| {
+        let (sin, cos) = u.sin_cos();
+        let out = f.x * cos + f.y * (ratio * sin);
+        let along = f.y * (ratio * cos) - f.x * sin;
+        (
+            surface.point(u, v),
+            along * rho,
+            out * slope + f.z,
+            -out * rho,
+            DVec3::ZERO,
+        )
+    };
     // (P, S_u, S_v, S_uu, S_vv)
     let (p, su, sv, suu, svv) = match surface {
         Surface::Plane { frame } => (
@@ -433,6 +446,17 @@ fn iso_jet(surface: &Surface, dir: IsoDirection, (u, v): (f64, f64)) -> Jet {
                 DVec3::ZERO,
             )
         }
+        Surface::EllipticCylinder {
+            frame,
+            major,
+            minor,
+        } => elliptic(frame, *major, 0.0, minor / major),
+        Surface::EllipticCone {
+            frame,
+            radius,
+            slope,
+            ratio,
+        } => elliptic(frame, radius + slope * v, *slope, *ratio),
         Surface::Sphere { frame, radius } => {
             let (r, (sin, cos)) = (radial(frame, u), v.sin_cos());
             (
@@ -474,5 +498,64 @@ fn iso_jet(surface: &Surface, dir: IsoDirection, (u, v): (f64, f64)) -> Jet {
     match dir {
         IsoDirection::U => (p, sv, svv),
         IsoDirection::V => (p, su, suu),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use planora_kernel::Curve;
+
+    /// Elliptische Flächen: Ableitungen der Isolinien gegen Differenzen, und die Kernkurve aus
+    /// `IsoLine::curve` läuft über dieselben Punkte.
+    #[test]
+    fn elliptic_iso_lines_follow_the_surface() {
+        let frame =
+            Frame::from_origin_normal(DVec3::new(1.0, -2.0, 3.0), DVec3::new(0.2, 0.5, 0.8));
+        let cylinder = Surface::EllipticCylinder {
+            frame,
+            major: 5.0,
+            minor: 3.0,
+        };
+        let cone = Surface::EllipticCone {
+            frame,
+            radius: 6.0,
+            slope: -0.5,
+            ratio: 0.8,
+        };
+        let range = IsoRange {
+            u: (0.2, 1.7),
+            v: (-1.0, 4.0),
+        };
+        for surface in [cylinder, cone] {
+            for dir in [IsoDirection::U, IsoDirection::V] {
+                let geom = FaceGeom {
+                    surface: surface.clone(),
+                    same_sense: true,
+                    loops: vec![],
+                    domain: None,
+                    tag: None,
+                };
+                let line = IsoLine::new(&geom, dir, range, 0.3);
+                let (curve, scale, _) = line.curve(0.0, 1.0).unwrap();
+                assert_eq!(
+                    matches!(curve, Curve::Ellipse { .. }),
+                    dir == IsoDirection::V
+                );
+                let at = |t: f64| {
+                    let (u, v) = line.uv(t);
+                    surface.point(u, v)
+                };
+                for t in [0.3, 0.9, 1.5] {
+                    assert!(curve.point(t * scale).distance(at(t)) < 1e-12);
+                    let h = 1e-4;
+                    let (p, d1, d2) = iso_jet(&surface, dir, line.uv(t));
+                    assert!(p.distance(at(t)) < 1e-12);
+                    assert!(d1.distance((at(t + h) - at(t - h)) / (2.0 * h)) < 1e-6);
+                    let second = (at(t + h) + at(t - h) - at(t) * 2.0) / (h * h);
+                    assert!(d2.distance(second) < 1e-5);
+                }
+            }
+        }
     }
 }

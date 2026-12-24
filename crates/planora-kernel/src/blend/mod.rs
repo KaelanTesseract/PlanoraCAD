@@ -527,6 +527,9 @@ pub fn blend_limited(
     if has_cavity(solid) {
         return Err(BlendError::Unsupported(cavity()));
     }
+    if let Some(msg) = crate::elliptic::unsupported_in(solid) {
+        return Err(BlendError::Unsupported(msg));
+    }
     validate_with(solid, tol).map_err(|e| BlendError::InvalidInput(e.to_string()))?;
     let chained = select_edges(solid, request)?;
     if let Some(l) = &law {

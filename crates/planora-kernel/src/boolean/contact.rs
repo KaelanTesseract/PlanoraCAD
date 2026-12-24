@@ -142,8 +142,9 @@ fn contacts(
                 meeting,
                 SurfaceIntersection::Unsupported | SurfaceIntersection::UnsupportedBecause(_)
             ) {
-                // Flächenberührung braucht dieselbe Trägerfläche: nur zwei Tori oder eine
-                // Freiformfläche könnten sie teilen, ohne dass der Schnitt berechenbar ist.
+                // Flächenberührung braucht dieselbe Trägerfläche: nur zwei Tori, zwei
+                // elliptische Flächen oder eine Freiformfläche könnten sie teilen, ohne dass der
+                // Schnitt berechenbar ist.
                 // Ein Torus gegen Ebene, Zylinder, Kegel oder Kugel kann keine Fläche teilen.
                 let both_torus = matches!(ga.surface, Surface::Torus { .. })
                     && matches!(gb.surface, Surface::Torus { .. });
@@ -152,7 +153,10 @@ fn contacts(
                     (o, Surface::Nurbs(_)) => could_share_support(gb, o, tol),
                     _ => false,
                 };
-                if both_torus || freeform {
+                // Elliptische Flächen teilen eine Trägerfläche nur mit ihresgleichen (die
+                // Konstruktoren machen gleiche Halbachsen rund).
+                let both_elliptic = ga.surface.is_elliptic() && gb.surface.is_elliptic();
+                if both_torus || both_elliptic || freeform {
                     report.unsupported_surfaces = true;
                 }
                 continue;

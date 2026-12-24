@@ -171,7 +171,11 @@ fn surface_bounds(surface: &Surface) -> Option<(DVec3, DVec3)> {
             Some((frame.origin - ext, frame.origin + ext))
         }
         Surface::Nurbs(d) => Some(d.control_bounds()),
-        Surface::Plane { .. } | Surface::Cylinder { .. } | Surface::Cone { .. } => None,
+        Surface::Plane { .. }
+        | Surface::Cylinder { .. }
+        | Surface::Cone { .. }
+        | Surface::EllipticCylinder { .. }
+        | Surface::EllipticCone { .. } => None,
     }
 }
 

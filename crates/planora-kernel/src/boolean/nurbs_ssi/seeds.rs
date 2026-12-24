@@ -76,6 +76,9 @@ fn feature_size(s: &Surface) -> f64 {
         | Surface::Cone { radius, .. }
         | Surface::Sphere { radius, .. } => radius.abs(),
         Surface::Torus { minor, .. } => minor.abs(),
+        // Scheitel der großen Halbachse: b²/a (beim Kegel an der Höhe 0, wie beim runden).
+        Surface::EllipticCylinder { major, minor, .. } => minor * minor / major,
+        Surface::EllipticCone { radius, ratio, .. } => radius.abs() * ratio * ratio,
         Surface::Plane { .. } | Surface::Nurbs(_) => f64::INFINITY,
     };
     if r.is_finite() && r > MIN_PATCH_DIAG {
@@ -372,7 +375,8 @@ pub(super) fn analytic_cone(s: &Surface, lo: DVec3, hi: DVec3) -> Option<Cone> {
                 half,
             })
         }
-        Surface::Nurbs(_) => None,
+        // Ohne eigene Schranke: alle Richtungen möglich (sicher, nur langsamer).
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => None,
     }
 }
 
@@ -482,7 +486,11 @@ pub(super) fn excluded_points(other: &Surface, control: &[DVec3], lin: f64) -> b
                         (m.dot(d) - (radius + slope * d.dot(frame.z))) / k > lin
                     }))
         }
-        Surface::Torus { .. } | Surface::Nurbs(_) => false,
+        // Elliptisch: nur die Abstandsschranke oben (sicher).
+        Surface::Torus { .. }
+        | Surface::EllipticCylinder { .. }
+        | Surface::EllipticCone { .. }
+        | Surface::Nurbs(_) => false,
     }
 }
 

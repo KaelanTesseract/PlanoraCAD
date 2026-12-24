@@ -29,7 +29,8 @@ pub struct ExactBounds {
 /// von Kugel- und Torusflächen, soweit sie in der beschnittenen Fläche liegen.
 /// `exact == false`, sobald eine NURBS-Fläche oder NURBS-Kante beteiligt ist.
 ///
-/// Ebene, Zylinder und Kegel erreichen ihr Äußerstes immer am Rand und liefern keine Innenpunkte.
+/// Ebene, Zylinder und Kegel (auch elliptisch) erreichen ihr Äußerstes immer am Rand und
+/// liefern keine Innenpunkte.
 /// Alle Punkte liegen auf dem Körper, Netzpunkte höchstens um den Sehnenfehler des Netzes
 /// daneben: Die Hülle ist nie merklich zu groß. `None` bei leerem Körper oder nicht endlichen
 /// Werten.
@@ -67,7 +68,12 @@ pub fn exact_bounds(solid: &Solid, points: &[DVec3], tol: &Tolerance) -> Option<
                 exact = false;
                 continue;
             }
-            Surface::Plane { .. } | Surface::Cylinder { .. } | Surface::Cone { .. } => continue,
+            // Aus Geraden gebildet: Das Äußerste liegt am Rand.
+            Surface::Plane { .. }
+            | Surface::Cylinder { .. }
+            | Surface::Cone { .. }
+            | Surface::EllipticCylinder { .. }
+            | Surface::EllipticCone { .. } => continue,
         };
         // Fläche und Hilfen (Randpolygone, Kantenindex) sind teuer; sie entstehen erst, wenn eine Gruppe die Hülle
         // überhaupt erweitern könnte.

@@ -29,6 +29,8 @@ pub fn surface_name(s: &Surface) -> &'static str {
         Surface::Cone { .. } => "Kegel",
         Surface::Sphere { .. } => "Kugel",
         Surface::Torus { .. } => "Torus",
+        Surface::EllipticCylinder { .. } => "Elliptischer Zylinder",
+        Surface::EllipticCone { .. } => "Elliptischer Kegel",
         Surface::Nurbs(_) => "Freiformfläche",
     }
 }
@@ -41,6 +43,8 @@ pub fn surface_label(name: &str) -> String {
         "Kegel" => tr!("kernel-surface-cone"),
         "Kugel" => tr!("kernel-surface-sphere"),
         "Torus" => tr!("kernel-surface-torus"),
+        "Elliptischer Zylinder" => tr!("kernel-surface-elliptic-cylinder"),
+        "Elliptischer Kegel" => tr!("kernel-surface-elliptic-cone"),
         "Freiformfläche" => tr!("kernel-surface-freeform"),
         other => other.to_string(),
     }
@@ -63,6 +67,11 @@ fn circle(center: DVec3, normal: DVec3, radius: f64) -> Curve {
 /// Schnitt zweier Flächen (symmetrisch in den Argumenten).
 pub fn intersect_surfaces(a: &Surface, b: &Surface, tol: &Tolerance) -> SurfaceIntersection {
     use Surface::*;
+    // Vorläufig ohne Rechenweg, mit benanntem Grund (nicht `Unsupported`: Darauf folgte der
+    // Ersatzweg über `intersect_general`).
+    if let Some(s) = [a, b].into_iter().find(|s| s.is_elliptic()) {
+        return SurfaceIntersection::UnsupportedBecause(crate::elliptic::unsupported(s));
+    }
     // Mindestens eine Freiformfläche: numerischer Schnittrechner (analytische Wege unverändert).
     if matches!(a, Nurbs(_)) || matches!(b, Nurbs(_)) {
         return match intersect_nurbs(a, b, tol) {
@@ -365,7 +374,7 @@ enum Mer {
 }
 
 /// Meridiankurve in der (ρ, h)-Halbebene bezüglich der gemeinsamen Achse `(o, z)`;
-/// `None` für Ebenen und Freiformflächen (haben keine Meridiankurve).
+/// `None` für Ebenen, elliptische und Freiformflächen (haben keine Meridiankurve).
 fn meridian(s: &Surface, o: DVec3, z: DVec3) -> Option<Mer> {
     let f = s.frame();
     let h0 = (f.origin - o).dot(z);
@@ -389,7 +398,10 @@ fn meridian(s: &Surface, o: DVec3, z: DVec3) -> Option<Mer> {
             hc: h0,
             r: *minor,
         },
-        Surface::Plane { .. } | Surface::Nurbs(_) => return None,
+        Surface::Plane { .. }
+        | Surface::EllipticCylinder { .. }
+        | Surface::EllipticCone { .. }
+        | Surface::Nurbs(_) => return None,
     })
 }
 

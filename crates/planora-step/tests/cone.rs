@@ -7,7 +7,7 @@ use common::check::geom_tol;
 use common::model::Surf;
 use common::{checked, export};
 use planora_exchange::Progress;
-use planora_kernel::{AnalyticKernel, Kernel, ProfileLoop, Segment, Solid, Surface};
+use planora_kernel::{AnalyticKernel, Curve, Kernel, ProfileLoop, Segment, Solid, Surface};
 use planora_math::{DMat4, DVec2, DVec3, Frame};
 use planora_step::{StepBody, StepError, StepOptions, check_body};
 
@@ -316,5 +316,45 @@ fn an_apex_beside_the_axis_by_rounding_passes_the_normal_check() {
             std::panic::catch_unwind(|| checked(&text, &[&s]))
                 .unwrap_or_else(|_| panic!("{name}, {pose}"));
         }
+    }
+}
+
+/// Elliptische Flächen kann STEP noch nicht schreiben: Ablehnung mit Namen (TP 9 E3).
+#[test]
+fn elliptic_faces_are_refused_by_name() {
+    let mut s = k().make_cylinder(5.0, 12.0).unwrap();
+    for (id, f) in s.clone().faces.iter() {
+        if let Surface::Cylinder { frame, radius } = f.surface {
+            s.faces[id].surface = Surface::EllipticCylinder {
+                frame,
+                major: radius,
+                minor: 0.4 * radius,
+            };
+        }
+    }
+    for (id, e) in s.clone().edges.iter() {
+        if let Curve::Circle { frame, radius } = e.curve {
+            s.edges[id].curve = Curve::Ellipse {
+                frame,
+                major: radius,
+                minor: 0.4 * radius,
+            };
+        }
+    }
+    let err = check_body(
+        &StepBody {
+            name: "Oval".into(),
+            solid: &s,
+        },
+        &StepOptions::new("oval.step"),
+        &Progress::new(),
+    )
+    .unwrap_err();
+    match err {
+        StepError::InvalidBody { name, reason } => {
+            assert_eq!(name, "Oval");
+            assert!(reason.contains("Elliptischer Zylinder"), "{reason}");
+        }
+        other => panic!("{other:?}"),
     }
 }

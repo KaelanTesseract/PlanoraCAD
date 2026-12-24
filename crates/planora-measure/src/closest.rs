@@ -26,11 +26,25 @@ const MARGIN: f64 = 1e-12;
 /// Hüllen, mindestens 1) ist Rundungsrest und wird genau 0, etwa bei streifender Berührung.
 const TOUCH_REL: f64 = 1e-12;
 
+/// Gehört eine elliptische Fläche zum Element?
+fn has_elliptic(e: &Element) -> bool {
+    match e {
+        Element::Face { solid, face } => solid.faces[*face].surface.is_elliptic(),
+        Element::Body { solid } => solid.faces.iter().any(|(_, f)| f.surface.is_elliptic()),
+        _ => false,
+    }
+}
+
 /// Kürzester Abstand zwischen `a` und `b` mit den beiden Fußpunkten (`a` auf dem ersten Element).
 /// `cancel` wird in beiden Stufen regelmäßig gefragt.
 pub fn closest(a: &Element, b: &Element, cancel: Cancel) -> Result<Closest, MeasureError> {
     if cancel() {
         return Err(MeasureError::Cancelled);
+    }
+    // Vorläufig: Zu elliptischen Flächen fehlen die weiteren stationären Punkte (`exact.rs`), der
+    // Abstand zu einer beschnittenen Fläche käme zu groß heraus.
+    if has_elliptic(a) || has_elliptic(b) {
+        return Err(MeasureError::Unsupported);
     }
     // Nicht endliche Eingaben (Punkt im Unendlichen, NaN in Kurve, Fläche oder Ebene) haben
     // keinen Abstand (Z-10a-3).

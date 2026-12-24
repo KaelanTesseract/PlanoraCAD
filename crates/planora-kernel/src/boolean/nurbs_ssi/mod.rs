@@ -209,6 +209,9 @@ fn check_surface(s: &Surface) -> Result<(), String> {
     let radius_ok = |r: f64| r.is_finite() && r >= MIN_RADIUS;
     match s {
         Surface::Nurbs(_) => Ok(()),
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
+            Err(crate::elliptic::unsupported(s))
+        }
         _ if !frame_ok(s.frame()) => bad(&tr!("kernel-ssi-bad-frame")),
         Surface::Plane { .. } => Ok(()),
         Surface::Cylinder { radius, .. } | Surface::Sphere { radius, .. } => {

@@ -20,6 +20,8 @@ mod closest_cache;
 mod closest_counters;
 #[path = "closest_perf.rs"]
 mod closest_perf;
+#[path = "elliptic.rs"]
+mod elliptic;
 #[path = "mass.rs"]
 mod mass;
 #[path = "mass_passes.rs"]

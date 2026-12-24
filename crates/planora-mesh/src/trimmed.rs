@@ -44,7 +44,8 @@ pub fn is_trimmed(g: &FaceGeom) -> bool {
 fn uv_scale(surface: &Surface, polys: &[Vec<DVec2>]) -> DVec2 {
     match surface {
         Surface::Cylinder { radius, .. } => DVec2::new(radius.abs(), 1.0),
-        Surface::Cone { radius, slope, .. } => {
+        Surface::EllipticCylinder { major, .. } => DVec2::new(*major, 1.0),
+        Surface::Cone { radius, slope, .. } | Surface::EllipticCone { radius, slope, .. } => {
             let r = polys
                 .iter()
                 .flatten()

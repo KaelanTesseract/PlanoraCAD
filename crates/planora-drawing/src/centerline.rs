@@ -223,7 +223,11 @@ fn collect_body(
                     });
                 }
             }
-            Surface::Plane { .. } | Surface::Nurbs(_) => {}
+            // Elliptisch: vorläufig keine Mittellinie (die Umrisse lehnen den Körper vorher ab).
+            Surface::Plane { .. }
+            | Surface::EllipticCylinder { .. }
+            | Surface::EllipticCone { .. }
+            | Surface::Nurbs(_) => {}
         }
     }
     Ok(())

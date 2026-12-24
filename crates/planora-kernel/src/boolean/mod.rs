@@ -33,6 +33,7 @@ pub use classify::{
 pub use compare::{LegacyPathsGuard, legacy_paths_for_tests};
 pub use contact::{ContactReport, coincident_contacts, coincident_contacts_cancellable};
 pub use error::{BoolOp, BooleanError};
+pub use general::bounded_nurbs;
 pub use imprint::{FaceWork, imprint};
 pub use nurbs_ssi::{
     MAX_CURVE_LENGTH_FACTOR, MAX_MARCH_STEPS, MAX_SEEDS, MAX_SUBDIVISION_DEPTH, NURBS_FIT_TOL,
@@ -229,6 +230,11 @@ fn run(
         .map_err(|e| BooleanError::InvalidInput(tr!("kernel-boolean-body-a", e = e)))?;
     check_input(b, tol)
         .map_err(|e| BooleanError::InvalidInput(tr!("kernel-boolean-body-b", e = e)))?;
+
+    // Vorläufig: Einordnen, Teilen und Vernähen sind mit elliptischen Flächen nicht geprüft.
+    if let Some(msg) = [a, b].into_iter().find_map(crate::elliptic::unsupported_in) {
+        return Err(BooleanError::Unsupported(msg));
+    }
 
     let freeform = has_freeform(a) || has_freeform(b);
     // Die Arbeitsgrenze gilt nur mit Freiformflächen; das Abbruchflag immer.

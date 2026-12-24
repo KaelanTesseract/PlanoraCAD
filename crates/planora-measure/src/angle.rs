@@ -77,6 +77,8 @@ pub fn has_direction(e: &Element) -> bool {
         Element::Curve { curve, .. } => matches!(curve, Curve::Line { .. }),
         Element::Face { solid, face } => match &solid.faces[*face].surface {
             Surface::Plane { .. } | Surface::Cylinder { .. } | Surface::Cone { .. } => true,
+            // Vorläufig ohne `direction`: Die Anzeige bringt dann den Hinweis statt nichts.
+            Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => true,
             Surface::Nurbs(_) => direction(e).is_some(),
             _ => false,
         },
