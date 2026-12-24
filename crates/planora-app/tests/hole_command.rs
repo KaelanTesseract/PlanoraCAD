@@ -695,3 +695,150 @@ fn editing_a_plane_closes_the_hole() {
     assert!(!rig.hole_open());
     assert!(rig.st().hole_pick.is_none() && rig.st().hole_grip.is_none());
 }
+
+/// Wie eine Bohrung zum Bearbeiten geöffnet wird.
+#[derive(Clone, Copy, Debug)]
+enum Way {
+    /// Doppelklick in der Zeitachse.
+    Timeline,
+    /// Doppelklick im Baum: nur der Wunsch, das Fenster öffnet im nächsten Bild.
+    Tree,
+}
+
+impl Way {
+    fn open(self, rig: &mut Rig, id: FeatureId) {
+        match self {
+            Way::Timeline => planora_app::history_bar::open_step(rig.ws(), id),
+            Way::Tree => planora_app::browser::open_editor(rig.st(), id),
+        }
+        rig.settle();
+    }
+}
+
+/// BKS im Ursprung.
+fn add_ucs(s: &mut AppState) -> FeatureId {
+    let ucs = planora_feature::UcsFeature {
+        snap: planora_feature::SnapRef::Point(planora_feature::planes::PointRef::Origin),
+        z_axis: None,
+        x_axis: None,
+        angles: [0.0; 3],
+        offsets: [0.0; 3],
+    };
+    s.add_ucs(ucs, Default::default()).unwrap()
+}
+
+fn assert_only_the_hole_edit(rig: &mut Rig, hole: FeatureId, case: &str) {
+    assert!(rig.tab().construct_dialog.is_none(), "{case}");
+    assert!(rig.tab().ucs_dialog.is_none(), "{case}");
+    assert_eq!(rig.st().construct_editing, None, "{case}");
+    assert!(
+        rig.st().snap_pick.is_none() && rig.st().ucs_grip.is_none(),
+        "{case}"
+    );
+    assert_eq!(rig.st().edit_marker.map(|e| e.step), Some(hole), "{case}");
+    let at = on_top(rig);
+    let edited = |rig: &mut Rig| {
+        let d = rig.tab().feature_dialog.as_ref();
+        format!("{:?}", d.unwrap().hole_form().unwrap().point())
+    };
+    let before = edited(rig);
+    rig.click(at);
+    assert_ne!(edited(rig), before, "{case}: Klick setzt den Punkt");
+}
+
+/// Korrekturrunde 2: Auch das Bearbeiten einer vorhandenen Bohrung schließt „Konstruktionsgeometrie“
+/// und „BKS“, beim Anlegen wie beim Bearbeiten; es bleibt kein Schritt und kein Marker zurück.
+#[test]
+fn editing_a_hole_closes_construction_and_ucs() {
+    use planora_app::construct_dialog::ConstructMethod;
+    use planora_app::plane_dialog::PlaneCommand;
+    for way in [Way::Timeline, Way::Tree] {
+        for ucs in [false, true] {
+            for editing in [false, true] {
+                let case = format!("{way:?}, BKS {ucs}, Bearbeiten {editing}");
+                let (mut rig, q, _) = placed_beside_a_sketch();
+                rig.finish(q);
+                let hole = rig.st().document.features().last().unwrap().id;
+                let made = if ucs {
+                    add_ucs(rig.st())
+                } else {
+                    let def = planora_feature::planes::PlaneDef::Offset {
+                        base: PlaneBase::Standard(StandardPlane::XY),
+                        distance: 10.0,
+                        to: None,
+                    };
+                    rig.st().add_plane(def).unwrap()
+                };
+                rig.settle();
+                let (steps, marker) = (rig.steps(), rig.st().document.marker());
+                if editing {
+                    Way::Timeline.open(&mut rig, made);
+                } else if ucs {
+                    app::open_ucs(rig.ws());
+                } else {
+                    app::open_construct(rig.ws(), ConstructMethod::Plane(PlaneCommand::Offset));
+                }
+                rig.settle();
+                assert_eq!(rig.tab().ucs_dialog.is_some(), ucs, "{case}");
+                assert_eq!(rig.tab().construct_dialog.is_some(), !ucs, "{case}");
+                way.open(&mut rig, hole);
+                assert_only_the_hole_edit(&mut rig, hole, &case);
+                rig.press(Key::Escape);
+                assert!(rig.tab().feature_dialog.is_none(), "{case}");
+                assert!(rig.st().edit_marker.is_none(), "{case}");
+                assert_eq!(rig.st().document.marker(), marker, "{case}");
+                assert_eq!(rig.steps(), steps, "{case}: kein Schritt");
+            }
+        }
+    }
+}
+
+/// Die Gegenrichtung: Ein Fenster „Konstruktionsgeometrie“ oder „BKS“ schließt das Bearbeiten
+/// einer Bohrung samt Griffen, Punktwahl, Vorschau und Marker.
+#[test]
+fn construction_and_ucs_close_the_hole_being_edited() {
+    use planora_app::construct_dialog::ConstructMethod;
+    use planora_app::plane_dialog::PlaneCommand;
+    for ucs in [false, true] {
+        for editing in [false, true] {
+            let case = format!("BKS {ucs}, Bearbeiten {editing}");
+            let (mut rig, q, _) = placed_beside_a_sketch();
+            rig.finish(q);
+            let hole = rig.st().document.features().last().unwrap().id;
+            let made = if ucs {
+                add_ucs(rig.st())
+            } else {
+                let def = planora_feature::planes::PlaneDef::Offset {
+                    base: PlaneBase::Standard(StandardPlane::XY),
+                    distance: 10.0,
+                    to: None,
+                };
+                rig.st().add_plane(def).unwrap()
+            };
+            rig.settle();
+            let (steps, marker) = (rig.steps(), rig.st().document.marker());
+            Way::Timeline.open(&mut rig, hole);
+            assert!(rig.st().hole_grip.is_some(), "{case}");
+            if editing {
+                Way::Timeline.open(&mut rig, made);
+            } else if ucs {
+                app::open_ucs(rig.ws());
+            } else {
+                app::open_construct(rig.ws(), ConstructMethod::Plane(PlaneCommand::Offset));
+            }
+            rig.settle();
+            assert!(rig.tab().feature_dialog.is_none(), "{case}");
+            assert_eq!(rig.tab().ucs_dialog.is_some(), ucs, "{case}");
+            assert_eq!(rig.tab().construct_dialog.is_some(), !ucs, "{case}");
+            assert!(rig.st().hole_pick.is_none(), "{case}: Punktwahl");
+            assert!(rig.st().hole_grip.is_none(), "{case}: Griffe");
+            assert!(rig.st().extrude_preview.is_none(), "{case}: Vorschau");
+            let step = rig.st().edit_marker.map(|e| e.step);
+            assert_eq!(step, editing.then_some(made), "{case}");
+            rig.press(Key::Escape);
+            assert!(rig.st().edit_marker.is_none(), "{case}");
+            assert_eq!(rig.st().document.marker(), marker, "{case}");
+            assert_eq!(rig.steps(), steps, "{case}: kein Schritt");
+        }
+    }
+}

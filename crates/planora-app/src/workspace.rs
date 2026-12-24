@@ -1294,6 +1294,15 @@ impl DocTab {
             // Das Bearbeiten-Fenster kann Profile wählen: ein Wahlmodus endet.
             self.state.cancel_pending_pick();
             self.feature_dialog = FeatureDialog::new(&self.state, id);
+            // Die Bohrung wählt Punkt, Kanten und Ziel in der Ansicht: „Konstruktionsgeometrie“
+            // und „BKS“ schließen wie beim Anlegen einer Bohrung.
+            if self
+                .feature_dialog
+                .as_ref()
+                .is_some_and(|d| d.hole_form().is_some())
+            {
+                self.close_construct_dialog();
+            }
             // Wählt es Profile, schließt sich ein offenes Fenster „Extrudieren“ bzw. „Drehen“
             // (Anlegen): ein Befehl zur Zeit.
             if self
