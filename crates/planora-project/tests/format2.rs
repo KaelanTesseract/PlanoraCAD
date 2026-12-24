@@ -134,7 +134,7 @@ fn documents_without_blends_still_write_format_1() {
             .contains("\"format\": 1")
     );
     assert_eq!(required_format(&blend_document().snapshot()), 2);
-    assert_eq!(FORMAT_VERSION, 45); // seit Skizzen 10 (3D-Skizze)
+    assert_eq!(FORMAT_VERSION, 45); // seit TP 9 (Verschieben, Ausrichten, Maßstab)
 }
 
 #[test]

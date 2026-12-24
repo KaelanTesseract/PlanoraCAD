@@ -439,6 +439,13 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
             }
         }
         [f] => return Some(created_label(&f.kind)),
+        // „Verschieben/Kopieren“ mit „Kopie erstellen“ legt beide Schritte in einem Zug an.
+        [copy, moved]
+            if matches!(copy.kind, FeatureKind::CopyBodies(_))
+                && matches!(moved.kind, FeatureKind::MoveBodies(_)) =>
+        {
+            return Some(created_label(&moved.kind));
+        }
         many if many
             .iter()
             .all(|f| matches!(f.kind, FeatureKind::StepBody { .. })) =>

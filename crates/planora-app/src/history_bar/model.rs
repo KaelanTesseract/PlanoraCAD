@@ -118,7 +118,7 @@ impl Colors {
             .into_iter()
             .filter_map(|end| {
                 let chain = doc.body_chain(end);
-                let root = first_body_step(state, &chain)?;
+                let root = body_root(state, end)?;
                 Some((root, root_color(Some(root)), chain.into_iter().collect()))
             })
             .collect();
@@ -544,7 +544,7 @@ pub fn root_color(root: Option<FeatureId>) -> BodyColor {
 /// zählen nicht): Grundlage der Körperfarbe und der festen Reihenfolge im Feature-Baum. `None` für
 /// einen unbekannten Körper.
 pub fn body_root(state: &AppState, end: BodyRef) -> Option<FeatureId> {
-    first_body_step(state, &state.document.body_chain(end))
+    first_body_step(state, &state.document.body_origin_chain(end))
 }
 
 fn first_body_step(state: &AppState, chain: &[FeatureId]) -> Option<FeatureId> {

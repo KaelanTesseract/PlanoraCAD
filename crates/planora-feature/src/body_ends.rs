@@ -5,8 +5,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::face_refs::for_each_face_ref;
 use crate::model::{BodyRef, Document, Feature, FeatureId, FeatureKind, FeatureStatus};
 use crate::timeline::{produces_body, weak_before};
+use planora_kernel::Solid;
 
 /// Die Nachfolger aller Körper und die Körper am Ende ihrer Linie, einmal je Dokumentstand
 /// berechnet ([`Document::body_ends`]).
@@ -153,6 +155,42 @@ impl Document {
     /// Wie [`Document::chain`] für den einen Körper `r`: Bei „Verschieben“, „Maßstab“ und
     /// „Kopieren“ mit mehreren Körpern zählt nur der Körper, zu dem `r` gehört.
     pub fn body_chain(&self, r: BodyRef) -> Vec<FeatureId> {
+        self.chain_of(r, true)
+    }
+
+    /// Wie [`Document::body_chain`] ohne die Schritte, die ein bewegter oder skalierter Körper nur
+    /// für seine Lage braucht („Nach“, „Achse“, „Punkt“ an einem anderen Körper): Sie machen den
+    /// anderen Körper nicht zu seinem Ursprung (Farbe, Platz im Baum).
+    pub fn body_origin_chain(&self, r: BodyRef) -> Vec<FeatureId> {
+        self.chain_of(r, false)
+    }
+
+    /// Schritte, die `kind` neben den Körpern `moved` braucht. Eine Stelle an einem bewegten Körper
+    /// selbst zählt nicht: Ihr Schritt kann mehrere Körper haben (Kopien), und zur Kette gehört nur
+    /// der eigene.
+    fn placement_steps(
+        &self,
+        kind: &FeatureKind,
+        steps: Vec<FeatureId>,
+        moved: &[BodyRef],
+    ) -> Vec<FeatureId> {
+        let solids: Vec<&Solid> = moved.iter().filter_map(|b| self.body(*b)).collect();
+        let (mut own, mut foreign) = (HashSet::new(), HashSet::new());
+        for_each_face_ref(&mut kind.clone(), &mut |r| {
+            let tag = r.tag();
+            let here = |s: &&Solid| s.faces.iter().any(|(_, f)| f.tag.as_ref() == Some(&tag));
+            if solids.iter().any(here) {
+                own.insert(FeatureId(r.origin));
+            } else {
+                foreign.insert(FeatureId(r.origin));
+            }
+        });
+        let only_own = |id: &FeatureId| own.contains(id) && !foreign.contains(id);
+        steps.into_iter().filter(|id| !only_own(id)).collect()
+    }
+
+    /// `placement`: auch Schritte, die nur die Lage bestimmen.
+    fn chain_of(&self, r: BodyRef, placement: bool) -> Vec<FeatureId> {
         let Some(end) = self.index_of(r.feature) else {
             return Vec::new();
         };
@@ -170,11 +208,17 @@ impl Document {
             chain.push(f.id);
             let wanted: Vec<BodyRef> = match &f.kind {
                 FeatureKind::MoveBodies(m) => {
-                    whole.extend(m.motion.dependencies());
+                    if placement {
+                        let steps = m.motion.dependencies();
+                        whole.extend(self.placement_steps(&f.kind, steps, &m.bodies));
+                    }
                     m.bodies.clone()
                 }
                 FeatureKind::ScaleBodies(s) => {
-                    whole.extend(s.point_dependencies());
+                    if placement {
+                        let steps = s.point_dependencies();
+                        whole.extend(self.placement_steps(&f.kind, steps, &s.bodies));
+                    }
                     s.bodies.clone()
                 }
                 FeatureKind::CopyBodies(c) => c.bodies().collect(),

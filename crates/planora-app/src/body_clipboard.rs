@@ -88,11 +88,25 @@ impl AppState {
         if self.body_clipboard.is_empty() {
             return Ok(Vec::new());
         }
+        if self.paste_is_void() {
+            return Ok(Vec::new());
+        }
         self.leave_edit()?;
         self.try_close_sketch()?;
         let bodies = self.visible_with_keys(&self.body_clipboard);
         if bodies.is_empty() {
-            self.info = Some(tr!("body-paste-gone"));
+            let doc = &self.document;
+            // Kommt der Körper erst hinter dem Marker, oder ist sein Schritt unterdrückt?
+            let later = |k: &BodyKey| {
+                doc.index_of(planora_feature::FeatureId(k.feature))
+                    .is_some_and(|i| i >= doc.marker())
+            };
+            let exists = self.copied_at_end() || self.body_clipboard.iter().any(later);
+            self.info = Some(if exists {
+                tr!("body-paste-not-here")
+            } else {
+                tr!("body-paste-gone")
+            });
             return Ok(Vec::new());
         }
         let before = self.document.snapshot();
@@ -108,6 +122,31 @@ impl AppState {
         self.refresh();
         self.choose_bodies(&copies);
         Ok(copies)
+    }
+
+    /// Steht am Ende des Verlaufs noch einer der kopierten Körper (auch ein unterdrückter)?
+    fn copied_at_end(&self) -> bool {
+        let doc = &self.document;
+        // Während einer Bearbeitung wirkt ein „Entfernen“ hinter ihr noch nicht, danach wieder.
+        let end = self.edit_marker.map_or(doc.marker(), |e| e.m0);
+        let removed = |r: &BodyRef| {
+            let mut steps = doc.features().iter().take(end).filter(|f| !f.suppressed);
+            steps.any(|f| matches!(&f.kind, FeatureKind::RemoveBody { body } if body == r))
+        };
+        let ends = doc.body_ends();
+        let open = ends.open().iter().filter(|r| !removed(r));
+        let mut keys = open.map(|r| doc.body_key(*r));
+        keys.any(|k| self.body_clipboard.contains(&k))
+    }
+
+    /// Gäbe „Einfügen“ nach der laufenden Bearbeitung nichts? Dann sagt es das gleich, und die
+    /// Bearbeitung läuft weiter.
+    pub(crate) fn paste_is_void(&mut self) -> bool {
+        let void = self.edit_marker.is_some() && !self.copied_at_end();
+        if void {
+            self.info = Some(tr!("body-paste-gone"));
+        }
+        void
     }
 
     /// Legt den Schritt „Körper kopieren/einfügen“ für `bodies` an und liefert die Kopien. Bei

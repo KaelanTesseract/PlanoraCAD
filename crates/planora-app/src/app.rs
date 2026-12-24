@@ -3188,7 +3188,7 @@ pub fn open_scale(ws: &mut Workspace) {
 /// „Verschieben/Kopieren“ mit den Kopien (Messung O13).
 pub fn paste_bodies(ws: &mut Workspace) {
     let tab = ws.active_tab_mut();
-    if tab.state.body_clipboard.is_empty() {
+    if tab.state.body_clipboard.is_empty() || tab.state.paste_is_void() {
         return;
     }
     if !make_room_for_construct(tab) {

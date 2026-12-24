@@ -187,6 +187,9 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
             } else if a == Action::BodyPaste {
                 if state.can_paste_bodies() {
                     Ok(())
+                } else if ws.tabs.iter().any(|t| t.state.can_paste_bodies()) {
+                    // Die gemerkten Körper gehören ihrem Dokument.
+                    Err(tr!("body-paste-other-document"))
                 } else {
                     Err(tr!("sketch-paste-empty"))
                 }

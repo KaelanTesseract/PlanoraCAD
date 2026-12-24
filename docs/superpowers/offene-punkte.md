@@ -5164,6 +5164,7 @@ In Fusion nicht gemessen, eigene Festlegungen; Prüfpunkte Handtest:
 
 ### Gesamtprüfung TP 9 (2026-12-24)
 - **Begrenzung in den Eigenschaften:** Lässt sich der Rahmen einer Freiformfläche nicht auf 1e-7 mm nachweisen, steht die Genauigkeit auf „nicht erreicht“; geraten wird nicht. Auch die Randintegrale für Volumen und Fläche erreichen ihr Ziel bei gestreckten Kugeln und Tori nicht immer; das gab es schon vor TP 9.
+- **Körper kopieren gilt je Dokument:** Strg+V fügt Körper nur im Dokument ein, aus dem sie stammen; in einem anderen Tab sagt es das. Grund: Eine Kopie hängt am Original im selben Verlauf. In Fusion nicht gemessen.
 
 Bekannte Grenzen, älter als TP 9 (dieselben Körper scheitern ohne die neuen Schritte genauso):
 - **M1, STEP lesen:** Manche selbst geschriebenen Dateien mit angeschnittenem Torus werden abgelehnt („Parameterbereich … mehr als einen Umlauf“), wenn der abgerollte Rand über mehr als eine Periode reicht (`read/topo.rs`); 4 von 150 Versuchen. Beispiel: Torus (4,432; 1,383) minus Quader bei (-2,060; -5,230; -2,022), Größe (5,650; 8,356; 3,360).

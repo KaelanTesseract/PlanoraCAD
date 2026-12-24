@@ -923,7 +923,7 @@ fn editing_leaves_the_remembered_type_alone() {
 
 /// Neue Befehle arbeiten nicht mit dem Stand vor dem Schritt.
 #[test]
-fn other_body_commands_end_the_edit_first() {
+fn move_paste_and_remove_end_the_edit_first() {
     let (mut w, [a, b, _]) = boxes();
     let m = add_move(&mut w, &[a], by_x(5.0));
     let begin = |w: &mut Workspace| {
@@ -1038,4 +1038,55 @@ fn escape_cancels_and_enter_confirms_in_the_app() {
         at(min_of(s, body(m, 0)), v(x, 0.0, 0.0));
         assert_eq!(undo_len(app.ws_mut()), steps + undo, "{key:?}");
     }
+}
+
+/// Gibt es nichts einzufügen oder lässt sich eine offene Skizze nicht beenden, läuft die
+/// Bearbeitung weiter.
+#[test]
+fn a_paste_that_cannot_happen_keeps_the_edit() {
+    let (mut w, [a, b, _]) = boxes();
+    let m = add_move(&mut w, &[a], by_x(5.0));
+    let s = st(&mut w);
+    s.set_body_selection(vec![s.body_index(b).unwrap()]);
+    assert_eq!(s.copy_bodies(), 1);
+    s.remove_bodies().unwrap();
+    open(&mut w, m);
+    app::paste_bodies(&mut w);
+    let s = st(&mut w);
+    assert_eq!(s.info, Some(planora_i18n::tr!("body-paste-gone")));
+    assert_eq!(s.editing_body_step(), Some(m));
+}
+
+/// Lässt sich die bearbeitete Skizze nicht beenden, bleibt sie offen, und nichts entsteht.
+#[test]
+fn a_paste_waits_for_a_sketch_that_cannot_close() {
+    use planora_app::state::StandardPlane;
+    let (mut w, [_, b, _]) = boxes();
+    let s = st(&mut w);
+    let xy = planora_feature::SketchPlane::Standard(StandardPlane::XY);
+    let sketch = s.add_sketch(xy).unwrap();
+    s.try_close_sketch().unwrap();
+    s.create_box(DVec3::splat(3.0)).unwrap();
+    s.set_body_selection(vec![s.body_index(b).unwrap()]);
+    assert_eq!(s.copy_bodies(), 1);
+    history_bar::open_step(&mut w, sketch);
+    let s = st(&mut w);
+    let steps = s.document.features().len();
+    let edit = s.edit_marker;
+    assert!(edit.is_some());
+    let dim = {
+        let sk = s.session_sketch_mut().unwrap().1;
+        let p = sk.add_point(0.0, 0.0).unwrap();
+        let q = sk.add_point(1.0, 0.0).unwrap();
+        sk.add_line(p, q).unwrap();
+        sk.add_constraint(planora_sketch::ConstraintKind::Distance(p, q, 1.0))
+            .unwrap()
+    };
+    let draft = s.sketch_draft.as_mut().unwrap();
+    draft.formulas.insert(dim, "gibt_es_nicht * 2".to_string());
+    app::paste_bodies(&mut w);
+    let s = st(&mut w);
+    assert_eq!(s.open_sketch_id(), Some(sketch));
+    assert_eq!(s.edit_marker, edit);
+    assert_eq!(s.document.features().len(), steps);
 }

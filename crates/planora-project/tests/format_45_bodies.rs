@@ -604,3 +604,78 @@ fn a_shell_alone_stays_at_44_and_both_need_45() {
     d.delete(m).unwrap();
     assert_eq!(required_format(&d.snapshot()), 44);
 }
+
+/// Ein Profil als Fangpunkt einer Bewegung nennt nur Kurven seiner Skizze (wie beim BKS).
+#[test]
+fn unknown_profile_curves_in_a_motion_are_refused() {
+    let mut d = Document::new();
+    let a = add_box(&mut d, "A", 0.0);
+    let mut sk =
+        planora_sketch::Sketch::new(planora_math::Frame::WORLD, "Skizze", Tolerance::default());
+    let center = sk.add_point(5.0, 5.0).unwrap();
+    sk.add_circle(center, 2.0).unwrap();
+    let profile = |curve: usize| {
+        let mut refs = sk.profiles().refs;
+        refs[0].outer[0].curve = planora_sketch::CurveId::from_index(curve);
+        ProfileSel::Refs(refs)
+    };
+    let known = sk.profiles().refs[0].outer[0].curve.index();
+    let sketch = SketchFeature {
+        sketch: sk.clone(),
+        plane: SketchPlane::Standard(StandardPlane::XY),
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    };
+    let sketch = d
+        .add_feature("Skizze", FeatureKind::Sketch(sketch))
+        .unwrap();
+    let origin = || SnapRef::Point(PointRef::Origin);
+    let motions = |curve: usize| {
+        let snap = || SnapRef::Profile {
+            sketch,
+            profile: profile(curve),
+        };
+        let align = |from, to| Motion::Align {
+            from,
+            to,
+            flip: false,
+            quarter_turns: 0,
+        };
+        vec![
+            Motion::PointToPoint {
+                from: snap(),
+                to: origin(),
+            },
+            Motion::PointToPoint {
+                from: origin(),
+                to: snap(),
+            },
+            Motion::PointToPosition {
+                point: snap(),
+                space: Space::Component,
+                position: DVec3::ZERO,
+            },
+            align(AlignRef::Snap(snap()), AlignRef::Point(PointRef::Origin)),
+            align(AlignRef::Point(PointRef::Origin), AlignRef::Snap(snap())),
+        ]
+    };
+    let m = moved(&[a], motions(known).remove(0));
+    d.add_feature("Verschieben 1", m).unwrap();
+    let load = |motion: Motion| {
+        let mut snap = d.snapshot();
+        snap.features.last_mut().unwrap().kind = moved(&[a], motion);
+        // Geprüft wird beim Lesen; das Schreiben liest sein Ergebnis zur Probe.
+        encode_version(&snap).and_then(|text| decode_version(&text, "v"))
+    };
+    for motion in motions(known) {
+        assert!(load(motion).is_ok());
+    }
+    let want = tr!("proj-profile-curve-unknown", curve = "77");
+    for motion in motions(77) {
+        let e = load(motion.clone())
+            .expect_err(&format!("{motion:?}"))
+            .to_string();
+        assert!(e.contains(&want), "{e}");
+    }
+}

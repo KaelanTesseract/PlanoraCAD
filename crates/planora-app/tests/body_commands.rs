@@ -198,9 +198,9 @@ fn place_of(seen: &[common::Seen], text: &str) -> egui::Pos2 {
     found.rect.center()
 }
 
-/// „Entfernen“ im Menü „Ändern“ gilt den gewählten Körpern.
+/// „Entfernen“ im Menü „Bearbeiten“ gilt den gewählten Körpern.
 #[test]
-fn remove_from_the_modify_menu() {
+fn remove_from_the_edit_menu() {
     let mut w = two_boxes();
     st(&mut w).set_body_selection(vec![0]);
     let ctx = context();
@@ -691,7 +691,7 @@ fn every_visible_body_has_one_row_and_its_own_chain() {
 /// Mehrere Körper aus verschiedenen Schritten behalten durch ein gemeinsames Verschieben oder
 /// Kopieren ihre eigene Farbe und Kette.
 #[test]
-fn moved_together_the_bodies_keep_their_colors() {
+fn bodies_moved_together_by_numbers_keep_their_colors() {
     let mut w = two_boxes();
     let s = st(&mut w);
     let both: Vec<_> = s.bodies.iter().map(|b| b.source).collect();
@@ -985,4 +985,102 @@ fn a_suppressed_move_beside_the_line_has_no_row() {
     assert_eq!(row(&rows, "KoerperA").status, FeatureStatus::Ok);
     let steps = history_bar::steps(s);
     assert!(steps.iter().any(|v| v.id == first));
+}
+
+/// Der Körper, an dem „Ausrichten“ oder „Maßstab“ seine Geometrie wählt, färbt den bewegten nicht
+/// um.
+#[test]
+fn a_reference_to_another_body_does_not_change_the_color() {
+    use planora_feature::{AlignRef, BodyMove, BodyScale, FaceRef as Face, ScaleFactors};
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let [a, b] = [s.bodies[0].source, s.bodies[1].source];
+    let before = body_row_facts(s);
+    let colors = ["KoerperA", "KoerperB"].map(|n| row(&before, n).color);
+    assert_ne!(colors[0], colors[1]);
+    let face = |s: &AppState, j: usize| {
+        let f = s.bodies[j].solid.faces.iter().next().unwrap().1;
+        let tag = f.tag.clone().unwrap();
+        Face {
+            origin: tag.origin,
+            role: tag.role,
+            hint: DVec3::ZERO,
+        }
+    };
+    let motion = Motion::Align {
+        from: AlignRef::Face(face(s, 1)),
+        to: AlignRef::Face(face(s, 0)),
+        flip: false,
+        quarter_turns: 0,
+    };
+    let kind = FeatureKind::MoveBodies(BodyMove {
+        bodies: vec![b],
+        motion,
+    });
+    s.document.add_feature("Ausrichten 1", kind).unwrap();
+    s.refresh();
+    let rows = body_row_facts(s);
+    assert_eq!(
+        ["KoerperA", "KoerperB"].map(|n| row(&rows, n).color),
+        colors
+    );
+    // Auch die Reihenfolge im Baum bleibt.
+    let order = |l: &[browser::BodyRowFacts]| l.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+    assert_eq!(order(&rows), order(&before));
+
+    let b = s.document.body_ends().end(b);
+    let j = s.body_index(a).unwrap();
+    let solid = &s.bodies[j].solid;
+    let edge = solid.edges.iter().next().unwrap().0;
+    let point = PointRef::EdgeEnd {
+        edge: planora_feature::EdgeRef::from_edge(solid, edge, &Tolerance::default()).unwrap(),
+        end: false,
+    };
+    let kind = FeatureKind::ScaleBodies(BodyScale {
+        bodies: vec![b],
+        point,
+        factors: ScaleFactors::Uniform(2.0),
+    });
+    s.document.add_feature("Maßstab 1", kind).unwrap();
+    s.refresh();
+    let rows = body_row_facts(s);
+    assert_eq!(
+        ["KoerperA", "KoerperB"].map(|n| row(&rows, n).color),
+        colors
+    );
+}
+
+/// Kommt der kopierte Körper erst später im Verlauf, gibt es ihn noch: Die Meldung sagt das.
+#[test]
+fn a_copied_body_from_later_in_the_timeline_is_not_called_gone() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    s.set_body_selection(vec![1]);
+    assert_eq!(s.copy_bodies(), 1);
+    let ids: Vec<_> = s.document.features().iter().map(|f| f.id).collect();
+    browser::roll_back_to(s, ids[0]).unwrap();
+    assert_eq!(s.paste_bodies(), Ok(Vec::new()));
+    assert_eq!(s.info, Some(tr!("body-paste-not-here")));
+    browser::roll_to_end(s).unwrap();
+    browser::set_suppressed_many(s, &ids[1..], true).unwrap();
+    s.info = None;
+    assert_eq!(s.paste_bodies(), Ok(Vec::new()));
+    assert_eq!(s.info, Some(tr!("body-paste-not-here")));
+    browser::set_suppressed_many(s, &ids[1..], false).unwrap();
+    assert_eq!(s.paste_bodies().unwrap().len(), 1);
+}
+
+/// Körper gehören ihrem Dokument: Im anderen Tab sagt „Einfügen“, wohin sie passen.
+#[test]
+fn bodies_copied_in_another_tab_name_their_document() {
+    let mut w = two_boxes();
+    st(&mut w).set_body_selection(vec![0]);
+    assert_eq!(st(&mut w).copy_bodies(), 1);
+    w.new_tab();
+    let other = tr!("body-paste-other-document");
+    assert_eq!(availability(&w, Action::BodyPaste), Err(other.clone()));
+    commands::run_action(&mut w, Action::BodyPaste);
+    assert_eq!(st(&mut w).info, Some(other));
+    w.activate(0);
+    assert_eq!(availability(&w, Action::BodyPaste), Ok(()));
 }

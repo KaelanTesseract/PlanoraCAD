@@ -822,9 +822,10 @@ fn browser_rows_fill_the_selection() {
     }
 }
 
-/// Wartet ein anderes Feld, bleibt das Fenster beim Klick auf eine Körperzeile, wie es ist.
+/// Wartet ein anderes Feld, ändert der Klick auf eine Körperzeile keine Auswahl; das Fenster sagt,
+/// was das Feld braucht (wie „Ausrichten“ und „Maßstab“).
 #[test]
-fn browser_rows_leave_other_fields_alone() {
+fn browser_rows_give_the_reason_in_other_fields() {
     let mut rig = Rig::new(two_boxes());
     rig.run(Action::MoveCopy);
     let s = rig.st();
@@ -837,7 +838,8 @@ fn browser_rows_leave_other_fields_alone() {
         assert_eq!(rig.chosen(), [a]);
         assert_eq!(rig.st().selected_body_refs(), [a]);
         let d = rig.st().move_dialog.as_ref().unwrap();
-        assert_eq!((d.active(), d.error()), (MoveSlot::Axis, None));
+        assert_eq!(d.active(), MoveSlot::Axis);
+        assert!(d.error().is_some());
     }
 }
 
@@ -1015,4 +1017,53 @@ fn undo_and_other_tabs_leave_no_preview() {
     rig.assert_released("Rückgängig");
     rig.settle();
     rig.assert_released("danach");
+}
+
+/// Entfällt der letzte Körper, verschwindet das Feld „Achse“; der nächste Klick wählt wieder einen
+/// Körper.
+#[test]
+fn without_a_body_the_selection_field_is_active_again() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let mut d = MoveDialog::new(s);
+    d.set_type(s, MoveType::Rotate);
+    assert_eq!(d.active(), MoveSlot::Axis);
+    s.remove_bodies().unwrap();
+    let _ = d.sync(s);
+    assert_eq!((d.bodies().len(), d.active()), (0, MoveSlot::Bodies));
+    assert!(d.take_click(s, face(s, 0)), "{:?}", d.error());
+    assert_eq!(d.bodies().len(), 1);
+}
+
+/// Eine Meldung zu einem Klick gilt bis zum nächsten Klick, auch ins Leere, und bis das Feld
+/// wechselt.
+#[test]
+fn a_message_goes_with_the_next_click() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let mut d = MoveDialog::new(s);
+    d.set_type(s, MoveType::Rotate);
+    let _ = d.sync(s);
+    let wrong = PlaneClick::View(Pick::Body(1));
+    assert!(!d.take_click(s, wrong));
+    assert!(d.error().is_some());
+    s.plane_pick.as_mut().unwrap().missed = true;
+    let _ = d.sync(s);
+    assert_eq!(d.error(), None, "Klick ins Leere");
+    assert!(!d.take_click(s, wrong));
+    d.set_active(MoveSlot::Bodies);
+    assert_eq!(d.error(), None, "anderes Feld");
+}
+
+/// Steht alles auf 0, nennt der gesperrte OK-Knopf den Grund.
+#[test]
+fn a_locked_ok_without_a_motion_says_why() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let mut d = MoveDialog::new(s);
+    let _ = d.sync(s);
+    assert!(!d.ready(s));
+    assert_eq!(d.idle_reason(s), Some(tr!("move-no-motion")));
+    d.set_text(s, FieldKey::X, "5");
+    assert_eq!(d.idle_reason(s), None);
 }

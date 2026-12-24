@@ -422,3 +422,55 @@ impl Document {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::BodyRef;
+    use crate::placement::BodyMove;
+    use planora_math::DVec3;
+
+    fn face(origin: u64) -> FaceRef {
+        FaceRef {
+            origin,
+            role: "seite".into(),
+            hint: DVec3::ZERO,
+        }
+    }
+
+    /// „Drehen“ nennt Flächen über die Kante (beide Nachbarn) und über die Achse eines Mantels;
+    /// beide Bezüge werden gefunden und lassen sich umschreiben.
+    #[test]
+    fn a_rotation_names_the_faces_of_its_axis() {
+        let edge = EdgeRef {
+            a: face(1),
+            b: face(2),
+            hint: DVec3::ZERO,
+        };
+        let cases = [
+            (LineRef::Axis(AxisRef::Edge(edge)), vec![1, 2]),
+            (LineRef::Revolved(face(3)), vec![3]),
+            (
+                LineRef::Axis(AxisRef::Standard(crate::planes::StdAxis::X)),
+                vec![],
+            ),
+        ];
+        for (axis, want) in cases {
+            let body = BodyRef {
+                feature: FeatureId(9),
+                index: 0,
+            };
+            let mut kind = FeatureKind::MoveBodies(BodyMove {
+                bodies: vec![body],
+                motion: Motion::Rotate {
+                    axis,
+                    angle_deg: 30.0,
+                },
+            });
+            for_each_face_ref(&mut kind, &mut |r| r.origin += 10);
+            let mut seen = Vec::new();
+            for_each_face_ref(&mut kind, &mut |r| seen.push(r.origin - 10));
+            assert_eq!(seen, want);
+        }
+    }
+}

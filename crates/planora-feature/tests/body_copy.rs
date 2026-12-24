@@ -696,3 +696,46 @@ fn the_copy_is_its_own_row_in_the_parts_list() {
     };
     assert_eq!(d.body_key(body(c, 0)), key);
 }
+
+/// Wird eine von zwei Kopien an ihrer eigenen Fläche ausgerichtet, gehört die Schwester nicht zu
+/// ihrer Kette, obwohl beide aus demselben Schritt kommen.
+#[test]
+fn a_copy_aligned_by_its_own_face_keeps_its_own_chain() {
+    let face = |d: &Document, r: BodyRef| {
+        let s = d.body(r).unwrap();
+        let id = s.faces.iter().next().unwrap().0;
+        AlignRef::Face(FaceRef::from_face(s, id, &Tolerance::default()).unwrap())
+    };
+    for to_sister in [false, true] {
+        let mut d = Document::new();
+        let a = add_box(&mut d, "Platte", 0.0);
+        let b = add_box(&mut d, "Klotz", 100.0);
+        let rounded = fillet(&mut d, b);
+        let c = copy(&mut d, &[a, rounded]);
+        let to = if to_sister {
+            face(&d, body(c, 1))
+        } else {
+            AlignRef::Point(planora_feature::planes::PointRef::Origin)
+        };
+        let motion = Motion::Align {
+            from: face(&d, body(c, 0)),
+            to,
+            flip: false,
+            quarter_turns: 0,
+        };
+        let kind = FeatureKind::MoveBodies(BodyMove {
+            bodies: vec![body(c, 0)],
+            motion,
+        });
+        let m = d.add_feature("Ausrichten 1", kind).unwrap();
+        ok(&d, m);
+        let own = vec![a.feature, c, m];
+        // „Nach“ an der Schwester braucht sie, zum Ursprung gehört sie trotzdem nicht.
+        let all = vec![a.feature, b.feature, rounded.feature, c, m];
+        assert_eq!(
+            d.body_chain(body(m, 0)),
+            if to_sister { all } else { own.clone() }
+        );
+        assert_eq!(d.body_origin_chain(body(m, 0)), own);
+    }
+}

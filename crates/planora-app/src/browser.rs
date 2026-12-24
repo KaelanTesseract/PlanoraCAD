@@ -4281,8 +4281,9 @@ fn run(state: &mut AppState, action: Action) {
                 p.clicked.push(j);
             }
         }
-        // Offenes Befehlsfenster „Verschieben/Kopieren“: ebenso, solange „Auswahl“ wartet.
-        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.picking_move_bodies() => {
+        // Offenes Befehlsfenster „Verschieben/Kopieren“: „Auswahl“ nimmt den Körper, die anderen
+        // Felder sagen, warum nicht.
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.move_dialog.is_some() => {
             state.pick_move_body(j);
         }
         // Offenes Befehlsfenster „Ausrichten“: Ein ganzer Körper ist keine Stelle, das Fenster

@@ -2012,6 +2012,58 @@ fn profile_sel_from(
     Ok(ProfileSel::Refs(refs))
 }
 
+/// Die Fangpunkte eines Schritts, die ein Profil nennen können.
+fn snaps_of(kind: &FeatureKind) -> Vec<&SnapRef> {
+    fn aligned(r: &AlignRef) -> Option<&SnapRef> {
+        match r {
+            AlignRef::Snap(s) => Some(s),
+            _ => None,
+        }
+    }
+    match kind {
+        FeatureKind::Ucs(u) => vec![&u.snap],
+        FeatureKind::MoveBodies(m) => match &m.motion {
+            Motion::PointToPoint { from, to } => vec![from, to],
+            Motion::PointToPosition { point, .. } => vec![point],
+            Motion::Align { from, to, .. } => [from, to].into_iter().filter_map(aligned).collect(),
+            Motion::Free { .. }
+            | Motion::Translate { .. }
+            | Motion::Along { .. }
+            | Motion::Rotate { .. } => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
+/// Nennt `refs` nur Kurven, die es in der Skizze gibt? Ohne Skizze meldet
+/// `Document::from_snapshot` den Fehler.
+fn check_profile_curves(
+    origin: &str,
+    name: &str,
+    sketch: Option<&&Sketch>,
+    refs: &[ProfileRef],
+) -> Result<()> {
+    let Some(sk) = sketch else {
+        return Ok(());
+    };
+    let count = sk.curve_entries().count();
+    let unknown = refs
+        .iter()
+        .flat_map(|r| r.outer.iter().chain(&r.holes))
+        .find(|p| p.curve.index() >= count);
+    let Some(p) = unknown else {
+        return Ok(());
+    };
+    let msg = tr!(
+        "proj-profile-curve-unknown",
+        curve = p.curve.index().to_string()
+    );
+    Err(ProjectError::corrupt(
+        origin,
+        tr!("proj-ctx-feature", name = name, msg = msg),
+    ))
+}
+
 /// Nach dem Lesen aller Features: Verweise müssen Kurven ihrer (gespeicherten) Skizze nennen;
 /// alte Profilnummern `Index(n)` werden auf Verweise der heutigen Flächen umgerechnet
 /// ([`LegacyMigration::resolvable`]). Lässt sich ein altes Profil nicht umrechnen, bleibt
@@ -2020,50 +2072,30 @@ fn migrate_profiles(origin: &str, features: &mut [SnapshotFeature]) -> Result<()
     let mut replace: Vec<(usize, ProfileSel)> = Vec::new();
     let mut migrations = Migrations::new(features);
     for (i, f) in features.iter().enumerate() {
+        // Fangpunkte (BKS, Verschieben, Ausrichten) schreiben nie alte Profilnummern; eine von
+        // Hand gesetzte bleibt stehen.
+        for snap in snaps_of(&f.kind) {
+            if let SnapRef::Profile {
+                sketch,
+                profile: ProfileSel::Refs(refs),
+            } = snap
+            {
+                check_profile_curves(origin, &f.name, migrations.sketches.get(sketch), refs)?;
+            }
+        }
         let (FeatureKind::Extrude {
             sketch, profiles, ..
         }
         | FeatureKind::Revolve {
             sketch, profiles, ..
-        }
-        | FeatureKind::Ucs(UcsFeature {
-            snap:
-                SnapRef::Profile {
-                    sketch,
-                    profile: profiles,
-                },
-            ..
-        })) = &f.kind
+        }) = &f.kind
         else {
             continue;
         };
         match profiles {
             ProfileSel::Refs(refs) => {
-                // Ohne Skizze meldet `Document::from_snapshot` den Fehler.
-                let Some(sk) = migrations.sketches.get(sketch) else {
-                    continue;
-                };
-                let count = sk.curve_entries().count();
-                if let Some(p) = refs
-                    .iter()
-                    .flat_map(|r| r.outer.iter().chain(&r.holes))
-                    .find(|p| p.curve.index() >= count)
-                {
-                    return Err(ProjectError::corrupt(
-                        origin,
-                        tr!(
-                            "proj-ctx-feature",
-                            name = f.name.as_str(),
-                            msg = tr!(
-                                "proj-profile-curve-unknown",
-                                curve = p.curve.index().to_string()
-                            )
-                        ),
-                    ));
-                }
+                check_profile_curves(origin, &f.name, migrations.sketches.get(sketch), refs)?;
             }
-            // Ein BKS schreibt nie alte Profilnummern; eine von Hand gesetzte bleibt stehen.
-            ProfileSel::Index(_) if matches!(f.kind, FeatureKind::Ucs(_)) => {}
             ProfileSel::Index(n) => {
                 if let Some(refs) = migrations.of(*sketch).and_then(|m| m.resolvable(*n)) {
                     replace.push((i, ProfileSel::Refs(refs.to_vec())));

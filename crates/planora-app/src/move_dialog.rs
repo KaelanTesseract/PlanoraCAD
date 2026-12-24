@@ -415,6 +415,7 @@ impl MoveDialog {
     /// Macht das Feld `slot` aktiv (Klick auf das Feld).
     pub fn set_active(&mut self, slot: MoveSlot) {
         self.active = slot;
+        self.error = None;
     }
 
     /// Wechselt den Typ. Die Bewegung beginnt neu: Zahlen und Bezüge des alten Typs entfallen.
@@ -987,6 +988,12 @@ impl MoveDialog {
             .is_ok_and(|m| self.accepts(&m) || self.unchanged(state))
     }
 
+    /// Warum „OK“ gesperrt ist, obwohl alles ausgefüllt ist: Es bewegt sich nichts.
+    pub fn idle_reason(&self, state: &AppState) -> Option<String> {
+        let idle = !self.bodies.is_empty() && self.preview(state).is_ok() && !self.ready(state);
+        idle.then(|| tr!("move-no-motion"))
+    }
+
     /// „OK“: Kopierschritt (mit „Kopie erstellen“) und Verschiebeschritt (nur bei einer
     /// Bewegung), zusammen ein Rückgängig-Schritt. Geht etwas schief, bleibt das Dokument
     /// unverändert und die Meldung steht im Fenster. Liefert die Körper danach. Beim Bearbeiten
@@ -1053,8 +1060,11 @@ impl MoveDialog {
         let clicked = state.plane_pick.as_mut();
         if let Some((click, at)) = clicked.and_then(|p| Some((p.clicked.take()?, p.hit.take()))) {
             self.take_click_at(state, click, at);
+        } else if state.plane_pick.is_some_and(|p| p.missed) {
+            self.error = None;
         }
-        if self.bodies.is_empty() && self.active == MoveSlot::Pivot {
+        // Ohne Körper zeigt das Fenster nur „Auswahl“; ein verborgenes Feld nimmt keine Klicks.
+        if self.bodies.is_empty() {
             self.active = MoveSlot::Bodies;
         }
         // Wechselt das Feld von einem Punkt weg, gelten Fangpunkte und gehaltene Fläche nicht mehr.
@@ -1171,12 +1181,13 @@ impl MoveDialog {
                 let (ready, field_enter) = self.rows(ui, state);
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(ready, egui::Button::new(tr!("common-ok")))
-                        .clicked()
-                    {
-                        ok = true;
+                    let button = egui::Button::new(tr!("common-ok"));
+                    let mut button = ui.add_enabled(ready, button);
+                    // Andere Gründe stehen schon an oder unter den Feldern.
+                    if !ready && let Some(why) = self.idle_reason(state) {
+                        button = button.on_disabled_hover_text(why);
                     }
+                    ok = button.clicked();
                     if ui.button(tr!("common-cancel")).clicked() {
                         cancel = true;
                     }
@@ -1340,7 +1351,7 @@ impl MoveDialog {
                 };
                 let text = filled.unwrap_or_else(|| slot.prompt());
                 if ui.selectable_label(self.active == slot, text).clicked() {
-                    self.active = slot;
+                    self.set_active(slot);
                 }
                 let kind = match slot {
                     MoveSlot::Bodies => {
@@ -1479,12 +1490,6 @@ impl AppState {
             matrix: p.matrix.as_mat4(),
             keep_original: p.keep_original,
         })
-    }
-
-    /// Wartet im offenen Fenster das Feld „Auswahl“ auf Körper?
-    pub(crate) fn picking_move_bodies(&self) -> bool {
-        let dialog = self.move_dialog.as_ref();
-        dialog.is_some_and(|d| d.active == MoveSlot::Bodies)
     }
 
     /// Reicht den Klick auf die Browserzeile des Körpers `body` an das offene Fenster weiter.
