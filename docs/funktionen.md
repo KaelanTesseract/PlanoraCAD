@@ -462,7 +462,7 @@ Diese Befehle ändern einen fertigen Körper an seinen Flächen, ohne dass du di
 - **Skizze:** öffnet „Extrudieren“.
 - **Kante:** öffnet „Abrunden“.
 - **Fläche:** öffnet „Fläche versetzen“ mit dem Feld „Versatztyp“. „Automatisch“ ändert den Schritt, aus dem die Fläche stammt: an der Endfläche einer Extrusion den Abstand, an einer Rundung den Radius. Dabei entsteht kein neuer Schritt in der Zeitleiste. Gibt es keinen passenden Wert, wird die Fläche neu versetzt. „Neuer Versatz“ legt immer einen eigenen Schritt an, „Vorhandenes Element ändern“ nie.
-- **Nichts oder Verschiedenes gewählt:** Ein kleines Fenster fragt nach der Auswahl. Der erste Klick auf eine Fläche, Kante oder Skizzenkurve entscheidet; eine Skizze lässt sich auch im Browser wählen.
+- **Nichts oder Verschiedenes gewählt:** Ein kleines Fenster fragt nach der Auswahl. Der erste Klick auf eine Fläche, eine Kante, ein Skizzenprofil oder eine Skizzenkurve entscheidet; eine Skizze lässt sich auch im Browser wählen.
 
 **Fläche versetzen** verschiebt Flächen um einen Abstand, positiv aus dem Körper heraus, negativ hinein. Die Nachbarn werden verlängert oder gekürzt. Bohrungen und Zapfen ändern dabei ihren Radius. Rundungen und Fasen am Rand wandern mit und behalten ihre Größe. Der Abstand lässt sich eintippen (auch als Formel) oder am Pfeil ziehen.
 

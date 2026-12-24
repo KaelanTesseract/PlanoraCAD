@@ -632,3 +632,196 @@ fn broken_later_step_is_reported() {
     let said = rig.st().message.clone().unwrap_or_default();
     assert!(said.contains("späterer Schritt"), "{said}");
 }
+
+/// Klickt in der Ansicht auf den Punkt `p` der Ebene z = `z`.
+fn click_plane(rig: &mut Rig, p: DVec2, z: f64) {
+    let cam = *rig.st().camera();
+    let size = glam::Vec2::new(SIZE.x, SIZE.y);
+    let mut frame = planora_math::Frame::WORLD;
+    frame.origin.z = z;
+    let v = planora_app::sketch_view::sketch_to_screen(&cam, &frame, size, p).unwrap();
+    rig.click(egui::pos2(v.x, v.y));
+    rig.settle();
+}
+
+/// Rechteck als fertige Skizze auf `plane`.
+fn drawn(
+    s: &mut planora_app::state::AppState,
+    plane: SketchPlane,
+    a: DVec2,
+    b: DVec2,
+) -> FeatureId {
+    let sk = s.add_sketch(plane).unwrap();
+    s.open_sketch(sk).unwrap();
+    let (_, sketch) = s.session_sketch_mut().unwrap();
+    sketch.add_rectangle(a, b).unwrap();
+    s.close_sketch();
+    s.set_selection(None);
+    s.selected_feature = None;
+    sk
+}
+
+/// Das Profil im offenen Fenster „Extrudieren“: Skizze und Nummern.
+fn profile_of(rig: &mut Rig) -> Option<(FeatureId, Vec<usize>)> {
+    match rig.tab().dialog.as_ref() {
+        Some(CreateDialog::Extrude(f)) => f.sketch_profiles().map(|(sk, v)| (sk, v.to_vec())),
+        _ => None,
+    }
+}
+
+/// Handtest 2026-12-24: Im Fragefenster wählt ein Klick in die Fläche eines Profils dieses Profil,
+/// auch bei mehreren Skizzen.
+#[test]
+fn asking_takes_a_click_inside_a_profile() {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let xy = SketchPlane::Standard(StandardPlane::XY);
+    let (a, b) = (DVec2::new(-60.0, -60.0), DVec2::new(-30.0, -30.0));
+    let first = drawn(s, xy.clone(), a, b);
+    let second = drawn(s, xy, DVec2::new(30.0, 30.0), DVec2::new(60.0, 60.0));
+    let mut rig = Rig::new(w);
+    rig.press(Key::Q);
+    assert!(asks(&mut rig));
+    // Daneben: Das Fenster fragt weiter.
+    click_plane(&mut rig, DVec2::new(-75.0, -45.0), 0.0);
+    assert!(asks(&mut rig));
+    click_plane(&mut rig, DVec2::new(-50.0, -50.0), 0.0);
+    assert_eq!(profile_of(&mut rig), Some((first, vec![0])));
+    rig.press(Key::Escape);
+    rig.press(Key::Q);
+    assert!(asks(&mut rig));
+    click_plane(&mut rig, DVec2::new(50.0, 50.0), 0.0);
+    assert_eq!(profile_of(&mut rig), Some((second, vec![0])));
+}
+
+/// Liegt das Profil auf einer Körperfläche, gilt es vor der Fläche; ist es schon verbraucht
+/// (hier die Skizze der Tasche), gilt die Fläche.
+#[test]
+fn asking_prefers_a_free_profile_on_a_face() {
+    for used in [false, true] {
+        let mut w = ws();
+        let s = &mut w.active_tab_mut().state;
+        block(s, DVec2::splat(-60.0), DVec2::splat(60.0), 20.0);
+        let top = face(s, 0, DVec3::Z);
+        let r = planora_feature::FaceRef::from_face(&s.bodies[0].solid, top, &s.kernel.tolerance);
+        let plane = SketchPlane::OnFace(r.unwrap());
+        let sk = drawn(s, plane, DVec2::splat(-50.0), DVec2::splat(-30.0));
+        if used {
+            let kind = FeatureKind::Extrude {
+                sketch: sk,
+                profiles: ProfileSel::Index(0),
+                height: -3.0,
+                taper: 0.0,
+                options: Some(Box::new(ExtrudeOptions {
+                    op: planora_feature::BodyOp::Cut,
+                    participants: planora_feature::Participants::Auto,
+                    ..Default::default()
+                })),
+            };
+            s.document.add_feature("Tasche", kind).unwrap();
+            s.refresh();
+        }
+        let mut rig = Rig::new(w);
+        let frame = *rig.st().document.sketch_of(sk).unwrap().frame();
+        let mid = frame.point_2d(DVec2::splat(-40.0));
+        rig.press(Key::Q);
+        assert!(asks(&mut rig));
+        click_plane(
+            &mut rig,
+            DVec2::new(mid.x, mid.y),
+            if used { 17.0 } else { 20.0 },
+        );
+        if used {
+            assert_eq!(form(&mut rig).pick_count(), 1);
+        } else {
+            assert_eq!(profile_of(&mut rig), Some((sk, vec![0])));
+        }
+    }
+}
+
+/// Handtest 2026-12-24: Zeigt die Vorschau die geänderte Fläche, liegt die Markierung der alten
+/// nicht mehr darunter (beim Startwert flimmerten beide ineinander).
+#[test]
+fn old_face_mark_gives_way_to_the_preview() {
+    let (mut rig, _) = extruded(20.0);
+    let top = face(rig.st(), 0, DVec3::Z);
+    select(&mut rig, 0, top);
+    rig.press(Key::Q);
+    wait_ready(&mut rig);
+    rig.settle();
+    let pv = rig.st().extrude_preview.as_ref().unwrap();
+    assert!(!pv.marks().is_empty());
+    assert_eq!(marked(&mut rig), 0);
+}
+
+/// Ein nach unten extrudierter Körper trägt seine Skizze auf der Oberseite: Die Skizze ist
+/// verbraucht, der Klick meint die Fläche.
+#[test]
+fn asking_takes_the_face_over_its_own_used_sketch() {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let xy = SketchPlane::Standard(StandardPlane::XY);
+    let sketch = drawn(s, xy, DVec2::splat(-40.0), DVec2::splat(40.0));
+    let kind = FeatureKind::Extrude {
+        sketch,
+        profiles: ProfileSel::Index(0),
+        height: -20.0,
+        taper: 0.0,
+        options: None,
+    };
+    s.document.add_feature("Block", kind).unwrap();
+    s.refresh();
+    let mut rig = Rig::new(w);
+    rig.press(Key::Q);
+    assert!(asks(&mut rig));
+    click_plane(&mut rig, DVec2::ZERO, 0.0);
+    assert_eq!(form(&mut rig).pick_count(), 1);
+}
+
+/// Verschwindet die gewählte Fläche im Ergebnis, bleibt ihre Markierung am alten Platz: Sonst wäre
+/// nicht zu sehen, was gewählt ist.
+#[test]
+fn vanished_face_keeps_its_mark() {
+    use planora_app::extrude_preview::ExtrudePreview;
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    block(s, DVec2::splat(-40.0), DVec2::splat(40.0), 20.0);
+    let xy = SketchPlane::Standard(StandardPlane::XY);
+    let sk = s.add_sketch(xy).unwrap();
+    s.open_sketch(sk).unwrap();
+    let (_, sketch) = s.session_sketch_mut().unwrap();
+    let c = sketch.add_point(0.0, 0.0).unwrap();
+    sketch.add_circle(c, 5.0).unwrap();
+    s.close_sketch();
+    let kind = FeatureKind::Extrude {
+        sketch: sk,
+        profiles: ProfileSel::Index(0),
+        height: 20.0,
+        taper: 0.0,
+        options: Some(Box::new(ExtrudeOptions {
+            op: planora_feature::BodyOp::Cut,
+            participants: planora_feature::Participants::Auto,
+            ..Default::default()
+        })),
+    };
+    s.document.add_feature("Loch", kind).unwrap();
+    s.set_selection(None);
+    s.selected_feature = None;
+    s.refresh();
+    let wall = s.bodies[0]
+        .solid
+        .faces
+        .iter()
+        .find(|(_, f)| matches!(f.surface, planora_kernel::Surface::Cylinder { .. }))
+        .map(|(id, _)| id)
+        .unwrap();
+    let mut rig = Rig::new(w);
+    run_action(&mut rig, Action::OffsetFace);
+    rig.pick(0, wall);
+    rig.type_beside("Fläche versetzen", "Abstand", "6");
+    wait_ready(&mut rig);
+    rig.settle();
+    let pv: &ExtrudePreview = rig.st().extrude_preview.as_ref().unwrap();
+    assert!(pv.marks().iter().all(|m| m.indices.is_empty()));
+    assert_eq!(marked(&mut rig), 1);
+}

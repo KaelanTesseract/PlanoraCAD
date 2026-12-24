@@ -193,7 +193,7 @@ impl FaceWindow for ReplaceFaceForm {
             ReplaceSlot::Target => PickFilter::BASES,
         };
         profile_pick_ui::publish_filter(state, filter);
-        let mut marks = self.faces.marks();
+        let mut marks = self.faces.marks_beside_preview(state);
         marks.extend(self.target_mark(state));
         state.set_dialog_marks(marks);
         state.extrude_grip = None;

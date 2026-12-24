@@ -243,7 +243,7 @@ impl FaceWindow for OffsetFaceForm {
     fn publish(&mut self, state: &mut AppState) {
         self.faces.refresh(state, false);
         profile_pick_ui::publish_filter(state, PickFilter::FACES);
-        state.set_dialog_marks(self.faces.marks());
+        state.set_dialog_marks(self.faces.marks_beside_preview(state));
         let value = self.distance.read(&state.document.param_scope());
         // Ein vorhandener Abstand misst ab der Skizze: Der Pfeil sitzt mit ihm auf der Fläche. Ein
         // Radius hat keine Richtung, in die die Fläche wandert, also keinen Pfeil.

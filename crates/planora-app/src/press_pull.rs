@@ -15,7 +15,7 @@ use planora_render::Pick;
 pub const KEY: &str = "press_pull";
 
 /// Was das Fenster in der Ansicht wählt.
-const FILTER: PickFilter = PickFilter {
+pub(crate) const FILTER: PickFilter = PickFilter {
     edges: true,
     sketch_curves: true,
     ..PickFilter::FACES
@@ -60,6 +60,9 @@ pub fn blocked(state: &AppState) -> Option<String> {
 
 /// Öffnet das Fenster zur Auswahl.
 pub fn open(ws: &mut Workspace) {
+    if let Some(p) = ws.active_tab_mut().state.press_pull_profile.take() {
+        return app::open_press_pull_profile(ws, p);
+    }
     match target(&ws.active_tab().state) {
         PressPullTarget::Extrude => app::do_create(ws, app::CreateKind::Extrusion),
         PressPullTarget::Fillet => app::open_blend(ws, false),
@@ -71,7 +74,13 @@ pub fn open(ws: &mut Workspace) {
 /// Zeigt das Fenster ohne eindeutige Auswahl; `true`, solange es offen bleiben soll. Nach der
 /// ersten Wahl öffnet das nächste Bild das passende Fenster ([`AppState::press_pull_picked`]).
 pub fn show(ctx: &egui::Context, state: &mut AppState) -> bool {
-    if let Some(PlaneClick::View(pick)) = profile_pick_ui::take_view_click(state) {
+    let clicked = profile_pick_ui::take_view_click(state);
+    if state.press_pull_profile.is_some() {
+        state.press_pull_picked = true;
+        ctx.request_repaint();
+        return true;
+    }
+    if let Some(PlaneClick::View(pick)) = clicked {
         state.set_selection(Some(pick));
         if target(state) != PressPullTarget::Ask {
             state.press_pull_picked = true;

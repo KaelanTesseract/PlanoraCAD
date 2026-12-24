@@ -3113,6 +3113,13 @@ pub fn open_press_pull_faces(ws: &mut Workspace) {
     });
 }
 
+/// Öffnet „Extrudieren“ mit dem Profil, das im Fenster „Drücken/Ziehen“ angeklickt wurde.
+pub fn open_press_pull_profile(ws: &mut Workspace, p: crate::state::ProfileHover) {
+    let tab = ws.active_tab_mut();
+    crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
+    tab.dialog = Some(CreateDialog::extrude_profile(&tab.state, p));
+}
+
 /// Öffnet das Fenster „Drücken/Ziehen“, das nach der Auswahl fragt.
 pub fn open_press_pull_ask(ws: &mut Workspace) {
     open_face_window(ws, |_| CreateDialog::PressPull);

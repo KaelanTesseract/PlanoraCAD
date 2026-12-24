@@ -170,6 +170,16 @@ impl FaceList {
         self.shown.as_ref().map_or(Vec::new(), |s| s.marks.clone())
     }
 
+    /// Wie [`Self::marks`], aber leer, solange die Vorschau die geänderten Flächen zeigt: Beim
+    /// Startwert lägen beide genau aufeinander und flimmerten, danach stünde die alte im Weg.
+    pub fn marks_beside_preview(&self, state: &AppState) -> Vec<IncludePick> {
+        let shown = state.extrude_preview.as_ref();
+        if shown.is_some_and(|p| p.marks().iter().any(|m| !m.indices.is_empty())) {
+            return Vec::new();
+        }
+        self.marks()
+    }
+
     /// Punkt und Außennormale der ersten Fläche.
     pub fn anchor(&self) -> Option<(DVec3, DVec3)> {
         self.shown.as_ref()?.anchor

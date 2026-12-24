@@ -157,6 +157,11 @@ impl CreateDialog {
         CreateDialog::Extrude(Box::new(f))
     }
 
+    /// Fenster „Extrudieren“ mit genau dem Profil `p`.
+    pub fn extrude_profile(state: &AppState, p: crate::state::ProfileHover) -> CreateDialog {
+        CreateDialog::Extrude(Box::new(ExtrudeForm::new_profile(state, p.sketch, p.index)))
+    }
+
     /// Fenster „Extrudieren“ für die Skizze `sketch`; `picked` ist die Auswahl beim Öffnen
     /// (ebene Fläche oder Skizzenkurve als Profil, [`ExtrudeForm::new_create`]).
     pub fn extrude_with(

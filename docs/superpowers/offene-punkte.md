@@ -5104,7 +5104,7 @@ Stand: 2026-12-24. Plan: `plans/2026-12-24-tp13-etappe2-flaechen.md`, Messwerte:
 - **„Flächen verschieben“:** Der Kernel kann es, Schritt und Fenstereintrag fehlen. Sie kommen, sobald TP 9 (Verschieben/Kopieren) in `master` ist, denn die Bewegung (`Motion`) soll es nur einmal geben.
 - **Freiform** irgendwo am Körper wird abgelehnt, wie bei der Schale.
 - **Rundung oder Fase um eine gekippte Bohrung:** Meldung; die Fläche wäre weder Torus noch Kegel.
-- **Fenster „Drücken/Ziehen“ ohne Auswahl:** Eine Profilfläche lässt sich dort nicht direkt anklicken, nur eine Skizzenkurve oder die Skizze im Browser.
+- **Fenster „Drücken/Ziehen“ ohne Auswahl:** Ein Klick in eine Profilfläche wählt das Profil (seit dem Handtest vom 24.12.2026). Über einer Körperfläche gilt das nur für Profile, die auf ihr liegen und noch keinen Schritt haben, weil fertige Skizzen hier sichtbar bleiben (Fusion blendet sie aus). Das Profil unter dem Zeiger wird noch nicht hervorgehoben.
 - **Radius an einer Rundung:** kein Pfeil in der Ansicht, nur das Zahlenfeld.
 - **Vorschau** rechnet Schritte, die an Körpern hinter der geänderten Extrusion hängen, mit den alten Bezügen; das Übernehmen hängt sie um. Ändert sich die Zahl der Körper, kann beides kurz abweichen.
 

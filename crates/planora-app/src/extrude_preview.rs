@@ -346,7 +346,8 @@ impl ExtrudePreview {
         &self.shown.result
     }
 
-    /// Die Netze der gewählten Flächen, die das Ergebnis nicht mehr hat.
+    /// Die hervorgehobenen Netze: Flächen, die der Schritt öffnet (Schale) oder ändert
+    /// (Fläche versetzen, Fläche ersetzen).
     pub fn marks(&self) -> &[Mesh] {
         &self.shown.marks
     }

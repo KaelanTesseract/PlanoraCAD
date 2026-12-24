@@ -552,6 +552,8 @@ pub struct AppState {
     pub extrude_preview: Option<crate::extrude_preview::ExtrudePreview>,
     /// Das Fenster „Drücken/Ziehen“ hat seine Wahl: Das nächste Bild öffnet das passende Fenster.
     pub press_pull_picked: bool,
+    /// Im Fenster „Drücken/Ziehen“ angeklicktes Profil einer Skizze.
+    pub press_pull_profile: Option<ProfileHover>,
     /// Letzter Klick auf ein Feature im Browser mit fortlaufender Nummer (auch derselbe Eintrag
     /// zählt erneut): Das Fenster „Extrudieren“ nimmt eine so gewählte Skizze ganz.
     pub browser_select: Option<(u64, FeatureId)>,
@@ -1765,6 +1767,7 @@ impl AppState {
             ucs_grip: None,
             extrude_preview: None,
             press_pull_picked: false,
+            press_pull_profile: None,
             browser_select: None,
             measure_pick: None,
             measure_view: None,

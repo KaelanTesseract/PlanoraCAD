@@ -437,6 +437,14 @@ impl ExtrudeForm {
         f
     }
 
+    /// Fenster zum Anlegen mit genau dem Profil `index` der Skizze `sketch`.
+    pub fn new_profile(state: &AppState, sketch: FeatureId, index: usize) -> ExtrudeForm {
+        let mut f = ExtrudeForm::blank(state, sketch);
+        f.profiles = ProfileInput::Sketch(vec![index]);
+        f.refresh(state);
+        f
+    }
+
     /// Hat die Skizze `sketch` kein Profil, aber Kurven, werden diese das Profil und „Dünne
     /// Extrusion“ geht an (wie Fusion bei offenen Kurven, Handtest 3 K5).
     fn take_open_curves(&mut self, state: &AppState, sketch: FeatureId) {
