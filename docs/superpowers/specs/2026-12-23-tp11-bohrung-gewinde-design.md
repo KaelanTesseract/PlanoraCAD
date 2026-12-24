@@ -84,6 +84,7 @@ hier eingearbeitet. Was danach noch ungemessen ist, steht als „nicht gemessen�
 - „Bis“ zeigt keinen Versatz, „Alle“ weder Bohrungspunkt noch Winkel. „Richtung umkehren“ steht in Fusion
   auch bei „Bis“, dreht dort aber nur vom Ziel weg („Kein Zielkörper“). Wir lassen es dort weg.
 - Steht die Grenze schon auf „Bis“, setzt der erste Klick die Bohrung, erst der nächste das Ziel.
+  Bei „Aus Skizze“ sind mehrere Punkte möglich; dort wählt man das Feld „Ziel“ selbst (nicht mit Fusion verglichen).
 - Ein Klick auf einen Skizzenpunkt stellt selbst auf „Aus Skizze“ um.
 - „Durchgang“ beginnt mit der kleinsten Größe. Durchmesser und Senkmaße sind grau, die Schraube wechselt mit
   der Senkung.

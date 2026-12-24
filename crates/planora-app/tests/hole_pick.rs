@@ -550,6 +550,27 @@ fn to_chosen_after_the_face_waits_for_the_target() {
     assert_eq!(rig.f.active(), HoleField::Target);
 }
 
+/// „Aus Skizze“ nimmt mehrere Punkte: Auch bei „Bis“ gilt der nächste Klick wieder einem Punkt.
+#[test]
+fn to_with_sketch_points_keeps_taking_points() {
+    let mut s = quader();
+    let plane = above(&mut s, 40.0);
+    let at = [DVec2::new(5.0, 5.0), DVec2::new(-10.0, 0.0)];
+    let (sk, ids) = sketch(&mut s, plane, &at);
+    let mut rig = Rig::new(s);
+    rig.f.set_extent(HoleExtentKind::To);
+    for (n, point) in ids.into_iter().enumerate() {
+        rig.f.take_click(
+            &rig.s,
+            PlaneClick::View(Pick::SketchPoint { sketch: sk, point }),
+        );
+        assert_eq!(rig.f.sketch_points().len(), n + 1);
+        assert_eq!(rig.f.active(), HoleField::Points);
+    }
+    assert_eq!(rig.f.placement_kind(), HolePlacementKind::FromSketch);
+    assert_eq!(rig.f.target(), None);
+}
+
 #[test]
 fn later_geometry_is_refused_when_editing() {
     let (mut s, id) = drilled();
