@@ -61,6 +61,7 @@ pub(crate) fn label_of(key: FieldKey) -> String {
         FieldKey::Wandstaerke => tr!("extrude-wall-thickness"),
         FieldKey::InnereDicke => tr!("shell-field-inside"),
         FieldKey::AeussereDicke => tr!("shell-field-outside"),
+        FieldKey::Radius => tr!("blend-field-radius"),
         _ => tr!("extrude-distance"),
     }
 }

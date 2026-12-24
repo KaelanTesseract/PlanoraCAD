@@ -104,7 +104,7 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
     let not_in_drawing = || Err(tr!("catalog-not-in-drawing"));
     match a {
         // Wirkung kommt mit späteren Aufgaben oder Teilprojekten.
-        Action::PressPull | Action::Hole | Action::MoveCopy => Err(tr!("catalog-not-yet")),
+        Action::Hole | Action::MoveCopy => Err(tr!("catalog-not-yet")),
         // Suchen (Spec §8): ohne Ziel grau; ändern das Dokument nicht, gelten also auch in alten
         // Versionen (`Action::selection_tool`).
         Action::FindInBrowser | Action::FindInWindow | Action::FindInTimeline => {
@@ -210,6 +210,13 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
                 old()
             } else {
                 state.blend_blocked().map_or(Ok(()), Err)
+            }
+        }
+        Action::PressPull => {
+            if read_only {
+                old()
+            } else {
+                crate::press_pull::blocked(state).map_or(Ok(()), Err)
             }
         }
         Action::Shell | Action::OffsetFace | Action::ReplaceFace => {

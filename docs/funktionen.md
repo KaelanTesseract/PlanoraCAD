@@ -13,6 +13,7 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 - [Freiformflächen](#freiformflächen)
 - [Rundungen und Fasen](#rundungen-und-fasen)
 - [Schale (Wandstärke)](#schale-wandstärke)
+- [Flächen direkt ändern](#flächen-direkt-ändern)
 - [Netz-Austausch (Export und Import)](#netz-austausch-export-und-import)
 - [STEP-Export (exakte Körper)](#step-export-exakte-körper)
 - [STEP-Import (exakte Körper)](#step-import-exakte-körper)
@@ -451,6 +452,29 @@ Die Schale steht in der Zeitleiste und lässt sich dort bearbeiten, unterdrücke
 - Freiformflächen (etwa aus STEP-Dateien) lassen sich noch nicht aushöhlen.
 - „Abgerundet“ geht nur an geraden Kanten und Kreiskanten.
 - Ein Körper, der schon einen geschlossenen Hohlraum hat, wird abgelehnt. Ein offener lässt sich nochmals aushöhlen.
+
+## Flächen direkt ändern
+
+Diese Befehle ändern einen fertigen Körper an seinen Flächen, ohne dass du die Skizze brauchst. Sie stehen im Menü „Bearbeiten“ und in der Befehlsbox.
+
+**Drücken/Ziehen (Q)** steht auch im Markierungsmenü oben rechts. Die Auswahl entscheidet, was passiert:
+
+- **Skizze:** öffnet „Extrudieren“.
+- **Kante:** öffnet „Abrunden“.
+- **Fläche:** öffnet „Fläche versetzen“ mit dem Feld „Versatztyp“. „Automatisch“ ändert den Schritt, aus dem die Fläche stammt: an der Endfläche einer Extrusion den Abstand, an einer Rundung den Radius. Dabei entsteht kein neuer Schritt in der Zeitleiste. Gibt es keinen passenden Wert, wird die Fläche neu versetzt. „Neuer Versatz“ legt immer einen eigenen Schritt an, „Vorhandenes Element ändern“ nie.
+- **Nichts oder Verschiedenes gewählt:** Ein kleines Fenster fragt nach der Auswahl. Der erste Klick auf eine Fläche, Kante oder Skizzenkurve entscheidet; eine Skizze lässt sich auch im Browser wählen.
+
+**Fläche versetzen** verschiebt Flächen um einen Abstand, positiv aus dem Körper heraus, negativ hinein. Die Nachbarn werden verlängert oder gekürzt. Bohrungen und Zapfen ändern dabei ihren Radius. Rundungen und Fasen am Rand wandern mit und behalten ihre Größe. Der Abstand lässt sich eintippen (auch als Formel) oder am Pfeil ziehen.
+
+**Fläche ersetzen** setzt die gewählten Quellflächen auf eine andere Fläche oder Ebene. Das Ziel muss den Bereich ganz überdecken. „Tangentenkette“ nimmt glatt anschließende Flächen mit.
+
+„Fläche versetzen“ und „Fläche ersetzen“ stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 45, alle anderen bleiben im bisherigen Format.
+
+**Grenzen**
+
+- Körper mit Freiformflächen (etwa aus STEP-Dateien) lassen sich so noch nicht ändern.
+- Passt eine Rundung nach dem Versetzen nicht mehr, meldet das Programm das und ändert nichts.
+- Bei Extrusionen „Symmetrisch“ oder „Zwei Seiten“ und bei Fasen ändert „Automatisch“ nicht den vorhandenen Schritt, sondern versetzt die Fläche neu.
 
 ## Netz-Austausch (Export und Import)
 
@@ -1022,7 +1046,7 @@ In der 3D-Ansicht wählst du wie in Fusion mit der linken Taste.
 - **Auswahl:** Liegt der Zeiger auf einem Element, das schon gewählt ist, bleibt die ganze Auswahl; sonst wird das Element gewählt. Auf leerem Grund bleibt die Auswahl stehen.
 - **Rechts ziehen:** Wer die rechte Taste drückt, zieht und loslässt, wählt den Befehl der Richtung, ohne zweiten Klick. Bei schnellem Zug erscheint kein Rad; hältst du länger als eine Viertelsekunde, kommt es. Nach unten ziehen ist die Linie; unten und dann weiter nach links ist „Versatz“, unten und wieder hoch ist „Skizze fertig stellen“. Ein Zug ändert die Auswahl nie.
 - **„Skizze ▾“:** Der Zeiger auf dem Platz (kurz verweilen) oder ein Klick darauf (im Zug: das Erreichen des Platzes unten) öffnet das Skizzenrad, das das erste ersetzt. Ohne offene Skizze wird zuerst „Skizze erstellen“ gestartet.
-- **Graue Plätze:** Was in der Lage nicht geht, bleibt am Platz, ist aber gedämpft; der Mauszeiger nennt den Grund. „Drücken/Ziehen“, „Bohrung“ und „Verschieben/Kopieren“ sind im Modell grau, solange es die Befehle noch nicht gibt; in der Skizze ist „Verschieben/Kopieren“ das vorhandene Skizzenwerkzeug.
+- **Graue Plätze:** Was in der Lage nicht geht, bleibt am Platz, ist aber gedämpft; der Mauszeiger nennt den Grund. „Bohrung“ und „Verschieben/Kopieren“ sind im Modell grau, solange es die Befehle noch nicht gibt; in der Skizze ist „Verschieben/Kopieren“ das vorhandene Skizzenwerkzeug.
 - **Liste:** Sie bietet je nach Element (Körper, Fläche, Kante, Ecke, Skizze, Skizzenkurve, Konstruktionsgeometrie, leerer Grund) die bisherigen Einträge des Rechtsklickmenüs; es fällt keiner weg. Neu sind „In Browser suchen“, „In Fenster suchen“ und „In Zeitachse suchen“ (siehe unten), bei einer Fläche zudem „Element bearbeiten“: Es öffnet das Feature, das die Fläche angelegt hat, wie „Bearbeiten“ im Browser. OK und Abbrechen heißen in der Liste kurz „OK“ und „Abbrechen“.
 - Über dem Navigationswürfel, dem Home-Knopf und der Triade der 3D-Skizze öffnet der Rechtsklick weiter deren eigenes Menü.
 
@@ -1323,7 +1347,7 @@ Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Teilprojekt 13�
 
 ## Tastenkürzel und Maus
 
-Die Tasten sind ab Werk wie in gängigen CAD-Programmen: zum Beispiel E extrudiert, F rundet, V blendet einen Körper ein oder aus, Entf löscht, die Leertaste wiederholt den letzten Befehl; in der Skizze wählen L, R und C die Werkzeuge Linie, Rechteck und Kreis; in der Zeichnung setzen D ein Maß und B eine Position. Die bisherigen Kürzel für Dateien und Rückgängig gelten weiter. Nicht jeder Befehl hat eine Taste ab Werk: „Drehen“ hat wie in Fusion keine; in den Einstellungen steht er dann „ohne Belegung“, und du kannst ihm eine Taste geben.
+Die Tasten sind ab Werk wie in gängigen CAD-Programmen: zum Beispiel E extrudiert, F rundet, Q drückt und zieht, V blendet einen Körper ein oder aus, Entf löscht, die Leertaste wiederholt den letzten Befehl; in der Skizze wählen L, R und C die Werkzeuge Linie, Rechteck und Kreis; in der Zeichnung setzen D ein Maß und B eine Position. Die bisherigen Kürzel für Dateien und Rückgängig gelten weiter. Nicht jeder Befehl hat eine Taste ab Werk: „Drehen“ hat wie in Fusion keine; in den Einstellungen steht er dann „ohne Belegung“, und du kannst ihm eine Taste geben.
 
 - **Ändern:** Menü „Datei → Einstellungen …“, Abschnitt „Tastenkürzel“. In der Zeile „Ändern“ wählen, dann die neue Taste drücken. Ist die Taste schon vergeben, fragt das Programm, ob getauscht werden soll. „Zurücksetzen“ holt die Voreinstellung zurück.
 - **Nachschlagen:** „Ansicht → Tastenkürzel …“ öffnet eine Übersicht mit Suchfeld. Man kann nach dem Namen oder nach der Taste suchen. Die Taste S öffnet dagegen die Befehlsbox (siehe „Bedienung: Markierungsmenü, Befehlsbox und Auswahlwerkzeuge“).

@@ -550,6 +550,8 @@ pub struct AppState {
     pub ucs_grip: Option<crate::ucs_grip::UcsGrip>,
     /// Vorschau der Extrusion im Hintergrund ([`crate::extrude_preview`]).
     pub extrude_preview: Option<crate::extrude_preview::ExtrudePreview>,
+    /// Das Fenster „Drücken/Ziehen“ hat seine Wahl: Das nächste Bild öffnet das passende Fenster.
+    pub press_pull_picked: bool,
     /// Letzter Klick auf ein Feature im Browser mit fortlaufender Nummer (auch derselbe Eintrag
     /// zählt erneut): Das Fenster „Extrudieren“ nimmt eine so gewählte Skizze ganz.
     pub browser_select: Option<(u64, FeatureId)>,
@@ -1762,6 +1764,7 @@ impl AppState {
             revolve_grip: None,
             ucs_grip: None,
             extrude_preview: None,
+            press_pull_picked: false,
             browser_select: None,
             measure_pick: None,
             measure_view: None,

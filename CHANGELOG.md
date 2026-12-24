@@ -7,6 +7,9 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 ### Neu
 
 - Schale (Wandstärke) wie in Fusion: Körper mit gleichmäßiger Wand aushöhlen, zum Beispiel Gehäuse für den 3D-Druck. Flächen zum Öffnen oder ganze Körper wählen, Wand nach innen, außen oder beiden Seiten, Ecken scharfkantig oder abgerundet, mit Vorschau und Pfeil zum Ziehen (Menü „Bearbeiten“ → „Schale …“).
+- Drücken/Ziehen mit Q wie in Fusion, auch im Markierungsmenü: Je nach Auswahl extrudierst du eine Skizze, rundest eine Kante oder versetzt eine Fläche. An der Endfläche einer Extrusion ändert es deren Abstand, an einer Rundung den Radius.
+- Fläche versetzen: Flächen, Bohrungen und Zapfen eines fertigen Körpers um einen Abstand verschieben. Rundungen und Fasen am Rand wandern mit.
+- Fläche ersetzen: Flächen eines Körpers auf eine andere Fläche oder Ebene setzen.
 
 ### Behoben
 

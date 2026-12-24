@@ -8,16 +8,21 @@ use crate::msg::Msg;
 use crate::operation_ui;
 use crate::profile_pick_ui;
 use crate::shell_step::kind_on_copy;
-use crate::state::{AppState, EditOutcome};
-use planora_feature::{Document, FeatureError, FeatureId, FeatureKind, Formulas};
+use crate::state::{AppState, EditOutcome, status_message};
+use planora_feature::{
+    Document, FacePick, FeatureError, FeatureId, FeatureKind, FeatureStatus, Formulas,
+};
 use planora_i18n::tr;
 
 /// Eingaben eines Schritts samt Formeln. `kind` ist [`FeatureKind::OffsetFaces`] oder
-/// [`FeatureKind::ReplaceFaces`].
+/// [`FeatureKind::ReplaceFaces`], mit `existing` die neue Fassung dieses Schritts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FaceStep {
     pub kind: FeatureKind,
     pub formulas: Formulas,
+    /// Statt eines neuen Schritts ändert sich dieser vorhandene; dazu die gewählten Flächen für
+    /// die Vorschau. Die Zeitleiste bleibt, wo sie ist.
+    pub existing: Option<(FeatureId, Vec<FacePick>)>,
 }
 
 impl AppState {
@@ -29,6 +34,15 @@ impl AppState {
     /// Legt den Schritt an: ein Rückgängig-Schritt, die Körper behalten Platz und Namen. Lässt er
     /// sich nicht rechnen, bleibt das Dokument unverändert.
     pub fn add_face_step(&mut self, step: FaceStep) -> Result<FeatureId, String> {
+        if let Some((id, _)) = step.existing {
+            // Wie beim Anlegen: Lässt es sich nicht rechnen, bleibt das Dokument unverändert.
+            if let Err(e) = face_step_on_copy(&self.document, &step, None, &|| false) {
+                return self.fail(e);
+            }
+            self.end_sketch_for(None)?;
+            self.apply_kind_edit(id, step.kind, step.formulas, &[])?;
+            return Ok(id);
+        }
         self.try_close_sketch()?;
         let id = self.add_checked_with(&step.kind.label(), step.kind, step.formulas)?;
         self.set_hover(None);
@@ -60,6 +74,18 @@ pub fn face_step_on_copy(
     editing: Option<FeatureId>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(Document, FeatureId), String> {
+    if let Some((id, _)) = step.existing {
+        if cancelled() {
+            return Err(String::new());
+        }
+        let mut doc = doc.clone();
+        doc.update_with_formulas(id, |k| *k = step.kind.clone(), step.formulas.clone())
+            .map_err(|e| tr!("edit-rejected", error = e.to_string()))?;
+        return match doc.feature(id).map(|f| f.status.clone()) {
+            Some(FeatureStatus::Ok) => Ok((doc, id)),
+            status => Err(status_message(status)),
+        };
+    }
     kind_on_copy(doc, &step.kind, &step.formulas, editing, cancelled)
 }
 

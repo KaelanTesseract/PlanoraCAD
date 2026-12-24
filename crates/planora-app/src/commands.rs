@@ -77,6 +77,8 @@ struct Pending {
     /// Die Features beim Öffnen des Fensters: ein neues Feature der Art des Befehls beim
     /// Schließen heißt „ausgeführt“.
     before: Vec<FeatureId>,
+    /// Stand des Modells beim Öffnen ([`planora_feature::Document::model_edit_count`]).
+    edits: u64,
 }
 
 impl LastCommand {
@@ -338,6 +340,16 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 }
             }
         }
+        Action::PressPull => {
+            let state = &mut ws.active_tab_mut().state;
+            match crate::press_pull::blocked(state) {
+                Some(why) => hint(state, &why),
+                None => {
+                    timed("Press pull", || crate::press_pull::open(ws));
+                    track(ws, a);
+                }
+            }
+        }
         Action::OffsetFace | Action::ReplaceFace => {
             let state = &mut ws.active_tab_mut().state;
             match state.face_edit_blocked() {
@@ -391,7 +403,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         Action::ImportStep => timed("Import STEP", || app::open_step_import(ws)),
         // Wirkung kommt mit späteren Aufgaben bzw. Teilprojekten (`command_catalog::availability`
         // meldet „noch nicht“); bis dahin tun sie nichts.
-        Action::PressPull | Action::Hole | Action::MoveCopy => {}
+        Action::Hole | Action::MoveCopy => {}
         // Suchen (Spec §8): Ansicht, Browser oder Zeitleiste, ohne Rückgängig-Schritt; gesperrt
         // (`command_catalog::availability`) ohne Wirkung.
         Action::FindInBrowser | Action::FindInWindow | Action::FindInTimeline => {
@@ -928,7 +940,7 @@ pub fn run_key(ws: &mut Workspace, a: Action) -> MenuRequest {
 }
 
 /// Ist eine Skizze gewählt, die ein geschlossenes Profil oder offene Kurven hat (Handtest 3 K5)?
-fn selected_sketch_extrudable(state: &AppState) -> bool {
+pub(crate) fn selected_sketch_extrudable(state: &AppState) -> bool {
     state.selected_feature.is_some_and(|id| {
         state
             .document
@@ -1022,6 +1034,15 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
         ),
         Action::Fillet | Action::Chamfer => tab.blend_dialog.is_some(),
         Action::Shell => matches!(tab.dialog, Some(CreateDialog::Shell(_))),
+        // Je nach Auswahl eines dieser Fenster ([`crate::press_pull`]).
+        Action::PressPull => {
+            window_open(tab, Action::ExtrudeSketch)
+                || tab.blend_dialog.is_some()
+                || matches!(
+                    tab.dialog,
+                    Some(CreateDialog::OffsetFace(_) | CreateDialog::PressPull)
+                )
+        }
         Action::OffsetFace => matches!(tab.dialog, Some(CreateDialog::OffsetFace(_))),
         Action::ReplaceFace => matches!(tab.dialog, Some(CreateDialog::ReplaceFace(_))),
         Action::CreateBox => matches!(tab.dialog, Some(CreateDialog::Box { .. })),
@@ -1104,6 +1125,12 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
         Action::RevolveSketch => matches!(kind, FeatureKind::Revolve { .. }),
         Action::Fillet | Action::Chamfer => matches!(kind, FeatureKind::Verrunden { .. }),
         Action::Shell => matches!(kind, FeatureKind::Shell(_)),
+        Action::PressPull => matches!(
+            kind,
+            FeatureKind::Extrude { .. }
+                | FeatureKind::Verrunden { .. }
+                | FeatureKind::OffsetFaces(_)
+        ),
         Action::OffsetFace => matches!(kind, FeatureKind::OffsetFaces(_)),
         Action::ReplaceFace => matches!(kind, FeatureKind::ReplaceFaces(_)),
         Action::CreateBox => matches!(kind, FeatureKind::Box { .. }),
@@ -1126,6 +1153,7 @@ pub(crate) fn track(ws: &mut Workspace, a: Action) {
             action: a,
             tab: tab.id,
             before: tab.state.document.features().iter().map(|f| f.id).collect(),
+            edits: tab.state.document.model_edit_count(),
         });
     }
 }
@@ -1168,7 +1196,12 @@ pub fn observe(ws: &mut Workspace) {
         .features()
         .iter()
         .filter(|f| !p.before.contains(&f.id))
-        .find_map(|f| made_action(p.action, &f.kind));
+        .find_map(|f| made_action(p.action, &f.kind))
+        // „Drücken/Ziehen“ ändert auch einen vorhandenen Schritt, ohne einen anzulegen.
+        .or_else(|| {
+            let edited = tab.state.document.model_edit_count() != p.edits;
+            (p.action == Action::PressPull && edited).then_some(p.action)
+        });
     ws.last_command.pending = None;
     if let Some(a) = done {
         ws.last_command.remember(a);

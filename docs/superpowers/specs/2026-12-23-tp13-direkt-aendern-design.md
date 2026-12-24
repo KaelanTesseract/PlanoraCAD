@@ -191,7 +191,11 @@ Die Einzelheiten stehen im Plan der jeweiligen Etappe. Festgelegt ist hier:
 **Etappe 2**
 - *Drücken/Ziehen* ist kein eigener Schritt. Es öffnet je nach Auswahl Extrudieren (Profil),
   Abrunden (Kante) oder Fläche versetzen (Fläche). Q wird Vorgabetaste, der graue Platz im
-  Markierungsmenü wird belegt. Eine Rundungsfläche ändert wie in Fusion die Rundung (Hilfe: „ändert Rundungen und Fasen“; welches Fenster sich öffnet: **[Abgleich]**).
+  Markierungsmenü wird belegt. Bei Flächen steht im
+  Fenster zusätzlich „Versatztyp“ (gemessen 2026-12-24): „Automatisch“ zeigt an der Endfläche einer
+  Extrusion deren Abstand und an einer Rundung deren Radius und ändert diesen Schritt ohne neuen
+  Eintrag in der Zeitleiste; sonst und bei „Neuer Versatz“ beginnt der Abstand bei 0 und es entsteht
+  ein Schritt. Fasen, „Symmetrisch“ und „Zwei Seiten“ sind ungemessen und werden neu versetzt.
 - *Fläche versetzen:* positiv = aus dem Körper heraus. Rundungen zu versetzten Nachbarn ziehen mit
   und behalten ihren Radius (O4, O5). 0 wird abgewiesen. Löst sich der Körper auf: Fehler (O1c).
 - *Fläche ersetzen:* Ziel ist eine Ebene oder eine Fläche, die den Bereich ganz überdeckt; sonst Fehler

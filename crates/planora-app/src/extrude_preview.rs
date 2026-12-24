@@ -432,13 +432,29 @@ fn meshes_of(
     id: FeatureId,
     progress: &Progress,
 ) -> Result<Option<Vec<Mesh>>, String> {
+    meshes_of_bodies(doc, &bodies_of(doc, id), progress)
+}
+
+/// Die Ergebniskörper des Schritts `id`.
+fn bodies_of(doc: &Document, id: FeatureId) -> Vec<BodyRef> {
+    (0..)
+        .map(|index| BodyRef { feature: id, index })
+        .take_while(|r| doc.body(*r).is_some())
+        .collect()
+}
+
+fn meshes_of_bodies(
+    doc: &Document,
+    bodies: &[BodyRef],
+    progress: &Progress,
+) -> Result<Option<Vec<Mesh>>, String> {
     let mut meshes = Vec::new();
-    for index in 0.. {
+    for body in bodies {
         if progress.is_cancelled() {
             return Ok(None);
         }
-        let Some(solid) = doc.body(BodyRef { feature: id, index }) else {
-            break;
+        let Some(solid) = doc.body(*body) else {
+            continue;
         };
         let mesh = tessellate(
             solid,
@@ -473,7 +489,7 @@ fn compute(
     let new_body = spec.op() == BodyOp::NewBody;
     let before: Vec<BodyRef> = doc.visible_bodies().iter().map(|v| v.body).collect();
     let after: Vec<BodyRef> = real.visible_bodies().iter().map(|v| v.body).collect();
-    let hidden = before
+    let mut hidden: Vec<BodyRef> = before
         .into_iter()
         .filter(|r| !after.contains(r) || editing == Some(r.feature))
         .collect();
@@ -489,10 +505,25 @@ fn compute(
         });
     }
     if let PreviewSpec::Faces(step) = spec {
-        let Some(mut result) = meshes_of(&real, id, progress)? else {
+        // Ein geänderter vorhandener Schritt kann viele Schritte zurückliegen: Es zählen die
+        // Körper, die danach anders aussehen.
+        let shown: Vec<BodyRef> = match step.existing {
+            None => bodies_of(&real, id),
+            Some(_) => {
+                let version = |d: &Document, r: &BodyRef| d.result_version(r.feature);
+                after
+                    .into_iter()
+                    .filter(|r| doc.body(*r).is_none() || version(doc, r) != version(&real, r))
+                    .collect()
+            }
+        };
+        if step.existing.is_some() {
+            hidden.extend(shown.iter().copied());
+        }
+        let Some(mut result) = meshes_of_bodies(&real, &shown, progress)? else {
             return gone();
         };
-        let marks = split_changed(doc, &real, id, step, &mut result);
+        let marks = split_changed(doc, &real, &shown, step, &mut result);
         return Ok(Shown {
             result,
             hidden,
@@ -567,13 +598,14 @@ fn keep_faces(mesh: &mut Mesh, keep: impl Fn(Id<Face>) -> bool) {
 fn split_changed(
     doc: &Document,
     real: &Document,
-    id: FeatureId,
+    shown: &[BodyRef],
     step: &FaceStep,
     result: &mut [Mesh],
 ) -> Vec<Mesh> {
-    let (picks, chain) = match &step.kind {
-        FeatureKind::OffsetFaces(s) => (&s.picks, false),
-        FeatureKind::ReplaceFaces(s) => (&s.picks, s.tangent_chain),
+    let (picks, chain) = match (&step.existing, &step.kind) {
+        (Some((_, picks)), _) => (picks, false),
+        (None, FeatureKind::OffsetFaces(s)) => (&s.picks, false),
+        (None, FeatureKind::ReplaceFaces(s)) => (&s.picks, s.tangent_chain),
         _ => return Vec::new(),
     };
     let mut tags: Vec<FaceTag> = Vec::new();
@@ -589,8 +621,8 @@ fn split_changed(
         tags.extend(faces.filter_map(|f| solid.faces.get(f)?.tag.clone()));
     }
     let mut out = Vec::new();
-    for (index, mesh) in result.iter_mut().enumerate() {
-        let Some(solid) = real.body(BodyRef { feature: id, index }) else {
+    for (body, mesh) in shown.iter().zip(result) {
+        let Some(solid) = real.body(*body) else {
             continue;
         };
         let changed = |f: Id<Face>| {

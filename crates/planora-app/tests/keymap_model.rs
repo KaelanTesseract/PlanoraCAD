@@ -408,6 +408,7 @@ fn model_defaults_and_conflicts_with_all_actions() {
             Action::BooleanUnion,
             Action::BooleanSubtract,
             Action::BooleanIntersect,
+            Action::PressPull,
             // TP 7 E3: das Benutzerkoordinatensystem, im Menü „Konstruieren“ zuerst.
             Action::Ucs,
             Action::PlaneOffset,
@@ -445,6 +446,7 @@ fn fusion_keys_without_a_function_are_not_bound() {
         Some(Action::Appearance)
     );
     for (k, a) in [
+        (Key::Q, Action::PressPull),
         (Key::Num1, Action::SelectWindow),
         (Key::Num2, Action::SelectFreehand),
         (Key::Num3, Action::SelectPaint),
@@ -457,7 +459,6 @@ fn fusion_keys_without_a_function_are_not_bound() {
     for c in [
         chord(Key::M, false, false, false),
         chord(Key::H, false, false, false),
-        chord(Key::Q, false, false, false),
         chord(Key::B, true, false, false),
         chord(Key::C, true, false, false),
         chord(Key::X, true, false, false),

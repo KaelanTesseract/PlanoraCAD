@@ -170,7 +170,11 @@ impl FaceWindow for ReplaceFaceForm {
             target,
         });
         let formulas = Formulas::new();
-        Ok(FaceStep { kind, formulas })
+        Ok(FaceStep {
+            kind,
+            formulas,
+            existing: None,
+        })
     }
 
     fn take_input(&mut self, state: &mut AppState) {

@@ -175,10 +175,10 @@ pub struct ReplaceFacesSpec { pub picks: Vec<FacePick>, pub tangent_chain: bool,
 
 **Interfaces – Produces:**
 ```rust
-pub enum PressPullTarget { Extrude, Fillet, EditFillet(FeatureId), OffsetFace, Ask }
+pub enum PressPullTarget { Extrude, Fillet, OffsetFace, Ask }
 pub fn target(state: &AppState) -> PressPullTarget;
 ```
-Profil → Extrudieren, Kante → Abrunden, Fläche → Fläche versetzen, jeweils mit der Auswahl übernommen. Rundungsfläche aus einem Abrunden-Schritt → dieser Schritt wird bearbeitet, sofern Task 6 Step 1 das bestätigt; ohne solchen Schritt (Import) → Fläche versetzen. Ohne Auswahl oder gemischt → `Ask`: Fenster „Drücken/Ziehen“ mit einem Auswahlfeld, die erste Wahl entscheidet. „Letzten Befehl wiederholen“ merkt sich Drücken/Ziehen.
+Profil → Extrudieren, Kante → Abrunden, Fläche → Fläche versetzen, jeweils mit der Auswahl übernommen. Rundungsfläche oder Endfläche einer Extrusion: Das Fenster „Fläche versetzen“ zeigt mit „Versatztyp: Automatisch“ deren Radius bzw. Abstand und ändert diesen Schritt (Messung in Task 6 Step 1); ohne solchen Schritt (Import) → neuer Versatz. Ohne Auswahl oder gemischt → `Ask`: Fenster „Drücken/Ziehen“ mit einem Auswahlfeld, die erste Wahl entscheidet. „Letzten Befehl wiederholen“ merkt sich Drücken/Ziehen.
 
 - [ ] **Step 1: Failing tests:** `profile_opens_extrude`, `edge_opens_fillet`, `face_opens_offset`, `fillet_face_edits_fillet`, `imported_round_opens_offset`, `mixed_or_empty_asks_and_keeps_selection`, `cancel_leaves_nothing`, `q_is_default_and_rebindable`, `wheel_slot_is_active`, `repeat_last`, `grey_in_old_version`.
 - [ ] **Step 2:** Vorhandene Tests anpassen: `press_pull_is_grey_with_reason` und `later_actions_are_grey_and_do_nothing` behalten nur `Hole` und `MoveCopy` (soweit TP 9 und TP 11 sie nicht schon belegt haben).

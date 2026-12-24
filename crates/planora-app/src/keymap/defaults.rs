@@ -236,7 +236,7 @@ action_table! {
     /// „STEP importieren“ (Datei).
     ImportStep, "datei.step_importieren", "action-import-step", Model, [];
     /// Fusion „Drücken/Ziehen“; kommt mit einem späteren Teilprojekt.
-    PressPull, "modell.druecken_ziehen", "action-press-pull", Model, [];
+    PressPull, "modell.druecken_ziehen", "action-press-pull", Model, [key(Key::Q)];
     /// Fusion „Bohrung“; kommt mit einem späteren Teilprojekt.
     Hole, "modell.bohrung", "action-hole", Model, [];
     /// Fusion „Verschieben/Kopieren“ im Modell; kommt mit einem späteren Teilprojekt. In der
@@ -654,6 +654,7 @@ impl Action {
                 | Action::Fillet
                 | Action::Chamfer
                 | Action::Shell
+                | Action::PressPull
                 | Action::OffsetFace
                 | Action::ReplaceFace
                 | Action::CreateSketch

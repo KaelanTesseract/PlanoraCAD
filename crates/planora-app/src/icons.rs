@@ -752,6 +752,14 @@ pub fn shell_entry() -> (String, IconSource) {
     )
 }
 
+/// Eintrag „Drücken/Ziehen“ für das Menü.
+pub fn press_pull_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-press-pull"),
+        IconSource::Font(Icon::Extrude),
+    )
+}
+
 /// Eintrag „Fläche versetzen“ für das Menü.
 pub fn offset_face_entry() -> (String, IconSource) {
     (

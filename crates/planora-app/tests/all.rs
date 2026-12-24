@@ -186,6 +186,8 @@ mod extrude_state;
 mod extrude_taper;
 #[path = "face_edit_info.rs"]
 mod face_edit_info;
+#[path = "face_edit_outputs.rs"]
+mod face_edit_outputs;
 #[path = "feature_dialog.rs"]
 mod feature_dialog;
 #[path = "feature_state.rs"]
@@ -434,6 +436,8 @@ mod plugins_language;
 mod point_dialog;
 #[path = "point_state.rs"]
 mod point_state;
+#[path = "press_pull.rs"]
+mod press_pull;
 #[path = "profile_pick.rs"]
 mod profile_pick;
 #[path = "profile_pick_text.rs"]

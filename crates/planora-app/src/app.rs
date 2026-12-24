@@ -3105,6 +3105,19 @@ pub fn open_offset_face(ws: &mut Workspace) {
     });
 }
 
+/// Öffnet „Fläche versetzen“ mit „Versatztyp“ (aus „Drücken/Ziehen“).
+pub fn open_press_pull_faces(ws: &mut Workspace) {
+    use crate::offset_face_dialog::OffsetFaceForm;
+    open_face_window(ws, |s| {
+        CreateDialog::OffsetFace(Box::new(OffsetFaceForm::new_press_pull(s)))
+    });
+}
+
+/// Öffnet das Fenster „Drücken/Ziehen“, das nach der Auswahl fragt.
+pub fn open_press_pull_ask(ws: &mut Workspace) {
+    open_face_window(ws, |_| CreateDialog::PressPull);
+}
+
 /// Öffnet das Fenster „Fläche ersetzen“ (TP 13 Etappe 2).
 pub fn open_replace_face(ws: &mut Workspace) {
     use crate::replace_face_dialog::ReplaceFaceForm;
@@ -3697,6 +3710,7 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         }
     }
     for (action, (label, source)) in [
+        (Action::PressPull, icons::press_pull_entry()),
         (Action::Shell, icons::shell_entry()),
         (Action::OffsetFace, icons::offset_face_entry()),
         (Action::ReplaceFace, icons::replace_face_entry()),
@@ -4088,6 +4102,7 @@ pub fn clear_profile_pick_without_dialog(tab: &mut crate::workspace::DocTab) {
                 | CreateDialog::Shell(_)
                 | CreateDialog::OffsetFace(_)
                 | CreateDialog::ReplaceFace(_)
+                | CreateDialog::PressPull
         )
     ) || tab.feature_dialog.as_ref().is_some_and(|d| {
         d.extrude_form().is_some()
@@ -4344,6 +4359,10 @@ impl eframe::App for PlanoraApp {
             tab.dialog = Some(dialog);
             // „Extrudieren …“ im Kontextmenü des Baums zählt wie der Menüeintrag.
             commands::track(&mut self.ws, Action::ExtrudeSketch);
+        }
+        // Im Fenster „Drücken/Ziehen“ wurde gewählt: Jetzt gehört ein anderes Fenster dazu.
+        if std::mem::take(&mut self.ws.active_tab_mut().state.press_pull_picked) {
+            crate::press_pull::open(&mut self.ws);
         }
         // Plug-in-Körper bearbeiten geht über den Besitzer (`on-edit-body`).
         crate::plugin_bodies::deliver_edits(&mut self.ws);

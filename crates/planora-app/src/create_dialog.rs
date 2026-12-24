@@ -20,7 +20,7 @@ pub const DEFAULT_SKETCH_HEIGHT: f64 = 10.0;
 
 /// Feste Namen aller Erzeugen-Fenster (für das Aufräumen der eingegebenen Texte); sie hängen
 /// nicht von der Sprache ab, damit ein Wechsel der Sprache bei offenem Fenster nichts verliert.
-const KEYS: [&str; 9] = [
+const KEYS: [&str; 10] = [
     "box",
     "cylinder",
     "sphere",
@@ -30,6 +30,7 @@ const KEYS: [&str; 9] = [
     "shell",
     "offset_face",
     "replace_face",
+    crate::press_pull::KEY,
 ];
 
 /// Kennung der eingegebenen Texte eines Erzeugen-Fensters im egui-Speicher: je Fenster und
@@ -95,6 +96,8 @@ pub enum CreateDialog {
     OffsetFace(Box<OffsetFaceForm>),
     /// Das Fenster „Fläche ersetzen“ (TP 13 Etappe 2).
     ReplaceFace(Box<ReplaceFaceForm>),
+    /// Fenster „Drücken/Ziehen“ ohne eindeutige Auswahl ([`crate::press_pull`]).
+    PressPull,
 }
 
 /// Linien der Skizze, die als Drehachse taugen: Konstruktionslinien zuerst, dann die übrigen,
@@ -220,6 +223,7 @@ impl CreateDialog {
                 | CreateDialog::Shell(_)
                 | CreateDialog::OffsetFace(_)
                 | CreateDialog::ReplaceFace(_)
+                | CreateDialog::PressPull
         ) || self.profile_choice().is_some()
     }
 
@@ -234,6 +238,7 @@ impl CreateDialog {
             CreateDialog::Shell(f) => f.title(),
             CreateDialog::OffsetFace(f) => face_edit_step::title(f.as_ref()),
             CreateDialog::ReplaceFace(f) => face_edit_step::title(f.as_ref()),
+            CreateDialog::PressPull => tr!("action-press-pull"),
         }
     }
 
@@ -249,6 +254,7 @@ impl CreateDialog {
             CreateDialog::Shell(_) => KEYS[6],
             CreateDialog::OffsetFace(_) => KEYS[7],
             CreateDialog::ReplaceFace(_) => KEYS[8],
+            CreateDialog::PressPull => KEYS[9],
         }
     }
 
@@ -279,7 +285,8 @@ impl CreateDialog {
             | CreateDialog::Revolve(_)
             | CreateDialog::Shell(_)
             | CreateDialog::OffsetFace(_)
-            | CreateDialog::ReplaceFace(_) => Vec::new(),
+            | CreateDialog::ReplaceFace(_)
+            | CreateDialog::PressPull => Vec::new(),
         }
     }
 
@@ -368,6 +375,9 @@ impl CreateDialog {
         if let CreateDialog::ReplaceFace(f) = self {
             return face_edit_step::show(f.as_mut(), ctx, state);
         }
+        if matches!(self, CreateDialog::PressPull) {
+            return crate::press_pull::show(ctx, state);
+        }
         let mut open = true;
         let mut create = false;
         let mut cancel = false;
@@ -400,7 +410,8 @@ impl CreateDialog {
                     | CreateDialog::Revolve(_)
                     | CreateDialog::Shell(_)
                     | CreateDialog::OffsetFace(_)
-                    | CreateDialog::ReplaceFace(_) => {}
+                    | CreateDialog::ReplaceFace(_)
+                    | CreateDialog::PressPull => {}
                 }
                 // Formelfelder; Meldungen stehen gesammelt unter dem Raster, damit sich die
                 // Felder nicht verschieben.
@@ -542,7 +553,8 @@ impl CreateDialog {
                 | CreateDialog::Revolve(_)
                 | CreateDialog::Shell(_)
                 | CreateDialog::OffsetFace(_)
-                | CreateDialog::ReplaceFace(_),
+                | CreateDialog::ReplaceFace(_)
+                | CreateDialog::PressPull,
                 _,
             )
             | (CreateDialog::Box { .. }, _)
@@ -601,6 +613,7 @@ mod tests {
             CreateDialog::Shell(Box::new(ShellForm::new_create(&mut AppState::new()))),
             CreateDialog::OffsetFace(Box::new(OffsetFaceForm::new_create(&mut AppState::new()))),
             CreateDialog::ReplaceFace(Box::new(ReplaceFaceForm::new_create(&mut AppState::new()))),
+            CreateDialog::PressPull,
         ];
         let keys: Vec<&str> = all.iter().map(CreateDialog::key).collect();
         assert_eq!(keys, KEYS);
