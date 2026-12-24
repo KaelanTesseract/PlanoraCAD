@@ -120,6 +120,10 @@ fn field_keys_follow_the_kind_of_hole() {
     let mut h = base.clone();
     h.extent = HoleExtent::All;
     assert_eq!(keys(&h), vec![Durchmesser]);
+    // Der Winkel der Spitze ist bei „Alle“ grau: keine Formel, die Zahl bleibt.
+    h.tip_angle = Some(118.0);
+    assert_eq!(keys(&h), vec![Durchmesser]);
+    h.tip_angle = None;
     h.extent = HoleExtent::To {
         target: HoleTarget::Base(PlaneBase::Face(oberseite(&d, q))),
         offset: 0.0,

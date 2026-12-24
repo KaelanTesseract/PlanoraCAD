@@ -640,6 +640,10 @@ pub(crate) fn drills(
             HoleExtent::Distance(d) => Some(*d),
             _ => p.to_depth,
         };
+        // Ziele im Start sind schon abgewiesen: Hier hat der Versatz die Tiefe aufgebraucht.
+        if p.to_depth.is_some_and(|d| d <= kernel.tolerance.linear) {
+            return Err(invalid(tr!("hole-error-target-offset")));
+        }
         let (depth, tip_angle) = match shoulder {
             Some(d) => (d, h.tip_angle),
             None => {

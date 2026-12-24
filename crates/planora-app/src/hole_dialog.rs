@@ -12,7 +12,7 @@ use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::{ExtrudeForm, Num, label_of, number_row, unit_of};
 use crate::extrude_preview::PreviewSpec;
 use crate::formula_field::{FormulaField, names_hint};
-use crate::hole_choice::{ClearanceChoice, commit, quiet, quiet_tip};
+use crate::hole_choice::{ClearanceChoice, commit, quiet, quiet_diameter, quiet_tip};
 pub use crate::hole_choice::{
     DEFAULT_DEPTH, DEFAULT_DIAMETER, DEFAULT_THREAD_LENGTH, DEFAULT_TIP_ANGLE, HoleExtentKind,
     HoleShapeKind, HoleTapKind, HoleValues,
@@ -619,7 +619,7 @@ impl HoleForm {
         // Bei Gewinden zählt der Durchmesser nicht; er bleibt für später gemerkt.
         let diameter = match v.tap {
             HoleTapKind::Simple | HoleTapKind::Clearance => value(v.bore())?,
-            HoleTapKind::Tapped | HoleTapKind::Tapered => quiet(&v.diameter, &scope).0,
+            HoleTapKind::Tapped | HoleTapKind::Tapered => quiet_diameter(&v.diameter, &scope),
         };
         let tap = match v.tap {
             HoleTapKind::Simple => HoleTap::None,

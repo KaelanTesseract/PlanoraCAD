@@ -15,7 +15,7 @@ use crate::hole_state::{
 use crate::msg::Msg;
 use planora_feature::clearance::{ClearanceStandard, Fastener, Fit, clearance, clearance_sizes};
 use planora_feature::thread_library::{TaperDims, ThreadStandard, standards};
-use planora_feature::{FieldKey, HoleTap, ParamScope, ThreadSpec};
+use planora_feature::{FieldKey, HoleTap, MAX_COORD_MM, ParamScope, ThreadSpec};
 
 /// Vorgaben beim ersten Öffnen der Sitzung (Spec §6): Maße in mm, Winkel in Grad.
 pub const DEFAULT_DIAMETER: f64 = 10.0;
@@ -595,13 +595,21 @@ impl HoleValues {
         if let Some(size) = propose_clearance(c.standard, c.fastener, nominal) {
             c.size = size.to_string();
         }
-        self.set_clearance(c, scope);
+        self.fill_clearance(c, true, scope);
     }
 
-    /// Wählt die Schraube und füllt Durchmesser und, soweit belegt, die Senkung vor. Eine
+    /// Wählt die Schraube und füllt Durchmesser und, soweit belegt, die Senkung vor. Die Senkung
+    /// hängt nicht an der Passung: Ändert sich nur sie, bleiben die eingetragenen Senkmaße. Eine
     /// unbekannte Schraube aus der Datei bringt ihre gespeicherten Maße mit; ändern sich an ihr
     /// nur Schraubenart oder Passung, bleiben die Maße, wie sie sind.
     pub(crate) fn set_clearance(&mut self, c: ClearanceChoice, scope: &ParamScope) {
+        let old = &self.clearance;
+        let head = |c: &ClearanceChoice| (c.standard, c.fastener, c.size.clone());
+        let sinks = head(old) != head(&c);
+        self.fill_clearance(c, sinks, scope);
+    }
+
+    fn fill_clearance(&mut self, c: ClearanceChoice, sinks: bool, scope: &ParamScope) {
         let old = std::mem::replace(&mut self.clearance, c);
         let c = &self.clearance;
         let Some(dims) = clearance(c.standard, c.fastener, &c.size, c.fit) else {
@@ -614,6 +622,9 @@ impl HoleValues {
             return;
         };
         self.clear_diameter.set_value(dims.diameter, scope);
+        if !sinks {
+            return;
+        }
         if let Some((diameter, depth)) = dims.counterbore {
             self.bore_diameter.set_value(diameter, scope);
             self.bore_depth.set_value(depth, scope);
@@ -625,7 +636,8 @@ impl HoleValues {
     }
 
     /// Wechselt die Norm der Schraube: Dort gilt die letzte Wahl mit ihren Maßen (nach einer
-    /// anderen Schraubenart oder Passung deren Vorgabe), sonst die Größe mit dem nächsten Nennmaß.
+    /// anderen Schraubenart deren Vorgabe, nach einer anderen Passung deren Durchmesser), sonst die
+    /// Größe mit dem nächsten Nennmaß.
     pub(crate) fn set_clearance_standard(&mut self, s: ClearanceStandard, scope: &ParamScope) {
         if s == self.clearance.standard {
             return;
@@ -639,10 +651,11 @@ impl HoleValues {
         match self.kept_screw.replace(left) {
             Some(k) => {
                 c.size = k.choice.size.clone();
-                if c == k.choice {
-                    self.clearance = c;
+                if c.fastener == k.choice.fastener {
+                    self.clearance = k.choice;
                     self.set_screw_sizes(k.sizes, scope);
-                } else {
+                }
+                if c != self.clearance {
                     self.set_clearance(c, scope);
                 }
             }
@@ -731,6 +744,17 @@ pub(crate) fn quiet_tip(n: &Num, scope: &ParamScope) -> (f64, Option<String>) {
     }
 }
 
+/// Wie [`quiet`] für den Durchmesser bei Gewinden: Er steht verborgen in der Datei, darum muss er im
+/// Zahlenbereich liegen; sonst gilt die Vorgabe.
+pub(crate) fn quiet_diameter(n: &Num, scope: &ParamScope) -> f64 {
+    let v = quiet(n, scope).0;
+    if v.is_finite() && v.abs() <= MAX_COORD_MM {
+        v
+    } else {
+        DEFAULT_DIAMETER
+    }
+}
+
 pub(crate) fn tip_valid(v: f64) -> bool {
     v > 0.0 && v < 180.0
 }
@@ -756,6 +780,29 @@ mod tests {
             size: size.into(),
             fit,
         }
+    }
+
+    /// Die Passung ändert nur den Durchmesser, auch wenn sie bei der anderen Norm gewechselt hat.
+    #[test]
+    fn the_fit_changes_only_the_diameter() {
+        let scope = ParamScope::default();
+        let mut v = HoleValues::new(&scope);
+        v.tap = HoleTapKind::Clearance;
+        v.set_clearance(screw(Fastener::SocketHead, "M8", Fit::Normal), &scope);
+        v.bore_diameter = Num::new(FieldKey::SenkDurchmesser, 21.0, Some("20+1".into()), &scope);
+        v.set_clearance(screw(Fastener::SocketHead, "M8", Fit::Close), &scope);
+        assert_eq!(v.clear_diameter.value, 8.4);
+        assert_eq!(v.bore_diameter.formula.as_deref(), Some("20+1"));
+        v.set_clearance_standard(ClearanceStandard::Asme, &scope);
+        let inch = ClearanceChoice {
+            fit: Fit::Normal,
+            ..v.clearance.clone()
+        };
+        v.set_clearance(inch, &scope);
+        v.set_clearance_standard(ClearanceStandard::Iso, &scope);
+        assert_eq!(v.clearance.size, "M8");
+        assert_eq!(v.clear_diameter.value, 9.0);
+        assert_eq!(v.bore_diameter.formula.as_deref(), Some("20+1"));
     }
 
     /// Eine Schraube aus der Datei, die die Norm nicht kennt: Andere Schraubenart und Passung

@@ -1489,3 +1489,93 @@ fn esc_while_dragging_a_grip_keeps_the_window() {
     rig.press(Key::Escape);
     assert!(rig.tab().dialog.is_none());
 }
+
+// ---- Abschlussprüfung ---------------------------------------------------------------------------
+
+/// Setzt den Parameter `n` (ohne Einheit) auf `value`; legt ihn beim ersten Mal an.
+fn param_n(s: &mut AppState, value: &str) {
+    let id = match s.document.parameters().first() {
+        Some(p) => p.id,
+        None => s.add_parameter().unwrap(),
+    };
+    let edit = ParamEdit {
+        name: "n".into(),
+        formula: value.into(),
+        unit: ParamUnit::Number,
+        comment: String::new(),
+    };
+    s.edit_parameter(id, edit).unwrap();
+}
+
+/// Bei „Alle“ ist der Winkel der Spitze grau: Eine Formel darin sperrt weder OK noch die fertige
+/// Bohrung, wenn der Parameter später 0 wird.
+#[test]
+fn a_formula_in_the_grey_tip_has_no_effect() {
+    let (mut w, q) = box_ws();
+    param_n(&mut w.active_tab_mut().state, "2");
+    let mut rig = Rig::new(w);
+    rig.open();
+    let at = placement(rig.st(), q);
+    rig.form().set_placement(at);
+    rig.set(FieldKey::SpitzenWinkel, "236/n");
+    rig.with(|f, _| f.set_extent(HoleExtentKind::All));
+    param_n(rig.st(), "0");
+    rig.settle();
+    assert_eq!(rig.with(|f, s| f.error(s)), None);
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
+    let (_, h, formulas) = rig.last();
+    assert_eq!((h.tip_angle, formulas), (Some(118.0), Formulas::new()));
+
+    param_n(rig.st(), "2");
+    rig.open();
+    let at = placement(rig.st(), q);
+    let at = match at {
+        HolePlacement::AtPoint { plane, edges, .. } => HolePlacement::AtPoint {
+            plane,
+            point: HolePoint::Free(DVec2::new(-15.0, 0.0)),
+            edges,
+        },
+        other => other,
+    };
+    rig.form().set_placement(at);
+    rig.set(FieldKey::SpitzenWinkel, "236/n");
+    rig.with(|f, _| f.set_extent(HoleExtentKind::All));
+    rig.press(Key::Enter);
+    let (id, ..) = rig.last();
+    param_n(rig.st(), "0");
+    let status = rig.st().document.feature(id).unwrap().status.clone();
+    assert_eq!(status, FeatureStatus::Ok);
+}
+
+/// Eine andere Passung ändert nur das Durchgangsloch, nicht die eingetragene Senkung.
+#[test]
+fn another_fit_keeps_the_own_sink() {
+    let mut rig = Rig::placed();
+    let screw = |rig: &mut Rig, size: &str, fit| {
+        rig.with(|f, s| {
+            f.set_clearance(s, ClearanceStandard::Iso, Fastener::SocketHead, size, fit)
+        });
+        rig.settle();
+    };
+    to(&mut rig, HoleTapKind::Clearance);
+    rig.with(|f, s| f.set_shape(s, HoleShapeKind::Counterbore));
+    screw(&mut rig, "M10", Fit::Normal);
+    rig.set(FieldKey::SenkDurchmesser, "20+1");
+    rig.set(FieldKey::SenkTiefe, "7");
+    let before = rig.feature().diameter;
+    screw(&mut rig, "M10", Fit::Loose);
+    let spec = rig.with(|f, s| f.spec(s)).unwrap();
+    assert!(spec.feature.diameter > before);
+    let own = HoleShape::Counterbore {
+        diameter: 21.0,
+        depth: 7.0,
+    };
+    assert_eq!(spec.feature.shape, own);
+    let formula = spec.formulas.get(&FieldKey::SenkDurchmesser);
+    assert_eq!(formula.map(String::as_str), Some("20+1"));
+    // Eine andere Größe bringt ihre Senkung mit.
+    screw(&mut rig, "M12", Fit::Loose);
+    assert_ne!(rig.feature().shape, own);
+    assert!(rig.with(|f, s| f.spec(s)).unwrap().formulas.is_empty());
+}

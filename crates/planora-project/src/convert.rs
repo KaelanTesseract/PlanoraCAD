@@ -6520,6 +6520,13 @@ fn feature_formulas_from(origin: &str, f: &FeatureDto, kind: &FeatureKind) -> Re
     for (key, text) in &f.formeln {
         let k = FieldKey::from_file_key(key)
             .ok_or_else(|| bad(tr!("proj-formula-unknown-field", key = quoted(key))))?;
+        // Frühe Dateien mit Format 45 tragen bei „Alle“ auch die Formel der wirkungslosen Spitze.
+        if k == FieldKey::SpitzenWinkel
+            && matches!(kind, FeatureKind::Hole(h) if h.tip_angle.is_some())
+            && !keys.contains(&k)
+        {
+            continue;
+        }
         if !keys.contains(&k) {
             return Err(bad(tr!("proj-formula-field-none", key = quoted(key))));
         }

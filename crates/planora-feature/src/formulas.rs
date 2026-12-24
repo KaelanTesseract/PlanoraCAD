@@ -288,7 +288,8 @@ fn hole_keys(h: &HoleFeature) -> Vec<FieldKey> {
         HoleShape::Counterbore { .. } => keys.extend([SenkDurchmesser, SenkTiefe]),
         HoleShape::Countersink { .. } => keys.extend([SenkDurchmesser, SenkWinkel]),
     }
-    if h.tip_angle.is_some() {
+    // Bei „Alle“ ist der Winkel grau: Eine Formel, die nichts bewirkt, darf auch nicht ausfallen.
+    if h.tip_angle.is_some() && !matches!(h.extent, HoleExtent::All) {
         keys.push(SpitzenWinkel);
     }
     if matches!(h.tap, HoleTap::Tapped { range: Some(_), .. }) {

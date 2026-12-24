@@ -9,7 +9,7 @@
 //! [`ExtrudeForm::finish`](crate::extrude_dialog::ExtrudeForm::finish).
 
 use crate::extrude_dialog::NOTHING;
-use crate::hole_choice::{HoleExtentKind, HoleTapKind, HoleValues};
+use crate::hole_choice::{HoleExtentKind, HoleTapKind, HoleValues, quiet};
 use crate::hole_dialog::{HoleField, HoleForm, HolePlacementKind};
 use crate::hole_grip::{HoleGripMove, HoleGripSpec, HoleGrips};
 use crate::msg::Msg;
@@ -594,8 +594,11 @@ impl HoleForm {
                         .map_err(|e| Msg::Raw(e.to_string()))
                 })
                 .collect::<Result<_, _>>()?;
+            // Ein negativer Abstand zählt schon zur anderen Seite; der Klick soll sie trotzdem
+            // treffen.
+            let scope = state.document.param_scope();
             for (e, opposite) in self.edges.iter_mut().zip(sides) {
-                e.opposite = opposite;
+                e.opposite = opposite != (quiet(&e.distance, &scope).0 < 0.0);
             }
         }
         self.plane = plane;
@@ -822,9 +825,10 @@ impl HoleForm {
     pub fn publish_grip(&mut self, state: &mut AppState) {
         self.refresh(state);
         self.update_axes(state);
-        state.hole_grip = self
-            .grip()
-            .map(|spec| HoleGrips::follow(state.hole_grip, spec));
+        state.hole_grip = self.grip().map(|spec| {
+            let view = state.camera().view_dir().as_dvec3();
+            HoleGrips::follow(state.hole_grip, spec, view)
+        });
     }
 
     /// Übernimmt den Wert eines Zugs am Griff in sein Feld (die Zahl ersetzt eine Formel); Esc

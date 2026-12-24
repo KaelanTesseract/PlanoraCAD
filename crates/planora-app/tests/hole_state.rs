@@ -221,6 +221,16 @@ fn errors_name_their_field() {
             },
         ),
         (
+            FieldKey::ZielVersatz,
+            HoleFeature {
+                extent: HoleExtent::To {
+                    target: HoleTarget::Base(PlaneBase::Standard(StandardPlane::XY)),
+                    offset: -500.0,
+                },
+                ..grund.clone()
+            },
+        ),
+        (
             FieldKey::GewindeVersatz,
             HoleFeature {
                 tap: gewinde(10.0, -1.0),

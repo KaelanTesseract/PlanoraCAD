@@ -7,9 +7,10 @@ mod common;
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2};
 use planora_app::extrude_grip::Pointer;
 use planora_app::hole_dialog::{
-    HoleExtentKind, HoleField, HoleForm, HolePlacementKind, HoleTapKind,
+    HoleExtentKind, HoleField, HoleForm, HolePlacementKind, HoleShapeKind, HoleTapKind,
 };
 use planora_app::hole_grip::{self, DEPTH, DIAMETER};
+use planora_app::hole_pick::HoleHit;
 use planora_app::hole_state::HoleSpec;
 use planora_app::plane_dialog::PlaneClick;
 use planora_app::selection::SelectMode;
@@ -781,4 +782,132 @@ fn a_new_point_reports_an_edge_it_cannot_measure() {
     // Die Meldung kommt vom Klick, nicht erst aus der Vorschau.
     rig.s.extrude_preview = None;
     assert_eq!(rig.error(), Some(own));
+}
+
+// ---- Abschlussprüfung: Seite der Bezugskante ------------------------------------------------------
+
+/// Ein neuer Punkt legt nur die Seite fest, auch bei negativem Abstand (als Zahl oder Formel).
+#[test]
+fn a_new_point_sets_the_side_also_for_a_negative_distance() {
+    for text in ["-5", "2-7", "5"] {
+        let mut rig = Rig::new(quader());
+        rig.click(DVec3::new(10.0, -5.0, 40.0));
+        rig.f.set_active(HoleField::Edges);
+        rig.window();
+        rig.click(DVec3::new(30.0, 5.0, 40.0));
+        assert!(rig.f.set_text(FieldKey::Abstand1, text));
+        rig.f.set_active(HoleField::Points);
+        rig.window();
+        for x in [12.0, 38.0, 12.0] {
+            // Außerhalb des Quaders gibt es nichts anzuklicken: derselbe Weg mit fertiger Stelle.
+            let hit = HoleHit {
+                plane: None,
+                point: None,
+                pos: DVec3::new(x, 6.0, 40.0),
+            };
+            rig.f.take_point(&rig.s, hit).unwrap();
+            rig.window();
+            let want = if x < 30.0 { 25.0 } else { 35.0 };
+            near(rig.origin(), DVec3::new(want, 6.0, 40.0));
+            assert_eq!(rig.f.text(FieldKey::Abstand1), Some(text));
+        }
+    }
+}
+
+// ---- Abschlussprüfung: Durchmessergriff in jeder Ansicht -------------------------------------------
+
+/// Der Pfeil am Durchmesser ist in den Standardansichten zu sehen und zu ziehen; während des Zugs
+/// bleibt seine Richtung, auch wenn die Kamera sich dreht.
+#[test]
+fn the_diameter_grip_never_points_at_the_camera() {
+    let shape = |s: &AppState| {
+        let shape = s.hole_grip.unwrap().grip(DIAMETER).unwrap().shape;
+        let planora_app::plane_grip::GripShape::Distance { dir, .. } = shape else {
+            panic!()
+        };
+        dir
+    };
+    for (yaw, pitch) in [
+        (0.0, 0.0),
+        (90.0, 0.0),
+        (180.0, 0.0),
+        (270.0, 0.0),
+        (270.0, 89.99),
+    ] {
+        let mut rig = Rig::new(quader());
+        rig.click(DVec3::new(0.0, 0.0, 40.0));
+        let turn = |s: &mut AppState, yaw: f32, pitch: f32| {
+            let target = glam::Vec3::new(0.0, 0.0, 40.0);
+            let (yaw, pitch) = (yaw.to_radians(), pitch.to_radians());
+            *s.camera_mut() = OrbitCamera::from_yaw_pitch(target, 200.0, yaw, pitch);
+            s.camera_mut().set_viewport(VIEW.x, VIEW.y);
+            view_frame(&context(), s, vec![]);
+        };
+        turn(&mut rig.s, yaw, pitch);
+        rig.window();
+        assert!(
+            hole_grip::grip_point(&rig.s, SCREEN, DIAMETER).is_some(),
+            "{yaw}/{pitch}: kein Griff"
+        );
+        let dir = shape(&rig.s);
+        assert!(dir.dot(DVec3::Z).abs() < 1e-9, "quer zur Bohrung: {dir}");
+        rig.drag(DIAMETER, 14.0, Pointer::default());
+        let d = rig.feature().diameter;
+        assert!((d - 14.0).abs() < 0.11, "{yaw}/{pitch}: {d}");
+        // Im Zug hält die Richtung.
+        rig.window();
+        let from = hole_grip::grip_point(&rig.s, SCREEN, DIAMETER).unwrap();
+        let held = Pointer {
+            down: true,
+            pressed: true,
+            pos: Some(from),
+            ..Pointer::default()
+        };
+        hole_grip::grip_input(&mut rig.s, SCREEN, Some(from), held);
+        assert!(rig.s.hole_grip.unwrap().dragging());
+        let dir = shape(&rig.s);
+        // Ohne Bild der Ansicht: Dort wäre die Maustaste nicht gedrückt und der Zug zu Ende.
+        let target = glam::Vec3::new(0.0, 0.0, 40.0);
+        let (y, p) = ((yaw + 50.0).to_radians(), 0.4);
+        *rig.s.camera_mut() = OrbitCamera::from_yaw_pitch(target, 200.0, y, p);
+        rig.s.camera_mut().set_viewport(VIEW.x, VIEW.y);
+        rig.window();
+        assert_eq!(shape(&rig.s), dir);
+        hole_grip::grip_input(&mut rig.s, SCREEN, Some(from), Pointer::default());
+        rig.window();
+        assert!(!rig.s.hole_grip.unwrap().dragging());
+        // Danach folgt sie wieder dem Blick.
+        rig.window();
+        assert_ne!(shape(&rig.s), dir);
+    }
+}
+
+/// Ein verborgenes Maß außerhalb des Zahlenbereichs kommt nicht ins Dokument.
+#[test]
+fn hidden_sizes_out_of_range_never_reach_the_document() {
+    let mut rig = Rig::new(quader());
+    rig.click(DVec3::new(6.0, 4.0, 40.0));
+    let huge = "5000000000";
+    rig.f.set_shape(&rig.s, HoleShapeKind::Counterbore);
+    for k in [
+        FieldKey::Durchmesser,
+        FieldKey::Tiefe,
+        FieldKey::SenkDurchmesser,
+        FieldKey::SenkTiefe,
+    ] {
+        assert!(rig.f.set_text(k, huge));
+    }
+    rig.window();
+    rig.f.set_shape(&rig.s, HoleShapeKind::Simple);
+    rig.f.set_extent(HoleExtentKind::All);
+    rig.f.set_tap(&rig.s, HoleTapKind::Tapped);
+    rig.f.set_full_length(false);
+    assert!(rig.f.set_text(FieldKey::GewindeLaenge, huge));
+    rig.window();
+    rig.f.set_full_length(true);
+    rig.window();
+    assert!(rig.f.run(&mut rig.s), "{:?}", rig.error());
+    let snapshot = rig.s.document.snapshot();
+    let text = planora_project::encode_version(&snapshot).expect("speicherbar");
+    planora_project::decode_version(&text, "test").expect("lesbar");
 }

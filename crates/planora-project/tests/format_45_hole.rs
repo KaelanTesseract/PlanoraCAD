@@ -792,3 +792,47 @@ fn number_44_without_unknown_content_loads() {
     let back = decode_version(&v.to_string(), "test").unwrap();
     assert_eq!(encode_version(&back).unwrap(), text);
 }
+
+/// Frühere Stände schrieben zur grauen Spitze bei „Alle“ eine Formel in die Datei: Sie geht weiter
+/// auf, ohne die Formel und mit dem Winkel.
+#[test]
+fn a_tip_formula_at_all_still_loads() {
+    let (s, h) = with_hole();
+    let mut s = swapped(
+        &s,
+        HoleFeature {
+            tip_angle: Some(118.0),
+            extent: HoleExtent::Distance(20.0),
+            ..h
+        },
+    );
+    let tip = FieldKey::SpitzenWinkel;
+    s.features[2].formulas.insert(tip, "236/2".into());
+    let mut file = value(&encode_version(&s).unwrap());
+    fn set_all(v: &mut serde_json::Value) -> usize {
+        match v {
+            serde_json::Value::Object(o) => {
+                let mut n = 0;
+                for (k, v) in o.iter_mut() {
+                    if k == "grenze" {
+                        *v = serde_json::json!({ "typ": "alle" });
+                        n += 1;
+                    } else {
+                        n += set_all(v);
+                    }
+                }
+                n
+            }
+            serde_json::Value::Array(a) => a.iter_mut().map(set_all).sum(),
+            _ => 0,
+        }
+    }
+    assert_eq!(set_all(&mut file), 1);
+    let back = decode_version(&file.to_string(), "test").unwrap();
+    let hole = hole_of(&back);
+    assert_eq!(
+        (&hole.extent, hole.tip_angle),
+        (&HoleExtent::All, Some(118.0))
+    );
+    assert!(back.features[2].formulas.is_empty());
+}

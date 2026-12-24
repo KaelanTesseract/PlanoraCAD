@@ -18,6 +18,10 @@ pub const DEPTH: usize = 0;
 /// Stelle des Durchmessergriffs.
 pub const DIAMETER: usize = 1;
 
+/// Kleinster Sinus des Winkels zwischen Blick und Bohrung, ab dem der Blick die Richtung des
+/// Durchmesserpfeils bestimmt.
+const ALONG: f64 = 0.02;
+
 /// Lage der Griffe an der ersten Bohrung.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HoleGripSpec {
@@ -42,6 +46,8 @@ pub enum HoleGripMove {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HoleGrips {
     pub spec: HoleGripSpec,
+    /// Richtung des Pfeils am Durchmesser, quer zur Bohrung.
+    side: DVec3,
     grips: [Option<PlaneGrip>; 2],
     /// Neuester gezogener Wert, den das Fenster noch nicht abgeholt hat.
     pending: Option<HoleGripMove>,
@@ -50,12 +56,16 @@ pub struct HoleGrips {
 }
 
 impl HoleGrips {
-    /// Griffe zur Lage `spec`; Zug und Zeigerzustand der Griffe bleiben, die schon da waren.
-    pub fn follow(old: Option<HoleGrips>, spec: HoleGripSpec) -> HoleGrips {
+    /// Griffe zur Lage `spec` für den Blick in Richtung `view`; Zug und Zeigerzustand der Griffe
+    /// bleiben, die schon da waren. Im Zug bleibt auch die Richtung des Durchmesserpfeils.
+    pub fn follow(old: Option<HoleGrips>, spec: HoleGripSpec, view: DVec3) -> HoleGrips {
         let prev = old.map_or([None; 2], |o| o.grips);
-        let grip = |i: usize| shape_of(&spec, i).map(|s| PlaneGrip::follow(prev[i], s));
+        let held = old.filter(|o| o.dragging() && o.spec.dir == spec.dir);
+        let side = held.map_or_else(|| side_of(spec.dir, view), |o| o.side);
+        let grip = |i: usize| shape_of(&spec, side, i).map(|s| PlaneGrip::follow(prev[i], s));
         HoleGrips {
             spec,
+            side,
             grips: [grip(DEPTH), grip(DIAMETER)],
             pending: old.and_then(|o| o.pending),
             cancelled: old.is_some_and(|o| o.cancelled),
@@ -98,9 +108,20 @@ impl HoleGrips {
     }
 }
 
-/// Pfeil des Griffs `i`. Der am Durchmesser steht an der Wand, sein Wert ist der Radius: So bleibt
-/// er beim Ziehen unter dem Zeiger.
-fn shape_of(spec: &HoleGripSpec, i: usize) -> Option<GripShape> {
+/// Querrichtung zur Bohrrichtung `dir`, die beim Blick in Richtung `view` ganz zu sehen ist. Beim
+/// Blick (fast) entlang der Bohrung ist es jede; dann gilt eine feste.
+fn side_of(dir: DVec3, view: DVec3) -> DVec3 {
+    let side = dir.cross(view.normalize_or_zero());
+    if side.length() > ALONG {
+        side.normalize()
+    } else {
+        dir.any_orthonormal_vector()
+    }
+}
+
+/// Pfeil des Griffs `i`; `side` ist die Richtung des Durchmesserpfeils. Dieser steht an der Wand,
+/// sein Wert ist der Radius: So bleibt er beim Ziehen unter dem Zeiger.
+fn shape_of(spec: &HoleGripSpec, side: DVec3, i: usize) -> Option<GripShape> {
     if i == DEPTH {
         return spec.depth.map(|d| GripShape::Distance {
             at: spec.origin + spec.dir * d,
@@ -108,13 +129,10 @@ fn shape_of(spec: &HoleGripSpec, i: usize) -> Option<GripShape> {
             value: d,
         });
     }
-    spec.diameter.map(|d| {
-        let side = spec.dir.any_orthonormal_vector();
-        GripShape::Distance {
-            at: spec.origin + side * (d / 2.0),
-            dir: side,
-            value: d / 2.0,
-        }
+    spec.diameter.map(|d| GripShape::Distance {
+        at: spec.origin + side * (d / 2.0),
+        dir: side,
+        value: d / 2.0,
     })
 }
 

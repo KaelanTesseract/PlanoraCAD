@@ -850,3 +850,128 @@ fn a_wall_cut_away_later_takes_its_thread_along() {
     assert!(!hat_kreis(d.body(erster(cut)).unwrap()));
     assert!(cosmetic_threads(&d).is_empty());
 }
+
+// --- Überschneidungen (Spec §11) --------------------------------------------------------------
+
+type Aenderung = Box<dyn Fn(&mut HoleFeature)>;
+
+/// Die Formen, mit denen sich Bohrungen überdecken können, mit ihrem Namen für die Meldung.
+fn formen() -> Vec<(&'static str, Aenderung)> {
+    vec![
+        ("flach", Box::new(|_| {})),
+        ("Spitze", Box::new(|h| h.tip_angle = Some(118.0))),
+        ("Alle", Box::new(|h| h.extent = HoleExtent::All)),
+        (
+            "zylindrische Senkung",
+            Box::new(|h| {
+                h.shape = SENKUNG;
+                h.tip_angle = Some(118.0);
+            }),
+        ),
+        (
+            "konische Senkung",
+            Box::new(|h| {
+                h.shape = HoleShape::Countersink {
+                    diameter: 18.0,
+                    angle: 90.0,
+                };
+                h.tip_angle = Some(118.0);
+            }),
+        ),
+        ("Gewinde", Box::new(|h| h.tap = m10(None))),
+    ]
+}
+
+/// Quader 60×60×40 mit einer Bohrung je Punkt aus `points`, dazu die Änderungen aus `edit`.
+fn platte(points: &[(f64, f64)], edit: &dyn Fn(&mut HoleFeature)) -> (Document, FeatureId) {
+    let mut d = Document::new();
+    let q = quader(&mut d, 0.0, 40.0);
+    let (s, ids) = skizze(&mut d, q, 40.0, points);
+    assert_eq!(ids.len(), points.len());
+    let mut h = bohrung(s, &ids);
+    edit(&mut h);
+    let id = bohre(&mut d, h);
+    (d, id)
+}
+
+/// Zwei Skizzenpunkte an derselben Stelle bohren ein Loch, ohne Fehler und ohne Warnung.
+#[test]
+fn coincident_points_drill_one_hole() {
+    for (name, edit) in formen() {
+        let (one, a) = platte(&[(30.0, 30.0)], &*edit);
+        let (two, b) = platte(&[(30.0, 30.0), (30.0, 30.0)], &*edit);
+        assert_eq!(two.feature(b).unwrap().status, FeatureStatus::Ok, "{name}");
+        assert_eq!(warnung(&two, b), None, "{name}");
+        assert_volumen(&two, erster(b), volumen(&one, erster(a)));
+        // Auch neben einem weiteren Punkt.
+        let (three, c) = platte(&[(30.0, 30.0), (12.0, 12.0), (30.0, 30.0)], &*edit);
+        assert_eq!(
+            three.feature(c).unwrap().status,
+            FeatureStatus::Ok,
+            "{name}"
+        );
+        assert_eq!(warnung(&three, c), None, "{name}");
+        let removed = 60.0 * 60.0 * 40.0 - volumen(&one, erster(a));
+        assert_volumen(&three, erster(c), 60.0 * 60.0 * 40.0 - 2.0 * removed);
+    }
+}
+
+/// Zwei Bohrungen, die sich überschneiden: nacheinander abgezogen.
+#[test]
+fn overlapping_holes_are_cut_one_after_the_other() {
+    for (name, edit) in formen() {
+        let (d, id) = platte(&[(27.0, 30.0), (33.0, 30.0)], &*edit);
+        assert_eq!(d.feature(id).unwrap().status, FeatureStatus::Ok, "{name}");
+        assert_eq!(warnung(&d, id), None, "{name}");
+    }
+    let (d, id) = platte(&[(27.0, 30.0), (33.0, 30.0)], &|_| {});
+    // Zwei Kreise mit r = 5 im Abstand 6 ohne ihre Linse.
+    let lens = 50.0 * (0.6_f64).acos() - 3.0 * (100.0_f64 - 36.0).sqrt();
+    let area = 2.0 * PI * 25.0 - lens;
+    assert_volumen(&d, erster(id), 144_000.0 - area * 25.0);
+}
+
+/// Zwei Bohrungen auf derselben Achse aus zwei Features: enger und tiefer, weiter und flacher,
+/// gleich weit und tiefer.
+#[test]
+fn coaxial_holes_of_two_features_work() {
+    for (diameter, depth, extra) in [
+        (6.0, 35.0, PI * 9.0 * 10.0),
+        (16.0, 12.0, PI * (64.0 - 25.0) * 12.0),
+        (10.0, 35.0, PI * 25.0 * 10.0),
+    ] {
+        let mut d = Document::new();
+        let q = quader(&mut d, 0.0, 40.0);
+        let (s, ids) = skizze(&mut d, q, 40.0, &[(30.0, 30.0)]);
+        let first = bohre(&mut d, bohrung(s, &ids));
+        assert_ok(&d, first);
+        let mut h = bohrung(s, &ids);
+        h.diameter = diameter;
+        h.extent = HoleExtent::Distance(depth);
+        let second = bohre(&mut d, h);
+        assert_ok(&d, second);
+        assert_eq!(warnung(&d, second), None, "Ø {diameter}");
+        let left = 144_000.0 - PI * 25.0 * 25.0 - extra;
+        assert_volumen(&d, erster(second), left);
+    }
+}
+
+// --- „Bis“ mit Versatz ------------------------------------------------------------------------
+
+/// Ein negativer Versatz, der die ganze Tiefe aufbraucht, nennt den Versatz, nicht „jedes Maß“.
+#[test]
+fn an_offset_that_eats_the_depth_has_its_own_message() {
+    for offset in [-40.0, -55.0] {
+        let (d, id) = mitte(|h| {
+            h.extent = HoleExtent::To {
+                target: HoleTarget::Base(planes::PlaneBase::Standard(StandardPlane::XY)),
+                offset,
+            }
+        });
+        let e = fehler(&d, id);
+        assert!(
+            e.contains(&tr!("hole-error-target-offset")),
+            "{offset}: {e}"
+        );
+    }
+}
