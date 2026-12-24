@@ -529,6 +529,20 @@ impl Floor {
         Ok(solid)
     }
 
+    /// Berührt der Scheitel der Zielfläche im Loch gerade die Ebene quer zur Bohrachse in der Tiefe
+    /// `depth`? Der ganze Körper der Zielfläche liegt dann hinter dieser Ebene.
+    pub(crate) fn touches(&self, frame: &Frame, depth: f64, tol: &Tolerance) -> bool {
+        let f = self.surface.frame();
+        let radius = match &self.surface {
+            Surface::Cylinder { radius, .. } if f.z.dot(frame.z).abs() <= SAME_SLOPE => radius,
+            Surface::Sphere { radius, .. } => radius,
+            _ => return false,
+        };
+        let crest = (f.origin - frame.origin).dot(frame.z) - radius;
+        let near = |t: f64| (t - depth).abs() <= tol.linear;
+        self.entering && near(crest) && near(self.lo)
+    }
+
     /// Körper, den die Zielfläche begrenzt, so groß, dass seine übrigen Flächen außerhalb der
     /// Bohrung zwischen den Tiefen `from` und `to` liegen.
     fn body(

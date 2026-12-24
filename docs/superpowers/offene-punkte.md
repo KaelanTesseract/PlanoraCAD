@@ -5161,6 +5161,10 @@ im Rad an derselben Stelle und nicht in der Liste darunter.
 - Ragt das Ziel an seiner flachsten Stelle nur um einige Hundertstel (bis etwa 0,03 mm) über das Ende einer
   konischen Senkung, scheitert die Bohrung mit einer Kernelmeldung. Vor allem bei fast ebenem Ziel (unter 1°) kommt das
   auch sonst in einzelnen Lagen vor, die auf wenige Tausendstel mm am Ende einer Senkung liegen.
+  Ursache ist die hauchdünne Sichel des Senkbodens, die stehen bleibt: Der Kernel kann sie nicht vernetzen.
+- Berührt der Scheitel eines Zylinders neben der Lochmitte genau das Ende der Senkung, gelingt die Bohrung
+  meistens. In etwa einer von zehn Lagen (Raster vom 24.12.2026) scheitert sie weiter mit einer Kernelmeldung,
+  weil der Kernel die Berührung nicht sicher auswerten kann. Eine etwas tiefere Senkung hilft.
 - Kugel und Kegel verhalten sich wie der Zylinder. Liegt ihr Scheitel im Loch, zählt er als flachste
   Stelle für die Gewindelänge.
 - Beginnt ein Teil des Lochs noch vor dem Zylinder, aus dem es austritt, wird es ab seinem Anfang gebohrt.

@@ -1230,3 +1230,58 @@ fn every_sketch_point_gets_its_own_depth() {
     }
     assert_abtrag(&d, id, sum);
 }
+
+/// Der Scheitel einer Walze liegt genau auf der Höhe des Senkbodens, neben der Achse des Lochs:
+/// Die Zielfläche berührt den Senkboden nur in einer Linie.
+#[test]
+fn a_round_target_may_touch_the_floor_of_the_sink() {
+    for (diameter, sink, depth) in [(6.0, 12.0, 10.0), (8.0, 8.8, 1.0)] {
+        for r in [10.0, 20.0, 50.0] {
+            for off in [0.0, 1.0, -1.0, 2.5] {
+                let (mut d, q) = quader();
+                let w = walze(&mut d, (30.0 - off, 60.0 - depth - r), r);
+                let target = mantel(&d, w);
+                let mut h = oben(&mut d, q, (30.0, 30.0), diameter, target);
+                h.shape = HoleShape::Counterbore {
+                    diameter: sink,
+                    depth,
+                };
+                let id = bohre(&mut d, h);
+                let below = ueber_kreis(diameter / 2.0, |a, _| {
+                    r - (r * r - (off + a).powi(2)).sqrt()
+                });
+                assert_abtrag(&d, id, PI * sink * sink / 4.0 * depth + below);
+                let mut names: Vec<_> = zonen(&d, id, DVec3::Z).into_iter().map(|z| z.0).collect();
+                names.dedup();
+                assert_eq!(
+                    names,
+                    ["Boden", "Senkboden", "Senkung", "Wand"],
+                    "{r} {off}"
+                );
+            }
+        }
+    }
+}
+
+/// Dasselbe an der konischen Senkung; hier hängt es auch an der Lage der Nähte.
+#[test]
+fn a_round_target_may_touch_the_end_of_a_conical_sink() {
+    let r = 10.0_f64;
+    for off in [0.0, 0.2, 1.4] {
+        let (mut d, q) = quader();
+        let w = walze(&mut d, (30.0 - off, 60.0 - 4.5 - r), r);
+        let target = mantel(&d, w);
+        let mut h = oben(&mut d, q, (30.0, 30.0), 11.0, target);
+        h.shape = HoleShape::Countersink {
+            diameter: 20.0,
+            angle: 90.0,
+        };
+        let id = bohre(&mut d, h);
+        let below = ueber_kreis(5.5, |a, _| r - (r * r - (off + a).powi(2)).sqrt());
+        let sink = PI * 4.5 / 3.0 * (100.0 + 55.0 + 5.5 * 5.5);
+        assert_abtrag(&d, id, sink + below);
+        let mut names: Vec<_> = zonen(&d, id, DVec3::Z).into_iter().map(|z| z.0).collect();
+        names.dedup();
+        assert_eq!(names, ["Boden", "Senkung", "Wand"], "{off}");
+    }
+}

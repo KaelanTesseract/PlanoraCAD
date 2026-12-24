@@ -488,9 +488,55 @@ fn tool(kernel: &AnalyticKernel, drill: &Drill) -> Result<Solid, FeatureError> {
     }
 }
 
+/// `frame` um den Winkel `angle` um seine z-Achse gedreht.
+fn spun(frame: &Frame, angle: f64) -> Frame {
+    let (s, c) = angle.sin_cos();
+    Frame {
+        x: frame.x * c + frame.y * s,
+        y: frame.y * c - frame.x * s,
+        ..*frame
+    }
+}
+
+/// Werkzeugkörper, wenn der Scheitel der Zielfläche das Ende der Senkung gerade berührt. Senkung und
+/// Bohrloch als zwei Körper hingen dann nur in einer Linie zusammen, das lässt sich nicht vereinigen.
+/// Der ganze Körper der Zielfläche liegt hier hinter der Senkung, also wird das ganze Profil auf
+/// einmal gekürzt. Ob der Kernel die Berührung auswerten kann, hängt auch von der Lage der Nähte ab;
+/// deshalb mehrere Versuche. `None`, wenn keiner gelingt.
+fn tool_touching(
+    kernel: &AnalyticKernel,
+    drill: &Drill,
+    floor: &Floor,
+) -> Result<Option<Solid>, FeatureError> {
+    /// Drehungen der Naht um die Bohrachse (Grad), nach Messung gewählt.
+    const SEAMS: [f64; 3] = [0.0, 15.0, 22.5];
+    let profile = &drill.profile;
+    let top = profile.wall_start;
+    let segments = profile.points.len() - 1;
+    let end = profile.points[segments].y;
+    let name = |i: usize| {
+        if i + 1 == segments {
+            OVERLONG.to_string()
+        } else {
+            face_role(drill.key, zone_role(profile, i))
+        }
+    };
+    let cap = name(0);
+    let role = face_role(drill.key, FLOOR);
+    let width = profile.radius_at(top);
+    for seam in SEAMS {
+        let frame = spun(&drill.frame, seam.to_radians());
+        let long = turned(kernel, &frame, &profile.points, name)?;
+        if let Ok(s) = floor.trim(kernel, &long, &frame, (top, end), width, &cap, &role) {
+            return Ok(Some(s));
+        }
+    }
+    Ok(None)
+}
+
 /// Schneidet die Zielfläche das Ende der Senkung und ist der Rest des Lochs darunter nicht breiter
-/// (mm), bleibt die Senkung allein. Einen so schmalen Rest rechnet der Kernel nicht sicher; er ist
-/// höchstens einige Hundertstel tief.
+/// (mm), bleibt die Senkung allein. Einen so schmalen Rest rechnet der Kernel nicht sicher. Wie tief
+/// er ist, hängt von der Neigung ab: bis 45° höchstens 0,05 mm, bei 80° rund 0,3 mm.
 const LEAST_BELOW_SINK: f64 = 0.05;
 
 /// Werkzeugkörper, dessen Bohrloch an der Zielfläche `floor` endet. Die Senkung ist ein eigener
@@ -502,6 +548,12 @@ fn tool_to(kernel: &AnalyticKernel, drill: &Drill, floor: &Floor) -> Result<Soli
     // Punkt, an dem die Senkung in das Bohrloch übergeht; ohne Senkung gibt es ihn nicht.
     let split = profile.sink_end;
     let last = profile.points[profile.points.len() - 1];
+    if split.is_some()
+        && floor.touches(frame, top, &kernel.tolerance)
+        && let Some(whole) = tool_touching(kernel, drill, floor)?
+    {
+        return Ok(whole);
+    }
     let below = floor.hi - top;
     // Breite des Rests quer zur Bohrachse, gemessen an der mittleren Neigung der Zielfläche.
     let width = below / (floor.hi - floor.lo) * 2.0 * profile.radius_at(top);
