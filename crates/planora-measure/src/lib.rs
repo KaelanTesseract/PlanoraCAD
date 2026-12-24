@@ -9,6 +9,7 @@ mod face_bounds;
 mod mass;
 mod recognize;
 mod region;
+mod rings;
 mod section;
 mod values;
 

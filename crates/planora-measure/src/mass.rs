@@ -31,6 +31,7 @@
 use crate::coarse::bounds;
 use crate::element::Cancel;
 use crate::region::triangulate_with;
+use crate::rings::align_holes;
 use crate::values::{
     KnotLines, MAX_PANELS, chord_increment_n, loop_samples, pieces, rule, sample_count, simplify,
     triangle_integral, triangle_rule,
@@ -926,11 +927,14 @@ impl<'a> CurvedFace<'a> {
         let Some((_, lines)) = &self.nurbs else {
             return [f64::NAN; N];
         };
-        let base: Vec<Vec<DVec2>> = self
+        let mut base: Vec<Vec<DVec2>> = self
             .uv_loops(0)
             .into_iter()
             .map(|l| l.into_iter().map(|(p, _)| p).collect())
             .collect();
+        if !align_holes(&self.geom.surface, &mut base) {
+            return [f64::NAN; N];
+        }
         let shoelace = |ring: &[DVec2]| -> f64 {
             let n = ring.len();
             (0..n)
@@ -1218,10 +1222,12 @@ fn face_extrema(g: &FaceGeom) -> Vec<DVec3> {
         .filter(|(_, i)| i.is_none())
         .map(|(p, _)| g.surface.point(p.x, p.y))
         .collect();
-    let rings: Vec<Vec<DVec2>> = polys
+    let mut rings: Vec<Vec<DVec2>> = polys
         .iter()
         .map(|l| l.iter().map(|(p, _)| *p).collect())
         .collect();
+    // Ohne Platz für ein Loch ist der Rand widersprüchlich; die Punkte bleiben dann nur Näherung.
+    align_holes(&g.surface, &mut rings);
     let inside = |u: f64, v: f64| inside_domain(&g.surface, &rings, DVec2::new(u, v));
     match &g.surface {
         Surface::Sphere { frame, .. } | Surface::Torus { frame, .. } => {

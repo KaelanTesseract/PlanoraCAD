@@ -30,6 +30,8 @@ mod mass_passes;
 mod mass_perf;
 #[path = "nonmanifold_mass.rs"]
 mod nonmanifold_mass;
+#[path = "periodic_holes.rs"]
+mod periodic_holes;
 #[path = "point_distance.rs"]
 mod point_distance;
 #[path = "section.rs"]

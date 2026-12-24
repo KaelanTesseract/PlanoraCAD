@@ -373,24 +373,6 @@ fn touching_changes_nothing() {
     }
 }
 
-/// Volumen aus einem feinen Netz, mit seiner Genauigkeit; sonst genau. Eine Freiformfläche mit
-/// Loch misst planora-measure falsch, wenn das Loch in einer anderen Periode liegt als der Rand.
-fn sure_volume(s: &Solid) -> (f64, f64) {
-    sure_volume_at(s, 0.01)
-}
-
-fn sure_volume_at(s: &Solid, chord_tolerance: f64) -> (f64, f64) {
-    let holes =
-        |f: &planora_kernel::Face| f.surface.kind() == SurfaceKind::Nurbs && !f.inner.is_empty();
-    if !s.faces.iter().any(|(_, f)| holes(f)) {
-        return (volume(s), 1e-5);
-    }
-    let options = TessellationOptions { chord_tolerance };
-    let volume = tessellate(s, &options)
-        .map_or(f64::NAN, |mesh| planora_mesh::mass_properties(&mesh).volume);
-    (volume, 1e-2)
-}
-
 /// Zufällige Paare (feste Startwerte) aus skalierten und runden Körpern in beliebiger Lage: Jedes
 /// Ergebnis ist ein gültiger, dichter Körper, und die Volumen von Vereinigung, Differenz und Schnitt
 /// passen zusammen. Eine Ablehnung ist erlaubt, aber selten; ein stiller Fehler nie.
@@ -469,9 +451,9 @@ struct Found {
 fn try_pair(name: &str, a: &Solid, b: &Solid) -> Found {
     let mut found = Found::default();
     let (va, vb) = (volume(a), volume(b));
-    let (common, common_rel) = match K.boolean(a, b, BoolOp::Intersection) {
-        Ok(s) => sure_volume(&s),
-        Err(BooleanError::EmptyResult) => (0.0, 0.0),
+    let common = match K.boolean(a, b, BoolOp::Intersection) {
+        Ok(s) => volume(&s),
+        Err(BooleanError::EmptyResult) => 0.0,
         Err(e) => {
             found.refused.push(format!("{name}: {e}"));
             return found;
@@ -506,8 +488,8 @@ fn try_pair(name: &str, a: &Solid, b: &Solid) -> Found {
                 continue;
             }
         }
-        let (got, rel) = sure_volume(&s);
-        let near = (got - want).abs() < rel.max(common_rel) * (va + vb);
+        let got = volume(&s);
+        let near = (got - want).abs() < 1e-5 * (va + vb);
         if !near {
             wrong(format!("Volumen {got} statt {want}"));
         }
@@ -586,7 +568,7 @@ fn enlarged_cut_bodies_stay_within_tolerance() {
 
 fn enlarged(name: &str, body: &Solid) -> Vec<String> {
     let mut wrong = Vec::new();
-    let (before, rel) = sure_volume(body);
+    let before = volume(body);
     let factors = [
         DVec3::splat(10.0),
         DVec3::splat(25.4),
@@ -619,11 +601,8 @@ fn enlarged(name: &str, body: &Solid) -> Vec<String> {
             Ok(_) => fail("Netz offen".into()),
             Err(e) => fail(e.to_string()),
         }
-        let (got, want) = (
-            sure_volume_at(&out, chord_tolerance).0,
-            before * k.element_product(),
-        );
-        let near = (got - want).abs() < 2.0 * rel * want;
+        let (got, want) = (volume(&out), before * k.element_product());
+        let near = (got - want).abs() < 2e-5 * want;
         if !near {
             fail(format!("Volumen {got} statt {want}"));
         }
@@ -911,7 +890,7 @@ fn open_faces_scale_along_any_axis() {
             }
         }
     }
-    assert!(bodies.len() >= open_bodies().len() + 3, "{}", bodies.len());
+    assert!(bodies.len() >= open_bodies().len() + 5, "{}", bodies.len());
     let mut factors = vec![DVec3::splat(10.0)];
     for f in [0.1, 0.03, 0.01, 10.0] {
         factors.extend([v(1.0, f, 1.0), v(f, 1.0, 1.0), v(1.0, 1.0, f)]);
