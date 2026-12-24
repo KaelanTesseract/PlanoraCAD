@@ -222,25 +222,33 @@ pub fn section_by_plane_partial(
         let mut found: Vec<Seg> = Vec::new();
         // Schräger Kegel: eigener Rechenweg nur hier. `plane_cone` und damit die Booleschen
         // Operationen bleiben unverändert (Skizzen 7, G1).
-        let mut meeting = match (intersect_surfaces(&cut, &geom.surface, tol), &geom.surface) {
-            (
-                SurfaceIntersection::Unsupported,
-                Surface::Cone {
-                    frame,
-                    radius,
-                    slope,
-                },
-            ) => plane_cone_conic(plane, frame, *radius, *slope, bbox(&geom, tol), tol),
-            (SurfaceIntersection::Unsupported, s) if elliptic => {
-                let found = intersect_bounded(&cut, &[], s, &rim_points(&geom), tol);
-                // Nur Parabel und Hyperbel sind hier exakt (Bézier Grad 2, wie beim runden Kegel).
-                if !matches!(&found, SurfaceIntersection::Curves(cs) if cs.iter().all(is_conic_arc))
-                {
-                    ptol = pipeline_tol(tol, true);
-                }
-                found
+        let mut meeting = if elliptic {
+            // Mit Randpunkten der ganze Weg, vom begrenzten Kegelschnitt bis zur Freiform.
+            let found = intersect_bounded(&cut, &[], &geom.surface, &rim_points(&geom), tol);
+            if let Err(BooleanError::Cancelled) = budget::check() {
+                return None;
             }
-            (other, _) => other,
+            // Angenähert ist nur, was weder Kegelschnitt noch dessen Bézier-Stück ist.
+            if let SurfaceIntersection::Curves(cs) = &found
+                && cs
+                    .iter()
+                    .any(|c| matches!(c, Curve::Nurbs(_)) && !is_conic_arc(c))
+            {
+                ptol = pipeline_tol(tol, true);
+            }
+            found
+        } else {
+            match (intersect_surfaces(&cut, &geom.surface, tol), &geom.surface) {
+                (
+                    SurfaceIntersection::Unsupported,
+                    Surface::Cone {
+                        frame,
+                        radius,
+                        slope,
+                    },
+                ) => plane_cone_conic(plane, frame, *radius, *slope, bbox(&geom, tol), tol),
+                (other, _) => other,
+            }
         };
         // Allgemeine Lage (C15, etwa der Torus schräg): der numerische Schnittrechner mit der
         // Fläche als exakter NURBS-Fläche; danach gilt die Freiform-Toleranz.

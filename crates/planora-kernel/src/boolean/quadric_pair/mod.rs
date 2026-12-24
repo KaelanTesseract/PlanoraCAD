@@ -390,7 +390,7 @@ fn monge_conics(
 }
 
 /// Minimum von `f` in `[a, b]` per Goldenem Schnitt (bis zur Maschinengenauigkeit in θ).
-fn golden_min(f: impl Fn(f64) -> f64, mut a: f64, mut b: f64) -> f64 {
+pub(super) fn golden_min(f: impl Fn(f64) -> f64, mut a: f64, mut b: f64) -> f64 {
     let g = 0.5 * (5f64.sqrt() - 1.0);
     let mut c = b - g * (b - a);
     let mut d = a + g * (b - a);

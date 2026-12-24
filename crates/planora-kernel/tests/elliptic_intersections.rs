@@ -1,16 +1,18 @@
 //! Schnitte mit elliptischen Zylindern und Kegeln (TP 9 E3).
 
 use planora_kernel::boolean::{
-    SurfaceIntersection, bounded_nurbs, coincident_contacts, imprint, intersect_bounded,
-    intersect_surfaces,
+    SurfaceIntersection, bounded_nurbs, cancel_at_check_for_tests, checks_for_tests,
+    coincident_contacts, imprint, intersect_bounded, intersect_surfaces,
 };
 use planora_kernel::primitives::{make_cone, make_cylinder};
 use planora_kernel::{
     AnalyticKernel, BoolOp, Curve, Kernel, Profile, ProfileLoop, Solid, Surface, section_by_plane,
+    section_by_plane_partial,
 };
 use planora_math::nurbs::NurbsCurve;
 use planora_math::{DMat4, DVec2, DVec3, Frame, PI, TAU, Tolerance};
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_3};
+use std::sync::atomic::AtomicBool;
 
 const TOL: Tolerance = Tolerance {
     linear: 1e-6,
@@ -80,12 +82,42 @@ fn both(a: &Surface, b: &Surface) -> SurfaceIntersection {
     x
 }
 
-fn samples(c: &Curve) -> Vec<DVec3> {
-    let (t0, t1) = match c {
+fn range(c: &Curve) -> (f64, f64) {
+    match c {
         Curve::Line { .. } => (-30.0, 30.0),
         Curve::Circle { .. } | Curve::Ellipse { .. } => (0.0, TAU),
         Curve::Nurbs(n) => n.domain(),
-    };
+    }
+}
+
+/// Abstand von `q` zur Kurve mit den Proben `points` (aus [`samples`]): um die nächste Probe herum
+/// verfeinert. Schneller als `Curve::project` bei Kurven mit sehr vielen Kontrollpunkten.
+fn curve_distance(c: &Curve, points: &[DVec3], q: DVec3) -> f64 {
+    let (t0, t1) = range(c);
+    let step = (t1 - t0) / (points.len() - 1) as f64;
+    let mut near: Vec<(usize, f64)> = points.iter().map(|p| p.distance(q)).enumerate().collect();
+    near.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let at = |t: f64| c.point(t.clamp(t0, t1)).distance(q);
+    // Mehrere Startstellen: An der Naht einer geschlossenen Kurve zählen beide Enden.
+    near.iter()
+        .take(4)
+        .map(|&(i, coarse)| {
+            let (mut a, mut b) = (t0 + step * (i as f64 - 1.0), t0 + step * (i as f64 + 1.0));
+            for _ in 0..40 {
+                let (l, r) = (a + (b - a) / 3.0, b - (b - a) / 3.0);
+                if at(l) < at(r) {
+                    b = r;
+                } else {
+                    a = l;
+                }
+            }
+            coarse.min(at(0.5 * (a + b)))
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+fn samples(c: &Curve) -> Vec<DVec3> {
+    let (t0, t1) = range(c);
     (0..=997)
         .map(|i| c.point(t0 + (t1 - t0) * i as f64 / 997.0))
         .collect()
@@ -118,6 +150,7 @@ fn assert_complete(cs: &[Curve], a: &Surface, vs: (f64, f64), b: &Surface) {
             vs.0 + (vs.1 - vs.0) * j / N as f64,
         )
     };
+    let points: Vec<Vec<DVec3>> = cs.iter().map(samples).collect();
     let mut found = 0;
     for i in 0..N {
         for j in 0..N {
@@ -140,7 +173,8 @@ fn assert_complete(cs: &[Curve], a: &Surface, vs: (f64, f64), b: &Surface) {
                 let q = p(lo);
                 let d = cs
                     .iter()
-                    .map(|c| c.point(c.project(q)).distance(q))
+                    .zip(&points)
+                    .map(|(c, points)| curve_distance(c, points, q))
                     .fold(f64::INFINITY, f64::min);
                 assert!(d < 1e-4, "{q:?} liegt {d:e} neben allen Kurven");
                 found += 1;
@@ -685,20 +719,286 @@ fn parallel_cylinders_of_the_same_ratio() {
     }
 }
 
+/// Rahmen um `o` mit der Achse in der (x, z)-Ebene von [`frame`], um `angle` gegen z geneigt; `y`
+/// bleibt gemeinsam.
+fn leaning(o: DVec3, angle: f64) -> Frame {
+    let f = frame();
+    let z = dir(&f, angle.sin(), 0.0, angle.cos());
+    Frame {
+        origin: o,
+        x: f.y.cross(z),
+        y: f.y,
+        z,
+    }
+}
+
+/// Exakte Kurven: Kegelschnitte oder als exakt gekennzeichnete Quadrikschnitte.
+fn assert_exact(cs: &[Curve]) {
+    for c in cs {
+        let exact = match c {
+            Curve::Nurbs(n) => n.is_exact_quadric(),
+            _ => true,
+        };
+        assert!(exact, "nur angenähert: {c:?}");
+    }
+}
+
+/// Exakt, auf beiden Flächen und ohne fehlenden Ast.
+fn assert_exact_and_complete(cs: &[Curve], a: &Surface, b: &Surface) {
+    assert_exact(cs);
+    assert_on(cs, [a, b]);
+    assert_complete(cs, a, (-14.0, 14.0), b);
+    assert_joined(cs, |_| true);
+}
+
+/// Zwei Bohrungen quer zueinander, quer zu beiden Achsen gestaucht: Eine Streckung macht beide
+/// rund, auch wenn die Achsen nicht parallel sind.
+#[test]
+fn crossing_cylinders_with_a_common_stretch_are_exact() {
+    let f = frame();
+    for k in [0.5, 0.05] {
+        let a = cylinder(5.0, 5.0 * k);
+        for angle in [FRAC_PI_2, 1.0] {
+            let at = |major: f64, y: f64| Surface::EllipticCylinder {
+                frame: leaning(f.point(0.0, y, 0.0), angle),
+                major,
+                minor: major * k,
+            };
+            // Gleich groß: zwei Ellipsen, die sich kreuzen.
+            let b = at(5.0, 0.0);
+            let cs = curves(both(&a, &b));
+            assert!(
+                matches!(&cs[..], [Curve::Ellipse { .. }, Curve::Ellipse { .. }]),
+                "{cs:?}"
+            );
+            assert_exact_and_complete(&cs, &a, &b);
+            // Dünner, durch die Achse und versetzt.
+            for y in [0.0, 0.7 * k] {
+                let b = at(3.0, y);
+                let cs = curves(both(&a, &b));
+                assert_eq!(cs.len(), 2);
+                assert_exact_and_complete(&cs, &a, &b);
+            }
+            // Angeschnitten: eine Schleife.
+            let b = at(3.0, 4.0 * k);
+            let cs = curves(both(&a, &b));
+            assert_eq!(cs.len(), 1);
+            assert_exact_and_complete(&cs, &a, &b);
+            // Von innen am Scheitel der kleinen Halbachse berührt und zugleich geschnitten: die Acht.
+            let b = at(3.0, 2.0 * k);
+            let cs = curves(both(&a, &b));
+            assert_exact_and_complete(&cs, &a, &b);
+        }
+    }
+}
+
+/// Fast gleiche Radien und fast genau sich schneidende Achsen: Der Ast fehlt weder knapp innerhalb
+/// noch knapp außerhalb der Toleranz.
+#[test]
+fn nearly_equal_crossing_cylinders_are_complete() {
+    let f = frame();
+    for k in [0.5, 0.05] {
+        let a = cylinder(5.0, 5.0 * k);
+        for angle in [FRAC_PI_2, 1.0] {
+            // Wirklicher Unterschied an der Berührstelle (Scheitel der kleinen Halbachse).
+            for real in [0.8e-6, 1.2e-6, -0.8e-6, -1.2e-6] {
+                for (major, y) in [(5.0 + real / k, 0.0), (5.0, real)] {
+                    let b = Surface::EllipticCylinder {
+                        frame: leaning(f.point(0.0, y, 0.0), angle),
+                        major,
+                        minor: major * k,
+                    };
+                    let (pa, pb) = (rims(&a, -14.0, 14.0), rims(&b, -14.0, 14.0));
+                    let cs = curves(intersect_bounded(&a, &pa, &b, &pb, &TOL));
+                    assert_exact_and_complete(&cs, &a, &b);
+                }
+            }
+        }
+    }
+}
+
+/// Von außen am gemeinsamen Lot: Berührung zählt im wirklichen Raum.
+#[test]
+fn crossing_cylinders_touch_within_the_real_tolerance() {
+    let f = frame();
+    for k in [0.5, 0.05, 1e-3] {
+        let a = cylinder(5.0, 5.0 * k);
+        for angle in [FRAC_PI_2, 1.0] {
+            let at = |gap: f64| Surface::EllipticCylinder {
+                frame: leaning(f.point(0.0, 8.0 * k + gap, 0.0), angle),
+                major: 3.0,
+                minor: 3.0 * k,
+            };
+            for gap in [-0.8e-6, 0.0, 0.8e-6] {
+                let r = both(&a, &at(gap));
+                assert!(matches!(r, SurfaceIntersection::Touch), "{k} {gap}: {r:?}");
+            }
+            let r = both(&a, &at(1.2e-6));
+            assert!(matches!(r, SurfaceIntersection::None), "{k}: {r:?}");
+            // Knapp jenseits der Toleranz ist die Schleife winzig. Den runden Weg überfordert das
+            // bis etwa 1e-5 auch bei runden Zylindern: dann abgelehnt, aber nie als Berührung.
+            match intersect_surfaces(&a, &at(-1.2e-6), &TOL) {
+                SurfaceIntersection::Curves(cs) => {
+                    assert_exact(&cs);
+                    assert_on(&cs, [&a, &at(-1.2e-6)]);
+                }
+                SurfaceIntersection::Unsupported => {}
+                other => panic!("{k}: {other:?}"),
+            }
+            let b = at(-1e-4);
+            let cs = curves(both(&a, &b));
+            assert_exact(&cs);
+            assert_on(&cs, [&a, &b]);
+        }
+    }
+}
+
+/// Ein runder Zylinder oder Kegel entlang der Streckrichtung bleibt rund.
+#[test]
+fn a_round_partner_along_the_stretch_is_exact() {
+    let f = frame();
+    for k in [0.5, 0.05] {
+        let along = Frame {
+            origin: f.point(0.4, 0.0, 1.0),
+            x: f.z,
+            y: f.x,
+            z: f.y,
+        };
+        let bore = Surface::Cylinder {
+            frame: along,
+            radius: 1.5,
+        };
+        let sink = Surface::Cone {
+            frame: along,
+            radius: 2.0,
+            slope: 0.3,
+        };
+        let a = cylinder(5.0, 5.0 * k);
+        for b in [&bore, &sink] {
+            let cs = curves(both(&a, b));
+            assert_eq!(cs.len(), 2, "{k}");
+            assert_exact_and_complete(&cs, &a, b);
+        }
+        let c = cone(6.0, -0.5, k);
+        let cs = curves(both(&c, &bore));
+        assert_exact(&cs);
+        assert_on(&cs, [&c, &bore]);
+        assert_complete(&cs, &c, (-8.0, 11.9), &bore);
+    }
+}
+
+#[test]
+fn a_cone_partner_with_a_common_stretch_is_exact() {
+    let f = frame();
+    for k in [0.5, 0.05] {
+        let c = cone(6.0, -0.5, k);
+        for angle in [FRAC_PI_2, 1.2] {
+            for (major, y) in [(1.5, 0.0), (1.0, 0.8 * k)] {
+                let b = Surface::EllipticCylinder {
+                    frame: leaning(f.point(0.0, y, 1.0), angle),
+                    major,
+                    minor: major * k,
+                };
+                let cs = curves(both(&c, &b));
+                assert_eq!(cs.len(), 2, "{k} {angle}");
+                assert_exact(&cs);
+                assert_on(&cs, [&c, &b]);
+                assert_complete(&cs, &c, (-10.0, 11.9), &b);
+            }
+        }
+    }
+}
+
+/// Entlang der gemeinsamen Richtung verlängert statt gestaucht: Gemeinsam sind die großen
+/// Halbachsen. Und in allen drei Richtungen verschieden gestreckt.
+#[test]
+fn stretched_bodies_have_a_common_stretch_too() {
+    let f = frame();
+    for k in [0.5, 0.05] {
+        // Achsen z und y, beide mit der großen Halbachse entlang x.
+        let a = cylinder(5.0, 5.0 * k);
+        let turned = |origin: DVec3| Frame {
+            origin,
+            x: f.x,
+            y: -f.z,
+            z: f.y,
+        };
+        for (major, count) in [(5.0, 2), (3.0, 2)] {
+            let b = Surface::EllipticCylinder {
+                frame: turned(f.origin),
+                major,
+                minor: major * k,
+            };
+            let cs = curves(both(&a, &b));
+            assert_eq!(cs.len(), count);
+            assert_exact(&cs);
+            assert_on(&cs, [&a, &b]);
+            assert_complete(&cs, &a, (-6.0, 6.0), &b);
+        }
+        // Achsen z und x; Halbachsen y und z des zweiten in einem anderen Verhältnis.
+        let b = Surface::EllipticCylinder {
+            frame: Frame {
+                origin: f.point(0.0, 0.0, 1.0),
+                x: f.z,
+                y: -f.y,
+                z: f.x,
+            },
+            major: 8.0,
+            minor: 5.0 * k,
+        };
+        let cs = curves(both(&a, &b));
+        assert!(
+            matches!(&cs[..], [Curve::Ellipse { .. }, Curve::Ellipse { .. }]),
+            "{cs:?}"
+        );
+        assert_exact_and_complete(&cs, &a, &b);
+        // Runde Bohrung entlang x, weder parallel zur Streckung noch elliptisch.
+        let b = round(f.point(0.0, 0.0, 1.0), f.x, 2.0 * k);
+        let cs = curves(both(&a, &b));
+        assert_eq!(cs.len(), 2);
+        assert_exact_and_complete(&cs, &a, &b);
+    }
+}
+
+/// Ineinander, entlang der großen Halbachse versetzt: Am nächsten kommen sich sehr flache Zylinder
+/// an der kleinen Halbachse, nicht auf der Verbindung der Mitten.
+#[test]
+fn nested_flat_cylinders_touch_at_the_minor_axis() {
+    let f = frame();
+    let at = |major: f64, x: f64| Surface::EllipticCylinder {
+        frame: Frame {
+            origin: f.point(x, 0.0, 2.0),
+            ..f
+        },
+        major,
+        minor: major * 1e-3,
+    };
+    let a = at(5.0, 0.0);
+    let r = both(&a, &at(4.9991, 1e-4));
+    assert!(matches!(r, SurfaceIntersection::Touch), "{r:?}");
+    // Abstand dort 1,2e-6.
+    let r = both(&a, &at(4.9988, 1e-4));
+    assert!(matches!(r, SurfaceIntersection::None), "{r:?}");
+}
+
 #[test]
 fn other_pairs_go_through_nurbs() {
     let f = frame();
     let s = cylinder(5.0, 3.0);
     let pts = rims(&s, -10.0, 10.0);
-    // Querbohrungen: durch die Naht (u = 0), entlang der kleinen Achse, schräg daneben.
+    // Querbohrungen: durch die Naht (u = 0), etwa entlang der kleinen Achse, schräg daneben.
+    // Genau entlang einer Halbachse gäbe es eine gemeinsame Streckung.
     for (o, axis, r) in [
-        (f.origin, f.x, 1.5),
-        (f.origin, f.y, 2.0),
+        (f.origin, dir(&f, 1.0, 0.2, 0.1), 1.5),
+        (f.origin, dir(&f, 0.2, 1.0, 0.1), 2.0),
         (f.point(0.4, 0.3, 1.0), dir(&f, 1.0, 1.0, 0.3), 1.0),
     ] {
         let b = round(o, axis, r);
         // Ohne Begrenzung wie bei runden Zylindern kein Ergebnis.
-        assert!(matches!(both(&s, &b), SurfaceIntersection::Unsupported));
+        assert!(
+            matches!(both(&s, &b), SurfaceIntersection::Unsupported),
+            "{b:?}"
+        );
         let hole = rims(&b, -9.0, 9.0);
         for r in [
             intersect_bounded(&s, &pts, &b, &hole, &TOL),
@@ -830,37 +1130,37 @@ fn sphere_and_torus_meet_an_elliptic_cylinder() {
     }
 }
 
-/// Ein Schnitt durch die Kegelspitze oder eine Berührung liefert nie ein halbes Ergebnis.
+/// Schnitt durch die Kegelspitze, Schnitt mit Berührung: vollständig. Liegt die Spitze auf dem Mantel
+/// des Zylinders, geht das nur auf dem exakten Weg; der angenäherte lehnt ab.
 #[test]
 fn singular_positions_are_complete_or_refused() {
     let f = frame();
     let c = cone(6.0, -0.5, 0.6);
     let pts = rims(&c, -2.0, 12.0);
     let apex = f.point(0.0, 0.0, 12.0);
-    let mut seen = Vec::new();
-    for b in [
-        // Die Spitze liegt im Zylinder, dann auf seinem Mantel.
+    let solved = [
+        // Die Spitze liegt im Zylinder.
         round(apex, f.x, 1.0),
+        round(apex, dir(&f, 1.0, 0.3, 0.1), 1.0),
+        // Sie liegt auf seinem Mantel, und eine Streckung macht beide rund.
         round(apex + f.y, f.x, 1.0),
         // Schneidet und berührt zugleich am Scheitel der kleinen bzw. großen Halbachse.
         round(f.point(0.0, 4.6, 0.0), f.z, 1.0),
         round(f.point(7.0, 0.0, 0.0), f.y, 1.0),
-    ] {
-        match intersect_bounded(&c, &pts, &b, &rims(&b, -9.0, 9.0), &TOL) {
-            SurfaceIntersection::Curves(cs) => {
-                assert_on(&cs, [&c, &b]);
-                assert_complete(&cs, &c, (-2.0, 12.0 - 1e-9), &b);
-                assert_joined(&cs, between(&c, (-2.0, 12.0)));
-                seen.push("Kurven".to_string());
-            }
-            SurfaceIntersection::UnsupportedBecause(m) => {
-                assert!(!m.is_empty());
-                seen.push(m);
-            }
-            other => panic!("{b:?}: {other:?}"),
-        }
+    ];
+    for b in &solved {
+        let cs = curves(intersect_bounded(&c, &pts, b, &rims(b, -9.0, 9.0), &TOL));
+        assert_on(&cs, [&c, b]);
+        assert_complete(&cs, &c, (-2.0, 12.0 - 1e-9), b);
+        assert_joined(&cs, between(&c, (-2.0, 12.0)));
     }
-    println!("{seen:#?}");
+    let axis = dir(&f, 1.0, 0.3, 0.1);
+    let b = round(apex + axis.cross(f.z).normalize(), axis, 1.0);
+    let r = intersect_bounded(&c, &pts, &b, &rims(&b, -9.0, 9.0), &TOL);
+    assert!(
+        matches!(&r, SurfaceIntersection::UnsupportedBecause(m) if !m.is_empty()),
+        "{r:?}"
+    );
 }
 
 /// Zylinder längs einer Mantellinie, die er von außen berührt: Berührung oder benannte Ablehnung.
@@ -883,30 +1183,31 @@ fn a_touching_cylinder_gives_no_curves() {
     }
 }
 
-/// Sehr flache Ellipsen (Krümmungsradius am Scheitel weit unter einem Hundertstel): vollständig
-/// oder abgelehnt.
+/// Sehr flache Ellipsen (Krümmungsradius am Scheitel weit unter einem Hundertstel). Abgelehnt ist
+/// nur die äußerste mit einer Bohrung flach entlang der großen Halbachse ohne gemeinsame Streckung.
 #[test]
 fn extreme_ratios_are_complete_or_refused() {
     let f = frame();
-    let mut seen = Vec::new();
     for k in [0.1, 0.03, 0.01, 1e-3] {
         for s in [cylinder(5.0, 5.0 * k), cone(6.0, -0.5, k)] {
-            for axis in [f.x, f.y, dir(&f, 1.0, 1.0, 0.2)] {
+            let lengthwise = dir(&f, 1.0, 0.1, 0.2);
+            for axis in [f.x, f.y, dir(&f, 1.0, 1.0, 0.2), lengthwise] {
                 let b = round(f.point(0.1, 0.0, 1.0), axis, 1.0);
-                match intersect_bounded(&s, &rims(&s, -3.0, 8.0), &b, &rims(&b, -9.0, 9.0), &TOL) {
-                    SurfaceIntersection::Curves(cs) => {
-                        assert_on(&cs, [&s, &b]);
-                        assert_complete(&cs, &s, (-3.0, 8.0), &b);
-                        assert_joined(&cs, between(&s, (-3.0, 8.0)));
-                        seen.push(format!("{k}: {} Kurven", cs.len()));
-                    }
-                    SurfaceIntersection::UnsupportedBecause(m) => seen.push(format!("{k}: {m}")),
-                    other => panic!("{k} {b:?}: {other:?}"),
+                let r = intersect_bounded(&s, &rims(&s, -3.0, 8.0), &b, &rims(&b, -9.0, 9.0), &TOL);
+                if k == 1e-3 && axis == lengthwise {
+                    assert!(
+                        matches!(&r, SurfaceIntersection::UnsupportedBecause(m) if !m.is_empty()),
+                        "{r:?}"
+                    );
+                    continue;
                 }
+                let cs = curves(r);
+                assert_on(&cs, [&s, &b]);
+                assert_complete(&cs, &s, (-3.0, 8.0), &b);
+                assert_joined(&cs, between(&s, (-3.0, 8.0)));
             }
         }
     }
-    println!("{seen:#?}");
 }
 
 #[test]
@@ -1090,6 +1391,78 @@ fn bodies_leave_closed_outlines_on_an_elliptic_face() {
                 assert!(next, "loses Ende bei {p:?}");
             }
         }
+    }
+}
+
+/// Zwei gleich große, gleich gestauchte Zylinder über Kreuz: Die Schnittstücke enden an den beiden
+/// Kreuzungen der Ellipsen.
+#[test]
+fn crossing_outlines_stop_at_the_crossings() {
+    let k = AnalyticKernel::default();
+    let bar = squashed(&make_cylinder(5.0, 30.0, &TOL).unwrap(), 0.4);
+    let place = |m: DMat4| {
+        k.transform(
+            &bar,
+            &(m * DMat4::from_translation(DVec3::new(0.0, 0.0, -15.0))),
+        )
+        .unwrap()
+    };
+    let (a, b) = (
+        place(DMat4::IDENTITY),
+        place(DMat4::from_rotation_y(FRAC_PI_2)),
+    );
+    let (wa, wb) = imprint(&a, &b, &TOL).unwrap();
+    for work in [wa, wb] {
+        let side = work.iter().find(|w| w.geom.surface.is_elliptic()).unwrap();
+        for cross in [DVec3::Y * 2.0, DVec3::Y * -2.0] {
+            let ends = side
+                .sections
+                .iter()
+                .flat_map(|s| [s.start(), s.end()])
+                .filter(|p| p.distance(cross) < 1e-6)
+                .count();
+            assert_eq!(ends, 4, "{cross:?}");
+        }
+    }
+}
+
+/// Ein Abbruch während der Rechnung einer elliptischen Fläche liefert keinen Teilschnitt.
+#[test]
+fn a_cancelled_section_of_an_elliptic_face_is_none() {
+    let body = squashed(&frustum(), 0.4);
+    let side = body
+        .faces
+        .iter()
+        .find(|(_, f)| f.surface.is_elliptic())
+        .map(|(id, _)| id)
+        .unwrap();
+    let plane = Frame::from_origin_normal(DVec3::new(0.0, 0.0, 5.0), DVec3::new(0.2, 0.3, 1.0));
+    let cancel = AtomicBool::new(false);
+    // Erste Prüfstelle: vor der Fläche. Zweite: nach ihrem Schnitt.
+    let _guard = cancel_at_check_for_tests(checks_for_tests() + 2);
+    let cut = section_by_plane_partial(&body, &plane, Some(&[side]), &TOL, Some(&cancel));
+    assert!(cut.is_none(), "{cut:?}");
+}
+
+/// Eine sehr schlanke Ellipse kommt am elliptischen Kegel wie am runden als Bézier-Stück am nahen
+/// Scheitel, nicht als ganze Ellipse.
+#[test]
+fn a_slender_section_of_an_elliptic_cone_is_an_arc() {
+    let body = make_cone(6.0, 12.0, &TOL).unwrap();
+    // Fast parallel zur Mantellinie bei u = 0 (Steigung −1/2).
+    let tilt = 0.5 + 1e-8;
+    let plane = Frame::from_origin_normal(DVec3::new(2.0, 0.0, 0.0), DVec3::new(1.0, 0.0, tilt));
+    for solid in [&body, &squashed(&body, 0.5)] {
+        let pieces = section_by_plane(solid, &plane, None, &TOL).unwrap();
+        assert!(
+            pieces.iter().any(|p| matches!(p.curve, Curve::Nurbs(_))),
+            "{pieces:?}"
+        );
+        assert!(
+            pieces
+                .iter()
+                .all(|p| !matches!(p.curve, Curve::Ellipse { .. }))
+        );
     }
 }
 

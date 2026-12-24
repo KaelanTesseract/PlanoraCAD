@@ -1,7 +1,8 @@
 //! Schnitte mit elliptischen Zylindern und Kegeln (TP 9 E3).
 //!
 //! Eine Streckung entlang der kleinen Halbachse macht die elliptische Fläche rund
-//! ([`Surface::round_map`]). Ist die andere Fläche darin eben oder rund, rechnet der vorhandene
+//! ([`Surface::round_map`]); für zwei Mäntel sucht [`Stretch`] eine gemeinsame, auch bei Achsen,
+//! die nicht parallel sind. Ist die andere Fläche darin eben oder rund, rechnet der vorhandene
 //! exakte Weg im **runden Raum**, und die Kurven kommen mit [`Curve::affine_image`] zurück. Alle
 //! anderen Paare gehen über die exakte Freiformfläche ([`super::general`]).
 //!
@@ -15,15 +16,25 @@
 
 use super::general::{bounded_nurbs, conic_bounds, intersect_general};
 use super::nurbs_ssi::intersect_nurbs_within;
+use super::quadric_pair::{golden_min, quadric_quadric};
 use super::section::{conic_is_ellipse, plane_cone_conic};
 use super::surfsurf::{ANG, SurfaceIntersection, dist_to_axis, intersect_surfaces};
 use crate::elliptic::EllipticShape;
 use crate::geometry::{Curve, Surface};
 use crate::nurbs_surface::NurbsSurfaceData;
-use planora_math::{DVec3, Frame, TAU, Tolerance};
+use planora_math::{DMat4, DVec3, Frame, PI, TAU, Tolerance};
 
 /// Punkte je Querschnitt beim Vergleich zweier Mäntel.
 const RING: usize = 16;
+/// Kleinster Faktor entlang der Achse einer gemeinsamen Streckung (und Kehrwert des größten).
+const MIN_AXIAL_SCALE: f64 = 1e-6;
+/// Richtungen bei der Suche nach der engsten Stelle zweier paralleler Zylinder.
+const GAP_SAMPLES: usize = 180;
+/// Ab diesem Sinus zwischen den Normalen durchdringen sich zwei Flächen deutlich: Bei der
+/// Toleranz 1e-6 bis zu einem Krümmungsradius von 2e-4 mm.
+const CLEAR_CROSSING: f64 = 0.1;
+/// Prüfstellen je Kurve für [`CLEAR_CROSSING`].
+const CROSSING_SAMPLES: usize = 64;
 /// Stichproben je Richtung beim Vergleich mit einer Freiformfläche (wie im Schnittrechner).
 const GRID: usize = 10;
 /// Fehlerschranke der angenäherten Schnittkurven (mm): enger als bei Freiformflächen, damit sie wie
@@ -82,17 +93,14 @@ pub fn intersect_bounded(
     }
 }
 
-/// Bringt die Kurven aus dem runden Raum der Fläche `e` zurück.
-fn back(e: &Surface, found: SurfaceIntersection, tol: &Tolerance) -> SurfaceIntersection {
+/// Bringt die Kurven mit `to_real` aus dem runden Raum zurück.
+fn back(to_real: &DMat4, found: SurfaceIntersection, tol: &Tolerance) -> SurfaceIntersection {
     let SurfaceIntersection::Curves(cs) = found else {
         return found;
     };
-    let Some(m) = e.round_unmap() else {
-        return SurfaceIntersection::Unsupported;
-    };
     let Ok(cs) = cs
         .iter()
-        .map(|c| c.affine_image(&m))
+        .map(|c| c.affine_image(to_real))
         .collect::<Result<Vec<_>, _>>()
     else {
         return SurfaceIntersection::Unsupported;
@@ -115,13 +123,6 @@ fn stretched(v: DVec3, y: DVec3, factor: f64) -> DVec3 {
     v + y * ((factor - 1.0) * v.dot(y))
 }
 
-/// Wirklicher Abstand zweier Ebenen, die im runden Raum die Einheitsnormale `n` und den Abstand
-/// `gap` haben. Das gilt auch für zwei Flächen kurz vor der Berührung: Dort sind ihre
-/// Tangentialebenen parallel, im runden wie im wirklichen Raum.
-fn real_gap(shape: &EllipticShape, n: DVec3, gap: f64) -> f64 {
-    gap / stretched(n, shape.frame.y, 1.0 / shape.ratio).length()
-}
-
 // ---- Ebene ----
 
 /// Ebene gegen elliptische Fläche. `pts`: Randpunkte der elliptischen Fläche, nur für Parabel und
@@ -132,7 +133,8 @@ fn plane_section(
     pts: Option<&[DVec3]>,
     tol: &Tolerance,
 ) -> SurfaceIntersection {
-    let (Some(shape), Some(m)) = (e.elliptic_shape(), e.round_map()) else {
+    let (Some(shape), Some(m), Some(unmap)) = (e.elliptic_shape(), e.round_map(), e.round_unmap())
+    else {
         return SurfaceIntersection::Unsupported;
     };
     // Dieselbe Ebene durch `p` mit der wirklichen Normalen `n`, im runden Raum.
@@ -147,7 +149,7 @@ fn plane_section(
         let bounds = pts.and_then(|p| conic_bounds(e, p));
         cone_section(&shape, plane, in_round, &round, bounds, tol)
     };
-    on_the_mantle(&shape, back(e, found, tol))
+    on_the_mantle(&shape, back(&unmap, found, tol))
 }
 
 fn cylinder_section(
@@ -304,75 +306,289 @@ fn same_mantle(a: &Surface, b: &Surface, tol: &Tolerance) -> bool {
     })
 }
 
-/// Zwei verschiedene elliptische Mäntel mit paralleler Achse, gleicher Lage der Halbachsen und
-/// gleichem Verhältnis: Eine Streckung macht beide rund. Runde Partner sind in der Streckung nicht
-/// rund und bleiben wie alle anderen `Unsupported`.
+/// Streckung entlang der drei Achsen von `frame`, die zwei Mäntel zugleich rund macht. Die Faktoren
+/// `scale` sind mindestens 1: Der Rückweg verlängert nichts (siehe Modulkopf).
+struct Stretch {
+    frame: Frame,
+    scale: DVec3,
+}
+
+impl Stretch {
+    /// Streckungen, die den elliptischen Mantel `a` rund machen und für `b` infrage kommen. Quer
+    /// zur Achse von `a` liegt das Verhältnis fest, entlang der Achse ist der Faktor frei:
+    /// - 1: nur entlang der kleinen Halbachse gestreckt (Körper in einer Richtung gestaucht),
+    /// - `1/k`: alles außer der großen Halbachse (Körper in einer Richtung verlängert),
+    /// - passend zu einem Querschnitt von `b`, der entlang der Achsen von `a` liegt (Körper in
+    ///   allen drei Richtungen verschieden gestreckt).
+    fn candidates(a: &EllipticShape, b: &EllipticShape) -> impl Iterator<Item = Stretch> {
+        let f = a.frame;
+        let (dx, dy) = (1.0, 1.0 / a.ratio);
+        let half = |dir: DVec3| dir.dot(b.frame.x).hypot(b.ratio * dir.dot(b.frame.y));
+        let along = half(f.z);
+        let fit = |dir: DVec3, d: f64| half(dir) * d / along;
+        [dx, dy, fit(f.x, dx), fit(f.y, dy)]
+            .into_iter()
+            .filter(|dz| (MIN_AXIAL_SCALE..=1.0 / MIN_AXIAL_SCALE).contains(dz))
+            .map(move |dz| {
+                let scale = DVec3::new(dx, dy, dz);
+                Stretch {
+                    frame: f,
+                    scale: scale / scale.min_element(),
+                }
+            })
+    }
+
+    fn vector(&self, v: DVec3) -> DVec3 {
+        let f = &self.frame;
+        f.x * (self.scale.x * v.dot(f.x))
+            + f.y * (self.scale.y * v.dot(f.y))
+            + f.z * (self.scale.z * v.dot(f.z))
+    }
+
+    fn point(&self, p: DVec3) -> DVec3 {
+        self.frame.origin + self.vector(p - self.frame.origin)
+    }
+
+    fn to_real(&self) -> DMat4 {
+        let inverse = Stretch {
+            frame: self.frame,
+            scale: self.scale.recip(),
+        };
+        DMat4::from_cols(
+            inverse.vector(DVec3::X).extend(0.0),
+            inverse.vector(DVec3::Y).extend(0.0),
+            inverse.vector(DVec3::Z).extend(0.0),
+            inverse.point(DVec3::ZERO).extend(1.0),
+        )
+    }
+
+    /// Wirklicher Abstand zweier Ebenen, die im runden Raum die Einheitsnormale `n` und den Abstand
+    /// `gap` haben. Das gilt auch für zwei Flächen kurz vor der Berührung: Dort sind ihre
+    /// Tangentialebenen parallel, im runden wie im wirklichen Raum.
+    fn real_gap(&self, n: DVec3, gap: f64) -> f64 {
+        gap / self.vector(n).length()
+    }
+
+    /// Bild des Mantels, wenn es rund ist.
+    fn image(&self, s: &EllipticShape) -> Option<EllipticShape> {
+        let axis = self.vector(s.frame.z);
+        let z = axis.normalize();
+        let (mut p, mut q) = (self.vector(s.frame.x), self.vector(s.frame.y) * s.ratio);
+        if s.slope == 0.0 {
+            // Beim Zylinder zählt nur der Querschnitt.
+            p -= z * p.dot(z);
+            q -= z * q.dot(z);
+        }
+        let (r, other) = (p.length(), q.length());
+        let round = (r - other).abs() <= ANG * r
+            && p.dot(q).abs() <= ANG * r * other
+            && p.dot(z).abs().max(q.dot(z).abs()) <= ANG * r;
+        let x = p / r;
+        round.then(|| EllipticShape {
+            frame: Frame {
+                origin: self.point(s.frame.origin),
+                x,
+                y: z.cross(x),
+                z,
+            },
+            radius: s.radius * r,
+            slope: s.slope * r / axis.length(),
+            ratio: 1.0,
+        })
+    }
+}
+
+/// Zwei verschiedene Mäntel (`a` elliptisch, `b` rund oder elliptisch), die eine gemeinsame
+/// Streckung rund macht; `Unsupported`, wenn es keine gibt oder der runde Weg die Lage nicht
+/// sicher entscheidet.
 fn common_stretch(a: &Surface, b: &Surface, tol: &Tolerance) -> SurfaceIntersection {
-    let (Some(sa), Some(sb), Some(m)) = (a.elliptic_shape(), b.elliptic_shape(), a.round_map())
+    let (Some(sa), Some(sb)) = (a.elliptic_shape(), mantle(b)) else {
+        return SurfaceIntersection::Unsupported;
+    };
+    let Some((stretch, ra, rb)) = Stretch::candidates(&sa, &sb)
+        .find_map(|s| Some((s.image(&sa)?, s.image(&sb)?)).map(|(ra, rb)| (s, ra, rb)))
     else {
         return SurfaceIntersection::Unsupported;
     };
-    let (fa, fb) = (&sa.frame, &sb.frame);
-    if fa.z.cross(fb.z).length() >= ANG
-        || fa.y.cross(fb.y).length() >= ANG
-        || (sa.ratio - sb.ratio).abs() >= ANG
-    {
-        return SurfaceIntersection::Unsupported;
+    let cylinders = sa.slope == 0.0 && sb.slope == 0.0;
+    if sa.frame.z.cross(sb.frame.z).length() < ANG {
+        if cylinders {
+            return parallel_cylinders(&sa, &sb, &stretch, (&ra, &rb), tol);
+        }
+        if dist_to_axis(sb.frame.origin, sa.frame.origin, sa.frame.z) <= tol.linear {
+            return coaxial(&stretch, &ra, &rb, tol);
+        }
     }
-    let coaxial = dist_to_axis(fb.origin, fa.origin, fa.z) <= tol.linear;
-    // Achsen innerhalb der Toleranz zusammen: genau zusammengelegt.
-    let origin = if coaxial {
-        fa.origin + fa.z * (fb.origin - fa.origin).dot(fa.z)
-    } else {
-        m.transform_point3(fb.origin)
-    };
-    let round_a = rounded(&sa, *fa);
-    let round_b = rounded(&sb, Frame { origin, ..*fb });
-    if coaxial {
-        let found = intersect_surfaces(&round_a, &round_b, tol);
-        return match found {
-            // Ineinander ohne Schnitt: Am nächsten kommen sie sich an der kleinen Halbachse.
-            SurfaceIntersection::None | SurfaceIntersection::Coincident
-                if nested_gap(&sa, &sb) <= tol.linear =>
-            {
-                SurfaceIntersection::Touch
+    let round = (rounded(&ra, ra.frame), rounded(&rb, rb.frame));
+    if cylinders {
+        return crossing_cylinders(&stretch, (&ra, &rb), &round, tol);
+    }
+    // Mit einem Kegel gibt es keine einzelne Stelle, an der sich die Berührung entscheidet.
+    match quadric_quadric(&round.0, &round.1, tol) {
+        // Im runden Raum innerhalb der Toleranz, im wirklichen erst recht.
+        SurfaceIntersection::Touch => SurfaceIntersection::Touch,
+        found @ SurfaceIntersection::Curves(_) => {
+            let found = back(&stretch.to_real(), found, tol);
+            // Ein Ast, an dem sich die Flächen nirgends deutlich kreuzen, könnte eine Berührung
+            // innerhalb der wirklichen Toleranz sein.
+            match &found {
+                SurfaceIntersection::Curves(cs) if cs.iter().all(|c| crosses_clearly(c, a, b)) => {
+                    found
+                }
+                _ => SurfaceIntersection::Unsupported,
             }
-            SurfaceIntersection::Coincident => SurfaceIntersection::None,
-            found => back(a, found, tol),
-        };
+        }
+        // „Kein Punkt“ kann im wirklichen Raum eine Berührung sein.
+        _ => SurfaceIntersection::Unsupported,
     }
-    if sa.slope != 0.0 || sb.slope != 0.0 {
+}
+
+/// Stehen die Normalen irgendwo auf der Kurve um mehr als [`CLEAR_CROSSING`] auseinander? Eine
+/// Eindringtiefe `t` bei der Krümmung `κ` gibt am Rand der Linse den Sinus `√(2·κ·t)`.
+fn crosses_clearly(c: &Curve, a: &Surface, b: &Surface) -> bool {
+    let (t0, t1) = c.domain().unwrap_or((0.0, TAU));
+    (0..CROSSING_SAMPLES).any(|i| {
+        let p = c.point(t0 + (t1 - t0) * (i as f64 + 0.5) / CROSSING_SAMPLES as f64);
+        let normal = |s: &Surface| {
+            let (u, v) = s.project(p);
+            s.normal(u, v)
+        };
+        normal(a).cross(normal(b)).length() > CLEAR_CROSSING
+    })
+}
+
+/// Zwei Zylinder, deren Achsen nicht parallel sind. Ganz verfehlen oder nur berühren können sie
+/// sich allein am gemeinsamen Lot der Achsen.
+fn crossing_cylinders(
+    stretch: &Stretch,
+    (ra, rb): (&EllipticShape, &EllipticShape),
+    round: &(Surface, Surface),
+    tol: &Tolerance,
+) -> SurfaceIntersection {
+    let across = ra.frame.z.cross(rb.frame.z);
+    if across.length() <= ANG {
         return SurfaceIntersection::Unsupported;
     }
-    // Zwei Kreise im runden Raum: Die Berührstelle liegt auf der Verbindung der Mitten.
-    let between = origin - fa.origin;
-    let between = between - fa.z * between.dot(fa.z);
-    let d = between.length();
-    let outside = d - (sa.radius + sb.radius);
-    let inside = (sa.radius - sb.radius).abs() - d;
-    let gap = real_gap(&sa, between / d, outside.max(inside));
+    let n = across.normalize();
+    let d = n.dot(rb.frame.origin - ra.frame.origin).abs();
+    let gap = stretch.real_gap(n, d - (ra.radius + rb.radius));
     if gap > tol.linear {
         SurfaceIntersection::None
     } else if gap >= -tol.linear {
         SurfaceIntersection::Touch
     } else {
-        back(a, intersect_surfaces(&round_a, &round_b, tol), tol)
+        let found = quadric_quadric(&round.0, &round.1, tol);
+        back(&stretch.to_real(), found, tol)
     }
 }
 
-/// Wirklicher Abstand zweier koaxialer Mäntel gleicher Steigung und gleichen Verhältnisses,
-/// gemessen an der kleinen Halbachse; unendlich, wenn sich die Steigungen unterscheiden.
-fn nested_gap(a: &EllipticShape, b: &EllipticShape) -> f64 {
-    let sign = a.frame.z.dot(b.frame.z).signum();
-    let slope = b.slope * sign;
-    if (a.slope - slope).abs() >= ANG {
-        return f64::INFINITY;
+/// Zwei Zylinder mit paralleler Achse: höchstens zwei Mantellinien.
+fn parallel_cylinders(
+    a: &EllipticShape,
+    b: &EllipticShape,
+    stretch: &Stretch,
+    (ra, rb): (&EllipticShape, &EllipticShape),
+    tol: &Tolerance,
+) -> SurfaceIntersection {
+    let gap = parallel_gap(a, b);
+    if gap > tol.linear {
+        return SurfaceIntersection::None;
     }
-    let h = (b.frame.origin - a.frame.origin).dot(a.frame.z);
-    let offset = (b.radius - slope * h - a.radius).abs();
-    let len = 1.0_f64.hypot(a.slope);
-    let n = (a.frame.y - a.frame.z * a.slope) / len;
-    real_gap(a, n, offset / len)
+    if gap >= -tol.linear {
+        return SurfaceIntersection::Touch;
+    }
+    // Genau parallel; die Neigung innerhalb der Winkeltoleranz wüchse im runden Raum mit.
+    let frame = Frame {
+        origin: rb.frame.origin,
+        ..ra.frame
+    };
+    let found = intersect_surfaces(&rounded(ra, ra.frame), &rounded(rb, frame), tol);
+    back(&stretch.to_real(), found, tol)
+}
+
+/// Wirklicher Abstand zweier Ellipsen gleicher Lage und gleichen Verhältnisses (Querschnitte
+/// paralleler Zylinder), negativ: wie tief sie sich mindestens überlappen bzw. wie weit die innere
+/// aus der äußeren ragt. Für konvexe Umrisse steckt beides in den Stützebenen:
+/// - nebeneinander: der größte Abstand zweier trennender paralleler Ebenen,
+/// - ineinander: der kleinste Abstand paralleler Stützebenen auf derselben Seite.
+fn parallel_gap(a: &EllipticShape, b: &EllipticShape) -> f64 {
+    let c = b.frame.origin - a.frame.origin;
+    let (cx, cy) = (c.dot(a.frame.x), c.dot(a.frame.y));
+    let k = a.ratio;
+    let support = |x: f64, y: f64| x.hypot(k * y);
+    let sum = a.radius + b.radius;
+    let difference = (a.radius - b.radius).abs();
+    let outside = |t: f64| {
+        let (y, x) = t.sin_cos();
+        (cx * x + cy * y).abs() - sum * support(x, y)
+    };
+    let inside = |t: f64| {
+        let (y, x) = t.sin_cos();
+        difference * support(x, y) - (cx * x + cy * y).abs()
+    };
+    // Alle Größen haben die Periode π. Richtungen gleichmäßig im wirklichen und im runden Raum:
+    // Bei kleinem Verhältnis ändert sich alles dicht an der kleinen Halbachse.
+    let mut ts: Vec<f64> = (0..GAP_SAMPLES)
+        .flat_map(|i| {
+            let t = PI * i as f64 / GAP_SAMPLES as f64;
+            [t, t.sin().atan2(k * t.cos()).rem_euclid(PI)]
+        })
+        .collect();
+    // Richtung der Berührstelle auf der Verbindung der Mitten im runden Raum.
+    ts.push((cy / (k * k)).atan2(cx).rem_euclid(PI));
+    ts.sort_by(f64::total_cmp);
+    let largest = |f: &dyn Fn(f64) -> f64| {
+        let n = ts.len();
+        let (i, best) = ts
+            .iter()
+            .map(|t| f(*t))
+            .enumerate()
+            .max_by(|x, y| x.1.total_cmp(&y.1))
+            .unwrap_or((0, f64::NEG_INFINITY));
+        let before = if i == 0 { ts[n - 1] - PI } else { ts[i - 1] };
+        let after = if i + 1 == n { ts[0] + PI } else { ts[i + 1] };
+        let t = golden_min(|t| -f(t), before, after);
+        best.max(f(t))
+    };
+    largest(&outside).max(-largest(&|t| -inside(t)))
+}
+
+/// Zwei Mäntel mit gemeinsamer Achse, mindestens ein Kegel.
+fn coaxial(
+    stretch: &Stretch,
+    ra: &EllipticShape,
+    rb: &EllipticShape,
+    tol: &Tolerance,
+) -> SurfaceIntersection {
+    let (fa, fb) = (&ra.frame, &rb.frame);
+    let h = (fb.origin - fa.origin).dot(fa.z);
+    // Achsen innerhalb der Toleranz zusammen: genau zusammengelegt.
+    let sign = fa.z.dot(fb.z).signum();
+    let frame = Frame {
+        origin: fa.origin + fa.z * h,
+        x: fa.x,
+        y: fa.y * sign,
+        z: fa.z * sign,
+    };
+    let found = intersect_surfaces(&rounded(ra, *fa), &rounded(rb, frame), tol);
+    if !matches!(
+        found,
+        SurfaceIntersection::None | SurfaceIntersection::Coincident
+    ) {
+        return back(&stretch.to_real(), found, tol);
+    }
+    // Ineinander ohne Schnitt: Bei gleicher Steigung kommen sie sich an der kleinen Halbachse am
+    // nächsten.
+    let slope = rb.slope * sign;
+    if (ra.slope - slope).abs() < ANG {
+        let offset = (rb.radius - slope * h - ra.radius).abs();
+        let len = 1.0_f64.hypot(ra.slope);
+        let n = (stretch.frame.y - fa.z * ra.slope) / len;
+        if stretch.real_gap(n, offset / len) <= tol.linear {
+            return SurfaceIntersection::Touch;
+        }
+    }
+    SurfaceIntersection::None
 }
 
 // ---- Freiform ----
