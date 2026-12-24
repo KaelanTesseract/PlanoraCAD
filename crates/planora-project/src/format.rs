@@ -1667,6 +1667,21 @@ pub struct SchaleZielDto {
     pub flaechen: Vec<FaceRefDto>,
 }
 
+/// Gewählte Flächen eines Körpers (Fläche versetzen, Fläche ersetzen).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct FlaechenWahlDto {
+    pub koerper: BodyRefDto,
+    pub flaechen: Vec<FaceRefDto>,
+}
+
+/// Womit „Fläche ersetzen“ ersetzt: Ebene oder Fläche eines Körpers.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "art", rename_all = "snake_case")]
+pub enum ErsatzDto {
+    Ebene { ebene: PlaneDto },
+    Flaeche { flaeche: FaceRefDto },
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct EdgeRefDto {
     pub a: FaceRefDto,
@@ -3086,6 +3101,17 @@ pub enum KindDto {
         richtung: String,
         innere_dicke: f64,
         aeussere_dicke: f64,
+    },
+    /// Fläche versetzen (ab Format 45), Abstand in mm.
+    FlaecheVersetzen {
+        auswahl: Vec<FlaechenWahlDto>,
+        abstand: f64,
+    },
+    /// Fläche ersetzen (ab Format 45).
+    FlaecheErsetzen {
+        auswahl: Vec<FlaechenWahlDto>,
+        tangentenkette: bool,
+        ziel: ErsatzDto,
     },
     /// Netz-Körper (ab Format 3): Netz aus `netze`, Lage in mm, Drehung als Quaternion
     /// [x, y, z, w], Maßstab.

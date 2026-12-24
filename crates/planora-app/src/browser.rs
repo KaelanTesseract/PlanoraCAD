@@ -161,6 +161,8 @@ pub fn delete_plan(state: &AppState, id: FeatureId) -> DeletePlan {
                 | FeatureKind::Move { .. }
                 | FeatureKind::Verrunden { .. }
                 | FeatureKind::Shell(_)
+                | FeatureKind::OffsetFaces(_)
+                | FeatureKind::ReplaceFaces(_)
         )
     });
     let note = if operation {

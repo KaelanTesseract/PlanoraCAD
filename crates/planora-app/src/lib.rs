@@ -49,6 +49,7 @@ pub mod export_dialog;
 pub mod extrude_dialog;
 pub mod extrude_grip;
 pub mod extrude_preview;
+pub mod face_edit_info;
 pub mod feature_dialog;
 pub mod feedback;
 pub mod feedback_dialog;

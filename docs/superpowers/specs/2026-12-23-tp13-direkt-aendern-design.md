@@ -211,7 +211,10 @@ Die Einzelheiten stehen im Plan der jeweiligen Etappe. Festgelegt ist hier:
 - Die in §4 verworfene Auswahl nach Umlaufzahl betraf die Schale. Ihr Gegenbeispiel, der
   umschlagende Zylinder, ist hier eigens geregelt: Radius ≤ 0 fällt weg, ein Kegel endet an der Spitze.
 - Rundungen und gleichschenklige Fasen werden an der Form erkannt, nicht am Verlauf, und behalten
-  ihre Größe (Y1–Y4). Ungleiche Fasen bleiben liegen (Y3). Glatte Nachbarn, die keine Rundung sind,
+  ihre Größe (Y1–Y4). Sie werden nicht entfernt und neu gesetzt, sondern als rollende Kugel bzw. mit
+  gleichen Schenkeln zwischen den neuen Trägern mitgeführt. Als Fase gilt eine Fläche nur, wenn
+  keine ihrer Stützflächen selbst eine gleich schmale Fase wäre (H4–H6, H8). Neigen sich die
+  Stützflächen gegeneinander, bleibt die Fase liegen (Z3). Ungleiche Fasen bleiben liegen (Y3). Glatte Nachbarn, die keine Rundung sind,
   wandern beim Versetzen als ganze Kette mit (L1–L5).
 - Die bewussten Abweichungen stehen im Plan der Etappe 2 und in `offene-punkte.md`.
 
@@ -347,6 +350,14 @@ Quader 40×30×20 mit Ecke im Ursprung, falls nichts anderes steht. V in mm³, F
 | Z1 oben durch schräge Fläche z=24+0,2x / z=12+0,2x | V 33600 / 19200 |
 | Z2 r5, oben durch z=24+0,2x / Z3 Fase 2 rechts, ebenso | V 32999,1149, F 10 / 31150, F 7 |
 | Z4 beide Deckflächen des L-Körpers durch z=25 / Z5 Zapfendeckel durch z=26 | V 30000, F 6 / 24301,5929 |
+| H4 Quader mit vier Fasen 5, Seite ±3 / H5 zwei Fasen | V 24800 / 21200; 25300 / 21700 |
+| H6 Sechskantprisma SW 20 h10, eine Seite ±2 / H8 | V 3671,9477 / 3210,0675; 3439,3939 / 3108,0231 (keine Fasen) |
+| K1 Bohrung mit Fase 1: Bohrung ±1 / oben +5 | V 23424,0413 / 22412,4485; 28729,7494 |
+| K2 Zylinder r10 mit Fase 3: Mantel +2 / Deckel +2 | V 8736,7692 / 6657,0348 |
+| K3 r5, oben und rechts +2 | V 27247,8760 |
+| K4 alle Kanten r3, eine Rundung +1 | V 25111,9896, F 26 (wir: Meldung) |
+| K5 Hohlkehle r3, Stufe ±3 / Kehle +1; K6 Fase in der Kehle, Stufe +3 | V 19857,9425 / 16257,9425; 18895,7522; 19935 |
+| L6 Langloch, Bogen +4 / +5; L7 Stadion −4 / −5 | V 24000 / 24000, F 6; Fehler |
 
 **Teilen, Kombinieren, Verjüngung**
 

@@ -184,6 +184,8 @@ mod extrude_grip;
 mod extrude_state;
 #[path = "extrude_taper.rs"]
 mod extrude_taper;
+#[path = "face_edit_info.rs"]
+mod face_edit_info;
 #[path = "feature_dialog.rs"]
 mod feature_dialog;
 #[path = "feature_state.rs"]

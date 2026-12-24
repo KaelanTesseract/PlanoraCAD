@@ -657,6 +657,10 @@ pub enum FeatureKind {
     },
     /// Schale (TP 13): höhlt Körper aus und ersetzt sie.
     Shell(crate::shell::ShellSpec),
+    /// Fläche versetzen (TP 13 Etappe 2).
+    OffsetFaces(crate::face_edit::OffsetFacesSpec),
+    /// Fläche ersetzen (TP 13 Etappe 2).
+    ReplaceFaces(crate::face_edit::ReplaceFacesSpec),
     /// Eingelesenes Netz („Netz-Körper“, Spec §6, Plan P10): Verweis in die Netztabelle des
     /// Dokuments und Lage (erst skalieren, dann drehen, dann verschieben). Erzeugt keinen
     /// Kernel-Körper.
@@ -701,6 +705,8 @@ impl FeatureKind {
             FeatureKind::Move { .. } => tr!("feature-label-move"),
             FeatureKind::Verrunden { art, .. } => art.label(),
             FeatureKind::Shell(_) => tr!("feature-label-shell"),
+            FeatureKind::OffsetFaces(_) => tr!("feature-label-offset-faces"),
+            FeatureKind::ReplaceFaces(_) => tr!("feature-label-replace-faces"),
             FeatureKind::MeshBody { .. } => tr!("feature-label-mesh"),
             FeatureKind::StepBody { .. } => tr!("feature-label-step"),
             FeatureKind::Plane(_) => tr!("feature-label-plane"),
@@ -771,6 +777,8 @@ impl FeatureKind {
                 d
             }
             FeatureKind::Shell(s) => s.dependencies(),
+            FeatureKind::OffsetFaces(s) => crate::face_edit::pick_dependencies(&s.picks),
+            FeatureKind::ReplaceFaces(s) => s.dependencies(),
             FeatureKind::Plane(p) => p.dependencies(),
             FeatureKind::Axis(a) => a.dependencies(),
             FeatureKind::Point(p) => p.dependencies(),
@@ -827,6 +835,8 @@ impl FeatureKind {
             FeatureKind::Boolean { target, tool, .. } => vec![*target, *tool],
             FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![*body],
             FeatureKind::Shell(s) => s.bodies(),
+            FeatureKind::OffsetFaces(s) => crate::face_edit::pick_bodies(&s.picks),
+            FeatureKind::ReplaceFaces(s) => crate::face_edit::pick_bodies(&s.picks),
             FeatureKind::Sketch(_)
             | FeatureKind::Box { .. }
             | FeatureKind::Cylinder { .. }
@@ -849,7 +859,10 @@ impl FeatureKind {
     /// verrechnet ihre Werkzeuge mit vorhandenen Körpern und ersetzt diese. Ebenso die Schale:
     /// Auch sie hat einen Platz je beteiligtem Körper und feste Kennungen für weitere Stücke.
     pub fn combines_bodies(&self) -> bool {
-        matches!(self, FeatureKind::Shell(_)) || self.combine_data().is_some()
+        matches!(
+            self,
+            FeatureKind::Shell(_) | FeatureKind::OffsetFaces(_) | FeatureKind::ReplaceFaces(_)
+        ) || self.combine_data().is_some()
     }
 
     /// Operation und Beteiligte einer Extrusion oder eines Drehens mit Operation ≠ „Neuer

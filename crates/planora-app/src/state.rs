@@ -13,6 +13,7 @@ use planora_feature::{
     ParamEdit, ParamId, ProfileSel, RestoreKind, RevolveDirection, RevolveExtent, RevolveOptions,
     SketchFeature, SketchPlane, StepShape, UcsPart, mesh_locked,
 };
+use planora_feature::{OffsetFacesSpec, ReplaceFacesSpec};
 use planora_i18n::tr;
 use planora_kernel::boolean::BoolOp;
 use planora_kernel::bounds::{ExactBounds, exact_bounds};
@@ -2880,11 +2881,17 @@ impl AppState {
     }
 
     /// Wo der Marker beim Bearbeiten von `step` (Platz `idx`) steht: hinter dem Schritt, bei der
-    /// Schale davor. Sie hat ihre gewählten Flächen entfernt; nur am Körper davor sind sie zu
-    /// sehen und zu wählen (wie Fusion).
+    /// Schale, der versetzten und der ersetzten Fläche davor. Die gewählten Flächen sind im
+    /// Ergebnis weg oder woanders; nur am Körper davor sind sie zu sehen und zu wählen (wie
+    /// Fusion).
     fn edit_position(&self, step: FeatureId, idx: usize) -> usize {
-        let shell = self.document.feature(step).map(|f| &f.kind);
-        if matches!(shell, Some(FeatureKind::Shell(_))) {
+        let kind = self.document.feature(step).map(|f| &f.kind);
+        if matches!(
+            kind,
+            Some(
+                FeatureKind::Shell(_) | FeatureKind::OffsetFaces(_) | FeatureKind::ReplaceFaces(_)
+            )
+        ) {
             idx
         } else {
             idx + 1
@@ -9352,12 +9359,17 @@ pub fn relink_pick_filter(family: &CopySource) -> PickFilter {
 
 /// Der Körper, den ein Feature fortführt (sein Ergebnis ist für den Nutzer „derselbe Körper“):
 /// Verschieben, Verrunden/Fase, bei Booleschen Operationen das Ziel.
-/// Schale: jeder ihrer Körper. Platz im Ergebnis = Platz in der Liste.
+/// Schale, Fläche versetzen und ersetzen: jeder ihrer Körper. Platz im Ergebnis = Platz in der
+/// Liste.
 fn carried_bodies(kind: &FeatureKind) -> Vec<BodyRef> {
     match kind {
         FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![*body],
         FeatureKind::Boolean { target, .. } => vec![*target],
         FeatureKind::Shell(s) => s.bodies(),
+        FeatureKind::OffsetFaces(OffsetFacesSpec { picks, .. })
+        | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
+            picks.iter().map(|p| p.body).collect()
+        }
         _ => Vec::new(),
     }
 }

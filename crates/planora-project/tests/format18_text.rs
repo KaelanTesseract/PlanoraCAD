@@ -131,7 +131,7 @@ fn edited(f: impl FnOnce(&mut serde_json::Value)) -> String {
 
 #[test]
 fn format_version_is_18() {
-    assert_eq!(FORMAT_VERSION, 44);
+    assert_eq!(FORMAT_VERSION, 45);
 }
 
 #[test]
@@ -330,9 +330,9 @@ fn format_17_file_with_text_rejected() {
 
 #[test]
 fn format_28_is_too_new() {
-    let text = encoded().replacen("\"format\": 18", "\"format\": 45", 1);
+    let text = encoded().replacen("\"format\": 18", "\"format\": 46", 1);
     let e = decode_version(&text, "x.json").unwrap_err();
-    assert!(matches!(e, ProjectError::TooNew { found: 45, .. }), "{e:?}");
+    assert!(matches!(e, ProjectError::TooNew { found: 46, .. }), "{e:?}");
 }
 
 /// Verdirbt den ersten Texteintrag einer Datei.
