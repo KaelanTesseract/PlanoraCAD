@@ -1861,7 +1861,7 @@ Entwurf: `docs/superpowers/specs/2026-10-24-tastenkuerzel-design.md` (mit Nachtr
 Hat Fusion für eine neue Funktion ein Kürzel, gilt: **Taste eintragen, sobald die Funktion gebaut wird.** Bis dahin steht sie nur in der folgenden Liste.
 
 ### Fusion-Kürzel ohne Funktion (nicht belegt, Grund: Funktion fehlt)
-- Modell: M Verschieben (kein Verschieben-Werkzeug, nur Positionsfelder), H Bohrung, Q Drücken/Ziehen, Strg+B Alles neu berechnen, 1 / 2 / 3 Auswahlarten.
+- Modell: M Verschieben (kein Verschieben-Werkzeug, nur Positionsfelder), H Bohrung, Strg+B Alles neu berechnen, 1 / 2 / 3 Auswahlarten.
 - Überall: Strg+C / Strg+X / Strg+V (Kopieren, Ausschneiden, Einfügen), Strg+Umschalt+S (Wiederherstellungs-Sicherung).
 - Skizze: D Bemaßung. (T Stutzen ist seit Skizzen 1 belegt. Skizzen 4 belegt O Versatz, F Skizzenrundung und M Verschieben/Kopieren im Bereich Skizze; M im Modellbereich bleibt ohne Funktion, siehe oben. Der Skizzenmaßstab hat keine Taste.)
 - Zeichnung: C Mittelpunktmarke, M Verschieben, P Projizierte Ansicht, T Text.
@@ -5006,7 +5006,7 @@ Kennzeichnung je Punkt: „gemessen, Quelle: Fusion-Messung 2026-12-21“ oder �
 
 ### Abschluss Etappe 3 (Task 16): Lücken gegen Fusion in einem Blick
 - **Haken „Komponenten“ fehlt** in „Nach Name wählen“ (gemessen, Quelle: Fusion-Messung 2026-12-21: dort ist „Komponenten“ an, „Körper“ aus). Komponenten gibt es hier erst mit TP 17/18; „Körper“ ist darum von Anfang an gesetzt (siehe „Nach Name wählen“).
-- **Graue Plätze im Rad:** „Drücken/Ziehen“ und „Verschieben/Kopieren“ stehen im Modell grau, bis es die Befehle gibt (TP 9); „Bohrung“ ist seit TP 11 aktiv; „Verschieben/Kopieren“ ist in der Skizze das vorhandene Skizzenwerkzeug und dort frei. Die Plätze bleiben wie in Fusion belegt (gemessen, Quelle: Fusion-Messung 2026-12-21).
+- **Graue Plätze im Rad:** „Verschieben/Kopieren“ steht im Modell grau, bis es den Befehl gibt (TP 9); „Drücken/Ziehen“ ist seit TP 13 Etappe 2 frei, „Bohrung“ seit TP 11; „Verschieben/Kopieren“ ist in der Skizze das vorhandene Skizzenwerkzeug und dort frei. Die Plätze bleiben wie in Fusion belegt (gemessen, Quelle: Fusion-Messung 2026-12-21).
 - **Einzelne Profile** gibt es als Auswahlart noch nicht (seit Etappe 1, „Objektart fehlt“). Sie bleiben in der Profilwahl der Fenster klickbar; sonst steht für sie die Skizze, und die Menüs „In Browser/Fenster/Zeitachse suchen“ nehmen die Skizze als Ziel (nicht gemessen, Prüfpunkt Handtest).
 - **Stellen mit [Abgleich] (Spec) sind nicht gegen Fusion geprüft:** Rechtsklick auf leerem Grund lässt die Auswahl stehen; Anheften und Lösen in der Befehlsbox; die Feldnamen der Auswahlwerkzeuge („Umgrenzung“, „Ausgangsfläche“, „Aktualisieren“ u. a.); Lage und Vorgaben der Begrenzungsform in „Nach Begrenzung auswählen“. Alle: nicht gemessen, Prüfpunkt Handtest.
 - **„In Zeitachse suchen“ mit sehr vielen gewählten Körpern dauert lange:** Die Ausführung braucht bei etwa 1000 gewählten Körpern rund 10 s. Es ist ein einmaliger Befehl, keine Rechnung je Bild. Die Sperre im Menü ist schnell, seit sie über `has_timeline_step` entscheidet. Kein Umbau vorgesehen (nicht gemessen, Prüfpunkt Handtest).
@@ -5146,6 +5146,9 @@ offen, genähert oder nicht gemessen ist.
 - **Senkmaße für Sechskantschrauben** fehlen noch für einige metrische Größen und für Zoll (siehe
   „Durchgangslöcher und Senkmaße“). Fusion zeigt nur Größen, die feste Maße haben. Auch bei der
   Zylinderschraube zeigen wir Größen ohne Senkmaß (M1, M7), Fusion beginnt bei M1,4.
+- **Bohrung und „Fläche versetzen“/„Drücken/Ziehen“ (TP 13):** An Wand, Boden oder Senkung einer Bohrung entsteht immer
+  ein neuer Schritt; die Bohrung selbst ändert sich nicht. Ob Fusion hier die Bohrung bearbeitet, ist nicht gemessen.
+  Versetzt man die Wand einer Gewindebohrung, bleibt die Gewindelinie auf dem alten Durchmesser stehen.
 - **Größe M2,3** fehlt in der Bibliothek. Fusion schlägt sie bei Ø 1,875 vor, wir die nächste vorhandene.
 
 **Fenster, nicht in Fusion gemessen** (Claudes Festlegungen, von Dennis prüfbar):
@@ -5271,11 +5274,7 @@ Stand: 2026-12-23. Spec: `specs/2026-12-23-tp13-direkt-aendern-design.md`, Plan:
 ### Lücken gegen Fusion
 - **Freiformflächen** (NURBS, etwa aus STEP) werden mit Meldung abgelehnt; Fusion kann sie aushöhlen. Ein genähertes Versetzen ist eine eigene Aufgabe (frühestens nach Etappe 2).
 - **„Abgerundet“** nur an geraden Kanten und Kreiskanten; sonst Meldung mit Hinweis auf „Scharfkantig“.
-- **Sackbohrung mit Spitze:** „Scharfkantig“ nach innen (auch „Beide“) scheitert an Zylinder und Kegel dieser Tasche
-  mit „Das Ergebnis ist nicht geschlossen“. Geprüft mit Spitze 118° und 90° und Dicken von 0,5 bis 3 mm. Schon vor TP 11
-  so, mit „Bohrung“ aber alltäglich. Ausweg: „Abgerundet“, flacher Boden, „Alle“ oder „Außen“. Ursache im Kernel
-  (`face_ops`) noch offen; Meldung und Sollwert stehen im Test
-  `hole_shell::sharp_shell_around_a_blind_hole_with_a_tip`.
+- **Sackbohrung mit Spitze:** erledigt mit TP 13 Etappe 2 (`skin.rs`, `beyond_tip`): „Scharfkantig“ nach innen gelingt.
 - **Sehr flache Bögen:** erledigt am 2026-12-23. Dünne Wände an Kreis- und Ellipsenbögen (geprüft mit R 1000, 0,2 bis 2 mm) scheiterten an der Booleschen Differenz (`NotClosed`), weil die Randpolygone neben dem Bogen lagen. Freiformkurven und -flächen sind unverändert.
 - **Tangentiale Berührung** gekrümmter Flächen, die keine Nachbarn sind, lehnt der Kernel wie bisher ab.
 - **Körper nachträglich in eine Schale aufnehmen:** erledigt am 2026-12-23, ebenso für „Extrudieren“, „Drehen“ und „Bohrung“ (`Document::recompute_and_rewire`): Spätere Schritte an diesem Körper bleiben heil, auch beim Herausnehmen. Das Schalenfenster zeigt vor dem Übernehmen keine Zahl der betroffenen Schritte, anders als „Extrudieren“.
@@ -5289,3 +5288,34 @@ Stand: 2026-12-23. Spec: `specs/2026-12-23-tp13-direkt-aendern-design.md`, Plan:
 ### Festlegungen ohne Messung (Claudes Entscheidungen, von Dennis prüfbar)
 - Beim Bearbeiten steht der Zeitmarker vor der Schale; nur dort sind die geöffneten Flächen zu sehen und zu wählen.
 - Eine Dicke 0 in der Datei (etwa aus einer Formel) ist ein Fehler am Schritt, kein Ladefehler.
+
+## TP 13 Etappe 2 – Flächen versetzen, ersetzen, Drücken/Ziehen (Zweig `feature/tp13-direkt`)
+
+Stand: 2026-12-24. Plan: `plans/2026-12-24-tp13-etappe2-flaechen.md`, Messwerte: Spec §9.
+
+### Bewusst anders als Fusion (mit dem Plan freigegeben)
+- Zwei Rundungen, die nach dem Versetzen nicht mehr nebeneinander passen (N1 −32, N19 +8): Fehler statt einer Form, deren Regel sich nicht ableiten lässt.
+- Zapfendeckel ganz durch den Körper geschoben (N4 −35): Durchgangsloch; Fusion lässt den Zapfen verschwinden.
+- Fläche berührt eine andere genau längs einer Linie (N18 −6, W8 +3): Fehler. 0,01 mm daneben geht es.
+- Kegeldeckel genau bis zur Spitze (N16 +10): Kegel mit Spitze; Fusion meldet einen Fehler, baut die Form bei +12 aber selbst.
+
+### Lücken gegen Fusion
+- **„Flächen verschieben“:** Der Kernel kann es, Schritt und Fenstereintrag fehlen. Sie kommen, sobald TP 9 (Verschieben/Kopieren) in `master` ist, denn die Bewegung (`Motion`) soll es nur einmal geben.
+- **Freiform** irgendwo am Körper wird abgelehnt, wie bei der Schale.
+- **Rundung oder Fase um eine gekippte Bohrung:** Meldung; die Fläche wäre weder Torus noch Kegel.
+- **Fenster „Drücken/Ziehen“ ohne Auswahl:** Ein Klick in eine Profilfläche wählt das Profil (seit dem Handtest vom 24.12.2026). Über einer Körperfläche gilt das nur für Profile, die auf ihr liegen und noch keinen Schritt haben, weil fertige Skizzen hier sichtbar bleiben (Fusion blendet sie aus). Das Profil unter dem Zeiger wird noch nicht hervorgehoben.
+- **Radius an einer Rundung:** kein Pfeil in der Ansicht, nur das Zahlenfeld.
+- **Vorschau** rechnet Schritte, die an Körpern hinter der geänderten Extrusion hängen, mit den alten Bezügen; das Übernehmen hängt sie um. Ändert sich die Zahl der Körper, kann beides kurz abweichen.
+
+### Nachzumessen in Fusion
+- „Automatisch“ bei Fasen und bei Extrusionen „Symmetrisch“ und „Zwei Seiten“: Hier entsteht ein neuer Versatz.
+- „Automatisch“ an einer schon versetzten oder ersetzten Fläche: Hier entsteht ein weiterer Versatz.
+- Oberseite mit einer Tasche durch eine Ebene unterhalb des Taschenbodens ersetzen.
+- Schräg gekippte Bohrung ab etwa 8,9 Grad an schrägen Nachbarn.
+- Verbundener Zapfen, dessen Extrusionsabstand mit Q negativ wird: Hier verschwindet der Zapfen ohne Meldung, es entsteht keine Tasche, und an der Oberseite bleiben zusätzliche Teilflächen.
+
+### Kleinigkeiten aus der Gesamtprüfung (2026-12-24)
+- „Fläche ersetzen“ weist eine Zielfläche am selben Körper nur beim Wählen des Ziels ab. Wird danach eine Quellfläche an diesem Körper gewählt, kommt erst „Die Zielfläche ist zu klein“.
+- Q ohne Auswahl, dann Klick auf einen Netzkörper: „Fläche versetzen“ öffnet sich mit leerer Wahl, ohne den Hinweis zu Netzkörpern (nur gelesen, nicht nachgestellt).
+- „Drücken/Ziehen“, „Fläche versetzen“ und „Fläche ersetzen“ haben keinen Knopf in der Werkzeugleiste und keinen Eintrag in der Rechtsklick-Liste einer Fläche. Das Rad hat „Drücken/Ziehen“.
+- Kein Test für einen schnellen Griffzug über den Punkt, an dem eine Tasche zum Zapfen wird.

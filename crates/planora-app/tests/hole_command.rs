@@ -436,11 +436,10 @@ fn the_wheel_slot_is_active() {
     rig.settle();
     let m = rig.st().marking.clone().expect("Rad offen");
     assert_eq!(m.grey_reason(Slot::Hole), None);
-    // Die übrigen Platzhalter bleiben grau.
+    assert_eq!(m.grey_reason(Slot::PressPull), None);
+    // Der letzte Platzhalter bleibt grau.
     let later = tr!("catalog-not-yet");
-    for s in [Slot::PressPull, Slot::MoveCopy] {
-        assert_eq!(m.grey_reason(s), Some(later.as_str()), "{s:?}");
-    }
+    assert_eq!(m.grey_reason(Slot::MoveCopy), Some(later.as_str()));
 }
 
 // ---- Wiederholen ----------------------------------------------------------------------------

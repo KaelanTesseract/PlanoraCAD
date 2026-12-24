@@ -52,7 +52,7 @@ fn create_save_and_load_back_versions() {
     assert_eq!(count(&st.load_version(3).unwrap()), 3);
 }
 
-/// Eine Bohrung (Dateiformat 45, TP 11) kommt über Version, Zwischenspeicher und ein neues
+/// Eine Bohrung (Dateiformat 46, TP 11) kommt über Version, Zwischenspeicher und ein neues
 /// Dokument unverändert zurück.
 #[test]
 fn a_document_with_a_hole_is_saved_and_loads_back() {
@@ -328,22 +328,22 @@ fn newer_files_with_changed_structure_report_too_new() {
     st.write_autosave(Some(1), &snap(2)).unwrap();
     std::fs::write(
         p.join(".autosave.json"),
-        r#"{"format": 46,"basiert_auf":{"neu":1}}"#,
+        r#"{"format": 47,"basiert_auf":{"neu":1}}"#,
     )
     .unwrap();
     assert!(matches!(
         st.read_autosave(),
-        Err(ProjectError::TooNew { found: 46, .. })
+        Err(ProjectError::TooNew { found: 47, .. })
     ));
     drop(st);
     std::fs::write(
         p.join("dokument.json"),
-        r#"{"format": 46,"versionen":{"neu":true}}"#,
+        r#"{"format": 47,"versionen":{"neu":true}}"#,
     )
     .unwrap();
     assert!(matches!(
         peek(&p),
-        Err(ProjectError::TooNew { found: 46, .. })
+        Err(ProjectError::TooNew { found: 47, .. })
     ));
     assert!(matches!(
         DocStore::open(&p, LockMode::Acquire),

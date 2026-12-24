@@ -220,6 +220,8 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
             // Die Punkte der variablen Rundung bleiben ohne Formeln (Spec §4a.2).
             BlendArt::RundungVariabel { .. } => Vec::new(),
         },
+        FeatureKind::OffsetFaces(_) => vec![Abstand],
+        FeatureKind::ReplaceFaces(_) => Vec::new(),
         // Nur die Dicken, die in dieser Richtung gelten (wie im Fenster).
         FeatureKind::Shell(s) => {
             let mut keys = Vec::new();
@@ -446,6 +448,10 @@ macro_rules! field_table {
                 Massstab => Some($($r)+ *scale),
                 _ => None,
             },
+            FeatureKind::OffsetFaces(s) => match $key {
+                Abstand => Some($($r)+ s.distance),
+                _ => None,
+            },
             FeatureKind::Shell(s) => match $key {
                 InnereDicke => Some($($r)+ s.inside),
                 AeussereDicke => Some($($r)+ s.outside),
@@ -619,6 +625,7 @@ fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Opt
     // Konstruktionsebenen: Abstand mit jedem Vorzeichen (andere Seite der Basis), Winkel ohne
     // Grenzen (Skizzen 6, wie Fusion); die Bereichsprüfung macht die Berechnung.
     // Drehen: Winkel mit Vorzeichen bis ±360° (die Berechnung prüft den Bereich).
+    // Fläche versetzen: negativ = in den Körper hinein; 0 weist die Berechnung ab.
     // Punkt entlang Pfad: wie die Ebene entlang Pfad (auch vor dem Anfang, gerade verlängert).
     if matches!(
         kind,
@@ -626,6 +633,7 @@ fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Opt
             | FeatureKind::Point(_)
             | FeatureKind::Ucs(_)
             | FeatureKind::Revolve { .. }
+            | FeatureKind::OffsetFaces(_)
     ) {
         return None;
     }

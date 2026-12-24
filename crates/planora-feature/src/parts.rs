@@ -45,7 +45,9 @@ impl Document {
                     FeatureKind::Extrude { .. }
                     | FeatureKind::Revolve { .. }
                     | FeatureKind::Hole(_)
-                    | FeatureKind::Shell(_),
+                    | FeatureKind::Shell(_)
+                    | FeatureKind::OffsetFaces(_)
+                    | FeatureKind::ReplaceFaces(_),
                 ) => match self.owner_of(r) {
                     Some(crate::combine::Owner::Participant(p)) => r = p,
                     _ => break,
@@ -87,7 +89,9 @@ impl Document {
                     FeatureKind::Extrude { .. }
                     | FeatureKind::Revolve { .. }
                     | FeatureKind::Hole(_)
-                    | FeatureKind::Shell(_),
+                    | FeatureKind::Shell(_)
+                    | FeatureKind::OffsetFaces(_)
+                    | FeatureKind::ReplaceFaces(_),
                 ) => match self.owner_of(r) {
                     Some(crate::combine::Owner::Participant(p)) => r = p,
                     Some(crate::combine::Owner::Piece(key)) => return key,

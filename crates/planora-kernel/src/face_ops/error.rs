@@ -16,6 +16,14 @@ pub enum FaceOpError {
     TooThick,
     /// Der Körper hat schon einen geschlossenen Hohlraum.
     Cavity,
+    /// Von dem Körper bleibt nichts übrig.
+    Vanished,
+    /// Eine Rundung neben der Fläche hat an der neuen Lage keinen Platz mehr.
+    RoundTooBig,
+    /// Die Zielfläche schneidet die Nachbarn nicht, oder die Fläche geht glatt in sie über.
+    SmoothNeighbour,
+    /// Die neue Fläche ragt über die Zielfläche hinaus.
+    TargetTooSmall,
     Unsupported(String),
     Boolean(BooleanError),
     Cancelled,
@@ -37,6 +45,10 @@ impl fmt::Display for FaceOpError {
             FaceOpError::RoundEdge => tr!("kernel-face-op-round-edge"),
             FaceOpError::TooThick => tr!("kernel-face-op-too-thick"),
             FaceOpError::Cavity => tr!("kernel-face-op-cavity"),
+            FaceOpError::Vanished => tr!("kernel-face-op-vanished"),
+            FaceOpError::RoundTooBig => tr!("kernel-face-op-round-too-big"),
+            FaceOpError::SmoothNeighbour => tr!("kernel-face-op-smooth-neighbour"),
+            FaceOpError::TargetTooSmall => tr!("kernel-face-op-target-too-small"),
             FaceOpError::Unsupported(msg) => msg.clone(),
             FaceOpError::Boolean(e) => e.to_string(),
             FaceOpError::Cancelled => BooleanError::Cancelled.to_string(),

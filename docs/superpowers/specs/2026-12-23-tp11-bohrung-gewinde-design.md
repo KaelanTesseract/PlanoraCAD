@@ -243,8 +243,8 @@ vertretbarem Aufwand, entscheidet Dennis neu. Den Entwurf dafür schreibt Etappe
 
 ## 10. Datei
 
-Format 45, nur wenn das Dokument eine Bohrung enthält. 44 ist die Schale (TP 13); beides zusammen
-ergibt 45. Alte Dateien bleiben bytegleich. Etappe 2 und 3 nehmen die dann nächste freie Nummer. Eine unbekannte Gewindebezeichnung ist kein Ladefehler, weil die Maße mitgespeichert sind.
+Format 46, nur wenn das Dokument eine Bohrung enthält. 44 ist die Schale, 45 sind versetzte und
+ersetzte Flächen (beide TP 13); zusammen mit einer Bohrung ergibt es 46. Alte Dateien bleiben bytegleich. Etappe 2 und 3 nehmen die dann nächste freie Nummer. Eine unbekannte Gewindebezeichnung ist kein Ladefehler, weil die Maße mitgespeichert sind.
 
 ## 11. Fehler und Randfälle
 

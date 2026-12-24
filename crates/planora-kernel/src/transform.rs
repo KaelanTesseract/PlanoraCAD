@@ -62,7 +62,7 @@ impl Solid {
 /// Freiformkurven behalten ihren Parameter (die Kontrollpunkte werden abgebildet); die Prüfung
 /// läuft erneut (etwa Koordinatengrenze nach starker Skalierung). Beim Vergrößern verlieren
 /// exakte Quadrik-Schnittkurven ihr Kennzeichen (siehe unten).
-fn transform_curve(
+pub(crate) fn transform_curve(
     c: &Curve,
     t0: f64,
     t1: f64,

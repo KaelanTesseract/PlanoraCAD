@@ -13,6 +13,7 @@ use planora_feature::{
     ParamEdit, ParamId, ProfileSel, RestoreKind, RevolveDirection, RevolveExtent, RevolveOptions,
     SketchFeature, SketchPlane, StepShape, UcsPart, mesh_locked,
 };
+use planora_feature::{OffsetFacesSpec, ReplaceFacesSpec};
 use planora_i18n::tr;
 use planora_kernel::boolean::BoolOp;
 use planora_kernel::bounds::{ExactBounds, exact_bounds};
@@ -562,6 +563,10 @@ pub struct AppState {
     pub ucs_grip: Option<crate::ucs_grip::UcsGrip>,
     /// Vorschau der Extrusion im Hintergrund ([`crate::extrude_preview`]).
     pub extrude_preview: Option<crate::extrude_preview::ExtrudePreview>,
+    /// Das Fenster „Drücken/Ziehen“ hat seine Wahl: Das nächste Bild öffnet das passende Fenster.
+    pub press_pull_picked: bool,
+    /// Im Fenster „Drücken/Ziehen“ angeklicktes Profil einer Skizze.
+    pub press_pull_profile: Option<ProfileHover>,
     /// Letzter Klick auf ein Feature im Browser mit fortlaufender Nummer (auch derselbe Eintrag
     /// zählt erneut): Das Fenster „Extrudieren“ nimmt eine so gewählte Skizze ganz.
     pub browser_select: Option<(u64, FeatureId)>,
@@ -1779,6 +1784,8 @@ impl AppState {
             hole_last: Default::default(),
             ucs_grip: None,
             extrude_preview: None,
+            press_pull_picked: false,
+            press_pull_profile: None,
             browser_select: None,
             measure_pick: None,
             measure_view: None,
@@ -2159,16 +2166,7 @@ impl AppState {
 
     /// Ist der Körper mit dem Schlüssel `k` ausgeblendet? `folder`: zählt der Ordner „Körper“ mit?
     fn key_hidden(&self, k: &planora_drawing::BodyKey, folder: bool) -> bool {
-        let v = self.document.visibility();
-        if let Some(iso) = &v.isolation {
-            if iso.isolated.contains(k) {
-                return false;
-            }
-            if iso.hidden_bodies.contains(k) {
-                return true;
-            }
-        }
-        (folder && v.folders.bodies) || v.bodies.contains(k)
+        body_key_hidden(&self.document, k, folder)
     }
 
     /// Ersetzt die Vorschau des Fensters „Extrudieren“ den Körper `j` (beteiligter Körper bzw.
@@ -2904,11 +2902,17 @@ impl AppState {
     }
 
     /// Wo der Marker beim Bearbeiten von `step` (Platz `idx`) steht: hinter dem Schritt, bei der
-    /// Schale davor. Sie hat ihre gewählten Flächen entfernt; nur am Körper davor sind sie zu
-    /// sehen und zu wählen (wie Fusion).
+    /// Schale, der versetzten und der ersetzten Fläche davor. Die gewählten Flächen sind im
+    /// Ergebnis weg oder woanders; nur am Körper davor sind sie zu sehen und zu wählen (wie
+    /// Fusion).
     fn edit_position(&self, step: FeatureId, idx: usize) -> usize {
-        let shell = self.document.feature(step).map(|f| &f.kind);
-        if matches!(shell, Some(FeatureKind::Shell(_))) {
+        let kind = self.document.feature(step).map(|f| &f.kind);
+        if matches!(
+            kind,
+            Some(
+                FeatureKind::Shell(_) | FeatureKind::OffsetFaces(_) | FeatureKind::ReplaceFaces(_)
+            )
+        ) {
             idx
         } else {
             idx + 1
@@ -9278,6 +9282,19 @@ pub(crate) fn mesh_stamp(mesh: &Mesh) -> u64 {
 }
 
 /// Meldung zu einem Feature, das nicht berechnet werden konnte.
+pub(crate) fn body_key_hidden(doc: &Document, k: &planora_drawing::BodyKey, folder: bool) -> bool {
+    let v = doc.visibility();
+    if let Some(iso) = &v.isolation {
+        if iso.isolated.contains(k) {
+            return false;
+        }
+        if iso.hidden_bodies.contains(k) {
+            return true;
+        }
+    }
+    (folder && v.folders.bodies) || v.bodies.contains(k)
+}
+
 pub(crate) fn status_message(status: Option<FeatureStatus>) -> String {
     match status {
         Some(FeatureStatus::Error(e) | FeatureStatus::Skipped(e)) => e,
@@ -9380,12 +9397,17 @@ pub fn relink_pick_filter(family: &CopySource) -> PickFilter {
 
 /// Der Körper, den ein Feature fortführt (sein Ergebnis ist für den Nutzer „derselbe Körper“):
 /// Verschieben, Verrunden/Fase, bei Booleschen Operationen das Ziel.
-/// Schale: jeder ihrer Körper. Platz im Ergebnis = Platz in der Liste.
+/// Schale, Fläche versetzen und ersetzen: jeder ihrer Körper. Platz im Ergebnis = Platz in der
+/// Liste.
 fn carried_bodies(kind: &FeatureKind) -> Vec<BodyRef> {
     match kind {
         FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![*body],
         FeatureKind::Boolean { target, .. } => vec![*target],
         FeatureKind::Shell(s) => s.bodies(),
+        FeatureKind::OffsetFaces(OffsetFacesSpec { picks, .. })
+        | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
+            picks.iter().map(|p| p.body).collect()
+        }
         _ => Vec::new(),
     }
 }

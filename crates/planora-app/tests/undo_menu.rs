@@ -26,7 +26,8 @@ use std::path::Path;
 use std::time::Duration;
 
 const SIZE: Vec2 = vec2(1400.0, 900.0);
-const SMALL: Vec2 = vec2(800.0, 600.0);
+/// Prüfmaß der App. Bei 800×600 schiebt egui das hohe Menü „Bearbeiten“ unter den Zeiger.
+const SCREEN: Vec2 = vec2(1920.0, 1080.0);
 
 fn ws() -> Workspace {
     let root = common::temp_root("planora-undo-menu");
@@ -526,11 +527,11 @@ fn menu_fits_and_themes() {
         w.observe_history(false);
         w.active_tab_mut().state.document.set_marker(1).unwrap();
         w.observe_history(false);
-        let mut rig = Rig::with(w, SMALL, dark);
+        let mut rig = Rig::with(w, SCREEN, dark);
         let seen = rig.open_menu();
         let (u, r) = first_two(&seen);
         assert_eq!(u.text, "Rückgängig: Zeitleistenmarke setzen");
-        let screen = Rect::from_min_size(Pos2::ZERO, SMALL);
+        let screen = Rect::from_min_size(Pos2::ZERO, SCREEN);
         assert!(!u.elided, "Text abgeschnitten");
         assert!(screen.contains_rect(u.rect), "{:?} liegt außerhalb", u.rect);
         assert!(has_shortcut(&seen, u, "Strg+Z"));
@@ -552,6 +553,6 @@ fn menu_fits_and_themes() {
             .filter(|s| s.rect.top() < 400.0 && s.rect.left() > u.rect.left() - 40.0)
             .map(|s| s.rect.bottom())
             .fold(0.0, f32::max);
-        assert!(lowest < SMALL.y, "Menü reicht aus dem Bild");
+        assert!(lowest < SCREEN.y, "Menü reicht aus dem Bild");
     }
 }

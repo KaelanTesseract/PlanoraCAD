@@ -457,7 +457,9 @@ impl Document {
             | FeatureKind::Move { .. }
             | FeatureKind::Verrunden { .. }
             | FeatureKind::Hole(_)
-            | FeatureKind::Shell(_) => true,
+            | FeatureKind::Shell(_)
+            | FeatureKind::OffsetFaces(_)
+            | FeatureKind::ReplaceFaces(_) => true,
             FeatureKind::Sketch(s) => {
                 matches!(s.plane, SketchPlane::OnFace(_)) || !s.copies.is_empty()
             }

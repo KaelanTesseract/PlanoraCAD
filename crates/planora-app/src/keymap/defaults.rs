@@ -221,6 +221,10 @@ action_table! {
     Chamfer, "modell.fase", "action-chamfer", Model, [];
     /// Fusion „Schale“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
     Shell, "modell.schale", "action-shell", Model, [];
+    /// Fusion „Fläche versetzen“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
+    OffsetFace, "modell.flaeche_versetzen", "action-offset-face", Model, [];
+    /// Fusion „Fläche ersetzen“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
+    ReplaceFace, "modell.flaeche_ersetzen", "action-replace-face", Model, [];
     /// Boolesche Operation „Vereinigen“ (Fenster wie im Menü).
     BooleanUnion, "modell.vereinigen", "action-boolean-union", Model, [];
     /// Boolesche Operation „Abziehen“.
@@ -233,8 +237,8 @@ action_table! {
     ImportMesh, "datei.netz_importieren", "action-import-mesh", Model, [];
     /// „STEP importieren“ (Datei).
     ImportStep, "datei.step_importieren", "action-import-step", Model, [];
-    /// Fusion „Drücken/Ziehen“; kommt mit einem späteren Teilprojekt.
-    PressPull, "modell.druecken_ziehen", "action-press-pull", Model, [];
+    /// Fusion „Drücken/Ziehen“ (TP 13).
+    PressPull, "modell.druecken_ziehen", "action-press-pull", Model, [key(Key::Q)];
     /// Fenster „Bohrung“ (wie „Erzeugen → Bohrung …“), in Fusion H.
     Hole, "modell.bohrung", "action-hole", Model, [key(Key::H)];
     /// Fusion „Verschieben/Kopieren“ im Modell; kommt mit einem späteren Teilprojekt. In der
@@ -653,6 +657,9 @@ impl Action {
                 | Action::Fillet
                 | Action::Chamfer
                 | Action::Shell
+                | Action::PressPull
+                | Action::OffsetFace
+                | Action::ReplaceFace
                 | Action::CreateSketch
                 | Action::CreateBox
                 | Action::CreateCylinder

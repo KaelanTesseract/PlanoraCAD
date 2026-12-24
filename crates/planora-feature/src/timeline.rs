@@ -3,6 +3,7 @@
 //! ([`Document::check_move`], [`Document::move_steps`], Spec Zeitleiste wie Fusion §4.4, §5.4).
 
 use crate::error::FeatureError;
+use crate::face_edit::{OffsetFacesSpec, ReplaceFacesSpec};
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, FeatureStatus};
 use crate::recompute::RecomputeReport;
 use crate::timeline_groups::{TimelineGroupId, TimelineGroups};
@@ -669,6 +670,10 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
         FeatureKind::Boolean { target, tool, .. } => vec![target, tool],
         FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![body],
         FeatureKind::Shell(s) => s.targets.iter_mut().map(|t| &mut t.body).collect(),
+        FeatureKind::OffsetFaces(OffsetFacesSpec { picks, .. })
+        | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
+            picks.iter_mut().map(|p| &mut p.body).collect()
+        }
         FeatureKind::Extrude {
             options: Some(o), ..
         } if o.op != crate::extrude_options::BodyOp::NewBody => match &mut o.participants {
@@ -707,6 +712,10 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
 pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
     match kind {
         FeatureKind::Shell(s) => s.bodies(),
+        FeatureKind::OffsetFaces(OffsetFacesSpec { picks, .. })
+        | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
+            crate::face_edit::pick_bodies(picks)
+        }
         FeatureKind::Boolean { target, tool, .. } => vec![*target, *tool],
         FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![*body],
         FeatureKind::Extrude {

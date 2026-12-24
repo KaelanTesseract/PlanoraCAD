@@ -9,12 +9,15 @@ use crate::browser::error_color;
 use crate::create_dialog::axis_candidates;
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::ExtrudeForm;
+use crate::face_edit_step;
 use crate::formula_field::{
     FieldInput, FormulaField, classify, exact_field_text, names_hint, resolve_kept, stored_text,
     value_field_text,
 };
 use crate::hole_dialog::HoleForm;
 use crate::msg::{Msg, MsgArg};
+use crate::offset_face_dialog::OffsetFaceForm;
+use crate::replace_face_dialog::ReplaceFaceForm;
 use crate::revolve_dialog::RevolveForm;
 use crate::shell_dialog::ShellForm;
 use crate::state::{AppState, MAX_COORD_MM};
@@ -55,6 +58,9 @@ pub struct FeatureDialog {
     hole: Option<Box<HoleForm>>,
     /// Das Fenster „Schale“, wenn der Dialog eine Schale bearbeitet (TP 13).
     shell: Option<Box<ShellForm>>,
+    /// Die Fenster „Fläche versetzen“ und „Fläche ersetzen“ (TP 13 Etappe 2).
+    offset_face: Option<Box<OffsetFaceForm>>,
+    replace_face: Option<Box<ReplaceFaceForm>>,
     /// Körper, die der Nutzer in diesem Dialog ausdrücklich gewählt hat (auch denselben Platz wie
     /// vorher): Beim Übernehmen entfällt deren gemerkte Kennung (Spec §6.1), ein Bezug „nicht
     /// mehr vorhanden“ meint danach den Körper an diesem Platz.
@@ -313,6 +319,8 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         | FeatureKind::Point(_)
         | FeatureKind::Ucs(_)
         | FeatureKind::Shell(_)
+        | FeatureKind::OffsetFaces(_)
+        | FeatureKind::ReplaceFaces(_)
         | FeatureKind::Canvas(_) => "edit_feature",
         FeatureKind::Hole(_) => "hole",
     }
@@ -356,6 +364,8 @@ impl FeatureDialog {
             revolve: RevolveForm::edit(state, id).map(Box::new),
             hole: HoleForm::edit(state, id).map(Box::new),
             shell: ShellForm::edit(state, id).map(Box::new),
+            offset_face: OffsetFaceForm::edit(state, id).map(Box::new),
+            replace_face: ReplaceFaceForm::edit(state, id).map(Box::new),
             repicked: Vec::new(),
         })
     }
@@ -400,6 +410,21 @@ impl FeatureDialog {
         self.shell.as_deref_mut()
     }
 
+    /// Das Fenster „Fläche versetzen“, wenn der Dialog einen solchen Schritt bearbeitet.
+    pub fn offset_face_form_mut(&mut self) -> Option<&mut OffsetFaceForm> {
+        self.offset_face.as_deref_mut()
+    }
+
+    /// Das Fenster „Fläche ersetzen“, wenn der Dialog einen solchen Schritt bearbeitet.
+    pub fn replace_face_form_mut(&mut self) -> Option<&mut ReplaceFaceForm> {
+        self.replace_face.as_deref_mut()
+    }
+
+    /// Bearbeitet der Dialog einen Schritt, der Flächen ändert?
+    pub fn edits_faces(&self) -> bool {
+        self.offset_face.is_some() || self.replace_face.is_some()
+    }
+
     /// Schließt das Fenster von außen (ein anderes Fenster mit Profilwahl öffnet): Wahlmodus,
     /// Griffe und Vorschau enden, der Marker der Bearbeitung kehrt zurück; ohne Spuren im Modell.
     pub fn close_from_outside(&self, state: &mut AppState) {
@@ -410,7 +435,10 @@ impl FeatureDialog {
     /// Wählt das Fenster in der Ansicht: Profile einer Skizze (Extrusion, Rotation), die Lage
     /// einer Bohrung oder Flächen und Körper (Schale)?
     pub fn picks_profiles(&self) -> bool {
-        self.profile_sketch().is_some() || self.hole.is_some() || self.shell.is_some()
+        self.profile_sketch().is_some()
+            || self.hole.is_some()
+            || self.shell.is_some()
+            || self.edits_faces()
     }
 
     /// Skizze der Profilwahl (Extrusion, Rotation).
@@ -803,6 +831,27 @@ impl FeatureDialog {
                 Err(form.error().or(state.message.clone()).unwrap_or_default())
             };
         }
+        if let Some(form) = &self.offset_face {
+            let mut form = (**form).clone();
+            for n in &self.numbers {
+                if let Some(key) = n.key {
+                    form.set_text(key, &n.text);
+                }
+            }
+            return if face_edit_step::run(&mut form, state) {
+                Ok(())
+            } else {
+                Err(form.error().or(state.message.clone()).unwrap_or_default())
+            };
+        }
+        if let Some(form) = &self.replace_face {
+            let mut form = (**form).clone();
+            return if face_edit_step::run(&mut form, state) {
+                Ok(())
+            } else {
+                Err(form.error().or(state.message.clone()).unwrap_or_default())
+            };
+        }
         // Eine Drehung übernimmt das Fenster „Drehen“ (mit den Texten der Felder).
         if let Some(form) = &self.revolve {
             let mut form = (**form).clone();
@@ -918,6 +967,12 @@ impl FeatureDialog {
         // Schalen bearbeitet das Fenster „Schale“ (TP 13).
         if let Some(form) = self.shell.as_mut() {
             return form.show(ctx, state);
+        }
+        if let Some(form) = self.offset_face.as_deref_mut() {
+            return face_edit_step::show(form, ctx, state);
+        }
+        if let Some(form) = self.replace_face.as_deref_mut() {
+            return face_edit_step::show(form, ctx, state);
         }
         let mut open = true;
         let (mut apply, mut cancel) = (false, false);

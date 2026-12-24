@@ -235,7 +235,7 @@ Meldungen auf GitHub sind öffentlich. Schreib deshalb nichts Privates hinein.
 - Farben und Materialien gehen beim Austausch mit anderen Programmen nicht mit.
 - Erscheinungsbilder zeigen nur Farbe und einfachen Glanz: keine Spiegelungen, keine Bildtexturen und kein Glas mit Durchsicht. Die volle Optik kommt später mit dem Rendern.
 - Zweige lassen sich nicht wieder zusammenführen.
-- Neue Versionen speichern teils in einem neueren Dateiformat. Ältere Versionen öffnen solche Dateien dann nicht. Der aktuelle Entwicklungsstand geht bis Dateiformat 45 (44: Dokumente mit einer Schale, 45: mit einer Bohrung), `0.0.2-dev.9` bis 43, `0.0.2-dev.8` nur bis 36: Eine Datei, die neue Funktionen aus dev.9 enthält (zum Beispiel Konstruktionspunkte oder Auswahlsätze), lässt sich in dev.8 nicht öffnen.
+- Neue Versionen speichern teils in einem neueren Dateiformat. Ältere Versionen öffnen solche Dateien dann nicht. Der aktuelle Entwicklungsstand geht bis Dateiformat 46 (44: Dokumente mit einer Schale, 45: mit „Fläche versetzen“ oder „Fläche ersetzen“, 46: mit einer Bohrung), `0.0.2-dev.9` bis 43, `0.0.2-dev.8` nur bis 36: Eine Datei, die neue Funktionen aus dev.9 enthält (zum Beispiel Konstruktionspunkte oder Auswahlsätze), lässt sich in dev.8 nicht öffnen.
 
 Die Grenzen jeder Funktion stehen unter [Funktionen im Detail](docs/funktionen.md).
 

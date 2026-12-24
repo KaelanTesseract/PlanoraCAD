@@ -14,6 +14,7 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 - [Bohrung](#bohrung)
 - [Rundungen und Fasen](#rundungen-und-fasen)
 - [Schale (Wandstärke)](#schale-wandstärke)
+- [Flächen direkt ändern](#flächen-direkt-ändern)
 - [Netz-Austausch (Export und Import)](#netz-austausch-export-und-import)
 - [STEP-Export (exakte Körper)](#step-export-exakte-körper)
 - [STEP-Import (exakte Körper)](#step-import-exakte-körper)
@@ -429,13 +430,12 @@ Mit „Bohrung“ setzt du Löcher in vorhandene Körper: einfach, mit Senkung, 
 - **Vorschau und Griffe:** Solange das Fenster offen ist, zeigt die Ansicht das Ergebnis samt Gewindelinien. An Pfeilen ziehst du die Tiefe (bei „Abstand“) und den Durchmesser (bei „Einfach“). In die Felder kannst du auch Formeln mit Parametern schreiben.
 - **Startwerte:** Beim ersten Mal richten sich Tiefe und Durchmesser nach dem Ausschnitt, den du siehst. Danach beginnt das Fenster mit den Werten der letzten angelegten Bohrung, in allen Tabs und bis du das Programm beendest. „Abbrechen“ merkt sich nichts.
 - **Bearbeiten:** Ein Doppelklick in der Zeitleiste oder im Baum öffnet dasselbe Fenster. Fehlt später ein Skizzenpunkt oder lässt sich ein Loch nicht schneiden, bleiben die anderen Löcher stehen, und der Schritt zeigt eine Warnung. Bleibt kein Loch übrig, ist es ein Fehler.
-- **Datei:** Ein Dokument mit einer Bohrung hat das Dateiformat 45; ältere Programmversionen können es nicht öffnen. Dokumente ohne Bohrung bleiben im alten Format. Das gilt für Windows und Ubuntu gleich.
+- **Datei:** Ein Dokument mit einer Bohrung hat das Dateiformat 46; ältere Programmversionen können es nicht öffnen. Dokumente ohne Bohrung bleiben im alten Format. Das gilt für Windows und Ubuntu gleich.
 
 **Grenzen**
 - Den Befehl „Gewinde“ für Bolzen und vorhandene Löcher, eigene Einträge in der Gewindebibliothek und modellierte Gewinde gibt es noch nicht.
 - „Bis“ geht nicht zu Ringflächen (Torus), nicht zu Freiformflächen und nicht zu Ebenen, die fast in Richtung des Lochs liegen (unter 1°).
 - Endet eine Senkung fast genau dort, wo das schräge oder runde Ziel von „Bis“ beginnt, kann die Bohrung mit einer Meldung scheitern. Dann hilft eine etwas flachere Senkung: meist genügen 0,001 mm, bei einer konischen Senkung können es einige Hundertstel sein.
-- Eine scharfkantige Schale nach innen geht nicht um ein Sackloch mit Spitze (siehe [Schale](#schale-wandstärke)).
 - Berührt die Wand eines Lochs eine vorhandene Fläche genau von innen, lehnt das Programm dieses Loch unter Umständen ab.
 - Nicht jede Schraube hat Senkmaße: Was sich nicht belegen ließ, fehlt, zum Beispiel die Senkung für Sechskantschrauben in Zoll und für einige metrische Größen wie M14 oder M18.
 
@@ -482,8 +482,30 @@ Die Schale steht in der Zeitleiste und lässt sich dort bearbeiten, unterdrücke
 - Ist die Wand so dick, dass kein Hohlraum bleibt, meldet das Programm das und ändert keinen Körper.
 - Freiformflächen (etwa aus STEP-Dateien) lassen sich noch nicht aushöhlen.
 - „Abgerundet“ geht nur an geraden Kanten und Kreiskanten.
-- Hat der Körper ein Sackloch mit Spitze (die Vorgabe bei „Bohrung“), scheitert eine scharfkantige Schale nach innen oder nach beiden Seiten: „Das Ergebnis ist nicht geschlossen“. Es geht mit „Abgerundet“, mit flachem Bohrungsboden, mit einer Bohrung ganz durch („Alle“) oder mit der Wand nach außen.
 - Ein Körper, der schon einen geschlossenen Hohlraum hat, wird abgelehnt. Ein offener lässt sich nochmals aushöhlen.
+
+## Flächen direkt ändern
+
+Diese Befehle ändern einen fertigen Körper an seinen Flächen, ohne dass du die Skizze brauchst. Sie stehen im Menü „Bearbeiten“ und in der Befehlsbox.
+
+**Drücken/Ziehen (Q)** steht auch im Markierungsmenü oben rechts. Die Auswahl entscheidet, was passiert:
+
+- **Skizze:** öffnet „Extrudieren“.
+- **Kante:** öffnet „Abrunden“.
+- **Fläche:** öffnet „Fläche versetzen“ mit dem Feld „Versatztyp“. „Automatisch“ ändert den Schritt, aus dem die Fläche stammt: an der Endfläche einer Extrusion den Abstand, an einer Rundung den Radius. Dabei entsteht kein neuer Schritt in der Zeitleiste. Gibt es keinen passenden Wert, wird die Fläche neu versetzt. „Neuer Versatz“ legt immer einen eigenen Schritt an, „Vorhandenes Element ändern“ nie.
+- **Nichts oder Verschiedenes gewählt:** Ein kleines Fenster fragt nach der Auswahl. Der erste Klick auf eine Fläche, eine Kante, ein Skizzenprofil oder eine Skizzenkurve entscheidet; eine Skizze lässt sich auch im Browser wählen.
+
+**Fläche versetzen** verschiebt Flächen um einen Abstand, positiv aus dem Körper heraus, negativ hinein. Die Nachbarn werden verlängert oder gekürzt. Bohrungen und Zapfen ändern dabei ihren Radius. Rundungen und Fasen am Rand wandern mit und behalten ihre Größe. Der Abstand lässt sich eintippen (auch als Formel) oder am Pfeil ziehen.
+
+**Fläche ersetzen** setzt die gewählten Quellflächen auf eine andere Fläche oder Ebene. Das Ziel muss den Bereich ganz überdecken. „Tangentenkette“ nimmt glatt anschließende Flächen mit.
+
+„Fläche versetzen“ und „Fläche ersetzen“ stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 45, alle anderen bleiben im bisherigen Format.
+
+**Grenzen**
+
+- Körper mit Freiformflächen (etwa aus STEP-Dateien) lassen sich so noch nicht ändern.
+- Passt eine Rundung nach dem Versetzen nicht mehr, meldet das Programm das und ändert nichts.
+- Bei Extrusionen „Symmetrisch“ oder „Zwei Seiten“ und bei Fasen ändert „Automatisch“ nicht den vorhandenen Schritt, sondern versetzt die Fläche neu.
 
 ## Netz-Austausch (Export und Import)
 
@@ -1055,7 +1077,7 @@ In der 3D-Ansicht wählst du wie in Fusion mit der linken Taste.
 - **Auswahl:** Liegt der Zeiger auf einem Element, das schon gewählt ist, bleibt die ganze Auswahl; sonst wird das Element gewählt. Auf leerem Grund bleibt die Auswahl stehen.
 - **Rechts ziehen:** Wer die rechte Taste drückt, zieht und loslässt, wählt den Befehl der Richtung, ohne zweiten Klick. Bei schnellem Zug erscheint kein Rad; hältst du länger als eine Viertelsekunde, kommt es. Nach unten ziehen ist die Linie; unten und dann weiter nach links ist „Versatz“, unten und wieder hoch ist „Skizze fertig stellen“. Ein Zug ändert die Auswahl nie.
 - **„Skizze ▾“:** Der Zeiger auf dem Platz (kurz verweilen) oder ein Klick darauf (im Zug: das Erreichen des Platzes unten) öffnet das Skizzenrad, das das erste ersetzt. Ohne offene Skizze wird zuerst „Skizze erstellen“ gestartet.
-- **Graue Plätze:** Was in der Lage nicht geht, bleibt am Platz, ist aber gedämpft; der Mauszeiger nennt den Grund. „Drücken/Ziehen“ und „Verschieben/Kopieren“ sind im Modell grau, solange es die Befehle noch nicht gibt; in der Skizze ist „Verschieben/Kopieren“ das vorhandene Skizzenwerkzeug.
+- **Graue Plätze:** Was in der Lage nicht geht, bleibt am Platz, ist aber gedämpft; der Mauszeiger nennt den Grund. „Verschieben/Kopieren“ ist im Modell grau, solange es den Befehl noch nicht gibt; in der Skizze ist „Verschieben/Kopieren“ das vorhandene Skizzenwerkzeug.
 - **Liste:** Sie bietet je nach Element (Körper, Fläche, Kante, Ecke, Skizze, Skizzenkurve, Konstruktionsgeometrie, leerer Grund) die bisherigen Einträge des Rechtsklickmenüs; es fällt keiner weg. Neu sind „In Browser suchen“, „In Fenster suchen“ und „In Zeitachse suchen“ (siehe unten), bei einer Fläche zudem „Element bearbeiten“: Es öffnet das Feature, das die Fläche angelegt hat, wie „Bearbeiten“ im Browser. OK und Abbrechen heißen in der Liste kurz „OK“ und „Abbrechen“.
 - Über dem Navigationswürfel, dem Home-Knopf und der Triade der 3D-Skizze öffnet der Rechtsklick weiter deren eigenes Menü.
 
@@ -1356,7 +1378,7 @@ Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Teilprojekt 13�
 
 ## Tastenkürzel und Maus
 
-Die Tasten sind ab Werk wie in gängigen CAD-Programmen: zum Beispiel E extrudiert, H bohrt, F rundet, V blendet einen Körper ein oder aus, Entf löscht, die Leertaste wiederholt den letzten Befehl; in der Skizze wählen L, R und C die Werkzeuge Linie, Rechteck und Kreis; in der Zeichnung setzen D ein Maß und B eine Position. Die bisherigen Kürzel für Dateien und Rückgängig gelten weiter. Nicht jeder Befehl hat eine Taste ab Werk: „Drehen“ hat wie in Fusion keine; in den Einstellungen steht er dann „ohne Belegung“, und du kannst ihm eine Taste geben.
+Die Tasten sind ab Werk wie in gängigen CAD-Programmen: zum Beispiel E extrudiert, H bohrt, F rundet, Q drückt und zieht, V blendet einen Körper ein oder aus, Entf löscht, die Leertaste wiederholt den letzten Befehl; in der Skizze wählen L, R und C die Werkzeuge Linie, Rechteck und Kreis; in der Zeichnung setzen D ein Maß und B eine Position. Die bisherigen Kürzel für Dateien und Rückgängig gelten weiter. Nicht jeder Befehl hat eine Taste ab Werk: „Drehen“ hat wie in Fusion keine; in den Einstellungen steht er dann „ohne Belegung“, und du kannst ihm eine Taste geben.
 
 - **Ändern:** Menü „Datei → Einstellungen …“, Abschnitt „Tastenkürzel“. In der Zeile „Ändern“ wählen, dann die neue Taste drücken. Ist die Taste schon vergeben, fragt das Programm, ob getauscht werden soll. „Zurücksetzen“ holt die Voreinstellung zurück.
 - **Nachschlagen:** „Ansicht → Tastenkürzel …“ öffnet eine Übersicht mit Suchfeld. Man kann nach dem Namen oder nach der Taste suchen. Eine Taste dafür kannst du in den Einstellungen vergeben. Die Taste S öffnet dagegen die Befehlsbox (siehe „Bedienung: Markierungsmenü, Befehlsbox und Auswahlwerkzeuge“).

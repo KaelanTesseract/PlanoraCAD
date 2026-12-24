@@ -3,7 +3,7 @@
 
 use planora_feature::*;
 use planora_i18n::{english, german, with_lang};
-use planora_kernel::validate;
+use planora_kernel::{Surface, validate};
 use planora_math::{DVec3, Frame, Tolerance};
 use planora_sketch::model::{PointId, Sketch};
 
@@ -231,24 +231,20 @@ fn rounded_shell_around_a_blind_hole_with_a_tip() {
     assert_volume(&d, body(f, 0), drilled() - (cavity(2.0) - wall));
 }
 
-/// Bekannte Grenze im Kernel (Schale, TP 13): scharfkantig nach innen scheitert an der Spitze. Bis zur
-/// Korrektur gilt genau diese Meldung; danach muss das Volumen zum versetzten Kegel und Zylinder passen.
+/// Scharfkantig nach innen: Die Wand um das Loch ist der versetzte Zylinder mit versetztem Kegel.
 #[test]
 fn sharp_shell_around_a_blind_hole_with_a_tip() {
-    let (d, f) = with_lang(&german(), || blind(ShellKind::Sharp));
-    if let FeatureStatus::Error(e) = &d.feature(f).unwrap().status {
-        assert!(e.contains("Das Ergebnis ist nicht geschlossen"), "{e}");
-        return;
-    }
+    let (d, f) = blind(ShellKind::Sharp);
+    assert_ok(&d, f);
     let apex = 20.0 - 4.0 / half().tan() - 2.0 / half().sin();
     let cone = 6.0 / half().tan();
     let wall = PI * 36.0 * (38.0 - apex - cone) + PI * 36.0 * cone / 3.0;
     assert_volume(&d, body(f, 0), drilled() - (cavity(2.0) - wall));
 }
 
-/// Die Auswege aus der Grenze oben, wie sie in der Doku stehen.
+/// Flacher Boden, Loch ganz durch und Wand nach außen.
 #[test]
-fn ways_around_the_sharp_shell_at_a_tip() {
+fn sharp_shells_around_other_holes() {
     let run = |tip: Option<f64>, extent: HoleExtent, direction| {
         let mut d = Document::new();
         let q = quader(&mut d, 0.0, 0.0);
@@ -408,5 +404,34 @@ fn walls_of_a_shelled_hole_have_readable_names() {
         let hit = |n: &String| n.starts_with("Bohrung ") && n.ends_with(&format!(" Wand, {word}"));
         assert!(names.iter().any(hit), "{names:?}");
         assert!(names.iter().all(|n| !n.contains('/')), "{names:?}");
+    }
+}
+
+/// „Fläche versetzen“ (TP 13) an der Wand einer Sackbohrung mit Spitze: Das Loch wird weiter oder
+/// enger, der Kegel des Bodens wächst mit oder wird kürzer.
+#[test]
+fn offsetting_the_wall_of_a_blind_hole_changes_its_radius() {
+    for distance in [-1.0, 1.0] {
+        let mut d = Document::new();
+        let q = quader(&mut d, 0.0, 0.0);
+        let at = point(&mut d, q, 40.0, 30.0);
+        let id = drill(&mut d, &hole(at, 8.0, HoleExtent::Distance(20.0)));
+        let solid = d.body(body(id, 0)).unwrap();
+        let is_wall = |f: &planora_kernel::Face| matches!(f.surface, Surface::Cylinder { .. });
+        let (wall, _) = solid.faces.iter().find(|(_, f)| is_wall(f)).unwrap();
+        let faces = vec![FaceRef::from_face(solid, wall, &Tolerance::default()).unwrap()];
+        let body_ref = body(id, 0);
+        let picks = vec![FacePick {
+            body: body_ref,
+            faces,
+        }];
+        let kind = FeatureKind::OffsetFaces(OffsetFacesSpec { picks, distance });
+        let f = d.add_feature("Versetzen", kind).unwrap();
+        // Die Kegelspitze bleibt, wo sie war; der Zylinder endet am Kegel.
+        let r = 4.0 - distance;
+        let cone = r / half().tan();
+        let cylinder = 20.0 + 4.0 / half().tan() - cone;
+        let gone = PI * r * r * (cylinder + cone / 3.0);
+        assert_volume(&d, body(f, 0), FULL - gone);
     }
 }

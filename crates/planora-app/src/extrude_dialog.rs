@@ -72,6 +72,7 @@ pub(crate) fn label_of(key: FieldKey) -> String {
         FieldKey::GewindeVersatz => tr!("hole-field-thread-offset"),
         FieldKey::InnereDicke => tr!("shell-field-inside"),
         FieldKey::AeussereDicke => tr!("shell-field-outside"),
+        FieldKey::Radius => tr!("blend-field-radius"),
         _ => tr!("extrude-distance"),
     }
 }
@@ -452,6 +453,14 @@ impl ExtrudeForm {
             }
             _ => {}
         }
+        f.refresh(state);
+        f
+    }
+
+    /// Fenster zum Anlegen mit genau dem Profil `index` der Skizze `sketch`.
+    pub fn new_profile(state: &AppState, sketch: FeatureId, index: usize) -> ExtrudeForm {
+        let mut f = ExtrudeForm::blank(state, sketch);
+        f.profiles = ProfileInput::Sketch(vec![index]);
         f.refresh(state);
         f
     }

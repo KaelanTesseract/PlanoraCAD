@@ -1,4 +1,4 @@
-//! Dateiformat 45 (TP 11 Task 9): Bohrung. Nur ein Dokument mit einer Bohrung wird mit Format 45
+//! Dateiformat 46 (TP 11 Task 9): Bohrung. Nur ein Dokument mit einer Bohrung wird mit Format 46
 //! geschrieben; alle anderen bleiben bytegleich im alten Format. Die Datei trägt Bezeichnung,
 //! Klasse und gerechnete Maße; beim Laden gelten die Maße, die Bibliothek wird nicht befragt.
 
@@ -12,7 +12,7 @@ use planora_i18n::{english, german, tr, with_lang};
 use planora_kernel::Surface;
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_project::{
-    FORMAT_VERSION, ProjectError, decode_version, encode_version, needs_format_45, required_format,
+    FORMAT_VERSION, ProjectError, decode_version, encode_version, needs_format_46, required_format,
 };
 use planora_sketch::{CurveId, PointId, Sketch};
 
@@ -28,6 +28,20 @@ fn format_of(text: &str) -> u64 {
     value(text)["format"].as_u64().unwrap()
 }
 
+/// Eine nach oben gerichtete ebene Fläche des ersten Körpers von `feature`.
+fn top_face(d: &Document, feature: FeatureId) -> FaceRef {
+    let solid = d.body(BodyRef { feature, index: 0 }).unwrap();
+    let top = solid
+        .faces
+        .iter()
+        .find(|(f, _)| {
+            planora_sketch::plane_of_face(solid, *f).is_some_and(|fr| fr.z.dot(DVec3::Z) > 0.999)
+        })
+        .unwrap()
+        .0;
+    FaceRef::from_face(solid, top, &Tolerance::default()).unwrap()
+}
+
 /// Quader 60×60×40, Skizze mit zwei Punkten auf der Oberseite; noch ohne Bohrung.
 fn base() -> (Document, FeatureId, FeatureId, Vec<PointId>) {
     let mut d = Document::new();
@@ -40,21 +54,7 @@ fn base() -> (Document, FeatureId, FeatureId, Vec<PointId>) {
             },
         )
         .unwrap();
-    let solid = d
-        .body(BodyRef {
-            feature: q,
-            index: 0,
-        })
-        .unwrap();
-    let top = solid
-        .faces
-        .iter()
-        .find(|(f, _)| {
-            planora_sketch::plane_of_face(solid, *f).is_some_and(|fr| fr.z.dot(DVec3::Z) > 0.999)
-        })
-        .unwrap()
-        .0;
-    let face = FaceRef::from_face(solid, top, &Tolerance::default()).unwrap();
+    let face = top_face(&d, q);
     let mut frame = Frame::WORLD;
     frame.origin.z = 40.0;
     let mut sk = Sketch::new(frame, "Skizze", Tolerance::default());
@@ -154,7 +154,7 @@ fn tapped(standard: ThreadStandard, right_handed: bool, range: Option<ThreadRang
 fn round_trip(s: &Snapshot, h: HoleFeature) {
     let s = swapped(s, h.clone());
     let text = encode_version(&s).unwrap_or_else(|e| panic!("{h:?}: {e}"));
-    assert_eq!(format_of(&text), 45);
+    assert_eq!(format_of(&text), 46);
     let back = decode_version(&text, "test").unwrap();
     assert_eq!(hole_of(&back), &h);
     assert_eq!(encode_version(&back).unwrap(), text);
@@ -162,11 +162,11 @@ fn round_trip(s: &Snapshot, h: HoleFeature) {
 
 #[test]
 fn old_file_bytes_unchanged() {
-    assert_eq!(FORMAT_VERSION, 45);
+    assert_eq!(FORMAT_VERSION, 46);
     for (name, text, exact) in old_files() {
         let text = text.trim_end_matches('\n');
         let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert!(!needs_format_45(&snap), "{name}");
+        assert!(!needs_format_46(&snap), "{name}");
         let back = encode_version(&snap).unwrap();
         assert!(format_of(&back) <= 43, "{name}");
         assert!(!back.contains("\"bohrung\""), "{name}");
@@ -438,28 +438,28 @@ fn formulas_round_trip() {
 }
 
 #[test]
-fn only_a_hole_needs_45() {
+fn only_a_hole_needs_46() {
     let (mut d, q, s, ids) = base();
     let before = encode_version(&d.snapshot()).unwrap();
     assert!(format_of(&before) < 43);
     let id = d
         .add_feature("Bohrung 1", FeatureKind::Hole(Box::new(simple(s, &ids))))
         .unwrap();
-    assert!(needs_format_45(&d.snapshot()));
-    assert_eq!(required_format(&d.snapshot()), 45);
+    assert!(needs_format_46(&d.snapshot()));
+    assert_eq!(required_format(&d.snapshot()), 46);
     // Auch unterdrückt steht sie in der Datei.
     d.set_suppressed(id, true).unwrap();
     let text = encode_version(&d.snapshot()).unwrap();
-    assert_eq!(format_of(&text), 45);
+    assert_eq!(format_of(&text), 46);
     assert!(decode_version(&text, "test").unwrap().features[2].suppressed);
-    // Die höchste Regel gewinnt: Sperre (43) und Bohrung zusammen brauchen 45.
+    // Die höchste Regel gewinnt: Sperre (43) und Bohrung zusammen brauchen 46.
     let mut v = d.visibility().clone();
     v.locked.bodies.insert(BodyKey {
         feature: q.0,
         index: 0,
     });
     d.set_visibility(v);
-    assert_eq!(required_format(&d.snapshot()), 45);
+    assert_eq!(required_format(&d.snapshot()), 46);
     let mut v = d.visibility().clone();
     v.locked.bodies.clear();
     d.set_visibility(v);
@@ -479,14 +479,14 @@ fn only_a_hole_needs_45() {
 fn a_hole_in_an_older_file_is_refused() {
     let (s, _) = with_hole();
     let mut v = value(&encode_version(&s).unwrap());
-    for format in [1, 41, 43, 44] {
+    for format in [1, 41, 43, 44, 45] {
         v["format"] = format.into();
         let e = decode_version(&v.to_string(), "alt.json").unwrap_err();
         assert!(matches!(e, ProjectError::Corrupt { .. }), "{format}: {e}");
         let msg = tr!(
             "proj-since-format",
             what = tr!("proj-feat-holes"),
-            format = "45"
+            format = "46"
         );
         assert!(e.to_string().contains(&msg), "{format}: {e}");
     }
@@ -831,7 +831,7 @@ fn a_tip_formula_at_all_still_loads() {
     assert!(back.features[2].formulas.is_empty());
 }
 
-/// Schale (44) und Bohrung (45) in einem Dokument: 45, und beide kommen unverändert zurück. Die
+/// Schale (44), versetzte Fläche (45) und Bohrung (46) in einem Dokument: 46, und alle kommen unverändert zurück. Die
 /// Schale allein braucht nur 44.
 #[test]
 fn a_shell_and_a_hole_share_a_file() {
@@ -856,11 +856,23 @@ fn a_shell_and_a_hole_share_a_file() {
             outside: 0.0,
         })
     };
-    d.add_feature("Schale 1", shell(body)).unwrap();
+    let hollow = d.add_feature("Schale 1", shell(body)).unwrap();
+    // Dazu eine versetzte Fläche (45).
+    let offset = FeatureKind::OffsetFaces(OffsetFacesSpec {
+        picks: vec![FacePick {
+            body: BodyRef {
+                feature: hollow,
+                index: 0,
+            },
+            faces: vec![top_face(&d, hollow)],
+        }],
+        distance: 1.0,
+    });
+    d.add_feature("Versetzen 1", offset).unwrap();
     let snap = d.snapshot();
-    assert_eq!(required_format(&snap), 45);
+    assert_eq!(required_format(&snap), 46);
     let text = encode_version(&snap).unwrap();
-    assert_eq!(format_of(&text), 45);
+    assert_eq!(format_of(&text), 46);
     let back = decode_version(&text, "test").unwrap();
     for (a, b) in back.features[2..].iter().zip(&snap.features[2..]) {
         assert_eq!(a.kind, b.kind);
