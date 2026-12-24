@@ -619,6 +619,7 @@ impl HoleForm {
         }
         self.take_point(state, hit)?;
         self.placement = HolePlacementKind::AtPoint;
+        self.await_target();
         Ok(())
     }
 
@@ -758,6 +759,10 @@ impl HoleForm {
                 self.active = HoleField::Points;
             }),
         };
+        // Bei „Aus Skizze“ sind weitere Punkte möglich: Dort wählt man das Feld „Ziel“ selbst.
+        if result.is_ok() && self.placement == HolePlacementKind::AtPoint {
+            self.await_target();
+        }
         self.error = result.err();
     }
 

@@ -390,14 +390,24 @@ impl HoleForm {
         self.values.extent
     }
 
-    /// Wählt die Grenze; „Bis“ ohne Ziel wartet auf dessen Klick.
+    /// Wählt die Grenze; „Bis“ ohne Ziel wartet auf dessen Klick, sobald die Bohrung steht.
     pub fn set_extent(&mut self, e: HoleExtentKind) {
         self.values.extent = e;
-        self.active = if e == HoleExtentKind::To && self.target.is_none() {
-            HoleField::Target
-        } else {
-            HoleField::Points
+        self.active = HoleField::Points;
+        self.await_target();
+    }
+
+    /// Gibt den nächsten Klick dem Ziel, wenn „Bis“ noch keines hat und die Bohrung steht. Wie
+    /// Fusion: Ohne Fläche und Punkt gilt der erste Klick der Bohrung.
+    pub(crate) fn await_target(&mut self) {
+        let placed = match self.placement {
+            HolePlacementKind::AtPoint => self.plane.is_some() && self.point.is_some(),
+            HolePlacementKind::FromSketch => !self.points.is_empty(),
         };
+        let wants = self.values.extent == HoleExtentKind::To && self.target.is_none();
+        if placed && wants && self.active == HoleField::Points {
+            self.active = HoleField::Target;
+        }
     }
 
     pub fn shape(&self) -> HoleShapeKind {

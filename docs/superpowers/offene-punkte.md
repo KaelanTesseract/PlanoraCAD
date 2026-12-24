@@ -5135,6 +5135,11 @@ offen, genähert oder nicht gemessen ist.
   ihrer Hälfte) ist nur aus diesen zwei Messungen genähert; andere Ausschnitte können abweichen. Gerundet
   wird in mm, auch bei anderer Anzeigeeinheit (in Fusion nicht gemessen).
 - **„Form anpassen“** bei „Bis“ gibt es nicht. Die Bohrung verhält sich wie Fusion mit der Vorgabe „aus“.
+- **„Richtung umkehren“** bei „Bis“ fehlt mit Absicht: In Fusion ist der Schalter da, dreht die Bohrung aber
+  vom Ziel weg und meldet „Kein Zielkörper“ (gemessen im zweiten Handtest).
+- **Senkmaße für Sechskantschrauben** fehlen: Fusion hat zu ISO 4017 und den ANSI-Sechskantschrauben feste,
+  graue Maße und zeigt nur Größen, die welche haben. Bei uns sind die Senkfelder dort frei. Auch bei der
+  Zylinderschraube zeigen wir Größen ohne Senkmaß (M1, M7), Fusion beginnt bei M1,4.
 - **Größe M2,3** fehlt in der Bibliothek. Fusion schlägt sie bei Ø 1,875 vor, wir die nächste vorhandene.
 
 **Fenster, nicht in Fusion gemessen** (Claudes Festlegungen, von Dennis prüfbar):
@@ -5157,6 +5162,13 @@ offen, genähert oder nicht gemessen ist.
   negativen Abstand haben wir in Fusion nicht nachgestellt.
 - Gemessene und gezogene Maße werden je Einheit gerundet (mm 3, cm 4, Zoll 5, m 6 Stellen). In Fusion sind nur
   die drei Stellen in mm beobachtet.
+
+**Zweiter Handtest am 24.12.2026** (Stand `6bee4aee`, 1920×1080): Fenster, Startwerte, Gewinde, Durchgang,
+Senkungen, Skizzenpunkte, „Bis“ an rundem und schrägem Ziel, Bezugskanten, Bearbeiten, Rückgängig, Speichern
+und Öffnen sowie die abgerundete Schale waren richtig. Danach behoben: Stand die Grenze schon auf „Bis“, ging
+der erste Klick ans Ziel statt an die Bohrung. In Fusion bestätigt: zuletzt benutzte Werte gelten über
+Dokumente hinweg; ist die Normsenkung tiefer als eine zuletzt benutzte Bohrungstiefe, bleibt die Tiefe
+stehen und OK ist gesperrt. Beim Bearbeiten öffnet unser Fenster mitten über dem Modell (nicht verglichen).
 
 **Nicht gemessen:** Die Zeit für die Farben einzelner Punkte kennen wir nur von einer Skizze ohne Abhängigkeiten,
 nicht von einer großen mit vielen.

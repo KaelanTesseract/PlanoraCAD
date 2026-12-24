@@ -81,7 +81,9 @@ hier eingearbeitet. Was danach noch ungemessen ist, steht als „nicht gemessen�
   ISO-Profil), Größe, Bezeichnung, Klasse (6g/6H), Richtung (Rechts), Größe speichern (aus).
 
 **Fenster „Bohrung“ (gemessen am 24.12.2026)**
-- „Bis“ zeigt weder Versatz noch „Richtung umkehren“, „Alle“ weder Bohrungspunkt noch Winkel.
+- „Bis“ zeigt keinen Versatz, „Alle“ weder Bohrungspunkt noch Winkel. „Richtung umkehren“ steht in Fusion
+  auch bei „Bis“, dreht dort aber nur vom Ziel weg („Kein Zielkörper“). Wir lassen es dort weg.
+- Steht die Grenze schon auf „Bis“, setzt der erste Klick die Bohrung, erst der nächste das Ziel.
 - Ein Klick auf einen Skizzenpunkt stellt selbst auf „Aus Skizze“ um.
 - „Durchgang“ beginnt mit der kleinsten Größe. Durchmesser und Senkmaße sind grau, die Schraube wechselt mit
   der Senkung.

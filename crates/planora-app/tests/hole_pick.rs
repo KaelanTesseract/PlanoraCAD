@@ -525,6 +525,31 @@ fn the_target_takes_curved_faces_planes_and_corners() {
     );
 }
 
+/// Wie Fusion: Steht die Grenze schon auf „Bis“, setzt der erste Klick die Bohrung, der nächste das Ziel.
+#[test]
+fn to_chosen_first_places_the_hole_before_the_target() {
+    let mut rig = Rig::new(quader());
+    rig.f.set_extent(HoleExtentKind::To);
+    assert_eq!(rig.f.active(), HoleField::Points);
+    rig.click(DVec3::new(-15.0, -12.0, 40.0));
+    assert!(rig.f.plane().is_some() && rig.f.point().is_some());
+    assert_eq!(rig.f.target(), None);
+    assert_eq!(rig.f.active(), HoleField::Target);
+    rig.f
+        .take_click(&rig.s, PlaneClick::Standard(StandardPlane::XY));
+    assert!(rig.f.target().is_some());
+    assert_eq!(rig.f.active(), HoleField::Points);
+}
+
+/// Mit gesetzter Bohrung wartet „Bis“ sofort auf das Ziel.
+#[test]
+fn to_chosen_after_the_face_waits_for_the_target() {
+    let mut rig = Rig::new(quader());
+    rig.click(DVec3::new(-15.0, -12.0, 40.0));
+    rig.f.set_extent(HoleExtentKind::To);
+    assert_eq!(rig.f.active(), HoleField::Target);
+}
+
 #[test]
 fn later_geometry_is_refused_when_editing() {
     let (mut s, id) = drilled();
