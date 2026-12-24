@@ -146,7 +146,7 @@ fn curve_extremes(curve: &Curve, t0: f64, t1: f64) -> Vec<DVec3> {
 }
 
 /// Kugel: je Weltrichtung `±e_k` ein Punkt `origin ± r·e_k` (jeder eine eigene Gruppe).
-fn sphere_extremes(frame: &Frame, radius: f64) -> Vec<Vec<DVec3>> {
+pub(crate) fn sphere_extremes(frame: &Frame, radius: f64) -> Vec<Vec<DVec3>> {
     let r = radius.abs();
     directions().map(|d| vec![frame.origin + d * r]).collect()
 }
@@ -154,7 +154,7 @@ fn sphere_extremes(frame: &Frame, radius: f64) -> Vec<Vec<DVec3>> {
 /// Torus mit Achse `z`: Für die Richtung `d` liegt das Äußerste bei
 /// `origin + R·d⊥/|d⊥| + r·d` (`d⊥` = Anteil von `d` quer zur Achse). Ist `d` parallel zur
 /// Achse, ist es ein ganzer Kreis; dann [`TORUS_RING_SAMPLES`] gleich verteilte Punkte darauf.
-fn torus_extremes(frame: &Frame, major: f64, minor: f64) -> Vec<Vec<DVec3>> {
+pub(crate) fn torus_extremes(frame: &Frame, major: f64, minor: f64) -> Vec<Vec<DVec3>> {
     let (big, small) = (major.abs(), minor.abs());
     directions()
         .map(|d| {

@@ -16,6 +16,8 @@ use std::collections::HashMap;
 
 /// So genau müssen Achsen und Ebenen zueinander passen, damit eine Rundung ihre Form behält.
 const SAME_DIRECTION: f64 = 1e-9;
+/// So genau (mm) muss ein Träger nach der Bewegung wieder auf sich selbst liegen.
+const SAME_PLACE: f64 = 1e-7;
 
 pub(super) enum Motion {
     /// Versatz in mm, positiv aus dem Körper heraus.
@@ -222,6 +224,23 @@ fn carried(s: &Surface, m: &DMat4) -> Option<Surface> {
     Some(s)
 }
 
+/// Liegt derselbe Träger, nur anders ausgerichtet, an derselben Stelle?
+fn same_place(a: &Surface, b: &Surface) -> bool {
+    let (f, g) = (a.frame(), b.frame());
+    let d = g.origin - f.origin;
+    let parallel = f.z.cross(g.z).length() <= SAME_DIRECTION;
+    match a {
+        Surface::Plane { .. } => {
+            f.z.distance(g.z) <= SAME_DIRECTION && d.dot(f.z).abs() <= SAME_PLACE
+        }
+        Surface::Cylinder { .. } => parallel && d.cross(f.z).length() <= SAME_PLACE,
+        Surface::Cone { .. } => f.z.distance(g.z) <= SAME_DIRECTION && d.length() <= SAME_PLACE,
+        Surface::Torus { .. } => parallel && d.length() <= SAME_PLACE,
+        Surface::Sphere { .. } => d.length() <= SAME_PLACE,
+        Surface::Nurbs(_) => false,
+    }
+}
+
 /// Träger nach Fläche und `s` (als Bitmuster).
 type Known = HashMap<(Id<Face>, u64), Option<Surface>>;
 
@@ -273,7 +292,7 @@ impl<'a> EditPath<'a> {
             let Some(detail) = self.follower(id).filter(|_| self.moves(id)) else {
                 continue;
             };
-            if self.sharpened(id).is_some() {
+            if self.sharpened(id, 1.0).is_some() {
                 continue;
             }
             if !self.keeps_shape(id, detail) {
@@ -313,6 +332,20 @@ impl<'a> EditPath<'a> {
                 _ => true,
             }
         })
+    }
+
+    /// Macht die Fläche die ganze Bewegung mit, oder bleibt sie dabei auf sich selbst liegen?
+    fn goes_along(&self, face: Id<Face>, r: &Rigid) -> bool {
+        if self.chosen(face) {
+            return true;
+        }
+        if let Some(d) = self.follower(face).filter(|_| self.moves(face)) {
+            return d.supports().iter().all(|f| self.goes_along(*f, r));
+        }
+        let s = &self.solid.faces[face].surface;
+        [0.37, 0.71, 1.0]
+            .iter()
+            .all(|t| carried(s, &r.at(*t)).is_some_and(|c| same_place(s, &c)))
     }
 
     fn chosen(&self, face: Id<Face>) -> bool {
@@ -370,9 +403,9 @@ impl Path for EditPath<'_> {
         self.details.is_round(face)
     }
 
-    fn sharpened(&self, face: Id<Face>) -> Option<[Id<Face>; 2]> {
+    fn sharpened(&self, face: Id<Face>, s: f64) -> Option<[Id<Face>; 2]> {
         match self.follower(face)? {
-            Detail::Round { supports, .. } if self.plain(face, 1.0).is_none() => Some(*supports),
+            Detail::Round { supports, .. } if self.plain(face, s).is_none() => Some(*supports),
             _ => None,
         }
     }
@@ -396,7 +429,12 @@ impl Path for EditPath<'_> {
             }
             _ if self.follower(face).is_some() => {
                 let now = self.surface(face, s)?;
-                Some((p + now.frame().origin - old.frame().origin, along))
+                let mut shift = now.frame().origin - old.frame().origin;
+                // Wo der Bezugspunkt auf der Achse eines Zylinders sitzt, ist Zufall.
+                if let Surface::Cylinder { frame, .. } = &now {
+                    shift -= frame.z * shift.dot(frame.z);
+                }
+                Some((p + shift, along))
             }
             _ => None,
         }
@@ -404,6 +442,16 @@ impl Path for EditPath<'_> {
 
     fn keeps_lines(&self) -> bool {
         matches!(self.motion, Motion::Offset(_))
+    }
+
+    fn rigid(&self, faces: &[Id<Face>], s: f64) -> Option<DMat4> {
+        let Motion::Rigid(r) = &self.motion else {
+            return None;
+        };
+        faces
+            .iter()
+            .all(|f| self.goes_along(*f, r))
+            .then(|| r.at(s))
     }
 }
 

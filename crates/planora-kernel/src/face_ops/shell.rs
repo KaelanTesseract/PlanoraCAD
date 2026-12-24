@@ -177,7 +177,13 @@ impl Job<'_> {
         let mut last = None;
         for reach in [PATCH_REACH * t, (hi - lo).length() + PATCH_REACH * t] {
             let (carriers, sources) = self.carriers(t, side, reach)?;
-            match arrange_in(&carriers, &|p| rule.body(p), self.tol, handle) {
+            match arrange_in(
+                &carriers,
+                &|_, _| false,
+                &|p| rule.body(p),
+                self.tol,
+                handle,
+            ) {
                 Ok(None) => return Ok(None),
                 Ok(Some(s)) => return Ok(Some(self.name_by_source(s, &sources))),
                 Err(FaceOpError::Boolean(e)) => last = Some(FaceOpError::Boolean(e)),

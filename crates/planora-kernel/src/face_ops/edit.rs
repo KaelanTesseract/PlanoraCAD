@@ -80,8 +80,14 @@ pub fn edit_faces(
         // Wandern alle Flächen und stülpt sich der Körper um, bleibt nichts übrig, auch wenn sich
         // zwei Richtungen zugleich umkehren (Fusion, U4). Ein umgestülpter Zapfen an einem stehenden
         // Körper dagegen zählt (U1).
-        FaceChange::Offset(_) => {
+        FaceChange::Offset(d) => {
+            let inward = *d < 0.0 && !edit.faces.iter().any(|f| details.is_round(*f));
             if solid.faces.iter().all(|(id, _)| path.moves(id)) && hull.turned(&body, tol) {
+                return Err(FaceOpError::Vanished);
+            }
+            // Nach innen versetzt, und nichts liegt mehr im alten Körper: Die Flächen sind an allem
+            // Material vorbei (Fusion, Prisma −17).
+            if inward && !overlaps(solid, &body, tol) {
                 return Err(FaceOpError::Vanished);
             }
         }
@@ -99,7 +105,7 @@ pub fn edit_faces(
                     .find(own)
                     .is_some_and(|f| points.iter().any(|q| f.covers(*q, tol)))
             };
-            if !edit.faces.iter().all(left) {
+            if !edit.faces.iter().any(left) {
                 return Err(FaceOpError::Vanished);
             }
         }
@@ -150,7 +156,7 @@ pub fn replace_faces(
         }
     })?;
     if let ReplaceTarget::Face(s, f) = target {
-        let whole = HullFace::of(s, f);
+        let whole = HullFace::of(s, f, tol);
         let fits = |new: &HullFace| {
             new.rim()
                 .iter()
@@ -203,6 +209,17 @@ fn check_borders(details: &Details, faces: &[Id<Face>]) -> Result<(), FaceOpErro
     Ok(())
 }
 
+/// Liegt irgendwo knapp unter einer Fläche von `new` Material von `old`?
+fn overlaps(old: &Solid, new: &Solid, tol: &Tolerance) -> bool {
+    let hull = Hull::of(old, tol);
+    new.faces.iter().any(|(id, f)| {
+        face_probe_point(new, id, tol).is_some_and(|q| {
+            let n = crate::blend::topo::outward_normal(f, q);
+            hull.winding(q - n * (100.0 * tol.linear)) > 0
+        })
+    })
+}
+
 /// Der Körper überall dort, wo die Hülle eine positive Umlaufzahl hat; `None`: nirgends.
 fn fill(
     hull: &Hull,
@@ -218,6 +235,13 @@ fn fill(
         (hi - lo).length()
     } else {
         1.0
+    };
+    // Die Ausdehnung jeder Fläche, mit etwas Luft.
+    let boxes: Vec<(DVec3, DVec3)> = hull.faces.iter().map(HullFace::extent).collect();
+    let apart = |i: usize, j: usize| {
+        let ((a, b), (c, d)) = (boxes[i], boxes[j]);
+        let air = DVec3::splat(0.05);
+        (a - air).cmpgt(d).any() || (c - air).cmpgt(b).any()
     };
     let scope = budget::Scope::start(None, cancel);
     let handle = scope.fork();
@@ -235,7 +259,10 @@ fn fill(
             })
             .collect();
         let touching = add_touching_lines(&mut carriers, tol);
-        match arrange_in(&carriers, &|p| hull.winding(p) > 0, tol, &handle) {
+        match arrange_in(&carriers, &apart, &|p| hull.winding(p) > 0, tol, &handle) {
+            Ok(Some(body)) if !hull.confirms(&body, tol) => {
+                last = FaceOpError::Boolean(BooleanError::AmbiguousClassification);
+            }
             Ok(body) => return Ok(body.map(|s| name_by_hull(s, hull, tol))),
             Err(FaceOpError::Boolean(BooleanError::Cancelled)) | Err(FaceOpError::Cancelled) => {
                 return Err(FaceOpError::Cancelled);

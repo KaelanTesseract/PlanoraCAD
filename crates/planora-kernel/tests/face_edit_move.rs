@@ -120,6 +120,7 @@ fn same_as_an_offset_next_to_rounds() {
         BlendKind::Fillet { radius: 1.0 },
         BlendKind::ChamferEqual { distance: 1.0 },
     ] {
+        let bevel = !matches!(kind, BlendKind::Fillet { .. });
         let edges = vec![BlendEdge {
             edge: rim,
             first_face: None,
@@ -137,9 +138,15 @@ fn same_as_an_offset_next_to_rounds() {
             .solid;
         let got = moved(&r, &cylinder_r(&r, 4.0), by(6.0, 5.0, 0.0));
         expect("Rand", got, volume(&r), 8);
-        // Gekippt wäre die Rundung kein Torus mehr; eine Fase bliebe als Kegel liegen.
-        let e = moved(&r, &cylinder_r(&r, 4.0), about_y(v3(20.0, 15.0, 10.0), 5.0)).unwrap_err();
-        assert!(matches!(e, FaceOpError::Unsupported(_)), "{e:?}");
+        // Gekippt wäre die Rundung kein Torus mehr; eine Fase bleibt als Kegel liegen (Fusion).
+        for (a, v) in [(2.0, 22979.8595), (5.0, 22973.4844)] {
+            let got = moved(&r, &cylinder_r(&r, 4.0), about_y(v3(20.0, 15.0, 10.0), a));
+            if bevel {
+                expect("Fase bleibt liegen", got, v, 8);
+            } else {
+                assert!(matches!(got, Err(FaceOpError::Unsupported(_))), "{got:?}");
+            }
+        }
     }
 }
 

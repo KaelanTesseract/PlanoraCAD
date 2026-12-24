@@ -72,12 +72,16 @@ mod exact_quadric_flag;
 mod extrude;
 #[path = "extrude_taper.rs"]
 mod extrude_taper;
+#[path = "face_edit_closed.rs"]
+mod face_edit_closed;
 #[path = "face_edit_detail.rs"]
 mod face_edit_detail;
 #[path = "face_edit_move.rs"]
 mod face_edit_move;
 #[path = "face_edit_replace.rs"]
 mod face_edit_replace;
+#[path = "face_edit_review.rs"]
+mod face_edit_review;
 #[path = "face_edit_sharp.rs"]
 mod face_edit_sharp;
 #[path = "face_merge.rs"]
