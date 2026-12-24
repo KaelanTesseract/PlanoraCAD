@@ -2374,3 +2374,156 @@ fn an_untouched_free_sink_follows_the_fit_in_another_unit() {
         assert_eq!(rig.feature().shape, bore(30.0, 1.0));
     });
 }
+
+/// Ohne eigene Eingabe ergibt jede Wahl von Bohrungstyp und Gewinde eine gültige Bohrung, auch bei
+/// sehr kleinem und großem Ausschnitt; die Senkung reicht nie tiefer als die Bohrung.
+#[test]
+fn untouched_start_values_always_make_a_valid_hole() {
+    use HoleShapeKind::{Counterbore, Countersink};
+    use HoleTapKind::*;
+    let mut bad = Vec::new();
+    for mm in [5.0, 7.0, 60.0] {
+        for shape in [HoleShapeKind::Simple, Counterbore, Countersink] {
+            for (tap, full) in [
+                (Simple, true),
+                (Clearance, true),
+                (Tapped, true),
+                (Tapped, false),
+                (Tapered, true),
+            ] {
+                if shape == Counterbore && tap == Tapered {
+                    continue;
+                }
+                let case = format!("{mm} mm, {shape:?}, {tap:?}, vollständig: {full}");
+                let (w, q) = box_ws();
+                let mut rig = Rig::new(w);
+                show_edge(&mut rig, mm);
+                rig.open();
+                let at = placement(rig.st(), q);
+                rig.form().set_placement(at);
+                rig.with(|f, s| f.set_shape(s, shape));
+                to(&mut rig, tap);
+                rig.with(|f, _| f.set_full_length(full));
+                rig.settle();
+                let h = rig.feature();
+                let HoleExtent::Distance(depth) = h.extent else {
+                    panic!("{case}: {:?}", h.extent)
+                };
+                let sink = match h.shape {
+                    HoleShape::Simple => 0.0,
+                    HoleShape::Counterbore { depth, .. } => depth,
+                    HoleShape::Countersink { diameter, angle } => {
+                        let core = match &h.tap {
+                            HoleTap::Tapped { thread, .. } => thread.dims.minor,
+                            _ => h.diameter,
+                        };
+                        (diameter - core) / 2.0 / (angle / 2.0).to_radians().tan()
+                    }
+                };
+                if tap != Tapered && sink >= depth {
+                    bad.push(format!("{case}: Senkung {sink} bei Tiefe {depth}"));
+                }
+                rig.press(Key::Enter);
+                if rig.tab().dialog.is_some() {
+                    let error = rig.with(|f, s| f.error(s));
+                    bad.push(format!("{case}: {error:?}"));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Unberührt folgen Senktiefe und Gewindelänge der Bohrungstiefe; angefasst bleiben sie stehen.
+#[test]
+fn untouched_depths_follow_the_hole_depth() {
+    let mut rig = Rig::placed();
+    rig.with(|f, s| f.set_shape(s, HoleShapeKind::Counterbore));
+    for (depth, sink) in [("0,8", "0,4"), ("1", "0,5"), ("1,5", "1"), ("20", "1")] {
+        rig.set(FieldKey::Tiefe, depth);
+        assert_eq!(rig.text(FieldKey::SenkTiefe), sink, "Tiefe {depth}");
+    }
+    rig.set(FieldKey::SenkTiefe, "2");
+    rig.set(FieldKey::Tiefe, "1,5");
+    assert_eq!(rig.text(FieldKey::SenkTiefe), "2", "angefasst");
+
+    let mut rig = Rig::placed();
+    to(&mut rig, HoleTapKind::Tapped);
+    rig.with(|f, _| f.set_full_length(false));
+    for (depth, length) in [("9", "9"), ("4", "4"), ("20", "10")] {
+        rig.set(FieldKey::Tiefe, depth);
+        assert_eq!(rig.text(FieldKey::GewindeLaenge), length, "Tiefe {depth}");
+    }
+    rig.set(FieldKey::GewindeLaenge, "6");
+    rig.set(FieldKey::Tiefe, "4");
+    assert_eq!(rig.text(FieldKey::GewindeLaenge), "6", "angefasst");
+}
+
+/// Der Durchgang gibt die Senktiefe vor: Eine unberührte Bohrungstiefe weicht ihr nach unten aus und
+/// kommt danach zurück, eine angefasste bleibt.
+#[test]
+fn an_untouched_hole_depth_makes_room_for_the_screw_head() {
+    let (w, q) = box_ws();
+    let mut rig = Rig::new(w);
+    show_edge(&mut rig, 5.0);
+    rig.open();
+    let at = placement(rig.st(), q);
+    rig.form().set_placement(at);
+    let start = rig.text(FieldKey::Tiefe);
+    rig.with(|f, s| f.set_shape(s, HoleShapeKind::Counterbore));
+    to(&mut rig, HoleTapKind::Clearance);
+    let h = rig.feature();
+    let (HoleShape::Counterbore { depth: head, .. }, HoleExtent::Distance(depth)) =
+        (&h.shape, &h.extent)
+    else {
+        panic!("{h:?}")
+    };
+    assert!((depth - 2.0 * head).abs() < 1e-9, "{depth} zu {head}");
+    to(&mut rig, HoleTapKind::Simple);
+    assert_eq!(rig.text(FieldKey::Tiefe), start);
+    rig.set(FieldKey::Tiefe, "0,9");
+    to(&mut rig, HoleTapKind::Clearance);
+    assert_eq!(rig.text(FieldKey::Tiefe), "0,9", "angefasst");
+}
+
+/// Beim Bearbeiten und mit den zuletzt benutzten Werten gelten die benutzten Maße als angefasst.
+#[test]
+fn used_depths_stay_when_the_hole_gets_shallower() {
+    let (mut rig, _) = edited(
+        |h| {
+            h.shape = bore(14.0, 1.0);
+            h.extent = HoleExtent::Distance(20.0);
+        },
+        Formulas::default(),
+    );
+    rig.set(FieldKey::Tiefe, "0,8");
+    assert_eq!(rig.text(FieldKey::SenkTiefe), "1", "gespeichert");
+
+    let mut rig = Rig::placed();
+    rig.with(|f, s| f.set_shape(s, HoleShapeKind::Counterbore));
+    rig.settle();
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
+    rig.open();
+    rig.set(FieldKey::Tiefe, "0,8");
+    assert_eq!(rig.text(FieldKey::SenkTiefe), "1", "zuletzt benutzt");
+}
+
+/// Bearbeiten merkt nichts: Das nächste neue Fenster beginnt mit den Werten der letzten neuen Bohrung.
+#[test]
+fn editing_a_hole_does_not_change_the_last_values() {
+    let mut rig = Rig::placed();
+    rig.set(FieldKey::Durchmesser, "12");
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
+    let (id, ..) = rig.last();
+    rig.st().edit_request = Some(id);
+    rig.settle();
+    assert!(rig.tab().feature_dialog.is_some());
+    rig.set(FieldKey::Durchmesser, "7");
+    rig.press(Key::Enter);
+    assert!(rig.tab().feature_dialog.is_none(), "{:?}", rig.st().message);
+    assert_eq!(rig.last().1.diameter, 7.0);
+    rig.open();
+    assert_eq!(rig.text(FieldKey::Durchmesser), "12");
+}

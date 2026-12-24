@@ -238,6 +238,7 @@ impl HoleForm {
             }
         }
         v.keep_sink();
+        v.keep_depths();
         v.start(&scope);
         f.flip = h.flip;
         let stored = match &h.participants {

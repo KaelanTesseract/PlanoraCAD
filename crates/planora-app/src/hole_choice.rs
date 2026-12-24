@@ -7,7 +7,9 @@
 //!   eigene Wahl hat. Danach behält es sie, bis sich das Nennmaß ändert, von dem der Wechsel ausgeht.
 //! - Der Durchgang beginnt mit der kleinsten Größe der Norm und behält danach seine Wahl. Seine Maße
 //!   kommen aus der Norm, die Felder sind grau. Hat die Norm kein Senkmaß, ist die Senkung frei.
-//! - Der Senkdurchmesser folgt der Bohrung, solange ihn niemand anfasst.
+//! - Der Senkdurchmesser folgt der Bohrung, solange ihn niemand anfasst. Ebenso folgen Senktiefe
+//!   und Gewindelänge der Bohrungstiefe, und die Tiefe macht Platz für eine Senkung aus der Norm:
+//!   Unberührte Maße ergeben immer eine gültige Bohrung.
 //! - Jede Norm behält ihre letzte Wahl.
 //! - Was aus einer Datei stammt, bleibt mit seinen Maßen in den Listen, auch wenn es die Bibliothek
 //!   nicht kennt.
@@ -58,6 +60,27 @@ pub fn start_size(visible: f64) -> f64 {
         (w * scale).round() / scale
     };
     size.min(MAX_COORD_MM)
+}
+
+/// Startwert der Senktiefe: [`SINK_DEPTH`], in einer flacheren Bohrung ihre halbe Tiefe.
+fn sink_depth_start(depth: f64) -> f64 {
+    if depth > SINK_DEPTH {
+        SINK_DEPTH
+    } else {
+        as_shown(depth / 2.0)
+    }
+}
+
+/// Steht im Feld `n` noch der selbst eingetragene Wert `start`? Der Text zählt mit: Ein halb
+/// getippter gehört schon dem Nutzer.
+fn untouched(n: &Num, start: f64) -> bool {
+    let text = value_field_text(start, ParamUnit::Length);
+    n.formula.is_none() && n.value == start && n.text.trim() == text
+}
+
+/// Tiefe eines Senkkegels vom Durchmesser `d` bis zur Bohrung `bore`.
+fn cone_depth(d: f64, bore: f64, angle: f64) -> f64 {
+    (d - bore) / 2.0 / (angle / 2.0).to_radians().tan()
 }
 
 /// Startdurchmesser der Senkung zur Bohrung `bore`.
@@ -506,10 +529,18 @@ pub struct HoleValues {
     kept_screw: Option<ClearanceKept>,
     /// Bohrungstyp, zu dem die Schraube zuletzt gepasst hat.
     screw_shape: HoleShapeKind,
-    /// Bohrung und selbst eingetragener Startdurchmesser der zylindrischen und der konischen Senkung
-    /// (ohne Durchgang). Der Senkdurchmesser folgt der Bohrung; `None`, sobald ihn jemand
+    /// Bohrung, größter Durchmesser zur Bohrungstiefe und selbst eingetragener Startdurchmesser der
+    /// zylindrischen und der konischen Senkung (ohne Durchgang). Der Senkdurchmesser folgt der Bohrung; `None`, sobald ihn jemand
     /// angefasst hat, auch bei Maßen aus einer Datei und zuletzt benutzten.
-    sink_starts: [Option<(f64, f64)>; 2],
+    sink_starts: [Option<(f64, f64, f64)>; 2],
+    /// Startwert der Tiefe und der daraus selbst eingetragene; `None`, sobald sie jemand angefasst
+    /// hat, wie bei `sink_starts`.
+    depth_start: Option<(f64, f64)>,
+    /// Selbst eingetragene Senktiefe ohne und mit Durchgang (dort nur, wenn die Norm keine hat) und
+    /// selbst eingetragene Gewindelänge; `None` wie bei `depth_start`.
+    bore_depth_start: Option<f64>,
+    clear_depth_start: Option<f64>,
+    thread_length_start: Option<f64>,
     /// Durchmesser und Senkmaße, die „Einfach“ von der Schraube einer Bohrung aus der Datei
     /// übernommen hat: Unberührt folgen sie der zuletzt gezeigten Schraube.
     from_screw: Option<(Kept, [Kept; 4])>,
@@ -529,6 +560,8 @@ impl HoleValues {
     pub(crate) fn new(scope: &ParamScope, size: f64) -> HoleValues {
         let num = |key, v| Num::new(key, v, None, scope);
         let sink = sink_start(size);
+        let sink_depth = sink_depth_start(size);
+        let thread_length = DEFAULT_THREAD_LENGTH.min(size);
         let mut thread = ThreadChoice {
             standard: ThreadStandard::IsoMetric,
             designation: String::new(),
@@ -554,12 +587,12 @@ impl HoleValues {
             clear_diameter: num(FieldKey::Durchmesser, size),
             depth: num(FieldKey::Tiefe, size),
             bore_diameter: num(FieldKey::SenkDurchmesser, sink),
-            bore_depth: num(FieldKey::SenkTiefe, SINK_DEPTH),
+            bore_depth: num(FieldKey::SenkTiefe, sink_depth),
             sink_diameter: num(FieldKey::SenkDurchmesser, sink),
             sink_angle: num(FieldKey::SenkWinkel, SINK_ANGLE),
             flat: false,
             tip: num(FieldKey::SpitzenWinkel, DEFAULT_TIP_ANGLE),
-            thread_length: num(FieldKey::GewindeLaenge, DEFAULT_THREAD_LENGTH),
+            thread_length: num(FieldKey::GewindeLaenge, thread_length),
             thread_offset: num(FieldKey::GewindeVersatz, 0.0),
             clearance: ClearanceChoice {
                 standard: ClearanceStandard::Iso,
@@ -572,7 +605,11 @@ impl HoleValues {
             stored_screw: None,
             kept_screw: None,
             screw_shape: HoleShapeKind::Simple,
-            sink_starts: [Some((size, sink)); 2],
+            sink_starts: [Some((size, f64::INFINITY, sink)); 2],
+            depth_start: Some((size, size)),
+            bore_depth_start: Some(sink_depth),
+            clear_depth_start: None,
+            thread_length_start: Some(thread_length),
             from_screw: None,
             other_sinks: None,
             chosen: vec![HoleTapKind::Simple],
@@ -601,6 +638,7 @@ impl HoleValues {
         for n in self.numbers_mut() {
             n.set_value(n.value, scope);
         }
+        self.keep_depths();
         if self.extent == HoleExtentKind::To {
             self.extent = HoleExtentKind::Distance;
         }
@@ -651,6 +689,23 @@ impl HoleValues {
     pub(crate) fn keep_sink(&mut self) {
         if let Some(i) = self.sink_index() {
             self.sink_starts[i] = None;
+        }
+    }
+
+    /// Die Tiefen, die die Bohrung jetzt benutzt, gelten als angefasst.
+    pub(crate) fn keep_depths(&mut self) {
+        if self.extent == HoleExtentKind::Distance {
+            self.depth_start = None;
+        }
+        if self.shape == HoleShapeKind::Counterbore {
+            if self.tap == HoleTapKind::Clearance {
+                self.clear_depth_start = None;
+            } else {
+                self.bore_depth_start = None;
+            }
+        }
+        if self.tap == HoleTapKind::Tapped && !self.thread.full {
+            self.thread_length_start = None;
         }
     }
 
@@ -717,6 +772,7 @@ impl HoleValues {
                 self.set_sink_diameter(i, bore, scope);
             }
         }
+        self.follow_hole(scope);
     }
 
     /// Wechselt den Gewindetyp (Regeln siehe Modulkopf).
@@ -802,31 +858,123 @@ impl HoleValues {
 
     /// Trägt die Startmaße der Senkung `i` zur Bohrung `bore` ein.
     fn set_sink_start(&mut self, i: usize, bore: f64, scope: &ParamScope) {
-        self.sink_numbers()[2 * i + 1].set_value([SINK_DEPTH, SINK_ANGLE][i], scope);
+        let second = self.sink_second_start(i, scope);
+        self.sink_numbers()[2 * i + 1].set_value(second, scope);
+        if i == 0 {
+            self.bore_depth_start = Some(second);
+        }
         self.set_sink_diameter(i, bore, scope);
+    }
+
+    /// Startwert der Tiefe (`i` = 0) bzw. des Winkels der Senkung `i`.
+    fn sink_second_start(&self, i: usize, scope: &ParamScope) -> f64 {
+        [sink_depth_start(quiet(&self.depth, scope).0), SINK_ANGLE][i]
+    }
+
+    /// Größter Startdurchmesser der Senkung `i` zur Bohrung `bore`: Der Senkkegel reicht höchstens
+    /// bis zur halben Bohrungstiefe. Unendlich, wenn das Startmaß ohnehin nicht tiefer reicht.
+    fn sink_limit(&self, i: usize, bore: f64, scope: &ParamScope) -> f64 {
+        let depth = quiet(&self.depth, scope).0;
+        let angle = quiet(&self.sink_angle, scope).0;
+        if i == 0 || depth <= 0.0 || angle <= 0.0 || angle >= 180.0 {
+            return f64::INFINITY;
+        }
+        let limit = bore + depth * (angle / 2.0).to_radians().tan();
+        if limit < sink_start(bore) {
+            limit
+        } else {
+            f64::INFINITY
+        }
     }
 
     /// Trägt nur den Startdurchmesser der Senkung `i` ein.
     fn set_sink_diameter(&mut self, i: usize, bore: f64, scope: &ParamScope) {
-        let start = sink_start(bore);
+        let limit = self.sink_limit(i, bore, scope);
+        let start = if limit.is_finite() {
+            as_shown(limit)
+        } else {
+            sink_start(bore)
+        };
         self.sink_numbers()[2 * i].set_value(start, scope);
-        self.sink_starts[i] = Some((bore, start));
+        self.sink_starts[i] = Some((bore, limit, start));
     }
 
     /// Steht im Senkdurchmesser `i` noch der selbst eingetragene Startwert?
     fn sink_untouched(&mut self, i: usize) -> bool {
-        let Some((_, start)) = self.sink_starts[i] else {
-            return false;
-        };
-        let n = &*self.sink_numbers()[2 * i];
-        // Der Text zählt mit: Ein halb getippter gehört schon dem Nutzer.
-        let text = value_field_text(start, ParamUnit::Length);
-        n.formula.is_none() && n.value == start && n.text.trim() == text
+        self.sink_starts[i]
+            .is_some_and(|(_, _, start)| untouched(self.sink_numbers()[2 * i], start))
     }
 
-    /// Zieht den unberührten Senkdurchmesser zur jetzigen Bohrung nach; ein angefasster bleibt ab
-    /// jetzt stehen.
+    /// Tiefe der Senkung, die die Schraube vorgibt; 0, wenn die Senkung frei ist.
+    fn screw_sink_depth(&self, scope: &ParamScope) -> f64 {
+        let Some(i) = self
+            .sink_index()
+            .filter(|_| self.tap == HoleTapKind::Clearance)
+        else {
+            return 0.0;
+        };
+        let bore = self.clear_diameter.value;
+        let norm = norm_sink(&self.clearance, i, bore);
+        if i == 0 {
+            return norm.map_or(0.0, |(_, depth)| depth);
+        }
+        let (d, angle) = norm.unwrap_or_else(|| {
+            let d = quiet(&self.sink_diameter, scope).0;
+            let start = is_sink_start(d, bore);
+            (if start { d } else { bore }, SINK_ANGLE)
+        });
+        cone_depth(d, bore, angle)
+    }
+
+    /// Zieht die unberührten Tiefen nach: Die Bohrung macht Platz für die Senkung der Schraube, die
+    /// Senktiefe und die Gewindelänge richten sich nach der Bohrungstiefe.
+    fn follow_depth(&mut self, scope: &ParamScope) {
+        if let Some((start, now)) = self.depth_start {
+            if untouched(&self.depth, now) {
+                let sink = self.screw_sink_depth(scope);
+                let want = if sink < start {
+                    start
+                } else {
+                    as_shown(2.0 * sink)
+                };
+                if want != now {
+                    self.depth.set_value(want, scope);
+                    self.depth_start = Some((start, want));
+                }
+            } else {
+                self.depth_start = None;
+            }
+        }
+        let depth = quiet(&self.depth, scope).0;
+        if depth <= 0.0 {
+            return;
+        }
+        let follow = |n: &mut Num, start: &mut Option<f64>, want: f64| {
+            *start = start.filter(|s| untouched(n, *s));
+            if start.is_some_and(|s| s != want) {
+                n.set_value(want, scope);
+                *start = Some(want);
+            }
+        };
+        if self.shape == HoleShapeKind::Counterbore {
+            let start = if self.tap == HoleTapKind::Clearance {
+                &mut self.clear_depth_start
+            } else {
+                &mut self.bore_depth_start
+            };
+            follow(&mut self.bore_depth, start, sink_depth_start(depth));
+        }
+        let length = DEFAULT_THREAD_LENGTH.min(depth);
+        follow(
+            &mut self.thread_length,
+            &mut self.thread_length_start,
+            length,
+        );
+    }
+
+    /// Zieht die unberührten Maße zur jetzigen Bohrung nach; ein angefasstes bleibt ab jetzt stehen.
     pub(crate) fn follow_hole(&mut self, scope: &ParamScope) {
+        self.follow_depth(scope);
         if self.tap == HoleTapKind::Clearance {
             return;
         }
@@ -837,9 +985,9 @@ impl HoleValues {
         }
         let bore = self.drill_diameter(scope);
         if let Some(i) = self.sink_index()
-            && let Some((old, _)) = self.sink_starts[i]
-            && bore != old
+            && let Some((old, limit, _)) = self.sink_starts[i]
             && bore > 0.0
+            && (bore, self.sink_limit(i, bore, scope)) != (old, limit)
         {
             self.set_sink_diameter(i, bore, scope);
         }
@@ -874,6 +1022,9 @@ impl HoleValues {
         self.diameter = Num::new(FieldKey::Durchmesser, d, formula, scope);
         self.keep_sink();
         let own = self.sink_index();
+        if own == Some(0) {
+            self.bore_depth_start = None;
+        }
         for i in (0..2).filter(|i| own != Some(*i)) {
             self.set_sink_start(i, d, scope);
         }
@@ -949,8 +1100,12 @@ impl HoleValues {
     /// Senkung `i` der jetzigen Schraube: das Normmaß, sonst die Startmaße.
     fn fill_sink(&mut self, i: usize, scope: &ParamScope) {
         let bore = self.clear_diameter.value;
-        let start = (sink_start(bore), [SINK_DEPTH, SINK_ANGLE][i]);
-        let (d, second) = norm_sink(&self.clearance, i, bore).unwrap_or(start);
+        let start = (sink_start(bore), self.sink_second_start(i, scope));
+        let norm = norm_sink(&self.clearance, i, bore);
+        if i == 0 {
+            self.clear_depth_start = norm.is_none().then_some(start.1);
+        }
+        let (d, second) = norm.unwrap_or(start);
         let [bore_d, bore_t, sink_d, sink_a] = self.sink_numbers();
         let [n, m] = [[bore_d, bore_t], [sink_d, sink_a]]
             .into_iter()

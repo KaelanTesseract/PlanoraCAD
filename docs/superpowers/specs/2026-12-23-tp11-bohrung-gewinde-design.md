@@ -143,6 +143,9 @@ Bis Etappe 3 steht „Modelliert“ grau da und nennt den Grund. Jede Etappe bek
 - Startmaße der Senkung bei „Einfach“ und Gewinden: Durchmesser 1,1 × Bohrung, zylindrisch 1 mm tief,
   konisch 90°. Solange niemand den Senkdurchmesser anfasst, folgt er der Bohrung, auch bei einer anderen
   Gewindegröße. Maße aus einer Datei und zuletzt benutzte bleiben stehen.
+  Bis 1 mm Bohrungstiefe ist die unberührte Senktiefe die halbe Tiefe, die unberührte Gewindelänge ist
+  höchstens die Bohrungstiefe, und die unberührte Bohrungstiefe weicht einer Senkung aus der Norm aus:
+  Startmaße ergeben immer eine gültige Bohrung.
 - Die Datentypen `Extent`, `ExtentTarget` und `Participants` kommen aus dem Extrudieren. Die Länge
   rechnet die Bohrung selbst. Ist das Ziel ein Punkt oder eine Ebene senkrecht zur Bohrachse, liegt
   dort die Schulter, und die Spitze geht darüber hinaus. An jeder anderen Fläche endet das Bohrloch
