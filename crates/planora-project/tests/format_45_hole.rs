@@ -776,7 +776,7 @@ fn out_of_range_values_load_and_the_feature_reports_them() {
     }
 }
 
-/// Die Nummer 44 gehört TP 9: Eine Datei mit dieser Nummer, die nur Bekanntes enthält, lädt.
+/// Die Nummer 44 gehört der Schale (TP 13): Eine Datei mit dieser Nummer ohne Schale lädt trotzdem.
 #[test]
 fn number_44_without_unknown_content_loads() {
     let (d, ..) = base();

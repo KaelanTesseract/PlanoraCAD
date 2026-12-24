@@ -677,6 +677,23 @@ fn construction_and_hole_never_share_the_view() {
     assert!(rig.hole_open() && rig.tab().ucs_dialog.is_none());
 }
 
+/// „Verrunden“ und „Fase“ wählen Kanten in derselben Ansicht: „Bohrung“ schließt sie samt
+/// Kantenwahl, und umgekehrt.
+#[test]
+fn blend_and_hole_never_share_the_view() {
+    for chamfer in [false, true] {
+        let (mut rig, ..) = placed_beside_a_sketch();
+        app::open_blend(rig.ws(), chamfer);
+        rig.settle();
+        assert!(!rig.hole_open() && rig.tab().blend_dialog.is_some());
+        assert!(rig.st().edge_picking);
+        rig.st().request_hole_dialog();
+        rig.settle();
+        assert!(rig.hole_open() && rig.tab().blend_dialog.is_none());
+        assert!(!rig.st().edge_picking);
+    }
+}
+
 /// Bearbeiten einer Konstruktionsebene aus der Zeitleiste schließt die Bohrung ebenso.
 #[test]
 fn editing_a_plane_closes_the_hole() {

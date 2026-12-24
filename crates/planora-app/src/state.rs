@@ -9079,7 +9079,7 @@ pub fn affected_later_steps(state: &AppState, id: FeatureId, spec: &ExtrudeSpec)
 
 /// Spätere Features mit einem Körperbezug auf `id` oder auf einen Körper, den die feste Liste
 /// `participants` jetzt aufnimmt (er wird Körper dieses Schritts, der Bezug hängt um).
-fn later_steps_of(
+pub(crate) fn later_steps_of(
     doc: &Document,
     id: FeatureId,
     op: BodyOp,

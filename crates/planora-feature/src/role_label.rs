@@ -5,18 +5,24 @@ use planora_i18n::tr;
 use planora_kernel::blend::topo::role_label as kernel_label;
 
 /// Anzeigename der Marke `role` (`FaceTag.role`). Die Marke selbst ist ein gespeicherter
-/// Bezeichner und bleibt deutsch. Marken der Bohrung („Bohrung 3.7 Wand“, auch hinter einer
-/// Verbund-Marke „schlüssel/…“) übersetzt diese Funktion, alle anderen der Kernel.
+/// Bezeichner und bleibt deutsch. Marken der Bohrung („Bohrung 3.7 Wand“) übersetzt diese Funktion,
+/// alles andere der Kernel: auch die Vorsilben davor, ob Verbund („schlüssel/…“) oder Schale
+/// („innen/3/…“, „kante/0/…|3/…“). Den schon übersetzten Teil reicht er unverändert durch.
 pub fn role_label(role: &str) -> String {
-    hole_label(role).unwrap_or_else(|| kernel_label(role))
+    let source = |part: &str| {
+        let (prefix, mark) = part.rsplit_once('/').unwrap_or(("", part));
+        match hole_label(mark) {
+            Some(label) if prefix.is_empty() => label,
+            Some(label) => format!("{prefix}/{label}"),
+            None => part.to_string(),
+        }
+    };
+    let parts: Vec<String> = role.split('|').map(source).collect();
+    kernel_label(&parts.join("|"))
 }
 
 /// `None`, wenn `role` keine Marke der Bohrung ist.
 fn hole_label(role: &str) -> Option<String> {
-    if let Some((key, rest)) = role.split_once('/') {
-        // Den übersetzten Rest reicht der Kernel unverändert durch und setzt den Schlüssel davor.
-        return hole_label(rest).map(|label| kernel_label(&format!("{key}/{label}")));
-    }
     let (key, zone) = role.strip_prefix("Bohrung ")?.split_once(' ')?;
     if key.is_empty() || !key.chars().all(|c| c.is_ascii_digit() || c == '.') {
         return None;

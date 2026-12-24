@@ -5115,7 +5115,7 @@ trotzdem das Durchgangsloch. Die Senkfelder sind dann nicht grau: Sie beginnen m
 - **Nebennormen fehlen:** ACME, Trapez-, Holz-, Blech- und Kunststoffgewinde, GOST, GB und JIS. Die
   erweiterbare Bibliothek (Etappe 2) soll Einzelfälle abdecken.
 - **Etappe 2 ist offen:** Befehl „Gewinde“ an Bolzen und vorhandenen Löchern, eigene Einträge in der
-  Bibliothek. Sie beginnt, wenn TP 13 (Flächen versetzen) gemergt ist.
+  Bibliothek. Sie braucht das Versetzen von Flächen aus TP 13; Etappe 1 davon (Schale) ist gemergt.
 - **Etappe 3 ist offen:** „Modelliert“ in beiden Befehlen, mit Arbeit am Kernel. Bis dahin steht der
   Schalter grau im Fenster.
 - **Kein Zahlenvergleich:** Für M42 bis M64 außen fehlt eine zweite Quelle. Diese Größen rechnen mit
@@ -5140,6 +5140,7 @@ offen, genähert oder nicht gemessen ist.
 **Fenster, nicht in Fusion gemessen** (Claudes Festlegungen, von Dennis prüfbar):
 
 - Fehlt der Norm ein Senkmaß, sind die Senkfelder frei und beginnen mit den Startmaßen.
+- Kennt das Programm die Schraube aus einer Datei nicht, ist der Durchmesser grau und die Senkung frei.
 - Ein unberührter Senkdurchmesser folgt der Bohrung (1,1 × Durchmesser), auch bei anderer Gewindegröße.
 - Unberührte Startmaße ergeben immer eine gültige Bohrung: Die Senktiefe ist 1 mm, bei Bohrungen bis 1 mm
   Tiefe die halbe Tiefe; die Gewindelänge ist 10 mm, höchstens aber die Bohrungstiefe; ein Senkkegel reicht
@@ -5156,6 +5157,9 @@ offen, genähert oder nicht gemessen ist.
   negativen Abstand haben wir in Fusion nicht nachgestellt.
 - Gemessene und gezogene Maße werden je Einheit gerundet (mm 3, cm 4, Zoll 5, m 6 Stellen). In Fusion sind nur
   die drei Stellen in mm beobachtet.
+
+**Nicht gemessen:** Die Zeit für die Farben einzelner Punkte kennen wir nur von einer Skizze ohne Abhängigkeiten,
+nicht von einer großen mit vielen.
 
 **Ansicht, offen:** Einzelne Punkte einer 3D-Skizze und Punkte einer fast von der Kante gesehenen Ebene kann
 eine schräge Fläche durch den Punkt teilweise verdecken: Der Kreis liegt dort in einer Tiefe quer zum Blick.
@@ -5177,6 +5181,7 @@ im Rad an derselben Stelle und nicht in der Liste darunter.
   konischen Senkung, scheitert die Bohrung mit einer Kernelmeldung. Vor allem bei fast ebenem Ziel (unter 1°) kommt das
   auch sonst in einzelnen Lagen vor, die auf wenige Tausendstel mm am Ende einer Senkung liegen.
   Ursache ist die hauchdünne Sichel des Senkbodens, die stehen bleibt: Der Kernel kann sie nicht vernetzen.
+  Hier hilft eine Senkung, die um etwa diesen Überstand flacher ist; 0,001 mm genügen nicht immer.
 - Berührt der Scheitel eines Zylinders neben der Lochmitte genau das Ende der Senkung, gelingt die Bohrung
   meistens. In etwa einer von zehn Lagen (Raster vom 24.12.2026) scheitert sie weiter mit einer Kernelmeldung,
   weil der Kernel die Berührung nicht sicher auswerten kann. Eine etwas flachere Senkung (0,001 mm) hilft.
@@ -5248,6 +5253,11 @@ Stand: 2026-12-23. Spec: `specs/2026-12-23-tp13-direkt-aendern-design.md`, Plan:
 ### Lücken gegen Fusion
 - **Freiformflächen** (NURBS, etwa aus STEP) werden mit Meldung abgelehnt; Fusion kann sie aushöhlen. Ein genähertes Versetzen ist eine eigene Aufgabe (frühestens nach Etappe 2).
 - **„Abgerundet“** nur an geraden Kanten und Kreiskanten; sonst Meldung mit Hinweis auf „Scharfkantig“.
+- **Sackbohrung mit Spitze:** „Scharfkantig“ nach innen (auch „Beide“) scheitert an Zylinder und Kegel dieser Tasche
+  mit „Das Ergebnis ist nicht geschlossen“. Geprüft mit Spitze 118° und 90° und Dicken von 0,5 bis 3 mm. Schon vor TP 11
+  so, mit „Bohrung“ aber alltäglich. Ausweg: „Abgerundet“, flacher Boden, „Alle“ oder „Außen“. Ursache im Kernel
+  (`face_ops`) noch offen; der Sollwert steht im ignorierten Test
+  `hole_shell::sharp_shell_around_a_blind_hole_with_a_tip`.
 - **Sehr flache Bögen:** erledigt am 2026-12-23. Dünne Wände an Kreis- und Ellipsenbögen (geprüft mit R 1000, 0,2 bis 2 mm) scheiterten an der Booleschen Differenz (`NotClosed`), weil die Randpolygone neben dem Bogen lagen. Freiformkurven und -flächen sind unverändert.
 - **Tangentiale Berührung** gekrümmter Flächen, die keine Nachbarn sind, lehnt der Kernel wie bisher ab.
 - **Körper nachträglich in eine Schale aufnehmen:** erledigt am 2026-12-23, ebenso für „Extrudieren“, „Drehen“ und „Bohrung“ (`Document::recompute_and_rewire`): Spätere Schritte an diesem Körper bleiben heil, auch beim Herausnehmen. Das Schalenfenster zeigt vor dem Übernehmen keine Zahl der betroffenen Schritte, anders als „Extrudieren“.

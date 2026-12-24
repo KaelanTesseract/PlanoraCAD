@@ -3088,8 +3088,8 @@ pub fn open_blend(ws: &mut Workspace, chamfer: bool) {
     }
 }
 
-/// Schließt „Extrudieren“, „Drehen“ und „Schale“ (Anlegen und Bearbeiten) samt Vorschau, Griffen
-/// und Hervorhebung: Nur ein Befehl wählt in der Ansicht.
+/// Schließt „Extrudieren“, „Drehen“, „Bohrung“ und „Schale“ (Anlegen und Bearbeiten) samt Vorschau,
+/// Griffen und Hervorhebung: Nur ein Befehl wählt in der Ansicht.
 fn close_view_forms(tab: &mut crate::workspace::DocTab) {
     let editing = tab.feature_dialog.as_ref();
     if editing.is_some_and(FeatureDialog::picks_profiles)
@@ -4356,8 +4356,10 @@ impl eframe::App for PlanoraApp {
                 crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
             }
             if action == Action::Hole {
-                // „Konstruktionsgeometrie“ und „BKS“ nähmen sonst dieselben Klicks.
+                // „Konstruktionsgeometrie“, „BKS“ und „Verrunden“/„Fase“ nähmen sonst dieselben
+                // Klicks.
                 tab.close_construct_dialog();
+                tab.close_blend_dialog();
             }
             tab.dialog = Some(dialog);
             commands::track(&mut self.ws, action);

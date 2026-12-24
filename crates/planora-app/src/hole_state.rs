@@ -209,16 +209,13 @@ pub(crate) fn hole_run(
     HoleRun { touched, result }
 }
 
-/// Wie viele spätere Schritte sich auf die Bohrung beziehen, wenn sich ihre Körper ändern (Hinweis
-/// im Fenster, wie [`crate::state::affected_later_steps_revolve`]).
+/// Wie viele spätere Schritte sich auf die Bohrung oder einen neu aufgenommenen Körper beziehen,
+/// wenn sich ihre Körper ändern (Hinweis im Fenster, wie [`crate::state::affected_later_steps_revolve`]).
 pub fn affected_later_steps_hole(state: &AppState, id: FeatureId, h: &HoleFeature) -> usize {
     let doc = &state.document;
     match doc.feature(id).map(|f| &f.kind) {
         Some(FeatureKind::Hole(old)) if old.participants != h.participants => {
-            let refs = doc.later_body_refs_to(id);
-            let mut later: Vec<FeatureId> = refs.into_iter().map(|(f, _, _)| f).collect();
-            later.dedup();
-            later.len()
+            crate::state::later_steps_of(doc, id, BodyOp::Cut, &h.participants)
         }
         _ => 0,
     }

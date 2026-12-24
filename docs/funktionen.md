@@ -434,7 +434,8 @@ Mit „Bohrung“ setzt du Löcher in vorhandene Körper: einfach, mit Senkung, 
 **Grenzen**
 - Den Befehl „Gewinde“ für Bolzen und vorhandene Löcher, eigene Einträge in der Gewindebibliothek und modellierte Gewinde gibt es noch nicht.
 - „Bis“ geht nicht zu Ringflächen (Torus), nicht zu Freiformflächen und nicht zu Ebenen, die fast in Richtung des Lochs liegen (unter 1°).
-- Endet eine Senkung fast genau dort, wo das schräge oder runde Ziel von „Bis“ beginnt, kann die Bohrung mit einer Meldung scheitern. Eine etwas flachere Senkung (0,001 mm) hilft meistens.
+- Endet eine Senkung fast genau dort, wo das schräge oder runde Ziel von „Bis“ beginnt, kann die Bohrung mit einer Meldung scheitern. Dann hilft eine etwas flachere Senkung: meist genügen 0,001 mm, bei einer konischen Senkung können es einige Hundertstel sein.
+- Eine scharfkantige Schale nach innen geht nicht um ein Sackloch mit Spitze (siehe [Schale](#schale-wandstärke)).
 - Berührt die Wand eines Lochs eine vorhandene Fläche genau von innen, lehnt das Programm dieses Loch unter Umständen ab.
 - Nicht jede Schraube hat Senkmaße: Was sich nicht mit öffentlichen Quellen belegen ließ, fehlt, zum Beispiel jede Senkung für Sechskantschrauben.
 
@@ -474,13 +475,14 @@ Eine Schale macht aus einem vollen Körper ein Gehäuse mit gleichmäßiger Wand
 - **Wandungstyp:** „Scharfkantig“ verlängert die Wände bis zur Ecke. „Abgerundet“ rundet die Ecken, die sich beim Versetzen öffnen: außen an Außenkanten, innen an einspringenden Kanten.
 - **Richtung und Dicke:** „Innen“, „Außen“ oder „Beide“ mit eigener Dicke je Seite. Die Dicke lässt sich eintippen (auch als Formel) oder am Pfeil in der Ansicht ziehen. Die Vorschau zeigt das Ergebnis.
 
-Die Schale steht in der Zeitleiste und lässt sich dort bearbeiten, unterdrücken und löschen. Beim Bearbeiten zeigt die Ansicht den Körper vor der Schale, damit die geöffneten Flächen wieder wählbar sind. Eine Schale kann einen Körper in mehrere Stücke trennen; dann werden es mehrere Körper. STL-, 3MF- und STEP-Ausgabe, Schnittansicht, Masse und Zeichnung berücksichtigen den Hohlraum. Dokumente mit einer Schale speichert das Programm im Dateiformat 44, alle anderen bleiben im bisherigen Format.
+Die Schale steht in der Zeitleiste und lässt sich dort bearbeiten, unterdrücken und löschen. Beim Bearbeiten zeigt die Ansicht den Körper vor der Schale, damit die geöffneten Flächen wieder wählbar sind. Eine Schale kann einen Körper in mehrere Stücke trennen; dann werden es mehrere Körper. STL-, 3MF- und STEP-Ausgabe, Schnittansicht, Masse und Zeichnung berücksichtigen den Hohlraum. Dokumente mit einer Schale speichert das Programm im Dateiformat 44, mit einer Bohrung dazu im Format 45. Dokumente ohne beides bleiben im bisherigen Format.
 
 **Grenzen**
 
 - Ist die Wand so dick, dass kein Hohlraum bleibt, meldet das Programm das und ändert keinen Körper.
 - Freiformflächen (etwa aus STEP-Dateien) lassen sich noch nicht aushöhlen.
 - „Abgerundet“ geht nur an geraden Kanten und Kreiskanten.
+- Hat der Körper ein Sackloch mit Spitze (die Vorgabe bei „Bohrung“), scheitert eine scharfkantige Schale nach innen oder nach beiden Seiten: „Das Ergebnis ist nicht geschlossen“. Es geht mit „Abgerundet“, mit flachem Bohrungsboden, mit einer Bohrung ganz durch („Alle“) oder mit der Wand nach außen.
 - Ein Körper, der schon einen geschlossenen Hohlraum hat, wird abgelehnt. Ein offener lässt sich nochmals aushöhlen.
 
 ## Netz-Austausch (Export und Import)

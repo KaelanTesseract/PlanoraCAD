@@ -2527,3 +2527,34 @@ fn editing_a_hole_does_not_change_the_last_values() {
     rig.open();
     assert_eq!(rig.text(FieldKey::Durchmesser), "12");
 }
+
+/// Ein beim Bearbeiten neu aufgenommener Körper zählt im Hinweis mit, denn seine späteren Schritte
+/// hängen beim Übernehmen um (wie bei Extrudieren und Drehen).
+#[test]
+fn the_hint_counts_steps_of_a_newly_taken_body() {
+    let (mut w, q) = box_ws();
+    let s = &mut w.active_tab_mut().state;
+    let unten = quader(s, "Unten", -20.0, 20.0);
+    let mut feature = simple(placement(s, q));
+    feature.extent = HoleExtent::All;
+    feature.participants = Participants::Fixed(vec![erster(q)]);
+    let formulas = Formulas::default();
+    let id = s.create_hole(HoleSpec { feature, formulas }).unwrap();
+    let kind = FeatureKind::Move {
+        body: erster(unten),
+        delta: DVec3::new(100.0, 0.0, 0.0),
+    };
+    let later = s.document.add_feature("Verschieben", kind).unwrap();
+    s.refresh();
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    rig.st().edit_request = Some(id);
+    rig.settle();
+    assert_eq!(rig.with(|f, s| f.later_steps(s)), 0);
+    rig.with(|f, _| f.set_body_checked(erster(unten), true));
+    assert_eq!(rig.with(|f, s| f.later_steps(s)), 1);
+    rig.settle();
+    rig.press(Key::Enter);
+    assert!(rig.tab().feature_dialog.is_none());
+    assert_eq!(rig.st().document.body_refs_of(later)[0].feature, id);
+}
