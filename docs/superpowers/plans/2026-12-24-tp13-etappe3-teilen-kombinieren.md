@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** Entwurf vom 2026-12-24, wartet auf Dennis' Freigabe.
+**Status:** am 2026-12-24 von Dennis freigegeben, mit den sechs Abweichungen unten.
 
 **Goal:** Körper teilen, Fläche teilen, Silhouette teilen und Kombinieren mit mehreren Werkzeugkörpern samt „Behalten“, je ein Schritt in der Zeitleiste, mit denselben Ergebnissen wie Fusion.
 
