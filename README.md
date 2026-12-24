@@ -72,6 +72,7 @@ PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstr
 - Parameter mit Formeln: Maße bekommen einen Namen, etwa „Breite = 40“, und andere Maße rechnen damit.
 - Hilfsebenen für Skizzen an jeder Stelle des Bauteils.
 - Konstruktionsebenen auch lotrecht, durch zwei Kanten oder entlang eines Pfads, dazu Konstruktionspunkte in sechs Arten und eigene Koordinatensysteme (BKS).
+- Bohrung (Taste H) wie in Fusion: an einem Punkt oder an vielen Skizzenpunkten, einfach oder mit zylindrischer oder konischer Senkung, als Durchgangsloch für eine Schraube oder mit Gewinde (metrisch, Zoll und Rohrgewinde). Gewinde werden gezeichnet, aber noch nicht als Form modelliert.
 - Konstruktionsachsen (Konstruieren): sechs Arten, nämlich durch Zylinder, Kegel oder Torus, lotrecht an einem Punkt, durch zwei Ebenen, durch zwei Punkte, durch eine Kante und lotrecht zur Fläche. Du kannst sie überall wählen, wo das Programm eine Achse braucht, zum Beispiel beim Drehen.
 - Ansicht wie in Fusion: Navigationsleiste mit Orbit (frei oder abhängig, auch um einen gewählten Punkt), Ausrichten nach, Pan, Zoom und Zoom-Fenster; Mausrad-Zoom auf den Zeiger; Kameraart (orthogonal, Perspektive, Perspektive mit orthogonalen Flächen), sechs visuelle Stile bis zum Drahtkörper, Anpassen mit F6 oder Doppelklick auf die mittlere Taste, Würfelmenü, benannte Ansichten und bis zu vier Ansichtsfenster.
 - Auswählen wie in Fusion: mit Fenster, Freihand oder Malen, mit Filter und Priorität, nach Name, Größe oder Begrenzung. Eine Auswahl lässt sich als Auswahlsatz speichern.
@@ -234,7 +235,7 @@ Meldungen auf GitHub sind öffentlich. Schreib deshalb nichts Privates hinein.
 - Farben und Materialien gehen beim Austausch mit anderen Programmen nicht mit.
 - Erscheinungsbilder zeigen nur Farbe und einfachen Glanz: keine Spiegelungen, keine Bildtexturen und kein Glas mit Durchsicht. Die volle Optik kommt später mit dem Rendern.
 - Zweige lassen sich nicht wieder zusammenführen.
-- Neue Versionen speichern teils in einem neueren Dateiformat. Ältere Versionen öffnen solche Dateien dann nicht. `0.0.2-dev.9` geht bis Dateiformat 43, `0.0.2-dev.8` nur bis 36: Eine Datei, die neue Funktionen aus dev.9 enthält (zum Beispiel Konstruktionspunkte oder Auswahlsätze), lässt sich in dev.8 nicht öffnen.
+- Neue Versionen speichern teils in einem neueren Dateiformat. Ältere Versionen öffnen solche Dateien dann nicht. Der aktuelle Entwicklungsstand geht bis Dateiformat 45 (Dokumente mit einer Bohrung), `0.0.2-dev.9` bis 43, `0.0.2-dev.8` nur bis 36: Eine Datei, die neue Funktionen aus dev.9 enthält (zum Beispiel Konstruktionspunkte oder Auswahlsätze), lässt sich in dev.8 nicht öffnen.
 
 Die Grenzen jeder Funktion stehen unter [Funktionen im Detail](docs/funktionen.md).
 

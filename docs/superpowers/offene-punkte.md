@@ -5108,3 +5108,76 @@ trotzdem das Durchgangsloch; die Senkung trägt man dann selbst ein:
 - **Zoll, zylindrische Senkung** fehlt für #1 und #3 (nur eine Quelle).
 - **Zoll, Größen über 1 Zoll** fehlen ganz: Die Durchgangslöcher haben nur eine Quelle.
   Ebenso fehlen #12 und 9/16 (keine zwei übereinstimmenden Quellen).
+
+### Weggelassene Normen und spätere Etappen
+
+- **Nebennormen fehlen:** ACME, Trapez-, Holz-, Blech- und Kunststoffgewinde, GOST, GB und JIS. Die
+  erweiterbare Bibliothek (Etappe 2) soll Einzelfälle abdecken.
+- **Etappe 2 ist offen:** Befehl „Gewinde“ an Bolzen und vorhandenen Löchern, eigene Einträge in der
+  Bibliothek. Sie beginnt, wenn TP 13 (Flächen versetzen) gemergt ist.
+- **Etappe 3 ist offen:** „Modelliert“ in beiden Befehlen, mit Arbeit am Kernel. Bis dahin steht der
+  Schalter grau im Fenster.
+- **Kein Zahlenvergleich:** Für M42 bis M64 außen fehlt eine zweite Quelle. Diese Größen rechnen mit
+  denselben Formeln und Tabellen wie die geprüften. Die Formel für Td2 ist nur mit dem Namen der Norm
+  belegt.
+
+### Im Handtest mit Fusion abzugleichen
+
+Diese Stellen sind Festlegungen ohne Messung (**[Abgleich]** in der Spec):
+
+- Felder und Werte nach dem Umschalten auf „Durchgang“ und „Gewinde“; Größenvorschlag beim Durchgang.
+- Startwerte: Ø 10, Tiefe 20 mm, danach die zuletzt benutzten Werte je Tab (Fusion vielleicht je
+  Programmstart); Startmaße der Senkungen; Gewindelänge 10 mm statt voller Länge.
+- „Bis“: Maßgeblich ist der Treffpunkt der Bohrachse, auch bei schrägen und gewölbten Zielen. Offen
+  ist, ob der Versatz bei schrägem Ziel entlang der Achse oder der Flächennormalen zählt, und was bei
+  einem Start im Zylinder gilt. Liegt das Ziel hinter der Ebene, dreht die Bohrung um.
+- „Alle“ bohrt mindestens bis unter die Senkung, auch in einer dünneren Platte; das Feld „Winkel“ ist
+  dabei grau.
+- „Gewinde mit Verjüngung“ mit zylindrischer Senkung: Die Rechnung kann es, das Fenster bietet es wie
+  in der Hilfe beschrieben nicht an.
+- Senkmaße zu den Schrauben, vor allem die konische Senkung bei ISO 10642.
+- Bohrrichtung auf einer Skizze der XZ-Ebene.
+- „Aus Skizze“ nimmt jeden Skizzenpunkt, auch Endpunkte und Mittelpunkte.
+- Aussehen der Schraubenlinie; „Alle Arbeitselemente“ schaltet die Gewinde mit.
+- Ob „Bohrung“ in Fusion auch im Kontextmenü der Skizze steht (Baum und Liste unter dem Rad).
+- Berührung von innen (nächster Abschnitt).
+
+### Grenzen der Bohrung
+
+- **Ziele von „Bis“:** Torus- und Freiformflächen gehen nicht.
+- **Berührung von innen:** Liegt das Loch im Material und berührt es eine vorhandene Wand genau,
+  schneidet der Kernel nicht. Dieses Loch fehlt dann, das Feature warnt. Berührung von außen nimmt
+  nichts weg und warnt nicht.
+- **Austritt an Freiformkanten genähert:** Bei „Alle“ endet das Gewinde an der tiefsten von 65
+  Stellen je Freiformkante. Eine Länge genau am Austritt kann knapp abgelehnt werden.
+- **Sehr viele Gewindelinien:** Eine Linie hat höchstens 20 000 Schritte, alle zusammen 100 000.
+  Darüber wird sie gröber und zeigt weniger Gänge als das Gewinde hat. Maße und Körper bleiben gleich.
+- **Rechenzeit:** 100 Bohrungen M6 in einer Platte 300×300×10 brauchen im Release unter Windows 4,2 bis
+  4,4 s (Zeittest `hundred_threaded_holes_timing`, Grenzwert 8,9 s). Fast alles davon ist das Bohren, die
+  Gewindelinien brauchen unter 1 ms.
+- **Vorauswahl ohne Klickpunkt:** Ist eine Fläche schon gewählt, aber kein Klickpunkt bekannt, setzt
+  das Fenster nur die Ebene; den Punkt wählt man danach.
+- **Fenster:** „Aus Skizze“ zeigt nur die Zahl der Punkte. Ein gelöschter Punkt lässt sich dort nicht
+  einzeln abwählen. Gewählte Bezugskanten sind in der Ansicht nicht dauerhaft hervorgehoben.
+- **Fehler am Feld:** Welches Feld einen Fehler hat, erkennt das Fenster am übersetzten Text. Besser
+  wäre eine Fehlerart aus `planora-feature`.
+- **Doppelter Code:** `hole_grip.rs` und das Eintragen der Punktwahl ähneln `extrude_grip.rs` und
+  `profile_pick_ui.rs`; die Mitte runder Kanten rechnen `edge_mid` und `points::center` je selbst.
+
+### Älterer Bestand, beim Bau gefunden
+
+- **Klick genau auf eine Dreiecksfuge** trifft die Fläche dahinter (`AppState::face_point_under`).
+  0,01 mm daneben stimmt es. Betrifft jedes Fenster, das Flächen wählt.
+- **„Extrudieren“ bleibt neben „Konstruktionsgeometrie“ offen** und nimmt ihr den Klick. Bei „Drehen“
+  nicht geprüft. Die Bohrung schließt das andere Fenster.
+- **`slots_may_move` (`ops.rs`) kennt „Drehen“ nicht:** Ändert man dort Operation oder Körper, bekommen
+  spätere Bezüge ohne gemerkte Kennung vorher keine. Beim Extrudieren und Bohren geschieht das.
+- **Verlorene Vorgabe wird gespeichert:** Hat ein Befehl seine Werkstaste an eine eigene Belegung
+  verloren und ändert man danach eine Taste, steht der Verlust dauerhaft in der Datei.
+- **Frei gewordene Taste:** Ein Plug-in, dessen Vorschlag an einer belegten Taste scheiterte, bekommt
+  sie erst beim nächsten Anmelden.
+- **Kernelmeldungen auf Englisch** (`blend/build.rs`, `blend/error.rs`) nennen Flächen einer Bohrung
+  mit ihrem deutschen Namen. Überall sonst sind die Namen übersetzt.
+- **Knöpfe springen im Querschnitt-Fenster:** Verschwindet der Hinweis „Genaue Kontur wird berechnet …“, rutschen
+  OK und Abbrechen hoch. Ein Klick genau in diesem Moment geht daneben. Zwei Tests waren deshalb unter
+  Last manchmal rot; sie warten jetzt auf die Rechnung.
