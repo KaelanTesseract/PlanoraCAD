@@ -460,7 +460,9 @@ impl Document {
             | FeatureKind::CopyBodies(_)
             | FeatureKind::RemoveBody { .. }
             | FeatureKind::Verrunden { .. }
-            | FeatureKind::Shell(_) => true,
+            | FeatureKind::Shell(_)
+            | FeatureKind::OffsetFaces(_)
+            | FeatureKind::ReplaceFaces(_) => true,
             FeatureKind::Sketch(s) => {
                 matches!(s.plane, SketchPlane::OnFace(_)) || !s.copies.is_empty()
             }

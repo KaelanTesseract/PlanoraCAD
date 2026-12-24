@@ -76,6 +76,8 @@ mod extrude_ops;
 mod extrude_profiles;
 #[path = "extrude_taper.rs"]
 mod extrude_taper;
+#[path = "face_edit.rs"]
+mod face_edit;
 #[path = "feature_speaks_english.rs"]
 mod feature_speaks_english;
 #[path = "formulas.rs"]

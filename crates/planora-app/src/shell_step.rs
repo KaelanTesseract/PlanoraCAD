@@ -65,21 +65,32 @@ pub fn shell_on_copy(
     editing: Option<FeatureId>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(Document, FeatureId), String> {
+    kind_on_copy(doc, &step.kind(), &step.formulas, editing, cancelled)
+}
+
+/// Rechnet einen Schritt auf einer Kopie des Dokuments, neu oder als Bearbeitung von `editing`.
+pub(crate) fn kind_on_copy(
+    doc: &Document,
+    kind: &FeatureKind,
+    formulas: &Formulas,
+    editing: Option<FeatureId>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(Document, FeatureId), String> {
     if cancelled() {
         return Err(String::new());
     }
     let mut doc = doc.clone();
-    let kind = step.kind();
+    let kind = kind.clone();
     let id = match editing {
         None => {
             let name = kind.label();
-            doc.add_feature_with_formulas(name, kind, step.formulas.clone())
+            doc.add_feature_with_formulas(name, kind, formulas.clone())
                 .map_err(|e| e.to_string())?
         }
         Some(id) => {
             let gone = || FeatureError::UnknownFeature.to_string();
             let at = doc.index_of(id).ok_or_else(gone)?;
-            doc.update_with_formulas(id, |k| *k = kind, step.formulas.clone())
+            doc.update_with_formulas(id, |k| *k = kind, formulas.clone())
                 .map_err(|e| tr!("edit-rejected", error = e.to_string()))?;
             doc.set_marker(at + 1).map_err(|e| e.to_string())?;
             id

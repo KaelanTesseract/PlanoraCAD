@@ -860,6 +860,56 @@ pub fn model_profile_under(
     p: Pos2,
 ) -> Option<crate::state::ProfileHover> {
     let pick = state.model_pick.as_ref()?;
+    nearest_profile(state, cam, rect, p, |id, sk, at| {
+        pick.profiles_of(id, sk).profile_at(at)
+    })
+}
+
+/// Profil für das Fragefenster „Drücken/Ziehen“ unter `p`; `hit` ist, was sonst unter dem Zeiger
+/// liegt. Kanten und Kurven gehen vor. Über einer Körperfläche zählt nur ein Profil, das auf ihr
+/// liegt und noch keinen Schritt hat: Fertige Skizzen bleiben sichtbar und nähmen sonst dem Boden
+/// ihrer Tasche den Klick weg.
+fn press_pull_profile(
+    state: &AppState,
+    cam: &OrbitCamera,
+    rect: Rect,
+    p: Pos2,
+    hit: Option<crate::plane_dialog::PlaneClick>,
+) -> Option<crate::state::ProfileHover> {
+    use crate::plane_dialog::PlaneClick;
+    let on_face = match hit {
+        None => None,
+        Some(PlaneClick::View(Pick::Face(_))) => {
+            let cursor = Vec2::new(p.x - rect.left(), p.y - rect.top());
+            let (_, _, at) =
+                state.face_point_under(cursor, Vec2::new(rect.width(), rect.height()))?;
+            Some(at)
+        }
+        Some(_) => return None,
+    };
+    nearest_profile(state, cam, rect, p, |id, sk, at| {
+        if let Some(q) = on_face
+            && (sk.frame().to_local(q).z.abs() > PROFILE_ON_FACE
+                || !state.document.dependents(id).is_empty())
+        {
+            return None;
+        }
+        state.profile_cache.get(sk).profile_at(at)
+    })
+}
+
+/// So nah (mm) an einer Körperfläche liegt ein Profil auf ihr (Genauigkeit des Anzeigenetzes).
+const PROFILE_ON_FACE: f64 = 1e-3;
+
+/// Das der Kamera nächste Profil aller sichtbaren fertigen Skizzen unter `p`; `find` sucht es in
+/// einer Skizze an einem Punkt ihrer Ebene.
+fn nearest_profile(
+    state: &AppState,
+    cam: &OrbitCamera,
+    rect: Rect,
+    p: Pos2,
+    find: impl Fn(planora_feature::FeatureId, &planora_sketch::Sketch, glam::DVec2) -> Option<usize>,
+) -> Option<crate::state::ProfileHover> {
     let open = state.open_sketch_id();
     let size = Vec2::new(rect.width(), rect.height());
     let local = Vec2::new(p.x - rect.left(), p.y - rect.top());
@@ -882,7 +932,7 @@ pub fn model_profile_under(
         let Some(at) = sketch_view::screen_to_sketch(cam, sk.frame(), size, local) else {
             continue;
         };
-        let Some(index) = pick.profiles_of(id, sk).profile_at(at) else {
+        let Some(index) = find(id, sk, at) else {
             continue;
         };
         let dist = (sk.frame().point(at.x, at.y, 0.0) - origin).dot(dir);
@@ -1401,6 +1451,10 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                             .map(|(_, _, at)| at),
                         _ => None,
                     };
+                    if filter == crate::press_pull::FILTER {
+                        let cam = *state.camera();
+                        state.press_pull_profile = press_pull_profile(state, &cam, rect, p, hit);
+                    }
                     if let Some(pick) = state.plane_pick.as_mut() {
                         pick.hit = at;
                         match hit {

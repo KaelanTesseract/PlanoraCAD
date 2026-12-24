@@ -68,6 +68,7 @@ use planora_feature::{
     SpunSpec, TextFormulas, TimelineGroup, TimelineGroupId, TimelineGroups, UserPose, UserSet,
     ZebraDef, ZebraDirection, ZebraView, check_compound_recipe, check_props,
 };
+use planora_feature::{FacePick, MAX_FACE_PICKS, OffsetFacesSpec, ReplaceFacesSpec, ReplaceWith};
 use planora_i18n::{DisplayUnit, tr};
 use planora_kernel::{BoolOp, Id, Profile, ProfileLoop, Segment};
 use planora_material::{
@@ -89,7 +90,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 45;
+pub const FORMAT_VERSION: u32 = 46;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -100,10 +101,12 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 45
-/// mit einem Schritt, der Körper bewegt, kopiert oder entfernt ([`needs_format_45`], TP 9), 44
-/// mit einer Schale ([`needs_format_44`], TP 13 Etappe 1), 43
-/// mit einem gesperrten Objekt oder einer Isolierung ([`needs_format_43`], TP 8 Etappe 3), 42
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 46
+/// mit einem Schritt, der Körper bewegt, skaliert, kopiert oder entfernt ([`needs_format_46`],
+/// TP 9), 45
+/// mit einer versetzten oder ersetzten Fläche ([`needs_format_45`], TP 13 Etappe 2), 44
+/// mit einer Schale ([`needs_format_44`], TP 13 Etappe 1), 43 mit
+/// einem gesperrten Objekt oder einer Isolierung ([`needs_format_43`], TP 8 Etappe 3), 42
 /// mit einer Achse als neuer Quelle ([`needs_format_42`], TP 7 Nachtrag Achsstrecken), 41
 /// mit einem Benutzerkoordinatensystem (BKS), einem Bezug auf eines seiner Kinder oder einem
 /// eingeblendeten Kind ([`needs_format_41`], TP 7 Etappe 3), 40
@@ -173,7 +176,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_45(s) {
+    if needs_format_46(s) {
+        46
+    } else if needs_format_45(s) {
         45
     } else if needs_format_44(s) {
         44
@@ -283,10 +288,10 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     }
 }
 
-/// Braucht der Stand Format 45? Ein Schritt aus TP 9, der Körper bewegt, skaliert, kopiert oder
+/// Braucht der Stand Format 46? Ein Schritt aus TP 9, der Körper bewegt, skaliert, kopiert oder
 /// entfernt, auch unterdrückt oder hinter dem Marker. [`decode_version`] prüft damit auch gelesene
 /// Dateien: Eine Liste für beide Richtungen.
-pub fn needs_format_45(s: &Snapshot) -> bool {
+pub fn needs_format_46(s: &Snapshot) -> bool {
     s.features.iter().any(|f| {
         matches!(
             f.kind,
@@ -296,6 +301,18 @@ pub fn needs_format_45(s: &Snapshot) -> bool {
                 | FeatureKind::RemoveBody { .. }
         )
     })
+}
+
+/// Braucht der Stand Format 45? Mindestens eine versetzte oder ersetzte Fläche (TP 13 Etappe 2),
+/// auch unterdrückt.
+pub fn needs_format_45(s: &Snapshot) -> bool {
+    let new = |k: &FeatureKind| {
+        matches!(
+            k,
+            FeatureKind::OffsetFaces(_) | FeatureKind::ReplaceFaces(_)
+        )
+    };
+    s.features.iter().any(|f| new(&f.kind))
 }
 
 /// Braucht der Stand Format 44? Mindestens eine Schale (TP 13 Etappe 1), auch unterdrückt.
@@ -837,7 +854,7 @@ fn body_from(d: &BodyRefDto) -> BodyRef {
     }
 }
 
-/// Die Körperliste eines Schritts aus Format 45 ist weder leer noch übergroß.
+/// Die Körperliste eines Schritts aus Format 46 ist weder leer noch übergroß.
 fn check_bodies(origin: &str, name: &str, n: usize) -> Result<()> {
     check_len(origin, &|| field_label(name, tr!("props-body")), n)?;
     if n == 0 {
@@ -846,7 +863,7 @@ fn check_bodies(origin: &str, name: &str, n: usize) -> Result<()> {
     Ok(())
 }
 
-/// [`body_from`] für die Schritte aus Format 45, mit Grenze für die Körpernummer.
+/// [`body_from`] für die Schritte aus Format 46, mit Grenze für die Körpernummer.
 fn step_body_from(origin: &str, name: &str, d: &BodyRefDto) -> Result<BodyRef> {
     if d.index >= MAX_LIST {
         return Err(ProjectError::corrupt(
@@ -2549,6 +2566,20 @@ fn kind_to(
             tangentenkette: *tangentenkette,
         },
         FeatureKind::Shell(s) => shell_to(s),
+        FeatureKind::OffsetFaces(s) => KindDto::FlaecheVersetzen {
+            auswahl: s.picks.iter().map(pick_to).collect(),
+            abstand: s.distance,
+        },
+        FeatureKind::ReplaceFaces(s) => KindDto::FlaecheErsetzen {
+            auswahl: s.picks.iter().map(pick_to).collect(),
+            tangentenkette: s.tangent_chain,
+            ziel: match &s.target {
+                ReplaceWith::Plane(b) => ErsatzDto::Ebene { ebene: base_to(b) },
+                ReplaceWith::Face(f) => ErsatzDto::Flaeche {
+                    flaeche: face_to(f),
+                },
+            },
+        },
         FeatureKind::MeshBody {
             mesh,
             offset,
@@ -4756,6 +4787,40 @@ fn shell_targets_from(origin: &str, name: &str, d: &[SchaleZielDto]) -> Result<V
         .collect()
 }
 
+fn pick_to(p: &FacePick) -> FlaechenWahlDto {
+    FlaechenWahlDto {
+        koerper: body_to(&p.body),
+        flaechen: p.faces.iter().map(face_to).collect(),
+    }
+}
+
+fn picks_from(origin: &str, name: &str, d: &[FlaechenWahlDto]) -> Result<Vec<FacePick>> {
+    if d.is_empty() || d.iter().any(|p| p.flaechen.is_empty()) {
+        return Err(feature_corrupt(
+            origin,
+            name,
+            tr!("feature-face-edit-no-face"),
+        ));
+    }
+    if d.len() > MAX_FACE_PICKS || d.iter().any(|p| p.flaechen.len() > MAX_FACE_PICKS) {
+        let max = MAX_FACE_PICKS.to_string();
+        let msg = tr!("feature-shell-too-many", max = max);
+        return Err(feature_corrupt(origin, name, msg));
+    }
+    d.iter()
+        .map(|p| {
+            Ok(FacePick {
+                body: body_from(&p.koerper),
+                faces: p
+                    .flaechen
+                    .iter()
+                    .map(|f| face_from(origin, name, f))
+                    .collect::<Result<_>>()?,
+            })
+        })
+        .collect()
+}
+
 fn shell_kind_from(origin: &str, name: &str, d: &str) -> Result<ShellKind> {
     match d {
         "scharf" => Ok(ShellKind::Sharp),
@@ -4989,6 +5054,26 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
                 tangentenkette: *tangentenkette,
             }
         }
+        KindDto::FlaecheVersetzen { auswahl, abstand } => {
+            FeatureKind::OffsetFaces(OffsetFacesSpec {
+                picks: picks_from(origin, name, auswahl)?,
+                distance: n(|| tr!("proj-l-distance"), *abstand)?,
+            })
+        }
+        KindDto::FlaecheErsetzen {
+            auswahl,
+            tangentenkette,
+            ziel,
+        } => FeatureKind::ReplaceFaces(ReplaceFacesSpec {
+            picks: picks_from(origin, name, auswahl)?,
+            tangent_chain: *tangentenkette,
+            target: match ziel {
+                ErsatzDto::Ebene { ebene } => ReplaceWith::Plane(base_from(origin, name, ebene)?),
+                ErsatzDto::Flaeche { flaeche } => {
+                    ReplaceWith::Face(face_from(origin, name, flaeche)?)
+                }
+            },
+        }),
         KindDto::Schale {
             ziele,
             tangentenkette,
@@ -8699,6 +8784,24 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             ),
         ));
     }
+    // Eine versetzte oder ersetzte Fläche in einer Datei vor Format 45 ebenso.
+    if file.format < 45
+        && file.features.iter().any(|f| {
+            matches!(
+                f.art,
+                KindDto::FlaecheVersetzen { .. } | KindDto::FlaecheErsetzen { .. }
+            )
+        })
+    {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-face-edit"),
+                format = "45"
+            ),
+        ));
+    }
     // Eine Schale in einer Datei vor Format 44 ebenso.
     if file.format < 44
         && file
@@ -8983,15 +9086,15 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         views,
         plugin_sections,
     };
-    // Schritte aus Format 45 in einer älteren Datei: erst am fertigen Stand geprüft, damit es nur
-    // die eine Liste in [`needs_format_45`] gibt.
-    if file.format < 45 && needs_format_45(&snapshot) {
+    // Schritte aus Format 46 in einer älteren Datei: erst am fertigen Stand geprüft, damit es nur
+    // die eine Liste in [`needs_format_46`] gibt.
+    if file.format < 46 && needs_format_46(&snapshot) {
         return Err(ProjectError::corrupt(
             origin,
             tr!(
                 "proj-since-format",
                 what = tr!("proj-l-body-steps"),
-                format = "45"
+                format = "46"
             ),
         ));
     }

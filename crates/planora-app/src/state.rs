@@ -13,6 +13,7 @@ use planora_feature::{
     ParamEdit, ParamId, ProfileSel, RestoreKind, RevolveDirection, RevolveExtent, RevolveOptions,
     SketchFeature, SketchPlane, StepShape, UcsPart, mesh_locked,
 };
+use planora_feature::{OffsetFacesSpec, ReplaceFacesSpec};
 use planora_i18n::tr;
 use planora_kernel::boolean::BoolOp;
 use planora_kernel::bounds::{ExactBounds, exact_bounds};
@@ -577,6 +578,10 @@ pub struct AppState {
     pub ucs_grip: Option<crate::ucs_grip::UcsGrip>,
     /// Vorschau der Extrusion im Hintergrund ([`crate::extrude_preview`]).
     pub extrude_preview: Option<crate::extrude_preview::ExtrudePreview>,
+    /// Das Fenster „Drücken/Ziehen“ hat seine Wahl: Das nächste Bild öffnet das passende Fenster.
+    pub press_pull_picked: bool,
+    /// Im Fenster „Drücken/Ziehen“ angeklicktes Profil einer Skizze.
+    pub press_pull_profile: Option<ProfileHover>,
     /// Letzter Klick auf ein Feature im Browser mit fortlaufender Nummer (auch derselbe Eintrag
     /// zählt erneut): Das Fenster „Extrudieren“ nimmt eine so gewählte Skizze ganz.
     pub browser_select: Option<(u64, FeatureId)>,
@@ -1800,6 +1805,8 @@ impl AppState {
             revolve_grip: None,
             ucs_grip: None,
             extrude_preview: None,
+            press_pull_picked: false,
+            press_pull_profile: None,
             browser_select: None,
             measure_pick: None,
             measure_view: None,
@@ -2174,16 +2181,7 @@ impl AppState {
 
     /// Ist der Körper mit dem Schlüssel `k` ausgeblendet? `folder`: zählt der Ordner „Körper“ mit?
     fn key_hidden(&self, k: &planora_drawing::BodyKey, folder: bool) -> bool {
-        let v = self.document.visibility();
-        if let Some(iso) = &v.isolation {
-            if iso.isolated.contains(k) {
-                return false;
-            }
-            if iso.hidden_bodies.contains(k) {
-                return true;
-            }
-        }
-        (folder && v.folders.bodies) || v.bodies.contains(k)
+        body_key_hidden(&self.document, k, folder)
     }
 
     /// Ersetzt die Vorschau des Fensters „Extrudieren“ den Körper `j` (beteiligter Körper bzw.
@@ -2919,15 +2917,19 @@ impl AppState {
     }
 
     /// Wo der Marker beim Bearbeiten von `step` (Platz `idx`) steht: hinter dem Schritt, bei
-    /// „Verschieben“, „Maßstab“ und der Schale davor. „Verschieben“ und „Maßstab“ zeigen wie in
-    /// Fusion die Körper davor und ihre Vorschau. Die Schale hat ihre gewählten Flächen entfernt;
-    /// nur am Körper davor sind sie zu sehen und zu wählen (wie Fusion).
+    /// „Verschieben“, „Maßstab“, der Schale, der versetzten und der ersetzten Fläche davor.
+    /// „Verschieben“ und „Maßstab“ zeigen wie in Fusion die Körper davor und ihre Vorschau. Die
+    /// gewählten Flächen der übrigen sind im Ergebnis weg oder woanders; nur am Körper davor sind
+    /// sie zu sehen und zu wählen (wie Fusion).
     fn edit_position(&self, step: FeatureId, idx: usize) -> usize {
-        let shell = self
-            .document
-            .feature(step)
-            .is_some_and(|f| matches!(f.kind, FeatureKind::Shell(_)));
-        if shell || self.is_body_step(step) {
+        let kind = self.document.feature(step).map(|f| &f.kind);
+        let face_step = matches!(
+            kind,
+            Some(
+                FeatureKind::Shell(_) | FeatureKind::OffsetFaces(_) | FeatureKind::ReplaceFaces(_)
+            )
+        );
+        if face_step || self.is_body_step(step) {
             idx
         } else {
             idx + 1
@@ -9498,6 +9500,19 @@ pub(crate) fn mesh_stamp(mesh: &Mesh) -> u64 {
 }
 
 /// Meldung zu einem Feature, das nicht berechnet werden konnte.
+pub(crate) fn body_key_hidden(doc: &Document, k: &planora_drawing::BodyKey, folder: bool) -> bool {
+    let v = doc.visibility();
+    if let Some(iso) = &v.isolation {
+        if iso.isolated.contains(k) {
+            return false;
+        }
+        if iso.hidden_bodies.contains(k) {
+            return true;
+        }
+    }
+    (folder && v.folders.bodies) || v.bodies.contains(k)
+}
+
 pub(crate) fn status_message(status: Option<FeatureStatus>) -> String {
     match status {
         Some(FeatureStatus::Error(e) | FeatureStatus::Skipped(e)) => e,
@@ -9600,28 +9615,29 @@ pub fn relink_pick_filter(family: &CopySource) -> PickFilter {
 
 /// Die Körper, die Schritte fortführen (Ergebnis, Eingang; für den Nutzer „derselbe Körper“):
 /// Verschieben und Maßstab, auch mehrerer Körper, Verrunden/Fase, bei Booleschen Operationen das
-/// Ziel, bei der Schale jeder ihrer Körper. Platz im Ergebnis = Platz in der Liste.
+/// Ziel, bei Schale, Fläche versetzen und ersetzen jeder ihrer Körper. Platz im Ergebnis = Platz
+/// in der Liste.
 fn carried_bodies(doc: &Document) -> Vec<(BodyRef, BodyRef)> {
     let mut out = Vec::new();
     for f in doc.features() {
-        let count = match &f.kind {
-            FeatureKind::MoveBodies(m) => m.bodies.len(),
-            FeatureKind::ScaleBodies(s) => s.bodies.len(),
-            FeatureKind::Shell(s) => s.targets.len(),
-            _ => 1,
+        let inputs: Vec<BodyRef> = match &f.kind {
+            FeatureKind::MoveBodies(m) => m.bodies.clone(),
+            FeatureKind::ScaleBodies(s) => s.bodies.clone(),
+            FeatureKind::Boolean { target, .. } => vec![*target],
+            FeatureKind::Shell(s) => s.bodies(),
+            FeatureKind::OffsetFaces(OffsetFacesSpec { picks, .. })
+            | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
+                picks.iter().map(|p| p.body).collect()
+            }
+            kind => kind.carried_body(0).into_iter().collect(),
         };
-        for index in 0..count {
-            let input = match &f.kind {
-                FeatureKind::Boolean { target, .. } => Some(*target),
-                FeatureKind::Shell(s) => s.targets.get(index).map(|t| t.body),
-                kind => kind.carried_body(index),
-            };
-            let output = BodyRef {
-                feature: f.id,
-                index,
-            };
-            out.extend(input.map(|b| (output, b)));
-        }
+        let feature = f.id;
+        out.extend(
+            inputs
+                .into_iter()
+                .enumerate()
+                .map(|(index, b)| (BodyRef { feature, index }, b)),
+        );
     }
     out
 }

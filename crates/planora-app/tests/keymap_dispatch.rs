@@ -309,9 +309,9 @@ fn default_keys_still_trigger_the_same_actions() {
         [Action::Save]
     );
     // Ohne Strg, mit Alt dazu oder einer fremden Taste: nichts, und nichts verbraucht. (S allein
-    // öffnet im Modell die Übersicht der Tastenkürzel, daher hier Q.)
+    // öffnet im Modell die Übersicht der Tastenkürzel, daher hier H.)
     for (k, m) in [
-        (Key::Q, Modifiers::NONE),
+        (Key::H, Modifiers::NONE),
         (Key::S, Modifiers::ALT | Modifiers::COMMAND),
         (Key::Z, Modifiers::ALT | Modifiers::COMMAND),
         (Key::Q, Modifiers::COMMAND),

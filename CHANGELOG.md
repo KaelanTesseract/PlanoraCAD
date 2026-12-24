@@ -9,6 +9,9 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 ### Neu
 
 - Schale (Wandstärke) wie in Fusion: Körper mit gleichmäßiger Wand aushöhlen, zum Beispiel Gehäuse für den 3D-Druck. Flächen zum Öffnen oder ganze Körper wählen, Wand nach innen, außen oder beiden Seiten, Ecken scharfkantig oder abgerundet, mit Vorschau und Pfeil zum Ziehen (Menü „Bearbeiten“ → „Schale …“).
+- Drücken/Ziehen mit Q wie in Fusion, auch im Markierungsmenü: Je nach Auswahl extrudierst du eine Skizze, rundest eine Kante oder versetzt eine Fläche. An der Endfläche einer Extrusion ändert es deren Abstand, an einer Rundung den Radius.
+- Fläche versetzen: Flächen, Bohrungen und Zapfen eines fertigen Körpers um einen Abstand verschieben. Rundungen und Fasen am Rand wandern mit.
+- Fläche ersetzen: Flächen eines Körpers auf eine andere Fläche oder Ebene setzen.
 - Verschieben/Kopieren (Taste M): Du kannst jetzt einen oder mehrere Körper auf einmal bewegen und drehen und siehst die neue Lage sofort. Zieh an den Griffen, tippe Abstände und Winkel ein, dreh um eine Achse oder setz einen Punkt genau auf einen anderen. Mit „Kopie erstellen“ bleibt das Original stehen.
 - Ausrichten (Menü „Bearbeiten“): Klick auf eine Stelle an einem Körper und auf eine Stelle an einem anderen, schon sitzt er genau dort, etwa Ecke auf Ecke oder Fläche an Fläche. Mit „Umkehren“ und „Winkel“ drehst du ihn passend. Ändert sich das Ziel später, wandert der Körper mit.
 - Maßstab (Menü „Bearbeiten“): Mach Körper größer oder kleiner, überall gleich oder in X, Y und Z verschieden. Ein Punkt deiner Wahl bleibt dabei liegen. Zieh an den Pfeilen oder tippe den Faktor ein; du siehst das Ergebnis sofort und kannst den Schritt später per Doppelklick ändern.
@@ -31,8 +34,9 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Hinweise
 
-- Neue Tasten im Modell: M, Strg+C und Strg+V. Du kannst sie wie alle anderen in „Datei → Einstellungen …“ ändern.
-- Bekannte Grenzen: Netz-Körper lassen sich mit den neuen Befehlen nicht bewegen (das geht nur im Eigenschaftenfenster) und nicht skalieren. Runden, Fasen und Schalen gehen an ovalen Flächen nicht. Aus STEP-Dateien kommen ovale Flächen als Freiformflächen zurück, Form und Volumen bleiben gleich. Ausrichten geht nicht an Kugel-, Torus- und Freiformflächen und nicht an Ebenen und Achsen. Analysen sind ausgeblendet, solange die Vorschau läuft. „Drücken/Ziehen“ und „Bohrung“ sind im Markierungsmenü weiter grau.
+- Neue Tasten im Modell: Q, M, Strg+C und Strg+V. Du kannst sie wie alle anderen in „Datei → Einstellungen …“ ändern.
+- Bekannte Grenzen: Netz-Körper lassen sich mit den neuen Befehlen nicht bewegen (das geht nur im Eigenschaftenfenster) und nicht skalieren. Runden, Fasen, Schalen und das Versetzen oder Ersetzen von Flächen gehen an Körpern mit ovalen Flächen nicht. Aus STEP-Dateien kommen ovale Flächen als Freiformflächen zurück, Form und Volumen bleiben gleich. Ausrichten geht nicht an Kugel-, Torus- und Freiformflächen und nicht an Ebenen und Achsen. Analysen sind ausgeblendet, solange die Vorschau läuft. „Bohrung“ ist im Markierungsmenü weiter grau.
+- Dateien mit einer Schale haben das Dateiformat 44, Dateien mit „Fläche versetzen“ oder „Fläche ersetzen“ das Dateiformat 45, Dateien mit einem neuen Körperschritt (Verschieben, Ausrichten, Maßstab, Kopieren, Entfernen) das Dateiformat 46. Sie lassen sich in älteren Versionen nicht öffnen. Alle anderen Dateien bleiben unverändert.
 
 ## 0.0.2-dev.9
 

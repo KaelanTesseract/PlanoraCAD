@@ -550,6 +550,8 @@ fn created_label(kind: &FeatureKind) -> String {
             }
         }
         FeatureKind::Shell(_) => tr!("undo-shell"),
+        FeatureKind::OffsetFaces(_) => tr!("undo-offset-faces"),
+        FeatureKind::ReplaceFaces(_) => tr!("undo-replace-faces"),
         FeatureKind::MeshBody { .. } => tr!("undo-mesh-import"),
         FeatureKind::StepBody { .. } => tr!("undo-step-import"),
         // Plug-in-Körper legt die Oberfläche selbst an (Etappe 6, Task 6); bis dahin die Art.

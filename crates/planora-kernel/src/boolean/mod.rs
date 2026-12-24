@@ -39,7 +39,7 @@ pub use elliptic_pair::intersect_bounded;
 pub use error::{BoolOp, BooleanError};
 pub use general::{bounded_nurbs, elliptic_nurbs};
 pub use imprint::{FaceWork, imprint};
-pub(crate) use imprint::{curve_in_face, mutual_sections};
+pub(crate) use imprint::{PairKind, curve_in_face, exact_curves, mutual_sections};
 pub use nurbs_ssi::{
     MAX_CURVE_LENGTH_FACTOR, MAX_MARCH_STEPS, MAX_SEEDS, MAX_SUBDIVISION_DEPTH, NURBS_FIT_TOL,
     SsiOutcome, intersect_nurbs,

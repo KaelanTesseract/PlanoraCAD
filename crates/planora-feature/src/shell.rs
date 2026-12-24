@@ -215,7 +215,7 @@ fn check_shell_volume(
 const SAME_VOLUME: f64 = 1e-4;
 
 /// Das größte Stück zuerst; gleich große nach ihrem Schwerpunkt (x, dann y, dann z).
-fn ordered(doc: &Document, mut pieces: Vec<Solid>) -> Result<Vec<Solid>, FeatureError> {
+pub(crate) fn ordered(doc: &Document, mut pieces: Vec<Solid>) -> Result<Vec<Solid>, FeatureError> {
     if pieces.len() <= 1 {
         return Ok(pieces);
     }

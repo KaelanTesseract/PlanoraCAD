@@ -6,7 +6,7 @@ use crate::boolean::uv::{FaceAccel, point_in_face_at_with};
 use crate::boolean::{
     Containment, FaceGeom, Location, Prefilter, Seg, face_box, solid_contains_in, solid_faces,
 };
-use crate::geometry::Curve;
+use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
 use crate::topology::{Face, Solid, edge_uses};
 use planora_math::{DVec3, TAU, Tolerance};
@@ -465,6 +465,31 @@ impl SkinRule {
                 self.in_mitre(&v.faces, p)
             };
             near && v.leaving.iter().all(|l| d.dot(*l) <= FOOT_SLACK * dist)
+                && self.beyond_tip(v, d, dist)
         })
+    }
+
+    /// Ist `v` die Spitze eines ganzen Kegels, muss `d` auch über dessen nächster Mantellinie
+    /// hinausweisen: Die Naht allein steht nur für ihre Seite, und die scharfe Regel misst zum
+    /// unbegrenzten Kegel.
+    fn beyond_tip(&self, v: &VertexRule, d: DVec3, dist: f64) -> bool {
+        let [i] = v.faces[..] else { return true };
+        let Surface::Cone {
+            frame,
+            radius,
+            slope,
+        } = &self.faces[i].surface
+        else {
+            return true;
+        };
+        let tip = frame.origin - frame.z * (radius / slope);
+        if v.point.distance(tip) > self.tol.linear {
+            return true;
+        }
+        let along = d.dot(frame.z);
+        let across = (d - frame.z * along).length();
+        // Mantellinie von der Spitze aus: quer |slope|, längs in Richtung des wachsenden Radius.
+        let up = along * slope.signum() + across * slope.abs();
+        up <= FOOT_SLACK * dist * slope.hypot(1.0)
     }
 }

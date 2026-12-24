@@ -403,9 +403,12 @@ fn model_defaults_and_conflicts_with_all_actions() {
             Action::Chamfer,
             // TP 13 E1.
             Action::Shell,
+            Action::OffsetFace,
+            Action::ReplaceFace,
             Action::BooleanUnion,
             Action::BooleanSubtract,
             Action::BooleanIntersect,
+            Action::PressPull,
             // TP 9: „Verschieben/Kopieren“, „Ausrichten“ und „Maßstab“.
             Action::MoveCopy,
             Action::Align,
@@ -447,6 +450,7 @@ fn fusion_keys_without_a_function_are_not_bound() {
         Some(Action::Appearance)
     );
     for (k, a) in [
+        (Key::Q, Action::PressPull),
         (Key::Num1, Action::SelectWindow),
         (Key::Num2, Action::SelectFreehand),
         (Key::Num3, Action::SelectPaint),
@@ -458,7 +462,6 @@ fn fusion_keys_without_a_function_are_not_bound() {
     }
     for c in [
         chord(Key::H, false, false, false),
-        chord(Key::Q, false, false, false),
         chord(Key::B, true, false, false),
         chord(Key::X, true, false, false),
     ] {

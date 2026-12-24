@@ -26,6 +26,7 @@ use std::path::Path;
 use std::time::Duration;
 
 const SIZE: Vec2 = vec2(1400.0, 900.0);
+/// Kleinste Fenstergröße der App.
 const SMALL: Vec2 = vec2(800.0, 600.0);
 
 fn ws() -> Workspace {

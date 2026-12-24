@@ -84,6 +84,8 @@ mod format3;
 mod format43;
 #[path = "format44.rs"]
 mod format44;
+#[path = "format45.rs"]
+mod format45;
 #[path = "format_17.rs"]
 mod format_17;
 #[path = "format_23.rs"]

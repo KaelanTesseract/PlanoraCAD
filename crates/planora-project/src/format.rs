@@ -1667,6 +1667,21 @@ pub struct SchaleZielDto {
     pub flaechen: Vec<FaceRefDto>,
 }
 
+/// Gewählte Flächen eines Körpers (Fläche versetzen, Fläche ersetzen).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct FlaechenWahlDto {
+    pub koerper: BodyRefDto,
+    pub flaechen: Vec<FaceRefDto>,
+}
+
+/// Womit „Fläche ersetzen“ ersetzt: Ebene oder Fläche eines Körpers.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "art", rename_all = "snake_case")]
+pub enum ErsatzDto {
+    Ebene { ebene: PlaneDto },
+    Flaeche { flaeche: FaceRefDto },
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct EdgeRefDto {
     pub a: FaceRefDto,
@@ -2301,7 +2316,7 @@ pub enum BksRichtungDto {
     Rotationsflaeche { flaeche: FaceRefDto },
 }
 
-/// Bewegung von Körpern (ab Format 45): Längen in mm, Winkel in Grad, freie Drehung als
+/// Bewegung von Körpern (ab Format 46): Längen in mm, Winkel in Grad, freie Drehung als
 /// Quaternion [x, y, z, w].
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
@@ -2340,7 +2355,7 @@ pub enum BewegungDto {
     },
 }
 
-/// Auswahl „Von“ oder „Nach“ beim Ausrichten (ab Format 45).
+/// Auswahl „Von“ oder „Nach“ beim Ausrichten (ab Format 46).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
 pub enum AusrichtBezugDto {
@@ -2350,7 +2365,7 @@ pub enum AusrichtBezugDto {
     Fangpunkt { fang: BksFangDto },
 }
 
-/// Koordinatenraum einer Bewegung (ab Format 45).
+/// Koordinatenraum einer Bewegung (ab Format 46).
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RaumDto {
@@ -2358,7 +2373,7 @@ pub enum RaumDto {
     Konstruktion,
 }
 
-/// Drehachse einer Bewegung (ab Format 45): Achse oder Kante, sonst die Achse einer Drehfläche.
+/// Drehachse einer Bewegung (ab Format 46): Achse oder Kante, sonst die Achse einer Drehfläche.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
 pub enum DrehgeradeDto {
@@ -3136,22 +3151,22 @@ pub enum KindDto {
         koerper: BodyRefDto,
         versatz: V3,
     },
-    /// Mehrere Körper bewegen (ab Format 45, TP 9).
+    /// Mehrere Körper bewegen (ab Format 46, TP 9).
     KoerperVerschieben {
         koerper: Vec<BodyRefDto>,
         bewegung: Box<BewegungDto>,
     },
-    /// Körper skalieren (ab Format 45, TP 9); `punkt` bleibt liegen.
+    /// Körper skalieren (ab Format 46, TP 9); `punkt` bleibt liegen.
     KoerperSkalieren {
         koerper: Vec<BodyRefDto>,
         punkt: Box<PunktDto>,
         faktoren: FaktorenDto,
     },
-    /// Körper kopieren/einfügen (ab Format 45, TP 9).
+    /// Körper kopieren/einfügen (ab Format 46, TP 9).
     KoerperKopieren {
         kopien: Vec<KopieDto>,
     },
-    /// Körper entfernen (ab Format 45, TP 9).
+    /// Körper entfernen (ab Format 46, TP 9).
     KoerperEntfernen {
         koerper: BodyRefDto,
     },
@@ -3170,6 +3185,17 @@ pub enum KindDto {
         richtung: String,
         innere_dicke: f64,
         aeussere_dicke: f64,
+    },
+    /// Fläche versetzen (ab Format 45), Abstand in mm.
+    FlaecheVersetzen {
+        auswahl: Vec<FlaechenWahlDto>,
+        abstand: f64,
+    },
+    /// Fläche ersetzen (ab Format 45).
+    FlaecheErsetzen {
+        auswahl: Vec<FlaechenWahlDto>,
+        tangentenkette: bool,
+        ziel: ErsatzDto,
     },
     /// Netz-Körper (ab Format 3): Netz aus `netze`, Lage in mm, Drehung als Quaternion
     /// [x, y, z, w], Maßstab.
@@ -3197,7 +3223,7 @@ pub enum KindDto {
     PluginKoerper(Box<PluginKoerperDto>),
 }
 
-/// Faktoren beim Skalieren von Körpern (ab Format 45), ohne Einheit.
+/// Faktoren beim Skalieren von Körpern (ab Format 46), ohne Einheit.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
 pub enum FaktorenDto {
@@ -3210,7 +3236,7 @@ pub enum FaktorenDto {
     },
 }
 
-/// Ein kopierter Körper (ab Format 45): Original und fester Name der Kopie.
+/// Ein kopierter Körper (ab Format 46): Original und fester Name der Kopie.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct KopieDto {
     pub koerper: BodyRefDto,
