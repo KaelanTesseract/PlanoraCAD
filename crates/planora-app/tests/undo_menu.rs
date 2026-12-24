@@ -528,11 +528,7 @@ fn menu_fits_and_themes() {
         w.active_tab_mut().state.document.set_marker(1).unwrap();
         w.observe_history(false);
         let mut rig = Rig::with(w, SMALL, dark);
-        rig.open_menu();
-        // Das Menü ist fast so hoch wie das kleine Fenster und rückt deshalb nach oben unter den
-        // Zeiger. Der geht weg, damit kein Eintrag hervorgehoben ist.
-        rig.frame(vec![Event::PointerMoved(Pos2::new(5.0, SMALL.y - 5.0))]);
-        let seen = rig.settle();
+        let seen = rig.open_menu();
         let (u, r) = first_two(&seen);
         assert_eq!(u.text, "Rückgängig: Zeitleistenmarke setzen");
         let screen = Rect::from_min_size(Pos2::ZERO, SMALL);
@@ -551,7 +547,23 @@ fn menu_fits_and_themes() {
             .unwrap();
         assert_eq!(u.color, enabled.color, "Eintrag wie die anderen ({dark})");
         assert_ne!(r.color, u.color, "gesperrter Eintrag gedämpft ({dark})");
-        // „Zum Ende der Zeitleiste“ und der letzte Eintrag des Menüs liegen ebenfalls im Bild.
+        // Das Menü bleibt unter der Leiste, also nicht unter dem Zeiger, der es geöffnet hat.
+        let bar = seen.iter().filter(|s| s.text == "Bearbeiten");
+        let bar = bar.map(|s| s.rect.bottom()).fold(f32::INFINITY, f32::min);
+        assert!(u.rect.top() > bar, "{:?} liegt unter dem Zeiger", u.rect);
+        // „Zum Ende der Zeitleiste“ und der letzte Eintrag des Menüs sind durch Rollen zu sehen.
+        rig.frame(vec![Event::PointerMoved(u.rect.center())]);
+        rig.frame(vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -2000.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        for _ in 0..20 {
+            rig.settle();
+        }
+        let seen = rig.settle();
         for text in ["Zum Ende der Zeitleiste", "Erscheinungsbild …"] {
             let s = seen.iter().find(|s| s.text == text).expect(text);
             assert!(screen.contains_rect(s.rect), "{text}: {:?}", s.rect);

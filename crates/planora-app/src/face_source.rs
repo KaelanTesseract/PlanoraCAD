@@ -106,7 +106,8 @@ fn own_face<'a>(state: &'a AppState, tag: &FaceTag) -> Option<&'a Face> {
 }
 
 /// Hat ein späterer Schritt genau diese Fläche versetzt oder ersetzt? Dann steht sie nicht mehr
-/// dort, wohin die Zahl sie setzt.
+/// dort, wohin die Zahl sie setzt. Ebenso nach „Maßstab“ (TP 9): Pfeil und Zahl liefen dann
+/// verschieden weit. Verschieben und Ausrichten ändern daran nichts.
 fn moved_later(state: &AppState, source: &Feature, tag: &FaceTag) -> bool {
     let doc = &state.document;
     let Some(at) = doc.index_of(source.id) else {
@@ -117,6 +118,10 @@ fn moved_later(state: &AppState, source: &Feature, tag: &FaceTag) -> bool {
         let picks = match &f.kind {
             FeatureKind::OffsetFaces(s) => &s.picks,
             FeatureKind::ReplaceFaces(s) => &s.picks,
+            FeatureKind::ScaleBodies(s) => {
+                let mut scaled = s.bodies.iter().filter_map(|b| doc.body(*b));
+                return scaled.any(|b| b.faces.iter().any(|(_, f)| f.tag.as_ref() == Some(tag)));
+            }
             _ => return false,
         };
         picks.iter().flat_map(|p| &p.faces).any(|r| r.tag() == *tag)

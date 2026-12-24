@@ -11,12 +11,13 @@ use planora_app::commands;
 use planora_app::create_dialog::CreateDialog;
 use planora_app::keymap::Action;
 use planora_app::offset_face_dialog::{OffsetFaceForm, OffsetType};
+use planora_feature::planes::PointRef;
 use planora_feature::{
-    BlendArt, BodyRef, ExtrudeOptions, FeatureId, FeatureKind, FeatureStatus, FieldKey, ProfileSel,
-    SketchPlane, StandardPlane,
+    BlendArt, BodyMove, BodyRef, BodyScale, ExtrudeOptions, FeatureId, FeatureKind, FeatureStatus,
+    FieldKey, Motion, ProfileSel, ScaleFactors, SketchPlane, StandardPlane,
 };
 use planora_kernel::{Face, Id};
-use planora_math::{DVec2, DVec3};
+use planora_math::{DQuat, DVec2, DVec3};
 use planora_render::{EdgeRef, FaceRef, Pick};
 
 const D: FieldKey = FieldKey::Abstand;
@@ -165,6 +166,71 @@ fn end_face_changes_the_extrusion() {
     assert_eq!(rig.tab().history().undo_len(), steps + 1);
     run_action(&mut rig, Action::Undo);
     assert_eq!(height(&mut rig, id), 20.0);
+}
+
+fn whole(id: FeatureId) -> BodyRef {
+    BodyRef {
+        feature: id,
+        index: 0,
+    }
+}
+
+/// Ein verschobener und gedrehter Körper behält die Zahl seiner Extrusion (TP 9): Q ändert sie, und
+/// der Pfeil steht auf der gedrehten Fläche.
+#[test]
+fn end_face_of_a_moved_body_changes_the_extrusion() {
+    let (mut rig, id) = extruded(20.0);
+    let motion = Motion::Free {
+        // Hochachse → X.
+        rotation: DQuat::from_rotation_y(std::f64::consts::FRAC_PI_2),
+        translation: DVec3::new(0.0, 50.0, 0.0),
+    };
+    let kind = FeatureKind::MoveBodies(BodyMove {
+        bodies: vec![whole(id)],
+        motion,
+    });
+    rig.st().add_feature(None, kind).unwrap();
+    let top = face(rig.st(), 0, DVec3::X);
+    select(&mut rig, 0, top);
+    rig.press(Key::Q);
+    assert_eq!(form(&mut rig).value(D), 20.0);
+    let g = rig.st().extrude_grip.expect("Pfeil").spec;
+    assert!((g.dir - DVec3::X).length() < 1e-9 && g.origin.x.abs() < 1e-9);
+    drag_grip(&mut rig, &[27.0]);
+    wait_ready(&mut rig);
+    rig.press(Key::Enter);
+    assert_eq!(height(&mut rig, id), 27.0);
+    assert_eq!(rig.st().document.features().len(), 3, "kein neuer Schritt");
+}
+
+/// Nach „Maßstab“ passt die Zahl der Extrusion nicht mehr zum Weg der Fläche: Q legt einen neuen
+/// Versatz an, in wahrer Größe.
+#[test]
+fn end_face_of_a_scaled_body_gets_a_new_offset() {
+    let (mut rig, id) = extruded(20.0);
+    let kind = FeatureKind::ScaleBodies(BodyScale {
+        bodies: vec![whole(id)],
+        point: PointRef::Origin,
+        factors: ScaleFactors::Uniform(2.0),
+    });
+    rig.st().add_feature(None, kind).unwrap();
+    let top = face(rig.st(), 0, DVec3::Z);
+    select(&mut rig, 0, top);
+    rig.press(Key::Q);
+    assert_eq!(form(&mut rig).value(D), 0.0);
+    drag_grip(&mut rig, &[7.0]);
+    wait_ready(&mut rig);
+    rig.press(Key::Enter);
+    assert_eq!(height(&mut rig, id), 20.0);
+    let steps = rig.st().document.features();
+    assert!(matches!(
+        steps.last().unwrap().kind,
+        FeatureKind::OffsetFaces(_)
+    ));
+    let solid = &rig.st().bodies[0].solid;
+    let top = solid.vertices.iter().map(|(_, v)| v.point.z);
+    let top = top.fold(f64::MIN, f64::max);
+    assert!((top - 47.0).abs() < 1e-6, "{top}");
 }
 
 /// Andere Flächen der Extrusion haben keinen Wert, der sie bewegt.

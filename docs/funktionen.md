@@ -489,7 +489,7 @@ Ein Faktor muss größer als 0 sein; Formeln und Parameter gehen auch. Du kannst
 
 Die Ansicht zeigt das Ergebnis sofort, das Dokument ändert erst „OK“. Lässt sich ein Körper nicht so strecken, bleibt das Fenster offen und nennt den Grund. Ein Doppelklick auf den Schritt in der Zeitleiste öffnet das Fenster wieder: Körper, Punkt, Typ und Faktoren sind änderbar, spätere Schritte bleiben an ihrem Körper.
 
-Streckst du runde Körper je Achse verschieden, werden aus Zylindern und Kegeln ovale. Damit kannst du weiterarbeiten wie mit runden, zum Beispiel bohren, vereinigen, messen, zeichnen und als STEP speichern. Runden, Fasen und Schalen gehen an ovalen Flächen nicht; die Meldung nennt die Fläche. Netz-Körper lassen sich nicht skalieren.
+Streckst du runde Körper je Achse verschieden, werden aus Zylindern und Kegeln ovale. Damit kannst du weiterarbeiten wie mit runden, zum Beispiel bohren, vereinigen, messen, zeichnen und als STEP speichern. Runden, Fasen, Schalen sowie das Versetzen und Ersetzen von Flächen gehen an ovalen Flächen nicht; die Meldung nennt die Fläche. Netz-Körper lassen sich nicht skalieren.
 
 **Kopieren und Einfügen (Strg+C, Strg+V).** Strg+C merkt sich die gewählten Körper. Strg+V legt Kopien davon an derselben Stelle an und öffnet „Verschieben/Kopieren“, damit du sie gleich wegziehen kannst. Brichst du das Fenster ab, bleiben die Kopien an ihrem Platz; Strg+Z nimmt sie zurück. Eine Kopie hängt am Original: Ändert sich das Original vor dem Kopieren im Verlauf, ändert sie sich mit. Kopierte Körper lassen sich nur in ihrem eigenen Dokument einfügen, nicht in einem anderen Tab (anders als Kurven einer Skizze).
 
@@ -524,9 +524,9 @@ Diese Befehle ändern einen fertigen Körper an seinen Flächen, ohne dass du di
 
 **Grenzen**
 
-- Körper mit Freiformflächen (etwa aus STEP-Dateien) lassen sich so noch nicht ändern.
+- Körper mit Freiformflächen (etwa aus STEP-Dateien) oder ovalen Flächen lassen sich so noch nicht ändern.
 - Passt eine Rundung nach dem Versetzen nicht mehr, meldet das Programm das und ändert nichts.
-- Bei Extrusionen „Symmetrisch“ oder „Zwei Seiten“ und bei Fasen ändert „Automatisch“ nicht den vorhandenen Schritt, sondern versetzt die Fläche neu.
+- Bei Extrusionen „Symmetrisch“ oder „Zwei Seiten“, bei Fasen und an skalierten Körpern ändert „Automatisch“ nicht den vorhandenen Schritt, sondern versetzt die Fläche neu.
 
 ## Netz-Austausch (Export und Import)
 

@@ -12,6 +12,7 @@ use planora_app::create_dialog::CreateDialog;
 use planora_app::extrude_dialog::ProfileInput;
 use planora_app::feature_dialog::FeatureDialog;
 use planora_app::keymap::Action;
+use planora_app::press_pull::PressPullTarget;
 use planora_app::state::{AppState, SketchRequest};
 use planora_app::workspace::{DocTab, Workspace};
 use planora_app::{fonts, theme};
@@ -102,6 +103,8 @@ impl Rig {
 #[derive(Clone, Copy, Debug)]
 enum Way {
     New(Action),
+    /// „Drücken/Ziehen“ mit passender Auswahl.
+    PressPull(PressPullTarget),
     /// Kontextmenü einer Skizze im Baum.
     Request(SketchRequest),
     Edit(FeatureId),
@@ -115,6 +118,15 @@ struct Parts {
     ways: Vec<(&'static str, Way)>,
 }
 
+/// Die Oberseite von `body` als Auswahl.
+fn top_of(s: &AppState, body: BodyRef) -> FacePick {
+    let solid = s.document.body(body).unwrap();
+    let is_top = |f: &planora_kernel::Face| f.tag.as_ref().is_some_and(|t| t.role == "Deckel");
+    let (id, _) = solid.faces.iter().find(|(_, f)| is_top(f)).unwrap();
+    let faces = vec![FaceRef::from_face(solid, id, &Tolerance::default()).unwrap()];
+    FacePick { body, faces }
+}
+
 fn setup() -> (Rig, Parts) {
     let mut w = Workspace::new(None, Config::default());
     let s = &mut w.active_tab_mut().state;
@@ -126,8 +138,14 @@ fn setup() -> (Rig, Parts) {
         let feature = s.document.add_feature(name, kind).unwrap();
         BodyRef { feature, index: 0 }
     };
-    let [a, b, c, e] =
-        [("A", 0.0), ("B", 100.0), ("C", 200.0), ("D", 300.0)].map(|(name, x)| block(s, name, x));
+    let [a, b, c, e, f] = [
+        ("A", 0.0),
+        ("B", 100.0),
+        ("C", 200.0),
+        ("D", 300.0),
+        ("E", 400.0),
+    ]
+    .map(|(name, x)| block(s, name, x));
     let xy = SketchPlane::Standard(StandardPlane::XY);
     let sketch = s.add_sketch(xy).unwrap();
     s.open_sketch(sketch).unwrap();
@@ -191,6 +209,23 @@ fn setup() -> (Rig, Parts) {
     let plane = add("Ebene 1", plane);
     let ucs = FeatureKind::Ucs(UcsFeature::new(SnapRef::Point(PointRef::Origin)));
     let ucs = add("BKS 1", ucs);
+    let offset = FeatureKind::OffsetFaces(OffsetFacesSpec {
+        picks: vec![top_of(s, f)],
+        distance: 5.0,
+    });
+    let offset = s.document.add_feature("Fläche versetzen 1", offset);
+    let offset = offset.unwrap();
+    let of_f = BodyRef {
+        feature: offset,
+        index: 0,
+    };
+    let replace = FeatureKind::ReplaceFaces(ReplaceFacesSpec {
+        picks: vec![top_of(s, of_f)],
+        tangent_chain: false,
+        target: ReplaceWith::Plane(PlaneBase::Plane(plane)),
+    });
+    let replace = s.document.add_feature("Fläche ersetzen 1", replace);
+    let replace = replace.unwrap();
     for f in s.document.features() {
         assert_eq!(f.status, FeatureStatus::Ok, "{}", f.name);
     }
@@ -207,6 +242,12 @@ fn setup() -> (Rig, Parts) {
         ("BKS", Way::New(Action::Ucs)),
         ("Messen", Way::New(Action::Measure)),
         ("Anlegen", Way::New(Action::Shell)),
+        ("Anlegen", Way::New(Action::OffsetFace)),
+        ("Anlegen", Way::New(Action::ReplaceFace)),
+        ("Anlegen", Way::New(Action::PressPull)),
+        ("Anlegen", Way::PressPull(PressPullTarget::OffsetFace)),
+        ("Anlegen", Way::PressPull(PressPullTarget::Extrude)),
+        ("Verrunden", Way::PressPull(PressPullTarget::Fillet)),
         ("Anlegen", Way::New(Action::ExtrudeSketch)),
         ("Anlegen", Way::New(Action::RevolveSketch)),
         ("Anlegen", Way::Request(SketchRequest::Extrude(sketch))),
@@ -215,6 +256,8 @@ fn setup() -> (Rig, Parts) {
         ("Ausrichten", Way::Edit(align)),
         ("Maßstab", Way::Edit(scale)),
         ("Bearbeiten", Way::Edit(shell)),
+        ("Bearbeiten", Way::Edit(offset)),
+        ("Bearbeiten", Way::Edit(replace)),
         ("Bearbeiten", Way::Edit(extrude)),
         ("Bearbeiten", Way::Edit(revolve)),
         ("Konstruktion", Way::Edit(plane)),
@@ -235,7 +278,26 @@ fn go(rig: &mut Rig, sketch: FeatureId, way: Way, frames: usize) {
             if matches!(a, Action::ExtrudeSketch | Action::RevolveSketch) {
                 rig.st().selected_feature = Some(sketch);
             }
+            if a == Action::PressPull {
+                rig.st().set_selection(None);
+            }
             commands::run_action_from(rig.app.ws_mut(), a, Origin::Menu);
+        }
+        Way::PressPull(target) => {
+            let s = rig.st();
+            let solid = &s.bodies[0].solid;
+            let face = solid.faces.iter().next().unwrap().0;
+            let edge = solid.edges.iter().next().unwrap().0;
+            let body = 0;
+            s.set_selection(match target {
+                PressPullTarget::OffsetFace => {
+                    Some(Pick::Face(planora_render::FaceRef { body, face }))
+                }
+                PressPullTarget::Fillet => Some(Pick::Edge(planora_render::EdgeRef { body, edge })),
+                _ => None,
+            });
+            s.selected_feature = (target == PressPullTarget::Extrude).then_some(sketch);
+            commands::run_action_from(rig.app.ws_mut(), Action::PressPull, Origin::Menu);
         }
         Way::Request(r) => rig.st().sketch_request = Some(r),
         Way::Edit(id) => browser::open_editor(rig.st(), id),
@@ -246,7 +308,7 @@ fn go(rig: &mut Rig, sketch: FeatureId, way: Way, frames: usize) {
 /// Der Weg über den Baum öffnet dieselben Fenster und zählt deshalb nur als zweiter.
 #[test]
 fn a_window_for_a_new_step_is_closed_by_every_other() {
-    pairs(|a| matches!(a, Way::New(_)));
+    pairs(|a| matches!(a, Way::New(_) | Way::PressPull(_)));
 }
 
 #[test]
@@ -306,6 +368,9 @@ fn a_new_window_starts_at_the_end_of_the_timeline() {
     for (_, edit) in edits {
         for a in [
             Action::Shell,
+            Action::OffsetFace,
+            Action::ReplaceFace,
+            Action::PressPull,
             Action::ExtrudeSketch,
             Action::RevolveSketch,
             Action::MoveCopy,

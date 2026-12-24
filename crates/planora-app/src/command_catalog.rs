@@ -109,6 +109,9 @@ pub(crate) fn inserts_step(a: Action) -> bool {
             | A::Fillet
             | A::Chamfer
             | A::Shell
+            | A::PressPull
+            | A::OffsetFace
+            | A::ReplaceFace
             | A::BooleanUnion
             | A::BooleanSubtract
             | A::BooleanIntersect

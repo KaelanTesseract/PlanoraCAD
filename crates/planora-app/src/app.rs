@@ -2800,6 +2800,9 @@ pub fn menu_bar(ui: &mut egui::Ui, ws: &mut Workspace, shell: &mut ShellState) -
     menu_bar_measured(ui, ws, shell).0
 }
 
+/// Platz für Abstand und Rahmen eines Menüs unter der Leiste (Punkte).
+const MENU_FRAME: f32 = 28.0;
+
 /// Wie [`menu_bar`], dazu die Breite, die die Menüknöpfe selbst brauchen (die Leiste füllt sonst
 /// die ganze verfügbare Breite).
 pub(crate) fn menu_bar_measured(
@@ -2830,7 +2833,14 @@ pub(crate) fn menu_bar_measured(
             });
             // Bearbeiten ist auch in alten Versionen offen, aber nur „Physisches Material …“
             // (zum Ansehen) ist dort bedienbar.
-            ui.menu_button(tr!("menu-edit"), |ui| edit_menu_with(ui, ws, read_only));
+            // Das längste Menü: In niedrigen Fenstern rollt es unter der Leiste, statt nach oben
+            // unter den Zeiger zu rücken.
+            let bar = ui.max_rect().bottom();
+            ui.menu_button(tr!("menu-edit"), |ui| {
+                let room = ui.ctx().content_rect().bottom() - bar - MENU_FRAME;
+                let area = egui::ScrollArea::vertical().max_height(room);
+                theme::scroll_area(ui, area, |ui| edit_menu_with(ui, ws, read_only));
+            });
             ui.add_enabled_ui(!read_only, |ui| {
                 ui.menu_button(tr!("menu-construct"), |ui| construct_menu(ui, ws));
             });
@@ -3148,9 +3158,10 @@ pub fn open_press_pull_faces(ws: &mut Workspace) {
 
 /// Öffnet „Extrudieren“ mit dem Profil, das im Fenster „Drücken/Ziehen“ angeklickt wurde.
 pub fn open_press_pull_profile(ws: &mut Workspace, p: crate::state::ProfileHover) {
-    let tab = ws.active_tab_mut();
-    crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
-    tab.dialog = Some(CreateDialog::extrude_profile(&tab.state, p));
+    open_face_window(ws, |s| {
+        crate::extrude_dialog::ExtrudeForm::finish(s);
+        CreateDialog::extrude_profile(s, p)
+    });
 }
 
 /// Öffnet das Fenster „Drücken/Ziehen“, das nach der Auswahl fragt.

@@ -1861,9 +1861,9 @@ Entwurf: `docs/superpowers/specs/2026-10-24-tastenkuerzel-design.md` (mit Nachtr
 Hat Fusion für eine neue Funktion ein Kürzel, gilt: **Taste eintragen, sobald die Funktion gebaut wird.** Bis dahin steht sie nur in der folgenden Liste.
 
 ### Fusion-Kürzel ohne Funktion (nicht belegt, Grund: Funktion fehlt)
-- Modell: M Verschieben (kein Verschieben-Werkzeug, nur Positionsfelder), H Bohrung, Strg+B Alles neu berechnen, 1 / 2 / 3 Auswahlarten.
+- Modell: H Bohrung, Strg+B Alles neu berechnen, 1 / 2 / 3 Auswahlarten.
 - Überall: Strg+C / Strg+X / Strg+V (Kopieren, Ausschneiden, Einfügen), Strg+Umschalt+S (Wiederherstellungs-Sicherung).
-- Skizze: D Bemaßung. (T Stutzen ist seit Skizzen 1 belegt. Skizzen 4 belegt O Versatz, F Skizzenrundung und M Verschieben/Kopieren im Bereich Skizze; M im Modellbereich bleibt ohne Funktion, siehe oben. Der Skizzenmaßstab hat keine Taste.)
+- Skizze: D Bemaßung. (T Stutzen ist seit Skizzen 1 belegt. Skizzen 4 belegt O Versatz, F Skizzenrundung und M Verschieben/Kopieren im Bereich Skizze; M im Modellbereich ist seit TP 9 belegt. Der Skizzenmaßstab hat keine Taste.)
 - Zeichnung: C Mittelpunktmarke, M Verschieben, P Projizierte Ansicht, T Text.
 - Maus: „Um Punkt drehen“ (Umschalt+Klick, dann mittlere Taste halten) ist nicht gebaut.
 
@@ -2199,7 +2199,7 @@ Umgesetzt 2026-11-02 und 2026-11-03 auf dem Zweig `feature/skizzen-aendern` (Spe
 - **Keine Gehrungsgrenze:** Es gilt immer der Schnitt der verlängerten Nachbarn. Eine spitze Kerbe (14°) schneidet die Form bei Abstand 12 in zwei Schleifen, die Gehrung läuft 96 mm weit. Rechnerisch richtig, sieht aber überraschend aus; Fusion setzt dort vielleicht einen Bogen (Annahme, nicht geprüft).
 - **`SelfCrossing`:** In 147 von 17 600 Stutzschritten (viele Ecken, großer Abstand) kommt die Meldung „kreuzt sich“, obwohl ein Ergebnis denkbar wäre. Es werden keine Umlaufzahlen gerechnet; das Ergebnis ist nie ein falsches Profil. Ein Kamm, der sich genau berührt, meldet ebenfalls „kreuzt sich“.
 - **Griffe sofort:** Die Griffe erscheinen, sobald etwas gewählt ist, auch nach einem Rahmen (replaces die erste Fassung, nach der sie erst nach Enter kamen; Annahme: Fusion zeigt den Manipulator gleich). Umschalt fügt der Auswahl hinzu; beim Weiterwählen kann ein Klick einen Griff treffen.
-- **Tasten:** O Versatz, F Skizzenrundung und M Verschieben/Kopieren sind im Bereich Skizze belegt; M im Modellbereich bleibt ohne Funktion. Der Skizzenmaßstab und die drei Fasen haben keine Taste. Der Eintrag „Fusion-Kürzel ohne Funktion“ weiter oben ist angepasst.
+- **Tasten:** O Versatz, F Skizzenrundung und M Verschieben/Kopieren sind im Bereich Skizze belegt; M im Modellbereich kam mit TP 9. Der Skizzenmaßstab und die drei Fasen haben keine Taste. Der Eintrag „Fusion-Kürzel ohne Funktion“ weiter oben ist angepasst.
 - **Versatz im Menü:** Der Versatz steht unter „Bearbeiten → Ändern“ und nicht mehr in „Erzeugen“ (Annahme: So ordnet es Fusion unter „Modify“ ein; nicht geprüft).
 
 **Annahmen** (wie Fusion sich verhält, ist aus dem Gedächtnis beschrieben und nicht geprüft)
@@ -5157,10 +5157,12 @@ In Fusion nicht gemessen, eigene Festlegungen; Prüfpunkte Handtest:
 - **OK bei lauter Faktoren 1** ist gesperrt, weil sich nichts ändert. Nur ein vorhandener Schritt mit Faktor 1 lässt sich unverändert bestätigen.
 
 ### Zusammen mit der Schale (Merge mit TP 13, 2026-12-24)
-- **Schale an elliptischen Flächen** lehnt das Programm mit dem Namen der Fläche ab: Die versetzte Fläche ist keine elliptische mehr, gleichmäßig dick ginge es nur genähert (wie bei Freiformflächen).
+- **Schale, „Fläche versetzen“ und „Fläche ersetzen“ an elliptischen Flächen** lehnt das Programm mit dem Namen der Fläche ab, auch wenn nur ein Nachbar am Körper elliptisch ist: Die versetzte Fläche ist keine elliptische mehr, gleichmäßig dick ginge es nur genähert (wie bei Freiformflächen).
 - **Dateiformat:** Schale 44, versetzte und ersetzte Flächen 45, die Schritte aus TP 9 46. Es gilt die höchste Nummer, die das Dokument braucht.
 - **Kette eines Körpers:** Eine Schale mit mehreren Körpern zählt je Körper, wie „Verschieben“. Bei einem abgetrennten Stück steht nicht fest, von welchem Körper es stammt; „In Zeitachse suchen“ wählt dann die Schritte aller Körper der Schale.
-- **Menü „Bearbeiten“ in niedrigen Fenstern:** Bei etwa 600 Punkten Höhe rückt das Menü nach oben, und „Rückgängig“ liegt nach dem Öffnen unter dem Zeiger. Ein weiterer Klick an derselben Stelle nimmt dann einen Schritt zurück (mit „Wiederherstellen“ umkehrbar).
+- **Menü „Bearbeiten“ in niedrigen Fenstern:** Bei etwa 600 Punkten Höhe passen nicht alle Einträge ins Bild; das Menü rollt dann mit dem Mausrad.
+- **„Automatisch“ nach „Maßstab“:** Die Zahl der Extrusion oder Rundung passt nicht mehr zum Weg der Fläche; „Drücken/Ziehen“ legt deshalb einen neuen Versatz an. An verschobenen und ausgerichteten Körpern ändert es weiter den Ursprung, an einer Kopie entsteht ein neuer Versatz. In Fusion nicht gemessen.
+- **„Fläche ersetzen“ liest seine Zielfläche:** Der Schritt lässt sich in der Zeitleiste nicht vor den Schritt ziehen, der den Zielkörper zuletzt geändert hat.
 
 ### Gesamtprüfung TP 9 (2026-12-24)
 - **Begrenzung in den Eigenschaften:** Lässt sich der Rahmen einer Freiformfläche nicht auf 1e-7 mm nachweisen, steht die Genauigkeit auf „nicht erreicht“; geraten wird nicht. Auch die Randintegrale für Volumen und Fläche erreichen ihr Ziel bei gestreckten Kugeln und Tori nicht immer; das gab es schon vor TP 9.
@@ -5184,7 +5186,7 @@ Stand: 2026-12-24. Plan: `plans/2026-12-24-tp13-etappe2-flaechen.md`, Messwerte:
 - Kegeldeckel genau bis zur Spitze (N16 +10): Kegel mit Spitze; Fusion meldet einen Fehler, baut die Form bei +12 aber selbst.
 
 ### Lücken gegen Fusion
-- **„Flächen verschieben“:** Der Kernel kann es, Schritt und Fenstereintrag fehlen. Sie kommen, sobald TP 9 (Verschieben/Kopieren) in `master` ist, denn die Bewegung (`Motion`) soll es nur einmal geben.
+- **„Flächen verschieben“:** Der Kernel kann es, Schritt und Fenstereintrag fehlen. Die gemeinsame Bewegung (`Motion`) ist mit TP 9 da; Schritt und Eintrag im Fenster „Verschieben/Kopieren“ sind noch zu bauen.
 - **Freiform** irgendwo am Körper wird abgelehnt, wie bei der Schale.
 - **Rundung oder Fase um eine gekippte Bohrung:** Meldung; die Fläche wäre weder Torus noch Kegel.
 - **Fenster „Drücken/Ziehen“ ohne Auswahl:** Ein Klick in eine Profilfläche wählt das Profil (seit dem Handtest vom 24.12.2026). Über einer Körperfläche gilt das nur für Profile, die auf ihr liegen und noch keinen Schritt haben, weil fertige Skizzen hier sichtbar bleiben (Fusion blendet sie aus). Das Profil unter dem Zeiger wird noch nicht hervorgehoben.

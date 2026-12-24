@@ -11,6 +11,8 @@ use egui::{Pos2, Rect, vec2};
 use planora_app::app::{self, PlanoraApp};
 use planora_app::command_catalog::availability;
 use planora_app::commands::{self, Origin};
+use planora_app::create_dialog::CreateDialog;
+use planora_app::face_edit_step::FaceStep;
 use planora_app::keymap::Action;
 use planora_app::state::{AppState, SketchRequest};
 use planora_app::workspace::{DocTab, Workspace};
@@ -111,6 +113,7 @@ struct Doc {
     d: BodyRef,
     copy: BodyRef,
     sketch: FeatureId,
+    plane: FeatureId,
     edits: Vec<FeatureId>,
 }
 
@@ -139,11 +142,38 @@ fn plane() -> FeatureKind {
     }))
 }
 
+fn add_step(s: &mut AppState, name: &str, kind: FeatureKind) -> FeatureId {
+    s.document.add_feature(name, kind).unwrap()
+}
+
+/// Die Oberseite von `body` als Auswahl.
+fn top_of(s: &AppState, body: BodyRef) -> FacePick {
+    let solid = s.document.body(body).unwrap();
+    let is_top = |f: &planora_kernel::Face| f.tag.as_ref().is_some_and(|t| t.role == "Deckel");
+    let (id, _) = solid.faces.iter().find(|(_, f)| is_top(f)).unwrap();
+    let faces = vec![FaceRef::from_face(solid, id, &Tolerance::default()).unwrap()];
+    FacePick { body, faces }
+}
+
+fn face_step(kind: FeatureKind) -> FaceStep {
+    FaceStep {
+        kind,
+        formulas: Formulas::default(),
+        existing: None,
+    }
+}
+
 fn doc() -> Doc {
     let mut w = Workspace::new(None, Config::default());
     let s = &mut w.active_tab_mut().state;
-    let [a, b, c, d] =
-        [("A", 0.0), ("B", 100.0), ("C", 200.0), ("D", 210.0)].map(|(n, x)| block(s, n, x));
+    let [a, b, c, d, e] = [
+        ("A", 0.0),
+        ("B", 100.0),
+        ("C", 200.0),
+        ("D", 210.0),
+        ("E", 300.0),
+    ]
+    .map(|(n, x)| block(s, n, x));
     let copies = s.document.add_body_copy("Kopien", &[b, c]).unwrap();
     let sketch = s
         .add_sketch(SketchPlane::Standard(StandardPlane::XY))
@@ -189,6 +219,22 @@ fn doc() -> Doc {
     let plane = add("Ebene 1", plane());
     let ucs = FeatureKind::Ucs(UcsFeature::new(SnapRef::Point(PointRef::Origin)));
     let ucs = add("BKS 1", ucs);
+    let offset = FeatureKind::OffsetFaces(OffsetFacesSpec {
+        picks: vec![top_of(s, e)],
+        distance: 5.0,
+    });
+    let offset = add_step(s, "Fläche versetzen 1", offset);
+    let of_e = BodyRef {
+        feature: offset,
+        index: 0,
+    };
+    let replace = FeatureKind::ReplaceFaces(ReplaceFacesSpec {
+        picks: vec![top_of(s, of_e)],
+        tangent_chain: false,
+        target: ReplaceWith::Plane(PlaneBase::Plane(plane)),
+    });
+    let replace = add_step(s, "Fläche ersetzen 1", replace);
+    let mut add = |name: &str, kind| s.document.add_feature(name, kind).unwrap();
     let last = add("Verschieben 2", by_z(b));
     for f in s.document.features() {
         assert_eq!(f.status, FeatureStatus::Ok, "{}", f.name);
@@ -211,7 +257,8 @@ fn doc() -> Doc {
             index: 0,
         },
         sketch,
-        edits: vec![extrude, moved, scale, shell, plane, ucs],
+        plane,
+        edits: vec![extrude, moved, scale, shell, plane, ucs, offset, replace],
     }
 }
 
@@ -239,7 +286,8 @@ fn lands_at_the_end(what: &str, command: impl Fn(&mut Doc)) {
         d.rig.edit(id);
         command(&mut d);
         d.rig.settle(2);
-        let at = format!("{what} beim Bearbeiten von {}", before[4 + i + 1].name);
+        let edited = before.iter().find(|f| f.id == id).unwrap();
+        let at = format!("{what} beim Bearbeiten von {}", edited.name);
         assert!(d.rig.st().edit_marker.is_none(), "{at}");
         assert!(!d.rig.edits(), "{at}: Fenster offen");
         let s = d.rig.st();
@@ -345,7 +393,7 @@ fn deleting_one_copy_lands_at_the_end() {
 #[test]
 fn direct_inserts_land_at_the_end() {
     type Way = fn(&mut Doc);
-    let ways: [(&str, Way); 7] = [
+    let ways: [(&str, Way); 9] = [
         ("Netz", |d| {
             d.rig.st().import_mesh("", tetra(), 1.0).unwrap();
         }),
@@ -373,6 +421,20 @@ fn direct_inserts_land_at_the_end() {
             s.copy_bodies();
             s.paste_bodies().unwrap();
         }),
+        ("Fläche versetzen", |d| {
+            let picks = vec![top_of(d.rig.st(), d.d)];
+            let distance = 3.0;
+            let kind = FeatureKind::OffsetFaces(OffsetFacesSpec { picks, distance });
+            d.rig.st().add_face_step(face_step(kind)).unwrap();
+        }),
+        ("Fläche ersetzen", |d| {
+            let kind = FeatureKind::ReplaceFaces(ReplaceFacesSpec {
+                picks: vec![top_of(d.rig.st(), d.d)],
+                tangent_chain: false,
+                target: ReplaceWith::Plane(PlaneBase::Plane(d.plane)),
+            });
+            d.rig.st().add_face_step(face_step(kind)).unwrap();
+        }),
         ("Kombinieren", |d| {
             let s = d.rig.st();
             let (j, k) = (s.body_index(d.d).unwrap(), s.body_index(d.d).unwrap() - 1);
@@ -392,6 +454,9 @@ fn every_inserting_window_ends_the_edit() {
         Action::Fillet,
         Action::Chamfer,
         Action::Shell,
+        Action::PressPull,
+        Action::OffsetFace,
+        Action::ReplaceFace,
         Action::ExtrudeSketch,
         Action::RevolveSketch,
         Action::MoveCopy,
@@ -420,6 +485,52 @@ fn every_inserting_window_ends_the_edit() {
             assert_eq!(s.document.marker(), end, "{a:?} bei {id:?}");
             assert!(!d.rig.edits(), "{a:?} bei {id:?}");
             d.rig.tab().close_dialogs();
+            d.rig.settle(1);
+        }
+    }
+}
+
+/// „Drücken/Ziehen“ in jeder Form: Fläche, Kante, Skizze, nichts gewählt und ein Profil, das im
+/// Fragefenster angeklickt wurde.
+#[test]
+fn press_pull_ends_the_edit_in_every_form() {
+    let end = doc().rig.st().document.marker();
+    for form in ["Fläche", "Kante", "Skizze", "nichts", "Profil"] {
+        let mut d = doc();
+        for id in d.edits.clone() {
+            d.rig.edit(id);
+            let (sketch, b) = (d.sketch, d.b);
+            let s = d.rig.st();
+            let body = s.body_index(b).unwrap();
+            let solid = &s.bodies[body].solid;
+            let face = solid.faces.iter().next().unwrap().0;
+            let edge = solid.edges.iter().next().unwrap().0;
+            let pick = match form {
+                "Fläche" => Some(Pick::Face(planora_render::FaceRef { body, face })),
+                "Kante" => Some(Pick::Edge(planora_render::EdgeRef { body, edge })),
+                _ => None,
+            };
+            s.set_selection(pick);
+            s.selected_body = None;
+            s.selected_feature = (form == "Skizze").then_some(sketch);
+            s.press_pull_profile =
+                (form == "Profil").then_some(planora_app::state::ProfileHover { sketch, index: 0 });
+            d.rig.run(Action::PressPull);
+            let t = d.rig.tab();
+            let at = format!("{form} bei {id:?}");
+            let right = match form {
+                "Fläche" => matches!(t.dialog, Some(CreateDialog::OffsetFace(_))),
+                "Kante" => t.blend_dialog.is_some(),
+                "nichts" => matches!(t.dialog, Some(CreateDialog::PressPull)),
+                _ => matches!(t.dialog, Some(CreateDialog::Extrude(_))),
+            };
+            assert!(right, "{at}: Fenster");
+            assert!(t.state.edit_marker.is_none(), "{at}");
+            assert_eq!(t.state.document.marker(), end, "{at}");
+            assert!(!d.rig.edits(), "{at}");
+            let t = d.rig.tab();
+            t.close_blend_dialog();
+            t.close_dialogs();
             d.rig.settle(1);
         }
     }
@@ -645,6 +756,9 @@ fn inserting_commands_wait_for_a_plugin_edit() {
         Action::Fillet,
         Action::Chamfer,
         Action::Shell,
+        Action::PressPull,
+        Action::OffsetFace,
+        Action::ReplaceFace,
         Action::ExtrudeSketch,
         Action::RevolveSketch,
         Action::MoveCopy,
