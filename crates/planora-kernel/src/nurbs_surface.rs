@@ -4,6 +4,7 @@
 
 mod pole;
 mod ray;
+mod sheets;
 
 pub use ray::RAY_GRAZING_COS;
 
@@ -124,7 +125,7 @@ struct Grid {
     /// Größte Diagonale einer Rasterzelle: jeder Flächenpunkt liegt höchstens so weit von einem
     /// Eckpunkt seiner Zelle entfernt (bis auf die Wölbung innerhalb der Zelle).
     cell_reach: f64,
-    /// Dünne oder scharf gefaltete geschlossene Fläche (siehe [`THIN_CELLS`]).
+    /// Fläche mit eng benachbarten Seiten oder scharfer Falte (siehe [`THIN_CELLS`]).
     thin: bool,
 }
 
@@ -411,8 +412,10 @@ impl NurbsSurfaceData {
                             || (k + nv < nu * nv && sharp(k, k + nv))
                     })
                 };
-                let thin = (self.periodic_u || self.periodic_v)
-                    && (thinnest(&points, &normals) < THIN_CELLS * cell_reach || folded());
+                let closed = self.periodic_u || self.periodic_v;
+                let thin = (closed && thinnest(&points, &normals) < THIN_CELLS * cell_reach)
+                    || folded()
+                    || sheets::sheets_close(&points, &normals, nv);
                 let poles = self
                     .poles_v
                     .iter()
@@ -599,6 +602,9 @@ impl NurbsSurfaceData {
     /// Startwert aus nicht konvergiert) Rastersuche mit den besten drei örtlichen Rasterminima.
     /// `u`, `v` liegen immer im Parameterbereich (geschlossene Richtungen gefaltet, nicht
     /// fortlaufend entfaltet). `None`, wenn keine Suche konvergiert oder `p` nicht endlich ist.
+    ///
+    /// Bis 1e-5 mm um einen Pol kann das Ergebnis der Pol selbst sein (siehe `on_pole`), der Abstand
+    /// ist dann der zum Pol; `signed_distance` ist auch dort genau.
     pub fn closest(&self, p: DVec3, hint: Option<(f64, f64)>) -> Option<(f64, f64, f64)> {
         if !p.is_finite() {
             return None;
@@ -622,12 +628,13 @@ impl NurbsSurfaceData {
     /// (`patch_check`): Das Raster kann an steilen Stellen einen deutlich näheren Fußpunkt
     /// übersehen.
     fn global_closest(&self, p: DVec3) -> Option<(f64, f64, f64)> {
-        let mut r = self.grid_search(p).or_else(|| {
+        let found = self.grid_search(p).or_else(|| {
             // Auf dünnen Flächen und an Polen finden die Suchen unten auch vom nächsten
             // Rasterpunkt aus zum Fußpunkt.
             let (u, v, _, d) = self.nearest_grid_point(p);
             (self.grid().thin || self.pole_doubt(p, d)).then_some((u, v, d))
         })?;
+        let mut r = found;
         if self.wrong_sheet_possible(p, r.2) || self.pole_doubt(p, r.2) {
             r = self.pole_check(p, r);
         }
@@ -638,7 +645,12 @@ impl NurbsSurfaceData {
         let reach = self.grid().cell_reach;
         if self.wrong_sheet_possible(p, r.2) {
             Some(self.deep_check(p, r))
-        } else if r.2 >= PATCH_CHECK_MIN * reach && r.2 < PATCH_CHECK_REACH * reach {
+        } else if found.2 >= PATCH_CHECK_MIN * reach
+            && found.2 < PATCH_CHECK_REACH * reach
+            && !self.at_rounding(p, r.2)
+        {
+            // Es zählt der Abstand der Rastersuche: Ein Pol als Kandidat ist oft näher, aber noch
+            // nicht der Fußpunkt.
             Some(self.patch_check(p, r))
         } else {
             Some(r)
@@ -703,6 +715,12 @@ impl NurbsSurfaceData {
         };
         let toward = |b: &(f64, f64, f64)| (self.surface.point(b.0, b.1) - p).normalize_or_zero();
         let mut ahead = toward(&best);
+        // Neben dem Fußpunkt gibt es nichts Näheres (nur für echte Fußpunkte, nicht für den Rand).
+        let foot = |b: &(f64, f64, f64), ahead: DVec3| {
+            let normal = self.normal(b.0, b.1);
+            (normal.dot(ahead).abs() > 0.9999).then_some(((b.0, b.1), normal))
+        };
+        let mut here = foot(&best, ahead);
         let mut open: Vec<(f64, BezierPatch)> = self
             .patch_tree()
             .iter()
@@ -735,10 +753,12 @@ impl NurbsSurfaceData {
                     _ => (u, v, d),
                 };
                 ahead = toward(&best);
+                here = foot(&best, ahead);
             }
             for part in q.split_longer() {
                 let d = bound(&part, ahead);
-                if d < limit(best.2) {
+                let beside = || here.is_some_and(|(at, n)| sheets::flat_at_foot(&part, at, n));
+                if d < limit(best.2) && !beside() {
                     open.push((d, part));
                 }
             }

@@ -9,11 +9,13 @@ use planora_kernel::{
     Id, Kernel, KernelError, Profile, ProfileLoop, Segment, Solid, Surface, SurfaceKind,
     curve_is_freeform, revolve_sweep, validate,
 };
+use planora_math::nurbs::NurbsCurve;
 use planora_math::{DMat4, DVec2, DVec3, Frame, PI, TAU, Tolerance};
 use planora_measure::mass_properties;
 
 use planora_mesh::{TessellationOptions, is_watertight, tessellate};
 use std::f64::consts::FRAC_PI_2;
+use std::sync::Arc;
 
 const TOL: Tolerance = Tolerance {
     linear: 1e-6,
@@ -818,4 +820,157 @@ fn points_near_a_pole_have_no_distance() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Profil aus einem Spline und der Sehne zurück zum Anfang.
+fn spline_profile(points: &[(f64, f64)]) -> Profile {
+    let q: Vec<DVec3> = points.iter().map(|a| v(a.0, a.1, 0.0)).collect();
+    let t: Vec<f64> = (0..q.len()).map(|i| i as f64).collect();
+    let curve = Arc::new(NurbsCurve::natural_cubic(&q, &t).unwrap());
+    let start = DVec2::new(points[0].0, points[0].1);
+    Profile {
+        outer: ProfileLoop {
+            start,
+            segments: vec![Segment::Nurbs { curve }, Segment::Line { to: start }],
+        },
+        holes: vec![],
+    }
+}
+
+/// Teilweise gedrehte Splineprofile (offene Freiformflächen, mit Pol und ohne: „Vase“) und ein
+/// gezogener Flügel.
+fn open_bodies() -> Vec<(String, Solid)> {
+    let egg = [(0.0, -4.0), (3.0, -2.6), (4.0, 0.0), (3.0, 2.6), (0.0, 4.0)];
+    let cone = [(0.0, -5.0), (2.0, -2.0), (3.0, 0.5), (1.5, 3.0), (0.0, 6.0)];
+    let bowl = [
+        (0.0, 0.0),
+        (3.0, 1.0),
+        (5.0, 3.5),
+        (4.6, 3.9),
+        (2.8, 1.8),
+        (0.0, 0.8),
+    ];
+    let dimple = [
+        (0.0, -1.0),
+        (3.0, -0.5),
+        (5.0, -1.0),
+        (4.0, 2.0),
+        (2.0, 2.0),
+        (1.0, 0.4),
+        (0.0, 0.0),
+    ];
+    let vase = [(1.0, -3.0), (3.0, -2.0), (4.0, 0.0), (2.5, 2.0), (1.0, 3.0)];
+    let mut out = Vec::new();
+    let profiles: [(&str, &[(f64, f64)]); 5] = [
+        ("Ei", &egg),
+        ("Kegel", &cone),
+        ("Schale", &bowl),
+        ("Delle", &dimple),
+        ("Vase", &vase),
+    ];
+    for (name, points) in profiles {
+        for sweep in [FRAC_PI_2, 4.0] {
+            let body = revolve_sweep(&spline_profile(points), &Frame::WORLD, 0.0, sweep, &TOL);
+            out.push((format!("{name} {sweep:.1}"), body.unwrap()));
+        }
+    }
+    let wing = [
+        (0.0, 0.0),
+        (1.0, 2.0),
+        (6.0, 2.5),
+        (9.0, 0.5),
+        (5.0, -1.5),
+        (0.4, -0.6),
+    ];
+    let wing = K.extrude(&spline_profile(&wing), &Frame::WORLD, 12.0);
+    out.push(("Flügel".into(), wing.unwrap()));
+    out
+}
+
+/// Auch auf offenen Flächen (Teildrehung, gezogener Spline) liegt die Gegenseite nach dem Stauchen
+/// nahe: Punkte auf der Fläche haben den Abstand 0.
+#[test]
+fn points_on_a_squashed_open_surface_have_no_distance() {
+    let mut wrong = Vec::new();
+    for (name, body) in open_bodies() {
+        let mut factors = vec![v(1.0, 1.0, 1.0), v(10.0, 1.0, 10.0)];
+        for f in [0.1, 0.03, 0.01] {
+            factors.extend([v(1.0, f, 1.0), v(f, 1.0, 1.0), v(1.0, 1.0, f)]);
+        }
+        for k in factors {
+            let out = match body.scaled(DVec3::ZERO, k) {
+                Ok(s) => s,
+                Err(e) => {
+                    wrong.push(format!("{name} {k}: {e:?}"));
+                    continue;
+                }
+            };
+            for (_, face) in out.faces.iter() {
+                let Surface::Nurbs(d) = &face.surface else {
+                    continue;
+                };
+                let ((u0, u1), (v0, v1)) = d.surface().domain();
+                let (mut worst, mut count): (f64, usize) = (0.0, 0);
+                for i in 0..=40 {
+                    for j in 0..=100 {
+                        let at = |a: f64, b: f64, x: f64| a + (b - a) * x;
+                        let p = d.point(
+                            at(u0, u1, f64::from(i) / 40.0),
+                            at(v0, v1, f64::from(j) / 100.0),
+                        );
+                        let gap = face.surface.implicit(p).abs();
+                        if gap.is_nan() || gap > 1e-7 {
+                            count += 1;
+                            worst = worst.max(gap);
+                        }
+                    }
+                }
+                if count > 0 {
+                    wrong.push(format!("{name} {k}: {count} Punkte, bis {worst:.2e}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Knapp über einer schmalen offenen Fläche neben dem Pol: Der Pol ist dort ein guter Kandidat, aber
+/// nicht der Fußpunkt; die Gegenprobe darf seinetwegen nicht entfallen.
+#[test]
+fn points_beside_the_pole_of_an_open_surface_keep_their_distance() {
+    let dimple = [
+        (0.0, -1.0),
+        (3.0, -0.5),
+        (5.0, -1.0),
+        (4.0, 2.0),
+        (2.0, 2.0),
+        (1.0, 0.4),
+        (0.0, 0.0),
+    ];
+    let body = revolve_sweep(&spline_profile(&dimple), &Frame::WORLD, 0.0, 1.0, &TOL).unwrap();
+    let mut wrong = Vec::new();
+    for k in [DVec3::ONE, v(0.02, 1.0, 1.0), v(1.0, 1.0, 30.0)] {
+        for (_, face) in body.faces.iter() {
+            let Surface::Nurbs(d) = &face.surface else {
+                continue;
+            };
+            let d = d.transformed(|p| p * k).unwrap();
+            let ((u0, u1), (v0, v1)) = d.surface().domain();
+            for i in 0..4000 {
+                // Gleichmäßig gestreute Stellen (goldener Schnitt), Höhe 1e-8 bis 1e-3.
+                let part = |s: f64| (f64::from(i) * s + 0.5).fract();
+                let u = u0 + (u1 - u0) * part(0.618_033_988_75);
+                let h = 10f64.powf(-8.0 + 5.0 * part(0.754_877_666_2)) * (v1 - v0);
+                let at = if i % 2 == 0 { v0 + h } else { v1 - h };
+                let off = if i % 4 < 2 { 1e-6 } else { 1e-3 };
+                let p = d.point(u, at) + d.normal(u, at) * off;
+                let gap = d.signed_distance(p).abs();
+                let near = gap <= off * 1.0102 + 1e-9;
+                if !near {
+                    wrong.push(format!("{k} Punkt {i}: {gap:e} statt {off:e}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} {wrong:#?}", wrong.len());
 }

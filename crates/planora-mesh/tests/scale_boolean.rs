@@ -4,13 +4,15 @@
 
 use planora_kernel::primitives::{make_box, make_cone, make_cylinder, make_sphere, make_torus};
 use planora_kernel::{
-    AnalyticKernel, BoolOp, BooleanError, Kernel, Solid, SurfaceKind, edge_surface_tol,
-    merge_same_faces, validate,
+    AnalyticKernel, BoolOp, BooleanError, Kernel, Profile, ProfileLoop, Segment, Solid,
+    SurfaceKind, edge_surface_tol, merge_same_faces, revolve_sweep, validate,
 };
-use planora_math::{DMat4, DVec3, PI, Tolerance};
+use planora_math::nurbs::NurbsCurve;
+use planora_math::{DMat4, DVec2, DVec3, Frame, PI, Tolerance};
 use planora_measure::mass_properties;
 use planora_mesh::{TessellationOptions, is_watertight, tessellate};
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+use std::sync::Arc;
 
 const TOL: Tolerance = Tolerance {
     linear: 1e-6,
@@ -820,5 +822,152 @@ fn a_squashed_ball_can_be_cut_through_its_pole() {
             }
         }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Profil aus einem Spline und der Sehne zurück zum Anfang.
+fn spline_profile(points: &[(f64, f64)]) -> Profile {
+    let q: Vec<DVec3> = points.iter().map(|a| v(a.0, a.1, 0.0)).collect();
+    let t: Vec<f64> = (0..q.len()).map(|i| i as f64).collect();
+    let curve = Arc::new(NurbsCurve::natural_cubic(&q, &t).unwrap());
+    let start = DVec2::new(points[0].0, points[0].1);
+    Profile {
+        outer: ProfileLoop {
+            start,
+            segments: vec![Segment::Nurbs { curve }, Segment::Line { to: start }],
+        },
+        holes: vec![],
+    }
+}
+
+/// Teilweise gedrehte Splineprofile (offene Freiformflächen, mit Pol und ohne: „Vase“) und ein
+/// gezogener Flügel.
+fn open_bodies() -> Vec<(String, Solid)> {
+    let egg = [(0.0, -4.0), (3.0, -2.6), (4.0, 0.0), (3.0, 2.6), (0.0, 4.0)];
+    let cone = [(0.0, -5.0), (2.0, -2.0), (3.0, 0.5), (1.5, 3.0), (0.0, 6.0)];
+    let bowl = [
+        (0.0, 0.0),
+        (3.0, 1.0),
+        (5.0, 3.5),
+        (4.6, 3.9),
+        (2.8, 1.8),
+        (0.0, 0.8),
+    ];
+    let dimple = [
+        (0.0, -1.0),
+        (3.0, -0.5),
+        (5.0, -1.0),
+        (4.0, 2.0),
+        (2.0, 2.0),
+        (1.0, 0.4),
+        (0.0, 0.0),
+    ];
+    let vase = [(1.0, -3.0), (3.0, -2.0), (4.0, 0.0), (2.5, 2.0), (1.0, 3.0)];
+    let mut out = Vec::new();
+    let profiles: [(&str, &[(f64, f64)]); 5] = [
+        ("Ei", &egg),
+        ("Kegel", &cone),
+        ("Schale", &bowl),
+        ("Delle", &dimple),
+        ("Vase", &vase),
+    ];
+    for (name, points) in profiles {
+        for sweep in [FRAC_PI_2, 4.0] {
+            let body = revolve_sweep(&spline_profile(points), &Frame::WORLD, 0.0, sweep, &TOL);
+            out.push((format!("{name} {sweep:.1}"), body.unwrap()));
+        }
+    }
+    let wing = [
+        (0.0, 0.0),
+        (1.0, 2.0),
+        (6.0, 2.5),
+        (9.0, 0.5),
+        (5.0, -1.5),
+        (0.4, -0.6),
+    ];
+    let wing = K.extrude(&spline_profile(&wing), &Frame::WORLD, 12.0);
+    out.push(("Flügel".into(), wing.unwrap()));
+    out
+}
+
+/// Offene Freiformflächen: Stauchen bis 0,01 und Vergrößern um 10 entlang einer oder zweier Achsen
+/// werden nie abgelehnt und geben gültige, dicht vernetzbare Körper mit dem Volumen mal die Faktoren.
+/// Die Delle ist zusätzlich durch ihren Pol geschnitten.
+#[test]
+fn open_faces_scale_along_any_axis() {
+    let mut bodies = open_bodies();
+    for (name, body) in open_bodies() {
+        if !name.starts_with("Delle") {
+            continue;
+        }
+        for (radius, turn) in [(1.0, 0.3), (1.5, 2.0), (0.6, 4.0)] {
+            let place = DMat4::from_rotation_y(turn)
+                * at(radius, 20.0, 0.0)
+                * DMat4::from_rotation_x(FRAC_PI_2);
+            let tool = moved(&make_cylinder(radius, 40.0, &TOL).unwrap(), place);
+            // Manche Lagen lehnt schon der Schnitt ab (Berührung an der offenen Kante).
+            if let Ok(cut) = K.boolean(&body, &tool, BoolOp::Difference) {
+                bodies.push((format!("{name} ohne Zylinder {radius}"), cut));
+            }
+        }
+    }
+    assert!(bodies.len() >= open_bodies().len() + 3, "{}", bodies.len());
+    let mut factors = vec![DVec3::splat(10.0)];
+    for f in [0.1, 0.03, 0.01, 10.0] {
+        factors.extend([v(1.0, f, 1.0), v(f, 1.0, 1.0), v(1.0, 1.0, f)]);
+    }
+    factors.extend([v(10.0, 1.0, 10.0), v(10.0, 10.0, 1.0), v(1.0, 10.0, 10.0)]);
+    let measure = |s: &Solid, chord_tolerance: f64| {
+        let mesh = tessellate(s, &TessellationOptions { chord_tolerance })?;
+        let volume = planora_mesh::mass_properties(&mesh).volume;
+        Ok::<_, planora_mesh::MeshError>((volume, is_watertight(&mesh, 1e-5)))
+    };
+    let chord = |k: DVec3| 0.02 * k.max_element().sqrt() * k.min_element().sqrt();
+    let check = |name: &str, body: &Solid| {
+        let (before, dense) = measure(body, 0.01).unwrap();
+        assert!(dense, "{name}");
+        let mut wrong = Vec::new();
+        for &k in &factors {
+            let mut fail = |what: String| wrong.push(format!("{name} {k}: {what}"));
+            let out = match body.scaled(DVec3::ZERO, k) {
+                Ok(s) => s,
+                Err(e) => {
+                    fail(format!("{e:?}"));
+                    continue;
+                }
+            };
+            if let Err(e) = validate(&out) {
+                fail(e.to_string());
+            }
+            match measure(&out, chord(k)) {
+                Ok((got, dense)) => {
+                    let want = before * k.element_product();
+                    if !dense {
+                        fail("Netz offen".into());
+                    }
+                    let near = (got - want).abs() < 0.015 * want;
+                    if !near {
+                        fail(format!("Volumen {got} statt {want}"));
+                    }
+                }
+                Err(e) => fail(e.to_string()),
+            }
+        }
+        wrong
+    };
+    // Höchstens vier Körper gleichzeitig.
+    let wrong: Vec<String> = std::thread::scope(|scope| {
+        let (bodies, check) = (&bodies, &check);
+        let work: Vec<_> = (0..4)
+            .map(|first| {
+                scope.spawn(move || {
+                    let mine = bodies.iter().skip(first).step_by(4);
+                    mine.flat_map(|(name, body)| check(name, body))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        work.into_iter().flat_map(|w| w.join().unwrap()).collect()
+    });
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
