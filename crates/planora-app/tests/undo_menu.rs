@@ -527,7 +527,11 @@ fn menu_fits_and_themes() {
         w.active_tab_mut().state.document.set_marker(1).unwrap();
         w.observe_history(false);
         let mut rig = Rig::with(w, SMALL, dark);
-        let seen = rig.open_menu();
+        rig.open_menu();
+        // Das Menü ist fast so hoch wie das kleine Fenster und rückt deshalb nach oben unter den
+        // Zeiger. Der geht weg, damit kein Eintrag hervorgehoben ist.
+        rig.frame(vec![Event::PointerMoved(Pos2::new(5.0, SMALL.y - 5.0))]);
+        let seen = rig.settle();
         let (u, r) = first_two(&seen);
         assert_eq!(u.text, "Rückgängig: Zeitleistenmarke setzen");
         let screen = Rect::from_min_size(Pos2::ZERO, SMALL);
