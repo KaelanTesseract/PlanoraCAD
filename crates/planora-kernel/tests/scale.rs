@@ -610,7 +610,7 @@ fn the_exact_quadric_flag_stays_true() {
     // Stark vergrößert passt die Kurve vielleicht nicht mehr: dann ein Fehler, kein Körper.
     match body.scaled(DVec3::ZERO, v(1e5, 1.0, 1.0)) {
         Ok(s) => check("1e5", &s),
-        Err(e) => assert_eq!(e, KernelError::ScaleMisfit),
+        Err(e) => assert!(matches!(e, KernelError::ScaleMisfit(_)), "{e:?}"),
     }
 }
 
@@ -689,4 +689,52 @@ fn tags_and_ids_stay() {
         assert_eq!(s.vertices.len(), out.vertices.len());
         assert_eq!(s.shells.len(), out.shells.len());
     }
+}
+
+/// Punkte einer flach gedrückten geschlossenen Freiformfläche liegen auf ihr: Die Fußpunktsuche
+/// findet auch an der scharfen Falte und bei eng benachbarten Seiten die richtige Stelle.
+#[test]
+fn points_on_a_squashed_surface_have_no_distance() {
+    let ring = |major: f64, minor: f64| make_torus(major, minor);
+    let ball = make_sphere(5.0, &TOL).unwrap();
+    let mut cases = vec![
+        ("20/3", ring(20.0, 3.0), v(1.0, 0.1, 1.0)),
+        ("5/0,5", ring(5.0, 0.5), v(1.0, 0.1, 1.0)),
+        ("5/0,5", ring(5.0, 0.5), v(1.0, 0.01, 1.0)),
+        ("5/1,8", ring(5.0, 1.8), v(1.0, 0.05, 1.0)),
+    ];
+    for k in [0.5, 0.2, 0.1, 0.04, 0.01] {
+        for k in [v(1.0, k, 1.0), v(1.0, 1.0, k), v(k, k, 1.0)] {
+            cases.push(("Kugel", ball.clone(), k));
+            cases.push(("6/2", ring(6.0, 2.0), k));
+        }
+    }
+    let mut wrong = Vec::new();
+    for (name, s, k) in cases {
+        let out = s.scaled(DVec3::ZERO, k).unwrap();
+        let (_, face) = out.faces.iter().next().unwrap();
+        let Surface::Nurbs(d) = &face.surface else {
+            panic!("{name}")
+        };
+        let ((u0, u1), (v0, v1)) = d.surface().domain();
+        let (mut worst, mut count): (f64, usize) = (0.0, 0);
+        for i in 0..97 {
+            for j in 0..89 {
+                let at = |a: f64, b: f64, x: f64| a + (b - a) * x;
+                let p = d.point(
+                    at(u0, u1, (f64::from(i) + 0.31) / 97.0),
+                    at(v0, v1, (f64::from(j) + 0.47) / 89.0),
+                );
+                let gap = face.surface.implicit(p).abs();
+                if gap.is_nan() || gap > 1e-8 {
+                    count += 1;
+                    worst = worst.max(gap);
+                }
+            }
+        }
+        if count > 0 {
+            wrong.push(format!("{name} {k}: {count} Punkte, bis {worst:.2e}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

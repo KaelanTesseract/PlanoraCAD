@@ -1,11 +1,11 @@
 //! Gleiche Flächen nach dem Verbinden zusammenführen (TP 5b, Handtest Drehen Befund 5).
 //!
 //! Zwei Flächen auf demselben Träger (dieselbe Ebene; derselbe Zylinder oder Kegel um dieselbe
-//! Achse, rund oder elliptisch), gleich orientiert und durch eine Kante getrennt, werden
-//! wie in Fusion eine Fläche. Deckt
-//! ein Zylinder- oder Kegelband danach den vollen Umlauf, bleibt eine der trennenden Kanten als
-//! Naht (wie bei einer vollen Drehung). Danach werden Kanten, die sich an einer Ecke nur noch
-//! fortsetzen (Geraden auf einer Geraden, Bögen auf einem Kreis), zu einer Kante.
+//! Achse, rund oder elliptisch), gleich orientiert und durch eine Kante getrennt, werden wie in
+//! Fusion eine Fläche. Deckt ein Zylinder- oder Kegelband danach den vollen Umlauf, bleibt eine der
+//! trennenden Kanten als Naht (wie bei einer vollen Drehung). Danach werden Kanten, die sich an
+//! einer Ecke nur noch fortsetzen (Geraden auf einer Geraden, Bögen auf einem Kreis), zu einer
+//! Kante.
 //!
 //! Gilt für jedes Verbinden (Extrudieren, Drehen); das Ergebnis wird geprüft, sonst bleibt der
 //! Körper unverändert.
@@ -14,7 +14,7 @@ use crate::boolean::face_geom;
 use crate::boolean::sew::{merge_collinear_at, without_unused};
 use crate::geometry::{Curve, Surface, UvRect};
 use crate::ids::{Arena, Id};
-use crate::scale::rim_range;
+use crate::rim::rim_range;
 use crate::topology::{
     Edge, Face, HalfEdge, Loop, Solid, UnionFind, Vertex, connected_shells, edge_uses,
 };
@@ -566,9 +566,8 @@ fn conic(c: &Curve) -> Option<(Frame, f64, f64)> {
 }
 
 /// Treffen sich an der Ecke `v` genau zwei Bögen desselben Kreises oder derselben Ellipse,
-/// die in jeder Schleife
-/// unmittelbar aufeinander folgen, werden sie ein Bogen (ein ganzer Kreis, wenn sie den Umlauf
-/// schließen). Sonst bleibt alles, wie es ist.
+/// die in jeder Schleife unmittelbar aufeinander folgen, werden sie ein Bogen (ein ganzer Kreis
+/// oder eine ganze Ellipse, wenn sie den Umlauf schließen). Sonst bleibt alles, wie es ist.
 fn merge_cocircular_at(solid: &mut Solid, v: Id<Vertex>, tol: &Tolerance) {
     let mut at_v: Vec<Id<Edge>> = solid
         .faces

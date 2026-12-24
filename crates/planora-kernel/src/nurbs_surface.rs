@@ -57,10 +57,16 @@ const PATCH_CHECK_MIN: f64 = 0.05;
 const PATCH_CHECK_REACH: f64 = 2.0;
 /// Dünne geschlossene Flächen (flach gedrückte Kugel oder Torus): Ihre dünnste Ausdehnung liegt
 /// unter diesem Vielfachen der größten Rasterzelle, das Raster trennt Ober- und Unterseite also
-/// nicht. Dort gilt die Gegenprobe für jeden Abstand über der Rundung, mit mehr Newton-Starts.
+/// nicht; oder sie sind scharf gefaltet ([`FOLD_COS`]). Dort sucht [`NurbsSurfaceData::deep_check`]
+/// weiter, sobald der Abstand über der Rundung liegt.
 const THIN_CELLS: f64 = 1.0;
 const THIN_ROUNDING: f64 = 1e-9;
-const THIN_CHECK_WORK: usize = 64;
+/// Dreht sich die Normale zwischen zwei benachbarten Rasterpunkten so weit (Kosinus, 45°), ist
+/// die Fläche dort schärfer gefaltet, als das Raster auflöst. Ein Kreis dreht je Rasterschritt nur
+/// um etwa 15°.
+const FOLD_COS: f64 = 0.7;
+/// Höchstzahl geteilter Flicken je Suche in [`NurbsSurfaceData::deep_check`].
+const DEEP_WORK: usize = 600;
 /// Rasternormalen, entlang derer die Ausdehnung gemessen wird.
 const THIN_DIRECTIONS: usize = 64;
 /// Feineres Raster je Richtung über den Zellen um den besten Rasterpunkt, wenn die grobe Suche
@@ -91,6 +97,8 @@ type Uv = (f64, f64);
 struct PatchNode {
     bounds: (DVec3, DVec3),
     leaves: Vec<((DVec3, DVec3), Uv)>,
+    /// Der Flicken selbst, nur bei dünnen Flächen (zum Weiterteilen).
+    patch: Option<BezierPatch>,
 }
 
 /// Kachel des Rasters `(i0, i1, j0, j1, lo, hi)`: Indexbereiche `[i0, i1) × [j0, j1)` und der
@@ -110,7 +118,7 @@ struct Grid {
     /// Größte Diagonale einer Rasterzelle: jeder Flächenpunkt liegt höchstens so weit von einem
     /// Eckpunkt seiner Zelle entfernt (bis auf die Wölbung innerhalb der Zelle).
     cell_reach: f64,
-    /// Dünne geschlossene Fläche (siehe [`THIN_CELLS`]).
+    /// Dünne oder scharf gefaltete geschlossene Fläche (siehe [`THIN_CELLS`]).
     thin: bool,
 }
 
@@ -387,8 +395,18 @@ impl NurbsSurfaceData {
                             .max(at(i + 1, j).distance(at(i, j + 1)));
                     }
                 }
+                let folded = || {
+                    let sharp = |a: usize, b: usize| {
+                        let (m, n) = (normals[a], normals[b]);
+                        m != DVec3::ZERO && n != DVec3::ZERO && m.dot(n) < FOLD_COS
+                    };
+                    (0..nu * nv).any(|k| {
+                        (k % nv + 1 < nv && sharp(k, k + 1))
+                            || (k + nv < nu * nv && sharp(k, k + nv))
+                    })
+                };
                 let thin = (self.periodic_u || self.periodic_v)
-                    && thinnest(&points, &normals) < THIN_CELLS * cell_reach;
+                    && (thinnest(&points, &normals) < THIN_CELLS * cell_reach || folded());
                 Grid {
                     thin,
                     nu,
@@ -599,21 +617,23 @@ impl NurbsSurfaceData {
         // kürzestem Abstand zurückfalten (die Suche um den gefundenen Fußpunkt ist dort sicher).
         let reach = self.grid().cell_reach;
         if self.wrong_sheet_possible(p, r.2) {
-            Some(self.patch_check(p, r, THIN_CHECK_WORK))
+            Some(self.deep_check(p, r))
         } else if r.2 >= PATCH_CHECK_MIN * reach && r.2 < PATCH_CHECK_REACH * reach {
-            Some(self.patch_check(p, r, PATCH_CHECK_WORK))
+            Some(self.patch_check(p, r))
         } else {
             Some(r)
         }
     }
 
-    /// Kann ein Fußpunkt im Abstand `d` auf der falschen Seite einer dünnen Fläche liegen
-    /// (siehe [`THIN_CELLS`])?
+    /// Kann ein Fußpunkt im Abstand `d` auf der falschen Seite einer dünnen oder scharf gefalteten
+    /// Fläche liegen (siehe [`THIN_CELLS`])?
     fn wrong_sheet_possible(&self, p: DVec3, d: f64) -> bool {
         let g = self.grid();
-        g.thin
-            && d > THIN_ROUNDING * p.abs().max_element().max(g.cell_reach)
-            && d < PATCH_CHECK_REACH * g.cell_reach
+        g.thin && !self.at_rounding(p, d) && d < PATCH_CHECK_REACH * g.cell_reach
+    }
+
+    fn at_rounding(&self, p: DVec3, d: f64) -> bool {
+        d <= THIN_ROUNDING * p.abs().max_element().max(self.grid().cell_reach)
     }
 
     /// Gegenprobe über einen beim ersten Gebrauch aufgebauten Baum aus Hüllquadern: die
@@ -621,11 +641,9 @@ impl NurbsSurfaceData {
     /// Parametermitte, keine Kopien zur Laufzeit). Ein Blatt, dessen Quader näher als
     /// `(1 − PATCH_CHECK_GAP) · Abstand` an `p` liegt, kann einen deutlich näheren Fußpunkt
     /// enthalten: Newton aus seiner Mitte. Nie ein schlechteres Ergebnis.
-    fn patch_check(&self, p: DVec3, mut best: (f64, f64, f64), work: usize) -> (f64, f64, f64) {
-        let tree = self
-            .patches
-            .get_or_init(|| uncounted(|| self.build_patch_tree()));
-        let box_dist = |(lo, hi): &(DVec3, DVec3)| (*lo - p).max(p - *hi).max(DVec3::ZERO).length();
+    fn patch_check(&self, p: DVec3, mut best: (f64, f64, f64)) -> (f64, f64, f64) {
+        let tree = self.patch_tree();
+        let box_dist = |(lo, hi): &(DVec3, DVec3)| box_distance2(p, *lo, *hi).sqrt();
         let limit = |d: f64| d * (1.0 - PATCH_CHECK_GAP);
         let mut newtons = 0usize;
         for node in tree {
@@ -637,7 +655,7 @@ impl NurbsSurfaceData {
                     continue;
                 }
                 newtons += 1;
-                if newtons > work {
+                if newtons > PATCH_CHECK_WORK {
                     return best;
                 }
                 if let Some(r) = self.newton(p, uv.0, uv.1)
@@ -648,6 +666,56 @@ impl NurbsSurfaceData {
             }
         }
         best
+    }
+
+    /// Wie `patch_check` für dünne und scharf gefaltete Flächen: teilt die Flicken, deren Quader `p`
+    /// am nächsten liegt, immer weiter. So trennt die Suche auch Seiten, die enger als jedes Raster
+    /// beieinanderliegen, und beginnt Newton erst dicht neben dem Fußpunkt.
+    fn deep_check(&self, p: DVec3, mut best: (f64, f64, f64)) -> (f64, f64, f64) {
+        let limit = |d: f64| d * (1.0 - PATCH_CHECK_GAP);
+        let bound = |q: &BezierPatch| {
+            let (lo, hi) = q.bounds();
+            box_distance2(p, lo, hi).sqrt()
+        };
+        let mut open: Vec<(f64, BezierPatch)> = self
+            .patch_tree()
+            .iter()
+            .filter_map(|node| node.patch.as_ref())
+            .map(|q| (bound(q), q.clone()))
+            .collect();
+        for _ in 0..DEEP_WORK {
+            // Kleinste Schranke zuerst, bei gleicher der kleinere Flicken.
+            let next = (0..open.len()).min_by(|&i, &j| {
+                let size = |k: usize| open[k].1.u.1 - open[k].1.u.0;
+                (open[i].0.total_cmp(&open[j].0)).then(size(i).total_cmp(&size(j)))
+            });
+            if self.at_rounding(p, best.2) {
+                break;
+            }
+            let Some(k) = next.filter(|&k| open[k].0 < limit(best.2)) else {
+                break;
+            };
+            let (_, q) = open.swap_remove(k);
+            let (u, v) = (0.5 * (q.u.0 + q.u.1), 0.5 * (q.v.0 + q.v.1));
+            if self.surface.point(u, v).distance(p) < limit(best.2)
+                && let Some(r) = self.newton(p, u, v)
+                && r.2 < best.2
+            {
+                best = r;
+            }
+            for part in q.subdivide() {
+                let d = bound(&part);
+                if d < limit(best.2) {
+                    open.push((d, part));
+                }
+            }
+        }
+        best
+    }
+
+    fn patch_tree(&self) -> &[PatchNode] {
+        self.patches
+            .get_or_init(|| uncounted(|| self.build_patch_tree()))
     }
 
     /// Baum für `patch_check` (leer, wenn die Zerlegung zu groß wäre; Blätter nur bis
@@ -675,6 +743,7 @@ impl NurbsSurfaceData {
                 PatchNode {
                     bounds: q.bounds(),
                     leaves,
+                    patch: self.grid().thin.then_some(q),
                 }
             })
             .collect()

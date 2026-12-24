@@ -4,7 +4,8 @@
 
 use planora_kernel::primitives::{make_box, make_cone, make_cylinder, make_sphere, make_torus};
 use planora_kernel::{
-    AnalyticKernel, BoolOp, BooleanError, Kernel, Solid, SurfaceKind, merge_same_faces, validate,
+    AnalyticKernel, BoolOp, BooleanError, Kernel, Solid, SurfaceKind, edge_surface_tol,
+    merge_same_faces, validate,
 };
 use planora_math::{DMat4, DVec3, PI, Tolerance};
 use planora_measure::mass_properties;
@@ -373,14 +374,16 @@ fn touching_changes_nothing() {
 /// Volumen aus einem feinen Netz, mit seiner Genauigkeit; sonst genau. Eine Freiformfläche mit
 /// Loch misst planora-measure falsch, wenn das Loch in einer anderen Periode liegt als der Rand.
 fn sure_volume(s: &Solid) -> (f64, f64) {
+    sure_volume_at(s, 0.01)
+}
+
+fn sure_volume_at(s: &Solid, chord_tolerance: f64) -> (f64, f64) {
     let holes =
         |f: &planora_kernel::Face| f.surface.kind() == SurfaceKind::Nurbs && !f.inner.is_empty();
     if !s.faces.iter().any(|(_, f)| holes(f)) {
         return (volume(s), 1e-5);
     }
-    let options = TessellationOptions {
-        chord_tolerance: 0.01,
-    };
+    let options = TessellationOptions { chord_tolerance };
     let volume = tessellate(s, &options)
         .map_or(f64::NAN, |mesh| planora_mesh::mass_properties(&mesh).volume);
     (volume, 1e-2)
@@ -508,4 +511,203 @@ fn try_pair(name: &str, a: &Solid, b: &Solid) -> Found {
         }
     }
     found
+}
+
+/// Größter Abstand der Kanten zu ihren Flächen, dicht abgetastet, und der Kantenenden zu ihren
+/// Ecken; je als Anteil des Erlaubten.
+fn worst_gap(s: &Solid) -> f64 {
+    let mut worst: f64 = 0.0;
+    for (_, f) in s.faces.iter() {
+        for h in std::iter::once(&f.outer)
+            .chain(&f.inner)
+            .flat_map(|l| &l.half_edges)
+        {
+            let e = &s.edges[h.edge];
+            let limit = edge_surface_tol(&e.curve, &f.surface, &TOL);
+            for i in 0..=400 {
+                let t = e.t0 + (e.t1 - e.t0) * f64::from(i) / 400.0;
+                worst = worst.max(f.surface.implicit(e.curve.point(t)).abs() / limit);
+            }
+        }
+    }
+    for (_, e) in s.edges.iter() {
+        for (t, v) in [(e.t0, e.start), (e.t1, e.end)] {
+            worst = worst.max(e.curve.point(t).distance(s.vertices[v].point) / 2e-5);
+        }
+    }
+    worst
+}
+
+/// Körper mit angenäherten Schnittkanten: Bohrung durch einen Ring, Ring aus einem Zylinder,
+/// Freiformkörper gegen Zylinder und Quader, gekreuzte Zylinder.
+fn cut_bodies() -> Vec<(&'static str, Solid)> {
+    let ring = make_torus(7.0, 2.0);
+    let ball = squeezed(&make_sphere(5.0, &TOL).unwrap(), v(1.3, 1.0, 0.8));
+    let cut = |a: &Solid, b: &Solid| K.boolean(a, b, BoolOp::Difference).unwrap();
+    let post_at = |r: f64, x: f64| moved(&post(r, 12.0), at(x, 0.4, 0.0));
+    vec![
+        (
+            "Zylinder ohne Ring",
+            cut(&post_at(6.0, 1.0), &moved(&ring, at(0.0, 0.0, 1.0))),
+        ),
+        ("Ring mit Bohrung", cut(&ring, &post_at(1.2, 7.3))),
+        (
+            "Ring angeschnitten",
+            cut(&ring, &bore(3.0, 20.0, 0.3, v(0.0, 6.0, 1.5))),
+        ),
+        ("Freiform mit Bohrung", cut(&ball, &post_at(2.0, 2.5))),
+        (
+            "Freiform mit Ecke",
+            cut(&ball, &block(v(1.0, 1.0, -9.0), v(9.0, 9.0, 9.0))),
+        ),
+        (
+            "gekreuzte Zylinder",
+            cut(&post(5.0, 8.0), &bore(3.0, 20.0, 0.4, v(0.0, 0.7, 0.0))),
+        ),
+    ]
+}
+
+/// Vergrößern vergrößert den Restfehler angenäherter Schnittkanten; sie werden auf den Flächen neu
+/// gerechnet, gleichmäßig und entlang einer Achse.
+#[test]
+fn enlarged_cut_bodies_stay_within_tolerance() {
+    let bodies = cut_bodies();
+    let wrong: Vec<String> = std::thread::scope(|scope| {
+        let work: Vec<_> = bodies
+            .iter()
+            .map(|(name, body)| scope.spawn(move || enlarged(name, body)))
+            .collect();
+        work.into_iter().flat_map(|w| w.join().unwrap()).collect()
+    });
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+fn enlarged(name: &str, body: &Solid) -> Vec<String> {
+    let mut wrong = Vec::new();
+    let (before, rel) = sure_volume(body);
+    let factors = [
+        DVec3::splat(10.0),
+        DVec3::splat(25.4),
+        DVec3::splat(100.0),
+        v(10.0, 1.0, 1.0),
+        v(1.0, 1.0, 25.4),
+        v(26.8, 1.0, 1.0),
+        v(100.0, 1.0, 1.0),
+    ];
+    for k in factors {
+        let mut fail = |what: String| wrong.push(format!("{name} {k}: {what}"));
+        let out = match body.scaled(v(1.0, 2.0, 3.0), k) {
+            Ok(s) => s,
+            Err(e) => {
+                fail(format!("{e:?}"));
+                continue;
+            }
+        };
+        if let Err(e) = validate(&out) {
+            fail(e.to_string());
+        }
+        let gap = worst_gap(&out);
+        if gap.is_nan() || gap > 1.0 {
+            fail(format!("{gap:.2}-faches der Toleranz"));
+        }
+        let chord_tolerance = 0.01 * k.max_element().sqrt();
+        let options = TessellationOptions { chord_tolerance };
+        match tessellate(&out, &options) {
+            Ok(m) if is_watertight(&m, 1e-7) => {}
+            Ok(_) => fail("Netz offen".into()),
+            Err(e) => fail(e.to_string()),
+        }
+        let (got, want) = (
+            sure_volume_at(&out, chord_tolerance).0,
+            before * k.element_product(),
+        );
+        let near = (got - want).abs() < 2.0 * rel * want;
+        if !near {
+            fail(format!("Volumen {got} statt {want}"));
+        }
+    }
+    wrong
+}
+
+/// Ring minus Ring in Lagen, die eine Zufallssuche gefunden hat. Bei „schräg“ und „über die Naht“
+/// läuft eine Schnittkante über die Naht ihrer geschlossenen Kurve.
+fn ring_cuts() -> Vec<(&'static str, Solid)> {
+    let cut = |a: &Solid, b: &Solid| K.boolean(a, b, BoolOp::Difference).unwrap();
+    let tilted = |offset: DMat4, angle: f64| offset * DMat4::from_rotation_x(angle);
+    vec![
+        (
+            "flach versetzt",
+            cut(
+                &make_torus(7.2, 1.68),
+                &moved(&make_torus(6.64, 1.44), at(-2.24, -1.46, 0.17)),
+            ),
+        ),
+        (
+            "fast gleich",
+            cut(
+                &make_torus(6.17, 1.36),
+                &moved(&make_torus(6.4, 1.26), at(-1.65, 2.69, -0.76)),
+            ),
+        ),
+        (
+            "schräg",
+            cut(
+                &moved(
+                    &make_torus(4.95, 1.86),
+                    tilted(at(-1.78, -1.37, 0.41), 0.233),
+                ),
+                &make_torus(5.13, 1.17),
+            ),
+        ),
+        (
+            "über die Naht",
+            cut(
+                &moved(
+                    &make_torus(6.74, 1.65),
+                    tilted(at(-2.51, -0.48, 1.43), 0.813),
+                ),
+                &make_torus(7.81, 1.16),
+            ),
+        ),
+    ]
+}
+
+/// Ringe minus Ringe, gestaucht und vergrößert: Stauchen bringt keine Kante von ihren Flächen ab
+/// (der Fußpunkt auf der dünnen Fläche darf nicht auf der Gegenseite landen).
+#[test]
+fn ring_cuts_scale_without_refusal() {
+    let factors = [
+        v(1.0, 1.0, 0.04),
+        v(1.0, 1.0, 0.02),
+        v(1.0, 1.0, 0.01),
+        v(1.0, 0.04, 1.0),
+        v(1.0, 0.01, 1.0),
+        DVec3::splat(25.4),
+        v(19.15, 1.0, 1.0),
+        v(1.0, 1.0, 24.36),
+    ];
+    let check = |name: &str, body: &Solid| {
+        let mut wrong = Vec::new();
+        for k in factors {
+            match body.scaled(DVec3::ZERO, k) {
+                Ok(out) => {
+                    let gap = worst_gap(&out);
+                    if gap.is_nan() || gap > 1.0 {
+                        wrong.push(format!("{name} {k}: {gap:.2}-faches der Toleranz"));
+                    }
+                }
+                Err(e) => wrong.push(format!("{name} {k}: {e:?}")),
+            }
+        }
+        wrong
+    };
+    let bodies = ring_cuts();
+    let wrong: Vec<String> = std::thread::scope(|scope| {
+        let work: Vec<_> = bodies
+            .iter()
+            .map(|(name, body)| scope.spawn(|| check(name, body)))
+            .collect();
+        work.into_iter().flat_map(|w| w.join().unwrap()).collect()
+    });
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
