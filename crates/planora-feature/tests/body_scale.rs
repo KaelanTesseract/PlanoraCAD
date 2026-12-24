@@ -38,6 +38,13 @@ fn error(d: &Document, id: FeatureId) -> String {
     }
 }
 
+/// Meldung von Rundung und Schale an einem ovalen Zylinder.
+fn oval_refused() -> String {
+    let surface = tr!("kernel-surface-elliptic-cylinder");
+    let detail = tr!("kernel-elliptic-unsupported", surface = surface);
+    tr!("feature-err-kernel", detail = detail)
+}
+
 /// Fügt den Schritt hinzu; er muss sich berechnen lassen.
 #[track_caller]
 fn add(d: &mut Document, name: &str, kind: FeatureKind) -> FeatureId {
@@ -244,10 +251,107 @@ fn each_axis_has_its_own_factor() {
     let s = add_scale(&mut d, &[a], axes(2.0, 1.0, 0.5));
     ok(&d, s);
     at(hi(&d, body(s, 0)), v(80.0, 30.0, 10.0));
-    // Faktor 1 ist erlaubt (S3).
-    let one = add_scale(&mut d, &[body(s, 0)], ScaleFactors::Uniform(1.0));
-    ok(&d, one);
-    at(hi(&d, body(one, 0)), v(80.0, 30.0, 10.0));
+}
+
+/// Ecken und Flächen (Marke und Form) des Körpers, Zahlen auf 9 Stellen; −0 zählt als 0.
+fn shape(d: &Document, r: BodyRef) -> (Vec<DVec3>, Vec<String>) {
+    let s = d.body(r).unwrap();
+    let corners = s.vertices.iter().map(|(_, p)| p.point).collect();
+    let faces = s.faces.iter().map(|(id, f)| {
+        let rims = 1 + f.inner.len();
+        let edges = f.outer.half_edges.len();
+        let kind = std::mem::discriminant(&f.surface);
+        format!("{} {kind:?} {rims} {edges}", face_name(s, id))
+    });
+    (corners, faces.collect())
+}
+
+/// Faktor 1 ist erlaubt (S3) und ändert nichts: Quader und das Ergebnis einer Bohrung.
+#[test]
+fn factor_one_keeps_every_corner_and_face() {
+    let (mut d, a, _) = two_boxes();
+    let kind = FeatureKind::Cylinder {
+        radius: 4.0,
+        height: 40.0,
+        origin: v(12.3, 11.7, -5.0),
+    };
+    let tool = body(add(&mut d, "Bohrer", kind), 0);
+    let op = BoolOp::Difference;
+    let cut = FeatureKind::Boolean {
+        target: a,
+        tool,
+        op,
+    };
+    let bored = body(add(&mut d, "Abziehen 1", cut), 0);
+    for factors in [ScaleFactors::Uniform(1.0), axes(1.0, 1.0, 1.0)] {
+        let before = shape(&d, bored);
+        let area = |f: &Document, r| f.body(r).unwrap().faces.iter().count();
+        let faces = area(&d, bored);
+        let size = volume(d.body(bored).unwrap());
+        let s = add_scale(&mut d, &[bored], factors);
+        ok(&d, s);
+        let after = shape(&d, body(s, 0));
+        assert_eq!(after.1, before.1);
+        assert_eq!(area(&d, body(s, 0)), faces);
+        assert_eq!(after.0.len(), before.0.len());
+        for (got, want) in after.0.iter().zip(&before.0) {
+            at(*got, *want);
+        }
+        has_volume(&d, body(s, 0), size);
+        d.delete(s).unwrap();
+    }
+}
+
+/// Die Grenzen der Messung (S3): 0,0001 und 100000 werden angenommen.
+#[test]
+fn the_measured_limits_are_accepted() {
+    let mut d = Document::new();
+    let big = add_box(&mut d, "Halle", DVec3::ZERO, DVec3::splat(1000.0));
+    let s = add_scale(&mut d, &[big], ScaleFactors::Uniform(0.0001));
+    ok(&d, s);
+    at(hi(&d, body(s, 0)), DVec3::splat(0.1));
+    let small = add_box(&mut d, "Korn", DVec3::ZERO, DVec3::splat(0.5));
+    let s = add_scale(&mut d, &[small], ScaleFactors::Uniform(100_000.0));
+    ok(&d, s);
+    at(hi(&d, body(s, 0)), DVec3::splat(50_000.0));
+}
+
+/// Passen Kanten und Flächen nach dem Strecken nicht mehr zusammen, nennt der Schritt den Körper
+/// und den Grund; der Körper davor bleibt.
+#[test]
+fn a_misfit_names_the_body_and_the_reason() {
+    let mut d = Document::new();
+    let ball = FeatureKind::Sphere {
+        radius: 9.7,
+        origin: v(15.3456, -3.891, 8.3),
+    };
+    let target = body(add(&mut d, "Kugel", ball), 0);
+    let pin = FeatureKind::Cylinder {
+        radius: 5.3,
+        height: 33.3,
+        origin: v(12.3456, -7.891, 3.3),
+    };
+    let tool = body(add(&mut d, "Stift", pin), 0);
+    let op = BoolOp::Union;
+    let union = FeatureKind::Boolean { target, tool, op };
+    let u = body(add(&mut d, "Vereinigen 1", union), 0);
+    let point = {
+        let s = d.body(u).unwrap();
+        let tol = Tolerance::default();
+        let mut refs = s
+            .edges
+            .iter()
+            .map(|(id, _)| EdgeRef::from_edge(s, id, &tol));
+        let edge = refs.find_map(Result::ok).unwrap();
+        PointRef::EdgeEnd { edge, end: false }
+    };
+    let kind = scaled(&[u], point, axes(0.001, 1.0, 1000.0));
+    let s = d.add_feature("Maßstab 1", kind).unwrap();
+    let reason = KernelError::ScaleMisfit(String::new()).to_string();
+    let name = d.body_display_name(u).unwrap();
+    let want = tr!("scale-error-body", name = name, reason = reason);
+    assert!(error(&d, s).contains(&want), "{}", error(&d, s));
+    assert_eq!(visible(&d), vec![u]);
 }
 
 #[test]
@@ -349,6 +453,7 @@ fn formulas_drive_the_factors() {
     };
     d.set_parameter(f, zero).unwrap();
     ok(&d, one);
+    at(hi(&d, body(one, 0)), v(40.0, 30.0, 20.0));
     let want = tr!(
         "feature-value-scale-positive",
         field = "X-Maßstab",
@@ -651,7 +756,7 @@ fn a_circle_reference_follows_onto_the_ellipse() {
     d.set_marker(5).unwrap();
     ok(&d, m);
     at(lo(&d, body(m, 0)), v(0.0, 0.0, 30.0));
-    assert!(!error(&d, f).is_empty());
+    assert_eq!(error(&d, f), oval_refused());
 }
 
 /// Oval, dann Vereinigen, Abziehen, Verschieben, Kopieren, Ausrichten und Entfernen.
@@ -716,7 +821,7 @@ fn a_scaled_box_can_be_shelled_an_oval_roll_not() {
     let r = roll(&mut d);
     let s = add_scale(&mut d, &[r], axes(2.0, 1.0, 1.0));
     let h = shell(&mut d, body(s, 0));
-    assert!(!error(&d, h).is_empty());
+    assert_eq!(error(&d, h), oval_refused());
     assert_eq!(visible(&d), vec![body(s, 0)]);
 }
 

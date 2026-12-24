@@ -1179,6 +1179,19 @@ impl DocTab {
         }
     }
 
+    /// Schließt „DXF einfügen“, „SVG einfügen“ und „Leinwand“ samt Vorschau und Griffen.
+    pub(crate) fn close_insert_dialogs(&mut self) {
+        if self.dxf_dialog.take().is_some() {
+            DxfDialog::finish(&mut self.state);
+        }
+        if self.svg_dialog.take().is_some() {
+            SvgDialog::finish(&mut self.state);
+        }
+        if self.canvas_dialog.take().is_some() {
+            CanvasDialog::finish(&mut self.state);
+        }
+    }
+
     /// Bricht das Bearbeiten eines Schritts „Verschieben“ oder „Ausrichten“ ab, bevor ein Befehl
     /// mit den Körpern arbeitet: Solange es läuft, zeigt das Dokument den Stand vor dem Schritt.
     pub fn cancel_move_edit(&mut self) {
@@ -1278,15 +1291,7 @@ impl DocTab {
                 self.close_blend_dialog();
                 self.state.cancel_pending_pick();
                 self.close_construct_dialog();
-                if self.dxf_dialog.take().is_some() {
-                    DxfDialog::finish(&mut self.state);
-                }
-                if self.svg_dialog.take().is_some() {
-                    SvgDialog::finish(&mut self.state);
-                }
-                if self.canvas_dialog.take().is_some() {
-                    CanvasDialog::finish(&mut self.state);
-                }
+                self.close_insert_dialogs();
                 self.canvas_dialog = Some(d);
             }
             return;
@@ -1299,6 +1304,7 @@ impl DocTab {
             self.feature_dialog = None;
             self.close_blend_dialog();
             self.state.cancel_pending_pick();
+            self.close_insert_dialogs();
             self.close_construct_dialog();
             // Es braucht den Stand vor dem Schritt, auch ohne den Weg über `open_editor`.
             if self.state.begin_edit_marker(id).is_ok() {
@@ -1317,6 +1323,7 @@ impl DocTab {
             self.feature_dialog = None;
             self.close_blend_dialog();
             self.state.cancel_pending_pick();
+            self.close_insert_dialogs();
             self.close_construct_dialog();
             self.construct_dialog = construct;
             self.ucs_dialog = ucs;
@@ -1334,6 +1341,7 @@ impl DocTab {
             // Das Bearbeiten-Fenster kann Profile wählen: ein Wahlmodus endet.
             self.state.cancel_pending_pick();
             self.close_blend_dialog();
+            self.close_insert_dialogs();
             // „Verschieben/Kopieren“, „Ausrichten“, „Konstruktionsgeometrie“ und BKS wählen in
             // derselben Ansicht. Der Marker gehört schon zu diesem Schritt und bleibt.
             self.close_construct_dialog();

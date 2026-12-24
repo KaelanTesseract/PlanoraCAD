@@ -3018,6 +3018,20 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
             if tab.dialog.as_ref().is_some_and(CreateDialog::picks_in_view) {
                 crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
             }
+            // Das Fenster liest den ganzen Verlauf: Lief eine Bearbeitung, zählt die Wahl neu, denn
+            // die Körper liegen jetzt an anderen Stellen der Liste.
+            let (i, picked) = if tab.state.edit_marker.is_some() {
+                tab.settle_edit_marker();
+                let picked = extrude_pick(&tab.state)
+                    .filter(|(_, p)| kind == CreateKind::Extrusion || matches!(p, Pick::Face(_)));
+                let target = picked.map_or_else(|| sketch_target(&tab.state), |(sk, _)| Some(sk));
+                let Some(i) = target else {
+                    return;
+                };
+                (i, picked)
+            } else {
+                (i, picked)
+            };
             tab.dialog = Some(if kind == CreateKind::Revolution {
                 if picked.is_none() && tab.state.selected_feature == Some(i) {
                     CreateDialog::revolve_whole_sketch(&tab.state, i)
@@ -3120,6 +3134,8 @@ pub fn open_shell(ws: &mut Workspace) {
     tab.state.cancel_pending_pick();
     close_view_forms(tab);
     tab.state.plane_pick = None;
+    // Wie in `make_room_for_construct`.
+    tab.settle_edit_marker();
     let form = crate::shell_dialog::ShellForm::new_create(&mut tab.state);
     tab.dialog = Some(CreateDialog::Shell(Box::new(form)));
 }
@@ -3189,16 +3205,11 @@ fn make_room_for_construct(tab: &mut crate::workspace::DocTab) -> bool {
     tab.feature_dialog = None;
     tab.close_blend_dialog();
     tab.state.cancel_pending_pick();
-    if tab.dxf_dialog.take().is_some() {
-        DxfDialog::finish(&mut tab.state);
-    }
-    if tab.svg_dialog.take().is_some() {
-        SvgDialog::finish(&mut tab.state);
-    }
-    if tab.canvas_dialog.take().is_some() {
-        CanvasDialog::finish(&mut tab.state);
-    }
+    tab.close_insert_dialogs();
     tab.close_construct_dialog();
+    // Das neue Fenster entsteht mit dem ganzen Verlauf, nicht mit dem Stand vor dem Schritt, den
+    // ein geschlossenes Fenster bearbeitet hat.
+    tab.settle_edit_marker();
     true
 }
 
@@ -4406,6 +4417,8 @@ impl eframe::App for PlanoraApp {
             close_view_forms(tab);
             tab.close_construct_dialog();
             tab.close_blend_dialog();
+            // Wie in `make_room_for_construct`.
+            tab.settle_edit_marker();
         }
         if let Some(dialog) = dialog_for_request(&mut tab.state) {
             tab.dialog = Some(dialog);

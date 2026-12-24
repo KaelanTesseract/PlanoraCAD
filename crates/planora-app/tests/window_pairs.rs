@@ -255,9 +255,13 @@ fn pairs(first: impl Fn(Way) -> bool) {
             let open = rig.open();
             if open != [*second] {
                 wrong.push(format!("{a:?} dann {b:?}: {open:?}"));
-            } else if let Way::Edit(id) = b {
+            } else {
                 let marker = rig.st().edit_marker.map(|e| e.step);
-                assert_eq!(marker, Some(*id), "{a:?} dann {b:?}");
+                let edited = match b {
+                    Way::Edit(id) => Some(*id),
+                    _ => None,
+                };
+                assert_eq!(marker, edited, "{a:?} dann {b:?}");
             }
             let tab = rig.tab();
             tab.close_blend_dialog();
@@ -275,6 +279,56 @@ fn pairs(first: impl Fn(Way) -> bool) {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Ein neues Fenster entsteht mit dem ganzen Verlauf, nicht mit dem Stand vor dem Schritt, den das
+/// geschlossene Fenster bearbeitet hat: Der Marker ist schon zurück, bevor ein Bild vergeht.
+#[test]
+fn a_new_window_starts_at_the_end_of_the_timeline() {
+    let (mut rig, p) = setup();
+    let end = rig.st().document.marker();
+    let edits = p.ways.iter().filter(|(_, w)| matches!(w, Way::Edit(_)));
+    for (_, edit) in edits {
+        for a in [
+            Action::Shell,
+            Action::ExtrudeSketch,
+            Action::RevolveSketch,
+            Action::MoveCopy,
+            Action::Align,
+        ] {
+            go(&mut rig, p.sketch, *edit, 2);
+            assert!(rig.st().edit_marker.is_some(), "{edit:?}");
+            rig.st().selected_feature = Some(p.sketch);
+            commands::run_action_from(rig.app.ws_mut(), a, Origin::Menu);
+            let s = rig.st();
+            assert!(s.edit_marker.is_none(), "{edit:?} dann {a:?}");
+            assert_eq!(s.document.marker(), end, "{edit:?} dann {a:?}");
+            rig.tab().close_dialogs();
+            rig.settle(1);
+        }
+    }
+}
+
+/// „DXF einfügen“, „SVG einfügen“ und „Leinwand“ zeichnen in dieselbe Ansicht: Ein
+/// Bearbeiten-Fenster schließt sie.
+#[test]
+fn editing_a_step_closes_the_insert_windows() {
+    let (mut rig, p) = setup();
+    for (_, edit) in p.ways.iter().filter(|(_, w)| matches!(w, Way::Edit(_))) {
+        for a in [Action::InsertDxf, Action::InsertSvg, Action::InsertCanvas] {
+            commands::run_action_from(rig.app.ws_mut(), a, Origin::Menu);
+            rig.settle(1);
+            let inserting = |t: &DocTab| {
+                t.dxf_dialog.is_some() || t.svg_dialog.is_some() || t.canvas_dialog.is_some()
+            };
+            assert!(inserting(rig.tab()), "{a:?}");
+            go(&mut rig, p.sketch, *edit, 2);
+            assert!(!inserting(rig.tab()), "{a:?} dann {edit:?}");
+            assert_eq!(rig.open().len(), 1, "{a:?} dann {edit:?}");
+            rig.tab().close_dialogs();
+            rig.settle(1);
+        }
+    }
 }
 
 /// „Verschieben/Kopieren“ mit B wählt B in jedem Bild neu; die Schale von A darf B nicht aufnehmen.

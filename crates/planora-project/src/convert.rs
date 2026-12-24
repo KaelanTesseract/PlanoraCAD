@@ -284,8 +284,8 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
 }
 
 /// Braucht der Stand Format 45? Ein Schritt aus TP 9, der Körper bewegt, skaliert, kopiert oder
-/// entfernt, auch unterdrückt oder hinter dem Marker. [`decode_version`] prüft damit auch gelesene Dateien:
-/// Eine Liste für beide Richtungen.
+/// entfernt, auch unterdrückt oder hinter dem Marker. [`decode_version`] prüft damit auch gelesene
+/// Dateien: Eine Liste für beide Richtungen.
 pub fn needs_format_45(s: &Snapshot) -> bool {
     s.features.iter().any(|f| {
         matches!(

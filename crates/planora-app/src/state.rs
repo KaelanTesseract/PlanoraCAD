@@ -9582,8 +9582,8 @@ pub fn relink_pick_filter(family: &CopySource) -> PickFilter {
 }
 
 /// Die Körper, die Schritte fortführen (Ergebnis, Eingang; für den Nutzer „derselbe Körper“):
-/// Verschieben und Maßstab, auch mehrerer Körper, Verrunden/Fase, bei Booleschen Operationen das Ziel, bei der
-/// Schale jeder ihrer Körper. Platz im Ergebnis = Platz in der Liste.
+/// Verschieben und Maßstab, auch mehrerer Körper, Verrunden/Fase, bei Booleschen Operationen das
+/// Ziel, bei der Schale jeder ihrer Körper. Platz im Ergebnis = Platz in der Liste.
 fn carried_bodies(doc: &Document) -> Vec<(BodyRef, BodyRef)> {
     let mut out = Vec::new();
     for f in doc.features() {

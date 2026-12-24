@@ -844,8 +844,9 @@ impl FeatureKind {
 
     /// Körper, die diese Art verbraucht (ersetzt): Ziel und Werkzeug einer Booleschen
     /// Operation, die Körper von Verschieben, Maßstab, Verrunden und Entfernen. Grundlage der
-    /// Sichtbarkeit und der Körperspitzen ([`Document::body_tips`]). Eine Extrusion mit Operation verbraucht Körper
-    /// erst nach ihrer Berechnung; das liefert [`Document::consumed_by`], hier ist sie leer.
+    /// Sichtbarkeit und der Körperspitzen ([`Document::body_tips`]). Eine Extrusion mit Operation
+    /// verbraucht Körper erst nach ihrer Berechnung; das liefert [`Document::consumed_by`], hier
+    /// ist sie leer.
     pub fn consumed_bodies(&self) -> Vec<BodyRef> {
         match self {
             FeatureKind::Boolean { target, tool, .. } => vec![*target, *tool],

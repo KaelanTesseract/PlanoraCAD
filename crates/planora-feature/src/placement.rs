@@ -394,8 +394,9 @@ impl BodyMove {
     }
 }
 
-/// Nennt einen fehlenden Körper beim Namen: bei „Verschieben“, „Maßstab“, „Kopieren“ und „Entfernen“
-/// immer, bei allen anderen Schritten, wenn ihn ein Schritt „Entfernen“ vor `idx` weggenommen hat.
+/// Nennt einen fehlenden Körper beim Namen: bei „Verschieben“, „Maßstab“, „Kopieren“ und
+/// „Entfernen“ immer, bei allen anderen Schritten, wenn ihn ein Schritt „Entfernen“ vor `idx`
+/// weggenommen hat.
 pub(crate) fn name_missing_body(doc: &Document, idx: usize, e: FeatureError) -> FeatureError {
     let always = matches!(
         doc.features[idx].kind,
