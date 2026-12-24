@@ -96,6 +96,8 @@ pub use canvas::{
     MIN_CANVAS_SCALE, image_hash,
 };
 pub use clipboard::{ClipFormula, ClipSlot, FeatureClip, PasteReport, copy_selection, paste_clip};
+#[doc(hidden)]
+pub use combine::combine_runs;
 pub use combine::{extrude_tool_bounds, extrude_touched_bodies, revolve_axis_geometry};
 pub use compute::MAX_COORD_MM;
 pub use dimensions::{
@@ -129,7 +131,7 @@ pub use hole::{
     HoleEdge, HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap, HoleTarget,
     ThreadRange, ThreadSpec,
 };
-pub use hole_bodies::default_participants;
+pub use hole_bodies::{checked_participants, default_participants, hole_touched};
 pub use hole_build::{HoleAxis, hole_axes, hole_edge_at, hole_tools};
 pub use hole_profile::{
     HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile, profile_volume,

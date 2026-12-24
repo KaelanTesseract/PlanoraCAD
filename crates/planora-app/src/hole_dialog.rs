@@ -19,7 +19,7 @@ pub use crate::hole_choice::{
 };
 use crate::hole_grip::HoleGrips;
 use crate::hole_pick::AxesFor;
-use crate::hole_state::{HoleSpec, affected_later_steps_hole, hole_on_copy, named_error};
+use crate::hole_state::{HoleBodies, HoleSpec, affected_later_steps_hole, hole_run};
 use crate::icons::{ExtrudeIcon, HoleIcon, IconSource};
 use crate::msg::Msg;
 use crate::operation_ui::{self, OpChoice, combo, icon_combo, icon_combo_blocked};
@@ -101,16 +101,16 @@ pub struct HoleForm {
     /// Beteiligte Körper; die Operation ist immer Ausschneiden.
     choice: OpChoice,
     pub(crate) active: HoleField,
-    /// Getroffene Körper und der Stand (Bohrung, Modell), zu dem sie gehören.
+    /// Getroffene Körper, zuletzt aus der Vorschau geholt. Bis sie zu neuen Eingaben fertig ist,
+    /// bleibt die alte Liste.
     touched: Vec<BodyRef>,
-    touch: Option<(FeatureKind, u64)>,
     /// Die Bohrachsen zur gewählten Lage ([`crate::hole_pick`]).
     pub(crate) axes: Option<AxesFor>,
     /// Das Feld, wie es vor dem laufenden Zug am Griff war.
     pub(crate) grip_backup: Option<Num>,
     /// Die Meldung des letzten Anlegens, Übernehmens oder Klicks; sie gilt für `inputs`.
     pub(crate) error: Option<Msg>,
-    inputs: Option<HoleSpec>,
+    inputs: Option<PreviewSpec>,
     /// Anzeigeeinheit der Texte.
     unit: DisplayUnit,
 }
@@ -131,7 +131,6 @@ impl HoleForm {
             choice: OpChoice::stored(BodyOp::Cut, false),
             active: HoleField::Points,
             touched: Vec::new(),
-            touch: None,
             axes: None,
             grip_backup: None,
             error: None,
@@ -242,6 +241,7 @@ impl HoleForm {
             Participants::Fixed(v) => Some(v.clone()),
         };
         f.choice = OpChoice::stored(BodyOp::Cut, stored.is_none());
+        f.touched = state.document.consumed_by(id);
         f.editing = Some(Editing {
             id,
             name: feature.name.clone(),
@@ -550,8 +550,15 @@ impl HoleForm {
 
     /// Die getroffenen, beim Bearbeiten dazu die gespeicherten Körper mit Häkchen.
     pub fn body_list(&self, state: &AppState) -> Vec<(BodyRef, bool)> {
-        let stored = self.editing.as_ref().and_then(|e| e.stored.as_deref());
-        self.choice.list(state, stored, &self.touched)
+        self.bodies(state).list(&state.document, &self.touched)
+    }
+
+    /// Die Körperwahl, wie sie jetzt eingestellt ist.
+    fn bodies(&self, state: &AppState) -> HoleBodies {
+        let editing = self.editing.as_ref();
+        let stored = editing.and_then(|e| e.stored.clone());
+        let choice = self.choice.clone();
+        HoleBodies::new(&state.document, choice, editing.is_some(), stored)
     }
 
     // ---- Eingaben fürs Modell ---------------------------------------------------------------
@@ -670,33 +677,22 @@ impl HoleForm {
     }
 
     /// Die vollständigen Eingaben für [`AppState::create_hole`] bzw. [`AppState::apply_hole_edit`];
-    /// sonst der Grund, warum es noch nicht geht.
+    /// sonst der Grund, warum es noch nicht geht. Die Körper stammen aus der letzten fertigen
+    /// Vorschau; [`HoleForm::run`] sorgt vor dem Übernehmen dafür, dass sie zu den Eingaben passen.
     pub fn spec(&self, state: &AppState) -> Result<HoleSpec, Msg> {
         let mut spec = self.base_spec(state)?;
-        spec.feature.participants = self.participants(state);
+        let bodies = self.bodies(state);
+        spec.feature.participants = bodies.participants(&state.document, &self.touched);
         Ok(spec)
     }
 
-    /// Die Eingaben für die Vorschau: dieselbe Rechnung wie beim Anlegen bzw. Übernehmen.
+    /// Die Eingaben für die Vorschau: dieselbe Rechnung wie beim Anlegen bzw. Übernehmen. Die
+    /// getroffenen Körper gehören nicht dazu, sie kommen erst heraus.
     pub(crate) fn preview_spec(&self, state: &AppState) -> Result<PreviewSpec, Msg> {
         Ok(PreviewSpec::Hole {
-            spec: self.spec(state)?,
-            repicked: self.choice.repicked(),
+            spec: self.base_spec(state)?,
+            bodies: Box::new(self.bodies(state)),
         })
-    }
-
-    /// Angehakte Körper. Stehen beim Anlegen alle Haken wie vorgegeben, gilt die Regel von
-    /// [`planora_feature::default_participants`]: automatisch, solange kein ausgeblendeter Körper
-    /// getroffen wird.
-    fn participants(&self, state: &AppState) -> Participants {
-        let list = self.body_list(state);
-        let editing = self.editing.is_some();
-        let preset = !editing && list.iter().all(|(r, on)| *on && state.body_ref_shown(*r));
-        if preset {
-            Participants::Auto
-        } else {
-            self.choice.participants(BodyOp::Cut, editing, list)
-        }
     }
 
     /// Meldung zum Stand des Fensters: der Fehler der letzten Eingabe oder des letzten Anlegens
@@ -716,9 +712,10 @@ impl HoleForm {
         }
     }
 
-    /// Zieht nach, was von den Eingaben abhängt: gemerkte Werte und getroffene Körper (gerechnet
-    /// nur nach einer Änderung der Eingaben oder des Modells). Ob sich die Bohrung rechnen lässt,
-    /// weiß die Vorschau.
+    /// Zieht nach, was von den Eingaben abhängt: gemerkte Werte und, sobald die Vorschau sie
+    /// kennt, die getroffenen Körper. Hier wird nichts geschnitten (jede Taste, jeder Klick und
+    /// jeder Schritt eines Zugs kommt hier vorbei). Ob sich die Bohrung rechnen lässt, weiß die
+    /// Vorschau.
     pub(crate) fn refresh(&mut self, state: &AppState) {
         let scope = state.document.param_scope();
         let numbers = self.values.numbers_mut().into_iter();
@@ -731,43 +728,43 @@ impl HoleForm {
             }
         }
         self.unit = current_unit();
-        let model = state.document.model_edit_count();
-        if let Ok(base) = self.base_spec(state) {
-            let key = (base.kind(), model);
-            if self.touch.as_ref() != Some(&key) {
-                // Lässt sich nichts bohren, bleibt die Liste vom letzten Stand.
-                if let Ok(list) =
-                    planora_feature::extrude_touched_bodies(&state.document, &key.0, self.editing())
-                {
-                    self.touched = list;
-                }
-                self.touch = Some(key);
-            }
+        let inputs = self.preview_spec(state).ok();
+        if let Some(PreviewSpec::Hole { spec, .. }) = &inputs
+            && let Some(list) = self.known_touched(state, spec)
+        {
+            self.touched = list;
         }
-        let spec = self.spec(state).ok();
-        if self.inputs != spec {
+        if self.inputs != inputs {
             self.error = None;
-            self.inputs = spec;
+            self.inputs = inputs;
         }
     }
 
+    /// Die getroffenen Körper zu `base`, wenn die Vorschau sie schon gerechnet hat.
+    fn known_touched(&self, state: &AppState, base: &HoleSpec) -> Option<Vec<BodyRef>> {
+        let p = state.extrude_preview.as_ref()?;
+        p.touched(state, base, self.editing()).map(<[_]>::to_vec)
+    }
+
     /// Lässt sich die Bohrung rechnen? Aus der Vorschau, wenn sie zu diesen Eingaben fertig ist;
-    /// sonst (Enter kam schneller) hier gerechnet. So kommt nie eine fehlerhafte Bohrung ins
-    /// Dokument, auch nicht beim Übernehmen.
-    fn check(&self, state: &AppState, spec: &HoleSpec) -> Result<(), String> {
-        let repicked = self.choice.repicked();
-        let known = state.extrude_preview.as_ref().and_then(|p| {
-            let wanted = PreviewSpec::Hole {
-                spec: spec.clone(),
-                repicked: repicked.clone(),
-            };
-            p.verdict(state, &wanted, self.editing())
-        });
-        known.unwrap_or_else(|| {
-            hole_on_copy(&state.document, spec, self.editing(), &repicked, &|| false)
-                .map(|_| ())
-                .map_err(|e| named_error(&spec.feature, &e))
-        })
+    /// sonst (Enter kam schneller) hier gerechnet, samt den getroffenen Körpern. So kommt nie eine
+    /// fehlerhafte Bohrung ins Dokument, auch nicht beim Übernehmen.
+    fn check(&mut self, state: &AppState) -> Result<(), Msg> {
+        let wanted = self.preview_spec(state)?;
+        let editing = self.editing();
+        let known = state.extrude_preview.as_ref();
+        if let Some(v) = known.and_then(|p| p.verdict(state, &wanted, editing)) {
+            return v.map_err(Msg::Raw);
+        }
+        let PreviewSpec::Hole { spec, bodies } = &wanted else {
+            return Ok(());
+        };
+        let known = self.known_touched(state, spec);
+        let run = hole_run(&state.document, spec, bodies, editing, known, &|| false);
+        if let Some(list) = run.touched {
+            self.touched = list;
+        }
+        run.result.map(|_| ()).map_err(Msg::Raw)
     }
 
     /// Räumt auf, was das Fenster in der Ansicht hinterlässt (geschlossen).
@@ -780,7 +777,8 @@ impl HoleForm {
     pub fn run(&mut self, state: &mut AppState) -> bool {
         self.refresh(state);
         state.message = None;
-        let spec = match self.spec(state) {
+        // Erst prüfen: Danach passen die getroffenen Körper zu den Eingaben.
+        let spec = match self.check(state).and_then(|()| self.spec(state)) {
             Ok(s) => s,
             Err(e) => {
                 state.message = Some(e.text());
@@ -788,11 +786,6 @@ impl HoleForm {
                 return false;
             }
         };
-        if let Err(e) = self.check(state, &spec) {
-            state.message = Some(e.clone());
-            self.error = Some(Msg::Raw(e));
-            return false;
-        }
         let editing = self.editing.as_ref().map(|e| (e.id, e.version));
         let repicked = self.choice.repicked();
         let done = profile_pick_ui::finish_run(

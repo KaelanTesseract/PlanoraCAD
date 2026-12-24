@@ -626,7 +626,7 @@ fn the_preview_shows_the_cut_and_finish_removes_it() {
     assert_eq!(pv.error(), None);
     assert_eq!((pv.mesh_count(), pv.result_count()), (1, 1));
     assert!(pv.hides(body));
-    assert!(pv.threads().is_some_and(<[_]>::is_empty));
+    assert!(pv.threads().is_some_and(|t| t.lines.is_empty()));
     let n = rig.s.document.features().len();
     HoleForm::finish(&mut rig.s);
     let s = &rig.s;
@@ -644,7 +644,7 @@ fn the_preview_shows_thread_lines_and_names_the_field_of_an_error() {
     rig.settle_preview();
     let pv = rig.s.extrude_preview.as_ref().unwrap();
     assert_eq!(pv.error(), None);
-    assert!(pv.threads().is_some_and(|t| !t.is_empty()));
+    assert!(pv.threads().is_some_and(|t| !t.lines.is_empty()));
     rig.f.set_full_length(false);
     assert!(rig.f.set_text(FieldKey::GewindeLaenge, "300"));
     rig.window();
@@ -782,6 +782,174 @@ fn a_new_point_reports_an_edge_it_cannot_measure() {
     // Die Meldung kommt vom Klick, nicht erst aus der Vorschau.
     rig.s.extrude_preview = None;
     assert_eq!(rig.error(), Some(own));
+}
+
+// ---- Abschlussprüfung: kein Schnitt im Thread der Oberfläche ------------------------------------
+
+/// Zustand mit zwei Quadern übereinander: oben 0 bis 40, unten −20 bis 0.
+fn stacked() -> (AppState, BodyRef, BodyRef) {
+    let mut s = quader();
+    let kind = FeatureKind::Box {
+        size: DVec3::new(60.0, 60.0, 20.0),
+        origin: DVec3::new(-30.0, -30.0, -20.0),
+    };
+    let under = s.document.add_feature("Unten", kind).unwrap();
+    s.refresh();
+    s.set_selection(None);
+    look(&mut s);
+    let top = s.document.features()[0].id;
+    let first = |feature| BodyRef { feature, index: 0 };
+    (s, first(top), first(under))
+}
+
+fn set_depth(rig: &mut Rig, text: &str) {
+    assert!(rig.f.set_text(FieldKey::Tiefe, text));
+    rig.window();
+}
+
+fn settled(rig: &mut Rig) -> Vec<(BodyRef, bool)> {
+    rig.settle_preview();
+    rig.window();
+    rig.f.body_list(&rig.s)
+}
+
+#[test]
+fn typing_picking_and_dragging_never_cut_in_the_ui_thread() {
+    let mut s = quader();
+    let plane = above(&mut s, 40.0);
+    let at = [DVec2::new(5.0, 5.0), DVec2::new(-10.0, 0.0)];
+    let (sk, ids) = sketch(&mut s, plane, &at);
+    let mut rig = Rig::new(s);
+    let start = combine_runs();
+    // Punkt an der Fläche, Tippen, beide Griffe.
+    rig.click(DVec3::new(6.0, 4.0, 40.0));
+    assert_eq!(combine_runs(), start, "Klick auf die Fläche");
+    for text in ["1", "15", "15+", "15+2"] {
+        set_depth(&mut rig, text);
+    }
+    assert_eq!(combine_runs(), start, "Tippen");
+    rig.drag(DEPTH, 22.0, Pointer::default());
+    rig.drag(DIAMETER, 14.0, Pointer::default());
+    assert_eq!(combine_runs(), start, "Ziehen");
+    // Weitere Skizzenpunkte.
+    rig.f.set_placement_kind(HolePlacementKind::FromSketch);
+    for point in ids {
+        rig.f.take_click(
+            &rig.s,
+            PlaneClick::View(Pick::SketchPoint { sketch: sk, point }),
+        );
+        rig.window();
+    }
+    assert_eq!(rig.f.sketch_points().len(), 2);
+    assert_eq!(combine_runs(), start, "Skizzenpunkte");
+    // Auch das fertige Ergebnis abzuholen schneidet nichts; übernommen wird mit einem Schnitt.
+    let list = settled(&mut rig);
+    assert_eq!((list.len(), rig.error()), (1, None));
+    assert_eq!(combine_runs(), start, "Ergebnis abholen");
+    assert!(rig.f.run(&mut rig.s), "{:?}", rig.error());
+    assert_eq!(combine_runs(), start + 1, "Übernehmen");
+}
+
+#[test]
+fn the_body_list_follows_the_background_job() {
+    let (s, top, under) = stacked();
+    let mut rig = Rig::new(s);
+    rig.click(DVec3::new(6.0, 4.0, 40.0));
+    set_depth(&mut rig, "20");
+    assert_eq!(settled(&mut rig), [(top, true)]);
+    // Bis das Ergebnis da ist, bleibt die alte Liste stehen, ohne Fehler.
+    set_depth(&mut rig, "50");
+    assert_eq!(rig.f.body_list(&rig.s), [(top, true)]);
+    assert_eq!(rig.error(), None);
+    let both = [(top, true), (under, true)];
+    assert_eq!(settled(&mut rig), both);
+    assert_eq!(rig.feature().participants, Participants::Auto);
+    // Schnell hin und zurück: Es gilt der letzte Stand.
+    set_depth(&mut rig, "20");
+    set_depth(&mut rig, "50");
+    assert_eq!(settled(&mut rig), both);
+    set_depth(&mut rig, "20");
+    assert_eq!(settled(&mut rig), [(top, true)]);
+    set_depth(&mut rig, "50");
+    set_depth(&mut rig, "20");
+    assert_eq!(settled(&mut rig), [(top, true)]);
+}
+
+/// Haken des Nutzers gelten auch für Körper, die erst das Ergebnis im Hintergrund bringt; Enter
+/// vor dem Ergebnis übernimmt genau die Felder.
+#[test]
+fn checked_bodies_and_enter_do_not_wait_for_the_job() {
+    let (s, top, under) = stacked();
+    let mut rig = Rig::new(s);
+    rig.click(DVec3::new(6.0, 4.0, 40.0));
+    set_depth(&mut rig, "50");
+    settled(&mut rig);
+    rig.f.set_body_checked(under, false);
+    set_depth(&mut rig, "20");
+    assert_eq!(settled(&mut rig), [(top, true)]);
+    assert_eq!(rig.feature().participants, Participants::Auto);
+    set_depth(&mut rig, "50");
+    assert_eq!(settled(&mut rig), [(top, true), (under, false)]);
+    set_depth(&mut rig, "20");
+    settled(&mut rig);
+    set_depth(&mut rig, "50");
+    assert!(rig.f.run(&mut rig.s), "{:?}", rig.error());
+    let kind = rig.s.document.features().last().unwrap().kind.clone();
+    let FeatureKind::Hole(h) = kind else { panic!() };
+    assert_eq!(h.extent, HoleExtent::Distance(50.0));
+    assert_eq!(h.participants, Participants::Fixed(vec![top]));
+}
+
+/// Ein ausgeblendeter Körper bleibt heil, auch wenn Enter schneller ist als der Hintergrund; das
+/// Auge zählt nach dem Umschalten neu.
+#[test]
+fn a_hidden_body_stays_whole_without_waiting() {
+    for wait in [false, true] {
+        let (mut s, top, under) = stacked();
+        let j = s.bodies.iter().position(|b| b.source == under).unwrap();
+        s.set_body_hidden(j, true);
+        let mut rig = Rig::new(s);
+        rig.click(DVec3::new(6.0, 4.0, 40.0));
+        set_depth(&mut rig, "50");
+        if wait {
+            assert_eq!(settled(&mut rig), [(top, true), (under, false)]);
+            let pv = rig.s.extrude_preview.as_ref().unwrap();
+            // Schon die erste Vorschau schneidet nur den gezeigten Körper.
+            assert_eq!((pv.result_count(), pv.busy()), (1, false));
+        }
+        assert!(rig.f.run(&mut rig.s), "{:?}", rig.error());
+        let id = rig.s.document.features().last().unwrap().id;
+        assert_eq!(rig.s.document.consumed_by(id), [top], "gewartet: {wait}");
+    }
+}
+
+/// Beim Bearbeiten: gespeicherte Körper bleiben gewählt, neu getroffene kommen ohne Haken dazu.
+#[test]
+fn editing_lists_newly_hit_bodies_from_the_job() {
+    let (s, top, under) = stacked();
+    let mut rig = Rig::new(s);
+    rig.click(DVec3::new(6.0, 4.0, 40.0));
+    set_depth(&mut rig, "20");
+    let mut feature = rig.feature();
+    feature.participants = Participants::Fixed(vec![top]);
+    let mut s = rig.s;
+    HoleForm::finish(&mut s);
+    let formulas = Formulas::new();
+    let id = s.create_hole(HoleSpec { feature, formulas }).unwrap();
+    let f = HoleForm::edit(&s, id).unwrap();
+    let mut rig = Rig::with(s, f);
+    let start = combine_runs();
+    set_depth(&mut rig, "50");
+    assert_eq!(settled(&mut rig), [(top, true), (under, false)]);
+    rig.f.set_body_checked(under, true);
+    rig.window();
+    assert_eq!(settled(&mut rig), [(top, true), (under, true)]);
+    assert_eq!(rig.error(), None);
+    assert_eq!(combine_runs(), start);
+    assert_eq!(
+        rig.feature().participants,
+        Participants::Fixed(vec![top, under])
+    );
 }
 
 // ---- Abschlussprüfung: Seite der Bezugskante ------------------------------------------------------

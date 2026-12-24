@@ -6,6 +6,7 @@
 mod common;
 
 use planora_app::commands;
+use planora_app::hole_dialog::{HoleForm, HoleTapKind};
 use planora_app::object_visibility::ObjectKind;
 use planora_app::state::AppState;
 use planora_app::theme;
@@ -15,13 +16,14 @@ use planora_app::thread_strokes::{
 };
 use planora_app::viewport::stroke_view;
 use planora_app::workspace::Workspace;
+use planora_feature::planes::PlaneBase;
 use planora_feature::thread_library::ThreadStandard;
 use planora_feature::{
     BodyRef, CosmeticThread, FaceRef, FeatureId, FeatureKind, FeatureStatus, HoleExtent,
-    HoleFeature, HolePlacement, HoleShape, HoleTap, Participants, SketchFeature, SketchPlane,
-    ThreadSpec, cosmetic_threads,
+    HoleFeature, HolePlacement, HolePoint, HoleShape, HoleTap, Participants, SketchFeature,
+    SketchPlane, ThreadSpec, cosmetic_threads,
 };
-use planora_math::{DVec3, Frame, Tolerance};
+use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_project::config::Config;
 use planora_project::library::Library;
 use planora_render::StrokeVertex;
@@ -462,4 +464,55 @@ fn the_line_colour_stands_out_in_both_themes() {
         let r = theme::contrast_ratio(line, theme::viewport_background(dark));
         assert!(r >= 3.0, "dunkel {dark}: {r}");
     }
+}
+
+/// Teilen sich die Gewinde des Dokuments die Grenze, zeigt schon die Vorschau die Linien so grob
+/// wie das Ergebnis: Nach OK springt nichts.
+#[test]
+fn the_preview_shares_the_limit_like_the_result() {
+    let (mut s, _) = scene(8);
+    let id = s.document.features().last().unwrap().id;
+    s.document
+        .update(id, |k| {
+            let FeatureKind::Hole(h) = k else { panic!() };
+            let HoleTap::Tapped { thread, .. } = &mut h.tap else {
+                panic!()
+            };
+            // Acht Linien zu je 20 000 Schritten.
+            thread.dims.pitch = 0.002;
+        })
+        .unwrap();
+    // Gebohrt wird ein anderer Körper.
+    let kind = FeatureKind::Box {
+        size: DVec3::new(60.0, 60.0, 40.0),
+        origin: DVec3::new(-80.0, 0.0, 0.0),
+    };
+    let feature = s.document.add_feature("Zweiter", kind).unwrap();
+    s.refresh();
+    let solid = s.document.body(BodyRef { feature, index: 0 }).unwrap();
+    let (top, _) = solid
+        .faces
+        .iter()
+        .find(|(id, _)| {
+            planora_sketch::plane_of_face(solid, *id).is_some_and(|p| p.z.dot(DVec3::Z) > 0.999)
+        })
+        .unwrap();
+    let face = FaceRef::from_face(solid, top, &Tolerance::default()).unwrap();
+    let mut f = HoleForm::new_create(&s);
+    f.set_placement(HolePlacement::AtPoint {
+        plane: PlaneBase::Face(face),
+        point: HolePoint::Free(DVec2::ZERO),
+        edges: Vec::new(),
+    });
+    f.set_tap(&s, HoleTapKind::Tapped);
+    f.publish_grip(&mut s);
+    f.sync_preview(&mut s);
+    let mut pv = s.extrude_preview.take().unwrap();
+    pv.settle(&s);
+    assert_eq!(pv.error(), None);
+    s.extrude_preview = Some(pv);
+    let before = strokes(&s).len();
+    assert!(f.run(&mut s), "{:?}", s.message);
+    HoleForm::finish(&mut s);
+    assert_eq!(before, strokes(&s).len());
 }

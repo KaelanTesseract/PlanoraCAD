@@ -2,14 +2,18 @@
 //! Rechnen auf einer Kopie (Prüfung im Fenster, Vorschau), Meldungen mit dem Feld, in dem sie
 //! stehen, und die Auswahl aus der Gewindebibliothek. Das Fenster ist [`crate::hole_dialog`].
 
+use crate::operation_ui::OpChoice;
 use crate::state::{AppState, EditOutcome, SketchRequest};
+use planora_drawing::BodyKey;
 use planora_feature::clearance::{ClearanceStandard, Fastener, clearance_sizes};
 use planora_feature::thread_library::{self, ThreadSize, ThreadStandard};
 use planora_feature::{
-    BodyRef, Document, FeatureError, FeatureId, FeatureKind, FeatureStatus, FieldKey, Formulas,
-    HoleFeature, field_keys, field_label, field_value,
+    BodyOp, BodyRef, Document, FeatureError, FeatureId, FeatureKind, FeatureStatus, FieldKey,
+    Formulas, HoleFeature, Isolation, Participants, checked_participants, extrude_touched_bodies,
+    field_keys, field_label, field_value, hole_touched,
 };
 use planora_i18n::tr;
+use std::collections::BTreeSet;
 
 /// Eingaben einer Bohrung zum Anlegen oder Bearbeiten, mit den Formeln der Felder.
 #[derive(Clone, Debug, PartialEq)]
@@ -101,6 +105,108 @@ pub fn hole_on_copy(
         Some(FeatureStatus::Suppressed | FeatureStatus::NotComputed) => Ok((doc, id)),
         None => Err(FeatureError::UnknownFeature.to_string()),
     }
+}
+
+/// Was in der Ansicht über die Vorgabe der Häkchen entscheidet: Augen der Körper, Ordner „Körper“
+/// und Isolierung.
+type BodyEyes = (BTreeSet<BodyKey>, bool, Option<Isolation>);
+
+/// Die Körperwahl des Fensters „Bohrung“. Welche Körper die Bohrung trifft, ist erst nach dem
+/// Schneiden bekannt; die Beteiligten ergeben sich daraus ([`HoleBodies::participants`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HoleBodies {
+    pub(crate) choice: OpChoice,
+    pub(crate) editing: bool,
+    /// Beim Bearbeiten: die gespeicherte feste Liste.
+    pub(crate) stored: Option<Vec<BodyRef>>,
+    /// Nur, solange sie die Vorgabe bestimmen (ohne gespeicherte Liste): Ein Auge ändert dann die
+    /// Eingaben der Vorschau.
+    eyes: Option<BodyEyes>,
+}
+
+impl HoleBodies {
+    pub(crate) fn new(
+        doc: &Document,
+        choice: OpChoice,
+        editing: bool,
+        stored: Option<Vec<BodyRef>>,
+    ) -> HoleBodies {
+        let v = doc.visibility();
+        let eyes = stored
+            .is_none()
+            .then(|| (v.bodies.clone(), v.folders.bodies, v.isolation.clone()));
+        HoleBodies {
+            choice,
+            editing,
+            stored,
+            eyes,
+        }
+    }
+
+    /// Die getroffenen, beim Bearbeiten dazu die gespeicherten Körper mit Häkchen.
+    pub(crate) fn list(&self, doc: &Document, touched: &[BodyRef]) -> Vec<(BodyRef, bool)> {
+        let shown = |r| doc.body_on_view(r);
+        self.choice
+            .list_shown(&shown, self.stored.as_deref(), touched)
+    }
+
+    /// Die Beteiligten, wenn die Bohrung die Körper `touched` trifft.
+    pub(crate) fn participants(&self, doc: &Document, touched: &[BodyRef]) -> Participants {
+        let list = self.list(doc, touched);
+        if self.editing {
+            self.choice.participants(BodyOp::Cut, true, list)
+        } else {
+            checked_participants(doc, &list)
+        }
+    }
+}
+
+/// Ergebnis von [`hole_run`].
+pub(crate) struct HoleRun {
+    /// Die getroffenen Körper; `None`, wenn sie sich nicht bestimmen ließen.
+    pub(crate) touched: Option<Vec<BodyRef>>,
+    /// Dokument mit der Bohrung oder die Meldung mit dem Namen des Felds.
+    pub(crate) result: Result<(Document, FeatureId), String>,
+}
+
+/// Rechnet die Bohrung `base` (mit automatischer Körperwahl) mit den Körpern, die `bodies` daraus
+/// macht, auf einer Kopie des Dokuments. `known`: die getroffenen Körper, wenn sie zu `base` schon
+/// bekannt sind. Trifft die Bohrung nur gezeigte Körper, wird dafür nur einmal geschnitten.
+pub(crate) fn hole_run(
+    doc: &Document,
+    base: &HoleSpec,
+    bodies: &HoleBodies,
+    editing: Option<FeatureId>,
+    known: Option<Vec<BodyRef>>,
+    cancelled: &dyn Fn() -> bool,
+) -> HoleRun {
+    let repicked = bodies.choice.repicked();
+    let run = |participants: Participants| {
+        let mut spec = base.clone();
+        spec.feature.participants = participants;
+        hole_on_copy(doc, &spec, editing, &repicked, cancelled)
+            .map_err(|e| named_error(&spec.feature, &e))
+    };
+    let mut auto = None;
+    let mut touched = known;
+    // Meist gilt „Auto“: Dann steckt die Liste schon im Ergebnis.
+    if touched.is_none() && (editing.is_none() || bodies.choice.is_auto()) {
+        let result = run(Participants::Auto);
+        touched = result
+            .as_ref()
+            .ok()
+            .and_then(|(copy, id)| hole_touched(copy, *id));
+        auto = Some(result);
+    }
+    if touched.is_none() && !cancelled() {
+        touched = extrude_touched_bodies(doc, &base.kind(), editing).ok();
+    }
+    let participants = bodies.participants(doc, touched.as_deref().unwrap_or_default());
+    let result = match auto {
+        Some(result) if participants == Participants::Auto => result,
+        _ => run(participants),
+    };
+    HoleRun { touched, result }
 }
 
 /// Wie viele spätere Schritte sich auf die Bohrung beziehen, wenn sich ihre Körper ändern (Hinweis

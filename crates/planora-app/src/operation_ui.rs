@@ -119,6 +119,17 @@ impl OpChoice {
         stored: Option<&[BodyRef]>,
         touched: &[BodyRef],
     ) -> Vec<(BodyRef, bool)> {
+        self.list_shown(&|r| state.body_ref_shown(r), stored, touched)
+    }
+
+    /// Wie [`OpChoice::list`]; ob ein Körper zu sehen ist, sagt `shown` (auch ohne [`AppState`],
+    /// etwa im Hintergrund).
+    pub fn list_shown(
+        &self,
+        shown: &dyn Fn(BodyRef) -> bool,
+        stored: Option<&[BodyRef]>,
+        touched: &[BodyRef],
+    ) -> Vec<(BodyRef, bool)> {
         let mut list: Vec<BodyRef> = stored.map(<[BodyRef]>::to_vec).unwrap_or_default();
         for r in touched {
             if !list.contains(r) {
@@ -132,7 +143,7 @@ impl OpChoice {
                     None => match stored {
                         Some(s) => s.contains(&r),
                         // In der Ansicht eingeblendet, also mit Isolierung (TP 8 E3).
-                        None => state.body_ref_shown(r),
+                        None => shown(r),
                     },
                 };
                 (r, on)

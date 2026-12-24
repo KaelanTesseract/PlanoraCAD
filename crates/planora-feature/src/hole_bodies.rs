@@ -11,7 +11,7 @@ use crate::extrude_options::{BodyOp, Participants};
 use crate::hole::HoleFeature;
 use crate::hole_build::{drills, hole_face, tools_of_drills};
 use crate::hole_thread;
-use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
+use crate::model::{BodyRef, Document, FeatureId, FeatureKind, FeatureStatus};
 
 /// Sichtbare getroffene Körper; `Auto`, wenn kein ausgeblendeter mitgetroffen wird, sonst feste
 /// Liste. Gerechnet an der Stelle vor `before` (beim Bearbeiten die Bohrung selbst), ohne am
@@ -27,28 +27,60 @@ pub fn default_participants(
     };
     let kind = FeatureKind::Hole(Box::new(probe));
     let touched = extrude_touched_bodies(doc, &kind, before).unwrap_or_default();
-    let count = touched.len();
-    let shown: Vec<BodyRef> = touched.into_iter().filter(|r| on_view(doc, *r)).collect();
-    if shown.len() == count {
-        Participants::Auto
-    } else {
-        Participants::Fixed(shown)
-    }
+    let list: Vec<(BodyRef, bool)> = touched
+        .into_iter()
+        .map(|r| (r, doc.body_on_view(r)))
+        .collect();
+    checked_participants(doc, &list)
 }
 
-/// Ist der Körper in der Ansicht zu sehen? Die Isolierung geht den Augen vor, wie in der
-/// Oberfläche ([`Document::body_shown`] kennt nur die Augen).
-fn on_view(doc: &Document, r: BodyRef) -> bool {
-    if let Some(iso) = &doc.visibility().isolation {
-        let key = doc.body_key(r);
-        if iso.isolated.contains(&key) {
-            return true;
-        }
-        if iso.hidden_bodies.contains(&key) {
-            return false;
-        }
+/// Die Beteiligten einer neuen Bohrung zur Liste der getroffenen Körper mit ihren Häkchen: `Auto`,
+/// wenn alle angehakt und zu sehen sind, sonst die angehakten als feste Liste.
+pub fn checked_participants(doc: &Document, list: &[(BodyRef, bool)]) -> Participants {
+    if list.iter().all(|(r, on)| *on && doc.body_on_view(*r)) {
+        return Participants::Auto;
     }
-    doc.body_shown(r)
+    let checked = list.iter().filter(|(_, on)| *on);
+    Participants::Fixed(checked.map(|(r, _)| *r).collect())
+}
+
+/// Die Körper, die die berechnete Bohrung `id` mit `Participants::Auto` trifft, wie
+/// [`extrude_touched_bodies`], aber aus dem Ergebnis gelesen statt noch einmal geschnitten. `None`,
+/// wenn es das nicht hergibt: feste Liste, nicht berechnet, oder eine Warnung (dann kann ein Körper
+/// getroffen, aber nicht geschnitten sein).
+pub fn hole_touched(doc: &Document, id: FeatureId) -> Option<Vec<BodyRef>> {
+    let f = doc.feature(id)?;
+    let FeatureKind::Hole(h) = &f.kind else {
+        return None;
+    };
+    if h.participants != Participants::Auto
+        || f.status != FeatureStatus::Ok
+        || f.result.is_none()
+        || f.warning().is_some()
+    {
+        return None;
+    }
+    let consumed = doc.consumed_by(id);
+    let mut touched = doc.visible_at(doc.index_of(id)?);
+    touched.retain(|r| consumed.contains(r));
+    Some(touched)
+}
+
+impl Document {
+    /// Ist der Körper in der Ansicht zu sehen? Die Isolierung geht den Augen vor, wie in der
+    /// Oberfläche ([`Document::body_shown`] kennt nur die Augen).
+    pub fn body_on_view(&self, r: BodyRef) -> bool {
+        if let Some(iso) = &self.visibility().isolation {
+            let key = self.body_key(r);
+            if iso.isolated.contains(&key) {
+                return true;
+            }
+            if iso.hidden_bodies.contains(&key) {
+                return false;
+            }
+        }
+        self.body_shown(r)
+    }
 }
 
 /// Zieht die Bohrungen von den Beteiligten ab; `visible` sind die Körper vor dem Feature `id`.

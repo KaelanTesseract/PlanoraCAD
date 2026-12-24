@@ -38,11 +38,12 @@ const THREAD_WIDTH: f32 = 1.0;
 /// `start`, der letzte genau bei `end`, 0,02 mm innerhalb der Wand zur Achse hin. Ein Rechtsgewinde
 /// dreht mit wachsender Tiefe positiv um `dir` (Rechte-Hand-Regel), ein Linksgewinde andersherum.
 /// Der Winkel hängt nur von der Tiefe ab (null bei Tiefe 0 an einer festen Querrichtung zu `dir`),
-/// nicht von `start`: Ändert sich die Länge, bleibt die Linie, wo sie war. Bei `half_angle > 0`
-/// nimmt der Radius mit der Tiefe ab.
+/// nicht von `start`: Ändert sich die Länge, bleibt die Linie, wo sie war, solange sie ihre echte
+/// Steigung zeigt. Bei `half_angle > 0` nimmt der Radius mit der Tiefe ab.
 ///
 /// Mehr als [`MAX_LINE_STEPS`] Schritte gibt es nicht: Dann werden erst die Schritte gröber (bis
-/// [`MIN_POINTS_PER_TURN`] je Gang), danach steht ein gezeichneter Gang für mehrere.
+/// [`MIN_POINTS_PER_TURN`] je Gang), danach steht ein gezeichneter Gang für mehrere. In diesem
+/// Bereich hängt die gezeichnete Steigung von der Länge ab, und die Linie wandert mit ihr.
 pub fn thread_polyline(t: &CosmeticThread) -> Vec<DVec3> {
     polyline(t, MAX_LINE_STEPS)
 }
@@ -109,10 +110,23 @@ pub fn thread_polylines(threads: &[CosmeticThread]) -> Vec<Vec<DVec3>> {
 }
 
 /// Ein Gewinde mit fertigem Linienzug.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ThreadLine {
     pub thread: CosmeticThread,
     pub points: Vec<DVec3>,
+}
+
+/// Alle Gewinde von `doc` mit ihren Linien. Ansicht und Vorschau der Bohrung nehmen denselben Weg:
+/// Die Grenze [`MAX_TOTAL_STEPS`] teilen sich immer alle Gewinde des Dokuments, damit nach dem
+/// Übernehmen nichts springt.
+pub fn thread_lines(doc: &Document) -> Vec<ThreadLine> {
+    let threads = cosmetic_threads(doc);
+    let points = thread_polylines(&threads);
+    threads
+        .into_iter()
+        .zip(points)
+        .map(|(thread, points)| ThreadLine { thread, points })
+        .collect()
 }
 
 /// Wozu ein Eintrag gilt: Stand der Körper des Dokuments.
@@ -155,14 +169,7 @@ impl ThreadCache {
         {
             return Arc::clone(data);
         }
-        let threads = cosmetic_threads(doc);
-        let points = thread_polylines(&threads);
-        let lines: Vec<ThreadLine> = threads
-            .into_iter()
-            .zip(points)
-            .map(|(thread, points)| ThreadLine { thread, points })
-            .collect();
-        let data = Arc::new(lines);
+        let data = Arc::new(thread_lines(doc));
         self.computed.set(self.computed.get() + 1);
         *self.entry.borrow_mut() = Some((key, Arc::clone(&data)));
         data
@@ -180,21 +187,28 @@ pub fn thread_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeV
     if !state.object_visibility.cosmetic_threads || !view_usable(view) {
         return;
     }
-    let lines = state.thread_cache.get(&state.document);
     let color = stroke_rgba(theme::sketch_colors(state.dark).thread);
-    // Körper, die die Vorschau der Bohrung ersetzt, tragen deren Gewinde. Andere Vorschauen
-    // bringen keine mit; dort bleiben die Linien stehen.
-    let preview = state.extrude_preview.as_ref();
-    let preview = preview.and_then(|p| Some((p, p.threads()?)));
-    let kept = lines.iter().filter(|l| {
-        state.body_ref_shown(l.thread.body) && !preview.is_some_and(|(p, _)| p.hides(l.thread.body))
-    });
-    let previewed = preview.map_or(&[][..], |(_, lines)| lines);
-    for points in kept.map(|l| &l.points).chain(previewed) {
+    // Die Vorschau der Bohrung bringt alle Gewinde mit, die danach gelten. Andere Vorschauen
+    // bringen keine; dort bleiben die Linien des Dokuments stehen.
+    let preview = state.extrude_preview.as_ref().and_then(|p| p.threads());
+    let cached = preview
+        .is_none()
+        .then(|| state.thread_cache.get(&state.document));
+    let lines = match (preview, &cached) {
+        (Some(p), _) => &p.lines[..],
+        (None, Some(lines)) => &lines[..],
+        (None, None) => &[],
+    };
+    // Die Körper der gerechneten Bohrung kennt das Dokument noch nicht (oder nur ihr altes Ergebnis).
+    let own = |l: &ThreadLine| preview.is_some_and(|p| p.hole == l.thread.body.feature);
+    for line in lines
+        .iter()
+        .filter(|l| own(l) || state.body_ref_shown(l.thread.body))
+    {
         push_stroke(
             out,
             view,
-            points,
+            &line.points,
             THREAD_WIDTH * view.pixels_per_point,
             color,
             None,

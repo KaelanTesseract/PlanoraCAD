@@ -301,6 +301,17 @@ pub(crate) fn combine(
     )
 }
 
+thread_local! {
+    static COMBINE_RUNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Wie oft in diesem Thread Werkzeuge mit Körpern verrechnet wurden (für Prüfungen: Eine Eingabe
+/// im Fenster „Bohrung“ darf im Thread der Oberfläche nichts schneiden).
+#[doc(hidden)]
+pub fn combine_runs() -> u64 {
+    COMBINE_RUNS.with(std::cell::Cell::get)
+}
+
 /// Wie [`combine`]; `refused` sagt, was bei einem abgelehnten Schnitt gilt.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn combine_with(
@@ -314,6 +325,7 @@ pub(crate) fn combine_with(
     merge_faces: bool,
     refused: Refused,
 ) -> Result<Combined, FeatureError> {
+    COMBINE_RUNS.with(|n| n.set(n.get() + 1));
     let bool_op = match op {
         BodyOp::NewBody => {
             return Ok(Combined {
