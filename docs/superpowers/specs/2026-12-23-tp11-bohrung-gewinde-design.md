@@ -1,6 +1,6 @@
 # TP 11: Bohrung und Gewinde wie Fusion – Entwurf
 
-Stand: 2026-12-23. Zweig `feature/tp11-bohrung`, von master `756d6069`. **Von Dennis freigegeben am 2026-12-23** (eigene Tabellen, drei Etappen).
+Stand: 2026-12-24 (nach dem Handtest mit Fusion). Zweig `feature/tp11-bohrung`, von master `756d6069`. **Von Dennis freigegeben am 2026-12-23** (eigene Tabellen, drei Etappen).
 
 ## 1. Worum es geht
 
@@ -9,7 +9,9 @@ Schritte, Gewinde fehlen ganz. Fusion hat dafür zwei Befehle: „Bohrung“ (H)
 sollen sich hier genauso verhalten. Der Platz „Bohrung“ im Markierungsmenü ist seit TP 8 da, aber grau.
 
 Grundlage ist eine Messung in Fusion 2707.1.23 vom 2026-12-23 (§3). Was dort nicht zu messen war,
-trägt **[Abgleich]** und wird im Handtest geprüft.
+war mit **[Abgleich]** markiert. Der Handtest vom 24.12.2026 hat diese Stellen geprüft; die Messwerte sind
+hier eingearbeitet. Was danach noch ungemessen ist, steht als „nicht gemessen“ da und in
+`offene-punkte.md`, Abschnitt „Handtest mit Fusion am 24.12.2026“.
 
 ## 2. Ziele, Nicht-Ziele, Anti-Ziele
 
@@ -53,8 +55,8 @@ trägt **[Abgleich]** und wird im Handtest geprüft.
 - Gewindelänge über die Bohrtiefe hinaus ist ein Fehler („Gewindetiefe überschreitet Bohrungstiefe“).
 - **Kegelig (NPT, Rc):** immer kosmetisch. Kegel mit 1,7899° halbem Winkel, am Eintritt (bei Senkung an
   deren Boden) mit dem größeren Durchmesser, nach der nutzbaren Länge weiter als Zylinder mit
-  Kernlochdurchmesser. Die Schnittstelle nimmt auch die zylindrische Senkung an; die Hilfe nennt nur
-  Einfach und Konisch. **[Abgleich]**
+  Kernlochdurchmesser. Im Fenster geht das nur bei Einfach und Konisch, bei zylindrischer Senkung ist es
+  gesperrt (gemessen am 24.12.2026).
 
 **Gewinde**
 - Auch ein **kosmetisches** Gewinde ändert den Zylinder: außen auf den mittleren Außendurchmesser
@@ -78,9 +80,16 @@ trägt **[Abgleich]** und wird im Handtest geprüft.
 - Gewinde: Flächen, Modelliert (aus), Volle Länge (an), Gewindebibliothek, Gewindetyp (metrisches
   ISO-Profil), Größe, Bezeichnung, Klasse (6g/6H), Richtung (Rechts), Größe speichern (aus).
 
-Nicht messbar ohne Maus: die Felder nach dem Umschalten auf „Durchgang“ und „Gewinde“, die Werte, die
-Fusion dann einträgt, und die Vorgaben für Tiefe und Durchmesser (35 mm in einem leeren Dokument, wohl
-von der Ansicht abhängig). **[Abgleich]**
+**Fenster „Bohrung“ (gemessen am 24.12.2026)**
+- „Bis“ zeigt weder Versatz noch „Richtung umkehren“, „Alle“ weder Bohrungspunkt noch Winkel.
+- Ein Klick auf einen Skizzenpunkt stellt selbst auf „Aus Skizze“ um.
+- „Durchgang“ beginnt mit der kleinsten Größe. Durchmesser und Senkmaße sind grau, die Schraube wechselt mit
+  der Senkung.
+- „Gewinde“ beginnt mit voller Länge. Die Startmaße der zylindrischen Senkung sind bei Ø 10: Ø 11, 1 mm tief.
+- Tiefe und Durchmesser hängen beim ersten Mal vom Ausschnitt ab, danach gelten die zuletzt benutzten Werte
+  über Dokumente hinweg.
+- Bezugskanten zeigen den Abstand mit drei Stellen. Esc bei offener Auswahlliste schließt nur die Liste.
+- Einzelne Punkte fertiger Skizzen bleiben sichtbar.
 
 ## 4. Ansätze
 
@@ -144,7 +153,7 @@ Bis Etappe 3 steht „Modelliert“ grau da und nennt den Grund. Jede Etappe bek
   ganze Querschnitt, ist das ein Fehler mit Grund. „Richtung umkehren“ wirkt bei „Bis“
   nicht, „Form anpassen“ gibt es nicht (wie Fusion mit der Vorgabe „aus“).
 - Ziele für „Bis“: Flächen, Ebenen, Ecken und Konstruktionspunkte. Liegt das Ziel hinter der Ebene,
-  dreht die Bohrung um, wie das Extrudieren heute. **[Abgleich]**
+  dreht die Bohrung um, wie das Extrudieren heute (nicht gemessen).
 - Körper: Das Fenster hakt die sichtbaren getroffenen Körper an. Würde dabei ein ausgeblendeter Körper
   mitgetroffen, wird die Auswahl als feste Liste gespeichert, sonst als `Auto`. Späteres Ein- und
   Ausblenden ändert die Bohrung nicht.
@@ -227,9 +236,8 @@ vertretbarem Aufwand, entscheidet Dennis neu. Den Entwurf dafür schreibt Etappe
 
 ## 10. Datei
 
-Format 45 (44 gehört TP 9, 46 TP 13), nur wenn das Dokument eine Bohrung enthält. Alte Dateien bleiben
-bytegleich. Etappe 2 und 3 nehmen die dann nächste freie Nummer. Ist 45 beim Mergen vergeben, gilt die
-nächste freie. Eine unbekannte Gewindebezeichnung ist kein Ladefehler, weil die Maße mitgespeichert sind.
+Format 45, nur wenn das Dokument eine Bohrung enthält. 44 ist die Schale (TP 13); beides zusammen
+ergibt 45. Alte Dateien bleiben bytegleich. Etappe 2 und 3 nehmen die dann nächste freie Nummer. Eine unbekannte Gewindebezeichnung ist kein Ladefehler, weil die Maße mitgespeichert sind.
 
 ## 11. Fehler und Randfälle
 
@@ -261,6 +269,6 @@ Warnung bei einzelnen fehlenden Bohrungen, Warnung bei stark abweichendem Durchm
 
 ## 14. Abnahme
 
-Etappe 1 ist fertig, wenn alle Fälle aus §3 zur Bohrung dieselben Maße ergeben wie Fusion, die offenen
-**[Abgleich]**-Stellen mit Dennis geprüft sind, beide Volltests grün sind und `docs/funktionen.md`,
+Etappe 1 ist fertig, wenn alle Fälle aus §3 zur Bohrung dieselben Maße ergeben wie Fusion, die Stellen aus dem
+Handtest angeglichen sind, beide Volltests grün sind und `docs/funktionen.md`,
 Changelog, `offene-punkte.md` und Vault-Notiz stimmen.

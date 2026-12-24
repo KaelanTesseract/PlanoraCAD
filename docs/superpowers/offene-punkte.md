@@ -5124,29 +5124,34 @@ trotzdem das Durchgangsloch. Die Senkfelder sind dann nicht grau: Sie beginnen m
 
 ### Handtest mit Fusion am 24.12.2026
 
-Stand `7e0ad5f2`, 1920×1080, Fusion 2707.1.23. Die Messwerte ersetzen die Festlegungen, die in der Spec
-mit **[Abgleich]** stehen.
+Verglichen mit Fusion 2707.1.23 bei 1920×1080, Stand `7e0ad5f2`. Die gefundenen Abweichungen sind behoben
+(Plan `plans/2026-12-24-tp11-angleich-fusion.md`), die Messwerte stehen in der Spec. Hier steht nur noch, was
+offen, genähert oder nicht gemessen ist.
 
-**Abweichungen von Fusion, noch zu beheben:**
+**Genähert oder bewusst anders:**
 
-- **„Bis“ im Fenster:** Fusion hat kein „Richtung umkehren“; bei uns steht das Feld noch da, wirkt aber
-  nicht. „Form anpassen“ bauen wir nicht, die Bohrung verhält sich wie Fusion mit der Vorgabe „aus“.
-- **Skizzenpunkt anklicken:** Fusion hat ein Feld „Flächen-/Skizzierpunkte“ und stellt beim Klick auf
-  einen Skizzenpunkt selbst auf „Aus Skizze“. Bei uns bleibt „An Punkt“ stehen.
-- **Größenvorschlag „Gewinde“:** Fusion nimmt in der Bohrung die Größe mit dem nächsten
-  Kerndurchmesser (Ø 10 → M12, Ø 20 → M22, Ø 1,875 → M2,3). Wir vergleichen mit dem Nenndurchmesser.
-- **„Durchgang“:** Fusion schlägt keine Größe vor, sondern beginnt mit der kleinsten. Durchmesser und
-  Senkmaße sind grau; der Schraubentyp wechselt mit der Senkung (zylindrisch: Innensechskant, konisch:
-  Senkkopf). Bei uns sind die Maße frei und die Schraube bleibt stehen.
-- **Gewindelänge:** Fusion beginnt mit „Vollständig“, wir mit 10 mm.
-- **Startwerte, genähert:** Tiefe und Durchmesser hängen in Fusion vom Ausschnitt ab (Ausschnitt 12,2 cm:
-  18/18 mm, 24,3 cm: 40/40 mm). Unsere Regel (0,15 der kleineren sichtbaren Kante, gerundet auf die
-  Zehnerstelle ihrer Hälfte) ist nur aus diesen zwei Messungen genähert; andere Ausschnitte können
-  abweichen. Gerundet wird in mm, auch bei anderer Anzeigeeinheit (in Fusion nicht gemessen).
-- **„Alle“:** Fusion blendet Bohrungspunkt und Winkel aus, bei uns sind sie grau.
-- **Bezugskante:** Fusion zeigt den gemessenen Abstand mit drei Stellen, wir mit acht.
-- **Negativer Kantenabstand, dann Klick auf die Fläche:** Ein danach eingegebener positiver Wert zählt
-  nach außen. Nur bei uns beobachtet; in Fusion nicht nachgestellt.
+- **Startwerte:** Tiefe und Durchmesser hängen in Fusion vom Ausschnitt ab (Ausschnitt 12,2 cm: 18/18 mm,
+  24,3 cm: 40/40 mm). Unsere Regel (0,15 der kleineren sichtbaren Kante, gerundet auf die Zehnerstelle
+  ihrer Hälfte) ist nur aus diesen zwei Messungen genähert; andere Ausschnitte können abweichen. Gerundet
+  wird in mm, auch bei anderer Anzeigeeinheit (in Fusion nicht gemessen).
+- **„Form anpassen“** bei „Bis“ gibt es nicht. Die Bohrung verhält sich wie Fusion mit der Vorgabe „aus“.
+- **Größe M2,3** fehlt in der Bibliothek. Fusion schlägt sie bei Ø 1,875 vor, wir die nächste vorhandene.
+
+**Fenster, nicht in Fusion gemessen** (Claudes Festlegungen, von Dennis prüfbar):
+
+- Fehlt der Norm ein Senkmaß, sind die Senkfelder frei und beginnen mit den Startmaßen.
+- Ein unberührter Senkdurchmesser folgt der Bohrung (1,1 × Durchmesser), auch bei anderer Gewindegröße.
+- Beim Wechsel von „Durchgang“ zu „Gewinde“ zählt das Nennmaß der Schraube, solange das Gewinde noch keine
+  eigene Wahl hat. Ein Wechsel der Norm beim Durchgang beginnt mit ihrer kleinsten Größe.
+- „Gewinde mit Verjüngung“ schlägt die Größe wie „Gewinde“ nach dem Kerndurchmesser vor.
+- Bei „Aus Skizze“ ohne Punkt stellt nur ein Klick auf eine Körperfläche auf „An Punkt“ um, eine Ebene nicht.
+- Ein Klick auf einen neuen Punkt misst die Abstände zu den Bezugskanten wieder positiv. Den Fall mit einem
+  negativen Abstand haben wir in Fusion nicht nachgestellt.
+- Gemessene und gezogene Maße werden je Einheit gerundet (mm 3, cm 4, Zoll 5, m 6 Stellen). In Fusion sind nur
+  die drei Stellen in mm beobachtet.
+
+**Ansicht, offen:** Einzelne Punkte einer 3D-Skizze und Punkte einer fast von der Kante gesehenen Ebene kann
+eine schräge Fläche durch den Punkt teilweise verdecken: Der Kreis liegt dort in einer Tiefe quer zum Blick.
 
 **Bestätigt:** „Alle“ räumt auch in dünner Platte die ganze Senkung weg; auf einer XZ-Skizze bohrt
 Fusion nach −Y wie wir; „Gewinde mit Verjüngung“ ist bei zylindrischer Senkung gesperrt; „Bohrung“ steht
@@ -5162,13 +5167,15 @@ im Rad an derselben Stelle und nicht in der Liste darunter.
   Ursache ist die hauchdünne Sichel des Senkbodens, die stehen bleibt: Der Kernel kann sie nicht vernetzen.
 - Berührt der Scheitel eines Zylinders neben der Lochmitte genau das Ende der Senkung, gelingt die Bohrung
   meistens. In etwa einer von zehn Lagen (Raster vom 24.12.2026) scheitert sie weiter mit einer Kernelmeldung,
-  weil der Kernel die Berührung nicht sicher auswerten kann. Eine etwas tiefere Senkung hilft.
+  weil der Kernel die Berührung nicht sicher auswerten kann. Eine etwas flachere Senkung (0,001 mm) hilft.
 - Kugel und Kegel verhalten sich wie der Zylinder. Liegt ihr Scheitel im Loch, zählt er als flachste
   Stelle für die Gewindelänge.
 - Beginnt ein Teil des Lochs noch vor dem Zylinder, aus dem es austritt, wird es ab seinem Anfang gebohrt.
 - Kegelige Gewinde werden am schrägen Ziel mit abgeschnitten.
 - Besteht eine runde Fläche aus mehreren Stücken (Halbschalen), zählt zuerst das gewählte Stück; was
   daran anschließt, gehört für den Querschnitt dazu.
+- Reicht das Loch genau bis an den Rand einer Verrundung (bündig mit der Seitenfläche), meldet das Programm,
+  das Ziel treffe nicht den ganzen Querschnitt. 0,1 mm weiter innen geht es.
 - Eine Ebene unter 1° zur Bohrachse ist ein Fehler („fast parallel“): Der Kernel rechnet den langen
   Schnitt nicht mehr sicher.
 
@@ -5231,7 +5238,7 @@ Stand: 2026-12-23. Spec: `specs/2026-12-23-tp13-direkt-aendern-design.md`, Plan:
 - **„Abgerundet“** nur an geraden Kanten und Kreiskanten; sonst Meldung mit Hinweis auf „Scharfkantig“.
 - **Sehr flache Bögen:** erledigt am 2026-12-23. Dünne Wände an Kreis- und Ellipsenbögen (geprüft mit R 1000, 0,2 bis 2 mm) scheiterten an der Booleschen Differenz (`NotClosed`), weil die Randpolygone neben dem Bogen lagen. Freiformkurven und -flächen sind unverändert.
 - **Tangentiale Berührung** gekrümmter Flächen, die keine Nachbarn sind, lehnt der Kernel wie bisher ab.
-- **Körper nachträglich in eine Schale aufnehmen:** erledigt am 2026-12-23, ebenso für „Extrudieren“ und „Drehen“ (`Document::recompute_and_rewire`): Spätere Schritte an diesem Körper bleiben heil, auch beim Herausnehmen. Das Schalenfenster zeigt vor dem Übernehmen keine Zahl der betroffenen Schritte, anders als „Extrudieren“.
+- **Körper nachträglich in eine Schale aufnehmen:** erledigt am 2026-12-23, ebenso für „Extrudieren“, „Drehen“ und „Bohrung“ (`Document::recompute_and_rewire`): Spätere Schritte an diesem Körper bleiben heil, auch beim Herausnehmen. Das Schalenfenster zeigt vor dem Übernehmen keine Zahl der betroffenen Schritte, anders als „Extrudieren“.
 - **Eingabe vor fertiger Vorschau:** Beim Bearbeiten übernimmt die Eingabetaste auch eine Dicke, die sich danach als zu groß erweist. Der Schritt meldet den Fehler, Rückgängig hilft. Wie bei „Extrudieren“.
 
 ### Nachzumessen in Fusion
