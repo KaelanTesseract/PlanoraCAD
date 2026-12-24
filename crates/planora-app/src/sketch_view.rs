@@ -19,7 +19,7 @@ use planora_i18n::tr;
 use planora_math::{DVec2, DVec3, Frame};
 use planora_render::{
     Cuts, EdgeRef, FaceRef, OrbitCamera, Pick, StrokeVertex, StrokeView, exact_step, grid_radius,
-    line_weight, push_fill, push_stroke, push_stroke_phased,
+    line_weight, push_band, push_fill, push_stroke, push_stroke_phased,
 };
 use planora_sketch::constraint::{ConstraintId, ConstraintKind, LineOrPoints};
 use planora_sketch::dimension::{DimPick, DimPlan};
@@ -42,6 +42,8 @@ const AXIS_PX: f32 = 28.0;
 const AXIS_WIDTH: f32 = 1.5;
 /// Radius der Punktsymbole in Pixeln.
 const POINT_PX: f32 = 3.5;
+/// Strichstärke des Rings eines noch freien Punkts.
+const POINT_RING_WIDTH: f32 = 1.5;
 /// Strichstärke normaler Kurven in Pixeln.
 const CURVE_WIDTH: f32 = 2.0;
 /// Halbe Größe eines gedämpften Griffs und des Rho-Griffs in Bildpunkten.
@@ -1673,6 +1675,46 @@ fn pixel_offsets(view: &StrokeView, p: DVec3) -> Option<impl Fn(Vec2) -> DVec3 +
     })
 }
 
+/// Wie [`pixel_offsets`], aber auf der Ebene durch `p` mit den Achsen von `frame`: der Punkt der Ebene
+/// hinter dem versetzten Pixel, `None` dahinter ohne Schnitt vor der Kamera. Selbst `None`, wenn die
+/// Ebene fast von der Kante gesehen wird ([`EDGE_ON`]).
+fn plane_offsets(
+    view: &StrokeView,
+    p: DVec3,
+    frame: &Frame,
+) -> Option<impl Fn(Vec2) -> Option<DVec3> + use<>> {
+    let m = view.view_proj.as_dmat4();
+    let c = m * p.extend(1.0);
+    if c.w.is_nan() || c.w <= 1e-6 {
+        return None;
+    }
+    let (x, y) = (frame.x, frame.y);
+    let (cx, cy) = (m * x.extend(0.0), m * y.extend(0.0));
+    let half = view.size_px.as_dvec2() * 0.5;
+    let at = c.truncate().truncate() / c.w;
+    // Bild von `p + a·x + b·y` an der Stelle `s` (Gerätekoordinaten): zwei Gleichungen für a und b.
+    let columns = move |s: DVec2| {
+        let col = |v: glam::DVec4| v.truncate().truncate() - s * v.w;
+        (col(cx), col(cy))
+    };
+    let (u, v) = columns(at);
+    let (u, v) = (u * half, v * half);
+    let (det, sum) = (u.perp_dot(v).abs(), u.length_squared() + v.length_squared());
+    let long = (sum + (sum * sum - 4.0 * det * det).max(0.0).sqrt()) * 0.5;
+    if det.is_nan() || det <= EDGE_ON * long {
+        return None;
+    }
+    Some(move |d: Vec2| {
+        let s = at + d.as_dvec2() / half;
+        let (u, v) = columns(s);
+        let want = s * c.w - c.truncate().truncate();
+        let det = u.perp_dot(v);
+        let (a, b) = (want.perp_dot(v) / det, u.perp_dot(want) / det);
+        let w = c.w + a * cx.w + b * cy.w;
+        (w > 1e-6 && a.is_finite() && b.is_finite()).then(|| p + x * a + y * b)
+    })
+}
+
 /// Ist die Ansicht groß genug zum Zeichnen (wie die 2 Punkte des egui-Overlays)?
 pub(crate) fn view_usable(view: &StrokeView) -> bool {
     let min = 2.0 * view.pixels_per_point;
@@ -1911,7 +1953,8 @@ pub(crate) fn finished_data(
 /// Fertige (nicht geöffnete) Skizzen als dünne Linien für die GPU mit Tiefenprüfung
 /// (Skizzen 12): Körper verdecken sie wie in Fusion. Konstruktionsgeometrie grau und
 /// gestrichelt, Projektionen lila, verlorene Projektionen gelb, von einem Dialog gewählte
-/// Kurven in der Auswahlfarbe, Kontrollpunktrahmen dünn und gestrichelt. Wählt ein Dialog
+/// Kurven in der Auswahlfarbe, Kontrollpunktrahmen dünn und gestrichelt. Einzelne Punkte (keine
+/// Kurve benutzt sie) sehen aus wie in der offenen Skizze ([`push_lone_point`]). Wählt ein Dialog
 /// Profile ([`AppState::profile_pick`]), liegen die Flächen dieser Skizze unter ihren Linien:
 /// gewählte kräftiger, die unter dem Mauszeiger heller. Die geöffnete Skizze zeichnet
 /// [`show_overlay`]. Kurven fertiger Skizzen lassen sich anklicken ([`finished_sketch_under`]);
@@ -2036,7 +2079,77 @@ pub fn finished_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
                 LineStyle::Construction,
             );
         }
+        for p in &cached.points {
+            let base = if display.projected_points.contains(&p.id) {
+                col.projected
+            } else if p.determined {
+                col.determined
+            } else {
+                col.free
+            };
+            let hit = lost.points.contains(&p.id);
+            let color = lost_ink(base, false, hit, lost.dim_rest, col.lost);
+            push_lone_point(out, view, &frame, p, color, theme::point_fill(state.dark));
+        }
     }
+}
+
+/// Stützstellen des Kreises eines einzelnen Punkts.
+const LONE_POINT_SEGMENTS: usize = 16;
+/// Bis zu welchem Verhältnis der Achsen die Skizzenebene als Tiefe des Punkts taugt; flacher gesehen
+/// liefe der Kreis in ihr zu weit in die Tiefe.
+const EDGE_ON: f64 = 0.05;
+
+/// Ein einzelner Punkt einer fertigen Skizze in Bildschirmgröße wie in der offenen: bestimmt
+/// gefüllt, frei als Ring in `color` um `inner`. Der Kreis ist auf dem Schirm rund, seine Tiefe
+/// ist die der Skizzenebene: So verdecken ihn Körper wie die Linien, eine Fläche in dieser Ebene aber nicht.
+fn push_lone_point(
+    out: &mut Vec<StrokeVertex>,
+    view: &StrokeView,
+    frame: &Frame,
+    p: &crate::finished_cache::LonePoint,
+    color: Color32,
+    inner: Color32,
+) {
+    let ppp = view.pixels_per_point;
+    let clip = view.view_proj.as_dmat4() * p.at.extend(1.0);
+    let margin = 2.0 * (POINT_PX + 2.0) * ppp / view.size_px.min_element();
+    let reach = clip.w * (1.0 + f64::from(margin));
+    if clip.w <= 1e-6 || clip.x.abs() > reach || clip.y.abs() > reach {
+        return;
+    }
+    let plane = (!p.spatial)
+        .then(|| plane_offsets(view, p.at, frame))
+        .flatten();
+    // Kreis mit dem Halbmesser `r` in Pixeln, in der Skizzenebene oder in der Tiefe des Punkts.
+    let circle = |r: f32| -> Option<Vec<DVec3>> {
+        let offsets = (0..=LONE_POINT_SEGMENTS).map(|k| {
+            let a = std::f32::consts::TAU * k as f32 / LONE_POINT_SEGMENTS as f32;
+            Vec2::new(a.cos(), a.sin()) * r
+        });
+        let on_plane = plane
+            .as_ref()
+            .and_then(|at| offsets.clone().map(at).collect::<Option<Vec<DVec3>>>());
+        on_plane.or_else(|| Some(offsets.map(pixel_offsets(view, p.at)?).collect()))
+    };
+    let feather = planora_render::STROKE_FEATHER_PX;
+    let radius = POINT_PX * ppp;
+    let centre = [p.at; LONE_POINT_SEGMENTS + 1];
+    let ink = stroke_rgba(color);
+    if p.determined {
+        if let Some(rim) = circle(radius + feather) {
+            push_band(out, view, &centre, &rim, [0.0, 1.0], ink);
+        }
+        return;
+    }
+    let half = POINT_RING_WIDTH * 0.5 * ppp + feather;
+    let (Some(disc), Some(near), Some(far)) =
+        (circle(radius), circle(radius - half), circle(radius + half))
+    else {
+        return;
+    };
+    push_band(out, view, &centre, &disc, [0.0, 0.0], stroke_rgba(inner));
+    push_band(out, view, &near, &far, [-1.0, 1.0], ink);
 }
 
 /// Was von den fertigen Skizzen über der 3D-Ansicht in `rect` im egui-Overlay bleibt: der
@@ -2062,8 +2175,8 @@ pub fn finished_sketch_shapes(state: &AppState, pv: &PaneView) -> Vec<Shape> {
         let cached = finished_data(state, id, sk);
         out.extend(comb_overlay(sk, &map, col.comb, &cached.handles.curves));
     }
-    // Der angeklickte oder überfahrene Skizzenpunkt (Task 8): kleiner Kreis, die Punkte fertiger
-    // Skizzen werden sonst nicht gezeichnet.
+    // Der angeklickte oder überfahrene Skizzenpunkt (Task 8): kleiner Kreis, denn gezeichnet sind
+    // sonst nur die einzelnen Punkte.
     let marker = |pick: Option<Pick>, color: Color32| -> Option<Shape> {
         let Some(Pick::SketchPoint { sketch, point }) = pick else {
             return None;
@@ -4129,7 +4242,7 @@ pub fn relink_target(
 }
 
 /// Ist der Punkt vollständig bestimmt (laut letztem Bericht)?
-fn point_determined(report: Option<&SolveReport>, p: PointId) -> bool {
+pub(crate) fn point_determined(report: Option<&SolveReport>, p: PointId) -> bool {
     report.is_some_and(|r| r.status == SolveStatus::Solved && !r.free_points.contains(&p))
 }
 
@@ -4579,7 +4692,8 @@ fn draw(
         if determined {
             painter.circle_filled(s, r, color);
         } else {
-            painter.circle(s, r, ui.visuals().extreme_bg_color, Stroke::new(1.5, color));
+            let line = Stroke::new(POINT_RING_WIDTH, color);
+            painter.circle(s, r, theme::point_fill(state.dark), line);
         }
     }
 

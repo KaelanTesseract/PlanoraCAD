@@ -823,6 +823,11 @@ pub fn thumbnail_background(dark: bool) -> Color32 {
     palette(dark).bg_inset
 }
 
+/// Füllung eines noch freien Skizzenpunkts (Ring) in der offenen und der fertigen Skizze.
+pub fn point_fill(dark: bool) -> Color32 {
+    palette(dark).bg_inset
+}
+
 /// Farben der Skizzen-Ansicht (Entwurf und fertige Skizzen in der 3D-Ansicht).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SketchColors {

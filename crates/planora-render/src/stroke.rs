@@ -445,6 +445,44 @@ pub fn push_stroke_phased(
     }
 }
 
+/// Band zwischen zwei gleich langen Linienzügen `a` und `b` mit eigener Tiefe je Ecke, für kleine Zeichen
+/// wie Punkte: [`push_stroke`] gibt der ganzen Breite die Tiefe der Linienmitte. `edges` ist der Wert der
+/// Kantenglättung an `a` und `b` (siehe [`stroke_alpha`]; beide 0 = Fläche ohne Glättung). Stücke, die
+/// vor der Nahebene liegen, fallen weg.
+pub fn push_band(
+    out: &mut Vec<StrokeVertex>,
+    view: &StrokeView,
+    a: &[DVec3],
+    b: &[DVec3],
+    edges: [f32; 2],
+    color: [f32; 4],
+) {
+    let vertex = |p: DVec3, edge: f32| {
+        let c = view.clip(p);
+        if !plane_distances(c).iter().all(|d| *d >= 0.0) {
+            return None;
+        }
+        let (px, z) = view.screen(c);
+        (px.is_finite() && z.is_finite()).then(|| view.vertex(px, z, color, edge))
+    };
+    for (pa, pb) in a.windows(2).zip(b.windows(2)) {
+        let corners = (
+            vertex(pa[0], edges[0]),
+            vertex(pa[1], edges[0]),
+            vertex(pb[0], edges[1]),
+            vertex(pb[1], edges[1]),
+        );
+        let (Some(a0), Some(a1), Some(b0), Some(b1)) = corners else {
+            continue;
+        };
+        out.extend_from_slice(&[a0, b0, b1]);
+        // Um einen Mittelpunkt (alle Ecken von `a` gleich) bleibt ein Fächer.
+        if pa[0] != pa[1] {
+            out.extend_from_slice(&[a0, b1, a1]);
+        }
+    }
+}
+
 /// Dreiecke (Profilflächen) projiziert; Teile hinter der Kamera werden abgeschnitten.
 pub fn push_fill(
     out: &mut Vec<StrokeVertex>,
