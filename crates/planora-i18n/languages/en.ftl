@@ -3217,6 +3217,7 @@ kernel-revolve-sweep-invalid = the revolved body fails the check
 kernel-face-not-planar = The face is not planar.
 kernel-face-not-found = The face does not exist in the solid.
 kernel-invalid-curve = The freeform curve is invalid: { $msg }
+kernel-curve-affine = This mapping of the curve is not possible exactly
 kernel-revolve-arc-negative-side = Circular arc with its center on the negative side of the axis
 kernel-boolean-cancelled = Cancelled
 kernel-too-expensive = The calculation is too expensive (work limit for freeform surfaces reached); please use fewer spline points or a simpler shape

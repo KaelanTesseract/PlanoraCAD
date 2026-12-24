@@ -1,5 +1,6 @@
 //! Geometrie-Kernel von PlanoraCAD (B-Rep mit analytischen Flächen und Freiformflächen).
 
+mod affine;
 pub mod blend;
 pub mod boolean;
 pub mod bounds;

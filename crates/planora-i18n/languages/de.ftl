@@ -3200,6 +3200,7 @@ kernel-revolve-sweep-invalid = der Drehkörper besteht die Prüfung nicht
 kernel-face-not-planar = Die Fläche ist nicht eben.
 kernel-face-not-found = Die Fläche gibt es im Körper nicht.
 kernel-invalid-curve = Die Freiformkurve ist ungültig: { $msg }
+kernel-curve-affine = Diese Abbildung der Kurve ist nicht exakt möglich
 kernel-revolve-arc-negative-side = Kreisbogen mit Mittelpunkt auf der negativen Seite der Achse
 kernel-boolean-cancelled = Abgebrochen
 kernel-too-expensive = Die Berechnung ist zu aufwendig (Arbeitsgrenze für Freiformflächen erreicht); bitte weniger Spline-Punkte oder eine einfachere Form verwenden

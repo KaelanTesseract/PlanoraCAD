@@ -5,6 +5,7 @@ mod budget;
 mod classify;
 mod compare;
 mod contact;
+mod elliptic_pair;
 mod error;
 mod general;
 mod imprint;
@@ -32,6 +33,7 @@ pub use classify::{
 };
 pub use compare::{LegacyPathsGuard, legacy_paths_for_tests};
 pub use contact::{ContactReport, coincident_contacts, coincident_contacts_cancellable};
+pub use elliptic_pair::intersect_bounded;
 pub use error::{BoolOp, BooleanError};
 pub use general::bounded_nurbs;
 pub use imprint::{FaceWork, imprint};

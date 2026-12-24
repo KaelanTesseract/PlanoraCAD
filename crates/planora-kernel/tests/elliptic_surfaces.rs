@@ -1,16 +1,15 @@
 //! Elliptische Zylinder und Kegel (TP 9 E3): Geometrie der beiden Flächen im Kern.
 
 use planora_kernel::boolean::{
-    Containment, FaceGeom, Seg, SurfaceIntersection, bounded_nurbs, coincident_contacts, face_geom,
-    intersect_surfaces, point_in_face,
+    Containment, FaceGeom, Seg, bounded_nurbs, face_geom, point_in_face,
 };
 use planora_kernel::bounds::exact_bounds;
 use planora_kernel::curvature::{MinRadiusHit, from_derivatives, limit_normal, min_radius};
 use planora_kernel::primitives::{make_box, make_cone, make_cylinder};
 use planora_kernel::{
     AnalyticKernel, BlendEdge, BlendError, BlendKind, BlendRequest, BoolOp, BooleanError, Curve,
-    Face, Kernel, KernelError, Loop, SectionError, Solid, Surface, SurfaceKind, UvRect,
-    section_by_plane, silhouette, validate,
+    Face, Kernel, KernelError, Loop, SectionError, Solid, Surface, SurfaceKind, UvRect, silhouette,
+    validate,
 };
 use planora_math::{DMat4, DVec3, Frame, PI, TAU, Tolerance};
 use std::f64::consts::FRAC_PI_2;
@@ -171,6 +170,61 @@ fn project_finds_the_nearest_point() {
             assert!((s.implicit(p).abs() - d).abs() < 1e-9, "{s:?} {p:?}");
         }
     }
+}
+
+/// Punkte hinter und neben der Kegelspitze: Liegt der Fußpunkt auf der nächsten Mantellinie hinter
+/// der Spitze, ist dann wirklich die Spitze der nächste Punkt, oder läge auf einer anderen
+/// Mantellinie einer davor? Zufällige Lagen (fester Startwert) über Verhältnisse und Steigungen.
+#[test]
+fn project_near_the_apex_finds_the_nearest_point() {
+    let f = frame();
+    let mut state = 0x5851_f42d_4c95_7f2d_u64;
+    let mut random = move |lo: f64, hi: f64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        lo + (hi - lo) * (state >> 11) as f64 / (1_u64 << 53) as f64
+    };
+    let (mut at_apex, mut on_mantle) = (0, 0);
+    for _ in 0..400 {
+        let ratio = 10.0_f64.powf(random(-3.0, -0.001));
+        let slope = 10.0_f64.powf(random(-1.5, 1.5)) * random(-1.0, 1.0).signum();
+        let s = cone(random(0.0, 5.0), slope, ratio);
+        let Surface::EllipticCone { radius, .. } = s else {
+            unreachable!()
+        };
+        let apex_v = -radius / slope;
+        // `back` > 0: hinter der Spitze.
+        let back = random(-1.0, 3.0) * 10.0_f64.powf(random(-2.0, 0.5));
+        let side = 10.0_f64.powf(random(-2.0, 1.0));
+        let turn = random(0.0, TAU);
+        let p = f.point(
+            side * turn.cos(),
+            side * turn.sin(),
+            apex_v - back * slope.signum(),
+        );
+        let (u, v) = s.project(p);
+        let d = s.point(u, v).distance(p);
+        // Weit genug entlang des Mantels abgetastet (der Fußpunkt liegt höchstens |p| entfernt).
+        let reach = 2.0 * (side + back.abs());
+        let vs = if slope > 0.0 {
+            (apex_v, apex_v + reach)
+        } else {
+            (apex_v - reach, apex_v)
+        };
+        let best = (0..2_000)
+            .map(|i| line_distance(&s, i as f64 * TAU / 2_000.0, p, vs))
+            .fold(f64::INFINITY, f64::min);
+        // Nie weiter als die beste Probe, und erreichbar (der Punkt liegt auf der Fläche).
+        assert!(d <= best + 1e-9, "{s:?} {p:?}: {d} statt {best}");
+        assert!((v - apex_v) * slope.signum() >= -1e-9, "{s:?} {p:?}");
+        if (v - apex_v).abs() < 1e-9 {
+            at_apex += 1;
+        } else {
+            on_mantle += 1;
+        }
+    }
+    assert!(at_apex > 50 && on_mantle > 50, "{at_apex} {on_mantle}");
 }
 
 /// Achse, Mitte, Symmetrieachsen und der Punkt, an dem auf der Hauptachse der Fußpunkt kippt.
@@ -610,7 +664,6 @@ fn the_smallest_radius_is_at_the_vertex_of_the_ellipse() {
 fn unfinished_operations_name_the_surface() {
     let k = AnalyticKernel::default();
     let block = make_box(DVec3::splat(3.0), &TOL).unwrap();
-    let plane = Frame::from_origin_normal(DVec3::new(0.0, 0.0, 4.0), DVec3::new(0.0, 0.3, 1.0));
     for (s, name) in [
         (
             squashed(&make_cylinder(5.0, 12.0, &TOL).unwrap(), 0.4),
@@ -651,30 +704,7 @@ fn unfinished_operations_name_the_surface() {
             face: side(&s),
             surface: name,
         };
-        assert_eq!(section_by_plane(&s, &plane, None, &TOL).unwrap_err(), want);
         assert_eq!(silhouette(&s, side(&s), DVec3::X, &TOL).unwrap_err(), want);
-
-        let surface = &s.faces[side(&s)].surface;
-        let others = [
-            Surface::Plane { frame: plane },
-            Surface::Cylinder {
-                frame: plane,
-                radius: 1.0,
-            },
-            bounded_nurbs(surface, &[DVec3::ZERO, DVec3::Z * 3.0]).unwrap(),
-            surface.clone(),
-        ];
-        for o in &others {
-            for (a, b) in [(surface, o), (o, surface)] {
-                match intersect_surfaces(a, b, &TOL) {
-                    SurfaceIntersection::UnsupportedBecause(m) => assert!(m.contains(name), "{m}"),
-                    _ => panic!("{name} gegen {o:?}"),
-                }
-            }
-        }
-        // Zwei gleiche Mäntel könnten sich berühren: gemeldet statt übergangen.
-        let report = coincident_contacts(&s, &s, &TOL, 0.01).unwrap();
-        assert!(report.unsupported_surfaces);
     }
 }
 

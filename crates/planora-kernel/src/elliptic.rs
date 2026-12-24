@@ -24,10 +24,10 @@ const START_MARGIN: f64 = 1e-3;
 /// Gemeinsame Form beider Flächen (siehe Modulkopf).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct EllipticShape {
-    frame: Frame,
-    radius: f64,
-    slope: f64,
-    ratio: f64,
+    pub(crate) frame: Frame,
+    pub(crate) radius: f64,
+    pub(crate) slope: f64,
+    pub(crate) ratio: f64,
 }
 
 /// Nächster Flächenpunkt.
@@ -102,6 +102,10 @@ impl EllipticShape {
     /// Quadrant. Je Mantellinie steht der nächste Punkt fest; der Winkel ist die Nullstelle der
     /// Ableitung des Abstands. Alles ist auf die Höhe von `l` bezogen statt auf die Spitze,
     /// damit fast zylindrische Kegel (Spitze sehr weit weg) genau bleiben.
+    ///
+    /// Liegt der Fußpunkt der gefundenen Mantellinie hinter der Spitze, ist die Spitze der nächste
+    /// Punkt: Die Nullstelle gehört zur größten Lotlänge `t(u)` von der Spitze aus, mit Vorzeichen
+    /// nach vorn. Ist schon die größte negativ, liegt auf keiner Mantellinie ein Lotfußpunkt vorn.
     fn foot(&self, l: DVec3) -> Foot {
         let (s, k) = (self.slope, self.ratio);
         let (x, y) = (l.x.abs(), l.y.abs());
@@ -286,6 +290,24 @@ impl Surface {
     pub(crate) fn round_unmap(&self) -> Option<DMat4> {
         let (frame, ratio) = self.elliptic_ratio()?;
         Some(stretch_y(frame, ratio))
+    }
+
+    /// Gemeinsame Form einer elliptischen Fläche; `None` für alle anderen Flächen.
+    pub(crate) fn elliptic_shape(&self) -> Option<EllipticShape> {
+        match self {
+            Surface::EllipticCylinder {
+                frame,
+                major,
+                minor,
+            } => Some(EllipticShape::cylinder(frame, *major, *minor)),
+            Surface::EllipticCone {
+                frame,
+                radius,
+                slope,
+                ratio,
+            } => Some(EllipticShape::cone(frame, *radius, *slope, *ratio)),
+            _ => None,
+        }
     }
 
     /// Rahmen und Verhältnis der Halbachsen (klein / groß) einer elliptischen Fläche.

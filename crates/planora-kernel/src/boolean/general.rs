@@ -4,7 +4,8 @@
 //! der beiden Flächen **exakt** als rationale NURBS-Drehfläche dargestellt (Strecke bzw. Kreis um
 //! die Achse), begrenzt auf den Bereich ihrer Fläche im Körper.
 
-use super::nurbs_ssi::{SsiOutcome, intersect_nurbs};
+use super::elliptic_pair::ELLIPTIC_FIT_TOL;
+use super::nurbs_ssi::{intersect_nurbs, intersect_nurbs_within};
 use super::surfsurf::SurfaceIntersection;
 use crate::geometry::Surface;
 use planora_math::nurbs::{NurbsCurve, NurbsSurface};
@@ -21,7 +22,8 @@ const PAD_MIN: f64 = 1e-3;
 const MIN_LENGTH: f64 = 1e-6;
 
 /// Rang beim Umwandeln: Die Fläche mit dem höheren Rang wird NURBS, die andere bleibt exakt.
-/// Elliptische Flächen kommen zuerst: Als exakte Gegenseite kennt der Schnittrechner sie nicht.
+/// Elliptische Flächen kommen zuerst: Als exakte Gegenseite kennt der Schnittrechner sie nicht
+/// (bei zweien werden darum beide umgewandelt).
 /// Die Ebene wird nie umgewandelt, die Kugel nur, wenn nichts anderes geht (kommt nicht vor:
 /// Kugel–Kugel und Ebene–Kugel rechnet der exakte Weg).
 fn rank(s: &Surface) -> u8 {
@@ -72,18 +74,46 @@ pub(crate) fn intersect_general(
 ) -> Option<SurfaceIntersection> {
     #[cfg(test)]
     CALLS.with(|c| c.set(c.get() + 1));
-    let (conv, other) = if rank(b) > rank(a) {
-        (bounded_nurbs(b, pts_b)?, a)
+    let (conv, other, pts) = if rank(b) > rank(a) {
+        (bounded_nurbs(b, pts_b)?, a, pts_a)
     } else {
-        (bounded_nurbs(a, pts_a)?, b)
+        (bounded_nurbs(a, pts_a)?, b, pts_b)
     };
-    Some(match intersect_nurbs(&conv, other, tol) {
-        SsiOutcome::Curves(cs) => SurfaceIntersection::Curves(cs),
-        SsiOutcome::None => SurfaceIntersection::None,
-        SsiOutcome::Touch => SurfaceIntersection::Touch,
-        SsiOutcome::Coincident => SurfaceIntersection::Coincident,
-        SsiOutcome::Unsupported(msg) => SurfaceIntersection::UnsupportedBecause(msg),
-    })
+    let found = if other.is_elliptic() {
+        let other = bounded_nurbs(other, pts)?;
+        intersect_nurbs_within(&conv, &other, tol, ELLIPTIC_FIT_TOL)
+    } else if a.is_elliptic() || b.is_elliptic() {
+        intersect_nurbs_within(&conv, other, tol, ELLIPTIC_FIT_TOL)
+    } else {
+        intersect_nurbs(&conv, other, tol)
+    };
+    Some(found.into())
+}
+
+/// Quader im runden Raum ([`Surface::round_map`]) um den Bereich des elliptischen Kegels `s`, den
+/// die Randpunkte `pts` überdecken (mit Zugabe, höchstens bis zur Spitze); `None` für andere
+/// Flächen oder ohne Bereich.
+pub(super) fn conic_bounds(s: &Surface, pts: &[DVec3]) -> Option<(DVec3, DVec3)> {
+    let Surface::EllipticCone {
+        frame,
+        radius,
+        slope,
+        ..
+    } = s
+    else {
+        return None;
+    };
+    let (v0, v1) = axial_range(frame, pts)?;
+    let mut lo = DVec3::splat(f64::INFINITY);
+    let mut hi = DVec3::splat(f64::NEG_INFINITY);
+    for v in [v0, v1] {
+        let r = (radius + slope * v).max(0.0);
+        for (x, y) in [(r, r), (r, -r), (-r, r), (-r, -r)] {
+            let p = frame.point(x, y, v);
+            (lo, hi) = (lo.min(p), hi.max(p));
+        }
+    }
+    Some((lo, hi))
 }
 
 /// Exakte NURBS-Darstellung von `s`, begrenzt auf den Bereich der Randpunkte `pts` seiner Fläche

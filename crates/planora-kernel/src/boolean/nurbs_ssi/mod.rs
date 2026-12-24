@@ -191,6 +191,17 @@ pub fn ssi_restarts_for_tests() -> usize {
 
 /// Schnitt zweier Flächen, von denen mindestens eine `Surface::Nurbs` ist.
 pub fn intersect_nurbs(a: &Surface, b: &Surface, tol: &Tolerance) -> SsiOutcome {
+    intersect_nurbs_within(a, b, tol, NURBS_FIT_TOL)
+}
+
+/// Wie [`intersect_nurbs`], mit eigener Fehlerschranke `fit_tol` der Annäherung (höchstens
+/// [`NURBS_FIT_TOL`], darauf sind die übrigen Schranken abgestimmt).
+pub(super) fn intersect_nurbs_within(
+    a: &Surface,
+    b: &Surface,
+    tol: &Tolerance,
+    fit_tol: f64,
+) -> SsiOutcome {
     if !matches!(a, Surface::Nurbs(_)) && !matches!(b, Surface::Nurbs(_)) {
         return SsiOutcome::Unsupported(tr!("kernel-ssi-needs-freeform"));
     }
@@ -198,6 +209,7 @@ pub fn intersect_nurbs(a: &Surface, b: &Surface, tol: &Tolerance) -> SsiOutcome 
         return SsiOutcome::Unsupported(msg);
     }
     let mut ssi = Ssi::new(a, b, *tol);
+    ssi.fit_tol = fit_tol.min(NURBS_FIT_TOL);
     ssi.run().unwrap_or_else(SsiOutcome::Unsupported)
 }
 
@@ -378,6 +390,8 @@ struct Ssi<'a> {
     a: Side<'a>,
     b: Side<'a>,
     tol: Tolerance,
+    /// Fehlerschranke der Annäherung (siehe [`NURBS_FIT_TOL`]).
+    fit_tol: f64,
     diag: f64,
     eps: f64,
     /// Auflösung der Koordinaten (siehe `COORD_ULPS`).
@@ -443,6 +457,7 @@ impl<'a> Ssi<'a> {
             a: sa,
             b: sb,
             tol,
+            fit_tol: NURBS_FIT_TOL,
             diag,
             eps,
             res,

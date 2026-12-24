@@ -3,6 +3,7 @@
 
 use super::breaks::{bbox, breakpoints, classify_seg, edge_hits, split_at};
 use super::budget::{self, Scope};
+use super::elliptic_pair::intersect_bounded;
 use super::error::BooleanError;
 use super::general::intersect_general;
 use super::imprint::rim_points;
@@ -211,16 +212,11 @@ pub fn section_by_plane_partial(
             }
             continue;
         }
-        // Vorläufig: elliptische Flächen ebenso, mit ihrem Namen.
-        if geom.surface.is_elliptic() {
-            if box_meets_plane(bbox(&geom, tol), plane, tol) {
-                failed.push(SectionError::Unsupported {
-                    face: id,
-                    surface: surface_name(&geom.surface),
-                });
-            }
-            continue;
-        }
+        let elliptic = geom.surface.is_elliptic();
+        let conical = matches!(
+            geom.surface,
+            Surface::Cone { .. } | Surface::EllipticCone { .. }
+        );
         // Randkanten aus Freiformkurven: Haltepunkte und Lage mit der weiteren Toleranz.
         let mut ptol = pipeline_tol(tol, face_is_freeform(&geom));
         let mut found: Vec<Seg> = Vec::new();
@@ -235,6 +231,15 @@ pub fn section_by_plane_partial(
                     slope,
                 },
             ) => plane_cone_conic(plane, frame, *radius, *slope, bbox(&geom, tol), tol),
+            (SurfaceIntersection::Unsupported, s) if elliptic => {
+                let found = intersect_bounded(&cut, &[], s, &rim_points(&geom), tol);
+                // Nur Parabel und Hyperbel sind hier exakt (Bézier Grad 2, wie beim runden Kegel).
+                if !matches!(&found, SurfaceIntersection::Curves(cs) if cs.iter().all(is_conic_arc))
+                {
+                    ptol = pipeline_tol(tol, true);
+                }
+                found
+            }
             (other, _) => other,
         };
         // Allgemeine Lage (C15, etwa der Torus schräg): der numerische Schnittrechner mit der
@@ -258,6 +263,12 @@ pub fn section_by_plane_partial(
                 });
             }
             // Der Schnittrechner kam nicht durch (Freiform-Grenze).
+            SurfaceIntersection::UnsupportedBecause(_) if elliptic => {
+                failed.push(SectionError::Unsupported {
+                    face: id,
+                    surface: surface_name(&geom.surface),
+                });
+            }
             SurfaceIntersection::UnsupportedBecause(_) => failed.push(SectionError::Freeform(id)),
             SurfaceIntersection::Coincident => {
                 found.extend(
@@ -279,7 +290,7 @@ pub fn section_by_plane_partial(
                 // ob die Kurve sie kreuzt, und der Verweis auf ein Stück folgte bei einer
                 // Maßänderung still nur noch einem Teil des Schnitts. Gerade Mantellinien brauchen
                 // die Treffer weiter (sie können in der Naht liegen).
-                let rim: Vec<Seg> = if matches!(geom.surface, Surface::Cone { .. }) {
+                let rim: Vec<Seg> = if conical {
                     let on_seam = |e: &Seg| {
                         seams
                             .iter()
@@ -290,8 +301,10 @@ pub fn section_by_plane_partial(
                     Vec::new()
                 };
                 for c in cs {
-                    let spans_seam = matches!(geom.surface, Surface::Cone { .. })
-                        && matches!(c, Curve::Nurbs(_) | Curve::Ellipse { .. });
+                    // Am elliptischen Kegel ist auch ein Kreis ein schräger Kegelschnitt.
+                    let spans_seam = conical
+                        && (matches!(c, Curve::Nurbs(_) | Curve::Ellipse { .. })
+                            || (elliptic && matches!(c, Curve::Circle { .. })));
                     let ts = if spans_seam {
                         conic_breakpoints(&c, &rim, &cut, &geom.surface, &ptol)
                     } else {
@@ -380,6 +393,11 @@ fn conic_bezier(points: [DVec3; 3], middle_weight: f64) -> Option<Curve> {
     )
     .ok()
     .map(Curve::nurbs)
+}
+
+/// Ein Stück aus [`conic_bezier`] (oder dessen affines Bild)?
+fn is_conic_arc(c: &Curve) -> bool {
+    matches!(c, Curve::Nurbs(n) if n.degree() == 2 && n.control_points().len() == 3)
 }
 
 /// Ein Ast der Hyperbel als rationale Bézier-Stücke Grad 2 über `[s0, s1]`: Der Punkt zum
@@ -721,6 +739,14 @@ pub(crate) fn plane_cone_conic(
     } else {
         SurfaceIntersection::Curves(curves)
     }
+}
+
+/// Schneidet die Ebene `plane` (nicht durch die Spitze) den Kegel sicher in einer Ellipse, also in
+/// einer Kurve, die [`plane_cone_conic`] ohne Begrenzung rechnet?
+pub(super) fn conic_is_ellipse(plane: &Frame, cone: &Frame, slope: f64) -> bool {
+    let c = plane.z.dot(cone.z);
+    let flank = slope.abs() * (cone.z - plane.z * c).length();
+    slope.abs() >= MIN_CONE_SLOPE && c.abs() - flank > PARABOLA_WINDOW * flank
 }
 
 /// Ungekürzte Umrisskurven der Trägerfläche `surface` in Blickrichtung `view` (Einheitsvektor)
