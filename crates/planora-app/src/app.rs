@@ -3100,6 +3100,7 @@ pub fn open_ucs(ws: &mut Workspace) {
 /// [`open_construct`].
 pub fn open_move(ws: &mut Workspace) {
     let tab = ws.active_tab_mut();
+    tab.cancel_move_edit();
     if make_room_for_construct(tab) {
         tab.state.move_dialog = Some(MoveDialog::new(&tab.state));
     }
@@ -3109,6 +3110,7 @@ pub fn open_move(ws: &mut Workspace) {
 /// „Verschieben/Kopieren“ mit den Kopien (Messung O13).
 pub fn paste_bodies(ws: &mut Workspace) {
     let tab = ws.active_tab_mut();
+    tab.cancel_move_edit();
     // Einen Fehler zeigt die Statuszeile (`message`).
     let Ok(copies) = tab.state.paste_bodies() else {
         return;
@@ -4429,7 +4431,10 @@ impl eframe::App for PlanoraApp {
         if tab.ucs_dialog.is_none() && tab.state.move_dialog.is_none() {
             tab.state.snap_pick = None;
         }
-        if tab.construct_dialog.is_none() && tab.ucs_dialog.is_none() {
+        if tab.construct_dialog.is_none()
+            && tab.ucs_dialog.is_none()
+            && tab.state.move_dialog.is_none()
+        {
             tab.state.construct_editing = None;
         }
         // „Querschnittanalyse“ (10c): nach der Ansicht, die Esc für den Griff nimmt (wie die

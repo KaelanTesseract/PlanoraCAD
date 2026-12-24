@@ -233,7 +233,7 @@ action_table! {
     PressPull, "modell.druecken_ziehen", "action-press-pull", Model, [];
     /// Fusion „Bohrung“; kommt mit einem späteren Teilprojekt.
     Hole, "modell.bohrung", "action-hole", Model, [];
-    /// Fusion „Verschieben/Kopieren“ im Modell (M); das Fenster kommt mit einer späteren Aufgabe.
+    /// Fusion „Verschieben/Kopieren“ im Modell (M).
     /// In der Skizze gilt [`Action::SketchMoveCopy`].
     MoveCopy, "modell.verschieben", "action-move-copy", Model, [key(Key::M)];
     /// Merkt sich die gewählten Körper. In der Skizze gilt [`Action::SketchCopy`].

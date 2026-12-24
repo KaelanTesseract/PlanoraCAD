@@ -29,6 +29,7 @@ pub mod isoparametric;
 mod materials;
 mod meshes;
 pub mod model;
+mod move_edit;
 mod ops;
 pub mod params;
 mod parts;

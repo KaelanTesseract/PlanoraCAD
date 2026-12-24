@@ -27,7 +27,7 @@ use crate::model::{
     MIN_CHAMFER_ANGLE_DEG, MIN_MESH_SCALE, SketchFeature,
 };
 use crate::params::ParamScope;
-use crate::placement::Motion;
+use crate::placement::{BodyMove, Motion};
 use crate::planes::{PathExtent, PlaneDef};
 use crate::points::PointDef;
 use planora_i18n::tr;
@@ -248,18 +248,29 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
 /// Bezeichnung des Feldes wie im Fenster „bearbeiten“.
 pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
     match (kind, key) {
-        (FeatureKind::Move { .. }, FieldKey::X) => "Δx".to_string(),
-        (FeatureKind::Move { .. }, FieldKey::Y) => "Δy".to_string(),
-        (FeatureKind::Move { .. }, FieldKey::Z) => "Δz".to_string(),
-        (FeatureKind::MoveBodies(m), FieldKey::X | FieldKey::Y | FieldKey::Z)
-            if matches!(m.motion, Motion::Translate { .. }) =>
-        {
-            match key {
-                FieldKey::X => tr!("move-field-distance-x"),
-                FieldKey::Y => tr!("move-field-distance-y"),
-                _ => tr!("move-field-distance-z"),
-            }
-        }
+        (
+            FeatureKind::Move { .. }
+            | FeatureKind::MoveBodies(BodyMove {
+                motion: Motion::Translate { .. },
+                ..
+            }),
+            FieldKey::X | FieldKey::Y | FieldKey::Z,
+        ) => match key {
+            FieldKey::X => tr!("move-field-distance-x"),
+            FieldKey::Y => tr!("move-field-distance-y"),
+            _ => tr!("move-field-distance-z"),
+        },
+        (
+            FeatureKind::MoveBodies(BodyMove {
+                motion: Motion::PointToPosition { .. },
+                ..
+            }),
+            FieldKey::X | FieldKey::Y | FieldKey::Z,
+        ) => match key {
+            FieldKey::X => tr!("move-field-position-x"),
+            FieldKey::Y => tr!("move-field-position-y"),
+            _ => tr!("move-field-position-z"),
+        },
         (_, FieldKey::Breite) => tr!("feature-field-width"),
         (_, FieldKey::Tiefe) => tr!("feature-field-depth"),
         (_, FieldKey::Hoehe) => tr!("create-field-height"),

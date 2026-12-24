@@ -18,6 +18,7 @@ use planora_app::boolean_dialog::BooleanDialog;
 use planora_app::create_dialog::CreateDialog;
 use planora_app::feature_dialog::{FeatureDialog, stale_message};
 use planora_app::import_dialog::{ImportDialog, Unit, stale};
+use planora_app::move_dialog::MoveDialog;
 use planora_app::parameter_dialog::ParameterDialog;
 use planora_app::places::Places;
 use planora_app::state::*;
@@ -533,12 +534,17 @@ fn edit_dialogs_speak_english() {
         );
         s.move_body(0, DVec3::X).unwrap();
         let mv = s.document.features().last().unwrap().id;
-        let mut dialog = FeatureDialog::new(&s, mv).unwrap();
+        s.begin_edit_marker(mv).unwrap();
+        let mut dialog = MoveDialog::edit(&s, mv).unwrap();
         let seen = d.show(&mut |ctx| {
             dialog.show(ctx, &mut s);
         });
-        assert_english("Verschieben", &seen, &[], &LIBRARY_TEXTS);
-        assert_starts("Verschieben", &seen, "Body: ");
+        check(
+            "Verschieben",
+            &seen,
+            &["Selection", "Direction", "1 selected"],
+        );
+        s.end_edit_marker();
 
         // Rundung, variable Rundung, Fase.
         let (mut s, id, _) = box_with_fillet();

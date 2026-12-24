@@ -643,6 +643,9 @@ impl DocTab {
                 .ucs_dialog
                 .as_ref()
                 .is_some_and(|d| d.editing() == Some(e.step))
+            || s.move_dialog
+                .as_ref()
+                .is_some_and(|d| d.editing() == Some(e.step))
             || self
                 .canvas_dialog
                 .as_ref()
@@ -674,6 +677,9 @@ impl DocTab {
                 .is_some_and(|d| d.editing() == Some(e.step))
             || self
                 .ucs_dialog
+                .as_ref()
+                .is_some_and(|d| d.editing() == Some(e.step))
+            || s.move_dialog
                 .as_ref()
                 .is_some_and(|d| d.editing() == Some(e.step))
             || self
@@ -1146,6 +1152,11 @@ impl DocTab {
             || self
                 .ucs_dialog
                 .as_ref()
+                .is_some_and(|d| d.editing().is_some())
+            || self
+                .state
+                .move_dialog
+                .as_ref()
                 .is_some_and(|d| d.editing().is_some());
         if self.feature_dialog.take().is_some() || edit_plane {
             if edit_plane {
@@ -1169,6 +1180,21 @@ impl DocTab {
         }
         if self.state.move_dialog.take().is_some() {
             MoveDialog::finish(&mut self.state);
+        }
+    }
+
+    /// Bricht das Bearbeiten eines Schritts „Verschieben“ ab, bevor ein Befehl mit den Körpern
+    /// arbeitet: Solange es läuft, zeigt das Dokument den Stand vor dem Schritt.
+    pub fn cancel_move_edit(&mut self) {
+        let dialog = self.state.move_dialog.as_ref();
+        if let Some(id) = dialog.and_then(MoveDialog::editing) {
+            let chosen = self.state.selected_body_refs();
+            self.close_construct_dialog();
+            self.state.end_edit_of(id);
+            // Dieselben Körper bleiben gewählt, jetzt in ihrem Stand nach dem Schritt.
+            let ends = self.state.document.body_ends();
+            let chosen: Vec<_> = chosen.into_iter().map(|r| ends.end(r)).collect();
+            self.state.choose_bodies(&chosen);
         }
     }
 
@@ -1230,7 +1256,8 @@ impl DocTab {
 
     /// Öffnet das Fenster „Bearbeiten“ für das Feature `id`: bei Konstruktionsebene, -achse und
     /// -punkt das Fenster „Konstruktionsgeometrie“ mit ihren Werten, beim
-    /// Benutzerkoordinatensystem das Fenster „Benutzerkoordinatensystem (BKS)“, sonst
+    /// Benutzerkoordinatensystem das Fenster „Benutzerkoordinatensystem (BKS)“, bei „Verschieben“
+    /// das Fenster „Verschieben/Kopieren“, sonst
     /// [`FeatureDialog`].
     pub fn open_edit(&mut self, id: FeatureId) {
         self.open_edit_in(id, None);
@@ -1261,6 +1288,18 @@ impl DocTab {
                     CanvasDialog::finish(&mut self.state);
                 }
                 self.canvas_dialog = Some(d);
+            }
+            return;
+        }
+        if self.state.is_move_step(id) {
+            // „Verschieben“ bearbeitet das Fenster „Verschieben/Kopieren“.
+            self.feature_dialog = None;
+            self.close_blend_dialog();
+            self.state.cancel_pending_pick();
+            self.close_construct_dialog();
+            // Es braucht den Stand vor dem Schritt, auch ohne den Weg über `open_editor`.
+            if self.state.begin_edit_marker(id).is_ok() {
+                self.state.move_dialog = MoveDialog::edit(&self.state, id);
             }
             return;
         }

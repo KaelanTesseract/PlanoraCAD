@@ -2893,7 +2893,7 @@ impl AppState {
         // Ein zweites Öffnen zählt als unverändert nur, solange seit dem Sprung nichts geschah.
         let untouched = self.edit_untouched();
         self.edit_marker = Some(EditMarker { m0, step, rest });
-        self.jump_marker(idx + 1);
+        self.jump_to_edited(step, idx);
         let jumped = untouched.then(|| self.snapshot());
         if let Some((_, j)) = self.edit_before.as_mut() {
             *j = jumped;
@@ -2955,7 +2955,7 @@ impl AppState {
             Some(e) => {
                 self.edit_marker = Some(e);
                 if let Some(idx) = self.document.index_of(e.step) {
-                    self.jump_marker(idx + 1);
+                    self.jump_to_edited(e.step, idx);
                 }
             }
         }
@@ -2968,6 +2968,72 @@ impl AppState {
     pub(crate) fn open_marker_group(&mut self) {
         let inside = crate::history_bar::initial_expanded(&self.document);
         self.timeline_expanded.extend(inside);
+    }
+
+    /// Setzt den Marker für das Bearbeiten von `step` an `idx`: hinter den Schritt. „Verschieben“
+    /// zeigt wie in Fusion die Körper davor und ihre Vorschau; dort geht der Marker danach vor den
+    /// Schritt. Vorher berechnet folgt der Schritt noch neu verteilten Körpern.
+    fn jump_to_edited(&mut self, step: FeatureId, idx: usize) {
+        self.jump_marker(idx + 1);
+        if self.is_move_step(step) {
+            self.jump_marker(idx);
+        }
+    }
+
+    /// Ist `id` ein Schritt „Verschieben“ von Körpern (alt oder neu)?
+    pub fn is_move_step(&self, id: FeatureId) -> bool {
+        self.document.feature(id).is_some_and(|f| {
+            matches!(
+                f.kind,
+                FeatureKind::Move { .. } | FeatureKind::MoveBodies(_)
+            )
+        })
+    }
+
+    /// Ändert den Schritt „Verschieben“ `id` auf `new` ([`Document::edit_move`]). Der Marker steht
+    /// danach hinter dem Schritt. Lässt er sich nicht berechnen, bleibt das Dokument unverändert.
+    pub(crate) fn update_move(
+        &mut self,
+        id: FeatureId,
+        new: planora_feature::BodyMove,
+        formulas: Formulas,
+        repicked: &[BodyRef],
+    ) -> Result<(), String> {
+        let before = self.document.snapshot();
+        let result = self.try_update_move(id, new, formulas, repicked);
+        if result.is_err() {
+            let _ = self.document.restore(before);
+        }
+        self.refresh_with(None, false);
+        match result {
+            Ok(()) => {
+                self.message = None;
+                Ok(())
+            }
+            Err(e) => self.fail(tr!("edit-rejected", error = e)),
+        }
+    }
+
+    fn try_update_move(
+        &mut self,
+        id: FeatureId,
+        new: planora_feature::BodyMove,
+        formulas: Formulas,
+        repicked: &[BodyRef],
+    ) -> Result<(), String> {
+        let doc = &mut self.document;
+        doc.edit_move(id, new, formulas, repicked)
+            .map_err(|e| e.to_string())?;
+        // Der Schritt liegt beim Bearbeiten hinter dem Marker: erst danach ist er berechnet.
+        if let Some(idx) = doc.index_of(id)
+            && doc.marker() <= idx
+        {
+            doc.set_marker(idx + 1).map_err(|e| e.to_string())?;
+        }
+        match doc.feature(id).map(|f| &f.status) {
+            Some(FeatureStatus::Error(e) | FeatureStatus::Skipped(e)) => Err(e.clone()),
+            _ => Ok(()),
+        }
     }
 
     /// Setzt den Marker auf `n` (sofern er nicht schon dort steht) und leitet die Körper neu ab.

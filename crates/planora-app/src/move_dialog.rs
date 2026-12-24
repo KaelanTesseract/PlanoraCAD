@@ -11,8 +11,8 @@
 use std::collections::BTreeMap;
 
 use planora_feature::{
-    BodyMove, BodyRef, DirRef, FeatureKind, FieldKey, Formulas, LineRef, Motion, ParamUnit,
-    SnapRef, Space, face_point_frame, snap_frame,
+    BodyMove, BodyRef, DirRef, FeatureId, FeatureKind, FieldKey, Formulas, LineRef, Motion,
+    ParamUnit, SnapRef, Space, face_point_frame, snap_frame,
 };
 use planora_i18n::tr;
 use planora_math::{DMat4, DVec3, Frame};
@@ -27,7 +27,7 @@ use crate::method_fields::number_value;
 use crate::move_triad::{MoveTriad, TriadGrip};
 use crate::msg::Msg;
 use crate::plane_dialog::{
-    PlaneClick, PlanePick, SlotKind, SlotValue, convert_raw, extra_choice, solids,
+    PlaneClick, PlanePick, SlotKind, SlotValue, convert_raw, extra_choice, is_later, solids,
 };
 use crate::sketch_triad::Triad;
 use crate::snap_pick::{SNAP_FILTER, SnapPick, snap_candidates};
@@ -215,11 +215,25 @@ pub enum MoveField {
     Copy,
 }
 
-/// Ein Zahlenfeld: Text und der gespeicherte Wert, aus dem er stammt.
+/// Ein Zahlenfeld: Text und der gespeicherte Wert samt Formel, aus denen er stammt.
 #[derive(Clone, Debug)]
 struct Number {
     text: String,
     value: f64,
+    formula: Option<String>,
+}
+
+/// Der bearbeitete Schritt, wie er beim Öffnen war.
+#[derive(Clone, Debug)]
+struct Editing {
+    id: FeatureId,
+    name: String,
+    /// Stand des Schritts: Hat er sich inzwischen geändert, wird nicht übernommen.
+    version: u64,
+    /// Gespeicherte freie Bewegung und ihre Matrix. Kommt nichts dazu, gilt wieder genau sie.
+    free: Option<(Motion, DMat4)>,
+    /// Ausdrücklich gewählte Körper; ihre gemerkte Kennung zählt nicht mehr.
+    repicked: Vec<BodyRef>,
 }
 
 /// Wer den Drehpunkt der freien Verschiebung gesetzt hat.
@@ -253,6 +267,8 @@ pub struct MovePreview {
 /// Offenes Fenster „Verschieben/Kopieren“.
 #[derive(Clone, Debug)]
 pub struct MoveDialog {
+    /// `None` beim Anlegen.
+    editing: Option<Editing>,
     object: MoveObject,
     bodies: Vec<BodyRef>,
     kind: MoveType,
@@ -326,11 +342,22 @@ impl MoveDialog {
     }
 
     fn with(state: &AppState, bodies: Vec<BodyRef>, pasted: bool) -> MoveDialog {
-        let mut d = MoveDialog {
+        let mut d = MoveDialog::empty(state.move_memory);
+        d.bodies = bodies;
+        d.pasted = pasted;
+        d.place_pivot(state);
+        d.advance();
+        d
+    }
+
+    /// Fenster ohne Körper und Bewegung mit Typ und Richtung aus `memory`.
+    fn empty(memory: MoveMemory) -> MoveDialog {
+        MoveDialog {
+            editing: None,
             object: MoveObject::Bodies,
-            bodies,
-            kind: state.move_memory.kind,
-            direction: state.move_memory.direction,
+            bodies: Vec::new(),
+            kind: memory.kind,
+            direction: memory.direction,
             space: Space::Design,
             dir: None,
             axis: None,
@@ -343,14 +370,138 @@ impl MoveDialog {
             grip: TriadGrip::default(),
             before_drag: None,
             copy: false,
-            pasted,
+            pasted: false,
             active: MoveSlot::Bodies,
             error: None,
             previewed: None,
+        }
+    }
+
+    /// Fenster „Bearbeiten“ für den Schritt „Verschieben“ `id` (alt oder neu); `None` für andere
+    /// Schritte. Die Ansicht muss den Stand direkt vor dem Schritt zeigen
+    /// ([`AppState::begin_edit_marker`]). Bei der freien Verschiebung stehen die Felder auf 0,
+    /// Neues kommt zur gespeicherten Lage dazu (O11).
+    pub fn edit(state: &AppState, id: FeatureId) -> Option<MoveDialog> {
+        let f = state.document.feature(id)?;
+        let (bodies, motion) = match &f.kind {
+            FeatureKind::MoveBodies(m) => (m.bodies.clone(), m.motion.clone()),
+            FeatureKind::Move { body, delta } => {
+                let motion = Motion::Translate {
+                    space: Space::Component,
+                    delta: *delta,
+                };
+                (vec![*body], motion)
+            }
+            _ => return None,
         };
+        let mut d = MoveDialog::empty(MoveMemory::default());
+        d.bodies = bodies;
+        d.editing = Some(Editing {
+            id,
+            name: f.name.clone(),
+            version: f.version(),
+            free: None,
+            repicked: Vec::new(),
+        });
+        d.load_motion(state, motion, f.formulas());
         d.place_pivot(state);
+        if let Some((_, matrix)) = d.editing.as_ref().and_then(|e| e.free.as_ref()) {
+            // Der Drehpunkt liegt an der bewegten Ecke.
+            d.triad.triad.origin = matrix.transform_point3(d.triad.triad.origin);
+            d.triad.done = *matrix;
+        }
         d.advance();
-        d
+        if let Some(slot) = d.lost_slot(state).map(|(slot, _)| slot) {
+            d.active = slot;
+        }
+        Some(d)
+    }
+
+    /// Füllt Typ, Bezüge und Zahlen aus der gespeicherten Bewegung.
+    fn load_motion(&mut self, state: &AppState, motion: Motion, formulas: &Formulas) {
+        use FieldKey::{Abstand, Winkel, X, Y, Z};
+        let xyz = |p: DVec3| vec![(X, p.x), (Y, p.y), (Z, p.z)];
+        let mut numbers = Vec::new();
+        self.kind = match motion {
+            Motion::Free {
+                rotation,
+                translation,
+            } => {
+                let matrix = Motion::Free {
+                    rotation,
+                    translation,
+                }
+                .matrix(&state.document, &[], &state.kernel.tolerance)
+                .unwrap_or(DMat4::IDENTITY);
+                if let Some(e) = &mut self.editing {
+                    e.free = Some((motion, matrix));
+                }
+                MoveType::Free
+            }
+            Motion::Translate { space, delta } => {
+                self.direction = match space {
+                    Space::Component => MoveDirection::Component,
+                    Space::Design => MoveDirection::Design,
+                };
+                numbers = xyz(delta);
+                MoveType::Translate
+            }
+            Motion::Along { dir, distance } => {
+                self.direction = MoveDirection::Pick;
+                self.dir = Some(dir);
+                numbers = vec![(Abstand, distance)];
+                MoveType::Translate
+            }
+            Motion::Rotate { axis, angle_deg } => {
+                self.axis = Some(axis);
+                numbers = vec![(Winkel, angle_deg)];
+                MoveType::Rotate
+            }
+            Motion::PointToPoint { from, to } => {
+                self.from = Some(from);
+                self.to = Some(to);
+                MoveType::PointToPoint
+            }
+            Motion::PointToPosition {
+                point,
+                space,
+                position,
+            } => {
+                self.point = Some(point);
+                self.space = space;
+                numbers = xyz(position);
+                MoveType::PointToPosition
+            }
+        };
+        let scope = state.document.param_scope();
+        for (key, value) in numbers {
+            let formula = formulas.get(&key).cloned();
+            let text = stored_text(value, formula.as_deref(), unit_of(key), &scope);
+            let number = Number {
+                text,
+                value,
+                formula,
+            };
+            self.numbers.insert(key, number);
+        }
+    }
+
+    /// Der bearbeitete Schritt (`None` beim Anlegen).
+    pub fn editing(&self) -> Option<FeatureId> {
+        self.editing.as_ref().map(|e| e.id)
+    }
+
+    /// Titel des Fensters.
+    pub fn title(&self) -> String {
+        match &self.editing {
+            Some(e) => tr!("edit-title", name = e.name.as_str()),
+            None => Action::MoveCopy.label(),
+        }
+    }
+
+    /// Steht „Objekt verschieben“ fest? Beim Bearbeiten (O11).
+    pub fn object_locked(&self) -> bool {
+        self.editing.is_some()
     }
 
     /// Die gewählten Körper in der Reihenfolge der Auswahl.
@@ -419,7 +570,7 @@ impl MoveDialog {
 
     /// Schaltet „Kopie erstellen“; gesperrt ohne Wirkung.
     pub fn set_copy(&mut self, copy: bool) {
-        if !self.copy_locked() {
+        if self.editing.is_none() && !self.copy_locked() {
             self.copy = copy;
         }
     }
@@ -475,7 +626,9 @@ impl MoveDialog {
                 }
             }
         }
-        out.push(MoveField::Copy);
+        if self.editing.is_none() {
+            out.push(MoveField::Copy);
+        }
         out
     }
 
@@ -499,7 +652,12 @@ impl MoveDialog {
 
     fn set_number(&mut self, state: &AppState, key: FieldKey, value: f64) {
         let text = stored_text(value, None, unit_of(key), &state.document.param_scope());
-        self.numbers.insert(key, Number { text, value });
+        let number = Number {
+            text,
+            value,
+            formula: None,
+        };
+        self.numbers.insert(key, number);
     }
 
     /// Das Zahlenfeld `key`; noch unberührt steht es auf 0. Zu einem gewählten Punkt gehört immer
@@ -513,11 +671,13 @@ impl MoveDialog {
             return Number {
                 text: String::new(),
                 value: 0.0,
+                formula: None,
             };
         }
         self.numbers.get(&key).cloned().unwrap_or_else(|| Number {
             text: stored_text(0.0, None, unit_of(key), &state.document.param_scope()),
             value: 0.0,
+            formula: None,
         })
     }
 
@@ -596,10 +756,14 @@ impl MoveDialog {
     }
 
     /// Stellt die Triade auf `frame`: Die Körper bleiben stehen, die Felder beginnen bei 0 (O10).
+    /// Ist ein Feld gerade ungültig, zählt noch keines; dann bleiben alle stehen und gelten ab
+    /// der neuen Stelle.
     fn set_pivot(&mut self, state: &AppState, frame: &Frame) {
         self.follow_fields(state);
         self.triad.place(frame);
-        self.numbers.clear();
+        if self.free_motion(state).is_ok() {
+            self.numbers.clear();
+        }
         self.pivot_from = PivotOrigin::Chosen;
     }
 
@@ -607,7 +771,8 @@ impl MoveDialog {
     fn value(&self, state: &AppState, key: FieldKey) -> Result<(f64, Option<String>), Msg> {
         let n = self.number(state, key);
         let label = self.number_label(key);
-        number_value(state, &n.text, (n.value, None), unit_of(key), &label)
+        let stored = (n.value, n.formula.as_deref());
+        number_value(state, &n.text, stored, unit_of(key), &label)
     }
 
     /// Bewegung aus den Feldern der freien Verschiebung, entlang der Triade (O6).
@@ -627,12 +792,22 @@ impl MoveDialog {
     }
 
     /// Nimmt den Körper `body` in die Auswahl oder, wenn er schon darin ist, heraus.
+    /// Beim Bearbeiten macht der Klick auf einen verlorenen Körper ihn zur ausdrücklichen Wahl,
+    /// und verschwundene fallen weg.
     fn toggle_body(&mut self, state: &AppState, body: BodyRef) {
+        let lost = self.body_lost(state, body);
+        self.bodies.retain(|b| state.body_index(*b).is_some());
         match self.bodies.iter().position(|b| *b == body) {
+            Some(_) if lost => {}
             Some(i) => {
                 self.bodies.remove(i);
             }
             None => self.bodies.push(body),
+        }
+        if let Some(e) = &mut self.editing
+            && self.bodies.contains(&body)
+        {
+            e.repicked.push(body);
         }
         self.place_pivot(state);
         self.error = None;
@@ -697,6 +872,9 @@ impl MoveDialog {
             }
             MoveSlot::Direction => {
                 let value = convert_raw(state, SlotKind::Direction, click, &|_| Ok(()))?;
+                if let Some(dir) = direction(value.clone()) {
+                    self.check_earlier(state, Motion::Along { dir, distance: 0.0 })?;
+                }
                 self.take_value(value);
                 Ok(())
             }
@@ -708,6 +886,11 @@ impl MoveDialog {
                 let value = convert_raw(state, kind, click, &|_| Ok(()))?;
                 // Ein Torus hat im Modell keine Achse ([`LineRef::resolve`]).
                 let axis = line(value).ok_or_else(|| wrong(self.active))?;
+                let turn = Motion::Rotate {
+                    axis: axis.clone(),
+                    angle_deg: 0.0,
+                };
+                self.check_earlier(state, turn)?;
                 axis.resolve(&state.document, &solids(state), &state.kernel.tolerance)
                     .map_err(|e| Msg::Raw(e.to_string()))?;
                 self.take_axis(axis);
@@ -724,6 +907,15 @@ impl MoveDialog {
                 self.snap(state, hit.snap, hit.moved)
             }
         }
+    }
+
+    /// Beim Bearbeiten zählt nur, was im Verlauf vor dem Schritt steht.
+    fn check_earlier(&self, state: &AppState, motion: Motion) -> Result<(), Msg> {
+        let deps = motion.dependencies();
+        if deps.iter().any(|id| is_later(state, self.editing(), *id)) {
+            return Err(crate::msg!("move-later-geometry"));
+        }
+        Ok(())
     }
 
     fn take_axis(&mut self, axis: LineRef) {
@@ -814,6 +1006,11 @@ impl MoveDialog {
             MoveType::Free => {
                 // Der Schritt speichert eine Matrix, keine Formeln (V6).
                 let total = self.free_motion(state)? * self.triad.done;
+                if let Some((stored, matrix)) = self.editing.as_ref().and_then(|e| e.free.as_ref())
+                    && total.abs_diff_eq(*matrix, NO_MOTION)
+                {
+                    return Ok((stored.clone(), formulas));
+                }
                 let (_, rotation, translation) = total.to_scale_rotation_translation();
                 Motion::Free {
                     rotation: rotation.normalize(),
@@ -854,10 +1051,67 @@ impl MoveDialog {
 
     /// Die Bewegung der Körper als Matrix, rein berechnet (das Dokument bleibt unverändert).
     pub fn preview(&self, state: &AppState) -> Result<DMat4, Msg> {
+        if let Some(b) = self.bodies.iter().find(|b| self.body_lost(state, **b)) {
+            return Err(crate::msg!(
+                "move-error-body-missing",
+                name = state.body_ref_name(*b)
+            ));
+        }
         let (motion, _) = self.motion(state)?;
         motion
             .matrix(&state.document, &solids(state), &state.kernel.tolerance)
-            .map_err(|e| Msg::Raw(e.to_string()))
+            .map_err(|e| match self.lost_slot(state) {
+                Some((slot, error)) => crate::msg!(
+                    "move-reference-lost",
+                    what = slot.label(),
+                    error = error.text()
+                ),
+                None => Msg::Raw(e.to_string()),
+            })
+    }
+
+    /// Meint der Bezug `body` keinen Körper mehr? Beim Bearbeiten auch dann, wenn an seinem Platz
+    /// inzwischen ein anderer liegt als bei der letzten Berechnung des Schritts.
+    fn body_lost(&self, state: &AppState, body: BodyRef) -> bool {
+        let other = |e: &Editing| {
+            let doc = &state.document;
+            let known = doc.remembered_body_key(e.id, body);
+            !e.repicked.contains(&body) && known.is_some_and(|k| k != doc.body_key(body))
+        };
+        state.body_index(body).is_none() || self.editing.as_ref().is_some_and(other)
+    }
+
+    /// Das erste gefüllte Bezugsfeld des Typs, dessen Bezug sich nicht (mehr) bestimmen lässt, und
+    /// der Grund.
+    fn lost_slot(&self, state: &AppState) -> Option<(MoveSlot, Msg)> {
+        let tol = &state.kernel.tolerance;
+        self.fields().into_iter().find_map(|f| {
+            let MoveField::Slot(slot) = f else {
+                return None;
+            };
+            let motion = match slot {
+                MoveSlot::Direction => Motion::Along {
+                    dir: self.dir.clone()?,
+                    distance: 0.0,
+                },
+                MoveSlot::Axis => Motion::Rotate {
+                    axis: self.axis.clone()?,
+                    angle_deg: 0.0,
+                },
+                MoveSlot::From | MoveSlot::To | MoveSlot::Point => {
+                    let snap = match slot {
+                        MoveSlot::From => &self.from,
+                        MoveSlot::To => &self.to,
+                        _ => &self.point,
+                    };
+                    let error = frame_at(state, snap.as_ref()?).err()?;
+                    return Some((slot, error));
+                }
+                MoveSlot::Bodies | MoveSlot::Pivot => return None,
+            };
+            let error = motion.matrix(&state.document, &solids(state), tol).err()?;
+            Some((slot, Msg::Raw(error.to_string())))
+        })
     }
 
     /// Geht „OK“ mit der Bewegung `matrix`? Ohne Bewegung nur mit „Kopie erstellen“ oder nach
@@ -866,17 +1120,43 @@ impl MoveDialog {
         !self.bodies.is_empty() && (self.copy || self.pasted || moves(matrix))
     }
 
-    /// Geht „OK“?
+    /// Geht „OK“? Beim Bearbeiten auch, wenn alles bleibt, wie es war.
     pub fn ready(&self, state: &AppState) -> bool {
-        self.preview(state).is_ok_and(|m| self.accepts(&m))
+        self.preview(state)
+            .is_ok_and(|m| self.accepts(&m) || self.unchanged(state))
+    }
+
+    /// Ergäbe „OK“ beim Bearbeiten genau den Schritt, den es schon gibt?
+    fn unchanged(&self, state: &AppState) -> bool {
+        let Some(e) = &self.editing else {
+            return false;
+        };
+        let doc = &state.document;
+        let renewed = |b: &BodyRef| {
+            let known = doc.remembered_body_key(e.id, *b);
+            known.is_some_and(|k| k != doc.body_key(*b))
+        };
+        let (Some(f), Ok((motion, formulas))) = (doc.feature(e.id), self.motion(state)) else {
+            return false;
+        };
+        let bodies = self.bodies.clone();
+        !self.bodies.iter().any(renewed)
+            && formulas == *f.formulas()
+            && doc
+                .edited_move_kind(e.id, BodyMove { bodies, motion })
+                .is_ok_and(|kind| kind == f.kind)
     }
 
     /// „OK“: Kopierschritt (mit „Kopie erstellen“) und Verschiebeschritt (nur bei einer
     /// Bewegung), zusammen ein Rückgängig-Schritt. Geht etwas schief, bleibt das Dokument
-    /// unverändert und die Meldung steht im Fenster. Liefert die Körper danach.
+    /// unverändert und die Meldung steht im Fenster. Liefert die Körper danach. Beim Bearbeiten
+    /// ändert es den Schritt an seiner Stelle, ebenfalls als ein Rückgängig-Schritt.
     pub fn ok(&mut self, state: &mut AppState) -> Result<Vec<BodyRef>, String> {
-        state.move_memory = self.memory();
-        let result = self.ok_msg(state);
+        self.remember(state);
+        let result = match self.editing.clone() {
+            Some(e) => self.ok_edit(state, &e),
+            None => self.ok_msg(state),
+        };
         if let Err(e) = &result {
             state.message = Some(e.text());
             self.error = Some(e.clone());
@@ -902,19 +1182,52 @@ impl MoveDialog {
             .map_err(Msg::Raw)
     }
 
-    fn memory(&self) -> MoveMemory {
-        MoveMemory {
-            kind: self.kind,
-            direction: self.direction,
+    fn ok_edit(&self, state: &mut AppState, editing: &Editing) -> Result<Vec<BodyRef>, Msg> {
+        let id = editing.id;
+        let current = state.document.feature(id).map(|f| f.version());
+        if current != Some(editing.version) {
+            return Err(crate::msg!("move-edit-stale"));
+        }
+        if self.bodies.is_empty() {
+            return Err(crate::msg!("move-error-no-body"));
+        }
+        let matrix = self.preview(state)?;
+        if !self.unchanged(state) {
+            if !moves(&matrix) {
+                return Err(crate::msg!("move-no-motion"));
+            }
+            let (motion, formulas) = self.motion(state)?;
+            let bodies = self.bodies.clone();
+            state
+                .update_move(id, BodyMove { bodies, motion }, formulas, &editing.repicked)
+                .map_err(Msg::Raw)?;
+        }
+        // Übernommen: Der Marker der Bearbeitung kehrt zurück.
+        state.end_edit_of(id);
+        let result = |index| BodyRef { feature: id, index };
+        Ok((0..self.bodies.len()).map(result).collect())
+    }
+
+    /// Merkt Typ und Richtung für den nächsten Aufruf; ein bearbeiteter Schritt ändert sie nicht.
+    fn remember(&self, state: &mut AppState) {
+        if self.editing.is_none() {
+            state.move_memory = MoveMemory {
+                kind: self.kind,
+                direction: self.direction,
+            };
         }
     }
 
     /// Holt einen Klick ab, gibt Filter und Vorschau an Ansicht und Browser und liefert die
     /// Bewegung (oder warum es keine gibt).
     pub fn sync(&mut self, state: &mut AppState) -> Result<DMat4, Msg> {
-        state.move_memory = self.memory();
-        // Ein Körper, den es nicht mehr gibt, fällt aus der Auswahl.
-        self.bodies.retain(|b| state.body_index(*b).is_some());
+        self.remember(state);
+        state.construct_editing = self.editing();
+        // Ein Körper, den es nicht mehr gibt, fällt aus der Auswahl. Beim Bearbeiten bleibt er
+        // stehen und sperrt „OK“: Der Schritt soll ihn nicht still verlieren.
+        if self.editing.is_none() {
+            self.bodies.retain(|b| state.body_index(*b).is_some());
+        }
         self.place_pivot(state);
         let mut pick = state.snap_pick.take().unwrap_or_default();
         if let Some(hit) = pick.clicked.take()
@@ -1030,8 +1343,9 @@ impl MoveDialog {
         let _ = self.sync(state);
         let mut open = true;
         let (mut ok, mut cancel, mut escape) = (false, false, false);
-        Dialog::new(Action::MoveCopy.label(), DialogSize::Normal)
+        Dialog::new(self.title(), DialogSize::Normal)
             .dock_key("move_bodies")
+            // Eine Kennung für Anlegen und Bearbeiten: Das Fenster öffnet dort, wo es zuletzt stand.
             .id(egui::Id::unique("move_dialog"))
             .open(&mut open)
             .show(ctx, |ui| {
@@ -1067,7 +1381,8 @@ impl MoveDialog {
         let keep = if ok {
             self.ok(state).is_err()
         } else {
-            open && !cancel
+            let editing = self.editing();
+            open && !cancel && editing.is_none_or(|id| state.document.feature(id).is_some())
         };
         if !keep {
             MoveDialog::finish(state);
@@ -1132,6 +1447,10 @@ impl MoveDialog {
 
     fn object_row(&mut self, ui: &mut egui::Ui) {
         ui.label(tr!("move-object"));
+        if self.object_locked() {
+            ui.label(self.object.label());
+            return;
+        }
         egui::ComboBox::from_id_salt("move-object")
             .selected_text(self.object.label())
             .show_ui(ui, |ui| {

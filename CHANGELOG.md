@@ -2,6 +2,27 @@
 
 Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht oben.
 
+## 0.0.2-dev.10
+
+**Wichtig vor dem Update:** Diese Version liest und schreibt Dateien bis Dateiformat 44, die Version 0.0.2-dev.9 nur bis Format 43. Sobald du in einem Dokument Körper mit den neuen Befehlen verschiebst, kopierst oder entfernst, lässt sich diese Datei in älteren Versionen nicht mehr öffnen. Dateien ohne diese Schritte bleiben im alten Format. Sichere wichtige Projekte vor dem Update.
+
+### Neu
+
+- Verschieben/Kopieren (Taste M): Du kannst jetzt einen oder mehrere Körper auf einmal bewegen und drehen und siehst die neue Lage sofort. Zieh an den Griffen, tippe Abstände und Winkel ein, dreh um eine Achse oder setz einen Punkt genau auf einen anderen. Mit „Kopie erstellen“ bleibt das Original stehen.
+- Körper kopieren und einfügen: Strg+C merkt sich die gewählten Körper, Strg+V legt Kopien an, die du gleich an ihren Platz ziehen kannst. So baust du ein Teil einmal und benutzt es mehrfach.
+- „Entfernen“ nimmt einen Körper weg, den du nicht mehr brauchst, ohne die Schritte davor zu löschen.
+- Ein Verschieben lässt sich später ändern: Doppelklick auf den Schritt in der Zeitleiste öffnet das Fenster mit seinen Werten, auch bei Dokumenten aus älteren Versionen. Körper, Typ und Werte sind änderbar; spätere Schritte wie Rundungen bleiben an ihrem Körper.
+
+### Geändert
+
+- „Verschieben/Kopieren“ ist im Markierungsmenü jetzt auch im Modell frei.
+- „In Browser suchen“ und „In Fenster suchen“ finden jetzt auch Körper aus Schritten, die mehrere Körper haben. Die Suche an einem Schritt zeigt immer dessen eigene Körper in ihrem letzten Stand, nicht mehr einen anderen Körper, der davon abhängt.
+
+### Hinweise
+
+- Neue Tasten im Modell: M, Strg+C und Strg+V. Du kannst sie wie alle anderen in „Datei → Einstellungen …“ ändern.
+- Bekannte Grenzen: Netz-Körper lassen sich mit den neuen Befehlen nicht bewegen, nur im Eigenschaftenfenster. Analysen sind ausgeblendet, solange die Vorschau läuft. „Drücken/Ziehen“ und „Bohrung“ sind im Markierungsmenü weiter grau.
+
 ## 0.0.2-dev.9
 
 **Wichtig vor dem Update:** Diese Version liest und schreibt Dateien bis Dateiformat 43, die Version 0.0.2-dev.8 nur bis Format 36. Sobald du in einem Dokument etwas Neues benutzt (siehe „Hinweise“), lässt sich diese Datei in 0.0.2-dev.8 nicht mehr öffnen. Dateien ohne neue Funktionen bleiben im alten Format. Sichere wichtige Projekte vor dem Update.

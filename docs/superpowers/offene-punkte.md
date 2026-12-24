@@ -5006,7 +5006,7 @@ Kennzeichnung je Punkt: „gemessen, Quelle: Fusion-Messung 2026-12-21“ oder �
 
 ### Abschluss Etappe 3 (Task 16): Lücken gegen Fusion in einem Blick
 - **Haken „Komponenten“ fehlt** in „Nach Name wählen“ (gemessen, Quelle: Fusion-Messung 2026-12-21: dort ist „Komponenten“ an, „Körper“ aus). Komponenten gibt es hier erst mit TP 17/18; „Körper“ ist darum von Anfang an gesetzt (siehe „Nach Name wählen“).
-- **Graue Plätze im Rad:** „Drücken/Ziehen“, „Bohrung“ und „Verschieben/Kopieren“ stehen im Modell grau, bis es die Befehle gibt (TP 9, TP 11); „Verschieben/Kopieren“ ist in der Skizze das vorhandene Skizzenwerkzeug und dort frei. Die Plätze bleiben wie in Fusion belegt (gemessen, Quelle: Fusion-Messung 2026-12-21).
+- **Graue Plätze im Rad:** „Drücken/Ziehen“ und „Bohrung“ stehen im Modell grau, bis es die Befehle gibt (TP 11). „Verschieben/Kopieren“ ist seit TP 9 Etappe 1 auch im Modell frei; in der Skizze ist es das Skizzenwerkzeug. Die Plätze bleiben wie in Fusion belegt (gemessen, Quelle: Fusion-Messung 2026-12-21).
 - **Einzelne Profile** gibt es als Auswahlart noch nicht (seit Etappe 1, „Objektart fehlt“). Sie bleiben in der Profilwahl der Fenster klickbar; sonst steht für sie die Skizze, und die Menüs „In Browser/Fenster/Zeitachse suchen“ nehmen die Skizze als Ziel (nicht gemessen, Prüfpunkt Handtest).
 - **Stellen mit [Abgleich] (Spec) sind nicht gegen Fusion geprüft:** Rechtsklick auf leerem Grund lässt die Auswahl stehen; Anheften und Lösen in der Befehlsbox; die Feldnamen der Auswahlwerkzeuge („Umgrenzung“, „Ausgangsfläche“, „Aktualisieren“ u. a.); Lage und Vorgaben der Begrenzungsform in „Nach Begrenzung auswählen“. Alle: nicht gemessen, Prüfpunkt Handtest.
 - **„In Zeitachse suchen“ mit sehr vielen gewählten Körpern dauert lange:** Die Ausführung braucht bei etwa 1000 gewählten Körpern rund 10 s. Es ist ein einmaliger Befehl, keine Rechnung je Bild. Die Sperre im Menü ist schnell, seit sie über `has_timeline_step` entscheidet. Kein Umbau vorgesehen (nicht gemessen, Prüfpunkt Handtest).
@@ -5068,3 +5068,22 @@ Stand: 2026-12-22. Spec: `specs/2026-12-22-tp7-achsstrecken-design.md`. Die Stre
 - **Jede Modelländerung an der Freiformplatte hält das Fenster rund 1 s an (Nachtest):** OK bei „Achse lotrecht an Punkt“ 1,2 s, „Punkt an Scheitelpunkt“ 1,0 s, Rückgängig und Wiederholen je 1,0 s. Es hängt nicht an der Achse; Ursache nicht untersucht. Die Vorschau je Klick braucht noch 0,25 s, der Großteil davon ist vermutlich der Prüfpunkt des Flächenverweises (`FaceRef::from_face`).
 - **Klick auf den Lochrand (Handtest, schon vorher so):** „Achse lotrecht an Punkt“ meldet „Der Punkt liegt nicht auf der Fläche“, obwohl die Fläche markiert ist (vermutlich trifft der Klick das Sehnennetz knapp innerhalb des Lochs).
 - **Verdeckte Skizzenlinie (Handtest, schon vorher so):** Bei „Auf Fläche projizieren“ fängt eine Linie einer früheren Skizze hinter der Fläche den Klick auf die Fläche ab.
+
+## TP 9 Etappe 1 – Verschieben/Kopieren, Entfernen, Kopieren/Einfügen (2026-12-24, Zweig `feature/tp9-verschieben`)
+
+### Bewusste Abweichungen und Grenzen
+- **Analysen sind während der Vorschau ausgeblendet** (Zebra, Krümmung u. a.). Grund: Die Vorschau ist nur eine Matrix beim Zeichnen; die Analyse gehört zum alten Ort und stünde falsch.
+- **Eine von mehreren Kopien löschen** legt „Körper entfernen“ an, statt den Kopierschritt zu löschen (Abweichung von E4). Grund: Sonst verschwänden die anderen Kopien mit, und Plätze und Kennungen blieben nicht fest. Ist es die einzige Kopie, wird der Schritt gelöscht.
+- **Drehpunkt nach dem Abwählen des ersten Körpers:** Hat sich noch nichts bewegt, geht der Drehpunkt zum neuen ersten Körper; ist schon bewegt oder der Drehpunkt selbst gesetzt, bleibt er. Grund: Eine begonnene Bewegung darf nicht springen. Nicht gemessen, Prüfpunkt Handtest.
+- **6-Pixel-Stufe beim Ziehen** wird quer zur Ansicht am Ursprung der Triade gemessen. Grund: einfach und ruhig beim Ziehen. Stark verkürzte Pfeile können darum feinere Stufen zeigen.
+- **Griffe greifen nicht, solange „Drehpunkt festlegen“ läuft.** Grund: Sonst wären Punkte unter der Triade nicht wählbar.
+- **Kopien von Kopien:** Die Rolle einer Flächenmarke in einem Maßbezug ist auf 64 Zeichen begrenzt (`MAX_ROLE_CHARS`, `dimensions.rs:36`); jede Kopie verlängert sie. Bei sehr tiefen Ketten passt ein Maß in der Zeichnung nicht mehr. Grund: Schutz vor überlangen Einträgen in der Datei; im Alltag nicht zu erwarten.
+- **Netz-Körper** werden von „Verschieben/Kopieren“, Strg+C/Strg+V und „Entfernen“ nicht unterstützt. Grund: Sie haben eine eigene Lage am Schritt (Eigenschaftenfenster) und keine exakten Flächen.
+- **„Suchen“ an einem Schritt** nimmt immer das Ende seiner eigenen Körper, nicht mehr teils einen abhängigen Körper. Grund: eindeutiges Ziel auch bei Schritten mit mehreren Körpern.
+
+### Bearbeiten (Task 8)
+- **Marker steht vor dem Schritt**, nicht wie bei anderen Features dahinter. Grund: Die Ansicht zeigt den Eingang, das Fenster die Bewegung als Vorschau; so sind auch nur Körper und Bezüge wählbar, die es vor dem Schritt gibt. Nicht gemessen.
+- **Freie Verschiebung:** Eingaben kommen zur alten Lage dazu (O11, gemessen). Der Drehpunkt sitzt an der kleinsten Ecke des bewegten ersten Körpers, mit den Weltachsen; nicht gemessen, Prüfpunkt Handtest.
+- **Nach OK ist nichts gewählt**; nicht gemessen, Prüfpunkt Handtest.
+- **Geänderte Auswahl:** Spätere Schritte folgen dem Körper, nicht dem Platz (`Document::edit_move`). Ein herausgenommener Körper gilt für sie im Stand vor dem Verschieben.
+- **Altes `Move`** bleibt in der Datei, solange die neue Eingabe hineinpasst (ein Körper, nur Verschiebung in X, Y, Z). Erst eine andere Bewegung oder mehrere Körper machen daraus an derselben Stelle einen neuen Schritt (Format 44). Grund: Alte Dateien bleiben in alten Versionen lesbar.

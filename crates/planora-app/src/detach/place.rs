@@ -37,7 +37,6 @@ pub const DIALOG_KEYS: &[&str] = &[
     "edit_extrude",
     "edit_revolve",
     "edit_boolean",
-    "edit_move",
     "edit_fillet",
     "edit_chamfer",
     "edit_feature",

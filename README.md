@@ -68,6 +68,7 @@ PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstr
 - Extrudieren (Taste E) wie in Fusion: Start (Profilebene, Versatz oder Objekt), Richtung (eine Seite, zwei Seiten, symmetrisch) und Grenztyp (Abstand, Auf Objekt, Alle), je Seite mit eigenem Konuswinkel. Außer Skizzenprofilen gehen ebene Flächen und bei der dünnen Extrusion auch offene Kurven. Als Operation wählst du Verbinden, Ausschneiden, Schnittmenge oder Neuer Körper; die Länge ziehst du an einem Pfeil in der Ansicht, die Vorschau zeigt das Ergebnis.
 - Drehen wie in Fusion: Die Achse ist eine Skizzenlinie, eine Körperkante, eine Ursprungsachse, eine Konstruktionsachse oder eine runde Fläche. Der Typ ist Vollständig, Teilweise (mit Winkel) oder Auf Objekt, dazu Richtung und Operation wie beim Extrudieren. Profile mit Löchern geben Körper mit Hohlraum; den Winkel ziehst du an einem Griff. Dazu gibt es Quader, Zylinder, Kugel und Kegel.
 - Körper kombinieren: vereinigen, voneinander abziehen oder nur die Überschneidung behalten.
+- Körper verschieben, drehen und kopieren (Taste M, oder Strg+C und Strg+V) sowie entfernen; der Schritt lässt sich später mit Doppelklick ändern.
 - Kanten runden oder abschrägen.
 - Parameter mit Formeln: Maße bekommen einen Namen, etwa „Breite = 40“, und andere Maße rechnen damit.
 - Hilfsebenen für Skizzen an jeder Stelle des Bauteils.

@@ -50,7 +50,6 @@ const COMMAND_WINDOWS: &[&str] = &[
     "edit_extrude",
     "edit_revolve",
     "edit_boolean",
-    "edit_move",
     "edit_fillet",
     "edit_chamfer",
     "edit_feature",
@@ -504,14 +503,22 @@ fn every_command_window_reports() {
         cancel_leaves_nothing(&mut rig, key, before);
         opened.push(key);
     }
-    // Bearbeiten: Quader, Zylinder, Kugel, Kegel (über ihr Fenster angelegt) und Extrusion.
+    // Bearbeiten: Quader, Zylinder, Kugel, Kegel (über ihr Fenster angelegt), Extrusion und
+    // Verschieben.
     let (w, sk) = model_ws();
     let mut rig = Rig::new(w);
     let e = rig.st().extrude_sketch(sk, 0, 5.0).unwrap();
+    let delta = DVec3::new(3.0, 0.0, 0.0);
+    rig.st().move_body(0, delta).unwrap();
     rig.app.ws_mut().observe_history(false);
     let mut edits = vec![
         (rig.st().document.features()[0].id, "edit_box"),
         (e, "edit_extrude"),
+        // „Verschieben“ hat zum Bearbeiten dasselbe Fenster wie zum Anlegen.
+        (
+            rig.st().document.features().last().unwrap().id,
+            "move_bodies",
+        ),
     ];
     for (a, key) in [
         (Action::CreateCylinder, "edit_cylinder"),
@@ -532,7 +539,7 @@ fn every_command_window_reports() {
         opened.push(key);
     }
     // Nur über den Rahmen geprüft (oben), weil ihr Öffnen hier viel Aufbau bräuchte: Bearbeiten
-    // von Drehung, Kombinieren, Verschieben, Verrunden, Fase und den übrigen Features sowie die
+    // von Drehung, Kombinieren, Verrunden, Fase und den übrigen Features sowie die
     // Dialoge der Plug-ins. Sie gehen durch denselben Rahmen und dieselbe Enter-/Esc-Stelle.
     let rest: Vec<&str> = COMMAND_WINDOWS
         .iter()
@@ -544,7 +551,6 @@ fn every_command_window_reports() {
         [
             "edit_revolve",
             "edit_boolean",
-            "edit_move",
             "edit_fillet",
             "edit_chamfer",
             "edit_feature",

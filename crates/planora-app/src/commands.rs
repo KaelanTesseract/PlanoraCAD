@@ -939,6 +939,9 @@ fn toggle_visibility(state: &mut AppState) {
 
 /// Körper kopieren, einfügen oder entfernen (TP 9); geht es nicht, steht der Grund als Hinweis da.
 fn body_action(ws: &mut Workspace, a: Action) {
+    if a == Action::RemoveBody {
+        ws.active_tab_mut().cancel_move_edit();
+    }
     let ready = crate::command_catalog::availability(ws, a);
     let state = &mut ws.active_tab_mut().state;
     if let Err(why) = ready {
@@ -1036,7 +1039,10 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
             .ucs_dialog
             .as_ref()
             .is_some_and(|d| d.editing().is_none()),
-        Action::MoveCopy => tab.state.move_dialog.is_some(),
+        Action::MoveCopy => {
+            let dialog = tab.state.move_dialog.as_ref();
+            dialog.is_some_and(|d| d.editing().is_none())
+        }
         Action::CreateSketch => matches!(
             tab.state.pending_pick,
             Some(crate::state::PendingPick::NewSketch)
