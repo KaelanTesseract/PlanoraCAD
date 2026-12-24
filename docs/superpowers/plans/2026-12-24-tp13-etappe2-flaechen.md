@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** zur Freigabe durch Dennis. Bis dahin entsteht kein Produktcode.
+**Status:** am 2026-12-24 von Dennis freigegeben, mit den vier Abweichungen unten.
 
 **Goal:** Q öffnet „Drücken/Ziehen“; Flächen lassen sich versetzen, ersetzen und verschieben wie in Autodesk Fusion, jeweils als bearbeitbarer Schritt in der Zeitleiste.
 
