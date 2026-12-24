@@ -1,7 +1,7 @@
 //! Boolesche Operationen (Vereinigen, Abziehen, Schneiden) für Körper mit analytischen Flächen.
 
 mod breaks;
-mod budget;
+pub(crate) mod budget;
 mod classify;
 mod compare;
 mod contact;
@@ -23,6 +23,7 @@ mod split;
 mod surfsurf;
 pub(crate) mod uv;
 
+pub(crate) use breaks::bbox as face_box;
 pub use budget::{
     CancelAtCheckGuard, MAX_FREEFORM_EVALUATIONS, cancel_at_check_for_tests, cancelled,
     checks_for_tests, too_expensive,
@@ -31,12 +32,14 @@ pub use classify::{
     Class, Location, classify_region, edge_probe_point, face_probe_point, solid_contains,
     solid_faces,
 };
+pub(crate) use classify::{Prefilter, interior_point, solid_contains_in};
 pub use compare::{LegacyPathsGuard, legacy_paths_for_tests};
 pub use contact::{ContactReport, coincident_contacts, coincident_contacts_cancellable};
 pub use elliptic_pair::intersect_bounded;
 pub use error::{BoolOp, BooleanError};
 pub use general::{bounded_nurbs, elliptic_nurbs};
 pub use imprint::{FaceWork, imprint};
+pub(crate) use imprint::{curve_in_face, mutual_sections};
 pub use nurbs_ssi::{
     MAX_CURVE_LENGTH_FACTOR, MAX_MARCH_STEPS, MAX_SEEDS, MAX_SUBDIVISION_DEPTH, NURBS_FIT_TOL,
     SsiOutcome, intersect_nurbs,

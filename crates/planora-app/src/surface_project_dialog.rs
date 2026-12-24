@@ -199,8 +199,11 @@ pub fn sync(state: &mut AppState) {
 }
 
 /// Hält die Hervorhebungsliste der Ansicht passend zu den Feldern des offenen Dialogs (ohne
-/// Dialog leer).
+/// Dialog leer). Wählt gerade das Fenster „Schale“ in der Ansicht, gehört die Liste ihm.
 fn refresh_marks(state: &mut AppState) {
+    if state.surface_dialog.is_none() && state.extrude_view_pick {
+        return;
+    }
     let marks = state
         .surface_dialog
         .as_ref()

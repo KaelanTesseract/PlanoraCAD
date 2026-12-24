@@ -50,6 +50,8 @@ mod boolean_cancel;
 mod boolean_cone_sphere;
 #[path = "boolean_cross_hole.rs"]
 mod boolean_cross_hole;
+#[path = "boolean_flat_arc.rs"]
+mod boolean_flat_arc;
 #[path = "boolean_gap_stress.rs"]
 mod boolean_gap_stress;
 #[path = "boolean_thin_wall.rs"]
@@ -76,6 +78,10 @@ mod extrude;
 mod extrude_taper;
 #[path = "face_merge.rs"]
 mod face_merge;
+#[path = "face_ops_arrange.rs"]
+mod face_ops_arrange;
+#[path = "face_ops_skin.rs"]
+mod face_ops_skin;
 #[path = "face_profile.rs"]
 mod face_profile;
 #[path = "geometry.rs"]
@@ -138,6 +144,12 @@ mod scale;
 mod section_cone;
 #[path = "seg_closest.rs"]
 mod seg_closest;
+#[path = "shell_fusion.rs"]
+mod shell_fusion;
+#[path = "shell_guard.rs"]
+mod shell_guard;
+#[path = "shell_timing.rs"]
+mod shell_timing;
 #[path = "spindle_project.rs"]
 mod spindle_project;
 #[path = "spindle_torus.rs"]

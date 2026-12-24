@@ -355,6 +355,54 @@ fn edit_participants_remaps_by_body_key() {
     assert_eq!(affected_later_steps(&s, e, &only_b), 0);
 }
 
+/// Aufnehmen und Herausnehmen wie im Bearbeiten-Fenster (Marker springt hinter die Extrusion):
+/// Das spätere Verschieben bleibt heil, je ein Rückgängig-Schritt, Rückgängig und Wiederholen
+/// stellen Umhängen und Bearbeiten zusammen her.
+#[test]
+fn taking_a_body_in_and_out_is_one_undo_step_each() {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let a = quader(s, "Quader 1", DVec3::new(0.0, 20.0, 0.0));
+    let b = quader(s, "Quader 2", DVec3::ZERO);
+    let (sk, profiles) = skizze(s, xy(), DVec2::new(2.0, 2.0), DVec2::new(4.0, 24.0));
+    let with = |list: Vec<BodyRef>| {
+        let options = through(BodyOp::Cut, Participants::Fixed(list));
+        spec(sk, profiles.clone(), 30.0, options)
+    };
+    let only_a = with(vec![body(a, 0)]);
+    let both = with(vec![body(a, 0), body(b, 0)]);
+    let e = s.create_extrude(only_a.clone()).unwrap();
+    let m = move_of(s, body(b, 0));
+    w.observe_history(false);
+    let steps = w.active_tab().history().undo_len();
+    for (n, (sp, target)) in [(both, body(e, 1)), (only_a, body(b, 0))]
+        .into_iter()
+        .enumerate()
+    {
+        let s = &mut w.active_tab_mut().state;
+        assert_eq!(affected_later_steps(s, e, &sp), 1);
+        s.begin_edit_marker(e).unwrap();
+        let out = s.apply_extrude_edit(e, sp).unwrap();
+        assert_eq!(out.lost, 0);
+        s.end_edit_marker();
+        w.observe_history(false);
+        let s = &w.active_tab().state;
+        assert_eq!(status(s, m), FeatureStatus::Ok);
+        assert_eq!(move_body(s, m), target);
+        assert_eq!(w.active_tab().history().undo_len(), steps + n + 1);
+    }
+    for target in [body(e, 1), body(b, 0)] {
+        w.active_tab_mut().undo().unwrap();
+        let s = &w.active_tab().state;
+        assert_eq!(status(s, m), FeatureStatus::Ok);
+        assert_eq!(move_body(s, m), target);
+    }
+    w.active_tab_mut().redo().unwrap();
+    let s = &w.active_tab().state;
+    assert_eq!(status(s, m), FeatureStatus::Ok);
+    assert_eq!(move_body(s, m), body(e, 1));
+}
+
 #[test]
 fn edit_is_one_undo_step_and_undo_restores_refs() {
     let mut w = ws();

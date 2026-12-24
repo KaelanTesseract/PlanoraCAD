@@ -75,6 +75,15 @@ pub fn entry(a: Action) -> Option<CatalogEntry> {
     })
 }
 
+/// Weitere Wörter, unter denen die Suche den Befehl findet (durch Leerzeichen getrennt); leer,
+/// wenn sein Name genügt.
+pub fn search_words(a: Action) -> String {
+    match a {
+        Action::Shell => tr!("search-words-shell"),
+        _ => String::new(),
+    }
+}
+
 /// Alle Befehle, die die Suche im Bereich `area` zeigt, in der Reihenfolge der Tabelle.
 pub fn searchable(area: Area) -> impl Iterator<Item = Action> {
     Action::ALL
@@ -240,6 +249,13 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
                 state.blend_blocked().map_or(Ok(()), Err)
             }
         }
+        Action::Shell => {
+            if read_only {
+                old()
+            } else {
+                state.shell_blocked().map_or(Ok(()), Err)
+            }
+        }
         Action::BooleanUnion | Action::BooleanSubtract | Action::BooleanIntersect => {
             if read_only {
                 old()
@@ -384,6 +400,7 @@ fn icon_of(a: Action) -> Option<IconSource> {
         A::RevolveSketch => font(Icon::Revolve),
         A::Fillet => Some(IconSource::Feature(FeatureIcon::Blend)),
         A::Chamfer => Some(IconSource::Feature(FeatureIcon::Chamfer)),
+        A::Shell => Some(IconSource::Feature(FeatureIcon::Shell)),
         A::CreateBox => Some(crate::icons::body_icon(BodyKind::Box)),
         A::CreateCylinder => Some(crate::icons::body_icon(BodyKind::Cylinder)),
         A::CreateSphere => Some(crate::icons::body_icon(BodyKind::Sphere)),

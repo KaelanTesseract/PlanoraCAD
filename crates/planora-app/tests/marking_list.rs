@@ -161,7 +161,7 @@ fn row_face() {
     pick(&mut s, f);
     assert_eq!(
         shape(&list_for(&s, false)),
-        "MarkingOk MarkingCancel ~Set CreateSketch ExtrudeSketch PlaneOffset | EditFeature | \
+        "MarkingOk MarkingCancel ~Set CreateSketch ExtrudeSketch PlaneOffset Shell | EditFeature | \
          PhysicalMaterial Appearance Properties | ToggleVisibility ToggleSelectable | FindInBrowser \
          FindInWindow"
     );

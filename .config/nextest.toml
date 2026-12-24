@@ -18,3 +18,10 @@ final-status-level = "slow"
 [[profile.default.overrides]]
 filter = "package(planora-plugin-host) and test(=jobs::job_start_check_order)"
 retries = 2
+
+# Zeitmessung mit enger Grenze in einem Crate, dessen Messtests sonst parallel laufen: Die Schale
+# braucht allein ~330 ms (Grenze 500 ms), neben den schweren Kernel-Reihen waren es unter WSL
+# 729 ms. Der Test belegt darum alle Plätze und läuft allein; die Grenze bleibt.
+[[profile.default.overrides]]
+filter = "package(planora-kernel) and test(=shell_timing::housing_with_sixty_faces)"
+threads-required = "num-test-threads"

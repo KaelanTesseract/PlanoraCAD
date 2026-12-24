@@ -11,6 +11,7 @@ pub mod error;
 pub mod extrude;
 pub mod extrude_taper;
 pub mod face_merge;
+pub mod face_ops;
 pub mod face_profile;
 pub mod geometry;
 pub mod ids;

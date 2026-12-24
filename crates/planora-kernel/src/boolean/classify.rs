@@ -12,9 +12,9 @@ use super::roots::{CurveSurface, curve_surface_roots};
 use super::seg::{SOUND_BOX_SLACK, Seg, box_distance};
 use super::split::Region;
 use super::uv::{
-    Containment, FaceAccel, FaceGeom, face_geom, face_polys, loop_points, point_in_face,
-    point_in_face_at, point_in_face_at_with, point_in_face_with, points_to_uv, poly_box, samples,
-    winding, winding_in_box,
+    Containment, FaceAccel, FaceGeom, MAX_ARC_REFINE, arc_band, face_geom, face_polys, loop_points,
+    loop_points_refined, point_in_face, point_in_face_at, point_in_face_at_with,
+    point_in_face_with, points_to_uv, poly_box, samples, winding, winding_in_box,
 };
 use super::{face_is_freeform, seg_is_freeform};
 use crate::geometry::{Curve, Surface};
@@ -83,11 +83,6 @@ fn outward_normal(g: &FaceGeom, p: DVec3) -> DVec3 {
     g.surface.normal(u, v) * if g.same_sense { 1.0 } else { -1.0 }
 }
 
-/// Liegt `p` auf einer Fläche von `other`? Liefert die Außennormale dieser Fläche.
-fn on_surface(other: &[FaceGeom], p: DVec3, tol: &Tolerance) -> Option<DVec3> {
-    on_surface_face(other, None, p, tol).map(|g| outward_normal(g, p))
-}
-
 /// Einmal je Boolescher Operation berechnete Hilfen zum anderen Körper: die Hüllquader seiner
 /// Flächen (gleiche Reihenfolge wie die Flächen), ob sie sicher sind, und die Randpunkte für
 /// [`reach`].
@@ -135,6 +130,11 @@ impl Prefilter {
             rim: rim_points(faces).collect(),
             accel,
         }
+    }
+
+    /// Hilfen für Punkt-in-Fläche der Fläche `i`.
+    pub(crate) fn face_accel(&self, i: usize) -> &FaceAccel {
+        &self.accel[i]
     }
 
     /// Index über die Flächenquader (für die Weitergabe der Lage, [`super::propagate`]).
@@ -192,7 +192,7 @@ impl Prefilter {
     }
 }
 
-type Pre<'a> = Option<&'a Prefilter>;
+pub(crate) type Pre<'a> = Option<&'a Prefilter>;
 
 /// Liegt `p` im Quader `b`?
 pub(super) fn in_box(b: &(DVec3, DVec3), p: DVec3) -> bool {
@@ -263,13 +263,13 @@ fn rim_points(other: &[FaceGeom]) -> impl Iterator<Item = DVec3> + '_ {
 
 /// Sicherheitsfaktor auf den Sehnenpfeil: Die Randpolygone entstehen im Parameterraum, dessen
 /// Abbildung den Pfeil verzerren kann.
-const SAG_SAFETY: f64 = 2.0;
+pub(super) const SAG_SAFETY: f64 = 2.0;
 
 /// Größter Abstand zwischen einem Randstück und dem Sehnenpolygon, mit dem `point_in_face` es
 /// annähert (Bögen: `r·(1 − cos(Δt/2))` bei der Schrittweite `Δt` der Abtastung, für Ellipsen mit
 /// der großen Halbachse als obere Schranke; Geraden: 0; Freiformkurven: gemessen, siehe
 /// [`nurbs_chord_sag`]).
-fn chord_sag(s: &Seg) -> f64 {
+pub(super) fn chord_sag(s: &Seg) -> f64 {
     let r = match &s.curve {
         Curve::Line { .. } => return 0.0,
         Curve::Circle { radius, .. } => radius.abs(),
@@ -531,15 +531,26 @@ pub fn solid_contains(
     p: DVec3,
     tol: &Tolerance,
 ) -> Result<Location, BooleanError> {
+    solid_contains_in(other, None, p, tol)
+}
+
+/// Wie [`solid_contains`], mit den Hilfen `pre` zum Körper (für viele Punkte gegen denselben
+/// Körper). Das Ergebnis ist dasselbe.
+pub(crate) fn solid_contains_in(
+    other: &[FaceGeom],
+    pre: Pre,
+    p: DVec3,
+    tol: &Tolerance,
+) -> Result<Location, BooleanError> {
     if !p.is_finite() {
         return Err(BooleanError::InvalidInput(tr!(
             "kernel-boolean-point-not-finite"
         )));
     }
-    if on_surface(other, p, tol).is_some() {
+    if on_surface_face(other, pre, p, tol).is_some() {
         return Ok(Location::OnBoundary);
     }
-    Ok(if cast_all(other, None, p, tol)? {
+    Ok(if cast_all(other, pre, p, tol)? {
         Location::Inside
     } else {
         Location::Outside
@@ -560,13 +571,44 @@ fn shifts(surface: &Surface) -> Vec<DVec2> {
 
 /// Ein Punkt im Inneren der Region mit möglichst großem Abstand zum Rand (auch zu Nähten, die
 /// keine echten Kanten sind: dort wären Randtests mehrdeutig).
-fn interior_point(face: &FaceGeom, region: &Region, tol: &Tolerance) -> Option<DVec3> {
-    let outer = points_to_uv(&face.surface, face.same_sense, &loop_points(&region.outer));
-    let holes: Vec<Vec<DVec2>> = region
-        .holes
-        .iter()
-        .map(|h| points_to_uv(&face.surface, face.same_sense, &loop_points(h)))
-        .collect();
+///
+/// Die Suche läuft über Randpolygone. Liegt der gefundene Punkt dem Rand näher, als das Polygon
+/// neben einem Bogen liegen kann ([`arc_band`]), kann er außerhalb der Region liegen (schmaler
+/// Streifen zwischen zwei flachen Bögen): dann noch einmal mit feineren Polygonen.
+pub(crate) fn interior_point(face: &FaceGeom, region: &Region, tol: &Tolerance) -> Option<DVec3> {
+    let band = std::iter::once(&region.outer)
+        .chain(&region.holes)
+        .flatten()
+        .map(|s| arc_band(&face.surface, s))
+        .fold(0.0, f64::max);
+    let mut refine = 1;
+    loop {
+        let best = interior_point_refined(face, region, refine, tol);
+        let sure = band / (refine * refine) as f64;
+        if band == 0.0 || refine >= MAX_ARC_REFINE || best.is_some_and(|(_, d)| d > sure) {
+            return best.map(|(q, _)| q);
+        }
+        refine *= 4;
+    }
+}
+
+/// Eine Suche von [`interior_point`] mit `refine`-mal so fein abgetasteten Bögen: der Punkt und
+/// sein Abstand zum Rand.
+fn interior_point_refined(
+    face: &FaceGeom,
+    region: &Region,
+    refine: usize,
+    tol: &Tolerance,
+) -> Option<(DVec3, f64)> {
+    let to_poly = |lp: &[Seg]| {
+        points_to_uv(
+            &face.surface,
+            face.same_sense,
+            &loop_points_refined(lp, refine),
+        )
+    };
+    let outer = to_poly(&region.outer);
+    let holes: Vec<Vec<DVec2>> = region.holes.iter().map(|h| to_poly(h)).collect();
     if outer.len() < 3 {
         return None;
     }
@@ -730,7 +772,7 @@ fn interior_point(face: &FaceGeom, region: &Region, tol: &Tolerance) -> Option<D
         // genauer Abstand des gewählten Punkts
         best = best.map(|(q, _)| (q, segs().map(|s| s.closest(q).1).fold(f64::MAX, f64::min)));
     }
-    best.filter(|(_, d)| *d > tol.linear * 2.0).map(|(q, _)| q)
+    best.filter(|(_, d)| *d > tol.linear * 2.0)
 }
 
 /// Verfeinerung des Streckenzugs, mit dem `interior_point` den Randabstand bei Freiformkurven

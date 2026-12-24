@@ -255,6 +255,20 @@ pub struct MovePreview {
     pub matrix: DMat4,
 }
 
+/// Bestellt sofort ein Bild, wenn der Abgleich des Fensters die Vorschau geändert hat (`before`:
+/// der Stand davor). Die Ansicht ist vor dem Fenster gezeichnet; ohne dieses Bild erschiene eine
+/// Eingabe im Fenster erst mit der nächsten Mausbewegung (wie
+/// [`crate::extrude_preview::request_frames`], nur rechnet hier kein Hintergrundauftrag).
+pub(crate) fn request_preview_frame(
+    ctx: &egui::Context,
+    state: &AppState,
+    before: Option<&MovePreview>,
+) {
+    if state.move_preview.as_ref() != before {
+        ctx.request_repaint();
+    }
+}
+
 /// Offenes Fenster „Verschieben/Kopieren“.
 #[derive(Clone, Debug)]
 pub struct MoveDialog {
@@ -1140,7 +1154,9 @@ impl MoveDialog {
 
     /// Zeigt das Fenster; `true`, solange es offen bleiben soll.
     pub fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
+        let before = state.move_preview.clone();
         let _ = self.sync(state);
+        request_preview_frame(ctx, state, before.as_ref());
         let mut open = true;
         let (mut ok, mut cancel, mut escape) = (false, false, false);
         Dialog::new(self.title(), DialogSize::Normal)

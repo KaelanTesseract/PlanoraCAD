@@ -246,7 +246,12 @@ fn row(state: &AppState, kind: Kind) -> Vec<Vec<ListItem>> {
         Kind::Face => vec![
             {
                 let mut g = head();
-                g.extend(find(&[A::CreateSketch, A::ExtrudeSketch, A::PlaneOffset]));
+                g.extend(find(&[
+                    A::CreateSketch,
+                    A::ExtrudeSketch,
+                    A::PlaneOffset,
+                    A::Shell,
+                ]));
                 g
             },
             // Fusion: „Element bearbeiten“ (das Feature der Fläche); „Profilskizze bearbeiten“

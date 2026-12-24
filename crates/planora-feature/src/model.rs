@@ -664,6 +664,8 @@ pub enum FeatureKind {
         art: BlendArt,
         tangentenkette: bool,
     },
+    /// Schale (TP 13): höhlt Körper aus und ersetzt sie.
+    Shell(crate::shell::ShellSpec),
     /// Eingelesenes Netz („Netz-Körper“, Spec §6, Plan P10): Verweis in die Netztabelle des
     /// Dokuments und Lage (erst skalieren, dann drehen, dann verschieben). Erzeugt keinen
     /// Kernel-Körper.
@@ -710,6 +712,7 @@ impl FeatureKind {
             FeatureKind::CopyBodies(_) => tr!("feature-label-copy-bodies"),
             FeatureKind::RemoveBody { .. } => tr!("feature-label-remove-body"),
             FeatureKind::Verrunden { art, .. } => art.label(),
+            FeatureKind::Shell(_) => tr!("feature-label-shell"),
             FeatureKind::MeshBody { .. } => tr!("feature-label-mesh"),
             FeatureKind::StepBody { .. } => tr!("feature-label-step"),
             FeatureKind::Plane(_) => tr!("feature-label-plane"),
@@ -787,6 +790,7 @@ impl FeatureKind {
                 }
                 d
             }
+            FeatureKind::Shell(s) => s.dependencies(),
             FeatureKind::Plane(p) => p.dependencies(),
             FeatureKind::Axis(a) => a.dependencies(),
             FeatureKind::Point(p) => p.dependencies(),
@@ -845,6 +849,7 @@ impl FeatureKind {
             | FeatureKind::Verrunden { body, .. }
             | FeatureKind::RemoveBody { body } => vec![*body],
             FeatureKind::MoveBodies(m) => m.bodies.clone(),
+            FeatureKind::Shell(s) => s.bodies(),
             FeatureKind::Sketch(_)
             | FeatureKind::Box { .. }
             | FeatureKind::Cylinder { .. }
@@ -866,8 +871,10 @@ impl FeatureKind {
 
     /// Der Körper, dessen Name und Kennung das Ergebnis `index` trägt (Verschieben, Verrunden).
     /// `None`, wenn die Art keinen Körper unverändert fortführt (auch eine Kopie ist ein neuer
-    /// Körper); Boolesche Operationen und
-    /// Operationen von Extrusion und Drehung haben eigene Regeln ([`Document::body_key`]).
+    /// Körper); Boolesche Operationen,
+    /// Operationen von Extrusion und Drehung und die Schale haben eigene Regeln
+    /// ([`Document::body_key`]).
+    /// Die Schale trennt auch Stücke ab und hängt spätere Bezüge erst nach ihrer Rechnung um.
     pub fn carried_body(&self, index: usize) -> Option<BodyRef> {
         match self {
             FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => Some(*body),
@@ -882,6 +889,7 @@ impl FeatureKind {
             | FeatureKind::Boolean { .. }
             | FeatureKind::CopyBodies(_)
             | FeatureKind::RemoveBody { .. }
+            | FeatureKind::Shell(_)
             | FeatureKind::MeshBody { .. }
             | FeatureKind::StepBody { .. }
             | FeatureKind::PluginBody(_)
@@ -894,9 +902,10 @@ impl FeatureKind {
     }
 
     /// Eine Extrusion oder Drehung mit Verbinden, Ausschneiden oder Schnittmenge (Spec §6): Sie
-    /// verrechnet ihre Werkzeuge mit vorhandenen Körpern und ersetzt diese.
+    /// verrechnet ihre Werkzeuge mit vorhandenen Körpern und ersetzt diese. Ebenso die Schale:
+    /// Auch sie hat einen Platz je beteiligtem Körper und feste Kennungen für weitere Stücke.
     pub fn combines_bodies(&self) -> bool {
-        self.combine_data().is_some()
+        matches!(self, FeatureKind::Shell(_)) || self.combine_data().is_some()
     }
 
     /// Operation und Beteiligte einer Extrusion oder eines Drehens mit Operation ≠ „Neuer
@@ -1118,6 +1127,10 @@ pub struct Document {
     /// Solange wahr, rechnet [`Document::recompute`] nicht: ein Schritt mit vielen Änderungen
     /// ([`Document::apply_plugin_bodies`]) rechnet am Ende einmal. Gehört nicht zum Zustand.
     pub(crate) defer_recompute: bool,
+    /// Der eben eingefügte oder bearbeitete Schritt: Gleich nach seiner Berechnung hängen die
+    /// Körperbezüge dahinter um ([`Document::rewire_combined_consumers`]). Nur während dieser
+    /// einen Rechnung gesetzt, gehört nicht zum Zustand.
+    pub(crate) rewire_after: Option<FeatureId>,
     /// Zurückgestellte Verbund-Bauten und die Körper eines Vorbaus
     /// ([`Document::set_defer_compound_builds`]). Gehört nicht zum Zustand.
     pub(crate) compound_builds: crate::plugin_bodies::CompoundBuilds,
@@ -1224,6 +1237,7 @@ impl Document {
             next_version: 1,
             kernel: AnalyticKernel::default(),
             defer_recompute: false,
+            rewire_after: None,
             compound_builds: Default::default(),
             chord_tolerance,
             edits: 0,

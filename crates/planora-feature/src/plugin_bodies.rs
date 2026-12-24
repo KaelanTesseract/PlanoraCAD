@@ -1139,7 +1139,11 @@ impl Document {
             }
             match kind {
                 Some(FeatureKind::Boolean { target, .. }) => current = *target,
-                Some(FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. }) => {
+                Some(
+                    FeatureKind::Extrude { .. }
+                    | FeatureKind::Revolve { .. }
+                    | FeatureKind::Shell(_),
+                ) => {
                     match self.owner_of(current) {
                         Some(crate::combine::Owner::Participant(p)) => current = p,
                         // Abgetrenntes Stück oder „Neuer Körper“: Anleger ist das Feature selbst.

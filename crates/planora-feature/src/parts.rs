@@ -43,12 +43,14 @@ impl Document {
                 continue;
             }
             match kind {
-                Some(FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. }) => {
-                    match self.owner_of(r) {
-                        Some(crate::combine::Owner::Participant(p)) => r = p,
-                        _ => break,
-                    }
-                }
+                Some(
+                    FeatureKind::Extrude { .. }
+                    | FeatureKind::Revolve { .. }
+                    | FeatureKind::Shell(_),
+                ) => match self.owner_of(r) {
+                    Some(crate::combine::Owner::Participant(p)) => r = p,
+                    _ => break,
+                },
                 _ => break,
             }
         }
@@ -87,13 +89,15 @@ impl Document {
             }
             match kind {
                 Some(FeatureKind::Boolean { target, .. }) if r.index == 0 => r = *target,
-                Some(FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. }) => {
-                    match self.owner_of(r) {
-                        Some(crate::combine::Owner::Participant(p)) => r = p,
-                        Some(crate::combine::Owner::Piece(key)) => return key,
-                        None => break,
-                    }
-                }
+                Some(
+                    FeatureKind::Extrude { .. }
+                    | FeatureKind::Revolve { .. }
+                    | FeatureKind::Shell(_),
+                ) => match self.owner_of(r) {
+                    Some(crate::combine::Owner::Participant(p)) => r = p,
+                    Some(crate::combine::Owner::Piece(key)) => return key,
+                    None => break,
+                },
                 _ => break,
             }
         }

@@ -639,7 +639,9 @@ impl AlignDialog {
 
     /// Zeigt das Fenster; `true`, solange es offen bleiben soll.
     pub fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
+        let before = state.move_preview.clone();
         let _ = self.sync(state);
+        crate::move_dialog::request_preview_frame(ctx, state, before.as_ref());
         let mut open = true;
         let (mut ok, mut cancel) = (false, false);
         Dialog::new(self.title(), DialogSize::Normal)

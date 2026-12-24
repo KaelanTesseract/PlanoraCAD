@@ -1261,6 +1261,11 @@ impl DocTab {
     /// Wie [`Self::open_edit`]; `dir` ist der zuletzt benutzte Ordner der Austauschfenster
     /// (wie beim Einfügen), sonst der Standardordner.
     pub fn open_edit_in(&mut self, id: FeatureId, dir: Option<std::path::PathBuf>) {
+        let open = self.feature_dialog.as_ref();
+        if open.is_some_and(|d| d.picks_profiles() && d.feature() == id) {
+            // Das Fenster dieses Schritts ist schon offen: Es behält seine Eingaben und den Marker.
+            return;
+        }
         if self.state.is_canvas(id) {
             // „Leinwand bearbeiten“: gesperrt, solange eine Skizze offen ist.
             if let Some(why) = self.state.canvas_lock() {
@@ -1288,7 +1293,9 @@ impl DocTab {
         }
         if self.state.is_move_step(id) {
             // „Verschieben“ bearbeitet das Fenster „Verschieben/Kopieren“, „Ausrichten“ sein
-            // eigenes; jedes nimmt nur seine Schritte.
+            // eigenes; jedes nimmt nur seine Schritte. Sie wählen in der Ansicht: „Extrudieren“,
+            // „Drehen“ und „Schale“ schließen vorher.
+            crate::app::close_view_forms(self);
             self.feature_dialog = None;
             self.close_blend_dialog();
             self.state.cancel_pending_pick();
@@ -1324,6 +1331,7 @@ impl DocTab {
             }
             // Das Bearbeiten-Fenster kann Profile wählen: ein Wahlmodus endet.
             self.state.cancel_pending_pick();
+            self.close_blend_dialog();
             self.feature_dialog = FeatureDialog::new(&self.state, id);
             // Wählt es Profile, schließt sich ein offenes Fenster „Extrudieren“ bzw. „Drehen“
             // (Anlegen): ein Befehl zur Zeit.

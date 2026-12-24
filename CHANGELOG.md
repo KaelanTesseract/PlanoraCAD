@@ -4,10 +4,11 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ## 0.0.2-dev.10
 
-**Wichtig vor dem Update:** Diese Version liest und schreibt Dateien bis Dateiformat 44, die Version 0.0.2-dev.9 nur bis Format 43. Sobald du in einem Dokument Körper mit den neuen Befehlen verschiebst, ausrichtest, kopierst oder entfernst, lässt sich diese Datei in älteren Versionen nicht mehr öffnen. Dateien ohne diese Schritte bleiben im alten Format. Sichere wichtige Projekte vor dem Update.
+**Wichtig vor dem Update:** Diese Version liest und schreibt Dateien bis Dateiformat 45, die Version 0.0.2-dev.9 nur bis Format 43. Sobald du in einem Dokument Körper mit den neuen Befehlen verschiebst, ausrichtest, kopierst oder entfernst (Format 45) oder eine Schale anlegst (Format 44), lässt sich diese Datei in älteren Versionen nicht mehr öffnen. Dateien ohne diese Schritte bleiben im alten Format. Sichere wichtige Projekte vor dem Update.
 
 ### Neu
 
+- Schale (Wandstärke) wie in Fusion: Körper mit gleichmäßiger Wand aushöhlen, zum Beispiel Gehäuse für den 3D-Druck. Flächen zum Öffnen oder ganze Körper wählen, Wand nach innen, außen oder beiden Seiten, Ecken scharfkantig oder abgerundet, mit Vorschau und Pfeil zum Ziehen (Menü „Bearbeiten“ → „Schale …“).
 - Verschieben/Kopieren (Taste M): Du kannst jetzt einen oder mehrere Körper auf einmal bewegen und drehen und siehst die neue Lage sofort. Zieh an den Griffen, tippe Abstände und Winkel ein, dreh um eine Achse oder setz einen Punkt genau auf einen anderen. Mit „Kopie erstellen“ bleibt das Original stehen.
 - Ausrichten (Menü „Bearbeiten“): Klick auf eine Stelle an einem Körper und auf eine Stelle an einem anderen, schon sitzt er genau dort, etwa Ecke auf Ecke oder Fläche an Fläche. Mit „Umkehren“ und „Winkel“ drehst du ihn passend. Ändert sich das Ziel später, wandert der Körper mit.
 - Körper kopieren und einfügen: Strg+C merkt sich die gewählten Körper, Strg+V legt Kopien an, die du gleich an ihren Platz ziehen kannst. So baust du ein Teil einmal und benutzt es mehrfach.
@@ -18,6 +19,12 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 - „Verschieben/Kopieren“ ist im Markierungsmenü jetzt auch im Modell frei.
 - „In Browser suchen“ und „In Fenster suchen“ finden jetzt auch Körper aus Schritten, die mehrere Körper haben. Die Suche an einem Schritt zeigt immer dessen eigene Körper in ihrem letzten Stand, nicht mehr einen anderen Körper, der davon abhängt.
+
+### Behoben
+
+- Dünne Wände an sehr flachen Bögen lassen sich jetzt ausschneiden. Vorher brach das Programm zum Beispiel bei Radius 1000 mm und 1 mm Wand mit einer Fehlermeldung ab.
+- Nimmst du beim Bearbeiten einer Extrusion oder Drehung einen weiteren Körper auf, bleiben spätere Schritte an diesem Körper heil. Vorher meldeten sie „Körper … ist nicht vorhanden“.
+- Die Vorschau in „Extrudieren“ und „Drehen“ erscheint jetzt sofort, wenn sie fertig gerechnet ist. Vorher blieb manchmal die alte stehen, bis du die Maus bewegt hast.
 
 ### Hinweise
 

@@ -1,0 +1,47 @@
+//! Fehler der Flächenbefehle.
+
+use crate::boolean::BooleanError;
+use crate::ids::Id;
+use crate::topology::Face;
+use planora_i18n::tr;
+use std::fmt;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum FaceOpError {
+    /// Der Körper hat eine Freiformfläche.
+    Freeform(Id<Face>),
+    /// „Abgerundet“ an einer Kante, die weder gerade noch ein Kreis ist.
+    RoundEdge,
+    /// Die Wand lässt keinen Hohlraum.
+    TooThick,
+    /// Der Körper hat schon einen geschlossenen Hohlraum.
+    Cavity,
+    Unsupported(String),
+    Boolean(BooleanError),
+    Cancelled,
+}
+
+impl From<BooleanError> for FaceOpError {
+    fn from(e: BooleanError) -> Self {
+        match e {
+            BooleanError::Cancelled => FaceOpError::Cancelled,
+            e => FaceOpError::Boolean(e),
+        }
+    }
+}
+
+impl fmt::Display for FaceOpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&match self {
+            FaceOpError::Freeform(_) => tr!("kernel-face-op-freeform"),
+            FaceOpError::RoundEdge => tr!("kernel-face-op-round-edge"),
+            FaceOpError::TooThick => tr!("kernel-face-op-too-thick"),
+            FaceOpError::Cavity => tr!("kernel-face-op-cavity"),
+            FaceOpError::Unsupported(msg) => msg.clone(),
+            FaceOpError::Boolean(e) => e.to_string(),
+            FaceOpError::Cancelled => BooleanError::Cancelled.to_string(),
+        })
+    }
+}
+
+impl std::error::Error for FaceOpError {}

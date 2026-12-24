@@ -1982,7 +1982,7 @@ impl AppState {
         self.refresh_with(None, false);
     }
 
-    fn refresh_with(&mut self, follow: Option<(BodyRef, BodyRef)>, fit: bool) {
+    pub(crate) fn refresh_with(&mut self, follow: Option<(BodyRef, BodyRef)>, fit: bool) {
         let old: Vec<BodyRef> = self.bodies.iter().map(|b| b.source).collect();
         // Geometrie der markierten Kanten vor der Neuberechnung: Ändert sich der Körper, können
         // Kanten-Ids umnummeriert sein; eine Markierung darf dann nicht still auf eine andere
@@ -2881,7 +2881,7 @@ impl AppState {
     }
 
     /// Beginnt das Bearbeiten von `step` (Spec §4.10): merkt den Marker `m0` und setzt den Marker
-    /// hinter den Schritt (Index + 1), direkt im Dokument und ohne eine offene Skizze zu beenden.
+    /// hinter den Schritt ([`AppState::edit_position`]), direkt im Dokument und ohne eine offene Skizze zu beenden.
     /// Das ist kein Rückgängig-Schritt ([`AppState::snapshot`] liefert weiter `m0`). Läuft schon
     /// eine Bearbeitung, bleibt ihr `m0`.
     pub fn begin_edit_marker(&mut self, step: FeatureId) -> Result<(), String> {
@@ -2905,6 +2905,33 @@ impl AppState {
             *j = jumped;
         }
         Ok(())
+    }
+
+    /// Wo der Marker beim Bearbeiten von `step` (Platz `idx`) steht: hinter dem Schritt, bei
+    /// „Verschieben“ und der Schale davor. „Verschieben“ zeigt wie in Fusion die Körper davor und
+    /// ihre Vorschau. Die Schale hat ihre gewählten Flächen entfernt; nur am Körper davor sind sie
+    /// zu sehen und zu wählen (wie Fusion).
+    fn edit_position(&self, step: FeatureId, idx: usize) -> usize {
+        let shell = self
+            .document
+            .feature(step)
+            .is_some_and(|f| matches!(f.kind, FeatureKind::Shell(_)));
+        if shell || self.is_move_step(step) {
+            idx
+        } else {
+            idx + 1
+        }
+    }
+
+    /// Setzt den Marker einer laufenden Bearbeitung von `step` hinter den Schritt, damit das
+    /// Übernehmen ihn rechnet. Ohne Bearbeitung geschieht nichts.
+    pub(crate) fn edit_marker_behind(&mut self, step: FeatureId) {
+        if self.edit_marker.is_some_and(|e| e.step == step)
+            && let Some(idx) = self.document.index_of(step)
+            && self.document.marker() <= idx
+        {
+            self.jump_marker(idx + 1);
+        }
     }
 
     /// Beendet das Bearbeiten (Bestätigen oder Abbrechen): Der Marker kehrt auf `m0` zurück
@@ -2976,14 +3003,11 @@ impl AppState {
         self.timeline_expanded.extend(inside);
     }
 
-    /// Setzt den Marker für das Bearbeiten von `step` an `idx`: hinter den Schritt. „Verschieben“
-    /// zeigt wie in Fusion die Körper davor und ihre Vorschau; dort geht der Marker danach vor den
-    /// Schritt. Vorher berechnet folgt der Schritt noch neu verteilten Körpern.
+    /// Setzt den Marker für das Bearbeiten von `step` an `idx` ([`AppState::edit_position`]), immer
+    /// zuerst hinter den Schritt: Vorher berechnet folgt er noch neu verteilten Körpern.
     fn jump_to_edited(&mut self, step: FeatureId, idx: usize) {
         self.jump_marker(idx + 1);
-        if self.is_move_step(step) {
-            self.jump_marker(idx);
-        }
+        self.jump_marker(self.edit_position(step, idx));
     }
 
     /// Ist `id` ein Schritt „Verschieben“ von Körpern (alt oder neu)?
@@ -3571,7 +3595,7 @@ impl AppState {
     }
 
     /// Wie [`AppState::add_checked`], mit Formeln.
-    fn add_checked_with(
+    pub(crate) fn add_checked_with(
         &mut self,
         label: &str,
         kind: FeatureKind,
@@ -8724,7 +8748,7 @@ impl AppState {
     /// Übernimmt die neue Art `kind` des Körper-Features `id` (Extrusion oder Drehung) mit
     /// Umhängen der späteren Körperbezüge über ihre Kennung. Gemeinsamer Rumpf von
     /// [`AppState::apply_extrude_edit_repicked`] und [`AppState::apply_revolve_edit`].
-    fn apply_kind_edit(
+    pub(crate) fn apply_kind_edit(
         &mut self,
         id: FeatureId,
         kind: FeatureKind,
@@ -8744,6 +8768,7 @@ impl AppState {
                 (f, pos, r, key)
             })
             .collect();
+        let refs_before: Vec<(FeatureId, Vec<BodyRef>)> = later_refs(&self.document, id).collect();
         self.message = None;
         if let Err(e) =
             self.document
@@ -8763,6 +8788,16 @@ impl AppState {
             .take_while(|&index| doc.body(BodyRef { feature: id, index }).is_some())
             .count();
         let has_key = |r: BodyRef, key| doc.body(r).is_some() && doc.body_key(r) == key;
+        // Herausgenommene Körper liegen wieder frei vor dem Schritt.
+        let free = doc.visible_bodies_before(id);
+        let waiting = |f| {
+            doc.feature(f).is_some_and(|f| {
+                matches!(
+                    f.status,
+                    FeatureStatus::NotComputed | FeatureStatus::Suppressed
+                )
+            })
+        };
         let mut out = EditOutcome::default();
         for (f, pos, old, key) in before {
             let now = doc.body_refs_of(f).get(pos).copied().unwrap_or(old);
@@ -8770,12 +8805,23 @@ impl AppState {
                 out.remapped += 1;
             } else if has_key(now, key) {
                 // unverändert
-            } else if (0..produced).any(|index| has_key(BodyRef { feature: id, index }, key)) {
+            } else if (0..produced).any(|index| has_key(BodyRef { feature: id, index }, key))
+                || (waiting(f) && free.iter().any(|v| doc.body_key(v.body) == key))
+            {
                 // Noch nicht gerechnet (unterdrückt, hinter dem Marker): folgt erst beim Rechnen,
                 // ist also noch nicht umgehängt und auch nicht verloren.
             } else {
                 out.lost += 1;
             }
+        }
+        // Bezüge auf einen eben aufgenommenen Körper: Sie zeigen jetzt auf diesen Schritt.
+        for (f, refs) in refs_before {
+            let now = doc.body_refs_of(f);
+            out.remapped += refs
+                .iter()
+                .zip(&now)
+                .filter(|(old, now)| old.feature != id && now.feature == id)
+                .count();
         }
         Ok(out)
     }
@@ -9208,9 +9254,9 @@ fn suggest_by_rule(
 }
 
 /// Wie viele spätere Features die Bearbeitung der Extrusion `id` mit `spec` betrifft (Hinweis
-/// im Fenster vor dem Übernehmen, Spec §6.1): Features mit Körperbezug auf die Extrusion, wenn
-/// sich Operation oder beteiligte Körper ändern (bei Neuer Körper auch die Profile, denn sie
-/// bestimmen die Plätze). Sonst 0.
+/// im Fenster vor dem Übernehmen, Spec §6.1): Features mit Körperbezug auf die Extrusion oder
+/// auf einen neu aufgenommenen Körper, wenn sich Operation oder beteiligte Körper ändern (bei
+/// Neuer Körper auch die Profile, denn sie bestimmen die Plätze). Sonst 0.
 pub fn affected_later_steps(state: &AppState, id: FeatureId, spec: &ExtrudeSpec) -> usize {
     let doc = &state.document;
     let Some(FeatureKind::Extrude {
@@ -9228,13 +9274,35 @@ pub fn affected_later_steps(state: &AppState, id: FeatureId, spec: &ExtrudeSpec)
     if !slots_change {
         return 0;
     }
-    let mut later: Vec<FeatureId> = doc
-        .later_body_refs_to(id)
-        .into_iter()
-        .map(|(f, _, _)| f)
-        .collect();
-    later.dedup();
-    later.len()
+    later_steps_of(doc, id, new.op, &new.participants)
+}
+
+/// Spätere Features mit einem Körperbezug auf `id` oder auf einen Körper, den die feste Liste
+/// `participants` jetzt aufnimmt (er wird Körper dieses Schritts, der Bezug hängt um).
+fn later_steps_of(
+    doc: &Document,
+    id: FeatureId,
+    op: BodyOp,
+    participants: &planora_feature::Participants,
+) -> usize {
+    let taken: &[BodyRef] = match participants {
+        planora_feature::Participants::Fixed(list) if op != BodyOp::NewBody => list,
+        _ => &[],
+    };
+    later_refs(doc, id)
+        .filter(|(_, refs)| refs.iter().any(|r| r.feature == id || taken.contains(r)))
+        .count()
+}
+
+/// Die Features hinter `id` mit ihren Körperbezügen.
+fn later_refs(
+    doc: &Document,
+    id: FeatureId,
+) -> impl Iterator<Item = (FeatureId, Vec<BodyRef>)> + '_ {
+    let from = doc.index_of(id).map_or(doc.features().len(), |idx| idx + 1);
+    doc.features()[from..]
+        .iter()
+        .map(|f| (f.id, doc.body_refs_of(f.id)))
 }
 
 /// Vorschlag der Operation für die Drehung mit derselben Regel wie [`suggest_op`]: Liegt das
@@ -9301,13 +9369,7 @@ pub fn affected_later_steps_revolve(state: &AppState, id: FeatureId, spec: &Revo
     if !slots_change {
         return 0;
     }
-    let mut later: Vec<FeatureId> = doc
-        .later_body_refs_to(id)
-        .into_iter()
-        .map(|(f, _, _)| f)
-        .collect();
-    later.dedup();
-    later.len()
+    later_steps_of(doc, id, new.op, &new.participants)
 }
 
 fn bounds_of(mesh: &Mesh) -> (DVec3, DVec3) {
@@ -9517,17 +9579,20 @@ pub fn relink_pick_filter(family: &CopySource) -> PickFilter {
 }
 
 /// Die Körper, die Schritte fortführen (Ergebnis, Eingang; für den Nutzer „derselbe Körper“):
-/// Verschieben, auch mehrerer Körper, Verrunden/Fase, bei Booleschen Operationen das Ziel.
+/// Verschieben, auch mehrerer Körper, Verrunden/Fase, bei Booleschen Operationen das Ziel, bei der
+/// Schale jeder ihrer Körper. Platz im Ergebnis = Platz in der Liste.
 fn carried_bodies(doc: &Document) -> Vec<(BodyRef, BodyRef)> {
     let mut out = Vec::new();
     for f in doc.features() {
         let count = match &f.kind {
             FeatureKind::MoveBodies(m) => m.bodies.len(),
+            FeatureKind::Shell(s) => s.targets.len(),
             _ => 1,
         };
         for index in 0..count {
             let input = match &f.kind {
                 FeatureKind::Boolean { target, .. } => Some(*target),
+                FeatureKind::Shell(s) => s.targets.get(index).map(|t| t.body),
                 kind => kind.carried_body(index),
             };
             let output = BodyRef {

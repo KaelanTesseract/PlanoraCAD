@@ -2,6 +2,7 @@ use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::ExtrudeForm;
 use crate::formula_field::{FormulaField, names_hint, resolve_kept, value_field_text};
 use crate::revolve_dialog::RevolveForm;
+use crate::shell_dialog::ShellForm;
 use crate::sketch_view::format_length;
 use crate::state::AppState;
 use crate::theme;
@@ -16,7 +17,9 @@ pub const DEFAULT_SKETCH_HEIGHT: f64 = 10.0;
 
 /// Feste Namen aller Erzeugen-Fenster (für das Aufräumen der eingegebenen Texte); sie hängen
 /// nicht von der Sprache ab, damit ein Wechsel der Sprache bei offenem Fenster nichts verliert.
-const KEYS: [&str; 6] = ["box", "cylinder", "sphere", "cone", "extrude", "revolve"];
+const KEYS: [&str; 7] = [
+    "box", "cylinder", "sphere", "cone", "extrude", "revolve", "shell",
+];
 
 /// Kennung der eingegebenen Texte eines Erzeugen-Fensters im egui-Speicher: je Fenster und
 /// Dokument-Tab (`AppState::instance`), damit zwei Tabs sich nicht die Texte teilen.
@@ -75,6 +78,8 @@ pub enum CreateDialog {
     },
     /// Fenster „Drehen“ wie Fusion (TP 5b, [`crate::revolve_dialog`]).
     Revolve(Box<RevolveForm>),
+    /// Das Fenster „Schale“ (TP 13).
+    Shell(Box<ShellForm>),
 }
 
 /// Linien der Skizze, die als Drehachse taugen: Konstruktionslinien zuerst, dann die übrigen,
@@ -193,8 +198,10 @@ impl CreateDialog {
 
     /// Wählt das Fenster in der Ansicht (Profile, Flächen, Kurven, Start- oder Zielobjekt)?
     pub fn picks_in_view(&self) -> bool {
-        matches!(self, CreateDialog::Extrude(_) | CreateDialog::Revolve(_))
-            || self.profile_choice().is_some()
+        matches!(
+            self,
+            CreateDialog::Extrude(_) | CreateDialog::Revolve(_) | CreateDialog::Shell(_)
+        ) || self.profile_choice().is_some()
     }
 
     pub fn title(&self) -> String {
@@ -205,6 +212,7 @@ impl CreateDialog {
             CreateDialog::Cone { .. } => tr!("create-cone-title"),
             CreateDialog::ExtrudeSketch { .. } | CreateDialog::Extrude(_) => tr!("extrude-title"),
             CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_) => tr!("revolve-title"),
+            CreateDialog::Shell(f) => f.title(),
         }
     }
 
@@ -217,6 +225,7 @@ impl CreateDialog {
             CreateDialog::Cone { .. } => KEYS[3],
             CreateDialog::ExtrudeSketch { .. } | CreateDialog::Extrude(_) => KEYS[4],
             CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_) => KEYS[5],
+            CreateDialog::Shell(_) => KEYS[6],
         }
     }
 
@@ -243,7 +252,9 @@ impl CreateDialog {
                 (FieldKey::Verjuengung, tr!("extrude-taper-angle"), *taper),
             ],
             CreateDialog::Extrude(f) => f.legacy_fields(),
-            CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_) => Vec::new(),
+            CreateDialog::RevolveSketch { .. }
+            | CreateDialog::Revolve(_)
+            | CreateDialog::Shell(_) => Vec::new(),
         }
     }
 
@@ -323,6 +334,9 @@ impl CreateDialog {
         if let CreateDialog::Revolve(f) = self {
             return f.show(ctx, state);
         }
+        if let CreateDialog::Shell(f) = self {
+            return f.show(ctx, state);
+        }
         let mut open = true;
         let mut create = false;
         let mut cancel = false;
@@ -352,7 +366,8 @@ impl CreateDialog {
                     | CreateDialog::ExtrudeSketch { .. }
                     | CreateDialog::Extrude(_)
                     | CreateDialog::RevolveSketch { .. }
-                    | CreateDialog::Revolve(_) => {}
+                    | CreateDialog::Revolve(_)
+                    | CreateDialog::Shell(_) => {}
                 }
                 // Formelfelder; Meldungen stehen gesammelt unter dem Raster, damit sich die
                 // Felder nicht verschieben.
@@ -491,7 +506,8 @@ impl CreateDialog {
             (
                 CreateDialog::ExtrudeSketch { .. }
                 | CreateDialog::Extrude(_)
-                | CreateDialog::Revolve(_),
+                | CreateDialog::Revolve(_)
+                | CreateDialog::Shell(_),
                 _,
             )
             | (CreateDialog::Box { .. }, _)
@@ -518,6 +534,7 @@ impl CreateDialog {
 #[cfg(test)]
 mod tests {
     use super::{CreateDialog, KEYS};
+    use crate::shell_dialog::ShellForm;
     use crate::state::AppState;
     use planora_feature::FeatureId;
 
@@ -544,6 +561,7 @@ mod tests {
                 profiles: vec![0],
                 axis: None,
             },
+            CreateDialog::Shell(Box::new(ShellForm::new_create(&mut AppState::new()))),
         ];
         let keys: Vec<&str> = all.iter().map(CreateDialog::key).collect();
         assert_eq!(keys, KEYS);

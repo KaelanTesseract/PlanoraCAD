@@ -338,6 +338,16 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 }
             }
         }
+        Action::Shell => {
+            let state = &mut ws.active_tab_mut().state;
+            match state.shell_blocked() {
+                Some(why) => hint(state, &why),
+                None => {
+                    timed("Create shell", || app::open_shell(ws));
+                    track(ws, a);
+                }
+            }
+        }
         Action::BooleanUnion | Action::BooleanSubtract | Action::BooleanIntersect => {
             let state = &mut ws.active_tab_mut().state;
             match state.boolean_blocked() {
@@ -1034,6 +1044,7 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
             Some(CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_))
         ),
         Action::Fillet | Action::Chamfer => tab.blend_dialog.is_some(),
+        Action::Shell => matches!(tab.dialog, Some(CreateDialog::Shell(_))),
         Action::CreateBox => matches!(tab.dialog, Some(CreateDialog::Box { .. })),
         Action::CreateCylinder => matches!(tab.dialog, Some(CreateDialog::Cylinder { .. })),
         Action::CreateSphere => matches!(tab.dialog, Some(CreateDialog::Sphere { .. })),
@@ -1121,6 +1132,7 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
         Action::ExtrudeSketch => matches!(kind, FeatureKind::Extrude { .. }),
         Action::RevolveSketch => matches!(kind, FeatureKind::Revolve { .. }),
         Action::Fillet | Action::Chamfer => matches!(kind, FeatureKind::Verrunden { .. }),
+        Action::Shell => matches!(kind, FeatureKind::Shell(_)),
         Action::CreateBox => matches!(kind, FeatureKind::Box { .. }),
         Action::CreateCylinder => matches!(kind, FeatureKind::Cylinder { .. }),
         Action::CreateSphere => matches!(kind, FeatureKind::Sphere { .. }),

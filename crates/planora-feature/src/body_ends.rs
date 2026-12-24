@@ -43,6 +43,7 @@ fn body_count(f: &Feature) -> usize {
     let planned = match &f.kind {
         FeatureKind::MoveBodies(m) => m.bodies.len(),
         FeatureKind::CopyBodies(c) => c.items.len(),
+        FeatureKind::Shell(s) => s.targets.len(),
         _ => 1,
     };
     f.result.as_ref().map_or(0, |r| r.bodies.len()).max(planned)
@@ -103,6 +104,7 @@ impl Document {
     fn carried_into(&self, f: &Feature, r: BodyRef) -> BodyRef {
         let index = match (&f.kind, &f.result) {
             (FeatureKind::MoveBodies(m), _) => m.bodies.iter().position(|b| *b == r),
+            (FeatureKind::Shell(s), _) => s.targets.iter().position(|t| t.body == r),
             // Aufgenommene Körper (nicht beteiligt) stecken im ersten Ergebnis.
             (k, Some(res)) if k.combines_bodies() => res.participants.iter().position(|b| *b == r),
             _ => None,
@@ -170,6 +172,15 @@ impl Document {
                     m.bodies.clone()
                 }
                 FeatureKind::CopyBodies(c) => c.bodies().collect(),
+                // Die geöffneten Flächen liegen am Körper selbst. Bei einem abgetrennten Stück
+                // steht nicht fest, von welchem Körper es stammt: Dann zählen alle.
+                FeatureKind::Shell(s)
+                    if !bodies
+                        .iter()
+                        .any(|b| b.feature == f.id && b.index >= s.targets.len()) =>
+                {
+                    s.bodies()
+                }
                 kind => {
                     let used = self.consumed_by(f.id);
                     let by_body = |d: &FeatureId| used.iter().any(|b| b.feature == *d);
@@ -194,12 +205,12 @@ impl Document {
     }
 
     /// Körper mit gleichem Schlüssel haben dieselbe [`Document::body_chain`]: Nur bei
-    /// „Verschieben“ und „Kopieren“ hängt sie vom Platz im Schritt ab.
+    /// „Verschieben“, „Kopieren“ und „Schale“ hängt sie vom Platz im Schritt ab.
     pub fn chain_key(&self, r: BodyRef) -> BodyRef {
         let by_body = self.feature(r.feature).is_some_and(|f| {
             matches!(
                 f.kind,
-                FeatureKind::MoveBodies(_) | FeatureKind::CopyBodies(_)
+                FeatureKind::MoveBodies(_) | FeatureKind::CopyBodies(_) | FeatureKind::Shell(_)
             )
         });
         BodyRef {

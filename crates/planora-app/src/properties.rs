@@ -676,6 +676,7 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
             .map(|b| (tr!("props-body"), state.body_ref_name(b)))
             .collect(),
         FeatureKind::RemoveBody { body } => vec![(tr!("props-body"), state.body_ref_name(*body))],
+        FeatureKind::Shell(spec) => crate::shell_info::property_rows(state, spec),
         FeatureKind::Move { body, delta } => vec![
             (tr!("props-body"), state.body_ref_name(*body)),
             (tr!("props-displacement"), triple(*delta)),

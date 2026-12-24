@@ -1660,6 +1660,13 @@ pub struct FaceRefDto {
     pub hinweis: V3,
 }
 
+/// Ein Körper einer Schale mit seinen entfernten Flächen (leer: hohl ohne Öffnung).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct SchaleZielDto {
+    pub koerper: BodyRefDto,
+    pub flaechen: Vec<FaceRefDto>,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct EdgeRefDto {
     pub a: FaceRefDto,
@@ -2294,7 +2301,7 @@ pub enum BksRichtungDto {
     Rotationsflaeche { flaeche: FaceRefDto },
 }
 
-/// Bewegung von Körpern (ab Format 44): Längen in mm, Winkel in Grad, freie Drehung als
+/// Bewegung von Körpern (ab Format 45): Längen in mm, Winkel in Grad, freie Drehung als
 /// Quaternion [x, y, z, w].
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
@@ -2333,7 +2340,7 @@ pub enum BewegungDto {
     },
 }
 
-/// Auswahl „Von“ oder „Nach“ beim Ausrichten (ab Format 44).
+/// Auswahl „Von“ oder „Nach“ beim Ausrichten (ab Format 45).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
 pub enum AusrichtBezugDto {
@@ -2343,7 +2350,7 @@ pub enum AusrichtBezugDto {
     Fangpunkt { fang: BksFangDto },
 }
 
-/// Koordinatenraum einer Bewegung (ab Format 44).
+/// Koordinatenraum einer Bewegung (ab Format 45).
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RaumDto {
@@ -2351,7 +2358,7 @@ pub enum RaumDto {
     Konstruktion,
 }
 
-/// Drehachse einer Bewegung (ab Format 44): Achse oder Kante, sonst die Achse einer Drehfläche.
+/// Drehachse einer Bewegung (ab Format 45): Achse oder Kante, sonst die Achse einer Drehfläche.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
 pub enum DrehgeradeDto {
@@ -3129,16 +3136,16 @@ pub enum KindDto {
         koerper: BodyRefDto,
         versatz: V3,
     },
-    /// Mehrere Körper bewegen (ab Format 44, TP 9).
+    /// Mehrere Körper bewegen (ab Format 45, TP 9).
     KoerperVerschieben {
         koerper: Vec<BodyRefDto>,
         bewegung: Box<BewegungDto>,
     },
-    /// Körper kopieren/einfügen (ab Format 44, TP 9).
+    /// Körper kopieren/einfügen (ab Format 45, TP 9).
     KoerperKopieren {
         kopien: Vec<KopieDto>,
     },
-    /// Körper entfernen (ab Format 44, TP 9).
+    /// Körper entfernen (ab Format 45, TP 9).
     KoerperEntfernen {
         koerper: BodyRefDto,
     },
@@ -3147,6 +3154,16 @@ pub enum KindDto {
         kanten: Vec<EdgeRefDto>,
         art: BlendArtDto,
         tangentenkette: bool,
+    },
+    /// Schale (ab Format 44), Dicken in mm; `wandungstyp`: `scharf`, `abgerundet`; `richtung`:
+    /// `innen`, `aussen`, `beide`.
+    Schale {
+        ziele: Vec<SchaleZielDto>,
+        tangentenkette: bool,
+        wandungstyp: String,
+        richtung: String,
+        innere_dicke: f64,
+        aeussere_dicke: f64,
     },
     /// Netz-Körper (ab Format 3): Netz aus `netze`, Lage in mm, Drehung als Quaternion
     /// [x, y, z, w], Maßstab.
@@ -3174,7 +3191,7 @@ pub enum KindDto {
     PluginKoerper(Box<PluginKoerperDto>),
 }
 
-/// Ein kopierter Körper (ab Format 44): Original und fester Name der Kopie.
+/// Ein kopierter Körper (ab Format 45): Original und fester Name der Kopie.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct KopieDto {
     pub koerper: BodyRefDto,

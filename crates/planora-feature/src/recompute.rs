@@ -106,14 +106,19 @@ impl Document {
         }
         self.marker += 1;
         self.edits += 1;
-        self.recompute();
-        // Eine Extrusion oder Drehung mit Operation weiß erst nach der Rechnung, welche Körper sie
-        // verbraucht; dann die Bezüge dahinter umhängen und nur bei einer Änderung noch einmal
-        // rechnen (Spec TP 5c §6). Derselbe Schritt, `edits` steigt nicht noch einmal.
-        if behind && !self.rewire_combined_consumers(at).is_empty() {
-            self.recompute();
-        }
+        self.recompute_and_rewire(id);
         Ok(id)
+    }
+
+    /// Berechnet neu, nachdem `id` eingefügt oder bearbeitet wurde. Eine Extrusion oder Drehung
+    /// mit Operation weiß erst nach ihrer Rechnung, welche Körper sie verbraucht; darum hängen
+    /// die Bezüge dahinter mitten in dieser Rechnung um (Spec TP 5c §6), bevor ein späterer
+    /// Schritt rechnet. So sieht keiner einen Zwischenstand, und es bleibt ein Schritt.
+    pub(crate) fn recompute_and_rewire(&mut self, id: FeatureId) -> RecomputeReport {
+        self.rewire_after = Some(id);
+        let report = self.recompute();
+        self.rewire_after = None;
+        report
     }
 
     /// Unterdrückt ein Feature oder hebt die Unterdrückung auf und berechnet neu.
@@ -306,6 +311,9 @@ impl Document {
                     self.features[idx].status = FeatureStatus::Ok;
                     self.features[idx].failed = None;
                     self.remember_body_keys(idx);
+                    if self.rewire_after == Some(id) {
+                        self.rewire_combined_consumers(idx);
+                    }
                 }
                 Err(FeatureError::Cancelled) => {
                     // Kein Eintrag in `failed`: gleiche Eingaben rechnen beim nächsten Mal neu.
@@ -450,7 +458,8 @@ impl Document {
             | FeatureKind::MoveBodies(_)
             | FeatureKind::CopyBodies(_)
             | FeatureKind::RemoveBody { .. }
-            | FeatureKind::Verrunden { .. } => true,
+            | FeatureKind::Verrunden { .. }
+            | FeatureKind::Shell(_) => true,
             FeatureKind::Sketch(s) => {
                 matches!(s.plane, SketchPlane::OnFace(_)) || !s.copies.is_empty()
             }

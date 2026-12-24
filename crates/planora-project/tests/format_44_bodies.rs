@@ -1,5 +1,5 @@
-//! Dateiformat 44 (TP 9 E1): die Schritte „Verschieben“, „Körper kopieren/einfügen“ und
-//! „Entfernen“ für Körper. Nur ein Dokument mit einem solchen Schritt wird mit Format 44
+//! Dateiformat 45 (TP 9 E1): die Schritte „Verschieben“, „Körper kopieren/einfügen“ und
+//! „Entfernen“ für Körper. Nur ein Dokument mit einem solchen Schritt wird mit Format 45
 //! geschrieben; alle anderen bleiben bytegleich im alten Format.
 
 use planora_drawing::BodyKey;
@@ -9,7 +9,7 @@ use planora_i18n::tr;
 use planora_kernel::Surface;
 use planora_math::{DQuat, DVec3, Tolerance};
 use planora_project::{
-    FORMAT_VERSION, ProjectError, decode_version, encode_version, needs_format_44, required_format,
+    FORMAT_VERSION, ProjectError, decode_version, encode_version, needs_format_45, required_format,
 };
 use serde_json::Value;
 
@@ -44,14 +44,14 @@ fn moved(bodies: &[BodyRef], motion: Motion) -> FeatureKind {
     })
 }
 
-/// Schreibt, liest und schreibt erneut: gleiche Schritte und Formeln, gleiche Bytes, Format 44.
+/// Schreibt, liest und schreibt erneut: gleiche Schritte und Formeln, gleiche Bytes, Format 45.
 #[track_caller]
 fn roundtrip(d: &Document) -> String {
     let snap = d.snapshot();
-    assert!(needs_format_44(&snap));
-    assert_eq!(required_format(&snap), 44);
+    assert!(needs_format_45(&snap));
+    assert_eq!(required_format(&snap), 45);
     let text = encode_version(&snap).unwrap();
-    assert_eq!(format_of(&text), 44);
+    assert_eq!(format_of(&text), 45);
     let back = decode_version(&text, "v").unwrap();
     assert_eq!(back.features.len(), snap.features.len());
     for (a, b) in back.features.iter().zip(&snap.features) {
@@ -201,7 +201,7 @@ fn aligned(from: AlignRef, to: AlignRef, flip: bool, quarter_turns: u8) -> Motio
 
 /// Jede Art der Auswahl auf beiden Seiten, „Umkehren“ und alle Winkel.
 #[test]
-fn align_roundtrips_in_format_44() {
+fn align_roundtrips_in_format_45() {
     let mut d = Document::new();
     let a = add_box(&mut d, "A", 0.0);
     let b = add_box(&mut d, "B", 100.0);
@@ -330,18 +330,18 @@ fn text_with_step(which: usize) -> String {
 
 #[test]
 fn documents_without_new_steps_stay_byte_identical() {
-    assert_eq!(FORMAT_VERSION, 44);
+    assert_eq!(FORMAT_VERSION, 45);
     for (name, text, exact) in old_files() {
         let text = text.trim_end_matches('\n');
         let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert!(!needs_format_44(&snap), "{name}");
+        assert!(!needs_format_45(&snap), "{name}");
         let back = encode_version(&snap).unwrap();
         assert!(format_of(&back) <= 43, "{name}");
         if exact {
             assert_eq!(back, text, "{name}");
         }
     }
-    // Eine Sperre bleibt bei 43; erst ein neuer Schritt hebt auf 44, Löschen senkt wieder.
+    // Eine Sperre bleibt bei 43; erst ein neuer Schritt hebt auf 45, Löschen senkt wieder.
     let mut d = Document::new();
     let a = add_box(&mut d, "A", 0.0);
     let mut v = d.visibility().clone();
@@ -353,7 +353,7 @@ fn documents_without_new_steps_stay_byte_identical() {
     let before = encode_version(&d.snapshot()).unwrap();
     assert_eq!(format_of(&before), 43);
     let copy = d.add_body_copy("Körper kopieren/einfügen 1", &[a]).unwrap();
-    assert_eq!(required_format(&d.snapshot()), 44);
+    assert_eq!(required_format(&d.snapshot()), 45);
     d.delete(copy).unwrap();
     assert_eq!(required_format(&d.snapshot()), 43);
 }
@@ -368,16 +368,16 @@ fn format_43_with_a_new_step_is_rejected() {
             match got {
                 Err(ProjectError::Corrupt { msg, .. }) => {
                     let what = tr!("proj-l-body-steps");
-                    let want = tr!("proj-since-format", what = what, format = "44");
+                    let want = tr!("proj-since-format", what = what, format = "45");
                     assert_eq!(msg, want, "{which}/{format}");
                 }
                 other => panic!("{which}/{format}: {other:?}"),
             }
         }
-        v["format"] = 45.into();
+        v["format"] = 46.into();
         assert!(matches!(
             decode_version(&v.to_string(), "v"),
-            Err(ProjectError::TooNew { found: 45, .. })
+            Err(ProjectError::TooNew { found: 46, .. })
         ));
     }
 }
