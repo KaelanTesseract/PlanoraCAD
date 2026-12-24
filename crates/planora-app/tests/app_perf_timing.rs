@@ -12,11 +12,15 @@
 //!   Werkzeug Auswahl: 100 Durchläufe von `show_overlay` (mit Drehgriff am Text).
 //! - (i) Nur Messung: Hover-Wahl `pick_with` über einer fertigen Skizze mit 2000 Kurven, 100
 //!   Zeigerstellungen.
+//! - (j) TP 11: 100 Bohrungen M6 aus einer Skizze in einer Platte 300×300×10, vom Anlegen des
+//!   Features bis zu den fertigen Gewindelinien. Drei Läufe, der höchste zählt.
 
 use planora_app::sketch_view;
 use planora_app::state::{AppState, PickFilter};
 use planora_app::viewport::stroke_view;
-use planora_feature::{FeatureKind, GroupItem, SketchFeature, SketchPlane, StandardPlane};
+use planora_feature::{
+    FeatureKind, FeatureStatus, GroupItem, SketchFeature, SketchPlane, StandardPlane,
+};
 use planora_math::{DVec2, Frame, Tolerance};
 use planora_render::StrokeVertex;
 use planora_sketch::model::Sketch;
@@ -278,4 +282,93 @@ fn app_perf_timing() {
         );
         black_box(s.pick_with(c, viewport, PickFilter::SELECT));
     });
+}
+
+/// Grenzwert für (j): das Doppelte des höchsten Werts der ersten Messung (4432,0 ms).
+const HOLES_LIMIT_MS: f64 = 8864.0;
+
+/// (j) 100 Bohrungen M6 in einem Raster 10×10.
+#[test]
+#[ignore = "Zeitmessung, nur im Release-Build von Hand"]
+fn hundred_threaded_holes_timing() {
+    use planora_feature::thread_library::ThreadStandard;
+    use planora_feature::{
+        BodyRef, FaceRef, HoleExtent, HoleFeature, HolePlacement, HoleShape, HoleTap, Participants,
+        ThreadSpec,
+    };
+    use planora_math::DVec3;
+    let mut worst = 0.0_f64;
+    for run in 1..=3 {
+        let mut s = AppState::new();
+        s.create_box(DVec3::new(300.0, 300.0, 10.0)).unwrap();
+        let q = s.document.features()[0].id;
+        let body = BodyRef {
+            feature: q,
+            index: 0,
+        };
+        let solid = s.document.body(body).unwrap();
+        let (face, plane) = solid
+            .faces
+            .iter()
+            .find_map(|(id, _)| {
+                planora_sketch::plane_of_face(solid, id)
+                    .filter(|p| p.z.z > 0.999)
+                    .map(|p| (id, p))
+            })
+            .unwrap();
+        let face = FaceRef::from_face(solid, face, &Tolerance::default()).unwrap();
+        let (lo, _) = s.bodies[0].bounds;
+        let mut sk = Sketch::new(plane, "Skizze", Tolerance::default());
+        let points: Vec<_> = (0..100)
+            .map(|i| {
+                let at = DVec3::new(
+                    lo.x + 30.0 + f64::from(i % 10) * 26.0,
+                    lo.y + 30.0 + f64::from(i / 10) * 26.0,
+                    plane.origin.z,
+                ) - plane.origin;
+                sk.add_point(at.dot(plane.x), at.dot(plane.y)).unwrap()
+            })
+            .collect();
+        let kind = FeatureKind::Sketch(SketchFeature {
+            sketch: sk,
+            plane: SketchPlane::OnFace(face),
+            copies: vec![],
+            formulas: Default::default(),
+            text_formulas: Default::default(),
+        });
+        let sketch = s.add_feature(Some("Skizze"), kind).unwrap();
+        let thread =
+            ThreadSpec::from_library(ThreadStandard::IsoMetric, "M6x1", "6H", true).unwrap();
+        let hole = FeatureKind::Hole(Box::new(HoleFeature {
+            placement: HolePlacement::FromSketch(points.iter().map(|p| (sketch, *p)).collect()),
+            shape: HoleShape::Simple,
+            tap: HoleTap::Tapped {
+                thread,
+                range: None,
+            },
+            diameter: 6.0,
+            tip_angle: None,
+            extent: HoleExtent::All,
+            flip: false,
+            participants: Participants::Auto,
+        }));
+        let start = Instant::now();
+        let id = s.add_feature(Some("Bohrung"), hole).unwrap();
+        let drilled = start.elapsed();
+        let lines = s.thread_cache.get(&s.document);
+        let all = start.elapsed();
+        assert_eq!(s.document.feature(id).unwrap().status, FeatureStatus::Ok);
+        assert_eq!(lines.len(), 100);
+        let ms = |d: Duration| d.as_secs_f64() * 1e3;
+        println!(
+            "(j) 100 Bohrungen M6, Lauf {run}: {:.1} ms, davon Bohren {:.1} ms",
+            ms(all),
+            ms(drilled)
+        );
+        worst = worst.max(ms(all));
+    }
+    assert!(
+        worst <= HOLES_LIMIT_MS,
+        "(j) {worst:.1} ms, Grenzwert {HOLES_LIMIT_MS} ms"
+    );
 }
