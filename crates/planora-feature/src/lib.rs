@@ -148,6 +148,7 @@ pub use model::{
     ROTATION_NORM_TOL, SketchFeature, SketchFormulas, SketchPlane, StandardPlane, TextFormulas,
     VertexRef, include_plane_half, mesh_locked, sketch_source_allowed,
 };
+pub use move_edit::BodyStep;
 pub use ops::{delete_lost_targets, relink_copies};
 pub use params::{ParamEdit, ParamId, ParamScope, Parameter};
 pub use parts_sheets::{

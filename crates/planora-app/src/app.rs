@@ -28,6 +28,7 @@ use crate::plane_dialog::PlaneCommand;
 use crate::point_info::PointCommand;
 use crate::project_actions::ProjectsUi;
 use crate::projects_window::{ProjectsEvent, ProjectsWindow};
+use crate::scale_dialog::ScaleDialog;
 use crate::settings_window::{CheckHint, SettingsEvent, SettingsWindow};
 use crate::shell::ShellState;
 use crate::sketch_state::Tool;
@@ -3179,6 +3180,15 @@ pub fn open_align(ws: &mut Workspace) {
     }
 }
 
+/// Öffnet das Fenster „Maßstab“ (TP 9) mit den gewählten Körpern, wie [`open_construct`].
+pub fn open_scale(ws: &mut Workspace) {
+    let tab = ws.active_tab_mut();
+    tab.cancel_move_edit();
+    if make_room_for_construct(tab) {
+        tab.state.scale_dialog = Some(ScaleDialog::new(&tab.state));
+    }
+}
+
 /// Fügt die kopierten Körper ein (ein eigener, sofort fertiger Schritt) und öffnet
 /// „Verschieben/Kopieren“ mit den Kopien (Messung O13).
 pub fn paste_bodies(ws: &mut Workspace) {
@@ -3690,7 +3700,7 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         commands::run_action_from(ws, Action::Parameters, commands::Origin::Menu);
         ui.close();
     }
-    ui.separator();
+    // Keine Trennlinie: Im kleinsten Fenster (800 × 600) passt das Menü sonst nicht mehr ganz.
     // Boolesche Operationen brauchen zwei gewöhnliche Körper; Netz-Körper sind gesperrt.
     for (icon, label, action) in [
         (Icon::Union, tr!("menu-bool-union"), Action::BooleanUnion),
@@ -3774,6 +3784,21 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     .clicked()
     {
         commands::run_action_from(ws, Action::Align, commands::Origin::Menu);
+        ui.close();
+    }
+    // Fusion „Maßstab“ (TP 9).
+    let scaling = crate::command_catalog::availability(ws, Action::Scale);
+    if icons::source_entry_keys(
+        ui,
+        icons::IconSource::Hand(icons::HandIcon::Scale),
+        &Action::Scale.label(),
+        &keymap::shortcut_hint(&ws.keymap, Action::Scale),
+        scaling.is_ok(),
+    )
+    .on_disabled_hover_text(scaling.err().unwrap_or_default())
+    .clicked()
+    {
+        commands::run_action_from(ws, Action::Scale, commands::Origin::Menu);
         ui.close();
     }
     // Fusion „Entfernen“ (TP 9): nimmt die gewählten Körper mit je einem Schritt weg.
@@ -4433,6 +4458,9 @@ impl eframe::App for PlanoraApp {
         if std::mem::take(&mut self.ws.active_tab_mut().state.align_request) {
             commands::run_action_from(&mut self.ws, Action::Align, commands::Origin::Menu);
         }
+        if std::mem::take(&mut self.ws.active_tab_mut().state.scale_request) {
+            commands::run_action_from(&mut self.ws, Action::Scale, commands::Origin::Menu);
+        }
         // Plug-in-Körper bearbeiten geht über den Besitzer (`on-edit-body`).
         crate::plugin_bodies::deliver_edits(&mut self.ws);
         let dir = self.ws.exchange_dir.clone();
@@ -4533,6 +4561,12 @@ impl eframe::App for PlanoraApp {
             && tab.state.align_dialog.is_none()
         {
             tab.state.align_dialog = Some(dialog);
+        }
+        if let Some(mut dialog) = tab.state.scale_dialog.take()
+            && dialog.show(&ctx, &mut tab.state)
+            && tab.state.scale_dialog.is_none()
+        {
+            tab.state.scale_dialog = Some(dialog);
         }
         // Ohne Fenster (auch wenn ein anderer Befehl es ohne `finish` schloss) zeigt die
         // Ansicht das bearbeitete Feature wieder und keine Fangpunkte mehr.

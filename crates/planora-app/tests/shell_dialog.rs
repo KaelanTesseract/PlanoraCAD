@@ -993,7 +993,7 @@ fn moving_or_editing_a_move_closes_the_shell() {
     assert!(rig.tab().dialog.is_none(), "Schale bleibt offen");
     assert!(rig.st().move_dialog.is_some());
     rig.press(Key::Escape);
-    for a in [Action::MoveCopy, Action::Align] {
+    for a in [Action::MoveCopy, Action::Align, Action::Scale] {
         rig.open();
         run_action(&mut rig, a);
         assert!(rig.tab().dialog.is_none(), "{a:?}");

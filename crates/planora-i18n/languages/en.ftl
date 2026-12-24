@@ -5562,6 +5562,7 @@ action-press-pull = Press Pull
 action-hole = Hole
 action-move-copy = Move/Copy
 action-align = Align
+action-scale = Scale
 action-body-copy = Copy
 action-body-paste = Paste
 action-remove-body = Remove
@@ -5784,3 +5785,14 @@ align-error-from-no-body = “From” needs a place on the body that is aligned.
 align-to-cleared = “To” was on the same body and has been cleared. Pick a new target.
 align-later-geometry = This geometry is only created after the align step in the timeline.
 align-reference-lost = “{ $what }” can no longer be determined: { $error }. Pick it again.
+
+# TP 9: window “Scale”
+scale-slot-bodies = Entities
+scale-pick-point = Click a corner or point
+scale-type = Scale Type
+scale-type-uniform = Uniform
+scale-type-non-uniform = Non Uniform
+scale-no-body = There is no body to scale yet.
+scale-error-pick = This cannot be used as the point. You can use corners of bodies, sketch points, construction points and the origin.
+scale-later-geometry = This point is only created after the scale in the timeline.
+scale-factor-one = A factor of 1 changes nothing.

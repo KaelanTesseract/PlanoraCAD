@@ -161,9 +161,9 @@ fn deleting_a_scaled_body_takes_its_step_along() {
     assert_eq!(names(s), ["KoerperB"]);
 }
 
-/// Bis es das Fenster gibt, tut ein Doppelklick nichts und lässt nichts zurück.
+/// Ein Doppelklick öffnet das Fenster „Maßstab“, kein anderes; schließt es, bleibt nichts zurück.
 #[test]
-fn a_double_click_on_the_step_is_harmless() {
+fn a_double_click_on_the_step_opens_its_window() {
     let mut w = two_boxes();
     let bodies = sources(st(&mut w));
     let id = scale(st(&mut w), bodies);
@@ -173,7 +173,10 @@ fn a_double_click_on_the_step_is_harmless() {
     browser::edit(&mut tab.state, id);
     let request = tab.state.edit_request.take().unwrap();
     tab.open_edit(request);
-    assert!(tab.feature_dialog.is_none());
+    assert!(tab.feature_dialog.is_none() && tab.state.move_dialog.is_none());
+    let dialog = tab.state.scale_dialog.as_ref();
+    assert_eq!(dialog.and_then(|d| d.editing()), Some(id));
+    tab.close_construct_dialog();
     tab.settle_edit_marker();
     tab.observe_history(false);
     assert!(tab.state.edit_marker.is_none());

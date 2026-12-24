@@ -10,8 +10,8 @@ use std::ops::Range;
 /// Instanznummer der umgerechneten Zeichenaufrufe; alle anderen haben 0.
 pub(crate) const MOVED_INSTANCE: u32 = 1;
 
-/// Körper (Index in der Körperliste) und die gemeinsame starre Bewegung, mit der sie gezeichnet
-/// werden.
+/// Körper (Index in der Körperliste) und die gemeinsame Bewegung, mit der sie gezeichnet werden;
+/// bei „Maßstab“ eine Streckung, auch je Achse verschieden.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MovedBodies {
     pub bodies: Vec<usize>,

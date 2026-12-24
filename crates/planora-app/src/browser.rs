@@ -715,6 +715,8 @@ enum Action {
     RemoveBodies(Vec<usize>),
     /// „Verschieben/Kopieren“ für die Körper (Indizes in `bodies`).
     MoveBodies(Vec<usize>),
+    /// „Maßstab“ für die Körper (Indizes in `bodies`).
+    ScaleBodies(Vec<usize>),
     /// „Ausrichten“ im Kontextmenü dieses Körpers.
     AlignBody(usize),
     /// Auge einer Skizze oder Konstruktionsebene (Handtest Skizzen 6).
@@ -2000,6 +2002,7 @@ fn body_row(
             }
             move_entry(ui, state, action, j, chosen);
             align_entry(ui, state, action, j);
+            scale_entry(ui, state, action, j, chosen);
             remove_entry(ui, state, action, j, chosen);
         }
         // TP 8 E3: „Isolieren“, beim isolierten Körper „Isolierung aufheben“ (wie Fusion).
@@ -2166,6 +2169,19 @@ fn align_entry(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>,
     let (_, block) = body_targets(state, j, &[]);
     let key = crate::keymap::Action::Align;
     menu_entry(ui, action, key, block, Action::AlignBody(j));
+}
+
+/// Eintrag „Maßstab“ (TP 9) am Körper `j`, sonst wie [`remove_entry`].
+fn scale_entry(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    action: &mut Option<Action>,
+    j: usize,
+    chosen: &[usize],
+) {
+    let (targets, block) = body_targets(state, j, chosen);
+    let key = crate::keymap::Action::Scale;
+    menu_entry(ui, action, key, block, Action::ScaleBodies(targets));
 }
 
 /// Die Körper, denen ein Eintrag am Körper `j` gilt (ist er gewählt, allen gewählten), und der
@@ -4241,6 +4257,10 @@ fn run(state: &mut AppState, action: Action) {
         Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.align_dialog.is_some() => {
             state.pick_align_body(j);
         }
+        // Offenes Befehlsfenster „Maßstab“: „Objekte“ nimmt den Körper, „Punkt“ sagt, warum nicht.
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.scale_dialog.is_some() => {
+            state.pick_scale_body(j);
+        }
         Action::SelectAnalysis(id) => state.select_analysis(id),
         Action::ToggleAnalysis(id) => {
             let on = state
@@ -4521,6 +4541,10 @@ fn run(state: &mut AppState, action: Action) {
             state.move_request = true;
         }
         Action::AlignBody(j) => state.request_align(j),
+        Action::ScaleBodies(bodies) => {
+            state.set_body_selection(bodies);
+            state.scale_request = true;
+        }
         Action::ToggleSketch(id) => state.toggle_browser_sketch(id),
         Action::SelectGroup(g) => {
             state.selected_feature = None;

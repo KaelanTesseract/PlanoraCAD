@@ -23,7 +23,7 @@ use planora_math::{DMat3, DQuat, DVec3, Frame};
 
 /// So weit um die Mitte (Pixel) nimmt kein Griff den Zeiger: Der Fangpunkt darunter bleibt
 /// wählbar. Größer als die Fangweite einer Ecke ([`crate::state::PICK_VERTEX_PX`]).
-const CENTRE_FREE_PX: f32 = 12.0;
+pub(crate) const CENTRE_FREE_PX: f32 = 12.0;
 /// Strichbreite der gedrehten Achsen (Ergebnis der Winkel) in Pixeln.
 const RESULT_PX: f32 = 1.0;
 

@@ -821,18 +821,39 @@ fn a_kept_original_and_its_copy_look_like_two_meshes() {
     check_moved_body(true);
 }
 
+/// Die Vorschau von „Maßstab“ streckt je Achse anders: Auch die Beleuchtung stimmt.
+#[test]
+fn a_stretched_body_is_lit_like_a_stretched_mesh() {
+    let matrix = glam::DMat4::from_scale_rotation_translation(
+        DVec3::new(1.6, 0.4, 0.7),
+        glam::DQuat::IDENTITY,
+        DVec3::new(0.2, -0.1, 0.1),
+    );
+    // Gedreht gestreckt stehen auch die ebenen Flächen schräg zu den Achsen.
+    let turned = matrix * glam::DMat4::from_rotation_z(0.6);
+    check_placed_body(matrix, false, 24);
+    check_placed_body(turned, false, 24);
+}
+
 fn check_moved_body(keep_original: bool) {
     let matrix = glam::DMat4::from_rotation_translation(
         glam::DQuat::from_rotation_z(0.5),
         DVec3::new(0.7, -0.3, 0.2),
     );
+    check_placed_body(matrix, keep_original, 120);
+}
+
+/// Zeichnet Würfel und Zylinder mit `matrix` als Vorschau und vergleicht mit wirklich
+/// umgerechneten Netzen; `far` ist der Unterschied der Farbsumme, ab dem ein Bildpunkt zählt.
+fn check_placed_body(matrix: glam::DMat4, keep_original: bool, far: i32) {
+    let normals = matrix.inverse().transpose();
     for (mesh, what) in [(cube(), "Würfel"), (cylinder(), "Zylinder")] {
         let mut placed = mesh.clone();
         for p in &mut placed.positions {
             *p = matrix.transform_point3(*p);
         }
         for n in &mut placed.normals {
-            *n = matrix.transform_vector3(*n);
+            *n = normals.transform_vector3(*n).normalize();
         }
         for p in placed.edge_lines.iter_mut().flat_map(|l| &mut l.points) {
             *p = matrix.transform_point3(*p);
@@ -874,13 +895,15 @@ fn check_moved_body(keep_original: bool) {
                 return;
             };
             let differing = |a: &Image, b: &Image| {
-                let far = |(p, q): (&[u8; 4], &[u8; 4])| (sum(*p) - sum(*q)).abs() > 120;
-                a.px.iter().zip(&b.px).filter(|pair| far(*pair)).count()
+                let differs = |(p, q): (&[u8; 4], &[u8; 4])| (sum(*p) - sum(*q)).abs() > far;
+                a.px.iter().zip(&b.px).filter(|pair| differs(*pair)).count()
             };
             let what = format!("{what}, {style:?}, Schnitt {cut}");
-            // Rundung verschiebt höchstens einzelne Linienpunkte.
+            // Rundung verschiebt höchstens einzelne Linienpunkte; genauer verglichen zählen auch
+            // die geglätteten Ränder gestrichelter Linien. Falsche Normalen färben über 1000 um.
             let off = differing(&moved.img, &wanted.img);
-            assert!(off < 20, "{what}: {off} Bildpunkte anders");
+            let most = if far < 120 { 100 } else { 20 };
+            assert!(off < most, "{what}: {off} Bildpunkte anders");
             let away = differing(&moved.img, &still.img);
             // Bleibt das Original stehen, kommt nur der Teil der Kopie daneben dazu.
             let least = if keep_original { 100 } else { 200 };

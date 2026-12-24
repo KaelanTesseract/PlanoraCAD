@@ -13,7 +13,7 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 - [Freiformflächen](#freiformflächen)
 - [Rundungen und Fasen](#rundungen-und-fasen)
 - [Schale (Wandstärke)](#schale-wandstärke)
-- [Körper verschieben, kopieren und entfernen](#körper-verschieben-kopieren-und-entfernen)
+- [Körper verschieben, skalieren, kopieren und entfernen](#körper-verschieben-skalieren-kopieren-und-entfernen)
 - [Netz-Austausch (Export und Import)](#netz-austausch-export-und-import)
 - [STEP-Export (exakte Körper)](#step-export-exakte-körper)
 - [STEP-Import (exakte Körper)](#step-import-exakte-körper)
@@ -54,7 +54,7 @@ Hinweis: Der Befehl für Vereinigen, Abziehen und Schneiden heißt jetzt „Komb
 
 **Status:** frühe Entwicklung (Fundament, Kernel-Basis, Boolesche Operationen, Skizzen mit Constraint-Solver, Feature-Baum, Speichern mit Projekten und Versionen, Freiformflächen, Rundungen und Fasen, Netz-Austausch, STEP-Export, STEP-Import, Zeichnungen mit Ansichten, Zeichnungsblatt, Stückliste und Positionsnummern, PDF-Ausgabe, Schnittansichten, Rückgängig und Wiederherstellen, benannte Parameter mit Formeln).
 
-Erste Version: Quader, Zylinder, Kugel, Kegel, Extrusion und Rotation von Skizzen, 3D-Ansicht mit Auswahl, Körper verschieben (siehe „Körper verschieben, kopieren und entfernen“) sowie Boolesche Operationen (Vereinigen, Abziehen, Schneiden) für Körper mit Flächen aus Ebenen, Zylindern, Kegeln, Kugeln und Tori (Stufe A) und für Körper mit Freiformflächen aus Ellipsen und Splines (siehe „Freiformflächen“).
+Erste Version: Quader, Zylinder, Kugel, Kegel, Extrusion und Rotation von Skizzen, 3D-Ansicht mit Auswahl, Körper verschieben (siehe „Körper verschieben, skalieren, kopieren und entfernen“) sowie Boolesche Operationen (Vereinigen, Abziehen, Schneiden) für Körper mit Flächen aus Ebenen, Zylindern, Kegeln, Kugeln und Tori (Stufe A) und für Körper mit Freiformflächen aus Ellipsen und Splines (siehe „Freiformflächen“).
 
 Bekannte Grenzen: Schnitte mit Raumkurven werden für die Fälle unter „Genaue Schnitte“ unten genau berechnet; bei Körpern aus einfachen Flächen gehen andere solche Schnitte noch nicht (mit Freiformflächen dagegen oft schon, siehe „Freiformflächen“). Findet das Programm den Schnitt zweier Flächen nicht vollständig, meldet es „Der Schnitt von … mit … ist unvollständig; das Ergebnis wäre falsch“, statt einen fehlerhaften Körper zu bauen. Manche genau tangentialen Lagen gekrümmter Flächen liefern eine Fehlermeldung statt eines Ergebnisses. Körper, die sich nur an einer geraden Kante oder an einer Ecke berühren (Kante an Kante, Kante oder Ecke auf einer Fläche des anderen Körpers, Ecke an Ecke), werden beim Vereinigen wie in Fusion ein gültiger Körper; Volumen, Netz und Eigenschaften stimmen. Die gemeinsame Kante gehört dann zu vier Flächen; sie lässt sich nicht verrunden oder fasen (eigene Meldung). Details: `docs/superpowers/offene-punkte.md`.
 
@@ -454,7 +454,7 @@ Die Schale steht in der Zeitleiste und lässt sich dort bearbeiten, unterdrücke
 - Ein Körper, der schon einen geschlossenen Hohlraum hat, wird abgelehnt. Ein offener lässt sich nochmals aushöhlen.
 - Elliptische Flächen (ungleichmäßig gestreckte Zylinder und Kegel) lassen sich noch nicht aushöhlen; die Meldung nennt die Fläche.
 
-## Körper verschieben, kopieren und entfernen
+## Körper verschieben, skalieren, kopieren und entfernen
 
 **Verschieben/Kopieren (Taste M).** Der Befehl steht auch im Menü „Bearbeiten“, im Markierungsmenü und im Browser per Rechtsklick auf den Körper. Wähle einen oder mehrere Körper; was schon gewählt ist, nimmt das Fenster gleich mit. Die Ansicht zeigt die neue Lage sofort, das Dokument ändert erst „OK“. Mit dem „Typ“ legst du fest, wie du bewegst:
 - **Freie Verschiebung:** Pfeile, Ebenen und Drehringe an der Triade ziehen oder Abstände und Winkel in die Felder tippen. Der Drehpunkt sitzt zuerst am ersten Körper; du kannst ihn mit „Drehpunkt festlegen“ auf eine andere Stelle setzen.
@@ -478,6 +478,17 @@ Sind beide Felder gefüllt, zeigt die Ansicht das Ergebnis sofort; das Dokument 
 Der Schritt merkt sich beide Stellen: Ändert sich das Ziel, wandert der Körper mit. Darum geht „OK“ auch, wenn der Körper schon richtig liegt. Ein Doppelklick auf den Schritt in der Zeitleiste öffnet das Fenster wieder mit deinen Werten.
 
 Nicht möglich ist das Ausrichten an Kugel-, Torus- und Freiformflächen und an Ellipsen- und Freiformkanten; das Fenster sagt es dir beim Klick. Der Mittelpunkt einer Kugel geht als Fangpunkt. Ebenen, Achsen und Skizzenlinien lassen sich nicht als Ziel wählen; bei einer Skizzenlinie in der Ansicht passiert beim Klick nichts. Netz-Körper lassen sich weder bewegen noch als Ziel nehmen.
+
+**Maßstab.** Macht Körper größer oder kleiner. Der Befehl steht im Menü „Bearbeiten“, in der Befehlsbox und im Browser per Rechtsklick auf den Körper; er hat keine Taste, du kannst ihm aber in den Einstellungen eine geben.
+- **Objekte:** ein oder mehrere Körper. Was schon gewählt ist, nimmt das Fenster gleich mit; ein Klick auf einen gewählten Körper nimmt ihn wieder heraus.
+- **Punkt:** die Stelle, die liegen bleibt. Das Fenster belegt sie mit der Ecke der angeklickten Fläche, die deinem Klick am nächsten liegt. Wählst du den Körper im Browser oder schon vor dem Befehl, ist es seine erste Ecke. Für einen anderen Punkt klicke das Feld an und dann eine Ecke, einen Skizzenpunkt, einen Konstruktionspunkt oder den Ursprung eines Benutzerkoordinatensystems. Eine Kugel hat keine Ecke; dort wählst du den Punkt selbst.
+- **Skalierungstyp:** „Einheitlich“ streckt überall mit demselben „Skalierungsfaktor“. „Nicht einheitlich“ hat je einen Maßstab für X, Y und Z, immer entlang der Weltachsen. Wechselst du den Typ, stehen alle Faktoren wieder auf 1.
+
+Ein Faktor muss größer als 0 sein; Formeln und Parameter gehen auch. Du kannst ihn auch in der Ansicht ziehen: bei „Einheitlich“ an einem Pfeil, sonst an drei Pfeilen entlang der Achsen. Das Ziehen rastet nicht ein und zeigt höchstens drei Nachkommastellen. Eine Formel im Feld ersetzt es durch die Zahl. Stehen alle Faktoren auf 1, ist „OK“ gesperrt.
+
+Die Ansicht zeigt das Ergebnis sofort, das Dokument ändert erst „OK“. Lässt sich ein Körper nicht so strecken, bleibt das Fenster offen und nennt den Grund. Ein Doppelklick auf den Schritt in der Zeitleiste öffnet das Fenster wieder: Körper, Punkt, Typ und Faktoren sind änderbar, spätere Schritte bleiben an ihrem Körper.
+
+Streckst du runde Körper je Achse verschieden, werden aus Zylindern und Kegeln ovale. Damit kannst du weiterarbeiten wie mit runden, zum Beispiel bohren, vereinigen, messen, zeichnen und als STEP speichern. Runden, Fasen und Schalen gehen an ovalen Flächen nicht; die Meldung nennt die Fläche. Netz-Körper lassen sich nicht skalieren.
 
 **Kopieren und Einfügen (Strg+C, Strg+V).** Strg+C merkt sich die gewählten Körper. Strg+V legt Kopien davon an derselben Stelle an und öffnet „Verschieben/Kopieren“, damit du sie gleich wegziehen kannst. Brichst du das Fenster ab, bleiben die Kopien an ihrem Platz; Strg+Z nimmt sie zurück. Eine Kopie hängt am Original: Ändert sich das Original vor dem Kopieren im Verlauf, ändert sie sich mit.
 

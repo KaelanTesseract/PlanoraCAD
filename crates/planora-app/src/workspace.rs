@@ -18,6 +18,7 @@ use crate::keymap::Keymap;
 use crate::move_dialog::MoveDialog;
 use crate::parameter_dialog::ParameterDialog;
 use crate::places::{FavoriteChange, Places};
+use crate::scale_dialog::ScaleDialog;
 use crate::state::{AppState, redo_failed, undo_failed};
 use crate::step_import_dialog::StepImportDialog;
 use crate::ucs_dialog::UcsDialog;
@@ -1162,8 +1163,8 @@ impl DocTab {
     }
 
     /// Schließt die Fenster „Konstruktionsgeometrie“, „Benutzerkoordinatensystem (BKS)“,
-    /// „Verschieben/Kopieren“ und „Ausrichten“ (falls offen) und gibt Ansicht und Browser wieder
-    /// frei; es bleibt nichts zurück.
+    /// „Verschieben/Kopieren“, „Ausrichten“ und „Maßstab“ (falls offen) und gibt Ansicht und
+    /// Browser wieder frei; es bleibt nichts zurück.
     pub fn close_construct_dialog(&mut self) {
         if self.construct_dialog.take().is_some() {
             ConstructDialog::finish(&mut self.state);
@@ -1176,6 +1177,9 @@ impl DocTab {
         }
         if self.state.align_dialog.take().is_some() {
             AlignDialog::finish(&mut self.state);
+        }
+        if self.state.scale_dialog.take().is_some() {
+            ScaleDialog::finish(&mut self.state);
         }
     }
 
@@ -1192,8 +1196,9 @@ impl DocTab {
         }
     }
 
-    /// Bricht das Bearbeiten eines Schritts „Verschieben“ oder „Ausrichten“ ab, bevor ein Befehl
-    /// mit den Körpern arbeitet: Solange es läuft, zeigt das Dokument den Stand vor dem Schritt.
+    /// Bricht das Bearbeiten eines Schritts „Verschieben“, „Ausrichten“ oder „Maßstab“ ab, bevor
+    /// ein Befehl mit den Körpern arbeitet: Solange es läuft, zeigt das Dokument den Stand vor dem
+    /// Schritt.
     pub fn cancel_move_edit(&mut self) {
         if let Some(id) = self.state.editing_body_step() {
             let chosen = self.state.selected_body_refs();
@@ -1296,10 +1301,10 @@ impl DocTab {
             }
             return;
         }
-        if self.state.is_move_step(id) {
-            // „Verschieben“ bearbeitet das Fenster „Verschieben/Kopieren“, „Ausrichten“ sein
-            // eigenes; jedes nimmt nur seine Schritte. Sie wählen in der Ansicht: „Extrudieren“,
-            // „Drehen“ und „Schale“ schließen vorher.
+        if self.state.is_body_step(id) {
+            // „Verschieben“ bearbeitet das Fenster „Verschieben/Kopieren“, „Ausrichten“ und
+            // „Maßstab“ je ihr eigenes; jedes nimmt nur seine Schritte. Sie wählen in der Ansicht:
+            // „Extrudieren“, „Drehen“ und „Schale“ schließen vorher.
             crate::app::close_view_forms(self);
             self.feature_dialog = None;
             self.close_blend_dialog();
@@ -1310,6 +1315,7 @@ impl DocTab {
             if self.state.begin_edit_marker(id).is_ok() {
                 self.state.move_dialog = MoveDialog::edit(&self.state, id);
                 self.state.align_dialog = AlignDialog::edit(&self.state, id);
+                self.state.scale_dialog = ScaleDialog::edit(&self.state, id);
             }
             return;
         }

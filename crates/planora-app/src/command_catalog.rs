@@ -126,6 +126,16 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
                 state.align_blocked().map_or(Ok(()), Err)
             }
         }
+        // Maßstab (TP 9): wie Verschieben/Kopieren.
+        Action::Scale => {
+            if read_only {
+                old()
+            } else if in_drawing {
+                not_in_drawing()
+            } else {
+                state.scale_blocked().map_or(Ok(()), Err)
+            }
+        }
         // Körper kopieren, einfügen, entfernen (TP 9): Netz-Körper zählen nicht.
         Action::BodyCopy | Action::BodyPaste | Action::RemoveBody => {
             if read_only {
@@ -414,6 +424,7 @@ fn icon_of(a: Action) -> Option<IconSource> {
         A::CreateSketch | A::SketchRedefinePlane => font(Icon::SketchOnPlane),
         A::MoveCopy => hand(HandIcon::MoveCopy),
         A::Align => hand(HandIcon::Align),
+        A::Scale => hand(HandIcon::Scale),
         A::BodyCopy | A::BodyPaste => font(Icon::File),
         A::RemoveBody => font(Icon::Close),
         A::PressPull => font(Icon::Extrude),

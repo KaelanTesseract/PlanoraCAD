@@ -240,6 +240,8 @@ action_table! {
     MoveCopy, "modell.verschieben", "action-move-copy", Model, [key(Key::M)];
     /// Fusion „Ausrichten“ (TP 9), ohne Taste wie dort.
     Align, "modell.ausrichten", "action-align", Model, [];
+    /// Fusion „Maßstab“ (TP 9), ohne Taste wie dort. In der Skizze gilt [`Action::SketchScale`].
+    Scale, "modell.massstab", "action-scale", Model, [];
     /// Merkt sich die gewählten Körper. In der Skizze gilt [`Action::SketchCopy`].
     BodyCopy, "modell.kopieren", "action-body-copy", Model, [ctrl(Key::C)];
     /// Fügt die gemerkten Körper als Kopien ein. In der Skizze gilt [`Action::SketchPaste`].
@@ -668,6 +670,7 @@ impl Action {
                 | Action::BooleanIntersect
                 | Action::MoveCopy
                 | Action::Align
+                | Action::Scale
         ) || self == Action::Ucs
             || crate::plane_dialog::PlaneCommand::for_action(self).is_some()
             || crate::axis_info::AxisCommand::for_action(self).is_some()

@@ -1,8 +1,9 @@
-//! Gemeinsames Bearbeiten der Schritte, die Körper bewegen (TP 9): „Verschieben“
-//! ([`crate::move_dialog`]) und „Ausrichten“ ([`crate::align_dialog`]) ändern einen fertigen Schritt
-//! an seiner Stelle. Ihre Fenster zeigen den Stand direkt vor dem Schritt.
+//! Gemeinsames Bearbeiten der Schritte, die Körper bewegen oder strecken (TP 9): „Verschieben“
+//! ([`crate::move_dialog`]), „Ausrichten“ ([`crate::align_dialog`]) und „Maßstab“
+//! ([`crate::scale_dialog`]) ändern einen fertigen Schritt an seiner Stelle. Ihre Fenster zeigen
+//! den Stand direkt vor dem Schritt.
 
-use planora_feature::{BodyMove, BodyRef, Feature, FeatureId, Formulas};
+use planora_feature::{BodyRef, BodyStep, Feature, FeatureId, Formulas};
 
 use crate::msg::Msg;
 use crate::plane_dialog::is_later;
@@ -43,13 +44,18 @@ impl StepEdit {
     }
 
     /// Ergäbe `new` mit `formulas` genau den Schritt, den es schon gibt?
-    pub(crate) fn unchanged(&self, state: &AppState, new: BodyMove, formulas: &Formulas) -> bool {
-        let doc = &state.document;
-        !new.bodies.iter().any(|b| self.replaced(state, *b))
+    pub(crate) fn unchanged(
+        &self,
+        state: &AppState,
+        new: impl Into<BodyStep>,
+        formulas: &Formulas,
+    ) -> bool {
+        let (doc, new) = (&state.document, new.into());
+        !new.bodies().iter().any(|b| self.replaced(state, *b))
             && doc.feature(self.id).is_some_and(|f| {
                 formulas == f.formulas()
                     && doc
-                        .edited_move_kind(self.id, new)
+                        .edited_body_kind(self.id, new)
                         .is_ok_and(|kind| kind == f.kind)
             })
     }
@@ -69,10 +75,10 @@ impl StepEdit {
     pub(crate) fn apply(
         &mut self,
         state: &mut AppState,
-        new: BodyMove,
+        new: impl Into<BodyStep>,
         formulas: Formulas,
     ) -> Result<(), Msg> {
-        let result = state.update_move(self.id, new, formulas, &self.repicked);
+        let result = state.update_body_step(self.id, new.into(), formulas, &self.repicked);
         // Das Zurückholen gibt jedem Schritt einen neuen Stand; der Inhalt ist der alte.
         if result.is_err()
             && let Some(f) = state.document.feature(self.id)

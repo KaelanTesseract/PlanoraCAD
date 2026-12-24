@@ -35,6 +35,7 @@ const SIZE: Vec2 = vec2(1920.0, 1080.0);
 const COMMAND_WINDOWS: &[&str] = &[
     "move_bodies",
     "align",
+    "scale_bodies",
     "boolean",
     "box",
     "cylinder",
@@ -459,6 +460,7 @@ fn every_command_window_reports() {
         (Action::Ucs, "ucs"),
         (Action::MoveCopy, "move_bodies"),
         (Action::Align, "align"),
+        (Action::Scale, "scale_bodies"),
         (Action::Measure, "measure"),
         (Action::CenterOfMass, "center_of_mass"),
         (Action::SectionAnalysis, "section_analysis"),

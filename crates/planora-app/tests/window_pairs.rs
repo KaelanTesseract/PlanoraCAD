@@ -79,6 +79,7 @@ impl Rig {
         [
             ("Verschieben", s.move_dialog.is_some()),
             ("Ausrichten", s.align_dialog.is_some()),
+            ("Maßstab", s.scale_dialog.is_some()),
             ("Verrunden", tab.blend_dialog.is_some()),
             ("Konstruktion", tab.construct_dialog.is_some()),
             ("BKS", tab.ucs_dialog.is_some()),
@@ -170,6 +171,15 @@ fn setup() -> (Rig, Parts) {
             quarter_turns: 0,
         },
     );
+    let scale = FeatureKind::ScaleBodies(BodyScale {
+        bodies: vec![BodyRef {
+            feature: mv,
+            index: 0,
+        }],
+        point: PointRef::Origin,
+        factors: ScaleFactors::Uniform(2.0),
+    });
+    let scale = add("Maßstab 1", scale);
     let plane = FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
         base: PlaneBase::Standard(StandardPlane::XY),
         distance: 10.0,
@@ -188,6 +198,7 @@ fn setup() -> (Rig, Parts) {
     let ways = vec![
         ("Verschieben", Way::New(Action::MoveCopy)),
         ("Ausrichten", Way::New(Action::Align)),
+        ("Maßstab", Way::New(Action::Scale)),
         ("Verrunden", Way::New(Action::Fillet)),
         ("Konstruktion", Way::New(Action::PlaneOffset)),
         ("BKS", Way::New(Action::Ucs)),
@@ -199,6 +210,7 @@ fn setup() -> (Rig, Parts) {
         ("Anlegen", Way::Request(SketchRequest::Revolve(sketch))),
         ("Verschieben", Way::Edit(mv)),
         ("Ausrichten", Way::Edit(align)),
+        ("Maßstab", Way::Edit(scale)),
         ("Bearbeiten", Way::Edit(shell)),
         ("Bearbeiten", Way::Edit(extrude)),
         ("Bearbeiten", Way::Edit(revolve)),
@@ -295,6 +307,7 @@ fn a_new_window_starts_at_the_end_of_the_timeline() {
             Action::RevolveSketch,
             Action::MoveCopy,
             Action::Align,
+            Action::Scale,
         ] {
             go(&mut rig, p.sketch, *edit, 2);
             assert!(rig.st().edit_marker.is_some(), "{edit:?}");

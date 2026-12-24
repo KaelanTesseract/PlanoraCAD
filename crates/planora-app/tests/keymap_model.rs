@@ -406,9 +406,10 @@ fn model_defaults_and_conflicts_with_all_actions() {
             Action::BooleanUnion,
             Action::BooleanSubtract,
             Action::BooleanIntersect,
-            // TP 9: „Verschieben/Kopieren“ und „Ausrichten“.
+            // TP 9: „Verschieben/Kopieren“, „Ausrichten“ und „Maßstab“.
             Action::MoveCopy,
             Action::Align,
+            Action::Scale,
             // TP 7 E3: das Benutzerkoordinatensystem, im Menü „Konstruieren“ zuerst.
             Action::Ucs,
             Action::PlaneOffset,

@@ -5543,6 +5543,7 @@ action-press-pull = Drücken/Ziehen
 action-hole = Bohrung
 action-move-copy = Verschieben/Kopieren
 action-align = Ausrichten
+action-scale = Maßstab
 action-body-copy = Kopieren
 action-body-paste = Einfügen
 action-remove-body = Entfernen
@@ -5762,3 +5763,14 @@ align-error-from-no-body = „Von“ braucht eine Stelle an dem Körper, der aus
 align-to-cleared = „Nach“ lag an demselben Körper und wurde geleert. Wähle ein neues Ziel.
 align-later-geometry = Diese Geometrie entsteht im Verlauf erst nach dem Ausrichten.
 align-reference-lost = „{ $what }“ lässt sich nicht mehr bestimmen: { $error }. Wähle neu.
+
+# TP 9: Fenster „Maßstab“
+scale-slot-bodies = Objekte
+scale-pick-point = Ecke oder Punkt anklicken
+scale-type = Skalierungstyp
+scale-type-uniform = Einheitlich
+scale-type-non-uniform = Nicht einheitlich
+scale-no-body = Es gibt noch keinen Körper zum Skalieren.
+scale-error-pick = Das geht nicht als Punkt. Möglich sind Ecken von Körpern, Skizzenpunkte, Konstruktionspunkte und der Ursprung.
+scale-later-geometry = Dieser Punkt entsteht im Verlauf erst nach dem Maßstab.
+scale-factor-one = Mit dem Faktor 1 ändert sich nichts.

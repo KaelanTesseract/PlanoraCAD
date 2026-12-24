@@ -840,3 +840,72 @@ fn a_snapshot_brings_the_step_back() {
     assert_eq!(visible(&d), vec![body(s, 0), body(s, 1)]);
     at(hi(&d, body(s, 1)), v(280.0, 60.0, 40.0));
 }
+
+// ---- Ändern (O22) -----------------------------------------------------------------------------
+
+fn edit(d: &mut Document, id: FeatureId, bodies: &[BodyRef], factors: ScaleFactors) {
+    let new = BodyScale {
+        bodies: bodies.to_vec(),
+        point: PointRef::Origin,
+        factors,
+    };
+    d.edit_body_step(id, new.into(), Formulas::new(), &[])
+        .unwrap();
+}
+
+/// Spätere Schritte bleiben beim Ändern an ihrem Körper: Einer geht, einer kommt dazu, die
+/// Reihenfolge wechselt.
+#[test]
+fn later_steps_stay_with_their_body_when_the_list_changes() {
+    let (mut d, a, b) = two_boxes();
+    let c = add_box(&mut d, "Dritter", v(200.0, 0.0, 0.0), v(40.0, 30.0, 20.0));
+    let s = add_scale(&mut d, &[a, b], ScaleFactors::Uniform(2.0));
+    let input = |d: &Document, id| d.feature(id).unwrap().kind.consumed_bodies()[0];
+    let on = [body(s, 0), body(s, 1), c].map(|r| fillet(&mut d, r));
+    let names = on.map(|id| d.body_display_name(body(id, 0)).unwrap());
+    let (name, place) = (d.feature(s).unwrap().name.clone(), d.index_of(s));
+
+    edit(&mut d, s, &[c, b], axes(1.0, 1.0, 3.0));
+    assert_eq!(on.map(|id| input(&d, id)), [a, body(s, 1), body(s, 0)]);
+    assert_eq!(
+        (d.feature(s).unwrap().name.clone(), d.index_of(s)),
+        (name, place)
+    );
+    for id in on {
+        ok(&d, id);
+    }
+    assert_eq!(
+        on.map(|id| d.body_display_name(body(id, 0)).unwrap()),
+        names
+    );
+    at(hi(&d, body(on[0], 0)), v(40.0, 30.0, 20.0));
+    at(hi(&d, body(on[2], 0)), v(240.0, 30.0, 60.0));
+
+    edit(&mut d, s, &[a, b], ScaleFactors::Uniform(2.0));
+    assert_eq!(on.map(|id| input(&d, id)), [body(s, 0), body(s, 1), c]);
+}
+
+/// Ein Schritt behält seine Art, und eine abgelehnte Änderung lässt das Dokument, wie es war.
+#[test]
+fn a_rejected_edit_changes_nothing() {
+    let (mut d, a, b) = two_boxes();
+    let s = add_scale(&mut d, &[a], ScaleFactors::Uniform(2.0));
+    let on_a = fillet(&mut d, body(s, 0));
+    let before = d.snapshot();
+    let motion = Motion::Translate {
+        space: Space::Component,
+        delta: DVec3::X,
+    };
+    let bodies = vec![b];
+    let moved = BodyMove { bodies, motion };
+    let result = d.edit_body_step(s, moved.into(), Formulas::new(), &[]);
+    assert!(result.is_err());
+    let own = BodyScale {
+        bodies: vec![body(on_a, 0)],
+        point: PointRef::Origin,
+        factors: ScaleFactors::Uniform(2.0),
+    };
+    let result = d.edit_body_step(s, own.into(), Formulas::new(), &[]);
+    assert!(result.is_err(), "der Körper entsteht erst danach");
+    assert!(d.snapshot().same_content(&before));
+}

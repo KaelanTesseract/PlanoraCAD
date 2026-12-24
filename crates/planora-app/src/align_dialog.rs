@@ -118,7 +118,7 @@ pub fn align_pick(
 }
 
 /// Zeiger und Größe der Ansicht in logischen Punkten.
-fn in_view(rect: egui::Rect, pos: egui::Pos2) -> (Vec2, Vec2) {
+pub(crate) fn in_view(rect: egui::Rect, pos: egui::Pos2) -> (Vec2, Vec2) {
     (
         Vec2::new(pos.x - rect.left(), pos.y - rect.top()),
         Vec2::new(rect.width(), rect.height()),
@@ -167,7 +167,7 @@ fn spot_at(state: &AppState, cursor: Vec2, viewport: Vec2, slot: AlignSlot) -> O
 }
 
 /// Ist das Ende der Kante nur die Naht einer geschlossenen Kante (Kreis, Ellipse) und keine Ecke?
-fn is_seam(state: &AppState, body: usize, edge: Id<Edge>, end: bool) -> bool {
+pub(crate) fn is_seam(state: &AppState, body: usize, edge: Id<Edge>, end: bool) -> bool {
     let Some(solid) = state.bodies.get(body).map(|b| &b.solid) else {
         return false;
     };
@@ -218,7 +218,7 @@ fn choice_of(state: &AppState, pick: Pick, snap: Option<&SnapHit>) -> Result<Cho
 }
 
 /// Ein Fangpunkt einer Fläche; an einer Ecke ist es die Ecke (F9).
-fn snap_choice(snap: &SnapRef) -> AlignRef {
+pub(crate) fn snap_choice(snap: &SnapRef) -> AlignRef {
     if let SnapRef::Face {
         at: FaceAt::OnEdge { edge, at },
         ..
@@ -824,15 +824,18 @@ impl AppState {
         }
     }
 
-    /// Der Schritt, den das offene Fenster „Verschieben/Kopieren“ oder „Ausrichten“ bearbeitet.
+    /// Der Schritt, den das offene Fenster „Verschieben/Kopieren“, „Ausrichten“ oder „Maßstab“
+    /// bearbeitet.
     pub fn editing_body_step(&self) -> Option<FeatureId> {
         let moving = self.move_dialog.as_ref().and_then(|d| d.editing());
-        moving.or(self.align_dialog.as_ref().and_then(|d| d.editing()))
+        let aligning = || self.align_dialog.as_ref().and_then(|d| d.editing());
+        let scaling = || self.scale_dialog.as_ref().and_then(|d| d.editing());
+        moving.or_else(aligning).or_else(scaling)
     }
 
-    /// Ist das Fenster „Verschieben/Kopieren“ oder „Ausrichten“ offen?
+    /// Ist das Fenster „Verschieben/Kopieren“, „Ausrichten“ oder „Maßstab“ offen?
     pub fn moving_window_open(&self) -> bool {
-        self.move_dialog.is_some() || self.align_dialog.is_some()
+        self.move_dialog.is_some() || self.align_dialog.is_some() || self.scale_dialog.is_some()
     }
 
     /// Bittet im Kontextmenü des Körpers `body` um „Ausrichten“. Die Auswahl bleibt, wenn sie eine

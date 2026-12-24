@@ -1,11 +1,13 @@
-//! „Verschieben“ nachträglich ändern (TP 9 E1, Messung O11): neue Körper und neue Bewegung an
-//! derselben Stelle der Zeitleiste. Spätere Bezüge folgen dem Körper, nicht seinem Platz im Schritt.
+//! „Verschieben“ (TP 9 E1, Messung O11) und „Maßstab“ (O22) nachträglich ändern: neue Körper und
+//! neue Werte an derselben Stelle der Zeitleiste. Spätere Bezüge folgen dem Körper, nicht seinem
+//! Platz im Schritt.
 
 use std::collections::HashMap;
 
 use planora_i18n::tr;
 use planora_math::DVec3;
 
+use crate::body_scale::BodyScale;
 use crate::error::FeatureError;
 use crate::formulas::{Formulas, check_keys};
 use crate::model::{BodyRef, CopySource, Document, FeatureId, FeatureKind};
@@ -14,6 +16,37 @@ use crate::recompute::RecomputeReport;
 use crate::selection_sets::SetItem;
 use crate::spun_profile::SpunSelection;
 use crate::timeline::body_refs_mut;
+
+/// Neuer Inhalt eines Schritts, der Körper an ihrer Stelle ändert.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BodyStep {
+    /// „Verschieben“, auch „Ausrichten“.
+    Move(Box<BodyMove>),
+    /// „Maßstab“.
+    Scale(BodyScale),
+}
+
+impl From<BodyMove> for BodyStep {
+    fn from(new: BodyMove) -> BodyStep {
+        BodyStep::Move(Box::new(new))
+    }
+}
+
+impl From<BodyScale> for BodyStep {
+    fn from(new: BodyScale) -> BodyStep {
+        BodyStep::Scale(new)
+    }
+}
+
+impl BodyStep {
+    /// Die Körper des Schritts in ihrer Reihenfolge.
+    pub fn bodies(&self) -> &[BodyRef] {
+        match self {
+            BodyStep::Move(m) => &m.bodies,
+            BodyStep::Scale(s) => &s.bodies,
+        }
+    }
+}
 
 /// Eine Drehung zählt als keine, wenn ihr Vektoranteil höchstens so lang ist (Rundung).
 const NO_TURN: f64 = 1e-12;
@@ -43,7 +76,7 @@ fn edited_kind(old: &FeatureKind, new: BodyMove) -> FeatureKind {
     FeatureKind::MoveBodies(new)
 }
 
-/// Wohin spätere Bezüge gehen, wenn der Schritt `id` statt `old` die Körper `new` bewegt: Ein
+/// Wohin spätere Bezüge gehen, wenn der Schritt `id` statt `old` die Körper `new` ändert: Ein
 /// Ergebnis geht mit seinem Körper auf dessen neuen Platz oder, bei einem abgewählten Körper, auf
 /// dessen Stand vor dem Schritt; ein neu gewählter Körper geht auf sein Ergebnis.
 fn moved_refs(id: FeatureId, old: &[BodyRef], new: &[BodyRef]) -> HashMap<BodyRef, BodyRef> {
@@ -63,30 +96,24 @@ fn moved_refs(id: FeatureId, old: &[BodyRef], new: &[BodyRef]) -> HashMap<BodyRe
 }
 
 impl Document {
-    /// Die Art, die der Schritt `id` („Verschieben“, alt oder neu) nach
-    /// [`Document::edit_move`] mit `new` hätte.
-    pub fn edited_move_kind(
+    /// Die Art, die der Schritt `id` („Verschieben“, alt oder neu, bzw. „Maßstab“) nach
+    /// [`Document::edit_body_step`] mit `new` hätte.
+    pub fn edited_body_kind(
         &self,
         id: FeatureId,
-        new: BodyMove,
+        new: BodyStep,
     ) -> Result<FeatureKind, FeatureError> {
         let f = self.feature(id).ok_or(FeatureError::UnknownFeature)?;
-        match &f.kind {
-            old @ (FeatureKind::Move { .. } | FeatureKind::MoveBodies(_)) => {
-                Ok(edited_kind(old, new))
+        match (&f.kind, new) {
+            (old @ (FeatureKind::Move { .. } | FeatureKind::MoveBodies(_)), BodyStep::Move(m)) => {
+                Ok(edited_kind(old, *m))
             }
+            (FeatureKind::ScaleBodies(_), BodyStep::Scale(s)) => Ok(FeatureKind::ScaleBodies(s)),
             _ => Err(FeatureError::InvalidInput(tr!("feature-kind-fixed"))),
         }
     }
 
-    /// Ändert den Schritt „Verschieben“ `id` (alt oder neu) auf `new` und rechnet neu; Kennung,
-    /// Name und Stelle bleiben. `formulas` ersetzt die Formeln des Schritts. `repicked` sind die
-    /// ausdrücklich neu gewählten Körper (wie bei [`Document::update_with_formulas_repicked`]).
-    ///
-    /// Spätere Bezüge folgen dem Körper: Körperbezüge der Schritte samt gemerkter Kennung,
-    /// Drehprofile ganzer Körper und Auswahlsätze. Namen, Darstellungen und Sichtbarkeit hängen an
-    /// der Kennung des Körpers und Flächenbezüge an ihrer Marke; beide ändert ein Verschieben nicht.
-    /// Bei einem Fehler bleibt das Dokument unverändert.
+    /// [`Document::edit_body_step`] für „Verschieben“.
     pub fn edit_move(
         &mut self,
         id: FeatureId,
@@ -94,9 +121,28 @@ impl Document {
         formulas: Formulas,
         repicked: &[BodyRef],
     ) -> Result<RecomputeReport, FeatureError> {
+        self.edit_body_step(id, new.into(), formulas, repicked)
+    }
+
+    /// Ändert den Schritt „Verschieben“ (alt oder neu) bzw. „Maßstab“ `id` auf `new` und rechnet
+    /// neu; Kennung, Name und Stelle bleiben. `formulas` ersetzt die Formeln des Schritts.
+    /// `repicked` sind die ausdrücklich neu gewählten Körper (wie bei
+    /// [`Document::update_with_formulas_repicked`]).
+    ///
+    /// Spätere Bezüge folgen dem Körper: Körperbezüge der Schritte samt gemerkter Kennung,
+    /// Drehprofile ganzer Körper und Auswahlsätze. Namen, Darstellungen und Sichtbarkeit hängen an
+    /// der Kennung des Körpers und Flächenbezüge an ihrer Marke; beide ändert ein solcher Schritt
+    /// nicht. Bei einem Fehler bleibt das Dokument unverändert.
+    pub fn edit_body_step(
+        &mut self,
+        id: FeatureId,
+        new: BodyStep,
+        formulas: Formulas,
+        repicked: &[BodyRef],
+    ) -> Result<RecomputeReport, FeatureError> {
         let idx = self.index_of(id).ok_or(FeatureError::UnknownFeature)?;
-        let bodies = new.bodies.clone();
-        let kind = self.edited_move_kind(id, new)?;
+        let bodies = new.bodies().to_vec();
+        let kind = self.edited_body_kind(id, new)?;
         self.check_references(&kind, idx)?;
         check_keys(&kind, &formulas)?;
         // Wie in `commit_update`, aber bevor sich ein späterer Bezug ändert.

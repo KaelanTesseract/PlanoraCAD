@@ -394,6 +394,14 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
             }
             Err(why) => hint(&mut ws.active_tab_mut().state, &why),
         },
+        // Fenster „Maßstab“ (TP 9), ebenso.
+        Action::Scale => match crate::command_catalog::availability(ws, a) {
+            Ok(()) => {
+                app::open_scale(ws);
+                track(ws, a);
+            }
+            Err(why) => hint(&mut ws.active_tab_mut().state, &why),
+        },
         // Suchen (Spec §8): Ansicht, Browser oder Zeitleiste, ohne Rückgängig-Schritt; gesperrt
         // (`command_catalog::availability`) ohne Wirkung.
         Action::FindInBrowser | Action::FindInWindow | Action::FindInTimeline => {
@@ -1062,6 +1070,10 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
             let dialog = tab.state.align_dialog.as_ref();
             dialog.is_some_and(|d| d.editing().is_none())
         }
+        Action::Scale => {
+            let dialog = tab.state.scale_dialog.as_ref();
+            dialog.is_some_and(|d| d.editing().is_none())
+        }
         Action::MoveCopy => {
             let dialog = tab.state.move_dialog.as_ref();
             dialog.is_some_and(|d| d.editing().is_none())
@@ -1144,6 +1156,7 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
         },
         Action::Align => matches!(kind, FeatureKind::MoveBodies(m)
             if matches!(m.motion, Motion::Align { .. })),
+        Action::Scale => matches!(kind, FeatureKind::ScaleBodies(_)),
         Action::CreateSketch => matches!(kind, FeatureKind::Sketch(_)),
         _ => false,
     }

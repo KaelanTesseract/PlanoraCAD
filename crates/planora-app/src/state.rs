@@ -552,6 +552,11 @@ pub struct AppState {
     pub align_dialog: Option<crate::align_dialog::AlignDialog>,
     /// Wunsch aus dem Rechtsklickmenü eines Körpers, „Ausrichten“ zu öffnen (wie `move_request`).
     pub align_request: bool,
+    /// Offenes Fenster „Maßstab“ (TP 9); nie gleichzeitig mit den beiden davor.
+    pub scale_dialog: Option<crate::scale_dialog::ScaleDialog>,
+    /// Wunsch aus dem Rechtsklickmenü eines Körpers, „Maßstab“ mit der Auswahl zu öffnen (wie
+    /// `move_request`).
+    pub scale_request: bool,
     /// Zuletzt berechnete Fangpunkte ([`crate::snap_pick`]).
     pub(crate) snap_cache: crate::snap_pick::SnapCache,
     /// `plane_pick` stammt vom Fenster „Extrudieren“ (Start-, Zielobjekt, Flächen oder Kurven als
@@ -1779,6 +1784,8 @@ impl AppState {
             move_request: false,
             align_dialog: None,
             align_request: false,
+            scale_dialog: None,
+            scale_request: false,
             move_memory: crate::move_dialog::MoveMemory::default(),
             move_preview: None,
             construct_editing: None,
@@ -2908,15 +2915,15 @@ impl AppState {
     }
 
     /// Wo der Marker beim Bearbeiten von `step` (Platz `idx`) steht: hinter dem Schritt, bei
-    /// „Verschieben“ und der Schale davor. „Verschieben“ zeigt wie in Fusion die Körper davor und
-    /// ihre Vorschau. Die Schale hat ihre gewählten Flächen entfernt; nur am Körper davor sind sie
-    /// zu sehen und zu wählen (wie Fusion).
+    /// „Verschieben“, „Maßstab“ und der Schale davor. „Verschieben“ und „Maßstab“ zeigen wie in
+    /// Fusion die Körper davor und ihre Vorschau. Die Schale hat ihre gewählten Flächen entfernt;
+    /// nur am Körper davor sind sie zu sehen und zu wählen (wie Fusion).
     fn edit_position(&self, step: FeatureId, idx: usize) -> usize {
         let shell = self
             .document
             .feature(step)
             .is_some_and(|f| matches!(f.kind, FeatureKind::Shell(_)));
-        if shell || self.is_move_step(step) {
+        if shell || self.is_body_step(step) {
             idx
         } else {
             idx + 1
@@ -3010,27 +3017,27 @@ impl AppState {
         self.jump_marker(self.edit_position(step, idx));
     }
 
-    /// Ist `id` ein Schritt „Verschieben“ von Körpern (alt oder neu)?
-    pub fn is_move_step(&self, id: FeatureId) -> bool {
+    /// Ist `id` ein Schritt „Verschieben“ (alt oder neu) oder „Maßstab“?
+    pub fn is_body_step(&self, id: FeatureId) -> bool {
         self.document.feature(id).is_some_and(|f| {
             matches!(
                 f.kind,
-                FeatureKind::Move { .. } | FeatureKind::MoveBodies(_)
+                FeatureKind::Move { .. } | FeatureKind::MoveBodies(_) | FeatureKind::ScaleBodies(_)
             )
         })
     }
 
-    /// Ändert den Schritt „Verschieben“ `id` auf `new` ([`Document::edit_move`]). Der Marker steht
+    /// Ändert den Schritt `id` auf `new` ([`Document::edit_body_step`]). Der Marker steht
     /// danach hinter dem Schritt. Lässt er sich nicht berechnen, bleibt das Dokument unverändert.
-    pub(crate) fn update_move(
+    pub(crate) fn update_body_step(
         &mut self,
         id: FeatureId,
-        new: planora_feature::BodyMove,
+        new: planora_feature::BodyStep,
         formulas: Formulas,
         repicked: &[BodyRef],
     ) -> Result<(), String> {
         let before = self.document.snapshot();
-        let result = self.try_update_move(id, new, formulas, repicked);
+        let result = self.try_update_body_step(id, new, formulas, repicked);
         if result.is_err() {
             let _ = self.document.restore(before);
         }
@@ -3044,15 +3051,15 @@ impl AppState {
         }
     }
 
-    fn try_update_move(
+    fn try_update_body_step(
         &mut self,
         id: FeatureId,
-        new: planora_feature::BodyMove,
+        new: planora_feature::BodyStep,
         formulas: Formulas,
         repicked: &[BodyRef],
     ) -> Result<(), String> {
         let doc = &mut self.document;
-        doc.edit_move(id, new, formulas, repicked)
+        doc.edit_body_step(id, new, formulas, repicked)
             .map_err(|e| e.to_string())?;
         // Der Schritt liegt beim Bearbeiten hinter dem Marker: erst danach ist er berechnet.
         if let Some(idx) = doc.index_of(id)

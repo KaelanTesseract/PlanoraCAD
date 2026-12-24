@@ -5146,6 +5146,16 @@ Sie entstehen, wenn ein Körper je Achse verschieden gestreckt wird. Achse, Rich
 - **Achsenkreuz eines schräg liegenden Ovals:** Das Kreuz in der Zeichnung steht immer waagrecht und senkrecht. Liegt das Oval schräg im Blatt (zum Beispiel um 45° gedreht), reichen beide Linien bis zum Rechteck um das Oval und nicht genau bis zu seinem Rand. Ein mitgedrehtes Kreuz gibt es noch nicht.
 - **Lotrechte Ebene und Tangentialebene** an elliptischen Flächen sind nach den gemessenen Regeln der runden Fläche gerechnet (Normale der Fläche, Bogenlänge auf der Ellipse), nicht in Fusion gemessen.
 
+### Fenster „Maßstab“ (Task 16)
+In Fusion nicht gemessen, eigene Festlegungen; Prüfpunkte Handtest:
+- **Vorbelegter Punkt (F5):** Welche Ecke Fusion beim Maßstab vorbelegt, ist nicht erkennbar. PlanoraCAD nimmt die Ecke der angeklickten Fläche, die dem Klick am nächsten liegt, sonst die erste Ecke des Körpers. Hat der Körper keine, bleibt das Feld leer.
+- **Naht eines Kreises:** Sie zählt nur dann als vorbelegte Ecke, wenn der Körper sonst keine hat. So bekommt ein Zylinder wie in Fusion (O20) seinen Nahtpunkt, ein Quader mit Bohrung aber eine echte Ecke. Von Hand wählbar ist die Naht immer.
+- **Punkt folgt dem ersten Körper:** Nimmst du ihn heraus, sitzt der vorbelegte Punkt am nächsten Körper der Liste. Ein selbst gewählter Punkt bleibt.
+- **Pfeil bei „Einheitlich“:** Seine Richtung ist nicht gemessen. Er zeigt fest entlang der Raumdiagonale (1, 1, 1), damit er in allen sechs Grundansichten zu sehen ist. Blickst du genau an ihr entlang, lässt er sich nicht ziehen.
+- **Weg beim Ziehen:** Eine Pfeillänge ändert den Faktor um 1. Gerundet wird auf drei Nachkommastellen (O21 zeigt 1.666), der kleinste gezogene Faktor ist 0,001, der größte 100000. Tippen lässt sich jeder über 0.
+- **Feld „Punkt“ aktiv:** Die Vorschau ruht, denn der Klick gilt der Lage vor dem Schritt. Nach der Wahl ist wieder „Objekte“ aktiv.
+- **OK bei lauter Faktoren 1** ist gesperrt, weil sich nichts ändert. Nur ein vorhandener Schritt mit Faktor 1 lässt sich unverändert bestätigen.
+
 ### Zusammen mit der Schale (Merge mit TP 13, 2026-12-24)
 - **Schale an elliptischen Flächen** lehnt das Programm mit dem Namen der Fläche ab: Die versetzte Fläche ist keine elliptische mehr, gleichmäßig dick ginge es nur genähert (wie bei Freiformflächen).
 - **Dateiformat:** Schale 44, die Schritte aus TP 9 45. Ein Dokument mit beidem hat 45, eines nur mit einer Schale weiter 44.

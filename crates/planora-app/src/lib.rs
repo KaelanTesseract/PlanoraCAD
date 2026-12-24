@@ -144,6 +144,8 @@ pub mod pull_pick;
 pub mod revolve_dialog;
 pub mod revolve_grip;
 pub mod running_command;
+pub mod scale_dialog;
+pub mod scale_grip;
 pub mod section_analysis;
 pub mod section_cache;
 pub mod section_tool;
