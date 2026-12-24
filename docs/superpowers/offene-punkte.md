@@ -5256,7 +5256,7 @@ Stand: 2026-12-23. Spec: `specs/2026-12-23-tp13-direkt-aendern-design.md`, Plan:
 - **Sackbohrung mit Spitze:** „Scharfkantig“ nach innen (auch „Beide“) scheitert an Zylinder und Kegel dieser Tasche
   mit „Das Ergebnis ist nicht geschlossen“. Geprüft mit Spitze 118° und 90° und Dicken von 0,5 bis 3 mm. Schon vor TP 11
   so, mit „Bohrung“ aber alltäglich. Ausweg: „Abgerundet“, flacher Boden, „Alle“ oder „Außen“. Ursache im Kernel
-  (`face_ops`) noch offen; der Sollwert steht im ignorierten Test
+  (`face_ops`) noch offen; Meldung und Sollwert stehen im Test
   `hole_shell::sharp_shell_around_a_blind_hole_with_a_tip`.
 - **Sehr flache Bögen:** erledigt am 2026-12-23. Dünne Wände an Kreis- und Ellipsenbögen (geprüft mit R 1000, 0,2 bis 2 mm) scheiterten an der Booleschen Differenz (`NotClosed`), weil die Randpolygone neben dem Bogen lagen. Freiformkurven und -flächen sind unverändert.
 - **Tangentiale Berührung** gekrümmter Flächen, die keine Nachbarn sind, lehnt der Kernel wie bisher ab.

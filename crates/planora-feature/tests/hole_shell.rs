@@ -231,11 +231,15 @@ fn rounded_shell_around_a_blind_hole_with_a_tip() {
     assert_volume(&d, body(f, 0), drilled() - (cavity(2.0) - wall));
 }
 
-/// Sollwert für die bekannte Grenze: scharfkantig versetzter Kegel und Zylinder.
+/// Bekannte Grenze im Kernel (Schale, TP 13): scharfkantig nach innen scheitert an der Spitze. Bis zur
+/// Korrektur gilt genau diese Meldung; danach muss das Volumen zum versetzten Kegel und Zylinder passen.
 #[test]
-#[ignore = "Kernel (TP 13): scharfkantige Schale nach innen an einer Sackbohrung mit Spitze meldet „Das Ergebnis ist nicht geschlossen“"]
 fn sharp_shell_around_a_blind_hole_with_a_tip() {
-    let (d, f) = blind(ShellKind::Sharp);
+    let (d, f) = with_lang(&german(), || blind(ShellKind::Sharp));
+    if let FeatureStatus::Error(e) = &d.feature(f).unwrap().status {
+        assert!(e.contains("Das Ergebnis ist nicht geschlossen"), "{e}");
+        return;
+    }
     let apex = 20.0 - 4.0 / half().tan() - 2.0 / half().sin();
     let cone = 6.0 / half().tan();
     let wall = PI * 36.0 * (38.0 - apex - cone) + PI * 36.0 * cone / 3.0;
