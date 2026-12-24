@@ -866,8 +866,9 @@ impl HoleForm {
     }
 
     /// Hält die Vorschau zu den Eingaben (jedes Bild): neue brechen den laufenden Auftrag ab, ohne
-    /// gültige gibt es keine.
-    pub fn sync_preview(&self, state: &mut AppState) {
+    /// gültige gibt es keine. `true`, wenn in diesem Bild ein Ergebnis, ein Fehler oder ein
+    /// verlorener Auftrag eingetroffen ist: Die Ansicht braucht dann ein weiteres Bild.
+    pub fn sync_preview(&self, state: &mut AppState) -> bool {
         let mut pv = state.extrude_preview.take().unwrap_or_default();
         match self.preview_spec(state) {
             Ok(spec) => {
@@ -876,7 +877,10 @@ impl HoleForm {
             Err(_) => pv.clear(),
         }
         let dragging = state.hole_grip.as_ref().is_some_and(HoleGrips::dragging);
-        pv.tick(state, dragging);
+        // Ein verlorener Auftrag zählt für `tick` nicht als Änderung, nur `busy` endet.
+        let waiting = pv.busy();
+        let changed = pv.tick(state, dragging) || (waiting && !pv.busy());
         state.extrude_preview = Some(pv);
+        changed
     }
 }

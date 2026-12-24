@@ -25,6 +25,7 @@ use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_project::config::Config;
 use planora_project::library::Library;
 use planora_sketch::model::Sketch;
+use std::time::Duration;
 
 const SIZE: Vec2 = vec2(1920.0, 1080.0);
 const TITLE: &str = "Bohrung";
@@ -71,6 +72,8 @@ struct Rig {
     ctx: egui::Context,
     app: PlanoraApp,
     time: f64,
+    /// Wann egui nach dem letzten Bild das nächste will.
+    delay: Duration,
 }
 
 impl Rig {
@@ -83,6 +86,7 @@ impl Rig {
             ctx,
             app: PlanoraApp::for_tests(w),
             time: 0.0,
+            delay: Duration::MAX,
         };
         rig.settle();
         rig
@@ -129,8 +133,24 @@ impl Rig {
         for c in &out.shapes {
             walk(&c.shape, &mut seen);
         }
+        self.delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         out.drop_without_applying_deltas();
         seen
+    }
+
+    fn busy(&mut self) -> bool {
+        self.st().extrude_preview.as_ref().is_some_and(|p| p.busy())
+    }
+
+    /// Bilder ohne Eingaben, bis egui keines mehr verlangt.
+    fn assert_quiet(&mut self) {
+        for _ in 0..20 {
+            self.frame(vec![]);
+            if self.delay == Duration::MAX {
+                return;
+            }
+        }
+        panic!("zeichnet ohne Änderung weiter: {:?}", self.delay);
     }
 
     /// Zeichnet, bis auch die Vorschau fertig gerechnet hat (ihre Meldung steht dann im Fenster).
@@ -1578,4 +1598,59 @@ fn another_fit_keeps_the_own_sink() {
     screw(&mut rig, "M12", Fit::Loose);
     assert_ne!(rig.feature().shape, own);
     assert!(rig.with(|f, s| f.spec(s)).unwrap().formulas.is_empty());
+}
+
+/// Die fertige Vorschau erscheint ohne Mausbewegung: Im Bild, in dem das Ergebnis eintrifft,
+/// verlangt das Fenster sofort ein weiteres; danach ist Ruhe.
+#[test]
+fn a_finished_preview_requests_the_next_frame_without_input() {
+    let mut rig = Rig::placed();
+    rig.assert_quiet();
+    // Neue Eingabe ohne Ereignis: erst das Bild startet den Auftrag.
+    assert!(rig.with(|f, _| f.set_text(FieldKey::Tiefe, "11")));
+    rig.frame(vec![]);
+    assert!(rig.busy(), "der Auftrag läuft");
+    for _ in 0..5000 {
+        std::thread::sleep(Duration::from_millis(5));
+        rig.frame(vec![]);
+        if !rig.busy() {
+            break;
+        }
+    }
+    assert!(!rig.busy());
+    assert_eq!(rig.delay, Duration::ZERO, "Ergebnis da, aber kein Bild");
+    rig.assert_quiet();
+}
+
+/// Auch ein Fehler und ein verlorener Auftrag verlangen das nächste Bild.
+#[test]
+fn a_failed_or_lost_preview_requests_the_next_frame() {
+    for lost in [false, true] {
+        let mut rig = Rig::placed();
+        rig.assert_quiet();
+        assert!(rig.with(|f, _| f.set_text(FieldKey::Tiefe, "11")));
+        rig.frame(vec![]);
+        // Denselben Wunsch mit eigener Rechnung: Das Fenster hält ihn für seinen.
+        let pv = rig.st().extrude_preview.as_mut().expect("Vorschau");
+        let key = pv.key().expect("Wunsch").clone();
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        pv.request_with(key, BodyOp::Cut, move |_| {
+            gate.recv().unwrap();
+            assert!(!lost, "Auftrag geht absichtlich verloren");
+            Err("Testfehler".to_string())
+        });
+        rig.frame(vec![]);
+        assert!(rig.busy());
+        release.send(()).unwrap();
+        for _ in 0..5000 {
+            std::thread::sleep(Duration::from_millis(5));
+            rig.frame(vec![]);
+            if !rig.busy() {
+                break;
+            }
+        }
+        assert!(!rig.busy());
+        assert_eq!(rig.delay, Duration::ZERO, "verloren: {lost}");
+        rig.assert_quiet();
+    }
 }

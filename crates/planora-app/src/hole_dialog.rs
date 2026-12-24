@@ -910,7 +910,10 @@ impl HoleForm {
         }
         self.publish(state);
         self.publish_grip(state);
-        self.sync_preview(state);
+        // Die Ansicht ist in diesem Bild schon gezeichnet: Neues zeigt erst das nächste.
+        if self.sync_preview(state) {
+            ctx.request_repaint();
+        }
         if state.extrude_preview.as_ref().is_some_and(|p| p.busy()) {
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
