@@ -404,12 +404,8 @@ impl MoveDialog {
             repicked: Vec::new(),
         });
         d.load_motion(state, motion, f.formulas());
+        d.triad = d.fresh_triad();
         d.place_pivot(state);
-        if let Some((_, matrix)) = d.editing.as_ref().and_then(|e| e.free.as_ref()) {
-            // Der Drehpunkt liegt an der bewegten Ecke.
-            d.triad.triad.origin = matrix.transform_point3(d.triad.triad.origin);
-            d.triad.done = *matrix;
-        }
         d.advance();
         if let Some(slot) = d.lost_slot(state).map(|(slot, _)| slot) {
             d.active = slot;
@@ -527,6 +523,7 @@ impl MoveDialog {
     }
 
     /// Wechselt den Typ. Die Bewegung beginnt neu: Zahlen und Bezüge des alten Typs entfallen.
+    /// Beim Bearbeiten einer freien Verschiebung bringt dieser Typ ihre Lage zurück (O11).
     pub fn set_type(&mut self, state: &AppState, kind: MoveType) {
         if self.kind == kind {
             return;
@@ -539,7 +536,7 @@ impl MoveDialog {
         self.point = None;
         self.numbers.clear();
         self.error = None;
-        self.triad = MoveTriad::default();
+        self.triad = self.fresh_triad();
         self.pivot_from = PivotOrigin::Unset;
         self.before_drag = None;
         self.place_pivot(state);
@@ -724,23 +721,51 @@ impl MoveDialog {
         &self.triad
     }
 
-    /// Setzt den Drehpunkt der freien Verschiebung auf die kleinste Ecke des ersten Körpers (O5).
-    /// Nach einer Bewegung oder einer eigenen Wahl bleibt er, wo er ist.
+    /// Lage, zu der die Felder der freien Verschiebung dazukommen: beim Bearbeiten die gespeicherte
+    /// (O11), sonst Ruhe.
+    fn base(&self) -> DMat4 {
+        let free = self.editing.as_ref().and_then(|e| e.free.as_ref());
+        match free {
+            Some((_, matrix)) if self.kind == MoveType::Free => *matrix,
+            _ => DMat4::IDENTITY,
+        }
+    }
+
+    /// Triade, bevor in diesem Fenster etwas bewegt oder gewählt ist.
+    fn fresh_triad(&self) -> MoveTriad {
+        MoveTriad {
+            done: self.base(),
+            ..MoveTriad::default()
+        }
+    }
+
+    /// Kam in diesem Fenster noch keine freie Bewegung dazu?
+    fn untouched(&self) -> bool {
+        self.triad.total().abs_diff_eq(self.base(), NO_MOTION)
+    }
+
+    /// Setzt den Drehpunkt der freien Verschiebung auf die kleinste Ecke des ersten Körpers, den es
+    /// gibt (O5), beim Bearbeiten dorthin, wo sie nach der gespeicherten Bewegung liegt. Nach einer
+    /// Bewegung oder einer eigenen Wahl bleibt er, wo er ist.
     fn place_pivot(&mut self, state: &AppState) {
-        let Some(first) = self.bodies.first().copied() else {
+        if self.bodies.is_empty() {
             self.forget_pivot();
+            return;
+        }
+        let present = |b: &&BodyRef| state.body_index(**b).is_some();
+        let Some(first) = self.bodies.iter().find(present).copied() else {
             return;
         };
         if self.pivot_from == PivotOrigin::Chosen
             || self.pivot_from == PivotOrigin::Corner(first)
-            || moves(&self.triad.total())
+            || !self.untouched()
         {
             return;
         }
         let extent = state.body_index(first).and_then(|j| state.body_extent(j));
         if let Some(e) = extent {
             self.triad.triad = Triad {
-                origin: e.min,
+                origin: self.base().transform_point3(e.min),
                 ..Triad::default()
             };
             self.pivot_from = PivotOrigin::Corner(first);
@@ -749,8 +774,8 @@ impl MoveDialog {
 
     /// Es ist kein Körper mehr gewählt: Ohne Bewegung beginnt der nächste mit eigenem Drehpunkt.
     fn forget_pivot(&mut self) {
-        if !moves(&self.triad.total()) {
-            self.triad = MoveTriad::default();
+        if self.untouched() {
+            self.triad = self.fresh_triad();
             self.pivot_from = PivotOrigin::Unset;
         }
     }
@@ -1182,7 +1207,7 @@ impl MoveDialog {
             .map_err(Msg::Raw)
     }
 
-    fn ok_edit(&self, state: &mut AppState, editing: &Editing) -> Result<Vec<BodyRef>, Msg> {
+    fn ok_edit(&mut self, state: &mut AppState, editing: &Editing) -> Result<Vec<BodyRef>, Msg> {
         let id = editing.id;
         let current = state.document.feature(id).map(|f| f.version());
         if current != Some(editing.version) {
@@ -1198,9 +1223,14 @@ impl MoveDialog {
             }
             let (motion, formulas) = self.motion(state)?;
             let bodies = self.bodies.clone();
-            state
-                .update_move(id, BodyMove { bodies, motion }, formulas, &editing.repicked)
-                .map_err(Msg::Raw)?;
+            let new = BodyMove { bodies, motion };
+            if let Err(e) = state.update_move(id, new, formulas, &editing.repicked) {
+                // Das Zurückholen gibt jedem Schritt einen neuen Stand; der Inhalt ist der alte.
+                if let (Some(own), Some(f)) = (&mut self.editing, state.document.feature(id)) {
+                    own.version = f.version();
+                }
+                return Err(Msg::Raw(e));
+            }
         }
         // Übernommen: Der Marker der Bearbeitung kehrt zurück.
         state.end_edit_of(id);

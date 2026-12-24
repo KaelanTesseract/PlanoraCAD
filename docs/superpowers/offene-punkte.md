@@ -5079,6 +5079,7 @@ Stand: 2026-12-22. Spec: `specs/2026-12-22-tp7-achsstrecken-design.md`. Die Stre
 - **Griffe greifen nicht, solange „Drehpunkt festlegen“ läuft.** Grund: Sonst wären Punkte unter der Triade nicht wählbar.
 - **Kopien von Kopien:** Die Rolle einer Flächenmarke in einem Maßbezug ist auf 64 Zeichen begrenzt (`MAX_ROLE_CHARS`, `dimensions.rs:36`); jede Kopie verlängert sie. Bei sehr tiefen Ketten passt ein Maß in der Zeichnung nicht mehr. Grund: Schutz vor überlangen Einträgen in der Datei; im Alltag nicht zu erwarten.
 - **Netz-Körper** werden von „Verschieben/Kopieren“, Strg+C/Strg+V und „Entfernen“ nicht unterstützt. Grund: Sie haben eine eigene Lage am Schritt (Eigenschaftenfenster) und keine exakten Flächen.
+- **Menü:** „Verschieben/Kopieren“ und „Entfernen“ stehen im Menü „Bearbeiten“, in Fusion unter „Ändern“. Grund: PlanoraCAD hat im Modell kein Menü „Ändern“; „Abrunden“ und „Fase“ stehen auch dort.
 - **„Suchen“ an einem Schritt** nimmt immer das Ende seiner eigenen Körper, nicht mehr teils einen abhängigen Körper. Grund: eindeutiges Ziel auch bei Schritten mit mehreren Körpern.
 
 ### Bearbeiten (Task 8)

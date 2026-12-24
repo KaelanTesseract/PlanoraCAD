@@ -183,6 +183,17 @@ fn corner(s: &AppState, r: BodyRef) -> SnapRef {
     snap_candidates(s, &pick)[0].snap.clone()
 }
 
+/// Klick auf die Ecke, die [`corner`] liefert.
+fn corner_click(s: &AppState, r: BodyRef) -> PlaneClick {
+    let body = s.body_index(r).unwrap();
+    let edge = s.bodies[body].solid.edges.iter().next().unwrap().0;
+    PlaneClick::View(Pick::Vertex {
+        body,
+        edge,
+        end: false,
+    })
+}
+
 #[test]
 fn editing_shows_no_copy_field_and_a_fixed_object_type() {
     let (mut w, [a, ..]) = boxes();
@@ -296,6 +307,7 @@ fn confirming_an_old_move_changes_nothing() {
         .unwrap();
     settled(&mut w);
     let (before, steps) = (st(&mut w).snapshot(), undo_len(&w));
+    let version = st(&mut w).document.feature(m).unwrap().version();
     open(&mut w, m);
     with(&mut w, |d, s| {
         assert_eq!(d.move_type(), MoveType::Translate);
@@ -304,6 +316,8 @@ fn confirming_an_old_move_changes_nothing() {
     confirm(&mut w);
     let after = st(&mut w).snapshot();
     assert!(after.same_content(&before));
+    let now = st(&mut w).document.feature(m).unwrap().version();
+    assert_eq!(now, version, "nicht geschrieben");
     assert_eq!(
         encode_version(&after).unwrap(),
         encode_version(&before).unwrap()
@@ -346,8 +360,11 @@ fn confirming_any_motion_changes_nothing() {
     for motion in motions {
         let m = add_move(&mut w, &[a, b], motion.clone());
         let (before, steps) = (st(&mut w).snapshot(), undo_len(&w));
+        let version = |w: &mut Workspace| st(w).document.feature(m).unwrap().version();
+        let old = version(&mut w);
         open(&mut w, m);
         confirm(&mut w);
+        assert_eq!(version(&mut w), old, "nicht geschrieben: {motion:?}");
         assert!(st(&mut w).snapshot().same_content(&before), "{motion:?}");
         assert_eq!(undo_len(&w), steps, "{motion:?}");
         st(&mut w).document.delete(m).unwrap();
@@ -518,18 +535,23 @@ fn a_lost_axis_does_not_matter_after_changing_the_type() {
     assert_eq!(s.document.feature(m).unwrap().status, FeatureStatus::Ok);
 }
 
+/// Entfernt `body` vor dem Schritt an Platz 3.
+fn remove_before(w: &mut Workspace, body: BodyRef) {
+    let doc = &mut st(w).document;
+    doc.set_marker(3).unwrap();
+    let name = "Körper entfernen 1";
+    doc.add_feature(name, FeatureKind::RemoveBody { body })
+        .unwrap();
+    doc.set_marker(5).unwrap();
+    settled(w);
+}
+
 /// Ein entfernter Körper fällt nicht still aus dem Schritt.
 #[test]
 fn a_lost_body_is_named_and_can_be_replaced() {
     let (mut w, [a, b, c]) = boxes();
     let m = add_move(&mut w, &[a, b], by_x(5.0));
-    let s = st(&mut w);
-    s.document.set_marker(3).unwrap();
-    s.document
-        .add_feature("Körper entfernen-B", FeatureKind::RemoveBody { body: b })
-        .unwrap();
-    s.document.set_marker(5).unwrap();
-    settled(&mut w);
+    remove_before(&mut w, b);
     open(&mut w, m);
     with(&mut w, |d, s| {
         let _ = d.sync(s);
@@ -639,10 +661,145 @@ fn a_move_that_cannot_be_computed_changes_nothing() {
         assert!(s.edit_marker.is_some(), "Fenster bleibt offen");
         assert!(s.snapshot().same_content(&before));
         assert_eq!(s.document.marker(), 3, "weiter der Stand davor");
+        d.set_text(s, FieldKey::X, "10");
     });
-    w.active_tab_mut().close_construct_dialog();
     w.observe_history(false);
     assert_eq!(undo_len(&w), steps);
+    // Mit einem gültigen Wert geht es im selben Fenster weiter.
+    confirm(&mut w);
+    assert_eq!(undo_len(&w), steps + 1);
+    at(min_of(st(&mut w), body(m, 0)), v(15.0, 0.0, 0.0));
+}
+
+/// Ein Fangpunkt an einem Körper, der inzwischen unterdrückt ist.
+#[test]
+fn a_lost_point_is_named_and_can_be_chosen_again() {
+    let slots = [
+        (MoveSlot::From, "Ursprungspunkt"),
+        (MoveSlot::To, "Zielpunkt"),
+        (MoveSlot::Point, "Punkt"),
+    ];
+    for (slot, label) in slots {
+        let (mut w, [a, b, c]) = boxes();
+        let s = st(&mut w);
+        let (from, to) = (corner(s, b), corner(s, c));
+        let motion = match slot {
+            MoveSlot::Point => Motion::PointToPosition {
+                point: from,
+                space: Space::Design,
+                position: v(1.0, 2.0, 3.0),
+            },
+            _ => Motion::PointToPoint { from, to },
+        };
+        let m = add_move(&mut w, &[a], motion);
+        let lost = if slot == MoveSlot::To { c } else { b };
+        let doc = &mut st(&mut w).document;
+        doc.set_suppressed(lost.feature, true).unwrap();
+        settled(&mut w);
+        open(&mut w, m);
+        with(&mut w, |d, s| {
+            assert_eq!(d.active(), slot);
+            let e = d.preview(s).unwrap_err().text();
+            let want = format!("„{label}“ lässt sich nicht mehr bestimmen");
+            assert!(e.starts_with(&want), "{e}");
+            assert!(!d.ready(s));
+            assert!(d.take_click(s, corner_click(s, a)), "{:?}", d.error());
+            if slot == MoveSlot::Point {
+                // Wie beim Anlegen zeigen die Felder jetzt, wo der neue Punkt liegt.
+                assert!(!d.ready(s));
+                d.set_text(s, FieldKey::X, "50");
+            }
+            assert!(d.ready(s), "{slot:?}: {:?}", d.preview(s));
+        });
+        confirm(&mut w);
+        let f = st(&mut w).document.feature(m).unwrap();
+        assert_eq!(f.status, FeatureStatus::Ok);
+    }
+}
+
+/// Vierteldrehung um Z mit Verschiebung.
+fn turned() -> Motion {
+    Motion::Free {
+        rotation: DQuat::from_rotation_z(std::f64::consts::FRAC_PI_2),
+        translation: v(10.0, 0.0, 0.0),
+    }
+}
+
+/// Fehlt der erste Körper, sitzt der Drehpunkt an der bewegten Ecke des ersten, den es gibt.
+#[test]
+fn the_pivot_skips_a_lost_first_body() {
+    // B liegt noch im Schritt; seine Ecke (100, 0, 0) kommt nach (10, 100, 0).
+    let (mut w, [a, b, _]) = boxes();
+    let m = add_move(&mut w, &[a, b], turned());
+    remove_before(&mut w, a);
+    open(&mut w, m);
+    with(&mut w, |d, s| {
+        let _ = d.sync(s);
+        at(d.triad().shown().origin, v(10.0, 100.0, 0.0));
+    });
+    // Der einzige Körper fehlt: Der neu gewählte setzt ihn.
+    let (mut w, [a, _, c]) = boxes();
+    let m = add_move(&mut w, &[a], turned());
+    remove_before(&mut w, a);
+    open(&mut w, m);
+    with(&mut w, |d, s| {
+        assert!(d.take_click(s, click(s, c)));
+        at(d.triad().shown().origin, v(10.0, 200.0, 0.0));
+        // Nach einer Eingabe bleibt er stehen.
+        d.set_text(s, FieldKey::X, "4");
+        let _ = d.sync(s);
+        d.clear_bodies();
+        assert!(d.take_click(s, click(s, body(st_box(s), 0))));
+        at(d.triad().triad.origin, v(10.0, 200.0, 0.0));
+    });
+}
+
+/// Das Feature von Quader „B“.
+fn st_box(s: &AppState) -> FeatureId {
+    s.document.features()[1].id
+}
+
+/// Ein anderer Typ und zurück: Die alte Lage gilt wieder, Eingaben kommen dazu (O11).
+#[test]
+fn back_to_the_free_type_restores_the_old_pose() {
+    let (mut w, [a, ..]) = boxes();
+    let m = add_move(&mut w, &[a], turned());
+    open(&mut w, m);
+    with(&mut w, |d, s| {
+        d.set_type(s, MoveType::Rotate);
+        d.set_type(s, MoveType::Translate);
+        at(d.triad().total().w_axis.truncate(), DVec3::ZERO);
+        d.set_type(s, MoveType::Free);
+        at(d.triad().shown().origin, v(10.0, 0.0, 0.0));
+        assert!(d.ready(s));
+        assert_eq!(d.motion(s).unwrap().0, turned());
+        d.set_text(s, FieldKey::X, "7");
+    });
+    confirm(&mut w);
+    at(min_of(st(&mut w), body(m, 0)), v(-13.0, 0.0, 0.0));
+}
+
+/// Verschwindet der Schritt, schließt das Fenster.
+#[test]
+fn the_window_closes_when_its_step_disappears() {
+    let (mut w, [a, ..]) = boxes();
+    let m = add_move(&mut w, &[a], by_x(5.0));
+    open(&mut w, m);
+    let ctx = egui::Context::default();
+    ctx.set_fonts(planora_app::fonts::definitions());
+    theme::apply(&ctx, true);
+    let kept = |w: &mut Workspace| {
+        with(w, |d, s| {
+            let mut keep = false;
+            let out = ctx.run_ui(egui::RawInput::default(), |ui| keep = d.show(ui.ctx(), s));
+            out.drop_without_applying_deltas();
+            keep
+        })
+    };
+    assert!(kept(&mut w));
+    st(&mut w).document.delete(m).unwrap();
+    st(&mut w).refresh();
+    assert!(!kept(&mut w));
 }
 
 /// Zeitleiste, Baum und direkter Aufruf öffnen dasselbe Fenster; Werte aus dem Fenster
