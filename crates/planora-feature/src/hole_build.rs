@@ -7,6 +7,8 @@ use planora_kernel::{
 };
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
 
+use std::collections::HashSet;
+
 use crate::combine::body_bounds;
 use crate::compute::{MAX_COORD_MM, checked, input_sketch};
 use crate::error::FeatureError;
@@ -177,9 +179,10 @@ fn starts(
     }
     let mut out = Vec::with_capacity(points.len());
     let mut missing = 0;
-    for (i, (sketch, point)) in points.iter().enumerate() {
+    let mut seen = HashSet::with_capacity(points.len());
+    for (sketch, point) in points {
         // Derselbe Punkt zweimal gewählt gibt eine Bohrung.
-        if points[..i].contains(&(*sketch, *point)) {
+        if !seen.insert((*sketch, *point)) {
             continue;
         }
         let sk = input_sketch(doc, *sketch)?;

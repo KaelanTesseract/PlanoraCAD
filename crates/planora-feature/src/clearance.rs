@@ -12,8 +12,8 @@
 //!   https://calibr.pro/tables/counterbore-size-chart/
 //!   https://premsaindustries.com/en/resources/counterbore-countersink-chart
 //!   https://schraube-mutter.de/bohrtabelle-fuer-zylinderschrauben/
-//! - Tiefe: wie in den ersten drei Seiten. Nur M3 bis M12, M16, M20 und M24 sind so belegt;
-//!   alle anderen Größen haben keine zylindrische Senkung.
+//! - Tiefe: wie in den ersten drei Seiten. Nur M3, M4, M5, M6, M8, M10, M12, M16, M20 und M24
+//!   sind so belegt; alle anderen Größen haben keine zylindrische Senkung.
 //! - Abweichung: schraube-mutter.de nennt für M2, M2,5 und M3 andere Durchmesser (4,3, 5,0 und
 //!   6,0 statt 4,4, 5,5 und 6,5).
 //!

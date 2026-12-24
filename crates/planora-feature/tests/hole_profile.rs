@@ -207,6 +207,35 @@ fn kegeliges_gewinde_mit_konischer_senkung() {
     near(p.wall_start, 20.0 - 5.3594, 1e-9);
 }
 
+/// Flacher Boden dort, wo sonst die Spitze ansetzt: direkt unter der Kegelsenkung und noch im
+/// Gewindekegel.
+#[test]
+fn flacher_boden_in_der_senkung_und_im_gewindekegel() {
+    // Der Kegel 90° von Ø 20 trifft Ø 10 in der Tiefe 5; die Bohrtiefe 3 ist kürzer.
+    let mut i = input(CSINK, 3.0);
+    i.tip_angle = None;
+    let p = build(&i);
+    assert!(zone(&p, HoleZone::Tip).is_none() && zone(&p, HoleZone::Wall).is_none());
+    near(bottom(&p), 5.0, 1e-9);
+    near(
+        profile_volume(&p),
+        std::f64::consts::PI / 3.0 * 5.0 * (100.0 + 50.0 + 25.0),
+        1e-6,
+    );
+
+    let mut i = input(HoleShape::Simple, 6.0);
+    i.taper = Some(npt());
+    i.tip_angle = None;
+    let p = build(&i);
+    assert!(zone(&p, HoleZone::Tip).is_none() && zone(&p, HoleZone::Wall).is_none());
+    near(bottom(&p), 6.0, 1e-9);
+    let slope = 1.7899_f64.to_radians().tan();
+    let [(r0, _), (r1, t1)] = zone(&p, HoleZone::Taper).unwrap();
+    near(r0, 5.3594 + 10.0203 * slope, 1e-9);
+    near(r1, 5.3594 + 4.0203 * slope, 1e-9);
+    near(t1, 6.0, 1e-9);
+}
+
 #[test]
 fn ungueltige_eingaben() {
     fn rejects(i: ProfileInput, text: String) {
@@ -261,6 +290,12 @@ fn ungueltige_eingaben() {
         25.0,
     );
     i.taper = Some(npt());
+    rejects(i, sink());
+    // Ebenso die Kegelsenkung.
+    i.shape = HoleShape::Countersink {
+        diameter: 11.0,
+        angle: 90.0,
+    };
     rejects(i, sink());
 
     for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {

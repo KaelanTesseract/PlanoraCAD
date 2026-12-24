@@ -505,9 +505,9 @@ fn compute(
         };
         let t = if matches!(spec, PreviewSpec::Hole { .. }) {
             // Alle Gewinde der gezeigten Körper: Die Ansicht blendet deren alte mit aus.
-            let lines = planora_feature::cosmetic_threads(&real);
-            let own = lines.iter().filter(|t| t.body.feature == id);
-            threads = Some(own.map(crate::thread_strokes::thread_polyline).collect());
+            let mut own = planora_feature::cosmetic_threads(&real);
+            own.retain(|t| t.body.feature == id);
+            threads = Some(crate::thread_strokes::thread_polylines(&own));
             tool_meshes(&real, id, progress)?
         } else {
             // Bei „Neuer Körper“ spielt die Liste keine Rolle; mit Vorgaben allein (auch bei

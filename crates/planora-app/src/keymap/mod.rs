@@ -801,6 +801,17 @@ impl Keymap {
                 })
             })
             .collect();
+        // Voreinstellungen, die ein angemeldeter Befehl den Aktionen der Fläche abnimmt: nur zur
+        // Laufzeit (die Datei bleibt), ohne das Plug-in gilt die Taste wieder für die Aktion.
+        // Sie stehen vor den Vorschlägen, die es viele geben kann: Die Liste wird unten gekürzt.
+        notes.extend(self.plugin_lent.iter().map(|(a, b, id)| {
+            planora_i18n::tr!(
+                "keymap-note-default-lent",
+                binding = text::binding_text(b),
+                action = a.label(),
+                other = label(id)
+            )
+        }));
         // Vorgeschlagene Tasten, die schon vergeben waren; hat der Nutzer über den Befehl selbst
         // entschieden (eigener Eintrag, auch „ohne Belegung“), gibt es nichts zu melden.
         for (id, slot) in &self.plugin_commands {
@@ -820,16 +831,6 @@ impl Keymap {
                 ));
             }
         }
-        // Voreinstellungen, die ein angemeldeter Befehl den Aktionen der Fläche abnimmt: nur zur
-        // Laufzeit (die Datei bleibt), ohne das Plug-in gilt die Taste wieder für die Aktion.
-        notes.extend(self.plugin_lent.iter().map(|(a, b, id)| {
-            planora_i18n::tr!(
-                "keymap-note-default-lent",
-                binding = text::binding_text(b),
-                action = a.label(),
-                other = label(id)
-            )
-        }));
         cap_notes(&mut notes);
         notes
     }

@@ -28,7 +28,8 @@ pub struct ThreadSize {
     pub nominal: f64,
 }
 
-/// Mittlere Maße des Toleranzfelds in mm.
+/// Mittlere Maße des Toleranzfelds in mm. Ausnahme: `minor` eines Unified-Außengewindes ist das
+/// Größtmaß des gerundeten Kerns (UNR), wie in Fusion (siehe `inch.rs`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThreadDims {
     pub major: f64,

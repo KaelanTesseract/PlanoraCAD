@@ -11,7 +11,7 @@
 use crate::sketch_view::{stroke_rgba, view_usable};
 use crate::state::AppState;
 use crate::theme;
-use planora_feature::{CosmeticThread, Document, FeatureId, cosmetic_threads};
+use planora_feature::{CosmeticThread, Document, FeatureId, FeatureStatus, cosmetic_threads};
 use planora_math::DVec3;
 use planora_render::{StrokeVertex, StrokeView, push_stroke};
 use std::cell::{Cell, RefCell};
@@ -23,6 +23,14 @@ pub const POINTS_PER_TURN: usize = 24;
 /// Abstand der Linie von der Wand zur Achse hin in mm; so liegt sie im Hohlraum und besteht die
 /// Tiefenprüfung gegen die Wand.
 pub const WALL_INSET: f64 = 0.02;
+/// Weniger Punkte je Gang zeichnet auch ein gekürzter Linienzug nicht; er bekommt dann weniger
+/// Gänge.
+pub const MIN_POINTS_PER_TURN: usize = 8;
+/// Höchstens so viele Schritte hat ein Linienzug.
+pub const MAX_LINE_STEPS: usize = 20_000;
+/// Höchstens so viele Schritte haben alle Gewinde eines Dokuments zusammen (je Linie bleibt
+/// mindestens einer): Jeder Schritt wird in jedem Bild gezeichnet.
+pub const MAX_TOTAL_STEPS: usize = 100_000;
 /// Strichstärke in logischen Punkten: dünner als eine Körperkante.
 const THREAD_WIDTH: f32 = 1.0;
 
@@ -32,11 +40,38 @@ const THREAD_WIDTH: f32 = 1.0;
 /// Der Winkel hängt nur von der Tiefe ab (null bei Tiefe 0 an einer festen Querrichtung zu `dir`),
 /// nicht von `start`: Ändert sich die Länge, bleibt die Linie, wo sie war. Bei `half_angle > 0`
 /// nimmt der Radius mit der Tiefe ab.
+///
+/// Mehr als [`MAX_LINE_STEPS`] Schritte gibt es nicht: Dann werden erst die Schritte gröber (bis
+/// [`MIN_POINTS_PER_TURN`] je Gang), danach steht ein gezeichneter Gang für mehrere.
 pub fn thread_polyline(t: &CosmeticThread) -> Vec<DVec3> {
+    polyline(t, MAX_LINE_STEPS)
+}
+
+/// Schritte des ungekürzten Linienzugs; 0 ohne zeichenbares Gewinde.
+fn wanted_steps(t: &CosmeticThread) -> f64 {
     let length = t.end - t.start;
     if !(length > 0.0 && t.pitch > 0.0 && t.pitch.is_finite() && length.is_finite()) {
+        return 0.0;
+    }
+    // Rundungsfehler von `length / step` (10 / 1,5 · 24 = 160,000…03) sollen keinen Punkt kosten.
+    (length / (t.pitch / POINTS_PER_TURN as f64) - 1e-9)
+        .ceil()
+        .max(1.0)
+}
+
+fn polyline(t: &CosmeticThread, max_steps: usize) -> Vec<DVec3> {
+    let wanted = wanted_steps(t);
+    if wanted == 0.0 {
         return Vec::new();
     }
+    let length = t.end - t.start;
+    let (steps, step, pitch) = if wanted <= max_steps as f64 {
+        (wanted as usize, t.pitch / POINTS_PER_TURN as f64, t.pitch)
+    } else {
+        let turns_drawable = max_steps as f64 / MIN_POINTS_PER_TURN as f64;
+        let pitch = t.pitch.max(length / turns_drawable);
+        (max_steps, length / max_steps as f64, pitch)
+    };
     // Querrichtungen: die Weltachse, die am wenigsten mit `dir` fluchtet, ergibt die Bezugsrichtung.
     let dir = t.dir.normalize();
     let least = [DVec3::X, DVec3::Y, DVec3::Z]
@@ -47,9 +82,6 @@ pub fn thread_polyline(t: &CosmeticThread) -> Vec<DVec3> {
     let v = dir.cross(u);
     let sign = if t.right_handed { 1.0 } else { -1.0 };
     let slope = t.half_angle.to_radians().tan();
-    let step = t.pitch / POINTS_PER_TURN as f64;
-    // Rundungsfehler von `length / step` (10 / 1,5 · 24 = 160,000…03) sollen keinen Punkt kosten.
-    let steps = (length / step - 1e-9).ceil().max(1.0) as usize;
     (0..=steps)
         .map(|k| {
             let depth = if k == steps {
@@ -57,10 +89,22 @@ pub fn thread_polyline(t: &CosmeticThread) -> Vec<DVec3> {
             } else {
                 t.start + k as f64 * step
             };
-            let angle = sign * TAU * depth / t.pitch;
+            let angle = sign * TAU * depth / pitch;
             let radius = (t.radius - (depth - t.start) * slope - WALL_INSET).max(0.0);
             t.origin + dir * depth + (u * angle.cos() + v * angle.sin()) * radius
         })
+        .collect()
+}
+
+/// Die Linienzüge von `threads` in ihrer Reihenfolge. Brauchen sie zusammen mehr als
+/// [`MAX_TOTAL_STEPS`] Schritte, werden alle im selben Verhältnis gröber.
+pub fn thread_polylines(threads: &[CosmeticThread]) -> Vec<Vec<DVec3>> {
+    let wanted = |t| wanted_steps(t).min(MAX_LINE_STEPS as f64);
+    let total: f64 = threads.iter().map(wanted).sum();
+    let share = (MAX_TOTAL_STEPS as f64 / total).min(1.0);
+    threads
+        .iter()
+        .map(|t| polyline(t, ((wanted(t) * share) as usize).max(1)))
         .collect()
 }
 
@@ -75,7 +119,8 @@ pub struct ThreadLine {
 #[derive(Debug, PartialEq, Eq)]
 struct Key {
     model_edits: u64,
-    results: Vec<(FeatureId, u64)>,
+    /// Je Feature Ergebnisstand und ob es fehlerfrei ist: Nur solche Bohrungen haben ein Gewinde.
+    results: Vec<(FeatureId, u64, bool)>,
 }
 
 impl Key {
@@ -85,7 +130,10 @@ impl Key {
             results: doc
                 .features()
                 .iter()
-                .map(|f| (f.id, doc.result_version(f.id)))
+                .map(|f| {
+                    let ok = f.status == FeatureStatus::Ok;
+                    (f.id, doc.result_version(f.id), ok)
+                })
                 .collect(),
         }
     }
@@ -107,12 +155,12 @@ impl ThreadCache {
         {
             return Arc::clone(data);
         }
-        let lines: Vec<ThreadLine> = cosmetic_threads(doc)
+        let threads = cosmetic_threads(doc);
+        let points = thread_polylines(&threads);
+        let lines: Vec<ThreadLine> = threads
             .into_iter()
-            .map(|thread| ThreadLine {
-                points: thread_polyline(&thread),
-                thread,
-            })
+            .zip(points)
+            .map(|(thread, points)| ThreadLine { thread, points })
             .collect();
         let data = Arc::new(lines);
         self.computed.set(self.computed.get() + 1);

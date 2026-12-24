@@ -4,6 +4,9 @@
 //! - Grenzmaße außen (6g, bis M1,4 6h): https://en.wikipedia.org/wiki/ISO_965
 //! - Grenzmaße innen (6H, bis M1,4 5H): ISO 965-2:2024, Tabelle 1, öffentliche Vorschau
 //!   https://cdn.standards.iteh.ai/samples/87890/690c4af45f494dbea186bd921fa9132e/ISO-965-2-2024.pdf
+//! - Grenzmaße außen 4g6g und innen 6H ab M20 (Zugriff 2026-12-24):
+//!   https://amesweb.info/Screws/metric-external-thread-dimensions-chart.aspx und
+//!   https://amesweb.info/Screws/metric-internal-thread-dimensions-chart.aspx
 //! - Unified, Grenzmaße aller Klassen (Tabellenwerte nach ASME B1.1):
 //!   https://www.efunda.com/designstandards/screws/unified.cfm?start=1&finish=63, `start=64&finish=147`
 //!   und `start=302&finish=396`; große UNC-Größen 2A/2B:
@@ -83,14 +86,36 @@ const INTERNAL_LIMITS: &[(&str, f64, f64, f64, f64)] = &[
     ("M12x1.5", 11.216, 11.026, 10.676, 10.376), ("M12x1.75", 11.063, 10.863, 10.441, 10.106),
     ("M14x1.5", 13.216, 13.026, 12.676, 12.376), ("M14x2", 12.913, 12.701, 12.210, 11.835),
     ("M16x1.5", 15.216, 15.026, 14.676, 14.376), ("M16x2", 14.913, 14.701, 14.210, 13.835),
+    ("M20x1", 19.510, 19.350, 19.153, 18.917), ("M20x1.5", 19.216, 19.026, 18.676, 18.376),
+    ("M20x2.5", 18.600, 18.376, 17.744, 17.294), ("M24x2", 22.925, 22.701, 22.210, 21.835),
+    ("M24x3", 22.316, 22.051, 21.252, 20.752), ("M30x1.5", 29.226, 29.026, 28.676, 28.376),
+    ("M30x2", 28.925, 28.701, 28.210, 27.835), ("M30x3.5", 28.007, 27.727, 26.771, 26.211),
+    ("M36x2", 34.925, 34.701, 34.210, 33.835), ("M36x4", 33.702, 33.402, 32.270, 31.670),
+    ("M42x2", 40.925, 40.701, 40.210, 39.835), ("M42x4.5", 39.392, 39.077, 37.799, 37.129),
+    ("M48x2", 46.937, 46.701, 46.210, 45.835), ("M48x5", 45.087, 44.752, 43.297, 42.587),
+    ("M56x2", 54.937, 54.701, 54.210, 53.835), ("M56x5.5", 52.783, 52.428, 50.796, 50.046),
+    ("M64x2", 62.937, 62.701, 62.210, 61.835), ("M64x6", 60.478, 60.103, 58.305, 57.505),
+];
+
+/// Wie [`EXTERNAL_LIMITS`], Klasse 4g6g.
+#[rustfmt::skip]
+const EXTERNAL_LIMITS_4G6G: &[(&str, f64, f64, f64, f64)] = &[
+    ("M1.6x0.35", 1.581, 1.496, 1.354, 1.314), ("M2x0.4", 1.981, 1.886, 1.721, 1.679),
+    ("M2.5x0.45", 2.480, 2.380, 2.188, 2.143), ("M3x0.5", 2.980, 2.874, 2.655, 2.607),
+    ("M3.5x0.6", 3.479, 3.354, 3.089, 3.036), ("M4x0.7", 3.978, 3.838, 3.523, 3.467),
+    ("M5x0.8", 4.976, 4.826, 4.456, 4.396), ("M6x1", 5.974, 5.794, 5.324, 5.253),
+    ("M8x1", 7.974, 7.794, 7.324, 7.253), ("M8x1.25", 7.972, 7.760, 7.160, 7.085),
+    ("M10x1.25", 9.972, 9.760, 9.160, 9.085), ("M10x1.5", 9.968, 9.732, 8.994, 8.909),
 ];
 
 #[test]
 fn matches_second_source() {
-    for &(d, max, min, max2, min2) in EXTERNAL_LIMITS {
-        let got = dims(IsoMetric, d, "6g", false).expect(d);
-        near(got.major, (max + min) / 2.0, 0.0011, d);
-        near(got.pitch_diameter, (max2 + min2) / 2.0, 0.0011, d);
+    for (class, list) in [("6g", EXTERNAL_LIMITS), ("4g6g", EXTERNAL_LIMITS_4G6G)] {
+        for &(d, max, min, max2, min2) in list {
+            let got = dims(IsoMetric, d, class, false).expect(d);
+            near(got.major, (max + min) / 2.0, 0.0011, d);
+            near(got.pitch_diameter, (max2 + min2) / 2.0, 0.0011, d);
+        }
     }
     for &(d, max2, min2, max1, min1) in INTERNAL_LIMITS {
         let got = dims(IsoMetric, d, "6H", true).expect(d);

@@ -812,3 +812,129 @@ fn a_torus_is_no_target() {
     let text = fehler(&d, &h);
     assert!(text.contains(&tr!("hole-error-target-surface")), "{text}");
 }
+
+/// Prisma der Höhe `height` über der geschlossenen Kurve, die `draw` auf `plane` zeichnet.
+fn prisma(
+    d: &mut Document,
+    plane: StandardPlane,
+    height: f64,
+    draw: impl FnOnce(&mut Sketch),
+) -> FeatureId {
+    let mut sk = Sketch::new(plane.frame(), "Skizze", Tolerance::default());
+    draw(&mut sk);
+    let s = neu(
+        d,
+        "Skizze 1",
+        FeatureKind::Sketch(SketchFeature {
+            sketch: sk,
+            plane: SketchPlane::Standard(plane),
+            copies: vec![],
+            formulas: Default::default(),
+            text_formulas: Default::default(),
+        }),
+    );
+    let extrude = FeatureKind::Extrude {
+        sketch: s,
+        profiles: ProfileSel::Index(0),
+        height,
+        taper: 0.0,
+        options: None,
+    };
+    neu(d, "Extrusion 1", extrude)
+}
+
+/// Erste Kante von `f`, deren Kurve passt.
+fn kurvenkante(d: &Document, f: FeatureId, want: impl Fn(&Curve) -> bool) -> EdgeRef {
+    let s = koerper(d, f);
+    let (id, _) = s.edges.iter().find(|(_, e)| want(&e.curve)).unwrap();
+    EdgeRef::from_edge(s, id, &Tolerance::default()).unwrap()
+}
+
+#[test]
+fn the_middle_of_an_ellipse_is_its_centre() {
+    // Zylinder um (0, −50), schräg geschnitten entlang z = 20 + x.
+    let mut d = Document::new();
+    let z = neu(
+        &mut d,
+        "Zylinder",
+        FeatureKind::Cylinder {
+            radius: 10.0,
+            height: 40.0,
+            origin: DVec3::new(0.0, -50.0, 0.0),
+        },
+    );
+    let keil = prisma(&mut d, StandardPlane::XZ, 100.0, |sk| {
+        let p =
+            [(-30.0, -10.0), (30.0, 50.0), (-30.0, 50.0)].map(|(x, y)| sk.add_point(x, y).unwrap());
+        for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+            sk.add_line(p[a], p[b]).unwrap();
+        }
+    });
+    let schnitt = neu(
+        &mut d,
+        "Differenz",
+        FeatureKind::Boolean {
+            target: erster(z),
+            tool: erster(keil),
+            op: BoolOp::Difference,
+        },
+    );
+    let rand = kurvenkante(&d, schnitt, |c| matches!(c, Curve::Ellipse { .. }));
+    let normal = DVec3::new(-1.0, 0.0, 1.0).normalize();
+    let plane = PlaneBase::Face(flaeche(&d, schnitt, normal));
+    let h = an_punkt(plane, HolePoint::EdgeMid(rand), vec![]);
+    assert_achse(&d, &h, [0.0, -50.0, 20.0], -normal);
+}
+
+#[test]
+fn a_freeform_edge_has_no_middle() {
+    let mut d = Document::new();
+    let e = prisma(&mut d, StandardPlane::XY, 20.0, |sk| {
+        let p = [(0.0, 0.0), (15.0, 12.0), (30.0, 0.0)].map(|(x, y)| sk.add_point(x, y).unwrap());
+        sk.add_spline(&p).unwrap();
+        sk.add_line(p[2], p[0]).unwrap();
+    });
+    let rand = kurvenkante(&d, e, |c| matches!(c, Curve::Nurbs(_)));
+    let plane = PlaneBase::Face(flaeche(&d, e, DVec3::Z));
+    let text = fehler(&d, &an_punkt(plane, HolePoint::EdgeMid(rand), vec![]));
+    assert!(text.contains(&tr!("hole-error-edge-mid")), "{text}");
+}
+
+/// Kugel und Kegel im Dokument als Ziel, senkrecht unter der Bohrung.
+#[test]
+fn to_a_cone_or_a_sphere_the_axis_decides() {
+    for (kind, z) in [
+        // Kugel r = 10 um (30, 30, 10), Achse um 6 versetzt: z = 10 + 8.
+        (
+            FeatureKind::Sphere {
+                radius: 10.0,
+                origin: DVec3::new(30.0, 30.0, 10.0),
+            },
+            18.0,
+        ),
+        // Kegel r = 10, Höhe 20: im Abstand 6 von der Achse z = 20 · (1 − 0,6).
+        (
+            FeatureKind::Cone {
+                radius: 10.0,
+                height: 20.0,
+                origin: DVec3::new(30.0, 30.0, 0.0),
+            },
+            8.0,
+        ),
+    ] {
+        let (mut d, q) = quader();
+        let t = neu(&mut d, "Ziel", kind);
+        let mantel = traeger(&d, t, |s| {
+            matches!(s, Surface::Sphere { .. } | Surface::Cone { .. })
+        });
+        let mut h = bis(
+            oben(&d, q, 36.0, 30.0),
+            HoleTarget::Base(PlaneBase::Face(mantel)),
+            0.0,
+        );
+        h.participants = Participants::Fixed(vec![erster(q)]);
+        let id = bohre(&mut d, h);
+        let got = schulter(&d, id, 36.0, 30.0);
+        assert!((got - z).abs() < 1e-6, "{got} statt {z}");
+    }
+}

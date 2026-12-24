@@ -661,3 +661,91 @@ fn a_fixed_participant_is_the_only_body_cut() {
         36_000.0,
     );
 }
+
+/// Stange 60×10×10 mit einer Bohrung Ø 20 quer durch: zwei Stücke.
+#[test]
+fn a_hole_can_split_a_body() {
+    let (mut d, q) = quader();
+    let stange = |length: f64| FeatureKind::Box {
+        size: DVec3::new(length, 10.0, 10.0),
+        origin: DVec3::ZERO,
+    };
+    d.update(q, |k| *k = stange(60.0)).unwrap();
+    let (s, ids) = skizze(
+        &mut d,
+        SketchPlane::Standard(StandardPlane::XY),
+        0.0,
+        &[(30.0, 5.0)],
+    );
+    let mut h = einfach(s, &ids);
+    h.diameter = 20.0;
+    h.extent = HoleExtent::All;
+    h.flip = true;
+    let (id, first) = bohre(&mut d, h);
+    assert_eq!(status(&d, id), FeatureStatus::Ok);
+    let pieces: Vec<BodyRef> = d.visible_bodies().iter().map(|v| v.body).collect();
+    assert_eq!(pieces.len(), 2);
+    // Fläche des Streifens der Breite 10 im Kreis r = 10.
+    let strip = 10.0 * 75.0_f64.sqrt() + 200.0 * 0.5_f64.asin();
+    let total: f64 = pieces.iter().map(|r| volume(d.body(*r).unwrap())).sum();
+    assert!((total - 10.0 * (600.0 - strip)).abs() < TOL, "{total}");
+    // Ein Stück bleibt der alte Körper, das andere ist ein eigener mit eigener Kennung.
+    let keys: Vec<_> = pieces.iter().map(|r| d.body_key(*r)).collect();
+    assert_ne!(keys[0], keys[1]);
+    let old = planora_drawing::BodyKey {
+        feature: q.0,
+        index: 0,
+    };
+    assert_eq!(d.body_key(first), old);
+    let creators: Vec<_> = pieces.iter().map(|r| d.body_creator(*r)).collect();
+    assert!(
+        creators.contains(&q) && creators.contains(&id),
+        "{creators:?}"
+    );
+    // Wird die Stange länger, behalten beide Stücke ihre Kennung.
+    d.update(q, |k| *k = stange(70.0)).unwrap();
+    assert_eq!(
+        pieces.iter().map(|r| d.body_key(*r)).collect::<Vec<_>>(),
+        keys
+    );
+}
+
+/// Eine Bohrung, die nachträglich vor einem Verbraucher des Körpers steht: Der spätere Bezug
+/// folgt dem gebohrten Körper.
+#[test]
+fn a_hole_inserted_before_a_later_feature_is_carried_along() {
+    let (mut d, q, s, ids) = mit_punkten(&[(30.0, 30.0)]);
+    let first = BodyRef {
+        feature: q,
+        index: 0,
+    };
+    let mv = d
+        .add_feature(
+            "Verschieben 1",
+            FeatureKind::Move {
+                body: first,
+                delta: DVec3::new(100.0, 0.0, 0.0),
+            },
+        )
+        .unwrap();
+    d.set_marker(2).unwrap();
+    let mut h = einfach(s, &ids);
+    h.extent = HoleExtent::All;
+    let id = d
+        .add_feature("Bohrung 1", FeatureKind::Hole(Box::new(h)))
+        .unwrap();
+    d.set_marker(d.features().len()).unwrap();
+    assert_eq!(d.index_of(id), Some(2));
+    for f in [id, mv] {
+        assert_eq!(status(&d, f), FeatureStatus::Ok);
+    }
+    let bodies: Vec<BodyRef> = d.visible_bodies().iter().map(|v| v.body).collect();
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(bodies[0].feature, mv);
+    assert_volume(
+        &d,
+        bodies[0],
+        144_000.0 - std::f64::consts::PI * 25.0 * 40.0,
+    );
+    assert_eq!(d.body_creator(bodies[0]), q);
+}

@@ -9,7 +9,10 @@ use planora_app::commands;
 use planora_app::object_visibility::ObjectKind;
 use planora_app::state::AppState;
 use planora_app::theme;
-use planora_app::thread_strokes::{self, POINTS_PER_TURN, WALL_INSET, thread_polyline};
+use planora_app::thread_strokes::{
+    self, MAX_LINE_STEPS, MAX_TOTAL_STEPS, MIN_POINTS_PER_TURN, POINTS_PER_TURN, WALL_INSET,
+    thread_polyline, thread_polylines,
+};
 use planora_app::viewport::stroke_view;
 use planora_app::workspace::Workspace;
 use planora_feature::thread_library::ThreadStandard;
@@ -23,6 +26,7 @@ use planora_project::config::Config;
 use planora_project::library::Library;
 use planora_render::StrokeVertex;
 use planora_sketch::model::{PointId, Sketch};
+use std::f64::consts::TAU;
 
 const SCREEN: egui::Rect =
     egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1920.0, 1080.0));
@@ -105,6 +109,49 @@ fn a_tapered_thread_follows_the_shrinking_wall() {
         assert!((radius_of(&t, *p) - want).abs() < 1e-9);
     }
     assert!(radius_of(&t, line[160]) < radius_of(&t, line[0]));
+}
+
+/// Eine winzige Steigung (auch aus einer fremden Datei) belegt keinen beliebigen Speicher. Die
+/// gekürzte Linie läuft weiter von Anfang bis Ende auf der Wand, mit weniger, aber runden Gängen.
+#[test]
+fn a_tiny_pitch_or_a_very_long_thread_stays_within_the_limit() {
+    for (pitch, end) in [(1e-3, 12.0), (0.25, 5_000.0), (1.5, 1_300.0)] {
+        let mut t = thread(true, 0.0);
+        (t.pitch, t.end) = (pitch, end);
+        let line = thread_polyline(&t);
+        assert_eq!(line.len(), MAX_LINE_STEPS + 1, "Steigung {pitch}");
+        assert!((depth(&t, line[0]) - t.start).abs() < 1e-9);
+        assert!((depth(&t, line[MAX_LINE_STEPS]) - t.end).abs() < 1e-9);
+        let most = TAU / MIN_POINTS_PER_TURN as f64 + 1e-6;
+        for w in line.windows(2) {
+            assert!((radius_of(&t, w[0]) - (t.radius - WALL_INSET)).abs() < 1e-6);
+            let a = turn(&t, w[0], w[1]);
+            assert!(a > 0.0 && a <= most, "Steigung {pitch}: {a}");
+        }
+    }
+    // Außerhalb jedes Zahlenbereichs: ebenfalls begrenzt.
+    let mut t = thread(true, 0.0);
+    t.pitch = 1e-300;
+    assert_eq!(thread_polyline(&t).len(), MAX_LINE_STEPS + 1);
+}
+
+#[test]
+fn many_threads_share_the_limit() {
+    // Unter der Grenze ist jede Linie so genau wie allein.
+    let few = vec![thread(true, 0.0); 100];
+    assert!(thread_polylines(&few).iter().all(|l| l.len() == 161));
+    // 2000 · 160 Schritte liegen darüber: Alle werden gleich viel gröber.
+    let mut many = vec![thread(true, 0.0); 2000];
+    many[0].end = 22.0;
+    let lines = thread_polylines(&many);
+    let steps: usize = lines.iter().map(|l| l.len() - 1).sum();
+    assert!(steps <= MAX_TOTAL_STEPS, "{steps}");
+    assert!(steps > MAX_TOTAL_STEPS * 9 / 10, "{steps}");
+    assert!(lines[0].len() > lines[1].len());
+    for (t, l) in many.iter().zip(&lines) {
+        assert!((depth(t, l[0]) - t.start).abs() < 1e-9);
+        assert!((depth(t, l[l.len() - 1]) - t.end).abs() < 1e-9);
+    }
 }
 
 // ---- mit einem Dokument -----------------------------------------------------------------------
@@ -319,5 +366,100 @@ fn previews_of_extrude_and_revolve_keep_the_thread_lines() {
         assert!(pv.hides(body), "Drehen {revolve}: Körper ersetzt");
         s.extrude_preview = Some(pv);
         assert_eq!(strokes(&s).len(), before.len(), "Drehen {revolve}");
+    }
+}
+
+/// Ändert die Bohrung (das letzte Feature) auf die Tiefe `depth`.
+fn set_depth(s: &mut AppState, depth: f64) {
+    let h = s.document.features().last().unwrap().id;
+    s.document
+        .update(h, |k| {
+            let FeatureKind::Hole(h) = k else {
+                unreachable!()
+            };
+            h.extent = HoleExtent::Distance(depth);
+        })
+        .unwrap();
+    s.refresh();
+}
+
+/// Tiefe, bis zu der die Linie des einzigen Gewindes reicht.
+fn line_end(s: &AppState) -> f64 {
+    let lines = s.thread_cache.get(&s.document);
+    assert_eq!(lines.len(), 1);
+    let l = &lines[0];
+    depth(&l.thread, *l.points.last().unwrap())
+}
+
+#[test]
+fn the_lines_follow_a_changed_hole_and_undo() {
+    let (mut s, _) = scene(1);
+    assert!((line_end(&s) - 25.0).abs() < 1e-6);
+    let before = s.document.snapshot();
+    set_depth(&mut s, 20.0);
+    assert!((line_end(&s) - 20.0).abs() < 1e-6);
+    // Rückgängig und gleich danach eine andere Änderung, ohne Bild dazwischen: Die Zähler des
+    // zurückgenommenen Stands dürfen nicht noch einmal passen.
+    s.restore_document(before.clone()).unwrap();
+    set_depth(&mut s, 15.0);
+    assert!((line_end(&s) - 15.0).abs() < 1e-6);
+    s.restore_document(before).unwrap();
+    assert!((line_end(&s) - 25.0).abs() < 1e-6);
+}
+
+#[test]
+fn a_suppressed_or_rolled_back_hole_has_no_lines() {
+    let (mut s, _) = scene(1);
+    let h = s.document.features().last().unwrap().id;
+    let all = strokes(&s).len();
+    assert!(all > 0);
+    for suppressed in [true, false] {
+        s.document.set_suppressed(h, suppressed).unwrap();
+        s.refresh();
+        let want = if suppressed { 0 } else { all };
+        assert_eq!(strokes(&s).len(), want, "unterdrückt: {suppressed}");
+    }
+    let n = s.document.features().len();
+    for (marker, want) in [(n - 1, 0), (n, all)] {
+        s.document.set_marker(marker).unwrap();
+        s.refresh();
+        assert_eq!(strokes(&s).len(), want, "Marker {marker}");
+    }
+}
+
+#[test]
+fn isolating_another_body_hides_the_lines() {
+    let (mut s, _) = scene(1);
+    s.document
+        .add_feature(
+            "Klotz",
+            FeatureKind::Box {
+                size: DVec3::new(5.0, 5.0, 5.0),
+                origin: DVec3::new(300.0, 0.0, 0.0),
+            },
+        )
+        .unwrap();
+    s.refresh();
+    let own = cosmetic_threads(&s.document)[0].body;
+    let own = s.bodies.iter().position(|b| b.source == own).unwrap();
+    assert_eq!(s.bodies.len(), 2);
+    let all = strokes(&s).len();
+    assert!(all > 0);
+    s.isolate(&[1 - own]);
+    assert!(strokes(&s).is_empty());
+    s.isolate(&[own]);
+    assert_eq!(strokes(&s).len(), all);
+    s.unisolate();
+    assert_eq!(strokes(&s).len(), all);
+}
+
+/// Die Linie hebt sich in beiden Themen vom Hintergrund der Ansicht ab, den eine Durchgangsbohrung
+/// zeigt (3:1 für Grafik nach WCAG).
+#[test]
+fn the_line_colour_stands_out_in_both_themes() {
+    for dark in [true, false] {
+        let line = theme::sketch_colors(dark).thread;
+        let r = theme::contrast_ratio(line, theme::viewport_background(dark));
+        assert!(r >= 3.0, "dunkel {dark}: {r}");
     }
 }

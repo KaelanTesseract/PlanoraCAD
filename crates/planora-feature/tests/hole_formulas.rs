@@ -449,3 +449,35 @@ fn diameter_has_no_formula_at_a_threaded_hole() {
         );
     }
 }
+
+/// Wechselt die Art der Bohrung, hat ein Feld, das es nicht mehr gibt, keine Formel mehr. Die
+/// alte Formeltabelle mitzugeben ist ein Fehler, der nichts ändert.
+#[test]
+fn a_change_of_kind_drops_the_formula_of_the_missing_field() {
+    let (mut d, p, id) = mit_parameter();
+    let zum_gewinde = |k: &mut FeatureKind| {
+        let FeatureKind::Hole(h) = k else {
+            unreachable!()
+        };
+        h.tap = gewinde(None);
+    };
+    let old = formulas(&[(Durchmesser, "d")]);
+    assert!(
+        d.update_with_formulas(id, zum_gewinde, old.clone())
+            .is_err()
+    );
+    assert_bore(&d, id, 8.0);
+    assert_eq!(d.feature(id).unwrap().formulas(), &old);
+
+    let tief = formulas(&[(Tiefe, "3 * d")]);
+    d.update_with_formulas(id, zum_gewinde, tief).unwrap();
+    let f = d.feature(id).unwrap();
+    assert_eq!(f.status, FeatureStatus::Ok);
+    assert_eq!(field_value(&f.kind, Tiefe), Some(24.0));
+    // Der Parameter treibt nur noch die Tiefe.
+    d.set_parameter(p, edit(&d, p, "5")).unwrap();
+    let f = d.feature(id).unwrap();
+    assert_eq!(f.status, FeatureStatus::Ok);
+    assert_eq!(field_value(&f.kind, Tiefe), Some(15.0));
+    d.check_invariants().unwrap();
+}
