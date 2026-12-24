@@ -1,16 +1,21 @@
 //! Fertige Skizzen, Profile in Dialogen und Konstruktionsebenen als Linien und Flächen für die
 //! GPU mit Tiefenprüfung (Skizzen 12, Task 4): Körper verdecken sie wie in Fusion.
 
-use planora_app::sketch_view;
-use planora_app::state::{AppState, ProfilePick, StandardPlane};
+use planora_app::finished_cache::FinishedSketchCache;
+use planora_app::sketch_view::{self, DisplayFilter};
+use planora_app::state::*;
 use planora_app::testing::{fill_triangles, line_triangles};
 use planora_app::theme;
 use planora_app::viewport::stroke_view;
-use planora_feature::planes::{PlaneBase, PlaneDef};
-use planora_feature::{FeatureId, SketchPlane};
-use planora_math::{DVec2, DVec3};
+use planora_feature::planes::{PlaneBase, PlaneDef, PointRef};
+use planora_feature::points::PointDef;
+use planora_feature::{FeatureId, Formulas, SketchPlane};
+use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_render::StrokeVertex;
 use planora_sketch::model::{PointId, Sketch};
+use planora_sketch::text::{HAlign, TextParams, VAlign};
+use planora_sketch::text_shape::{Contour, Glyph, Seg, ShapedLine, TextShape, TextStyle};
+use std::sync::Arc;
 
 const SCREEN: egui::Rect =
     egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1920.0, 1080.0));
@@ -191,8 +196,7 @@ fn planes_emit_fill_and_outline() {
 // ---- Einzelne Punkte (TP 11, Angleich an Fusion) ----------------------------------------------
 
 /// Dreiecke der Farbe `color` als Bildschirmecken.
-fn triangles_of(s: &AppState, v: &[StrokeVertex], color: egui::Color32) -> Vec<egui::Pos2> {
-    let _ = s;
+fn triangles_of(v: &[StrokeVertex], color: egui::Color32) -> Vec<egui::Pos2> {
     let color = sketch_view::stroke_rgba(color);
     planora_app::testing::stroke_triangles(v, SCREEN, true)
         .into_iter()
@@ -241,7 +245,7 @@ fn a_lone_point_looks_like_in_the_open_sketch() {
     let col = theme::sketch_colors(s.dark);
     let at = on_screen(&s, DVec3::new(30.0, 20.0, 0.0));
     let out = strokes(&s, 1.0);
-    let ring = triangles_of(&s, &out, col.free);
+    let ring = triangles_of(&out, col.free);
     assert!(!ring.is_empty(), "der Punkt fehlt");
     // Ring 1,5 breit um 3,5, dazu der Saum: von 2,25 bis 4,75, in jede Richtung.
     for v in &ring {
@@ -256,13 +260,13 @@ fn a_lone_point_looks_like_in_the_open_sketch() {
         assert!((4.3..=4.9).contains(&reach(dir)), "{dir:?}: {}", reach(dir));
     }
     assert!(fill_triangles(&out, theme::point_fill(s.dark)) > 0, "innen");
-    assert!(triangles_of(&s, &out, col.determined).is_empty());
+    assert!(triangles_of(&out, col.determined).is_empty());
 
     // Festgehalten ist er bestimmt: gefüllt.
     edit_sketch(&mut s, id, |sk| sk.toggle_fixed(&[p]));
     let out = strokes(&s, 1.0);
-    assert!(triangles_of(&s, &out, col.free).is_empty());
-    let disc = triangles_of(&s, &out, col.determined);
+    assert!(triangles_of(&out, col.free).is_empty());
+    let disc = triangles_of(&out, col.determined);
     let inside = disc.iter().map(|v| v.distance(at)).fold(f32::MAX, f32::min);
     assert!(inside < 0.01, "gefüllt bis zur Mitte: {inside}");
     let far = disc.iter().map(|v| v.distance(at)).fold(0.0, f32::max);
@@ -275,7 +279,7 @@ fn a_lone_point_looks_like_in_the_open_sketch() {
 fn a_lone_point_follows_the_switches() {
     let (mut s, id, _) = with_a_lone_point();
     let free = theme::sketch_colors(s.dark).free;
-    let shown = |s: &AppState| !triangles_of(s, &strokes(s, 1.0), free).is_empty();
+    let shown = |s: &AppState| !triangles_of(&strokes(s, 1.0), free).is_empty();
     assert!(shown(&s));
     let n = s.finished_cache.computations();
     s.camera_mut().orbit(40.0, 10.0);
@@ -345,4 +349,96 @@ fn a_lone_point_lies_in_the_plane_of_its_sketch() {
             assert!(seen > 0);
         }
     }
+}
+
+/// Die einzelnen Punkte der Skizze `sk`, wie sie die fertige Skizze zeigt.
+fn lone(sk: &Sketch) -> Vec<PointId> {
+    let data = FinishedSketchCache::default().get(FeatureId(1), sk, DisplayFilter::default());
+    data.points.iter().map(|p| p.id).collect()
+}
+
+/// Zeichen und Rahmen eines Textes und die Griffe eines Splines sind keine einzelnen Punkte.
+#[test]
+fn texts_and_spline_handles_have_no_lone_points() {
+    let v = DVec2::new;
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    let p = sk.add_point(50.0, 50.0).unwrap();
+    assert_eq!(lone(&sk), [p]);
+
+    let square = Contour {
+        start: v(0.0, 0.0),
+        segs: [v(0.6, 0.0), v(0.6, 0.7), v(0.0, 0.7), v(0.0, 0.0)]
+            .map(Seg::Line)
+            .to_vec(),
+    };
+    let glyph = Glyph {
+        origin: v(0.0, 0.0),
+        advance: 0.8,
+        contours: vec![square],
+    };
+    let shape = TextShape {
+        lines: vec![ShapedLine {
+            glyphs: vec![glyph],
+            width: 0.8,
+        }],
+        ascender: 0.9,
+        descender: -0.2,
+        line_height: 1.2,
+        substituted: None,
+        synthetic: false,
+        missing_chars: false,
+    };
+    let params = TextParams {
+        content: "x".into(),
+        style: TextStyle {
+            font: "Test".into(),
+            bold: false,
+            italic: false,
+            spacing: 0.0,
+        },
+        height: 5.0,
+        flip_h: false,
+        flip_v: false,
+    };
+    let (h, w) = (HAlign::Left, VAlign::Bottom);
+    sk.add_text_box(v(0.0, 0.0), v(30.0, 8.0), params, h, w, Arc::new(shape))
+        .unwrap();
+    assert_eq!(lone(&sk), [p], "Text");
+
+    let ends = [(0.0, -30.0), (10.0, -25.0), (20.0, -30.0)];
+    let through = ends.map(|(x, y)| sk.add_point(x, y).unwrap());
+    let spline = sk.add_spline(&through).unwrap();
+    let before = sk.points().count();
+    sk.activate_tangent_handle(spline, through[1]).unwrap();
+    assert!(sk.points().count() > before, "der Griff hat eigene Punkte");
+    assert_eq!(lone(&sk), [p], "Griff");
+}
+
+/// Ein einbezogener Punkt trägt die Farbe projizierter Geometrie, ohne seine Quelle die verlorener.
+#[test]
+fn a_projected_lone_point_shows_its_state() {
+    let mut s = prepared(AppState::new());
+    let base = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    let at = edit_sketch(&mut s, base, |sk| sk.add_point(30.0, 20.0).unwrap());
+    let def = PointDef::AtPoint(PointRef::SketchPoint {
+        sketch: base,
+        point: at,
+    });
+    let point = s.add_point(def, Formulas::default()).unwrap();
+    let id = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(id).unwrap();
+    s.include_into_sketch(IncludePick::ConstructionPoint(point))
+        .unwrap();
+    s.close_sketch();
+    let col = theme::sketch_colors(s.dark);
+    let count = |s: &AppState, color| triangles_of(&strokes(s, 1.0), color).len();
+    assert!(count(&s, col.projected) > 0, "projiziert");
+    assert_eq!(count(&s, col.lost), 0);
+    s.delete_feature(point).unwrap();
+    assert!(count(&s, col.lost) > 0, "verloren");
+    assert_eq!(count(&s, col.projected), 0);
 }
