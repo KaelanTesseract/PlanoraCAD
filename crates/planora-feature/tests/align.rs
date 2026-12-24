@@ -5,7 +5,7 @@ use planora_feature::planes::PointRef;
 use planora_feature::ucs::{FaceAt, SnapRef};
 use planora_feature::*;
 use planora_i18n::tr;
-use planora_kernel::{Curve, Solid, Surface};
+use planora_kernel::{BoolOp, Curve, Solid, Surface};
 use planora_math::{DMat3, DMat4, DQuat, DVec3, Frame, Tolerance};
 use planora_sketch::{Sketch, plane_of_face};
 
@@ -281,11 +281,12 @@ impl Bodies {
 
 // ---- Belegtabelle ------------------------------------------------------------------------
 
-/// Die gemessenen Boxen sind in Y nur 30 mm lang; das passt nur zum 30 mm hohen B aus Abschnitt 5,
-/// nicht zu 50 mm. Mit 50 mm ergibt dieselbe Regel in Y 50 statt 30.
+/// Gemessen mit B = 30 mm (Würfel aus Abschnitt 5). Die Werte für 50 mm sind gerechnet.
 #[test]
 fn row_01_b_front_on_a_top() {
-    for (height, turned) in [(30.0, 30.0), (50.0, 50.0)] {
+    let measured = (30.0, 30.0);
+    let computed = (50.0, 50.0);
+    for (height, turned) in [measured, computed] {
         let s = bodies_with(height);
         let m = |flip| aligned(s.face(s.b, -DVec3::Y), s.face(s.a, DVec3::Z), flip, 0);
         assert_box(
@@ -380,14 +381,36 @@ fn row_08_l_edge_on_a_top() {
     assert_box(s.after(s.l, m), v(155.0, 0.0, -5.0), v(175.0, 30.0, 45.0));
 }
 
-/// Gemessen: keine Bewegung. Die Regel „Linie als Ziel: Ursprung auf die Gerade“ (O18) schiebt den
-/// Ursprung der Fläche dagegen auf die Kante.
+/// Keine Bewegung: Nach der Drehung steht die Linie quer zur Fläche und schneidet sie immer.
 #[test]
-#[ignore = "Messung und Regel O18 widersprechen sich (Fläche auf Linie), Entscheidung offen"]
 fn row_09_l_top_on_a_upright_edge() {
     let s = bodies();
     let m = aligned(s.face(s.l, DVec3::Z), s.a_edge(), false, 0);
     assert_box(s.after(s.l, m), v(130.0, 0.0, 0.0), v(180.0, 30.0, 20.0));
+}
+
+/// Gerechnet, nicht gemessen: Eine schräge Fläche dreht sich um ihren Ursprung und bleibt dort, auf
+/// eine Kante wie auf eine Zylinderachse.
+#[test]
+fn a_tilted_face_on_a_line_only_turns() {
+    let mut s = bodies();
+    let turn = DQuat::from_rotation_y(0.4) * DQuat::from_rotation_x(0.3);
+    let tilt = Motion::Free {
+        rotation: turn,
+        translation: v(5.0, -60.0, 12.0),
+    };
+    let tilted = body(s.d.add_feature("Kippen", moved(s.l, tilt)).unwrap());
+    let from = s.face(tilted, turn * DVec3::Z);
+    let tol = Tolerance::default();
+    let start = align_frame(&s.d, &from, &[s.solid(tilted)], &tol).unwrap();
+    for (to, axis) in [(s.a_edge(), DVec3::Z), (s.mantle(s.z2), DVec3::Y)] {
+        let solids = [s.solid(tilted), s.solid(s.a), s.solid(s.z2)];
+        let m = aligned(from.clone(), to, false, 0);
+        let matrix = m.matrix(&s.d, &solids, &tol).unwrap();
+        assert_at(matrix.transform_point3(start.origin), start.origin);
+        assert_at(matrix.transform_vector3(start.z), axis);
+        s.after(tilted, m);
+    }
 }
 
 #[test]
@@ -646,6 +669,59 @@ fn both_sides_must_lie_on_the_right_body() {
     let to_origin = aligned(s.l_corner(), AlignRef::Point(PointRef::Origin), false, 0);
     let id = s.align(l, to_origin);
     assert_box(s.box_of(body(id)), v(-50.0, 0.0, -20.0), v(0.0, 30.0, 0.0));
+}
+
+/// Dieselbe Kante behält ihre Richtung: beim Neurechnen ohne Änderung, nach dem Laden und bei
+/// anderer Höhe des Ziels; auch an einem Booleschen Ergebnis.
+#[test]
+fn an_edge_keeps_its_direction() {
+    let mut s = bodies();
+    let plate = add_box(&mut s.d, "Platte", v(0.0, -90.0, 0.0), v(50.0, 30.0, 20.0));
+    let notch = add_box(&mut s.d, "Kerbe", v(20.0, -75.0, -5.0), v(40.0, 25.0, 80.0));
+    let cut = FeatureKind::Boolean {
+        target: plate,
+        tool: notch,
+        op: BoolOp::Difference,
+    };
+    let cut = body(s.d.add_feature("Schnitt", cut).unwrap());
+    let tol = Tolerance::default();
+    // Alle geraden Kanten von A und vom Schnitt mit ihrer Richtung am Anfang.
+    let mut edges = Vec::new();
+    for r in [s.a, cut] {
+        let solid = s.solid(r);
+        for (id, _) in solid.edges.iter() {
+            let e = AlignRef::Edge(EdgeRef::from_edge(solid, id, &tol).unwrap());
+            let z = align_frame(&s.d, &e, &[solid], &tol).unwrap().z;
+            edges.push((r, e, z));
+        }
+    }
+    let same = |d: &Document, when: &str| {
+        for (r, e, z) in &edges {
+            let got = align_frame(d, e, &[d.body(*r).unwrap()], &tol).unwrap().z;
+            assert!(got.distance(*z) < EPS, "{when}: {got}, erwartet {z}");
+        }
+    };
+    let id = s.align(s.l, aligned(s.l_edge(), s.a_edge(), false, 0));
+    let before = s.box_of(body(id));
+    let end = s.d.features().len();
+    s.d.set_marker(0).unwrap();
+    s.d.set_marker(end).unwrap();
+    same(&s.d, "neu gerechnet");
+    assert_box(s.box_of(body(id)), before.0, before.1);
+    let loaded = Document::from_snapshot(s.d.snapshot(), 0.05).unwrap();
+    same(&loaded, "geladen");
+    for height in [35.0, 5.0, 20.0] {
+        for (f, lo, x) in [(s.a, DVec3::ZERO, 40.0), (plate, v(0.0, -90.0, 0.0), 50.0)] {
+            let kind = FeatureKind::Box {
+                size: v(x, 30.0, height),
+                origin: lo,
+            };
+            s.d.update(f.feature, |k| *k = kind).unwrap();
+        }
+        same(&s.d, &format!("Höhe {height}"));
+        // Die Kante des Ziels wird nur länger; der Körper bleibt, wo er war.
+        assert_box(s.box_of(body(id)), before.0, before.1);
+    }
 }
 
 #[test]

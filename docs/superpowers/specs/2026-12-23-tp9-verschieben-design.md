@@ -180,7 +180,8 @@ Welt-Z, wenn die Achse selbst X ist (F8). Dann:
    genau entgegengesetzten Achsen wird um die X-Richtung von „Von“ gedreht.
 2. „Umkehren“ dreht um 180° um die X-Richtung, „Winkel“ je Klick um −90° um die Achse. Winkel gibt es nur bei Punkt auf
    Punkt und Fangpunkt auf Fangpunkt (O14).
-3. Kürzeste Verschiebung, bis die Geometrie aufeinanderliegt (O18).
+3. Kürzeste Verschiebung, bis die Geometrie aufeinanderliegt (O18). Eine Ebene auf Linie oder Achse verschiebt sich
+   nicht: Die Linie steht nach der Drehung quer zur Ebene und schneidet sie immer.
 
 **Was der Klick wählt** (F9): eine Ecke innerhalb von 8 Pixeln, sonst eine Kante innerhalb von 8 Pixeln, sonst den
 angezeigten Fangpunkt der Fläche innerhalb von 8 Pixeln, sonst die Fläche. Eine runde Kante zählt als Kreis. Eine Ecke

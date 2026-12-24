@@ -5091,9 +5091,9 @@ Stand: 2026-12-22. Spec: `specs/2026-12-22-tp7-achsstrecken-design.md`. Die Stre
 
 ## TP 9 Etappe 2 – Ausrichten rechnen (2026-12-24, Task 9)
 
-- **Fläche auf Linie (Entscheidung offen):** „L Oberseite → A senkrechte Kante“ bewegt sich in Fusion nicht, denn eine Fläche quer zur Linie schneidet sie schon. Die Regel „Linie als Ziel: Ursprung auf die Gerade“ (O18) schiebt den Flächenursprung dagegen auf die Kante. Gerechnet wird nach der Regel; der Test `align::row_09_l_top_on_a_upright_edge` hält die Messung fest und ist ausgesetzt.
-- **Messung, Zeile „B Vorderseite → A Oberseite“:** Die Boxen passen nur zu einem 30 mm hohen B (Abschnitt 5), nicht zu den dort genannten 50 mm.
-- **Richtung einer Kante** ist die des Kernels (Anfang → Ende). Nach einem Booleschen Schritt kann dieselbe Kante andersherum laufen; der Körper steht dann um 180° gedreht. „Umkehren“ gleicht das aus.
+- **Fläche auf Linie oder Achse:** nur Drehung um den Ursprung der Fläche, keine Verschiebung; die Linie steht danach quer zur Fläche und schneidet sie immer. Gemessen ist nur eine Lage („L Oberseite → A senkrechte Kante“, schon rechtwinklig); für schräge Flächen und Achsen ist es aus O18 abgeleitet. Prüfpunkt Handtest.
+- **Messung, Zeile „B Vorderseite → A Oberseite“:** gemessen mit B = 30 mm, nicht 50 mm; in der Messung berichtigt.
+- **Richtung einer Kante** ist die des Kernels (Anfang → Ende). Neurechnen, Laden und eine andere Höhe des Ziels ändern sie nicht (Test `align::an_edge_keeps_its_direction`). Ein Boolescher Schritt kann sie umdrehen; dann kommt der Körper um 180° gedreht an, und „Umkehren“ behebt das. Wie Fusion die Richtung wählt, ist nicht gemessen.
 - **Kein Ausrichten** an Kugel-, Torus- und Freiformflächen sowie an Ellipsen- und Freiformkanten: nicht gemessen, darum ein Fehler mit Grund.
 - **Eigene Festlegungen, nicht gemessen:** „Umkehren“ dreht um die mitgedrehte X-Richtung von „Von“, „Winkel“ um die Achse von „Nach“, auch nach dem Umkehren. X folgt auch bei Fangpunkten F8 und nicht der X-Richtung des Benutzerkoordinatensystems. „Von“ muss am bewegten Körper liegen, „Nach“ darf es nicht.
 - **Bearbeiten** eines Schritts „Ausrichten“ ist gesperrt, bis Task 10 sein Fenster bringt.

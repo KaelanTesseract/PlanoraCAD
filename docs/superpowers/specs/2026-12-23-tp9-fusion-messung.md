@@ -92,7 +92,8 @@ L = L-Teil (130,0,0)–(180,30,20), Z2 = Zylinder Ø20 mit Achse Y durch (140,·
 | O17 | Schritt 1: Achse „aus“ mit kleinster Drehung gleichgerichtet auf Achse „Bis“ (nicht gegensinnig), um den Ursprung von „aus“ |
 | O18 | Schritt 2: kürzeste Verschiebung, bis die Geometrie aufeinanderliegt. Punkt/Kreis/Fangpunkt: Ursprung auf Ursprung. Linie als Ziel: Ursprung auf die Gerade. Ebene als Ziel: Ursprung auf die Ebene. Linie/Ebene auf Punkt: sie geht durch den Punkt |
 
-Belege zu O17/O18 (Lage danach in mm; B war dabei 50 mm hoch, also (80,0,0)–(110,30,50)):
+Belege zu O17/O18 (Lage danach in mm; B war dabei 50 mm hoch, also (80,0,0)–(110,30,50)). Ausnahme: Die Zeile
+„B Vorderseite → A Oberseite“ entstand noch mit dem Würfel B = 30 mm, das zeigen ihre Boxen:
 
 | aus → Bis | Ergebnis |
 |---|---|

@@ -242,6 +242,8 @@ pub fn align_matrix(from: &AlignFrame, to: &AlignFrame, flip: bool, quarter_turn
     let along = to.z * gap.dot(to.z);
     let shift = match (to.kind, from.kind) {
         (Plane, _) => along,
+        // Die Linie steht nach der Drehung quer zur Ebene und schneidet sie immer.
+        (Line | Axis, Plane) => DVec3::ZERO,
         (Line | Axis, _) => gap - along,
         (Point | Circle | Snap, Line | Axis) => gap - along,
         (Point | Circle | Snap, Plane) => along,
