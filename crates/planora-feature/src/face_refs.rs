@@ -304,11 +304,9 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
             match &mut h.extent {
                 HoleExtent::To {
                     target: HoleTarget::Base(b),
-                    ..
                 } => base(b, out),
                 HoleExtent::To {
                     target: HoleTarget::Point(p),
-                    ..
                 } => point(p, out),
                 HoleExtent::Distance(_) | HoleExtent::All => {}
             }
@@ -451,10 +449,7 @@ mod tests {
             tap: HoleTap::None,
             diameter: 10.0,
             tip_angle: None,
-            extent: HoleExtent::To {
-                target,
-                offset: 0.0,
-            },
+            extent: HoleExtent::To { target },
             flip: false,
             participants: Participants::Auto,
         }));

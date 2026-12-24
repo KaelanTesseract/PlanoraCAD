@@ -3184,7 +3184,7 @@ pub enum BohrSpitzeDto {
 #[serde(tag = "typ", rename_all = "snake_case")]
 pub enum BohrGrenzeDto {
     Abstand { tiefe: f64 },
-    Bis { ziel: BohrZielDto, versatz: f64 },
+    Bis { ziel: BohrZielDto },
     Alle,
 }
 

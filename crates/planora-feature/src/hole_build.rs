@@ -3,20 +3,19 @@
 
 use planora_i18n::tr;
 use planora_kernel::{
-    AnalyticKernel, Curve, Face, Id, ProfileLoop, Segment, Solid, Surface, revolve,
+    AnalyticKernel, BoolOp, Curve, Face, Id, Kernel, ProfileLoop, Segment, Solid, revolve,
 };
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
 
 use std::collections::HashSet;
 
 use crate::combine::body_bounds;
-use crate::compute::{MAX_COORD_MM, checked, input_sketch};
+use crate::compute::{checked, input_sketch};
 use crate::error::FeatureError;
 use crate::extrude_options::Participants;
-use crate::hole::{
-    HoleEdge, HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap, HoleTarget,
-};
+use crate::hole::{HoleEdge, HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap};
 use crate::hole_profile::{HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile};
+use crate::hole_target::{Floor, OVERLONG, Target, nearest, resolve_target};
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
 use crate::planes::{
     PARALLEL_SIN, PlaneBase, base_turn_normal, resolve_plane_base, resolve_point,
@@ -30,14 +29,14 @@ use crate::ucs::face_normal;
 const ALL_OVERSHOOT: f64 = 1.0;
 
 /// Bis hierhin gelten zwei Flächen als gleich flach zur Platzierungsebene bzw. eine als senkrecht.
-const SAME_SLOPE: f64 = 1e-6;
+pub(crate) const SAME_SLOPE: f64 = 1e-6;
 
 /// Lage einer Bohrung.
 struct Placed {
     key: HoleKey,
     /// Ursprung in der Platzierungsebene, z in Bohrrichtung.
     frame: Frame,
-    /// Tiefe bis zur Schulter bei „Bis“, sonst `None`.
+    /// Tiefe des Ziels auf der Bohrachse bei „Bis“, sonst `None`.
     to_depth: Option<f64>,
 }
 
@@ -47,8 +46,11 @@ pub(crate) struct Drill {
     /// Ursprung in der Platzierungsebene, z in Bohrrichtung.
     pub frame: Frame,
     pub profile: HoleProfile,
-    /// Bohrtiefe bis zur Schulter; `None` bei „Alle“ (geht durch).
+    /// Bohrtiefe bis zur Schulter, bei einem Boden aus der Zielfläche bis zu dessen flachster
+    /// Stelle; `None` bei „Alle“ (geht durch).
     pub shoulder: Option<f64>,
+    /// Zielfläche von „Bis“, die der Boden ist; das Profil ist dann überlang.
+    pub floor: Option<Floor>,
 }
 
 /// Alle Bohrungen eines Features.
@@ -59,7 +61,7 @@ pub(crate) struct Drills {
     pub missing: usize,
 }
 
-fn invalid(text: String) -> FeatureError {
+pub(crate) fn invalid(text: String) -> FeatureError {
     FeatureError::InvalidInput(text)
 }
 
@@ -83,7 +85,7 @@ pub fn hole_axes(
     visible: &[BodyRef],
 ) -> Result<Vec<HoleAxis>, FeatureError> {
     let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
-    let (all, _) = placed(doc, h, &solids, &doc.kernel.tolerance)?;
+    let (all, ..) = placed(doc, h, &solids, &doc.kernel.tolerance)?;
     Ok(all
         .into_iter()
         .map(|p| HoleAxis {
@@ -96,34 +98,36 @@ pub fn hole_axes(
 
 /// Lage, Richtung und bei „Bis“ die Tiefe jeder Bohrung, in der Reihenfolge der Auswahl. Einzige
 /// Stelle, die das rechnet. Gebohrt wird gegen die Normale der Platzierungsebene, wie Fusion sie
-/// sieht, mit `flip` umgekehrt; liegt das Ziel von „Bis“ nur dahinter, dreht die Bohrung um.
-/// Dazu die Zahl der gelöschten Skizzenpunkte.
+/// sieht, mit `flip` umgekehrt. Bei „Bis“ bestimmt allein das Ziel die Richtung: `flip` wirkt
+/// nicht, und liegt das Ziel nur dahinter, dreht die Bohrung um. Dazu das aufgelöste Ziel und die
+/// Zahl der gelöschten Skizzenpunkte.
 fn placed(
     doc: &Document,
     h: &HoleFeature,
     solids: &[&Solid],
     tol: &Tolerance,
-) -> Result<(Vec<Placed>, usize), FeatureError> {
+) -> Result<(Vec<Placed>, Option<Target>, usize), FeatureError> {
     h.check()?;
     let target = match &h.extent {
-        HoleExtent::To { target, offset } => {
-            Some((resolve_target(doc, target, solids, tol)?, *offset))
-        }
+        HoleExtent::To { target } => Some(resolve_target(doc, target, solids, tol)?),
         _ => None,
     };
     let (starts, missing) = starts(doc, &h.placement, solids, tol)?;
     let all = starts
         .into_iter()
         .map(|s| {
-            let mut z = if h.flip { s.normal } else { -s.normal };
+            let mut z = if h.flip && target.is_none() {
+                s.normal
+            } else {
+                -s.normal
+            };
             let mut to_depth = None;
-            if let Some((target, offset)) = &target {
+            if let Some(target) = &target {
                 let t = nearest(&target.hits(s.origin, z, tol)?, tol.linear)?;
                 if t < 0.0 {
                     z = -z;
                 }
-                // Der Versatz zählt entlang der Bohrachse, positiv wird die Bohrung tiefer.
-                to_depth = Some(t.abs() + offset);
+                to_depth = Some(t.abs());
             }
             Ok(Placed {
                 key: s.key,
@@ -137,7 +141,7 @@ fn placed(
             })
         })
         .collect::<Result<_, FeatureError>>()?;
-    Ok((all, missing))
+    Ok((all, target, missing))
 }
 
 /// Ansatzpunkt einer Bohrung; `x` liegt in der Platzierungsebene, `normal` ist ihre Normale.
@@ -367,113 +371,6 @@ fn edge_mid(e: &EdgeRef, solids: &[&Solid], tol: &Tolerance) -> Result<DVec3, Fe
     }
 }
 
-/// Aufgelöstes Ziel von „Bis“.
-enum Target {
-    /// Trägerfläche, unbegrenzt gedacht.
-    Surface(Surface),
-    /// Punkt; es zählt seine Höhe entlang der Bohrachse.
-    Point(DVec3),
-}
-
-fn resolve_target(
-    doc: &Document,
-    target: &HoleTarget,
-    solids: &[&Solid],
-    tol: &Tolerance,
-) -> Result<Target, FeatureError> {
-    Ok(match target {
-        HoleTarget::Point(p) => Target::Point(resolve_point(doc, p, solids, tol)?),
-        HoleTarget::Base(PlaneBase::Face(r)) => {
-            let found = resolve_face(solids, r, tol)?;
-            Target::Surface(solids[found.body].faces[found.face].surface.clone())
-        }
-        HoleTarget::Base(base) => Target::Surface(Surface::Plane {
-            frame: resolve_plane_base(doc, base, solids, tol)?,
-        }),
-    })
-}
-
-impl Target {
-    /// Alle Treffer der Geraden `o + t·d` (`d` hat die Länge 1) mit dem Ziel, als Werte von `t`.
-    fn hits(&self, o: DVec3, d: DVec3, tol: &Tolerance) -> Result<Vec<f64>, FeatureError> {
-        let surface = match self {
-            Target::Point(p) => return Ok(vec![(*p - o).dot(d)]),
-            Target::Surface(s) => s,
-        };
-        let r = o - surface.frame().origin;
-        let axis = surface.frame().z;
-        // Anteile quer zur Achse der Fläche.
-        let (rq, dq) = (r - axis * r.dot(axis), d - axis * d.dot(axis));
-        let hits = match surface {
-            Surface::Plane { .. } => {
-                let den = d.dot(axis);
-                if den.abs() <= tol.angular.max(PARALLEL_SIN) {
-                    vec![]
-                } else {
-                    vec![-r.dot(axis) / den]
-                }
-            }
-            Surface::Cylinder { radius, .. } => quadratic(
-                dq.length_squared(),
-                dq.dot(rq),
-                (rq.length() - radius) * (rq.length() + radius),
-            ),
-            Surface::Cone { radius, slope, .. } => {
-                // Radius der Fläche auf der Höhe des Geradenpunkts: r0 + r1·t. Negativ wäre der
-                // Gegenkegel jenseits der Spitze, der gehört nicht zur Fläche.
-                let (r0, r1) = (radius + slope * r.dot(axis), slope * d.dot(axis));
-                let mut hits = quadratic(
-                    dq.length_squared() - r1 * r1,
-                    dq.dot(rq) - r0 * r1,
-                    (rq.length() - r0) * (rq.length() + r0),
-                );
-                hits.retain(|t| r0 + r1 * t >= -tol.linear);
-                hits
-            }
-            Surface::Sphere { radius, .. } => {
-                quadratic(1.0, d.dot(r), (r.length() - radius) * (r.length() + radius))
-            }
-            Surface::Torus { .. } | Surface::Nurbs(_) => {
-                return Err(invalid(tr!("hole-error-target-surface")));
-            }
-        };
-        Ok(hits)
-    }
-}
-
-/// Reelle Lösungen von a·t² + 2b·t + c = 0 im darstellbaren Bereich. Stabil auch für kleines `a`
-/// (Achse fast parallel zu Mantellinie oder Zylinder); eine Berührung zählt als Treffer.
-fn quadratic(a: f64, b: f64, c: f64) -> Vec<f64> {
-    /// Rundungsfehler der Diskriminante bei Berührung, bezogen auf ihre Summanden.
-    const TOUCH: f64 = 1e-12;
-    let disc = b * b - a * c;
-    if disc < -TOUCH * (b * b).max((a * c).abs()) {
-        return vec![];
-    }
-    let q = -(b + disc.max(0.0).sqrt().copysign(b));
-    [q / a, c / q]
-        .into_iter()
-        .filter(|t| t.is_finite() && t.abs() <= MAX_COORD_MM)
-        .collect()
-}
-
-/// Der maßgebliche Treffer: der nächste vor dem Start, sonst der nächste dahinter (negativ, die
-/// Bohrung dreht dann um). Ein Treffer im Start selbst zählt nicht.
-fn nearest(hits: &[f64], linear: f64) -> Result<f64, FeatureError> {
-    let ahead = hits.iter().copied().filter(|t| *t > linear);
-    let behind = hits.iter().copied().filter(|t| *t < -linear);
-    ahead
-        .min_by(f64::total_cmp)
-        .or_else(|| behind.max_by(f64::total_cmp))
-        .ok_or_else(|| {
-            invalid(if hits.is_empty() {
-                tr!("hole-error-target-miss")
-            } else {
-                tr!("hole-error-target-at-start")
-            })
-        })
-}
-
 /// Größte Tiefe der Hüllen `bounds` ab der Ebene von `frame` in Bohrrichtung.
 fn far_depth(bounds: &[(DVec3, DVec3)], frame: &Frame) -> f64 {
     bounds
@@ -531,45 +428,130 @@ fn zone_name(zone: HoleZone) -> &'static str {
     }
 }
 
+/// Rolle des Bodens, flach oder aus der Zielfläche. Gespeicherter Bezeichner, bleibt deutsch.
+const FLOOR: &str = "Boden";
+
 /// Name der Fläche zur Strecke `i` des Profils. Gespeicherter Bezeichner, bleibt deutsch.
 fn zone_role(profile: &HoleProfile, i: usize) -> &'static str {
     match profile.zones[i] {
         Some(zone) => zone_name(zone),
         None if i == 0 => "Deckel",
-        None => "Boden",
+        None => FLOOR,
     }
 }
 
-/// Strecke des Profils zur Fläche mit der Marke `role`; `revolve` nennt die Fläche der Strecke i
-/// „Fläche {i + 1}“.
-fn segment_of(role: &str, profile: &HoleProfile) -> Option<usize> {
+/// Strecke der Kette aus `count` Strecken zur Fläche mit der Marke `role`; `revolve` nennt die
+/// Fläche der Strecke i „Fläche {i + 1}“.
+fn segment_of(role: &str, count: usize) -> Option<usize> {
     let n: usize = role.strip_prefix("Fläche ")?.parse().ok()?;
-    n.checked_sub(1).filter(|i| *i < profile.zones.len())
+    n.checked_sub(1).filter(|i| *i < count)
 }
 
-/// Dreht das Profil um die Bohrachse und benennt die Flächen `Bohrung {key} {Zone}`. Lässt sich eine
-/// Fläche keiner Strecke zuordnen, ist das ein Fehler: Ohne ihren Namen hielte kein Bezug.
-fn tool(kernel: &AnalyticKernel, drill: &Drill) -> Result<Solid, FeatureError> {
-    let profile = &drill.profile;
+/// Dreht die Kette `points` (Radius, Tiefe) um die z-Achse von `frame`; `role` nennt die Rolle der
+/// Fläche je Strecke. Lässt sich eine Fläche keiner Strecke zuordnen, ist das ein Fehler: Ohne ihren
+/// Namen hielte kein Bezug.
+pub(crate) fn turned(
+    kernel: &AnalyticKernel,
+    frame: &Frame,
+    points: &[DVec2],
+    role: impl Fn(usize) -> String,
+) -> Result<Solid, FeatureError> {
     let chain = ProfileLoop {
-        start: profile.points[0],
-        segments: profile.points[1..]
+        start: points[0],
+        segments: points[1..]
             .iter()
             .map(|p: &DVec2| Segment::Line { to: *p })
             .collect(),
     };
-    let mut solid = revolve(&chain, &drill.frame, &kernel.tolerance)
+    let mut solid = revolve(&chain, frame, &kernel.tolerance)
         .map_err(|e| FeatureError::Kernel(e.to_string()))?;
     let faces: Vec<_> = solid.faces.iter().map(|(id, _)| id).collect();
     for f in faces {
         let tag = solid.faces[f].tag.as_mut();
-        let role = tag.and_then(|t| segment_of(&t.role, profile).map(|i| (t, i)));
-        let Some((tag, i)) = role else {
+        let Some((tag, i)) =
+            tag.and_then(|t| segment_of(&t.role, chain.segments.len()).map(|i| (t, i)))
+        else {
             return Err(FeatureError::Kernel(tr!("hole-error-face-name")));
         };
-        tag.role = face_role(drill.key, zone_role(profile, i));
+        tag.role = role(i);
     }
     Ok(solid)
+}
+
+/// Werkzeugkörper der Bohrung; seine Flächen heißen `Bohrung {key} {Zone}`.
+fn tool(kernel: &AnalyticKernel, drill: &Drill) -> Result<Solid, FeatureError> {
+    let profile = &drill.profile;
+    let role = |i: usize| face_role(drill.key, zone_role(profile, i));
+    match &drill.floor {
+        Some(floor) => tool_to(kernel, drill, floor),
+        None => turned(kernel, &drill.frame, &profile.points, role),
+    }
+}
+
+/// Werkzeugkörper, dessen Bohrloch an der Zielfläche `floor` endet. Die Senkung ist ein eigener
+/// Körper und wird nie gekürzt; reicht das Ziel nicht unter sie, bleibt sie allein.
+fn tool_to(kernel: &AnalyticKernel, drill: &Drill, floor: &Floor) -> Result<Solid, FeatureError> {
+    let (profile, frame) = (&drill.profile, &drill.frame);
+    let role = |i: usize| face_role(drill.key, zone_role(profile, i));
+    let top = profile.wall_start;
+    // Punkt, an dem die Senkung in das Bohrloch übergeht; ohne Senkung gibt es ihn nicht.
+    let split = profile.sink_end;
+    let last = profile.points[profile.points.len() - 1];
+    let reaches = floor.hi > top + kernel.tolerance.linear;
+
+    let sink = match split {
+        Some(k) => {
+            let mut points = profile.points[..=k].to_vec();
+            let flat = matches!(profile.zones[k - 1], Some(HoleZone::CounterboreFloor));
+            if flat {
+                // Der Senkboden läuft bis zur Achse durch.
+                points[k].x = 0.0;
+            } else {
+                points.push(DVec2::new(0.0, top));
+            }
+            let role = |i: usize| match profile.zones.get(i) {
+                _ if i == k => face_role(drill.key, FLOOR),
+                _ => role(i),
+            };
+            Some(turned(kernel, frame, &points, role)?)
+        }
+        None => None,
+    };
+    let bore = if reaches {
+        let from = split.unwrap_or(1);
+        let mut points = vec![DVec2::new(0.0, top)];
+        points.extend(&profile.points[from..]);
+        let segments = points.len() - 1;
+        let cap = face_role(drill.key, "Deckel");
+        // Strecke 0 ist der Deckel, danach geht es im Profil bei der Strecke `from` weiter.
+        let name = |i: usize| match i {
+            0 => cap.clone(),
+            i if i + 1 == segments => OVERLONG.to_string(),
+            i => role(from + i - 1),
+        };
+        let long = turned(kernel, frame, &points, name)?;
+        let floor_role = face_role(drill.key, FLOOR);
+        let width = profile.points[from].x;
+        Some(floor.trim(
+            kernel,
+            &long,
+            frame,
+            (top, last.y),
+            width,
+            &cap,
+            &floor_role,
+        )?)
+    } else {
+        None
+    };
+    match (sink, bore) {
+        (Some(sink), Some(bore)) => kernel
+            .boolean(&sink, &bore, BoolOp::Union)
+            .map_err(|e| FeatureError::Kernel(e.to_string())),
+        (Some(one), None) | (None, Some(one)) => Ok(one),
+        // Das Ziel liegt vor der Platzierungsebene, `nearest` hat das schon abgewiesen.
+        (None, None) => Err(invalid(tr!("hole-error-target-at-start"))),
+    }
 }
 
 /// Die Werkzeugkörper der Bohrung `h`, einer je Bohrung aus [`drills`] und in deren Reihenfolge.
@@ -609,6 +591,19 @@ pub(crate) fn tools_of_drills(
         .collect()
 }
 
+/// Profil von `input`, das flach und sicher unter der Tiefe `deepest` und unter der Senkung endet.
+fn overlong(input: &ProfileInput, deepest: f64) -> Result<HoleProfile, FeatureError> {
+    let sink = match input.shape {
+        HoleShape::Counterbore { depth, .. } => depth,
+        _ => 0.0,
+    };
+    hole_profile(&ProfileInput {
+        depth: deepest.max(sink) + ALL_OVERSHOOT,
+        tip_angle: None,
+        ..*input
+    })
+}
+
 /// Lage und Profil je Punkt; `visible` sind die Körper vor dem Feature. Bei „Alle“ entfällt ein
 /// Punkt, vor dem in Bohrrichtung kein Körper liegt.
 pub(crate) fn drills(
@@ -618,7 +613,7 @@ pub(crate) fn drills(
     visible: &[BodyRef],
 ) -> Result<Drills, FeatureError> {
     let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
-    let (all, missing) = placed(doc, h, &solids, &kernel.tolerance)?;
+    let (all, target, missing) = placed(doc, h, &solids, &kernel.tolerance)?;
     let bounds: Vec<(DVec3, DVec3)> = match (&h.extent, &h.participants) {
         (HoleExtent::All, Participants::Auto) => {
             solids.iter().filter_map(|s| body_bounds(doc, s)).collect()
@@ -640,10 +635,6 @@ pub(crate) fn drills(
             HoleExtent::Distance(d) => Some(*d),
             _ => p.to_depth,
         };
-        // Ziele im Start sind schon abgewiesen: Hier hat der Versatz die Tiefe aufgebraucht.
-        if p.to_depth.is_some_and(|d| d <= kernel.tolerance.linear) {
-            return Err(invalid(tr!("hole-error-target-offset")));
-        }
         let (depth, tip_angle) = match shoulder {
             Some(d) => (d, h.tip_angle),
             None => {
@@ -660,18 +651,34 @@ pub(crate) fn drills(
                 (far.max(sink) + ALL_OVERSHOOT, None)
             }
         };
-        let profile = hole_profile(&ProfileInput {
+        let input = ProfileInput {
             shape: h.shape,
             diameter: h.drill_diameter(),
             depth,
             tip_angle,
             taper,
-        })?;
+        };
+        // Endet die Bohrung an einer schrägen oder runden Fläche, ist das Profil überlang.
+        let floor = match (&target, p.to_depth) {
+            (Some(t), Some(on_axis)) => {
+                // Lang genug für den ganzen Gewindekegel, damit jeder Radius stimmt.
+                let cone = taper.map_or(0.0, |t| t.useful_length);
+                let long = overlong(&input, on_axis + cone)?;
+                let radius = |t: f64| long.radius_at(t);
+                t.floor(&p.frame, on_axis, radius, &kernel.tolerance)?
+            }
+            _ => None,
+        };
+        let (profile, shoulder) = match &floor {
+            Some(f) => (overlong(&input, f.hi)?, Some(f.lo)),
+            None => (hole_profile(&input)?, shoulder),
+        };
         out.push(Drill {
             key: p.key,
             frame: p.frame,
             profile,
             shoulder,
+            floor,
         });
     }
     Ok(Drills { all: out, missing })
@@ -683,125 +690,10 @@ mod tests {
 
     #[test]
     fn only_numbered_faces_of_the_profile_have_a_segment() {
-        let profile = hole_profile(&ProfileInput {
-            shape: HoleShape::Simple,
-            diameter: 10.0,
-            depth: 25.0,
-            tip_angle: None,
-            taper: None,
-        })
-        .unwrap();
-        assert_eq!(profile.zones.len(), 3);
-        assert_eq!(segment_of("Fläche 1", &profile), Some(0));
-        assert_eq!(segment_of("Fläche 3", &profile), Some(2));
+        assert_eq!(segment_of("Fläche 1", 3), Some(0));
+        assert_eq!(segment_of("Fläche 3", 3), Some(2));
         for role in ["Fläche 0", "Fläche 4", "Fläche x", "Wand 1", ""] {
-            assert_eq!(segment_of(role, &profile), None, "{role}");
-        }
-    }
-
-    /// Treffer entlang z ab `o` auf der Fläche; negativ heißt umgekehrt.
-    fn hit(surface: Surface, o: [f64; 3], d: DVec3) -> Result<f64, String> {
-        let tol = Tolerance::default();
-        Target::Surface(surface)
-            .hits(DVec3::from_array(o), d.normalize(), &tol)
-            .and_then(|hits| nearest(&hits, tol.linear))
-            .map_err(|e| e.to_string())
-    }
-
-    #[track_caller]
-    fn assert_hit(surface: Surface, o: [f64; 3], d: DVec3, expected: f64) {
-        let t = hit(surface, o, d).unwrap();
-        assert!((t - expected).abs() < 1e-6, "{t} statt {expected}");
-    }
-
-    #[track_caller]
-    fn assert_miss(surface: Surface, o: [f64; 3], d: DVec3, expected: String) {
-        let text = hit(surface, o, d).unwrap_err();
-        assert!(text.contains(&expected), "{text}");
-    }
-
-    #[test]
-    fn a_cylinder_is_hit_ahead_first_and_behind_otherwise() {
-        let c = || Surface::Cylinder {
-            frame: Frame::WORLD,
-            radius: 10.0,
-        };
-        assert_hit(c(), [-30.0, 0.0, 5.0], DVec3::X, 20.0);
-        // Start im Zylinder: der Treffer davor, nicht der nähere dahinter.
-        assert_hit(c(), [-8.0, 0.0, 5.0], DVec3::X, 18.0);
-        // Start auf der Fläche: dieser Treffer zählt nicht.
-        assert_hit(c(), [-10.0, 0.0, 5.0], DVec3::X, 20.0);
-        assert_hit(c(), [10.0, 0.0, 5.0], DVec3::X, -20.0);
-        // Ganz dahinter: umkehren, bis zur nächsten Wand.
-        assert_hit(c(), [30.0, 0.0, 5.0], DVec3::X, -20.0);
-        // Berührung zählt, vorbei und längs nicht.
-        assert_hit(c(), [-30.0, 10.0, 5.0], DVec3::X, 30.0);
-        for (o, d) in [([-30.0, 10.1, 5.0], DVec3::X), ([3.0, 0.0, 0.0], DVec3::Z)] {
-            assert_miss(c(), o, d, tr!("hole-error-target-miss"));
-        }
-        // Die Fläche ist unbegrenzt: schräg weit oberhalb des Körpers.
-        let d = DVec3::new(1.0, 0.0, 1.0);
-        assert_hit(c(), [-30.0, 0.0, 500.0], d, 20.0 * 2.0_f64.sqrt());
-    }
-
-    #[test]
-    fn a_cone_is_hit_on_its_own_side_of_the_apex_only() {
-        // Radius 10 bei z = 0, Spitze bei z = 20.
-        let c = || Surface::Cone {
-            frame: Frame::WORLD,
-            radius: 10.0,
-            slope: -0.5,
-        };
-        assert_hit(c(), [-30.0, 0.0, 10.0], DVec3::X, 25.0);
-        // Von oben parallel zur Achse: der Gegenkegel bei z = 28 zählt nicht, sondern z = 12.
-        assert_hit(c(), [4.0, 0.0, 40.0], -DVec3::Z, 28.0);
-        // Parallel zu einer Mantellinie gibt es nur einen Treffer.
-        let along = DVec3::new(-0.5, 0.0, 1.0);
-        let t = hit(c(), [0.0, 0.0, 0.0], along).unwrap();
-        let p = along.normalize() * t;
-        assert!((p.x.abs() - (10.0 - 0.5 * p.z)).abs() < 1e-6, "{p}");
-        // Waagerecht über der Spitze trifft die Achse nur den Gegenkegel.
-        assert_miss(
-            c(),
-            [-30.0, 0.0, 30.0],
-            DVec3::X,
-            tr!("hole-error-target-miss"),
-        );
-    }
-
-    #[test]
-    fn a_sphere_is_hit_and_other_surfaces_are_refused() {
-        let s = Surface::Sphere {
-            frame: Frame::WORLD,
-            radius: 10.0,
-        };
-        assert_hit(s.clone(), [6.0, 0.0, 30.0], -DVec3::Z, 22.0);
-        assert_miss(
-            s,
-            [11.0, 0.0, 30.0],
-            -DVec3::Z,
-            tr!("hole-error-target-miss"),
-        );
-        let line = planora_math::nurbs::NurbsCurve::new(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![DVec3::X, DVec3::new(1.0, 0.0, 1.0)],
-            vec![1.0; 2],
-        )
-        .unwrap();
-        let freeform =
-            planora_math::nurbs::NurbsSurface::revolve(&line, DVec3::ZERO, DVec3::Z, 0.0, 1.0)
-                .unwrap();
-        for surface in [
-            Surface::nurbs(freeform, false, false).unwrap(),
-            Surface::Torus {
-                frame: Frame::WORLD,
-                major: 10.0,
-                minor: 2.0,
-            },
-        ] {
-            let expected = tr!("hole-error-target-surface");
-            assert_miss(surface, [10.0, 0.0, 30.0], -DVec3::Z, expected);
+            assert_eq!(segment_of(role, 3), None, "{role}");
         }
     }
 }

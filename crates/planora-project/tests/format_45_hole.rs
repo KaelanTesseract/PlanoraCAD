@@ -330,10 +330,7 @@ fn every_shape_tap_and_extent_round_trips() {
             end: false,
         }),
     ] {
-        extents.push(HoleExtent::To {
-            target,
-            offset: -1.5,
-        });
+        extents.push(HoleExtent::To { target });
     }
     for extent in extents {
         for flip in [false, true] {
@@ -407,7 +404,6 @@ fn formulas_round_trip() {
             ),
             extent: HoleExtent::To {
                 target: HoleTarget::Point(PointRef::Origin),
-                offset: 1.0,
             },
             ..h.clone()
         },
@@ -437,7 +433,6 @@ fn formulas_round_trip() {
             "senkwinkel",
             "spitzenwinkel",
             "tiefe",
-            "zielversatz",
         ]
     );
 }
@@ -628,7 +623,6 @@ fn full_holes(h: &HoleFeature) -> Vec<HoleFeature> {
             },
             extent: HoleExtent::To {
                 target: HoleTarget::Point(PointRef::Origin),
-                offset: 1.5,
             },
             ..h.clone()
         },
@@ -669,7 +663,7 @@ fn bad_numbers_in_the_file_are_an_error() {
             }
         }
     }
-    assert_eq!(count, 35);
+    assert_eq!(count, 34);
 }
 
 #[test]

@@ -261,8 +261,6 @@ fn error_label(h: &HoleFeature, error: &str) -> Option<String> {
         first(&[Tiefe, SenkTiefe], &any)
     } else if error == tr!("hole-error-sink-diameter") {
         first(&[SenkDurchmesser], &any)
-    } else if error == tr!("hole-error-target-offset") {
-        first(&[ZielVersatz], &any)
     } else if error == tr!("hole-error-thread-length") {
         first(&[GewindeLaenge], &any)
     } else if error == tr!("hole-error-thread-offset") {
@@ -271,6 +269,7 @@ fn error_label(h: &HoleFeature, error: &str) -> Option<String> {
         tr!("hole-error-target-miss"),
         tr!("hole-error-target-at-start"),
         tr!("hole-error-target-surface"),
+        tr!("hole-error-target-partial"),
     ]
     .contains(&error.to_string())
     {

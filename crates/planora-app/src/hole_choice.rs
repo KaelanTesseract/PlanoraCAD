@@ -358,8 +358,6 @@ pub struct HoleValues {
     /// Durchmesser beim Durchgang.
     pub(crate) clear_diameter: Num,
     pub(crate) depth: Num,
-    /// Versatz am Ziel von „Bis“.
-    pub(crate) target_offset: Num,
     /// Zylindrische Senkung.
     pub(crate) bore_diameter: Num,
     pub(crate) bore_depth: Num,
@@ -420,7 +418,6 @@ impl HoleValues {
             diameter: num(FieldKey::Durchmesser, DEFAULT_DIAMETER),
             clear_diameter: num(FieldKey::Durchmesser, DEFAULT_DIAMETER),
             depth: num(FieldKey::Tiefe, DEFAULT_DEPTH),
-            target_offset: num(FieldKey::ZielVersatz, 0.0),
             bore_diameter: num(FieldKey::SenkDurchmesser, bore_d),
             bore_depth: num(FieldKey::SenkTiefe, bore_t),
             sink_diameter: num(FieldKey::SenkDurchmesser, sink_d),
@@ -446,12 +443,11 @@ impl HoleValues {
         }
     }
 
-    pub(crate) fn numbers_mut(&mut self) -> [&mut Num; 11] {
+    pub(crate) fn numbers_mut(&mut self) -> [&mut Num; 10] {
         [
             &mut self.diameter,
             &mut self.clear_diameter,
             &mut self.depth,
-            &mut self.target_offset,
             &mut self.bore_diameter,
             &mut self.bore_depth,
             &mut self.sink_diameter,
@@ -467,7 +463,6 @@ impl HoleValues {
         for n in self.numbers_mut() {
             n.set_value(n.value, scope);
         }
-        self.target_offset.set_value(0.0, scope);
         if self.extent == HoleExtentKind::To {
             self.extent = HoleExtentKind::Distance;
         }
@@ -707,7 +702,6 @@ impl HoleValues {
         Some(match key {
             FieldKey::Durchmesser => self.bore(),
             FieldKey::Tiefe => &self.depth,
-            FieldKey::ZielVersatz => &self.target_offset,
             FieldKey::SenkDurchmesser if self.shape == HoleShapeKind::Countersink => {
                 &self.sink_diameter
             }

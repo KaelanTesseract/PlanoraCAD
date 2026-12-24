@@ -50,6 +50,23 @@ pub struct HoleProfile {
     /// Beginn der Wand unter der Ebene (Boden der Senkung; bei kegeligem Gewinde Beginn des
     /// Gewindekegels). Ohne Wand der Punkt, an dem die Senkung endet, also ihr Boden.
     pub wall_start: f64,
+    /// Nummer des Punkts, an dem die Senkung in das Bohrloch übergeht; `None` ohne Senkung.
+    pub sink_end: Option<usize>,
+}
+
+impl HoleProfile {
+    /// Radius des Bohrlochs (ohne Senkung) in der Tiefe `t`; davor und danach gilt der erste bzw.
+    /// letzte Radius.
+    pub(crate) fn radius_at(&self, t: f64) -> f64 {
+        let wall = &self.points[self.sink_end.unwrap_or(1)..self.points.len() - 1];
+        for w in wall.windows(2) {
+            if t <= w[1].y {
+                let k = ((t - w[0].y) / (w[1].y - w[0].y)).max(0.0);
+                return w[0].x + (w[1].x - w[0].x) * k;
+            }
+        }
+        wall[wall.len() - 1].x
+    }
 }
 
 /// Berechnet den Halbschnitt.
@@ -167,6 +184,11 @@ pub fn hole_profile(i: &ProfileInput) -> Result<HoleProfile, FeatureError> {
         points,
         zones,
         wall_start: top,
+        sink_end: match i.shape {
+            HoleShape::Simple => None,
+            HoleShape::Counterbore { .. } => Some(3),
+            HoleShape::Countersink { .. } => Some(2),
+        },
     })
 }
 

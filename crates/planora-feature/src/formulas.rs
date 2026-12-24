@@ -277,8 +277,7 @@ fn hole_keys(h: &HoleFeature) -> Vec<FieldKey> {
     }
     match h.extent {
         HoleExtent::Distance(_) => keys.push(Tiefe),
-        HoleExtent::To { .. } => keys.push(ZielVersatz),
-        HoleExtent::All => {}
+        HoleExtent::To { .. } | HoleExtent::All => {}
     }
     if let HolePlacement::AtPoint { edges, .. } = &h.placement {
         keys.extend([Abstand1, Abstand2].into_iter().take(edges.len()));
@@ -466,10 +465,6 @@ macro_rules! field_table {
                 }
                 Tiefe => match $($r)+ h.extent {
                     HoleExtent::Distance(d) => Some($($r)+ *d),
-                    _ => None,
-                },
-                ZielVersatz => match $($r)+ h.extent {
-                    HoleExtent::To { offset, .. } => Some($($r)+ *offset),
                     _ => None,
                 },
                 Abstand1 | Abstand2 => match $($r)+ h.placement {

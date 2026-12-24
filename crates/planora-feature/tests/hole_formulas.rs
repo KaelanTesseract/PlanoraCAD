@@ -12,7 +12,7 @@ use planora_mesh::{TessellationOptions, mass_properties, tessellate};
 
 use FieldKey::{
     Abstand1, Abstand2, Durchmesser, GewindeLaenge, GewindeVersatz, SenkDurchmesser, SenkTiefe,
-    SenkWinkel, SpitzenWinkel, Tiefe, ZielVersatz,
+    SenkWinkel, SpitzenWinkel, Tiefe,
 };
 use ParamUnit::{Angle, Length};
 
@@ -126,9 +126,8 @@ fn field_keys_follow_the_kind_of_hole() {
     h.tip_angle = None;
     h.extent = HoleExtent::To {
         target: HoleTarget::Base(PlaneBase::Face(oberseite(&d, q))),
-        offset: 0.0,
     };
-    assert_eq!(keys(&h), vec![Durchmesser, ZielVersatz]);
+    assert_eq!(keys(&h), vec![Durchmesser]);
 
     let mut h = base.clone();
     h.shape = HoleShape::Counterbore {
@@ -208,7 +207,6 @@ fn every_key_reads_and_writes_its_own_value() {
     h.tip_angle = Some(118.0);
     h.extent = HoleExtent::To {
         target: HoleTarget::Base(PlaneBase::Face(oberseite(&d, q))),
-        offset: 2.0,
     };
     let mut sink = h.clone();
     sink.shape = HoleShape::Countersink {
@@ -226,7 +224,6 @@ fn every_key_reads_and_writes_its_own_value() {
             h,
             vec![
                 (Durchmesser, 10.0),
-                (ZielVersatz, 2.0),
                 (Abstand1, 3.0),
                 (Abstand2, 4.0),
                 (SenkDurchmesser, 16.0),

@@ -4617,12 +4617,11 @@ fn hole_to(h: &HoleFeature) -> BohrungDto {
         },
         grenze: match &h.extent {
             HoleExtent::Distance(tiefe) => BohrGrenzeDto::Abstand { tiefe: *tiefe },
-            HoleExtent::To { target, offset } => BohrGrenzeDto::Bis {
+            HoleExtent::To { target } => BohrGrenzeDto::Bis {
                 ziel: match target {
                     HoleTarget::Base(b) => BohrZielDto::Basis { basis: base_to(b) },
                     HoleTarget::Point(p) => BohrZielDto::Punkt { punkt: point_to(p) },
                 },
-                versatz: *offset,
             },
             HoleExtent::All => BohrGrenzeDto::Alle,
         },
@@ -4666,7 +4665,7 @@ fn hole_from(origin: &str, name: &str, d: &BohrungDto) -> Result<HoleFeature> {
             BohrGrenzeDto::Abstand { tiefe } => {
                 HoleExtent::Distance(n(|| tr!("feature-field-depth"), *tiefe)?)
             }
-            BohrGrenzeDto::Bis { ziel, versatz } => HoleExtent::To {
+            BohrGrenzeDto::Bis { ziel } => HoleExtent::To {
                 target: match ziel {
                     BohrZielDto::Basis { basis } => {
                         HoleTarget::Base(base_from(origin, name, basis)?)
@@ -4675,7 +4674,6 @@ fn hole_from(origin: &str, name: &str, d: &BohrungDto) -> Result<HoleFeature> {
                         HoleTarget::Point(point_from(origin, name, punkt)?)
                     }
                 },
-                offset: n(|| tr!("extrude-field-target-offset"), *versatz)?,
             },
             BohrGrenzeDto::Alle => HoleExtent::All,
         },

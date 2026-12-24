@@ -90,6 +90,8 @@ mod hole_formulas;
 mod hole_profile;
 #[path = "hole_refs.rs"]
 mod hole_refs;
+#[path = "hole_target.rs"]
+mod hole_target;
 #[path = "include_3d.rs"]
 mod include_3d;
 #[path = "isocurve_model.rs"]

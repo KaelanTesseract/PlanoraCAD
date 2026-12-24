@@ -484,12 +484,11 @@ fn a_thread_longer_than_the_hole_is_an_error() {
         bereich(HoleShape::Simple, HoleExtent::All, Some((40.0, 0.0))),
         (0.0, 40.0),
     );
-    // Bis zur XY-Ebene (Boden) mit Versatz −10: Tiefe 30.
+    // Bis zur XY-Ebene (Boden): Tiefe 40.
     let bis = || HoleExtent::To {
         target: HoleTarget::Base(planes::PlaneBase::Standard(StandardPlane::XY)),
-        offset: -10.0,
     };
-    assert!(zu_lang(bis(), 31.0).contains(&expected));
+    assert!(zu_lang(bis(), 41.0).contains(&expected));
     assert_bereich(
         bereich(HoleShape::Simple, bis(), Some((30.0, 0.0))),
         (0.0, 30.0),
@@ -953,25 +952,5 @@ fn coaxial_holes_of_two_features_work() {
         assert_eq!(warnung(&d, second), None, "Ø {diameter}");
         let left = 144_000.0 - PI * 25.0 * 25.0 - extra;
         assert_volumen(&d, erster(second), left);
-    }
-}
-
-// --- „Bis“ mit Versatz ------------------------------------------------------------------------
-
-/// Ein negativer Versatz, der die ganze Tiefe aufbraucht, nennt den Versatz, nicht „jedes Maß“.
-#[test]
-fn an_offset_that_eats_the_depth_has_its_own_message() {
-    for offset in [-40.0, -55.0] {
-        let (d, id) = mitte(|h| {
-            h.extent = HoleExtent::To {
-                target: HoleTarget::Base(planes::PlaneBase::Standard(StandardPlane::XY)),
-                offset,
-            }
-        });
-        let e = fehler(&d, id);
-        assert!(
-            e.contains(&tr!("hole-error-target-offset")),
-            "{offset}: {e}"
-        );
     }
 }

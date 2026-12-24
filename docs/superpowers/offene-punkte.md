@@ -5128,10 +5128,8 @@ mit **[Abgleich]** stehen.
 
 **Abweichungen von Fusion, noch zu beheben:**
 
-- **„Bis“ mit schrägem oder gewölbtem Ziel:** Fusion schneidet die Bohrung an der Zielfläche ab. Der
-  Boden folgt der Fläche, eine Spitze gibt es dann nicht. Nur bei parallelem Ziel endet die Schulter am
-  Ziel und die Spitze kommt dazu. Wir rechnen immer mit dem Treffpunkt der Achse.
-- **„Bis“ im Fenster:** Fusion hat weder Versatz noch „Richtung umkehren“, dafür „Form anpassen“.
+- **„Bis“ im Fenster:** Fusion hat kein „Richtung umkehren“; bei uns steht das Feld noch da, wirkt aber
+  nicht. „Form anpassen“ bauen wir nicht, die Bohrung verhält sich wie Fusion mit der Vorgabe „aus“.
 - **Skizzenpunkt anklicken:** Fusion hat ein Feld „Flächen-/Skizzierpunkte“ und stellt beim Klick auf
   einen Skizzenpunkt selbst auf „Aus Skizze“. Bei uns bleibt „An Punkt“ stehen.
 - **Größenvorschlag „Gewinde“:** Fusion nimmt in der Bohrung die Größe mit dem nächsten

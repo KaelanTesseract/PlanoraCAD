@@ -1,5 +1,5 @@
 //! Bohrung „An Punkt“ und Grenze „Bis“ (TP 11, Task 6): Lage aus Bezügen und Bezugskanten,
-//! Bohrachsen, Schulter am Ziel, Umkehr zum Ziel, Fehler. Der Quader ist 60×60×40 mit einer Ecke
+//! Bohrachsen, Schulter am Ziel, Umkehr zum Ziel, Fehler. Schräge und runde Ziele: `hole_target`. Der Quader ist 60×60×40 mit einer Ecke
 //! im Ursprung.
 
 use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, PointRef, StdAxis};
@@ -168,8 +168,8 @@ fn oben(d: &Document, q: FeatureId, x: f64, y: f64) -> HoleFeature {
     an_punkt(plane, frei(d, q, x, y), vec![])
 }
 
-fn bis(mut h: HoleFeature, target: HoleTarget, offset: f64) -> HoleFeature {
-    h.extent = HoleExtent::To { target, offset };
+fn bis(mut h: HoleFeature, target: HoleTarget) -> HoleFeature {
+    h.extent = HoleExtent::To { target };
     h
 }
 
@@ -220,8 +220,8 @@ fn schulter(d: &Document, f: FeatureId, x: f64, y: f64) -> f64 {
 
 /// Bohrt bei (30, 30) von oben bis `target` und prüft Schulter und Restvolumen.
 #[track_caller]
-fn pruefe_bis(d: &mut Document, q: FeatureId, target: HoleTarget, offset: f64, z: f64) {
-    let mut h = bis(oben(d, q, 30.0, 30.0), target, offset);
+fn pruefe_bis(d: &mut Document, q: FeatureId, target: HoleTarget, z: f64) {
+    let mut h = bis(oben(d, q, 30.0, 30.0), target);
     h.participants = Participants::Fixed(vec![erster(q)]);
     let id = bohre(d, h);
     let s = schulter(d, id, 30.0, 30.0);
@@ -589,7 +589,7 @@ fn to_a_plane_the_shoulder_lies_on_it_and_the_tip_goes_beyond() {
     let (mut d, q) = quader();
     let e = versatzebene(&mut d, 10.0);
     let target = HoleTarget::Base(PlaneBase::Plane(e));
-    pruefe_bis(&mut d, q, target, 0.0, 10.0);
+    pruefe_bis(&mut d, q, target, 10.0);
     // Die Spitze endet bei z = 10 − 5/tan 59° = 6,9957.
     let hole = d.features().last().unwrap().id;
     let tip = koerper(&d, hole)
@@ -614,39 +614,12 @@ fn to_a_plane_the_shoulder_lies_on_it_and_the_tip_goes_beyond() {
 }
 
 #[test]
-fn a_positive_offset_makes_the_hole_deeper() {
-    let (mut d, q) = quader();
-    let e = versatzebene(&mut d, 10.0);
-    let target = HoleTarget::Base(PlaneBase::Plane(e));
-    pruefe_bis(&mut d, q, target.clone(), 3.0, 7.0);
-    let (mut d, q) = quader();
-    versatzebene(&mut d, 10.0);
-    pruefe_bis(&mut d, q, target, -3.0, 13.0);
-}
-
-#[test]
 fn to_the_bottom_face_the_hole_is_open() {
     let (mut d, q) = quader();
     let boden = HoleTarget::Base(PlaneBase::Face(flaeche(&d, q, -DVec3::Z)));
-    let h = bis(oben(&d, q, 30.0, 30.0), boden, 0.0);
+    let h = bis(oben(&d, q, 30.0, 30.0), boden);
     let id = bohre(&mut d, h);
     assert_volumen(&d, id, 144_000.0 - PI * 25.0 * 40.0);
-}
-
-#[test]
-fn to_a_sloping_plane_the_axis_decides() {
-    let (mut d, q) = quader();
-    let def = PlaneDef::Angle {
-        axis: AxisRef::Standard(StdAxis::X),
-        angle: 30.0,
-    };
-    let e = neu(
-        &mut d,
-        "Schräge",
-        FeatureKind::Plane(PlaneFeature::new(def)),
-    );
-    let z = 30.0 * 30.0_f64.to_radians().tan();
-    pruefe_bis(&mut d, q, HoleTarget::Base(PlaneBase::Plane(e)), 0.0, z);
 }
 
 /// Quader und stehender Zylinder Ø 20 um (30, 30); Bohrung von der Seite y = 0 bei (x, 20).
@@ -673,7 +646,6 @@ fn seitlich(x: f64) -> (Document, FeatureId, HoleFeature) {
     let mut h = bis(
         an_punkt(PlaneBase::Face(seite), point, vec![]),
         HoleTarget::Base(PlaneBase::Face(mantel)),
-        0.0,
     );
     h.participants = Participants::Fixed(vec![erster(q)]);
     (d, q, h)
@@ -681,12 +653,18 @@ fn seitlich(x: f64) -> (Document, FeatureId, HoleFeature) {
 
 #[test]
 fn to_a_cylinder_the_first_hit_of_the_axis_counts() {
-    // Mittig bei y = 20, um 6 versetzt bei y = 30 − √(100 − 36) = 22.
-    for (x, depth) in [(30.0, 20.0), (36.0, 22.0)] {
+    for x in [30.0, 34.0] {
         let (mut d, _, h) = seitlich(x);
         assert_achse(&d, &h, [x, 0.0, 20.0], DVec3::Y);
         let id = bohre(&mut d, h);
-        assert_volumen(&d, id, 144_000.0 - PI * 25.0 * depth - SPITZE);
+        // Der Rand des Bodens liegt auf dem Zylinder.
+        let floor = koerper(&d, id)
+            .vertices
+            .iter()
+            .map(|(_, v)| v.point)
+            .filter(|p| (DVec2::new(p.x - x, p.z - 20.0).length() - 5.0).abs() < 1e-6 && p.y > 1.0)
+            .all(|p| (DVec2::new(p.x - 30.0, p.y - 30.0).length() - 10.0).abs() < 1e-6);
+        assert!(floor, "{x}: Boden nicht auf dem Zylinder");
     }
 }
 
@@ -699,7 +677,7 @@ fn to_a_vertex_or_construction_point_its_height_counts() {
         block([10.0, 10.0, 10.0], [-30.0, 0.0, 0.0]),
     );
     let p = ecke(&d, stufe, [-30.0, 0.0, 10.0], [-20.0, 0.0, 10.0]);
-    pruefe_bis(&mut d, q, HoleTarget::Point(p), 0.0, 10.0);
+    pruefe_bis(&mut d, q, HoleTarget::Point(p), 10.0);
     let hole = d.features().last().unwrap().id;
     d.update(stufe, |k| *k = block([10.0, 10.0, 15.0], [-30.0, 0.0, 0.0]))
         .unwrap();
@@ -710,7 +688,7 @@ fn to_a_vertex_or_construction_point_its_height_counts() {
     let def = PointDef::EdgePlane(AxisRef::Standard(StdAxis::Z), PlaneBase::Plane(e));
     let p = neu(&mut d, "Punkt", FeatureKind::Point(PointFeature { def }));
     let target = HoleTarget::Point(PointRef::Construction(p));
-    pruefe_bis(&mut d, q, target, 0.0, 12.0);
+    pruefe_bis(&mut d, q, target, 12.0);
 }
 
 #[test]
@@ -722,7 +700,6 @@ fn a_target_above_the_plane_turns_the_hole() {
     let mut h = bis(
         an_punkt(xy, point, vec![]),
         HoleTarget::Base(PlaneBase::Plane(e)),
-        0.0,
     );
     assert_achse(&d, &h, [30.0, 30.0, 0.0], DVec3::Z);
     // Das Ziel bestimmt die Richtung, „Richtung umkehren“ ändert daran nichts.
@@ -738,7 +715,7 @@ fn to_a_target_above_the_counterbore_floor_is_the_sink_error() {
     let (mut d, q) = quader();
     let e = versatzebene(&mut d, 35.0);
     let target = HoleTarget::Base(PlaneBase::Plane(e));
-    let mut h = bis(oben(&d, q, 30.0, 30.0), target, 0.0);
+    let mut h = bis(oben(&d, q, 30.0, 30.0), target);
     h.shape = HoleShape::Counterbore {
         diameter: 16.0,
         depth: 5.0,
@@ -760,11 +737,11 @@ fn an_unreachable_target_is_an_error_with_a_reason() {
     assert!(text.contains(&tr!("hole-error-target-miss")), "{text}");
     // Parallel zur Zielebene.
     let yz = HoleTarget::Base(PlaneBase::Standard(StandardPlane::YZ));
-    let text = fehler(&d, &bis(oben(&d, q, 30.0, 30.0), yz, 0.0));
+    let text = fehler(&d, &bis(oben(&d, q, 30.0, 30.0), yz));
     assert!(text.contains(&tr!("hole-error-target-miss")), "{text}");
     // Das Ziel ist die Platzierungsebene selbst.
     let top = HoleTarget::Base(PlaneBase::Face(flaeche(&d, q, DVec3::Z)));
-    let text = fehler(&d, &bis(oben(&d, q, 30.0, 30.0), top, 0.0));
+    let text = fehler(&d, &bis(oben(&d, q, 30.0, 30.0), top));
     assert!(text.contains(&tr!("hole-error-target-at-start")), "{text}");
     // Verlorene Zielfläche.
     let mut weg = flaeche(&d, q, -DVec3::Z);
@@ -772,7 +749,6 @@ fn an_unreachable_target_is_an_error_with_a_reason() {
     let h = bis(
         oben(&d, q, 30.0, 30.0),
         HoleTarget::Base(PlaneBase::Face(weg)),
-        0.0,
     );
     assert!(matches!(
         achse(&d, &h),
@@ -807,7 +783,6 @@ fn a_torus_is_no_target() {
     let h = bis(
         oben(&d, r, 0.0, 0.0),
         HoleTarget::Base(PlaneBase::Face(torus)),
-        0.0,
     );
     let text = fehler(&d, &h);
     assert!(text.contains(&tr!("hole-error-target-surface")), "{text}");
@@ -898,43 +873,4 @@ fn a_freeform_edge_has_no_middle() {
     let plane = PlaneBase::Face(flaeche(&d, e, DVec3::Z));
     let text = fehler(&d, &an_punkt(plane, HolePoint::EdgeMid(rand), vec![]));
     assert!(text.contains(&tr!("hole-error-edge-mid")), "{text}");
-}
-
-/// Kugel und Kegel im Dokument als Ziel, senkrecht unter der Bohrung.
-#[test]
-fn to_a_cone_or_a_sphere_the_axis_decides() {
-    for (kind, z) in [
-        // Kugel r = 10 um (30, 30, 10), Achse um 6 versetzt: z = 10 + 8.
-        (
-            FeatureKind::Sphere {
-                radius: 10.0,
-                origin: DVec3::new(30.0, 30.0, 10.0),
-            },
-            18.0,
-        ),
-        // Kegel r = 10, Höhe 20: im Abstand 6 von der Achse z = 20 · (1 − 0,6).
-        (
-            FeatureKind::Cone {
-                radius: 10.0,
-                height: 20.0,
-                origin: DVec3::new(30.0, 30.0, 0.0),
-            },
-            8.0,
-        ),
-    ] {
-        let (mut d, q) = quader();
-        let t = neu(&mut d, "Ziel", kind);
-        let mantel = traeger(&d, t, |s| {
-            matches!(s, Surface::Sphere { .. } | Surface::Cone { .. })
-        });
-        let mut h = bis(
-            oben(&d, q, 36.0, 30.0),
-            HoleTarget::Base(PlaneBase::Face(mantel)),
-            0.0,
-        );
-        h.participants = Participants::Fixed(vec![erster(q)]);
-        let id = bohre(&mut d, h);
-        let got = schulter(&d, id, 36.0, 30.0);
-        assert!((got - z).abs() < 1e-6, "{got} statt {z}");
-    }
 }

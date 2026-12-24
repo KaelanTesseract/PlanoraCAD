@@ -20,7 +20,7 @@
 use planora_feature::thread_library::{
     ThreadStandard,
     ThreadStandard::{IsoMetric, Npt, PipeParallel, RcTaper, Unified},
-    classes, designations, dims, sizes, standards, suggest, taper_dims,
+    classes, designations, dims, sizes, standards, suggest, suggest_for_hole, taper_dims,
 };
 
 fn near(got: f64, want: f64, tol: f64, what: &str) {
@@ -623,5 +623,48 @@ fn g_tolerances_from_table() {
         near(a.pitch_diameter, d2 - td2 / 2.0, 1e-9, g);
         let b = dims(PipeParallel, g, "B", false).unwrap();
         near(b.pitch_diameter, d2 - td2, 1e-9, g);
+    }
+}
+
+/// Für die Bohrung zählt der Kerndurchmesser (in Fusion gemessen).
+#[test]
+fn a_hole_suggests_the_size_by_its_minor_diameter() {
+    for (drill, expected) in [
+        (10.0, "M12x1.75"),
+        (20.0, "M22x2.5"),
+        (8.5, "M10x1.5"),
+        // M2,3 fehlt in der Bibliothek: die nächste vorhandene Größe.
+        (1.875, "M2.2x0.45"),
+        (5.0, "M6x1"),
+        (0.01, "M1x0.25"),
+    ] {
+        assert_eq!(
+            suggest_for_hole(IsoMetric, drill).as_deref(),
+            Some(expected),
+            "Ø {drill}"
+        );
+    }
+    assert_eq!(
+        suggest_for_hole(Unified, 5.2).as_deref(),
+        Some("1/4-20 UNC")
+    );
+    for bad in [f64::NAN, 0.0, -1.0] {
+        assert_eq!(suggest_for_hole(IsoMetric, bad), None);
+    }
+}
+
+/// Genau zwischen zwei Größen gewinnt die kleinere.
+#[test]
+fn a_tie_between_two_minor_diameters_takes_the_smaller_size() {
+    let coarse = |size: &str| designations(IsoMetric, size).remove(0);
+    let minor = |d: &str| dims(IsoMetric, d, "6H", true).unwrap().minor;
+    for w in sizes(IsoMetric).windows(2) {
+        let (small, large) = (coarse(w[0].label), coarse(w[1].label));
+        let middle = (minor(&small) + minor(&large)) / 2.0;
+        assert_eq!(
+            suggest_for_hole(IsoMetric, middle),
+            Some(small),
+            "Ø {middle}"
+        );
     }
 }

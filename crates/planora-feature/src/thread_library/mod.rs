@@ -134,3 +134,31 @@ pub fn suggest(s: ThreadStandard, diameter: f64, internal: bool) -> Option<Strin
     }
     designations(s, best?.0.label).into_iter().next()
 }
+
+/// Regelgewinde, dessen mittlerer Kerndurchmesser `drill` am nächsten liegt, für eine Bohrung mit
+/// diesem Durchmesser; bei Gleichstand die kleinere Größe. Der Kerndurchmesser ist die Mitte des
+/// Toleranzfelds wie in [`dims`]: Zu Ø 10 gehört M12, zu Ø 8,5 M10.
+pub fn suggest_for_hole(s: ThreadStandard, drill: f64) -> Option<String> {
+    if !(drill.is_finite() && drill > 0.0) {
+        return None;
+    }
+    let mut best: Option<(String, f64)> = None;
+    for size in sizes(s) {
+        let Some(designation) = designations(s, size.label).into_iter().next() else {
+            continue;
+        };
+        // Kegelige Gewinde haben nur das Kernloch.
+        let minor = classes(s, true)
+            .iter()
+            .find_map(|c| dims(s, &designation, c, true))
+            .map(|d| d.minor)
+            .or_else(|| taper_dims(s, &designation).map(|d| d.drill));
+        let Some(distance) = minor.map(|m| (m - drill).abs()) else {
+            continue;
+        };
+        if best.as_ref().is_none_or(|(_, d)| distance < d - 1e-9) {
+            best = Some((designation, distance));
+        }
+    }
+    best.map(|(designation, _)| designation)
+}

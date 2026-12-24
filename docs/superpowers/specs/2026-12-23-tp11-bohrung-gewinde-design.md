@@ -33,7 +33,9 @@ trägt **[Abgleich]** und wird im Handtest geprüft.
 
 **Bohrung**
 - **Tiefe** zählt von der Skizzen- bzw. Platzierungsebene bis zur Schulter. Die Spitze kommt dazu:
-  Ø 10, Tiefe 20, 118° reicht bis 23,004. „Bis“ endet ebenso mit der Schulter am Ziel.
+  Ø 10, Tiefe 20, 118° reicht bis 23,004. „Bis“ endet bei einem Punkt und bei einer Ebene senkrecht zur Bohrachse ebenso
+  mit der Schulter am Ziel. Sonst ist die Zielfläche selbst der Boden, ohne Spitze (gemessen am
+  24.12.2026).
 - Eine Spitze, die über den Boden hinausragt, öffnet das Loch dort. „Flach“ ist 180°.
 - **Zylindrische Senkung:** Tiefe ab der Platzierungsebene. Die Bohrtiefe schließt die Senkung ein.
   Bohrtiefe kleiner als Senktiefe ist ein Fehler.
@@ -118,18 +120,21 @@ Bis Etappe 3 steht „Modelliert“ grau da und nennt den Grund. Jede Etappe bek
 - „An Punkt“ rastet auf Mitten runder Kanten, Kantenmitten und Ecken ein und **speichert das als
   Bezug**: Wandert die Kante, wandert die Bohrung mit. Ein freier Punkt wird in Koordinaten der
   Platzierungsebene gespeichert. Mit Bezugskanten zählen die Abstände, der Punkt legt nur die Seite fest.
-- Typ, Gewindetyp, Spitze, Ausdehnung (Abstand, Bis mit Versatz, Alle), Richtung umkehren, Teilnehmer.
+- Typ, Gewindetyp, Spitze, Ausdehnung (Abstand, Bis ohne Versatz, Alle), Richtung umkehren, Teilnehmer.
 - Die Datentypen `Extent`, `ExtentTarget` und `Participants` kommen aus dem Extrudieren. Die Länge
-  rechnet die Bohrung selbst: Das Extrudieren schneidet bei „Bis“ an der Zielebene ab, bei der Bohrung
-  liegt dort die Schulter, und die Spitze geht darüber hinaus. Maßgeblich ist der Treffpunkt der
-  Bohrachse mit dem Ziel, auch bei schrägen und gekrümmten Flächen. **[Abgleich]**
+  rechnet die Bohrung selbst. Ist das Ziel ein Punkt oder eine Ebene senkrecht zur Bohrachse, liegt
+  dort die Schulter, und die Spitze geht darüber hinaus. An jeder anderen Fläche endet das Bohrloch
+  genau an ihr: Der Boden folgt der Fläche, eine Spitze gibt es nicht. Die Senkung wird nie gekürzt;
+  liegt das Ziel ganz über ihrem Boden, bleibt nur sie. Flächen gelten unbegrenzt. Trifft nicht der
+  ganze Querschnitt die Zielfläche, ist das ein Fehler mit Grund. „Richtung umkehren“ wirkt bei „Bis“
+  nicht, „Form anpassen“ gibt es nicht (wie Fusion mit der Vorgabe „aus“).
 - Ziele für „Bis“: Flächen, Ebenen, Ecken und Konstruktionspunkte. Liegt das Ziel hinter der Ebene,
   dreht die Bohrung um, wie das Extrudieren heute. **[Abgleich]**
 - Körper: Das Fenster hakt die sichtbaren getroffenen Körper an. Würde dabei ein ausgeblendeter Körper
   mitgetroffen, wird die Auswahl als feste Liste gespeichert, sonst als `Auto`. Späteres Ein- und
   Ausblenden ändert die Bohrung nicht.
 - Gewinde in der Bohrung: „Volle Länge“ oder Länge und Versatz. Geprüft wird gegen die tatsächliche
-  Tiefe, bei „Bis“ bis zum Ziel, bei „Alle“ bis zum letzten Austritt. Vorgabe: Länge 10 mm, nicht volle
+  Tiefe, bei „Bis“ bis zum Ziel (schräges oder rundes Ziel: bis zu seiner flachsten Stelle), bei „Alle“ bis zum letzten Austritt. Vorgabe: Länge 10 mm, nicht volle
   Länge, wie Fusions Schnittstelle. **[Abgleich]**
 - Alle Maße sind Ausdrücke wie sonst auch, mit Parametern.
 

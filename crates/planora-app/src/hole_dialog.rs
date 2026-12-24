@@ -184,9 +184,8 @@ impl HoleForm {
         }
         match &h.extent {
             HoleExtent::Distance(d) => v.depth = num(FieldKey::Tiefe, *d),
-            HoleExtent::To { target, offset } => {
+            HoleExtent::To { target } => {
                 v.extent = HoleExtentKind::To;
-                v.target_offset = num(FieldKey::ZielVersatz, *offset);
                 f.target = Some(target.clone());
             }
             HoleExtent::All => v.extent = HoleExtentKind::All,
@@ -618,7 +617,6 @@ impl HoleForm {
                 let target = self.target.clone();
                 HoleExtent::To {
                     target: target.ok_or_else(|| crate::msg!("hole-pick-target"))?,
-                    offset: value(&v.target_offset)?,
                 }
             }
             HoleExtentKind::All => HoleExtent::All,
@@ -848,7 +846,7 @@ impl HoleForm {
                     .spacing([8.0, 6.0])
                     .show(ui, |ui| {
                         self.placement_rows(ui, st, &scope, &mut rows);
-                        self.extent_rows(ui, st, &scope, &mut rows);
+                        self.extent_rows(ui, st);
                         self.type_rows(ui, st);
                         self.tap_rows(ui, st, &scope, &mut rows);
                         self.size_rows(ui, &scope, &mut rows);
@@ -1018,13 +1016,7 @@ impl HoleForm {
         }
     }
 
-    fn extent_rows(
-        &mut self,
-        ui: &mut egui::Ui,
-        state: &AppState,
-        scope: &ParamScope,
-        rows: &mut Rows,
-    ) {
+    fn extent_rows(&mut self, ui: &mut egui::Ui, state: &AppState) {
         ui.label(tr!("hole-extents"));
         let mut extent = self.values.extent;
         let icon = |i| Some(IconSource::Extrude(i));
@@ -1062,7 +1054,6 @@ impl HoleForm {
                 describe(state, &value)
             });
             self.slot_row(ui, tr!("revolve-target"), text, HoleField::Target);
-            rows.number(ui, &mut self.values.target_offset, scope);
         }
         ui.label("");
         ui.checkbox(&mut self.flip, tr!("hole-flip"));
@@ -1467,7 +1458,7 @@ pub(crate) fn property_rows(state: &AppState, h: &HoleFeature) -> Vec<(String, S
     }
     match &h.extent {
         HoleExtent::Distance(_) => {}
-        HoleExtent::To { target, .. } => {
+        HoleExtent::To { target } => {
             let value = match target.clone() {
                 HoleTarget::Base(b) => SlotValue::Base(b),
                 HoleTarget::Point(p) => SlotValue::Point(p),

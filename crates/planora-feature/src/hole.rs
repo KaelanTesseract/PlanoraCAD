@@ -80,11 +80,12 @@ pub enum HoleTarget {
     Point(PointRef),
 }
 
-/// Grenze der Bohrung; die Länge zählt ab der Platzierungsebene bis zur Schulter (mm).
+/// Grenze der Bohrung; der Abstand zählt ab der Platzierungsebene bis zur Schulter (mm). „Bis“ hat
+/// wie in Fusion keinen Versatz, und „Richtung umkehren“ wirkt dort nicht.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HoleExtent {
     Distance(f64),
-    To { target: HoleTarget, offset: f64 },
+    To { target: HoleTarget },
     All,
 }
 
@@ -219,7 +220,7 @@ impl HoleFeature {
             }
             HolePlacement::FromSketch(points) => d.extend(points.iter().map(|(s, _)| *s)),
         }
-        if let HoleExtent::To { target, .. } = &self.extent {
+        if let HoleExtent::To { target } = &self.extent {
             match target {
                 HoleTarget::Base(b) => b.dependencies(&mut d),
                 HoleTarget::Point(p) => p.dependencies(&mut d),
@@ -245,8 +246,8 @@ impl HoleFeature {
             HoleShape::Countersink { diameter, angle } => values.extend([diameter, angle]),
         }
         match &self.extent {
-            HoleExtent::Distance(v) | HoleExtent::To { offset: v, .. } => values.push(*v),
-            HoleExtent::All => {}
+            HoleExtent::Distance(v) => values.push(*v),
+            HoleExtent::To { .. } | HoleExtent::All => {}
         }
         if let HolePlacement::AtPoint { point, edges, .. } = &self.placement {
             if let HolePoint::Free(p) = point {

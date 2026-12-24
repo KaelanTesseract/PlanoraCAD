@@ -627,15 +627,9 @@ fn to_needs_a_target() {
     assert!(rig.with(|f, s| f.spec(s)).is_err());
     let target = HoleTarget::Base(PlaneBase::Standard(StandardPlane::XY));
     rig.with(|f, _| f.set_target(target.clone()));
-    assert_eq!(
-        rig.feature().extent,
-        HoleExtent::To {
-            target,
-            offset: 0.0
-        }
-    );
+    assert_eq!(rig.feature().extent, HoleExtent::To { target });
     let seen = rig.settle();
-    assert!(has(&seen, "Versatz") && !has(&seen, "Tiefe"));
+    assert!(!has(&seen, "Versatz") && !has(&seen, "Tiefe"));
 }
 
 /// Eine ausgeblendete Körperhälfte wird nicht mitgebohrt; sonst bleibt die Wahl automatisch.
@@ -865,7 +859,6 @@ fn unchanged_window_returns_the_stored_feature() {
         HoleExtent::All,
         HoleExtent::To {
             target: HoleTarget::Base(PlaneBase::Standard(StandardPlane::XY)),
-            offset: 5.0,
         },
     ];
     let (mut w, q) = box_ws();

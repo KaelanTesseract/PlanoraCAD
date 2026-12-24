@@ -221,16 +221,6 @@ fn errors_name_their_field() {
             },
         ),
         (
-            FieldKey::ZielVersatz,
-            HoleFeature {
-                extent: HoleExtent::To {
-                    target: HoleTarget::Base(PlaneBase::Standard(StandardPlane::XY)),
-                    offset: -500.0,
-                },
-                ..grund.clone()
-            },
-        ),
-        (
             FieldKey::GewindeVersatz,
             HoleFeature {
                 tap: gewinde(10.0, -1.0),
@@ -253,6 +243,16 @@ fn errors_name_their_field() {
             "{key:?}"
         );
     }
+    // Ein Ziel, das nicht unter dem ganzen Loch liegt, gehört zum Feld „Ziel“.
+    let partial = tr!("hole-error-target-partial");
+    assert_eq!(
+        named_error(&grund, &partial),
+        tr!(
+            "field-error",
+            label = tr!("revolve-target"),
+            error = partial
+        )
+    );
     // Ohne Feld bleibt die Meldung, wie sie ist.
     assert_eq!(named_error(&grund, "Irgendwas"), "Irgendwas");
 }
