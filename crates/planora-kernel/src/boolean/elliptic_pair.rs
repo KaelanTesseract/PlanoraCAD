@@ -1,13 +1,21 @@
 //! Schnitte mit elliptischen Zylindern und Kegeln (TP 9 E3).
 //!
 //! Eine Streckung entlang der kleinen Halbachse macht die elliptische Fläche rund
-//! ([`Surface::round_map`]); für zwei Mäntel sucht [`Stretch`] eine gemeinsame, auch bei Achsen,
-//! die nicht parallel sind. Ist die andere Fläche darin eben oder rund, rechnet der vorhandene
+//! ([`Surface::round_map`]), zwei Mäntel macht [`Stretch`] gemeinsam rund. Ist die andere Fläche darin eben oder rund, rechnet der vorhandene
 //! exakte Weg im **runden Raum**, und die Kurven kommen mit [`Curve::affine_image`] zurück. Alle
 //! anderen Paare gehen über die exakte Freiformfläche ([`super::general`]).
 //!
-//! **Toleranzen gelten im wirklichen Raum.** Der runde Raum ist entlang der kleinen Halbachse um
-//! `1/k` länger. Zwei Folgen:
+//! Gemeinsame Streckung zweier Mäntel:
+//! - Zwei Zylinder mit nicht parallelen Achsen haben immer eine ([`Stretch::joining`]). Angenähert
+//!   wird nur, wenn sie zu stark verzerrt ([`MAX_DISTORTION`]), die Achsen fast parallel sind
+//!   ([`MIN_AXIS_SINE`]) oder der runde Weg die Lage ablehnt.
+//! - Zwei parallele Zylinder haben sie nur bei gleicher Lage und gleichem Verhältnis der Halbachsen.
+//! - Mit einem Kegel werden nur Streckungen entlang der Achsen einer der beiden Flächen gesucht.
+//!   **Grenze:** Ist ein Körper schräg zur Kegelachse gestreckt, gibt es eine gemeinsame Streckung,
+//!   sie wird aber nicht gefunden; diese Paare gehen angenähert über die Freiformfläche.
+//!
+//! **Toleranzen gelten im wirklichen Raum.** Der runde Raum ist nirgends kürzer und in manchen
+//! Richtungen länger, bei einer Fläche entlang der kleinen Halbachse um `1/k`. Zwei Folgen:
 //! - Ein Fehler wird auf dem Rückweg höchstens kleiner. Was die runden Wege mit `tol` rechnen,
 //!   hält also auch hier.
 //! - Eine Lücke von `tol` kann im runden Raum `tol/k` groß sein. Ob sich zwei Flächen berühren,
@@ -19,15 +27,22 @@ use super::nurbs_ssi::intersect_nurbs_within;
 use super::quadric_pair::{golden_min, quadric_quadric};
 use super::section::{conic_is_ellipse, plane_cone_conic};
 use super::surfsurf::{ANG, SurfaceIntersection, dist_to_axis, intersect_surfaces};
+use crate::affine::largest_stretch;
 use crate::elliptic::EllipticShape;
 use crate::geometry::{Curve, Surface};
 use crate::nurbs_surface::NurbsSurfaceData;
-use planora_math::{DMat4, DVec3, Frame, PI, TAU, Tolerance};
+use planora_math::{DMat3, DMat4, DVec3, Frame, PI, TAU, Tolerance};
 
 /// Punkte je Querschnitt beim Vergleich zweier Mäntel.
 const RING: usize = 16;
-/// Kleinster Faktor entlang der Achse einer gemeinsamen Streckung (und Kehrwert des größten).
-const MIN_AXIAL_SCALE: f64 = 1e-6;
+/// Größtes Verhältnis zwischen der stärksten und der schwächsten Dehnung einer gemeinsamen
+/// Streckung. Im runden Raum sind Koordinaten so viel größer, in einer kaum gedehnten Richtung
+/// bleibt ihr Rundungsfehler aber stehen: Bei 1000 mm sind das `1e3 · 1e5 · 2e-16 = 2e-8`, weit
+/// unter der Toleranz 1e-6. Darüber der Freiform-Weg.
+const MAX_DISTORTION: f64 = 1e5;
+/// Kleinster Sinus zwischen zwei Zylinderachsen, bei dem ihr gemeinsames Lot genau genug ist: Sein
+/// Fehler (`2e-16 / sin`) verschiebt den Abstand auf 1000 mm um höchstens 2e-7.
+const MIN_AXIS_SINE: f64 = 1e-6;
 /// Richtungen bei der Suche nach der engsten Stelle zweier paralleler Zylinder.
 const GAP_SAMPLES: usize = 180;
 /// Ab diesem Sinus zwischen den Normalen durchdringen sich zwei Flächen deutlich: Bei der
@@ -306,74 +321,125 @@ fn same_mantle(a: &Surface, b: &Surface, tol: &Tolerance) -> bool {
     })
 }
 
-/// Streckung entlang der drei Achsen von `frame`, die zwei Mäntel zugleich rund macht. Die Faktoren
-/// `scale` sind mindestens 1: Der Rückweg verlängert nichts (siehe Modulkopf).
+/// Lineare Abbildung um `origin`, die zwei Mäntel zugleich rund macht. Sie verkürzt nichts: Der
+/// Rückweg verlängert nichts (siehe Modulkopf).
 struct Stretch {
-    frame: Frame,
-    scale: DVec3,
+    origin: DVec3,
+    map: DMat3,
+    inverse: DMat3,
 }
 
 impl Stretch {
-    /// Streckungen, die den elliptischen Mantel `a` rund machen und für `b` infrage kommen. Quer
-    /// zur Achse von `a` liegt das Verhältnis fest, entlang der Achse ist der Faktor frei:
-    /// - 1: nur entlang der kleinen Halbachse gestreckt (Körper in einer Richtung gestaucht),
-    /// - `1/k`: alles außer der großen Halbachse (Körper in einer Richtung verlängert),
-    /// - passend zu einem Querschnitt von `b`, der entlang der Achsen von `a` liegt (Körper in
-    ///   allen drei Richtungen verschieden gestreckt).
-    fn candidates(a: &EllipticShape, b: &EllipticShape) -> impl Iterator<Item = Stretch> {
-        let f = a.frame;
-        let (dx, dy) = (1.0, 1.0 / a.ratio);
-        let half = |dir: DVec3| dir.dot(b.frame.x).hypot(b.ratio * dir.dot(b.frame.y));
-        let along = half(f.z);
-        let fit = |dir: DVec3, d: f64| half(dir) * d / along;
-        [dx, dy, fit(f.x, dx), fit(f.y, dy)]
-            .into_iter()
-            .filter(|dz| (MIN_AXIAL_SCALE..=1.0 / MIN_AXIAL_SCALE).contains(dz))
-            .map(move |dz| {
-                let scale = DVec3::new(dx, dy, dz);
-                Stretch {
-                    frame: f,
-                    scale: scale / scale.min_element(),
-                }
-            })
+    /// Aus der Rückabbildung, gleichmäßig so vergrößert, dass sie nichts verlängert. `None`, wenn
+    /// die Streckung zwei Richtungen um mehr als [`MAX_DISTORTION`] verschieden behandelt.
+    fn new(origin: DVec3, inverse: DMat3) -> Option<Stretch> {
+        let largest = |m: DMat3| largest_stretch(&DMat4::from_mat3(m));
+        let map = inverse.inverse();
+        let grow = largest(inverse);
+        let distortion = grow * largest(map);
+        // Auch NaN (singuläre Abbildung) fällt heraus.
+        (distortion <= MAX_DISTORTION).then(|| Stretch {
+            origin,
+            map: map * grow,
+            inverse: inverse * grow.recip(),
+        })
     }
 
-    fn vector(&self, v: DVec3) -> DVec3 {
-        let f = &self.frame;
-        f.x * (self.scale.x * v.dot(f.x))
-            + f.y * (self.scale.y * v.dot(f.y))
-            + f.z * (self.scale.z * v.dot(f.z))
+    /// Streckung um `scale` entlang der drei Achsen von `frame`.
+    fn along(frame: &Frame, scale: DVec3) -> Option<Stretch> {
+        let axes = DMat3::from_cols(frame.x, frame.y, frame.z);
+        let inverse = axes * DMat3::from_diagonal(scale.recip()) * axes.transpose();
+        Stretch::new(frame.origin, inverse)
+    }
+
+    /// Gemeinsame Streckung zweier Zylinder mit nicht parallelen Achsen. Es gibt sie immer:
+    ///
+    /// Die halbe Breite des Zylinders in einer Richtung `w` quer zur Achse ist `r·√Q(w, w)` mit
+    /// `Q(v, w) = (v·x)(w·x) + k²·(v·y)(w·y)`. Mit der Rückabbildung `N` wird er genau dann rund,
+    /// wenn `|Nᵀw|² = c·Q(w, w)` für alle `w` quer zur Achse gilt. Die beiden Querebenen teilen
+    /// nur das gemeinsame Lot `n`; mit `u = n × z` spannen `n` und `u` je eine auf. Auf `Q(n, n) = 1`
+    /// gebracht ist `Q(u, u) − Q(n, u)² = (k/Q(n, n))²` (Determinante von `Q`), also erfüllt
+    /// `Nᵀn = n`, `Nᵀu = Q(n, u)·n + k/Q(n, n)·u` für beide Zylinder die Bedingung.
+    /// `n`, `u_a`, `u_b` sind eine Basis, das legt `N` fest: ohne Unterschied zwischen `a` und `b`,
+    /// und bei zwei runden Zylindern ist `N` die Identität. (Frei wäre noch der Winkel zwischen
+    /// den Bildern von `u_a` und `u_b`; hier bleibt er, wie er ist.)
+    fn joining(a: &EllipticShape, b: &EllipticShape, n: DVec3, origin: DVec3) -> Option<Stretch> {
+        let column = |s: &EllipticShape| {
+            let u = n.cross(s.frame.z);
+            let across = support(s, n, n);
+            (u, n * (support(s, n, u) / across) + u * (s.ratio / across))
+        };
+        let ((ua, image_a), (ub, image_b)) = (column(a), column(b));
+        let transposed =
+            DMat3::from_cols(n, image_a, image_b) * DMat3::from_cols(n, ua, ub).inverse();
+        Stretch::new(origin, transposed.transpose())
+    }
+
+    /// Streckungen entlang der Achsen des Mantels `s`, die ihn rund machen und für `partner`
+    /// infrage kommen. Quer zur Achse liegt das Verhältnis fest, entlang der Achse ist der Faktor
+    /// frei:
+    /// - Ein Zylinder als Partner legt ihn fest ([`Stretch::axial_factor`]).
+    /// - Für einen Kegel: 1 (Körper entlang der kleinen Halbachse gestaucht), `1/k` (entlang der
+    ///   großen verlängert) und passend zu einem Querschnitt des Partners, der entlang der Achsen
+    ///   von `s` liegt.
+    fn candidates(s: &EllipticShape, partner: &EllipticShape) -> impl Iterator<Item = Stretch> {
+        let f = s.frame;
+        let (dx, dy) = (1.0, 1.0 / s.ratio);
+        let factors = if partner.slope == 0.0 {
+            vec![Stretch::axial_factor(s, partner)]
+        } else {
+            let half = |dir: DVec3| support(partner, dir, dir).sqrt();
+            let along = half(f.z);
+            vec![dx, dy, half(f.x) * dx / along, half(f.y) * dy / along]
+        };
+        factors
+            .into_iter()
+            .filter(|dz| dz.is_finite() && *dz > 0.0)
+            .filter_map(move |dz| Stretch::along(&f, DVec3::new(dx, dy, dz)))
+    }
+
+    /// Faktor entlang der Achse von `s`, der den Zylinder `partner` rund machen kann. Mit
+    /// `h = 1/dz²` hat das Bild in den Richtungen `x`, `y` der Halbachsen des Partners die Form
+    /// `H(v, w) = v_x·w_x + k²·v_y·w_y + h·v_z·w_z`; verlangt sind `H(x, y) = 0` und
+    /// `H(y, y) = k_p²·H(x, x)`: zwei lineare Gleichungen für `h`, im Mittel gelöst. Ob beide
+    /// erfüllt sind, prüft [`Stretch::image`].
+    fn axial_factor(s: &EllipticShape, partner: &EllipticShape) -> f64 {
+        let (x, y) = (partner.frame.x, partner.frame.y);
+        let (xz, yz) = (x.dot(s.frame.z), y.dot(s.frame.z));
+        let k2 = partner.ratio * partner.ratio;
+        let fixed = [support(s, x, y), k2 * support(s, x, x) - support(s, y, y)];
+        let free = [xz * yz, k2 * xz * xz - yz * yz];
+        let weight = free[0] * free[0] + free[1] * free[1];
+        if weight <= ANG * ANG {
+            // Parallel oder ohne Einfluss: nichts entlang der Achse.
+            return 1.0;
+        }
+        let h = -(fixed[0] * free[0] + fixed[1] * free[1]) / weight;
+        h.sqrt().recip()
     }
 
     fn point(&self, p: DVec3) -> DVec3 {
-        self.frame.origin + self.vector(p - self.frame.origin)
+        self.origin + self.map * (p - self.origin)
     }
 
     fn to_real(&self) -> DMat4 {
-        let inverse = Stretch {
-            frame: self.frame,
-            scale: self.scale.recip(),
-        };
-        DMat4::from_cols(
-            inverse.vector(DVec3::X).extend(0.0),
-            inverse.vector(DVec3::Y).extend(0.0),
-            inverse.vector(DVec3::Z).extend(0.0),
-            inverse.point(DVec3::ZERO).extend(1.0),
-        )
+        DMat4::from_translation(self.origin)
+            * DMat4::from_mat3(self.inverse)
+            * DMat4::from_translation(-self.origin)
     }
 
     /// Wirklicher Abstand zweier Ebenen, die im runden Raum die Einheitsnormale `n` und den Abstand
     /// `gap` haben. Das gilt auch für zwei Flächen kurz vor der Berührung: Dort sind ihre
     /// Tangentialebenen parallel, im runden wie im wirklichen Raum.
     fn real_gap(&self, n: DVec3, gap: f64) -> f64 {
-        gap / self.vector(n).length()
+        gap / (self.map.transpose() * n).length()
     }
 
     /// Bild des Mantels, wenn es rund ist.
     fn image(&self, s: &EllipticShape) -> Option<EllipticShape> {
-        let axis = self.vector(s.frame.z);
+        let axis = self.map * s.frame.z;
         let z = axis.normalize();
-        let (mut p, mut q) = (self.vector(s.frame.x), self.vector(s.frame.y) * s.ratio);
+        let (mut p, mut q) = (self.map * s.frame.x, self.map * s.frame.y * s.ratio);
         if s.slope == 0.0 {
             // Beim Zylinder zählt nur der Querschnitt.
             p -= z * p.dot(z);
@@ -405,26 +471,46 @@ fn common_stretch(a: &Surface, b: &Surface, tol: &Tolerance) -> SurfaceIntersect
     let (Some(sa), Some(sb)) = (a.elliptic_shape(), mantle(b)) else {
         return SurfaceIntersection::Unsupported;
     };
-    let Some((stretch, ra, rb)) = Stretch::candidates(&sa, &sb)
-        .find_map(|s| Some((s.image(&sa)?, s.image(&sb)?)).map(|(ra, rb)| (s, ra, rb)))
-    else {
-        return SurfaceIntersection::Unsupported;
-    };
-    let cylinders = sa.slope == 0.0 && sb.slope == 0.0;
-    if sa.frame.z.cross(sb.frame.z).length() < ANG {
-        if cylinders {
-            return parallel_cylinders(&sa, &sb, &stretch, (&ra, &rb), tol);
+    let parallel = sa.frame.z.cross(sb.frame.z).length() < ANG;
+    let images = |s: &Stretch| Some((s.image(&sa)?, s.image(&sb)?));
+    if sa.slope == 0.0 && sb.slope == 0.0 {
+        if !parallel {
+            return crossing_cylinders(&sa, &sb, tol);
         }
-        if dist_to_axis(sb.frame.origin, sa.frame.origin, sa.frame.z) <= tol.linear {
-            return coaxial(&stretch, &ra, &rb, tol);
+        let across = DVec3::new(1.0, 1.0 / sa.ratio, 1.0);
+        let found = Stretch::along(&sa.frame, across).and_then(|s| {
+            let (ra, rb) = images(&s)?;
+            Some(parallel_cylinders(&sa, &sb, &s, (&ra, &rb), tol))
+        });
+        return found.unwrap_or(SurfaceIntersection::Unsupported);
+    }
+    let coaxial_pair =
+        parallel && dist_to_axis(sb.frame.origin, sa.frame.origin, sa.frame.z) <= tol.linear;
+    // Von beiden Flächen aus: Die Reihenfolge darf nichts ändern.
+    for stretch in Stretch::candidates(&sa, &sb).chain(Stretch::candidates(&sb, &sa)) {
+        let Some((ra, rb)) = images(&stretch) else {
+            continue;
+        };
+        if coaxial_pair {
+            return coaxial(&stretch, sa.frame.y, &ra, &rb, tol);
+        }
+        let found = with_a_cone(&stretch, (&ra, &rb), (a, b), tol);
+        if !matches!(found, SurfaceIntersection::Unsupported) {
+            return found;
         }
     }
-    let round = (rounded(&ra, ra.frame), rounded(&rb, rb.frame));
-    if cylinders {
-        return crossing_cylinders(&stretch, (&ra, &rb), &round, tol);
-    }
-    // Mit einem Kegel gibt es keine einzelne Stelle, an der sich die Berührung entscheidet.
-    match quadric_quadric(&round.0, &round.1, tol) {
+    SurfaceIntersection::Unsupported
+}
+
+/// Zwei Mäntel, mindestens ein Kegel: Es gibt keine einzelne Stelle, an der sich die Berührung
+/// entscheidet. `Unsupported`, wo der runde Raum die Lage nicht sicher entscheidet.
+fn with_a_cone(
+    stretch: &Stretch,
+    (ra, rb): (&EllipticShape, &EllipticShape),
+    (a, b): (&Surface, &Surface),
+    tol: &Tolerance,
+) -> SurfaceIntersection {
+    match quadric_quadric(&rounded(ra, ra.frame), &rounded(rb, rb.frame), tol) {
         // Im runden Raum innerhalb der Toleranz, im wirklichen erst recht.
         SurfaceIntersection::Touch => SurfaceIntersection::Touch,
         found @ SurfaceIntersection::Curves(_) => {
@@ -457,29 +543,47 @@ fn crosses_clearly(c: &Curve, a: &Surface, b: &Surface) -> bool {
     })
 }
 
+/// `Q(v, w)` des Querschnitts mit großer Halbachse 1: `radius·√Q(w, w)` ist die halbe Breite des
+/// Zylinders in der Richtung `w`.
+fn support(s: &EllipticShape, v: DVec3, w: DVec3) -> f64 {
+    let (x, y) = (s.frame.x, s.frame.y);
+    v.dot(x) * w.dot(x) + s.ratio * s.ratio * v.dot(y) * w.dot(y)
+}
+
 /// Zwei Zylinder, deren Achsen nicht parallel sind. Ganz verfehlen oder nur berühren können sie
-/// sich allein am gemeinsamen Lot der Achsen.
+/// sich allein am gemeinsamen Lot der Achsen: Eine trennende Ebene enthält beide Achsrichtungen.
+/// Das entscheidet sich ganz im wirklichen Raum.
 fn crossing_cylinders(
-    stretch: &Stretch,
-    (ra, rb): (&EllipticShape, &EllipticShape),
-    round: &(Surface, Surface),
+    a: &EllipticShape,
+    b: &EllipticShape,
     tol: &Tolerance,
 ) -> SurfaceIntersection {
-    let across = ra.frame.z.cross(rb.frame.z);
-    if across.length() <= ANG {
+    let across = a.frame.z.cross(b.frame.z);
+    let sin = across.length();
+    if sin < MIN_AXIS_SINE {
         return SurfaceIntersection::Unsupported;
     }
-    let n = across.normalize();
-    let d = n.dot(rb.frame.origin - ra.frame.origin).abs();
-    let gap = stretch.real_gap(n, d - (ra.radius + rb.radius));
+    let n = across / sin;
+    let between = b.frame.origin - a.frame.origin;
+    let half = |s: &EllipticShape| s.radius * support(s, n, n).sqrt();
+    let gap = between.dot(n).abs() - half(a) - half(b);
     if gap > tol.linear {
-        SurfaceIntersection::None
-    } else if gap >= -tol.linear {
-        SurfaceIntersection::Touch
-    } else {
-        let found = quadric_quadric(&round.0, &round.1, tol);
-        back(&stretch.to_real(), found, tol)
+        return SurfaceIntersection::None;
     }
+    if gap >= -tol.linear {
+        return SurfaceIntersection::Touch;
+    }
+    // Um die Mitte des Lots gestreckt: Dort liegt der Schnitt, die Koordinaten bleiben klein.
+    let foot = |s: &EllipticShape, other: &EllipticShape| {
+        s.frame.origin + s.frame.z * (between.cross(other.frame.z).dot(n) / sin)
+    };
+    let middle = 0.5 * (foot(a, b) + foot(b, a));
+    let found = Stretch::joining(a, b, n, middle).and_then(|stretch| {
+        let (ra, rb) = (stretch.image(a)?, stretch.image(b)?);
+        let found = quadric_quadric(&rounded(&ra, ra.frame), &rounded(&rb, rb.frame), tol);
+        Some(back(&stretch.to_real(), found, tol))
+    });
+    found.unwrap_or(SurfaceIntersection::Unsupported)
 }
 
 /// Zwei Zylinder mit paralleler Achse: höchstens zwei Mantellinien.
@@ -553,9 +657,10 @@ fn parallel_gap(a: &EllipticShape, b: &EllipticShape) -> f64 {
     largest(&outside).max(-largest(&|t| -inside(t)))
 }
 
-/// Zwei Mäntel mit gemeinsamer Achse, mindestens ein Kegel.
+/// Zwei Mäntel mit gemeinsamer Achse und kleiner Halbachse entlang `minor`, mindestens ein Kegel.
 fn coaxial(
     stretch: &Stretch,
+    minor: DVec3,
     ra: &EllipticShape,
     rb: &EllipticShape,
     tol: &Tolerance,
@@ -583,7 +688,7 @@ fn coaxial(
     if (ra.slope - slope).abs() < ANG {
         let offset = (rb.radius - slope * h - ra.radius).abs();
         let len = 1.0_f64.hypot(ra.slope);
-        let n = (stretch.frame.y - fa.z * ra.slope) / len;
+        let n = (minor - fa.z * ra.slope) / len;
         if stretch.real_gap(n, offset / len) <= tol.linear {
             return SurfaceIntersection::Touch;
         }

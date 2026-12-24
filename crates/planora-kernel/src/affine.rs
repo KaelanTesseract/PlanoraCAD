@@ -16,25 +16,37 @@ const FLAT_AXES: f64 = 1e-14;
 /// Rundungsspielraum der Prüfung, ob eine Abbildung nichts vergrößert (wie in `transform.rs`).
 const GROWTH: f64 = 1e-9;
 
+/// Durchläufe des Jacobi-Verfahrens; es konvergiert quadratisch, meist reichen vier.
+const JACOBI_SWEEPS: usize = 30;
+
 fn not_exact() -> KernelError {
     KernelError::InvalidCurve(tr!("kernel-curve-affine"))
 }
 
-/// Größte Streckung einer Richtung durch `m` (größter Singulärwert des linearen Teils).
-fn largest_stretch(m: &DMat4) -> f64 {
-    let c = [DVec3::X, DVec3::Y, DVec3::Z].map(|e| m.transform_vector3(e));
-    // Größter Eigenwert von mᵀm in geschlossener Form.
-    let (xx, yy, zz) = (c[0].dot(c[0]), c[1].dot(c[1]), c[2].dot(c[2]));
-    let (xy, xz, yz) = (c[0].dot(c[1]), c[0].dot(c[2]), c[1].dot(c[2]));
-    let mean = (xx + yy + zz) / 3.0;
-    let (a, b, d) = (xx - mean, yy - mean, zz - mean);
-    let p = ((a * a + b * b + d * d + 2.0 * (xy * xy + xz * xz + yz * yz)) / 6.0).sqrt();
-    if p == 0.0 {
-        return mean.sqrt();
+/// Größte Streckung einer Richtung durch `m` (größter Singulärwert des linearen Teils). Einseitiges
+/// Jacobi-Verfahren: Die Spalten werden paarweise senkrecht zueinander gedreht. Anders als die
+/// geschlossene Form über die Eigenwerte ist es auch bei zwei gleichen größten Werten auf
+/// Rundung genau (dort fehlten 1e-8, mehr als [`GROWTH`]).
+pub(crate) fn largest_stretch(m: &DMat4) -> f64 {
+    let mut c = [DVec3::X, DVec3::Y, DVec3::Z].map(|e| m.transform_vector3(e));
+    for _ in 0..JACOBI_SWEEPS {
+        let mut done = true;
+        for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+            let (p, q) = (c[i], c[j]);
+            let mixed = p.dot(q);
+            if mixed.abs() <= f64::EPSILON * p.length() * q.length() {
+                continue;
+            }
+            done = false;
+            let (sin, cos) = (0.5 * (2.0 * mixed).atan2(p.dot(p) - q.dot(q))).sin_cos();
+            c[i] = p * cos + q * sin;
+            c[j] = q * cos - p * sin;
+        }
+        if done {
+            break;
+        }
     }
-    let det = a * (b * d - yz * yz) - xy * (xy * d - yz * xz) + xz * (xy * yz - b * xz);
-    let angle = (det / (2.0 * p * p * p)).clamp(-1.0, 1.0).acos() / 3.0;
-    (mean + 2.0 * p * angle.cos()).max(0.0).sqrt()
+    c[0].length().max(c[1].length()).max(c[2].length())
 }
 
 /// Ellipse `center + p·cos t + q·sin t` aus zwei beliebigen (konjugierten) Halbmessern, auf ihre
@@ -128,6 +140,33 @@ impl Curve {
                 image
                     .map(Curve::nurbs)
                     .map_err(|e| KernelError::InvalidCurve(e.to_string()))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use planora_math::{DMat3, DQuat};
+
+    /// Zwei gleiche größte Streckungen, schräg im Raum.
+    #[test]
+    fn the_largest_stretch_is_exact_for_equal_values() {
+        let turn = |v: DVec3, by: f64| DMat3::from_quat(DQuat::from_axis_angle(v.normalize(), by));
+        for scale in [
+            DVec3::new(1.0, 1.0, 0.5),
+            DVec3::new(0.05, 1.0, 1.0),
+            DVec3::new(1.0, 0.3, 1e-5),
+            DVec3::ONE,
+        ] {
+            for i in 0..50 {
+                let i = i as f64;
+                let m = turn(DVec3::new(1.0, i, 2.0), 0.37 * i)
+                    * DMat3::from_diagonal(scale)
+                    * turn(DVec3::new(i, -1.0, 0.3), 1.1 + i);
+                let s = largest_stretch(&DMat4::from_mat3(m));
+                assert!((s - 1.0).abs() < 1e-14, "{scale:?}: {:e}", s - 1.0);
             }
         }
     }
