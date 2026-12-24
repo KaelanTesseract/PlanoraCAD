@@ -19,7 +19,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Hinweise
 
-- Dateien mit einer Schale haben das Dateiformat 44 und lassen sich in älteren Versionen nicht öffnen. Alle anderen Dateien bleiben unverändert.
+- Dateien mit einer Schale haben das Dateiformat 44, Dateien mit „Fläche versetzen“ oder „Fläche ersetzen“ das Dateiformat 45. Beide lassen sich in älteren Versionen nicht öffnen. Alle anderen Dateien bleiben unverändert.
 
 ## 0.0.2-dev.9
 
