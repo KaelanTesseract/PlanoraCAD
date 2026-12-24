@@ -647,10 +647,10 @@ fn a_sink_without_a_standard_size_is_free() {
     assert_eq!(rig.feature().shape, bore(2.5, 1.5));
     assert!(!rig.with(|f, _| f.set_text(FieldKey::Durchmesser, "5")));
 
-    pick(&mut rig, Fastener::HexHead, "M12", Fit::Normal);
-    assert_eq!(rig.feature().shape, bore(14.85, 1.0));
+    pick(&mut rig, Fastener::HexHead, "M14", Fit::Normal);
+    assert_eq!(rig.feature().shape, bore(17.05, 1.0));
     // Echtes Tippen im Feld.
-    rig.click_text("14,85");
+    rig.click_text("17,05");
     rig.frame(vec![Event::Key {
         key: Key::A,
         physical_key: Some(Key::A),
@@ -663,21 +663,25 @@ fn a_sink_without_a_standard_size_is_free() {
     rig.set(FieldKey::SenkTiefe, "8");
     assert_eq!(rig.feature().shape, bore(30.0, 8.0));
     // Dieselbe Schraube mit anderer Passung behält die Eingabe.
-    pick(&mut rig, Fastener::HexHead, "M12", Fit::Loose);
+    pick(&mut rig, Fastener::HexHead, "M14", Fit::Loose);
     assert_eq!(rig.feature().shape, bore(30.0, 8.0));
-    assert_eq!(rig.feature().diameter, 14.5);
+    assert_eq!(rig.feature().diameter, 16.5);
+    // Mit Normmaß gilt es, bei beiden Schrauben.
+    pick(&mut rig, Fastener::HexHead, "M12", Fit::Loose);
+    assert_eq!(rig.feature().shape, bore(33.0, 8.6));
+    assert!(!rig.with(|f, _| f.set_text(FieldKey::SenkTiefe, "5")));
     pick(&mut rig, Fastener::SocketHead, "M12", Fit::Loose);
     assert_eq!(rig.feature().shape, bore(20.0, 12.6));
     assert!(!rig.with(|f, _| f.set_text(FieldKey::SenkTiefe, "5")));
-    pick(&mut rig, Fastener::HexHead, "M12", Fit::Loose);
-    assert_eq!(rig.feature().shape, bore(15.95, 1.0));
+    pick(&mut rig, Fastener::HexHead, "M14", Fit::Loose);
+    assert_eq!(rig.feature().shape, bore(18.15, 1.0));
     // Unberührt folgt sie der Passung.
-    pick(&mut rig, Fastener::HexHead, "M12", Fit::Normal);
-    assert_eq!(rig.feature().shape, bore(14.85, 1.0));
+    pick(&mut rig, Fastener::HexHead, "M14", Fit::Normal);
+    assert_eq!(rig.feature().shape, bore(17.05, 1.0));
     // Ein Fehler im freien Feld sperrt wie sonst auch.
     rig.set(FieldKey::SenkDurchmesser, "x+");
     assert!(rig.with(|f, s| f.spec(s)).is_err());
-    // Konisch: M12 hat kein Normmaß.
+    // Konisch: M14 hat kein Normmaß.
     rig.with(|f, s| f.set_shape(s, HoleShapeKind::Countersink));
     rig.set(FieldKey::SenkDurchmesser, "24");
     let sink = HoleShape::Countersink {
@@ -696,8 +700,8 @@ fn a_stored_free_sink_stays_and_can_change() {
     let formulas = Formulas::from([(FieldKey::SenkDurchmesser, "20+8".to_string())]);
     let (mut rig, id) = edited(
         |h| {
-            h.tap = screw(Fastener::HexHead, "M12", Fit::Normal);
-            h.diameter = 13.5;
+            h.tap = screw(Fastener::HexHead, "M14", Fit::Normal);
+            h.diameter = 15.5;
             h.shape = bore(28.0, 8.0);
         },
         formulas,
@@ -2352,25 +2356,25 @@ fn an_untouched_free_sink_follows_the_fit_in_another_unit() {
     let mut rig = Rig::placed();
     to(&mut rig, HoleTapKind::Clearance);
     rig.with(|f, s| f.set_shape(s, HoleShapeKind::Counterbore));
-    pick(&mut rig, Fastener::HexHead, "M12", Fit::Normal);
-    assert_eq!(rig.feature().shape, bore(14.85, 1.0));
+    pick(&mut rig, Fastener::HexHead, "M14", Fit::Normal);
+    assert_eq!(rig.feature().shape, bore(17.05, 1.0));
     with_unit(DisplayUnit::Zoll, || {
         rig.settle();
-        pick(&mut rig, Fastener::HexHead, "M12", Fit::Loose);
+        pick(&mut rig, Fastener::HexHead, "M14", Fit::Loose);
         let HoleShape::Counterbore { diameter, .. } = rig.feature().shape else {
             panic!("Senkung");
         };
-        assert!((diameter - 15.95).abs() < 1e-3, "{diameter}");
+        assert!((diameter - 18.15).abs() < 1e-3, "{diameter}");
     });
     // Zurück in mm folgt auch der in Zoll gerundete Wert.
     rig.settle();
-    pick(&mut rig, Fastener::HexHead, "M12", Fit::Normal);
-    assert_eq!(rig.feature().shape, bore(14.85, 1.0));
+    pick(&mut rig, Fastener::HexHead, "M14", Fit::Normal);
+    assert_eq!(rig.feature().shape, bore(17.05, 1.0));
     // Ein eigenes Maß bleibt, auch in Zoll.
     rig.set(FieldKey::SenkDurchmesser, "30");
     with_unit(DisplayUnit::Zoll, || {
         rig.settle();
-        pick(&mut rig, Fastener::HexHead, "M12", Fit::Loose);
+        pick(&mut rig, Fastener::HexHead, "M14", Fit::Loose);
         assert_eq!(rig.feature().shape, bore(30.0, 1.0));
     });
 }

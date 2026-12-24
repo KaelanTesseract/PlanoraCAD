@@ -76,6 +76,34 @@ fn iso_counterbore() {
     }
 }
 
+/// Sechskantschraube ISO 4017: Senkung wie in Fusion, unabhängig von der Passung.
+#[test]
+fn iso_hex_counterbore() {
+    for (size, want) in [
+        ("M3", (11.0, 2.6)),
+        ("M4", (13.0, 3.4)),
+        ("M5", (15.0, 4.3)),
+        ("M6", (18.0, 4.8)),
+        ("M8", (24.0, 6.3)),
+        ("M10", (28.0, 7.5)),
+        ("M12", (33.0, 8.6)),
+        ("M16", (40.0, 11.5)),
+        ("M20", (46.0, 14.0)),
+        ("M24", (58.0, 17.0)),
+        ("M30", (73.0, 21.0)),
+        ("M36", (82.0, 25.0)),
+        ("M42", (98.0, 28.0)),
+        ("M48", (112.0, 32.0)),
+        ("M56", (125.0, 38.0)),
+    ] {
+        for fit in FITS {
+            let d = clearance(Iso, HexHead, size, fit).unwrap();
+            near(d.counterbore.expect(size), want, size);
+            assert_eq!(d.countersink, None);
+        }
+    }
+}
+
 #[test]
 fn iso_countersink() {
     for (size, dia) in [("M2", 4.4), ("M3", 6.3), ("M5", 10.4), ("M10", 20.0)] {
@@ -112,7 +140,9 @@ fn unsourced_sinks_are_none() {
         (Iso, SocketHead, "M30"),
         (Iso, Countersunk, "M1.6"),
         (Iso, Countersunk, "M12"),
-        (Iso, HexHead, "M10"),
+        (Iso, HexHead, "M2"),
+        (Iso, HexHead, "M14"),
+        (Iso, HexHead, "M64"),
         (Asme, SocketHead, "#1"),
         (Asme, HexHead, "1/4"),
     ] {

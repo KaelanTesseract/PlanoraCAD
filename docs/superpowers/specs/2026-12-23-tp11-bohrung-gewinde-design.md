@@ -189,7 +189,8 @@ ISO 4017 und die entsprechenden ASME-Schrauben. Zur zylindrischen Senkung passen
 Senkschraube (Vorgabe Zylinderschraube), zur konischen nur die Senkschraube; passt die Schraube nach dem
 Umschalten nicht mehr, gilt die Vorgabe. Jede Norm beginnt mit ihrer kleinsten Größe und behält danach
 ihre Wahl. Durchmesser und Senkmaße sind grau und zeigen die Normmaße nach DIN 974 (zylindrisch) und
-ISO 15065 (konisch), einen Durchmessergriff gibt es nicht. Fehlt ein frei zugängliches Senkmaß, sind die
+ISO 15065 (konisch), einen Durchmessergriff gibt es nicht. Bei Sechskantschrauben ISO 4017 gelten die in
+Fusion abgelesenen Senkmaße (Dennis, 24.12.2026). Fehlt ein Senkmaß, sind die
 Senkfelder frei und beginnen mit den Startmaßen der Senkung. Abweichende Maße aus einer Datei bleiben,
 bis der Nutzer die Schraube ändert.
 

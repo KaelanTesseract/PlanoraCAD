@@ -5100,7 +5100,12 @@ Durchgangslöcher und Senkmaße (`crates/planora-feature/src/clearance.rs`). Feh
 trotzdem das Durchgangsloch. Die Senkfelder sind dann nicht grau: Sie beginnen mit 1,1 × Durchmesser,
 1 mm und 90°, und man trägt das richtige Maß selbst ein:
 
-- **Sechskantschrauben:** keine Senkung. Für DIN 974-2 gibt es nur eine Quelle, für Zoll keine.
+- **Sechskantschrauben, metrisch** (ISO 4017): Die Durchmesser von M4 bis M42 stehen in einer öffentlichen
+  Tabelle zu DIN 974-2 und stimmen mit Fusion überein. Die Tiefen und die ganzen Maße von M3, M48 und M56
+  sind in Fusion abgelesen (24.12.2026, Entscheidung Dennis: „so wie Fusion“); die öffentliche Tabelle nennt
+  0,2 bis 1,3 mm kleinere Tiefen, die Norm legt keine fest. M14, M18, M22, M27, M33 und M64 haben in Fusion
+  auch Maße, sie sind noch nicht abgelesen: Die Senkfelder bleiben dort frei.
+- **Sechskantschrauben, Zoll:** keine Senkung, keine Quelle.
 - **ISO, zylindrische Senkung** fehlt für M1 bis M2,5, M3,5, M4,5, M7, M14, M18, M22 und ab M27.
   Bei M2, M2,5 und M14 ist die Tiefe nicht belegt, bei M27, M30 und M36 widersprechen sich die
   Tiefen, sonst gibt es nur eine oder keine Quelle.
@@ -5137,8 +5142,8 @@ offen, genähert oder nicht gemessen ist.
 - **„Form anpassen“** bei „Bis“ gibt es nicht. Die Bohrung verhält sich wie Fusion mit der Vorgabe „aus“.
 - **„Richtung umkehren“** bei „Bis“ fehlt mit Absicht: In Fusion ist der Schalter da, dreht die Bohrung aber
   vom Ziel weg und meldet „Kein Zielkörper“ (gemessen im zweiten Handtest).
-- **Senkmaße für Sechskantschrauben** fehlen: Fusion hat zu ISO 4017 und den ANSI-Sechskantschrauben feste,
-  graue Maße und zeigt nur Größen, die welche haben. Bei uns sind die Senkfelder dort frei. Auch bei der
+- **Senkmaße für Sechskantschrauben** fehlen noch für einige metrische Größen und für Zoll (siehe
+  „Durchgangslöcher und Senkmaße“). Fusion zeigt nur Größen, die feste Maße haben. Auch bei der
   Zylinderschraube zeigen wir Größen ohne Senkmaß (M1, M7), Fusion beginnt bei M1,4.
 - **Größe M2,3** fehlt in der Bibliothek. Fusion schlägt sie bei Ø 1,875 vor, wir die nächste vorhandene.
 

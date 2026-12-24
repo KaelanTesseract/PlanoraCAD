@@ -42,8 +42,14 @@
 //! - https://coldheaders.com/flat-head-socket-cap-screw-dimensions/
 //! - https://fullerfasteners.com/tech/ansi-asme-b18-3-specifications-flat-socket-head-cap-screws/
 //!
-//! Was nicht zweifach belegt ist, ist `None` (siehe `docs/superpowers/offene-punkte.md`).
-//! Sechskantschrauben haben nie eine Senkung: DIN 974-2 hat nur eine Quelle.
+//! ISO, zylindrische Senkung für Sechskantschrauben (ISO 4017), Zugriff 2026-12-24:
+//! - Durchmesser M4 bis M42: DIN 974-2 laut https://neue-physik.de/353.9_Senkungen.php, gleich den
+//!   in Fusion angezeigten Werten.
+//! - Tiefen, dazu M3, M48 und M56 ganz: in Fusion abgelesen (Entscheidung Dennis: wie Fusion). Die
+//!   Tiefen der Internetseite sind 0,2 bis 1,3 mm kleiner; die Norm legt keine fest.
+//!
+//! Sonst gilt: Was nicht zweifach belegt ist, ist `None` (siehe
+//! `docs/superpowers/offene-punkte.md`). Sechskantschrauben in Zoll haben keine Senkung.
 
 /// Normenfamilie.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,8 +84,8 @@ pub struct ClearanceDims {
     pub countersink: Option<(f64, f64)>,
 }
 
-/// Eine Zeile: Größe, Löcher (eng, mittel, weit), zylindrische Senkung (Durchmesser, Tiefe),
-/// Durchmesser der konischen Senkung. 0 heißt nicht belegt.
+/// Eine Zeile: Größe, Löcher (eng, mittel, weit), zylindrische Senkung der Zylinderschraube
+/// (Durchmesser, Tiefe), Durchmesser der konischen Senkung. 0 heißt nicht belegt.
 type Row = (&'static str, [f64; 3], (f64, f64), f64);
 
 const NONE: (f64, f64) = (0.0, 0.0);
@@ -146,6 +152,25 @@ const ASME: &[Row] = &[
     ("1",    [1.031, 1.094, 1.156], (1.625, 1.000),  1.938),
 ];
 
+/// Zylindrische Senkung (Durchmesser, Tiefe) der Sechskantschraube ISO 4017.
+const ISO_HEX: &[(&str, (f64, f64))] = &[
+    ("M3", (11.0, 2.6)),
+    ("M4", (13.0, 3.4)),
+    ("M5", (15.0, 4.3)),
+    ("M6", (18.0, 4.8)),
+    ("M8", (24.0, 6.3)),
+    ("M10", (28.0, 7.5)),
+    ("M12", (33.0, 8.6)),
+    ("M16", (40.0, 11.5)),
+    ("M20", (46.0, 14.0)),
+    ("M24", (58.0, 17.0)),
+    ("M30", (73.0, 21.0)),
+    ("M36", (82.0, 25.0)),
+    ("M42", (98.0, 28.0)),
+    ("M48", (112.0, 32.0)),
+    ("M56", (125.0, 38.0)),
+];
+
 fn table(s: ClearanceStandard) -> &'static [Row] {
     match s {
         ClearanceStandard::Iso => ISO,
@@ -171,10 +196,16 @@ pub fn clearance(s: ClearanceStandard, f: Fastener, size: &str, fit: Fit) -> Opt
         Fit::Normal => holes[1],
         Fit::Loose => holes[2],
     };
+    let bore = match (s, f) {
+        (_, Fastener::SocketHead) => bore,
+        (ClearanceStandard::Iso, Fastener::HexHead) => {
+            ISO_HEX.iter().find(|r| r.0 == size).map_or(NONE, |r| r.1)
+        }
+        _ => NONE,
+    };
     Some(ClearanceDims {
         diameter: hole * unit,
-        counterbore: (f == Fastener::SocketHead && bore.0 > 0.0)
-            .then_some((bore.0 * unit, bore.1 * unit)),
+        counterbore: (bore.0 > 0.0).then_some((bore.0 * unit, bore.1 * unit)),
         countersink: (f == Fastener::Countersunk && sink > 0.0).then_some((sink * unit, angle)),
     })
 }
