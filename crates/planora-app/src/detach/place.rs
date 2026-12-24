@@ -46,6 +46,8 @@ pub const DIALOG_KEYS: &[&str] = &[
     "ucs",
     // Verschieben/Kopieren von Körpern (`move_dialog`, TP 9)
     "move_bodies",
+    // Ausrichten von Körpern (`align_dialog`, TP 9)
+    "align",
     // Prüfen → Messen (10a)
     "measure",
     // Bearbeiten → Physisches Material (10b) und sein Fenster „Kopieren und bearbeiten“

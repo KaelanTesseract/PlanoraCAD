@@ -414,6 +414,20 @@ Einzelheiten und Messwerte: `docs/superpowers/offene-punkte.md`, Abschnitt „Te
 
 In den Zahlenfeldern gehen auch Formeln und Parameter; nur die freie Verschiebung merkt sich das Ergebnis statt der Formel. Mit dem Haken „Kopie erstellen“ bleibt der alte Körper stehen, und eine Kopie wird bewegt. Bei der freien Verschiebung setzt du den Haken, bevor du etwas bewegst; danach ist er gesperrt.
 
+**Ausrichten.** Legt einen Körper mit einer Stelle genau an einen anderen. Der Befehl steht im Menü „Bearbeiten“, in der Befehlsbox und im Browser per Rechtsklick auf den Körper; er hat keine Taste, du kannst ihm aber in den Einstellungen eine geben. Er bewegt einen Körper auf einmal.
+- **Von:** eine Stelle an dem Körper, der sich bewegen soll. Ist beim Start genau eine Fläche oder Kante gewählt, steht sie schon im Feld.
+- **Nach:** das Ziel. Es liegt an einem anderen Körper; möglich sind auch der Ursprung, Skizzenpunkte, Konstruktionspunkte und der Ursprung eines Benutzerkoordinatensystems.
+
+Ein Klick nimmt eine Ecke, wenn eine höchstens 8 Bildpunkte entfernt ist, sonst eine Kante, sonst einen angezeigten Fangpunkt der Fläche, sonst die Fläche selbst. Was gerade leuchtet, nimmt der Klick. Eine runde Kante zählt als Kreis, eine Zylinder- oder Kegelfläche mit ihrer Achse. Der Körper wird so gedreht, dass beide Stellen in dieselbe Richtung zeigen, und dann auf kürzestem Weg angelegt. Zwei Flächen zeigen danach also in dieselbe Richtung, sie liegen nicht gegeneinander.
+
+Sind beide Felder gefüllt, zeigt die Ansicht das Ergebnis sofort; das Dokument ändert erst „OK“. Klicks treffen den Körper weiter dort, wo er vorher war. Willst du eine Stelle ändern, klicke das Feld an und wähle neu. Wählst du für „Von“ den Körper, an dem „Nach“ liegt, wird „Nach“ geleert.
+- **Umkehren** dreht den Körper um 180°. Das hilft, wenn er verkehrt herum ankommt, zum Beispiel wenn zwei Flächen aufeinanderliegen sollen. Auch wenn sich die Richtung einer Kante durch einen späteren Umbau umdreht und der Körper deshalb um 180° gedreht ankommt, stellst du ihn damit wieder richtig.
+- **Winkel** dreht je Klick um 90° weiter. Den Knopf gibt es nur, wenn du eine Ecke oder einen Punkt auf eine Ecke oder einen Punkt legst oder einen Fangpunkt auf einen Fangpunkt.
+
+Der Schritt merkt sich beide Stellen: Ändert sich das Ziel, wandert der Körper mit. Darum geht „OK“ auch, wenn der Körper schon richtig liegt. Ein Doppelklick auf den Schritt in der Zeitleiste öffnet das Fenster wieder mit deinen Werten.
+
+Nicht möglich ist das Ausrichten an Kugel-, Torus- und Freiformflächen und an Ellipsen- und Freiformkanten; das Fenster sagt es dir beim Klick. Der Mittelpunkt einer Kugel geht als Fangpunkt. Ebenen, Achsen und Skizzenlinien lassen sich nicht als Ziel wählen, Netz-Körper weder bewegen noch als Ziel nehmen.
+
 **Kopieren und Einfügen (Strg+C, Strg+V).** Strg+C merkt sich die gewählten Körper. Strg+V legt Kopien davon an derselben Stelle an und öffnet „Verschieben/Kopieren“, damit du sie gleich wegziehen kannst. Brichst du das Fenster ab, bleiben die Kopien an ihrem Platz; Strg+Z nimmt sie zurück. Eine Kopie hängt am Original: Ändert sich das Original vor dem Kopieren im Verlauf, ändert sie sich mit.
 
 **Entfernen** (Menü „Bearbeiten“ oder Kontextmenü eines Körpers) nimmt einen Körper ab dieser Stelle im Verlauf weg. Schritte davor bleiben erhalten und benutzen ihn weiter. Schritte danach können ihn nicht mehr benutzen; brauchen sie ihn doch, zeigen sie einen Fehler. „Löschen“ (Entf) löscht dagegen den Schritt, der den Körper erzeugt hat. Löschst du eine von mehreren Kopien aus demselben Schritt, setzt das Programm dafür „Körper entfernen“ ein, damit die anderen Kopien bleiben.

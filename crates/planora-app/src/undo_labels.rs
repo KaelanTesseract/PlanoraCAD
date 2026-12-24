@@ -498,9 +498,8 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
                 tr!("undo-rename")
             }
             (_, kind) => match kind {
-                FeatureKind::Move { .. }
-                | FeatureKind::MoveBodies(_)
-                | FeatureKind::MeshBody { .. } => tr!("undo-move"),
+                FeatureKind::MoveBodies(m) => m.motion.label(),
+                FeatureKind::Move { .. } | FeatureKind::MeshBody { .. } => tr!("undo-move"),
                 FeatureKind::Sketch(_) => tr!("undo-sketch-edit"),
                 FeatureKind::Plane(_) => tr!("undo-plane-edit"),
                 FeatureKind::Axis(_) => tr!("undo-axis-edit"),
@@ -530,7 +529,8 @@ fn created_label(kind: &FeatureKind) -> String {
             BoolOp::Difference => tr!("undo-subtract"),
             BoolOp::Intersection => tr!("undo-intersect"),
         },
-        FeatureKind::Move { .. } | FeatureKind::MoveBodies(_) => tr!("undo-move"),
+        FeatureKind::Move { .. } => tr!("undo-move"),
+        FeatureKind::MoveBodies(m) => m.motion.label(),
         FeatureKind::CopyBodies(_) => tr!("feature-label-copy-bodies"),
         FeatureKind::RemoveBody { .. } => tr!("feature-label-remove-body"),
         FeatureKind::Verrunden { art, .. } => {

@@ -1370,6 +1370,9 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     } else if !sketching && state.measure_pick.is_some() {
         // Fenster „Messen“ (10a): Ein Klick füllt dessen aktives Auswahlfeld statt zu wählen.
         measure_input(ui, &response, rect, state);
+    } else if !sketching && state.align_dialog.is_some() {
+        // Fenster „Ausrichten“ (TP 9): Ecke, Kante, Fangpunkt oder Fläche.
+        crate::align_dialog::view_input(&response, rect, state);
     } else if !sketching
         && state.plane_pick.is_some()
         && state.snap_pick.as_ref().is_some_and(|p| p.active)

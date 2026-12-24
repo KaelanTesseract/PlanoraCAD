@@ -713,6 +713,8 @@ enum Action {
     RemoveBodies(Vec<usize>),
     /// „Verschieben/Kopieren“ für die Körper (Indizes in `bodies`).
     MoveBodies(Vec<usize>),
+    /// „Ausrichten“ im Kontextmenü dieses Körpers.
+    AlignBody(usize),
     /// Auge einer Skizze oder Konstruktionsebene (Handtest Skizzen 6).
     ToggleFeatureHidden(FeatureId),
     /// Haken „Maße anzeigen“ im Kontextmenü einer fertigen Skizze.
@@ -1995,6 +1997,7 @@ fn body_row(
                 *action = Some(Action::DeleteBody(state.bodies[j].source));
             }
             move_entry(ui, state, action, j, chosen);
+            align_entry(ui, state, action, j);
             remove_entry(ui, state, action, j, chosen);
         }
         // TP 8 E3: „Isolieren“, beim isolierten Körper „Isolierung aufheben“ (wie Fusion).
@@ -2154,6 +2157,13 @@ fn move_entry(
     let (targets, block) = body_targets(state, j, chosen);
     let key = crate::keymap::Action::MoveCopy;
     menu_entry(ui, action, key, block, Action::MoveBodies(targets));
+}
+
+/// Eintrag „Ausrichten“ (TP 9) am Körper `j`; er gilt immer nur diesem.
+fn align_entry(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>, j: usize) {
+    let (_, block) = body_targets(state, j, &[]);
+    let key = crate::keymap::Action::Align;
+    menu_entry(ui, action, key, block, Action::AlignBody(j));
 }
 
 /// Die Körper, denen ein Eintrag am Körper `j` gilt (ist er gewählt, allen gewählten), und der
@@ -4503,6 +4513,7 @@ fn run(state: &mut AppState, action: Action) {
             state.set_body_selection(bodies);
             state.move_request = true;
         }
+        Action::AlignBody(j) => state.request_align(j),
         Action::ToggleSketch(id) => state.toggle_browser_sketch(id),
         Action::SelectGroup(g) => {
             state.selected_feature = None;
@@ -4608,10 +4619,6 @@ pub fn face_feature(state: &AppState) -> Result<FeatureId, String> {
 /// (OK, Abbrechen, „Skizze fertig stellen“, Ergebnis oder Abbruch des Plug-ins) setzen den Marker
 /// zurück.
 pub fn open_editor(state: &mut AppState, id: FeatureId) {
-    if let Some(why) = state.step_edit_lock(id) {
-        state.message = Some(why);
-        return;
-    }
     let sketch = state
         .document
         .feature(id)

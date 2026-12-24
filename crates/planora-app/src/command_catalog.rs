@@ -107,6 +107,16 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
                 state.move_bodies_blocked().map_or(Ok(()), Err)
             }
         }
+        // Ausrichten (TP 9): ebenso, gewählt wird erst im Fenster.
+        Action::Align => {
+            if read_only {
+                old()
+            } else if in_drawing {
+                not_in_drawing()
+            } else {
+                state.align_blocked().map_or(Ok(()), Err)
+            }
+        }
         // Körper kopieren, einfügen, entfernen (TP 9): Netz-Körper zählen nicht.
         Action::BodyCopy | Action::BodyPaste | Action::RemoveBody => {
             if read_only {
@@ -386,6 +396,7 @@ fn icon_of(a: Action) -> Option<IconSource> {
         A::InsertCanvas | A::CanvasCalibrate => Some(IconSource::Feature(FeatureIcon::Canvas)),
         A::CreateSketch | A::SketchRedefinePlane => font(Icon::SketchOnPlane),
         A::MoveCopy => hand(HandIcon::MoveCopy),
+        A::Align => hand(HandIcon::Align),
         A::BodyCopy | A::BodyPaste => font(Icon::File),
         A::RemoveBody => font(Icon::Close),
         A::PressPull => font(Icon::Extrude),

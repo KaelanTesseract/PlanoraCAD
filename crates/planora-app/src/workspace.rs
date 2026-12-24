@@ -1,6 +1,7 @@
 //! Mehrere offene Dokumente (Tabs) mit Speichern, Öffnen, Versionen und Autosicherung. Die
 //! Logik kennt keine Oberfläche; die Fenster dazu stehen in `tabs.rs`, `prompts.rs` und den Panels.
 
+use crate::align_dialog::AlignDialog;
 use crate::blend_dialog::BlendDialog;
 use crate::boolean_dialog::BooleanDialog;
 use crate::construct_dialog::ConstructDialog;
@@ -643,9 +644,7 @@ impl DocTab {
                 .ucs_dialog
                 .as_ref()
                 .is_some_and(|d| d.editing() == Some(e.step))
-            || s.move_dialog
-                .as_ref()
-                .is_some_and(|d| d.editing() == Some(e.step))
+            || s.editing_body_step() == Some(e.step)
             || self
                 .canvas_dialog
                 .as_ref()
@@ -679,9 +678,7 @@ impl DocTab {
                 .ucs_dialog
                 .as_ref()
                 .is_some_and(|d| d.editing() == Some(e.step))
-            || s.move_dialog
-                .as_ref()
-                .is_some_and(|d| d.editing() == Some(e.step))
+            || s.editing_body_step() == Some(e.step)
             || self
                 .canvas_dialog
                 .as_ref()
@@ -1153,11 +1150,7 @@ impl DocTab {
                 .ucs_dialog
                 .as_ref()
                 .is_some_and(|d| d.editing().is_some())
-            || self
-                .state
-                .move_dialog
-                .as_ref()
-                .is_some_and(|d| d.editing().is_some());
+            || self.state.editing_body_step().is_some();
         if self.feature_dialog.take().is_some() || edit_plane {
             if edit_plane {
                 self.close_construct_dialog();
@@ -1168,9 +1161,9 @@ impl DocTab {
         self.settle_edit_marker();
     }
 
-    /// Schließt die Fenster „Konstruktionsgeometrie“, „Benutzerkoordinatensystem (BKS)“ und
-    /// „Verschieben/Kopieren“ (falls offen) und gibt Ansicht und Browser wieder frei; es bleibt
-    /// nichts zurück.
+    /// Schließt die Fenster „Konstruktionsgeometrie“, „Benutzerkoordinatensystem (BKS)“,
+    /// „Verschieben/Kopieren“ und „Ausrichten“ (falls offen) und gibt Ansicht und Browser wieder
+    /// frei; es bleibt nichts zurück.
     pub fn close_construct_dialog(&mut self) {
         if self.construct_dialog.take().is_some() {
             ConstructDialog::finish(&mut self.state);
@@ -1181,13 +1174,15 @@ impl DocTab {
         if self.state.move_dialog.take().is_some() {
             MoveDialog::finish(&mut self.state);
         }
+        if self.state.align_dialog.take().is_some() {
+            AlignDialog::finish(&mut self.state);
+        }
     }
 
-    /// Bricht das Bearbeiten eines Schritts „Verschieben“ ab, bevor ein Befehl mit den Körpern
-    /// arbeitet: Solange es läuft, zeigt das Dokument den Stand vor dem Schritt.
+    /// Bricht das Bearbeiten eines Schritts „Verschieben“ oder „Ausrichten“ ab, bevor ein Befehl
+    /// mit den Körpern arbeitet: Solange es läuft, zeigt das Dokument den Stand vor dem Schritt.
     pub fn cancel_move_edit(&mut self) {
-        let dialog = self.state.move_dialog.as_ref();
-        if let Some(id) = dialog.and_then(MoveDialog::editing) {
+        if let Some(id) = self.state.editing_body_step() {
             let chosen = self.state.selected_body_refs();
             self.close_construct_dialog();
             self.state.end_edit_of(id);
@@ -1257,7 +1252,7 @@ impl DocTab {
     /// Öffnet das Fenster „Bearbeiten“ für das Feature `id`: bei Konstruktionsebene, -achse und
     /// -punkt das Fenster „Konstruktionsgeometrie“ mit ihren Werten, beim
     /// Benutzerkoordinatensystem das Fenster „Benutzerkoordinatensystem (BKS)“, bei „Verschieben“
-    /// das Fenster „Verschieben/Kopieren“, sonst
+    /// das Fenster „Verschieben/Kopieren“, bei „Ausrichten“ das Fenster „Ausrichten“, sonst
     /// [`FeatureDialog`].
     pub fn open_edit(&mut self, id: FeatureId) {
         self.open_edit_in(id, None);
@@ -1266,10 +1261,6 @@ impl DocTab {
     /// Wie [`Self::open_edit`]; `dir` ist der zuletzt benutzte Ordner der Austauschfenster
     /// (wie beim Einfügen), sonst der Standardordner.
     pub fn open_edit_in(&mut self, id: FeatureId, dir: Option<std::path::PathBuf>) {
-        if let Some(why) = self.state.step_edit_lock(id) {
-            self.state.message = Some(why);
-            return;
-        }
         if self.state.is_canvas(id) {
             // „Leinwand bearbeiten“: gesperrt, solange eine Skizze offen ist.
             if let Some(why) = self.state.canvas_lock() {
@@ -1296,7 +1287,8 @@ impl DocTab {
             return;
         }
         if self.state.is_move_step(id) {
-            // „Verschieben“ bearbeitet das Fenster „Verschieben/Kopieren“.
+            // „Verschieben“ bearbeitet das Fenster „Verschieben/Kopieren“, „Ausrichten“ sein
+            // eigenes; jedes nimmt nur seine Schritte.
             self.feature_dialog = None;
             self.close_blend_dialog();
             self.state.cancel_pending_pick();
@@ -1304,6 +1296,7 @@ impl DocTab {
             // Es braucht den Stand vor dem Schritt, auch ohne den Weg über `open_editor`.
             if self.state.begin_edit_marker(id).is_ok() {
                 self.state.move_dialog = MoveDialog::edit(&self.state, id);
+                self.state.align_dialog = AlignDialog::edit(&self.state, id);
             }
             return;
         }
@@ -1367,7 +1360,7 @@ impl DocTab {
             || self.drawing_dialog.is_some()
             || s.dimension_dialog.is_some()
             || s.sheet_dialog.is_some()
-            || s.move_dialog.is_some()
+            || s.moving_window_open()
             || s.pending_delete.is_some()
             || s.pending_delete_drawing.is_some()
             || s.pending_delete_dimension.is_some()

@@ -34,6 +34,7 @@ const SIZE: Vec2 = vec2(1920.0, 1080.0);
 /// die Auswahlwerkzeuge, Tasks 10–14) kommen hier dazu.
 const COMMAND_WINDOWS: &[&str] = &[
     "move_bodies",
+    "align",
     "boolean",
     "box",
     "cylinder",
@@ -455,6 +456,7 @@ fn every_command_window_reports() {
         (Action::PlaneOffset, "construct"),
         (Action::Ucs, "ucs"),
         (Action::MoveCopy, "move_bodies"),
+        (Action::Align, "align"),
         (Action::Measure, "measure"),
         (Action::CenterOfMass, "center_of_mass"),
         (Action::SectionAnalysis, "section_analysis"),

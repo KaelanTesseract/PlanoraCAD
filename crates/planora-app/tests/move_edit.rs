@@ -18,12 +18,11 @@ use planora_app::state::AppState;
 use planora_app::theme;
 use planora_app::workspace::Workspace;
 use planora_feature::axes::{AxisDef, AxisFeature};
-use planora_feature::planes::{AxisRef, PlaneBase, PointRef, StdAxis};
+use planora_feature::planes::{AxisRef, PlaneBase, StdAxis};
 use planora_feature::{
-    AlignRef, BlendArt, BodyMove, BodyRef, DirRef, EdgeRef, FeatureId, FeatureKind, FeatureStatus,
-    FieldKey, Formulas, LineRef, Motion, SnapRef, Space, StandardPlane,
+    BlendArt, BodyMove, BodyRef, DirRef, EdgeRef, FeatureId, FeatureKind, FeatureStatus, FieldKey,
+    Formulas, LineRef, Motion, SnapRef, Space, StandardPlane,
 };
-use planora_i18n::tr;
 use planora_kernel::Curve;
 use planora_math::{DQuat, DVec3, Tolerance};
 use planora_project::config::Config;
@@ -801,48 +800,6 @@ fn the_window_closes_when_its_step_disappears() {
     st(&mut w).document.delete(m).unwrap();
     st(&mut w).refresh();
     assert!(!kept(&mut w));
-}
-
-/// „Ausrichten“ ist auch ein Schritt mit bewegten Körpern, passt aber nicht in dieses Fenster: Bis
-/// es sein eigenes hat, öffnet nichts, und die Statuszeile nennt den Grund.
-#[test]
-fn an_align_step_does_not_open_the_move_window() {
-    let (mut w, [a, ..]) = boxes();
-    let SnapRef::Point(corner) = corner(st(&mut w), a) else {
-        panic!("Ecke fehlt")
-    };
-    let motion = Motion::Align {
-        from: AlignRef::Point(corner),
-        to: AlignRef::Point(PointRef::Origin),
-        flip: true,
-        quarter_turns: 1,
-    };
-    let id = add_move(&mut w, &[a], motion);
-    all_ok(&mut w);
-    let before = st(&mut w).document.snapshot();
-    let undo = undo_len(&w);
-    for way in 0..3 {
-        st(&mut w).message = None;
-        match way {
-            0 => history_bar::open_step(&mut w, id),
-            1 => {
-                let tab = w.active_tab_mut();
-                browser::edit(&mut tab.state, id);
-                if let Some(id) = tab.state.edit_request.take() {
-                    tab.open_edit(id);
-                }
-            }
-            _ => w.active_tab_mut().open_edit(id),
-        }
-        w.observe_history(false);
-        assert!(!w.active_tab().edit_window_open(), "{way}");
-        let s = st(&mut w);
-        assert!(s.move_dialog.is_none() && MoveDialog::edit(s, id).is_none());
-        assert_eq!(s.message, Some(tr!("align-edit-later")), "{way}");
-        assert!(s.document.snapshot().same_content(&before), "{way}");
-        assert_eq!(s.document.marker(), s.document.features().len());
-        assert_eq!(undo_len(&w), undo);
-    }
 }
 
 /// Zeitleiste, Baum und direkter Aufruf öffnen dasselbe Fenster; Werte aus dem Fenster

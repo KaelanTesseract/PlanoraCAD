@@ -667,6 +667,8 @@ pub enum FeatureIcon {
     Sketch,
     Body(BodyKind),
     Move,
+    /// „Ausrichten“ (TP 9).
+    Align,
     Blend,
     Chamfer,
     /// Konstruktionsebene (Skizzen 6).
@@ -706,6 +708,9 @@ impl FeatureIcon {
             K::Extrude { .. } => FeatureIcon::Body(BodyKind::Extrusion),
             K::Revolve { .. } => FeatureIcon::Body(BodyKind::Revolution),
             K::Boolean { .. } => FeatureIcon::Body(BodyKind::Combined),
+            K::MoveBodies(m) if matches!(m.motion, planora_feature::Motion::Align { .. }) => {
+                FeatureIcon::Align
+            }
             K::Move { .. } | K::MoveBodies(_) => FeatureIcon::Move,
             K::CopyBodies(_) | K::RemoveBody { .. } => FeatureIcon::Body(BodyKind::Combined),
             K::Verrunden { art, .. } => FeatureIcon::for_blend(art.is_chamfer()),
@@ -742,6 +747,7 @@ pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, colo
         FeatureIcon::Sketch => paint_sketch_icon(painter, rect, color),
         FeatureIcon::Body(kind) => paint_body_icon(painter, rect, kind, color),
         FeatureIcon::Move => paint_move_icon(painter, rect, color),
+        FeatureIcon::Align => paint_align_icon(painter, rect, color),
         FeatureIcon::Blend => paint_blend_icon(painter, rect, color),
         FeatureIcon::Chamfer => paint_chamfer_icon(painter, rect, color),
         FeatureIcon::Plane => paint_plane_icon(painter, rect, None, color),
@@ -1111,6 +1117,21 @@ fn paint_move_icon(painter: &Painter, rect: Rect, color: Color32) {
     seg(painter, [to, to + vec2(0.0, r * 0.7)], stroke);
 }
 
+/// Ausrichten: links das Ziel als Linie, daran ein Kästchen, das ein Pfeil von rechts heranschiebt.
+fn paint_align_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.38;
+    seg(painter, [c + vec2(-r, -r), c + vec2(-r, r)], stroke);
+    let part = Rect::from_min_max(c + vec2(-r, -r * 0.8), c + vec2(r * 0.1, r * 0.1));
+    painter.rect_stroke(part, 0.0, stroke, egui::StrokeKind::Middle);
+    let tip = c + vec2(-r * 0.4, r * 0.65);
+    seg(painter, [c + vec2(r, r * 0.65), tip], stroke);
+    for up in [-1.0, 1.0] {
+        seg(painter, [tip, tip + vec2(r * 0.4, up * r * 0.35)], stroke);
+    }
+}
+
 /// Verrunden: Winkel mit abgerundeter Ecke (die Fase hat ein eigenes Symbol).
 fn paint_blend_icon(painter: &Painter, rect: Rect, color: Color32) {
     let stroke = Stroke::new(STROKE_WIDTH, color);
@@ -1331,6 +1352,8 @@ pub enum HandIcon {
     Offset,
     /// Verschieben/Kopieren: ein Kreuz mit vier Pfeilspitzen.
     MoveCopy,
+    /// Ausrichten: dasselbe Symbol wie der Schritt ([`FeatureIcon::Align`]).
+    Align,
     /// Skizzenmaßstab: ein kleines Quadrat in einem großen, mit Pfeil nach außen.
     Scale,
     /// Konzentrisch: zwei Kreise um dieselbe Mitte.
@@ -1437,6 +1460,7 @@ pub const HAND_DRAWN: &[HandIcon] = &[
     HandIcon::Chamfer,
     HandIcon::Offset,
     HandIcon::MoveCopy,
+    HandIcon::Align,
     HandIcon::Scale,
     HandIcon::Concentric,
     HandIcon::Collinear,
@@ -1679,6 +1703,7 @@ pub fn paint_hand_icon(painter: &Painter, rect: Rect, icon: HandIcon, color: Col
                 seg(painter, [tip, tip - d * h - p * h], stroke);
             }
         }
+        HandIcon::Align => paint_align_icon(painter, rect, color),
         HandIcon::Scale => {
             painter.rect_stroke(
                 Rect::from_center_size(c + vec2(-r * 0.35, r * 0.35), vec2(r * 0.9, r * 0.9)),

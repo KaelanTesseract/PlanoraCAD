@@ -234,6 +234,14 @@ fn unit_rotation(q: DQuat) -> Result<DQuat, FeatureError> {
 }
 
 impl Motion {
+    /// Bezeichnung des Schritts mit dieser Bewegung in der Sprache des Programms.
+    pub fn label(&self) -> String {
+        match self {
+            Motion::Align { .. } => tr!("feature-label-align"),
+            _ => tr!("feature-label-move"),
+        }
+    }
+
     /// Die starre Bewegung. `solids` sind die sichtbaren Körper direkt vor dem Schritt.
     pub fn matrix(
         &self,

@@ -21,7 +21,7 @@ use crate::plane_dialog::PlaneCommand;
 use crate::point_info::PointCommand;
 use crate::state::AppState;
 use crate::workspace::{DocTab, Workspace};
-use planora_feature::{FeatureId, FeatureKind};
+use planora_feature::{FeatureId, FeatureKind, Motion};
 use planora_i18n::tr;
 use planora_kernel::BoolOp;
 
@@ -369,6 +369,13 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         // meldet „noch nicht“); bis dahin tun sie nichts.
         Action::PressPull | Action::Hole => {}
         // Fenster „Verschieben/Kopieren“ (TP 9); geht es nicht, steht der Grund als Hinweis da.
+        Action::Align => match crate::command_catalog::availability(ws, a) {
+            Ok(()) => {
+                crate::app::open_align(ws);
+                track(ws, a);
+            }
+            Err(why) => hint(&mut ws.active_tab_mut().state, &why),
+        },
         Action::MoveCopy => match crate::command_catalog::availability(ws, a) {
             Ok(()) => {
                 app::open_move(ws);
@@ -1039,6 +1046,10 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
             .ucs_dialog
             .as_ref()
             .is_some_and(|d| d.editing().is_none()),
+        Action::Align => {
+            let dialog = tab.state.align_dialog.as_ref();
+            dialog.is_some_and(|d| d.editing().is_none())
+        }
         Action::MoveCopy => {
             let dialog = tab.state.move_dialog.as_ref();
             dialog.is_some_and(|d| d.editing().is_none())
@@ -1114,12 +1125,12 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
         Action::CreateSphere => matches!(kind, FeatureKind::Sphere { .. }),
         Action::CreateCone => matches!(kind, FeatureKind::Cone { .. }),
         Action::Ucs => matches!(kind, FeatureKind::Ucs(_)),
-        Action::MoveCopy => {
-            matches!(
-                kind,
-                FeatureKind::MoveBodies(_) | FeatureKind::CopyBodies(_)
-            )
-        }
+        Action::MoveCopy => match kind {
+            FeatureKind::MoveBodies(m) => !matches!(m.motion, Motion::Align { .. }),
+            kind => matches!(kind, FeatureKind::CopyBodies(_)),
+        },
+        Action::Align => matches!(kind, FeatureKind::MoveBodies(m)
+            if matches!(m.motion, Motion::Align { .. })),
         Action::CreateSketch => matches!(kind, FeatureKind::Sketch(_)),
         _ => false,
     }

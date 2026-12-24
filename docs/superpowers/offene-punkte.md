@@ -5096,4 +5096,14 @@ Stand: 2026-12-22. Spec: `specs/2026-12-22-tp7-achsstrecken-design.md`. Die Stre
 - **Richtung einer Kante** ist die des Kernels (Anfang → Ende). Neurechnen, Laden und eine andere Höhe des Ziels ändern sie nicht (Test `align::an_edge_keeps_its_direction`). Ein Boolescher Schritt kann sie umdrehen; dann kommt der Körper um 180° gedreht an, und „Umkehren“ behebt das. Wie Fusion die Richtung wählt, ist nicht gemessen.
 - **Kein Ausrichten** an Kugel-, Torus- und Freiformflächen sowie an Ellipsen- und Freiformkanten: nicht gemessen, darum ein Fehler mit Grund.
 - **Eigene Festlegungen, nicht gemessen:** „Umkehren“ dreht um die mitgedrehte X-Richtung von „Von“, „Winkel“ um die Achse von „Nach“, auch nach dem Umkehren. X folgt auch bei Fangpunkten F8 und nicht der X-Richtung des Benutzerkoordinatensystems. „Von“ muss am bewegten Körper liegen, „Nach“ darf es nicht.
-- **Bearbeiten** eines Schritts „Ausrichten“ ist gesperrt, bis Task 10 sein Fenster bringt.
+
+### Fenster „Ausrichten“ (Task 10)
+Eigene Entscheidungen, in Fusion nicht gemessen; Prüfpunkte Handtest:
+- **„Umkehren“ und „Winkel“** sind Knöpfe und erst da bzw. bedienbar, wenn beide Stellen gewählt sind. Wird aus dem Paar eines ohne „Winkel“, fallen die Vierteldrehungen weg.
+- **Zweiter Klick:** Sind beide Felder voll, ersetzt der Klick das aktive Feld (nach dem Füllen „Nach“). Liegt „Nach“ nach einer neuen Wahl von „Von“ am bewegten Körper, wird es geleert und ist aktiv; das Fenster sagt es.
+- **Klicks bei laufender Vorschau** gelten der alten Lage des Körpers, wie bei „Verschieben/Kopieren“.
+- **Vorauswahl:** Genau eine Fläche, Kante oder Ecke füllt „Von“. Ein ganzer Körper nicht: Er sagt nicht, welche Stelle gemeint ist.
+- **OK ohne sichtbare Bewegung** ist erlaubt, anders als bei „Verschieben/Kopieren“: Der Schritt hält den Körper am Ziel, wenn es sich ändert (O15).
+- **Naht einer runden Kante** ist keine Ecke: Dort zählt der Kreis. Eine echte Ecke, an der auch eine geschlossene Kante beginnt, ist darum nicht wählbar.
+- **Punkte ohne Körper** (Skizzen- und Konstruktionspunkt, Ursprung eines Benutzerkoordinatensystems) gehen als „Nach“ den Kanten vor, wie eine Ecke.
+- **Ebenen, Achsen und Skizzenkurven** sind keine Ziele: `AlignRef` kennt sie nicht. Der Klick nennt den Grund.

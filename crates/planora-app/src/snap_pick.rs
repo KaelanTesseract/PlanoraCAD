@@ -359,11 +359,7 @@ fn hovered(
         let (pick, moved) = found?;
         // Die Pfeile eines BKS sind keine Fangpunkte: Dort liegt oft eine Kante.
         let on_target = match pick {
-            Pick::Ucs(id) => state
-                .document
-                .ucs_frame(id)
-                .and_then(|f| state.camera().project(f.origin.as_vec3(), viewport))
-                .is_some_and(|c| c.distance(pointer) <= PICK_VERTEX_PX),
+            Pick::Ucs(id) => on_ucs_center(state, id, pointer, viewport),
             _ => true,
         };
         if on_target {
@@ -382,6 +378,35 @@ fn hovered(
             _ => return None,
         }
     }
+}
+
+/// Liegt der Zeiger auf dem Ursprung des BKS `id` und nicht nur auf einem seiner Pfeile?
+pub(crate) fn on_ucs_center(
+    state: &AppState,
+    id: FeatureId,
+    pointer: Vec2,
+    viewport: Vec2,
+) -> bool {
+    let frame = state.document.ucs_frame(id);
+    frame
+        .and_then(|f| state.camera().project(f.origin.as_vec3(), viewport))
+        .is_some_and(|c| c.distance(pointer) <= PICK_VERTEX_PX)
+}
+
+/// Die Fangpunkte der Fläche `face` und der nächste davon, höchstens `max_px` vom Zeiger.
+pub(crate) fn face_snap_at(
+    state: &AppState,
+    face: FaceRef,
+    pointer: Vec2,
+    viewport: Vec2,
+    max_px: f32,
+) -> (Arc<[SnapHit]>, Option<SnapHit>) {
+    let hits = cached(state, Target::Pick(Pick::Face(face)));
+    let close = nearest(state, pointer, viewport, &hits).filter(|h| {
+        let at = state.camera().project(h.pos.as_vec3(), viewport);
+        at.is_some_and(|s| s.distance(pointer) <= max_px)
+    });
+    (hits, close)
 }
 
 /// Der im Bild nächste Fangpunkt (bei Gleichstand der erste).

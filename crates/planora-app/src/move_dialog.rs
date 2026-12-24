@@ -34,6 +34,7 @@ use crate::plane_dialog::{
 use crate::sketch_triad::Triad;
 use crate::snap_pick::{SNAP_FILTER, SnapPick, snap_candidates};
 use crate::state::{AppState, PickFilter};
+use crate::step_edit::body_lost;
 use crate::ucs_dialog::{describe_dir, describe_snap, direction};
 use edit::Editing;
 
@@ -297,7 +298,7 @@ fn unit_of(key: FieldKey) -> ParamUnit {
 }
 
 /// Ist `matrix` eine Bewegung und nicht nur die Ruhelage?
-fn moves(matrix: &DMat4) -> bool {
+pub(crate) fn moves(matrix: &DMat4) -> bool {
     !matrix.abs_diff_eq(DMat4::IDENTITY, NO_MOTION)
 }
 
@@ -370,7 +371,7 @@ impl MoveDialog {
     /// Titel des Fensters.
     pub fn title(&self) -> String {
         match &self.editing {
-            Some(e) => tr!("edit-title", name = e.name.as_str()),
+            Some(e) => tr!("edit-title", name = e.step.name.as_str()),
             None => Action::MoveCopy.label(),
         }
     }
@@ -690,7 +691,7 @@ impl MoveDialog {
     /// Beim Bearbeiten macht der Klick auf einen verlorenen Körper ihn zur ausdrücklichen Wahl,
     /// und verschwundene fallen weg.
     fn toggle_body(&mut self, state: &AppState, body: BodyRef) {
-        let lost = self.body_lost(state, body);
+        let lost = body_lost(state, self.step(), body);
         self.bodies.retain(|b| state.body_index(*b).is_some());
         match self.bodies.iter().position(|b| *b == body) {
             Some(_) if lost => {}
@@ -702,7 +703,7 @@ impl MoveDialog {
         if let Some(e) = &mut self.editing
             && self.bodies.contains(&body)
         {
-            e.repicked.push(body);
+            e.step.repick(body);
         }
         self.place_pivot(state);
         self.error = None;
@@ -937,7 +938,11 @@ impl MoveDialog {
 
     /// Die Bewegung der Körper als Matrix, rein berechnet (das Dokument bleibt unverändert).
     pub fn preview(&self, state: &AppState) -> Result<DMat4, Msg> {
-        if let Some(b) = self.bodies.iter().find(|b| self.body_lost(state, **b)) {
+        if let Some(b) = self
+            .bodies
+            .iter()
+            .find(|b| body_lost(state, self.step(), **b))
+        {
             return Err(crate::msg!(
                 "move-error-body-missing",
                 name = state.body_ref_name(*b)
@@ -974,8 +979,8 @@ impl MoveDialog {
     /// ändert es den Schritt an seiner Stelle, ebenfalls als ein Rückgängig-Schritt.
     pub fn ok(&mut self, state: &mut AppState) -> Result<Vec<BodyRef>, String> {
         self.remember(state);
-        let result = match self.editing.clone() {
-            Some(e) => self.ok_edit(state, &e),
+        let result = match self.step().cloned() {
+            Some(step) => self.ok_edit(state, step),
             None => self.ok_msg(state),
         };
         if let Err(e) = &result {
@@ -1427,13 +1432,19 @@ impl AppState {
     /// Grund, warum „Verschieben/Kopieren“ gerade nicht geht: nur Netz-Körper gewählt oder kein
     /// Körper da, der sich verschieben lässt; sonst `None`.
     pub fn move_bodies_blocked(&self) -> Option<String> {
+        self.moving_blocked(|| tr!("move-no-body"))
+    }
+
+    /// Wie [`Self::move_bodies_blocked`] für jeden Befehl, der Körper bewegt; `no_body` ist die
+    /// Meldung ohne Körper.
+    pub(crate) fn moving_blocked(&self, no_body: impl FnOnce() -> String) -> Option<String> {
         let movable = (0..self.bodies.len()).any(|j| !self.is_mesh(j));
         let only_meshes_chosen =
             self.selected_body_refs().is_empty() && !self.body_selection().is_empty();
         if only_meshes_chosen || (!movable && !self.bodies.is_empty()) {
             Some(crate::state::mesh_locked_hint())
         } else if !movable {
-            Some(tr!("move-no-body"))
+            Some(no_body())
         } else {
             None
         }
@@ -1469,7 +1480,7 @@ impl AppState {
     }
 
     /// Hebt genau die Körper `bodies` als gewählt hervor.
-    fn show_chosen_bodies(&mut self, bodies: &[BodyRef]) {
+    pub(crate) fn show_chosen_bodies(&mut self, bodies: &[BodyRef]) {
         let picks = bodies.iter().filter_map(|r| self.body_index(*r));
         let picks: Vec<Pick> = picks.map(Pick::Body).collect();
         if self.selection.items() != picks.as_slice() {
@@ -1480,7 +1491,7 @@ impl AppState {
     /// Kopiert (`copy`) die Körper `bodies` und bewegt danach sie bzw. ihre Kopien: höchstens zwei
     /// Schritte, zusammen ein Rückgängig-Schritt; wählt das Ergebnis und liefert es. Bei einem
     /// Fehler bleibt das Dokument unverändert.
-    fn copy_and_move(
+    pub(crate) fn copy_and_move(
         &mut self,
         bodies: &[BodyRef],
         copy: bool,
@@ -1488,14 +1499,14 @@ impl AppState {
     ) -> Result<Vec<BodyRef>, String> {
         self.try_close_sketch()?;
         let before = self.document.snapshot();
-        let moved = motion.is_some();
+        let moved = motion.as_ref().map(|(m, _)| m.label());
         match self.add_copy_and_move(bodies, copy, motion) {
             Ok(done) => {
                 if copy {
                     self.count_name(&tr!("feature-label-copy-bodies"));
                 }
-                if moved {
-                    self.count_name(&tr!("feature-label-move"));
+                if let Some(label) = moved {
+                    self.count_name(&label);
                 }
                 self.refresh();
                 self.choose_bodies(&done);
@@ -1520,7 +1531,7 @@ impl AppState {
             bodies = self.add_copy_step(&bodies)?;
         }
         if let Some((motion, formulas)) = motion {
-            let name = self.next_name(&tr!("feature-label-move"));
+            let name = self.next_name(&motion.label());
             let count = bodies.len();
             let kind = FeatureKind::MoveBodies(BodyMove { bodies, motion });
             let feature = self.add_checked_named(name, kind, formulas)?;

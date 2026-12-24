@@ -548,6 +548,10 @@ pub struct AppState {
     pub move_memory: crate::move_dialog::MoveMemory,
     /// Vorschau von „Verschieben/Kopieren“: Körper, die nur beim Zeichnen woanders stehen.
     pub move_preview: Option<crate::move_dialog::MovePreview>,
+    /// Offenes Fenster „Ausrichten“ (TP 9); nie gleichzeitig mit „Verschieben/Kopieren“.
+    pub align_dialog: Option<crate::align_dialog::AlignDialog>,
+    /// Wunsch aus dem Rechtsklickmenü eines Körpers, „Ausrichten“ zu öffnen (wie `move_request`).
+    pub align_request: bool,
     /// Zuletzt berechnete Fangpunkte ([`crate::snap_pick`]).
     pub(crate) snap_cache: crate::snap_pick::SnapCache,
     /// `plane_pick` stammt vom Fenster „Extrudieren“ (Start-, Zielobjekt, Flächen oder Kurven als
@@ -1773,6 +1777,8 @@ impl AppState {
             plane_pick: None,
             move_dialog: None,
             move_request: false,
+            align_dialog: None,
+            align_request: false,
             move_memory: crate::move_dialog::MoveMemory::default(),
             move_preview: None,
             construct_editing: None,
@@ -2988,19 +2994,6 @@ impl AppState {
                 FeatureKind::Move { .. } | FeatureKind::MoveBodies(_)
             )
         })
-    }
-
-    /// Grund, warum sich der Schritt `id` nicht bearbeiten lässt: „Ausrichten“ hat noch kein
-    /// Fenster, und das von „Verschieben“ zeigte falsche Werte.
-    pub(crate) fn step_edit_lock(&self, id: FeatureId) -> Option<String> {
-        let align = self.document.feature(id).is_some_and(|f| {
-            matches!(
-                &f.kind,
-                FeatureKind::MoveBodies(m)
-                    if matches!(m.motion, planora_feature::Motion::Align { .. })
-            )
-        });
-        align.then(|| tr!("align-edit-later"))
     }
 
     /// Ändert den Schritt „Verschieben“ `id` auf `new` ([`Document::edit_move`]). Der Marker steht
@@ -4535,6 +4528,18 @@ impl AppState {
         viewport: Vec2,
         filter: PickFilter,
     ) -> Option<(Pick, bool)> {
+        self.pick_within(cam, cursor, viewport, filter, PICK_EDGE_PX)
+    }
+
+    /// Wie [`AppState::pick_placed_in`] mit der Fangweite `edge_px` für Kanten.
+    pub(crate) fn pick_within(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+        filter: PickFilter,
+        edge_px: f32,
+    ) -> Option<(Pick, bool)> {
         if viewport.x < 1.0 || viewport.y < 1.0 {
             return None;
         }
@@ -4656,7 +4661,7 @@ impl AppState {
                     cam,
                     viewport,
                     cursor,
-                    PICK_EDGE_PX,
+                    edge_px,
                     occluder,
                     *cuts,
                 ) && best_edge.is_none_or(|(_, _, h)| hit.pixel_distance < h.pixel_distance)

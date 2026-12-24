@@ -1,4 +1,5 @@
 use crate::addins_window::{AddinsTab, AddinsWindow};
+use crate::align_dialog::AlignDialog;
 use crate::axis_info::AxisCommand;
 use crate::blend_dialog::BlendDialog;
 use crate::boolean_dialog::BooleanDialog;
@@ -3106,6 +3107,16 @@ pub fn open_move(ws: &mut Workspace) {
     }
 }
 
+/// Öffnet das Fenster „Ausrichten“ (TP 9), wie [`open_construct`]. Eine einzelne gewählte Fläche,
+/// Kante oder Ecke füllt „Von“.
+pub fn open_align(ws: &mut Workspace) {
+    let tab = ws.active_tab_mut();
+    tab.cancel_move_edit();
+    if make_room_for_construct(tab) {
+        tab.state.align_dialog = Some(AlignDialog::new(&tab.state));
+    }
+}
+
 /// Fügt die kopierten Körper ein (ein eigener, sofort fertiger Schritt) und öffnet
 /// „Verschieben/Kopieren“ mit den Kopien (Messung O13).
 pub fn paste_bodies(ws: &mut Workspace) {
@@ -3677,6 +3688,21 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     .clicked()
     {
         commands::run_action_from(ws, Action::MoveCopy, commands::Origin::Menu);
+        ui.close();
+    }
+    // Fusion „Ausrichten“ (TP 9).
+    let aligning = crate::command_catalog::availability(ws, Action::Align);
+    if icons::source_entry_keys(
+        ui,
+        icons::IconSource::Hand(icons::HandIcon::Align),
+        &Action::Align.label(),
+        &keymap::shortcut_hint(&ws.keymap, Action::Align),
+        aligning.is_ok(),
+    )
+    .on_disabled_hover_text(aligning.err().unwrap_or_default())
+    .clicked()
+    {
+        commands::run_action_from(ws, Action::Align, commands::Origin::Menu);
         ui.close();
     }
     // Fusion „Entfernen“ (TP 9): nimmt die gewählten Körper mit je einem Schritt weg.
@@ -4325,6 +4351,9 @@ impl eframe::App for PlanoraApp {
         if std::mem::take(&mut self.ws.active_tab_mut().state.move_request) {
             commands::run_action_from(&mut self.ws, Action::MoveCopy, commands::Origin::Menu);
         }
+        if std::mem::take(&mut self.ws.active_tab_mut().state.align_request) {
+            commands::run_action_from(&mut self.ws, Action::Align, commands::Origin::Menu);
+        }
         // Plug-in-Körper bearbeiten geht über den Besitzer (`on-edit-body`).
         crate::plugin_bodies::deliver_edits(&mut self.ws);
         let dir = self.ws.exchange_dir.clone();
@@ -4420,20 +4449,26 @@ impl eframe::App for PlanoraApp {
         {
             tab.state.move_dialog = Some(dialog);
         }
+        if let Some(mut dialog) = tab.state.align_dialog.take()
+            && dialog.show(&ctx, &mut tab.state)
+            && tab.state.align_dialog.is_none()
+        {
+            tab.state.align_dialog = Some(dialog);
+        }
         // Ohne Fenster (auch wenn ein anderer Befehl es ohne `finish` schloss) zeigt die
         // Ansicht das bearbeitete Feature wieder und keine Fangpunkte mehr.
         if tab.ucs_dialog.is_none() {
             tab.state.ucs_grip = None;
         }
-        if tab.state.move_dialog.is_none() {
+        if !tab.state.moving_window_open() {
             tab.state.move_preview = None;
         }
-        if tab.ucs_dialog.is_none() && tab.state.move_dialog.is_none() {
+        if tab.ucs_dialog.is_none() && !tab.state.moving_window_open() {
             tab.state.snap_pick = None;
         }
         if tab.construct_dialog.is_none()
             && tab.ucs_dialog.is_none()
-            && tab.state.move_dialog.is_none()
+            && !tab.state.moving_window_open()
         {
             tab.state.construct_editing = None;
         }
@@ -4450,7 +4485,7 @@ impl eframe::App for PlanoraApp {
         // erst danach).
         if tab.construct_dialog.is_none()
             && tab.ucs_dialog.is_none()
-            && tab.state.move_dialog.is_none()
+            && !tab.state.moving_window_open()
             && tab.dxf_dialog.is_none()
             && tab.svg_dialog.is_none()
             && tab.canvas_dialog.is_none()

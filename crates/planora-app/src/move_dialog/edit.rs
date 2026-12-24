@@ -12,20 +12,16 @@ use super::{
 };
 use crate::formula_field::stored_text;
 use crate::msg::Msg;
-use crate::plane_dialog::{is_later, solids};
+use crate::plane_dialog::solids;
 use crate::state::AppState;
+use crate::step_edit::{StepEdit, any_later};
 
 /// Der bearbeitete Schritt, wie er beim Öffnen war.
 #[derive(Clone, Debug)]
 pub(super) struct Editing {
-    pub(super) id: FeatureId,
-    pub(super) name: String,
-    /// Stand des Schritts: Hat er sich inzwischen geändert, wird nicht übernommen.
-    pub(super) version: u64,
+    pub(super) step: StepEdit,
     /// Gespeicherte freie Bewegung und ihre Matrix. Kommt nichts dazu, gilt wieder genau sie.
     pub(super) free: Option<(Motion, DMat4)>,
-    /// Ausdrücklich gewählte Körper; ihre gemerkte Kennung zählt nicht mehr.
-    pub(super) repicked: Vec<BodyRef>,
 }
 
 impl MoveDialog {
@@ -51,11 +47,8 @@ impl MoveDialog {
         let mut d = MoveDialog::empty(MoveMemory::default());
         d.bodies = bodies;
         d.editing = Some(Editing {
-            id,
-            name: f.name.clone(),
-            version: f.version(),
+            step: StepEdit::new(f),
             free: None,
-            repicked: Vec::new(),
         });
         d.load_motion(state, motion, f.formulas());
         d.triad = d.fresh_triad();
@@ -140,7 +133,7 @@ impl MoveDialog {
 
     /// Der bearbeitete Schritt (`None` beim Anlegen).
     pub fn editing(&self) -> Option<FeatureId> {
-        self.editing.as_ref().map(|e| e.id)
+        self.editing.as_ref().map(|e| e.step.id)
     }
 
     /// Lage, zu der die Felder der freien Verschiebung dazukommen: beim Bearbeiten die gespeicherte
@@ -155,22 +148,14 @@ impl MoveDialog {
 
     /// Beim Bearbeiten zählt nur, was im Verlauf vor dem Schritt steht.
     pub(super) fn check_earlier(&self, state: &AppState, motion: Motion) -> Result<(), Msg> {
-        let deps = motion.dependencies();
-        if deps.iter().any(|id| is_later(state, self.editing(), *id)) {
+        if any_later(state, self.step(), &motion.dependencies()) {
             return Err(crate::msg!("move-later-geometry"));
         }
         Ok(())
     }
 
-    /// Meint der Bezug `body` keinen Körper mehr? Beim Bearbeiten auch dann, wenn an seinem Platz
-    /// inzwischen ein anderer liegt als bei der letzten Berechnung des Schritts.
-    pub(super) fn body_lost(&self, state: &AppState, body: BodyRef) -> bool {
-        let other = |e: &Editing| {
-            let doc = &state.document;
-            let known = doc.remembered_body_key(e.id, body);
-            !e.repicked.contains(&body) && known.is_some_and(|k| k != doc.body_key(body))
-        };
-        state.body_index(body).is_none() || self.editing.as_ref().is_some_and(other)
+    pub(super) fn step(&self) -> Option<&StepEdit> {
+        self.editing.as_ref().map(|e| &e.step)
     }
 
     /// Das erste gefüllte Bezugsfeld des Typs, dessen Bezug sich nicht (mehr) bestimmen lässt, und
@@ -208,35 +193,20 @@ impl MoveDialog {
 
     /// Ergäbe „OK“ beim Bearbeiten genau den Schritt, den es schon gibt?
     pub(super) fn unchanged(&self, state: &AppState) -> bool {
-        let Some(e) = &self.editing else {
-            return false;
-        };
-        let doc = &state.document;
-        let renewed = |b: &BodyRef| {
-            let known = doc.remembered_body_key(e.id, *b);
-            known.is_some_and(|k| k != doc.body_key(*b))
-        };
-        let (Some(f), Ok((motion, formulas))) = (doc.feature(e.id), self.motion(state)) else {
+        let (Some(step), Ok((motion, formulas))) = (self.step(), self.motion(state)) else {
             return false;
         };
         let bodies = self.bodies.clone();
-        !self.bodies.iter().any(renewed)
-            && formulas == *f.formulas()
-            && doc
-                .edited_move_kind(e.id, BodyMove { bodies, motion })
-                .is_ok_and(|kind| kind == f.kind)
+        step.unchanged(state, BodyMove { bodies, motion }, &formulas)
     }
 
+    /// „OK“ beim Bearbeiten.
     pub(super) fn ok_edit(
         &mut self,
         state: &mut AppState,
-        editing: &Editing,
+        mut step: StepEdit,
     ) -> Result<Vec<BodyRef>, Msg> {
-        let id = editing.id;
-        let current = state.document.feature(id).map(|f| f.version());
-        if current != Some(editing.version) {
-            return Err(crate::msg!("move-edit-stale"));
-        }
+        step.check_version(state)?;
         if self.bodies.is_empty() {
             return Err(crate::msg!("move-error-no-body"));
         }
@@ -247,18 +217,12 @@ impl MoveDialog {
             }
             let (motion, formulas) = self.motion(state)?;
             let bodies = self.bodies.clone();
-            let new = BodyMove { bodies, motion };
-            if let Err(e) = state.update_move(id, new, formulas, &editing.repicked) {
-                // Das Zurückholen gibt jedem Schritt einen neuen Stand; der Inhalt ist der alte.
-                if let (Some(own), Some(f)) = (&mut self.editing, state.document.feature(id)) {
-                    own.version = f.version();
-                }
-                return Err(Msg::Raw(e));
+            let result = step.apply(state, BodyMove { bodies, motion }, formulas);
+            if let Some(own) = &mut self.editing {
+                own.step = step.clone();
             }
+            result?;
         }
-        // Übernommen: Der Marker der Bearbeitung kehrt zurück.
-        state.end_edit_of(id);
-        let result = |index| BodyRef { feature: id, index };
-        Ok((0..self.bodies.len()).map(result).collect())
+        Ok(step.finish(state, self.bodies.len()))
     }
 }

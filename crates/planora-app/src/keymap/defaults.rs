@@ -236,6 +236,8 @@ action_table! {
     /// Fusion „Verschieben/Kopieren“ im Modell (M).
     /// In der Skizze gilt [`Action::SketchMoveCopy`].
     MoveCopy, "modell.verschieben", "action-move-copy", Model, [key(Key::M)];
+    /// Fusion „Ausrichten“ (TP 9), ohne Taste wie dort.
+    Align, "modell.ausrichten", "action-align", Model, [];
     /// Merkt sich die gewählten Körper. In der Skizze gilt [`Action::SketchCopy`].
     BodyCopy, "modell.kopieren", "action-body-copy", Model, [ctrl(Key::C)];
     /// Fügt die gemerkten Körper als Kopien ein. In der Skizze gilt [`Action::SketchPaste`].
