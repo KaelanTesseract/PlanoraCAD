@@ -752,6 +752,22 @@ pub fn shell_entry() -> (String, IconSource) {
     )
 }
 
+/// Eintrag „Fläche versetzen“ für das Menü.
+pub fn offset_face_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-offset-face"),
+        IconSource::Feature(FeatureIcon::OffsetFaces),
+    )
+}
+
+/// Eintrag „Fläche ersetzen“ für das Menü.
+pub fn replace_face_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-replace-face"),
+        IconSource::Feature(FeatureIcon::ReplaceFaces),
+    )
+}
+
 /// Zeichnet das Symbol eines Features in `rect`.
 pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, color: Color32) {
     match icon {

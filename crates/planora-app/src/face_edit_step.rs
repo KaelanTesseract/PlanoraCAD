@@ -1,0 +1,227 @@
+//! Die Schritte „Fläche versetzen“ und „Fläche ersetzen“ am Dokument der App (TP 13 Etappe 2):
+//! anlegen, bearbeiten und für die Vorschau auf einer Kopie rechnen; dazu der gemeinsame Ablauf
+//! ihrer Fenster ([`FaceWindow`]).
+
+use crate::dialog::{Dialog, DialogSize};
+use crate::extrude_dialog::ExtrudeForm;
+use crate::msg::Msg;
+use crate::operation_ui;
+use crate::profile_pick_ui;
+use crate::shell_step::kind_on_copy;
+use crate::state::{AppState, EditOutcome};
+use planora_feature::{Document, FeatureError, FeatureId, FeatureKind, Formulas};
+use planora_i18n::tr;
+
+/// Eingaben eines Schritts samt Formeln. `kind` ist [`FeatureKind::OffsetFaces`] oder
+/// [`FeatureKind::ReplaceFaces`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct FaceStep {
+    pub kind: FeatureKind,
+    pub formulas: Formulas,
+}
+
+impl AppState {
+    /// Warum sich gerade keine Fläche ändern lässt (`None`: es geht).
+    pub fn face_edit_blocked(&self) -> Option<String> {
+        self.shell_blocked()
+    }
+
+    /// Legt den Schritt an: ein Rückgängig-Schritt, die Körper behalten Platz und Namen. Lässt er
+    /// sich nicht rechnen, bleibt das Dokument unverändert.
+    pub fn add_face_step(&mut self, step: FaceStep) -> Result<FeatureId, String> {
+        self.try_close_sketch()?;
+        let id = self.add_checked_with(&step.kind.label(), step.kind, step.formulas)?;
+        self.set_hover(None);
+        self.refresh_with(None, false);
+        Ok(id)
+    }
+
+    /// Übernimmt den bearbeiteten Schritt `id` (ein Rückgängig-Schritt).
+    pub fn apply_face_step_edit(
+        &mut self,
+        id: FeatureId,
+        step: FaceStep,
+    ) -> Result<EditOutcome, String> {
+        let same =
+            |a: &FeatureKind| std::mem::discriminant(a) == std::mem::discriminant(&step.kind);
+        if !self.document.feature(id).is_some_and(|f| same(&f.kind)) {
+            return self.fail(FeatureError::UnknownFeature.to_string());
+        }
+        self.end_sketch_for(None)?;
+        self.edit_marker_behind(id);
+        self.apply_kind_edit(id, step.kind, step.formulas, &[])
+    }
+}
+
+/// Rechnet den Schritt auf einer Kopie des Dokuments wie das Übernehmen; dieselben Meldungen.
+pub fn face_step_on_copy(
+    doc: &Document,
+    step: &FaceStep,
+    editing: Option<FeatureId>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(Document, FeatureId), String> {
+    kind_on_copy(doc, &step.kind, &step.formulas, editing, cancelled)
+}
+
+/// Der Schritt, den ein Fenster bearbeitet, mit seinem Stand beim Öffnen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Editing {
+    pub id: FeatureId,
+    pub name: String,
+    pub version: u64,
+}
+
+impl Editing {
+    pub fn of(state: &AppState, id: FeatureId) -> Option<Editing> {
+        let f = state.document.feature(id)?;
+        Some(Editing {
+            id,
+            name: f.name.clone(),
+            version: f.version(),
+        })
+    }
+}
+
+/// Was die Fenster „Fläche versetzen“ und „Fläche ersetzen“ unterscheidet; Ablauf, Vorschau und
+/// Übernehmen sind gleich ([`show`], [`run`]).
+pub trait FaceWindow {
+    /// Schlüssel zum Andocken, zugleich Kennung des Fensters.
+    const KEY: &'static str;
+
+    fn editing(&self) -> Option<&Editing>;
+    fn own_title(&self) -> String;
+    fn error_slot(&mut self) -> &mut Option<Msg>;
+    /// Die Eingaben als Schritt; sonst, was noch fehlt oder nicht stimmt.
+    fn step(&self, state: &AppState) -> Result<FaceStep, Msg>;
+    /// Holt Klicks und Züge am Griff ab.
+    fn take_input(&mut self, state: &mut AppState);
+    /// Meldet Wahlmodus, Hervorhebung und Griff bei der Ansicht an.
+    fn publish(&mut self, state: &mut AppState);
+    fn rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        state: &AppState,
+        errors: &mut Vec<String>,
+        field_enter: &mut bool,
+    );
+}
+
+pub fn title(f: &impl FaceWindow) -> String {
+    match f.editing() {
+        Some(e) => tr!("edit-title", name = &e.name),
+        None => f.own_title(),
+    }
+}
+
+/// Hält die Vorschau zu den Eingaben; ohne gültige Eingaben gibt es keine.
+pub fn sync_preview(f: &impl FaceWindow, state: &mut AppState) {
+    let mut pv = state.extrude_preview.take().unwrap_or_default();
+    match f.step(state) {
+        Ok(step) => {
+            pv.request(state, step, f.editing().map(|e| e.id));
+        }
+        Err(_) => pv.clear(),
+    }
+    let dragging = state.extrude_grip.as_ref().is_some_and(|g| g.dragging());
+    pv.tick(state, dragging);
+    state.extrude_preview = Some(pv);
+}
+
+/// Legt an bzw. übernimmt; `true` bei Erfolg, sonst steht der Grund im Fenster.
+pub fn run(f: &mut impl FaceWindow, state: &mut AppState) -> bool {
+    state.message = None;
+    let step = match f.step(state) {
+        Ok(s) => s,
+        Err(e) => {
+            state.message = Some(e.text());
+            *f.error_slot() = Some(e);
+            return false;
+        }
+    };
+    let editing = f.editing().map(|e| (e.id, e.version));
+    profile_pick_ui::finish_run(
+        state,
+        step,
+        f.error_slot(),
+        editing,
+        Vec::new(),
+        |st, step| st.add_face_step(step).map(|_| ()),
+        |st, step, id, _| st.apply_face_step_edit(id, step).map(|_| ()),
+    )
+}
+
+/// Zeigt das Fenster; `true`, solange es offen bleiben soll.
+pub fn show<F: FaceWindow>(f: &mut F, ctx: &egui::Context, state: &mut AppState) -> bool {
+    let editing = f.editing().map(|e| e.id);
+    if editing.is_some_and(|id| state.document.feature(id).is_none()) {
+        ExtrudeForm::finish(state);
+        return false;
+    }
+    // Hat Esc in diesem Bild nur einen Zug am Griff abgebrochen, bleibt das Fenster offen.
+    let esc_taken = state.extrude_grip.as_ref().is_some_and(|g| g.esc_taken());
+    f.take_input(state);
+    let mut open = true;
+    let (mut run_now, mut cancel, mut ready) = (false, false, false);
+    let mut errors: Vec<String> = Vec::new();
+    let mut field_enter = false;
+    let st: &AppState = state;
+    Dialog::new(title(f), DialogSize::Normal)
+        .dock_key(F::KEY)
+        .id(egui::Id::unique(F::KEY))
+        .open(&mut open)
+        .show(ctx, |ui| {
+            // Abgedockt läuft der Inhalt mehrmals je Bild: neu sammeln.
+            errors.clear();
+            field_enter = false;
+            egui::Grid::new((F::KEY, "grid"))
+                .num_columns(2)
+                .spacing([8.0, 6.0])
+                .show(ui, |ui| f.rows(ui, st, &mut errors, &mut field_enter));
+            let width = ui.available_width();
+            let check = f.step(st);
+            ready = operation_ui::notes(
+                ui,
+                width,
+                operation_ui::Notes {
+                    field_errors: &errors,
+                    inputs: check.as_ref().map(|_| ()),
+                    problem: None,
+                    own: f.error_slot().as_ref(),
+                    preview: st.extrude_preview.as_ref().and_then(|p| p.error()),
+                },
+            );
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let label = if editing.is_some() {
+                    tr!("tree-apply")
+                } else {
+                    tr!("create-create")
+                };
+                run_now |= ui.add_enabled(ready, egui::Button::new(label)).clicked();
+                cancel |= ui.button(tr!("common-cancel")).clicked();
+            });
+            let (enter, esc) = crate::surface_project_dialog::keys(ui, ready);
+            run_now |= enter || (field_enter && ready);
+            cancel |= esc && !esc_taken;
+        });
+    f.publish(state);
+    let was_busy = crate::extrude_preview::busy(state);
+    sync_preview(f, state);
+    crate::extrude_preview::request_frames(ctx, state, was_busy);
+    if run_now {
+        let done = run(f, state);
+        if done {
+            ExtrudeForm::finish(state);
+        }
+        return !done;
+    }
+    let stays = open && !cancel;
+    if !stays {
+        ExtrudeForm::finish(state);
+        // Abbrechen beim Bearbeiten: Der Marker kehrt zurück.
+        if let Some(id) = editing {
+            state.end_edit_of(id);
+        }
+    }
+    stays
+}

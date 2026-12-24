@@ -212,7 +212,7 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
                 state.blend_blocked().map_or(Ok(()), Err)
             }
         }
-        Action::Shell => {
+        Action::Shell | Action::OffsetFace | Action::ReplaceFace => {
             if read_only {
                 old()
             } else {
@@ -364,6 +364,8 @@ fn icon_of(a: Action) -> Option<IconSource> {
         A::Fillet => Some(IconSource::Feature(FeatureIcon::Blend)),
         A::Chamfer => Some(IconSource::Feature(FeatureIcon::Chamfer)),
         A::Shell => Some(IconSource::Feature(FeatureIcon::Shell)),
+        A::OffsetFace => Some(IconSource::Feature(FeatureIcon::OffsetFaces)),
+        A::ReplaceFace => Some(IconSource::Feature(FeatureIcon::ReplaceFaces)),
         A::CreateBox => Some(crate::icons::body_icon(BodyKind::Box)),
         A::CreateCylinder => Some(crate::icons::body_icon(BodyKind::Cylinder)),
         A::CreateSphere => Some(crate::icons::body_icon(BodyKind::Sphere)),

@@ -219,6 +219,10 @@ action_table! {
     Chamfer, "modell.fase", "action-chamfer", Model, [];
     /// Fusion „Schale“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
     Shell, "modell.schale", "action-shell", Model, [];
+    /// Fusion „Fläche versetzen“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
+    OffsetFace, "modell.flaeche_versetzen", "action-offset-face", Model, [];
+    /// Fusion „Fläche ersetzen“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
+    ReplaceFace, "modell.flaeche_ersetzen", "action-replace-face", Model, [];
     /// Boolesche Operation „Vereinigen“ (Fenster wie im Menü).
     BooleanUnion, "modell.vereinigen", "action-boolean-union", Model, [];
     /// Boolesche Operation „Abziehen“.
@@ -650,6 +654,8 @@ impl Action {
                 | Action::Fillet
                 | Action::Chamfer
                 | Action::Shell
+                | Action::OffsetFace
+                | Action::ReplaceFace
                 | Action::CreateSketch
                 | Action::CreateBox
                 | Action::CreateCylinder

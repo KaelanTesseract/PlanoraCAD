@@ -338,6 +338,20 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 }
             }
         }
+        Action::OffsetFace | Action::ReplaceFace => {
+            let state = &mut ws.active_tab_mut().state;
+            match state.face_edit_blocked() {
+                Some(why) => hint(state, &why),
+                None => {
+                    if a == Action::OffsetFace {
+                        timed("Create offset face", || app::open_offset_face(ws));
+                    } else {
+                        timed("Create replace face", || app::open_replace_face(ws));
+                    }
+                    track(ws, a);
+                }
+            }
+        }
         Action::Shell => {
             let state = &mut ws.active_tab_mut().state;
             match state.shell_blocked() {
@@ -1008,6 +1022,8 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
         ),
         Action::Fillet | Action::Chamfer => tab.blend_dialog.is_some(),
         Action::Shell => matches!(tab.dialog, Some(CreateDialog::Shell(_))),
+        Action::OffsetFace => matches!(tab.dialog, Some(CreateDialog::OffsetFace(_))),
+        Action::ReplaceFace => matches!(tab.dialog, Some(CreateDialog::ReplaceFace(_))),
         Action::CreateBox => matches!(tab.dialog, Some(CreateDialog::Box { .. })),
         Action::CreateCylinder => matches!(tab.dialog, Some(CreateDialog::Cylinder { .. })),
         Action::CreateSphere => matches!(tab.dialog, Some(CreateDialog::Sphere { .. })),
@@ -1088,6 +1104,8 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
         Action::RevolveSketch => matches!(kind, FeatureKind::Revolve { .. }),
         Action::Fillet | Action::Chamfer => matches!(kind, FeatureKind::Verrunden { .. }),
         Action::Shell => matches!(kind, FeatureKind::Shell(_)),
+        Action::OffsetFace => matches!(kind, FeatureKind::OffsetFaces(_)),
+        Action::ReplaceFace => matches!(kind, FeatureKind::ReplaceFaces(_)),
         Action::CreateBox => matches!(kind, FeatureKind::Box { .. }),
         Action::CreateCylinder => matches!(kind, FeatureKind::Cylinder { .. }),
         Action::CreateSphere => matches!(kind, FeatureKind::Sphere { .. }),

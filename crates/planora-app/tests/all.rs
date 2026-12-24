@@ -352,6 +352,8 @@ mod nonmanifold_app;
 mod nurbs_app;
 #[path = "object_visibility.rs"]
 mod object_visibility;
+#[path = "offset_face_dialog.rs"]
+mod offset_face_dialog;
 #[path = "open_sketch_strokes.rs"]
 mod open_sketch_strokes;
 #[path = "pane_camera_param.rs"]
@@ -456,6 +458,8 @@ mod projects_window_ui;
 mod properties_dialog;
 #[path = "redefine.rs"]
 mod redefine;
+#[path = "replace_face_dialog.rs"]
+mod replace_face_dialog;
 #[path = "reports_english.rs"]
 mod reports_english;
 #[path = "revolve_dialog.rs"]

@@ -4,226 +4,35 @@
 
 mod common;
 
-use eframe::App as _;
-use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, vec2};
-use planora_app::app::PlanoraApp;
+use common::window_rig::*;
+use egui::Key;
 use planora_app::command_box;
 use planora_app::command_catalog::availability;
 use planora_app::commands;
 use planora_app::create_dialog::CreateDialog;
 use planora_app::keymap::{Action, Area};
-use planora_app::plane_dialog::PlaneClick;
 use planora_app::shell_dialog::ShellForm;
 use planora_app::state::*;
-use planora_app::workspace::*;
-use planora_app::{fonts, theme};
 use planora_feature::{
     BodyRef, FeatureId, FeatureKind, FeatureStatus, FieldKey, ShellDirection, ShellKind, ShellSpec,
     SketchPlane, StandardPlane,
 };
 use planora_i18n::{english, with_lang};
-use planora_kernel::{Face, Id};
 use planora_math::{DVec2, DVec3};
-use planora_project::config::Config;
-use planora_project::library::Library;
 use planora_render::{FaceRef, Pick};
 
-const SIZE: Vec2 = vec2(1920.0, 1080.0);
-const NONE: Modifiers = Modifiers::NONE;
 const TITLE: &str = "Schale";
 
 // ---- Hilfen ---------------------------------------------------------------------------------
 
-#[derive(Clone, Debug)]
-struct Seen {
-    text: String,
-    rect: Rect,
+/// Was nur das Fenster „Schale“ angeht.
+trait ShellRig {
+    fn form(&mut self) -> &mut ShellForm;
+    fn open(&mut self) -> Vec<Seen>;
+    fn shell(&mut self) -> (FeatureId, ShellSpec);
 }
 
-fn walk(shape: &egui::epaint::Shape, out: &mut Vec<Seen>) {
-    match shape {
-        egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-        egui::epaint::Shape::Text(t) => out.push(Seen {
-            text: t.galley.text().to_string(),
-            rect: Rect::from_min_size(t.pos, t.galley.size()),
-        }),
-        _ => {}
-    }
-}
-
-/// Die Bezeichnung `text` (ganz links; gleichnamige Werte in Auswahllisten stehen rechts).
-fn label_of(seen: &[Seen], text: &str) -> Rect {
-    seen.iter()
-        .filter(|s| s.text == text)
-        .min_by(|a, b| {
-            a.rect
-                .left()
-                .total_cmp(&b.rect.left())
-                .then(a.rect.top().total_cmp(&b.rect.top()))
-        })
-        .unwrap_or_else(|| panic!("„{text}“ fehlt: {}", all(seen)))
-        .rect
-}
-
-fn has(seen: &[Seen], text: &str) -> bool {
-    seen.iter().any(|s| s.text == text)
-}
-
-fn all(seen: &[Seen]) -> String {
-    seen.iter()
-        .map(|s| s.text.as_str())
-        .collect::<Vec<_>>()
-        .join(" | ")
-}
-
-fn key(k: Key, modifiers: Modifiers) -> Event {
-    Event::Key {
-        key: k,
-        physical_key: Some(k),
-        pressed: true,
-        repeat: false,
-        modifiers,
-    }
-}
-
-fn button(p: Pos2, pressed: bool) -> Event {
-    Event::PointerButton {
-        pos: p,
-        button: PointerButton::Primary,
-        pressed,
-        modifiers: NONE,
-    }
-}
-
-fn ws() -> Workspace {
-    let root = common::temp_root("planora-shell-dialog");
-    Workspace::new(Some(Library::open(&root).unwrap()), Config::default())
-}
-
-struct Rig {
-    ctx: egui::Context,
-    app: PlanoraApp,
-    time: f64,
-    /// Wann die App nach dem letzten Bild wieder zeichnen will.
-    repaint: std::time::Duration,
-}
-
-impl Rig {
-    fn new(w: Workspace) -> Rig {
-        let ctx = egui::Context::default();
-        ctx.set_fonts(fonts::definitions());
-        theme::apply(&ctx, true);
-        PlanoraApp::setup_context(&ctx);
-        let mut rig = Rig {
-            ctx,
-            app: PlanoraApp::for_tests(w),
-            time: 0.0,
-            repaint: std::time::Duration::MAX,
-        };
-        rig.settle();
-        rig
-    }
-
-    fn tab(&mut self) -> &mut DocTab {
-        self.app.ws_mut().active_tab_mut()
-    }
-
-    fn st(&mut self) -> &mut AppState {
-        &mut self.tab().state
-    }
-
-    fn frame(&mut self, events: Vec<Event>) -> Vec<Seen> {
-        self.time += 1.0 / 60.0;
-        let raw = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
-            time: Some(self.time),
-            events,
-            ..Default::default()
-        };
-        let mut f = eframe::Frame::_new_kittest();
-        let app = &mut self.app;
-        let out = self.ctx.run_ui(raw, |ui| app.ui(ui, &mut f));
-        let mut seen = Vec::new();
-        for c in &out.shapes {
-            walk(&c.shape, &mut seen);
-        }
-        self.repaint = out
-            .viewport_output
-            .get(&egui::ViewportId::ROOT)
-            .map_or(std::time::Duration::MAX, |v| v.repaint_delay);
-        out.drop_without_applying_deltas();
-        seen
-    }
-
-    fn settle(&mut self) -> Vec<Seen> {
-        self.frame(vec![]);
-        self.frame(vec![]);
-        self.frame(vec![])
-    }
-
-    fn press(&mut self, k: Key) {
-        self.frame(vec![key(k, NONE)]);
-        self.settle();
-    }
-
-    fn click(&mut self, p: Pos2) {
-        self.frame(vec![Event::PointerMoved(p)]);
-        self.frame(vec![button(p, true)]);
-        self.frame(vec![button(p, false)]);
-        self.frame(vec![]);
-    }
-
-    /// Der Text `text` unter dem Fenstertitel `title` (der zuletzt gezeichnete, also oben
-    /// liegende, etwa im Aufklappmenü).
-    fn in_window(&mut self, title: &str, text: &str) -> Option<Rect> {
-        let seen = self.settle();
-        let t = seen.iter().find(|s| s.text == title)?.rect;
-        seen.iter()
-            .rfind(|s| s.text == text && s.rect.top() > t.top() - 1.0)
-            .map(|s| s.rect)
-    }
-
-    fn click_text(&mut self, title: &str, text: &str) {
-        let r = self
-            .in_window(title, text)
-            .unwrap_or_else(|| panic!("„{text}“ fehlt in „{title}“: {}", all(&self.settle())));
-        self.click(r.center());
-    }
-
-    /// Wählt in der Auswahlliste, die gerade `current` zeigt, den Eintrag `choice`.
-    fn choose(&mut self, title: &str, current: &str, choice: &str) {
-        self.click_text(title, current);
-        self.click_text(title, choice);
-        self.settle();
-    }
-
-    /// Tippt `text` Zeichen für Zeichen (ein Zeichen je Bild) in das Feld rechts neben der
-    /// Bezeichnung `label` (alles ersetzt), ohne Enter.
-    fn type_beside(&mut self, title: &str, label: &str, text: &str) {
-        let seen = self.settle();
-        let t = seen.iter().find(|s| s.text == title).expect("Fenster").rect;
-        let below: Vec<Seen> = seen
-            .iter()
-            .filter(|s| s.rect.top() > t.top())
-            .cloned()
-            .collect();
-        let l = label_of(&below, label);
-        let field = seen
-            .iter()
-            .filter(|s| {
-                s.rect.left() > l.right() + 2.0 && (s.rect.center().y - l.center().y).abs() < 6.0
-            })
-            .min_by(|a, b| a.rect.left().total_cmp(&b.rect.left()))
-            .unwrap_or_else(|| panic!("kein Feld neben „{label}“"))
-            .rect;
-        self.click(field.center());
-        self.frame(vec![key(Key::A, Modifiers::COMMAND)]);
-        for c in text.chars() {
-            self.frame(vec![Event::Text(c.to_string())]);
-        }
-        self.frame(vec![]);
-    }
-
+impl ShellRig for Rig {
     fn form(&mut self) -> &mut ShellForm {
         match self.tab().dialog.as_mut() {
             Some(CreateDialog::Shell(f)) => f,
@@ -234,20 +43,6 @@ impl Rig {
     fn open(&mut self) -> Vec<Seen> {
         commands::run_action_from(self.app.ws_mut(), Action::Shell, commands::Origin::Menu);
         self.settle()
-    }
-
-    /// Klick auf die Fläche `face` des Körpers `body` in der Ansicht.
-    fn pick(&mut self, body: usize, face: Id<Face>) {
-        let at = Pick::Face(FaceRef { body, face });
-        let wahl = self.st().plane_pick.as_mut().expect("kein Wahlmodus");
-        wahl.clicked = Some(PlaneClick::View(at));
-        self.settle();
-    }
-
-    /// Wahl eines ganzen Körpers im Browser.
-    fn pick_body(&mut self, body: usize) {
-        self.st().select_single_body(Some(body));
-        self.settle();
     }
 
     /// Die letzte Schale im Dokument.
@@ -263,42 +58,11 @@ impl Rig {
     }
 }
 
-/// Quader 40×30×20 mit der Ecke in `origin`.
-fn quader(s: &mut AppState, name: &str, origin: DVec3) -> BodyRef {
-    let kind = FeatureKind::Box {
-        size: DVec3::new(40.0, 30.0, 20.0),
-        origin,
-    };
-    let feature = s.document.add_feature(name, kind).unwrap();
-    s.refresh();
-    BodyRef { feature, index: 0 }
-}
-
-/// Die Fläche des Körpers `body` mit der Außennormale `n` (Quader).
-fn face(s: &AppState, body: usize, n: DVec3) -> Id<Face> {
-    let solid = &s.bodies[body].solid;
-    let hit = solid.faces.iter().find(|(_, f)| {
-        let v = f.surface.normal(0.0, 0.0) * if f.same_sense { 1.0 } else { -1.0 };
-        v.dot(n) > 0.999
-    });
-    hit.expect("Fläche").0
-}
-
 /// Offenes Fenster mit einem Quader ohne Vorauswahl.
 fn open_rig() -> (Rig, BodyRef) {
-    let mut w = ws();
-    let b = quader(&mut w.active_tab_mut().state, "Quader 1", DVec3::ZERO);
-    w.active_tab_mut().state.set_selection(None);
-    w.active_tab_mut().state.selected_body = None;
-    w.observe_history(false);
-    let mut rig = Rig::new(w);
+    let (mut rig, b) = box_rig();
     rig.open();
     (rig, b)
-}
-
-/// Wie viele Flächen die Ansicht als gewählt hervorhebt.
-fn marked(rig: &mut Rig) -> usize {
-    rig.st().dialog_marks.len()
 }
 
 // ---- Tests ----------------------------------------------------------------------------------
@@ -702,26 +466,6 @@ fn error_shows_in_window() {
 }
 
 /// Wartet, bis die Vorschau im Hintergrund fertig ist.
-fn wait_ready(rig: &mut Rig) {
-    let start = std::time::Instant::now();
-    loop {
-        rig.settle();
-        let busy = rig.st().extrude_preview.as_ref().is_some_and(|p| p.busy());
-        if !busy {
-            return;
-        }
-        assert!(start.elapsed().as_secs() < 60, "Vorschau hängt");
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-}
-
-// ---- Ein Befehl zur Zeit (Gesamtprüfung) ------------------------------------------------------
-
-fn run_action(rig: &mut Rig, a: Action) {
-    commands::run_action_from(rig.app.ws_mut(), a, commands::Origin::Menu);
-    rig.settle();
-}
-
 #[test]
 fn shell_closes_an_open_fillet() {
     let (mut rig, _) = open_rig();

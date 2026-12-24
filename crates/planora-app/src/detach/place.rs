@@ -29,6 +29,8 @@ pub const DIALOG_KEYS: &[&str] = &[
     "fillet",
     "chamfer",
     "shell",
+    "offset_face",
+    "replace_face",
     // Bearbeiten eines Features (`feature_dialog`), je Art; eigene Plätze, weil das Fenster
     // „Bearbeiten“ neben dem Erzeugen-Fenster derselben Art offen sein kann
     "edit_box",

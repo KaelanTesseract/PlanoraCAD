@@ -1,6 +1,9 @@
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::ExtrudeForm;
+use crate::face_edit_step;
 use crate::formula_field::{FormulaField, names_hint, resolve_kept, value_field_text};
+use crate::offset_face_dialog::OffsetFaceForm;
+use crate::replace_face_dialog::ReplaceFaceForm;
 use crate::revolve_dialog::RevolveForm;
 use crate::shell_dialog::ShellForm;
 use crate::sketch_view::format_length;
@@ -17,8 +20,16 @@ pub const DEFAULT_SKETCH_HEIGHT: f64 = 10.0;
 
 /// Feste Namen aller Erzeugen-Fenster (für das Aufräumen der eingegebenen Texte); sie hängen
 /// nicht von der Sprache ab, damit ein Wechsel der Sprache bei offenem Fenster nichts verliert.
-const KEYS: [&str; 7] = [
-    "box", "cylinder", "sphere", "cone", "extrude", "revolve", "shell",
+const KEYS: [&str; 9] = [
+    "box",
+    "cylinder",
+    "sphere",
+    "cone",
+    "extrude",
+    "revolve",
+    "shell",
+    "offset_face",
+    "replace_face",
 ];
 
 /// Kennung der eingegebenen Texte eines Erzeugen-Fensters im egui-Speicher: je Fenster und
@@ -80,6 +91,10 @@ pub enum CreateDialog {
     Revolve(Box<RevolveForm>),
     /// Das Fenster „Schale“ (TP 13).
     Shell(Box<ShellForm>),
+    /// Das Fenster „Fläche versetzen“ (TP 13 Etappe 2).
+    OffsetFace(Box<OffsetFaceForm>),
+    /// Das Fenster „Fläche ersetzen“ (TP 13 Etappe 2).
+    ReplaceFace(Box<ReplaceFaceForm>),
 }
 
 /// Linien der Skizze, die als Drehachse taugen: Konstruktionslinien zuerst, dann die übrigen,
@@ -200,7 +215,11 @@ impl CreateDialog {
     pub fn picks_in_view(&self) -> bool {
         matches!(
             self,
-            CreateDialog::Extrude(_) | CreateDialog::Revolve(_) | CreateDialog::Shell(_)
+            CreateDialog::Extrude(_)
+                | CreateDialog::Revolve(_)
+                | CreateDialog::Shell(_)
+                | CreateDialog::OffsetFace(_)
+                | CreateDialog::ReplaceFace(_)
         ) || self.profile_choice().is_some()
     }
 
@@ -213,6 +232,8 @@ impl CreateDialog {
             CreateDialog::ExtrudeSketch { .. } | CreateDialog::Extrude(_) => tr!("extrude-title"),
             CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_) => tr!("revolve-title"),
             CreateDialog::Shell(f) => f.title(),
+            CreateDialog::OffsetFace(f) => face_edit_step::title(f.as_ref()),
+            CreateDialog::ReplaceFace(f) => face_edit_step::title(f.as_ref()),
         }
     }
 
@@ -226,6 +247,8 @@ impl CreateDialog {
             CreateDialog::ExtrudeSketch { .. } | CreateDialog::Extrude(_) => KEYS[4],
             CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_) => KEYS[5],
             CreateDialog::Shell(_) => KEYS[6],
+            CreateDialog::OffsetFace(_) => KEYS[7],
+            CreateDialog::ReplaceFace(_) => KEYS[8],
         }
     }
 
@@ -254,7 +277,9 @@ impl CreateDialog {
             CreateDialog::Extrude(f) => f.legacy_fields(),
             CreateDialog::RevolveSketch { .. }
             | CreateDialog::Revolve(_)
-            | CreateDialog::Shell(_) => Vec::new(),
+            | CreateDialog::Shell(_)
+            | CreateDialog::OffsetFace(_)
+            | CreateDialog::ReplaceFace(_) => Vec::new(),
         }
     }
 
@@ -337,6 +362,12 @@ impl CreateDialog {
         if let CreateDialog::Shell(f) = self {
             return f.show(ctx, state);
         }
+        if let CreateDialog::OffsetFace(f) = self {
+            return face_edit_step::show(f.as_mut(), ctx, state);
+        }
+        if let CreateDialog::ReplaceFace(f) = self {
+            return face_edit_step::show(f.as_mut(), ctx, state);
+        }
         let mut open = true;
         let mut create = false;
         let mut cancel = false;
@@ -367,7 +398,9 @@ impl CreateDialog {
                     | CreateDialog::Extrude(_)
                     | CreateDialog::RevolveSketch { .. }
                     | CreateDialog::Revolve(_)
-                    | CreateDialog::Shell(_) => {}
+                    | CreateDialog::Shell(_)
+                    | CreateDialog::OffsetFace(_)
+                    | CreateDialog::ReplaceFace(_) => {}
                 }
                 // Formelfelder; Meldungen stehen gesammelt unter dem Raster, damit sich die
                 // Felder nicht verschieben.
@@ -507,7 +540,9 @@ impl CreateDialog {
                 CreateDialog::ExtrudeSketch { .. }
                 | CreateDialog::Extrude(_)
                 | CreateDialog::Revolve(_)
-                | CreateDialog::Shell(_),
+                | CreateDialog::Shell(_)
+                | CreateDialog::OffsetFace(_)
+                | CreateDialog::ReplaceFace(_),
                 _,
             )
             | (CreateDialog::Box { .. }, _)
@@ -534,6 +569,8 @@ impl CreateDialog {
 #[cfg(test)]
 mod tests {
     use super::{CreateDialog, KEYS};
+    use crate::offset_face_dialog::OffsetFaceForm;
+    use crate::replace_face_dialog::ReplaceFaceForm;
     use crate::shell_dialog::ShellForm;
     use crate::state::AppState;
     use planora_feature::FeatureId;
@@ -562,6 +599,8 @@ mod tests {
                 axis: None,
             },
             CreateDialog::Shell(Box::new(ShellForm::new_create(&mut AppState::new()))),
+            CreateDialog::OffsetFace(Box::new(OffsetFaceForm::new_create(&mut AppState::new()))),
+            CreateDialog::ReplaceFace(Box::new(ReplaceFaceForm::new_create(&mut AppState::new()))),
         ];
         let keys: Vec<&str> = all.iter().map(CreateDialog::key).collect();
         assert_eq!(keys, KEYS);
