@@ -40,15 +40,23 @@ impl BodyEnds {
     }
 }
 
+/// Bei Schritten mit einem Ergebnis je Körper: die Körper in der Ordnung der Ergebnisse. Ein
+/// abgetrenntes Stück (Schale, geänderte Flächen) steht dahinter.
+fn bodies_by_place(kind: &FeatureKind) -> Option<Vec<BodyRef>> {
+    match kind {
+        FeatureKind::MoveBodies(m) => Some(m.bodies.clone()),
+        FeatureKind::ScaleBodies(s) => Some(s.bodies.clone()),
+        FeatureKind::CopyBodies(c) => Some(c.bodies().collect()),
+        FeatureKind::Shell(_) | FeatureKind::OffsetFaces(_) | FeatureKind::ReplaceFaces(_) => {
+            Some(kind.consumed_bodies())
+        }
+        _ => None,
+    }
+}
+
 /// Zahl der Körper, die der Schritt hat oder nach seiner Art hätte (ohne Ergebnis); mindestens 1.
 fn body_count(f: &Feature) -> usize {
-    let planned = match &f.kind {
-        FeatureKind::MoveBodies(m) => m.bodies.len(),
-        FeatureKind::ScaleBodies(s) => s.bodies.len(),
-        FeatureKind::CopyBodies(c) => c.items.len(),
-        FeatureKind::Shell(s) => s.targets.len(),
-        _ => 1,
-    };
+    let planned = bodies_by_place(&f.kind).map_or(1, |b| b.len());
     f.result.as_ref().map_or(0, |r| r.bodies.len()).max(planned)
 }
 
@@ -120,12 +128,12 @@ impl Document {
 
     /// Das Ergebnis von `f`, das den verbrauchten Körper `r` fortführt.
     fn carried_into(&self, f: &Feature, r: BodyRef) -> BodyRef {
-        let index = match (&f.kind, &f.result) {
-            (FeatureKind::MoveBodies(m), _) => m.bodies.iter().position(|b| *b == r),
-            (FeatureKind::ScaleBodies(s), _) => s.bodies.iter().position(|b| *b == r),
-            (FeatureKind::Shell(s), _) => s.targets.iter().position(|t| t.body == r),
+        let index = match (bodies_by_place(&f.kind), &f.result) {
+            (Some(bodies), _) => bodies.iter().position(|b| *b == r),
             // Aufgenommene Körper (nicht beteiligt) stecken im ersten Ergebnis.
-            (k, Some(res)) if k.combines_bodies() => res.participants.iter().position(|b| *b == r),
+            (None, Some(res)) if f.kind.combines_bodies() => {
+                res.participants.iter().position(|b| *b == r)
+            }
             _ => None,
         };
         BodyRef {
@@ -237,14 +245,21 @@ impl Document {
                     s.bodies.clone()
                 }
                 FeatureKind::CopyBodies(c) => c.bodies().collect(),
-                // Die geöffneten Flächen liegen am Körper selbst. Bei einem abgetrennten Stück
+                // Die gewählten Flächen liegen am Körper selbst. Bei einem abgetrennten Stück
                 // steht nicht fest, von welchem Körper es stammt: Dann zählen alle.
-                FeatureKind::Shell(s)
+                kind @ (FeatureKind::Shell(_)
+                | FeatureKind::OffsetFaces(_)
+                | FeatureKind::ReplaceFaces(_))
                     if !bodies
                         .iter()
-                        .any(|b| b.feature == f.id && b.index >= s.targets.len()) =>
+                        .any(|b| b.feature == f.id && b.index >= kind.consumed_bodies().len()) =>
                 {
-                    s.bodies()
+                    let used = kind.consumed_bodies();
+                    // Das Ziel bestimmt die Form mit, auch wenn es an einem anderen Körper liegt.
+                    if let FeatureKind::ReplaceFaces(s) = kind {
+                        whole.extend(self.placement_steps(kind, s.target_dependencies(), &used));
+                    }
+                    used
                 }
                 kind => {
                     let used = self.consumed_by(f.id);
@@ -269,18 +284,12 @@ impl Document {
         chain
     }
 
-    /// Körper mit gleichem Schlüssel haben dieselbe [`Document::body_chain`]: Nur bei
-    /// „Verschieben“, „Maßstab“, „Kopieren“ und „Schale“ hängt sie vom Platz im Schritt ab.
+    /// Körper mit gleichem Schlüssel haben dieselbe [`Document::body_chain`]: Nur bei Schritten
+    /// mit einem Ergebnis je Körper ([`bodies_by_place`]) hängt sie vom Platz im Schritt ab.
     pub fn chain_key(&self, r: BodyRef) -> BodyRef {
-        let by_body = self.feature(r.feature).is_some_and(|f| {
-            matches!(
-                f.kind,
-                FeatureKind::MoveBodies(_)
-                    | FeatureKind::ScaleBodies(_)
-                    | FeatureKind::CopyBodies(_)
-                    | FeatureKind::Shell(_)
-            )
-        });
+        let by_body = self
+            .feature(r.feature)
+            .is_some_and(|f| bodies_by_place(&f.kind).is_some());
         BodyRef {
             feature: r.feature,
             index: if by_body { r.index } else { 0 },

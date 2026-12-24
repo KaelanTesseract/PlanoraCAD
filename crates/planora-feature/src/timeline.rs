@@ -603,6 +603,12 @@ impl Document {
                     read.extend(consumed);
                     read
                 }
+                // Auch das Ziel, an einem anderen Körper oder einer Ebene.
+                FeatureKind::ReplaceFaces(s) => {
+                    let mut read = read_through(s.target_dependencies());
+                    read.extend(consumed);
+                    read
+                }
                 // Eine Kopie liest ihre Originale nur.
                 FeatureKind::CopyBodies(c) => c.bodies().collect(),
                 kind if kind.combines_bodies() => consumed,
