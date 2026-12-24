@@ -954,3 +954,79 @@ fn coaxial_holes_of_two_features_work() {
         assert_volumen(&d, erster(second), left);
     }
 }
+
+/// Reicht eine Bohrung nach dem Bearbeiten in einen weiteren Körper, folgt ein späterer Schritt
+/// dessen Platz, auch wenn der Körper dabei zerfällt; kürzer gestellt hängt er wieder am Körper
+/// selbst. Je ein Rückgängig-Schritt (`Document::recompute_and_rewire`, gemeinsam mit Extrusion,
+/// Drehung und Schale).
+#[test]
+fn a_body_reached_by_editing_the_hole_keeps_its_later_move() {
+    // Getroffene Fläche der Leiste: Kreis Ø 10 im Streifen |y| ≤ 4.
+    let cut = 2.0 * (4.0 * 3.0 + 25.0 * 0.8_f64.asin());
+    let half = (60.0 * 8.0 - cut) * 10.0 / 2.0;
+    for fixed in [false, true] {
+        let mut d = Document::new();
+        let a = quader(&mut d, 0.0, 40.0);
+        // Leiste unter dem Quader, schmaler als das Loch: Es teilt sie in zwei Stücke.
+        let b = d
+            .add_feature(
+                "Leiste",
+                FeatureKind::Box {
+                    size: DVec3::new(60.0, 8.0, 10.0),
+                    origin: DVec3::new(0.0, 26.0, -20.0),
+                },
+            )
+            .unwrap();
+        let (s, ids) = skizze(&mut d, a, 40.0, &[(30.0, 30.0)]);
+        let mut h = bohrung(s, &ids);
+        if fixed {
+            h.participants = Participants::Fixed(vec![erster(a)]);
+        }
+        let id = bohre(&mut d, h.clone());
+        let delta = DVec3::new(0.0, 0.0, -100.0);
+        let body = erster(b);
+        let m = d
+            .add_feature("Verschieben 1", FeatureKind::Move { body, delta })
+            .unwrap();
+        let moved = |d: &Document| match d.feature(m).unwrap().kind {
+            FeatureKind::Move { body, .. } => body,
+            _ => unreachable!(),
+        };
+        assert_ok(&d, m);
+        let start = d.snapshot();
+        let edits = d.model_edit_count();
+
+        let mut long = h.clone();
+        long.extent = HoleExtent::All;
+        if fixed {
+            long.participants = Participants::Fixed(vec![erster(a), erster(b)]);
+        }
+        d.update(id, |k| *k = FeatureKind::Hole(Box::new(long)))
+            .unwrap();
+        assert_eq!(d.model_edit_count(), edits + 1, "ein Rückgängig-Schritt");
+        assert_ok(&d, id);
+        assert_ok(&d, m);
+        assert_eq!(
+            moved(&d),
+            BodyRef {
+                feature: id,
+                index: 1
+            }
+        );
+        // Ein Stück ist verschoben, das andere bleibt als eigener Körper liegen.
+        assert_volumen(&d, erster(m), half);
+        assert_eq!(d.visible_bodies().len(), 3);
+        d.check_invariants().unwrap();
+
+        let taken = d.snapshot();
+        d.restore(start.clone()).unwrap();
+        assert_eq!(moved(&d), body);
+        d.restore(taken).unwrap();
+        assert_ok(&d, m);
+        d.update(id, |k| *k = FeatureKind::Hole(Box::new(h.clone())))
+            .unwrap();
+        assert_ok(&d, m);
+        assert_eq!(moved(&d), body);
+        assert!(d.snapshot().same_content(&start), "wie vor dem Bearbeiten");
+    }
+}

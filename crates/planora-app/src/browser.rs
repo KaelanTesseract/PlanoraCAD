@@ -157,7 +157,11 @@ pub fn delete_plan(state: &AppState, id: FeatureId) -> DeletePlan {
     let operation = doc.feature(id).is_some_and(|f| {
         matches!(
             f.kind,
-            FeatureKind::Boolean { .. } | FeatureKind::Move { .. } | FeatureKind::Verrunden { .. }
+            FeatureKind::Boolean { .. }
+                | FeatureKind::Move { .. }
+                | FeatureKind::Verrunden { .. }
+                | FeatureKind::Hole(_)
+                | FeatureKind::Shell(_)
         )
     });
     let note = if operation {

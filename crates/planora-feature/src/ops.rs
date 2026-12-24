@@ -112,8 +112,11 @@ impl Document {
         feature.kind = kind;
         feature.formulas = formulas;
         feature.version = version;
+        let id = feature.id;
         self.edits += 1;
-        Ok(self.recompute())
+        // Nachträglich aufgenommene Körper: spätere Bezüge hängen im selben Schritt um. Der
+        // umgekehrte Weg (herausgenommen) läuft über die gemerkte Kennung (`follow_body_keys`).
+        Ok(self.recompute_and_rewire(id))
     }
 
     /// „Skizzenebene neu festlegen“ (Skizzen 6, wie Fusion): Legt die Skizze `sketch` auf die

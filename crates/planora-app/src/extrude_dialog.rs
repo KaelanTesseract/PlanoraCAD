@@ -70,6 +70,8 @@ pub(crate) fn label_of(key: FieldKey) -> String {
         FieldKey::SpitzenWinkel => tr!("hole-field-tip-angle"),
         FieldKey::GewindeLaenge => tr!("hole-field-thread-length"),
         FieldKey::GewindeVersatz => tr!("hole-field-thread-offset"),
+        FieldKey::InnereDicke => tr!("shell-field-inside"),
+        FieldKey::AeussereDicke => tr!("shell-field-outside"),
         _ => tr!("extrude-distance"),
     }
 }
@@ -1409,6 +1411,8 @@ impl ExtrudeForm {
             state.plane_pick = None;
             state.extrude_view_pick = false;
             state.set_hover(None);
+            // Hervorhebung des Fensters „Schale“.
+            state.set_dialog_marks(Vec::new());
         }
     }
 
@@ -1637,10 +1641,9 @@ impl ExtrudeForm {
         }
         self.publish(state);
         self.publish_grip(state);
+        let was_busy = crate::extrude_preview::busy(state);
         self.sync_preview(state);
-        if state.extrude_preview.as_ref().is_some_and(|p| p.busy()) {
-            ctx.request_repaint_after(std::time::Duration::from_millis(30));
-        }
+        crate::extrude_preview::request_frames(ctx, state, was_busy);
         if run {
             if self.run(state) {
                 ExtrudeForm::finish(state);
@@ -1919,8 +1922,19 @@ pub(crate) fn number_row(
     errors: &mut Vec<String>,
     field_enter: &mut bool,
 ) {
+    named_number_row(ui, n, scope, errors, field_enter);
+}
+
+/// Wie [`number_row`]; liefert die Bezeichnung (für einen Hilfetext).
+pub(crate) fn named_number_row(
+    ui: &mut egui::Ui,
+    n: &mut Num,
+    scope: &ParamScope,
+    errors: &mut Vec<String>,
+    field_enter: &mut bool,
+) -> egui::Response {
     let label = label_of(n.key);
-    ui.label(&label);
+    let name = ui.label(&label);
     let out = FormulaField::new(("extrude-field", n.key), &mut n.text, unit_of(n.key))
         .error_below(false)
         .label(&label)
@@ -1930,6 +1944,7 @@ pub(crate) fn number_row(
         errors.push(tr!("field-error", label = label, error = e));
     }
     ui.end_row();
+    name
 }
 
 /// Auswahl der Skizze (nur Skizzen vor dem Feature an Stelle `own`).

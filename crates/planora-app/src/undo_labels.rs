@@ -523,6 +523,7 @@ fn created_label(kind: &FeatureKind) -> String {
                 tr!("undo-fillet")
             }
         }
+        FeatureKind::Shell(_) => tr!("undo-shell"),
         FeatureKind::MeshBody { .. } => tr!("undo-mesh-import"),
         FeatureKind::StepBody { .. } => tr!("undo-step-import"),
         // Plug-in-Körper legt die Oberfläche selbst an (Etappe 6, Task 6); bis dahin die Art.

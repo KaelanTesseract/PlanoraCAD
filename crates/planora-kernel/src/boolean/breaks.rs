@@ -217,7 +217,7 @@ pub(super) fn classify_seg(
 /// Hüllquader einer Fläche. Kugel- und Torusflächen werden von ihren Randkurven nicht umschlossen
 /// (ihr Rand kann allein aus Nähten bestehen): dort gilt der Hüllquader der ganzen Trägerfläche.
 /// Die Randpunkte sind Abtastpunkte; der Zuschlag deckt die Sehnenabweichung der Bögen ab.
-pub(super) fn bbox(g: &FaceGeom, tol: &Tolerance) -> (DVec3, DVec3) {
+pub(crate) fn bbox(g: &FaceGeom, tol: &Tolerance) -> (DVec3, DVec3) {
     let mut pts: Vec<DVec3> = g.loops.iter().flat_map(|l| loop_points(l)).collect();
     match &g.surface {
         Surface::Sphere { frame, radius } => {

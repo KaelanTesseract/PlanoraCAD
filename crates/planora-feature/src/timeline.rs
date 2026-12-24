@@ -276,13 +276,16 @@ impl Document {
         changed
     }
 
-    /// Wie [`Document::rewire_consumers`] für eine eben an `at` eingefügte Extrusion oder Drehung
-    /// mit Operation (Spec TP 5c §6); erst nach ihrer Berechnung, denn erst dann steht fest, welche
-    /// Körper beteiligt sind. Ist sie `Ok`, zeigt hinter `at` ein Bezug auf `participants[i]`
-    /// danach auf `(N, i)` und einer auf einen beim Verbinden aufgegangenen Körper auf den Platz
-    /// der Vereinigung. Ein weggeschnittener Körper (ohne Vereinigung) wird nicht umgehängt: Der
-    /// spätere Bezug bleibt ein benannter Fehler, nie still ein anderer Körper. Liefert die
-    /// geänderten Features (je neue Version).
+    /// Wie [`Document::rewire_consumers`] für die eben eingefügte oder bearbeitete Extrusion oder
+    /// Drehung mit Operation an `at` (Spec TP 5c §6); erst nach ihrer Berechnung, denn erst dann
+    /// steht fest, welche Körper beteiligt sind. Ist sie `Ok`, zeigt hinter `at` ein Bezug auf
+    /// `participants[i]` danach auf `(N, i)` und einer auf einen beim Verbinden aufgegangenen
+    /// Körper auf den Platz der Vereinigung. Ein weggeschnittener Körper (ohne Vereinigung) wird
+    /// nicht umgehängt: Der spätere Bezug bleibt ein benannter Fehler, nie still ein anderer
+    /// Körper. Die gemerkte Kennung des Bezugs (Spec §6.1) wandert mit oder entsteht hier: Wird
+    /// der Körper wieder herausgenommen, findet der Bezug damit zu ihm zurück, auch aus einer
+    /// Vereinigung ([`Document::follow_body_keys`]). Liefert die geänderten Features (je neue
+    /// Version).
     pub(crate) fn rewire_combined_consumers(&mut self, at: usize) -> Vec<FeatureId> {
         let Some(new) = self.features.get(at) else {
             return Vec::new();
@@ -320,18 +323,20 @@ impl Document {
         }
         let mut changed = Vec::new();
         for idx in at + 1..self.features.len() {
+            let f = &self.features[idx];
+            let mut refs = body_refs(&f.kind);
+            let mut keys = crate::combine::keys_by_place(&refs, &f.body_keys);
             let mut hit = false;
-            for r in body_refs_mut(&mut self.features[idx].kind) {
+            for (r, key) in refs.iter_mut().zip(&mut keys) {
                 if let Some((_, to)) = map.iter().find(|(from, _)| from == r) {
+                    key.get_or_insert_with(|| self.body_key(*r));
                     *r = *to;
                     hit = true;
                 }
             }
             if hit {
-                let v = self.bump();
-                let f = &mut self.features[idx];
-                f.version = v;
-                changed.push(f.id);
+                self.set_body_refs(idx, &refs, &keys);
+                changed.push(self.features[idx].id);
             }
         }
         changed
@@ -663,6 +668,7 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
     match kind {
         FeatureKind::Boolean { target, tool, .. } => vec![target, tool],
         FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![body],
+        FeatureKind::Shell(s) => s.targets.iter_mut().map(|t| &mut t.body).collect(),
         FeatureKind::Extrude {
             options: Some(o), ..
         } if o.op != crate::extrude_options::BodyOp::NewBody => match &mut o.participants {
@@ -700,6 +706,7 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
 /// Die Körperbezüge einer Art in derselben Reihenfolge wie [`body_refs_mut`].
 pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
     match kind {
+        FeatureKind::Shell(s) => s.bodies(),
         FeatureKind::Boolean { target, tool, .. } => vec![*target, *tool],
         FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![*body],
         FeatureKind::Extrude {

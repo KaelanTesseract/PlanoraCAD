@@ -14,14 +14,18 @@
 
 use crate::hole_state::{HoleBodies, HoleRun, HoleSpec, hole_run};
 use crate::jobs::{Job, Poll};
+use crate::shell_step::{ShellStep, shell_on_copy};
 use crate::state::{
     AppState, CHORD_TOLERANCE, ExtrudeSpec, RevolveSpec, extrude_on_copy, revolve_on_copy,
 };
 use crate::thread_strokes::{ThreadLine, thread_lines};
 use planora_exchange::Progress;
-use planora_feature::{BodyOp, BodyRef, Document, FeatureId, FeatureKind, Participants};
-use planora_kernel::Solid;
-use planora_math::DVec3;
+use planora_feature::{
+    BodyOp, BodyRef, Document, FeatureId, FeatureKind, Participants, ShellTarget, resolve_face,
+};
+use planora_kernel::face_ops::tangent_faces;
+use planora_kernel::{Face, Id, Solid};
+use planora_math::{DVec3, Tolerance};
 use planora_mesh::{Mesh, TessellationOptions, tessellate};
 use planora_render::{OverlayDraw, Palette, overlay_edges, overlay_triangles};
 use std::time::{Duration, Instant};
@@ -47,6 +51,8 @@ pub struct Shown {
     /// Die Gewinde aller Körper, wie sie nach dem Übernehmen stehen; nur bei der Bohrung.
     /// `None`: Die Linien des Dokuments bleiben, auch an ersetzten Körpern.
     pub threads: Option<PreviewThreads>,
+    /// Gewählte Flächen, die das Ergebnis nicht mehr hat (Schale), in der Auswahlfarbe.
+    pub marks: Vec<Mesh>,
 }
 
 /// Gewindelinien der Vorschau „Bohrung“. Es sind alle des Dokuments, weil sie sich eine Grenze
@@ -99,7 +105,7 @@ impl TouchKey {
     }
 }
 
-/// Die Eingaben, für die die Vorschau gerechnet wird: Extrusion, Drehung oder Bohrung.
+/// Die Eingaben, für die die Vorschau gerechnet wird: Extrusion, Drehung, Bohrung oder Schale.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PreviewSpec {
     Extrude(ExtrudeSpec),
@@ -109,6 +115,7 @@ pub enum PreviewSpec {
         spec: HoleSpec,
         bodies: Box<HoleBodies>,
     },
+    Shell(ShellStep),
 }
 
 impl From<ExtrudeSpec> for PreviewSpec {
@@ -123,6 +130,12 @@ impl From<RevolveSpec> for PreviewSpec {
     }
 }
 
+impl From<ShellStep> for PreviewSpec {
+    fn from(step: ShellStep) -> PreviewSpec {
+        PreviewSpec::Shell(step)
+    }
+}
+
 impl PreviewSpec {
     /// Die Operation der Eingaben (Farbe und Auswahl der Netze).
     pub fn op(&self) -> BodyOp {
@@ -130,6 +143,8 @@ impl PreviewSpec {
             PreviewSpec::Extrude(s) => s.options.op,
             PreviewSpec::Revolve(s) => s.options.op,
             PreviewSpec::Hole { .. } => BodyOp::Cut,
+            // Das Ergebnis erscheint in der Körperfarbe.
+            PreviewSpec::Shell(_) => BodyOp::Join,
         }
     }
 
@@ -137,7 +152,7 @@ impl PreviewSpec {
     pub fn as_extrude(&self) -> Option<&ExtrudeSpec> {
         match self {
             PreviewSpec::Extrude(s) => Some(s),
-            PreviewSpec::Revolve(_) | PreviewSpec::Hole { .. } => None,
+            _ => None,
         }
     }
 
@@ -145,7 +160,7 @@ impl PreviewSpec {
     pub fn as_revolve(&self) -> Option<&RevolveSpec> {
         match self {
             PreviewSpec::Revolve(s) => Some(s),
-            PreviewSpec::Extrude(_) | PreviewSpec::Hole { .. } => None,
+            _ => None,
         }
     }
 
@@ -163,6 +178,8 @@ impl PreviewSpec {
             }
             // Die Bohrkörper kommen aus der berechneten Bohrung ([`tool_meshes`]).
             PreviewSpec::Hole { .. } => {}
+            // Eine Schale hat kein Werkzeug (`compute` fragt nicht danach).
+            PreviewSpec::Shell(_) => {}
         }
         alone
     }
@@ -181,6 +198,7 @@ impl PreviewSpec {
             PreviewSpec::Hole { spec, bodies } => {
                 hole_run(doc, spec, bodies, editing, None, cancelled).result
             }
+            PreviewSpec::Shell(s) => shell_on_copy(doc, s, editing, cancelled),
         }
     }
 }
@@ -428,6 +446,16 @@ impl ExtrudePreview {
         self.shown.tool.len()
     }
 
+    /// Die Netze des Ergebnisses.
+    pub fn result(&self) -> &[Mesh] {
+        &self.shown.result
+    }
+
+    /// Die Netze der gewählten Flächen, die das Ergebnis nicht mehr hat.
+    pub fn marks(&self) -> &[Mesh] {
+        &self.shown.marks
+    }
+
     /// Anzahl der gezeigten Netze des Ergebnisses.
     pub fn result_count(&self) -> usize {
         self.shown.result.len()
@@ -470,6 +498,10 @@ impl ExtrudePreview {
         for m in &self.shown.result {
             faces.push((m, [body[0], body[1], body[2], RESULT_ALPHA]));
         }
+        let picked = palette(dark).face_selected;
+        for m in &self.shown.marks {
+            faces.push((m, [picked[0], picked[1], picked[2], FACE_ALPHA]));
+        }
         out.triangles = overlay_triangles(&faces, eye);
         for m in &self.shown.tool {
             out.lines.extend(overlay_edges(m, tool));
@@ -481,17 +513,20 @@ impl ExtrudePreview {
     }
 }
 
+fn palette(dark: bool) -> Palette {
+    if dark {
+        Palette::dark()
+    } else {
+        Palette::light()
+    }
+}
+
 /// Farbe (RGBA, voll deckend) der Vorschau zur Operation.
 pub fn color_of(op: BodyOp, dark: bool) -> [f32; 4] {
     match op {
         BodyOp::Cut => [CUT_RGB[0], CUT_RGB[1], CUT_RGB[2], 1.0],
         _ => {
-            let p = if dark {
-                Palette::dark()
-            } else {
-                Palette::light()
-            };
-            let c = p.face_base;
+            let c = palette(dark).face_base;
             [c[0], c[1], c[2], 1.0]
         }
     }
@@ -589,6 +624,17 @@ fn shown_of(
         .into_iter()
         .filter(|r| !after.contains(r) || editing == Some(r.feature))
         .collect();
+    if let PreviewSpec::Shell(step) = spec {
+        let Some(result) = meshes_of(&real, id, progress)? else {
+            return gone();
+        };
+        return Ok(Shown {
+            result,
+            hidden,
+            marks: opened_faces(doc, step),
+            ..Shown::default()
+        });
+    }
     let mut threads = None;
     let (result, tool) = if new_body {
         let Some(t) = meshes_of(&real, id, progress)? else {
@@ -625,7 +671,67 @@ fn shown_of(
         result,
         hidden,
         threads,
+        marks: Vec::new(),
     })
+}
+
+/// Je Ziel der Schale ein Netz seiner geöffneten Flächen (mit Tangentenkette alle der Kette).
+/// Sie zeigen die Wahl, während der volle Körper der Vorschau weicht.
+fn opened_faces(doc: &Document, step: &ShellStep) -> Vec<Mesh> {
+    let options = TessellationOptions {
+        chord_tolerance: CHORD_TOLERANCE,
+    };
+    let mut out = Vec::new();
+    for t in &step.spec.targets {
+        let Some(solid) = doc.body(t.body).filter(|_| !t.faces.is_empty()) else {
+            continue;
+        };
+        let faces = opened_of(solid, t, step.spec.tangent_chain);
+        let Ok(mut mesh) = tessellate(solid, &options) else {
+            continue;
+        };
+        let ranges = std::mem::take(&mut mesh.face_ranges);
+        let kept = ranges.iter().filter(|r| faces.contains(&r.face));
+        mesh.indices = kept
+            .flat_map(|r| {
+                let first = r.first_index as usize;
+                mesh.indices[first..first + r.index_count as usize].to_vec()
+            })
+            .collect();
+        out.push(mesh);
+    }
+    out
+}
+
+fn opened_of(solid: &Solid, target: &ShellTarget, chain: bool) -> Vec<Id<Face>> {
+    let tol = Tolerance::default();
+    let hits = target.faces.iter();
+    let hits = hits.filter_map(|r| resolve_face(&[solid], r, &tol).ok());
+    hits.flat_map(|at| {
+        if chain {
+            tangent_faces(solid, at.face, &tol)
+        } else {
+            vec![at.face]
+        }
+    })
+    .collect()
+}
+
+/// Rechnet die Vorschau des offenen Fensters noch?
+pub fn busy(state: &AppState) -> bool {
+    state.extrude_preview.as_ref().is_some_and(|p| p.busy())
+}
+
+/// Bestellt nach dem Abgleich der Vorschau die nächsten Bilder: solange sie rechnet, um das
+/// Ergebnis abzuholen, und eines sofort, wenn sie gerade fertig wurde (`was_busy`). Die Ansicht
+/// ist vor dem Fenster gezeichnet; ohne dieses Bild erschiene das Ergebnis erst mit der nächsten
+/// Mausbewegung.
+pub fn request_frames(ctx: &egui::Context, state: &AppState, was_busy: bool) {
+    if busy(state) {
+        ctx.request_repaint_after(Duration::from_millis(30));
+    } else if was_busy {
+        ctx.request_repaint();
+    }
 }
 
 #[cfg(test)]

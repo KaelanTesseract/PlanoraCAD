@@ -665,7 +665,7 @@ fn lumps(kernel: &AnalyticKernel, s: &Solid) -> usize {
 /// übrigen dahinter); tauschen zwei Stücke desselben Körpers ihre Größenfolge, tauschen sie
 /// auch ihre Kennung (vermerkt in offene-punkte.md). Bei einem Zusammenstoß innerhalb des
 /// Features weicht sie auf die nächste freie Zahl aus.
-fn piece_key(id: FeatureId, owner: BodyKey, n: usize, taken: &[BodyKey]) -> BodyKey {
+pub(crate) fn piece_key(id: FeatureId, owner: BodyKey, n: usize, taken: &[BodyKey]) -> BodyKey {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let words = [id.0, owner.feature, u64::from(owner.index), n as u64];
     for w in words {
@@ -766,7 +766,7 @@ impl Document {
                 }
                 out
             }
-            _ => Vec::new(),
+            _ => f.kind.consumed_bodies(),
         }
     }
 
@@ -777,7 +777,11 @@ impl Document {
         if !f.kind.combines_bodies() {
             return None;
         }
-        let res = f.result.as_ref()?;
+        let Some(res) = f.result.as_ref() else {
+            // Nur die Schale kennt ihre Plätze schon ohne Rechnung (ein Körper je Ziel).
+            let bodies = f.kind.consumed_bodies();
+            return bodies.get(r.index).map(|b| Owner::Participant(*b));
+        };
         if let Some(p) = res.participants.get(r.index) {
             return Some(Owner::Participant(*p));
         }
@@ -797,6 +801,7 @@ impl Document {
     pub(crate) fn follow_body_keys(&mut self, idx: usize) -> Result<(), FeatureError> {
         let f = &self.features[idx];
         let refs = crate::timeline::body_refs(&f.kind);
+        let keys = keys_by_place(&refs, &f.body_keys);
         let mut new_refs = refs.clone();
         for (i, r) in refs.iter().enumerate() {
             let Some(producer) = self.feature(r.feature) else {
@@ -809,7 +814,7 @@ impl Document {
             let Some(res) = producer.result.as_ref() else {
                 continue; // Fehler oder unterdrückt: meldet der normale Weg.
             };
-            let stored = f.body_keys.iter().find(|(s, _)| s == r).map(|(_, k)| *k);
+            let stored = keys[i];
             // Bezug auf einen Körper einer Extrusion „Neuer Körper“, den es nicht mehr gibt (z. B.
             // ältere Datei: zwei Profile Ecke an Ecke gaben früher zwei Körper, jetzt einen):
             // dieselbe klare Meldung wie für eine verlorene Kennung (Entscheidung A1).
@@ -883,25 +888,29 @@ impl Document {
         if new_refs == refs {
             return Ok(());
         }
+        self.set_body_refs(idx, &new_refs, &keys);
+        Ok(())
+    }
+
+    /// Schreibt die Körperbezüge des Features an `idx` um (Reihenfolge wie
+    /// [`crate::timeline::body_refs`]) und gibt ihm eine neue Version. Die gemerkten Kennungen
+    /// `keys` (je Bezug) bleiben, auch nach dem Folgen in eine Vereinigung; nur der Bezug des
+    /// Eintrags wandert mit.
+    pub(crate) fn set_body_refs(&mut self, idx: usize, refs: &[BodyRef], keys: &[Option<BodyKey>]) {
         let version = self.bump();
         let f = &mut self.features[idx];
         for (slot, new) in crate::timeline::body_refs_mut(&mut f.kind)
             .into_iter()
-            .zip(&new_refs)
+            .zip(refs)
         {
             *slot = *new;
         }
         f.version = version;
-        // Die gemerkten Kennungen bleiben (auch nach dem Folgen in eine Vereinigung); nur der
-        // Bezug des Eintrags wandert mit.
-        for (old, new) in refs.iter().zip(&new_refs) {
-            if old != new
-                && let Some(e) = f.body_keys.iter_mut().find(|(s, _)| s == old)
-            {
-                e.0 = *new;
-            }
-        }
-        Ok(())
+        f.body_keys = refs
+            .iter()
+            .zip(keys)
+            .filter_map(|(r, k)| Some((*r, (*k)?)))
+            .collect();
     }
 
     /// Merkt nach einer gelungenen Berechnung je Körperbezug des Features an `idx` dessen
@@ -910,13 +919,11 @@ impl Document {
     /// Bezüge auf Extrusionen und Drehungen mit Operation ([`Document::stored_body_keys`]).
     pub(crate) fn remember_body_keys(&mut self, idx: usize) {
         let refs = crate::timeline::body_refs(&self.features[idx].kind);
-        let old = &self.features[idx].body_keys;
+        let old = keys_by_place(&refs, &self.features[idx].body_keys);
         let keys: Vec<(BodyRef, BodyKey)> = refs
             .iter()
-            .map(|r| match old.iter().find(|(s, _)| s == r) {
-                Some(e) => *e,
-                None => (*r, self.body_key(*r)),
-            })
+            .zip(old)
+            .map(|(r, key)| (*r, key.unwrap_or_else(|| self.body_key(*r))))
             .collect();
         self.features[idx].body_keys = keys;
     }
@@ -1018,6 +1025,23 @@ impl Document {
             self.features[k].body_keys.push((r, key));
         }
     }
+}
+
+/// Die gemerkte Kennung je Bezug aus den Einträgen `entries`. Zeigen mehrere Bezüge auf denselben
+/// Platz (zwei Körper, die in einer Vereinigung aufgegangen sind), gehört dem n-ten von ihnen der
+/// n-te Eintrag; gibt es nur einen, gilt er für alle.
+pub(crate) fn keys_by_place(
+    refs: &[BodyRef],
+    entries: &[(BodyRef, BodyKey)],
+) -> Vec<Option<BodyKey>> {
+    refs.iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let same = || entries.iter().filter(|(s, _)| s == r).map(|(_, k)| *k);
+            let n = refs[..i].iter().filter(|s| *s == r).count();
+            same().nth(n).or_else(|| same().next())
+        })
+        .collect()
 }
 
 /// Kennung des Ergebnisses `r` einer Extrusion oder Drehung „Neuer Körper“: der Platz selbst.

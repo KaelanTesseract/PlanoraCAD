@@ -3,6 +3,7 @@ use crate::boolean::{BoolOp, BooleanError};
 use crate::error::KernelError;
 use crate::extrude::extrude;
 use crate::extrude_taper::extrude_tapered;
+use crate::face_ops::{FaceOpError, ShellRequest};
 use crate::geometry::{CurveKind, SurfaceKind};
 use crate::ids::Id;
 use crate::primitives;
@@ -12,6 +13,7 @@ use crate::revolve_sweep::revolve_sweep;
 use crate::topology::{Edge, Face, Solid, edge_uses};
 use crate::validate::{ValidationError, ValidationReport, validate_with};
 use planora_math::{DMat4, DVec3, Frame, Tolerance};
+use std::sync::atomic::AtomicBool;
 
 /// Die kleine Schnittstelle, über die Oberfläche und andere Crates mit dem Kernel sprechen.
 pub trait Kernel {
@@ -44,6 +46,14 @@ pub trait Kernel {
     fn boolean(&self, a: &Solid, b: &Solid, op: BoolOp) -> Result<Solid, BooleanError>;
     /// Rundet bzw. fast Kanten (Teilprojekt 8); der Eingangskörper bleibt unverändert.
     fn blend(&self, solid: &Solid, request: &BlendRequest) -> Result<Blended, BlendError>;
+    /// Schale (Teilprojekt 13): aushöhlen mit gleichmäßiger Wand. Zerfällt der Körper dabei,
+    /// kommen mehrere zurück.
+    fn shell(
+        &self,
+        solid: &Solid,
+        request: &ShellRequest,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<Solid>, FaceOpError>;
     /// Art der Trägerfläche einer Fläche; `None` für eine Id außerhalb des Körpers.
     fn face_kind(&self, solid: &Solid, face: Id<Face>) -> Option<SurfaceKind>;
     /// Art der Trägerkurve einer Kante; `None` für eine Id außerhalb des Körpers.
@@ -117,6 +127,15 @@ impl Kernel for AnalyticKernel {
 
     fn blend(&self, solid: &Solid, request: &BlendRequest) -> Result<Blended, BlendError> {
         crate::blend::blend(solid, request, &self.tolerance)
+    }
+
+    fn shell(
+        &self,
+        solid: &Solid,
+        request: &ShellRequest,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<Solid>, FaceOpError> {
+        crate::face_ops::shell::shell(solid, request, &self.tolerance, cancel)
     }
 
     fn face_kind(&self, solid: &Solid, face: Id<Face>) -> Option<SurfaceKind> {

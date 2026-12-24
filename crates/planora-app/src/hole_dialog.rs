@@ -921,13 +921,9 @@ impl HoleForm {
         }
         self.publish(state);
         self.publish_grip(state);
-        // Die Ansicht ist in diesem Bild schon gezeichnet: Neues zeigt erst das nächste.
-        if self.sync_preview(state) {
-            ctx.request_repaint();
-        }
-        if state.extrude_preview.as_ref().is_some_and(|p| p.busy()) {
-            ctx.request_repaint_after(std::time::Duration::from_millis(30));
-        }
+        let was_busy = crate::extrude_preview::busy(state);
+        self.sync_preview(state);
+        crate::extrude_preview::request_frames(ctx, state, was_busy);
         if run {
             if self.run(state) {
                 HoleForm::finish(state);

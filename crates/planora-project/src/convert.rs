@@ -60,11 +60,11 @@ use planora_feature::{
 };
 use planora_feature::{
     ExtrudeDirection, IsoDirection, MAX_ANALYSIS_BODIES, MAX_ANALYSIS_EDGES, MAX_ANALYSIS_FACES,
-    MAX_MATERIAL_TEXT_CHARS, MAX_PROFILE_POINTS, PluginBody, PluginRecipe, PluginSection,
-    SectionColor, SectionData, SectionDef, SketchDisplay, SketchGroup, SketchGroupId, SketchGroups,
-    SpunAxis, SpunSelection, SpunSpec, TextFormulas, TimelineGroup, TimelineGroupId,
-    TimelineGroups, UserPose, UserSet, ZebraDef, ZebraDirection, ZebraView, check_compound_recipe,
-    check_props,
+    MAX_MATERIAL_TEXT_CHARS, MAX_PROFILE_POINTS, MAX_SHELL_PICKS, PluginBody, PluginRecipe,
+    PluginSection, SectionColor, SectionData, SectionDef, ShellDirection, ShellKind, ShellSpec,
+    ShellTarget, SketchDisplay, SketchGroup, SketchGroupId, SketchGroups, SpunAxis, SpunSelection,
+    SpunSpec, TextFormulas, TimelineGroup, TimelineGroupId, TimelineGroups, UserPose, UserSet,
+    ZebraDef, ZebraDirection, ZebraView, check_compound_recipe, check_props,
 };
 use planora_feature::{
     HoleEdge, HoleExtent, HoleFeature, HolePlacement, HolePoint, HoleShape, HoleTap, HoleTarget,
@@ -90,9 +90,7 @@ use planora_sketch::{
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-/// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7). 45 bringt die Bohrung (TP 11,
-/// [`needs_format_45`]). 44 ist für TP 9 reserviert: Dieser Stand schreibt die Nummer nie und kennt
-/// ihren Inhalt nicht.
+/// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
 pub const FORMAT_VERSION: u32 = 45;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
@@ -105,8 +103,8 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
 /// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 45
-/// mit einer Bohrung ([`needs_format_45`], TP 11; 44 ist für TP 9 reserviert), 43
-/// mit einem gesperrten Objekt oder einer Isolierung ([`needs_format_43`], TP 8 Etappe 3), 42
+/// mit einer Bohrung ([`needs_format_45`], TP 11), 44 mit einer Schale ([`needs_format_44`], TP 13 Etappe 1), 43 mit
+/// einem gesperrten Objekt oder einer Isolierung ([`needs_format_43`], TP 8 Etappe 3), 42
 /// mit einer Achse als neuer Quelle ([`needs_format_42`], TP 7 Nachtrag Achsstrecken), 41
 /// mit einem Benutzerkoordinatensystem (BKS), einem Bezug auf eines seiner Kinder oder einem
 /// eingeblendeten Kind ([`needs_format_41`], TP 7 Etappe 3), 40
@@ -178,6 +176,8 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
     if needs_format_45(s) {
         45
+    } else if needs_format_44(s) {
+        44
     } else if needs_format_43(s) {
         43
     } else if needs_format_42(s) {
@@ -291,6 +291,13 @@ pub fn needs_format_45(s: &Snapshot) -> bool {
     s.features
         .iter()
         .any(|f| matches!(f.kind, FeatureKind::Hole(_)))
+}
+
+/// Braucht der Stand Format 44? Mindestens eine Schale (TP 13 Etappe 1), auch unterdrückt.
+pub fn needs_format_44(s: &Snapshot) -> bool {
+    s.features
+        .iter()
+        .any(|f| matches!(f.kind, FeatureKind::Shell(_)))
 }
 
 /// Braucht der Stand Format 43? Mindestens ein gesperrtes Objekt („Nicht auswählbar“) oder eine
@@ -2460,6 +2467,7 @@ fn kind_to(
             art: art_to(art),
             tangentenkette: *tangentenkette,
         },
+        FeatureKind::Shell(s) => shell_to(s),
         FeatureKind::MeshBody {
             mesh,
             offset,
@@ -4756,6 +4764,81 @@ fn art_from(origin: &str, name: &str, d: &BlendArtDto) -> Result<BlendArt> {
     })
 }
 
+fn shell_to(s: &ShellSpec) -> KindDto {
+    KindDto::Schale {
+        ziele: s
+            .targets
+            .iter()
+            .map(|t| SchaleZielDto {
+                koerper: body_to(&t.body),
+                flaechen: t.faces.iter().map(face_to).collect(),
+            })
+            .collect(),
+        tangentenkette: s.tangent_chain,
+        wandungstyp: match s.kind {
+            ShellKind::Sharp => "scharf",
+            ShellKind::Rounded => "abgerundet",
+        }
+        .into(),
+        richtung: match s.direction {
+            ShellDirection::Inside => "innen",
+            ShellDirection::Outside => "aussen",
+            ShellDirection::Both => "beide",
+        }
+        .into(),
+        innere_dicke: s.inside,
+        aeussere_dicke: s.outside,
+    }
+}
+
+fn shell_targets_from(origin: &str, name: &str, d: &[SchaleZielDto]) -> Result<Vec<ShellTarget>> {
+    if d.is_empty() {
+        return Err(feature_corrupt(origin, name, tr!("feature-shell-no-body")));
+    }
+    if d.len() > MAX_SHELL_PICKS || d.iter().any(|t| t.flaechen.len() > MAX_SHELL_PICKS) {
+        let max = MAX_SHELL_PICKS.to_string();
+        let msg = tr!("feature-shell-too-many", max = max);
+        return Err(feature_corrupt(origin, name, msg));
+    }
+    d.iter()
+        .map(|t| {
+            Ok(ShellTarget {
+                body: body_from(&t.koerper),
+                faces: t
+                    .flaechen
+                    .iter()
+                    .map(|f| face_from(origin, name, f))
+                    .collect::<Result<Vec<_>>>()?,
+            })
+        })
+        .collect()
+}
+
+fn shell_kind_from(origin: &str, name: &str, d: &str) -> Result<ShellKind> {
+    match d {
+        "scharf" => Ok(ShellKind::Sharp),
+        "abgerundet" => Ok(ShellKind::Rounded),
+        other => Err(feature_corrupt(
+            origin,
+            name,
+            tr!("proj-unknown-shell-kind", value = other),
+        )),
+    }
+}
+
+fn shell_direction_from(origin: &str, name: &str, d: &str) -> Result<ShellDirection> {
+    match d {
+        "innen" => Ok(ShellDirection::Inside),
+        "aussen" => Ok(ShellDirection::Outside),
+        "beide" => Ok(ShellDirection::Both),
+        other => Err(feature_corrupt(
+            origin,
+            name,
+            tr!("proj-unknown-shell-direction", value = other),
+        )),
+    }
+}
+
 /// Liest die Art eines Features; `dissolved` zählt die beim Laden aufgelösten Muster mit.
 fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Result<FeatureKind> {
     let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
@@ -4921,6 +5004,21 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
                 tangentenkette: *tangentenkette,
             }
         }
+        KindDto::Schale {
+            ziele,
+            tangentenkette,
+            wandungstyp,
+            richtung,
+            innere_dicke,
+            aeussere_dicke,
+        } => FeatureKind::Shell(ShellSpec {
+            targets: shell_targets_from(origin, name, ziele)?,
+            tangent_chain: *tangentenkette,
+            kind: shell_kind_from(origin, name, wandungstyp)?,
+            direction: shell_direction_from(origin, name, richtung)?,
+            inside: n(|| tr!("proj-l-shell-inside"), *innere_dicke)?,
+            outside: n(|| tr!("proj-l-shell-outside"), *aeussere_dicke)?,
+        }),
         KindDto::NetzKoerper {
             netz,
             versatz,
@@ -8636,6 +8734,22 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
                 "proj-since-format",
                 what = tr!("proj-l-extrude-options"),
                 format = "35"
+            ),
+        ));
+    }
+    // Eine Schale in einer Datei vor Format 44 ebenso.
+    if file.format < 44
+        && file
+            .features
+            .iter()
+            .any(|f| matches!(f.art, KindDto::Schale { .. }))
+    {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-shell"),
+                format = "44"
             ),
         ));
     }

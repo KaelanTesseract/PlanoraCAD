@@ -19,7 +19,8 @@ use super::index::{Aabb, BoxIndex};
 use super::roots::seg_intersections;
 use super::seg::{SOUND_BOX_SLACK, Seg, curve_sample_count};
 use super::uv::{
-    FaceGeom, check_segs_on_surface, loop_points, oriented_area, points_to_uv, winding,
+    FaceGeom, MAX_ARC_REFINE, arc_band, check_segs_on_surface, loop_points, loop_points_refined,
+    oriented_area, points_to_uv, poly_near_arc, winding,
 };
 use super::{face_is_freeform, pipeline_tol, seg_is_freeform};
 use crate::geometry::{Curve, Surface};
@@ -496,6 +497,34 @@ fn is_slit(walk: &[Seg], tol: &Tolerance) -> bool {
     })
 }
 
+/// Vorzeichenbehaftete Fläche des Umlaufs `walk` mit dem Randpolygon `poly` ([`oriented_area`]).
+///
+/// Bei einem schmalen Streifen an einem flachen Bogen kann schon der Flächenfehler der Sehnen
+/// größer sein als die Fläche und das Vorzeichen kippen. Darum mit Bögen im Rand die Abtastung
+/// verfeinern, bis der Fehler klein gegen die Fläche ist: Er fällt mit dem Quadrat der
+/// Verfeinerung, der Unterschied zweier Stufen ist also fast der ganze Fehler der gröberen.
+fn walk_area(face: &FaceGeom, walk: &[Seg], poly: &[DVec2]) -> f64 {
+    let mut area = oriented_area(poly, face.same_sense);
+    if area == 0.0 || walk.iter().all(|s| arc_band(&face.surface, s) == 0.0) {
+        return area;
+    }
+    let mut refine = 1;
+    while refine < MAX_ARC_REFINE {
+        refine *= 4;
+        let pts = loop_points_refined(walk, refine);
+        let fine = oriented_area(
+            &points_to_uv(&face.surface, face.same_sense, &pts),
+            face.same_sense,
+        );
+        let error = (fine - area).abs();
+        if area.abs() > 4.0 * error {
+            break;
+        }
+        area = fine;
+    }
+    area
+}
+
 /// Teilt eine Fläche entlang von Schnittsegmenten. Algorithmus: ebener Graph aus Randstücken
 /// (nur in Flächenrichtung) und Schnittstücken (beide Richtungen); Umläufe werden über das
 /// Drehsystem an jedem Knoten gebildet (nächste Halbkante = im Uhrzeigersinn erste nach der
@@ -849,7 +878,7 @@ pub fn split_face(
             if slits_allowed && is_slit(w, tol) {
                 0.0
             } else {
-                oriented_area(p, face.same_sense)
+                walk_area(face, w, p)
             }
         })
         .collect();
@@ -894,7 +923,8 @@ pub fn split_face(
                 continue;
             };
             let (u, v) = face.surface.project(*q);
-            let poly = &polys[pi];
+            let near = poly_near_arc(&face.surface, face.same_sense, &walks[pi], *q);
+            let poly = near.as_ref().unwrap_or(&polys[pi]);
             let w: i32 = u_shifts
                 .iter()
                 .flat_map(|du| {

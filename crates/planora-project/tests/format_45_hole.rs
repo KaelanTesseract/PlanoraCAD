@@ -830,3 +830,51 @@ fn a_tip_formula_at_all_still_loads() {
     );
     assert!(back.features[2].formulas.is_empty());
 }
+
+/// Schale (44) und Bohrung (45) in einem Dokument: 45, und beide kommen unverändert zurück. Die
+/// Schale allein braucht nur 44.
+#[test]
+fn a_shell_and_a_hole_share_a_file() {
+    let (mut d, q, s, ids) = base();
+    let hole = d
+        .add_feature("Bohrung 1", FeatureKind::Hole(Box::new(simple(s, &ids))))
+        .unwrap();
+    let body = BodyRef {
+        feature: hole,
+        index: 0,
+    };
+    let shell = |body| {
+        FeatureKind::Shell(ShellSpec {
+            targets: vec![ShellTarget {
+                body,
+                faces: Vec::new(),
+            }],
+            tangent_chain: true,
+            kind: ShellKind::Sharp,
+            direction: ShellDirection::Inside,
+            inside: 1.0,
+            outside: 0.0,
+        })
+    };
+    d.add_feature("Schale 1", shell(body)).unwrap();
+    let snap = d.snapshot();
+    assert_eq!(required_format(&snap), 45);
+    let text = encode_version(&snap).unwrap();
+    assert_eq!(format_of(&text), 45);
+    let back = decode_version(&text, "test").unwrap();
+    for (a, b) in back.features[2..].iter().zip(&snap.features[2..]) {
+        assert_eq!(a.kind, b.kind);
+    }
+    assert_eq!(encode_version(&back).unwrap(), text);
+
+    let (mut d, _, _, _) = base();
+    d.add_feature(
+        "Schale 1",
+        shell(BodyRef {
+            feature: q,
+            index: 0,
+        }),
+    )
+    .unwrap();
+    assert_eq!(format_of(&encode_version(&d.snapshot()).unwrap()), 44);
+}

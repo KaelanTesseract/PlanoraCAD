@@ -1660,6 +1660,13 @@ pub struct FaceRefDto {
     pub hinweis: V3,
 }
 
+/// Ein Körper einer Schale mit seinen entfernten Flächen (leer: hohl ohne Öffnung).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct SchaleZielDto {
+    pub koerper: BodyRefDto,
+    pub flaechen: Vec<FaceRefDto>,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct EdgeRefDto {
     pub a: FaceRefDto,
@@ -3069,6 +3076,16 @@ pub enum KindDto {
         kanten: Vec<EdgeRefDto>,
         art: BlendArtDto,
         tangentenkette: bool,
+    },
+    /// Schale (ab Format 44), Dicken in mm; `wandungstyp`: `scharf`, `abgerundet`; `richtung`:
+    /// `innen`, `aussen`, `beide`.
+    Schale {
+        ziele: Vec<SchaleZielDto>,
+        tangentenkette: bool,
+        wandungstyp: String,
+        richtung: String,
+        innere_dicke: f64,
+        aeussere_dicke: f64,
     },
     /// Netz-Körper (ab Format 3): Netz aus `netze`, Lage in mm, Drehung als Quaternion
     /// [x, y, z, w], Maßstab.

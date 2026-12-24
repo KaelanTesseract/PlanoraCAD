@@ -99,3 +99,28 @@ fn shell_count_zaehlt_nicht_leere_schalen() {
     assert_eq!(s.shell_count(), 1);
     assert_eq!(Solid::new().shell_count(), 0);
 }
+
+/// Kennungen der Schale: Vorsilbe, Herkunft und Rolle der Quellfläche.
+#[test]
+fn role_label_schale() {
+    with_lang(&german(), || {
+        assert_eq!(role_label("innen/0/Wand 1"), "Wand 1, innen");
+        assert_eq!(role_label("aussen/12/Deckel"), "Deckel, außen");
+        assert_eq!(role_label("rand/3/Deckel"), "Deckel, Rand");
+        assert_eq!(role_label("kante/0/Boden|0/Wand 4"), "Kante Boden / Wand 4");
+        assert_eq!(
+            role_label("ecke/0/Wand 1|0/Wand 4|0/Boden"),
+            "Ecke Wand 1 / Wand 4 / Boden"
+        );
+        assert_eq!(
+            role_label("innen/5/korpus#3/Wand 2"),
+            "korpus 3: Wand 2, innen"
+        );
+        // Ohne Herkunftsnummer bleibt es eine Verbund-Marke.
+        assert_eq!(role_label("innen/Deckel"), "innen: Deckel");
+    });
+    with_lang(&english(), || {
+        assert_eq!(role_label("innen/0/Wand 1"), "Wall 1, inside");
+        assert_eq!(role_label("kante/0/Boden|0/Wand 4"), "Edge Bottom / Wall 4");
+    });
+}

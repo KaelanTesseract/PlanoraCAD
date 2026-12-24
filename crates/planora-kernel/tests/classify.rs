@@ -161,7 +161,7 @@ fn face_at(faces: &[FaceGeom], p: DVec3, pred: impl Fn(&FaceGeom) -> bool) -> &F
 #[test]
 fn ray_through_cap_inside_the_chord_sag_of_its_rim_is_not_lost() {
     // Deckel z = 8 eines Zylinders r = 10: zwischen Sehne und Bogen des Randkreises liegt ein
-    // schmaler Streifen, den das grobe Sehnenpolygon von `point_in_face` als außen ansieht.
+    // schmaler Streifen. Das Sehnenpolygon allein sähe ihn außen; er gehört zum Deckel.
     let r = 10.0;
     let cyl = k().make_cylinder(r, 8.0).unwrap();
     let faces = solid_faces(&cyl);
@@ -185,8 +185,8 @@ fn ray_through_cap_inside_the_chord_sag_of_its_rim_is_not_lost() {
     let hit = top + radial.normalize() * (r - 0.5 * sag);
     assert_eq!(
         point_in_face(cap, hit, &tol()),
-        Containment::Outside,
-        "Voraussetzung: Polygon sieht den Treffer außen"
+        Containment::Inside,
+        "der Treffer liegt innerhalb des Randkreises"
     );
     let p = hit - d * 4.0;
     assert!(p.truncate().length() < r - 1.0 && p.z > 1.0 && p.z < 7.0);

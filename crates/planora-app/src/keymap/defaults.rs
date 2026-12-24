@@ -219,6 +219,8 @@ action_table! {
     CreateCone, "modell.kegel", "action-create-cone", Model, [];
     /// Fusion „Fase“ (Ändern), Fenster wie „Bearbeiten → Fase …“.
     Chamfer, "modell.fase", "action-chamfer", Model, [];
+    /// Fusion „Schale“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
+    Shell, "modell.schale", "action-shell", Model, [];
     /// Boolesche Operation „Vereinigen“ (Fenster wie im Menü).
     BooleanUnion, "modell.vereinigen", "action-boolean-union", Model, [];
     /// Boolesche Operation „Abziehen“.
@@ -650,6 +652,7 @@ impl Action {
                 | Action::Hole
                 | Action::Fillet
                 | Action::Chamfer
+                | Action::Shell
                 | Action::CreateSketch
                 | Action::CreateBox
                 | Action::CreateCylinder

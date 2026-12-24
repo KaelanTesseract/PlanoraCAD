@@ -1140,7 +1140,8 @@ impl Document {
                 Some(
                     FeatureKind::Extrude { .. }
                     | FeatureKind::Revolve { .. }
-                    | FeatureKind::Hole(_),
+                    | FeatureKind::Hole(_)
+                    | FeatureKind::Shell(_),
                 ) => {
                     match self.owner_of(current) {
                         Some(crate::combine::Owner::Participant(p)) => current = p,

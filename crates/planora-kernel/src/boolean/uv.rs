@@ -4,6 +4,7 @@
 //! Uhrzeigersinn. Da die natürliche Normale `∂u × ∂v` ist, läuft sie bei `same_sense` auch in
 //! `(u, v)` gegen den Uhrzeigersinn (sonst im Uhrzeigersinn); Löcher laufen jeweils andersherum.
 
+use super::classify::{SAG_SAFETY, chord_sag};
 use super::error::BooleanError;
 use super::index::{Aabb, BoxIndex};
 use super::seg::{SOUND_BOX_SLACK, Seg, curve_sample_count};
@@ -67,14 +68,76 @@ pub(crate) fn samples(s: &Seg) -> usize {
 
 /// Abtastpunkte einer Schleife (jedes Stück ohne seinen Endpunkt).
 pub fn loop_points(lp: &[Seg]) -> Vec<DVec3> {
+    loop_points_refined(lp, 1)
+}
+
+/// Wie [`loop_points`], Kreis- und Ellipsenbögen aber `refine`-mal so fein.
+pub(super) fn loop_points_refined(lp: &[Seg], refine: usize) -> Vec<DVec3> {
     let mut pts = Vec::new();
     for s in lp {
-        let n = samples(s);
+        let n = match s.curve {
+            Curve::Circle { .. } | Curve::Ellipse { .. } => samples(s) * refine,
+            _ => samples(s),
+        };
         for k in 0..n {
             pts.push(s.at(k as f64 / n as f64));
         }
     }
     pts
+}
+
+/// Feinste Abtastung (Vielfaches von [`samples`]), mit der Randpolygone flacher Bögen nachgerechnet
+/// werden. Der Sehnenpfeil fällt mit dem Quadrat, hier also auf rund ein Viertausendstel.
+pub(super) const MAX_ARC_REFINE: usize = 64;
+
+/// So weit kann das Randpolygon (Abtastung [`samples`]) auf `surface` höchstens neben dem Bogen
+/// `s` liegen: der Sehnenpfeil mit Sicherheitsfaktor. Er wächst mit dem Radius (R 1000: bis rund
+/// 1 mm), ein Punkt zwischen Sehne und Bogen läge nach dem Polygon auf der falschen Seite.
+///
+/// 0, wo das Polygon genau ist (Geraden; Kreise auf Zylinder und Kegel sind Linien `v = const`),
+/// und bei Freiformkurven und -flächen, für die eigene Schranken gelten.
+pub(super) fn arc_band(surface: &Surface, s: &Seg) -> f64 {
+    let exact = match (&s.curve, surface) {
+        (Curve::Line { .. } | Curve::Nurbs(_), _) | (_, Surface::Nurbs(_)) => true,
+        (Curve::Circle { .. }, Surface::Cylinder { .. } | Surface::Cone { .. }) => true,
+        (Curve::Circle { .. } | Curve::Ellipse { .. }, _) => false,
+    };
+    if exact {
+        0.0
+    } else {
+        SAG_SAFETY * chord_sag(s)
+    }
+}
+
+/// Randpolygon der Schleife `lp` für einen Punkt `p` der Fläche, der so nah an einem Bogen liegt,
+/// dass das gewöhnliche Polygon ihn falsch einordnen kann ([`arc_band`]); sonst `None`.
+///
+/// Das Polygon enthält zusätzlich den `p` nächsten Punkt jedes solchen Bogens. Damit ist die Seite
+/// richtig: `p` liegt auf der Normalen des Bogens in diesem Punkt, und die beiden Sehnen, die dort
+/// zusammenstoßen, treffen die Normale nur dort.
+pub(super) fn poly_near_arc(
+    surface: &Surface,
+    same_sense: bool,
+    lp: &[Seg],
+    p: DVec3,
+) -> Option<Vec<DVec2>> {
+    let mut refined = false;
+    let mut pts = Vec::new();
+    for s in lp {
+        let n = samples(s);
+        let band = arc_band(surface, s);
+        let foot = (band > 0.0)
+            .then(|| s.closest(p))
+            .filter(|(_, d)| *d <= band)
+            .map(|(f, _)| f);
+        refined |= foot.is_some();
+        for k in 0..n {
+            let (f0, f1) = (k as f64 / n as f64, (k + 1) as f64 / n as f64);
+            pts.push(s.at(f0));
+            pts.extend(foot.filter(|f| *f > f0 && *f < f1).map(|f| s.at(f)));
+        }
+    }
+    refined.then(|| points_to_uv(surface, same_sense, &pts))
 }
 
 /// Wert `x + k·period`, der `reference` am nächsten liegt.
@@ -342,7 +405,7 @@ pub fn point_in_face(f: &FaceGeom, p: DVec3, tol: &Tolerance) -> Containment {
         return Containment::Boundary;
     }
     let uv = f.surface.project(p);
-    winding_containment(f, &face_polys(f), uv)
+    winding_at(f, &face_polys(f), p, uv)
 }
 
 /// Liegt `p` höchstens `tol.linear` von einer Randkante der Fläche entfernt?
@@ -373,7 +436,26 @@ pub fn point_in_face_at(
     if on_face_boundary(f, p, tol) {
         return Containment::Boundary;
     }
-    winding_containment(f, polys, uv)
+    winding_at(f, polys, p, uv)
+}
+
+/// Wie [`winding_containment`] für den Flächenpunkt `p` mit den Parametern `uv`; Schleifen, denen
+/// `p` an einem Bogen zu nahe liegt, mit dem genaueren Polygon aus [`poly_near_arc`].
+fn winding_at(f: &FaceGeom, polys: &[Vec<DVec2>], p: DVec3, uv: (f64, f64)) -> Containment {
+    let near: Vec<Option<Vec<DVec2>>> = f
+        .loops
+        .iter()
+        .map(|lp| poly_near_arc(&f.surface, f.same_sense, lp, p))
+        .collect();
+    if near.iter().all(Option::is_none) {
+        return winding_containment(f, polys, uv);
+    }
+    let polys: Vec<Vec<DVec2>> = near
+        .into_iter()
+        .zip(polys)
+        .map(|(n, poly)| n.unwrap_or_else(|| poly.clone()))
+        .collect();
+    winding_containment(f, &polys, uv)
 }
 
 /// Windungszahl um `(u, v)` über alle Polygone (mit Periodenverschiebungen).
@@ -434,6 +516,8 @@ struct AccelEdges {
     index: BoxIndex,
     /// Erste flache Nummer je Schleife (zum Zurückfinden des Randstücks).
     loop_starts: Vec<usize>,
+    /// Größtes [`arc_band`] der Randstücke.
+    band: f64,
 }
 
 impl FaceAccel {
@@ -465,6 +549,12 @@ impl FaceAccel {
             AccelEdges {
                 index: BoxIndex::new(&boxes),
                 loop_starts,
+                band: f
+                    .loops
+                    .iter()
+                    .flatten()
+                    .map(|s| arc_band(&f.surface, s))
+                    .fold(0.0, f64::max),
             }
         })
     }
@@ -509,7 +599,7 @@ pub(crate) fn point_in_face_with(
         return Containment::Boundary;
     }
     let uv = f.surface.project(p);
-    winding_containment_with(f, a, uv)
+    winding_at_with(f, a, p, uv)
 }
 
 /// Wie [`point_in_face_at`], mit den vorab berechneten Hilfen `a`.
@@ -522,6 +612,27 @@ pub(crate) fn point_in_face_at_with(
 ) -> Containment {
     if on_face_boundary_with(f, a, p, tol) {
         return Containment::Boundary;
+    }
+    winding_at_with(f, a, p, uv)
+}
+
+/// Wie [`winding_at`], mit den Hilfen `a`: Der genaue Weg nur, wenn `p` im [`arc_band`] eines
+/// Bogens liegt.
+fn winding_at_with(f: &FaceGeom, a: &FaceAccel, p: DVec3, uv: (f64, f64)) -> Containment {
+    let edges = a.edge_index(f);
+    if edges.band > 0.0 {
+        let mut near = Vec::new();
+        edges
+            .index
+            .near_point(p, edges.band + SOUND_BOX_SLACK, &mut near);
+        let in_band = near.iter().any(|&k| {
+            let s = a.seg(f, k);
+            let band = arc_band(&f.surface, s);
+            band > 0.0 && s.closest(p).1 <= band
+        });
+        if in_band {
+            return winding_at(f, &a.polys(f).polys, p, uv);
+        }
     }
     winding_containment_with(f, a, uv)
 }

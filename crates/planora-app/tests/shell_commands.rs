@@ -289,7 +289,7 @@ fn dialogs(app: &mut PlanoraApp) -> String {
 const NONE: &str = "None | None | None | None";
 
 /// Alle Knöpfe des Befehlsfelds in der Reihenfolge der Anzeige.
-const ALL_LABELS: [&str; 13] = [
+const ALL_LABELS: [&str; 14] = [
     "Vereinigen",
     "Abziehen",
     "Schneiden",
@@ -303,6 +303,7 @@ const ALL_LABELS: [&str; 13] = [
     "Bohrung …",
     "Verrunden …",
     "Fase …",
+    "Schale …",
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -310,7 +311,7 @@ const ALL_LABELS: [&str; 13] = [
 #[test]
 fn every_bottom_action_matches_a_menu_action() {
     // (Knopf, Menü, Menüeintrag)
-    let cases: [(&str, &str, &str); 12] = [
+    let cases: [(&str, &str, &str); 13] = [
         ("Quader …", "Erzeugen", "Quader …"),
         ("Zylinder …", "Erzeugen", "Zylinder …"),
         ("Kugel …", "Erzeugen", "Kugel …"),
@@ -320,6 +321,7 @@ fn every_bottom_action_matches_a_menu_action() {
         ("Bohrung …", "Erzeugen", "Bohrung …"),
         ("Verrunden …", "Bearbeiten", "Verrunden …"),
         ("Fase …", "Bearbeiten", "Fase …"),
+        ("Schale …", "Bearbeiten", "Schale …"),
         ("Vereinigen", "Bearbeiten", "Vereinigen …"),
         ("Abziehen", "Bearbeiten", "Abziehen …"),
         ("Schneiden", "Bearbeiten", "Schneiden …"),
@@ -853,13 +855,13 @@ fn every_button_is_reachable_at_narrow_widths() {
     let last = |c: &egui::Context| {
         shell_panels::bottom_buttons(c)
             .into_iter()
-            .find(|(l, _)| l == "Fase …")
+            .find(|(l, _)| l == "Schale …")
             .unwrap()
             .1
     };
     assert!(
         !bottom.contains_rect(last(&c)),
-        "800: Fase zunächst verdeckt"
+        "800: Schale zunächst verdeckt"
     );
     let at = bottom.center();
     run(&c, &mut app, size, vec![moved(at)], false);
@@ -883,7 +885,7 @@ fn every_button_is_reachable_at_narrow_widths() {
     }
     assert!(
         bottom.contains_rect(last(&c)),
-        "800: Fase nach dem Rollen {:?}",
+        "800: Schale nach dem Rollen {:?}",
         last(&c)
     );
 }

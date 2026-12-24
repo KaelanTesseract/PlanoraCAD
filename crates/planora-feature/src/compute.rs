@@ -32,7 +32,7 @@ use std::sync::atomic::AtomicBool;
 pub const MAX_COORD_MM: f64 = planora_sketch::model::MAX_COORD;
 
 /// Spielraum der Volumenprobe relativ zur Summe der Eingangsvolumen (wie in der App).
-const VOLUME_REL_TOL: f64 = 0.02;
+pub(crate) const VOLUME_REL_TOL: f64 = 0.02;
 
 /// Nach der Auflösung aktualisierte Verweise einer Skizze (Hinweispunkte).
 #[derive(Clone, Debug)]
@@ -205,6 +205,12 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
             if !art.numbers().iter().all(|v| in_range(*v)) {
                 return out(tr!("feature-what-blend-size"));
             }
+        }
+        FeatureKind::Shell(s) => {
+            if !s.numbers().iter().all(|v| in_range(*v)) {
+                return out(tr!("feature-what-shell-thickness"));
+            }
+            s.check()?;
         }
         FeatureKind::Plane(p) => {
             if !p.numbers().iter().all(|v| in_range(*v)) {
@@ -566,6 +572,9 @@ fn compute_unchecked(
             let mut result = blended.solid;
             result.assign_origin(id.0);
             Ok(Computed::bodies(vec![result]))
+        }
+        FeatureKind::Shell(spec) => {
+            crate::shell::compute_shell(doc, visible, id, spec, kernel, cancel)
         }
         FeatureKind::MeshBody { mesh, .. } => {
             let m = doc
