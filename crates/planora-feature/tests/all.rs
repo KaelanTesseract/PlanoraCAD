@@ -168,6 +168,8 @@ mod selection_sets;
 mod shape_comb;
 #[path = "sheet_info.rs"]
 mod sheet_info;
+#[path = "shell_bodies.rs"]
+mod shell_bodies;
 #[path = "shell_feature.rs"]
 mod shell_feature;
 #[path = "shell_followups.rs"]

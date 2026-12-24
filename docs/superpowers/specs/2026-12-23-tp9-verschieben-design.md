@@ -1,6 +1,6 @@
 # TP 9 Verschieben, Ausrichten, Maßstab, Entfernen: Entwurf
 
-Stand 2026-12-23, Zweig `feature/tp9-verschieben`, Dateiformat 44. Grundlage ist die Messung in
+Stand 2026-12-23, Zweig `feature/tp9-verschieben`, Dateiformat 45. Grundlage ist die Messung in
 `2026-12-23-tp9-fusion-messung.md` (Nummern V, A, S, E, O verweisen dorthin).
 Status: **freigegeben von Dennis am 2026-12-23**, samt den eigenen Festlegungen F1 bis F10. Vorher entschieden: der Weg beim ungleichmäßigen Maßstab
 („So wie in Fusion“).
@@ -37,9 +37,9 @@ Körper wird beim Maßstab still ungenau.
 
 ## Rahmen
 
-- Parallel laufen TP 11 (Format 45) und TP 13 (Format 46). In `model.rs`, `compute.rs`, `recompute.rs`, Menüs und
+- Parallel laufen TP 11 (nächste freie Formatnummer) und TP 13 (Schale, Format 44). In `model.rs`, `compute.rs`, `recompute.rs`, Menüs und
   `.ftl` nur kleine, gezielte Änderungen; neue Logik in eigenen Dateien.
-- Ein altes Dokument wird bytegleich geschrieben. Format 44 nur, wenn ein neuer Schritt darin steht.
+- Ein altes Dokument wird bytegleich geschrieben. Format 45 nur, wenn ein neuer Schritt darin steht.
 - Texte nur über `tr!`/`msg!`, deutsch und englisch, Namen wie in Fusion. Jede Taste ist einstellbar.
 - Ein Befehl ist ein Rückgängig-Schritt, Abbruch hinterlässt nichts. Strg+V ist ein eigener, sofort fertiger Befehl;
   das anschließende Verschieben ist der nächste. Deshalb bleibt die Kopie nach Esc stehen, genau wie in Fusion (O13).
@@ -241,7 +241,7 @@ Menü „Ändern“, Rechtsklick auf den Körper im Baum und in der Ansicht. Je 
 | E2 | Ausrichten |
 | E3 | Maßstab mit den neuen Flächen im Kern |
 
-Jede Etappe wird einzeln geplant, geprüft und gesichert. Es gibt **einen** Merge am Ende, mit einem Format (44). „Entfernen“
+Jede Etappe wird einzeln geplant, geprüft und gesichert. Es gibt **einen** Merge am Ende, mit einem Format (45). „Entfernen“
 kommt gegenüber der ersten Nennung nach vorn, weil es das Datenmodell von E1 braucht und klein ist.
 
 ## Prüfen

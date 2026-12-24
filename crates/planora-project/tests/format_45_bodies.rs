@@ -359,10 +359,10 @@ fn documents_without_new_steps_stay_byte_identical() {
 }
 
 #[test]
-fn format_43_with_a_new_step_is_rejected() {
+fn an_older_format_with_a_new_step_is_rejected() {
     for which in 0..4 {
         let mut v = value(&text_with_step(which));
-        for format in [43, 1] {
+        for format in [44, 43, 1] {
             v["format"] = format.into();
             let got = decode_version(&v.to_string(), "v");
             match got {
@@ -491,4 +491,44 @@ fn a_rotation_of_length_two_is_saved_normalised() {
     for (w, g) in want.iter().zip(&got) {
         assert!(w.distance(*g) < 1e-9, "{w} {g}");
     }
+}
+
+/// Mit einer Schale: Sie allein bleibt bei 44, erst ein Schritt aus TP 9 hebt auf 45.
+#[test]
+fn a_shell_alone_stays_at_44_and_both_need_45() {
+    let mut d = Document::new();
+    let a = add_box(&mut d, "A", 0.0);
+    let spec = ShellSpec {
+        targets: vec![ShellTarget {
+            body: a,
+            faces: vec![],
+        }],
+        tangent_chain: true,
+        kind: ShellKind::Sharp,
+        direction: ShellDirection::Inside,
+        inside: 2.0,
+        outside: 0.0,
+    };
+    let s = body(d.add_feature("Schale 1", FeatureKind::Shell(spec)).unwrap());
+    let before = encode_version(&d.snapshot()).unwrap();
+    assert_eq!(format_of(&before), 44);
+    assert!(!needs_format_45(&d.snapshot()));
+
+    let motion = Motion::Free {
+        rotation: DQuat::IDENTITY,
+        translation: DVec3::X,
+    };
+    let m = d.add_feature("Verschieben 1", moved(&[s], motion)).unwrap();
+    let c = d
+        .add_body_copy("Körper kopieren/einfügen 1", &[body(m)])
+        .unwrap();
+    let text = roundtrip(&d);
+    let back = Document::from_snapshot(decode_version(&text, "v").unwrap(), 0.05).unwrap();
+    for f in back.features() {
+        assert_eq!(f.status, FeatureStatus::Ok, "{}", f.name);
+    }
+    // Ohne die neuen Schritte genügt wieder 44.
+    d.delete(c).unwrap();
+    d.delete(m).unwrap();
+    assert_eq!(required_format(&d.snapshot()), 44);
 }

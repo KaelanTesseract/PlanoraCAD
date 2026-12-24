@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Körper verschieben, drehen, kopieren, ausrichten, skalieren und entfernen, wie in Fusion (Format 44).
+**Goal:** Körper verschieben, drehen, kopieren, ausrichten, skalieren und entfernen, wie in Fusion (Format 45).
 
 **Architecture:** Die Rechnung liegt rein und ohne Oberfläche in `planora-feature` (`placement.rs`, `align.rs`,
 `body_copy.rs`) und im Kern (`scale.rs`). Neue Arten in `FeatureKind` stehen neben dem alten `Move`. Die Dialoge
@@ -18,8 +18,8 @@ bauen nur eine `Motion` oder einen `BodyScale` und zeigen die Vorschau als Matri
 - Arbeitsordner nur `D:\Testumgebung\PlanoraCAD-tp9`, Zweig `feature/tp9-verschieben`. Nie pushen, nie mergen.
 - In `model.rs`, `compute.rs`, `recompute.rs`, `timeline.rs`, Menüs und `.ftl` nur kleine Änderungen (TP 11 und TP 13
   arbeiten dort parallel). Neue Logik in eigene Dateien.
-- Format 44 nur, wenn ein neuer Schritt im Dokument steht. Alles andere wird bytegleich geschrieben. Eine Datei mit
-  Format < 44 und neuem Schritt wird mit `proj-since-format` abgelehnt.
+- Format 45 nur, wenn ein neuer Schritt im Dokument steht. Alles andere wird bytegleich geschrieben. Eine Datei mit
+  Format < 45 und neuem Schritt wird mit `proj-since-format` abgelehnt.
 - Texte nur über `tr!`/`msg!`, Schlüssel in `de` und `en`, Namen wie in Fusion. Kommentare deutsch.
 - Längen in mm, gespeicherte Winkel in Grad. Maßstab immer > 0.
 - Ein Befehl = ein Rückgängig-Schritt; Abbruch hinterlässt nichts. Ausnahme laut O13: Die Kopie aus Strg+V bleibt.
@@ -152,21 +152,21 @@ bauen nur eine `Motion` oder einen `BodyScale` und zeigen die Vorschau als Matri
 - [ ] **Step 4:** Lauf `planora-feature` und `planora-kernel`, erwartet: grün.
 - [ ] **Step 5:** Commit „TP 9 E1: Schritt Körper kopieren/einfügen“.
 
-### Task 4: Dateiformat 44
+### Task 4: Dateiformat 45
 
-**Files:** Modify `planora-project/src/{format,convert,lib}.rs`; Test `crates/planora-project/tests/format_44_bodies.rs`
+**Files:** Modify `planora-project/src/{format,convert,lib}.rs`; Test `crates/planora-project/tests/format_45_bodies.rs`
 
 **Interfaces:**
-- Produces: `needs_format_44(&Snapshot) -> bool`, `FORMAT_VERSION = 44`,
+- Produces: `needs_format_45(&Snapshot) -> bool`, `FORMAT_VERSION = 45`,
   `KindDto::{KoerperVerschieben, KoerperKopieren, KoerperEntfernen}`. `KindDto::Verschieben` bleibt unverändert.
 
 - [ ] **Step 1: Tests schreiben** nach dem Muster von `format43.rs`: `every_motion_roundtrips` (alle Typen, mit
   Formeln), `copies_and_removals_roundtrip`, `documents_without_new_steps_stay_byte_identical` (alle vorhandenen
   Fixtures), `format_43_with_a_new_step_is_rejected`, `non_finite_and_empty_values_are_rejected`.
-- [ ] **Step 2:** Lauf `test(/^format_44_bodies::/)`, erwartet: FAIL.
+- [ ] **Step 2:** Lauf `test(/^format_45_bodies::/)`, erwartet: FAIL.
 - [ ] **Step 3: Umsetzen.** Drehung als vier Zahlen, beim Lesen normiert; Länge außerhalb 1 ± 1e-6 ist ein Fehler.
 - [ ] **Step 4:** `cargo nextest run -p planora-project`, erwartet: grün.
-- [ ] **Step 5:** Commit „TP 9 E1: Dateiformat 44“.
+- [ ] **Step 5:** Commit „TP 9 E1: Dateiformat 45“.
 
 ### Task 5: Befehle in der App, Entfernen, Strg+C und Strg+V
 
@@ -257,7 +257,7 @@ bauen nur eine `Motion` oder einen `BodyScale` und zeigen die Vorschau als Matri
 ### Task 9: Ausrichten rechnen
 
 **Files:** Create `crates/planora-feature/src/align.rs`; Modify `placement.rs`, `format.rs`, `convert.rs`; Test
-`crates/planora-feature/tests/align.rs`, `format_44_bodies.rs`
+`crates/planora-feature/tests/align.rs`, `format_45_bodies.rs`
 
 **Interfaces:**
 - Produces: `AlignRef`, `Motion::Align` wie in der Spec; `AlignFrame { origin, z, x, kind: AlignKind }`,
@@ -268,13 +268,13 @@ bauen nur eine `Motion` oder einen `BodyScale` und zeigen die Vorschau als Matri
 
 - [ ] **Step 1: Tests schreiben:** je Zeile der Belegtabelle ein Test mit genau diesen Maßen (B ist dort 50 mm hoch),
   Vergleich der Hüllbox auf 1e-6 mm. Dazu `flip_turns_about_x`, `each_click_turns_minus_ninety_degrees`,
-  `opposite_axes_turn_about_x`, `it_follows_the_target` (O15), `align_roundtrips_in_format_44`.
+  `opposite_axes_turn_about_x`, `it_follows_the_target` (O15), `align_roundtrips_in_format_45`.
 - [ ] **Step 2:** Lauf `test(/^align::/)`, erwartet: übersetzt nicht.
 - [ ] **Step 3: Umsetzen.** Verschiebung nach der Drehung, Ursprung `o` von „Von“, Ziel `p` mit Achse `d`:
   - Ziel Ebene: `((p−o)·d)·d`. Ziel Linie oder Achse: `(p−o) − ((p−o)·d)·d`.
   - Ziel Punkt, Kreis, Fangpunkt: Quelle Linie oder Achse: Anteil von `p−o` quer zur Achse; Quelle Ebene: Anteil
     entlang der Normalen; sonst `p−o`.
-- [ ] **Step 4:** Lauf `align` und `format_44_bodies`, erwartet: grün.
+- [ ] **Step 4:** Lauf `align` und `format_45_bodies`, erwartet: grün.
 - [ ] **Step 5:** Commit „TP 9 E2: Ausrichten rechnen“.
 
 ### Task 10: Dialog „Ausrichten“
@@ -393,7 +393,7 @@ bauen nur eine `Motion` oder einen `BodyScale` und zeigen die Vorschau als Matri
 ### Task 15: Schritt „Maßstab“
 
 **Files:** Modify `model.rs`, `compute.rs`, `formulas.rs`, `format.rs`, `convert.rs`; Test
-`crates/planora-feature/tests/body_scale.rs`, `format_44_bodies.rs`
+`crates/planora-feature/tests/body_scale.rs`, `format_45_bodies.rs`
 
 **Interfaces:**
 - Produces: `FeatureKind::ScaleBodies(BodyScale)`, `BodyScale`, `ScaleFactors` wie in der Spec; `FieldKey::{MassstabX,
@@ -401,7 +401,7 @@ bauen nur eine `Motion` oder einen `BodyScale` und zeigen die Vorschau als Matri
 
 - [ ] **Step 1: Tests schreiben:** `several_bodies_scale_about_one_point`, `the_point_follows_its_body`,
   `formulas_drive_the_factors`, `zero_and_negative_factors_are_errors` (S3, S4), `names_and_keys_stay`,
-  `scale_roundtrips_in_format_44`.
+  `scale_roundtrips_in_format_45`.
 - [ ] **Step 2:** Lauf `test(/^body_scale::/)`, erwartet: übersetzt nicht.
 - [ ] **Step 3: Umsetzen**, `carried_body` ergänzen.
 - [ ] **Step 4:** Lauf `planora-feature` und `planora-project`, erwartet: grün.
@@ -431,7 +431,7 @@ bauen nur eine `Motion` oder einen `BodyScale` und zeigen die Vorschau als Matri
 - [ ] **Step 1:** Prüfung des ganzen Zweigs durch einen frischen Prüfer, Funde beheben.
 - [ ] **Step 2:** `docs/funktionen.md`, `CHANGELOG.md`, `offene-punkte.md` (F2, F4 bis F10, bleibende Ablehnungen) und
   im Vault `Gegenüberstellung Fusion.md` nachziehen.
-- [ ] **Step 3:** `master` einmergen, Formatnummer prüfen (ist 44 dort belegt, nächste freie nehmen).
+- [ ] **Step 3:** `master` einmergen, Formatnummer prüfen (44 hat dort die Schale aus TP 13, deshalb 45).
 
 ### Task 18: Volle Läufe und Handtest
 
