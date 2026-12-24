@@ -73,11 +73,10 @@ impl AppState {
         // Die übrigen Fenster gehören dem Tab ([`DocTab::close_left_edit`]).
         self.edit_left = true;
 
-        let ends = self.document.body_ends();
         let follow = |s: &Self, list: &[BodyRef]| {
             let mut out: Vec<BodyRef> = Vec::new();
-            for r in list.iter().map(|r| ends.end(*r)) {
-                if s.body_index(r).is_some() && !out.contains(&r) {
+            for r in list.iter().filter_map(|r| s.body_now(*r)) {
+                if !out.contains(&r) {
                     out.push(r);
                 }
             }
@@ -89,7 +88,7 @@ impl AppState {
         }
         let gone: Vec<String> = names
             .into_iter()
-            .filter(|(r, _)| self.body_index(ends.end(*r)).is_none())
+            .filter(|(r, _)| self.body_now(*r).is_none())
             .map(|(_, name)| name)
             .collect();
         if !gone.is_empty() {
@@ -97,6 +96,19 @@ impl AppState {
             self.info_outlives_step = true;
         }
         Ok(follow(self, bodies))
+    }
+
+    /// Der Körper `r` in seinem Stand am Marker: `r` selbst, solange ihn dort kein Schritt
+    /// verbraucht hat, sonst der Körper mit derselben Kennung ([`Document::body_key`]). Das Ziel
+    /// einer Booleschen Operation lebt also in ihrem Ergebnis weiter, ihr Werkzeug nicht. Es
+    /// zählt nur, was wirkt: kein unterdrückter Schritt und keiner hinter dem Marker.
+    fn body_now(&self, r: BodyRef) -> Option<BodyRef> {
+        if self.body_index(r).is_some() {
+            return Some(r);
+        }
+        let key = self.document.body_key(r);
+        let mut shown = self.bodies.iter().map(|b| b.source);
+        shown.find(|b| self.document.body_key(*b) == key)
     }
 }
 

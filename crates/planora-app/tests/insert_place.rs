@@ -716,3 +716,295 @@ fn a_face_stays_chosen_for_a_new_sketch() {
     assert_eq!(doc.marker(), doc.features().len());
     let _ = d.a;
 }
+
+/// Wie ein späterer Schritt zur Bearbeitung steht: Er wirkt, ist unterdrückt oder liegt hinter
+/// einem Marker, den der Nutzer selbst gesetzt hat.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Later {
+    Active,
+    Suppressed,
+    Behind,
+}
+
+/// Was nach dem bearbeiteten Schritt noch mit A und B geschieht.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Chain {
+    /// „A minus B“ und „A plus B“.
+    Boolean(BoolOp),
+    /// „Verschieben“ von B.
+    Move,
+    /// „Verschieben“ von A und B in einem Schritt.
+    MoveBoth,
+    /// B verschoben, dann Ziel von „B minus A“; das Ergebnis wieder verschoben. Der letzte
+    /// Schritt steht wie in [`Later`].
+    MovedTargetMoved,
+    /// Wie eben, aber der mittlere Schritt („B minus A“) steht wie in [`Later`].
+    MovedTarget,
+}
+
+const CHAINS: [Chain; 6] = [
+    Chain::Boolean(BoolOp::Difference),
+    Chain::Boolean(BoolOp::Union),
+    Chain::Move,
+    Chain::MoveBoth,
+    Chain::MovedTargetMoved,
+    Chain::MovedTarget,
+];
+
+/// A und B überlappen, dann „Ebene 1“, dann die Schritte aus `chain`. Dazu, was am Ende des
+/// Verlaufs aus A und aus B geworden ist.
+struct Mapped {
+    rig: Rig,
+    a: BodyRef,
+    b: BodyRef,
+    plane: FeatureId,
+    end_a: Option<BodyRef>,
+    end_b: Option<BodyRef>,
+}
+
+fn mapped(chain: Chain, later: Later) -> Mapped {
+    let mut w = Workspace::new(None, Config::default());
+    let s = &mut w.active_tab_mut().state;
+    let [a, b] = [("KoerperA", 0.0), ("KoerperB", 10.0)].map(|(n, x)| block(s, n, x));
+    let plane = s.document.add_feature("Ebene 1", plane()).unwrap();
+    let mut add = |name: &str, kind: FeatureKind| BodyRef {
+        feature: s.document.add_feature(name, kind).unwrap(),
+        index: 0,
+    };
+    let cut = |op, target, tool| FeatureKind::Boolean { op, target, tool };
+    let on = later == Later::Active;
+    // Der Schritt, den `later` betrifft, und A und B danach.
+    let (step, end_a, end_b) = match chain {
+        Chain::Boolean(op) => {
+            let r = add("Kombinieren", cut(op, a, b));
+            if on {
+                (r, Some(r), None)
+            } else {
+                (r, Some(a), Some(b))
+            }
+        }
+        Chain::Move => {
+            let r = add("Verschieben 1", by_z(b));
+            (r, Some(a), Some(if on { r } else { b }))
+        }
+        Chain::MoveBoth => {
+            let (space, delta) = (Space::Component, DVec3::Z * 50.0);
+            let kind = FeatureKind::MoveBodies(BodyMove {
+                bodies: vec![a, b],
+                motion: Motion::Translate { space, delta },
+            });
+            let r = add("Verschieben 1", kind);
+            let second = BodyRef { index: 1, ..r };
+            if on {
+                (r, Some(r), Some(second))
+            } else {
+                (r, Some(a), Some(b))
+            }
+        }
+        Chain::MovedTargetMoved | Chain::MovedTarget => {
+            let kind = FeatureKind::MoveBodies(BodyMove {
+                bodies: vec![b],
+                motion: Motion::Translate {
+                    space: Space::Component,
+                    delta: DVec3::Z * 5.0,
+                },
+            });
+            let m = add("Verschieben 1", kind);
+            let r = add("Kombinieren", cut(BoolOp::Difference, m, a));
+            if chain == Chain::MovedTarget {
+                if on {
+                    (r, None, Some(r))
+                } else {
+                    (r, Some(a), Some(m))
+                }
+            } else {
+                let n = add("Verschieben 2", by_z(r));
+                (n, None, Some(if on { n } else { r }))
+            }
+        }
+    };
+    s.refresh();
+    match later {
+        Later::Active => {}
+        Later::Suppressed => browser::set_suppressed_many(s, &[step.feature], true).unwrap(),
+        Later::Behind => {
+            let at = s.document.index_of(step.feature).unwrap();
+            history_bar::move_marker(s, at).unwrap();
+        }
+    }
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    for r in [end_a, end_b].into_iter().flatten() {
+        assert!(
+            rig.st().body_index(r).is_some(),
+            "{chain:?} {later:?}: {r:?}"
+        );
+    }
+    let shown = [end_a, end_b].into_iter().flatten().count();
+    assert_eq!(rig.st().bodies.len(), shown, "{chain:?} {later:?}");
+    Mapped {
+        rig,
+        a,
+        b,
+        plane,
+        end_a,
+        end_b,
+    }
+}
+
+/// Alles, woran sich die Wirkung eines Befehls zeigt: Verlauf, Marker, Rückfrage, Fenster.
+fn effect(rig: &mut Rig) -> String {
+    let undo = rig.undo_len();
+    let t = rig.tab();
+    let s = &t.state;
+    let steps: Vec<String> = s
+        .document
+        .features()
+        .iter()
+        .map(|f| format!("{:?} {} {} {:?}", f.id, f.name, f.suppressed, f.kind))
+        .collect();
+    let source = |i: usize| s.bodies.get(i).map(|b| b.source);
+    format!(
+        "{steps:#?}\nMarker {}, Rückgängig {undo}, Rückfrage {:?}\nVerschieben {:?}\n\
+         Ausrichten {:?}\nMaßstab {:?}\nKombinieren {:?}",
+        s.document.marker(),
+        s.pending_delete,
+        s.move_dialog.as_ref().map(|d| d.bodies().to_vec()),
+        s.align_dialog.as_ref().map(|d| d.bodies().to_vec()),
+        s.scale_dialog.as_ref().map(|d| d.bodies().to_vec()),
+        t.boolean_dialog
+            .as_ref()
+            .map(|d| (source(d.a), source(d.b))),
+    )
+}
+
+/// Ein Befehl auf A oder B während der Bearbeitung von „Ebene 1“ tut dasselbe wie nach ihr auf
+/// den Körper, der aus A oder B geworden ist. Gibt es ihn nicht mehr, bleibt alles, wie es war,
+/// und der Hinweis nennt ihn.
+#[track_caller]
+fn acts_like_at_the_end(what: &str, command: impl Fn(&mut Rig, BodyRef)) {
+    for chain in CHAINS {
+        for later in [Later::Active, Later::Suppressed, Later::Behind] {
+            for first in [true, false] {
+                let name = if first { "KoerperA" } else { "KoerperB" };
+                let case = format!("{what} {name}, {chain:?} {later:?}");
+                let mut there = mapped(chain, later);
+                let end = if first { there.end_a } else { there.end_b };
+                if let Some(end) = end {
+                    command(&mut there.rig, end);
+                }
+                there.rig.settle(2);
+
+                let mut m = mapped(chain, later);
+                m.rig.edit(m.plane);
+                let body = if first { m.a } else { m.b };
+                m.rig.st().info = None;
+                command(&mut m.rig, body);
+                assert!(m.rig.st().edit_marker.is_none(), "{case}");
+                let gone = tr!("edit-left-bodies-gone", names = name);
+                let named = m.rig.st().info == Some(gone);
+                assert_eq!(named, end.is_none(), "{case}: {:?}", m.rig.st().info);
+                m.rig.settle(2);
+                assert_eq!(effect(&mut m.rig), effect(&mut there.rig), "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn remove_acts_on_what_the_body_became() {
+    acts_like_at_the_end("Entfernen", |rig, body| {
+        let j = rig.st().body_index(body).unwrap();
+        browser::remove_rows(rig.st(), vec![j]);
+    });
+}
+
+#[test]
+fn delete_acts_on_what_the_body_became() {
+    acts_like_at_the_end("Löschen", |rig, body| {
+        browser::request_delete_bodies(rig.st(), &[body]);
+    });
+    acts_like_at_the_end("Entf", |rig, body| {
+        let j = rig.st().body_index(body);
+        rig.st().selected_feature = None;
+        rig.st().select_single_body(j);
+        rig.run(Action::DeleteSelection);
+    });
+}
+
+#[test]
+fn the_position_field_acts_on_what_the_body_became() {
+    acts_like_at_the_end("Position", |rig, body| {
+        let j = rig.st().body_index(body).unwrap();
+        let _ = rig.st().move_body(j, DVec3::X * 3.0);
+    });
+}
+
+#[test]
+fn windows_start_with_what_the_bodies_became() {
+    for a in [
+        Action::MoveCopy,
+        Action::Align,
+        Action::Scale,
+        Action::BooleanSubtract,
+    ] {
+        for chain in CHAINS {
+            for later in [Later::Active, Later::Suppressed, Later::Behind] {
+                let case = format!("{a:?}, {chain:?} {later:?}");
+                let choose = |rig: &mut Rig, bodies: &[Option<BodyRef>]| {
+                    let s = rig.st();
+                    let at = bodies.iter().flatten();
+                    let at = at.map(|r| s.body_index(*r).unwrap()).collect();
+                    s.selected_feature = None;
+                    s.set_body_selection(at);
+                    rig.run(a);
+                };
+                let mut there = mapped(chain, later);
+                let ends = [there.end_a, there.end_b];
+                choose(&mut there.rig, &ends);
+
+                let mut m = mapped(chain, later);
+                m.rig.edit(m.plane);
+                choose(&mut m.rig, &[Some(m.a), Some(m.b)]);
+                assert!(m.rig.st().edit_marker.is_none(), "{case}");
+                assert_eq!(effect(&mut m.rig), effect(&mut there.rig), "{case}");
+            }
+        }
+    }
+}
+
+/// „Einfügen“ findet einen kopierten Körper auch dann, wenn ihn nur ein Schritt verbraucht, der
+/// nicht wirkt.
+#[test]
+fn paste_finds_a_body_whose_consumer_has_no_effect() {
+    for chain in CHAINS {
+        for later in [Later::Active, Later::Suppressed, Later::Behind] {
+            for first in [true, false] {
+                let case = format!("{chain:?} {later:?}, A: {first}");
+                let mut m = mapped(chain, later);
+                let (body, end) = if first {
+                    (m.a, m.end_a)
+                } else {
+                    (m.b, m.end_b)
+                };
+                m.rig.edit(m.plane);
+                let s = m.rig.st();
+                let steps = s.document.features().len();
+                let j = s.body_index(body).unwrap();
+                s.set_body_selection(vec![j]);
+                assert_eq!(s.copy_bodies(), 1);
+                let pasted = s.paste_bodies().unwrap();
+                assert_eq!(pasted.len(), usize::from(end.is_some()), "{case}");
+                let doc = &s.document;
+                assert_eq!(doc.features().len(), steps + pasted.len(), "{case}");
+                if let (Some(p), Some(end)) = (pasted.first(), end) {
+                    let kind = &doc.feature(p.feature).unwrap().kind;
+                    let FeatureKind::CopyBodies(c) = kind else {
+                        panic!("{case}: {kind:?}");
+                    };
+                    assert_eq!(c.bodies().collect::<Vec<_>>(), [end], "{case}");
+                }
+            }
+        }
+    }
+}

@@ -3070,6 +3070,11 @@ pub fn open_boolean(ws: &mut Workspace, op: BoolOp) {
 fn open_boolean_inner(ws: &mut Workspace, op: BoolOp) {
     let tab = ws.active_tab_mut();
     if tab.start_insert() && tab.state.try_close_sketch().is_ok() {
+        // Am Ende des Verlaufs kann ein Körper weniger da sein als während der Bearbeitung.
+        if let Some(why) = tab.state.boolean_blocked() {
+            tab.state.message = Some(why);
+            return;
+        }
         tab.state.cancel_pending_pick();
         close_view_forms(tab);
         tab.boolean_dialog = Some(BooleanDialog::with_op(&tab.state, op));

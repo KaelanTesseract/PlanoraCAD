@@ -129,13 +129,8 @@ impl AppState {
         let doc = &self.document;
         // Während einer Bearbeitung wirkt ein „Entfernen“ hinter ihr noch nicht, danach wieder.
         let end = self.edit_marker.map_or(doc.marker(), |e| e.m0);
-        let removed = |r: &BodyRef| {
-            let mut steps = doc.features().iter().take(end).filter(|f| !f.suppressed);
-            steps.any(|f| matches!(&f.kind, FeatureKind::RemoveBody { body } if body == r))
-        };
-        let ends = doc.body_ends();
-        let open = ends.open().iter().filter(|r| !removed(r));
-        let mut keys = open.map(|r| doc.body_key(*r));
+        let open = doc.open_bodies_at(end);
+        let mut keys = open.iter().map(|r| doc.body_key(*r));
         keys.any(|k| self.body_clipboard.contains(&k))
     }
 

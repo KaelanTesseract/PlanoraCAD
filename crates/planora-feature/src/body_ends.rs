@@ -88,8 +88,24 @@ impl Document {
                 }
             }
         }
-        let open = self
-            .features
+        let open = self.bodies_except(&consumed);
+        BodyEnds { next, open }
+    }
+
+    /// Alle Körper (auch unterdrückter Schritte), die kein wirksamer Schritt verbraucht, wenn der
+    /// Marker auf `marker` steht: Unterdrückte Schritte und solche dahinter verbrauchen nichts.
+    pub fn open_bodies_at(&self, marker: usize) -> Vec<BodyRef> {
+        let steps = self.features.iter().take(marker);
+        let consumed = steps
+            .filter(|f| !f.suppressed)
+            .flat_map(|f| self.consumed_by(f.id))
+            .collect();
+        self.bodies_except(&consumed)
+    }
+
+    /// Die Körper aller Schritte ohne die in `consumed`.
+    fn bodies_except(&self, consumed: &HashSet<BodyRef>) -> Vec<BodyRef> {
+        self.features
             .iter()
             .filter(|f| produces_body(&f.kind))
             .flat_map(|f| {
@@ -99,8 +115,7 @@ impl Document {
                 })
             })
             .filter(|r| !consumed.contains(r))
-            .collect();
-        BodyEnds { next, open }
+            .collect()
     }
 
     /// Das Ergebnis von `f`, das den verbrauchten Körper `r` fortführt.
