@@ -63,30 +63,61 @@ fn waagerecht(d: &mut Document, distance: f64) -> PlaneBase {
     ebene(d, PlaneDef::Offset { base, distance, to })
 }
 
-/// Körper aus dem Kreis (x, z) mit dem Radius `r` entlang der y-Achse.
+/// Körper aus dem Kreis (x, z) mit dem Radius `r` entlang der y-Achse, y 0 bis 60.
 fn walze(d: &mut Document, (x, z): (f64, f64), r: f64) -> FeatureId {
+    walze_lang(d, (x, z), r, 60.0, None)
+}
+
+/// Wie [`walze`], von y = 0 bis `length` (auch negativ). Mit `halves` besteht der Mantel aus zwei
+/// Halbschalen; die Nähte liegen unter diesem Winkel (Grad gegen x) und gegenüber.
+fn walze_lang(
+    d: &mut Document,
+    (x, z): (f64, f64),
+    r: f64,
+    length: f64,
+    halves: Option<f64>,
+) -> FeatureId {
     let plane = StandardPlane::XZ;
     let f = plane.frame();
-    let c = DVec3::new(x, 0.0, z) - f.origin;
     let mut sketch = Sketch::new(f, "Skizze", Tolerance::default());
-    let center = sketch.add_point(c.dot(f.x), c.dot(f.y));
-    sketch.add_circle(center.unwrap(), r).unwrap();
+    let point = |sketch: &mut Sketch, x: f64, z: f64| {
+        let c = DVec3::new(x, 0.0, z) - f.origin;
+        sketch.add_point(c.dot(f.x), c.dot(f.y)).unwrap()
+    };
+    let center = point(&mut sketch, x, z);
+    if let Some(a) = halves {
+        let (s, c) = a.to_radians().sin_cos();
+        let p = point(&mut sketch, x + r * c, z + r * s);
+        let q = point(&mut sketch, x - r * c, z - r * s);
+        sketch.add_arc(center, p, q).unwrap();
+        sketch.add_arc(center, q, p).unwrap();
+    } else {
+        sketch.add_circle(center, r).unwrap();
+    }
+    walze_aus(
+        d,
+        sketch,
+        SketchPlane::Standard(plane),
+        length * f.z.y.signum(),
+    )
+}
+
+fn walze_aus(d: &mut Document, sketch: Sketch, plane: SketchPlane, height: f64) -> FeatureId {
     let s = neu(
         d,
         "Skizze",
         FeatureKind::Sketch(SketchFeature {
             sketch,
-            plane: SketchPlane::Standard(plane),
+            plane,
             copies: vec![],
             formulas: Default::default(),
             text_formulas: Default::default(),
         }),
     );
-    // In Richtung +y, gleich wohin die Ebene zeigt.
     let extrude = FeatureKind::Extrude {
         sketch: s,
         profiles: ProfileSel::Index(0),
-        height: 60.0 * f.z.y.signum(),
+        height,
         taper: 0.0,
         options: None,
     };
@@ -183,11 +214,11 @@ fn volumen(s: &Solid) -> f64 {
     mass_properties(&tessellate(s, &options).unwrap()).volume
 }
 
-/// Abgetragenes Volumen auf 0,1 mm³.
+/// Abgetragenes Volumen auf 0,2 mm³ (so genau ist das Netz).
 #[track_caller]
 fn assert_abtrag(d: &Document, f: FeatureId, expected: f64) {
     let v = BLOCK - volumen(koerper(d, f));
-    assert!((v - expected).abs() < 0.1, "Abtrag {v} statt {expected}");
+    assert!((v - expected).abs() < 0.2, "Abtrag {v} statt {expected}");
 }
 
 /// Zonen der Bohrung mit Flächenart und Bereich entlang `dir`, nach Namen sortiert.
@@ -554,13 +585,18 @@ fn flip_does_nothing_at_to() {
     assert_eq!(axis(&h), plain);
 }
 
-/// Die Namen der Flächen hängen nicht an der Lage und überstehen das Neurechnen.
+/// Wandert das Ziel, wandert der Boden mit und behält seinen Namen: Eine zweite Bohrung von unten,
+/// die bis zu ihm geht, findet ihn wieder.
 #[test]
 fn the_floor_keeps_its_name_when_the_target_moves() {
+    let kugel = |z: f64| FeatureKind::Sphere {
+        radius: 20.0,
+        origin: DVec3::new(30.0, 30.0, z),
+    };
     let (mut d, q) = quader();
-    let w = walze(&mut d, (30.0, -10.0), 20.0);
-    let target = mantel(&d, w);
-    let h = oben(&mut d, q, (30.0, 30.0), 8.0, target);
+    let t = neu(&mut d, "Ziel", kugel(10.0));
+    let target = mantel(&d, t);
+    let h = oben(&mut d, q, (33.0, 30.0), 8.0, target);
     let id = bohre(&mut d, h);
     let s = koerper(&d, id);
     let (face, _) = s
@@ -569,21 +605,26 @@ fn the_floor_keeps_its_name_when_the_target_moves() {
         .find(|(_, f)| f.tag.as_ref().is_some_and(|t| t.role == "Bohrung 0 Boden"))
         .expect("Boden fehlt");
     let r = FaceRef::from_face(s, face, &Tolerance::default()).unwrap();
-    // Eine zweite Bohrung von unten bis zum Boden der ersten bezieht sich auf ihn.
     let unten = PlaneBase::Standard(StandardPlane::XY);
     let floor = HoleTarget::Base(PlaneBase::Face(r));
-    let at = DVec3::new(30.0, 30.0, 0.0);
+    let at = DVec3::new(33.0, 30.0, 0.0);
     let mut second = bohrung(&d, id, unten, at, 4.0, floor);
     second.participants = Participants::Auto;
     let second = bohre(&mut d, second);
-    d.update(id, |k| {
-        let FeatureKind::Hole(h) = k else {
-            unreachable!()
-        };
-        h.diameter = 9.0;
-    })
-    .unwrap();
-    assert_eq!(d.feature(second).unwrap().status, FeatureStatus::Ok);
+    for z in [10.0, 3.0] {
+        d.update(t, |k| *k = kugel(z)).unwrap();
+        for f in [id, second] {
+            assert_eq!(d.feature(f).unwrap().status, FeatureStatus::Ok);
+            assert_eq!(d.feature(f).unwrap().warning(), None);
+        }
+        // Kugelfläche über dem Kreis; darüber liegt das erste, darunter das zweite Loch.
+        let top = |a: f64, b: f64| z + (400.0 - (3.0 + a).powi(2) - b * b).sqrt();
+        let first = ueber_kreis(4.0, |a, b| 60.0 - top(a, b));
+        assert_abtrag(&d, id, first);
+        assert_abtrag(&d, second, first + ueber_kreis(2.0, top));
+        let boden = zonen(&d, id, DVec3::Z).remove(0);
+        assert_eq!((boden.0.as_str(), boden.1), ("Boden", "Kugel"));
+    }
 }
 
 /// Das Gewinde reicht bis zur flachsten Stelle des Bodens; das Loch hat den Kerndurchmesser.
@@ -647,4 +688,545 @@ fn a_hole_starting_partly_outside_the_cylinder_is_cut_from_its_start() {
     let id = bohre(&mut d, h);
     let depth = |a: f64, _| 20.0 + (484.0 - (7.0 + a).powi(2)).sqrt();
     assert_abtrag(&d, id, ueber_kreis(4.0, depth));
+}
+
+// --- Nur so weit, wie es die runde Fläche gibt ----------------------------------------------
+
+/// Fläche von `f` mit der Trägerfläche `kind`, die `p` enthält (auf ihrem Rand reicht).
+fn flaeche_bei(d: &Document, f: FeatureId, p: DVec3) -> HoleTarget {
+    use planora_kernel::boolean::{Containment, face_geom, point_in_face};
+    let s = koerper(d, f);
+    let tol = Tolerance::default();
+    let (id, _) = s
+        .faces
+        .iter()
+        .find(|(id, x)| {
+            let (u, v) = x.surface.project(p);
+            !matches!(x.surface, Surface::Plane { .. })
+                && x.surface.point(u, v).distance(p) < 1e-6
+                && point_in_face(&face_geom(s, *id), p, &tol) != Containment::Outside
+        })
+        .expect("keine runde Fläche an der Stelle");
+    HoleTarget::Base(PlaneBase::Face(FaceRef::from_face(s, id, &tol).unwrap()))
+}
+
+/// Quader z 30 bis 60 vereinigt mit einer Walze r 30: Es gibt nur ihre untere Hälfte. Die obere
+/// Hälfte des Zylinders, die die Achse zuerst träfe, zählt nicht.
+#[test]
+fn only_the_existing_part_of_the_cylinder_counts() {
+    let mut d = Document::new();
+    let size = DVec3::new(60.0, 60.0, 30.0);
+    let origin = DVec3::new(0.0, 0.0, 30.0);
+    let q = neu(&mut d, "Quader", FeatureKind::Box { size, origin });
+    let w = walze(&mut d, (30.0, 30.0), 30.0);
+    let both = FeatureKind::Boolean {
+        target: erster(q),
+        tool: erster(w),
+        op: BoolOp::Union,
+    };
+    let q = neu(&mut d, "Beide", both);
+    let target = flaeche_bei(&d, q, DVec3::new(30.0, 30.0, 0.0));
+    let before = volumen(koerper(&d, q));
+    for x in [30.0, 40.0, 50.0] {
+        let mut d = d.clone();
+        let h = oben(&mut d, q, (x, 30.0), 8.0, target.clone());
+        let id = bohre(&mut d, h);
+        let depth = |a: f64, _| 30.0 + (900.0 - (x - 30.0 + a).powi(2)).sqrt();
+        let gone = before - volumen(koerper(&d, id));
+        let expected = ueber_kreis(4.0, depth);
+        assert!(
+            (gone - expected).abs() < 0.2,
+            "{x}: {gone} statt {expected}"
+        );
+        assert_eq!(zonen(&d, id, DVec3::Z).len(), 1);
+    }
+}
+
+/// Von Kugel und Kegel schaut unter dem Quader (z 30 bis 60) nur ein Teil heraus; nur er zählt.
+#[test]
+fn only_the_existing_part_of_a_sphere_or_cone_counts() {
+    let kugel = FeatureKind::Sphere {
+        radius: 20.0,
+        origin: DVec3::splat(30.0),
+    };
+    // Spitze bei z = 40 im Quader; heraus schaut der Stumpf mit Radius 10 bis 20.
+    let kegel = FeatureKind::Cone {
+        radius: 20.0,
+        height: 20.0,
+        origin: DVec3::new(30.0, 30.0, 20.0),
+    };
+    let bohren = |kind: &FeatureKind, on: DVec3, x: f64| {
+        let mut d = Document::new();
+        let size = DVec3::new(60.0, 60.0, 30.0);
+        let origin = DVec3::new(0.0, 0.0, 30.0);
+        let q = neu(&mut d, "Quader", FeatureKind::Box { size, origin });
+        let t = neu(&mut d, "Rund", kind.clone());
+        let both = FeatureKind::Boolean {
+            target: erster(q),
+            tool: erster(t),
+            op: BoolOp::Union,
+        };
+        let q = neu(&mut d, "Beide", both);
+        let target = flaeche_bei(&d, q, on);
+        let before = volumen(koerper(&d, q));
+        let h = oben(&mut d, q, (x, 30.0), 8.0, target);
+        (d, h, before)
+    };
+    let below = DVec3::new(30.0, 30.0, 10.0);
+    let (mut d, h, before) = bohren(&kugel, below, 36.0);
+    let id = bohre(&mut d, h);
+    let gone = before - volumen(koerper(&d, id));
+    let expected = ueber_kreis(4.0, |a, b| {
+        30.0 + (400.0 - (6.0 + a).powi(2) - b * b).sqrt()
+    });
+    assert!((gone - expected).abs() < 0.2, "{gone} statt {expected}");
+
+    // Der Mantel des Stumpfs liegt unter der Unterseite des Quaders: Dazwischen ist Luft.
+    let wall = DVec3::new(45.0, 30.0, 25.0);
+    let (mut d, h, before) = bohren(&kegel, wall, 45.0);
+    let id = bohre(&mut d, h);
+    let gone = before - volumen(koerper(&d, id));
+    assert!((gone - PI * 16.0 * 30.0).abs() < 0.2, "{gone}");
+    for (x, expected) in [
+        (35.0, tr!("hole-error-target-miss")),
+        (42.0, tr!("hole-error-target-partial")),
+    ] {
+        let (mut d, h, _) = bohren(&kegel, wall, x);
+        let e = fehler(&mut d, h);
+        assert!(e.contains(&expected), "{x}: {e}");
+    }
+}
+
+/// Neben dem Ende der Walze gibt es kein Ziel (in Fusion gemessen: „Kein Zielkörper“), über dem
+/// Ende trifft nur ein Teil des Lochs.
+#[test]
+fn beside_the_end_of_the_cylinder_there_is_no_target() {
+    for (length, y, expected) in [
+        (-60.0, 30.0, tr!("hole-error-target-miss")),
+        (60.0, 58.0, tr!("hole-error-target-partial")),
+        (30.0, 32.0, tr!("hole-error-target-miss")),
+    ] {
+        let (mut d, q) = quader();
+        let w = walze_lang(&mut d, (30.0, 10.0), 20.0, length, None);
+        let target = mantel(&d, w);
+        let h = oben(&mut d, q, (30.0, y), 8.0, target);
+        let e = fehler(&mut d, h);
+        assert!(e.contains(&expected), "{length} {y}: {e}");
+    }
+    // Berührt der Rand des Lochs das Ende nur, ist es noch ganz darüber.
+    let (mut d, q) = quader();
+    let w = walze_lang(&mut d, (30.0, 10.0), 20.0, 34.0, None);
+    let target = mantel(&d, w);
+    let h = oben(&mut d, q, (30.0, 30.0), 8.0, target);
+    bohre(&mut d, h);
+}
+
+/// Verrundung r 20 an der Kante x = 60, z = 60: Von unten endet das Loch an ihr, nicht am gedachten
+/// Zylinder darunter. Reicht das Loch über ihren Rand auf die Oberseite, ist das ein Fehler.
+#[test]
+fn a_rounded_edge_is_a_target() {
+    let (mut d, q) = quader();
+    let s = koerper(&d, q);
+    let (edge, _) = s
+        .edges
+        .iter()
+        .find(|(_, e)| {
+            [e.start, e.end].iter().all(|v| {
+                let p = s.vertices[*v].point;
+                (p.x - 60.0).abs() < 1e-6 && (p.z - 60.0).abs() < 1e-6
+            })
+        })
+        .unwrap();
+    let edge = EdgeRef::from_edge(s, edge, &Tolerance::default()).unwrap();
+    let round = FeatureKind::Verrunden {
+        body: erster(q),
+        edges: vec![edge],
+        art: BlendArt::Rundung { radius: 20.0 },
+        tangentenkette: true,
+    };
+    let r = neu(&mut d, "Rundung", round);
+    let target = mantel(&d, r);
+    let unten = PlaneBase::Standard(StandardPlane::XY);
+    let before = volumen(koerper(&d, r));
+    for x in [44.0, 50.0] {
+        let mut d = d.clone();
+        let at = DVec3::new(x, 30.0, 0.0);
+        let mut h = bohrung(&d, r, unten.clone(), at, 8.0, target.clone());
+        h.participants = Participants::Auto;
+        let id = bohre(&mut d, h);
+        let depth = |a: f64, _| 40.0 + (400.0 - (x - 40.0 + a).powi(2)).max(0.0).sqrt();
+        let gone = before - volumen(koerper(&d, id));
+        let expected = ueber_kreis(4.0, depth);
+        assert!(
+            (gone - expected).abs() < 0.2,
+            "{x}: {gone} statt {expected}"
+        );
+    }
+    let at = DVec3::new(42.0, 30.0, 0.0);
+    let h = bohrung(&d, r, unten, at, 8.0, target);
+    let e = fehler(&mut d, h);
+    assert!(e.contains(&tr!("hole-error-target-partial")), "{e}");
+}
+
+/// Ein Mantel aus zwei Halbschalen: Eine Naht im Loch stört nicht, und gewählt ist die Seite, die
+/// angeklickt wurde.
+#[test]
+fn a_cylinder_of_two_halves_is_a_target() {
+    let r2 = 20.0_f64.powi(2);
+    // Nähte oben und unten, auf der Achse oder daneben im Loch.
+    for (x, side) in [
+        (30.0, 1.0),
+        (30.0, -1.0),
+        (31.0, 1.0),
+        (31.0, -1.0),
+        (38.0, 1.0),
+    ] {
+        let (mut d, q) = quader();
+        let w = walze_lang(&mut d, (30.0, 10.0), 20.0, 60.0, Some(90.0));
+        assert_eq!(koerper(&d, w).faces.len(), 4, "keine Halbschalen");
+        let target = flaeche_bei(&d, w, DVec3::new(30.0 + side * 20.0, 30.0, 10.0));
+        let h = oben(&mut d, q, (x, 30.0), 8.0, target);
+        let id = bohre(&mut d, h);
+        let depth = |a: f64, _| 50.0 - (r2 - (x - 30.0 + a).powi(2)).sqrt();
+        assert_abtrag(&d, id, ueber_kreis(4.0, depth));
+        assert_eq!(zonen(&d, id, DVec3::Z).len(), 2);
+    }
+    // Nähte links und rechts: Die untere Schale liegt hinter der oberen.
+    for (side, sign) in [(1.0, -1.0), (-1.0, 1.0)] {
+        let (mut d, q) = quader();
+        let w = walze_lang(&mut d, (30.0, 30.0), 20.0, 60.0, Some(0.0));
+        let target = flaeche_bei(&d, w, DVec3::new(30.0, 30.0, 30.0 + side * 20.0));
+        let h = oben(&mut d, q, (33.0, 30.0), 8.0, target);
+        let id = bohre(&mut d, h);
+        let depth = |a: f64, _| 30.0 + sign * (r2 - (3.0 + a).powi(2)).sqrt();
+        assert_abtrag(&d, id, ueber_kreis(4.0, depth));
+    }
+}
+
+// --- Dieselben Messwerte mit gekippter Bohrachse --------------------------------------------
+
+/// Ziel einer Tabellenzeile im gekippten System (x, y', z').
+#[derive(Clone, Copy)]
+enum Ziel {
+    Parallel(f64),
+    /// z' = 40 − y'/2.
+    Schraege,
+    /// Mitte (x, z') und Radius, Achse y'.
+    Walze((f64, f64), f64),
+}
+
+/// Die ganze Anordnung der Tabelle, um die x-Achse der Welt gekippt; der Quader ist größer, damit
+/// jede Bohrung in ihm liegt. Bohrung Ø `diameter` bei (x, y') von z' = 60 nach unten.
+fn zeile(
+    angle: f64,
+    ziel: Ziel,
+    (x, y): (f64, f64),
+    diameter: f64,
+    shape: HoleShape,
+) -> (Document, HoleFeature) {
+    let mut d = Document::new();
+    let size = DVec3::splat(140.0);
+    let origin = DVec3::new(-40.0, -60.0, -40.0);
+    let q = neu(&mut d, "Quader", FeatureKind::Box { size, origin });
+    let target = match ziel {
+        Ziel::Parallel(z) => HoleTarget::Base(gekippt(&mut d, angle, z)),
+        Ziel::Schraege => {
+            let a = (-0.5_f64).atan();
+            HoleTarget::Base(gekippt(&mut d, angle + a.to_degrees(), 40.0 * a.cos()))
+        }
+        Ziel::Walze(c, r) => {
+            // Ebene mit der Normalen y' durch den Ursprung.
+            let PlaneBase::Plane(e) = gekippt(&mut d, angle - 90.0, 0.0) else {
+                unreachable!()
+            };
+            let f = d.plane_frame(e).unwrap();
+            let (s, k) = angle.to_radians().sin_cos();
+            let p = DVec3::new(c.0, -s * c.1, k * c.1) - f.origin;
+            let mut sketch = Sketch::new(f, "Skizze", Tolerance::default());
+            let center = sketch.add_point(p.dot(f.x), p.dot(f.y)).unwrap();
+            sketch.add_circle(center, r).unwrap();
+            let up = f.z.dot(DVec3::new(0.0, k, s)).signum();
+            let w = walze_aus(&mut d, sketch, SketchPlane::OnPlane(e), 60.0 * up);
+            mantel(&d, w)
+        }
+    };
+    let start = gekippt(&mut d, angle, 60.0);
+    let (s, k) = angle.to_radians().sin_cos();
+    let at = DVec3::new(x, k * y - s * 60.0, s * y + k * 60.0);
+    let mut h = bohrung(&d, q, start, at, diameter, target);
+    h.shape = shape;
+    (d, h)
+}
+
+#[test]
+fn every_measured_row_holds_for_a_tilted_axis() {
+    let kegel = HoleShape::Countersink {
+        diameter: 12.0,
+        angle: 90.0,
+    };
+    let simple = HoleShape::Simple;
+    type Zone = (&'static str, &'static str, f64, f64);
+    type Zeile = (Ziel, (f64, f64), f64, HoleShape, f64, Vec<Zone>);
+    let walze = |z: f64, r: f64, x: f64| {
+        let far = if z > 60.0 { -1.0 } else { 1.0 };
+        ueber_kreis(4.0, |a, _| {
+            60.0 - z - far * (r * r - (x - 30.0 + a).powi(2)).sqrt()
+        })
+    };
+    let wand = |lo: f64, hi: f64| ("Wand", "Zylinder", lo, hi);
+    let rows: Vec<Zeile> = vec![
+        (
+            Ziel::Parallel(20.0),
+            (30.0, 30.0),
+            8.0,
+            simple,
+            PI * 16.0 * (40.0 + 2.4034 / 3.0),
+            vec![("Spitze", "Kegel", 17.597, 20.0), wand(20.0, 60.0)],
+        ),
+        (
+            Ziel::Schraege,
+            (30.0, 30.0),
+            8.0,
+            simple,
+            PI * 16.0 * 35.0,
+            vec![("Boden", "eben", 23.0, 27.0), wand(23.0, 60.0)],
+        ),
+        (
+            Ziel::Schraege,
+            (30.0, 30.0),
+            6.0,
+            ZYL_12_30,
+            PI * (36.0 * 30.0 + 9.0 * 5.0),
+            vec![
+                ("Boden", "eben", 23.5, 26.5),
+                ("Senkboden", "eben", 30.0, 30.0),
+                ("Senkung", "Zylinder", 30.0, 60.0),
+                wand(23.5, 30.0),
+            ],
+        ),
+        (
+            Ziel::Schraege,
+            (30.0, 12.0),
+            6.0,
+            ZYL_12_30,
+            PI * 36.0 * 30.0,
+            vec![
+                ("Senkboden", "eben", 30.0, 30.0),
+                ("Senkung", "Zylinder", 30.0, 60.0),
+            ],
+        ),
+        (
+            Ziel::Schraege,
+            (30.0, 30.0),
+            6.0,
+            kegel,
+            PI * (63.0 + 9.0 * 32.0),
+            vec![
+                ("Boden", "eben", 23.5, 26.5),
+                ("Senkung", "Kegel", 57.0, 60.0),
+                wand(23.5, 57.0),
+            ],
+        ),
+        (
+            Ziel::Walze((30.0, -10.0), 20.0),
+            (30.0, 30.0),
+            8.0,
+            simple,
+            walze(-10.0, 20.0, 30.0),
+            vec![("Boden", "Zylinder", 9.596, 10.0), wand(9.596, 60.0)],
+        ),
+        (
+            Ziel::Walze((30.0, -10.0), 20.0),
+            (40.0, 30.0),
+            8.0,
+            simple,
+            walze(-10.0, 20.0, 40.0),
+            vec![("Boden", "Zylinder", 4.283, 9.079), wand(4.283, 60.0)],
+        ),
+        (
+            Ziel::Walze((30.0, 80.0), 55.0),
+            (30.0, 30.0),
+            8.0,
+            simple,
+            walze(80.0, 55.0, 30.0),
+            vec![("Boden", "Zylinder", 25.0, 25.146), wand(25.0, 60.0)],
+        ),
+    ];
+    for angle in [20.0_f64, -33.0] {
+        let (s, k) = angle.to_radians().sin_cos();
+        let up = DVec3::new(0.0, -s, k);
+        for (i, (ziel, at, diameter, shape, abtrag, zones)) in rows.iter().enumerate() {
+            // Zeile „schräge Ebene“ auch mit flachem Boden (180°).
+            for tip in [Some(118.0), None] {
+                if tip.is_none() && i != 1 {
+                    continue;
+                }
+                let (mut d, mut h) = zeile(angle, *ziel, *at, *diameter, *shape);
+                h.tip_angle = tip;
+                let id = bohre(&mut d, h);
+                let got: Vec<_> = zonen(&d, id, up)
+                    .into_iter()
+                    .filter(|z| z.0 != "Deckel")
+                    .collect();
+                let same = got.len() == zones.len()
+                    && got.iter().zip(zones).all(|(g, e)| {
+                        (g.0.as_str(), g.1) == (e.0, e.1)
+                            && (g.2 - e.2).abs() < 0.01
+                            && (g.3 - e.3).abs() < 0.01
+                    });
+                assert!(same, "{angle}° Zeile {i}: {got:?}\nstatt\n{zones:?}");
+                let gone = 140.0_f64.powi(3) - volumen(koerper(&d, id));
+                assert!(
+                    (gone - abtrag).abs() < 0.2,
+                    "{angle}° {i}: {gone} statt {abtrag}"
+                );
+            }
+        }
+        // Nur teilweise über dem Zylinder.
+        let walze = Ziel::Walze((30.0, -10.0), 20.0);
+        let (mut d, h) = zeile(angle, walze, (48.0, 30.0), 8.0, simple);
+        let e = fehler(&mut d, h);
+        assert!(
+            e.contains(&tr!("hole-error-target-partial")),
+            "{angle}°: {e}"
+        );
+    }
+}
+
+// --- Namen, Grenzfälle, mehrere Punkte -------------------------------------------------------
+
+/// Schneidet das Ziel das Ende der konischen Senkung, bleiben zwei Böden mit verschiedenen Namen.
+#[test]
+fn the_floor_of_the_sink_and_of_the_hole_have_different_names() {
+    let (mut d, q) = quader();
+    // Auf der Achse z = 57, das Ende des Senkkegels; im Loch 55,5 bis 58,5.
+    let a = (-0.5_f64).atan();
+    let target = HoleTarget::Base(gekippt(&mut d, a.to_degrees(), 72.0 * a.cos()));
+    let mut h = oben(&mut d, q, (30.0, 30.0), 6.0, target);
+    h.shape = HoleShape::Countersink {
+        diameter: 12.0,
+        angle: 90.0,
+    };
+    let id = bohre(&mut d, h);
+    assert_zonen(
+        &d,
+        id,
+        &[
+            ("Boden", "eben", 55.5, 57.0),
+            ("Senkboden", "eben", 57.0, 57.0),
+            ("Senkung", "Kegel", 57.0, 60.0),
+            ("Wand", "Zylinder", 55.5, 57.0),
+        ],
+    );
+}
+
+/// Ragt das Ziel nur einen Hauch unter das Ende der Senkung, bleibt die Senkung allein.
+#[test]
+fn a_hair_below_the_sink_leaves_only_the_sink() {
+    for below in [1e-6, 1e-5, 5e-5, 1e-4, 5e-4, 2e-3, 1e-2] {
+        for (shape, bottom) in [
+            (ZYL_12_30, 30.0),
+            (
+                HoleShape::Countersink {
+                    diameter: 12.0,
+                    angle: 90.0,
+                },
+                57.0,
+            ),
+        ] {
+            let (mut d, q) = quader();
+            let target = schraege(&mut d);
+            // Tiefste Stelle im Loch: 40 − y/2 − 1,5.
+            let a = (-0.5_f64).atan();
+            let target = if bottom > 50.0 {
+                HoleTarget::Base(gekippt(&mut d, a.to_degrees(), 70.0 * a.cos()))
+            } else {
+                target
+            };
+            let height = if bottom > 50.0 { 70.0 } else { 40.0 };
+            let y = 2.0 * (height - 1.5 - bottom + below);
+            let mut h = oben(&mut d, q, (30.0, y), 6.0, target);
+            h.shape = shape;
+            let id = bohre(&mut d, h);
+            let sink = if bottom > 50.0 { 63.0 } else { 1080.0 };
+            assert_abtrag(&d, id, PI * sink);
+        }
+    }
+}
+
+/// Fast parallel zur Bohrachse gibt es kein brauchbares Ende; bis 1° geht es.
+#[test]
+fn a_plane_almost_along_the_axis_is_an_error_with_a_reason() {
+    for (angle, ok) in [
+        (85.0, true),
+        (89.0, true),
+        (89.5, false),
+        (89.9, false),
+        (89.9999, false),
+    ] {
+        for diameter in [1.0, 8.0, 20.0] {
+            let (mut d, q) = quader();
+            // Die Ebene trifft die Achse (y = 30) bei z = 30.
+            let (s, c) = f64::to_radians(angle).sin_cos();
+            let target = HoleTarget::Base(gekippt(&mut d, angle, 30.0 * (c - s)));
+            let h = oben(&mut d, q, (30.0, 30.0), diameter, target);
+            if ok {
+                bohre(&mut d, h);
+                continue;
+            }
+            let e = fehler(&mut d, h);
+            let text = tr!("hole-error-target-parallel");
+            assert!(e.contains(&text), "{angle} Ø {diameter}: {e}");
+        }
+    }
+}
+
+/// Mehrere Skizzenpunkte an der Schräge: Jede Bohrung hat ihre eigene Tiefe und ihren Boden.
+#[test]
+fn every_sketch_point_gets_its_own_depth() {
+    let (mut d, q) = quader();
+    let target = schraege(&mut d);
+    let plane = waagerecht(&mut d, 60.0);
+    let PlaneBase::Plane(e) = plane else {
+        unreachable!()
+    };
+    let f = d.plane_frame(e).unwrap();
+    let mut sketch = Sketch::new(f, "Skizze", Tolerance::default());
+    let at = [(10.0, 10.0), (30.0, 25.0), (45.0, 48.0)];
+    let ids = at.map(|(x, y)| {
+        let p = DVec3::new(x, y, 60.0) - f.origin;
+        sketch.add_point(p.dot(f.x), p.dot(f.y)).unwrap()
+    });
+    let s = neu(
+        &mut d,
+        "Skizze",
+        FeatureKind::Sketch(SketchFeature {
+            sketch,
+            plane: SketchPlane::OnPlane(e),
+            copies: vec![],
+            formulas: Default::default(),
+            text_formulas: Default::default(),
+        }),
+    );
+    let mut h = oben(&mut d, q, (30.0, 30.0), 8.0, target);
+    h.placement = HolePlacement::FromSketch(ids.iter().map(|p| (s, *p)).collect());
+    let id = bohre(&mut d, h);
+    let mut sum = 0.0;
+    for ((_, y), p) in at.iter().zip(ids) {
+        let on_axis = 40.0 - y / 2.0;
+        sum += PI * 16.0 * (60.0 - on_axis);
+        let body = koerper(&d, id);
+        let role = format!("Bohrung {}.{} Boden", s.0, p.index());
+        let floors: Vec<_> = body
+            .faces
+            .iter()
+            .filter(|(_, f)| f.tag.as_ref().is_some_and(|t| t.role == role))
+            .collect();
+        assert_eq!(floors.len(), 1, "{role}");
+        for h in &floors[0].1.outer.half_edges {
+            let z = body.vertices[body.edges[h.edge].start].point.z;
+            assert!((z - on_axis).abs() <= 2.0 + 1e-6, "{role}: {z}");
+        }
+    }
+    assert_abtrag(&d, id, sum);
 }

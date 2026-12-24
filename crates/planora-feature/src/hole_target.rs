@@ -2,11 +2,13 @@
 //! der Bohrung und der Bohrkörper, der genau an ihr endet.
 
 use planora_i18n::tr;
+use planora_kernel::boolean::{Containment, FaceGeom, face_geom, face_polys, point_in_face_at};
 use planora_kernel::{
-    AnalyticKernel, BoolOp, Kernel, Profile, ProfileLoop, Segment, Solid, Surface, gather_lumps,
-    split_lumps,
+    AnalyticKernel, BoolOp, Edge, Face, Id, Kernel, Profile, ProfileLoop, Segment, Solid, Surface,
+    gather_lumps, split_lumps,
 };
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
+use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 use crate::compute::MAX_COORD_MM;
@@ -19,8 +21,10 @@ use crate::refs::resolve_face;
 
 /// Aufgelöstes Ziel von „Bis“.
 pub(crate) enum Target {
-    /// Trägerfläche, unbegrenzt gedacht.
+    /// Ebene, unbegrenzt gedacht.
     Surface(Surface),
+    /// Runde Fläche eines Körpers; sie gilt nur, wo es sie gibt.
+    Patch(Surface, Patch),
     /// Punkt; es zählt seine Höhe entlang der Bohrachse.
     Point(DVec3),
 }
@@ -35,7 +39,11 @@ pub(crate) fn resolve_target(
         HoleTarget::Point(p) => Target::Point(resolve_point(doc, p, solids, tol)?),
         HoleTarget::Base(PlaneBase::Face(r)) => {
             let found = resolve_face(solids, r, tol)?;
-            Target::Surface(solids[found.body].faces[found.face].surface.clone())
+            let solid = solids[found.body];
+            match &solid.faces[found.face].surface {
+                plane @ Surface::Plane { .. } => Target::Surface(plane.clone()),
+                other => Target::Patch(other.clone(), Patch::new(solid, found.face, tol)),
+            }
         }
         HoleTarget::Base(base) => Target::Surface(Surface::Plane {
             frame: resolve_plane_base(doc, base, solids, tol)?,
@@ -43,8 +51,161 @@ pub(crate) fn resolve_target(
     })
 }
 
+/// Stück der Trägerfläche, das es am Körper gibt: die gewählte Fläche und, was über gemeinsame
+/// Kanten auf derselben Trägerfläche anschließt (Halbschalen, Nähte).
+pub(crate) struct Patch {
+    /// Die gewählte Fläche zuerst; je mit den Randpolygonen.
+    faces: Vec<(FaceGeom, Vec<Vec<DVec2>>)>,
+    /// Kanten am Rand des ganzen Stücks, ohne die Nähte darin.
+    rim: Vec<Edge>,
+}
+
+impl Patch {
+    fn new(solid: &Solid, chosen: Id<Face>, tol: &Tolerance) -> Patch {
+        let edges = |f: Id<Face>| {
+            let f = &solid.faces[f];
+            std::iter::once(&f.outer)
+                .chain(&f.inner)
+                .flat_map(|l| &l.half_edges)
+                .map(|h| h.edge)
+        };
+        let carrier = &solid.faces[chosen].surface;
+        let mut open: Vec<Id<Face>> = solid
+            .faces
+            .iter()
+            .filter(|(id, f)| *id != chosen && same_carrier(carrier, &f.surface, tol))
+            .map(|(id, _)| id)
+            .collect();
+        let mut faces = vec![chosen];
+        let mut uses: HashMap<Id<Edge>, usize> = HashMap::new();
+        let mut next = 0;
+        while let Some(f) = faces.get(next) {
+            next += 1;
+            for e in edges(*f) {
+                *uses.entry(e).or_default() += 1;
+            }
+            let (near, far) = open
+                .into_iter()
+                .partition(|g| edges(*g).any(|e| uses.contains_key(&e)));
+            open = far;
+            faces.extend::<Vec<_>>(near);
+        }
+        // Eine Kante mit zwei Seiten im Stück ist eine Naht.
+        let rim = uses
+            .into_iter()
+            .filter(|(_, n)| *n == 1)
+            .map(|(e, _)| solid.edges[e].clone())
+            .collect();
+        let faces = faces
+            .into_iter()
+            .map(|f| {
+                let geom = face_geom(solid, f);
+                let polys = face_polys(&geom);
+                (geom, polys)
+            })
+            .collect();
+        Patch { faces, rim }
+    }
+
+    /// Liegt der Punkt `p` der Trägerfläche auf der gewählten Fläche oder ihrem Rand; mit `joined`
+    /// zählen auch die anschließenden Flächen.
+    fn contains(&self, p: DVec3, joined: bool, tol: &Tolerance) -> bool {
+        let count = if joined { self.faces.len() } else { 1 };
+        self.faces[..count].iter().any(|(geom, polys)| {
+            let uv = geom.surface.project(p);
+            point_in_face_at(geom, polys, p, uv, tol) != Containment::Outside
+        })
+    }
+
+    /// Kleinster Wert von `f` auf dem Rand des Stücks: Stützstellen je Kante, dann Dreiteilung an
+    /// jedem örtlichen Tiefpunkt.
+    fn lowest_on_rim(&self, f: impl Fn(DVec3) -> f64) -> f64 {
+        const STEPS: usize = 128;
+        let mut best = f64::INFINITY;
+        for e in &self.rim {
+            let at = |i: f64| f(e.curve.point(e.t0 + (e.t1 - e.t0) * (i / STEPS as f64)));
+            let values: Vec<f64> = (0..=STEPS).map(|i| at(i as f64)).collect();
+            for i in 0..=STEPS {
+                let (lo, hi) = (i.saturating_sub(1), (i + 1).min(STEPS));
+                best = best.min(values[i]);
+                if !values[i].is_finite() || values[i] > values[lo] || values[i] > values[hi] {
+                    continue;
+                }
+                let (mut a, mut b) = (lo as f64, hi as f64);
+                for _ in 0..48 {
+                    let third = (b - a) / 3.0;
+                    let (va, vb) = (at(a + third), at(b - third));
+                    best = best.min(va).min(vb);
+                    if va < vb {
+                        b -= third;
+                    } else {
+                        a += third;
+                    }
+                }
+            }
+        }
+        best
+    }
+}
+
+/// Liegen beide Flächen auf demselben Zylinder, Kegel oder derselben Kugel?
+fn same_carrier(a: &Surface, b: &Surface, tol: &Tolerance) -> bool {
+    let (fa, fb) = (a.frame(), b.frame());
+    let near = |x: f64, y: f64| (x - y).abs() <= tol.linear;
+    let between = fb.origin - fa.origin;
+    let along = between.dot(fa.z);
+    let coaxial =
+        fa.z.cross(fb.z).length() <= SAME_SLOPE && (between - fa.z * along).length() <= tol.linear;
+    match (a, b) {
+        (Surface::Cylinder { radius: ra, .. }, Surface::Cylinder { radius: rb, .. }) => {
+            coaxial && near(*ra, *rb)
+        }
+        (
+            Surface::Cone {
+                radius: ra,
+                slope: sa,
+                ..
+            },
+            Surface::Cone {
+                radius: rb,
+                slope: sb,
+                ..
+            },
+        ) => {
+            let turned = fa.z.dot(fb.z).signum();
+            coaxial && (sa - sb * turned).abs() <= SAME_SLOPE && near(ra + sa * along, *rb)
+        }
+        (Surface::Sphere { radius: ra, .. }, Surface::Sphere { radius: rb, .. }) => {
+            between.length() <= tol.linear && near(*ra, *rb)
+        }
+        _ => false,
+    }
+}
+
 impl Target {
-    /// Alle Treffer der Geraden `o + t·d` (`d` hat die Länge 1) mit dem Ziel, als Werte von `t`.
+    /// Maßgeblicher Treffer der Bohrachse, siehe [`nearest`]. Bei runden Flächen zählen nur Treffer
+    /// auf der gewählten Fläche, sonst die auf ihren anschließenden Teilen.
+    pub(crate) fn depth_on_axis(
+        &self,
+        o: DVec3,
+        d: DVec3,
+        tol: &Tolerance,
+    ) -> Result<f64, FeatureError> {
+        let mut hits = self.hits(o, d, tol)?;
+        if let Target::Patch(_, patch) = self {
+            let on = |joined| {
+                let mut hits = hits.clone();
+                hits.retain(|t| patch.contains(o + d * *t, joined, tol));
+                hits
+            };
+            let chosen = on(false);
+            hits = if chosen.is_empty() { on(true) } else { chosen };
+        }
+        nearest(&hits, tol.linear)
+    }
+
+    /// Alle Treffer der Geraden `o + t·d` (`d` hat die Länge 1) mit dem Ziel, als Werte von `t`; die
+    /// Trägerfläche gilt hier unbegrenzt.
     pub(crate) fn hits(
         &self,
         o: DVec3,
@@ -53,7 +214,7 @@ impl Target {
     ) -> Result<Vec<f64>, FeatureError> {
         let surface = match self {
             Target::Point(p) => return Ok(vec![(*p - o).dot(d)]),
-            Target::Surface(s) => s,
+            Target::Surface(s) | Target::Patch(s, _) => s,
         };
         let r = o - surface.frame().origin;
         let axis = surface.frame().z;
@@ -114,7 +275,7 @@ fn quadratic(a: f64, b: f64, c: f64) -> Vec<f64> {
 
 /// Der maßgebliche Treffer: der nächste vor dem Start, sonst der nächste dahinter (negativ, die
 /// Bohrung dreht dann um). Ein Treffer im Start selbst zählt nicht.
-pub(crate) fn nearest(hits: &[f64], linear: f64) -> Result<f64, FeatureError> {
+fn nearest(hits: &[f64], linear: f64) -> Result<f64, FeatureError> {
     let ahead = hits.iter().copied().filter(|t| *t > linear);
     let behind = hits.iter().copied().filter(|t| *t < -linear);
     ahead
@@ -138,7 +299,8 @@ pub(crate) struct Floor {
     /// Flachste und tiefste Stelle der Zielfläche über dem Querschnitt der Bohrung.
     pub lo: f64,
     pub hi: f64,
-    /// Tiefster Eintritt in den Körper der Zielfläche, wenn die Bohrung aus ihm austritt.
+    /// Liegt beim Austritt aus dem Körper der Zielfläche ein Teil des Lochs noch vor ihm? Dann ist
+    /// das die Tiefe, in der auch der letzte Teil eintritt.
     inside_from: f64,
 }
 
@@ -174,8 +336,15 @@ impl Target {
     ) -> Result<Option<Floor>, FeatureError> {
         /// Stützstellen am Rand, zwischen denen danach verfeinert wird.
         const RIM: usize = 64;
-        let Target::Surface(surface) = self else {
-            return Ok(None);
+        /// Sinus des Winkels zwischen Bohrachse und Zielebene, unter dem der Kernel den langen,
+        /// flachen Schnitt nicht mehr sicher rechnet (knapp 1°; bei 0,5° scheitert er schon).
+        const TOO_FLAT: f64 = 0.0174;
+        /// So weit darf der Rand der Zielfläche rechnerisch in das Loch ragen (mm).
+        const RIM_TOUCH: f64 = 1e-5;
+        let (surface, patch) = match self {
+            Target::Point(_) => return Ok(None),
+            Target::Surface(s) => (s, None),
+            Target::Patch(s, p) => (s, Some(p)),
         };
         let (o, d) = (frame.origin, frame.z);
         // Die Ebene bekommt ihren Körper auf der fernen Seite.
@@ -183,6 +352,9 @@ impl Target {
             Surface::Plane { frame: f } => {
                 if f.z.cross(d).length() <= SAME_SLOPE {
                     return Ok(None);
+                }
+                if f.z.dot(d).abs() < TOO_FLAT {
+                    return Err(invalid(tr!("hole-error-target-parallel")));
                 }
                 let away = if f.z.dot(d) > 0.0 { -f.z } else { f.z };
                 Surface::Plane {
@@ -206,6 +378,21 @@ impl Target {
             }))
         };
         let entering = outward(&surface, o + d * depth).dot(d) < 0.0;
+        if let Some(patch) = patch {
+            // Die Achse liegt auf dem Stück. Ragt sein Rand auf dieser Seite nirgends ins Loch, deckt
+            // es den ganzen Querschnitt. Was vor der Platzierungsebene liegt, zählt nicht.
+            let inside = patch.lowest_on_rim(|p| {
+                let t = (p - o).dot(d);
+                let same_side = (outward(&surface, p).dot(d) < 0.0) == entering;
+                if t <= tol.linear || !same_side {
+                    return f64::INFINITY;
+                }
+                (p - o - d * t).length() - radius(t)
+            });
+            if inside < -RIM_TOUCH {
+                return Err(partial());
+            }
+        }
         // Tiefe am Rand unter dem Winkel `a`; beim Gewindekegel hängt der Radius von ihr ab.
         let rim = |a: f64, entering: bool| -> Result<Option<f64>, FeatureError> {
             let u = frame.x * a.cos() + frame.y * a.sin();
@@ -281,9 +468,9 @@ impl Target {
     }
 }
 
-/// Rollen, die nur beim Bauen vorkommen. Bleibt eine übrig, schließt die Zielfläche das Loch nicht.
-const HELPER: &str = "Hilfsfläche";
-pub(crate) const OVERLONG: &str = "Hilfsfläche Überlänge";
+/// Rollen, die nur beim Bauen vorkommen und nie gespeichert werden. Bleibt eine übrig, schließt die Zielfläche das Loch nicht.
+const HELPER: &str = "Helfer";
+pub(crate) const OVERLONG: &str = "Helfer Ende";
 
 fn kernel_error(e: impl std::fmt::Display) -> FeatureError {
     FeatureError::Kernel(e.to_string())
@@ -312,27 +499,13 @@ impl Floor {
             let target = self.body(kernel, frame, (top, end), radius, role)?;
             cut(bore, &target, BoolOp::Intersection)?
         } else {
-            // Ein Teil der Bohrung beginnt noch vor dem Körper der Zielfläche. Bis zur Tiefe `from`
-            // liegt sie ganz darin, abzuziehen ist nur, was erst danach wieder außerhalb ist.
-            if self.inside_from >= self.lo {
-                return Err(partial());
-            }
-            let from = (self.inside_from.max(top) + self.lo) / 2.0;
-            let wide = radius + 1.0;
-            let target = self.body(kernel, frame, (from, end + 1.0), wide, role)?;
-            let helper = |_| HELPER.to_string();
-            let points = [
-                (0.0, from),
-                (wide, from),
-                (wide, end + 1.0),
-                (0.0, end + 1.0),
-            ];
-            let block = turned(kernel, frame, &points.map(DVec2::from), helper)?;
-            cut(
-                bore,
-                &cut(&block, &target, BoolOp::Difference)?,
-                BoolOp::Difference,
-            )?
+            // Ein Teil der Bohrung beginnt noch vor dem Körper der Zielfläche. Abzuziehen ist nur,
+            // was hinter ihrem Umriss und außerhalb des Körpers liegt.
+            let target = self.body(kernel, frame, (top, end), radius, role)?;
+            let behind = self.outline(frame.z);
+            let block = half_space(kernel, frame, (top, end), radius, &behind, HELPER)?;
+            let beyond = cut(&block, &target, BoolOp::Difference)?;
+            cut(bore, &beyond, BoolOp::Difference)?
         };
         // Hinter der Zielfläche kann ein Rest stehen bleiben; zum Loch gehört, was am Deckel hängt.
         let has = |s: &Solid, want: &dyn Fn(&str) -> bool| {
@@ -429,24 +602,54 @@ impl Floor {
                 planora_compound::rename_roles(&mut s, |_| role.to_string());
                 Ok(s)
             }
-            _ => {
-                // Quader auf der fernen Seite der Ebene, unter der Mitte der Bohrung.
-                let mid = frame.origin + frame.z * ((from + to) / 2.0);
-                let foot = mid - f.z * (mid - f.origin).dot(f.z);
-                let half = 2.0 * (to - from + 2.0 * margin);
-                let rect = Profile {
-                    outer: ProfileLoop::rectangle(DVec2::splat(-half), DVec2::splat(half)),
-                    holes: vec![],
-                };
-                let base = Frame::from_origin_normal(foot, -f.z);
-                let mut s = kernel.extrude(&rect, &base, half).map_err(kernel_error)?;
-                planora_compound::rename_roles(&mut s, |r| {
-                    if r == "Boden" { role } else { HELPER }.to_string()
-                });
-                Ok(s)
+            Surface::Plane { frame: plane } => {
+                half_space(kernel, frame, (from, to), width, plane, role)
             }
+            _ => Err(invalid(tr!("hole-error-target-surface"))),
         }
     }
+
+    /// Ebene durch den Umriss der runden Fläche in Richtung `d` (Polarebene): Auf der einen Seite
+    /// treten Geraden dieser Richtung ein, auf der anderen aus. Die Normale zeigt zur Eintrittsseite.
+    fn outline(&self, d: DVec3) -> Frame {
+        let f = self.surface.frame();
+        let along = d.dot(f.z);
+        let (normal, offset) = match &self.surface {
+            Surface::Cone { radius, slope, .. } => (
+                d - f.z * (along * (1.0 + slope * slope)),
+                slope * radius * along,
+            ),
+            Surface::Cylinder { .. } => (d - f.z * along, 0.0),
+            _ => (d, 0.0),
+        };
+        let origin = f.origin + normal * (offset / normal.length_squared());
+        Frame::from_origin_normal(origin, -normal)
+    }
+}
+
+/// Quader auf der Rückseite der Ebene `plane` (gegen ihre Normale), der die Bohrung zwischen den
+/// Tiefen `from` und `to` dort ganz enthält; seine Fläche in der Ebene heißt `role`.
+fn half_space(
+    kernel: &AnalyticKernel,
+    frame: &Frame,
+    (from, to): (f64, f64),
+    width: f64,
+    plane: &Frame,
+    role: &str,
+) -> Result<Solid, FeatureError> {
+    let mid = frame.origin + frame.z * ((from + to) / 2.0);
+    let foot = mid - plane.z * (mid - plane.origin).dot(plane.z);
+    let half = 2.0 * (to - from + 2.0 * (1.0 + width));
+    let rect = Profile {
+        outer: ProfileLoop::rectangle(DVec2::splat(-half), DVec2::splat(half)),
+        holes: vec![],
+    };
+    let base = Frame::from_origin_normal(foot, -plane.z);
+    let mut s = kernel.extrude(&rect, &base, half).map_err(kernel_error)?;
+    planora_compound::rename_roles(&mut s, |r| {
+        if r == "Boden" { role } else { HELPER }.to_string()
+    });
+    Ok(s)
 }
 
 #[cfg(test)]

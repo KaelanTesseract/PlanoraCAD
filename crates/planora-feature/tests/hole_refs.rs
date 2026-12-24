@@ -657,14 +657,31 @@ fn to_a_cylinder_the_first_hit_of_the_axis_counts() {
         let (mut d, _, h) = seitlich(x);
         assert_achse(&d, &h, [x, 0.0, 20.0], DVec3::Y);
         let id = bohre(&mut d, h);
-        // Der Rand des Bodens liegt auf dem Zylinder.
-        let floor = koerper(&d, id)
+        // Der Rand des Bodens liegt auf der nahen Seite des Zylinders.
+        let on_wall: Vec<DVec3> = koerper(&d, id)
             .vertices
             .iter()
             .map(|(_, v)| v.point)
             .filter(|p| (DVec2::new(p.x - x, p.z - 20.0).length() - 5.0).abs() < 1e-6 && p.y > 1.0)
-            .all(|p| (DVec2::new(p.x - 30.0, p.y - 30.0).length() - 10.0).abs() < 1e-6);
-        assert!(floor, "{x}: Boden nicht auf dem Zylinder");
+            .collect();
+        assert!(!on_wall.is_empty(), "{x}: Boden fehlt");
+        for p in on_wall {
+            let near = 30.0 - (100.0 - (p.x - 30.0).powi(2)).sqrt();
+            assert!((p.y - near).abs() < 1e-6, "{x}: {p}");
+        }
+        // Tiefste Stelle am Rand: dort, wo er am weitesten neben der Zylinderachse liegt.
+        let far = (x - 30.0 + 5.0_f64).abs().max((x - 30.0 - 5.0).abs());
+        let deepest = 30.0 - (100.0 - far * far).sqrt();
+        let got = koerper(&d, id)
+            .edges
+            .iter()
+            .flat_map(|(_, e)| {
+                (0..=200).map(|i| e.curve.point(e.t0 + (e.t1 - e.t0) * i as f64 / 200.0))
+            })
+            .filter(|p| (DVec2::new(p.x - x, p.z - 20.0).length() - 5.0).abs() < 1e-4)
+            .map(|p| p.y)
+            .fold(0.0, f64::max);
+        assert!((got - deepest).abs() < 0.01, "{x}: {got} statt {deepest}");
     }
 }
 

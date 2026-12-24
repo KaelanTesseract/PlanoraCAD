@@ -5641,6 +5641,7 @@ hole-error-edges-parallel = Die beiden Bezugskanten sind parallel und legen den 
 hole-error-edge-mid = Die Mitte gibt es nur bei geraden und runden Kanten.
 hole-error-target-miss = Die Bohrachse trifft das Ziel von „Bis“ nicht.
 hole-error-target-at-start = Das Ziel von „Bis“ liegt in der Platzierungsebene.
+hole-error-target-parallel = Die Zielebene von „Bis“ verläuft fast parallel zur Bohrachse. Wähle eine steilere Ebene oder ein anderes Ziel.
 hole-error-target-partial = Die Bohrung liegt nicht mit ihrem ganzen Querschnitt über der Zielfläche von „Bis“. Verschiebe sie, wähle einen kleineren Durchmesser oder ein anderes Ziel.
 hole-error-target-surface = Bis zu einer Torus- oder Freiformfläche kann nicht gebohrt werden. Wähle eine ebene, zylindrische, konische oder kugelige Fläche, eine Ebene oder einen Punkt.
 hole-error-thread-unknown = Das Gewinde „{ $designation }“ mit der Klasse „{ $class }“ ist nicht in der Gewindebibliothek.

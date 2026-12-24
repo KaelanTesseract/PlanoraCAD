@@ -270,6 +270,7 @@ fn error_label(h: &HoleFeature, error: &str) -> Option<String> {
         tr!("hole-error-target-at-start"),
         tr!("hole-error-target-surface"),
         tr!("hole-error-target-partial"),
+        tr!("hole-error-target-parallel"),
     ]
     .contains(&error.to_string())
     {

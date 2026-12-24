@@ -5153,6 +5153,22 @@ mit **[Abgleich]** stehen.
 Fusion nach −Y wie wir; „Gewinde mit Verjüngung“ ist bei zylindrischer Senkung gesperrt; „Bohrung“ steht
 im Rad an derselben Stelle und nicht in der Liste darunter.
 
+**„Bis“, nicht in Fusion gemessen.** Aus den gemessenen Fällen abgeleitet:
+
+- Schneidet das Ziel das Ende der Senkung, bleibt vom Loch nur der Teil darunter. Ist dieser Rest höchstens
+  0,05 mm breit, bleibt die Senkung allein; so schmale Reste rechnet der Kernel nicht sicher.
+- Ragt das Ziel an seiner flachsten Stelle nur um einige Hundertstel (bis etwa 0,03 mm) über das Ende einer
+  konischen Senkung, scheitert die Bohrung mit einer Kernelmeldung. Vor allem bei fast ebenem Ziel (unter 1°) kommt das
+  auch sonst in einzelnen Lagen vor, die auf wenige Tausendstel mm am Ende einer Senkung liegen.
+- Kugel und Kegel verhalten sich wie der Zylinder. Liegt ihr Scheitel im Loch, zählt er als flachste
+  Stelle für die Gewindelänge.
+- Beginnt ein Teil des Lochs noch vor dem Zylinder, aus dem es austritt, wird es ab seinem Anfang gebohrt.
+- Kegelige Gewinde werden am schrägen Ziel mit abgeschnitten.
+- Besteht eine runde Fläche aus mehreren Stücken (Halbschalen), zählt zuerst das gewählte Stück; was
+  daran anschließt, gehört für den Querschnitt dazu.
+- Eine Ebene unter 1° zur Bohrachse ist ein Fehler („fast parallel“): Der Kernel rechnet den langen
+  Schnitt nicht mehr sicher.
+
 **Nicht verglichen:** „Bohrung“ im Kontextmenü der Skizze im Baum, Start im Zylinder, Berührung von
 innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „Alle Arbeitselemente“.
 

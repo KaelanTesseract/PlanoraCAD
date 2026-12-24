@@ -5660,6 +5660,7 @@ hole-error-edges-parallel = The two reference edges are parallel and do not defi
 hole-error-edge-mid = Only straight and round edges have a midpoint.
 hole-error-target-miss = The hole axis does not hit the "To" target.
 hole-error-target-at-start = The "To" target lies in the placement plane.
+hole-error-target-parallel = The "To" target plane is almost parallel to the hole axis. Select a plane at a larger angle or another target.
 hole-error-target-partial = The full cross-section of the hole does not reach the "To" target face. Move the hole, use a smaller diameter or select another target.
 hole-error-target-surface = A hole cannot end at a torus or freeform face. Select a planar, cylindrical, conical or spherical face, a plane or a point.
 hole-error-thread-unknown = The thread "{ $designation }" with class "{ $class }" is not in the thread library.

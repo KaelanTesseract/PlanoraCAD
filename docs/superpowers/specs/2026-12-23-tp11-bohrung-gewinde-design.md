@@ -137,8 +137,10 @@ Bis Etappe 3 steht „Modelliert“ grau da und nennt den Grund. Jede Etappe bek
   rechnet die Bohrung selbst. Ist das Ziel ein Punkt oder eine Ebene senkrecht zur Bohrachse, liegt
   dort die Schulter, und die Spitze geht darüber hinaus. An jeder anderen Fläche endet das Bohrloch
   genau an ihr: Der Boden folgt der Fläche, eine Spitze gibt es nicht. Die Senkung wird nie gekürzt;
-  liegt das Ziel ganz über ihrem Boden, bleibt nur sie. Flächen gelten unbegrenzt. Trifft nicht der
-  ganze Querschnitt die Zielfläche, ist das ein Fehler mit Grund. „Richtung umkehren“ wirkt bei „Bis“
+  liegt das Ziel ganz über ihrem Boden, bleibt nur sie. Ebene Ziele gelten unbegrenzt, runde
+  (Zylinder, Kegel, Kugel) nur so weit, wie es die Fläche am Körper gibt (gemessen am 24.12.2026: neben
+  dem Ende eines Zylinders „Kein Zielkörper“). Trifft die Achse die Fläche nicht oder trifft nicht der
+  ganze Querschnitt, ist das ein Fehler mit Grund. „Richtung umkehren“ wirkt bei „Bis“
   nicht, „Form anpassen“ gibt es nicht (wie Fusion mit der Vorgabe „aus“).
 - Ziele für „Bis“: Flächen, Ebenen, Ecken und Konstruktionspunkte. Liegt das Ziel hinter der Ebene,
   dreht die Bohrung um, wie das Extrudieren heute. **[Abgleich]**

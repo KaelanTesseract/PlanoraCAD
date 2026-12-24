@@ -15,7 +15,7 @@ use crate::error::FeatureError;
 use crate::extrude_options::Participants;
 use crate::hole::{HoleEdge, HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap};
 use crate::hole_profile::{HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile};
-use crate::hole_target::{Floor, OVERLONG, Target, nearest, resolve_target};
+use crate::hole_target::{Floor, OVERLONG, Target, resolve_target};
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
 use crate::planes::{
     PARALLEL_SIN, PlaneBase, base_turn_normal, resolve_plane_base, resolve_point,
@@ -123,7 +123,7 @@ fn placed(
             };
             let mut to_depth = None;
             if let Some(target) = &target {
-                let t = nearest(&target.hits(s.origin, z, tol)?, tol.linear)?;
+                let t = target.depth_on_axis(s.origin, z, tol)?;
                 if t < 0.0 {
                     z = -z;
                 }
@@ -488,6 +488,11 @@ fn tool(kernel: &AnalyticKernel, drill: &Drill) -> Result<Solid, FeatureError> {
     }
 }
 
+/// Schneidet die Zielfläche das Ende der Senkung und ist der Rest des Lochs darunter nicht breiter
+/// (mm), bleibt die Senkung allein. Einen so schmalen Rest rechnet der Kernel nicht sicher; er ist
+/// höchstens einige Hundertstel tief.
+const LEAST_BELOW_SINK: f64 = 0.05;
+
 /// Werkzeugkörper, dessen Bohrloch an der Zielfläche `floor` endet. Die Senkung ist ein eigener
 /// Körper und wird nie gekürzt; reicht das Ziel nicht unter sie, bleibt sie allein.
 fn tool_to(kernel: &AnalyticKernel, drill: &Drill, floor: &Floor) -> Result<Solid, FeatureError> {
@@ -497,7 +502,11 @@ fn tool_to(kernel: &AnalyticKernel, drill: &Drill, floor: &Floor) -> Result<Soli
     // Punkt, an dem die Senkung in das Bohrloch übergeht; ohne Senkung gibt es ihn nicht.
     let split = profile.sink_end;
     let last = profile.points[profile.points.len() - 1];
-    let reaches = floor.hi > top + kernel.tolerance.linear;
+    let below = floor.hi - top;
+    // Breite des Rests quer zur Bohrachse, gemessen an der mittleren Neigung der Zielfläche.
+    let width = below / (floor.hi - floor.lo) * 2.0 * profile.radius_at(top);
+    let reaches = below > kernel.tolerance.linear
+        && (split.is_none() || floor.lo >= top || width > LEAST_BELOW_SINK);
 
     let sink = match split {
         Some(k) => {
@@ -510,7 +519,8 @@ fn tool_to(kernel: &AnalyticKernel, drill: &Drill, floor: &Floor) -> Result<Soli
                 points.push(DVec2::new(0.0, top));
             }
             let role = |i: usize| match profile.zones.get(i) {
-                _ if i == k => face_role(drill.key, FLOOR),
+                // Nicht „Boden“: Darunter kann noch ein Rest des Lochs mit seinem Boden liegen.
+                _ if i == k => face_role(drill.key, zone_name(HoleZone::CounterboreFloor)),
                 _ => role(i),
             };
             Some(turned(kernel, frame, &points, role)?)
