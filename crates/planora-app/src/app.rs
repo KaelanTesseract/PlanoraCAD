@@ -487,10 +487,11 @@ impl PlanoraApp {
     /// Einstellungen des egui-Kontexts, die nicht vom Aussehen abhängen. Kein Tastatur-Zoom
     /// (Strg und Plus oder Minus): Die Felder sind in Punkten auf die Prüfauflösung 1920 × 1080
     /// ausgelegt und müssen auch in kleineren Fenstern passen; ein Zoom ließe sie dort nicht mehr
-    /// hineinpassen.
+    /// hineinpassen. Dazu Esc bei offener Auswahlliste ([`crate::popup_escape`]).
     #[doc(hidden)]
     pub fn setup_context(ctx: &egui::Context) {
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        ctx.add_plugin(crate::popup_escape::PopupEscape);
     }
 
     fn with_workspace(ws: Workspace, update_source: Arc<dyn ReleaseSource + Send + Sync>) -> Self {

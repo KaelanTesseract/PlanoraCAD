@@ -862,3 +862,59 @@ fn ctrl_y_bricht_offenes_bearbeiten_ab() {
     assert_eq!(rig.state().document.marker(), 2);
     assert_eq!(rig.bodies(), 2);
 }
+
+/// Esc bei offener Auswahlliste in einem abgedockten Fenster schließt nur die Liste, gleich in
+/// welchem Fenster die Taste kommt; danach wirkt Esc wieder auf das Fenster.
+#[test]
+fn escape_closes_only_the_open_list_of_an_undocked_dialog() {
+    let hole = Place::Dialog("hole");
+    let open = |rig: &mut Rig| rig.ws().active_tab().dialog.is_some();
+    for in_main in [false, true] {
+        let mut rig = Rig::new(&[(hole, window_at(200.0, 100.0))]);
+        rig.state().request_hole_dialog();
+        rig.settle(4);
+        let child = detach::viewport_id(hole);
+        let seen = rig.screen.child_seen(child);
+        rig.click_child(child, center_of(&seen, "Abstand"), PointerButton::Primary);
+        let listed = |rig: &Rig| find(&rig.screen.child_seen(child), "Bis").is_some();
+        assert!(listed(&rig), "Liste offen");
+        let esc = || vec![key(Key::Escape, Modifiers::NONE)];
+        if in_main {
+            rig.frame(esc());
+            rig.settle(3);
+        } else {
+            rig.press_in(child, esc());
+        }
+        assert!(
+            open(&mut rig),
+            "das Fenster bleibt (Hauptfenster: {in_main})"
+        );
+        assert!(!listed(&rig), "Liste zu (Hauptfenster: {in_main})");
+        if in_main {
+            rig.frame(esc());
+            rig.settle(3);
+        } else {
+            rig.press_in(child, esc());
+        }
+        assert!(!open(&mut rig), "das zweite Esc bricht ab");
+    }
+}
+
+/// Ebenso umgekehrt: Liste im Hauptfenster, Esc kommt im abgedockten Fenster an. Ein geschlossenes
+/// Fenster mit offener Liste hält danach kein Esc mehr auf.
+#[test]
+fn a_closed_window_with_an_open_list_holds_no_escape() {
+    let hole = Place::Dialog("hole");
+    let mut rig = Rig::new(&[(hole, window_at(200.0, 100.0))]);
+    rig.state().request_hole_dialog();
+    rig.settle(4);
+    let child = detach::viewport_id(hole);
+    let seen = rig.screen.child_seen(child);
+    rig.click_child(child, center_of(&seen, "Abstand"), PointerButton::Primary);
+    rig.ws().active_tab_mut().dialog = None;
+    rig.settle(3);
+    rig.open_plane_offset();
+    rig.frame(vec![key(Key::Escape, Modifiers::NONE)]);
+    rig.settle(2);
+    assert!(rig.ws().active_tab().construct_dialog.is_none());
+}

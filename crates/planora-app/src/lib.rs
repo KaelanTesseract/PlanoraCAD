@@ -130,6 +130,7 @@ pub mod plugin_watch;
 pub mod plugins;
 pub mod point_dialog;
 pub mod point_info;
+mod popup_escape;
 pub mod profile_pick;
 pub mod profile_pick_ui;
 pub mod project_actions;
