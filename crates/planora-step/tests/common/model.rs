@@ -504,7 +504,38 @@ pub enum Surf {
         major: f64,
         minor: f64,
     },
+    /// Gezogene Ellipse (`SURFACE_OF_LINEAR_EXTRUSION`): Halbachsen `r1` entlang `a.x`, `r2` entlang
+    /// `a.y`, gezogen entlang `along` (±1) mal `a.z`.
+    EllipsePrism {
+        a: Axis,
+        r1: f64,
+        r2: f64,
+        along: f64,
+    },
     Spline(Spline2),
+}
+
+/// Winkel des nächsten Ellipsenpunkts zu `(x, y)`: dicht abgetastet, um den besten herum
+/// verfeinert.
+fn ellipse_angle(r1: f64, r2: f64, x: f64, y: f64) -> f64 {
+    const N: usize = 2000;
+    let d = |u: f64| (r1 * u.cos() - x).hypot(r2 * u.sin() - y);
+    let step = TAU / N as f64;
+    let best = (0..N)
+        .map(|i| i as f64 * step)
+        .min_by(|a, b| d(*a).total_cmp(&d(*b)))
+        .unwrap_or(0.0);
+    let slope = |u: f64| (r1 * u.cos() - x) * -r1 * u.sin() + (r2 * u.sin() - y) * r2 * u.cos();
+    let (mut lo, mut hi) = (best - step, best + step);
+    for _ in 0..60 {
+        let mid = 0.5 * (lo + hi);
+        if slope(mid) < 0.0 {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
 }
 
 impl Surf {
@@ -525,6 +556,7 @@ impl Surf {
                 let l = a.local(p);
                 ((l.x.hypot(l.y) - major).hypot(l.z) - minor).abs()
             }
+            Surf::EllipsePrism { .. } => self.project(p).distance(p),
             Surf::Spline(s) => s.closest(p).2,
         }
     }
@@ -569,6 +601,15 @@ impl Surf {
                 let center = a.origin + radial(a, a.local(p)) * *major;
                 let n = (p - center).normalize_or_zero();
                 (center + n * *minor, n)
+            }
+            Surf::EllipsePrism { a, r1, r2, along } => {
+                let l = a.local(p);
+                let (sin, cos) = ellipse_angle(*r1, *r2, l.x, l.y).sin_cos();
+                let n = (a.x * (r2 * cos) + a.y * (r1 * sin)).normalize_or_zero() * *along;
+                (
+                    a.origin + a.x * (r1 * cos) + a.y * (r2 * sin) + a.z * l.z,
+                    n,
+                )
             }
             Surf::Spline(s) => {
                 let (u, v, _) = s.closest_near(p, *hint);
@@ -1122,6 +1163,21 @@ impl Model {
                     a: self.axis(a[1].reference()?)?,
                     major,
                     minor,
+                }
+            }
+            "SURFACE_OF_LINEAR_EXTRUSION" => {
+                let e = self.file.simple(a[1].reference()?, "ELLIPSE")?;
+                let v = self.file.simple(a[2].reference()?, "VECTOR")?;
+                let axis = self.axis(e[1].reference()?)?;
+                let along = self.direction(v[1].reference()?)?.dot(axis.z);
+                if along.abs() < 1.0 - 1e-12 {
+                    return Err(format!("#{id}: Ziehrichtung nicht senkrecht zur Ellipse"));
+                }
+                Surf::EllipsePrism {
+                    a: axis,
+                    r1: Model::positive(&e[2], "Halbachse 1")?,
+                    r2: Model::positive(&e[3], "Halbachse 2")?,
+                    along: along.signum(),
                 }
             }
             "B_SPLINE_SURFACE_WITH_KNOTS" => Surf::Spline(self.spline_surface(id)?),

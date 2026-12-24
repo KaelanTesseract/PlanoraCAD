@@ -37,7 +37,7 @@ use crate::stroke::{Stroke, StrokeOrigin};
 use planora_exchange::Progress;
 use planora_i18n::tr;
 use planora_kernel::boolean::{Containment, FaceGeom, face_geom, loop_points, point_in_face};
-use planora_kernel::{Curve, NurbsSurfaceData, Surface, elliptic_unsupported};
+use planora_kernel::{Curve, NurbsSurfaceData, Surface};
 use planora_math::nurbs::{NurbsCurve, NurbsSurface};
 use planora_math::{DVec2, DVec3, Frame, TAU, Tolerance};
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -191,7 +191,13 @@ pub fn silhouette_strokes(
                 Surface::Cylinder { frame, radius } => {
                     cylinder_lines(&fg, frame, *radius, d, &tol)?
                 }
-                Surface::Cone { .. } => cone_lines(&fg, d, &tol)?,
+                Surface::EllipticCylinder {
+                    frame,
+                    major,
+                    minor,
+                } => elliptic_cylinder_lines(&fg, frame, *major, *minor, d, &tol)?,
+                Surface::Cone { .. } => cone_lines(&fg, d, &tol, cone_angles)?,
+                Surface::EllipticCone { .. } => cone_lines(&fg, d, &tol, elliptic_cone_angles)?,
                 Surface::Sphere { frame, radius } => vec![great_circle(frame, *radius, d)],
                 Surface::Torus {
                     frame,
@@ -223,9 +229,6 @@ pub fn silhouette_strokes(
                         }
                     }
                     Vec::new()
-                }
-                Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
-                    return Err(DrawError::Unsupported(elliptic_unsupported(surface)));
                 }
                 Surface::Plane { .. } => Vec::new(),
             };
@@ -1033,6 +1036,15 @@ pub fn outline_point(surface: &Surface, d: DVec3, p: DVec3) -> DVec3 {
 
 /// Rahmen und Maße der Fläche sind endliche Zahlen.
 fn check_finite(surface: &Surface) -> Result<(), DrawError> {
+    if is_finite(surface) {
+        Ok(())
+    } else {
+        Err(DrawError::NonFinite)
+    }
+}
+
+/// Sind alle Zahlen der Fläche endlich?
+pub(crate) fn is_finite(surface: &Surface) -> bool {
     let f = surface.frame();
     let frame_ok = f.origin.is_finite() && f.x.is_finite() && f.y.is_finite() && f.z.is_finite();
     let dims_ok = match surface {
@@ -1054,11 +1066,7 @@ fn check_finite(surface: &Surface) -> Result<(), DrawError> {
         }
         Surface::Plane { .. } => true,
     };
-    if frame_ok && dims_ok {
-        Ok(())
-    } else {
-        Err(DrawError::NonFinite)
-    }
+    frame_ok && dims_ok
 }
 
 /// Höhenbereich `[v0, v1]` der Fläche: aus dem Parameterbereich, sonst aus den `v`-Werten der
@@ -1103,32 +1111,53 @@ fn cylinder_lines(
     }
     let (v0, v1) = v_range(fg, tol)?;
     let phi = d.dot(frame.y).atan2(d.dot(frame.x));
-    let lines = [phi + FRAC_PI_2, phi - FRAC_PI_2]
-        .into_iter()
-        .map(|u| {
-            let n = frame.x * u.cos() + frame.y * u.sin();
-            Candidate {
-                curve: Curve::Line {
-                    origin: frame.origin + n * radius,
-                    dir: a,
-                },
-                t0: v0,
-                t1: v1,
-                closed: false,
-            }
-        })
-        .collect();
-    Ok(lines)
+    let at = |u: f64| (frame.x * u.cos() + frame.y * u.sin()) * radius;
+    Ok(mantle_lines(frame, at, phi, (v0, v1)))
 }
 
-/// Kegel: Winkel `u` mit `normal(u, v)·d = 0` (Kernelnormale; sie hängt bei Kegeln nicht von `v`
-/// ab und wird in der Mitte des Höhenbereichs ausgewertet, also nicht an der Spitze), gefunden
-/// über Vorzeichenwechsel an `ROOT_SAMPLES` Stützstellen und Bisektion. Mantellinie von
-/// `P(u, v0)` nach `P(u, v1)`, Parameter = Länge.
-fn cone_lines(fg: &FaceGeom, d: DVec3, tol: &Tolerance) -> Result<Vec<Candidate>, DrawError> {
-    let (v0, v1) = v_range(fg, tol)?;
-    let vm = 0.5 * (v0 + v1);
-    let s = &fg.surface;
+/// Mantellinien durch `origin + at(phi ± π/2)`, Parameter = Höhe.
+fn mantle_lines(
+    frame: &Frame,
+    at: impl Fn(f64) -> DVec3,
+    phi: f64,
+    (t0, t1): (f64, f64),
+) -> Vec<Candidate> {
+    [phi + FRAC_PI_2, phi - FRAC_PI_2]
+        .into_iter()
+        .map(|u| Candidate {
+            curve: Curve::Line {
+                origin: frame.origin + at(u),
+                dir: frame.z,
+            },
+            t0,
+            t1,
+            closed: false,
+        })
+        .collect()
+}
+
+/// Elliptischer Zylinder wie [`cylinder_lines`]; die Normale liegt entlang
+/// `k·cos u·x + sin u·y` (`k` = Verhältnis der Halbachsen).
+fn elliptic_cylinder_lines(
+    fg: &FaceGeom,
+    frame: &Frame,
+    major: f64,
+    minor: f64,
+    d: DVec3,
+    tol: &Tolerance,
+) -> Result<Vec<Candidate>, DrawError> {
+    if frame.z.dot(d).abs() >= 1.0 - AXIAL_EPS {
+        return Ok(Vec::new());
+    }
+    let phi = d.dot(frame.y).atan2(minor / major * d.dot(frame.x));
+    let at = |u: f64| frame.x * (major * u.cos()) + frame.y * (minor * u.sin());
+    Ok(mantle_lines(frame, at, phi, v_range(fg, tol)?))
+}
+
+/// Winkel `u` mit `normal(u, v)·d = 0` auf einem runden Kegel (Kernelnormale; sie hängt bei Kegeln
+/// nicht von `v` ab und wird in der Mitte `vm` des Höhenbereichs ausgewertet, also nicht an der
+/// Spitze), gefunden über Vorzeichenwechsel an `ROOT_SAMPLES` Stützstellen und Bisektion.
+fn cone_angles(s: &Surface, d: DVec3, vm: f64) -> Result<Vec<f64>, DrawError> {
     let f = |u: f64| s.normal(u, vm).dot(d);
     let us: Vec<f64> = (0..ROOT_SAMPLES)
         .map(|i| TAU * i as f64 / ROOT_SAMPLES as f64)
@@ -1157,8 +1186,47 @@ fn cone_lines(fg: &FaceGeom, d: DVec3, tol: &Tolerance) -> Result<Vec<Candidate>
             roots.push(bisect_root(&f, ua, fa, ub));
         }
     }
+    Ok(roots)
+}
+
+/// Wie [`cone_angles`] für den elliptischen Kegel: `k·cos u·dx + sin u·dy = k·s·dz` hat keine oder
+/// zwei Lösungen. Bei flachen Kegeln liegen sie oft enger als die Stützstellen, darum geschlossen.
+fn elliptic_cone_angles(s: &Surface, d: DVec3, _vm: f64) -> Result<Vec<f64>, DrawError> {
+    let Surface::EllipticCone {
+        frame,
+        slope,
+        ratio,
+        ..
+    } = s
+    else {
+        return Ok(Vec::new());
+    };
+    let (x, y) = (ratio * d.dot(frame.x), d.dot(frame.y));
+    let c = ratio * slope * d.dot(frame.z);
+    let a = x.hypot(y);
+    if !(a.is_finite() && c.is_finite()) {
+        return Err(DrawError::NonFinite);
+    }
+    // Blick entlang der Achse oder steil in den Kegel: keine Umrisslinie.
+    if a <= ZERO_NORMAL_DOT || c.abs() >= a {
+        return Ok(Vec::new());
+    }
+    let (phi, half) = (y.atan2(x), (c / a).acos());
+    Ok(vec![phi + half, phi - half])
+}
+
+/// Kegel: Mantellinien an den Winkeln `angles(Fläche, d, mittlere Höhe)`, von `P(u, v0)` nach
+/// `P(u, v1)`, Parameter = Länge.
+fn cone_lines(
+    fg: &FaceGeom,
+    d: DVec3,
+    tol: &Tolerance,
+    angles: fn(&Surface, DVec3, f64) -> Result<Vec<f64>, DrawError>,
+) -> Result<Vec<Candidate>, DrawError> {
+    let (v0, v1) = v_range(fg, tol)?;
+    let s = &fg.surface;
     let mut out = Vec::new();
-    for u in roots {
+    for u in angles(s, d, 0.5 * (v0 + v1))? {
         let p0 = s.point(u, v0);
         let p1 = s.point(u, v1);
         let len = p0.distance(p1);

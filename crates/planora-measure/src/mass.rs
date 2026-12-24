@@ -861,6 +861,7 @@ impl<'a> CurvedFace<'a> {
             self.geom.surface,
             Surface::Sphere { .. } | Surface::Torus { .. }
         );
+        let elliptic = self.geom.surface.is_elliptic();
         let (Ok(r16), Ok(r8)) = (rule(16), rule(8)) else {
             return [f64::NAN; N];
         };
@@ -902,19 +903,25 @@ impl<'a> CurvedFace<'a> {
                 } else {
                     du.abs()
                 };
-                let panels = (span / FRAC_PI_2).ceil().max(1.0) as usize;
+                let cuts = if elliptic {
+                    crate::elliptic::cuts(&self.geom.surface, a.x, b.x)
+                } else {
+                    let n = (span / FRAC_PI_2).ceil().max(1.0) as usize;
+                    (0..=n).map(|i| i as f64 / n as f64).collect()
+                };
                 let mut edge = [0.0; N];
-                for p in 0..panels {
+                for c in cuts.windows(2) {
+                    let len = c[1] - c[0];
                     for (x, w) in r16.x.iter().zip(&r16.w) {
-                        let t = (p as f64 + x) / panels as f64;
+                        let t = c[0] + len * x;
                         let y = h(a.x + du * t, a.y + (b.y - a.y) * t);
                         for k in 0..N {
-                            edge[k] += w * y[k];
+                            edge[k] += w * len * y[k];
                         }
                     }
                 }
                 for k in 0..N {
-                    total[k] -= edge[k] * du / panels as f64;
+                    total[k] -= edge[k] * du;
                 }
             }
         }

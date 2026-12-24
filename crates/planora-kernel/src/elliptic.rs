@@ -22,6 +22,8 @@ const ANGLE_STEP: f64 = 1e-16;
 /// Abstand des Startwinkels von den Symmetrieachsen: Dort ist die Ableitung immer null, auch
 /// wenn der nächste Punkt woanders liegt.
 const START_MARGIN: f64 = 1e-3;
+/// So weit neben den Grenzen seiner Abschnitte liest [`EllipticShape::stationary`] das Vorzeichen ab.
+const END_STEP: f64 = 1e-9;
 
 /// Gemeinsame Form beider Flächen (siehe Modulkopf).
 #[derive(Clone, Copy, Debug)]
@@ -127,6 +129,66 @@ impl EllipticShape {
         let u = if l.y < 0.0 && half < PI { -half } else { half };
         Foot { u, v, at_apex }
     }
+
+    /// Alle stationären Punkte des Abstands zu `p` als `(u, v)`: je Winkel mit
+    /// `h(u) = a·sin u − b·cos u − c·sin u·cos u = 0` das Lot auf die Mantellinie, beim Kegel dazu
+    /// die Spitze. Lote hinter der Spitze gehören nicht zur Fläche.
+    ///
+    /// Gespiegelt in den ersten Quadranten (`a, b ≥ 0`) hat `h` dort und gegenüber je eine
+    /// Nullstelle, in jedem der beiden übrigen Quadranten keine oder zwei, getrennt durch
+    /// `tan³ w = b/a`.
+    fn stationary(&self, p: DVec3) -> Vec<(f64, f64)> {
+        let l = self.frame.to_local(p);
+        let (s, k) = (self.slope, self.ratio);
+        let (x, y) = (l.x.abs(), l.y.abs());
+        let r = self.radius + s * l.z;
+        let (a, b, c) = (
+            x * (1.0 + s * s * k * k),
+            k * y * (1.0 + s * s),
+            r * (1.0 - k * k),
+        );
+        let h = |u: f64| {
+            let (sin, cos) = u.sin_cos();
+            a * sin - b * cos - c * sin * cos
+        };
+        let w = b.cbrt().atan2(a.cbrt());
+        let ends = [-FRAC_PI_2, -w, 0.0, FRAC_PI_2, PI - w, PI, PI + FRAC_PI_2];
+        // Auf einer Symmetrieebene ist die Achsrichtung selbst Nullstelle; weitere im Inneren zeigt
+        // erst das Vorzeichen dicht daneben.
+        let flat = 1e-12 * (a + b + c.abs());
+        let mut angles: Vec<f64> = ends.into_iter().filter(|e| h(*e).abs() <= flat).collect();
+        for e in ends.windows(2) {
+            let (mut lo, mut hi) = (e[0], e[1]);
+            let (at_lo, at_hi) = (h(lo + END_STEP), h(hi - END_STEP));
+            if hi - lo <= 2.0 * END_STEP || (at_lo > 0.0) == (at_hi > 0.0) {
+                continue;
+            }
+            for _ in 0..ANGLE_STEPS {
+                let mid = 0.5 * (lo + hi);
+                if (h(mid) > 0.0) == (at_hi > 0.0) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            angles.push(0.5 * (lo + hi));
+        }
+        let mut out: Vec<(f64, f64)> = angles
+            .into_iter()
+            .filter_map(|q| {
+                let (sin, cos) = q.sin_cos();
+                let along = (r * cos - x) * cos + (k * r * sin - y) * k * sin;
+                let dv = -s * along / (1.0 + s * s * (cos * cos + k * k * sin * sin));
+                let half = if l.x < 0.0 { PI - q } else { q };
+                let u = if l.y < 0.0 { -half } else { half };
+                (r + s * dv >= 0.0).then(|| (u.sin().atan2(u.cos()), l.z + dv))
+            })
+            .collect();
+        if s != 0.0 {
+            out.push((0.0, -self.radius / s));
+        }
+        out
+    }
 }
 
 /// Einzige Stelle in [0, π/2], an der `h(u) = a·sin u − b·cos u − c·sin u·cos u` (`a, b ≥ 0`)
@@ -181,7 +243,7 @@ fn quarter_turned(f: &Frame) -> Frame {
 }
 
 /// Meldung der Stellen, die elliptische Flächen noch nicht kennen.
-pub fn unsupported(s: &Surface) -> String {
+pub(crate) fn unsupported(s: &Surface) -> String {
     tr!(
         "kernel-elliptic-unsupported",
         surface = surface_label(surface_name(s))
@@ -279,6 +341,18 @@ impl Surface {
         })
     }
 
+    /// Rahmen, dessen `z` die Achse ist: runde und elliptische Zylinder und Kegel. Alle anderen
+    /// Flächen haben keine (Kugel, Torus) oder keine eigene Achse.
+    pub fn axis_frame(&self) -> Option<&Frame> {
+        match self {
+            Surface::Cylinder { frame, .. }
+            | Surface::Cone { frame, .. }
+            | Surface::EllipticCylinder { frame, .. }
+            | Surface::EllipticCone { frame, .. } => Some(frame),
+            _ => None,
+        }
+    }
+
     /// Elliptischer Zylinder oder Kegel?
     pub fn is_elliptic(&self) -> bool {
         self.elliptic_ratio().is_some()
@@ -297,6 +371,11 @@ impl Surface {
         Some(stretch_y(frame, ratio))
     }
 
+    /// Kleine durch große Halbachse; 1 für alle nicht elliptischen Flächen.
+    pub fn axis_ratio(&self) -> f64 {
+        self.elliptic_shape().map_or(1.0, |shape| shape.ratio)
+    }
+
     /// Gemeinsame Form einer elliptischen Fläche; `None` für alle anderen Flächen.
     pub(crate) fn elliptic_shape(&self) -> Option<EllipticShape> {
         match self {
@@ -311,6 +390,36 @@ impl Surface {
                 slope,
                 ratio,
             } => Some(EllipticShape::cone(frame, *radius, *slope, *ratio)),
+            _ => None,
+        }
+    }
+
+    /// Parameter aller stationären Punkte des Abstands zu `p` auf der unbeschnittenen elliptischen
+    /// Fläche (nahe, ferne und örtliche Fußpunkte, Kegelspitze); leer für alle anderen Flächen.
+    /// Bei beschnittenen Flächen kann jeder davon der nächste sein.
+    pub fn elliptic_stationary_points(&self, p: DVec3) -> Vec<(f64, f64)> {
+        self.elliptic_shape()
+            .map_or_else(Vec::new, |shape| shape.stationary(p))
+    }
+
+    /// Runde Fläche mit der großen Halbachse als Radius und gleichem Rahmen; die elliptische
+    /// entsteht aus ihr durch Stauchen entlang `frame.y`. `None` für alle anderen Flächen.
+    pub fn round_counterpart(&self) -> Option<Surface> {
+        match *self {
+            Surface::EllipticCylinder { frame, major, .. } => Some(Surface::Cylinder {
+                frame,
+                radius: major,
+            }),
+            Surface::EllipticCone {
+                frame,
+                radius,
+                slope,
+                ..
+            } => Some(Surface::Cone {
+                frame,
+                radius,
+                slope,
+            }),
             _ => None,
         }
     }

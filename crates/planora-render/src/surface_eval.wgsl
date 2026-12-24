@@ -101,6 +101,24 @@ fn radial_du(f: GpuFace, u: f32) -> vec3<f32> {
     return f.y.xyz * cos(u) - f.x.xyz * sin(u);
 }
 
+// Richtung der Normalen in der Grundebene: `radial`, bei elliptischen Flächen (`y` um k gestaucht,
+// `y.w` = 1/k² − 1, rund 0) mit dem Anteil entlang y mal 1/k statt k.
+fn radial_normal(f: GpuFace, u: f32) -> vec3<f32> {
+    return f.x.xyz * cos(u) + f.y.xyz * (sin(u) * (1.0 + f.y.w));
+}
+
+// Hauptkrümmung quer zur Mantellinie eines elliptischen Zylinders oder Kegels mit der großen
+// Halbachse `rho` auf dieser Höhe. Die Fläche ist abwickelbar, die andere ist 0; die Krümmung ist
+// darum L·G / (E·G − F²).
+fn elliptic_curvature(f: GpuFace, u: f32, rho: f32) -> f32 {
+    let s = sin(wrap_angle(u));
+    let c = cos(wrap_angle(u));
+    let inv = 1.0 + f.y.w;
+    let g = 1.0 + f.b * f.b * (c * c + s * s / inv);
+    let m = sqrt(c * c + s * s * inv + f.b * f.b);
+    return g * inv / (rho * m * m * m);
+}
+
 // Parameter einer NURBS-Richtung in den Bereich [lo, hi]: geschlossene Richtungen falten
 // (wie `NurbsSurfaceData::wrap`), sonst klemmen (wie die Spannensuche im Kernel).
 fn fold_param(t: f32, lo: f32, hi: f32, periodic: bool) -> f32 {
@@ -375,15 +393,26 @@ fn surf_eval(f: GpuFace, uv: vec2<f32>) -> SurfEval {
 // `uv`; außerhalb des erweiterten uv-Bereichs oder bei entarteter Ableitung bleibt `uv`.
 fn newton_from(f: GpuFace, uv: vec2<f32>, world: vec3<f32>, e: SurfEval) -> vec2<f32> {
     let d = (world - f.origin.xyz) - e.p;
-    let a = dot(e.su, e.su);
-    let b = dot(e.su, e.sv);
+    var a = dot(e.su, e.su);
+    var b = dot(e.su, e.sv);
+    if f.y.w > 0.0 {
+        // Elliptisch: Am flachen Ende ist die Krümmung groß gegen die Sehnenhöhe, erst mit den
+        // zweiten Ableitungen (S_uu, S_uv) reichen NEWTON_STEPS Schritte.
+        a += (f.a + f.b * uv.y) * dot(radial(f, uv.x), d);
+        b -= f.b * dot(radial_du(f, uv.x), d);
+    }
     let c = dot(e.sv, e.sv);
     let det = a * c - b * b;
     let r = vec2<f32>(dot(e.su, d), dot(e.sv, d));
-    let next = uv + vec2<f32>(c * r.x - b * r.y, a * r.y - b * r.x) / det;
+    var next = uv + vec2<f32>(c * r.x - b * r.y, a * r.y - b * r.x) / det;
     let span = f.uv_max - f.uv_min;
     let lo = f.uv_min - UV_MARGIN * span;
     let hi = f.uv_max + UV_MARGIN * span;
+    if f.y.w > 0.0 && f.kind == FACE_CONE && finite2(next) {
+        // Am flachen Ende eines elliptischen Kegels wandert der Fußpunkt über den Rand hinaus; die
+        // Normale hängt nur an u, darum bleibt dieser Schritt.
+        next.y = clamp(next.y, lo.y, hi.y);
+    }
     if !(det > 0.0) || !finite2(next) || any(next < lo) || any(next > hi) {
         return uv;
     }
@@ -648,9 +677,9 @@ fn normal_after(f: GpuFace, uv: vec2<f32>, world: vec3<f32>, steps: u32, fallbac
     if f.kind == FACE_PLANE {
         n = f.z.xyz;
     } else if f.kind == FACE_CYLINDER {
-        n = radial(f, u);
+        n = radial_normal(f, u);
     } else if f.kind == FACE_CONE {
-        n = (radial(f, u) - f.z.xyz * f.b) / sqrt(1.0 + f.b * f.b);
+        n = (radial_normal(f, u) - f.z.xyz * f.b) / sqrt(1.0 + f.b * f.b);
     } else if f.kind == FACE_SPHERE || f.kind == FACE_TORUS {
         n = radial(f, u) * cos(v) + f.z.xyz * sin(v);
     } else if f.kind == FACE_NURBS {
@@ -769,12 +798,18 @@ fn curvature_after(f: GpuFace, uv: vec2<f32>, world: vec3<f32>, steps: u32) -> C
         return curv_result(0.0, 0.0, f.sign);
     }
     if f.kind == FACE_CYLINDER {
+        if f.y.w > 0.0 {
+            return curv_result(elliptic_curvature(f, uv.x, f.a), 0.0, f.sign);
+        }
         return curv_result(1.0 / f.a, 0.0, f.sign);
     }
     if f.kind == FACE_CONE {
         let rho = f.a + f.b * uv.y;
         if !(abs(rho) > APEX_RATIO * max(abs(f.a), 1.0)) {
             return curv_invalid();
+        }
+        if f.y.w > 0.0 {
+            return curv_result(elliptic_curvature(f, uv.x, rho), 0.0, f.sign);
         }
         return curv_result(1.0 / (rho * sqrt(1.0 + f.b * f.b)), 0.0, f.sign);
     }

@@ -5106,4 +5106,20 @@ Eigene Entscheidungen, in Fusion nicht gemessen; Prüfpunkte Handtest:
 - **OK ohne sichtbare Bewegung** ist erlaubt, anders als bei „Verschieben/Kopieren“: Der Schritt hält den Körper am Ziel, wenn es sich ändert (O15).
 - **Naht einer runden Kante** ist keine Ecke: Dort zählt der Kreis. Eine echte Ecke, an der auch eine geschlossene Kante beginnt, ist darum nicht wählbar.
 - **Punkte ohne Körper** (Skizzen- und Konstruktionspunkt, Ursprung eines Benutzerkoordinatensystems) gehen als „Nach“ den Kanten vor, wie eine Ecke.
-- **Ebenen, Achsen und Skizzenkurven** sind keine Ziele: `AlignRef` kennt sie nicht. Der Klick nennt den Grund, in der Ansicht und im Browser. Nicht gemessen ist, ob Fusion Grundebenen, Achsen und Skizzenkurven als Ziel nimmt.
+- **Ebenen, Achsen und Skizzenkurven** sind keine Ziele: `AlignRef` kennt sie nicht. Der Klick nennt den Grund, in der Ansicht und im Browser; nur eine in der Ansicht angeklickte Skizzenkurve meldet nichts (das Fenster sucht dort nicht nach Kurven). Nicht gemessen ist, ob Fusion Grundebenen, Achsen und Skizzenkurven als Ziel nimmt.
+
+## TP 9 Etappe 3 - Elliptische Zylinder und Kegel (2026-12-24, Tasks 11 bis 14)
+
+Sie entstehen, wenn ein Körper je Achse verschieden gestreckt wird. Achse, Richtung, Ausrichten, Ebenen, Messen, Zeichnung, Analyse und STEP gehen wie bei runden Flächen.
+
+- **Keine Rundung und keine Fase** an Kanten einer elliptischen Fläche (Festlegung F6): Die Kugelbahn ist dort keine einfache Kurve. Die Meldung nennt die Fläche.
+- **Kein Radius, Durchmesser oder Kreismittelpunkt** an einer elliptischen Fläche oder Kante: Es gibt keinen einzelnen Wert. Die Zeichnung schlägt auch keinen vor. „Mittelpunkt“ einer Ellipse geht weiter als Fangpunkt.
+- **Umriss in die Skizze** nur quer oder längs zur Achse, wie bei runden Flächen. Schräge Lagen meldet das Programm mit dem Namen der Fläche.
+- **Drehprofil ableiten** geht nicht: Eine elliptische Fläche ist keine Drehfläche.
+- **Kegel schräg zu seiner Achse gestreckt:** Er wird als Freiformfläche geschnitten, weil er dann keine einfache Form mehr hat. Berührt er einen anderen Körper nur, kann das Programm ablehnen.
+- **Sehr kleine Überlappung:** Überlappen sich zwei Körper um höchstens 1e-4 mm, kann das Programm ablehnen, wie bei runden Flächen. So dünne Reste lassen sich nicht sicher von einer Berührung unterscheiden.
+- **Kegelspitze genau auf einem Zylindermantel:** kann abgelehnt werden. In der Spitze hat der Kegel keine Normale, der Schnitt hat dort keine klare Richtung.
+- **Extreme Faktoren** wie (100; 0,02; 1): Verknüpfungen können abgelehnt werden. Die flachen Enden sind dann feiner gekrümmt, als die Suche auflöst.
+- **Sehr flach gedrückte Körper in der Zeichnung:** Liegen zwei Kanten näher zusammen, als die Sichtbarkeit unterscheiden kann, kommt die vorhandene Meldung (Beispiel: Quader mit schräger Bohrung, auf 0,28 mm gedrückt).
+- **STEP-Import:** Beim Zurücklesen werden elliptische Flächen zu Freiformflächen, wie bei jeder gezogenen Ellipse aus einem anderen Programm. Form und Volumen bleiben gleich.
+- **Lotrechte Ebene und Tangentialebene** an elliptischen Flächen sind nach den gemessenen Regeln der runden Fläche gerechnet (Normale der Fläche, Bogenlänge auf der Ellipse), nicht in Fusion gemessen.

@@ -426,7 +426,7 @@ Sind beide Felder gefüllt, zeigt die Ansicht das Ergebnis sofort; das Dokument 
 
 Der Schritt merkt sich beide Stellen: Ändert sich das Ziel, wandert der Körper mit. Darum geht „OK“ auch, wenn der Körper schon richtig liegt. Ein Doppelklick auf den Schritt in der Zeitleiste öffnet das Fenster wieder mit deinen Werten.
 
-Nicht möglich ist das Ausrichten an Kugel-, Torus- und Freiformflächen und an Ellipsen- und Freiformkanten; das Fenster sagt es dir beim Klick. Der Mittelpunkt einer Kugel geht als Fangpunkt. Ebenen, Achsen und Skizzenlinien lassen sich nicht als Ziel wählen, Netz-Körper weder bewegen noch als Ziel nehmen.
+Nicht möglich ist das Ausrichten an Kugel-, Torus- und Freiformflächen und an Ellipsen- und Freiformkanten; das Fenster sagt es dir beim Klick. Der Mittelpunkt einer Kugel geht als Fangpunkt. Ebenen, Achsen und Skizzenlinien lassen sich nicht als Ziel wählen; bei einer Skizzenlinie in der Ansicht passiert beim Klick nichts. Netz-Körper lassen sich weder bewegen noch als Ziel nehmen.
 
 **Kopieren und Einfügen (Strg+C, Strg+V).** Strg+C merkt sich die gewählten Körper. Strg+V legt Kopien davon an derselben Stelle an und öffnet „Verschieben/Kopieren“, damit du sie gleich wegziehen kannst. Brichst du das Fenster ab, bleiben die Kopien an ihrem Platz; Strg+Z nimmt sie zurück. Eine Kopie hängt am Original: Ändert sich das Original vor dem Kopieren im Verlauf, ändert sie sich mit.
 

@@ -171,6 +171,52 @@ fn project_finds_the_nearest_point() {
     }
 }
 
+/// Jedes örtliche Minimum des Abstands über den Umlauf steht in der Liste der stationären Punkte.
+#[test]
+fn stationary_points_contain_every_local_minimum() {
+    const N: usize = 1440;
+    let f = frame();
+    let points = [
+        f.point(7.0, 4.0, 1.0),
+        f.point(-1.0, 0.8, -2.0),
+        f.point(0.3, -0.2, 0.5),
+        f.point(0.0, 9.0, 3.0),
+        f.point(0.0, 0.5, 3.0),
+        f.point(-0.5, 0.0, 3.0),
+        f.point(8.0, 0.0, -1.0),
+        f.point(0.0, 0.0, 2.0),
+    ];
+    let mut several = 0;
+    for s in surfaces() {
+        for p in points {
+            let list: Vec<f64> = s
+                .elliptic_stationary_points(p)
+                .into_iter()
+                .map(|(u, v)| s.point(u, v).distance(p))
+                .collect();
+            let d: Vec<f64> = (0..N)
+                .map(|i| line_distance(&s, i as f64 * TAU / N as f64, p, v_range(&s)))
+                .collect();
+            let mut minima = 0;
+            for i in 0..N {
+                let (before, after) = (d[(i + N - 1) % N], d[(i + 1) % N]);
+                if d[i] < before - 1e-7 && d[i] < after - 1e-7 {
+                    minima += 1;
+                    // Zwischen zwei Abtastwinkeln liegt das Minimum höchstens so viel tiefer.
+                    let slack = 2.0 * (before - d[i]).max(after - d[i]) + 1e-7;
+                    assert!(
+                        list.iter().any(|x| *x <= d[i] + 1e-7 && *x >= d[i] - slack),
+                        "{s:?} {p:?}: {} fehlt in {list:?}",
+                        d[i]
+                    );
+                }
+            }
+            several += usize::from(minima > 1);
+        }
+    }
+    assert!(several > 10, "{several}");
+}
+
 /// Punkte hinter und neben der Kegelspitze: Liegt der Fußpunkt auf der nächsten Mantellinie hinter
 /// der Spitze, ist dann wirklich die Spitze der nächste Punkt, oder läge auf einer anderen
 /// Mantellinie einer davor? Zufällige Lagen (fester Startwert) über Verhältnisse und Steigungen.
@@ -690,11 +736,44 @@ fn unfinished_operations_name_the_surface() {
             Err(BlendError::Unsupported(m)) => assert!(m.contains(name), "{m}"),
             other => panic!("{other:?}"),
         }
+        // Wie beim runden Mantel nur quer zur Achse.
         let want = SectionError::Unsupported {
             face: side(&s),
             surface: name,
         };
-        assert_eq!(silhouette(&s, side(&s), DVec3::X, &TOL).unwrap_err(), want);
+        let oblique = DVec3::new(1.0, 0.0, 1.0);
+        assert_eq!(silhouette(&s, side(&s), oblique, &TOL).unwrap_err(), want);
+    }
+}
+
+/// Umriss quer zur Achse: zwei Mantellinien, auf denen die Normale quer zum Blick steht; längs der
+/// Achse keiner.
+#[test]
+fn silhouettes_run_where_the_normal_turns() {
+    for (cone, factor) in [(false, 0.4), (false, 2.5), (true, 0.4), (true, 2.5)] {
+        let round = if cone {
+            make_cone(5.0, 12.0, &TOL)
+        } else {
+            make_cylinder(5.0, 12.0, &TOL)
+        };
+        let s = squashed(&round.unwrap(), factor);
+        let surface = &s.faces[side(&s)].surface;
+        for i in 0..12 {
+            let (sin, cos) = (0.1 + i as f64 * TAU / 12.0).sin_cos();
+            let view = DVec3::new(cos, sin, 0.0);
+            let pieces = silhouette(&s, side(&s), view, &TOL).unwrap();
+            assert_eq!(pieces.len(), 2);
+            for p in &pieces {
+                assert!((p.t1 - p.t0 > 12.0 - 1e-6) && matches!(p.curve, Curve::Line { .. }));
+                for t in [0.1, 0.5, 0.9] {
+                    let q = p.curve.point(p.t0 + t * (p.t1 - p.t0));
+                    let (u, v) = surface.project(q);
+                    assert!(surface.point(u, v).distance(q) < 1e-9);
+                    assert!(surface.normal(u, v).dot(view).abs() < 1e-9);
+                }
+            }
+        }
+        assert!(silhouette(&s, side(&s), DVec3::Z, &TOL).unwrap().is_empty());
     }
 }
 

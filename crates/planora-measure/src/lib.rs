@@ -4,6 +4,7 @@ mod angle;
 mod closest;
 mod coarse;
 mod element;
+mod elliptic;
 mod exact;
 mod face_bounds;
 mod mass;

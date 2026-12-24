@@ -4,7 +4,7 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use planora_i18n::tr;
-use planora_kernel::{Curve, Solid, Surface};
+use planora_kernel::{Curve, Solid};
 use planora_math::{DMat4, DQuat, DVec3, Tolerance};
 use planora_sketch::plane_of_face;
 
@@ -157,11 +157,9 @@ pub fn align_frame(
             if let Some(plane) = plane_of_face(solid, found.face) {
                 (plane.origin, plane.z, AlignKind::Plane)
             } else {
-                match &solid.faces[found.face].surface {
-                    Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } => {
-                        (frame.origin, frame.z, AlignKind::Axis)
-                    }
-                    _ => return Err(invalid(tr!("align-error-face-kind"))),
+                match solid.faces[found.face].surface.axis_frame() {
+                    Some(frame) => (frame.origin, frame.z, AlignKind::Axis),
+                    None => return Err(invalid(tr!("align-error-face-kind"))),
                 }
             }
         }

@@ -507,7 +507,7 @@ fn face_spot<'a>(
             Ok(Spot { origin: p, z, x })
         }
         FaceAt::AxisStart | FaceAt::AxisMiddle | FaceAt::AxisEnd => {
-            let (Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. }) = &f.surface else {
+            let Some(frame) = f.surface.axis_frame() else {
                 return Err(invalid(tr!("ucs-error-face-no-axis")));
             };
             let heights: Vec<f64> = points()
@@ -688,10 +688,10 @@ pub(crate) fn resolve_dir(
         DirRef::Plane(base) => resolve_plane_base(doc, base, solids, tol)?.z,
         DirRef::Revolved(f) => {
             let found = resolve_face(solids, f, tol)?;
-            match &solids[found.body].faces[found.face].surface {
+            match solids[found.body].faces[found.face].surface.axis_frame() {
                 // Ein Torus gibt keine Richtung (Entscheidung zur Gesamtprüfung E3).
-                Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } => frame.z,
-                _ => return Err(invalid(tr!("ucs-error-face-no-axis"))),
+                Some(frame) => frame.z,
+                None => return Err(invalid(tr!("ucs-error-face-no-axis"))),
             }
         }
     };

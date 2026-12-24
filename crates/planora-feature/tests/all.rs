@@ -52,6 +52,8 @@ mod draft_access_model;
 mod drawing_units;
 #[path = "drawings.rs"]
 mod drawings;
+#[path = "elliptic.rs"]
+mod elliptic;
 #[path = "expr.rs"]
 mod expr;
 #[path = "expr_units.rs"]

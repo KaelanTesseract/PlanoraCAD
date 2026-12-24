@@ -162,6 +162,8 @@ mod drawing_ui;
 mod drawing_units;
 #[path = "drawings_english.rs"]
 mod drawings_english;
+#[path = "elliptic.rs"]
+mod elliptic;
 #[path = "exchange_infra.rs"]
 mod exchange_infra;
 #[path = "exit_during_build.rs"]

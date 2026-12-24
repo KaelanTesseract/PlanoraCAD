@@ -37,14 +37,15 @@ pub fn direction(e: &Element) -> Option<Direction> {
                     },
                     frame.origin,
                 ),
-                Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } => {
-                    (Direction::Line(frame.z), frame.origin)
-                }
+                Surface::Cylinder { frame, .. }
+                | Surface::Cone { frame, .. }
+                | Surface::EllipticCylinder { frame, .. }
+                | Surface::EllipticCone { frame, .. } => (Direction::Line(frame.z), frame.origin),
                 Surface::Nurbs(_) => {
                     let (_, p, axis) = face_radius(solid, *face)?;
                     (Direction::Line(axis), p)
                 }
-                _ => return None,
+                Surface::Sphere { .. } | Surface::Torus { .. } => return None,
             }
         }
         Element::Plane { frame } => (
@@ -76,9 +77,11 @@ pub fn has_direction(e: &Element) -> bool {
         }
         Element::Curve { curve, .. } => matches!(curve, Curve::Line { .. }),
         Element::Face { solid, face } => match &solid.faces[*face].surface {
-            Surface::Plane { .. } | Surface::Cylinder { .. } | Surface::Cone { .. } => true,
-            // Vorläufig ohne `direction`: Die Anzeige bringt dann den Hinweis statt nichts.
-            Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => true,
+            Surface::Plane { .. }
+            | Surface::Cylinder { .. }
+            | Surface::Cone { .. }
+            | Surface::EllipticCylinder { .. }
+            | Surface::EllipticCone { .. } => true,
             Surface::Nurbs(_) => direction(e).is_some(),
             _ => false,
         },

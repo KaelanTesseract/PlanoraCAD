@@ -971,10 +971,12 @@ impl RevolveForm {
             }
             PlaneClick::View(Pick::Face(f)) => {
                 let solid = solid_of(f.body)?;
-                let cylinder = solid
-                    .faces
-                    .get(f.face)
-                    .is_some_and(|face| matches!(face.surface, Surface::Cylinder { .. }));
+                let cylinder = solid.faces.get(f.face).is_some_and(|face| {
+                    matches!(
+                        face.surface,
+                        Surface::Cylinder { .. } | Surface::EllipticCylinder { .. }
+                    )
+                });
                 if !cylinder {
                     return Err(wrong());
                 }

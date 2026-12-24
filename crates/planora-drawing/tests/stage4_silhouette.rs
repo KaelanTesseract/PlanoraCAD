@@ -2,11 +2,9 @@
 
 mod common;
 use common::model::*;
-use planora_drawing::{
-    DrawBody, DrawError, basis::Basis, compute_view, model::ViewKind, silhouette::*, stroke::*,
-};
+use planora_drawing::{DrawBody, basis::Basis, model::ViewKind, silhouette::*, stroke::*};
 use planora_exchange::Progress;
-use planora_kernel::{Curve, Surface};
+use planora_kernel::Surface;
 
 fn lines_of(s: &planora_kernel::Solid, kind: ViewKind) -> Vec<Stroke> {
     let b = vec![DrawBody {
@@ -580,40 +578,4 @@ fn oblique_narrow_slot_on_a_sphere_outline_is_never_bridged() {
         0.35,
     );
     assert!(bad.is_empty(), "{bad:#?}");
-}
-
-/// Elliptische Flächen: Jede Ansicht lehnt den Körper mit dem Namen der Fläche ab (TP 9 E3).
-#[test]
-fn elliptic_faces_are_refused_by_name() {
-    let mut s = cylinder_solid(5.0, 12.0);
-    for (id, f) in s.clone().faces.iter() {
-        if let Surface::Cylinder { frame, radius } = f.surface {
-            s.faces[id].surface = Surface::EllipticCylinder {
-                frame,
-                major: radius,
-                minor: 0.4 * radius,
-            };
-        }
-    }
-    for (id, e) in s.clone().edges.iter() {
-        if let Curve::Circle { frame, radius } = e.curve {
-            s.edges[id].curve = Curve::Ellipse {
-                frame,
-                major: radius,
-                minor: 0.4 * radius,
-            };
-        }
-    }
-    let bodies = [DrawBody {
-        name: "Oval".into(),
-        solid: &s,
-    }];
-    for kind in [ViewKind::Front, ViewKind::Top] {
-        match compute_view(&bodies, kind, &Progress::new()) {
-            Err(DrawError::Unsupported(m)) => {
-                assert!(m.contains("Elliptischer Zylinder"), "{m}")
-            }
-            other => panic!("{other:?}"),
-        }
-    }
 }

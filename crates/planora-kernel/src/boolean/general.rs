@@ -180,39 +180,25 @@ pub fn bounded_nurbs(s: &Surface, pts: &[DVec3]) -> Option<Surface> {
             .ok()?;
             revolved(&meridian, &frame, true)
         }
-        // Die runde Fläche mit der großen Halbachse, danach gestaucht: Eine NURBS-Fläche bleibt
-        // unter jeder affinen Abbildung ihrer Kontrollpunkte exakt. Die Höhe entlang der Achse
-        // und damit der Bereich ändern sich dabei nicht.
-        Surface::EllipticCylinder { frame, major, .. } => squeezed(
-            s,
-            &Surface::Cylinder {
-                frame,
-                radius: major,
-            },
-            pts,
-        ),
-        Surface::EllipticCone {
-            frame,
-            radius,
-            slope,
-            ..
-        } => squeezed(
-            s,
-            &Surface::Cone {
-                frame,
-                radius,
-                slope,
-            },
-            pts,
-        ),
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
+            elliptic_nurbs(s, 0.0, pts)
+        }
         Surface::Plane { .. } | Surface::Sphere { .. } | Surface::Nurbs(_) => None,
     }
 }
 
-/// Ersatzfläche der runden Fläche `round`, zur elliptischen Fläche `s` gestaucht.
-fn squeezed(s: &Surface, round: &Surface, pts: &[DVec3]) -> Option<Surface> {
+/// Wie [`bounded_nurbs`] für elliptische Flächen (sonst `None`), mit der Naht der Ersatzfläche am
+/// Winkel `start`. Die runde Fläche mit der großen Halbachse wird dafür gestaucht: Eine
+/// NURBS-Fläche bleibt unter jeder affinen Abbildung ihrer Kontrollpunkte exakt. Die Höhe entlang
+/// der Achse und damit der Bereich ändern sich dabei nicht.
+pub fn elliptic_nurbs(s: &Surface, start: f64, pts: &[DVec3]) -> Option<Surface> {
     let m = s.round_unmap()?;
-    let Surface::Nurbs(d) = bounded_nurbs(round, pts)? else {
+    let mut round = s.round_counterpart()?;
+    if let Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } = &mut round {
+        let (sin, cos) = start.sin_cos();
+        (frame.x, frame.y) = (frame.x * cos + frame.y * sin, frame.y * cos - frame.x * sin);
+    }
+    let Surface::Nurbs(d) = bounded_nurbs(&round, pts)? else {
         return None;
     };
     let d = d.transformed(|p| m.transform_point3(p)).ok()?;

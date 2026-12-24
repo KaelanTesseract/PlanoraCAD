@@ -839,10 +839,53 @@ fn silhouette_curves(
                 .collect();
             Ok(Some((circles, *frame)))
         }
-        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
-            Err(())
+        Surface::EllipticCylinder { frame, major, .. } => {
+            if along_axis(frame.z) {
+                return Ok(None);
+            }
+            if !across_axis(frame.z) {
+                return Err(());
+            }
+            Ok(Some(elliptic_lines(surface, *major, 0.0, view)))
         }
+        Surface::EllipticCone {
+            frame,
+            radius,
+            slope,
+            ..
+        } => {
+            if along_axis(frame.z) {
+                return Ok(None);
+            }
+            if !across_axis(frame.z) {
+                return Err(());
+            }
+            Ok(Some(elliptic_lines(surface, *radius, *slope, view)))
+        }
+        Surface::Nurbs(_) => Err(()),
     }
+}
+
+/// Die beiden Mantellinien einer elliptischen Fläche (große Halbachse `radius + slope·v`), an denen
+/// die Normale quer zur Blickrichtung `view` steht (`view` quer zur Achse), und die Ebene durch sie.
+fn elliptic_lines(surface: &Surface, radius: f64, slope: f64, view: DVec3) -> (Vec<Curve>, Frame) {
+    let frame = surface.frame();
+    // Die Normale liegt quer zur Achse entlang `k·cos u·x + sin u·y`. `d` ist die Richtung der
+    // Ellipsenpunkte `cos u·x + k·sin u·y` dazu, mit der Länge auf dem Einheitskreis des Winkels.
+    let ratio = surface.axis_ratio();
+    let (sin, cos) = (-ratio * view.dot(frame.x))
+        .atan2(view.dot(frame.y))
+        .sin_cos();
+    let d = frame.x * cos + frame.y * (ratio * sin);
+    let lines = [d, -d]
+        .into_iter()
+        .map(|s| Curve::Line {
+            origin: frame.origin + s * radius,
+            dir: (frame.z + s * slope).normalize(),
+        })
+        .collect();
+    let normal = d.cross(frame.z).normalize();
+    (lines, Frame::from_origin_normal(frame.origin, normal))
 }
 
 /// Umriss (Silhouette) der Fläche `face` in Blickrichtung `view` (Einheitsvektor, Normale der

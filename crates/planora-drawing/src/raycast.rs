@@ -483,8 +483,36 @@ impl Scene {
                     || f.region.geom.surface.implicit(o).abs(),
                 )?
             }
-            Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
-                return Err("elliptic faces are not supported yet");
+            // Entlang der kleinen Halbachse gestreckt sind beide rund; der Strahlparameter
+            // bleibt dabei derselbe.
+            Surface::EllipticCylinder {
+                frame,
+                major,
+                minor,
+            } => {
+                let (lo, ld) = stretched(local(frame, o, d), major / minor);
+                let a = ld.x * ld.x + ld.y * ld.y;
+                let b = lo.x * ld.x + lo.y * ld.y;
+                let c = lo.x * lo.x + lo.y * lo.y - major * major;
+                quadratic(a, b, c, e, min_s, self.reach, || {
+                    f.region.geom.surface.implicit(o).abs()
+                })?
+            }
+            Surface::EllipticCone {
+                frame,
+                radius,
+                slope,
+                ratio,
+            } => {
+                let (lo, ld) = stretched(local(frame, o, d), 1.0 / ratio);
+                let k = *slope;
+                let w = radius + k * lo.z;
+                let a = ld.x * ld.x + ld.y * ld.y - k * k * ld.z * ld.z;
+                let b = lo.x * ld.x + lo.y * ld.y - k * w * ld.z;
+                let c = lo.x * lo.x + lo.y * lo.y - w * w;
+                quadratic(a, b, c, e, min_s, self.reach, || {
+                    f.region.geom.surface.implicit(o).abs()
+                })?
             }
             Surface::Torus { minor, .. } => {
                 let lo_s = sa.max(min_s);
@@ -858,6 +886,12 @@ fn local(frame: &Frame, o: DVec3, d: DVec3) -> (DVec3, DVec3) {
         frame.to_local(o),
         DVec3::new(d.dot(frame.x), d.dot(frame.y), d.dot(frame.z)),
     )
+}
+
+/// Punkt und Richtung im lokalen Rahmen, entlang `y` um `k` gestreckt.
+fn stretched((o, d): (DVec3, DVec3), k: f64) -> (DVec3, DVec3) {
+    let s = DVec3::new(1.0, k, 1.0);
+    (o * s, d * s)
 }
 
 /// Wurzeln von `a·s² + 2b·s + c = 0` (Richtung normiert). Doppelwurzel (halber Wurzelabstand

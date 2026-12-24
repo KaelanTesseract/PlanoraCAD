@@ -927,7 +927,14 @@ impl Tree {
 /// Wie weit wölbt sich die Fläche über dem Dreieck? Lot von den Seitenmitten und dem Schwerpunkt,
 /// mal 2 als Aufschlag für die Stellen dazwischen (für eine quadratische Wölbung, die in den Ecken
 /// verschwindet, ist das Maximum höchstens 4/3 des größten Werts an den Seitenmitten).
+///
+/// Bei elliptischen Flächen gilt die Wölbung der runden Fläche, aus der sie durch Stauchen
+/// entstehen: Stauchen verlängert keinen Abstand. Das Lot selbst wäre an den schmalen Enden einer
+/// flachen Ellipse zu kurz (es trifft die nahe Längsseite statt des Endes).
 fn bulge(surface: &Surface, [a, b, c]: [DVec3; 3]) -> f64 {
+    if let (Some(round), Some(m)) = (surface.round_counterpart(), surface.round_map()) {
+        return bulge(&round, [a, b, c].map(|p| m.transform_point3(p)));
+    }
     worst(
         [
             (a + b) * 0.5,

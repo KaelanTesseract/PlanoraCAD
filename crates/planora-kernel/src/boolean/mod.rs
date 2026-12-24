@@ -35,7 +35,7 @@ pub use compare::{LegacyPathsGuard, legacy_paths_for_tests};
 pub use contact::{ContactReport, coincident_contacts, coincident_contacts_cancellable};
 pub use elliptic_pair::intersect_bounded;
 pub use error::{BoolOp, BooleanError};
-pub use general::bounded_nurbs;
+pub use general::{bounded_nurbs, elliptic_nurbs};
 pub use imprint::{FaceWork, imprint};
 pub use nurbs_ssi::{
     MAX_CURVE_LENGTH_FACTOR, MAX_MARCH_STEPS, MAX_SEEDS, MAX_SUBDIVISION_DEPTH, NURBS_FIT_TOL,

@@ -251,7 +251,7 @@ fn candidates(state: &AppState, editing: Option<FeatureId>, pick: &Pick) -> Vec<
                 at,
             };
             match &shape.surface {
-                Surface::Cylinder { .. } | Surface::Cone { .. } => {
+                s if s.axis_frame().is_some() => {
                     [FaceAt::AxisStart, FaceAt::AxisMiddle, FaceAt::AxisEnd]
                         .into_iter()
                         .filter_map(|at| hit(on_face(at)))

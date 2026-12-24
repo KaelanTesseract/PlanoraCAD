@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use planora_i18n::tr;
-use planora_kernel::{Solid, Surface};
+use planora_kernel::Solid;
 use planora_math::{DMat4, DQuat, DVec3, Tolerance};
 
 use crate::align::{AlignRef, align_frame, align_matrix, check_align_sides};
@@ -118,11 +118,9 @@ impl LineRef {
             }
             LineRef::Revolved(face) => {
                 let found = resolve_face(solids, face, tol)?;
-                match &solids[found.body].faces[found.face].surface {
-                    Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } => {
-                        Ok((frame.origin, frame.z.normalize()))
-                    }
-                    _ => Err(FeatureError::InvalidInput(tr!("ucs-error-face-no-axis"))),
+                match solids[found.body].faces[found.face].surface.axis_frame() {
+                    Some(frame) => Ok((frame.origin, frame.z.normalize())),
+                    None => Err(FeatureError::InvalidInput(tr!("ucs-error-face-no-axis"))),
                 }
             }
         }

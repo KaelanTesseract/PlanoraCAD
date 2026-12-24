@@ -244,6 +244,27 @@ fn cases() -> Vec<Case> {
             hi: DVec2::new(4.0, 5.0),
         },
         Case {
+            name: "elliptic cylinder",
+            surface: Surface::EllipticCylinder {
+                frame,
+                major: 2.0,
+                minor: 0.5,
+            },
+            lo: DVec2::new(0.0, -2.0),
+            hi: DVec2::new(tau, 3.0),
+        },
+        Case {
+            name: "elliptic cone",
+            surface: Surface::EllipticCone {
+                frame,
+                radius: 2.0,
+                slope: 0.3,
+                ratio: 0.4,
+            },
+            lo: DVec2::new(0.0, -1.0),
+            hi: DVec2::new(tau, 3.0),
+        },
+        Case {
             name: "cylinder",
             surface: Surface::Cylinder { frame, radius: 2.0 },
             lo: DVec2::new(0.0, -2.0),
@@ -605,7 +626,13 @@ fn worst(errors: &[f64]) -> (usize, f64) {
 #[test]
 fn newton_steps_remove_chord_error() {
     assert_eq!(NEWTON_STEPS, 2);
-    let bodies: [(&str, Solid); 4] = [
+    let squeeze = DVec3::new(1.0, 0.4, 1.0);
+    let post = k().make_cylinder(4.0, 6.0).expect("cylinder");
+    let oval_cylinder = post.scaled(DVec3::ZERO, squeeze).expect("scaled");
+    let oval_cone = cone_frustum().scaled(DVec3::ZERO, squeeze).expect("scaled");
+    let bodies: [(&str, Solid); 6] = [
+        ("elliptic cylinder", oval_cylinder),
+        ("elliptic cone frustum", oval_cone),
         ("sphere r=10", k().make_sphere(10.0).expect("sphere")),
         ("cone", k().make_cone(4.0, 6.0).expect("cone")),
         ("cone frustum", cone_frustum()),
@@ -844,6 +871,29 @@ fn curvature_cases() -> Vec<CurvCase> {
             surface: Surface::Plane { frame },
             lo: DVec2::new(-4.0, -3.0),
             hi: DVec2::new(4.0, 5.0),
+            steps: closed_steps(),
+        },
+        CurvCase {
+            name: "elliptic cylinder",
+            surface: Surface::EllipticCylinder {
+                frame,
+                major: 2.0,
+                minor: 0.5,
+            },
+            lo: DVec2::new(0.0, -2.0),
+            hi: DVec2::new(tau, 3.0),
+            steps: closed_steps(),
+        },
+        CurvCase {
+            name: "elliptic cone",
+            surface: Surface::EllipticCone {
+                frame,
+                radius: 2.0,
+                slope: 0.3,
+                ratio: 0.4,
+            },
+            lo: DVec2::new(0.0, -1.0),
+            hi: DVec2::new(tau, 3.0),
             steps: closed_steps(),
         },
         CurvCase {

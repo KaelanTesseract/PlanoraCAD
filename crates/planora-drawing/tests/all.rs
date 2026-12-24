@@ -14,6 +14,8 @@
 mod c15_general_position;
 #[path = "drawing_speaks_english.rs"]
 mod drawing_speaks_english;
+#[path = "elliptic.rs"]
+mod elliptic;
 #[path = "golden_helper.rs"]
 mod golden_helper;
 #[path = "hand_samples.rs"]

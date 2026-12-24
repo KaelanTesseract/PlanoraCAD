@@ -57,10 +57,11 @@ const PATCH_TREE_MAX: usize = 4096;
 /// … und nur für Abstände zwischen diesen Vielfachen der größten Rasterzelle.
 const PATCH_CHECK_MIN: f64 = 0.05;
 const PATCH_CHECK_REACH: f64 = 2.0;
-/// Dünne geschlossene Flächen (flach gedrückte Kugel oder Torus): Ihre dünnste Ausdehnung liegt
-/// unter diesem Vielfachen der größten Rasterzelle, das Raster trennt Ober- und Unterseite also
-/// nicht; oder sie sind scharf gefaltet ([`FOLD_COS`]). Dort sucht [`NurbsSurfaceData::deep_check`]
-/// weiter, sobald der Abstand über der Rundung liegt.
+/// Dünne Flächen, bei denen das Raster zwei Seiten nicht trennt. Geschlossen (flach gedrückte
+/// Kugel oder Torus): Die dünnste Ausdehnung liegt unter diesem Vielfachen der größten Rasterzelle.
+/// Geschlossen oder offen (Teildrehung, gezogener Spline): scharf gefaltet ([`FOLD_COS`]) oder mit
+/// zwei Seiten, die enger beieinanderliegen als die Rasterpunkte ([`sheets::sheets_close`]). Dort
+/// sucht [`NurbsSurfaceData::deep_check`] weiter, sobald der Abstand über der Rundung liegt.
 const THIN_CELLS: f64 = 1.0;
 const THIN_ROUNDING: f64 = 1e-9;
 /// Dreht sich die Normale zwischen zwei benachbarten Rasterpunkten so weit (Kosinus, 45°), ist

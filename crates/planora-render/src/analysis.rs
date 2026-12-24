@@ -625,7 +625,9 @@ const PERIODIC_V: u32 = 2;
 /// Eine Zeile der Flächentabelle (128 Byte, Speicherpuffer im Shader).
 ///
 /// Analytische Flächen: `origin/x/y/z` = Flächenrahmen (`w` = 0); `a`, `b`: Zylinder und Kugel
-/// `radius`; Kegel `radius`, `slope`; Torus `major`, `minor`. NURBS: `a` = Pol-Maß des Kernels
+/// `radius`; Kegel `radius`, `slope`; Torus `major`, `minor`. Elliptische Zylinder und Kegel sind
+/// die runde Zeile mit der großen Halbachse, `y` mal Achsenverhältnis `k` und `y.w = 1/k² − 1`
+/// (rund: 0). NURBS: `a` = Pol-Maß des Kernels
 /// (`planora_kernel::curvature::pole_scale`), `origin` = Mitte des Hüllquaders der
 /// Steuerpunkte, `x/y/z` = Weltachsen, `nurbs = [Steuerpunkt-Offset,
 /// Knoten-u-Offset, Knoten-v-Offset, Bits (1 = periodisch u, 2 = periodisch v)]`,
@@ -960,8 +962,7 @@ pub struct AnalysisData {
     pub knots: Vec<f32>,
     /// Körperindizes, die die Analyse zeichnet (in der Reihenfolge der Puffer).
     pub bodies: Vec<usize>,
-    /// Flächen mit [`FACE_MESH`] wegen der Grenzen (nicht wegen Netzkörpern) und elliptische
-    /// Flächen (vorläufig).
+    /// Flächen mit [`FACE_MESH`] wegen der Grenzen (nicht wegen Netzkörpern).
     pub fallback_faces: usize,
     /// NURBS-Flächen, deren Kernel-Normale an mindestens einem ihrer Netzpunkte `DVec3::ZERO`
     /// ist; dort greift im Shader die Grenzwert-Regel ([`LIMIT_STEP`]), die Flächen sind nicht
@@ -1023,6 +1024,17 @@ fn analytic_face(kind: u32, frame: &Frame, a: f64, b: f64, sign: f32) -> GpuFace
     }
 }
 
+/// Zeile eines elliptischen Zylinders oder Kegels: die runde Zeile mit der großen Halbachse, `y`
+/// um das Achsenverhältnis `ratio` gestaucht.
+fn elliptic_face(kind: u32, frame: &Frame, ab: (f64, f64), ratio: f64, sign: f32) -> GpuFace {
+    let y = frame.y * ratio;
+    let excess = ratio.powi(-2) - 1.0;
+    GpuFace {
+        y: [y.x as f32, y.y as f32, y.z as f32, excess as f32],
+        ..analytic_face(kind, frame, ab.0, ab.1, sign)
+    }
+}
+
 /// Erster Knoten je Richtung einer NURBS-Fläche (Verschiebung der Parameter auf der GPU).
 fn first_knots(d: &NurbsSurfaceData) -> DVec2 {
     let s = d.surface();
@@ -1059,10 +1071,17 @@ pub fn gpu_face(
             major,
             minor,
         } => analytic_face(FACE_TORUS, frame, *major, *minor, sign),
-        // Vorläufig ohne eigene Zeile: Netznormalen wie eine NURBS-Fläche über den Grenzen.
-        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
-            return mesh_face(sign, uv_bounds);
-        }
+        Surface::EllipticCylinder {
+            frame,
+            major,
+            minor,
+        } => elliptic_face(FACE_CYLINDER, frame, (*major, 0.0), minor / major, sign),
+        Surface::EllipticCone {
+            frame,
+            radius,
+            slope,
+            ratio,
+        } => elliptic_face(FACE_CONE, frame, (*radius, *slope), *ratio, sign),
         Surface::Nurbs(d) => match nurbs_face(d, sign, limits, controls, knots) {
             Some(face) => face,
             None => return mesh_face(sign, uv_bounds),
@@ -1416,8 +1435,6 @@ fn add_faces(
             }) {
                 data.pole_faces += 1;
             }
-        } else if face.surface.is_elliptic() {
-            data.fallback_faces += 1;
         }
         if gpu.kind != FACE_MESH {
             let tris = &mut indices[start.min(end)..end];
