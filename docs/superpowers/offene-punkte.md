@@ -5104,7 +5104,8 @@ trotzdem das Durchgangsloch. Die Senkfelder sind dann nicht grau: Sie beginnen m
   Tabelle zu DIN 974-2 und stimmen mit Fusion überein. Die Tiefen und die ganzen Maße von M3, M48 und M56
   sind in Fusion abgelesen (24.12.2026, Entscheidung Dennis: „so wie Fusion“); die öffentliche Tabelle nennt
   0,2 bis 1,3 mm kleinere Tiefen, die Norm legt keine fest. M14, M18, M22, M27, M33 und M64 haben in Fusion
-  auch Maße, sie sind noch nicht abgelesen: Die Senkfelder bleiben dort frei.
+  auch Maße, sie sind noch nicht abgelesen: Die Senkfelder bleiben dort frei. Die übrigen metrischen Größen (etwa M2, M7,
+  M39) führt Fusion bei ISO 4017 nicht, bei uns sind sie wählbar, ebenfalls mit freien Senkfeldern.
 - **Sechskantschrauben, Zoll:** keine Senkung, keine Quelle.
 - **ISO, zylindrische Senkung** fehlt für M1 bis M2,5, M3,5, M4,5, M7, M14, M18, M22 und ab M27.
   Bei M2, M2,5 und M14 ist die Tiefe nicht belegt, bei M27, M30 und M36 widersprechen sich die

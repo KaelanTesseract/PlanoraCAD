@@ -437,7 +437,7 @@ Mit „Bohrung“ setzt du Löcher in vorhandene Körper: einfach, mit Senkung, 
 - Endet eine Senkung fast genau dort, wo das schräge oder runde Ziel von „Bis“ beginnt, kann die Bohrung mit einer Meldung scheitern. Dann hilft eine etwas flachere Senkung: meist genügen 0,001 mm, bei einer konischen Senkung können es einige Hundertstel sein.
 - Eine scharfkantige Schale nach innen geht nicht um ein Sackloch mit Spitze (siehe [Schale](#schale-wandstärke)).
 - Berührt die Wand eines Lochs eine vorhandene Fläche genau von innen, lehnt das Programm dieses Loch unter Umständen ab.
-- Nicht jede Schraube hat Senkmaße: Was sich nicht belegen ließ, fehlt, zum Beispiel die Senkung für Sechskantschrauben in Zoll und für M14.
+- Nicht jede Schraube hat Senkmaße: Was sich nicht belegen ließ, fehlt, zum Beispiel die Senkung für Sechskantschrauben in Zoll und für einige metrische Größen wie M14 oder M18.
 
 Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „TP 11 Bohrung“.
 

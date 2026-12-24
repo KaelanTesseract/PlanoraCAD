@@ -718,6 +718,30 @@ fn a_stored_free_sink_stays_and_can_change() {
     assert_eq!(f[&FieldKey::SenkDurchmesser], "20+8");
 }
 
+/// Eigene Senkmaße aus einer Datei bleiben auch bei einer Größe mit Normmaß, bis die Schraube wechselt.
+#[test]
+fn a_stored_sink_stays_until_the_screw_changes() {
+    let (mut rig, id) = edited(
+        |h| {
+            h.tap = screw(Fastener::HexHead, "M12", Fit::Normal);
+            h.diameter = 13.5;
+            h.shape = bore(28.0, 8.0);
+        },
+        Formulas::new(),
+    );
+    assert_eq!(rig.feature().shape, bore(28.0, 8.0));
+    let steps = rig.steps();
+    rig.press(Key::Enter);
+    assert_eq!(rig.steps(), steps);
+    assert_eq!(rig.last().1.shape, bore(28.0, 8.0));
+    rig.st().edit_request = Some(id);
+    rig.settle();
+    pick(&mut rig, Fastener::HexHead, "M10", Fit::Normal);
+    assert_eq!(rig.feature().shape, bore(28.0, 7.5));
+    pick(&mut rig, Fastener::HexHead, "M12", Fit::Normal);
+    assert_eq!(rig.feature().shape, bore(33.0, 8.6));
+}
+
 /// Die Schrauben zum Bohrungstyp; eine unpassende weicht der Vorgabe.
 #[test]
 fn the_screw_list_follows_the_hole_type() {
