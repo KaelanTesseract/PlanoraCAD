@@ -5163,6 +5163,7 @@ In Fusion nicht gemessen, eigene Festlegungen; Prüfpunkte Handtest:
 - **Menü „Bearbeiten“ in niedrigen Fenstern:** Bei etwa 600 Punkten Höhe passen nicht alle Einträge ins Bild; das Menü rollt dann mit dem Mausrad.
 - **„Automatisch“ nach „Maßstab“:** Die Zahl der Extrusion oder Rundung passt nicht mehr zum Weg der Fläche; „Drücken/Ziehen“ legt deshalb einen neuen Versatz an. An verschobenen und ausgerichteten Körpern ändert es weiter den Ursprung, an einer Kopie entsteht ein neuer Versatz. In Fusion nicht gemessen.
 - **„Fläche ersetzen“ liest seine Zielfläche:** Der Schritt lässt sich in der Zeitleiste nicht vor den Schritt ziehen, der den Zielkörper zuletzt geändert hat.
+- **„Löschen“ im Baum, während eine Skizze bearbeitet wird,** meint den Schritt, der den Körper angelegt hat, mit der üblichen Rückfrage zu Abhängigem.
 
 ### Gesamtprüfung TP 9 (2026-12-24)
 - **Begrenzung in den Eigenschaften:** Lässt sich der Rahmen einer Freiformfläche nicht auf 1e-7 mm nachweisen, steht die Genauigkeit auf „nicht erreicht“; geraten wird nicht. Auch die Randintegrale für Volumen und Fläche erreichen ihr Ziel bei gestreckten Kugeln und Tori nicht immer; das gab es schon vor TP 9.

@@ -1057,6 +1057,40 @@ fn a_paste_that_cannot_happen_keeps_the_edit() {
     assert_eq!(s.editing_body_step(), Some(m));
 }
 
+/// Ein späterer Schritt hätte den kopierten Körper verbraucht, scheitert aber: Der Körper steht am
+/// Ende des Verlaufs, und „Einfügen“ beendet die Bearbeitung wie sonst auch.
+#[test]
+fn a_paste_ignores_a_later_step_that_fails() {
+    let (mut w, [a, b, c]) = boxes();
+    let m = add_move(&mut w, &[a], by_x(5.0));
+    let s = st(&mut w);
+    // Die Schnittmenge zweier getrennter Quader ist leer.
+    let kind = FeatureKind::Boolean {
+        target: b,
+        tool: c,
+        op: planora_kernel::BoolOp::Intersection,
+    };
+    let fails = s.document.add_feature("Kombinieren 1", kind).unwrap();
+    settled(&mut w);
+    let s = st(&mut w);
+    let status = &s.document.feature(fails).unwrap().status;
+    assert!(matches!(status, FeatureStatus::Error(_)), "{status:?}");
+    s.set_body_selection(vec![s.body_index(c).unwrap()]);
+    assert_eq!(s.copy_bodies(), 1);
+    let steps = s.document.features().len();
+    open(&mut w, m);
+    app::paste_bodies(&mut w);
+    let s = st(&mut w);
+    assert_eq!(s.info, None);
+    assert!(s.edit_marker.is_none());
+    assert_eq!(s.document.features().len(), steps + 1);
+    let last = s.document.features().last().unwrap();
+    let FeatureKind::CopyBodies(copy) = &last.kind else {
+        panic!("{:?}", last.kind)
+    };
+    assert_eq!(copy.bodies().collect::<Vec<_>>(), [c]);
+}
+
 /// Lässt sich die bearbeitete Skizze nicht beenden, bleibt sie offen, und nichts entsteht.
 #[test]
 fn a_paste_waits_for_a_sketch_that_cannot_close() {

@@ -101,11 +101,13 @@ impl Document {
     }
 
     /// Alle Körper (auch unterdrückter Schritte), die kein wirksamer Schritt verbraucht, wenn der
-    /// Marker auf `marker` steht: Unterdrückte Schritte und solche dahinter verbrauchen nichts.
+    /// Marker auf `marker` steht: Unterdrückte Schritte und solche dahinter verbrauchen nichts,
+    /// ebenso solche ohne Ergebnis. Hinter dem Marker behält ein Schritt sein letztes Ergebnis; hat
+    /// er keines, ist er zuletzt gescheitert oder noch nie gerechnet.
     pub fn open_bodies_at(&self, marker: usize) -> Vec<BodyRef> {
         let steps = self.features.iter().take(marker);
         let consumed = steps
-            .filter(|f| !f.suppressed)
+            .filter(|f| !f.suppressed && f.result.is_some())
             .flat_map(|f| self.consumed_by(f.id))
             .collect();
         self.bodies_except(&consumed)
