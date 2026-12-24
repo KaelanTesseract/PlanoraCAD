@@ -547,3 +547,20 @@ fn opened_of(solid: &Solid, target: &ShellTarget, chain: bool) -> Vec<Id<Face>> 
     })
     .collect()
 }
+
+/// Rechnet die Vorschau des offenen Fensters noch?
+pub fn busy(state: &AppState) -> bool {
+    state.extrude_preview.as_ref().is_some_and(|p| p.busy())
+}
+
+/// Bestellt nach dem Abgleich der Vorschau die nächsten Bilder: solange sie rechnet, um das
+/// Ergebnis abzuholen, und eines sofort, wenn sie gerade fertig wurde (`was_busy`). Die Ansicht
+/// ist vor dem Fenster gezeichnet; ohne dieses Bild erschiene das Ergebnis erst mit der nächsten
+/// Mausbewegung.
+pub fn request_frames(ctx: &egui::Context, state: &AppState, was_busy: bool) {
+    if busy(state) {
+        ctx.request_repaint_after(Duration::from_millis(30));
+    } else if was_busy {
+        ctx.request_repaint();
+    }
+}

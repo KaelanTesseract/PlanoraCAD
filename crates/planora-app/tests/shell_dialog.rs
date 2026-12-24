@@ -104,6 +104,8 @@ struct Rig {
     ctx: egui::Context,
     app: PlanoraApp,
     time: f64,
+    /// Wann die App nach dem letzten Bild wieder zeichnen will.
+    repaint: std::time::Duration,
 }
 
 impl Rig {
@@ -116,6 +118,7 @@ impl Rig {
             ctx,
             app: PlanoraApp::for_tests(w),
             time: 0.0,
+            repaint: std::time::Duration::MAX,
         };
         rig.settle();
         rig
@@ -144,6 +147,10 @@ impl Rig {
         for c in &out.shapes {
             walk(&c.shape, &mut seen);
         }
+        self.repaint = out
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map_or(std::time::Duration::MAX, |v| v.repaint_delay);
         out.drop_without_applying_deltas();
         seen
     }
@@ -901,4 +908,39 @@ fn body_taken_in_while_editing_keeps_later_steps() {
         rig.settle();
         check(&mut rig, want);
     }
+}
+
+/// Handtest 2026-12-24: Nach der Wahl „Abgerundete Schale“ blieb die alte Vorschau stehen, bis
+/// die Maus sich bewegte. Die Ansicht ist schon gezeichnet, wenn das Fenster das Ergebnis
+/// abholt, also braucht es danach sofort noch ein Bild.
+#[test]
+fn finished_preview_is_drawn_without_mouse() {
+    let (mut rig, _) = open_rig();
+    let top = face(rig.st(), 0, DVec3::Z);
+    rig.pick(0, top);
+    rig.type_beside("Schale", "Innere Dicke", "2");
+    rig.press(Key::Tab);
+    // Ruhe: kein Bild wegen Blinken oder Aufklappen.
+    let busy = |rig: &mut Rig| rig.st().extrude_preview.as_ref().is_some_and(|p| p.busy());
+    let start = std::time::Instant::now();
+    while busy(&mut rig) {
+        assert!(start.elapsed().as_secs() < 30, "Vorschau wird nicht fertig");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rig.frame(vec![]);
+    }
+    for _ in 0..60 {
+        rig.frame(vec![]);
+    }
+    assert_eq!(rig.repaint, std::time::Duration::MAX, "in Ruhe kein Bild");
+    // Neue Eingabe ohne Maus und Tastatur. Die Kette ändert die Zeilen des Fensters nicht; ein
+    // anderer Text richtete die Tabelle neu aus, und die bestellt selbst ein Bild.
+    rig.form().tangent_chain = false;
+    rig.frame(vec![]);
+    assert!(busy(&mut rig), "die neue Vorschau rechnet");
+    while busy(&mut rig) {
+        assert!(start.elapsed().as_secs() < 30, "Vorschau wird nicht fertig");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rig.frame(vec![]);
+    }
+    assert_eq!(rig.repaint, std::time::Duration::ZERO);
 }
