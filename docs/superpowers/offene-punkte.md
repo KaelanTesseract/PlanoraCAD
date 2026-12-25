@@ -5232,9 +5232,10 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   auch an der Wand, die vom Werkzeug kommt, mit und ohne „Werkzeuge beibehalten“. Ein abgezogener Gewindebolzen
   hinterlässt keine Linie im Loch, ein abgezogenes Teil mit Gewindeloch keine am Zapfen. An einer halben Wand
   läuft die Linie wie bisher ganz herum; nach einem schrägen Schnitt reicht sie in jedem Stück bis zum
-  äußersten Punkt der Wand, steht dort also auf einer Seite über. Stoßen bei einer Schnittmenge zwei behaltene
-  Werkzeuge mit derselben Gewindewand aneinander (quer geteilter Bolzen), hat die Wand zwei Linien, die sich an
-  der Naht treffen; die Schraubenlinie kann dort versetzt sein. In Fusion nicht gemessen.
+  äußersten Punkt der Wand, steht dort also auf einer Seite über. Stoßen beim Kombinieren
+  zwei Teilstücke derselben Gewindewand aneinander und bleibt ein Werkzeug stehen (quer geteilter Bolzen, als
+  Schnittmenge oder wieder vereinigt), hat die Wand zwei Linien, die sich an der Naht treffen; die
+  Schraubenlinie kann dort versetzt sein. In Fusion nicht gemessen.
 - **Zwei Gewinde auf derselben Fläche (eigene Entscheidung):** Wo sie sich überdecken, zeigt die Ansicht nur
   das im Verlauf spätere; vom älteren bleibt der Rest. In Fusion nicht gemessen.
   Besteht die Wand aus Flächen mit verschiedenen Marken (vor allem zwei Halbschalen aus einer STEP-Datei) und

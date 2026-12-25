@@ -11,7 +11,7 @@ use std::f64::consts::{PI, TAU};
 use crate::hole::HoleFeature;
 use crate::hole_build::{drills, face_mark};
 use crate::hole_thread::{reach, span, thread_shape, thread_zone};
-use crate::hole_wall::{WallGroup, Walls};
+use crate::hole_wall::Walls;
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, FeatureStatus};
 use crate::thread::{ThreadFeature, ThreadMark};
 
@@ -317,11 +317,9 @@ fn hole_threads<'d>(
         let mark = face_mark(id, d.key, zone);
         for r in visible {
             let Some(solid) = doc.body(*r) else { continue };
-            for WallGroup {
-                placed, mut faces, ..
-            } in walls.of(*r, id, &mark)
-            {
-                let back = placed.inverse();
+            for group in walls.of(*r, id, &mark).iter() {
+                let (placed, back) = (group.placed, group.placed.inverse());
+                let mut faces = group.faces.clone();
                 faces.retain(|(_, w)| {
                     radius_at(&w.surface, &back, origin, dir, start, eps)
                         .is_some_and(|r| (r - expected).abs() <= eps)
@@ -393,14 +391,14 @@ fn face_threads<'d>(
             {
                 continue;
             }
-            for group in walls.of(*r, id, &m.tag) {
+            for group in walls.of(*r, id, &m.tag).iter() {
                 if !group.homes.contains(&home(m)) {
                     continue;
                 }
                 let (placed, back) = (group.placed, group.placed.inverse());
                 // Je Achse eine Wand: Eine Rundung kann ihren Seiten gefolgt sein.
                 let mut axes: Vec<(DVec3, WallFaces)> = Vec::new();
-                for face in group.faces {
+                for face in group.on_axis(&m.frame, &doc.kernel.tolerance) {
                     let Some(origin) = same_wall(face.1, &back, m, t, eps) else {
                         continue;
                     };

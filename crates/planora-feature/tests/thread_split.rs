@@ -732,22 +732,21 @@ fn plate_with_two_threads(d: &mut Document) -> BodyRef {
         r = combine(d, r, &[pin], BoolOp::Difference, false);
     }
     r = thread_at(d, r, -10.0, true, None);
-    let low = pick(d, r, round_at(10.0));
-    let end = {
-        // Welches Ende unten liegt, hängt an der Achse der Wand.
+    lower_thread(d, r, 10.0, true)
+}
+
+/// Gewinde auf den unteren 8 mm der runden Wand um (x, 0); welches Ende unten liegt, hängt an ihrer
+/// Achse.
+#[track_caller]
+fn lower_thread(d: &mut Document, r: BodyRef, x: f64, internal: bool) -> BodyRef {
+    for end in [ThreadEnd::Low, ThreadEnd::High] {
         let mut probe = d.clone();
-        let kind = thread(vec![low.clone()], true, part(ThreadEnd::Low, 8.0));
-        let t = add(&mut probe, "Probe", kind);
-        let at_bottom = lines_in(&probe, t)
-            .iter()
-            .any(|l| l[0] == 10.0 && l[1] == 0.0);
-        if at_bottom {
-            ThreadEnd::Low
-        } else {
-            ThreadEnd::High
+        let t = thread_at(&mut probe, r, x, internal, part(end, 8.0));
+        if lines_in(&probe, t).contains(&[x, 0.0, 8.0]) {
+            return thread_at(d, r, x, internal, part(end, 8.0));
         }
-    };
-    add(d, "Gewinde", thread(vec![low], true, part(end, 8.0)))
+    }
+    panic!("kein Gewinde unten bei {x}");
 }
 
 /// Gleichnamige Wände aus verschiedenen Schritten eines behaltenen Werkzeugs: Jede zeigt nur ihr
@@ -913,4 +912,165 @@ fn an_inner_thread_after_splitting_follows_the_split() {
         got.iter().all(|l| (l.2 - l.1 - 5.0).abs() < 1e-6),
         "{got:?}"
     );
+}
+
+/// Radien der runden Wände um (x, 0) in `r`.
+fn radii(d: &Document, r: BodyRef, x: f64) -> Vec<f64> {
+    let mut out: Vec<f64> = Vec::new();
+    for (_, f) in d
+        .body(r)
+        .unwrap()
+        .faces
+        .iter()
+        .filter(|(_, f)| round_at(x)(f))
+    {
+        if let Surface::Cylinder { radius, .. } = f.surface {
+            out.push(radius);
+        }
+    }
+    out
+}
+
+/// Zwei gleichnamige runde Wände (Ø 9 innen oder Ø 10 außen) bei x = -10 und 10 am Ergebnis von
+/// „Kombinieren“ mit behaltenem Werkzeug.
+fn two_walls(d: &mut Document, internal: bool, keep: bool) -> BodyRef {
+    let (mut tool, op, diameter, from, to) = if internal {
+        (block(d, 0.0, 30.0), BoolOp::Difference, 9.0, -5.0, 35.0)
+    } else {
+        (block(d, -10.0, 0.0), BoolOp::Union, 10.0, 0.0, 30.0)
+    };
+    for x in [-10.0, 10.0] {
+        let pin = cylinder_at(d, x, diameter, from, to);
+        tool = combine(d, tool, &[pin], op, false);
+    }
+    let kind = FeatureKind::Box {
+        size: v(10.0, 40.0, 5.0),
+        origin: v(20.0, -20.0, if internal { 0.0 } else { -10.0 }),
+    };
+    let side = add(d, "Quader", kind);
+    let r = combine(d, side, &[tool], BoolOp::Union, keep);
+    let tags: Vec<_> = [-10.0, 10.0]
+        .map(|x| {
+            let s = d.body(r).unwrap();
+            let (_, f) = s.faces.iter().find(|(_, f)| round_at(x)(f)).unwrap();
+            f.tag.clone().unwrap()
+        })
+        .into();
+    assert_eq!(tags[0] == tags[1], keep, "gleichnamig");
+    r
+}
+
+/// „Gewinde“ nach dem Kombinieren an gleichnamigen Wänden: Maß und Linie gelten nur an der gewählten
+/// Wand, in jeder Reihenfolge und auch nach weiteren Schritten.
+#[test]
+fn threads_on_walls_with_the_same_name_stay_on_their_own() {
+    let want = [[-10.0, 0.0, 30.0], [10.0, 0.0, 8.0]];
+    for (internal, keep) in [(true, false), (true, true), (false, false), (false, true)] {
+        let name = format!("innen {internal}, behalten {keep}");
+        let old = if internal { 4.5 } else { 5.0 };
+        for full_first in [true, false] {
+            let mut d = Document::new();
+            let mut r = two_walls(&mut d, internal, keep);
+            for full in [full_first, !full_first] {
+                let x = if full { -10.0 } else { 10.0 };
+                let other = radii(&d, r, -x);
+                let wanted = d.body(r).is_some() && (radii(&d, r, x)[0] - old).abs() < 1e-9;
+                assert!(wanted, "{name}: Wand {x} schon geändert");
+                r = if full {
+                    thread_at(&mut d, r, x, internal, None)
+                } else {
+                    lower_thread(&mut d, r, x, internal)
+                };
+                assert_eq!(radii(&d, r, -x), other, "{name}: andere Wand geändert");
+                if full == full_first {
+                    let one = want[usize::from(!full)];
+                    assert_eq!(lines_in(&d, r), [one], "{name}: erstes Gewinde");
+                }
+            }
+            assert_eq!(lines_in(&d, r), want, "{name}, voll zuerst {full_first}");
+            // Quer geteilt und wieder verbunden, dazwischen je Stück.
+            let cut = plane(&mut d, StandardPlane::XY, 4.0);
+            let first = split(&mut d, &[r], vec![tool(cut)]);
+            let mut got = Vec::new();
+            for b in d
+                .visible_bodies()
+                .iter()
+                .filter(|b| b.body.feature == first.feature)
+            {
+                got.extend(lines_in(&d, b.body));
+            }
+            got.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let parts = [
+                [-10.0, 0.0, 4.0],
+                [-10.0, 4.0, 30.0],
+                [10.0, 0.0, 4.0],
+                [10.0, 4.0, 8.0],
+            ];
+            assert_eq!(got, parts, "{name}: geteilt");
+        }
+    }
+}
+
+/// Beide gleichnamigen Wände in einem Schritt, danach verschoben und eine davon neu belegt: Die
+/// Linie der anderen bleibt.
+#[test]
+fn a_later_thread_leaves_the_other_wall_with_the_same_name_alone() {
+    for internal in [true, false] {
+        let mut d = Document::new();
+        let r = two_walls(&mut d, internal, true);
+        let picks = vec![pick(&d, r, |f| round_at(-10.0)(f) || round_at(10.0)(f))];
+        let both = add(&mut d, "Gewinde", thread(picks, internal, None));
+        let whole = [[-10.0, 0.0, 30.0], [10.0, 0.0, 30.0]];
+        assert_eq!(lines_in(&d, both), whole);
+        let r = lower_thread(&mut d, both, 10.0, internal);
+        let want = [[-10.0, 0.0, 30.0], [10.0, 0.0, 8.0], [10.0, 8.0, 30.0]];
+        assert_eq!(lines_in(&d, r), want);
+        let of_new = |t: &&CosmeticThread| t.feature == r.feature;
+        assert_eq!(cosmetic_threads(&d).iter().filter(of_new).count(), 1);
+        let motion = Motion::Translate {
+            space: Space::Component,
+            delta: v(20.0, 0.0, 0.0),
+        };
+        let bodies = vec![r];
+        let kind = FeatureKind::MoveBodies(BodyMove { bodies, motion });
+        let r = add(&mut d, "Verschieben", kind);
+        let want = want.map(|[x, a, b]| [x + 20.0, a, b]);
+        assert_eq!(lines_in(&d, r), want, "verschoben");
+    }
+}
+
+/// Zwei gleichnamige Bohrungen auf derselben Achse, mit Abstand übereinander: Das Gewinde der unteren
+/// gilt nicht für die obere.
+#[test]
+fn a_thread_stays_on_its_wall_when_another_one_shares_name_and_axis() {
+    for keep in [false, true] {
+        let mut d = Document::new();
+        let web = |d: &mut Document, x: f64| {
+            let kind = FeatureKind::Box {
+                size: v(10.0, 40.0, 30.0),
+                origin: v(x, -20.0, 0.0),
+            };
+            add(d, "Steg", kind)
+        };
+        let mut tools = Vec::new();
+        for z in [0.0, 20.0] {
+            let plate = block(&mut d, z, z + 10.0);
+            let pin = cylinder_at(&mut d, 0.0, 9.0, z - 1.0, z + 11.0);
+            tools.push(combine(&mut d, plate, &[pin], BoolOp::Difference, false));
+        }
+        let first = web(&mut d, 20.0);
+        let both = combine(&mut d, first, &tools, BoolOp::Union, false);
+        let second = web(&mut d, 30.0);
+        let r = combine(&mut d, second, &[both], BoolOp::Union, keep);
+        let mut low = pick(&d, r, round_at(0.0));
+        assert_eq!(
+            low.faces[0].tag() == low.faces[1].tag(),
+            keep,
+            "gleichnamig"
+        );
+        low.faces.retain(|f| f.hint.z < 15.0);
+        assert_eq!(low.faces.len(), 1);
+        let r = add(&mut d, "Gewinde", thread(vec![low], true, None));
+        assert_eq!(lines_in(&d, r), [[0.0, 0.0, 10.0]], "behalten {keep}");
+    }
 }

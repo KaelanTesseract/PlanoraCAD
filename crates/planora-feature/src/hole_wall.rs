@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use planora_kernel::{BoolOp, Face, FaceTag, Id, Solid, Surface, copied_from};
-use planora_math::{DMat4, DVec3};
+use planora_math::{DMat4, DVec3, Frame, Tolerance};
 
 use crate::combine::{Owner, piece_owners};
 use crate::combine_step::{CombineSpec, kept_tool};
@@ -47,6 +47,21 @@ pub(crate) struct WallGroup<'a> {
     /// wieder vereinigt sind).
     pub(crate) homes: Vec<BodyRef>,
     pub(crate) faces: Vec<(Id<Face>, &'a Face)>,
+    /// Zu jeder Fläche die Achse am Stand des Schritts, auf die sie zurückgeht (Platz in `axes`).
+    at: Vec<usize>,
+    axes: Vec<Axis>,
+}
+
+impl<'a> WallGroup<'a> {
+    /// Die Flächen, die auf die Wand mit der Achse von `frame` zurückgehen: Nach „Kombinieren“ mit
+    /// behaltenem Werkzeug können mehrere Wände dieselbe Marke tragen. Gezählt wird die Achse am
+    /// Stand des Schritts; danach darf sie wandern (eine Rundung folgt ihren Seiten).
+    pub(crate) fn on_axis(&self, frame: &Frame, tol: &Tolerance) -> Vec<(Id<Face>, &'a Face)> {
+        let own = Axis::of(frame);
+        let on = |(_, i): &(_, &usize)| self.axes[**i].same(&own, tol);
+        let faces = self.faces.iter().zip(&self.at);
+        faces.filter(on).map(|(f, _)| *f).collect()
+    }
 }
 
 /// Besuchter Körper mit Marke und Abbildung danach (deren Bits).
@@ -65,6 +80,8 @@ pub(crate) struct Walls<'a> {
     pieces: HashMap<FeatureId, Vec<Option<BodyRef>>>,
     /// Die Wege je Körper und Marke; alle Gewinde dort lesen daraus.
     lineages: HashMap<(BodyRef, FaceTag), Rc<Lineage>>,
+    /// Ergebnisse von [`Walls::of`]: Gleichnamige Wände fragen mehrfach dasselbe.
+    found: HashMap<(BodyRef, FeatureId, FaceTag), Rc<Vec<WallGroup<'a>>>>,
     /// Die Schritte bis zum ersten, der ein Gewinde anlegen kann: Weiter zurück fragt niemand.
     up_to_first: HashSet<FeatureId>,
 }
@@ -78,6 +95,7 @@ impl<'a> Walls<'a> {
             doc,
             up_to_first: all[..first].iter().map(|f| f.id).collect(),
             lineages: HashMap::new(),
+            found: HashMap::new(),
             steps: HashMap::new(),
             pieces: HashMap::new(),
         }
@@ -85,7 +103,22 @@ impl<'a> Walls<'a> {
 
     /// Die Flächen im Körper `r`, die auf die Wand `mark` am Stand des Schritts `step` zurückgehen,
     /// je Lage eine Gruppe.
-    pub(crate) fn of(&mut self, r: BodyRef, step: FeatureId, mark: &FaceTag) -> Vec<WallGroup<'a>> {
+    pub(crate) fn of(
+        &mut self,
+        r: BodyRef,
+        step: FeatureId,
+        mark: &FaceTag,
+    ) -> Rc<Vec<WallGroup<'a>>> {
+        let key = (r, step, mark.clone());
+        if let Some(known) = self.found.get(&key) {
+            return known.clone();
+        }
+        let new = Rc::new(self.search(r, step, mark));
+        self.found.insert(key, new.clone());
+        new
+    }
+
+    fn search(&mut self, r: BodyRef, step: FeatureId, mark: &FaceTag) -> Vec<WallGroup<'a>> {
         let Some(solid) = self.doc.body(r) else {
             return Vec::new();
         };
@@ -105,7 +138,7 @@ impl<'a> Walls<'a> {
             // Je Gruppe die Flächen, die zu ihr gehören können, und die Wände am Stand des Schritts.
             let mut walls: Vec<(HashSet<Id<Face>>, Vec<Shape<'a>>)> = Vec::new();
             for p in paths {
-                let shape = self.shape(p.home, mark);
+                let shapes = self.shapes(p.home, mark);
                 match groups
                     .iter()
                     .position(|g| g.placed.abs_diff_eq(p.placed, SAME_PLACE))
@@ -113,32 +146,40 @@ impl<'a> Walls<'a> {
                     Some(i) => {
                         groups[i].homes.push(p.home);
                         walls[i].0.extend(&p.faces);
-                        walls[i].1.extend(shape);
+                        for shape in shapes {
+                            self.add_shape(&mut walls[i].1, shape);
+                        }
                     }
                     None => {
                         groups.push(WallGroup {
                             placed: p.placed,
                             homes: vec![p.home],
                             faces: Vec::new(),
+                            at: Vec::new(),
+                            axes: Vec::new(),
                         });
-                        walls.push((p.faces.clone(), shape.into_iter().collect()));
+                        walls.push((p.faces.clone(), shapes));
                     }
                 }
             }
             for (id, face) in tagged(solid, &tag) {
-                // Zwei Hälften derselben Wand können getrennt bewegt und dann vereinigt sein:
-                // Jede Fläche gehört zu dem Weg, der sie auf ihre Wand am Stand des Schritts führt.
-                let open: Vec<usize> = (0..groups.len())
-                    .filter(|i| walls[*i].0.contains(&id))
+                // Zwei Hälften derselben Wand können getrennt bewegt und dann vereinigt sein, und
+                // am Stand des Schritts können mehrere Wände die Marke tragen: Jede Fläche gehört zu
+                // dem Weg und der Wand, auf der sie dort liegt.
+                let open: Vec<(usize, usize)> = (0..groups.len())
+                    .filter(|g| walls[*g].0.contains(&id))
+                    .flat_map(|g| (0..walls[g].1.len()).map(move |w| (g, w)))
                     .collect();
-                let nearest = nearest(&open, |i| {
-                    let back = groups[*i].placed.inverse();
-                    let misses = walls[*i].1.iter().map(|w| w.miss(solid, face, back));
-                    misses.fold(f64::INFINITY, f64::min)
+                let nearest = nearest(&open, |(g, w)| {
+                    walls[*g].1[*w].miss(solid, face, groups[*g].placed.inverse())
                 });
-                if let Some(i) = nearest {
-                    groups[*i].faces.push((id, face));
+                if let Some((g, w)) = nearest {
+                    groups[*g].faces.push((id, face));
+                    groups[*g].at.push(*w);
                 }
+            }
+            for (g, (_, shapes)) in groups.iter_mut().zip(walls) {
+                g.axes = shapes.into_iter().map(|s| s.axis).collect();
             }
             out.extend(groups.into_iter().filter(|g| !g.faces.is_empty()));
         }
@@ -322,14 +363,14 @@ impl<'a> Walls<'a> {
             all.extend(faces);
             return out;
         }
-        let shapes: Vec<_> = out.iter().map(|((b, t), _)| self.shape(*b, t)).collect();
+        let shapes: Vec<_> = out.iter().map(|((b, t), _)| self.shapes(*b, t)).collect();
         let places: Vec<usize> = (0..out.len()).collect();
         let back = after.inverse();
         for id in faces {
             let face = &solid.faces[*id];
             let miss = |i: &usize| {
-                let shape = shapes[*i].as_ref();
-                shape.map_or(f64::INFINITY, |w| w.miss(solid, face, back))
+                let misses = shapes[*i].iter().map(|w| w.miss(solid, face, back));
+                misses.fold(f64::INFINITY, f64::min)
             };
             if let Some(i) = nearest(&places, miss) {
                 out[*i].1.insert(*id);
@@ -338,16 +379,38 @@ impl<'a> Walls<'a> {
         out
     }
 
-    /// Form der Wand `tag` im Körper `r`.
-    fn shape(&self, r: BodyRef, tag: &FaceTag) -> Option<Shape<'a>> {
+    /// Die Wände mit der Marke `tag` im Körper `r`, je Achse eine.
+    fn shapes(&self, r: BodyRef, tag: &FaceTag) -> Vec<Shape<'a>> {
         let doc = self.doc;
-        let solid = doc.body(r)?;
-        let surface = &tagged(solid, tag).next()?.1.surface;
-        let mut points = tagged(solid, tag).flat_map(|(_, f)| rim(solid, f));
-        let first = points.next()?;
-        let grow = |(lo, hi): (DVec3, DVec3), p: DVec3| (lo.min(p), hi.max(p));
-        let (lo, hi) = points.fold((first, first), grow);
-        Some(Shape { surface, lo, hi })
+        let mut out = Vec::new();
+        let Some(solid) = doc.body(r) else {
+            return out;
+        };
+        for (_, face) in tagged(solid, tag) {
+            let mut points = rim(solid, face);
+            let Some(first) = points.next() else { continue };
+            let grow = |(lo, hi): (DVec3, DVec3), p: DVec3| (lo.min(p), hi.max(p));
+            let (lo, hi) = points.fold((first, first), grow);
+            let axis = Axis::of(face.surface.frame());
+            let surface = &face.surface;
+            let shape = Shape {
+                surface,
+                axis,
+                lo,
+                hi,
+            };
+            self.add_shape(&mut out, shape);
+        }
+        out
+    }
+
+    /// Nimmt `new` in `shapes` auf; Stücke um dieselbe Achse sind eine Wand.
+    fn add_shape(&self, shapes: &mut Vec<Shape<'a>>, new: Shape<'a>) {
+        let tol = &self.doc.kernel.tolerance;
+        match shapes.iter_mut().find(|s| s.axis.same(&new.axis, tol)) {
+            Some(s) => (s.lo, s.hi) = (s.lo.min(new.lo), s.hi.max(new.hi)),
+            None => shapes.push(new),
+        }
     }
 
     /// Abbildung eines Schritts, der Körper bewegt oder streckt.
@@ -372,9 +435,30 @@ struct Walk<'a> {
     out: Lineage,
 }
 
-/// Trägerfläche und Hülle einer Wand.
+/// Achse einer Wand: ein Punkt darauf und ihre Richtung.
+struct Axis {
+    origin: DVec3,
+    dir: DVec3,
+}
+
+impl Axis {
+    fn of(frame: &Frame) -> Axis {
+        Axis {
+            origin: frame.origin,
+            dir: frame.z,
+        }
+    }
+
+    fn same(&self, other: &Axis, tol: &Tolerance) -> bool {
+        self.dir.cross(other.dir).length() <= tol.angular
+            && (other.origin - self.origin).cross(self.dir).length() <= tol.linear
+    }
+}
+
+/// Trägerfläche, Achse und Hülle einer Wand.
 struct Shape<'a> {
     surface: &'a Surface,
+    axis: Axis,
     lo: DVec3,
     hi: DVec3,
 }
