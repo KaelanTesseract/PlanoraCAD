@@ -29,6 +29,7 @@ use crate::operation_ui::{self, OpChoice, combo, icon_combo, icon_combo_blocked}
 use crate::plane_dialog::{SlotValue, describe};
 use crate::profile_pick_ui;
 use crate::state::AppState;
+use crate::thread_choice::{choice_rows, standard_text, text_combo};
 use planora_feature::clearance::{ClearanceStandard, Fastener, Fit};
 use planora_feature::planes::PlaneBase;
 use planora_feature::thread_library::ThreadStandard;
@@ -1252,41 +1253,11 @@ impl HoleForm {
 
     fn thread_rows(&mut self, ui: &mut egui::Ui, scope: &ParamScope, rows: &mut Rows) {
         let id = self.editing();
-        let t = self.values.thread.clone();
+        let t = &self.values.thread;
         if let Some(s) = standard_row(ui, id, t.standard, t.standard_list()) {
             self.set_thread_standard(s);
         }
-        ui.label(tr!("hole-size"));
-        if let Some(size) = text_combo(ui, ("hole-size", id), &t.size(), || t.size_list()) {
-            self.set_thread_size(&size);
-        }
-        ui.end_row();
-        ui.label(tr!("hole-designation"));
-        let list = || t.designation_list();
-        if let Some(d) = text_combo(ui, ("hole-designation", id), &t.designation, list) {
-            self.set_thread_designation(&d);
-        }
-        ui.end_row();
-        // G hat innen nur eine Klasse ohne Namen: kein Feld.
-        let classes = t.class_list();
-        if !t.class.is_empty() || classes.iter().any(|c| !c.is_empty()) {
-            ui.label(tr!("hole-class"));
-            if let Some(c) = text_combo(ui, ("hole-class", id), &t.class, || classes) {
-                self.set_thread_class(&c);
-            }
-            ui.end_row();
-        }
-        ui.label(tr!("extrude-direction"));
-        combo(
-            ui,
-            ("hole-hand", id),
-            &mut self.values.thread.right_handed,
-            &[
-                (true, tr!("hole-hand-right")),
-                (false, tr!("hole-hand-left")),
-            ],
-        );
-        ui.end_row();
+        choice_rows(ui, id, &mut self.values.thread);
         ui.label("");
         ui.checkbox(&mut self.values.thread.full, tr!("hole-full-length"));
         ui.end_row();
@@ -1395,18 +1366,6 @@ fn point_text(state: &AppState, p: &HolePoint) -> String {
     describe(state, &value)
 }
 
-/// Öffentlicher Name der Gewindenorm.
-fn standard_text(s: ThreadStandard) -> String {
-    match s {
-        ThreadStandard::IsoMetric => tr!("hole-thread-iso"),
-        ThreadStandard::Unified => tr!("hole-thread-unified"),
-        ThreadStandard::PipeParallel => tr!("hole-thread-g"),
-        ThreadStandard::Npt => tr!("hole-thread-npt"),
-        ThreadStandard::RcTaper => tr!("hole-thread-rc"),
-        ThreadStandard::Custom => tr!("hole-thread-custom"),
-    }
-}
-
 /// Zeile „Norm“ der Gewinde mit den Normen `list`; liefert die neu gewählte.
 fn standard_row(
     ui: &mut egui::Ui,
@@ -1419,27 +1378,6 @@ fn standard_row(
     let changed = combo(ui, ("hole-standard", id), &mut s, &entries);
     ui.end_row();
     changed.then_some(s)
-}
-
-/// Auswahlliste aus Texten; `list` läuft nur, solange sie aufgeklappt ist. Der jetzige Text steht
-/// auch dann da, wenn er in der Liste fehlt. Liefert den neu gewählten.
-fn text_combo(
-    ui: &mut egui::Ui,
-    salt: impl std::hash::Hash + std::fmt::Debug,
-    current: &str,
-    list: impl FnOnce() -> Vec<String>,
-) -> Option<String> {
-    let mut picked = None;
-    egui::ComboBox::from_id_salt(salt)
-        .selected_text(current)
-        .show_ui(ui, |ui| {
-            for text in list() {
-                if ui.selectable_label(text == current, &text).clicked() && text != current {
-                    picked = Some(text);
-                }
-            }
-        });
-    picked
 }
 
 /// Zeilen der Eigenschaften einer Bohrung: Art, Gewinde oder Schraube und ihre Maße.
