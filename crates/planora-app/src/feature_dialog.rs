@@ -61,8 +61,9 @@ pub struct FeatureDialog {
     shell: Option<Box<ShellForm>>,
     /// Die Fenster „Fläche versetzen“ und „Fläche ersetzen“ (TP 13 Etappe 2).
     offset_face: Option<Box<OffsetFaceForm>>,
-    thread: Option<Box<ThreadForm>>,
     replace_face: Option<Box<ReplaceFaceForm>>,
+    /// Das Fenster „Gewinde“, wenn der Dialog ein Gewinde an Flächen bearbeitet (TP 11 Etappe 2).
+    thread: Option<Box<ThreadForm>>,
     /// Körper, die der Nutzer in diesem Dialog ausdrücklich gewählt hat (auch denselben Platz wie
     /// vorher): Beim Übernehmen entfällt deren gemerkte Kennung (Spec §6.1), ein Bezug „nicht
     /// mehr vorhanden“ meint danach den Körper an diesem Platz.

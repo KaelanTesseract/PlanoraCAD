@@ -470,19 +470,6 @@ impl HoleForm {
         self.values.thread.set_standard(s);
     }
 
-    /// Wählt die Größe mit ihrem Regelgewinde.
-    pub fn set_thread_size(&mut self, size: &str) {
-        self.values.thread.set_size(size);
-    }
-
-    pub fn set_thread_designation(&mut self, d: &str) {
-        self.values.thread.set_designation(d.to_string());
-    }
-
-    pub fn set_thread_class(&mut self, c: &str) {
-        self.values.thread.class = c.to_string();
-    }
-
     pub fn set_right_handed(&mut self, right: bool) {
         self.values.thread.right_handed = right;
     }

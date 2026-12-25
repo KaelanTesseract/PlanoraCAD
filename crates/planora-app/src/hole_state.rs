@@ -4,7 +4,7 @@
 
 use crate::operation_ui::OpChoice;
 use crate::state::{AppState, EditOutcome, SketchRequest};
-use crate::thread_choice;
+use crate::thread_choice::size_of;
 use planora_drawing::BodyKey;
 use planora_feature::clearance::ClearanceStandard;
 use planora_feature::thread_library::{self, ThreadLibrary, ThreadStandard};
@@ -278,33 +278,7 @@ fn error_label(h: &HoleFeature, error: &str) -> Option<String> {
     }
 }
 
-// ---- Gewindebibliothek: Innengewinde ([`crate::thread_choice`]) ------------------------------
-
-pub use crate::thread_choice::size_of;
-
-pub fn thread_standards(lib: &ThreadLibrary, tapered: bool) -> Vec<ThreadStandard> {
-    thread_choice::thread_standards(lib, tapered, true)
-}
-
-pub fn thread_classes(lib: &ThreadLibrary, s: ThreadStandard, designation: &str) -> Vec<String> {
-    thread_choice::thread_classes(lib, s, designation, true)
-}
-
-pub fn default_class(lib: &ThreadLibrary, s: ThreadStandard, designation: &str) -> Option<String> {
-    thread_choice::default_class(lib, s, designation, true)
-}
-
-pub fn thread_designations(lib: &ThreadLibrary, s: ThreadStandard, size: &str) -> Vec<String> {
-    thread_choice::thread_designations(lib, s, size, true)
-}
-
-pub fn thread_sizes(lib: &ThreadLibrary, s: ThreadStandard) -> Vec<String> {
-    thread_choice::thread_sizes(lib, s, true)
-}
-
-pub fn propose(lib: &ThreadLibrary, s: ThreadStandard, diameter: f64) -> Option<(String, String)> {
-    thread_choice::propose(lib, s, diameter, true)
-}
+// ---- Gewindebibliothek ----------------------------------------------------------------------
 
 /// Größe und Bezeichnung (Regelgewinde), deren Kernmaß `drill` am nächsten liegt: der Vorschlag der
 /// Bohrung beim Wechsel von „Einfach“ (wie Fusion).

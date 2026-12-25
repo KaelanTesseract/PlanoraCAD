@@ -219,6 +219,91 @@ impl Rig {
         self.settle();
     }
 
+    /// Der Text rechts neben der Beschriftung `label`: was die Auswahlliste gerade zeigt.
+    fn beside(&mut self, label: &str) -> Seen {
+        let at = self.rect_of(label);
+        let seen = self.settle();
+        let row = |s: &&Seen| {
+            s.rect.y_range().contains(at.center().y)
+                && s.rect.left() > at.right()
+                && s.text != label
+        };
+        let near = |a: &&Seen, b: &&Seen| a.rect.left().total_cmp(&b.rect.left());
+        let found = seen.iter().filter(row).min_by(near);
+        found
+            .unwrap_or_else(|| panic!("nichts neben „{label}“"))
+            .clone()
+    }
+
+    /// Wählt in der Auswahlliste neben `label` den Eintrag `choice` und rollt sie dafür, soweit
+    /// nötig. Steht er schon da, bleibt sie zu.
+    fn pick_beside(&mut self, label: &str, choice: &str) {
+        let shown = self.beside(label);
+        if shown.text == choice {
+            return;
+        }
+        let closed = self.settle();
+        let new = |seen: Vec<Seen>| -> Vec<Seen> {
+            let same = |a: &Seen, b: &Seen| a.text == b.text && a.rect == b.rect;
+            let old = |s: &Seen| closed.iter().any(|c| same(c, s));
+            seen.into_iter()
+                .filter(|s| !s.text.is_empty() && !old(s))
+                .collect()
+        };
+        self.click(shown.rect.center());
+        // Die Liste steht noch, wo sie beim letzten Mal stand: zuerst an den Anfang.
+        let list = new(self.settle());
+        let middle = list[list.len() / 2].rect.center();
+        self.frame(vec![Event::PointerMoved(middle)]);
+        self.wheel(5000.0);
+        for _ in 0..40 {
+            let list = new(self.settle());
+            let last = list.iter().map(|s| s.rect.bottom()).fold(0.0, f32::max);
+            let hit = list.iter().find(|s| s.text == choice).cloned();
+            // Der unterste Eintrag kann angeschnitten sein: noch ein Stück rollen.
+            let step = match &hit {
+                Some(s) if s.rect.bottom() < last => 0.0,
+                Some(_) => -12.0,
+                None => -60.0,
+            };
+            if step != 0.0 {
+                let moved = self.wheel(step);
+                if hit.is_none() || moved {
+                    continue;
+                }
+            }
+            self.click(hit.expect("Eintrag").rect.center());
+            self.settle();
+            assert_eq!(self.beside(label).text, choice, "{label}");
+            return;
+        }
+        panic!("„{choice}“ fehlt neben „{label}“");
+    }
+
+    /// Dreht das Mausrad; `true`, wenn sich dabei etwas bewegt hat.
+    fn wheel(&mut self, dy: f32) -> bool {
+        let rects = |seen: Vec<Seen>| seen.into_iter().map(|s| s.rect).collect::<Vec<_>>();
+        let before = rects(self.settle());
+        // Wie auf einem Touchpad: Der ganze Weg gilt sofort, ohne Nachlauf über mehrere Bilder.
+        let event = |phase, dy| Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, dy),
+            phase,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![event(egui::TouchPhase::Start, 0.0)]);
+        self.frame(vec![event(egui::TouchPhase::Move, dy)]);
+        self.frame(vec![event(egui::TouchPhase::End, 0.0)]);
+        before != rects(self.settle())
+    }
+
+    /// Wählt das Gewinde über „Größe“ und „Bezeichnung“.
+    fn pick_thread(&mut self, size: &str, designation: &str) {
+        self.pick_beside("Größe", size);
+        self.pick_beside("Bezeichnung", designation);
+    }
+
     /// Alles, was beim Überfahren von `text` zu lesen ist.
     fn hover(&mut self, text: &str) -> Vec<Seen> {
         let at = self.rect_of(text).center();
@@ -484,22 +569,22 @@ fn thread_choices_follow_each_other() {
     rig.set(FieldKey::Durchmesser, "8.5");
     rig.with(|f, s| f.set_tap(s, HoleTapKind::Tapped));
     assert_eq!(thread(&mut rig), want("M10x1.5", "6H"));
-    rig.with(|f, _| f.set_thread_size("M10"));
-    rig.with(|f, _| f.set_thread_designation("M10x1"));
+    rig.pick_thread("M10", "M10x1");
     assert_eq!(thread(&mut rig), want("M10x1", "6H"));
     // Andere Norm: die nächste Größe zum Nenndurchmesser, Klasse 2B.
     rig.with(|f, _| f.set_thread_standard(ThreadStandard::Unified));
     assert_eq!(thread(&mut rig).1, "2B");
-    rig.with(|f, _| f.set_thread_size("1/4"));
-    rig.with(|f, _| f.set_thread_class("1B"));
+    rig.pick_beside("Größe", "1/4");
+    rig.pick_beside("Klasse", "1B");
     assert_eq!(thread(&mut rig), want("1/4-20 UNC", "1B"));
     // UNEF kennt 1B nicht: zurück zur üblichen Klasse.
-    let unef = planora_app::hole_state::thread_designations(
+    let unef = planora_app::thread_choice::thread_designations(
         &ThreadLibrary::default(),
         ThreadStandard::Unified,
         "1/4",
+        true,
     );
-    rig.with(|f, _| f.set_thread_designation(unef.last().unwrap()));
+    rig.pick_beside("Bezeichnung", unef.last().unwrap());
     assert_eq!(thread(&mut rig).1, "2B");
     // G hat innen keine Klasse zur Wahl.
     rig.with(|f, _| f.set_thread_standard(ThreadStandard::PipeParallel));
@@ -886,7 +971,7 @@ fn threads_follow_the_core_size() {
     }
     // Auch eine eigene Wahl weicht beim nächsten Wechsel von „Einfach“.
     to(&mut rig, Tapped);
-    rig.with(|f, _| f.set_thread_designation("M12x1"));
+    rig.pick_thread("M12", "M12x1");
     to(&mut rig, Simple);
     rig.set(FieldKey::Durchmesser, "10");
     to(&mut rig, Tapped);
@@ -965,14 +1050,16 @@ fn an_untouched_sink_follows_the_hole() {
     rig.set(FieldKey::Durchmesser, "20");
     assert_eq!(sink_of(&mut rig), (22.0, 3.0));
     to(&mut rig, HoleTapKind::Tapped);
-    type Change = fn(&mut HoleForm);
+    type Change = fn(&mut Rig);
     let sizes: [(&str, Change); 3] = [
-        ("Größe", |f| f.set_thread_size("M16")),
-        ("Bezeichnung", |f| f.set_thread_designation("M16x1")),
-        ("Norm", |f| f.set_thread_standard(ThreadStandard::Unified)),
+        ("Größe", |r| r.pick_beside("Größe", "M16")),
+        ("Bezeichnung", |r| r.pick_beside("Bezeichnung", "M16x1")),
+        ("Norm", |r| {
+            r.with(|f, _| f.set_thread_standard(ThreadStandard::Unified))
+        }),
     ];
     for (what, change) in sizes {
-        rig.with(|f, _| change(f));
+        change(&mut rig);
         rig.settle();
         let HoleTap::Tapped { thread, .. } = rig.feature().tap else {
             panic!()
@@ -983,7 +1070,7 @@ fn an_untouched_sink_follows_the_hole() {
     }
     // Ein eigenes Maß bleibt.
     rig.set(FieldKey::SenkDurchmesser, "30");
-    rig.with(|f, _| f.set_thread_size("1/4"));
+    rig.pick_beside("Größe", "1/4");
     rig.settle();
     assert_eq!(sink_of(&mut rig).0, 30.0);
     // Aus der Datei ebenso.
@@ -1005,18 +1092,16 @@ fn an_untouched_sink_follows_the_hole() {
 #[test]
 fn the_thread_class_survives_simple() {
     use HoleTapKind::*;
-    for (standard, designation, class) in [
-        (ThreadStandard::Unified, "1/4-20 UNC", "1B"),
-        (ThreadStandard::Unified, "1/4-20 UNC", "3B"),
-        (ThreadStandard::Unified, "1/2-13 UNC", "3B"),
+    for (size, designation, class) in [
+        ("1/4", "1/4-20 UNC", "1B"),
+        ("1/4", "1/4-20 UNC", "3B"),
+        ("1/2", "1/2-13 UNC", "3B"),
     ] {
         let mut rig = Rig::placed();
         to(&mut rig, Tapped);
-        rig.with(|f, _| {
-            f.set_thread_standard(standard);
-            f.set_thread_designation(designation);
-            f.set_thread_class(class);
-        });
+        rig.with(|f, _| f.set_thread_standard(ThreadStandard::Unified));
+        rig.pick_thread(size, designation);
+        rig.pick_beside("Klasse", class);
         to(&mut rig, Simple);
         to(&mut rig, Tapped);
         let HoleTap::Tapped { thread, .. } = rig.feature().tap else {
@@ -1712,7 +1797,7 @@ fn a_thread_survives_other_tap_types() {
     // Im Fenster gewählt statt gespeichert.
     let mut rig = Rig::placed();
     to(&mut rig, Tapped);
-    rig.with(|f, _| f.set_thread_designation("M10x1"));
+    rig.pick_thread("M10", "M10x1");
     to(&mut rig, Clearance);
     to(&mut rig, Tapped);
     assert_eq!(choice(&mut rig), "M10x1");
@@ -1789,7 +1874,7 @@ fn each_thread_standard_keeps_its_choice() {
     for tap in [tapped(IsoMetric, "M10x1", "6H"), own_thread()] {
         let (mut rig, _) = edited(|h| h.tap = tap.clone(), Formulas::new());
         rig.with(|f, _| f.set_thread_standard(Unified));
-        rig.with(|f, _| f.set_thread_designation("1/2-20 UNF"));
+        rig.pick_thread("1/2", "1/2-20 UNF");
         rig.with(|f, _| f.set_thread_standard(IsoMetric));
         assert_eq!(rig.feature().tap, tap);
         rig.with(|f, _| f.set_thread_standard(Unified));
@@ -1797,9 +1882,9 @@ fn each_thread_standard_keeps_its_choice() {
     }
     // Eine unbekannte Bezeichnung lässt sich wieder wählen und behält ihre Maße.
     let (mut rig, _) = edited(|h| h.tap = own_thread(), Formulas::new());
-    rig.with(|f, _| f.set_thread_size("M12"));
+    rig.pick_beside("Größe", "M12");
     assert_eq!(choice(&mut rig), "M12x1.75");
-    rig.choose("M12", "M10 Werk");
+    rig.pick_beside("Größe", "M10 Werk");
     assert_eq!(rig.feature().tap, own_thread());
 
     let taper = HoleTap::tapered(Npt, "1/4 - 18 NPT").unwrap();
@@ -1848,7 +1933,7 @@ fn a_new_window_proposes_the_other_types_again() {
     to(&mut rig, Clearance);
     rig.with(iso("M8"));
     to(&mut rig, Tapped);
-    rig.with(|f, _| f.set_thread_designation("M10x1"));
+    rig.pick_thread("M10", "M10x1");
     to(&mut rig, Simple);
     rig.set(FieldKey::Durchmesser, "10");
     rig.press(Key::Enter);
@@ -2769,7 +2854,7 @@ fn a_custom_thread_survives_simple() {
     rig.form().set_placement(at);
     to(&mut rig, HoleTapKind::Tapped);
     rig.choose(ISO_THREADS, CUSTOM_THREADS);
-    rig.with(|f, _| f.set_thread_size("12"));
+    rig.pick_beside("Größe", "12");
     assert_eq!(tapped_with(&mut rig).designation, "Test 12x2");
     to(&mut rig, HoleTapKind::Simple);
     assert_eq!(rig.feature().diameter, 9.6);

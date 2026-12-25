@@ -16,13 +16,16 @@ use planora_app::plane_dialog::PlaneClick;
 use planora_app::selection::SelectMode;
 use planora_app::state::*;
 use planora_app::thread_dialog::ThreadForm;
-use planora_app::workspace::DocTab;
+use planora_app::workspace::{DocTab, Workspace};
 use planora_feature::thread_library::{CustomClass, CustomThread, ThreadLibrary, ThreadStandard};
 use planora_feature::{
-    BodyRef, FeatureId, FeatureKind, FeatureStatus, FieldKey, ThreadEnd, ThreadFeature, ThreadPart,
+    BodyRef, FeatureId, FeatureKind, FeatureStatus, FieldKey, ParamEdit, ParamUnit, ThreadEnd,
+    ThreadFeature, ThreadPart,
 };
+use planora_i18n::{DisplayUnit, with_unit};
 use planora_kernel::{BoolOp, Face, Id, Surface};
 use planora_math::DVec3;
+use planora_project::docstore::LockMode;
 use planora_render::{FaceRef, Pick};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -286,6 +289,36 @@ fn a_chosen_size_stays_on_the_other_side() {
     assert_eq!(rig.thread_name(), names("M20x2", "6H"));
 }
 
+/// Gibt es das gemerkte Gewinde auf dieser Seite nicht, ist der Ersatz nur ein Vorschlag: Die
+/// nächste Fläche bekommt ihren eigenen.
+#[test]
+fn a_replacement_still_follows_the_face() {
+    let mut rig = rig_with(|s| {
+        tube(s, 30.0, 8.5);
+        cylinder(s, 10.0, 30.0, 40.0);
+        cylinder(s, 20.0, 30.0, 80.0);
+    });
+    rig.st().thread_library = library(vec![custom("Test innen", &[], &["a"])]);
+    open(&mut rig);
+    let inner = round(rig.st(), 0, 8.5);
+    rig.pick(0, inner);
+    rig.form().set_standard(ThreadStandard::Custom);
+    rig.form().set_remember(true);
+    rig.ok();
+    open(&mut rig);
+    let (small, large) = (round(rig.st(), 1, 10.0), round(rig.st(), 2, 20.0));
+    rig.pick(1, small);
+    assert_eq!(rig.thread_name(), names("M10x1.5", "6g"));
+    rig.pick(1, small);
+    rig.pick(2, large);
+    assert_eq!(rig.thread_name(), names("M20x2.5", "6g"));
+    // Selbst gewählt gilt ab da wieder.
+    rig.form().set_size("M12");
+    rig.pick(2, large);
+    rig.pick(1, small);
+    assert_eq!(rig.thread_name(), names("M12x1.75", "6g"));
+}
+
 #[test]
 fn a_half_cylinder_can_be_picked() {
     // Halber Zylinder: Bolzen, von dem ein Quader die Hälfte abschneidet.
@@ -443,6 +476,86 @@ fn formulas_are_kept() {
     assert_eq!(rig.form().text(L), Some("2 * 5"));
 }
 
+/// Eine andere Anzeigeeinheit ändert den Text der Felder, nicht ihr Maß.
+#[test]
+fn another_unit_keeps_the_lengths() {
+    for (typed, want) in [
+        (None, (30.0, 0.0)),
+        (Some(("7", "2")), (7.0, 2.0)),
+        (Some(("2 * 5", "10 / 2")), (10.0, 5.0)),
+    ] {
+        let mut rig = bolt(10.0);
+        rig.form().set_full(false);
+        if let Some((length, offset)) = typed {
+            rig.form().set_text(L, length);
+            rig.form().set_text(V, offset);
+        }
+        rig.settle();
+        let part = with_unit(DisplayUnit::Zoll, || {
+            rig.settle();
+            rig.ok();
+            assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
+            rig.step().1.part.unwrap()
+        });
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        assert!(
+            near(part.length, want.0) && near(part.offset, want.1),
+            "{typed:?}: {part:?}"
+        );
+    }
+}
+
+/// Die unberührte Länge folgt den Flächen auch nach dem Umstellen der Einheit und zurück.
+#[test]
+fn the_untouched_length_survives_another_unit() {
+    let mut rig = rig_with(|s| {
+        cylinder(s, 10.0, 30.0, 0.0);
+        cylinder(s, 10.0, 12.0, 40.0);
+        cylinder(s, 10.0, 8.0, 80.0);
+    });
+    open(&mut rig);
+    rig.form().set_full(false);
+    let faces: Vec<_> = (0..3).map(|b| round(rig.st(), b, 10.0)).collect();
+    rig.pick(0, faces[0]);
+    with_unit(DisplayUnit::Zentimeter, || {
+        rig.settle();
+        assert_eq!(rig.form().text(L), Some("3"));
+        rig.pick(1, faces[1]);
+        assert_eq!(rig.form().text(L), Some("1,2"));
+    });
+    rig.settle();
+    assert_eq!(rig.form().text(L), Some("12"));
+    rig.pick(2, faces[2]);
+    assert_eq!(rig.form().text(L), Some("8"));
+}
+
+#[test]
+fn a_length_from_a_parameter_follows_it() {
+    let set_n = |s: &mut AppState, value: &str| {
+        let id = match s.document.parameters().first() {
+            Some(p) => p.id,
+            None => s.add_parameter().unwrap(),
+        };
+        let edit = ParamEdit {
+            name: "n".into(),
+            formula: value.into(),
+            unit: ParamUnit::Number,
+            comment: String::new(),
+        };
+        s.edit_parameter(id, edit).unwrap();
+    };
+    let mut rig = bolt(10.0);
+    set_n(rig.st(), "2");
+    rig.form().set_full(false);
+    rig.form().set_text(L, "n * 5");
+    rig.ok();
+    assert_eq!(rig.step().1.part.unwrap().length, 10.0);
+    set_n(rig.st(), "3");
+    assert_eq!(rig.step().1.part.unwrap().length, 15.0);
+    edit(&mut rig);
+    assert_eq!(rig.form().text(L), Some("n * 5"));
+}
+
 // ---- Warnung --------------------------------------------------------------------------------
 
 #[test]
@@ -570,6 +683,41 @@ fn custom_threads_show_up() {
     rig.settle();
     run_action(&mut rig, Action::Hole);
     assert_eq!(sizes(rig.st()), ["Test neu"]);
+}
+
+/// Alle Tabs lesen dieselbe threads.json: geöffnete Dokumente, die Ansicht einer Version und ein
+/// Tab, dessen Stand ersetzt wurde.
+#[test]
+fn every_tab_knows_the_threads_file() {
+    let path = threads_file(&format!(
+        r#"{{ "version": 1, "threads": [{}] }}"#,
+        entry("Test 10")
+    ));
+    let mut w = ws();
+    w.active_tab()
+        .state
+        .thread_memory
+        .set_file(Some(path.clone()));
+    let project = w.library.as_ref().unwrap().create_project("P").unwrap();
+    cylinder(&mut w.active_tab_mut().state, 10.0, 30.0, 0.0);
+    let doc = w.save_as(&project, "Bolzen", "").unwrap();
+    cylinder(&mut w.active_tab_mut().state, 20.0, 30.0, 40.0);
+    w.save_active("zwei", None).unwrap();
+    w.close_tab(w.tab_for_path(&doc).unwrap());
+    let i = w.open_document(&doc, LockMode::Acquire).unwrap().tab;
+    let file = |w: &Workspace, i: usize| w.tabs[i].state.thread_memory.file();
+    assert_eq!(file(&w, i), Some(path.clone()), "geöffnetes Dokument");
+    w.activate(i);
+    app::open_thread(&mut w);
+    let read = w.tabs[i].state.thread_library.clone();
+    assert_eq!(read.designations(ThreadStandard::Custom, "10"), ["Test 10"]);
+    let v = w.open_version(&doc, 1).unwrap();
+    assert!(w.tabs[v].read_only);
+    assert_eq!(file(&w, v), Some(path.clone()), "Ansicht der Version");
+    w.restore_version(v, 1).unwrap();
+    let i = w.tab_for_path(&doc).unwrap();
+    assert_eq!(w.tabs[i].state.bodies.len(), 1, "Stand ersetzt");
+    assert_eq!(file(&w, i), Some(path), "ersetzter Stand");
 }
 
 #[test]
@@ -782,6 +930,45 @@ fn one_command_at_a_time() {
     assert!(rig.tab().feature_dialog.is_none());
     let s = rig.st();
     assert_eq!(s.document.marker(), s.document.features().len());
+}
+
+/// In einem anderen Tab ist nichts vom Fenster zu sehen; zurück steht es samt Vorschau wieder da,
+/// wie bei „Fläche versetzen“.
+#[test]
+fn another_tab_shows_nothing_of_the_window() {
+    let offset = || {
+        let mut rig = rig_with(|s| {
+            cylinder(s, 10.0, 30.0, 0.0);
+        });
+        run_action(&mut rig, Action::OffsetFace);
+        let side = round(rig.st(), 0, 10.0);
+        rig.pick(0, side);
+        match rig.tab().dialog.as_mut() {
+            Some(CreateDialog::OffsetFace(f)) => f.set_text(FieldKey::Abstand, "1"),
+            d => panic!("{d:?}"),
+        };
+        rig
+    };
+    for (title, mut rig) in [(TITLE, bolt(10.0)), ("Fläche versetzen", offset())] {
+        let before = rig.st().document.snapshot();
+        let steps = rig.tab().history().undo_len();
+        wait_ready(&mut rig);
+        rig.settle();
+        let marks = marked(&mut rig);
+        let old = rig.app.ws_mut().active;
+        rig.app.ws_mut().new_tab();
+        let seen = rig.settle();
+        assert!(!has(&seen, title), "{title}: {}", all(&seen));
+        assert!(rig.tab().dialog.is_none());
+        rig.app.ws_mut().activate(old);
+        wait_ready(&mut rig);
+        assert!(has(&rig.settle(), title), "{title}");
+        let shown = rig.st().extrude_preview.as_ref().map(|p| p.result_count());
+        assert_eq!(shown, Some(1), "{title}");
+        assert_eq!(marked(&mut rig), marks, "{title}");
+        rig.press(Key::Escape);
+        assert_clean(&mut rig, &before, steps);
+    }
 }
 
 #[test]

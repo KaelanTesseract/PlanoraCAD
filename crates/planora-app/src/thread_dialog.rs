@@ -9,7 +9,7 @@
 use crate::extrude_dialog::{Num, labelled_number_row};
 use crate::face_edit_step::{Editing, FaceStep, FaceWindow};
 use crate::face_picks::FaceList;
-use crate::hole_choice::{DEFAULT_DIAMETER, DEFAULT_THREAD_LENGTH, untouched};
+use crate::hole_choice::{DEFAULT_DIAMETER, DEFAULT_THREAD_LENGTH, commit, untouched};
 use crate::mesh_body::warning_color;
 use crate::msg::Msg;
 use crate::offset_face_dialog::faces_text;
@@ -24,7 +24,7 @@ use planora_feature::{
     FacePick, FeatureId, FeatureKind, FieldKey, Formulas, MAX_COORD_MM, ThreadEnd, ThreadFeature,
     ThreadPart, ThreadSpec, ThreadWall, thread_end_near, thread_wall,
 };
-use planora_i18n::{fmt_len, tr};
+use planora_i18n::{DisplayUnit, current_unit, fmt_len, tr};
 use planora_math::DVec3;
 use planora_project::custom_threads::write_custom_template;
 use planora_render::{FaceRef, Pick};
@@ -42,6 +42,8 @@ pub struct ThreadForm {
     offset: Num,
     /// Die selbst eingetragene Länge: Sie folgt der kürzesten Fläche, solange niemand sie anfasst.
     length_start: Option<f64>,
+    /// Anzeigeeinheit, in der die Texte von Länge und Versatz stehen.
+    unit: DisplayUnit,
     end: ThreadEnd,
     /// „Ende umkehren“: das andere Ende als [`Self::end`].
     flip: bool,
@@ -79,6 +81,7 @@ impl ThreadForm {
             length: num(FieldKey::GewindeLaenge, DEFAULT_THREAD_LENGTH),
             offset: num(FieldKey::GewindeVersatz, 0.0),
             length_start: Some(DEFAULT_THREAD_LENGTH),
+            unit: current_unit(),
             end: ThreadEnd::Low,
             flip: false,
             remember: false,
@@ -158,8 +161,8 @@ impl ThreadForm {
         }
         self.faces.click(state, at, false)?;
         if first {
-            self.choice
-                .set_side(wall.internal, wall.diameter, self.chosen);
+            let choice = &mut self.choice;
+            self.chosen = choice.set_side(wall.internal, wall.diameter, self.chosen);
             let near = |p| thread_end_near(&state.bodies[at.body].solid, at.face, p);
             self.end = hit.and_then(near).unwrap_or(ThreadEnd::Low);
             self.flip = false;
@@ -184,6 +187,20 @@ impl ThreadForm {
     fn shortest(&self, state: &AppState) -> Option<f64> {
         let lengths = self.walls(state).into_iter().map(|w| w.length);
         lengths.reduce(f64::min)
+    }
+
+    /// Merkt den gültigen Stand von Länge und Versatz. Nach dem Umstellen der Einheit stehen die
+    /// Texte noch in der alten: Dann werden sie aus dem gemerkten Wert neu geschrieben.
+    fn sync_unit(&mut self, state: &AppState) {
+        let scope = state.document.param_scope();
+        for n in [&mut self.length, &mut self.offset] {
+            if self.unit == current_unit() {
+                commit(n, &scope);
+            } else {
+                *n = Num::new(n.key, n.value, n.formula.take(), &scope);
+            }
+        }
+        self.unit = current_unit();
     }
 
     fn sync_length(&mut self, state: &AppState) {
@@ -387,6 +404,7 @@ impl FaceWindow for ThreadForm {
     }
 
     fn take_input(&mut self, state: &mut AppState) {
+        self.sync_unit(state);
         self.faces.refresh(state, false);
         if state.thread_folder == Some(ThreadFolder::Failed) {
             state.thread_folder = None;

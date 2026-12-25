@@ -254,8 +254,8 @@ impl ThreadChoice {
     }
 
     /// Stellt die Wahl auf die Seite einer Fläche mit `diameter` um. Mit `keep` bleibt das
-    /// Gewinde, wenn es das dort gibt; sonst gilt der Vorschlag.
-    pub(crate) fn set_side(&mut self, internal: bool, diameter: f64, keep: bool) {
+    /// Gewinde, wenn es das dort gibt; sonst gilt der Vorschlag. `true`: Es ist geblieben.
+    pub(crate) fn set_side(&mut self, internal: bool, diameter: f64, keep: bool) -> bool {
         if internal != self.internal {
             self.internal = internal;
             self.kept.clear();
@@ -263,9 +263,12 @@ impl ThreadChoice {
         let classes = self.class_list();
         if !keep || classes.is_empty() {
             self.propose(diameter);
-        } else if !classes.contains(&self.class) {
+            return false;
+        }
+        if !classes.contains(&self.class) {
             self.set_designation(self.designation.clone());
         }
+        true
     }
 
     /// Wählt die Bezeichnung; die Klasse bleibt, wenn es sie dort gibt. Sonst gilt die

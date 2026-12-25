@@ -16,10 +16,11 @@
 
 use crate::extrude_dialog::Num;
 use crate::formula_field::value_field_text;
-use crate::hole_state::{clearance_nominal, propose, propose_for_hole, thread_standards};
+use crate::hole_state::{clearance_nominal, propose_for_hole};
 use crate::msg::Msg;
 use crate::thread_choice::{
-    ThreadChoice, designation_list, size_list, size_of, size_text, standard_list, with_stored,
+    ThreadChoice, designation_list, propose, size_list, size_of, size_text, standard_list,
+    thread_standards, with_stored,
 };
 use planora_feature::clearance::{ClearanceStandard, Fastener, Fit, clearance, clearance_sizes};
 use planora_feature::thread_library::{TaperDims, ThreadLibrary, ThreadStandard};
@@ -200,7 +201,7 @@ impl TaperChoice {
     /// Wie [`ThreadChoice::propose`].
     fn propose(&mut self, diameter: f64) {
         self.kept.clear();
-        if !thread_standards(&self.library, true).contains(&self.standard) {
+        if !thread_standards(&self.library, true, true).contains(&self.standard) {
             self.standard = ThreadStandard::Npt;
         }
         self.propose_here(diameter);
@@ -215,7 +216,7 @@ impl TaperChoice {
     }
 
     fn propose_here(&mut self, diameter: f64) {
-        if let Some((_, d)) = propose(&self.library, self.standard, diameter) {
+        if let Some((_, d)) = propose(&self.library, self.standard, diameter, true) {
             self.designation = d;
         }
     }
@@ -244,7 +245,7 @@ impl TaperChoice {
         self.standard = s;
         if let Some(i) = self.kept.iter().position(|k| k.0 == s) {
             self.designation = self.kept.remove(i).1;
-        } else if thread_standards(&self.library, true).contains(&s) {
+        } else if thread_standards(&self.library, true, true).contains(&s) {
             self.propose_here(nominal);
         } else if let Some((d, _)) = self.stored_here() {
             self.designation = d.to_string();
