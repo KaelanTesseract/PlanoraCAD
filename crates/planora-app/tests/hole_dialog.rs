@@ -2749,3 +2749,30 @@ fn a_stored_custom_thread_stays_without_the_library() {
     rig.choose(ISO_THREADS, CUSTOM_THREADS);
     assert_eq!(rig.feature().tap, tap);
 }
+
+/// Über „Einfach“ zurück: Der Durchmesser ist das Kernmaß des eigenen Gewindes und führt wieder
+/// dorthin, auch wenn die erste Bezeichnung der Größe kein Innengewinde hat.
+#[test]
+fn a_custom_thread_survives_simple() {
+    let (w, q) = box_ws();
+    let mut rig = Rig::new(w);
+    use_threads(
+        &mut rig,
+        vec![
+            custom("12", "Test 12 Bolzen", 12.0, &[]),
+            custom("12", "Test 12x2", 12.0, &["A", "B"]),
+            custom("30", "Test 30x2", 30.0, &["B", "A"]),
+        ],
+    );
+    let at = placement(rig.st(), q);
+    rig.open();
+    rig.form().set_placement(at);
+    to(&mut rig, HoleTapKind::Tapped);
+    rig.choose(ISO_THREADS, CUSTOM_THREADS);
+    rig.with(|f, _| f.set_thread_size("12"));
+    assert_eq!(tapped_with(&mut rig).designation, "Test 12x2");
+    to(&mut rig, HoleTapKind::Simple);
+    assert_eq!(rig.feature().diameter, 9.6);
+    to(&mut rig, HoleTapKind::Tapped);
+    assert_eq!(tapped_with(&mut rig).designation, "Test 12x2");
+}

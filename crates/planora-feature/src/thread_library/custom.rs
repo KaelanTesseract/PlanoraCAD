@@ -1,14 +1,11 @@
 //! Eigene Gewinde: Einträge des Nutzers mit fertigen Maßen in mm, geprüft und zum Nachschlagen
 //! sortiert.
 
-use super::ThreadDims;
+use super::{EPS, ThreadDims};
 use std::collections::{HashMap, HashSet};
 
 /// So viele eigene Einträge nimmt die Bibliothek höchstens auf.
 pub const MAX_CUSTOM_THREADS: usize = 2000;
-
-/// Maße, die sich um weniger unterscheiden, gelten als gleich (mm).
-const EPS: f64 = 1e-9;
 
 /// Maße einer Klasse auf der Innen- oder Außenseite.
 #[derive(Debug, Clone, PartialEq)]
@@ -177,6 +174,27 @@ impl CustomTable {
         } else {
             &self.external
         }
+    }
+
+    /// Klassen einer Bezeichnung in der Reihenfolge ihres Eintrags.
+    pub(super) fn classes_of(&self, designation: &str, internal: bool) -> Vec<String> {
+        let place = self.by_designation.get(designation);
+        let classes = place
+            .into_iter()
+            .flat_map(|&i| self.entries[i].side(internal));
+        classes.map(|c| c.name.clone()).collect()
+    }
+
+    /// Je Größe, aufsteigend: ihr Nenndurchmesser und der erste Eintrag mit einer Klasse auf der
+    /// Seite `internal`, dazu diese Klasse. Größen ohne solchen Eintrag fehlen.
+    pub(super) fn regular(
+        &self,
+        internal: bool,
+    ) -> impl Iterator<Item = (f64, &CustomThread, &CustomClass)> {
+        self.sizes.iter().filter_map(move |(size, nominal)| {
+            let mut threads = self.by_size[size].iter().map(|&i| &self.entries[i]);
+            threads.find_map(|t| Some((*nominal, t, t.side(internal).first()?)))
+        })
     }
 
     pub(super) fn dims(

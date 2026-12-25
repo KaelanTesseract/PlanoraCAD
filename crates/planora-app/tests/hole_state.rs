@@ -7,7 +7,9 @@ use planora_app::hole_state::*;
 use planora_app::state::*;
 use planora_app::workspace::*;
 use planora_feature::planes::PlaneBase;
-use planora_feature::thread_library::{self, ThreadLibrary, ThreadStandard};
+use planora_feature::thread_library::{
+    self, CustomClass, CustomThread, ThreadLibrary, ThreadStandard,
+};
 use planora_feature::*;
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3, Tolerance};
@@ -329,4 +331,40 @@ fn size_proposal_uses_the_core_or_the_nominal_diameter() {
     assert_eq!(hole(f64::NAN), None);
     assert!(propose(&lib, ThreadStandard::Npt, 10.0).is_some());
     assert!(propose_for_hole(&lib, ThreadStandard::Npt, 10.0).is_some());
+}
+
+/// Bei eigenen Gewinden folgen Klassen und Vorgabe dem Eintrag, auch wenn eine wie in der Norm
+/// heißt.
+#[test]
+fn custom_classes_follow_their_entry() {
+    let entry = |designation: &str, names: [&str; 2]| CustomThread {
+        size: designation.into(),
+        designation: designation.into(),
+        nominal: 20.0,
+        pitch: 2.0,
+        external: Vec::new(),
+        internal: names
+            .map(|name| CustomClass {
+                name: name.into(),
+                major: 20.1,
+                pitch_diameter: 18.8,
+                minor: 17.6,
+            })
+            .to_vec(),
+    };
+    let (lib, faults) = ThreadLibrary::new(vec![
+        entry("Test 1", ["fein", "grob"]),
+        entry("Test 2", ["grob", "fein"]),
+        entry("Test 3", ["grob", "6H"]),
+    ]);
+    assert_eq!(faults, []);
+    for (d, want) in [
+        ("Test 1", ["fein", "grob"]),
+        ("Test 2", ["grob", "fein"]),
+        ("Test 3", ["grob", "6H"]),
+    ] {
+        assert_eq!(thread_classes(&lib, ThreadStandard::Custom, d), want);
+        let first = default_class(&lib, ThreadStandard::Custom, d);
+        assert_eq!(first.as_deref(), Some(want[0]));
+    }
 }

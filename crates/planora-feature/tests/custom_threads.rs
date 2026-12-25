@@ -339,3 +339,119 @@ fn a_thread_step_computes_without_the_library() {
     assert_eq!(radii.len(), 1);
     assert!((radii[0] - 9.95).abs() < 1e-9, "{radii:?}");
 }
+
+fn nut_only(size: &str, designation: &str, nominal: f64) -> CustomThread {
+    CustomThread {
+        external: Vec::new(),
+        ..entry(size, designation, nominal, 2.0)
+    }
+}
+
+fn screw_only(size: &str, designation: &str, nominal: f64) -> CustomThread {
+    CustomThread {
+        internal: Vec::new(),
+        ..entry(size, designation, nominal, 2.0)
+    }
+}
+
+/// Vorgeschlagen wird nur, was auf der gewünschten Seite eine Klasse hat.
+#[test]
+fn suggestions_look_at_the_wanted_side() {
+    let l = library(vec![
+        screw_only("12", "Bolzen 12", 12.0),
+        nut_only("12", "Mutter 12", 12.0),
+        nut_only("20", "Mutter 20", 20.0),
+        screw_only("20", "Bolzen 20", 20.0),
+        screw_only("25", "Bolzen 25", 25.0),
+        nut_only("30", "Mutter 30", 30.0),
+    ]);
+    for (d, internal, want) in [
+        (12.0, true, "Mutter 12"),
+        (12.0, false, "Bolzen 12"),
+        (20.0, true, "Mutter 20"),
+        (20.0, false, "Bolzen 20"),
+        (25.5, true, "Mutter 30"),
+        (30.0, false, "Bolzen 25"),
+    ] {
+        let got = l.suggest(Custom, d, internal);
+        assert_eq!(got.as_deref(), Some(want), "{d} {internal}");
+    }
+    let screws = library(vec![screw_only("12", "Bolzen 12", 12.0)]);
+    assert_eq!(screws.suggest(Custom, 12.0, true), None);
+}
+
+#[test]
+fn a_hole_takes_the_first_designation_with_an_internal_class() {
+    let l = library(vec![
+        screw_only("12", "Bolzen 12", 12.0),
+        nut_only("12", "Mutter 12", 12.0),
+        nut_only("30", "Mutter 30", 30.0),
+    ]);
+    // Kern innen: 9,7 und 27,7.
+    for (drill, want) in [(9.7, "Mutter 12"), (27.7, "Mutter 30")] {
+        let got = l.suggest_for_hole(Custom, drill);
+        assert_eq!(got.as_deref(), Some(want), "{drill}");
+    }
+}
+
+/// Bei gleichem Nenndurchmesser gewinnt auf beiden Seiten der erste Eintrag.
+#[test]
+fn equal_nominal_diameters_take_the_first_size() {
+    let l = library(vec![
+        entry("20 grob", "Test 20x3", 20.0, 3.0),
+        entry("20 fein", "Test 20x1", 20.0, 1.0),
+    ]);
+    for internal in [false, true] {
+        for d in [18.0, 20.0, 23.0] {
+            let got = l.suggest(Custom, d, internal);
+            assert_eq!(got.as_deref(), Some("Test 20x3"), "{d} {internal}");
+        }
+    }
+}
+
+/// Die erste Nennung einer Größe bestimmt ihren Nenndurchmesser und damit Platz und Vorschlag.
+#[test]
+fn the_first_entry_sets_the_nominal_diameter_of_a_size() {
+    let l = library(vec![
+        entry("A", "Test A1", 30.0, 2.0),
+        entry("B", "Test B1", 20.0, 2.0),
+        entry("A", "Test A2", 10.0, 2.0),
+    ]);
+    let want = [("B".to_string(), 20.0), ("A".to_string(), 30.0)];
+    assert_eq!(l.sizes(Custom), want);
+    assert_eq!(l.designations(Custom, "A"), ["Test A1", "Test A2"]);
+    assert_eq!(l.suggest(Custom, 10.0, true).as_deref(), Some("Test B1"));
+}
+
+/// Die Klassen einer Bezeichnung stehen in der Reihenfolge ihres Eintrags.
+#[test]
+fn classes_of_a_designation_keep_its_order() {
+    let mut first = entry("20", "Test 20x2", 20.0, 2.0);
+    first.internal = vec![
+        class("fein", [20.1, 18.9, 17.7]),
+        class("grob", [20.3, 19.1, 17.9]),
+    ];
+    let mut second = entry("30", "Test 30x2", 30.0, 2.0);
+    second.internal = vec![
+        class("grob", [30.3, 29.1, 27.9]),
+        class("fein", [30.1, 28.9, 27.7]),
+    ];
+    let l = library(vec![first, second]);
+    let of = |d: &str, internal| l.classes_of(Custom, d, internal);
+    assert_eq!(of("Test 20x2", true), ["fein", "grob"]);
+    assert_eq!(of("Test 30x2", true), ["grob", "fein"]);
+    assert_eq!(of("Test 30x2", false), ["a"]);
+    assert!(of("Test 40x2", true).is_empty());
+    // Bei den Normen: die Klassen, für die es Maße gibt.
+    for &s in norm::standards(false) {
+        for z in norm::sizes(s) {
+            for d in norm::designations(s, z.label) {
+                for internal in [false, true] {
+                    let mut want = norm::classes(s, internal).to_vec();
+                    want.retain(|c| norm::dims(s, &d, c, internal).is_some());
+                    assert_eq!(l.classes_of(s, &d, internal), want, "{d}");
+                }
+            }
+        }
+    }
+}

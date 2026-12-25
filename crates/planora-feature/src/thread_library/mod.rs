@@ -10,6 +10,9 @@ mod pipe;
 use custom::CustomTable;
 pub use custom::{CustomClass, CustomFault, CustomThread, MAX_CUSTOM_THREADS};
 
+/// Maße, die sich um weniger unterscheiden, gelten als gleich (mm).
+const EPS: f64 = 1e-9;
+
 /// Gewindefamilie.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ThreadStandard {
@@ -131,7 +134,7 @@ pub fn taper_dims(s: ThreadStandard, designation: &str) -> Option<TaperDims> {
 /// Abstand gewinnt innen die kleinere, außen die größere Größe.
 pub fn suggest(s: ThreadStandard, diameter: f64, internal: bool) -> Option<String> {
     let list = sizes(s).iter().map(|z| (z.label, z.nominal));
-    let size = nearest_size(list, diameter, internal)?;
+    let size = nearest(list, diameter, !internal)?;
     designations(s, size).into_iter().next()
 }
 
@@ -139,65 +142,36 @@ pub fn suggest(s: ThreadStandard, diameter: f64, internal: bool) -> Option<Strin
 /// diesem Durchmesser; bei Gleichstand die kleinere Größe. Der Kerndurchmesser ist die Mitte des
 /// Toleranzfelds wie in [`dims`]: Zu Ø 10 gehört M12, zu Ø 8,5 M10.
 pub fn suggest_for_hole(s: ThreadStandard, drill: f64) -> Option<String> {
-    let firsts = sizes(s)
-        .iter()
-        .filter_map(|size| designations(s, size.label).into_iter().next());
-    // Kegelige Gewinde haben nur das Kernloch.
-    let core = |designation: &str| {
-        classes(s, true)
+    let list = sizes(s).iter().filter_map(|size| {
+        let designation = designations(s, size.label).into_iter().next()?;
+        // Kegelige Gewinde haben nur das Kernloch.
+        let core = classes(s, true)
             .iter()
-            .find_map(|c| dims(s, designation, c, true))
+            .find_map(|c| dims(s, &designation, c, true))
             .map(|d| d.minor)
-            .or_else(|| taper_dims(s, designation).map(|d| d.drill))
-    };
-    nearest_core(firsts, core, drill)
+            .or_else(|| taper_dims(s, &designation).map(|d| d.drill))?;
+        Some((designation, core))
+    });
+    nearest(list, drill, false)
 }
 
-/// Die Größe aus der aufsteigenden Reihe `list`, die `diameter` am nächsten liegt (Regel bei
-/// [`suggest`]).
-fn nearest_size<'a>(
-    list: impl Iterator<Item = (&'a str, f64)>,
-    diameter: f64,
-    internal: bool,
-) -> Option<&'a str> {
-    if !(diameter.is_finite() && diameter > 0.0) {
+/// Der Eintrag, dessen Maß `wanted` am nächsten liegt; bei gleichem Abstand der erste. Mit
+/// `larger` ersetzt ihn dann ein späterer mit größerem Maß.
+fn nearest<T>(list: impl Iterator<Item = (T, f64)>, wanted: f64, larger: bool) -> Option<T> {
+    if !(wanted.is_finite() && wanted > 0.0) {
         return None;
     }
-    let mut best: Option<(&str, f64)> = None;
-    for (label, nominal) in list {
-        let distance = (nominal - diameter).abs();
-        let better = match best {
-            None => true,
-            // Die Reihe ist aufsteigend: außen ersetzt die größere Größe bei Gleichstand.
-            Some((_, d)) if internal => distance < d - 1e-9,
-            Some((_, d)) => distance < d + 1e-9,
-        };
+    let mut best: Option<(T, f64)> = None;
+    for (entry, size) in list {
+        let better = best.as_ref().is_none_or(|(_, b)| {
+            let (new, old) = ((size - wanted).abs(), (b - wanted).abs());
+            new < old - EPS || (larger && new < old + EPS && size > b + EPS)
+        });
         if better {
-            best = Some((label, distance));
+            best = Some((entry, size));
         }
     }
-    best.map(|(label, _)| label)
-}
-
-/// Die Bezeichnung, deren Kernmaß `core` am nächsten an `drill` liegt; bei Gleichstand die erste.
-fn nearest_core(
-    list: impl Iterator<Item = String>,
-    core: impl Fn(&str) -> Option<f64>,
-    drill: f64,
-) -> Option<String> {
-    if !(drill.is_finite() && drill > 0.0) {
-        return None;
-    }
-    let mut best: Option<(String, f64)> = None;
-    for designation in list {
-        let Some(distance) = core(&designation).map(|m| (m - drill).abs()) else {
-            continue;
-        };
-        if best.as_ref().is_none_or(|(_, d)| distance < d - 1e-9) {
-            best = Some((designation, distance));
-        }
-    }
-    best.map(|(designation, _)| designation)
+    best.map(|(entry, _)| entry)
 }
 
 /// Normgewinde und eigene zusammen. Die Funktionen entsprechen den freien dieses Moduls.
@@ -241,13 +215,24 @@ impl ThreadLibrary {
         }
     }
 
-    /// Klassen der Familie, bei eigenen die aller Einträge zusammen: Ob es eine zu einer
-    /// Bezeichnung gibt, sagt [`ThreadLibrary::dims`].
+    /// Klassen der Familie, bei eigenen die aller Einträge zusammen; die einer Bezeichnung
+    /// nennt [`ThreadLibrary::classes_of`].
     pub fn classes(&self, s: ThreadStandard, internal: bool) -> Vec<String> {
         match s {
             ThreadStandard::Custom => self.custom.classes(internal).to_vec(),
             _ => classes(s, internal).iter().map(|c| c.to_string()).collect(),
         }
+    }
+
+    /// Klassen, die es zu dieser Bezeichnung auf der Innen- oder Außenseite gibt; bei eigenen in
+    /// der Reihenfolge des Eintrags.
+    pub fn classes_of(&self, s: ThreadStandard, designation: &str, internal: bool) -> Vec<String> {
+        if s == ThreadStandard::Custom {
+            return self.custom.classes_of(designation, internal);
+        }
+        let mut list = self.classes(s, internal);
+        list.retain(|c| dims(s, designation, c, internal).is_some());
+        list
     }
 
     pub fn dims(
@@ -263,28 +248,25 @@ impl ThreadLibrary {
         }
     }
 
-    /// Wie [`suggest`]; bei eigenen gilt die erste Bezeichnung der Größe als Regelgewinde.
+    /// Wie [`suggest`]; bei eigenen zählen nur Bezeichnungen mit einer Klasse auf der Seite
+    /// `internal`, die erste davon gilt als Regelgewinde der Größe.
     pub fn suggest(&self, s: ThreadStandard, diameter: f64, internal: bool) -> Option<String> {
         if s != ThreadStandard::Custom {
             return suggest(s, diameter, internal);
         }
-        let list = self.custom.sizes().iter().map(|(z, n)| (z.as_str(), *n));
-        let size = nearest_size(list, diameter, internal)?;
-        self.custom.designations(size).into_iter().next()
+        let list = self.custom.regular(internal);
+        let list = list.map(|(nominal, t, _)| (&t.designation, nominal));
+        nearest(list, diameter, !internal).cloned()
     }
 
-    /// Wie [`suggest_for_hole`].
+    /// Wie [`suggest_for_hole`]; bei eigenen zählt je Größe die erste Bezeichnung mit
+    /// Innengewinde und deren erste Klasse.
     pub fn suggest_for_hole(&self, s: ThreadStandard, drill: f64) -> Option<String> {
         if s != ThreadStandard::Custom {
             return suggest_for_hole(s, drill);
         }
-        let sizes = self.custom.sizes().iter();
-        let firsts = sizes.filter_map(|(z, _)| self.custom.designations(z).into_iter().next());
-        let core = |designation: &str| {
-            let mut classes = self.custom.classes(true).iter();
-            let dims = classes.find_map(|c| self.custom.dims(designation, c, true));
-            dims.map(|d| d.minor)
-        };
-        nearest_core(firsts, core, drill)
+        let list = self.custom.regular(true);
+        let list = list.map(|(_, t, class)| (&t.designation, class.minor));
+        nearest(list, drill, false).cloned()
     }
 }

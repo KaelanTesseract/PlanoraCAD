@@ -287,18 +287,18 @@ pub fn thread_standards(lib: &ThreadLibrary, tapered: bool) -> Vec<ThreadStandar
     list
 }
 
-/// Innengewinde-Klassen von `designation`, für die es Maße gibt (die Bibliothek nennt je Familie
-/// alle Klassen, 1B gilt aber nicht für jede Bezeichnung).
+/// Innengewinde-Klassen von `designation` (1B etwa gilt nicht für jede).
 pub fn thread_classes(lib: &ThreadLibrary, s: ThreadStandard, designation: &str) -> Vec<String> {
-    let mut list = lib.classes(s, true);
-    list.retain(|c| lib.dims(s, designation, c, true).is_some());
-    list
+    lib.classes_of(s, designation, true)
 }
 
-/// Übliche Klasse: 6H bzw. 2B, sonst die erste mit Maßen; `None` bei unbekannter Bezeichnung.
+/// Übliche Klasse: in der Norm 6H bzw. 2B, sonst die erste; `None` bei unbekannter Bezeichnung.
 pub fn default_class(lib: &ThreadLibrary, s: ThreadStandard, designation: &str) -> Option<String> {
     let classes = thread_classes(lib, s, designation);
-    let usual = classes.iter().find(|c| matches!(c.as_str(), "6H" | "2B"));
+    let norm = s != ThreadStandard::Custom;
+    let usual = classes
+        .iter()
+        .find(|c| norm && matches!(c.as_str(), "6H" | "2B"));
     usual.or(classes.first()).cloned()
 }
 
