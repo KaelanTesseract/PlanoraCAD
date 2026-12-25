@@ -5119,11 +5119,13 @@ trotzdem das Durchgangsloch. Die Senkfelder sind dann nicht grau: Sie beginnen m
 ### Weggelassene Normen und spätere Etappen
 
 - **Nebennormen fehlen:** ACME, Trapez-, Holz-, Blech- und Kunststoffgewinde, GOST, GB und JIS. Die
-  erweiterbare Bibliothek (Etappe 2) soll Einzelfälle abdecken.
-- **Etappe 2 ist in Arbeit** (Zweig `feature/tp11-gewinde`, Plan `plans/2026-12-25-tp11-etappe2-gewinde.md`): Befehl
+  eigenen Einträge in `threads.json` (Etappe 2) decken Einzelfälle ab.
+- **Etappe 2 ist umgesetzt** (Zweig `feature/tp11-gewinde`, Plan `plans/2026-12-25-tp11-etappe2-gewinde.md`): Befehl
   „Gewinde“ an Bolzen und vorhandenen Löchern, eigene Einträge in der Bibliothek. Am 25.12.2026 in Fusion
-  nachgemessen (Spec §3). Nicht gemessen: welches Ende bei Teillänge die Vorgabe ist; bis zum Handtest gilt
-  das Ende, das dem Klick näher liegt.
+  nachgemessen (Spec §3). Nicht gemessen: welches Ende bei Teillänge die Vorgabe ist; bis dahin gilt das Ende,
+  das dem Klick näher liegt.
+- **Lücke in den Formatnummern:** 47 (TP 9) und 48 (TP 13 Etappe 3) sind vergeben. Vor einer Veröffentlichung
+  müssen beide in master sein, sonst meldet das Programm solche Dateien nicht als „zu neu“.
 - **Etappe 3 ist offen:** „Modelliert“ in beiden Befehlen, mit Arbeit am Kernel. Bis dahin steht der
   Schalter grau im Fenster.
 - **Kein Zahlenvergleich:** Für M42 bis M64 außen fehlt eine zweite Quelle. Diese Größen rechnen mit

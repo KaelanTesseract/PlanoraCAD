@@ -254,9 +254,9 @@ die gerechneten Maße mit, damit eine Datei auf jedem Rechner gleich aussieht.
 
 Neu `FeatureKind::Thread` in `thread.rs`: Flächen, Bibliothek, Typ, Größe, Bezeichnung, Klasse,
 Richtung, volle Länge oder Länge und Versatz ab einem Ende, Größe speichern.
-- Der Zylinder wird auf das Maß aus §3 gebracht. Dafür soll das Versetzen von Flächen aus TP 13 dienen;
-  Etappe 2 beginnt deshalb erst, wenn TP 13 gemergt ist.
-- Lässt sich die Fläche nicht versetzen (etwa an einer Verrundung), ist das ein Fehler mit Grund.
+- Der Zylinder wird mit dem Versetzen von Flächen aus TP 13 auf das Maß aus §3 gebracht. Fasen, Rundungen und
+  glatt anschließende Nachbarn wandern mit.
+- Lässt sich die Fläche nicht auf das Maß bringen (etwa weil sie dabei verschwindet), ist das ein Fehler mit Grund.
 - Weicht der Durchmesser um mehr als eine Steigung vom Gewinde ab, warnt das Fenster. Fusion warnt hier
   nicht; das ist eine bewusste Ergänzung, gerechnet wird wie in Fusion.
 
@@ -269,7 +269,7 @@ vertretbarem Aufwand, entscheidet Dennis neu. Den Entwurf dafür schreibt Etappe
 ## 10. Datei
 
 Format 46, nur wenn das Dokument eine Bohrung enthält. 44 ist die Schale, 45 sind versetzte und
-ersetzte Flächen (beide TP 13); zusammen mit einer Bohrung ergibt es 46. Alte Dateien bleiben bytegleich. Etappe 2 und 3 nehmen die dann nächste freie Nummer. Eine unbekannte Gewindebezeichnung ist kein Ladefehler, weil die Maße mitgespeichert sind.
+ersetzte Flächen (beide TP 13); zusammen mit einer Bohrung ergibt es 46. Etappe 2 hat Format 49: mit einem Schritt „Gewinde“ oder einem eigenen Gewinde, auch in einer Bohrung. 47 gehört TP 9, 48 TP 13 Etappe 3. Alte Dateien bleiben bytegleich. Etappe 3 nimmt die dann nächste freie Nummer. Eine unbekannte Gewindebezeichnung ist kein Ladefehler, weil die Maße mitgespeichert sind.
 
 ## 11. Fehler und Randfälle
 

@@ -433,13 +433,59 @@ Mit „Bohrung“ setzt du Löcher in vorhandene Körper: einfach, mit Senkung, 
 - **Datei:** Ein Dokument mit einer Bohrung hat das Dateiformat 46; ältere Programmversionen können es nicht öffnen. Dokumente ohne Bohrung bleiben im alten Format. Das gilt für Windows und Ubuntu gleich.
 
 **Grenzen**
-- Den Befehl „Gewinde“ für Bolzen und vorhandene Löcher, eigene Einträge in der Gewindebibliothek und modellierte Gewinde gibt es noch nicht.
+- Modellierte Gewinde gibt es noch nicht. Für Bolzen und schon vorhandene Löcher gibt es den Befehl „Gewinde“ (nächster Abschnitt).
 - „Bis“ geht nicht zu Ringflächen (Torus), nicht zu Freiformflächen und nicht zu Ebenen, die fast in Richtung des Lochs liegen (unter 1°).
 - Endet eine Senkung fast genau dort, wo das schräge oder runde Ziel von „Bis“ beginnt, kann die Bohrung mit einer Meldung scheitern. Dann hilft eine etwas flachere Senkung: meist genügen 0,001 mm, bei einer konischen Senkung können es einige Hundertstel sein.
 - Berührt die Wand eines Lochs eine vorhandene Fläche genau von innen, lehnt das Programm dieses Loch unter Umständen ab.
 - Nicht jede Schraube hat Senkmaße: Was sich nicht belegen ließ, fehlt, zum Beispiel die Senkung für Sechskantschrauben in Zoll und für einige metrische Größen wie M14 oder M18.
 
 Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „TP 11 Bohrung“.
+
+## Gewinde
+
+Mit „Gewinde“ versiehst du Bolzen und schon vorhandene Löcher mit einem Gewinde. Du startest den Befehl über „Erzeugen → Gewinde …“, in der Werkzeugleiste neben „Bohrung“ oder über die Befehlsbox (S). Eine Taste hat er ab Werk nicht, in den Einstellungen kannst du eine vergeben. Ein Gewinde ist ein Schritt in der Zeitleiste.
+
+- **Flächen:** Du klickst eine oder mehrere zylindrische Flächen an, entweder lauter Außenflächen oder lauter Lochwände. Alle bekommen dasselbe Gewinde.
+- **Der Durchmesser passt sich an:** Der Zylinder bekommt das mittlere Maß des Gewindes, ein Bolzen Ø 10 mit M10x1.5 in Klasse 6g also 9,85 mm. Das gilt immer für die ganze Fläche, auch wenn das Gewinde nur einen Teil bedeckt. Fasen und Rundungen am Rand und glatt anschließende Flächen wandern mit.
+- **Vorschlag und Warnung:** Das Fenster beginnt mit der Größe, deren Nennmaß am besten zur Fläche passt. Weicht der Durchmesser um mehr als eine Steigung vom Gewinde ab, steht eine Warnung im Fenster; anlegen kannst du es trotzdem.
+- **Länge:** Ab Werk gilt „Volle Länge“. Ohne den Haken gibst du Länge und Versatz ab einem Ende an. Es gilt das Ende, das deinem Klick näher liegt; „Ende umkehren“ nimmt das andere. Länge und Versatz dürfen zusammen nicht länger sein als die Fläche. Formeln mit Parametern gehen auch hier.
+- **Gewindetyp:** metrisch ISO, UNC, UNF und UNEF oder Rohrgewinde G, dazu Größe, Bezeichnung, Klasse und Richtung (rechts oder links). Außen und innen gibt es jeweils die passenden Klassen.
+- **Größe speichern:** Mit diesem Haken beginnt das nächste Gewinde mit derselben Größe, in allen Tabs und bis du das Programm beendest.
+- **Nur gezeichnet:** Wie bei der Bohrung liegt eine dünne Schraubenlinie auf der Fläche, der Körper bleibt glatt, auch in STEP und STL. „Objektsichtbarkeit“ blendet die Linien aus und ein.
+- **Bearbeiten:** Ein Doppelklick in der Zeitleiste oder im Baum öffnet dasselbe Fenster. Wird der Bolzen später zu kurz für Länge und Versatz, zeigt der Schritt einen Fehler. Wird er wieder länger, ist alles in Ordnung.
+- **Datei:** Ein Dokument mit einem Schritt „Gewinde“ oder mit einem eigenen Gewinde hat das Dateiformat 49; ältere Programmversionen können es nicht öffnen. Alle anderen Dokumente bleiben im alten Format.
+
+### Eigene Gewinde
+
+Fehlt dir ein Gewinde, trägst du es selbst in die Datei `threads.json` ein. Die Einträge erscheinen unter „Eigene Gewinde“, im Fenster „Gewinde“ und bei der Bohrung.
+
+1. Klicke im Fenster „Gewinde“ auf „Eigene Gewinde …“. Das Programm öffnet den Ordner und legt die Datei mit einem Beispiel an, falls sie fehlt.
+2. Ändere die Datei in einem Texteditor und speichere sie als UTF-8.
+3. Öffne das Fenster neu. Fehler in der Datei stehen dort mit dem betroffenen Eintrag; die anderen Einträge gelten trotzdem.
+
+Die Datei liegt unter Windows in `%APPDATA%\PlanoraCAD\threads.json`, unter Ubuntu in `~/.config/planora-cad/threads.json`.
+
+```json
+{
+  "version": 1,
+  "threads": [
+    { "size": "20", "designation": "Beispiel 20x2", "nominal": 20.0, "pitch": 2.0,
+      "external": [{ "class": "a", "major": 19.9, "pitch_diameter": 18.6, "minor": 17.4 }],
+      "internal": [{ "class": "A", "major": 20.1, "pitch_diameter": 18.8, "minor": 17.8 }] }
+  ]
+}
+```
+
+- Alle Maße sind Millimeter mit Dezimalpunkt. `size` ist die Größe in der Liste, `designation` die Bezeichnung, `nominal` das Nennmaß und `pitch` die Steigung.
+- `external` sind die Klassen für Bolzen, `internal` die für Löcher; mindestens eine Klasse muss es geben. `major` ist der Außen-, `pitch_diameter` der Flanken- und `minor` der Kerndurchmesser. Es gilt `minor` < `pitch_diameter` < `major`.
+- Eine Bezeichnung darf nur einmal vorkommen. Haben zwei Einträge dieselbe Größe, aber verschiedene Nennmaße, gilt für die Größe das erste.
+- Höchstens 2000 Einträge und 1 MiB.
+- Das Dokument speichert die Maße mit. Es sieht also auch auf einem Rechner ohne deine `threads.json` gleich aus und lässt sich dort bearbeiten.
+
+**Grenzen**
+- Modellierte Gewinde gibt es noch nicht, „Modelliert“ steht grau im Fenster.
+- Kegelige Gewinde gehen nur mit „Bohrung“.
+- Bekommen zwei Stufen eines Bolzens nacheinander in zwei Schritten dasselbe Gewinde, fehlt an der ersten die Linie. Wähle beide Stufen in einem Schritt.
 
 ## Rundungen und Fasen
 
