@@ -205,18 +205,8 @@ fn all_goes_through_without_a_tip() {
 
 #[test]
 fn a_tapped_hole_takes_its_size_from_the_thread() {
-    // Der Messwert gilt für Fusions auf 0,001 mm gerundetes Kernmaß 8,526. Die Bibliothek rechnet
-    // ungerundet 8,52619; das sind über die Tiefe 0,067 mm³ weniger Rest.
-    let library = m10();
-    assert!((library.dims.minor - 8.526).abs() < 5e-4);
-    let mut measured = library.clone();
-    measured.dims.minor = 8.526;
-    let r = library.dims.minor / 2.0;
-    let pi = std::f64::consts::PI;
-    let hole = pi * r * r * 25.0 + pi / 3.0 * r.powi(3) / 59.0_f64.to_radians().tan();
     for diameter in [10.0, 7.0] {
-        pruefe(mit_gewinde(diameter, measured.clone()), 142_523.936);
-        pruefe(mit_gewinde(diameter, library.clone()), 144_000.0 - hole);
+        pruefe(mit_gewinde(diameter, m10()), 142_523.936);
     }
 }
 

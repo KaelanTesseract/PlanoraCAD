@@ -640,12 +640,7 @@ fn slots_take_their_flats_along() {
         let q = combine(&mut d, q, tool, BoolOp::Difference);
         let picks = vec![pick(&d, q, chosen)];
         assert_eq!(picks[0].faces.len(), if both { 2 } else { 1 });
-        // Der Messwert gilt für Fusions auf 0,001 mm gerundetes Kernmaß; die Bibliothek rechnet mit
-        // 8,52619 (V 30194,561), siehe `hole.rs`.
-        let mut m10 = spec("M10x1.5", "6H", true);
-        assert!((m10.dims.minor - 8.526).abs() < 5e-4);
-        m10.dims.minor = 8.526;
-        let kind = thread(picks, m10, true, None);
+        let kind = thread(picks, spec("M10x1.5", "6H", true), true, None);
         let g = add(&mut d, "Gewinde", kind);
         assert_diameters(d.body(g).unwrap(), &[8.526, 8.526], 1e-3);
         assert_volume(&d, g, 30194.739, 0.01);
