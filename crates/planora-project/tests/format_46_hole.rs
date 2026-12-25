@@ -890,3 +890,33 @@ fn a_shell_and_a_hole_share_a_file() {
     .unwrap();
     assert_eq!(format_of(&encode_version(&d.snapshot()).unwrap()), 44);
 }
+
+/// Eigene Gewinde kennt das Dateiformat noch nicht: Speichern lehnt ab, statt sie zu verlieren.
+#[test]
+fn a_custom_thread_refuses_to_save() {
+    let (s, h) = with_hole();
+    let tapered = HoleTap::Tapered {
+        standard: ThreadStandard::Custom,
+        designation: "Test".into(),
+        dims: TaperDims {
+            drill: 8.5,
+            useful_length: 10.0,
+            pitch: 1.5,
+            half_angle: 1.8,
+        },
+    };
+    for lang in [german(), english()] {
+        with_lang(&lang, || {
+            for tap in [tapped(ThreadStandard::Custom, true, None), tapered.clone()] {
+                let h = HoleFeature { tap, ..h.clone() };
+                match encode_version(&swapped(&s, h)) {
+                    Err(ProjectError::Invalid(m)) => {
+                        assert_eq!(m, tr!("proj-custom-thread-not-storable"));
+                    }
+                    r => panic!("{r:?}"),
+                }
+            }
+        });
+    }
+    encode_version(&s).unwrap();
+}

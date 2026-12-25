@@ -4,7 +4,7 @@
 
 use planora_feature::clearance::{ClearanceStandard, Fastener, Fit};
 use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature};
-use planora_feature::thread_library::ThreadStandard;
+use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::*;
 use planora_i18n::{english, german, tr, with_lang};
 use planora_kernel::Solid;
@@ -154,7 +154,15 @@ fn pruefe(edit: impl FnOnce(&mut HoleFeature), expected: f64) {
 }
 
 fn m10() -> ThreadSpec {
-    ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true, true).unwrap()
+    ThreadSpec::from_library(
+        &ThreadLibrary::default(),
+        ThreadStandard::IsoMetric,
+        "M10x1.5",
+        "6H",
+        true,
+        true,
+    )
+    .unwrap()
 }
 
 fn mit_gewinde(diameter: f64, thread: ThreadSpec) -> impl FnOnce(&mut HoleFeature) {
@@ -251,11 +259,25 @@ fn a_tapered_hole_uses_the_library_drill_and_cone() {
 #[test]
 fn an_unknown_designation_or_class_is_an_error() {
     let text = |e: FeatureError| e.to_string();
-    let e =
-        ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x9", "6H", true, true).unwrap_err();
+    let e = ThreadSpec::from_library(
+        &ThreadLibrary::default(),
+        ThreadStandard::IsoMetric,
+        "M10x9",
+        "6H",
+        true,
+        true,
+    )
+    .unwrap_err();
     assert!(text(e).contains("M10x9"));
-    let e = ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "9Z", true, true)
-        .unwrap_err();
+    let e = ThreadSpec::from_library(
+        &ThreadLibrary::default(),
+        ThreadStandard::IsoMetric,
+        "M10x1.5",
+        "9Z",
+        true,
+        true,
+    )
+    .unwrap_err();
     assert!(text(e).contains("9Z"));
     let e = HoleTap::tapered(ThreadStandard::Npt, "NPT 99").unwrap_err();
     assert!(text(e).contains("NPT 99"));

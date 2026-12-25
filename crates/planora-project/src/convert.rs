@@ -2437,7 +2437,7 @@ fn kind_to(
                 .filter(|o| !o.is_default())
                 .map(|o| Box::new(options_to(o))),
         },
-        FeatureKind::Hole(h) => KindDto::Bohrung(Box::new(hole_to(h))),
+        FeatureKind::Hole(h) => KindDto::Bohrung(Box::new(hole_to(h)?)),
         // Das Dateiformat kennt den Schritt noch nicht: lieber nicht speichern als ihn verlieren.
         FeatureKind::Thread(_) => {
             return Err(ProjectError::Invalid(tr!("proj-thread-not-storable")));
@@ -4391,14 +4391,20 @@ fn snap_from(origin: &str, name: &str, d: &BksFangDto) -> Result<SnapRef> {
 
 // ---- Bohrung (Format 46) ------------------------------------------------------------------
 
-fn thread_standard_to(s: ThreadStandard) -> GewindeNormDto {
-    match s {
+fn thread_standard_to(s: ThreadStandard) -> Result<GewindeNormDto> {
+    Ok(match s {
         ThreadStandard::IsoMetric => GewindeNormDto::IsoMetrisch,
         ThreadStandard::Unified => GewindeNormDto::Unified,
         ThreadStandard::PipeParallel => GewindeNormDto::RohrZylindrisch,
         ThreadStandard::Npt => GewindeNormDto::Npt,
         ThreadStandard::RcTaper => GewindeNormDto::Rc,
-    }
+        // Das Dateiformat kennt eigene Gewinde noch nicht: lieber nicht speichern als sie verlieren.
+        ThreadStandard::Custom => {
+            return Err(ProjectError::Invalid(tr!(
+                "proj-custom-thread-not-storable"
+            )));
+        }
+    })
 }
 
 fn thread_standard_from(d: GewindeNormDto) -> ThreadStandard {
@@ -4411,8 +4417,8 @@ fn thread_standard_from(d: GewindeNormDto) -> ThreadStandard {
     }
 }
 
-fn hole_tap_to(t: &HoleTap) -> BohrGewindeDto {
-    match t {
+fn hole_tap_to(t: &HoleTap) -> Result<BohrGewindeDto> {
+    Ok(match t {
         HoleTap::None => BohrGewindeDto::Ohne,
         HoleTap::Clearance {
             standard,
@@ -4437,7 +4443,7 @@ fn hole_tap_to(t: &HoleTap) -> BohrGewindeDto {
             },
         },
         HoleTap::Tapped { thread, range } => BohrGewindeDto::Gewinde {
-            norm: thread_standard_to(thread.standard),
+            norm: thread_standard_to(thread.standard)?,
             bezeichnung: thread.designation.clone(),
             klasse: thread.class.clone(),
             linksgewinde: !thread.right_handed,
@@ -4457,7 +4463,7 @@ fn hole_tap_to(t: &HoleTap) -> BohrGewindeDto {
             designation,
             dims,
         } => BohrGewindeDto::Verjuengt {
-            norm: thread_standard_to(*standard),
+            norm: thread_standard_to(*standard)?,
             bezeichnung: designation.clone(),
             masse: KegelgewindeMasseDto {
                 kernloch: dims.drill,
@@ -4466,7 +4472,7 @@ fn hole_tap_to(t: &HoleTap) -> BohrGewindeDto {
                 halber_winkel: dims.half_angle,
             },
         },
-    }
+    })
 }
 
 /// Gewindetyp aus der Datei. Die Maße gelten, wie sie dastehen: Eine andere Bibliothek auf diesem
@@ -4637,8 +4643,8 @@ fn hole_placement_from(origin: &str, name: &str, d: &BohrPlatzierungDto) -> Resu
     })
 }
 
-fn hole_to(h: &HoleFeature) -> BohrungDto {
-    BohrungDto {
+fn hole_to(h: &HoleFeature) -> Result<BohrungDto> {
+    Ok(BohrungDto {
         platzierung: hole_placement_to(&h.placement),
         form: match h.shape {
             HoleShape::Simple => BohrFormDto::Einfach,
@@ -4651,7 +4657,7 @@ fn hole_to(h: &HoleFeature) -> BohrungDto {
                 winkel: angle,
             },
         },
-        gewindetyp: hole_tap_to(&h.tap),
+        gewindetyp: hole_tap_to(&h.tap)?,
         durchmesser: h.diameter,
         spitze: match h.tip_angle {
             None => BohrSpitzeDto::Flach,
@@ -4673,7 +4679,7 @@ fn hole_to(h: &HoleFeature) -> BohrungDto {
             Participants::Auto => Vec::new(),
             Participants::Fixed(list) => list.iter().map(body_to).collect(),
         },
-    }
+    })
 }
 
 /// Bohrung aus der Datei: Zahlen endlich und im Rechenbereich, höchstens zwei Bezugskanten. Ob die

@@ -16,7 +16,7 @@ use crate::model::FeatureId;
 use crate::planes::{PlaneBase, PointRef, edge_dependencies};
 use crate::points::CenterRef;
 use crate::refs::EdgeRef;
-use crate::thread_library::{self, TaperDims, ThreadDims, ThreadStandard};
+use crate::thread_library::{self, TaperDims, ThreadDims, ThreadLibrary, ThreadStandard};
 
 /// Beständige Nummer einer Bohrung in ihren Flächennamen (`Bohrung {Nummer} {Zone}`). Punkt-Ids
 /// beginnen in jeder Skizze von vorn, darum gehört die Id der Skizze dazu. Beide Ids werden nicht
@@ -103,14 +103,16 @@ pub struct ThreadSpec {
 impl ThreadSpec {
     /// Innen- oder Außengewinde aus der Bibliothek; `InvalidInput`, wenn sie Bezeichnung oder Klasse nicht kennt.
     pub fn from_library(
+        library: &ThreadLibrary,
         standard: ThreadStandard,
         designation: &str,
         class: &str,
         internal: bool,
         right_handed: bool,
     ) -> Result<ThreadSpec, FeatureError> {
-        let dims =
-            thread_library::dims(standard, designation, class, internal).ok_or_else(|| {
+        let dims = library
+            .dims(standard, designation, class, internal)
+            .ok_or_else(|| {
                 FeatureError::InvalidInput(tr!(
                     "hole-error-thread-unknown",
                     designation = designation,

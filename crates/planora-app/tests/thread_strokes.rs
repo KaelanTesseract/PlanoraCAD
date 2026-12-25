@@ -17,7 +17,7 @@ use planora_app::thread_strokes::{
 use planora_app::viewport::stroke_view;
 use planora_app::workspace::Workspace;
 use planora_feature::planes::PlaneBase;
-use planora_feature::thread_library::ThreadStandard;
+use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::{
     BodyRef, CosmeticThread, FaceRef, FeatureId, FeatureKind, FeatureStatus, HoleExtent,
     HoleFeature, HolePlacement, HolePoint, HoleShape, HoleTap, Participants, SketchFeature,
@@ -180,8 +180,15 @@ fn many_threads_share_the_limit() {
 
 fn m10() -> HoleTap {
     HoleTap::Tapped {
-        thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true, false)
-            .unwrap(),
+        thread: ThreadSpec::from_library(
+            &ThreadLibrary::default(),
+            ThreadStandard::IsoMetric,
+            "M10x1.5",
+            "6H",
+            true,
+            false,
+        )
+        .unwrap(),
         range: None,
     }
 }

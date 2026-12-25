@@ -131,7 +131,7 @@ impl HoleForm {
             points: Vec::new(),
             target: None,
             flip: false,
-            values: HoleValues::new(&scope, size),
+            values: HoleValues::new(&scope, size, &state.thread_library),
             choice: OpChoice::stored(BodyOp::Cut, false),
             active: HoleField::Points,
             touched: Vec::new(),
@@ -148,7 +148,7 @@ impl HoleForm {
     pub fn new_create(state: &AppState) -> HoleForm {
         let mut f = HoleForm::blank(state);
         if let Some(last) = state.hole_last.get() {
-            f.values = last.reused(&state.document.param_scope());
+            f.values = last.reused(&state.document.param_scope(), &state.thread_library);
         }
         f.preselect(state);
         f
@@ -1403,6 +1403,7 @@ fn standard_text(s: ThreadStandard) -> String {
         ThreadStandard::PipeParallel => tr!("hole-thread-g"),
         ThreadStandard::Npt => tr!("hole-thread-npt"),
         ThreadStandard::RcTaper => tr!("hole-thread-rc"),
+        ThreadStandard::Custom => tr!("hole-thread-custom"),
     }
 }
 

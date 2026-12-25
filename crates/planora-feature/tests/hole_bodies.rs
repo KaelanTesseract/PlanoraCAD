@@ -2,7 +2,7 @@
 //! kosmetische Gewinde. Der Quader ist 60×60×40 mit einer Ecke im Ursprung, gebohrt wird von oben.
 
 use planora_feature::planes::{AxisRef, PlaneDef, PlaneFeature, StdAxis};
-use planora_feature::thread_library::ThreadStandard;
+use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::*;
 use planora_i18n::tr;
 use planora_kernel::{Curve, Solid};
@@ -410,8 +410,15 @@ fn deleted_and_tangential_points_are_summed() {
 
 fn m10(range: Option<(f64, f64)>) -> HoleTap {
     HoleTap::Tapped {
-        thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true, false)
-            .unwrap(),
+        thread: ThreadSpec::from_library(
+            &ThreadLibrary::default(),
+            ThreadStandard::IsoMetric,
+            "M10x1.5",
+            "6H",
+            true,
+            false,
+        )
+        .unwrap(),
         range: range.map(|(length, offset)| ThreadRange { length, offset }),
     }
 }
@@ -713,9 +720,16 @@ fn a_cosmetic_thread_lies_on_the_wall_of_the_hole() {
     let [t] = cosmetic_threads(&d)[..] else {
         panic!("ein Gewinde erwartet");
     };
-    let dims = ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true, false)
-        .unwrap()
-        .dims;
+    let dims = ThreadSpec::from_library(
+        &ThreadLibrary::default(),
+        ThreadStandard::IsoMetric,
+        "M10x1.5",
+        "6H",
+        true,
+        false,
+    )
+    .unwrap()
+    .dims;
     assert_eq!((t.feature, t.body), (id, erster(id)));
     assert!(t.origin.distance(DVec3::new(30.0, 30.0, 40.0)) < 1e-9);
     assert!(t.dir.distance(-DVec3::Z) < 1e-9);

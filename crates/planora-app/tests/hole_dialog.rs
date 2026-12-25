@@ -19,13 +19,16 @@ use planora_app::workspace::*;
 use planora_app::{fonts, theme};
 use planora_feature::clearance::{ClearanceStandard, Fastener, Fit};
 use planora_feature::planes::PlaneBase;
-use planora_feature::thread_library::{TaperDims, ThreadDims, ThreadStandard};
+use planora_feature::thread_library::{
+    CustomClass, CustomThread, TaperDims, ThreadDims, ThreadLibrary, ThreadStandard,
+};
 use planora_feature::*;
 use planora_i18n::{DisplayUnit, english, tr, with_lang, with_unit};
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_project::config::Config;
 use planora_project::library::Library;
 use planora_sketch::model::Sketch;
+use std::sync::Arc;
 use std::time::Duration;
 
 const SIZE: Vec2 = vec2(1920.0, 1080.0);
@@ -491,7 +494,11 @@ fn thread_choices_follow_each_other() {
     rig.with(|f, _| f.set_thread_class("1B"));
     assert_eq!(thread(&mut rig), want("1/4-20 UNC", "1B"));
     // UNEF kennt 1B nicht: zurück zur üblichen Klasse.
-    let unef = planora_app::hole_state::thread_designations(ThreadStandard::Unified, "1/4");
+    let unef = planora_app::hole_state::thread_designations(
+        &ThreadLibrary::default(),
+        ThreadStandard::Unified,
+        "1/4",
+    );
     rig.with(|f, _| f.set_thread_designation(unef.last().unwrap()));
     assert_eq!(thread(&mut rig).1, "2B");
     // G hat innen keine Klasse zur Wahl.
@@ -1419,6 +1426,7 @@ fn unchanged_window_returns_the_stored_feature() {
         HoleTap::None,
         HoleTap::Tapped {
             thread: ThreadSpec::from_library(
+                &ThreadLibrary::default(),
                 ThreadStandard::Unified,
                 "1/4-20 UNC",
                 "3B",
@@ -1527,6 +1535,7 @@ fn properties_list_the_hole() {
         |h| {
             h.tap = HoleTap::Tapped {
                 thread: ThreadSpec::from_library(
+                    &ThreadLibrary::default(),
                     ThreadStandard::IsoMetric,
                     "M10x1.5",
                     "6H",
@@ -1645,7 +1654,15 @@ fn unknown_screws_hand_on_the_diameter() {
 
 fn tapped(standard: ThreadStandard, designation: &str, class: &str) -> HoleTap {
     HoleTap::Tapped {
-        thread: ThreadSpec::from_library(standard, designation, class, true, true).unwrap(),
+        thread: ThreadSpec::from_library(
+            &ThreadLibrary::default(),
+            standard,
+            designation,
+            class,
+            true,
+            true,
+        )
+        .unwrap(),
         range: None,
     }
 }
@@ -2597,4 +2614,138 @@ fn the_hint_counts_steps_of_a_newly_taken_body() {
     rig.press(Key::Enter);
     assert!(rig.tab().feature_dialog.is_none());
     assert_eq!(rig.st().document.body_refs_of(later)[0].feature, id);
+}
+
+const ISO_THREADS: &str = "ISO metrisch (ISO 261, ISO 965)";
+const CUSTOM_THREADS: &str = "Eigene Gewinde";
+
+/// Ein eigenes Gewinde mit erfundenen Maßen; innen nur mit den Klassen `internal`.
+fn custom(size: &str, designation: &str, nominal: f64, internal: &[&str]) -> CustomThread {
+    let class = |name: &str, major: f64| CustomClass {
+        name: name.into(),
+        major,
+        pitch_diameter: major - 1.3,
+        minor: major - 2.5,
+    };
+    CustomThread {
+        size: size.into(),
+        designation: designation.into(),
+        nominal,
+        pitch: 2.0,
+        external: vec![class("a", nominal - 0.1)],
+        internal: internal.iter().map(|c| class(c, nominal + 0.1)).collect(),
+    }
+}
+
+fn use_threads(rig: &mut Rig, list: Vec<CustomThread>) {
+    let (library, faults) = ThreadLibrary::new(list);
+    assert_eq!(faults, []);
+    rig.st().thread_library = Arc::new(library);
+}
+
+fn tapped_with(rig: &mut Rig) -> ThreadSpec {
+    match rig.feature().tap {
+        HoleTap::Tapped { thread, .. } => thread,
+        t => panic!("{t:?}"),
+    }
+}
+
+/// Das Fenster nimmt eigene Gewinde aus der Bibliothek des Zustands; es liest sie beim Öffnen.
+#[test]
+fn custom_threads_can_be_chosen() {
+    let (w, q) = box_ws();
+    let mut rig = Rig::new(w);
+    use_threads(
+        &mut rig,
+        vec![
+            custom("12", "Test 12 Bolzen", 12.0, &[]),
+            custom("12", "Test 12x2", 12.0, &["A", "B"]),
+            custom("14", "Test 14 Bolzen", 14.0, &[]),
+            custom("30", "Test 30x2", 30.0, &["B"]),
+        ],
+    );
+    let at = placement(rig.st(), q);
+    rig.open();
+    rig.form().set_placement(at);
+    rig.with(|f, s| f.set_value(s, FieldKey::Durchmesser, 11.8));
+    to(&mut rig, HoleTapKind::Tapped);
+    assert_eq!(tapped_with(&mut rig).designation, "M14x2");
+    // Nennmaß 14: Dafür gibt es innen nichts, am nächsten liegt 12.
+    rig.choose(ISO_THREADS, CUSTOM_THREADS);
+    let t = tapped_with(&mut rig);
+    assert_eq!(t.standard, ThreadStandard::Custom);
+    assert_eq!(
+        (t.designation.as_str(), t.class.as_str()),
+        ("Test 12x2", "A")
+    );
+    assert_eq!(t.dims.minor, 12.0 + 0.1 - 2.5);
+    rig.choose("A", "B");
+    assert_eq!(tapped_with(&mut rig).class, "B");
+    // Die Liste nennt nur Größen mit Innengewinde.
+    rig.click_text("12");
+    let seen = rig.frame(vec![]);
+    assert!(has(&seen, "30") && !has(&seen, "14"), "{}", all(&seen));
+    rig.click_text("30");
+    rig.settle();
+    let t = tapped_with(&mut rig);
+    assert_eq!(
+        (t.designation.as_str(), t.class.as_str()),
+        ("Test 30x2", "B")
+    );
+    // Zurück zur Norm und wieder her: Jede Norm behält ihre Wahl.
+    rig.choose(CUSTOM_THREADS, ISO_THREADS);
+    assert_eq!(tapped_with(&mut rig).designation, "M14x2");
+    rig.choose(ISO_THREADS, CUSTOM_THREADS);
+    assert_eq!(tapped_with(&mut rig).designation, "Test 30x2");
+}
+
+/// Ohne eigenes Innengewinde hat die Bohrung nichts zu bieten: Die Familie fehlt in der Liste.
+#[test]
+fn custom_threads_without_an_internal_class_are_not_offered() {
+    for list in [vec![], vec![custom("12", "Test 12 Bolzen", 12.0, &[])]] {
+        let (w, q) = box_ws();
+        let mut rig = Rig::new(w);
+        use_threads(&mut rig, list);
+        let at = placement(rig.st(), q);
+        rig.open();
+        rig.form().set_placement(at);
+        to(&mut rig, HoleTapKind::Tapped);
+        rig.click_text(ISO_THREADS);
+        let seen = rig.frame(vec![]);
+        assert!(has(&seen, "Rohrgewinde G (ISO 228-1)"), "{}", all(&seen));
+        assert!(!has(&seen, CUSTOM_THREADS), "{}", all(&seen));
+    }
+}
+
+/// Ein gespeichertes eigenes Gewinde bleibt mit seinen Maßen, auch wenn es die Bibliothek auf
+/// diesem Rechner nicht hat.
+#[test]
+fn a_stored_custom_thread_stays_without_the_library() {
+    use HoleTapKind::*;
+    let tap = HoleTap::Tapped {
+        thread: ThreadSpec {
+            standard: ThreadStandard::Custom,
+            designation: "Test 12x2".into(),
+            class: "A".into(),
+            right_handed: false,
+            dims: ThreadDims {
+                major: 12.1,
+                pitch_diameter: 10.8,
+                minor: 9.6,
+                pitch: 2.0,
+            },
+        },
+        range: None,
+    };
+    let (mut rig, _) = edited(|h| h.tap = tap.clone(), Formulas::new());
+    assert_eq!(rig.feature().tap, tap);
+    for k in [Clearance, Tapered] {
+        to(&mut rig, k);
+        to(&mut rig, Tapped);
+        assert_eq!(rig.feature().tap, tap);
+    }
+    rig.choose(CUSTOM_THREADS, ISO_THREADS);
+    assert_eq!(tapped_with(&mut rig).designation, "M12x1.75");
+    rig.choose(ISO_THREADS, CUSTOM_THREADS);
+    assert_eq!(rig.feature().tap, tap);
 }

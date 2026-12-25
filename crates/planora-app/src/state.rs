@@ -558,6 +558,8 @@ pub struct AppState {
     /// Zuletzt benutzte Werte des Fensters „Bohrung“; alle Tabs teilen den Speicher des
     /// Arbeitsbereichs ([`AppState::share_hole_memory`]).
     pub hole_last: crate::hole_dialog::HoleMemory,
+    /// Gewinde zur Auswahl: die Normen und die eigenen. Ein Fenster nimmt sie beim Öffnen mit.
+    pub thread_library: std::sync::Arc<planora_feature::thread_library::ThreadLibrary>,
     /// Griffe des Fensters „Benutzerkoordinatensystem (BKS)“ ([`crate::ucs_grip`]); zugleich die
     /// Vorschau.
     pub ucs_grip: Option<crate::ucs_grip::UcsGrip>,
@@ -1782,6 +1784,7 @@ impl AppState {
             hole_pick: None,
             face_click: None,
             hole_last: Default::default(),
+            thread_library: Default::default(),
             ucs_grip: None,
             extrude_preview: None,
             press_pull_picked: false,

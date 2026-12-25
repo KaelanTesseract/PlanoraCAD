@@ -166,12 +166,19 @@ fn bad_values_are_a_clear_error() {
 /// zu verlieren.
 #[test]
 fn a_thread_step_refuses_to_save() {
-    use planora_feature::thread_library::ThreadStandard;
+    use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
     let mut d = Document::new();
     let body = cube(&mut d, "A", 0.0);
     let faces = vec![top(&d, body)];
-    let thread =
-        ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6g", false, true).unwrap();
+    let thread = ThreadSpec::from_library(
+        &ThreadLibrary::default(),
+        ThreadStandard::IsoMetric,
+        "M10x1.5",
+        "6g",
+        false,
+        true,
+    )
+    .unwrap();
     let kind = FeatureKind::Thread(Box::new(ThreadFeature {
         picks: vec![FacePick { body, faces }],
         thread,

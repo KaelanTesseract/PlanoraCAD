@@ -18,11 +18,11 @@ use crate::extrude_dialog::Num;
 use crate::formula_field::value_field_text;
 use crate::hole_state::{
     clearance_nominal, default_class, propose, propose_for_hole, size_of, thread_classes,
-    thread_designations, thread_sizes,
+    thread_designations, thread_sizes, thread_standards,
 };
 use crate::msg::Msg;
 use planora_feature::clearance::{ClearanceStandard, Fastener, Fit, clearance, clearance_sizes};
-use planora_feature::thread_library::{TaperDims, ThreadStandard, standards};
+use planora_feature::thread_library::{TaperDims, ThreadLibrary, ThreadStandard};
 use planora_feature::{FieldKey, HoleTap, MAX_COORD_MM, ParamScope, ParamUnit, ThreadSpec};
 use planora_i18n::{DisplayUnit, current_unit};
 use std::sync::{Arc, Mutex};
@@ -182,6 +182,8 @@ struct ClearanceKept {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ThreadChoice {
+    /// Die Bibliothek beim Öffnen des Fensters ([`crate::state::AppState::thread_library`]).
+    library: Arc<ThreadLibrary>,
     pub(crate) standard: ThreadStandard,
     pub(crate) designation: String,
     pub(crate) class: String,
@@ -196,6 +198,8 @@ pub(crate) struct ThreadChoice {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TaperChoice {
+    /// Wie [`ThreadChoice::library`].
+    library: Arc<ThreadLibrary>,
     pub(crate) standard: ThreadStandard,
     pub(crate) designation: String,
     /// Wie [`ThreadChoice::stored`].
@@ -205,8 +209,8 @@ pub(crate) struct TaperChoice {
 }
 
 /// Größe zur Bezeichnung; eine unbekannte Bezeichnung steht selbst da.
-fn size_text(s: ThreadStandard, designation: &str) -> String {
-    size_of(s, designation).map_or_else(|| designation.to_string(), |z| z.label.to_string())
+fn size_text(lib: &ThreadLibrary, s: ThreadStandard, designation: &str) -> String {
+    size_of(lib, s, designation).map_or_else(|| designation.to_string(), |(label, _)| label)
 }
 
 /// Die Einträge der Bibliothek; ein gespeicherter, den sie nicht hat, steht davor.
@@ -219,36 +223,48 @@ fn strings(list: Vec<&'static str>) -> Vec<String> {
     list.into_iter().map(str::to_string).collect()
 }
 
-/// Normen des Gewindetyps, dazu eine gespeicherte der anderen Art.
-fn standard_list(tapered: bool, stored: Option<ThreadStandard>) -> Vec<ThreadStandard> {
-    let mut list = standards(tapered).to_vec();
-    list.extend(stored.filter(|s| !standards(tapered).contains(s)));
+/// Normen des Gewindetyps, dazu eine gespeicherte, die er sonst nicht hat.
+fn standard_list(
+    lib: &ThreadLibrary,
+    tapered: bool,
+    stored: Option<ThreadStandard>,
+) -> Vec<ThreadStandard> {
+    let mut list = thread_standards(lib, tapered);
+    if let Some(s) = stored.filter(|s| !list.contains(s)) {
+        list.push(s);
+    }
     list
 }
 
 /// Größen einer Norm, dazu die der gespeicherten Bezeichnung `stored`.
-fn size_list(s: ThreadStandard, tapered: bool, stored: Option<&str>) -> Vec<String> {
-    let known = if standards(tapered).contains(&s) {
-        strings(thread_sizes(s))
+fn size_list(
+    lib: &ThreadLibrary,
+    s: ThreadStandard,
+    tapered: bool,
+    stored: Option<&str>,
+) -> Vec<String> {
+    let known = if thread_standards(lib, tapered).contains(&s) {
+        thread_sizes(lib, s)
     } else {
         Vec::new()
     };
-    with_stored(stored.map(|d| size_text(s, d)), known)
+    with_stored(stored.map(|d| size_text(lib, s, d)), known)
 }
 
 /// Bezeichnungen der Größe `size`, dazu die gespeicherte, wenn sie zu ihr gehört.
 fn designation_list(
+    lib: &ThreadLibrary,
     s: ThreadStandard,
     tapered: bool,
     size: &str,
     stored: Option<&str>,
 ) -> Vec<String> {
-    let known = if standards(tapered).contains(&s) {
-        thread_designations(s, size)
+    let known = if thread_standards(lib, tapered).contains(&s) {
+        thread_designations(lib, s, size)
     } else {
         Vec::new()
     };
-    let stored = stored.filter(|d| size_text(s, d) == size);
+    let stored = stored.filter(|d| size_text(lib, s, d) == size);
     with_stored(stored.map(str::to_string), known)
 }
 
@@ -257,7 +273,7 @@ impl ThreadChoice {
     /// Gewindetyp nicht gibt, weicht der ersten. Ohne Vorschlag bleibt die Wahl.
     fn propose(&mut self, diameter: f64) {
         self.kept.clear();
-        if !standards(false).contains(&self.standard) {
+        if !thread_standards(&self.library, false).contains(&self.standard) {
             self.standard = ThreadStandard::IsoMetric;
         }
         self.propose_here(diameter);
@@ -266,18 +282,18 @@ impl ThreadChoice {
     /// Wie [`ThreadChoice::propose`], aber nach dem Kerndurchmesser.
     fn propose_core(&mut self, diameter: f64) {
         self.kept.clear();
-        if !standards(false).contains(&self.standard) {
+        if !thread_standards(&self.library, false).contains(&self.standard) {
             self.standard = ThreadStandard::IsoMetric;
         }
         // Nur ein Schritt: Eine Größe dazwischen könnte die gewählte Klasse nicht kennen.
-        match propose_for_hole(self.standard, diameter) {
+        match propose_for_hole(&self.library, self.standard, diameter) {
             Some((_, d)) => self.set_designation(d),
             None => self.propose_here(diameter),
         }
     }
 
     fn propose_here(&mut self, diameter: f64) {
-        if let Some((_, d)) = propose(self.standard, diameter) {
+        if let Some((_, d)) = propose(&self.library, self.standard, diameter) {
             self.set_designation(d);
         }
     }
@@ -290,10 +306,10 @@ impl ThreadChoice {
     /// Wählt die Bezeichnung; die Klasse bleibt, wenn es sie dort gibt. Sonst gilt die
     /// gespeicherte bzw. die übliche.
     pub(crate) fn set_designation(&mut self, d: String) {
-        if !thread_classes(self.standard, &d).contains(&self.class.as_str()) {
+        if !thread_classes(&self.library, self.standard, &d).contains(&self.class) {
             let stored = self.stored_here().filter(|t| t.designation == d);
             let stored = stored.map(|t| t.class.clone());
-            if let Some(c) = stored.or_else(|| default_class(self.standard, &d)) {
+            if let Some(c) = stored.or_else(|| default_class(&self.library, self.standard, &d)) {
                 self.class = c;
             }
         }
@@ -303,8 +319,10 @@ impl ThreadChoice {
     /// Wählt die Größe mit ihrem Regelgewinde.
     pub(crate) fn set_size(&mut self, size: &str) {
         let stored = self.stored_here().map(|t| t.designation.as_str());
-        let list = match thread_designations(self.standard, size) {
-            known if known.is_empty() => designation_list(self.standard, false, size, stored),
+        let list = match thread_designations(&self.library, self.standard, size) {
+            known if known.is_empty() => {
+                designation_list(&self.library, self.standard, false, size, stored)
+            }
             known => known,
         };
         if let Some(d) = list.into_iter().next() {
@@ -323,7 +341,7 @@ impl ThreadChoice {
         self.standard = s;
         if let Some(i) = self.kept.iter().position(|k| k.0 == s) {
             (_, self.designation, self.class) = self.kept.remove(i);
-        } else if standards(false).contains(&s) {
+        } else if thread_standards(&self.library, false).contains(&s) {
             self.propose_here(nominal);
         } else if let Some(t) = self.stored_here().cloned() {
             (self.designation, self.class) = (t.designation, t.class);
@@ -331,21 +349,25 @@ impl ThreadChoice {
     }
 
     pub(crate) fn standard_list(&self) -> Vec<ThreadStandard> {
-        standard_list(false, self.stored.as_ref().map(|t| t.standard))
+        standard_list(
+            &self.library,
+            false,
+            self.stored.as_ref().map(|t| t.standard),
+        )
     }
 
     pub(crate) fn size(&self) -> String {
-        size_text(self.standard, &self.designation)
+        size_text(&self.library, self.standard, &self.designation)
     }
 
     pub(crate) fn size_list(&self) -> Vec<String> {
         let stored = self.stored_here().map(|t| t.designation.as_str());
-        size_list(self.standard, false, stored)
+        size_list(&self.library, self.standard, false, stored)
     }
 
     pub(crate) fn designation_list(&self) -> Vec<String> {
         let stored = self.stored_here().map(|t| t.designation.as_str());
-        designation_list(self.standard, false, &self.size(), stored)
+        designation_list(&self.library, self.standard, false, &self.size(), stored)
     }
 
     pub(crate) fn class_list(&self) -> Vec<String> {
@@ -353,14 +375,17 @@ impl ThreadChoice {
         let stored = stored.filter(|t| t.designation == self.designation);
         with_stored(
             stored.map(|t| t.class.clone()),
-            strings(thread_classes(self.standard, &self.designation)),
+            thread_classes(&self.library, self.standard, &self.designation),
         )
     }
 
     /// Nenndurchmesser der Wahl.
     fn nominal(&self) -> f64 {
-        match (size_of(self.standard, &self.designation), &self.stored) {
-            (Some(z), _) => z.nominal,
+        match (
+            size_of(&self.library, self.standard, &self.designation),
+            &self.stored,
+        ) {
+            (Some((_, nominal)), _) => nominal,
             (None, Some(t)) => t.dims.major,
             (None, None) => DEFAULT_DIAMETER,
         }
@@ -376,6 +401,7 @@ impl ThreadChoice {
             });
         }
         ThreadSpec::from_library(
+            &self.library,
             self.standard,
             &self.designation,
             &self.class,
@@ -390,7 +416,7 @@ impl TaperChoice {
     /// Wie [`ThreadChoice::propose`].
     fn propose(&mut self, diameter: f64) {
         self.kept.clear();
-        if !standards(true).contains(&self.standard) {
+        if !thread_standards(&self.library, true).contains(&self.standard) {
             self.standard = ThreadStandard::Npt;
         }
         self.propose_here(diameter);
@@ -399,13 +425,13 @@ impl TaperChoice {
     /// Wie [`ThreadChoice::propose_core`], hier zählt der Kernlochdurchmesser.
     fn propose_core(&mut self, diameter: f64) {
         self.propose(diameter);
-        if let Some((_, d)) = propose_for_hole(self.standard, diameter) {
+        if let Some((_, d)) = propose_for_hole(&self.library, self.standard, diameter) {
             self.designation = d;
         }
     }
 
     fn propose_here(&mut self, diameter: f64) {
-        if let Some((_, d)) = propose(self.standard, diameter) {
+        if let Some((_, d)) = propose(&self.library, self.standard, diameter) {
             self.designation = d;
         }
     }
@@ -418,7 +444,7 @@ impl TaperChoice {
 
     pub(crate) fn set_size(&mut self, size: &str) {
         let stored = self.stored_here().map(|(d, _)| d);
-        let list = designation_list(self.standard, true, size, stored);
+        let list = designation_list(&self.library, self.standard, true, size, stored);
         if let Some(d) = list.into_iter().next() {
             self.designation = d;
         }
@@ -434,7 +460,7 @@ impl TaperChoice {
         self.standard = s;
         if let Some(i) = self.kept.iter().position(|k| k.0 == s) {
             self.designation = self.kept.remove(i).1;
-        } else if standards(true).contains(&s) {
+        } else if thread_standards(&self.library, true).contains(&s) {
             self.propose_here(nominal);
         } else if let Some((d, _)) = self.stored_here() {
             self.designation = d.to_string();
@@ -442,20 +468,28 @@ impl TaperChoice {
     }
 
     pub(crate) fn standard_list(&self) -> Vec<ThreadStandard> {
-        standard_list(true, self.stored.as_ref().map(|t| t.0))
+        standard_list(&self.library, true, self.stored.as_ref().map(|t| t.0))
     }
 
     pub(crate) fn size(&self) -> String {
-        size_text(self.standard, &self.designation)
+        size_text(&self.library, self.standard, &self.designation)
     }
 
     pub(crate) fn size_list(&self) -> Vec<String> {
-        size_list(self.standard, true, self.stored_here().map(|(d, _)| d))
+        size_list(
+            &self.library,
+            self.standard,
+            true,
+            self.stored_here().map(|(d, _)| d),
+        )
     }
 
     fn nominal(&self) -> f64 {
-        match (size_of(self.standard, &self.designation), &self.stored) {
-            (Some(z), _) => z.nominal,
+        match (
+            size_of(&self.library, self.standard, &self.designation),
+            &self.stored,
+        ) {
+            (Some((_, nominal)), _) => nominal,
             (None, Some((_, _, dims))) => dims.drill,
             (None, None) => DEFAULT_DIAMETER,
         }
@@ -558,12 +592,13 @@ pub struct HoleValues {
 
 impl HoleValues {
     /// Startwerte; Tiefe und Durchmesser beginnen beide mit `size`.
-    pub(crate) fn new(scope: &ParamScope, size: f64) -> HoleValues {
+    pub(crate) fn new(scope: &ParamScope, size: f64, library: &Arc<ThreadLibrary>) -> HoleValues {
         let num = |key, v| Num::new(key, v, None, scope);
         let sink = sink_start(size);
         let sink_depth = sink_depth_start(size);
         let thread_length = DEFAULT_THREAD_LENGTH.min(size);
         let mut thread = ThreadChoice {
+            library: library.clone(),
             standard: ThreadStandard::IsoMetric,
             designation: String::new(),
             class: String::new(),
@@ -574,6 +609,7 @@ impl HoleValues {
         };
         thread.propose_core(size);
         let mut taper = TaperChoice {
+            library: library.clone(),
             standard: ThreadStandard::Npt,
             designation: String::new(),
             stored: None,
@@ -635,7 +671,9 @@ impl HoleValues {
     }
 
     /// Dieselben Werte für ein neues Fenster: Zahlen statt Formeln, kein Ziel.
-    pub(crate) fn reused(mut self, scope: &ParamScope) -> HoleValues {
+    pub(crate) fn reused(mut self, scope: &ParamScope, library: &Arc<ThreadLibrary>) -> HoleValues {
+        self.thread.library = library.clone();
+        self.taper.library = library.clone();
         for n in self.numbers_mut() {
             n.set_value(n.value, scope);
         }
@@ -1268,7 +1306,7 @@ mod tests {
     #[test]
     fn each_screw_standard_keeps_its_size() {
         let scope = ParamScope::default();
-        let mut v = HoleValues::new(&scope, DEFAULT_DIAMETER);
+        let mut v = HoleValues::new(&scope, DEFAULT_DIAMETER, &Default::default());
         v.set_tap(HoleTapKind::Clearance, &scope);
         v.set_clearance(screw(Fastener::SocketHead, "M8", Fit::Close), &scope);
         assert_eq!((v.clear_diameter.value, v.bore_diameter.value), (8.4, 15.0));
@@ -1289,7 +1327,7 @@ mod tests {
     #[test]
     fn head_and_fit_of_an_unknown_screw_keep_the_sizes() {
         let scope = ParamScope::default();
-        let mut v = HoleValues::new(&scope, DEFAULT_DIAMETER);
+        let mut v = HoleValues::new(&scope, DEFAULT_DIAMETER, &Default::default());
         v.tap = HoleTapKind::Clearance;
         v.shape = HoleShapeKind::Counterbore;
         v.clear_diameter.set_value(8.2, &scope);
@@ -1320,7 +1358,7 @@ mod tests {
     fn stale_changes_are_kept_once() {
         use HoleTapKind::*;
         let scope = ParamScope::default();
-        let mut v = HoleValues::new(&scope, DEFAULT_DIAMETER);
+        let mut v = HoleValues::new(&scope, DEFAULT_DIAMETER, &Default::default());
         for i in 0..20 {
             let d = 6.0 + f64::from(i);
             v.diameter.set_value(d, &scope);
@@ -1340,7 +1378,7 @@ mod tests {
     fn sink_sizes_survive_a_clearance_hole() {
         use HoleTapKind::*;
         let scope = ParamScope::default();
-        let mut v = HoleValues::new(&scope, DEFAULT_DIAMETER);
+        let mut v = HoleValues::new(&scope, DEFAULT_DIAMETER, &Default::default());
         v.shape = HoleShapeKind::Counterbore;
         let own = Num::new(FieldKey::SenkDurchmesser, 25.0, Some("20+5".into()), &scope);
         v.bore_diameter = own.clone();

@@ -6,7 +6,7 @@ use crate::operation_ui::OpChoice;
 use crate::state::{AppState, EditOutcome, SketchRequest};
 use planora_drawing::BodyKey;
 use planora_feature::clearance::ClearanceStandard;
-use planora_feature::thread_library::{self, ThreadSize, ThreadStandard};
+use planora_feature::thread_library::{self, ThreadLibrary, ThreadStandard};
 use planora_feature::{
     BodyOp, BodyRef, Document, FeatureError, FeatureId, FeatureKind, FeatureStatus, FieldKey,
     Formulas, HoleFeature, Isolation, Participants, checked_participants, extrude_touched_bodies,
@@ -279,62 +279,68 @@ fn error_label(h: &HoleFeature, error: &str) -> Option<String> {
 
 // ---- Gewindebibliothek ----------------------------------------------------------------------
 
+/// Gewindenormen für zylindrische oder kegelige Bohrungen; eigene Gewinde nur, wenn es dort
+/// Innengewinde gibt.
+pub fn thread_standards(lib: &ThreadLibrary, tapered: bool) -> Vec<ThreadStandard> {
+    let mut list = lib.standards(tapered);
+    list.retain(|s| *s != ThreadStandard::Custom || !lib.classes(*s, true).is_empty());
+    list
+}
+
 /// Innengewinde-Klassen von `designation`, für die es Maße gibt (die Bibliothek nennt je Familie
 /// alle Klassen, 1B gilt aber nicht für jede Bezeichnung).
-pub fn thread_classes(s: ThreadStandard, designation: &str) -> Vec<&'static str> {
-    thread_library::classes(s, true)
-        .iter()
-        .copied()
-        .filter(|c| thread_library::dims(s, designation, c, true).is_some())
-        .collect()
+pub fn thread_classes(lib: &ThreadLibrary, s: ThreadStandard, designation: &str) -> Vec<String> {
+    let mut list = lib.classes(s, true);
+    list.retain(|c| lib.dims(s, designation, c, true).is_some());
+    list
 }
 
 /// Übliche Klasse: 6H bzw. 2B, sonst die erste mit Maßen; `None` bei unbekannter Bezeichnung.
-pub fn default_class(s: ThreadStandard, designation: &str) -> Option<String> {
-    let classes = thread_classes(s, designation);
-    let usual = classes.iter().find(|c| matches!(**c, "6H" | "2B"));
-    usual.or(classes.first()).map(|c| c.to_string())
+pub fn default_class(lib: &ThreadLibrary, s: ThreadStandard, designation: &str) -> Option<String> {
+    let classes = thread_classes(lib, s, designation);
+    let usual = classes.iter().find(|c| matches!(c.as_str(), "6H" | "2B"));
+    usual.or(classes.first()).cloned()
 }
 
 /// Bezeichnungen der Größe, für die es Maße gibt.
-pub fn thread_designations(s: ThreadStandard, size: &str) -> Vec<String> {
-    let mut list = thread_library::designations(s, size);
-    list.retain(|d| thread_library::taper_dims(s, d).is_some() || default_class(s, d).is_some());
+pub fn thread_designations(lib: &ThreadLibrary, s: ThreadStandard, size: &str) -> Vec<String> {
+    let mut list = lib.designations(s, size);
+    list.retain(|d| {
+        thread_library::taper_dims(s, d).is_some() || default_class(lib, s, d).is_some()
+    });
     list
 }
 
 /// Größen mit mindestens einer brauchbaren Bezeichnung.
-pub fn thread_sizes(s: ThreadStandard) -> Vec<&'static str> {
-    usable_sizes(s).map(|z| z.label).collect()
+pub fn thread_sizes(lib: &ThreadLibrary, s: ThreadStandard) -> Vec<String> {
+    usable_sizes(lib, s).map(|(label, _)| label).collect()
 }
 
-fn usable_sizes(s: ThreadStandard) -> impl Iterator<Item = &'static ThreadSize> {
-    thread_library::sizes(s)
-        .iter()
-        .filter(move |z| !thread_designations(s, z.label).is_empty())
+fn usable_sizes(lib: &ThreadLibrary, s: ThreadStandard) -> impl Iterator<Item = (String, f64)> {
+    let list = lib.sizes(s).into_iter();
+    list.filter(move |(label, _)| !thread_designations(lib, s, label).is_empty())
 }
 
-/// Größe, zu der `designation` gehört; `None`, wenn die Bibliothek sie nicht kennt.
-pub fn size_of(s: ThreadStandard, designation: &str) -> Option<&'static ThreadSize> {
-    let holds = |z: &&ThreadSize| {
-        let list = thread_library::designations(s, z.label);
-        list.iter().any(|d| d == designation)
-    };
-    thread_library::sizes(s).iter().find(holds)
+/// Größe mit Nenndurchmesser, zu der `designation` gehört; `None`, wenn die Bibliothek sie nicht
+/// kennt.
+pub fn size_of(lib: &ThreadLibrary, s: ThreadStandard, designation: &str) -> Option<(String, f64)> {
+    let mut sizes = lib.sizes(s).into_iter();
+    sizes.find(|(label, _)| lib.designations(s, label).iter().any(|d| d == designation))
 }
 
 /// Größe und Bezeichnung (Regelgewinde), deren Nenndurchmesser `diameter` am nächsten liegt.
-pub fn propose(s: ThreadStandard, diameter: f64) -> Option<(&'static str, String)> {
-    let known = thread_library::suggest(s, diameter, true)
-        .and_then(|d| size_of(s, &d))
-        .map(|z| (z.label, thread_designations(s, z.label)))
-        .filter(|(_, list)| !list.is_empty());
-    let (label, list) = match known {
+pub fn propose(lib: &ThreadLibrary, s: ThreadStandard, diameter: f64) -> Option<(String, String)> {
+    let known = lib
+        .suggest(s, diameter, true)
+        .and_then(|d| size_of(lib, s, &d))
+        .map(|(label, _)| (thread_designations(lib, s, &label), label))
+        .filter(|(list, _)| !list.is_empty());
+    let (list, label) = match known {
         Some(k) => k,
         // Die nächste Größe hat keine Maße: die nächste brauchbare.
         None => {
-            let label = nearest(usable_sizes(s).map(|z| (z.label, z.nominal)), diameter)?;
-            (label, thread_designations(s, label))
+            let label = nearest(usable_sizes(lib, s), diameter)?;
+            (thread_designations(lib, s, &label), label)
         }
     };
     Some((label, list.into_iter().next()?))
@@ -342,9 +348,13 @@ pub fn propose(s: ThreadStandard, diameter: f64) -> Option<(&'static str, String
 
 /// Größe und Bezeichnung (Regelgewinde), deren Kernmaß `drill` am nächsten liegt: der Vorschlag der
 /// Bohrung beim Wechsel von „Einfach“ (wie Fusion).
-pub fn propose_for_hole(s: ThreadStandard, drill: f64) -> Option<(&'static str, String)> {
-    let designation = thread_library::suggest_for_hole(s, drill)?;
-    Some((size_of(s, &designation)?.label, designation))
+pub fn propose_for_hole(
+    lib: &ThreadLibrary,
+    s: ThreadStandard,
+    drill: f64,
+) -> Option<(String, String)> {
+    let designation = lib.suggest_for_hole(s, drill)?;
+    Some((size_of(lib, s, &designation)?.0, designation))
 }
 
 /// Nennmaß der Schraubengröße (mm); `None`, wenn die Bibliothek sie nicht kennt.
@@ -358,7 +368,7 @@ pub fn clearance_nominal(s: ClearanceStandard, size: &str) -> Option<f64> {
 }
 
 /// Der Eintrag mit dem nächsten Maß; bei Gleichstand der erste, `None` ohne brauchbares Maß.
-fn nearest(list: impl Iterator<Item = (&'static str, f64)>, diameter: f64) -> Option<&'static str> {
+fn nearest(list: impl Iterator<Item = (String, f64)>, diameter: f64) -> Option<String> {
     if !(diameter.is_finite() && diameter > 0.0) {
         return None;
     }

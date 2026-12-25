@@ -3,7 +3,7 @@
 
 use planora_feature::clearance::{ClearanceStandard, Fastener, Fit};
 use planora_feature::planes::PlaneBase;
-use planora_feature::thread_library::ThreadStandard;
+use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::*;
 use planora_i18n::{english, german, with_lang};
 use planora_kernel::Solid;
@@ -94,8 +94,15 @@ fn keys(h: &HoleFeature) -> Vec<FieldKey> {
 
 fn gewinde(range: Option<ThreadRange>) -> HoleTap {
     HoleTap::Tapped {
-        thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true, true)
-            .unwrap(),
+        thread: ThreadSpec::from_library(
+            &ThreadLibrary::default(),
+            ThreadStandard::IsoMetric,
+            "M10x1.5",
+            "6H",
+            true,
+            true,
+        )
+        .unwrap(),
         range,
     }
 }

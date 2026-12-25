@@ -4,7 +4,7 @@
 use planora_app::state::AppState;
 use planora_app::{icons, properties, undo_labels};
 use planora_feature::planes::PlaneBase;
-use planora_feature::thread_library::ThreadStandard;
+use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::{
     FacePick, FaceRef, FeatureKind, FeatureStatus, OffsetFacesSpec, ReplaceFacesSpec, ReplaceWith,
     StandardPlane, ThreadEnd, ThreadFeature, ThreadPart, ThreadSpec,
@@ -108,6 +108,7 @@ fn a_thread_shows_its_values() {
                 faces: vec![face.clone()],
             }],
             thread: ThreadSpec::from_library(
+                &ThreadLibrary::default(),
                 ThreadStandard::IsoMetric,
                 "M10x1.5",
                 "6g",

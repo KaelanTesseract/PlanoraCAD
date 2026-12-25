@@ -1,7 +1,7 @@
 //! Schritt „Gewinde“ (TP 11 Etappe 2) an Zylinderflächen. Sollwerte: Messung in Fusion vom
 //! 25.12.2026 (Entwurf §3). Bolzen stehen auf z = 0, ihre Achse ist z.
 
-use planora_feature::thread_library::ThreadStandard;
+use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::*;
 use planora_i18n::t;
 use planora_kernel::{BoolOp, Curve, Face, Id, Solid, Surface};
@@ -111,6 +111,7 @@ fn pick(d: &Document, body: BodyRef, wanted: impl Fn(&Face) -> bool) -> FacePick
 
 fn spec(designation: &str, class: &str, internal: bool) -> ThreadSpec {
     ThreadSpec::from_library(
+        &ThreadLibrary::default(),
         ThreadStandard::IsoMetric,
         designation,
         class,

@@ -42,6 +42,8 @@ mod cosmetic_threads;
 mod cross_hole_sketch;
 #[path = "curvature_analysis.rs"]
 mod curvature_analysis;
+#[path = "custom_threads.rs"]
+mod custom_threads;
 #[path = "dimensions.rs"]
 mod dimensions;
 #[path = "draft_access_model.rs"]

@@ -7,7 +7,7 @@ use planora_app::hole_state::*;
 use planora_app::state::*;
 use planora_app::workspace::*;
 use planora_feature::planes::PlaneBase;
-use planora_feature::thread_library::{self, ThreadStandard};
+use planora_feature::thread_library::{self, ThreadLibrary, ThreadStandard};
 use planora_feature::*;
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3, Tolerance};
@@ -157,8 +157,15 @@ fn errors_name_their_field() {
     let q = quader(&mut s);
     let grund = bohrung(&s, q).feature;
     let gewinde = |length, offset| HoleTap::Tapped {
-        thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true, true)
-            .unwrap(),
+        thread: ThreadSpec::from_library(
+            &ThreadLibrary::default(),
+            ThreadStandard::IsoMetric,
+            "M10x1.5",
+            "6H",
+            true,
+            true,
+        )
+        .unwrap(),
         range: Some(ThreadRange { length, offset }),
     };
     let faelle: Vec<(FieldKey, HoleFeature)> = vec![
@@ -260,18 +267,19 @@ fn errors_name_their_field() {
 #[test]
 fn thread_lists_hold_only_entries_with_dimensions() {
     use ThreadStandard::*;
+    let lib = ThreadLibrary::default();
     for s in [IsoMetric, Unified, PipeParallel, Npt, RcTaper] {
-        assert!(!thread_sizes(s).is_empty(), "{s:?}");
-        for size in thread_sizes(s) {
-            let list = thread_designations(s, size);
+        assert!(!thread_sizes(&lib, s).is_empty(), "{s:?}");
+        for size in thread_sizes(&lib, s) {
+            let list = thread_designations(&lib, s, &size);
             assert!(!list.is_empty(), "{s:?} {size}");
             for d in list {
-                assert_eq!(size_of(s, &d).map(|z| z.label), Some(size), "{d}");
+                assert_eq!(size_of(&lib, s, &d).map(|z| z.0), Some(size.clone()), "{d}");
                 if matches!(s, Npt | RcTaper) {
                     assert!(thread_library::taper_dims(s, &d).is_some());
                     continue;
                 }
-                let classes = thread_classes(s, &d);
+                let classes = thread_classes(&lib, s, &d);
                 assert!(!classes.is_empty(), "{d}");
                 for c in &classes {
                     assert!(
@@ -279,36 +287,46 @@ fn thread_lists_hold_only_entries_with_dimensions() {
                         "{d} {c:?} hat keine Maße"
                     );
                 }
-                assert!(classes.contains(&default_class(s, &d).unwrap().as_str()));
+                assert!(classes.contains(&default_class(&lib, s, &d).unwrap()));
             }
         }
     }
-    assert_eq!(default_class(IsoMetric, "M10x1.5").as_deref(), Some("6H"));
-    assert_eq!(default_class(Unified, "1/4-20 UNC").as_deref(), Some("2B"));
-    assert_eq!(thread_classes(Unified, "1/4-20 UNC"), ["1B", "2B", "3B"]);
+    assert_eq!(
+        default_class(&lib, IsoMetric, "M10x1.5").as_deref(),
+        Some("6H")
+    );
+    assert_eq!(
+        default_class(&lib, Unified, "1/4-20 UNC").as_deref(),
+        Some("2B")
+    );
+    assert_eq!(
+        thread_classes(&lib, Unified, "1/4-20 UNC"),
+        ["1B", "2B", "3B"]
+    );
     // UNEF kennt 1B nicht, G hat innen nur die Klasse ohne Namen.
-    let unef = thread_designations(Unified, "1/4").pop().unwrap();
-    assert_eq!(thread_classes(Unified, &unef), ["2B", "3B"], "{unef}");
-    let g = &thread_designations(PipeParallel, thread_sizes(PipeParallel)[0])[0];
-    assert_eq!(thread_classes(PipeParallel, g), [""]);
-    assert_eq!(default_class(IsoMetric, "M7,3 von Hand"), None);
+    let unef = thread_designations(&lib, Unified, "1/4").pop().unwrap();
+    assert_eq!(thread_classes(&lib, Unified, &unef), ["2B", "3B"], "{unef}");
+    let g = &thread_designations(&lib, PipeParallel, &thread_sizes(&lib, PipeParallel)[0])[0];
+    assert_eq!(thread_classes(&lib, PipeParallel, g), [""]);
+    assert_eq!(default_class(&lib, IsoMetric, "M7,3 von Hand"), None);
 }
 
 /// Vorschlag wie Fusion: In der Bohrung zählt der Kerndurchmesser, sonst (etwa beim Wechsel der
 /// Norm) der Nenndurchmesser.
 #[test]
 fn size_proposal_uses_the_core_or_the_nominal_diameter() {
-    let some = |size, d: &str| Some((size, d.to_string()));
-    let iso = |d| propose(ThreadStandard::IsoMetric, d);
+    let some = |size: &str, d: &str| Some((size.to_string(), d.to_string()));
+    let lib = ThreadLibrary::default();
+    let iso = |d| propose(&lib, ThreadStandard::IsoMetric, d);
     assert_eq!(iso(8.5), some("M8", "M8x1.25"));
     for d in [9.9, 10.0, 10.3] {
         assert_eq!(iso(d), some("M10", "M10x1.5"));
     }
-    let hole = |d| propose_for_hole(ThreadStandard::IsoMetric, d);
+    let hole = |d| propose_for_hole(&lib, ThreadStandard::IsoMetric, d);
     assert_eq!(hole(8.5), some("M10", "M10x1.5"));
     assert_eq!(hole(10.0), some("M12", "M12x1.75"));
     assert_eq!(hole(20.0), some("M22", "M22x2.5"));
     assert_eq!(hole(f64::NAN), None);
-    assert!(propose(ThreadStandard::Npt, 10.0).is_some());
-    assert!(propose_for_hole(ThreadStandard::Npt, 10.0).is_some());
+    assert!(propose(&lib, ThreadStandard::Npt, 10.0).is_some());
+    assert!(propose_for_hole(&lib, ThreadStandard::Npt, 10.0).is_some());
 }

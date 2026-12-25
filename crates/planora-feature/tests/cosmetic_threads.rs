@@ -1,7 +1,7 @@
 //! Kosmetische Gewinde (TP 11): keine Linie an einer Wand, deren Radius sich geändert hat. Der
 //! Quader ist 60×60×40 mit einer Ecke im Ursprung, gebohrt wird mittig von oben.
 
-use planora_feature::thread_library::ThreadStandard;
+use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::*;
 use planora_kernel::{BoolOp, Surface};
 use planora_math::{DVec3, Frame, Tolerance};
@@ -70,8 +70,15 @@ fn drill(d: &mut Document, q: BodyRef, tap: HoleTap, extent: HoleExtent) -> Body
 
 fn m10() -> HoleTap {
     HoleTap::Tapped {
-        thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true, false)
-            .unwrap(),
+        thread: ThreadSpec::from_library(
+            &ThreadLibrary::default(),
+            ThreadStandard::IsoMetric,
+            "M10x1.5",
+            "6H",
+            true,
+            false,
+        )
+        .unwrap(),
         range: None,
     }
 }
