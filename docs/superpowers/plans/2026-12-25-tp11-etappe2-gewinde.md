@@ -190,7 +190,9 @@ Bestehende Aufrufe von `from_library` (Bohrung) übergeben `internal = true`.
 | `the_shaft_may_outgrow_its_head` | Kopf Ø 20 × 10, Schaft Ø 10 × 30, M24x3 6g → V 16448,235 (±0,05), Schaft Ø 23,7645 |
 | `half_a_cylinder_works` | Quaderhälfte mit halbem Loch Ø 9, 6H → Ø 8,526 |
 | `zero_length_resizes_without_a_line` | Länge 0, Versatz 0 → Ø 9,850, keine Linie; negative Länge oder negativer Versatz → Fehler |
-| `a_fillet_on_the_wall_is_refused` | Rundungsfläche gewählt → Fehler mit Grund, kein Absturz |
+| `a_tangent_fillet_is_threaded` | Quader 20 × 20 × 30 mit Rundung R 5, Rundung gewählt, 6g → Ø 9,85, V 11754,010 (±0,01) |
+| `slots_take_their_flats_along` | Langloch 25 × 9 in 40 × 30 × 30, ein Ende oder beide, 6H → V 30194,739; Langbolzen 26 × 10 × 30, 6g → V 7014,039 (±0,01) |
+| `the_length_must_fit_every_picked_face` | Stufen Ø 12 × 10 und Ø 10 × 20: Länge 5 → 1 Linie z 0 bis 5, Ø 9,85; Länge 15 → Fehler `thread-error-length` |
 | `a_later_thread_wins` | M10x1,5, dann M8x1,25 → Ø 7,866, 1 Linie, die des späteren |
 | `both_ends_can_carry_a_thread` | zwei Teilgewinde M10x1,5, `Low` und `High`, je 10 lang → 2 Linien, z 0 bis 10 und 20 bis 30 |
 | `the_line_ends_at_a_later_cut` | Bolzen später bei z = 20 abgeschnitten → Linie endet bei 20 |

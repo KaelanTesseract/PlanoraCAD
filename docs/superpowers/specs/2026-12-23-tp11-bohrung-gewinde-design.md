@@ -84,6 +84,13 @@ hier eingearbeitet. Was danach noch ungemessen ist, steht als „nicht gemessen�
 - Länge plus Versatz genau gleich der Fläche geht, darüber ist ein Fehler. Wird der Bolzen später zu kurz,
   steht der Fehler am Schritt und der Zylinder behält Ø 10; wird er wieder länger, ist alles heil.
 - Länge 0 geht: Der Zylinder ändert sich, ohne Gewindelinie. Negative Länge und negativer Versatz: Fehler.
+- **Glatt anschließende Nachbarn wandern mit, nichts wird abgelehnt.** Langloch 25 × 9 in 40 × 30 × 30, nur ein Ende
+  gewählt, 6H → beide Enden Ø 8,526, Ebenen rücken nach, V 30194,739 (mit beiden Enden gewählt gleich). Langbolzen
+  26 × 10 × 30, ein Ende, 6g → 25,85 × 9,85, V 7014,039. Rundung R 5 an einer Kante eines Quaders 20 × 20 × 30, 6g →
+  Ø 9,85, die beiden anschließenden Seiten rücken nach (19,925 × 19,925), V 11754,010.
+- **Gestufter Bolzen** (Ø 12 × 10, darauf Ø 10 × 20), beide Flächen, M10: verschmilzt zu einem Zylinder Ø 9,85 × 30 mit
+  einer Linie. Teillänge 5 ab `Low` → eine Linie z 0 bis 5. Teillänge 15 → Fehler: Länge plus Versatz muss auf
+  **jede gewählte Fläche des Körpers vor dem Schritt** passen (hier 10).
 - Nicht gemessen: welches Ende bei Teillänge die Vorgabe ist (nur im Fenster zu sehen).
 
 **Dialoge (Vorgaben)**
