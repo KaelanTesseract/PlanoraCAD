@@ -1732,7 +1732,15 @@ fn unknown_screws_hand_on_the_diameter() {
     assert_eq!(rig.feature().diameter, 8.2);
     rig.with(iso("M8"));
     assert_eq!(rig.feature().diameter, 9.0);
-    rig.choose("M8", "M8 Werk");
+    // Die Liste klappt bei M8 auf, die eigene Schraube steht ganz oben.
+    rig.click_text("M8");
+    let at = rig.rect_of("M7").center();
+    rig.frame(vec![Event::PointerMoved(at)]);
+    for _ in 0..40 {
+        rig.frame(vec![common::wheel_event(60.0)]);
+    }
+    rig.click_text("M8 Werk");
+    rig.settle();
     assert_eq!(choice(&mut rig), "M8 Werk");
     assert_eq!(rig.feature().diameter, 8.2);
 }

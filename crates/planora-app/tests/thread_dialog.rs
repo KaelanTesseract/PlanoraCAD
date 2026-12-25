@@ -5,7 +5,7 @@
 mod common;
 
 use common::window_rig::*;
-use egui::Key;
+use egui::{Event, Key};
 use planora_app::app;
 use planora_app::browser;
 use planora_app::commands;
@@ -397,6 +397,27 @@ fn changing_the_standard_keeps_the_diameter_choice() {
     assert_eq!(rig.thread_name(), names("3/8-16 UNC", "2A"));
     rig.ok();
     assert_eq!(rig.step().1.thread.standard, ThreadStandard::Unified);
+}
+
+/// Die lange Größenliste klappt bei der gewählten Größe auf, nicht bei M1. Danach rollt sie frei.
+#[test]
+fn the_size_list_opens_at_the_chosen_size() {
+    let mut rig = bolt(10.0);
+    let entries = |seen: &[Seen], text: &str| seen.iter().filter(|s| s.text == text).count();
+    rig.click_text(TITLE, "M10");
+    let seen = rig.settle();
+    // Einmal im Feld, einmal in der Liste.
+    assert_eq!(entries(&seen, "M10"), 2, "{}", all(&seen));
+    assert!(has(&seen, "M9") && has(&seen, "M11") && !has(&seen, "M1"));
+
+    let list = label_of(&seen, "M9").center();
+    rig.frame(vec![Event::PointerMoved(list)]);
+    for _ in 0..40 {
+        rig.frame(vec![common::wheel_event(60.0)]);
+    }
+    let seen = rig.settle();
+    assert!(has(&seen, "M1"), "{}", all(&seen));
+    assert_eq!(entries(&seen, "M10"), 1);
 }
 
 /// Die Norm allein legt keine Größe fest: Die Fläche bestimmt sie noch.

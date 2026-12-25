@@ -174,6 +174,17 @@ pub struct Children {
     time: f64,
 }
 
+/// Mausrad um `dy` Punkte (negativ = nach unten blättern).
+pub fn wheel_event(dy: f32) -> egui::Event {
+    egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, dy),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
 #[allow(dead_code)]
 impl Screen {
     pub fn new(w: f32, h: f32) -> Screen {
@@ -476,16 +487,7 @@ impl Screen {
     /// Mausrad um `dy` Punkte (negativ = nach unten blättern) an der Stelle `at`.
     pub fn wheel(&mut self, at: egui::Pos2, dy: f32, f: &mut dyn FnMut(&egui::Context)) {
         self.frame(vec![egui::Event::PointerMoved(at)], f);
-        self.frame(
-            vec![egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0.0, dy),
-                phase: egui::TouchPhase::Move,
-                source: egui::MouseWheelSource::Unknown,
-                modifiers: egui::Modifiers::NONE,
-            }],
-            f,
-        );
+        self.frame(vec![wheel_event(dy)], f);
         self.settle(3, f);
     }
 

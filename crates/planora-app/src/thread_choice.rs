@@ -413,7 +413,8 @@ fn standard_text(s: ThreadStandard) -> String {
 }
 
 /// Auswahlliste aus Texten; `list` läuft nur, solange sie aufgeklappt ist. Der jetzige Text steht
-/// auch dann da, wenn er in der Liste fehlt. Liefert den neu gewählten.
+/// auch dann da, wenn er in der Liste fehlt. Beim Aufklappen ist der jetzige sichtbar. Liefert den
+/// neu gewählten.
 pub(crate) fn text_combo(
     ui: &mut egui::Ui,
     salt: impl std::hash::Hash + std::fmt::Debug,
@@ -424,13 +425,31 @@ pub(crate) fn text_combo(
     egui::ComboBox::from_id_salt(salt)
         .selected_text(current)
         .show_ui(ui, |ui| {
+            let opened = just_opened(ui);
             for text in list() {
-                if ui.selectable_label(text == current, &text).clicked() && text != current {
+                let r = ui.selectable_label(text == current, &text);
+                if opened && text == current {
+                    let at_once = egui::style::ScrollAnimation::none();
+                    r.scroll_to_me_animation(Some(egui::Align::Center), at_once);
+                }
+                if r.clicked() && text != current {
                     picked = Some(text);
                 }
             }
         });
     picked
+}
+
+/// Ob die Liste in `ui` im vorigen Bild noch zu war. Das Bild, in dem egui nur misst, zählt nicht:
+/// Was dort gerollt wird, geht verloren.
+fn just_opened(ui: &egui::Ui) -> bool {
+    let id = ui.scope_id().with("zuletzt-offen");
+    let now = ui.ctx().cumulative_frame_nr();
+    let last = ui.data(|d| d.get_temp::<u64>(id));
+    if !ui.is_sizing_pass() {
+        ui.data_mut(|d| d.insert_temp(id, now));
+    }
+    last.is_none_or(|n| n + 1 < now)
 }
 
 /// Zeilen „Größe“, „Bezeichnung“, „Klasse“ und „Richtung“ der Wahl `t`; `id` unterscheidet die
