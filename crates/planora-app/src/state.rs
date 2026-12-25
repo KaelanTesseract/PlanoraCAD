@@ -9653,6 +9653,7 @@ fn carried_bodies(doc: &Document) -> Vec<(BodyRef, BodyRef)> {
             FeatureKind::ScaleBodies(s) => s.bodies.clone(),
             FeatureKind::Boolean { target, .. } => vec![*target],
             FeatureKind::Shell(s) => s.bodies(),
+            FeatureKind::Hole(_) => doc.consumed_by(f.id),
             FeatureKind::OffsetFaces(OffsetFacesSpec { picks, .. })
             | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
                 picks.iter().map(|p| p.body).collect()

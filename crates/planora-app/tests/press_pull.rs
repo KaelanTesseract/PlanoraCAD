@@ -235,6 +235,124 @@ fn end_face_of_a_scaled_body_gets_a_new_offset() {
     assert!((top - 47.0).abs() < 1e-6, "{top}");
 }
 
+/// Ein späterer Schritt, der nicht gerechnet werden konnte, hat die Fläche nicht geändert: Q
+/// ändert weiter die Extrusion.
+#[test]
+fn a_failed_later_step_does_not_count() {
+    use planora_feature::points::{PointDef, PointFeature};
+    let (mut rig, id) = extruded(20.0);
+    let s = rig.st();
+    let def = PointDef::AtPoint(PointRef::Origin);
+    let point = s
+        .add_feature(None, FeatureKind::Point(PointFeature { def }))
+        .unwrap();
+    let kind = FeatureKind::ScaleBodies(BodyScale {
+        bodies: vec![whole(id)],
+        point: PointRef::Construction(point),
+        factors: ScaleFactors::Uniform(2.0),
+    });
+    let scale = s.add_feature(None, kind).unwrap();
+    s.document.set_suppressed(point, true).unwrap();
+    s.refresh();
+    let status = s.document.feature(scale).unwrap().status.clone();
+    assert!(
+        !matches!(status, FeatureStatus::Ok | FeatureStatus::Suppressed),
+        "{status:?}"
+    );
+    let top = face(s, 0, DVec3::Z);
+    select(&mut rig, 0, top);
+    rig.press(Key::Q);
+    assert_eq!(form(&mut rig).value(D), 20.0);
+}
+
+/// Mit einer Bohrung im Körper und einem Schritt dahinter entscheidet dasselbe wie ohne: Die
+/// Oberseite führt zur Extrusion, außer der Schritt hängt an ihr oder skaliert.
+#[test]
+fn a_hole_before_the_step_changes_nothing() {
+    use planora_app::hole_state::HoleSpec;
+    use planora_feature::{Formulas, HoleExtent, HoleFeature, HolePlacement, HolePoint};
+    use planora_feature::{HoleShape, HoleTap, Participants};
+    for (what, new_offset) in [
+        ("nur die Bohrung", false),
+        ("frei verschoben", false),
+        ("an der Oberseite ausgerichtet", true),
+        ("skaliert", true),
+    ] {
+        let (mut rig, id) = extruded(20.0);
+        let of = |s: &AppState, b: BodyRef, n: DVec3| {
+            let solid = s.document.body(b).unwrap();
+            planora_feature::FaceRef::from_face(solid, face(s, 0, n), &Tolerance::default())
+                .unwrap()
+        };
+        let side = of(rig.st(), whole(id), -DVec3::Y);
+        let spec = HoleSpec {
+            feature: HoleFeature {
+                placement: HolePlacement::AtPoint {
+                    plane: PlaneBase::Face(side),
+                    point: HolePoint::Free(DVec2::new(10.0, 10.0)),
+                    edges: Vec::new(),
+                },
+                shape: HoleShape::Simple,
+                tap: HoleTap::None,
+                diameter: 4.0,
+                tip_angle: None,
+                extent: HoleExtent::Distance(10.0),
+                flip: false,
+                participants: Participants::Auto,
+            },
+            formulas: Formulas::new(),
+        };
+        let hole = rig.st().create_hole(spec).unwrap();
+        let bodies = vec![whole(hole)];
+        let kind = match what {
+            "frei verschoben" => Some(FeatureKind::MoveBodies(BodyMove {
+                bodies,
+                motion: Motion::Translate {
+                    space: Space::Design,
+                    delta: DVec3::new(5.0, 0.0, 0.0),
+                },
+            })),
+            "an der Oberseite ausgerichtet" => Some(FeatureKind::MoveBodies(BodyMove {
+                bodies,
+                motion: Motion::Align {
+                    from: AlignRef::Face(of(rig.st(), whole(hole), DVec3::Z)),
+                    to: AlignRef::Point(PointRef::Origin),
+                    flip: false,
+                    quarter_turns: 0,
+                },
+            })),
+            "skaliert" => Some(FeatureKind::ScaleBodies(BodyScale {
+                bodies,
+                point: PointRef::Origin,
+                factors: ScaleFactors::Uniform(2.0),
+            })),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            let step = rig.st().add_feature(None, kind).unwrap();
+            let status = &rig.st().document.feature(step).unwrap().status;
+            assert_eq!(*status, FeatureStatus::Ok, "{what}");
+        }
+        let is_top = |f: &Face| f.tag.as_ref().is_some_and(|t| t.role == "Deckel");
+        let faces = &rig.st().bodies[0].solid.faces;
+        let top = faces.iter().find(|(_, f)| is_top(f)).unwrap().0;
+        select(&mut rig, 0, top);
+        rig.press(Key::Q);
+        let shown = if new_offset { 0.0 } else { 20.0 };
+        assert_eq!(form(&mut rig).value(D), shown, "{what}");
+        assert!(form(&mut rig).set_text(D, if new_offset { "7" } else { "27" }));
+        rig.settle();
+        rig.press(Key::Enter);
+        assert!(rig.tab().dialog.is_none(), "{what}");
+        let want = if new_offset { 20.0 } else { 27.0 };
+        assert_eq!(height(&mut rig, id), want, "{what}");
+        let doc = &rig.st().document;
+        for f in doc.features() {
+            assert_eq!(f.status, FeatureStatus::Ok, "{what}: {}", f.name);
+        }
+    }
+}
+
 /// Bewegungen, die ihren Bezug von der gezogenen Fläche nehmen: Sie bliebe beim Ändern der
 /// Extrusion stehen, und die Gegenseite wanderte. Q legt dann einen neuen Versatz an. Alle
 /// anderen Bezüge ändern weiter die Extrusion.

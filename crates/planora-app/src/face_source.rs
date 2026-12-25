@@ -131,7 +131,8 @@ fn own_face<'a>(state: &'a AppState, tag: &FaceTag) -> Option<&'a Face> {
         .find_map(|(_, f)| (f.tag.as_ref() == Some(tag)).then_some(f))
 }
 
-/// Der erste spätere Schritt, nach dem die Zahl von `source` die Fläche nicht mehr führt:
+/// Der erste spätere Schritt mit Ergebnis, nach dem die Zahl von `source` die Fläche nicht mehr
+/// führt (ein unterdrückter oder gescheiterter hat nichts geändert):
 /// - Er hat genau diese Fläche versetzt oder ersetzt.
 /// - „Maßstab“ (TP 9): Pfeil und Zahl liefen verschieden weit.
 /// - Verschieben oder Ausrichten mit einem Bezug auf dieser Fläche: Sie bliebe stehen, und die
@@ -141,7 +142,8 @@ fn changed_later<'a>(state: &'a AppState, source: &Feature, tag: &FaceTag) -> Op
     let at = doc.index_of(source.id)?;
     let has_face = |b: &&Solid| b.faces.iter().any(|(_, f)| f.tag.as_ref() == Some(tag));
     let later = doc.features()[..doc.marker()].iter().skip(at + 1);
-    later.filter(|f| !f.suppressed).find(|f| {
+    let done = |f: &&Feature| f.status == planora_feature::FeatureStatus::Ok;
+    later.filter(done).find(|f| {
         let picks = match &f.kind {
             FeatureKind::OffsetFaces(s) => &s.picks,
             FeatureKind::ReplaceFaces(s) => &s.picks,

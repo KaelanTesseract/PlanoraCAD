@@ -550,14 +550,29 @@ fn a_thread_goes_along_with_the_preview_of_a_move() {
 }
 
 /// Die Abbildung seit der Bohrung gilt für die fertige Linie: gestreckt wird auch der Querschnitt.
+/// Der Abstand zur Wand bleibt dabei `WALL_INSET`, gemessen am fertigen Körper: Verkleinert
+/// verschwindet die Linie nicht in der Wand, vergrößert schwebt sie nicht davor.
 #[test]
 fn the_line_is_stretched_like_its_body() {
     let t = thread(true, 0.0);
-    let placed = DMat4::from_scale(DVec3::new(2.0, 1.0, 3.0));
     let plain = thread_polyline(&t);
-    let line = thread_polyline(&CosmeticThread { placed, ..t });
-    assert_eq!(line.len(), plain.len());
-    for (p, q) in plain.iter().zip(&line) {
-        assert!((*p * DVec3::new(2.0, 1.0, 3.0) - *q).length() < 1e-9);
+    for scale in [
+        DVec3::new(2.0, 1.0, 3.0),
+        DVec3::splat(0.1),
+        DVec3::splat(20.0),
+    ] {
+        let placed = DMat4::from_scale(scale);
+        let line = thread_polyline(&CosmeticThread { placed, ..t });
+        assert_eq!(line.len(), plain.len());
+        for (p, q) in plain.iter().zip(&line) {
+            let q = *q / scale;
+            assert!((depth(&t, *p) - depth(&t, q)).abs() < 1e-9);
+            assert!(turn(&t, *p, q).abs() < 1e-9);
+            // Ebene, die die Wand an dieser Stelle berührt, im gestreckten Körper.
+            let d = q - t.origin;
+            let out = (d - t.dir * d.dot(t.dir)).normalize();
+            let gap = (t.radius - radius_of(&t, q)) / (out / scale).length();
+            assert!((gap - WALL_INSET).abs() < 1e-9, "{scale}: {gap}");
+        }
     }
 }

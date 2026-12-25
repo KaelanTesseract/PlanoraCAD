@@ -262,6 +262,8 @@ mod hole_dialog;
 mod hole_pick;
 #[path = "hole_state.rs"]
 mod hole_state;
+#[path = "hole_with_steps.rs"]
+mod hole_with_steps;
 #[path = "icons.rs"]
 mod icons;
 #[path = "import_dialog.rs"]
