@@ -753,3 +753,41 @@ fn escape_leaves_nothing() {
         assert!(rig.st().pull_pick.is_none());
     }
 }
+
+/// Farben der Dreiecke der Vorschau in Zeichenreihenfolge, gleiche hintereinander als eine.
+fn drawn_colors(rig: &mut Rig, eye: DVec3) -> Vec<[f32; 4]> {
+    assert_eq!(rig.preview_error(), None);
+    let preview = rig.st().extrude_preview.as_ref().unwrap();
+    let triangles = preview.overlay(true, eye).triangles;
+    let mut colors: Vec<_> = triangles.iter().map(|v| v.color).collect();
+    colors.dedup();
+    colors
+}
+
+/// Je Farbe wird am Stück gezeichnet. Nach Dreiecken sortiert wechselte die Mischung mitten auf
+/// einer Fläche (Handtest 2026-12-25: Dreiecke in Orange und Blau).
+#[test]
+fn preview_colors_do_not_mix_within_a_face() {
+    let above = DVec3::new(80.0, -60.0, 90.0);
+    let below = DVec3::new(80.0, -60.0, -90.0);
+    let mut plane = FeatureId(0);
+    let (mut rig, _) = body_rig(|r| plane = r.add("Ebene 1", level(8.0)));
+    rig.hit(plane_click(plane));
+    let from_above = drawn_colors(&mut rig, above);
+    assert_eq!(from_above.len(), 2, "je Stück eine Farbe");
+    let mut from_below = drawn_colors(&mut rig, below);
+    from_below.reverse();
+    assert_eq!(from_above, from_below, "das hintere Stück zuerst");
+
+    let mut id = FeatureId(0);
+    let (kind, curve) = sketch(
+        StandardPlane::XY,
+        None,
+        polyline(&[(-10.0, 10.0), (15.0, 10.0), (25.0, 20.0), (50.0, 20.0)]),
+    );
+    let mut rig = face_rig(|r| id = r.add("Skizze 1", kind), &[DVec3::Z]);
+    rig.hit(curve_click(id, curve));
+    let colors = drawn_colors(&mut rig, above);
+    assert_eq!(colors.len(), 2, "Körper, dann die geteilte Fläche");
+    assert_eq!(colors, drawn_colors(&mut rig, below));
+}

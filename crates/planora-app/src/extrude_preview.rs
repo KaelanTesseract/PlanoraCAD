@@ -523,11 +523,23 @@ impl ExtrudePreview {
             };
             faces.push((m, [rgb[0], rgb[1], rgb[2], RESULT_ALPHA]));
         }
-        let picked = palette(dark).face_selected;
-        for m in &self.shown.marks {
-            faces.push((m, [picked[0], picked[1], picked[2], FACE_ALPHA]));
+        // Nach Dreiecken sortieren geht nur bei einer Farbe gut: Große Dreiecke liegen oft in der
+        // falschen Reihenfolge, und die Mischung wechselte mitten auf einer Fläche. Stücke kommen
+        // deshalb je am Stück, das hintere zuerst, und die Markierung zuletzt.
+        if self.shown.pieces {
+            let far = |m: &Mesh| (center(m) - eye).length_squared();
+            faces.sort_by(|a, b| far(b.0).total_cmp(&far(a.0)));
+            for piece in &faces {
+                out.triangles
+                    .extend(overlay_triangles(std::slice::from_ref(piece), eye));
+            }
+        } else {
+            out.triangles = overlay_triangles(&faces, eye);
         }
-        out.triangles = overlay_triangles(&faces, eye);
+        let picked = palette(dark).face_selected;
+        let picked = [picked[0], picked[1], picked[2], FACE_ALPHA];
+        let marks: Vec<_> = self.shown.marks.iter().map(|m| (m, picked)).collect();
+        out.triangles.extend(overlay_triangles(&marks, eye));
         for m in &self.shown.tool {
             out.lines.extend(overlay_edges(m, tool));
         }
@@ -536,6 +548,16 @@ impl ExtrudePreview {
         }
         out
     }
+}
+
+/// Mitte des Quaders um das Netz.
+fn center(mesh: &Mesh) -> DVec3 {
+    let mut points = mesh.positions.iter();
+    let Some(&first) = points.next() else {
+        return DVec3::ZERO;
+    };
+    let (low, high) = points.fold((first, first), |(l, h), p| (l.min(*p), h.max(*p)));
+    (low + high) / 2.0
 }
 
 fn palette(dark: bool) -> Palette {
