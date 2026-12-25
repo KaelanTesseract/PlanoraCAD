@@ -2862,10 +2862,11 @@ pub enum CreateKind {
     Extrusion,
     Revolution,
     Hole,
+    Thread,
 }
 
 impl CreateKind {
-    pub const ALL: [CreateKind; 7] = [
+    pub const ALL: [CreateKind; 8] = [
         CreateKind::Box,
         CreateKind::Cylinder,
         CreateKind::Sphere,
@@ -2873,6 +2874,7 @@ impl CreateKind {
         CreateKind::Extrusion,
         CreateKind::Revolution,
         CreateKind::Hole,
+        CreateKind::Thread,
     ];
 
     /// Beschriftung im Menü (und Hinweistext im Befehlsfeld).
@@ -2885,6 +2887,7 @@ impl CreateKind {
             CreateKind::Extrusion => tr!("menu-create-extrude"),
             CreateKind::Revolution => tr!("menu-create-revolve"),
             CreateKind::Hole => tr!("menu-create-hole"),
+            CreateKind::Thread => tr!("menu-create-thread"),
         }
     }
 
@@ -2898,6 +2901,7 @@ impl CreateKind {
             CreateKind::Extrusion => "Extrude sketch",
             CreateKind::Revolution => "Revolve sketch",
             CreateKind::Hole => "Hole",
+            CreateKind::Thread => "Thread",
         }
     }
 
@@ -2912,6 +2916,7 @@ impl CreateKind {
             CreateKind::Extrusion => Action::ExtrudeSketch,
             CreateKind::Revolution => Action::RevolveSketch,
             CreateKind::Hole => Action::Hole,
+            CreateKind::Thread => Action::Thread,
         })
     }
 
@@ -2924,8 +2929,9 @@ impl CreateKind {
             CreateKind::Cone => BodyKind::Cone,
             CreateKind::Extrusion => BodyKind::Extrusion,
             CreateKind::Revolution => BodyKind::Revolution,
-            // Die Bohrung ist keine Körperart: das Symbol ihres Features.
+            // Bohrung und Gewinde sind keine Körperart: das Symbol ihres Features.
             CreateKind::Hole => return icons::IconSource::Feature(icons::FeatureIcon::Hole),
+            CreateKind::Thread => return icons::IconSource::Feature(icons::FeatureIcon::Thread),
         })
     }
 }
@@ -2967,10 +2973,12 @@ pub fn create_blocked(ws: &Workspace, kind: CreateKind) -> Option<String> {
         CreateKind::Extrusion | CreateKind::Revolution => sketch_target(state)
             .is_none()
             .then(|| tr!("menu-create-need-sketch")),
-        // Die Bohrung geht immer, nur nicht bei offener Skizze und nicht in der Zeichnung.
-        CreateKind::Hole => match keymap::dispatch::current_area(state) {
+        // Beide gehen nicht bei offener Skizze und nicht in der Zeichnung; das Gewinde braucht dazu
+        // einen Körper.
+        CreateKind::Hole | CreateKind::Thread => match keymap::dispatch::current_area(state) {
             keymap::Area::Sketch => Some(crate::state::sketch_open_lock()),
             keymap::Area::Drawing | keymap::Area::Canvas => Some(tr!("catalog-not-in-drawing")),
+            _ if kind == CreateKind::Thread => state.face_edit_blocked(),
             _ => None,
         },
         _ => None,
@@ -2999,6 +3007,7 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
         },
         // Das Fenster öffnet [`dialog_for_request`] noch im selben Bild.
         CreateKind::Hole => return tab.state.request_hole_dialog(),
+        CreateKind::Thread => return open_thread(ws),
         CreateKind::Extrusion | CreateKind::Revolution => {
             let picked = extrude_pick(&tab.state)
                 .filter(|(_, p)| kind == CreateKind::Extrusion || matches!(p, Pick::Face(_)));
@@ -3520,7 +3529,7 @@ pub fn create_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     sketch_create_entries(ui, ws);
     ui.separator();
     // Körper aus Skizzen: die gewählte (sonst die geöffnete, sonst die letzte) Skizze; danach
-    // die Bohrung (wie in Fusion hinter „Drehen“).
+    // Bohrung und Gewinde (wie in Fusion hinter „Drehen“).
     for kind in &CreateKind::ALL[4..] {
         let action = kind.action();
         let blocked = action

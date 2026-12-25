@@ -289,7 +289,7 @@ fn dialogs(app: &mut PlanoraApp) -> String {
 const NONE: &str = "None | None | None | None";
 
 /// Alle Knöpfe des Befehlsfelds in der Reihenfolge der Anzeige.
-const ALL_LABELS: [&str; 14] = [
+const ALL_LABELS: [&str; 15] = [
     "Vereinigen",
     "Abziehen",
     "Schneiden",
@@ -301,6 +301,7 @@ const ALL_LABELS: [&str; 14] = [
     "Extrudieren …",
     "Drehen …",
     "Bohrung …",
+    "Gewinde …",
     "Verrunden …",
     "Fase …",
     "Schale …",
@@ -311,7 +312,7 @@ const ALL_LABELS: [&str; 14] = [
 #[test]
 fn every_bottom_action_matches_a_menu_action() {
     // (Knopf, Menü, Menüeintrag)
-    let cases: [(&str, &str, &str); 13] = [
+    let cases: [(&str, &str, &str); 14] = [
         ("Quader …", "Erzeugen", "Quader …"),
         ("Zylinder …", "Erzeugen", "Zylinder …"),
         ("Kugel …", "Erzeugen", "Kugel …"),
@@ -319,6 +320,7 @@ fn every_bottom_action_matches_a_menu_action() {
         ("Extrudieren …", "Erzeugen", "Extrudieren …"),
         ("Drehen …", "Erzeugen", "Drehen …"),
         ("Bohrung …", "Erzeugen", "Bohrung …"),
+        ("Gewinde …", "Erzeugen", "Gewinde …"),
         ("Verrunden …", "Bearbeiten", "Verrunden …"),
         ("Fase …", "Bearbeiten", "Fase …"),
         ("Schale …", "Bearbeiten", "Schale …"),

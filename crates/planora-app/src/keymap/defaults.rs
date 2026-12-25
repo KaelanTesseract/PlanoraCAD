@@ -241,6 +241,8 @@ action_table! {
     PressPull, "modell.druecken_ziehen", "action-press-pull", Model, [key(Key::Q)];
     /// Fenster „Bohrung“ (wie „Erzeugen → Bohrung …“), in Fusion H.
     Hole, "modell.bohrung", "action-hole", Model, [key(Key::H)];
+    /// Fenster „Gewinde“ (TP 11 Etappe 2), in Fusion ohne Taste.
+    Thread, "modell.gewinde", "action-thread", Model, [];
     /// Fusion „Verschieben/Kopieren“ im Modell; kommt mit einem späteren Teilprojekt. In der
     /// Skizze gilt [`Action::SketchMoveCopy`].
     MoveCopy, "modell.verschieben", "action-move-copy", Model, [];
@@ -654,6 +656,7 @@ impl Action {
             Action::ExtrudeSketch
                 | Action::RevolveSketch
                 | Action::Hole
+                | Action::Thread
                 | Action::Fillet
                 | Action::Chamfer
                 | Action::Shell

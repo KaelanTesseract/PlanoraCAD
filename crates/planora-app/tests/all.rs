@@ -730,6 +730,8 @@ mod tabs_ui;
 mod theme;
 #[path = "theme_persist.rs"]
 mod theme_persist;
+#[path = "thread_command.rs"]
+mod thread_command;
 #[path = "thread_dialog.rs"]
 mod thread_dialog;
 #[path = "thread_strokes.rs"]

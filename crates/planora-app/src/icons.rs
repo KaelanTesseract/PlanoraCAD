@@ -669,6 +669,8 @@ pub enum FeatureIcon {
     Move,
     /// Bohrung (TP 11).
     Hole,
+    /// Gewinde an Flächen (TP 11 Etappe 2): Bolzen mit drei schrägen Gängen.
+    Thread,
     Blend,
     Chamfer,
     /// Schale (TP 13): offener Kasten mit Wandstärke im Schnitt.
@@ -713,7 +715,8 @@ impl FeatureIcon {
             K::Cone { .. } => FeatureIcon::Body(BodyKind::Cone),
             K::Extrude { .. } => FeatureIcon::Body(BodyKind::Extrusion),
             K::Revolve { .. } => FeatureIcon::Body(BodyKind::Revolution),
-            K::Hole(_) | K::Thread(_) => FeatureIcon::Hole,
+            K::Hole(_) => FeatureIcon::Hole,
+            K::Thread(_) => FeatureIcon::Thread,
             K::Boolean { .. } => FeatureIcon::Body(BodyKind::Combined),
             K::Move { .. } => FeatureIcon::Move,
             K::Verrunden { art, .. } => FeatureIcon::for_blend(art.is_chamfer()),
@@ -786,6 +789,7 @@ pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, colo
         FeatureIcon::Body(kind) => paint_body_icon(painter, rect, kind, color),
         FeatureIcon::Move => paint_move_icon(painter, rect, color),
         FeatureIcon::Hole => paint_hole_icon(painter, rect, HoleIcon::Simple, color),
+        FeatureIcon::Thread => paint_thread_icon(painter, rect, color),
         FeatureIcon::Blend => paint_blend_icon(painter, rect, color),
         FeatureIcon::Chamfer => paint_chamfer_icon(painter, rect, color),
         FeatureIcon::Shell => paint_shell_icon(painter, rect, color),
@@ -1208,6 +1212,23 @@ fn paint_shell_icon(painter: &Painter, rect: Rect, color: Color32) {
         c + vec2(wall - r, top),
     ];
     painter.add(egui::Shape::closed_line(pts, stroke));
+}
+
+/// Zeichnet „Gewinde“: ein Bolzen mit Kopf und drei schrägen Gängen, der letzte ist sein Ende.
+fn paint_thread_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.38;
+    let (shaft, neck, rise) = (r * 0.6, -r * 0.6, r * 0.16);
+    let head = Rect::from_min_max(c + vec2(-r, -r), c + vec2(r, neck));
+    painter.rect_stroke(head, 0.0, stroke, egui::StrokeKind::Middle);
+    let line = |a, b| painter.line_segment([c + a, c + b], stroke);
+    let end = r * 0.95;
+    line(vec2(-shaft, neck), vec2(-shaft, end + rise));
+    line(vec2(shaft, neck), vec2(shaft, end - rise));
+    for y in [end - r, end - r * 0.5, end] {
+        line(vec2(-shaft, y + rise), vec2(shaft, y - rise));
+    }
 }
 
 /// Zeichnet „Fläche versetzen“: ein Körper, darüber die versetzte Fläche, dazwischen ein Pfeil.

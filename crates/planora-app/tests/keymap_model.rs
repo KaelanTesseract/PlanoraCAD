@@ -410,6 +410,7 @@ fn model_defaults_and_conflicts_with_all_actions() {
             Action::BooleanIntersect,
             Action::PressPull,
             Action::Hole,
+            Action::Thread,
             // TP 7 E3: das Benutzerkoordinatensystem, im Menü „Konstruieren“ zuerst.
             Action::Ucs,
             Action::PlaneOffset,

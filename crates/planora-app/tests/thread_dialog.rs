@@ -125,8 +125,7 @@ fn rig_with(build: impl FnOnce(&mut AppState)) -> Rig {
 }
 
 fn open(rig: &mut Rig) {
-    app::open_thread(rig.app.ws_mut());
-    rig.settle();
+    run_action(rig, Action::Thread);
 }
 
 /// Bolzen Ø `diameter` × 30 mit offenem Fenster und gewählter Mantelfläche.

@@ -455,6 +455,7 @@ fn every_command_window_reports() {
         (Action::ExtrudeSketch, "extrude"),
         (Action::RevolveSketch, "revolve"),
         (Action::Hole, "hole"),
+        (Action::Thread, "thread"),
         (Action::Fillet, "fillet"),
         (Action::Chamfer, "chamfer"),
         (Action::Shell, "shell"),
@@ -525,12 +526,6 @@ fn every_command_window_reports() {
     assert_eq!(rig.running_key(), Some("hole"));
     cancel_leaves_nothing(&mut rig, "hole", before);
     opened.push("hole");
-    // „Gewinde“ hat noch keine Aktion (TP 11 Etappe 2, Task 8).
-    planora_app::app::open_thread(rig.app.ws_mut());
-    rig.settle();
-    assert_eq!(rig.running_key(), Some("thread"));
-    cancel_leaves_nothing(&mut rig, "thread", before);
-    opened.push("thread");
     // Bearbeiten: Quader, Zylinder, Kugel, Kegel (über ihr Fenster angelegt) und Extrusion.
     let (w, sk) = model_ws();
     let mut rig = Rig::new(w);
