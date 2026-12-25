@@ -12,6 +12,7 @@ use planora_app::plane_dialog::PlaneClick;
 use planora_app::silhouette_dialog::{SilhouetteForm, SilhouetteSlot};
 use planora_app::split_body_dialog::{SplitBodyForm, SplitBodySlot};
 use planora_app::split_face_dialog::{SplitFaceForm, SplitFaceSlot, SplitType};
+use planora_app::state::IncludePick;
 use planora_exchange::ExchangeMesh;
 use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, StdAxis};
 use planora_feature::{
@@ -589,6 +590,14 @@ fn along_a_vector_needs_a_direction() {
     assert_eq!(rig.faces(0), 7, "Q19");
 }
 
+/// Hervorgehobene Skizzenlinien. Die Zielfläche zählt nicht mit: Ihre Markierung verschwindet,
+/// sobald die Vorschau fertig ist, und das kann vor oder nach dem Zählen sein.
+fn marked_curves(rig: &mut Rig) -> usize {
+    let marks = &rig.st().dialog_marks;
+    let curve = |m: &&IncludePick| matches!(m, IncludePick::SketchCurve { .. });
+    marks.iter().filter(curve).count()
+}
+
 #[test]
 fn chain_off_takes_a_single_line() {
     let (kind, curve) = sketch(
@@ -599,11 +608,11 @@ fn chain_off_takes_a_single_line() {
     let mut id = FeatureId(0);
     let mut rig = face_rig(|r| id = r.add("Skizze 1", kind), &[DVec3::Z]);
     rig.hit(curve_click(id, curve));
-    assert_eq!(marked(&mut rig), 3, "Fläche und zwei Linien");
+    assert_eq!(marked_curves(&mut rig), 2, "beide Linien");
     rig.hit(curve_click(id, curve));
     rig.face_form().chain = false;
     rig.hit(curve_click(id, curve));
-    assert_eq!(marked(&mut rig), 2);
+    assert_eq!(marked_curves(&mut rig), 1);
     assert!(matches!(
         rig.face_form().tools().tools(),
         [SplitTool::Curve { chain: false, .. }]
