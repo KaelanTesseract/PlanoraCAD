@@ -1,13 +1,25 @@
 //! Wo die Wand einer Bohrung oder eines Schritts „Gewinde“ heute steckt (TP 9 mit TP 11): Welche
-//! Körper tragen sie, und welchen Weg sind sie seit diesem Schritt gegangen? Verschieben, Ausrichten und Maßstab bewegen die Wand mit
-//! ihrem Körper, eine Kopie hat ihre eigene.
+//! Körper tragen sie, und welchen Weg sind sie seit diesem Schritt gegangen? Verschieben,
+//! Ausrichten und Maßstab bewegen die Wand mit ihrem Körper, eine Kopie hat ihre eigene.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use planora_kernel::{Face, FaceTag, Solid, copied_from};
+use planora_kernel::{Face, FaceTag, Id, Solid, copied_from};
 use planora_math::{DMat4, DVec3};
 
+use crate::combine::Owner;
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
+
+thread_local! {
+    static WALL_VISITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Wie viele Körper die Suche nach Gewindewänden in diesem Thread schon besucht hat (für Prüfungen:
+/// Der Aufwand wächst mit der Länge des Verlaufs, nicht mit der Zahl seiner Wege).
+#[doc(hidden)]
+pub fn wall_visits() -> u64 {
+    WALL_VISITS.with(std::cell::Cell::get)
+}
 
 /// Bis hierhin gelten zwei Abbildungen als gleich (Zahlen in mm bzw. ohne Einheit).
 const SAME_PLACE: f64 = 1e-9;
@@ -25,8 +37,11 @@ pub(crate) struct WallGroup<'a> {
     /// Die Körper des Schritts, aus denen die Flächen stammen (mehrere, wenn getrennte Stücke
     /// wieder vereinigt sind).
     pub(crate) homes: Vec<BodyRef>,
-    pub(crate) faces: Vec<&'a Face>,
+    pub(crate) faces: Vec<(Id<Face>, &'a Face)>,
 }
+
+/// Besuchter Körper mit Marke und Abbildung danach (deren Bits).
+type Visit = (BodyRef, FaceTag, [u64; 16]);
 
 /// Sucht solche Wände in späteren Körpern; merkt sich die Abbildung je Schritt.
 pub(crate) struct Walls<'a> {
@@ -60,7 +75,8 @@ impl<'a> Walls<'a> {
         let mut out = Vec::new();
         for tag in tags {
             let mut paths = Vec::new();
-            self.trace(r, &tag, step, DMat4::IDENTITY, &mut paths);
+            let mut seen = HashSet::new();
+            self.trace(r, &tag, step, DMat4::IDENTITY, &mut seen, &mut paths);
             let mut groups: Vec<WallGroup<'a>> = Vec::new();
             for p in paths {
                 match groups
@@ -75,7 +91,7 @@ impl<'a> Walls<'a> {
                     }),
                 }
             }
-            for face in tagged(solid, &tag) {
+            for (id, face) in tagged(solid, &tag) {
                 // Zwei Hälften derselben Wand können getrennt bewegt und dann vereinigt sein:
                 // Jede Fläche gehört zu dem Weg, der sie auf ihre Wand am Stand des Schritts führt.
                 let nearest = if groups.len() > 1 {
@@ -91,7 +107,7 @@ impl<'a> Walls<'a> {
                     Some(0)
                 };
                 if let Some(g) = nearest.and_then(|i| groups.get_mut(i)) {
-                    g.faces.push(face);
+                    g.faces.push((id, face));
                 }
             }
             out.extend(groups.into_iter().filter(|g| !g.faces.is_empty()));
@@ -100,15 +116,22 @@ impl<'a> Walls<'a> {
     }
 
     /// Geht vom Körper `r` mit der Wand `tag` zurück bis zum Schritt `origin`; `after` ist, was nach
-    /// `r` noch kam.
+    /// `r` noch kam. `seen` merkt sich, was schon besucht ist: Wege, die sich an einem Schritt
+    /// trennen und davor wieder treffen, zählen einmal.
     fn trace(
         &mut self,
         r: BodyRef,
         tag: &FaceTag,
         origin: FeatureId,
         after: DMat4,
+        seen: &mut HashSet<Visit>,
         out: &mut Vec<Path>,
     ) {
+        let at = after.to_cols_array().map(f64::to_bits);
+        if !seen.insert((r, tag.clone(), at)) {
+            return;
+        }
+        WALL_VISITS.with(|c| c.set(c.get() + 1));
         if self
             .doc
             .body(r)
@@ -134,7 +157,7 @@ impl<'a> Walls<'a> {
                     origin: from,
                     role: role.to_string(),
                 };
-                self.trace(source, &before, origin, after, out);
+                self.trace(source, &before, origin, after, seen, out);
             }
             return;
         }
@@ -146,15 +169,29 @@ impl<'a> Walls<'a> {
         };
         if let Some(before) = moved {
             if let Some(step) = self.step(f.id) {
-                self.trace(before, tag, origin, after * step, out);
+                self.trace(before, tag, origin, after * step, seen, out);
             }
             return;
         }
-        // Alle anderen Schritte lassen die Wand, wo sie ist. Der Körper kann aus mehreren entstanden
-        // sein; weiter geht es nur in denen, die die Wand hatten.
-        for before in self.doc.consumed_by(f.id) {
-            self.trace(before, tag, origin, after, out);
+        // Alle anderen Schritte lassen die Wand, wo sie ist.
+        for before in self.sources(r) {
+            self.trace(before, tag, origin, after, seen, out);
         }
+    }
+
+    /// Die Körper, aus denen `r` in seinem Schritt entstanden sein kann: der eigene Platz, bei der
+    /// Vereinigung auch die darin aufgegangenen. Bei einem abgetrennten Stück steht nicht fest, von
+    /// welchem Körper es stammt, und eine Boolesche Operation nimmt Ziel und Werkzeug: Dann alle.
+    fn sources(&self, r: BodyRef) -> Vec<BodyRef> {
+        let Some(Owner::Participant(own)) = self.doc.owner_of(r) else {
+            return self.doc.consumed_by(r.feature);
+        };
+        let mut out = vec![own];
+        let result = self.doc.feature(r.feature).and_then(|f| f.result.as_ref());
+        if let Some(res) = result.filter(|res| res.joined == Some(r.index)) {
+            out.extend(&res.absorbed);
+        }
+        out
     }
 
     /// Abbildung eines Schritts, der Körper bewegt oder streckt.
@@ -186,12 +223,12 @@ impl<'a> Walls<'a> {
         };
         let back = placed.inverse();
         let mut bounds: Option<(DVec3, DVec3)> = None;
-        for p in tagged(wall, mark).flat_map(|f| rim(wall, f)) {
+        for p in tagged(wall, mark).flat_map(|(_, f)| rim(wall, f)) {
             let (lo, hi) = bounds.unwrap_or((p, p));
             bounds = Some((lo.min(p), hi.max(p)));
         }
         let (Some((lo, hi)), Some(surface)) =
-            (bounds, tagged(wall, mark).next().map(|f| &f.surface))
+            (bounds, tagged(wall, mark).next().map(|(_, f)| &f.surface))
         else {
             return f64::INFINITY;
         };
@@ -219,12 +256,11 @@ fn rim<'s>(solid: &'s Solid, face: &'s Face) -> impl Iterator<Item = DVec3> + 's
 fn tagged<'s, 't>(
     solid: &'s Solid,
     tag: &'t FaceTag,
-) -> impl Iterator<Item = &'s Face> + use<'s, 't> {
+) -> impl Iterator<Item = (Id<Face>, &'s Face)> + use<'s, 't> {
     solid
         .faces
         .iter()
-        .map(|(_, f)| f)
-        .filter(move |f| f.tag.as_ref() == Some(tag))
+        .filter(move |(_, f)| f.tag.as_ref() == Some(tag))
 }
 
 /// Ist `tag` die Marke `mark` selbst oder die einer Kopie davon (auch einer Kopie der Kopie)? `mark`

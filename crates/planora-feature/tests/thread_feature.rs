@@ -1030,9 +1030,17 @@ fn the_nearer_end_of_a_face() {
 /// Ein Bolzen längs geteilt (zwei Stücke mit derselben Fläche), das eine Stück oben gekürzt, das
 /// Gewinde „oben, 10 mm“ auf beiden Stücken in einem Schritt, dann das kürzere Stück mit einem
 /// Quader vereinigt. Die Marke des kürzeren Stücks (10 bis 20) gehört dem vereinigten Körper; auf
-/// dem längeren Stück entsteht keine zweite Linie.
+/// dem längeren Stück entsteht keine zweite Linie, auch wenn vorher noch ein gemeinsamer Schritt
+/// beide Stücke geändert hat.
 #[test]
 fn a_mark_of_a_body_merged_elsewhere_stays_off_the_other_piece() {
+    for common in [false, true] {
+        merged_elsewhere(common);
+    }
+}
+
+#[track_caller]
+fn merged_elsewhere(common: bool) {
     let mut d = Document::new();
     let bolt = bolt(&mut d, 10.0);
     let mut sketch = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
@@ -1088,6 +1096,18 @@ fn a_mark_of_a_body_merged_elsewhere_stays_off_the_other_piece() {
     );
     add(&mut d, "Gewinde", kind);
     assert_lines(&d, &[(10.0, 20.0), (20.0, 30.0)]);
+    if common {
+        let bottom = |f: &Face| {
+            matches!(f.surface, Surface::Plane { frame } if frame.origin.z.abs() < 1e-9
+                && frame.z.z.abs() > 0.5)
+        };
+        let bodies: Vec<BodyRef> = d.visible_bodies().iter().map(|v| v.body).collect();
+        let picks = bodies.into_iter().map(|r| pick(&d, r, bottom)).collect();
+        let distance = -1.0;
+        let kind = FeatureKind::OffsetFaces(OffsetFacesSpec { picks, distance });
+        add(&mut d, "Versetzen", kind);
+        assert_lines(&d, &[(10.0, 20.0), (20.0, 30.0)]);
+    }
     let short = *d
         .visible_bodies()
         .iter()

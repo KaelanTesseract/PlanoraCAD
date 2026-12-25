@@ -519,3 +519,247 @@ fn two_threaded_bodies_keep_their_own_way() {
     let ends = d.body_ends();
     assert_eq!((ends.end(a), ends.end(b)), (ga, mb));
 }
+
+/// Durchgehende Bohrung Ø 4 (oder mit `tap`) von oben an der Stelle (x, y) ab der Ecke der Oberseite von `r`.
+fn through(d: &Document, r: BodyRef, x: f64, y: f64, tap: HoleTap) -> FeatureKind {
+    let top = |f: &Face| f.tag.as_ref().is_some_and(|t| t.role == "Deckel");
+    let top = pick(d, r, top).faces.remove(0);
+    FeatureKind::Hole(Box::new(HoleFeature {
+        placement: HolePlacement::AtPoint {
+            plane: PlaneBase::Face(top),
+            point: HolePoint::Free(DVec2::new(x, y)),
+            edges: vec![],
+        },
+        shape: HoleShape::Simple,
+        tap,
+        diameter: 4.0,
+        tip_angle: None,
+        extent: HoleExtent::All,
+        flip: false,
+        participants: Participants::Auto,
+    }))
+}
+
+fn tapped() -> HoleTap {
+    HoleTap::Tapped {
+        thread: m10(true),
+        range: None,
+    }
+}
+
+fn slab(d: &mut Document, z: f64) -> BodyRef {
+    let kind = FeatureKind::Box {
+        size: v(200.0, 200.0, 10.0),
+        origin: v(-100.0, -100.0, z),
+    };
+    add(d, "Platte", kind)
+}
+
+/// Eine Gewindebohrung durch zwei Platten, danach viele gemeinsame Schritte: Die Suche besucht jeden
+/// Körper des Verlaufs einmal, statt sich je Schritt zu verdoppeln.
+#[test]
+fn many_common_steps_are_walked_once() {
+    let mut d = Document::new();
+    let upper = slab(&mut d, 0.0);
+    slab(&mut d, -10.0);
+    let kind = through(&d, upper, 100.0, 100.0, tapped());
+    let mut last = add(&mut d, "Bohrung", kind);
+    for k in 0..=25_u32 {
+        if k > 0 {
+            let at = |n: u32| 15.0 * f64::from(n) + 20.0;
+            let kind = through(&d, last, at(k % 5), at(k / 5), HoleTap::None);
+            last = add(&mut d, "Loch", kind);
+        }
+        assert_eq!(d.visible_bodies().len(), 2);
+        let before = wall_visits();
+        let lines = cosmetic_threads(&d);
+        let visits = wall_visits() - before;
+        assert_eq!(visits, 2 * u64::from(k + 1), "{k} gemeinsame Schritte");
+        assert_eq!(lines.len(), 2);
+    }
+    let mut z: Vec<(BodyRef, f64, f64)> = cosmetic_threads(&d)
+        .iter()
+        .map(|t| {
+            let [a, b] = line(t).map(|p| p.z);
+            (t.body, a.max(b), a.min(b))
+        })
+        .collect();
+    z.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+    assert!(near(z[0].1, 10.0) && near(z[0].2, 0.0), "{z:?}");
+    assert!(near(z[1].1, 0.0) && near(z[1].2, -10.0), "{z:?}");
+    let above = |r: BodyRef| {
+        let points = &d.body(r).unwrap().vertices;
+        points.iter().any(|(_, p)| p.point.z > 5.0)
+    };
+    assert!(above(z[0].0) && !above(z[1].0));
+}
+
+/// Steigung und z-Bereich aller Linien, aufsteigend nach dem Beginn.
+fn pitches(d: &Document) -> Vec<(f64, f64, f64)> {
+    let mut out: Vec<(f64, f64, f64)> = cosmetic_threads(d)
+        .iter()
+        .map(|t| {
+            let [a, b] = line(t).map(|p| p.z);
+            (t.pitch, a.min(b), a.max(b))
+        })
+        .collect();
+    out.sort_by(|a, b| a.1.total_cmp(&b.1));
+    out
+}
+
+#[track_caller]
+fn assert_pitches(d: &Document, want: &[(f64, f64, f64)]) {
+    let got = pitches(d);
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+    let same = |(a, b): (&(f64, f64, f64), &(f64, f64, f64))| {
+        near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2)
+    };
+    let fits = got.len() == want.len() && got.iter().zip(want).all(same);
+    assert!(fits, "{got:?}, erwartet {want:?}");
+}
+
+/// Gewinde außen an `r` mit dem Durchmesser `major` und der Steigung `pitch`.
+#[track_caller]
+fn fine(d: &mut Document, r: BodyRef, major: f64, pitch: f64, part: Option<ThreadPart>) -> BodyRef {
+    let mut kind = thread(vec![pick(d, r, is_round)], false, part);
+    let FeatureKind::Thread(t) = &mut kind else {
+        unreachable!()
+    };
+    (t.thread.dims.major, t.thread.dims.pitch) = (major, pitch);
+    add(d, "Gewinde", kind)
+}
+
+/// Zwei Gewinde mit gleichem Durchmesser auf derselben Wand: Wo sie sich überdecken, gilt das im
+/// Verlauf spätere; das ältere bleibt nur außerhalb davon.
+#[test]
+fn a_later_thread_replaces_the_line_where_they_overlap() {
+    let low = |length| part(ThreadEnd::Low, length, 0.0);
+    let high = |length| part(ThreadEnd::High, length, 0.0);
+    type Case = (Option<ThreadPart>, Option<ThreadPart>, Vec<(f64, f64, f64)>);
+    let cases: Vec<Case> = vec![
+        (None, None, vec![(1.0, 0.0, 30.0)]),
+        // Beide Enden: nichts überdeckt sich.
+        (
+            low(8.0),
+            high(10.0),
+            vec![(1.5, 0.0, 8.0), (1.0, 20.0, 30.0)],
+        ),
+        // Ein Teil über dem vollen, am Ende und in der Mitte.
+        (None, low(10.0), vec![(1.0, 0.0, 10.0), (1.5, 10.0, 30.0)]),
+        (
+            None,
+            part(ThreadEnd::Low, 10.0, 5.0),
+            vec![(1.5, 0.0, 5.0), (1.0, 5.0, 15.0), (1.5, 15.0, 30.0)],
+        ),
+        // Das volle über einem Teil.
+        (low(10.0), None, vec![(1.0, 0.0, 30.0)]),
+        // Halb überdeckt.
+        (
+            low(18.0),
+            high(20.0),
+            vec![(1.5, 0.0, 10.0), (1.0, 10.0, 30.0)],
+        ),
+        // Nur berührt.
+        (
+            low(10.0),
+            high(20.0),
+            vec![(1.5, 0.0, 10.0), (1.0, 10.0, 30.0)],
+        ),
+        // Länge 0 trägt keine Linie und nimmt keine weg.
+        (None, low(0.0), vec![(1.5, 0.0, 30.0)]),
+    ];
+    for (first, second, want) in cases {
+        let mut d = Document::new();
+        let b = bolt(&mut d);
+        let major = m10(false).dims.major;
+        let g = fine(&mut d, b, major, 1.5, first);
+        let later = fine(&mut d, g, major, 1.0, second);
+        assert_pitches(&d, &want);
+        for t in cosmetic_threads(&d) {
+            on_wall(&d, &t);
+        }
+        // Ohne das spätere ist die ältere Linie wieder ganz da.
+        d.set_suppressed(later.feature, true).unwrap();
+        let [t] = cosmetic_threads(&d)[..] else {
+            panic!("eine Linie")
+        };
+        let end = first.map_or(30.0, |p| p.length);
+        assert!(t.pitch == 1.5 && (t.end - t.start - end).abs() < 1e-9);
+    }
+}
+
+/// Dasselbe Maß erst nach dem Maßstab: M10, auf das Doppelte gestreckt, dann ein großes Gewinde mit
+/// genau diesem Durchmesser. Danach bewegt.
+#[test]
+fn a_later_thread_replaces_a_scaled_line() {
+    let mut d = Document::new();
+    let b = bolt(&mut d);
+    let g = threaded(&mut d, b, None);
+    let s = scaled(&mut d, g, ScaleFactors::Uniform(2.0));
+    let major = 2.0 * m10(false).dims.major;
+    let g = fine(&mut d, s, major, 2.5, part(ThreadEnd::High, 20.0, 0.0));
+    // Die ältere Linie rechnet am Stand vor dem Maßstab.
+    assert_pitches(&d, &[(1.5, 0.0, 40.0), (2.5, 40.0, 60.0)]);
+    moved(&mut d, g, by(v(0.0, 0.0, 5.0)));
+    assert_pitches(&d, &[(1.5, 5.0, 45.0), (2.5, 45.0, 65.0)]);
+}
+
+/// Eine Gewindebohrung M10 und danach „Gewinde“ M10 auf ihrer Wand.
+#[test]
+fn a_thread_on_a_tapped_hole_replaces_its_line() {
+    let mut d = Document::new();
+    let p = slab(&mut d, 0.0);
+    let kind = through(&d, p, 100.0, 100.0, tapped());
+    let h = add(&mut d, "Bohrung", kind);
+    let kind = thread(vec![pick(&d, h, is_round)], true, None);
+    let g = add(&mut d, "Gewinde", kind);
+    let [t] = cosmetic_threads(&d)[..] else {
+        panic!("eine Linie: {:?}", pitches(&d))
+    };
+    assert_eq!(t.feature, g.feature);
+    let kind = thread(
+        vec![pick(&d, h, is_round)],
+        true,
+        part(ThreadEnd::Low, 4.0, 0.0),
+    );
+    d.update(g.feature, |k| *k = kind).unwrap();
+    let mut by_step: Vec<(FeatureId, f64)> = cosmetic_threads(&d)
+        .iter()
+        .map(|t| (t.feature, (t.end - t.start).round()))
+        .collect();
+    by_step.sort_by_key(|x| x.0);
+    assert_eq!(by_step, [(h.feature, 6.0), (g.feature, 4.0)]);
+}
+
+/// Ein Gewinde nur auf der Kopie nimmt dem Original nichts.
+#[test]
+fn a_later_thread_on_the_copy_leaves_the_original_alone() {
+    let mut d = Document::new();
+    let b = bolt(&mut d);
+    let g = threaded(&mut d, b, None);
+    let c = copied(&mut d, g);
+    let c = moved(&mut d, c, by(v(0.0, 0.0, 100.0)));
+    fine(&mut d, c, m10(false).dims.major, 1.0, None);
+    assert_pitches(&d, &[(1.5, 0.0, 30.0), (1.0, 100.0, 130.0)]);
+}
+
+/// „Später“ heißt weiter hinten im Verlauf, nicht später angelegt: Ein nachträglich davor
+/// eingefügtes Gewinde bekommt nur, was das hintere frei lässt.
+#[test]
+fn the_timeline_decides_not_the_order_of_creation() {
+    let mut d = Document::new();
+    let b = bolt(&mut d);
+    let major = m10(false).dims.major;
+    let back = fine(&mut d, b, major, 1.0, part(ThreadEnd::Low, 10.0, 0.0));
+    d.set_marker(1).unwrap();
+    let front = fine(&mut d, b, major, 1.5, None);
+    d.set_marker(3).unwrap();
+    let order: Vec<FeatureId> = d.features().iter().map(|f| f.id).collect();
+    assert_eq!(order, [b.feature, front.feature, back.feature]);
+    assert!(front.feature > back.feature, "später angelegt");
+    for f in d.features() {
+        assert_eq!(f.status, FeatureStatus::Ok, "{}", f.name);
+    }
+    assert_pitches(&d, &[(1.0, 0.0, 10.0), (1.5, 10.0, 30.0)]);
+}

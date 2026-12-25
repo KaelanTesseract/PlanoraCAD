@@ -5230,6 +5230,12 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 - **Stufen, die erst ein späterer Schritt verschmilzt:** Bekommt erst ein weiterer Schritt den Nachbarn auf
   dasselbe Maß, behält die gemeinsame Fläche nur eine Marke. Die Linie der anderen Stufe fehlt dann.
   In einem gemeinsamen Schritt gewählt, tragen beide die Linie.
+- **Abgetrennte Stücke:** Trennt ein Schritt, der mehrere Körper mit derselben Gewindewand zugleich ändert,
+  von einem davon ein Stück ab, steht nicht fest, von welchem Körper das Stück stammt. Geht der andere Körper
+  danach in einem fremden auf, kann am Stück eine Linie zu viel stehen, wenn die Gewinde verschieden weit
+  reichen. Dafür müsste das Ergebnis je Stück seinen Körper merken.
+- **Zwei Gewinde auf derselben Fläche (eigene Entscheidung):** Wo sie sich überdecken, zeigt die Ansicht nur
+  das im Verlauf spätere; vom älteren bleibt der Rest. In Fusion nicht gemessen.
 
 ### Grenzen der Bohrung
 

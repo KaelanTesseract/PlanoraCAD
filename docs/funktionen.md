@@ -455,6 +455,7 @@ Mit „Gewinde“ versiehst du Bolzen und schon vorhandene Löcher mit einem Gew
 - **Größe speichern:** Mit diesem Haken beginnt das nächste Gewinde mit derselben Größe, in allen Tabs und bis du das Programm beendest.
 - **Nur gezeichnet:** Wie bei der Bohrung liegt eine dünne Schraubenlinie auf der Fläche, der Körper bleibt glatt, auch in STEP und STL. „Objektsichtbarkeit“ blendet die Linien aus und ein.
 - **Bearbeiten:** Ein Doppelklick in der Zeitleiste oder im Baum öffnet dasselbe Fenster. Wird der Bolzen später zu kurz für Länge und Versatz, zeigt der Schritt einen Fehler. Wird er wieder länger, ist alles in Ordnung.
+- **Zwei Gewinde auf einer Fläche:** Wo sie sich überdecken, siehst du nur das spätere in der Zeitleiste.
 - **Mit den Körperbefehlen:** Verschiebst, kopierst, ausrichtest oder skalierst du einen Körper mit Gewinde, geht die Linie mit. Streckst du ihn ungleich, wird sie mitgestreckt; die Bezeichnung im Schritt „Gewinde“ bleibt. An einer ovalen Fläche lässt sich kein Gewinde anlegen.
 - **Datei:** Ein Dokument mit einem Schritt „Gewinde“ oder mit einem eigenen Gewinde hat das Dateiformat 49; ältere Programmversionen können es nicht öffnen. Alle anderen Dokumente bleiben im alten Format.
 
