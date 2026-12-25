@@ -565,7 +565,17 @@ impl Document {
                 FeatureKind::Boolean { .. }
                 | FeatureKind::Move { .. }
                 | FeatureKind::Verrunden { .. } => consumed,
-                kind if kind.combines_bodies() => consumed,
+                kind if kind.combines_bodies() => {
+                    // Kombinieren liest auch Werkzeuge, die es stehen lässt.
+                    let mut all = consumed;
+                    all.extend(
+                        body_refs(kind)
+                            .into_iter()
+                            .filter(|b| !all.contains(b))
+                            .collect::<Vec<_>>(),
+                    );
+                    all
+                }
                 kind if Document::reads_visible(kind) => {
                     // Nur Körper erzeugende Herkünfte: Eine Skizzenebene auf einer
                     // Konstruktionsebene liest keinen Körper.
@@ -669,6 +679,7 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
     match kind {
         FeatureKind::Boolean { target, tool, .. } => vec![target, tool],
         FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![body],
+        FeatureKind::Combine(s) => std::iter::once(&mut s.target).chain(&mut s.tools).collect(),
         FeatureKind::Shell(s) => s.targets.iter_mut().map(|t| &mut t.body).collect(),
         FeatureKind::OffsetFaces(OffsetFacesSpec { picks, .. })
         | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
@@ -707,6 +718,7 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
 /// Die Körperbezüge einer Art in derselben Reihenfolge wie [`body_refs_mut`].
 pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
     match kind {
+        FeatureKind::Combine(s) => s.bodies(),
         FeatureKind::Shell(s) => s.bodies(),
         FeatureKind::OffsetFaces(OffsetFacesSpec { picks, .. })
         | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {

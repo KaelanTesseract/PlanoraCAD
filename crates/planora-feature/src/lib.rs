@@ -8,6 +8,7 @@ mod body_extent;
 pub mod canvas;
 pub mod clipboard;
 mod combine;
+mod combine_step;
 mod compute;
 mod dimensions;
 mod drawings;
@@ -91,6 +92,7 @@ pub use canvas::{
 };
 pub use clipboard::{ClipFormula, ClipSlot, FeatureClip, PasteReport, copy_selection, paste_clip};
 pub use combine::{extrude_tool_bounds, extrude_touched_bodies, revolve_axis_geometry};
+pub use combine_step::{CombineSpec, MAX_COMBINE_TOOLS};
 pub use compute::MAX_COORD_MM;
 pub use dimensions::{
     MAX_DECIMALS, MAX_DIM_TEXT_CHARS, MAX_FIT_CHARS, MAX_HINT_MM, MAX_ROLE_CHARS, MAX_TOL_MM,

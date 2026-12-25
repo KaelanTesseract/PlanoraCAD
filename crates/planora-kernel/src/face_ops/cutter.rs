@@ -21,7 +21,7 @@ const STRAIGHT: f64 = 1e-9;
 /// Herkunft, die die Flächen des Hilfskörpers während der Rechnung tragen. Kein Feature hat sie.
 const MARK: u64 = u64::MAX;
 /// Rolle der Flächen, die nur durch das Verlängern entstehen.
-const EXTENSION: &str = "Verlängerung";
+const EXTENSION: &str = "extension";
 /// Rolle der neuen Schnittflächen im Ergebnis.
 pub(super) const CUT_ROLE: &str = "Teilung";
 

@@ -28,6 +28,8 @@ mod canvas;
 mod chain;
 #[path = "clipboard.rs"]
 mod clipboard;
+#[path = "combine_step.rs"]
+mod combine_step;
 #[path = "compute.rs"]
 mod compute;
 #[path = "conic_extrude.rs"]

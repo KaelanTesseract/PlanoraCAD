@@ -2951,6 +2951,10 @@ feature-label-fillet-variable = Fillet with variable radius
 feature-label-shell = Shell
 feature-label-offset-faces = Offset Face
 feature-label-replace-faces = Replace Face
+feature-label-combine = Combine
+feature-combine-no-tool = Select at least one tool body.
+feature-combine-untouched = "{ $name }" does not touch the target body.
+feature-combine-nothing-left = Nothing is left of the target body.
 
 ## Error messages: drawings and dimensions
 feature-max-drawings = A document may have at most { $max } drawings
@@ -3336,6 +3340,8 @@ kernel-role-step-face = STEP face { $n }
 kernel-role-fillet = Blend { $n }
 kernel-role-chamfer = Chamfer { $n }
 kernel-role-hole = Hole { $n }
+kernel-role-cut = Cut face { $n }
+kernel-role-cut-bare = Cut face
 kernel-role-compound = { $key }: { $rest }
 kernel-role-compound-n = { $key } { $n }: { $rest }
 kernel-role-inside = { $rest }, inside

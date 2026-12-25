@@ -661,6 +661,8 @@ pub enum FeatureKind {
     OffsetFaces(crate::face_edit::OffsetFacesSpec),
     /// Fläche ersetzen (TP 13 Etappe 2).
     ReplaceFaces(crate::face_edit::ReplaceFacesSpec),
+    /// Kombinieren (TP 13 Etappe 3).
+    Combine(crate::combine_step::CombineSpec),
     /// Eingelesenes Netz („Netz-Körper“, Spec §6, Plan P10): Verweis in die Netztabelle des
     /// Dokuments und Lage (erst skalieren, dann drehen, dann verschieben). Erzeugt keinen
     /// Kernel-Körper.
@@ -707,6 +709,7 @@ impl FeatureKind {
             FeatureKind::Shell(_) => tr!("feature-label-shell"),
             FeatureKind::OffsetFaces(_) => tr!("feature-label-offset-faces"),
             FeatureKind::ReplaceFaces(_) => tr!("feature-label-replace-faces"),
+            FeatureKind::Combine(_) => tr!("feature-label-combine"),
             FeatureKind::MeshBody { .. } => tr!("feature-label-mesh"),
             FeatureKind::StepBody { .. } => tr!("feature-label-step"),
             FeatureKind::Plane(_) => tr!("feature-label-plane"),
@@ -779,6 +782,7 @@ impl FeatureKind {
             FeatureKind::Shell(s) => s.dependencies(),
             FeatureKind::OffsetFaces(s) => crate::face_edit::pick_dependencies(&s.picks),
             FeatureKind::ReplaceFaces(s) => s.dependencies(),
+            FeatureKind::Combine(s) => s.bodies().iter().map(|b| b.feature).collect(),
             FeatureKind::Plane(p) => p.dependencies(),
             FeatureKind::Axis(a) => a.dependencies(),
             FeatureKind::Point(p) => p.dependencies(),
@@ -837,6 +841,7 @@ impl FeatureKind {
             FeatureKind::Shell(s) => s.bodies(),
             FeatureKind::OffsetFaces(s) => crate::face_edit::pick_bodies(&s.picks),
             FeatureKind::ReplaceFaces(s) => crate::face_edit::pick_bodies(&s.picks),
+            FeatureKind::Combine(s) => s.consumed(),
             FeatureKind::Sketch(_)
             | FeatureKind::Box { .. }
             | FeatureKind::Cylinder { .. }
@@ -861,7 +866,10 @@ impl FeatureKind {
     pub fn combines_bodies(&self) -> bool {
         matches!(
             self,
-            FeatureKind::Shell(_) | FeatureKind::OffsetFaces(_) | FeatureKind::ReplaceFaces(_)
+            FeatureKind::Shell(_)
+                | FeatureKind::OffsetFaces(_)
+                | FeatureKind::ReplaceFaces(_)
+                | FeatureKind::Combine(_)
         ) || self.combine_data().is_some()
     }
 

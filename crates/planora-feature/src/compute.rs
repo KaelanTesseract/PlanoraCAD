@@ -213,6 +213,7 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
             s.check()?;
         }
         FeatureKind::ReplaceFaces(s) => s.check()?,
+        FeatureKind::Combine(s) => s.check()?,
         FeatureKind::Shell(s) => {
             if !s.numbers().iter().all(|v| in_range(*v)) {
                 return out(tr!("feature-what-shell-thickness"));
@@ -583,6 +584,9 @@ fn compute_unchecked(
         }
         FeatureKind::ReplaceFaces(spec) => {
             crate::face_edit::compute_replace(doc, visible, id, spec, kernel, cancel)
+        }
+        FeatureKind::Combine(spec) => {
+            crate::combine_step::compute_combine(doc, visible, id, spec, kernel)
         }
         FeatureKind::Shell(spec) => {
             crate::shell::compute_shell(doc, visible, id, spec, kernel, cancel)

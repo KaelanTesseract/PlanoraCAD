@@ -1142,7 +1142,8 @@ impl Document {
                     | FeatureKind::Revolve { .. }
                     | FeatureKind::Shell(_)
                     | FeatureKind::OffsetFaces(_)
-                    | FeatureKind::ReplaceFaces(_),
+                    | FeatureKind::ReplaceFaces(_)
+                    | FeatureKind::Combine(_),
                 ) => {
                     match self.owner_of(current) {
                         Some(crate::combine::Owner::Participant(p)) => current = p,

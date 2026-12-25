@@ -509,7 +509,7 @@ fn has_origin(s: &Solid, id: FeatureId) -> bool {
 /// Nur eine gekrümmte, tangentiale Berührung (`AmbiguousContact`) zählt nicht; besteht ein solches
 /// Stück aus mehreren Teilen, wird jeder Teil einzeln geprüft, damit sie nicht die Berührung eines
 /// anderen Teils verdeckt (Review I1). Andere Fehler des Kernels sind Fehler.
-fn merge_piece(
+pub(crate) fn merge_piece(
     doc: &Document,
     kernel: &AnalyticKernel,
     pieces: Vec<Solid>,
@@ -675,7 +675,10 @@ impl Document {
         }
         let Some(res) = f.result.as_ref() else {
             // Nur die Schale kennt ihre Plätze schon ohne Rechnung (ein Körper je Ziel).
-            let bodies = f.kind.consumed_bodies();
+            let mut bodies = f.kind.consumed_bodies();
+            if matches!(f.kind, FeatureKind::Combine(_)) {
+                bodies.truncate(1);
+            }
             return bodies.get(r.index).map(|b| Owner::Participant(*b));
         };
         if let Some(p) = res.participants.get(r.index) {

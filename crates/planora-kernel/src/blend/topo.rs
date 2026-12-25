@@ -237,6 +237,7 @@ fn numbered_role(role: &str) -> Option<String> {
         "Rundung" => tr!("kernel-role-fillet", n = n),
         "Fase" => tr!("kernel-role-chamfer", n = n),
         "Loch" => tr!("kernel-role-hole", n = n),
+        "Teilung" => tr!("kernel-role-cut", n = n),
         _ => return None,
     })
 }
@@ -249,6 +250,7 @@ fn numbered_role(role: &str) -> Option<String> {
 pub fn role_label(role: &str) -> String {
     match role {
         "Deckel" => return tr!("kernel-role-top"),
+        "Teilung" => return tr!("kernel-role-cut-bare"),
         "Boden" => return tr!("kernel-role-bottom"),
         "Anfang" => return tr!("kernel-role-start"),
         "Ende" => return tr!("kernel-role-end"),

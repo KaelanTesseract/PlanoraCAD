@@ -2934,6 +2934,10 @@ feature-label-fillet-variable = Rundung mit variablem Radius
 feature-label-shell = Schale
 feature-label-offset-faces = Fläche versetzen
 feature-label-replace-faces = Fläche ersetzen
+feature-label-combine = Kombinieren
+feature-combine-no-tool = Mindestens einen Werkzeugkörper wählen.
+feature-combine-untouched = „{ $name }“ berührt den Zielkörper nicht.
+feature-combine-nothing-left = Dabei bleibt vom Zielkörper nichts übrig.
 
 ## Fehlermeldungen: Zeichnungen und Maße
 feature-max-drawings = Ein Dokument darf höchstens { $max } Zeichnungen haben
@@ -3319,6 +3323,8 @@ kernel-role-step-face = STEP-Fläche { $n }
 kernel-role-fillet = Rundung { $n }
 kernel-role-chamfer = Fase { $n }
 kernel-role-hole = Loch { $n }
+kernel-role-cut = Schnittfläche { $n }
+kernel-role-cut-bare = Schnittfläche
 kernel-role-compound = { $key }: { $rest }
 kernel-role-compound-n = { $key } { $n }: { $rest }
 kernel-role-inside = { $rest }, innen
