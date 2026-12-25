@@ -19,39 +19,6 @@ fn each(name: &str, s: &Solid, faces: &[Id<Face>], cases: &[(f64, f64, usize)]) 
     }
 }
 
-/// Kanten, deren Mitte `pick` erfüllt, runden oder (`chamfer`) fasen.
-fn blend(s: &Solid, size: f64, chamfer: bool, pick: impl Fn(DVec3) -> bool) -> Solid {
-    let edges: Vec<BlendEdge> = s
-        .edges
-        .iter()
-        .filter(|(_, e)| pick(e.curve.point(0.5 * (e.t0 + e.t1))))
-        .map(|(edge, _)| BlendEdge {
-            edge,
-            first_face: None,
-        })
-        .collect();
-    assert!(!edges.is_empty());
-    let kind = if chamfer {
-        BlendKind::ChamferEqual { distance: size }
-    } else {
-        BlendKind::Fillet { radius: size }
-    };
-    k().blend(
-        s,
-        &BlendRequest {
-            edges,
-            kind,
-            tangent_chain: false,
-        },
-    )
-    .unwrap()
-    .solid
-}
-
-fn near(a: f64, b: f64) -> bool {
-    (a - b).abs() < 1e-6
-}
-
 /// Quader mit gerundeter (`chamfer`: gefaster) Oberkante bei x = 40.
 fn top_edge(size: f64, chamfer: bool) -> Solid {
     blend(&quader(), size, chamfer, |m| {

@@ -146,3 +146,36 @@ pub fn plane_at(s: &Solid, n: DVec3, h: f64) -> Id<Face> {
     assert_eq!(f.len(), 1, "Ebene {n} bei {h}: {f:?}");
     f[0]
 }
+
+/// Kanten, deren Mitte `pick` erfüllt, runden oder (`chamfer`) fasen.
+pub fn blend(s: &Solid, size: f64, chamfer: bool, pick: impl Fn(DVec3) -> bool) -> Solid {
+    let edges: Vec<BlendEdge> = s
+        .edges
+        .iter()
+        .filter(|(_, e)| pick(e.curve.point(0.5 * (e.t0 + e.t1))))
+        .map(|(edge, _)| BlendEdge {
+            edge,
+            first_face: None,
+        })
+        .collect();
+    assert!(!edges.is_empty());
+    let kind = if chamfer {
+        BlendKind::ChamferEqual { distance: size }
+    } else {
+        BlendKind::Fillet { radius: size }
+    };
+    k().blend(
+        s,
+        &BlendRequest {
+            edges,
+            kind,
+            tangent_chain: false,
+        },
+    )
+    .unwrap()
+    .solid
+}
+
+pub fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-6
+}
