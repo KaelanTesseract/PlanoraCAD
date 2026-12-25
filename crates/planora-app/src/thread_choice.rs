@@ -441,7 +441,8 @@ pub(crate) fn text_combo(
 }
 
 /// Ob die Liste in `ui` im vorigen Bild noch zu war. Das Bild, in dem egui nur misst, zählt nicht:
-/// Was dort gerollt wird, geht verloren.
+/// Was dort gerollt wird, geht verloren. Ein neu geöffnetes abgedocktes Fenster zählt wieder ab null,
+/// die gemerkte Zahl kann also auch größer sein.
 fn just_opened(ui: &egui::Ui) -> bool {
     let id = ui.scope_id().with("zuletzt-offen");
     let now = ui.ctx().cumulative_frame_nr();
@@ -449,7 +450,7 @@ fn just_opened(ui: &egui::Ui) -> bool {
     if !ui.is_sizing_pass() {
         ui.data_mut(|d| d.insert_temp(id, now));
     }
-    last.is_none_or(|n| n + 1 < now)
+    last.is_none_or(|n| n != now && n + 1 != now)
 }
 
 /// Zeilen „Größe“, „Bezeichnung“, „Klasse“ und „Richtung“ der Wahl `t`; `id` unterscheidet die
@@ -602,5 +603,61 @@ mod tests {
                 .0
         };
         assert_eq!((size(false).as_str(), size(true).as_str()), ("M20", "M18"));
+    }
+
+    /// Ein abgedocktes Fenster zählt seine Bilder selbst und beginnt nach dem Schließen wieder bei
+    /// null: Die Liste gilt trotzdem als neu geöffnet, auch wenn die gemerkte Zahl größer ist.
+    #[test]
+    fn a_list_in_a_reopened_window_counts_as_opened() {
+        use egui::{Context, Id, RawInput, ViewportBuilder, ViewportClass, ViewportId};
+        let ctx = Context::default();
+        ctx.set_embed_viewports(false);
+        // Zeichnet ein Kindfenster wie in der App als eigenes Fenster mit eigener Bildzählung.
+        Context::set_immediate_viewport_renderer(|ctx, viewport| {
+            let mut show = viewport.viewport_ui_cb;
+            let mut raw = RawInput {
+                viewport_id: viewport.ids.this,
+                ..Default::default()
+            };
+            raw.viewports.entry(viewport.ids.this).or_default().parent = Some(viewport.ids.parent);
+            ctx.run_ui(raw, |ui| show(ui))
+                .drop_without_applying_deltas();
+        });
+        // Ein Bild des Hauptfensters; mit `window` auch eines im Kindfenster, mit `list` ist dort
+        // die Liste offen.
+        let frame = |window: bool, list: bool| {
+            let mut opened = None;
+            let out = ctx.run_ui(RawInput::default(), |ui| {
+                if !window {
+                    return;
+                }
+                let id = ViewportId::from_hash_of("Kind");
+                let ctx = ui.ctx().clone();
+                ctx.show_viewport_immediate(id, ViewportBuilder::default(), |ui, class| {
+                    assert!(class != ViewportClass::EmbeddedWindow);
+                    if list {
+                        let area = egui::UiBuilder::new().scope_id(Id::unique("Liste"));
+                        ui.scope_builder(area, |ui| opened = Some(just_opened(ui)));
+                    }
+                });
+            });
+            out.drop_without_applying_deltas();
+            opened
+        };
+        for _ in 0..50 {
+            frame(true, false);
+        }
+        assert_eq!(frame(true, true), Some(true));
+        assert_eq!(frame(true, true), Some(false));
+        frame(true, false);
+        assert_eq!(frame(true, true), Some(true), "im selben Fenster");
+        // Zu und wieder auf.
+        frame(false, false);
+        frame(false, false);
+        for _ in 0..5 {
+            frame(true, false);
+        }
+        assert_eq!(frame(true, true), Some(true), "im neuen Fenster");
+        assert_eq!(frame(true, true), Some(false));
     }
 }
