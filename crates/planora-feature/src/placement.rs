@@ -292,6 +292,22 @@ impl Motion {
         Ok(m)
     }
 
+    /// Die Längen der Bewegung liegen im erlaubten Bereich.
+    pub(crate) fn check_range(&self) -> Result<(), FeatureError> {
+        let lengths = match self {
+            Motion::Free { translation, .. } => translation.to_array(),
+            Motion::Translate { delta, .. } => delta.to_array(),
+            Motion::Along { distance, .. } => [*distance, 0.0, 0.0],
+            Motion::PointToPosition { position, .. } => position.to_array(),
+            Motion::Rotate { .. } | Motion::PointToPoint { .. } | Motion::Align { .. } => [0.0; 3],
+        };
+        if lengths.into_iter().all(in_range) {
+            Ok(())
+        } else {
+            Err(FeatureError::OutOfRange(tr!("feature-what-move")))
+        }
+    }
+
     /// Features, auf die die Bewegung verweist (unsortiert, mit Doppelten).
     pub fn dependencies(&self) -> Vec<FeatureId> {
         let mut out = Vec::new();
@@ -363,18 +379,7 @@ impl BodyMove {
         if self.bodies.is_empty() {
             return Err(FeatureError::InvalidInput(tr!("move-error-no-body")));
         }
-        let lengths = match &self.motion {
-            Motion::Free { translation, .. } => translation.to_array(),
-            Motion::Translate { delta, .. } => delta.to_array(),
-            Motion::Along { distance, .. } => [*distance, 0.0, 0.0],
-            Motion::PointToPosition { position, .. } => position.to_array(),
-            Motion::Rotate { .. } | Motion::PointToPoint { .. } | Motion::Align { .. } => [0.0; 3],
-        };
-        if lengths.into_iter().all(in_range) {
-            Ok(())
-        } else {
-            Err(FeatureError::OutOfRange(tr!("feature-what-move")))
-        }
+        self.motion.check_range()
     }
 
     /// Die bewegten Körper in der Reihenfolge von `bodies`; `visible` ist der Stand direkt vor
