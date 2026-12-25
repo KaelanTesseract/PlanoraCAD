@@ -656,17 +656,15 @@ fn press_pull_slot_opens_its_window() {
 
 #[test]
 fn grey_slot_reports_reason_in_status() {
-    let mut r = model();
+    let mut r = Rig::new(ws());
     let steps = r.steps();
     let e = empty_spot(&mut r) + vec2(200.0, 200.0);
-    // Unten links: Verschieben/Kopieren (kommt später, grau).
+    // Unten links: Verschieben/Kopieren (ohne Körper grau).
     r.right_drag(e, &[e + vec2(-60.0, 60.0)]);
-    assert_eq!(
-        r.st().info.as_deref(),
-        Some(tr!("catalog-not-yet").as_str())
-    );
+    assert_eq!(r.st().info.as_deref(), Some(tr!("move-no-body").as_str()));
     assert_eq!(r.steps(), steps);
     assert!(r.st().marking.is_none());
+    assert!(r.st().move_dialog.is_none());
 }
 
 // ---- Lage und Schließen ------------------------------------------------------------------------

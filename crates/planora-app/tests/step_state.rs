@@ -1007,3 +1007,18 @@ fn unknown_accuracy_is_shown_as_unknown() {
         all_text(&seen)
     );
 }
+
+/// Die Kopie eines STEP-Körpers behält Art und Angaben zur Form ihres Originals (TP 9).
+#[test]
+fn a_copied_step_body_keeps_its_kind_and_shape() {
+    let mut s = AppState::new();
+    s.import_step(three()).unwrap();
+    s.set_body_selection(vec![1]);
+    s.copy_bodies();
+    s.paste_bodies().unwrap();
+    assert_eq!(s.bodies.len(), 4);
+    assert_eq!(s.bodies[3].kind, BodyKind::Step);
+    let of = |i| properties::body_step_shape(&s, i).expect("Form aus der Datei");
+    assert!(Arc::ptr_eq(of(1), of(3)));
+    assert!(!Arc::ptr_eq(of(0), of(3)));
+}

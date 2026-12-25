@@ -240,7 +240,7 @@ fn move_delta_formulas() {
 
     assert_eq!(
         field_label(&d.feature(m).unwrap().kind, X),
-        "Δx",
+        "Abstand X",
         "Bezeichnung im Verschieben"
     );
 }
@@ -558,7 +558,7 @@ fn keys_and_labels() {
             .collect()
     };
     assert_eq!(labels(&ext), ["Höhe", "Verjüngungswinkel"]);
-    assert_eq!(labels(&mv), ["Δx", "Δy", "Δz"]);
+    assert_eq!(labels(&mv), ["Abstand X", "Abstand Y", "Abstand Z"]);
     assert_eq!(
         labels(&mesh),
         ["Position x", "Position y", "Position z", "Maßstab"]

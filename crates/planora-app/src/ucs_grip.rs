@@ -16,7 +16,7 @@ use crate::sketch_triad::{
 };
 use crate::sketch_view::{Mapper, screen_to_plane};
 use crate::state::{AppState, MAX_COORD_MM};
-use crate::theme::{lighten, sketch_colors};
+use crate::theme::{SketchColors, lighten, sketch_colors};
 use egui::{PointerButton, Pos2, Rect, Shape, Stroke};
 use glam::Vec2;
 use planora_math::{DMat3, DQuat, DVec3, Frame};
@@ -120,7 +120,7 @@ fn axis_of(f: &Frame, a: TriadAxis) -> DVec3 {
     [f.x, f.y, f.z][a.index()]
 }
 
-fn mapper(rect: Rect, state: &AppState) -> Mapper {
+pub(crate) fn mapper(rect: Rect, state: &AppState) -> Mapper {
     Mapper {
         camera: *state.camera(),
         frame: Frame::WORLD,
@@ -131,14 +131,14 @@ fn mapper(rect: Rect, state: &AppState) -> Mapper {
 /// Punkt unter `p` in der Drehebene eines Bogens (durch `center`, senkrecht zu `axis`); `None`,
 /// wenn der Blick zu flach auf sie fällt oder sie dort hinter der Kamera liegt (Sperre der
 /// Skizzentriade, [`screen_to_plane`]).
-fn on_arc_plane(map: &Mapper, center: DVec3, axis: DVec3, p: Pos2) -> Option<DVec3> {
+pub(crate) fn on_arc_plane(map: &Mapper, center: DVec3, axis: DVec3, p: Pos2) -> Option<DVec3> {
     let viewport = Vec2::new(map.rect.width(), map.rect.height());
     let pixel = Vec2::new(p.x - map.rect.left(), p.y - map.rect.top());
     screen_to_plane(&map.camera, &map.frame, viewport, pixel, center, axis)
 }
 
 /// Lage des Zeigers für den Zug: Punkt auf dem Pfeil oder Richtung in der Drehebene.
-fn grab_at(rect: Rect, state: &AppState, shape: GripShape, p: Pos2) -> Option<DVec3> {
+pub(crate) fn grab_at(rect: Rect, state: &AppState, shape: GripShape, p: Pos2) -> Option<DVec3> {
     match shape {
         GripShape::Distance { .. } => grab(&Map { state, rect }, shape, p),
         GripShape::Angle { center, axis, .. } => {
@@ -186,7 +186,7 @@ fn layout(rect: Rect, state: &AppState, g: &UcsGrip) -> Option<Layout> {
 /// Der Griff unter `p`, um die Mitte herum keiner. Anders als an der Skizzentriade, deren Achsen
 /// nicht ziehen, gehen Bögen nicht vor: Es gilt der nächste (wie beim Ebenen-Griff), sonst nähme
 /// das Bogenende den Pfeil. Bei Gleichstand gilt der Pfeil.
-fn hit(l: &TriadLayout, p: Pos2) -> Option<TriadPart> {
+pub(crate) fn nearest_grip(l: &TriadLayout, p: Pos2) -> Option<TriadPart> {
     if l.center.distance(p) <= CENTRE_FREE_PX {
         return None;
     }
@@ -269,7 +269,7 @@ pub fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2
     } else {
         g.hot = hover
             .filter(|_| !g.passive)
-            .and_then(|p| layout(rect, state, &g).and_then(|l| hit(&l.grips, p)));
+            .and_then(|p| layout(rect, state, &g).and_then(|l| nearest_grip(&l.grips, p)));
         if pressed
             && let Some(part) = g.hot
             && let Some(shape) = g.shape(part)
@@ -327,8 +327,19 @@ pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState) {
         }
     }
     triad_paint(painter, &l.grips, &Triad::default(), hot, None, &col);
+    paint_heads(painter, &l.grips, hot, &col);
+}
+
+/// Pfeilspitzen an den Achsen von `l`, die unter dem Zeiger (`hot`) größer und heller.
+pub(crate) fn paint_heads(
+    painter: &egui::Painter,
+    l: &TriadLayout,
+    hot: Option<TriadPart>,
+    col: &SketchColors,
+) {
+    let center = l.center;
     for a in TriadAxis::ALL {
-        let Some(tip) = l.grips.tips[a.index()] else {
+        let Some(tip) = l.tips[a.index()] else {
             continue;
         };
         let busy = hot == Some(TriadPart::Axis(a));
@@ -340,7 +351,7 @@ pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState) {
         }
         let n = egui::vec2(-v.y, v.x) * look.head_half;
         let back = tip - v * look.head_len;
-        let color = axis_color(&col, a);
+        let color = axis_color(col, a);
         let color = if busy { lighten(color) } else { color };
         painter.add(Shape::convex_polygon(
             vec![tip, back + n, back - n],

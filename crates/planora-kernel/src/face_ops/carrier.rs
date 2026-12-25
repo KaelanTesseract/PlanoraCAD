@@ -17,7 +17,8 @@ const FLAT_SLOPE: f64 = 1e-6;
 
 /// Die um `d` nach außen (vom Material weg) versetzte Fläche; `d < 0` geht in das Material.
 /// Ebene, Zylinder, Kegel, Kugel und Torus behalten ihre Art. `None`: Der Radius wird null oder
-/// schlägt um, oder die Fläche ist eine Freiformfläche.
+/// schlägt um, oder die Fläche ist elliptisch (ihr Versatz ist keine elliptische Fläche mehr) oder
+/// eine Freiformfläche.
 pub fn offset_surface(s: &Surface, same_sense: bool, d: f64) -> Option<Surface> {
     // Entlang der natürlichen Normale.
     let d = if same_sense { d } else { -d };
@@ -68,12 +69,15 @@ pub fn offset_surface(s: &Surface, same_sense: bool, d: f64) -> Option<Surface> 
             major: *major,
             minor: radius_ok(minor + d)?,
         },
-        Surface::Nurbs(_) => return None,
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
+            return None;
+        }
     })
 }
 
 /// Alle Lotfußpunkte von `p` auf der ganzen Trägerfläche (nicht nur der nächste). Punkte auf
-/// einer Achse haben unendlich viele; dann steht einer für alle. Leer bei Freiformflächen.
+/// einer Achse haben unendlich viele; dann steht einer für alle. Leer bei elliptischen und
+/// Freiformflächen.
 pub(crate) fn feet(s: &Surface, p: DVec3) -> Vec<DVec3> {
     let l = s.frame().to_local(p);
     let u = l.y.atan2(l.x);
@@ -100,7 +104,9 @@ pub(crate) fn feet(s: &Surface, p: DVec3) -> Vec<DVec3> {
                 [s.point(u, v), s.point(u, v + PI)]
             })
             .collect(),
-        Surface::Nurbs(_) => vec![],
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
+            vec![]
+        }
     }
 }
 
@@ -161,7 +167,7 @@ fn parallel(frame: &Frame, r: f64, h: f64) -> Curve {
 
 /// Die Fläche `s`, begrenzt auf den Parameterbereich `r`, mit der natürlichen Normale nach außen.
 /// Drehflächen umfassen den ganzen Umlauf (`u0`, `u1` ohne Bedeutung) und haben eine Naht bei
-/// `u = 0`; `v` endet spätestens an den Polen.
+/// `u = 0`; `v` endet spätestens an den Polen. Nicht für elliptische Flächen (Ränder sind Kreise).
 pub(crate) fn patch_face(s: &Surface, r: UvRect, tag: Option<FaceTag>) -> FaceGeom {
     let line = |a: DVec3, b: DVec3| {
         Seg::new(

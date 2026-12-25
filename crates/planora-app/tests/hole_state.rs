@@ -252,6 +252,43 @@ fn errors_name_their_field() {
             error = partial
         )
     );
+    // Eine ovale Zielfläche (aus „Nicht einheitlich“) ebenso; ihre Meldung nennt die Fläche.
+    let side = FaceRef {
+        origin: 1,
+        role: "Mantel".into(),
+        ..FaceRef::from_face(
+            s.document
+                .body(BodyRef {
+                    feature: q,
+                    index: 0,
+                })
+                .unwrap(),
+            s.document
+                .body(BodyRef {
+                    feature: q,
+                    index: 0,
+                })
+                .unwrap()
+                .faces
+                .iter()
+                .next()
+                .unwrap()
+                .0,
+            &Tolerance::default(),
+        )
+        .unwrap()
+    };
+    let oval = tr!("hole-error-target-elliptic", face = role_label(&side.role));
+    let to_side = HoleFeature {
+        extent: HoleExtent::To {
+            target: HoleTarget::Base(PlaneBase::Face(side)),
+        },
+        ..grund.clone()
+    };
+    assert_eq!(
+        named_error(&to_side, &oval),
+        tr!("field-error", label = tr!("revolve-target"), error = oval)
+    );
     // Ohne Feld bleibt die Meldung, wie sie ist.
     assert_eq!(named_error(&grund, "Irgendwas"), "Irgendwas");
 }

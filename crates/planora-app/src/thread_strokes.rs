@@ -12,7 +12,7 @@ use crate::sketch_view::{stroke_rgba, view_usable};
 use crate::state::AppState;
 use crate::theme;
 use planora_feature::{CosmeticThread, Document, FeatureId, FeatureStatus, cosmetic_threads};
-use planora_math::DVec3;
+use planora_math::{DMat3, DVec3};
 use planora_render::{StrokeVertex, StrokeView, push_stroke};
 use std::cell::{Cell, RefCell};
 use std::f64::consts::TAU;
@@ -35,8 +35,8 @@ pub const MAX_TOTAL_STEPS: usize = 100_000;
 const THREAD_WIDTH: f32 = 1.0;
 
 /// Linienzug eines Gewindes in Weltkoordinaten: [`POINTS_PER_TURN`] Punkte je Gang, der erste bei
-/// `start`, der letzte genau bei `end`, 0,02 mm innerhalb der Wand zur Achse hin. Ein Rechtsgewinde
-/// dreht mit wachsender Tiefe positiv um `dir` (Rechte-Hand-Regel), ein Linksgewinde andersherum.
+/// `start`, der letzte genau bei `end`, 0,02 mm (am fertigen Körper) innerhalb der Wand zur Achse hin.
+/// Ein Rechtsgewinde dreht mit wachsender Tiefe positiv um `dir` (Rechte-Hand-Regel), ein Linksgewinde andersherum.
 /// Der Winkel hängt nur von der Tiefe ab (null bei Tiefe 0 an einer festen Querrichtung zu `dir`),
 /// nicht von `start`: Ändert sich die Länge, bleibt die Linie, wo sie war, solange sie ihre echte
 /// Steigung zeigt. Bei `half_angle > 0` nimmt der Radius mit der Tiefe ab.
@@ -83,6 +83,9 @@ fn polyline(t: &CosmeticThread, max_steps: usize) -> Vec<DVec3> {
     let v = dir.cross(u);
     let sign = if t.right_handed { 1.0 } else { -1.0 };
     let slope = t.half_angle.to_radians().tan();
+    // Der Abstand zur Wand gilt am fertigen Körper: Die Abbildung seit der Bohrung staucht oder
+    // streckt ihn wie die Wand, also je Querrichtung vorher ausgleichen.
+    let normals = DMat3::from_mat4(t.placed).inverse().transpose();
     (0..=steps)
         .map(|k| {
             let depth = if k == steps {
@@ -91,8 +94,11 @@ fn polyline(t: &CosmeticThread, max_steps: usize) -> Vec<DVec3> {
                 t.start + k as f64 * step
             };
             let angle = sign * TAU * depth / pitch;
-            let radius = (t.radius - (depth - t.start) * slope - WALL_INSET).max(0.0);
-            t.origin + dir * depth + (u * angle.cos() + v * angle.sin()) * radius
+            let out = u * angle.cos() + v * angle.sin();
+            let inset = WALL_INSET * (normals * out).length();
+            let radius = (t.radius - (depth - t.start) * slope - inset).max(0.0);
+            let at = t.origin + dir * depth + out * radius;
+            t.placed.transform_point3(at)
         })
         .collect()
 }
@@ -205,13 +211,20 @@ pub fn thread_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeV
         .iter()
         .filter(|l| own(l) || state.body_ref_shown(l.thread.body))
     {
-        push_stroke(
-            out,
-            view,
-            &line.points,
-            THREAD_WIDTH * view.pixels_per_point,
-            color,
-            None,
-        );
+        let mut push = |points: &[DVec3]| {
+            let width = THREAD_WIDTH * view.pixels_per_point;
+            push_stroke(out, view, points, width, color, None);
+        };
+        // „Verschieben/Kopieren“, „Ausrichten“ und „Maßstab“ zeichnen ihre Körper während der
+        // Vorschau nur mit einer Matrix; die Linien gehen mit.
+        let placed = state.move_preview.as_ref();
+        let placed = placed.filter(|p| p.bodies.contains(&line.thread.body));
+        if placed.is_none_or(|p| p.keep_original) {
+            push(&line.points);
+        }
+        if let Some(p) = placed {
+            let moved = |q: &DVec3| p.matrix.transform_point3(*q);
+            push(&line.points.iter().map(moved).collect::<Vec<_>>());
+        }
     }
 }

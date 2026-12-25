@@ -112,7 +112,9 @@ fn revolves_about(s: &Surface, c: DVec3, z: DVec3, tol: &Tolerance) -> bool {
                 && axis_distance(frame.origin, c, z) <= tol.linear
         }
         Surface::Sphere { frame, .. } => axis_distance(frame.origin, c, z) <= tol.linear,
-        Surface::Nurbs(_) => false,
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
+            false
+        }
     }
 }
 
@@ -371,6 +373,17 @@ fn geom_is_finite(g: &EdgeGeom) -> bool {
             major,
             minor,
         } => frame_ok(frame) && major.is_finite() && minor.is_finite(),
+        Surface::EllipticCylinder {
+            frame,
+            major,
+            minor,
+        } => frame_ok(frame) && major.is_finite() && minor.is_finite(),
+        Surface::EllipticCone {
+            frame,
+            radius,
+            slope,
+            ratio,
+        } => frame_ok(frame) && radius.is_finite() && slope.is_finite() && ratio.is_finite(),
         Surface::Nurbs(_) => true,
     };
     let curve_ok = |c: &Curve| match c {

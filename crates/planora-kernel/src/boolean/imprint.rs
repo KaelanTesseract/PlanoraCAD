@@ -503,7 +503,30 @@ fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeti
     // Der Schnitt selbst rechnet mit der Modelltoleranz; Haltepunkte, Stücke und ihre Lage
     // bei Freiformbeteiligung mit der weiteren Toleranz.
     let mut freeform = face_is_freeform(ga) || face_is_freeform(gb);
-    let mut meeting = intersect_surfaces(&ga.surface, &gb.surface, tol);
+    let mut crossings = Vec::new();
+    let mut meeting = if ga.surface.is_elliptic() || gb.surface.is_elliptic() {
+        // Der ganze Weg elliptischer Flächen, vom exakten Kegelschnitt bis zur Freiform.
+        let (pa, pb) = (rim_points(ga), rim_points(gb));
+        let found =
+            super::elliptic_pair::intersect_bounded(&ga.surface, &pa, &gb.surface, &pb, tol);
+        freeform |= match &found {
+            SurfaceIntersection::Curves(cs) => {
+                let approximate = cs.iter().any(curve_is_freeform);
+                let flat = |s: &Surface| matches!(s, Surface::Plane { .. });
+                if !approximate && !flat(&ga.surface) && !flat(&gb.surface) {
+                    // Exakter Quadrikschnitt: Haltepunkte wie bei runden Paaren (siehe unten).
+                    super::budget::check()?;
+                    crossings = super::quadric_pair::pair_crossings(cs, tol);
+                }
+                approximate
+            }
+            SurfaceIntersection::UnsupportedBecause(_) => true,
+            _ => false,
+        };
+        found
+    } else {
+        intersect_surfaces(&ga.surface, &gb.surface, tol)
+    };
     // Ebene–Kegel in jeder Lage (Kern-Tempo, Stufe 1): exakter Kegelschnitt, beschnitten
     // auf die Schnittmenge beider Hüllquader. Bézier-Stücke machen das Paar zum
     // Freiformpaar; liefert der Löser nichts, bleibt der numerische Weg.
@@ -522,7 +545,6 @@ fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeti
     // Kurven oder Kegelschnitten (kein Freiformpaar). Wo sich Kurven des Paars kreuzen (zwei
     // Ellipsen), treffen (Acht) oder in einer Kegelspitze enden, liegen zusätzliche
     // Haltepunkte. Liefert der Weg nichts Sicheres, bleibt der numerische Weg.
-    let mut crossings = Vec::new();
     if matches!(meeting, SurfaceIntersection::Unsupported)
         && super::compare::shortcuts()
         && let Some(exact) = quadrics(&ga.surface, &gb.surface, tol)

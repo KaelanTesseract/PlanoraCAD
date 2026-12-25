@@ -162,7 +162,7 @@ fn round_trip(s: &Snapshot, h: HoleFeature) {
 
 #[test]
 fn old_file_bytes_unchanged() {
-    assert_eq!(FORMAT_VERSION, 46);
+    assert_eq!(FORMAT_VERSION, 47);
     for (name, text, exact) in old_files() {
         let text = text.trim_end_matches('\n');
         let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -889,4 +889,26 @@ fn a_shell_and_a_hole_share_a_file() {
     )
     .unwrap();
     assert_eq!(format_of(&encode_version(&d.snapshot()).unwrap()), 44);
+}
+
+/// Dokumente mit Bohrung ohne einen Schritt aus TP 9 bleiben bytegleich bei 46. Die Dateien schrieb
+/// der Stand `7284d0af`, der Format 47 noch nicht kannte.
+#[test]
+fn files_with_a_hole_are_written_as_before_format_47() {
+    let (s, h) = with_hole();
+    let mut all = vec![s.clone()];
+    all.extend(full_holes(&h).into_iter().map(|h| swapped(&s, h)));
+    let files = [
+        include_str!("files_format46/bohrung_1.json"),
+        include_str!("files_format46/bohrung_2.json"),
+        include_str!("files_format46/bohrung_3.json"),
+    ];
+    assert_eq!(all.len(), files.len());
+    for (s, file) in all.iter().zip(files) {
+        let file = file.replace("\r\n", "\n");
+        assert_eq!(format_of(&file), 46);
+        assert_eq!(encode_version(s).unwrap(), file);
+        let back = decode_version(&file, "alt.json").unwrap();
+        assert_eq!(encode_version(&back).unwrap(), file);
+    }
 }

@@ -431,6 +431,8 @@ pub fn deliver_edits(ws: &mut crate::workspace::Workspace) {
             body.params.to_vec(),
         );
         crate::plugin_document::publish(ws);
+        // Fenster zum Anlegen zeigten den Stand am Ende des Verlaufs.
+        ws.active_tab_mut().close_create_windows();
         if ws.plugins.host.edit_body(&owner, id.0, params) {
             // Was das Plug-in dabei öffnet (Dialog), kommt erst mit dem nächsten Abholen:
             // bis dahin bleibt das Bearbeiten offen.

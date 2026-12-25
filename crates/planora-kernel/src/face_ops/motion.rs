@@ -91,6 +91,7 @@ impl Approach {
         };
         let against = normal(old, from).dot(normal(new, to)) < 0.0;
         let (new, flipped) = match (old, new) {
+            (_, new) if new.is_elliptic() => return None,
             (Surface::Plane { .. }, Surface::Nurbs(_)) => return None,
             (Surface::Plane { .. }, Surface::Plane { frame }) if against => (
                 Surface::Plane {
@@ -207,7 +208,9 @@ fn scaled(s: &Surface, center: DVec3, k: f64) -> Option<Surface> {
             major: major * k,
             minor: minor * k,
         },
-        Surface::Nurbs(_) => return None,
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
+            return None;
+        }
     })
 }
 
@@ -219,7 +222,9 @@ fn carried(s: &Surface, m: &DMat4) -> Option<Surface> {
         | Surface::Cone { frame, .. }
         | Surface::Sphere { frame, .. }
         | Surface::Torus { frame, .. } => *frame = frame.transformed(m),
-        Surface::Nurbs(_) => return None,
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
+            return None;
+        }
     }
     Some(s)
 }
@@ -237,7 +242,9 @@ fn same_place(a: &Surface, b: &Surface) -> bool {
         Surface::Cone { .. } => f.z.distance(g.z) <= SAME_DIRECTION && d.length() <= SAME_PLACE,
         Surface::Torus { .. } => parallel && d.length() <= SAME_PLACE,
         Surface::Sphere { .. } => d.length() <= SAME_PLACE,
-        Surface::Nurbs(_) => false,
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
+            false
+        }
     }
 }
 

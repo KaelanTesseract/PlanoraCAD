@@ -25,8 +25,12 @@ use planora_exchange::{
     ExchangeError, ExchangeMesh, ImageFormat, MAX_FILE_BYTES, MAX_IMAGE_BYTES,
     MAX_IMAGES_TOTAL_BYTES, probe_image,
 };
+use planora_feature::align::AlignRef;
 use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature};
+use planora_feature::body_copy::{BodyCopy, CopyItem};
+use planora_feature::body_scale::{BodyScale, ScaleFactors};
 use planora_feature::clearance::{ClearanceStandard, Fastener, Fit};
+use planora_feature::placement::{BodyMove, LineRef, Motion, Space};
 use planora_feature::planes::{
     AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PlaneFeature, PlaneSize, PointRef,
     StdAxis, UvDirection,
@@ -92,7 +96,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 46;
+pub const FORMAT_VERSION: u32 = 47;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -103,9 +107,11 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 46
-/// mit einer Bohrung ([`needs_format_46`], TP 11), 45 mit einer versetzten oder ersetzten Fläche
-/// ([`needs_format_45`], TP 13 Etappe 2), 44 mit einer Schale ([`needs_format_44`], TP 13 Etappe 1), 43 mit
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 47
+/// mit einem Schritt, der Körper bewegt, skaliert, kopiert oder entfernt ([`needs_format_47`],
+/// TP 9), 46 mit einer Bohrung ([`needs_format_46`], TP 11), 45 mit einer versetzten oder
+/// ersetzten Fläche ([`needs_format_45`], TP 13 Etappe 2), 44 mit einer Schale
+/// ([`needs_format_44`], TP 13 Etappe 1), 43 mit
 /// einem gesperrten Objekt oder einer Isolierung ([`needs_format_43`], TP 8 Etappe 3), 42
 /// mit einer Achse als neuer Quelle ([`needs_format_42`], TP 7 Nachtrag Achsstrecken), 41
 /// mit einem Benutzerkoordinatensystem (BKS), einem Bezug auf eines seiner Kinder oder einem
@@ -176,7 +182,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_46(s) {
+    if needs_format_47(s) {
+        47
+    } else if needs_format_46(s) {
         46
     } else if needs_format_45(s) {
         45
@@ -287,6 +295,7 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         1
     }
 }
+
 /// Braucht der Stand Format 46? Mindestens eine Bohrung (auch unterdrückt: ihre Anleitung muss in
 /// der Datei stehen). Nach dem Löschen der letzten fällt die Datei auf das alte Format zurück. Die
 /// Regeln für ältere Formate sehen nicht in die Bohrung: Was sie an Bezügen kennt (BKS,
@@ -295,6 +304,21 @@ pub fn needs_format_46(s: &Snapshot) -> bool {
     s.features
         .iter()
         .any(|f| matches!(f.kind, FeatureKind::Hole(_)))
+}
+
+/// Braucht der Stand Format 47? Ein Schritt aus TP 9, der Körper bewegt, skaliert, kopiert oder
+/// entfernt, auch unterdrückt oder hinter dem Marker. [`decode_version`] prüft damit auch gelesene
+/// Dateien: Eine Liste für beide Richtungen.
+pub fn needs_format_47(s: &Snapshot) -> bool {
+    s.features.iter().any(|f| {
+        matches!(
+            f.kind,
+            FeatureKind::MoveBodies(_)
+                | FeatureKind::ScaleBodies(_)
+                | FeatureKind::CopyBodies(_)
+                | FeatureKind::RemoveBody { .. }
+        )
+    })
 }
 
 /// Braucht der Stand Format 45? Mindestens eine versetzte oder ersetzte Fläche (TP 13 Etappe 2),
@@ -846,6 +870,29 @@ fn body_from(d: &BodyRefDto) -> BodyRef {
         feature: FeatureId(d.feature),
         index: d.index,
     }
+}
+
+/// Die Körperliste eines Schritts aus Format 47 ist weder leer noch übergroß.
+fn check_bodies(origin: &str, name: &str, n: usize) -> Result<()> {
+    check_len(origin, &|| field_label(name, tr!("props-body")), n)?;
+    if n == 0 {
+        return Err(feature_corrupt(origin, name, tr!("move-error-no-body")));
+    }
+    Ok(())
+}
+
+/// [`body_from`] für die Schritte aus Format 47, mit Grenze für die Körpernummer.
+fn step_body_from(origin: &str, name: &str, d: &BodyRefDto) -> Result<BodyRef> {
+    if d.index >= MAX_LIST {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-number-invalid",
+                what = field_label(name, tr!("props-body"))
+            ),
+        ));
+    }
+    Ok(body_from(d))
 }
 
 // ---- Skizze -----------------------------------------------------------------------------
@@ -2000,6 +2047,58 @@ fn profile_sel_from(
     Ok(ProfileSel::Refs(refs))
 }
 
+/// Die Fangpunkte eines Schritts, die ein Profil nennen können.
+fn snaps_of(kind: &FeatureKind) -> Vec<&SnapRef> {
+    fn aligned(r: &AlignRef) -> Option<&SnapRef> {
+        match r {
+            AlignRef::Snap(s) => Some(s),
+            _ => None,
+        }
+    }
+    match kind {
+        FeatureKind::Ucs(u) => vec![&u.snap],
+        FeatureKind::MoveBodies(m) => match &m.motion {
+            Motion::PointToPoint { from, to } => vec![from, to],
+            Motion::PointToPosition { point, .. } => vec![point],
+            Motion::Align { from, to, .. } => [from, to].into_iter().filter_map(aligned).collect(),
+            Motion::Free { .. }
+            | Motion::Translate { .. }
+            | Motion::Along { .. }
+            | Motion::Rotate { .. } => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
+/// Nennt `refs` nur Kurven, die es in der Skizze gibt? Ohne Skizze meldet
+/// `Document::from_snapshot` den Fehler.
+fn check_profile_curves(
+    origin: &str,
+    name: &str,
+    sketch: Option<&&Sketch>,
+    refs: &[ProfileRef],
+) -> Result<()> {
+    let Some(sk) = sketch else {
+        return Ok(());
+    };
+    let count = sk.curve_entries().count();
+    let unknown = refs
+        .iter()
+        .flat_map(|r| r.outer.iter().chain(&r.holes))
+        .find(|p| p.curve.index() >= count);
+    let Some(p) = unknown else {
+        return Ok(());
+    };
+    let msg = tr!(
+        "proj-profile-curve-unknown",
+        curve = p.curve.index().to_string()
+    );
+    Err(ProjectError::corrupt(
+        origin,
+        tr!("proj-ctx-feature", name = name, msg = msg),
+    ))
+}
+
 /// Nach dem Lesen aller Features: Verweise müssen Kurven ihrer (gespeicherten) Skizze nennen;
 /// alte Profilnummern `Index(n)` werden auf Verweise der heutigen Flächen umgerechnet
 /// ([`LegacyMigration::resolvable`]). Lässt sich ein altes Profil nicht umrechnen, bleibt
@@ -2008,50 +2107,30 @@ fn migrate_profiles(origin: &str, features: &mut [SnapshotFeature]) -> Result<()
     let mut replace: Vec<(usize, ProfileSel)> = Vec::new();
     let mut migrations = Migrations::new(features);
     for (i, f) in features.iter().enumerate() {
+        // Fangpunkte (BKS, Verschieben, Ausrichten) schreiben nie alte Profilnummern; eine von
+        // Hand gesetzte bleibt stehen.
+        for snap in snaps_of(&f.kind) {
+            if let SnapRef::Profile {
+                sketch,
+                profile: ProfileSel::Refs(refs),
+            } = snap
+            {
+                check_profile_curves(origin, &f.name, migrations.sketches.get(sketch), refs)?;
+            }
+        }
         let (FeatureKind::Extrude {
             sketch, profiles, ..
         }
         | FeatureKind::Revolve {
             sketch, profiles, ..
-        }
-        | FeatureKind::Ucs(UcsFeature {
-            snap:
-                SnapRef::Profile {
-                    sketch,
-                    profile: profiles,
-                },
-            ..
-        })) = &f.kind
+        }) = &f.kind
         else {
             continue;
         };
         match profiles {
             ProfileSel::Refs(refs) => {
-                // Ohne Skizze meldet `Document::from_snapshot` den Fehler.
-                let Some(sk) = migrations.sketches.get(sketch) else {
-                    continue;
-                };
-                let count = sk.curve_entries().count();
-                if let Some(p) = refs
-                    .iter()
-                    .flat_map(|r| r.outer.iter().chain(&r.holes))
-                    .find(|p| p.curve.index() >= count)
-                {
-                    return Err(ProjectError::corrupt(
-                        origin,
-                        tr!(
-                            "proj-ctx-feature",
-                            name = f.name.as_str(),
-                            msg = tr!(
-                                "proj-profile-curve-unknown",
-                                curve = p.curve.index().to_string()
-                            )
-                        ),
-                    ));
-                }
+                check_profile_curves(origin, &f.name, migrations.sketches.get(sketch), refs)?;
             }
-            // Ein BKS schreibt nie alte Profilnummern; eine von Hand gesetzte bleibt stehen.
-            ProfileSel::Index(_) if matches!(f.kind, FeatureKind::Ucs(_)) => {}
             ProfileSel::Index(n) => {
                 if let Some(refs) = migrations.of(*sketch).and_then(|m| m.resolvable(*n)) {
                     replace.push((i, ProfileSel::Refs(refs.to_vec())));
@@ -2467,6 +2546,28 @@ fn kind_to(
                 BoolOp::Intersection => "schneiden",
             }
             .into(),
+        },
+        FeatureKind::MoveBodies(m) => KindDto::KoerperVerschieben {
+            koerper: m.bodies.iter().map(body_to).collect(),
+            bewegung: Box::new(motion_to(&m.motion)),
+        },
+        FeatureKind::ScaleBodies(s) => KindDto::KoerperSkalieren {
+            koerper: s.bodies.iter().map(body_to).collect(),
+            punkt: Box::new(point_to(&s.point)),
+            faktoren: factors_to(s.factors),
+        },
+        FeatureKind::CopyBodies(c) => KindDto::KoerperKopieren {
+            kopien: c
+                .items
+                .iter()
+                .map(|i| KopieDto {
+                    koerper: body_to(&i.body),
+                    name: i.name.clone(),
+                })
+                .collect(),
+        },
+        FeatureKind::RemoveBody { body } => KindDto::KoerperEntfernen {
+            koerper: body_to(body),
         },
         FeatureKind::Move { body, delta } => KindDto::Verschieben {
             koerper: body_to(body),
@@ -4311,6 +4412,215 @@ fn ucs_direction_from(origin: &str, name: &str, d: &BksRichtungDto) -> Result<Di
     })
 }
 
+fn motion_to(m: &Motion) -> BewegungDto {
+    match m {
+        Motion::Free {
+            rotation,
+            translation,
+        } => BewegungDto::Frei {
+            // Gespeichert wird nach derselben Regel wie beim Lesen, sonst läse sich eine
+            // nicht normierte Drehung nicht mehr.
+            drehung: near_unit(*rotation).to_array(),
+            versatz: v3(*translation),
+        },
+        Motion::Translate { space, delta } => BewegungDto::Versatz {
+            raum: space_to(*space),
+            versatz: v3(*delta),
+        },
+        Motion::Along { dir, distance } => BewegungDto::EntlangRichtung {
+            richtung: ucs_direction_to(dir),
+            abstand: *distance,
+        },
+        Motion::Rotate { axis, angle_deg } => BewegungDto::Drehen {
+            achse: match axis {
+                LineRef::Axis(a) => DrehgeradeDto::Achse {
+                    achse: axis_ref_to(a),
+                },
+                LineRef::Revolved(f) => DrehgeradeDto::Rotationsflaeche {
+                    flaeche: face_to(f),
+                },
+            },
+            winkel: *angle_deg,
+        },
+        Motion::PointToPoint { from, to } => BewegungDto::PunktZuPunkt {
+            von: snap_to(from),
+            nach: snap_to(to),
+        },
+        Motion::PointToPosition {
+            point,
+            space,
+            position,
+        } => BewegungDto::PunktZuPosition {
+            punkt: snap_to(point),
+            raum: space_to(*space),
+            position: v3(*position),
+        },
+        Motion::Align {
+            from,
+            to,
+            flip,
+            quarter_turns,
+        } => BewegungDto::Ausrichten {
+            von: align_ref_to(from),
+            nach: align_ref_to(to),
+            umkehren: *flip,
+            // Gerechnet wird modulo 4; gelesen werden nur 0 bis 3.
+            vierteldrehungen: *quarter_turns % 4,
+        },
+    }
+}
+
+fn align_ref_to(r: &AlignRef) -> AusrichtBezugDto {
+    match r {
+        AlignRef::Point(p) => AusrichtBezugDto::Punkt { punkt: point_to(p) },
+        AlignRef::Edge(e) => AusrichtBezugDto::Kante { kante: edge_to(e) },
+        AlignRef::Face(f) => AusrichtBezugDto::Flaeche {
+            flaeche: face_to(f),
+        },
+        AlignRef::Snap(s) => AusrichtBezugDto::Fangpunkt { fang: snap_to(s) },
+    }
+}
+
+fn align_ref_from(origin: &str, name: &str, d: &AusrichtBezugDto) -> Result<AlignRef> {
+    Ok(match d {
+        AusrichtBezugDto::Punkt { punkt } => AlignRef::Point(point_from(origin, name, punkt)?),
+        AusrichtBezugDto::Kante { kante } => AlignRef::Edge(edge_from(origin, name, kante)?),
+        AusrichtBezugDto::Flaeche { flaeche } => AlignRef::Face(face_from(origin, name, flaeche)?),
+        AusrichtBezugDto::Fangpunkt { fang } => AlignRef::Snap(snap_from(origin, name, fang)?),
+    })
+}
+
+fn factors_to(f: ScaleFactors) -> FaktorenDto {
+    match f {
+        ScaleFactors::Uniform(faktor) => FaktorenDto::Einheitlich { faktor },
+        ScaleFactors::Axes(f) => FaktorenDto::NichtEinheitlich { achsen: v3(f) },
+    }
+}
+
+/// Die Faktoren müssen nur endlich sein: Eine Null (etwa aus einer Formel) oder ein sehr großer
+/// Faktor steht als Fehler am Schritt und darf die Datei nicht unlesbar machen.
+fn factors_from(origin: &str, name: &str, d: &FaktorenDto) -> Result<ScaleFactors> {
+    let (factors, all) = match d {
+        FaktorenDto::Einheitlich { faktor } => (ScaleFactors::Uniform(*faktor), [*faktor; 3]),
+        FaktorenDto::NichtEinheitlich { achsen } => {
+            (ScaleFactors::Axes(DVec3::from_array(*achsen)), *achsen)
+        }
+    };
+    if all.into_iter().all(f64::is_finite) {
+        Ok(factors)
+    } else {
+        Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-number-invalid",
+                what = field_label(name, tr!("proj-l-scale"))
+            ),
+        ))
+    }
+}
+
+fn motion_from(origin: &str, name: &str, d: &BewegungDto) -> Result<Motion> {
+    let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
+    let v = |label: Label, x: V3| dv3(origin, &|| field_label(name, label()), x);
+    Ok(match d {
+        BewegungDto::Frei { drehung, versatz } => Motion::Free {
+            rotation: rotation_from(origin, name, *drehung)?,
+            translation: v(|| tr!("proj-l-offset"), *versatz)?,
+        },
+        BewegungDto::Versatz { raum, versatz } => Motion::Translate {
+            space: space_from(*raum),
+            delta: v(|| tr!("proj-l-offset"), *versatz)?,
+        },
+        BewegungDto::EntlangRichtung { richtung, abstand } => Motion::Along {
+            dir: ucs_direction_from(origin, name, richtung)?,
+            distance: n(|| tr!("proj-l-distance"), *abstand)?,
+        },
+        BewegungDto::Drehen { achse, winkel } => Motion::Rotate {
+            axis: match achse {
+                DrehgeradeDto::Achse { achse } => {
+                    LineRef::Axis(axis_ref_from(origin, name, achse)?)
+                }
+                DrehgeradeDto::Rotationsflaeche { flaeche } => {
+                    LineRef::Revolved(face_from(origin, name, flaeche)?)
+                }
+            },
+            angle_deg: n(|| tr!("proj-l-angle"), *winkel)?,
+        },
+        BewegungDto::PunktZuPunkt { von, nach } => Motion::PointToPoint {
+            from: snap_from(origin, name, von)?,
+            to: snap_from(origin, name, nach)?,
+        },
+        BewegungDto::PunktZuPosition {
+            punkt,
+            raum,
+            position,
+        } => Motion::PointToPosition {
+            point: snap_from(origin, name, punkt)?,
+            space: space_from(*raum),
+            position: v(|| tr!("proj-l-position"), *position)?,
+        },
+        BewegungDto::Ausrichten {
+            von,
+            nach,
+            umkehren,
+            vierteldrehungen,
+        } => {
+            if *vierteldrehungen > 3 {
+                let value = vierteldrehungen.to_string();
+                let msg = tr!("proj-align-turns", value = value);
+                return Err(feature_corrupt(origin, name, msg));
+            }
+            Motion::Align {
+                from: align_ref_from(origin, name, von)?,
+                to: align_ref_from(origin, name, nach)?,
+                flip: *umkehren,
+                quarter_turns: *vierteldrehungen,
+            }
+        }
+    })
+}
+
+/// Freie Drehung aus vier Zahlen: Länge 1 ± 1e-6, sonst Fehler, dann [`near_unit`].
+fn rotation_from(origin: &str, name: &str, q: [f64; 4]) -> Result<DQuat> {
+    let rotation = DQuat::from_array(q);
+    let length = rotation.length();
+    // Ein NaN fällt durch den Bereich und wird damit auch abgelehnt.
+    if !(1.0 - 1e-6..=1.0 + 1e-6).contains(&length) {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-number-invalid",
+                what = field_label(name, tr!("proj-l-rotation"))
+            ),
+        ));
+    }
+    Ok(near_unit(rotation))
+}
+
+/// Normiert nur bei mehr als Rundungsabweichung, damit erneutes Speichern dieselben Bytes
+/// schreibt.
+fn near_unit(q: DQuat) -> DQuat {
+    if (q.length() - 1.0).abs() > 1e-12 {
+        q.normalize()
+    } else {
+        q
+    }
+}
+
+fn space_to(s: Space) -> RaumDto {
+    match s {
+        Space::Component => RaumDto::Komponente,
+        Space::Design => RaumDto::Konstruktion,
+    }
+}
+
+fn space_from(d: RaumDto) -> Space {
+    match d {
+        RaumDto::Komponente => Space::Component,
+        RaumDto::Konstruktion => Space::Design,
+    }
+}
+
 fn snap_to(s: &SnapRef) -> BksFangDto {
     match s {
         SnapRef::Point(p) => BksFangDto::Punkt { punkt: point_to(p) },
@@ -5036,6 +5346,49 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
                     ));
                 }
             },
+        },
+        KindDto::KoerperVerschieben { koerper, bewegung } => {
+            check_bodies(origin, name, koerper.len())?;
+            FeatureKind::MoveBodies(BodyMove {
+                bodies: koerper
+                    .iter()
+                    .map(|b| step_body_from(origin, name, b))
+                    .collect::<Result<_>>()?,
+                motion: motion_from(origin, name, bewegung)?,
+            })
+        }
+        KindDto::KoerperSkalieren {
+            koerper,
+            punkt,
+            faktoren,
+        } => {
+            check_bodies(origin, name, koerper.len())?;
+            FeatureKind::ScaleBodies(BodyScale {
+                bodies: koerper
+                    .iter()
+                    .map(|b| step_body_from(origin, name, b))
+                    .collect::<Result<_>>()?,
+                point: point_from(origin, name, punkt)?,
+                factors: factors_from(origin, name, faktoren)?,
+            })
+        }
+        KindDto::KoerperKopieren { kopien } => {
+            check_bodies(origin, name, kopien.len())?;
+            let item = |k: &KopieDto| {
+                if k.name.trim().is_empty() {
+                    return Err(feature_corrupt(origin, name, tr!("feature-name-empty")));
+                }
+                Ok(CopyItem {
+                    body: step_body_from(origin, name, &k.koerper)?,
+                    name: k.name.clone(),
+                })
+            };
+            FeatureKind::CopyBodies(BodyCopy {
+                items: kopien.iter().map(item).collect::<Result<_>>()?,
+            })
+        }
+        KindDto::KoerperEntfernen { koerper } => FeatureKind::RemoveBody {
+            body: step_body_from(origin, name, koerper)?,
         },
         KindDto::Verschieben { koerper, versatz } => FeatureKind::Move {
             body: body_from(koerper),
@@ -9098,7 +9451,7 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             ),
         ));
     }
-    Ok(Snapshot {
+    let snapshot = Snapshot {
         features,
         marker: file.marker,
         next_id: file.naechste_id,
@@ -9122,7 +9475,20 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         selection_sets,
         views,
         plugin_sections,
-    })
+    };
+    // Schritte aus Format 47 in einer älteren Datei: erst am fertigen Stand geprüft, damit es nur
+    // die eine Liste in [`needs_format_47`] gibt.
+    if file.format < 47 && needs_format_47(&snapshot) {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-body-steps"),
+                format = "47"
+            ),
+        ));
+    }
+    Ok(snapshot)
 }
 
 /// Verweise der Plug-in-Abschnitte für die Versionsdatei: ein geladener Abschnitt mit dem Namen

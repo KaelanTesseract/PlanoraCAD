@@ -2,16 +2,16 @@
 //! Einordnung von Berührpunkten.
 
 use super::march::Branch;
-use super::{Hints, NURBS_FIT_TOL, Probe, Ssi, msg_fit, msg_partial, msg_touch_crossing};
+use super::{Hints, Probe, Ssi, msg_fit, msg_partial, msg_touch_crossing};
 use crate::geometry::Curve;
 use planora_math::nurbs::NurbsCurve;
 use planora_math::{DVec3, TAU};
 
-/// Schranke, mit der angenähert wird, als Anteil von `NURBS_FIT_TOL` (Reserve für die Prüfung
+/// Schranke, mit der angenähert wird, als Anteil von `Ssi::fit_tol` (Reserve für die Prüfung
 /// zwischen den Punkten); sie halbiert sich in jeder weiteren Runde.
 const FIT_MARGIN: f64 = 0.5;
 /// Prüfstellen je Abschnitt zwischen zwei Punkten (Anteile der Sehne) und die dort verlangte
-/// Schranke als Anteil von `NURBS_FIT_TOL` (Reserve für die Abweichung zwischen den Prüfstellen).
+/// Schranke als Anteil von `Ssi::fit_tol` (Reserve für die Abweichung zwischen den Prüfstellen).
 const VERIFY_STEPS: [f64; 3] = [0.25, 0.5, 0.75];
 const VERIFY_FRACTION: f64 = 0.8;
 /// Runden „annähern, prüfen, verdichten“ je Stück.
@@ -74,7 +74,7 @@ impl Ssi<'_> {
     }
 
     /// Annähern, an allen Punkten und Sehnenmitten gegen beide Flächen prüfen
-    /// (`|F| ≤ NURBS_FIT_TOL`), bei Verstoß dort Kurvenpunkte einfügen und mit halber Schranke
+    /// (`|F| ≤ fit_tol`), bei Verstoß dort Kurvenpunkte einfügen und mit halber Schranke
     /// erneut annähern. Scheitert die Annäherung selbst (Kontrollpunktgrenze), wird das Stück
     /// halbiert.
     fn fit_piece(
@@ -85,7 +85,7 @@ impl Ssi<'_> {
     ) -> Result<Vec<Curve>, String> {
         let mut pts = pts.to_vec();
         let mut hints = hints.to_vec();
-        let mut tol = FIT_MARGIN * NURBS_FIT_TOL;
+        let mut tol = FIT_MARGIN * self.fit_tol;
         for _ in 0..FIT_ROUNDS {
             // Nur ein Fehlschlag der Annäherung selbst (Kontrollpunktgrenze) teilt das Stück;
             // eine misslungene Prüfung verdichtet (siehe unten).
@@ -131,7 +131,7 @@ impl Ssi<'_> {
 
     /// Abschnitte `i` (zwischen Punkt `i` und `i + 1`), an deren Anfang oder an einer der
     /// `VERIFY_STEPS` die Kurve (Parameter nach Sehnenlänge) nicht innerhalb
-    /// `VERIFY_FRACTION · NURBS_FIT_TOL` auf beiden Flächen liegt.
+    /// `VERIFY_FRACTION · fit_tol` auf beiden Flächen liegt.
     fn verify(&self, c: &NurbsCurve, pts: &[DVec3], hints: &[Hints]) -> Result<Vec<usize>, String> {
         let n = pts.len();
         let mut chord = Vec::with_capacity(n);
@@ -149,7 +149,7 @@ impl Ssi<'_> {
         let ok = |p: DVec3, h: Hints| -> Result<bool, String> {
             Ok(self
                 .probe(p, h)?
-                .is_some_and(|pr| pr.residual() <= VERIFY_FRACTION * NURBS_FIT_TOL))
+                .is_some_and(|pr| pr.residual() <= VERIFY_FRACTION * self.fit_tol))
         };
         let mut bad = Vec::new();
         for i in 0..n.saturating_sub(1) {

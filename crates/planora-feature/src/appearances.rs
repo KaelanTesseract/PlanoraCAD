@@ -149,7 +149,7 @@ pub(crate) fn check_appearances(a: &DocAppearances, m: &DocMaterials) -> Result<
 }
 
 /// Ob eine Flächenmarke gespeichert werden darf: endlicher Hinweispunkt, Rolle nicht zu lang.
-fn face_ref_ok(r: &FaceRef) -> bool {
+pub(crate) fn face_ref_ok(r: &FaceRef) -> bool {
     let h = r.hint;
     h.x.is_finite() && h.y.is_finite() && h.z.is_finite() && text_ok(&r.role)
 }

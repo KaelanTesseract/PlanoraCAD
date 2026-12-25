@@ -625,7 +625,9 @@ const PERIODIC_V: u32 = 2;
 /// Eine Zeile der Flächentabelle (128 Byte, Speicherpuffer im Shader).
 ///
 /// Analytische Flächen: `origin/x/y/z` = Flächenrahmen (`w` = 0); `a`, `b`: Zylinder und Kugel
-/// `radius`; Kegel `radius`, `slope`; Torus `major`, `minor`. NURBS: `a` = Pol-Maß des Kernels
+/// `radius`; Kegel `radius`, `slope`; Torus `major`, `minor`. Elliptische Zylinder und Kegel sind
+/// die runde Zeile mit der großen Halbachse, `y` mal Achsenverhältnis `k` und `y.w = 1/k² − 1`
+/// (rund: 0). NURBS: `a` = Pol-Maß des Kernels
 /// (`planora_kernel::curvature::pole_scale`), `origin` = Mitte des Hüllquaders der
 /// Steuerpunkte, `x/y/z` = Weltachsen, `nurbs = [Steuerpunkt-Offset,
 /// Knoten-u-Offset, Knoten-v-Offset, Bits (1 = periodisch u, 2 = periodisch v)]`,
@@ -1022,6 +1024,17 @@ fn analytic_face(kind: u32, frame: &Frame, a: f64, b: f64, sign: f32) -> GpuFace
     }
 }
 
+/// Zeile eines elliptischen Zylinders oder Kegels: die runde Zeile mit der großen Halbachse, `y`
+/// um das Achsenverhältnis `ratio` gestaucht.
+fn elliptic_face(kind: u32, frame: &Frame, ab: (f64, f64), ratio: f64, sign: f32) -> GpuFace {
+    let y = frame.y * ratio;
+    let excess = ratio.powi(-2) - 1.0;
+    GpuFace {
+        y: [y.x as f32, y.y as f32, y.z as f32, excess as f32],
+        ..analytic_face(kind, frame, ab.0, ab.1, sign)
+    }
+}
+
 /// Erster Knoten je Richtung einer NURBS-Fläche (Verschiebung der Parameter auf der GPU).
 fn first_knots(d: &NurbsSurfaceData) -> DVec2 {
     let s = d.surface();
@@ -1058,6 +1071,17 @@ pub fn gpu_face(
             major,
             minor,
         } => analytic_face(FACE_TORUS, frame, *major, *minor, sign),
+        Surface::EllipticCylinder {
+            frame,
+            major,
+            minor,
+        } => elliptic_face(FACE_CYLINDER, frame, (*major, 0.0), minor / major, sign),
+        Surface::EllipticCone {
+            frame,
+            radius,
+            slope,
+            ratio,
+        } => elliptic_face(FACE_CONE, frame, (*radius, *slope), *ratio, sign),
         Surface::Nurbs(d) => match nurbs_face(d, sign, limits, controls, knots) {
             Some(face) => face,
             None => return mesh_face(sign, uv_bounds),
@@ -1457,7 +1481,7 @@ pub fn degenerate_curvature_faces(body: &AnalysisBody<'_>) -> usize {
             corners.dedup();
             let uvs = corners.iter().map(|&i| mesh.uvs[i]);
             match &face.surface {
-                Surface::Cone { .. } => {
+                Surface::Cone { .. } | Surface::EllipticCone { .. } => {
                     let lowest = uvs.clone().min_by(|a, b| a.y.total_cmp(&b.y));
                     let highest = uvs.max_by(|a, b| a.y.total_cmp(&b.y));
                     lowest
@@ -1480,7 +1504,7 @@ pub fn degenerate_curvature_faces(body: &AnalysisBody<'_>) -> usize {
 fn is_singular(surface: &Surface, uv: DVec2) -> bool {
     match surface {
         Surface::Sphere { .. } => uv.y.cos().abs() < 1e-9,
-        Surface::Cone { radius, slope, .. } => {
+        Surface::Cone { radius, slope, .. } | Surface::EllipticCone { radius, slope, .. } => {
             let r = radius + slope * uv.y;
             r.abs() <= 1e-9 * radius.abs().max((slope * uv.y).abs())
         }

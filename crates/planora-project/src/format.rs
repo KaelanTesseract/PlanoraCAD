@@ -2316,6 +2316,71 @@ pub enum BksRichtungDto {
     Rotationsflaeche { flaeche: FaceRefDto },
 }
 
+/// Bewegung von Körpern (ab Format 47): Längen in mm, Winkel in Grad, freie Drehung als
+/// Quaternion [x, y, z, w].
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum BewegungDto {
+    Frei {
+        drehung: [f64; 4],
+        versatz: V3,
+    },
+    Versatz {
+        raum: RaumDto,
+        versatz: V3,
+    },
+    EntlangRichtung {
+        richtung: BksRichtungDto,
+        abstand: f64,
+    },
+    Drehen {
+        achse: DrehgeradeDto,
+        winkel: f64,
+    },
+    PunktZuPunkt {
+        von: BksFangDto,
+        nach: BksFangDto,
+    },
+    PunktZuPosition {
+        punkt: BksFangDto,
+        raum: RaumDto,
+        position: V3,
+    },
+    /// „Ausrichten“; `vierteldrehungen` (0 bis 3) sind je −90° um die Achse.
+    Ausrichten {
+        von: AusrichtBezugDto,
+        nach: AusrichtBezugDto,
+        umkehren: bool,
+        vierteldrehungen: u8,
+    },
+}
+
+/// Auswahl „Von“ oder „Nach“ beim Ausrichten (ab Format 47).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum AusrichtBezugDto {
+    Punkt { punkt: PunktDto },
+    Kante { kante: EdgeRefDto },
+    Flaeche { flaeche: FaceRefDto },
+    Fangpunkt { fang: BksFangDto },
+}
+
+/// Koordinatenraum einer Bewegung (ab Format 47).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RaumDto {
+    Komponente,
+    Konstruktion,
+}
+
+/// Drehachse einer Bewegung (ab Format 47): Achse oder Kante, sonst die Achse einer Drehfläche.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum DrehgeradeDto {
+    Achse { achse: AchseDto },
+    Rotationsflaeche { flaeche: FaceRefDto },
+}
+
 /// Kante als Quelle einer Konstruktionsachse (ab Format 36): Körperkante oder Kurve einer Skizze.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
@@ -3086,6 +3151,25 @@ pub enum KindDto {
         koerper: BodyRefDto,
         versatz: V3,
     },
+    /// Mehrere Körper bewegen (ab Format 47, TP 9).
+    KoerperVerschieben {
+        koerper: Vec<BodyRefDto>,
+        bewegung: Box<BewegungDto>,
+    },
+    /// Körper skalieren (ab Format 47, TP 9); `punkt` bleibt liegen.
+    KoerperSkalieren {
+        koerper: Vec<BodyRefDto>,
+        punkt: Box<PunktDto>,
+        faktoren: FaktorenDto,
+    },
+    /// Körper kopieren/einfügen (ab Format 47, TP 9).
+    KoerperKopieren {
+        kopien: Vec<KopieDto>,
+    },
+    /// Körper entfernen (ab Format 47, TP 9).
+    KoerperEntfernen {
+        koerper: BodyRefDto,
+    },
     Verrunden {
         koerper: BodyRefDto,
         kanten: Vec<EdgeRefDto>,
@@ -3139,6 +3223,26 @@ pub enum KindDto {
     Bohrung(Box<BohrungDto>),
     /// Körper eines Plug-ins (ab Format 26, Plug-ins Etappe 6).
     PluginKoerper(Box<PluginKoerperDto>),
+}
+
+/// Faktoren beim Skalieren von Körpern (ab Format 47), ohne Einheit.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum FaktorenDto {
+    Einheitlich {
+        faktor: f64,
+    },
+    /// Je Weltachse X, Y, Z.
+    NichtEinheitlich {
+        achsen: V3,
+    },
+}
+
+/// Ein kopierter Körper (ab Format 47): Original und fester Name der Kopie.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct KopieDto {
+    pub koerper: BodyRefDto,
+    pub name: String,
 }
 
 /// Bohrung (ab Format 46, TP 11). Längen in mm, Winkel in Grad. Gewinde tragen Bezeichnung, Klasse

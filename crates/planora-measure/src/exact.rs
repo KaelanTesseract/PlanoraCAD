@@ -209,7 +209,8 @@ fn wrap_angle(u: f64) -> f64 {
 /// - Kegel: Lot auf beide Mantellinien (jede über die Spitze hinaus, also beide Kegelhälften)
 ///   und die Spitze selbst (3);
 /// - Torus: nächster und fernster Punkt beider Schlauchkreise (Mitte bei `±R`, bis zu 4); beim
-///   Spindeltorus ist der zweite Kreis die über die Achse reichende Innenseite.
+///   Spindeltorus ist der zweite Kreis die über die Achse reichende Innenseite;
+/// - elliptischer Zylinder und Kegel: [`Surface::elliptic_stationary_points`].
 ///
 /// Auf der Achse (`p` ohne Abstand zu ihr) bilden die Minima einen ganzen Kreis; dann gilt der
 /// Vertreter bei `u = 0`, und der Rand der beschnittenen Fläche fängt den Rest.
@@ -251,7 +252,10 @@ fn stationary_points(surface: &Surface, p: DVec3) -> Vec<(f64, f64)> {
             }
             out
         }
-        _ => Vec::new(),
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
+            surface.elliptic_stationary_points(p)
+        }
+        Surface::Plane { .. } | Surface::Sphere { .. } | Surface::Nurbs(_) => Vec::new(),
     }
 }
 

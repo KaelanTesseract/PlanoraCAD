@@ -6,12 +6,45 @@
 //! weg. So liegt er nie hinter dem eigenen Netz und bleibt auch mit Tiefenprüfung bei jedem
 //! Winkel und Zoom sichtbar; vom wahren Umriss weicht er höchstens um die Sehnentoleranz ab.
 
+use crate::moved::{MovedBodies, face_range};
 use crate::scene::{LineVertex, SceneData};
 use glam::Vec3;
 
 /// Über dieser Zahl von Dreiecken entfallen die Umrisslinien: Die Kantenliste entsteht je Szene,
 /// die Auswahl daraus je Kamerastellung auf der CPU.
 pub const MAX_SILHOUETTE_TRIANGLES: usize = 2_000_000;
+
+/// Wie [`silhouette_lines`]; die Körper aus `moved` stehen dabei in ihrer gezeichneten Lage.
+pub(crate) fn placed_silhouette_lines(
+    scene: &SceneData,
+    edges: &[ContourEdge],
+    eye: Vec3,
+    moved: Option<&MovedBodies>,
+) -> Vec<LineVertex> {
+    let Some(m) = moved else {
+        return silhouette_lines(scene, edges, eye);
+    };
+    let ranges: Vec<_> = scene
+        .bodies
+        .iter()
+        .filter(|b| m.bodies.contains(&b.body))
+        .map(face_range)
+        .collect();
+    let (away, still): (Vec<_>, Vec<_>) = edges
+        .iter()
+        .copied()
+        .partition(|e| ranges.iter().any(|r| r.contains(&(e.tris[0] * 3))));
+    let here = if m.keep_original { edges } else { &still };
+    let mut lines = silhouette_lines(scene, here, eye);
+    // Der Umriss entsteht in der alten Lage, vom ebenso zurückbewegten Auge aus.
+    let local_eye = m.matrix.inverse().transform_point3(eye);
+    let away = silhouette_lines(scene, &away, local_eye);
+    lines.extend(away.into_iter().map(|v| LineVertex {
+        position: m.matrix.transform_point3(v.position.into()).to_array(),
+        ..v
+    }));
+    lines
+}
 
 /// So ähnlich müssen die Eckennormalen zweier Dreiecke sein (Skalarprodukt), damit die Fläche
 /// über ihre Kante glatt weiterläuft. Scharfe Kanten zeichnet die Szene schon selbst.

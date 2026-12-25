@@ -186,6 +186,7 @@ pub fn render_analysis_mode(mode: u32, source: &str) -> Vec<u8> {
     };
     let cam = &scene.cam;
     let cb = ViewportCallback {
+        moved: None,
         view_proj: cam.view_proj().to_cols_array_2d(),
         light_dir: cam.light_dir().to_array(),
         eye: cam.eye().to_array(),

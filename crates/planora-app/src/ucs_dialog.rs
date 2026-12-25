@@ -160,7 +160,7 @@ pub fn property_rows(
 }
 
 /// Text des gefüllten Felds „Fangpunkt“: die Geometrie und, wo sie mehrere bietet, die Stelle.
-fn describe_snap(state: &AppState, snap: &SnapRef) -> String {
+pub(crate) fn describe_snap(state: &AppState, snap: &SnapRef) -> String {
     let (what, spot) = match snap {
         SnapRef::Point(p) => return describe(state, &SlotValue::Point(p.clone())),
         SnapRef::Curve { curve, at } => (
@@ -199,7 +199,7 @@ fn describe_snap(state: &AppState, snap: &SnapRef) -> String {
 }
 
 /// Text eines gefüllten Achsfelds.
-fn describe_dir(state: &AppState, dir: &DirRef) -> String {
+pub(crate) fn describe_dir(state: &AppState, dir: &DirRef) -> String {
     let value = match dir {
         DirRef::Axis(a) => SlotValue::Axis(a.clone()),
         DirRef::Plane(b) => SlotValue::Base(b.clone()),
@@ -209,7 +209,7 @@ fn describe_dir(state: &AppState, dir: &DirRef) -> String {
 }
 
 /// Richtung aus dem Inhalt eines Auswahlfelds ([`SlotKind::Direction`]).
-fn direction(value: SlotValue) -> Option<DirRef> {
+pub(crate) fn direction(value: SlotValue) -> Option<DirRef> {
     match value {
         SlotValue::Axis(a) => Some(DirRef::Axis(a)),
         SlotValue::Base(b) => Some(DirRef::Plane(b)),

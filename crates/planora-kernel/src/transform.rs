@@ -193,6 +193,34 @@ fn transform_surface(
             f.same_sense,
             f.patch.map(length_range),
         ),
+        Surface::EllipticCylinder {
+            frame,
+            major,
+            minor,
+        } => (
+            Surface::EllipticCylinder {
+                frame: frame.transformed(m),
+                major: major * s,
+                minor: minor * s,
+            },
+            f.same_sense,
+            f.patch.map(length_range),
+        ),
+        Surface::EllipticCone {
+            frame,
+            radius,
+            slope,
+            ratio,
+        } => (
+            Surface::EllipticCone {
+                frame: frame.transformed(m),
+                radius: radius * s,
+                slope: if mirrored { -slope } else { *slope },
+                ratio: *ratio,
+            },
+            f.same_sense,
+            f.patch.map(length_range),
+        ),
         Surface::Sphere { frame, radius } => (
             Surface::Sphere {
                 frame: frame.transformed(m),

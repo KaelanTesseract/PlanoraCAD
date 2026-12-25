@@ -283,6 +283,8 @@ fn kind_name(s: &Surface) -> String {
         Surface::Cone { .. } => tr!("kernel-surface-cone"),
         Surface::Sphere { .. } => tr!("kernel-surface-sphere"),
         Surface::Torus { .. } => tr!("kernel-surface-torus"),
+        Surface::EllipticCylinder { .. } => tr!("kernel-surface-elliptic-cylinder"),
+        Surface::EllipticCone { .. } => tr!("kernel-surface-elliptic-cone"),
         Surface::Nurbs(_) => tr!("kernel-surface-freeform"),
     }
 }

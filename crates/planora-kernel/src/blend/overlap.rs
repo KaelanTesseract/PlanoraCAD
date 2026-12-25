@@ -598,10 +598,14 @@ fn second_derivative_bounds(s: &Surface, v0: f64, v1: f64) -> Option<(f64, f64)>
     match s {
         Surface::Plane { .. } => Some((0.0, 0.0)),
         Surface::Cylinder { radius, .. } => Some((radius.abs(), 0.0)),
-        Surface::Cone { radius, slope, .. } => Some((
-            (radius + slope * v0).abs().max((radius + slope * v1).abs()),
-            0.0,
-        )),
+        // Elliptisch: Die große Halbachse beschränkt beide Richtungen.
+        Surface::EllipticCylinder { major, .. } => Some((major.abs(), 0.0)),
+        Surface::Cone { radius, slope, .. } | Surface::EllipticCone { radius, slope, .. } => {
+            Some((
+                (radius + slope * v0).abs().max((radius + slope * v1).abs()),
+                0.0,
+            ))
+        }
         Surface::Sphere { radius, .. } => Some((radius.abs(), radius.abs())),
         Surface::Torus { major, minor, .. } => Some((major.abs() + minor.abs(), minor.abs())),
         Surface::Nurbs(_) => None,
@@ -636,7 +640,8 @@ fn first_derivative_bounds(s: &Surface, v0: f64, v1: f64) -> (f64, f64) {
     match s {
         Surface::Plane { .. } | Surface::Nurbs(_) => (1.0, 1.0),
         Surface::Cylinder { radius, .. } => (radius.abs(), 1.0),
-        Surface::Cone { radius, slope, .. } => (
+        Surface::EllipticCylinder { major, .. } => (major.abs(), 1.0),
+        Surface::Cone { radius, slope, .. } | Surface::EllipticCone { radius, slope, .. } => (
             (radius + slope * v0).abs().max((radius + slope * v1).abs()),
             (1.0 + slope * slope).sqrt(),
         ),

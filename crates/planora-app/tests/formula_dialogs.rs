@@ -12,6 +12,7 @@ use planora_app::app::PlanoraApp;
 use planora_app::blend_dialog::{ArtChoice, BlendDialog, angle_message};
 use planora_app::create_dialog::CreateDialog;
 use planora_app::feature_dialog::FeatureDialog;
+use planora_app::move_dialog::MoveDialog;
 use planora_app::state::*;
 use planora_app::workspace::*;
 use planora_app::{fonts, properties, theme};
@@ -619,10 +620,10 @@ fn move_and_extrude() {
     s.create_box(DVec3::splat(10.0)).unwrap();
     s.move_body(0, DVec3::new(1.0, 0.0, 0.0)).unwrap();
     let mv = s.document.features().last().unwrap().id;
-    let mut d = FeatureDialog::new(&s, mv).unwrap();
-    assert_eq!(d.labels(), ["Δx", "Δy", "Δz"]);
-    d.set_text("Δx", "Breite/2");
-    d.apply(&mut s).unwrap();
+    s.begin_edit_marker(mv).unwrap();
+    let mut d = MoveDialog::edit(&s, mv).unwrap();
+    d.set_text(&s, FieldKey::X, "Breite/2");
+    d.ok(&mut s).unwrap();
     match &s.document.feature(mv).unwrap().kind {
         FeatureKind::Move { delta, .. } => assert_eq!(delta.x, 20.0),
         k => panic!("{k:?}"),
@@ -631,10 +632,8 @@ fn move_and_extrude() {
         feature_formulas(&s, mv),
         formulas(&[(FieldKey::X, "Breite/2")])
     );
-    assert_eq!(
-        FeatureDialog::new(&s, mv).unwrap().text("Δx"),
-        Some("Breite/2")
-    );
+    let d = MoveDialog::edit(&s, mv).unwrap();
+    assert_eq!(d.text(&s, FieldKey::X), "Breite/2");
 
     let sk = s
         .add_sketch(SketchPlane::Standard(StandardPlane::XY))
@@ -1306,8 +1305,9 @@ fn edit_values_are_shown_in_full() {
     s.create_box(DVec3::splat(10.0)).unwrap();
     s.move_body(0, DVec3::new(1.0, 0.0, 0.0)).unwrap();
     let mv = s.document.features().last().unwrap().id;
-    let mut d = FeatureDialog::new(&s, mv).unwrap();
-    d.set_text("Δx", "Breite/2");
+    s.begin_edit_marker(mv).unwrap();
+    let mut d = MoveDialog::edit(&s, mv).unwrap();
+    d.set_text(&s, FieldKey::X, "Breite/2");
     for size in [vec2(800.0, 600.0), vec2(1400.0, 900.0)] {
         let mut pane = Pane::new(true, size);
         let seen = pane.settle(&mut |ui| {

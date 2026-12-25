@@ -1537,6 +1537,7 @@ fn run(ctx: &egui::Context, state: &mut AppState, bar: &Bar, action: Action) {
         Action::Rename(id) => {
             if let Some(f) = state.document.feature(id) {
                 state.rename_draft = Some((id, f.name.clone()));
+                state.rename_copy = None;
             }
         }
         Action::ToggleSuppress(id) => {

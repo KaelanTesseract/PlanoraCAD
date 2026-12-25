@@ -483,6 +483,37 @@ impl Scene {
                     || f.region.geom.surface.implicit(o).abs(),
                 )?
             }
+            // Entlang der kleinen Halbachse gestreckt sind beide rund; der Strahlparameter
+            // bleibt dabei derselbe.
+            Surface::EllipticCylinder {
+                frame,
+                major,
+                minor,
+            } => {
+                let (lo, ld) = stretched(local(frame, o, d), major / minor);
+                let a = ld.x * ld.x + ld.y * ld.y;
+                let b = lo.x * ld.x + lo.y * ld.y;
+                let c = lo.x * lo.x + lo.y * lo.y - major * major;
+                quadratic(a, b, c, e, min_s, self.reach, || {
+                    f.region.geom.surface.implicit(o).abs()
+                })?
+            }
+            Surface::EllipticCone {
+                frame,
+                radius,
+                slope,
+                ratio,
+            } => {
+                let (lo, ld) = stretched(local(frame, o, d), 1.0 / ratio);
+                let k = *slope;
+                let w = radius + k * lo.z;
+                let a = ld.x * ld.x + ld.y * ld.y - k * k * ld.z * ld.z;
+                let b = lo.x * ld.x + lo.y * ld.y - k * w * ld.z;
+                let c = lo.x * lo.x + lo.y * lo.y - w * w;
+                quadratic(a, b, c, e, min_s, self.reach, || {
+                    f.region.geom.surface.implicit(o).abs()
+                })?
+            }
             Surface::Torus { minor, .. } => {
                 let lo_s = sa.max(min_s);
                 let hi_s = sb.min(self.reach);
@@ -855,6 +886,12 @@ fn local(frame: &Frame, o: DVec3, d: DVec3) -> (DVec3, DVec3) {
         frame.to_local(o),
         DVec3::new(d.dot(frame.x), d.dot(frame.y), d.dot(frame.z)),
     )
+}
+
+/// Punkt und Richtung im lokalen Rahmen, entlang `y` um `k` gestreckt.
+fn stretched((o, d): (DVec3, DVec3), k: f64) -> (DVec3, DVec3) {
+    let s = DVec3::new(1.0, k, 1.0);
+    (o * s, d * s)
 }
 
 /// Wurzeln von `a·s² + 2b·s + c = 0` (Richtung normiert). Doppelwurzel (halber Wurzelabstand
@@ -1430,13 +1467,18 @@ fn ray_box(o: DVec3, d: DVec3, s0: f64, s1: f64, lo: DVec3, hi: DVec3) -> Option
     Some((t0, t1))
 }
 
-/// Hüllbox der Fläche (nicht aufgebläht). Ebene, Zylinder, Kegel sind Regelflächen: Jede
+/// Hüllbox der Fläche (nicht aufgebläht). Ebene, Zylinder, Kegel (auch elliptisch) sind
+/// Regelflächen: Jede
 /// Mantellinie durch einen Flächenpunkt verlässt die Fläche zu beiden Seiten über den Rand, der
 /// Punkt liegt also zwischen zwei Randpunkten – die Hüllbox des Randes enthält die Fläche. Kugel
 /// und Torus: Hüllbox der ganzen Fläche. Freiform: Hüllbox der Kontrollpunkte.
 fn face_bbox(g: &FaceGeom) -> (DVec3, DVec3) {
     match &g.surface {
-        Surface::Plane { .. } | Surface::Cylinder { .. } | Surface::Cone { .. } => {
+        Surface::Plane { .. }
+        | Surface::Cylinder { .. }
+        | Surface::Cone { .. }
+        | Surface::EllipticCylinder { .. }
+        | Surface::EllipticCone { .. } => {
             let mut lo = DVec3::splat(f64::INFINITY);
             let mut hi = DVec3::splat(f64::NEG_INFINITY);
             for s in g.loops.iter().flatten() {
@@ -1518,7 +1560,15 @@ fn check_finite(s: &Surface) -> Result<(), DrawError> {
         }
         Surface::Cylinder { radius, .. } | Surface::Sphere { radius, .. } => radius.is_finite(),
         Surface::Cone { radius, slope, .. } => radius.is_finite() && slope.is_finite(),
-        Surface::Torus { major, minor, .. } => major.is_finite() && minor.is_finite(),
+        Surface::Torus { major, minor, .. } | Surface::EllipticCylinder { major, minor, .. } => {
+            major.is_finite() && minor.is_finite()
+        }
+        Surface::EllipticCone {
+            radius,
+            slope,
+            ratio,
+            ..
+        } => radius.is_finite() && slope.is_finite() && ratio.is_finite(),
     };
     if frame_ok && nums_ok {
         Ok(())

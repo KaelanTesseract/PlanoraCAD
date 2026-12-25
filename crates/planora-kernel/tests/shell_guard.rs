@@ -5,7 +5,7 @@ mod shell_common;
 
 use planora_kernel::face_ops::{FaceOpError, ShellWall};
 use planora_kernel::*;
-use planora_math::{DMat4, DVec2, DVec3, Frame, PI};
+use planora_math::{DMat4, DVec2, DVec3, Frame, PI, Tolerance};
 use shell_common::*;
 use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
@@ -27,6 +27,35 @@ fn freeform_face_is_refused() {
         shell(&s, &inside(&[], 2.0)).unwrap_err(),
         FaceOpError::Freeform(id)
     );
+}
+
+/// Ungleichmäßig gestreckte Zylinder und Kegel haben elliptische Flächen: Die Schale nennt die
+/// Fläche, auch wenn sie geöffnet würde oder nur neben einer geöffneten liegt.
+#[test]
+fn elliptic_faces_are_refused_by_name() {
+    let cone = primitives::make_cone(10.0, 20.0, &Tolerance::default()).unwrap();
+    for (s, kind) in [
+        (cylinder(), SurfaceKind::EllipticCylinder),
+        (cone, SurfaceKind::EllipticCone),
+    ] {
+        let s = s.scaled(DVec3::ZERO, v3(2.0, 1.0, 1.0)).unwrap();
+        let side = s
+            .faces
+            .iter()
+            .find(|(_, f)| f.surface.kind() == kind)
+            .unwrap()
+            .0;
+        let base = face_at(&s, DVec3::ZERO, -DVec3::Z);
+        let name = boolean::surface_label(boolean::surface_name(&s.faces[side].surface));
+        for removed in [vec![], vec![base], vec![side]] {
+            for wall in [ShellWall::Inside(1.0), ShellWall::Outside(1.0)] {
+                match shell(&s, &request(&removed, wall)).unwrap_err() {
+                    FaceOpError::Unsupported(msg) => assert!(msg.contains(&name), "{msg}"),
+                    e => panic!("{e:?}"),
+                }
+            }
+        }
+    }
 }
 
 /// Schräg abgeschnittener Zylinder: Die obere Kante ist eine Ellipse.

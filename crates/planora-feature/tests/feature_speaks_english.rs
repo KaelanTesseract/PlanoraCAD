@@ -397,15 +397,7 @@ fn all_messages_speak_english() {
         assert_english("Meldung", t);
     }
     // Gleich lauten nur Wörter, die in beiden Sprachen gleich sind.
-    const SAME_IN_BOTH: [&str; 7] = [
-        "Position x",
-        "Position y",
-        "Position z",
-        "Radius",
-        "Δx",
-        "Δy",
-        "Δz",
-    ];
+    const SAME_IN_BOTH: [&str; 4] = ["Position x", "Position y", "Position z", "Radius"];
     for (a, b) in en.iter().zip(&de) {
         assert!(
             a != b || SAME_IN_BOTH.contains(&a.as_str()),

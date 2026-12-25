@@ -1487,7 +1487,10 @@ impl HullFace {
     /// Länge (mm) je Einheit von `u`, für Umrechnungen zwischen Winkel und Strecke.
     fn scale(&self) -> f64 {
         match &self.surface {
-            Surface::Plane { .. } | Surface::Nurbs(_) => 1.0,
+            Surface::Plane { .. }
+            | Surface::EllipticCylinder { .. }
+            | Surface::EllipticCone { .. }
+            | Surface::Nurbs(_) => 1.0,
             Surface::Cylinder { radius, .. } | Surface::Cone { radius, .. } => {
                 radius.abs().max(1.0)
             }
@@ -1633,7 +1636,9 @@ impl HullFace {
                     CurveSurface::Lies => vec![],
                 }
             }
-            Surface::Nurbs(_) => vec![],
+            Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
+                vec![]
+            }
         };
         ts.into_iter()
             .filter(|t| *t > 0.0)

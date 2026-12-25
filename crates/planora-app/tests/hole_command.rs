@@ -437,9 +437,16 @@ fn the_wheel_slot_is_active() {
     let m = rig.st().marking.clone().expect("Rad offen");
     assert_eq!(m.grey_reason(Slot::Hole), None);
     assert_eq!(m.grey_reason(Slot::PressPull), None);
-    // Der letzte Platzhalter bleibt grau.
-    let later = tr!("catalog-not-yet");
-    assert_eq!(m.grey_reason(Slot::MoveCopy), Some(later.as_str()));
+    assert_eq!(m.grey_reason(Slot::MoveCopy), None);
+    // Ohne Körper bleibt die Bohrung frei (wie im Menü); „Verschieben“ ist grau mit seinem Grund.
+    let mut rig = Rig::new(ws());
+    let pane = rig.st().panes().active().rect;
+    view::open(rig.st(), pane.center(), pane);
+    rig.settle();
+    let m = rig.st().marking.clone().expect("Rad offen");
+    assert_eq!(m.grey_reason(Slot::Hole), None);
+    let no_body = tr!("move-no-body");
+    assert_eq!(m.grey_reason(Slot::MoveCopy), Some(no_body.as_str()));
 }
 
 // ---- Wiederholen ----------------------------------------------------------------------------

@@ -772,14 +772,15 @@ impl NameDialog {
         let picks = self.found(state);
         self.hits = picks.len();
         state.apply_selection(&picks, SelectMode::Replace);
-        let sources: Vec<FeatureId> = picks
+        let ends = state.document.body_ends();
+        let rows: Vec<FeatureId> = picks
             .iter()
             .filter_map(|p| match p {
-                Pick::Body(j) => Some(state.bodies[*j].source.feature),
+                Pick::Body(j) => Some(ends.end(state.bodies[*j].source).feature),
                 _ => None,
             })
             .collect();
-        crate::history_bar::reveal_in_browser(state, &sources);
+        crate::history_bar::reveal_rows(state, &rows);
     }
 
     /// Enter: sucht und bestätigt, wenn es Treffer gibt. `true`: übernehmen.

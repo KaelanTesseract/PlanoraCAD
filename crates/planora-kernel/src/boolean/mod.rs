@@ -5,6 +5,7 @@ pub(crate) mod budget;
 mod classify;
 mod compare;
 mod contact;
+mod elliptic_pair;
 mod error;
 mod general;
 mod imprint;
@@ -34,7 +35,9 @@ pub use classify::{
 pub(crate) use classify::{Prefilter, interior_point, solid_contains_in};
 pub use compare::{LegacyPathsGuard, legacy_paths_for_tests};
 pub use contact::{ContactReport, coincident_contacts, coincident_contacts_cancellable};
+pub use elliptic_pair::intersect_bounded;
 pub use error::{BoolOp, BooleanError};
+pub use general::{bounded_nurbs, elliptic_nurbs};
 pub use imprint::{FaceWork, imprint};
 pub(crate) use imprint::{PairKind, curve_in_face, exact_curves, mutual_sections};
 pub use nurbs_ssi::{

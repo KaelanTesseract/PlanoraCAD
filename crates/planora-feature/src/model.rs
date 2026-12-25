@@ -648,6 +648,17 @@ pub enum FeatureKind {
         body: BodyRef,
         delta: DVec3,
     },
+    /// Körper bewegen (TP 9): ersetzt jeden Körper; Ergebnis `i` gehört zu `bodies[i]`.
+    MoveBodies(crate::placement::BodyMove),
+    /// Körper skalieren (TP 9): ersetzt jeden Körper; Ergebnis `i` gehört zu `bodies[i]`.
+    ScaleBodies(crate::body_scale::BodyScale),
+    /// Körper kopieren/einfügen (TP 9): Ergebnis `i` ist die Kopie von `items[i]`; die Originale
+    /// bleiben stehen.
+    CopyBodies(crate::body_copy::BodyCopy),
+    /// Körper entfernen (TP 9): verbraucht den Körper und erzeugt keinen.
+    RemoveBody {
+        body: BodyRef,
+    },
     /// Rundung oder Fase an Kanten eines Körpers; ersetzt den Körper (wie Verschieben).
     Verrunden {
         body: BodyRef,
@@ -705,6 +716,10 @@ impl FeatureKind {
             FeatureKind::Revolve { .. } => tr!("feature-label-revolve"),
             FeatureKind::Boolean { .. } => tr!("feature-label-boolean"),
             FeatureKind::Move { .. } => tr!("feature-label-move"),
+            FeatureKind::MoveBodies(m) => m.motion.label(),
+            FeatureKind::ScaleBodies(_) => tr!("feature-label-scale"),
+            FeatureKind::CopyBodies(_) => tr!("feature-label-copy-bodies"),
+            FeatureKind::RemoveBody { .. } => tr!("feature-label-remove-body"),
             FeatureKind::Verrunden { art, .. } => art.label(),
             FeatureKind::Shell(_) => tr!("feature-label-shell"),
             FeatureKind::OffsetFaces(_) => tr!("feature-label-offset-faces"),
@@ -770,7 +785,16 @@ impl FeatureKind {
                 d
             }
             FeatureKind::Boolean { target, tool, .. } => vec![target.feature, tool.feature],
-            FeatureKind::Move { body, .. } => vec![body.feature],
+            FeatureKind::Move { body, .. } | FeatureKind::RemoveBody { body } => {
+                vec![body.feature]
+            }
+            FeatureKind::CopyBodies(c) => c.bodies().map(|b| b.feature).collect(),
+            FeatureKind::MoveBodies(m) => {
+                let mut d = m.motion.dependencies();
+                d.extend(m.bodies.iter().map(|b| b.feature));
+                d
+            }
+            FeatureKind::ScaleBodies(s) => s.dependencies(),
             FeatureKind::Verrunden { body, edges, .. } => {
                 let mut d = vec![body.feature];
                 for e in edges {
@@ -831,13 +855,18 @@ impl FeatureKind {
     }
 
     /// Körper, die diese Art verbraucht (ersetzt): Ziel und Werkzeug einer Booleschen
-    /// Operation, der Körper von Verschieben und Verrunden. Grundlage der Sichtbarkeit und der
-    /// Körperspitzen ([`Document::body_tips`]). Eine Extrusion mit Operation verbraucht Körper
-    /// erst nach ihrer Berechnung; das liefert [`Document::consumed_by`], hier ist sie leer.
+    /// Operation, die Körper von Verschieben, Maßstab, Verrunden und Entfernen. Grundlage der
+    /// Sichtbarkeit und der Körperspitzen ([`Document::body_tips`]). Eine Extrusion mit Operation
+    /// verbraucht Körper erst nach ihrer Berechnung; das liefert [`Document::consumed_by`], hier
+    /// ist sie leer.
     pub fn consumed_bodies(&self) -> Vec<BodyRef> {
         match self {
             FeatureKind::Boolean { target, tool, .. } => vec![*target, *tool],
-            FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![*body],
+            FeatureKind::Move { body, .. }
+            | FeatureKind::Verrunden { body, .. }
+            | FeatureKind::RemoveBody { body } => vec![*body],
+            FeatureKind::MoveBodies(m) => m.bodies.clone(),
+            FeatureKind::ScaleBodies(s) => s.bodies.clone(),
             FeatureKind::Shell(s) => s.bodies(),
             FeatureKind::OffsetFaces(s) => crate::face_edit::pick_bodies(&s.picks),
             FeatureKind::ReplaceFaces(s) => crate::face_edit::pick_bodies(&s.picks),
@@ -848,6 +877,7 @@ impl FeatureKind {
             | FeatureKind::Cone { .. }
             | FeatureKind::Extrude { .. }
             | FeatureKind::Revolve { .. }
+            | FeatureKind::CopyBodies(_)
             | FeatureKind::MeshBody { .. }
             | FeatureKind::StepBody { .. }
             | FeatureKind::PluginBody(_)
@@ -857,6 +887,43 @@ impl FeatureKind {
             | FeatureKind::Ucs(_)
             | FeatureKind::Canvas(_)
             | FeatureKind::Hole(_) => Vec::new(),
+        }
+    }
+
+    /// Der Körper, dessen Name und Kennung das Ergebnis `index` trägt (Verschieben,
+    /// Maßstab, Verrunden).
+    /// `None`, wenn die Art keinen Körper unverändert fortführt (auch eine Kopie ist ein neuer
+    /// Körper); Boolesche Operationen,
+    /// Operationen von Extrusion und Drehung, die Bohrung, die Schale und die Flächenschritte haben eigene Regeln
+    /// ([`Document::body_key`]).
+    /// Diese trennen auch Stücke ab und hängen spätere Bezüge erst nach ihrer Rechnung um.
+    pub fn carried_body(&self, index: usize) -> Option<BodyRef> {
+        match self {
+            FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => Some(*body),
+            FeatureKind::MoveBodies(m) => m.bodies.get(index).copied(),
+            FeatureKind::ScaleBodies(s) => s.bodies.get(index).copied(),
+            FeatureKind::Sketch(_)
+            | FeatureKind::Box { .. }
+            | FeatureKind::Cylinder { .. }
+            | FeatureKind::Sphere { .. }
+            | FeatureKind::Cone { .. }
+            | FeatureKind::Extrude { .. }
+            | FeatureKind::Revolve { .. }
+            | FeatureKind::Boolean { .. }
+            | FeatureKind::CopyBodies(_)
+            | FeatureKind::RemoveBody { .. }
+            | FeatureKind::Shell(_)
+            | FeatureKind::OffsetFaces(_)
+            | FeatureKind::ReplaceFaces(_)
+            | FeatureKind::MeshBody { .. }
+            | FeatureKind::StepBody { .. }
+            | FeatureKind::PluginBody(_)
+            | FeatureKind::Plane(_)
+            | FeatureKind::Axis(_)
+            | FeatureKind::Point(_)
+            | FeatureKind::Ucs(_)
+            | FeatureKind::Canvas(_)
+            | FeatureKind::Hole(_) => None,
         }
     }
 

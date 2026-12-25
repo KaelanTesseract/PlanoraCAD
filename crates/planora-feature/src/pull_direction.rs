@@ -64,8 +64,7 @@ pub fn resolve_direction(
                 Surface::Plane { .. } => plane_of_face(solid, found.face)
                     .map(|fr| fr.z)
                     .ok_or_else(bad),
-                Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } => Ok(frame.z),
-                _ => Err(bad()),
+                s => s.axis_frame().map(|frame| frame.z).ok_or_else(bad),
             }
         }
         DirectionRef::Edge(e) => {
@@ -101,9 +100,6 @@ impl PullDirection {
 /// Taugt die Fläche als Richtungsbezug (eben, zylindrisch oder kegelig)? Für den Auswahlfilter.
 pub fn direction_kind_ok(solid: &Solid, face: Id<Face>) -> bool {
     solid.faces.get(face).is_some_and(|f| {
-        matches!(
-            f.surface,
-            Surface::Plane { .. } | Surface::Cylinder { .. } | Surface::Cone { .. }
-        )
+        matches!(f.surface, Surface::Plane { .. }) || f.surface.axis_frame().is_some()
     })
 }

@@ -223,6 +223,33 @@ pub fn face_name(solid: &Solid, face: Id<Face>) -> String {
         .unwrap_or_else(|| tr!("kernel-face-n", n = face.index() + 1))
 }
 
+/// Trennzeichen vor dem Zusatz einer kopierten Fläche ([`copy_role`]).
+pub const COPY_ROLE_MARK: char = '\u{29C9}';
+
+/// Rolle einer Fläche an der Kopie eines Körpers: `<alte Rolle>⧉<Platz>.<alte Herkunft>`. Der
+/// Zusatz steht hinten, weil andere den Anfang der Rolle lesen („Rundung …“, „korpus/…“). So
+/// bleiben die Flächen aller Kopien eines Schritts (gemeinsame Herkunft) eindeutig.
+pub fn copy_role(role: &str, slot: usize, origin: u64) -> String {
+    format!("{role}{COPY_ROLE_MARK}{slot}.{origin}")
+}
+
+/// Rolle und Herkunft der Fläche, von der `role` kopiert wurde (Umkehrung von [`copy_role`], nur
+/// die letzte Kopie); `None` ohne gültigen Zusatz.
+pub fn copied_from(role: &str) -> Option<(&str, u64)> {
+    let (rest, mark) = role.rsplit_once(COPY_ROLE_MARK)?;
+    let (slot, origin) = mark.split_once('.')?;
+    slot.parse::<usize>().ok()?;
+    Some((rest, origin.parse().ok()?))
+}
+
+/// Rolle ohne die Zusätze aller Kopien.
+pub fn base_role(mut role: &str) -> &str {
+    while let Some((rest, _)) = copied_from(role) {
+        role = rest;
+    }
+    role
+}
+
 /// Stammwort einer Marke mit Nummer: „Wand 3“ wird in der aktuellen Sprache „Wall 3“.
 fn numbered_role(role: &str) -> Option<String> {
     let (word, n) = role.rsplit_once(' ')?;
@@ -245,8 +272,10 @@ fn numbered_role(role: &str) -> Option<String> {
 /// ist ein gespeicherter Bezeichner und bleibt deutsch („Deckel“, „Boden“, „Anfang“, „Ende“
 /// (Stirnflächen einer Teildrehung), „Wand n“, „Fläche n“, „Ecke n“, „STEP-Fläche n“,
 /// „Rundung n“, „Fase n“, „Loch k, Wand n“); nur wo sie angezeigt
-/// wird, geht sie durch diese Funktion. Unbekannte Marken bleiben unverändert.
+/// wird, geht sie durch diese Funktion. Der Zusatz einer Kopie ([`copy_role`]) fällt weg; unbekannte
+/// Marken bleiben sonst unverändert.
 pub fn role_label(role: &str) -> String {
+    let role = base_role(role);
     match role {
         "Deckel" => return tr!("kernel-role-top"),
         "Boden" => return tr!("kernel-role-bottom"),

@@ -344,12 +344,12 @@ fn growing_status_keeps_the_dialog_in_place() {
     let mut s = export_state();
     let mut d = ExportDialog::new(&s);
     let mut screen = Screen::new(1200.0, 800.0);
-    let mut centres = Vec::new();
+    let mut rects = Vec::new();
     let mut step = |d: &mut ExportDialog, s: &mut AppState, screen: &mut Screen| {
         screen.settle(6, &mut show_export(d, s));
         let rect = d.last_rect.unwrap();
         assert!(window(screen).contains_rect(rect), "{rect:?}");
-        centres.push(rect.center());
+        rects.push(rect);
     };
     // Berechnen.
     assert!(matches!(d.status(&s), ExportStatus::Computing(_)));
@@ -379,13 +379,14 @@ fn growing_status_keeps_the_dialog_in_place() {
     }
     assert!(matches!(d.status(&s), ExportStatus::Failed(_)));
     step(&mut d, &mut s, &mut screen);
-    for c in &centres {
-        assert!((*c - centres[0]).abs().max_elem() <= 1.0, "{centres:?}");
-    }
+    // Öffnet mittig; danach bleibt die obere linke Ecke stehen (Handtest TP 9, H1).
     assert!(
-        (centres[0] - pos2(600.0, 400.0)).abs().max_elem() <= 1.0,
-        "{centres:?}"
+        (rects[0].center() - pos2(600.0, 400.0)).abs().max_elem() <= 1.0,
+        "{rects:?}"
     );
+    for r in &rects {
+        assert!((r.min - rects[0].min).abs().max_elem() <= 1.0, "{rects:?}");
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 

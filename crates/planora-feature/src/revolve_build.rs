@@ -103,7 +103,9 @@ fn option_axis(
         RevolveAxisRef::CylinderFace(r) => {
             let found = resolve_face(solids, r, tol).map_err(|_| lost())?;
             match &solids[found.body].faces[found.face].surface {
-                Surface::Cylinder { frame, .. } => Ok((frame.origin, frame.z)),
+                Surface::Cylinder { frame, .. } | Surface::EllipticCylinder { frame, .. } => {
+                    Ok((frame.origin, frame.z))
+                }
                 _ => Err(lost()),
             }
         }

@@ -72,6 +72,8 @@ mod nurbs_mesh;
 mod nurbs_mesh_fins;
 #[path = "properties.rs"]
 mod properties;
+#[path = "scale_boolean.rs"]
+mod scale_boolean;
 #[path = "tessellate.rs"]
 mod tessellate;
 #[path = "tessellate_golden.rs"]

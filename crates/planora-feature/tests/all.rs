@@ -10,6 +10,8 @@
 #![allow(clippy::duplicate_mod)]
 
 // --- BEGIN Testliste (tools/bundle-tests.py) ---
+#[path = "align.rs"]
+mod align;
 #[path = "app_perf_timing.rs"]
 mod app_perf_timing;
 #[path = "appearances.rs"]
@@ -22,6 +24,12 @@ mod axis_segment_rule;
 mod balloons;
 #[path = "blend_features.rs"]
 mod blend_features;
+#[path = "body_copy.rs"]
+mod body_copy;
+#[path = "body_moves.rs"]
+mod body_moves;
+#[path = "body_scale.rs"]
+mod body_scale;
 #[path = "canvas.rs"]
 mod canvas;
 #[path = "chain.rs"]
@@ -48,6 +56,8 @@ mod draft_access_model;
 mod drawing_units;
 #[path = "drawings.rs"]
 mod drawings;
+#[path = "elliptic.rs"]
+mod elliptic;
 #[path = "expr.rs"]
 mod expr;
 #[path = "expr_units.rs"]
@@ -68,6 +78,8 @@ mod extrude_ops;
 mod extrude_profiles;
 #[path = "extrude_taper.rs"]
 mod extrude_taper;
+#[path = "face_bodies.rs"]
+mod face_bodies;
 #[path = "face_edit.rs"]
 mod face_edit;
 #[path = "feature_speaks_english.rs"]
@@ -88,6 +100,8 @@ mod hole;
 mod hole_bodies;
 #[path = "hole_formulas.rs"]
 mod hole_formulas;
+#[path = "hole_placed.rs"]
+mod hole_placed;
 #[path = "hole_profile.rs"]
 mod hole_profile;
 #[path = "hole_refs.rs"]
@@ -110,6 +124,8 @@ mod lost_projections;
 mod materials;
 #[path = "mesh_bodies.rs"]
 mod mesh_bodies;
+#[path = "move_edit.rs"]
+mod move_edit;
 #[path = "named_views.rs"]
 mod named_views;
 #[path = "nurbs_features.rs"]
@@ -126,6 +142,8 @@ mod parts;
 mod parts_sheets;
 #[path = "parts_sheets_languages.rs"]
 mod parts_sheets_languages;
+#[path = "placement.rs"]
+mod placement;
 #[path = "planes.rs"]
 mod planes;
 #[path = "plugin_bodies.rs"]
@@ -174,6 +192,8 @@ mod selection_sets;
 mod shape_comb;
 #[path = "sheet_info.rs"]
 mod sheet_info;
+#[path = "shell_bodies.rs"]
+mod shell_bodies;
 #[path = "shell_feature.rs"]
 mod shell_feature;
 #[path = "shell_followups.rs"]

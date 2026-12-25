@@ -62,6 +62,7 @@ fn frame(
     version: u64,
 ) -> ViewportCallback {
     ViewportCallback {
+        moved: None,
         view_proj: cam.view_proj().to_cols_array_2d(),
         light_dir: cam.light_dir().to_array(),
         eye: cam.eye().to_array(),

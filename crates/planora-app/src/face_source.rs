@@ -2,12 +2,13 @@
 //! Extrusion an ihrer Endfläche, der Radius einer Rundung. „Drücken/Ziehen“ ändert sie, statt die
 //! Fläche neu zu versetzen (wie Fusion mit „Automatisch“).
 
+use crate::msg::Msg;
 use crate::state::AppState;
 use planora_feature::{
     BlendArt, BodyRef, Extent, ExtrudeDirection2, Feature, FeatureId, FeatureKind, FieldKey,
     Formulas,
 };
-use planora_kernel::{Face, FaceTag};
+use planora_kernel::{Face, FaceTag, Solid};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FaceSource {
@@ -56,7 +57,35 @@ pub fn common_source(state: &AppState, faces: &[Option<&Face>]) -> Option<FaceSo
     all.all(|s| s.as_ref() == Some(&first)).then_some(first)
 }
 
+/// Warum es zu den Flächen `faces` kein Element gibt, das sich ändern lässt. Gibt es eines, das
+/// nur ein späterer Schritt unbrauchbar macht, nennt der Grund es.
+pub fn no_source_reason(state: &AppState, faces: &[Option<&Face>]) -> Msg {
+    let changed = faces.iter().flatten().find_map(|face| {
+        let step = state.document.feature(origin_of(state, face)?.feature)?;
+        Some((step, changed_later(state, step, face.tag.as_ref()?)?))
+    });
+    match changed {
+        Some((step, later)) if matches!(later.kind, FeatureKind::ScaleBodies(_)) => {
+            crate::msg!("press-pull-scaled-later", step = &step.name)
+        }
+        Some((step, later)) => crate::msg!(
+            "press-pull-changed-later",
+            later = &later.name,
+            step = &step.name
+        ),
+        None => crate::msg!("press-pull-no-existing"),
+    }
+}
+
 fn source_of(state: &AppState, face: &Face) -> Option<FaceSource> {
+    let source = origin_of(state, face)?;
+    let step = state.document.feature(source.feature)?;
+    let changed = changed_later(state, step, face.tag.as_ref()?);
+    changed.is_none().then_some(source)
+}
+
+/// Der Schritt, dessen Zahl die Fläche angelegt hat, ohne Blick auf spätere Schritte.
+fn origin_of(state: &AppState, face: &Face) -> Option<FaceSource> {
     let tag = face.tag.as_ref()?;
     let feature = state.document.feature(FeatureId(tag.origin))?;
     let (key, value, against) = match &feature.kind {
@@ -84,9 +113,6 @@ fn source_of(state: &AppState, face: &Face) -> Option<FaceSource> {
         } => (FieldKey::Radius, *radius, false),
         _ => return None,
     };
-    if moved_later(state, feature, tag) {
-        return None;
-    }
     Some(FaceSource {
         feature: feature.id,
         key,
@@ -105,18 +131,31 @@ fn own_face<'a>(state: &'a AppState, tag: &FaceTag) -> Option<&'a Face> {
         .find_map(|(_, f)| (f.tag.as_ref() == Some(tag)).then_some(f))
 }
 
-/// Hat ein späterer Schritt genau diese Fläche versetzt oder ersetzt? Dann steht sie nicht mehr
-/// dort, wohin die Zahl sie setzt.
-fn moved_later(state: &AppState, source: &Feature, tag: &FaceTag) -> bool {
+/// Der erste spätere Schritt mit Ergebnis, nach dem die Zahl von `source` die Fläche nicht mehr
+/// führt (ein unterdrückter oder gescheiterter hat nichts geändert):
+/// - Er hat genau diese Fläche versetzt oder ersetzt.
+/// - „Maßstab“ (TP 9): Pfeil und Zahl liefen verschieden weit.
+/// - Verschieben oder Ausrichten mit einem Bezug auf dieser Fläche: Sie bliebe stehen, und die
+///   Gegenseite wanderte. Andere Bewegungen nehmen die Fläche nur mit.
+fn changed_later<'a>(state: &'a AppState, source: &Feature, tag: &FaceTag) -> Option<&'a Feature> {
     let doc = &state.document;
-    let Some(at) = doc.index_of(source.id) else {
-        return true;
-    };
+    let at = doc.index_of(source.id)?;
+    let has_face = |b: &&Solid| b.faces.iter().any(|(_, f)| f.tag.as_ref() == Some(tag));
     let later = doc.features()[..doc.marker()].iter().skip(at + 1);
-    later.filter(|f| !f.suppressed).any(|f| {
+    let done = |f: &&Feature| f.status == planora_feature::FeatureStatus::Ok;
+    later.filter(done).find(|f| {
         let picks = match &f.kind {
             FeatureKind::OffsetFaces(s) => &s.picks,
             FeatureKind::ReplaceFaces(s) => &s.picks,
+            FeatureKind::ScaleBodies(s) => {
+                let mut scaled = s.bodies.iter().filter_map(|b| doc.body(*b));
+                return scaled.any(|b| has_face(&b));
+            }
+            FeatureKind::MoveBodies(m) => {
+                let moved = m.bodies.iter().filter_map(|b| doc.body(*b));
+                let mut moved = moved.filter(has_face);
+                return moved.any(|b| m.motion.is_held_by(doc, b, tag));
+            }
             _ => return false,
         };
         picks.iter().flat_map(|p| &p.faces).any(|r| r.tag() == *tag)
