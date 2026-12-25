@@ -381,7 +381,7 @@ pub fn references_by_section(text: &str) -> Option<std::collections::BTreeMap<St
     }
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let r: Refs = serde_json::from_str(text).ok()?;
-    if r.format > crate::FORMAT_VERSION {
+    if crate::convert::is_too_new(r.format) {
         return None;
     }
     Some(

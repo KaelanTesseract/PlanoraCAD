@@ -4002,6 +4002,7 @@ proj-l-shell = Schalen
 proj-l-face-edit = Versetzte und ersetzte Flächen
 proj-pick-empty = Die Auswahl ist leer.
 proj-l-split-steps = Kombinieren und geteilte Körper oder Flächen
+proj-l-move-faces = Eine verschobene Fläche
 proj-l-shell-inside = Innere Dicke
 proj-l-shell-outside = Äußere Dicke
 proj-l-axis-source = Achsen als Quelle

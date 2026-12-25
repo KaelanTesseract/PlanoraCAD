@@ -3221,6 +3221,11 @@ pub enum KindDto {
         auswahl: Vec<FlaechenWahlDto>,
         abstand: f64,
     },
+    /// Flächen verschieben (ab Format 50, TP 13); die Bewegung wie bei Körpern, ohne Ausrichten.
+    FlaechenVerschieben {
+        auswahl: Vec<FlaechenWahlDto>,
+        bewegung: Box<BewegungDto>,
+    },
     /// Fläche ersetzen (ab Format 45).
     FlaecheErsetzen {
         auswahl: Vec<FlaechenWahlDto>,
