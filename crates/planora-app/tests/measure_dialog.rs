@@ -567,6 +567,20 @@ fn job_log_keeps_only_the_last_entries() {
         tab.measure_dialog.as_mut().unwrap().choose(&tab.state, t);
     }
     r.settle();
+    // Verworfene Aufträge enden in beliebiger Reihenfolge, unter Last auch nach dem letzten.
+    // Erst wenn das Protokoll voll ist, stehen weniger als 64 Enden aus: Dann kann keines mehr
+    // den nächsten Auftrag hinausschieben.
+    let start = Instant::now();
+    while r.dialog().job_log().len() < 64 {
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "Protokoll wird nicht voll"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let tab = r.ws.active_tab_mut();
+    tab.measure_dialog.as_mut().unwrap().choose(&tab.state, t);
+    r.settle();
     let last = r.dialog().generation();
     let start = Instant::now();
     while !r.dialog().job_log().iter().any(|e| e.generation == last) {

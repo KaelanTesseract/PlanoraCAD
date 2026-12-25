@@ -570,7 +570,7 @@ Diese Befehle zerlegen und verrechnen fertige Körper, wie in Fusion. Sie stehen
 
 **Kombinieren** verrechnet einen Zielkörper mit einem oder mehreren Werkzeugkörpern: „Verbinden“, „Ausschneiden“ oder „Schnittmenge“. Mit „Werkzeuge beibehalten“ bleiben die Werkzeugkörper stehen. Der erste Klick wählt das Ziel, die weiteren wählen die Werkzeuge.
 
-**Körper teilen** zerlegt Körper in Stücke. Als Werkzeug dienen Ebenen, Flächen, Skizzenkurven und ganze Körper, auch mehrere zugleich. Eine Skizzenkurve bringt ihren ganzen Linienzug mit. „Teilungswerkzeug(e) erweitern“ verlängert ein zu kurzes Werkzeug, bis es ganz durchgeht. In der Vorschau hat jedes Stück eine eigene Farbe.
+**Körper teilen** zerlegt Körper in Stücke. Als Werkzeug dienen Ebenen, Flächen, Skizzenkurven und ganze Körper, auch mehrere zugleich. Eine Skizzenkurve bringt ihren ganzen Linienzug mit. „Teilungswerkzeug(e) erweitern“ verlängert ein zu kurzes Werkzeug, bis es ganz durchgeht. In der Vorschau hat jedes Stück eine eigene Farbe. Freiformflächen und ovale Zylinder oder Kegel gehen nicht als Werkzeug; das Programm meldet das.
 
 **Fläche teilen** zieht neue Kanten auf Flächen, der Körper behält seine Form. Der „Teilungstyp“ bestimmt, wie das Werkzeug auf die Fläche trifft:
 
@@ -580,7 +580,7 @@ Diese Befehle zerlegen und verrechnen fertige Körper, wie in Fusion. Sie stehen
 
 „Kette auswählen“ gilt für die nächsten Klicks auf Skizzenkurven: an für den ganzen Linienzug, aus für eine einzelne Kurve.
 
-**Silhouette geteilt** teilt einen Körper dort, wo aus einer Ansichtsrichtung gesehen sein Umriss liegt, etwa für eine Gussform. Die Richtung kommt aus einer Achse, einer Kante, einer Fläche oder einer Ebene. „Nur Flächen teilen“ zieht nur Kanten. „Körper mit Wandung teilen“ braucht einen hohlen Körper, „Volumenkörper teilen“ einen vollen.
+**Silhouette geteilt** teilt einen Körper dort, wo aus einer Ansichtsrichtung gesehen sein Umriss liegt, etwa für eine Gussform. Die Richtung kommt aus einer Achse, einer Kante, einer Fläche oder einer Ebene. „Nur Flächen teilen“ zieht nur Kanten. „Körper mit Wandung teilen“ braucht einen hohlen Körper, „Volumenkörper teilen“ einen vollen. Körper mit ovalen Zylinder- oder Kegelflächen lassen sich so noch nicht teilen.
 
 Alle vier Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 48, alle anderen bleiben im bisherigen Format. Ein „Kombinieren“ aus einer älteren Datei bleibt darin unverändert.
 
