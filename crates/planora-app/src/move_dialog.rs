@@ -22,7 +22,7 @@ use planora_render::{FaceRef, MovedBodies, Pick};
 
 use crate::browser::error_color;
 use crate::dialog::{Dialog, DialogSize};
-use crate::formula_field::{FormulaField, names_hint, stored_text};
+use crate::formula_field::{FormulaField, TextUnit, names_hint, stored_text, text_from_unit};
 use crate::icons::{self, HandIcon, Icon, IconSource};
 use crate::keymap::Action;
 use crate::method_fields::number_value;
@@ -285,6 +285,7 @@ pub struct MoveDialog {
     to: Option<SnapRef>,
     point: Option<SnapRef>,
     numbers: BTreeMap<FieldKey, Number>,
+    unit: TextUnit,
     /// Drehpunkt, Achsen und bisherige Bewegung der freien Verschiebung.
     triad: MoveTriad,
     pivot_from: PivotOrigin,
@@ -370,6 +371,7 @@ impl MoveDialog {
             to: None,
             point: None,
             numbers: BTreeMap::new(),
+            unit: TextUnit::now(),
             triad: MoveTriad::default(),
             pivot_from: PivotOrigin::Unset,
             grip: TriadGrip::default(),
@@ -1042,6 +1044,13 @@ impl MoveDialog {
     /// Holt einen Klick ab, gibt Filter und Vorschau an Ansicht und Browser und liefert die
     /// Bewegung (oder warum es keine gibt).
     pub fn sync(&mut self, state: &mut AppState) -> Result<DMat4, Msg> {
+        if let Some(from) = self.unit.changed() {
+            let scope = state.document.param_scope();
+            for (key, n) in &mut self.numbers {
+                let kept = Some((n.value, n.formula.as_deref()));
+                n.text = text_from_unit(&n.text, unit_of(*key), &scope, from, kept);
+            }
+        }
         self.remember(state);
         state.construct_editing = self.editing();
         // Ein Körper, den es nicht mehr gibt, fällt aus der Auswahl. Beim Bearbeiten bleibt er

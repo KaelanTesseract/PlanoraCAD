@@ -14,7 +14,7 @@ use crate::cards::card_row;
 use crate::dialog::{Dialog, DialogSize};
 use crate::export_dialog::{PROGRESS_WIDTH, REPAINT, file_name};
 use crate::file_chooser::{ChooserAction, FileChooser};
-use crate::formula_field::{FormulaField, eval_shown, value_field_text};
+use crate::formula_field::{FormulaField, TextUnit, eval_shown, value_field_text};
 use crate::msg::Msg;
 use crate::places::Places;
 use crate::state::{AppState, InsertGrips, InsertPreview};
@@ -70,6 +70,8 @@ pub struct SvgDialog {
     shown: [String; 4],
     /// Werte zu `shown`: Ein anderer Wert (Griff, Code) schreibt den Text neu.
     shown_values: [f64; 4],
+    /// Anzeigeeinheit, in der die Texte stehen.
+    unit: TextUnit,
     pub target: TargetPick,
     /// Meldung im Fenster; wird beim Zeichnen übersetzt.
     pub error: Option<Msg>,
@@ -98,6 +100,7 @@ impl SvgDialog {
             texts: Default::default(),
             shown: Default::default(),
             shown_values: [f64::NAN; 4],
+            unit: TextUnit::now(),
             target: TargetPick::new(state),
             error: None,
             preview_key: None,
@@ -228,6 +231,10 @@ impl SvgDialog {
 
     /// Schreibt die Texte der Felder neu, deren Wert sich seit dem letzten Text geändert hat.
     fn refresh_texts(&mut self) {
+        // Einheit umgestellt: Die Werte gelten weiter, alle Texte entstehen neu.
+        if self.unit.changed().is_some() {
+            self.shown_values = [f64::NAN; 4];
+        }
         for (i, v) in self.values().into_iter().enumerate() {
             if v.to_bits() != self.shown_values[i].to_bits() {
                 let t = value_field_text(v, UNITS[i]);

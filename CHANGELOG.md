@@ -49,6 +49,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Dünne Wände an sehr flachen Bögen lassen sich jetzt ausschneiden. Vorher brach das Programm zum Beispiel bei Radius 1000 mm und 1 mm Wand mit einer Fehlermeldung ab.
 - Nimmst du beim Bearbeiten einer Extrusion oder Drehung einen weiteren Körper auf, bleiben spätere Schritte an diesem Körper heil. Vorher meldeten sie „Körper … ist nicht vorhanden“.
 - Die Vorschau in „Extrudieren“ und „Drehen“ erscheint jetzt sofort, wenn sie fertig gerechnet ist. Vorher blieb manchmal die alte stehen, bis du die Maus bewegt hast.
+- Stellst du die Maßeinheit um, während ein Fenster offen ist, bleiben die eingetippten Längen gleich und werden in der neuen Einheit angezeigt. Vorher wurden zum Beispiel aus 5 mm beim Wechsel auf Zoll 127 mm. Das betraf „Extrudieren“, Rundung und Fase, Konstruktionsebenen und -punkte, Benutzerkoordinatensysteme, „Verschieben/Kopieren“, die Querschnittanalyse, das Einfügen von DXF, SVG und Leinwänden, das Kalibrieren und die Felder beim Zeichnen von Skizzen.
 
 ### Hinweise
 

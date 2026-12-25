@@ -8,7 +8,7 @@
 //! gemerkt ([`FrameCache`]); je Bild rechnet die Ansicht nur Abstand und Drehung, nie den Kernel.
 
 use crate::dialog::{Dialog, DialogSize};
-use crate::formula_field::{self, FormulaField, stored_text};
+use crate::formula_field::{self, FormulaField, TextUnit, stored_text, text_from_unit};
 use crate::msg::Msg;
 use crate::plane_dialog::{PlaneClick, PlanePick};
 use crate::plane_grip::{GripShape, PlaneGrip};
@@ -294,6 +294,8 @@ pub struct SectionDialog {
     pub base: Option<PlaneBase>,
     pub offset: ParamField,
     pub angle: ParamField,
+    /// Anzeigeeinheit, in der die Texte stehen.
+    unit: TextUnit,
     pub flipped: bool,
     pub color: SectionColor,
     pub hatch: bool,
@@ -316,6 +318,7 @@ impl SectionDialog {
             base: Some(def.base.clone()),
             offset: ParamField::new(def.offset_mm, ParamUnit::Length, &scope),
             angle: ParamField::new(def.angle_deg, ParamUnit::Angle, &scope),
+            unit: TextUnit::now(),
             flipped: def.flipped,
             color: def.color,
             hatch: def.hatch,
@@ -441,6 +444,11 @@ impl SectionDialog {
 
     /// Je Bild: Klick und gezogenen Wert abholen, Vorschau und Griff an Ansicht und Browser geben.
     fn sync(&mut self, state: &mut AppState) -> Result<SectionDef, Msg> {
+        if let Some(from) = self.unit.changed() {
+            let scope = state.document.param_scope();
+            let text = &self.offset.text;
+            self.offset.text = text_from_unit(text, ParamUnit::Length, &scope, from, None);
+        }
         if let Some(click) = state.plane_pick.as_mut().and_then(|p| p.clicked.take()) {
             self.take_click(state, click);
         }

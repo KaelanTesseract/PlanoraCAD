@@ -836,3 +836,32 @@ fn undo_label_hint_is_cleared_on_restore() {
     tab.undo().unwrap();
     assert!(ws.active_tab().state.undo_label_hint.is_none());
 }
+
+/// Die Einheit wechselt bei offenem Fenster: Der Versatz bleibt, sein Text folgt.
+#[test]
+fn changing_the_unit_keeps_the_offset() {
+    let dir = temp_dir("einheit");
+    let mut s = AppState::new();
+    let id = insert(&mut s, &dir, 8, 4, false);
+    let mut d = CanvasDialog::edit(dir.clone(), &s, id).unwrap();
+    let mut screen = Screen::new(W, H);
+    let mut draw = |d: &mut CanvasDialog, s: &mut AppState| {
+        screen.settle(2, &mut |ctx| {
+            d.show(
+                ctx,
+                s,
+                &mut None,
+                &mut planora_app::places::Places::default(),
+            );
+        });
+    };
+    draw(&mut d, &mut s);
+    d.texts[0] = "50.8".into();
+    draw(&mut d, &mut s);
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Zoll, || {
+        draw(&mut d, &mut s);
+        assert_eq!(d.offset, DVec2::new(50.8, 0.0));
+        assert_eq!(d.texts[0], "2");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -1290,3 +1290,20 @@ fn switching_to_new_body_clears_the_participant_list_on_ok() {
     assert_eq!(spec.options.op, BodyOp::NewBody);
     assert_eq!(spec.options.participants, Participants::default());
 }
+
+/// „Drehen“ hat nur Winkelfelder: Eine andere Maßeinheit ändert daran nichts.
+#[test]
+fn changing_the_unit_keeps_the_angle() {
+    let (w, _) = sketch_ws();
+    let mut rig = Rig::new(w);
+    open(&mut rig);
+    rig.choose(TITLE, "Vollständig", "Teilweise");
+    assert!(rig.form().set_text(FieldKey::Winkel, "45"));
+    rig.settle();
+    let before = rig.spec().unwrap();
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Zoll, || {
+        rig.settle();
+        assert_eq!(rig.form().text(FieldKey::Winkel), Some("45"));
+        assert_eq!(rig.spec().unwrap(), before);
+    });
+}

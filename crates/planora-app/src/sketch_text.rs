@@ -26,7 +26,8 @@
 
 use crate::fonts_library::Guarded;
 use crate::formula_field::{
-    FormulaField, number_field_text, resolve, stored_text, value_field_text,
+    FormulaField, TextUnit, number_field_text, resolve, stored_text, text_from_unit,
+    value_field_text,
 };
 use crate::msg::Msg;
 use crate::sketch_cursor::DrawCursor;
@@ -241,6 +242,8 @@ pub struct TextTool {
     placements: u64,
     /// Texte der Felder Höhe (Anzeigeeinheit), Zeichenabstand (%) und Winkel (Grad).
     pub height_text: String,
+    /// Anzeigeeinheit, in der `height_text` steht.
+    text_unit: TextUnit,
     pub spacing_text: String,
     pub angle_text: String,
     /// Fang der geklickten Ecken: OK bindet sie an.
@@ -302,6 +305,7 @@ impl TextTool {
             plane3: None,
             path: None,
             height_text: value_field_text(m.height, ParamUnit::Length),
+            text_unit: TextUnit::now(),
             spacing_text: number_field_text(m.style.spacing),
             angle_text: number_field_text(0.0),
             params: TextParams {
@@ -577,6 +581,15 @@ impl TextTool {
             Ok(_) => Some(tr!("sketch-text-height")),
             Err(e) => Some(e),
         };
+    }
+
+    /// Rechnet das Feld „Höhe“ um, wenn die Anzeigeeinheit umgestellt wurde; die Höhe bleibt.
+    pub(crate) fn follow_unit(&mut self, scope: &ParamScope) {
+        if let Some(from) = self.text_unit.changed() {
+            let kept = Some((self.params.height, self.height_formula.as_deref()));
+            let text = &self.height_text;
+            self.height_text = text_from_unit(text, ParamUnit::Length, scope, from, kept);
+        }
     }
 
     /// Beim Ändern eines Textes mit Höhenformel: zeigt die Formel im Feld „Höhe“ (einmal; das
@@ -1377,6 +1390,7 @@ pub(crate) fn text_options(
     let Some(t) = se.text.as_mut() else {
         return;
     };
+    t.follow_unit(scope);
     if let Some(id) = t.editing {
         t.show_height_formula(sf.text_formulas.get(&id).map(String::as_str), scope);
     }
