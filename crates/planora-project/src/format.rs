@@ -1674,6 +1674,36 @@ pub struct FlaechenWahlDto {
     pub flaechen: Vec<FaceRefDto>,
 }
 
+/// Womit geteilt wird (Körper teilen, Fläche teilen).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "art", rename_all = "snake_case")]
+pub enum TeilungswerkzeugDto {
+    Ebene {
+        ebene: PlaneDto,
+    },
+    Flaeche {
+        flaeche: FaceRefDto,
+    },
+    /// Skizzenkurve, mit `kette` der ganze verbundene Linienzug.
+    Kurve {
+        skizze: u64,
+        kurve: usize,
+        kette: bool,
+    },
+    Koerper {
+        koerper: BodyRefDto,
+    },
+}
+
+/// Teilungstyp von „Fläche teilen“.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "art", rename_all = "snake_case")]
+pub enum TeilungstypDto {
+    Flaechenschnitt { erweitern: bool },
+    Vektor { richtung: RichtungDto },
+    NaechsterPunkt,
+}
+
 /// Womit „Fläche ersetzen“ ersetzt: Ebene oder Fläche eines Körpers.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "art", rename_all = "snake_case")]
@@ -3113,6 +3143,31 @@ pub enum KindDto {
         tangentenkette: bool,
         ziel: ErsatzDto,
     },
+    /// Kombinieren (ab Format 48); `operation`: `vereinigen`, `abziehen`, `schneiden`.
+    Kombinieren {
+        ziel: BodyRefDto,
+        werkzeuge: Vec<BodyRefDto>,
+        operation: String,
+        werkzeuge_behalten: bool,
+    },
+    /// Körper teilen (ab Format 48).
+    KoerperTeilen {
+        koerper: Vec<BodyRefDto>,
+        werkzeuge: Vec<TeilungswerkzeugDto>,
+        erweitern: bool,
+    },
+    /// Fläche teilen (ab Format 48).
+    FlaecheTeilen {
+        auswahl: Vec<FlaechenWahlDto>,
+        werkzeuge: Vec<TeilungswerkzeugDto>,
+        teilungstyp: TeilungstypDto,
+    },
+    /// Silhouette geteilt (ab Format 48); `vorgang`: `flaechen`, `wandung`, `volumen`.
+    SilhouetteTeilen {
+        koerper: BodyRefDto,
+        richtung: RichtungDto,
+        vorgang: String,
+    },
     /// Netz-Körper (ab Format 3): Netz aus `netze`, Lage in mm, Drehung als Quaternion
     /// [x, y, z, w], Maßstab.
     NetzKoerper {
@@ -3135,8 +3190,200 @@ pub enum KindDto {
     Benutzerkoordinatensystem(Box<BksDto>),
     /// Leinwand (ab Format 19, Skizzen 9).
     Leinwand(Box<LeinwandDto>),
+    /// Bohrung (ab Format 46, TP 11).
+    Bohrung(Box<BohrungDto>),
     /// Körper eines Plug-ins (ab Format 26, Plug-ins Etappe 6).
     PluginKoerper(Box<PluginKoerperDto>),
+}
+
+/// Bohrung (ab Format 46, TP 11). Längen in mm, Winkel in Grad. Gewinde tragen Bezeichnung, Klasse
+/// und die gerechneten Maße; beim Laden gelten die Maße, die Bibliothek wird nicht befragt.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct BohrungDto {
+    pub platzierung: BohrPlatzierungDto,
+    pub form: BohrFormDto,
+    pub gewindetyp: BohrGewindeDto,
+    pub durchmesser: f64,
+    pub spitze: BohrSpitzeDto,
+    pub grenze: BohrGrenzeDto,
+    /// „Richtung umkehren“.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub umkehren: bool,
+    /// Die beteiligten Körper werden bei jeder Berechnung neu bestimmt (`Auto`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub automatisch: bool,
+    /// Feste beteiligte Körper (leer bei `automatisch`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beteiligte: Vec<BodyRefDto>,
+}
+
+/// Lage der Bohrungen: „An Punkt“ oder „Aus Skizze“ (je Skizzenpunkt eine).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum BohrPlatzierungDto {
+    AnPunkt {
+        ebene: PlaneDto,
+        punkt: BohrPunktDto,
+        /// Bezugskanten, höchstens zwei.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        kanten: Vec<BezugskanteDto>,
+    },
+    AusSkizze {
+        punkte: Vec<BohrSkizzenpunktDto>,
+    },
+}
+
+/// Punkt der Platzierung „An Punkt“; `frei` in Koordinaten der Platzierungsebene.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum BohrPunktDto {
+    Frei { x: f64, y: f64 },
+    Bezug { punkt: PunktDto },
+    Mitte { mitte: PunktMitteDto },
+    Kantenmitte { kante: EdgeRefDto },
+}
+
+/// Bezugskante der Platzierung „An Punkt“; `andere_seite` zählt den Abstand von der Fläche weg.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct BezugskanteDto {
+    pub kante: EdgeRefDto,
+    pub abstand: f64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub andere_seite: bool,
+}
+
+/// Punkt einer Skizze als Lage einer Bohrung.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct BohrSkizzenpunktDto {
+    pub skizze: u64,
+    pub punkt: usize,
+}
+
+/// Bohrungstyp.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum BohrFormDto {
+    Einfach,
+    ZylindrischeSenkung { durchmesser: f64, tiefe: f64 },
+    KonischeSenkung { durchmesser: f64, winkel: f64 },
+}
+
+/// Bohrungspunkt. Eigene Art statt eines wahlweisen Winkels: Eine nicht endliche Zahl schreibt
+/// serde_json als `null`, sie läse sich sonst still als „Flach“.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum BohrSpitzeDto {
+    Flach,
+    Winkel { winkel: f64 },
+}
+
+/// Grenze der Bohrung.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum BohrGrenzeDto {
+    Abstand { tiefe: f64 },
+    Bis { ziel: BohrZielDto },
+    Alle,
+}
+
+/// Ziel der Grenze „Bis“.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum BohrZielDto {
+    Basis { basis: PlaneDto },
+    Punkt { punkt: PunktDto },
+}
+
+/// Gewindetyp der Bohrung.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum BohrGewindeDto {
+    Ohne,
+    Durchgang {
+        norm: DurchgangNormDto,
+        schraube: SchraubeDto,
+        groesse: String,
+        passung: PassungDto,
+    },
+    Gewinde {
+        norm: GewindeNormDto,
+        bezeichnung: String,
+        klasse: String,
+        /// Fehlt bei einem Rechtsgewinde.
+        #[serde(default, skip_serializing_if = "is_false")]
+        linksgewinde: bool,
+        masse: GewindeMasseDto,
+        /// Fehlt bei voller Länge.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bereich: Option<GewindeBereichDto>,
+    },
+    Verjuengt {
+        norm: GewindeNormDto,
+        bezeichnung: String,
+        masse: KegelgewindeMasseDto,
+    },
+}
+
+/// Gewindefamilie.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum GewindeNormDto {
+    IsoMetrisch,
+    Unified,
+    RohrZylindrisch,
+    Npt,
+    Rc,
+}
+
+/// Norm der Durchgangslöcher.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DurchgangNormDto {
+    Iso,
+    Asme,
+}
+
+/// Schraubenart eines Durchgangslochs.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SchraubeDto {
+    Zylinderkopf,
+    Senkkopf,
+    Sechskant,
+}
+
+/// Passung eines Durchgangslochs.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PassungDto {
+    Eng,
+    Normal,
+    Weit,
+}
+
+/// Gerechnete Maße eines zylindrischen Gewindes in mm.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct GewindeMasseDto {
+    pub aussen: f64,
+    pub flanke: f64,
+    pub kern: f64,
+    pub steigung: f64,
+}
+
+/// Gerechnete Maße eines kegeligen Gewindes in mm, `halber_winkel` in Grad.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct KegelgewindeMasseDto {
+    pub kernloch: f64,
+    pub nutzlaenge: f64,
+    pub steigung: f64,
+    pub halber_winkel: f64,
+}
+
+/// Gewindebereich: Länge ab der Platzierungsebene, Versatz ab dem Boden der Senkung.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct GewindeBereichDto {
+    pub laenge: f64,
+    pub versatz: f64,
 }
 
 /// Körper eines Plug-ins (ab Format 26): Besitzer, Bauanleitung, Eigenschaften und `params`.

@@ -119,6 +119,17 @@ impl OpChoice {
         stored: Option<&[BodyRef]>,
         touched: &[BodyRef],
     ) -> Vec<(BodyRef, bool)> {
+        self.list_shown(&|r| state.body_ref_shown(r), stored, touched)
+    }
+
+    /// Wie [`OpChoice::list`]; ob ein Körper zu sehen ist, sagt `shown` (auch ohne [`AppState`],
+    /// etwa im Hintergrund).
+    pub fn list_shown(
+        &self,
+        shown: &dyn Fn(BodyRef) -> bool,
+        stored: Option<&[BodyRef]>,
+        touched: &[BodyRef],
+    ) -> Vec<(BodyRef, bool)> {
         let mut list: Vec<BodyRef> = stored.map(<[BodyRef]>::to_vec).unwrap_or_default();
         for r in touched {
             if !list.contains(r) {
@@ -132,7 +143,7 @@ impl OpChoice {
                     None => match stored {
                         Some(s) => s.contains(&r),
                         // In der Ansicht eingeblendet, also mit Isolierung (TP 8 E3).
-                        None => state.body_ref_shown(r),
+                        None => shown(r),
                     },
                 };
                 (r, on)
@@ -362,6 +373,19 @@ pub fn icon_combo_enabled<T: Copy + PartialEq>(
     choices: &[(T, Option<IconSource>, String)],
     enabled: impl Fn(&T) -> bool,
 ) -> bool {
+    let blocked = |v: &T| (!enabled(v)).then(String::new);
+    icon_combo_blocked(ui, salt, value, choices, blocked)
+}
+
+/// Wie [`icon_combo`]; ein Eintrag, für den `blocked` einen Grund nennt, steht gesperrt in der
+/// Liste und zeigt den Grund beim Überfahren (leer: ohne Hinweis).
+pub fn icon_combo_blocked<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut T,
+    choices: &[(T, Option<IconSource>, String)],
+    blocked: impl Fn(&T) -> Option<String>,
+) -> bool {
     let before = *value;
     let entry = |icon: Option<IconSource>, label: &str| -> egui::Atoms<'static> {
         match icon {
@@ -378,9 +402,15 @@ pub fn icon_combo_enabled<T: Copy + PartialEq>(
         .selected_text(current)
         .show_ui(ui, |ui| {
             for (v, icon, label) in choices {
-                ui.add_enabled_ui(enabled(v), |ui| {
-                    ui.selectable_value(value, *v, entry(*icon, label));
-                });
+                let reason = blocked(v);
+                let response = ui
+                    .add_enabled_ui(reason.is_none(), |ui| {
+                        ui.selectable_value(value, *v, entry(*icon, label))
+                    })
+                    .inner;
+                if let Some(reason) = reason.filter(|r| !r.is_empty()) {
+                    response.on_disabled_hover_text(reason);
+                }
             }
         });
     *value != before

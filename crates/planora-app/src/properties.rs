@@ -575,7 +575,7 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
                 SketchPlane::Standard(StandardPlane::YZ) => tr!("tree-plane-yz"),
                 SketchPlane::OnFace(r) => tr!(
                     "props-on-face",
-                    role = planora_kernel::blend::topo::role_label(&r.role),
+                    role = planora_feature::role_label(&r.role),
                     name = feature_name(FeatureId(r.origin))
                 ),
                 // Skizzen 6: Name der Konstruktionsebene.
@@ -654,6 +654,7 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
                 tr!("props-curve-n", n = axis.index() + 1),
             ),
         ],
+        FeatureKind::Hole(h) => crate::hole_dialog::property_rows(state, h),
         FeatureKind::Boolean { target, tool, op } => vec![
             (tr!("edit-target"), state.body_ref_name(*target)),
             (tr!("edit-tool"), state.body_ref_name(*tool)),
@@ -669,6 +670,10 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
         FeatureKind::Shell(spec) => crate::shell_info::property_rows(state, spec),
         FeatureKind::OffsetFaces(spec) => crate::face_edit_info::offset_rows(state, spec),
         FeatureKind::ReplaceFaces(spec) => crate::face_edit_info::replace_rows(state, spec),
+        FeatureKind::Combine(spec) => crate::split_info::combine_rows(state, spec),
+        FeatureKind::SplitBody(spec) => crate::split_info::split_body_rows(state, spec),
+        FeatureKind::SplitFace(spec) => crate::split_info::split_face_rows(state, spec),
+        FeatureKind::SilhouetteSplit(spec) => crate::split_info::silhouette_rows(state, spec),
         FeatureKind::Move { body, delta } => vec![
             (tr!("props-body"), state.body_ref_name(*body)),
             (tr!("props-displacement"), triple(*delta)),
@@ -754,7 +759,7 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
                 CanvasBase::Standard(StandardPlane::YZ) => tr!("tree-plane-yz"),
                 CanvasBase::Face(r) => tr!(
                     "props-on-face",
-                    role = planora_kernel::blend::topo::role_label(&r.role),
+                    role = planora_feature::role_label(&r.role),
                     name = feature_name(FeatureId(r.origin))
                 ),
                 CanvasBase::Plane(id) => feature_name(*id),

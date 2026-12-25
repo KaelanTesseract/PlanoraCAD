@@ -12,8 +12,8 @@ use eframe::App as _;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, vec2};
 use planora_app::app::PlanoraApp;
 use planora_app::blend_dialog::BlendDialog;
-use planora_app::boolean_dialog::BooleanDialog;
 use planora_app::browser::delete_plan;
+use planora_app::combine_dialog::CombineForm;
 use planora_app::create_dialog::CreateDialog;
 use planora_app::dimension_browser::DimDeletePlan;
 use planora_app::dimension_dialog::DimensionDialog;
@@ -922,7 +922,10 @@ fn open_dialog(t: &mut DocTab, which: usize, d: DrawingId, v: ViewId) -> bool {
             })
         }
         1 => t.feature_dialog = FeatureDialog::new(&t.state, quader),
-        2 => t.boolean_dialog = Some(BooleanDialog::new(&t.state)),
+        2 => {
+            let form = CombineForm::new_create(&mut t.state, planora_kernel::BoolOp::Union);
+            t.dialog = Some(CreateDialog::Combine(Box::new(form)));
+        }
         3 => t.blend_dialog = Some(BlendDialog::fillet()),
         4 => t.export_dialog = Some(ExportDialog::new(&t.state)),
         5 => {

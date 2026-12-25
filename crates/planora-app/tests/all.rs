@@ -84,6 +84,8 @@ mod center_of_mass;
 mod close_handling;
 #[path = "comb_dialog.rs"]
 mod comb_dialog;
+#[path = "combine_dialog.rs"]
+mod combine_dialog;
 #[path = "command_box.rs"]
 mod command_box;
 #[path = "command_catalog.rs"]
@@ -246,6 +248,14 @@ mod history_bar_actions;
 mod history_bar_ui;
 #[path = "history_perf.rs"]
 mod history_perf;
+#[path = "hole_command.rs"]
+mod hole_command;
+#[path = "hole_dialog.rs"]
+mod hole_dialog;
+#[path = "hole_pick.rs"]
+mod hole_pick;
+#[path = "hole_state.rs"]
+mod hole_state;
 #[path = "icons.rs"]
 mod icons;
 #[path = "import_dialog.rs"]
@@ -706,6 +716,8 @@ mod sketch_view;
 mod sketch_view_3d;
 #[path = "snap_timing.rs"]
 mod snap_timing;
+#[path = "split_dialogs.rs"]
+mod split_dialogs;
 #[path = "state.rs"]
 mod state;
 #[path = "step_import_ui.rs"]
@@ -722,6 +734,8 @@ mod tabs_ui;
 mod theme;
 #[path = "theme_persist.rs"]
 mod theme_persist;
+#[path = "thread_strokes.rs"]
+mod thread_strokes;
 #[path = "thumbnail_cache.rs"]
 mod thumbnail_cache;
 #[path = "thumbnail_files.rs"]

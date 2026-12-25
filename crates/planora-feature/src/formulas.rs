@@ -22,6 +22,8 @@
 
 use crate::error::FeatureError;
 use crate::expr::{self, ParamUnit};
+use crate::hole::{HoleExtent, HoleFeature, HolePlacement, HoleTap};
+use crate::hole_profile::HoleShape;
 use crate::model::{
     BlendArt, Document, FeatureId, FeatureKind, MAX_CHAMFER_ANGLE_DEG, MAX_MESH_SCALE,
     MIN_CHAMFER_ANGLE_DEG, MIN_MESH_SCALE, SketchFeature,
@@ -79,13 +81,27 @@ pub enum FieldKey {
     /// Innere und äußere Dicke der Schale (mm, TP 13; ab Format 44).
     InnereDicke,
     AeussereDicke,
+    /// Bohrung (TP 11): Durchmesser der Bohrung, nur ohne Gewinde.
+    Durchmesser,
+    /// Durchmesser der zylindrischen oder konischen Senkung.
+    SenkDurchmesser,
+    /// Tiefe der zylindrischen Senkung.
+    SenkTiefe,
+    /// Winkel der konischen Senkung.
+    SenkWinkel,
+    /// Winkel der Bohrerspitze.
+    SpitzenWinkel,
+    /// Länge des Gewindes, nur ohne „Volle Länge“.
+    GewindeLaenge,
+    /// Versatz des Gewindes, nur ohne „Volle Länge“.
+    GewindeVersatz,
 }
 
 /// Formeln eines Features: Feld → Formeltext.
 pub type Formulas = BTreeMap<FieldKey, String>;
 
 impl FieldKey {
-    const ALL: [FieldKey; 29] = [
+    const ALL: [FieldKey; 36] = [
         FieldKey::Breite,
         FieldKey::Tiefe,
         FieldKey::Hoehe,
@@ -115,6 +131,13 @@ impl FieldKey {
         FieldKey::VersatzZ,
         FieldKey::InnereDicke,
         FieldKey::AeussereDicke,
+        FieldKey::Durchmesser,
+        FieldKey::SenkDurchmesser,
+        FieldKey::SenkTiefe,
+        FieldKey::SenkWinkel,
+        FieldKey::SpitzenWinkel,
+        FieldKey::GewindeLaenge,
+        FieldKey::GewindeVersatz,
     ];
 
     /// Schlüssel in der Projektdatei.
@@ -149,6 +172,13 @@ impl FieldKey {
             FieldKey::VersatzZ => "versatz_z",
             FieldKey::InnereDicke => "innere_dicke",
             FieldKey::AeussereDicke => "aeussere_dicke",
+            FieldKey::Durchmesser => "durchmesser",
+            FieldKey::SenkDurchmesser => "senkdurchmesser",
+            FieldKey::SenkTiefe => "senktiefe",
+            FieldKey::SenkWinkel => "senkwinkel",
+            FieldKey::SpitzenWinkel => "spitzenwinkel",
+            FieldKey::GewindeLaenge => "gewindelaenge",
+            FieldKey::GewindeVersatz => "gewindeversatz",
         }
     }
 
@@ -191,7 +221,11 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
             BlendArt::RundungVariabel { .. } => Vec::new(),
         },
         FeatureKind::OffsetFaces(_) => vec![Abstand],
-        FeatureKind::ReplaceFaces(_) | FeatureKind::Combine(_) => Vec::new(),
+        FeatureKind::ReplaceFaces(_)
+        | FeatureKind::Combine(_)
+        | FeatureKind::SplitBody(_)
+        | FeatureKind::SplitFace(_)
+        | FeatureKind::SilhouetteSplit(_) => Vec::new(),
         // Nur die Dicken, die in dieser Richtung gelten (wie im Fenster).
         FeatureKind::Shell(s) => {
             let mut keys = Vec::new();
@@ -253,7 +287,38 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
         | FeatureKind::PluginBody(_)
         | FeatureKind::Axis(_)
         | FeatureKind::Canvas(_) => Vec::new(),
+        FeatureKind::Hole(h) => hole_keys(h),
     }
+}
+
+/// Bohrung (TP 11): nur die Felder, die in der gewählten Art vorkommen. Ein freier Punkt der
+/// Platzierung hat keine Formeln.
+fn hole_keys(h: &HoleFeature) -> Vec<FieldKey> {
+    use FieldKey::*;
+    let mut keys = Vec::new();
+    if matches!(h.tap, HoleTap::None | HoleTap::Clearance { .. }) {
+        keys.push(Durchmesser);
+    }
+    match h.extent {
+        HoleExtent::Distance(_) => keys.push(Tiefe),
+        HoleExtent::To { .. } | HoleExtent::All => {}
+    }
+    if let HolePlacement::AtPoint { edges, .. } = &h.placement {
+        keys.extend([Abstand1, Abstand2].into_iter().take(edges.len()));
+    }
+    match h.shape {
+        HoleShape::Simple => {}
+        HoleShape::Counterbore { .. } => keys.extend([SenkDurchmesser, SenkTiefe]),
+        HoleShape::Countersink { .. } => keys.extend([SenkDurchmesser, SenkWinkel]),
+    }
+    // Bei „Alle“ ist der Winkel grau: Eine Formel, die nichts bewirkt, darf auch nicht ausfallen.
+    if h.tip_angle.is_some() && !matches!(h.extent, HoleExtent::All) {
+        keys.push(SpitzenWinkel);
+    }
+    if matches!(h.tap, HoleTap::Tapped { range: Some(_), .. }) {
+        keys.extend([GewindeLaenge, GewindeVersatz]);
+    }
+    keys
 }
 
 /// Bezeichnung des Feldes wie im Fenster „bearbeiten“.
@@ -291,6 +356,13 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
         (_, FieldKey::VersatzZ) => tr!("ucs-field-offset-z"),
         (_, FieldKey::InnereDicke) => tr!("shell-field-inside"),
         (_, FieldKey::AeussereDicke) => tr!("shell-field-outside"),
+        (_, FieldKey::Durchmesser) => tr!("hole-field-diameter"),
+        (_, FieldKey::SenkDurchmesser) => tr!("hole-field-sink-diameter"),
+        (_, FieldKey::SenkTiefe) => tr!("hole-field-sink-depth"),
+        (_, FieldKey::SenkWinkel) => tr!("hole-field-sink-angle"),
+        (_, FieldKey::SpitzenWinkel) => tr!("hole-field-tip-angle"),
+        (_, FieldKey::GewindeLaenge) => tr!("hole-field-thread-length"),
+        (_, FieldKey::GewindeVersatz) => tr!("hole-field-thread-offset"),
     }
 }
 
@@ -305,7 +377,9 @@ pub fn field_unit(_kind: &FeatureKind, key: FieldKey) -> ParamUnit {
         | FieldKey::Winkel2
         | FieldKey::WinkelX
         | FieldKey::WinkelY
-        | FieldKey::WinkelZ => ParamUnit::Angle,
+        | FieldKey::WinkelZ
+        | FieldKey::SenkWinkel
+        | FieldKey::SpitzenWinkel => ParamUnit::Angle,
         FieldKey::Massstab | FieldKey::Anteil => ParamUnit::Number,
         _ => ParamUnit::Length,
     }
@@ -420,6 +494,49 @@ macro_rules! field_table {
                 ) => Some($($r)+ *value),
                 _ => None,
             },
+            FeatureKind::Hole(h) => match $key {
+                Durchmesser if matches!(h.tap, HoleTap::None | HoleTap::Clearance { .. }) => {
+                    Some($($r)+ h.diameter)
+                }
+                Tiefe => match $($r)+ h.extent {
+                    HoleExtent::Distance(d) => Some($($r)+ *d),
+                    _ => None,
+                },
+                Abstand1 | Abstand2 => match $($r)+ h.placement {
+                    HolePlacement::AtPoint { edges, .. } => match $($r)+ edges[..] {
+                        [e, ..] if $key == Abstand1 => Some($($r)+ e.distance),
+                        [_, e, ..] if $key == Abstand2 => Some($($r)+ e.distance),
+                        _ => None,
+                    },
+                    _ => None,
+                },
+                SenkDurchmesser => match $($r)+ h.shape {
+                    HoleShape::Counterbore { diameter, .. }
+                    | HoleShape::Countersink { diameter, .. } => Some($($r)+ *diameter),
+                    HoleShape::Simple => None,
+                },
+                SenkTiefe => match $($r)+ h.shape {
+                    HoleShape::Counterbore { depth, .. } => Some($($r)+ *depth),
+                    _ => None,
+                },
+                SenkWinkel => match $($r)+ h.shape {
+                    HoleShape::Countersink { angle, .. } => Some($($r)+ *angle),
+                    _ => None,
+                },
+                SpitzenWinkel => match $($r)+ h.tip_angle {
+                    Some(a) => Some($($r)+ *a),
+                    None => None,
+                },
+                GewindeLaenge => match $($r)+ h.tap {
+                    HoleTap::Tapped { range: Some(r), .. } => Some($($r)+ r.length),
+                    _ => None,
+                },
+                GewindeVersatz => match $($r)+ h.tap {
+                    HoleTap::Tapped { range: Some(r), .. } => Some($($r)+ r.offset),
+                    _ => None,
+                },
+                _ => None,
+            },
             FeatureKind::Ucs(u) => match $key {
                 WinkelX => Some($($r)+ u.angles[0]),
                 WinkelY => Some($($r)+ u.angles[1]),
@@ -524,6 +641,13 @@ fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Opt
     ) {
         return None;
     }
+    // Bohrung: Der Abstand zur Bezugskante darf 0 sein (Punkt auf der Kante); ob er zur Lage
+    // passt, prüft die Berechnung. Winkel und Versätze prüft sie ebenfalls.
+    if matches!(kind, FeatureKind::Hole(_))
+        && matches!(key, FieldKey::Abstand1 | FieldKey::Abstand2)
+    {
+        return None;
+    }
     match key {
         FieldKey::Breite
         | FieldKey::Tiefe
@@ -533,6 +657,10 @@ fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Opt
         | FieldKey::Abstand1
         | FieldKey::Abstand2
         | FieldKey::Wandstaerke
+        | FieldKey::Durchmesser
+        | FieldKey::SenkDurchmesser
+        | FieldKey::SenkTiefe
+        | FieldKey::GewindeLaenge
             if v <= tolerance =>
         {
             Some(tr!(

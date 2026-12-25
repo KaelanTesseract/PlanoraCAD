@@ -152,6 +152,13 @@ impl OrbitCamera {
         2.0 * self.distance * (self.fov_y * 0.5).tan()
     }
 
+    /// Kleinere Kantenlänge des freien Rechtecks in der Entfernung des Blickziels (Weltmaß), bei
+    /// beiden Projektionen gleich.
+    pub fn visible_extent(&self) -> f32 {
+        let (tan_h, tan_v) = self.visible_tangents();
+        2.0 * self.distance * tan_h.min(tan_v)
+    }
+
     /// Weltmaß je Pixel quer zur Blickrichtung in Tiefe `depth` (Abstand vor dem Auge). Bei
     /// Parallelprojektion unabhängig von `depth`.
     pub fn world_per_pixel(&self, depth: f32, viewport_h: f32) -> f32 {

@@ -104,7 +104,7 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
     let not_in_drawing = || Err(tr!("catalog-not-in-drawing"));
     match a {
         // Wirkung kommt mit späteren Aufgaben oder Teilprojekten.
-        Action::Hole | Action::MoveCopy => Err(tr!("catalog-not-yet")),
+        Action::MoveCopy => Err(tr!("catalog-not-yet")),
         // Suchen (Spec §8): ohne Ziel grau; ändern das Dokument nicht, gelten also auch in alten
         // Versionen (`Action::selection_tool`).
         Action::FindInBrowser | Action::FindInWindow | Action::FindInTimeline => {
@@ -194,14 +194,14 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
                 Ok(())
             }
         }
-        Action::ExtrudeSketch | Action::RevolveSketch => {
+        Action::ExtrudeSketch | Action::RevolveSketch | Action::Hole => {
             if read_only {
                 return old();
             }
-            let kind = if a == Action::ExtrudeSketch {
-                CreateKind::Extrusion
-            } else {
-                CreateKind::Revolution
+            let kind = match a {
+                Action::ExtrudeSketch => CreateKind::Extrusion,
+                Action::RevolveSketch => CreateKind::Revolution,
+                _ => CreateKind::Hole,
             };
             crate::app::create_blocked(ws, kind).map_or(Ok(()), Err)
         }
@@ -219,7 +219,12 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
                 crate::press_pull::blocked(state).map_or(Ok(()), Err)
             }
         }
-        Action::Shell | Action::OffsetFace | Action::ReplaceFace => {
+        Action::Shell
+        | Action::OffsetFace
+        | Action::ReplaceFace
+        | Action::SplitBody
+        | Action::SplitFace
+        | Action::SilhouetteSplit => {
             if read_only {
                 old()
             } else {
@@ -373,6 +378,9 @@ fn icon_of(a: Action) -> Option<IconSource> {
         A::Shell => Some(IconSource::Feature(FeatureIcon::Shell)),
         A::OffsetFace => Some(IconSource::Feature(FeatureIcon::OffsetFaces)),
         A::ReplaceFace => Some(IconSource::Feature(FeatureIcon::ReplaceFaces)),
+        A::SplitBody => Some(IconSource::Feature(FeatureIcon::SplitBody)),
+        A::SplitFace => Some(IconSource::Feature(FeatureIcon::SplitFace)),
+        A::SilhouetteSplit => Some(IconSource::Feature(FeatureIcon::SilhouetteSplit)),
         A::CreateBox => Some(crate::icons::body_icon(BodyKind::Box)),
         A::CreateCylinder => Some(crate::icons::body_icon(BodyKind::Cylinder)),
         A::CreateSphere => Some(crate::icons::body_icon(BodyKind::Sphere)),
@@ -386,7 +394,7 @@ fn icon_of(a: Action) -> Option<IconSource> {
         A::CreateSketch | A::SketchRedefinePlane => font(Icon::SketchOnPlane),
         A::MoveCopy => hand(HandIcon::MoveCopy),
         A::PressPull => font(Icon::Extrude),
-        A::Hole => font(Icon::Cylinder),
+        A::Hole => Some(IconSource::Feature(FeatureIcon::Hole)),
         A::ToggleVisibility | A::Isolate | A::Unisolate | A::ShowAll => font(Icon::Visible),
         A::ToggleSelectable => font(Icon::Lock),
         // Stift auf Blatt (Phosphor `note-pencil`): Bearbeiten.

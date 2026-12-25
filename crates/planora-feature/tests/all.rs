@@ -26,6 +26,8 @@ mod blend_features;
 mod canvas;
 #[path = "chain.rs"]
 mod chain;
+#[path = "clearance.rs"]
+mod clearance;
 #[path = "clipboard.rs"]
 mod clipboard;
 #[path = "combine_step.rs"]
@@ -82,6 +84,20 @@ mod formulas_ops;
 mod formulas_sketch;
 #[path = "georef.rs"]
 mod georef;
+#[path = "hole.rs"]
+mod hole;
+#[path = "hole_bodies.rs"]
+mod hole_bodies;
+#[path = "hole_formulas.rs"]
+mod hole_formulas;
+#[path = "hole_profile.rs"]
+mod hole_profile;
+#[path = "hole_refs.rs"]
+mod hole_refs;
+#[path = "hole_shell.rs"]
+mod hole_shell;
+#[path = "hole_target.rs"]
+mod hole_target;
 #[path = "include_3d.rs"]
 mod include_3d;
 #[path = "isocurve_model.rs"]
@@ -176,6 +192,8 @@ mod sketch_text;
 mod sketch_transfer_data;
 #[path = "snapshot.rs"]
 mod snapshot;
+#[path = "split.rs"]
+mod split;
 #[path = "spun_profile.rs"]
 mod spun_profile;
 #[path = "step_bodies.rs"]
@@ -184,6 +202,8 @@ mod step_bodies;
 mod surface_project;
 #[path = "text_refs.rs"]
 mod text_refs;
+#[path = "thread_library.rs"]
+mod thread_library;
 #[path = "timeline.rs"]
 mod timeline;
 #[path = "timeline_groups.rs"]

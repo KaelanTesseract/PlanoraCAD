@@ -667,6 +667,8 @@ pub enum FeatureIcon {
     Sketch,
     Body(BodyKind),
     Move,
+    /// Bohrung (TP 11).
+    Hole,
     Blend,
     Chamfer,
     /// Schale (TP 13): offener Kasten mit Wandstärke im Schnitt.
@@ -675,6 +677,12 @@ pub enum FeatureIcon {
     OffsetFaces,
     /// Fläche ersetzen (TP 13 E2): Körper, dessen Oberseite an einer schrägen Fläche endet.
     ReplaceFaces,
+    /// Körper teilen (TP 13 E3): ein Körper in zwei Stücken mit der Trennlinie dazwischen.
+    SplitBody,
+    /// Fläche teilen (TP 13 E3): eine Fläche mit einer Linie darin.
+    SplitFace,
+    /// Silhouette geteilt (TP 13 E3): ein runder Körper mit seiner Umrisslinie.
+    SilhouetteSplit,
     /// Konstruktionsebene (Skizzen 6).
     Plane,
     /// Konstruktionsachse (TP 5c): eine Gerade mit zwei Endpunkten.
@@ -711,12 +719,17 @@ impl FeatureIcon {
             K::Cone { .. } => FeatureIcon::Body(BodyKind::Cone),
             K::Extrude { .. } => FeatureIcon::Body(BodyKind::Extrusion),
             K::Revolve { .. } => FeatureIcon::Body(BodyKind::Revolution),
+            K::Hole(_) => FeatureIcon::Hole,
             K::Boolean { .. } => FeatureIcon::Body(BodyKind::Combined),
             K::Move { .. } => FeatureIcon::Move,
             K::Verrunden { art, .. } => FeatureIcon::for_blend(art.is_chamfer()),
             K::Shell(_) => FeatureIcon::Shell,
             K::OffsetFaces(_) => FeatureIcon::OffsetFaces,
             K::ReplaceFaces(_) => FeatureIcon::ReplaceFaces,
+            K::Combine(_) => FeatureIcon::Body(BodyKind::Combined),
+            K::SplitBody(_) => FeatureIcon::SplitBody,
+            K::SplitFace(_) => FeatureIcon::SplitFace,
+            K::SilhouetteSplit(_) => FeatureIcon::SilhouetteSplit,
             K::MeshBody { .. } => FeatureIcon::Body(BodyKind::Mesh),
             K::StepBody { .. } => FeatureIcon::Body(BodyKind::Step),
             K::PluginBody(b) => FeatureIcon::Body(crate::plugin_look::recipe_kind(&b.recipe)),
@@ -776,17 +789,45 @@ pub fn replace_face_entry() -> (String, IconSource) {
     )
 }
 
+/// Eintrag „Körper teilen“ für das Menü.
+pub fn split_body_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-split-body"),
+        IconSource::Feature(FeatureIcon::SplitBody),
+    )
+}
+
+/// Eintrag „Fläche teilen“ für das Menü.
+pub fn split_face_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-split-face"),
+        IconSource::Feature(FeatureIcon::SplitFace),
+    )
+}
+
+/// Eintrag „Silhouette geteilt“ für das Menü.
+pub fn silhouette_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-silhouette-split"),
+        IconSource::Feature(FeatureIcon::SilhouetteSplit),
+    )
+}
+
 /// Zeichnet das Symbol eines Features in `rect`.
 pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, color: Color32) {
     match icon {
         FeatureIcon::Sketch => paint_sketch_icon(painter, rect, color),
         FeatureIcon::Body(kind) => paint_body_icon(painter, rect, kind, color),
         FeatureIcon::Move => paint_move_icon(painter, rect, color),
+        FeatureIcon::Hole => paint_hole_icon(painter, rect, HoleIcon::Simple, color),
         FeatureIcon::Blend => paint_blend_icon(painter, rect, color),
         FeatureIcon::Chamfer => paint_chamfer_icon(painter, rect, color),
         FeatureIcon::Shell => paint_shell_icon(painter, rect, color),
         FeatureIcon::OffsetFaces => paint_offset_faces_icon(painter, rect, color),
         FeatureIcon::ReplaceFaces => paint_replace_faces_icon(painter, rect, color),
+        FeatureIcon::SplitBody => paint_split_body_icon(painter, rect, color),
+        FeatureIcon::SplitFace => paint_split_face_icon(painter, rect, color),
+        FeatureIcon::SilhouetteSplit => paint_silhouette_icon(painter, rect, color),
         FeatureIcon::Plane => paint_plane_icon(painter, rect, None, color),
         FeatureIcon::Axis => paint_axis_icon(painter, rect, color),
         FeatureIcon::Point => paint_point_icon(painter, rect, color),
@@ -1238,6 +1279,40 @@ fn paint_replace_faces_icon(painter: &Painter, rect: Rect, color: Color32) {
     ];
     painter.add(egui::Shape::line(pts, stroke));
     painter.line_segment([c + vec2(-r, height(-r)), c + vec2(r, height(r))], stroke);
+}
+
+/// Zeichnet „Körper teilen“: zwei Hälften mit Abstand, dazwischen die überstehende Trennlinie.
+fn paint_split_body_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.38;
+    let half = |y: f32| Rect::from_center_size(c + vec2(0.0, y), vec2(r * 1.3, r * 0.6));
+    for y in [-r * 0.65, r * 0.65] {
+        painter.rect_stroke(half(y), 0.0, stroke, egui::StrokeKind::Middle);
+    }
+    painter.line_segment([c + vec2(-r, 0.0), c + vec2(r, 0.0)], stroke);
+}
+
+/// Zeichnet „Fläche teilen“: eine Fläche in Schrägsicht mit einer geschwungenen Linie darin.
+fn paint_split_face_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.38;
+    let corners = [(-0.5, -0.6), (1.0, -0.6), (0.5, 0.6), (-1.0, 0.6)];
+    let pts = corners.map(|(x, y)| c + vec2(x * r, y * r)).to_vec();
+    painter.add(egui::Shape::closed_line(pts, stroke));
+    let line = [(0.25, -0.6), (0.3, -0.2), (-0.3, 0.2), (-0.25, 0.6)];
+    let pts = line.map(|(x, y)| c + vec2(x * r, y * r)).to_vec();
+    painter.add(egui::Shape::line(pts, stroke));
+}
+
+/// Zeichnet „Silhouette geteilt“: ein runder Körper mit seiner Umrisslinie als flacher Ellipse.
+fn paint_silhouette_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.38;
+    painter.circle_stroke(c, r, stroke);
+    painter.add(egui::Shape::ellipse_stroke(c, vec2(r, r * 0.32), stroke));
 }
 
 /// Zeichnet das Skizzensymbol in `rect`: ein Rechteck mit Eckpunkten und ein Kreis.
@@ -2376,6 +2451,8 @@ pub enum IconSource {
     Ucs,
     /// Eintrag einer Auswahlliste des Fensters „Extrudieren“ (TP 5a, Handtest D4).
     Extrude(ExtrudeIcon),
+    /// Eintrag einer Auswahlliste des Fensters „Bohrung“ (TP 11).
+    Hole(HoleIcon),
 }
 
 /// Symbol zu einer Körperart (Menü „Erzeugen“, Feature-Baum): wo Phosphor ein passendes Symbol
@@ -2507,6 +2584,7 @@ pub fn paint_source(painter: &Painter, rect: Rect, source: IconSource, color: Co
         IconSource::PointMethod(cmd) => paint_point_method_icon(painter, rect, cmd, color),
         IconSource::Ucs => paint_ucs_icon(painter, rect, UcsLook::Command, color),
         IconSource::Extrude(e) => paint_extrude_icon(painter, rect, e, color),
+        IconSource::Hole(h) => paint_hole_icon(painter, rect, h, color),
     }
 }
 
@@ -2671,6 +2749,126 @@ pub fn paint_extrude_icon(painter: &Painter, rect: Rect, icon: ExtrudeIcon, colo
             rect_at(p(x0, -0.9), p(x1, 0.9));
             dashed(p(0.0, -1.1), p(0.0, 1.1));
         }
+    }
+}
+
+/// Symbole der Auswahllisten des Fensters „Bohrung“ (TP 11), eigene Zeichnungen: die Bohrung im
+/// Schnitt unter der Körperoberfläche, das Gewinde von oben (Kreis mit Dreiviertelbogen wie in
+/// der technischen Zeichnung).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HoleIcon {
+    /// Platzierung: ein Punkt auf einer Fläche.
+    AtPoint,
+    /// Platzierung: mehrere Punkte.
+    FromSketch,
+    Simple,
+    Counterbore,
+    Countersink,
+    /// Gewindetyp „Einfach“: der Kreis der Bohrung.
+    Plain,
+    /// Durchgang: Bohrung mit Luft um den Schaft.
+    Clearance,
+    Tapped,
+    Tapered,
+    TipFlat,
+    TipAngle,
+}
+
+impl HoleIcon {
+    /// Alle Symbole (für Tests).
+    pub const ALL: [HoleIcon; 11] = [
+        HoleIcon::AtPoint,
+        HoleIcon::FromSketch,
+        HoleIcon::Simple,
+        HoleIcon::Counterbore,
+        HoleIcon::Countersink,
+        HoleIcon::Plain,
+        HoleIcon::Clearance,
+        HoleIcon::Tapped,
+        HoleIcon::Tapered,
+        HoleIcon::TipFlat,
+        HoleIcon::TipAngle,
+    ];
+}
+
+/// Zeichnet ein [`HoleIcon`] in `rect`.
+pub fn paint_hole_icon(painter: &Painter, rect: Rect, icon: HoleIcon, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.42;
+    let p = |(x, y): (f32, f32)| c + vec2(x * r, y * r);
+    let path = |pts: &[(f32, f32)]| {
+        painter.add(egui::Shape::line(
+            pts.iter().copied().map(p).collect(),
+            stroke,
+        ));
+    };
+    let dot = |at: (f32, f32)| {
+        painter.circle_filled(p(at), STROKE_WIDTH * 1.3, color);
+    };
+    // Schnitt: links die Kontur, rechts gespiegelt, von der Oberfläche bis zur Achse.
+    let section = |half: &[(f32, f32)]| {
+        let right = half.iter().rev().map(|&(x, y)| (-x, y));
+        path(&half.iter().copied().chain(right).collect::<Vec<_>>());
+    };
+    let plane = [
+        (-1.0, 0.7),
+        (-0.5, -0.6),
+        (1.0, -0.6),
+        (0.5, 0.7),
+        (-1.0, 0.7),
+    ];
+    match icon {
+        HoleIcon::AtPoint => {
+            path(&plane);
+            dot((0.0, 0.05));
+        }
+        HoleIcon::FromSketch => {
+            path(&plane);
+            dot((-0.4, 0.3));
+            dot((0.0, -0.25));
+            dot((0.35, 0.3));
+        }
+        HoleIcon::Simple => section(&[(-1.0, -0.8), (-0.4, -0.8), (-0.4, 0.5), (0.0, 0.85)]),
+        HoleIcon::Counterbore => section(&[
+            (-1.0, -0.8),
+            (-0.7, -0.8),
+            (-0.7, -0.2),
+            (-0.3, -0.2),
+            (-0.3, 0.6),
+            (0.0, 0.85),
+        ]),
+        HoleIcon::Countersink => section(&[
+            (-1.0, -0.8),
+            (-0.8, -0.8),
+            (-0.3, -0.2),
+            (-0.3, 0.6),
+            (0.0, 0.85),
+        ]),
+        HoleIcon::Plain => {
+            painter.circle_stroke(c, 0.7 * r, stroke);
+        }
+        HoleIcon::Clearance => {
+            painter.circle_stroke(c, 0.9 * r, stroke);
+            painter.circle_stroke(c, 0.5 * r, stroke);
+        }
+        HoleIcon::Tapped => {
+            painter.circle_stroke(c, 0.55 * r, stroke);
+            let arc: Vec<(f32, f32)> = (0..=18)
+                .map(|i| {
+                    let a = (i as f32 * 15.0).to_radians();
+                    (0.95 * a.cos(), 0.95 * a.sin())
+                })
+                .collect();
+            path(&arc);
+        }
+        HoleIcon::Tapered => {
+            section(&[(-1.0, -0.8), (-0.7, -0.8), (-0.35, 0.8), (0.0, 0.8)]);
+            path(&[(-0.62, -0.4), (0.62, -0.4)]);
+            path(&[(-0.52, 0.05), (0.52, 0.05)]);
+        }
+        HoleIcon::TipFlat => section(&[(-0.5, -0.9), (-0.5, 0.6), (0.0, 0.6)]),
+        HoleIcon::TipAngle => section(&[(-0.5, -0.9), (-0.5, 0.3), (0.0, 0.8)]),
     }
 }
 

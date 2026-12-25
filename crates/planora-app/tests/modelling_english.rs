@@ -14,8 +14,9 @@ mod common;
 use common::{Seen, assert_has, join, looks_like_key};
 use egui::{Pos2, Rect, vec2};
 use planora_app::blend_dialog::{ArtChoice, BlendDialog, no_edge, too_many_points};
-use planora_app::boolean_dialog::BooleanDialog;
+use planora_app::combine_dialog::CombineForm;
 use planora_app::create_dialog::CreateDialog;
+use planora_app::face_edit_step;
 use planora_app::feature_dialog::{FeatureDialog, stale_message};
 use planora_app::import_dialog::{ImportDialog, Unit, stale};
 use planora_app::parameter_dialog::ParameterDialog;
@@ -523,13 +524,7 @@ fn edit_dialogs_speak_english() {
         check(
             "Boolesch",
             &seen,
-            &[
-                "Target",
-                "Tool",
-                "Union",
-                "Subtract (target − tool)",
-                "Intersect",
-            ],
+            &["Target Body", "Tool Bodies", "Join", "Keep Tools", "Apply"],
         );
         s.move_body(0, DVec3::X).unwrap();
         let mv = s.document.features().last().unwrap().id;
@@ -799,35 +794,25 @@ fn boolean_dialog_speaks_english() {
         let mut s = AppState::new();
         s.create_box(DVec3::splat(10.0)).unwrap();
         s.create_cylinder(2.0, 14.0).unwrap();
-        let mut dialog = BooleanDialog::new(&s);
+        let mut form = CombineForm::new_create(&mut s, BoolOp::Difference);
         let seen = d.show(&mut |ctx| {
-            assert!(dialog.show(ctx, &mut s));
+            assert!(face_edit_step::show(&mut form, ctx, &mut s));
         });
         check(
-            "Boolesch",
+            "Kombinieren",
             &seen,
             &[
                 "Combine",
-                "Body A",
-                "Body B",
-                "Union",
-                "Subtract (A − B)",
-                "Intersect",
-                "Run",
+                "Target Body",
+                "Tool Bodies",
+                "Operation",
+                "Cut",
+                "Keep Tools",
+                "Select the target body",
+                "Create",
                 "Cancel",
             ],
         );
-        // Zwei gleiche Körper: Meldung im Fenster.
-        dialog.b = dialog.a;
-        assert!(dialog.execute(&mut s));
-        assert_eq!(
-            dialog.error().as_deref(),
-            Some("Please choose two different bodies")
-        );
-        let seen = d.show(&mut |ctx| {
-            dialog.show(ctx, &mut s);
-        });
-        check("Meldung", &seen, &["Please choose two different bodies"]);
         // Gesperrte Einträge: Gründe.
         assert_eq!(
             AppState::new().boolean_blocked().as_deref(),
@@ -1733,20 +1718,16 @@ fn stored_messages_follow_the_language() {
     let mut two = AppState::new();
     two.create_box(DVec3::splat(10.0)).unwrap();
     two.create_box(DVec3::splat(5.0)).unwrap();
-    let mut bool_dialog = BooleanDialog::new(&two);
-    bool_dialog.b = bool_dialog.a;
+    let mut combine = CombineForm::new_create(&mut two, BoolOp::Union);
     with_lang(&german(), || {
-        assert!(bool_dialog.execute(&mut two));
-        assert_eq!(
-            bool_dialog.error().as_deref(),
-            Some("Bitte zwei verschiedene Körper wählen")
-        );
+        assert!(!face_edit_step::run(&mut combine, &mut two));
+        assert_eq!(combine.error().as_deref(), Some("Zielkörper wählen"));
     });
     with_lang(&english(), || {
         let seen = d.show(&mut |ctx| {
-            bool_dialog.show(ctx, &mut two);
+            face_edit_step::show(&mut combine, ctx, &mut two);
         });
-        check("Boolesch", &seen, &["Please choose two different bodies"]);
+        check("Kombinieren", &seen, &["Select the target body"]);
     });
 
     // Parameter: Zeile weg.

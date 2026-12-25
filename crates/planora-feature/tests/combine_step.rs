@@ -256,3 +256,148 @@ fn old_boolean_unchanged() {
     let id = d.add_feature("Abziehen", kind).unwrap();
     assert_close("alt", &volumes(&d, id), &[18000.0]);
 }
+
+fn drum(d: &mut Document, name: &str, radius: f64, at: Triple) -> BodyRef {
+    let kind = FeatureKind::Cylinder {
+        radius,
+        height: 40.0,
+        origin: DVec3::new(at.0, at.1, at.2),
+    };
+    let feature = d.add_feature(name, kind).unwrap();
+    BodyRef { feature, index: 0 }
+}
+
+/// Ein Werkzeug, das im Ziel steckt und seine Wand von innen berührt, wird nie stillschweigend
+/// übergangen: Entweder stimmt das Ergebnis, oder der Schritt meldet einen Fehler.
+#[test]
+fn a_tool_touching_from_inside_is_never_skipped() {
+    use std::f64::consts::PI;
+    for (x, y) in [(25.0, 0.0), (-25.0, 0.0), (0.0, 25.0), (15.0, 20.0)] {
+        for (op, want) in [
+            (BoolOp::Difference, 875.0),
+            (BoolOp::Intersection, 25.0),
+            (BoolOp::Union, 900.0),
+        ] {
+            let mut d = Document::new();
+            let target = drum(&mut d, "Ziel", 30.0, (0.0, 0.0, 0.0));
+            let tool = drum(&mut d, "Werkzeug", 5.0, (x, y, 0.0));
+            let id = d
+                .add_feature("Kombinieren", spec(target, &[tool], op, false))
+                .unwrap();
+            let f = d.feature(id).unwrap();
+            if matches!(f.status, FeatureStatus::Error(_)) {
+                continue;
+            }
+            let v = volumes(&d, id);
+            let near = (v[0] - want * PI * 40.0).abs() < 1e-3;
+            assert!(near && f.warning().is_none(), "{op:?} {x} {y}: {v:?}");
+        }
+    }
+}
+
+/// Von außen berührt: nichts wegzunehmen, die Warnung nennt das Werkzeug.
+#[test]
+fn a_tool_touching_from_outside_takes_nothing() {
+    let mut d = Document::new();
+    let target = drum(&mut d, "Ziel", 30.0, (0.0, 0.0, 0.0));
+    let tool = drum(&mut d, "Daneben", 5.0, (35.0, 0.0, 0.0));
+    let id = d
+        .add_feature(
+            "Kombinieren",
+            spec(target, &[tool], BoolOp::Difference, false),
+        )
+        .unwrap();
+    let f = d.feature(id).unwrap();
+    assert_eq!(f.status, FeatureStatus::Ok);
+    assert!(f.warning().unwrap().contains("Daneben"));
+    let v = volumes(&d, id);
+    assert!(
+        (v[0] - 900.0 * std::f64::consts::PI * 40.0).abs() < 1e-3,
+        "{v:?}"
+    );
+}
+
+/// Ein behaltener Werkzeugkörper wird später geändert: Das Ziel rechnet neu, seine Kennung bleibt.
+#[test]
+fn a_kept_tool_can_change_later() {
+    let mut d = Document::new();
+    let q = quader(&mut d);
+    let post = block(&mut d, "Pfosten", POST.0, POST.1);
+    let id = d
+        .add_feature("Kombinieren", spec(q, &[post], BoolOp::Difference, true))
+        .unwrap();
+    assert_close("vorher", &volumes(&d, id), &[23500.0]);
+    let key = d.body_key(post);
+    d.update(post.feature, |k| {
+        if let FeatureKind::Box { size, .. } = k {
+            size.x = 15.0;
+        }
+    })
+    .unwrap();
+    assert_close("nachher", &volumes(&d, id), &[23000.0]);
+    assert_eq!(d.body_key(post), key);
+    assert!(d.visible_bodies().iter().any(|b| b.body == post));
+}
+
+/// Dasselbe mit einer Kugel, die den Mantel oder den Deckel von innen berührt.
+#[test]
+fn a_ball_touching_from_inside_is_never_skipped() {
+    use std::f64::consts::PI;
+    let (body, ball) = (900.0 * PI * 40.0, 500.0 / 3.0 * PI);
+    for at in [
+        (25.0, 0.0, 20.0),
+        (15.0, 20.0, 12.0),
+        (0.0, 0.0, 35.0),
+        (25.0, 0.0, 5.0),
+    ] {
+        for (op, want) in [
+            (BoolOp::Difference, body - ball),
+            (BoolOp::Intersection, ball),
+            (BoolOp::Union, body),
+        ] {
+            let mut d = Document::new();
+            let target = drum(&mut d, "Ziel", 30.0, (0.0, 0.0, 0.0));
+            let kind = FeatureKind::Sphere {
+                radius: 5.0,
+                origin: DVec3::new(at.0, at.1, at.2),
+            };
+            let feature = d.add_feature("Kugel", kind).unwrap();
+            let tool = BodyRef { feature, index: 0 };
+            let id = d
+                .add_feature("Kombinieren", spec(target, &[tool], op, false))
+                .unwrap();
+            let f = d.feature(id).unwrap();
+            if matches!(f.status, FeatureStatus::Error(_)) {
+                continue;
+            }
+            let v = volumes(&d, id);
+            let near = (v[0] - want).abs() < 1e-2;
+            assert!(
+                near && f.warning().is_none(),
+                "{op:?} {at:?}: {v:?}, {want}"
+            );
+        }
+    }
+}
+
+/// Ein alter Schritt „Vereinigen/Abziehen“ wird beim Bearbeiten zu „Kombinieren“; andere Wechsel
+/// der Art bleiben verboten.
+#[test]
+fn an_old_boolean_may_become_combine() {
+    let mut d = Document::new();
+    let q = quader(&mut d);
+    let a = block(&mut d, "A", POST.0, POST.1);
+    let b = block(&mut d, "B", POST_2.0, POST_2.1);
+    let old = FeatureKind::Boolean {
+        target: q,
+        tool: a,
+        op: BoolOp::Difference,
+    };
+    let id = d.add_feature("Alt", old.clone()).unwrap();
+    let key = d.body_key(at(id, 0));
+    d.update(id, |k| *k = spec(q, &[a, b], BoolOp::Difference, false))
+        .unwrap();
+    assert_close("zwei Werkzeuge", &volumes(&d, id), &[23000.0]);
+    assert_eq!(d.body_key(at(id, 0)), key);
+    assert!(d.update(id, |k| *k = old).is_err());
+}

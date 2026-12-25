@@ -566,7 +566,7 @@ impl Document {
                 | FeatureKind::Move { .. }
                 | FeatureKind::Verrunden { .. } => consumed,
                 kind if kind.combines_bodies() => {
-                    // Kombinieren liest auch Werkzeuge, die es stehen lässt.
+                    // Kombinieren und Teilen lesen auch Werkzeuge, die stehen bleiben.
                     let mut all = consumed;
                     all.extend(
                         body_refs(kind)
@@ -679,6 +679,18 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
     match kind {
         FeatureKind::Boolean { target, tool, .. } => vec![target, tool],
         FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![body],
+        FeatureKind::SplitBody(s) => s
+            .bodies
+            .iter_mut()
+            .chain(crate::split::tool_bodies_mut(&mut s.tools))
+            .collect(),
+        FeatureKind::SplitFace(s) => s
+            .faces
+            .iter_mut()
+            .map(|p| &mut p.body)
+            .chain(crate::split::tool_bodies_mut(&mut s.tools))
+            .collect(),
+        FeatureKind::SilhouetteSplit(s) => vec![&mut s.body],
         FeatureKind::Combine(s) => std::iter::once(&mut s.target).chain(&mut s.tools).collect(),
         FeatureKind::Shell(s) => s.targets.iter_mut().map(|t| &mut t.body).collect(),
         FeatureKind::OffsetFaces(OffsetFacesSpec { picks, .. })
@@ -694,6 +706,10 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
         FeatureKind::Revolve {
             options: Some(o), ..
         } if o.op != crate::extrude_options::BodyOp::NewBody => match &mut o.participants {
+            crate::extrude_options::Participants::Fixed(list) => list.iter_mut().collect(),
+            crate::extrude_options::Participants::Auto => Vec::new(),
+        },
+        FeatureKind::Hole(h) => match &mut h.participants {
             crate::extrude_options::Participants::Fixed(list) => list.iter_mut().collect(),
             crate::extrude_options::Participants::Auto => Vec::new(),
         },
@@ -718,6 +734,17 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
 /// Die Körperbezüge einer Art in derselben Reihenfolge wie [`body_refs_mut`].
 pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
     match kind {
+        FeatureKind::SplitBody(s) => {
+            let mut all = s.bodies.clone();
+            all.extend(crate::split::tool_bodies(&s.tools));
+            all
+        }
+        FeatureKind::SplitFace(s) => {
+            let mut all = crate::face_edit::pick_bodies(&s.faces);
+            all.extend(crate::split::tool_bodies(&s.tools));
+            all
+        }
+        FeatureKind::SilhouetteSplit(s) => vec![s.body],
         FeatureKind::Combine(s) => s.bodies(),
         FeatureKind::Shell(s) => s.bodies(),
         FeatureKind::OffsetFaces(OffsetFacesSpec { picks, .. })
@@ -735,6 +762,10 @@ pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
         FeatureKind::Revolve {
             options: Some(o), ..
         } if o.op != crate::extrude_options::BodyOp::NewBody => match &o.participants {
+            crate::extrude_options::Participants::Fixed(list) => list.clone(),
+            crate::extrude_options::Participants::Auto => Vec::new(),
+        },
+        FeatureKind::Hole(h) => match &h.participants {
             crate::extrude_options::Participants::Fixed(list) => list.clone(),
             crate::extrude_options::Participants::Auto => Vec::new(),
         },

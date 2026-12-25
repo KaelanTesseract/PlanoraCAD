@@ -133,6 +133,8 @@ action_table! {
         "action-object-visibility-construction-points", All, [];
     ObjectVisibilitySketches, "ansicht.objekte_skizzen", "action-object-visibility-sketches", All, [];
     ObjectVisibilityUcs, "ansicht.objekte_bks", "action-object-visibility-ucs", All, [];
+    ObjectVisibilityCosmeticThreads, "ansicht.objekte_gewinde",
+        "action-object-visibility-cosmetic-threads", All, [];
     /// Wie „Erzeugen → Skizze extrudieren …“; über die Taste nur mit einer gewählten Skizze,
     /// die ein geschlossenes Profil hat.
     ExtrudeSketch, "modell.extrudieren", "action-extrude-sketch", Model, [key(Key::E)];
@@ -223,6 +225,12 @@ action_table! {
     OffsetFace, "modell.flaeche_versetzen", "action-offset-face", Model, [];
     /// Fusion „Fläche ersetzen“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
     ReplaceFace, "modell.flaeche_ersetzen", "action-replace-face", Model, [];
+    /// Fusion „Fläche teilen“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
+    SplitFace, "modell.flaeche_teilen", "action-split-face", Model, [];
+    /// Fusion „Körper teilen“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
+    SplitBody, "modell.koerper_teilen", "action-split-body", Model, [];
+    /// Fusion „Silhouette geteilt“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
+    SilhouetteSplit, "modell.silhouette_teilen", "action-silhouette-split", Model, [];
     /// Boolesche Operation „Vereinigen“ (Fenster wie im Menü).
     BooleanUnion, "modell.vereinigen", "action-boolean-union", Model, [];
     /// Boolesche Operation „Abziehen“.
@@ -237,8 +245,8 @@ action_table! {
     ImportStep, "datei.step_importieren", "action-import-step", Model, [];
     /// Fusion „Drücken/Ziehen“ (TP 13).
     PressPull, "modell.druecken_ziehen", "action-press-pull", Model, [key(Key::Q)];
-    /// Fusion „Bohrung“; kommt mit einem späteren Teilprojekt.
-    Hole, "modell.bohrung", "action-hole", Model, [];
+    /// Fenster „Bohrung“ (wie „Erzeugen → Bohrung …“), in Fusion H.
+    Hole, "modell.bohrung", "action-hole", Model, [key(Key::H)];
     /// Fusion „Verschieben/Kopieren“ im Modell; kommt mit einem späteren Teilprojekt. In der
     /// Skizze gilt [`Action::SketchMoveCopy`].
     MoveCopy, "modell.verschieben", "action-move-copy", Model, [];
@@ -651,12 +659,16 @@ impl Action {
             self,
             Action::ExtrudeSketch
                 | Action::RevolveSketch
+                | Action::Hole
                 | Action::Fillet
                 | Action::Chamfer
                 | Action::Shell
                 | Action::PressPull
                 | Action::OffsetFace
                 | Action::ReplaceFace
+                | Action::SplitFace
+                | Action::SplitBody
+                | Action::SilhouetteSplit
                 | Action::CreateSketch
                 | Action::CreateBox
                 | Action::CreateCylinder

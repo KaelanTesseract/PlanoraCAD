@@ -11,12 +11,13 @@ use crate::msg::{Msg, MsgArg};
 use crate::sketch_view::{format_number, parse_number};
 use crate::state::{AppState, MAX_COORD_MM};
 use crate::theme;
+use planora_feature::role_label;
 use planora_feature::{
     BlendArt, FieldKey, Formulas, MAX_CHAMFER_ANGLE_DEG, MIN_CHAMFER_ANGLE_DEG, ParamScope,
     ParamUnit,
 };
 use planora_i18n::{DisplayUnit, current_unit, tr};
-use planora_kernel::blend::topo::{edge_uses, face_name, role_label};
+use planora_kernel::blend::topo::{edge_uses, face_name};
 use planora_kernel::blend::{MAX_RADIUS_POINTS, min_blend_size_request};
 use planora_kernel::{BlendKind, Edge, Id, Solid};
 use planora_math::Tolerance;

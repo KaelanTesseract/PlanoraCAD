@@ -252,6 +252,8 @@ pub enum SketchRequest {
     Extrude(FeatureId),
     /// „Skizze drehen“ für dieses Skizzen-Feature.
     Revolve(FeatureId),
+    /// Fenster „Bohrung“ ([`AppState::request_hole_dialog`]).
+    Hole,
 }
 
 /// Ein Wahlmodus ohne Fenster: Der nächste Klick in der 3D-Ansicht oder im Browser wählt etwas
@@ -447,6 +449,8 @@ pub struct AppState {
     /// Abgetastete Kurven und feste Mengen der fertigen Skizzen je Stand (Skizzen 12, Task 12b),
     /// damit nicht jedes Bild jede Kurve neu abtastet.
     pub finished_cache: crate::finished_cache::FinishedSketchCache,
+    /// Zwischenspeicher der kosmetischen Gewinde ([`crate::thread_strokes`], TP 11).
+    pub thread_cache: crate::thread_strokes::ThreadCache,
     /// Profile der fertigen Skizzen je Feature für die Auswahl von „Messen“ (Teilprojekt 10a).
     pub measure_profiles: crate::measure_target::MeasureProfiles,
     /// Geteilte Körper für „Messen“ je Stand der Körperliste (siehe `bodies_revision`).
@@ -545,6 +549,15 @@ pub struct AppState {
     /// Winkelgriffe des Fensters „Drehen“ ([`crate::revolve_grip`]); die Vorschau teilt sich das
     /// Fenster mit `extrude_preview`.
     pub revolve_grip: Option<crate::revolve_grip::RevolveGrips>,
+    /// Griffe des Fensters „Bohrung“ ([`crate::hole_grip`]).
+    pub hole_grip: Option<crate::hole_grip::HoleGrips>,
+    /// Punktwahl des Fensters „Bohrung“ ([`crate::hole_pick`]); gilt nur zusammen mit `plane_pick`.
+    pub hole_pick: Option<crate::hole_pick::HolePick>,
+    /// Wo die gewählte Fläche angeklickt wurde ([`crate::hole_pick::FaceClick`]).
+    pub face_click: Option<crate::hole_pick::FaceClick>,
+    /// Zuletzt benutzte Werte des Fensters „Bohrung“; alle Tabs teilen den Speicher des
+    /// Arbeitsbereichs ([`AppState::share_hole_memory`]).
+    pub hole_last: crate::hole_dialog::HoleMemory,
     /// Griffe des Fensters „Benutzerkoordinatensystem (BKS)“ ([`crate::ucs_grip`]); zugleich die
     /// Vorschau.
     pub ucs_grip: Option<crate::ucs_grip::UcsGrip>,
@@ -1728,6 +1741,7 @@ impl AppState {
             sketch_request: None,
             profile_cache: ProfileCache::default(),
             finished_cache: Default::default(),
+            thread_cache: Default::default(),
             measure_profiles: Default::default(),
             measure_bodies: Default::default(),
             bodies_revision: 0,
@@ -1764,6 +1778,10 @@ impl AppState {
             extrude_view_pick: false,
             extrude_grip: None,
             revolve_grip: None,
+            hole_grip: None,
+            hole_pick: None,
+            face_click: None,
+            hole_last: Default::default(),
             ucs_grip: None,
             extrude_preview: None,
             press_pull_picked: false,
@@ -1890,6 +1908,12 @@ impl AppState {
         if let Some(se) = self.sketch_session.as_mut() {
             se.text_memory = share.clone();
         }
+    }
+
+    /// Teilt die zuletzt benutzten Werte des Fensters „Bohrung“ mit `share`, dem Speicher des
+    /// Arbeitsbereichs.
+    pub fn share_hole_memory(&mut self, share: &crate::hole_dialog::HoleMemory) {
+        self.hole_last = share.clone();
     }
 
     /// Der Speicher der gemerkten Werte des Werkzeugs „Text“.
@@ -2878,15 +2902,22 @@ impl AppState {
     }
 
     /// Wo der Marker beim Bearbeiten von `step` (Platz `idx`) steht: hinter dem Schritt, bei der
-    /// Schale, der versetzten und der ersetzten Fläche davor. Die gewählten Flächen sind im
-    /// Ergebnis weg oder woanders; nur am Körper davor sind sie zu sehen und zu wählen (wie
-    /// Fusion).
+    /// Schale, bei geänderten Flächen, beim Kombinieren und Teilen davor. Die gewählten Flächen
+    /// und Körper sind im Ergebnis weg oder woanders; nur davor sind sie zu sehen und zu wählen
+    /// (wie Fusion).
     fn edit_position(&self, step: FeatureId, idx: usize) -> usize {
         let kind = self.document.feature(step).map(|f| &f.kind);
         if matches!(
             kind,
             Some(
-                FeatureKind::Shell(_) | FeatureKind::OffsetFaces(_) | FeatureKind::ReplaceFaces(_)
+                FeatureKind::Shell(_)
+                    | FeatureKind::OffsetFaces(_)
+                    | FeatureKind::ReplaceFaces(_)
+                    | FeatureKind::Boolean { .. }
+                    | FeatureKind::Combine(_)
+                    | FeatureKind::SplitBody(_)
+                    | FeatureKind::SplitFace(_)
+                    | FeatureKind::SilhouetteSplit(_)
             )
         ) {
             idx
@@ -3061,7 +3092,7 @@ impl AppState {
     /// Bei Fehler bleibt alles unverändert (auch `message`; die Meldung setzt der Aufrufer).
     ///
     /// Sache des Aufrufers (`DocTab`, Aufgabe 6): Die Fenster des Tabs (`feature_dialog`,
-    /// `blend_dialog`, `boolean_dialog`, …) halten `FeatureId`s und Kanten des alten Dokuments
+    /// `blend_dialog`, `dialog`, …) halten `FeatureId`s und Kanten des alten Dokuments
     /// und kennen diesen Zustand nicht; nach jedem gelungenen Aufruf muss
     /// `DocTab::close_dialogs()` sie schließen.
     pub fn restore_document(
@@ -3225,7 +3256,7 @@ impl AppState {
     }
 
     /// Nächster Name `{Bezeichnung} {Nummer}` für `label`, ohne den Zähler zu erhöhen.
-    fn next_name(&self, label: &str) -> String {
+    pub(crate) fn next_name(&self, label: &str) -> String {
         let n = self
             .name_counters
             .get(label)
@@ -3236,7 +3267,7 @@ impl AppState {
     }
 
     /// Zählt den Namenszähler für `label` weiter (nur nach erfolgreichem Anlegen).
-    fn count_name(&mut self, label: &str) {
+    pub(crate) fn count_name(&mut self, label: &str) {
         let c = self.name_counters.entry(label.to_string()).or_insert(0);
         *c = c.saturating_add(1);
     }
@@ -3520,7 +3551,7 @@ impl AppState {
     }
 
     /// Wie [`AppState::add_checked_with`], mit festem Namen (ohne Zähler).
-    fn add_checked_named(
+    pub(crate) fn add_checked_named(
         &mut self,
         name: String,
         kind: FeatureKind,
@@ -8268,8 +8299,12 @@ impl AppState {
     /// Wunsch aus dem Kontextmenü des Browsers, „Skizze extrudieren/drehen“ zu öffnen: beendet
     /// die offene Skizze, wählt die Skizze im Browser und hebt die Auswahl von Körpern und in
     /// der 3D-Ansicht auf (wie ein einfacher Klick auf die Skizze).
+    /// „Bohrung“ ([`SketchRequest::Hole`]) gehört zu keiner Skizze: Sie geht unverändert an
+    /// [`AppState::request_hole_dialog`], die Auswahl bleibt.
     pub fn request_sketch_dialog(&mut self, request: SketchRequest) {
-        let (SketchRequest::Extrude(id) | SketchRequest::Revolve(id)) = request;
+        let (SketchRequest::Extrude(id) | SketchRequest::Revolve(id)) = request else {
+            return self.request_hole_dialog();
+        };
         // Wird der Entwurf abgelehnt, bleibt die Skizze offen und es öffnet sich kein Dialog.
         if self.try_close_sketch().is_err() {
             return;
@@ -9055,7 +9090,7 @@ pub fn affected_later_steps(state: &AppState, id: FeatureId, spec: &ExtrudeSpec)
 
 /// Spätere Features mit einem Körperbezug auf `id` oder auf einen Körper, den die feste Liste
 /// `participants` jetzt aufnimmt (er wird Körper dieses Schritts, der Bezug hängt um).
-fn later_steps_of(
+pub(crate) fn later_steps_of(
     doc: &Document,
     id: FeatureId,
     op: BodyOp,
@@ -9368,9 +9403,9 @@ pub fn relink_pick_filter(family: &CopySource) -> PickFilter {
 }
 
 /// Der Körper, den ein Feature fortführt (sein Ergebnis ist für den Nutzer „derselbe Körper“):
-/// Verschieben, Verrunden/Fase, bei Booleschen Operationen das Ziel.
-/// Schale, Fläche versetzen und ersetzen: jeder ihrer Körper. Platz im Ergebnis = Platz in der
-/// Liste.
+/// Verschieben, Verrunden/Fase, bei Booleschen Operationen und Kombinieren das Ziel.
+/// Schale, Fläche versetzen, ersetzen und teilen, Körper teilen: jeder ihrer Körper. Platz im
+/// Ergebnis = Platz in der Liste.
 fn carried_bodies(kind: &FeatureKind) -> Vec<BodyRef> {
     match kind {
         FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![*body],
@@ -9380,6 +9415,10 @@ fn carried_bodies(kind: &FeatureKind) -> Vec<BodyRef> {
         | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
             picks.iter().map(|p| p.body).collect()
         }
+        FeatureKind::Combine(s) => vec![s.target],
+        FeatureKind::SplitBody(s) => s.bodies.clone(),
+        FeatureKind::SplitFace(s) => s.faces.iter().map(|p| p.body).collect(),
+        FeatureKind::SilhouetteSplit(s) => vec![s.body],
         _ => Vec::new(),
     }
 }

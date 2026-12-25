@@ -407,7 +407,14 @@ impl Filled<'_> {
             };
             let tool = face_geom(solid, face);
             let inside = |p: DVec3| point_in_face(&tool, p, tol) != Containment::Outside;
-            face_geom(piece, id)
+            let cut = face_geom(piece, id);
+            // Ein Rand des Werkzeugs mitten im Schnitt heißt: Dort hat es ein Loch.
+            let gap = tool.loops.iter().flatten().any(|s| {
+                (0..=8).any(|i| {
+                    point_in_face(&cut, s.at(f64::from(i) / 8.0), tol) == Containment::Inside
+                })
+            });
+            !gap && cut
                 .loops
                 .iter()
                 .flatten()

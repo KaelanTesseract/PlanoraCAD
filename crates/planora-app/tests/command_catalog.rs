@@ -70,10 +70,8 @@ fn every_grey_reason_has_de_and_en() {
 
 #[test]
 fn later_commands_are_grey_with_reason() {
-    for a in [Action::Hole, Action::MoveCopy] {
-        let why = availability(&ws(), a).expect_err("grau");
-        assert!(!why.is_empty() && !why.starts_with("catalog-"), "{why}");
-    }
+    let why = availability(&ws(), Action::MoveCopy).expect_err("grau");
+    assert!(!why.is_empty() && !why.starts_with("catalog-"), "{why}");
     // In der Skizze ist „Verschieben/Kopieren“ die eigene Skizzenaktion.
     assert_eq!(
         entry(Action::SketchMoveCopy).unwrap().areas,
@@ -82,24 +80,21 @@ fn later_commands_are_grey_with_reason() {
     assert_eq!(entry(Action::MoveCopy).unwrap().areas, &[Area::Model]);
 }
 
-/// Befehle, deren Wirkung erst später kommt (Bohrung, Verschieben/Kopieren), sind
+/// Befehle, deren Wirkung erst später kommt (Verschieben/Kopieren), sind
 /// grau mit „noch nicht“ und tun nichts. „Anfangsknoten und Umgrenzung“ ist seit Task 13 frei
 /// (`select_seed`), „In Fenster suchen“ seit Task 14 (`find_in`, ohne Auswahl grau mit eigenem
 /// Grund).
 #[test]
 fn later_actions_are_grey_and_do_nothing() {
     assert_eq!(availability(&ws(), Action::SelectSeedBoundary), Ok(()));
-    for a in [Action::Hole, Action::MoveCopy] {
-        assert_eq!(
-            availability(&ws(), a),
-            Err(planora_i18n::t("catalog-not-yet")),
-            "{a:?}"
-        );
-        let (mut w, _) = sketch_ws();
-        let before = w.active_tab().state.document.features().len();
-        commands::run_action_from(&mut w, a, Origin::Menu);
-        assert_eq!(w.active_tab().state.document.features().len(), before);
-    }
+    assert_eq!(
+        availability(&ws(), Action::MoveCopy),
+        Err(planora_i18n::t("catalog-not-yet"))
+    );
+    let (mut w, _) = sketch_ws();
+    let before = w.active_tab().state.document.features().len();
+    commands::run_action_from(&mut w, Action::MoveCopy, Origin::Menu);
+    assert_eq!(w.active_tab().state.document.features().len(), before);
     for a in [
         Action::FindInBrowser,
         Action::FindInWindow,

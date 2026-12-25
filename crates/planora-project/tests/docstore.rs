@@ -1,4 +1,7 @@
-use planora_feature::{Document, FeatureKind, Snapshot};
+use planora_feature::{
+    Document, FeatureKind, HoleExtent, HoleFeature, HolePlacement, HoleShape, HoleTap,
+    Participants, Snapshot,
+};
 use planora_math::DVec3;
 use planora_project::ProjectError;
 use planora_project::docstore::*;
@@ -47,6 +50,45 @@ fn create_save_and_load_back_versions() {
     assert_eq!(st.info().versions.len(), 3);
     assert_eq!(st.info().version(2).unwrap().comment, "Zwei");
     assert_eq!(count(&st.load_version(3).unwrap()), 3);
+}
+
+/// Eine Bohrung (Dateiformat 46, TP 11) kommt über Version, Zwischenspeicher und ein neues
+/// Dokument unverändert zurück.
+#[test]
+fn a_document_with_a_hole_is_saved_and_loads_back() {
+    let p = dir();
+    let mut st = DocStore::create(&p, &snap(1), "").unwrap();
+    let mut d = Document::new();
+    d.add_feature(
+        "Bohrung 1",
+        FeatureKind::Hole(Box::new(HoleFeature {
+            placement: HolePlacement::FromSketch(vec![]),
+            shape: HoleShape::Simple,
+            tap: HoleTap::None,
+            diameter: 10.0,
+            tip_angle: Some(118.0),
+            extent: HoleExtent::Distance(20.0),
+            flip: false,
+            participants: Participants::Auto,
+        })),
+    )
+    .unwrap();
+    let hole = d.snapshot();
+    let v2 = st.save(Some(1), &hole, "", None).unwrap();
+    st.write_autosave(Some(v2), &hole).unwrap();
+    assert_eq!(
+        st.read_autosave().unwrap().unwrap().snapshot.features,
+        hole.features
+    );
+    drop(st);
+    let (st, report) = DocStore::open(&p, LockMode::Acquire).unwrap();
+    assert!(report.orphans.is_empty() && report.missing.is_empty());
+    assert_eq!(st.load_version(v2).unwrap().features, hole.features);
+    assert_eq!(count(&st.load_version(1).unwrap()), 1);
+
+    let fresh = dir();
+    let st = DocStore::create(&fresh, &hole, "").unwrap();
+    assert_eq!(st.load_version(1).unwrap().features, hole.features);
 }
 
 #[test]
@@ -286,22 +328,22 @@ fn newer_files_with_changed_structure_report_too_new() {
     st.write_autosave(Some(1), &snap(2)).unwrap();
     std::fs::write(
         p.join(".autosave.json"),
-        r#"{"format": 46,"basiert_auf":{"neu":1}}"#,
+        r#"{"format": 48,"basiert_auf":{"neu":1}}"#,
     )
     .unwrap();
     assert!(matches!(
         st.read_autosave(),
-        Err(ProjectError::TooNew { found: 46, .. })
+        Err(ProjectError::TooNew { found: 48, .. })
     ));
     drop(st);
     std::fs::write(
         p.join("dokument.json"),
-        r#"{"format": 46,"versionen":{"neu":true}}"#,
+        r#"{"format": 48,"versionen":{"neu":true}}"#,
     )
     .unwrap();
     assert!(matches!(
         peek(&p),
-        Err(ProjectError::TooNew { found: 46, .. })
+        Err(ProjectError::TooNew { found: 48, .. })
     ));
     assert!(matches!(
         DocStore::open(&p, LockMode::Acquire),

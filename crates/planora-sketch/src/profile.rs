@@ -775,6 +775,51 @@ pub(crate) fn nurbs_segment(curve: NurbsCurve, forward: bool) -> Result<Segment,
 }
 
 impl Sketch {
+    /// Die Kette als offener oder geschlossener Zug in Kettenrichtung, mit exakten Kurven.
+    pub fn chain_loop(
+        &self,
+        chain: &crate::offset::OrderedChain,
+    ) -> Result<ProfileLoop, SketchError> {
+        let lost = || SketchError::Degenerate(tr!("sketch-err-data-curve-point"));
+        let mut start = None;
+        let mut segments = Vec::with_capacity(chain.items.len());
+        for &(c, against) in &chain.items {
+            let kind = &self.curve(c).ok_or_else(lost)?.kind;
+            if let CurveKind::Ellipse { .. } = kind {
+                return self.ellipse_loop(c);
+            }
+            let (lo, hi) = self.curve_domain(c).ok_or_else(lost)?;
+            let (t0, t1) = if against { (hi, lo) } else { (lo, hi) };
+            let from = self.curve_eval(c, t0).ok_or_else(lost)?;
+            let to = self.curve_eval(c, t1).ok_or_else(lost)?;
+            start.get_or_insert(from);
+            segments.push(match kind {
+                CurveKind::Line { .. } => Segment::Line { to },
+                CurveKind::Arc { center, .. } => Segment::Arc {
+                    center: self.pos(*center),
+                    sweep: t1 - t0,
+                },
+                CurveKind::Circle { center, .. } => Segment::Arc {
+                    center: self.pos(*center),
+                    sweep: if against { -TAU } else { TAU },
+                },
+                CurveKind::EllipticArc { .. } if against => {
+                    self.elliptic_arc_segment(c, to, from, false)?
+                }
+                CurveKind::EllipticArc { .. } => self.elliptic_arc_segment(c, from, to, true)?,
+                CurveKind::Spline { .. } => nurbs_segment(self.whole_spline(c)?, !against)?,
+                _ => {
+                    let curve = self.nurbs_of(c).ok_or_else(lost)?;
+                    nurbs_segment((*curve).clone(), !against)?
+                }
+            });
+        }
+        Ok(ProfileLoop {
+            start: start.ok_or_else(lost)?,
+            segments,
+        })
+    }
+
     /// Schleife aus einer Ellipse der Skizze: ein geschlossenes Freiformsegment
     /// `c + a·cos t + b·sin t` mit `b = minor · (−ay, ax)/|a|` (gegen den Uhrzeigersinn, wie
     /// [`Sketch::ellipse_point`]).

@@ -767,7 +767,7 @@ fn switches_survive_a_restart_and_do_not_change_the_document() {
     commands::observe(&mut w);
     let v = w.active_tab().state.object_visibility;
     assert!(!v.sketches && !v.origin_plane_names);
-    assert!(v.origin_planes && v.ucs && v.construction_plane_names);
+    assert!(v.origin_planes && v.ucs && v.construction_plane_names && v.cosmetic_threads);
     // Alles wieder an: nichts mehr in der Datei.
     w.active_tab_mut().state.toggle_all_work_features();
     commands::observe(&mut w);
@@ -870,6 +870,7 @@ fn entry_names_follow_fusion() {
         "Konstruktionspunkte",
         "Skizzen",
         "Benutzerkoordinatensysteme",
+        "Kosmetische Gewinde",
     ];
     let en = [
         "Origin Planes",
@@ -880,6 +881,7 @@ fn entry_names_follow_fusion() {
         "Construction Points",
         "Sketches",
         "User Coordinate Systems",
+        "Cosmetic Threads",
     ];
     for (lang, names, all, menu) in [
         (

@@ -663,6 +663,12 @@ pub enum FeatureKind {
     ReplaceFaces(crate::face_edit::ReplaceFacesSpec),
     /// Kombinieren (TP 13 Etappe 3).
     Combine(crate::combine_step::CombineSpec),
+    /// Körper teilen (TP 13 Etappe 3).
+    SplitBody(crate::split::SplitBodySpec),
+    /// Fläche teilen (TP 13 Etappe 3).
+    SplitFace(crate::split::SplitFaceSpec),
+    /// Silhouette geteilt (TP 13 Etappe 3).
+    SilhouetteSplit(crate::split::SilhouetteSpec),
     /// Eingelesenes Netz („Netz-Körper“, Spec §6, Plan P10): Verweis in die Netztabelle des
     /// Dokuments und Lage (erst skalieren, dann drehen, dann verschieben). Erzeugt keinen
     /// Kernel-Körper.
@@ -690,6 +696,8 @@ pub enum FeatureKind {
     /// Körper eines Plug-ins (Etappe 6): Bauanleitung, Besitzer und Nutzer-Überschreibungen;
     /// STEP-Form und Netz stehen in den Tabellen des Dokuments.
     PluginBody(Box<crate::plugin_bodies::PluginBody>),
+    /// Bohrung (TP 11): zieht je Punkt einen Drehkörper von den beteiligten Körpern ab.
+    Hole(Box<crate::hole::HoleFeature>),
 }
 
 impl FeatureKind {
@@ -710,6 +718,9 @@ impl FeatureKind {
             FeatureKind::OffsetFaces(_) => tr!("feature-label-offset-faces"),
             FeatureKind::ReplaceFaces(_) => tr!("feature-label-replace-faces"),
             FeatureKind::Combine(_) => tr!("feature-label-combine"),
+            FeatureKind::SplitBody(_) => tr!("feature-label-split-body"),
+            FeatureKind::SplitFace(_) => tr!("feature-label-split-face"),
+            FeatureKind::SilhouetteSplit(_) => tr!("feature-label-silhouette-split"),
             FeatureKind::MeshBody { .. } => tr!("feature-label-mesh"),
             FeatureKind::StepBody { .. } => tr!("feature-label-step"),
             FeatureKind::Plane(_) => tr!("feature-label-plane"),
@@ -718,6 +729,7 @@ impl FeatureKind {
             FeatureKind::Ucs(_) => tr!("feature-label-ucs"),
             FeatureKind::Canvas(_) => tr!("feature-label-canvas"),
             FeatureKind::PluginBody(_) => tr!("feature-label-plugin-body"),
+            FeatureKind::Hole(_) => tr!("feature-label-hole"),
         }
     }
 
@@ -783,11 +795,15 @@ impl FeatureKind {
             FeatureKind::OffsetFaces(s) => crate::face_edit::pick_dependencies(&s.picks),
             FeatureKind::ReplaceFaces(s) => s.dependencies(),
             FeatureKind::Combine(s) => s.bodies().iter().map(|b| b.feature).collect(),
+            FeatureKind::SplitBody(s) => s.dependencies(),
+            FeatureKind::SplitFace(s) => s.dependencies(),
+            FeatureKind::SilhouetteSplit(s) => s.dependencies(),
             FeatureKind::Plane(p) => p.dependencies(),
             FeatureKind::Axis(a) => a.dependencies(),
             FeatureKind::Point(p) => p.dependencies(),
             FeatureKind::Ucs(u) => u.dependencies(),
             FeatureKind::Canvas(c) => c.dependencies(),
+            FeatureKind::Hole(h) => h.dependencies(),
         };
         deps.sort();
         deps.dedup();
@@ -842,6 +858,9 @@ impl FeatureKind {
             FeatureKind::OffsetFaces(s) => crate::face_edit::pick_bodies(&s.picks),
             FeatureKind::ReplaceFaces(s) => crate::face_edit::pick_bodies(&s.picks),
             FeatureKind::Combine(s) => s.consumed(),
+            FeatureKind::SplitBody(s) => s.bodies.clone(),
+            FeatureKind::SplitFace(s) => crate::face_edit::pick_bodies(&s.faces),
+            FeatureKind::SilhouetteSplit(s) => vec![s.body],
             FeatureKind::Sketch(_)
             | FeatureKind::Box { .. }
             | FeatureKind::Cylinder { .. }
@@ -856,7 +875,8 @@ impl FeatureKind {
             | FeatureKind::Axis(_)
             | FeatureKind::Point(_)
             | FeatureKind::Ucs(_)
-            | FeatureKind::Canvas(_) => Vec::new(),
+            | FeatureKind::Canvas(_)
+            | FeatureKind::Hole(_) => Vec::new(),
         }
     }
 
@@ -870,6 +890,9 @@ impl FeatureKind {
                 | FeatureKind::OffsetFaces(_)
                 | FeatureKind::ReplaceFaces(_)
                 | FeatureKind::Combine(_)
+                | FeatureKind::SplitBody(_)
+                | FeatureKind::SplitFace(_)
+                | FeatureKind::SilhouetteSplit(_)
         ) || self.combine_data().is_some()
     }
 
@@ -889,6 +912,7 @@ impl FeatureKind {
             FeatureKind::Revolve {
                 options: Some(o), ..
             } if o.op != BodyOp::NewBody => Some((o.op, &o.participants)),
+            FeatureKind::Hole(h) => Some((BodyOp::Cut, &h.participants)),
             _ => None,
         }
     }

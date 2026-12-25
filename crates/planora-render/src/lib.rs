@@ -41,8 +41,8 @@ pub use scene::{
 };
 pub use stroke::{
     Cuts, FACE_SLOPE_SCALE, ORTHO_BIAS_MIN, SLICE_EPS, STROKE_DEPTH_BIAS, STROKE_FEATHER_PX,
-    StrokeVertex, StrokeView, ortho_stroke_bias, push_fill, push_stroke, push_stroke_phased,
-    section_plane, slice_cuts, slice_plane, stroke_alpha,
+    StrokeVertex, StrokeView, ortho_stroke_bias, push_band, push_fill, push_stroke,
+    push_stroke_phased, section_plane, slice_cuts, slice_plane, stroke_alpha,
 };
 pub use style::{HIDDEN_ALPHA, HIDDEN_DASH_PX, HIDDEN_GAP_PX, HiddenEdges, VisualStyle};
 pub use viewcube::{

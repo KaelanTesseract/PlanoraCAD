@@ -4,22 +4,38 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ## 0.0.2-dev.10
 
+**Wichtig vor dem Update:** Diese Version liest und schreibt die Dateiformate bis 48, die Version 0.0.2-dev.9 nur die Formate bis 43. Ein Dokument mit einer Schale (Format 44), mit „Fläche versetzen“ oder „Fläche ersetzen“ (Format 45), mit einer Bohrung (Format 46) oder mit einem neuen Schritt „Kombinieren“, „Körper teilen“, „Fläche teilen“ oder „Silhouette geteilt“ (Format 48) lässt sich in 0.0.2-dev.9 nicht mehr öffnen. Alle anderen Dateien bleiben unverändert im alten Format. Sichere wichtige Projekte vor dem Update.
+
+**Plattformen:** Windows (64 Bit) mit Installer und Updates aus dem Programm. Ubuntu wird auch unterstützt: Dort baust du das Programm selbst und holst neue Versionen von Hand, Updates aus dem Programm gibt es dort nicht.
+
 ### Neu
 
+- „Bohrung“ (Taste H) wie in Fusion: an einem Punkt mit bis zu zwei Bezugskanten oder an vielen Skizzenpunkten auf einmal. Es gibt einfache Bohrungen, zylindrische und konische Senkungen, mit Spitze oder flachem Boden, auf Tiefe, bis zu einem Ziel oder ganz durch. Bei einem schrägen oder runden Ziel endet das Loch genau an der Fläche.
+- Durchgangslöcher für metrische Schrauben und Zollschrauben: Du wählst Schraube, Größe und Passung, das Programm nimmt den Durchmesser und, wo es sie kennt, auch die Maße der Senkung aus der Norm.
+- Gewindebohrungen: metrisch, Zoll (UNC, UNF, UNEF) und Rohrgewinde (G, NPT, Rc). Das Programm schlägt die Größe vor, deren Kernloch zu deinem Durchmesser passt. Das Loch bekommt den passenden Durchmesser, die Ansicht zeichnet das Gewinde als Linie. Der Körper selbst bleibt glatt, auch in STEP und STL.
+- „Objektsichtbarkeit“ kann Gewinde aus- und einblenden.
 - Schale (Wandstärke) wie in Fusion: Körper mit gleichmäßiger Wand aushöhlen, zum Beispiel Gehäuse für den 3D-Druck. Flächen zum Öffnen oder ganze Körper wählen, Wand nach innen, außen oder beiden Seiten, Ecken scharfkantig oder abgerundet, mit Vorschau und Pfeil zum Ziehen (Menü „Bearbeiten“ → „Schale …“).
 - Drücken/Ziehen mit Q wie in Fusion, auch im Markierungsmenü: Je nach Auswahl extrudierst du eine Skizze, rundest eine Kante oder versetzt eine Fläche. An der Endfläche einer Extrusion ändert es deren Abstand, an einer Rundung den Radius.
 - Fläche versetzen: Flächen, Bohrungen und Zapfen eines fertigen Körpers um einen Abstand verschieben. Rundungen und Fasen am Rand wandern mit.
 - Fläche ersetzen: Flächen eines Körpers auf eine andere Fläche oder Ebene setzen.
+- Körper teilen: Körper mit Ebenen, Flächen, Skizzenkurven oder anderen Körpern in Stücke zerlegen.
+- Fläche teilen: neue Kanten auf Flächen ziehen, ohne die Form zu ändern, auch als Projektion einer Skizzenkurve.
+- Silhouette geteilt: einen Körper an seinem Umriss teilen, gesehen aus einer Richtung deiner Wahl.
+
+### Geändert
+
+- „Kombinieren“ nimmt mehrere Werkzeugkörper auf einmal und kann sie stehen lassen („Werkzeuge beibehalten“). Die Körper wählst du in der Ansicht oder im Browser, eine Vorschau zeigt das Ergebnis.
+- Die Taste H startet im Modell „Bohrung“. Hattest du H schon selbst belegt, bleibt deine Belegung.
+- In den Einstellungen stehen Hinweise auf Tasten, die ein Plug-in dem Programm abnimmt, jetzt vor den Hinweisen auf bloße Vorschläge. Bei vielen Plug-ins gehen sie nicht mehr in der gekürzten Liste unter.
+- „Drehen“ aus dem Kontextmenü des Baums lässt sich jetzt mit der Leertaste wiederholen.
+- Einzelne Punkte einer fertigen Skizze bleiben in der Ansicht sichtbar. Vorher erschienen sie erst, wenn du mit der Maus darüberfuhrst.
 
 ### Behoben
 
+- Esc bei offener Auswahlliste schließt nur noch die Liste. Vorher schloss sich das ganze Fenster.
 - Dünne Wände an sehr flachen Bögen lassen sich jetzt ausschneiden. Vorher brach das Programm zum Beispiel bei Radius 1000 mm und 1 mm Wand mit einer Fehlermeldung ab.
 - Nimmst du beim Bearbeiten einer Extrusion oder Drehung einen weiteren Körper auf, bleiben spätere Schritte an diesem Körper heil. Vorher meldeten sie „Körper … ist nicht vorhanden“.
 - Die Vorschau in „Extrudieren“ und „Drehen“ erscheint jetzt sofort, wenn sie fertig gerechnet ist. Vorher blieb manchmal die alte stehen, bis du die Maus bewegt hast.
-
-### Hinweise
-
-- Dateien mit einer Schale haben das Dateiformat 44, Dateien mit „Fläche versetzen“ oder „Fläche ersetzen“ das Dateiformat 45. Beide lassen sich in älteren Versionen nicht öffnen. Alle anderen Dateien bleiben unverändert.
 
 ## 0.0.2-dev.9
 

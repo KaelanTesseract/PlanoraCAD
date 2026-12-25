@@ -376,3 +376,26 @@ fn crossing_extensions_are_refused() {
         other => panic!("{:?}", other.map(|(a, b)| (volumes(&a), volumes(&b)))),
     }
 }
+
+/// Eine Werkzeugfläche mit einem Loch im Inneren des Ziels geht nicht ganz durch.
+#[test]
+fn a_hole_in_the_tool_face_is_a_gap() {
+    let q = quader();
+    for (x, y) in [(10.0, 15.0), (20.0, 15.0), (30.0, 8.0)] {
+        let rod = extrude_at(ProfileLoop::circle(DVec2::new(x, y), 5.0), -5.0, 30.0);
+        let plate = minus(&extrude_at(rect(-10.0, -10.0, 50.0, 40.0), 3.0, 5.0), &rod);
+        let face = flat_at(&plate, |p| (p.z - 8.0).abs() < 1e-6);
+        let by = |extend| {
+            split(
+                &q,
+                &Cutter::Face {
+                    solid: &plate,
+                    face,
+                },
+                extend,
+            )
+        };
+        expect_short("Loch", by(false));
+        expect("Loch, verlängert", by(true), &[9600.0], &[14400.0]);
+    }
+}

@@ -199,7 +199,23 @@ impl App {
         self.settle(3);
     }
 
+    /// Wartet, bis kein Schnittauftrag mehr läuft oder aussteht. Er rechnet im Hintergrund mit
+    /// echter Uhrzeit: Verschwindet der Hinweis „Genaue Kontur wird berechnet …“ zwischen Suchen und
+    /// Klicken, rutschen die Knöpfe darunter hoch und der Klick geht daneben.
+    fn wait_section_jobs(&mut self) {
+        for _ in 0..500 {
+            self.state().section_cache.settle();
+            self.settle(1);
+            if !self.st().section_cache.busy() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("Schnittauftrag wird nicht fertig");
+    }
+
     fn click_text(&mut self, text: &str) {
+        self.wait_section_jobs();
         let at = self.settle(2).at(text);
         self.click(at);
     }

@@ -25,6 +25,8 @@ pub const DIALOG_KEYS: &[&str] = &[
     "cone",
     "extrude",
     "revolve",
+    // Bohrung (`hole_dialog`, TP 11): Anlegen und Bearbeiten in einem Fenster
+    "hole",
     // Verrunden und Fase (`blend_dialog`)
     "fillet",
     "chamfer",
@@ -32,6 +34,9 @@ pub const DIALOG_KEYS: &[&str] = &[
     "offset_face",
     "press_pull",
     "replace_face",
+    "split_body",
+    "split_face",
+    "silhouette_split",
     // Bearbeiten eines Features (`feature_dialog`), je Art; eigene Plätze, weil das Fenster
     // „Bearbeiten“ neben dem Erzeugen-Fenster derselben Art offen sein kann
     "edit_box",
@@ -40,7 +45,6 @@ pub const DIALOG_KEYS: &[&str] = &[
     "edit_cone",
     "edit_extrude",
     "edit_revolve",
-    "edit_boolean",
     "edit_move",
     "edit_fillet",
     "edit_chamfer",

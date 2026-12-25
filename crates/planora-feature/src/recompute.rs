@@ -456,10 +456,14 @@ impl Document {
             FeatureKind::Boolean { .. }
             | FeatureKind::Move { .. }
             | FeatureKind::Verrunden { .. }
+            | FeatureKind::Hole(_)
             | FeatureKind::Shell(_)
             | FeatureKind::OffsetFaces(_)
             | FeatureKind::ReplaceFaces(_)
-            | FeatureKind::Combine(_) => true,
+            | FeatureKind::Combine(_)
+            | FeatureKind::SplitBody(_)
+            | FeatureKind::SplitFace(_)
+            | FeatureKind::SilhouetteSplit(_) => true,
             FeatureKind::Sketch(s) => {
                 matches!(s.plane, SketchPlane::OnFace(_)) || !s.copies.is_empty()
             }

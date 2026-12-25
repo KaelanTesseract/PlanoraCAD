@@ -67,7 +67,7 @@ fn is_damaged(s: &Snapshot, id: &str) -> bool {
 
 #[test]
 fn format_version_is_27() {
-    assert_eq!(FORMAT_VERSION, 45);
+    assert_eq!(FORMAT_VERSION, 48);
 }
 
 /// Jede vorhandene Testdatei (ohne Abschnitte) lädt und wird bytegleich wieder geschrieben, mit
@@ -166,11 +166,11 @@ fn format_24_only_with_sections() {
 fn format_too_new_26_rejected() {
     let text = encode_version(&snap(&[("a", 1, b"x")])).unwrap().replacen(
         "\"format\": 24",
-        "\"format\": 46",
+        "\"format\": 48",
         1,
     );
     let e = decode_version(&text, "x.json").unwrap_err();
-    assert!(matches!(e, ProjectError::TooNew { found: 46, .. }), "{e:?}");
+    assert!(matches!(e, ProjectError::TooNew { found: 48, .. }), "{e:?}");
 }
 
 #[test]

@@ -7,7 +7,7 @@
 
 use super::cutter::Cutter;
 use super::error::FaceOpError;
-use super::split_body::split_body;
+use super::split_body::{BodySplit, split_body};
 use super::split_faces::{FaceCutter, split_faces};
 use crate::boolean::face_box;
 use crate::boolean::{
@@ -49,27 +49,29 @@ pub enum SilhouetteKind {
     Solid,
 }
 
-/// Teilt den Körper an seinem Umriss. Das Stück, das in Ansichtsrichtung liegt, kommt zuerst. Bei
-/// „Nur Flächen“ kommt ein Körper zurück, unverändert, wenn es nichts zu teilen gibt.
+/// Teilt den Körper an seinem Umriss. `outside` liegt in Ansichtsrichtung, `inside` dahinter. Bei
+/// „Nur Flächen“ kommt ein Körper in `outside` zurück, unverändert, wenn es nichts zu teilen gibt.
 pub fn silhouette_split(
     solid: &Solid,
     view: DVec3,
     kind: SilhouetteKind,
     tol: &Tolerance,
     cancel: Option<&AtomicBool>,
-) -> Result<Vec<Solid>, FaceOpError> {
+) -> Result<BodySplit, FaceOpError> {
     if kind == SilhouetteKind::Shell && solid.shells.len() < 2 {
         return Err(FaceOpError::NoShell);
     }
     let found = parting(solid, view, tol)?;
     if kind == SilhouetteKind::Faces {
-        return outlined(solid, view.normalize(), found, tol, cancel).map(|s| vec![s]);
+        return outlined(solid, view.normalize(), found, tol, cancel).map(|s| BodySplit {
+            inside: Vec::new(),
+            outside: vec![s],
+        });
     }
     let Parting::Plane(frame) = found else {
         return Err(FaceOpError::PartingNotPlanar);
     };
-    let r = split_body(solid, &Cutter::Plane(frame), true, tol, cancel)?;
-    Ok(r.outside.into_iter().chain(r.inside).collect())
+    split_body(solid, &Cutter::Plane(frame), true, tol, cancel)
 }
 
 /// Teilt gewölbte Flächen an ihren Umrisslinien und Wände an der Trennebene.

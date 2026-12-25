@@ -15,8 +15,11 @@ use planora_app::sketch_state::{Item, Tool};
 use planora_app::viewport;
 use planora_app::workspace::{Prompt, Workspace};
 use planora_app::{fonts, theme};
-use planora_feature::{SketchPlane, StandardPlane};
-use planora_math::DVec3;
+use planora_feature::{
+    ExtrudeDirection, FeatureId, NewPluginBody, NewRecipe, PluginBodyOp, SketchPlane, StandardPlane,
+};
+use planora_kernel::{Profile, ProfileLoop};
+use planora_math::{DVec2, DVec3, Frame};
 use planora_project::config::{Config, DetachedWindow};
 use planora_project::library::Library;
 use planora_render::Pick;
@@ -50,7 +53,12 @@ struct Rig {
     app: PlanoraApp,
     /// Ein Textfeld im Hauptfenster (vor der App gezeichnet), etwa für den Fokus dort.
     main_field: Option<String>,
+    /// Eine Auswahlliste im Hauptfenster (Text [`MAIN_LIST`], Eintrag [`MAIN_ITEM`]).
+    main_list: bool,
 }
+
+const MAIN_LIST: &str = "Hauptliste";
+const MAIN_ITEM: &str = "Eintrag der Hauptliste";
 
 /// Kennung des Textfelds [`Rig::main_field`].
 fn main_field_id() -> egui::Id {
@@ -93,6 +101,7 @@ impl Rig {
             screen,
             app: PlanoraApp::for_tests(ws),
             main_field: None,
+            main_list: false,
         };
         rig.settle(4);
         rig
@@ -117,12 +126,22 @@ impl Rig {
     fn frame(&mut self, events: Vec<Event>) -> Vec<Seen> {
         let app = &mut self.app;
         let field = &mut self.main_field;
+        let list = self.main_list;
         self.screen.frame_ui(events, &mut |ui| {
             if let Some(text) = field.as_mut() {
                 egui::Area::new(egui::Id::unique("detach_keys_hauptfeld_flaeche"))
                     .fixed_pos(pos2(900.0, 500.0))
                     .show(ui.ctx(), |ui| {
                         ui.add(egui::TextEdit::singleline(text).id(main_field_id()));
+                    });
+            }
+            if list {
+                egui::Area::new(egui::Id::unique("detach_keys_hauptliste"))
+                    .fixed_pos(pos2(900.0, 560.0))
+                    .show(ui.ctx(), |ui| {
+                        egui::ComboBox::from_id_salt("detach_keys_liste")
+                            .selected_text(MAIN_LIST)
+                            .show_ui(ui, |ui| ui.label(MAIN_ITEM));
                     });
             }
             let mut f = eframe::Frame::_new_kittest();
@@ -159,6 +178,19 @@ impl Rig {
             self.frame(vec![]);
         }
         self.settle(2);
+    }
+
+    /// Klick im Hauptfenster an `at`.
+    fn screen_click(&mut self, at: Pos2) {
+        let press = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        for e in [Event::PointerMoved(at), press(true), press(false)] {
+            self.frame(vec![e]);
+        }
     }
 
     /// Öffnet das Fenster „Versatzebene“ (abgedockt, wenn sein Platz gemerkt ist).
@@ -861,4 +893,126 @@ fn ctrl_y_bricht_offenes_bearbeiten_ab() {
     assert!(rig.state().edit_marker.is_none());
     assert_eq!(rig.state().document.marker(), 2);
     assert_eq!(rig.bodies(), 2);
+}
+
+/// Esc bei offener Auswahlliste in einem abgedockten Fenster schließt nur die Liste, gleich in
+/// welchem Fenster die Taste kommt; danach wirkt Esc wieder auf das Fenster.
+#[test]
+fn escape_closes_only_the_open_list_of_an_undocked_dialog() {
+    let hole = Place::Dialog("hole");
+    let open = |rig: &mut Rig| rig.ws().active_tab().dialog.is_some();
+    for in_main in [false, true] {
+        let mut rig = Rig::new(&[(hole, window_at(200.0, 100.0))]);
+        rig.state().request_hole_dialog();
+        rig.settle(4);
+        let child = detach::viewport_id(hole);
+        let seen = rig.screen.child_seen(child);
+        rig.click_child(child, center_of(&seen, "Abstand"), PointerButton::Primary);
+        let listed = |rig: &Rig| find(&rig.screen.child_seen(child), "Bis").is_some();
+        assert!(listed(&rig), "Liste offen");
+        let esc = || vec![key(Key::Escape, Modifiers::NONE)];
+        if in_main {
+            rig.frame(esc());
+            rig.settle(3);
+        } else {
+            rig.press_in(child, esc());
+        }
+        assert!(
+            open(&mut rig),
+            "das Fenster bleibt (Hauptfenster: {in_main})"
+        );
+        assert!(!listed(&rig), "Liste zu (Hauptfenster: {in_main})");
+        if in_main {
+            rig.frame(esc());
+            rig.settle(3);
+        } else {
+            rig.press_in(child, esc());
+        }
+        assert!(!open(&mut rig), "das zweite Esc bricht ab");
+    }
+}
+
+/// Ein geschlossenes Fenster mit offener Liste hält danach kein Esc mehr auf.
+#[test]
+fn a_closed_window_with_an_open_list_holds_no_escape() {
+    let hole = Place::Dialog("hole");
+    let mut rig = Rig::new(&[(hole, window_at(200.0, 100.0))]);
+    rig.state().request_hole_dialog();
+    rig.settle(4);
+    let child = detach::viewport_id(hole);
+    let seen = rig.screen.child_seen(child);
+    rig.click_child(child, center_of(&seen, "Abstand"), PointerButton::Primary);
+    rig.ws().active_tab_mut().dialog = None;
+    rig.settle(3);
+    rig.open_plane_offset();
+    rig.frame(vec![key(Key::Escape, Modifiers::NONE)]);
+    rig.settle(2);
+    assert!(rig.ws().active_tab().construct_dialog.is_none());
+}
+
+/// Liste im Hauptfenster offen, im abgedockten Fenster „Eigenschaften“ steht getippter Text: Esc dort
+/// schließt nur die Liste. Der Text wird nicht übernommen und bleibt im Feld; das zweite Esc verwirft
+/// ihn, Enter übernimmt ihn.
+#[test]
+fn escape_for_a_list_in_the_main_window_commits_no_text_in_an_undocked_one() {
+    for enter in [false, true] {
+        let mut rig = Rig::new(&[(Place::Right, window_at(200.0, 100.0))]);
+        let s = rig.state();
+        let id = FeatureId(s.document.next_id());
+        let body = NewPluginBody {
+            recipe: NewRecipe::Extrude {
+                frame: Frame::from_origin_normal(DVec3::new(200.0, 0.0, 0.0), DVec3::Z),
+                profile: Profile {
+                    outer: ProfileLoop::circle(DVec2::ZERO, 5.0),
+                    holes: Vec::new(),
+                },
+                depth: 10.0,
+                direction: ExtrudeDirection::OneSide,
+            },
+            color: None,
+            folder: Some("Alt".into()),
+            note: None,
+            params: b"x".to_vec().into(),
+            probe: None,
+        };
+        let op = PluginBodyOp::Insert {
+            id,
+            name: "Teil".into(),
+            body,
+        };
+        s.document
+            .apply_plugin_bodies("planora.test", "Test", vec![op])
+            .unwrap();
+        s.refresh();
+        let index = s.bodies.iter().position(|b| b.source.feature == id);
+        s.selected_body = index;
+        rig.main_list = true;
+        let main = rig.settle(4);
+        rig.screen_click(center_of(&main, MAIN_LIST));
+        let listed = |rig: &mut Rig| find(&rig.settle(2), MAIN_ITEM).is_some();
+        assert!(listed(&mut rig), "Liste offen");
+
+        let child = detach::viewport_id(Place::Right);
+        let seen = rig.screen.child_seen(child);
+        rig.click_child(child, center_of(&seen, "Alt"), PointerButton::Primary);
+        rig.press_in(child, vec![key(Key::A, Modifiers::COMMAND)]);
+        rig.press_in(child, vec![Event::Text("Neu".into())]);
+        let folder = |rig: &mut Rig| {
+            let body = rig.state().document.plugin_body(id).unwrap();
+            body.folder.clone().unwrap()
+        };
+        let field = |rig: &Rig, text: &str| find(&rig.screen.child_seen(child), text).is_some();
+        assert!(field(&rig, "Neu"), "getippt");
+        assert!(listed(&mut rig), "Liste noch offen");
+
+        rig.press_in(child, vec![key(Key::Escape, Modifiers::NONE)]);
+        assert!(!listed(&mut rig), "Liste zu");
+        assert_eq!(folder(&mut rig), "Alt", "nichts übernommen");
+        assert!(field(&rig, "Neu"), "der Text steht noch im Feld");
+        let last = if enter { Key::Enter } else { Key::Escape };
+        rig.press_in(child, vec![key(last, Modifiers::NONE)]);
+        let want = if enter { "Neu" } else { "Alt" };
+        assert_eq!(folder(&mut rig), want);
+        assert!(field(&rig, want), "Feld zeigt den Stand");
+    }
 }

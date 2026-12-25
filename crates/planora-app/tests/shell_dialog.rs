@@ -524,7 +524,8 @@ fn plane_and_combine_close_the_shell() {
         rig.pick(0, top);
         assert_eq!(marked(&mut rig), 1);
         run_action(&mut rig, a);
-        assert!(rig.tab().dialog.is_none(), "{a:?}");
+        let shell = matches!(rig.tab().dialog, Some(CreateDialog::Shell(_)));
+        assert!(!shell, "{a:?}");
         assert_eq!(marked(&mut rig), 0, "{a:?}");
     }
 }

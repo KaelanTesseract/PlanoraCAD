@@ -1,7 +1,6 @@
 use crate::addins_window::{AddinsTab, AddinsWindow};
 use crate::axis_info::AxisCommand;
 use crate::blend_dialog::BlendDialog;
-use crate::boolean_dialog::BooleanDialog;
 use crate::catalog_hint::{self, HintAction};
 use crate::construct_dialog::{ConstructDialog, ConstructMethod};
 use crate::crash::{RunMarker, StartFinding};
@@ -487,10 +486,11 @@ impl PlanoraApp {
     /// Einstellungen des egui-Kontexts, die nicht vom Aussehen abhängen. Kein Tastatur-Zoom
     /// (Strg und Plus oder Minus): Die Felder sind in Punkten auf die Prüfauflösung 1920 × 1080
     /// ausgelegt und müssen auch in kleineren Fenstern passen; ein Zoom ließe sie dort nicht mehr
-    /// hineinpassen.
+    /// hineinpassen. Dazu Esc bei offener Auswahlliste ([`crate::popup_escape`]).
     #[doc(hidden)]
     pub fn setup_context(ctx: &egui::Context) {
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        ctx.add_plugin(crate::popup_escape::PopupEscape);
     }
 
     fn with_workspace(ws: Workspace, update_source: Arc<dyn ReleaseSource + Send + Sync>) -> Self {
@@ -1796,7 +1796,6 @@ impl PlanoraApp {
             // Neben dem Bearbeiten-Fenster darf kein anderes Fenster des Tabs offen sein.
             let s = &tab.state;
             tab.dialog.is_none()
-                && tab.boolean_dialog.is_none()
                 && tab.blend_dialog.is_none()
                 && tab.export_dialog.is_none()
                 && tab.import_dialog.is_none()
@@ -2369,7 +2368,6 @@ pub(crate) fn open_insert_dxf(ws: &mut Workspace) {
     // Wie beim Ebenen-Fenster: andere Befehlsfenster schließen.
     tab.feature_dialog = None;
     tab.dialog = None;
-    tab.boolean_dialog = None;
     tab.close_construct_dialog();
     tab.close_blend_dialog();
     tab.state.cancel_pending_pick();
@@ -2395,7 +2393,6 @@ pub(crate) fn open_insert_svg(ws: &mut Workspace) {
     }
     tab.feature_dialog = None;
     tab.dialog = None;
-    tab.boolean_dialog = None;
     tab.close_construct_dialog();
     tab.close_blend_dialog();
     tab.state.cancel_pending_pick();
@@ -2425,7 +2422,6 @@ pub(crate) fn open_insert_canvas(ws: &mut Workspace) {
     }
     tab.feature_dialog = None;
     tab.dialog = None;
-    tab.boolean_dialog = None;
     tab.close_construct_dialog();
     tab.close_blend_dialog();
     tab.state.cancel_pending_pick();
@@ -2856,16 +2852,18 @@ pub enum CreateKind {
     Cone,
     Extrusion,
     Revolution,
+    Hole,
 }
 
 impl CreateKind {
-    pub const ALL: [CreateKind; 6] = [
+    pub const ALL: [CreateKind; 7] = [
         CreateKind::Box,
         CreateKind::Cylinder,
         CreateKind::Sphere,
         CreateKind::Cone,
         CreateKind::Extrusion,
         CreateKind::Revolution,
+        CreateKind::Hole,
     ];
 
     /// Beschriftung im Menü (und Hinweistext im Befehlsfeld).
@@ -2877,6 +2875,7 @@ impl CreateKind {
             CreateKind::Cone => tr!("menu-create-cone"),
             CreateKind::Extrusion => tr!("menu-create-extrude"),
             CreateKind::Revolution => tr!("menu-create-revolve"),
+            CreateKind::Hole => tr!("menu-create-hole"),
         }
     }
 
@@ -2889,11 +2888,12 @@ impl CreateKind {
             CreateKind::Cone => "Create cone",
             CreateKind::Extrusion => "Extrude sketch",
             CreateKind::Revolution => "Revolve sketch",
+            CreateKind::Hole => "Hole",
         }
     }
 
-    /// Die Aktion der Tastenbelegung zu diesem Befehl (Befehlskatalog); nur Skizze extrudieren
-    /// hat eine Vorgabetaste.
+    /// Die Aktion der Tastenbelegung zu diesem Befehl (Befehlskatalog); Vorgabetasten
+    /// haben nur Skizze extrudieren (E) und Bohrung (H).
     pub fn action(self) -> Option<Action> {
         Some(match self {
             CreateKind::Box => Action::CreateBox,
@@ -2902,6 +2902,7 @@ impl CreateKind {
             CreateKind::Cone => Action::CreateCone,
             CreateKind::Extrusion => Action::ExtrudeSketch,
             CreateKind::Revolution => Action::RevolveSketch,
+            CreateKind::Hole => Action::Hole,
         })
     }
 
@@ -2914,6 +2915,8 @@ impl CreateKind {
             CreateKind::Cone => BodyKind::Cone,
             CreateKind::Extrusion => BodyKind::Extrusion,
             CreateKind::Revolution => BodyKind::Revolution,
+            // Die Bohrung ist keine Körperart: das Symbol ihres Features.
+            CreateKind::Hole => return icons::IconSource::Feature(icons::FeatureIcon::Hole),
         })
     }
 }
@@ -2955,6 +2958,12 @@ pub fn create_blocked(ws: &Workspace, kind: CreateKind) -> Option<String> {
         CreateKind::Extrusion | CreateKind::Revolution => sketch_target(state)
             .is_none()
             .then(|| tr!("menu-create-need-sketch")),
+        // Die Bohrung geht immer, nur nicht bei offener Skizze und nicht in der Zeichnung.
+        CreateKind::Hole => match keymap::dispatch::current_area(state) {
+            keymap::Area::Sketch => Some(crate::state::sketch_open_lock()),
+            keymap::Area::Drawing | keymap::Area::Canvas => Some(tr!("catalog-not-in-drawing")),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -2979,6 +2988,8 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
             radius: 20.0,
             height: 40.0,
         },
+        // Das Fenster öffnet [`dialog_for_request`] noch im selben Bild.
+        CreateKind::Hole => return tab.state.request_hole_dialog(),
         CreateKind::Extrusion | CreateKind::Revolution => {
             let picked = extrude_pick(&tab.state)
                 .filter(|(_, p)| kind == CreateKind::Extrusion || matches!(p, Pick::Face(_)));
@@ -3040,12 +3051,10 @@ pub fn open_boolean(ws: &mut Workspace, op: BoolOp) {
 }
 
 fn open_boolean_inner(ws: &mut Workspace, op: BoolOp) {
-    let tab = ws.active_tab_mut();
-    if tab.state.try_close_sketch().is_ok() {
-        tab.state.cancel_pending_pick();
-        close_view_forms(tab);
-        tab.boolean_dialog = Some(BooleanDialog::with_op(&tab.state, op));
-    }
+    use crate::combine_dialog::CombineForm;
+    open_face_window(ws, |s| {
+        CreateDialog::Combine(Box::new(CombineForm::new_create(s, op)))
+    });
 }
 
 /// Öffnet den Dialog Verrunden (`chamfer == false`) oder Fase.
@@ -3072,8 +3081,8 @@ pub fn open_blend(ws: &mut Workspace, chamfer: bool) {
     }
 }
 
-/// Schließt „Extrudieren“, „Drehen“ und „Schale“ (Anlegen und Bearbeiten) samt Vorschau, Griffen
-/// und Hervorhebung: Nur ein Befehl wählt in der Ansicht.
+/// Schließt „Extrudieren“, „Drehen“, „Bohrung“ und „Schale“ (Anlegen und Bearbeiten) samt Vorschau,
+/// Griffen und Hervorhebung: Nur ein Befehl wählt in der Ansicht.
 fn close_view_forms(tab: &mut crate::workspace::DocTab) {
     let editing = tab.feature_dialog.as_ref();
     if editing.is_some_and(FeatureDialog::picks_profiles)
@@ -3133,6 +3142,19 @@ pub fn open_replace_face(ws: &mut Workspace) {
     });
 }
 
+/// Öffnet eines der Fenster „Körper teilen“, „Fläche teilen“ und „Silhouette geteilt“ (TP 13
+/// Etappe 3).
+pub fn open_split(ws: &mut Workspace, action: Action) {
+    use crate::silhouette_dialog::SilhouetteForm;
+    use crate::split_body_dialog::SplitBodyForm;
+    use crate::split_face_dialog::SplitFaceForm;
+    open_face_window(ws, |s| match action {
+        Action::SplitBody => CreateDialog::SplitBody(Box::new(SplitBodyForm::new_create(s))),
+        Action::SplitFace => CreateDialog::SplitFace(Box::new(SplitFaceForm::new_create(s))),
+        _ => CreateDialog::Silhouette(Box::new(SilhouetteForm::new_create(s))),
+    });
+}
+
 fn open_face_window(ws: &mut Workspace, form: impl FnOnce(&mut AppState) -> CreateDialog) {
     let tab = ws.active_tab_mut();
     if tab.state.try_close_sketch().is_err() {
@@ -3179,6 +3201,7 @@ fn make_room_for_construct(tab: &mut crate::workspace::DocTab) -> bool {
     }
     close_view_forms(tab);
     tab.feature_dialog = None;
+    tab.close_hole_dialog();
     tab.close_blend_dialog();
     tab.state.cancel_pending_pick();
     if tab.dxf_dialog.take().is_some() {
@@ -3490,7 +3513,8 @@ pub fn create_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     sketch_kinds_menu(ui, ws);
     sketch_create_entries(ui, ws);
     ui.separator();
-    // Körper aus Skizzen: die gewählte (sonst die geöffnete, sonst die letzte) Skizze.
+    // Körper aus Skizzen: die gewählte (sonst die geöffnete, sonst die letzte) Skizze; danach
+    // die Bohrung (wie in Fusion hinter „Drehen“).
     for kind in &CreateKind::ALL[4..] {
         let action = kind.action();
         let blocked = action
@@ -3721,6 +3745,9 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         (Action::Shell, icons::shell_entry()),
         (Action::OffsetFace, icons::offset_face_entry()),
         (Action::ReplaceFace, icons::replace_face_entry()),
+        (Action::SplitFace, icons::split_face_entry()),
+        (Action::SplitBody, icons::split_body_entry()),
+        (Action::SilhouetteSplit, icons::silhouette_entry()),
     ] {
         let free = crate::command_catalog::availability(ws, action);
         let keys = keymap::shortcut_hint(&ws.keymap, action);
@@ -4075,16 +4102,11 @@ pub fn handle_close_request(ctx: &egui::Context, ws: &mut Workspace, close_sent:
     }
 }
 
-/// Körper- und Boolesche Dialoge gibt es nur außerhalb des Skizzen-Modus: Wird eine Skizze
+/// Fenster zum Erzeugen gibt es nur außerhalb des Skizzen-Modus: Wird eine Skizze
 /// geöffnet (Menü, Doppelklick im Browser), werden offene Dialoge verworfen.
-pub fn drop_dialogs_in_sketch_mode(
-    state: &AppState,
-    create: &mut Option<CreateDialog>,
-    boolean: &mut Option<BooleanDialog>,
-) {
+pub fn drop_dialogs_in_sketch_mode(state: &AppState, create: &mut Option<CreateDialog>) {
     if state.sketch_session.is_some() {
         *create = None;
-        *boolean = None;
     }
 }
 
@@ -4106,14 +4128,20 @@ pub fn clear_profile_pick_without_dialog(tab: &mut crate::workspace::DocTab) {
         Some(
             CreateDialog::Extrude(_)
                 | CreateDialog::Revolve(_)
+                | CreateDialog::Hole(_)
                 | CreateDialog::Shell(_)
                 | CreateDialog::OffsetFace(_)
                 | CreateDialog::ReplaceFace(_)
+                | CreateDialog::Combine(_)
+                | CreateDialog::SplitBody(_)
+                | CreateDialog::SplitFace(_)
+                | CreateDialog::Silhouette(_)
                 | CreateDialog::PressPull
         )
     ) || tab.feature_dialog.as_ref().is_some_and(|d| {
         d.extrude_form().is_some()
             || d.revolve_form().is_some()
+            || d.hole_form().is_some()
             || d.shell_form().is_some()
             || d.edits_faces()
     });
@@ -4131,6 +4159,7 @@ pub fn dialog_for_request(state: &mut AppState) -> Option<CreateDialog> {
     match request {
         SketchRequest::Extrude(i) => Some(CreateDialog::extrude_sketch(state, i)),
         SketchRequest::Revolve(i) => Some(CreateDialog::revolve_sketch(state, i)),
+        SketchRequest::Hole => Some(CreateDialog::hole(state)),
     }
 }
 
@@ -4363,9 +4392,36 @@ impl eframe::App for PlanoraApp {
         // aktive Tab dieses Bilds. (Das Fenster Projekte öffnet Dokumente erst weiter unten.)
         let tab = self.ws.active_tab_mut();
         if let Some(dialog) = dialog_for_request(&mut tab.state) {
+            // „Extrudieren …“ und „Drehen …“ im Kontextmenü des Baums zählen wie der Menüeintrag;
+            // „Bohrung“ wird hier gemerkt, weil ihr Fenster erst jetzt offen ist.
+            let action = match dialog {
+                CreateDialog::Hole(_) => Action::Hole,
+                CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_) => {
+                    Action::RevolveSketch
+                }
+                _ => Action::ExtrudeSketch,
+            };
+            // Ein offenes Fenster, das in der Ansicht wählt (Anlegen oder Bearbeiten), schließt
+            // mit Griffen, Vorschau und Punktwahl: ein Befehl zur Zeit.
+            if tab
+                .feature_dialog
+                .as_ref()
+                .is_some_and(FeatureDialog::picks_profiles)
+                && let Some(d) = tab.feature_dialog.take()
+            {
+                d.close_from_outside(&mut tab.state);
+            }
+            if tab.dialog.as_ref().is_some_and(CreateDialog::picks_in_view) {
+                crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
+            }
+            if action == Action::Hole {
+                // „Konstruktionsgeometrie“, „BKS“ und „Verrunden“/„Fase“ nähmen sonst dieselben
+                // Klicks.
+                tab.close_construct_dialog();
+                tab.close_blend_dialog();
+            }
             tab.dialog = Some(dialog);
-            // „Extrudieren …“ im Kontextmenü des Baums zählt wie der Menüeintrag.
-            commands::track(&mut self.ws, Action::ExtrudeSketch);
+            commands::track(&mut self.ws, action);
         }
         // Im Fenster „Drücken/Ziehen“ wurde gewählt: Jetzt gehört ein anderes Fenster dazu.
         if std::mem::take(&mut self.ws.active_tab_mut().state.press_pull_picked) {
@@ -4382,7 +4438,7 @@ impl eframe::App for PlanoraApp {
         // sie sich zeigen, die Fenster, die in der Ansicht wählen: Profilwahl von Extrudieren/
         // Drehen, Ebenen-Fenster, „Verrunden“/„Fase“. Nur einer wählt in der Ansicht.
         tab.exclude_pick_modes();
-        drop_dialogs_in_sketch_mode(&tab.state, &mut tab.dialog, &mut tab.boolean_dialog);
+        drop_dialogs_in_sketch_mode(&tab.state, &mut tab.dialog);
         // In einer alten Version lässt sich nichts ändern: das Fenster „Blattangaben“ (mit dem
         // Knopf für das Stücklistenblatt) gibt es dort nicht.
         if tab.read_only {
@@ -4423,11 +4479,6 @@ impl eframe::App for PlanoraApp {
             tab.feature_dialog = Some(dialog);
         }
         clear_profile_pick_without_dialog(tab);
-        if let Some(mut dialog) = tab.boolean_dialog.take()
-            && dialog.show(&ctx, &mut tab.state)
-        {
-            tab.boolean_dialog = Some(dialog);
-        }
         if let Some(mut dialog) = tab.blend_dialog.take()
             && dialog.show(&ctx, &mut tab.state)
         {

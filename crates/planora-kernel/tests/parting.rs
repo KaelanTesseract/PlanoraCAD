@@ -118,7 +118,8 @@ fn plane_of(name: &str, s: &Solid, view: DVec3) -> Option<Frame> {
 }
 
 fn split(s: &Solid, view: DVec3, kind: SilhouetteKind) -> Result<Vec<Solid>, FaceOpError> {
-    silhouette_split(s, view, kind, &Tolerance::default(), None)
+    let r = silhouette_split(s, view, kind, &Tolerance::default(), None)?;
+    Ok(r.outside.into_iter().chain(r.inside).collect())
 }
 
 #[test]

@@ -659,8 +659,8 @@ fn grey_slot_reports_reason_in_status() {
     let mut r = model();
     let steps = r.steps();
     let e = empty_spot(&mut r) + vec2(200.0, 200.0);
-    // Unten rechts: Bohrung (kommt später, grau).
-    r.right_drag(e, &[e + vec2(60.0, 60.0)]);
+    // Unten links: Verschieben/Kopieren (kommt später, grau).
+    r.right_drag(e, &[e + vec2(-60.0, 60.0)]);
     assert_eq!(
         r.st().info.as_deref(),
         Some(tr!("catalog-not-yet").as_str())

@@ -235,7 +235,8 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         | Action::ObjectVisibilityConstructionAxes
         | Action::ObjectVisibilityConstructionPoints
         | Action::ObjectVisibilitySketches
-        | Action::ObjectVisibilityUcs => {
+        | Action::ObjectVisibilityUcs
+        | Action::ObjectVisibilityCosmeticThreads => {
             if let Some(cmd) = a.view_command() {
                 cmd.run(&mut ws.active_tab_mut().state);
             }
@@ -284,6 +285,11 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 app::do_create(ws, CreateKind::Revolution);
                 track(ws, a);
             }
+        },
+        // Gemerkt wird sie, sobald ihr Fenster offen ist (`app::dialog_for_request`).
+        Action::Hole => match app::create_blocked(ws, CreateKind::Hole) {
+            Some(why) => hint(&mut ws.active_tab_mut().state, &why),
+            None => app::do_create(ws, CreateKind::Hole),
         },
         Action::CreateSketch => {
             // Die Taste gilt überall außer in der Zeichnung (dort gibt es den Befehl nicht, wie in
@@ -364,6 +370,21 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 }
             }
         }
+        Action::SplitBody | Action::SplitFace | Action::SilhouetteSplit => {
+            let state = &mut ws.active_tab_mut().state;
+            match state.face_edit_blocked() {
+                Some(why) => hint(state, &why),
+                None => {
+                    let name = match a {
+                        Action::SplitBody => "Create split body",
+                        Action::SplitFace => "Create split face",
+                        _ => "Create silhouette split",
+                    };
+                    timed(name, || app::open_split(ws, a));
+                    track(ws, a);
+                }
+            }
+        }
         Action::Shell => {
             let state = &mut ws.active_tab_mut().state;
             match state.shell_blocked() {
@@ -403,7 +424,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         Action::ImportStep => timed("Import STEP", || app::open_step_import(ws)),
         // Wirkung kommt mit späteren Aufgaben bzw. Teilprojekten (`command_catalog::availability`
         // meldet „noch nicht“); bis dahin tun sie nichts.
-        Action::Hole | Action::MoveCopy => {}
+        Action::MoveCopy => {}
         // Suchen (Spec §8): Ansicht, Browser oder Zeitleiste, ohne Rückgängig-Schritt; gesperrt
         // (`command_catalog::availability`) ohne Wirkung.
         Action::FindInBrowser | Action::FindInWindow | Action::FindInTimeline => {
@@ -1032,6 +1053,7 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
             tab.dialog,
             Some(CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_))
         ),
+        Action::Hole => matches!(tab.dialog, Some(CreateDialog::Hole(_))),
         Action::Fillet | Action::Chamfer => tab.blend_dialog.is_some(),
         Action::Shell => matches!(tab.dialog, Some(CreateDialog::Shell(_))),
         // Je nach Auswahl eines dieser Fenster ([`crate::press_pull`]).
@@ -1045,12 +1067,15 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
         }
         Action::OffsetFace => matches!(tab.dialog, Some(CreateDialog::OffsetFace(_))),
         Action::ReplaceFace => matches!(tab.dialog, Some(CreateDialog::ReplaceFace(_))),
+        Action::SplitBody => matches!(tab.dialog, Some(CreateDialog::SplitBody(_))),
+        Action::SplitFace => matches!(tab.dialog, Some(CreateDialog::SplitFace(_))),
+        Action::SilhouetteSplit => matches!(tab.dialog, Some(CreateDialog::Silhouette(_))),
         Action::CreateBox => matches!(tab.dialog, Some(CreateDialog::Box { .. })),
         Action::CreateCylinder => matches!(tab.dialog, Some(CreateDialog::Cylinder { .. })),
         Action::CreateSphere => matches!(tab.dialog, Some(CreateDialog::Sphere { .. })),
         Action::CreateCone => matches!(tab.dialog, Some(CreateDialog::Cone { .. })),
         Action::BooleanUnion | Action::BooleanSubtract | Action::BooleanIntersect => {
-            tab.boolean_dialog.is_some()
+            matches!(tab.dialog, Some(CreateDialog::Combine(_)))
         }
         // Das Fenster „Benutzerkoordinatensystem (BKS)“ zum Anlegen (TP 7 E3); Bearbeiten ist
         // kein neuer Befehl.
@@ -1099,7 +1124,8 @@ fn made_action(a: Action, kind: &FeatureKind) -> Option<Action> {
         Action::BooleanUnion | Action::BooleanSubtract | Action::BooleanIntersect
     ) {
         return match kind {
-            FeatureKind::Boolean { op, .. } => Some(match op {
+            FeatureKind::Boolean { op, .. }
+            | FeatureKind::Combine(planora_feature::CombineSpec { op, .. }) => Some(match op {
                 BoolOp::Union => Action::BooleanUnion,
                 BoolOp::Difference => Action::BooleanSubtract,
                 BoolOp::Intersection => Action::BooleanIntersect,
@@ -1123,6 +1149,7 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
     match a {
         Action::ExtrudeSketch => matches!(kind, FeatureKind::Extrude { .. }),
         Action::RevolveSketch => matches!(kind, FeatureKind::Revolve { .. }),
+        Action::Hole => matches!(kind, FeatureKind::Hole(_)),
         Action::Fillet | Action::Chamfer => matches!(kind, FeatureKind::Verrunden { .. }),
         Action::Shell => matches!(kind, FeatureKind::Shell(_)),
         Action::PressPull => matches!(
@@ -1133,6 +1160,9 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
         ),
         Action::OffsetFace => matches!(kind, FeatureKind::OffsetFaces(_)),
         Action::ReplaceFace => matches!(kind, FeatureKind::ReplaceFaces(_)),
+        Action::SplitBody => matches!(kind, FeatureKind::SplitBody(_)),
+        Action::SplitFace => matches!(kind, FeatureKind::SplitFace(_)),
+        Action::SilhouetteSplit => matches!(kind, FeatureKind::SilhouetteSplit(_)),
         Action::CreateBox => matches!(kind, FeatureKind::Box { .. }),
         Action::CreateCylinder => matches!(kind, FeatureKind::Cylinder { .. }),
         Action::CreateSphere => matches!(kind, FeatureKind::Sphere { .. }),

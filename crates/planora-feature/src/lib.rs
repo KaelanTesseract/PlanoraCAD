@@ -6,6 +6,7 @@ mod appearances;
 pub mod axes;
 mod body_extent;
 pub mod canvas;
+pub mod clearance;
 pub mod clipboard;
 mod combine;
 mod combine_step;
@@ -23,6 +24,12 @@ pub mod face_edit;
 mod face_refs;
 pub mod formulas;
 pub mod georef;
+pub mod hole;
+mod hole_bodies;
+mod hole_build;
+pub mod hole_profile;
+mod hole_target;
+mod hole_thread;
 mod include;
 pub mod isocurves;
 pub mod isoparametric;
@@ -44,16 +51,19 @@ pub mod recompute;
 pub mod refs;
 mod revolve_build;
 pub mod revolve_options;
+mod role_label;
 pub mod selection_sets;
 pub mod shell;
 mod sketch_display;
 pub mod sketch_dxf;
 pub mod sketch_groups;
 mod snapshot;
+pub mod split;
 pub mod spun_profile;
 mod step_bodies;
 pub mod surface_project;
 pub mod text_refs;
+pub mod thread_library;
 mod timeline;
 pub mod timeline_groups;
 pub mod ucs;
@@ -91,6 +101,8 @@ pub use canvas::{
     MIN_CANVAS_SCALE, image_hash,
 };
 pub use clipboard::{ClipFormula, ClipSlot, FeatureClip, PasteReport, copy_selection, paste_clip};
+#[doc(hidden)]
+pub use combine::combine_runs;
 pub use combine::{extrude_tool_bounds, extrude_touched_bodies, revolve_axis_geometry};
 pub use combine_step::{CombineSpec, MAX_COMBINE_TOOLS};
 pub use compute::MAX_COORD_MM;
@@ -122,6 +134,16 @@ pub use georef::{
     from_edge_ref, from_face_ref, geo_ref_for_edge, geo_ref_for_edge_cached, geo_ref_for_face,
     geo_ref_for_face_cached, resolve_geo, resolve_geo_cached, to_edge_ref, to_face_ref,
 };
+pub use hole::{
+    HoleEdge, HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap, HoleTarget,
+    ThreadRange, ThreadSpec,
+};
+pub use hole_bodies::{checked_participants, default_participants, hole_touched};
+pub use hole_build::{HoleAxis, hole_axes, hole_edge_at, hole_tools};
+pub use hole_profile::{
+    HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile, profile_volume,
+};
+pub use hole_thread::{CosmeticThread, cosmetic_threads};
 pub use include::{included_pieces, sketch_curve_points};
 pub use isocurves::{
     FaceIso, FaceOutline, IsoError, IsoParams, IsoPiece, IsoUv, face_isocurves, face_outline,
@@ -170,13 +192,19 @@ pub use revolve_build::{ROTATION_SIGN, RevolveAxisGeometry};
 pub use revolve_options::{
     RevolveAxisRef, RevolveDirection, RevolveExtent, RevolveOptions, RevolveSide2,
 };
+pub use role_label::role_label;
 pub use selection_sets::{
     MAX_SELECTION_SET_NAME_CHARS, SelectionSet, SelectionSetId, SelectionSets, SetItem,
 };
 pub use shell::{MAX_SHELL_PICKS, ShellDirection, ShellKind, ShellSpec, ShellTarget};
+pub use sketch_display::SketchDisplay;
 pub use sketch_dxf::{SketchDxfError, SketchDxfOptions, sketch_dxf};
 pub use sketch_groups::{GroupItem, SketchGroup, SketchGroupId, SketchGroups};
 pub use snapshot::{RestoreKind, Snapshot, SnapshotFeature, mesh_validations};
+pub use split::{
+    FaceSplitKind, MAX_SPLIT_PICKS, SilhouetteSpec, SplitBodySpec, SplitFaceSpec, SplitTool,
+};
+pub use spun_profile::{SpunAxis, SpunError, SpunSelection, SpunSpec, spun_profile};
 pub use step_bodies::{
     MAX_STEP_TEXT_SUM_BYTES, NewStepBody, StepShape, StepShapeId, StepTextSumLimitGuard,
     limit_step_text_sum_for_tests, step_builds, step_text_megabytes, step_text_sum,
@@ -188,8 +216,6 @@ pub use ucs::{
 };
 // `ProjectError` bleibt im Modul (`surface_project::ProjectError`), damit es nicht mit
 // `planora_project::ProjectError` in Glob-Imports zusammenstößt.
-pub use sketch_display::SketchDisplay;
-pub use spun_profile::{SpunAxis, SpunError, SpunSelection, SpunSpec, spun_profile};
 pub use surface_project::{
     CurveSource, DocView, FaceTarget, IntersectTarget, IntersectionSpec, MAX_SURFACE_SAMPLES,
     ProjectType, SURFACE_PROJECT_BUDGET, SurfaceProjection, intersection_curve, project_to_surface,
