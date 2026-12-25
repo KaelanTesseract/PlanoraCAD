@@ -463,7 +463,7 @@ Fehlt dir ein Gewinde, trägst du es selbst in die Datei `threads.json` ein. Die
 2. Ändere die Datei in einem Texteditor und speichere sie als UTF-8.
 3. Öffne das Fenster neu. Fehler in der Datei stehen dort mit dem betroffenen Eintrag; die anderen Einträge gelten trotzdem.
 
-Die Datei liegt unter Windows in `%APPDATA%\PlanoraCAD\threads.json`, unter Ubuntu in `~/.config/planora-cad/threads.json`.
+Die Datei liegt unter Windows in `%APPDATA%\PlanoraCAD\threads.json`, unter Ubuntu in `~/.config/planora-cad/threads.json`. Ist unter Ubuntu `XDG_CONFIG_HOME` gesetzt, gilt statt `~/.config` dieser Ordner, die Datei liegt dann in `$XDG_CONFIG_HOME/planora-cad/threads.json`.
 
 ```json
 {
@@ -477,10 +477,11 @@ Die Datei liegt unter Windows in `%APPDATA%\PlanoraCAD\threads.json`, unter Ubun
 ```
 
 - Alle Maße sind Millimeter mit Dezimalpunkt. `size` ist die Größe in der Liste, `designation` die Bezeichnung, `nominal` das Nennmaß und `pitch` die Steigung.
-- `external` sind die Klassen für Bolzen, `internal` die für Löcher; mindestens eine Klasse muss es geben. `major` ist der Außen-, `pitch_diameter` der Flanken- und `minor` der Kerndurchmesser. Es gilt `minor` < `pitch_diameter` < `major`.
+- `external` sind die Klassen für Bolzen, `internal` die für Löcher; mindestens eine Klasse muss es geben. `major` ist der Außen-, `pitch_diameter` der Flanken- und `minor` der Kerndurchmesser. Es gilt `minor` < `pitch_diameter` < `major`, und `pitch` muss kleiner sein als `nominal`.
 - Eine Bezeichnung darf nur einmal vorkommen. Haben zwei Einträge dieselbe Größe, aber verschiedene Nennmaße, gilt für die Größe das erste.
 - Höchstens 2000 Einträge und 1 MiB.
 - Das Dokument speichert die Maße mit. Es sieht also auch auf einem Rechner ohne deine `threads.json` gleich aus und lässt sich dort bearbeiten.
+- Änderst du Maße in `threads.json`, wirken sie nur auf neue Schritte. Schon angelegte Schritte „Gewinde“ und Bohrungen behalten die gespeicherten Maße, solange du im Fenster dieselbe Bezeichnung und Klasse gewählt lässt. Willst du einen Schritt auf die neuen Maße bringen, öffne ihn mit einem Doppelklick, wähle eine andere Größe oder Klasse und bestätige. Öffne ihn dann noch einmal, wähle wieder die ursprüngliche Größe und Klasse und bestätige: Jetzt gelten die neuen Maße. Oder lege den Schritt neu an.
 
 **Grenzen**
 - Modellierte Gewinde gibt es noch nicht, „Modelliert“ steht grau im Fenster.

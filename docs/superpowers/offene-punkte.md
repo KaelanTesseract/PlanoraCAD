@@ -5124,8 +5124,9 @@ trotzdem das Durchgangsloch. Die Senkfelder sind dann nicht grau: Sie beginnen m
   „Gewinde“ an Bolzen und vorhandenen Löchern, eigene Einträge in der Bibliothek. Am 25.12.2026 in Fusion
   nachgemessen (Spec §3). Nicht gemessen: welches Ende bei Teillänge die Vorgabe ist; bis dahin gilt das Ende,
   das dem Klick näher liegt.
-- **Lücke in den Formatnummern:** 47 (TP 9) und 48 (TP 13 Etappe 3) sind vergeben. Vor einer Veröffentlichung
-  müssen beide in master sein, sonst meldet das Programm solche Dateien nicht als „zu neu“.
+- **Lücke in den Formatnummern:** 47 (TP 9) und 48 (TP 13 Etappe 3) sind vergeben. Das Programm meldet Dateien
+  mit diesen Nummern als „zu neu“ (`RESERVED_FORMATS` in `convert.rs`). Wer eine der Nummern nach master bringt,
+  nimmt sie dort heraus.
 - **Etappe 3 ist offen:** „Modelliert“ in beiden Befehlen, mit Arbeit am Kernel. Bis dahin steht der
   Schalter grau im Fenster.
 - **Kein Zahlenvergleich:** Für M42 bis M64 außen fehlt eine zweite Quelle. Diese Größen rechnen mit
@@ -5230,6 +5231,16 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 - **Stufen, die erst ein späterer Schritt verschmilzt:** Bekommt erst ein weiterer Schritt den Nachbarn auf
   dasselbe Maß, behält die gemeinsame Fläche nur eine Marke. Die Linie der anderen Stufe fehlt dann.
   In einem gemeinsamen Schritt gewählt, tragen beide die Linie.
+- **Marke eines anderswo aufgegangenen Stücks:** Ein Bolzen, längs in zwei Stücke geteilt, trägt nach einem
+  gemeinsamen Schritt „Gewinde“ je Stück eine Marke. Geht ein Stück später in einem anderen Körper auf
+  (etwa mit einem Quader vereinigt) und unterscheiden sich die Bereiche der beiden Marken (ein Stück vorher
+  verschieden gekürzt, Gewinde „oben, Teillänge“), landet die Marke des aufgegangenen Stücks auch auf der Wand
+  des anderen Stücks: Dort steht eine falsche Zusatzlinie. Nachgestellt in `thread_feature.rs`
+  (`a_mark_of_a_body_merged_elsewhere_stays_off_the_other_piece`, ausgeschaltet). Nicht behoben: Das Dokument
+  weiß nicht, in welchem Körper ein Stück aufging (die Kennung folgt nur Verschieben, Verrunden und der
+  Zielseite von Verbinden); die Marke müsste ihren Wandbereich mitführen oder die Aufnahme je Schritt
+  verfolgen. Das ist mehr als eine kleine Änderung. Haben beide Marken denselben Bereich, fällt die Doppelung
+  weg, es entsteht keine falsche Linie.
 
 ### Grenzen der Bohrung
 
