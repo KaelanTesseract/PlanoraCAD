@@ -49,7 +49,7 @@ fn one_zebra_value() -> serde_json::Value {
 
 #[test]
 fn newest_format_is_30() {
-    assert_eq!(FORMAT_VERSION, 46);
+    assert_eq!(FORMAT_VERSION, 49);
 }
 
 #[test]

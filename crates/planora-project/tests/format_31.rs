@@ -57,7 +57,7 @@ fn one_min_radius_value() -> serde_json::Value {
 
 #[test]
 fn newest_format_is_31() {
-    assert_eq!(FORMAT_VERSION, 46);
+    assert_eq!(FORMAT_VERSION, 49);
 }
 
 #[test]

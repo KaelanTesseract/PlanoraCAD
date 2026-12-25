@@ -4,7 +4,8 @@
 use crate::config::Config;
 use crate::error::{ProjectError, Result};
 use planora_feature::thread_library::{
-    CustomClass, CustomFault, CustomThread, MAX_CUSTOM_THREADS, ThreadLibrary,
+    CustomClass, CustomFault, CustomThread, MAX_CUSTOM_THREADS, MAX_THREAD_NAME_CHARS,
+    ThreadLibrary,
 };
 use planora_i18n::tr;
 use serde_json::{Map, Value};
@@ -72,6 +73,9 @@ impl Reason {
                 tr!("threads-field-type", field = field, kind = kind.text())
             }
             Reason::Fault(CustomFault::Empty) => tr!("threads-fault-empty"),
+            Reason::Fault(CustomFault::TooLong) => {
+                tr!("threads-fault-too-long", max = MAX_THREAD_NAME_CHARS)
+            }
             Reason::Fault(CustomFault::Number) => tr!("threads-fault-number"),
             Reason::Fault(CustomFault::Order) => tr!("threads-fault-order"),
             Reason::Fault(CustomFault::Duplicate) => tr!("threads-fault-duplicate"),

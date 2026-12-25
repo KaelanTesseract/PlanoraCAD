@@ -2,8 +2,8 @@
 
 use ThreadStandard::Custom;
 use planora_feature::thread_library::{
-    self as norm, CustomClass, CustomFault, CustomThread, MAX_CUSTOM_THREADS, ThreadDims,
-    ThreadLibrary, ThreadStandard,
+    self as norm, CustomClass, CustomFault, CustomThread, MAX_CUSTOM_THREADS,
+    MAX_THREAD_NAME_CHARS, ThreadDims, ThreadLibrary, ThreadStandard,
 };
 use planora_feature::*;
 use planora_kernel::Surface;
@@ -232,7 +232,17 @@ fn bad_entries_are_named() {
             Duplicate,
         ),
     ];
-    for v in [f64::NAN, 0.0, -1.0, f64::INFINITY] {
+    // Zählt in Zeichen, ohne Leerraum am Rand.
+    let name = |n: usize| format!(" {} ", "ü".repeat(n));
+    let mut longest = good();
+    longest.designation = name(MAX_THREAD_NAME_CHARS);
+    longest.external[0].name = name(MAX_THREAD_NAME_CHARS);
+    longest.check().unwrap();
+    let long = name(MAX_THREAD_NAME_CHARS + 1);
+    bad.push((changed(&|t| t.size = long.clone()), TooLong));
+    bad.push((changed(&|t| t.designation = long.clone()), TooLong));
+    bad.push((changed(&|t| t.internal[0].name = long.clone()), TooLong));
+    for v in [f64::NAN, 0.0, -1.0, f64::INFINITY, 1.01 * MAX_COORD_MM] {
         bad.push((changed(&|t| t.nominal = v), Number));
         bad.push((changed(&|t| t.pitch = v), Number));
         bad.push((changed(&|t| t.external[0].major = v), Number));

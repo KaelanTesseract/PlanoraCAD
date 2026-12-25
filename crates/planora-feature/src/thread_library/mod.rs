@@ -8,7 +8,9 @@ mod iso;
 mod pipe;
 
 use custom::CustomTable;
-pub use custom::{CustomClass, CustomFault, CustomThread, MAX_CUSTOM_THREADS};
+pub use custom::{
+    CustomClass, CustomFault, CustomThread, MAX_CUSTOM_THREADS, MAX_THREAD_NAME_CHARS,
+};
 
 /// Maße, die sich um weniger unterscheiden, gelten als gleich (mm).
 const EPS: f64 = 1e-9;

@@ -2,10 +2,13 @@
 //! sortiert.
 
 use super::{EPS, ThreadDims};
+use crate::compute::MAX_COORD_MM;
 use std::collections::{HashMap, HashSet};
 
 /// So viele eigene Einträge nimmt die Bibliothek höchstens auf.
 pub const MAX_CUSTOM_THREADS: usize = 2000;
+/// Längste Bezeichnung und Klasse eines Gewindes (Zeichen), auch in der Datei.
+pub const MAX_THREAD_NAME_CHARS: usize = 200;
 
 /// Maße einer Klasse auf der Innen- oder Außenseite.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,7 +35,9 @@ pub struct CustomThread {
 pub enum CustomFault {
     /// Ein Name fehlt, oder der Eintrag hat keine Klasse.
     Empty,
-    /// Ein Maß ist nicht endlich oder nicht größer als 0.
+    /// Ein Name hat mehr als [`MAX_THREAD_NAME_CHARS`] Zeichen.
+    TooLong,
+    /// Ein Maß ist nicht endlich, nicht größer als 0 oder größer als der Arbeitsbereich.
     Number,
     /// Nicht Kern < Flanke < Außen oder nicht Steigung < Nenndurchmesser.
     Order,
@@ -47,13 +52,17 @@ impl CustomThread {
     pub fn check(&self) -> Result<(), CustomFault> {
         let sides = [&self.external, &self.internal];
         let classes = || sides.into_iter().flatten();
-        let mut names = [&self.size, &self.designation]
-            .into_iter()
-            .chain(classes().map(|c| &c.name));
-        if classes().next().is_none() || names.any(|n| n.trim().is_empty()) {
+        let names = || {
+            let own = [&self.size, &self.designation].into_iter();
+            own.chain(classes().map(|c| &c.name))
+        };
+        if classes().next().is_none() || names().any(|n| n.trim().is_empty()) {
             return Err(CustomFault::Empty);
         }
-        let good = |v: f64| v.is_finite() && v > 0.0;
+        if names().any(|n| n.trim().chars().count() > MAX_THREAD_NAME_CHARS) {
+            return Err(CustomFault::TooLong);
+        }
+        let good = |v: f64| v > 0.0 && v <= MAX_COORD_MM;
         let good_class = |c: &CustomClass| good(c.major) && good(c.pitch_diameter) && good(c.minor);
         if !(good(self.nominal) && good(self.pitch) && classes().all(good_class)) {
             return Err(CustomFault::Number);

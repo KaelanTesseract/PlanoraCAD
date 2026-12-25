@@ -3137,6 +3137,8 @@ pub enum KindDto {
     Leinwand(Box<LeinwandDto>),
     /// Bohrung (ab Format 46, TP 11).
     Bohrung(Box<BohrungDto>),
+    /// Gewinde an zylindrischen Flächen (ab Format 49, TP 11 Etappe 2).
+    Gewinde(Box<GewindeDto>),
     /// Körper eines Plug-ins (ab Format 26, Plug-ins Etappe 6).
     PluginKoerper(Box<PluginKoerperDto>),
 }
@@ -3278,6 +3280,8 @@ pub enum GewindeNormDto {
     RohrZylindrisch,
     Npt,
     Rc,
+    /// Eigenes Gewinde des Nutzers (ab Format 49).
+    Eigene,
 }
 
 /// Norm der Durchgangslöcher.
@@ -3329,6 +3333,41 @@ pub struct KegelgewindeMasseDto {
 pub struct GewindeBereichDto {
     pub laenge: f64,
     pub versatz: f64,
+}
+
+/// Schritt „Gewinde“ (ab Format 49, TP 11 Etappe 2). Längen in mm; beim Laden gelten die Maße, die
+/// Bibliothek wird nicht befragt.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct GewindeDto {
+    pub auswahl: Vec<FlaechenWahlDto>,
+    pub norm: GewindeNormDto,
+    pub bezeichnung: String,
+    pub klasse: String,
+    /// Fehlt bei einem Rechtsgewinde.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub linksgewinde: bool,
+    pub masse: GewindeMasseDto,
+    /// Innengewinde (Lochwand), sonst Außengewinde.
+    pub innen: bool,
+    /// Fehlt bei voller Länge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bereich: Option<GewindeTeilDto>,
+}
+
+/// Teilgewinde: Länge und Versatz zählen beide ab `ende`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct GewindeTeilDto {
+    pub ende: GewindeEndeDto,
+    pub laenge: f64,
+    pub versatz: f64,
+}
+
+/// Ende der Zylinderfläche entlang der Achse ihres Rahmens.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum GewindeEndeDto {
+    Unten,
+    Oben,
 }
 
 /// Körper eines Plug-ins (ab Format 26): Besitzer, Bauanleitung, Eigenschaften und `params`.

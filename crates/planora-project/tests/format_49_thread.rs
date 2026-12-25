@@ -1,0 +1,429 @@
+//! Dateiformat 49 (TP 11 Etappe 2): Schritt „Gewinde“ und eigene Gewinde. Nur ein Dokument damit
+//! wird mit Format 49 geschrieben, alle anderen bleiben bytegleich im alten Format.
+
+use planora_feature::thread_library::{MAX_THREAD_NAME_CHARS, TaperDims, ThreadDims};
+use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
+use planora_feature::*;
+use planora_i18n::{english, german, tr, with_lang};
+use planora_kernel::{BoolOp, Surface};
+use planora_math::{DVec2, DVec3, Tolerance};
+use planora_project::{
+    FORMAT_VERSION, ProjectError, decode_version, encode_version, needs_format_49, required_format,
+};
+use serde_json::{Value, json};
+
+#[path = "common/old_files.rs"]
+mod old_files;
+use old_files::old_files;
+
+fn value(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+fn format_of(s: &Snapshot) -> u64 {
+    let n = value(&encode_version(s).unwrap())["format"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(n, u64::from(required_format(s)));
+    n
+}
+
+fn add(d: &mut Document, name: &str, kind: FeatureKind) -> BodyRef {
+    let feature = d.add_feature(name, kind).unwrap();
+    assert_eq!(d.feature(feature).unwrap().status, FeatureStatus::Ok);
+    BodyRef { feature, index: 0 }
+}
+
+fn cylinder(d: &mut Document, radius: f64, height: f64, origin: DVec3) -> BodyRef {
+    let kind = FeatureKind::Cylinder {
+        radius,
+        height,
+        origin,
+    };
+    add(d, "Zylinder", kind)
+}
+
+/// Bolzen Ø 10 oder Quader mit Loch Ø 9, beide um eine Achse in z.
+fn part_with(internal: bool) -> (Document, BodyRef) {
+    let mut d = Document::new();
+    if !internal {
+        let b = cylinder(&mut d, 5.0, 30.0, DVec3::ZERO);
+        return (d, b);
+    }
+    let kind = FeatureKind::Box {
+        size: DVec3::splat(40.0),
+        origin: DVec3::ZERO,
+    };
+    let target = add(&mut d, "Quader", kind);
+    let tool = cylinder(&mut d, 4.5, 60.0, DVec3::new(20.0, 20.0, -10.0));
+    let op = BoolOp::Difference;
+    let b = add(&mut d, "Loch", FeatureKind::Boolean { target, tool, op });
+    (d, b)
+}
+
+fn round_faces(d: &Document, body: BodyRef) -> FacePick {
+    let s = d.body(body).unwrap();
+    let round = |f: &planora_kernel::Face| matches!(f.surface, Surface::Cylinder { .. });
+    let faces = s.faces.iter().filter(|(_, f)| round(f));
+    let faces = faces
+        .map(|(id, _)| FaceRef::from_face(s, id, &Tolerance::default()).unwrap())
+        .collect();
+    FacePick { body, faces }
+}
+
+fn m10(internal: bool, right_handed: bool) -> ThreadSpec {
+    ThreadSpec::from_library(
+        &ThreadLibrary::default(),
+        ThreadStandard::IsoMetric,
+        "M10x1.5",
+        if internal { "6H" } else { "6g" },
+        internal,
+        right_handed,
+    )
+    .unwrap()
+}
+
+fn custom(right_handed: bool) -> ThreadSpec {
+    ThreadSpec {
+        standard: ThreadStandard::Custom,
+        designation: "Test 10x2".into(),
+        class: "a".into(),
+        right_handed,
+        dims: ThreadDims {
+            major: 9.75,
+            pitch_diameter: 8.5,
+            minor: 7.25,
+            pitch: 2.0,
+        },
+    }
+}
+
+fn part(end: ThreadEnd, length: f64, offset: f64) -> Option<ThreadPart> {
+    Some(ThreadPart {
+        end,
+        length,
+        offset,
+    })
+}
+
+fn thread(
+    d: &Document,
+    body: BodyRef,
+    thread: ThreadSpec,
+    internal: bool,
+    part: Option<ThreadPart>,
+) -> FeatureKind {
+    FeatureKind::Thread(Box::new(ThreadFeature {
+        picks: vec![round_faces(d, body)],
+        thread,
+        internal,
+        part,
+    }))
+}
+
+/// Bolzen mit Teilgewinde und der Kennung des Schritts.
+fn bolt() -> (Document, FeatureId) {
+    let (mut d, b) = part_with(false);
+    let kind = thread(
+        &d,
+        b,
+        m10(false, true),
+        false,
+        part(ThreadEnd::Low, 8.0, 1.5),
+    );
+    let g = add(&mut d, "Gewinde 1", kind).feature;
+    (d, g)
+}
+
+/// Schreibt, liest und rechnet neu: gleiche Schritte, Bytes, Körper und Gewindelinien.
+#[track_caller]
+fn assert_comes_back(d: &Document) {
+    let snap = d.snapshot();
+    let text = encode_version(&snap).unwrap();
+    assert_eq!(value(&text)["format"], 49);
+    let back = decode_version(&text, "x.json").unwrap();
+    for (x, y) in snap.features.iter().zip(&back.features) {
+        assert_eq!(x.kind, y.kind);
+        assert_eq!(x.formulas, y.formulas);
+    }
+    assert_eq!(encode_version(&back).unwrap(), text);
+    let e = Document::from_snapshot(back, 0.01).unwrap();
+    for (x, y) in d.features().iter().zip(e.features()) {
+        assert_eq!(x.status, y.status);
+        let body = |d: &Document, index| {
+            let feature = x.id;
+            d.body(BodyRef { feature, index }).map(|s| format!("{s:?}"))
+        };
+        for index in 0..2 {
+            assert_eq!(body(d, index), body(&e, index), "{}", x.name);
+        }
+    }
+    assert_eq!(cosmetic_threads(d), cosmetic_threads(&e));
+}
+
+#[test]
+fn old_files_stay_the_same() {
+    assert_eq!(FORMAT_VERSION, 49);
+    for (name, text, exact) in old_files() {
+        let text = text.trim_end_matches('\n');
+        let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(!needs_format_49(&snap), "{name}");
+        let back = encode_version(&snap).unwrap();
+        assert!(value(&back)["format"].as_u64().unwrap() <= 46, "{name}");
+        if exact {
+            assert_eq!(back, text, "{name}");
+        }
+    }
+}
+
+#[test]
+fn only_threads_need_it() {
+    let (mut d, b) = part_with(false);
+    let before = encode_version(&d.snapshot()).unwrap();
+    assert_eq!(format_of(&d.snapshot()), 1);
+    let kind = thread(&d, b, m10(false, true), false, None);
+    let g = add(&mut d, "Gewinde 1", kind).feature;
+    assert!(needs_format_49(&d.snapshot()));
+    assert_eq!(format_of(&d.snapshot()), 49);
+    d.set_suppressed(g, true).unwrap();
+    assert_eq!(format_of(&d.snapshot()), 49);
+    d.set_suppressed(g, false).unwrap();
+    // Hinter der Verlaufsmarke steht der Schritt weiter in der Datei.
+    d.set_marker(1).unwrap();
+    assert_eq!(format_of(&d.snapshot()), 49);
+    d.set_marker(2).unwrap();
+    d.delete(g).unwrap();
+    assert_eq!(format_of(&d.snapshot()), 1);
+    // Nur der Zähler der Kennungen ist weiter.
+    let (mut after, mut old) = (
+        value(&encode_version(&d.snapshot()).unwrap()),
+        value(&before),
+    );
+    for v in [&mut after, &mut old] {
+        v.as_object_mut().unwrap().remove("naechste_id");
+    }
+    assert_eq!(after, old);
+}
+
+/// Quader mit einer Bohrung in der Deckfläche.
+fn with_hole(tap: HoleTap) -> Document {
+    let mut d = Document::new();
+    let kind = FeatureKind::Box {
+        size: DVec3::splat(40.0),
+        origin: DVec3::ZERO,
+    };
+    let body = add(&mut d, "Quader", kind);
+    let s = d.body(body).unwrap();
+    let is_top = |f: &planora_kernel::Face| f.tag.as_ref().is_some_and(|t| t.role == "Deckel");
+    let (top, _) = s.faces.iter().find(|(_, f)| is_top(f)).unwrap();
+    let top = FaceRef::from_face(s, top, &Tolerance::default()).unwrap();
+    let hole = HoleFeature {
+        placement: HolePlacement::AtPoint {
+            plane: planes::PlaneBase::Face(top),
+            point: HolePoint::Free(DVec2::new(5.0, 5.0)),
+            edges: vec![],
+        },
+        shape: HoleShape::Simple,
+        tap,
+        diameter: 8.0,
+        tip_angle: None,
+        extent: HoleExtent::Distance(20.0),
+        flip: false,
+        participants: Participants::Auto,
+    };
+    add(&mut d, "Bohrung 1", FeatureKind::Hole(Box::new(hole)));
+    d
+}
+
+fn tapped(thread: ThreadSpec) -> HoleTap {
+    let range = None;
+    HoleTap::Tapped { thread, range }
+}
+
+#[test]
+fn a_hole_with_a_custom_thread_needs_it() {
+    for tap in [HoleTap::None, tapped(m10(true, true))] {
+        let s = with_hole(tap).snapshot();
+        assert!(!needs_format_49(&s));
+        assert_eq!(format_of(&s), 46);
+    }
+    let d = with_hole(tapped(custom(false)));
+    assert!(needs_format_49(&d.snapshot()));
+    assert!(
+        encode_version(&d.snapshot())
+            .unwrap()
+            .contains("\"eigene\"")
+    );
+    assert_comes_back(&d);
+    // Das kegelige Gewinde trägt die Norm an anderer Stelle.
+    let mut s = d.snapshot();
+    let FeatureKind::Hole(h) = &mut s.features[1].kind else {
+        panic!("keine Bohrung");
+    };
+    h.tap = HoleTap::Tapered {
+        standard: ThreadStandard::Custom,
+        designation: "Test".into(),
+        dims: TaperDims {
+            drill: 8.5,
+            useful_length: 10.0,
+            pitch: 1.5,
+            half_angle: 1.75,
+        },
+    };
+    assert!(needs_format_49(&s));
+    let back = decode_version(&encode_version(&s).unwrap(), "x.json").unwrap();
+    assert_eq!(back.features[1].kind, s.features[1].kind);
+}
+
+#[test]
+fn everything_comes_back() {
+    for internal in [false, true] {
+        for part in [
+            None,
+            part(ThreadEnd::Low, 8.0, 1.5),
+            part(ThreadEnd::High, 6.25, 0.0),
+        ] {
+            for spec in [
+                m10(internal, true),
+                m10(internal, false),
+                custom(true),
+                custom(false),
+            ] {
+                let (mut d, b) = part_with(internal);
+                let kind = thread(&d, b, spec, internal, part);
+                add(&mut d, "Gewinde 1", kind);
+                assert_eq!(cosmetic_threads(&d).len(), 1);
+                assert_comes_back(&d);
+            }
+        }
+    }
+}
+
+#[test]
+fn formulas_come_back() {
+    let (mut d, g) = bolt();
+    let formulas = |length: &str, offset: &str| -> Formulas {
+        [
+            (FieldKey::GewindeLaenge, length.to_string()),
+            (FieldKey::GewindeVersatz, offset.to_string()),
+        ]
+        .into()
+    };
+    d.update_with_formulas(g, |_| {}, formulas("4 mm * 2", "1 mm + 2 mm"))
+        .unwrap();
+    assert_comes_back(&d);
+    // Ein negatives Ergebnis ist ein Fehler am Schritt; das Projekt bleibt speicherbar.
+    d.update_with_formulas(g, |_| {}, formulas("1 mm - 2 mm", "0 mm"))
+        .unwrap();
+    let status = &d.feature(g).unwrap().status;
+    assert!(matches!(status, FeatureStatus::Error(_)), "{status:?}");
+    assert_comes_back(&d);
+}
+
+#[track_caller]
+fn corrupt(v: &Value) -> String {
+    match decode_version(&v.to_string().replace("\"1e999\"", "1e999"), "x.json") {
+        Err(e @ ProjectError::Corrupt { .. }) => e.to_string(),
+        Err(e) => panic!("{e:?}"),
+        Ok(_) => panic!("geladen: {v}"),
+    }
+}
+
+#[test]
+fn older_numbers_are_refused() {
+    let step = value(&encode_version(&bolt().0.snapshot()).unwrap());
+    let hole = with_hole(tapped(custom(true))).snapshot();
+    let hole = value(&encode_version(&hole).unwrap());
+    for lang in [german(), english()] {
+        with_lang(&lang, || {
+            let what = tr!("proj-feat-threads");
+            let want = tr!("proj-since-format", what = what, format = "49");
+            for (good, formats) in [(&step, &[1, 45, 46, 47, 48][..]), (&hole, &[46, 47, 48])] {
+                for n in formats {
+                    let mut v = good.clone();
+                    v["format"] = (*n).into();
+                    let e = corrupt(&v);
+                    assert!(e.contains(&want), "{n}: {e}");
+                }
+            }
+        });
+    }
+    let mut v = step;
+    v["format"] = 50.into();
+    let e = decode_version(&v.to_string(), "x.json").map(|_| ());
+    assert!(matches!(e, Err(ProjectError::TooNew { found: 50, .. })));
+}
+
+/// Die Stelle `at` in der Art des zweiten Schritts von `good` durch `bad` ersetzt.
+fn changed(good: &Value, at: &str, bad: Value) -> Value {
+    let mut v = good.clone();
+    let art = &mut v["features"][1]["art"];
+    *art.pointer_mut(at).unwrap_or_else(|| panic!("{at}")) = bad;
+    v
+}
+
+#[test]
+fn bad_numbers_are_refused() {
+    let step = value(&encode_version(&bolt().0.snapshot()).unwrap());
+    let hole = with_hole(tapped(m10(true, true))).snapshot();
+    let hole = value(&encode_version(&hole).unwrap());
+    // `null` schreibt serde_json für NaN, `1e999` liegt jenseits von f64.
+    let never = [json!(null), json!("1e999"), json!(1e300), json!(-1.0)];
+    for dim in ["aussen", "flanke", "kern", "steigung"] {
+        for bad in never.iter().chain([&json!(0.0)]) {
+            corrupt(&changed(&step, &format!("/masse/{dim}"), bad.clone()));
+            corrupt(&changed(
+                &hole,
+                &format!("/gewindetyp/masse/{dim}"),
+                bad.clone(),
+            ));
+        }
+    }
+    for field in ["laenge", "versatz"] {
+        let at = format!("/bereich/{field}");
+        for bad in &never {
+            let e = corrupt(&changed(&step, &at, bad.clone()));
+            let named = bad.is_null() || bad.is_string() || e.contains("Gewinde 1");
+            assert!(named, "{e}");
+        }
+        decode_version(&changed(&step, &at, json!(0.0)).to_string(), "x.json").unwrap();
+    }
+}
+
+#[test]
+fn bad_faces_and_names_are_refused() {
+    let step = value(&encode_version(&bolt().0.snapshot()).unwrap());
+    let hole = with_hole(tapped(m10(true, true))).snapshot();
+    let hole = value(&encode_version(&hole).unwrap());
+    let art = &step["features"][1]["art"];
+    let many = |v: &Value| Value::Array(vec![v[0].clone(); MAX_FACE_PICKS + 1]);
+    for at in ["/auswahl", "/auswahl/0/flaechen"] {
+        corrupt(&changed(&step, at, json!([])));
+        let e = corrupt(&changed(&step, at, many(art.pointer(at).unwrap())));
+        assert!(e.contains(&MAX_FACE_PICKS.to_string()), "{e}");
+    }
+    corrupt(&changed(
+        &step,
+        "/auswahl/0/flaechen/0/hinweis/0",
+        json!(null),
+    ));
+    for (good, at) in [
+        (&step, "/norm"),
+        (&step, "/bereich/ende"),
+        (&hole, "/gewindetyp/norm"),
+    ] {
+        corrupt(&changed(good, at, json!("gibt_es_nicht")));
+    }
+    let name = |n: usize| json!("ü".repeat(n));
+    for (good, at) in [
+        (&step, "/bezeichnung"),
+        (&step, "/klasse"),
+        (&hole, "/gewindetyp/bezeichnung"),
+        (&hole, "/gewindetyp/klasse"),
+    ] {
+        let v = changed(good, at, name(MAX_THREAD_NAME_CHARS));
+        decode_version(&v.to_string(), "x.json").unwrap();
+        let e = corrupt(&changed(good, at, name(MAX_THREAD_NAME_CHARS + 1)));
+        assert!(e.contains(&MAX_THREAD_NAME_CHARS.to_string()), "{e}");
+    }
+}
