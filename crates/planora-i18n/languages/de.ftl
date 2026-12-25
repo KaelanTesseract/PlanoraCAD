@@ -5758,8 +5758,8 @@ thread-error-length-value = Die Gewindelänge darf nicht negativ und nicht grö�
 thread-error-offset-value = Der Gewindeversatz darf nicht negativ und nicht größer als der Arbeitsbereich sein.
 thread-error-mixed = Die gewählten Flächen passen nicht zusammen. Ein Außengewinde braucht lauter Außenflächen, ein Innengewinde lauter Lochwände.
 thread-error-not-cylinder = Ein Gewinde geht nur an zylindrischen Flächen.
-thread-error-face = Die Fläche lässt sich nicht auf das Maß des Gewindes bringen; sie verschwindet dabei ganz.
-thread-error-smooth = Diese Fläche geht glatt in eine Nachbarfläche über, etwa als Rundung oder am Ende eines Langlochs. Ihr Durchmesser lässt sich nicht für sich allein ändern.
+thread-error-face = Die Fläche lässt sich nicht auf das Maß des Gewindes bringen: Sie verschwindet dabei, oder eine glatt anschließende gewählte Fläche braucht einen anderen Versatz.
+thread-error-dims = Die Maße des Gewindes sind ungültig. Durchmesser und Steigung müssen größer als 0 sein.
 hole-error-not-cut = Die Bohrung lässt sich an keinem Körper schneiden. { $cause }
 hole-warning-missing = { $n ->
     [one] 1 Bohrung fehlt: Ihr Skizzenpunkt ist gelöscht, oder sie lässt sich am Körper nicht schneiden, etwa weil ihre Wand eine Fläche nur tangential berührt.

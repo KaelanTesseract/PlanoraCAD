@@ -5223,12 +5223,11 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 
 ### Grenzen des Gewindes an Flächen
 
-- **Glatt anschließende Nachbarn:** Rundungsflächen und die halben Zylinder eines Langlochs tragen kein
-  Gewinde, der Schritt meldet einen Fehler. „Fläche versetzen“ nähme dort die Nachbarflächen mit. Für das
-  Langloch ist in Fusion nicht gemessen, ob es geht.
-- **Gestufter Bolzen:** Bekommen zwei benachbarte Stufen dasselbe Maß, verschmelzen sie zu einer Fläche.
-  Das Gewinde läuft dann über beide, und eine Teillänge zählt ab dem Ende der gemeinsamen Fläche. Wo
-  Fusion die Teillänge dort beginnt, ist nicht gemessen.
+- **Langloch, Linie am anderen Ende:** Das Gewinde an einem Ende bringt beide Enden auf das Maß, die Linie
+  liegt nur auf den gewählten. Ob Fusion sie auch am nicht gewählten Ende zeichnet, ist nicht gemessen.
+- **Stufen, die erst ein späterer Schritt verschmilzt:** Bekommt erst ein weiterer Schritt den Nachbarn auf
+  dasselbe Maß, behält die gemeinsame Fläche nur eine Marke. Die Linie der anderen Stufe fehlt dann.
+  In einem gemeinsamen Schritt gewählt, tragen beide die Linie.
 
 ### Grenzen der Bohrung
 

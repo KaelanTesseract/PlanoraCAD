@@ -110,14 +110,13 @@ pub(crate) fn compute_offset(
     kernel: &AnalyticKernel,
     cancel: Option<&AtomicBool>,
 ) -> Result<Computed, FeatureError> {
-    compute(doc, visible, id, &spec.picks, kernel, &|_, s, faces| {
+    compute(doc, visible, id, &spec.picks, kernel, &|s, faces| {
         let edit = FaceEdit {
             faces,
             change: FaceChange::Offset(spec.distance),
         };
         edit_faces(s, &edit, &kernel.tolerance, cancel).map_err(kernel_error)
     })
-    .map(|(computed, _)| computed)
 }
 
 pub(crate) fn compute_replace(
@@ -137,7 +136,7 @@ pub(crate) fn compute_replace(
             ReplaceTarget::Face(solids[found.body], found.face)
         }
     };
-    compute(doc, visible, id, &spec.picks, kernel, &|_, s, faces| {
+    compute(doc, visible, id, &spec.picks, kernel, &|s, faces| {
         let mut all: Vec<Id<Face>> = Vec::new();
         for f in faces {
             let chain = if spec.tangent_chain {
@@ -154,7 +153,6 @@ pub(crate) fn compute_replace(
         }
         replace_faces(s, &all, target, tol, cancel).map_err(kernel_error)
     })
-    .map(|(computed, _)| computed)
 }
 
 pub(crate) fn kernel_error(e: FaceOpError) -> FeatureError {
@@ -164,22 +162,19 @@ pub(crate) fn kernel_error(e: FaceOpError) -> FeatureError {
     }
 }
 
-/// Die Änderung der Flächen am Körper der Auswahl mit dieser Nummer.
-type Change<'a> = &'a dyn Fn(usize, &Solid, Vec<Id<Face>>) -> Result<Vec<Solid>, FeatureError>;
+/// Die Änderung der Flächen an einem Körper.
+type Change<'a> = &'a dyn Fn(&Solid, Vec<Id<Face>>) -> Result<Vec<Solid>, FeatureError>;
 
-/// Rechnet jede Auswahl für sich; dazu je Ergebniskörper die Nummer seiner Auswahl.
-pub(crate) fn compute(
+fn compute(
     doc: &Document,
     visible: &[BodyRef],
     id: FeatureId,
     picks: &[FacePick],
     kernel: &AnalyticKernel,
     change: Change<'_>,
-) -> Result<(Computed, Vec<usize>), FeatureError> {
-    let mut bodies = Vec::with_capacity(picks.len());
-    let mut sources: Vec<usize> = (0..picks.len()).collect();
-    let (mut extra, mut piece_keys) = (Vec::new(), Vec::new());
-    for (i, pick) in picks.iter().enumerate() {
+) -> Result<Computed, FeatureError> {
+    let (computed, _) = rebuild(doc, id, picks, |i| {
+        let pick = &picks[i];
         let s = visible_body(doc, visible, pick.body)?;
         let mut faces = Vec::with_capacity(pick.faces.len());
         for r in &pick.faces {
@@ -188,7 +183,24 @@ pub(crate) fn compute(
                 faces.push(face);
             }
         }
-        let pieces = change(i, s, faces)?;
+        change(s, faces)
+    })?;
+    Ok(computed)
+}
+
+/// Ordnet die neuen Körper (`change` liefert sie je Nummer der Auswahl) auf ihre Plätze; dazu je
+/// Ergebniskörper die Nummer seiner Auswahl.
+pub(crate) fn rebuild(
+    doc: &Document,
+    id: FeatureId,
+    picks: &[FacePick],
+    change: impl Fn(usize) -> Result<Vec<Solid>, FeatureError>,
+) -> Result<(Computed, Vec<usize>), FeatureError> {
+    let mut bodies = Vec::with_capacity(picks.len());
+    let mut sources: Vec<usize> = (0..picks.len()).collect();
+    let (mut extra, mut piece_keys) = (Vec::new(), Vec::new());
+    for (i, pick) in picks.iter().enumerate() {
+        let pieces = change(i)?;
         let owner = doc.body_key(pick.body);
         for (n, mut piece) in ordered(doc, pieces)?.into_iter().enumerate() {
             piece.assign_origin(id.0);

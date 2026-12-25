@@ -5780,8 +5780,8 @@ thread-error-length-value = The thread length must not be negative or larger tha
 thread-error-offset-value = The thread offset must not be negative or larger than the working range.
 thread-error-mixed = The selected faces do not go together. An external thread needs outer faces only, an internal thread needs hole walls only.
 thread-error-not-cylinder = Threads only work on cylindrical faces.
-thread-error-face = The face cannot be brought to the size of the thread; it would vanish completely.
-thread-error-smooth = This face runs smoothly into a neighboring face, for example as a fillet or at the end of a slot. Its diameter cannot be changed on its own.
+thread-error-face = The face cannot be brought to the size of the thread: It would vanish, or a selected face that adjoins it smoothly needs a different offset.
+thread-error-dims = The thread dimensions are invalid. Diameters and pitch must be greater than 0.
 hole-error-not-cut = The hole cannot be cut into any body. { $cause }
 hole-warning-missing = { $n ->
     [one] 1 hole is missing: its sketch point was deleted, or the body cannot be cut there, for example because the hole wall only touches a face tangentially.

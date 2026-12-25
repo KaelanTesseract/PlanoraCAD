@@ -2902,9 +2902,9 @@ impl AppState {
     }
 
     /// Wo der Marker beim Bearbeiten von `step` (Platz `idx`) steht: hinter dem Schritt, bei der
-    /// Schale, der versetzten und der ersetzten Fläche davor. Die gewählten Flächen sind im
-    /// Ergebnis weg oder woanders; nur am Körper davor sind sie zu sehen und zu wählen (wie
-    /// Fusion).
+    /// Schale, der versetzten und der ersetzten Fläche und beim Gewinde davor. Die gewählten
+    /// Flächen sind im Ergebnis weg oder woanders; nur am Körper davor sind sie zu sehen und zu
+    /// wählen (wie Fusion).
     fn edit_position(&self, step: FeatureId, idx: usize) -> usize {
         let kind = self.document.feature(step).map(|f| &f.kind);
         if matches!(

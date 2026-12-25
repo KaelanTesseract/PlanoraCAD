@@ -5,7 +5,8 @@ use planora_feature::thread_library::ThreadStandard;
 use planora_feature::*;
 use planora_i18n::t;
 use planora_kernel::{BoolOp, Curve, Face, Id, Solid, Surface};
-use planora_math::{DVec3, Tolerance};
+use planora_math::{DVec2, DVec3, Frame, Tolerance};
+use planora_sketch::Sketch;
 use std::f64::consts::PI;
 
 fn volume(s: &Solid) -> f64 {
@@ -534,34 +535,258 @@ fn zero_length_resizes_without_a_line() {
 }
 
 #[test]
-fn a_fillet_on_the_wall_is_refused() {
+fn broken_dimensions_are_refused() {
     let mut d = Document::new();
-    let q = block(&mut d, DVec3::new(60.0, 60.0, 40.0), DVec3::ZERO);
-    let s = d.body(q).unwrap();
-    let (edge, _) = s
-        .edges
-        .iter()
-        .find(|(_, e)| {
-            let (a, b) = (e.curve.point(e.t0), e.curve.point(e.t1));
-            a.truncate().length() < 1e-9 && b.truncate().length() < 1e-9
-        })
-        .unwrap();
-    let edges = vec![EdgeRef::from_edge(s, edge, &Tolerance::default()).unwrap()];
-    let kind = FeatureKind::Verrunden {
-        body: q,
-        edges,
-        art: BlendArt::Rundung { radius: 6.0 },
-        tangentenkette: true,
-    };
-    let r = add(&mut d, "Rundung", kind);
-    let kind = outer(&d, r, None);
-    assert_refused(&mut d, kind, "thread-error-smooth");
+    let b = bolt(&mut d, 10.0);
+    for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        for which in 0..3 {
+            let mut t = spec("M10x1.5", "6g", false);
+            let dims = &mut t.dims;
+            *[&mut dims.major, &mut dims.minor, &mut dims.pitch][which] = bad;
+            let kind = thread(vec![pick(&d, b, is_round)], t, false, None);
+            assert_refused(&mut d, kind, "thread-error-dims");
+        }
+    }
 }
 
-/// Eine Rundung an einer Längsnut des Bolzens (eckig oder rund) hängt am Bolzen, nicht umgekehrt:
-/// Das Gewinde geht, die Rundung behält ihren Radius. Die Rundung selbst trägt keins.
+/// Säule der Höhe `h` über einem Langloch-Umriss: gesamte Länge `length`, Breite `width`, Mitte
+/// `center`, Länge entlang x.
+fn stadium(d: &mut Document, length: f64, width: f64, h: f64, center: DVec2) -> BodyRef {
+    let mut sketch = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    let (half, r) = ((length - width) / 2.0, width / 2.0);
+    let mut point = |x: f64, y: f64| sketch.add_point(center.x + x, center.y + y).unwrap();
+    let (left, right) = (point(-half, 0.0), point(half, 0.0));
+    let (a, b) = (point(-half, -r), point(half, -r));
+    let (c, e) = (point(half, r), point(-half, r));
+    sketch.add_line(a, b).unwrap();
+    sketch.add_arc(right, b, c).unwrap();
+    sketch.add_line(c, e).unwrap();
+    sketch.add_arc(left, e, a).unwrap();
+    let kind = FeatureKind::Sketch(SketchFeature {
+        sketch,
+        plane: SketchPlane::Standard(StandardPlane::XY),
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    });
+    let sketch = d.add_feature("Skizze", kind).unwrap();
+    let kind = FeatureKind::Extrude {
+        sketch,
+        profiles: ProfileSel::Index(0),
+        height: h,
+        taper: 0.0,
+        options: None,
+    };
+    add(d, "Extrusion", kind)
+}
+
+/// Rundungen an den senkrechten Kanten eines Quaders 20×20×30 bei `corners` (Radius je Ecke).
+fn rounded(d: &mut Document, corners: &[(DVec2, f64)]) -> BodyRef {
+    let mut body = block(d, DVec3::new(20.0, 20.0, 30.0), DVec3::ZERO);
+    for (corner, radius) in corners {
+        let s = d.body(body).unwrap();
+        let near = |p: DVec3| p.truncate().distance(*corner) < 1e-9;
+        let (edge, _) = s
+            .edges
+            .iter()
+            .find(|(_, e)| near(e.curve.point(e.t0)) && near(e.curve.point(e.t1)))
+            .unwrap();
+        let edges = vec![EdgeRef::from_edge(s, edge, &Tolerance::default()).unwrap()];
+        let kind = FeatureKind::Verrunden {
+            body,
+            edges,
+            art: BlendArt::Rundung { radius: *radius },
+            tangentenkette: true,
+        };
+        body = add(d, "Rundung", kind);
+    }
+    body
+}
+
 #[test]
-fn a_rounded_groove_edge_does_not_block_the_bolt() {
+fn a_tangent_fillet_is_threaded() {
+    let mut d = Document::new();
+    let q = rounded(&mut d, &[(DVec2::ZERO, 5.0)]);
+    let kind = outer(&d, q, None);
+    let g = add(&mut d, "Gewinde", kind);
+    assert_diameters(d.body(g).unwrap(), &[9.850], 1e-3);
+    assert_volume(&d, g, 11754.010, 0.01);
+    assert_lines(&d, &[(0.0, 30.0)]);
+}
+
+/// Zwei Rundungen teilen sich eine Seite; jede bekommt genau das Maß, auch bei verschiedenen Radien.
+#[test]
+fn two_fillets_on_one_side_both_fit() {
+    for second in [5.0, 6.0] {
+        let mut d = Document::new();
+        let q = rounded(
+            &mut d,
+            &[(DVec2::ZERO, 5.0), (DVec2::new(20.0, 0.0), second)],
+        );
+        let kind = outer(&d, q, None);
+        let g = add(&mut d, "Gewinde", kind);
+        assert_diameters(d.body(g).unwrap(), &[9.850, 9.850], 1e-3);
+        assert_eq!(lines(&d).len(), 2, "R {second}");
+    }
+}
+
+#[test]
+fn slots_take_their_flats_along() {
+    for both in [false, true] {
+        let chosen = |f: &Face| is_round(f) && (both || f.surface.frame().origin.x > 20.0);
+        let mut d = Document::new();
+        let q = block(&mut d, DVec3::new(40.0, 30.0, 30.0), DVec3::ZERO);
+        let tool = stadium(&mut d, 25.0, 9.0, 30.0, DVec2::new(20.0, 15.0));
+        let q = combine(&mut d, q, tool, BoolOp::Difference);
+        let picks = vec![pick(&d, q, chosen)];
+        assert_eq!(picks[0].faces.len(), if both { 2 } else { 1 });
+        // Der Messwert gilt für Fusions auf 0,001 mm gerundetes Kernmaß; die Bibliothek rechnet mit
+        // 8,52619 (V 30194,561), siehe `hole.rs`.
+        let mut m10 = spec("M10x1.5", "6H", true);
+        assert!((m10.dims.minor - 8.526).abs() < 5e-4);
+        m10.dims.minor = 8.526;
+        let kind = thread(picks, m10, true, None);
+        let g = add(&mut d, "Gewinde", kind);
+        assert_diameters(d.body(g).unwrap(), &[8.526, 8.526], 1e-3);
+        assert_volume(&d, g, 30194.739, 0.01);
+        // Nur die gewählten Enden tragen eine Linie.
+        assert_eq!(lines(&d).len(), if both { 2 } else { 1 });
+
+        let mut d = Document::new();
+        let b = stadium(&mut d, 26.0, 10.0, 30.0, DVec2::new(20.0, 0.0));
+        let picks = vec![pick(&d, b, chosen)];
+        let kind = thread(picks, spec("M10x1.5", "6g", false), false, None);
+        let g = add(&mut d, "Gewinde", kind);
+        assert_diameters(d.body(g).unwrap(), &[9.850, 9.850], 1e-3);
+        assert_volume(&d, g, 7014.039, 0.01);
+        assert_eq!(lines(&d).len(), if both { 2 } else { 1 });
+    }
+}
+
+/// Bolzen aus zwei Stufen: unten Ø `low` von `z` bis `z + h`, darüber Ø `high`, `rest` lang.
+fn stepped(d: &mut Document, z: f64, (low, h): (f64, f64), (high, rest): (f64, f64)) -> BodyRef {
+    let a = cylinder(d, low, h, DVec3::new(0.0, 0.0, z));
+    let b = cylinder(d, high, rest, DVec3::new(0.0, 0.0, z + h));
+    combine(d, a, b, BoolOp::Union)
+}
+
+#[test]
+fn the_length_must_fit_every_picked_face() {
+    let mut d = Document::new();
+    let b = stepped(&mut d, 0.0, (12.0, 10.0), (10.0, 20.0));
+    let kind = outer(&d, b, part(ThreadEnd::Low, 15.0, 0.0));
+    assert_refused(&mut d, kind, "thread-error-length");
+    for (end, want) in [
+        (ThreadEnd::Low, (0.0, 5.0)),
+        (ThreadEnd::High, (25.0, 30.0)),
+    ] {
+        let mut d = Document::new();
+        let b = stepped(&mut d, 0.0, (12.0, 10.0), (10.0, 20.0));
+        let kind = outer(&d, b, part(end, 5.0, 0.0));
+        let g = add(&mut d, "Gewinde", kind);
+        assert_diameters(d.body(g).unwrap(), &[9.850], 1e-3);
+        assert_lines(&d, &[want]);
+    }
+}
+
+/// Verschmilzt die gewählte Stufe mit einer ungewählten, die schon passt, bleibt die Linie auf der
+/// gewählten.
+#[test]
+fn a_step_that_merges_keeps_its_own_range() {
+    let m = major("M10x1.5");
+    // Die gewählte Stufe liegt unten oder oben; z-Bereich der gewählten: unten −20..0, oben 0..20.
+    for below in [true, false] {
+        let part_of = |end, length| part(end, length, 0.0);
+        let z = if below { -20.0 } else { 0.0 };
+        for (range, want) in [
+            (None, Ok((z, z + 20.0))),
+            (part_of(ThreadEnd::High, 5.0), Ok((z + 15.0, z + 20.0))),
+            (part_of(ThreadEnd::Low, 5.0), Ok((z, z + 5.0))),
+            (part_of(ThreadEnd::Low, 20.0), Ok((z, z + 20.0))),
+            (part_of(ThreadEnd::Low, 30.0), Err("thread-error-length")),
+        ] {
+            let mut d = Document::new();
+            let b = if below {
+                stepped(&mut d, -20.0, (12.0, 20.0), (m, 30.0))
+            } else {
+                stepped(&mut d, -30.0, (m, 30.0), (12.0, 20.0))
+            };
+            let thick =
+                |f: &Face| matches!(f.surface, Surface::Cylinder { radius, .. } if radius > 5.5);
+            let picks = vec![pick(&d, b, thick)];
+            let kind = thread(picks, spec("M10x1.5", "6g", false), false, range);
+            match want {
+                Err(key) => assert_refused(&mut d, kind, key),
+                Ok(want) => {
+                    add(&mut d, "Gewinde", kind);
+                    assert_lines(&d, &[want]);
+                }
+            }
+        }
+    }
+}
+
+/// Zwei gewählte Stufen mit einer ungewählten dazwischen: Jede behält ihre eigene Linie.
+#[test]
+fn an_unpicked_step_between_stays_bare() {
+    let mut d = Document::new();
+    let m = major("M10x1.5");
+    let b = stepped(&mut d, 0.0, (12.0, 10.0), (m, 10.0));
+    let top = cylinder(&mut d, 12.0, 10.0, DVec3::new(0.0, 0.0, 20.0));
+    let b = combine(&mut d, b, top, BoolOp::Union);
+    let thick = |f: &Face| matches!(f.surface, Surface::Cylinder { radius, .. } if radius > 5.5);
+    let picks = vec![pick(&d, b, thick)];
+    let kind = thread(picks, spec("M10x1.5", "6g", false), false, None);
+    add(&mut d, "Gewinde", kind);
+    assert_lines(&d, &[(0.0, 10.0), (20.0, 30.0)]);
+}
+
+/// Zwei Gewindestücke werden später wieder ein Körper, auch wenn eins davon verschoben ist.
+#[test]
+fn rejoined_pieces_keep_both_lines() {
+    for shift in [DVec3::ZERO, DVec3::Z * 7.0, DVec3::X * 40.0] {
+        let mut d = Document::new();
+        let b = bolt(&mut d, 10.0);
+        let size = DVec3::new(40.0, 40.0, 5.0);
+        let tool = block(&mut d, size, DVec3::new(-20.0, -20.0, 10.0));
+        let cut = combine(&mut d, b, tool, BoolOp::Difference);
+        let kind = outer(&d, cut, None);
+        let g = add(&mut d, "Gewinde", kind).feature;
+        // Das längere obere Stück steht vorn.
+        let [mut top, bottom] = [0, 1].map(|index| BodyRef { feature: g, index });
+        assert_lines(&d, &[(0.0, 10.0), (15.0, 30.0)]);
+        if shift != DVec3::ZERO {
+            let kind = FeatureKind::Move {
+                body: top,
+                delta: shift,
+            };
+            top = add(&mut d, "Verschieben", kind);
+        }
+        let core = if shift.x == 0.0 {
+            cylinder(&mut d, 6.0, 5.0 + shift.z, DVec3::Z * 10.0)
+        } else {
+            let size = DVec3::new(shift.x, 4.0, 5.0);
+            block(&mut d, size, DVec3::new(0.0, -2.0, 10.0))
+        };
+        let one = combine(&mut d, bottom, core, BoolOp::Union);
+        let want = [(0.0, 10.0), (15.0 + shift.z, 30.0 + shift.z)];
+        assert_lines(&d, &want);
+        combine(&mut d, one, top, BoolOp::Union);
+        assert_eq!(d.visible_bodies().len(), 1);
+        assert_lines(&d, &want);
+        let mut x: Vec<f64> = cosmetic_threads(&d).iter().map(|t| t.origin.x).collect();
+        x.sort_by(f64::total_cmp);
+        assert!(
+            (x[0] - 0.0).abs() < 1e-9 && (x[1] - shift.x).abs() < 1e-9,
+            "{x:?}"
+        );
+    }
+}
+
+/// Eine Rundung an einer Längsnut des Bolzens (eckig oder rund) wandert mit dem Bolzen und behält
+/// ihren Radius. Trägt sie selbst das Gewinde, wandern Bolzen und Nut mit ihr.
+#[test]
+fn a_rounded_groove_edge_goes_both_ways() {
     for square in [true, false] {
         let mut d = Document::new();
         let b = bolt(&mut d, 20.0);
@@ -595,8 +820,16 @@ fn a_rounded_groove_edge_does_not_block_the_bolt() {
         let sized = |d: f64| move |f: &Face| matches!(f.surface, Surface::Cylinder { radius, .. } if (2.0 * radius - d).abs() < 1e-9);
         let m20 = spec("M20x2.5", "6g", false);
         let on = |p: FacePick, t: &ThreadSpec| thread(vec![p], t.clone(), false, None);
-        let kind = on(pick(&d, r, sized(2.0)), &spec("M2x0.4", "6g", false));
-        assert_refused(&mut d, kind, "thread-error-smooth");
+        let m2 = spec("M2x0.4", "6g", false);
+        let kind = on(pick(&d, r, sized(2.0)), &m2);
+        let small = add(&mut d, "Gewinde", kind);
+        let s = d.body(small).unwrap();
+        for want in [m2.dims.major, 18.0 + m2.dims.major] {
+            let n = faces(s, sized(want)).len();
+            assert_eq!(n, 1, "Ø {want}: {:?}", diameters(s));
+        }
+        assert_lines(&d, &[(0.0, 30.0)]);
+        d.set_suppressed(small.feature, true).unwrap();
         let kind = on(pick(&d, r, sized(20.0)), &m20);
         let g = add(&mut d, "Gewinde", kind);
         let s = d.body(g).unwrap();

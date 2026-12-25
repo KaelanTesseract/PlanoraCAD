@@ -1,8 +1,9 @@
 //! Kosmetische Gewinde (TP 11): die Angaben für die Schraubenlinie der Ansicht. Der Körper behält
 //! die glatte Wand.
 
+use planora_drawing::BodyKey;
 use planora_kernel::{Curve, Face, Solid, Surface};
-use planora_math::DVec3;
+use planora_math::{DVec3, Frame};
 use std::cell::OnceCell;
 use std::f64::consts::{PI, TAU};
 
@@ -97,9 +98,12 @@ fn wall_ranges<'a>(
     dir: DVec3,
     eps: f64,
 ) -> Vec<(f64, f64)> {
-    let mut all: Vec<(f64, f64)> = walls
-        .filter_map(|f| depth_range(s, std::iter::once(f), origin, dir))
-        .collect();
+    let all = walls.filter_map(|f| depth_range(s, std::iter::once(f), origin, dir));
+    joined_ranges(all.collect(), eps)
+}
+
+/// Fasst Bereiche zusammen, die sich berühren oder überdecken; aufsteigend.
+pub(crate) fn joined_ranges(mut all: Vec<(f64, f64)>, eps: f64) -> Vec<(f64, f64)> {
     all.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut out: Vec<(f64, f64)> = Vec::with_capacity(all.len());
     for (lo, hi) in all {
@@ -233,31 +237,42 @@ fn face_threads(
             index: m.body,
         })
     };
-    for r in visible {
+    let keys: Vec<BodyKey> = visible.iter().map(|r| doc.body_key(*r)).collect();
+    for (r, key) in visible.iter().zip(&keys) {
         let Some(s) = doc.body(*r) else { continue };
-        let key = doc.body_key(*r);
         for m in marks {
-            // Tragen mehrere Körper des Schritts dieselbe Marke, gilt nur der eigene Bereich.
-            let foreign = |m: &ThreadMark| {
-                home(m) != key && marks.iter().any(|o| o.tag == m.tag && home(o) == key)
-            };
-            let mut walls = s
-                .faces_with_tag(&m.tag)
-                .into_iter()
-                .map(|w| &s.faces[w])
-                .filter(|w| {
-                    Cylinder::of(w).is_some_and(|c| {
-                        c.internal == t.internal && (c.radius - t.radius()).abs() <= eps
-                    })
-                })
-                .peekable();
-            let Some(frame) = walls.peek().map(|w| *w.surface.frame()) else {
-                continue;
-            };
-            if foreign(m) {
+            // Tragen mehrere noch getrennte Körper des Schritts dieselbe Marke, gilt nur der eigene
+            // Bereich. Ist der andere hier aufgegangen, zählen beide.
+            let theirs = home(m);
+            if theirs != *key
+                && keys.contains(&theirs)
+                && marks.iter().any(|o| o.tag == m.tag && home(o) == *key)
+            {
                 continue;
             }
-            for (lo, hi) in wall_ranges(s, walls, frame.origin, frame.z, eps) {
+            // Je Rahmen eine Wand: Stücke derselben Fläche können inzwischen verschoben sein.
+            let mut walls: Vec<(Frame, Vec<&Face>)> = Vec::new();
+            for w in s.faces_with_tag(&m.tag) {
+                let face = &s.faces[w];
+                let Some(c) = Cylinder::of(face)
+                    .filter(|c| c.internal == t.internal && (c.radius - t.radius()).abs() <= eps)
+                else {
+                    continue;
+                };
+                let same = |f: &Frame| {
+                    f.origin.distance(c.frame.origin) <= eps && f.z.distance(c.frame.z) <= 1e-9
+                };
+                match walls.iter_mut().find(|(f, _)| same(f)) {
+                    Some((_, list)) => list.push(face),
+                    None => walls.push((c.frame, vec![face])),
+                }
+            }
+            let ranges = walls.into_iter().flat_map(|(frame, faces)| {
+                wall_ranges(s, faces.into_iter(), frame.origin, frame.z, eps)
+                    .into_iter()
+                    .map(move |range| (frame, range))
+            });
+            for (frame, (lo, hi)) in ranges {
                 let (start, end) = (m.start.max(lo), m.end.min(hi));
                 let new = CosmeticThread {
                     feature: id,

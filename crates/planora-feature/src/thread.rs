@@ -1,17 +1,16 @@
 //! Schritt „Gewinde“ an zylindrischen Flächen (TP 11 Etappe 2, Entwurf §3 und §8): Er bringt jede
 //! gewählte Fläche ganz auf das Maß des Gewindes und merkt sich, wo die Linie der Ansicht liegt
-//! ([`crate::cosmetic_threads`]). Fasen und Rundungen am Rand wandern mit.
+//! ([`crate::cosmetic_threads`]). Fasen und Rundungen am Rand wandern mit, ebenso Flächen, die glatt
+//! anschließen (Langloch, Rundung zwischen zwei Seiten).
 
 use planora_i18n::tr;
-use planora_kernel::blend::chain::CHAIN_ANGLE;
-use planora_kernel::blend::topo::outward_normal;
 use planora_kernel::face_ops::{FaceChange, FaceEdit, edit_faces};
-use planora_kernel::{AnalyticKernel, Curve, Edge, Face, FaceTag, Id, Solid, Surface};
+use planora_kernel::{AnalyticKernel, Face, FaceTag, Id, Solid, Surface};
 use planora_math::{DVec3, Frame, Tolerance};
 use std::sync::atomic::AtomicBool;
 
 use crate::compute::{Computed, visible_body};
-use crate::cosmetic_thread::depth_range;
+use crate::cosmetic_thread::{depth_range, joined_ranges};
 use crate::error::FeatureError;
 use crate::face_edit::{self, FacePick, check_picks, kernel_error};
 use crate::hole::ThreadSpec;
@@ -98,16 +97,27 @@ impl Cylinder {
         }
     }
 
+    fn parallel(&self, other: &Cylinder, tol: &Tolerance) -> bool {
+        self.frame.z.cross(other.frame.z).length() <= tol.angular
+    }
+
     fn same_axis(&self, other: &Cylinder, tol: &Tolerance) -> bool {
         let (a, b) = (&self.frame, &other.frame);
-        a.z.cross(b.z).length() <= tol.angular.max(1e-9)
-            && (b.origin - a.origin).cross(a.z).length() <= tol.linear
+        self.parallel(other, tol) && (b.origin - a.origin).cross(a.z).length() <= tol.linear
     }
 }
 
 impl ThreadFeature {
     pub(crate) fn check(&self) -> Result<(), FeatureError> {
         check_picks(&self.picks)?;
+        // Die Maße stehen im Dokument und können aus einer fremden Datei kommen.
+        let d = &self.thread.dims;
+        if ![d.major, d.minor, d.pitch]
+            .iter()
+            .all(|v| v.is_finite() && *v > 0.0)
+        {
+            return Err(FeatureError::InvalidInput(tr!("thread-error-dims")));
+        }
         let Some(p) = &self.part else {
             return Ok(());
         };
@@ -131,18 +141,17 @@ impl ThreadFeature {
         }) / 2.0
     }
 
-    /// Bereich der Linie auf einer Fläche von `lo` bis `hi`.
-    fn range(&self, lo: f64, hi: f64, eps: f64) -> Result<(f64, f64), FeatureError> {
+    /// Bereich der Linie auf einer Wand von `lo` bis `hi`. `up`: Die Tiefen zählen in dieselbe
+    /// Richtung wie die z-Achse der Fläche vor dem Schritt.
+    fn range(&self, lo: f64, hi: f64, up: bool) -> (f64, f64) {
         let Some(p) = &self.part else {
-            return Ok((lo, hi));
+            return (lo, hi);
         };
-        if p.offset + p.length > hi - lo + eps {
-            return Err(FeatureError::InvalidInput(tr!("thread-error-length")));
+        if (p.end == ThreadEnd::Low) == up {
+            (lo + p.offset, lo + p.offset + p.length)
+        } else {
+            (hi - p.offset - p.length, hi - p.offset)
         }
-        Ok(match p.end {
-            ThreadEnd::Low => (lo + p.offset, lo + p.offset + p.length),
-            ThreadEnd::High => (hi - p.offset - p.length, hi - p.offset),
-        })
     }
 }
 
@@ -150,66 +159,52 @@ impl ThreadFeature {
 struct Picked {
     face: Id<Face>,
     wall: Cylinder,
-    /// Zylinder um andere Achsen, die längs einer Mantellinie glatt anschließen.
-    beside: Vec<Id<Face>>,
+    /// Tiefen ihrer Enden im eigenen Rahmen.
+    lo: f64,
+    hi: f64,
 }
 
-/// Flächen, die längs einer Mantellinie glatt an den Zylinder `face` anschließen. Runde Kanten
-/// (Verrundung am Rand, nächstes Stück derselben Wand) zählen nicht.
-fn beside(s: &Solid, face: Id<Face>) -> Vec<Id<Face>> {
-    let edges = |f: &Face| -> Vec<Id<Edge>> {
-        let loops = std::iter::once(&f.outer).chain(&f.inner);
-        loops
-            .flat_map(|l| &l.half_edges)
-            .map(|he| he.edge)
-            .collect()
-    };
-    let lines: Vec<Id<Edge>> = edges(&s.faces[face])
-        .into_iter()
-        .filter(|e| matches!(s.edges[*e].curve, Curve::Line { .. }))
-        .collect();
-    if lines.is_empty() {
-        return Vec::new();
+impl Picked {
+    /// Tiefenbereich von Flächen aus `s` im Rahmen dieser Fläche.
+    fn depths<'a>(&self, s: &Solid, faces: impl Iterator<Item = &'a Face>) -> Option<(f64, f64)> {
+        depth_range(s, faces, self.wall.frame.origin, self.wall.frame.z)
     }
-    let smooth = |e: &Id<Edge>, g: &Face| {
-        let edge = &s.edges[*e];
-        let p = edge.curve.point((edge.t0 + edge.t1) / 2.0);
-        let dot = outward_normal(&s.faces[face], p).dot(outward_normal(g, p));
-        dot >= CHAIN_ANGLE.cos()
-    };
-    s.faces
-        .iter()
-        .filter(|(id, g)| *id != face && edges(g).iter().any(|e| lines.contains(e) && smooth(e, g)))
-        .map(|(id, _)| id)
-        .collect()
 }
 
-fn picked(s: &Solid, pick: &FacePick, tol: &Tolerance) -> Result<Vec<Picked>, FeatureError> {
+/// Die gewählten Flächen von `s`; Länge und Versatz müssen auf jede von ihnen passen.
+fn picked(
+    s: &Solid,
+    pick: &FacePick,
+    spec: &ThreadFeature,
+    tol: &Tolerance,
+) -> Result<Vec<Picked>, FeatureError> {
     let mut out: Vec<Picked> = Vec::with_capacity(pick.faces.len());
     for r in &pick.faces {
         let face = find_face(&[s], r, tol)?.face;
         if out.iter().any(|p| p.face == face) {
             continue;
         }
-        let wall = Cylinder::of(&s.faces[face])
-            .ok_or_else(|| FeatureError::InvalidInput(tr!("thread-error-not-cylinder")))?;
-        let mut beside = beside(s, face);
-        // Eine Ebene daneben ginge beim Versetzen mit: eine Rundung oder das Ende eines Langlochs.
-        if beside
-            .iter()
-            .any(|g| matches!(s.faces[*g].surface, Surface::Plane { .. }))
-        {
-            return Err(FeatureError::InvalidInput(tr!("thread-error-smooth")));
+        let f = &s.faces[face];
+        let not_cylinder = || FeatureError::InvalidInput(tr!("thread-error-not-cylinder"));
+        let wall = Cylinder::of(f).ok_or_else(not_cylinder)?;
+        let (o, z) = (wall.frame.origin, wall.frame.z);
+        let (lo, hi) = depth_range(s, std::iter::once(f), o, z).ok_or_else(not_cylinder)?;
+        if wall.internal != spec.internal {
+            return Err(FeatureError::InvalidInput(tr!("thread-error-mixed")));
         }
-        beside.retain(|g| Cylinder::of(&s.faces[*g]).is_some_and(|c| !c.same_axis(&wall, tol)));
-        out.push(Picked { face, wall, beside });
+        let too_long = |p: &ThreadPart| p.offset + p.length > hi - lo + tol.linear;
+        if spec.part.as_ref().is_some_and(too_long) {
+            return Err(FeatureError::InvalidInput(tr!("thread-error-length")));
+        }
+        out.push(Picked { face, wall, lo, hi });
     }
     Ok(out)
 }
 
 /// Die Flächen von `after`, die aus `p` von `before` geworden sind und jetzt den Radius `radius`
-/// haben: gleiche Marke, gleiche Achse, gleiche Seite. Tragen in `before` mehrere Flächen Marke und
-/// Achse (eine Wand in Stücken), entscheidet der nächste Prüfpunkt.
+/// haben: gleiche Marke, gleiche Seite, parallele Achse. Die Achse selbst darf gewandert sein: Eine
+/// Rundung folgt ihren Seiten. Tragen in `before` mehrere Flächen die Marke (eine Wand in Stücken),
+/// entscheidet der nächste Prüfpunkt.
 fn follow(
     before: &Solid,
     p: &Picked,
@@ -220,16 +215,16 @@ fn follow(
     let Some(tag) = &before.faces[p.face].tag else {
         return Vec::new();
     };
-    let on_axis = |s: &Solid| -> Vec<(Id<Face>, f64)> {
+    let alike = |s: &Solid| -> Vec<(Id<Face>, f64)> {
         s.faces_with_tag(tag)
             .into_iter()
             .filter_map(|id| Cylinder::of(&s.faces[id]).map(|c| (id, c)))
-            .filter(|(_, c)| c.internal == p.wall.internal && c.same_axis(&p.wall, tol))
+            .filter(|(_, c)| c.internal == p.wall.internal && c.parallel(&p.wall, tol))
             .map(|(id, c)| (id, c.radius))
             .collect()
     };
-    let twins = on_axis(before);
-    let mut found: Vec<Id<Face>> = on_axis(after)
+    let twins = alike(before);
+    let mut found: Vec<Id<Face>> = alike(after)
         .into_iter()
         .filter(|(_, r)| (r - radius).abs() <= tol.linear)
         .map(|(id, _)| id)
@@ -253,37 +248,9 @@ fn follow(
     found
 }
 
-/// Hat eine glatt anschließende Rundung neben `p` in `pieces` ihren Radius geändert? Dann ist sie
-/// mitgewandert, weil `p` selbst die Rundung ist oder beide eine Kette bilden.
-fn drags(before: &Solid, p: &Picked, pieces: &[Solid], tol: &Tolerance) -> bool {
-    p.beside.iter().any(|g| {
-        let face = &before.faces[*g];
-        let (Some(old), Some(tag)) = (Cylinder::of(face), &face.tag) else {
-            return false;
-        };
-        let mut now = pieces
-            .iter()
-            .flat_map(|s| s.faces_with_tag(tag).into_iter().map(|f| &s.faces[f]))
-            .filter_map(Cylinder::of)
-            .peekable();
-        now.peek().is_some() && now.all(|c| (c.radius - old.radius).abs() > tol.linear)
-    })
-}
-
 /// Wird der Zylinder `p` gleich dick wie sein Nachbar auf derselben Achse, verschmelzen beide zu
 /// einer Fläche mit nur einer Marke. Liefert sie, wo sie den alten Bereich von `p` überdeckt.
-fn merged(
-    before: &Solid,
-    p: &Picked,
-    after: &Solid,
-    radius: f64,
-    tol: &Tolerance,
-) -> Vec<Id<Face>> {
-    let (o, z) = (p.wall.frame.origin, p.wall.frame.z);
-    let range = |s: &Solid, f: &Face| depth_range(s, std::iter::once(f), o, z);
-    let Some((lo, hi)) = range(before, &before.faces[p.face]) else {
-        return Vec::new();
-    };
+fn merged(p: &Picked, after: &Solid, radius: f64, tol: &Tolerance) -> Vec<Id<Face>> {
     after
         .faces
         .iter()
@@ -292,7 +259,9 @@ fn merged(
                 c.internal == p.wall.internal
                     && (c.radius - radius).abs() <= tol.linear
                     && c.same_axis(&p.wall, tol)
-            }) && range(after, f).is_some_and(|(a, b)| b.min(hi) - a.max(lo) > tol.linear)
+            }) && p
+                .depths(after, std::iter::once(*f))
+                .is_some_and(|(a, b)| b.min(p.hi) - a.max(p.lo) > tol.linear)
         })
         .map(|(id, _)| id)
         .collect()
@@ -353,6 +322,117 @@ fn resize(
     Ok(pieces)
 }
 
+/// Bereich der gewählten Fläche `p` auf den Flächen `faces` von `after`, im Rahmen von `p`. Ihre
+/// Enden folgen dem Ergebnis (an einem schrägen Ende oder Kegel rückt der Rand mit dem Radius); wo
+/// sie mit einem Nachbarn auf derselben Achse verschmolzen ist, bleibt ihr altes Ende.
+fn own_range(
+    before: &Solid,
+    p: &Picked,
+    after: &Solid,
+    faces: &[Id<Face>],
+    tol: &Tolerance,
+) -> Option<(f64, f64)> {
+    let eps = tol.linear;
+    let (mut lo, mut hi) = p.depths(after, faces.iter().map(|f| &after.faces[*f]))?;
+    let (all_lo, all_hi) = (lo, hi);
+    for (id, f) in before.faces.iter() {
+        let neighbour = Cylinder::of(f)
+            .is_some_and(|c| c.internal == p.wall.internal && c.same_axis(&p.wall, tol));
+        if id == p.face || !neighbour {
+            continue;
+        }
+        let Some((a, b)) = p.depths(before, std::iter::once(f)) else {
+            continue;
+        };
+        if a >= p.hi - eps && all_hi > a + eps {
+            hi = p.hi;
+        }
+        if b <= p.lo + eps && all_lo < b - eps {
+            lo = p.lo;
+        }
+    }
+    Some((lo, hi))
+}
+
+/// Gewählte Flächen, die im Ergebnis zusammen eine Wand sind.
+struct Wall {
+    faces: Vec<Id<Face>>,
+    tag: FaceTag,
+    frame: Frame,
+    /// Zeigt `frame.z` wie die z-Achse der ersten gewählten Fläche?
+    up: bool,
+    /// Ihre Bereiche im Rahmen `frame`.
+    ranges: Vec<(f64, f64)>,
+}
+
+/// Die Gewindestücke der Flächen `picks` von `before` am Ergebniskörper `after`. `found[i]` wird
+/// gesetzt, wenn `picks[i]` dort liegt.
+fn marks(
+    spec: &ThreadFeature,
+    before: &Solid,
+    picks: &[Picked],
+    (body, after): (usize, &Solid),
+    tol: &Tolerance,
+    found: &mut [bool],
+) -> Vec<ThreadMark> {
+    let radius = spec.radius();
+    let mut walls: Vec<Wall> = Vec::new();
+    for (p, found) in picks.iter().zip(found) {
+        let mut faces = follow(before, p, after, radius, tol);
+        if faces.is_empty() {
+            faces = merged(p, after, radius, tol);
+        }
+        let Some((a, b)) = own_range(before, p, after, &faces, tol) else {
+            continue;
+        };
+        *found = true;
+        let at = walls
+            .iter()
+            .position(|w| w.faces.iter().any(|f| faces.contains(f)));
+        let i = match at {
+            Some(i) => i,
+            None => {
+                let first = &after.faces[faces[0]];
+                let Some(tag) = first.tag.clone() else {
+                    continue;
+                };
+                let frame = *first.surface.frame();
+                walls.push(Wall {
+                    faces: Vec::new(),
+                    tag,
+                    frame,
+                    up: frame.z.dot(p.wall.frame.z) > 0.0,
+                    ranges: Vec::new(),
+                });
+                walls.len() - 1
+            }
+        };
+        let w = &mut walls[i];
+        w.faces.extend(faces);
+        let own = &p.wall.frame;
+        let depth = |x: f64| (own.origin + own.z * x - w.frame.origin).dot(w.frame.z);
+        let (a, b) = (depth(a), depth(b));
+        w.ranges.push((a.min(b), a.max(b)));
+    }
+    walls
+        .into_iter()
+        .flat_map(|w| {
+            // Aneinanderstoßende gewählte Stufen tragen ein gemeinsames Gewinde.
+            joined_ranges(w.ranges, tol.linear)
+                .into_iter()
+                .map(move |(lo, hi)| {
+                    let (start, end) = spec.range(lo, hi, w.up);
+                    ThreadMark {
+                        body,
+                        tag: w.tag.clone(),
+                        start,
+                        end,
+                    }
+                })
+        })
+        .collect()
+}
+
 pub(crate) fn compute(
     doc: &Document,
     visible: &[BodyRef],
@@ -362,59 +442,26 @@ pub(crate) fn compute(
     cancel: Option<&AtomicBool>,
 ) -> Result<Computed, FeatureError> {
     let tol = &kernel.tolerance;
-    let radius = spec.radius();
+    // Erst alle Flächen prüfen, dann rechnen.
     let mut before: Vec<(&Solid, Vec<Picked>)> = Vec::with_capacity(spec.picks.len());
     for pick in &spec.picks {
         let s = visible_body(doc, visible, pick.body)?;
-        before.push((s, picked(s, pick, tol)?));
+        before.push((s, picked(s, pick, spec, tol)?));
     }
-    // Erst alle Flächen prüfen: Gemischte Seiten sollen nicht als Kernelfehler enden.
-    let mut walls = before.iter().flat_map(|(_, picks)| picks);
-    if walls.any(|p| p.wall.internal != spec.internal) {
-        return Err(FeatureError::InvalidInput(tr!("thread-error-mixed")));
-    }
-    let (mut computed, sources) =
-        face_edit::compute(doc, visible, id, &spec.picks, kernel, &|i, s, _| {
-            let picks = &before[i].1;
-            let pieces = resize(s, picks, radius, tol, cancel)?;
-            if picks.iter().any(|p| drags(s, p, &pieces, tol)) {
-                return Err(FeatureError::InvalidInput(tr!("thread-error-smooth")));
-            }
-            Ok(pieces)
-        })?;
+    let (mut computed, sources) = face_edit::rebuild(doc, id, &spec.picks, |i| {
+        let (s, picks) = &before[i];
+        resize(s, picks, spec.radius(), tol, cancel)
+    })?;
     for (i, (s, picks)) in before.iter().enumerate() {
-        for p in picks {
-            let marks = computed.threads.len();
-            for (body, piece) in computed.bodies.iter().enumerate() {
-                if sources[body] != i {
-                    continue;
-                }
-                let mut faces = follow(s, p, piece, radius, tol);
-                if faces.is_empty() {
-                    faces = merged(s, p, piece, radius, tol);
-                }
-                let Some(first) = faces.first().map(|f| &piece.faces[*f]) else {
-                    continue;
-                };
-                let (Some(wall), Some(tag)) = (Cylinder::of(first), first.tag.clone()) else {
-                    continue;
-                };
-                let (o, z) = (wall.frame.origin, wall.frame.z);
-                let on = faces.iter().map(|f| &piece.faces[*f]);
-                let Some((lo, hi)) = depth_range(piece, on, o, z) else {
-                    continue;
-                };
-                let (start, end) = spec.range(lo, hi, tol.linear)?;
-                computed.threads.push(ThreadMark {
-                    body,
-                    tag,
-                    start,
-                    end,
-                });
+        let mut found = vec![false; picks.len()];
+        for (body, piece) in computed.bodies.iter().enumerate() {
+            if sources[body] == i {
+                let new = marks(spec, s, picks, (body, piece), tol, &mut found);
+                computed.threads.extend(new);
             }
-            if computed.threads.len() == marks {
-                return Err(FeatureError::InvalidInput(tr!("thread-error-face")));
-            }
+        }
+        if found.contains(&false) {
+            return Err(FeatureError::InvalidInput(tr!("thread-error-face")));
         }
     }
     Ok(computed)
