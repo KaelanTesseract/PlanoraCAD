@@ -379,6 +379,7 @@ impl ThreadChoice {
             self.standard,
             &self.designation,
             &self.class,
+            true,
             self.right_handed,
         )
         .map_err(|e| Msg::Raw(e.to_string()))

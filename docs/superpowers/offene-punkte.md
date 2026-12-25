@@ -5221,6 +5221,15 @@ im Rad an derselben Stelle und nicht in der Liste darunter.
 **Nicht verglichen:** „Bohrung“ im Kontextmenü der Skizze im Baum, Start im Zylinder, Berührung von
 innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „Alle Arbeitselemente“.
 
+### Grenzen des Gewindes an Flächen
+
+- **Glatt anschließende Nachbarn:** Rundungsflächen und die halben Zylinder eines Langlochs tragen kein
+  Gewinde, der Schritt meldet einen Fehler. „Fläche versetzen“ nähme dort die Nachbarflächen mit. Für das
+  Langloch ist in Fusion nicht gemessen, ob es geht.
+- **Gestufter Bolzen:** Bekommen zwei benachbarte Stufen dasselbe Maß, verschmelzen sie zu einer Fläche.
+  Das Gewinde läuft dann über beide, und eine Teillänge zählt ab dem Ende der gemeinsamen Fläche. Wo
+  Fusion die Teillänge dort beginnt, ist nicht gemessen.
+
 ### Grenzen der Bohrung
 
 - **Ziele von „Bis“:** Torus- und Freiformflächen gehen nicht.

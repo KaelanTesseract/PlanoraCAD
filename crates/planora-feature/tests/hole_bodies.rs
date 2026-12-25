@@ -410,7 +410,7 @@ fn deleted_and_tangential_points_are_summed() {
 
 fn m10(range: Option<(f64, f64)>) -> HoleTap {
     HoleTap::Tapped {
-        thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", false)
+        thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true, false)
             .unwrap(),
         range: range.map(|(length, offset)| ThreadRange { length, offset }),
     }
@@ -713,7 +713,7 @@ fn a_cosmetic_thread_lies_on_the_wall_of_the_hole() {
     let [t] = cosmetic_threads(&d)[..] else {
         panic!("ein Gewinde erwartet");
     };
-    let dims = ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", false)
+    let dims = ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true, false)
         .unwrap()
         .dims;
     assert_eq!((t.feature, t.body), (id, erster(id)));

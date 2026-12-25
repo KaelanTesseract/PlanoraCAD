@@ -94,7 +94,8 @@ fn keys(h: &HoleFeature) -> Vec<FieldKey> {
 
 fn gewinde(range: Option<ThreadRange>) -> HoleTap {
     HoleTap::Tapped {
-        thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true).unwrap(),
+        thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true, true)
+            .unwrap(),
         range,
     }
 }

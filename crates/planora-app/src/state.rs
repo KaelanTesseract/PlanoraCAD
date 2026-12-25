@@ -2910,7 +2910,10 @@ impl AppState {
         if matches!(
             kind,
             Some(
-                FeatureKind::Shell(_) | FeatureKind::OffsetFaces(_) | FeatureKind::ReplaceFaces(_)
+                FeatureKind::Shell(_)
+                    | FeatureKind::OffsetFaces(_)
+                    | FeatureKind::ReplaceFaces(_)
+                    | FeatureKind::Thread(_)
             )
         ) {
             idx
@@ -9408,6 +9411,7 @@ fn carried_bodies(kind: &FeatureKind) -> Vec<BodyRef> {
         | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
             picks.iter().map(|p| p.body).collect()
         }
+        FeatureKind::Thread(t) => t.picks.iter().map(|p| p.body).collect(),
         _ => Vec::new(),
     }
 }

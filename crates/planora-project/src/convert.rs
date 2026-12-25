@@ -2438,6 +2438,10 @@ fn kind_to(
                 .map(|o| Box::new(options_to(o))),
         },
         FeatureKind::Hole(h) => KindDto::Bohrung(Box::new(hole_to(h))),
+        // Das Dateiformat kennt den Schritt noch nicht: lieber nicht speichern als ihn verlieren.
+        FeatureKind::Thread(_) => {
+            return Err(ProjectError::Invalid(tr!("proj-thread-not-storable")));
+        }
         FeatureKind::Revolve {
             sketch,
             axis,

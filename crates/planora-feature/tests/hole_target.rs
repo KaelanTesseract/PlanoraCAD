@@ -634,7 +634,7 @@ fn a_thread_ends_at_the_shallowest_point_of_the_floor() {
     let target = schraege(&mut d);
     let mut h = oben(&mut d, q, (30.0, 30.0), 8.0, target);
     let thread =
-        ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true).unwrap();
+        ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true, true).unwrap();
     let depth = 35.0 - thread.dims.minor / 4.0;
     let tapped = |range| HoleTap::Tapped {
         thread: thread.clone(),

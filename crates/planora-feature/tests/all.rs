@@ -200,6 +200,8 @@ mod step_bodies;
 mod surface_project;
 #[path = "text_refs.rs"]
 mod text_refs;
+#[path = "thread_feature.rs"]
+mod thread_feature;
 #[path = "thread_library.rs"]
 mod thread_library;
 #[path = "timeline.rs"]

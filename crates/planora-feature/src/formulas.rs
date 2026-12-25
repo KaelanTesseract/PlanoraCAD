@@ -222,6 +222,10 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
         },
         FeatureKind::OffsetFaces(_) => vec![Abstand],
         FeatureKind::ReplaceFaces(_) => Vec::new(),
+        FeatureKind::Thread(t) => match t.part {
+            Some(_) => vec![GewindeLaenge, GewindeVersatz],
+            None => Vec::new(),
+        },
         // Nur die Dicken, die in dieser Richtung gelten (wie im Fenster).
         FeatureKind::Shell(s) => {
             let mut keys = Vec::new();
@@ -452,6 +456,11 @@ macro_rules! field_table {
                 Abstand => Some($($r)+ s.distance),
                 _ => None,
             },
+            FeatureKind::Thread(t) => match ($($r)+ t.part, $key) {
+                (Some(p), GewindeLaenge) => Some($($r)+ p.length),
+                (Some(p), GewindeVersatz) => Some($($r)+ p.offset),
+                _ => None,
+            },
             FeatureKind::Shell(s) => match $key {
                 InnereDicke => Some($($r)+ s.inside),
                 AeussereDicke => Some($($r)+ s.outside),
@@ -626,6 +635,7 @@ fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Opt
     // Grenzen (Skizzen 6, wie Fusion); die Bereichsprüfung macht die Berechnung.
     // Drehen: Winkel mit Vorzeichen bis ±360° (die Berechnung prüft den Bereich).
     // Fläche versetzen: negativ = in den Körper hinein; 0 weist die Berechnung ab.
+    // Gewinde: Länge und Versatz dürfen 0 sein; negative Werte weist die Berechnung ab.
     // Punkt entlang Pfad: wie die Ebene entlang Pfad (auch vor dem Anfang, gerade verlängert).
     if matches!(
         kind,
@@ -634,6 +644,7 @@ fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Opt
             | FeatureKind::Ucs(_)
             | FeatureKind::Revolve { .. }
             | FeatureKind::OffsetFaces(_)
+            | FeatureKind::Thread(_)
     ) {
         return None;
     }

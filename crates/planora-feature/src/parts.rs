@@ -47,6 +47,7 @@ impl Document {
                     | FeatureKind::Hole(_)
                     | FeatureKind::Shell(_)
                     | FeatureKind::OffsetFaces(_)
+                    | FeatureKind::Thread(_)
                     | FeatureKind::ReplaceFaces(_),
                 ) => match self.owner_of(r) {
                     Some(crate::combine::Owner::Participant(p)) => r = p,
@@ -91,6 +92,7 @@ impl Document {
                     | FeatureKind::Hole(_)
                     | FeatureKind::Shell(_)
                     | FeatureKind::OffsetFaces(_)
+                    | FeatureKind::Thread(_)
                     | FeatureKind::ReplaceFaces(_),
                 ) => match self.owner_of(r) {
                     Some(crate::combine::Owner::Participant(p)) => r = p,

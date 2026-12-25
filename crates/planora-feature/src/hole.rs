@@ -101,20 +101,22 @@ pub struct ThreadSpec {
 }
 
 impl ThreadSpec {
-    /// Innengewinde aus der Bibliothek; `InvalidInput`, wenn sie Bezeichnung oder Klasse nicht kennt.
+    /// Innen- oder Außengewinde aus der Bibliothek; `InvalidInput`, wenn sie Bezeichnung oder Klasse nicht kennt.
     pub fn from_library(
         standard: ThreadStandard,
         designation: &str,
         class: &str,
+        internal: bool,
         right_handed: bool,
     ) -> Result<ThreadSpec, FeatureError> {
-        let dims = thread_library::dims(standard, designation, class, true).ok_or_else(|| {
-            FeatureError::InvalidInput(tr!(
-                "hole-error-thread-unknown",
-                designation = designation,
-                class = class
-            ))
-        })?;
+        let dims =
+            thread_library::dims(standard, designation, class, internal).ok_or_else(|| {
+                FeatureError::InvalidInput(tr!(
+                    "hole-error-thread-unknown",
+                    designation = designation,
+                    class = class
+                ))
+            })?;
         Ok(ThreadSpec {
             standard,
             designation: designation.to_string(),

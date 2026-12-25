@@ -690,6 +690,8 @@ pub enum FeatureKind {
     PluginBody(Box<crate::plugin_bodies::PluginBody>),
     /// Bohrung (TP 11): zieht je Punkt einen Drehkörper von den beteiligten Körpern ab.
     Hole(Box<crate::hole::HoleFeature>),
+    /// Gewinde an zylindrischen Flächen (TP 11).
+    Thread(Box<crate::thread::ThreadFeature>),
 }
 
 impl FeatureKind {
@@ -718,6 +720,7 @@ impl FeatureKind {
             FeatureKind::Canvas(_) => tr!("feature-label-canvas"),
             FeatureKind::PluginBody(_) => tr!("feature-label-plugin-body"),
             FeatureKind::Hole(_) => tr!("feature-label-hole"),
+            FeatureKind::Thread(_) => tr!("feature-label-thread"),
         }
     }
 
@@ -781,6 +784,7 @@ impl FeatureKind {
             }
             FeatureKind::Shell(s) => s.dependencies(),
             FeatureKind::OffsetFaces(s) => crate::face_edit::pick_dependencies(&s.picks),
+            FeatureKind::Thread(t) => crate::face_edit::pick_dependencies(&t.picks),
             FeatureKind::ReplaceFaces(s) => s.dependencies(),
             FeatureKind::Plane(p) => p.dependencies(),
             FeatureKind::Axis(a) => a.dependencies(),
@@ -840,6 +844,7 @@ impl FeatureKind {
             FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![*body],
             FeatureKind::Shell(s) => s.bodies(),
             FeatureKind::OffsetFaces(s) => crate::face_edit::pick_bodies(&s.picks),
+            FeatureKind::Thread(t) => crate::face_edit::pick_bodies(&t.picks),
             FeatureKind::ReplaceFaces(s) => crate::face_edit::pick_bodies(&s.picks),
             FeatureKind::Sketch(_)
             | FeatureKind::Box { .. }
@@ -866,7 +871,10 @@ impl FeatureKind {
     pub fn combines_bodies(&self) -> bool {
         matches!(
             self,
-            FeatureKind::Shell(_) | FeatureKind::OffsetFaces(_) | FeatureKind::ReplaceFaces(_)
+            FeatureKind::Shell(_)
+                | FeatureKind::OffsetFaces(_)
+                | FeatureKind::ReplaceFaces(_)
+                | FeatureKind::Thread(_)
         ) || self.combine_data().is_some()
     }
 
@@ -1012,6 +1020,8 @@ pub(crate) struct FeatureResult {
     pub(crate) joined: Option<usize>,
     /// Feste Kennungen der neuen Körper hinter den Plätzen (abgetrennte Stücke).
     pub(crate) piece_keys: Vec<planora_drawing::parts::BodyKey>,
+    /// Gewindestücke des Schritts „Gewinde“ ([`crate::cosmetic_threads`]).
+    pub(crate) threads: Vec<crate::thread::ThreadMark>,
 }
 
 #[derive(Clone, Debug)]

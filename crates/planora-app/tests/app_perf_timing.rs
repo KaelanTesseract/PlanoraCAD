@@ -338,7 +338,7 @@ fn hundred_threaded_holes_timing() {
         });
         let sketch = s.add_feature(Some("Skizze"), kind).unwrap();
         let thread =
-            ThreadSpec::from_library(ThreadStandard::IsoMetric, "M6x1", "6H", true).unwrap();
+            ThreadSpec::from_library(ThreadStandard::IsoMetric, "M6x1", "6H", true, true).unwrap();
         let hole = FeatureKind::Hole(Box::new(HoleFeature {
             placement: HolePlacement::FromSketch(points.iter().map(|p| (sketch, *p)).collect()),
             shape: HoleShape::Simple,

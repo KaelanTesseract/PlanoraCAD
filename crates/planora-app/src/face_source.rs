@@ -105,8 +105,8 @@ fn own_face<'a>(state: &'a AppState, tag: &FaceTag) -> Option<&'a Face> {
         .find_map(|(_, f)| (f.tag.as_ref() == Some(tag)).then_some(f))
 }
 
-/// Hat ein späterer Schritt genau diese Fläche versetzt oder ersetzt? Dann steht sie nicht mehr
-/// dort, wohin die Zahl sie setzt.
+/// Hat ein späterer Schritt genau diese Fläche versetzt, ersetzt oder auf ein Gewindemaß gebracht?
+/// Dann steht sie nicht mehr dort, wohin die Zahl sie setzt.
 fn moved_later(state: &AppState, source: &Feature, tag: &FaceTag) -> bool {
     let doc = &state.document;
     let Some(at) = doc.index_of(source.id) else {
@@ -117,6 +117,7 @@ fn moved_later(state: &AppState, source: &Feature, tag: &FaceTag) -> bool {
         let picks = match &f.kind {
             FeatureKind::OffsetFaces(s) => &s.picks,
             FeatureKind::ReplaceFaces(s) => &s.picks,
+            FeatureKind::Thread(t) => &t.picks,
             _ => return false,
         };
         picks.iter().flat_map(|p| &p.faces).any(|r| r.tag() == *tag)

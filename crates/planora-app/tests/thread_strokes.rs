@@ -180,7 +180,7 @@ fn many_threads_share_the_limit() {
 
 fn m10() -> HoleTap {
     HoleTap::Tapped {
-        thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", false)
+        thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true, false)
             .unwrap(),
         range: None,
     }

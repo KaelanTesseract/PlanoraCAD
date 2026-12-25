@@ -161,3 +161,29 @@ fn bad_values_are_a_clear_error() {
     assert!(e.contains("Fläche ersetzen 1"), "{e}");
     assert!(with(&|v| v["format"] = 44.into()).contains("45"));
 }
+
+/// Das Gewinde an einer Fläche hat noch kein Dateiformat: Speichern meldet das, statt den Schritt
+/// zu verlieren.
+#[test]
+fn a_thread_step_refuses_to_save() {
+    use planora_feature::thread_library::ThreadStandard;
+    let mut d = Document::new();
+    let body = cube(&mut d, "A", 0.0);
+    let faces = vec![top(&d, body)];
+    let thread =
+        ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6g", false, true).unwrap();
+    let kind = FeatureKind::Thread(Box::new(ThreadFeature {
+        picks: vec![FacePick { body, faces }],
+        thread,
+        internal: false,
+        part: None,
+    }));
+    let id = d.add_feature("Gewinde 1", kind).unwrap();
+    let want = planora_i18n::t("proj-thread-not-storable");
+    match encode_version(&d.snapshot()) {
+        Err(ProjectError::Invalid(m)) => assert_eq!(m, want),
+        r => panic!("{r:?}"),
+    }
+    d.delete(id).unwrap();
+    encode_version(&d.snapshot()).unwrap();
+}

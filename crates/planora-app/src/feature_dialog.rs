@@ -320,6 +320,7 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         | FeatureKind::Ucs(_)
         | FeatureKind::Shell(_)
         | FeatureKind::OffsetFaces(_)
+        | FeatureKind::Thread(_)
         | FeatureKind::ReplaceFaces(_)
         | FeatureKind::Canvas(_) => "edit_feature",
         FeatureKind::Hole(_) => "hole",
@@ -347,6 +348,8 @@ impl FeatureDialog {
                 | FeatureKind::Point(_)
                 // Benutzerkoordinatensysteme ebenso (ucs_dialog.rs, TP 7 E3).
                 | FeatureKind::Ucs(_)
+                // Das Fenster „Gewinde“ fehlt noch (TP 11 Etappe 2).
+                | FeatureKind::Thread(_)
         ) {
             return None;
         }

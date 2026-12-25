@@ -1418,8 +1418,14 @@ fn unchanged_window_returns_the_stored_feature() {
     let taps = [
         HoleTap::None,
         HoleTap::Tapped {
-            thread: ThreadSpec::from_library(ThreadStandard::Unified, "1/4-20 UNC", "3B", false)
-                .unwrap(),
+            thread: ThreadSpec::from_library(
+                ThreadStandard::Unified,
+                "1/4-20 UNC",
+                "3B",
+                true,
+                false,
+            )
+            .unwrap(),
             range: Some(ThreadRange {
                 length: 11.0,
                 offset: 1.0,
@@ -1520,8 +1526,14 @@ fn properties_list_the_hole() {
     let (mut rig, id) = edited(
         |h| {
             h.tap = HoleTap::Tapped {
-                thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true)
-                    .unwrap(),
+                thread: ThreadSpec::from_library(
+                    ThreadStandard::IsoMetric,
+                    "M10x1.5",
+                    "6H",
+                    true,
+                    true,
+                )
+                .unwrap(),
                 range: None,
             }
         },
@@ -1633,7 +1645,7 @@ fn unknown_screws_hand_on_the_diameter() {
 
 fn tapped(standard: ThreadStandard, designation: &str, class: &str) -> HoleTap {
     HoleTap::Tapped {
-        thread: ThreadSpec::from_library(standard, designation, class, true).unwrap(),
+        thread: ThreadSpec::from_library(standard, designation, class, true, true).unwrap(),
         range: None,
     }
 }

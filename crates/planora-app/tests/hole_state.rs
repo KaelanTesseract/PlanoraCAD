@@ -157,7 +157,8 @@ fn errors_name_their_field() {
     let q = quader(&mut s);
     let grund = bohrung(&s, q).feature;
     let gewinde = |length, offset| HoleTap::Tapped {
-        thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true).unwrap(),
+        thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true, true)
+            .unwrap(),
         range: Some(ThreadRange { length, offset }),
     };
     let faelle: Vec<(FieldKey, HoleFeature)> = vec![

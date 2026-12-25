@@ -1,12 +1,15 @@
-//! Anzeige der Schritte „Fläche versetzen“ und „Fläche ersetzen“ (TP 13 Etappe 2):
+//! Anzeige der Schritte „Fläche versetzen“, „Fläche ersetzen“ (TP 13 Etappe 2) und „Gewinde“ (TP 11):
 //! Eigenschaften, Symbol, Rückgängig-Text.
 
 use planora_app::state::AppState;
 use planora_app::{icons, properties, undo_labels};
 use planora_feature::planes::PlaneBase;
+use planora_feature::thread_library::ThreadStandard;
 use planora_feature::{
-    FacePick, FaceRef, FeatureKind, OffsetFacesSpec, ReplaceFacesSpec, ReplaceWith, StandardPlane,
+    FacePick, FaceRef, FeatureKind, FeatureStatus, OffsetFacesSpec, ReplaceFacesSpec, ReplaceWith,
+    StandardPlane, ThreadEnd, ThreadFeature, ThreadPart, ThreadSpec,
 };
+use planora_kernel::Surface;
 use planora_math::{DVec3, Tolerance};
 
 fn kinds(s: &mut AppState) -> (FeatureKind, FeatureKind, FeatureKind) {
@@ -80,4 +83,61 @@ fn icons_and_undo_texts() {
         assert_eq!(undo_labels::describe_change(&before, &after), text);
         s.document.restore(before).unwrap();
     }
+}
+
+#[test]
+fn a_thread_shows_its_values() {
+    let mut s = AppState::new();
+    let kind = FeatureKind::Cylinder {
+        radius: 5.0,
+        height: 30.0,
+        origin: DVec3::ZERO,
+    };
+    s.document.add_feature("Zylinder", kind).unwrap();
+    s.refresh();
+    let body = s.bodies[0].source;
+    let name = s.bodies[0].name.clone();
+    let solid = s.document.body(body).unwrap();
+    let is_round = |f: &planora_kernel::Face| matches!(f.surface, Surface::Cylinder { .. });
+    let (id, _) = solid.faces.iter().find(|(_, f)| is_round(f)).unwrap();
+    let face = FaceRef::from_face(solid, id, &Tolerance::default()).unwrap();
+    let thread = |part| {
+        FeatureKind::Thread(Box::new(ThreadFeature {
+            picks: vec![FacePick {
+                body,
+                faces: vec![face.clone()],
+            }],
+            thread: ThreadSpec::from_library(
+                ThreadStandard::IsoMetric,
+                "M10x1.5",
+                "6g",
+                false,
+                true,
+            )
+            .unwrap(),
+            internal: false,
+            part,
+        }))
+    };
+    let part = ThreadPart {
+        end: ThreadEnd::Low,
+        length: 10.0,
+        offset: 5.0,
+    };
+    let first = [
+        ("Körper", name.as_str()),
+        ("Flächen", "1"),
+        ("Gewinde", "M10x1.5 6g"),
+    ];
+    assert_eq!(rows(&s, &thread(None)), own(&first));
+    let long = [("Gewindelänge", "10,00 mm"), ("Gewindeversatz", "5,00 mm")];
+    assert_eq!(
+        rows(&s, &thread(Some(part))),
+        own(&[&first[..], &long].concat())
+    );
+    let before = s.document.snapshot();
+    let id = s.document.add_feature("Gewinde", thread(None)).unwrap();
+    assert_eq!(s.document.feature(id).unwrap().status, FeatureStatus::Ok);
+    let after = s.document.snapshot();
+    assert_eq!(undo_labels::describe_change(&before, &after), "Gewinde");
 }

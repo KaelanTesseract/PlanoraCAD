@@ -3,7 +3,7 @@
 
 use planora_feature::thread_library::ThreadStandard;
 use planora_feature::*;
-use planora_kernel::Surface;
+use planora_kernel::{BoolOp, Surface};
 use planora_math::{DVec3, Frame, Tolerance};
 use planora_sketch::model::Sketch;
 
@@ -70,7 +70,7 @@ fn drill(d: &mut Document, q: BodyRef, tap: HoleTap, extent: HoleExtent) -> Body
 
 fn m10() -> HoleTap {
     HoleTap::Tapped {
-        thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", false)
+        thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true, false)
             .unwrap(),
         range: None,
     }
@@ -131,11 +131,8 @@ fn a_resized_tapered_wall_has_no_line() {
     }
 }
 
-/// In der Schale zerfällt die Wand in zwei Stücke. Nur das unveränderte trägt noch eine Linie.
-#[test]
-fn only_the_unchanged_piece_of_a_split_wall_keeps_the_line() {
-    let mut d = Document::new();
-    let q = quader(&mut d);
+/// Höhlt den Körper `q` 5 mm dick aus.
+fn hollow(d: &mut Document, q: BodyRef) -> BodyRef {
     let shell = ShellSpec {
         targets: vec![ShellTarget {
             body: q,
@@ -147,20 +144,69 @@ fn only_the_unchanged_piece_of_a_split_wall_keeps_the_line() {
         inside: 5.0,
         outside: 5.0,
     };
-    let s = d.add_feature("Schale", FeatureKind::Shell(shell)).unwrap();
-    assert_ok(&d, s);
-    let q = BodyRef {
-        feature: s,
+    let feature = d.add_feature("Schale", FeatureKind::Shell(shell)).unwrap();
+    assert_ok(d, feature);
+    BodyRef { feature, index: 0 }
+}
+
+#[track_caller]
+fn assert_ranges(d: &Document, want: &[(f64, f64)]) {
+    let got: Vec<(f64, f64)> = cosmetic_threads(d)
+        .iter()
+        .map(|t| (t.start, t.end))
+        .collect();
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+    let fits = got.len() == want.len()
+        && got
+            .iter()
+            .zip(want)
+            .all(|(g, w)| near(g.0, w.0) && near(g.1, w.1));
+    assert!(fits, "Bereiche {got:?}, erwartet {want:?}");
+}
+
+/// In der Schale zerfällt die Wand in zwei Stücke mit je einer Linie. Nur das unveränderte behält
+/// seine.
+#[test]
+fn only_the_unchanged_piece_of_a_split_wall_keeps_the_line() {
+    let mut d = Document::new();
+    let q = quader(&mut d);
+    let q = hollow(&mut d, q);
+    let h = drill(&mut d, q, m10(), HoleExtent::All);
+    assert_ranges(&d, &[(0.0, 5.0), (35.0, 40.0)]);
+    offset_wall(&mut d, h, -1.0, |z| z > 30.0);
+    assert_ranges(&d, &[(35.0, 40.0)]);
+}
+
+/// Zwei Schalen übereinander: Das mittlere Wandstück ändert sich, die Linien darüber und darunter
+/// laufen nicht darüber hinweg.
+#[test]
+fn a_changed_piece_between_two_others_interrupts_the_line() {
+    let mut d = Document::new();
+    let top = quader(&mut d);
+    let top = hollow(&mut d, top);
+    let kind = FeatureKind::Box {
+        size: DVec3::new(60.0, 60.0, 40.0),
+        origin: DVec3::new(0.0, 0.0, -40.0),
+    };
+    let bottom = BodyRef {
+        feature: d.add_feature("Quader", kind).unwrap(),
         index: 0,
     };
-    let h = drill(&mut d, q, m10(), HoleExtent::All);
-    let [t] = cosmetic_threads(&d)[..] else {
-        panic!("ein Gewinde erwartet");
+    let bottom = hollow(&mut d, bottom);
+    let kind = FeatureKind::Boolean {
+        target: top,
+        tool: bottom,
+        op: BoolOp::Union,
     };
-    assert!((t.start, t.end) == (0.0, 40.0), "{} {}", t.start, t.end);
-    offset_wall(&mut d, h, -1.0, |z| z > 30.0);
-    let [t] = cosmetic_threads(&d)[..] else {
-        panic!("ein Gewinde erwartet");
-    };
-    assert!((t.start - 35.0).abs() < 1e-6 && (t.end - 40.0).abs() < 1e-6);
+    let feature = d.add_feature("Verbinden", kind).unwrap();
+    assert_ok(&d, feature);
+    let h = drill(
+        &mut d,
+        BodyRef { feature, index: 0 },
+        m10(),
+        HoleExtent::All,
+    );
+    assert_ranges(&d, &[(0.0, 5.0), (35.0, 45.0), (75.0, 80.0)]);
+    offset_wall(&mut d, h, -1.0, |z| z.abs() < 6.0);
+    assert_ranges(&d, &[(0.0, 5.0), (75.0, 80.0)]);
 }
