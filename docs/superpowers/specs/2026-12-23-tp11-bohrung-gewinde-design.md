@@ -71,6 +71,21 @@ hier eingearbeitet. Was danach noch ungemessen ist, steht als „nicht gemessen�
   Fenster „Bohrung“ zählt dagegen der Kerndurchmesser (gemessen am 24.12.2026): Ø 10 ergibt M12, Ø 20
   M22.
 
+**Gewinde, Nachmessung am 25.12.2026** (Schnittstelle, Fusion 2707.1.23; Zylinder Ø 10 × 30, M10x1,5 6g)
+- **Fase und Rundung am Rand wandern mit** und behalten ihr Maß: Ø 10 mit Fase 1 × 45° → V 2271,614 mm³,
+  Kegel 45° von z 29 bis 30; Ø 12 mit derselben Fase genauso. Ø 12 mit Fase 3 × 45° → 2175,062. Rundung R 1 an
+  Ø 10 und an Ø 12 → 2279,699.
+- Mehrere Flächen in einem Schritt bekommen alle dasselbe Maß (Ø 10 und Ø 12 → beide 9,850).
+- Außen- und Innenfläche zusammen, Ebene oder Kegel: Fehler.
+- Ein zweites Gewinde auf derselben Fläche ist erlaubt, das spätere bestimmt das Maß (M10, dann M8x1,25 →
+  7,866; Loch 6H M10, dann M12x1,75 → 10,2735). Zwei Teilgewinde M10 an beiden Enden gehen ebenso.
+- Halbe Zylinder gehen (halbes Loch Ø 9 → 8,526). Passt das Maß schon (Ø 9,85), bleibt der Körper gleich.
+- Der Schaft darf größer werden als der Kopf daneben (Ø 10 auf Kopf Ø 20, M24x3 → 23,7645, V 16448,235).
+- Länge plus Versatz genau gleich der Fläche geht, darüber ist ein Fehler. Wird der Bolzen später zu kurz,
+  steht der Fehler am Schritt und der Zylinder behält Ø 10; wird er wieder länger, ist alles heil.
+- Länge 0 geht: Der Zylinder ändert sich, ohne Gewindelinie. Negative Länge und negativer Versatz: Fehler.
+- Nicht gemessen: welches Ende bei Teillänge die Vorgabe ist (nur im Fenster zu sehen).
+
 **Dialoge (Vorgaben)**
 - Bohrung: Platzierung „An Punkt (einzelne Bohrung)“ / „Aus Skizze (mehrere Bohrungen)“; ein
   vorgewählter Skizzenpunkt stellt auf „Aus Skizze“. Grenzen „Abstand“ / „Bis“ / „Alle“, „Richtung

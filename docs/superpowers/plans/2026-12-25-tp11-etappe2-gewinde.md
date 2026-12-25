@@ -80,7 +80,7 @@ dem Flächenversatz aus TP 13 (`edit_faces`) auf das Maß des Gewindes. Die Schr
 Nur über die Schnittstelle, eigenes neues Dokument, keine Maus, nichts speichern. Vorher `Fusion-Belegung.md`
 prüfen und BELEGT eintragen, danach FREI. Fenster nicht per Skript öffnen (`Fusion-Stolperfallen.md`).
 
-- [ ] **Step 1: Messen** (`ThreadFeatures.createInput`, Zylinder Ø 10 × 30, M10x1,5 6g, wenn nichts anderes steht)
+- [x] **Step 1: Messen** (am 25.12.2026, Ergebnisse in Spec §3) (`ThreadFeatures.createInput`, Zylinder Ø 10 × 30, M10x1,5 6g, wenn nichts anderes steht)
 
 | Nr. | Frage | Vorgabe, falls nicht messbar |
 |---|---|---|
@@ -137,7 +137,6 @@ prüfen und BELEGT eintragen, danach FREI. Fenster nicht per Skript öffnen (`Fu
 - Create: `crates/planora-feature/src/thread.rs`, `crates/planora-feature/tests/thread_feature.rs`
 - Modify: `hole.rs` (`ThreadSpec::from_library`), `model.rs`, `compute.rs`, `recompute.rs`, `face_refs.rs`,
   `formulas.rs`, `timeline.rs`, `parts.rs`, `plugin_bodies.rs`, `cosmetic_thread.rs`, `lib.rs`
-- Modify nur, wenn G1/G7 „bleibt stehen“ ergibt: `crates/planora-kernel/src/face_ops/edit.rs`
 
 **Interfaces:**
 - Consumes: `FacePick`, `edit_faces(&Solid, &FaceEdit, &Tolerance, Option<&AtomicBool>)`,
@@ -184,12 +183,16 @@ Bestehende Aufrufe von `from_library` (Bohrung) übergeben `internal = true`.
 | `partial_length_still_resizes_the_whole_face` | `Low`, Länge 10, Versatz 5 → ganzer Zylinder Ø 9,850; Linie `start` 5, `end` 15 |
 | `the_high_end_counts_from_the_other_side` | `High`, Länge 10, Versatz 5 → Linie bei z 15 bis 25 |
 | `too_long_is_an_error_and_heals` | Länge 28, Versatz 5 → Fehler `thread-error-length`; Bolzen auf 40 → Ok |
-| `mixed_sides_are_refused` | Außen- und Innenfläche → Fehler `thread-error-mixed` (oder Messwert G3) |
+| `mixed_sides_are_refused` | Außen- und Innenfläche → Fehler `thread-error-mixed` |
 | `a_plane_or_cone_is_refused` | Fehler `thread-error-not-cylinder` |
 | `two_cylinders_share_one_thread` | Ø 10 und Ø 12 an zwei Körpern → beide 9,850, 2 Linien |
-| `a_chamfered_bolt` | Ø 10 und Ø 12, Fase 1 × 45°: Volumen bzw. Fehler nach G1 und G1b |
+| `chamfer_and_fillet_travel` | Fase 1 × 45° an Ø 10 und Ø 12 → je V 2271,614; Fase 3 an Ø 12 → 2175,062; Rundung R 1 an Ø 10 und Ø 12 → 2279,699 (±0,01) |
+| `the_shaft_may_outgrow_its_head` | Kopf Ø 20 × 10, Schaft Ø 10 × 30, M24x3 6g → V 16448,235 (±0,05), Schaft Ø 23,7645 |
+| `half_a_cylinder_works` | Quaderhälfte mit halbem Loch Ø 9, 6H → Ø 8,526 |
+| `zero_length_resizes_without_a_line` | Länge 0, Versatz 0 → Ø 9,850, keine Linie; negative Länge oder negativer Versatz → Fehler |
 | `a_fillet_on_the_wall_is_refused` | Rundungsfläche gewählt → Fehler mit Grund, kein Absturz |
-| `a_later_thread_wins` | zwei Schritte auf einer Fläche → 1 Linie, die des späteren (oder G4) |
+| `a_later_thread_wins` | M10x1,5, dann M8x1,25 → Ø 7,866, 1 Linie, die des späteren |
+| `both_ends_can_carry_a_thread` | zwei Teilgewinde M10x1,5, `Low` und `High`, je 10 lang → 2 Linien, z 0 bis 10 und 20 bis 30 |
 | `the_line_ends_at_a_later_cut` | Bolzen später bei z = 20 abgeschnitten → Linie endet bei 20 |
 | `formulas_drive_length_and_offset` | Schlüssel `GewindeLaenge`, `GewindeVersatz`; nur bei Teillänge vorhanden |
 
@@ -197,8 +200,7 @@ Bestehende Aufrufe von `from_library` (Bohrung) übergeben `internal = true`.
 - [ ] **Step 3: Umsetzen.** Versatz je Fläche: außen `dims.major/2 − r`, innen `r − dims.minor/2` (positiv
   aus dem Körper heraus). Flächen mit gleichem Versatz und Körper gehen zusammen in einen `edit_faces`-Aufruf,
   Beträge bis `tolerance.linear` gelten als fertig. Reihenfolge der Ergebniskörper wie `face_edit::compute`.
-  Bleibt nach G1/G7 die Fase stehen: `FaceEdit` bekommt `carry_details: bool` (heutige Aufrufer `true`,
-  Gewinde `false`), mit eigenem Kerneltest `offset_keeps_the_chamfer_cone`.
+  Der Kernel bleibt unverändert: Fasen und Rundungen wandern in Fusion mit, wie bei `edit_faces`.
   `FeatureKind::Thread` überall ergänzen, wo `OffsetFaces` steht (`git grep -n "OffsetFaces"`).
 - [ ] **Step 4: Grün prüfen**, danach ganz `-p planora-kernel -p planora-feature`
 - [ ] **Step 5: Commit** `Schritt „Gewinde“ an zylindrischen Flächen`
