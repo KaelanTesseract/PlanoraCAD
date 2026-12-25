@@ -37,19 +37,39 @@ pub struct LoadedThreads {
 
 /// Warum ein Eintrag wegfällt; der Text entsteht erst, wenn er gezeigt wird.
 enum Reason {
-    NotObject(String),
+    NotObject,
     Missing(String),
-    Type(String),
+    Type(String, Kind),
     Fault(CustomFault),
+}
+
+/// Was an einer Stelle stehen muss.
+#[derive(Clone, Copy)]
+enum Kind {
+    Text,
+    Number,
+    List,
+    Object,
+}
+
+impl Kind {
+    fn text(self) -> String {
+        match self {
+            Kind::Text => tr!("threads-kind-text"),
+            Kind::Number => tr!("threads-kind-number"),
+            Kind::List => tr!("threads-kind-list"),
+            Kind::Object => tr!("threads-kind-object"),
+        }
+    }
 }
 
 impl Reason {
     fn text(&self) -> String {
         match self {
-            Reason::NotObject(field) if field.is_empty() => tr!("threads-entry-not-object"),
+            Reason::NotObject => tr!("threads-entry-not-object"),
             Reason::Missing(field) => tr!("threads-field-missing", field = field),
-            Reason::NotObject(field) | Reason::Type(field) => {
-                tr!("threads-field-type", field = field)
+            Reason::Type(field, kind) => {
+                tr!("threads-field-type", field = field, kind = kind.text())
             }
             Reason::Fault(CustomFault::Empty) => tr!("threads-fault-empty"),
             Reason::Fault(CustomFault::Number) => tr!("threads-fault-number"),
@@ -202,9 +222,7 @@ fn convert(entries: &[Value]) -> (Vec<(usize, CustomThread)>, Vec<Problem>) {
 }
 
 fn thread(value: &Value) -> std::result::Result<CustomThread, Reason> {
-    let entry = value
-        .as_object()
-        .ok_or_else(|| Reason::NotObject(String::new()))?;
+    let entry = value.as_object().ok_or(Reason::NotObject)?;
     Ok(CustomThread {
         size: string(entry, "", "size")?,
         designation: string(entry, "", "designation")?,
@@ -225,11 +243,11 @@ fn classes(
     };
     let list = value
         .as_array()
-        .ok_or_else(|| Reason::Type(side.to_string()))?;
+        .ok_or_else(|| Reason::Type(side.to_string(), Kind::List))?;
     let class = |(i, value): (usize, &Value)| {
         let at = format!("{side}[{}]", i + 1);
         let Some(c) = value.as_object() else {
-            return Err(Reason::NotObject(at));
+            return Err(Reason::Type(at, Kind::Object));
         };
         let at = format!("{at}.");
         Ok(CustomClass {
@@ -246,20 +264,23 @@ fn field<T>(
     object: &Map<String, Value>,
     at: &str,
     key: &str,
+    kind: Kind,
     get: impl Fn(&Value) -> Option<T>,
 ) -> std::result::Result<T, Reason> {
     let value = object
         .get(key)
         .ok_or_else(|| Reason::Missing(format!("{at}{key}")))?;
-    get(value).ok_or_else(|| Reason::Type(format!("{at}{key}")))
+    get(value).ok_or_else(|| Reason::Type(format!("{at}{key}"), kind))
 }
 
 fn string(object: &Map<String, Value>, at: &str, key: &str) -> std::result::Result<String, Reason> {
-    field(object, at, key, |v| v.as_str().map(str::to_string))
+    field(object, at, key, Kind::Text, |v| {
+        v.as_str().map(str::to_string)
+    })
 }
 
 fn number(object: &Map<String, Value>, at: &str, key: &str) -> std::result::Result<f64, Reason> {
-    field(object, at, key, Value::as_f64)
+    field(object, at, key, Kind::Number, Value::as_f64)
 }
 
 /// Kürzt Werte aus der Datei für eine Meldung; Zeilenumbrüche darin werden zu Leerzeichen.

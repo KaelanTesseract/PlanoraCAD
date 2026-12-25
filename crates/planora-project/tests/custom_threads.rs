@@ -1,6 +1,7 @@
 //! Eigene Gewinde aus `threads.json`; nur Dateien in eigenen Temp-Ordnern.
 
 use planora_feature::thread_library::ThreadStandard;
+use planora_i18n::{english, german, t, tr, with_lang};
 use planora_project::custom_threads::{
     LoadedThreads, custom_threads_path, load_custom_threads, write_custom_template,
 };
@@ -178,10 +179,61 @@ fn a_missing_or_wrong_field_drops_only_that_entry() {
 #[test]
 fn library_faults_point_at_the_entry_in_the_file() {
     // Der erste Eintrag fällt schon beim Umwandeln weg; der Platz muss trotzdem stimmen.
-    let l = load(file(&["7".to_string(), entry("Doppelt"), entry("Doppelt")]));
-    assert_eq!(l.problems.len(), 2);
-    assert!(l.problems[0].contains('1'));
-    assert!(l.problems[1].contains("Doppelt"), "{}", l.problems[1]);
+    let l = load(file(&["7".to_string(), entry("Gut"), entry("")]));
+    assert_eq!(l.problems.len(), 2, "{:?}", l.problems);
+    assert!(l.problems[0].contains('1'), "{}", l.problems[0]);
+    assert!(l.problems[1].contains('3'), "{}", l.problems[1]);
+}
+
+/// Die Meldung nennt das Feld und welche Art dort stehen muss.
+#[test]
+fn a_wrong_kind_names_the_expected_one() {
+    let class = r#"{"class":"a","major":19.9,"pitch_diameter":18.6,"minor":17.4}"#;
+    let list = format!("[{class}]");
+    let cases = [
+        (
+            "\"size\":\"20\"",
+            "\"size\":20",
+            "size",
+            "threads-kind-text",
+        ),
+        (
+            "\"pitch\":2",
+            "\"pitch\":\"2,5\"",
+            "pitch",
+            "threads-kind-number",
+        ),
+        (list.as_str(), "7", "external", "threads-kind-list"),
+        (
+            "major\":19.9",
+            "major\":null",
+            "external[1].major",
+            "threads-kind-number",
+        ),
+        (class, "7", "external[1]", "threads-kind-object"),
+    ];
+    for lang in [german(), english()] {
+        with_lang(&lang, || {
+            for (from, to, field, kind) in cases {
+                let text = entry("Eins").replace(from, to);
+                assert_ne!(text, entry("Eins"));
+                let l = load(file(&[text]));
+                let want = tr!("threads-field-type", field = field, kind = t(kind));
+                assert_eq!(l.problems.len(), 1);
+                assert!(l.problems[0].ends_with(&want), "{}", l.problems[0]);
+            }
+        });
+    }
+    let l = with_lang(&german(), || {
+        load(file(&[
+            entry("Eins").replace("\"pitch\":2", "\"pitch\":\"2,5\"")
+        ]))
+    });
+    assert!(
+        l.problems[0].contains("Dezimalpunkt, ohne Anführungszeichen"),
+        "{}",
+        l.problems[0]
+    );
 }
 
 #[test]
