@@ -80,6 +80,10 @@ pub fn entry(a: Action) -> Option<CatalogEntry> {
 pub fn search_words(a: Action) -> String {
     match a {
         Action::Shell => tr!("search-words-shell"),
+        // Das Fenster heißt „Kombinieren“, wie in Fusion.
+        Action::BooleanUnion | Action::BooleanSubtract | Action::BooleanIntersect => {
+            tr!("boolean-title")
+        }
         _ => String::new(),
     }
 }

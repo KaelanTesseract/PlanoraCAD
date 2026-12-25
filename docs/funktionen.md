@@ -568,7 +568,7 @@ Diese Befehle ändern einen fertigen Körper an seinen Flächen, ohne dass du di
 
 Diese Befehle zerlegen und verrechnen fertige Körper, wie in Fusion. Sie stehen im Menü „Bearbeiten“ und in der Befehlsbox (S). Eine Taste kannst du ihnen in den Einstellungen geben. Solange ein Fenster offen ist, zeigt die Ansicht das Ergebnis.
 
-**Kombinieren** verrechnet einen Zielkörper mit einem oder mehreren Werkzeugkörpern: „Verbinden“, „Ausschneiden“ oder „Schnittmenge“. Mit „Werkzeuge beibehalten“ bleiben die Werkzeugkörper stehen. Der erste Klick wählt das Ziel, die weiteren wählen die Werkzeuge.
+**Kombinieren** verrechnet einen Zielkörper mit einem oder mehreren Werkzeugkörpern: „Verbinden“, „Ausschneiden“ oder „Schnittmenge“. Mit „Werkzeuge beibehalten“ bleiben die Werkzeugkörper stehen. Der erste Klick wählt das Ziel, die weiteren wählen die Werkzeuge. In der Befehlsbox (Taste S) findest du den Befehl auch unter „Kombinieren“.
 
 **Körper teilen** zerlegt Körper in Stücke. Als Werkzeug dienen Ebenen, Flächen, Skizzenkurven und ganze Körper, auch mehrere zugleich. Eine Skizzenkurve bringt ihren ganzen Linienzug mit. „Teilungswerkzeug(e) erweitern“ verlängert ein zu kurzes Werkzeug, bis es ganz durchgeht. In der Vorschau hat jedes Stück eine eigene Farbe. Freiformflächen und ovale Zylinder oder Kegel gehen nicht als Werkzeug; das Programm meldet das.
 
