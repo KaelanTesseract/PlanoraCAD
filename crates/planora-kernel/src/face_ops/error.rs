@@ -24,6 +24,10 @@ pub enum FaceOpError {
     SmoothNeighbour,
     /// Die neue Fläche ragt über die Zielfläche hinaus.
     TargetTooSmall,
+    /// Das Trennwerkzeug trifft nicht, oder es berührt nur.
+    NoIntersection,
+    /// Das Trennwerkzeug endet im Körper, und Verlängern ist aus.
+    ToolTooShort,
     Unsupported(String),
     Boolean(BooleanError),
     Cancelled,
@@ -49,6 +53,8 @@ impl fmt::Display for FaceOpError {
             FaceOpError::RoundTooBig => tr!("kernel-face-op-round-too-big"),
             FaceOpError::SmoothNeighbour => tr!("kernel-face-op-smooth-neighbour"),
             FaceOpError::TargetTooSmall => tr!("kernel-face-op-target-too-small"),
+            FaceOpError::NoIntersection => tr!("kernel-face-op-no-intersection"),
+            FaceOpError::ToolTooShort => tr!("kernel-face-op-tool-too-short"),
             FaceOpError::Unsupported(msg) => msg.clone(),
             FaceOpError::Boolean(e) => e.to_string(),
             FaceOpError::Cancelled => BooleanError::Cancelled.to_string(),
