@@ -36,6 +36,9 @@ pub struct PullPick {
     pub arrow: Option<(Vec<BodyKey>, PullDirection)>,
     /// Zusätzlich der umgekehrte Pfeil (Zugänglichkeit „Beide“).
     pub arrow_both: bool,
+    /// Gehört dem Fenster eines Zeitleistenschritts (TP 13 Etappe 3): Klicks der Ansicht holt es
+    /// über [`AppState::plane_pick`] ab, hier kommen nur die des Browsers an.
+    pub step: bool,
 }
 
 impl PullPick {
@@ -47,6 +50,7 @@ impl PullPick {
             rejected: false,
             arrow: None,
             arrow_both: false,
+            step: false,
         }
     }
 }
@@ -84,6 +88,25 @@ pub fn picking_direction(state: &AppState) -> bool {
         .pull_pick
         .as_ref()
         .is_some_and(|p| p.field == PickField::Direction)
+}
+
+/// Meldet dem Browser, ob das Richtungsfeld eines Zeitleistenschritts wartet.
+pub fn publish_step(state: &mut AppState, picking: bool) {
+    let own = state.pull_pick.as_ref().is_some_and(|p| p.step);
+    if picking && !own {
+        state.pull_pick = Some(PullPick {
+            step: true,
+            ..PullPick::new(PickField::Direction)
+        });
+    } else if !picking && own {
+        state.pull_pick = None;
+    }
+}
+
+/// Die im Browser gewählte Richtung für das Fenster eines Zeitleistenschritts.
+pub fn take_step_direction(state: &mut AppState) -> Option<DirectionRef> {
+    let pick = state.pull_pick.as_mut().filter(|p| p.step)?;
+    pick.clicked.take()
 }
 
 /// Eingabe der Ansicht beim Wählen einer Richtung (Feld „Richtung“ eines Fensters mit

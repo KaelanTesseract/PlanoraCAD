@@ -672,6 +672,14 @@ pub enum FeatureKind {
     OffsetFaces(crate::face_edit::OffsetFacesSpec),
     /// Fläche ersetzen (TP 13 Etappe 2).
     ReplaceFaces(crate::face_edit::ReplaceFacesSpec),
+    /// Kombinieren (TP 13 Etappe 3).
+    Combine(crate::combine_step::CombineSpec),
+    /// Körper teilen (TP 13 Etappe 3).
+    SplitBody(crate::split::SplitBodySpec),
+    /// Fläche teilen (TP 13 Etappe 3).
+    SplitFace(crate::split::SplitFaceSpec),
+    /// Silhouette geteilt (TP 13 Etappe 3).
+    SilhouetteSplit(crate::split::SilhouetteSpec),
     /// Eingelesenes Netz („Netz-Körper“, Spec §6, Plan P10): Verweis in die Netztabelle des
     /// Dokuments und Lage (erst skalieren, dann drehen, dann verschieben). Erzeugt keinen
     /// Kernel-Körper.
@@ -724,6 +732,10 @@ impl FeatureKind {
             FeatureKind::Shell(_) => tr!("feature-label-shell"),
             FeatureKind::OffsetFaces(_) => tr!("feature-label-offset-faces"),
             FeatureKind::ReplaceFaces(_) => tr!("feature-label-replace-faces"),
+            FeatureKind::Combine(_) => tr!("feature-label-combine"),
+            FeatureKind::SplitBody(_) => tr!("feature-label-split-body"),
+            FeatureKind::SplitFace(_) => tr!("feature-label-split-face"),
+            FeatureKind::SilhouetteSplit(_) => tr!("feature-label-silhouette-split"),
             FeatureKind::MeshBody { .. } => tr!("feature-label-mesh"),
             FeatureKind::StepBody { .. } => tr!("feature-label-step"),
             FeatureKind::Plane(_) => tr!("feature-label-plane"),
@@ -806,6 +818,10 @@ impl FeatureKind {
             FeatureKind::Shell(s) => s.dependencies(),
             FeatureKind::OffsetFaces(s) => crate::face_edit::pick_dependencies(&s.picks),
             FeatureKind::ReplaceFaces(s) => s.dependencies(),
+            FeatureKind::Combine(s) => s.bodies().iter().map(|b| b.feature).collect(),
+            FeatureKind::SplitBody(s) => s.dependencies(),
+            FeatureKind::SplitFace(s) => s.dependencies(),
+            FeatureKind::SilhouetteSplit(s) => s.dependencies(),
             FeatureKind::Plane(p) => p.dependencies(),
             FeatureKind::Axis(a) => a.dependencies(),
             FeatureKind::Point(p) => p.dependencies(),
@@ -870,6 +886,10 @@ impl FeatureKind {
             FeatureKind::Shell(s) => s.bodies(),
             FeatureKind::OffsetFaces(s) => crate::face_edit::pick_bodies(&s.picks),
             FeatureKind::ReplaceFaces(s) => crate::face_edit::pick_bodies(&s.picks),
+            FeatureKind::Combine(s) => s.consumed(),
+            FeatureKind::SplitBody(s) => s.bodies.clone(),
+            FeatureKind::SplitFace(s) => crate::face_edit::pick_bodies(&s.faces),
+            FeatureKind::SilhouetteSplit(s) => vec![s.body],
             FeatureKind::Sketch(_)
             | FeatureKind::Box { .. }
             | FeatureKind::Cylinder { .. }
@@ -915,6 +935,10 @@ impl FeatureKind {
             | FeatureKind::Shell(_)
             | FeatureKind::OffsetFaces(_)
             | FeatureKind::ReplaceFaces(_)
+            | FeatureKind::Combine(_)
+            | FeatureKind::SplitBody(_)
+            | FeatureKind::SplitFace(_)
+            | FeatureKind::SilhouetteSplit(_)
             | FeatureKind::MeshBody { .. }
             | FeatureKind::StepBody { .. }
             | FeatureKind::PluginBody(_)
@@ -933,7 +957,13 @@ impl FeatureKind {
     pub fn combines_bodies(&self) -> bool {
         matches!(
             self,
-            FeatureKind::Shell(_) | FeatureKind::OffsetFaces(_) | FeatureKind::ReplaceFaces(_)
+            FeatureKind::Shell(_)
+                | FeatureKind::OffsetFaces(_)
+                | FeatureKind::ReplaceFaces(_)
+                | FeatureKind::Combine(_)
+                | FeatureKind::SplitBody(_)
+                | FeatureKind::SplitFace(_)
+                | FeatureKind::SilhouetteSplit(_)
         ) || self.combine_data().is_some()
     }
 

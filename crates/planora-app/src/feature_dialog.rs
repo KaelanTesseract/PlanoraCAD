@@ -6,6 +6,7 @@ use crate::blend_dialog::{
     too_many_points,
 };
 use crate::browser::error_color;
+use crate::combine_dialog::CombineForm;
 use crate::create_dialog::axis_candidates;
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::ExtrudeForm;
@@ -20,6 +21,9 @@ use crate::offset_face_dialog::OffsetFaceForm;
 use crate::replace_face_dialog::ReplaceFaceForm;
 use crate::revolve_dialog::RevolveForm;
 use crate::shell_dialog::ShellForm;
+use crate::silhouette_dialog::SilhouetteForm;
+use crate::split_body_dialog::SplitBodyForm;
+use crate::split_face_dialog::SplitFaceForm;
 use crate::state::{AppState, MAX_COORD_MM};
 use crate::theme;
 use planora_feature::expr::number_text;
@@ -28,7 +32,6 @@ use planora_feature::{
     ParamUnit, ProfileSel, field_keys, field_label, field_unit, field_value, set_field_value,
 };
 use planora_i18n::{DisplayUnit, current_unit, tr};
-use planora_kernel::BoolOp;
 use planora_math::DVec3;
 
 /// Offener Bearbeiten-Dialog: eine Kopie der Feature-Art, die Zahlenfelder als Text und die
@@ -61,6 +64,10 @@ pub struct FeatureDialog {
     /// Die Fenster „Fläche versetzen“ und „Fläche ersetzen“ (TP 13 Etappe 2).
     offset_face: Option<Box<OffsetFaceForm>>,
     replace_face: Option<Box<ReplaceFaceForm>>,
+    combine: Option<Box<CombineForm>>,
+    split_body: Option<Box<SplitBodyForm>>,
+    split_face: Option<Box<SplitFaceForm>>,
+    silhouette: Option<Box<SilhouetteForm>>,
     /// Körper, die der Nutzer in diesem Dialog ausdrücklich gewählt hat (auch denselben Platz wie
     /// vorher): Beim Übernehmen entfällt deren gemerkte Kennung (Spec §6.1), ein Bezug „nicht
     /// mehr vorhanden“ meint danach den Körper an diesem Platz.
@@ -285,14 +292,6 @@ fn check_size(label: &MsgArg, v: f64) -> Result<f64, Msg> {
     }
 }
 
-fn op_label(op: BoolOp) -> String {
-    match op {
-        BoolOp::Union => tr!("chip-union"),
-        BoolOp::Difference => tr!("edit-op-difference"),
-        BoolOp::Intersection => tr!("chip-intersect"),
-    }
-}
-
 /// Platz zum Abdocken des Fensters „Bearbeiten“ je Feature-Art (getrennt vom Erzeugen-Fenster
 /// derselben Art, das daneben offen sein kann). Arten ohne dieses Fenster teilen sich einen.
 pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
@@ -303,7 +302,6 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         FeatureKind::Cone { .. } => "edit_cone",
         FeatureKind::Extrude { .. } => "edit_extrude",
         FeatureKind::Revolve { .. } => "edit_revolve",
-        FeatureKind::Boolean { .. } => "edit_boolean",
         FeatureKind::Verrunden {
             art: BlendArt::Rundung { .. } | BlendArt::RundungVariabel { .. },
             ..
@@ -325,6 +323,11 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         | FeatureKind::Shell(_)
         | FeatureKind::OffsetFaces(_)
         | FeatureKind::ReplaceFaces(_)
+        | FeatureKind::Boolean { .. }
+        | FeatureKind::Combine(_)
+        | FeatureKind::SplitBody(_)
+        | FeatureKind::SplitFace(_)
+        | FeatureKind::SilhouetteSplit(_)
         | FeatureKind::Canvas(_) => "edit_feature",
         FeatureKind::Hole(_) => "hole",
     }
@@ -378,6 +381,10 @@ impl FeatureDialog {
             shell: ShellForm::edit(state, id).map(Box::new),
             offset_face: OffsetFaceForm::edit(state, id).map(Box::new),
             replace_face: ReplaceFaceForm::edit(state, id).map(Box::new),
+            combine: CombineForm::edit(state, id).map(Box::new),
+            split_body: SplitBodyForm::edit(state, id).map(Box::new),
+            split_face: SplitFaceForm::edit(state, id).map(Box::new),
+            silhouette: SilhouetteForm::edit(state, id).map(Box::new),
             repicked: Vec::new(),
         })
     }
@@ -432,9 +439,34 @@ impl FeatureDialog {
         self.replace_face.as_deref_mut()
     }
 
-    /// Bearbeitet der Dialog einen Schritt, der Flächen ändert?
+    /// Das Fenster „Kombinieren“, wenn der Dialog einen solchen Schritt bearbeitet.
+    pub fn combine_form_mut(&mut self) -> Option<&mut CombineForm> {
+        self.combine.as_deref_mut()
+    }
+
+    /// Das Fenster „Körper teilen“, wenn der Dialog einen solchen Schritt bearbeitet.
+    pub fn split_body_form_mut(&mut self) -> Option<&mut SplitBodyForm> {
+        self.split_body.as_deref_mut()
+    }
+
+    /// Das Fenster „Fläche teilen“, wenn der Dialog einen solchen Schritt bearbeitet.
+    pub fn split_face_form_mut(&mut self) -> Option<&mut SplitFaceForm> {
+        self.split_face.as_deref_mut()
+    }
+
+    /// Das Fenster „Silhouette geteilt“, wenn der Dialog einen solchen Schritt bearbeitet.
+    pub fn silhouette_form_mut(&mut self) -> Option<&mut SilhouetteForm> {
+        self.silhouette.as_deref_mut()
+    }
+
+    /// Bearbeitet der Dialog einen Schritt, der Flächen ändert, Körper verrechnet oder teilt?
     pub fn edits_faces(&self) -> bool {
-        self.offset_face.is_some() || self.replace_face.is_some()
+        self.offset_face.is_some()
+            || self.replace_face.is_some()
+            || self.combine.is_some()
+            || self.split_body.is_some()
+            || self.split_face.is_some()
+            || self.silhouette.is_some()
     }
 
     /// Schließt das Fenster von außen (ein anderes Fenster mit Profilwahl öffnet): Wahlmodus,
@@ -696,31 +728,12 @@ impl FeatureDialog {
         }
     }
 
-    /// Wählt bei einer Booleschen Operation das Ziel (`tool == false`) bzw. das Werkzeug
-    /// ausdrücklich (wie die Auswahlliste), auch denselben Körper wie vorher.
-    pub fn pick_boolean_body(&mut self, tool: bool, r: BodyRef) {
-        if let FeatureKind::Boolean {
-            target, tool: t, ..
-        } = &mut self.kind
-        {
-            *(if tool { t } else { target }) = r;
-            self.repicked.push(r);
-        }
-    }
-
     /// Wählt beim Verrunden den Körper ausdrücklich (Auswahlliste bei einem
     /// verlorenen Körper, Handtest I2-Rest), auch denselben Platz wie vorher.
     pub fn pick_body(&mut self, r: BodyRef) {
         if let FeatureKind::Verrunden { body, .. } = &mut self.kind {
             *body = r;
             self.repicked.push(r);
-        }
-    }
-
-    /// Operation einer Booleschen Operation.
-    pub fn set_boolean_op(&mut self, new: BoolOp) {
-        if let FeatureKind::Boolean { op, .. } = &mut self.kind {
-            *op = new;
         }
     }
 
@@ -863,6 +876,38 @@ impl FeatureDialog {
                 Err(form.error().or(state.message.clone()).unwrap_or_default())
             };
         }
+        if let Some(form) = &self.combine {
+            let mut form = (**form).clone();
+            return if face_edit_step::run(&mut form, state) {
+                Ok(())
+            } else {
+                Err(form.error().or(state.message.clone()).unwrap_or_default())
+            };
+        }
+        if let Some(form) = &self.split_body {
+            let mut form = (**form).clone();
+            return if face_edit_step::run(&mut form, state) {
+                Ok(())
+            } else {
+                Err(form.error().or(state.message.clone()).unwrap_or_default())
+            };
+        }
+        if let Some(form) = &self.split_face {
+            let mut form = (**form).clone();
+            return if face_edit_step::run(&mut form, state) {
+                Ok(())
+            } else {
+                Err(form.error().or(state.message.clone()).unwrap_or_default())
+            };
+        }
+        if let Some(form) = &self.silhouette {
+            let mut form = (**form).clone();
+            return if face_edit_step::run(&mut form, state) {
+                Ok(())
+            } else {
+                Err(form.error().or(state.message.clone()).unwrap_or_default())
+            };
+        }
         // Eine Drehung übernimmt das Fenster „Drehen“ (mit den Texten der Felder).
         if let Some(form) = &self.revolve {
             let mut form = (**form).clone();
@@ -983,6 +1028,18 @@ impl FeatureDialog {
             return face_edit_step::show(form, ctx, state);
         }
         if let Some(form) = self.replace_face.as_deref_mut() {
+            return face_edit_step::show(form, ctx, state);
+        }
+        if let Some(form) = self.combine.as_deref_mut() {
+            return face_edit_step::show(form, ctx, state);
+        }
+        if let Some(form) = self.split_body.as_deref_mut() {
+            return face_edit_step::show(form, ctx, state);
+        }
+        if let Some(form) = self.split_face.as_deref_mut() {
+            return face_edit_step::show(form, ctx, state);
+        }
+        if let Some(form) = self.silhouette.as_deref_mut() {
             return face_edit_step::show(form, ctx, state);
         }
         let mut open = true;
@@ -1213,29 +1270,6 @@ impl FeatureDialog {
                             ui.selectable_value(axis, *id, name);
                         }
                     });
-            }
-            FeatureKind::Boolean { target, tool, op } => {
-                for (label, slot) in [(tr!("edit-target"), target), (tr!("edit-tool"), tool)] {
-                    let current = choices
-                        .iter()
-                        .find(|(r, _)| r == slot)
-                        .map(|(_, n)| n.clone())
-                        .unwrap_or_else(|| state.body_ref_name(*slot));
-                    egui::ComboBox::from_label(label)
-                        .selected_text(current)
-                        .show_ui(ui, |ui| {
-                            for (r, name) in &choices {
-                                // Auch ein Klick auf den bisherigen Körper ist eine Wahl.
-                                if ui.selectable_value(slot, *r, name).clicked() {
-                                    picked.push(*r);
-                                }
-                            }
-                        });
-                }
-                for o in [BoolOp::Union, BoolOp::Difference, BoolOp::Intersection] {
-                    ui.radio_value(op, o, op_label(o));
-                }
-                ui.add_space(4.0);
             }
             FeatureKind::Verrunden {
                 body,

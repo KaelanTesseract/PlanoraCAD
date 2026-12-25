@@ -130,6 +130,8 @@ mod nurbs_ray;
 mod nurbs_ssi;
 #[path = "nurbs_ssi_stress.rs"]
 mod nurbs_ssi_stress;
+#[path = "parting.rs"]
+mod parting;
 #[path = "profile.rs"]
 mod profile;
 #[path = "properties.rs"]
@@ -170,6 +172,10 @@ mod spindle_project;
 mod spindle_torus;
 #[path = "split.rs"]
 mod split;
+#[path = "split_body.rs"]
+mod split_body;
+#[path = "split_faces.rs"]
+mod split_faces;
 #[path = "surface_ops.rs"]
 mod surface_ops;
 #[path = "surfsurf.rs"]

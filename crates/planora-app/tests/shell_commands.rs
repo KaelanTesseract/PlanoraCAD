@@ -281,12 +281,12 @@ fn menu_entry(c: &egui::Context, app: &mut PlanoraApp, size: Vec2, menu: &str, e
 fn dialogs(app: &mut PlanoraApp) -> String {
     let t = app.ws_mut().active_tab_mut();
     format!(
-        "{:?} | {:?} | {:?} | {:?}",
-        t.dialog, t.boolean_dialog, t.blend_dialog, t.state.sketch_request
+        "{:?} | {:?} | {:?}",
+        t.dialog, t.blend_dialog, t.state.sketch_request
     )
 }
 
-const NONE: &str = "None | None | None | None";
+const NONE: &str = "None | None | None";
 
 /// Alle Knöpfe des Befehlsfelds in der Reihenfolge der Anzeige.
 const ALL_LABELS: [&str; 14] = [
@@ -344,7 +344,7 @@ fn every_bottom_action_matches_a_menu_action() {
 
 #[test]
 fn chips_open_the_boolean_dialog_with_the_operation() {
-    // Der Dialog nimmt die Operation vorgewählt an (`BooleanDialog::with_op`).
+    // Der Dialog nimmt die Operation vorgewählt an (`CombineForm::new_create`).
     for (label, op) in [
         ("Vereinigen", BoolOp::Union),
         ("Abziehen", BoolOp::Difference),
@@ -353,13 +353,11 @@ fn chips_open_the_boolean_dialog_with_the_operation() {
         let c = context(true);
         let mut app = app_with(2, false);
         press(&c, &mut app, SIZE, label);
-        let d = app
-            .ws_mut()
-            .active_tab_mut()
-            .boolean_dialog
-            .clone()
-            .unwrap_or_else(|| panic!("{label}: kein Dialog"));
-        assert_eq!(d.op, op, "{label}");
+        let d = app.ws_mut().active_tab_mut().dialog.clone();
+        let Some(planora_app::create_dialog::CreateDialog::Combine(f)) = d else {
+            panic!("{label}: kein Dialog");
+        };
+        assert_eq!(f.op, op, "{label}");
     }
 }
 

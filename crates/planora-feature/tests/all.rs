@@ -38,6 +38,8 @@ mod chain;
 mod clearance;
 #[path = "clipboard.rs"]
 mod clipboard;
+#[path = "combine_step.rs"]
+mod combine_step;
 #[path = "compute.rs"]
 mod compute;
 #[path = "conic_extrude.rs"]
@@ -210,6 +212,8 @@ mod sketch_text;
 mod sketch_transfer_data;
 #[path = "snapshot.rs"]
 mod snapshot;
+#[path = "split.rs"]
+mod split;
 #[path = "spun_profile.rs"]
 mod spun_profile;
 #[path = "step_bodies.rs"]

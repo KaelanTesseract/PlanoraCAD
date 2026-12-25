@@ -162,7 +162,7 @@ fn round_trip(s: &Snapshot, h: HoleFeature) {
 
 #[test]
 fn old_file_bytes_unchanged() {
-    assert_eq!(FORMAT_VERSION, 47);
+    assert_eq!(FORMAT_VERSION, 48);
     for (name, text, exact) in old_files() {
         let text = text.trim_end_matches('\n');
         let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));

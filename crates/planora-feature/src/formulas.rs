@@ -244,7 +244,11 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
             BlendArt::RundungVariabel { .. } => Vec::new(),
         },
         FeatureKind::OffsetFaces(_) => vec![Abstand],
-        FeatureKind::ReplaceFaces(_) => Vec::new(),
+        FeatureKind::ReplaceFaces(_)
+        | FeatureKind::Combine(_)
+        | FeatureKind::SplitBody(_)
+        | FeatureKind::SplitFace(_)
+        | FeatureKind::SilhouetteSplit(_) => Vec::new(),
         // Nur die Dicken, die in dieser Richtung gelten (wie im Fenster).
         FeatureKind::Shell(s) => {
             let mut keys = Vec::new();

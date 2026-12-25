@@ -3,17 +3,25 @@
 
 pub mod arrange;
 pub mod carrier;
+pub mod cutter;
 mod detail;
 pub mod edit;
 pub mod error;
 mod hull;
 mod motion;
+pub mod parting;
 pub mod shell;
 pub mod skin;
+pub mod split_body;
+pub mod split_faces;
 
 pub use arrange::{Carrier, arrange};
 pub use carrier::{offset_surface, tangent_faces};
+pub use cutter::Cutter;
 pub use edit::{FaceChange, FaceEdit, ReplaceTarget, edit_faces, replace_faces};
 pub use error::FaceOpError;
+pub use parting::{Parting, SilhouetteKind, parting, silhouette_split};
 pub use shell::{ShellRequest, ShellWall};
 pub use skin::{Corner, Side, SkinRule};
+pub use split_body::{BodySplit, split_body};
+pub use split_faces::{FaceCutter, FacesSplit, split_faces};

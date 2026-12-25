@@ -463,7 +463,11 @@ impl Document {
             | FeatureKind::Hole(_)
             | FeatureKind::Shell(_)
             | FeatureKind::OffsetFaces(_)
-            | FeatureKind::ReplaceFaces(_) => true,
+            | FeatureKind::ReplaceFaces(_)
+            | FeatureKind::Combine(_)
+            | FeatureKind::SplitBody(_)
+            | FeatureKind::SplitFace(_)
+            | FeatureKind::SilhouetteSplit(_) => true,
             FeatureKind::Sketch(s) => {
                 matches!(s.plane, SketchPlane::OnFace(_)) || !s.copies.is_empty()
             }

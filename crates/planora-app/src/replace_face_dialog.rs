@@ -8,10 +8,10 @@ use crate::offset_face_dialog::faces_text;
 use crate::plane_dialog::{PlaneClick, SlotValue, base_of_click, describe};
 use crate::profile_pick_ui;
 use crate::state::{AppState, IncludePick, PickFilter, mesh_locked_hint};
+use crate::tool_picks::{base_mark, face_mark};
 use planora_feature::planes::PlaneBase;
 use planora_feature::{
-    FacePick, FaceRef, FeatureId, FeatureKind, Formulas, PlaneId, ReplaceFacesSpec, ReplaceWith,
-    resolve_face,
+    FacePick, FaceRef, FeatureId, FeatureKind, Formulas, ReplaceFacesSpec, ReplaceWith,
 };
 use planora_i18n::tr;
 use planora_render::Pick;
@@ -120,16 +120,10 @@ impl ReplaceFaceForm {
     }
 
     fn target_mark(&self, state: &AppState) -> Option<IncludePick> {
-        Some(match self.target.as_ref()? {
-            ReplaceWith::Plane(PlaneBase::Standard(p)) => IncludePick::Plane(PlaneId::Standard(*p)),
-            ReplaceWith::Plane(PlaneBase::Plane(id)) => IncludePick::Plane(PlaneId::Feature(*id)),
-            ReplaceWith::Plane(PlaneBase::Ucs(id, p)) => IncludePick::Plane(PlaneId::Ucs(*id, *p)),
-            ReplaceWith::Plane(PlaneBase::Face(r)) | ReplaceWith::Face(r) => {
-                let solids: Vec<_> = state.bodies.iter().map(|b| b.solid.as_ref()).collect();
-                let hit = resolve_face(&solids, r, &state.kernel.tolerance).ok()?;
-                IncludePick::Face(hit.body, hit.face)
-            }
-        })
+        match self.target.as_ref()? {
+            ReplaceWith::Plane(b) => base_mark(state, b),
+            ReplaceWith::Face(r) => face_mark(state, r),
+        }
     }
 
     fn target_text(&self, state: &AppState) -> String {

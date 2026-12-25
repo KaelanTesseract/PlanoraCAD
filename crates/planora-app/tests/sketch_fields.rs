@@ -760,7 +760,7 @@ fn menu_still_ends_the_sketch_and_opens_dialogs() {
         assert!(shell_panels::bottom_buttons(&c).is_empty());
         menu_entry(&c, &mut app, menu, entry);
         let t = app.ws_mut().active_tab_mut();
-        let opened = t.dialog.is_some() || t.boolean_dialog.is_some() || t.blend_dialog.is_some();
+        let opened = t.dialog.is_some() || t.blend_dialog.is_some();
         assert!(opened, "{entry}: Dialog geöffnet");
         assert!(t.state.sketch_session.is_none(), "{entry}: Skizze beendet");
     }

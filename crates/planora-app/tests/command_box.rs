@@ -132,6 +132,30 @@ fn search_all_words_case_insensitive() {
     assert_eq!(en[0].action, HitAction::App(Action::ExtrudeSketch));
 }
 
+/// Das Fenster heißt wie in Fusion „Kombinieren“, die Befehle heißen nach dem Vorgang.
+#[test]
+fn search_combine_finds_the_three_operations() {
+    de();
+    let w = model_ws();
+    let combine = [
+        HitAction::App(Action::BooleanUnion),
+        HitAction::App(Action::BooleanSubtract),
+        HitAction::App(Action::BooleanIntersect),
+    ];
+    let hits = search("Kombinieren", Area::Model, &w);
+    assert!(
+        combine.iter().all(|c| hits.iter().any(|h| h.action == *c)),
+        "{hits:?}"
+    );
+    let en = planora_i18n::with_lang(&planora_i18n::english(), || {
+        search("combine", Area::Model, &w)
+    });
+    assert!(
+        combine.iter().all(|c| en.iter().any(|h| h.action == *c)),
+        "{en:?}"
+    );
+}
+
 #[test]
 fn search_caps_at_12_and_grey_last() {
     de();

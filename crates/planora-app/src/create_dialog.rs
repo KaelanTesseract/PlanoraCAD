@@ -1,3 +1,4 @@
+use crate::combine_dialog::CombineForm;
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::ExtrudeForm;
 use crate::face_edit_step;
@@ -7,7 +8,10 @@ use crate::offset_face_dialog::OffsetFaceForm;
 use crate::replace_face_dialog::ReplaceFaceForm;
 use crate::revolve_dialog::RevolveForm;
 use crate::shell_dialog::ShellForm;
+use crate::silhouette_dialog::SilhouetteForm;
 use crate::sketch_view::format_length;
+use crate::split_body_dialog::SplitBodyForm;
+use crate::split_face_dialog::SplitFaceForm;
 use crate::state::AppState;
 use crate::theme;
 use planora_feature::{FeatureId, FieldKey, Formulas, ParamUnit};
@@ -21,7 +25,7 @@ pub const DEFAULT_SKETCH_HEIGHT: f64 = 10.0;
 
 /// Feste Namen aller Erzeugen-Fenster (für das Aufräumen der eingegebenen Texte); sie hängen
 /// nicht von der Sprache ab, damit ein Wechsel der Sprache bei offenem Fenster nichts verliert.
-const KEYS: [&str; 11] = [
+const KEYS: [&str; 15] = [
     "box",
     "cylinder",
     "sphere",
@@ -33,6 +37,10 @@ const KEYS: [&str; 11] = [
     "offset_face",
     "replace_face",
     crate::press_pull::KEY,
+    "boolean",
+    "split_body",
+    "split_face",
+    "silhouette_split",
 ];
 
 /// Kennung der eingegebenen Texte eines Erzeugen-Fensters im egui-Speicher: je Fenster und
@@ -100,6 +108,14 @@ pub enum CreateDialog {
     OffsetFace(Box<OffsetFaceForm>),
     /// Das Fenster „Fläche ersetzen“ (TP 13 Etappe 2).
     ReplaceFace(Box<ReplaceFaceForm>),
+    /// Das Fenster „Kombinieren“ (TP 13 Etappe 3).
+    Combine(Box<CombineForm>),
+    /// Das Fenster „Körper teilen“ (TP 13 Etappe 3).
+    SplitBody(Box<SplitBodyForm>),
+    /// Das Fenster „Fläche teilen“ (TP 13 Etappe 3).
+    SplitFace(Box<SplitFaceForm>),
+    /// Das Fenster „Silhouette geteilt“ (TP 13 Etappe 3).
+    Silhouette(Box<SilhouetteForm>),
     /// Fenster „Drücken/Ziehen“ ohne eindeutige Auswahl ([`crate::press_pull`]).
     PressPull,
 }
@@ -238,6 +254,10 @@ impl CreateDialog {
                 | CreateDialog::Shell(_)
                 | CreateDialog::OffsetFace(_)
                 | CreateDialog::ReplaceFace(_)
+                | CreateDialog::Combine(_)
+                | CreateDialog::SplitBody(_)
+                | CreateDialog::SplitFace(_)
+                | CreateDialog::Silhouette(_)
                 | CreateDialog::PressPull
         ) || self.profile_choice().is_some()
     }
@@ -254,6 +274,10 @@ impl CreateDialog {
             CreateDialog::Shell(f) => f.title(),
             CreateDialog::OffsetFace(f) => face_edit_step::title(f.as_ref()),
             CreateDialog::ReplaceFace(f) => face_edit_step::title(f.as_ref()),
+            CreateDialog::Combine(f) => face_edit_step::title(f.as_ref()),
+            CreateDialog::SplitBody(f) => face_edit_step::title(f.as_ref()),
+            CreateDialog::SplitFace(f) => face_edit_step::title(f.as_ref()),
+            CreateDialog::Silhouette(f) => face_edit_step::title(f.as_ref()),
             CreateDialog::PressPull => tr!("action-press-pull"),
         }
     }
@@ -272,6 +296,10 @@ impl CreateDialog {
             CreateDialog::OffsetFace(_) => KEYS[8],
             CreateDialog::ReplaceFace(_) => KEYS[9],
             CreateDialog::PressPull => KEYS[10],
+            CreateDialog::Combine(_) => KEYS[11],
+            CreateDialog::SplitBody(_) => KEYS[12],
+            CreateDialog::SplitFace(_) => KEYS[13],
+            CreateDialog::Silhouette(_) => KEYS[14],
         }
     }
 
@@ -304,6 +332,10 @@ impl CreateDialog {
             | CreateDialog::Shell(_)
             | CreateDialog::OffsetFace(_)
             | CreateDialog::ReplaceFace(_)
+            | CreateDialog::Combine(_)
+            | CreateDialog::SplitBody(_)
+            | CreateDialog::SplitFace(_)
+            | CreateDialog::Silhouette(_)
             | CreateDialog::PressPull => Vec::new(),
         }
     }
@@ -396,6 +428,18 @@ impl CreateDialog {
         if let CreateDialog::ReplaceFace(f) = self {
             return face_edit_step::show(f.as_mut(), ctx, state);
         }
+        if let CreateDialog::Combine(f) = self {
+            return face_edit_step::show(f.as_mut(), ctx, state);
+        }
+        if let CreateDialog::SplitBody(f) = self {
+            return face_edit_step::show(f.as_mut(), ctx, state);
+        }
+        if let CreateDialog::SplitFace(f) = self {
+            return face_edit_step::show(f.as_mut(), ctx, state);
+        }
+        if let CreateDialog::Silhouette(f) = self {
+            return face_edit_step::show(f.as_mut(), ctx, state);
+        }
         if matches!(self, CreateDialog::PressPull) {
             return crate::press_pull::show(ctx, state);
         }
@@ -433,6 +477,10 @@ impl CreateDialog {
                     | CreateDialog::Shell(_)
                     | CreateDialog::OffsetFace(_)
                     | CreateDialog::ReplaceFace(_)
+                | CreateDialog::Combine(_)
+                | CreateDialog::SplitBody(_)
+                | CreateDialog::SplitFace(_)
+                | CreateDialog::Silhouette(_)
                     | CreateDialog::PressPull => {}
                 }
                 // Formelfelder; Meldungen stehen gesammelt unter dem Raster, damit sich die
@@ -580,6 +628,10 @@ impl CreateDialog {
                 | CreateDialog::Shell(_)
                 | CreateDialog::OffsetFace(_)
                 | CreateDialog::ReplaceFace(_)
+                | CreateDialog::Combine(_)
+                | CreateDialog::SplitBody(_)
+                | CreateDialog::SplitFace(_)
+                | CreateDialog::Silhouette(_)
                 | CreateDialog::PressPull,
                 _,
             )
@@ -607,9 +659,13 @@ impl CreateDialog {
 #[cfg(test)]
 mod tests {
     use super::{CreateDialog, KEYS};
+    use crate::combine_dialog::CombineForm;
     use crate::offset_face_dialog::OffsetFaceForm;
     use crate::replace_face_dialog::ReplaceFaceForm;
     use crate::shell_dialog::ShellForm;
+    use crate::silhouette_dialog::SilhouetteForm;
+    use crate::split_body_dialog::SplitBodyForm;
+    use crate::split_face_dialog::SplitFaceForm;
     use crate::state::AppState;
     use planora_feature::FeatureId;
 
@@ -641,6 +697,13 @@ mod tests {
             CreateDialog::OffsetFace(Box::new(OffsetFaceForm::new_create(&mut AppState::new()))),
             CreateDialog::ReplaceFace(Box::new(ReplaceFaceForm::new_create(&mut AppState::new()))),
             CreateDialog::PressPull,
+            CreateDialog::Combine(Box::new(CombineForm::new_create(
+                &mut AppState::new(),
+                planora_kernel::BoolOp::Union,
+            ))),
+            CreateDialog::SplitBody(Box::new(SplitBodyForm::new_create(&mut AppState::new()))),
+            CreateDialog::SplitFace(Box::new(SplitFaceForm::new_create(&mut AppState::new()))),
+            CreateDialog::Silhouette(Box::new(SilhouetteForm::new_create(&mut AppState::new()))),
         ];
         let keys: Vec<&str> = all.iter().map(CreateDialog::key).collect();
         assert_eq!(keys, KEYS);

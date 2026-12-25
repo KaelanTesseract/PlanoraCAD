@@ -16,6 +16,7 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 - [Schale (Wandstärke)](#schale-wandstärke)
 - [Körper verschieben, skalieren, kopieren und entfernen](#körper-verschieben-skalieren-kopieren-und-entfernen)
 - [Flächen direkt ändern](#flächen-direkt-ändern)
+- [Teilen und Kombinieren](#teilen-und-kombinieren)
 - [Netz-Austausch (Export und Import)](#netz-austausch-export-und-import)
 - [STEP-Export (exakte Körper)](#step-export-exakte-körper)
 - [STEP-Import (exakte Körper)](#step-import-exakte-körper)
@@ -85,7 +86,7 @@ Mit „Extrudieren“ (Taste E) machst du aus einer Skizze, einer Fläche oder e
 - **Vorschau:** Solange das Fenster offen ist, zeigt die Ansicht das Ergebnis. Körper, die davon verändert werden, sind in dieser Zeit ausgeblendet.
 - **Bearbeiten:** Ein Doppelklick auf die Extrusion im Baum öffnet dasselbe Fenster. Ändert sich dabei die Operation oder die Körperliste, nennt das Fenster, wie viele spätere Schritte davon betroffen sind. Ein späterer Schritt, der sich auf einen Körper der Extrusion bezieht, folgt ihm auch dann, wenn sich dessen Platz ändert. Wird eine Extrusion von „Verbinden“ wieder auf „Neuer Körper“ gestellt, beziehen sich spätere Schritte wieder auf den ursprünglichen Körper. Die Ansicht bleibt beim Erzeugen und Bearbeiten, wo sie ist. Jede Extrusion hat einen eigenen Namen, etwa „Extrusion: Skizze 1 (2)“. Dateien, die diese neuen Möglichkeiten nutzen, haben das Dateiformat 35; andere Dateien bleiben unverändert.
 
-Der frühere Befehl „Boolesche Operation“ heißt jetzt „Kombinieren“ (Vereinigen, Abziehen, Schneiden). Er arbeitet wie bisher, nur der Name ist neu.
+Der frühere Befehl „Boolesche Operation“ heißt jetzt „Kombinieren“ und hat ein neues Fenster, siehe [Teilen und Kombinieren](#teilen-und-kombinieren).
 
 ## Drehen
 
@@ -562,6 +563,34 @@ Diese Befehle ändern einen fertigen Körper an seinen Flächen, ohne dass du di
 - Passt eine Rundung nach dem Versetzen nicht mehr, meldet das Programm das und ändert nichts.
 - Bei Extrusionen „Symmetrisch“ oder „Zwei Seiten“, bei Fasen und an skalierten Körpern ändert „Automatisch“ nicht den vorhandenen Schritt, sondern versetzt die Fläche neu. Das gilt auch, wenn ein späteres Verschieben oder Ausrichten seinen Bezug auf der gezogenen Fläche hat.
 - Hast du einen runden Körper je Achse verschieden skaliert, sind seine Seiten oval, und auch der neue Versatz an der Endfläche geht nicht. Ändere dann die Extrusion direkt in der Zeitleiste.
+
+## Teilen und Kombinieren
+
+Diese Befehle zerlegen und verrechnen fertige Körper, wie in Fusion. Sie stehen im Menü „Bearbeiten“ und in der Befehlsbox (S). Eine Taste kannst du ihnen in den Einstellungen geben. Solange ein Fenster offen ist, zeigt die Ansicht das Ergebnis.
+
+**Kombinieren** verrechnet einen Zielkörper mit einem oder mehreren Werkzeugkörpern: „Verbinden“, „Ausschneiden“ oder „Schnittmenge“. Mit „Werkzeuge beibehalten“ bleiben die Werkzeugkörper stehen. Der erste Klick wählt das Ziel, die weiteren wählen die Werkzeuge. In der Befehlsbox (Taste S) findest du den Befehl auch unter „Kombinieren“.
+
+**Körper teilen** zerlegt Körper in Stücke. Als Werkzeug dienen Ebenen, Flächen, Skizzenkurven und ganze Körper, auch mehrere zugleich. Eine Skizzenkurve bringt ihren ganzen Linienzug mit. „Teilungswerkzeug(e) erweitern“ verlängert ein zu kurzes Werkzeug, bis es ganz durchgeht. In der Vorschau hat jedes Stück eine eigene Farbe. Freiformflächen und ovale Zylinder oder Kegel gehen nicht als Werkzeug; das Programm meldet das.
+
+**Fläche teilen** zieht neue Kanten auf Flächen, der Körper behält seine Form. Der „Teilungstyp“ bestimmt, wie das Werkzeug auf die Fläche trifft:
+
+- **Mit Fläche trennen:** Das Werkzeug schneidet die Fläche. „Teilungswerkzeug dehnen“ verlängert es bei Bedarf.
+- **Entlang eines Vektors:** Eine Skizzenkurve wird in einer gewählten Richtung auf die Fläche projiziert.
+- **Nächstgelegener Punkt:** Die Kurve landet auf dem kürzesten Weg auf der Fläche, an einem Zylinder also nur auf der zugewandten Seite.
+
+„Kette auswählen“ gilt für die nächsten Klicks auf Skizzenkurven: an für den ganzen Linienzug, aus für eine einzelne Kurve.
+
+**Silhouette geteilt** teilt einen Körper dort, wo aus einer Ansichtsrichtung gesehen sein Umriss liegt, etwa für eine Gussform. Die Richtung kommt aus einer Achse, einer Kante, einer Fläche oder einer Ebene. „Nur Flächen teilen“ zieht nur Kanten. „Körper mit Wandung teilen“ braucht einen hohlen Körper, „Volumenkörper teilen“ einen vollen. Körper mit ovalen Zylinder- oder Kegelflächen lassen sich so noch nicht teilen.
+
+Alle vier Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 48, alle anderen bleiben im bisherigen Format. Ein „Kombinieren“ aus einer älteren Datei bleibt darin unverändert.
+
+**Grenzen**
+
+- Freiformflächen lassen sich weder teilen noch als Werkzeug nehmen. Splines in Skizzen gehen als Werkzeug.
+- „Körper mit Wandung teilen“ geht nur an geschlossenen Hohlkörpern, nicht an offenen Kisten.
+- Liegt die Trennlinie einer Silhouette in keiner Ebene, meldet das Programm das und ändert nichts.
+- „Neue Komponente“ beim Kombinieren gibt es noch nicht.
+- Netz-Körper lassen sich nicht teilen oder kombinieren.
 
 ## Netz-Austausch (Export und Import)
 

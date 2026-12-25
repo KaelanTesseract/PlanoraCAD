@@ -13,6 +13,7 @@ pub mod canvas;
 pub mod clearance;
 pub mod clipboard;
 mod combine;
+mod combine_step;
 mod compute;
 mod dimensions;
 mod drawings;
@@ -65,6 +66,7 @@ mod sketch_display;
 pub mod sketch_dxf;
 pub mod sketch_groups;
 mod snapshot;
+pub mod split;
 pub mod spun_profile;
 mod step_bodies;
 pub mod surface_project;
@@ -116,6 +118,7 @@ pub use clipboard::{ClipFormula, ClipSlot, FeatureClip, PasteReport, copy_select
 #[doc(hidden)]
 pub use combine::combine_runs;
 pub use combine::{extrude_tool_bounds, extrude_touched_bodies, revolve_axis_geometry};
+pub use combine_step::{CombineSpec, MAX_COMBINE_TOOLS};
 pub use compute::MAX_COORD_MM;
 pub use dimensions::{
     MAX_DECIMALS, MAX_DIM_TEXT_CHARS, MAX_FIT_CHARS, MAX_HINT_MM, MAX_ROLE_CHARS, MAX_TOL_MM,
@@ -214,6 +217,9 @@ pub use sketch_display::SketchDisplay;
 pub use sketch_dxf::{SketchDxfError, SketchDxfOptions, sketch_dxf};
 pub use sketch_groups::{GroupItem, SketchGroup, SketchGroupId, SketchGroups};
 pub use snapshot::{RestoreKind, Snapshot, SnapshotFeature, mesh_validations};
+pub use split::{
+    FaceSplitKind, MAX_SPLIT_PICKS, SilhouetteSpec, SplitBodySpec, SplitFaceSpec, SplitTool,
+};
 pub use spun_profile::{SpunAxis, SpunError, SpunSelection, SpunSpec, spun_profile};
 pub use step_bodies::{
     MAX_STEP_TEXT_SUM_BYTES, NewStepBody, StepShape, StepShapeId, StepTextSumLimitGuard,

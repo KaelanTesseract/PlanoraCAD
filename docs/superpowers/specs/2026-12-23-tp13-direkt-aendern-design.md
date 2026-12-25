@@ -233,6 +233,61 @@ Die Einzelheiten stehen im Plan der jeweiligen Etappe. Festgelegt ist hier:
   bekommt Zielkörper, Werkzeugkörper (mehrere), Vorgang und „Werkzeuge behalten“. Schnittmenge gilt
   Ziel ∩ Vereinigung der Werkzeuge und kann mehrere Körper ergeben (C). Alte Schritte bleiben, wie sie sind.
 
+### 7.2 Etappe 3 im Einzelnen (nachgemessen am 2026-12-24, Werte in §9)
+
+**Körper teilen**
+- Werkzeuge: Ebene, Körperfläche (auch eine eigene, P19), Skizzenkurve, ganzer Körper (P11, P12). Profil,
+  Körperkante: nein (P18, P29). Das Fenster nimmt mehrere Werkzeuge (die Schnittstelle nur eines): zwei
+  parallele Flächen bei z = 8 und z = 15 ergeben 9600, 6000 und 8400. Zwei Flächen, die aneinandergrenzen, lehnt
+  Fusion mit einem Fehler ab; PlanoraCAD teilt dann nacheinander.
+- Eine Skizzenkurve bringt den ganzen verbundenen Linienzug mit (P27) und schneidet senkrecht zur Skizze durch alles.
+- „Verlängern“: Flächen werden zur vollen Trägerfläche (P4, P28), Kurvenenden laufen tangential weiter, auch an
+  Bögen (P16). Ohne Verlängern muss das Werkzeug ganz durchgehen, sonst Fehler (P4b, P13b, P16b, P28b).
+- Mehrere Ziele: Es genügt, wenn eines getroffen wird; die anderen bleiben unverändert (P7). Trifft keines: Fehler.
+- Den Platz des alten Körpers behält das Stück auf der Innenseite des Werkzeugs: unter der Ebene (Gegenseite der
+  Normale), im Zylinder, im Kreis, links der Laufrichtung einer einzelnen Kurve (P5, P13, P16, P17). Beim offenen
+  Linienzug ist es die Innenseite des Knicks (P27, nur ein Fall gemessen). Alle weiteren Stücke werden neue Körper.
+
+**Fläche teilen**
+- Volumen und Lage bleiben. Getroffene Flächen werden geteilt, nicht getroffene bleiben (Q7). Trifft das Werkzeug
+  gar nichts: Fehler (Q15). Liegt es genau auf einer Randkante, ändert sich nichts, ohne Fehler (Q14).
+- Werkzeuge wie oben, auch mehrere zugleich (Q13).
+- Flächenschnitt: senkrecht zur Skizze durch alles, trifft also am Zylinder vorn und hinten (Q11). Entlang Vektor:
+  schräg zur Skizze möglich (Q19). Nächster Punkt: Kurve wird auf die Fläche gelotet, nur die nahe Seite (Q17).
+
+**Silhouette teilen**
+- Umriss = äußere Grenze des Schattens in Blickrichtung. Er besteht aus festen Linien (Kanten und Umrisslinien, an
+  denen der Körper von vorn nach hinten umschlägt) und aus Wänden längs der Blickrichtung. Linien, die innerhalb
+  des Schattens liegen, zählen nicht (S17).
+- Trennebene: Spannen die festen Linien eine Ebene auf, gilt diese (S9, S10, S18). Gibt es nur Wände, liegt sie
+  senkrecht zur Blickrichtung in der Mitte des Höhenbereichs, den alle Außenwände gemeinsam haben (S4: 4, S5: 2,5,
+  S8: 12,5, S13: 7,5, S19: 15). Passt keine Ebene: Meldung, dass die Trennlinie nicht eben ist (S14 bis S16).
+- „Nur Flächen“: Wände werden an der Trennebene geteilt, auch in Bohrungen (S6), gewölbte Flächen an ihren
+  Umrisslinien, auch ohne gemeinsame Ebene (S15, S16).
+- „Volumenkörper“: Schnitt mit der Trennebene. Das Stück auf der Seite, in die die Blickrichtung zeigt, behält den Platz.
+- „Schalenkörper“: Am Vollkörper Fehler (R1 bis R3), am geschlossenen Hohlkörper wie „Volumenkörper“ (S11b).
+
+**Kombinieren**
+- Verbinden ohne Berührung: Das Werkzeug wird ein neuer Körper (C1). Berührung an Fläche oder Kante genügt für
+  einen Körper (C5, C6).
+- Ausschneiden ohne Berührung: kein Fehler, das Ziel bleibt, das Werkzeug ist verbraucht (C1). Bleibt nichts
+  übrig oder ist die Schnittmenge leer: Fehler (C3, C1).
+- „Behalten“ lässt alle Werkzeugkörper mit Namen und Kennung stehen (C4b, C8).
+
+**Fenster in Fusion** (abgelesen am 2026-12-25; Reihenfolge wie im Fenster, Vorgabe in Klammern). Im Menü „Ändern“
+stehen sie als Kombinieren, Fläche versetzen, Fläche ersetzen, Fläche teilen, Körper teilen, Silhouette geteilt.
+
+| Fenster | Felder |
+|---|---|
+| Kombinieren | Zielkörper (einer, springt weiter), Werkzeugkörper (mehrere), Vorgang: Verbinden, Ausschneiden, Schnittmenge (Verbinden), Neue Komponente (aus), Werkzeuge beibehalten (aus) |
+| Körper teilen | Zu teilender Körper (mehrere, springt nicht weiter), Teilungswerkzeug(e) (mehrere), Teilungswerkzeug(e) erweitern (an) |
+| Fläche teilen | Zu teilende Flächen, Teilungswerkzeug, Kette auswählen (an), Teilungstyp: Mit Fläche trennen, Entlang eines Vektors, Nächstgelegener Punkt (Mit Fläche trennen), dann je nach Typ Teilungswerkzeug dehnen (an) oder Projektionsrichtung oder nichts |
+| Silhouette geteilt | Ansichtsrichtung, Zielkörper, Vorgang: Nur Flächen teilen, Körper mit Wandung teilen, Volumenkörper teilen (Körper mit Wandung teilen) |
+
+„Kette auswählen“ gilt für das Werkzeug: an wählt ein Klick den ganzen Linienzug, aus nur die eine Linie, die dann
+auch allein verlängert wird. Der Wechsel des Teilungstyps leert keine Auswahl. Die Vorschau beim Körperteilen färbt
+die Stücke verschieden und zeigt die Werkzeugflächen rot. Neue Körper heißen „Name (1)“, „Name (2)“.
+
 **Etappe 4**
 - *Verjüngung* (Name in der deutschen Fusion): Drehung um die Schnittlinie mit der festen Ebene;
   zwei Seiten und symmetrisch teilen die Fläche an der Ebene (D2, D3), einseitig nicht (D3b).
@@ -376,3 +431,67 @@ Quader 40×30×20 mit Ecke im Ursprung, falls nichts anderes steht. V in mm³, F
 | D4 Zylinder r10 h20, 5° / D5 r5 mit Kette, 5° | V 5247,8946 / V 21207,0828 |
 | D7 / D7b zweimal 5° dann 3°, relativ / absolut | V 20275,5417 / 22561,8790 |
 | D8 vier Seiten 60° | V 3897,1143, F 5, Höhe 8,660 |
+
+**Nachmessung zu Etappe 3** (2026-12-24, nur über die Schnittstelle; Quader 40×30×20 mit Ecke im Ursprung, wenn nichts anderes steht)
+
+| Fall | Ergebnis |
+|---|---|
+| P2 Zylinderfläche r 5 in der Mitte | V 1570,7963 (innen, behält den Platz) + 22429,2037 |
+| P4 / P4b Fläche 10×10 bei z = 12, verlängert / nicht | V 14400 + 9600 / Fehler „kein Schnittpunkt“ |
+| P5 Skizzenlinie (10, −10) → (25, 40) | V 10500 (links) + 13500 |
+| P6 zwei Ziele (zweites 10×10×20 bei x = 60), Ebene z = 8 | V 9600 + 14400 und 800 + 1200 |
+| P7 zwei Ziele, Ebene x = 20 | V 12000 + 12000, zweites unverändert 2000 |
+| P11 Körper 10×10×30 ab (−5, −5, −5) als Werkzeug | V 500 + 23500, Werkzeug bleibt |
+| P12 Körper 10×10×10 ganz innen als Werkzeug | V 1000 + 23000 (mit Hohlraum) |
+| P13 / P13b Linie (10, 10) → (20, 10), verlängert / nicht | V 16000 (y > 10) + 8000 / Fehler |
+| P15 / P15b Kreis r 5 um (20, 15) / um (40, 15) | V 1570,7963 + 22429,2037 / 785,3982 + 23214,6018 |
+| P16 / P16b Bogen um (20, 0) ab (30, 2), 60°, verlängert / nicht | V 7308,3626 + 16691,6374 / Fehler |
+| P17 Spline durch (10, −5), (15, 15), (30, 35) | V 9586,8979 + 14413,1021 |
+| P18 Profil, P29 Körperkante als Werkzeug | abgewiesen |
+| P19 / P19b L-Stufe (x > 20 nur 8 hoch) mit eigener Stufenfläche / Stufenwand | V 9600 + 7200 / 12000 + 4800 |
+| P20 Ebene auf der Deckfläche | Fehler „kein Schnittpunkt“ |
+| P21 Ebene durch (0, y, 10), 15° um y | V 5598,0762 + 18401,9238 |
+| P22 Kegelfläche r 12 → 2 über z = −2…22, Mitte (20, 15) | V 3442,3711 + 20557,6289 |
+| P23 Kugelfläche r 10 um (40, 30, 20) | V 523,5988 + 23476,4012 |
+| P24 Hohlkörper Wand 2, Ebene z = 10 | V 4512 + 4512 |
+| P27 eine Linie aus dem Zug (10, 5), (10, 15), (30, 15), verlängert | V 9000 (rechts unten) + 15000 |
+| P28 / P28b Mantelstück r 15 (z 5…15), verlängert / nicht | V 7068,5835 + 16931,4165 / Fehler |
+| Q5 / Q5b kurze Linie oben, verlängert / nicht | F 7, E 15 / Fehler |
+| Q6 Linie x = 10 auf allen sechs Flächen | F 10, E 20 |
+| Q7 Seiten x+ und y+, Ebene x = 20 | F 7, E 15 |
+| Q8 / Q8b Kreis r 5 oben / oben und unten | F 7, E 13 / F 8, E 14 |
+| Q9 Kreis um (40, 15) oben | F 7, E 15 |
+| Q10 / Q10b Zylindermantel r 10 mit Ebene quer / längs durch die Achse | F 4 / F 4 |
+| Q11 / Q17 Kreis r 4 auf Mantel: Flächenschnitt und Vektor / nächster Punkt | F 5 / F 4 |
+| Q12 Mantelfläche eines anderen Körpers oben | F 7, E 13 |
+| Q13 vier Seiten, Ebenen z = 8 und z = 15 | F 14, E 28 |
+| Q14 / Q15 Ebene z = 20 / z = 30 an den Seiten | unverändert F 6 / Fehler |
+| Q18 Bogen wie P16 oben | F 7, E 17 |
+| Q19 Kreis r 5 um (10, 15), 30 mm über z = 0, Vektor 30° geneigt | F 7, E 15 |
+| S1 Zylinder r 10, 30 lang, liegend: Flächen / Volumen | F 6 / V 4712,3890 zweimal |
+| S2 Zylinder stehend, h 20: Flächen / Volumen | F 4 / V 3141,5927 zweimal |
+| S3 Kegelstumpf 10 → 5: Flächen / Volumen | unverändert F 3 / Fehler |
+| S4 L-Stufe: Flächen / Volumen | Fehler / V 12000 + 4800 |
+| S5 U-Form: Flächen / Volumen | F 14 / V 12000 + 3000 |
+| S6 Bohrung r 4 senkrecht: Flächen / Volumen | F 12 / V 11497,3452 zweimal |
+| S7 Bohrung r 4 quer: Flächen / Volumen | Fehler / V 11246,0178 zweimal |
+| S8 zweiter Quader 20×30×20 ab (40, 0, 5): Flächen / Volumen | F 14 / V 16500 + 19500 |
+| S9 Kugel r 10, Richtung 30° geneigt: Volumen | V 2094,3951 zweimal |
+| S10 Quader, Richtung 30° geneigt: Flächen / Volumen | F 8 / V 12000 zweimal, je F 5 |
+| S11 oben offene Kiste Wand 2: „Schale“ | V 2510,6667 + 4641,3333, mit 1 mm Falz |
+| S11b / S11c geschlossener Hohlkörper Wand 2: „Schale“ / „Volumen“ | je V 4512 zweimal |
+| S12 Torus 20/5: Flächen / Volumen | F 2 / V 4934,8022 zweimal |
+| S13 nur Oberkanten r 5: Flächen / Volumen | F 14 / V 14296,8287 + 9000 |
+| S14 Z-Form ohne gemeinsame Höhe: Flächen / Volumen | unverändert / Fehler „nur koplanare Trennlinien“ |
+| S15 Zylinder r 10, h 30, 30° gekippt: Flächen / Volumen | F 4 / Fehler wie S14 |
+| S16 Kegelstumpf 30° gekippt: Flächen / Volumen | F 4 / Fehler wie S14 |
+| S17 Kugel r 8 mittig in der Deckfläche: Flächen / Volumen | F 11 / V 13072,3303 + 12000 |
+| S18 Kugel r 8 um (40, 15, 16): Flächen / Volumen | F 13 / V 5503,7168 + 19736,1651 |
+| S19 Platte z 10…20 mit Eckzapfen bis 0 und −2: Flächen / Volumen | F 16 / V 6000 + 8200 |
+| C1 Werkzeug ohne Berührung: verbinden / ausschneiden / Schnittmenge | V 24000 + 125 / 24000 / Fehler |
+| C2 ein Werkzeug trifft, eins nicht | V 26500 + 125 / 23500 / 500 |
+| C3 Werkzeug deckt alles, ausschneiden | Fehler |
+| C4 / C4b ausschneiden teilt, ohne / mit Behalten | V 6000 + 12000 / dazu Werkzeug 16000 |
+| C5 / C6 verbinden an Fläche / nur an Kante | je ein Körper V 25000, F 9 / F 12 |
+| C7 Schnittmenge mit zwei überlappenden Werkzeugen | V 14000 |
+| C8 drei Werkzeuge, ausschneiden, behalten | V 19500, Werkzeuge je 3000 |

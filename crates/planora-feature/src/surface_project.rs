@@ -1204,11 +1204,12 @@ impl Projector {
 
     /// Grenzt die Stelle zwischen dem guten Abtastpunkt `good` und dem schlechten `bad` (kein
     /// Treffer oder Sprung) ein und liefert den letzten guten Punkt nahe an `bad`.
+    /// Der Deckel der Abtastpunkte gilt hier nicht: Es kommt nur ein Punkt hinzu, und ohne das
+    /// Eingrenzen endete das Stück bis zu einen Abtastabstand vor dem Flächenrand.
     fn edge(&self, c: &Curve, good: Sample, bad: Sample) -> Result<Sample, ProjectError> {
         let (mut g, mut b) = (good, bad);
         for _ in 0..EDGE_BISECTIONS {
-            if g.q.distance(b.q) <= 0.5 * self.tol.linear || self.used.get() >= MAX_SURFACE_SAMPLES
-            {
+            if g.q.distance(b.q) <= 0.5 * self.tol.linear {
                 break;
             }
             let m = self.sample(c, 0.5 * (g.t + b.t), g.h)?;

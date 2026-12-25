@@ -63,6 +63,10 @@ use planora_feature::{
     Side2, Thin, WallLocation,
 };
 use planora_feature::{
+    CombineSpec, FaceSplitKind, MAX_SPLIT_PICKS, SilhouetteSpec, SplitBodySpec, SplitFaceSpec,
+    SplitTool,
+};
+use planora_feature::{
     ExtrudeDirection, IsoDirection, MAX_ANALYSIS_BODIES, MAX_ANALYSIS_EDGES, MAX_ANALYSIS_FACES,
     MAX_MATERIAL_TEXT_CHARS, MAX_PROFILE_POINTS, MAX_SHELL_PICKS, PluginBody, PluginRecipe,
     PluginSection, SectionColor, SectionData, SectionDef, ShellDirection, ShellKind, ShellSpec,
@@ -76,6 +80,7 @@ use planora_feature::{
     ThreadRange, ThreadSpec,
 };
 use planora_i18n::{DisplayUnit, tr};
+use planora_kernel::face_ops::SilhouetteKind;
 use planora_kernel::{BoolOp, Id, Profile, ProfileLoop, Segment};
 use planora_material::{
     Appearance, AppearanceGroup, Gloss, Material, MaterialGroup, builtin, builtin_appearance,
@@ -96,7 +101,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 47;
+pub const FORMAT_VERSION: u32 = 48;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -107,7 +112,8 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 47
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 48
+/// mit Kombinieren oder einem Teilen-Schritt ([`needs_format_48`], TP 13 Etappe 3), 47
 /// mit einem Schritt, der Körper bewegt, skaliert, kopiert oder entfernt ([`needs_format_47`],
 /// TP 9), 46 mit einer Bohrung ([`needs_format_46`], TP 11), 45 mit einer versetzten oder
 /// ersetzten Fläche ([`needs_format_45`], TP 13 Etappe 2), 44 mit einer Schale
@@ -182,7 +188,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_47(s) {
+    if needs_format_48(s) {
+        48
+    } else if needs_format_47(s) {
         47
     } else if needs_format_46(s) {
         46
@@ -294,6 +302,19 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     } else {
         1
     }
+}
+/// Braucht der Stand Format 48? Mindestens ein Schritt Kombinieren, Körper teilen, Fläche teilen
+/// oder Silhouette geteilt (TP 13 Etappe 3), auch unterdrückt.
+pub fn needs_format_48(s: &Snapshot) -> bool {
+    s.features.iter().any(|f| {
+        matches!(
+            f.kind,
+            FeatureKind::Combine(_)
+                | FeatureKind::SplitBody(_)
+                | FeatureKind::SplitFace(_)
+                | FeatureKind::SilhouetteSplit(_)
+        )
+    })
 }
 
 /// Braucht der Stand Format 46? Mindestens eine Bohrung (auch unterdrückt: ihre Anleitung muss in
@@ -2540,12 +2561,7 @@ fn kind_to(
         FeatureKind::Boolean { target, tool, op } => KindDto::Boolesch {
             ziel: body_to(target),
             werkzeug: body_to(tool),
-            operation: match op {
-                BoolOp::Union => "vereinigen",
-                BoolOp::Difference => "abziehen",
-                BoolOp::Intersection => "schneiden",
-            }
-            .into(),
+            operation: bool_op_to(*op),
         },
         FeatureKind::MoveBodies(m) => KindDto::KoerperVerschieben {
             koerper: m.bodies.iter().map(body_to).collect(),
@@ -2585,6 +2601,40 @@ fn kind_to(
             tangentenkette: *tangentenkette,
         },
         FeatureKind::Shell(s) => shell_to(s),
+        FeatureKind::Combine(s) => KindDto::Kombinieren {
+            ziel: body_to(&s.target),
+            werkzeuge: s.tools.iter().map(body_to).collect(),
+            operation: bool_op_to(s.op),
+            werkzeuge_behalten: s.keep_tools,
+        },
+        FeatureKind::SplitBody(s) => KindDto::KoerperTeilen {
+            koerper: s.bodies.iter().map(body_to).collect(),
+            werkzeuge: s.tools.iter().map(split_tool_to).collect(),
+            erweitern: s.extend,
+        },
+        FeatureKind::SplitFace(s) => KindDto::FlaecheTeilen {
+            auswahl: s.faces.iter().map(pick_to).collect(),
+            werkzeuge: s.tools.iter().map(split_tool_to).collect(),
+            teilungstyp: match &s.kind {
+                FaceSplitKind::Surface { extend } => {
+                    TeilungstypDto::Flaechenschnitt { erweitern: *extend }
+                }
+                FaceSplitKind::Vector(d) => TeilungstypDto::Vektor {
+                    richtung: direction_to(d),
+                },
+                FaceSplitKind::Closest => TeilungstypDto::NaechsterPunkt,
+            },
+        },
+        FeatureKind::SilhouetteSplit(s) => KindDto::SilhouetteTeilen {
+            koerper: body_to(&s.body),
+            richtung: direction_to(&s.view),
+            vorgang: match s.kind {
+                SilhouetteKind::Faces => "flaechen",
+                SilhouetteKind::Shell => "wandung",
+                SilhouetteKind::Solid => "volumen",
+            }
+            .into(),
+        },
         FeatureKind::OffsetFaces(s) => KindDto::FlaecheVersetzen {
             auswahl: s.picks.iter().map(pick_to).collect(),
             abstand: s.distance,
@@ -5154,6 +5204,91 @@ fn shell_targets_from(origin: &str, name: &str, d: &[SchaleZielDto]) -> Result<V
         .collect()
 }
 
+fn bool_op_to(op: BoolOp) -> String {
+    match op {
+        BoolOp::Union => "vereinigen",
+        BoolOp::Difference => "abziehen",
+        BoolOp::Intersection => "schneiden",
+    }
+    .into()
+}
+
+fn bool_op_from(origin: &str, name: &str, d: &str) -> Result<BoolOp> {
+    match d {
+        "vereinigen" => Ok(BoolOp::Union),
+        "abziehen" => Ok(BoolOp::Difference),
+        "schneiden" => Ok(BoolOp::Intersection),
+        other => {
+            let msg = tr!("proj-unknown-operation", value = other);
+            Err(feature_corrupt(origin, name, msg))
+        }
+    }
+}
+
+/// Zahl der Einträge einer Auswahl: mindestens einer, höchstens [`MAX_SPLIT_PICKS`].
+fn check_pick_count(origin: &str, name: &str, n: usize) -> Result<()> {
+    let msg = match n {
+        0 => tr!("proj-pick-empty"),
+        n if n > MAX_SPLIT_PICKS => {
+            tr!("feature-shell-too-many", max = MAX_SPLIT_PICKS.to_string())
+        }
+        _ => return Ok(()),
+    };
+    Err(feature_corrupt(origin, name, msg))
+}
+
+fn bodies_from(origin: &str, name: &str, d: &[BodyRefDto]) -> Result<Vec<BodyRef>> {
+    check_pick_count(origin, name, d.len())?;
+    Ok(d.iter().map(body_from).collect())
+}
+
+fn split_tool_to(t: &SplitTool) -> TeilungswerkzeugDto {
+    match t {
+        SplitTool::Plane(b) => TeilungswerkzeugDto::Ebene { ebene: base_to(b) },
+        SplitTool::Face(f) => TeilungswerkzeugDto::Flaeche {
+            flaeche: face_to(f),
+        },
+        SplitTool::Curve {
+            sketch,
+            curve,
+            chain,
+        } => TeilungswerkzeugDto::Kurve {
+            skizze: sketch.0,
+            kurve: curve.index(),
+            kette: *chain,
+        },
+        SplitTool::Body(b) => TeilungswerkzeugDto::Koerper {
+            koerper: body_to(b),
+        },
+    }
+}
+
+fn split_tools_from(origin: &str, name: &str, d: &[TeilungswerkzeugDto]) -> Result<Vec<SplitTool>> {
+    check_pick_count(origin, name, d.len())?;
+    d.iter()
+        .map(|t| {
+            Ok(match t {
+                TeilungswerkzeugDto::Ebene { ebene } => {
+                    SplitTool::Plane(base_from(origin, name, ebene)?)
+                }
+                TeilungswerkzeugDto::Flaeche { flaeche } => {
+                    SplitTool::Face(face_from(origin, name, flaeche)?)
+                }
+                TeilungswerkzeugDto::Kurve {
+                    skizze,
+                    kurve,
+                    kette,
+                } => SplitTool::Curve {
+                    sketch: FeatureId(*skizze),
+                    curve: CurveId::from_index(sketch_index(origin, name, *kurve)?),
+                    chain: *kette,
+                },
+                TeilungswerkzeugDto::Koerper { koerper } => SplitTool::Body(body_from(koerper)),
+            })
+        })
+        .collect()
+}
+
 fn pick_to(p: &FacePick) -> FlaechenWahlDto {
     FlaechenWahlDto {
         koerper: body_to(&p.body),
@@ -5331,21 +5466,7 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
         } => FeatureKind::Boolean {
             target: body_from(ziel),
             tool: body_from(werkzeug),
-            op: match operation.as_str() {
-                "vereinigen" => BoolOp::Union,
-                "abziehen" => BoolOp::Difference,
-                "schneiden" => BoolOp::Intersection,
-                other => {
-                    return Err(ProjectError::corrupt(
-                        origin,
-                        tr!(
-                            "proj-ctx-feature",
-                            name = name,
-                            msg = tr!("proj-unknown-operation", value = other)
-                        ),
-                    ));
-                }
-            },
+            op: bool_op_from(origin, name, operation)?,
         },
         KindDto::KoerperVerschieben { koerper, bewegung } => {
             check_bodies(origin, name, koerper.len())?;
@@ -5421,6 +5542,60 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
                 tangentenkette: *tangentenkette,
             }
         }
+        KindDto::Kombinieren {
+            ziel,
+            werkzeuge,
+            operation,
+            werkzeuge_behalten,
+        } => FeatureKind::Combine(CombineSpec {
+            target: body_from(ziel),
+            tools: bodies_from(origin, name, werkzeuge)?,
+            op: bool_op_from(origin, name, operation)?,
+            keep_tools: *werkzeuge_behalten,
+        }),
+        KindDto::KoerperTeilen {
+            koerper,
+            werkzeuge,
+            erweitern,
+        } => FeatureKind::SplitBody(SplitBodySpec {
+            bodies: bodies_from(origin, name, koerper)?,
+            tools: split_tools_from(origin, name, werkzeuge)?,
+            extend: *erweitern,
+        }),
+        KindDto::FlaecheTeilen {
+            auswahl,
+            werkzeuge,
+            teilungstyp,
+        } => FeatureKind::SplitFace(SplitFaceSpec {
+            faces: picks_from(origin, name, auswahl)?,
+            tools: split_tools_from(origin, name, werkzeuge)?,
+            kind: match teilungstyp {
+                TeilungstypDto::Flaechenschnitt { erweitern } => {
+                    FaceSplitKind::Surface { extend: *erweitern }
+                }
+                TeilungstypDto::Vektor { richtung } => {
+                    FaceSplitKind::Vector(direction_from(origin, name, richtung)?)
+                }
+                TeilungstypDto::NaechsterPunkt => FaceSplitKind::Closest,
+            },
+        }),
+        KindDto::SilhouetteTeilen {
+            koerper,
+            richtung,
+            vorgang,
+        } => FeatureKind::SilhouetteSplit(SilhouetteSpec {
+            body: body_from(koerper),
+            view: direction_from(origin, name, richtung)?,
+            kind: match vorgang.as_str() {
+                "flaechen" => SilhouetteKind::Faces,
+                "wandung" => SilhouetteKind::Shell,
+                "volumen" => SilhouetteKind::Solid,
+                other => {
+                    let msg = tr!("proj-unknown-operation", value = other);
+                    return Err(feature_corrupt(origin, name, msg));
+                }
+            },
+        }),
         KindDto::FlaecheVersetzen { auswahl, abstand } => {
             FeatureKind::OffsetFaces(OffsetFacesSpec {
                 picks: picks_from(origin, name, auswahl)?,
@@ -9171,6 +9346,27 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
                 "proj-since-format",
                 what = tr!("proj-l-extrude-options"),
                 format = "35"
+            ),
+        ));
+    }
+    // Kombinieren und die Teilen-Schritte in einer Datei vor Format 48 ebenso.
+    if file.format < 48
+        && file.features.iter().any(|f| {
+            matches!(
+                f.art,
+                KindDto::Kombinieren { .. }
+                    | KindDto::KoerperTeilen { .. }
+                    | KindDto::FlaecheTeilen { .. }
+                    | KindDto::SilhouetteTeilen { .. }
+            )
+        })
+    {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-split-steps"),
+                format = "48"
             ),
         ));
     }

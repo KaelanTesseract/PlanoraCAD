@@ -695,6 +695,10 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
         FeatureKind::Shell(spec) => crate::shell_info::property_rows(state, spec),
         FeatureKind::OffsetFaces(spec) => crate::face_edit_info::offset_rows(state, spec),
         FeatureKind::ReplaceFaces(spec) => crate::face_edit_info::replace_rows(state, spec),
+        FeatureKind::Combine(spec) => crate::split_info::combine_rows(state, spec),
+        FeatureKind::SplitBody(spec) => crate::split_info::split_body_rows(state, spec),
+        FeatureKind::SplitFace(spec) => crate::split_info::split_face_rows(state, spec),
+        FeatureKind::SilhouetteSplit(spec) => crate::split_info::silhouette_rows(state, spec),
         FeatureKind::Move { body, delta } => vec![
             (tr!("props-body"), state.body_ref_name(*body)),
             (tr!("props-displacement"), triple(*delta)),

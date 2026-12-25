@@ -152,7 +152,6 @@ impl DocTab {
         if self.dialog.take().is_some() {
             crate::extrude_dialog::ExtrudeForm::finish(&mut self.state);
         }
-        self.boolean_dialog = None;
         self.close_blend_dialog();
         self.import_dialog = None;
         self.step_import_dialog = None;

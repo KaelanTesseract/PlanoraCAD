@@ -62,7 +62,7 @@ pub(crate) fn pick_dependencies(picks: &[FacePick]) -> Vec<FeatureId> {
     out
 }
 
-fn check_picks(picks: &[FacePick]) -> Result<(), FeatureError> {
+pub(crate) fn check_picks(picks: &[FacePick]) -> Result<(), FeatureError> {
     let invalid = |m: String| Err(FeatureError::InvalidInput(m));
     if picks.is_empty() || picks.iter().any(|p| p.faces.is_empty()) {
         return invalid(tr!("feature-face-edit-no-face"));

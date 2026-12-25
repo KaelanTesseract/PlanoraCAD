@@ -224,6 +224,12 @@ action_table! {
     OffsetFace, "modell.flaeche_versetzen", "action-offset-face", Model, [];
     /// Fusion „Fläche ersetzen“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
     ReplaceFace, "modell.flaeche_ersetzen", "action-replace-face", Model, [];
+    /// Fusion „Fläche teilen“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
+    SplitFace, "modell.flaeche_teilen", "action-split-face", Model, [];
+    /// Fusion „Körper teilen“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
+    SplitBody, "modell.koerper_teilen", "action-split-body", Model, [];
+    /// Fusion „Silhouette geteilt“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
+    SilhouetteSplit, "modell.silhouette_teilen", "action-silhouette-split", Model, [];
     /// Boolesche Operation „Vereinigen“ (Fenster wie im Menü).
     BooleanUnion, "modell.vereinigen", "action-boolean-union", Model, [];
     /// Boolesche Operation „Abziehen“.
@@ -669,6 +675,9 @@ impl Action {
                 | Action::PressPull
                 | Action::OffsetFace
                 | Action::ReplaceFace
+                | Action::SplitFace
+                | Action::SplitBody
+                | Action::SilhouetteSplit
                 | Action::CreateSketch
                 | Action::CreateBox
                 | Action::CreateCylinder

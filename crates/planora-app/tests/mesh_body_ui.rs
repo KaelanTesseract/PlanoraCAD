@@ -1,7 +1,7 @@
 //! Netz-Körper im Fenster: Eigenschaften, gesperrte Menüpunkte, Körperwahl, Symbol
 //! (Teilprojekt 9, Task 13).
 
-use planora_app::boolean_dialog::BooleanDialog;
+use planora_app::combine_dialog::CombineForm;
 use planora_app::icons::FeatureIcon;
 use planora_app::state::*;
 use planora_app::{fonts, properties};
@@ -99,23 +99,16 @@ fn the_edit_menu_rules_name_the_lock() {
 }
 
 #[test]
-fn the_boolean_dialog_offers_only_ordinary_bodies() {
+fn combining_takes_only_ordinary_bodies() {
     let mut s = AppState::new();
     s.import_mesh("N", Arc::new(cube()), 1.0).unwrap();
     s.create_box(DVec3::splat(10.0)).unwrap();
     s.create_box(DVec3::splat(5.0)).unwrap();
-    s.selected_body = s.bodies.iter().position(|b| b.kind == BodyKind::Mesh);
-    let d = BooleanDialog::with_op(&s, BoolOp::Union);
-    assert!(
-        !s.is_mesh(d.a) && !s.is_mesh(d.b) && d.a != d.b,
-        "{} {}",
-        d.a,
-        d.b
-    );
-    let ctx = context();
-    let mut d = d;
-    ctx.run_ui(egui::RawInput::default(), |ui| {
-        assert!(d.show(ui.ctx(), &mut s));
-    })
-    .drop_without_applying_deltas();
+    let mesh = s.bodies.iter().position(|b| b.kind == BodyKind::Mesh);
+    s.selected_body = mesh;
+    let mut form = CombineForm::new_create(&mut s, BoolOp::Union);
+    assert_eq!(form.target(), None, "der Netzkörper wird nicht übernommen");
+    form.click_body(&s, mesh.unwrap());
+    assert_eq!(form.target(), None);
+    assert!(form.error().is_some());
 }

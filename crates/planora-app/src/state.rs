@@ -2941,16 +2941,23 @@ impl AppState {
     }
 
     /// Wo der Marker beim Bearbeiten von `step` (Platz `idx`) steht: hinter dem Schritt, bei
-    /// „Verschieben“, „Maßstab“, der Schale, der versetzten und der ersetzten Fläche davor.
-    /// „Verschieben“ und „Maßstab“ zeigen wie in Fusion die Körper davor und ihre Vorschau. Die
-    /// gewählten Flächen der übrigen sind im Ergebnis weg oder woanders; nur am Körper davor sind
-    /// sie zu sehen und zu wählen (wie Fusion).
+    /// „Verschieben“, „Maßstab“, der Schale, bei geänderten Flächen, beim Kombinieren und Teilen
+    /// davor. „Verschieben“ und „Maßstab“ zeigen wie in Fusion die Körper davor und ihre Vorschau.
+    /// Die gewählten Flächen und Körper der übrigen sind im Ergebnis weg oder woanders; nur davor
+    /// sind sie zu sehen und zu wählen (wie Fusion).
     fn edit_position(&self, step: FeatureId, idx: usize) -> usize {
         let kind = self.document.feature(step).map(|f| &f.kind);
         let face_step = matches!(
             kind,
             Some(
-                FeatureKind::Shell(_) | FeatureKind::OffsetFaces(_) | FeatureKind::ReplaceFaces(_)
+                FeatureKind::Shell(_)
+                    | FeatureKind::OffsetFaces(_)
+                    | FeatureKind::ReplaceFaces(_)
+                    | FeatureKind::Boolean { .. }
+                    | FeatureKind::Combine(_)
+                    | FeatureKind::SplitBody(_)
+                    | FeatureKind::SplitFace(_)
+                    | FeatureKind::SilhouetteSplit(_)
             )
         );
         if face_step || self.is_body_step(step) {
@@ -3189,7 +3196,7 @@ impl AppState {
     /// Bei Fehler bleibt alles unverändert (auch `message`; die Meldung setzt der Aufrufer).
     ///
     /// Sache des Aufrufers (`DocTab`, Aufgabe 6): Die Fenster des Tabs (`feature_dialog`,
-    /// `blend_dialog`, `boolean_dialog`, …) halten `FeatureId`s und Kanten des alten Dokuments
+    /// `blend_dialog`, `dialog`, …) halten `FeatureId`s und Kanten des alten Dokuments
     /// und kennen diesen Zustand nicht; nach jedem gelungenen Aufruf muss
     /// `DocTab::close_dialogs()` sie schließen.
     pub fn restore_document(
@@ -9642,9 +9649,9 @@ pub fn relink_pick_filter(family: &CopySource) -> PickFilter {
 }
 
 /// Die Körper, die Schritte fortführen (Ergebnis, Eingang; für den Nutzer „derselbe Körper“):
-/// Verschieben und Maßstab, auch mehrerer Körper, Verrunden/Fase, bei Booleschen Operationen das
-/// Ziel, bei Schale, Fläche versetzen und ersetzen jeder ihrer Körper. Platz im Ergebnis = Platz
-/// in der Liste.
+/// Verschieben und Maßstab, auch mehrerer Körper, Verrunden/Fase, bei Booleschen Operationen und
+/// Kombinieren das Ziel, bei Schale, Fläche versetzen, ersetzen und teilen und Körper teilen jeder
+/// ihrer Körper. Platz im Ergebnis = Platz in der Liste.
 fn carried_bodies(doc: &Document) -> Vec<(BodyRef, BodyRef)> {
     let mut out = Vec::new();
     for f in doc.features() {
@@ -9658,6 +9665,10 @@ fn carried_bodies(doc: &Document) -> Vec<(BodyRef, BodyRef)> {
             | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
                 picks.iter().map(|p| p.body).collect()
             }
+            FeatureKind::Combine(s) => vec![s.target],
+            FeatureKind::SplitBody(s) => s.bodies.clone(),
+            FeatureKind::SplitFace(s) => s.faces.iter().map(|p| p.body).collect(),
+            FeatureKind::SilhouetteSplit(s) => vec![s.body],
             kind => kind.carried_body(0).into_iter().collect(),
         };
         let feature = f.id;
