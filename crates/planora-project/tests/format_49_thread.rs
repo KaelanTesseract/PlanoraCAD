@@ -4,7 +4,7 @@
 use planora_feature::thread_library::{MAX_THREAD_NAME_CHARS, TaperDims, ThreadDims};
 use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::*;
-use planora_i18n::{english, german, tr, with_lang};
+use planora_i18n::{english, german, t, tr, with_lang};
 use planora_kernel::{BoolOp, Surface};
 use planora_math::{DVec2, DVec3, Tolerance};
 use planora_project::{
@@ -320,6 +320,114 @@ fn formulas_come_back() {
     assert_comes_back(&d);
 }
 
+fn set(d: &mut Document, id: ParamId, name: &str, formula: &str) {
+    let edit = ParamEdit {
+        name: name.into(),
+        formula: formula.into(),
+        unit: ParamUnit::Length,
+        comment: String::new(),
+    };
+    d.set_parameter(id, edit).unwrap();
+}
+
+/// Ein negativer Wert bleibt an seiner Formel: Kein Weg nimmt sie weg und lässt ihn stehen, denn
+/// ohne Formel ließe sich das Projekt nicht speichern.
+#[test]
+fn a_negative_value_never_loses_its_formula() {
+    let fields = [
+        (FieldKey::GewindeLaenge, "thread-error-length-value"),
+        (FieldKey::GewindeVersatz, "thread-error-offset-value"),
+    ];
+    for (key, reason) in fields {
+        let (mut d, g) = bolt();
+        let l = d.add_parameter("L", "8", ParamUnit::Length, "").unwrap();
+        let formulas: Formulas = [(key, "L - 6 mm".to_string())].into();
+        d.update_with_formulas(g, |_| {}, formulas).unwrap();
+        assert_comes_back(&d);
+        let good = d.snapshot();
+        set(&mut d, l, "L", "5");
+        let failed = |d: &Document| {
+            let want = FeatureStatus::Error(t(reason));
+            assert_eq!(d.feature(g).unwrap().status, want);
+            d.check_invariants().unwrap();
+            assert_comes_back(d);
+        };
+        failed(&d);
+
+        // Durch den Wert ersetzen, auch hinter der Verlaufsmarke.
+        for marker in [2, 1] {
+            d.set_marker(marker).unwrap();
+            let before = d.snapshot();
+            let e = d.replace_parameter_by_value(l).unwrap_err();
+            let want = tr!(
+                "feature-param-replace-blocked",
+                name = "L",
+                feature = "Gewinde 1"
+            );
+            assert_eq!(e.to_string(), want);
+            assert!(d.snapshot().same_content(&before));
+        }
+        d.set_marker(2).unwrap();
+        // Parameter löschen.
+        let e = d.remove_parameter(l).unwrap_err();
+        assert!(matches!(e, FeatureError::ParameterInUse { .. }), "{e:?}");
+        // Formel im Feld entfernen, der Wert bleibt.
+        let before = d.snapshot();
+        let e = d.update_with_formulas(g, |_| {}, Formulas::new());
+        assert!(e.unwrap_err().to_string().contains(&t(reason)));
+        assert!(d.snapshot().same_content(&before));
+        failed(&d);
+        // Umbenennen: Die Formel geht mit.
+        set(&mut d, l, "Länge", "5");
+        assert_eq!(d.feature(g).unwrap().formulas()[&key], "Länge - 6 mm");
+        failed(&d);
+        // Zurück und wieder vor.
+        let bad = d.snapshot();
+        d.restore(good).unwrap();
+        assert_eq!(d.feature(g).unwrap().status, FeatureStatus::Ok);
+        assert_comes_back(&d);
+        d.restore(bad).unwrap();
+        failed(&d);
+
+        // 0 ist erlaubt, positiv ist der Schritt wieder heil; dann lässt sich auch ersetzen.
+        for value in ["6", "7"] {
+            set(&mut d, l, "Länge", value);
+            assert_eq!(d.feature(g).unwrap().status, FeatureStatus::Ok);
+            assert_comes_back(&d);
+        }
+        set(&mut d, l, "Länge", "6");
+        d.replace_parameter_by_value(l).unwrap();
+        assert!(d.feature(g).unwrap().formulas().is_empty());
+        assert_eq!(field_value(&d.feature(g).unwrap().kind, key), Some(0.0));
+        assert_eq!(d.feature(g).unwrap().status, FeatureStatus::Ok);
+        assert_comes_back(&d);
+    }
+}
+
+/// Eine negative Zahl ohne Formel nimmt das Dokument nicht an.
+#[test]
+fn a_plain_negative_value_is_refused_by_the_document() {
+    let (mut d, g) = bolt();
+    let before = d.snapshot();
+    let kind = |length: f64, offset: f64| {
+        let mut kind = d.feature(g).unwrap().kind.clone();
+        set_field_value(&mut kind, FieldKey::GewindeLaenge, length);
+        set_field_value(&mut kind, FieldKey::GewindeVersatz, offset);
+        kind
+    };
+    let cases = [
+        (kind(-1.0, 0.0), "thread-error-length-value"),
+        (kind(1.0, -1.0), "thread-error-offset-value"),
+    ];
+    for (kind, reason) in cases {
+        let e = d.add_feature("Gewinde 2", kind.clone()).unwrap_err();
+        assert!(e.to_string().contains(&t(reason)), "{e}");
+        let e = d.update(g, |k| *k = kind).unwrap_err();
+        assert!(e.to_string().contains(&t(reason)), "{e}");
+    }
+    assert!(d.snapshot().same_content(&before));
+}
+
 #[track_caller]
 fn corrupt(v: &Value) -> String {
     match decode_version(&v.to_string().replace("\"1e999\"", "1e999"), "x.json") {
@@ -368,23 +476,35 @@ fn bad_numbers_are_refused() {
     let hole = with_hole(tapped(m10(true, true))).snapshot();
     let hole = value(&encode_version(&hole).unwrap());
     // `null` schreibt serde_json für NaN, `1e999` liegt jenseits von f64.
+    // Diese lehnt nicht schon die allgemeine Zahlenprüfung ab.
+    let small = |v: &Value| v.as_f64().is_some_and(|v| v <= 0.0);
     let never = [json!(null), json!("1e999"), json!(1e300), json!(-1.0)];
     for dim in ["aussen", "flanke", "kern", "steigung"] {
         for bad in never.iter().chain([&json!(0.0)]) {
-            corrupt(&changed(&step, &format!("/masse/{dim}"), bad.clone()));
-            corrupt(&changed(
-                &hole,
-                &format!("/gewindetyp/masse/{dim}"),
-                bad.clone(),
-            ));
+            for (good, at, name) in [
+                (&step, "/masse", "Gewinde 1"),
+                (&hole, "/gewindetyp/masse", "Bohrung 1"),
+            ] {
+                let e = corrupt(&changed(good, &format!("{at}/{dim}"), bad.clone()));
+                if small(bad) {
+                    assert!(
+                        e.contains(name) && e.contains(&t("thread-error-dims")),
+                        "{e}"
+                    );
+                }
+            }
         }
     }
-    for field in ["laenge", "versatz"] {
+    for (field, reason) in [
+        ("laenge", "thread-error-length-value"),
+        ("versatz", "thread-error-offset-value"),
+    ] {
         let at = format!("/bereich/{field}");
         for bad in &never {
             let e = corrupt(&changed(&step, &at, bad.clone()));
-            let named = bad.is_null() || bad.is_string() || e.contains("Gewinde 1");
-            assert!(named, "{e}");
+            if small(bad) {
+                assert!(e.contains("Gewinde 1") && e.contains(&t(reason)), "{e}");
+            }
         }
         decode_version(&changed(&step, &at, json!(0.0)).to_string(), "x.json").unwrap();
     }

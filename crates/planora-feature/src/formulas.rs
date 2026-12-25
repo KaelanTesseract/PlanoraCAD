@@ -635,7 +635,6 @@ fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Opt
     // Grenzen (Skizzen 6, wie Fusion); die Bereichsprüfung macht die Berechnung.
     // Drehen: Winkel mit Vorzeichen bis ±360° (die Berechnung prüft den Bereich).
     // Fläche versetzen: negativ = in den Körper hinein; 0 weist die Berechnung ab.
-    // Gewinde: Länge und Versatz dürfen 0 sein; negative Werte weist die Berechnung ab.
     // Punkt entlang Pfad: wie die Ebene entlang Pfad (auch vor dem Anfang, gerade verlängert).
     if matches!(
         kind,
@@ -644,9 +643,12 @@ fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Opt
             | FeatureKind::Ucs(_)
             | FeatureKind::Revolve { .. }
             | FeatureKind::OffsetFaces(_)
-            | FeatureKind::Thread(_)
     ) {
         return None;
+    }
+    // Gewinde: Länge und Versatz dürfen 0 sein, negativ nicht.
+    if matches!(kind, FeatureKind::Thread(_)) {
+        return crate::thread::field_fault(key, v);
     }
     // Bohrung: Der Abstand zur Bezugskante darf 0 sein (Punkt auf der Kante); ob er zur Lage
     // passt, prüft die Berechnung. Winkel und Versätze prüft sie ebenfalls.
@@ -1170,6 +1172,7 @@ impl Document {
         prune_sketch(&mut kind);
         self.check_references(&kind, self.marker)?;
         check_keys(&kind, &formulas)?;
+        crate::thread::check_plain_values(&kind, &formulas)?;
         Document::check_new_broken(
             None,
             &name,

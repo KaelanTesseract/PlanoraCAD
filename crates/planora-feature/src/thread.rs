@@ -9,12 +9,13 @@ use planora_kernel::{AnalyticKernel, Face, FaceTag, Id, Solid, Surface};
 use planora_math::{DVec3, Frame, Tolerance};
 use std::sync::atomic::AtomicBool;
 
-use crate::compute::{Computed, visible_body};
+use crate::compute::{Computed, MAX_COORD_MM, visible_body};
 use crate::cosmetic_thread::{depth_range, joined_ranges};
 use crate::error::FeatureError;
 use crate::face_edit::{self, FacePick, check_picks, kernel_error};
+use crate::formulas::{FieldKey, Formulas, field_keys, field_value};
 use crate::hole::ThreadSpec;
-use crate::model::{BodyRef, Document, FeatureId};
+use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
 use crate::refs::{RefCache, find_face};
 
 /// Ende einer Zylinderfläche entlang `frame().z` der Fläche im Körper vor dem Schritt.
@@ -107,12 +108,40 @@ impl Cylinder {
     }
 }
 
+/// Warum der Wert `v` in Länge oder Versatz nicht geht.
+pub(crate) fn field_fault(key: FieldKey, v: f64) -> Option<String> {
+    if (0.0..=MAX_COORD_MM).contains(&v) {
+        return None;
+    }
+    match key {
+        FieldKey::GewindeLaenge => Some(tr!("thread-error-length-value")),
+        FieldKey::GewindeVersatz => Some(tr!("thread-error-offset-value")),
+        _ => None,
+    }
+}
+
+/// Unzulässige Länge oder unzulässiger Versatz darf nur an einer Formel stehen: Die Datei nimmt
+/// eine negative Zahl ohne Formel nicht an, das Projekt ließe sich nicht mehr speichern.
+pub(crate) fn check_plain_values(
+    kind: &FeatureKind,
+    formulas: &Formulas,
+) -> Result<(), FeatureError> {
+    if !matches!(kind, FeatureKind::Thread(_)) {
+        return Ok(());
+    }
+    let mut plain = field_keys(kind)
+        .into_iter()
+        .filter(|k| !formulas.contains_key(k));
+    let fault = plain.find_map(|k| field_fault(k, field_value(kind, k)?));
+    fault.map_or(Ok(()), |m| Err(FeatureError::InvalidInput(m)))
+}
+
 impl ThreadFeature {
     pub(crate) fn check(&self) -> Result<(), FeatureError> {
         check_picks(&self.picks)?;
         // Die Maße stehen im Dokument und können aus einer fremden Datei kommen.
         let d = &self.thread.dims;
-        if ![d.major, d.minor, d.pitch]
+        if ![d.major, d.pitch_diameter, d.minor, d.pitch]
             .iter()
             .all(|v| v.is_finite() && *v > 0.0)
         {
@@ -121,14 +150,9 @@ impl ThreadFeature {
         let Some(p) = &self.part else {
             return Ok(());
         };
-        let max = crate::compute::MAX_COORD_MM;
-        if !(0.0..=max).contains(&p.length) {
-            return Err(FeatureError::InvalidInput(tr!("thread-error-length-value")));
-        }
-        if !(0.0..=max).contains(&p.offset) {
-            return Err(FeatureError::InvalidInput(tr!("thread-error-offset-value")));
-        }
-        Ok(())
+        let fault = field_fault(FieldKey::GewindeLaenge, p.length)
+            .or_else(|| field_fault(FieldKey::GewindeVersatz, p.offset));
+        fault.map_or(Ok(()), |m| Err(FeatureError::InvalidInput(m)))
     }
 
     /// Radius, auf den die Flächen kommen.

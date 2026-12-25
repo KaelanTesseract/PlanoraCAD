@@ -540,10 +540,16 @@ fn broken_dimensions_are_refused() {
     let mut d = Document::new();
     let b = bolt(&mut d, 10.0);
     for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-        for which in 0..3 {
+        for which in 0..4 {
             let mut t = spec("M10x1.5", "6g", false);
             let dims = &mut t.dims;
-            *[&mut dims.major, &mut dims.minor, &mut dims.pitch][which] = bad;
+            let all = [
+                &mut dims.major,
+                &mut dims.pitch_diameter,
+                &mut dims.minor,
+                &mut dims.pitch,
+            ];
+            *all[which] = bad;
             let kind = thread(vec![pick(&d, b, is_round)], t, false, None);
             assert_refused(&mut d, kind, "thread-error-dims");
         }
