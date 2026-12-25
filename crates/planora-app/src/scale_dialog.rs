@@ -803,6 +803,7 @@ impl ScaleDialog {
                 // Abgedockt kann die Closure mehrmals je Bild laufen: Ergebnisse neu sammeln.
                 ok = false;
                 cancel = false;
+                let mut keys = crate::dialog_enter::begin(ui);
                 let field_enter = self.rows(ui, state);
                 let ready = self.ready(state);
                 // Beim Faktor 1 ist alles ausgefüllt und doch nichts zu tun: Das sagt der Knopf.
@@ -816,10 +817,13 @@ impl ScaleDialog {
                         button = button.on_disabled_hover_text(tr!("scale-factor-one"));
                     }
                     ok = button.clicked();
-                    cancel = ui.button(tr!("common-cancel")).clicked();
+                    keys.footer(&button);
+                    let button = ui.button(tr!("common-cancel"));
+                    cancel = button.clicked();
+                    keys.footer(&button);
                 });
                 // Esc bricht ab, Enter übernimmt (wie Fusion, auch direkt im Feld).
-                let (enter, esc) = crate::surface_project_dialog::keys(ui, ready);
+                let (enter, esc) = keys.finish(ui, ready);
                 ok |= enter || (field_enter && ready);
                 escape = esc;
             });

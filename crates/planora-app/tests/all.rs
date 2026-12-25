@@ -360,6 +360,8 @@ mod move_dialog;
 mod move_edit;
 #[path = "move_triad.rs"]
 mod move_triad;
+#[path = "move_window_use.rs"]
+mod move_window_use;
 #[path = "named_views_ui.rs"]
 mod named_views_ui;
 #[path = "nav_bar.rs"]

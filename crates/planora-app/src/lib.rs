@@ -37,6 +37,7 @@ pub mod curvature_map_dialog;
 pub mod detach;
 pub mod diag;
 pub mod dialog;
+mod dialog_enter;
 pub mod dimension_browser;
 pub mod dimension_dialog;
 pub mod dimension_state;

@@ -659,16 +659,21 @@ impl AlignDialog {
                 // Abgedockt kann die Closure mehrmals je Bild laufen: Ergebnisse neu sammeln.
                 ok = false;
                 cancel = false;
+                let mut keys = crate::dialog_enter::begin(ui);
                 self.rows(ui, state);
                 let ready = self.ready(state);
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     let button = egui::Button::new(tr!("common-ok"));
-                    ok = ui.add_enabled(ready, button).clicked();
-                    cancel = ui.button(tr!("common-cancel")).clicked();
+                    let button = ui.add_enabled(ready, button);
+                    ok = button.clicked();
+                    keys.footer(&button);
+                    let button = ui.button(tr!("common-cancel"));
+                    cancel = button.clicked();
+                    keys.footer(&button);
                 });
                 // Esc bricht ab, Enter übernimmt (wie Fusion).
-                let (enter, esc) = crate::surface_project_dialog::keys(ui, ready);
+                let (enter, esc) = keys.finish(ui, ready);
                 ok |= enter;
                 cancel |= esc;
             });
@@ -694,7 +699,7 @@ impl AlignDialog {
                 }
                 let both = self.from.is_some() && self.to.is_some();
                 ui.label(tr!("align-flip"));
-                let button = egui::Button::selectable(self.flip, tr!("align-flip-button"));
+                let button = egui::Button::new(tr!("align-flip-button")).selected(self.flip);
                 if ui.add_enabled(both, button).clicked() {
                     self.toggle_flip();
                 }

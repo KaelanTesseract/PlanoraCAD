@@ -390,7 +390,9 @@ fn short_content_hugs_the_dialog() {
                     max_abs(a.center() - centre) <= 1.0,
                     "{what}: nicht mittig: {a:?}"
                 );
-                // 100 px mehr Inhalt: 100 px höher.
+                // 100 px mehr Inhalt: 100 px höher; ein beweglicher Dialog behält dabei seine obere
+                // linke Ecke (H1), ein fester bleibt mittig.
+                let corner = a.min;
                 let before = a.height();
                 c.gap = 140.0;
                 hn.run(vec![], &mut c);
@@ -401,9 +403,14 @@ fn short_content_hugs_the_dialog() {
                     "{what}: {before} -> {}",
                     a.height()
                 );
+                let moved = if fixed {
+                    a.center() - centre
+                } else {
+                    a.min - corner
+                };
                 assert!(
-                    max_abs(a.center() - centre) <= 1.0,
-                    "{what}: nach dem Wachsen nicht mittig: {a:?}"
+                    max_abs(moved) <= 1.0,
+                    "{what}: nach dem Wachsen gewandert: {a:?}"
                 );
             }
         }
@@ -451,10 +458,11 @@ fn reopened_dialog_is_centred_in_the_first_frame() {
 }
 
 /// Nachbesserung (Re-Review 1): ändert sich die Höhe des Inhalts bei offenem Dialog, steht er
-/// schon im ersten Bild danach mittig und im Fenster (kein Sprung über ein Bild), wachsend und
-/// schrumpfend, fest und verschiebbar (unverschoben).
+/// schon im ersten Bild danach an seiner Stelle und im Fenster (kein Sprung über ein Bild),
+/// wachsend und schrumpfend. Ein fester bleibt mittig, ein verschiebbarer behält seine obere linke
+/// Ecke (Handtest TP 9, H1) und rückt nur herein, wenn er sonst aus dem Bild ragt.
 #[test]
-fn content_height_change_is_centred_in_the_first_frame() {
+fn content_height_change_is_placed_in_the_first_frame() {
     for fixed in [false, true] {
         for (from, to) in [(40.0, 300.0), (300.0, 40.0), (40.0, 1500.0), (1500.0, 40.0)] {
             let what = format!("fixed={fixed} {from}->{to}");
@@ -464,6 +472,7 @@ fn content_height_change_is_centred_in_the_first_frame() {
             let mut c = Content::new(from);
             hn.run(vec![], &mut c);
             hn.run(vec![], &mut c);
+            let before = hn.area().unwrap();
             c.gap = to;
             let first = hn.run(vec![], &mut c);
             let a = hn.area().unwrap();
@@ -484,11 +493,24 @@ fn content_height_change_is_centred_in_the_first_frame() {
                 title.y > a.top() && title.y < a.top() + 40.0,
                 "{what}: Titel {title:?} nicht oben in {a:?}"
             );
-            let centre = hn.content_rect().center();
-            assert!(
-                max_abs(a.center() - centre) <= 1.0,
-                "{what}: nicht mittig: {a:?}"
-            );
+            if fixed {
+                let centre = hn.content_rect().center();
+                assert!(
+                    max_abs(a.center() - centre) <= 1.0,
+                    "{what}: nicht mittig: {a:?}"
+                );
+            } else {
+                let lowest = hn.content_rect().bottom() - a.height();
+                let top = before.top().min(lowest);
+                assert!((a.left() - before.left()).abs() <= 1.0, "{what}: {a:?}");
+                assert!(
+                    a.top() <= before.top() + 1.0 && a.top() >= top - SHELL_INSET - 1.0,
+                    "{what}: von {before:?} nach {a:?}"
+                );
+                if before.top() + a.height() <= hn.content_rect().bottom() - SHELL_INSET {
+                    assert!((a.top() - before.top()).abs() <= 1.0, "{what}: {a:?}");
+                }
+            }
             // Der gemalte Rahmen liegt im Fenster (Inhalt schneidet der Rollbereich ab).
             let panel = theme::palette(false).bg_panel;
             let frames: Vec<_> = first.fills.iter().filter(|f| f.1 == panel).collect();
@@ -549,22 +571,49 @@ fn tall_content_scrolls_and_stays_inside() {
     // Das Schließen-Symbol bleibt nach dem Scrollen bedienbar.
     hn.click(g, &mut c);
     assert!(!hn.open, "Schließen nach dem Scrollen wirkungslos");
+}
 
-    // Wächst der Inhalt, bleibt die Mitte stehen.
+/// Handtest TP 9, H1: Ein offener Dialog wächst und schrumpft nach unten; seine obere linke Ecke
+/// bleibt stehen.
+#[test]
+fn growing_keeps_the_top_left_corner() {
     let mut hn = Harness::new(false, 1000.0, 800.0, DialogSize::Normal);
     let mut c = Content::new(100.0);
     hn.run(vec![], &mut c);
     hn.run(vec![], &mut c);
-    let before = hn.area().unwrap().center();
-    c.gap = 300.0;
+    let before = hn.area().unwrap().min;
+    for gap in [300.0, 20.0, 200.0, 100.0] {
+        c.gap = gap;
+        hn.run(vec![], &mut c);
+        let after = hn.area().unwrap();
+        assert!(
+            max_abs(after.min - before) <= 1.0,
+            "Höhe {gap}: Ecke wandert von {before:?} nach {after:?}"
+        );
+    }
+}
+
+/// Ein verschobener Dialog öffnet wieder an derselben Ecke, auch mit anderer Höhe.
+#[test]
+fn a_moved_dialog_reopens_at_its_corner() {
+    let mut hn = Harness::new(false, 1000.0, 800.0, DialogSize::Normal);
+    hn.closable = true;
+    let mut c = Content::new(100.0);
     hn.run(vec![], &mut c);
     hn.run(vec![], &mut c);
-    let after = hn.area().unwrap();
-    assert!(
-        max_abs(after.center() - before) <= 1.0,
-        "Mitte wandert: {before:?} -> {:?}",
-        after.center()
-    );
+    let start = hn.area().unwrap();
+    let moved = drag(&mut hn, &mut c, vec2(-90.0, -120.0));
+    assert!(max_abs(moved.min - start.min - vec2(-90.0, -120.0)) <= 2.0);
+    hn.open = false;
+    hn.run(vec![], &mut c);
+    hn.run(vec![], &mut c);
+    c.gap = 250.0;
+    hn.open = true;
+    for _ in 0..3 {
+        hn.run(vec![], &mut c);
+        let a = hn.area().unwrap();
+        assert!(max_abs(a.min - moved.min) <= 1.0, "{moved:?} -> {a:?}");
+    }
 }
 
 /// Zieht an einer freien Stelle des Dialogs (linker Innenrand) um `delta`; liefert die Fläche danach.

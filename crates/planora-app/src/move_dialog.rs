@@ -1178,6 +1178,7 @@ impl MoveDialog {
                 // Abgedockt kann die Closure mehrmals je Bild laufen: Ergebnisse neu sammeln.
                 ok = false;
                 cancel = false;
+                let mut keys = crate::dialog_enter::begin(ui);
                 let (ready, field_enter) = self.rows(ui, state);
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -1188,12 +1189,13 @@ impl MoveDialog {
                         button = button.on_disabled_hover_text(why);
                     }
                     ok = button.clicked();
-                    if ui.button(tr!("common-cancel")).clicked() {
-                        cancel = true;
-                    }
+                    keys.footer(&button);
+                    let button = ui.button(tr!("common-cancel"));
+                    cancel = button.clicked();
+                    keys.footer(&button);
                 });
                 // Esc bricht ab, Enter übernimmt (wie Fusion, auch direkt im Feld).
-                let (enter, esc) = crate::surface_project_dialog::keys(ui, ready);
+                let (enter, esc) = keys.finish(ui, ready);
                 ok |= enter || (field_enter && ready);
                 escape = esc;
             });
