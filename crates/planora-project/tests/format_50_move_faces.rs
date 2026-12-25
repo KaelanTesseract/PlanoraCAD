@@ -166,7 +166,10 @@ fn bad_values_are_a_clear_error() {
     })
     .unwrap();
     let e = encode_version(&d.snapshot()).unwrap_err().to_string();
-    assert!(e.contains(&planora_i18n::t("feature-move-faces-align")), "{e}");
+    assert!(
+        e.contains(&planora_i18n::t("feature-move-faces-align")),
+        "{e}"
+    );
 
     let (d, _) = with_steps();
     let good = value(&encode_version(&d.snapshot()).unwrap());

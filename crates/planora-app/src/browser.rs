@@ -171,6 +171,7 @@ pub fn delete_plan(state: &AppState, id: FeatureId) -> DeletePlan {
                 | FeatureKind::Shell(_)
                 | FeatureKind::OffsetFaces(_)
                 | FeatureKind::ReplaceFaces(_)
+                | FeatureKind::MoveFaces(_)
                 | FeatureKind::Combine(_)
                 | FeatureKind::SplitBody(_)
                 | FeatureKind::SplitFace(_)

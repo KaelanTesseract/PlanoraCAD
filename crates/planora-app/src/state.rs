@@ -13,7 +13,7 @@ use planora_feature::{
     ParamEdit, ParamId, ProfileSel, RestoreKind, RevolveDirection, RevolveExtent, RevolveOptions,
     SketchFeature, SketchPlane, StepShape, UcsPart, mesh_locked,
 };
-use planora_feature::{OffsetFacesSpec, ReplaceFacesSpec};
+use planora_feature::{MoveFacesSpec, OffsetFacesSpec, ReplaceFacesSpec};
 use planora_i18n::tr;
 use planora_kernel::boolean::BoolOp;
 use planora_kernel::bounds::{ExactBounds, exact_bounds};
@@ -3059,7 +3059,10 @@ impl AppState {
         self.document.feature(id).is_some_and(|f| {
             matches!(
                 f.kind,
-                FeatureKind::Move { .. } | FeatureKind::MoveBodies(_) | FeatureKind::ScaleBodies(_)
+                FeatureKind::Move { .. }
+                    | FeatureKind::MoveBodies(_)
+                    | FeatureKind::MoveFaces(_)
+                    | FeatureKind::ScaleBodies(_)
             )
         })
     }
@@ -9662,7 +9665,8 @@ fn carried_bodies(doc: &Document) -> Vec<(BodyRef, BodyRef)> {
             FeatureKind::Shell(s) => s.bodies(),
             FeatureKind::Hole(_) => doc.consumed_by(f.id),
             FeatureKind::OffsetFaces(OffsetFacesSpec { picks, .. })
-            | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
+            | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. })
+            | FeatureKind::MoveFaces(MoveFacesSpec { picks, .. }) => {
                 picks.iter().map(|p| p.body).collect()
             }
             FeatureKind::Combine(s) => vec![s.target],

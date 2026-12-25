@@ -816,6 +816,7 @@ fn split_changed(
     let (picks, chain) = match (&step.existing, &step.kind) {
         (Some((_, picks)), _) => (picks, false),
         (None, FeatureKind::OffsetFaces(s)) => (&s.picks, false),
+        (None, FeatureKind::MoveFaces(s)) => (&s.picks, false),
         (None, FeatureKind::ReplaceFaces(s)) => (&s.picks, s.tangent_chain),
         (None, FeatureKind::SplitFace(s)) => (&s.faces, false),
         _ => return Vec::new(),

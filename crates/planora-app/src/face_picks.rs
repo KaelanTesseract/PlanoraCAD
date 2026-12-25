@@ -4,11 +4,11 @@
 
 use crate::msg::Msg;
 use crate::state::{AppState, IncludePick, mesh_locked_hint};
-use planora_feature::{BodyRef, FacePick, FaceRef, resolve_face};
+use planora_feature::{BodyRef, FacePick, FaceRef, face_point_frame, resolve_face};
 use planora_kernel::blend::topo::outward_normal;
 use planora_kernel::face_ops::tangent_faces;
 use planora_kernel::{Face, Id};
-use planora_math::DVec3;
+use planora_math::{DVec3, Frame};
 use planora_render::Pick;
 
 type Picked = (BodyRef, FaceRef);
@@ -72,6 +72,20 @@ impl FaceList {
 
     pub fn clear(&mut self) {
         self.list.clear();
+    }
+
+    /// Nimmt Flächen heraus, die es am jetzigen Körper nicht mehr gibt.
+    pub fn drop_missing(&mut self, state: &AppState) {
+        self.list.retain(|p| !faces_of(state, p, false).is_empty());
+    }
+
+    /// Lage auf der ersten gewählten Fläche, Z ist ihre Außennormale.
+    pub fn first_frame(&self, state: &AppState) -> Option<Frame> {
+        let (body, r) = self.list.first()?;
+        let tol = &state.kernel.tolerance;
+        let solid = &state.bodies.get(state.body_index(*body)?)?.solid;
+        let hit = resolve_face(&[solid], r, tol).ok()?;
+        Some(face_point_frame(solid, hit.face, hit.hint, tol))
     }
 
     pub fn has_body(&self, body: BodyRef) -> bool {
