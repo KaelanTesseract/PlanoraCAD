@@ -63,6 +63,17 @@ impl CombineSpec {
     }
 }
 
+/// Rolle einer Schnittfläche, deren Werkzeug `number` (ab 1) stehen bleibt.
+fn kept_role(number: usize, role: &str) -> String {
+    format!("tool#{number}/{role}")
+}
+
+/// Nummer des Werkzeugs und Rolle seiner Fläche (Umkehrung von [`kept_role`]).
+pub(crate) fn kept_tool(role: &str) -> Option<(usize, &str)> {
+    let (number, rest) = role.strip_prefix("tool#")?.split_once('/')?;
+    Some((number.parse().ok()?, rest))
+}
+
 /// Merkt sich die Marken eines Werkzeugs, während seine Flächen [`MARK`] tragen.
 struct Marked {
     solid: Solid,
@@ -84,7 +95,7 @@ impl Marked {
             tags.push(match old {
                 Some(t) if keep => Some(FaceTag {
                     origin: id.0,
-                    role: format!("tool#{number}/{}", t.role),
+                    role: kept_role(number, &t.role),
                 }),
                 old => old,
             });

@@ -232,6 +232,8 @@ mod thread_feature;
 mod thread_library;
 #[path = "thread_placed.rs"]
 mod thread_placed;
+#[path = "thread_split.rs"]
+mod thread_split;
 #[path = "timeline.rs"]
 mod timeline;
 #[path = "timeline_groups.rs"]

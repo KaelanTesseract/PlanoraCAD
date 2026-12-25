@@ -16,11 +16,13 @@ use planora_app::press_pull::PressPullTarget;
 use planora_app::state::{AppState, SketchRequest};
 use planora_app::workspace::{DocTab, Workspace};
 use planora_app::{fonts, theme};
-use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature, PointRef};
+use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature, PointRef, StdAxis};
 use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::ucs::UcsFeature;
 use planora_feature::*;
 use planora_i18n::tr;
+use planora_kernel::BoolOp;
+use planora_kernel::face_ops::SilhouetteKind;
 use planora_math::{DVec2, DVec3, Tolerance};
 use planora_project::config::Config;
 use planora_render::Pick;
@@ -256,6 +258,64 @@ fn setup() -> (Rig, Parts) {
     let bolt = s.document.add_feature("Bolzen", bolt).unwrap();
     let thread = FeatureKind::Thread(Box::new(thread_of(s, bolt)));
     let thread = s.document.add_feature("Gewinde 1", thread).unwrap();
+    // Teilen und Kombinieren an eigenen Quadern.
+    let own = [600.0, 700.0, 800.0].map(|x| block(s, "Quader", x));
+    let half = PlaneFeature::new(PlaneDef::Offset {
+        base: PlaneBase::Standard(StandardPlane::XY),
+        distance: 5.0,
+        to: None,
+    });
+    let half = s.document.add_feature("Ebene 2", FeatureKind::Plane(half));
+    let tools = vec![SplitTool::Plane(PlaneBase::Plane(half.unwrap()))];
+    let mut add = |name: &str, kind| s.document.add_feature(name, kind).unwrap();
+    let split_body = FeatureKind::SplitBody(SplitBodySpec {
+        bodies: vec![own[0]],
+        tools: tools.clone(),
+        extend: true,
+    });
+    let split_body = add("Körper teilen 1", split_body);
+    let combine = FeatureKind::Combine(CombineSpec {
+        target: own[1],
+        tools: vec![BodyRef {
+            feature: split_body,
+            index: 1,
+        }],
+        op: BoolOp::Union,
+        keep_tools: true,
+    });
+    let combine = add("Kombinieren 1", combine);
+    let round = FeatureKind::Cylinder {
+        radius: 5.0,
+        height: 30.0,
+        origin: DVec3::new(900.0, 0.0, 0.0),
+    };
+    let round = BodyRef {
+        feature: add("Zylinder", round),
+        index: 0,
+    };
+    let silhouette = FeatureKind::SilhouetteSplit(SilhouetteSpec {
+        body: round,
+        view: DirectionRef::Axis(StdAxis::X),
+        kind: SilhouetteKind::Solid,
+    });
+    let silhouette = add("Silhouette geteilt 1", silhouette);
+    let side = {
+        let solid = s.document.body(own[2]).unwrap();
+        let upright = |f: &planora_kernel::Face| matches!(f.surface, planora_kernel::Surface::Plane { frame } if frame.z.z.abs() < 0.5);
+        let (id, _) = solid.faces.iter().find(|(_, f)| upright(f)).unwrap();
+        let faces = vec![FaceRef::from_face(solid, id, &Tolerance::default()).unwrap()];
+        FacePick {
+            body: own[2],
+            faces,
+        }
+    };
+    let split_face = FeatureKind::SplitFace(SplitFaceSpec {
+        faces: vec![side],
+        tools,
+        kind: FaceSplitKind::Surface { extend: true },
+    });
+    let split_face = s.document.add_feature("Fläche teilen 1", split_face);
+    let split_face = split_face.unwrap();
     // Am Rand von B: Seine Mitte brauchen die anderen Tests.
     let top = top_of(s, b).faces.remove(0);
     let hole = FeatureKind::Hole(Box::new(HoleFeature {
@@ -303,6 +363,10 @@ fn setup() -> (Rig, Parts) {
         ("Anlegen", Way::New(Action::RevolveSketch)),
         ("Anlegen", Way::New(Action::Hole)),
         ("Anlegen", Way::New(Action::Thread)),
+        ("Anlegen", Way::New(Action::BooleanUnion)),
+        ("Anlegen", Way::New(Action::SplitBody)),
+        ("Anlegen", Way::New(Action::SplitFace)),
+        ("Anlegen", Way::New(Action::SilhouetteSplit)),
         ("Anlegen", Way::Request(SketchRequest::Extrude(sketch))),
         ("Anlegen", Way::Request(SketchRequest::Revolve(sketch))),
         ("Verschieben", Way::Edit(mv)),
@@ -315,6 +379,10 @@ fn setup() -> (Rig, Parts) {
         ("Bearbeiten", Way::Edit(revolve)),
         ("Bearbeiten", Way::Edit(hole)),
         ("Bearbeiten", Way::Edit(thread)),
+        ("Bearbeiten", Way::Edit(combine)),
+        ("Bearbeiten", Way::Edit(split_body)),
+        ("Bearbeiten", Way::Edit(split_face)),
+        ("Bearbeiten", Way::Edit(silhouette)),
         ("Konstruktion", Way::Edit(plane)),
         ("BKS", Way::Edit(ucs)),
     ];

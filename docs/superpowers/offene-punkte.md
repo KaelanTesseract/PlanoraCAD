@@ -5228,13 +5228,14 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 - **Stufen, die erst ein späterer Schritt verschmilzt:** Bekommt erst ein weiterer Schritt den Nachbarn auf
   dasselbe Maß, behält die gemeinsame Fläche nur eine Marke. Die Linie der anderen Stufe fehlt dann.
   In einem gemeinsamen Schritt gewählt, tragen beide die Linie.
-- **Abgetrennte Stücke:** Trennt ein Schritt, der mehrere Körper mit derselben Gewindewand zugleich ändert,
-  von einem davon ein Stück ab, steht nicht fest, von welchem Körper das Stück stammt. Geht der andere Körper
-  danach in einem fremden auf, kann am Stück eine Linie zu viel stehen, wenn die Gewinde verschieden weit
-  reichen. Dafür müsste das Ergebnis je Stück seinen Körper merken.
+- **Teilen und Kombinieren (TP 13):** Jedes Stück zeigt die Linie, soweit seine Wand reicht; beim Kombinieren
+  auch an der Wand, die vom Werkzeug kommt, mit und ohne „Werkzeuge beibehalten“. Ein abgezogener Gewindebolzen
+  hinterlässt keine Linie im Loch, ein abgezogenes Teil mit Gewindeloch keine am Zapfen. An einer halben Wand
+  läuft die Linie wie bisher ganz herum; nach einem schrägen Schnitt reicht sie in jedem Stück bis zum
+  äußersten Punkt der Wand, steht dort also auf einer Seite über. In Fusion nicht gemessen.
 - **Zwei Gewinde auf derselben Fläche (eigene Entscheidung):** Wo sie sich überdecken, zeigt die Ansicht nur
   das im Verlauf spätere; vom älteren bleibt der Rest. In Fusion nicht gemessen.
-  Besteht die Wand aus mehreren Flächen (etwa zwei Halbschalen aus einer STEP-Datei) und trägt nur eine davon
+  Besteht die Wand aus mehreren Flächen (etwa zwei Halbschalen aus einer STEP-Datei oder längs mit „Fläche teilen“) und trägt nur eine davon
   das spätere Gewinde, bleibt die ältere Linie ganz stehen; beide liegen dann übereinander.
 
 ### Grenzen der Bohrung
