@@ -189,8 +189,8 @@ pub fn thread_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeV
         return;
     }
     let color = stroke_rgba(theme::sketch_colors(state.dark).thread);
-    // Die Vorschau der Bohrung bringt alle Gewinde mit, die danach gelten. Andere Vorschauen
-    // bringen keine; dort bleiben die Linien des Dokuments stehen.
+    // Die Vorschau von Bohrung und Gewinde bringt alle Gewinde mit, die danach gelten. Andere
+    // Vorschauen bringen keine; dort bleiben die Linien des Dokuments stehen.
     let preview = state.extrude_preview.as_ref().and_then(|p| p.threads());
     let cached = preview
         .is_none()
@@ -200,8 +200,9 @@ pub fn thread_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeV
         (None, Some(lines)) => &lines[..],
         (None, None) => &[],
     };
-    // Die Körper der gerechneten Bohrung kennt das Dokument noch nicht (oder nur ihr altes Ergebnis).
-    let own = |l: &ThreadLine| preview.is_some_and(|p| p.hole == l.thread.body.feature);
+    // Die Körper des gerechneten Schritts kennt das Dokument noch nicht (oder nur ihr altes
+    // Ergebnis).
+    let own = |l: &ThreadLine| preview.is_some_and(|p| p.feature == l.thread.body.feature);
     for line in lines
         .iter()
         .filter(|l| own(l) || state.body_ref_shown(l.thread.body))

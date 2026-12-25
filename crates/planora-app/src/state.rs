@@ -560,6 +560,12 @@ pub struct AppState {
     pub hole_last: crate::hole_dialog::HoleMemory,
     /// Gewinde zur Auswahl: die Normen und die eigenen. Ein Fenster nimmt sie beim Öffnen mit.
     pub thread_library: std::sync::Arc<planora_feature::thread_library::ThreadLibrary>,
+    /// Meldungen zu threads.json vom letzten Lesen ([`AppState::reload_threads`]).
+    pub thread_problems: Vec<String>,
+    /// Gemerkte Größe und Ort der eigenen Gewinde; alle Tabs teilen ihn wie `hole_last`.
+    pub thread_memory: crate::thread_choice::ThreadMemory,
+    /// Das Fenster „Gewinde“ möchte den Ordner von threads.json öffnen.
+    pub thread_folder: Option<crate::thread_choice::ThreadFolder>,
     /// Griffe des Fensters „Benutzerkoordinatensystem (BKS)“ ([`crate::ucs_grip`]); zugleich die
     /// Vorschau.
     pub ucs_grip: Option<crate::ucs_grip::UcsGrip>,
@@ -1785,6 +1791,9 @@ impl AppState {
             face_click: None,
             hole_last: Default::default(),
             thread_library: Default::default(),
+            thread_problems: Vec::new(),
+            thread_memory: Default::default(),
+            thread_folder: None,
             ucs_grip: None,
             extrude_preview: None,
             press_pull_picked: false,
@@ -1917,6 +1926,12 @@ impl AppState {
     /// Arbeitsbereichs.
     pub fn share_hole_memory(&mut self, share: &crate::hole_dialog::HoleMemory) {
         self.hole_last = share.clone();
+    }
+
+    /// Teilt gemerkte Größe und Ort der eigenen Gewinde mit `share`, dem Speicher des
+    /// Arbeitsbereichs.
+    pub fn share_thread_memory(&mut self, share: &crate::thread_choice::ThreadMemory) {
+        self.thread_memory = share.clone();
     }
 
     /// Der Speicher der gemerkten Werte des Werkzeugs „Text“.

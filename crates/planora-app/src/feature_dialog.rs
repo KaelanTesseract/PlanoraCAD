@@ -22,6 +22,7 @@ use crate::revolve_dialog::RevolveForm;
 use crate::shell_dialog::ShellForm;
 use crate::state::{AppState, MAX_COORD_MM};
 use crate::theme;
+use crate::thread_dialog::ThreadForm;
 use planora_feature::expr::number_text;
 use planora_feature::{
     BlendArt, BodyRef, FeatureId, FeatureKind, FeatureStatus, FieldKey, Formulas, ParamScope,
@@ -60,6 +61,7 @@ pub struct FeatureDialog {
     shell: Option<Box<ShellForm>>,
     /// Die Fenster „Fläche versetzen“ und „Fläche ersetzen“ (TP 13 Etappe 2).
     offset_face: Option<Box<OffsetFaceForm>>,
+    thread: Option<Box<ThreadForm>>,
     replace_face: Option<Box<ReplaceFaceForm>>,
     /// Körper, die der Nutzer in diesem Dialog ausdrücklich gewählt hat (auch denselben Platz wie
     /// vorher): Beim Übernehmen entfällt deren gemerkte Kennung (Spec §6.1), ein Bezug „nicht
@@ -348,8 +350,6 @@ impl FeatureDialog {
                 | FeatureKind::Point(_)
                 // Benutzerkoordinatensysteme ebenso (ucs_dialog.rs, TP 7 E3).
                 | FeatureKind::Ucs(_)
-                // Das Fenster „Gewinde“ fehlt noch (TP 11 Etappe 2).
-                | FeatureKind::Thread(_)
         ) {
             return None;
         }
@@ -369,6 +369,7 @@ impl FeatureDialog {
             shell: ShellForm::edit(state, id).map(Box::new),
             offset_face: OffsetFaceForm::edit(state, id).map(Box::new),
             replace_face: ReplaceFaceForm::edit(state, id).map(Box::new),
+            thread: ThreadForm::edit(state, id).map(Box::new),
             repicked: Vec::new(),
         })
     }
@@ -423,9 +424,14 @@ impl FeatureDialog {
         self.replace_face.as_deref_mut()
     }
 
+    /// Das Fenster „Gewinde“, wenn der Dialog ein Gewinde an Flächen bearbeitet.
+    pub fn thread_form_mut(&mut self) -> Option<&mut ThreadForm> {
+        self.thread.as_deref_mut()
+    }
+
     /// Bearbeitet der Dialog einen Schritt, der Flächen ändert?
     pub fn edits_faces(&self) -> bool {
-        self.offset_face.is_some() || self.replace_face.is_some()
+        self.offset_face.is_some() || self.replace_face.is_some() || self.thread.is_some()
     }
 
     /// Schließt das Fenster von außen (ein anderes Fenster mit Profilwahl öffnet): Wahlmodus,
@@ -855,6 +861,19 @@ impl FeatureDialog {
                 Err(form.error().or(state.message.clone()).unwrap_or_default())
             };
         }
+        if let Some(form) = &self.thread {
+            let mut form = (**form).clone();
+            for n in &self.numbers {
+                if let Some(key) = n.key {
+                    form.set_text(key, &n.text);
+                }
+            }
+            return if face_edit_step::run(&mut form, state) {
+                Ok(())
+            } else {
+                Err(form.error().or(state.message.clone()).unwrap_or_default())
+            };
+        }
         // Eine Drehung übernimmt das Fenster „Drehen“ (mit den Texten der Felder).
         if let Some(form) = &self.revolve {
             let mut form = (**form).clone();
@@ -975,6 +994,9 @@ impl FeatureDialog {
             return face_edit_step::show(form, ctx, state);
         }
         if let Some(form) = self.replace_face.as_deref_mut() {
+            return face_edit_step::show(form, ctx, state);
+        }
+        if let Some(form) = self.thread.as_deref_mut() {
             return face_edit_step::show(form, ctx, state);
         }
         let mut open = true;

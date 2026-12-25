@@ -31,6 +31,7 @@ use crate::shell::ShellState;
 use crate::sketch_state::Tool;
 use crate::state::{AppState, BodyKind, FontState, SketchRequest};
 use crate::step_import_dialog::{self, StepImportDialog};
+use crate::thread_choice::ThreadFolder;
 use crate::update_check::{self, CheckRequest, CheckResult, NoNetwork, UpdateChecker};
 use crate::update_dialog::{self, InstallView, UpdateAction, UpdateDialog};
 use crate::update_install::{
@@ -336,6 +337,9 @@ impl PlanoraApp {
         let library = planora_project::library::Library::open(&root).ok();
         let mut ws = Workspace::new(library, config);
         ws.analysis_exact = analysis_exact;
+        // Nur hier: Tests lesen und schreiben den echten Einstellungsordner nie.
+        ws.thread_memory
+            .set_file(Some(planora_project::custom_threads::custom_threads_path()));
         ws.analysis_limits =
             planora_render::analysis::AnalysisLimits::for_device(&render_state.device.limits());
         // Nur hier laufen die Plug-ins aus den Fundorten des Programms (Tests nehmen Temp-Ordner).
@@ -3121,6 +3125,14 @@ pub fn open_offset_face(ws: &mut Workspace) {
     });
 }
 
+/// Öffnet das Fenster „Gewinde“ (TP 11 Etappe 2).
+pub fn open_thread(ws: &mut Workspace) {
+    use crate::thread_dialog::ThreadForm;
+    open_face_window(ws, |s| {
+        CreateDialog::Thread(Box::new(ThreadForm::new_create(s)))
+    });
+}
+
 /// Öffnet „Fläche versetzen“ mit „Versatztyp“ (aus „Drücken/Ziehen“).
 pub fn open_press_pull_faces(ws: &mut Workspace) {
     use crate::offset_face_dialog::OffsetFaceForm;
@@ -4129,6 +4141,7 @@ pub fn clear_profile_pick_without_dialog(tab: &mut crate::workspace::DocTab) {
                 | CreateDialog::OffsetFace(_)
                 | CreateDialog::ReplaceFace(_)
                 | CreateDialog::PressPull
+                | CreateDialog::Thread(_)
         )
     ) || tab.feature_dialog.as_ref().is_some_and(|d| {
         d.extrude_form().is_some()
@@ -4151,7 +4164,10 @@ pub fn dialog_for_request(state: &mut AppState) -> Option<CreateDialog> {
     match request {
         SketchRequest::Extrude(i) => Some(CreateDialog::extrude_sketch(state, i)),
         SketchRequest::Revolve(i) => Some(CreateDialog::revolve_sketch(state, i)),
-        SketchRequest::Hole => Some(CreateDialog::hole(state)),
+        SketchRequest::Hole => {
+            state.reload_threads();
+            Some(CreateDialog::hole(state))
+        }
     }
 }
 
@@ -4469,6 +4485,12 @@ impl eframe::App for PlanoraApp {
             && dialog.show(&ctx, &mut tab.state)
         {
             tab.feature_dialog = Some(dialog);
+        }
+        if let Some(ThreadFolder::Open(dir)) = &tab.state.thread_folder {
+            let opened = self.system_open.open_folder(dir);
+            tab.state.thread_folder = (!opened).then_some(ThreadFolder::Failed);
+            // Die Meldung zeigt das Fenster im nächsten Bild.
+            ctx.request_repaint();
         }
         clear_profile_pick_without_dialog(tab);
         if let Some(mut dialog) = tab.boolean_dialog.take()

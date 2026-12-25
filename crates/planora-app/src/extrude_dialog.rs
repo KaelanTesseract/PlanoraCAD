@@ -1942,11 +1942,22 @@ pub(crate) fn named_number_row(
     errors: &mut Vec<String>,
     field_enter: &mut bool,
 ) -> egui::Response {
-    let label = label_of(n.key);
-    let name = ui.label(&label);
+    labelled_number_row(ui, &label_of(n.key), n, scope, errors, field_enter)
+}
+
+/// Wie [`named_number_row`] mit eigener Bezeichnung.
+pub(crate) fn labelled_number_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    n: &mut Num,
+    scope: &ParamScope,
+    errors: &mut Vec<String>,
+    field_enter: &mut bool,
+) -> egui::Response {
+    let name = ui.label(label);
     let out = FormulaField::new(("extrude-field", n.key), &mut n.text, unit_of(n.key))
         .error_below(false)
-        .label(&label)
+        .label(label)
         .show(ui, scope);
     *field_enter |= crate::dialog::left_with_enter(ui, &out.response);
     if let Some(e) = out.error {

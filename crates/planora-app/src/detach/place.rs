@@ -34,6 +34,8 @@ pub const DIALOG_KEYS: &[&str] = &[
     "offset_face",
     "press_pull",
     "replace_face",
+    // Gewinde (`thread_dialog`, TP 11 Etappe 2): Anlegen und Bearbeiten in einem Fenster
+    "thread",
     // Bearbeiten eines Features (`feature_dialog`), je Art; eigene Plätze, weil das Fenster
     // „Bearbeiten“ neben dem Erzeugen-Fenster derselben Art offen sein kann
     "edit_box",

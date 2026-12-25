@@ -10,6 +10,7 @@ use crate::shell_dialog::ShellForm;
 use crate::sketch_view::format_length;
 use crate::state::AppState;
 use crate::theme;
+use crate::thread_dialog::ThreadForm;
 use planora_feature::{FeatureId, FieldKey, Formulas, ParamUnit};
 use planora_i18n::tr;
 use planora_math::DVec3;
@@ -21,7 +22,7 @@ pub const DEFAULT_SKETCH_HEIGHT: f64 = 10.0;
 
 /// Feste Namen aller Erzeugen-Fenster (für das Aufräumen der eingegebenen Texte); sie hängen
 /// nicht von der Sprache ab, damit ein Wechsel der Sprache bei offenem Fenster nichts verliert.
-const KEYS: [&str; 11] = [
+const KEYS: [&str; 12] = [
     "box",
     "cylinder",
     "sphere",
@@ -33,6 +34,7 @@ const KEYS: [&str; 11] = [
     "offset_face",
     "replace_face",
     crate::press_pull::KEY,
+    "thread",
 ];
 
 /// Kennung der eingegebenen Texte eines Erzeugen-Fensters im egui-Speicher: je Fenster und
@@ -100,6 +102,8 @@ pub enum CreateDialog {
     OffsetFace(Box<OffsetFaceForm>),
     /// Das Fenster „Fläche ersetzen“ (TP 13 Etappe 2).
     ReplaceFace(Box<ReplaceFaceForm>),
+    /// Das Fenster „Gewinde“ (TP 11 Etappe 2, [`crate::thread_dialog`]).
+    Thread(Box<ThreadForm>),
     /// Fenster „Drücken/Ziehen“ ohne eindeutige Auswahl ([`crate::press_pull`]).
     PressPull,
 }
@@ -239,6 +243,7 @@ impl CreateDialog {
                 | CreateDialog::OffsetFace(_)
                 | CreateDialog::ReplaceFace(_)
                 | CreateDialog::PressPull
+                | CreateDialog::Thread(_)
         ) || self.profile_choice().is_some()
     }
 
@@ -254,6 +259,7 @@ impl CreateDialog {
             CreateDialog::Shell(f) => f.title(),
             CreateDialog::OffsetFace(f) => face_edit_step::title(f.as_ref()),
             CreateDialog::ReplaceFace(f) => face_edit_step::title(f.as_ref()),
+            CreateDialog::Thread(f) => face_edit_step::title(f.as_ref()),
             CreateDialog::PressPull => tr!("action-press-pull"),
         }
     }
@@ -272,6 +278,7 @@ impl CreateDialog {
             CreateDialog::OffsetFace(_) => KEYS[8],
             CreateDialog::ReplaceFace(_) => KEYS[9],
             CreateDialog::PressPull => KEYS[10],
+            CreateDialog::Thread(_) => KEYS[11],
         }
     }
 
@@ -304,7 +311,8 @@ impl CreateDialog {
             | CreateDialog::Shell(_)
             | CreateDialog::OffsetFace(_)
             | CreateDialog::ReplaceFace(_)
-            | CreateDialog::PressPull => Vec::new(),
+            | CreateDialog::PressPull
+            | CreateDialog::Thread(_) => Vec::new(),
         }
     }
 
@@ -396,6 +404,9 @@ impl CreateDialog {
         if let CreateDialog::ReplaceFace(f) = self {
             return face_edit_step::show(f.as_mut(), ctx, state);
         }
+        if let CreateDialog::Thread(f) = self {
+            return face_edit_step::show(f.as_mut(), ctx, state);
+        }
         if matches!(self, CreateDialog::PressPull) {
             return crate::press_pull::show(ctx, state);
         }
@@ -433,7 +444,8 @@ impl CreateDialog {
                     | CreateDialog::Shell(_)
                     | CreateDialog::OffsetFace(_)
                     | CreateDialog::ReplaceFace(_)
-                    | CreateDialog::PressPull => {}
+                    | CreateDialog::PressPull
+                    | CreateDialog::Thread(_) => {}
                 }
                 // Formelfelder; Meldungen stehen gesammelt unter dem Raster, damit sich die
                 // Felder nicht verschieben.
@@ -580,7 +592,8 @@ impl CreateDialog {
                 | CreateDialog::Shell(_)
                 | CreateDialog::OffsetFace(_)
                 | CreateDialog::ReplaceFace(_)
-                | CreateDialog::PressPull,
+                | CreateDialog::PressPull
+                | CreateDialog::Thread(_),
                 _,
             )
             | (CreateDialog::Box { .. }, _)
@@ -611,6 +624,7 @@ mod tests {
     use crate::replace_face_dialog::ReplaceFaceForm;
     use crate::shell_dialog::ShellForm;
     use crate::state::AppState;
+    use crate::thread_dialog::ThreadForm;
     use planora_feature::FeatureId;
 
     #[test]
@@ -641,6 +655,7 @@ mod tests {
             CreateDialog::OffsetFace(Box::new(OffsetFaceForm::new_create(&mut AppState::new()))),
             CreateDialog::ReplaceFace(Box::new(ReplaceFaceForm::new_create(&mut AppState::new()))),
             CreateDialog::PressPull,
+            CreateDialog::Thread(Box::new(ThreadForm::new_create(&mut AppState::new()))),
         ];
         let keys: Vec<&str> = all.iter().map(CreateDialog::key).collect();
         assert_eq!(keys, KEYS);

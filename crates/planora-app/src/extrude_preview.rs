@@ -49,7 +49,7 @@ pub struct Shown {
     pub result: Vec<Mesh>,
     /// Beteiligte Körper bzw. beim Bearbeiten das alte Ergebnis der Extrusion.
     pub hidden: Vec<BodyRef>,
-    /// Die Gewinde aller Körper, wie sie nach dem Übernehmen stehen; nur bei der Bohrung.
+    /// Die Gewinde aller Körper, wie sie nach dem Übernehmen stehen; nur bei Bohrung und Gewinde.
     /// `None`: Die Linien des Dokuments bleiben, auch an ersetzten Körpern.
     pub threads: Option<PreviewThreads>,
     /// In der Auswahlfarbe: gewählte Flächen, die das Ergebnis nicht mehr hat (Schale), oder die
@@ -57,12 +57,12 @@ pub struct Shown {
     pub marks: Vec<Mesh>,
 }
 
-/// Gewindelinien der Vorschau „Bohrung“. Es sind alle des Dokuments, weil sie sich eine Grenze
-/// teilen ([`crate::thread_strokes::thread_lines`]).
+/// Gewindelinien der Vorschau „Bohrung“ oder „Gewinde“. Es sind alle des Dokuments, weil sie sich
+/// eine Grenze teilen ([`crate::thread_strokes::thread_lines`]).
 #[derive(Clone, Debug)]
 pub struct PreviewThreads {
-    /// Die gerechnete Bohrung: Ihre Körper zeigt die Vorschau selbst.
-    pub hole: FeatureId,
+    /// Die gerechnete Bohrung bzw. das Gewinde: Ihre Körper zeigt die Vorschau selbst.
+    pub feature: FeatureId,
     pub lines: Vec<ThreadLine>,
 }
 
@@ -684,10 +684,15 @@ fn shown_of(
             return gone();
         };
         let marks = split_changed(doc, &real, &shown, step, &mut result);
+        let threads = matches!(step.kind, FeatureKind::Thread(_)).then(|| PreviewThreads {
+            feature: id,
+            lines: thread_lines(&real),
+        });
         return Ok(Shown {
             result,
             hidden,
             marks,
+            threads,
             ..Shown::default()
         });
     }
@@ -703,7 +708,7 @@ fn shown_of(
         };
         let t = if matches!(spec, PreviewSpec::Hole { .. }) {
             threads = Some(PreviewThreads {
-                hole: id,
+                feature: id,
                 lines: thread_lines(&real),
             });
             tool_meshes(&real, id, progress)?
@@ -776,6 +781,7 @@ fn split_changed(
     let (picks, chain) = match (&step.existing, &step.kind) {
         (Some((_, picks)), _) => (picks, false),
         (None, FeatureKind::OffsetFaces(s)) => (&s.picks, false),
+        (None, FeatureKind::Thread(t)) => (&t.picks, false),
         (None, FeatureKind::ReplaceFaces(s)) => (&s.picks, s.tangent_chain),
         _ => return Vec::new(),
     };

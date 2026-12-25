@@ -6,10 +6,13 @@ use crate::hole_choice::DEFAULT_DIAMETER;
 use crate::hole_state::propose_for_hole;
 use crate::msg::Msg;
 use crate::operation_ui::combo;
+use crate::state::AppState;
 use planora_feature::ThreadSpec;
 use planora_feature::thread_library::{self, ThreadLibrary, ThreadStandard};
 use planora_i18n::tr;
-use std::sync::Arc;
+use planora_project::custom_threads::load_custom_threads;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Gewindenormen für zylindrische oder kegelige Gewinde; eigene Gewinde nur, wenn es sie auf der
 /// Seite gibt.
@@ -129,6 +132,8 @@ pub(crate) struct ThreadChoice {
     pub(crate) full: bool,
     /// Das gespeicherte Gewinde: Seine Maße gelten, solange die Wahl dieselbe ist.
     pub(crate) stored: Option<ThreadSpec>,
+    /// Seite, für die [`Self::stored`] gilt.
+    stored_internal: bool,
     /// Letzte Bezeichnung und Klasse der anderen Normen.
     pub(crate) kept: Vec<(ThreadStandard, String, String)>,
 }
@@ -204,6 +209,7 @@ impl ThreadChoice {
             right_handed: true,
             full: true,
             stored: None,
+            stored_internal: internal,
             kept: Vec::new(),
         }
     }
@@ -239,7 +245,27 @@ impl ThreadChoice {
 
     /// Das gespeicherte Gewinde, wenn es zur gewählten Norm gehört.
     fn stored_here(&self) -> Option<&ThreadSpec> {
-        self.stored.as_ref().filter(|t| t.standard == self.standard)
+        self.stored_side().filter(|t| t.standard == self.standard)
+    }
+
+    fn stored_side(&self) -> Option<&ThreadSpec> {
+        let here = self.stored_internal == self.internal;
+        self.stored.as_ref().filter(|_| here)
+    }
+
+    /// Stellt die Wahl auf die Seite einer Fläche mit `diameter` um. Mit `keep` bleibt das
+    /// Gewinde, wenn es das dort gibt; sonst gilt der Vorschlag.
+    pub(crate) fn set_side(&mut self, internal: bool, diameter: f64, keep: bool) {
+        if internal != self.internal {
+            self.internal = internal;
+            self.kept.clear();
+        }
+        let classes = self.class_list();
+        if !keep || classes.is_empty() {
+            self.propose(diameter);
+        } else if !classes.contains(&self.class) {
+            self.set_designation(self.designation.clone());
+        }
     }
 
     /// Wählt die Bezeichnung; die Klasse bleibt, wenn es sie dort gibt. Sonst gilt die
@@ -299,7 +325,7 @@ impl ThreadChoice {
             &self.library,
             false,
             self.internal,
-            self.stored.as_ref().map(|t| t.standard),
+            self.stored_side().map(|t| t.standard),
         )
     }
 
@@ -342,7 +368,7 @@ impl ThreadChoice {
     pub(crate) fn nominal(&self) -> f64 {
         match (
             size_of(&self.library, self.standard, &self.designation),
-            &self.stored,
+            self.stored_side(),
         ) {
             (Some((_, nominal)), _) => nominal,
             (None, Some(t)) => t.dims.major,
@@ -372,7 +398,7 @@ impl ThreadChoice {
 }
 
 /// Öffentlicher Name der Gewindenorm.
-pub(crate) fn standard_text(s: ThreadStandard) -> String {
+fn standard_text(s: ThreadStandard) -> String {
     match s {
         ThreadStandard::IsoMetric => tr!("hole-thread-iso"),
         ThreadStandard::Unified => tr!("hole-thread-unified"),
@@ -442,6 +468,94 @@ pub(crate) fn choice_rows(
         ],
     );
     ui.end_row();
+}
+
+/// Zeile der Gewindenorm mit der Bezeichnung `label` und den Normen `list`; liefert die neu
+/// gewählte.
+pub(crate) fn standard_row(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    label: &str,
+    mut s: ThreadStandard,
+    list: Vec<ThreadStandard>,
+) -> Option<ThreadStandard> {
+    ui.label(label);
+    let entries: Vec<_> = list.into_iter().map(|s| (s, standard_text(s))).collect();
+    let changed = combo(ui, ("hole-standard", id), &mut s, &entries);
+    ui.end_row();
+    changed.then_some(s)
+}
+
+/// „Modelliert“: gesperrt, bis es modellierte Gewinde gibt.
+pub(crate) fn modeled_row(ui: &mut egui::Ui) {
+    ui.label("");
+    ui.add_enabled(false, egui::Checkbox::new(&mut false, tr!("hole-modeled")))
+        .on_disabled_hover_text(tr!("hole-modeled-later"));
+    ui.end_row();
+}
+
+/// Das mit „Größe speichern“ gemerkte Gewinde.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeptThread {
+    pub standard: ThreadStandard,
+    pub designation: String,
+    pub class: String,
+}
+
+#[derive(Debug, Default)]
+struct Shared {
+    size: Option<KeptThread>,
+    file: Option<PathBuf>,
+}
+
+/// Was die Gewindefenster aller Tabs teilen, einer je Arbeitsbereich, also bis zum Programmende
+/// ([`AppState::thread_memory`]): die mit „Größe speichern“ gemerkte Größe und der Ort von
+/// threads.json. Ohne Ort gibt es keine Datei; ihn setzt nur das Programm selbst, damit Tests den
+/// Einstellungsordner nie anfassen.
+#[derive(Clone, Debug, Default)]
+pub struct ThreadMemory(Arc<Mutex<Shared>>);
+
+impl ThreadMemory {
+    fn lock(&self) -> MutexGuard<'_, Shared> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn size(&self) -> Option<KeptThread> {
+        self.lock().size.clone()
+    }
+
+    pub(crate) fn set_size(&self, size: Option<KeptThread>) {
+        self.lock().size = size;
+    }
+
+    pub fn file(&self) -> Option<PathBuf> {
+        self.lock().file.clone()
+    }
+
+    pub fn set_file(&self, file: Option<PathBuf>) {
+        self.lock().file = file;
+    }
+}
+
+/// Wunsch des Fensters „Gewinde“ an die App ([`AppState::thread_folder`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ThreadFolder {
+    /// Diesen Ordner im Dateimanager öffnen.
+    Open(PathBuf),
+    /// Das ging nicht; das Fenster meldet es.
+    Failed,
+}
+
+impl AppState {
+    /// Liest die eigenen Gewinde neu; das geschieht beim Öffnen von „Gewinde“ und „Bohrung“.
+    pub fn reload_threads(&mut self) {
+        self.thread_folder = None;
+        if let Some(path) = self.thread_memory.file() {
+            let loaded = load_custom_threads(&path);
+            self.thread_library = Arc::new(loaded.library);
+            self.thread_problems = loaded.problems;
+        }
+    }
 }
 
 #[cfg(test)]

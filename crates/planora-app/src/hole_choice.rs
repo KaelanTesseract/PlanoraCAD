@@ -73,7 +73,7 @@ fn sink_depth_start(depth: f64) -> f64 {
 
 /// Steht im Feld `n` noch der selbst eingetragene Wert `start`? Der Text zählt mit: Ein halb
 /// getippter gehört schon dem Nutzer.
-fn untouched(n: &Num, start: f64) -> bool {
+pub(crate) fn untouched(n: &Num, start: f64) -> bool {
     let text = value_field_text(start, ParamUnit::Length);
     n.formula.is_none() && n.value == start && n.text.trim() == text
 }

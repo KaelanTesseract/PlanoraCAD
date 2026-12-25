@@ -217,7 +217,7 @@ pub use surface_project::{
     ProjectType, SURFACE_PROJECT_BUDGET, SurfaceProjection, intersection_curve, project_to_surface,
 };
 pub use text_refs::has_param_ref;
-pub use thread::{ThreadEnd, ThreadFeature, ThreadPart, ThreadWall, thread_wall};
+pub use thread::{ThreadEnd, ThreadFeature, ThreadPart, ThreadWall, thread_end_near, thread_wall};
 pub use timeline::{DropGroup, DropTarget, MoveCheck, MoveRefusal, Violation};
 pub use timeline_groups::{
     MAX_TIMELINE_GROUP_NAME_CHARS, MAX_TIMELINE_GROUPS, TimelineGroup, TimelineGroupId,

@@ -29,7 +29,7 @@ use crate::operation_ui::{self, OpChoice, combo, icon_combo, icon_combo_blocked}
 use crate::plane_dialog::{SlotValue, describe};
 use crate::profile_pick_ui;
 use crate::state::AppState;
-use crate::thread_choice::{choice_rows, standard_text, text_combo};
+use crate::thread_choice::{choice_rows, modeled_row, standard_row, text_combo};
 use planora_feature::clearance::{ClearanceStandard, Fastener, Fit};
 use planora_feature::planes::PlaneBase;
 use planora_feature::thread_library::ThreadStandard;
@@ -1254,7 +1254,8 @@ impl HoleForm {
     fn thread_rows(&mut self, ui: &mut egui::Ui, scope: &ParamScope, rows: &mut Rows) {
         let id = self.editing();
         let t = &self.values.thread;
-        if let Some(s) = standard_row(ui, id, t.standard, t.standard_list()) {
+        if let Some(s) = standard_row(ui, id, &tr!("hole-standard"), t.standard, t.standard_list())
+        {
             self.set_thread_standard(s);
         }
         choice_rows(ui, id, &mut self.values.thread);
@@ -1265,16 +1266,14 @@ impl HoleForm {
             rows.number(ui, &mut self.values.thread_length, scope);
             rows.number(ui, &mut self.values.thread_offset, scope);
         }
-        ui.label("");
-        ui.add_enabled(false, egui::Checkbox::new(&mut false, tr!("hole-modeled")))
-            .on_disabled_hover_text(tr!("hole-modeled-later"));
-        ui.end_row();
+        modeled_row(ui);
     }
 
     fn taper_rows(&mut self, ui: &mut egui::Ui) {
         let id = self.editing();
         let t = self.values.taper.clone();
-        if let Some(s) = standard_row(ui, id, t.standard, t.standard_list()) {
+        if let Some(s) = standard_row(ui, id, &tr!("hole-standard"), t.standard, t.standard_list())
+        {
             self.set_taper_standard(s);
         }
         ui.label(tr!("hole-size"));
@@ -1364,20 +1363,6 @@ fn point_text(state: &AppState, p: &HolePoint) -> String {
         HolePoint::EdgeMid(e) => SlotValue::Edge(AxisEdgeRef::Body(e.clone())),
     };
     describe(state, &value)
-}
-
-/// Zeile „Norm“ der Gewinde mit den Normen `list`; liefert die neu gewählte.
-fn standard_row(
-    ui: &mut egui::Ui,
-    id: Option<FeatureId>,
-    mut s: ThreadStandard,
-    list: Vec<ThreadStandard>,
-) -> Option<ThreadStandard> {
-    ui.label(tr!("hole-standard"));
-    let entries: Vec<_> = list.into_iter().map(|s| (s, standard_text(s))).collect();
-    let changed = combo(ui, ("hole-standard", id), &mut s, &entries);
-    ui.end_row();
-    changed.then_some(s)
 }
 
 /// Zeilen der Eigenschaften einer Bohrung: Art, Gewinde oder Schraube und ihre Maße.

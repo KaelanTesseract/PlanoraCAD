@@ -202,6 +202,7 @@ pub mod system_language;
 pub mod tabs;
 pub mod theme;
 pub mod thread_choice;
+pub mod thread_dialog;
 pub mod thread_strokes;
 pub mod thumbnail;
 pub mod thumbnail_cache;

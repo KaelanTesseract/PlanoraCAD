@@ -65,6 +65,19 @@ pub fn thread_wall(solid: &Solid, face: Id<Face>, tol: &Tolerance) -> Option<Thr
     })
 }
 
+/// Ende der Zylinderfläche, dem der Punkt `at` näher liegt; `None`, wenn es kein Zylinder ist.
+pub fn thread_end_near(solid: &Solid, face: Id<Face>, at: DVec3) -> Option<ThreadEnd> {
+    let f = solid.faces.get(face)?;
+    let Frame { origin, z, .. } = Cylinder::of(f)?.frame;
+    let (lo, hi) = depth_range(solid, std::iter::once(f), origin, z)?;
+    let depth = (at - origin).dot(z);
+    Some(if depth - lo <= hi - depth {
+        ThreadEnd::Low
+    } else {
+        ThreadEnd::High
+    })
+}
+
 /// Eine Gewindefläche im Ergebnis des Schritts und der Bereich ihrer Linie.
 #[derive(Clone, Debug)]
 pub(crate) struct ThreadMark {

@@ -1006,3 +1006,20 @@ fn a_wall_knows_its_measures() {
         assert_eq!(thread_wall(s, plane, &tol), None);
     }
 }
+
+#[test]
+fn the_nearer_end_of_a_face() {
+    let mut d = Document::new();
+    let b = cylinder(&mut d, 10.0, 30.0, DVec3::new(0.0, 0.0, 5.0));
+    let s = d.body(b).unwrap();
+    let round = faces(s, is_round)[0];
+    let near = |face, z| thread_end_near(s, face, DVec3::new(5.0, 0.0, z));
+    for (z, end) in [
+        (6.0, ThreadEnd::Low),
+        (20.0, ThreadEnd::Low),
+        (21.0, ThreadEnd::High),
+    ] {
+        assert_eq!(near(round, z), Some(end), "z = {z}");
+    }
+    assert_eq!(near(faces(s, |f| !is_round(f))[0], 6.0), None);
+}
