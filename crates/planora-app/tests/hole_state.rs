@@ -341,8 +341,28 @@ fn size_proposal_uses_the_core_or_the_nominal_diameter() {
     assert_eq!(hole(10.0), some("M12", "M12x1.75"));
     assert_eq!(hole(20.0), some("M22", "M22x2.5"));
     assert_eq!(hole(f64::NAN), None);
-    assert!(propose(&lib, ThreadStandard::Npt, 10.0, true).is_some());
-    assert!(propose_for_hole(&lib, ThreadStandard::Npt, 10.0).is_some());
+    let taper = |s, d| (propose(&lib, s, d, true), propose_for_hole(&lib, s, d));
+    // Kegelige Gewinde: Der Vorschlag nach dem Nennmaß und der nach dem Kernlochdurchmesser.
+    let pair = |a: (&str, &str), b: (&str, &str)| {
+        let some = |(size, name): (&str, &str)| Some((size.to_string(), name.to_string()));
+        (some(a), some(b))
+    };
+    assert_eq!(
+        taper(ThreadStandard::Npt, 10.0),
+        pair(("1/8", "1/8 - 27 NPT"), ("1/4", "1/4 - 18 NPT"))
+    );
+    assert_eq!(
+        taper(ThreadStandard::Npt, 21.0),
+        pair(("1/2", "1/2 - 14 NPT"), ("3/4", "3/4 - 14 NPT"))
+    );
+    assert_eq!(
+        taper(ThreadStandard::RcTaper, 10.0),
+        pair(("1/8", "Rc 1/8"), ("1/4", "Rc 1/4"))
+    );
+    assert_eq!(
+        taper(ThreadStandard::RcTaper, 13.0),
+        pair(("1/4", "Rc 1/4"), ("3/8", "Rc 3/8"))
+    );
 }
 
 /// Bei eigenen Gewinden folgen Klassen und Vorgabe dem Eintrag, auch wenn eine wie in der Norm

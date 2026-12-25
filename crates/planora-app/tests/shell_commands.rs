@@ -829,20 +829,22 @@ fn chips_show_hover_and_pressed_feedback_from_the_palette() {
     }
 }
 
-/// Bei 1100 × 700 sind alle Knöpfe sichtbar; bei 800 × 600 lassen sich die hinteren per Mausrad
-/// in die Sicht rollen.
+/// Bei 1200 × 700 und 1100 × 700 sind alle Knöpfe sichtbar; bei 800 × 600 lassen sich die hinteren
+/// per Mausrad in die Sicht rollen.
 #[test]
 fn every_button_is_reachable_at_narrow_widths() {
-    let size = vec2(1100.0, 700.0);
-    let c = context(true);
-    let mut app = app_with(2, true);
-    let (shot, _) = settle(&c, &mut app, size);
-    let bottom = fields_of(&shot, true, size).bottom.expect("Befehlsfeld");
-    for (label, r) in shell_panels::bottom_buttons(&c) {
-        assert!(
-            bottom.contains_rect(r),
-            "1100: {label}: {r:?} in {bottom:?}"
-        );
+    for width in [1200.0, 1100.0] {
+        let size = vec2(width, 700.0);
+        let c = context(true);
+        let mut app = app_with(2, true);
+        let (shot, _) = settle(&c, &mut app, size);
+        let bottom = fields_of(&shot, true, size).bottom.expect("Befehlsfeld");
+        for (label, r) in shell_panels::bottom_buttons(&c) {
+            assert!(
+                bottom.contains_rect(r),
+                "{width}: {label}: {r:?} in {bottom:?}"
+            );
+        }
     }
 
     let size = vec2(800.0, 600.0);

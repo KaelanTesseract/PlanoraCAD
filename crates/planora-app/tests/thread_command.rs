@@ -80,6 +80,7 @@ fn assert_grey(mut w: Workspace, prepare: impl FnOnce(&mut Workspace), why: &str
     rig.settle();
     run_action(&mut rig, Action::Thread);
     assert!(rig.tab().dialog.is_none(), "{why}");
+    assert_eq!(rig.st().message, None, "{why}");
     assert_eq!(rig.st().sketch_session.is_some(), sketch, "{why}");
     assert!(rig.st().document.snapshot().same_content(&before), "{why}");
 }

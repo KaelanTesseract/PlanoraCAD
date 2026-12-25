@@ -142,3 +142,56 @@ fn a_thread_shows_its_values() {
     let after = s.document.snapshot();
     assert_eq!(undo_labels::describe_change(&before, &after), "Gewinde");
 }
+
+/// Ein Linksgewinde steht in den Eigenschaften; eine Klasse ohne Namen (G innen) lässt kein
+/// Leerzeichen am Ende der Bezeichnung.
+#[test]
+fn a_left_hand_thread_and_a_nameless_class_show_cleanly() {
+    use planora_app::thread_choice::{thread_designations, thread_sizes};
+    let mut s = AppState::new();
+    let kind = FeatureKind::Cylinder {
+        radius: 5.0,
+        height: 30.0,
+        origin: DVec3::ZERO,
+    };
+    s.document.add_feature("Zylinder", kind).unwrap();
+    s.refresh();
+    let body = s.bodies[0].source;
+    let name = s.bodies[0].name.clone();
+    let solid = s.document.body(body).unwrap();
+    let is_round = |f: &planora_kernel::Face| matches!(f.surface, Surface::Cylinder { .. });
+    let (id, _) = solid.faces.iter().find(|(_, f)| is_round(f)).unwrap();
+    let face = FaceRef::from_face(solid, id, &Tolerance::default()).unwrap();
+    let lib = ThreadLibrary::default();
+    let thread = |standard, designation: &str, class, internal, right| {
+        FeatureKind::Thread(Box::new(ThreadFeature {
+            picks: vec![FacePick {
+                body,
+                faces: vec![face.clone()],
+            }],
+            thread: ThreadSpec::from_library(&lib, standard, designation, class, internal, right)
+                .unwrap(),
+            internal,
+            part: None,
+        }))
+    };
+    let g_size = &thread_sizes(&lib, ThreadStandard::PipeParallel, true)[0];
+    let g = &thread_designations(&lib, ThreadStandard::PipeParallel, g_size, true)[0];
+    let base = |last: &str| {
+        own(&[
+            ("Körper", name.as_str()),
+            ("Flächen", "1"),
+            ("Gewinde", last),
+        ])
+    };
+    let right = thread(ThreadStandard::PipeParallel, g, "", true, true);
+    assert_eq!(rows(&s, &right), base(g));
+    let left = thread(ThreadStandard::PipeParallel, g, "", true, false);
+    let mut want = base(g);
+    want.push(("Richtung".into(), "Links".into()));
+    assert_eq!(rows(&s, &left), want);
+    let iso = thread(ThreadStandard::IsoMetric, "M10x1.5", "6g", false, false);
+    let mut want = base("M10x1.5 6g");
+    want.push(("Richtung".into(), "Links".into()));
+    assert_eq!(rows(&s, &iso), want);
+}

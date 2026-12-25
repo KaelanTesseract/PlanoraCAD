@@ -449,8 +449,13 @@ impl HoleValues {
 
     /// Dieselben Werte für ein neues Fenster: Zahlen statt Formeln, kein Ziel.
     pub(crate) fn reused(mut self, scope: &ParamScope, library: &Arc<ThreadLibrary>) -> HoleValues {
+        let nominal = self.thread.nominal();
         self.thread.library = library.clone();
         self.taper.library = library.clone();
+        if size_of(library, self.thread.standard, &self.thread.designation).is_none() {
+            // Das Gewinde gibt es nicht mehr (etwa ein gelöschtes eigenes): neu vorschlagen.
+            self.thread.propose(nominal);
+        }
         for n in self.numbers_mut() {
             n.set_value(n.value, scope);
         }
@@ -1171,5 +1176,39 @@ mod tests {
         // Vom Durchgang zum Gewinde zählen ebenfalls die eigenen Maße.
         v.set_tap(Tapped, &scope);
         assert_eq!(v.bore_diameter, own);
+    }
+
+    /// Ein eigenes Gewinde, das es nicht mehr gibt: Das neue Fenster schlägt neu vor, statt mit
+    /// der verschwundenen Bezeichnung zu beginnen (wie das Fenster „Gewinde“).
+    #[test]
+    fn a_new_window_proposes_again_for_a_removed_custom_thread() {
+        use planora_feature::thread_library::{CustomClass, CustomThread};
+        let scope = ParamScope::default();
+        let class = |name: &str| CustomClass {
+            name: name.into(),
+            major: 12.1,
+            pitch_diameter: 10.8,
+            minor: 9.6,
+        };
+        let own = CustomThread {
+            size: "X".into(),
+            designation: "X".into(),
+            nominal: 12.0,
+            pitch: 2.0,
+            external: vec![class("a")],
+            internal: vec![class("A")],
+        };
+        let (with, faults) = ThreadLibrary::new(vec![own]);
+        assert_eq!(faults, []);
+        let mut v = HoleValues::new(&scope, DEFAULT_DIAMETER, &Arc::new(with));
+        v.set_tap(HoleTapKind::Tapped, &scope);
+        v.thread.set_standard(ThreadStandard::Custom);
+        assert_eq!(v.thread.designation, "X");
+        assert!(v.thread.spec().is_ok());
+        let without = Arc::new(ThreadLibrary::default());
+        let v = v.reused(&scope, &without);
+        assert_ne!(v.thread.designation, "X");
+        assert_ne!(v.thread.standard, ThreadStandard::Custom);
+        assert!(v.thread.spec().is_ok(), "{:?}", v.thread.spec());
     }
 }

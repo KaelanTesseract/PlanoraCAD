@@ -96,6 +96,10 @@ use std::sync::Arc;
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
 /// 47 (TP 9) und 48 (TP 13) sind für andere Zweige vergeben; hier nutzt sie keine Regel.
 pub const FORMAT_VERSION: u32 = 49;
+/// Formatnummern unter `FORMAT_VERSION`, die für andere Zweige vergeben sind (47 = TP 9,
+/// 48 = TP 13): Dateien mit diesen Nummern gelten hier als zu neu. Wer eine der Nummern nach
+/// master bringt, nimmt sie hier heraus.
+const RESERVED_FORMATS: [u32; 2] = [47, 48];
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -8578,7 +8582,7 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
     if head.format == 0 {
         return Err(ProjectError::corrupt(origin, tr!("proj-format-zero")));
     }
-    if head.format > FORMAT_VERSION {
+    if head.format > FORMAT_VERSION || RESERVED_FORMATS.contains(&head.format) {
         return Err(ProjectError::TooNew {
             path: origin.into(),
             found: head.format,

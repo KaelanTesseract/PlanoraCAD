@@ -446,7 +446,7 @@ fn older_numbers_are_refused() {
         with_lang(&lang, || {
             let what = tr!("proj-feat-threads");
             let want = tr!("proj-since-format", what = what, format = "49");
-            for (good, formats) in [(&step, &[1, 45, 46, 47, 48][..]), (&hole, &[46, 47, 48])] {
+            for (good, formats) in [(&step, &[1, 45, 46][..]), (&hole, &[46])] {
                 for n in formats {
                     let mut v = good.clone();
                     v["format"] = (*n).into();
@@ -545,5 +545,27 @@ fn bad_faces_and_names_are_refused() {
         decode_version(&v.to_string(), "x.json").unwrap();
         let e = corrupt(&changed(good, at, name(MAX_THREAD_NAME_CHARS + 1)));
         assert!(e.contains(&MAX_THREAD_NAME_CHARS.to_string()), "{e}");
+    }
+}
+
+/// 47 (TP 9) und 48 (TP 13) sind für andere Zweige vergeben: Solche Dateien sind „zu neu“, auch
+/// wenn die Nummer unter `FORMAT_VERSION` liegt. 46 und 49 lesen weiter, 50 ist zu neu.
+#[test]
+fn reserved_format_numbers_are_too_new() {
+    let (d, _) = bolt();
+    let text = encode_version(&d.snapshot()).unwrap();
+    assert_eq!(value(&text)["format"], 49);
+    let with = |n: u32| text.replacen("\"format\": 49", &format!("\"format\": {n}"), 1);
+    for n in [47, 48, 50] {
+        let e = decode_version(&with(n), "x.json").unwrap_err();
+        assert!(
+            matches!(e, ProjectError::TooNew { found, .. } if found == n),
+            "{n}: {e:?}"
+        );
+    }
+    // 46 kennt Gewinde nicht: Ein Schritt „Gewinde“ ist dort ein Fehler, aber keiner der Version.
+    for n in [46, 49] {
+        let e = decode_version(&with(n), "x.json");
+        assert!(!matches!(e, Err(ProjectError::TooNew { .. })), "{n}: {e:?}");
     }
 }

@@ -28,7 +28,10 @@ pub fn thread_rows(state: &AppState, spec: &ThreadFeature) -> Rows {
     let mut rows = pick_rows(state, &spec.picks);
     let t = &spec.thread;
     let name = format!("{} {}", t.designation, t.class);
-    rows.push((tr!("feature-label-thread"), name));
+    rows.push((tr!("feature-label-thread"), name.trim_end().to_string()));
+    if !t.right_handed {
+        rows.push((tr!("extrude-direction"), tr!("hole-hand-left")));
+    }
     if let Some(p) = &spec.part {
         rows.push((tr!("hole-field-thread-length"), fmt_len(p.length)));
         rows.push((tr!("hole-field-thread-offset"), fmt_len(p.offset)));

@@ -1023,3 +1023,106 @@ fn the_nearer_end_of_a_face() {
     }
     assert_eq!(near(faces(s, |f| !is_round(f))[0], 6.0), None);
 }
+
+/// Ein Bolzen längs geteilt (zwei Stücke mit derselben Fläche), das eine Stück oben gekürzt, das
+/// Gewinde „oben, 10 mm“ auf beiden Stücken in einem Schritt, dann das kürzere Stück mit einem
+/// Quader vereinigt. Die Marke des kürzeren Stücks (10 bis 20) gehört dem vereinigten Körper; auf
+/// dem längeren Stück darf keine zweite Linie entstehen.
+///
+/// Bekannte Grenze (offene-punkte.md, „Grenzen des Gewindes an Flächen“): Das Dokument kennt nicht,
+/// in welchem Körper ein aufgegangener aufging; die Marke landet deshalb auch auf der Wand des
+/// anderen Stücks, wenn deren Bereiche sich unterscheiden.
+#[test]
+#[ignore = "bekannte Grenze: fremde Marke eines in einem anderen Körper aufgegangenen Stücks"]
+fn a_mark_of_a_body_merged_elsewhere_stays_off_the_other_piece() {
+    let mut d = Document::new();
+    let bolt = bolt(&mut d, 10.0);
+    let mut sketch = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    let p = [(-20.0, -0.2), (20.0, -0.2), (20.0, 0.2), (-20.0, 0.2)]
+        .map(|(x, y)| sketch.add_point(x, y).unwrap());
+    for i in 0..4 {
+        sketch.add_line(p[i], p[(i + 1) % 4]).unwrap();
+    }
+    let kind = FeatureKind::Sketch(SketchFeature {
+        sketch,
+        plane: SketchPlane::Standard(StandardPlane::XY),
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    });
+    let sketch = d.add_feature("Skizze", kind).unwrap();
+    let options = ExtrudeOptions {
+        op: BodyOp::Cut,
+        participants: Participants::Fixed(vec![bolt]),
+        ..Default::default()
+    };
+    let kind = FeatureKind::Extrude {
+        sketch,
+        profiles: ProfileSel::Index(0),
+        height: 40.0,
+        taper: 0.0,
+        options: Some(Box::new(options)),
+    };
+    let halves = add(&mut d, "Schnitt", kind);
+    let top = block(
+        &mut d,
+        DVec3::new(40.0, 40.0, 20.0),
+        DVec3::new(-20.0, -20.0, 20.0),
+    );
+    let second = BodyRef {
+        feature: halves.feature,
+        index: 1,
+    };
+    combine(&mut d, second, top, BoolOp::Difference);
+    let picks: Vec<FacePick> = d
+        .visible_bodies()
+        .iter()
+        .map(|v| v.body)
+        .filter(|r| d.body(*r).is_some_and(|s| !faces(s, is_round).is_empty()))
+        .map(|r| pick(&d, r, is_round))
+        .collect();
+    assert_eq!(picks.len(), 2);
+    let kind = thread(
+        picks,
+        spec("M10x1.5", "6g", false),
+        false,
+        part(ThreadEnd::High, 10.0, 0.0),
+    );
+    add(&mut d, "Gewinde", kind);
+    assert_lines(&d, &[(10.0, 20.0), (20.0, 30.0)]);
+    let short = *d
+        .visible_bodies()
+        .iter()
+        .map(|v| v.body)
+        .collect::<Vec<_>>()
+        .iter()
+        .find(|r| d.body(**r).is_some_and(|s| volume(s) < 1000.0))
+        .unwrap();
+    let other = block(
+        &mut d,
+        DVec3::new(10.0, 10.0, 10.0),
+        DVec3::new(-5.0, -15.2, 0.0),
+    );
+    combine(&mut d, other, short, BoolOp::Union);
+    assert_lines(&d, &[(10.0, 20.0), (20.0, 30.0)]);
+}
+
+/// Die Rundung an der Ecke (0, 0) hat ihre z-Achse nach unten: „Unten“ der Fläche ist dann oben am
+/// Körper, und Länge und Versatz zählen von dort. Die Linie liegt am richtigen Ende.
+#[test]
+fn a_face_with_a_downward_axis_counts_from_its_own_low_end() {
+    for (end, want) in [
+        (ThreadEnd::Low, (15.0, 25.0)),
+        (ThreadEnd::High, (5.0, 15.0)),
+    ] {
+        let mut d = Document::new();
+        let q = rounded(&mut d, &[(DVec2::ZERO, 5.0)]);
+        let wall = d.body(q).unwrap();
+        let round = faces(wall, is_round);
+        assert_eq!(round.len(), 1);
+        assert!(wall.faces[round[0]].surface.frame().z.z < -0.5);
+        let kind = outer(&d, q, part(end, 10.0, 5.0));
+        add(&mut d, "Gewinde", kind);
+        assert_lines(&d, &[want]);
+    }
+}
