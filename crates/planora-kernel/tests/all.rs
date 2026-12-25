@@ -124,6 +124,8 @@ mod nurbs_ray;
 mod nurbs_ssi;
 #[path = "nurbs_ssi_stress.rs"]
 mod nurbs_ssi_stress;
+#[path = "parting.rs"]
+mod parting;
 #[path = "profile.rs"]
 mod profile;
 #[path = "properties.rs"]

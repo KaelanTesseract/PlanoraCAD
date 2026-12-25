@@ -6,7 +6,7 @@ use super::error::FaceOpError;
 use crate::boolean::budget;
 use crate::boolean::{
     Class, Containment, FaceGeom, PairKind, Piece, Region, Seg, Side, face_geom, mutual_sections,
-    point_in_face, seg_intersections, select_piece, sew, split_face,
+    point_in_face, seam_segments, seg_intersections, select_piece, sew, split_face,
 };
 use crate::geometry::Curve;
 use crate::ids::Id;
@@ -191,6 +191,8 @@ fn on(g: &FaceGeom, p: DVec3, tol: &Tolerance) -> bool {
 
 /// Teile der fertigen Kurven, die in der Fläche liegen.
 fn on_face(g: &FaceGeom, curves: &[Seg], tol: &Tolerance) -> Result<Marks, FaceOpError> {
+    let edges: Vec<Seg> = g.loops.iter().flatten().cloned().collect();
+    let seams = seam_segments(g, &edges, tol);
     let mut inside = Vec::new();
     let mut touching = false;
     for c in curves {
@@ -199,11 +201,11 @@ fn on_face(g: &FaceGeom, curves: &[Seg], tol: &Tolerance) -> Result<Marks, FaceO
             stops.extend(seg_intersections(c, e, tol).iter().map(|x| x.0));
         }
         for part in cut_at(c, stops, tol) {
+            // Eine Naht ist keine Kante: Dort trennt die Kurve wie überall sonst.
             let on_edge = |p: DVec3| {
-                g.loops
-                    .iter()
-                    .flatten()
-                    .any(|e| e.closest(p).1 <= tol.linear * 10.0)
+                let near = |e: &&Seg| e.closest(p).1 <= tol.linear * 10.0;
+                let seam = seams.iter().any(|e| near(&e));
+                !seam && g.loops.iter().flatten().any(|e| near(&e))
             };
             let probes = [0.25, 0.5, 0.75].map(|f| part.at(f));
             if probes.iter().all(|p| on_edge(*p)) {

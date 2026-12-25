@@ -108,7 +108,7 @@ fn split_at_points(
 }
 
 /// Nahtstücke einer periodischen Fläche: Randstücke, die die Schleife auch gegenläufig enthält.
-pub(super) fn seam_segments(face: &FaceGeom, boundary: &[Seg], tol: &Tolerance) -> Vec<Seg> {
+pub(crate) fn seam_segments(face: &FaceGeom, boundary: &[Seg], tol: &Tolerance) -> Vec<Seg> {
     if !face.surface.is_periodic() {
         return Vec::new();
     }
