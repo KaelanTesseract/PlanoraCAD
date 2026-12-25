@@ -252,6 +252,8 @@ mod history_bar_actions;
 mod history_bar_ui;
 #[path = "history_perf.rs"]
 mod history_perf;
+#[path = "hole_and_moves.rs"]
+mod hole_and_moves;
 #[path = "hole_command.rs"]
 mod hole_command;
 #[path = "hole_dialog.rs"]

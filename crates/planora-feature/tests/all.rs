@@ -100,6 +100,8 @@ mod hole;
 mod hole_bodies;
 #[path = "hole_formulas.rs"]
 mod hole_formulas;
+#[path = "hole_placed.rs"]
+mod hole_placed;
 #[path = "hole_profile.rs"]
 mod hole_profile;
 #[path = "hole_refs.rs"]
