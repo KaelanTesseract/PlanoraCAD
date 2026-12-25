@@ -152,6 +152,29 @@ fn enter_confirms_with_the_focus_on_the_copy_box() {
     }
 }
 
+/// Enter mit Strg, Umschalt oder Alt tut dasselbe wie Enter allein, und nur einmal.
+#[test]
+fn enter_with_a_modifier_has_one_effect() {
+    for modifiers in [
+        egui::Modifiers::COMMAND | egui::Modifiers::CTRL,
+        egui::Modifiers::SHIFT,
+        egui::Modifiers::ALT,
+    ] {
+        for (text, want) in [
+            (tr!("sketch-move-copy"), &["Verschieben"][..]),
+            (tr!("common-cancel"), &[][..]),
+        ] {
+            let mut rig = moved(MoveType::Translate, FieldKey::X);
+            let id = with_text(&mut rig, "move_dialog", &text);
+            focus(&mut rig, id);
+            rig.frame(vec![key(Key::Enter, modifiers)]);
+            rig.settle();
+            assert!(!window(&mut rig), "{text}, {modifiers:?}");
+            assert_eq!(steps(&mut rig), want, "{text}, {modifiers:?}");
+        }
+    }
+}
+
 /// Auch ein Typ-Symbol und ein Auswahlfeld mit Fokus halten Enter nicht auf.
 #[test]
 fn enter_confirms_with_the_focus_on_a_symbol_or_field() {

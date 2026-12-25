@@ -6,7 +6,7 @@
 //! Gebraucht wird es paarweise: [`begin`] vor dem ersten Element des Inhalts (egui macht aus Enter
 //! sonst einen Klick auf das Element mit Fokus), [`EnterKey::finish`] nach der Fußzeile.
 
-use egui::{Id, Key, Modifiers, Popup, Response, Ui};
+use egui::{Event, Id, Key, Popup, Response, Ui};
 
 /// Was Enter in diesem Durchgang tut.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,9 +51,20 @@ pub(crate) fn begin(ui: &Ui) -> EnterKey {
     }
 }
 
+/// Auch mit Zusatztaste: egui klickt mit Strg+Enter ebenso auf das Element mit Fokus, und das
+/// Fenster hört darauf. Eine vom Nutzer belegte Taste mit Enter hat die Keymap schon genommen.
 fn consume(ui: &Ui) {
-    ui.ctx()
-        .input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+    let enter = |e: &Event| {
+        matches!(
+            e,
+            Event::Key {
+                key: Key::Enter,
+                pressed: true,
+                ..
+            }
+        )
+    };
+    ui.ctx().input_mut(|i| i.events.retain(|e| !enter(e)));
 }
 
 fn role(ui: &Ui) -> Role {
