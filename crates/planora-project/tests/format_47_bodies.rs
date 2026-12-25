@@ -438,10 +438,10 @@ fn an_older_format_with_a_new_step_is_rejected() {
                 other => panic!("{which}/{format}: {other:?}"),
             }
         }
-        v["format"] = 48.into();
+        v["format"] = 50.into();
         assert!(matches!(
             decode_version(&v.to_string(), "v"),
-            Err(ProjectError::TooNew { found: 48, .. })
+            Err(ProjectError::TooNew { found: 50, .. })
         ));
     }
 }

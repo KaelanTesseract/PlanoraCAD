@@ -555,6 +555,14 @@ fn created_label(kind: &FeatureKind) -> String {
         FeatureKind::OffsetFaces(_) => tr!("undo-offset-faces"),
         FeatureKind::ReplaceFaces(_) => tr!("undo-replace-faces"),
         FeatureKind::Thread(_) => tr!("undo-thread"),
+        FeatureKind::Combine(s) => match s.op {
+            BoolOp::Union => tr!("undo-union"),
+            BoolOp::Difference => tr!("undo-subtract"),
+            BoolOp::Intersection => tr!("undo-intersect"),
+        },
+        FeatureKind::SplitBody(_) => tr!("undo-split-body"),
+        FeatureKind::SplitFace(_) => tr!("undo-split-face"),
+        FeatureKind::SilhouetteSplit(_) => tr!("undo-silhouette-split"),
         FeatureKind::MeshBody { .. } => tr!("undo-mesh-import"),
         FeatureKind::StepBody { .. } => tr!("undo-step-import"),
         // Plug-in-Körper legt die Oberfläche selbst an (Etappe 6, Task 6); bis dahin die Art.

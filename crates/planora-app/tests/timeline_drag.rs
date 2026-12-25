@@ -832,11 +832,13 @@ fn fensterfokus_verloren_bricht_den_gruppenzug_ohne_spur_ab() {
 /// mitten im Zug aufgeht, bricht den Zug ohne Spur ab.
 #[test]
 fn offener_dialog_sperrt_das_umordnen() {
-    use planora_app::boolean_dialog::BooleanDialog;
+    use planora_app::combine_dialog::CombineForm;
+    use planora_app::create_dialog::CreateDialog;
     let grund = "Zum Umordnen erst den offenen Dialog schließen.";
     let open_dialog = |rig: &mut Rig| {
         let tab = rig.ws.active_tab_mut();
-        tab.boolean_dialog = Some(BooleanDialog::new(&tab.state));
+        let form = CombineForm::new_create(&mut tab.state, planora_kernel::BoolOp::Union);
+        tab.dialog = Some(CreateDialog::Combine(Box::new(form)));
         rig.settle();
     };
     // Ziehen beginnt nicht; die Statuszeile nennt den Grund.
@@ -872,7 +874,7 @@ fn offener_dialog_sperrt_das_umordnen() {
     }
     assert!(has(&texts, grund), "{texts:?}");
     // Nach dem Schließen geht es wieder.
-    rig.ws.active_tab_mut().boolean_dialog = None;
+    rig.ws.active_tab_mut().dialog = None;
     rig.settle();
     assert!(history_bar::can_start_drag(rig.state()).is_ok());
 

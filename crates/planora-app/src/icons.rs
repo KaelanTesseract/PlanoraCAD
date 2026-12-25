@@ -683,6 +683,12 @@ pub enum FeatureIcon {
     OffsetFaces,
     /// Fläche ersetzen (TP 13 E2): Körper, dessen Oberseite an einer schrägen Fläche endet.
     ReplaceFaces,
+    /// Körper teilen (TP 13 E3): ein Körper in zwei Stücken mit der Trennlinie dazwischen.
+    SplitBody,
+    /// Fläche teilen (TP 13 E3): eine Fläche mit einer Linie darin.
+    SplitFace,
+    /// Silhouette geteilt (TP 13 E3): ein runder Körper mit seiner Umrisslinie.
+    SilhouetteSplit,
     /// Konstruktionsebene (Skizzen 6).
     Plane,
     /// Konstruktionsachse (TP 5c): eine Gerade mit zwei Endpunkten.
@@ -732,6 +738,10 @@ impl FeatureIcon {
             K::Shell(_) => FeatureIcon::Shell,
             K::OffsetFaces(_) => FeatureIcon::OffsetFaces,
             K::ReplaceFaces(_) => FeatureIcon::ReplaceFaces,
+            K::Combine(_) => FeatureIcon::Body(BodyKind::Combined),
+            K::SplitBody(_) => FeatureIcon::SplitBody,
+            K::SplitFace(_) => FeatureIcon::SplitFace,
+            K::SilhouetteSplit(_) => FeatureIcon::SilhouetteSplit,
             K::MeshBody { .. } => FeatureIcon::Body(BodyKind::Mesh),
             K::StepBody { .. } => FeatureIcon::Body(BodyKind::Step),
             K::PluginBody(b) => FeatureIcon::Body(crate::plugin_look::recipe_kind(&b.recipe)),
@@ -791,6 +801,30 @@ pub fn replace_face_entry() -> (String, IconSource) {
     )
 }
 
+/// Eintrag „Körper teilen“ für das Menü.
+pub fn split_body_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-split-body"),
+        IconSource::Feature(FeatureIcon::SplitBody),
+    )
+}
+
+/// Eintrag „Fläche teilen“ für das Menü.
+pub fn split_face_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-split-face"),
+        IconSource::Feature(FeatureIcon::SplitFace),
+    )
+}
+
+/// Eintrag „Silhouette geteilt“ für das Menü.
+pub fn silhouette_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-silhouette-split"),
+        IconSource::Feature(FeatureIcon::SilhouetteSplit),
+    )
+}
+
 /// Eintrag „Verschieben/Kopieren“ für die Menüs.
 pub fn move_copy_entry() -> (String, IconSource) {
     (
@@ -830,6 +864,9 @@ pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, colo
         FeatureIcon::Shell => paint_shell_icon(painter, rect, color),
         FeatureIcon::OffsetFaces => paint_offset_faces_icon(painter, rect, color),
         FeatureIcon::ReplaceFaces => paint_replace_faces_icon(painter, rect, color),
+        FeatureIcon::SplitBody => paint_split_body_icon(painter, rect, color),
+        FeatureIcon::SplitFace => paint_split_face_icon(painter, rect, color),
+        FeatureIcon::SilhouetteSplit => paint_silhouette_icon(painter, rect, color),
         FeatureIcon::Plane => paint_plane_icon(painter, rect, None, color),
         FeatureIcon::Axis => paint_axis_icon(painter, rect, color),
         FeatureIcon::Point => paint_point_icon(painter, rect, color),
@@ -1313,6 +1350,40 @@ fn paint_replace_faces_icon(painter: &Painter, rect: Rect, color: Color32) {
     ];
     painter.add(egui::Shape::line(pts, stroke));
     painter.line_segment([c + vec2(-r, height(-r)), c + vec2(r, height(r))], stroke);
+}
+
+/// Zeichnet „Körper teilen“: zwei Hälften mit Abstand, dazwischen die überstehende Trennlinie.
+fn paint_split_body_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.38;
+    let half = |y: f32| Rect::from_center_size(c + vec2(0.0, y), vec2(r * 1.3, r * 0.6));
+    for y in [-r * 0.65, r * 0.65] {
+        painter.rect_stroke(half(y), 0.0, stroke, egui::StrokeKind::Middle);
+    }
+    painter.line_segment([c + vec2(-r, 0.0), c + vec2(r, 0.0)], stroke);
+}
+
+/// Zeichnet „Fläche teilen“: eine Fläche in Schrägsicht mit einer geschwungenen Linie darin.
+fn paint_split_face_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.38;
+    let corners = [(-0.5, -0.6), (1.0, -0.6), (0.5, 0.6), (-1.0, 0.6)];
+    let pts = corners.map(|(x, y)| c + vec2(x * r, y * r)).to_vec();
+    painter.add(egui::Shape::closed_line(pts, stroke));
+    let line = [(0.25, -0.6), (0.3, -0.2), (-0.3, 0.2), (-0.25, 0.6)];
+    let pts = line.map(|(x, y)| c + vec2(x * r, y * r)).to_vec();
+    painter.add(egui::Shape::line(pts, stroke));
+}
+
+/// Zeichnet „Silhouette geteilt“: ein runder Körper mit seiner Umrisslinie als flacher Ellipse.
+fn paint_silhouette_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.38;
+    painter.circle_stroke(c, r, stroke);
+    painter.add(egui::Shape::ellipse_stroke(c, vec2(r, r * 0.32), stroke));
 }
 
 /// Zeichnet das Skizzensymbol in `rect`: ein Rechteck mit Eckpunkten und ein Kreis.

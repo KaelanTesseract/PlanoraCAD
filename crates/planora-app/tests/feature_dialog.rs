@@ -92,7 +92,7 @@ fn editing_an_extrusion_changes_its_height_and_the_body_follows() {
 }
 
 #[test]
-fn the_boolean_dialog_offers_only_bodies_visible_before_the_feature() {
+fn an_old_boolean_step_takes_another_operation() {
     use planora_kernel::BoolOp;
     let mut s = AppState::new();
     s.create_box(DVec3::splat(10.0)).unwrap();
@@ -102,7 +102,7 @@ fn the_boolean_dialog_offers_only_bodies_visible_before_the_feature() {
     s.create_box(DVec3::splat(1.0)).unwrap(); // entsteht danach: keine Auswahl
     let mut d = FeatureDialog::new(&s, b).unwrap();
     assert_eq!(d.body_choices(&s).len(), 2);
-    d.set_boolean_op(BoolOp::Difference);
+    d.combine_form_mut().unwrap().op = BoolOp::Difference;
     d.apply(&mut s).unwrap();
     match &s.document.feature(b).unwrap().kind {
         FeatureKind::Boolean { op, .. } => assert_eq!(*op, BoolOp::Difference),
@@ -349,7 +349,12 @@ fn repicking_the_same_body_in_the_boolean_dialog_clears_a_lost_key() {
     assert!(lost(&s));
     // Denselben Platz ausdrücklich neu wählen: Ok mit A.
     let mut d = FeatureDialog::new(&s, k).unwrap();
-    d.pick_boolean_body(false, slot);
+    let form = d.combine_form_mut().unwrap();
+    let at = s.body_index(slot).unwrap();
+    for _ in 0..2 {
+        // Der erste Klick nimmt das alte Ziel heraus, der zweite wählt es neu.
+        form.click_body(&s, at);
+    }
     d.apply(&mut s).unwrap();
     assert_eq!(s.document.feature(k).unwrap().status, FeatureStatus::Ok);
     assert_eq!(

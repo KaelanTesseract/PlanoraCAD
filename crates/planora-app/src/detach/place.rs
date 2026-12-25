@@ -36,6 +36,9 @@ pub const DIALOG_KEYS: &[&str] = &[
     "replace_face",
     // Gewinde (`thread_dialog`, TP 11 Etappe 2): Anlegen und Bearbeiten in einem Fenster
     "thread",
+    "split_body",
+    "split_face",
+    "silhouette_split",
     // Bearbeiten eines Features (`feature_dialog`), je Art; eigene Plätze, weil das Fenster
     // „Bearbeiten“ neben dem Erzeugen-Fenster derselben Art offen sein kann
     "edit_box",
@@ -44,7 +47,6 @@ pub const DIALOG_KEYS: &[&str] = &[
     "edit_cone",
     "edit_extrude",
     "edit_revolve",
-    "edit_boolean",
     "edit_fillet",
     "edit_chamfer",
     "edit_feature",

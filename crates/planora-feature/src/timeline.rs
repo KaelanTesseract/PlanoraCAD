@@ -617,7 +617,18 @@ impl Document {
                 }
                 // Eine Kopie liest ihre Originale nur.
                 FeatureKind::CopyBodies(c) => c.bodies().collect(),
-                kind if kind.combines_bodies() => consumed,
+                kind if kind.combines_bodies() => {
+                    // Kombinieren und Teilen lesen auch Werkzeuge, die stehen bleiben.
+                    let mut all = consumed;
+                    all.extend(
+                        body_refs(kind)
+                            .into_iter()
+                            .filter(|b| !all.contains(b))
+                            .collect::<Vec<_>>(),
+                    );
+                    all.extend(read_through(crate::split::tool_dependencies(kind)));
+                    all
+                }
                 kind if Document::reads_visible(kind) => read_through(kind.all_dependencies()),
                 _ => Vec::new(),
             };
@@ -704,6 +715,19 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
         FeatureKind::MoveBodies(m) => m.bodies.iter_mut().collect(),
         FeatureKind::ScaleBodies(s) => s.bodies.iter_mut().collect(),
         FeatureKind::CopyBodies(c) => c.items.iter_mut().map(|i| &mut i.body).collect(),
+        FeatureKind::SplitBody(s) => s
+            .bodies
+            .iter_mut()
+            .chain(crate::split::tool_bodies_mut(&mut s.tools))
+            .collect(),
+        FeatureKind::SplitFace(s) => s
+            .faces
+            .iter_mut()
+            .map(|p| &mut p.body)
+            .chain(crate::split::tool_bodies_mut(&mut s.tools))
+            .collect(),
+        FeatureKind::SilhouetteSplit(s) => vec![&mut s.body],
+        FeatureKind::Combine(s) => std::iter::once(&mut s.target).chain(&mut s.tools).collect(),
         FeatureKind::Shell(s) => s.targets.iter_mut().map(|t| &mut t.body).collect(),
         FeatureKind::OffsetFaces(OffsetFacesSpec { picks, .. })
         | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
@@ -747,6 +771,18 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
 /// Die Körperbezüge einer Art in derselben Reihenfolge wie [`body_refs_mut`].
 pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
     match kind {
+        FeatureKind::SplitBody(s) => {
+            let mut all = s.bodies.clone();
+            all.extend(crate::split::tool_bodies(&s.tools));
+            all
+        }
+        FeatureKind::SplitFace(s) => {
+            let mut all = crate::face_edit::pick_bodies(&s.faces);
+            all.extend(crate::split::tool_bodies(&s.tools));
+            all
+        }
+        FeatureKind::SilhouetteSplit(s) => vec![s.body],
+        FeatureKind::Combine(s) => s.bodies(),
         FeatureKind::Shell(s) => s.bodies(),
         FeatureKind::OffsetFaces(OffsetFacesSpec { picks, .. })
         | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {

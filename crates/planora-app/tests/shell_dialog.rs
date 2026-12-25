@@ -524,7 +524,8 @@ fn plane_and_combine_close_the_shell() {
         rig.pick(0, top);
         assert_eq!(marked(&mut rig), 1);
         run_action(&mut rig, a);
-        assert!(rig.tab().dialog.is_none(), "{a:?}");
+        let shell = matches!(rig.tab().dialog, Some(CreateDialog::Shell(_)));
+        assert!(!shell, "{a:?}");
         assert_eq!(marked(&mut rig), 0, "{a:?}");
     }
 }
@@ -591,7 +592,7 @@ fn hidden_thickness_is_kept() {
     let (mut rig, _) = open_rig();
     let top = face(rig.st(), 0, DVec3::Z);
     rig.pick(0, top);
-    rig.form().direction = ShellDirection::Both;
+    rig.form().direction = planora_feature::ShellDirection::Both;
     rig.form().set_text(FieldKey::InnereDicke, "2");
     rig.form().set_text(FieldKey::AeussereDicke, "1");
     rig.form().direction = ShellDirection::Inside;
@@ -687,6 +688,23 @@ fn finished_preview_is_drawn_without_mouse() {
         rig.frame(vec![]);
     }
     assert_eq!(rig.repaint, std::time::Duration::ZERO);
+}
+
+/// Die Einheit wechselt bei offenem Fenster: Beide Dicken bleiben, die Texte folgen.
+#[test]
+fn changing_the_unit_keeps_the_thickness() {
+    let (mut rig, _) = open_rig();
+    rig.pick_body(0);
+    rig.form().direction = planora_feature::ShellDirection::Both;
+    rig.form().set_text(FieldKey::InnereDicke, "2");
+    rig.form().set_text(FieldKey::AeussereDicke, "1");
+    rig.settle();
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Zoll, || {
+        rig.settle();
+        rig.press(Key::Enter);
+    });
+    let (_, s) = rig.shell();
+    assert!((s.inside - 2.0).abs() < 1e-9 && (s.outside - 1.0).abs() < 1e-9);
 }
 
 // ---- Zusammen mit „Verschieben/Kopieren“ (TP 9) -------------------------------------------------

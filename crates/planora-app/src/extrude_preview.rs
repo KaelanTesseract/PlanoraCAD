@@ -37,6 +37,13 @@ const FACE_ALPHA: f32 = 0.45;
 const RESULT_ALPHA: f32 = 0.35;
 /// Rot des Werkzeugs beim Ausschneiden.
 const CUT_RGB: [f32; 3] = [0.90, 0.22, 0.20];
+/// Farben der Stücke eines geteilten Körpers, der Reihe nach.
+const PIECE_RGB: [[f32; 3]; 4] = [
+    [0.25, 0.55, 0.85],
+    [0.90, 0.60, 0.20],
+    [0.35, 0.70, 0.40],
+    [0.65, 0.45, 0.80],
+];
 /// Ruhe nach der letzten Eingabe, ehe beim Ziehen ein Auftrag startet.
 pub const QUIET: Duration = Duration::from_millis(120);
 
@@ -55,6 +62,8 @@ pub struct Shown {
     /// In der Auswahlfarbe: gewählte Flächen, die das Ergebnis nicht mehr hat (Schale), oder die
     /// geänderten Flächen am Ergebnis; `result` lässt sie dann aus.
     pub marks: Vec<Mesh>,
+    /// Das Ergebnis sind Stücke eines geteilten Körpers: jedes in seiner Farbe, wie in Fusion.
+    pub pieces: bool,
 }
 
 /// Gewindelinien der Vorschau „Bohrung“ oder „Gewinde“. Es sind alle des Dokuments, weil sie sich
@@ -507,14 +516,30 @@ impl ExtrudePreview {
         for m in &self.shown.tool {
             faces.push((m, [tool[0], tool[1], tool[2], FACE_ALPHA]));
         }
-        for m in &self.shown.result {
-            faces.push((m, [body[0], body[1], body[2], RESULT_ALPHA]));
+        for (i, m) in self.shown.result.iter().enumerate() {
+            let rgb = match self.shown.pieces {
+                true => PIECE_RGB[i % PIECE_RGB.len()],
+                false => [body[0], body[1], body[2]],
+            };
+            faces.push((m, [rgb[0], rgb[1], rgb[2], RESULT_ALPHA]));
+        }
+        // Nach Dreiecken sortieren geht nur bei einer Farbe gut: Große Dreiecke liegen oft in der
+        // falschen Reihenfolge, und die Mischung wechselte mitten auf einer Fläche. Stücke kommen
+        // deshalb je am Stück, das hintere zuerst, und die Markierung zuletzt.
+        if self.shown.pieces {
+            let far = |m: &Mesh| (center(m) - eye).length_squared();
+            faces.sort_by(|a, b| far(b.0).total_cmp(&far(a.0)));
+            for piece in &faces {
+                out.triangles
+                    .extend(overlay_triangles(std::slice::from_ref(piece), eye));
+            }
+        } else {
+            out.triangles = overlay_triangles(&faces, eye);
         }
         let picked = palette(dark).face_selected;
-        for m in &self.shown.marks {
-            faces.push((m, [picked[0], picked[1], picked[2], FACE_ALPHA]));
-        }
-        out.triangles = overlay_triangles(&faces, eye);
+        let picked = [picked[0], picked[1], picked[2], FACE_ALPHA];
+        let marks: Vec<_> = self.shown.marks.iter().map(|m| (m, picked)).collect();
+        out.triangles.extend(overlay_triangles(&marks, eye));
         for m in &self.shown.tool {
             out.lines.extend(overlay_edges(m, tool));
         }
@@ -523,6 +548,16 @@ impl ExtrudePreview {
         }
         out
     }
+}
+
+/// Mitte des Quaders um das Netz.
+fn center(mesh: &Mesh) -> DVec3 {
+    let mut points = mesh.positions.iter();
+    let Some(&first) = points.next() else {
+        return DVec3::ZERO;
+    };
+    let (low, high) = points.fold((first, first), |(l, h), p| (l.min(*p), h.max(*p)));
+    (low + high) / 2.0
 }
 
 fn palette(dark: bool) -> Palette {
@@ -693,6 +728,10 @@ fn shown_of(
             hidden,
             marks,
             threads,
+            pieces: matches!(
+                step.kind,
+                FeatureKind::SplitBody(_) | FeatureKind::SilhouetteSplit(_)
+            ),
             ..Shown::default()
         });
     }
@@ -733,6 +772,7 @@ fn shown_of(
         hidden,
         threads,
         marks: Vec::new(),
+        pieces: false,
     })
 }
 
@@ -783,6 +823,7 @@ fn split_changed(
         (None, FeatureKind::OffsetFaces(s)) => (&s.picks, false),
         (None, FeatureKind::Thread(t)) => (&t.picks, false),
         (None, FeatureKind::ReplaceFaces(s)) => (&s.picks, s.tangent_chain),
+        (None, FeatureKind::SplitFace(s)) => (&s.faces, false),
         _ => return Vec::new(),
     };
     let mut tags: Vec<FaceTag> = Vec::new();

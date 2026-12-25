@@ -220,6 +220,10 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
         }
         FeatureKind::ReplaceFaces(s) => s.check()?,
         FeatureKind::Thread(t) => t.check()?,
+        FeatureKind::Combine(s) => s.check()?,
+        FeatureKind::SplitBody(s) => s.check()?,
+        FeatureKind::SplitFace(s) => s.check()?,
+        FeatureKind::SilhouetteSplit(_) => {}
         FeatureKind::Shell(s) => {
             if !s.numbers().iter().all(|v| in_range(*v)) {
                 return out(tr!("feature-what-shell-thickness"));
@@ -422,6 +426,13 @@ fn compute_unchecked(
     let feature = &doc.features[idx];
     let id = feature.id;
     let kernel = &doc.kernel;
+    let split_env = crate::split::Env {
+        doc,
+        visible,
+        id,
+        kernel,
+        cancel,
+    };
     match &feature.kind {
         FeatureKind::Sketch(sf) => {
             // Der letzte berechnete Stand; nach einem vollen Neubau (Rückgängig, Wiederholen)
@@ -604,6 +615,12 @@ fn compute_unchecked(
             crate::face_edit::compute_replace(doc, visible, id, spec, kernel, cancel)
         }
         FeatureKind::Thread(spec) => crate::thread::compute(doc, visible, id, spec, kernel, cancel),
+        FeatureKind::SplitBody(spec) => crate::split::compute_split_body(split_env, spec),
+        FeatureKind::SplitFace(spec) => crate::split::compute_split_face(split_env, spec),
+        FeatureKind::SilhouetteSplit(spec) => crate::split::compute_silhouette(split_env, spec),
+        FeatureKind::Combine(spec) => {
+            crate::combine_step::compute_combine(doc, visible, id, spec, kernel)
+        }
         FeatureKind::Shell(spec) => {
             crate::shell::compute_shell(doc, visible, id, spec, kernel, cancel)
         }

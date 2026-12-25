@@ -62,8 +62,11 @@ impl Document {
         let idx = self.index_of(id).ok_or(FeatureError::UnknownFeature)?;
         let mut kind = self.features[idx].kind.clone();
         let before = std::mem::discriminant(&kind);
+        let old_boolean = matches!(kind, FeatureKind::Boolean { .. });
         f(&mut kind);
-        if std::mem::discriminant(&kind) != before {
+        // Ein alter Schritt mit einem Werkzeug darf zu „Kombinieren“ werden (TP 13 Etappe 3).
+        let widened = old_boolean && matches!(kind, FeatureKind::Combine(_));
+        if std::mem::discriminant(&kind) != before && !widened {
             return Err(FeatureError::InvalidInput(tr!("feature-kind-fixed")));
         }
         self.check_references(&kind, idx)?;

@@ -5124,8 +5124,6 @@ trotzdem das Durchgangsloch. Die Senkfelder sind dann nicht grau: Sie beginnen m
   „Gewinde“ an Bolzen und vorhandenen Löchern, eigene Einträge in der Bibliothek. Am 25.12.2026 in Fusion
   nachgemessen (Spec §3). Nicht gemessen: welches Ende bei Teillänge die Vorgabe ist; bis dahin gilt das Ende,
   das dem Klick näher liegt.
-- **Lücke in den Formatnummern:** 48 (TP 13 Etappe 3) ist vergeben. Das Programm meldet Dateien mit dieser
-  Nummer als „zu neu“ (`RESERVED_FORMATS` in `convert.rs`). Wer sie nach master bringt, nimmt sie dort heraus.
 - **Etappe 3 ist offen:** „Modelliert“ in beiden Befehlen, mit Arbeit am Kernel. Bis dahin steht der
   Schalter grau im Fenster.
 - **Kein Zahlenvergleich:** Für M42 bis M64 außen fehlt eine zweite Quelle. Diese Größen rechnen mit
@@ -5377,7 +5375,7 @@ In Fusion nicht gemessen, eigene Festlegungen; Prüfpunkte Handtest:
 
 ### Zusammen mit der Schale (Merge mit TP 13, 2026-12-24)
 - **Schale, „Fläche versetzen“ und „Fläche ersetzen“ an elliptischen Flächen** lehnt das Programm mit dem Namen der Fläche ab, auch wenn nur ein Nachbar am Körper elliptisch ist: Die versetzte Fläche ist keine elliptische mehr, gleichmäßig dick ginge es nur genähert (wie bei Freiformflächen).
-- **Dateiformat:** Schale 44, versetzte und ersetzte Flächen 45, die Bohrung 46, die Schritte aus TP 9 47, „Gewinde“ und eigene Gewinde 49. Es gilt die höchste Nummer, die das Dokument braucht.
+- **Dateiformat:** Schale 44, versetzte und ersetzte Flächen 45, die Bohrung 46, die Schritte aus TP 9 47, Teilen und Kombinieren 48, „Gewinde“ und eigene Gewinde 49. Es gilt die höchste Nummer, die das Dokument braucht.
 - **Kette eines Körpers:** Eine Schale mit mehreren Körpern zählt je Körper, wie „Verschieben“. Bei einem abgetrennten Stück steht nicht fest, von welchem Körper es stammt; „In Zeitachse suchen“ wählt dann die Schritte aller Körper der Schale.
 - **Menü „Bearbeiten“ in niedrigen Fenstern:** Bei etwa 600 Punkten Höhe passen nicht alle Einträge ins Bild; das Menü rollt dann mit dem Mausrad und folgt den Pfeiltasten.
 - **„Automatisch“ nach „Maßstab“:** Die Zahl der Extrusion oder Rundung passt nicht mehr zum Weg der Fläche; „Drücken/Ziehen“ legt deshalb einen neuen Versatz an. An verschobenen und ausgerichteten Körpern ändert es weiter den Ursprung (Ausnahme: nächster Punkt), an einer Kopie entsteht ein neuer Versatz. In Fusion nicht gemessen.
@@ -5434,3 +5432,23 @@ Stand: 2026-12-24. Plan: `plans/2026-12-24-tp13-etappe2-flaechen.md`, Messwerte:
 - Q ohne Auswahl, dann Klick auf einen Netzkörper: „Fläche versetzen“ öffnet sich mit leerer Wahl, ohne den Hinweis zu Netzkörpern (nur gelesen, nicht nachgestellt).
 - „Drücken/Ziehen“, „Fläche versetzen“ und „Fläche ersetzen“ haben keinen Knopf in der Werkzeugleiste und keinen Eintrag in der Rechtsklick-Liste einer Fläche. Das Rad hat „Drücken/Ziehen“.
 - Kein Test für einen schnellen Griffzug über den Punkt, an dem eine Tasche zum Zapfen wird.
+
+## TP 13 Etappe 3 – Teilen und Kombinieren (Zweig `feature/tp13-direkt`)
+
+Stand: 2026-12-25. Plan: `plans/2026-12-24-tp13-etappe3-teilen-kombinieren.md`, Messwerte: Spec §9.
+
+
+### Bewusst anders als Fusion
+- **Silhouette „Nur Flächen teilen“ (S4, S7):** Fusion scheitert dort. PlanoraCAD teilt an derselben Ebene, die Fusion beim Volumen nimmt.
+- **„Körper mit Wandung teilen“ an offenen Kisten (S11):** Fusion baut einen Falz von 1 mm. PlanoraCAD meldet, dass das nicht geht; am geschlossenen Hohlkörper geht es.
+- **Freiformflächen** als Werkzeug und als zu teilende Fläche: Meldung. Splines in Skizzen gehen als Werkzeug (P17).
+- **Ovale Zylinder und Kegel** (entstehen durch ungleichmäßigen Maßstab, TP 9) gehen nicht als Teilungswerkzeug; „Silhouette geteilt“ geht an Körpern mit solchen Flächen nicht. Beides gibt eine Meldung. Grund: Der Kernel rechnet ihre Schnitte und Silhouetten für das Teilen noch nicht.
+- **Nächstgelegener Punkt am Zylinder (Q11c, Q17b):** Fusion lehnt manche Kurven ohne erkennbare Regel ab. PlanoraCAD lotet sie auf die Fläche.
+- **Reihenfolge der neuen Körper** im Browser: nach Größe; Fusion hat keine feste Regel (P3, P25). Beim Verbinden behält das Stück mit dem Ziel den Platz.
+- **Aneinandergrenzende Werkzeugflächen** beim Körperteilen lehnt Fusion ab; PlanoraCAD teilt nacheinander.
+- **„Neue Komponente“** beim Kombinieren fehlt bis TP 17.
+
+### Kleinigkeiten aus der Gesamtprüfung (2026-12-25)
+- Werden mehrere Körper ohne „Teilungswerkzeug(e) erweitern“ geteilt und das Werkzeug geht nur durch einen davon ganz durch, bleibt der andere ohne Hinweis ganz.
+- Tauschen zwei Stücke desselben Körpers ihre Größenfolge, tauschen sie auch ihre Kennung (wie bei Extrusionen).
+- Die Vorschau färbt die Stücke, das Werkzeug aber nicht rot wie Fusion; es ist als Auswahl hervorgehoben.

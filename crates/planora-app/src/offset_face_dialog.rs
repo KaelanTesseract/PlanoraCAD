@@ -1,7 +1,7 @@
 //! Fenster „Fläche versetzen“ (TP 13 Etappe 2), wie in Fusion: Flächen und Abstand mit einem Pfeil
 //! längs der Außennormalen. Es legt an und bearbeitet ([`crate::face_edit_step::show`]).
 
-use crate::extrude_dialog::{Num, named_number_row};
+use crate::extrude_dialog::{FieldUnit, Num, named_number_row};
 use crate::extrude_grip::{ExtrudeGripSpec, ExtrudeGrips, GripMove};
 use crate::face_edit_step::{Editing, FaceStep, FaceWindow};
 use crate::face_picks::FaceList;
@@ -30,6 +30,7 @@ pub struct OffsetFaceForm {
     faces: FaceList,
     /// Der neue Versatz oder der Wert des vorhandenen Elements ([`Self::source`]).
     distance: Num,
+    unit: FieldUnit,
     /// `None`: aus dem Menü oder beim Bearbeiten, immer ein eigener Schritt.
     offset_type: Option<OffsetType>,
     /// Das vorhandene Element, dessen Wert das Feld zeigt.
@@ -49,6 +50,7 @@ impl OffsetFaceForm {
         OffsetFaceForm {
             faces: FaceList::from_selection(state, false),
             distance: Num::new(FieldKey::Abstand, 0.0, None, &scope),
+            unit: FieldUnit::now(),
             offset_type: None,
             source: None,
             synced: None,
@@ -120,6 +122,7 @@ impl OffsetFaceForm {
         Some(OffsetFaceForm {
             faces: FaceList::of(&s.picks),
             distance: Num::new(FieldKey::Abstand, s.distance, formula, &scope),
+            unit: FieldUnit::now(),
             offset_type: None,
             source: None,
             synced: None,
@@ -230,6 +233,8 @@ impl FaceWindow for OffsetFaceForm {
     }
 
     fn take_input(&mut self, state: &mut AppState) {
+        let scope = state.document.param_scope();
+        self.unit.sync([&mut self.distance], &scope);
         if let Some(PlaneClick::View(Pick::Face(at))) = profile_pick_ui::take_view_click(state) {
             self.error = self.faces.click(state, at, false).err();
         }

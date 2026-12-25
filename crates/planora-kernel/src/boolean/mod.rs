@@ -60,6 +60,7 @@ pub use section::{
 pub use seg::{Seg, reverse_loop};
 pub use select::{Piece, Side, select_piece};
 pub use sew::sew;
+pub(crate) use split::seam_segments;
 pub use split::{Region, node_frame_for_tests, order_at_node_for_tests, split_face};
 pub use surfsurf::{SurfaceIntersection, intersect_surfaces, surface_label, surface_name};
 pub use uv::{

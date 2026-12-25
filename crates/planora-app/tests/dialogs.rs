@@ -11,8 +11,8 @@ use egui::epaint::Shape;
 use egui::{Color32, Event, Id, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, pos2, vec2};
 use planora_app::app::PlanoraApp;
 use planora_app::blend_dialog::BlendDialog;
-use planora_app::boolean_dialog::BooleanDialog;
 use planora_app::browser::delete_plan;
+use planora_app::combine_dialog::CombineForm;
 use planora_app::create_dialog::CreateDialog;
 use planora_app::dialog::DialogSize;
 use planora_app::dimension_browser::{DimDeletePlan, chain_ask};
@@ -345,7 +345,7 @@ fn model_window_id(title: &str) -> Option<Id> {
         "Zylinder erzeugen" => Id::unique(("create_dialog", "cylinder")),
         "Extrudieren" => Id::unique(("create_dialog", "extrude")),
         "Drehen" => Id::unique(("create_dialog", "revolve")),
-        "Kombinieren" => Id::unique("boolean_dialog"),
+        "Kombinieren" => Id::unique("boolean"),
         "Verrunden" => BlendDialog::fillet().window_id(),
         "Fase" => BlendDialog::chamfer().window_id(),
         _ => return None,
@@ -481,9 +481,10 @@ fn cases() -> Vec<Case> {
             "Kombinieren",
             |r| {
                 let tab = r.app.ws_mut().active_tab_mut();
-                tab.boolean_dialog = Some(BooleanDialog::new(&tab.state))
+                let form = CombineForm::new_create(&mut tab.state, planora_kernel::BoolOp::Union);
+                tab.dialog = Some(CreateDialog::Combine(Box::new(form)))
             },
-            |r| r.app.ws_mut().active_tab().boolean_dialog.is_some(),
+            |r| r.app.ws_mut().active_tab().dialog.is_some(),
         ),
         model_case(
             "Feature bearbeiten",

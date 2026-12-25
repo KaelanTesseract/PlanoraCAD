@@ -12,7 +12,7 @@ use planora_app::app::{self, PlanoraApp};
 use planora_app::command_catalog::availability;
 use planora_app::commands::{self, Origin};
 use planora_app::create_dialog::CreateDialog;
-use planora_app::face_edit_step::FaceStep;
+use planora_app::face_edit_step::{self, FaceStep};
 use planora_app::hole_state::HoleSpec;
 use planora_app::keymap::Action;
 use planora_app::state::{AppState, SketchRequest};
@@ -331,11 +331,13 @@ fn combine_lands_at_the_end() {
                 feature: FeatureId(d.d.feature.0 - 1),
                 index: 0,
             };
-            let mut w = d.rig.tab().boolean_dialog.take().expect("Fenster");
+            let Some(CreateDialog::Combine(mut w)) = d.rig.tab().dialog.take() else {
+                panic!("Fenster")
+            };
             let s = d.rig.st();
-            w.a = s.body_index(c).unwrap();
-            w.b = s.body_index(d.d).unwrap();
-            assert!(!w.execute(s), "{:?}", s.message);
+            w.click_body(s, s.body_index(c).unwrap());
+            w.click_body(s, s.body_index(d.d).unwrap());
+            assert!(face_edit_step::run(&mut *w, s), "{:?}", w.error());
         });
     }
 }
@@ -573,8 +575,7 @@ fn an_edit_closes_the_window_for_a_new_step() {
             d.rig.run(a);
             d.rig.settle(1);
             let open = |t: &DocTab| {
-                t.boolean_dialog.is_some()
-                    || t.dialog.is_some()
+                t.dialog.is_some()
                     || t.import_dialog.is_some()
                     || t.step_import_dialog.is_some()
                     || t.blend_dialog.is_some()
@@ -1000,7 +1001,6 @@ fn effect(rig: &mut Rig) -> String {
         .iter()
         .map(|f| format!("{:?} {} {} {:?}", f.id, f.name, f.suppressed, f.kind))
         .collect();
-    let source = |i: usize| s.bodies.get(i).map(|b| b.source);
     format!(
         "{steps:#?}\nMarker {}, Rückgängig {undo}, Rückfrage {:?}\nVerschieben {:?}\n\
          Ausrichten {:?}\nMaßstab {:?}\nKombinieren {:?}",
@@ -1009,9 +1009,10 @@ fn effect(rig: &mut Rig) -> String {
         s.move_dialog.as_ref().map(|d| d.bodies().to_vec()),
         s.align_dialog.as_ref().map(|d| d.bodies().to_vec()),
         s.scale_dialog.as_ref().map(|d| d.bodies().to_vec()),
-        t.boolean_dialog
-            .as_ref()
-            .map(|d| (source(d.a), source(d.b))),
+        match t.dialog.as_ref() {
+            Some(CreateDialog::Combine(d)) => Some((d.target(), d.tools().to_vec())),
+            _ => None,
+        },
     )
 }
 

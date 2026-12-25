@@ -81,6 +81,10 @@ pub fn search_words(a: Action) -> String {
     match a {
         Action::Shell => tr!("search-words-shell"),
         Action::Thread => tr!("search-words-thread"),
+        // Das Fenster heißt „Kombinieren“, wie in Fusion.
+        Action::BooleanUnion | Action::BooleanSubtract | Action::BooleanIntersect => {
+            tr!("boolean-title")
+        }
         _ => String::new(),
     }
 }
@@ -315,7 +319,12 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
                 crate::press_pull::blocked(state).map_or(Ok(()), Err)
             }
         }
-        Action::Shell | Action::OffsetFace | Action::ReplaceFace => {
+        Action::Shell
+        | Action::OffsetFace
+        | Action::ReplaceFace
+        | Action::SplitBody
+        | Action::SplitFace
+        | Action::SilhouetteSplit => {
             if read_only {
                 old()
             } else {
@@ -469,6 +478,9 @@ fn icon_of(a: Action) -> Option<IconSource> {
         A::Shell => Some(IconSource::Feature(FeatureIcon::Shell)),
         A::OffsetFace => Some(IconSource::Feature(FeatureIcon::OffsetFaces)),
         A::ReplaceFace => Some(IconSource::Feature(FeatureIcon::ReplaceFaces)),
+        A::SplitBody => Some(IconSource::Feature(FeatureIcon::SplitBody)),
+        A::SplitFace => Some(IconSource::Feature(FeatureIcon::SplitFace)),
+        A::SilhouetteSplit => Some(IconSource::Feature(FeatureIcon::SilhouetteSplit)),
         A::CreateBox => Some(crate::icons::body_icon(BodyKind::Box)),
         A::CreateCylinder => Some(crate::icons::body_icon(BodyKind::Cylinder)),
         A::CreateSphere => Some(crate::icons::body_icon(BodyKind::Sphere)),

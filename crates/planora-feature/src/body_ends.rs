@@ -11,6 +11,7 @@ use crate::model::{
 };
 use crate::planes::AxisRef;
 use crate::refs::FaceRef;
+use crate::split::{SplitBodySpec, SplitFaceSpec};
 use crate::spun_profile::{SpunAxis, SpunSelection};
 use crate::surface_project::{CurveSource, FaceTarget, IntersectTarget};
 use crate::timeline::{produces_body, weak_before};
@@ -47,7 +48,7 @@ impl BodyEnds {
 }
 
 /// Bei Schritten mit einem Ergebnis je Körper: die Körper in der Ordnung der Ergebnisse. Ein
-/// abgetrenntes Stück (Schale, geänderte Flächen) steht dahinter.
+/// abgetrenntes Stück (Schale, geänderte Flächen, Teilen) steht dahinter.
 fn bodies_by_place(kind: &FeatureKind) -> Option<Vec<BodyRef>> {
     match kind {
         FeatureKind::MoveBodies(m) => Some(m.bodies.clone()),
@@ -56,7 +57,10 @@ fn bodies_by_place(kind: &FeatureKind) -> Option<Vec<BodyRef>> {
         FeatureKind::Shell(_)
         | FeatureKind::OffsetFaces(_)
         | FeatureKind::ReplaceFaces(_)
-        | FeatureKind::Thread(_) => Some(kind.consumed_bodies()),
+        | FeatureKind::Thread(_)
+        | FeatureKind::SplitBody(_)
+        | FeatureKind::SplitFace(_)
+        | FeatureKind::SilhouetteSplit(_) => Some(kind.consumed_bodies()),
         _ => None,
     }
 }
@@ -334,7 +338,10 @@ impl Document {
                 kind @ (FeatureKind::Shell(_)
                 | FeatureKind::OffsetFaces(_)
                 | FeatureKind::ReplaceFaces(_)
-                | FeatureKind::Thread(_))
+                | FeatureKind::Thread(_)
+                | FeatureKind::SplitBody(_)
+                | FeatureKind::SplitFace(_)
+                | FeatureKind::SilhouetteSplit(_))
                     if !bodies
                         .iter()
                         .any(|b| b.feature == f.id && b.index >= kind.consumed_bodies().len()) =>
@@ -343,6 +350,14 @@ impl Document {
                     // Das Ziel bestimmt die Form mit, auch wenn es an einem anderen Körper liegt.
                     if let FeatureKind::ReplaceFaces(s) = kind {
                         whole.extend(self.placement_steps(kind, s.target_dependencies(), &used));
+                    }
+                    // Ebenso die Werkzeuge und die Richtung einer Teilung.
+                    let tools = crate::split::tool_dependencies(kind);
+                    whole.extend(self.placement_steps(kind, tools, &used));
+                    if let FeatureKind::SplitBody(SplitBodySpec { tools, .. })
+                    | FeatureKind::SplitFace(SplitFaceSpec { tools, .. }) = kind
+                    {
+                        bodies.extend(crate::split::tool_bodies(tools));
                     }
                     used
                 }

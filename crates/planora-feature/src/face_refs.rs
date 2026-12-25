@@ -15,6 +15,7 @@ use crate::model::{CopySource, Document, FeatureId, FeatureKind, IncludeRef, Ver
 use crate::placement::{LineRef, Motion};
 use crate::planes::{AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PointRef};
 use crate::points::{CenterRef, PointDef};
+use crate::pull_direction::DirectionRef;
 use crate::refs::{EdgeRef, FaceRef, resolve_face};
 use crate::ucs::{DirRef, FaceAt, SnapRef};
 use planora_kernel::Solid;
@@ -69,6 +70,16 @@ fn base(b: &mut PlaneBase, out: &mut dyn FnMut(&mut FaceRef)) {
     }
 }
 
+fn split_tools(tools: &mut [crate::split::SplitTool], out: &mut dyn FnMut(&mut FaceRef)) {
+    for t in tools {
+        match t {
+            crate::split::SplitTool::Plane(b) => base(b, out),
+            crate::split::SplitTool::Face(f) => out(f),
+            crate::split::SplitTool::Curve { .. } | crate::split::SplitTool::Body(_) => {}
+        }
+    }
+}
+
 fn snap(s: &mut SnapRef, out: &mut dyn FnMut(&mut FaceRef)) {
     match s {
         SnapRef::Point(p) => point(p, out),
@@ -86,7 +97,16 @@ fn snap(s: &mut SnapRef, out: &mut dyn FnMut(&mut FaceRef)) {
     }
 }
 
-fn direction(d: &mut DirRef, out: &mut dyn FnMut(&mut FaceRef)) {
+fn direction(d: &mut DirectionRef, out: &mut dyn FnMut(&mut FaceRef)) {
+    match d {
+        DirectionRef::Plane(b) => base(b, out),
+        DirectionRef::Edge(e) => edge(e, out),
+        DirectionRef::Face(f) => out(f),
+        DirectionRef::Axis(_) | DirectionRef::ConstructionAxis(_) | DirectionRef::UcsAxis(..) => {}
+    }
+}
+
+fn move_direction(d: &mut DirRef, out: &mut dyn FnMut(&mut FaceRef)) {
     match d {
         DirRef::Axis(AxisRef::Edge(e)) => edge(e, out),
         DirRef::Axis(_) => {}
@@ -180,6 +200,17 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
                 crate::face_edit::ReplaceWith::Face(f) => out(f),
             }
         }
+        FeatureKind::SplitBody(s) => split_tools(&mut s.tools, out),
+        FeatureKind::SplitFace(s) => {
+            for p in &mut s.faces {
+                p.faces.iter_mut().for_each(&mut *out);
+            }
+            split_tools(&mut s.tools, out);
+            if let crate::split::FaceSplitKind::Vector(d) = &mut s.kind {
+                direction(d, out);
+            }
+        }
+        FeatureKind::SilhouetteSplit(s) => direction(&mut s.view, out),
         FeatureKind::Shell(s) => {
             for t in &mut s.targets {
                 t.faces.iter_mut().for_each(&mut *out);
@@ -309,12 +340,12 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
         FeatureKind::Ucs(u) => {
             snap(&mut u.snap, out);
             for dir in [&mut u.z_axis, &mut u.x_axis].into_iter().flatten() {
-                direction(dir, out);
+                move_direction(dir, out);
             }
         }
         FeatureKind::MoveBodies(m) => match &mut m.motion {
             Motion::Free { .. } | Motion::Translate { .. } => {}
-            Motion::Along { dir, .. } => direction(dir, out),
+            Motion::Along { dir, .. } => move_direction(dir, out),
             Motion::Rotate { axis, .. } => match axis {
                 LineRef::Axis(AxisRef::Edge(e)) => edge(e, out),
                 LineRef::Axis(_) => {}

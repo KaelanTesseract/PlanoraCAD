@@ -88,6 +88,8 @@ mod center_of_mass;
 mod close_handling;
 #[path = "comb_dialog.rs"]
 mod comb_dialog;
+#[path = "combine_dialog.rs"]
+mod combine_dialog;
 #[path = "command_box.rs"]
 mod command_box;
 #[path = "command_catalog.rs"]
@@ -738,6 +740,8 @@ mod sketch_view;
 mod sketch_view_3d;
 #[path = "snap_timing.rs"]
 mod snap_timing;
+#[path = "split_dialogs.rs"]
+mod split_dialogs;
 #[path = "state.rs"]
 mod state;
 #[path = "step_import_ui.rs"]

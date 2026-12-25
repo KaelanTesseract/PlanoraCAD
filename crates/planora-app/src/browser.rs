@@ -172,6 +172,10 @@ pub fn delete_plan(state: &AppState, id: FeatureId) -> DeletePlan {
                 | FeatureKind::OffsetFaces(_)
                 | FeatureKind::Thread(_)
                 | FeatureKind::ReplaceFaces(_)
+                | FeatureKind::Combine(_)
+                | FeatureKind::SplitBody(_)
+                | FeatureKind::SplitFace(_)
+                | FeatureKind::SilhouetteSplit(_)
         )
     });
     let note = if operation {

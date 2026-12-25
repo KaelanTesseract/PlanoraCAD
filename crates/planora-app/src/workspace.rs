@@ -3,7 +3,6 @@
 
 use crate::align_dialog::AlignDialog;
 use crate::blend_dialog::BlendDialog;
-use crate::boolean_dialog::BooleanDialog;
 use crate::construct_dialog::ConstructDialog;
 use crate::create_dialog::CreateDialog;
 use crate::drawing_dialog::NewDrawingDialog;
@@ -103,7 +102,6 @@ pub struct DocTab {
     pub id: u64,
     pub state: AppState,
     pub dialog: Option<CreateDialog>,
-    pub boolean_dialog: Option<BooleanDialog>,
     pub feature_dialog: Option<FeatureDialog>,
     pub blend_dialog: Option<BlendDialog>,
     /// Fenster „Konstruktionsgeometrie“ (Ebenen und Achsen, Menü „Konstruieren“, auch
@@ -259,7 +257,6 @@ impl DocTab {
             id,
             state,
             dialog: None,
-            boolean_dialog: None,
             feature_dialog: None,
             blend_dialog: None,
             construct_dialog: None,
@@ -1384,7 +1381,6 @@ impl DocTab {
     pub fn dialog_open(&self) -> bool {
         let s = &self.state;
         self.dialog.is_some()
-            || self.boolean_dialog.is_some()
             || self.feature_dialog.is_some()
             || self.blend_dialog.is_some()
             || self.construct_dialog.is_some()
@@ -1420,7 +1416,6 @@ impl DocTab {
         // Die Fenster der Auswahlwerkzeuge enden wie Abbrechen: die alte Auswahl zurück.
         crate::select_tools::cancel(self);
         self.dialog = None;
-        self.boolean_dialog = None;
         self.feature_dialog = None;
         self.blend_dialog = None;
         self.close_construct_dialog();

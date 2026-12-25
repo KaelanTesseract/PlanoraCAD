@@ -50,7 +50,11 @@ impl Document {
                     | FeatureKind::Shell(_)
                     | FeatureKind::OffsetFaces(_)
                     | FeatureKind::Thread(_)
-                    | FeatureKind::ReplaceFaces(_),
+                    | FeatureKind::ReplaceFaces(_)
+                    | FeatureKind::Combine(_)
+                    | FeatureKind::SplitBody(_)
+                    | FeatureKind::SplitFace(_)
+                    | FeatureKind::SilhouetteSplit(_),
                 ) => match self.owner_of(r) {
                     Some(crate::combine::Owner::Participant(p)) => r = p,
                     _ => break,
@@ -100,7 +104,11 @@ impl Document {
                     | FeatureKind::Shell(_)
                     | FeatureKind::OffsetFaces(_)
                     | FeatureKind::Thread(_)
-                    | FeatureKind::ReplaceFaces(_),
+                    | FeatureKind::ReplaceFaces(_)
+                    | FeatureKind::Combine(_)
+                    | FeatureKind::SplitBody(_)
+                    | FeatureKind::SplitFace(_)
+                    | FeatureKind::SilhouetteSplit(_),
                 ) => match self.owner_of(r) {
                     Some(crate::combine::Owner::Participant(p)) => r = p,
                     Some(crate::combine::Owner::Piece(key)) => return key,

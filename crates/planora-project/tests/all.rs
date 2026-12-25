@@ -132,6 +132,8 @@ mod format_42_axes;
 mod format_46_hole;
 #[path = "format_47_bodies.rs"]
 mod format_47_bodies;
+#[path = "format_48_split.rs"]
+mod format_48_split;
 #[path = "format_49_thread.rs"]
 mod format_49_thread;
 #[path = "format_voll.rs"]

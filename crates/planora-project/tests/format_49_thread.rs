@@ -8,8 +8,8 @@ use planora_i18n::{english, german, t, tr, with_lang};
 use planora_kernel::{BoolOp, Surface};
 use planora_math::{DQuat, DVec2, DVec3, Tolerance};
 use planora_project::{
-    FORMAT_VERSION, ProjectError, decode_version, encode_version, needs_format_47, needs_format_49,
-    required_format,
+    FORMAT_VERSION, ProjectError, decode_version, encode_version, needs_format_47, needs_format_48,
+    needs_format_49, required_format,
 };
 use serde_json::{Value, json};
 
@@ -258,6 +258,63 @@ fn body_steps_with_a_thread_need_it() {
     assert_eq!(cosmetic_threads(&d).len(), 1);
 }
 
+/// Zusammen mit TP 13: Körper teilen, dann ein Stück mit einem neuen Quader kombinieren. Mit einer
+/// Bohrung bleibt es bei 48, mit „Gewinde“ oder eigenem Gewinde gilt 49; ohne die neuen Schritte
+/// kommt die alte Nummer zurück.
+#[test]
+fn split_and_combine_with_a_thread_need_it() {
+    let steps = |d: &mut Document| {
+        let body = d.visible_bodies()[0].body;
+        let cut = planes::PlaneDef::Offset {
+            base: planes::PlaneBase::Standard(StandardPlane::XY),
+            distance: 25.0,
+            to: None,
+        };
+        let cut = FeatureKind::Plane(planes::PlaneFeature::new(cut));
+        let cut = add(d, "Ebene 1", cut);
+        let kind = FeatureKind::SplitBody(SplitBodySpec {
+            bodies: vec![body],
+            tools: vec![SplitTool::Plane(planes::PlaneBase::Plane(cut.feature))],
+            extend: true,
+        });
+        let first = add(d, "Körper teilen 1", kind);
+        let kind = FeatureKind::Box {
+            size: DVec3::splat(500.0),
+            origin: DVec3::splat(-250.0),
+        };
+        let tool = add(d, "Quader", kind);
+        let kind = FeatureKind::Combine(CombineSpec {
+            target: first,
+            tools: vec![tool],
+            op: BoolOp::Intersection,
+            keep_tools: true,
+        });
+        [add(d, "Kombinieren 1", kind), tool, first, cut]
+    };
+    let mut d = with_hole(tapped(m10(true, true)));
+    let kinds = steps(&mut d);
+    let snap = d.snapshot();
+    assert!(needs_format_48(&snap) && !needs_format_49(&snap));
+    assert_eq!(format_of(&snap), 48);
+    for r in kinds {
+        d.delete(r.feature).unwrap();
+    }
+    assert_eq!(format_of(&d.snapshot()), 46);
+
+    let (mut bolt, _) = bolt();
+    let mut own = with_hole(tapped(custom(true)));
+    for d in [&mut bolt, &mut own] {
+        let kinds = steps(d);
+        assert!(needs_format_48(&d.snapshot()));
+        assert_comes_back(d);
+        assert!(!cosmetic_threads(d).is_empty());
+        for r in kinds {
+            d.delete(r.feature).unwrap();
+        }
+        assert_eq!(format_of(&d.snapshot()), 49);
+    }
+}
+
 /// Quader mit einer Bohrung in der Deckfläche.
 fn with_hole(tap: HoleTap) -> Document {
     let mut d = Document::new();
@@ -499,7 +556,7 @@ fn older_numbers_are_refused() {
         with_lang(&lang, || {
             let what = tr!("proj-feat-threads");
             let want = tr!("proj-since-format", what = what, format = "49");
-            for (good, formats) in [(&step, &[1, 45, 46, 47][..]), (&hole, &[46, 47])] {
+            for (good, formats) in [(&step, &[1, 45, 46, 47, 48][..]), (&hole, &[46, 47, 48])] {
                 for n in formats {
                     let mut v = good.clone();
                     v["format"] = (*n).into();
@@ -601,23 +658,17 @@ fn bad_faces_and_names_are_refused() {
     }
 }
 
-/// 48 (TP 13) ist für einen anderen Zweig vergeben: Solche Dateien sind „zu neu“, auch wenn die
-/// Nummer unter `FORMAT_VERSION` liegt. 46, 47 (TP 9) und 49 lesen weiter, 50 ist zu neu.
+/// Es gibt keine Lücke mehr in den Nummern: 46 bis 49 lesen, erst 50 ist zu neu.
 #[test]
-fn reserved_format_numbers_are_too_new() {
+fn only_numbers_above_the_highest_are_too_new() {
     let (d, _) = bolt();
     let text = encode_version(&d.snapshot()).unwrap();
     assert_eq!(value(&text)["format"], 49);
     let with = |n: u32| text.replacen("\"format\": 49", &format!("\"format\": {n}"), 1);
-    for n in [48, 50] {
-        let e = decode_version(&with(n), "x.json").unwrap_err();
-        assert!(
-            matches!(e, ProjectError::TooNew { found, .. } if found == n),
-            "{n}: {e:?}"
-        );
-    }
-    // 46 und 47 kennen Gewinde nicht: Ein Schritt „Gewinde“ ist dort ein Fehler, aber keiner der Version.
-    for n in [46, 47, 49] {
+    let e = decode_version(&with(50), "x.json").unwrap_err();
+    assert!(matches!(e, ProjectError::TooNew { found: 50, .. }), "{e:?}");
+    // 46 bis 48 kennen Gewinde nicht: Ein Schritt „Gewinde“ ist dort ein Fehler, aber keiner der Version.
+    for n in [46, 47, 48, 49] {
         let e = decode_version(&with(n), "x.json");
         assert!(!matches!(e, Err(ProjectError::TooNew { .. })), "{n}: {e:?}");
     }

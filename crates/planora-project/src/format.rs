@@ -1674,6 +1674,36 @@ pub struct FlaechenWahlDto {
     pub flaechen: Vec<FaceRefDto>,
 }
 
+/// Womit geteilt wird (Körper teilen, Fläche teilen).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "art", rename_all = "snake_case")]
+pub enum TeilungswerkzeugDto {
+    Ebene {
+        ebene: PlaneDto,
+    },
+    Flaeche {
+        flaeche: FaceRefDto,
+    },
+    /// Skizzenkurve, mit `kette` der ganze verbundene Linienzug.
+    Kurve {
+        skizze: u64,
+        kurve: usize,
+        kette: bool,
+    },
+    Koerper {
+        koerper: BodyRefDto,
+    },
+}
+
+/// Teilungstyp von „Fläche teilen“.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "art", rename_all = "snake_case")]
+pub enum TeilungstypDto {
+    Flaechenschnitt { erweitern: bool },
+    Vektor { richtung: RichtungDto },
+    NaechsterPunkt,
+}
+
 /// Womit „Fläche ersetzen“ ersetzt: Ebene oder Fläche eines Körpers.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "art", rename_all = "snake_case")]
@@ -3196,6 +3226,31 @@ pub enum KindDto {
         auswahl: Vec<FlaechenWahlDto>,
         tangentenkette: bool,
         ziel: ErsatzDto,
+    },
+    /// Kombinieren (ab Format 48); `operation`: `vereinigen`, `abziehen`, `schneiden`.
+    Kombinieren {
+        ziel: BodyRefDto,
+        werkzeuge: Vec<BodyRefDto>,
+        operation: String,
+        werkzeuge_behalten: bool,
+    },
+    /// Körper teilen (ab Format 48).
+    KoerperTeilen {
+        koerper: Vec<BodyRefDto>,
+        werkzeuge: Vec<TeilungswerkzeugDto>,
+        erweitern: bool,
+    },
+    /// Fläche teilen (ab Format 48).
+    FlaecheTeilen {
+        auswahl: Vec<FlaechenWahlDto>,
+        werkzeuge: Vec<TeilungswerkzeugDto>,
+        teilungstyp: TeilungstypDto,
+    },
+    /// Silhouette geteilt (ab Format 48); `vorgang`: `flaechen`, `wandung`, `volumen`.
+    SilhouetteTeilen {
+        koerper: BodyRefDto,
+        richtung: RichtungDto,
+        vorgang: String,
     },
     /// Netz-Körper (ab Format 3): Netz aus `netze`, Lage in mm, Drehung als Quaternion
     /// [x, y, z, w], Maßstab.

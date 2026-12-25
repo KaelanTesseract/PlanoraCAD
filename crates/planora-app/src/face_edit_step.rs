@@ -10,13 +10,13 @@ use crate::profile_pick_ui;
 use crate::shell_step::kind_on_copy;
 use crate::state::{AppState, EditOutcome, status_message};
 use planora_feature::{
-    Document, FacePick, Feature, FeatureError, FeatureId, FeatureKind, FeatureStatus, Formulas,
+    BodyRef, Document, FacePick, Feature, FeatureError, FeatureId, FeatureKind, FeatureStatus,
+    Formulas,
 };
 use planora_i18n::tr;
 
-/// Eingaben eines Schritts samt Formeln. `kind` ist [`FeatureKind::OffsetFaces`],
-/// [`FeatureKind::ReplaceFaces`] oder [`FeatureKind::Thread`], mit `existing` die neue Fassung
-/// dieses Schritts.
+/// Eingaben eines Schritts samt Formeln. `kind` ist die Art des Fensters, mit `existing` die neue
+/// Fassung dieses Schritts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FaceStep {
     pub kind: FeatureKind,
@@ -64,16 +64,52 @@ impl AppState {
         &mut self,
         id: FeatureId,
         step: FaceStep,
+        repicked: &[BodyRef],
     ) -> Result<EditOutcome, String> {
-        let same =
-            |a: &FeatureKind| std::mem::discriminant(a) == std::mem::discriminant(&step.kind);
+        // Aus einem alten Schritt mit einem Werkzeug darf „Kombinieren“ werden.
+        let same = |a: &FeatureKind| {
+            std::mem::discriminant(a) == std::mem::discriminant(&step.kind)
+                || matches!(
+                    (a, &step.kind),
+                    (FeatureKind::Boolean { .. }, FeatureKind::Combine(_))
+                )
+        };
         if !self.document.feature(id).is_some_and(|f| same(&f.kind)) {
             return self.fail(FeatureError::UnknownFeature.to_string());
         }
         self.end_sketch_for(None)?;
         self.edit_marker_behind(id);
-        self.apply_kind_edit(id, step.kind, step.formulas, &[])
+        self.apply_kind_edit(id, step.kind, step.formulas, repicked)
     }
+}
+
+/// Was ein Auswahlfeld im Fenster in diesem Bild erlebt hat.
+pub struct SlotClicks {
+    /// Angeklickt: Es bekommt die nächsten Klicks der Ansicht.
+    pub chosen: bool,
+    /// „Entfernen“: Die Wahl fällt weg.
+    pub cleared: bool,
+}
+
+/// Zeile eines Auswahlfelds: Beschriftung mit Erklärung, das Feld und „Entfernen“.
+pub fn slot_row(
+    ui: &mut egui::Ui,
+    (label, tip): (String, String),
+    active: bool,
+    text: String,
+    filled: bool,
+) -> SlotClicks {
+    ui.label(label).on_hover_text(tip);
+    let clicks = ui.horizontal(|ui| {
+        let chosen = ui.selectable_label(active, text).clicked();
+        let cleared = filled && ui.small_button(tr!("analysis-remove")).clicked();
+        SlotClicks {
+            chosen: chosen || cleared,
+            cleared,
+        }
+    });
+    ui.end_row();
+    clicks.inner
 }
 
 fn broken_steps(doc: &Document) -> Vec<FeatureId> {
@@ -122,8 +158,8 @@ impl Editing {
     }
 }
 
-/// Was die Fenster „Fläche versetzen“, „Fläche ersetzen“ und „Gewinde“ unterscheidet; Ablauf,
-/// Vorschau und Übernehmen sind gleich ([`show`], [`run`]).
+/// Was die Fenster „Gewinde“ und die der Schritte aus TP 13 (Flächen ändern, Kombinieren, Teilen)
+/// unterscheidet; Ablauf, Vorschau und Übernehmen sind gleich ([`show`], [`run`]).
 pub trait FaceWindow {
     /// Schlüssel zum Andocken, zugleich Kennung des Fensters.
     const KEY: &'static str;
@@ -133,6 +169,11 @@ pub trait FaceWindow {
     fn error_slot(&mut self) -> &mut Option<Msg>;
     /// Die Eingaben als Schritt; sonst, was noch fehlt oder nicht stimmt.
     fn step(&self, state: &AppState) -> Result<FaceStep, Msg>;
+    /// Beim Bearbeiten ausdrücklich neu gewählte Körper: Ihr Bezug gilt neu, auch wenn er gleich
+    /// aussieht (er kann verloren gewesen sein).
+    fn repicked(&self) -> Vec<BodyRef> {
+        Vec::new()
+    }
     /// Holt Klicks und Züge am Griff ab.
     fn take_input(&mut self, state: &mut AppState);
     /// Meldet Wahlmodus, Hervorhebung und Griff bei der Ansicht an.
@@ -183,14 +224,15 @@ pub fn run(f: &mut impl FaceWindow, state: &mut AppState) -> bool {
         }
     };
     let editing = f.editing().map(|e| (e.id, e.version));
+    let repicked = f.repicked();
     let done = profile_pick_ui::finish_run(
         state,
         step,
         f.error_slot(),
         editing,
-        Vec::new(),
+        repicked,
         |st, step| st.add_face_step(step).map(|_| ()),
-        |st, step, id, _| st.apply_face_step_edit(id, step).map(|_| ()),
+        |st, step, id, new| st.apply_face_step_edit(id, step, new).map(|_| ()),
     );
     if done {
         f.done(state);

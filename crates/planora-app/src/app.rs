@@ -2,7 +2,6 @@ use crate::addins_window::{AddinsTab, AddinsWindow};
 use crate::align_dialog::AlignDialog;
 use crate::axis_info::AxisCommand;
 use crate::blend_dialog::BlendDialog;
-use crate::boolean_dialog::BooleanDialog;
 use crate::catalog_hint::{self, HintAction};
 use crate::construct_dialog::{ConstructDialog, ConstructMethod};
 use crate::crash::{RunMarker, StartFinding};
@@ -1810,7 +1809,6 @@ impl PlanoraApp {
             // Neben dem Bearbeiten-Fenster darf kein anderes Fenster des Tabs offen sein.
             let s = &tab.state;
             tab.dialog.is_none()
-                && tab.boolean_dialog.is_none()
                 && tab.blend_dialog.is_none()
                 && tab.export_dialog.is_none()
                 && tab.import_dialog.is_none()
@@ -2387,7 +2385,6 @@ pub(crate) fn open_insert_dxf(ws: &mut Workspace) {
     // Wie beim Ebenen-Fenster: andere Befehlsfenster schließen.
     tab.feature_dialog = None;
     tab.dialog = None;
-    tab.boolean_dialog = None;
     tab.close_construct_dialog();
     tab.close_blend_dialog();
     tab.state.cancel_pending_pick();
@@ -2417,7 +2414,6 @@ pub(crate) fn open_insert_svg(ws: &mut Workspace) {
     }
     tab.feature_dialog = None;
     tab.dialog = None;
-    tab.boolean_dialog = None;
     tab.close_construct_dialog();
     tab.close_blend_dialog();
     tab.state.cancel_pending_pick();
@@ -2450,7 +2446,6 @@ pub(crate) fn open_insert_canvas(ws: &mut Workspace) {
     }
     tab.feature_dialog = None;
     tab.dialog = None;
-    tab.boolean_dialog = None;
     tab.close_construct_dialog();
     tab.close_blend_dialog();
     tab.state.cancel_pending_pick();
@@ -3127,17 +3122,19 @@ pub fn open_boolean(ws: &mut Workspace, op: BoolOp) {
 }
 
 fn open_boolean_inner(ws: &mut Workspace, op: BoolOp) {
+    use crate::combine_dialog::CombineForm;
     let tab = ws.active_tab_mut();
-    if tab.start_insert() && tab.state.try_close_sketch().is_ok() {
-        // Am Ende des Verlaufs kann ein Körper weniger da sein als während der Bearbeitung.
-        if let Some(why) = tab.state.boolean_blocked() {
-            tab.state.message = Some(why);
-            return;
-        }
-        tab.state.cancel_pending_pick();
-        close_view_forms(tab);
-        tab.boolean_dialog = Some(BooleanDialog::with_op(&tab.state, op));
+    if !tab.start_insert() {
+        return;
     }
+    // Am Ende des Verlaufs kann ein Körper weniger da sein als während der Bearbeitung.
+    if let Some(why) = tab.state.boolean_blocked() {
+        tab.state.message = Some(why);
+        return;
+    }
+    open_face_window(ws, |s| {
+        CreateDialog::Combine(Box::new(CombineForm::new_create(s, op)))
+    });
 }
 
 /// Öffnet den Dialog Verrunden (`chamfer == false`) oder Fase.
@@ -3231,6 +3228,19 @@ pub fn open_replace_face(ws: &mut Workspace) {
     use crate::replace_face_dialog::ReplaceFaceForm;
     open_face_window(ws, |s| {
         CreateDialog::ReplaceFace(Box::new(ReplaceFaceForm::new_create(s)))
+    });
+}
+
+/// Öffnet eines der Fenster „Körper teilen“, „Fläche teilen“ und „Silhouette geteilt“ (TP 13
+/// Etappe 3).
+pub fn open_split(ws: &mut Workspace, action: Action) {
+    use crate::silhouette_dialog::SilhouetteForm;
+    use crate::split_body_dialog::SplitBodyForm;
+    use crate::split_face_dialog::SplitFaceForm;
+    open_face_window(ws, |s| match action {
+        Action::SplitBody => CreateDialog::SplitBody(Box::new(SplitBodyForm::new_create(s))),
+        Action::SplitFace => CreateDialog::SplitFace(Box::new(SplitFaceForm::new_create(s))),
+        _ => CreateDialog::Silhouette(Box::new(SilhouetteForm::new_create(s))),
     });
 }
 
@@ -3888,6 +3898,9 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         (Action::MoveCopy, icons::move_copy_entry()),
         (Action::Align, icons::align_entry()),
         (Action::Scale, icons::scale_entry()),
+        (Action::SplitFace, icons::split_face_entry()),
+        (Action::SplitBody, icons::split_body_entry()),
+        (Action::SilhouetteSplit, icons::silhouette_entry()),
     ] {
         let free = crate::command_catalog::availability(ws, action);
         let keys = keymap::shortcut_hint(&ws.keymap, action);
@@ -4257,16 +4270,11 @@ pub fn handle_close_request(ctx: &egui::Context, ws: &mut Workspace, close_sent:
     }
 }
 
-/// Körper- und Boolesche Dialoge gibt es nur außerhalb des Skizzen-Modus: Wird eine Skizze
+/// Fenster zum Erzeugen gibt es nur außerhalb des Skizzen-Modus: Wird eine Skizze
 /// geöffnet (Menü, Doppelklick im Browser), werden offene Dialoge verworfen.
-pub fn drop_dialogs_in_sketch_mode(
-    state: &AppState,
-    create: &mut Option<CreateDialog>,
-    boolean: &mut Option<BooleanDialog>,
-) {
+pub fn drop_dialogs_in_sketch_mode(state: &AppState, create: &mut Option<CreateDialog>) {
     if state.sketch_session.is_some() {
         *create = None;
-        *boolean = None;
     }
 }
 
@@ -4292,6 +4300,10 @@ pub fn clear_profile_pick_without_dialog(tab: &mut crate::workspace::DocTab) {
                 | CreateDialog::Shell(_)
                 | CreateDialog::OffsetFace(_)
                 | CreateDialog::ReplaceFace(_)
+                | CreateDialog::Combine(_)
+                | CreateDialog::SplitBody(_)
+                | CreateDialog::SplitFace(_)
+                | CreateDialog::Silhouette(_)
                 | CreateDialog::PressPull
                 | CreateDialog::Thread(_)
         )
@@ -4622,7 +4634,7 @@ impl eframe::App for PlanoraApp {
         // sie sich zeigen, die Fenster, die in der Ansicht wählen: Profilwahl von Extrudieren/
         // Drehen, Ebenen-Fenster, „Verrunden“/„Fase“. Nur einer wählt in der Ansicht.
         tab.exclude_pick_modes();
-        drop_dialogs_in_sketch_mode(&tab.state, &mut tab.dialog, &mut tab.boolean_dialog);
+        drop_dialogs_in_sketch_mode(&tab.state, &mut tab.dialog);
         // In einer alten Version lässt sich nichts ändern: das Fenster „Blattangaben“ (mit dem
         // Knopf für das Stücklistenblatt) gibt es dort nicht.
         if tab.read_only {
@@ -4669,11 +4681,6 @@ impl eframe::App for PlanoraApp {
             ctx.request_repaint();
         }
         clear_profile_pick_without_dialog(tab);
-        if let Some(mut dialog) = tab.boolean_dialog.take()
-            && dialog.show(&ctx, &mut tab.state)
-        {
-            tab.boolean_dialog = Some(dialog);
-        }
         if let Some(mut dialog) = tab.blend_dialog.take()
             && dialog.show(&ctx, &mut tab.state)
         {

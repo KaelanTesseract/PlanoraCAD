@@ -395,13 +395,19 @@ fn tab_dialogs_are_the_callers_duty() {
     cube(&mut tab.state);
     tab.feature_dialog = planora_app::feature_dialog::FeatureDialog::new(&tab.state, q);
     tab.blend_dialog = Some(planora_app::blend_dialog::BlendDialog::fillet());
-    tab.boolean_dialog = Some(planora_app::boolean_dialog::BooleanDialog::new(&tab.state));
+    let form = planora_app::combine_dialog::CombineForm::new_create(
+        &mut tab.state,
+        planora_kernel::BoolOp::Union,
+    );
+    tab.dialog = Some(planora_app::create_dialog::CreateDialog::Combine(Box::new(
+        form,
+    )));
     assert!(tab.feature_dialog.is_some());
     tab.state.restore_document(before).unwrap();
     assert!(tab.state.document.feature(q).is_none());
     assert_eq!(tab.feature_dialog.as_ref().map(|f| f.feature()), Some(q));
     assert!(tab.blend_dialog.is_some());
-    assert!(tab.boolean_dialog.is_some());
+    assert!(tab.dialog.is_some());
 }
 
 #[test]
