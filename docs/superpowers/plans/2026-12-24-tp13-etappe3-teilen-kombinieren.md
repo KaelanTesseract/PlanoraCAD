@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** am 2026-12-24 von Dennis freigegeben, mit den sechs Abweichungen unten.
+**Status:** am 2026-12-24 von Dennis freigegeben, mit sechs Abweichungen; die über aneinandergrenzende Werkzeugflächen kam am 2026-12-25 beim Ablesen dazu.
 
 **Goal:** Körper teilen, Fläche teilen, Silhouette teilen und Kombinieren mit mehreren Werkzeugkörpern samt „Behalten“, je ein Schritt in der Zeitleiste, mit denselben Ergebnissen wie Fusion.
 
@@ -44,7 +44,8 @@
 3. **Freiformflächen** als Werkzeug (Fläche) und als zu teilende Fläche: Meldung. Splines in Skizzen gehen als Werkzeug beim Körperteilen (P17).
 4. **Nächster Punkt am Zylinder (Q11c, Q17b):** Fusion lehnt manche Kurven ab, ohne erkennbare Regel. PlanoraCAD lotet sie auf die Fläche.
 5. **Reihenfolge der neuen Körper** im Browser: nach Größe wie bisher bei Extrusionen; Fusion hat keine feste Regel (P3, P25). Beim Teilen stimmt mit Fusion überein, welches Stück den Platz behält. Beim Kombinieren behält ihn das größte Stück; Fusion nahm in C4 das kleinere, ohne erkennbare Regel.
-6. **„Neue Komponente“** beim Kombinieren fehlt bis TP 17.
+6. **Aneinandergrenzende Werkzeugflächen** beim Körperteilen lehnt Fusion ab; PlanoraCAD teilt nacheinander.
+7. **„Neue Komponente“** beim Kombinieren fehlt bis TP 17.
 
 ## Dateien
 
@@ -66,9 +67,7 @@
 
 Ohne Code. Braucht Dennis kurz an der Maus, weil Skripte in Fusion keine Fenster schließen dürfen.
 
-- [ ] **Step 1:** `Fusion-Belegung.md` prüfen und eintragen. Dennis öffnet nacheinander „Kombinieren“, „Körper teilen“, „Fläche teilen“, „Silhouette teilen“ und meldet je „Ist offen“; jedes Fenster mit `activeCommand` lesen, Dennis schließt es mit Esc.
-- [ ] **Step 2:** In Spec §7.2 eintragen: Feldnamen, Reihenfolge, Listenwerte, Vorgaben, Menünamen. Klären: Nimmt „Trennwerkzeuge“ mehrere Einträge? Welcher Vorgang ist beim Kombinieren vorgewählt? Ist „Verlängern“ an?
-- [ ] **Step 3:** Nimmt das Fenster nur ein Werkzeug, bleibt `tools` im Schritt eine Liste, das Fenster lässt aber nur einen Eintrag zu. Commit, Fusion freigeben.
+- [x] Erledigt am 2026-12-25. Ergebnis: Spec §7.2 „Fenster in Fusion“.
 
 ### Task 1: Körper teilen im Kernel
 
@@ -80,8 +79,8 @@ pub enum Cutter<'a> {
     /// Innenseite = Gegenseite von `frame.z`.
     Plane(Frame),
     Face { solid: &'a Solid, face: Id<Face> },
-    /// Verbundener Kurvenzug in Weltlage, wird beidseitig entlang `normal` gezogen.
-    Sweep { chain: Vec<Seg>, normal: DVec3 },
+    /// Verbundener Kurvenzug in der Skizzenebene, wird beidseitig entlang `frame.z` gezogen.
+    Sweep { frame: Frame, chain: ProfileLoop },
     Body(&'a Solid),
 }
 pub struct BodySplit { pub inside: Vec<Solid>, pub outside: Vec<Solid> }
@@ -195,7 +194,7 @@ FeatureKind::Combine(CombineSpec)
 
 **Interfaces** – Consumes: Task 1 bis 4, `surface_project::project_to_surface`. Produces:
 ```rust
-pub enum SplitTool { Plane(PlaneBase), Face(FaceRef), Curve { sketch: FeatureId, curve: CurveId }, Body(BodyRef) }
+pub enum SplitTool { Plane(PlaneBase), Face(FaceRef), Curve { sketch: FeatureId, curve: CurveId, chain: bool }, Body(BodyRef) }
 pub struct SplitBodySpec { pub bodies: Vec<BodyRef>, pub tools: Vec<SplitTool>, pub extend: bool }
 pub enum FaceSplitKind { Surface { extend: bool }, Vector(DirectionRef), Closest }
 pub struct SplitFaceSpec { pub faces: Vec<FacePick>, pub tools: Vec<SplitTool>, pub kind: FaceSplitKind }
@@ -204,7 +203,7 @@ FeatureKind::{SplitBody(SplitBodySpec), SplitFace(SplitFaceSpec), SilhouetteSpli
 ```
 `DirectionRef` ist der vorhandene Typ aus `planora-feature/src/pull_direction.rs`.
 
-**Regel:** Eine Kurve bringt über `connected_chain` ihren Zug mit. Mehrere Werkzeuge schneiden nacheinander alle Stücke; jedes muss mindestens ein Stück treffen. Den Platz behält das größte Stück der Innenseite, der Rest bekommt Kennungen über `piece_key`. Skizze, Ebene und Werkzeugkörper sind harte Bezüge. Der Werkzeugkörper bleibt stehen.
+**Regel:** Mit `chain` bringt eine Kurve über `connected_chain` ihren Zug mit (beim Körperteilen immer). Mehrere Werkzeuge schneiden nacheinander alle Stücke; jedes muss mindestens ein Stück treffen. Den Platz behält das größte Stück der Innenseite, der Rest bekommt Kennungen über `piece_key`. Skizze, Ebene und Werkzeugkörper sind harte Bezüge. Der Werkzeugkörper bleibt stehen.
 
 - [ ] **Step 1:** Failing tests in `split.rs`: P1, P6, P7, P11, P27, Q1, Q19, Q17, S10 über das Dokument; `kept_place` (Verrunden am alten Körper bleibt nach P1 am unteren Stück); `count_changes` (U-Form, Formel für die Ebenenhöhe 10 → 3 → 25 → 10: drei, zwei, Fehler, drei Körper, Bezüge heil); `lost_sketch` (Fehler am Schritt); `split_face_then_join` (Extrusion mit Verbinden daneben, Teilung bleibt); `offset_after_split` („Fläche versetzen“ auf ein Teilstück von Q2 um +5 ändert nur dieses Stück).
 - [ ] **Step 2:** Failing tests in `split_format.rs`: alle vier Schritte schreiben und lesen, Nummer 46; Dokument ohne neue Schritte bytegleich wie vorher; „zu neue“ Dateien stehen auf 47.
@@ -243,7 +242,7 @@ FeatureKind::{SplitBody(SplitBodySpec), SplitFace(SplitFaceSpec), SilhouetteSpli
 
 ### Task 9: Doku und Gesamtprüfung
 
-- [ ] **Step 1:** `docs/funktionen.md`, `CHANGELOG.md`, `offene-punkte.md` (sechs Abweichungen), Vault-Notiz.
+- [ ] **Step 1:** `docs/funktionen.md`, `CHANGELOG.md`, `offene-punkte.md` (sieben Abweichungen), Vault-Notiz.
 - [ ] **Step 2:** Unabhängige Gesamtprüfung des Zweigs mit Review Focus; Funde in einer Runde, je zuerst ein roter Test.
 - [ ] **Step 3:** `tools\pruefung.ps1`, danach `tools\pruefung.ps1 -Linux`; beide GRUEN.
 - [ ] **Step 4:** Handtest nur nach eigenem Go von Dennis. Liste: alle vier Fenster mit Anlegen, Bearbeiten, Rückgängig; Verlängern an und aus; Linienzug; U-Form; Silhouette an Kugel, L-Stufe und gekipptem Zylinder; Behalten; Speichern und Öffnen. Dabei die zwei offenen Korrekturen aus Etappe 2 ansehen (Klick ins Profil, Flimmern).

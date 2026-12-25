@@ -237,8 +237,9 @@ Die Einzelheiten stehen im Plan der jeweiligen Etappe. Festgelegt ist hier:
 
 **Körper teilen**
 - Werkzeuge: Ebene, Körperfläche (auch eine eigene, P19), Skizzenkurve, ganzer Körper (P11, P12). Profil,
-  Körperkante: nein (P18, P29). Die Schnittstelle von Fusion nimmt genau ein Werkzeug; ob das Fenster mehrere
-  nimmt, wird vor dem Bau am Fenster abgelesen.
+  Körperkante: nein (P18, P29). Das Fenster nimmt mehrere Werkzeuge (die Schnittstelle nur eines): zwei
+  parallele Flächen bei z = 8 und z = 15 ergeben 9600, 6000 und 8400. Zwei Flächen, die aneinandergrenzen, lehnt
+  Fusion mit einem Fehler ab; PlanoraCAD teilt dann nacheinander.
 - Eine Skizzenkurve bringt den ganzen verbundenen Linienzug mit (P27) und schneidet senkrecht zur Skizze durch alles.
 - „Verlängern“: Flächen werden zur vollen Trägerfläche (P4, P28), Kurvenenden laufen tangential weiter, auch an
   Bögen (P16). Ohne Verlängern muss das Werkzeug ganz durchgehen, sonst Fehler (P4b, P13b, P16b, P28b).
@@ -272,6 +273,20 @@ Die Einzelheiten stehen im Plan der jeweiligen Etappe. Festgelegt ist hier:
 - Ausschneiden ohne Berührung: kein Fehler, das Ziel bleibt, das Werkzeug ist verbraucht (C1). Bleibt nichts
   übrig oder ist die Schnittmenge leer: Fehler (C3, C1).
 - „Behalten“ lässt alle Werkzeugkörper mit Namen und Kennung stehen (C4b, C8).
+
+**Fenster in Fusion** (abgelesen am 2026-12-25; Reihenfolge wie im Fenster, Vorgabe in Klammern). Im Menü „Ändern“
+stehen sie als Kombinieren, Fläche versetzen, Fläche ersetzen, Fläche teilen, Körper teilen, Silhouette geteilt.
+
+| Fenster | Felder |
+|---|---|
+| Kombinieren | Zielkörper (einer, springt weiter), Werkzeugkörper (mehrere), Vorgang: Verbinden, Ausschneiden, Schnittmenge (Verbinden), Neue Komponente (aus), Werkzeuge beibehalten (aus) |
+| Körper teilen | Zu teilender Körper (mehrere, springt nicht weiter), Teilungswerkzeug(e) (mehrere), Teilungswerkzeug(e) erweitern (an) |
+| Fläche teilen | Zu teilende Flächen, Teilungswerkzeug, Kette auswählen (an), Teilungstyp: Mit Fläche trennen, Entlang eines Vektors, Nächstgelegener Punkt (Mit Fläche trennen), dann je nach Typ Teilungswerkzeug dehnen (an) oder Projektionsrichtung oder nichts |
+| Silhouette geteilt | Ansichtsrichtung, Zielkörper, Vorgang: Nur Flächen teilen, Körper mit Wandung teilen, Volumenkörper teilen (Körper mit Wandung teilen) |
+
+„Kette auswählen“ gilt für das Werkzeug: an wählt ein Klick den ganzen Linienzug, aus nur die eine Linie, die dann
+auch allein verlängert wird. Der Wechsel des Teilungstyps leert keine Auswahl. Die Vorschau beim Körperteilen färbt
+die Stücke verschieden und zeigt die Werkzeugflächen rot. Neue Körper heißen „Name (1)“, „Name (2)“.
 
 **Etappe 4**
 - *Verjüngung* (Name in der deutschen Fusion): Drehung um die Schnittlinie mit der festen Ebene;
