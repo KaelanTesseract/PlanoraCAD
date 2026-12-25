@@ -42,6 +42,10 @@ pub(crate) fn resolve_target(
             let solid = solids[found.body];
             match &solid.faces[found.face].surface {
                 plane @ Surface::Plane { .. } => Target::Surface(plane.clone()),
+                Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
+                    let face = crate::role_label::role_label(&r.role);
+                    return Err(invalid(tr!("hole-error-target-elliptic", face = face)));
+                }
                 other => Target::Patch(other.clone(), Patch::new(solid, found.face, tol)),
             }
         }
@@ -249,7 +253,11 @@ impl Target {
             Surface::Sphere { radius, .. } => {
                 quadratic(1.0, d.dot(r), (r.length() - radius) * (r.length() + radius))
             }
-            Surface::Torus { .. } | Surface::Nurbs(_) => {
+            // Ovale Flächen lehnt [`resolve_target`] schon mit ihrem Namen ab.
+            Surface::Torus { .. }
+            | Surface::EllipticCylinder { .. }
+            | Surface::EllipticCone { .. }
+            | Surface::Nurbs(_) => {
                 return Err(invalid(tr!("hole-error-target-surface")));
             }
         };

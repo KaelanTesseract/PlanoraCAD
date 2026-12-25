@@ -826,7 +826,8 @@ fn the_thread_follows_its_wall_into_later_bodies() {
         panic!("ein Gewinde erwartet");
     };
     assert_eq!((t.feature, t.body), (id, erster(moved)));
-    assert!(t.origin.distance(DVec3::new(130.0, 30.0, 47.0)) < 1e-9);
+    let origin = t.placed.transform_point3(t.origin);
+    assert!(origin.distance(DVec3::new(130.0, 30.0, 47.0)) < 1e-9);
     assert_bereich((t.start, t.end), (0.0, 25.0));
 }
 

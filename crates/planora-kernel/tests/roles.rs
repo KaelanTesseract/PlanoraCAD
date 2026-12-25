@@ -100,6 +100,37 @@ fn shell_count_zaehlt_nicht_leere_schalen() {
     assert_eq!(Solid::new().shell_count(), 0);
 }
 
+/// Der Zusatz kopierter Körper ist nirgends zu sehen, auch nicht bei der Kopie einer Kopie.
+#[test]
+fn role_label_hides_the_copy_suffix() {
+    with_lang(&german(), || {
+        for role in [
+            "Deckel",
+            "Rundung 1",
+            "korpus#3/Wand 2",
+            "Loch 1, Wand 3",
+            "Eigene Marke",
+        ] {
+            let first = copy_role(role, 0, 12);
+            let second = copy_role(&first, 3, 15);
+            assert!(second.starts_with(role));
+            assert_eq!(role_label(&first), role_label(role));
+            assert_eq!(role_label(&second), role_label(role));
+            assert_eq!(copied_from(&second), Some((first.as_str(), 15)));
+            assert_eq!(base_role(&second), role);
+        }
+        // Kein gültiger Zusatz: Die Marke bleibt, wie sie ist.
+        for role in ["a⧉b", "a⧉1", "a⧉1.x", "Deckel"] {
+            assert_eq!(copied_from(role), None);
+            assert_eq!(base_role(role), role);
+        }
+        assert_eq!(
+            copy_role("Deckel", 2, 7),
+            format!("Deckel{COPY_ROLE_MARK}2.7")
+        );
+    });
+}
+
 /// Kennungen der Schale: Vorsilbe, Herkunft und Rolle der Quellfläche.
 #[test]
 fn role_label_schale() {

@@ -5,7 +5,7 @@ use crate::extrude_dialog::{Num, named_number_row};
 use crate::extrude_grip::{ExtrudeGripSpec, ExtrudeGrips, GripMove};
 use crate::face_edit_step::{Editing, FaceStep, FaceWindow};
 use crate::face_picks::FaceList;
-use crate::face_source::{FaceSource, common_source};
+use crate::face_source::{FaceSource, common_source, no_source_reason};
 use crate::msg::Msg;
 use crate::operation_ui;
 use crate::plane_dialog::PlaneClick;
@@ -211,7 +211,7 @@ impl FaceWindow for OffsetFaceForm {
             });
         }
         if self.offset_type == Some(OffsetType::Existing) {
-            return Err(crate::msg!("press-pull-no-existing"));
+            return Err(no_source_reason(state, &self.faces.faces(state)));
         }
         if distance == 0.0 {
             return Err(crate::msg!("kernel-face-op-distance"));

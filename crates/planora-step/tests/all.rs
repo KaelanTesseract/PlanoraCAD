@@ -16,6 +16,8 @@ mod basics;
 mod cone;
 #[path = "curved.rs"]
 mod curved;
+#[path = "elliptic.rs"]
+mod elliptic;
 #[path = "entities.rs"]
 mod entities;
 #[path = "freeform.rs"]

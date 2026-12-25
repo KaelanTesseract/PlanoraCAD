@@ -21,7 +21,7 @@ use crate::plane_dialog::PlaneCommand;
 use crate::point_info::PointCommand;
 use crate::state::AppState;
 use crate::workspace::{DocTab, Workspace};
-use planora_feature::{FeatureId, FeatureKind};
+use planora_feature::{FeatureId, FeatureKind, Motion};
 use planora_i18n::tr;
 use planora_kernel::BoolOp;
 
@@ -176,6 +176,12 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
     {
         return MenuRequest::None;
     }
+    if crate::command_catalog::inserts_step(a)
+        && let Some(why) = ws.active_tab().state.insert_lock()
+    {
+        hint(&mut ws.active_tab_mut().state, &why);
+        return MenuRequest::None;
+    }
     // Das Öffnen der Rückmeldung ist kein Arbeitsschritt (das Menü legt auch keinen ab).
     if a == Action::FeedbackOpen {
         return MenuRequest::Feedback;
@@ -312,7 +318,10 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 return MenuRequest::None;
             }
             // Fehler (offene Skizze nicht schließbar, gesperrte Vorauswahl) stehen in `message`.
-            match ws.active_tab_mut().state.start_create_sketch() {
+            let tab = ws.active_tab_mut();
+            let started = tab.state.start_create_sketch();
+            tab.close_left_edit();
+            match started {
                 // Mit Vorauswahl: die Skizze ist schon da.
                 Ok(Some(_)) => ws.last_command.remember(a),
                 // Wahlmodus: gemerkt, sobald er eine Skizze angelegt hat ([`observe`]).
@@ -414,9 +423,30 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         }
         Action::ImportMesh => timed("Import mesh", || app::open_import(ws)),
         Action::ImportStep => timed("Import STEP", || app::open_step_import(ws)),
-        // Wirkung kommt mit späteren Aufgaben bzw. Teilprojekten (`command_catalog::availability`
-        // meldet „noch nicht“); bis dahin tun sie nichts.
-        Action::MoveCopy => {}
+        // Fenster „Verschieben/Kopieren“ (TP 9); geht es nicht, steht der Grund als Hinweis da.
+        Action::MoveCopy => match crate::command_catalog::availability(ws, a) {
+            Ok(()) => {
+                app::open_move(ws);
+                track(ws, a);
+            }
+            Err(why) => hint(&mut ws.active_tab_mut().state, &why),
+        },
+        // Fenster „Ausrichten“ (TP 9), ebenso.
+        Action::Align => match crate::command_catalog::availability(ws, a) {
+            Ok(()) => {
+                app::open_align(ws);
+                track(ws, a);
+            }
+            Err(why) => hint(&mut ws.active_tab_mut().state, &why),
+        },
+        // Fenster „Maßstab“ (TP 9), ebenso.
+        Action::Scale => match crate::command_catalog::availability(ws, a) {
+            Ok(()) => {
+                app::open_scale(ws);
+                track(ws, a);
+            }
+            Err(why) => hint(&mut ws.active_tab_mut().state, &why),
+        },
         // Suchen (Spec §8): Ansicht, Browser oder Zeitleiste, ohne Rückgängig-Schritt; gesperrt
         // (`command_catalog::availability`) ohne Wirkung.
         Action::FindInBrowser | Action::FindInWindow | Action::FindInTimeline => {
@@ -577,6 +607,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 state.toggle_selectable_items(&bodies, &features);
             }
         }
+        Action::BodyCopy | Action::BodyPaste | Action::RemoveBody => body_action(ws, a),
         Action::DeleteSelection => {
             let state = &mut ws.active_tab_mut().state;
             // In der offenen Skizze (Markierungsmenü, TP 8 E3): löscht die gewählten Kurven und
@@ -977,6 +1008,28 @@ fn toggle_visibility(state: &mut AppState) {
     }
 }
 
+/// Körper kopieren, einfügen oder entfernen (TP 9); geht es nicht, steht der Grund als Hinweis da.
+fn body_action(ws: &mut Workspace, a: Action) {
+    let ready = crate::command_catalog::availability(ws, a);
+    let state = &mut ws.active_tab_mut().state;
+    if let Err(why) = ready {
+        hint(state, &why);
+        return;
+    }
+    state.message = None;
+    // Einen Fehler zeigt die Statuszeile (`message`).
+    match a {
+        Action::BodyCopy => {
+            state.copy_bodies();
+        }
+        Action::BodyPaste => app::paste_bodies(ws),
+        _ => {
+            let _ = state.remove_bodies();
+            ws.active_tab_mut().close_left_edit();
+        }
+    }
+}
+
 /// „Löschen“ wie im Kontextmenü ([`crate::browser::request_delete`]): die gewählte Analyse, der
 /// gewählte Schritt (Baum, Verlaufsleiste), sonst der gewählte Körper (sein Ursprung, wie die Körperzeile im
 /// Baum). Zurückgesetzte Körper sind nicht gesperrt.
@@ -1000,19 +1053,14 @@ fn delete_selection(state: &mut AppState) {
     // P1-10: Eine Mehrfachauswahl von Körpern (Strg-Klick, auch Netzkörper und im Browser
     // gewählte ausgeblendete Körper) löscht alle ihre Ursprünge, mit einer gemeinsamen
     // Rückfrage und einem Rückgängig-Schritt.
-    let bodies = state.body_selection();
+    let bodies: Vec<_> = state
+        .body_selection()
+        .into_iter()
+        .filter_map(|j| state.bodies.get(j))
+        .map(|b| b.source)
+        .collect();
     if bodies.len() > 1 {
-        let mut ids: Vec<FeatureId> = Vec::new();
-        for b in bodies {
-            let Some(body) = state.bodies.get(b) else {
-                continue;
-            };
-            let id = state.document.naming_origin(body.source).feature;
-            if !ids.contains(&id) {
-                ids.push(id);
-            }
-        }
-        crate::browser::request_delete_many(state, &ids);
+        crate::browser::request_delete_bodies(state, &bodies);
         return;
     }
     // Zeitleiste (Spec §4.9): Entf löscht die ganze Auswahl, mit einer gemeinsamen Rückfrage.
@@ -1021,15 +1069,16 @@ fn delete_selection(state: &mut AppState) {
         crate::browser::request_delete_many(state, &picked);
         return;
     }
-    let target = state
+    let step = state
         .selected_feature
-        .filter(|id| state.document.feature(*id).is_some())
-        .or_else(|| {
-            let b = state.bodies.get(state.chosen_body()?)?;
-            Some(state.document.naming_origin(b.source).feature)
-        });
-    match target {
-        Some(id) => crate::browser::request_delete(state, id),
+        .filter(|id| state.document.feature(*id).is_some());
+    if let Some(id) = step {
+        crate::browser::request_delete(state, id);
+        return;
+    }
+    let body = state.chosen_body().and_then(|j| state.bodies.get(j));
+    match body.map(|b| b.source) {
+        Some(r) => crate::browser::request_delete_bodies(state, &[r]),
         None => hint(state, &need_selection()),
     }
 }
@@ -1073,6 +1122,18 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
             .ucs_dialog
             .as_ref()
             .is_some_and(|d| d.editing().is_none()),
+        Action::Align => {
+            let dialog = tab.state.align_dialog.as_ref();
+            dialog.is_some_and(|d| d.editing().is_none())
+        }
+        Action::Scale => {
+            let dialog = tab.state.scale_dialog.as_ref();
+            dialog.is_some_and(|d| d.editing().is_none())
+        }
+        Action::MoveCopy => {
+            let dialog = tab.state.move_dialog.as_ref();
+            dialog.is_some_and(|d| d.editing().is_none())
+        }
         Action::CreateSketch => matches!(
             tab.state.pending_pick,
             Some(crate::state::PendingPick::NewSketch)
@@ -1155,6 +1216,13 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
         Action::CreateSphere => matches!(kind, FeatureKind::Sphere { .. }),
         Action::CreateCone => matches!(kind, FeatureKind::Cone { .. }),
         Action::Ucs => matches!(kind, FeatureKind::Ucs(_)),
+        Action::MoveCopy => match kind {
+            FeatureKind::MoveBodies(m) => !matches!(m.motion, Motion::Align { .. }),
+            kind => matches!(kind, FeatureKind::CopyBodies(_)),
+        },
+        Action::Align => matches!(kind, FeatureKind::MoveBodies(m)
+            if matches!(m.motion, Motion::Align { .. })),
+        Action::Scale => matches!(kind, FeatureKind::ScaleBodies(_)),
         Action::CreateSketch => matches!(kind, FeatureKind::Sketch(_)),
         _ => false,
     }

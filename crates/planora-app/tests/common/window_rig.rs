@@ -120,6 +120,19 @@ impl Rig {
     }
 
     pub fn frame(&mut self, events: Vec<Event>) -> Vec<Seen> {
+        let mut seen = Vec::new();
+        for s in &self.draw(events) {
+            walk(s, &mut seen);
+        }
+        seen
+    }
+
+    /// Alles, was das nächste Bild ohne Eingaben zeichnet.
+    pub fn shapes(&mut self) -> Vec<egui::epaint::Shape> {
+        self.draw(vec![])
+    }
+
+    fn draw(&mut self, events: Vec<Event>) -> Vec<egui::epaint::Shape> {
         self.time += 1.0 / 60.0;
         let raw = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
@@ -130,16 +143,13 @@ impl Rig {
         let mut f = eframe::Frame::_new_kittest();
         let app = &mut self.app;
         let out = self.ctx.run_ui(raw, |ui| app.ui(ui, &mut f));
-        let mut seen = Vec::new();
-        for c in &out.shapes {
-            walk(&c.shape, &mut seen);
-        }
+        let shapes = out.shapes.iter().map(|c| c.shape.clone()).collect();
         self.repaint = out
             .viewport_output
             .get(&egui::ViewportId::ROOT)
             .map_or(std::time::Duration::MAX, |v| v.repaint_delay);
         out.drop_without_applying_deltas();
-        seen
+        shapes
     }
 
     pub fn settle(&mut self) -> Vec<Seen> {

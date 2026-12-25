@@ -549,10 +549,8 @@ pub fn tangent_axis(def: &PlaneDef, solids: &[&Solid], tol: &Tolerance) -> Optio
     };
     let found = resolve_face(solids, face, tol).ok()?;
     match &solids[found.body].faces[found.face].surface {
-        Surface::Cylinder { frame, .. }
-        | Surface::Cone { frame, .. }
-        | Surface::Sphere { frame, .. } => Some((frame.origin, frame.z)),
-        _ => None,
+        Surface::Sphere { frame, .. } => Some((frame.origin, frame.z)),
+        s => s.axis_frame().map(|frame| (frame.origin, frame.z)),
     }
 }
 
@@ -981,6 +979,37 @@ fn three_point_frame(p: [DVec3; 3], tol: &Tolerance) -> Result<Frame, FeatureErr
     })
 }
 
+/// Winkel `u`, der von `u0` aus um die Bogenlänge `length` auf der Ellipse mit den Halbachsen
+/// `rho` und `ratio·rho` weiter liegt; ganze Umläufe zählen nicht.
+fn arc_angle(u0: f64, length: f64, rho: f64, ratio: f64) -> f64 {
+    const PANELS: usize = 4000;
+    let speed = |u: f64| u.sin().hypot(ratio * u.cos());
+    // Bogenlänge (große Halbachse 1) von `u` bis `u + h` nach Simpson.
+    let arc = |u: f64, h: f64| h * (speed(u) + 4.0 * speed(u + 0.5 * h) + speed(u + h)) / 6.0;
+    let step = std::f64::consts::TAU / PANELS as f64;
+    let whole: f64 = (0..PANELS).map(|i| arc(i as f64 * step, step)).sum();
+    let mut rest = (length / rho).rem_euclid(whole);
+    let mut u = u0;
+    for _ in 0..PANELS {
+        let part = arc(u, step);
+        if part > rest {
+            break;
+        }
+        rest -= part;
+        u += step;
+    }
+    let (mut lo, mut hi) = (0.0, step);
+    for _ in 0..50 {
+        let mid = 0.5 * (lo + hi);
+        if arc(u, mid) < rest {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    u + 0.5 * (lo + hi)
+}
+
 /// Tangentialebene an Zylinder, Kegel oder Kugel: Die Richtung `base_normal` (bei Zylinder und
 /// Kegel senkrecht zur Achse gestellt) wird um `angle_deg` um die Achse der Fläche gedreht; wo
 /// sie die Fläche trifft, berührt die Ebene. Normale = Flächennormale dort; x-Achse entlang der
@@ -1023,6 +1052,16 @@ fn tangent_frame(
             let r = radial_of(frame)?;
             let n = (r - frame.z * *slope).normalize();
             (frame.origin + r * *radius, n, along(n, frame.z))
+        }
+        // Elliptisch: `r` ist wie bei den runden Flächen die Richtung der Normalen quer zur Achse;
+        // der Berührpunkt liegt dort, wo die Ellipse diese Normale hat.
+        s if s.is_elliptic() => {
+            let frame = s.frame();
+            let r = radial_of(frame)?;
+            let ratio = s.axis_ratio();
+            let u = (ratio * r.dot(frame.y)).atan2(r.dot(frame.x));
+            let n = s.normal(u, 0.0);
+            (s.point(u, 0.0), n, along(n, frame.z))
         }
         Surface::Sphere { frame, radius } => {
             let n = rotate(frame, base_normal.normalize());
@@ -1097,6 +1136,8 @@ fn perp_flat_base(
 /// 6.1). Die Stelle ist der Flächenpunkt nächst `at`, ohne Bezug die Mitte des
 /// Parameterbereichs. U: Axialschnitt durch die Stelle, `distance` als Bogenlänge um die Achse;
 /// V: Querschnitt, `distance` entlang der Achse. Mit Bezugspunkt zählt `distance` nicht.
+/// Elliptische Flächen genauso, U steht dort auf der Fläche senkrecht (die Ebene durch die Stelle,
+/// die Achsrichtung und die Normale); sie geht nur an den Enden der Halbachsen durch die Achse.
 fn perp_curved_frame(
     solid: &Solid,
     face: planora_kernel::Id<planora_kernel::Face>,
@@ -1112,6 +1153,13 @@ fn perp_curved_frame(
             frame,
             radius,
             slope,
+        } => (frame, *radius, *slope),
+        Surface::EllipticCylinder { frame, major, .. } => (frame, *major, 0.0),
+        Surface::EllipticCone {
+            frame,
+            radius,
+            slope,
+            ..
         } => (frame, *radius, *slope),
         _ => {
             return Err(FeatureError::InvalidInput(tr!(
@@ -1129,17 +1177,24 @@ fn perp_curved_frame(
             (u, v, distance)
         }
     };
-    let radial = |u: f64| frame.x * u.cos() + frame.y * u.sin();
+    let ratio = surface.axis_ratio();
+    // Richtung der Flächennormalen quer zur Achse.
+    let radial = |u: f64| {
+        let r = frame.x * u.cos() + frame.y * (u.sin() / ratio);
+        if ratio == 1.0 { r } else { r.normalize() }
+    };
     // Außen: die natürliche Normale zeigt nach außen, wenn die Fläche gleichsinnig ist.
     let side = if f.same_sense { 1.0 } else { -1.0 };
     let axis = frame.z;
     Ok(match direction {
         UvDirection::U => {
             let rho = radius + slope * v;
-            let u = if rho.abs() > 1e-12 {
+            let u = if rho.abs() <= 1e-12 {
+                u
+            } else if ratio == 1.0 {
                 u + distance / rho
             } else {
-                u
+                arc_angle(u, distance, rho, ratio)
             };
             let x = surface.normal(u, v) * side;
             let z = axis.cross(radial(u) * side);

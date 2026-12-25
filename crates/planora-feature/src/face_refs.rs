@@ -8,9 +8,11 @@
 //! verloren markiert (Rolle mit [`DROPPED_PREFIX`]) und das spätere Feature meldet einen Fehler
 //! (Spec: nie still eine andere Fläche). Rückgängig stellt den alten Bezug über das Bild her.
 
+use crate::align::AlignRef;
 use crate::axes::{AxisDef, AxisEdgeRef};
 use crate::hole::{HoleExtent, HolePlacement, HolePoint, HoleTarget};
 use crate::model::{CopySource, Document, FeatureId, FeatureKind, IncludeRef, VertexRef};
+use crate::placement::{LineRef, Motion};
 use crate::planes::{AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PointRef};
 use crate::points::{CenterRef, PointDef};
 use crate::refs::{EdgeRef, FaceRef, resolve_face};
@@ -64,6 +66,32 @@ fn point(p: &mut PointRef, out: &mut dyn FnMut(&mut FaceRef)) {
 fn base(b: &mut PlaneBase, out: &mut dyn FnMut(&mut FaceRef)) {
     if let PlaneBase::Face(r) = b {
         out(r);
+    }
+}
+
+fn snap(s: &mut SnapRef, out: &mut dyn FnMut(&mut FaceRef)) {
+    match s {
+        SnapRef::Point(p) => point(p, out),
+        SnapRef::Curve {
+            curve: AxisEdgeRef::Body(e),
+            ..
+        } => edge(e, out),
+        SnapRef::Curve { .. } | SnapRef::Profile { .. } => {}
+        SnapRef::Face { face, at } => {
+            out(face);
+            if let FaceAt::OnEdge { edge: e, .. } = at {
+                edge(e, out);
+            }
+        }
+    }
+}
+
+fn direction(d: &mut DirRef, out: &mut dyn FnMut(&mut FaceRef)) {
+    match d {
+        DirRef::Axis(AxisRef::Edge(e)) => edge(e, out),
+        DirRef::Axis(_) => {}
+        DirRef::Plane(b) => base(b, out),
+        DirRef::Revolved(f) => out(f),
     }
 }
 
@@ -279,29 +307,36 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
             }
         },
         FeatureKind::Ucs(u) => {
-            match &mut u.snap {
-                SnapRef::Point(p) => point(p, out),
-                SnapRef::Curve {
-                    curve: AxisEdgeRef::Body(e),
-                    ..
-                } => edge(e, out),
-                SnapRef::Curve { .. } | SnapRef::Profile { .. } => {}
-                SnapRef::Face { face, at } => {
-                    out(face);
-                    if let FaceAt::OnEdge { edge: e, .. } = at {
-                        edge(e, out);
+            snap(&mut u.snap, out);
+            for dir in [&mut u.z_axis, &mut u.x_axis].into_iter().flatten() {
+                direction(dir, out);
+            }
+        }
+        FeatureKind::MoveBodies(m) => match &mut m.motion {
+            Motion::Free { .. } | Motion::Translate { .. } => {}
+            Motion::Along { dir, .. } => direction(dir, out),
+            Motion::Rotate { axis, .. } => match axis {
+                LineRef::Axis(AxisRef::Edge(e)) => edge(e, out),
+                LineRef::Axis(_) => {}
+                LineRef::Revolved(f) => out(f),
+            },
+            Motion::PointToPoint { from, to } => {
+                snap(from, out);
+                snap(to, out);
+            }
+            Motion::PointToPosition { point, .. } => snap(point, out),
+            Motion::Align { from, to, .. } => {
+                for r in [from, to] {
+                    match r {
+                        AlignRef::Point(p) => point(p, out),
+                        AlignRef::Edge(e) => edge(e, out),
+                        AlignRef::Face(f) => out(f),
+                        AlignRef::Snap(s) => snap(s, out),
                     }
                 }
             }
-            for dir in [&mut u.z_axis, &mut u.x_axis].into_iter().flatten() {
-                match dir {
-                    DirRef::Axis(AxisRef::Edge(e)) => edge(e, out),
-                    DirRef::Axis(_) => {}
-                    DirRef::Plane(b) => base(b, out),
-                    DirRef::Revolved(f) => out(f),
-                }
-            }
-        }
+        },
+        FeatureKind::ScaleBodies(s) => point(&mut s.point, out),
         FeatureKind::Canvas(c) => {
             if let crate::canvas::CanvasBase::Face(r) = &mut c.base {
                 out(r);
@@ -383,7 +418,7 @@ impl Document {
         let refers = |k: &FeatureKind| {
             let mut k = k.clone();
             let mut hit = false;
-            for_each_face_ref(&mut k, &mut |r| hit |= r.origin == id.0);
+            for_each_face_ref(&mut k, &mut |r| hit |= self.original_on(r, id).is_some());
             hit
         };
         if !self.features.iter().skip(idx + 1).any(|g| refers(&g.kind)) {
@@ -406,13 +441,17 @@ impl Document {
             for_each_face_ref(&mut kind, &mut |r| {
                 let this = n;
                 n += 1;
-                if r.origin != id.0 || strip_dropped(&r.role).1 {
+                if strip_dropped(&r.role).1 {
                     return;
                 }
-                let Ok(before) = resolve_face(&old_refs, r, &tol) else {
+                // Auch die Fläche einer Kopie kommt aus dem Werkzeugkörper ihres Originals.
+                let Some(r) = self.original_on(r, id) else {
                     return;
                 };
-                let kept = resolve_face(&new_refs, r, &tol).is_ok_and(|after| {
+                let Ok(before) = resolve_face(&old_refs, &r, &tol) else {
+                    return;
+                };
+                let kept = resolve_face(&new_refs, &r, &tol).is_ok_and(|after| {
                     same_tool(old_refs[before.body], new_refs[after.body], tol.linear)
                 });
                 if !kept {
@@ -438,6 +477,8 @@ mod tests {
     use crate::extrude_options::Participants;
     use crate::hole::{HoleEdge, HoleFeature, HoleTap};
     use crate::hole_profile::HoleShape;
+    use crate::model::BodyRef;
+    use crate::placement::BodyMove;
     use planora_math::DVec3;
 
     fn face(role: &str) -> FaceRef {
@@ -445,6 +486,49 @@ mod tests {
             origin: 1,
             role: role.into(),
             hint: DVec3::ZERO,
+        }
+    }
+
+    fn face_of(origin: u64) -> FaceRef {
+        FaceRef {
+            origin,
+            ..face("seite")
+        }
+    }
+
+    /// „Drehen“ nennt Flächen über die Kante (beide Nachbarn) und über die Achse eines Mantels;
+    /// beide Bezüge werden gefunden und lassen sich umschreiben.
+    #[test]
+    fn a_rotation_names_the_faces_of_its_axis() {
+        let edge = EdgeRef {
+            a: face_of(1),
+            b: face_of(2),
+            hint: DVec3::ZERO,
+        };
+        let cases = [
+            (LineRef::Axis(AxisRef::Edge(edge)), vec![1, 2]),
+            (LineRef::Revolved(face_of(3)), vec![3]),
+            (
+                LineRef::Axis(AxisRef::Standard(crate::planes::StdAxis::X)),
+                vec![],
+            ),
+        ];
+        for (axis, want) in cases {
+            let body = BodyRef {
+                feature: FeatureId(9),
+                index: 0,
+            };
+            let mut kind = FeatureKind::MoveBodies(BodyMove {
+                bodies: vec![body],
+                motion: Motion::Rotate {
+                    axis,
+                    angle_deg: 30.0,
+                },
+            });
+            for_each_face_ref(&mut kind, &mut |r| r.origin += 10);
+            let mut seen = Vec::new();
+            for_each_face_ref(&mut kind, &mut |r| seen.push(r.origin - 10));
+            assert_eq!(seen, want);
         }
     }
 

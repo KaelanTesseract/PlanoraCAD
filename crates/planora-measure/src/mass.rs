@@ -26,16 +26,20 @@
 //! jedem ersten Moment unter ihrem Anteil von `tol/10 · V · Diagonale` (Schwerpunkt auf
 //! `tol/10 · Diagonale` genau); schafft
 //! eine Fläche das bis zur letzten Stufe nicht, oder stößt eine Dreiecksverfeinerung bzw. ein
-//! Kurvenintegral ohne Ziel an ihre Grenze, ist `reached` falsch (Wert trotzdem gezeigt).
+//! Kurvenintegral ohne Ziel an ihre Grenze, ist `reached` falsch (Wert trotzdem gezeigt). Dasselbe
+//! gilt für einen Rahmen, der sich nicht auf 1e-7 mm nachweisen lässt ([`crate::freeform_extent`]).
 
 use crate::coarse::bounds;
 use crate::element::Cancel;
+use crate::freeform_extent::{Extent, freeform_extent};
 use crate::region::triangulate_with;
+use crate::rings::align_holes;
+use crate::trim::{Side, Trim};
 use crate::values::{
     KnotLines, MAX_PANELS, chord_increment_n, loop_samples, pieces, rule, sample_count, simplify,
     triangle_integral, triangle_rule,
 };
-use planora_kernel::boolean::{FaceGeom, Seg, face_geom, points_to_uv_indexed, winding};
+use planora_kernel::boolean::{FaceGeom, Seg, face_geom, points_to_uv_indexed};
 use planora_kernel::{Curve, Edge, NurbsSurfaceData, Solid, Surface};
 use planora_math::{DMat3, DVec2, DVec3, PI};
 use rayon::prelude::*;
@@ -79,7 +83,8 @@ pub struct BodyMass {
     pub inertia_cm: DMat3,
     /// Achsparalleler Begrenzungsrahmen `(min, max)` aus Ecken, Kanten- und Flächenextremen.
     pub bbox: (DVec3, DVec3),
-    /// Die Zielgenauigkeit wurde auf allen Flächen erreicht (sonst „nicht erreicht“).
+    /// Die Zielgenauigkeit wurde auf allen Flächen erreicht und der Rahmen ist gesichert (sonst
+    /// „nicht erreicht“).
     pub reached: bool,
 }
 
@@ -192,7 +197,7 @@ pub fn mass_properties(solid: &Solid, tol: f64, cancel: Cancel) -> Result<BodyMa
         .filter(|g| !matches!(g.surface, Surface::Plane { .. }))
         .count();
     let parallel = curved >= PARALLEL_MIN_CURVED;
-    let bbox = bounding_box(solid, &geoms, parallel, cancel)?;
+    let (bbox, bbox_secured) = bounding_box(solid, &geoms, parallel, cancel)?;
     if !(bbox.0.is_finite() && bbox.1.is_finite()) {
         return Err(MassError::NotMeasurable);
     }
@@ -241,7 +246,7 @@ pub fn mass_properties(solid: &Solid, tol: f64, cancel: Cancel) -> Result<BodyMa
         ctx.limit.set(planar_limit);
         run = integrate_body(&geoms, &planes, &ctx, tol, cancel)?;
     }
-    let reached = run.reached && !ctx.limit.get();
+    let reached = run.reached && !ctx.limit.get() && bbox_secured;
     let (total, area) = (run.total, run.area);
     let volume = total[VOL];
     let c = DVec3::new(total[MOM], total[MOM + 1], total[MOM + 2]) / volume;
@@ -565,6 +570,15 @@ fn point_normal(surface: &Surface, u: f64, v: f64) -> (DVec3, DVec3) {
         let (s, c) = u.sin_cos();
         (f.x * c + f.y * s, f.y * c - f.x * s)
     };
+    // Große Halbachse `rho` an der Höhe `v`, ihre Steigung, Verhältnis der Halbachsen.
+    let elliptic = |f: &planora_math::Frame, rho: f64, slope: f64, ratio: f64| {
+        let (s, c) = u.sin_cos();
+        let (rad, drad) = (f.x * c + f.y * (ratio * s), f.y * (ratio * c) - f.x * s);
+        (
+            f.origin + rad * rho + f.z * v,
+            (drad * rho).cross(rad * slope + f.z),
+        )
+    };
     match surface {
         Surface::Plane { frame } => (
             frame.origin + frame.x * u + frame.y * v,
@@ -610,6 +624,17 @@ fn point_normal(surface: &Surface, u: f64, v: f64) -> (DVec3, DVec3) {
                 (drad * rho).cross((frame.z * cv - rad * sv) * *minor),
             )
         }
+        Surface::EllipticCylinder {
+            frame,
+            major,
+            minor,
+        } => elliptic(frame, *major, 0.0, minor / major),
+        Surface::EllipticCone {
+            frame,
+            radius,
+            slope,
+            ratio,
+        } => elliptic(frame, radius + slope * v, *slope, *ratio),
         Surface::Nurbs(d) => {
             let (u, v) = d.wrap(u, v);
             let s = d.surface().derivs(u, v, 1);
@@ -840,6 +865,7 @@ impl<'a> CurvedFace<'a> {
             self.geom.surface,
             Surface::Sphere { .. } | Surface::Torus { .. }
         );
+        let elliptic = self.geom.surface.is_elliptic();
         let (Ok(r16), Ok(r8)) = (rule(16), rule(8)) else {
             return [f64::NAN; N];
         };
@@ -881,19 +907,25 @@ impl<'a> CurvedFace<'a> {
                 } else {
                     du.abs()
                 };
-                let panels = (span / FRAC_PI_2).ceil().max(1.0) as usize;
+                let cuts = if elliptic {
+                    crate::elliptic::cuts(&self.geom.surface, a.x, b.x)
+                } else {
+                    let n = (span / FRAC_PI_2).ceil().max(1.0) as usize;
+                    (0..=n).map(|i| i as f64 / n as f64).collect()
+                };
                 let mut edge = [0.0; N];
-                for p in 0..panels {
+                for c in cuts.windows(2) {
+                    let len = c[1] - c[0];
                     for (x, w) in r16.x.iter().zip(&r16.w) {
-                        let t = (p as f64 + x) / panels as f64;
+                        let t = c[0] + len * x;
                         let y = h(a.x + du * t, a.y + (b.y - a.y) * t);
                         for k in 0..N {
-                            edge[k] += w * y[k];
+                            edge[k] += w * len * y[k];
                         }
                     }
                 }
                 for k in 0..N {
-                    total[k] -= edge[k] * du / panels as f64;
+                    total[k] -= edge[k] * du;
                 }
             }
         }
@@ -906,11 +938,14 @@ impl<'a> CurvedFace<'a> {
         let Some((_, lines)) = &self.nurbs else {
             return [f64::NAN; N];
         };
-        let base: Vec<Vec<DVec2>> = self
+        let mut base: Vec<Vec<DVec2>> = self
             .uv_loops(0)
             .into_iter()
             .map(|l| l.into_iter().map(|(p, _)| p).collect())
             .collect();
+        if !align_holes(&self.geom.surface, &mut base) {
+            return [f64::NAN; N];
+        }
         let shoelace = |ring: &[DVec2]| -> f64 {
             let n = ring.len();
             (0..n)
@@ -1058,13 +1093,14 @@ impl Romberg {
 // Begrenzungsrahmen
 // ---------------------------------------------------------------------------------------------
 
-/// Genauer Rahmen: Ecken, Extremstellen der Kanten je Achse und innere Extremstellen der Flächen.
+/// Genauer Rahmen: Ecken, Extremstellen der Kanten je Achse und innere Extremstellen der Flächen;
+/// `false`, wenn ein Wert nur eine Näherung ist.
 fn bounding_box(
     solid: &Solid,
     geoms: &[FaceGeom],
     parallel: bool,
     cancel: Cancel,
-) -> Result<(DVec3, DVec3), MassError> {
+) -> Result<((DVec3, DVec3), bool), MassError> {
     let mut pts: Vec<DVec3> = solid.vertices.iter().map(|(_, v)| v.point).collect();
     // Kanten und Flächen ggf. parallel (Minimum und Maximum hängen nicht an der Reihenfolge).
     let edges: Vec<&Edge> = solid.edges.iter().map(|(_, e)| e).collect();
@@ -1078,18 +1114,22 @@ fn bounding_box(
         pts
     });
     pts.extend(edge_points.into_iter().flatten());
+    let known = bounds(pts.iter().copied());
+    let mut secured = true;
     for chunk in geoms.chunks(batch()) {
         if cancel() {
             return Err(MassError::Cancelled);
         }
-        let points: Vec<Vec<DVec3>> = map_items(chunk, parallel, face_extrema);
-        pts.extend(points.into_iter().flatten());
+        for e in map_items(chunk, parallel, |g| face_extent(g, known)) {
+            pts.extend(e.points);
+            secured &= e.secured;
+        }
     }
     let (lo, hi) = bounds(pts.into_iter());
     if lo.x > hi.x {
         return Err(MassError::NotSolid);
     }
-    Ok((lo, hi))
+    Ok(((lo, hi), secured))
 }
 
 /// Parameter in `[lo, hi]`, an denen die Koordinate `axis` der Kurve extrem ist.
@@ -1180,140 +1220,48 @@ fn bisect(g: &dyn Fn(f64) -> f64, mut a: f64, mut b: f64, mut ga: f64) -> f64 {
 }
 
 /// Innere Extremstellen der Fläche (Normale parallel zu einer Achse) und Polpunkte, soweit sie
-/// im beschnittenen Gebiet liegen. Zylinder und Kegel haben keine eigenen: Ihre Extreme liegen auf
-/// Mantellinien und damit am Rand.
-fn face_extrema(g: &FaceGeom) -> Vec<DVec3> {
-    let freeform = matches!(g.surface, Surface::Nurbs(_));
-    let polys: Vec<Vec<(DVec2, Option<usize>)>> = g
-        .loops
-        .iter()
-        .map(|lp| {
-            let pts = loop_samples(lp, 0, freeform);
-            points_to_uv_indexed(&g.surface, g.same_sense, &pts)
-        })
-        .collect();
-    let mut out: Vec<DVec3> = polys
-        .iter()
-        .flatten()
-        .filter(|(_, i)| i.is_none())
-        .map(|(p, _)| g.surface.point(p.x, p.y))
-        .collect();
-    let rings: Vec<Vec<DVec2>> = polys
-        .iter()
-        .map(|l| l.iter().map(|(p, _)| *p).collect())
-        .collect();
-    let inside = |u: f64, v: f64| inside_domain(&g.surface, &rings, DVec2::new(u, v));
-    match &g.surface {
-        Surface::Sphere { frame, .. } | Surface::Torus { frame, .. } => {
-            // Normale radial(u)·cos v + z·sin v = ±eᵢ
-            for axis in 0..3 {
-                let e = DVec3::AXES[axis];
-                let (ex, ey, ez) = (e.dot(frame.x), e.dot(frame.y), e.dot(frame.z));
-                let us = ey.atan2(ex);
-                let vs = ez.atan2(ex.hypot(ey));
-                let mut cands = vec![(us, vs), (us + PI, -vs)];
-                if matches!(g.surface, Surface::Torus { .. }) {
-                    cands.push((us, vs + PI));
-                    cands.push((us + PI, PI - vs));
-                }
-                for (u, v) in cands {
-                    if inside(u, v) {
-                        out.push(g.surface.point(u, v));
-                    }
-                }
-            }
-        }
-        Surface::Nurbs(d) => out.extend(freeform_extrema(d, &rings, &inside)),
-        _ => {}
-    }
-    out
-}
-
-/// Liegt `q` (bis auf Perioden) im Gebiet der Randpolygone?
-fn inside_domain(surface: &Surface, rings: &[Vec<DVec2>], q: DVec2) -> bool {
-    let pu = surface.u_period();
-    let pv = surface.v_period();
-    let shifts = |p: Option<f64>| -> Vec<f64> {
-        match p {
-            Some(p) => (-3..=3).map(|k| k as f64 * p).collect(),
-            None => vec![0.0],
-        }
+/// sicher im beschnittenen Gebiet liegen und über den Rahmen `known` der Kanten hinausragen.
+/// Zylinder und Kegel haben keine eigenen: Ihre Extreme liegen auf Mantellinien und damit am Rand.
+fn face_extent(g: &FaceGeom, known: (DVec3, DVec3)) -> Extent {
+    let mut out = Extent {
+        points: Vec::new(),
+        secured: true,
     };
-    for su in shifts(pu) {
-        for sv in shifts(pv) {
-            let p = q + DVec2::new(su, sv);
-            let w: i32 = rings
-                .iter()
-                .filter(|r| r.len() >= 3)
-                .map(|r| winding(r, p))
-                .sum();
-            if w != 0 {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// Extremstellen einer Freiformfläche: Raster über das Gebiet, von den besten Rasterpunkten je
-/// Achse und Richtung Newton auf `∇(±pᵢ) = 0`.
-fn freeform_extrema(
-    d: &NurbsSurfaceData,
-    rings: &[Vec<DVec2>],
-    inside: &dyn Fn(f64, f64) -> bool,
-) -> Vec<DVec3> {
-    let (lo, hi) = rings.iter().flatten().fold(
-        (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)),
-        |(l, h), p| (l.min(*p), h.max(*p)),
-    );
-    if lo.x >= hi.x || lo.y >= hi.y || !(lo.is_finite() && hi.is_finite()) {
-        return Vec::new();
-    }
-    let grid = 24;
-    let mut pts: Vec<(DVec2, DVec3)> = Vec::new();
-    for i in 0..=grid {
-        for j in 0..=grid {
-            let q = lo + (hi - lo) * DVec2::new(i as f64, j as f64) / grid as f64;
-            if inside(q.x, q.y) {
-                pts.push((q, d.point(q.x, q.y)));
-            }
-        }
-    }
-    let mut out: Vec<DVec3> = Vec::new();
+    let frame = match &g.surface {
+        Surface::Sphere { frame, .. } | Surface::Torus { frame, .. } => frame,
+        Surface::Nurbs(d) => return freeform_extent(g, d, known),
+        _ => return out,
+    };
+    let beyond = |p: DVec3| (known.0 - p).max(p - known.1).max_element();
+    // Normale radial(u)·cos v + z·sin v = ±eᵢ
+    let mut cands: Vec<DVec2> = Vec::new();
     for axis in 0..3 {
-        for sign in [1.0, -1.0] {
-            let Some(&(start, p0)) = pts
-                .iter()
-                .max_by(|a, b| (sign * a.1[axis]).total_cmp(&(sign * b.1[axis])))
-            else {
-                continue;
-            };
-            out.push(p0);
-            let mut q = start;
-            for _ in 0..30 {
-                let (u, v) = d.wrap(q.x, q.y);
-                let s = d.surface().derivs(u, v, 2);
-                let gu = sign * s[1][0][axis];
-                let gv = sign * s[0][1][axis];
-                let (huu, huv, hvv) = (
-                    sign * s[2][0][axis],
-                    sign * s[1][1][axis],
-                    sign * s[0][2][axis],
-                );
-                let det = huu * hvv - huv * huv;
-                // Nur bei einem echten Maximum (negativ definit) weiter
-                if det <= 0.0 || huu >= 0.0 || !det.is_finite() {
-                    break;
-                }
-                let step = DVec2::new(-(hvv * gu - huv * gv) / det, -(huu * gv - huv * gu) / det);
-                q += step;
-                if !step.is_finite() || step.length() <= 1e-15 * (1.0 + q.length()) {
-                    break;
-                }
-            }
-            if q.is_finite() && inside(q.x, q.y) {
-                out.push(d.point(q.x, q.y));
-            }
+        let e = DVec3::AXES[axis];
+        let (ex, ey, ez) = (e.dot(frame.x), e.dot(frame.y), e.dot(frame.z));
+        let us = ey.atan2(ex);
+        let vs = ez.atan2(ex.hypot(ey));
+        cands.extend([DVec2::new(us, vs), DVec2::new(us + PI, -vs)]);
+        if matches!(g.surface, Surface::Torus { .. }) {
+            cands.extend([DVec2::new(us, vs + PI), DVec2::new(us + PI, PI - vs)]);
+        }
+    }
+    let point = |q: DVec2| g.surface.point(q.x, q.y);
+    cands.retain(|q| beyond(point(*q)) > 0.0);
+    let poles = g.surface.pole_vs();
+    if cands.is_empty() && !poles.iter().any(|v| beyond(g.surface.point(0.0, *v)) > 0.0) {
+        return out;
+    }
+    let turn = DVec2::splat(2.0 * PI);
+    let trim = Trim::new(g, (-turn, turn));
+    out.points.extend(&trim.poles);
+    out.secured = trim.placed;
+    for q in cands {
+        match trim.side(q) {
+            Side::In => out.points.push(point(q)),
+            Side::Out => {}
+            // Fast auf dem Rand: Dort zählt die Kante. Kennen ihn die Sehnen nur grob, bleibt der
+            // Wert offen.
+            Side::Open => out.secured &= trim.fine,
         }
     }
     out
@@ -1405,7 +1353,7 @@ mod tests {
             .iter()
             .map(|(id, _)| face_geom(solid, id))
             .collect();
-        let bbox = bounding_box(solid, &geoms, true, &never).unwrap();
+        let (bbox, _) = bounding_box(solid, &geoms, true, &never).unwrap();
         let len = 0.5 * (bbox.1 - bbox.0).length();
         let ctx = Ctx {
             o: 0.5 * (bbox.0 + bbox.1),

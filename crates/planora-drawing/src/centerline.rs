@@ -3,20 +3,23 @@
 //! Regeln (nur in Normansichten, deren Blickrichtung eine Weltachse ist; in der Isometrie stehen
 //! Achsen und Kreise schräg, dort gibt es keine Mittellinien):
 //! - Je **Kreiskante** (voller Kreis oder Bogen) mit `|Normale·d| ≥ 1 − 1e-9`: Achsenkreuz am
-//!   projizierten Mittelpunkt, waagrecht und senkrecht, Halblänge = Radius.
-//! - Je **Zylinder-/Kegelfläche** mit `|Achse·d| ≤ 1e-9`: eine Linie entlang der projizierten
+//!   projizierten Mittelpunkt, waagrecht und senkrecht, Halblänge = Radius. Ebenso je
+//!   **Ellipsenkante** am Ende eines elliptischen Zylinders oder Kegels, der seine Achse in
+//!   Blickrichtung hat; die Halblängen reichen dann bis zum waagrechten und senkrechten Rechteck
+//!   um die Ellipse. Liegen ihre Halbachsen schräg im Blatt, endet das Kreuz also neben ihrem Rand.
+//! - Je **Zylinder-/Kegelfläche** (auch elliptisch) mit `|Achse·d| ≤ 1e-9`: eine Linie entlang der projizierten
 //!   Achse zwischen den Enden der Fläche (Höhenbereich ihrer Randkanten längs der Achse).
 //! - Je **Kugel**: Achsenkreuz am projizierten Mittelpunkt, Halblänge = Radius.
 //! - Je **Torus** mit `|Achse·d| ≥ 1 − 1e-9`: Achsenkreuz, Halblänge = großer + kleiner Radius.
 //!
 //! Kreuze mit derselben Mitte (konzentrische Kreise, übereinanderliegende Kreise, Kugel und
-//! Kreis) ergeben **ein** Kreuz mit der größten Halblänge; Achsenlinien auf derselben Geraden,
+//! Kreis) ergeben **ein** Kreuz mit der größten Halblänge je Richtung; Achsenlinien auf derselben Geraden,
 //! die sich überlappen oder berühren, werden zu einer Linie vereint. Toleranz:
 //! `geom_tol(max(Ausdehnung, Lage))` – bei weit vom Ursprung entfernten Körpern bestimmt die
 //! Rechengenauigkeit der Lage die kleinste unterscheidbare Strecke.
 //!
-//! Nähte (beide Seiten derselben Fläche) sind keine Kanten und liefern kein Kreuz. Linien,
-//! Ellipsen und Freiformkurven liefern nichts. Kaputte Zahlen (NaN, unendlich, Radius ≤ 0)
+//! Nähte (beide Seiten derselben Fläche) sind keine Kanten und liefern kein Kreuz. Linien, andere
+//! Ellipsen (schräge Schnitte) und Freiformkurven liefern nichts. Kaputte Zahlen (NaN, unendlich, Radius ≤ 0)
 //! werden übergangen, nie gezeichnet.
 //!
 //! Die Linien sind in Ansichtskoordinaten (mm, ungeskaliert) und **ohne** Überstand; den
@@ -60,7 +63,8 @@ pub enum CenterSource {
 #[derive(Clone, Copy, Debug)]
 struct Cross {
     c: DVec2,
-    half: f64,
+    /// Halblängen waagrecht und senkrecht.
+    half: DVec2,
     source: CenterSource,
 }
 
@@ -98,7 +102,7 @@ pub fn centerlines(
     // Toleranz aus Ausdehnung und Lage (Rechengenauigkeit weit draußen).
     let mut reach: f64 = 0.0;
     for c in &crosses {
-        reach = reach.max(c.c.abs().max_element() + c.half);
+        reach = reach.max(c.c.abs().max_element() + c.half.max_element());
     }
     for l in &axes {
         reach = reach
@@ -106,19 +110,19 @@ pub fn centerlines(
             .max(l.b.abs().max_element());
     }
     let tol = geom_tol(extent.max(reach));
-    crosses.retain(|c| c.half > tol);
+    crosses.retain(|c| c.half.min_element() > tol);
     axes.retain(|l| l.a.distance(l.b) > tol);
     let pairs = std::cell::Cell::new(0u64);
     let mut out = Vec::new();
     for c in merge_crosses(crosses, tol, &pairs, progress)? {
         out.push(CenterLine {
-            a: c.c - DVec2::new(c.half, 0.0),
-            b: c.c + DVec2::new(c.half, 0.0),
+            a: c.c - DVec2::new(c.half.x, 0.0),
+            b: c.c + DVec2::new(c.half.x, 0.0),
             source: c.source,
         });
         out.push(CenterLine {
-            a: c.c - DVec2::new(0.0, c.half),
-            b: c.c + DVec2::new(0.0, c.half),
+            a: c.c - DVec2::new(0.0, c.half.y),
+            b: c.c + DVec2::new(0.0, c.half.y),
             source: c.source,
         });
     }
@@ -163,17 +167,35 @@ fn collect_body(
         {
             continue;
         }
-        let Curve::Circle { frame, radius } = &e.curve else {
-            continue;
+        let (frame, major, minor) = match &e.curve {
+            Curve::Circle { frame, radius } => (frame, *radius, *radius),
+            Curve::Ellipse {
+                frame,
+                major,
+                minor,
+            } if uses
+                .get(ei)
+                .is_some_and(|f| ends_elliptic(solid, f, frame.z)) =>
+            {
+                (frame, *major, *minor)
+            }
+            _ => continue,
         };
         let Some(n) = unit(frame.z) else { continue };
-        if !(positive(*radius) && frame.origin.is_finite()) {
+        if !(positive(major) && positive(minor) && frame.origin.is_finite()) {
             continue;
         }
         if n.dot(d).abs() >= 1.0 - PARALLEL_EPS {
             crosses.push(Cross {
                 c: basis.project(frame.origin),
-                half: *radius,
+                half: if major == minor {
+                    DVec2::splat(major)
+                } else {
+                    let at_origin = basis.project(DVec3::ZERO);
+                    let a = basis.project(frame.x * major) - at_origin;
+                    let b = basis.project(frame.y * minor) - at_origin;
+                    DVec2::new(a.x.hypot(b.x), a.y.hypot(b.y))
+                },
                 source: CenterSource::Circle { body: bi, edge: ei },
             });
         }
@@ -200,7 +222,7 @@ fn collect_body(
                 if positive(*radius) && frame.origin.is_finite() {
                     crosses.push(Cross {
                         c: basis.project(frame.origin),
-                        half: *radius,
+                        half: DVec2::splat(*radius),
                         source: CenterSource::Sphere { body: bi, face: fi },
                     });
                 }
@@ -218,15 +240,29 @@ fn collect_body(
                 {
                     crosses.push(Cross {
                         c: basis.project(frame.origin),
-                        half,
+                        half: DVec2::splat(half),
                         source: CenterSource::Torus { body: bi, face: fi },
                     });
+                }
+            }
+            Surface::EllipticCylinder { frame, .. } | Surface::EllipticCone { frame, .. } => {
+                if crate::silhouette::is_finite(&face.surface) {
+                    axis_line(bi, fi, solid, face, frame, basis, axes);
                 }
             }
             Surface::Plane { .. } | Surface::Nurbs(_) => {}
         }
     }
     Ok(())
+}
+
+/// Ist unter den Flächen `faces` ein elliptischer Zylinder oder Kegel mit der Achse `n`?
+fn ends_elliptic(solid: &Solid, faces: &[usize], n: DVec3) -> bool {
+    solid.faces.iter().any(|(id, f)| {
+        faces.contains(&id.index())
+            && f.surface.is_elliptic()
+            && f.surface.frame().z.dot(n).abs() >= 1.0 - PARALLEL_EPS
+    })
 }
 
 /// Achsenlinie einer Zylinder- oder Kegelfläche, wenn die Achse quer zur Blickrichtung steht:
@@ -401,7 +437,7 @@ fn union(parent: &mut [usize], a: usize, b: usize) {
 }
 
 /// Kreuze mit derselben Mitte (Abstand je Koordinate ≤ `tol`) zu einem zusammenfassen:
-/// Halblänge und Herkunft vom größten (bei Gleichstand vom ersten).
+/// Herkunft vom größten (bei Gleichstand vom ersten), in jeder Richtung die größte Halblänge.
 fn merge_crosses(
     crosses: Vec<Cross>,
     tol: f64,
@@ -425,10 +461,12 @@ fn merge_crosses(
         }
     }
     let mut best: Vec<Option<usize>> = vec![None; n];
+    let mut half = vec![DVec2::ZERO; n];
     for i in 0..n {
         let r = find(&mut parent, i);
+        half[r] = half[r].max(crosses[i].half);
         match best[r] {
-            Some(b) if crosses[b].half >= crosses[i].half => {}
+            Some(b) if crosses[b].half.max_element() >= crosses[i].half.max_element() => {}
             _ => best[r] = Some(i),
         }
     }
@@ -438,7 +476,7 @@ fn merge_crosses(
             let b = best[r].unwrap_or(r);
             Cross {
                 c: crosses[r].c,
-                half: crosses[b].half,
+                half: half[r],
                 source: crosses[b].source,
             }
         })

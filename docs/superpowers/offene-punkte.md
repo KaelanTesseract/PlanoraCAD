@@ -1861,9 +1861,9 @@ Entwurf: `docs/superpowers/specs/2026-10-24-tastenkuerzel-design.md` (mit Nachtr
 Hat Fusion für eine neue Funktion ein Kürzel, gilt: **Taste eintragen, sobald die Funktion gebaut wird.** Bis dahin steht sie nur in der folgenden Liste.
 
 ### Fusion-Kürzel ohne Funktion (nicht belegt, Grund: Funktion fehlt)
-- Modell: M Verschieben (kein Verschieben-Werkzeug, nur Positionsfelder), H Bohrung, Strg+B Alles neu berechnen, 1 / 2 / 3 Auswahlarten.
+- Modell: H Bohrung, Strg+B Alles neu berechnen, 1 / 2 / 3 Auswahlarten.
 - Überall: Strg+C / Strg+X / Strg+V (Kopieren, Ausschneiden, Einfügen), Strg+Umschalt+S (Wiederherstellungs-Sicherung).
-- Skizze: D Bemaßung. (T Stutzen ist seit Skizzen 1 belegt. Skizzen 4 belegt O Versatz, F Skizzenrundung und M Verschieben/Kopieren im Bereich Skizze; M im Modellbereich bleibt ohne Funktion, siehe oben. Der Skizzenmaßstab hat keine Taste.)
+- Skizze: D Bemaßung. (T Stutzen ist seit Skizzen 1 belegt. Skizzen 4 belegt O Versatz, F Skizzenrundung und M Verschieben/Kopieren im Bereich Skizze; M im Modellbereich ist seit TP 9 belegt. Der Skizzenmaßstab hat keine Taste.)
 - Zeichnung: C Mittelpunktmarke, M Verschieben, P Projizierte Ansicht, T Text.
 - Maus: „Um Punkt drehen“ (Umschalt+Klick, dann mittlere Taste halten) ist nicht gebaut.
 
@@ -2199,7 +2199,7 @@ Umgesetzt 2026-11-02 und 2026-11-03 auf dem Zweig `feature/skizzen-aendern` (Spe
 - **Keine Gehrungsgrenze:** Es gilt immer der Schnitt der verlängerten Nachbarn. Eine spitze Kerbe (14°) schneidet die Form bei Abstand 12 in zwei Schleifen, die Gehrung läuft 96 mm weit. Rechnerisch richtig, sieht aber überraschend aus; Fusion setzt dort vielleicht einen Bogen (Annahme, nicht geprüft).
 - **`SelfCrossing`:** In 147 von 17 600 Stutzschritten (viele Ecken, großer Abstand) kommt die Meldung „kreuzt sich“, obwohl ein Ergebnis denkbar wäre. Es werden keine Umlaufzahlen gerechnet; das Ergebnis ist nie ein falsches Profil. Ein Kamm, der sich genau berührt, meldet ebenfalls „kreuzt sich“.
 - **Griffe sofort:** Die Griffe erscheinen, sobald etwas gewählt ist, auch nach einem Rahmen (replaces die erste Fassung, nach der sie erst nach Enter kamen; Annahme: Fusion zeigt den Manipulator gleich). Umschalt fügt der Auswahl hinzu; beim Weiterwählen kann ein Klick einen Griff treffen.
-- **Tasten:** O Versatz, F Skizzenrundung und M Verschieben/Kopieren sind im Bereich Skizze belegt; M im Modellbereich bleibt ohne Funktion. Der Skizzenmaßstab und die drei Fasen haben keine Taste. Der Eintrag „Fusion-Kürzel ohne Funktion“ weiter oben ist angepasst.
+- **Tasten:** O Versatz, F Skizzenrundung und M Verschieben/Kopieren sind im Bereich Skizze belegt; M im Modellbereich kam mit TP 9. Der Skizzenmaßstab und die drei Fasen haben keine Taste. Der Eintrag „Fusion-Kürzel ohne Funktion“ weiter oben ist angepasst.
 - **Versatz im Menü:** Der Versatz steht unter „Bearbeiten → Ändern“ und nicht mehr in „Erzeugen“ (Annahme: So ordnet es Fusion unter „Modify“ ein; nicht geprüft).
 
 **Annahmen** (wie Fusion sich verhält, ist aus dem Gedächtnis beschrieben und nicht geprüft)
@@ -5006,7 +5006,7 @@ Kennzeichnung je Punkt: „gemessen, Quelle: Fusion-Messung 2026-12-21“ oder �
 
 ### Abschluss Etappe 3 (Task 16): Lücken gegen Fusion in einem Blick
 - **Haken „Komponenten“ fehlt** in „Nach Name wählen“ (gemessen, Quelle: Fusion-Messung 2026-12-21: dort ist „Komponenten“ an, „Körper“ aus). Komponenten gibt es hier erst mit TP 17/18; „Körper“ ist darum von Anfang an gesetzt (siehe „Nach Name wählen“).
-- **Graue Plätze im Rad:** „Verschieben/Kopieren“ steht im Modell grau, bis es den Befehl gibt (TP 9); „Drücken/Ziehen“ ist seit TP 13 Etappe 2 frei, „Bohrung“ seit TP 11; „Verschieben/Kopieren“ ist in der Skizze das vorhandene Skizzenwerkzeug und dort frei. Die Plätze bleiben wie in Fusion belegt (gemessen, Quelle: Fusion-Messung 2026-12-21).
+- **Graue Plätze im Rad:** Seit alle Befehle da sind, ist kein Platz mehr dauerhaft grau: „Drücken/Ziehen“ kam mit TP 13 Etappe 2, „Bohrung“ mit TP 11, „Verschieben/Kopieren“ im Modell mit TP 9; in der Skizze ist „Verschieben/Kopieren“ das Skizzenwerkzeug. Grau ist ein Platz nur noch, wenn der Befehl in der Lage nicht geht, mit Grund. Die Plätze bleiben wie in Fusion belegt (gemessen, Quelle: Fusion-Messung 2026-12-21).
 - **Einzelne Profile** gibt es als Auswahlart noch nicht (seit Etappe 1, „Objektart fehlt“). Sie bleiben in der Profilwahl der Fenster klickbar; sonst steht für sie die Skizze, und die Menüs „In Browser/Fenster/Zeitachse suchen“ nehmen die Skizze als Ziel (nicht gemessen, Prüfpunkt Handtest).
 - **Stellen mit [Abgleich] (Spec) sind nicht gegen Fusion geprüft:** Rechtsklick auf leerem Grund lässt die Auswahl stehen; Anheften und Lösen in der Befehlsbox; die Feldnamen der Auswahlwerkzeuge („Umgrenzung“, „Ausgangsfläche“, „Aktualisieren“ u. a.); Lage und Vorgaben der Begrenzungsform in „Nach Begrenzung auswählen“. Alle: nicht gemessen, Prüfpunkt Handtest.
 - **„In Zeitachse suchen“ mit sehr vielen gewählten Körpern dauert lange:** Die Ausführung braucht bei etwa 1000 gewählten Körpern rund 10 s. Es ist ein einmaliger Befehl, keine Rechnung je Bild. Die Sperre im Menü ist schnell, seit sie über `has_timeline_step` entscheidet. Kein Umbau vorgesehen (nicht gemessen, Prüfpunkt Handtest).
@@ -5124,9 +5124,8 @@ trotzdem das Durchgangsloch. Die Senkfelder sind dann nicht grau: Sie beginnen m
   „Gewinde“ an Bolzen und vorhandenen Löchern, eigene Einträge in der Bibliothek. Am 25.12.2026 in Fusion
   nachgemessen (Spec §3). Nicht gemessen: welches Ende bei Teillänge die Vorgabe ist; bis dahin gilt das Ende,
   das dem Klick näher liegt.
-- **Lücke in den Formatnummern:** 47 (TP 9) und 48 (TP 13 Etappe 3) sind vergeben. Das Programm meldet Dateien
-  mit diesen Nummern als „zu neu“ (`RESERVED_FORMATS` in `convert.rs`). Wer eine der Nummern nach master bringt,
-  nimmt sie dort heraus.
+- **Lücke in den Formatnummern:** 48 (TP 13 Etappe 3) ist vergeben. Das Programm meldet Dateien mit dieser
+  Nummer als „zu neu“ (`RESERVED_FORMATS` in `convert.rs`). Wer sie nach master bringt, nimmt sie dort heraus.
 - **Etappe 3 ist offen:** „Modelliert“ in beiden Befehlen, mit Arbeit am Kernel. Bis dahin steht der
   Schalter grau im Fenster.
 - **Kein Zahlenvergleich:** Für M42 bis M64 außen fehlt eine zweite Quelle. Diese Größen rechnen mit
@@ -5231,16 +5230,6 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 - **Stufen, die erst ein späterer Schritt verschmilzt:** Bekommt erst ein weiterer Schritt den Nachbarn auf
   dasselbe Maß, behält die gemeinsame Fläche nur eine Marke. Die Linie der anderen Stufe fehlt dann.
   In einem gemeinsamen Schritt gewählt, tragen beide die Linie.
-- **Marke eines anderswo aufgegangenen Stücks:** Ein Bolzen, längs in zwei Stücke geteilt, trägt nach einem
-  gemeinsamen Schritt „Gewinde“ je Stück eine Marke. Geht ein Stück später in einem anderen Körper auf
-  (etwa mit einem Quader vereinigt) und unterscheiden sich die Bereiche der beiden Marken (ein Stück vorher
-  verschieden gekürzt, Gewinde „oben, Teillänge“), landet die Marke des aufgegangenen Stücks auch auf der Wand
-  des anderen Stücks: Dort steht eine falsche Zusatzlinie. Nachgestellt in `thread_feature.rs`
-  (`a_mark_of_a_body_merged_elsewhere_also_lands_on_the_other_piece`, hält das heutige Verhalten fest). Nicht behoben: Das Dokument
-  weiß nicht, in welchem Körper ein Stück aufging (die Kennung folgt nur Verschieben, Verrunden und der
-  Zielseite von Verbinden); die Marke müsste ihren Wandbereich mitführen oder die Aufnahme je Schritt
-  verfolgen. Das ist mehr als eine kleine Änderung. Haben beide Marken denselben Bereich, fällt die Doppelung
-  weg, es entsteht keine falsche Linie.
 
 ### Grenzen der Bohrung
 
@@ -5311,6 +5300,102 @@ Stand: 2026-12-23. Spec: `specs/2026-12-23-tp13-direkt-aendern-design.md`, Plan:
 - Beim Bearbeiten steht der Zeitmarker vor der Schale; nur dort sind die geöffneten Flächen zu sehen und zu wählen.
 - Eine Dicke 0 in der Datei (etwa aus einer Formel) ist ein Fehler am Schritt, kein Ladefehler.
 
+## TP 9 Etappe 1 – Verschieben/Kopieren, Entfernen, Kopieren/Einfügen (2026-12-24, Zweig `feature/tp9-verschieben`)
+
+### Bewusste Abweichungen und Grenzen
+- **Analysen sind während der Vorschau ausgeblendet** (Zebra, Krümmung u. a.). Grund: Die Vorschau ist nur eine Matrix beim Zeichnen; die Analyse gehört zum alten Ort und stünde falsch.
+- **Eine von mehreren Kopien löschen** legt „Körper entfernen“ an, statt den Kopierschritt zu löschen (Abweichung von E4). Grund: Sonst verschwänden die anderen Kopien mit, und Plätze und Kennungen blieben nicht fest. Ist es die einzige Kopie, wird der Schritt gelöscht.
+- **Drehpunkt nach dem Abwählen des ersten Körpers:** Hat sich noch nichts bewegt, geht der Drehpunkt zum neuen ersten Körper; ist schon bewegt oder der Drehpunkt selbst gesetzt, bleibt er. Grund: Eine begonnene Bewegung darf nicht springen. Nicht gemessen, Prüfpunkt Handtest.
+- **6-Pixel-Stufe beim Ziehen** wird quer zur Ansicht am Ursprung der Triade gemessen. Grund: einfach und ruhig beim Ziehen. Stark verkürzte Pfeile können darum feinere Stufen zeigen.
+- **Griffe greifen nicht, solange „Drehpunkt festlegen“ läuft.** Grund: Sonst wären Punkte unter der Triade nicht wählbar.
+- **Kopien von Kopien:** Die Rolle einer Flächenmarke in einem Maßbezug ist auf 64 Zeichen begrenzt (`MAX_ROLE_CHARS`, `dimensions.rs:36`); jede Kopie verlängert sie. Bei sehr tiefen Ketten passt ein Maß in der Zeichnung nicht mehr. Grund: Schutz vor überlangen Einträgen in der Datei; im Alltag nicht zu erwarten.
+- **Netz-Körper** werden von „Verschieben/Kopieren“, Strg+C/Strg+V und „Entfernen“ nicht unterstützt. Grund: Sie haben eine eigene Lage am Schritt (Eigenschaftenfenster) und keine exakten Flächen.
+- **Menü:** „Verschieben/Kopieren“ und „Entfernen“ stehen im Menü „Bearbeiten“, in Fusion unter „Ändern“. Grund: PlanoraCAD hat im Modell kein Menü „Ändern“; „Abrunden“ und „Fase“ stehen auch dort.
+- **Körper ausschneiden fehlt:** „Kopieren“ und „Einfügen“ im Menü „Bearbeiten“ wirken im Modell auf Körper wie Strg+C und Strg+V; „Ausschneiden“ ist ohne offene Skizze grau. Körper ausschneiden kommt mit den Komponenten (TP 17).
+- **„Suchen“ an einem Schritt** nimmt immer das Ende seiner eigenen Körper, nicht mehr teils einen abhängigen Körper. Grund: eindeutiges Ziel auch bei Schritten mit mehreren Körpern.
+
+### Bearbeiten (Task 8)
+- **Marker steht vor dem Schritt**, nicht wie bei anderen Features dahinter. Grund: Die Ansicht zeigt den Eingang, das Fenster die Bewegung als Vorschau; so sind auch nur Körper und Bezüge wählbar, die es vor dem Schritt gibt. Nicht gemessen.
+- **Freie Verschiebung:** Eingaben kommen zur alten Lage dazu (O11, gemessen). Der Drehpunkt sitzt an der kleinsten Ecke des bewegten ersten Körpers, mit den Weltachsen; nicht gemessen, Prüfpunkt Handtest.
+- **Nach OK ist nichts gewählt**; nicht gemessen, Prüfpunkt Handtest.
+- **Geänderte Auswahl:** Spätere Schritte folgen dem Körper, nicht dem Platz (`Document::edit_move`). Ein herausgenommener Körper gilt für sie im Stand vor dem Verschieben.
+- **Altes `Move`** bleibt in der Datei, solange die neue Eingabe hineinpasst (ein Körper, nur Verschiebung in X, Y, Z). Erst eine andere Bewegung oder mehrere Körper machen daraus an derselben Stelle einen neuen Schritt (Format 47). Grund: Alte Dateien bleiben in alten Versionen lesbar.
+
+## TP 9 Etappe 2 – Ausrichten rechnen (2026-12-24, Task 9)
+
+- **Fläche auf Linie oder Achse:** nur Drehung um den Ursprung der Fläche, keine Verschiebung; die Linie steht danach quer zur Fläche und schneidet sie immer. Gemessen ist nur eine Lage („L Oberseite → A senkrechte Kante“, schon rechtwinklig); für schräge Flächen und Achsen ist es aus O18 abgeleitet. Prüfpunkt Handtest.
+- **Messung, Zeile „B Vorderseite → A Oberseite“:** gemessen mit B = 30 mm, nicht 50 mm; in der Messung berichtigt.
+- **Richtung einer Kante** ist die des Kernels (Anfang → Ende). Neurechnen, Laden und eine andere Höhe des Ziels ändern sie nicht (Test `align::an_edge_keeps_its_direction`). Ein Boolescher Schritt kann sie umdrehen; dann kommt der Körper um 180° gedreht an, und „Umkehren“ behebt das. Wie Fusion die Richtung wählt, ist nicht gemessen.
+- **Kein Ausrichten** an Kugel-, Torus- und Freiformflächen sowie an Ellipsen- und Freiformkanten: nicht gemessen, darum ein Fehler mit Grund.
+- **Eigene Festlegungen, nicht gemessen:** „Umkehren“ dreht um die mitgedrehte X-Richtung von „Von“, „Winkel“ um die Achse von „Nach“, auch nach dem Umkehren. X folgt auch bei Fangpunkten F8 und nicht der X-Richtung des Benutzerkoordinatensystems. „Von“ muss am bewegten Körper liegen, „Nach“ darf es nicht.
+
+### Fenster „Ausrichten“ (Task 10)
+Eigene Entscheidungen, in Fusion nicht gemessen; Prüfpunkte Handtest:
+- **„Umkehren“ und „Winkel“** sind Knöpfe und erst da bzw. bedienbar, wenn beide Stellen gewählt sind. Wird aus dem Paar eines ohne „Winkel“, fallen die Vierteldrehungen weg.
+- **Zweiter Klick:** Sind beide Felder voll, ersetzt der Klick das aktive Feld (nach dem Füllen „Nach“). Liegt „Nach“ nach einer neuen Wahl von „Von“ am bewegten Körper, wird es geleert und ist aktiv; das Fenster sagt es.
+- **Klicks bei laufender Vorschau** gelten der alten Lage des Körpers, wie bei „Verschieben/Kopieren“.
+- **Vorauswahl:** Genau eine Fläche, Kante oder Ecke füllt „Von“. Ein ganzer Körper nicht: Er sagt nicht, welche Stelle gemeint ist.
+- **OK ohne sichtbare Bewegung** ist erlaubt, anders als bei „Verschieben/Kopieren“: Der Schritt hält den Körper am Ziel, wenn es sich ändert (O15).
+- **Naht einer runden Kante** ist keine Ecke: Dort zählt der Kreis. Eine echte Ecke, an der auch eine geschlossene Kante beginnt, ist darum nicht wählbar.
+- **Punkte ohne Körper** (Skizzen- und Konstruktionspunkt, Ursprung eines Benutzerkoordinatensystems) gehen als „Nach“ den Kanten vor, wie eine Ecke.
+- **Ebenen, Achsen und Skizzenkurven** sind keine Ziele: `AlignRef` kennt sie nicht. Der Klick nennt den Grund, in der Ansicht und im Browser; nur eine in der Ansicht angeklickte Skizzenkurve meldet nichts (das Fenster sucht dort nicht nach Kurven). Nicht gemessen ist, ob Fusion Grundebenen, Achsen und Skizzenkurven als Ziel nimmt.
+
+## TP 9 Etappe 3 - Elliptische Zylinder und Kegel (2026-12-24, Tasks 11 bis 14)
+
+Sie entstehen, wenn ein Körper je Achse verschieden gestreckt wird. Achse, Richtung, Ausrichten, Ebenen, Messen, Zeichnung, Analyse und STEP gehen wie bei runden Flächen.
+
+- **Keine Rundung und keine Fase** an Kanten einer elliptischen Fläche (Festlegung F6): Die Kugelbahn ist dort keine einfache Kurve. Die Meldung nennt die Fläche.
+- **Kein Radius, Durchmesser oder Kreismittelpunkt** an einer elliptischen Fläche oder Kante: Es gibt keinen einzelnen Wert. Die Zeichnung schlägt auch keinen vor. „Mittelpunkt“ einer Ellipse geht weiter als Fangpunkt.
+- **Umriss in die Skizze** nur quer oder längs zur Achse, wie bei runden Flächen. Schräge Lagen meldet das Programm mit dem Namen der Fläche.
+- **Drehprofil ableiten** geht nicht: Eine elliptische Fläche ist keine Drehfläche.
+- **Kegel schräg zu seiner Achse gestreckt:** Er wird als Freiformfläche geschnitten, weil er dann keine einfache Form mehr hat. Berührt er einen anderen Körper nur, kann das Programm ablehnen.
+- **Sehr kleine Überlappung:** Überlappen sich zwei Körper um höchstens 1e-4 mm, kann das Programm ablehnen, wie bei runden Flächen. So dünne Reste lassen sich nicht sicher von einer Berührung unterscheiden.
+- **Kegelspitze genau auf einem Zylindermantel:** kann abgelehnt werden. In der Spitze hat der Kegel keine Normale, der Schnitt hat dort keine klare Richtung.
+- **Extreme Faktoren** wie (100; 0,02; 1): Verknüpfungen können abgelehnt werden. Die flachen Enden sind dann feiner gekrümmt, als die Suche auflöst.
+- **Sehr flach gedrückte Körper in der Zeichnung:** Liegen zwei Kanten näher zusammen, als die Sichtbarkeit unterscheiden kann, kommt die vorhandene Meldung (Beispiel: Quader mit schräger Bohrung, auf 0,28 mm gedrückt).
+- **STEP-Import:** Beim Zurücklesen werden elliptische Flächen zu Freiformflächen, wie bei jeder gezogenen Ellipse aus einem anderen Programm. Form und Volumen bleiben gleich.
+- **Achsenkreuz eines schräg liegenden Ovals:** Das Kreuz in der Zeichnung steht immer waagrecht und senkrecht. Liegt das Oval schräg im Blatt (zum Beispiel um 45° gedreht), reichen beide Linien bis zum Rechteck um das Oval und nicht genau bis zu seinem Rand. Ein mitgedrehtes Kreuz gibt es noch nicht.
+- **Lotrechte Ebene und Tangentialebene** an elliptischen Flächen sind nach den gemessenen Regeln der runden Fläche gerechnet (Normale der Fläche, Bogenlänge auf der Ellipse), nicht in Fusion gemessen.
+
+### Fenster „Maßstab“ (Task 16)
+In Fusion nicht gemessen, eigene Festlegungen; Prüfpunkte Handtest:
+- **Vorbelegter Punkt (F5):** Welche Ecke Fusion beim Maßstab vorbelegt, ist nicht erkennbar. PlanoraCAD nimmt die Ecke der angeklickten Fläche, die dem Klick am nächsten liegt, sonst die erste Ecke des Körpers. Hat der Körper keine, bleibt das Feld leer.
+- **Naht eines Kreises:** Sie zählt nur dann als vorbelegte Ecke, wenn der Körper sonst keine hat. So bekommt ein Zylinder wie in Fusion (O20) seinen Nahtpunkt, ein Quader mit Bohrung aber eine echte Ecke. Von Hand wählbar ist die Naht immer.
+- **Punkt folgt dem ersten Körper:** Nimmst du ihn heraus, sitzt der vorbelegte Punkt am nächsten Körper der Liste. Ein selbst gewählter Punkt bleibt.
+- **Pfeil bei „Einheitlich“:** Seine Richtung ist nicht gemessen. Er zeigt entlang der Raumdiagonale (1, 1, 1), damit er in allen sechs Grundansichten zu sehen ist. Blickst du fast an ihr entlang (unter etwa 20°, Ansichten über Eck), nimmt er die nächste Diagonale, die deutlich quer steht: (−1, 1, 1), (1, −1, 1), (1, 1, −1). Zurück wechselt er erst ab 30°, nie im Zug; der Faktor zählt in jeder Richtung gleich.
+- **Weg beim Ziehen:** Eine Pfeillänge ändert den Faktor um 1. Gerundet wird auf drei Nachkommastellen (O21 zeigt 1.666), der kleinste gezogene Faktor ist 0,001, der größte 100000. Tippen lässt sich jeder über 0.
+- **Feld „Punkt“ aktiv:** Die Vorschau ruht, denn der Klick gilt der Lage vor dem Schritt. Nach der Wahl ist wieder „Objekte“ aktiv.
+- **OK bei lauter Faktoren 1** ist gesperrt, weil sich nichts ändert. Nur ein vorhandener Schritt mit Faktor 1 lässt sich unverändert bestätigen.
+
+### Zusammen mit der Schale (Merge mit TP 13, 2026-12-24)
+- **Schale, „Fläche versetzen“ und „Fläche ersetzen“ an elliptischen Flächen** lehnt das Programm mit dem Namen der Fläche ab, auch wenn nur ein Nachbar am Körper elliptisch ist: Die versetzte Fläche ist keine elliptische mehr, gleichmäßig dick ginge es nur genähert (wie bei Freiformflächen).
+- **Dateiformat:** Schale 44, versetzte und ersetzte Flächen 45, die Bohrung 46, die Schritte aus TP 9 47, „Gewinde“ und eigene Gewinde 49. Es gilt die höchste Nummer, die das Dokument braucht.
+- **Kette eines Körpers:** Eine Schale mit mehreren Körpern zählt je Körper, wie „Verschieben“. Bei einem abgetrennten Stück steht nicht fest, von welchem Körper es stammt; „In Zeitachse suchen“ wählt dann die Schritte aller Körper der Schale.
+- **Menü „Bearbeiten“ in niedrigen Fenstern:** Bei etwa 600 Punkten Höhe passen nicht alle Einträge ins Bild; das Menü rollt dann mit dem Mausrad und folgt den Pfeiltasten.
+- **„Automatisch“ nach „Maßstab“:** Die Zahl der Extrusion oder Rundung passt nicht mehr zum Weg der Fläche; „Drücken/Ziehen“ legt deshalb einen neuen Versatz an. An verschobenen und ausgerichteten Körpern ändert es weiter den Ursprung (Ausnahme: nächster Punkt), an einer Kopie entsteht ein neuer Versatz. In Fusion nicht gemessen.
+- **„Automatisch“ nach einer Bewegung mit Bezug auf der gezogenen Fläche** (Ausrichten „Von“, Punkt zu Punkt, Punkt zu Position, Drehen um eine ihrer Kanten): Auch hier entsteht ein neuer Versatz, sonst bliebe die gezogene Fläche stehen und die Gegenseite wanderte. In Fusion nicht gemessen.
+- **„Fläche ersetzen“ liest seine Zielfläche:** Der Schritt lässt sich in der Zeitleiste nicht vor den Schritt ziehen, der den Zielkörper zuletzt geändert hat.
+- **„Löschen“ im Baum, während eine Skizze bearbeitet wird,** meint den Schritt, der den Körper angelegt hat, mit der üblichen Rückfrage zu Abhängigem.
+
+### Gesamtprüfung TP 9 (2026-12-24)
+- **Begrenzung in den Eigenschaften:** Lässt sich der Rahmen einer Freiformfläche nicht auf 1e-7 mm nachweisen, steht die Genauigkeit auf „nicht erreicht“; geraten wird nicht. Auch die Randintegrale für Volumen und Fläche erreichen ihr Ziel bei gestreckten Kugeln und Tori nicht immer; das gab es schon vor TP 9.
+- **Körper kopieren gilt je Dokument:** Strg+V fügt Körper nur im Dokument ein, aus dem sie stammen; in einem anderen Tab sagt es das. Grund: Eine Kopie hängt am Original im selben Verlauf. In Fusion nicht gemessen.
+
+Bekannte Grenzen, älter als TP 9 (dieselben Körper scheitern ohne die neuen Schritte genauso):
+- **M1, STEP lesen:** Manche selbst geschriebenen Dateien mit angeschnittenem Torus werden abgelehnt („Parameterbereich … mehr als einen Umlauf“), wenn der abgerollte Rand über mehr als eine Periode reicht (`read/topo.rs`); 4 von 150 Versuchen. Beispiel: Torus (4,432; 1,383) minus Quader bei (-2,060; -5,230; -2,022), Größe (5,650; 8,356; 3,360).
+- **M2, dünne Spitze im Netz:** Eine sehr dünne Spitze kann im Anzeigenetz fehlen; Netz geschlossen, exakter Körper richtig. Beispiel: Kegel (6,702361; 3,7255704) minus Kugel r 4,439 bei (2,34052; -0,58374; -0,14121): Netzvolumen 75,59 statt 75,71.
+- **M3, STEP lesen:** „Kante läuft falsch herum“ bei einem von 520 Zufallskörpern.
+- **M4, Masseneigenschaften:** Einer von 520 gültigen Zufallskörpern meldet „nicht messbar“.
+- **M5, Randkurve am Torus:** Die Randkurve einer Booleschen Operation an einem Torus ist eine Näherung innerhalb der Modelltoleranz; angezeigte Maße können deshalb um einige 1e-6 mm abweichen. Beispiel: Torus (200; 50) minus Quader ab x = 20 zeigt 100,0000045 statt 100.
+
+## TP 9 zusammen mit TP 11 – Bohrung an bewegten, kopierten und skalierten Körpern (2026-12-25)
+
+- **Kosmetische Gewinde gehen mit dem Körper (eigene Entscheidung):** Verschieben, Ausrichten und Maßstab bilden die Linie genauso ab wie den Körper; bei „Nicht einheitlich“ wird sie also oval und ihre Steigung gestreckt. Eine Kopie hat ihr eigenes Gewinde, ein entfernter Körper keines. Das gilt genauso für den Schritt „Gewinde“, auch bei Teillängen. Bezeichnung und Maße in den Schritten „Bohrung“ und „Gewinde“ bleiben unverändert: Ein auf das Doppelte skaliertes M10 heißt dort weiter M10. Ändert ein späterer Schritt die Fläche selbst (etwa „Fläche versetzen“), entfällt die Linie dort. Auch die Vorschau der drei Fenster nimmt die Linie mit. Der kleine Abstand der Linie zur Wand (0,02 mm) bleibt beim Skalieren gleich. In Fusion nicht gemessen.
+- **Drücken/Ziehen an einem ausgerichteten Körper (Bezüge, die nur halb mitwandern):** Hängt die Bewegung an der gezogenen Fläche, ändert Q nicht die Zahl der Extrusion, sondern legt einen neuen Versatz an, damit die Fläche unter der Hand wandert. Erkannt werden Bezüge direkt am Körper (Fläche, Kante, Ende einer Kante, Fangpunkt darauf). Nicht erkannt werden die Mitte einer Kante, die auf der gezogenen Fläche endet (sie wandert nur um die Hälfte mit), und ein Punkt, eine Achse oder ein Benutzerkoordinatensystem, die als eigener Schritt an der Fläche hängen. Dann ändert Q die Zahl der Extrusion, und der Körper verschiebt sich dabei mit seinem Bezug. Das Ergebnis ist gültig und mit Strg+Z zurückzunehmen.
+- **„Bis“ an einer ovalen Fläche:** Geht nicht; die Meldung nennt die Fläche. In einen ovalen Körper bohren geht, auch durch die ovale Seite hinaus („Alle“). Fusion-Verhalten nicht gemessen.
+- **Reihenfolge in der Zeitleiste:** Die Bohrung liest auch die Körper ihrer Platzierung, ihrer Bezugskanten und ihres Ziels. Ein Schritt, der einen davon verbraucht, lässt sich nicht davor ziehen (wie bei „Fläche ersetzen“).
+- **Drücken/Ziehen an der Wand einer Bohrung:** legt wie bisher einen neuen Versatz an und ändert nicht den Durchmesser der Bohrung (Stand aus TP 11, hier nicht geändert).
+
 ## TP 13 Etappe 2 – Flächen versetzen, ersetzen, Drücken/Ziehen (Zweig `feature/tp13-direkt`)
 
 Stand: 2026-12-24. Plan: `plans/2026-12-24-tp13-etappe2-flaechen.md`, Messwerte: Spec §9.
@@ -5322,7 +5407,7 @@ Stand: 2026-12-24. Plan: `plans/2026-12-24-tp13-etappe2-flaechen.md`, Messwerte:
 - Kegeldeckel genau bis zur Spitze (N16 +10): Kegel mit Spitze; Fusion meldet einen Fehler, baut die Form bei +12 aber selbst.
 
 ### Lücken gegen Fusion
-- **„Flächen verschieben“:** Der Kernel kann es, Schritt und Fenstereintrag fehlen. Sie kommen, sobald TP 9 (Verschieben/Kopieren) in `master` ist, denn die Bewegung (`Motion`) soll es nur einmal geben.
+- **„Flächen verschieben“:** Der Kernel kann es, Schritt und Fenstereintrag fehlen. Die gemeinsame Bewegung (`Motion`) ist mit TP 9 da; Schritt und Eintrag im Fenster „Verschieben/Kopieren“ sind noch zu bauen.
 - **Freiform** irgendwo am Körper wird abgelehnt, wie bei der Schale.
 - **Rundung oder Fase um eine gekippte Bohrung:** Meldung; die Fläche wäre weder Torus noch Kegel.
 - **Fenster „Drücken/Ziehen“ ohne Auswahl:** Ein Klick in eine Profilfläche wählt das Profil (seit dem Handtest vom 24.12.2026). Über einer Körperfläche gilt das nur für Profile, die auf ihr liegen und noch keinen Schritt haben, weil fertige Skizzen hier sichtbar bleiben (Fusion blendet sie aus). Das Profil unter dem Zeiger wird noch nicht hervorgehoben.

@@ -1,3 +1,4 @@
+use crate::elliptic::EllipticShape;
 use crate::error::KernelError;
 use crate::nurbs_surface::NurbsSurfaceData;
 use planora_i18n::tr;
@@ -234,6 +235,21 @@ pub enum Surface {
         major: f64,
         minor: f64,
     },
+    /// `P = origin + major * cos u * x + minor * sin u * y + v * z`, immer `major > minor > 0`.
+    /// Anlegen über [`Surface::elliptic_cylinder`].
+    EllipticCylinder {
+        frame: Frame,
+        major: f64,
+        minor: f64,
+    },
+    /// `P = origin + (radius + slope * v) * (cos u * x + ratio * sin u * y) + v * z`, immer
+    /// `0 < ratio < 1`. Anlegen über [`Surface::elliptic_cone`].
+    EllipticCone {
+        frame: Frame,
+        radius: f64,
+        slope: f64,
+        ratio: f64,
+    },
     /// Freiformfläche; `(u, v)` sind die NURBS-Parameter, Bereich = `surface().domain()`.
     /// Geschlossene Richtungen (Naht wie beim Zylinder) falten Parameter außerhalb des Bereichs.
     Nurbs(Arc<NurbsSurfaceData>),
@@ -250,7 +266,9 @@ impl Surface {
             | Surface::Cylinder { frame, .. }
             | Surface::Cone { frame, .. }
             | Surface::Sphere { frame, .. }
-            | Surface::Torus { frame, .. } => frame,
+            | Surface::Torus { frame, .. }
+            | Surface::EllipticCylinder { frame, .. }
+            | Surface::EllipticCone { frame, .. } => frame,
             Surface::Nurbs(d) => d.frame(),
         }
     }
@@ -300,6 +318,17 @@ impl Surface {
                     + radial(frame, u) * (*major + *minor * v.cos())
                     + frame.z * (*minor * v.sin())
             }
+            Surface::EllipticCylinder {
+                frame,
+                major,
+                minor,
+            } => EllipticShape::cylinder(frame, *major, *minor).point(u, v),
+            Surface::EllipticCone {
+                frame,
+                radius,
+                slope,
+                ratio,
+            } => EllipticShape::cone(frame, *radius, *slope, *ratio).point(u, v),
             Surface::Nurbs(d) => d.point(u, v),
         }
     }
@@ -315,6 +344,17 @@ impl Surface {
             Surface::Sphere { frame, .. } | Surface::Torus { frame, .. } => {
                 radial(frame, u) * v.cos() + frame.z * v.sin()
             }
+            Surface::EllipticCylinder {
+                frame,
+                major,
+                minor,
+            } => EllipticShape::cylinder(frame, *major, *minor).normal(u, v),
+            Surface::EllipticCone {
+                frame,
+                radius,
+                slope,
+                ratio,
+            } => EllipticShape::cone(frame, *radius, *slope, *ratio).normal(u, v),
             Surface::Nurbs(d) => d.normal(u, v),
         }
     }
@@ -402,12 +442,24 @@ impl Surface {
                 let rho = (d - frame.z * h).length();
                 ((rho - major).powi(2) + h * h).sqrt() - minor
             }
+            Surface::EllipticCylinder {
+                frame,
+                major,
+                minor,
+            } => EllipticShape::cylinder(frame, *major, *minor).signed_distance(p),
+            Surface::EllipticCone {
+                frame,
+                radius,
+                slope,
+                ratio,
+            } => EllipticShape::cone(frame, *radius, *slope, *ratio).signed_distance(p),
             Surface::Nurbs(d) => d.signed_distance(p),
         }
     }
 
     /// Umkehrabbildung Punkt → (u, v). Bei periodischen analytischen Flächen liegt `u` in
-    /// (−π, π]. Freiformflächen: nächster Punkt (im Bereich, gefaltet); konvergiert die Suche
+    /// (−π, π]. Elliptische Flächen: nächster Punkt (hinter der Kegelspitze die Spitze).
+    /// Freiformflächen: nächster Punkt (im Bereich, gefaltet); konvergiert die Suche
     /// nicht, der nächste Rasterpunkt – ein echter Flächenpunkt (Aufrufer prüfen den Abstand
     /// selbst; das Scheitern selbst meldet `NurbsSurfaceData::closest` mit `None`).
     pub fn project(&self, p: DVec3) -> (f64, f64) {
@@ -433,6 +485,17 @@ impl Surface {
                 }
                 (u, l.z.atan2(rho - major))
             }
+            Surface::EllipticCylinder {
+                frame,
+                major,
+                minor,
+            } => EllipticShape::cylinder(frame, *major, *minor).project(p),
+            Surface::EllipticCone {
+                frame,
+                radius,
+                slope,
+                ratio,
+            } => EllipticShape::cone(frame, *radius, *slope, *ratio).project(p),
             Surface::Nurbs(d) => d.project(p),
         }
     }
@@ -496,7 +559,11 @@ impl Surface {
     pub fn pole_vs(&self) -> Vec<f64> {
         match self {
             Surface::Sphere { .. } => vec![-PI / 2.0, PI / 2.0],
-            Surface::Cone { radius, slope, .. } if slope.abs() > 1e-12 => vec![-radius / slope],
+            Surface::Cone { radius, slope, .. } | Surface::EllipticCone { radius, slope, .. }
+                if slope.abs() > 1e-12 =>
+            {
+                vec![-radius / slope]
+            }
             Surface::Torus { major, minor, .. } => {
                 let eps = 1e-12 * major.max(*minor);
                 if (minor - major).abs() <= eps {
@@ -522,6 +589,8 @@ pub enum SurfaceKind {
     Cone,
     Sphere,
     Torus,
+    EllipticCylinder,
+    EllipticCone,
     Nurbs,
 }
 
@@ -534,6 +603,8 @@ impl SurfaceKind {
             SurfaceKind::Cone => tr!("kernel-kind-cone"),
             SurfaceKind::Sphere => tr!("kernel-kind-sphere"),
             SurfaceKind::Torus => tr!("kernel-kind-torus"),
+            SurfaceKind::EllipticCylinder => tr!("kernel-kind-elliptic-cylinder"),
+            SurfaceKind::EllipticCone => tr!("kernel-kind-elliptic-cone"),
             SurfaceKind::Nurbs => tr!("kernel-kind-nurbs"),
         }
     }
@@ -547,6 +618,8 @@ impl Surface {
             Surface::Cone { .. } => SurfaceKind::Cone,
             Surface::Sphere { .. } => SurfaceKind::Sphere,
             Surface::Torus { .. } => SurfaceKind::Torus,
+            Surface::EllipticCylinder { .. } => SurfaceKind::EllipticCylinder,
+            Surface::EllipticCone { .. } => SurfaceKind::EllipticCone,
             Surface::Nurbs(_) => SurfaceKind::Nurbs,
         }
     }

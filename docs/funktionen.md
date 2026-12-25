@@ -14,6 +14,7 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 - [Bohrung](#bohrung)
 - [Rundungen und Fasen](#rundungen-und-fasen)
 - [Schale (Wandstärke)](#schale-wandstärke)
+- [Körper verschieben, skalieren, kopieren und entfernen](#körper-verschieben-skalieren-kopieren-und-entfernen)
 - [Flächen direkt ändern](#flächen-direkt-ändern)
 - [Netz-Austausch (Export und Import)](#netz-austausch-export-und-import)
 - [STEP-Export (exakte Körper)](#step-export-exakte-körper)
@@ -55,7 +56,7 @@ Hinweis: Der Befehl für Vereinigen, Abziehen und Schneiden heißt jetzt „Komb
 
 **Status:** frühe Entwicklung (Fundament, Kernel-Basis, Boolesche Operationen, Skizzen mit Constraint-Solver, Feature-Baum, Speichern mit Projekten und Versionen, Freiformflächen, Rundungen und Fasen, Netz-Austausch, STEP-Export, STEP-Import, Zeichnungen mit Ansichten, Zeichnungsblatt, Stückliste und Positionsnummern, PDF-Ausgabe, Schnittansichten, Rückgängig und Wiederherstellen, benannte Parameter mit Formeln).
 
-Erste Version: Quader, Zylinder, Kugel, Kegel, Extrusion und Rotation von Skizzen, 3D-Ansicht mit Auswahl, Körper verschieben (Feld „Position“) sowie Boolesche Operationen (Vereinigen, Abziehen, Schneiden) für Körper mit Flächen aus Ebenen, Zylindern, Kegeln, Kugeln und Tori (Stufe A) und für Körper mit Freiformflächen aus Ellipsen und Splines (siehe „Freiformflächen“).
+Erste Version: Quader, Zylinder, Kugel, Kegel, Extrusion und Rotation von Skizzen, 3D-Ansicht mit Auswahl, Körper verschieben (siehe „Körper verschieben, skalieren, kopieren und entfernen“) sowie Boolesche Operationen (Vereinigen, Abziehen, Schneiden) für Körper mit Flächen aus Ebenen, Zylindern, Kegeln, Kugeln und Tori (Stufe A) und für Körper mit Freiformflächen aus Ellipsen und Splines (siehe „Freiformflächen“).
 
 Bekannte Grenzen: Schnitte mit Raumkurven werden für die Fälle unter „Genaue Schnitte“ unten genau berechnet; bei Körpern aus einfachen Flächen gehen andere solche Schnitte noch nicht (mit Freiformflächen dagegen oft schon, siehe „Freiformflächen“). Findet das Programm den Schnitt zweier Flächen nicht vollständig, meldet es „Der Schnitt von … mit … ist unvollständig; das Ergebnis wäre falsch“, statt einen fehlerhaften Körper zu bauen. Manche genau tangentialen Lagen gekrümmter Flächen liefern eine Fehlermeldung statt eines Ergebnisses. Körper, die sich nur an einer geraden Kante oder an einer Ecke berühren (Kante an Kante, Kante oder Ecke auf einer Fläche des anderen Körpers, Ecke an Ecke), werden beim Vereinigen wie in Fusion ein gültiger Körper; Volumen, Netz und Eigenschaften stimmen. Die gemeinsame Kante gehört dann zu vier Flächen; sie lässt sich nicht verrunden oder fasen (eigene Meldung). Details: `docs/superpowers/offene-punkte.md`.
 
@@ -430,7 +431,8 @@ Mit „Bohrung“ setzt du Löcher in vorhandene Körper: einfach, mit Senkung, 
 - **Vorschau und Griffe:** Solange das Fenster offen ist, zeigt die Ansicht das Ergebnis samt Gewindelinien. An Pfeilen ziehst du die Tiefe (bei „Abstand“) und den Durchmesser (bei „Einfach“). In die Felder kannst du auch Formeln mit Parametern schreiben.
 - **Startwerte:** Beim ersten Mal richten sich Tiefe und Durchmesser nach dem Ausschnitt, den du siehst. Danach beginnt das Fenster mit den Werten der letzten angelegten Bohrung, in allen Tabs und bis du das Programm beendest. „Abbrechen“ merkt sich nichts.
 - **Bearbeiten:** Ein Doppelklick in der Zeitleiste oder im Baum öffnet dasselbe Fenster. Fehlt später ein Skizzenpunkt oder lässt sich ein Loch nicht schneiden, bleiben die anderen Löcher stehen, und der Schritt zeigt eine Warnung. Bleibt kein Loch übrig, ist es ein Fehler.
-- **Datei:** Ein Dokument mit einer Bohrung hat das Dateiformat 46; ältere Programmversionen können es nicht öffnen. Dokumente ohne Bohrung bleiben im alten Format. Das gilt für Windows und Ubuntu gleich.
+- **Mit den Körperbefehlen:** Verschiebst, kopierst, ausrichtest oder skalierst du einen gebohrten Körper, geht die Bohrung mit, und auch die Gewindelinie folgt ihm. Streckst du ihn ungleich, wird sie mitgestreckt; die Bezeichnung des Gewindes im Schritt „Bohrung“ bleibt. Bis zu einer ovalen Fläche („Bis“) lässt sich nicht bohren, in einen ovalen Körper hinein schon.
+- **Datei:** Ein Dokument mit einer Bohrung hat das Dateiformat 46; ältere Programmversionen können es nicht öffnen. Enthält es auch einen Schritt zum Verschieben/Kopieren, Ausrichten, Skalieren oder Entfernen von Körpern, gilt das Dateiformat 47, mit und ohne Bohrung. Mit einem Schritt „Gewinde“ oder einem eigenen Gewinde gilt immer das Dateiformat 49. Dokumente ohne diese Schritte bleiben im alten Format. Das gilt für Windows und Ubuntu gleich.
 
 **Grenzen**
 - Modellierte Gewinde gibt es noch nicht. Für Bolzen und schon vorhandene Löcher gibt es den Befehl „Gewinde“ (nächster Abschnitt).
@@ -453,6 +455,7 @@ Mit „Gewinde“ versiehst du Bolzen und schon vorhandene Löcher mit einem Gew
 - **Größe speichern:** Mit diesem Haken beginnt das nächste Gewinde mit derselben Größe, in allen Tabs und bis du das Programm beendest.
 - **Nur gezeichnet:** Wie bei der Bohrung liegt eine dünne Schraubenlinie auf der Fläche, der Körper bleibt glatt, auch in STEP und STL. „Objektsichtbarkeit“ blendet die Linien aus und ein.
 - **Bearbeiten:** Ein Doppelklick in der Zeitleiste oder im Baum öffnet dasselbe Fenster. Wird der Bolzen später zu kurz für Länge und Versatz, zeigt der Schritt einen Fehler. Wird er wieder länger, ist alles in Ordnung.
+- **Mit den Körperbefehlen:** Verschiebst, kopierst, ausrichtest oder skalierst du einen Körper mit Gewinde, geht die Linie mit. Streckst du ihn ungleich, wird sie mitgestreckt; die Bezeichnung im Schritt „Gewinde“ bleibt. An einer ovalen Fläche lässt sich kein Gewinde anlegen.
 - **Datei:** Ein Dokument mit einem Schritt „Gewinde“ oder mit einem eigenen Gewinde hat das Dateiformat 49; ältere Programmversionen können es nicht öffnen. Alle anderen Dokumente bleiben im alten Format.
 
 ### Eigene Gewinde
@@ -530,6 +533,59 @@ Die Schale steht in der Zeitleiste und lässt sich dort bearbeiten, unterdrücke
 - Freiformflächen (etwa aus STEP-Dateien) lassen sich noch nicht aushöhlen.
 - „Abgerundet“ geht nur an geraden Kanten und Kreiskanten.
 - Ein Körper, der schon einen geschlossenen Hohlraum hat, wird abgelehnt. Ein offener lässt sich nochmals aushöhlen.
+- Elliptische Flächen (ungleichmäßig gestreckte Zylinder und Kegel) lassen sich noch nicht aushöhlen; die Meldung nennt die Fläche.
+
+## Körper verschieben, skalieren, kopieren und entfernen
+
+**Verschieben/Kopieren (Taste M).** Der Befehl steht auch im Menü „Bearbeiten“, im Markierungsmenü und im Browser per Rechtsklick auf den Körper. Wähle einen oder mehrere Körper; was schon gewählt ist, nimmt das Fenster gleich mit. Die Ansicht zeigt die neue Lage sofort, das Dokument ändert erst „OK“. Mit dem „Typ“ legst du fest, wie du bewegst:
+- **Freie Verschiebung:** Pfeile, Ebenen und Drehringe an der Triade ziehen oder Abstände und Winkel in die Felder tippen. Der Drehpunkt sitzt zuerst am ersten Körper; du kannst ihn mit „Drehpunkt festlegen“ auf eine andere Stelle setzen.
+- **Maßlich:** Abstände in X, Y und Z eintippen, oder mit „Richtung auswählen“ entlang einer Kante oder Achse verschieben.
+- **Drehen:** eine Achse, eine gerade Kante oder eine runde Fläche (deren Achse zählt) wählen und den Winkel angeben.
+- **Punkt zu Punkt:** Der Ursprungspunkt wandert genau auf den Zielpunkt.
+- **Punkt zu Position:** Für einen gewählten Punkt gibst du die Koordinaten an, an denen er liegen soll.
+
+In den Zahlenfeldern gehen auch Formeln und Parameter; nur die freie Verschiebung merkt sich das Ergebnis statt der Formel. Mit dem Haken „Kopie erstellen“ bleibt der alte Körper stehen, und eine Kopie wird bewegt. Bei der freien Verschiebung setzt du den Haken, bevor du etwas bewegst; danach ist er gesperrt.
+
+**Ausrichten.** Legt einen Körper mit einer Stelle genau an einen anderen. Der Befehl steht im Menü „Bearbeiten“, in der Befehlsbox und im Browser per Rechtsklick auf den Körper; er hat keine Taste, du kannst ihm aber in den Einstellungen eine geben. Er bewegt einen Körper auf einmal.
+- **Von:** eine Stelle an dem Körper, der sich bewegen soll. Ist beim Start genau eine Fläche, Kante oder Ecke gewählt, steht sie schon im Feld.
+- **Nach:** das Ziel. Es liegt an einem anderen Körper; möglich sind auch der Ursprung, Skizzenpunkte, Konstruktionspunkte und der Ursprung eines Benutzerkoordinatensystems.
+
+Ein Klick nimmt eine Ecke, wenn eine höchstens 8 Bildpunkte entfernt ist, sonst eine Kante, sonst einen angezeigten Fangpunkt der Fläche, sonst die Fläche selbst. Was gerade leuchtet, nimmt der Klick. Eine runde Kante zählt als Kreis, eine Zylinder- oder Kegelfläche mit ihrer Achse. Der Körper wird so gedreht, dass beide Stellen in dieselbe Richtung zeigen, und dann auf kürzestem Weg angelegt. Zwei Flächen zeigen danach also in dieselbe Richtung, sie liegen nicht gegeneinander.
+
+Sind beide Felder gefüllt, zeigt die Ansicht das Ergebnis sofort; das Dokument ändert erst „OK“. Klicks treffen den Körper weiter dort, wo er vorher war. Willst du eine Stelle ändern, klicke das Feld an und wähle neu. Wählst du für „Von“ den Körper, an dem „Nach“ liegt, wird „Nach“ geleert.
+- **Umkehren** dreht den Körper um 180°. Das hilft, wenn er verkehrt herum ankommt, zum Beispiel wenn zwei Flächen aufeinanderliegen sollen. Auch wenn sich die Richtung einer Kante durch einen späteren Umbau umdreht und der Körper deshalb um 180° gedreht ankommt, stellst du ihn damit wieder richtig.
+- **Winkel** dreht je Klick um 90° weiter. Den Knopf gibt es nur, wenn du eine Ecke oder einen Punkt auf eine Ecke oder einen Punkt legst oder einen Fangpunkt auf einen Fangpunkt.
+
+Der Schritt merkt sich beide Stellen: Ändert sich das Ziel, wandert der Körper mit. Darum geht „OK“ auch, wenn der Körper schon richtig liegt. Ein Doppelklick auf den Schritt in der Zeitleiste öffnet das Fenster wieder mit deinen Werten.
+
+Nicht möglich ist das Ausrichten an Kugel-, Torus- und Freiformflächen und an Ellipsen- und Freiformkanten; das Fenster sagt es dir beim Klick. Der Mittelpunkt einer Kugel geht als Fangpunkt. Ebenen, Achsen und Skizzenlinien lassen sich nicht als Ziel wählen; bei einer Skizzenlinie in der Ansicht passiert beim Klick nichts. Netz-Körper lassen sich weder bewegen noch als Ziel nehmen.
+
+**Maßstab.** Macht Körper größer oder kleiner. Der Befehl steht im Menü „Bearbeiten“, in der Befehlsbox und im Browser per Rechtsklick auf den Körper; er hat keine Taste, du kannst ihm aber in den Einstellungen eine geben.
+- **Objekte:** ein oder mehrere Körper. Was schon gewählt ist, nimmt das Fenster gleich mit; ein Klick auf einen gewählten Körper nimmt ihn wieder heraus.
+- **Punkt:** die Stelle, die liegen bleibt. Das Fenster belegt sie mit der Ecke der angeklickten Fläche, die deinem Klick am nächsten liegt. Wählst du den Körper im Browser oder schon vor dem Befehl, ist es seine erste Ecke. Für einen anderen Punkt klicke das Feld an und dann eine Ecke, einen Skizzenpunkt, einen Konstruktionspunkt oder den Ursprung eines Benutzerkoordinatensystems. Eine Kugel hat keine Ecke; dort wählst du den Punkt selbst.
+- **Skalierungstyp:** „Einheitlich“ streckt überall mit demselben „Skalierungsfaktor“. „Nicht einheitlich“ hat je einen Maßstab für X, Y und Z, immer entlang der Weltachsen. Wechselst du den Typ, stehen alle Faktoren wieder auf 1.
+
+Ein Faktor muss größer als 0 sein; Formeln und Parameter gehen auch. Du kannst ihn auch in der Ansicht ziehen: bei „Einheitlich“ an einem Pfeil, sonst an drei Pfeilen entlang der Achsen. Das Ziehen rastet nicht ein und zeigt höchstens drei Nachkommastellen. Eine Formel im Feld ersetzt es durch die Zahl. Stehen alle Faktoren auf 1, ist „OK“ gesperrt.
+
+Die Ansicht zeigt das Ergebnis sofort, das Dokument ändert erst „OK“. Lässt sich ein Körper nicht so strecken, bleibt das Fenster offen und nennt den Grund. Ein Doppelklick auf den Schritt in der Zeitleiste öffnet das Fenster wieder: Körper, Punkt, Typ und Faktoren sind änderbar, spätere Schritte bleiben an ihrem Körper.
+
+Streckst du runde Körper je Achse verschieden, werden aus Zylindern und Kegeln ovale. Damit kannst du weiterarbeiten wie mit runden, zum Beispiel bohren, vereinigen, messen, zeichnen und als STEP speichern. Runden, Fasen, Schalen sowie das Versetzen und Ersetzen von Flächen gehen an ovalen Flächen nicht; die Meldung nennt die Fläche. Netz-Körper lassen sich nicht skalieren.
+
+**Kopieren und Einfügen (Strg+C, Strg+V).** Strg+C merkt sich die gewählten Körper. Strg+V legt Kopien davon an derselben Stelle an und öffnet „Verschieben/Kopieren“, damit du sie gleich wegziehen kannst. Brichst du das Fenster ab, bleiben die Kopien an ihrem Platz; Strg+Z nimmt sie zurück. Eine Kopie hängt am Original: Ändert sich das Original vor dem Kopieren im Verlauf, ändert sie sich mit. Kopierte Körper lassen sich nur in ihrem eigenen Dokument einfügen, nicht in einem anderen Tab (anders als Kurven einer Skizze).
+
+**Entfernen** (Menü „Bearbeiten“ oder Kontextmenü eines Körpers) nimmt einen Körper ab dieser Stelle im Verlauf weg. Schritte davor bleiben erhalten und benutzen ihn weiter. Schritte danach können ihn nicht mehr benutzen; brauchen sie ihn doch, zeigen sie einen Fehler. „Löschen“ (Entf) löscht dagegen den Schritt, der den Körper erzeugt hat. Löschst du eine von mehreren Kopien aus demselben Schritt, setzt das Programm dafür „Körper entfernen“ ein, damit die anderen Kopien bleiben.
+
+**Tasten in den drei Fenstern.** Enter bestätigt „Verschieben/Kopieren“, „Ausrichten“ und „Maßstab“, sobald „OK“ frei ist, auch wenn gerade ein Kästchen, ein Symbol oder ein Auswahlfeld markiert ist. Umschalten kannst du diese mit der Leertaste. Ist „Abbrechen“ markiert, bricht Enter ab; in einer offenen Liste wählt Enter den Eintrag.
+
+**Nachträglich ändern.** Ein Doppelklick auf den Schritt in der Zeitleiste (oder Rechtsklick → „Bearbeiten“) öffnet dasselbe Fenster mit seinen Werten. Die Ansicht geht so lange zum Stand vor diesem Schritt zurück: Spätere Schritte sind ausgeblendet, und die Bewegung siehst du als Vorschau. Typ, Körper und Werte lassen sich ändern.
+- Bei der freien Verschiebung stehen die Felder auf 0: Was du eingibst, kommt zur alten Bewegung dazu.
+- „Kopie erstellen“ gibt es beim Bearbeiten nicht.
+- Nimmst du einen Körper heraus oder dazu, arbeiten spätere Schritte weiter am selben Körper: Eine Rundung an Körper B bleibt an B.
+- Gibt es die gewählte Achse, Kante oder den Punkt nicht mehr, nennt das Fenster, was fehlt. „OK“ geht erst, wenn du neu gewählt oder den Typ geändert hast.
+- Fehlt ein Körper, hilft nur eine neue Auswahl: Klick einen anderen Körper an, dann fällt der fehlende heraus.
+- „Abbrechen“ lässt alles, wie es war. Eine Änderung ist ein einziger Rückgängig-Schritt.
+
+**Grenzen:** Netz-Körper (etwa aus STL) lassen sich mit diesen Befehlen nicht bewegen; ihre Lage änderst du im Eigenschaftenfenster. Analysen wie Zebra sind während der Vorschau ausgeblendet. Dokumente mit diesen neuen Schritten haben das Dateiformat 47; ältere Programmversionen können sie nicht öffnen.
 
 ## Flächen direkt ändern
 
@@ -550,9 +606,10 @@ Diese Befehle ändern einen fertigen Körper an seinen Flächen, ohne dass du di
 
 **Grenzen**
 
-- Körper mit Freiformflächen (etwa aus STEP-Dateien) lassen sich so noch nicht ändern.
+- Körper mit Freiformflächen (etwa aus STEP-Dateien) oder ovalen Flächen lassen sich so noch nicht ändern.
 - Passt eine Rundung nach dem Versetzen nicht mehr, meldet das Programm das und ändert nichts.
-- Bei Extrusionen „Symmetrisch“ oder „Zwei Seiten“ und bei Fasen ändert „Automatisch“ nicht den vorhandenen Schritt, sondern versetzt die Fläche neu.
+- Bei Extrusionen „Symmetrisch“ oder „Zwei Seiten“, bei Fasen und an skalierten Körpern ändert „Automatisch“ nicht den vorhandenen Schritt, sondern versetzt die Fläche neu. Das gilt auch, wenn ein späteres Verschieben oder Ausrichten seinen Bezug auf der gezogenen Fläche hat.
+- Hast du einen runden Körper je Achse verschieden skaliert, sind seine Seiten oval, und auch der neue Versatz an der Endfläche geht nicht. Ändere dann die Extrusion direkt in der Zeitleiste.
 
 ## Netz-Austausch (Export und Import)
 
@@ -1124,7 +1181,7 @@ In der 3D-Ansicht wählst du wie in Fusion mit der linken Taste.
 - **Auswahl:** Liegt der Zeiger auf einem Element, das schon gewählt ist, bleibt die ganze Auswahl; sonst wird das Element gewählt. Auf leerem Grund bleibt die Auswahl stehen.
 - **Rechts ziehen:** Wer die rechte Taste drückt, zieht und loslässt, wählt den Befehl der Richtung, ohne zweiten Klick. Bei schnellem Zug erscheint kein Rad; hältst du länger als eine Viertelsekunde, kommt es. Nach unten ziehen ist die Linie; unten und dann weiter nach links ist „Versatz“, unten und wieder hoch ist „Skizze fertig stellen“. Ein Zug ändert die Auswahl nie.
 - **„Skizze ▾“:** Der Zeiger auf dem Platz (kurz verweilen) oder ein Klick darauf (im Zug: das Erreichen des Platzes unten) öffnet das Skizzenrad, das das erste ersetzt. Ohne offene Skizze wird zuerst „Skizze erstellen“ gestartet.
-- **Graue Plätze:** Was in der Lage nicht geht, bleibt am Platz, ist aber gedämpft; der Mauszeiger nennt den Grund. „Verschieben/Kopieren“ ist im Modell grau, solange es den Befehl noch nicht gibt; in der Skizze ist „Verschieben/Kopieren“ das vorhandene Skizzenwerkzeug.
+- **Graue Plätze:** Was in der Lage nicht geht, bleibt am Platz, ist aber gedämpft; der Mauszeiger nennt den Grund. „Verschieben/Kopieren“ zum Beispiel ist im Modell grau, solange es keinen Körper gibt; es bewegt im Modell Körper, in der Skizze Kurven.
 - **Liste:** Sie bietet je nach Element (Körper, Fläche, Kante, Ecke, Skizze, Skizzenkurve, Konstruktionsgeometrie, leerer Grund) die bisherigen Einträge des Rechtsklickmenüs; es fällt keiner weg. Neu sind „In Browser suchen“, „In Fenster suchen“ und „In Zeitachse suchen“ (siehe unten), bei einer Fläche zudem „Element bearbeiten“: Es öffnet das Feature, das die Fläche angelegt hat, wie „Bearbeiten“ im Browser. OK und Abbrechen heißen in der Liste kurz „OK“ und „Abbrechen“.
 - Über dem Navigationswürfel, dem Home-Knopf und der Triade der 3D-Skizze öffnet der Rechtsklick weiter deren eigenes Menü.
 
@@ -1213,8 +1270,8 @@ Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Nach Teilprojekt
 Unten im Fenster, über dem Befehlsfeld, steht die Zeitleiste: ein Eintrag je Schritt des Dokuments, links alt, rechts neu. Es gibt eine Leiste und einen Marker für das ganze Dokument. Schritte, die Körper erzeugen oder ändern, tragen die Farbe ihres Körpers (wie das Farbquadrat in der Baumzeile); Skizzen, Ebenen und Leinwände sind grau. Der Text „Schritt n von m“ zeigt, wo der Marker steht. Das Programm läuft unter Windows und Ubuntu; die Zeitleiste verhält sich auf beiden gleich.
 
 - **Marker:** Die senkrechte Linie mit dem Griff zeigt, bis wohin gerechnet wird. Zieh sie mit der Maus (sie rastet an jeder Lücke ein, bis ganz ans Ende), nimm die Knöpfe (Anfang, einen Schritt zurück, Abspielen, einen Schritt vor, Ende) oder die Pfeiltasten. Rechtsklick auf einen Schritt → „Marker hierhin“ setzt den Marker direkt hinter ihn. Schritte hinter dem Marker sind abgeblendet und werden nicht berechnet; im Baum steht ein solcher Körper als „nicht berechnet“. Jede Bewegung ist ein Rückgängig-Schritt.
-- **Einfügen:** Ein neuer Schritt (Werkzeug, Import, Plug-in) entsteht direkt vor dem Marker; der Marker rückt dahinter. Steht der Marker mitten im Verlauf und der neue Schritt ändert einen Körper (Verschieben, Verrunden, Vereinigen), arbeiten die späteren Schritte, die diesen Körper brauchten, mit dem neuen Stand weiter, wie in Fusion. Das ist ein Rückgängig-Schritt. Es gibt keine Sperre mehr: Auf jedem sichtbaren Körper kannst du aufbauen. Scheitert ein späterer Schritt, steht er rot mit Meldung da; Rückgängig hilft.
-- **Bearbeiten:** Doppelklick auf einen Schritt (oder Rechtsklick → „Bearbeiten“) öffnet seine Einstellungen; eine Skizze öffnet sich zum Bearbeiten. Der Marker springt dabei vorübergehend hinter den Schritt und kehrt mit OK oder Abbrechen zurück. Strg+Z bricht zuerst Laufendes ab (offenes Bearbeiten, einen Plug-in-Dialog, ein Ziehen) und macht erst dann Rückgängig.
+- **Einfügen:** Ein neuer Schritt (Werkzeug, Import, Plug-in) entsteht direkt vor dem Marker; der Marker rückt dahinter. Steht der Marker mitten im Verlauf und der neue Schritt ändert einen Körper (Verschieben, Verrunden, Vereinigen), arbeiten die späteren Schritte, die diesen Körper brauchten, mit dem neuen Stand weiter, wie in Fusion. Das ist ein Rückgängig-Schritt. Es gibt keine Sperre mehr: Auf jedem sichtbaren Körper kannst du aufbauen. Scheitert ein späterer Schritt, steht er rot mit Meldung da; Rückgängig hilft. Startest du einen neuen Befehl, während du einen Schritt bearbeitest, endet die Bearbeitung: Ein offenes Fenster schließt wie mit „Abbrechen“, eine bearbeitete Skizze wird fertig gestellt und behält ihre Änderungen. Der neue Schritt kommt dorthin, wo der Marker vorher stand. Gewählte Körper gelten in ihrem Stand dort; gibt es einen davon nicht mehr, nennt ihn ein Hinweis.
+- **Bearbeiten:** Doppelklick auf einen Schritt (oder Rechtsklick → „Bearbeiten“) öffnet seine Einstellungen; eine Skizze öffnet sich zum Bearbeiten. Der Marker springt dabei vorübergehend hinter den Schritt (bei „Verschieben/Kopieren“, „Ausrichten“, „Maßstab“ und „Schale“ davor, denn dort zählt der Körper vor dem Schritt) und kehrt mit OK oder Abbrechen zurück. Strg+Z bricht zuerst Laufendes ab (offenes Bearbeiten, einen Plug-in-Dialog, ein Ziehen) und macht erst dann Rückgängig.
 - **Umordnen:** Zieh einen Schritt an eine andere Lücke. Das geht nur, wenn der Marker am Ende steht (sonst sagt die Statuszeile, was zu tun ist), keine Skizze und kein Dialog offen ist und die Version nicht schreibgeschützt ist. Eine Einfügelinie zeigt das Ziel: in der Akzentfarbe, wenn es erlaubt ist; rot mit Mauszeiger „verboten“ und einem Tooltip mit dem Grund, wenn nicht. Verboten ist: ein Schritt vor einen Schritt, von dem er abhängt (auch eine Projektion vor ihre Quelle), ein Schritt hinter einen, der von ihm abhängt, und ein Schritt, der einen Körper liest, hinter den Schritt, der diesen Körper verbraucht (und umgekehrt). Ist der Schritt Teil der Auswahl, wandert die ganze Auswahl zusammenhängend mit. Loslassen auf erlaubtem Ziel ist ein Rückgängig-Schritt; auf verbotenem Ziel, mit Esc oder Rechtsklick geschieht nichts. Schritte, die danach scheitern, werden rot.
 - **Mehrfachauswahl:** Strg-Klick und Umschalt-Klick. Löschen und Unterdrücken wirken auf alle gewählten Schritte in einem Rückgängig-Schritt; das Programm fragt vorher nach Abhängigen.
 - **Gruppen:** Rechtsklick auf zusammenhängend gewählte Schritte → „Gruppe erstellen“ (Name „Gruppe1“, „Gruppe2“ …, sofort umbenennbar). Plus und Minus klappen die Gruppe auf und zu; zugeklappt ist sie ein Eintrag, der den schlimmsten Fehler ihrer Mitglieder anzeigt und beim Überfahren die Mitglieder nennt. Der Marker steht nie in einer zugeklappten Gruppe: Landet er in einer, klappt sie auf (auch nach Rückgängig und Wiederherstellen); solange er innen steht, lässt sie sich nicht zuklappen. Schritt vor, zurück und Abspielen springen über eine zugeklappte Gruppe. Steht der Marker zwischen zwei Mitgliedern, wird ein neuer Schritt Mitglied; am Rand bleibt er außerhalb. Eine Gruppe lässt sich nicht in eine andere stecken. „Löschen“ an der Gruppe fragt: „Nur Gruppe löschen“ (die Schritte bleiben), „Gruppe und Inhalt löschen“ oder „Abbrechen“. „Unterdrücken“ an der Gruppe wirkt auf alle Mitglieder in einem Schritt. Eine Gruppe wandert beim Ziehen als Einheit mit, wenn alle ihre Mitglieder gewählt sind; lose Schritte daneben bleiben lose, und der Kopf einer aufgeklappten Gruppe zieht alle Mitglieder. Ein Schritt in der Klammer wird Mitglied; ein Randmitglied lässt sich nach außen ziehen und verlässt damit die Gruppe. Eine Gruppe wird nur durch Löschen leer, nie durch Ziehen. Der Klappzustand gilt je Tab und wird nicht gespeichert.
@@ -1329,7 +1386,7 @@ Statt jede Zahl einzeln einzutippen, gibst du einem Maß einen Namen und rechnes
 
 **Komma:** Als Dezimalzeichen geht Komma oder Punkt (`2,5` und `2.5`). Ein Komma zwischen zwei Ziffern ist deshalb immer ein Dezimalkomma. Werte in einer Funktion trennst du mit Semikolon oder mit Komma und Leerzeichen: `min(1; 5)` oder `min(a, b)`. `min(1,5)` ist **ein** Wert (1,5), und das Programm meldet, dass „min“ mindestens zwei Werte braucht.
 
-**Wo Formeln gehen:** in den Zahlenfeldern von Quader, Zylinder, Kugel und Kegel (Größe und Lage), bei der Extrusion in der Höhe, im Fenster „Verschieben“ in Δx, Δy und Δz, bei Rundung und Fase im Radius, in den Abständen und im Winkel, bei Netz-Körpern in Position und Maßstab (im Eigenschaftenfeld als Zeilen zum Tippen; die Drehung bleibt ein Ziehfeld) und in den Maßen der Skizze (Abstand, Radius, Durchmesser, Winkel, Achsen der Ellipse). Nicht dabei: die variable Rundung, das Feld „Position“ des gewählten Körpers (es zeigt die Ecke und legt Verschiebungen an; Formeln gehören in das Fenster „Verschieben“) und anzeigende Maße der Skizze (sie bestimmen nichts).
+**Wo Formeln gehen:** in den Zahlenfeldern von Quader, Zylinder, Kugel und Kegel (Größe und Lage), bei der Extrusion in der Höhe, im Fenster „Verschieben/Kopieren“ in „Abstand X/Y/Z“, „X-/Y-/Z-Winkel“, „Abstand“, „Winkel“ und „Position X/Y/Z“, im Fenster „Maßstab“ in „Skalierungsfaktor“ und „X-/Y-/Z-Maßstab“, bei Rundung und Fase im Radius, in den Abständen und im Winkel, bei Netz-Körpern in Position und Maßstab (im Eigenschaftenfeld als Zeilen zum Tippen; die Drehung bleibt ein Ziehfeld) und in den Maßen der Skizze (Abstand, Radius, Durchmesser, Winkel, Achsen der Ellipse). Nicht dabei: die variable Rundung, das Feld „Position“ des gewählten Körpers (es zeigt die Ecke und legt Verschiebungen an; Formeln gehören in das Fenster „Verschieben/Kopieren“) und anzeigende Maße der Skizze (sie bestimmen nichts).
 
 **Im Feld:** Tippst du eine Zahl, bleibt es eine Zahl. Tippst du einen Namen oder ein Rechenzeichen, wird es eine Formel. Das Feld zeigt dann „fx“ und daneben den berechneten Wert, zum Beispiel „= 10,00 mm“. Ein Mausklick auf „fx“ ersetzt die Formel durch ihren Wert. Mit der Tastatur ist „fx“ kein Halt: Tab springt vom einen Feld direkt ins nächste, Enter und Leertaste ändern eine Formel also nie aus Versehen. In Fenstern mit „Erzeugen“, „Übernehmen“ oder „OK“ gilt die Formel erst mit dem Knopf (oder Enter); der Wert daneben rechnet schon beim Tippen mit. In den Fenstern steht ein Hinweis mit den vorhandenen Namen („Namen: Breite, Tiefe …“). In der Liste der Skizzenmaße steht unter einem Maß mit Formel eine Zeile mit „fx“ und der Formel; die Zeichnung der Skizze zeigt den Wert. Tippst du in einem Feld mit Formel eine neue Zahl, entfällt nur diese Formel. Die anderen Felder behalten ihre.
 
@@ -1425,7 +1482,7 @@ Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Teilprojekt 13�
 
 ## Tastenkürzel und Maus
 
-Die Tasten sind ab Werk wie in gängigen CAD-Programmen: zum Beispiel E extrudiert, H bohrt, F rundet, Q drückt und zieht, V blendet einen Körper ein oder aus, Entf löscht, die Leertaste wiederholt den letzten Befehl; in der Skizze wählen L, R und C die Werkzeuge Linie, Rechteck und Kreis; in der Zeichnung setzen D ein Maß und B eine Position. Die bisherigen Kürzel für Dateien und Rückgängig gelten weiter. Nicht jeder Befehl hat eine Taste ab Werk: „Drehen“ hat wie in Fusion keine; in den Einstellungen steht er dann „ohne Belegung“, und du kannst ihm eine Taste geben.
+Die Tasten sind ab Werk wie in gängigen CAD-Programmen: zum Beispiel E extrudiert, H bohrt, F rundet, Q drückt und zieht, M verschiebt oder kopiert Körper, Strg+C und Strg+V kopieren Körper und fügen sie ein, V blendet einen Körper ein oder aus, Entf löscht, die Leertaste wiederholt den letzten Befehl; in der Skizze wählen L, R und C die Werkzeuge Linie, Rechteck und Kreis; in der Zeichnung setzen D ein Maß und B eine Position. Die bisherigen Kürzel für Dateien und Rückgängig gelten weiter. Nicht jeder Befehl hat eine Taste ab Werk: „Drehen“ hat wie in Fusion keine; in den Einstellungen steht er dann „ohne Belegung“, und du kannst ihm eine Taste geben.
 
 - **Ändern:** Menü „Datei → Einstellungen …“, Abschnitt „Tastenkürzel“. In der Zeile „Ändern“ wählen, dann die neue Taste drücken. Ist die Taste schon vergeben, fragt das Programm, ob getauscht werden soll. „Zurücksetzen“ holt die Voreinstellung zurück.
 - **Nachschlagen:** „Ansicht → Tastenkürzel …“ öffnet eine Übersicht mit Suchfeld. Man kann nach dem Namen oder nach der Taste suchen. Eine Taste dafür kannst du in den Einstellungen vergeben. Die Taste S öffnet dagegen die Befehlsbox (siehe „Bedienung: Markierungsmenü, Befehlsbox und Auswahlwerkzeuge“).

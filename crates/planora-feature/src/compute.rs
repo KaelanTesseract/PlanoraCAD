@@ -95,7 +95,8 @@ pub(crate) fn compute_feature(
     cancel: Option<&AtomicBool>,
 ) -> Result<Computed, FeatureError> {
     check_parameters(&doc.features[idx].kind)?;
-    let computed = compute_unchecked(doc, idx, visible, cancel)?;
+    let computed = compute_unchecked(doc, idx, visible, cancel)
+        .map_err(|e| crate::placement::name_missing_body(doc, idx, e))?;
     for body in &computed.bodies {
         check_extent(body)?;
     }
@@ -103,7 +104,7 @@ pub(crate) fn compute_feature(
 }
 
 /// Endlich und betragsmäßig höchstens [`MAX_COORD_MM`]?
-fn in_range(v: f64) -> bool {
+pub(crate) fn in_range(v: f64) -> bool {
     v.is_finite() && v.abs() <= MAX_COORD_MM
 }
 
@@ -184,6 +185,9 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
                 return out(tr!("feature-what-move"));
             }
         }
+        FeatureKind::MoveBodies(m) => m.check()?,
+        FeatureKind::ScaleBodies(s) => s.check()?,
+        FeatureKind::CopyBodies(c) => c.check()?,
         FeatureKind::Verrunden { edges, art, .. } => {
             if edges.is_empty() {
                 return Err(FeatureError::InvalidInput(tr!("feature-no-edge")));
@@ -304,7 +308,10 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
             }
         }
         FeatureKind::Hole(h) => h.check()?,
-        FeatureKind::Sketch(_) | FeatureKind::Boolean { .. } | FeatureKind::StepBody { .. } => {}
+        FeatureKind::Sketch(_)
+        | FeatureKind::Boolean { .. }
+        | FeatureKind::RemoveBody { .. }
+        | FeatureKind::StepBody { .. } => {}
     }
     Ok(())
 }
@@ -555,6 +562,13 @@ fn compute_unchecked(
                 .transform(s, &DMat4::from_translation(*delta))
                 .map_err(|e| FeatureError::Kernel(e.to_string()))?;
             Ok(Computed::bodies(vec![moved]))
+        }
+        FeatureKind::MoveBodies(m) => Ok(Computed::bodies(m.compute(doc, visible)?)),
+        FeatureKind::ScaleBodies(s) => Ok(Computed::bodies(s.compute(doc, visible)?)),
+        FeatureKind::CopyBodies(c) => Ok(Computed::bodies(c.compute(doc, id, visible)?)),
+        FeatureKind::RemoveBody { body } => {
+            visible_body(doc, visible, *body)?;
+            Ok(Computed::default())
         }
         FeatureKind::Verrunden {
             body,

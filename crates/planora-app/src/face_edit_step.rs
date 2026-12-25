@@ -35,6 +35,7 @@ impl AppState {
     /// Legt den Schritt an: ein Rückgängig-Schritt, die Körper behalten Platz und Namen. Lässt er
     /// sich nicht rechnen, bleibt das Dokument unverändert.
     pub fn add_face_step(&mut self, step: FaceStep) -> Result<FeatureId, String> {
+        self.leave_edit()?;
         if let Some((id, _)) = step.existing {
             // Wie beim Anlegen: Lässt es sich nicht rechnen, bleibt das Dokument unverändert.
             if let Err(e) = face_step_on_copy(&self.document, &step, None, &|| false) {

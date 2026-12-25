@@ -235,7 +235,27 @@ fn bezier_patches_reproduce_the_surface_exactly() {
 fn subdivided_patches_reproduce_the_surface_exactly() {
     let s = sample();
     let p = &s.bezier_patches().unwrap()[4];
-    for k in p.subdivide() {
+    // Zwei Ebenen Halbierung; die Hälften schließen an und teilen quer zur längeren Richtung.
+    let [a, b] = p.split_longer();
+    assert!((a.u == b.u && a.v.1 == b.v.0) || (a.v == b.v && a.u.1 == b.u.0));
+    let halves = [&a, &b].map(|h| h.split_longer()).into_iter().flatten();
+    // Ein langer, schmaler Flicken wird in beiden Lagen quer geteilt.
+    for (long, across_u) in [(DVec3::X, true), (DVec3::Y, false)] {
+        let mut strip = p.clone();
+        for (k, c) in strip.control.iter_mut().enumerate() {
+            let (i, j) = (k / (p.degree_v + 1), k % (p.degree_v + 1));
+            let along = if across_u { (i, j) } else { (j, i) };
+            *c = long * (10.0 * along.0 as f64) + DVec3::Z * along.1 as f64;
+        }
+        let [a, b] = strip.split_longer();
+        assert_eq!(a.u != b.u, across_u);
+    }
+    for k in p
+        .subdivide()
+        .into_iter()
+        .chain([a.clone(), b.clone()])
+        .chain(halves)
+    {
         let ks = patch_surface(&k);
         for i in 0..=4 {
             for j in 0..=4 {

@@ -1,14 +1,15 @@
 use crate::browser::error_color;
 use crate::formula_field::{FormulaField, formula_text, stored_input, value_field_text};
 use crate::mesh_body::{euler_degrees, report_text, rotation_from_degrees, warning_color};
+use crate::plane_dialog::{SlotValue, describe};
 use crate::sketch_view::format_number;
 use crate::state::{AppState, BodyKind, step_label};
 use crate::theme;
 use planora_exchange::MeshTransform;
 use planora_feature::expr::number_text;
 use planora_feature::{
-    BlendArt, FeatureId, FeatureKind, FeatureStatus, FieldKey, ParamUnit, ProfileSel, SketchPlane,
-    StandardPlane, StepShape, UcsPart, field_unit, field_value,
+    BlendArt, BodyRef, BodyScale, FeatureId, FeatureKind, FeatureStatus, FieldKey, ParamUnit,
+    ProfileSel, SketchPlane, StandardPlane, StepShape, UcsPart, field_unit, field_value,
 };
 use planora_i18n::{DisplayUnit, current_unit, fmt_num, localize_decimal, tr};
 use planora_kernel::bounds::ExactBounds;
@@ -556,6 +557,19 @@ pub fn feature_rows(state: &AppState, f: &planora_feature::Feature) -> Vec<(Stri
     }
 }
 
+/// „Maßstab“: die Körper, der Punkt und die Faktoren.
+fn scale_rows(state: &AppState, kind: &FeatureKind, s: &BodyScale) -> Vec<(String, String)> {
+    let body = |b: &BodyRef| (tr!("props-body"), state.body_ref_name(*b));
+    let mut rows: Vec<_> = s.bodies.iter().map(body).collect();
+    let point = SlotValue::Point(s.point.clone());
+    rows.push((tr!("move-slot-point"), describe(state, &point)));
+    rows.extend(planora_feature::field_keys(kind).into_iter().map(|key| {
+        let v = field_value(kind, key).unwrap_or_default();
+        (planora_feature::field_label(kind, key), field_text(v))
+    }));
+    rows
+}
+
 /// Parameter einer Feature-Art als Text (Bezeichnung, Wert). Ohne das Feature fehlt beim BKS,
 /// was an ihm hängt (Formeln, berechnete Lage); dafür [`feature_rows`].
 pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, String)> {
@@ -667,6 +681,17 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
                 },
             ),
         ],
+        FeatureKind::MoveBodies(m) => m
+            .bodies
+            .iter()
+            .map(|b| (tr!("props-body"), state.body_ref_name(*b)))
+            .collect(),
+        FeatureKind::ScaleBodies(s) => scale_rows(state, kind, s),
+        FeatureKind::CopyBodies(c) => c
+            .bodies()
+            .map(|b| (tr!("props-body"), state.body_ref_name(b)))
+            .collect(),
+        FeatureKind::RemoveBody { body } => vec![(tr!("props-body"), state.body_ref_name(*body))],
         FeatureKind::Shell(spec) => crate::shell_info::property_rows(state, spec),
         FeatureKind::OffsetFaces(spec) => crate::face_edit_info::offset_rows(state, spec),
         FeatureKind::Thread(spec) => crate::face_edit_info::thread_rows(state, spec),
@@ -1050,15 +1075,11 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
     {
         let body = &state.bodies[index];
         ui.label(tr!("props-name"));
-        // Der Name gehört dem erzeugenden Feature.
+        // Der Name gehört dem erzeugenden Feature, bei einer Kopie ihr selbst.
         renamed = name_field(ui, state.naming_feature(index), &body.name);
         ui.add_space(6.0);
         // STEP-Körper (auch verschoben): Art, Angaben zur Form und bei grober Datei die Warnung.
-        let step = (body.kind == BodyKind::Step)
-            .then(|| state.naming_feature(index))
-            .flatten()
-            .and_then(|f| state.document.step_body(f));
-        if let Some(shape) = step {
+        if let Some(shape) = body_step_shape(state, index) {
             row(ui, &tr!("props-kind"), theme::value(step_label()));
             // Der Körper kann seit dem Import gerundet oder verrechnet sein: Die Zahl der Form
             // aus der Datei heißt hier ausdrücklich so, „Flächen / Kanten“ unten zählt den
@@ -1193,8 +1214,8 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
 
     // Erst nach dem Zeichnen anwenden, wenn der Körper nicht mehr geliehen ist. Fehler legt
     // `AppState` in `message` ab.
-    if let (Some(name), Some(id)) = (renamed, state.naming_feature(index)) {
-        let _ = state.rename_feature(id, &name);
+    if let Some(name) = renamed {
+        let _ = state.rename_body(index, &name);
     }
     if let Some((creator, edit)) = look {
         let _ = crate::plugin_look::apply_look(state, creator, edit);
@@ -1493,6 +1514,21 @@ fn mesh_formula_rows(
         }
     });
     commit
+}
+
+/// Die STEP-Form, von der der Körper `index` stammt (auch verschoben oder kopiert); `None` bei
+/// anderen Körpern.
+#[doc(hidden)]
+pub fn body_step_shape(
+    state: &AppState,
+    index: usize,
+) -> Option<&std::sync::Arc<planora_feature::StepShape>> {
+    let body = state.bodies.get(index)?;
+    if body.kind != BodyKind::Step {
+        return None;
+    }
+    let origin = state.document.shape_origin(body.source);
+    state.document.step_body(origin.feature)
 }
 
 #[cfg(test)]

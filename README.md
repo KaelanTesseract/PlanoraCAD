@@ -68,6 +68,7 @@ PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstr
 - Extrudieren (Taste E) wie in Fusion: Start (Profilebene, Versatz oder Objekt), Richtung (eine Seite, zwei Seiten, symmetrisch) und Grenztyp (Abstand, Auf Objekt, Alle), je Seite mit eigenem Konuswinkel. Außer Skizzenprofilen gehen ebene Flächen und bei der dünnen Extrusion auch offene Kurven. Als Operation wählst du Verbinden, Ausschneiden, Schnittmenge oder Neuer Körper; die Länge ziehst du an einem Pfeil in der Ansicht, die Vorschau zeigt das Ergebnis.
 - Drehen wie in Fusion: Die Achse ist eine Skizzenlinie, eine Körperkante, eine Ursprungsachse, eine Konstruktionsachse oder eine runde Fläche. Der Typ ist Vollständig, Teilweise (mit Winkel) oder Auf Objekt, dazu Richtung und Operation wie beim Extrudieren. Profile mit Löchern geben Körper mit Hohlraum; den Winkel ziehst du an einem Griff. Dazu gibt es Quader, Zylinder, Kugel und Kegel.
 - Körper kombinieren: vereinigen, voneinander abziehen oder nur die Überschneidung behalten.
+- Körper verschieben, drehen, skalieren und kopieren (Taste M, oder Strg+C und Strg+V) sowie entfernen; der Schritt lässt sich später mit Doppelklick ändern.
 - Kanten runden oder abschrägen.
 - Parameter mit Formeln: Maße bekommen einen Namen, etwa „Breite = 40“, und andere Maße rechnen damit.
 - Hilfsebenen für Skizzen an jeder Stelle des Bauteils.
@@ -236,7 +237,7 @@ Meldungen auf GitHub sind öffentlich. Schreib deshalb nichts Privates hinein.
 - Farben und Materialien gehen beim Austausch mit anderen Programmen nicht mit.
 - Erscheinungsbilder zeigen nur Farbe und einfachen Glanz: keine Spiegelungen, keine Bildtexturen und kein Glas mit Durchsicht. Die volle Optik kommt später mit dem Rendern.
 - Zweige lassen sich nicht wieder zusammenführen.
-- Neue Versionen speichern teils in einem neueren Dateiformat. Ältere Versionen öffnen solche Dateien dann nicht. Der aktuelle Entwicklungsstand geht bis Dateiformat 49 (44: Dokumente mit einer Schale, 45: mit „Fläche versetzen“ oder „Fläche ersetzen“, 46: mit einer Bohrung, 49: mit „Gewinde“ oder eigenen Gewinden), `0.0.2-dev.9` bis 43, `0.0.2-dev.8` nur bis 36: Eine Datei, die neue Funktionen aus dev.9 enthält (zum Beispiel Konstruktionspunkte oder Auswahlsätze), lässt sich in dev.8 nicht öffnen.
+- Neue Versionen speichern teils in einem neueren Dateiformat. Ältere Versionen öffnen solche Dateien dann nicht. Der aktuelle Entwicklungsstand geht bis Dateiformat 49 (44: Dokumente mit einer Schale, 45: mit „Fläche versetzen“ oder „Fläche ersetzen“, 46: mit einer Bohrung, 47: mit verschobenen, ausgerichteten, skalierten, kopierten oder entfernten Körpern, 49: mit „Gewinde“ oder eigenen Gewinden), `0.0.2-dev.9` bis 43, `0.0.2-dev.8` nur bis 36: Eine Datei, die neue Funktionen aus dev.9 enthält (zum Beispiel Konstruktionspunkte oder Auswahlsätze), lässt sich in dev.8 nicht öffnen.
 
 Die Grenzen jeder Funktion stehen unter [Funktionen im Detail](docs/funktionen.md).
 

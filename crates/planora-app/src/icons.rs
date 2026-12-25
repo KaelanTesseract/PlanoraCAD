@@ -667,6 +667,10 @@ pub enum FeatureIcon {
     Sketch,
     Body(BodyKind),
     Move,
+    /// „Ausrichten“ (TP 9).
+    Align,
+    /// „Maßstab“ (TP 9), dasselbe Zeichen wie der Skizzenmaßstab.
+    Scale,
     /// Bohrung (TP 11).
     Hole,
     /// Gewinde an Flächen (TP 11 Etappe 2): Bolzen mit drei schrägen Gängen.
@@ -718,7 +722,12 @@ impl FeatureIcon {
             K::Hole(_) => FeatureIcon::Hole,
             K::Thread(_) => FeatureIcon::Thread,
             K::Boolean { .. } => FeatureIcon::Body(BodyKind::Combined),
-            K::Move { .. } => FeatureIcon::Move,
+            K::MoveBodies(m) if matches!(m.motion, planora_feature::Motion::Align { .. }) => {
+                FeatureIcon::Align
+            }
+            K::Move { .. } | K::MoveBodies(_) => FeatureIcon::Move,
+            K::ScaleBodies(_) => FeatureIcon::Scale,
+            K::CopyBodies(_) | K::RemoveBody { .. } => FeatureIcon::Body(BodyKind::Combined),
             K::Verrunden { art, .. } => FeatureIcon::for_blend(art.is_chamfer()),
             K::Shell(_) => FeatureIcon::Shell,
             K::OffsetFaces(_) => FeatureIcon::OffsetFaces,
@@ -782,12 +791,38 @@ pub fn replace_face_entry() -> (String, IconSource) {
     )
 }
 
+/// Eintrag „Verschieben/Kopieren“ für die Menüs.
+pub fn move_copy_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-move-copy"),
+        IconSource::Hand(HandIcon::MoveCopy),
+    )
+}
+
+/// Eintrag „Ausrichten“ für die Menüs.
+pub fn align_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-align"),
+        IconSource::Hand(HandIcon::Align),
+    )
+}
+
+/// Eintrag „Maßstab“ für die Menüs.
+pub fn scale_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-scale"),
+        IconSource::Hand(HandIcon::Scale),
+    )
+}
+
 /// Zeichnet das Symbol eines Features in `rect`.
 pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, color: Color32) {
     match icon {
         FeatureIcon::Sketch => paint_sketch_icon(painter, rect, color),
         FeatureIcon::Body(kind) => paint_body_icon(painter, rect, kind, color),
         FeatureIcon::Move => paint_move_icon(painter, rect, color),
+        FeatureIcon::Align => paint_align_icon(painter, rect, color),
+        FeatureIcon::Scale => paint_hand_icon(painter, rect, HandIcon::Scale, color),
         FeatureIcon::Hole => paint_hole_icon(painter, rect, HoleIcon::Simple, color),
         FeatureIcon::Thread => paint_thread_icon(painter, rect, color),
         FeatureIcon::Blend => paint_blend_icon(painter, rect, color),
@@ -1162,6 +1197,21 @@ fn paint_move_icon(painter: &Painter, rect: Rect, color: Color32) {
     seg(painter, [to, to + vec2(0.0, r * 0.7)], stroke);
 }
 
+/// Ausrichten: links das Ziel als Linie, daran ein Kästchen, das ein Pfeil von rechts heranschiebt.
+fn paint_align_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.38;
+    seg(painter, [c + vec2(-r, -r), c + vec2(-r, r)], stroke);
+    let part = Rect::from_min_max(c + vec2(-r, -r * 0.8), c + vec2(r * 0.1, r * 0.1));
+    painter.rect_stroke(part, 0.0, stroke, egui::StrokeKind::Middle);
+    let tip = c + vec2(-r * 0.4, r * 0.65);
+    seg(painter, [c + vec2(r, r * 0.65), tip], stroke);
+    for up in [-1.0, 1.0] {
+        seg(painter, [tip, tip + vec2(r * 0.4, up * r * 0.35)], stroke);
+    }
+}
+
 /// Verrunden: Winkel mit abgerundeter Ecke (die Fase hat ein eigenes Symbol).
 fn paint_blend_icon(painter: &Painter, rect: Rect, color: Color32) {
     let stroke = Stroke::new(STROKE_WIDTH, color);
@@ -1452,6 +1502,8 @@ pub enum HandIcon {
     Offset,
     /// Verschieben/Kopieren: ein Kreuz mit vier Pfeilspitzen.
     MoveCopy,
+    /// Ausrichten: dasselbe Symbol wie der Schritt ([`FeatureIcon::Align`]).
+    Align,
     /// Skizzenmaßstab: ein kleines Quadrat in einem großen, mit Pfeil nach außen.
     Scale,
     /// Konzentrisch: zwei Kreise um dieselbe Mitte.
@@ -1558,6 +1610,7 @@ pub const HAND_DRAWN: &[HandIcon] = &[
     HandIcon::Chamfer,
     HandIcon::Offset,
     HandIcon::MoveCopy,
+    HandIcon::Align,
     HandIcon::Scale,
     HandIcon::Concentric,
     HandIcon::Collinear,
@@ -1800,6 +1853,7 @@ pub fn paint_hand_icon(painter: &Painter, rect: Rect, icon: HandIcon, color: Col
                 seg(painter, [tip, tip - d * h - p * h], stroke);
             }
         }
+        HandIcon::Align => paint_align_icon(painter, rect, color),
         HandIcon::Scale => {
             painter.rect_stroke(
                 Rect::from_center_size(c + vec2(-r * 0.35, r * 0.35), vec2(r * 0.9, r * 0.9)),
@@ -2843,6 +2897,17 @@ pub fn source_icon_button(
     dark: bool,
 ) -> egui::Response {
     source_button_impl(ui, source, label, false, dark, false)
+}
+
+/// Wie [`source_icon_button`] als Schalter einer Reihe; `selected` zeichnet ihn als aktiv.
+pub fn source_toggle(
+    ui: &mut egui::Ui,
+    source: IconSource,
+    label: &str,
+    dark: bool,
+    selected: bool,
+) -> egui::Response {
+    source_button_impl(ui, source, label, false, dark, selected)
 }
 
 fn source_button_impl(

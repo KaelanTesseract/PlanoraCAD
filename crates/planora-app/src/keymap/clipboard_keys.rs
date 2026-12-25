@@ -138,9 +138,34 @@ pub fn sketch_open(ctx: &egui::Context) -> bool {
         .unwrap_or(false)
 }
 
+fn body_clip_id() -> egui::Id {
+    egui::Id::unique("planora-clip-bodies")
+}
+
+/// Merkt für die abgedockten Fenster, ob Strg+C und Strg+V gerade Körpern gelten (Modell ohne
+/// offenes Fenster; die App setzt es je Bild).
+pub fn set_body_clip(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(body_clip_id(), on));
+}
+
+/// Siehe [`set_body_clip`]; nicht, solange in diesem Fenster Text einer Beschriftung markiert ist
+/// ([`label_text_selected`]).
+pub fn body_clip(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(body_clip_id()))
+        .unwrap_or(false)
+        && !label_text_selected(ctx)
+}
+
+/// Ist Text einer Beschriftung markiert? Dann gehört Strg+C egui (Text kopieren).
+pub fn label_text_selected(ctx: &egui::Context) -> bool {
+    ctx.with_plugin(|s: &mut egui::text_selection::LabelSelectionState| s.has_selection())
+        .unwrap_or(false)
+}
+
 /// Wie [`clipboard_events_as_keys_with`] für die Eingabe des Fensters, in dem gerade gezeichnet
-/// wird; der Riegel liegt je Fenster im Kontext (temporär). Ohne offene Skizze (`sketch_open`)
-/// bleiben alle Ereignisse unverändert (Strg+C in markiertem Text einer Beschriftung gehört egui).
+/// wird; der Riegel liegt je Fenster im Kontext (temporär). Ohne `convert` (keine Skizze offen,
+/// keine Körper gemeint) bleiben alle Ereignisse unverändert (Strg+C in markiertem Text einer
+/// Beschriftung gehört egui).
 pub fn convert_input(ctx: &egui::Context, typing: bool, convert: bool) {
     let id = latch_id(ctx.viewport_id());
     let mut latch = ctx

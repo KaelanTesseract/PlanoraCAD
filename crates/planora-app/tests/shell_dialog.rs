@@ -14,8 +14,8 @@ use planora_app::keymap::{Action, Area};
 use planora_app::shell_dialog::ShellForm;
 use planora_app::state::*;
 use planora_feature::{
-    BodyRef, FeatureId, FeatureKind, FeatureStatus, FieldKey, ShellDirection, ShellKind, ShellSpec,
-    SketchPlane, StandardPlane,
+    BodyMove, BodyRef, FeatureId, FeatureKind, FeatureStatus, FieldKey, Motion, ShellDirection,
+    ShellKind, ShellSpec, SketchPlane, Space, StandardPlane,
 };
 use planora_i18n::{english, with_lang};
 use planora_math::{DVec2, DVec3};
@@ -686,5 +686,113 @@ fn finished_preview_is_drawn_without_mouse() {
         std::thread::sleep(std::time::Duration::from_millis(5));
         rig.frame(vec![]);
     }
+    assert_eq!(rig.repaint, std::time::Duration::ZERO);
+}
+
+// ---- Zusammen mit „Verschieben/Kopieren“ (TP 9) -------------------------------------------------
+
+/// Verschiebt `body` um 5 in X.
+fn add_move(rig: &mut Rig, body: BodyRef) -> FeatureId {
+    let motion = Motion::Translate {
+        space: Space::Component,
+        delta: DVec3::new(5.0, 0.0, 0.0),
+    };
+    let bodies = vec![body];
+    let kind = FeatureKind::MoveBodies(BodyMove { bodies, motion });
+    let s = rig.st();
+    let id = s.document.add_feature("Verschieben 1", kind).unwrap();
+    s.refresh();
+    rig.settle();
+    id
+}
+
+/// Beim Bearbeiten steht der Verlauf vor dem Schritt; die Schale arbeitet mit dem Ergebnis.
+#[test]
+fn shell_ends_the_edit_of_a_move() {
+    let (mut rig, b) = open_rig();
+    rig.press(Key::Escape);
+    let m = add_move(&mut rig, b);
+    planora_app::browser::open_editor(rig.st(), m);
+    rig.settle();
+    assert!(rig.st().move_dialog.is_some());
+    rig.open();
+    assert!(rig.st().move_dialog.is_none());
+    assert_eq!(rig.st().document.marker(), 2);
+    let top = face(rig.st(), 0, DVec3::Z);
+    rig.pick(0, top);
+    rig.form().set_text(FieldKey::InnereDicke, "2");
+    rig.press(Key::Enter);
+    let (_, spec) = rig.shell();
+    assert_eq!(spec.targets[0].body.feature, m);
+}
+
+#[test]
+fn moving_or_editing_a_move_closes_the_shell() {
+    let (mut rig, b) = open_rig();
+    rig.press(Key::Escape);
+    let m = add_move(&mut rig, b);
+    rig.open();
+    planora_app::browser::open_editor(rig.st(), m);
+    rig.settle();
+    assert!(rig.tab().dialog.is_none(), "Schale bleibt offen");
+    assert!(rig.st().move_dialog.is_some());
+    rig.press(Key::Escape);
+    for a in [Action::MoveCopy, Action::Align, Action::Scale] {
+        rig.open();
+        run_action(&mut rig, a);
+        assert!(rig.tab().dialog.is_none(), "{a:?}");
+        assert!(rig.st().moving_window_open(), "{a:?}");
+        rig.press(Key::Escape);
+    }
+}
+
+/// Einfügen beim Bearbeiten einer Schale arbeitet mit deren Ergebnis: Die Kopie steht hinter ihr.
+#[test]
+fn paste_ends_the_edit_of_a_shell() {
+    let (mut rig, _, id) = edit_rig(|_| {});
+    rig.press(Key::Escape);
+    rig.pick_body(0);
+    assert_eq!(rig.st().copy_bodies(), 1);
+    planora_app::browser::open_editor(rig.st(), id);
+    rig.settle();
+    assert_eq!(rig.st().document.marker(), 1);
+    run_action(&mut rig, Action::BodyPaste);
+    assert!(rig.tab().feature_dialog.is_none());
+    let doc = &rig.st().document;
+    assert_eq!((doc.features().len(), doc.marker()), (3, 3));
+    let last = doc.features().last().unwrap();
+    assert!(matches!(last.kind, FeatureKind::CopyBodies(_)));
+    assert_eq!(last.status, FeatureStatus::Ok);
+    assert_eq!(last.kind.dependencies(), vec![id]);
+}
+
+/// Beim Bearbeiten einer Schale gehört jede Wahl dem Fenster: „Entfernen“ findet keinen Körper.
+#[test]
+fn remove_does_nothing_while_editing_a_shell() {
+    let (mut rig, _, id) = edit_rig(|_| {});
+    rig.pick_body(0);
+    run_action(&mut rig, Action::RemoveBody);
+    assert_eq!(rig.st().document.features().len(), 2);
+    edit_form(&mut rig);
+    assert!(rig.st().edit_marker.is_some_and(|e| e.step == id));
+}
+
+/// Eine Eingabe im Fenster ändert die Vorschau erst nach dem Zeichnen der Ansicht; ohne ein
+/// weiteres Bild bliebe die alte stehen, bis die Maus sich bewegt.
+#[test]
+fn move_preview_is_drawn_without_mouse() {
+    let (mut rig, _) = open_rig();
+    rig.press(Key::Escape);
+    rig.pick_body(0);
+    run_action(&mut rig, Action::MoveCopy);
+    for _ in 0..60 {
+        rig.frame(vec![]);
+    }
+    assert_eq!(rig.repaint, std::time::Duration::MAX, "in Ruhe kein Bild");
+    let s = rig.st();
+    let mut d = s.move_dialog.take().expect("Fenster");
+    d.set_text(s, FieldKey::X, "7");
+    s.move_dialog = Some(d);
+    rig.frame(vec![]);
     assert_eq!(rig.repaint, std::time::Duration::ZERO);
 }

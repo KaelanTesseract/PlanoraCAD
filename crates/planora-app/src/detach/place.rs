@@ -45,7 +45,6 @@ pub const DIALOG_KEYS: &[&str] = &[
     "edit_extrude",
     "edit_revolve",
     "edit_boolean",
-    "edit_move",
     "edit_fillet",
     "edit_chamfer",
     "edit_feature",
@@ -53,6 +52,12 @@ pub const DIALOG_KEYS: &[&str] = &[
     "construct",
     // Benutzerkoordinatensystem (`ucs_dialog`, TP 7 E3)
     "ucs",
+    // Verschieben/Kopieren von Körpern (`move_dialog`, TP 9)
+    "move_bodies",
+    // Ausrichten von Körpern (`align_dialog`, TP 9)
+    "align",
+    // Maßstab für Körper (`scale_dialog`, TP 9)
+    "scale_bodies",
     // Prüfen → Messen (10a)
     "measure",
     // Bearbeiten → Physisches Material (10b) und sein Fenster „Kopieren und bearbeiten“

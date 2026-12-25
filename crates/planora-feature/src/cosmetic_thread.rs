@@ -3,17 +3,19 @@
 
 use planora_drawing::BodyKey;
 use planora_kernel::{Curve, Face, Solid, Surface};
-use planora_math::{DVec3, Frame};
+use planora_math::{DMat4, DVec3};
 use std::cell::OnceCell;
 use std::f64::consts::{PI, TAU};
 
 use crate::hole::HoleFeature;
-use crate::hole_build::{drills, hole_face, hole_faces};
+use crate::hole_build::{drills, face_mark};
 use crate::hole_thread::{reach, span, thread_shape, thread_zone};
+use crate::hole_wall::{WallGroup, Walls};
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, FeatureStatus};
-use crate::thread::{Cylinder, ThreadFeature, ThreadMark};
+use crate::thread::{ThreadFeature, ThreadMark};
 
-/// Kosmetisches Gewinde an einer zylindrischen oder kegeligen Wand. Längen in mm.
+/// Kosmetisches Gewinde an einer zylindrischen oder kegeligen Wand. Längen in mm, alle Maße am Stand
+/// seines Schritts: [`CosmeticThread::placed`] bringt die fertige Linie an ihren Platz im Körper.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CosmeticThread {
     pub feature: FeatureId,
@@ -35,13 +37,18 @@ pub struct CosmeticThread {
     /// Halber Kegelwinkel in Grad, der Radius nimmt entlang `dir` ab; 0 beim zylindrischen Gewinde.
     pub half_angle: f64,
     pub right_handed: bool,
+    /// Was spätere Schritte mit dem Körper getan haben (Verschieben, Ausrichten, Maßstab). Die Linie
+    /// geht denselben Weg wie die Wand, auch bei ungleicher Streckung.
+    pub placed: DMat4,
 }
 
 /// Kurvenpunkte je Freiformkante für [`depth_range`].
 const NURBS_SAMPLES: usize = 65;
+/// Mantellinien rund um eine Wand für [`radius_at`].
+const RADIUS_SAMPLES: usize = 8;
 
-/// Kleinste und größte Tiefe der Flächen `faces` von `s` ab `origin` entlang `dir`. Wand, Kegel und
-/// ebene Böden erreichen beide am Rand: Geraden an den Enden, Kreis und Ellipse auch im Scheitel,
+/// Kleinste und größte Tiefe der Flächen `faces` von `s` ab `origin` entlang `dir` (bei gestreckten
+/// Körpern nicht unbedingt der Länge 1). Wand, Kegel und ebene Böden erreichen beide am Rand: Geraden an den Enden, Kreis und Ellipse auch im Scheitel,
 /// Freiformkanten an Kurvenpunkten (von innen genähert).
 pub(crate) fn depth_range<'a>(
     s: &Solid,
@@ -115,48 +122,94 @@ pub(crate) fn joined_ranges(mut all: Vec<(f64, f64)>, eps: f64) -> Vec<(f64, f64
     out
 }
 
-/// Radius des Zylinders oder Kegels `s` in der Höhe des Achspunkts `at`.
-fn radius_at(s: &Surface, at: DVec3) -> Option<f64> {
-    match s {
-        Surface::Cylinder { radius, .. } => Some(*radius),
-        Surface::Cone {
-            frame,
-            radius,
-            slope,
-        } => Some(radius + slope * (at - frame.origin).dot(frame.z)),
-        _ => None,
+/// Radius von `s` in der Tiefe `depth` ab `origin` entlang `dir`, gemessen am Stand des Gewindes:
+/// `back` führt dorthin zurück. `None`, wenn die Fläche dort nicht rund um diese Achse liegt oder
+/// keine Zylinder- oder Kegelfläche ist. Maßstab macht aus einer runden Wand eine andere Größe oder
+/// eine Ellipse; erst der Weg zurück zeigt, ob ein späterer Schritt sie geändert hat.
+fn radius_at(
+    s: &Surface,
+    back: &DMat4,
+    origin: DVec3,
+    dir: DVec3,
+    depth: f64,
+    eps: f64,
+) -> Option<f64> {
+    if !matches!(
+        s,
+        Surface::Cylinder { .. }
+            | Surface::Cone { .. }
+            | Surface::EllipticCylinder { .. }
+            | Surface::EllipticCone { .. }
+    ) {
+        return None;
     }
+    let mut range: Option<(f64, f64)> = None;
+    for i in 0..RADIUS_SAMPLES {
+        // Die Mantellinie bleibt gerade: zwei Punkte legen sie fest.
+        let u = TAU * i as f64 / RADIUS_SAMPLES as f64;
+        let [a, b] = [0.0, 1.0].map(|v| back.transform_point3(s.point(u, v)) - origin);
+        let (da, db) = (a.dot(dir), b.dot(dir));
+        let at = a + (b - a) * ((depth - da) / (db - da));
+        let r = (at - dir * at.dot(dir)).length();
+        if !r.is_finite() {
+            return None;
+        }
+        let (lo, hi) = range.unwrap_or((r, r));
+        range = Some((lo.min(r), hi.max(r)));
+    }
+    let (lo, hi) = range?;
+    (hi - lo <= eps).then_some((lo + hi) / 2.0)
 }
 
 /// Alle kosmetischen Gewinde des Dokuments: je Gewinde und Körper, der seine Wand jetzt trägt, ein
-/// Eintrag für jedes zusammenhängende Stück Wand im Bereich des Gewindes. Wandstücke mit geändertem
-/// Radius zählen nicht. Unterdrückte und fehlerhafte Schritte liefern keinen.
+/// Eintrag für jedes zusammenhängende Stück Wand im Bereich des Gewindes (auch mehrfach, etwa nach
+/// dem Vereinigen mit seiner Kopie). Wandstücke mit geändertem Radius zählen nicht. Unterdrückte und
+/// fehlerhafte Schritte liefern keinen.
 pub fn cosmetic_threads(doc: &Document) -> Vec<CosmeticThread> {
     let mut out = Vec::new();
     let cell: OnceCell<Vec<BodyRef>> = OnceCell::new();
     let visible = || &cell.get_or_init(|| doc.visible_at(doc.features().len()))[..];
+    let mut walls = Walls::new(doc);
     for (idx, f) in doc.features().iter().enumerate() {
         let (FeatureStatus::Ok, Some(result)) = (&f.status, &f.result) else {
             continue;
         };
         match &f.kind {
-            FeatureKind::Hole(h) => hole_threads(doc, idx, h, &result.bodies, visible, &mut out),
-            FeatureKind::Thread(t) if !result.threads.is_empty() => {
-                face_threads(doc, f.id, t, &result.threads, visible(), &mut out)
+            FeatureKind::Hole(h) => {
+                hole_threads(doc, idx, h, &result.bodies, visible, &mut walls, &mut out)
             }
+            FeatureKind::Thread(t) if !result.threads.is_empty() => face_threads(
+                doc,
+                f.id,
+                t,
+                &result.threads,
+                visible(),
+                &mut walls,
+                &mut out,
+            ),
             _ => {}
         }
     }
     out
 }
 
+/// Achse und Tiefenrichtung im fertigen Körper: Die Tiefe eines Punkts `p` dort ist
+/// (M⁻¹p − o)·z = (p − Mo)·(M⁻ᵀz) mit M = `placed`.
+fn placed_axis(placed: DMat4, back: DMat4, origin: DVec3, dir: DVec3) -> (DVec3, DVec3) {
+    (
+        placed.transform_point3(origin),
+        back.transpose().transform_vector3(dir),
+    )
+}
+
 /// Gewinde der Bohrung `h` am Platz `idx`.
-fn hole_threads<'a>(
-    doc: &Document,
+fn hole_threads<'d>(
+    doc: &'d Document,
     idx: usize,
     h: &HoleFeature,
     bodies: &[Solid],
-    visible: impl FnOnce() -> &'a [BodyRef],
+    visible: impl FnOnce() -> &'d [BodyRef],
+    walls: &mut Walls<'d>,
     out: &mut Vec<CosmeticThread>,
 ) {
     let eps = doc.kernel.tolerance.linear;
@@ -175,67 +228,65 @@ fn hole_threads<'a>(
         let Ok(Some((start, end))) = span(doc, h, d, depth) else {
             continue;
         };
-        // Lage der Wand in einem Körper; Verschieben nimmt sie mit.
-        let wall_origin =
-            |s: &Solid| hole_face(s, id, d.key, Some(zone)).map(|w| w.surface.frame().origin);
-        let Some(home) = bodies.iter().find_map(wall_origin) else {
+        let Some((expected, ..)) = thread_shape(&h.tap, d, start) else {
             continue;
         };
+        let (origin, dir) = (d.frame.origin, d.frame.z);
+        let mark = face_mark(id, d.key, zone);
         for r in visible {
             let Some(s) = doc.body(*r) else { continue };
-            let Some(at) = wall_origin(s) else { continue };
-            let origin = d.frame.origin + (at - home);
-            let Some((expected, ..)) = thread_shape(&h.tap, d, start) else {
-                continue;
-            };
-            let on_axis = origin + d.frame.z * start;
-            let wall = hole_faces(s, id, d.key, Some(zone)).filter(|w| {
-                radius_at(&w.surface, on_axis).is_some_and(|r| (r - expected).abs() <= eps)
-            });
-            for (lo, hi) in wall_ranges(s, wall, origin, d.frame.z, eps) {
-                let (start, end) = (start.max(lo), end.min(hi));
-                if end <= start + eps {
-                    continue;
-                }
-                let Some((radius, pitch, half_angle, right_handed)) =
-                    thread_shape(&h.tap, d, start)
-                else {
-                    continue;
-                };
-                out.push(CosmeticThread {
-                    feature: id,
-                    body: *r,
-                    internal: true,
-                    origin,
-                    dir: d.frame.z,
-                    start,
-                    end,
-                    radius,
-                    pitch,
-                    half_angle,
-                    right_handed,
+            for WallGroup { placed, faces, .. } in walls.of(*r, id, &mark) {
+                let back = placed.inverse();
+                let wall = faces.into_iter().filter(|w| {
+                    radius_at(&w.surface, &back, origin, dir, start, eps)
+                        .is_some_and(|r| (r - expected).abs() <= eps)
                 });
+                let (at, along) = placed_axis(placed, back, origin, dir);
+                for (lo, hi) in wall_ranges(s, wall, at, along, eps) {
+                    let (start, end) = (start.max(lo), end.min(hi));
+                    if end <= start + eps {
+                        continue;
+                    }
+                    let Some((radius, pitch, half_angle, right_handed)) =
+                        thread_shape(&h.tap, d, start)
+                    else {
+                        continue;
+                    };
+                    out.push(CosmeticThread {
+                        feature: id,
+                        body: *r,
+                        internal: true,
+                        origin,
+                        dir,
+                        start,
+                        end,
+                        radius,
+                        pitch,
+                        half_angle,
+                        right_handed,
+                        placed,
+                    });
+                }
             }
         }
     }
 }
 
 /// Linien des Schritts „Gewinde“ `t` an den Flächen `marks` seines Ergebnisses.
-fn face_threads(
-    doc: &Document,
+fn face_threads<'d>(
+    doc: &'d Document,
     id: FeatureId,
     t: &ThreadFeature,
     marks: &[ThreadMark],
     visible: &[BodyRef],
+    walls: &mut Walls<'d>,
     out: &mut Vec<CosmeticThread>,
 ) {
     let eps = doc.kernel.tolerance.linear;
     let first = out.len();
-    let home = |m: &ThreadMark| {
-        doc.body_key(BodyRef {
-            feature: id,
-            index: m.body,
-        })
+    let home = |m: &ThreadMark| BodyRef {
+        feature: id,
+        index: m.body,
     };
     let keys: Vec<BodyKey> = visible.iter().map(|r| doc.body_key(*r)).collect();
     for (r, key) in visible.iter().zip(&keys) {
@@ -243,61 +294,91 @@ fn face_threads(
         for m in marks {
             // Tragen mehrere noch getrennte Körper des Schritts dieselbe Marke, gilt nur der eigene
             // Bereich. Ist der andere hier aufgegangen, zählen beide.
-            let theirs = home(m);
+            let theirs = doc.body_key(home(m));
             if theirs != *key
                 && keys.contains(&theirs)
-                && marks.iter().any(|o| o.tag == m.tag && home(o) == *key)
+                && marks
+                    .iter()
+                    .any(|o| o.tag == m.tag && doc.body_key(home(o)) == *key)
             {
                 continue;
             }
-            // Je Rahmen eine Wand: Stücke derselben Fläche können inzwischen verschoben sein.
-            let mut walls: Vec<(Frame, Vec<&Face>)> = Vec::new();
-            for w in s.faces_with_tag(&m.tag) {
-                let face = &s.faces[w];
-                let Some(c) = Cylinder::of(face)
-                    .filter(|c| c.internal == t.internal && (c.radius - t.radius()).abs() <= eps)
-                else {
+            for group in walls.of(*r, id, &m.tag) {
+                if !group.homes.contains(&home(m)) {
                     continue;
-                };
-                let same = |f: &Frame| {
-                    f.origin.distance(c.frame.origin) <= eps && f.z.distance(c.frame.z) <= 1e-9
-                };
-                match walls.iter_mut().find(|(f, _)| same(f)) {
-                    Some((_, list)) => list.push(face),
-                    None => walls.push((c.frame, vec![face])),
                 }
-            }
-            let ranges = walls.into_iter().flat_map(|(frame, faces)| {
-                wall_ranges(s, faces.into_iter(), frame.origin, frame.z, eps)
-                    .into_iter()
-                    .map(move |range| (frame, range))
-            });
-            for (frame, (lo, hi)) in ranges {
-                let (start, end) = (m.start.max(lo), m.end.min(hi));
-                let new = CosmeticThread {
-                    feature: id,
-                    body: *r,
-                    internal: t.internal,
-                    origin: frame.origin,
-                    dir: frame.z,
-                    start,
-                    end,
-                    radius: t.radius(),
-                    pitch: t.thread.dims.pitch,
-                    half_angle: 0.0,
-                    right_handed: t.thread.right_handed,
-                };
-                // Zwei halbe Zylinder um dieselbe Achse geben eine Linie.
-                let known = |o: &CosmeticThread| {
-                    let ends = |c: &CosmeticThread| [c.start, c.end].map(|x| c.origin + c.dir * x);
-                    let ([a, b], [c, d]) = (ends(o), ends(&new));
-                    let near = |p: DVec3, q: DVec3| p.distance(q) <= eps;
-                    o.body == *r && (near(a, c) && near(b, d) || near(a, d) && near(b, c))
-                };
-                if end > start + eps && !out[first..].iter().any(known) {
-                    out.push(new);
+                let (placed, back) = (group.placed, group.placed.inverse());
+                // Je Achse eine Wand: Eine Rundung kann ihren Seiten gefolgt sein.
+                let mut axes: Vec<(DVec3, Vec<&Face>)> = Vec::new();
+                for face in group.faces {
+                    let Some(origin) = same_wall(face, &back, m, t, eps) else {
+                        continue;
+                    };
+                    match axes.iter_mut().find(|(o, _)| o.distance(origin) <= eps) {
+                        Some((_, list)) => list.push(face),
+                        None => axes.push((origin, vec![face])),
+                    }
+                }
+                let dir = m.frame.z;
+                for (origin, faces) in axes {
+                    let (at, along) = placed_axis(placed, back, origin, dir);
+                    for (lo, hi) in wall_ranges(s, faces.into_iter(), at, along, eps) {
+                        let new = CosmeticThread {
+                            feature: id,
+                            body: *r,
+                            internal: t.internal,
+                            origin,
+                            dir,
+                            start: m.start.max(lo),
+                            end: m.end.min(hi),
+                            radius: t.radius(),
+                            pitch: t.thread.dims.pitch,
+                            half_angle: 0.0,
+                            right_handed: t.thread.right_handed,
+                            placed,
+                        };
+                        let known = |o: &CosmeticThread| o.body == *r && same_line(o, &new, eps);
+                        if new.end > new.start + eps && !out[first..].iter().any(known) {
+                            out.push(new);
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+/// Trägt `face` noch die Gewindewand `m`: gleiche Seite, gleicher Radius, parallele Achse? Liefert
+/// den Punkt ihrer Achse am Stand des Gewindes, ab dem die Tiefen von `m` zählen.
+fn same_wall(
+    face: &Face,
+    back: &DMat4,
+    m: &ThreadMark,
+    t: &ThreadFeature,
+    eps: f64,
+) -> Option<DVec3> {
+    let (Surface::Cylinder { frame, .. } | Surface::EllipticCylinder { frame, .. }) = &face.surface
+    else {
+        return None;
+    };
+    let dir = m.frame.z;
+    let axis = back.transform_vector3(frame.z).normalize();
+    if face.same_sense == t.internal || axis.cross(dir).length() > 1e-9 {
+        return None;
+    }
+    let at = back.transform_point3(frame.origin);
+    let origin = at + dir * (m.frame.origin - at).dot(dir);
+    radius_at(&face.surface, back, origin, dir, 0.0, eps)
+        .is_some_and(|r| (r - t.radius()).abs() <= eps)
+        .then_some(origin)
+}
+
+/// Zwei halbe Zylinder um dieselbe Achse geben eine Linie.
+fn same_line(a: &CosmeticThread, b: &CosmeticThread, eps: f64) -> bool {
+    let ends = |c: &CosmeticThread| {
+        [c.start, c.end].map(|x| c.placed.transform_point3(c.origin + c.dir * x))
+    };
+    let ([a0, a1], [b0, b1]) = (ends(a), ends(b));
+    let near = |p: DVec3, q: DVec3| p.distance(q) <= eps;
+    near(a0, b0) && near(a1, b1) || near(a0, b1) && near(a1, b0)
 }

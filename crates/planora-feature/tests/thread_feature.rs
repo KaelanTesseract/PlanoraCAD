@@ -178,7 +178,7 @@ fn lines(d: &Document) -> Vec<(f64, f64)> {
     let mut out: Vec<(f64, f64)> = cosmetic_threads(d)
         .iter()
         .map(|t| {
-            let z = [t.start, t.end].map(|x| (t.origin + t.dir * x).z);
+            let z = [t.start, t.end].map(|x| t.placed.transform_point3(t.origin + t.dir * x).z);
             (z[0].min(z[1]), z[0].max(z[1]))
         })
         .collect();
@@ -776,7 +776,10 @@ fn rejoined_pieces_keep_both_lines() {
         combine(&mut d, one, top, BoolOp::Union);
         assert_eq!(d.visible_bodies().len(), 1);
         assert_lines(&d, &want);
-        let mut x: Vec<f64> = cosmetic_threads(&d).iter().map(|t| t.origin.x).collect();
+        let mut x: Vec<f64> = cosmetic_threads(&d)
+            .iter()
+            .map(|t| t.placed.transform_point3(t.origin).x)
+            .collect();
         x.sort_by(f64::total_cmp);
         assert!(
             (x[0] - 0.0).abs() < 1e-9 && (x[1] - shift.x).abs() < 1e-9,
@@ -902,7 +905,7 @@ fn a_later_groove_and_move_carry_the_line() {
     add(&mut d, "Verschieben", FeatureKind::Move { body, delta });
     assert_lines(&d, &[(100.0, 110.0), (115.0, 125.0)]);
     for line in cosmetic_threads(&d) {
-        let o = line.origin;
+        let o = line.placed.transform_point3(line.origin);
         assert!((o.x - 3.0).abs() < 1e-9 && (o.y - 4.0).abs() < 1e-9, "{o}");
     }
 }
@@ -1027,15 +1030,9 @@ fn the_nearer_end_of_a_face() {
 /// Ein Bolzen längs geteilt (zwei Stücke mit derselben Fläche), das eine Stück oben gekürzt, das
 /// Gewinde „oben, 10 mm“ auf beiden Stücken in einem Schritt, dann das kürzere Stück mit einem
 /// Quader vereinigt. Die Marke des kürzeren Stücks (10 bis 20) gehört dem vereinigten Körper; auf
-/// dem längeren Stück dürfte keine zweite Linie entstehen.
-///
-/// Bekannte Grenze (offene-punkte.md, „Grenzen des Gewindes an Flächen“): Das Dokument kennt nicht,
-/// in welchem Körper ein aufgegangener aufging; die Marke landet deshalb auch auf der Wand des
-/// anderen Stücks, wenn deren Bereiche sich unterscheiden.
-/// Hier steht das heutige Verhalten (drei Linien). Wird die Grenze behoben, ist unten auf zwei Linien
-/// (10 bis 20 und 20 bis 30) umzustellen.
+/// dem längeren Stück entsteht keine zweite Linie.
 #[test]
-fn a_mark_of_a_body_merged_elsewhere_also_lands_on_the_other_piece() {
+fn a_mark_of_a_body_merged_elsewhere_stays_off_the_other_piece() {
     let mut d = Document::new();
     let bolt = bolt(&mut d, 10.0);
     let mut sketch = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
@@ -1105,8 +1102,7 @@ fn a_mark_of_a_body_merged_elsewhere_also_lands_on_the_other_piece() {
         DVec3::new(-5.0, -15.2, 0.0),
     );
     combine(&mut d, other, short, BoolOp::Union);
-    // Bekannte Grenze: die Linie 10 bis 20 steht doppelt (eine davon falsch, auf dem langen Stück).
-    assert_lines(&d, &[(10.0, 20.0), (10.0, 20.0), (20.0, 30.0)]);
+    assert_lines(&d, &[(10.0, 20.0), (20.0, 30.0)]);
 }
 
 /// Die Rundung an der Ecke (0, 0) hat ihre z-Achse nach unten: „Unten“ der Fläche ist dann oben am

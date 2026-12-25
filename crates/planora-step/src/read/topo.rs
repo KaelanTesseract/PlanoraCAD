@@ -21,10 +21,11 @@
 //! Flächen und jeder Ecke auf ihren Kanten.
 
 use crate::read::error::MAX_STEP_FACES;
+use crate::read::extent::EdgePiece;
 use crate::read::geom::{Resolver, Skip, SurfaceGeom};
 use crate::read::index::StepFile;
 use crate::read::seam;
-use crate::read::spline::{close_curve, finish_cone, finish_extrusion_with_tol};
+use crate::read::spline::{close_curve, finish_cone, finish_extrusion};
 use crate::read::units::Units;
 use crate::read::value::Entity;
 use crate::read::weld;
@@ -580,8 +581,19 @@ impl<'f> TopoReader<'f> {
         let (surface, flipped) = match geom {
             SurfaceGeom::Ready { surface, flipped } => (surface, flipped),
             SurfaceGeom::Extrusion { curve, dir } => {
-                let pts: Vec<Vec<DVec3>> = loops.iter().map(|l| self.raw.loop_points(l)).collect();
-                let surface = finish_extrusion_with_tol(&curve, dir, &pts, self.tol)
+                let edges: Vec<EdgePiece> = loops
+                    .iter()
+                    .flatten()
+                    .map(|he| {
+                        let e = &self.raw.edges[he.edge];
+                        EdgePiece {
+                            curve: &e.curve,
+                            t0: e.t0,
+                            t1: e.t1,
+                        }
+                    })
+                    .collect();
+                let surface = finish_extrusion(&curve, dir, &edges, self.tol)
                     .map_err(|Skip(m)| self.fail(geometry, m))?;
                 (surface, false)
             }

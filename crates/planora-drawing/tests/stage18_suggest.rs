@@ -131,6 +131,23 @@ fn assert_origins_match(solids: &[&Solid], cs: &[Candidate], tol: f64) {
     }
 }
 
+/// Ein gestreckter Zylinder (TP 9 E3) bekommt Gesamtmaße, aber keinen Durchmesser.
+#[test]
+fn an_elliptic_cylinder_gets_no_diameter() {
+    let round = cylinder_solid(5.0, 12.0);
+    let oval = round
+        .scaled(DVec3::ZERO, DVec3::new(1.0, 0.4, 1.0))
+        .unwrap();
+    let diameters = |s: &Solid| {
+        let sheet = Sheet::new(&[s], &[ViewKind::Front, ViewKind::Top]);
+        let cs = sheet.suggest(&[s], &[]);
+        assert!(!cs.is_empty());
+        cs.iter().filter(|c| c.kind == DimKind::Diameter).count()
+    };
+    assert!(diameters(&round) > 0);
+    assert_eq!(diameters(&oval), 0);
+}
+
 #[test]
 fn box_gets_three_overall_dimensions_over_three_views() {
     // Quader 10 (x) × 20 (y) × 30 (z): Vorne Breite 10 und Höhe 30, Oben die Tiefe 20 (in der

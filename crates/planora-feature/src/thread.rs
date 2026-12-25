@@ -84,8 +84,9 @@ pub(crate) struct ThreadMark {
     /// Platz des Körpers im Ergebnis.
     pub(crate) body: usize,
     pub(crate) tag: FaceTag,
-    /// Tiefen ab dem Ursprung des Rahmens der Fläche entlang seiner z-Achse: So nehmen spätere
-    /// Verschiebungen die Linie mit.
+    /// Rahmen der Fläche am Stand des Schritts, z auf der Achse.
+    pub(crate) frame: Frame,
+    /// Tiefen ab dem Ursprung von `frame` entlang seiner z-Achse.
     pub(crate) start: f64,
     pub(crate) end: f64,
 }
@@ -462,6 +463,7 @@ fn marks(
                     ThreadMark {
                         body,
                         tag: w.tag.clone(),
+                        frame: w.frame,
                         start,
                         end,
                     }

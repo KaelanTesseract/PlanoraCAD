@@ -2,6 +2,27 @@
 // (Uniforms, `sliced`, `sectioned`, `clipped`, `lit`) wird vorangestellt
 // (`gpu::viewport_shader_source`).
 
+// Ecke eines Körpers in seiner gezeichneten Lage: Instanz 1 ist die Vorschau beim Verschieben und
+// Skalieren.
+fn placed(p: vec3<f32>, instance: u32) -> vec3<f32> {
+    if instance == 0u {
+        return p;
+    }
+    return (u.moved * vec4<f32>(p, 1.0)).xyz;
+}
+
+// Normale dazu. Eine je Achse verschiedene Streckung kippt sie anders als die Ecken: Es gilt die
+// Matrix der Kofaktoren. Bei einer starren Bewegung ist das die Drehung.
+fn placed_normal(n: vec3<f32>, instance: u32) -> vec3<f32> {
+    if instance == 0u {
+        return n;
+    }
+    let x = u.moved[0].xyz;
+    let y = u.moved[1].xyz;
+    let z = u.moved[2].xyz;
+    return normalize(cross(y, z) * n.x + cross(z, x) * n.y + cross(x, y) * n.z);
+}
+
 struct FaceOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) normal: vec3<f32>,
@@ -12,16 +33,18 @@ struct FaceOut {
 
 @vertex
 fn vs_face(
+    @builtin(instance_index) instance: u32,
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) color: vec4<f32>,
     @location(3) gloss: f32,
 ) -> FaceOut {
     var out: FaceOut;
-    out.clip = u.view_proj * vec4<f32>(position, 1.0);
-    out.normal = normal;
+    let world = placed(position, instance);
+    out.clip = u.view_proj * vec4<f32>(world, 1.0);
+    out.normal = placed_normal(normal, instance);
     out.color = color;
-    out.world = position;
+    out.world = world;
     out.gloss = gloss;
     return out;
 }
@@ -49,13 +72,15 @@ fn edge_color(color: vec4<f32>) -> vec4<f32> {
 
 @vertex
 fn vs_line(
+    @builtin(instance_index) instance: u32,
     @location(0) position: vec3<f32>,
     @location(1) color: vec4<f32>,
 ) -> LineOut {
     var out: LineOut;
-    out.clip = u.view_proj * vec4<f32>(position, 1.0);
+    let world = placed(position, instance);
+    out.clip = u.view_proj * vec4<f32>(world, 1.0);
     out.color = edge_color(color);
-    out.world = position;
+    out.world = world;
     return out;
 }
 
@@ -90,6 +115,7 @@ struct HiddenLineOut {
 @vertex
 fn vs_hidden_line(
     @builtin(vertex_index) index: u32,
+    @builtin(instance_index) instance: u32,
     @location(0) position: vec3<f32>,
     @location(1) other: vec3<f32>,
     @location(2) color: vec4<f32>,
@@ -97,8 +123,9 @@ fn vs_hidden_line(
 ) -> HiddenLineOut {
     var out: HiddenLineOut;
     let first = (index & 1u) == 0u;
-    let c0 = u.view_proj * vec4<f32>(position, 1.0);
-    let c1 = u.view_proj * vec4<f32>(other, 1.0);
+    let world = placed(position, instance);
+    let c0 = u.view_proj * vec4<f32>(world, 1.0);
+    let c1 = u.view_proj * vec4<f32>(placed(other, instance), 1.0);
     // Ortho: w = 1. Perspektive: Ecken hinter dem Auge schneidet die GPU ab; `max` verhindert
     // nur die Division durch 0 (keine NaN). Strecken, die die Nahebene kreuzen, bekommen dann
     // einen falschen Strichabstand.
@@ -115,7 +142,7 @@ fn vs_hidden_line(
     let px_per_world = length(row_y) / w_start * half_px.y;
     out.clip = c0;
     out.color = edge_color(color);
-    out.world = position;
+    out.world = world;
     out.along = start * px_per_world + select(length(s1 - s0), 0.0, first);
     return out;
 }

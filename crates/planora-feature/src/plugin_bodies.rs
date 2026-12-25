@@ -1132,10 +1132,12 @@ impl Document {
         let mut current = body;
         // Verweise zeigen nur nach vorn; die Begrenzung schützt trotzdem vor einer Schleife.
         for _ in 0..=self.features.len() {
-            match self.feature(current.feature).map(|f| &f.kind) {
-                Some(FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. }) => {
-                    current = *body;
-                }
+            let kind = self.feature(current.feature).map(|f| &f.kind);
+            if let Some(body) = kind.and_then(|k| k.carried_body(current.index)) {
+                current = body;
+                continue;
+            }
+            match kind {
                 Some(FeatureKind::Boolean { target, .. }) => current = *target,
                 Some(
                     FeatureKind::Extrude { .. }

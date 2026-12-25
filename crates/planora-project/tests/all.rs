@@ -130,6 +130,8 @@ mod format_41_ucs;
 mod format_42_axes;
 #[path = "format_46_hole.rs"]
 mod format_46_hole;
+#[path = "format_47_bodies.rs"]
+mod format_47_bodies;
 #[path = "format_49_thread.rs"]
 mod format_49_thread;
 #[path = "format_voll.rs"]

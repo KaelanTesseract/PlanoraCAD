@@ -9,8 +9,10 @@
 //!   Romberg-Verfahren (Sehnenfehler ∝ h²) zur Grenze extrapoliert, bis sich der Wert um weniger
 //!   als 1e-11 (relativ) ändert.
 
+use crate::elliptic::{around, cuts};
 use crate::recognize::{nurbs_arc, nurbs_circle, nurbs_cylinder};
 use crate::region::{SEAM_TOL, chain, triangulate_with};
+use crate::rings::align_holes;
 use planora_kernel::boolean::{FaceGeom, Seg, face_geom, points_to_uv, points_to_uv_indexed};
 use planora_kernel::{
     Curve, Edge, Face, FaceTag, Id, NurbsSurfaceData, Solid, Surface, nurbs_divisions,
@@ -390,7 +392,8 @@ fn abs_torus_integral(a: f64, b: f64, v: f64) -> f64 {
     turns * full + local
 }
 
-/// Stammfunktion `G(v)` von `|Sᵤ × Sᵥ|` (die bei allen Analytikflächen nur von `v` abhängt).
+/// Stammfunktion `G(v)` von `|Sᵤ × Sᵥ|` (bei runden Flächen nur von `v` abhängig, bei elliptischen
+/// bis auf den Faktor [`around`]).
 fn antiderivative(surface: &Surface) -> Option<Box<dyn Fn(f64) -> f64 + '_>> {
     match surface {
         Surface::Cylinder { radius, .. } => {
@@ -411,7 +414,16 @@ fn antiderivative(surface: &Surface) -> Option<Box<dyn Fn(f64) -> f64 + '_>> {
             let (a, b) = (*major, *minor);
             Some(Box::new(move |v| b * abs_torus_integral(a, b, v)))
         }
-        _ => None,
+        // Der Anteil, der von `u` abhängt, kommt in `green_area` dazu.
+        Surface::EllipticCylinder { major, .. } => {
+            let a = *major;
+            Some(Box::new(move |v| a * v))
+        }
+        Surface::EllipticCone { radius, slope, .. } => {
+            let (r, s) = (*radius, *slope);
+            Some(Box::new(move |v| abs_linear_integral(r, s, v)))
+        }
+        Surface::Plane { .. } | Surface::Nurbs(_) => None,
     }
 }
 
@@ -458,7 +470,7 @@ fn curved_area(geom: &FaceGeom) -> f64 {
                 points_to_uv(&geom.surface, geom.same_sense, &pts)
             })
             .collect();
-        green_area(&polys, &*g)
+        green_area(&geom.surface, &polys, &*g)
     };
     romberg(8, 1e-11, level_area)
 }
@@ -501,10 +513,13 @@ fn freeform_area(geom: &FaceGeom, d: &NurbsSurfaceData) -> f64 {
             .map(|(lp, l)| LoopUv::new(l, lp.iter().map(|s| sample_count(s, 0, true)).sum()))
             .collect(),
     );
-    let base: Vec<Vec<DVec2>> = level0
+    let mut base: Vec<Vec<DVec2>> = level0
         .into_iter()
         .map(|l| l.into_iter().map(|(p, _)| p).collect())
         .collect();
+    if !align_holes(&geom.surface, &mut base) {
+        return f64::NAN;
+    }
     // Vorzeichen des Umlaufs aller Ränder zusammen (Löcher laufen entgegengesetzt)
     let orientation = base.iter().map(|r| shoelace(r)).sum::<f64>().signum();
     let rings: Vec<Vec<DVec2>> = base.iter().map(|p| simplify(p)).collect();
@@ -693,8 +708,8 @@ fn romberg(max_level: usize, tol: f64, level: impl Fn(usize) -> f64) -> f64 {
     newest
 }
 
-/// `∮ G(v) du` über die Polygone (Greenscher Satz: Gebiet = |∮|, Löcher laufen entgegengesetzt).
-fn green_area(polys: &[Vec<DVec2>], g: &dyn Fn(f64) -> f64) -> f64 {
+/// `∮ G(v)·w(u) du` ([`around`]) über die Polygone (Greenscher Satz: Gebiet = |∮|, Löcher laufen entgegengesetzt).
+fn green_area(surface: &Surface, polys: &[Vec<DVec2>], g: &dyn Fn(f64) -> f64) -> f64 {
     let Ok(r) = rule(16) else {
         return f64::NAN;
     };
@@ -707,11 +722,23 @@ fn green_area(polys: &[Vec<DVec2>], g: &dyn Fn(f64) -> f64) -> f64 {
             if du == 0.0 {
                 continue;
             }
-            let mean: f64 =
+            let mean: f64 = if surface.is_elliptic() {
+                cuts(surface, a.x, b.x)
+                    .windows(2)
+                    .map(|c| {
+                        let part = r.x.iter().zip(&r.w).map(|(x, w)| {
+                            let q = a + (b - a) * (c[0] + (c[1] - c[0]) * x);
+                            w * g(q.y) * around(surface, q.x)
+                        });
+                        (c[1] - c[0]) * part.sum::<f64>()
+                    })
+                    .sum()
+            } else {
                 r.x.iter()
                     .zip(&r.w)
                     .map(|(x, w)| w * g(a.y + x * (b.y - a.y)))
-                    .sum();
+                    .sum()
+            };
             total += du * mean;
         }
     }

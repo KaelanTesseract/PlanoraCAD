@@ -1,4 +1,5 @@
 use crate::addins_window::{AddinsTab, AddinsWindow};
+use crate::align_dialog::AlignDialog;
 use crate::axis_info::AxisCommand;
 use crate::blend_dialog::BlendDialog;
 use crate::boolean_dialog::BooleanDialog;
@@ -22,10 +23,12 @@ use crate::insert::svg_dialog::SvgDialog;
 use crate::install_mode::{self, InstallMode};
 use crate::keymap::overview::{OverviewEvent, OverviewState};
 use crate::keymap::{self, Action};
+use crate::move_dialog::MoveDialog;
 use crate::plane_dialog::PlaneCommand;
 use crate::point_info::PointCommand;
 use crate::project_actions::ProjectsUi;
 use crate::projects_window::{ProjectsEvent, ProjectsWindow};
+use crate::scale_dialog::ScaleDialog;
 use crate::settings_window::{CheckHint, SettingsEvent, SettingsWindow};
 use crate::shell::ShellState;
 use crate::sketch_state::Tool;
@@ -1470,6 +1473,12 @@ impl PlanoraApp {
             ctx,
             self.ws.active_tab().state.sketch_session.is_some(),
         );
+        // Strg+C und Strg+V für Körper gelten auch aus den abgedockten Fenstern.
+        let model = keymap::dispatch::current_area(&self.ws.active_tab().state)
+            == keymap::Area::Model
+            && self.ws.prompt.is_none()
+            && !(self.windows_open() || self.projects.is_open());
+        keymap::clipboard_keys::set_body_clip(ctx, model);
         keymap::clipboard_keys::set_canvas_clip(
             ctx,
             crate::plugin_canvas::clip_target(&self.ws).is_some(),
@@ -2338,7 +2347,7 @@ pub fn show_windows(
 pub(crate) fn open_import(ws: &mut Workspace) {
     let dir = ws.exchange_dir.clone().unwrap_or_else(default_dir);
     let tab = ws.active_tab_mut();
-    if tab.read_only || tab.state.try_close_sketch().is_err() {
+    if tab.read_only || !tab.start_insert() || tab.state.try_close_sketch().is_err() {
         return;
     }
     tab.state.cancel_pending_pick();
@@ -2352,7 +2361,7 @@ pub(crate) fn open_import(ws: &mut Workspace) {
 pub(crate) fn open_step_import(ws: &mut Workspace) {
     let dir = ws.exchange_dir.clone().unwrap_or_else(default_dir);
     let tab = ws.active_tab_mut();
-    if tab.read_only || tab.state.try_close_sketch().is_err() {
+    if tab.read_only || !tab.start_insert() || tab.state.try_close_sketch().is_err() {
         return;
     }
     tab.state.cancel_pending_pick();
@@ -2369,6 +2378,10 @@ pub(crate) fn open_insert_dxf(ws: &mut Workspace) {
     let tab = ws.active_tab_mut();
     // Schon offen (etwa die Taste noch einmal): das Fenster bleibt, wie es ist.
     if tab.read_only || tab.dxf_dialog.is_some() {
+        return;
+    }
+    // Die bearbeitete Skizze bleibt offen: In sie wird eingefügt, kein neuer Schritt entsteht.
+    if tab.state.open_sketch_id().is_none() && !tab.start_insert() {
         return;
     }
     // Wie beim Ebenen-Fenster: andere Befehlsfenster schließen.
@@ -2396,6 +2409,10 @@ pub(crate) fn open_insert_svg(ws: &mut Workspace) {
     let dir = ws.exchange_dir.clone().unwrap_or_else(default_dir);
     let tab = ws.active_tab_mut();
     if tab.read_only || tab.svg_dialog.is_some() {
+        return;
+    }
+    // Wie bei „DXF einfügen“.
+    if tab.state.open_sketch_id().is_none() && !tab.start_insert() {
         return;
     }
     tab.feature_dialog = None;
@@ -2426,6 +2443,9 @@ pub(crate) fn open_insert_canvas(ws: &mut Workspace) {
     }
     if let Some(why) = tab.state.canvas_lock() {
         tab.state.message = Some(why);
+        return;
+    }
+    if !tab.start_insert() {
         return;
     }
     tab.feature_dialog = None;
@@ -2785,6 +2805,22 @@ pub fn menu_bar(ui: &mut egui::Ui, ws: &mut Workspace, shell: &mut ShellState) -
     menu_bar_measured(ui, ws, shell).0
 }
 
+/// Platz für Abstand und Rahmen eines Menüs unter der Leiste (Punkte).
+const MENU_FRAME: f32 = 28.0;
+
+/// Rollt zu dem Eintrag dieses Menüs, den die Tastatur gerade erreicht hat.
+fn scroll_to_new_focus(ui: &egui::Ui) {
+    let Some(id) = ui.memory(|m| m.focused()) else {
+        return;
+    };
+    if let Some(r) = ui.ctx().read_response(id)
+        && r.gained_focus()
+        && r.layer_id == ui.layer_id()
+    {
+        ui.scroll_to_rect(r.rect, None);
+    }
+}
+
 /// Wie [`menu_bar`], dazu die Breite, die die Menüknöpfe selbst brauchen (die Leiste füllt sonst
 /// die ganze verfügbare Breite).
 pub(crate) fn menu_bar_measured(
@@ -2815,7 +2851,21 @@ pub(crate) fn menu_bar_measured(
             });
             // Bearbeiten ist auch in alten Versionen offen, aber nur „Physisches Material …“
             // (zum Ansehen) ist dort bedienbar.
-            ui.menu_button(tr!("menu-edit"), |ui| edit_menu_with(ui, ws, read_only));
+            // Das längste Menü: In niedrigen Fenstern rollt es unter der Leiste, statt nach oben
+            // unter den Zeiger zu rücken.
+            let bar = ui.max_rect().bottom();
+            ui.menu_button(tr!("menu-edit"), |ui| {
+                let room = ui.ctx().content_rect().bottom() - bar - MENU_FRAME;
+                // Ein Menü kennt beim ersten Bild seine Höhe noch nicht; ohne die Mindesthöhe
+                // bliebe es bei wenigen Zeilen.
+                let area = egui::ScrollArea::vertical()
+                    .max_height(room)
+                    .min_scrolled_height(room);
+                theme::scroll_area(ui, area, |ui| {
+                    edit_menu_with(ui, ws, read_only);
+                    scroll_to_new_focus(ui);
+                });
+            });
             ui.add_enabled_ui(!read_only, |ui| {
                 ui.menu_button(tr!("menu-construct"), |ui| construct_menu(ui, ws));
             });
@@ -2990,6 +3040,10 @@ pub fn create_blocked(ws: &Workspace, kind: CreateKind) -> Option<String> {
 /// Skizze offen und der Dialog entfällt.
 pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
     let tab = ws.active_tab_mut();
+    // Eine offene Skizze endet weiter unten: „Extrudieren“ und „Drehen“ nehmen sie als Ziel.
+    if tab.state.open_sketch_id().is_none() && !tab.start_insert() {
+        return;
+    }
     let dialog = match kind {
         CreateKind::Box => CreateDialog::Box {
             x: 40.0,
@@ -3013,15 +3067,19 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
                 .filter(|(_, p)| kind == CreateKind::Extrusion || matches!(p, Pick::Face(_)));
             let Some(i) = picked.map_or_else(|| sketch_target(&tab.state), |(sk, _)| Some(sk))
             else {
+                tab.state.info = Some(tr!("menu-create-need-sketch"));
                 return;
             };
             if tab.state.try_close_sketch().is_err() {
                 return;
             }
             // Die Profilwahl wählt in der Ansicht: ein Wahlmodus endet. Ein anderes Fenster mit
-            // Profilwahl (Bearbeiten einer Extrusion oder Drehung) schließt sich dabei: ein
+            // Profilwahl (Bearbeiten einer Extrusion oder Drehung) schließt sich dabei, ebenso
+            // „Verschieben/Kopieren“, „Ausrichten“, Konstruktion, BKS und „Verrunden“: ein
             // Befehl zur Zeit.
             tab.state.cancel_pending_pick();
+            tab.close_construct_dialog();
+            tab.close_blend_dialog();
             if tab
                 .feature_dialog
                 .as_ref()
@@ -3070,7 +3128,12 @@ pub fn open_boolean(ws: &mut Workspace, op: BoolOp) {
 
 fn open_boolean_inner(ws: &mut Workspace, op: BoolOp) {
     let tab = ws.active_tab_mut();
-    if tab.state.try_close_sketch().is_ok() {
+    if tab.start_insert() && tab.state.try_close_sketch().is_ok() {
+        // Am Ende des Verlaufs kann ein Körper weniger da sein als während der Bearbeitung.
+        if let Some(why) = tab.state.boolean_blocked() {
+            tab.state.message = Some(why);
+            return;
+        }
         tab.state.cancel_pending_pick();
         close_view_forms(tab);
         tab.boolean_dialog = Some(BooleanDialog::with_op(&tab.state, op));
@@ -3080,7 +3143,7 @@ fn open_boolean_inner(ws: &mut Workspace, op: BoolOp) {
 /// Öffnet den Dialog Verrunden (`chamfer == false`) oder Fase.
 pub fn open_blend(ws: &mut Workspace, chamfer: bool) {
     let tab = ws.active_tab_mut();
-    if tab.state.try_close_sketch().is_ok() {
+    if tab.start_insert() && tab.state.try_close_sketch().is_ok() {
         // Nur ein Fenster wählt in der Ansicht: ein offenes Ebenen-Fenster schließt, ebenso
         // der Wahlmodus „Skizzenebene neu festlegen“.
         tab.close_construct_dialog();
@@ -3103,7 +3166,7 @@ pub fn open_blend(ws: &mut Workspace, chamfer: bool) {
 
 /// Schließt „Extrudieren“, „Drehen“, „Bohrung“ und „Schale“ (Anlegen und Bearbeiten) samt Vorschau,
 /// Griffen und Hervorhebung: Nur ein Befehl wählt in der Ansicht.
-fn close_view_forms(tab: &mut crate::workspace::DocTab) {
+pub(crate) fn close_view_forms(tab: &mut crate::workspace::DocTab) {
     let editing = tab.feature_dialog.as_ref();
     if editing.is_some_and(FeatureDialog::picks_profiles)
         && let Some(d) = tab.feature_dialog.take()
@@ -3152,9 +3215,10 @@ pub fn open_press_pull_faces(ws: &mut Workspace) {
 
 /// Öffnet „Extrudieren“ mit dem Profil, das im Fenster „Drücken/Ziehen“ angeklickt wurde.
 pub fn open_press_pull_profile(ws: &mut Workspace, p: crate::state::ProfileHover) {
-    let tab = ws.active_tab_mut();
-    crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
-    tab.dialog = Some(CreateDialog::extrude_profile(&tab.state, p));
+    open_face_window(ws, |s| {
+        crate::extrude_dialog::ExtrudeForm::finish(s);
+        CreateDialog::extrude_profile(s, p)
+    });
 }
 
 /// Öffnet das Fenster „Drücken/Ziehen“, das nach der Auswahl fragt.
@@ -3172,7 +3236,7 @@ pub fn open_replace_face(ws: &mut Workspace) {
 
 fn open_face_window(ws: &mut Workspace, form: impl FnOnce(&mut AppState) -> CreateDialog) {
     let tab = ws.active_tab_mut();
-    if tab.state.try_close_sketch().is_err() {
+    if !tab.start_insert() || tab.state.try_close_sketch().is_err() {
         return;
     }
     tab.close_construct_dialog();
@@ -3208,10 +3272,56 @@ pub fn open_ucs(ws: &mut Workspace) {
     }
 }
 
-/// Beendet eine offene Skizze und schließt die Fenster, die in der Ansicht wählen; `false`, wenn
-/// sich die Skizze nicht beenden lässt (dann bleibt alles, wie es ist).
+/// Öffnet das Fenster „Verschieben/Kopieren“ (TP 9) mit den gewählten Körpern, wie
+/// [`open_construct`].
+pub fn open_move(ws: &mut Workspace) {
+    let tab = ws.active_tab_mut();
+    if make_room_for_construct(tab) {
+        tab.state.move_dialog = Some(MoveDialog::new(&tab.state));
+    }
+}
+
+/// Öffnet das Fenster „Ausrichten“ (TP 9), wie [`open_construct`]. Eine einzelne gewählte Fläche,
+/// Kante oder Ecke füllt „Von“.
+pub fn open_align(ws: &mut Workspace) {
+    let tab = ws.active_tab_mut();
+    if make_room_for_construct(tab) {
+        tab.state.align_dialog = Some(AlignDialog::new(&tab.state));
+    }
+}
+
+/// Öffnet das Fenster „Maßstab“ (TP 9) mit den gewählten Körpern, wie [`open_construct`].
+pub fn open_scale(ws: &mut Workspace) {
+    let tab = ws.active_tab_mut();
+    if make_room_for_construct(tab) {
+        tab.state.scale_dialog = Some(ScaleDialog::new(&tab.state));
+    }
+}
+
+/// Fügt die kopierten Körper ein (ein eigener, sofort fertiger Schritt) und öffnet
+/// „Verschieben/Kopieren“ mit den Kopien (Messung O13).
+pub fn paste_bodies(ws: &mut Workspace) {
+    let tab = ws.active_tab_mut();
+    if tab.state.body_clipboard.is_empty() || tab.state.paste_is_void() {
+        return;
+    }
+    if !make_room_for_construct(tab) {
+        return;
+    }
+    // Einen Fehler zeigt die Statuszeile (`message`).
+    let Ok(copies) = tab.state.paste_bodies() else {
+        return;
+    };
+    if !copies.is_empty() {
+        tab.state.move_dialog = Some(MoveDialog::after_paste(&tab.state, copies));
+    }
+}
+
+/// Beendet eine Bearbeitung ([`crate::workspace::DocTab::start_insert`]) und eine offene Skizze
+/// und schließt die Fenster, die in der Ansicht wählen; `false`, wenn das nicht geht (dann bleibt
+/// alles, wie es ist).
 fn make_room_for_construct(tab: &mut crate::workspace::DocTab) -> bool {
-    if tab.state.try_close_sketch().is_err() {
+    if !tab.start_insert() || tab.state.try_close_sketch().is_err() {
         return false;
     }
     close_view_forms(tab);
@@ -3219,15 +3329,7 @@ fn make_room_for_construct(tab: &mut crate::workspace::DocTab) -> bool {
     tab.close_hole_dialog();
     tab.close_blend_dialog();
     tab.state.cancel_pending_pick();
-    if tab.dxf_dialog.take().is_some() {
-        DxfDialog::finish(&mut tab.state);
-    }
-    if tab.svg_dialog.take().is_some() {
-        SvgDialog::finish(&mut tab.state);
-    }
-    if tab.canvas_dialog.take().is_some() {
-        CanvasDialog::finish(&mut tab.state);
-    }
+    tab.close_insert_dialogs();
     tab.close_construct_dialog();
     true
 }
@@ -3598,6 +3700,18 @@ pub fn parameters_entry() -> String {
     tr!("menu-edit-parameters")
 }
 
+/// Warum „Kopieren“ bzw. „Einfügen“ (`action`) an Körpern gerade nichts täte; `None`, wenn es wie
+/// die Taste wirkt. Bei offenem Fenster ruhen die Tasten des Modells, also auch der Eintrag.
+fn body_clip_block(ws: &Workspace, action: Action) -> Option<String> {
+    let why = crate::command_catalog::availability(ws, action).err();
+    let tab = ws.active_tab();
+    match why {
+        Some(why) if why == commands::need_body() => Some(tr!("clip-needs-body-or-sketch")),
+        None if tab.dialog_open() => Some(tr!("command-box-busy")),
+        why => why,
+    }
+}
+
 /// Menü „Bearbeiten“: Rückgängig, Wiederholen, Parameter, Boolesche Operationen, Verrunden und
 /// Fase (Verrunden mit seiner Taste), Zum Ende der Zeitleiste.
 #[doc(hidden)]
@@ -3629,7 +3743,8 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     }
     ui.separator();
     // Kopieren, Ausschneiden, Einfügen der Skizze (Skizzen 11b) oder der gezeigten Fläche eines
-    // Plug-ins mit Zwischenablage (Handtest F6); sonst gedämpft. Die Fläche braucht
+    // Plug-ins mit Zwischenablage (Handtest F6); sonst gelten Kopieren und Einfügen den Körpern
+    // wie Strg+C und Strg+V (TP 9), und Ausschneiden ist gedämpft. Die Fläche braucht
     // dafür keinen Tastaturfokus; Ausschneiden und Einfügen ändern das Dokument und sind
     // gesperrt, solange Plug-ins es nicht ändern dürfen.
     let tab = ws.active_tab();
@@ -3655,10 +3770,16 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
             tr!("action-sketch-paste"),
         ),
     ] {
+        let body_action = match sketch_action {
+            _ if ws.active_tab().state.sketch_session.is_some() => None,
+            Action::SketchCopy => Some(Action::BodyCopy),
+            Action::SketchPaste => Some(Action::BodyPaste),
+            _ => None,
+        };
         let action = if canvas.is_some() {
             canvas_action
         } else {
-            sketch_action
+            body_action.unwrap_or(sketch_action)
         };
         let keys = keymap::shortcut_hint(&ws.keymap, action);
         let mut button = egui::Button::new(label);
@@ -3671,6 +3792,10 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
                 (false, canvas_lock.clone().unwrap_or_default())
             }
             Some(_) => (true, String::new()),
+            None if body_action.is_some() => match body_clip_block(ws, action) {
+                Some(why) => (false, why),
+                None => (true, String::new()),
+            },
             None => (sketch_open, tr!("sketch-clip-needs-sketch")),
         };
         if entry(ui, enabled, button)
@@ -3710,7 +3835,7 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         commands::run_action_from(ws, Action::Parameters, commands::Origin::Menu);
         ui.close();
     }
-    ui.separator();
+    // Keine Trennlinie: Im kleinsten Fenster (800 × 600) passt das Menü sonst nicht mehr ganz.
     // Boolesche Operationen brauchen zwei gewöhnliche Körper; Netz-Körper sind gesperrt.
     for (icon, label, action) in [
         (Icon::Union, tr!("menu-bool-union"), Action::BooleanUnion),
@@ -3760,6 +3885,9 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         (Action::Shell, icons::shell_entry()),
         (Action::OffsetFace, icons::offset_face_entry()),
         (Action::ReplaceFace, icons::replace_face_entry()),
+        (Action::MoveCopy, icons::move_copy_entry()),
+        (Action::Align, icons::align_entry()),
+        (Action::Scale, icons::scale_entry()),
     ] {
         let free = crate::command_catalog::availability(ws, action);
         let keys = keymap::shortcut_hint(&ws.keymap, action);
@@ -3770,6 +3898,21 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
             commands::run_action_from(ws, action, commands::Origin::Menu);
             ui.close();
         }
+    }
+    // Fusion „Entfernen“ (TP 9): nimmt die gewählten Körper mit je einem Schritt weg.
+    let remove = crate::command_catalog::availability(ws, Action::RemoveBody);
+    if icons::source_entry_keys(
+        ui,
+        icons::IconSource::Font(Icon::Close),
+        &Action::RemoveBody.label(),
+        &keymap::shortcut_hint(&ws.keymap, Action::RemoveBody),
+        remove.is_ok(),
+    )
+    .on_disabled_hover_text(remove.err().unwrap_or_default())
+    .clicked()
+    {
+        commands::run_action_from(ws, Action::RemoveBody, commands::Origin::Menu);
+        ui.close();
     }
     sketch_modify_menu(ui, ws);
     ui.separator();
@@ -4408,6 +4551,19 @@ impl eframe::App for PlanoraApp {
         // Die Felder (Tab-Leiste, Menü) können den aktiven Tab gewechselt haben; ab hier gilt der
         // aktive Tab dieses Bilds. (Das Fenster Projekte öffnet Dokumente erst weiter unten.)
         let tab = self.ws.active_tab_mut();
+        // Der Baum kann eine Bearbeitung beendet haben; ihre Fenster schließen, bevor sie sich
+        // noch einmal zeigen.
+        tab.close_left_edit();
+        if tab.state.sketch_request.is_some() {
+            if tab.start_insert() {
+                // Wie beim Menüeintrag schließen die anderen Fenster, die in der Ansicht wählen.
+                close_view_forms(tab);
+                tab.close_construct_dialog();
+                tab.close_blend_dialog();
+            } else {
+                tab.state.sketch_request = None;
+            }
+        }
         if let Some(dialog) = dialog_for_request(&mut tab.state) {
             // „Extrudieren …“ und „Drehen …“ im Kontextmenü des Baums zählen wie der Menüeintrag;
             // „Bohrung“ wird hier gemerkt, weil ihr Fenster erst jetzt offen ist.
@@ -4439,6 +4595,17 @@ impl eframe::App for PlanoraApp {
             }
             tab.dialog = Some(dialog);
             commands::track(&mut self.ws, action);
+        }
+        // „Verschieben/Kopieren“ im Kontextmenü eines Körpers: wie der Menüeintrag, und bevor ein
+        // schon offenes Fenster seine alte Auswahl wieder zeigt.
+        if std::mem::take(&mut self.ws.active_tab_mut().state.move_request) {
+            commands::run_action_from(&mut self.ws, Action::MoveCopy, commands::Origin::Menu);
+        }
+        if std::mem::take(&mut self.ws.active_tab_mut().state.align_request) {
+            commands::run_action_from(&mut self.ws, Action::Align, commands::Origin::Menu);
+        }
+        if std::mem::take(&mut self.ws.active_tab_mut().state.scale_request) {
+            commands::run_action_from(&mut self.ws, Action::Scale, commands::Origin::Menu);
         }
         // Im Fenster „Drücken/Ziehen“ wurde gewählt: Jetzt gehört ein anderes Fenster dazu.
         if std::mem::take(&mut self.ws.active_tab_mut().state.press_pull_picked) {
@@ -4539,13 +4706,39 @@ impl eframe::App for PlanoraApp {
         {
             tab.ucs_dialog = Some(dialog);
         }
+        if let Some(mut dialog) = tab.state.move_dialog.take()
+            && dialog.show(&ctx, &mut tab.state)
+            && tab.state.move_dialog.is_none()
+        {
+            tab.state.move_dialog = Some(dialog);
+        }
+        if let Some(mut dialog) = tab.state.align_dialog.take()
+            && dialog.show(&ctx, &mut tab.state)
+            && tab.state.align_dialog.is_none()
+        {
+            tab.state.align_dialog = Some(dialog);
+        }
+        if let Some(mut dialog) = tab.state.scale_dialog.take()
+            && dialog.show(&ctx, &mut tab.state)
+            && tab.state.scale_dialog.is_none()
+        {
+            tab.state.scale_dialog = Some(dialog);
+        }
         // Ohne Fenster (auch wenn ein anderer Befehl es ohne `finish` schloss) zeigt die
         // Ansicht das bearbeitete Feature wieder und keine Fangpunkte mehr.
         if tab.ucs_dialog.is_none() {
-            tab.state.snap_pick = None;
             tab.state.ucs_grip = None;
         }
-        if tab.construct_dialog.is_none() && tab.ucs_dialog.is_none() {
+        if !tab.state.moving_window_open() {
+            tab.state.move_preview = None;
+        }
+        if tab.ucs_dialog.is_none() && !tab.state.moving_window_open() {
+            tab.state.snap_pick = None;
+        }
+        if tab.construct_dialog.is_none()
+            && tab.ucs_dialog.is_none()
+            && !tab.state.moving_window_open()
+        {
             tab.state.construct_editing = None;
         }
         // „Querschnittanalyse“ (10c): nach der Ansicht, die Esc für den Griff nimmt (wie die
@@ -4561,6 +4754,7 @@ impl eframe::App for PlanoraApp {
         // erst danach).
         if tab.construct_dialog.is_none()
             && tab.ucs_dialog.is_none()
+            && !tab.state.moving_window_open()
             && tab.dxf_dialog.is_none()
             && tab.svg_dialog.is_none()
             && tab.canvas_dialog.is_none()

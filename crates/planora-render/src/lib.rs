@@ -7,6 +7,7 @@ mod canvas;
 mod cap;
 pub mod gpu;
 mod grid;
+mod moved;
 mod overlay;
 mod pick;
 mod pick_bvh;
@@ -28,6 +29,7 @@ pub use gpu::{ExitMode, analysis_build_running, prepare_exit};
 pub use grid::{
     axis_half_length, axis_lines, exact_step, grid_lines, grid_radius, grid_step, line_weight,
 };
+pub use moved::MovedBodies;
 pub use overlay::{OverlayDraw, overlay_edges, overlay_triangles};
 pub use pick::{
     EdgeHit, FaceHit, PlaneRect, Ray, edges_near, pick_axis, pick_edge, pick_edge_boxed,

@@ -1,10 +1,14 @@
 //! Feature-Baum von PlanoraCAD: Datenmodell, stabile Verweise auf Flächen und Kanten,
 //! Berechnung und Neuberechnung mit Zwischenspeicher, Änderungsoperationen, Netz-Körper und STEP-Körper.
 
+pub mod align;
 mod analyses;
 mod appearances;
 pub mod axes;
+pub mod body_copy;
+mod body_ends;
 mod body_extent;
+pub mod body_scale;
 pub mod canvas;
 pub mod clearance;
 pub mod clipboard;
@@ -30,16 +34,20 @@ mod hole_build;
 pub mod hole_profile;
 mod hole_target;
 mod hole_thread;
+mod hole_wall;
 mod include;
 pub mod isocurves;
 pub mod isoparametric;
 mod materials;
 mod meshes;
 pub mod model;
+mod motion_refs;
+mod move_edit;
 mod ops;
 pub mod params;
 mod parts;
 mod parts_sheets;
+pub mod placement;
 pub mod plane_rect;
 pub mod planes;
 pub mod plugin_bodies;
@@ -70,6 +78,9 @@ pub mod ucs;
 mod views;
 mod visibility;
 
+pub use align::{
+    AlignFrame, AlignKind, AlignRef, align_frame, align_matrix, angle_allowed, check_align_sides,
+};
 pub use analyses::{
     ANALYSIS_COMB_DEFAULT, ANALYSIS_COMB_SCALE_MIN, ANALYSIS_VALUE_MAX, ANALYSIS_VALUE_MIN,
     AccessSides, AccessibilityDef, Analysis, AnalysisKind, CURVATURE_LIMIT_DEFAULT,
@@ -95,7 +106,10 @@ pub use axes::{
     TWO_POINTS_AXIS_OVERHANG, UCS_AXIS_SPAN_MM, compute_axis, construction_axis_before,
     display_segment, origin_axis_segment, ucs_axis_segment,
 };
+pub use body_copy::{BodyCopy, CopyItem};
+pub use body_ends::BodyEnds;
 pub use body_extent::{BodyExtent, extent_of};
+pub use body_scale::{BodyScale, ScaleFactors};
 pub use canvas::{
     CanvasBase, CanvasFeature, CanvasImage, ImageId, MAX_CANVAS_OPACITY, MAX_CANVAS_SCALE,
     MIN_CANVAS_SCALE, image_hash,
@@ -161,12 +175,14 @@ pub use model::{
     ROTATION_NORM_TOL, SketchFeature, SketchFormulas, SketchPlane, StandardPlane, TextFormulas,
     VertexRef, include_plane_half, mesh_locked, sketch_source_allowed,
 };
+pub use move_edit::BodyStep;
 pub use ops::{delete_lost_targets, relink_copies};
 pub use params::{ParamEdit, ParamId, ParamScope, Parameter};
 pub use parts_sheets::{
     follow_page_delete, parts_name_taken, parts_page_name_taken, parts_sheet_exists,
     parts_sheet_rename,
 };
+pub use placement::{BodyMove, LineRef, Motion, Space};
 pub use plugin_bodies::{
     CompoundBuild, DocumentMeshLimitGuard, ExtrudeDirection, MAX_BODY_OPS,
     MAX_DOCUMENT_PLUGIN_MESH_BYTES, MAX_FOLDER_CHARS, MAX_NOTE_CHARS, MAX_PARAMS_BYTES,
@@ -207,8 +223,8 @@ pub use step_bodies::{
     step_text_sum_limit,
 };
 pub use ucs::{
-    CurveAt, DirRef, FaceAt, SnapRef, UcsFeature, UcsPart, compute_ucs, hint_dir, snap_frame,
-    snap_frame_cached, ucs_stages,
+    CurveAt, DirRef, FaceAt, SnapRef, UcsFeature, UcsPart, compute_ucs, face_point_frame, hint_dir,
+    snap_frame, snap_frame_cached, ucs_stages,
 };
 // `ProjectError` bleibt im Modul (`surface_project::ProjectError`), damit es nicht mit
 // `planora_project::ProjectError` in Glob-Imports zusammenstößt.

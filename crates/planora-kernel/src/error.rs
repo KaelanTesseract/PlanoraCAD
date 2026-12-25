@@ -44,6 +44,11 @@ pub enum KernelError {
     FaceNotPlanar,
     /// Die Fläche gibt es im Körper nicht.
     FaceNotFound,
+    /// Skalieren: Ein Faktor ist nicht größer als 0 oder keine endliche Zahl.
+    InvalidScale,
+    /// Skalieren: Ecken, Kanten und Flächen passen danach nicht mehr innerhalb der
+    /// Modelltoleranz zusammen. Die Ursache steht nur in der Debug-Ausgabe.
+    ScaleMisfit(String),
 }
 
 impl fmt::Display for KernelError {
@@ -81,6 +86,8 @@ impl fmt::Display for KernelError {
             KernelError::RevolveOffsetOverlap => tr!("kernel-revolve-offset-overlap"),
             KernelError::FaceNotPlanar => tr!("kernel-face-not-planar"),
             KernelError::FaceNotFound => tr!("kernel-face-not-found"),
+            KernelError::InvalidScale => tr!("kernel-invalid-scale"),
+            KernelError::ScaleMisfit(_) => tr!("kernel-scale-misfit"),
         };
         f.write_str(&text)
     }

@@ -7,6 +7,7 @@ mod common;
 
 use planora_app::commands;
 use planora_app::hole_dialog::{HoleForm, HoleTapKind};
+use planora_app::move_dialog::MovePreview;
 use planora_app::object_visibility::ObjectKind;
 use planora_app::state::AppState;
 use planora_app::theme;
@@ -23,7 +24,7 @@ use planora_feature::{
     HoleFeature, HolePlacement, HolePoint, HoleShape, HoleTap, Participants, SketchFeature,
     SketchPlane, ThreadSpec, cosmetic_threads,
 };
-use planora_math::{DVec2, DVec3, Frame, Tolerance};
+use planora_math::{DMat4, DVec2, DVec3, Frame, Tolerance};
 use planora_project::config::Config;
 use planora_project::library::Library;
 use planora_render::StrokeVertex;
@@ -49,6 +50,7 @@ fn thread(right_handed: bool, half_angle: f64) -> CosmeticThread {
         half_angle,
         right_handed,
         internal: true,
+        placed: DMat4::IDENTITY,
     }
 }
 
@@ -542,4 +544,62 @@ fn the_preview_shares_the_limit_like_the_result() {
     assert!(f.run(&mut s), "{:?}", s.message);
     HoleForm::finish(&mut s);
     assert_eq!(before, strokes(&s).len());
+}
+
+/// Während der Vorschau von „Verschieben/Kopieren“ und „Maßstab“ geht die Linie mit dem Körper;
+/// mit „Kopie erstellen“ bleibt zusätzlich die alte stehen.
+#[test]
+fn a_thread_goes_along_with_the_preview_of_a_move() {
+    let (mut s, _) = scene(1);
+    let body = cosmetic_threads(&s.document)[0].body;
+    let before = strokes(&s);
+    let matrix = DMat4::from_translation(DVec3::new(30.0, 0.0, 0.0));
+    let preview = |keep_original| MovePreview {
+        keep_original,
+        bodies: vec![body],
+        matrix,
+    };
+    s.move_preview = Some(preview(false));
+    let moved = strokes(&s);
+    assert!(!moved.is_empty());
+    assert!(moved[0].ndc != before[0].ndc, "wandert mit");
+    s.move_preview = Some(preview(true));
+    assert_eq!(strokes(&s).len(), before.len() + moved.len());
+    // Ein anderer Körper wird bewegt: Die Linie bleibt.
+    let other = BodyRef { index: 7, ..body };
+    s.move_preview = Some(MovePreview {
+        bodies: vec![other],
+        ..preview(false)
+    });
+    let same = strokes(&s);
+    assert_eq!(same.len(), before.len());
+    assert!(same[0].ndc == before[0].ndc);
+}
+
+/// Die Abbildung seit der Bohrung gilt für die fertige Linie: gestreckt wird auch der Querschnitt.
+/// Der Abstand zur Wand bleibt dabei `WALL_INSET`, gemessen am fertigen Körper: Verkleinert
+/// verschwindet die Linie nicht in der Wand, vergrößert schwebt sie nicht davor.
+#[test]
+fn the_line_is_stretched_like_its_body() {
+    let t = thread(true, 0.0);
+    let plain = thread_polyline(&t);
+    for scale in [
+        DVec3::new(2.0, 1.0, 3.0),
+        DVec3::splat(0.1),
+        DVec3::splat(20.0),
+    ] {
+        let placed = DMat4::from_scale(scale);
+        let line = thread_polyline(&CosmeticThread { placed, ..t });
+        assert_eq!(line.len(), plain.len());
+        for (p, q) in plain.iter().zip(&line) {
+            let q = *q / scale;
+            assert!((depth(&t, *p) - depth(&t, q)).abs() < 1e-9);
+            assert!(turn(&t, *p, q).abs() < 1e-9);
+            // Ebene, die die Wand an dieser Stelle berührt, im gestreckten Körper.
+            let d = q - t.origin;
+            let out = (d - t.dir * d.dot(t.dir)).normalize();
+            let gap = (t.radius - radius_of(&t, q)) / (out / scale).length();
+            assert!((gap - WALL_INSET).abs() < 1e-9, "{scale}: {gap}");
+        }
+    }
 }

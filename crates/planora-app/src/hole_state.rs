@@ -7,11 +7,12 @@ use crate::state::{AppState, EditOutcome, SketchRequest};
 use crate::thread_choice::size_of;
 use planora_drawing::BodyKey;
 use planora_feature::clearance::ClearanceStandard;
+use planora_feature::planes::PlaneBase;
 use planora_feature::thread_library::{self, ThreadLibrary, ThreadStandard};
 use planora_feature::{
     BodyOp, BodyRef, Document, FeatureError, FeatureId, FeatureKind, FeatureStatus, FieldKey,
-    Formulas, HoleFeature, Isolation, Participants, checked_participants, extrude_touched_bodies,
-    field_keys, field_label, field_value, hole_touched,
+    Formulas, HoleExtent, HoleFeature, HoleTarget, Isolation, Participants, checked_participants,
+    extrude_touched_bodies, field_keys, field_label, field_value, hole_touched,
 };
 use planora_i18n::tr;
 use std::collections::BTreeSet;
@@ -234,6 +235,19 @@ pub fn named_error(h: &HoleFeature, error: &str) -> String {
     }
 }
 
+/// Die Meldung zu einer ovalen Zielfläche nennt die Fläche.
+fn oval_target(h: &HoleFeature) -> Option<String> {
+    match &h.extent {
+        HoleExtent::To {
+            target: HoleTarget::Base(PlaneBase::Face(f)),
+        } => Some(tr!(
+            "hole-error-target-elliptic",
+            face = planora_feature::role_label(&f.role)
+        )),
+        _ => None,
+    }
+}
+
 fn error_label(h: &HoleFeature, error: &str) -> Option<String> {
     use FieldKey::*;
     let kind = FeatureKind::Hole(Box::new(h.clone()));
@@ -271,6 +285,7 @@ fn error_label(h: &HoleFeature, error: &str) -> Option<String> {
         tr!("hole-error-target-parallel"),
     ]
     .contains(&error.to_string())
+        || oval_target(h).as_deref() == Some(error)
     {
         Some(tr!("revolve-target"))
     } else {

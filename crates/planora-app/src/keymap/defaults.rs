@@ -207,8 +207,7 @@ action_table! {
     SelectThrough, "auswahl.durch_alles", "action-select-through", Model, [];
     // TP 8 E3 (Befehlskatalog): Befehle, die es bisher nur im Menü oder in der Leiste gab, und die
     // Befehle des Markierungsmenüs, der Befehlsbox und der Auswahlwerkzeuge. Ohne Vorgabetaste
-    // (außer S), belegbar. Was erst spätere Aufgaben bauen, meldet `command_catalog::availability`
-    // als „noch nicht“ und tut nichts.
+    // (außer S), belegbar.
     /// Fusion „Quader“ (Erzeugen).
     CreateBox, "modell.quader", "action-create-box", Model, [];
     /// Fusion „Zylinder“ (Erzeugen).
@@ -243,9 +242,19 @@ action_table! {
     Hole, "modell.bohrung", "action-hole", Model, [key(Key::H)];
     /// Fenster „Gewinde“ (TP 11 Etappe 2), in Fusion ohne Taste.
     Thread, "modell.gewinde", "action-thread", Model, [];
-    /// Fusion „Verschieben/Kopieren“ im Modell; kommt mit einem späteren Teilprojekt. In der
-    /// Skizze gilt [`Action::SketchMoveCopy`].
-    MoveCopy, "modell.verschieben", "action-move-copy", Model, [];
+    /// Fusion „Verschieben/Kopieren“ im Modell (M).
+    /// In der Skizze gilt [`Action::SketchMoveCopy`].
+    MoveCopy, "modell.verschieben", "action-move-copy", Model, [key(Key::M)];
+    /// Fusion „Ausrichten“ (TP 9), ohne Taste wie dort.
+    Align, "modell.ausrichten", "action-align", Model, [];
+    /// Fusion „Maßstab“ (TP 9), ohne Taste wie dort. In der Skizze gilt [`Action::SketchScale`].
+    Scale, "modell.massstab", "action-scale", Model, [];
+    /// Merkt sich die gewählten Körper. In der Skizze gilt [`Action::SketchCopy`].
+    BodyCopy, "modell.kopieren", "action-body-copy", Model, [ctrl(Key::C)];
+    /// Fügt die gemerkten Körper als Kopien ein. In der Skizze gilt [`Action::SketchPaste`].
+    BodyPaste, "modell.einfuegen", "action-body-paste", Model, [ctrl(Key::V)];
+    /// Fusion „Entfernen“ (Ändern): nimmt die gewählten Körper mit je einem Schritt weg.
+    RemoveBody, "modell.entfernen", "action-remove-body", Model, [];
     /// Befehlsbox (Fusion „Konstruktion-Verknüpfungen“), im Modell S.
     CommandBox, "modell.befehlsbox", "action-command-box", Model, [key(Key::S)];
     /// Befehlsbox in der Skizze („Skizze-Verknüpfungen“), S.
@@ -648,8 +657,8 @@ impl Action {
 
     /// Merkt sich „Letzten Befehl wiederholen“ diese Aktion? Nur Erzeugen- und
     /// Bearbeiten-Befehle mit eigenem Fenster oder Werkzeug und die Werkzeuge der Skizze (mit
-    /// eigenem Gedächtnis); nicht Datei, Rückgängig, Ansicht, Sichtbarkeit, Löschen, die
-    /// Schalter der Zeichnung und das Wiederholen selbst.
+    /// eigenem Gedächtnis); nicht Datei, Rückgängig, Ansicht, Sichtbarkeit, Löschen
+    /// und Entfernen (ohne Fenster), die Schalter der Zeichnung und das Wiederholen selbst.
     pub fn repeatable(self) -> bool {
         matches!(
             self,
@@ -671,6 +680,9 @@ impl Action {
                 | Action::BooleanUnion
                 | Action::BooleanSubtract
                 | Action::BooleanIntersect
+                | Action::MoveCopy
+                | Action::Align
+                | Action::Scale
         ) || self == Action::Ucs
             || crate::plane_dialog::PlaneCommand::for_action(self).is_some()
             || crate::axis_info::AxisCommand::for_action(self).is_some()
