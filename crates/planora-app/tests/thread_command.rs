@@ -81,6 +81,10 @@ fn assert_grey(mut w: Workspace, prepare: impl FnOnce(&mut Workspace), why: &str
     run_action(&mut rig, Action::Thread);
     assert!(rig.tab().dialog.is_none(), "{why}");
     assert_eq!(rig.st().message, None, "{why}");
+    // Alte Version: Die Sperre der Modellbefehle in `run_action_inner` kehrt ohne Hinweis zurück
+    // (bei „Bohrung“ genauso); sonst steht der Grund in der Statuszeile.
+    let shown = (why != "shell-old-version-readonly").then(|| t(why));
+    assert_eq!(rig.st().info, shown, "{why}");
     assert_eq!(rig.st().sketch_session.is_some(), sketch, "{why}");
     assert!(rig.st().document.snapshot().same_content(&before), "{why}");
 }

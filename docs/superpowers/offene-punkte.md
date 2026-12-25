@@ -5236,7 +5236,7 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   (etwa mit einem Quader vereinigt) und unterscheiden sich die Bereiche der beiden Marken (ein Stück vorher
   verschieden gekürzt, Gewinde „oben, Teillänge“), landet die Marke des aufgegangenen Stücks auch auf der Wand
   des anderen Stücks: Dort steht eine falsche Zusatzlinie. Nachgestellt in `thread_feature.rs`
-  (`a_mark_of_a_body_merged_elsewhere_stays_off_the_other_piece`, ausgeschaltet). Nicht behoben: Das Dokument
+  (`a_mark_of_a_body_merged_elsewhere_also_lands_on_the_other_piece`, hält das heutige Verhalten fest). Nicht behoben: Das Dokument
   weiß nicht, in welchem Körper ein Stück aufging (die Kennung folgt nur Verschieben, Verrunden und der
   Zielseite von Verbinden); die Marke müsste ihren Wandbereich mitführen oder die Aufnahme je Schritt
   verfolgen. Das ist mehr als eine kleine Änderung. Haben beide Marken denselben Bereich, fällt die Doppelung

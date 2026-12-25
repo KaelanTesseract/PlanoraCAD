@@ -1027,14 +1027,15 @@ fn the_nearer_end_of_a_face() {
 /// Ein Bolzen längs geteilt (zwei Stücke mit derselben Fläche), das eine Stück oben gekürzt, das
 /// Gewinde „oben, 10 mm“ auf beiden Stücken in einem Schritt, dann das kürzere Stück mit einem
 /// Quader vereinigt. Die Marke des kürzeren Stücks (10 bis 20) gehört dem vereinigten Körper; auf
-/// dem längeren Stück darf keine zweite Linie entstehen.
+/// dem längeren Stück dürfte keine zweite Linie entstehen.
 ///
 /// Bekannte Grenze (offene-punkte.md, „Grenzen des Gewindes an Flächen“): Das Dokument kennt nicht,
 /// in welchem Körper ein aufgegangener aufging; die Marke landet deshalb auch auf der Wand des
 /// anderen Stücks, wenn deren Bereiche sich unterscheiden.
+/// Hier steht das heutige Verhalten (drei Linien). Wird die Grenze behoben, ist unten auf zwei Linien
+/// (10 bis 20 und 20 bis 30) umzustellen.
 #[test]
-#[ignore = "bekannte Grenze: fremde Marke eines in einem anderen Körper aufgegangenen Stücks"]
-fn a_mark_of_a_body_merged_elsewhere_stays_off_the_other_piece() {
+fn a_mark_of_a_body_merged_elsewhere_also_lands_on_the_other_piece() {
     let mut d = Document::new();
     let bolt = bolt(&mut d, 10.0);
     let mut sketch = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
@@ -1104,7 +1105,8 @@ fn a_mark_of_a_body_merged_elsewhere_stays_off_the_other_piece() {
         DVec3::new(-5.0, -15.2, 0.0),
     );
     combine(&mut d, other, short, BoolOp::Union);
-    assert_lines(&d, &[(10.0, 20.0), (20.0, 30.0)]);
+    // Bekannte Grenze: die Linie 10 bis 20 steht doppelt (eine davon falsch, auf dem langen Stück).
+    assert_lines(&d, &[(10.0, 20.0), (10.0, 20.0), (20.0, 30.0)]);
 }
 
 /// Die Rundung an der Ecke (0, 0) hat ihre z-Achse nach unten: „Unten“ der Fläche ist dann oben am
