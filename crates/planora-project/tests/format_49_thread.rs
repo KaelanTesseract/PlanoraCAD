@@ -6,9 +6,10 @@ use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::*;
 use planora_i18n::{english, german, t, tr, with_lang};
 use planora_kernel::{BoolOp, Surface};
-use planora_math::{DVec2, DVec3, Tolerance};
+use planora_math::{DQuat, DVec2, DVec3, Tolerance};
 use planora_project::{
-    FORMAT_VERSION, ProjectError, decode_version, encode_version, needs_format_49, required_format,
+    FORMAT_VERSION, ProjectError, decode_version, encode_version, needs_format_47, needs_format_49,
+    required_format,
 };
 use serde_json::{Value, json};
 
@@ -203,6 +204,58 @@ fn only_threads_need_it() {
         v.as_object_mut().unwrap().remove("naechste_id");
     }
     assert_eq!(after, old);
+}
+
+/// Die Schritte aus TP 9 am Körper `b`: kopieren, bewegen, skalieren und `b` entfernen. Liefert den
+/// Körper am Ende.
+fn with_body_steps(d: &mut Document, b: BodyRef) -> BodyRef {
+    let feature = d.add_body_copy("Kopie", &[b]).unwrap();
+    let motion = Motion::Free {
+        rotation: DQuat::from_rotation_x(0.5),
+        translation: DVec3::X,
+    };
+    let bodies = vec![BodyRef { feature, index: 0 }];
+    let kind = FeatureKind::MoveBodies(BodyMove { bodies, motion });
+    let bodies = vec![add(d, "Verschieben 1", kind)];
+    let kind = FeatureKind::ScaleBodies(BodyScale {
+        bodies,
+        point: planes::PointRef::Origin,
+        factors: ScaleFactors::Axes(DVec3::new(2.0, 1.0, 3.0)),
+    });
+    let end = add(d, "Maßstab 1", kind);
+    add(d, "Entfernen 1", FeatureKind::RemoveBody { body: b });
+    end
+}
+
+/// Zusammen mit TP 9: Bohrung allein 46, mit Körperschritten 47, mit „Gewinde“ immer 49. Alles kommt
+/// gleich zurück, auch die Linien am gestreckten Körper.
+#[test]
+fn body_steps_with_a_thread_need_it() {
+    let iso = || tapped(m10(true, true));
+    let mut d = with_hole(iso());
+    assert_eq!(format_of(&d.snapshot()), 46);
+    let hole = d.visible_bodies()[0].body;
+    with_body_steps(&mut d, hole);
+    assert!(!needs_format_49(&d.snapshot()));
+    assert_eq!(format_of(&d.snapshot()), 47);
+
+    let (mut d, g) = bolt();
+    let body = BodyRef {
+        feature: g,
+        index: 0,
+    };
+    let end = with_body_steps(&mut d, body);
+    assert!(needs_format_47(&d.snapshot()));
+    assert_comes_back(&d);
+    let lines = cosmetic_threads(&d);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].body, end);
+
+    let mut d = with_hole(tapped(custom(true)));
+    let hole = d.visible_bodies()[0].body;
+    with_body_steps(&mut d, hole);
+    assert_comes_back(&d);
+    assert_eq!(cosmetic_threads(&d).len(), 1);
 }
 
 /// Quader mit einer Bohrung in der Deckfläche.

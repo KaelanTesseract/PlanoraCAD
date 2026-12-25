@@ -226,6 +226,8 @@ mod text_refs;
 mod thread_feature;
 #[path = "thread_library.rs"]
 mod thread_library;
+#[path = "thread_placed.rs"]
+mod thread_placed;
 #[path = "timeline.rs"]
 mod timeline;
 #[path = "timeline_groups.rs"]

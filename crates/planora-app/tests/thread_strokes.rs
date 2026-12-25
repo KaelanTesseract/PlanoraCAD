@@ -578,10 +578,22 @@ fn a_thread_goes_along_with_the_preview_of_a_move() {
 
 /// Die Abbildung seit der Bohrung gilt für die fertige Linie: gestreckt wird auch der Querschnitt.
 /// Der Abstand zur Wand bleibt dabei `WALL_INSET`, gemessen am fertigen Körper: Verkleinert
-/// verschwindet die Linie nicht in der Wand, vergrößert schwebt sie nicht davor.
+/// verschwindet die Linie nicht in der Wand, vergrößert schwebt sie nicht davor. Außen an einem
+/// Bolzen liegt sie genauso weit vor der Wand.
 #[test]
 fn the_line_is_stretched_like_its_body() {
-    let t = thread(true, 0.0);
+    for internal in [true, false] {
+        stretched(internal);
+    }
+}
+
+#[track_caller]
+fn stretched(internal: bool) {
+    let t = CosmeticThread {
+        internal,
+        ..thread(true, 0.0)
+    };
+    let want = if internal { WALL_INSET } else { -WALL_INSET };
     let plain = thread_polyline(&t);
     for scale in [
         DVec3::new(2.0, 1.0, 3.0),
@@ -599,7 +611,7 @@ fn the_line_is_stretched_like_its_body() {
             let d = q - t.origin;
             let out = (d - t.dir * d.dot(t.dir)).normalize();
             let gap = (t.radius - radius_of(&t, q)) / (out / scale).length();
-            assert!((gap - WALL_INSET).abs() < 1e-9, "{scale}: {gap}");
+            assert!((gap - want).abs() < 1e-9, "{scale}: {gap}");
         }
     }
 }

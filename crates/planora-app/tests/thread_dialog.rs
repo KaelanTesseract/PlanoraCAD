@@ -17,10 +17,11 @@ use planora_app::selection::SelectMode;
 use planora_app::state::*;
 use planora_app::thread_dialog::ThreadForm;
 use planora_app::workspace::{DocTab, Workspace};
+use planora_feature::planes::PointRef;
 use planora_feature::thread_library::{CustomClass, CustomThread, ThreadLibrary, ThreadStandard};
 use planora_feature::{
-    BodyRef, FeatureId, FeatureKind, FeatureStatus, FieldKey, ParamEdit, ParamUnit, ThreadEnd,
-    ThreadFeature, ThreadPart,
+    BodyRef, BodyScale, FeatureId, FeatureKind, FeatureStatus, FieldKey, ParamEdit, ParamUnit,
+    ScaleFactors, ThreadEnd, ThreadFeature, ThreadPart,
 };
 use planora_i18n::{DisplayUnit, with_unit};
 use planora_kernel::{BoolOp, Face, Id, Surface};
@@ -254,6 +255,52 @@ fn only_cylinders_can_be_picked() {
         assert_eq!(rig.form().picks(), before);
         assert!(has(&rig.settle(), NOT_CYLINDER));
     }
+}
+
+/// Ein ungleich gestreckter Bolzen oder Kegel (TP 9) ist kein Zylinder: Seine Mantelfläche lässt sich
+/// nicht wählen, die eines einheitlich skalierten schon.
+#[test]
+fn oval_faces_cannot_be_picked() {
+    let mut rig = rig_with(|s| {
+        let scaled = |s: &mut AppState, r: BodyRef, factors| {
+            let kind = FeatureKind::ScaleBodies(BodyScale {
+                bodies: vec![r],
+                point: PointRef::Origin,
+                factors,
+            });
+            add(s, kind);
+        };
+        let round = cylinder(s, 5.0, 15.0, 0.0);
+        scaled(s, round, ScaleFactors::Uniform(2.0));
+        let oval = cylinder(s, 10.0, 30.0, 50.0);
+        scaled(s, oval, ScaleFactors::Axes(DVec3::new(2.0, 1.0, 1.0)));
+        let cone = FeatureKind::Cone {
+            radius: 8.0,
+            height: 20.0,
+            origin: DVec3::new(100.0, 0.0, 0.0),
+        };
+        let cone = add(s, cone);
+        scaled(s, cone, ScaleFactors::Axes(DVec3::new(1.0, 2.0, 1.0)));
+    });
+    open(&mut rig);
+    let mut found = [0; 3];
+    for (body, found) in found.iter_mut().enumerate() {
+        let faces = &rig.st().bodies[body].solid.faces;
+        let side = |f: &Face| !matches!(f.surface, Surface::Plane { .. });
+        let sides: Vec<_> = faces.iter().filter(|(_, f)| side(f)).map(|x| x.0).collect();
+        *found = sides.len();
+        let before = rig.form().picks();
+        for face in sides {
+            rig.pick(body, face);
+            if body == 0 {
+                assert_ne!(rig.form().picks(), before);
+            } else {
+                assert_eq!(rig.form().picks(), before);
+                assert!(has(&rig.settle(), NOT_CYLINDER));
+            }
+        }
+    }
+    assert!(found.iter().all(|n| *n > 0), "{found:?}");
 }
 
 /// G3: Die erste Fläche legt die Seite fest, erst eine leere Liste gibt sie wieder frei.

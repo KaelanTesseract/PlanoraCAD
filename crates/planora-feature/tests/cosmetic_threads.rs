@@ -109,6 +109,30 @@ fn offset_wall(d: &mut Document, r: BodyRef, distance: f64, pick: impl Fn(f64) -
     }
 }
 
+/// Nach dem Maßstab versetzt: Auch dann hängt keine Linie in der Luft, und ohne den Versatz ist sie
+/// da.
+#[test]
+fn a_wall_resized_after_scaling_has_no_line() {
+    let mut d = Document::new();
+    let q = quader(&mut d);
+    let h = drill(&mut d, q, m10(), HoleExtent::Distance(25.0));
+    let kind = FeatureKind::ScaleBodies(BodyScale {
+        bodies: vec![h],
+        point: planes::PointRef::Origin,
+        factors: ScaleFactors::Uniform(2.0),
+    });
+    let feature = d.add_feature("Maßstab", kind).unwrap();
+    assert_ok(&d, feature);
+    let scaled = BodyRef { feature, index: 0 };
+    let moved = offset_wall(&mut d, scaled, 1.0, |_| true);
+    assert!(cosmetic_threads(&d).is_empty());
+    d.set_suppressed(moved.feature, true).unwrap();
+    let [t] = cosmetic_threads(&d)[..] else {
+        panic!("ein Gewinde")
+    };
+    assert_eq!(t.body, scaled);
+}
+
 #[test]
 fn a_resized_tapped_wall_has_no_line() {
     for distance in [-1.0, 1.0] {
