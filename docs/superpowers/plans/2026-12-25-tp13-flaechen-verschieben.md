@@ -41,7 +41,8 @@
 
 - Ob das Fusion-Fenster bei „Flächen“ das Feld „Kopie erstellen“ zeigt. Annahme: nein.
 - Ob eine vorgewählte Fläche das Fenster gleich auf „Flächen“ stellt. Annahme: nein, es bleibt beim Körper wie heute.
-- Langloch, Fase allein, Fußrundung allein, senkrechte Eckrundung. Annahme: wie bei „Fläche versetzen“ wandern glatte Ketten und Stützflächen einer Rundung mit; eine Fase allein bewegt nur sich.
+
+Schon gemessen am 2026-12-25: Langloch, Fase allein und Fußrundung allein verhalten sich wie „Fläche versetzen“ (glatte Ketten und Stützflächen wandern mit, eine Fase bewegt nur sich).
 
 ## Dateien
 
@@ -60,7 +61,7 @@
 
 **Files:** Modify: `docs/superpowers/specs/2026-12-25-tp13-flaechen-verschieben-messung.md`
 
-- [ ] **Step 1:** In kleinen Skripten, je ein Fall, eigenes Dokument, nie speichern: Lage des Langlochs nach S1, S2, S3; nur Fase x+5 und z+5; nur Fußrundung x+5 und z+5; nur Eckrundung um (5,3,0). Stürzt Fusion ab, endet die Messung und die Annahmen gelten.
+- [x] **Step 1:** Langloch, Fase und Fußrundung einzeln gemessen (Nachmessung in der Messdatei). Senkrechte Eckrundung nicht eigens gemessen: Sie folgt derselben Regel wie W2.
 - [ ] **Step 2:** Die beiden Fensterfragen klärt ein Bild von Dennis: Fusion, M, „Flächen“, eine Fläche gewählt. Ohne Bild gelten die Annahmen und stehen in `offene-punkte.md`.
 - [ ] **Step 3:** Werte eintragen, Annahmen oben anpassen, committen. Widerspricht ein Wert einer Annahme so, dass mehr als Task 1 betroffen ist: Dennis fragen.
 
@@ -77,7 +78,9 @@
   - `top_next_to_a_round`: z+5 → 29942,058, x+5 → 23942,058, 10° um Y durch (20,15,20) → 23961,939
   - `turning_the_top_far`: ohne Rundung 60° → 25856,406 mit 5 Flächen, 85° → 81105,246 mit 5 Flächen, 90° → Fehler, 180° → 24000, 30° um Z → 24000
   - `turning_a_side`: Seite x=40 um 30° um Z durch (40,15,10) → 24000, größtes x 48,66
-  - `slot_moves_as_a_whole`: gerade Seite y−2, Halbrund x+3 und alle vier Flächen x+3 → 18429,204; das ganze Langloch liegt um den Vektor versetzt (nach Task 0 anpassen)
+  - `slot_moves_as_a_whole`: gerade Seite y−2, Halbrund x+3 und alle vier Flächen x+3 → 18429,204; das ganze Langloch liegt um den Vektor versetzt
+  - `chamfer_moves_alone`: Fase 3 an x=40, z=20, nur Fase x+1 → 23940 (Fase 2×2), die Nachbarn bleiben
+  - `foot_round_takes_the_shaft`: Zapfen r5, 10 hoch, Fußrundung r2, nur Rundung x+5 → 24814,775; Rundung, Mantel und Kappe liegen 5 mm weiter, der Quader bleibt
   - In `what_cannot_move` fällt der Fall `SmoothNeighbour` weg.
 - [ ] **Step 2:** `cargo nextest run -p planora-kernel -E 'test(/^face_edit_move::/)'` → die Fälle mit nur einer Rundung und das Langloch scheitern mit `SmoothNeighbour`.
 - [ ] **Step 3:** Im Zweig `FaceChange::Move` `check_borders` durch `details.moved_with(&edit.faces)` ersetzen. Ist die Liste leer (nur eine Kugelecke gewählt), kommt `FaceOpError::SmoothNeighbour`: Allein bewegt sie nichts. Wird `check_borders` nicht mehr gebraucht, entfällt es. Die Prüfung „ganz aus dem Körper geschoben“ läuft weiter über die gewählten Flächen.

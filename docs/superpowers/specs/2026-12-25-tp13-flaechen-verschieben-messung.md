@@ -21,3 +21,12 @@ Im parametrischen Dokument nimmt die Schnittstelle für „Verschieben“ keine 
 | S1–S3 Langloch 30×10: gerade Seite, Halbrund oder alles verschoben | V 18429,204 unverändert (Lage nicht ausgelesen) |
 
 **Noch offen** (Fusion ist bei der nächsten Messung abgestürzt): Lage des Langlochs, nur eine Fase, Rundung am Fuß eines Zapfens, senkrechte Eckrundung, Bewegungsarten mit eigenen Kanten und Punkten.
+
+## Nachmessung am 2026-12-25, einzeln, ohne Absturz
+
+Diese Werte ersetzen die oben noch offenen Fälle Langloch, Fase und Fußrundung.
+
+- **S1 Langloch, nur gerade Seite y−2:** V 18429,204 unverändert. Beide Seiten und beide Halbrunde liegen 2 mm weiter (y 8 bis 18 statt 10 bis 20): Die glatte Kette wandert ganz mit.
+- **C1 nur Fase (3 mm) x+1:** V 23865 → 23940. Nur die Fase bewegt sich und ist danach 2 × 2 mm; Deckel und Seite bleiben in ihrer Ebene.
+- **B1 nur Fußrundung r2 am Zapfen r5, x+5:** V 24814,775 unverändert. Rundung, Mantel und Kappe liegen 5 mm weiter, der Quader bleibt.
+- **Nicht gemessen:** senkrechte Eckrundung (gleiche Regel wie W2), Fase über ihre Größe hinaus, die Bewegungsarten mit eigenen Kanten und Punkten, das Fenster bei „Flächen“.
