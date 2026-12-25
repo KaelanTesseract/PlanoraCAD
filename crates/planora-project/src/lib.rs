@@ -2,6 +2,7 @@
 pub mod base64;
 pub mod config;
 pub mod convert;
+pub mod custom_threads;
 pub mod docstore;
 pub mod error;
 pub mod format;

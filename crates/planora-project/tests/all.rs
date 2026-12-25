@@ -54,6 +54,8 @@ mod config_unknown_fields;
 mod config_update;
 #[path = "config_verbose.rs"]
 mod config_verbose;
+#[path = "custom_threads.rs"]
+mod custom_threads;
 #[path = "dimensions_format.rs"]
 mod dimensions_format;
 #[path = "docstore.rs"]
