@@ -36,6 +36,8 @@ mod compute;
 mod conic_extrude;
 #[path = "control_spline_extrude.rs"]
 mod control_spline_extrude;
+#[path = "cosmetic_threads.rs"]
+mod cosmetic_threads;
 #[path = "cross_hole_sketch.rs"]
 mod cross_hole_sketch;
 #[path = "curvature_analysis.rs"]

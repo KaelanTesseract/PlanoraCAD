@@ -1,5 +1,5 @@
-//! Kosmetische Gewinde in der Ansicht (TP 11): je Gewindebohrung eine dünne Schraubenlinie auf der
-//! Bohrungswand, mit Tiefenprüfung wie die übrigen Linien. Der Körper behält die glatte Wand.
+//! Kosmetische Gewinde in der Ansicht (TP 11): je Gewinde eine dünne Schraubenlinie auf seiner
+//! Wand, mit Tiefenprüfung wie die übrigen Linien. Der Körper behält die glatte Wand.
 //!
 //! [`planora_feature::cosmetic_threads`] rechnet bei jedem Aufruf neu (es bohrt nach). Darum
 //! hält [`ThreadCache`] die Gewinde samt Linienzug je Ergebnisstand des Dokuments (Änderungszähler
@@ -20,8 +20,8 @@ use std::sync::Arc;
 
 /// Stützpunkte je Gang.
 pub const POINTS_PER_TURN: usize = 24;
-/// Abstand der Linie von der Wand zur Achse hin in mm; so liegt sie im Hohlraum und besteht die
-/// Tiefenprüfung gegen die Wand.
+/// Abstand der Linie von der Wand in mm, vom Körper weg (im Loch zur Achse hin, außen von ihr
+/// weg); so besteht sie die Tiefenprüfung gegen die Wand.
 pub const WALL_INSET: f64 = 0.02;
 /// Weniger Punkte je Gang zeichnet auch ein gekürzter Linienzug nicht; er bekommt dann weniger
 /// Gänge.
@@ -35,7 +35,7 @@ pub const MAX_TOTAL_STEPS: usize = 100_000;
 const THREAD_WIDTH: f32 = 1.0;
 
 /// Linienzug eines Gewindes in Weltkoordinaten: [`POINTS_PER_TURN`] Punkte je Gang, der erste bei
-/// `start`, der letzte genau bei `end`, 0,02 mm innerhalb der Wand zur Achse hin. Ein Rechtsgewinde
+/// `start`, der letzte genau bei `end`, [`WALL_INSET`] vor der Wand. Ein Rechtsgewinde
 /// dreht mit wachsender Tiefe positiv um `dir` (Rechte-Hand-Regel), ein Linksgewinde andersherum.
 /// Der Winkel hängt nur von der Tiefe ab (null bei Tiefe 0 an einer festen Querrichtung zu `dir`),
 /// nicht von `start`: Ändert sich die Länge, bleibt die Linie, wo sie war, solange sie ihre echte
@@ -83,6 +83,7 @@ fn polyline(t: &CosmeticThread, max_steps: usize) -> Vec<DVec3> {
     let v = dir.cross(u);
     let sign = if t.right_handed { 1.0 } else { -1.0 };
     let slope = t.half_angle.to_radians().tan();
+    let inset = if t.internal { -WALL_INSET } else { WALL_INSET };
     (0..=steps)
         .map(|k| {
             let depth = if k == steps {
@@ -91,7 +92,7 @@ fn polyline(t: &CosmeticThread, max_steps: usize) -> Vec<DVec3> {
                 t.start + k as f64 * step
             };
             let angle = sign * TAU * depth / pitch;
-            let radius = (t.radius - (depth - t.start) * slope - WALL_INSET).max(0.0);
+            let radius = (t.radius - (depth - t.start) * slope + inset).max(0.0);
             t.origin + dir * depth + (u * angle.cos() + v * angle.sin()) * radius
         })
         .collect()

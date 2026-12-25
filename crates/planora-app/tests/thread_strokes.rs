@@ -48,6 +48,7 @@ fn thread(right_handed: bool, half_angle: f64) -> CosmeticThread {
         pitch: 1.5,
         half_angle,
         right_handed,
+        internal: true,
     }
 }
 
@@ -87,6 +88,25 @@ fn polyline_runs_from_start_to_end_with_24_points_per_turn() {
     // davor nicht.
     let longer = thread_polyline(&CosmeticThread { end: 14.0, ..t });
     assert!((longer[3] - line[3]).length() < 1e-9);
+}
+
+#[test]
+fn outer_lines_lie_outside_the_wall() {
+    for (internal, radius, want) in [
+        (false, 4.925, 4.925 + WALL_INSET),
+        (true, 4.263, 4.263 - WALL_INSET),
+    ] {
+        let t = CosmeticThread {
+            internal,
+            radius,
+            ..thread(true, 0.0)
+        };
+        let line = thread_polyline(&t);
+        assert!(!line.is_empty());
+        for p in line {
+            assert!((radius_of(&t, p) - want).abs() < 1e-9);
+        }
+    }
 }
 
 #[test]

@@ -5148,7 +5148,6 @@ offen, genähert oder nicht gemessen ist.
   Zylinderschraube zeigen wir Größen ohne Senkmaß (M1, M7), Fusion beginnt bei M1,4.
 - **Bohrung und „Fläche versetzen“/„Drücken/Ziehen“ (TP 13):** An Wand, Boden oder Senkung einer Bohrung entsteht immer
   ein neuer Schritt; die Bohrung selbst ändert sich nicht. Ob Fusion hier die Bohrung bearbeitet, ist nicht gemessen.
-  Versetzt man die Wand einer Gewindebohrung, bleibt die Gewindelinie auf dem alten Durchmesser stehen.
 - **Größe M2,3** fehlt in der Bibliothek. Fusion schlägt sie bei Ø 1,875 vor, wir die nächste vorhandene.
 
 **Fenster, nicht in Fusion gemessen** (Claudes Festlegungen, von Dennis prüfbar):

@@ -10,6 +10,7 @@ pub mod clearance;
 pub mod clipboard;
 mod combine;
 mod compute;
+mod cosmetic_thread;
 mod dimensions;
 mod drawings;
 mod edge_comb;
@@ -103,6 +104,7 @@ pub use clipboard::{ClipFormula, ClipSlot, FeatureClip, PasteReport, copy_select
 pub use combine::combine_runs;
 pub use combine::{extrude_tool_bounds, extrude_touched_bodies, revolve_axis_geometry};
 pub use compute::MAX_COORD_MM;
+pub use cosmetic_thread::{CosmeticThread, cosmetic_threads};
 pub use dimensions::{
     MAX_DECIMALS, MAX_DIM_TEXT_CHARS, MAX_FIT_CHARS, MAX_HINT_MM, MAX_ROLE_CHARS, MAX_TOL_MM,
     resolve_drawing_dimensions, resolve_drawing_dimensions_keyed, resolve_drawing_dimensions_views,
@@ -140,7 +142,6 @@ pub use hole_build::{HoleAxis, hole_axes, hole_edge_at, hole_tools};
 pub use hole_profile::{
     HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile, profile_volume,
 };
-pub use hole_thread::{CosmeticThread, cosmetic_threads};
 pub use include::{included_pieces, sketch_curve_points};
 pub use isocurves::{
     FaceIso, FaceOutline, IsoError, IsoParams, IsoPiece, IsoUv, face_isocurves, face_outline,
