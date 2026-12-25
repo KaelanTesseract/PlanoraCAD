@@ -949,7 +949,7 @@ struct RowPlugin {
     hint: Option<String>,
 }
 
-/// Die Körperzeilen in der Reihenfolge des Entstehens ([`planora_feature::Document::body_key`]:
+/// Die Körperzeilen in der Reihenfolge des Entstehens ([`planora_feature::Document::body_birthplace`]:
 /// spätere Schritte ändern den Platz nicht, „Kombinieren“ steht am Platz des Zielkörpers): je
 /// sichtbarem Körper eine Zeile (nach einem zurückgesetzten Vereinigen also beide
 /// Eingangskörper), sonst eine Zeile für die Spitze. Ein Körper, der in einem Vereinigen
@@ -997,8 +997,16 @@ fn body_rows(state: &AppState, dark: bool) -> Vec<BodyRow> {
     // Ein sichtbarer Körper zählt in seinem Stand: Hinter ihm kann ein Schritt ruhen.
     lines.sort_by_cached_key(|(end, j)| {
         let shown = j.map_or(*end, |j| state.bodies[j].source);
-        let born = doc.body_key(shown);
-        (born.feature, born.index, *j)
+        let born = doc.body_birthplace(shown);
+        // Ohne Ergebnis und mit „Automatisch“ ist der Körper offen: hinter den, an dem der Schritt
+        // liegt.
+        let stuck = doc
+            .feature(born.feature)
+            .is_some_and(|f| f.kind.combines_bodies() && doc.body(born).is_none());
+        match root(born).filter(|_| stuck) {
+            Some(first) => (first, 0, Some(born.feature), *j),
+            None => (born.feature, born.index, None, *j),
+        }
     });
     let mut rows = Vec::new();
     for (end, visible) in lines {

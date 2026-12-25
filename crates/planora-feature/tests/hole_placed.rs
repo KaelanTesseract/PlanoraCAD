@@ -536,6 +536,54 @@ fn a_changed_copy_keeps_its_own_chain() {
     }
 }
 
+/// Bohrung über eine Skizze oder eine Ebene auf einer Kopie: Auch dieser Weg führt nur zum eigenen
+/// Körper des Kopierschritts.
+#[test]
+fn a_sketch_on_a_copy_leads_to_its_own_body() {
+    for over_plane in [false, true] {
+        let mut d = Document::new();
+        let a = block(&mut d, DVec3::ZERO);
+        let b = block(&mut d, v(200.0, 0.0, 0.0));
+        let c = d.add_body_copy("Kopie", &[a, b]).unwrap();
+        let mine = body(c, 1);
+        let top = face(&d, mine, "Deckel");
+        let mut sketch = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+        let at = sketch.add_point(30.0, 30.0).unwrap();
+        let (mut own, mut plane) = (vec![b.feature, c], SketchPlane::OnFace(top.clone()));
+        if over_plane {
+            let def = planes::PlaneDef::Offset {
+                base: PlaneBase::Face(top),
+                distance: 0.0,
+                to: None,
+            };
+            let kind = FeatureKind::Plane(planes::PlaneFeature {
+                def,
+                offset: 0.0,
+                size: Default::default(),
+            });
+            let p = add(&mut d, "Ebene", kind);
+            own.push(p);
+            plane = SketchPlane::OnPlane(p);
+        }
+        let kind = FeatureKind::Sketch(SketchFeature {
+            sketch,
+            plane,
+            copies: vec![],
+            formulas: Default::default(),
+            text_formulas: Default::default(),
+        });
+        let sk = add(&mut d, "Skizze", kind);
+        let point = HolePoint::Free(DVec2::ZERO);
+        let mut h = spec(&d, mine, point, HoleExtent::Distance(10.0));
+        h.placement = HolePlacement::FromSketch(vec![(sk, at)]);
+        h.participants = Participants::Fixed(vec![mine]);
+        let last = drill_in(&mut d, h);
+        own.extend([sk, last.feature]);
+        assert_eq!(d.body_chain(last), own, "Ebene: {over_plane}");
+        assert_eq!(d.body_origin_chain(last), own, "Ebene: {over_plane}");
+    }
+}
+
 /// Der Name einer Bohrungsfläche ist an der Kopie derselbe.
 #[test]
 fn a_copied_face_keeps_the_name_of_the_hole() {

@@ -16,10 +16,12 @@ use planora_app::state::*;
 use planora_app::workspace::Workspace;
 use planora_app::{app, history_bar, icons, undo_labels};
 use planora_exchange::ExchangeMesh;
-use planora_feature::planes::PointRef;
+use planora_feature::planes::{PlaneBase, PointRef};
 use planora_feature::{
-    BlendArt, BodyMove, BodyRef, FaceRef, FeatureId, FeatureKind, FeatureStatus, Formulas, Motion,
-    NewPluginBody, NewRecipe, PluginBodyOp, SketchPlane, SnapRef, Space, UcsFeature,
+    BlendArt, BodyMove, BodyOp, BodyRef, ExtrudeOptions, FaceRef, FeatureId, FeatureKind,
+    FeatureStatus, Formulas, HoleExtent, HoleFeature, HolePlacement, HolePoint, HoleShape, HoleTap,
+    Motion, NewPluginBody, NewRecipe, Participants, PluginBodyOp, ProfileSel, SketchPlane, SnapRef,
+    Space, StandardPlane, UcsFeature,
 };
 use planora_i18n::tr;
 use planora_kernel::boolean::BoolOp;
@@ -1129,6 +1131,112 @@ fn a_changed_body_keeps_its_row() {
     s.document.set_suppressed(scaled, true).unwrap();
     s.refresh();
     assert_eq!(row_names(s), want, "Maßstab unterdrückt");
+}
+
+/// Bohrung Ø 4 in die Oberseite des Körpers `r`, `at` neben ihrer Ecke.
+fn drill(s: &mut AppState, r: BodyRef, at: f64, participants: Participants) -> FeatureId {
+    let solid = s.document.body(r).unwrap();
+    let up = |f| planora_sketch::plane_of_face(solid, f).is_some_and(|p| p.z.z > 0.999);
+    let ids: Vec<_> = solid.faces.iter().map(|(id, _)| id).collect();
+    let top = ids.into_iter().find(|f| up(*f)).unwrap();
+    let top = FaceRef::from_face(solid, top, &Tolerance::default()).unwrap();
+    let kind = FeatureKind::Hole(Box::new(HoleFeature {
+        placement: HolePlacement::AtPoint {
+            plane: PlaneBase::Face(top),
+            point: HolePoint::Free(DVec2::splat(at)),
+            edges: Vec::new(),
+        },
+        shape: HoleShape::Simple,
+        tap: HoleTap::None,
+        diameter: 4.0,
+        tip_angle: None,
+        extent: HoleExtent::Distance(5.0),
+        flip: false,
+        participants,
+    }));
+    let id = s.document.add_feature("Bohrung", kind).unwrap();
+    s.refresh();
+    id
+}
+
+fn tips(s: &AppState) -> Vec<FeatureId> {
+    body_row_facts(s).into_iter().map(|r| r.tip).collect()
+}
+
+/// H3: Ohne Ergebnis (Grundkörper unterdrückt) bleibt die Zeile, wo der Körper stand, auch mit
+/// einem Schritt dahinter.
+#[test]
+fn a_body_without_a_result_keeps_its_row() {
+    for then_move in [false, true] {
+        let mut w = two_boxes();
+        let s = st(&mut w);
+        let [a, b] = [0, 1].map(|j| s.bodies[j].source);
+        let mut last = drill(s, a, 5.0, Participants::Fixed(vec![a]));
+        if then_move {
+            last = move_bodies(s, vec![body(last, 0)]);
+        }
+        assert_eq!(tips(s), [last, b.feature]);
+        s.document.set_suppressed(a.feature, true).unwrap();
+        s.refresh();
+        assert!(s.document.body(body(last, 0)).is_none());
+        assert_eq!(tips(s), [last, b.feature], "Verschieben: {then_move}");
+        s.document.set_suppressed(a.feature, false).unwrap();
+        s.refresh();
+        assert_eq!(tips(s), [last, b.feature]);
+    }
+}
+
+/// Mit „Automatisch“ weiß ohne Rechnung niemand, welche Körper der Schritt ändert: Seine Zeile
+/// steht hinter dem Körper, an dem er liegt.
+#[test]
+fn a_failed_automatic_step_stays_beside_its_body() {
+    for outside in [false, true] {
+        let mut w = two_boxes();
+        let s = st(&mut w);
+        let [a, b] = [0, 1].map(|j| s.bodies[j].source);
+        let at = if outside { 500.0 } else { 5.0 };
+        let hole = drill(s, a, at, Participants::Auto);
+        if !outside {
+            s.document.set_suppressed(a.feature, true).unwrap();
+            s.refresh();
+        }
+        assert!(s.document.body(body(hole, 0)).is_none());
+        assert_eq!(tips(s), [a.feature, hole, b.feature], "daneben: {outside}");
+    }
+}
+
+/// Abgetrennte Stücke stehen in der Reihenfolge ihrer Nummern.
+#[test]
+fn split_pieces_are_listed_in_order() {
+    let mut w = Workspace::new(None, Config::default());
+    let s = st(&mut w);
+    let a = s.create_box(DVec3::new(40.0, 10.0, 10.0)).unwrap();
+    let plane = SketchPlane::Standard(StandardPlane::XY);
+    let sketch = s.add_sketch(plane).unwrap();
+    s.open_sketch(sketch).unwrap();
+    let (_, sk) = s.session_sketch_mut().unwrap();
+    for (from, to) in [(10.0, 12.0), (20.0, 23.0)] {
+        sk.add_rectangle(DVec2::new(from, -5.0), DVec2::new(to, 15.0))
+            .unwrap();
+    }
+    let profiles = ProfileSel::Refs(sk.profiles().refs);
+    s.close_sketch();
+    let kind = FeatureKind::Extrude {
+        sketch,
+        profiles,
+        height: 10.0,
+        taper: 0.0,
+        options: Some(Box::new(ExtrudeOptions {
+            op: BodyOp::Cut,
+            participants: Participants::Fixed(vec![body(a, 0)]),
+            ..ExtrudeOptions::default()
+        })),
+    };
+    s.document.add_feature("Ausschneiden", kind).unwrap();
+    s.refresh();
+    let rows = body_row_facts(s);
+    let order: Vec<_> = rows.iter().map(|r| r.index).collect();
+    assert_eq!(order, [Some(0), Some(1), Some(2)], "{rows:?}");
 }
 
 /// H3: Das Ergebnis von „Kombinieren“ steht am Platz des Zielkörpers, nicht an dem des Werkzeugs.

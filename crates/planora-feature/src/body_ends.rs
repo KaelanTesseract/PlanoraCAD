@@ -217,6 +217,65 @@ impl Document {
         steps.into_iter().filter(|id| !only_own(id)).collect()
     }
 
+    /// Nimmt die Kopierschritte aus `steps`, von denen `kind` nur Flächen nennt, und liefert die
+    /// Kopien mit diesen Flächen.
+    fn take_copies(&self, kind: &FeatureKind, steps: &mut Vec<FeatureId>) -> Vec<BodyRef> {
+        let copies = |id: FeatureId| match self.feature(id).map(|f| &f.kind) {
+            Some(FeatureKind::CopyBodies(c)) => c.items.len(),
+            _ => 0,
+        };
+        if steps.iter().all(|id| copies(*id) == 0) {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
+        let mut lost = HashSet::new();
+        for_each_face_ref(&mut kind.clone(), &mut |r| {
+            let (tag, feature) = (r.tag(), FeatureId(r.origin));
+            let mut all = (0..copies(feature)).map(|index| BodyRef { feature, index });
+            let here = |s: &Solid| s.faces.iter().any(|(_, f)| f.tag.as_ref() == Some(&tag));
+            match all.find(|b| self.body(*b).is_some_and(here)) {
+                Some(b) => found.push(b),
+                None => {
+                    lost.insert(feature);
+                }
+            }
+        });
+        found.retain(|b| !lost.contains(&b.feature));
+        steps.retain(|id| !found.iter().any(|b| b.feature == *id));
+        found
+    }
+
+    /// Wo der Körper `r` entstanden ist, für eine feste Reihenfolge: Schritt und Platz darin.
+    /// Folgt [`Document::body_key`]; ein abgetrenntes Stück zählt nach seinem Platz, nicht nach
+    /// seiner Kennung. Hat ein Schritt kein Ergebnis (Grundkörper unterdrückt), führt seine feste
+    /// Körperliste weiter, bei „Automatisch“ endet der Weg an ihm.
+    pub fn body_birthplace(&self, mut r: BodyRef) -> BodyRef {
+        for _ in 0..self.features().len() {
+            let key = self.body_key(r);
+            r = BodyRef {
+                feature: FeatureId(key.feature),
+                index: key.index as usize,
+            };
+            let Some(f) = self.feature(r.feature) else {
+                break;
+            };
+            if let Some(res) = &f.result {
+                if let Some(n) = res.piece_keys.iter().position(|k| *k == key) {
+                    r.index = res.participants.len() + n;
+                }
+                break;
+            }
+            if !f.kind.combines_bodies() {
+                break;
+            }
+            match self.consumed_by(r.feature).get(r.index) {
+                Some(b) => r = *b,
+                None => break,
+            }
+        }
+        r
+    }
+
     /// `placement`: auch Schritte, die nur die Lage bestimmen.
     fn chain_of(&self, r: BodyRef, placement: bool) -> Vec<FeatureId> {
         let Some(end) = self.index_of(r.feature) else {
@@ -273,6 +332,10 @@ impl Document {
                     // nennen sie den Kopierschritt mit allen seinen Körpern.
                     let mut steps = kind.dependencies();
                     steps.retain(|d| !by_body(d));
+                    // Eine Skizze oder Ebene auf einer Kopie braucht nur diese Kopie.
+                    if !produces_body(kind) {
+                        bodies.extend(self.take_copies(kind, &mut steps));
+                    }
                     whole.extend(self.placement_steps(kind, steps, &used));
                     whole.extend(weak_before(kind, idx, &pos));
                     bodies.extend(used);
