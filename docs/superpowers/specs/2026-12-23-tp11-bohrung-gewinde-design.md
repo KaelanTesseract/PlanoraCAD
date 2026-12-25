@@ -123,6 +123,9 @@ hier eingearbeitet. Was danach noch ungemessen ist, steht als „nicht gemessen�
   und M20 (6H, 6g, 4g6g) traf Fusion am Bolzen auf höchstens 0,003 mm und innen auf höchstens
   0,006 mm; einzige Ausnahme war der Kern von M20 (0,013 mm). Die Reste sind Rundungen der Norm, eine
   kleine Tabelle der Toleranzwerte je Steigung räumt sie aus.
+  Stichprobe am 25.12.2026 (M3, M8, M10, M12, M16, M20): D1 und D2/d2 des Grundprofils werden wie in der Norm auf
+  0,001 mm gerundet, erst danach kommen Abmaß und halbe Toleranz dazu (M10 6H 8,526; M12 6H 10,2735; M20 6H 17,519).
+  So trifft die Rechnung Fusion an Kern innen und Flanke auf 0,0001 mm.
 - B: FreeCADs Tabelle (LGPL-2.1+). Enthält sichtbare Fehler und bringt fremde Lizenz ins Repo.
 - C: Aus Fusion auslesen. Ausgeschlossen (Autodesk-Material).
 
