@@ -18,6 +18,8 @@ mod access_dialog;
 mod access_layers;
 #[path = "addins_window.rs"]
 mod addins_window;
+#[path = "align_dialog.rs"]
+mod align_dialog;
 #[path = "analysis_undo.rs"]
 mod analysis_undo;
 #[path = "app_perf_timing.rs"]
@@ -54,6 +56,8 @@ mod blend_marks;
 mod blend_state;
 #[path = "blend_ui.rs"]
 mod blend_ui;
+#[path = "body_commands.rs"]
+mod body_commands;
 #[path = "body_extent.rs"]
 mod body_extent;
 #[path = "boolean_state.rs"]
@@ -160,6 +164,8 @@ mod drawing_ui;
 mod drawing_units;
 #[path = "drawings_english.rs"]
 mod drawings_english;
+#[path = "elliptic.rs"]
+mod elliptic;
 #[path = "exchange_infra.rs"]
 mod exchange_infra;
 #[path = "exit_during_build.rs"]
@@ -248,6 +254,8 @@ mod history_bar_actions;
 mod history_bar_ui;
 #[path = "history_perf.rs"]
 mod history_perf;
+#[path = "hole_and_moves.rs"]
+mod hole_and_moves;
 #[path = "hole_command.rs"]
 mod hole_command;
 #[path = "hole_dialog.rs"]
@@ -256,6 +264,8 @@ mod hole_dialog;
 mod hole_pick;
 #[path = "hole_state.rs"]
 mod hole_state;
+#[path = "hole_with_steps.rs"]
+mod hole_with_steps;
 #[path = "icons.rs"]
 mod icons;
 #[path = "import_dialog.rs"]
@@ -264,6 +274,8 @@ mod import_dialog;
 mod insert_canvas;
 #[path = "insert_dxf.rs"]
 mod insert_dxf;
+#[path = "insert_place.rs"]
+mod insert_place;
 #[path = "insert_svg.rs"]
 mod insert_svg;
 #[path = "install_mode.rs"]
@@ -344,6 +356,14 @@ mod min_radius_dialog;
 mod min_radius_view;
 #[path = "modelling_english.rs"]
 mod modelling_english;
+#[path = "move_dialog.rs"]
+mod move_dialog;
+#[path = "move_edit.rs"]
+mod move_edit;
+#[path = "move_triad.rs"]
+mod move_triad;
+#[path = "move_window_use.rs"]
+mod move_window_use;
 #[path = "named_views_ui.rs"]
 mod named_views_ui;
 #[path = "nav_bar.rs"]
@@ -488,6 +508,10 @@ mod rotate_grip_angle;
 mod running_command;
 #[path = "save_step.rs"]
 mod save_step;
+#[path = "scale_dialog.rs"]
+mod scale_dialog;
+#[path = "scale_step.rs"]
+mod scale_step;
 #[path = "sdk_gleich.rs"]
 mod sdk_gleich;
 #[path = "section_analysis_view.rs"]
@@ -814,6 +838,8 @@ mod visibility;
 mod visual_style;
 #[path = "wide_dialogs.rs"]
 mod wide_dialogs;
+#[path = "window_pairs.rs"]
+mod window_pairs;
 #[path = "window_select.rs"]
 mod window_select;
 #[path = "window_select_ortho.rs"]

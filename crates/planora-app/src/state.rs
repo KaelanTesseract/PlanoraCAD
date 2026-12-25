@@ -492,6 +492,9 @@ pub struct AppState {
     pub pending_delete: Option<crate::browser::DeletePlan>,
     /// Offenes Fenster „Umbenennen“: Feature und Entwurf des Namens.
     pub rename_draft: Option<(FeatureId, String)>,
+    /// Gilt `rename_draft` einem kopierten Körper (TP 9), dieser: Seinen Namen trägt nicht der
+    /// Schritt, der mehrere Kopien haben kann.
+    pub rename_copy: Option<BodyRef>,
     /// Offenes Fenster „Umbenennen“ einer Skizzengruppe (Skizzen 11b): Gruppe und Entwurf.
     pub group_rename_draft: Option<(planora_feature::SketchGroupId, String)>,
     /// Offene Rückfrage „Zeichnung oder Ansicht löschen“ aus dem Abschnitt „Zeichnungen“.
@@ -506,6 +509,9 @@ pub struct AppState {
     /// Vorübergehender Markersprung beim Bearbeiten eines Schritts (Spec §4.10, wie Fusion):
     /// gesetzt von [`AppState::begin_edit_marker`], beendet von [`AppState::end_edit_marker`].
     pub edit_marker: Option<EditMarker>,
+    /// Ein Befehl hat eine Bearbeitung beendet ([`AppState::leave_edit`]); der Tab schließt noch
+    /// ihre Fenster.
+    pub(crate) edit_left: bool,
     /// Bild des Dokuments vor dem Öffnen der Bearbeitung (echter Marker `m0`) und Bild gleich
     /// nach dem Sprung (Marker `m0`, mit allem, was das Nachrechnen der übersprungenen Schritte
     /// in die Definitionen zurückschreibt). Gleicht das Dokument beim Ende noch dem zweiten,
@@ -516,6 +522,9 @@ pub struct AppState {
     /// Von Plug-ins hervorgehobene Körper (`model.highlight`, Ersteller-Kennungen, sortiert):
     /// ihre Flächen gehen als Markierung in die Szene ([`AppState::plugin_marks`]).
     pub plugin_highlight: Vec<FeatureId>,
+    /// Mit „Kopieren“ gemerkte Körper ([`AppState::copy_bodies`]). Die Kennung folgt dem Körper
+    /// durch spätere Schritte; kein Teil des Dokuments.
+    pub(crate) body_clipboard: Vec<planora_drawing::BodyKey>,
     /// Besitzer der Plug-in-Körper des Dokuments: läuft das Plug-in, welches Symbol hat es (vom
     /// Arbeitsbereich je Bild aufgefrischt, [`crate::plugin_look::refresh_owners`]). Ohne Eintrag
     /// gilt ein Besitzer als nicht laufend.
@@ -537,6 +546,25 @@ pub struct AppState {
     /// Fangpunkte unter dem Zeiger und Vorschau des Fensters „Benutzerkoordinatensystem (BKS)“
     /// (TP 7 E3); gilt nur zusammen mit `plane_pick`.
     pub snap_pick: Option<crate::snap_pick::SnapPick>,
+    /// Offenes Fenster „Verschieben/Kopieren“ (TP 9). Nie gleichzeitig mit einem Fenster der
+    /// Konstruktionsgeometrie: Alle wählen in der Ansicht.
+    pub move_dialog: Option<crate::move_dialog::MoveDialog>,
+    /// Wunsch aus dem Rechtsklickmenü eines Körpers, „Verschieben/Kopieren“ mit der Auswahl zu
+    /// öffnen; der Arbeitsbereich setzt ihn im selben Bild um.
+    pub move_request: bool,
+    /// Typ und Richtung des letzten Aufrufs von „Verschieben/Kopieren“.
+    pub move_memory: crate::move_dialog::MoveMemory,
+    /// Vorschau von „Verschieben/Kopieren“: Körper, die nur beim Zeichnen woanders stehen.
+    pub move_preview: Option<crate::move_dialog::MovePreview>,
+    /// Offenes Fenster „Ausrichten“ (TP 9); nie gleichzeitig mit „Verschieben/Kopieren“.
+    pub align_dialog: Option<crate::align_dialog::AlignDialog>,
+    /// Wunsch aus dem Rechtsklickmenü eines Körpers, „Ausrichten“ zu öffnen (wie `move_request`).
+    pub align_request: bool,
+    /// Offenes Fenster „Maßstab“ (TP 9); nie gleichzeitig mit den beiden davor.
+    pub scale_dialog: Option<crate::scale_dialog::ScaleDialog>,
+    /// Wunsch aus dem Rechtsklickmenü eines Körpers, „Maßstab“ mit der Auswahl zu öffnen (wie
+    /// `move_request`).
+    pub scale_request: bool,
     /// Zuletzt berechnete Fangpunkte ([`crate::snap_pick`]).
     pub(crate) snap_cache: crate::snap_pick::SnapCache,
     /// `plane_pick` stammt vom Fenster „Extrudieren“ (Start-, Zielobjekt, Flächen oder Kurven als
@@ -1758,20 +1786,31 @@ impl AppState {
             model_pick: None,
             pending_delete: None,
             rename_draft: None,
+            rename_copy: None,
             group_rename_draft: None,
             pending_delete_drawing: None,
             rename_drawing_draft: None,
             edit_request: None,
             plugin_edit_requests: Vec::new(),
             edit_marker: None,
+            edit_left: false,
             edit_before: None,
             marked_edges: Vec::new(),
             plugin_highlight: Vec::new(),
+            body_clipboard: Vec::new(),
             plugin_owners: BTreeMap::new(),
             plugin_body_folders_closed: BTreeSet::new(),
             edge_picking: false,
             chain_marking: true,
             plane_pick: None,
+            move_dialog: None,
+            move_request: false,
+            align_dialog: None,
+            align_request: false,
+            scale_dialog: None,
+            scale_request: false,
+            move_memory: crate::move_dialog::MoveMemory::default(),
+            move_preview: None,
             construct_editing: None,
             snap_pick: None,
             snap_cache: Default::default(),
@@ -2893,7 +2932,7 @@ impl AppState {
         // Ein zweites Öffnen zählt als unverändert nur, solange seit dem Sprung nichts geschah.
         let untouched = self.edit_untouched();
         self.edit_marker = Some(EditMarker { m0, step, rest });
-        self.jump_marker(self.edit_position(step, idx));
+        self.jump_to_edited(step, idx);
         let jumped = untouched.then(|| self.snapshot());
         if let Some((_, j)) = self.edit_before.as_mut() {
             *j = jumped;
@@ -2901,13 +2940,14 @@ impl AppState {
         Ok(())
     }
 
-    /// Wo der Marker beim Bearbeiten von `step` (Platz `idx`) steht: hinter dem Schritt, bei der
-    /// Schale, bei geänderten Flächen, beim Kombinieren und Teilen davor. Die gewählten Flächen
-    /// und Körper sind im Ergebnis weg oder woanders; nur davor sind sie zu sehen und zu wählen
-    /// (wie Fusion).
+    /// Wo der Marker beim Bearbeiten von `step` (Platz `idx`) steht: hinter dem Schritt, bei
+    /// „Verschieben“, „Maßstab“, der Schale, bei geänderten Flächen, beim Kombinieren und Teilen
+    /// davor. „Verschieben“ und „Maßstab“ zeigen wie in Fusion die Körper davor und ihre Vorschau.
+    /// Die gewählten Flächen und Körper der übrigen sind im Ergebnis weg oder woanders; nur davor
+    /// sind sie zu sehen und zu wählen (wie Fusion).
     fn edit_position(&self, step: FeatureId, idx: usize) -> usize {
         let kind = self.document.feature(step).map(|f| &f.kind);
-        if matches!(
+        let face_step = matches!(
             kind,
             Some(
                 FeatureKind::Shell(_)
@@ -2919,7 +2959,8 @@ impl AppState {
                     | FeatureKind::SplitFace(_)
                     | FeatureKind::SilhouetteSplit(_)
             )
-        ) {
+        );
+        if face_step || self.is_body_step(step) {
             idx
         } else {
             idx + 1
@@ -2991,7 +3032,7 @@ impl AppState {
             Some(e) => {
                 self.edit_marker = Some(e);
                 if let Some(idx) = self.document.index_of(e.step) {
-                    self.jump_marker(self.edit_position(e.step, idx));
+                    self.jump_to_edited(e.step, idx);
                 }
             }
         }
@@ -3004,6 +3045,69 @@ impl AppState {
     pub(crate) fn open_marker_group(&mut self) {
         let inside = crate::history_bar::initial_expanded(&self.document);
         self.timeline_expanded.extend(inside);
+    }
+
+    /// Setzt den Marker für das Bearbeiten von `step` an `idx` ([`AppState::edit_position`]), immer
+    /// zuerst hinter den Schritt: Vorher berechnet folgt er noch neu verteilten Körpern.
+    fn jump_to_edited(&mut self, step: FeatureId, idx: usize) {
+        self.jump_marker(idx + 1);
+        self.jump_marker(self.edit_position(step, idx));
+    }
+
+    /// Ist `id` ein Schritt „Verschieben“ (alt oder neu) oder „Maßstab“?
+    pub fn is_body_step(&self, id: FeatureId) -> bool {
+        self.document.feature(id).is_some_and(|f| {
+            matches!(
+                f.kind,
+                FeatureKind::Move { .. } | FeatureKind::MoveBodies(_) | FeatureKind::ScaleBodies(_)
+            )
+        })
+    }
+
+    /// Ändert den Schritt `id` auf `new` ([`Document::edit_body_step`]). Der Marker steht
+    /// danach hinter dem Schritt. Lässt er sich nicht berechnen, bleibt das Dokument unverändert.
+    pub(crate) fn update_body_step(
+        &mut self,
+        id: FeatureId,
+        new: planora_feature::BodyStep,
+        formulas: Formulas,
+        repicked: &[BodyRef],
+    ) -> Result<(), String> {
+        let before = self.document.snapshot();
+        let result = self.try_update_body_step(id, new, formulas, repicked);
+        if result.is_err() {
+            let _ = self.document.restore(before);
+        }
+        self.refresh_with(None, false);
+        match result {
+            Ok(()) => {
+                self.message = None;
+                Ok(())
+            }
+            Err(e) => self.fail(tr!("edit-rejected", error = e)),
+        }
+    }
+
+    fn try_update_body_step(
+        &mut self,
+        id: FeatureId,
+        new: planora_feature::BodyStep,
+        formulas: Formulas,
+        repicked: &[BodyRef],
+    ) -> Result<(), String> {
+        let doc = &mut self.document;
+        doc.edit_body_step(id, new, formulas, repicked)
+            .map_err(|e| e.to_string())?;
+        // Der Schritt liegt beim Bearbeiten hinter dem Marker: erst danach ist er berechnet.
+        if let Some(idx) = doc.index_of(id)
+            && doc.marker() <= idx
+        {
+            doc.set_marker(idx + 1).map_err(|e| e.to_string())?;
+        }
+        match doc.feature(id).map(|f| &f.status) {
+            Some(FeatureStatus::Error(e) | FeatureStatus::Skipped(e)) => Err(e.clone()),
+            _ => Ok(()),
+        }
     }
 
     /// Setzt den Marker auf `n` (sofern er nicht schon dort steht) und leitet die Körper neu ab.
@@ -3106,15 +3210,15 @@ impl AppState {
             .selected_body
             .and_then(|i| self.bodies.get(i))
             .map(|b| b.source);
-        let old_inputs: Vec<(BodyRef, BodyRef)> = self
-            .document
-            .features()
-            .iter()
-            .flat_map(|f| results_of(f.id, &f.kind))
-            .collect();
+        let old_inputs = carried_bodies(&self.document);
         let visibility_before = self.document.visibility().clone();
         let groups_before = self.document.sketch_groups().clone();
         let kind = self.document.restore(s).map_err(|e| e.to_string())?;
+        // Die Kennung eines Körpers, den es nicht mehr gibt, kann neu vergeben werden: Er fällt
+        // aus der Zwischenablage, sonst fügte Strg+V später einen anderen ein.
+        let doc = &self.document;
+        self.body_clipboard
+            .retain(|k| doc.feature(FeatureId(k.feature)).is_some());
         // Eine Bearbeitung endet ohne Rückkehr: Es gilt der Marker des zurückgeholten Bilds
         // (Ruling F1).
         self.edit_marker = None;
@@ -3129,6 +3233,7 @@ impl AppState {
         self.marked_edges.clear();
         self.edge_picking = false;
         self.plane_pick = None;
+        self.move_preview = None;
         self.pending_pick = None;
         self.calibrate = None;
         self.drag_move = None;
@@ -3206,25 +3311,20 @@ impl AppState {
             .map(|v| v.body)
             .chain(self.document.visible_meshes().iter().map(|v| v.body))
             .collect();
+        let new_inputs = carried_bodies(&self.document);
         let mut r = from;
         // Jeder Schritt führt zu einem anderen Feature; mehr Schritte als Features gibt es nicht.
         for _ in 0..=self.document.features().len() + old_inputs.len() {
             if visible.contains(&r) {
                 break;
             }
-            let forward = self
-                .document
-                .features()
-                .iter()
-                .flat_map(|f| results_of(f.id, &f.kind))
-                .find(|(_, input)| *input == r);
-            if let Some((result, _)) = forward {
-                r = result;
+            if let Some((output, _)) = new_inputs.iter().find(|(_, input)| *input == r) {
+                r = *output;
                 continue;
             }
             let back = old_inputs
                 .iter()
-                .find(|(result, _)| *result == r)
+                .find(|(output, _)| *output == r)
                 .filter(|_| self.document.feature(r.feature).is_none());
             match back {
                 Some((_, input)) => r = *input,
@@ -3293,6 +3393,7 @@ impl AppState {
         kind: FeatureKind,
         formulas: Formulas,
     ) -> Result<FeatureId, String> {
+        self.leave_edit()?;
         let label = base_name.map_or_else(|| kind.label(), str::to_string);
         let name = self.next_name(&label);
         match self
@@ -3557,6 +3658,7 @@ impl AppState {
         kind: FeatureKind,
         formulas: Formulas,
     ) -> Result<FeatureId, String> {
+        self.leave_edit()?;
         // Steht der Marker vor dem Ende, hängt das Einfügen spätere Verbraucher auf den neuen
         // Schritt um (Spec §4.3). Löschen wäre dann keine Umkehr mehr: Es nähme die umgehängten
         // Verbraucher als Abhängige mit. Bei einem Fehlschlag kommt darum das Bild von vorher
@@ -3645,6 +3747,9 @@ impl AppState {
         if self.is_mesh(index) {
             return self.move_mesh_body(r, delta);
         }
+        let Some(r) = self.leave_edit_with(&[r])?.pop() else {
+            return self.fail(tr!("state-body-invisible"));
+        };
         // Beim Übernehmen des Entwurfs kann sich die Körperliste ändern (etwa wenn eine
         // Extrusion der Skizze danach fehlschlägt): den Körper über seinen Verweis neu suchen.
         self.try_close_sketch()?;
@@ -3786,7 +3891,27 @@ impl AppState {
 
     /// Benennt ein Feature um (leere Namen sind ungültig) und aktualisiert die Körpernamen.
     pub fn rename_feature(&mut self, id: FeatureId, name: &str) -> Result<(), String> {
-        match self.document.rename(id, name) {
+        let renamed = self.document.rename(id, name);
+        self.show_new_names(renamed)
+    }
+
+    /// Benennt den Körper `index` um: eine Kopie selbst, sonst das Feature, das den Namen trägt.
+    pub fn rename_body(&mut self, index: usize, name: &str) -> Result<(), String> {
+        let Some(r) = self.bodies.get(index).map(|b| b.source) else {
+            return self.fail(tr!("state-body-not-found"));
+        };
+        self.rename_body_ref(r, name)
+    }
+
+    /// Wie [`AppState::rename_body`] für einen Körper, der nicht sichtbar sein muss.
+    pub fn rename_body_ref(&mut self, r: BodyRef, name: &str) -> Result<(), String> {
+        let renamed = self.document.rename_body(r, name);
+        self.show_new_names(renamed)
+    }
+
+    /// Nach einem Umbenennen: die Körpernamen nachziehen oder den Fehler melden.
+    fn show_new_names(&mut self, renamed: Result<(), FeatureError>) -> Result<(), String> {
+        match renamed {
             Ok(()) => {
                 for i in 0..self.bodies.len() {
                     if let Some(n) = self.document.body_display_name(self.bodies[i].source) {
@@ -3876,7 +4001,8 @@ impl AppState {
     /// Löscht das Feature, das den Körper erzeugt hat, samt seiner Verschiebungen. Bauen
     /// andere Features darauf auf, bleibt alles unverändert und die Meldung nennt sie (in der
     /// Oberfläche läuft Löschen über den Feature-Baum mit Rückfrage). Eine offene Skizze wird
-    /// vorher beendet.
+    /// vorher beendet. Eine von mehreren Kopien eines Schritts wird nur entfernt
+    /// ([`crate::body_delete`]).
     pub fn delete_body(&mut self, index: usize) -> Result<(), String> {
         let Some(r) = self.bodies.get(index).map(|b| b.source) else {
             return self.fail(tr!("state-body-not-found"));
@@ -3886,10 +4012,22 @@ impl AppState {
         let Some(id) = self.body_index(r).and_then(|i| self.naming_feature(i)) else {
             return self.fail(tr!("state-body-not-found"));
         };
-        let only_moves = self.document.dependents(id).iter().all(|d| {
-            self.document
-                .feature(*d)
-                .is_some_and(|f| matches!(f.kind, FeatureKind::Move { .. }))
+        if !crate::body_delete::split(self, &[r]).remove.is_empty() {
+            return self.remove_body_refs(&[r]);
+        }
+        let doc = &self.document;
+        let only_moves = doc.dependents(id).iter().all(|d| {
+            doc.feature(*d).is_some_and(|f| match &f.kind {
+                FeatureKind::Move { .. } => true,
+                // Bewegt der Schritt noch andere Körper, baut mehr als dieser darauf auf.
+                FeatureKind::MoveBodies(m) => {
+                    m.bodies.iter().all(|b| doc.naming_origin(*b).feature == id)
+                }
+                FeatureKind::ScaleBodies(s) => {
+                    s.bodies.iter().all(|b| doc.naming_origin(*b).feature == id)
+                }
+                _ => false,
+            })
         });
         if only_moves {
             self.delete_feature_with_dependents(id).map(|_| ())
@@ -4453,10 +4591,35 @@ impl AppState {
         viewport: Vec2,
         filter: PickFilter,
     ) -> Option<Pick> {
+        self.pick_placed_in(cam, cursor, viewport, filter)
+            .map(|(pick, _)| pick)
+    }
+
+    /// Wie [`AppState::pick_with_in`]; dazu, ob der Körper des Treffers an seiner Stelle in der
+    /// Vorschau getroffen ist ([`AppState::placed_pick`]).
+    pub(crate) fn pick_placed_in(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+        filter: PickFilter,
+    ) -> Option<(Pick, bool)> {
+        self.pick_within(cam, cursor, viewport, filter, PICK_EDGE_PX)
+    }
+
+    /// Wie [`AppState::pick_placed_in`] mit der Fangweite `edge_px` für Kanten.
+    pub(crate) fn pick_within(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+        filter: PickFilter,
+        edge_px: f32,
+    ) -> Option<(Pick, bool)> {
         if viewport.x < 1.0 || viewport.y < 1.0 {
             return None;
         }
-        let nearest_face = self.nearest_face_hit(cam, cursor, viewport);
+        let nearest_face = self.nearest_face_placed(cam, cursor, viewport);
         // Slice und Querschnitt: weggeschnittene Kanten(-teile) und Ecken zählen nicht und
         // verdrängen keine sichtbaren (die Flächen schon in `nearest_face_hit`).
         let cuts = self.active_cuts_for(cam);
@@ -4466,7 +4629,7 @@ impl AppState {
             None
         };
         let plane_distance = nearest_plane.map(|(_, d)| d as f32);
-        let occluder = match (nearest_face.map(|(_, h)| h.distance), plane_distance) {
+        let occluder = match (nearest_face.map(|(_, _, h)| h.distance), plane_distance) {
             (Some(f), Some(p)) => Some(f.min(p)),
             (f, p) => f.or(p),
         };
@@ -4479,11 +4642,24 @@ impl AppState {
                 .enumerate()
                 .filter(|(j, _)| self.is_body_pickable(*j))
         };
+        // Kanten und Ecken eines Körpers in der Vorschau: mit der ebenso zurückbewegten Kamera
+        // gegen sein unbewegtes Netz.
+        let placed = self.placed_pick();
+        let at_place =
+            |j: usize, moved: bool| crate::move_triad::places(placed.as_ref(), j).contains(&moved);
+        let views: Vec<(bool, OrbitCamera, planora_render::Cuts)> =
+            std::iter::once((false, *cam, cuts))
+                .chain(
+                    placed
+                        .as_ref()
+                        .map(|p| (true, cam.moved(&p.back), cuts.moved(&p.back))),
+                )
+                .collect();
+        let in_front =
+            |t: f64| occluder.is_none_or(|o| self.axis_in_front(cam, t, f64::from(o), viewport));
         // Konstruktionspunkt (TP 7 E2): wie ein Eckpunkt nach Pixelabstand, noch vor den Ecken
         // und Kanten (ein Punkt auf einer Körperecke oder -kante bleibt wählbar, Handtest
         // 2026-12-21); was Fläche oder Ebene verdeckt, zählt nicht.
-        let in_front =
-            |t: f64| occluder.is_none_or(|o| self.axis_in_front(cam, t, f64::from(o), viewport));
         if filter.points {
             let points = self.point_markers().into_iter();
             let points = points.map(|(id, p, _)| (Pick::Point(id), p));
@@ -4498,22 +4674,39 @@ impl AppState {
                         .filter(|(_, t)| in_front(*t))
                 });
             if let Some((pick, _)) = hit {
-                return Some(pick);
+                return Some((pick, false));
             }
         }
         if filter.vertices {
-            let meshes: Vec<(usize, &Mesh, &planora_render::EdgeBoxes)> =
-                shown().map(|(j, b)| (j, &b.mesh, &*b.edge_boxes)).collect();
-            if let Some((body, edge, end)) = pick_vertex_boxed(
-                &meshes,
-                cam,
-                viewport,
-                cursor,
-                PICK_VERTEX_PX,
-                occluder,
-                cuts,
-            ) {
-                return Some(Pick::Vertex { body, edge, end });
+            let mut best: Option<(Pick, bool, f32)> = None;
+            for (moved, cam, cuts) in &views {
+                let meshes: Vec<(usize, &Mesh, &planora_render::EdgeBoxes)> = shown()
+                    .filter(|(j, _)| at_place(*j, *moved))
+                    .map(|(j, b)| (j, &b.mesh, &*b.edge_boxes))
+                    .collect();
+                let hit = pick_vertex_boxed(
+                    &meshes,
+                    cam,
+                    viewport,
+                    cursor,
+                    PICK_VERTEX_PX,
+                    occluder,
+                    *cuts,
+                );
+                let Some((body, edge, end)) = hit else {
+                    continue;
+                };
+                // Nur zwischen beiden Lagen zählt der Abstand noch einmal.
+                let away = self
+                    .edge_end(body, edge, end)
+                    .and_then(|p| cam.project(p.as_vec3(), viewport))
+                    .map_or(0.0, |s| s.distance(cursor));
+                if best.is_none_or(|(_, _, d)| away < d) {
+                    best = Some((Pick::Vertex { body, edge, end }, *moved, away));
+                }
+            }
+            if let Some((pick, moved, _)) = best {
+                return Some((pick, moved));
             }
         }
         // Dreibein (TP 7 E3): nach den Ecken, denn ein BKS sitzt meist genau auf einer und die
@@ -4529,30 +4722,33 @@ impl AppState {
                         .filter(|(_, t)| in_front(*t))
                 });
             if let Some((pick, _)) = hit {
-                return Some(pick);
+                return Some((pick, false));
             }
         }
-        let mut best_edge: Option<(usize, planora_render::EdgeHit)> = None;
+        let mut best_edge: Option<(usize, bool, planora_render::EdgeHit)> = None;
         for (body, b) in shown().filter(|_| filter.edges) {
-            if let Some(hit) = pick_edge_boxed(
-                &b.mesh,
-                &b.edge_boxes,
-                cam,
-                viewport,
-                cursor,
-                PICK_EDGE_PX,
-                occluder,
-                cuts,
-            ) && best_edge.is_none_or(|(_, h)| hit.pixel_distance < h.pixel_distance)
-            {
-                best_edge = Some((body, hit));
+            for (moved, cam, cuts) in &views {
+                if !at_place(body, *moved) {
+                    continue;
+                }
+                if let Some(hit) = pick_edge_boxed(
+                    &b.mesh,
+                    &b.edge_boxes,
+                    cam,
+                    viewport,
+                    cursor,
+                    edge_px,
+                    occluder,
+                    *cuts,
+                ) && best_edge.is_none_or(|(_, _, h)| hit.pixel_distance < h.pixel_distance)
+                {
+                    best_edge = Some((body, *moved, hit));
+                }
             }
         }
-        if let Some((body, hit)) = best_edge {
-            return Some(Pick::Edge(EdgeRef {
-                body,
-                edge: hit.edge,
-            }));
+        if let Some((body, moved, hit)) = best_edge {
+            let edge = hit.edge;
+            return Some((Pick::Edge(EdgeRef { body, edge }), moved));
         }
         // Skizzenpunkt, dann Skizzenkurve einer fertigen, sichtbaren Skizze (Skizzen 12); was ein
         // Körper verdeckt, zählt nicht.
@@ -4573,7 +4769,7 @@ impl AppState {
                 filter.sketch_points,
                 filter.sketch_curves,
             ) {
-                return Some(hit);
+                return Some((hit, false));
             }
         }
         // Konstruktionsachse (TP 5c), Kinderachse eines BKS (TP 7 E3): wie eine Kante nach
@@ -4582,18 +4778,24 @@ impl AppState {
             && let Some((pick, t)) = self.nearest_axis_hit(cam, cursor, viewport, filter.axes)
             && in_front(t)
         {
-            return Some(pick);
+            return Some((pick, false));
         }
         match (nearest_face, nearest_plane) {
-            (Some((_, f)), Some((pick, p))) if p < f.distance as f64 => Some(pick),
-            (None, Some((pick, _))) => Some(pick),
-            (face, _) => face.filter(|_| filter.faces).map(|(body, hit)| {
-                Pick::Face(FaceRef {
-                    body,
-                    face: hit.face,
-                })
+            (Some((_, _, f)), Some((pick, p))) if p < f.distance as f64 => Some((pick, false)),
+            (None, Some((pick, _))) => Some((pick, false)),
+            (face, _) => face.filter(|_| filter.faces).map(|(body, moved, hit)| {
+                let face = hit.face;
+                (Pick::Face(FaceRef { body, face }), moved)
             }),
         }
+    }
+
+    /// Lage des Anfangs bzw. Endes der Kante `edge` im Dokument.
+    fn edge_end(&self, body: usize, edge: Id<Edge>, end: bool) -> Option<DVec3> {
+        let solid = &self.bodies.get(body)?.solid;
+        let e = solid.edges.get(edge)?;
+        let v = if end { e.end } else { e.start };
+        Some(solid.vertices.get(v)?.point)
     }
 
     /// Die vorderste gezeichnete Konstruktionsebene oder Kinderebene eines BKS unter dem Zeiger
@@ -5351,6 +5553,23 @@ impl AppState {
         self.nearest_face_along(origin, dir, self.active_cuts_for(cam))
     }
 
+    /// Wie [`Self::nearest_face_hit`]; dazu, ob der Körper an seiner Stelle in der Vorschau
+    /// getroffen ist ([`AppState::placed_pick`]).
+    pub(crate) fn nearest_face_placed(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+    ) -> Option<(usize, bool, planora_render::FaceHit)> {
+        let ndc = Vec2::new(
+            2.0 * cursor.x / viewport.x - 1.0,
+            1.0 - 2.0 * cursor.y / viewport.y,
+        );
+        let (origin, dir) = cam.ray(ndc);
+        let shown = (0..self.bodies.len()).filter(|j| self.is_body_pickable(*j));
+        self.nearest_placed_in(origin, dir, self.active_cuts_for(cam), shown)
+    }
+
     /// Strahllänge bis zum ersten Körpertreffer des Strahls `origin` + t · `dir` (derselbe Treffer
     /// wie beim Anklicken von Flächen, auch bei Slice und Querschnitt: Was `cuts` wegschneidet,
     /// zählt nicht; ausgeblendete und gesperrte Körper fehlen). `None`, wenn der Strahl keinen
@@ -5400,27 +5619,53 @@ impl AppState {
         cuts: planora_render::Cuts,
         bodies: impl Iterator<Item = usize>,
     ) -> Option<(usize, planora_render::FaceHit)> {
+        self.nearest_placed_in(origin, dir, cuts, bodies)
+            .map(|(body, _, hit)| (body, hit))
+    }
+
+    /// Die vorderste Fläche der Körper `bodies` und ob ihr Körper dabei an seiner Stelle in der
+    /// Vorschau steht ([`AppState::placed_pick`]; sonst gelten alle, wo das Dokument sie hat).
+    fn nearest_placed_in(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        cuts: planora_render::Cuts,
+        bodies: impl Iterator<Item = usize>,
+    ) -> Option<(usize, bool, planora_render::FaceHit)> {
         // Slice und Querschnitt: Was sie wegschneiden, zählt nicht; der Strahl beginnt erst dort,
         // wo er ins Sichtbare kommt (knapp davor, so dass Flächen in den Ebenen zählen).
         let skip = cuts.ray_start(origin.as_dvec3(), dir.as_dvec3())?;
         let start = origin + dir * skip;
-        let mut nearest_face: Option<(usize, planora_render::FaceHit)> = None;
+        // Ein bewegter Körper: der zurückbewegte Strahl gegen sein unbewegtes Netz, die Länge
+        // bis zum Treffer ist dieselbe.
+        let placed = self.placed_pick();
+        let back = placed.as_ref().map_or((start, dir), |p| {
+            let from = p.back.transform_point3(start.as_dvec3());
+            let along = p.back.transform_vector3(dir.as_dvec3());
+            (to_vec3(from), to_vec3(along))
+        });
+        let mut nearest: Option<(usize, bool, planora_render::FaceHit)> = None;
         for body in bodies {
             let Some(b) = self.bodies.get(body) else {
                 continue;
             };
-            if let Some(mut hit) = pick_face_indexed(&b.mesh, &b.pick_index, start, dir) {
+            for &moved in crate::move_triad::places(placed.as_ref(), body) {
+                let (from, along) = if moved { back } else { (start, dir) };
+                let hit = pick_face_indexed(&b.mesh, &b.pick_index, from, along);
+                let Some(mut hit) = hit else {
+                    continue;
+                };
                 hit.distance += skip;
                 let at = (origin + dir * hit.distance).as_dvec3();
                 if cuts.cuts(at) {
                     continue;
                 }
-                if nearest_face.is_none_or(|(_, h)| hit.distance < h.distance) {
-                    nearest_face = Some((body, hit));
+                if nearest.is_none_or(|(_, _, h)| hit.distance < h.distance) {
+                    nearest = Some((body, moved, hit));
                 }
             }
         }
-        nearest_face
+        nearest
     }
 }
 
@@ -6082,6 +6327,7 @@ impl AppState {
     /// geschlossen; scheitert das oder ist die Vorauswahl gesperrt, kommt der Grund zurück (auch
     /// in `message`) und es gibt keinen Wahlmodus.
     pub fn start_create_sketch(&mut self) -> Result<Option<FeatureId>, String> {
+        self.leave_edit()?;
         self.try_close_sketch()?;
         self.message = None;
         let origin = self.selected_origin_plane();
@@ -9309,10 +9555,10 @@ pub(crate) fn status_message(status: Option<FeatureStatus>) -> String {
     }
 }
 
-/// Art eines Körpers aus dem Feature, das ihn erzeugt hat; Verschieben übernimmt die Art des
-/// verschobenen Körpers.
+/// Art eines Körpers aus dem Feature, das ihn erzeugt hat; Verschieben und Kopieren übernehmen
+/// die Art des Körpers.
 fn body_kind(doc: &Document, r: BodyRef) -> BodyKind {
-    match doc.feature(doc.naming_origin(r).feature).map(|f| &f.kind) {
+    match doc.feature(doc.shape_origin(r).feature).map(|f| &f.kind) {
         Some(FeatureKind::Box { .. }) => BodyKind::Box,
         Some(FeatureKind::Cylinder { .. }) => BodyKind::Cylinder,
         Some(FeatureKind::Sphere { .. }) => BodyKind::Sphere,
@@ -9402,32 +9648,38 @@ pub fn relink_pick_filter(family: &CopySource) -> PickFilter {
     }
 }
 
-/// Der Körper, den ein Feature fortführt (sein Ergebnis ist für den Nutzer „derselbe Körper“):
-/// Verschieben, Verrunden/Fase, bei Booleschen Operationen und Kombinieren das Ziel.
-/// Schale, Fläche versetzen, ersetzen und teilen, Körper teilen: jeder ihrer Körper. Platz im
-/// Ergebnis = Platz in der Liste.
-fn carried_bodies(kind: &FeatureKind) -> Vec<BodyRef> {
-    match kind {
-        FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![*body],
-        FeatureKind::Boolean { target, .. } => vec![*target],
-        FeatureKind::Shell(s) => s.bodies(),
-        FeatureKind::OffsetFaces(OffsetFacesSpec { picks, .. })
-        | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
-            picks.iter().map(|p| p.body).collect()
-        }
-        FeatureKind::Combine(s) => vec![s.target],
-        FeatureKind::SplitBody(s) => s.bodies.clone(),
-        FeatureKind::SplitFace(s) => s.faces.iter().map(|p| p.body).collect(),
-        FeatureKind::SilhouetteSplit(s) => vec![s.body],
-        _ => Vec::new(),
+/// Die Körper, die Schritte fortführen (Ergebnis, Eingang; für den Nutzer „derselbe Körper“):
+/// Verschieben und Maßstab, auch mehrerer Körper, Verrunden/Fase, bei Booleschen Operationen und
+/// Kombinieren das Ziel, bei Schale, Fläche versetzen, ersetzen und teilen und Körper teilen jeder
+/// ihrer Körper. Platz im Ergebnis = Platz in der Liste.
+fn carried_bodies(doc: &Document) -> Vec<(BodyRef, BodyRef)> {
+    let mut out = Vec::new();
+    for f in doc.features() {
+        let inputs: Vec<BodyRef> = match &f.kind {
+            FeatureKind::MoveBodies(m) => m.bodies.clone(),
+            FeatureKind::ScaleBodies(s) => s.bodies.clone(),
+            FeatureKind::Boolean { target, .. } => vec![*target],
+            FeatureKind::Shell(s) => s.bodies(),
+            FeatureKind::Hole(_) => doc.consumed_by(f.id),
+            FeatureKind::OffsetFaces(OffsetFacesSpec { picks, .. })
+            | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
+                picks.iter().map(|p| p.body).collect()
+            }
+            FeatureKind::Combine(s) => vec![s.target],
+            FeatureKind::SplitBody(s) => s.bodies.clone(),
+            FeatureKind::SplitFace(s) => s.faces.iter().map(|p| p.body).collect(),
+            FeatureKind::SilhouetteSplit(s) => vec![s.body],
+            kind => kind.carried_body(0).into_iter().collect(),
+        };
+        let feature = f.id;
+        out.extend(
+            inputs
+                .into_iter()
+                .enumerate()
+                .map(|(index, b)| (BodyRef { feature, index }, b)),
+        );
     }
-}
-
-/// Je fortgeführtem Körper des Features `id` sein Ergebnis und der Körper davor.
-fn results_of(id: FeatureId, kind: &FeatureKind) -> Vec<(BodyRef, BodyRef)> {
-    let result = |index| BodyRef { feature: id, index };
-    let inputs = carried_bodies(kind).into_iter().enumerate();
-    inputs.map(|(i, b)| (result(i), b)).collect()
+    out
 }
 
 /// Schreibt die Lage `t` in einen Netz-Körper (bei einem Plug-in-Netzkörper als Lage des
@@ -9648,6 +9900,7 @@ impl AppState {
         mesh: Arc<ExchangeMesh>,
         unit_scale: f64,
     ) -> Result<FeatureId, String> {
+        self.leave_edit()?;
         self.try_close_sketch()?;
         let trimmed = name.trim();
         let label = mesh_label();
@@ -9888,6 +10141,7 @@ impl AppState {
         &mut self,
         bodies: Vec<(String, Arc<StepShape>)>,
     ) -> Result<Vec<FeatureId>, String> {
+        self.leave_edit()?;
         self.try_close_sketch()?;
         if bodies.is_empty() {
             return Ok(Vec::new());

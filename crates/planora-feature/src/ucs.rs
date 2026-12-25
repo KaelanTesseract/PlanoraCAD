@@ -104,7 +104,7 @@ impl UcsPart {
 }
 
 impl DirRef {
-    fn dependencies(&self, out: &mut Vec<FeatureId>) {
+    pub(crate) fn dependencies(&self, out: &mut Vec<FeatureId>) {
         match self {
             DirRef::Axis(a) => axis_dependencies(a, out),
             DirRef::Plane(p) => p.dependencies(out),
@@ -122,7 +122,7 @@ impl DirRef {
 }
 
 impl SnapRef {
-    fn dependencies(&self, out: &mut Vec<FeatureId>) {
+    pub(crate) fn dependencies(&self, out: &mut Vec<FeatureId>) {
         match self {
             SnapRef::Point(p) => p.dependencies(out),
             SnapRef::Curve { curve, .. } => curve_dependencies(curve, out),
@@ -434,6 +434,22 @@ pub(crate) fn face_normal(
     if f.same_sense { n } else { -n }
 }
 
+/// Koordinatensystem an der Stelle `p` der Fläche `face`: Z ist die Flächennormale nach außen, X
+/// nach derselben Regel wie bei einem Fangpunkt. Auf einer Ebene liegt der Ursprung genau in ihr.
+pub fn face_point_frame(
+    solid: &Solid,
+    face: planora_kernel::Id<planora_kernel::Face>,
+    p: DVec3,
+    tol: &Tolerance,
+) -> Frame {
+    let p = match plane_of_face(solid, face) {
+        Some(f) => p - f.z * f.z.dot(p - f.origin),
+        None => p,
+    };
+    let z = face_normal(solid, face, p).normalize_or(DVec3::Z);
+    frame_of(p, hint_dir(z, DVec3::X, DVec3::Z, *tol), z)
+}
+
 /// Stelle auf einer Körperfläche.
 fn face_spot<'a>(
     doc: &Document,
@@ -495,7 +511,7 @@ fn face_spot<'a>(
             Ok(Spot { origin: p, z, x })
         }
         FaceAt::AxisStart | FaceAt::AxisMiddle | FaceAt::AxisEnd => {
-            let (Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. }) = &f.surface else {
+            let Some(frame) = f.surface.axis_frame() else {
                 return Err(invalid(tr!("ucs-error-face-no-axis")));
             };
             let heights: Vec<f64> = points()
@@ -598,19 +614,7 @@ pub fn snap_frame_cached<'a>(
     tol: &Tolerance,
     cache: &RefCache<'a>,
 ) -> Result<Frame, FeatureError> {
-    let spot = match snap {
-        SnapRef::Point(p) => Spot {
-            origin: resolve_point(doc, p, solids, tol)?,
-            z: DVec3::Z,
-            x: Some(DVec3::X),
-        },
-        SnapRef::Curve { curve, at } => {
-            let (origin, z, _) = curve_spot(doc, curve, *at, solids, tol, cache)?;
-            Spot { origin, z, x: None }
-        }
-        SnapRef::Face { face, at } => face_spot(doc, face, at, solids, tol, cache)?,
-        SnapRef::Profile { sketch, profile } => profile_spot(doc, *sketch, profile)?,
-    };
+    let spot = snap_spot(doc, snap, solids, tol, cache)?;
     let z = spot.z.normalize_or_zero();
     if z.length() < MIN_LEN || !spot.origin.is_finite() {
         return Err(invalid(tr!("ucs-error-no-result")));
@@ -622,8 +626,40 @@ pub fn snap_frame_cached<'a>(
     Ok(frame_of(spot.origin, x, z))
 }
 
+/// Nur die Lage des Fangpunkts, ohne Achsen.
+pub(crate) fn snap_origin(
+    doc: &Document,
+    snap: &SnapRef,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<DVec3, FeatureError> {
+    Ok(snap_spot(doc, snap, solids, tol, &RefCache::new())?.origin)
+}
+
+fn snap_spot<'a>(
+    doc: &Document,
+    snap: &SnapRef,
+    solids: &[&'a Solid],
+    tol: &Tolerance,
+    cache: &RefCache<'a>,
+) -> Result<Spot, FeatureError> {
+    match snap {
+        SnapRef::Point(p) => Ok(Spot {
+            origin: resolve_point(doc, p, solids, tol)?,
+            z: DVec3::Z,
+            x: Some(DVec3::X),
+        }),
+        SnapRef::Curve { curve, at } => {
+            let (origin, z, _) = curve_spot(doc, curve, *at, solids, tol, cache)?;
+            Ok(Spot { origin, z, x: None })
+        }
+        SnapRef::Face { face, at } => face_spot(doc, face, at, solids, tol, cache),
+        SnapRef::Profile { sketch, profile } => profile_spot(doc, *sketch, profile),
+    }
+}
+
 /// Richtung einer Achsvorgabe (Einheitsvektor).
-fn resolve_dir(
+pub(crate) fn resolve_dir(
     doc: &Document,
     dir: &DirRef,
     solids: &[&Solid],
@@ -656,10 +692,10 @@ fn resolve_dir(
         DirRef::Plane(base) => resolve_plane_base(doc, base, solids, tol)?.z,
         DirRef::Revolved(f) => {
             let found = resolve_face(solids, f, tol)?;
-            match &solids[found.body].faces[found.face].surface {
+            match solids[found.body].faces[found.face].surface.axis_frame() {
                 // Ein Torus gibt keine Richtung (Entscheidung zur Gesamtprüfung E3).
-                Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } => frame.z,
-                _ => return Err(invalid(tr!("ucs-error-face-no-axis"))),
+                Some(frame) => frame.z,
+                None => return Err(invalid(tr!("ucs-error-face-no-axis"))),
             }
         }
     };

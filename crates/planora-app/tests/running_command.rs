@@ -33,6 +33,9 @@ const SIZE: Vec2 = vec2(1920.0, 1080.0);
 /// Einfügen, Messen, Prüfen, Skizzenbefehle mit Fenster, Plug-in-Befehle). Spätere Fenster (etwa
 /// die Auswahlwerkzeuge, Tasks 10–14) kommen hier dazu.
 const COMMAND_WINDOWS: &[&str] = &[
+    "move_bodies",
+    "align",
+    "scale_bodies",
     "boolean",
     "box",
     "cylinder",
@@ -56,7 +59,6 @@ const COMMAND_WINDOWS: &[&str] = &[
     "edit_cone",
     "edit_extrude",
     "edit_revolve",
-    "edit_move",
     "edit_fillet",
     "edit_chamfer",
     "edit_feature",
@@ -392,6 +394,7 @@ fn cancel_leaves_nothing(rig: &mut Rig, key: &str, before: (usize, usize)) {
         ("edge_picking", s.edge_picking),
         ("marked_edges", !s.marked_edges.is_empty()),
         ("plane_pick", s.plane_pick.is_some()),
+        ("move_preview", s.move_preview.is_some()),
         ("extrude_view_pick", s.extrude_view_pick),
         ("profile_pick", s.profile_pick.is_some()),
         ("insert_preview", s.insert_preview.is_some()),
@@ -468,6 +471,9 @@ fn every_command_window_reports() {
         (Action::BooleanUnion, "boolean"),
         (Action::PlaneOffset, "construct"),
         (Action::Ucs, "ucs"),
+        (Action::MoveCopy, "move_bodies"),
+        (Action::Align, "align"),
+        (Action::Scale, "scale_bodies"),
         (Action::Measure, "measure"),
         (Action::CenterOfMass, "center_of_mass"),
         (Action::SectionAnalysis, "section_analysis"),
@@ -529,14 +535,22 @@ fn every_command_window_reports() {
     assert_eq!(rig.running_key(), Some("hole"));
     cancel_leaves_nothing(&mut rig, "hole", before);
     opened.push("hole");
-    // Bearbeiten: Quader, Zylinder, Kugel, Kegel (über ihr Fenster angelegt) und Extrusion.
+    // Bearbeiten: Quader, Zylinder, Kugel, Kegel (über ihr Fenster angelegt), Extrusion und
+    // Verschieben.
     let (w, sk) = model_ws();
     let mut rig = Rig::new(w);
     let e = rig.st().extrude_sketch(sk, 0, 5.0).unwrap();
+    let delta = DVec3::new(3.0, 0.0, 0.0);
+    rig.st().move_body(0, delta).unwrap();
     rig.app.ws_mut().observe_history(false);
     let mut edits = vec![
         (rig.st().document.features()[0].id, "edit_box"),
         (e, "edit_extrude"),
+        // „Verschieben“ hat zum Bearbeiten dasselbe Fenster wie zum Anlegen.
+        (
+            rig.st().document.features().last().unwrap().id,
+            "move_bodies",
+        ),
     ];
     for (a, key) in [
         (Action::CreateCylinder, "edit_cylinder"),
@@ -557,7 +571,7 @@ fn every_command_window_reports() {
         opened.push(key);
     }
     // Nur über den Rahmen geprüft (oben), weil ihr Öffnen hier viel Aufbau bräuchte: Bearbeiten
-    // von Drehung, Kombinieren, Verschieben, Verrunden, Fase und den übrigen Features sowie die
+    // von Drehung, Kombinieren, Verrunden, Fase und den übrigen Features sowie die
     // Dialoge der Plug-ins. Sie gehen durch denselben Rahmen und dieselbe Enter-/Esc-Stelle.
     let rest: Vec<&str> = COMMAND_WINDOWS
         .iter()
@@ -568,7 +582,6 @@ fn every_command_window_reports() {
         rest,
         [
             "edit_revolve",
-            "edit_move",
             "edit_fillet",
             "edit_chamfer",
             "edit_feature",

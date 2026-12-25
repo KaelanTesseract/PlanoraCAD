@@ -148,7 +148,8 @@ fn row_body() {
     pick(&mut s, Pick::Body(0));
     assert_eq!(
         shape(&list_for(&s, false)),
-        "MarkingOk MarkingCancel ~Set | PhysicalMaterial Appearance Properties | DeleteSelection | \
+        "MarkingOk MarkingCancel ~Set | PhysicalMaterial Appearance Properties | \
+         DeleteSelection RemoveBody | \
          ToggleVisibility ToggleSelectable Isolate | FindInBrowser FindInWindow FindInTimeline"
     );
 }
@@ -403,7 +404,7 @@ fn existing_body_menu_entries_kept() {
     assert_eq!(
         shape(&list_for(&s, false)),
         "MarkingOk MarkingCancel ~Set | PhysicalMaterial ~RemoveMaterial Appearance Properties | \
-         DeleteSelection | ToggleVisibility ToggleSelectable Isolate | FindInBrowser \
+         DeleteSelection RemoveBody | ToggleVisibility ToggleSelectable Isolate | FindInBrowser \
          FindInWindow FindInTimeline"
     );
     // Auch an der Fläche und an der Kante bleibt der Eintrag, wo er gilt.

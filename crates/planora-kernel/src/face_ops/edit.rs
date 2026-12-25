@@ -8,6 +8,7 @@ use super::hull::{Hull, HullFace, Path, no_contact};
 use super::motion::{Approach, EditPath, Motion, Rigid, inner_point};
 use super::shell::patch_around;
 use crate::boolean::{BooleanError, budget, face_probe_point};
+use crate::elliptic::unsupported;
 use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
 use crate::lumps::split_lumps;
@@ -139,6 +140,9 @@ pub fn replace_faces(
             "kernel-face-op-edit-freeform"
         )));
     }
+    if surface.is_elliptic() {
+        return Err(FaceOpError::Unsupported(unsupported(&surface)));
+    }
     let mut ways = HashMap::new();
     for f in faces {
         let from = inner_point(solid, *f, tol)?;
@@ -188,6 +192,10 @@ fn check_input(solid: &Solid, faces: &[Id<Face>]) -> Result<(), FaceOpError> {
         return Err(FaceOpError::Unsupported(tr!(
             "kernel-face-op-edit-freeform"
         )));
+    }
+    // Elliptische Flächen lassen sich nicht exakt versetzen: ablehnen, mit Namen (wie die Schale).
+    if let Some((_, f)) = solid.faces.iter().find(|(_, f)| f.surface.is_elliptic()) {
+        return Err(FaceOpError::Unsupported(unsupported(&f.surface)));
     }
     if faces.is_empty() || faces.iter().any(|f| solid.faces.get(*f).is_none()) {
         return Err(FaceOpError::Unsupported(tr!("kernel-face-op-unknown-face")));

@@ -66,6 +66,10 @@ mod classify;
 mod contact;
 #[path = "curvature.rs"]
 mod curvature;
+#[path = "elliptic_intersections.rs"]
+mod elliptic_intersections;
+#[path = "elliptic_surfaces.rs"]
+mod elliptic_surfaces;
 #[path = "exact_quadric_flag.rs"]
 mod exact_quadric_flag;
 #[path = "extrude.rs"]
@@ -76,6 +80,8 @@ mod extrude_taper;
 mod face_edit_closed;
 #[path = "face_edit_detail.rs"]
 mod face_edit_detail;
+#[path = "face_edit_elliptic.rs"]
+mod face_edit_elliptic;
 #[path = "face_edit_move.rs"]
 mod face_edit_move;
 #[path = "face_edit_replace.rs"]
@@ -148,6 +154,8 @@ mod revolve_sweep_freeform;
 mod roles;
 #[path = "roots.rs"]
 mod roots;
+#[path = "scale.rs"]
+mod scale;
 #[path = "section_cone.rs"]
 mod section_cone;
 #[path = "seg_closest.rs"]

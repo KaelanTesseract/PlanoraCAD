@@ -20,6 +20,8 @@ mod closest_cache;
 mod closest_counters;
 #[path = "closest_perf.rs"]
 mod closest_perf;
+#[path = "elliptic.rs"]
+mod elliptic;
 #[path = "mass.rs"]
 mod mass;
 #[path = "mass_passes.rs"]
@@ -28,8 +30,12 @@ mod mass_passes;
 mod mass_perf;
 #[path = "nonmanifold_mass.rs"]
 mod nonmanifold_mass;
+#[path = "periodic_holes.rs"]
+mod periodic_holes;
 #[path = "point_distance.rs"]
 mod point_distance;
+#[path = "scaled_extent.rs"]
+mod scaled_extent;
 #[path = "section.rs"]
 mod section;
 #[path = "values.rs"]

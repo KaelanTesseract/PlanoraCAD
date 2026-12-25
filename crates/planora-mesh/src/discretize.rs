@@ -322,12 +322,17 @@ fn radius_measure(solid: &Solid) -> f64 {
         r_max = r_max.max(match &f.surface {
             Surface::Plane { .. } => 0.0,
             Surface::Cylinder { radius, .. } => *radius,
-            Surface::Cone { radius, slope, .. } => match f.patch {
-                Some(p) => (radius + slope * p.v0)
-                    .abs()
-                    .max((radius + slope * p.v1).abs()),
-                None => *radius,
-            },
+            // Die große Halbachse beschränkt die zweite Ableitung nach dem Winkel, also auch
+            // die Sehnenabweichung.
+            Surface::EllipticCylinder { major, .. } => *major,
+            Surface::Cone { radius, slope, .. } | Surface::EllipticCone { radius, slope, .. } => {
+                match f.patch {
+                    Some(p) => (radius + slope * p.v0)
+                        .abs()
+                        .max((radius + slope * p.v1).abs()),
+                    None => *radius,
+                }
+            }
             Surface::Sphere { radius, .. } => *radius,
             Surface::Torus { major, minor, .. } => major + minor,
             Surface::Nurbs(d) => {

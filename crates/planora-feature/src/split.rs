@@ -5,7 +5,7 @@ use crate::combine::piece_key;
 use crate::compute::{Computed, input_sketch, visible_body};
 use crate::error::FeatureError;
 use crate::face_edit::{FacePick, check_picks, pick_bodies, pick_dependencies};
-use crate::model::{BodyRef, Document, FeatureId};
+use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
 use crate::planes::{PlaneBase, edge_dependencies, resolve_plane_base};
 use crate::pull_direction::{DirectionRef, resolve_direction};
 use crate::refs::{FaceRef, find_face};
@@ -71,6 +71,32 @@ pub(crate) fn tool_bodies_mut(tools: &mut [SplitTool]) -> impl Iterator<Item = &
         SplitTool::Body(b) => Some(b),
         _ => None,
     })
+}
+
+/// Schritte, von denen die Werkzeuge und die Richtung einer Teilung abhängen, ohne die Körper unter
+/// den Werkzeugen ([`tool_bodies`]); bei anderen Arten leer.
+pub(crate) fn tool_dependencies(kind: &FeatureKind) -> Vec<FeatureId> {
+    let mut out = Vec::new();
+    let tools: &[SplitTool] = match kind {
+        FeatureKind::SplitBody(s) => &s.tools,
+        FeatureKind::SplitFace(s) => {
+            if let FaceSplitKind::Vector(d) = &s.kind {
+                direction_dependencies(d, &mut out);
+            }
+            &s.tools
+        }
+        FeatureKind::SilhouetteSplit(s) => {
+            direction_dependencies(&s.view, &mut out);
+            &[]
+        }
+        _ => &[],
+    };
+    for t in tools {
+        if !matches!(t, SplitTool::Body(_)) {
+            t.dependencies(&mut out);
+        }
+    }
+    out
 }
 
 /// Körper teilen.

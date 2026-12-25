@@ -13,6 +13,7 @@ use crate::boolean::{
     BoolOp, BooleanError, Containment, FaceGeom, Seg, budget, face_box, face_geom,
     face_probe_point, point_in_face,
 };
+use crate::elliptic::unsupported;
 use crate::geometry::{Curve, Surface, UvRect};
 use crate::ids::Id;
 use crate::lumps::split_lumps;
@@ -62,6 +63,10 @@ pub fn shell(
         .find(|(_, f)| matches!(f.surface, Surface::Nurbs(_)))
     {
         return Err(FaceOpError::Freeform(f));
+    }
+    // Der Versatz einer elliptischen Fläche ist keine elliptische Fläche mehr: ablehnen, mit Namen.
+    if let Some((_, f)) = solid.faces.iter().find(|(_, f)| f.surface.is_elliptic()) {
+        return Err(FaceOpError::Unsupported(unsupported(&f.surface)));
     }
     let (inside, outside) = match request.wall {
         ShellWall::Inside(t) => (Some(t), None),

@@ -18,12 +18,24 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Drücken/Ziehen mit Q wie in Fusion, auch im Markierungsmenü: Je nach Auswahl extrudierst du eine Skizze, rundest eine Kante oder versetzt eine Fläche. An der Endfläche einer Extrusion ändert es deren Abstand, an einer Rundung den Radius.
 - Fläche versetzen: Flächen, Bohrungen und Zapfen eines fertigen Körpers um einen Abstand verschieben. Rundungen und Fasen am Rand wandern mit.
 - Fläche ersetzen: Flächen eines Körpers auf eine andere Fläche oder Ebene setzen.
+- Verschieben/Kopieren (Taste M): Du kannst jetzt einen oder mehrere Körper auf einmal bewegen und drehen und siehst die neue Lage sofort. Zieh an den Griffen, tippe Abstände und Winkel ein, dreh um eine Achse oder setz einen Punkt genau auf einen anderen. Mit „Kopie erstellen“ bleibt das Original stehen.
+- Ausrichten (Menü „Bearbeiten“): Klick auf eine Stelle an einem Körper und auf eine Stelle an einem anderen, schon sitzt er genau dort, etwa Ecke auf Ecke oder Fläche an Fläche. Mit „Umkehren“ und „Winkel“ drehst du ihn passend. Ändert sich das Ziel später, wandert der Körper mit.
+- Maßstab (Menü „Bearbeiten“): Mach Körper größer oder kleiner, überall gleich oder in X, Y und Z verschieden. Ein Punkt deiner Wahl bleibt dabei liegen. Zieh an den Pfeilen oder tippe den Faktor ein; du siehst das Ergebnis sofort und kannst den Schritt später per Doppelklick ändern.
+- Ovale Zylinder und Kegel: Sie entstehen, wenn du runde Körper je Achse verschieden streckst. Du kannst sie bohren, vereinigen, messen, zeichnen und als STEP speichern.
+- Körper kopieren und einfügen: Strg+C merkt sich die gewählten Körper, Strg+V legt Kopien an, die du gleich an ihren Platz ziehen kannst. So baust du ein Teil einmal und benutzt es mehrfach.
+- „Entfernen“ nimmt einen Körper weg, den du nicht mehr brauchst, ohne die Schritte davor zu löschen.
+- Ein Verschieben lässt sich später ändern: Doppelklick auf den Schritt in der Zeitleiste öffnet das Fenster mit seinen Werten, auch bei Dokumenten aus älteren Versionen. Körper, Typ und Werte sind änderbar; spätere Schritte wie Rundungen bleiben an ihrem Körper.
 - Körper teilen: Körper mit Ebenen, Flächen, Skizzenkurven oder anderen Körpern in Stücke zerlegen.
 - Fläche teilen: neue Kanten auf Flächen ziehen, ohne die Form zu ändern, auch als Projektion einer Skizzenkurve.
 - Silhouette geteilt: einen Körper an seinem Umriss teilen, gesehen aus einer Richtung deiner Wahl.
 
 ### Geändert
 
+- „Verschieben/Kopieren“ ist im Markierungsmenü jetzt auch im Modell frei.
+- Fenster öffnen in der Mitte und bleiben dann stehen: Wird ihr Inhalt größer, wachsen sie nach unten und rechts. Vorher rutschten die Knöpfe unter dem Zeiger weg.
+- „Kopieren“ und „Einfügen“ im Menü „Bearbeiten“ gelten jetzt auch für Körper, nicht nur für Skizzen.
+- Körper behalten im Baum ihren Platz, auch wenn du sie verschiebst, verbindest oder anders änderst.
+- „In Browser suchen“ und „In Fenster suchen“ finden jetzt auch Körper aus Schritten, die mehrere Körper haben. Die Suche an einem Schritt zeigt immer dessen eigene Körper in ihrem letzten Stand, nicht mehr einen anderen Körper, der davon abhängt.
 - „Kombinieren“ nimmt mehrere Werkzeugkörper auf einmal und kann sie stehen lassen („Werkzeuge beibehalten“). Die Körper wählst du in der Ansicht oder im Browser, eine Vorschau zeigt das Ergebnis.
 - Die Taste H startet im Modell „Bohrung“. Hattest du H schon selbst belegt, bleibt deine Belegung.
 - In den Einstellungen stehen Hinweise auf Tasten, die ein Plug-in dem Programm abnimmt, jetzt vor den Hinweisen auf bloße Vorschläge. Bei vielen Plug-ins gehen sie nicht mehr in der gekürzten Liste unter.
@@ -32,10 +44,16 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Behoben
 
+- „Messen“ zeigt Volumen und Fläche jetzt auch dann richtig, wenn eine geschlossene Freiformfläche eine Bohrung hat.
 - Esc bei offener Auswahlliste schließt nur noch die Liste. Vorher schloss sich das ganze Fenster.
 - Dünne Wände an sehr flachen Bögen lassen sich jetzt ausschneiden. Vorher brach das Programm zum Beispiel bei Radius 1000 mm und 1 mm Wand mit einer Fehlermeldung ab.
 - Nimmst du beim Bearbeiten einer Extrusion oder Drehung einen weiteren Körper auf, bleiben spätere Schritte an diesem Körper heil. Vorher meldeten sie „Körper … ist nicht vorhanden“.
 - Die Vorschau in „Extrudieren“ und „Drehen“ erscheint jetzt sofort, wenn sie fertig gerechnet ist. Vorher blieb manchmal die alte stehen, bis du die Maus bewegt hast.
+
+### Hinweise
+
+- Neue Tasten im Modell: Q, H, M, Strg+C und Strg+V. Du kannst sie wie alle anderen in „Datei → Einstellungen …“ ändern.
+- Bekannte Grenzen: Netz-Körper lassen sich mit den neuen Befehlen nicht bewegen (das geht nur im Eigenschaftenfenster) und nicht skalieren. Runden, Fasen, Schalen und das Versetzen oder Ersetzen von Flächen gehen an Körpern mit ovalen Flächen nicht. Aus STEP-Dateien kommen ovale Flächen als Freiformflächen zurück, Form und Volumen bleiben gleich. Ausrichten geht nicht an Kugel-, Torus- und Freiformflächen und nicht an Ebenen und Achsen. Analysen sind ausgeblendet, solange die Vorschau läuft.
 
 ## 0.0.2-dev.9
 

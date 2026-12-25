@@ -1725,12 +1725,10 @@ pub(crate) fn convert_raw(
             if plane_of_face(solid, f.face).is_some() {
                 return convert_raw(state, SlotKind::Base, click, plane_ok);
             }
-            let curved = solid.faces.get(f.face).is_some_and(|face| {
-                matches!(
-                    face.surface,
-                    Surface::Cylinder { .. } | Surface::Cone { .. }
-                )
-            });
+            let curved = solid
+                .faces
+                .get(f.face)
+                .is_some_and(|face| face.surface.axis_frame().is_some());
             if !curved {
                 return Err(wrong());
             }
@@ -1763,10 +1761,7 @@ pub(crate) fn convert_raw(
         (SlotKind::Revolved, PlaneClick::View(Pick::Face(f))) => {
             let solid = solid_of(f.body)?;
             let revolved = solid.faces.get(f.face).is_some_and(|face| {
-                matches!(
-                    face.surface,
-                    Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Torus { .. }
-                )
+                face.surface.axis_frame().is_some() || matches!(face.surface, Surface::Torus { .. })
             });
             if !revolved {
                 return Err(wrong());

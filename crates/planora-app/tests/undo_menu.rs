@@ -5,8 +5,8 @@
 mod common;
 
 use eframe::App as _;
-use egui::{Event, PointerButton, Pos2, Rect, Vec2, vec2};
-use planora_app::app::{PlanoraApp, redo_menu_text, undo_menu_text};
+use egui::{Event, Key, PointerButton, Pos2, Rect, Vec2, vec2};
+use planora_app::app::{self, PlanoraApp, redo_menu_text, undo_menu_text};
 use planora_app::create_dialog::CreateDialog;
 use planora_app::export_dialog::{ExportDialog, ExportFormat};
 use planora_app::icons::{self, Icon};
@@ -26,8 +26,8 @@ use std::path::Path;
 use std::time::Duration;
 
 const SIZE: Vec2 = vec2(1400.0, 900.0);
-/// Prüfmaß der App. Bei 800×600 schiebt egui das hohe Menü „Bearbeiten“ unter den Zeiger.
-const SCREEN: Vec2 = vec2(1920.0, 1080.0);
+/// Kleinste Fenstergröße der App.
+const SMALL: Vec2 = vec2(800.0, 600.0);
 
 fn ws() -> Workspace {
     let root = common::temp_root("planora-undo-menu");
@@ -40,6 +40,29 @@ struct Seen {
     rect: Rect,
     color: egui::Color32,
     elided: bool,
+}
+
+fn walk(shape: &egui::epaint::Shape, out: &mut Vec<Seen>) {
+    match shape {
+        egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+        egui::epaint::Shape::Text(t) => {
+            let section = t.galley.job.sections.first();
+            let mut color = section.map_or(t.fallback_color, |x| x.format.color);
+            if color == egui::Color32::PLACEHOLDER {
+                color = t.fallback_color;
+            }
+            if let Some(c) = t.override_text_color {
+                color = c;
+            }
+            out.push(Seen {
+                text: t.galley.text().to_string(),
+                rect: Rect::from_min_size(t.pos, t.galley.size()),
+                color,
+                elided: t.galley.elided,
+            })
+        }
+        _ => {}
+    }
 }
 
 struct Rig {
@@ -90,28 +113,6 @@ impl Rig {
         let mut f = eframe::Frame::_new_kittest();
         let app = &mut self.app;
         let out = self.ctx.run_ui(raw, |ui| app.ui(ui, &mut f));
-        fn walk(shape: &egui::epaint::Shape, out: &mut Vec<Seen>) {
-            match shape {
-                egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-                egui::epaint::Shape::Text(t) => {
-                    let section = t.galley.job.sections.first();
-                    let mut color = section.map_or(t.fallback_color, |x| x.format.color);
-                    if color == egui::Color32::PLACEHOLDER {
-                        color = t.fallback_color;
-                    }
-                    if let Some(c) = t.override_text_color {
-                        color = c;
-                    }
-                    out.push(Seen {
-                        text: t.galley.text().to_string(),
-                        rect: Rect::from_min_size(t.pos, t.galley.size()),
-                        color,
-                        elided: t.galley.elided,
-                    })
-                }
-                _ => {}
-            }
-        }
         let mut seen = Vec::new();
         for c in &out.shapes {
             walk(&c.shape, &mut seen);
@@ -512,6 +513,135 @@ fn icons_registered() {
     }
 }
 
+/// Bei 1920×1080 stehen alle Einträge ohne Rollen da.
+#[test]
+fn whole_menu_is_visible_on_a_big_screen() {
+    let big = vec2(1920.0, 1080.0);
+    let mut rig = Rig::with(ws(), big, true);
+    let seen = rig.open_menu();
+    let screen = Rect::from_min_size(Pos2::ZERO, big);
+    // Die Einträge, die `edit_menu_with` für sich allein zeichnet.
+    let ctx = egui::Context::default();
+    ctx.set_fonts(fonts::definitions());
+    theme::apply(&ctx, true);
+    let mut all = Vec::new();
+    for _ in 0..2 {
+        all.clear();
+        let raw = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let ws = rig.app.ws_mut();
+        let out = ctx.run_ui(raw, |ui| app::edit_menu_with(ui, ws, false));
+        for c in &out.shapes {
+            walk(&c.shape, &mut all);
+        }
+        out.drop_without_applying_deltas();
+    }
+    assert!(all.len() > 20, "{}", all.len());
+    for e in &all {
+        let found = seen
+            .iter()
+            .any(|s| s.text == e.text && screen.contains_rect(s.rect));
+        assert!(found, "{} fehlt", e.text);
+    }
+    assert!(all.iter().any(|s| s.text == "Erscheinungsbild …"));
+}
+
+/// In niedrigen Fenstern rollt das Menü zu dem Eintrag, den die Pfeiltasten erreichen.
+#[test]
+fn arrow_keys_scroll_the_menu() {
+    let mut w = ws();
+    w.active_tab_mut()
+        .state
+        .create_box(DVec3::splat(5.0))
+        .unwrap();
+    let mut rig = Rig::with(w, SMALL, true);
+    let press = |rig: &mut Rig, key| {
+        rig.frame(vec![Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        for _ in 0..20 {
+            rig.settle();
+        }
+    };
+    let shown = |rig: &mut Rig, text: &str| {
+        let seen = rig.settle();
+        let menu = Rect::from_min_max(Pos2::new(0.0, 0.0), SMALL.to_pos2());
+        seen.iter()
+            .any(|s| s.text == text && menu.contains_rect(s.rect))
+    };
+    let seen = rig.open_menu();
+    let first = first_two(&seen).0.text.clone();
+    let last = "Erscheinungsbild …";
+    assert!(!shown(&mut rig, last));
+    let mut lowest = 0;
+    for i in 0..60 {
+        press(&mut rig, Key::ArrowDown);
+        let id = rig.ctx.memory(|m| m.focused()).expect("Fokus");
+        let r = rig.ctx.read_response(id).unwrap().rect;
+        assert!(
+            r.top() >= 0.0 && r.bottom() <= SMALL.y,
+            "Schritt {i}: {r:?}"
+        );
+        if shown(&mut rig, last) {
+            lowest = i;
+            break;
+        }
+    }
+    assert!(lowest > 3, "nie unten angekommen");
+    for _ in 0..60 {
+        press(&mut rig, Key::ArrowUp);
+        if shown(&mut rig, &first) {
+            return;
+        }
+    }
+    panic!("nie wieder oben angekommen");
+}
+
+/// Hat ein Eintrag den Fokus, rollt das Mausrad trotzdem, und das Menü springt nicht zurück.
+#[test]
+fn the_wheel_scrolls_while_an_entry_has_the_focus() {
+    let mut rig = Rig::with(ws(), SMALL, true);
+    rig.open_menu();
+    for _ in 0..2 {
+        rig.frame(vec![Event::Key {
+            key: Key::ArrowDown,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        rig.settle();
+    }
+    let focus = rig.ctx.memory(|m| m.focused()).expect("Fokus");
+    let top = |rig: &Rig| rig.ctx.read_response(focus).expect("Eintrag").rect.top();
+    let before = top(&rig);
+    let at = rig.ctx.read_response(focus).unwrap().rect.center();
+    rig.frame(vec![Event::PointerMoved(at)]);
+    rig.frame(vec![Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -60.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    for _ in 0..20 {
+        rig.settle();
+    }
+    let rolled = top(&rig);
+    assert!(rolled < before - 30.0, "gerollt: {before} -> {rolled}");
+    assert_eq!(rig.ctx.memory(|m| m.focused()), Some(focus));
+    for _ in 0..20 {
+        rig.settle();
+        assert_eq!(top(&rig), rolled, "springt zurück");
+    }
+}
+
 // ---- (f) ------------------------------------------------------------------------------------
 
 #[test]
@@ -527,11 +657,11 @@ fn menu_fits_and_themes() {
         w.observe_history(false);
         w.active_tab_mut().state.document.set_marker(1).unwrap();
         w.observe_history(false);
-        let mut rig = Rig::with(w, SCREEN, dark);
+        let mut rig = Rig::with(w, SMALL, dark);
         let seen = rig.open_menu();
         let (u, r) = first_two(&seen);
         assert_eq!(u.text, "Rückgängig: Zeitleistenmarke setzen");
-        let screen = Rect::from_min_size(Pos2::ZERO, SCREEN);
+        let screen = Rect::from_min_size(Pos2::ZERO, SMALL);
         assert!(!u.elided, "Text abgeschnitten");
         assert!(screen.contains_rect(u.rect), "{:?} liegt außerhalb", u.rect);
         assert!(has_shortcut(&seen, u, "Strg+Z"));
@@ -547,12 +677,31 @@ fn menu_fits_and_themes() {
             .unwrap();
         assert_eq!(u.color, enabled.color, "Eintrag wie die anderen ({dark})");
         assert_ne!(r.color, u.color, "gesperrter Eintrag gedämpft ({dark})");
-        // Der unterste Eintrag des Menüs liegt ebenfalls im Bild.
-        let lowest = seen
-            .iter()
-            .filter(|s| s.rect.top() < 400.0 && s.rect.left() > u.rect.left() - 40.0)
-            .map(|s| s.rect.bottom())
-            .fold(0.0, f32::max);
-        assert!(lowest < SCREEN.y, "Menü reicht aus dem Bild");
+        // Das Menü bleibt unter der Leiste, also nicht unter dem Zeiger, der es geöffnet hat.
+        let bar = seen.iter().filter(|s| s.text == "Bearbeiten");
+        let bar = bar.map(|s| s.rect.bottom()).fold(f32::INFINITY, f32::min);
+        assert!(u.rect.top() > bar, "{:?} liegt unter dem Zeiger", u.rect);
+        // Es nutzt die Höhe des Fensters aus.
+        let below = |s: &&Seen| (s.rect.left() - u.rect.left()).abs() < 2.0 && s.rect.top() > bar;
+        let last = seen.iter().filter(below).map(|s| s.rect.bottom());
+        let last = last.fold(0.0, f32::max);
+        assert!((SMALL.y - 60.0..SMALL.y).contains(&last), "Menü bis {last}");
+        // „Zum Ende der Zeitleiste“ und der letzte Eintrag des Menüs sind durch Rollen zu sehen.
+        rig.frame(vec![Event::PointerMoved(u.rect.center())]);
+        rig.frame(vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -2000.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        for _ in 0..20 {
+            rig.settle();
+        }
+        let seen = rig.settle();
+        for text in ["Zum Ende der Zeitleiste", "Erscheinungsbild …"] {
+            let s = seen.iter().find(|s| s.text == text).expect(text);
+            assert!(screen.contains_rect(s.rect), "{text}: {:?}", s.rect);
+        }
     }
 }

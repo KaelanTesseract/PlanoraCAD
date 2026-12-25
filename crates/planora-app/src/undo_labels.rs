@@ -426,10 +426,26 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
         .filter(|f| !has(&before.features, f))
         .collect();
     // 1. Genau ein Feature neu (hat Vorrang vor allem anderen); mehrere neu: Ändern, außer es sind
-    //    lauter STEP-Körper (ein Import legt alle Körper der Datei in einem Schritt an).
+    //    lauter STEP-Körper (ein Import legt alle Körper der Datei in einem Schritt an) oder lauter
+    //    „Entfernen“ (je Körper ein Schritt). Mit gelöschten Schritten zusammen zählt „Entfernen“
+    //    zum Löschen (eine von mehreren Kopien, `body_delete`).
+    let removes = |f: &&SnapshotFeature| matches!(f.kind, FeatureKind::RemoveBody { .. });
+    let deleted = before.features.iter().any(|f| !has(&after.features, f));
     match added.as_slice() {
         [] => {}
+        many if many.iter().all(removes) => {
+            if !deleted {
+                return Some(created_label(&many[0].kind));
+            }
+        }
         [f] => return Some(created_label(&f.kind)),
+        // „Verschieben/Kopieren“ mit „Kopie erstellen“ legt beide Schritte in einem Zug an.
+        [copy, moved]
+            if matches!(copy.kind, FeatureKind::CopyBodies(_))
+                && matches!(moved.kind, FeatureKind::MoveBodies(_)) =>
+        {
+            return Some(created_label(&moved.kind));
+        }
         many if many
             .iter()
             .all(|f| matches!(f.kind, FeatureKind::StepBody { .. })) =>
@@ -439,7 +455,7 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
         _ => return Some(fallback()),
     }
     // 2. Features fehlen.
-    if before.features.iter().any(|f| !has(&after.features, f)) {
+    if deleted {
         return Some(tr!("undo-feature-delete"));
     }
     // 3. Gleiche Kennungen: das erste geänderte Feature je Art der Änderung.
@@ -482,7 +498,15 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
             (FeatureKind::Sketch(bs), FeatureKind::Sketch(as_)) if bs.plane != as_.plane => {
                 tr!("undo-sketch-redefine-plane")
             }
+            // Nur der Name einer Kopie geändert (`Document::rename_body`).
+            (FeatureKind::CopyBodies(b), FeatureKind::CopyBodies(a))
+                if b.bodies().eq(a.bodies()) =>
+            {
+                tr!("undo-rename")
+            }
             (_, kind) => match kind {
+                FeatureKind::MoveBodies(m) => m.motion.label(),
+                FeatureKind::ScaleBodies(_) => tr!("feature-label-scale"),
                 FeatureKind::Move { .. } | FeatureKind::MeshBody { .. } => tr!("undo-move"),
                 FeatureKind::Sketch(_) => tr!("undo-sketch-edit"),
                 FeatureKind::Plane(_) => tr!("undo-plane-edit"),
@@ -516,6 +540,10 @@ fn created_label(kind: &FeatureKind) -> String {
             BoolOp::Intersection => tr!("undo-intersect"),
         },
         FeatureKind::Move { .. } => tr!("undo-move"),
+        FeatureKind::MoveBodies(m) => m.motion.label(),
+        FeatureKind::ScaleBodies(_) => tr!("feature-label-scale"),
+        FeatureKind::CopyBodies(_) => tr!("feature-label-copy-bodies"),
+        FeatureKind::RemoveBody { .. } => tr!("feature-label-remove-body"),
         FeatureKind::Verrunden { art, .. } => {
             if art.is_chamfer() {
                 tr!("undo-chamfer")

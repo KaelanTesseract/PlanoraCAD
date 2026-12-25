@@ -302,7 +302,6 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         FeatureKind::Cone { .. } => "edit_cone",
         FeatureKind::Extrude { .. } => "edit_extrude",
         FeatureKind::Revolve { .. } => "edit_revolve",
-        FeatureKind::Move { .. } => "edit_move",
         FeatureKind::Verrunden {
             art: BlendArt::Rundung { .. } | BlendArt::RundungVariabel { .. },
             ..
@@ -312,6 +311,11 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         | FeatureKind::MeshBody { .. }
         | FeatureKind::StepBody { .. }
         | FeatureKind::PluginBody(_)
+        | FeatureKind::Move { .. }
+        | FeatureKind::MoveBodies(_)
+        | FeatureKind::ScaleBodies(_)
+        | FeatureKind::CopyBodies(_)
+        | FeatureKind::RemoveBody { .. }
         | FeatureKind::Plane(_)
         | FeatureKind::Axis(_)
         | FeatureKind::Point(_)
@@ -342,6 +346,14 @@ impl FeatureDialog {
                 | FeatureKind::MeshBody { .. }
                 | FeatureKind::StepBody { .. }
                 | FeatureKind::PluginBody(_)
+                // „Verschieben“ (alt und neu) bearbeitet das Fenster „Verschieben/Kopieren“
+                // (move_dialog.rs, TP 9); „Kopieren“ und „Entfernen“ haben keine Felder.
+                | FeatureKind::Move { .. }
+                | FeatureKind::MoveBodies(_)
+                // „Maßstab“ bekommt ein eigenes Fenster (TP 9 E3).
+                | FeatureKind::ScaleBodies(_)
+                | FeatureKind::CopyBodies(_)
+                | FeatureKind::RemoveBody { .. }
                 | FeatureKind::Plane(_)
                 // Konstruktionsachsen haben ein eigenes Fenster (axis_dialog.rs).
                 | FeatureKind::Axis(_)
@@ -716,11 +728,10 @@ impl FeatureDialog {
         }
     }
 
-    /// Wählt bei Verschieben und Verrunden den Körper ausdrücklich (Auswahlliste bei einem
+    /// Wählt beim Verrunden den Körper ausdrücklich (Auswahlliste bei einem
     /// verlorenen Körper, Handtest I2-Rest), auch denselben Platz wie vorher.
     pub fn pick_body(&mut self, r: BodyRef) {
-        if let FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } = &mut self.kind
-        {
+        if let FeatureKind::Verrunden { body, .. } = &mut self.kind {
             *body = r;
             self.repicked.push(r);
         }
@@ -1196,7 +1207,7 @@ impl FeatureDialog {
     fn choices(&mut self, ui: &mut egui::Ui, state: &AppState) {
         let own = state.document.index_of(self.id).unwrap_or(0);
         let choices = self.body_choices(state);
-        // Verschieben und Verrunden mit Fehler (etwa „Körper nicht mehr vorhanden“): Der Körper
+        // Verrunden mit Fehler (etwa „Körper nicht mehr vorhanden“): Der Körper
         // lässt sich in einer Liste neu wählen (wie Ziel und Werkzeug beim Kombinieren).
         let failed = matches!(
             state.document.feature(self.id).map(|f| &f.status),
@@ -1259,14 +1270,6 @@ impl FeatureDialog {
                             ui.selectable_value(axis, *id, name);
                         }
                     });
-            }
-            FeatureKind::Move { body, .. } => {
-                if failed {
-                    body_combo(ui, body, &mut picked);
-                } else {
-                    ui.label(tr!("edit-body", name = state.body_ref_name(*body)));
-                }
-                ui.add_space(4.0);
             }
             FeatureKind::Verrunden {
                 body,

@@ -209,7 +209,10 @@ fn from_face(
             );
             make_torus(*major, *minor).transformed(&at).map_err(failed)
         }
-        Surface::Torus { .. } | Surface::Nurbs(_) => Err(freeform()),
+        Surface::Torus { .. }
+        | Surface::EllipticCylinder { .. }
+        | Surface::EllipticCone { .. }
+        | Surface::Nurbs(_) => Err(freeform()),
     }
 }
 

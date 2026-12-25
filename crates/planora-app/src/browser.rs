@@ -12,6 +12,7 @@ use crate::selection::SelectMode;
 use crate::state::{AppState, SketchRequest};
 use crate::theme;
 use egui::{Color32, Sense, vec2};
+use planora_drawing::BodyKey;
 use planora_feature::planes::{PlaneBase, StdAxis};
 use planora_feature::{
     BodyRef, DirectionRef, FeatureId, FeatureKind, FeatureStatus, GroupItem, NamedViewId,
@@ -20,6 +21,7 @@ use planora_feature::{
 use planora_i18n::tr;
 use planora_plugin_host::runtime::TreeEvent;
 use planora_render::{Pick, ViewFace};
+use std::collections::{HashMap, HashSet};
 
 /// Zeilenhöhe (Graphit: 24).
 const ROW_HEIGHT: f32 = theme::ROW_H;
@@ -100,6 +102,9 @@ pub struct DeletePlan {
     /// Hinweis zu Skizzen auf Flächen, die nicht mitgelöscht werden, aber danach woanders
     /// liegen können (siehe [`delete_plan`]).
     pub note: Option<Vec<String>>,
+    /// Kopien, die nur entfernt werden ([`crate::body_delete`]); ihre Namen stehen mit in
+    /// `target_name`.
+    pub remove: Vec<BodyRef>,
 }
 
 impl DeletePlan {
@@ -159,6 +164,8 @@ pub fn delete_plan(state: &AppState, id: FeatureId) -> DeletePlan {
             f.kind,
             FeatureKind::Boolean { .. }
                 | FeatureKind::Move { .. }
+                | FeatureKind::MoveBodies(_)
+                | FeatureKind::ScaleBodies(_)
                 | FeatureKind::Verrunden { .. }
                 | FeatureKind::Hole(_)
                 | FeatureKind::Shell(_)
@@ -191,6 +198,7 @@ pub fn delete_plan(state: &AppState, id: FeatureId) -> DeletePlan {
         names,
         target_name,
         note,
+        remove: Vec::new(),
     }
 }
 
@@ -240,7 +248,19 @@ pub fn delete_plan_many(state: &AppState, ids: &[FeatureId]) -> DeletePlan {
         names,
         target_name,
         note: (!note.is_empty()).then_some(note),
+        remove: Vec::new(),
     }
+}
+
+/// Wie [`delete_plan_many`]; dazu werden die Kopien `remove` entfernt.
+fn delete_plan_with(state: &AppState, ids: &[FeatureId], remove: &[BodyRef]) -> DeletePlan {
+    let mut plan = delete_plan_many(state, ids);
+    for r in remove {
+        plan.target_name.push_str(", ");
+        plan.target_name.push_str(&state.body_ref_name(*r));
+    }
+    plan.remove = remove.to_vec();
+    plan
 }
 
 /// Führt einen Löschplan aus (das Feature samt Folgen) und schließt die Rückfrage.
@@ -255,28 +275,96 @@ pub fn apply_delete(state: &mut AppState, plan: &DeletePlan) -> Result<(), Strin
         state.pending_delete = None;
         return state.fail(tr!("tree-feature-gone"));
     }
+    leave_edit_to_delete(state, &[])?;
     if let Err(e) = state.end_sketch_before_delete(plan.target) {
         state.pending_delete = None;
         return Err(e);
     }
-    let current = if plan.targets.len() > 1 {
-        delete_plan_many(state, &plan.targets)
-    } else {
-        delete_plan(state, plan.target)
-    };
+    let current = delete_plan_with(state, &plan.targets, &plan.remove);
     if current.dependents != plan.dependents || current.note != plan.note {
         state.pending_delete = Some(current);
         return state.fail(tr!("tree-plan-changed"));
     }
     state.pending_delete = None;
+    // Die Kennungen finden die Kopien nach dem Löschen wieder (oder nicht, wenn sie mitgingen).
+    let copies: Vec<_> = plan
+        .remove
+        .iter()
+        .map(|r| state.document.body_key(*r))
+        .collect();
     // Alles in einem Bild: ein Rückgängig-Schritt. Ein Ziel kann schon als Folge eines früheren
     // gegangen sein.
-    for target in &plan.targets {
+    // Scheitert ein Teil, bleibt alles stehen.
+    let before = state.document.snapshot();
+    let done = delete_parts(state, &plan.targets, &copies);
+    if let Err(e) = done {
+        let _ = state.document.restore(before);
+        state.refresh();
+        return state.fail(e);
+    }
+    Ok(())
+}
+
+/// Löscht die Schritte `targets` und entfernt danach die übrigen Körper `copies`.
+fn delete_parts(
+    state: &mut AppState,
+    targets: &[FeatureId],
+    copies: &[BodyKey],
+) -> Result<(), String> {
+    for target in targets {
         if state.document.feature(*target).is_some() {
             state.delete_feature_with_dependents(*target)?;
         }
     }
-    Ok(())
+    if copies.is_empty() {
+        return Ok(());
+    }
+    let left = state.visible_with_keys(copies);
+    state.remove_body_refs(&left)
+}
+
+/// „Löschen“ für sichtbare Körper: die Schritte, die sie erzeugt haben; eine von mehreren Kopien
+/// eines Schritts wird nur entfernt ([`crate::body_delete`]). Mit einer gemeinsamen Rückfrage,
+/// wenn etwas davon abhängt.
+pub fn request_delete_bodies(state: &mut AppState, bodies: &[BodyRef]) {
+    let Ok(bodies) = leave_edit_to_delete(state, bodies) else {
+        return;
+    };
+    let parts = crate::body_delete::split(state, &bodies);
+    if !parts.remove.is_empty()
+        && let Some(why) = state.insert_lock()
+    {
+        // Das Entfernen einer Kopie ist ein neuer Schritt.
+        state.message = Some(why);
+        return;
+    }
+    if parts.remove.is_empty() {
+        request_delete_many(state, &parts.steps);
+    } else if parts.steps.is_empty() {
+        state.message = None;
+        let _ = state.remove_body_refs(&parts.remove);
+    } else {
+        request_delete_with(state, &parts.steps, &parts.remove);
+    }
+}
+
+/// Löschen beendet eine Bearbeitung wie jeder andere Befehl ([`AppState::leave_edit`]) und
+/// liefert `bodies` in ihrem Stand danach. Eine offene Skizze endet erst, wenn feststeht, ob sie
+/// mit gelöscht wird; ein Plug-in behält seine Bearbeitung.
+fn leave_edit_to_delete(state: &mut AppState, bodies: &[BodyRef]) -> Result<Vec<BodyRef>, String> {
+    if state.open_sketch_id().is_some() || state.insert_lock().is_some() {
+        return Ok(bodies.to_vec());
+    }
+    state.leave_edit_with(bodies)
+}
+
+/// „Entfernen“ im Kontextmenü einer Körperzeile, für die Körper an den Stellen `bodies`.
+#[doc(hidden)]
+pub fn remove_rows(state: &mut AppState, bodies: Vec<usize>) {
+    state.set_body_selection(bodies);
+    state.message = None;
+    // Einen Fehler zeigt die Statuszeile (`message`).
+    let _ = state.remove_bodies();
 }
 
 /// „Löschen“ für mehrere Schritte: wie [`request_delete`], mit einer gemeinsamen Rückfrage.
@@ -288,6 +376,14 @@ pub fn request_delete_many(state: &mut AppState, ids: &[FeatureId]) {
         }
         return;
     }
+    request_delete_with(state, ids, &[]);
+}
+
+fn request_delete_with(state: &mut AppState, ids: &[FeatureId], remove: &[BodyRef]) {
+    if leave_edit_to_delete(state, &[]).is_err() {
+        return;
+    }
+    let plan = delete_plan_with(state, ids, remove);
     state.message = None;
     // Eine offene Skizze, die mit gelöscht wird, bleibt offen; sonst wird sie genau einmal
     // beendet (scheitert das, bleibt alles unverändert und die Skizze offen).
@@ -296,7 +392,7 @@ pub fn request_delete_many(state: &mut AppState, ids: &[FeatureId]) {
     if !goes && state.try_close_sketch().is_err() {
         return;
     }
-    let plan = delete_plan_many(state, ids);
+    let plan = delete_plan_with(state, ids, remove);
     if plan.needs_confirmation() {
         state.pending_delete = Some(plan);
     } else {
@@ -351,7 +447,7 @@ pub fn toggle_suppress_many(state: &mut AppState, ids: &[FeatureId]) -> Result<(
 /// Kantenkopien aus ihrem Entwurf als Folgen erscheinen), plant das Löschen und löscht sofort,
 /// wenn es keine Folgen gibt; sonst steht die Rückfrage in `pending_delete`.
 pub fn request_delete(state: &mut AppState, id: FeatureId) {
-    if state.document.feature(id).is_none() {
+    if state.document.feature(id).is_none() || leave_edit_to_delete(state, &[]).is_err() {
         return;
     }
     state.message = None;
@@ -416,13 +512,20 @@ pub fn apply_rename(state: &mut AppState) -> Result<(), String> {
     let Some((id, name)) = state.rename_draft.take() else {
         return Ok(());
     };
-    match state.rename_feature(id, name.trim()) {
+    // Ein Rest aus einem abgebrochenen Fenster gilt nie einem anderen Schritt.
+    let copy = state.rename_copy.take().filter(|r| r.feature == id);
+    let renamed = match copy {
+        Some(r) => state.rename_body_ref(r, name.trim()),
+        None => state.rename_feature(id, name.trim()),
+    };
+    match renamed {
         Ok(()) => {
             state.message = None;
             Ok(())
         }
         Err(e) => {
             state.rename_draft = Some((id, name));
+            state.rename_copy = copy;
             Err(e)
         }
     }
@@ -646,6 +749,16 @@ enum Action {
     Unisolate,
     /// „Auswählbar/Nicht auswählbar“ (Spec §8): Körper (Indizes in `bodies`) und Features.
     ToggleSelectable(Vec<usize>, Vec<FeatureId>),
+    /// „Löschen“ an der Zeile einer Kopie ([`request_delete_bodies`]).
+    DeleteBody(BodyRef),
+    /// „Entfernen“ für die Körper (Indizes in `bodies`).
+    RemoveBodies(Vec<usize>),
+    /// „Verschieben/Kopieren“ für die Körper (Indizes in `bodies`).
+    MoveBodies(Vec<usize>),
+    /// „Maßstab“ für die Körper (Indizes in `bodies`).
+    ScaleBodies(Vec<usize>),
+    /// „Ausrichten“ im Kontextmenü dieses Körpers.
+    AlignBody(usize),
     /// Auge einer Skizze oder Konstruktionsebene (Handtest Skizzen 6).
     ToggleFeatureHidden(FeatureId),
     /// Haken „Maße anzeigen“ im Kontextmenü einer fertigen Skizze.
@@ -669,6 +782,8 @@ enum Action {
     Fold(Folder),
     Edit(FeatureId),
     Rename(FeatureId),
+    /// Einen kopierten Körper umbenennen (nicht seinen Schritt).
+    RenameCopy(BodyRef),
     ToggleSuppress(FeatureId),
     Extrude(FeatureId),
     Revolve(FeatureId),
@@ -807,6 +922,8 @@ struct BodyRow {
     /// Ursprung des Körpers (das Feature, das ihn erzeugt hat): Ziel von Bearbeiten,
     /// Umbenennen, Unterdrücken und Löschen.
     target: FeatureId,
+    /// Ist der Körper eine Kopie (TP 9), ihr Platz im Kopierschritt: Umbenennen gilt nur ihr.
+    copy: Option<BodyRef>,
     /// Das Feature, das den Körper angelegt hat ([`planora_feature::Document::body_creator`],
     /// folgt auch Booleschen Operationen): die Körper-Kennung der Plug-ins (Festlegung 2).
     creator: FeatureId,
@@ -836,43 +953,72 @@ struct RowPlugin {
     hint: Option<String>,
 }
 
-/// Die Körperzeilen in der Reihenfolge des Entstehens (erster Körperschritt, wie die Farbe): je
+/// Die Körperzeilen in der Reihenfolge des Entstehens ([`planora_feature::Document::body_birthplace`]:
+/// spätere Schritte ändern den Platz nicht, „Kombinieren“ steht am Platz des Zielkörpers): je
 /// sichtbarem Körper eine Zeile (nach einem zurückgesetzten Vereinigen also beide
 /// Eingangskörper), sonst eine Zeile für die Spitze. Ein Körper, der in einem Vereinigen
 /// aufgegangen ist, erscheint nicht mehr einzeln.
 fn body_rows(state: &AppState, dark: bool) -> Vec<BodyRow> {
     let doc = &state.document;
-    let chains: Vec<(FeatureId, Vec<FeatureId>)> = doc
-        .body_tips()
-        .into_iter()
-        .map(|t| (t, doc.chain(t)))
-        .collect();
-    let owner = |f: FeatureId| {
-        chains
-            .iter()
-            .find(|(_, c)| c.contains(&f))
-            .map_or(f, |(t, _)| *t)
+    let ends = doc.body_ends();
+    // Der erste Körperschritt je Kette (Farbe), einmal je Kette gerechnet.
+    let mut roots: HashMap<BodyRef, Option<FeatureId>> = HashMap::new();
+    let mut root = |end: BodyRef| {
+        *roots
+            .entry(doc.chain_key(end))
+            .or_insert_with_key(|k| crate::history_bar::body_root(state, *k))
     };
-    let owners: Vec<FeatureId> = state
+    // Je Zeile das Ende der Körperlinie und der sichtbare Körper.
+    let mut lines: Vec<(BodyRef, Option<usize>)> = state
         .bodies
         .iter()
-        .map(|b| owner(b.source.feature))
+        .enumerate()
+        .map(|(j, b)| (ends.end(b.source), Some(j)))
         .collect();
-    // Spitzen, dazu (nur zur Sicherheit) Besitzer ohne Spitze; feste Reihenfolge nach dem ersten
-    // Körperschritt (wie die Farbe), damit Verschieben oder Bearbeiten nicht umsortiert.
-    let mut tips: Vec<FeatureId> = chains.iter().map(|(t, _)| *t).collect();
-    for o in &owners {
-        if !tips.contains(o) {
-            tips.push(*o);
+    let shown: HashSet<FeatureId> = lines.iter().map(|(end, _)| end.feature).collect();
+    let mut hidden_tips: HashSet<FeatureId> = HashSet::new();
+    for end in ends.open() {
+        // Ein Schritt ohne Wirkung an einem Körper, der anders weitergeht, bekommt keine Zeile.
+        let idle = doc.feature(end.feature).is_some_and(|f| {
+            matches!(
+                f.status,
+                FeatureStatus::Suppressed | FeatureStatus::NotComputed
+            )
+        });
+        let elsewhere = || {
+            let used = doc.consumed_by(end.feature);
+            used.iter().any(|r| ends.end(*r).feature != end.feature)
+        };
+        if !shown.contains(&end.feature)
+            && !hidden_tips.contains(&end.feature)
+            && !(idle && elsewhere())
+        {
+            hidden_tips.insert(end.feature);
+            lines.push((*end, None));
         }
     }
-    tips.sort_by_key(|t| (crate::history_bar::body_root(state, *t).unwrap_or(*t), *t));
+    // Feste Reihenfolge nach der Entstehung, damit Verschieben oder Bearbeiten nicht umsortiert.
+    // Ein sichtbarer Körper zählt in seinem Stand: Hinter ihm kann ein Schritt ruhen.
+    lines.sort_by_cached_key(|(end, j)| {
+        let shown = j.map_or(*end, |j| state.bodies[j].source);
+        let born = doc.body_birthplace(shown);
+        // Ohne Ergebnis und mit „Automatisch“ ist der Körper offen: hinter den, an dem der Schritt
+        // liegt.
+        let stuck = doc
+            .feature(born.feature)
+            .is_some_and(|f| f.kind.combines_bodies() && doc.body(born).is_none());
+        match root(born).filter(|_| stuck) {
+            Some(first) => (first, 0, Some(born.feature), *j),
+            None => (born.feature, born.index, None, *j),
+        }
+    });
     let mut rows = Vec::new();
-    for tip in tips {
+    for (end, visible) in lines {
+        let tip = end.feature;
         let Some(tip_feature) = doc.feature(tip) else {
             continue;
         };
-        let color = crate::history_bar::body_color(state, tip).get(dark);
+        let color = crate::history_bar::root_color(root(end)).get(dark);
         let mut push = |r: BodyRef, index: Option<usize>, name: String, icon: FeatureIcon| {
             let target = doc.naming_origin(r).feature;
             let suppressed = doc.feature(target).is_some_and(|f| f.suppressed);
@@ -887,9 +1033,14 @@ fn body_rows(state: &AppState, dark: bool) -> Vec<BodyRow> {
                 folder: crate::plugin_look::folder_of(b).map(str::to_string),
                 hint: crate::plugin_look::missing_hint(state, b),
             });
+            let copy = doc
+                .feature(target)
+                .is_some_and(|f| matches!(f.kind, FeatureKind::CopyBodies(_)))
+                .then(|| doc.naming_origin(r));
             rows.push(BodyRow {
                 tip,
                 target,
+                copy,
                 creator,
                 index,
                 name,
@@ -902,19 +1053,12 @@ fn body_rows(state: &AppState, dark: bool) -> Vec<BodyRow> {
                 plugin,
             });
         };
-        let mut shown = false;
-        for (j, b) in state.bodies.iter().enumerate() {
-            if owners[j] == tip {
-                shown = true;
-                push(b.source, Some(j), b.name.clone(), FeatureIcon::Body(b.kind));
-            }
-        }
-        if !shown {
-            let r = BodyRef {
-                feature: tip,
-                index: 0,
-            };
-            let origin = doc.naming_origin(r).feature;
+        if let Some(j) = visible {
+            let b = &state.bodies[j];
+            push(b.source, visible, b.name.clone(), FeatureIcon::Body(b.kind));
+        } else {
+            let r = end;
+            let origin = doc.shape_origin(r).feature;
             let name = doc
                 .body_display_name(r)
                 .unwrap_or_else(|| tip_feature.name.clone());
@@ -1683,6 +1827,34 @@ pub struct BodyTreeRow {
     pub hint: Option<String>,
 }
 
+/// Eine Körperzeile für Tests: woher Status, Farbe und Kette kommen.
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct BodyRowFacts {
+    pub name: String,
+    pub tip: FeatureId,
+    pub index: Option<usize>,
+    pub status: FeatureStatus,
+    pub color: Color32,
+    pub icon: FeatureIcon,
+}
+
+/// Alle Körperzeilen des Baums ([`BodyRowFacts`]).
+#[doc(hidden)]
+pub fn body_row_facts(state: &AppState) -> Vec<BodyRowFacts> {
+    body_rows(state, state.dark)
+        .into_iter()
+        .map(|r| BodyRowFacts {
+            name: r.name,
+            tip: r.tip,
+            index: r.index,
+            status: r.status,
+            color: r.color,
+            icon: r.icon,
+        })
+        .collect()
+}
+
 /// Die Körperliste, wie der Baum sie zeigt (mit den Unterordnern der Plug-ins), ohne Oberfläche.
 #[doc(hidden)]
 pub fn body_tree(state: &AppState) -> Vec<BodyTreeEntry> {
@@ -1870,8 +2042,22 @@ fn body_row(
     let target = r.target;
     let suppressed = r.suppressed;
     let tip = r.tip;
+    let copy = r.copy;
     resp.context_menu(|ui| {
         feature_menu(ui, action, target, suppressed, None);
+        if let (Some(Action::Rename(_)), Some(copy)) = (&*action, copy) {
+            *action = Some(Action::RenameCopy(copy));
+        }
+        if let Some(j) = r.index {
+            // Eine Kopie geht für sich, nicht mit dem ganzen Kopierschritt.
+            if copy.is_some() && matches!(action, Some(Action::Delete(_))) {
+                *action = Some(Action::DeleteBody(state.bodies[j].source));
+            }
+            move_entry(ui, state, action, j, chosen);
+            align_entry(ui, state, action, j);
+            scale_entry(ui, state, action, j, chosen);
+            remove_entry(ui, state, action, j, chosen);
+        }
         // TP 8 E3: „Isolieren“, beim isolierten Körper „Isolierung aufheben“ (wie Fusion).
         if let Some(j) = r.index {
             isolate_entry(ui, state, action, j, chosen);
@@ -2004,6 +2190,80 @@ fn isolate_entry(
     }
 }
 
+/// Eintrag „Entfernen“ (TP 9) am Körper `j`; ist er gewählt, gilt er allen gewählten Körpern.
+/// Nur Netz-Körper: grau mit Grund.
+fn remove_entry(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    action: &mut Option<Action>,
+    j: usize,
+    chosen: &[usize],
+) {
+    let (targets, block) = body_targets(state, j, chosen);
+    let key = crate::keymap::Action::RemoveBody;
+    menu_entry(ui, action, key, block, Action::RemoveBodies(targets));
+}
+
+/// Eintrag „Verschieben/Kopieren“ (TP 9) am Körper `j`, sonst wie [`remove_entry`].
+fn move_entry(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    action: &mut Option<Action>,
+    j: usize,
+    chosen: &[usize],
+) {
+    let (targets, block) = body_targets(state, j, chosen);
+    let key = crate::keymap::Action::MoveCopy;
+    let entry = (crate::icons::move_copy_entry().0, key);
+    named_menu_entry(ui, action, entry, block, Action::MoveBodies(targets));
+}
+
+/// Eintrag „Ausrichten“ (TP 9) am Körper `j`; er gilt immer nur diesem.
+fn align_entry(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>, j: usize) {
+    let (_, block) = body_targets(state, j, &[]);
+    let key = crate::keymap::Action::Align;
+    let entry = (crate::icons::align_entry().0, key);
+    named_menu_entry(ui, action, entry, block, Action::AlignBody(j));
+}
+
+/// Eintrag „Maßstab“ (TP 9) am Körper `j`, sonst wie [`remove_entry`].
+fn scale_entry(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    action: &mut Option<Action>,
+    j: usize,
+    chosen: &[usize],
+) {
+    let (targets, block) = body_targets(state, j, chosen);
+    let key = crate::keymap::Action::Scale;
+    let entry = (crate::icons::scale_entry().0, key);
+    named_menu_entry(ui, action, entry, block, Action::ScaleBodies(targets));
+}
+
+/// Die Körper, denen ein Eintrag am Körper `j` gilt (ist er gewählt, allen gewählten), und der
+/// Grund, warum er grau ist: alte Version, offene Zeichnung oder nur Netz-Körper.
+fn body_targets(state: &AppState, j: usize, chosen: &[usize]) -> (Vec<usize>, Option<String>) {
+    let targets = if chosen.contains(&j) {
+        chosen.to_vec()
+    } else {
+        vec![j]
+    };
+    let block = if state.read_only_view {
+        Some(tr!("shell-old-version-readonly"))
+    } else if matches!(
+        crate::keymap::dispatch::current_area(state),
+        crate::keymap::Area::Drawing | crate::keymap::Area::Canvas
+    ) {
+        Some(tr!("catalog-not-in-drawing"))
+    } else {
+        targets
+            .iter()
+            .all(|t| state.is_mesh(*t))
+            .then(crate::state::mesh_locked_hint)
+    };
+    (targets, block)
+}
+
 /// Eintrag „Auswählbar/Nicht auswählbar“ (Spec §8) für die Körper `bodies` (Indizes in
 /// `bodies`) und die Features `features`, mit Häkchen wie Fusion: angehakt heißt auswählbar. Ein
 /// Klick schaltet um; in alten Versionen grau mit Grund.
@@ -2073,9 +2333,20 @@ fn menu_entry(
     block: Option<String>,
     act: Action,
 ) {
+    named_menu_entry(ui, action, (key.label(), key), block, act);
+}
+
+/// Wie [`menu_entry`] mit eigener Beschriftung (Befehle mit Fenster enden mit „…“).
+fn named_menu_entry(
+    ui: &mut egui::Ui,
+    action: &mut Option<Action>,
+    (label, key): (String, crate::keymap::Action),
+    block: Option<String>,
+    act: Action,
+) {
     let km = crate::keymap::mouse::current(ui.ctx());
     let keys = crate::keymap::shortcut_hint(&km, key);
-    let mut button = egui::Button::new(key.label());
+    let mut button = egui::Button::new(label);
     if !keys.is_empty() {
         button = button.shortcut_text(egui::RichText::new(keys).font(theme::kbd_font()));
     }
@@ -4044,6 +4315,20 @@ fn run(state: &mut AppState, action: Action) {
                 p.clicked.push(j);
             }
         }
+        // Offenes Befehlsfenster „Verschieben/Kopieren“: „Auswahl“ nimmt den Körper, die anderen
+        // Felder sagen, warum nicht.
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.move_dialog.is_some() => {
+            state.pick_move_body(j);
+        }
+        // Offenes Befehlsfenster „Ausrichten“: Ein ganzer Körper ist keine Stelle, das Fenster
+        // sagt es.
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.align_dialog.is_some() => {
+            state.pick_align_body(j);
+        }
+        // Offenes Befehlsfenster „Maßstab“: „Objekte“ nimmt den Körper, „Punkt“ sagt, warum nicht.
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.scale_dialog.is_some() => {
+            state.pick_scale_body(j);
+        }
         Action::SelectAnalysis(id) => state.select_analysis(id),
         Action::ToggleAnalysis(id) => {
             let on = state
@@ -4299,7 +4584,12 @@ fn run(state: &mut AppState, action: Action) {
         Action::Rename(id) => {
             if let Some(f) = state.document.feature(id) {
                 state.rename_draft = Some((id, f.name.clone()));
+                state.rename_copy = None;
             }
+        }
+        Action::RenameCopy(r) => {
+            state.rename_draft = Some((r.feature, state.body_ref_name(r)));
+            state.rename_copy = Some(r);
         }
         Action::ToggleSuppress(id) => {
             let _ = toggle_suppress(state, id);
@@ -4308,6 +4598,17 @@ fn run(state: &mut AppState, action: Action) {
         Action::Extrude(id) => state.request_sketch_dialog(SketchRequest::Extrude(id)),
         Action::Revolve(id) => state.request_sketch_dialog(SketchRequest::Revolve(id)),
         Action::Delete(id) => request_delete(state, id),
+        Action::DeleteBody(r) => request_delete_bodies(state, &[r]),
+        Action::RemoveBodies(bodies) => remove_rows(state, bodies),
+        Action::MoveBodies(bodies) => {
+            state.set_body_selection(bodies);
+            state.move_request = true;
+        }
+        Action::AlignBody(j) => state.request_align(j),
+        Action::ScaleBodies(bodies) => {
+            state.set_body_selection(bodies);
+            state.scale_request = true;
+        }
         Action::ToggleSketch(id) => state.toggle_browser_sketch(id),
         Action::SelectGroup(g) => {
             state.selected_feature = None;

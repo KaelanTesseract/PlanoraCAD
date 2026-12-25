@@ -21,6 +21,8 @@ struct Uniforms {
     // Grund; sonst gleich).
     edge_base: vec4<f32>,
     edge_wire: vec4<f32>,
+    // Vorschau beim Verschieben und Skalieren: Lage der Körper mit Instanznummer 1 (`moved.rs`).
+    moved: mat4x4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;

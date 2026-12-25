@@ -248,11 +248,11 @@ fn revolved_axis(
     let found = find_face(solids, face, tol)?;
     let solid = solids[found.body];
     let f = &solid.faces[found.face];
-    let (Surface::Cylinder { frame, .. }
-    | Surface::Cone { frame, .. }
-    | Surface::Torus { frame, .. }) = &f.surface
-    else {
-        return Err(invalid(tr!("feature-axis-face-kind")));
+    let frame = match &f.surface {
+        Surface::Torus { frame, .. } => frame,
+        s => s
+            .axis_frame()
+            .ok_or_else(|| invalid(tr!("feature-axis-face-kind")))?,
     };
     let (point, dir) = (frame.origin, frame.z);
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);

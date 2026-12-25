@@ -239,7 +239,7 @@ fn row(state: &AppState, kind: Kind) -> Vec<Vec<ListItem>> {
         Kind::Body => vec![
             head(),
             material_group(state),
-            find(&[A::DeleteSelection]),
+            find(&[A::DeleteSelection, A::RemoveBody]),
             find(&[A::ToggleVisibility, A::ToggleSelectable, A::Isolate]),
             search3(),
         ],

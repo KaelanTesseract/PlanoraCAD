@@ -1026,6 +1026,7 @@ fn feature_tree_speaks_english() {
         );
         // Löschen mit Hinweis zu Skizzen auf Flächen.
         let note = browser::DeletePlan {
+            remove: vec![],
             target: sk,
             targets: vec![sk],
             dependents: Vec::new(),
@@ -1048,6 +1049,7 @@ fn feature_tree_speaks_english() {
             browser::apply_delete(
                 &mut s,
                 &browser::DeletePlan {
+                    remove: vec![],
                     target: FeatureId(9999),
                     targets: vec![FeatureId(9999)],
                     dependents: Vec::new(),

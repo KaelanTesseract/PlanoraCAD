@@ -486,6 +486,21 @@ impl<'a> Dialog<'a> {
         // hin. Ändert sich die Höhe des Inhalts, stünde der Dialog ein Bild lang versetzt (ein
         // fester ragte beim Wachsen sogar aus dem Fenster).
         let before = ctx.memory(|m| m.area_rect(id)).map(|r| r.size());
+        // Stelle: Beim Öffnen steht der Dialog mittig (oder dort, wohin ihn der Nutzer zuletzt
+        // geschoben hat), bis er seine Größe hat. Danach bleibt die obere linke Ecke stehen; er
+        // wächst nach unten und rechts, damit nichts unter dem Zeiger wegwandert (Handtest TP 9,
+        // H1). Nur wenn er sonst aus dem Bild ragt, rückt egui ihn herein.
+        let placing_id = id.with("dialog_wird_gestellt");
+        let moved_id = id.with("dialog_verschoben");
+        let flag = |key: egui::Id| ctx.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+        if before.is_none() || reopened {
+            let keep = reopened && !center_on_open && flag(moved_id);
+            ctx.data_mut(|d| {
+                d.insert_temp(placing_id, !keep);
+                d.insert_temp(moved_id, keep);
+            });
+        }
+        let placing = flag(placing_id);
         // Höhe: so hoch wie der Inhalt. Die Fläche für den Inhalt ist stets die größte Höhe
         // (min = max), gezeichnet wird aber nur, was der Inhalt belegt. Erst wenn er nicht
         // passt, scrollt er (unter der Kopfzeile, die stehen bleibt).
@@ -510,15 +525,14 @@ impl<'a> Dialog<'a> {
                 .current_pos(area.right_bottom())
         } else if fixed {
             window.anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-        } else if center_on_open && reopened {
-            // Wieder geöffnet: nicht an der alten Stelle (aus einer anderen Fenstergröße).
+        } else if placing {
+            // Ohne bekannte Größe misst dieser Durchgang nur (unsichtbar).
+            let size = before.unwrap_or(egui::Vec2::ZERO);
             window
-                .pivot(Align2::CENTER_CENTER)
-                .current_pos(content.center())
+                .pivot(Align2::LEFT_TOP)
+                .current_pos(content.center() - size / 2.0)
         } else {
-            window
-                .pivot(Align2::CENTER_CENTER)
-                .default_pos(content.center())
+            window.pivot(Align2::LEFT_TOP)
         };
         let closed = window.show(ctx, |ui| {
             // egui zeigt ein neues Fenster im ersten Durchgang unsichtbar, um seine Größe zu
@@ -570,6 +584,19 @@ impl<'a> Dialog<'a> {
             && (response.response.rect.size() - before).abs().max_elem() > 0.5
         {
             ctx.request_discard("Dialog: height changed");
+        }
+        if let Some(response) = closed.as_ref() {
+            let size = response.response.rect.size();
+            let settled = !reopened && before.is_some_and(|b| (size - b).abs().max_elem() <= 0.5);
+            let dragged = response.response.dragged();
+            if settled || dragged {
+                ctx.data_mut(|d| {
+                    d.insert_temp(placing_id, false);
+                    if dragged {
+                        d.insert_temp(moved_id, true);
+                    }
+                });
+            }
         }
         // „Abdocken“: an der jetzigen Stelle (Bildschirmkoordinaten, physische Pixel) als eigenes
         // Fenster, ab dem nächsten Bild.
@@ -796,6 +823,7 @@ pub(crate) fn header(
 ) -> HeaderClicks {
     let dark = ui.visuals().dark_mode;
     let mut clicks = HeaderClicks::default();
+    crate::dialog_enter::header_focus(ui.ctx(), false);
     ui.horizontal(|ui| {
         // Feste Zeilenhöhe: egui gibt der Reihe im ersten, messenden Durchgang sonst nur die
         // Texthöhe; der Dialog stünde dann im ersten Bild um diese Differenz versetzt.
@@ -859,6 +887,9 @@ fn header_icon(ui: &mut egui::Ui, icon: Icon, label: String) -> bool {
     // für Bildschirmleser.
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     theme::focus_ring(ui, &response);
+    if response.has_focus() {
+        crate::dialog_enter::header_focus(ui.ctx(), true);
+    }
     response.clicked()
 }
 

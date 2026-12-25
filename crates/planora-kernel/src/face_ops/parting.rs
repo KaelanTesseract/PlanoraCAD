@@ -557,7 +557,10 @@ fn outline_curves(s: &Surface, view: DVec3, tol: &Tolerance) -> Result<Vec<Curve
                 radius,
             })
             .collect(),
-        Surface::Torus { .. } | Surface::Nurbs(_) => {
+        Surface::Torus { .. }
+        | Surface::EllipticCylinder { .. }
+        | Surface::EllipticCone { .. }
+        | Surface::Nurbs(_) => {
             return Err(FaceOpError::Unsupported(tr!(
                 "kernel-face-op-silhouette-surface"
             )));

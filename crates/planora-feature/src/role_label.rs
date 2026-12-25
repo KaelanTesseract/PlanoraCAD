@@ -2,14 +2,19 @@
 //! Kernel nicht kennt.
 
 use planora_i18n::tr;
+use planora_kernel::base_role;
 use planora_kernel::blend::topo::role_label as kernel_label;
 
 /// Anzeigename der Marke `role` (`FaceTag.role`). Die Marke selbst ist ein gespeicherter
 /// Bezeichner und bleibt deutsch. Marken der Bohrung („Bohrung 3.7 Wand“) übersetzt diese Funktion,
 /// alles andere der Kernel: auch die Vorsilben davor, ob Verbund („schlüssel/…“) oder Schale
 /// („innen/3/…“, „kante/0/…|3/…“). Den schon übersetzten Teil reicht er unverändert durch.
+/// Die Endung einer Kopie („…⧉0.5“) steht nicht im Namen.
 pub fn role_label(role: &str) -> String {
+    let role = base_role(role);
     let source = |part: &str| {
+        // Eine Kantenmarke nennt zwei Flächen, jede mit ihrer eigenen Endung.
+        let part = base_role(part);
         let (prefix, mark) = part.rsplit_once('/').unwrap_or(("", part));
         match hole_label(mark) {
             Some(label) if prefix.is_empty() => label,

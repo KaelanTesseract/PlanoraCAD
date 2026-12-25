@@ -48,7 +48,9 @@ pub(super) fn collect_keys(ctx: &egui::Context, dialog: bool) {
     crate::keymap::clipboard_keys::convert_input(
         ctx,
         crate::viewport::typing(ctx),
-        crate::keymap::clipboard_keys::sketch_open(ctx) || canvas_here,
+        crate::keymap::clipboard_keys::sketch_open(ctx)
+            || canvas_here
+            || crate::keymap::clipboard_keys::body_clip(ctx),
     );
     let paste = crate::keymap::clipboard_keys::take_paste_text(ctx);
     // Klick oder Taste im Fenster: Das Hauptfenster gibt seinen Tastaturfokus ab, wie es

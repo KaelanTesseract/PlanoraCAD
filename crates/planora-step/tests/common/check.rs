@@ -428,6 +428,12 @@ fn compare_face(m: &Model, fm: &FaceM, solid: &Solid, fid: Id<Face>) -> Result<(
                 fm.id
             ));
         }
+        // In der Spitze des elliptischen Kegels hat die Freiformfläche keine eigene Normale.
+        let kernel = &solid.faces[fid].surface;
+        let v = kernel.project(p).1;
+        if kernel.is_elliptic() && kernel.pole_vs().iter().any(|pole| (pole - v).abs() < 1e-6) {
+            continue;
+        }
         let ns = fm.surface.normal_at(p) * sign;
         if nk.length() >= NORMAL_MIN && ns.length() >= NORMAL_MIN {
             let agree = nk.normalize().dot(ns.normalize());

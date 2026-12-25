@@ -10,6 +10,7 @@ use crate::analysis::{
 };
 use crate::canvas::{CanvasDraw, CanvasGpu, CanvasTexture};
 use crate::cap::{BodyRange, CapVertex, cap_vertices};
+use crate::moved::{MovedBodies, face_draws, face_range, line_draws, placed_bodies};
 use crate::overlay::OverlayDraw;
 use crate::scene::{FaceVertex, LineVertex, SceneData};
 use crate::stroke::StrokeVertex;
@@ -625,6 +626,8 @@ struct Uniforms {
     /// schattierten Stilen gleich.
     edge_base: [f32; 4],
     edge_wire: [f32; 4],
+    /// Lage der Körper mit der Instanznummer 1 ([`crate::moved`]).
+    moved: [[f32; 4]; 4],
 }
 
 /// Ecke der verdeckten Kanten (`vs_hidden_line`): je Strecke beide Ecken hintereinander, jede mit
@@ -1537,6 +1540,8 @@ struct PaneGpu {
     bind_group: wgpu::BindGroup,
     /// Darstellungsstil dieses Fensters ([`ViewportCallback::style`]).
     style: VisualStyle,
+    /// Vorschau beim Verschieben ([`ViewportCallback::moved`]).
+    moved: Option<MovedBodies>,
     /// Raster und Achsen: ändern sich mit der Kamera, daher je Bild beschrieben.
     grid_vertex_buffer: Option<wgpu::Buffer>,
     grid_capacity: u32,
@@ -1548,8 +1553,8 @@ struct PaneGpu {
     /// Füllrechtecke dieses Bildes, je Körper sechs Ecken; wächst wie der Rasterpuffer.
     cap_vertex_buffer: Option<wgpu::Buffer>,
     cap_capacity: u32,
-    /// Flächenindizes (Anfang, Anzahl) der Körper mit Füllrechteck, in Pufferreihenfolge.
-    caps: Vec<(u32, u32)>,
+    /// Flächenindizes und Instanznummer der Körper mit Füllrechteck, in Pufferreihenfolge.
+    caps: Vec<(Range<u32>, u32)>,
     /// Weltstriche: Uniform und Instanzpuffer.
     world_stroke: WorldStrokePane,
     /// Je Bild neu beschriebene Puffer der Überlagerung samt Eckpunktzahl.
@@ -1557,8 +1562,8 @@ struct PaneGpu {
     overlay_lines: OverlayBuffer,
     /// Umrisslinien gekrümmter Flächen ([`crate::silhouette`]), nur in den Drahtkörper-Stilen.
     silhouettes: OverlayBuffer,
-    /// Szenenstand und Auge, für die `silhouettes` gelten.
-    silhouettes_for: Option<(u64, [u32; 3])>,
+    /// Szenenstand, Auge und Vorschau beim Verschieben, für die `silhouettes` gelten.
+    silhouettes_for: Option<(u64, [u32; 3], Option<MovedBodies>)>,
     /// Uniform-Feld der Analyse-Parameter aller Plätze (Augpunkt und Bezugsrahmen der Streifen
     /// hängen an der Kamera), je Bild beschrieben.
     analysis_params: wgpu::Buffer,
@@ -1594,6 +1599,7 @@ impl PaneGpu {
                 viewport_px: [1.0, 1.0, 0.0, 0.0],
                 edge_base: [0.0; 4],
                 edge_wire: [0.0; 4],
+                moved: glam::Mat4::IDENTITY.to_cols_array_2d(),
             }),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::UNIFORM,
         });
@@ -1615,6 +1621,7 @@ impl PaneGpu {
             uniform_buffer,
             bind_group,
             style: VisualStyle::default(),
+            moved: None,
             grid_vertex_buffer: None,
             grid_capacity: 0,
             grid_vertex_count: 0,
@@ -1651,7 +1658,8 @@ impl PaneGpu {
         let (Some(section), true) = (section, faces) else {
             return;
         };
-        let (vertices, hit) = cap_vertices(bodies, section);
+        let (bodies, instances) = placed_bodies(bodies, self.moved.as_ref());
+        let (vertices, hit) = cap_vertices(&bodies, section);
         let Ok(count) = u32::try_from(vertices.len()) else {
             return;
         };
@@ -1676,7 +1684,7 @@ impl PaneGpu {
             queue.write_buffer(buffer, 0, bytemuck::cast_slice(&vertices));
             self.caps = hit
                 .iter()
-                .map(|&i| (bodies[i].first_index, bodies[i].index_count))
+                .map(|&i| (face_range(&bodies[i]), instances[i]))
                 .collect();
         }
     }
@@ -1808,7 +1816,8 @@ pub struct GpuScene {
     face_vertex_buffer: Option<wgpu::Buffer>,
     face_index_buffer: Option<wgpu::Buffer>,
     line_vertex_buffer: Option<wgpu::Buffer>,
-    line_vertex_count: u32,
+    /// Linienecken je Körper ([`SceneData::line_ranges`]).
+    line_ranges: Vec<(usize, Range<u32>)>,
     /// Verdeckte Kanten ([`HiddenLineVertex`]): dieselben Strecken wie `line_vertex_buffer`.
     hidden_line_buffer: Option<wgpu::Buffer>,
     /// Szenen-Version, deren verdeckte Kanten nicht in einen Puffer passten
@@ -2392,7 +2401,7 @@ impl GpuScene {
             face_vertex_buffer: None,
             face_index_buffer: None,
             line_vertex_buffer: None,
-            line_vertex_count: 0,
+            line_ranges: Vec::new(),
             hidden_line_buffer: None,
             hidden_lines_too_large: None,
             stroke_limit_warned: false,
@@ -2818,15 +2827,15 @@ impl GpuScene {
             }
         }
         match (line_vertex_buffer, u32::try_from(scene.line_vertices.len())) {
-            (Some(lvb), Ok(count)) => {
+            (Some(lvb), Ok(_)) => {
                 self.line_vertex_buffer = Some(lvb);
-                self.line_vertex_count = count;
+                self.line_ranges.clone_from(&scene.line_ranges);
                 // Verdeckte Kanten erst, wenn ein Stil sie zeigt ([`GpuScene::ensure_hidden_lines`]).
                 self.hidden_line_buffer = None;
             }
             _ => {
                 self.line_vertex_buffer = None;
-                self.line_vertex_count = 0;
+                self.line_ranges.clear();
                 self.hidden_line_buffer = None;
             }
         }
@@ -2938,9 +2947,15 @@ impl GpuScene {
             } else {
                 cb.scene.edge_wire
             },
+            moved: cb
+                .moved
+                .as_ref()
+                .map_or(glam::Mat4::IDENTITY, |m| m.matrix)
+                .to_cols_array_2d(),
         };
         queue.write_buffer(&pane.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
         pane.style = cb.style;
+        pane.moved.clone_from(&cb.moved);
         if let Some(draw) = draw {
             let mut params = [AnalysisParams::zeroed(); MAX_ANALYSIS_SLOTS];
             for (slot, p) in params.iter_mut().zip(&draw.params) {
@@ -2973,7 +2988,7 @@ impl GpuScene {
             .upload(device, queue, &cb.overlay.lines, 2);
         // Umrisslinien folgen dem Auge: neu nur, wenn sich Szene oder Auge geändert haben.
         if !cb.style.faces_colored() {
-            let key = Some((cb.scene_version, cb.eye.map(f32::to_bits)));
+            let key = Some((cb.scene_version, cb.eye.map(f32::to_bits), cb.moved.clone()));
             if pane.silhouettes_for != key {
                 if self.contour_version != Some(cb.scene_version) {
                     let geometry = crate::silhouette::geometry_key(&cb.scene);
@@ -2984,7 +2999,12 @@ impl GpuScene {
                     self.contour_version = Some(cb.scene_version);
                 }
                 let edges = self.contour_edges.as_ref().map_or(&[][..], |c| &c.1);
-                let lines = crate::silhouette::silhouette_lines(&cb.scene, edges, cb.eye.into());
+                let lines = crate::silhouette::placed_silhouette_lines(
+                    &cb.scene,
+                    edges,
+                    cb.eye.into(),
+                    cb.moved.as_ref(),
+                );
                 pane.silhouettes.upload(device, queue, &lines, 2);
                 pane.silhouettes_for = key;
             }
@@ -3330,10 +3350,10 @@ impl GpuScene {
                     };
                     match step {
                         CapStep::Mark(k) => {
-                            let (first, count) = pane.caps[k];
+                            let (range, instance) = pane.caps[k].clone();
                             render_pass.set_pipeline(&lazy.cap_mark);
                             render_pass.set_vertex_buffer(0, vb.slice(..));
-                            render_pass.draw_indexed(first..first + count, 0, 0..1);
+                            render_pass.draw_indexed(range, 0, instance..instance + 1);
                         }
                         CapStep::Fill(k) => {
                             render_pass.set_pipeline(if depth_only {
@@ -3408,8 +3428,9 @@ impl GpuScene {
             render_pass.set_pipeline(face_pipeline);
             render_pass.set_vertex_buffer(0, vb.slice(..));
             render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-            for range in face_ranges_for(&self.bodies, analysed) {
-                render_pass.draw_indexed(range, 0, 0..1);
+            let skip = analysed.unwrap_or(&[]);
+            for (range, i) in face_draws(&self.bodies, skip, pane.moved.as_ref()) {
+                render_pass.draw_indexed(range, 0, i..i + 1);
             }
         }
         if let (Some(a), Some(bind_group)) = (&self.analysis, analysis_bind)
@@ -3441,7 +3462,9 @@ impl GpuScene {
         {
             render_pass.set_pipeline(&p.hidden_line);
             render_pass.set_vertex_buffer(0, hvb.slice(..));
-            render_pass.draw(0..self.line_vertex_count, 0..1);
+            for (range, i) in line_draws(&self.line_ranges, pane.moved.as_ref()) {
+                render_pass.draw(range, i..i + 1);
+            }
         }
         // Sichtbare Kanten; im Drahtkörper ohne Tiefenprüfung, dann sind auch die verdeckten
         // durchgezogen da.
@@ -3452,7 +3475,9 @@ impl GpuScene {
             };
             render_pass.set_pipeline(pipeline);
             render_pass.set_vertex_buffer(0, lvb.slice(..));
-            render_pass.draw(0..self.line_vertex_count, 0..1);
+            for (range, i) in line_draws(&self.line_ranges, pane.moved.as_ref()) {
+                render_pass.draw(range, i..i + 1);
+            }
             if wire {
                 pane.silhouettes.draw(render_pass, pipeline);
             }
@@ -3846,6 +3871,11 @@ pub struct ViewportCallback {
     /// Größe des Callback-Rechtecks in physischen Pixeln (Breite, Höhe); der Strichabstand der
     /// verdeckten Kanten rechnet damit. `prepare` kennt das Rechteck nicht, darum hier.
     pub viewport_px: [f32; 2],
+    /// Vorschau beim Verschieben (TP 9): Körper, die nur im Bild an anderer Stelle stehen (mit
+    /// [`MovedBodies::keep_original`] zusätzlich zu ihrer eigenen);
+    /// `None` = keine. Analysierte Körper zeichnet die Analyse an der alten Stelle, darum gibt
+    /// die App währenddessen keine `analysis` mit.
+    pub moved: Option<MovedBodies>,
     /// Ansichtsfenster dieses Callbacks (`0..MAX_PANES`, Spec §5.8): Jedes Fenster hat eigene
     /// GPU-Puffer für Kamera, Raster, Striche und Überlagerung, die Szene ist gemeinsam.
     pub pane: usize,
@@ -4329,8 +4359,8 @@ mod tests {
     #[test]
     fn uniforms_match_the_wgsl_layout() {
         // mat4 (64) + vec4 (16) + vec4 (16) + vec4 Auge (16) + f32 (auf 16) + vec4 + f32 (auf 16)
-        // + vec4 Bildgröße + 2 × vec4 Kantenfarbe.
-        assert_eq!(std::mem::size_of::<super::Uniforms>(), 208);
+        // + vec4 Bildgröße + 2 × vec4 Kantenfarbe + mat4 Vorschau beim Verschieben.
+        assert_eq!(std::mem::size_of::<super::Uniforms>(), 272);
     }
 
     /// Die Uniform-Struktur ist ein Vielfaches von 16 Byte, und ihre Felder liegen dort, wo WGSL
@@ -4348,6 +4378,7 @@ mod tests {
         assert_eq!(offset_of!(super::Uniforms, viewport_px), 160);
         assert_eq!(offset_of!(super::Uniforms, edge_base), 176);
         assert_eq!(offset_of!(super::Uniforms, edge_wire), 192);
+        assert_eq!(offset_of!(super::Uniforms, moved), 208);
         let module = naga::front::wgsl::parse_str(&super::viewport_shader_source()).unwrap();
         let (_, ty) = module
             .types

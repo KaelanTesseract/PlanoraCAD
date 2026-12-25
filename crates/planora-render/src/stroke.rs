@@ -5,7 +5,7 @@
 //! schon in Bildschirmkoordinaten (NDC); der Shader reicht sie nur durch.
 
 use bytemuck::{Pod, Zeroable};
-use glam::{DVec3, Mat4, Vec2, Vec3, Vec4};
+use glam::{DMat4, DVec3, Mat4, Vec2, Vec3, Vec4};
 
 use crate::camera::{OrbitCamera, Projection};
 
@@ -71,6 +71,19 @@ pub struct Cuts {
 }
 
 impl Cuts {
+    /// Beide Ebenen, starr mit `m` bewegt.
+    pub fn moved(&self, m: &DMat4) -> Cuts {
+        let plane = |[x, y, z, d]: [f32; 4]| {
+            let n = m.transform_vector3(Vec3::new(x, y, z).as_dvec3());
+            let d = f64::from(d) - n.dot(m.w_axis.truncate());
+            [n.x as f32, n.y as f32, n.z as f32, d as f32]
+        };
+        Cuts {
+            slice: self.slice.map(plane),
+            section: self.section.map(plane),
+        }
+    }
+
     fn planes(&self) -> impl Iterator<Item = [f32; 4]> {
         self.slice.into_iter().chain(self.section)
     }

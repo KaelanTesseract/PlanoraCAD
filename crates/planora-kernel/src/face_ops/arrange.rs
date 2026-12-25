@@ -11,6 +11,7 @@ use crate::boolean::{
     interior_point, intersect_surfaces, mutual_sections, reverse_loop, seg_intersections, sew,
     split_face,
 };
+use crate::elliptic::unsupported;
 use crate::face_merge::merge_same_faces;
 use crate::geometry::{Curve, Surface, UvRect};
 use crate::topology::{Face, FaceTag, Solid};
@@ -94,6 +95,10 @@ pub(crate) fn arrange_in(
     tol: &Tolerance,
     handle: &ScopeHandle<'_>,
 ) -> Result<Option<Solid>, FaceOpError> {
+    // Trägerstücke und ihre Ränder gibt es nur für runde Flächen ([`patch_face`]).
+    if let Some(c) = carriers.iter().find(|c| c.surface.is_elliptic()) {
+        return Err(FaceOpError::Unsupported(unsupported(&c.surface)));
+    }
     let (carriers, sources) = unite_coincident(carriers, tol);
     let kind = |i: usize, j: usize| {
         let far = |a: &usize| sources[j].iter().all(|b| apart(*a, *b));

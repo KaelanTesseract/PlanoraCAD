@@ -4,12 +4,16 @@ mod angle;
 mod closest;
 mod coarse;
 mod element;
+mod elliptic;
 mod exact;
 mod face_bounds;
+mod freeform_extent;
 mod mass;
 mod recognize;
 mod region;
+mod rings;
 mod section;
+mod trim;
 mod values;
 
 pub use angle::{

@@ -14,13 +14,15 @@
 //! - **In Zeitachse suchen** wählt die Schritte: bei Körpern die Kette ihrer Spitze, sonst den
 //!   Schritt selbst. Grundebenen haben keinen Schritt.
 
+use std::collections::HashSet;
+
 use crate::history_bar;
 use crate::keymap::Action;
 use crate::nav_tool::LookTarget;
 use crate::selection::SelectMode;
 use crate::state::AppState;
 use planora_feature::planes::{PlaneBase, PlaneDef};
-use planora_feature::{FeatureId, FeatureKind, StandardPlane, UcsPart};
+use planora_feature::{BodyRef, FeatureId, FeatureKind, StandardPlane, UcsPart};
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3};
 use planora_render::Pick;
@@ -93,19 +95,21 @@ enum Target {
 
 // ---- Ziele ------------------------------------------------------------------------------------
 
-/// Die Körper (Indizes in `bodies`), die zur Kette des Features `id` gehören (Spitze wie im
-/// Browser, [`history_bar::browser_row_of`]).
-fn bodies_of_feature(state: &AppState, id: FeatureId) -> Vec<usize> {
-    let Some(row) = history_bar::browser_row_of(state, id) else {
-        return Vec::new();
-    };
-    state
-        .bodies
-        .iter()
-        .enumerate()
-        .filter(|(_, b)| history_bar::browser_row_of(state, b.source.feature) == Some(row))
+/// Die Körper (Indizes in `bodies`), deren Ende in der Zeitleiste `keep` erfüllt.
+fn bodies_ending(state: &AppState, keep: impl Fn(BodyRef) -> bool) -> Vec<usize> {
+    let ends = state.document.body_ends();
+    let bodies = state.bodies.iter().enumerate();
+    bodies
+        .filter(|(_, b)| keep(ends.end(b.source)))
         .map(|(j, _)| j)
         .collect()
+}
+
+/// Die eigenen Körper des Schritts `id` (Indizes in `bodies`) am Ende ihrer Linie; sie können
+/// getrennte Wege gehen ([`planora_feature::Document::ends_of_step`]).
+fn bodies_of_feature(state: &AppState, id: FeatureId) -> Vec<usize> {
+    let of_step: HashSet<BodyRef> = state.document.ends_of_step(id).into_iter().collect();
+    bodies_ending(state, |end| of_step.contains(&end))
 }
 
 /// Die Ziele eines Features (Browserzeile oder Schritt): eigene Zeilen für sich, Körperschritte
@@ -129,7 +133,11 @@ fn feature_targets(state: &AppState, id: FeatureId) -> Vec<Target> {
 fn row_targets(state: &AppState, row: FindRow) -> Vec<Target> {
     match row {
         FindRow::Body(_, Some(j)) if j < state.bodies.len() => vec![Target::Pick(Pick::Body(j))],
-        FindRow::Body(tip, _) => feature_targets(state, tip),
+        // Ohne sichtbaren Körper: nur Körper, die hier enden, nicht ihre Nachbarn.
+        FindRow::Body(tip, _) => bodies_ending(state, |end| end.feature == tip)
+            .into_iter()
+            .map(|j| Target::Pick(Pick::Body(j)))
+            .collect(),
         FindRow::Feature(id) | FindRow::Step(id) => feature_targets(state, id),
         FindRow::Origin(p) => vec![Target::Pick(Pick::OriginPlane(p))],
     }
@@ -189,6 +197,23 @@ fn target_feature(state: &AppState, t: Target) -> Option<FeatureId> {
     }
 }
 
+/// Der Körper (Index in `bodies`), zu dem das Ziel gehört.
+fn target_body(t: Target) -> Option<usize> {
+    match t {
+        Target::Pick(p) => crate::state::pick_body_of(p),
+        Target::Sketch(_) => None,
+    }
+}
+
+/// Alle Schritte, die den Körper `j` bilden, bis zu seinem Ende in der Zeitleiste.
+fn body_steps(state: &AppState, j: usize) -> Vec<FeatureId> {
+    let doc = &state.document;
+    let Some(b) = state.bodies.get(j) else {
+        return Vec::new();
+    };
+    doc.body_chain(doc.body_ends().end(b.source))
+}
+
 /// Die Schritte der Zeitleiste zu den Zielen: bei Körpern die Kette ihrer Spitze (wie die
 /// Körperzeile im Browser), sonst der Schritt selbst.
 fn timeline_steps(state: &AppState, targets: &[Target]) -> Vec<FeatureId> {
@@ -199,6 +224,8 @@ fn timeline_steps(state: &AppState, targets: &[Target]) -> Vec<FeatureId> {
         };
         if own_row(t) {
             steps.push(id);
+        } else if let Some(j) = target_body(*t) {
+            steps.extend(body_steps(state, j));
         } else if let Some(tip) = history_bar::browser_row_of(state, id) {
             steps.extend(state.document.chain(tip));
         }
@@ -493,11 +520,16 @@ fn select_targets(state: &mut AppState, targets: &[Target]) {
 }
 
 /// „In Browser suchen“ zu den Zielen: Ordner auf, zur ersten Zeile rollen; die Auswahl bleibt.
-/// Grundebenen öffnen den Ordner „Ursprung“.
+/// Grundebenen öffnen den Ordner „Ursprung“. Ein Körper hat die Zeile seines Endes, auch wenn
+/// andere Körper desselben Schritts anders weitergehen.
 fn find_targets_in_browser(state: &mut AppState, targets: &[Target]) {
-    let ids: Vec<FeatureId> = targets
+    let ends = state.document.body_ends();
+    let rows: Vec<FeatureId> = targets
         .iter()
-        .filter_map(|t| target_feature(state, *t))
+        .filter_map(|t| match target_body(*t) {
+            Some(j) => state.bodies.get(j).map(|b| ends.end(b.source).feature),
+            None => history_bar::browser_row_of(state, target_feature(state, *t)?),
+        })
         .collect();
     if targets
         .iter()
@@ -507,7 +539,7 @@ fn find_targets_in_browser(state: &mut AppState, targets: &[Target]) {
             .tree_folders
             .set_open(crate::browser::Folder::Origin, true);
     }
-    history_bar::reveal_in_browser(state, &ids);
+    history_bar::reveal_rows(state, &rows);
 }
 
 /// Führt die Suche `to` mit der aktuellen Wahl aus (Taste, Menü, Markierungsmenü, Befehlsbox).
@@ -584,7 +616,11 @@ pub fn run_row(state: &mut AppState, row: FindRow, to: FindIn) {
             find_targets_in_window(state, &targets);
         }
         FindIn::Timeline => match row {
-            // Körperzeile: die Kette ihrer Spitze (wie bisher).
+            // Körperzeile: die Kette des Körpers, ohne sichtbaren Körper die ihrer Spitze.
+            FindRow::Body(_, Some(j)) => {
+                let steps = body_steps(state, j);
+                history_bar::find_steps_in_timeline(state, steps);
+            }
             FindRow::Body(tip, _) => history_bar::find_in_timeline(state, tip),
             _ => {
                 let steps = timeline_steps(state, &targets);

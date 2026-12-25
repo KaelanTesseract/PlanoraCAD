@@ -57,8 +57,14 @@ pub fn pressed_if(
     // Plug-in-Dialog den Fokus für die Zwischenablage, bleiben die Ereignisse für ihn.
     // Die gezeigte Fläche eines 0.4-Plug-ins bekommt sie auch ohne eigenen Fokus, solange kein
     // anderes Element ihn hat ([`super::clipboard_keys::canvas_clip_free`]).
+    // Im Modell gelten sie Körpern (TP 9), außer ein Fenster ist offen (dann will die App diese
+    // Aktionen nicht) oder Text einer Beschriftung ist markiert (Strg+C gehört dann egui).
+    let bodies = area == Area::Model
+        && want(Action::BodyCopy)
+        && !super::clipboard_keys::label_text_selected(ctx);
     let convert = !super::clipboard_keys::dialog_focus(ctx)
-        && (area == Area::Sketch
+        && (bodies
+            || area == Area::Sketch
             || (area == Area::Canvas
                 && (super::clipboard_keys::canvas_focus(ctx)
                     || super::clipboard_keys::canvas_clip_free(ctx))));

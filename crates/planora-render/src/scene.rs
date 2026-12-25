@@ -341,6 +341,9 @@ pub struct SceneData {
     /// Ein Eintrag je gezeichnetem Körper in Körperreihenfolge; leere Netze (ausgeblendete
     /// Körper) fehlen, [`BodyRange::body`] bleibt der Index in der Körperliste.
     pub bodies: Vec<BodyRange>,
+    /// Je Körper mit Kanten sein Index und der Bereich seiner `line_vertices`, lückenlos in
+    /// Pufferreihenfolge.
+    pub line_ranges: Vec<(usize, std::ops::Range<u32>)>,
     /// Farbe der Kanten ohne Hervorhebung ([`Palette::edge_base`]) …
     pub edge_base: [f32; 4],
     /// … und die, die ein Fenster im Drahtkörper-Stil statt ihrer zeichnet
@@ -540,6 +543,7 @@ pub fn build_scene_view(
             .face_indices
             .extend(mesh.indices.iter().map(|i| i + vertex_base));
 
+        let first_line = scene.line_vertices.len() as u32;
         let edge_colors: std::collections::HashMap<Id<Edge>, [f32; 4]> =
             style.edges.iter().copied().collect();
         let face_edge_colors = if wireframe {
@@ -602,6 +606,10 @@ pub fn build_scene_view(
                     }
                 }
             }
+        }
+        let lines = first_line..scene.line_vertices.len() as u32;
+        if !lines.is_empty() {
+            scene.line_ranges.push((body, lines));
         }
     }
 

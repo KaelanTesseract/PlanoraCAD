@@ -1,6 +1,7 @@
 //! Mehrere offene Dokumente (Tabs) mit Speichern, Öffnen, Versionen und Autosicherung. Die
 //! Logik kennt keine Oberfläche; die Fenster dazu stehen in `tabs.rs`, `prompts.rs` und den Panels.
 
+use crate::align_dialog::AlignDialog;
 use crate::blend_dialog::BlendDialog;
 use crate::construct_dialog::ConstructDialog;
 use crate::create_dialog::CreateDialog;
@@ -13,8 +14,10 @@ use crate::insert::canvas_dialog::CanvasDialog;
 use crate::insert::dxf_dialog::DxfDialog;
 use crate::insert::svg_dialog::SvgDialog;
 use crate::keymap::Keymap;
+use crate::move_dialog::MoveDialog;
 use crate::parameter_dialog::ParameterDialog;
 use crate::places::{FavoriteChange, Places};
+use crate::scale_dialog::ScaleDialog;
 use crate::state::{AppState, redo_failed, undo_failed};
 use crate::step_import_dialog::StepImportDialog;
 use crate::ucs_dialog::UcsDialog;
@@ -618,6 +621,7 @@ impl DocTab {
     /// Anfang jedes Beobachtens des Verlaufs, also am Ende jedes Bilds. Plug-in-Körper enden über
     /// [`crate::plugin_bodies::settle_edits`].
     pub fn settle_edit_marker(&mut self) {
+        self.close_left_edit();
         let Some(e) = self.state.edit_marker else {
             return;
         };
@@ -639,6 +643,7 @@ impl DocTab {
                 .ucs_dialog
                 .as_ref()
                 .is_some_and(|d| d.editing() == Some(e.step))
+            || s.editing_body_step() == Some(e.step)
             || self
                 .canvas_dialog
                 .as_ref()
@@ -672,6 +677,7 @@ impl DocTab {
                 .ucs_dialog
                 .as_ref()
                 .is_some_and(|d| d.editing() == Some(e.step))
+            || s.editing_body_step() == Some(e.step)
             || self
                 .canvas_dialog
                 .as_ref()
@@ -1142,7 +1148,8 @@ impl DocTab {
             || self
                 .ucs_dialog
                 .as_ref()
-                .is_some_and(|d| d.editing().is_some());
+                .is_some_and(|d| d.editing().is_some())
+            || self.state.editing_body_step().is_some();
         if self.feature_dialog.take().is_some() || edit_plane {
             if edit_plane {
                 self.close_construct_dialog();
@@ -1153,14 +1160,37 @@ impl DocTab {
         self.settle_edit_marker();
     }
 
-    /// Schließt die Fenster „Konstruktionsgeometrie“ und „Benutzerkoordinatensystem (BKS)“
-    /// (falls offen) und gibt Ansicht und Browser wieder frei; es bleibt nichts zurück.
+    /// Schließt die Fenster „Konstruktionsgeometrie“, „Benutzerkoordinatensystem (BKS)“,
+    /// „Verschieben/Kopieren“, „Ausrichten“ und „Maßstab“ (falls offen) und gibt Ansicht und
+    /// Browser wieder frei; es bleibt nichts zurück.
     pub fn close_construct_dialog(&mut self) {
         if self.construct_dialog.take().is_some() {
             ConstructDialog::finish(&mut self.state);
         }
         if self.ucs_dialog.take().is_some() {
             UcsDialog::finish(&mut self.state);
+        }
+        if self.state.move_dialog.take().is_some() {
+            MoveDialog::finish(&mut self.state);
+        }
+        if self.state.align_dialog.take().is_some() {
+            AlignDialog::finish(&mut self.state);
+        }
+        if self.state.scale_dialog.take().is_some() {
+            ScaleDialog::finish(&mut self.state);
+        }
+    }
+
+    /// Schließt „DXF einfügen“, „SVG einfügen“ und „Leinwand“ samt Vorschau und Griffen.
+    pub(crate) fn close_insert_dialogs(&mut self) {
+        if self.dxf_dialog.take().is_some() {
+            DxfDialog::finish(&mut self.state);
+        }
+        if self.svg_dialog.take().is_some() {
+            SvgDialog::finish(&mut self.state);
+        }
+        if self.canvas_dialog.take().is_some() {
+            CanvasDialog::finish(&mut self.state);
         }
     }
 
@@ -1231,7 +1261,8 @@ impl DocTab {
 
     /// Öffnet das Fenster „Bearbeiten“ für das Feature `id`: bei Konstruktionsebene, -achse und
     /// -punkt das Fenster „Konstruktionsgeometrie“ mit ihren Werten, beim
-    /// Benutzerkoordinatensystem das Fenster „Benutzerkoordinatensystem (BKS)“, sonst
+    /// Benutzerkoordinatensystem das Fenster „Benutzerkoordinatensystem (BKS)“, bei „Verschieben“
+    /// das Fenster „Verschieben/Kopieren“, bei „Ausrichten“ das Fenster „Ausrichten“, sonst
     /// [`FeatureDialog`].
     pub fn open_edit(&mut self, id: FeatureId) {
         self.open_edit_in(id, None);
@@ -1240,11 +1271,13 @@ impl DocTab {
     /// Wie [`Self::open_edit`]; `dir` ist der zuletzt benutzte Ordner der Austauschfenster
     /// (wie beim Einfügen), sonst der Standardordner.
     pub fn open_edit_in(&mut self, id: FeatureId, dir: Option<std::path::PathBuf>) {
+        self.close_left_edit();
         let open = self.feature_dialog.as_ref();
         if open.is_some_and(|d| d.picks_profiles() && d.feature() == id) {
             // Das Fenster dieses Schritts ist schon offen: Es behält seine Eingaben und den Marker.
             return;
         }
+        self.close_create_windows();
         if self.state.is_canvas(id) {
             // „Leinwand bearbeiten“: gesperrt, solange eine Skizze offen ist.
             if let Some(why) = self.state.canvas_lock() {
@@ -1257,16 +1290,26 @@ impl DocTab {
                 self.close_blend_dialog();
                 self.state.cancel_pending_pick();
                 self.close_construct_dialog();
-                if self.dxf_dialog.take().is_some() {
-                    DxfDialog::finish(&mut self.state);
-                }
-                if self.svg_dialog.take().is_some() {
-                    SvgDialog::finish(&mut self.state);
-                }
-                if self.canvas_dialog.take().is_some() {
-                    CanvasDialog::finish(&mut self.state);
-                }
+                self.close_insert_dialogs();
                 self.canvas_dialog = Some(d);
+            }
+            return;
+        }
+        if self.state.is_body_step(id) {
+            // „Verschieben“ bearbeitet das Fenster „Verschieben/Kopieren“, „Ausrichten“ und
+            // „Maßstab“ je ihr eigenes; jedes nimmt nur seine Schritte. Sie wählen in der Ansicht:
+            // „Extrudieren“, „Drehen“ und „Schale“ schließen vorher.
+            crate::app::close_view_forms(self);
+            self.feature_dialog = None;
+            self.close_blend_dialog();
+            self.state.cancel_pending_pick();
+            self.close_insert_dialogs();
+            self.close_construct_dialog();
+            // Es braucht den Stand vor dem Schritt, auch ohne den Weg über `open_editor`.
+            if self.state.begin_edit_marker(id).is_ok() {
+                self.state.move_dialog = MoveDialog::edit(&self.state, id);
+                self.state.align_dialog = AlignDialog::edit(&self.state, id);
+                self.state.scale_dialog = ScaleDialog::edit(&self.state, id);
             }
             return;
         }
@@ -1274,10 +1317,13 @@ impl DocTab {
         let ucs = UcsDialog::edit(&self.state, id);
         if construct.is_some() || ucs.is_some() {
             // Ebenen, Achsen und Punkte bearbeitet das Fenster „Konstruktionsgeometrie“, ein
-            // Benutzerkoordinatensystem sein eigenes.
+            // Benutzerkoordinatensystem sein eigenes. Auch „Extrudieren“, „Drehen“ und „Schale“
+            // (Anlegen) schließen: Sie wählen in derselben Ansicht.
+            crate::app::close_view_forms(self);
             self.feature_dialog = None;
             self.close_blend_dialog();
             self.state.cancel_pending_pick();
+            self.close_insert_dialogs();
             self.close_hole_dialog();
             self.close_construct_dialog();
             self.construct_dialog = construct;
@@ -1296,6 +1342,10 @@ impl DocTab {
             // Das Bearbeiten-Fenster kann Profile wählen: ein Wahlmodus endet.
             self.state.cancel_pending_pick();
             self.close_blend_dialog();
+            self.close_insert_dialogs();
+            // „Verschieben/Kopieren“, „Ausrichten“, „Konstruktionsgeometrie“ und BKS wählen in
+            // derselben Ansicht. Der Marker gehört schon zu diesem Schritt und bleibt.
+            self.close_construct_dialog();
             self.feature_dialog = FeatureDialog::new(&self.state, id);
             // Die Bohrung wählt Punkt, Kanten und Ziel in der Ansicht: „Konstruktionsgeometrie“
             // und „BKS“ schließen wie beim Anlegen einer Bohrung.
@@ -1340,6 +1390,7 @@ impl DocTab {
             || self.drawing_dialog.is_some()
             || s.dimension_dialog.is_some()
             || s.sheet_dialog.is_some()
+            || s.moving_window_open()
             || s.pending_delete.is_some()
             || s.pending_delete_drawing.is_some()
             || s.pending_delete_dimension.is_some()

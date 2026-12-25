@@ -1668,3 +1668,22 @@ fn named_view_labels() {
         assert_ne!(t(key), key, "Schlüssel {key} fehlt");
     }
 }
+
+/// „Verschieben/Kopieren“ mit „Kopie erstellen“ legt zwei Schritte an; der Name bleibt der des
+/// Befehls.
+#[test]
+fn a_move_with_a_copy_is_named_after_the_move() {
+    use planora_app::move_dialog::{MoveDialog, MoveType};
+    let moved = |copy: bool| {
+        let mut s = one_box();
+        s.select_single_body(Some(0));
+        label(&mut s, |s| {
+            let mut d = MoveDialog::new(s);
+            d.set_type(s, MoveType::Translate);
+            d.set_copy(copy);
+            d.set_text(s, planora_feature::FieldKey::X, "5");
+            d.ok(s).unwrap();
+        })
+    };
+    assert_eq!(moved(true), moved(false));
+}

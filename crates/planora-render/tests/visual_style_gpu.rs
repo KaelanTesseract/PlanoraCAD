@@ -105,6 +105,7 @@ fn shoot_with(
     };
     let scene = build_scene(&[mesh], &Highlight::default(), &palette);
     let mut cb = ViewportCallback {
+        moved: None,
         view_proj: cam.view_proj().to_cols_array_2d(),
         light_dir: cam.light_dir().to_array(),
         eye: cam.eye().to_array(),
@@ -803,6 +804,110 @@ fn wireframe_draws_the_outline_of_a_cylinder() {
             let d = Vec2::from_angle(sign * turn).rotate(to_eye / dist);
             let p = darkest(&shot.img, shot.pixel_of(d.extend(1.0)));
             assert!(sum(p) < LINE_SUM, "{style:?}: {p:?}");
+        }
+    }
+}
+
+/// Vorschau beim Verschieben (TP 9): Ein Körper mit Matrix sieht in jedem Stil, mit und ohne
+/// Querschnitt, aus wie das ebenso umgerechnete Netz, ohne dass die Szene neu gebaut wird.
+#[test]
+fn a_moved_body_looks_like_its_transformed_mesh() {
+    check_moved_body(false);
+}
+
+/// Mit „Kopie erstellen“ steht der Körper an beiden Stellen, wie zwei Netze in einer Szene.
+#[test]
+fn a_kept_original_and_its_copy_look_like_two_meshes() {
+    check_moved_body(true);
+}
+
+/// Die Vorschau von „Maßstab“ streckt je Achse anders: Auch die Beleuchtung stimmt.
+#[test]
+fn a_stretched_body_is_lit_like_a_stretched_mesh() {
+    let matrix = glam::DMat4::from_scale_rotation_translation(
+        DVec3::new(1.6, 0.4, 0.7),
+        glam::DQuat::IDENTITY,
+        DVec3::new(0.2, -0.1, 0.1),
+    );
+    // Gedreht gestreckt stehen auch die ebenen Flächen schräg zu den Achsen.
+    let turned = matrix * glam::DMat4::from_rotation_z(0.6);
+    check_placed_body(matrix, false, 24);
+    check_placed_body(turned, false, 24);
+}
+
+fn check_moved_body(keep_original: bool) {
+    let matrix = glam::DMat4::from_rotation_translation(
+        glam::DQuat::from_rotation_z(0.5),
+        DVec3::new(0.7, -0.3, 0.2),
+    );
+    check_placed_body(matrix, keep_original, 120);
+}
+
+/// Zeichnet Würfel und Zylinder mit `matrix` als Vorschau und vergleicht mit wirklich
+/// umgerechneten Netzen; `far` ist der Unterschied der Farbsumme, ab dem ein Bildpunkt zählt.
+fn check_placed_body(matrix: glam::DMat4, keep_original: bool, far: i32) {
+    let normals = matrix.inverse().transpose();
+    for (mesh, what) in [(cube(), "Würfel"), (cylinder(), "Zylinder")] {
+        let mut placed = mesh.clone();
+        for p in &mut placed.positions {
+            *p = matrix.transform_point3(*p);
+        }
+        for n in &mut placed.normals {
+            *n = normals.transform_vector3(*n).normalize();
+        }
+        for p in placed.edge_lines.iter_mut().flat_map(|l| &mut l.points) {
+            *p = matrix.transform_point3(*p);
+        }
+        let palette = Palette {
+            face_base: BLUE,
+            edge_base: BLACK,
+            ..Palette::light()
+        };
+        for (style, cut) in VisualStyle::ALL
+            .into_iter()
+            .flat_map(|s| [(s, false), (s, true)])
+        {
+            let section = |cb: &mut ViewportCallback| {
+                cb.section = cut.then(|| SectionDraw {
+                    plane: section_plane(DVec3::Z, DVec3::Z),
+                    origin: DVec3::Z,
+                    fill: SectionFill::FromBody,
+                    hatch: false,
+                });
+            };
+            let both = [&mesh, &placed];
+            let meshes = if keep_original { &both[..] } else { &both[1..] };
+            let still = shoot_with(style, &mesh, 128, 128, |cb, _| section(cb));
+            let moved = shoot_with(style, &mesh, 128, 128, |cb, _| {
+                section(cb);
+                cb.moved = Some(MovedBodies {
+                    bodies: vec![0],
+                    matrix: matrix.as_mat4(),
+                    keep_original,
+                });
+            });
+            let wanted = shoot_with(style, &mesh, 128, 128, |cb, _| {
+                section(cb);
+                let scene = build_scene(meshes, &Highlight::default(), &palette);
+                cb.scene = std::sync::Arc::new(scene);
+            });
+            let (Some(still), Some(moved), Some(wanted)) = (still, moved, wanted) else {
+                return;
+            };
+            let differing = |a: &Image, b: &Image| {
+                let differs = |(p, q): (&[u8; 4], &[u8; 4])| (sum(*p) - sum(*q)).abs() > far;
+                a.px.iter().zip(&b.px).filter(|pair| differs(*pair)).count()
+            };
+            let what = format!("{what}, {style:?}, Schnitt {cut}");
+            // Rundung verschiebt höchstens einzelne Linienpunkte; genauer verglichen zählen auch
+            // die geglätteten Ränder gestrichelter Linien. Falsche Normalen färben über 1000 um.
+            let off = differing(&moved.img, &wanted.img);
+            let most = if far < 120 { 100 } else { 20 };
+            assert!(off < most, "{what}: {off} Bildpunkte anders");
+            let away = differing(&moved.img, &still.img);
+            // Bleibt das Original stehen, kommt nur der Teil der Kopie daneben dazu.
+            let least = if keep_original { 100 } else { 200 };
+            assert!(away > least, "{what}: nur {away} Bildpunkte bewegt");
         }
     }
 }

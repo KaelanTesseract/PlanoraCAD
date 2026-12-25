@@ -94,6 +94,13 @@ impl ReplaceFacesSpec {
 
     pub(crate) fn dependencies(&self) -> Vec<FeatureId> {
         let mut out = pick_dependencies(&self.picks);
+        out.extend(self.target_dependencies());
+        out
+    }
+
+    /// Schritte, von denen das Ziel abhängt.
+    pub(crate) fn target_dependencies(&self) -> Vec<FeatureId> {
+        let mut out = Vec::new();
         match &self.target {
             ReplaceWith::Plane(b) => b.dependencies(&mut out),
             ReplaceWith::Face(f) => out.push(FeatureId(f.origin)),

@@ -3,7 +3,7 @@
 
 use planora_i18n::tr;
 use planora_kernel::{
-    AnalyticKernel, BoolOp, Curve, Face, Id, Kernel, ProfileLoop, Segment, Solid, revolve,
+    AnalyticKernel, BoolOp, Curve, Face, FaceTag, Id, Kernel, ProfileLoop, Segment, Solid, revolve,
 };
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
 
@@ -386,6 +386,14 @@ fn far_depth(bounds: &[(DVec3, DVec3)], frame: &Frame) -> f64 {
 /// Marke der Fläche `zone` der Bohrung `key`. Gespeicherter Bezeichner, bleibt deutsch.
 fn face_role(key: HoleKey, zone: &str) -> String {
     format!("Bohrung {key} {zone}")
+}
+
+/// Die Marke der Flächen, die der Teil `zone` der Bohrung `key` des Features `id` hinterlässt.
+pub(crate) fn face_mark(id: FeatureId, key: HoleKey, zone: HoleZone) -> FaceTag {
+    FaceTag {
+        origin: id.0,
+        role: face_role(key, zone_name(zone)),
+    }
 }
 
 /// Erste Fläche aus [`hole_faces`].

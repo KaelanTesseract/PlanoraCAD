@@ -3,16 +3,18 @@
 
 use planora_i18n::tr;
 use planora_kernel::{Curve, Face, Solid};
-use planora_math::DVec3;
+use planora_math::{DMat4, DVec3};
 use std::f64::consts::{PI, TAU};
 
 use crate::error::FeatureError;
 use crate::hole::{HoleFeature, HoleTap};
-use crate::hole_build::{Drill, Drills, drills, hole_face, hole_faces};
+use crate::hole_build::{Drill, Drills, drills, hole_faces};
 use crate::hole_profile::HoleZone;
+use crate::hole_wall::Walls;
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, FeatureStatus};
 
-/// Kosmetisches Gewinde an einer Bohrungswand. Längen in mm.
+/// Kosmetisches Gewinde an einer Bohrungswand. Längen in mm, alle Maße am Stand der Bohrung:
+/// [`CosmeticThread::placed`] bringt die fertige Linie an ihren Platz im Körper.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CosmeticThread {
     pub feature: FeatureId,
@@ -31,6 +33,9 @@ pub struct CosmeticThread {
     /// Halber Kegelwinkel in Grad, der Radius nimmt entlang `dir` ab; 0 beim zylindrischen Gewinde.
     pub half_angle: f64,
     pub right_handed: bool,
+    /// Was spätere Schritte mit dem Körper getan haben (Verschieben, Ausrichten, Maßstab). Die Linie
+    /// geht denselben Weg wie die Wand, auch bei ungleicher Streckung.
+    pub placed: DMat4,
 }
 
 /// Teil der Bohrung, der das Gewinde trägt; `None` ohne Gewinde.
@@ -45,7 +50,8 @@ fn thread_zone(tap: &HoleTap) -> Option<HoleZone> {
 /// Kurvenpunkte je Freiformkante für [`depth_range`].
 const NURBS_SAMPLES: usize = 65;
 
-/// Kleinste und größte Tiefe der Flächen `faces` von `s` ab `origin` entlang `dir`. Wand, Kegel und
+/// Kleinste und größte Tiefe der Flächen `faces` von `s` ab `origin` entlang `dir` (bei gestreckten
+/// Körpern nicht unbedingt der Länge 1). Wand, Kegel und
 /// ebene Böden erreichen beide am Rand: Geraden an den Enden, Kreis und Ellipse auch im Scheitel,
 /// Freiformkanten an Kurvenpunkten (von innen genähert).
 fn depth_range<'a>(
@@ -185,10 +191,11 @@ fn thread_shape(tap: &HoleTap, d: &Drill, start: f64) -> Option<(f64, f64, f64, 
 }
 
 /// Alle kosmetischen Gewinde des Dokuments: je Bohrung und Körper, der ihre Gewindewand jetzt trägt,
-/// ein Eintrag, soweit das Gewinde in seiner Wand liegt. Unterdrückte und fehlerhafte Bohrungen liefern keinen.
+/// ein Eintrag (mehrere, wenn er die Wand mehrfach hat, etwa nach dem Vereinigen mit seiner Kopie), soweit das Gewinde in seiner Wand liegt. Unterdrückte und fehlerhafte Bohrungen liefern keinen.
 pub fn cosmetic_threads(doc: &Document) -> Vec<CosmeticThread> {
     let mut out = Vec::new();
     let mut visible: Option<Vec<BodyRef>> = None;
+    let mut walls = Walls::new(doc);
     for (idx, f) in doc.features().iter().enumerate() {
         let FeatureKind::Hole(h) = &f.kind else {
             continue;
@@ -209,41 +216,40 @@ pub fn cosmetic_threads(doc: &Document) -> Vec<CosmeticThread> {
             let Ok(Some((start, end))) = span(doc, h, d, depth) else {
                 continue;
             };
-            // Lage der Wand in einem Körper; Verschieben nimmt sie mit.
-            let wall_origin =
-                |s: &Solid| hole_face(s, f.id, d.key, Some(zone)).map(|w| w.surface.frame().origin);
-            let Some(home) = result.bodies.iter().find_map(wall_origin) else {
-                continue;
-            };
             for r in visible.iter() {
-                let Some(s) = doc.body(*r) else { continue };
-                let Some(at) = wall_origin(s) else { continue };
-                let origin = d.frame.origin + (at - home);
-                let wall = hole_faces(s, f.id, d.key, Some(zone));
-                let Some((lo, hi)) = depth_range(s, wall, origin, d.frame.z) else {
-                    continue;
-                };
-                let (start, end) = (start.max(lo), end.min(hi));
-                if end <= start + doc.kernel.tolerance.linear {
-                    continue;
+                for (placed, faces) in walls.of(*r, f.id, d.key, zone) {
+                    // Tiefe am Stand der Bohrung: (M⁻¹p − o)·z = (p − Mo)·(M⁻ᵀz).
+                    let origin = placed.transform_point3(d.frame.origin);
+                    let dir = placed.inverse().transpose().transform_vector3(d.frame.z);
+                    let Some((lo, hi)) = doc
+                        .body(*r)
+                        .and_then(|s| depth_range(s, faces.into_iter(), origin, dir))
+                    else {
+                        continue;
+                    };
+                    let (start, end) = (start.max(lo), end.min(hi));
+                    if end <= start + doc.kernel.tolerance.linear {
+                        continue;
+                    }
+                    let Some((radius, pitch, half_angle, right_handed)) =
+                        thread_shape(&h.tap, d, start)
+                    else {
+                        continue;
+                    };
+                    out.push(CosmeticThread {
+                        feature: f.id,
+                        body: *r,
+                        origin: d.frame.origin,
+                        dir: d.frame.z,
+                        start,
+                        end,
+                        radius,
+                        pitch,
+                        half_angle,
+                        right_handed,
+                        placed,
+                    });
                 }
-                let Some((radius, pitch, half_angle, right_handed)) =
-                    thread_shape(&h.tap, d, start)
-                else {
-                    continue;
-                };
-                out.push(CosmeticThread {
-                    feature: f.id,
-                    body: *r,
-                    origin,
-                    dir: d.frame.z,
-                    start,
-                    end,
-                    radius,
-                    pitch,
-                    half_angle,
-                    right_handed,
-                });
             }
         }
     }

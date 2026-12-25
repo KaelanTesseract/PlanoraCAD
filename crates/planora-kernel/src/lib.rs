@@ -1,10 +1,12 @@
 //! Geometrie-Kernel von PlanoraCAD (B-Rep mit analytischen Flächen und Freiformflächen).
 
+mod affine;
 pub mod blend;
 pub mod boolean;
 pub mod bounds;
 pub mod curvature;
 pub mod curvature_bound;
+mod elliptic;
 pub mod error;
 pub mod extrude;
 pub mod extrude_taper;
@@ -24,10 +26,14 @@ pub mod revolve;
 pub mod revolve_chain;
 pub mod revolve_offset;
 pub mod revolve_sweep;
+mod rim;
+mod scale;
+mod scale_fit;
 pub mod topology;
 mod transform;
 pub mod validate;
 
+pub use blend::topo::{COPY_ROLE_MARK, base_role, copied_from, copy_role};
 pub use blend::{BlendEdge, BlendError, BlendKind, BlendRequest, Blended};
 pub use boolean::{
     BoolOp, BooleanError, NURBS_NODE_TOL, SectionError, SectionPartial, SectionPiece,

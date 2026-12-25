@@ -1171,7 +1171,9 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             | crate::revolve_grip::input(ui, rect, state, grip_hover)
             | crate::hole_grip::input(ui, rect, state, grip_hover)
             | crate::select_boundary::input(ui, rect, state, grip_hover)
-            | crate::ucs_grip::input(ui, rect, state, grip_hover));
+            | crate::ucs_grip::input(ui, rect, state, grip_hover)
+            | crate::move_triad::input(ui, rect, state, grip_hover)
+            | crate::scale_grip::input(ui, rect, state, grip_hover));
     if sketching {
         // Die Skizzenflächen der anderen Fenster nur anmelden (gleiche Ids in jedem Bild): egui
         // trifft einen Druck gegen die Flächen des letzten Bildes, so landet er in der Fläche
@@ -1420,6 +1422,12 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     } else if !sketching && state.measure_pick.is_some() {
         // Fenster „Messen“ (10a): Ein Klick füllt dessen aktives Auswahlfeld statt zu wählen.
         measure_input(ui, &response, rect, state);
+    } else if !sketching && state.align_dialog.is_some() {
+        // Fenster „Ausrichten“ (TP 9): Ecke, Kante, Fangpunkt oder Fläche.
+        crate::align_dialog::view_input(&response, rect, state);
+    } else if !sketching && state.scale_dialog.as_ref().is_some_and(|d| d.picks_point()) {
+        // Fenster „Maßstab“ (TP 9), Feld „Punkt“: Ecken und Punkte.
+        crate::scale_dialog::view_input(&response, rect, state);
     } else if !sketching
         && state.plane_pick.is_some()
         && state.snap_pick.as_ref().is_some_and(|p| p.active)
@@ -1922,6 +1930,7 @@ fn paint_pane(
     }
     // Form des Fensters „Nach Begrenzung auswählen“ (TP 8 E3); Körper verdecken sie.
     crate::select_boundary::strokes(state, &view, &mut strokes);
+    let moved = state.moved_bodies();
     painter.set(
         scene_slot,
         eframe::egui_wgpu::Callback::new_paint_callback(
@@ -1954,7 +1963,10 @@ fn paint_pane(
                 // Überschneidungen der Interferenz: durchscheinend über dem Modell.
                 overlay: overlay_with_extrude(state, cam.shading_eye().as_dvec3()),
                 // Zebra-Analysen der Modellansicht (nie Zeichnungen, Exporte, Vorschaubilder).
-                analysis: crate::zebra::draw(state, &cam),
+                // Während der Vorschau beim Verschieben entfallen sie: Sie zeichnen die Körper an
+                // der alten Stelle.
+                analysis: crate::zebra::draw(state, &cam).filter(|_| moved.is_none()),
+                moved,
                 // Darstellungsstil dieses Fensters.
                 style: state.panes().panes()[pane].style,
                 viewport_px: (rect.size() * ui.ctx().pixels_per_point()).into(),
@@ -2056,6 +2068,10 @@ fn paint_pane(
         crate::select_boundary::paint(painter, rect, state);
         // Versatzpfeile und Winkelbögen des Fensters „Benutzerkoordinatensystem (BKS)“.
         crate::ucs_grip::paint(painter, rect, state);
+        // Triade der freien Verschiebung (TP 9).
+        crate::move_triad::paint(painter, rect, state);
+        // Pfeile des Fensters „Maßstab“ (TP 9).
+        crate::scale_grip::paint(painter, rect, state);
         // Pfeil der Zugrichtung des Fensters „Entformschräge“ (10g).
         crate::draft_dialog::paint_arrow(painter, rect, state);
     }

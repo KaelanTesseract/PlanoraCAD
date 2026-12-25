@@ -264,6 +264,11 @@ pub fn check_curvature(
             let l = frame.to_local(p);
             Some((l.x * l.x + l.y * l.y).sqrt() * (1.0 + slope * slope).sqrt())
         }
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
+            return Err(BlendError::Unsupported(crate::elliptic::unsupported(
+                side.surface,
+            )));
+        }
         Surface::Plane { .. } | Surface::Nurbs(_) => None,
     };
     match rc {

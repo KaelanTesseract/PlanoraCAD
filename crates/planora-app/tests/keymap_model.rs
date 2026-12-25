@@ -413,6 +413,10 @@ fn model_defaults_and_conflicts_with_all_actions() {
             Action::BooleanIntersect,
             Action::PressPull,
             Action::Hole,
+            // TP 9: „Verschieben/Kopieren“, „Ausrichten“ und „Maßstab“.
+            Action::MoveCopy,
+            Action::Align,
+            Action::Scale,
             // TP 7 E3: das Benutzerkoordinatensystem, im Menü „Konstruieren“ zuerst.
             Action::Ucs,
             Action::PlaneOffset,
@@ -442,9 +446,9 @@ fn model_defaults_and_conflicts_with_all_actions() {
 #[test]
 fn fusion_keys_without_a_function_are_not_bound() {
     let km = Keymap::defaults();
-    // M Verschieben, Strg+B Alles neu berechnen, Strg+C/X/V:
-    // gibt es (noch) nicht. A Erscheinungsbild gibt es seit Task 5, 1/2/3 Auswahlwerkzeuge seit
-    // TP 8, H Bohrung seit TP 11, Q Drücken/Ziehen seit TP 13.
+    // Strg+B Alles neu berechnen, Strg+X: gibt es (noch) nicht. M Verschieben, Strg+C und Strg+V für
+    // Körper gibt es seit TP 9, H Bohrung seit TP 11, Q Drücken/Ziehen seit TP 13, A
+    // Erscheinungsbild seit Task 5, 1/2/3 Auswahlwerkzeuge seit TP 8.
     assert_eq!(
         km.action_for_key(Area::Model, &chord(Key::A, false, false, false)),
         Some(Action::Appearance)
@@ -462,11 +466,8 @@ fn fusion_keys_without_a_function_are_not_bound() {
         );
     }
     for c in [
-        chord(Key::M, false, false, false),
         chord(Key::B, true, false, false),
-        chord(Key::C, true, false, false),
         chord(Key::X, true, false, false),
-        chord(Key::V, true, false, false),
     ] {
         assert_eq!(km.action_for_key(Area::Model, &c), None, "{c:?}");
     }
@@ -848,6 +849,8 @@ fn save_undo_navigation_are_not_repeatable() {
         Action::ViewZoom,
         Action::ToggleVisibility,
         Action::DeleteSelection,
+        // „Entfernen“ hat kein Fenster und wirkt sofort, wie „Löschen“.
+        Action::RemoveBody,
         Action::RepeatLast,
     ] {
         assert!(!a.repeatable(), "{a:?}");

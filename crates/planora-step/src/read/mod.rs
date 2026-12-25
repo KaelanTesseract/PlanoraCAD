@@ -8,6 +8,7 @@
 
 pub mod assembly;
 pub mod error;
+pub mod extent;
 pub mod geom;
 pub mod import;
 pub mod index;

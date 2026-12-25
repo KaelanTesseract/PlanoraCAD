@@ -737,3 +737,91 @@ fn fillet_and_extrude(divided: bool) -> (usize, usize) {
     );
     (face_count(&d, at(round, 0)), face_count(&d, at(join, 0)))
 }
+
+/// Zwei geteilte Körper gehen danach getrennte Wege (TP 9): Jeder behält sein Ende und seine Kette,
+/// zu der auch das Werkzeug gehört, nicht aber der andere Körper.
+#[test]
+fn each_split_body_has_its_own_end_and_chain() {
+    let two = |d: &mut Document| {
+        let q = quader(d);
+        (q, block(d, "Zweiter", (10.0, 10.0, 20.0), (60.0, 0.0, 0.0)))
+    };
+    let upright = |s: &Solid, f| s.faces.get(f).unwrap().surface.frame().z.z.abs() < 0.5;
+    let chain = |d: &Document, r| {
+        let mut c = d.body_chain(r);
+        c.sort();
+        c
+    };
+
+    let mut d = Document::new();
+    let (q, r) = two(&mut d);
+    let e = level(&mut d, 8.0);
+    let id = add(&mut d, split(&[q, r], vec![tool(e)], true));
+    let motion = Motion::Translate {
+        space: Space::Component,
+        delta: DVec3::new(0.0, 50.0, 0.0),
+    };
+    let bodies = vec![at(id, 1)];
+    let m = add(&mut d, FeatureKind::MoveBodies(BodyMove { bodies, motion }));
+    assert_close("bewegt", &volumes(&d, m), &[800.0]);
+    let ends = d.body_ends();
+    assert_eq!((ends.end(q), ends.end(r)), (at(id, 0), at(m, 0)));
+    assert_eq!(chain(&d, at(id, 0)), [q.feature, e, id]);
+    assert_eq!(chain(&d, at(m, 0)), [r.feature, e, id, m]);
+
+    let mut d = Document::new();
+    let (q, r) = two(&mut d);
+    let e = level(&mut d, 8.0);
+    let mut spec = split_faces(pick(&d, q, upright), vec![tool(e)], SURFACE);
+    if let FeatureKind::SplitFace(s) = &mut spec {
+        s.faces.push(pick(&d, r, upright));
+    }
+    let id = add(&mut d, spec);
+    assert_eq!(volumes(&d, id).len(), 2);
+    let ends = d.body_ends();
+    assert_eq!((ends.end(q), ends.end(r)), (at(id, 0), at(id, 1)));
+    assert_eq!(chain(&d, at(id, 1)), [r.feature, e, id]);
+}
+
+/// Von einem Verschieben mit zwei Körpern zählt nur der, der als Werkzeug dient.
+#[test]
+fn chain_takes_only_the_tool_body() {
+    let mut d = Document::new();
+    let q = quader(&mut d);
+    let post = block(&mut d, "Pfosten", (10.0, 10.0, 30.0), (-5.0, -5.0, -25.0));
+    let other = block(&mut d, "Anderer", (10.0, 10.0, 10.0), (90.0, 0.0, 0.0));
+    let motion = Motion::Translate {
+        space: Space::Component,
+        delta: DVec3::new(0.0, 0.0, 20.0),
+    };
+    let bodies = vec![other, post];
+    let m = add(&mut d, FeatureKind::MoveBodies(BodyMove { bodies, motion }));
+    let id = add(&mut d, split(&[q], vec![SplitTool::Body(at(m, 1))], true));
+    assert_close("P11", &volumes(&d, id), &[500.0, 23500.0]);
+    let mut c = d.body_chain(at(id, 0));
+    c.sort();
+    assert_eq!(c, [q.feature, post.feature, m, id]);
+}
+
+/// Liegt das Werkzeug an einem anderen Körper, wird er nur gelesen: Ein Schritt, der ihn
+/// verbraucht, rückt nicht vor die Teilung.
+#[test]
+fn the_body_of_a_tool_face_is_read() {
+    let mut d = Document::new();
+    let q = quader(&mut d);
+    let r = block(&mut d, "Zweiter", (10.0, 10.0, 8.0), (60.0, 0.0, 0.0));
+    let face = pick(&d, r, named("Deckel")).faces.remove(0);
+    let id = add(&mut d, split(&[q], vec![SplitTool::Face(face)], true));
+    assert_close("Deckel", &volumes(&d, id), &[9600.0, 14400.0]);
+    let motion = Motion::Translate {
+        space: Space::Component,
+        delta: DVec3::new(0.0, 0.0, 7.0),
+    };
+    let bodies = vec![r];
+    let m = add(&mut d, FeatureKind::MoveBodies(BodyMove { bodies, motion }));
+    let got = d.check_move(&[m], DropTarget::Before(id), DropGroup::Outside);
+    let Err(MoveRefusal::BodyConsumed { reader, consumer }) = got else {
+        panic!("{got:?}")
+    };
+    assert_eq!((reader, consumer), (id, m));
+}

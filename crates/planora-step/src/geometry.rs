@@ -4,9 +4,11 @@ use crate::entity::{Entities, logical, refs};
 use crate::error::StepError;
 use crate::number::push_real;
 use planora_i18n::tr;
+use planora_kernel::boolean::elliptic_nurbs;
 use planora_kernel::{Curve, NurbsSurfaceData, Surface, UvRect};
 use planora_math::nurbs::{KnotVector, NurbsCurve};
-use planora_math::{DVec3, Frame, Tolerance};
+use planora_math::{DVec3, Frame, TAU, Tolerance};
+use std::f64::consts::FRAC_PI_2;
 use std::fmt::Write as _;
 
 /// Abweichung, bis zu der ein Koordinatensystem des Kernels als senkrecht und normiert gilt.
@@ -296,6 +298,32 @@ fn cone(
     with_numbers(e, "CONICAL_SURFACE", a, &[rho, slope.abs().atan()])
 }
 
+/// Elliptischer Kegel als exakte rationale Freiformfläche über den ganzen Umlauf, in der Höhe auf
+/// den Bereich `patch` der Fläche begrenzt (etwas darüber hinaus, nie über die Spitze). Ihre Naht
+/// liegt auf der Naht der Fläche, bei einem Teil des Umlaufs gegenüber der Fläche.
+fn elliptic_cone(e: &mut Entities, s: &Surface, patch: Option<UvRect>) -> Result<u64, StepError> {
+    if !s.frame().is_orthonormal(FRAME_TOL) {
+        return Err(reject(tr!("step-w-frame-skewed")));
+    }
+    let Some(p) = patch else {
+        return Err(reject(tr!("step-w-cone-no-range")));
+    };
+    let (u0, u1) = (p.u0.min(p.u1), p.u0.max(p.u1));
+    let start = u0 - 0.5 * (TAU - (u1 - u0)).max(0.0);
+    let rim: Vec<DVec3> = [p.v0, p.v1]
+        .into_iter()
+        .flat_map(|v| (0..4).map(move |i| (f64::from(i) * FRAC_PI_2, v)))
+        .map(|(u, v)| s.point(u, v))
+        .collect();
+    if rim.iter().any(|q| !q.is_finite()) {
+        return Err(StepError::NotFinite);
+    }
+    match elliptic_nurbs(s, start, &rim) {
+        Some(Surface::Nurbs(d)) => nurbs_surface(e, &d),
+        _ => Err(reject(tr!("step-w-cone-beyond-apex"))),
+    }
+}
+
 /// Trägerfläche einer Fläche; `patch` ist der Parameterbereich der Fläche (für den Kegel).
 pub(crate) fn surface(
     e: &mut Entities,
@@ -337,6 +365,25 @@ pub(crate) fn surface(
             radius,
             slope,
         } => cone(e, frame, *radius, *slope, patch),
+        // Gezogene Ellipse: natürliche Normale `C' × V` nach außen, wie im Kernel.
+        Surface::EllipticCylinder {
+            frame,
+            major,
+            minor,
+        } => {
+            let ellipse = curve(
+                e,
+                &Curve::Ellipse {
+                    frame: *frame,
+                    major: *major,
+                    minor: *minor,
+                },
+            )?;
+            let d = direction(e, frame.z)?;
+            let v = e.push(&format!("VECTOR('',#{d},1.)"))?;
+            e.push(&format!("SURFACE_OF_LINEAR_EXTRUSION('',#{ellipse},#{v})"))
+        }
+        Surface::EllipticCone { .. } => elliptic_cone(e, s, patch),
         Surface::Nurbs(d) => nurbs_surface(e, d),
     }
 }
