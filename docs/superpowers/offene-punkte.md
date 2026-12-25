@@ -5236,6 +5236,8 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   reichen. Dafür müsste das Ergebnis je Stück seinen Körper merken.
 - **Zwei Gewinde auf derselben Fläche (eigene Entscheidung):** Wo sie sich überdecken, zeigt die Ansicht nur
   das im Verlauf spätere; vom älteren bleibt der Rest. In Fusion nicht gemessen.
+  Besteht die Wand aus mehreren Flächen (etwa zwei Halbschalen aus einer STEP-Datei) und trägt nur eine davon
+  das spätere Gewinde, bleibt die ältere Linie ganz stehen; beide liegen dann übereinander.
 
 ### Grenzen der Bohrung
 
