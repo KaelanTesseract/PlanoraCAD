@@ -347,9 +347,9 @@ fn format_20_with_supplement_or_end_tangent_rejected() {
 fn format_28_is_too_new() {
     let (mut s, arc) = arc_sketch();
     s.set_comb(arc, Some(CombSettings::default())).unwrap();
-    let text = with_format(encode_version(&document(s).snapshot()).unwrap(), 21, 48);
+    let text = with_format(encode_version(&document(s).snapshot()).unwrap(), 21, 49);
     let e = decode_version(&text, "x.json").unwrap_err();
-    assert!(matches!(e, ProjectError::TooNew { found: 48, .. }), "{e:?}");
+    assert!(matches!(e, ProjectError::TooNew { found: 49, .. }), "{e:?}");
 }
 
 /// Ein Kamm an einer Linie ist ein Lesefehler.

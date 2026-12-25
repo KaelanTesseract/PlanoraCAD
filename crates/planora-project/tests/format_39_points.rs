@@ -561,9 +561,9 @@ fn a_file_from_the_future_is_too_new() {
     d.add_feature("Punkt 1", point(PointDef::AtPoint(PointRef::Origin)))
         .unwrap();
     let mut v = value(&encode_version(&d.snapshot()).unwrap());
-    v["format"] = 48.into();
+    v["format"] = 49.into();
     match load_err(&v) {
-        ProjectError::TooNew { found, .. } => assert_eq!(found, 48),
+        ProjectError::TooNew { found, .. } => assert_eq!(found, 49),
         e => panic!("{e:?}"),
     }
 }

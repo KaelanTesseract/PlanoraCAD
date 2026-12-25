@@ -309,8 +309,8 @@ fn rejects_bad_sheet_data() {
     assert!(msg(bad(&t)).contains("Zeichnung „Blatt A“"));
 
     // Format 25 ist zu neu (gültig ist bis Format 20, seit der 3D-Skizze)
-    let t = edited(|v| v["format"] = 48.into());
-    assert!(matches!(bad(&t), ProjectError::TooNew { found: 48, .. }));
+    let t = edited(|v| v["format"] = 49.into());
+    assert!(matches!(bad(&t), ProjectError::TooNew { found: 49, .. }));
 }
 
 #[test]

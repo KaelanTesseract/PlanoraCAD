@@ -202,8 +202,8 @@ fn format_errors() {
     assert!(bad(&wrong_kind).to_string().contains("Schnittebene"));
 
     // Format 25 ist zu neu (Skizzen 10: 20 ist jetzt bekannt).
-    let t = good.replacen("\"format\": 8", "\"format\": 48", 1);
-    assert!(matches!(bad(&t), ProjectError::TooNew { found: 48, .. }));
+    let t = good.replacen("\"format\": 8", "\"format\": 49", 1);
+    assert!(matches!(bad(&t), ProjectError::TooNew { found: 49, .. }));
 }
 
 #[test]

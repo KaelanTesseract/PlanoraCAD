@@ -192,10 +192,10 @@ fn file_without_views_is_bytewise_unchanged() {
 fn old_program_rejects_40() {
     let mut v = value(&encode_version(&with_views().snapshot()).unwrap());
     // Eine Datei aus der Zukunft meldet „zu neu“.
-    v["format"] = 48.into();
+    v["format"] = 49.into();
     assert!(matches!(
         load_err(&v),
-        ProjectError::TooNew { found: 48, .. }
+        ProjectError::TooNew { found: 49, .. }
     ));
     // Eine Datei mit Ansichten, aber älterer Formatnummer, ist beschädigt.
     v["format"] = 38.into();

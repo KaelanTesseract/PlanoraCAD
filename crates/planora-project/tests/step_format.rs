@@ -603,8 +603,8 @@ fn old_files_unchanged() {
     let s = decode_version(&ten, "x.json").unwrap();
     assert!(s.step_shapes.is_empty());
     assert!(matches!(
-        bad(&text.replacen("\"format\": 9", "\"format\": 48", 1)),
-        ProjectError::TooNew { found: 48, .. }
+        bad(&text.replacen("\"format\": 9", "\"format\": 49", 1)),
+        ProjectError::TooNew { found: 49, .. }
     ));
 }
 
@@ -792,8 +792,8 @@ fn hostile_step_data() {
     }));
     msg(&edited(&good, |v| v["step_formen"] = json!("ganz anders")));
     // Zu neu.
-    let e = bad(&good.replacen("\"format\": 10", "\"format\": 48", 1));
-    assert!(matches!(e, ProjectError::TooNew { found: 48, .. }), "{e:?}");
+    let e = bad(&good.replacen("\"format\": 10", "\"format\": 49", 1));
+    assert!(matches!(e, ProjectError::TooNew { found: 49, .. }), "{e:?}");
 
     // Gültiger Kopf, kaputter Körper: die Datei lädt, nur der STEP-Körper hat den Fehler (P14).
     let broken = edited(&good, |v| {

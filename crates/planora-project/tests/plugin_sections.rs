@@ -166,11 +166,11 @@ fn format_24_only_with_sections() {
 fn format_too_new_26_rejected() {
     let text = encode_version(&snap(&[("a", 1, b"x")])).unwrap().replacen(
         "\"format\": 24",
-        "\"format\": 48",
+        "\"format\": 49",
         1,
     );
     let e = decode_version(&text, "x.json").unwrap_err();
-    assert!(matches!(e, ProjectError::TooNew { found: 48, .. }), "{e:?}");
+    assert!(matches!(e, ProjectError::TooNew { found: 49, .. }), "{e:?}");
 }
 
 #[test]

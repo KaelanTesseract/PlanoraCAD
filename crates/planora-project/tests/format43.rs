@@ -153,9 +153,9 @@ fn isolation_round_trips() {
     let e = decode_version(&v.to_string(), "x.json").unwrap_err();
     assert!(matches!(e, ProjectError::Corrupt { .. }), "{e:?}");
     // Eine Datei aus der Zukunft meldet „zu neu“.
-    v["format"] = 48.into();
+    v["format"] = 49.into();
     let e = decode_version(&v.to_string(), "x.json").unwrap_err();
-    assert!(matches!(e, ProjectError::TooNew { found: 48, .. }), "{e:?}");
+    assert!(matches!(e, ProjectError::TooNew { found: 49, .. }), "{e:?}");
     // Eine Isolierung ohne isolierten Körper gibt es nicht: Sie wird beim Lesen verworfen.
     let mut v = value(&text);
     v["sichtbarkeit"]["isolierung"]["isoliert"] = serde_json::json!([]);

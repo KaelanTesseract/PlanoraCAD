@@ -740,16 +740,16 @@ fn missing_counters_are_derived_from_the_ids() {
 fn too_new_format_is_refused_with_clear_text() {
     // Gültig ist bis Format 20 (seit der 3D-Skizze); „zu neu“ ist jetzt 23.
     let good = good();
-    let e = bad(&good.replacen("\"format\": 5", "\"format\": 48", 1));
-    assert!(matches!(e, ProjectError::TooNew { found: 48, .. }), "{e:?}");
+    let e = bad(&good.replacen("\"format\": 5", "\"format\": 49", 1));
+    assert!(matches!(e, ProjectError::TooNew { found: 49, .. }), "{e:?}");
     let msg = e.to_string();
     assert!(
-        msg.contains("neueren Programmversion") && msg.contains("Format 48"),
+        msg.contains("neueren Programmversion") && msg.contains("Format 49"),
         "{msg}"
     );
     // Auch eine Datei, deren übrige Struktur unbekannt ist.
-    let e = bad("{\"format\": 48, \"zeichnungen\": \"ganz anders\"}");
-    assert!(matches!(e, ProjectError::TooNew { found: 48, .. }), "{e:?}");
+    let e = bad("{\"format\": 49, \"zeichnungen\": \"ganz anders\"}");
+    assert!(matches!(e, ProjectError::TooNew { found: 49, .. }), "{e:?}");
 }
 
 // ---- Versionsspeicher und Autosave ------------------------------------------------------

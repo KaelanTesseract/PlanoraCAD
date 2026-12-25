@@ -180,8 +180,8 @@ fn old_files_stay_readable_and_old_programs_report_too_new() {
     );
     // Eine noch neuere Datei meldet dieses Programm als „zu neu“.
     assert!(matches!(
-        bad(&good.replacen("\"format\": 3", "\"format\": 48", 1)),
-        ProjectError::TooNew { found: 48, .. }
+        bad(&good.replacen("\"format\": 3", "\"format\": 49", 1)),
+        ProjectError::TooNew { found: 49, .. }
     ));
     // Format 1 oder 2 mit Netz-Körper: beschädigt
     for older in ["\"format\": 1", "\"format\": 2"] {

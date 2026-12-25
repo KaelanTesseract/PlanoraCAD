@@ -852,15 +852,15 @@ fn centerlines_default_is_false_for_old_files() {
 #[test]
 fn newer_format_is_refused_with_the_clear_text() {
     let good = good();
-    let e = bad(&good.replacen("\"format\": 5", "\"format\": 48", 1));
-    assert!(matches!(e, ProjectError::TooNew { found: 48, .. }), "{e:?}");
+    let e = bad(&good.replacen("\"format\": 5", "\"format\": 49", 1));
+    assert!(matches!(e, ProjectError::TooNew { found: 49, .. }), "{e:?}");
     let msg = e.to_string();
     assert!(
-        msg.contains("neueren Programmversion") && msg.contains("Format 48"),
+        msg.contains("neueren Programmversion") && msg.contains("Format 49"),
         "{msg}"
     );
-    let e = bad("{\"format\": 48, \"zeichnungen\": [{\"masse\": \"ganz anders\"}]}");
-    assert!(matches!(e, ProjectError::TooNew { found: 48, .. }), "{e:?}");
+    let e = bad("{\"format\": 49, \"zeichnungen\": [{\"masse\": \"ganz anders\"}]}");
+    assert!(matches!(e, ProjectError::TooNew { found: 49, .. }), "{e:?}");
 }
 
 // ---- (h) Versionsspeicher und Autosave ---------------------------------------------------

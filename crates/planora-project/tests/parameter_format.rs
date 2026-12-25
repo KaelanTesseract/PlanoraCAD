@@ -842,10 +842,10 @@ fn limits_count_characters_not_bytes() {
 #[test]
 fn too_new() {
     let good = encode_version(&full_document().snapshot()).unwrap();
-    let e = bad(&good.replacen("\"format\": 9", "\"format\": 48", 1));
-    assert!(matches!(e, ProjectError::TooNew { found: 48, .. }), "{e:?}");
-    let e = bad("{\"format\": 48, \"parameter\": \"ganz anders\"}");
-    assert!(matches!(e, ProjectError::TooNew { found: 48, .. }), "{e:?}");
+    let e = bad(&good.replacen("\"format\": 9", "\"format\": 49", 1));
+    assert!(matches!(e, ProjectError::TooNew { found: 49, .. }), "{e:?}");
+    let e = bad("{\"format\": 49, \"parameter\": \"ganz anders\"}");
+    assert!(matches!(e, ProjectError::TooNew { found: 49, .. }), "{e:?}");
     // Format 9 selbst ist nicht zu neu.
     assert!(decode_version(&good, "x").is_ok());
 }

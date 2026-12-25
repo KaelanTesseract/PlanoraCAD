@@ -360,9 +360,9 @@ fn rejects_bad_parts_data() {
         assert!(m.contains("erst ab Dateiformat 7"), "{name}: {m}");
     }
 
-    // Format 48 ist zu neu (Skizzen 10: 20 ist jetzt bekannt), Format 7 nicht
-    let t = edited(|v| v["format"] = 48.into());
-    assert!(matches!(bad(&t), ProjectError::TooNew { found: 48, .. }));
+    // Format 49 ist zu neu (Skizzen 10: 20 ist jetzt bekannt), Format 7 nicht
+    let t = edited(|v| v["format"] = 49.into());
+    assert!(matches!(bad(&t), ProjectError::TooNew { found: 49, .. }));
     assert!(decode_version(&text7(), "x.json").is_ok());
 
     // 201 Kreise

@@ -288,7 +288,7 @@ fn bad_data_is_corrupt_not_a_panic() {
     assert!(Document::from_snapshot(snap, 0.05).is_err());
     // Neuere Datei.
     let mut v = good.clone();
-    v["format"] = 48.into();
+    v["format"] = 49.into();
     assert!(decode_version(&v.to_string(), "x.json").is_err());
 }
 

@@ -371,9 +371,9 @@ fn format_28_is_too_new() {
     let text =
         encode_version(&d.snapshot())
             .unwrap()
-            .replacen("\"format\": 19", "\"format\": 48", 1);
+            .replacen("\"format\": 19", "\"format\": 49", 1);
     let e = decode_version(&text, "x.json").unwrap_err();
-    assert!(matches!(e, ProjectError::TooNew { found: 48, .. }), "{e:?}");
+    assert!(matches!(e, ProjectError::TooNew { found: 49, .. }), "{e:?}");
 }
 
 #[test]
