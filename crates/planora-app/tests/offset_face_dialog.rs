@@ -10,8 +10,8 @@ use planora_app::commands;
 use planora_app::create_dialog::CreateDialog;
 use planora_app::keymap::Action;
 use planora_app::offset_face_dialog::OffsetFaceForm;
-use planora_app::state::*;
 use planora_feature::{BodyRef, FeatureId, FeatureKind, FeatureStatus, FieldKey, OffsetFacesSpec};
+use planora_i18n::{DisplayUnit, with_unit};
 use planora_math::DVec3;
 use planora_render::{FaceRef, Pick};
 
@@ -188,9 +188,13 @@ fn edit_restores_all_fields() {
 #[test]
 fn edit_shows_original_faces() {
     let (mut rig, _) = edit_rig();
-    let top = face(rig.st(), 0, DVec3::Z);
+    // Sobald die Vorschau steht, zeigt sie die gewählte Fläche statt der Markierung.
+    wait_ready(&mut rig);
+    rig.settle();
     let s = rig.st();
-    assert_eq!(s.dialog_marks, [IncludePick::Face(0, top)]);
+    assert_eq!(s.dialog_marks, []);
+    let marks = s.extrude_preview.as_ref().unwrap().marks();
+    assert!(marks.iter().any(|m| !m.indices.is_empty()));
     assert!(
         (bounds(s, 0).1.z - 20.0).abs() < 1e-9,
         "Körper vor dem Schritt"
@@ -302,4 +306,24 @@ fn another_command_leaves_no_marks() {
     rig.settle();
     assert!(rig.tab().dialog.is_none(), "ein Befehl zur Zeit");
     assert_eq!(marked(&mut rig), 0);
+}
+
+/// Die Einheit wechselt bei offenem Fenster: Die Länge bleibt, der Text folgt.
+#[test]
+fn changing_the_unit_keeps_the_length() {
+    for (typed, formula) in [("5", None), ("2 mm + 3 mm", Some("2 mm + 3 mm"))] {
+        let (mut rig, _) = open_rig();
+        let top = face(rig.st(), 0, DVec3::Z);
+        rig.pick(0, top);
+        rig.form().set_text(D, typed);
+        rig.settle();
+        with_unit(DisplayUnit::Zoll, || {
+            rig.settle();
+            rig.press(Key::Enter);
+        });
+        let (id, spec) = rig.step();
+        assert!((spec.distance - 5.0).abs() < 1e-9, "{}", spec.distance);
+        let f = rig.st().document.feature(id).unwrap();
+        assert_eq!(f.formulas().get(&D).map(String::as_str), formula);
+    }
 }

@@ -10,7 +10,7 @@
 //! hervorgehoben wird die ganze Kette.
 
 use crate::dialog::{Dialog, DialogSize};
-use crate::extrude_dialog::{ExtrudeForm, Num, named_number_row};
+use crate::extrude_dialog::{ExtrudeForm, FieldUnit, Num, named_number_row};
 use crate::extrude_grip::{ExtrudeGripSpec, ExtrudeGrips, GripMove};
 use crate::msg::Msg;
 use crate::operation_ui;
@@ -73,6 +73,7 @@ pub struct ShellForm {
     pub direction: ShellDirection,
     inside: Num,
     outside: Num,
+    unit: FieldUnit,
     editing: Option<Editing>,
     seen_body: Option<usize>,
     error: Option<Msg>,
@@ -91,6 +92,7 @@ impl ShellForm {
             direction: ShellDirection::Inside,
             inside: Num::new(FieldKey::InnereDicke, 0.0, None, &scope),
             outside: Num::new(FieldKey::AeussereDicke, 0.0, None, &scope),
+            unit: FieldUnit::now(),
             editing: None,
             seen_body: None,
             error: None,
@@ -512,6 +514,9 @@ impl ShellForm {
         }
         // Hat Esc in diesem Bild nur einen Zug am Griff abgebrochen, bleibt das Fenster offen.
         let esc_taken = state.extrude_grip.as_ref().is_some_and(|g| g.esc_taken());
+        let scope = state.document.param_scope();
+        self.unit
+            .sync([&mut self.inside, &mut self.outside], &scope);
         self.take_clicks(state);
         self.take_grip(state);
         let mut open = true;

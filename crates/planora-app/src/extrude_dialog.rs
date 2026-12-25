@@ -28,7 +28,7 @@ use planora_feature::{
     ExtrudeStart, FaceRef, FeatureId, FeatureKind, FieldKey, Formulas, ParamScope, ParamUnit,
     Participants, ProfileSel, Side2, Thin, VertexRef, WallLocation, field_keys,
 };
-use planora_i18n::tr;
+use planora_i18n::{DisplayUnit, current_unit, tr};
 use planora_math::{DVec2, DVec3, Frame};
 use planora_render::Pick;
 use planora_sketch::model::CurveId;
@@ -128,6 +128,29 @@ impl Num {
             self.formula.as_deref(),
         )
         .map_err(|e| Msg::Raw(tr!("field-error", label = label, error = e)))
+    }
+}
+
+/// Anzeigeeinheit, in der die Texte der Zahlenfelder eines Fensters stehen.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FieldUnit(DisplayUnit);
+
+impl FieldUnit {
+    pub(crate) fn now() -> FieldUnit {
+        FieldUnit(current_unit())
+    }
+
+    /// Merkt die gültigen Eingaben. Wurde die Einheit umgestellt, stehen die Texte noch in der
+    /// alten: Dann entstehen sie neu aus den gemerkten Werten, die Längen bleiben.
+    pub(crate) fn sync<const N: usize>(&mut self, fields: [&mut Num; N], scope: &ParamScope) {
+        for n in fields {
+            if self.0 == current_unit() {
+                crate::hole_choice::commit(n, scope);
+            } else {
+                *n = Num::new(n.key, n.value, n.formula.take(), scope);
+            }
+        }
+        self.0 = current_unit();
     }
 }
 
