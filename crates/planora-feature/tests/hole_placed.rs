@@ -8,7 +8,7 @@ use planora_feature::planes::{PlaneBase, PointRef};
 use planora_feature::points::CenterRef;
 use planora_feature::thread_library::ThreadStandard;
 use planora_feature::*;
-use planora_i18n::tr;
+use planora_i18n::{english, german, tr, with_lang};
 use planora_kernel::blend::topo::face_name;
 use planora_kernel::{BoolOp, FaceTag, Solid, Surface, base_role, validate};
 use planora_math::{DMat4, DVec2, DVec3, Frame, Tolerance};
@@ -497,6 +497,45 @@ fn end_chain_and_key_run_through_the_hole() {
     assert!(!d.body_chain(ha).contains(&mb.feature));
 }
 
+/// Zwei Körper in einem Schritt kopiert und verschoben, dann eine Kopie gebohrt, verrundet oder
+/// gefast: Zur Kette gehört nur der eigene Körper, obwohl der Bezug am gemeinsamen Kopierschritt
+/// hängt.
+#[test]
+fn a_changed_copy_keeps_its_own_chain() {
+    for what in ["Bohrung", "Rundung", "Fase"] {
+        let mut d = Document::new();
+        let a = block(&mut d, DVec3::ZERO);
+        let b = block(&mut d, v(200.0, 0.0, 0.0));
+        let c = d.add_body_copy("Kopie", &[a, b]).unwrap();
+        let kind = FeatureKind::MoveBodies(BodyMove {
+            bodies: vec![body(c, 0), body(c, 1)],
+            motion: by(v(0.0, 100.0, 0.0)),
+        });
+        let m = add(&mut d, "Verschieben", kind);
+        let mine = body(m, 1);
+        let last = if what == "Bohrung" {
+            at_edges(&mut d, mine, HoleTap::None, 12.0)
+        } else {
+            let art = if what == "Fase" {
+                BlendArt::FaseGleich { abstand: 2.0 }
+            } else {
+                BlendArt::Rundung { radius: 2.0 }
+            };
+            let kind = FeatureKind::Verrunden {
+                body: mine,
+                edges: vec![top_edge(&d, mine, -DVec3::X)],
+                art,
+                tangentenkette: false,
+            };
+            body(add(&mut d, what, kind), 0)
+        };
+        let own = [b.feature, c, m, last.feature];
+        assert_eq!(d.body_chain(last), own, "{what}");
+        assert_eq!(d.body_origin_chain(last), own, "{what}");
+        assert_eq!(d.body_chain(body(m, 0)), [a.feature, c, m], "{what}");
+    }
+}
+
 /// Der Name einer Bohrungsfläche ist an der Kopie derselbe.
 #[test]
 fn a_copied_face_keeps_the_name_of_the_hole() {
@@ -508,6 +547,19 @@ fn a_copied_face_keeps_the_name_of_the_hole() {
     let (own, copy) = (face(&d, h, "Bohrung 0 Wand"), face(&d, c, "Bohrung 0 Wand"));
     assert_ne!(own.role, copy.role);
     assert_eq!(role_label(&own.role), role_label(&copy.role));
+}
+
+/// Auch in einer Marke aus mehreren Teilen steht der Zusatz der Kopie nicht im Namen.
+#[test]
+fn a_mark_with_several_parts_drops_the_copy_in_each() {
+    let plain = "kante/3/Bohrung 0 Wand|3/Deckel";
+    let copied = "kante/3/Bohrung 0 Wand\u{29c9}0.5|3/Deckel\u{29c9}0.5";
+    for (lang, german) in [(german(), true), (english(), false)] {
+        with_lang(&lang, || {
+            assert_eq!(role_label(copied), role_label(plain));
+            assert_eq!(role_label(copied).contains("Bohrung"), german);
+        });
+    }
 }
 
 /// Der Zielkörper wird nur gelesen. Ein Schritt, der ihn verbraucht, rückt deshalb nicht davor.
@@ -545,10 +597,14 @@ fn on_wall(d: &Document, t: &CosmeticThread) {
     for (k, depth) in [t.start, t.end].into_iter().enumerate() {
         for i in 0..12 {
             let turn = planora_math::DQuat::from_axis_angle(t.dir, i as f64 * PI / 6.0);
-            let p = t.origin + t.dir * depth + turn * side * t.radius;
+            let radius = t.radius - (depth - t.start) * t.half_angle.to_radians().tan();
+            let p = t.origin + t.dir * depth + turn * side * radius;
             let p = t.placed.transform_point3(p);
             let hit = s.faces.iter().any(|(_, f)| {
-                let wall = |x: &FaceTag| base_role(&x.role).ends_with("Wand");
+                let wall = |x: &FaceTag| {
+                    let role = base_role(&x.role);
+                    role.ends_with("Wand") || role.ends_with("Verjüngung")
+                };
                 f.tag.as_ref().is_some_and(wall) && f.surface.implicit(p).abs() < 1e-6
             });
             assert!(hit, "Ende {k}, Punkt {i}: {p}");
@@ -611,27 +667,80 @@ fn threads_follow_their_body_through_every_step() {
     assert_eq!(bodies, [c]);
 }
 
-/// Schräg zur Streckung: Kegeliges Gewinde in einem gedrehten, dann ungleich gestreckten Körper.
+/// Schräg zur Streckung: zylindrisches und kegeliges Gewinde in einem gedrehten, dann ungleich
+/// gestreckten Körper.
 #[test]
 fn a_tilted_thread_is_stretched_with_its_wall() {
+    let taper = HoleTap::tapered(ThreadStandard::RcTaper, "Rc 1/4").unwrap();
+    for (tap, half_angle) in [(m10(), 0.0), (taper, 1.789_910_608)] {
+        let mut d = Document::new();
+        let a = block(&mut d, DVec3::ZERO);
+        let h = at_edges(&mut d, a, tap, 12.0);
+        let [t0] = cosmetic_threads(&d)[..] else {
+            panic!("ein Gewinde")
+        };
+        assert!((t0.half_angle - half_angle).abs() < 1e-3, "{t0:?}");
+        on_wall(&d, &t0);
+        let turn = Motion::Free {
+            rotation: planora_math::DQuat::from_rotation_y(0.5),
+            translation: v(1.0, 2.0, 3.0),
+        };
+        let m = moved(&mut d, h, turn);
+        let s = scaled(&mut d, m, ScaleFactors::Axes(v(1.0, 1.0, 2.0)));
+        let [t] = cosmetic_threads(&d)[..] else {
+            panic!("ein Gewinde")
+        };
+        assert_eq!(t.body, s);
+        // Beide Enden stehen, wo sie am Stand der Bohrung waren.
+        assert!(t0.start.abs() < 1e-6, "{t0:?}");
+        assert!((t.start - t0.start).abs() < 1e-6, "{t:?}");
+        assert!((t.end - t0.end).abs() < 1e-6, "{t:?}");
+        if half_angle == 0.0 {
+            assert!((t.end - 12.0).abs() < 1e-6, "{t:?}");
+        }
+        on_wall(&d, &t);
+    }
+}
+
+/// Ein unterdrückter und ein gescheiterter Schritt nach der Bohrung bewegen das Gewinde nicht.
+#[test]
+fn steps_without_a_result_leave_the_thread_alone() {
     let mut d = Document::new();
     let a = block(&mut d, DVec3::ZERO);
     let h = at_edges(&mut d, a, m10(), 12.0);
-    let turn = Motion::Free {
-        rotation: planora_math::DQuat::from_rotation_y(0.5),
-        translation: v(1.0, 2.0, 3.0),
+    let def = points::PointDef::AtPoint(PointRef::Origin);
+    let point = FeatureKind::Point(points::PointFeature { def });
+    let point = add(&mut d, "Punkt", point);
+    let m = moved(&mut d, h, tilt());
+    let kind = FeatureKind::ScaleBodies(BodyScale {
+        bodies: vec![m],
+        point: PointRef::Construction(point),
+        factors: ScaleFactors::Uniform(2.0),
+    });
+    let s = add(&mut d, "Maßstab", kind);
+    let only = |d: &Document| {
+        let [t] = cosmetic_threads(d)[..] else {
+            panic!("ein Gewinde")
+        };
+        on_wall(d, &t);
+        (t.body, line(&t).0)
     };
-    let m = moved(&mut d, h, turn);
-    let s = scaled(&mut d, m, ScaleFactors::Axes(v(1.0, 1.0, 2.0)));
-    let [t] = cosmetic_threads(&d)[..] else {
-        panic!("ein Gewinde")
-    };
-    assert_eq!(t.body, s);
+    assert_eq!(only(&d).0, body(s, 0));
+    // Der Punkt fehlt: Der Maßstab scheitert.
+    d.set_suppressed(point, true).unwrap();
+    let status = &d.feature(s).unwrap().status;
     assert!(
-        (t.start, t.end) == (0.0, 12.0) || (t.end - 12.0).abs() < 1e-6,
-        "{t:?}"
+        !matches!(status, FeatureStatus::Ok | FeatureStatus::Suppressed),
+        "{status:?}"
     );
-    on_wall(&d, &t);
+    let (at, start) = only(&d);
+    assert_eq!(at, m);
+    near(start, v(120.0, -40.0, 15.0));
+    d.set_suppressed(s, true).unwrap();
+    d.set_suppressed(m.feature, true).unwrap();
+    let (at, start) = only(&d);
+    assert_eq!(at, h);
+    near(start, v(20.0, 15.0, 40.0));
 }
 
 fn union(d: &mut Document, target: BodyRef, tool: BodyRef) -> BodyRef {

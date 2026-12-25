@@ -13,6 +13,8 @@ use planora_kernel::blend::topo::role_label as kernel_label;
 pub fn role_label(role: &str) -> String {
     let role = base_role(role);
     let source = |part: &str| {
+        // Eine Kantenmarke nennt zwei Flächen, jede mit ihrer eigenen Endung.
+        let part = base_role(part);
         let (prefix, mark) = part.rsplit_once('/').unwrap_or(("", part));
         match hole_label(mark) {
             Some(label) if prefix.is_empty() => label,

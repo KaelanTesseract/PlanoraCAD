@@ -199,6 +199,9 @@ impl Document {
         steps: Vec<FeatureId>,
         moved: &[BodyRef],
     ) -> Vec<FeatureId> {
+        if steps.is_empty() || moved.is_empty() {
+            return steps;
+        }
         let solids: Vec<&Solid> = moved.iter().filter_map(|b| self.body(*b)).collect();
         let (mut own, mut foreign) = (HashSet::new(), HashSet::new());
         for_each_face_ref(&mut kind.clone(), &mut |r| {
@@ -266,7 +269,11 @@ impl Document {
                 kind => {
                     let used = self.consumed_by(f.id);
                     let by_body = |d: &FeatureId| used.iter().any(|b| b.feature == *d);
-                    whole.extend(kind.dependencies().into_iter().filter(|d| !by_body(d)));
+                    // Die gewählten Kanten und Flächen liegen am eigenen Körper; hinter einer Kopie
+                    // nennen sie den Kopierschritt mit allen seinen Körpern.
+                    let mut steps = kind.dependencies();
+                    steps.retain(|d| !by_body(d));
+                    whole.extend(self.placement_steps(kind, steps, &used));
                     whole.extend(weak_before(kind, idx, &pos));
                     bodies.extend(used);
                     continue;
