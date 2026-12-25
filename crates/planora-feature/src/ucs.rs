@@ -420,7 +420,11 @@ fn curve_spot<'a>(
 }
 
 /// Außennormale der Fläche `face` des Körpers `solid` am Punkt `p`.
-fn face_normal(solid: &Solid, face: planora_kernel::Id<planora_kernel::Face>, p: DVec3) -> DVec3 {
+pub(crate) fn face_normal(
+    solid: &Solid,
+    face: planora_kernel::Id<planora_kernel::Face>,
+    p: DVec3,
+) -> DVec3 {
     if let Some(f) = plane_of_face(solid, face) {
         return f.z;
     }

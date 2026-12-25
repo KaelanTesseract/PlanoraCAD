@@ -3,7 +3,8 @@
 use glam::{DVec3, Mat4, Vec2, Vec3};
 use planora_render::{
     FACE_SLOPE_SCALE, OrbitCamera, Projection, STROKE_DEPTH_BIAS, STROKE_FEATHER_PX, StrokeVertex,
-    StrokeView, ortho_stroke_bias, push_fill, push_stroke, push_stroke_phased, stroke_alpha,
+    StrokeView, ortho_stroke_bias, push_band, push_fill, push_stroke, push_stroke_phased,
+    stroke_alpha,
 };
 
 const SIZE: Vec2 = Vec2::new(1000.0, 500.0);
@@ -640,4 +641,32 @@ fn perspective_bias_unchanged() {
     let mut cam = OrbitCamera::default();
     cam.set_viewport(SIZE.x, SIZE.y);
     assert_eq!(ortho_stroke_bias(&cam, STROKE_DEPTH_BIAS), None);
+}
+
+/// Ein Band behält die Tiefe jeder Ecke; um einen Mittelpunkt wird es zum Fächer.
+#[test]
+fn band_keeps_the_depth_of_every_corner() {
+    let view = flat_view();
+    let p = |x: f64, y: f64, z: f64| DVec3::new(x, y, z);
+    let near = [p(0.0, 0.0, 0.2), p(0.1, 0.0, 0.2)];
+    let far = [p(0.0, 0.1, 0.4), p(0.1, 0.1, 0.4)];
+    let color = [1.0; 4];
+    let mut out = Vec::new();
+    push_band(&mut out, &view, &near, &far, [-1.0, 1.0], color);
+    assert_eq!(out.len(), 6);
+    let at = |v: DVec3| {
+        let c = view.view_proj * v.as_vec3().extend(1.0);
+        view.biased_depth(c.z / c.w)
+    };
+    for v in &out {
+        let want = if v.edge < 0.0 {
+            at(near[0])
+        } else {
+            at(far[0])
+        };
+        assert!((v.ndc[2] - want).abs() < 1e-6, "{} {want}", v.ndc[2]);
+    }
+    out.clear();
+    push_band(&mut out, &view, &[near[0]; 2], &far, [0.0, 1.0], color);
+    assert_eq!(out.len(), 3, "Fächer");
 }

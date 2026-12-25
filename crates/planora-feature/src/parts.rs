@@ -44,6 +44,7 @@ impl Document {
                 Some(
                     FeatureKind::Extrude { .. }
                     | FeatureKind::Revolve { .. }
+                    | FeatureKind::Hole(_)
                     | FeatureKind::Shell(_)
                     | FeatureKind::OffsetFaces(_)
                     | FeatureKind::ReplaceFaces(_),
@@ -87,6 +88,7 @@ impl Document {
                 Some(
                     FeatureKind::Extrude { .. }
                     | FeatureKind::Revolve { .. }
+                    | FeatureKind::Hole(_)
                     | FeatureKind::Shell(_)
                     | FeatureKind::OffsetFaces(_)
                     | FeatureKind::ReplaceFaces(_),

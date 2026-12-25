@@ -5006,7 +5006,7 @@ Kennzeichnung je Punkt: „gemessen, Quelle: Fusion-Messung 2026-12-21“ oder �
 
 ### Abschluss Etappe 3 (Task 16): Lücken gegen Fusion in einem Blick
 - **Haken „Komponenten“ fehlt** in „Nach Name wählen“ (gemessen, Quelle: Fusion-Messung 2026-12-21: dort ist „Komponenten“ an, „Körper“ aus). Komponenten gibt es hier erst mit TP 17/18; „Körper“ ist darum von Anfang an gesetzt (siehe „Nach Name wählen“).
-- **Graue Plätze im Rad:** „Bohrung“ und „Verschieben/Kopieren“ stehen im Modell grau, bis es die Befehle gibt (TP 9, TP 11; „Drücken/Ziehen“ ist seit TP 13 Etappe 2 frei); „Verschieben/Kopieren“ ist in der Skizze das vorhandene Skizzenwerkzeug und dort frei. Die Plätze bleiben wie in Fusion belegt (gemessen, Quelle: Fusion-Messung 2026-12-21).
+- **Graue Plätze im Rad:** „Verschieben/Kopieren“ steht im Modell grau, bis es den Befehl gibt (TP 9); „Drücken/Ziehen“ ist seit TP 13 Etappe 2 frei, „Bohrung“ seit TP 11; „Verschieben/Kopieren“ ist in der Skizze das vorhandene Skizzenwerkzeug und dort frei. Die Plätze bleiben wie in Fusion belegt (gemessen, Quelle: Fusion-Messung 2026-12-21).
 - **Einzelne Profile** gibt es als Auswahlart noch nicht (seit Etappe 1, „Objektart fehlt“). Sie bleiben in der Profilwahl der Fenster klickbar; sonst steht für sie die Skizze, und die Menüs „In Browser/Fenster/Zeitachse suchen“ nehmen die Skizze als Ziel (nicht gemessen, Prüfpunkt Handtest).
 - **Stellen mit [Abgleich] (Spec) sind nicht gegen Fusion geprüft:** Rechtsklick auf leerem Grund lässt die Auswahl stehen; Anheften und Lösen in der Befehlsbox; die Feldnamen der Auswahlwerkzeuge („Umgrenzung“, „Ausgangsfläche“, „Aktualisieren“ u. a.); Lage und Vorgaben der Begrenzungsform in „Nach Begrenzung auswählen“. Alle: nicht gemessen, Prüfpunkt Handtest.
 - **„In Zeitachse suchen“ mit sehr vielen gewählten Körpern dauert lange:** Die Ausführung braucht bei etwa 1000 gewählten Körpern rund 10 s. Es ist ein einmaliger Befehl, keine Rechnung je Bild. Die Sperre im Menü ist schnell, seit sie über `has_timeline_step` entscheidet. Kein Umbau vorgesehen (nicht gemessen, Prüfpunkt Handtest).
@@ -5069,6 +5069,204 @@ Stand: 2026-12-22. Spec: `specs/2026-12-22-tp7-achsstrecken-design.md`. Die Stre
 - **Klick auf den Lochrand (Handtest, schon vorher so):** „Achse lotrecht an Punkt“ meldet „Der Punkt liegt nicht auf der Fläche“, obwohl die Fläche markiert ist (vermutlich trifft der Klick das Sehnennetz knapp innerhalb des Lochs).
 - **Verdeckte Skizzenlinie (Handtest, schon vorher so):** Bei „Auf Fläche projizieren“ fängt eine Linie einer früheren Skizze hinter der Fläche den Klick auf die Fläche ab.
 
+## TP 11 Bohrung (2026-12-23, Zweig `feature/tp11-bohrung`)
+
+Gewindebibliothek (`crates/planora-feature/src/thread_library/`). Was nur eine Quelle hat oder
+nicht genormt ist, fehlt oder ist hier vermerkt:
+
+- **Metrisch, kleine Größen:** Bis 1,4 mm rechnen die Klassen mit den Graden 5H und 6h (so verlangt
+  es ISO 965-2), heißen in der Liste aber 6H und 6g.
+- **Metrisch, Steigung 0,2** (M1 bis M1,8) fehlt: Innen ist nur Grad 4 genormt, Td2(6) ist nicht
+  belegt.
+- **Metrisch, 3. Wahl:** Nur M9 und M11 stehen in der Reihe (die mit Regelgewinde).
+- **Unified, Abweichungen zur Tabelle:** #12-32 UNEF 2A (Tabelle rechnet mit LE = D statt 9 P,
+  0,0001 bis 0,0002 Zoll) und 1 1/2-18 UNEF 2B Kern max (Tabelle 1,452, Formel 1,453 Zoll). Sonst
+  höchstens 0,0001 Zoll Rundungsunterschied.
+- **Unified, Klasse 1A/1B** gibt es nur für UNC und UNF ab 1/4 Zoll, wie in ASME B1.1. Für kleinere
+  Größen und UNEF liefert die Bibliothek dort keine Maße; die Klassenliste zeigt sie trotzdem.
+- **G innen:** ISO 228-1 kennt innen keinen Klassennamen. Die Innenklasse heißt deshalb leer ("").
+  Außendurchmesser innen und Kern außen haben in der Norm keine Grenze (Nennmaß bzw. Grundkern um
+  die halbe Flankentoleranz verschoben).
+- **G, Rc und NPT, zweite Quelle:** Die Toleranzen von G und die nutzbare Länge von Rc stehen nur in
+  der Norm selbst (ISO 228-1 und ISO 7-1, je als Vorschau und als gleichlautende indische Norm);
+  Wikipedia bestätigt nur Grundmaße, Gangzahl und Prüflänge.
+- **NPT:** 4 1/2 und 12 bis 24 fehlen (L3 nur in einer Quelle). Das Kernloch ist der Kern am Ende
+  von L1 + L3 (1/4 NPT: 10,732 mm); Fusion zeigt 10,7188 mm (Plan, Task 4). Die nutzbare Länge
+  L1 + L3 trifft Fusion (10,0203 mm).
+- **Rc:** Die Lehrebene liegt laut ISO 7-1 eine halbe Steigung hinter der Stirnfläche; die
+  Bibliothek setzt sie an die Stirnfläche. Rp (zylindrisch innen nach ISO 7-1) fehlt.
+
+Durchgangslöcher und Senkmaße (`crates/planora-feature/src/clearance.rs`). Fehlt ein Maß, gibt es
+trotzdem das Durchgangsloch. Die Senkfelder sind dann nicht grau: Sie beginnen mit 1,1 × Durchmesser,
+1 mm und 90°, und man trägt das richtige Maß selbst ein:
+
+- **Sechskantschrauben, metrisch** (ISO 4017): Die Durchmesser von M4 bis M42 stehen in einer öffentlichen
+  Tabelle zu DIN 974-2 und stimmen mit Fusion überein. Die Tiefen und die ganzen Maße von M3, M48 und M56
+  sind in Fusion abgelesen (24.12.2026, Entscheidung Dennis: „so wie Fusion“); die öffentliche Tabelle nennt
+  0,2 bis 1,3 mm kleinere Tiefen, die Norm legt keine fest. M14, M18, M22, M27, M33 und M64 haben in Fusion
+  auch Maße, sie sind noch nicht abgelesen: Die Senkfelder bleiben dort frei. Die übrigen metrischen Größen (etwa M2, M7,
+  M39) führt Fusion bei ISO 4017 nicht, bei uns sind sie wählbar, ebenfalls mit freien Senkfeldern.
+- **Sechskantschrauben, Zoll:** keine Senkung, keine Quelle.
+- **ISO, zylindrische Senkung** fehlt für M1 bis M2,5, M3,5, M4,5, M7, M14, M18, M22 und ab M27.
+  Bei M2, M2,5 und M14 ist die Tiefe nicht belegt, bei M27, M30 und M36 widersprechen sich die
+  Tiefen, sonst gibt es nur eine oder keine Quelle.
+- **ISO, konische Senkung** gibt es nur von M2 bis M10, dort nicht für M4,5 und M7 (ISO 15065
+  endet bei M10; M1,6 hat keine zweite Quelle). Die Werte gelten für Köpfe nach ISO 7721; Köpfe nach ISO 10642 sind etwas größer.
+- **Zoll, zylindrische Senkung** fehlt für #1 und #3 (nur eine Quelle).
+- **Zoll, Größen über 1 Zoll** fehlen ganz: Die Durchgangslöcher haben nur eine Quelle.
+  Ebenso fehlen #12 und 9/16 (keine zwei übereinstimmenden Quellen).
+
+### Weggelassene Normen und spätere Etappen
+
+- **Nebennormen fehlen:** ACME, Trapez-, Holz-, Blech- und Kunststoffgewinde, GOST, GB und JIS. Die
+  erweiterbare Bibliothek (Etappe 2) soll Einzelfälle abdecken.
+- **Etappe 2 ist offen:** Befehl „Gewinde“ an Bolzen und vorhandenen Löchern, eigene Einträge in der
+  Bibliothek. Sie braucht das Versetzen von Flächen aus TP 13; Etappe 1 davon (Schale) ist gemergt.
+- **Etappe 3 ist offen:** „Modelliert“ in beiden Befehlen, mit Arbeit am Kernel. Bis dahin steht der
+  Schalter grau im Fenster.
+- **Kein Zahlenvergleich:** Für M42 bis M64 außen fehlt eine zweite Quelle. Diese Größen rechnen mit
+  denselben Formeln und Tabellen wie die geprüften. Die Formel für Td2 ist nur mit dem Namen der Norm
+  belegt.
+
+### Handtest mit Fusion am 24.12.2026
+
+Verglichen mit Fusion 2707.1.23 bei 1920×1080, Stand `7e0ad5f2`. Die gefundenen Abweichungen sind behoben
+(Plan `plans/2026-12-24-tp11-angleich-fusion.md`), die Messwerte stehen in der Spec. Hier steht nur noch, was
+offen, genähert oder nicht gemessen ist.
+
+**Genähert oder bewusst anders:**
+
+- **Startwerte:** Tiefe und Durchmesser hängen in Fusion vom Ausschnitt ab (Ausschnitt 12,2 cm: 18/18 mm,
+  24,3 cm: 40/40 mm). Unsere Regel (0,15 der kleineren sichtbaren Kante, gerundet auf die Zehnerstelle
+  ihrer Hälfte) ist nur aus diesen zwei Messungen genähert; andere Ausschnitte können abweichen. Gerundet
+  wird in mm, auch bei anderer Anzeigeeinheit (in Fusion nicht gemessen).
+- **„Form anpassen“** bei „Bis“ gibt es nicht. Die Bohrung verhält sich wie Fusion mit der Vorgabe „aus“.
+- **„Richtung umkehren“** bei „Bis“ fehlt mit Absicht: In Fusion ist der Schalter da, dreht die Bohrung aber
+  vom Ziel weg und meldet „Kein Zielkörper“ (gemessen im zweiten Handtest).
+- **Senkmaße für Sechskantschrauben** fehlen noch für einige metrische Größen und für Zoll (siehe
+  „Durchgangslöcher und Senkmaße“). Fusion zeigt nur Größen, die feste Maße haben. Auch bei der
+  Zylinderschraube zeigen wir Größen ohne Senkmaß (M1, M7), Fusion beginnt bei M1,4.
+- **Bohrung und „Fläche versetzen“/„Drücken/Ziehen“ (TP 13):** An Wand, Boden oder Senkung einer Bohrung entsteht immer
+  ein neuer Schritt; die Bohrung selbst ändert sich nicht. Ob Fusion hier die Bohrung bearbeitet, ist nicht gemessen.
+  Versetzt man die Wand einer Gewindebohrung, bleibt die Gewindelinie auf dem alten Durchmesser stehen.
+- **Größe M2,3** fehlt in der Bibliothek. Fusion schlägt sie bei Ø 1,875 vor, wir die nächste vorhandene.
+
+**Fenster, nicht in Fusion gemessen** (Claudes Festlegungen, von Dennis prüfbar):
+
+- Fehlt der Norm ein Senkmaß, sind die Senkfelder frei und beginnen mit den Startmaßen.
+- Kennt das Programm die Schraube aus einer Datei nicht, ist der Durchmesser grau und die Senkung frei.
+- Ein unberührter Senkdurchmesser folgt der Bohrung (1,1 × Durchmesser), auch bei anderer Gewindegröße.
+- Unberührte Startmaße ergeben immer eine gültige Bohrung: Die Senktiefe ist 1 mm, bei Bohrungen bis 1 mm
+  Tiefe die halbe Tiefe; die Gewindelänge ist 10 mm, höchstens aber die Bohrungstiefe; ein Senkkegel reicht
+  höchstens bis zur halben Tiefe. Gibt beim Durchgang die Norm eine Senkung vor, die so tief wie die Bohrung
+  oder tiefer ist, wird die unberührte Bohrungstiefe doppelt so groß wie die Senkung.
+- Reste davon: Eine so vergrößerte Tiefe gilt nach OK als „zuletzt benutzt“ und weicht im nächsten Fenster nicht
+  mehr aus. Wer beim Durchgang die Norm wechselt, dort die Tiefe verkleinert und zurückwechselt, muss die
+  Senktiefe selbst anpassen. In beiden Fällen meldet das Fenster den Fehler.
+- Beim Wechsel von „Durchgang“ zu „Gewinde“ zählt das Nennmaß der Schraube, solange das Gewinde noch keine
+  eigene Wahl hat. Ein Wechsel der Norm beim Durchgang beginnt mit ihrer kleinsten Größe.
+- „Gewinde mit Verjüngung“ schlägt die Größe wie „Gewinde“ nach dem Kerndurchmesser vor.
+- Bei „Aus Skizze“ ohne Punkt stellt nur ein Klick auf eine Körperfläche auf „An Punkt“ um, eine Ebene nicht.
+- Ein Klick auf einen neuen Punkt misst die Abstände zu den Bezugskanten wieder positiv. Den Fall mit einem
+  negativen Abstand haben wir in Fusion nicht nachgestellt.
+- Gemessene und gezogene Maße werden je Einheit gerundet (mm 3, cm 4, Zoll 5, m 6 Stellen). In Fusion sind nur
+  die drei Stellen in mm beobachtet.
+
+**Zweiter Handtest am 24.12.2026** (Stand `6bee4aee`, 1920×1080): Fenster, Startwerte, Gewinde, Durchgang,
+Senkungen, Skizzenpunkte, „Bis“ an rundem und schrägem Ziel, Bezugskanten, Bearbeiten, Rückgängig, Speichern
+und Öffnen sowie die abgerundete Schale waren richtig. Danach behoben: Stand die Grenze schon auf „Bis“, ging
+der erste Klick ans Ziel statt an die Bohrung. In Fusion bestätigt: zuletzt benutzte Werte gelten über
+Dokumente hinweg; ist die Normsenkung tiefer als eine zuletzt benutzte Bohrungstiefe, bleibt die Tiefe
+stehen und OK ist gesperrt. Beim Bearbeiten öffnet unser Fenster mitten über dem Modell (nicht verglichen).
+
+**Nicht gemessen:** Die Zeit für die Farben einzelner Punkte kennen wir nur von einer Skizze ohne Abhängigkeiten,
+nicht von einer großen mit vielen.
+
+**Ansicht, offen:** Einzelne Punkte einer 3D-Skizze und Punkte einer fast von der Kante gesehenen Ebene kann
+eine schräge Fläche durch den Punkt teilweise verdecken: Der Kreis liegt dort in einer Tiefe quer zum Blick.
+
+**Alte Ecke nach einer Skizzenfase, nicht in Fusion gemessen:** Eine Skizzenfase mit zwei Abständen oder mit
+Abstand und Winkel behält die alte Ecke als Punkt ohne Kurve, an dem ihre Maße hängen. Seit einzelne Punkte
+fertiger Skizzen zu sehen sind, bleibt er auch nach dem Schließen der Skizze sichtbar (bei gleichen Abständen
+gibt es ihn nicht). Ob Fusion ihn dann zeigt, ist offen; „Punkte anzeigen“ blendet ihn aus.
+
+**Bestätigt:** „Alle“ räumt auch in dünner Platte die ganze Senkung weg; auf einer XZ-Skizze bohrt
+Fusion nach −Y wie wir; „Gewinde mit Verjüngung“ ist bei zylindrischer Senkung gesperrt; „Bohrung“ steht
+im Rad an derselben Stelle und nicht in der Liste darunter.
+
+**„Bis“, nicht in Fusion gemessen.** Aus den gemessenen Fällen abgeleitet:
+
+- Schneidet das Ziel das Ende der Senkung, bleibt vom Loch nur der Teil darunter. Ist dieser Rest höchstens
+  0,05 mm breit, bleibt die Senkung allein; so schmale Reste rechnet der Kernel nicht sicher.
+- Ragt das Ziel an seiner flachsten Stelle nur um einige Hundertstel (bis etwa 0,03 mm) über das Ende einer
+  konischen Senkung, scheitert die Bohrung mit einer Kernelmeldung. Vor allem bei fast ebenem Ziel (unter 1°) kommt das
+  auch sonst in einzelnen Lagen vor, die auf wenige Tausendstel mm am Ende einer Senkung liegen.
+  Ursache ist die hauchdünne Sichel des Senkbodens, die stehen bleibt: Der Kernel kann sie nicht vernetzen.
+  Hier hilft eine Senkung, die um etwa diesen Überstand flacher ist; 0,001 mm genügen nicht immer.
+- Berührt der Scheitel eines Zylinders neben der Lochmitte genau das Ende der Senkung, gelingt die Bohrung
+  meistens. In etwa einer von zehn Lagen (Raster vom 24.12.2026) scheitert sie weiter mit einer Kernelmeldung,
+  weil der Kernel die Berührung nicht sicher auswerten kann. Eine etwas flachere Senkung (0,001 mm) hilft.
+- Kugel und Kegel verhalten sich wie der Zylinder. Liegt ihr Scheitel im Loch, zählt er als flachste
+  Stelle für die Gewindelänge.
+- Beginnt ein Teil des Lochs noch vor dem Zylinder, aus dem es austritt, wird es ab seinem Anfang gebohrt.
+- Kegelige Gewinde werden am schrägen Ziel mit abgeschnitten.
+- Besteht eine runde Fläche aus mehreren Stücken (Halbschalen), zählt zuerst das gewählte Stück; was
+  daran anschließt, gehört für den Querschnitt dazu.
+- Reicht das Loch genau bis an den Rand einer Verrundung (bündig mit der Seitenfläche), meldet das Programm,
+  das Ziel treffe nicht den ganzen Querschnitt. 0,1 mm weiter innen geht es.
+- Eine Ebene unter 1° zur Bohrachse ist ein Fehler („fast parallel“): Der Kernel rechnet den langen
+  Schnitt nicht mehr sicher.
+
+**Nicht verglichen:** „Bohrung“ im Kontextmenü der Skizze im Baum, Start im Zylinder, Berührung von
+innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „Alle Arbeitselemente“.
+
+### Grenzen der Bohrung
+
+- **Ziele von „Bis“:** Torus- und Freiformflächen gehen nicht.
+- **Berührung von innen:** Liegt das Loch im Material und berührt es eine vorhandene Wand genau,
+  schneidet der Kernel nicht. Dieses Loch fehlt dann, das Feature warnt. Berührung von außen nimmt
+  nichts weg und warnt nicht.
+- **Austritt an Freiformkanten genähert:** Bei „Alle“ endet das Gewinde an der tiefsten von 65
+  Stellen je Freiformkante. Eine Länge genau am Austritt kann knapp abgelehnt werden.
+- **Sehr viele Gewindelinien:** Eine Linie hat höchstens 20 000 Schritte, alle zusammen 100 000.
+  Darüber wird sie gröber und zeigt weniger Gänge als das Gewinde hat. Maße und Körper bleiben gleich.
+- **Rechenzeit:** 100 Bohrungen M6 in einer Platte 300×300×10 brauchen im Release unter Windows 4,2 bis
+  4,4 s (Zeittest `hundred_threaded_holes_timing`, Grenzwert 8,9 s). Fast alles davon ist das Bohren, die
+  Gewindelinien brauchen unter 1 ms. Die Vorschau braucht nach jeder Änderung genauso lange (bei
+  ausgeblendeten getroffenen Körpern bis zum Doppelten), aber im Hintergrund: Tippen, Klicken und Ziehen
+  schneiden nichts. Bis das Ergebnis da ist, zeigt die Körperliste den letzten Stand. Enter vor dem
+  Ergebnis rechnet im Vordergrund, erst zur Prüfung und dann beim Anlegen.
+- **„Bis“ mit einem Ziel, das die Achse genau am Start berührt:** Die Meldung lautet „trifft nicht“
+  statt „liegt in der Platzierungsebene“.
+- **Sehr viele Punkte aus einer Datei:** Eine Datei darf bis zu 1 000 000 Punkte je Bohrung enthalten.
+  Das Öffnen rechnet sie alle und blockiert solange.
+- **Vorauswahl ohne Klickpunkt:** Ist eine Fläche schon gewählt, aber kein Klickpunkt bekannt, setzt
+  das Fenster nur die Ebene; den Punkt wählt man danach.
+- **Fenster:** „Aus Skizze“ zeigt nur die Zahl der Punkte. Ein gelöschter Punkt lässt sich dort nicht
+  einzeln abwählen. Gewählte Bezugskanten sind in der Ansicht nicht dauerhaft hervorgehoben.
+- **Fehler am Feld:** Welches Feld einen Fehler hat, erkennt das Fenster am übersetzten Text. Besser
+  wäre eine Fehlerart aus `planora-feature`.
+- **Doppelter Code:** `hole_grip.rs` und das Eintragen der Punktwahl ähneln `extrude_grip.rs` und
+  `profile_pick_ui.rs`; die Mitte runder Kanten rechnen `edge_mid` und `points::center` je selbst.
+
+### Älterer Bestand, beim Bau gefunden
+
+- **Klick genau auf eine Dreiecksfuge** trifft die Fläche dahinter (`AppState::face_point_under`).
+  0,01 mm daneben stimmt es. Betrifft jedes Fenster, das Flächen wählt.
+- **„Extrudieren“ bleibt neben „Konstruktionsgeometrie“ offen** und nimmt ihr den Klick. Bei „Drehen“
+  nicht geprüft. Die Bohrung schließt das andere Fenster.
+- **`slots_may_move` (`ops.rs`) kennt „Drehen“ nicht:** Ändert man dort Operation oder Körper, bekommen
+  spätere Bezüge ohne gemerkte Kennung vorher keine. Beim Extrudieren und Bohren geschieht das.
+- **Verlorene Vorgabe wird gespeichert:** Hat ein Befehl seine Werkstaste an eine eigene Belegung
+  verloren und ändert man danach eine Taste, steht der Verlust dauerhaft in der Datei.
+- **Frei gewordene Taste:** Ein Plug-in, dessen Vorschlag an einer belegten Taste scheiterte, bekommt
+  sie erst beim nächsten Anmelden.
+- **Kernelmeldungen auf Englisch** (`blend/build.rs`, `blend/error.rs`) nennen Flächen einer Bohrung
+  mit ihrem deutschen Namen. Überall sonst sind die Namen übersetzt.
+- **Knöpfe springen im Querschnitt-Fenster:** Verschwindet der Hinweis „Genaue Kontur wird berechnet …“, rutschen
+  OK und Abbrechen hoch. Ein Klick genau in diesem Moment geht daneben. Zwei Tests waren deshalb unter
+  Last manchmal rot; sie warten jetzt auf die Rechnung.
+
 ## TP 13 Etappe 1 – Schale (Zweig `feature/tp13-direkt`)
 
 Stand: 2026-12-23. Spec: `specs/2026-12-23-tp13-direkt-aendern-design.md`, Plan: `plans/2026-12-23-tp13-etappe1-schale.md`.
@@ -5076,9 +5274,10 @@ Stand: 2026-12-23. Spec: `specs/2026-12-23-tp13-direkt-aendern-design.md`, Plan:
 ### Lücken gegen Fusion
 - **Freiformflächen** (NURBS, etwa aus STEP) werden mit Meldung abgelehnt; Fusion kann sie aushöhlen. Ein genähertes Versetzen ist eine eigene Aufgabe (frühestens nach Etappe 2).
 - **„Abgerundet“** nur an geraden Kanten und Kreiskanten; sonst Meldung mit Hinweis auf „Scharfkantig“.
+- **Sackbohrung mit Spitze:** erledigt mit TP 13 Etappe 2 (`skin.rs`, `beyond_tip`): „Scharfkantig“ nach innen gelingt.
 - **Sehr flache Bögen:** erledigt am 2026-12-23. Dünne Wände an Kreis- und Ellipsenbögen (geprüft mit R 1000, 0,2 bis 2 mm) scheiterten an der Booleschen Differenz (`NotClosed`), weil die Randpolygone neben dem Bogen lagen. Freiformkurven und -flächen sind unverändert.
 - **Tangentiale Berührung** gekrümmter Flächen, die keine Nachbarn sind, lehnt der Kernel wie bisher ab.
-- **Körper nachträglich in eine Schale aufnehmen:** erledigt am 2026-12-23, ebenso für „Extrudieren“ und „Drehen“ (`Document::recompute_and_rewire`): Spätere Schritte an diesem Körper bleiben heil, auch beim Herausnehmen. Das Schalenfenster zeigt vor dem Übernehmen keine Zahl der betroffenen Schritte, anders als „Extrudieren“.
+- **Körper nachträglich in eine Schale aufnehmen:** erledigt am 2026-12-23, ebenso für „Extrudieren“, „Drehen“ und „Bohrung“ (`Document::recompute_and_rewire`): Spätere Schritte an diesem Körper bleiben heil, auch beim Herausnehmen. Das Schalenfenster zeigt vor dem Übernehmen keine Zahl der betroffenen Schritte, anders als „Extrudieren“.
 - **Eingabe vor fertiger Vorschau:** Beim Bearbeiten übernimmt die Eingabetaste auch eine Dicke, die sich danach als zu groß erweist. Der Schritt meldet den Fehler, Rückgängig hilft. Wie bei „Extrudieren“.
 
 ### Nachzumessen in Fusion

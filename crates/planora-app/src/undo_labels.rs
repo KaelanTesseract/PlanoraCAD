@@ -492,6 +492,7 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
                 FeatureKind::Canvas(_) => tr!("undo-canvas-edit"),
                 FeatureKind::Extrude { .. } => tr!("undo-extrude-edit"),
                 FeatureKind::Revolve { .. } => tr!("undo-revolve-edit"),
+                FeatureKind::Hole(_) => tr!("undo-hole-edit"),
                 _ => tr!("undo-feature-change"),
             },
         });
@@ -508,6 +509,7 @@ fn created_label(kind: &FeatureKind) -> String {
         FeatureKind::Sketch(_) => tr!("undo-sketch-create"),
         FeatureKind::Extrude { .. } => tr!("undo-extrude"),
         FeatureKind::Revolve { .. } => tr!("undo-revolve"),
+        FeatureKind::Hole(_) => tr!("undo-hole"),
         FeatureKind::Boolean { op, .. } => match op {
             BoolOp::Union => tr!("undo-union"),
             BoolOp::Difference => tr!("undo-subtract"),

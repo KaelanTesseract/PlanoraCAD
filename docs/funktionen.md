@@ -11,6 +11,7 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 - [Drehen](#drehen)
 - [Skizzen](#skizzen)
 - [Freiformflächen](#freiformflächen)
+- [Bohrung](#bohrung)
 - [Rundungen und Fasen](#rundungen-und-fasen)
 - [Schale (Wandstärke)](#schale-wandstärke)
 - [Flächen direkt ändern](#flächen-direkt-ändern)
@@ -116,6 +117,7 @@ Mit „Drehen“ machst du aus einer Skizze oder einer ebenen Fläche einen Kör
 - **Slice:** Der Haken „Slice“ schneidet alles weg, was zwischen der Kamera und der Skizzenebene liegt, damit du in die Schnittebene hineinschaust. Ab Werk ist er aus. Die Schnittflächen bleiben leer, und das Raster wird nicht mitgeschnitten.
 - **Anzeigeoptionen:** Im Skizzenfeld steht neben dem Namen ein Symbol mit Reglern („Anzeigeoptionen“). Es öffnet ein Feld mit neun Haken: Skizzenraster, Fang, Slice, Profil anzeigen, Punkte anzeigen, Maße anzeigen, Abhängigkeiten anzeigen, Konstruktionsgeometrie anzeigen und Projizierte Geometrie anzeigen. Das Feld bleibt beim Anhaken offen und schließt mit einem Klick daneben, mit Esc oder beim Beenden der Skizze.
 - **Je Skizze gespeichert:** Die Haken (außer Skizzenraster und Fang) gelten für die einzelne Skizze und werden mit der Datei gespeichert. Ab Werk ist alles an außer Slice; fertige Skizzen zeigen ihre Maße ab Werk nicht. Jedes Umschalten steht im Verlauf des Dokuments. Bei offener Skizze nimmt Strg+Z die Zeichenschritte zurück, die Haken erst nach dem Beenden der Skizze. Eine Datei bekommt das neue Dateiformat 23 nur, wenn bei mindestens einer Skizze ein Haken vom Werkswert abweicht; alle anderen Dateien bleiben unverändert und lassen sich auch in älteren Versionen öffnen. Für jeden Haken gibt es einen Befehl, den du in den Einstellungen mit einer Taste belegen kannst (ab Werk ohne Taste).
+- **Einzelne Punkte:** Punkte, die zu keiner Linie oder Kurve gehören, bleiben auch nach dem Beenden der Skizze sichtbar, zum Beispiel als Stellen für Bohrungen. Körper verdecken sie. „Punkte anzeigen“ und das Auge der Skizze blenden sie aus.
 - **Ausgeblendetes:** Was ausgeblendet ist, lässt sich nicht zeichnen und nicht anklicken. Sind „Punkte anzeigen“ aus, fängt der Zeiger aber weiter an den Punkten.
 - **Fertige Skizze anklicken:** In der 3D-Ansicht kannst du die Kurven und Punkte einer fertigen Skizze anklicken und wählen. Ein Rechtsklick öffnet ein Menü mit „Skizze bearbeiten“, „Maße anzeigen“ und „Ausblenden“. Liegt ein Körper davor, gewinnt bei gleichem Abstand die Körperkante.
 - **Maße anzeigen an fertigen Skizzen:** Der Haken „Maße anzeigen“ steht auch im Rechtsklickmenü einer fertigen Skizze (im Baum und in der 3D-Ansicht). Er zeigt nur den Maßtext, keine Hilfslinien, und wirkt nur, wenn auch „Maße anzeigen“ der Skizze an ist.
@@ -410,6 +412,35 @@ Ellipsen und Splines aus Skizzen werden jetzt zu Körpern. Für ihre Wände baut
 
 Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Teilprojekt 7 – NURBS (Freiformkurven)“.
 
+## Bohrung
+
+Mit „Bohrung“ setzt du Löcher in vorhandene Körper: einfach, mit Senkung, als Durchgangsloch für eine Schraube oder mit Gewinde. Du startest den Befehl mit H, über „Erzeugen → Bohrung …“, im Markierungsmenü oder über die Befehlsbox (S). Vorher gewählte Skizzenpunkte übernimmt das Fenster, ebenso eine ebene Fläche: Hast du sie angeklickt, sitzt das Loch an dieser Stelle; hast du sie anders gewählt (etwa mit dem Auswahlfenster), klickst du den Punkt danach an. Alle Löcher aus einem Fenster sind ein Schritt in der Zeitleiste.
+
+- **Platzierung:** „An Punkt (einzelne Bohrung)“ setzt ein Loch auf eine Fläche oder Ebene. Der Klick rastet auf Ecken, Mitten gerader Kanten und Mittelpunkten runder Kanten ein; wandert die Kante, wandert das Loch mit. Sonst gilt die Stelle, die du angeklickt hast. „Aus Skizze (mehrere Bohrungen)“ bohrt an jedem gewählten Skizzenpunkt. Die Punkte dürfen aus mehreren Skizzen kommen, wenn diese parallel liegen. Ein Punkt neben dem Körper stört nicht, solange ein anderer trifft. Das Fenster stellt selbst um: Klickst du zuerst einen Skizzenpunkt an, gilt „Aus Skizze“. Klickst du bei „Aus Skizze“ zuerst eine Körperfläche an, gilt „An Punkt“.
+- **Bezugskanten:** „An Punkt“ nimmt bis zu zwei gerade Kanten mit Abstand. Das Loch hält diesen Abstand, auch wenn der Körper größer oder kleiner wird. Klickst du danach auf eine andere Stelle, misst das Programm die Abstände neu. Es rundet sie auf mindestens 0,001 mm genau und rechnet mit dem Wert, den du siehst.
+- **Grenzen:** „Abstand“ bohrt auf die eingetragene Tiefe. „Bis“ geht bis zu einer ebenen, zylindrischen, konischen oder kugeligen Fläche, einer Ebene, einer Ecke oder einem Konstruktionspunkt. Liegt das Ziel schräg zum Loch oder ist es rund, endet das Loch genau an dieser Fläche und hat keine Spitze; die Senkung bleibt immer ganz. Das ganze Loch muss dabei über der Zielfläche liegen. Ebene Ziele gelten als unbegrenzt, runde Flächen nur so weit, wie es sie am Körper gibt. „Alle“ geht ganz durch. „Richtung umkehren“ bohrt bei „Abstand“ und „Alle“ zur anderen Seite; bei „Bis“ fehlt das Feld, dort bestimmt das Ziel die Richtung. Die Tiefe zählt ab der Fläche oder Ebene bis zum Ende der Wand; die Spitze kommt dazu.
+- **Bohrungstyp:** „Einfach“, „Zylindrische Senkung“ (Durchmesser und Tiefe) oder „Konische Senkung“ (Durchmesser und Winkel). Die Senkung beginnt mit dem 1,1-fachen Durchmesser des Lochs, zylindrisch 1 mm tief, konisch mit 90°. Ihr Durchmesser folgt dem Loch, bis du ihn selbst änderst.
+- **Bohrungspunkt:** „Winkel“ gibt eine Spitze, ab Werk mit 118°, „Flach“ einen ebenen Boden. Bei „Alle“ geht das Loch ganz durch, dort fehlen diese Felder.
+- **Gewindetyp „Einfach“:** Du trägst den Durchmesser selbst ein.
+- **Gewindetyp „Durchgang“:** Du wählst Norm, Schraube, Größe und Passung (Fein, Mittel oder Grob). Es beginnt mit der kleinsten Größe. Durchmesser und Senkung kommen aus der Norm und sind deshalb grau. Kennt das Programm für eine Schraube keine Senkmaße, trägst du sie selbst ein. Die Schraube passt zur Senkung: zur konischen gehört die Senkschraube, zur zylindrischen jede andere.
+- **Gewindetyp „Gewinde“:** metrisches ISO-Gewinde M1 bis M64, Zollgewinde UNC, UNF und UNEF oder Rohrgewinde G, rechts oder links. Der Durchmesser des Lochs kommt aus dem Gewinde. Wechselst du von „Einfach“ hierher, schlägt das Programm die Größe vor, deren Kernloch am besten zu deinem Durchmesser passt (aus 10 mm wird M12). Zurück auf „Einfach“ bleibt das Kernloch als Durchmesser. Das Gewinde gilt ab Werk für die volle Länge; du kannst auch eine eigene Länge mit Versatz angeben.
+- **Gewindetyp „Gewinde mit Verjüngung“:** kegelige Rohrgewinde NPT und Rc. Sie gehen nur bei einfacher Bohrung und konischer Senkung.
+- **Gewinde sind nur gezeichnet:** In der Ansicht liegt eine dünne Schraubenlinie auf der Wand, der Körper selbst bleibt dort glatt. STEP- und STL-Dateien enthalten das Gewinde nicht. „Modelliert“ steht deshalb noch grau im Fenster. Unter „Objektsichtbarkeit“ blendest du alle Gewinde aus und ein. Bei sehr vielen oder sehr langen Gewinden wird die Linie gröber gezeichnet; die Maße ändern sich dadurch nicht.
+- **Körper:** Ausgeschnitten wird aus den sichtbaren Körpern, die das Loch trifft. In der Liste nimmst du einzelne heraus.
+- **Vorschau und Griffe:** Solange das Fenster offen ist, zeigt die Ansicht das Ergebnis samt Gewindelinien. An Pfeilen ziehst du die Tiefe (bei „Abstand“) und den Durchmesser (bei „Einfach“). In die Felder kannst du auch Formeln mit Parametern schreiben.
+- **Startwerte:** Beim ersten Mal richten sich Tiefe und Durchmesser nach dem Ausschnitt, den du siehst. Danach beginnt das Fenster mit den Werten der letzten angelegten Bohrung, in allen Tabs und bis du das Programm beendest. „Abbrechen“ merkt sich nichts.
+- **Bearbeiten:** Ein Doppelklick in der Zeitleiste oder im Baum öffnet dasselbe Fenster. Fehlt später ein Skizzenpunkt oder lässt sich ein Loch nicht schneiden, bleiben die anderen Löcher stehen, und der Schritt zeigt eine Warnung. Bleibt kein Loch übrig, ist es ein Fehler.
+- **Datei:** Ein Dokument mit einer Bohrung hat das Dateiformat 46; ältere Programmversionen können es nicht öffnen. Dokumente ohne Bohrung bleiben im alten Format. Das gilt für Windows und Ubuntu gleich.
+
+**Grenzen**
+- Den Befehl „Gewinde“ für Bolzen und vorhandene Löcher, eigene Einträge in der Gewindebibliothek und modellierte Gewinde gibt es noch nicht.
+- „Bis“ geht nicht zu Ringflächen (Torus), nicht zu Freiformflächen und nicht zu Ebenen, die fast in Richtung des Lochs liegen (unter 1°).
+- Endet eine Senkung fast genau dort, wo das schräge oder runde Ziel von „Bis“ beginnt, kann die Bohrung mit einer Meldung scheitern. Dann hilft eine etwas flachere Senkung: meist genügen 0,001 mm, bei einer konischen Senkung können es einige Hundertstel sein.
+- Berührt die Wand eines Lochs eine vorhandene Fläche genau von innen, lehnt das Programm dieses Loch unter Umständen ab.
+- Nicht jede Schraube hat Senkmaße: Was sich nicht belegen ließ, fehlt, zum Beispiel die Senkung für Sechskantschrauben in Zoll und für einige metrische Größen wie M14 oder M18.
+
+Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „TP 11 Bohrung“.
+
 ## Rundungen und Fasen
 
 Kanten eines Körpers lassen sich runden oder abschrägen (Menü „Bearbeiten“ → „Verrunden …“ bzw. „Fase …“). Im Fenster die Kante in der Ansicht anklicken; mit gedrückter Umschalttaste kommen weitere Kanten dazu, ein zweiter Klick nimmt eine Kante wieder heraus. Ist „Tangentenkette“ eingeschaltet, werden Kanten, die glatt anschließen (etwa rund um ein Langloch), automatisch mitgenommen.
@@ -444,7 +475,7 @@ Eine Schale macht aus einem vollen Körper ein Gehäuse mit gleichmäßiger Wand
 - **Wandungstyp:** „Scharfkantig“ verlängert die Wände bis zur Ecke. „Abgerundet“ rundet die Ecken, die sich beim Versetzen öffnen: außen an Außenkanten, innen an einspringenden Kanten.
 - **Richtung und Dicke:** „Innen“, „Außen“ oder „Beide“ mit eigener Dicke je Seite. Die Dicke lässt sich eintippen (auch als Formel) oder am Pfeil in der Ansicht ziehen. Die Vorschau zeigt das Ergebnis.
 
-Die Schale steht in der Zeitleiste und lässt sich dort bearbeiten, unterdrücken und löschen. Beim Bearbeiten zeigt die Ansicht den Körper vor der Schale, damit die geöffneten Flächen wieder wählbar sind. Eine Schale kann einen Körper in mehrere Stücke trennen; dann werden es mehrere Körper. STL-, 3MF- und STEP-Ausgabe, Schnittansicht, Masse und Zeichnung berücksichtigen den Hohlraum. Dokumente mit einer Schale speichert das Programm im Dateiformat 44, alle anderen bleiben im bisherigen Format.
+Die Schale steht in der Zeitleiste und lässt sich dort bearbeiten, unterdrücken und löschen. Beim Bearbeiten zeigt die Ansicht den Körper vor der Schale, damit die geöffneten Flächen wieder wählbar sind. Eine Schale kann einen Körper in mehrere Stücke trennen; dann werden es mehrere Körper. STL-, 3MF- und STEP-Ausgabe, Schnittansicht, Masse und Zeichnung berücksichtigen den Hohlraum. Dokumente mit einer Schale speichert das Programm im Dateiformat 44, mit einer Bohrung dazu im Format 45. Dokumente ohne beides bleiben im bisherigen Format.
 
 **Grenzen**
 
@@ -1046,7 +1077,7 @@ In der 3D-Ansicht wählst du wie in Fusion mit der linken Taste.
 - **Auswahl:** Liegt der Zeiger auf einem Element, das schon gewählt ist, bleibt die ganze Auswahl; sonst wird das Element gewählt. Auf leerem Grund bleibt die Auswahl stehen.
 - **Rechts ziehen:** Wer die rechte Taste drückt, zieht und loslässt, wählt den Befehl der Richtung, ohne zweiten Klick. Bei schnellem Zug erscheint kein Rad; hältst du länger als eine Viertelsekunde, kommt es. Nach unten ziehen ist die Linie; unten und dann weiter nach links ist „Versatz“, unten und wieder hoch ist „Skizze fertig stellen“. Ein Zug ändert die Auswahl nie.
 - **„Skizze ▾“:** Der Zeiger auf dem Platz (kurz verweilen) oder ein Klick darauf (im Zug: das Erreichen des Platzes unten) öffnet das Skizzenrad, das das erste ersetzt. Ohne offene Skizze wird zuerst „Skizze erstellen“ gestartet.
-- **Graue Plätze:** Was in der Lage nicht geht, bleibt am Platz, ist aber gedämpft; der Mauszeiger nennt den Grund. „Bohrung“ und „Verschieben/Kopieren“ sind im Modell grau, solange es die Befehle noch nicht gibt; in der Skizze ist „Verschieben/Kopieren“ das vorhandene Skizzenwerkzeug.
+- **Graue Plätze:** Was in der Lage nicht geht, bleibt am Platz, ist aber gedämpft; der Mauszeiger nennt den Grund. „Verschieben/Kopieren“ ist im Modell grau, solange es den Befehl noch nicht gibt; in der Skizze ist „Verschieben/Kopieren“ das vorhandene Skizzenwerkzeug.
 - **Liste:** Sie bietet je nach Element (Körper, Fläche, Kante, Ecke, Skizze, Skizzenkurve, Konstruktionsgeometrie, leerer Grund) die bisherigen Einträge des Rechtsklickmenüs; es fällt keiner weg. Neu sind „In Browser suchen“, „In Fenster suchen“ und „In Zeitachse suchen“ (siehe unten), bei einer Fläche zudem „Element bearbeiten“: Es öffnet das Feature, das die Fläche angelegt hat, wie „Bearbeiten“ im Browser. OK und Abbrechen heißen in der Liste kurz „OK“ und „Abbrechen“.
 - Über dem Navigationswürfel, dem Home-Knopf und der Triade der 3D-Skizze öffnet der Rechtsklick weiter deren eigenes Menü.
 
@@ -1347,11 +1378,12 @@ Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Teilprojekt 13�
 
 ## Tastenkürzel und Maus
 
-Die Tasten sind ab Werk wie in gängigen CAD-Programmen: zum Beispiel E extrudiert, F rundet, Q drückt und zieht, V blendet einen Körper ein oder aus, Entf löscht, die Leertaste wiederholt den letzten Befehl; in der Skizze wählen L, R und C die Werkzeuge Linie, Rechteck und Kreis; in der Zeichnung setzen D ein Maß und B eine Position. Die bisherigen Kürzel für Dateien und Rückgängig gelten weiter. Nicht jeder Befehl hat eine Taste ab Werk: „Drehen“ hat wie in Fusion keine; in den Einstellungen steht er dann „ohne Belegung“, und du kannst ihm eine Taste geben.
+Die Tasten sind ab Werk wie in gängigen CAD-Programmen: zum Beispiel E extrudiert, H bohrt, F rundet, Q drückt und zieht, V blendet einen Körper ein oder aus, Entf löscht, die Leertaste wiederholt den letzten Befehl; in der Skizze wählen L, R und C die Werkzeuge Linie, Rechteck und Kreis; in der Zeichnung setzen D ein Maß und B eine Position. Die bisherigen Kürzel für Dateien und Rückgängig gelten weiter. Nicht jeder Befehl hat eine Taste ab Werk: „Drehen“ hat wie in Fusion keine; in den Einstellungen steht er dann „ohne Belegung“, und du kannst ihm eine Taste geben.
 
 - **Ändern:** Menü „Datei → Einstellungen …“, Abschnitt „Tastenkürzel“. In der Zeile „Ändern“ wählen, dann die neue Taste drücken. Ist die Taste schon vergeben, fragt das Programm, ob getauscht werden soll. „Zurücksetzen“ holt die Voreinstellung zurück.
-- **Nachschlagen:** „Ansicht → Tastenkürzel …“ öffnet eine Übersicht mit Suchfeld. Man kann nach dem Namen oder nach der Taste suchen. Die Taste S öffnet dagegen die Befehlsbox (siehe „Bedienung: Markierungsmenü, Befehlsbox und Auswahlwerkzeuge“).
+- **Nachschlagen:** „Ansicht → Tastenkürzel …“ öffnet eine Übersicht mit Suchfeld. Man kann nach dem Namen oder nach der Taste suchen. Eine Taste dafür kannst du in den Einstellungen vergeben. Die Taste S öffnet dagegen die Befehlsbox (siehe „Bedienung: Markierungsmenü, Befehlsbox und Auswahlwerkzeuge“).
 - **Maus in der 3D-Ansicht:** Die mittlere Taste schwenkt, Umschalt und mittlere Taste drehen, das Rad zoomt. Ein Doppelklick mit der mittleren Taste oder F6 passt ein (siehe [Ansicht und Navigation](#ansicht-und-navigation)). Die linke Taste wählt (Klick, Fenster, Freihand oder Malen, siehe [3D-Auswahl](#3d-auswahl)) und dreht nur noch am Navigationswürfel; auch Umschalt und linke Taste schwenken nicht mehr. In der Skizze mit dem Auswahlwerkzeug zieht Umschalt und linke Taste auf freier Fläche einen Rahmen. Auch die Mausbewegungen lassen sich in den Einstellungen ändern.
+- **Esc bei offener Auswahlliste:** schließt nur die Liste. Das Fenster dahinter bleibt offen, erst ein zweites Esc schließt es.
 - Während du in ein Feld tippst oder ein Fenster offen ist, lösen die Tasten für Modell, Skizze und Zeichnung nichts aus.
 
 Welche üblichen Kürzel noch fehlen, weil es die Funktion noch nicht gibt, steht in `docs/superpowers/offene-punkte.md`, Abschnitt „Tastenkürzel“.

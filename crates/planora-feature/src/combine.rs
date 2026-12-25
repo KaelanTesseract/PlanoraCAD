@@ -37,6 +37,31 @@ pub(crate) struct Combined {
     pub piece_keys: Vec<BodyKey>,
     /// Warnung bei festen Beteiligten, die das Werkzeug nicht berührt.
     pub warning: Option<String>,
+    /// Beim Ausschneiden: Werkzeuge, die einen Körper nur gekrümmt tangential berühren, und mit
+    /// [`Refused::Skip`] alle, deren Schnitt mit ihm sonst scheitert. Nur die Bohrung wertet
+    /// sie aus.
+    pub tangent_tools: Vec<Uncut>,
+}
+
+/// Ein Körper, den ein Werkzeug nicht schneiden konnte; er bleibt dort, wie er ist.
+#[derive(Clone, Debug)]
+pub(crate) struct Uncut {
+    /// Nummer des Werkzeugs.
+    pub tool: usize,
+    pub body: BodyRef,
+    pub cause: FeatureError,
+}
+
+/// Was gilt, wenn ein Schnitt wegen zu knapper Berührung keinen gültigen Körper ergibt, etwa eine
+/// Bohrung von innen genau an einer runden Wand (`ResultInvalid` oder ein Ergebnis, das sich
+/// nicht vernetzen lässt)? Ein unplausibles Volumen bleibt in jedem Fall ein Fehler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Refused {
+    /// Fehler des Features (Extrudieren, Drehen).
+    Error,
+    /// Das Werkzeug lässt diesen Körper aus und steht in [`Combined::tangent_tools`] (Bohrung).
+    /// Schneidet dann keines, ist auch das kein Fehler, solange dort ein Grund steht.
+    Skip,
 }
 
 /// Achsparallele Hülle eines Körpers.
@@ -103,8 +128,8 @@ fn end_before(doc: &Document, before: Option<FeatureId>) -> usize {
         .unwrap_or_else(|| doc.marker())
 }
 
-/// Werkzeugkörper der Extrusion oder Drehung `kind` (Verteiler auf `extrude_build` bzw.
-/// `revolve_build`); für andere Arten ein Fehler.
+/// Werkzeugkörper der Extrusion, Drehung oder Bohrung `kind` (Verteiler auf `extrude_build`,
+/// `revolve_build` und `hole_build`); für andere Arten ein Fehler.
 fn tools_of(
     doc: &Document,
     kernel: &planora_kernel::AnalyticKernel,
@@ -115,6 +140,7 @@ fn tools_of(
     match kind {
         FeatureKind::Extrude { .. } => crate::extrude_build::tools(doc, kernel, id, kind, visible),
         FeatureKind::Revolve { .. } => crate::revolve_build::tools(doc, kernel, id, kind, visible),
+        FeatureKind::Hole(h) => crate::hole_build::tools(doc, kernel, id, h, visible),
         _ => Err(FeatureError::InvalidInput(tr!("feature-kind-fixed"))),
     }
 }
@@ -171,6 +197,7 @@ pub fn extrude_touched_bodies(
     let op = match kind {
         FeatureKind::Extrude { options, .. } => options.as_deref().map(|o| o.op),
         FeatureKind::Revolve { options, .. } => options.as_ref().map(|o| o.op),
+        FeatureKind::Hole(_) => Some(BodyOp::Cut),
         _ => return Err(FeatureError::InvalidInput(tr!("feature-kind-fixed"))),
     };
     let op = match op {
@@ -182,7 +209,11 @@ pub fn extrude_touched_bodies(
     // Die Herkunft der Werkzeugflächen ist eine Kennung, die kein Feature hat (Probe).
     let id = before.unwrap_or(FeatureId(u64::MAX));
     let tools = tools_of(doc, &doc.kernel, id, kind, &visible)?;
-    let probe = match combine(
+    let refused = match kind {
+        FeatureKind::Hole(_) => Refused::Skip,
+        _ => Refused::Error,
+    };
+    let probe = match combine_with(
         doc,
         &doc.kernel,
         id,
@@ -191,6 +222,7 @@ pub fn extrude_touched_bodies(
         &Participants::Auto,
         &visible,
         false,
+        refused,
     ) {
         Ok(c) => c,
         // Ausschneiden bzw. Schnittmenge ohne jede Berührung.
@@ -199,7 +231,12 @@ pub fn extrude_touched_bodies(
     };
     Ok(visible
         .into_iter()
-        .filter(|r| probe.participants.contains(r) || probe.absorbed.contains(r))
+        .filter(|r| {
+            probe.participants.contains(r)
+                || probe.absorbed.contains(r)
+                // Berührt, aber nicht schneidbar: gehört bei der Bohrung zur Auswahl dazu.
+                || refused == Refused::Skip && probe.tangent_tools.iter().any(|u| u.body == *r)
+        })
         .collect())
 }
 
@@ -251,6 +288,44 @@ pub(crate) fn combine(
     visible: &[BodyRef],
     merge_faces: bool,
 ) -> Result<Combined, FeatureError> {
+    combine_with(
+        doc,
+        kernel,
+        id,
+        op,
+        tools,
+        participants,
+        visible,
+        merge_faces,
+        Refused::Error,
+    )
+}
+
+thread_local! {
+    static COMBINE_RUNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Wie oft in diesem Thread Werkzeuge mit Körpern verrechnet wurden (für Prüfungen: Eine Eingabe
+/// im Fenster „Bohrung“ darf im Thread der Oberfläche nichts schneiden).
+#[doc(hidden)]
+pub fn combine_runs() -> u64 {
+    COMBINE_RUNS.with(std::cell::Cell::get)
+}
+
+/// Wie [`combine`]; `refused` sagt, was bei einem abgelehnten Schnitt gilt.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn combine_with(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    id: FeatureId,
+    op: BodyOp,
+    tools: Vec<Solid>,
+    participants: &Participants,
+    visible: &[BodyRef],
+    merge_faces: bool,
+    refused: Refused,
+) -> Result<Combined, FeatureError> {
+    COMBINE_RUNS.with(|n| n.set(n.get() + 1));
     let bool_op = match op {
         BodyOp::NewBody => {
             return Ok(Combined {
@@ -260,6 +335,7 @@ pub(crate) fn combine(
                 joined: None,
                 piece_keys: Vec::new(),
                 warning: None,
+                tangent_tools: Vec::new(),
             });
         }
         BodyOp::Join => BoolOp::Union,
@@ -303,15 +379,23 @@ pub(crate) fn combine(
     // Je Kandidat das Ergebnis, falls ein Werkzeug ihn wirklich berührt.
     let mut results: Vec<Outcome> = Vec::with_capacity(candidates.len());
     let mut united: Option<Solid> = None;
+    let mut tangent_tools: Vec<Uncut> = Vec::new();
     match bool_op {
         BoolOp::Difference => {
-            'candidate: for (_, s, hull) in &candidates {
+            'candidate: for (r, s, hull) in &candidates {
                 let mut current: Option<Solid> = None;
-                for (t, th) in tools.iter().zip(&tool_hulls) {
+                for (i, (t, th)) in tools.iter().zip(&tool_hulls).enumerate() {
                     if !hull.meets(th) {
                         continue;
                     }
                     let before = current.as_ref().unwrap_or(s);
+                    let mut uncut = |cause: FeatureError| {
+                        tangent_tools.push(Uncut {
+                            tool: i,
+                            body: *r,
+                            cause,
+                        })
+                    };
                     let cut = match kernel.boolean(before, t, BoolOp::Difference) {
                         Ok(cut) => cut,
                         // Ganz verschluckt: berührt und entfernt (Handtest F2).
@@ -320,7 +404,14 @@ pub(crate) fn combine(
                             continue 'candidate;
                         }
                         // Gekrümmt tangential: nichts weggenommen, keine Berührung.
-                        Err(BooleanError::AmbiguousContact) => continue,
+                        Err(e @ BooleanError::AmbiguousContact) => {
+                            uncut(boolean_error(before, t, &e));
+                            continue;
+                        }
+                        Err(e @ BooleanError::ResultInvalid(_)) if refused == Refused::Skip => {
+                            uncut(boolean_error(before, t, &e));
+                            continue;
+                        }
                         Err(e) => return Err(boolean_error(before, t, &e)),
                     };
                     // Ohne Fläche des Werkzeugs im Ergebnis hat es den Körper nicht berührt
@@ -328,8 +419,12 @@ pub(crate) fn combine(
                     if current.is_none() && !has_origin(&cut, id) {
                         continue;
                     }
-                    check_volume(doc, BoolOp::Difference, before, t, &cut)?;
-                    current = Some(cut);
+                    match check_volume(doc, BoolOp::Difference, before, t, &cut) {
+                        Ok(()) => current = Some(cut),
+                        // An der Berührlinie entartet, das Ergebnis lässt sich nicht vernetzen.
+                        Err(e @ FeatureError::Kernel(_)) if refused == Refused::Skip => uncut(e),
+                        Err(e) => return Err(e),
+                    }
                 }
                 results.push(current.map_or(Outcome::Untouched, Outcome::Changed));
             }
@@ -416,11 +511,18 @@ pub(crate) fn combine(
     let mut extra: Vec<Solid> = Vec::new();
     let mut piece_keys: Vec<BodyKey> = Vec::new();
     let mut untouched: Vec<String> = Vec::new();
+    let mut unchanged = 0;
+    let skipped =
+        |r: &BodyRef| refused == Refused::Skip && tangent_tools.iter().any(|u| u.body == *r);
     for ((r, s, _), result) in candidates.iter().zip(results) {
         let solid = match result {
             Outcome::Untouched if auto => continue,
             Outcome::Untouched => {
-                untouched.push(doc.body_display_name(*r).unwrap_or_default());
+                unchanged += 1;
+                // Ein nicht schneidbarer Körper ist berührt; dafür steht er in `tangent_tools`.
+                if !skipped(r) {
+                    untouched.push(doc.body_display_name(*r).unwrap_or_default());
+                }
                 slots.push(*r);
                 bodies.push((*s).clone());
                 continue;
@@ -469,7 +571,8 @@ pub(crate) fn combine(
             extra.push(piece);
         }
     }
-    if bool_op != BoolOp::Union && untouched.len() == slots.len() && absorbed.is_empty() {
+    let has_reason = refused == Refused::Skip && !tangent_tools.is_empty();
+    if bool_op != BoolOp::Union && unchanged == slots.len() && absorbed.is_empty() && !has_reason {
         return Err(no_target());
     }
     bodies.extend(extra);
@@ -487,6 +590,7 @@ pub(crate) fn combine(
         joined,
         piece_keys,
         warning,
+        tangent_tools,
     })
 }
 
@@ -705,7 +809,7 @@ impl Document {
             };
             let extrude = matches!(
                 producer.kind,
-                FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. }
+                FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. } | FeatureKind::Hole(_)
             );
             let Some(res) = producer.result.as_ref() else {
                 continue; // Fehler oder unterdrückt: meldet der normale Weg.
@@ -838,7 +942,9 @@ impl Document {
                         // neuen Körper an seinem Platz.
                         || (matches!(
                             p.kind,
-                            FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. }
+                            FeatureKind::Extrude { .. }
+                                | FeatureKind::Revolve { .. }
+                                | FeatureKind::Hole(_)
                         ) && *k != natural_key(*r))
                 })
             })

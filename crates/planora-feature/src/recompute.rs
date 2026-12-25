@@ -456,6 +456,7 @@ impl Document {
             FeatureKind::Boolean { .. }
             | FeatureKind::Move { .. }
             | FeatureKind::Verrunden { .. }
+            | FeatureKind::Hole(_)
             | FeatureKind::Shell(_)
             | FeatureKind::OffsetFaces(_)
             | FeatureKind::ReplaceFaces(_) => true,

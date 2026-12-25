@@ -686,6 +686,10 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
             crate::extrude_options::Participants::Fixed(list) => list.iter_mut().collect(),
             crate::extrude_options::Participants::Auto => Vec::new(),
         },
+        FeatureKind::Hole(h) => match &mut h.participants {
+            crate::extrude_options::Participants::Fixed(list) => list.iter_mut().collect(),
+            crate::extrude_options::Participants::Auto => Vec::new(),
+        },
         FeatureKind::Sketch(_)
         | FeatureKind::Box { .. }
         | FeatureKind::Cylinder { .. }
@@ -723,6 +727,10 @@ pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
         FeatureKind::Revolve {
             options: Some(o), ..
         } if o.op != crate::extrude_options::BodyOp::NewBody => match &o.participants {
+            crate::extrude_options::Participants::Fixed(list) => list.clone(),
+            crate::extrude_options::Participants::Auto => Vec::new(),
+        },
+        FeatureKind::Hole(h) => match &h.participants {
             crate::extrude_options::Participants::Fixed(list) => list.clone(),
             crate::extrude_options::Participants::Auto => Vec::new(),
         },

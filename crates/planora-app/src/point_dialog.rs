@@ -56,7 +56,7 @@ pub struct PointDialog {
 }
 
 /// Inhalt des Mittelpunkt-Felds zu einer Quelle.
-fn center_slot(c: &CenterRef) -> SlotValue {
+pub(crate) fn center_slot(c: &CenterRef) -> SlotValue {
     match c {
         CenterRef::Edge(e) => SlotValue::Edge(AxisEdgeRef::Body(e.clone())),
         CenterRef::SketchCurve { sketch, curve } => SlotValue::Edge(AxisEdgeRef::Sketch {

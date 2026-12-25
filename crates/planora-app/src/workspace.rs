@@ -1167,6 +1167,15 @@ impl DocTab {
         }
     }
 
+    /// Schließt ein Fenster „Bohrung“ zum Anlegen: Seine Punktwahl nähme den Fenstern
+    /// „Konstruktionsgeometrie“ und „BKS“ die Klicks in der Ansicht weg.
+    pub fn close_hole_dialog(&mut self) {
+        if matches!(self.dialog, Some(CreateDialog::Hole(_))) {
+            self.dialog = None;
+            crate::extrude_dialog::ExtrudeForm::finish(&mut self.state);
+        }
+    }
+
     /// Schließt das Fenster „Verrunden“/„Fase“ samt Kantenmarkierung (ein Ebenen-Fenster
     /// übernimmt die Klicks in der Ansicht; beide gleichzeitig gibt es nicht).
     pub fn close_blend_dialog(&mut self) {
@@ -1272,6 +1281,7 @@ impl DocTab {
             self.feature_dialog = None;
             self.close_blend_dialog();
             self.state.cancel_pending_pick();
+            self.close_hole_dialog();
             self.close_construct_dialog();
             self.construct_dialog = construct;
             self.ucs_dialog = ucs;
@@ -1290,6 +1300,15 @@ impl DocTab {
             self.state.cancel_pending_pick();
             self.close_blend_dialog();
             self.feature_dialog = FeatureDialog::new(&self.state, id);
+            // Die Bohrung wählt Punkt, Kanten und Ziel in der Ansicht: „Konstruktionsgeometrie“
+            // und „BKS“ schließen wie beim Anlegen einer Bohrung.
+            if self
+                .feature_dialog
+                .as_ref()
+                .is_some_and(|d| d.hole_form().is_some())
+            {
+                self.close_construct_dialog();
+            }
             // Wählt es Profile, schließt sich ein offenes Fenster „Extrudieren“ bzw. „Drehen“
             // (Anlegen): ein Befehl zur Zeit.
             if self
@@ -1395,11 +1414,14 @@ impl DocTab {
     /// Ersetzt den ganzen Zustand des Tabs (Autosicherung übernommen, Version wiederhergestellt):
     /// ein neuer Verlauf beginnt, die Fenster des alten Stands schließen.
     pub fn replace_state(&mut self, state: AppState) {
-        // Die gemerkten Werte des Werkzeugs „Text“ gehören zum Programmlauf, nicht zum Stand.
+        // Die gemerkten Werte des Werkzeugs „Text“ und des Fensters „Bohrung“ gehören zum
+        // Programmlauf, nicht zum Stand.
         let memory = self.state.text_memory_share().clone();
+        let holes = self.state.hole_last.clone();
         let before = self.state.document.plugin_sections().clone();
         self.state = state;
         self.state.share_text_memory(&memory);
+        self.state.share_hole_memory(&holes);
         (self.history, self.tracker) = fresh_history(&self.state);
         self.count_change(&before);
         self.reshape_due = true;
@@ -1617,6 +1639,8 @@ pub struct Workspace {
     /// Die zuletzt benutzten Werte des Werkzeugs „Text“ (Skizzen 8, Spec C4): einer für den
     /// Programmlauf, alle Tabs teilen ihn.
     text_memory: crate::sketch_text::TextMemoryShare,
+    /// Die zuletzt benutzten Werte des Fensters „Bohrung“, ebenso für alle Tabs.
+    hole_memory: crate::hole_dialog::HoleMemory,
     /// Die Grafikkarte rechnet die Normalen der Analyse (Zebra) genau aus der Fläche
     /// ([`planora_render::gpu::GpuScene::install`]); sonst nimmt sie die Netznormale.
     pub analysis_exact: bool,
@@ -1689,6 +1713,7 @@ impl Workspace {
             next_tab_id: 1,
             untitled: 0,
             text_memory: Default::default(),
+            hole_memory: Default::default(),
             analysis_exact: true,
             analysis_limits: Default::default(),
         };
@@ -1725,6 +1750,7 @@ impl Workspace {
         // Rückgängig-Schritt, Rückgängig stellt es nicht auf Stahl zurück.
         init_default_material(&mut state, &self.config);
         state.share_text_memory(&self.text_memory);
+        state.share_hole_memory(&self.hole_memory);
         state.dark = dark;
         state.rebuild_scene();
         state.frame_all();
@@ -2052,6 +2078,7 @@ impl Workspace {
 
     fn push_tab(&mut self, mut tab: DocTab) -> usize {
         tab.state.share_text_memory(&self.text_memory);
+        tab.state.share_hole_memory(&self.hole_memory);
         if self.replace_empty_start_tab() {
             self.tabs[0] = tab;
             self.active = 0;
@@ -2259,6 +2286,7 @@ impl Workspace {
         tab.read_only = true;
         tab.plugin_pending = prepared.pending;
         tab.state.share_text_memory(&self.text_memory);
+        tab.state.share_hole_memory(&self.hole_memory);
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
         self.plugins.document.queue(DocumentEvent::Opened);

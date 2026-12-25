@@ -74,7 +74,7 @@ fn overrides(entries: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
 #[test]
 fn defaults_match_the_spec_table_for_existing_actions() {
     let km = Keymap::defaults();
-    let want: [(Action, Vec<Binding>); 59] = [
+    let want: [(Action, Vec<Binding>); 60] = [
         (Action::New, vec![ctrl(Key::N)]),
         (Action::Projects, vec![ctrl(Key::O)]),
         (Action::Save, vec![ctrl(Key::S)]),
@@ -160,6 +160,7 @@ fn defaults_match_the_spec_table_for_existing_actions() {
         (Action::ObjectVisibilityConstructionPoints, vec![]),
         (Action::ObjectVisibilitySketches, vec![]),
         (Action::ObjectVisibilityUcs, vec![]),
+        (Action::ObjectVisibilityCosmeticThreads, vec![]),
     ];
     // Die Aktionen für überall; die Modellaktionen prüft `keymap_model.rs`.
     let all = Action::ALL.iter().filter(|a| a.area() == Area::All).count();

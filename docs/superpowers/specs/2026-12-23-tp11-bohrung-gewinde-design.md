@@ -1,0 +1,281 @@
+# TP 11: Bohrung und Gewinde wie Fusion – Entwurf
+
+Stand: 2026-12-24 (nach dem Handtest mit Fusion). Zweig `feature/tp11-bohrung`, von master `756d6069`. **Von Dennis freigegeben am 2026-12-23** (eigene Tabellen, drei Etappen).
+
+## 1. Worum es geht
+
+Löcher entstehen in PlanoraCAD heute über Skizze und Extrusion. Senkungen brauchen mehrere
+Schritte, Gewinde fehlen ganz. Fusion hat dafür zwei Befehle: „Bohrung“ (H) und „Gewinde“. Beide
+sollen sich hier genauso verhalten. Der Platz „Bohrung“ im Markierungsmenü ist seit TP 8 da, aber grau.
+
+Grundlage ist eine Messung in Fusion 2707.1.23 vom 2026-12-23 (§3). Was dort nicht zu messen war,
+war mit **[Abgleich]** markiert. Der Handtest vom 24.12.2026 hat diese Stellen geprüft; die Messwerte sind
+hier eingearbeitet. Was danach noch ungemessen ist, steht als „nicht gemessen“ da und in
+`offene-punkte.md`, Abschnitt „Handtest mit Fusion am 24.12.2026“.
+
+## 2. Ziele, Nicht-Ziele, Anti-Ziele
+
+**Ziele**
+- „Bohrung“ mit allen Platzierungen, Bohrungstypen, Gewindetypen und Ausdehnungen.
+- „Gewinde“ an zylindrischen Flächen, kosmetisch und später modelliert.
+- Eigene Gewindebibliothek, metrisch und Zoll, durch den Nutzer erweiterbar.
+- H belegt und änderbar, Platz im Markierungsmenü und in der Befehlsbox (S) aktiv.
+
+**Nicht-Ziele**
+- Bohrungsnotiz und Bohrungstabelle in der Zeichnung (TP 21), Verbindungselemente (TP 19).
+- Fusions Nebennormen: ACME, Trapez, Holz-, Blech- und Kunststoffgewinde, GOST, GB, JIS. Sie kommen
+  in `offene-punkte.md`; die erweiterbare Bibliothek deckt Einzelfälle ab.
+- Kegelige Gewinde am Bolzen und modellierte kegelige Gewinde: Beides kann Fusion auch nicht.
+
+**Anti-Ziele**
+- Keine Tabellen, Texte oder Dateien aus Fusion im Repo. Messwerte dienen nur dem Vergleich.
+- Kein modelliertes Gewinde, das spätere Schnitte am Körper unbemerkt unmöglich macht.
+
+## 3. Was Fusion tut (gemessen)
+
+**Bohrung**
+- **Tiefe** zählt von der Skizzen- bzw. Platzierungsebene bis zur Schulter. Die Spitze kommt dazu:
+  Ø 10, Tiefe 20, 118° reicht bis 23,004. „Bis“ endet bei einem Punkt und bei einer Ebene senkrecht zur Bohrachse ebenso
+  mit der Schulter am Ziel. Sonst ist die Zielfläche selbst der Boden, ohne Spitze (gemessen am
+  24.12.2026).
+- Eine Spitze, die über den Boden hinausragt, öffnet das Loch dort. „Flach“ ist 180°.
+- **Zylindrische Senkung:** Tiefe ab der Platzierungsebene. Die Bohrtiefe schließt die Senkung ein.
+  Bohrtiefe kleiner als Senktiefe ist ein Fehler.
+- **Konische Senkung:** Durchmesser an der Platzierungsebene. Bohrtiefe kleiner als Senktiefe ist
+  erlaubt; dann sitzt die Spitze direkt unter dem Kegel.
+- **„Alle“** geht von der Ebene in Bohrrichtung, nicht nach hinten.
+- Liegt die Ebene über dem Körper, zählen Tiefe und Senkung trotzdem ab der Ebene.
+- **Mehrere Punkte** sind ein Feature. Punkte neben dem Körper stören nicht, solange einer trifft.
+  Trifft keiner: „Kein Zielkörper zum Schneiden gefunden“. Geschnitten werden alle getroffenen
+  sichtbaren Körper.
+- **Gewindebohrung:** Der Durchmesser kommt aus dem Gewinde, das Feld Durchmesser zählt nicht. M10x1,5
+  6H ergibt Ø 8,526, die Mitte des Toleranzfelds am Kern.
+- **Gewindelänge** zählt ab der Platzierungsebene, der **Versatz** ab dem Boden der Senkung. Länge 15,
+  Versatz 5 und Senktiefe 6 ergibt Gewinde von 11 bis 15 unter der Ebene.
+- Gewindelänge über die Bohrtiefe hinaus ist ein Fehler („Gewindetiefe überschreitet Bohrungstiefe“).
+- **Kegelig (NPT, Rc):** immer kosmetisch. Kegel mit 1,7899° halbem Winkel, am Eintritt (bei Senkung an
+  deren Boden) mit dem größeren Durchmesser, nach der nutzbaren Länge weiter als Zylinder mit
+  Kernlochdurchmesser. Im Fenster geht das nur bei Einfach und Konisch, bei zylindrischer Senkung ist es
+  gesperrt (gemessen am 24.12.2026).
+
+**Gewinde**
+- Auch ein **kosmetisches** Gewinde ändert den Zylinder: außen auf den mittleren Außendurchmesser
+  (M10x1,5 6g: 9,850), innen auf den mittleren Kerndurchmesser (8,526). Das gilt für die ganze Fläche,
+  auch wenn das Gewinde nur einen Teil bedeckt, und auch bei weit abweichendem Durchmesser (12 → 9,85).
+- **Modelliert** ist ein Trapezprofil mit ebenen Flanken (60°), zylindrischem Grund und zylindrischer
+  Spitze, ohne Auslauf und ohne Rundung. An den Enden steht das Profil gerade abgeschnitten.
+- Länge und Versatz zählen hier beide ab dem gewählten Ende; Länge 10, Versatz 5 sind 10 mm Gewinde.
+  Länge über die Fläche hinaus ist ein Fehler.
+- **Größenvorschlag:** außen die nächste Größe zum Durchmesser. Innen ergibt 8,5 M8x1,25 und 9,9 bis
+  10,3 M10; der Befehl „Gewinde“ vergleicht also mit dem Nenn- und nicht mit dem Kerndurchmesser. Im
+  Fenster „Bohrung“ zählt dagegen der Kerndurchmesser (gemessen am 24.12.2026): Ø 10 ergibt M12, Ø 20
+  M22.
+
+**Dialoge (Vorgaben)**
+- Bohrung: Platzierung „An Punkt (einzelne Bohrung)“ / „Aus Skizze (mehrere Bohrungen)“; ein
+  vorgewählter Skizzenpunkt stellt auf „Aus Skizze“. Grenzen „Abstand“ / „Bis“ / „Alle“, „Richtung
+  umkehren“. Bohrungstyp „Einfach“ / „Zylindrische Senkung“ / „Konische Senkung“. Gewindetyp „Einfach“ /
+  „Durchgang“ / „Gewinde“ / „Gewinde mit Verjüngung“. Bohrungspunkt „Flach“ / „Winkel“ (Vorgabe
+  Winkel, 118°). Tiefe, Durchmesser. Liste der Körper mit Haken.
+- Gewinde: Flächen, Modelliert (aus), Volle Länge (an), Gewindebibliothek, Gewindetyp (metrisches
+  ISO-Profil), Größe, Bezeichnung, Klasse (6g/6H), Richtung (Rechts), Größe speichern (aus).
+
+**Fenster „Bohrung“ (gemessen am 24.12.2026)**
+- „Bis“ zeigt keinen Versatz, „Alle“ weder Bohrungspunkt noch Winkel. „Richtung umkehren“ steht in Fusion
+  auch bei „Bis“, dreht dort aber nur vom Ziel weg („Kein Zielkörper“). Wir lassen es dort weg.
+- Steht die Grenze schon auf „Bis“, setzt der erste Klick die Bohrung, erst der nächste das Ziel.
+  Bei „Aus Skizze“ sind mehrere Punkte möglich; dort wählt man das Feld „Ziel“ selbst (nicht mit Fusion verglichen).
+- Ein Klick auf einen Skizzenpunkt stellt selbst auf „Aus Skizze“ um.
+- „Durchgang“ beginnt mit der kleinsten Größe. Durchmesser und Senkmaße sind grau, die Schraube wechselt mit
+  der Senkung.
+- „Gewinde“ beginnt mit voller Länge. Die Startmaße der zylindrischen Senkung sind bei Ø 10: Ø 11, 1 mm tief.
+- Tiefe und Durchmesser hängen beim ersten Mal vom Ausschnitt ab, danach gelten die zuletzt benutzten Werte
+  über Dokumente hinweg.
+- Bezugskanten zeigen den Abstand mit drei Stellen. Esc bei offener Auswahlliste schließt nur die Liste.
+- Einzelne Punkte fertiger Skizzen bleiben sichtbar.
+
+## 4. Ansätze
+
+**Gewindetabellen**
+- **A, empfohlen:** Größenlisten und Normformeln selbst erfassen. Ein Vergleich für M3, M6, M10, M10x1
+  und M20 (6H, 6g, 4g6g) traf Fusion am Bolzen auf höchstens 0,003 mm und innen auf höchstens
+  0,006 mm; einzige Ausnahme war der Kern von M20 (0,013 mm). Die Reste sind Rundungen der Norm, eine
+  kleine Tabelle der Toleranzwerte je Steigung räumt sie aus.
+- B: FreeCADs Tabelle (LGPL-2.1+). Enthält sichtbare Fehler und bringt fremde Lizenz ins Repo.
+- C: Aus Fusion auslesen. Ausgeschlossen (Autodesk-Material).
+
+**Modellierte Gewinde**
+- **A, empfohlen:** eigene Etappe am Schluss. Ein Versuch am heutigen Kernel zeigt, dass kurze Gewinde
+  gehen, lange Außengewinde an der Rechengrenze scheitern und spätere Schnitte am Gewinde fast immer
+  abgelehnt werden (13 von 14). Das ist Kernel-Arbeit, und dort arbeitet gerade TP 13.
+- B: als eigenes Teilprojekt nach TP 11.
+- C: sofort mit den Grenzen des Kernels. Abgelehnt: unzuverlässig.
+
+**Bohrkörper**
+- **A, gewählt:** je Punkt ein Drehkörper aus einem Profil (`revolve`), dann vom Körper abziehen. Nur
+  Ebenen, Zylinder und Kegel, also der schnelle, erprobte Weg des Kernels.
+- B: mehrere Zylinder nacheinander. Mehr Schnitte, mehr Berührflächen, langsamer.
+
+## 5. Etappen
+
+| Etappe | Inhalt | Danach möglich |
+|---|---|---|
+| 1 | Bohrung mit allem aus §6, Bibliothek, Gewindebohrungen kosmetisch, H und Menüs | alle Löcher |
+| 2 | Befehl „Gewinde“ kosmetisch, eigene Bibliothekseinträge | Bolzen, vorhandene Löcher |
+| 3 | „Modelliert“ in beiden Befehlen, mit Kernel-Arbeit | 3D-Druck von Gewinden |
+
+Bis Etappe 3 steht „Modelliert“ grau da und nennt den Grund. Jede Etappe bekommt einen eigenen Plan.
+
+## 6. Etappe 1: Bohrung
+
+**Feature.** Neu `FeatureKind::Hole` mit eigener Datei `hole.rs`:
+- Platzierung: *an Punkt* (Fläche oder Ebene, Punkt, bis zu zwei Bezugskanten mit Abstand) oder *aus
+  Skizze* (Liste von Skizzenpunkten, auch aus mehreren Skizzen, sofern ihre Ebenen parallel sind).
+- „An Punkt“ rastet auf Mitten runder Kanten, Kantenmitten und Ecken ein und **speichert das als
+  Bezug**: Wandert die Kante, wandert die Bohrung mit. Ein freier Punkt wird in Koordinaten der
+  Platzierungsebene gespeichert. Mit Bezugskanten zählen die Abstände, der Punkt legt nur die Seite fest.
+- Ist noch keine Fläche gewählt, stellt ein Klick auf einen Skizzenpunkt auf „Aus Skizze“ und wählt nur
+  ihn. Ist dort noch kein Punkt gewählt, stellt ein Klick auf eine Körperfläche auf „An Punkt“, eine
+  Ebene nicht. Mit gewählter Fläche ist der Skizzenpunkt ein Punktbezug.
+- Ein Klick auf einen neuen Punkt derselben Fläche misst die Abstände zu den Bezugskanten positiv neu;
+  die Seite ist die des Klicks. Gemessene Abstände, mit dem Griff gezogene Maße und das übernommene
+  Kernmaß werden in der Anzeigeeinheit auf mindestens 0,001 mm genau gerundet (Nachkommastellen: mm 3, cm
+  4, Zoll 5, m 6). Gespeichert wird der gezeigte Wert.
+- Typ, Gewindetyp, Spitze, Ausdehnung (Abstand, Bis ohne Versatz, Alle), Richtung umkehren, Teilnehmer.
+  „Richtung umkehren“ fehlt bei „Bis“, Bohrungspunkt und Winkel der Spitze fehlen bei „Alle“.
+- Startmaße der Senkung bei „Einfach“ und Gewinden: Durchmesser 1,1 × Bohrung, zylindrisch 1 mm tief,
+  konisch 90°. Solange niemand den Senkdurchmesser anfasst, folgt er der Bohrung, auch bei einer anderen
+  Gewindegröße. Maße aus einer Datei und zuletzt benutzte bleiben stehen.
+  Bis 1 mm Bohrungstiefe ist die unberührte Senktiefe die halbe Tiefe, die unberührte Gewindelänge ist
+  höchstens die Bohrungstiefe, und die unberührte Bohrungstiefe weicht einer Senkung aus der Norm aus:
+  Startmaße ergeben immer eine gültige Bohrung.
+- Die Datentypen `Extent`, `ExtentTarget` und `Participants` kommen aus dem Extrudieren. Die Länge
+  rechnet die Bohrung selbst. Ist das Ziel ein Punkt oder eine Ebene senkrecht zur Bohrachse, liegt
+  dort die Schulter, und die Spitze geht darüber hinaus. An jeder anderen Fläche endet das Bohrloch
+  genau an ihr: Der Boden folgt der Fläche, eine Spitze gibt es nicht. Die Senkung wird nie gekürzt;
+  liegt das Ziel ganz über ihrem Boden, bleibt nur sie. Ebene Ziele gelten unbegrenzt, runde
+  (Zylinder, Kegel, Kugel) nur so weit, wie es die Fläche am Körper gibt (gemessen am 24.12.2026: neben
+  dem Ende eines Zylinders „Kein Zielkörper“). Trifft die Achse die Fläche nicht oder trifft nicht der
+  ganze Querschnitt, ist das ein Fehler mit Grund. „Richtung umkehren“ wirkt bei „Bis“
+  nicht, „Form anpassen“ gibt es nicht (wie Fusion mit der Vorgabe „aus“).
+- Ziele für „Bis“: Flächen, Ebenen, Ecken und Konstruktionspunkte. Liegt das Ziel hinter der Ebene,
+  dreht die Bohrung um, wie das Extrudieren heute (nicht gemessen).
+- Körper: Das Fenster hakt die sichtbaren getroffenen Körper an. Würde dabei ein ausgeblendeter Körper
+  mitgetroffen, wird die Auswahl als feste Liste gespeichert, sonst als `Auto`. Späteres Ein- und
+  Ausblenden ändert die Bohrung nicht.
+- Gewinde in der Bohrung: „Volle Länge“ oder Länge und Versatz. Geprüft wird gegen die tatsächliche
+  Tiefe, bei „Bis“ bis zum Ziel (schräges oder rundes Ziel: bis zu seiner flachsten Stelle), bei „Alle“ bis zum letzten Austritt. Vorgabe: volle
+  Länge; ohne sie beginnt das Feld Länge mit 10 mm.
+- Jeder Wechsel von „Einfach“ zu einem Gewinde schlägt die Größe mit dem nächsten Kerndurchmesser vor.
+  Zurück auf „Einfach“ wird der Kerndurchmesser der Durchmesser.
+- Alle Maße sind Ausdrücke wie sonst auch, mit Parametern.
+
+**Bezüge.** Skizzen, Fläche, Bezugskanten und eingerastete Punkte sind harte Bezüge wie beim
+Extrudieren. Wird eine Skizze gelöscht, geht die Bohrung mit, auch wenn sie noch Punkte aus einer
+anderen Skizze hat. Verschwindet nur einer von mehreren Punkten, bleibt der Rest stehen und das Feature
+warnt.
+
+**Rechnen.** Profil je Bohrung in `hole_profile.rs` (reine Funktion, ohne Kernel prüfbar), Drehkörper,
+Differenz mit jedem Teilnehmer. Trifft kein Punkt, ist das ein Fehler. Flächen bekommen feste Namen
+(Wand, Senkung, Senkboden, Spitze, Verjüngung, je Punkt), damit spätere Bezüge halten.
+
+**Kosmetisches Gewinde.** Das Feature merkt sich Gewindedaten je Wand. Die Ansicht zeichnet darauf eine
+Schraubenlinie mit der echten Steigung im Gewindebereich, ein- und ausblendbar unter
+„Objektsichtbarkeit“. Der Körper selbst behält die glatte Wand. STEP und STL enthalten das Gewinde nicht.
+
+**Durchgang.** Durchmesser nach ISO 273 (fein, mittel, grob) für metrische und nach ASME B18.2.8 für
+Zoll-Schrauben. Zur Wahl stehen Zylinderschraube ISO 4762, Senkschraube ISO 10642, Sechskantschraube
+ISO 4017 und die entsprechenden ASME-Schrauben. Zur zylindrischen Senkung passen alle außer der
+Senkschraube (Vorgabe Zylinderschraube), zur konischen nur die Senkschraube; passt die Schraube nach dem
+Umschalten nicht mehr, gilt die Vorgabe. Jede Norm beginnt mit ihrer kleinsten Größe und behält danach
+ihre Wahl. Durchmesser und Senkmaße sind grau und zeigen die Normmaße nach DIN 974 (zylindrisch) und
+ISO 15065 (konisch), einen Durchmessergriff gibt es nicht. Bei Sechskantschrauben ISO 4017 gelten die in
+Fusion abgelesenen Senkmaße (Dennis, 24.12.2026). Fehlt ein Senkmaß, sind die
+Senkfelder frei und beginnen mit den Startmaßen der Senkung. Abweichende Maße aus einer Datei bleiben,
+bis der Nutzer die Schraube ändert.
+
+**Bedienung.** Fenster `hole_dialog.rs` mit den Feldern aus §3, Vorschau des Schnitts, Griffe für Tiefe
+und Durchmesser (nur bei „Einfach“). Enter übernimmt, Esc verwirft alles. Doppelklick in der Zeitleiste öffnet dasselbe
+Fenster. Ein Befehl ist ein Rückgängig-Schritt. H startet; ein vorgewählter Skizzenpunkt oder eine
+Fläche wird übernommen. Ist H schon belegt, zeigt die Einstellung den Konflikt wie bei anderen Tasten.
+
+**Vorgaben.** Die Maße beginnen mit den zuletzt benutzten Werten: Sie gelten nach OK für alle Tabs bis
+zum Programmende, Abbrechen merkt nichts. Beim ersten Mal bekommen Tiefe und Durchmesser denselben Wert
+aus dem Ausschnitt: S ist die kleinere sichtbare Kantenlänge der Ansicht in mm in der Entfernung des
+Blickziels (ohne die Bereiche unter den Feldern), w = 0,15 · S, gerundet auf die Schrittweite
+10^⌊log10(w/2)⌋ (S 121,7 → 18; S 243,4 → 40). Die Regel ist aus zwei Messungen genähert.
+
+**Ansicht.** Einzelne Skizzenpunkte (keine Kurve benutzt sie) fertiger Skizzen sind dauerhaft zu sehen
+und sehen aus wie in der offenen Skizze. Körper verdecken sie; Auge und „Punkte anzeigen“ gelten.
+
+## 7. Gewindebibliothek
+
+Neue Datei `thread_library/` im Crate `planora-feature`, rein aus Zahlen und Formeln:
+- **ISO metrisch** M1 bis M64, Regel- und Feingewinde, Klassen 6H, 6g, 4g6g.
+- **UNC, UNF, UNEF**, Klassen 1A/2A/3A und 1B/2B/3B.
+- **G (Rohr, zylindrisch)**, **NPT** und **Rc** (kegelig, nur in Bohrungen).
+- Je Eintrag Nenndurchmesser, Steigung und Klasse; Außen-, Flanken- und Kernmaß werden gerechnet und in
+  die Mitte des Toleranzfelds gelegt, wie Fusion es tut.
+
+Jede Zahl braucht vor dem Einbau eine öffentliche Quelle, die im Kopf der Datei steht, und einen Test
+gegen einen zweiten, unabhängigen Wert. Für die Zollklassen ist die Quelle noch zu belegen; nachgerechnet
+ist nur 1/4-20 UNC in 2A und 2B (Flankenmaß auf 0,002 mm). Klassen ohne Beleg bleiben weg und kommen in
+`offene-punkte.md`; sie halten Etappe 1 nicht auf.
+
+**Eigene Einträge (Etappe 2)** liegen als lesbare Datei im Einstellungsordner. Das Dokument speichert
+die gerechneten Maße mit, damit eine Datei auf jedem Rechner gleich aussieht.
+
+## 8. Etappe 2: Gewinde
+
+Neu `FeatureKind::Thread` in `thread.rs`: Flächen, Bibliothek, Typ, Größe, Bezeichnung, Klasse,
+Richtung, volle Länge oder Länge und Versatz ab einem Ende, Größe speichern.
+- Der Zylinder wird auf das Maß aus §3 gebracht. Dafür soll das Versetzen von Flächen aus TP 13 dienen;
+  Etappe 2 beginnt deshalb erst, wenn TP 13 gemergt ist.
+- Lässt sich die Fläche nicht versetzen (etwa an einer Verrundung), ist das ein Fehler mit Grund.
+- Weicht der Durchmesser um mehr als eine Steigung vom Gewinde ab, warnt das Fenster. Fusion warnt hier
+  nicht; das ist eine bewusste Ergänzung, gerechnet wird wie in Fusion.
+
+## 9. Etappe 3: Modellierte Gewinde
+
+Ziel: Länge bis 20 Gänge außen und innen, gültiger und dichter Körper, und spätere Querbohrungen und
+ebene Schnitte müssen gehen. Zuerst ein Versuch am Kernel mit klarem Ausgang: Gelingt das nicht mit
+vertretbarem Aufwand, entscheidet Dennis neu. Den Entwurf dafür schreibt Etappe 3 selbst.
+
+## 10. Datei
+
+Format 46, nur wenn das Dokument eine Bohrung enthält. 44 ist die Schale, 45 sind versetzte und
+ersetzte Flächen (beide TP 13); zusammen mit einer Bohrung ergibt es 46. Alte Dateien bleiben bytegleich. Etappe 2 und 3 nehmen die dann nächste freie Nummer. Eine unbekannte Gewindebezeichnung ist kein Ladefehler, weil die Maße mitgespeichert sind.
+
+## 11. Fehler und Randfälle
+
+- Kein Körper getroffen, Bohrtiefe kleiner als zylindrische Senktiefe, Senkung nicht größer als die
+  Bohrung, Gewinde länger als die Bohrung, Bohrachse trifft das Ziel von „Bis“ nicht: Fehler mit Grund
+  am Feld.
+- Zwei Punkte so nah, dass sich die Bohrungen überschneiden: erlaubt, nacheinander abgezogen.
+- Senkung ragt über den Rand: erlaubt, wie in Fusion.
+- Die Wand berührt eine vorhandene Fläche genau, und der Kernel kann nicht schneiden: Die übrigen Punkte
+  werden gebohrt, das Feature warnt mit der Zahl der fehlenden Bohrungen. `combine` übergeht diesen Fall
+  heute still, die Bohrung darf das nicht. Bleibt kein Punkt übrig, ist es ein Fehler.
+
+## 12. Tests
+
+- Profil: jede Kombination aus Typ, Gewindetyp, Spitze und Grenze gegen Maße und Volumen aus §3.
+- Bibliothek: Stichproben gegen zwei Quellen, Klassen, Größenvorschlag.
+- Neuberechnung: Punkt weg, Körper weg, Maß geändert, Bezug auf Bohrungsflächen bleibt.
+- Datei: alte Dateien bytegleich, Hin- und Rückweg im neuen Format, Nummer nur bei Bedarf.
+- Oberfläche: Vorauswahl, Esc hinterlässt nichts, ein Rückgängig-Schritt, H und Markierungsmenü.
+  Angepasst werden `bedienung_timing.rs` und `command_catalog.rs`, die bisher „kommt noch“ erwarten.
+- Messtest: 100 Bohrungen aus einer Skizze in einer Platte. Grenzwert nach der ersten Messung im Plan.
+- Voller Lauf unter Windows und Ubuntu, danach Handtest auf Dennis' Go.
+
+## 13. Was dem Bau überlassen ist
+
+Meine Festlegungen, gern korrigieren: Aussehen der Schraubenlinie, Wahl der Schrauben beim Durchgang,
+Umfang der Bibliothek, Startwerte, Umgang mit ausgeblendeten Körpern,
+Warnung bei einzelnen fehlenden Bohrungen, Warnung bei stark abweichendem Durchmesser, Aufteilung der Dateien.
+
+## 14. Abnahme
+
+Etappe 1 ist fertig, wenn alle Fälle aus §3 zur Bohrung dieselben Maße ergeben wie Fusion, die Stellen aus dem
+Handtest angeglichen sind, beide Volltests grün sind und `docs/funktionen.md`,
+Changelog, `offene-punkte.md` und Vault-Notiz stimmen.

@@ -15,7 +15,7 @@ use crate::planes::{
 };
 use crate::refs::{EdgeRef, FaceRef, RefCache, resolve_edge, resolve_face};
 use planora_i18n::tr;
-use planora_kernel::{Curve, Solid, Surface};
+use planora_kernel::{Curve, Edge, Id, Solid, Surface};
 use planora_math::{DVec3, Tolerance};
 use planora_sketch::{CurveId, CurveKind};
 
@@ -201,23 +201,27 @@ fn straight(
     match axis {
         AxisRef::Edge(e) => {
             let found = resolve_edge(solids, e, tol)?;
-            let solid = solids[found.body];
-            let edge = &solid.edges[found.edge];
-            if !matches!(edge.curve, Curve::Line { .. }) {
-                return Err(invalid(tr!("point-error-not-line")));
-            }
-            let p0 = solid.vertices[edge.start].point;
-            let dir = (solid.vertices[edge.end].point - p0).normalize_or_zero();
-            if dir == DVec3::ZERO {
-                return Err(invalid(tr!("point-error-zero-length")));
-            }
-            Ok((p0, dir))
+            straight_edge(solids[found.body], found.edge)
         }
         _ => {
             let (p, d, _) = resolve_axis(doc, axis, solids, tol)?;
             Ok((p, d))
         }
     }
+}
+
+/// Anfang und Einheitsrichtung (Anfang → Ende) der Körperkante `edge`, die gerade sein muss.
+pub(crate) fn straight_edge(solid: &Solid, edge: Id<Edge>) -> Result<(DVec3, DVec3), FeatureError> {
+    let edge = &solid.edges[edge];
+    if !matches!(edge.curve, Curve::Line { .. }) {
+        return Err(invalid(tr!("point-error-not-line")));
+    }
+    let p0 = solid.vertices[edge.start].point;
+    let dir = (solid.vertices[edge.end].point - p0).normalize_or_zero();
+    if dir == DVec3::ZERO {
+        return Err(invalid(tr!("point-error-zero-length")));
+    }
+    Ok((p0, dir))
 }
 
 /// Schnittpunkt zweier Geraden (Einheitsrichtungen). Parallele und windschiefe Geraden sind
@@ -269,7 +273,7 @@ fn line_plane_point(
 }
 
 /// Mitte einer kreisförmigen Quelle.
-fn center(
+pub(crate) fn center(
     doc: &Document,
     c: &CenterRef,
     solids: &[&Solid],

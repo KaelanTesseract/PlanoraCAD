@@ -688,6 +688,8 @@ pub enum FeatureKind {
     /// Körper eines Plug-ins (Etappe 6): Bauanleitung, Besitzer und Nutzer-Überschreibungen;
     /// STEP-Form und Netz stehen in den Tabellen des Dokuments.
     PluginBody(Box<crate::plugin_bodies::PluginBody>),
+    /// Bohrung (TP 11): zieht je Punkt einen Drehkörper von den beteiligten Körpern ab.
+    Hole(Box<crate::hole::HoleFeature>),
 }
 
 impl FeatureKind {
@@ -715,6 +717,7 @@ impl FeatureKind {
             FeatureKind::Ucs(_) => tr!("feature-label-ucs"),
             FeatureKind::Canvas(_) => tr!("feature-label-canvas"),
             FeatureKind::PluginBody(_) => tr!("feature-label-plugin-body"),
+            FeatureKind::Hole(_) => tr!("feature-label-hole"),
         }
     }
 
@@ -784,6 +787,7 @@ impl FeatureKind {
             FeatureKind::Point(p) => p.dependencies(),
             FeatureKind::Ucs(u) => u.dependencies(),
             FeatureKind::Canvas(c) => c.dependencies(),
+            FeatureKind::Hole(h) => h.dependencies(),
         };
         deps.sort();
         deps.dedup();
@@ -851,7 +855,8 @@ impl FeatureKind {
             | FeatureKind::Axis(_)
             | FeatureKind::Point(_)
             | FeatureKind::Ucs(_)
-            | FeatureKind::Canvas(_) => Vec::new(),
+            | FeatureKind::Canvas(_)
+            | FeatureKind::Hole(_) => Vec::new(),
         }
     }
 
@@ -881,6 +886,7 @@ impl FeatureKind {
             FeatureKind::Revolve {
                 options: Some(o), ..
             } if o.op != BodyOp::NewBody => Some((o.op, &o.participants)),
+            FeatureKind::Hole(h) => Some((BodyOp::Cut, &h.participants)),
             _ => None,
         }
     }

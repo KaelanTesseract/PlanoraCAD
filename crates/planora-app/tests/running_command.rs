@@ -40,6 +40,7 @@ const COMMAND_WINDOWS: &[&str] = &[
     "cone",
     "extrude",
     "revolve",
+    "hole",
     "shell",
     "offset_face",
     "press_pull",
@@ -452,6 +453,7 @@ fn every_command_window_reports() {
         (Action::CreateCone, "cone"),
         (Action::ExtrudeSketch, "extrude"),
         (Action::RevolveSketch, "revolve"),
+        (Action::Hole, "hole"),
         (Action::Fillet, "fillet"),
         (Action::Chamfer, "chamfer"),
         (Action::Shell, "shell"),
@@ -513,6 +515,15 @@ fn every_command_window_reports() {
         cancel_leaves_nothing(&mut rig, key, before);
         opened.push(key);
     }
+    // „Bohrung“ öffnet über den Zustand; die Aktion dazu kommt mit Taste und Menü (TP 11).
+    let (w, _) = model_ws();
+    let mut rig = Rig::new(w);
+    let before = (rig.steps(), rig.features());
+    rig.st().request_hole_dialog();
+    rig.settle();
+    assert_eq!(rig.running_key(), Some("hole"));
+    cancel_leaves_nothing(&mut rig, "hole", before);
+    opened.push("hole");
     // Bearbeiten: Quader, Zylinder, Kugel, Kegel (über ihr Fenster angelegt) und Extrusion.
     let (w, sk) = model_ws();
     let mut rig = Rig::new(w);
