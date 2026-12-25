@@ -155,7 +155,7 @@ fn click_in(
     ctx: &egui::Context,
     pos: egui::Pos2,
     button: egui::PointerButton,
-    mut show: impl FnMut(&mut egui::Ui),
+    show: impl FnMut(&mut egui::Ui),
 ) -> Vec<common::Seen> {
     let ev = |pressed| Event::PointerButton {
         pos,
@@ -163,14 +163,24 @@ fn click_in(
         pressed,
         modifiers: Modifiers::NONE,
     };
-    let mut seen = Vec::new();
-    for events in [
+    let events = [
         vec![Event::PointerMoved(pos)],
         vec![ev(true)],
         vec![ev(false)],
         vec![],
         vec![],
-    ] {
+    ];
+    frames(ctx, events, show)
+}
+
+/// Zeichnet je ein Bild mit den Ereignissen; die Texte des letzten.
+fn frames<const N: usize>(
+    ctx: &egui::Context,
+    events: [Vec<Event>; N],
+    mut show: impl FnMut(&mut egui::Ui),
+) -> Vec<common::Seen> {
+    let mut seen = Vec::new();
+    for events in events {
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -1083,4 +1093,139 @@ fn bodies_copied_in_another_tab_name_their_document() {
     assert_eq!(st(&mut w).info, Some(other));
     w.activate(0);
     assert_eq!(availability(&w, Action::BodyPaste), Ok(()));
+}
+
+// ---- Handtest TP 9 ----------------------------------------------------------------------------
+
+fn row_names(s: &AppState) -> Vec<String> {
+    body_row_facts(s).into_iter().map(|r| r.name).collect()
+}
+
+/// H3: Ein Körper behält seinen Platz im Baum, auch wenn ihn spätere Schritte ändern; Kopien
+/// stehen in der Reihenfolge, in der sie entstanden sind.
+#[test]
+fn a_changed_body_keeps_its_row() {
+    use planora_feature::{BodyScale, ScaleFactors};
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    s.set_body_selection(vec![0]);
+    s.copy_bodies();
+    let first = s.paste_bodies().unwrap()[0];
+    s.copy_bodies();
+    s.paste_bodies().unwrap();
+    let want = ["KoerperA", "KoerperB", "KoerperA (1)", "KoerperA (1) (1)"];
+    assert_eq!(row_names(s), want);
+    let moved = move_bodies(s, vec![first]);
+    assert_eq!(row_names(s), want, "Verschieben");
+    let a = s.bodies[0].source;
+    let kind = FeatureKind::ScaleBodies(BodyScale {
+        bodies: vec![a, body(moved, 0)],
+        point: PointRef::Origin,
+        factors: ScaleFactors::Uniform(2.0),
+    });
+    let scaled = s.add_feature(None, kind).unwrap();
+    assert_eq!(row_names(s), want, "Maßstab");
+    // Auch, solange der letzte Schritt ruht.
+    s.document.set_suppressed(scaled, true).unwrap();
+    s.refresh();
+    assert_eq!(row_names(s), want, "Maßstab unterdrückt");
+}
+
+/// H3: Das Ergebnis von „Kombinieren“ steht am Platz des Zielkörpers, nicht an dem des Werkzeugs.
+#[test]
+fn a_combined_body_takes_the_row_of_its_target() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let c = s.create_box(DVec3::splat(20.0)).unwrap();
+    s.rename_feature(c, "KoerperC").unwrap();
+    // Ziel C, Werkzeug A.
+    let id = s.add_boolean(2, 0, BoolOp::Union).unwrap();
+    let rows = body_row_facts(s);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0].name, "KoerperB");
+    assert_eq!(rows[1].tip, id);
+}
+
+/// Der Eintrag `text` im Menü „Bearbeiten“: angeklickt, mit den Hinweisen, die dabei stehen.
+fn edit_entry(w: &mut Workspace, text: &str) -> Vec<String> {
+    let ctx = context();
+    ctx.all_styles_mut(|s| {
+        s.interaction.tooltip_delay = 0.0;
+        s.interaction.show_tooltips_only_when_still = false;
+    });
+    let seen = frames(&ctx, [vec![], vec![]], |ui| app::edit_menu(ui, w));
+    let at = place_of(&seen, text);
+    let moved = |x: f32| vec![Event::PointerMoved(at + egui::vec2(x, 0.0))];
+    let hover = [moved(0.0), moved(1.0), moved(0.0), vec![]];
+    let seen = frames(&ctx, hover, |ui| app::edit_menu(ui, w));
+    let primary = egui::PointerButton::Primary;
+    click_in(&ctx, at, primary, |ui| app::edit_menu(ui, w));
+    seen.into_iter().map(|s| s.text).collect()
+}
+
+/// H4: „Kopieren“ und „Einfügen“ im Menü „Bearbeiten“ gelten Körpern, sobald die Tasten es täten.
+#[test]
+fn copy_and_paste_from_the_edit_menu() {
+    let (copy, paste) = (Action::BodyCopy.label(), Action::BodyPaste.label());
+    let mut w = two_boxes();
+    let seen = edit_entry(&mut w, &copy);
+    let why = tr!("clip-needs-body-or-sketch");
+    assert!(seen.contains(&why), "{seen:?}");
+    let seen = edit_entry(&mut w, &paste);
+    assert!(seen.contains(&tr!("sketch-paste-empty")), "{seen:?}");
+    let seen = edit_entry(&mut w, &Action::SketchCut.label());
+    let why = tr!("sketch-clip-needs-sketch");
+    assert!(seen.contains(&why), "{seen:?}");
+
+    st(&mut w).set_body_selection(vec![1]);
+    edit_entry(&mut w, &copy);
+    assert!(st(&mut w).can_paste_bodies());
+    edit_entry(&mut w, &paste);
+    assert_eq!(names(st(&mut w)), ["KoerperA", "KoerperB", "KoerperB (1)"]);
+    assert!(st(&mut w).move_dialog.is_some(), "wie Strg+V");
+
+    // Bei offenem Fenster ruhen die Tasten, der Eintrag ebenso.
+    let steps = st(&mut w).document.features().len();
+    let seen = edit_entry(&mut w, &paste);
+    assert!(seen.contains(&tr!("command-box-busy")), "{seen:?}");
+    assert_eq!(st(&mut w).document.features().len(), steps);
+
+    // In alten Versionen gilt der Grund der Version.
+    let mut w = two_boxes();
+    st(&mut w).set_body_selection(vec![1]);
+    w.active_tab_mut().read_only = true;
+    let seen = edit_entry(&mut w, &copy);
+    assert!(
+        seen.contains(&tr!("shell-old-version-readonly")),
+        "{seen:?}"
+    );
+}
+
+/// H5: Einträge, die ein Fenster öffnen, enden mit „…“, im Menü und im Rechtsklickmenü.
+#[test]
+fn entries_with_a_window_end_with_dots() {
+    let mut w = two_boxes();
+    let ctx = context();
+    let primary = egui::PointerButton::Primary;
+    let far = egui::pos2(1900.0, 1000.0);
+    let menu = click_in(&ctx, far, primary, |ui| app::edit_menu(ui, &mut w));
+    let s = st(&mut w);
+    let ctx = context();
+    click_in(&ctx, far, egui::PointerButton::Middle, |ui| {
+        browser::show(ui, s);
+    });
+    let rows = browser::eye_rects(&ctx);
+    let eye = rows.iter().find(|(n, _)| n == "KoerperB").expect("Zeile").1;
+    let row = eye.center() + egui::vec2(80.0, 0.0);
+    let tree = click_in(&ctx, row, egui::PointerButton::Secondary, |ui| {
+        browser::show(ui, s);
+    });
+    for seen in [menu, tree] {
+        let has = |t: &str| seen.iter().any(|s| s.text == t);
+        for a in [Action::MoveCopy, Action::Align, Action::Scale] {
+            assert!(has(&format!("{} …", a.label())), "{a:?}");
+            assert!(!has(&a.label()), "{a:?} ohne Punkte");
+        }
+        assert!(has(&Action::RemoveBody.label()));
+    }
 }

@@ -949,14 +949,15 @@ struct RowPlugin {
     hint: Option<String>,
 }
 
-/// Die Körperzeilen in der Reihenfolge des Entstehens (erster Körperschritt, wie die Farbe): je
+/// Die Körperzeilen in der Reihenfolge des Entstehens ([`planora_feature::Document::body_key`]:
+/// spätere Schritte ändern den Platz nicht, „Kombinieren“ steht am Platz des Zielkörpers): je
 /// sichtbarem Körper eine Zeile (nach einem zurückgesetzten Vereinigen also beide
 /// Eingangskörper), sonst eine Zeile für die Spitze. Ein Körper, der in einem Vereinigen
 /// aufgegangen ist, erscheint nicht mehr einzeln.
 fn body_rows(state: &AppState, dark: bool) -> Vec<BodyRow> {
     let doc = &state.document;
     let ends = doc.body_ends();
-    // Der erste Körperschritt je Kette (Farbe und Reihenfolge), einmal je Kette gerechnet.
+    // Der erste Körperschritt je Kette (Farbe), einmal je Kette gerechnet.
     let mut roots: HashMap<BodyRef, Option<FeatureId>> = HashMap::new();
     let mut root = |end: BodyRef| {
         *roots
@@ -992,9 +993,13 @@ fn body_rows(state: &AppState, dark: bool) -> Vec<BodyRow> {
             lines.push((*end, None));
         }
     }
-    // Feste Reihenfolge nach dem ersten Körperschritt (wie die Farbe), damit Verschieben oder
-    // Bearbeiten nicht umsortiert.
-    lines.sort_by_cached_key(|(end, j)| (root(*end).unwrap_or(end.feature), end.feature, *j));
+    // Feste Reihenfolge nach der Entstehung, damit Verschieben oder Bearbeiten nicht umsortiert.
+    // Ein sichtbarer Körper zählt in seinem Stand: Hinter ihm kann ein Schritt ruhen.
+    lines.sort_by_cached_key(|(end, j)| {
+        let shown = j.map_or(*end, |j| state.bodies[j].source);
+        let born = doc.body_key(shown);
+        (born.feature, born.index, *j)
+    });
     let mut rows = Vec::new();
     for (end, visible) in lines {
         let tip = end.feature;
@@ -2197,14 +2202,16 @@ fn move_entry(
 ) {
     let (targets, block) = body_targets(state, j, chosen);
     let key = crate::keymap::Action::MoveCopy;
-    menu_entry(ui, action, key, block, Action::MoveBodies(targets));
+    let entry = (crate::icons::move_copy_entry().0, key);
+    named_menu_entry(ui, action, entry, block, Action::MoveBodies(targets));
 }
 
 /// Eintrag „Ausrichten“ (TP 9) am Körper `j`; er gilt immer nur diesem.
 fn align_entry(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>, j: usize) {
     let (_, block) = body_targets(state, j, &[]);
     let key = crate::keymap::Action::Align;
-    menu_entry(ui, action, key, block, Action::AlignBody(j));
+    let entry = (crate::icons::align_entry().0, key);
+    named_menu_entry(ui, action, entry, block, Action::AlignBody(j));
 }
 
 /// Eintrag „Maßstab“ (TP 9) am Körper `j`, sonst wie [`remove_entry`].
@@ -2217,7 +2224,8 @@ fn scale_entry(
 ) {
     let (targets, block) = body_targets(state, j, chosen);
     let key = crate::keymap::Action::Scale;
-    menu_entry(ui, action, key, block, Action::ScaleBodies(targets));
+    let entry = (crate::icons::scale_entry().0, key);
+    named_menu_entry(ui, action, entry, block, Action::ScaleBodies(targets));
 }
 
 /// Die Körper, denen ein Eintrag am Körper `j` gilt (ist er gewählt, allen gewählten), und der
@@ -2313,9 +2321,20 @@ fn menu_entry(
     block: Option<String>,
     act: Action,
 ) {
+    named_menu_entry(ui, action, (key.label(), key), block, act);
+}
+
+/// Wie [`menu_entry`] mit eigener Beschriftung (Befehle mit Fenster enden mit „…“).
+fn named_menu_entry(
+    ui: &mut egui::Ui,
+    action: &mut Option<Action>,
+    (label, key): (String, crate::keymap::Action),
+    block: Option<String>,
+    act: Action,
+) {
     let km = crate::keymap::mouse::current(ui.ctx());
     let keys = crate::keymap::shortcut_hint(&km, key);
-    let mut button = egui::Button::new(key.label());
+    let mut button = egui::Button::new(label);
     if !keys.is_empty() {
         button = button.shortcut_text(egui::RichText::new(keys).font(theme::kbd_font()));
     }

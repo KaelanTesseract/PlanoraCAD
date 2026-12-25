@@ -600,6 +600,14 @@ struct Rig {
     time: f64,
 }
 
+/// Text des Eintrags zu `action` im Rechtsklickmenü.
+fn entry_label(action: Action) -> String {
+    match action {
+        Action::MoveCopy => tr!("menu-move-copy"),
+        action => action.label(),
+    }
+}
+
 impl Rig {
     fn new(w: Workspace) -> Rig {
         let ctx = egui::Context::default();
@@ -691,7 +699,7 @@ impl Rig {
     fn move_from_menu(&mut self, name: &str) {
         let at = self.row(name);
         self.click(at, PointerButton::Secondary, Modifiers::NONE);
-        self.click_text(&Action::MoveCopy.label());
+        self.click_text(&tr!("menu-move-copy"));
     }
 
     /// Der graue Eintrag `action` im Rechtsklickmenü der Zeile `name` zeigt beim Zeigen den Grund
@@ -700,7 +708,7 @@ impl Rig {
         let at = self.row(name);
         self.click(at, PointerButton::Secondary, Modifiers::NONE);
         let seen = self.settle();
-        let entry = seen.iter().rfind(|s| s.text == action.label());
+        let entry = seen.iter().rfind(|s| s.text == entry_label(action));
         let entry = entry.expect("Eintrag").rect.center();
         self.frame(vec![Event::PointerMoved(entry)]);
         self.frame(vec![Event::PointerMoved(entry + vec2(1.0, 0.0))]);
@@ -891,7 +899,7 @@ fn the_browser_menu_is_locked_in_a_drawing() {
         rig.assert_menu_hint("B", action, &reason);
         let at = rig.row("B");
         rig.click(at, PointerButton::Secondary, Modifiers::NONE);
-        rig.click_text(&action.label());
+        rig.click_text(&entry_label(action));
         assert!(rig.st().move_dialog.is_none());
         assert_eq!(rig.st().bodies.len(), 2, "{action:?}");
         rig.press(Key::Escape);

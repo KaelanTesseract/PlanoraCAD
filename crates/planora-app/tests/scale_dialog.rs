@@ -1371,7 +1371,7 @@ fn every_way_opens_the_window() {
     rig.assert_released("Esc");
 
     rig.click_text(&tr!("menu-edit"));
-    rig.click_text(&label);
+    rig.click_text(&tr!("menu-scale"));
     assert!(rig.st().scale_dialog.is_some(), "Menü");
     rig.press(Key::Escape);
 
@@ -1379,7 +1379,7 @@ fn every_way_opens_the_window() {
     rig.st().set_body_selection(chosen);
     let row = rig.row("B");
     rig.click(row, PointerButton::Secondary);
-    rig.click_text(&label);
+    rig.click_text(&tr!("menu-scale"));
     let d = rig.st().scale_dialog.as_ref().expect("Rechtsklick");
     assert_eq!(d.bodies(), [a, b]);
     // Ein Klick auf eine Zeile nimmt den Körper heraus, Enter übernimmt.

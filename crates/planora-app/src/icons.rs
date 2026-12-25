@@ -788,6 +788,30 @@ pub fn replace_face_entry() -> (String, IconSource) {
     )
 }
 
+/// Eintrag „Verschieben/Kopieren“ für die Menüs.
+pub fn move_copy_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-move-copy"),
+        IconSource::Hand(HandIcon::MoveCopy),
+    )
+}
+
+/// Eintrag „Ausrichten“ für die Menüs.
+pub fn align_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-align"),
+        IconSource::Hand(HandIcon::Align),
+    )
+}
+
+/// Eintrag „Maßstab“ für die Menüs.
+pub fn scale_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-scale"),
+        IconSource::Hand(HandIcon::Scale),
+    )
+}
+
 /// Zeichnet das Symbol eines Features in `rect`.
 pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, color: Color32) {
     match icon {

@@ -603,6 +603,45 @@ fn arrow_keys_scroll_the_menu() {
     panic!("nie wieder oben angekommen");
 }
 
+/// Hat ein Eintrag den Fokus, rollt das Mausrad trotzdem, und das Menü springt nicht zurück.
+#[test]
+fn the_wheel_scrolls_while_an_entry_has_the_focus() {
+    let mut rig = Rig::with(ws(), SMALL, true);
+    rig.open_menu();
+    for _ in 0..2 {
+        rig.frame(vec![Event::Key {
+            key: Key::ArrowDown,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        rig.settle();
+    }
+    let focus = rig.ctx.memory(|m| m.focused()).expect("Fokus");
+    let top = |rig: &Rig| rig.ctx.read_response(focus).expect("Eintrag").rect.top();
+    let before = top(&rig);
+    let at = rig.ctx.read_response(focus).unwrap().rect.center();
+    rig.frame(vec![Event::PointerMoved(at)]);
+    rig.frame(vec![Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -60.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    for _ in 0..20 {
+        rig.settle();
+    }
+    let rolled = top(&rig);
+    assert!(rolled < before - 30.0, "gerollt: {before} -> {rolled}");
+    assert_eq!(rig.ctx.memory(|m| m.focused()), Some(focus));
+    for _ in 0..20 {
+        rig.settle();
+        assert_eq!(top(&rig), rolled, "springt zurück");
+    }
+}
+
 // ---- (f) ------------------------------------------------------------------------------------
 
 #[test]

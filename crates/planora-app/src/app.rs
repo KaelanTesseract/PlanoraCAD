@@ -3679,6 +3679,18 @@ pub fn parameters_entry() -> String {
     tr!("menu-edit-parameters")
 }
 
+/// Warum „Kopieren“ bzw. „Einfügen“ (`action`) an Körpern gerade nichts täte; `None`, wenn es wie
+/// die Taste wirkt. Bei offenem Fenster ruhen die Tasten des Modells, also auch der Eintrag.
+fn body_clip_block(ws: &Workspace, action: Action) -> Option<String> {
+    let why = crate::command_catalog::availability(ws, action).err();
+    let tab = ws.active_tab();
+    match why {
+        Some(why) if why == commands::need_body() => Some(tr!("clip-needs-body-or-sketch")),
+        None if tab.dialog_open() => Some(tr!("command-box-busy")),
+        why => why,
+    }
+}
+
 /// Menü „Bearbeiten“: Rückgängig, Wiederholen, Parameter, Boolesche Operationen, Verrunden und
 /// Fase (Verrunden mit seiner Taste), Zum Ende der Zeitleiste.
 #[doc(hidden)]
@@ -3710,7 +3722,8 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     }
     ui.separator();
     // Kopieren, Ausschneiden, Einfügen der Skizze (Skizzen 11b) oder der gezeigten Fläche eines
-    // Plug-ins mit Zwischenablage (Handtest F6); sonst gedämpft. Die Fläche braucht
+    // Plug-ins mit Zwischenablage (Handtest F6); sonst gelten Kopieren und Einfügen den Körpern
+    // wie Strg+C und Strg+V (TP 9), und Ausschneiden ist gedämpft. Die Fläche braucht
     // dafür keinen Tastaturfokus; Ausschneiden und Einfügen ändern das Dokument und sind
     // gesperrt, solange Plug-ins es nicht ändern dürfen.
     let tab = ws.active_tab();
@@ -3736,10 +3749,16 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
             tr!("action-sketch-paste"),
         ),
     ] {
+        let body_action = match sketch_action {
+            _ if ws.active_tab().state.sketch_session.is_some() => None,
+            Action::SketchCopy => Some(Action::BodyCopy),
+            Action::SketchPaste => Some(Action::BodyPaste),
+            _ => None,
+        };
         let action = if canvas.is_some() {
             canvas_action
         } else {
-            sketch_action
+            body_action.unwrap_or(sketch_action)
         };
         let keys = keymap::shortcut_hint(&ws.keymap, action);
         let mut button = egui::Button::new(label);
@@ -3752,6 +3771,10 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
                 (false, canvas_lock.clone().unwrap_or_default())
             }
             Some(_) => (true, String::new()),
+            None if body_action.is_some() => match body_clip_block(ws, action) {
+                Some(why) => (false, why),
+                None => (true, String::new()),
+            },
             None => (sketch_open, tr!("sketch-clip-needs-sketch")),
         };
         if entry(ui, enabled, button)
@@ -3841,6 +3864,9 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         (Action::Shell, icons::shell_entry()),
         (Action::OffsetFace, icons::offset_face_entry()),
         (Action::ReplaceFace, icons::replace_face_entry()),
+        (Action::MoveCopy, icons::move_copy_entry()),
+        (Action::Align, icons::align_entry()),
+        (Action::Scale, icons::scale_entry()),
     ] {
         let free = crate::command_catalog::availability(ws, action);
         let keys = keymap::shortcut_hint(&ws.keymap, action);
@@ -3851,51 +3877,6 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
             commands::run_action_from(ws, action, commands::Origin::Menu);
             ui.close();
         }
-    }
-    // Fusion „Verschieben/Kopieren“ (TP 9).
-    let moving = crate::command_catalog::availability(ws, Action::MoveCopy);
-    if icons::source_entry_keys(
-        ui,
-        icons::IconSource::Hand(icons::HandIcon::MoveCopy),
-        &Action::MoveCopy.label(),
-        &keymap::shortcut_hint(&ws.keymap, Action::MoveCopy),
-        moving.is_ok(),
-    )
-    .on_disabled_hover_text(moving.err().unwrap_or_default())
-    .clicked()
-    {
-        commands::run_action_from(ws, Action::MoveCopy, commands::Origin::Menu);
-        ui.close();
-    }
-    // Fusion „Ausrichten“ (TP 9).
-    let aligning = crate::command_catalog::availability(ws, Action::Align);
-    if icons::source_entry_keys(
-        ui,
-        icons::IconSource::Hand(icons::HandIcon::Align),
-        &Action::Align.label(),
-        &keymap::shortcut_hint(&ws.keymap, Action::Align),
-        aligning.is_ok(),
-    )
-    .on_disabled_hover_text(aligning.err().unwrap_or_default())
-    .clicked()
-    {
-        commands::run_action_from(ws, Action::Align, commands::Origin::Menu);
-        ui.close();
-    }
-    // Fusion „Maßstab“ (TP 9).
-    let scaling = crate::command_catalog::availability(ws, Action::Scale);
-    if icons::source_entry_keys(
-        ui,
-        icons::IconSource::Hand(icons::HandIcon::Scale),
-        &Action::Scale.label(),
-        &keymap::shortcut_hint(&ws.keymap, Action::Scale),
-        scaling.is_ok(),
-    )
-    .on_disabled_hover_text(scaling.err().unwrap_or_default())
-    .clicked()
-    {
-        commands::run_action_from(ws, Action::Scale, commands::Origin::Menu);
-        ui.close();
     }
     // Fusion „Entfernen“ (TP 9): nimmt die gewählten Körper mit je einem Schritt weg.
     let remove = crate::command_catalog::availability(ws, Action::RemoveBody);
