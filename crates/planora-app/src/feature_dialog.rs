@@ -14,6 +14,7 @@ use crate::formula_field::{
     FieldInput, FormulaField, classify, exact_field_text, names_hint, resolve_kept, stored_text,
     value_field_text,
 };
+use crate::hole_dialog::HoleForm;
 use crate::msg::{Msg, MsgArg};
 use crate::offset_face_dialog::OffsetFaceForm;
 use crate::replace_face_dialog::ReplaceFaceForm;
@@ -53,6 +54,8 @@ pub struct FeatureDialog {
     extrude: Option<Box<ExtrudeForm>>,
     /// Das Fenster „Drehen“ bei einer Drehung (TP 5b).
     revolve: Option<Box<RevolveForm>>,
+    /// Das Fenster „Bohrung“ bei einer Bohrung (TP 11).
+    hole: Option<Box<HoleForm>>,
     /// Das Fenster „Schale“, wenn der Dialog eine Schale bearbeitet (TP 13).
     shell: Option<Box<ShellForm>>,
     /// Die Fenster „Fläche versetzen“ und „Fläche ersetzen“ (TP 13 Etappe 2).
@@ -323,6 +326,7 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         | FeatureKind::OffsetFaces(_)
         | FeatureKind::ReplaceFaces(_)
         | FeatureKind::Canvas(_) => "edit_feature",
+        FeatureKind::Hole(_) => "hole",
     }
 }
 
@@ -370,6 +374,7 @@ impl FeatureDialog {
             profiles: ProfileChoice::of(state, &f.kind),
             extrude: ExtrudeForm::edit(state, id).map(Box::new),
             revolve: RevolveForm::edit(state, id).map(Box::new),
+            hole: HoleForm::edit(state, id).map(Box::new),
             shell: ShellForm::edit(state, id).map(Box::new),
             offset_face: OffsetFaceForm::edit(state, id).map(Box::new),
             replace_face: ReplaceFaceForm::edit(state, id).map(Box::new),
@@ -395,6 +400,16 @@ impl FeatureDialog {
     /// Wie [`FeatureDialog::revolve_form`], änderbar.
     pub fn revolve_form_mut(&mut self) -> Option<&mut RevolveForm> {
         self.revolve.as_deref_mut()
+    }
+
+    /// Das Fenster „Bohrung“, wenn der Dialog eine Bohrung bearbeitet.
+    pub fn hole_form(&self) -> Option<&HoleForm> {
+        self.hole.as_deref()
+    }
+
+    /// Wie [`FeatureDialog::hole_form`], änderbar.
+    pub fn hole_form_mut(&mut self) -> Option<&mut HoleForm> {
+        self.hole.as_deref_mut()
     }
 
     /// Das Fenster „Schale“, wenn der Dialog eine Schale bearbeitet.
@@ -429,10 +444,13 @@ impl FeatureDialog {
         state.end_edit_of(self.id);
     }
 
-    /// Wählt das Fenster in der Ansicht: Profile einer Skizze (Extrusion, Rotation) oder Flächen
-    /// und Körper (Schale)?
+    /// Wählt das Fenster in der Ansicht: Profile einer Skizze (Extrusion, Rotation), die Lage
+    /// einer Bohrung oder Flächen und Körper (Schale)?
     pub fn picks_profiles(&self) -> bool {
-        self.profile_sketch().is_some() || self.shell.is_some() || self.edits_faces()
+        self.profile_sketch().is_some()
+            || self.hole.is_some()
+            || self.shell.is_some()
+            || self.edits_faces()
     }
 
     /// Skizze der Profilwahl (Extrusion, Rotation).
@@ -865,6 +883,18 @@ impl FeatureDialog {
                     .unwrap_or_default())
             };
         }
+        // Eine Bohrung übernimmt das Fenster „Bohrung“.
+        if let Some(form) = &self.hole {
+            let mut form = form.clone();
+            return if form.run(state) {
+                Ok(())
+            } else {
+                Err(form
+                    .error(state)
+                    .or(state.message.clone())
+                    .unwrap_or_default())
+            };
+        }
         self.apply_msg(state).map_err(|m| m.text())?;
         state.end_edit_of(self.id);
         Ok(())
@@ -941,6 +971,11 @@ impl FeatureDialog {
         if let Some(form) = self.revolve.as_mut() {
             return form.show(ctx, state);
         }
+        // Bohrungen bearbeitet das Fenster „Bohrung“ (TP 11).
+        if let Some(form) = self.hole.as_mut() {
+            return form.show(ctx, state);
+        }
+        // Schalen bearbeitet das Fenster „Schale“ (TP 13).
         if let Some(form) = self.shell.as_mut() {
             return form.show(ctx, state);
         }
@@ -1234,14 +1269,11 @@ impl FeatureDialog {
                 {
                     let (a, b) = (e.a.role.clone(), e.b.role.clone());
                     egui::ComboBox::from_label(tr!("blend-face-1"))
-                        .selected_text(planora_kernel::blend::topo::role_label(&a))
+                        .selected_text(planora_feature::role_label(&a))
                         .show_ui(ui, |ui| {
                             for name in [&a, &b] {
                                 if ui
-                                    .selectable_label(
-                                        *name == a,
-                                        planora_kernel::blend::topo::role_label(name),
-                                    )
+                                    .selectable_label(*name == a, planora_feature::role_label(name))
                                     .clicked()
                                 {
                                     face = Some(name.clone());

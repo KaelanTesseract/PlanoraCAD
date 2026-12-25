@@ -460,6 +460,7 @@ impl Document {
             | FeatureKind::CopyBodies(_)
             | FeatureKind::RemoveBody { .. }
             | FeatureKind::Verrunden { .. }
+            | FeatureKind::Hole(_)
             | FeatureKind::Shell(_)
             | FeatureKind::OffsetFaces(_)
             | FeatureKind::ReplaceFaces(_) => true,

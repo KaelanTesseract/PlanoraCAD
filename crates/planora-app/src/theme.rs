@@ -823,6 +823,11 @@ pub fn thumbnail_background(dark: bool) -> Color32 {
     palette(dark).bg_inset
 }
 
+/// Füllung eines noch freien Skizzenpunkts (Ring) in der offenen und der fertigen Skizze.
+pub fn point_fill(dark: bool) -> Color32 {
+    palette(dark).bg_inset
+}
+
 /// Farben der Skizzen-Ansicht (Entwurf und fertige Skizzen in der 3D-Ansicht).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SketchColors {
@@ -885,6 +890,9 @@ pub struct SketchColors {
     pub axis_line: Color32,
     /// Linie einer gewählten Achse oder der Achse unter dem Mauszeiger (heller).
     pub axis_line_active: Color32,
+    /// Schraubenlinie eines kosmetischen Gewindes auf der Bohrungswand (TP 11): dünn und ruhig,
+    /// ein gedämpftes Blaugrün, das sich von den Körperkanten abhebt.
+    pub thread: Color32,
 }
 
 /// Skizzenfarben des Themas. Linien erreichen auf dem Viewport mindestens 3 : 1. Dunkel: Auswahl,
@@ -922,6 +930,7 @@ pub fn sketch_colors(dark: bool) -> SketchColors {
             plane_edge_active: rgb(0xffe2b8),
             axis_line: rgb(0xe8963c),
             axis_line_active: rgb(0xffe2b8),
+            thread: rgb(0x6cc3b4),
         }
     } else {
         SketchColors {
@@ -953,6 +962,7 @@ pub fn sketch_colors(dark: bool) -> SketchColors {
             plane_edge_active: rgb(0xa84f00),
             axis_line: rgb(0xd06e00),
             axis_line_active: rgb(0xa84f00),
+            thread: rgb(0x1d7f72),
         }
     }
 }

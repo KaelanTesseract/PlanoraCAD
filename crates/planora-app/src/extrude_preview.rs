@@ -9,13 +9,17 @@
 //! Eingaben brechen ihn ab und überschreiben nur den nächsten Wunsch, der startet, sobald der
 //! alte beendet ist (beim Ziehen erst nach einer kurzen Ruhe). Lässt sich die Extrusion nicht
 //! rechnen, steht dieselbe Meldung wie beim Übernehmen im Fenster ([`ExtrudePreview::error`]).
+//! Das Fenster „Bohrung“ (TP 11) nutzt dieselbe Vorschau: Werkzeug sind dort die Bohrkörper, dazu
+//! kommen die Linien der kosmetischen Gewinde.
 
 use crate::face_edit_step::{FaceStep, face_step_on_copy};
+use crate::hole_state::{HoleBodies, HoleRun, HoleSpec, hole_run};
 use crate::jobs::{Job, Poll};
 use crate::shell_step::{ShellStep, shell_on_copy};
 use crate::state::{
     AppState, CHORD_TOLERANCE, ExtrudeSpec, RevolveSpec, extrude_on_copy, revolve_on_copy,
 };
+use crate::thread_strokes::{ThreadLine, thread_lines};
 use planora_exchange::Progress;
 use planora_feature::{
     BodyOp, BodyRef, Document, FeatureId, FeatureKind, Participants, ShellTarget, resolve_face,
@@ -45,20 +49,75 @@ pub struct Shown {
     pub result: Vec<Mesh>,
     /// Beteiligte Körper bzw. beim Bearbeiten das alte Ergebnis der Extrusion.
     pub hidden: Vec<BodyRef>,
+    /// Die Gewinde aller Körper, wie sie nach dem Übernehmen stehen; nur bei der Bohrung.
+    /// `None`: Die Linien des Dokuments bleiben, auch an ersetzten Körpern.
+    pub threads: Option<PreviewThreads>,
     /// In der Auswahlfarbe: gewählte Flächen, die das Ergebnis nicht mehr hat (Schale), oder die
     /// geänderten Flächen am Ergebnis; `result` lässt sie dann aus.
     pub marks: Vec<Mesh>,
 }
 
+/// Gewindelinien der Vorschau „Bohrung“. Es sind alle des Dokuments, weil sie sich eine Grenze
+/// teilen ([`crate::thread_strokes::thread_lines`]).
+#[derive(Clone, Debug)]
+pub struct PreviewThreads {
+    /// Die gerechnete Bohrung: Ihre Körper zeigt die Vorschau selbst.
+    pub hole: FeatureId,
+    pub lines: Vec<ThreadLine>,
+}
+
 /// Ergebnis eines Auftrags oder die Meldung des Scheiterns.
 pub type Outcome = Result<Shown, String>;
 
-/// Die Eingaben, für die die Vorschau gerechnet wird: Extrusion, Drehung, Schale
+/// Was ein Auftrag abliefert.
+struct Done {
+    outcome: Outcome,
+    /// Bei der Bohrung die getroffenen Körper, auch wenn sie selbst scheitert.
+    touched: Option<Vec<BodyRef>>,
+}
+
+impl From<Outcome> for Done {
+    fn from(outcome: Outcome) -> Done {
+        Done {
+            outcome,
+            touched: None,
+        }
+    }
+}
+
+/// Wozu die getroffenen Körper einer Bohrung gehören: Bohrung mit automatischer Körperwahl,
+/// Bearbeitung und Stand des Modells.
+#[derive(Clone, Debug, PartialEq)]
+struct TouchKey {
+    kind: FeatureKind,
+    editing: Option<FeatureId>,
+    model: u64,
+}
+
+impl TouchKey {
+    fn of(key: &PreviewKey) -> Option<TouchKey> {
+        let PreviewSpec::Hole { spec, .. } = &key.spec else {
+            return None;
+        };
+        Some(TouchKey {
+            kind: spec.kind(),
+            editing: key.editing,
+            model: key.model,
+        })
+    }
+}
+
+/// Die Eingaben, für die die Vorschau gerechnet wird: Extrusion, Drehung, Bohrung, Schale
 /// oder geänderte Flächen.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PreviewSpec {
     Extrude(ExtrudeSpec),
     Revolve(RevolveSpec),
+    Hole {
+        /// Mit automatischer Körperwahl; die Beteiligten ergibt erst der Auftrag aus `bodies`.
+        spec: HoleSpec,
+        bodies: Box<HoleBodies>,
+    },
     Shell(ShellStep),
     Faces(FaceStep),
 }
@@ -93,6 +152,7 @@ impl PreviewSpec {
         match self {
             PreviewSpec::Extrude(s) => s.options.op,
             PreviewSpec::Revolve(s) => s.options.op,
+            PreviewSpec::Hole { .. } => BodyOp::Cut,
             // Das Ergebnis erscheint in der Körperfarbe.
             PreviewSpec::Shell(_) | PreviewSpec::Faces(_) => BodyOp::Join,
         }
@@ -126,6 +186,8 @@ impl PreviewSpec {
                 s.options.op = BodyOp::NewBody;
                 s.options.participants = Participants::default();
             }
+            // Die Bohrkörper kommen aus der berechneten Bohrung ([`tool_meshes`]).
+            PreviewSpec::Hole { .. } => {}
             // Schale und Flächen haben kein Werkzeug (`compute` fragt nicht danach).
             PreviewSpec::Shell(_) | PreviewSpec::Faces(_) => {}
         }
@@ -143,6 +205,9 @@ impl PreviewSpec {
         match self {
             PreviewSpec::Extrude(s) => extrude_on_copy(doc, tol, s, editing, cancelled),
             PreviewSpec::Revolve(s) => revolve_on_copy(doc, tol, s, editing, cancelled),
+            PreviewSpec::Hole { spec, bodies } => {
+                hole_run(doc, spec, bodies, editing, None, cancelled).result
+            }
             PreviewSpec::Shell(s) => shell_on_copy(doc, s, editing, cancelled),
             PreviewSpec::Faces(s) => face_step_on_copy(doc, s, editing, cancelled),
         }
@@ -171,15 +236,19 @@ pub struct ExtrudePreview {
     /// Der neueste Wunsch (laufend, wartend oder fertig).
     key: Option<PreviewKey>,
     wanted: Option<Wish>,
-    run: Option<Job<Outcome>>,
+    run: Option<Job<Done>>,
     /// Ein abgebrochener Auftrag, dessen Thread noch ausläuft: bis dahin startet kein neuer.
-    retiring: Option<Job<Outcome>>,
+    retiring: Option<Job<Done>>,
     shown: Shown,
     /// Operation der gezeigten Netze (Farbe).
     op: Option<BodyOp>,
     /// Operation des laufenden Auftrags (gilt für die Netze erst mit seinem Ergebnis).
     run_op: Option<BodyOp>,
     error: Option<String>,
+    /// Der letzte Auftrag endete ohne Ergebnis ([`Poll::Lost`]).
+    lost: bool,
+    /// Die zuletzt gerechneten getroffenen Körper einer Bohrung.
+    touched: Option<(TouchKey, Vec<BodyRef>)>,
     started: usize,
 }
 
@@ -213,7 +282,42 @@ impl ExtrudePreview {
         });
         // Die alte Meldung gehört zu alten Eingaben.
         self.error = None;
+        self.lost = false;
         true
+    }
+
+    /// Was die Vorschau zu genau diesen Eingaben am jetzigen Modellstand weiß; `None`, solange
+    /// sie dafür nicht fertig gerechnet hat (auch, wenn der Auftrag ohne Ergebnis endete).
+    pub fn verdict(
+        &self,
+        state: &AppState,
+        spec: &PreviewSpec,
+        editing: Option<FeatureId>,
+    ) -> Option<Result<(), String>> {
+        let key = self.key.as_ref().filter(|_| !self.busy() && !self.lost)?;
+        let model = state.document.model_edit_count();
+        (key.spec == *spec && key.editing == editing && key.model == model)
+            .then(|| self.error.clone().map_or(Ok(()), Err))
+    }
+
+    /// Die Gewinde, die statt derer des Dokuments gelten ([`Shown::threads`]).
+    pub fn threads(&self) -> Option<&PreviewThreads> {
+        self.shown.threads.as_ref()
+    }
+
+    /// Die Körper, die die Bohrung `spec` (mit automatischer Körperwahl) am jetzigen Modellstand
+    /// trifft; `None`, solange der Hintergrund das nicht gerechnet hat.
+    pub fn touched(
+        &self,
+        state: &AppState,
+        spec: &HoleSpec,
+        editing: Option<FeatureId>,
+    ) -> Option<&[BodyRef]> {
+        let (key, list) = self.touched.as_ref()?;
+        (key.model == state.document.model_edit_count()
+            && key.editing == editing
+            && key.kind == spec.kind())
+        .then_some(list)
     }
 
     /// Bricht den laufenden Auftrag ab; sein Thread läuft aus, bevor ein neuer startet.
@@ -238,7 +342,7 @@ impl ExtrudePreview {
         self.key = Some(key);
         self.run_op = Some(op);
         self.started += 1;
-        self.run = Some(Job::spawn(work));
+        self.run = Some(Job::spawn(|progress: &Progress| Done::from(work(progress))));
     }
 
     /// Keine Vorschau (die Eingaben ergeben keine Extrusion): Auftrag, Wunsch, Netze und
@@ -266,11 +370,20 @@ impl ExtrudePreview {
         if let Some(job) = &self.run {
             match job.poll() {
                 Poll::Pending => {}
-                Poll::Lost => self.run = None,
-                Poll::Ready(result) => {
+                Poll::Lost => {
                     self.run = None;
+                    self.lost = true;
+                }
+                Poll::Ready(done) => {
+                    self.run = None;
+                    self.lost = false;
                     changed = true;
-                    match result {
+                    // Der laufende Auftrag gehört immer zu `key` (ein neuer Wunsch bricht ihn ab).
+                    let key = self.key.as_ref().and_then(TouchKey::of);
+                    if let Some(found) = key.zip(done.touched) {
+                        self.touched = Some(found);
+                    }
+                    match done.outcome {
                         Ok(shown) => {
                             self.shown = shown;
                             self.op = self.run_op;
@@ -295,10 +408,13 @@ impl ExtrudePreview {
             let doc = state.document.clone();
             let tol = state.kernel.tolerance.linear;
             let (spec, editing) = (w.key.spec.clone(), w.key.editing);
+            let known = self.touched.as_ref();
+            let known = known.filter(|(k, _)| TouchKey::of(&w.key).as_ref() == Some(k));
+            let known = known.map(|(_, list)| list.clone());
             self.run_op = Some(spec.op());
             self.started += 1;
             self.run = Some(Job::spawn(move |progress| {
-                compute(&doc, tol, &spec, editing, progress)
+                compute(&doc, tol, &spec, editing, known, progress)
             }));
         }
         changed
@@ -457,14 +573,31 @@ fn meshes_of_bodies(
         let Some(solid) = doc.body(*body) else {
             continue;
         };
-        let mesh = tessellate(
-            solid,
-            &TessellationOptions {
-                chord_tolerance: CHORD_TOLERANCE,
-            },
-        )
-        .map_err(|e| planora_i18n::tr!("state-tessellation-failed", error = e.to_string()))?;
-        meshes.push(mesh);
+        meshes.push(mesh_of(solid)?);
+    }
+    Ok(Some(meshes))
+}
+
+fn mesh_of(solid: &Solid) -> Result<Mesh, String> {
+    let options = TessellationOptions {
+        chord_tolerance: CHORD_TOLERANCE,
+    };
+    tessellate(solid, &options)
+        .map_err(|e| planora_i18n::tr!("state-tessellation-failed", error = e.to_string()))
+}
+
+/// Netze der Bohrkörper der Bohrung `id` in `doc`; `None` bei Abbruch.
+fn tool_meshes(
+    doc: &Document,
+    id: FeatureId,
+    progress: &Progress,
+) -> Result<Option<Vec<Mesh>>, String> {
+    let mut meshes = Vec::new();
+    for solid in planora_feature::hole_tools(doc, id).map_err(|e| e.to_string())? {
+        if progress.is_cancelled() {
+            return Ok(None);
+        }
+        meshes.push(mesh_of(&solid)?);
     }
     Ok(Some(meshes))
 }
@@ -478,11 +611,36 @@ fn compute(
     tol: f64,
     spec: &PreviewSpec,
     editing: Option<FeatureId>,
+    known: Option<Vec<BodyRef>>,
+    progress: &Progress,
+) -> Done {
+    let cancelled = || progress.is_cancelled();
+    let run = match spec {
+        PreviewSpec::Hole { spec, bodies } => {
+            hole_run(doc, spec, bodies, editing, known, &cancelled)
+        }
+        _ => HoleRun {
+            touched: None,
+            result: spec.on_copy(doc, tol, editing, &cancelled),
+        },
+    };
+    Done {
+        outcome: shown_of(doc, tol, spec, editing, run.result, progress),
+        touched: run.touched,
+    }
+}
+
+/// Die Netze zu `real`, dem Dokument mit dem Feature (oder der Meldung).
+fn shown_of(
+    doc: &Document,
+    tol: f64,
+    spec: &PreviewSpec,
+    editing: Option<FeatureId>,
+    real: Result<(Document, FeatureId), String>,
     progress: &Progress,
 ) -> Outcome {
     let cancelled = || progress.is_cancelled();
     let gone = || Ok(Shown::default());
-    let real = spec.on_copy(doc, tol, editing, &cancelled);
     if cancelled() {
         return gone();
     }
@@ -533,6 +691,7 @@ fn compute(
             ..Shown::default()
         });
     }
+    let mut threads = None;
     let (result, tool) = if new_body {
         let Some(t) = meshes_of(&real, id, progress)? else {
             return gone();
@@ -542,14 +701,23 @@ fn compute(
         let Some(r) = meshes_of(&real, id, progress)? else {
             return gone();
         };
-        // Bei „Neuer Körper“ spielt die Liste keine Rolle; mit Vorgaben allein (auch bei
-        // negativem Abstand) rechnet das Werkzeug wie eine Extrusion ohne Optionen.
-        let tool = spec.tool_only().on_copy(doc, tol, editing, &cancelled);
-        if cancelled() {
-            return gone();
-        }
-        let (tool_doc, tool_id) = tool?;
-        let Some(t) = meshes_of(&tool_doc, tool_id, progress)? else {
+        let t = if matches!(spec, PreviewSpec::Hole { .. }) {
+            threads = Some(PreviewThreads {
+                hole: id,
+                lines: thread_lines(&real),
+            });
+            tool_meshes(&real, id, progress)?
+        } else {
+            // Bei „Neuer Körper“ spielt die Liste keine Rolle; mit Vorgaben allein (auch bei
+            // negativem Abstand) rechnet das Werkzeug wie eine Extrusion ohne Optionen.
+            let tool = spec.tool_only().on_copy(doc, tol, editing, &cancelled);
+            if cancelled() {
+                return gone();
+            }
+            let (tool_doc, tool_id) = tool?;
+            meshes_of(&tool_doc, tool_id, progress)?
+        };
+        let Some(t) = t else {
             return gone();
         };
         (r, t)
@@ -558,7 +726,8 @@ fn compute(
         tool,
         result,
         hidden,
-        ..Shown::default()
+        threads,
+        marks: Vec::new(),
     })
 }
 
@@ -667,5 +836,53 @@ pub fn request_frames(ctx: &egui::Context, state: &AppState, was_busy: bool) {
         ctx.request_repaint_after(Duration::from_millis(30));
     } else if was_busy {
         ctx.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::operation_ui::OpChoice;
+
+    /// Endet der Auftrag ohne Ergebnis (Panik, kein Thread), weiß die Vorschau nichts über die
+    /// Eingaben; ein „Ok“ ließe eine ungeprüfte Bohrung ins Dokument.
+    #[test]
+    fn a_lost_job_gives_no_verdict() {
+        let state = AppState::new();
+        let feature = planora_feature::HoleFeature {
+            placement: planora_feature::HolePlacement::FromSketch(Vec::new()),
+            shape: planora_feature::HoleShape::Simple,
+            tap: planora_feature::HoleTap::None,
+            diameter: 1.0,
+            tip_angle: None,
+            extent: planora_feature::HoleExtent::All,
+            flip: false,
+            participants: Participants::Auto,
+        };
+        let spec = PreviewSpec::Hole {
+            spec: HoleSpec {
+                feature,
+                formulas: Default::default(),
+            },
+            bodies: Box::new(HoleBodies::new(
+                &state.document,
+                OpChoice::new(),
+                false,
+                None,
+            )),
+        };
+        let mut pv = ExtrudePreview::default();
+        pv.request(&state, spec.clone(), None);
+        pv.wanted = None;
+        pv.run = Some(Job::spawn(|_| -> Done { panic!("gewollt") }));
+        pv.settle(&state);
+        assert!(!pv.busy());
+        assert_eq!(pv.verdict(&state, &spec, None), None);
+        // Mit einem Ergebnis steht das Urteil; neue Eingaben nehmen es zurück.
+        pv.run = Some(Job::spawn(|_| Ok(Shown::default()).into()));
+        pv.settle(&state);
+        assert_eq!(pv.verdict(&state, &spec, None), Some(Ok(())));
+        pv.clear();
+        assert_eq!(pv.verdict(&state, &spec, None), None);
     }
 }

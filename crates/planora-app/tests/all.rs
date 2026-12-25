@@ -252,6 +252,14 @@ mod history_bar_actions;
 mod history_bar_ui;
 #[path = "history_perf.rs"]
 mod history_perf;
+#[path = "hole_command.rs"]
+mod hole_command;
+#[path = "hole_dialog.rs"]
+mod hole_dialog;
+#[path = "hole_pick.rs"]
+mod hole_pick;
+#[path = "hole_state.rs"]
+mod hole_state;
 #[path = "icons.rs"]
 mod icons;
 #[path = "import_dialog.rs"]
@@ -740,6 +748,8 @@ mod tabs_ui;
 mod theme;
 #[path = "theme_persist.rs"]
 mod theme_persist;
+#[path = "thread_strokes.rs"]
+mod thread_strokes;
 #[path = "thumbnail_cache.rs"]
 mod thumbnail_cache;
 #[path = "thumbnail_files.rs"]

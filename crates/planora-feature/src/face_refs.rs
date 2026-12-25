@@ -10,6 +10,7 @@
 
 use crate::align::AlignRef;
 use crate::axes::{AxisDef, AxisEdgeRef};
+use crate::hole::{HoleExtent, HolePlacement, HolePoint, HoleTarget};
 use crate::model::{CopySource, Document, FeatureId, FeatureKind, IncludeRef, VertexRef};
 use crate::placement::{LineRef, Motion};
 use crate::planes::{AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PointRef};
@@ -336,6 +337,34 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
                 out(r);
             }
         }
+        FeatureKind::Hole(h) => {
+            if let HolePlacement::AtPoint {
+                plane,
+                point: at,
+                edges,
+            } = &mut h.placement
+            {
+                base(plane, out);
+                match at {
+                    HolePoint::Free(_) | HolePoint::Center(CenterRef::SketchCurve { .. }) => {}
+                    HolePoint::At(p) => point(p, out),
+                    HolePoint::Center(CenterRef::Edge(e)) | HolePoint::EdgeMid(e) => edge(e, out),
+                    HolePoint::Center(CenterRef::Face(f)) => out(f),
+                }
+                for e in edges {
+                    edge(&mut e.edge, out);
+                }
+            }
+            match &mut h.extent {
+                HoleExtent::To {
+                    target: HoleTarget::Base(b),
+                } => base(b, out),
+                HoleExtent::To {
+                    target: HoleTarget::Point(p),
+                } => point(p, out),
+                HoleExtent::Distance(_) | HoleExtent::All => {}
+            }
+        }
         _ => {}
     }
 }
@@ -440,15 +469,25 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extrude_options::Participants;
+    use crate::hole::{HoleEdge, HoleFeature, HoleTap};
+    use crate::hole_profile::HoleShape;
     use crate::model::BodyRef;
     use crate::placement::BodyMove;
     use planora_math::DVec3;
 
-    fn face(origin: u64) -> FaceRef {
+    fn face(role: &str) -> FaceRef {
+        FaceRef {
+            origin: 1,
+            role: role.into(),
+            hint: DVec3::ZERO,
+        }
+    }
+
+    fn face_of(origin: u64) -> FaceRef {
         FaceRef {
             origin,
-            role: "seite".into(),
-            hint: DVec3::ZERO,
+            ..face("seite")
         }
     }
 
@@ -457,13 +496,13 @@ mod tests {
     #[test]
     fn a_rotation_names_the_faces_of_its_axis() {
         let edge = EdgeRef {
-            a: face(1),
-            b: face(2),
+            a: face_of(1),
+            b: face_of(2),
             hint: DVec3::ZERO,
         };
         let cases = [
             (LineRef::Axis(AxisRef::Edge(edge)), vec![1, 2]),
-            (LineRef::Revolved(face(3)), vec![3]),
+            (LineRef::Revolved(face_of(3)), vec![3]),
             (
                 LineRef::Axis(AxisRef::Standard(crate::planes::StdAxis::X)),
                 vec![],
@@ -486,5 +525,70 @@ mod tests {
             for_each_face_ref(&mut kind, &mut |r| seen.push(r.origin - 10));
             assert_eq!(seen, want);
         }
+    }
+
+    fn edge_of(a: &str, b: &str) -> EdgeRef {
+        EdgeRef {
+            a: face(a),
+            b: face(b),
+            hint: DVec3::ZERO,
+        }
+    }
+
+    fn roles(point: HolePoint, target: HoleTarget) -> String {
+        let mut kind = FeatureKind::Hole(Box::new(HoleFeature {
+            placement: HolePlacement::AtPoint {
+                plane: PlaneBase::Face(face("P")),
+                point,
+                edges: [("a", "b"), ("c", "d")]
+                    .map(|(a, b)| HoleEdge {
+                        edge: edge_of(a, b),
+                        distance: 1.0,
+                        opposite: false,
+                    })
+                    .to_vec(),
+            },
+            shape: HoleShape::Simple,
+            tap: HoleTap::None,
+            diameter: 10.0,
+            tip_angle: None,
+            extent: HoleExtent::To { target },
+            flip: false,
+            participants: Participants::Auto,
+        }));
+        let mut out = String::new();
+        for_each_face_ref(&mut kind, &mut |r| out += &r.role);
+        out
+    }
+
+    #[test]
+    fn every_reference_of_a_hole_is_visited() {
+        let end = |a, b| PointRef::EdgeEnd {
+            edge: edge_of(a, b),
+            end: false,
+        };
+        let to_face = || HoleTarget::Base(PlaneBase::Face(face("Z")));
+        assert_eq!(
+            roles(HolePoint::EdgeMid(edge_of("x", "y")), to_face()),
+            "PxyabcdZ"
+        );
+        assert_eq!(
+            roles(
+                HolePoint::Center(CenterRef::Edge(edge_of("x", "y"))),
+                to_face()
+            ),
+            "PxyabcdZ"
+        );
+        assert_eq!(
+            roles(HolePoint::Center(CenterRef::Face(face("K"))), to_face()),
+            "PKabcdZ"
+        );
+        assert_eq!(
+            roles(
+                HolePoint::At(end("x", "y")),
+                HoleTarget::Point(end("u", "v"))
+            ),
+            "Pxyabcduv"
+        );
     }
 }

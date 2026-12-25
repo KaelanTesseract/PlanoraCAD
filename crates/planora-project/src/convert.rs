@@ -29,12 +29,14 @@ use planora_feature::align::AlignRef;
 use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature};
 use planora_feature::body_copy::{BodyCopy, CopyItem};
 use planora_feature::body_scale::{BodyScale, ScaleFactors};
+use planora_feature::clearance::{ClearanceStandard, Fastener, Fit};
 use planora_feature::placement::{BodyMove, LineRef, Motion, Space};
 use planora_feature::planes::{
     AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PlaneFeature, PlaneSize, PointRef,
     StdAxis, UvDirection,
 };
 use planora_feature::points::{CenterRef, PointDef, PointFeature};
+use planora_feature::thread_library::{TaperDims, ThreadDims, ThreadStandard};
 use planora_feature::ucs::{CurveAt, DirRef, FaceAt, SnapRef, UcsFeature, UcsPart};
 use planora_feature::{
     AccessSides, AccessibilityDef, CombAnalysisDef, CombDef, CurvatureDef, CurvatureKind,
@@ -69,6 +71,10 @@ use planora_feature::{
     ZebraDef, ZebraDirection, ZebraView, check_compound_recipe, check_props,
 };
 use planora_feature::{FacePick, MAX_FACE_PICKS, OffsetFacesSpec, ReplaceFacesSpec, ReplaceWith};
+use planora_feature::{
+    HoleEdge, HoleExtent, HoleFeature, HolePlacement, HolePoint, HoleShape, HoleTap, HoleTarget,
+    ThreadRange, ThreadSpec,
+};
 use planora_i18n::{DisplayUnit, tr};
 use planora_kernel::{BoolOp, Id, Profile, ProfileLoop, Segment};
 use planora_material::{
@@ -90,7 +96,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 46;
+pub const FORMAT_VERSION: u32 = 47;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -101,11 +107,11 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 46
-/// mit einem Schritt, der Körper bewegt, skaliert, kopiert oder entfernt ([`needs_format_46`],
-/// TP 9), 45
-/// mit einer versetzten oder ersetzten Fläche ([`needs_format_45`], TP 13 Etappe 2), 44
-/// mit einer Schale ([`needs_format_44`], TP 13 Etappe 1), 43 mit
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 47
+/// mit einem Schritt, der Körper bewegt, skaliert, kopiert oder entfernt ([`needs_format_47`],
+/// TP 9), 46 mit einer Bohrung ([`needs_format_46`], TP 11), 45 mit einer versetzten oder
+/// ersetzten Fläche ([`needs_format_45`], TP 13 Etappe 2), 44 mit einer Schale
+/// ([`needs_format_44`], TP 13 Etappe 1), 43 mit
 /// einem gesperrten Objekt oder einer Isolierung ([`needs_format_43`], TP 8 Etappe 3), 42
 /// mit einer Achse als neuer Quelle ([`needs_format_42`], TP 7 Nachtrag Achsstrecken), 41
 /// mit einem Benutzerkoordinatensystem (BKS), einem Bezug auf eines seiner Kinder oder einem
@@ -176,7 +182,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_46(s) {
+    if needs_format_47(s) {
+        47
+    } else if needs_format_46(s) {
         46
     } else if needs_format_45(s) {
         45
@@ -288,10 +296,20 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     }
 }
 
-/// Braucht der Stand Format 46? Ein Schritt aus TP 9, der Körper bewegt, skaliert, kopiert oder
+/// Braucht der Stand Format 46? Mindestens eine Bohrung (auch unterdrückt: ihre Anleitung muss in
+/// der Datei stehen). Nach dem Löschen der letzten fällt die Datei auf das alte Format zurück. Die
+/// Regeln für ältere Formate sehen nicht in die Bohrung: Was sie an Bezügen kennt (BKS,
+/// Konstruktionspunkte und -achsen), ist mit 46 schon abgedeckt.
+pub fn needs_format_46(s: &Snapshot) -> bool {
+    s.features
+        .iter()
+        .any(|f| matches!(f.kind, FeatureKind::Hole(_)))
+}
+
+/// Braucht der Stand Format 47? Ein Schritt aus TP 9, der Körper bewegt, skaliert, kopiert oder
 /// entfernt, auch unterdrückt oder hinter dem Marker. [`decode_version`] prüft damit auch gelesene
 /// Dateien: Eine Liste für beide Richtungen.
-pub fn needs_format_46(s: &Snapshot) -> bool {
+pub fn needs_format_47(s: &Snapshot) -> bool {
     s.features.iter().any(|f| {
         matches!(
             f.kind,
@@ -854,7 +872,7 @@ fn body_from(d: &BodyRefDto) -> BodyRef {
     }
 }
 
-/// Die Körperliste eines Schritts aus Format 46 ist weder leer noch übergroß.
+/// Die Körperliste eines Schritts aus Format 47 ist weder leer noch übergroß.
 fn check_bodies(origin: &str, name: &str, n: usize) -> Result<()> {
     check_len(origin, &|| field_label(name, tr!("props-body")), n)?;
     if n == 0 {
@@ -863,7 +881,7 @@ fn check_bodies(origin: &str, name: &str, n: usize) -> Result<()> {
     Ok(())
 }
 
-/// [`body_from`] für die Schritte aus Format 46, mit Grenze für die Körpernummer.
+/// [`body_from`] für die Schritte aus Format 47, mit Grenze für die Körpernummer.
 fn step_body_from(origin: &str, name: &str, d: &BodyRefDto) -> Result<BodyRef> {
     if d.index >= MAX_LIST {
         return Err(ProjectError::corrupt(
@@ -2498,6 +2516,7 @@ fn kind_to(
                 .filter(|o| !o.is_default())
                 .map(|o| Box::new(options_to(o))),
         },
+        FeatureKind::Hole(h) => KindDto::Bohrung(Box::new(hole_to(h))),
         FeatureKind::Revolve {
             sketch,
             axis,
@@ -4243,6 +4262,31 @@ fn path_extent_from(origin: &str, name: &str, d: &AusdehnungDto) -> Result<PathE
 
 // ---- Konstruktionspunkte (Format 39) -----------------------------------------------------
 
+/// Quelle eines Mittelpunkts (Konstruktionspunkt und Bohrung „An Punkt“).
+fn center_to(c: &CenterRef) -> PunktMitteDto {
+    match c {
+        CenterRef::Edge(e) => PunktMitteDto::Kante { kante: edge_to(e) },
+        CenterRef::SketchCurve { sketch, curve } => PunktMitteDto::Skizzenkurve {
+            skizze: sketch.0,
+            kurve: curve.index(),
+        },
+        CenterRef::Face(f) => PunktMitteDto::Flaeche {
+            flaeche: face_to(f),
+        },
+    }
+}
+
+fn center_from(origin: &str, name: &str, d: &PunktMitteDto) -> Result<CenterRef> {
+    Ok(match d {
+        PunktMitteDto::Kante { kante } => CenterRef::Edge(edge_from(origin, name, kante)?),
+        PunktMitteDto::Skizzenkurve { skizze, kurve } => CenterRef::SketchCurve {
+            sketch: FeatureId(*skizze),
+            curve: CurveId::from_index(sketch_index(origin, name, *kurve)?),
+        },
+        PunktMitteDto::Flaeche { flaeche } => CenterRef::Face(face_from(origin, name, flaeche)?),
+    })
+}
+
 fn construction_point_to(p: &PointFeature) -> PunktFeatureDto {
     match &p.def {
         PointDef::AtPoint(pt) => PunktFeatureDto::AnScheitelpunkt {
@@ -4256,16 +4300,7 @@ fn construction_point_to(p: &PointFeature) -> PunktFeatureDto {
             ebenen: planes.each_ref().map(base_to),
         },
         PointDef::Center(c) => PunktFeatureDto::Mittelpunkt {
-            mitte: match c {
-                CenterRef::Edge(e) => PunktMitteDto::Kante { kante: edge_to(e) },
-                CenterRef::SketchCurve { sketch, curve } => PunktMitteDto::Skizzenkurve {
-                    skizze: sketch.0,
-                    kurve: curve.index(),
-                },
-                CenterRef::Face(f) => PunktMitteDto::Flaeche {
-                    flaeche: face_to(f),
-                },
-            },
+            mitte: center_to(c),
         },
         PointDef::EdgePlane(a, b) => PunktFeatureDto::KanteUndEbene {
             kante: axis_ref_to(a),
@@ -4293,16 +4328,9 @@ fn construction_point_from(origin: &str, name: &str, d: &PunktFeatureDto) -> Res
             base_from(origin, name, b)?,
             base_from(origin, name, c)?,
         ]),
-        PunktFeatureDto::Mittelpunkt { mitte } => PointDef::Center(match mitte {
-            PunktMitteDto::Kante { kante } => CenterRef::Edge(edge_from(origin, name, kante)?),
-            PunktMitteDto::Skizzenkurve { skizze, kurve } => CenterRef::SketchCurve {
-                sketch: FeatureId(*skizze),
-                curve: CurveId::from_index(sketch_index(origin, name, *kurve)?),
-            },
-            PunktMitteDto::Flaeche { flaeche } => {
-                CenterRef::Face(face_from(origin, name, flaeche)?)
-            }
-        }),
+        PunktFeatureDto::Mittelpunkt { mitte } => {
+            PointDef::Center(center_from(origin, name, mitte)?)
+        }
         PunktFeatureDto::KanteUndEbene { kante, ebene } => PointDef::EdgePlane(
             axis_ref_from(origin, name, kante)?,
             base_from(origin, name, ebene)?,
@@ -4663,6 +4691,345 @@ fn snap_from(origin: &str, name: &str, d: &BksFangDto) -> Result<SnapRef> {
                 flaechen.as_deref(),
                 kurven.as_deref(),
             )?,
+        },
+    })
+}
+
+// ---- Bohrung (Format 46) ------------------------------------------------------------------
+
+fn thread_standard_to(s: ThreadStandard) -> GewindeNormDto {
+    match s {
+        ThreadStandard::IsoMetric => GewindeNormDto::IsoMetrisch,
+        ThreadStandard::Unified => GewindeNormDto::Unified,
+        ThreadStandard::PipeParallel => GewindeNormDto::RohrZylindrisch,
+        ThreadStandard::Npt => GewindeNormDto::Npt,
+        ThreadStandard::RcTaper => GewindeNormDto::Rc,
+    }
+}
+
+fn thread_standard_from(d: GewindeNormDto) -> ThreadStandard {
+    match d {
+        GewindeNormDto::IsoMetrisch => ThreadStandard::IsoMetric,
+        GewindeNormDto::Unified => ThreadStandard::Unified,
+        GewindeNormDto::RohrZylindrisch => ThreadStandard::PipeParallel,
+        GewindeNormDto::Npt => ThreadStandard::Npt,
+        GewindeNormDto::Rc => ThreadStandard::RcTaper,
+    }
+}
+
+fn hole_tap_to(t: &HoleTap) -> BohrGewindeDto {
+    match t {
+        HoleTap::None => BohrGewindeDto::Ohne,
+        HoleTap::Clearance {
+            standard,
+            fastener,
+            size,
+            fit,
+        } => BohrGewindeDto::Durchgang {
+            norm: match standard {
+                ClearanceStandard::Iso => DurchgangNormDto::Iso,
+                ClearanceStandard::Asme => DurchgangNormDto::Asme,
+            },
+            schraube: match fastener {
+                Fastener::SocketHead => SchraubeDto::Zylinderkopf,
+                Fastener::Countersunk => SchraubeDto::Senkkopf,
+                Fastener::HexHead => SchraubeDto::Sechskant,
+            },
+            groesse: size.clone(),
+            passung: match fit {
+                Fit::Close => PassungDto::Eng,
+                Fit::Normal => PassungDto::Normal,
+                Fit::Loose => PassungDto::Weit,
+            },
+        },
+        HoleTap::Tapped { thread, range } => BohrGewindeDto::Gewinde {
+            norm: thread_standard_to(thread.standard),
+            bezeichnung: thread.designation.clone(),
+            klasse: thread.class.clone(),
+            linksgewinde: !thread.right_handed,
+            masse: GewindeMasseDto {
+                aussen: thread.dims.major,
+                flanke: thread.dims.pitch_diameter,
+                kern: thread.dims.minor,
+                steigung: thread.dims.pitch,
+            },
+            bereich: range.map(|r| GewindeBereichDto {
+                laenge: r.length,
+                versatz: r.offset,
+            }),
+        },
+        HoleTap::Tapered {
+            standard,
+            designation,
+            dims,
+        } => BohrGewindeDto::Verjuengt {
+            norm: thread_standard_to(*standard),
+            bezeichnung: designation.clone(),
+            masse: KegelgewindeMasseDto {
+                kernloch: dims.drill,
+                nutzlaenge: dims.useful_length,
+                steigung: dims.pitch,
+                halber_winkel: dims.half_angle,
+            },
+        },
+    }
+}
+
+/// Gewindetyp aus der Datei. Die Maße gelten, wie sie dastehen: Eine andere Bibliothek auf diesem
+/// Rechner ändert die Bohrung nicht.
+fn hole_tap_from(origin: &str, name: &str, d: &BohrGewindeDto) -> Result<HoleTap> {
+    let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
+    let dim = |x: f64| n(|| tr!("proj-l-thread-dim"), x);
+    Ok(match d {
+        BohrGewindeDto::Ohne => HoleTap::None,
+        BohrGewindeDto::Durchgang {
+            norm,
+            schraube,
+            groesse,
+            passung,
+        } => HoleTap::Clearance {
+            standard: match norm {
+                DurchgangNormDto::Iso => ClearanceStandard::Iso,
+                DurchgangNormDto::Asme => ClearanceStandard::Asme,
+            },
+            fastener: match schraube {
+                SchraubeDto::Zylinderkopf => Fastener::SocketHead,
+                SchraubeDto::Senkkopf => Fastener::Countersunk,
+                SchraubeDto::Sechskant => Fastener::HexHead,
+            },
+            size: groesse.clone(),
+            fit: match passung {
+                PassungDto::Eng => Fit::Close,
+                PassungDto::Normal => Fit::Normal,
+                PassungDto::Weit => Fit::Loose,
+            },
+        },
+        BohrGewindeDto::Gewinde {
+            norm,
+            bezeichnung,
+            klasse,
+            linksgewinde,
+            masse,
+            bereich,
+        } => HoleTap::Tapped {
+            thread: ThreadSpec {
+                standard: thread_standard_from(*norm),
+                designation: bezeichnung.clone(),
+                class: klasse.clone(),
+                right_handed: !linksgewinde,
+                dims: ThreadDims {
+                    major: dim(masse.aussen)?,
+                    pitch_diameter: dim(masse.flanke)?,
+                    minor: dim(masse.kern)?,
+                    pitch: dim(masse.steigung)?,
+                },
+            },
+            range: match bereich {
+                Some(b) => Some(ThreadRange {
+                    length: n(|| tr!("hole-field-thread-length"), b.laenge)?,
+                    offset: n(|| tr!("hole-field-thread-offset"), b.versatz)?,
+                }),
+                None => None,
+            },
+        },
+        BohrGewindeDto::Verjuengt {
+            norm,
+            bezeichnung,
+            masse,
+        } => HoleTap::Tapered {
+            standard: thread_standard_from(*norm),
+            designation: bezeichnung.clone(),
+            dims: TaperDims {
+                drill: dim(masse.kernloch)?,
+                useful_length: dim(masse.nutzlaenge)?,
+                pitch: dim(masse.steigung)?,
+                half_angle: dim(masse.halber_winkel)?,
+            },
+        },
+    })
+}
+
+fn hole_placement_to(p: &HolePlacement) -> BohrPlatzierungDto {
+    match p {
+        HolePlacement::AtPoint {
+            plane,
+            point,
+            edges,
+        } => BohrPlatzierungDto::AnPunkt {
+            ebene: base_to(plane),
+            punkt: match point {
+                HolePoint::Free(p) => BohrPunktDto::Frei { x: p.x, y: p.y },
+                HolePoint::At(p) => BohrPunktDto::Bezug { punkt: point_to(p) },
+                HolePoint::Center(c) => BohrPunktDto::Mitte {
+                    mitte: center_to(c),
+                },
+                HolePoint::EdgeMid(e) => BohrPunktDto::Kantenmitte { kante: edge_to(e) },
+            },
+            kanten: edges
+                .iter()
+                .map(|e| BezugskanteDto {
+                    kante: edge_to(&e.edge),
+                    abstand: e.distance,
+                    andere_seite: e.opposite,
+                })
+                .collect(),
+        },
+        HolePlacement::FromSketch(points) => BohrPlatzierungDto::AusSkizze {
+            punkte: points
+                .iter()
+                .map(|(sketch, point)| BohrSkizzenpunktDto {
+                    skizze: sketch.0,
+                    punkt: point.index(),
+                })
+                .collect(),
+        },
+    }
+}
+
+fn hole_placement_from(origin: &str, name: &str, d: &BohrPlatzierungDto) -> Result<HolePlacement> {
+    let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
+    Ok(match d {
+        BohrPlatzierungDto::AnPunkt {
+            ebene,
+            punkt,
+            kanten,
+        } => {
+            if kanten.len() > 2 {
+                return Err(feature_corrupt(origin, name, tr!("hole-error-edges-count")));
+            }
+            HolePlacement::AtPoint {
+                plane: base_from(origin, name, ebene)?,
+                point: match punkt {
+                    BohrPunktDto::Frei { x, y } => HolePoint::Free(DVec2::new(
+                        n(|| tr!("proj-l-position"), *x)?,
+                        n(|| tr!("proj-l-position"), *y)?,
+                    )),
+                    BohrPunktDto::Bezug { punkt } => {
+                        HolePoint::At(point_from(origin, name, punkt)?)
+                    }
+                    BohrPunktDto::Mitte { mitte } => {
+                        HolePoint::Center(center_from(origin, name, mitte)?)
+                    }
+                    BohrPunktDto::Kantenmitte { kante } => {
+                        HolePoint::EdgeMid(edge_from(origin, name, kante)?)
+                    }
+                },
+                edges: kanten
+                    .iter()
+                    .map(|k| {
+                        Ok(HoleEdge {
+                            edge: edge_from(origin, name, &k.kante)?,
+                            distance: n(|| tr!("proj-l-distance"), k.abstand)?,
+                            opposite: k.andere_seite,
+                        })
+                    })
+                    .collect::<Result<_>>()?,
+            }
+        }
+        BohrPlatzierungDto::AusSkizze { punkte } => {
+            check_len(origin, &|| tr!("proj-l-points"), punkte.len())?;
+            HolePlacement::FromSketch(
+                punkte
+                    .iter()
+                    .map(|p| {
+                        Ok((
+                            FeatureId(p.skizze),
+                            PointId::from_index(sketch_index(origin, name, p.punkt)?),
+                        ))
+                    })
+                    .collect::<Result<_>>()?,
+            )
+        }
+    })
+}
+
+fn hole_to(h: &HoleFeature) -> BohrungDto {
+    BohrungDto {
+        platzierung: hole_placement_to(&h.placement),
+        form: match h.shape {
+            HoleShape::Simple => BohrFormDto::Einfach,
+            HoleShape::Counterbore { diameter, depth } => BohrFormDto::ZylindrischeSenkung {
+                durchmesser: diameter,
+                tiefe: depth,
+            },
+            HoleShape::Countersink { diameter, angle } => BohrFormDto::KonischeSenkung {
+                durchmesser: diameter,
+                winkel: angle,
+            },
+        },
+        gewindetyp: hole_tap_to(&h.tap),
+        durchmesser: h.diameter,
+        spitze: match h.tip_angle {
+            None => BohrSpitzeDto::Flach,
+            Some(winkel) => BohrSpitzeDto::Winkel { winkel },
+        },
+        grenze: match &h.extent {
+            HoleExtent::Distance(tiefe) => BohrGrenzeDto::Abstand { tiefe: *tiefe },
+            HoleExtent::To { target } => BohrGrenzeDto::Bis {
+                ziel: match target {
+                    HoleTarget::Base(b) => BohrZielDto::Basis { basis: base_to(b) },
+                    HoleTarget::Point(p) => BohrZielDto::Punkt { punkt: point_to(p) },
+                },
+            },
+            HoleExtent::All => BohrGrenzeDto::Alle,
+        },
+        umkehren: h.flip,
+        automatisch: matches!(h.participants, Participants::Auto),
+        beteiligte: match &h.participants {
+            Participants::Auto => Vec::new(),
+            Participants::Fixed(list) => list.iter().map(body_to).collect(),
+        },
+    }
+}
+
+/// Bohrung aus der Datei: Zahlen endlich und im Rechenbereich, höchstens zwei Bezugskanten. Ob die
+/// Maße eine Bohrung ergeben, meldet das Feature beim Berechnen.
+fn hole_from(origin: &str, name: &str, d: &BohrungDto) -> Result<HoleFeature> {
+    let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
+    check_len(origin, &|| tr!("proj-l-hole-bodies"), d.beteiligte.len())?;
+    Ok(HoleFeature {
+        placement: hole_placement_from(origin, name, &d.platzierung)?,
+        shape: match &d.form {
+            BohrFormDto::Einfach => HoleShape::Simple,
+            BohrFormDto::ZylindrischeSenkung { durchmesser, tiefe } => HoleShape::Counterbore {
+                diameter: n(|| tr!("hole-field-sink-diameter"), *durchmesser)?,
+                depth: n(|| tr!("hole-field-sink-depth"), *tiefe)?,
+            },
+            BohrFormDto::KonischeSenkung {
+                durchmesser,
+                winkel,
+            } => HoleShape::Countersink {
+                diameter: n(|| tr!("hole-field-sink-diameter"), *durchmesser)?,
+                angle: n(|| tr!("hole-field-sink-angle"), *winkel)?,
+            },
+        },
+        tap: hole_tap_from(origin, name, &d.gewindetyp)?,
+        diameter: n(|| tr!("hole-field-diameter"), d.durchmesser)?,
+        tip_angle: match &d.spitze {
+            BohrSpitzeDto::Flach => None,
+            BohrSpitzeDto::Winkel { winkel } => Some(n(|| tr!("hole-field-tip-angle"), *winkel)?),
+        },
+        extent: match &d.grenze {
+            BohrGrenzeDto::Abstand { tiefe } => {
+                HoleExtent::Distance(n(|| tr!("feature-field-depth"), *tiefe)?)
+            }
+            BohrGrenzeDto::Bis { ziel } => HoleExtent::To {
+                target: match ziel {
+                    BohrZielDto::Basis { basis } => {
+                        HoleTarget::Base(base_from(origin, name, basis)?)
+                    }
+                    BohrZielDto::Punkt { punkt } => {
+                        HoleTarget::Point(point_from(origin, name, punkt)?)
+                    }
+                },
+            },
+            BohrGrenzeDto::Alle => HoleExtent::All,
+        },
+        flip: d.umkehren,
+        participants: if d.automatisch {
+            Participants::Auto
+        } else {
+            Participants::Fixed(d.beteiligte.iter().map(body_from).collect())
         },
     })
 }
@@ -5116,6 +5483,7 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
         KindDto::Konstruktionspunkt(p) => {
             FeatureKind::Point(construction_point_from(origin, name, p)?)
         }
+        KindDto::Bohrung(h) => FeatureKind::Hole(Box::new(hole_from(origin, name, h)?)),
         KindDto::Benutzerkoordinatensystem(b) => FeatureKind::Ucs(ucs_from(origin, name, b)?),
         KindDto::Leinwand(c) => FeatureKind::Canvas(canvas_from(origin, name, c)?),
         KindDto::PluginKoerper(p) => {
@@ -6685,6 +7053,13 @@ fn feature_formulas_from(origin: &str, f: &FeatureDto, kind: &FeatureKind) -> Re
     for (key, text) in &f.formeln {
         let k = FieldKey::from_file_key(key)
             .ok_or_else(|| bad(tr!("proj-formula-unknown-field", key = quoted(key))))?;
+        // Zwischenstände der Entwicklung tragen bei „Alle“ auch die Formel der wirkungslosen Spitze.
+        if k == FieldKey::SpitzenWinkel
+            && matches!(kind, FeatureKind::Hole(h) if h.tip_angle.is_some())
+            && !keys.contains(&k)
+        {
+            continue;
+        }
         if !keys.contains(&k) {
             return Err(bad(tr!("proj-formula-field-none", key = quoted(key))));
         }
@@ -8661,6 +9036,21 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             ),
         ));
     }
+    if file.format < 46
+        && file
+            .features
+            .iter()
+            .any(|f| matches!(f.art, KindDto::Bohrung(_)))
+    {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-feat-holes"),
+                format = "46"
+            ),
+        ));
+    }
     if file.format < 43
         && file
             .sichtbarkeit
@@ -9086,15 +9476,15 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         views,
         plugin_sections,
     };
-    // Schritte aus Format 46 in einer älteren Datei: erst am fertigen Stand geprüft, damit es nur
-    // die eine Liste in [`needs_format_46`] gibt.
-    if file.format < 46 && needs_format_46(&snapshot) {
+    // Schritte aus Format 47 in einer älteren Datei: erst am fertigen Stand geprüft, damit es nur
+    // die eine Liste in [`needs_format_47`] gibt.
+    if file.format < 47 && needs_format_47(&snapshot) {
         return Err(ProjectError::corrupt(
             origin,
             tr!(
                 "proj-since-format",
                 what = tr!("proj-l-body-steps"),
-                format = "46"
+                format = "47"
             ),
         ));
     }

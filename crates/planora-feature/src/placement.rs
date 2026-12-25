@@ -348,6 +348,16 @@ pub(crate) fn solids_at<'a>(
 }
 
 impl BodyMove {
+    /// Die Bewegung des Schritts; `visible` ist der Stand direkt vor ihm.
+    pub(crate) fn matrix(
+        &self,
+        doc: &Document,
+        visible: &[BodyRef],
+    ) -> Result<DMat4, FeatureError> {
+        let (_, solids) = solids_at(doc, visible);
+        self.motion.matrix(doc, &solids, &doc.kernel.tolerance)
+    }
+
     /// Prüft Auswahl und Zahlen, bevor der Kernel rechnet.
     pub(crate) fn check(&self) -> Result<(), FeatureError> {
         if self.bodies.is_empty() {

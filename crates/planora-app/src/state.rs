@@ -252,6 +252,8 @@ pub enum SketchRequest {
     Extrude(FeatureId),
     /// „Skizze drehen“ für dieses Skizzen-Feature.
     Revolve(FeatureId),
+    /// Fenster „Bohrung“ ([`AppState::request_hole_dialog`]).
+    Hole,
 }
 
 /// Ein Wahlmodus ohne Fenster: Der nächste Klick in der 3D-Ansicht oder im Browser wählt etwas
@@ -447,6 +449,8 @@ pub struct AppState {
     /// Abgetastete Kurven und feste Mengen der fertigen Skizzen je Stand (Skizzen 12, Task 12b),
     /// damit nicht jedes Bild jede Kurve neu abtastet.
     pub finished_cache: crate::finished_cache::FinishedSketchCache,
+    /// Zwischenspeicher der kosmetischen Gewinde ([`crate::thread_strokes`], TP 11).
+    pub thread_cache: crate::thread_strokes::ThreadCache,
     /// Profile der fertigen Skizzen je Feature für die Auswahl von „Messen“ (Teilprojekt 10a).
     pub measure_profiles: crate::measure_target::MeasureProfiles,
     /// Geteilte Körper für „Messen“ je Stand der Körperliste (siehe `bodies_revision`).
@@ -573,6 +577,15 @@ pub struct AppState {
     /// Winkelgriffe des Fensters „Drehen“ ([`crate::revolve_grip`]); die Vorschau teilt sich das
     /// Fenster mit `extrude_preview`.
     pub revolve_grip: Option<crate::revolve_grip::RevolveGrips>,
+    /// Griffe des Fensters „Bohrung“ ([`crate::hole_grip`]).
+    pub hole_grip: Option<crate::hole_grip::HoleGrips>,
+    /// Punktwahl des Fensters „Bohrung“ ([`crate::hole_pick`]); gilt nur zusammen mit `plane_pick`.
+    pub hole_pick: Option<crate::hole_pick::HolePick>,
+    /// Wo die gewählte Fläche angeklickt wurde ([`crate::hole_pick::FaceClick`]).
+    pub face_click: Option<crate::hole_pick::FaceClick>,
+    /// Zuletzt benutzte Werte des Fensters „Bohrung“; alle Tabs teilen den Speicher des
+    /// Arbeitsbereichs ([`AppState::share_hole_memory`]).
+    pub hole_last: crate::hole_dialog::HoleMemory,
     /// Griffe des Fensters „Benutzerkoordinatensystem (BKS)“ ([`crate::ucs_grip`]); zugleich die
     /// Vorschau.
     pub ucs_grip: Option<crate::ucs_grip::UcsGrip>,
@@ -1756,6 +1769,7 @@ impl AppState {
             sketch_request: None,
             profile_cache: ProfileCache::default(),
             finished_cache: Default::default(),
+            thread_cache: Default::default(),
             measure_profiles: Default::default(),
             measure_bodies: Default::default(),
             bodies_revision: 0,
@@ -1803,6 +1817,10 @@ impl AppState {
             extrude_view_pick: false,
             extrude_grip: None,
             revolve_grip: None,
+            hole_grip: None,
+            hole_pick: None,
+            face_click: None,
+            hole_last: Default::default(),
             ucs_grip: None,
             extrude_preview: None,
             press_pull_picked: false,
@@ -1929,6 +1947,12 @@ impl AppState {
         if let Some(se) = self.sketch_session.as_mut() {
             se.text_memory = share.clone();
         }
+    }
+
+    /// Teilt die zuletzt benutzten Werte des Fensters „Bohrung“ mit `share`, dem Speicher des
+    /// Arbeitsbereichs.
+    pub fn share_hole_memory(&mut self, share: &crate::hole_dialog::HoleMemory) {
+        self.hole_last = share.clone();
     }
 
     /// Der Speicher der gemerkten Werte des Werkzeugs „Text“.
@@ -8514,8 +8538,12 @@ impl AppState {
     /// Wunsch aus dem Kontextmenü des Browsers, „Skizze extrudieren/drehen“ zu öffnen: beendet
     /// die offene Skizze, wählt die Skizze im Browser und hebt die Auswahl von Körpern und in
     /// der 3D-Ansicht auf (wie ein einfacher Klick auf die Skizze).
+    /// „Bohrung“ ([`SketchRequest::Hole`]) gehört zu keiner Skizze: Sie geht unverändert an
+    /// [`AppState::request_hole_dialog`], die Auswahl bleibt.
     pub fn request_sketch_dialog(&mut self, request: SketchRequest) {
-        let (SketchRequest::Extrude(id) | SketchRequest::Revolve(id)) = request;
+        let (SketchRequest::Extrude(id) | SketchRequest::Revolve(id)) = request else {
+            return self.request_hole_dialog();
+        };
         // Wird der Entwurf abgelehnt, bleibt die Skizze offen und es öffnet sich kein Dialog.
         if self.try_close_sketch().is_err() {
             return;
@@ -9301,7 +9329,7 @@ pub fn affected_later_steps(state: &AppState, id: FeatureId, spec: &ExtrudeSpec)
 
 /// Spätere Features mit einem Körperbezug auf `id` oder auf einen Körper, den die feste Liste
 /// `participants` jetzt aufnimmt (er wird Körper dieses Schritts, der Bezug hängt um).
-fn later_steps_of(
+pub(crate) fn later_steps_of(
     doc: &Document,
     id: FeatureId,
     op: BodyOp,

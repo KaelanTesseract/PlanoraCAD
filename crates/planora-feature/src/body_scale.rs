@@ -3,7 +3,7 @@
 
 use planora_i18n::tr;
 use planora_kernel::{KernelError, Solid};
-use planora_math::DVec3;
+use planora_math::{DMat4, DQuat, DVec3};
 
 use crate::compute::check_extent;
 use crate::error::FeatureError;
@@ -76,6 +76,28 @@ impl BodyScale {
         }
     }
 
+    /// Der Punkt, der liegen bleibt; `visible` ist der Stand direkt vor dem Schritt.
+    fn fixed_point(&self, doc: &Document, visible: &[BodyRef]) -> Result<DVec3, FeatureError> {
+        let (_, solids) = solids_at(doc, visible);
+        let snap = SnapRef::Point(self.point.clone());
+        snap_point(doc, &snap, &solids, &doc.kernel.tolerance)
+    }
+
+    /// Die Streckung des Schritts als Abbildung; `visible` wie bei [`BodyScale::compute`].
+    pub(crate) fn matrix(
+        &self,
+        doc: &Document,
+        visible: &[BodyRef],
+    ) -> Result<DMat4, FeatureError> {
+        let point = self.fixed_point(doc, visible)?;
+        let factors = self.factors.per_axis();
+        Ok(DMat4::from_scale_rotation_translation(
+            factors,
+            DQuat::IDENTITY,
+            point - point * factors,
+        ))
+    }
+
     /// Die skalierten Körper in der Reihenfolge von `bodies`; `visible` ist der Stand direkt vor
     /// dem Schritt. Lässt sich ein Körper nicht skalieren, nennt der Fehler ihn und den Grund.
     pub(crate) fn compute(
@@ -84,9 +106,7 @@ impl BodyScale {
         visible: &[BodyRef],
     ) -> Result<Vec<Solid>, FeatureError> {
         let bodies = chosen_bodies(doc, visible, &self.bodies)?;
-        let (_, solids) = solids_at(doc, visible);
-        let snap = SnapRef::Point(self.point.clone());
-        let point = snap_point(doc, &snap, &solids, &doc.kernel.tolerance)?;
+        let point = self.fixed_point(doc, visible)?;
         let factors = self.factors.per_axis();
         self.bodies
             .iter()

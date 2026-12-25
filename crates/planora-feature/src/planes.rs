@@ -762,24 +762,56 @@ pub fn sketch_turn_normal(
     solids: &[&Solid],
     tol: &Tolerance,
 ) -> DVec3 {
+    // Ein Fehler hier ist harmlos: Dann ist die Skizze selbst fehlerhaft, es gilt der Rahmen.
+    let fusion = sketch_fusion_normal(doc, sketch, solids, tol).ok();
+    let plane = match doc.feature(sketch).map(|f| &f.kind) {
+        Some(FeatureKind::Sketch(sf)) => match &sf.plane {
+            SketchPlane::OnPlane(id) => Some(*id),
+            _ => None,
+        },
+        _ => None,
+    };
+    turn_normal(doc, frame, fusion, plane, solids, tol)
+}
+
+/// Wie [`sketch_turn_normal`], für die Ebene `base` mit dem Rahmen `frame`.
+pub(crate) fn base_turn_normal(
+    doc: &Document,
+    base: &PlaneBase,
+    frame: &Frame,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> DVec3 {
+    let fusion = fusion_normal(doc, base, solids, tol).ok();
+    let plane = match base {
+        PlaneBase::Plane(id) => Some(*id),
+        _ => None,
+    };
+    turn_normal(doc, frame, fusion, plane, solids, tol)
+}
+
+/// ±z von `frame`: Vorzeichen nach `fusion`, sonst nach der Mittelebene `plane`, sonst +z.
+fn turn_normal(
+    doc: &Document,
+    frame: &Frame,
+    fusion: Option<DVec3>,
+    plane: Option<FeatureId>,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> DVec3 {
     const EPS: f64 = 1e-6;
     let sign_of = |n: DVec3| {
         let d = frame.z.dot(n.normalize_or_zero());
         (d.abs() > EPS).then(|| frame.z * d.signum())
     };
-    let fusion = sketch_fusion_normal(doc, sketch, solids, tol).ok();
-    if let Some(n) = fusion.and_then(sign_of) {
-        return n;
-    }
-    // Ein Fehler hier ist harmlos: Dann ist die Skizze selbst fehlerhaft, es gilt der Rahmen.
-    let mid = match doc.feature(sketch).map(|f| &f.kind) {
-        Some(FeatureKind::Sketch(sf)) => match &sf.plane {
-            SketchPlane::OnPlane(id) => mid_sum_normal(doc, *id, solids, tol),
-            _ => None,
-        },
-        _ => None,
-    };
-    mid.and_then(sign_of).unwrap_or(frame.z)
+    fusion
+        .and_then(sign_of)
+        .or_else(|| {
+            plane
+                .and_then(|id| mid_sum_normal(doc, id, solids, tol))
+                .and_then(sign_of)
+        })
+        .unwrap_or(frame.z)
 }
 
 /// `normalize(n_a + n_b)` der Fusion-Normalen der Basisebenen, wenn die Ebene `id` (auch über

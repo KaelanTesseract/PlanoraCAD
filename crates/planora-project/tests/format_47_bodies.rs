@@ -1,15 +1,16 @@
-//! Dateiformat 46 (TP 9): die Schritte „Verschieben“, „Maßstab“, „Körper kopieren/einfügen“ und
-//! „Entfernen“ für Körper. Nur ein Dokument mit einem solchen Schritt wird mit Format 46
+//! Dateiformat 47 (TP 9): die Schritte „Verschieben“, „Maßstab“, „Körper kopieren/einfügen“ und
+//! „Entfernen“ für Körper. Nur ein Dokument mit einem solchen Schritt wird mit Format 47
 //! geschrieben; alle anderen bleiben bytegleich im alten Format.
 
 use planora_drawing::BodyKey;
-use planora_feature::planes::{AxisRef, PointRef, StdAxis};
+use planora_feature::planes::{AxisRef, PlaneBase, PointRef, StdAxis};
+use planora_feature::thread_library::ThreadStandard;
 use planora_feature::*;
 use planora_i18n::tr;
 use planora_kernel::Surface;
-use planora_math::{DQuat, DVec3, Tolerance};
+use planora_math::{DQuat, DVec2, DVec3, Tolerance};
 use planora_project::{
-    FORMAT_VERSION, ProjectError, decode_version, encode_version, needs_format_46, required_format,
+    FORMAT_VERSION, ProjectError, decode_version, encode_version, needs_format_47, required_format,
 };
 use planora_sketch::PointId;
 use serde_json::Value;
@@ -45,14 +46,14 @@ fn moved(bodies: &[BodyRef], motion: Motion) -> FeatureKind {
     })
 }
 
-/// Schreibt, liest und schreibt erneut: gleiche Schritte und Formeln, gleiche Bytes, Format 46.
+/// Schreibt, liest und schreibt erneut: gleiche Schritte und Formeln, gleiche Bytes, Format 47.
 #[track_caller]
 fn roundtrip(d: &Document) -> String {
     let snap = d.snapshot();
-    assert!(needs_format_46(&snap));
-    assert_eq!(required_format(&snap), 46);
+    assert!(needs_format_47(&snap));
+    assert_eq!(required_format(&snap), 47);
     let text = encode_version(&snap).unwrap();
-    assert_eq!(format_of(&text), 46);
+    assert_eq!(format_of(&text), 47);
     let back = decode_version(&text, "v").unwrap();
     assert_eq!(back.features.len(), snap.features.len());
     for (a, b) in back.features.iter().zip(&snap.features) {
@@ -202,7 +203,7 @@ fn aligned(from: AlignRef, to: AlignRef, flip: bool, quarter_turns: u8) -> Motio
 
 /// Jede Art der Auswahl auf beiden Seiten, „Umkehren“ und alle Winkel.
 #[test]
-fn align_roundtrips_in_format_46() {
+fn align_roundtrips_in_format_47() {
     let mut d = Document::new();
     let a = add_box(&mut d, "A", 0.0);
     let b = add_box(&mut d, "B", 100.0);
@@ -306,7 +307,7 @@ fn scaled(bodies: &[BodyRef], point: PointRef, factors: ScaleFactors) -> Feature
 
 /// Beide Skalierungstypen, Punkte jeder Art, Formeln und Fehlerwerte (sie bleiben im Dokument).
 #[test]
-fn scale_roundtrips_in_format_46() {
+fn scale_roundtrips_in_format_47() {
     use FieldKey::{Massstab, MassstabX, MassstabZ};
     let mut d = Document::new();
     d.add_parameter("f", "3", ParamUnit::Number, "").unwrap();
@@ -393,18 +394,18 @@ fn text_with_step(which: usize) -> String {
 
 #[test]
 fn documents_without_new_steps_stay_byte_identical() {
-    assert_eq!(FORMAT_VERSION, 46);
+    assert_eq!(FORMAT_VERSION, 47);
     for (name, text, exact) in old_files() {
         let text = text.trim_end_matches('\n');
         let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert!(!needs_format_46(&snap), "{name}");
+        assert!(!needs_format_47(&snap), "{name}");
         let back = encode_version(&snap).unwrap();
         assert!(format_of(&back) <= 43, "{name}");
         if exact {
             assert_eq!(back, text, "{name}");
         }
     }
-    // Eine Sperre bleibt bei 43; erst ein neuer Schritt hebt auf 46, Löschen senkt wieder.
+    // Eine Sperre bleibt bei 43; erst ein neuer Schritt hebt auf 47, Löschen senkt wieder.
     let mut d = Document::new();
     let a = add_box(&mut d, "A", 0.0);
     let mut v = d.visibility().clone();
@@ -416,7 +417,7 @@ fn documents_without_new_steps_stay_byte_identical() {
     let before = encode_version(&d.snapshot()).unwrap();
     assert_eq!(format_of(&before), 43);
     let copy = d.add_body_copy("Körper kopieren/einfügen 1", &[a]).unwrap();
-    assert_eq!(required_format(&d.snapshot()), 46);
+    assert_eq!(required_format(&d.snapshot()), 47);
     d.delete(copy).unwrap();
     assert_eq!(required_format(&d.snapshot()), 43);
 }
@@ -425,22 +426,22 @@ fn documents_without_new_steps_stay_byte_identical() {
 fn an_older_format_with_a_new_step_is_rejected() {
     for which in 0..5 {
         let mut v = value(&text_with_step(which));
-        for format in [45, 44, 43, 1] {
+        for format in [46, 45, 44, 43, 1] {
             v["format"] = format.into();
             let got = decode_version(&v.to_string(), "v");
             match got {
                 Err(ProjectError::Corrupt { msg, .. }) => {
                     let what = tr!("proj-l-body-steps");
-                    let want = tr!("proj-since-format", what = what, format = "46");
+                    let want = tr!("proj-since-format", what = what, format = "47");
                     assert_eq!(msg, want, "{which}/{format}");
                 }
                 other => panic!("{which}/{format}: {other:?}"),
             }
         }
-        v["format"] = 47.into();
+        v["format"] = 48.into();
         assert!(matches!(
             decode_version(&v.to_string(), "v"),
-            Err(ProjectError::TooNew { found: 47, .. })
+            Err(ProjectError::TooNew { found: 48, .. })
         ));
     }
 }
@@ -565,9 +566,9 @@ fn a_rotation_of_length_two_is_saved_normalised() {
     }
 }
 
-/// Mit einer Schale: Sie allein bleibt bei 44, erst ein Schritt aus TP 9 hebt auf 46.
+/// Mit einer Schale: Sie allein bleibt bei 44, erst ein Schritt aus TP 9 hebt auf 47.
 #[test]
-fn a_shell_alone_stays_at_44_and_both_need_46() {
+fn a_shell_alone_stays_at_44_and_both_need_47() {
     let mut d = Document::new();
     let a = add_box(&mut d, "A", 0.0);
     let spec = ShellSpec {
@@ -584,7 +585,7 @@ fn a_shell_alone_stays_at_44_and_both_need_46() {
     let s = body(d.add_feature("Schale 1", FeatureKind::Shell(spec)).unwrap());
     let before = encode_version(&d.snapshot()).unwrap();
     assert_eq!(format_of(&before), 44);
-    assert!(!needs_format_46(&d.snapshot()));
+    assert!(!needs_format_47(&d.snapshot()));
 
     let motion = Motion::Free {
         rotation: DQuat::IDENTITY,
@@ -606,9 +607,9 @@ fn a_shell_alone_stays_at_44_and_both_need_46() {
 }
 
 /// Mit einer versetzten Fläche: Sie allein bleibt bei 45 und lädt so, erst ein Schritt aus TP 9
-/// hebt auf 46. Gibt sich eine solche Datei als 45 aus, wird sie abgelehnt.
+/// hebt auf 47. Gibt sich eine solche Datei als 45 aus, wird sie abgelehnt.
 #[test]
-fn offset_faces_alone_stay_at_45_and_both_need_46() {
+fn offset_faces_alone_stay_at_45_and_both_need_47() {
     let mut d = Document::new();
     let a = add_box(&mut d, "A", 0.0);
     let solid = d.body(a).unwrap();
@@ -634,7 +635,7 @@ fn offset_faces_alone_stay_at_45_and_both_need_46() {
     let mut v = value(&roundtrip(&d));
     v["format"] = 45.into();
     match decode_version(&v.to_string(), "v") {
-        Err(ProjectError::Corrupt { msg, .. }) => assert!(msg.contains("46"), "{msg}"),
+        Err(ProjectError::Corrupt { msg, .. }) => assert!(msg.contains("47"), "{msg}"),
         other => panic!("{other:?}"),
     }
     d.delete(c).unwrap();
@@ -714,4 +715,73 @@ fn unknown_profile_curves_in_a_motion_are_refused() {
             .to_string();
         assert!(e.contains(&want), "{e}");
     }
+}
+
+/// Bohrung (46) und jeder Schritt aus TP 9 in einem Dokument: 47, und beide kommen gleich zurück.
+/// Ohne den Schritt bleibt es bei 46.
+#[test]
+fn a_hole_alone_stays_at_46_and_both_need_47() {
+    let mut d = Document::new();
+    let a = add_box(&mut d, "A", 0.0);
+    let solid = d.body(a).unwrap();
+    let is_top = |f: &planora_kernel::Face| f.tag.as_ref().is_some_and(|t| t.role == "Deckel");
+    let (top, _) = solid.faces.iter().find(|(_, f)| is_top(f)).unwrap();
+    let top = FaceRef::from_face(solid, top, &Tolerance::default()).unwrap();
+    let thread =
+        ThreadSpec::from_library(ThreadStandard::IsoMetric, "M3x0.5", "6H", false).unwrap();
+    let hole = HoleFeature {
+        placement: HolePlacement::AtPoint {
+            plane: PlaneBase::Face(top),
+            point: HolePoint::Free(DVec2::ZERO),
+            edges: vec![],
+        },
+        shape: HoleShape::Simple,
+        tap: HoleTap::Tapped {
+            thread,
+            range: None,
+        },
+        diameter: 3.0,
+        tip_angle: Some(118.0),
+        extent: HoleExtent::Distance(4.0),
+        flip: false,
+        participants: Participants::Auto,
+    };
+    let kind = FeatureKind::Hole(Box::new(hole));
+    let hole = body(d.add_feature("Bohrung 1", kind).unwrap());
+    let before = encode_version(&d.snapshot()).unwrap();
+    assert_eq!(format_of(&before), 46);
+    assert!(!needs_format_47(&d.snapshot()));
+
+    let motion = Motion::Free {
+        rotation: DQuat::from_rotation_x(0.5),
+        translation: DVec3::X,
+    };
+    let c = d
+        .add_body_copy("Körper kopieren/einfügen 1", &[hole])
+        .unwrap();
+    let m = d
+        .add_feature("Verschieben 1", moved(&[body(c)], motion))
+        .unwrap();
+    let kind = scaled(&[body(m)], PointRef::Origin, ScaleFactors::Uniform(2.0));
+    let s = d.add_feature("Maßstab 1", kind).unwrap();
+    let r = d
+        .add_feature("Entfernen", FeatureKind::RemoveBody { body: hole })
+        .unwrap();
+    // Speichern, laden und wieder speichern: gleich.
+    let text = roundtrip(&d);
+    assert_eq!(format_of(&text), 47);
+    let back = decode_version(&text, "v").unwrap();
+    let back = Document::from_snapshot(back, 0.05).unwrap();
+    for f in back.features() {
+        assert_eq!(f.status, FeatureStatus::Ok, "{}", f.name);
+    }
+    let threads = cosmetic_threads(&back);
+    assert_eq!(threads, cosmetic_threads(&d));
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].body, body(s));
+
+    for id in [r, s, m, c] {
+        d.delete(id).unwrap();
+    }
+    assert_eq!(required_format(&d.snapshot()), 46);
 }

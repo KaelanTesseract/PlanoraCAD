@@ -1,7 +1,6 @@
 //! Fehler des Feature-Baums (Meldungen für die Oberfläche, in der Sprache des Programms).
 
 use planora_i18n::tr;
-use planora_kernel::base_role;
 use std::fmt;
 use thiserror::Error;
 
@@ -64,25 +63,25 @@ impl fmt::Display for FeatureError {
             FeatureError::ForwardReference => tr!("feature-err-forward-reference"),
             FeatureError::FaceNotFound { origin, role } => {
                 let (role, dropped) = crate::face_refs::strip_dropped(role);
-                let role = base_role(role);
+                let role = crate::role_label::role_label(role);
                 if dropped {
                     tr!(
                         "feature-err-face-profile-dropped",
-                        role = role,
+                        role = role.as_str(),
                         origin = origin.to_string()
                     )
                 } else {
                     tr!(
                         "feature-err-face-not-found",
-                        role = role,
+                        role = role.as_str(),
                         origin = origin.to_string()
                     )
                 }
             }
             FeatureError::EdgeNotFound { a, b } => {
-                let a = base_role(crate::face_refs::strip_dropped(a).0);
-                let b = base_role(crate::face_refs::strip_dropped(b).0);
-                tr!("feature-err-edge-not-found", a = a, b = b)
+                let a = crate::role_label::role_label(crate::face_refs::strip_dropped(a).0);
+                let b = crate::role_label::role_label(crate::face_refs::strip_dropped(b).0);
+                tr!("feature-err-edge-not-found", a = a.as_str(), b = b.as_str())
             }
             FeatureError::UntaggedFace => tr!("feature-err-untagged-face"),
             FeatureError::UntaggedEdge => tr!("feature-err-untagged-edge"),

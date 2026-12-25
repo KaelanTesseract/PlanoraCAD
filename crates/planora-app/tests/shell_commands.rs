@@ -276,18 +276,20 @@ fn menu_entry(c: &egui::Context, app: &mut PlanoraApp, size: Vec2, menu: &str, e
     click(c, app, size, e, false);
 }
 
+/// Offene Fenster und der Wunsch nach dem Fenster „Bohrung“ (`app::dialog_for_request` öffnet es in
+/// der App im selben Bild; hier laufen nur die Felder).
 fn dialogs(app: &mut PlanoraApp) -> String {
     let t = app.ws_mut().active_tab_mut();
     format!(
-        "{:?} | {:?} | {:?}",
-        t.dialog, t.boolean_dialog, t.blend_dialog
+        "{:?} | {:?} | {:?} | {:?}",
+        t.dialog, t.boolean_dialog, t.blend_dialog, t.state.sketch_request
     )
 }
 
-const NONE: &str = "None | None | None";
+const NONE: &str = "None | None | None | None";
 
 /// Alle Knöpfe des Befehlsfelds in der Reihenfolge der Anzeige.
-const ALL_LABELS: [&str; 13] = [
+const ALL_LABELS: [&str; 14] = [
     "Vereinigen",
     "Abziehen",
     "Schneiden",
@@ -298,6 +300,7 @@ const ALL_LABELS: [&str; 13] = [
     "Kegel …",
     "Extrudieren …",
     "Drehen …",
+    "Bohrung …",
     "Verrunden …",
     "Fase …",
     "Schale …",
@@ -308,13 +311,14 @@ const ALL_LABELS: [&str; 13] = [
 #[test]
 fn every_bottom_action_matches_a_menu_action() {
     // (Knopf, Menü, Menüeintrag)
-    let cases: [(&str, &str, &str); 12] = [
+    let cases: [(&str, &str, &str); 13] = [
         ("Quader …", "Erzeugen", "Quader …"),
         ("Zylinder …", "Erzeugen", "Zylinder …"),
         ("Kugel …", "Erzeugen", "Kugel …"),
         ("Kegel …", "Erzeugen", "Kegel …"),
         ("Extrudieren …", "Erzeugen", "Extrudieren …"),
         ("Drehen …", "Erzeugen", "Drehen …"),
+        ("Bohrung …", "Erzeugen", "Bohrung …"),
         ("Verrunden …", "Bearbeiten", "Verrunden …"),
         ("Fase …", "Bearbeiten", "Fase …"),
         ("Schale …", "Bearbeiten", "Schale …"),
@@ -440,6 +444,7 @@ fn tooltips_name_the_action_in_german() {
         let want = match label {
             "Vereinigen" | "Abziehen" | "Schneiden" => format!("{label} …"),
             "Extrudieren …" => format!("{label} (E)"),
+            "Bohrung …" => format!("{label} (H)"),
             "Verrunden …" => format!("{label} (F)"),
             other => other.to_string(),
         };
@@ -850,13 +855,13 @@ fn every_button_is_reachable_at_narrow_widths() {
     let last = |c: &egui::Context| {
         shell_panels::bottom_buttons(c)
             .into_iter()
-            .find(|(l, _)| l == "Fase …")
+            .find(|(l, _)| l == "Schale …")
             .unwrap()
             .1
     };
     assert!(
         !bottom.contains_rect(last(&c)),
-        "800: Fase zunächst verdeckt"
+        "800: Schale zunächst verdeckt"
     );
     let at = bottom.center();
     run(&c, &mut app, size, vec![moved(at)], false);
@@ -880,7 +885,7 @@ fn every_button_is_reachable_at_narrow_widths() {
     }
     assert!(
         bottom.contains_rect(last(&c)),
-        "800: Fase nach dem Rollen {:?}",
+        "800: Schale nach dem Rollen {:?}",
         last(&c)
     );
 }

@@ -304,6 +304,7 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
                 crate::revolve_build::check_options(o)?;
             }
         }
+        FeatureKind::Hole(h) => h.check()?,
         FeatureKind::Sketch(_)
         | FeatureKind::Boolean { .. }
         | FeatureKind::RemoveBody { .. }
@@ -537,6 +538,7 @@ fn compute_unchecked(
                 ..Computed::default()
             })
         }
+        FeatureKind::Hole(h) => crate::hole_bodies::compute(doc, kernel, id, h, visible),
         FeatureKind::Boolean { target, tool, op } => {
             let a = visible_body(doc, visible, *target)?;
             let b = visible_body(doc, visible, *tool)?;

@@ -69,9 +69,8 @@ fn every_grey_reason_has_de_and_en() {
 }
 
 #[test]
-fn later_commands_are_grey_with_reason() {
-    let a = Action::Hole;
-    let why = availability(&ws(), a).expect_err("grau");
+fn move_without_a_body_is_grey_with_reason() {
+    let why = availability(&ws(), Action::MoveCopy).expect_err("grau");
     assert!(!why.is_empty() && !why.starts_with("catalog-"), "{why}");
     // In der Skizze ist „Verschieben/Kopieren“ die eigene Skizzenaktion.
     assert_eq!(
@@ -81,31 +80,27 @@ fn later_commands_are_grey_with_reason() {
     assert_eq!(entry(Action::MoveCopy).unwrap().areas, &[Area::Model]);
 }
 
-/// Befehle, deren Wirkung erst später kommt (Bohrung, Verschieben/Kopieren), sind
-/// grau mit „noch nicht“ und tun nichts. „Anfangsknoten und Umgrenzung“ ist seit Task 13 frei
-/// (`select_seed`), „In Fenster suchen“ seit Task 14 (`find_in`, ohne Auswahl grau mit eigenem
-/// Grund).
+/// Ein grauer Befehl tut nichts: „Verschieben/Kopieren“ ohne Körper. „Anfangsknoten und Umgrenzung“
+/// ist frei (`select_seed`), die Suchen sind ohne Auswahl grau mit eigenem Grund (`find_in`).
 #[test]
-fn later_actions_are_grey_and_do_nothing() {
+fn grey_actions_do_nothing() {
     assert_eq!(availability(&ws(), Action::SelectSeedBoundary), Ok(()));
-    let a = Action::Hole;
-    assert_eq!(
-        availability(&ws(), a),
-        Err(planora_i18n::t("catalog-not-yet")),
-        "{a:?}"
-    );
     let (mut w, _) = sketch_ws();
+    let a = Action::MoveCopy;
+    assert_eq!(availability(&w, a), Err(planora_i18n::t("move-no-body")));
     let before = w.active_tab().state.document.features().len();
     commands::run_action_from(&mut w, a, Origin::Menu);
-    assert_eq!(w.active_tab().state.document.features().len(), before);
+    let state = &w.active_tab().state;
+    assert_eq!(state.document.features().len(), before);
+    assert!(state.move_dialog.is_none());
     for a in [
         Action::FindInBrowser,
         Action::FindInWindow,
         Action::FindInTimeline,
     ] {
-        assert_ne!(
+        assert_eq!(
             availability(&ws(), a),
-            Err(planora_i18n::t("catalog-not-yet")),
+            Err(planora_i18n::t("find-nothing-selected")),
             "{a:?}"
         );
     }

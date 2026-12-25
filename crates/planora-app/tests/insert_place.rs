@@ -13,6 +13,7 @@ use planora_app::command_catalog::availability;
 use planora_app::commands::{self, Origin};
 use planora_app::create_dialog::CreateDialog;
 use planora_app::face_edit_step::FaceStep;
+use planora_app::hole_state::HoleSpec;
 use planora_app::keymap::Action;
 use planora_app::state::{AppState, SketchRequest};
 use planora_app::workspace::{DocTab, Workspace};
@@ -393,7 +394,27 @@ fn deleting_one_copy_lands_at_the_end() {
 #[test]
 fn direct_inserts_land_at_the_end() {
     type Way = fn(&mut Doc);
-    let ways: [(&str, Way); 9] = [
+    let ways: [(&str, Way); 10] = [
+        ("Bohrung", |d| {
+            let plane = PlaneBase::Face(top_of(d.rig.st(), d.d).faces.remove(0));
+            let feature = HoleFeature {
+                placement: HolePlacement::AtPoint {
+                    plane,
+                    point: HolePoint::Free(DVec2::ZERO),
+                    edges: vec![],
+                },
+                shape: HoleShape::Simple,
+                tap: HoleTap::None,
+                diameter: 4.0,
+                tip_angle: None,
+                extent: HoleExtent::Distance(3.0),
+                flip: false,
+                participants: Participants::Auto,
+            };
+            let formulas = Formulas::new();
+            let spec = HoleSpec { feature, formulas };
+            d.rig.st().create_hole(spec).unwrap();
+        }),
         ("Netz", |d| {
             d.rig.st().import_mesh("", tetra(), 1.0).unwrap();
         }),
@@ -459,6 +480,7 @@ fn every_inserting_window_ends_the_edit() {
         Action::ReplaceFace,
         Action::ExtrudeSketch,
         Action::RevolveSketch,
+        Action::Hole,
         Action::MoveCopy,
         Action::Align,
         Action::Scale,
@@ -761,6 +783,7 @@ fn inserting_commands_wait_for_a_plugin_edit() {
         Action::ReplaceFace,
         Action::ExtrudeSketch,
         Action::RevolveSketch,
+        Action::Hole,
         Action::MoveCopy,
         Action::Align,
         Action::Scale,

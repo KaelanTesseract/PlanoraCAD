@@ -42,9 +42,12 @@ pub const DEFAULT_WALL: f64 = 1.0;
 /// Einheit einer Formel im Feld `key` (Konuswinkel: Winkel, sonst Länge).
 pub(crate) fn unit_of(key: FieldKey) -> ParamUnit {
     match key {
-        FieldKey::Verjuengung | FieldKey::Verjuengung2 | FieldKey::Winkel | FieldKey::Winkel2 => {
-            ParamUnit::Angle
-        }
+        FieldKey::Verjuengung
+        | FieldKey::Verjuengung2
+        | FieldKey::Winkel
+        | FieldKey::Winkel2
+        | FieldKey::SenkWinkel
+        | FieldKey::SpitzenWinkel => ParamUnit::Angle,
         _ => ParamUnit::Length,
     }
 }
@@ -59,6 +62,14 @@ pub(crate) fn label_of(key: FieldKey) -> String {
             tr!("extrude-offset")
         }
         FieldKey::Wandstaerke => tr!("extrude-wall-thickness"),
+        FieldKey::Tiefe => tr!("feature-field-depth"),
+        FieldKey::Durchmesser => tr!("hole-field-diameter"),
+        FieldKey::SenkDurchmesser => tr!("hole-field-sink-diameter"),
+        FieldKey::SenkTiefe => tr!("hole-field-sink-depth"),
+        FieldKey::SenkWinkel => tr!("hole-field-sink-angle"),
+        FieldKey::SpitzenWinkel => tr!("hole-field-tip-angle"),
+        FieldKey::GewindeLaenge => tr!("hole-field-thread-length"),
+        FieldKey::GewindeVersatz => tr!("hole-field-thread-offset"),
         FieldKey::InnereDicke => tr!("shell-field-inside"),
         FieldKey::AeussereDicke => tr!("shell-field-outside"),
         FieldKey::Radius => tr!("blend-field-radius"),
@@ -100,6 +111,15 @@ impl Num {
 
     /// Wert und Formel wie getippt; sonst die Meldung „Abstand: …“.
     pub(crate) fn read(&self, scope: &ParamScope) -> Result<(f64, Option<String>), Msg> {
+        self.read_as(&label_of(self.key), scope)
+    }
+
+    /// Wie [`Num::read`]; die Meldung nennt das Feld `label`.
+    pub(crate) fn read_as(
+        &self,
+        label: &str,
+        scope: &ParamScope,
+    ) -> Result<(f64, Option<String>), Msg> {
         resolve_kept(
             &self.text,
             unit_of(self.key),
@@ -107,7 +127,7 @@ impl Num {
             self.value,
             self.formula.as_deref(),
         )
-        .map_err(|e| Msg::Raw(tr!("field-error", label = label_of(self.key), error = e)))
+        .map_err(|e| Msg::Raw(tr!("field-error", label = label, error = e)))
     }
 }
 
@@ -1392,6 +1412,9 @@ impl ExtrudeForm {
         state.extrude_grip = None;
         // Auch die Winkelgriffe des Fensters „Drehen“ (gemeinsamer Aufräumpfad).
         state.revolve_grip = None;
+        // Ebenso Griffe und Punktwahl des Fensters „Bohrung“.
+        state.hole_grip = None;
+        state.hole_pick = None;
         state.extrude_preview = None;
         if state.extrude_view_pick {
             state.plane_pick = None;

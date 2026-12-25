@@ -2,6 +2,7 @@ use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::ExtrudeForm;
 use crate::face_edit_step;
 use crate::formula_field::{FormulaField, names_hint, resolve_kept, value_field_text};
+use crate::hole_dialog::HoleForm;
 use crate::offset_face_dialog::OffsetFaceForm;
 use crate::replace_face_dialog::ReplaceFaceForm;
 use crate::revolve_dialog::RevolveForm;
@@ -20,13 +21,14 @@ pub const DEFAULT_SKETCH_HEIGHT: f64 = 10.0;
 
 /// Feste Namen aller Erzeugen-Fenster (für das Aufräumen der eingegebenen Texte); sie hängen
 /// nicht von der Sprache ab, damit ein Wechsel der Sprache bei offenem Fenster nichts verliert.
-const KEYS: [&str; 10] = [
+const KEYS: [&str; 11] = [
     "box",
     "cylinder",
     "sphere",
     "cone",
     "extrude",
     "revolve",
+    "hole",
     "shell",
     "offset_face",
     "replace_face",
@@ -90,6 +92,8 @@ pub enum CreateDialog {
     },
     /// Fenster „Drehen“ wie Fusion (TP 5b, [`crate::revolve_dialog`]).
     Revolve(Box<RevolveForm>),
+    /// Fenster „Bohrung“ wie Fusion (TP 11, [`crate::hole_dialog`]).
+    Hole(Box<HoleForm>),
     /// Das Fenster „Schale“ (TP 13).
     Shell(Box<ShellForm>),
     /// Das Fenster „Fläche versetzen“ (TP 13 Etappe 2).
@@ -204,6 +208,11 @@ impl CreateDialog {
         CreateDialog::Revolve(Box::new(RevolveForm::new_create(state, sketch, picked)))
     }
 
+    /// Fenster „Bohrung“ mit den zuletzt benutzten Werten; die Lage ist noch zu wählen.
+    pub fn hole(state: &AppState) -> Self {
+        CreateDialog::Hole(Box::new(HoleForm::new_create(state)))
+    }
+
     /// Skizze und Profilwahl eines Dialogs aus einer Skizze; `None` bei den Grundkörpern.
     pub fn profile_choice(&self) -> Option<(FeatureId, &[usize])> {
         match self {
@@ -225,6 +234,7 @@ impl CreateDialog {
             self,
             CreateDialog::Extrude(_)
                 | CreateDialog::Revolve(_)
+                | CreateDialog::Hole(_)
                 | CreateDialog::Shell(_)
                 | CreateDialog::OffsetFace(_)
                 | CreateDialog::ReplaceFace(_)
@@ -240,6 +250,7 @@ impl CreateDialog {
             CreateDialog::Cone { .. } => tr!("create-cone-title"),
             CreateDialog::ExtrudeSketch { .. } | CreateDialog::Extrude(_) => tr!("extrude-title"),
             CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_) => tr!("revolve-title"),
+            CreateDialog::Hole(f) => f.title(),
             CreateDialog::Shell(f) => f.title(),
             CreateDialog::OffsetFace(f) => face_edit_step::title(f.as_ref()),
             CreateDialog::ReplaceFace(f) => face_edit_step::title(f.as_ref()),
@@ -256,10 +267,11 @@ impl CreateDialog {
             CreateDialog::Cone { .. } => KEYS[3],
             CreateDialog::ExtrudeSketch { .. } | CreateDialog::Extrude(_) => KEYS[4],
             CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_) => KEYS[5],
-            CreateDialog::Shell(_) => KEYS[6],
-            CreateDialog::OffsetFace(_) => KEYS[7],
-            CreateDialog::ReplaceFace(_) => KEYS[8],
-            CreateDialog::PressPull => KEYS[9],
+            CreateDialog::Hole(_) => KEYS[6],
+            CreateDialog::Shell(_) => KEYS[7],
+            CreateDialog::OffsetFace(_) => KEYS[8],
+            CreateDialog::ReplaceFace(_) => KEYS[9],
+            CreateDialog::PressPull => KEYS[10],
         }
     }
 
@@ -288,6 +300,7 @@ impl CreateDialog {
             CreateDialog::Extrude(f) => f.legacy_fields(),
             CreateDialog::RevolveSketch { .. }
             | CreateDialog::Revolve(_)
+            | CreateDialog::Hole(_)
             | CreateDialog::Shell(_)
             | CreateDialog::OffsetFace(_)
             | CreateDialog::ReplaceFace(_)
@@ -371,6 +384,9 @@ impl CreateDialog {
         if let CreateDialog::Revolve(f) = self {
             return f.show(ctx, state);
         }
+        if let CreateDialog::Hole(f) = self {
+            return f.show(ctx, state);
+        }
         if let CreateDialog::Shell(f) = self {
             return f.show(ctx, state);
         }
@@ -413,6 +429,7 @@ impl CreateDialog {
                     | CreateDialog::Extrude(_)
                     | CreateDialog::RevolveSketch { .. }
                     | CreateDialog::Revolve(_)
+                    | CreateDialog::Hole(_)
                     | CreateDialog::Shell(_)
                     | CreateDialog::OffsetFace(_)
                     | CreateDialog::ReplaceFace(_)
@@ -522,6 +539,9 @@ impl CreateDialog {
             }
             return form.run(state);
         }
+        if let CreateDialog::Hole(f) = self {
+            return f.clone().run(state);
+        }
         state.message = None;
         let scope = state.document.param_scope();
         let mut values = Vec::new();
@@ -556,6 +576,7 @@ impl CreateDialog {
                 CreateDialog::ExtrudeSketch { .. }
                 | CreateDialog::Extrude(_)
                 | CreateDialog::Revolve(_)
+                | CreateDialog::Hole(_)
                 | CreateDialog::Shell(_)
                 | CreateDialog::OffsetFace(_)
                 | CreateDialog::ReplaceFace(_)
@@ -615,6 +636,7 @@ mod tests {
                 profiles: vec![0],
                 axis: None,
             },
+            CreateDialog::hole(&AppState::new()),
             CreateDialog::Shell(Box::new(ShellForm::new_create(&mut AppState::new()))),
             CreateDialog::OffsetFace(Box::new(OffsetFaceForm::new_create(&mut AppState::new()))),
             CreateDialog::ReplaceFace(Box::new(ReplaceFaceForm::new_create(&mut AppState::new()))),

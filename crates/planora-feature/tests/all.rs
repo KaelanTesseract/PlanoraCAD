@@ -34,6 +34,8 @@ mod body_scale;
 mod canvas;
 #[path = "chain.rs"]
 mod chain;
+#[path = "clearance.rs"]
+mod clearance;
 #[path = "clipboard.rs"]
 mod clipboard;
 #[path = "compute.rs"]
@@ -92,6 +94,20 @@ mod formulas_ops;
 mod formulas_sketch;
 #[path = "georef.rs"]
 mod georef;
+#[path = "hole.rs"]
+mod hole;
+#[path = "hole_bodies.rs"]
+mod hole_bodies;
+#[path = "hole_formulas.rs"]
+mod hole_formulas;
+#[path = "hole_profile.rs"]
+mod hole_profile;
+#[path = "hole_refs.rs"]
+mod hole_refs;
+#[path = "hole_shell.rs"]
+mod hole_shell;
+#[path = "hole_target.rs"]
+mod hole_target;
 #[path = "include_3d.rs"]
 mod include_3d;
 #[path = "isocurve_model.rs"]
@@ -200,6 +216,8 @@ mod step_bodies;
 mod surface_project;
 #[path = "text_refs.rs"]
 mod text_refs;
+#[path = "thread_library.rs"]
+mod thread_library;
 #[path = "timeline.rs"]
 mod timeline;
 #[path = "timeline_groups.rs"]

@@ -219,6 +219,13 @@ fn every_hand_drawn_icon_draws_with_the_theme_width() {
             widths(|p, r| icons::paint_source(p, r, icons::IconSource::Extrude(e), color)),
         ));
     }
+    // TP 11: die Symbole der Auswahllisten von „Bohrung“.
+    for h in icons::HoleIcon::ALL {
+        all.push((
+            format!("{h:?}"),
+            widths(|p, r| icons::paint_source(p, r, icons::IconSource::Hole(h), color)),
+        ));
+    }
     // Skizzen 6: die Konstruktionsebene und die fünf Befehle des Menüs „Konstruieren“.
     for cmd in planora_app::plane_dialog::PlaneCommand::ALL {
         all.push((
@@ -250,6 +257,7 @@ fn every_hand_drawn_icon_draws_with_the_theme_width() {
         icons::FeatureIcon::Sketch,
         icons::FeatureIcon::Move,
         icons::FeatureIcon::Scale,
+        icons::FeatureIcon::Hole,
         icons::FeatureIcon::Blend,
         icons::FeatureIcon::Chamfer,
         icons::FeatureIcon::Shell,
@@ -391,7 +399,8 @@ fn every_sketch_tool_and_action_has_an_icon_source() {
             | IconSource::Axis
             | IconSource::PointMethod(_)
             | IconSource::Ucs
-            | IconSource::Extrude(_) => {}
+            | IconSource::Extrude(_)
+            | IconSource::Hole(_) => {}
         }
     }
     // Kegel: wie im Feature-Baum gezeichnet

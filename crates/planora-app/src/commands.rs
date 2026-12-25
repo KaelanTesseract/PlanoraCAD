@@ -241,7 +241,8 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         | Action::ObjectVisibilityConstructionAxes
         | Action::ObjectVisibilityConstructionPoints
         | Action::ObjectVisibilitySketches
-        | Action::ObjectVisibilityUcs => {
+        | Action::ObjectVisibilityUcs
+        | Action::ObjectVisibilityCosmeticThreads => {
             if let Some(cmd) = a.view_command() {
                 cmd.run(&mut ws.active_tab_mut().state);
             }
@@ -290,6 +291,11 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 app::do_create(ws, CreateKind::Revolution);
                 track(ws, a);
             }
+        },
+        // Gemerkt wird sie, sobald ihr Fenster offen ist (`app::dialog_for_request`).
+        Action::Hole => match app::create_blocked(ws, CreateKind::Hole) {
+            Some(why) => hint(&mut ws.active_tab_mut().state, &why),
+            None => app::do_create(ws, CreateKind::Hole),
         },
         Action::CreateSketch => {
             // Die Taste gilt überall außer in der Zeichnung (dort gibt es den Befehl nicht, wie in
@@ -410,9 +416,6 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         }
         Action::ImportMesh => timed("Import mesh", || app::open_import(ws)),
         Action::ImportStep => timed("Import STEP", || app::open_step_import(ws)),
-        // Wirkung kommt mit späteren Aufgaben bzw. Teilprojekten (`command_catalog::availability`
-        // meldet „noch nicht“); bis dahin tun sie nichts.
-        Action::Hole => {}
         // Fenster „Verschieben/Kopieren“ (TP 9); geht es nicht, steht der Grund als Hinweis da.
         Action::MoveCopy => match crate::command_catalog::availability(ws, a) {
             Ok(()) => {
@@ -1084,6 +1087,7 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
             tab.dialog,
             Some(CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_))
         ),
+        Action::Hole => matches!(tab.dialog, Some(CreateDialog::Hole(_))),
         Action::Fillet | Action::Chamfer => tab.blend_dialog.is_some(),
         Action::Shell => matches!(tab.dialog, Some(CreateDialog::Shell(_))),
         // Je nach Auswahl eines dieser Fenster ([`crate::press_pull`]).
@@ -1187,6 +1191,7 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
     match a {
         Action::ExtrudeSketch => matches!(kind, FeatureKind::Extrude { .. }),
         Action::RevolveSketch => matches!(kind, FeatureKind::Revolve { .. }),
+        Action::Hole => matches!(kind, FeatureKind::Hole(_)),
         Action::Fillet | Action::Chamfer => matches!(kind, FeatureKind::Verrunden { .. }),
         Action::Shell => matches!(kind, FeatureKind::Shell(_)),
         Action::PressPull => matches!(

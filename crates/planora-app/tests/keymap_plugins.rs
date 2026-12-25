@@ -1063,3 +1063,23 @@ fn emptied_command_drops_rejected_raw() {
     assert!(km.plugin_bindings(CMD_A).is_empty());
     assert_eq!(km.to_overrides(), out);
 }
+
+/// Abgenommene Vorgaben stehen vor den entfallenen Vorschlägen: Viele Vorschläge verdrängen sie
+/// nicht aus der gekürzten Liste.
+#[test]
+fn many_taken_suggestions_do_not_hide_a_lent_default() {
+    let (mut km, _) = Keymap::from_overrides(&overrides(&[(CMD_A, &["F6"])]));
+    let taken = km.bindings(Action::Undo)[0];
+    let names: Vec<String> = (0..30)
+        .map(|i| format!("firma.viele.befehl{i:02}"))
+        .collect();
+    let mut list = vec![(CMD_A.to_string(), None)];
+    list.extend(names.iter().map(|n| (n.clone(), Some(taken))));
+    km.set_plugin_commands(&list);
+    let notes = km.parked_notes();
+    assert_eq!(notes.len(), planora_app::keymap::MAX_NOTES + 1);
+    for a in [Action::CanvasFit, Action::ViewFit, Action::SketchFit] {
+        let name = format!("„{}“", a.label());
+        assert!(notes.iter().any(|n| n.contains(&name)), "{a:?} {notes:?}");
+    }
+}

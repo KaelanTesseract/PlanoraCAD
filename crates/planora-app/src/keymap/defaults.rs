@@ -133,6 +133,8 @@ action_table! {
         "action-object-visibility-construction-points", All, [];
     ObjectVisibilitySketches, "ansicht.objekte_skizzen", "action-object-visibility-sketches", All, [];
     ObjectVisibilityUcs, "ansicht.objekte_bks", "action-object-visibility-ucs", All, [];
+    ObjectVisibilityCosmeticThreads, "ansicht.objekte_gewinde",
+        "action-object-visibility-cosmetic-threads", All, [];
     /// Wie „Erzeugen → Skizze extrudieren …“; über die Taste nur mit einer gewählten Skizze,
     /// die ein geschlossenes Profil hat.
     ExtrudeSketch, "modell.extrudieren", "action-extrude-sketch", Model, [key(Key::E)];
@@ -205,8 +207,7 @@ action_table! {
     SelectThrough, "auswahl.durch_alles", "action-select-through", Model, [];
     // TP 8 E3 (Befehlskatalog): Befehle, die es bisher nur im Menü oder in der Leiste gab, und die
     // Befehle des Markierungsmenüs, der Befehlsbox und der Auswahlwerkzeuge. Ohne Vorgabetaste
-    // (außer S), belegbar. Was erst spätere Aufgaben bauen, meldet `command_catalog::availability`
-    // als „noch nicht“ und tut nichts.
+    // (außer S), belegbar.
     /// Fusion „Quader“ (Erzeugen).
     CreateBox, "modell.quader", "action-create-box", Model, [];
     /// Fusion „Zylinder“ (Erzeugen).
@@ -237,8 +238,8 @@ action_table! {
     ImportStep, "datei.step_importieren", "action-import-step", Model, [];
     /// Fusion „Drücken/Ziehen“ (TP 13).
     PressPull, "modell.druecken_ziehen", "action-press-pull", Model, [key(Key::Q)];
-    /// Fusion „Bohrung“; kommt mit einem späteren Teilprojekt.
-    Hole, "modell.bohrung", "action-hole", Model, [];
+    /// Fenster „Bohrung“ (wie „Erzeugen → Bohrung …“), in Fusion H.
+    Hole, "modell.bohrung", "action-hole", Model, [key(Key::H)];
     /// Fusion „Verschieben/Kopieren“ im Modell (M).
     /// In der Skizze gilt [`Action::SketchMoveCopy`].
     MoveCopy, "modell.verschieben", "action-move-copy", Model, [key(Key::M)];
@@ -661,6 +662,7 @@ impl Action {
             self,
             Action::ExtrudeSketch
                 | Action::RevolveSketch
+                | Action::Hole
                 | Action::Fillet
                 | Action::Chamfer
                 | Action::Shell

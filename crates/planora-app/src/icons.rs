@@ -671,6 +671,8 @@ pub enum FeatureIcon {
     Align,
     /// „Maßstab“ (TP 9), dasselbe Zeichen wie der Skizzenmaßstab.
     Scale,
+    /// Bohrung (TP 11).
+    Hole,
     Blend,
     Chamfer,
     /// Schale (TP 13): offener Kasten mit Wandstärke im Schnitt.
@@ -715,6 +717,7 @@ impl FeatureIcon {
             K::Cone { .. } => FeatureIcon::Body(BodyKind::Cone),
             K::Extrude { .. } => FeatureIcon::Body(BodyKind::Extrusion),
             K::Revolve { .. } => FeatureIcon::Body(BodyKind::Revolution),
+            K::Hole(_) => FeatureIcon::Hole,
             K::Boolean { .. } => FeatureIcon::Body(BodyKind::Combined),
             K::MoveBodies(m) if matches!(m.motion, planora_feature::Motion::Align { .. }) => {
                 FeatureIcon::Align
@@ -793,6 +796,7 @@ pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, colo
         FeatureIcon::Move => paint_move_icon(painter, rect, color),
         FeatureIcon::Align => paint_align_icon(painter, rect, color),
         FeatureIcon::Scale => paint_hand_icon(painter, rect, HandIcon::Scale, color),
+        FeatureIcon::Hole => paint_hole_icon(painter, rect, HoleIcon::Simple, color),
         FeatureIcon::Blend => paint_blend_icon(painter, rect, color),
         FeatureIcon::Chamfer => paint_chamfer_icon(painter, rect, color),
         FeatureIcon::Shell => paint_shell_icon(painter, rect, color),
@@ -2406,6 +2410,8 @@ pub enum IconSource {
     Ucs,
     /// Eintrag einer Auswahlliste des Fensters „Extrudieren“ (TP 5a, Handtest D4).
     Extrude(ExtrudeIcon),
+    /// Eintrag einer Auswahlliste des Fensters „Bohrung“ (TP 11).
+    Hole(HoleIcon),
 }
 
 /// Symbol zu einer Körperart (Menü „Erzeugen“, Feature-Baum): wo Phosphor ein passendes Symbol
@@ -2537,6 +2543,7 @@ pub fn paint_source(painter: &Painter, rect: Rect, source: IconSource, color: Co
         IconSource::PointMethod(cmd) => paint_point_method_icon(painter, rect, cmd, color),
         IconSource::Ucs => paint_ucs_icon(painter, rect, UcsLook::Command, color),
         IconSource::Extrude(e) => paint_extrude_icon(painter, rect, e, color),
+        IconSource::Hole(h) => paint_hole_icon(painter, rect, h, color),
     }
 }
 
@@ -2701,6 +2708,126 @@ pub fn paint_extrude_icon(painter: &Painter, rect: Rect, icon: ExtrudeIcon, colo
             rect_at(p(x0, -0.9), p(x1, 0.9));
             dashed(p(0.0, -1.1), p(0.0, 1.1));
         }
+    }
+}
+
+/// Symbole der Auswahllisten des Fensters „Bohrung“ (TP 11), eigene Zeichnungen: die Bohrung im
+/// Schnitt unter der Körperoberfläche, das Gewinde von oben (Kreis mit Dreiviertelbogen wie in
+/// der technischen Zeichnung).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HoleIcon {
+    /// Platzierung: ein Punkt auf einer Fläche.
+    AtPoint,
+    /// Platzierung: mehrere Punkte.
+    FromSketch,
+    Simple,
+    Counterbore,
+    Countersink,
+    /// Gewindetyp „Einfach“: der Kreis der Bohrung.
+    Plain,
+    /// Durchgang: Bohrung mit Luft um den Schaft.
+    Clearance,
+    Tapped,
+    Tapered,
+    TipFlat,
+    TipAngle,
+}
+
+impl HoleIcon {
+    /// Alle Symbole (für Tests).
+    pub const ALL: [HoleIcon; 11] = [
+        HoleIcon::AtPoint,
+        HoleIcon::FromSketch,
+        HoleIcon::Simple,
+        HoleIcon::Counterbore,
+        HoleIcon::Countersink,
+        HoleIcon::Plain,
+        HoleIcon::Clearance,
+        HoleIcon::Tapped,
+        HoleIcon::Tapered,
+        HoleIcon::TipFlat,
+        HoleIcon::TipAngle,
+    ];
+}
+
+/// Zeichnet ein [`HoleIcon`] in `rect`.
+pub fn paint_hole_icon(painter: &Painter, rect: Rect, icon: HoleIcon, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.42;
+    let p = |(x, y): (f32, f32)| c + vec2(x * r, y * r);
+    let path = |pts: &[(f32, f32)]| {
+        painter.add(egui::Shape::line(
+            pts.iter().copied().map(p).collect(),
+            stroke,
+        ));
+    };
+    let dot = |at: (f32, f32)| {
+        painter.circle_filled(p(at), STROKE_WIDTH * 1.3, color);
+    };
+    // Schnitt: links die Kontur, rechts gespiegelt, von der Oberfläche bis zur Achse.
+    let section = |half: &[(f32, f32)]| {
+        let right = half.iter().rev().map(|&(x, y)| (-x, y));
+        path(&half.iter().copied().chain(right).collect::<Vec<_>>());
+    };
+    let plane = [
+        (-1.0, 0.7),
+        (-0.5, -0.6),
+        (1.0, -0.6),
+        (0.5, 0.7),
+        (-1.0, 0.7),
+    ];
+    match icon {
+        HoleIcon::AtPoint => {
+            path(&plane);
+            dot((0.0, 0.05));
+        }
+        HoleIcon::FromSketch => {
+            path(&plane);
+            dot((-0.4, 0.3));
+            dot((0.0, -0.25));
+            dot((0.35, 0.3));
+        }
+        HoleIcon::Simple => section(&[(-1.0, -0.8), (-0.4, -0.8), (-0.4, 0.5), (0.0, 0.85)]),
+        HoleIcon::Counterbore => section(&[
+            (-1.0, -0.8),
+            (-0.7, -0.8),
+            (-0.7, -0.2),
+            (-0.3, -0.2),
+            (-0.3, 0.6),
+            (0.0, 0.85),
+        ]),
+        HoleIcon::Countersink => section(&[
+            (-1.0, -0.8),
+            (-0.8, -0.8),
+            (-0.3, -0.2),
+            (-0.3, 0.6),
+            (0.0, 0.85),
+        ]),
+        HoleIcon::Plain => {
+            painter.circle_stroke(c, 0.7 * r, stroke);
+        }
+        HoleIcon::Clearance => {
+            painter.circle_stroke(c, 0.9 * r, stroke);
+            painter.circle_stroke(c, 0.5 * r, stroke);
+        }
+        HoleIcon::Tapped => {
+            painter.circle_stroke(c, 0.55 * r, stroke);
+            let arc: Vec<(f32, f32)> = (0..=18)
+                .map(|i| {
+                    let a = (i as f32 * 15.0).to_radians();
+                    (0.95 * a.cos(), 0.95 * a.sin())
+                })
+                .collect();
+            path(&arc);
+        }
+        HoleIcon::Tapered => {
+            section(&[(-1.0, -0.8), (-0.7, -0.8), (-0.35, 0.8), (0.0, 0.8)]);
+            path(&[(-0.62, -0.4), (0.62, -0.4)]);
+            path(&[(-0.52, 0.05), (0.52, 0.05)]);
+        }
+        HoleIcon::TipFlat => section(&[(-0.5, -0.9), (-0.5, 0.6), (0.0, 0.6)]),
+        HoleIcon::TipAngle => section(&[(-0.5, -0.9), (-0.5, 0.3), (0.0, 0.8)]),
     }
 }
 

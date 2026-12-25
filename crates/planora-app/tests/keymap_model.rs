@@ -409,6 +409,7 @@ fn model_defaults_and_conflicts_with_all_actions() {
             Action::BooleanSubtract,
             Action::BooleanIntersect,
             Action::PressPull,
+            Action::Hole,
             // TP 9: „Verschieben/Kopieren“, „Ausrichten“ und „Maßstab“.
             Action::MoveCopy,
             Action::Align,
@@ -442,9 +443,9 @@ fn model_defaults_and_conflicts_with_all_actions() {
 #[test]
 fn fusion_keys_without_a_function_are_not_bound() {
     let km = Keymap::defaults();
-    // H Bohrung, Q Drücken/Ziehen, Strg+B Alles neu berechnen, Strg+X: gibt es (noch) nicht.
-    // M Verschieben, Strg+C und Strg+V für Körper gibt es seit TP 9, A Erscheinungsbild seit
-    // Task 5, 1/2/3 Auswahlwerkzeuge seit TP 8.
+    // Strg+B Alles neu berechnen, Strg+X: gibt es (noch) nicht. M Verschieben, Strg+C und Strg+V für
+    // Körper gibt es seit TP 9, H Bohrung seit TP 11, Q Drücken/Ziehen seit TP 13, A
+    // Erscheinungsbild seit Task 5, 1/2/3 Auswahlwerkzeuge seit TP 8.
     assert_eq!(
         km.action_for_key(Area::Model, &chord(Key::A, false, false, false)),
         Some(Action::Appearance)
@@ -454,6 +455,7 @@ fn fusion_keys_without_a_function_are_not_bound() {
         (Key::Num1, Action::SelectWindow),
         (Key::Num2, Action::SelectFreehand),
         (Key::Num3, Action::SelectPaint),
+        (Key::H, Action::Hole),
     ] {
         assert_eq!(
             km.action_for_key(Area::Model, &chord(k, false, false, false)),
@@ -461,7 +463,6 @@ fn fusion_keys_without_a_function_are_not_bound() {
         );
     }
     for c in [
-        chord(Key::H, false, false, false),
         chord(Key::B, true, false, false),
         chord(Key::X, true, false, false),
     ] {

@@ -14,6 +14,9 @@
 //! Kurven, Vorschauen und Profilflächen als egui-Formen in `show_overlay` (Basis auf dem Stand
 //! 00b494ad); danach liegen dort nur noch Punkte, Zeichen, Maße und Marken. 5 Läufe zu je 30
 //! Bildern, je Lauf der Median; berichtet wird der Median der 5 Läufe.
+//!
+//! (d) (TP 11) einzelne Punkte: das Raster aus (a) mit einem Punkt und mit 2000 Punkten dazu, je das
+//! erste Bild nach einer Änderung (Zwischenspeicher leer) und ein Bild danach.
 
 use planora_app::sketch_view;
 use planora_app::state::AppState;
@@ -208,4 +211,42 @@ fn open_sketch_draw_timing() {
         "(c) 2000 Kurven, geöffnete Skizze: Median {:.3} ms je Bild",
         median(medians).as_secs_f64() * 1e3
     );
+}
+
+#[test]
+#[ignore = "Zeitmessung, nur im Release-Build von Hand"]
+fn lone_points_timing() {
+    let mut strokes = Vec::new();
+    for points in [0, 1, 2000] {
+        let mut s = state(1, 2000);
+        let id = s.document.features().last().unwrap().id;
+        s.open_sketch(id).unwrap();
+        let sk = s.session_sketch_mut().unwrap().1;
+        for i in 0..points {
+            let (x, y) = (f64::from(i % 50), f64::from(i / 50));
+            sk.add_point(x + 0.3, y + 0.7).unwrap();
+        }
+        s.close_sketch();
+        s.camera_mut().set_viewport(SCREEN.width(), SCREEN.height());
+        let view = stroke_view(s.camera(), SCREEN, PPP);
+        let mut draw = |s: &AppState| {
+            strokes.clear();
+            let t = Instant::now();
+            sketch_view::finished_sketch_strokes(s, &view, &mut strokes);
+            black_box(strokes.len());
+            t.elapsed()
+        };
+        let first = (0..15)
+            .map(|_| {
+                s.finished_cache.retain(|_| false);
+                draw(&s)
+            })
+            .collect();
+        let later = (0..30).map(|_| draw(&s)).collect();
+        println!(
+            "(d) 2000 Kurven, {points} Punkte: erstes Bild {:.3} ms, danach {:.3} ms",
+            median(first).as_secs_f64() * 1e3,
+            median(later).as_secs_f64() * 1e3
+        );
+    }
 }

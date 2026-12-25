@@ -1169,6 +1169,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             | crate::plane_grip::input(ui, rect, state, grip_hover)
             | crate::extrude_grip::input(ui, rect, state, grip_hover)
             | crate::revolve_grip::input(ui, rect, state, grip_hover)
+            | crate::hole_grip::input(ui, rect, state, grip_hover)
             | crate::select_boundary::input(ui, rect, state, grip_hover)
             | crate::ucs_grip::input(ui, rect, state, grip_hover)
             | crate::move_triad::input(ui, rect, state, grip_hover)
@@ -1433,6 +1434,12 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     {
         // Fenster „Benutzerkoordinatensystem (BKS)“, Feld „Fangpunkt“ (TP 7 E3).
         crate::snap_pick::view_input(ui, &response, rect, state);
+    } else if !sketching
+        && state.plane_pick.is_some()
+        && state.hole_pick.as_ref().is_some_and(|p| p.active)
+    {
+        // Fenster „Bohrung“, Fläche und Punkt (TP 11).
+        crate::hole_pick::view_input(&response, rect, state);
     } else if !sketching && let Some(filter) = state.plane_pick.map(|p| p.filter) {
         // Fenster einer Konstruktionsebene (Skizzen 6): Ein Klick füllt dessen aktives
         // Auswahlfeld (mit dem Filter des Felds) statt zu wählen.
@@ -1530,6 +1537,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                         // Fusion); Strg zählt auch, wenn es nur beim Klick selbst gedrückt war.
                         Some(PlaneClick::View(h)) => {
                             let (ctrl, shift) = click_modifiers(ui);
+                            state.note_face_click(h, cursor, viewport);
                             state.apply_selection(&[h], SelectMode::from_modifiers(ctrl, shift));
                         }
                         // Ein Klick ins Leere hebt die Auswahl nur ohne Strg und Umschalt auf;
@@ -1577,11 +1585,12 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                         Some(PlaneClick::View(
                             h @ (Pick::Face(_) | Pick::Edge(_) | Pick::Vertex { .. }),
                         )) if !state.edge_picking => {
+                            let cursor = glam::Vec2::new(at.x - rect.left(), at.y - rect.top());
+                            let view = glam::Vec2::new(rect.width(), rect.height());
+                            state.note_face_click(h, cursor, view);
                             crate::marking_menu::list::select_under_pointer(state, Some(h));
                             // Fläche unter dem Rechtsklick („Erscheinungsbild der Fläche
                             // entfernen“).
-                            let cursor = glam::Vec2::new(at.x - rect.left(), at.y - rect.top());
-                            let view = glam::Vec2::new(rect.width(), rect.height());
                             state.body_pick_face = state
                                 .pick_face_under(cursor, view)
                                 .map(|f| (f.body, f.face));
@@ -1912,6 +1921,8 @@ fn paint_pane(
     sketch_view::section_contour_strokes(state, &view, &mut strokes);
     // Isokurven und Krümmungskämme (10h) laufen als Weltstriche über den Shader-Weg.
     sketch_view::finished_sketch_strokes(state, &view, &mut strokes);
+    // Kosmetische Gewinde der Bohrungen (TP 11).
+    crate::thread_strokes::thread_strokes(state, &view, &mut strokes);
     sketch_view::open_sketch_strokes(state, &cam, &view, &mut strokes);
     // Messlinien des Fensters „Messen“ (10a), zuletzt, damit sie über den Skizzen liegen.
     if let Some(v) = &state.measure_view {
@@ -2051,6 +2062,8 @@ fn paint_pane(
         crate::extrude_grip::paint(painter, rect, state);
         // Winkelgriffe des Fensters „Drehen“.
         crate::revolve_grip::paint(painter, rect, state);
+        // Griffe des Fensters „Bohrung“ (Tiefe, Durchmesser).
+        crate::hole_grip::paint(painter, rect, state);
         // Maßgriffe des Fensters „Nach Begrenzung auswählen“.
         crate::select_boundary::paint(painter, rect, state);
         // Versatzpfeile und Winkelbögen des Fensters „Benutzerkoordinatensystem (BKS)“.

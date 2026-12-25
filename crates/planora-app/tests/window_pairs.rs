@@ -226,6 +226,27 @@ fn setup() -> (Rig, Parts) {
     });
     let replace = s.document.add_feature("Fläche ersetzen 1", replace);
     let replace = replace.unwrap();
+    // Am Rand von B: Seine Mitte brauchen die anderen Tests.
+    let top = top_of(s, b).faces.remove(0);
+    let hole = FeatureKind::Hole(Box::new(HoleFeature {
+        placement: HolePlacement::AtPoint {
+            plane: PlaneBase::Face(top),
+            point: HolePoint::Free(DVec2::new(3.0, 3.0)),
+            edges: vec![],
+        },
+        shape: HoleShape::Simple,
+        tap: HoleTap::None,
+        diameter: 2.0,
+        tip_angle: None,
+        extent: HoleExtent::Distance(4.0),
+        flip: false,
+        participants: Participants::Auto,
+    }));
+    let hole = s.document.add_feature("Bohrung 1", hole).unwrap();
+    let b = BodyRef {
+        feature: hole,
+        index: 0,
+    };
     for f in s.document.features() {
         assert_eq!(f.status, FeatureStatus::Ok, "{}", f.name);
     }
@@ -250,6 +271,7 @@ fn setup() -> (Rig, Parts) {
         ("Verrunden", Way::PressPull(PressPullTarget::Fillet)),
         ("Anlegen", Way::New(Action::ExtrudeSketch)),
         ("Anlegen", Way::New(Action::RevolveSketch)),
+        ("Anlegen", Way::New(Action::Hole)),
         ("Anlegen", Way::Request(SketchRequest::Extrude(sketch))),
         ("Anlegen", Way::Request(SketchRequest::Revolve(sketch))),
         ("Verschieben", Way::Edit(mv)),
@@ -260,6 +282,7 @@ fn setup() -> (Rig, Parts) {
         ("Bearbeiten", Way::Edit(replace)),
         ("Bearbeiten", Way::Edit(extrude)),
         ("Bearbeiten", Way::Edit(revolve)),
+        ("Bearbeiten", Way::Edit(hole)),
         ("Konstruktion", Way::Edit(plane)),
         ("BKS", Way::Edit(ucs)),
     ];
@@ -373,6 +396,7 @@ fn a_new_window_starts_at_the_end_of_the_timeline() {
             Action::PressPull,
             Action::ExtrudeSketch,
             Action::RevolveSketch,
+            Action::Hole,
             Action::MoveCopy,
             Action::Align,
             Action::Scale,

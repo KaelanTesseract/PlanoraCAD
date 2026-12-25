@@ -102,6 +102,7 @@ pub(crate) fn inserts_step(a: Action) -> bool {
         A::CreateSketch
             | A::ExtrudeSketch
             | A::RevolveSketch
+            | A::Hole
             | A::CreateBox
             | A::CreateCylinder
             | A::CreateSphere
@@ -148,8 +149,6 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
         return Err(why);
     }
     match a {
-        // Wirkung kommt mit späteren Aufgaben oder Teilprojekten.
-        Action::Hole => Err(tr!("catalog-not-yet")),
         // Verschieben/Kopieren (TP 9): braucht einen Körper, der kein Netz-Körper ist; gewählt
         // sein muss er noch nicht.
         Action::MoveCopy => {
@@ -289,14 +288,14 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
                 Ok(())
             }
         }
-        Action::ExtrudeSketch | Action::RevolveSketch => {
+        Action::ExtrudeSketch | Action::RevolveSketch | Action::Hole => {
             if read_only {
                 return old();
             }
-            let kind = if a == Action::ExtrudeSketch {
-                CreateKind::Extrusion
-            } else {
-                CreateKind::Revolution
+            let kind = match a {
+                Action::ExtrudeSketch => CreateKind::Extrusion,
+                Action::RevolveSketch => CreateKind::Revolution,
+                _ => CreateKind::Hole,
             };
             crate::app::create_blocked(ws, kind).map_or(Ok(()), Err)
         }
@@ -485,7 +484,7 @@ fn icon_of(a: Action) -> Option<IconSource> {
         A::BodyCopy | A::BodyPaste => font(Icon::File),
         A::RemoveBody => font(Icon::Close),
         A::PressPull => font(Icon::Extrude),
-        A::Hole => font(Icon::Cylinder),
+        A::Hole => Some(IconSource::Feature(FeatureIcon::Hole)),
         A::ToggleVisibility | A::Isolate | A::Unisolate | A::ShowAll => font(Icon::Visible),
         A::ToggleSelectable => font(Icon::Lock),
         // Stift auf Blatt (Phosphor `note-pencil`): Bearbeiten.
