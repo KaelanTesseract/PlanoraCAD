@@ -164,6 +164,8 @@ mod spindle_torus;
 mod split;
 #[path = "split_body.rs"]
 mod split_body;
+#[path = "split_faces.rs"]
+mod split_faces;
 #[path = "surface_ops.rs"]
 mod surface_ops;
 #[path = "surfsurf.rs"]

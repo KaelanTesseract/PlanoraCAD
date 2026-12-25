@@ -4,7 +4,7 @@
 
 use super::error::FaceOpError;
 use crate::boolean::face_box as bbox;
-use crate::boolean::{Containment, face_geom, face_probe_point, point_in_face};
+use crate::boolean::{Containment, FaceGeom, Seg, face_geom, face_probe_point, point_in_face};
 use crate::geometry::Surface;
 use crate::ids::Id;
 use crate::primitives::make_torus;
@@ -369,6 +369,30 @@ impl<'a> Cutter<'a> {
 }
 
 impl Filled<'_> {
+    /// Liegt das Stück ganz in der gewählten Werkzeugfläche (ohne Verlängerung)?
+    pub(super) fn covers(&self, s: &Seg, tol: &Tolerance) -> bool {
+        let Some((solid, face)) = self.within else {
+            return true;
+        };
+        let tool = face_geom(solid, face);
+        (0..=8).all(|i| point_in_face(&tool, s.at(f64::from(i) / 8.0), tol) != Containment::Outside)
+    }
+
+    /// Die trennenden Flächen; `extended` nimmt die Verlängerungen dazu.
+    pub(super) fn cutting_faces(&self, extended: bool) -> Vec<FaceGeom> {
+        let wanted = |f: &Face| {
+            f.tag
+                .as_ref()
+                .is_some_and(|t| extended || t.role != EXTENSION)
+        };
+        self.solid
+            .faces
+            .iter()
+            .filter(|(_, f)| wanted(f))
+            .map(|(id, _)| face_geom(&self.solid, id))
+            .collect()
+    }
+
     /// Liegen alle Schnittflächen des Stücks im Werkzeug, wie es gezeichnet ist?
     pub(super) fn reaches(&self, piece: &Solid, tol: &Tolerance) -> bool {
         piece.faces.iter().all(|(id, f)| {
