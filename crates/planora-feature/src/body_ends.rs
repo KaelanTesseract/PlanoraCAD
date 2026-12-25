@@ -6,7 +6,13 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::face_refs::for_each_face_ref;
-use crate::model::{BodyRef, Document, Feature, FeatureId, FeatureKind, FeatureStatus};
+use crate::model::{
+    BodyRef, CopySource, Document, Feature, FeatureId, FeatureKind, FeatureStatus, VertexRef,
+};
+use crate::planes::AxisRef;
+use crate::refs::FaceRef;
+use crate::spun_profile::{SpunAxis, SpunSelection};
+use crate::surface_project::{CurveSource, FaceTarget, IntersectTarget};
 use crate::timeline::{produces_body, weak_before};
 use planora_kernel::Solid;
 
@@ -217,19 +223,24 @@ impl Document {
         steps.into_iter().filter(|id| !only_own(id)).collect()
     }
 
-    /// Nimmt die Kopierschritte aus `steps`, von denen `kind` nur Flächen nennt, und liefert die
-    /// Kopien mit diesen Flächen.
+    /// Nimmt die Schritte mit mehreren Körpern aus `steps`, bei denen feststeht, welche davon
+    /// `kind` meint, und liefert diese Körper. Flächen und Kanten führen zu einer Kopie, ein
+    /// Drehprofil nennt seine Körper selbst.
     fn take_copies(&self, kind: &FeatureKind, steps: &mut Vec<FeatureId>) -> Vec<BodyRef> {
         let copies = |id: FeatureId| match self.feature(id).map(|f| &f.kind) {
             Some(FeatureKind::CopyBodies(c)) => c.items.len(),
             _ => 0,
         };
-        if steps.iter().all(|id| copies(*id) == 0) {
+        let by_place = |id: &FeatureId| {
+            self.feature(*id)
+                .is_some_and(|f| bodies_by_place(&f.kind).is_some())
+        };
+        if !steps.iter().any(by_place) {
             return Vec::new();
         }
         let mut found = Vec::new();
         let mut lost = HashSet::new();
-        for_each_face_ref(&mut kind.clone(), &mut |r| {
+        let mut take = |r: &FaceRef| {
             let (tag, feature) = (r.tag(), FeatureId(r.origin));
             let mut all = (0..copies(feature)).map(|index| BodyRef { feature, index });
             let here = |s: &Solid| s.faces.iter().any(|(_, f)| f.tag.as_ref() == Some(&tag));
@@ -239,7 +250,15 @@ impl Document {
                     lost.insert(feature);
                 }
             }
-        });
+        };
+        for_each_face_ref(&mut kind.clone(), &mut |r| take(r));
+        let mut bodies = Vec::new();
+        if let FeatureKind::Sketch(s) = kind {
+            for c in &s.copies {
+                bodies.extend(curve_refs(&c.source, &mut take));
+            }
+        }
+        found.extend(bodies);
         found.retain(|b| !lost.contains(&b.feature));
         steps.retain(|id| !found.iter().any(|b| b.feature == *id));
         found
@@ -332,12 +351,13 @@ impl Document {
                     // nennen sie den Kopierschritt mit allen seinen Körpern.
                     let mut steps = kind.dependencies();
                     steps.retain(|d| !by_body(d));
-                    // Eine Skizze oder Ebene auf einer Kopie braucht nur diese Kopie.
+                    steps.extend(weak_before(kind, idx, &pos));
+                    // Eine Skizze oder Ebene auf einer Kopie braucht nur diese Kopie, auch für
+                    // ihre Projektionen.
                     if !produces_body(kind) {
                         bodies.extend(self.take_copies(kind, &mut steps));
                     }
                     whole.extend(self.placement_steps(kind, steps, &used));
-                    whole.extend(weak_before(kind, idx, &pos));
                     bodies.extend(used);
                     continue;
                 }
@@ -367,4 +387,47 @@ impl Document {
             index: if by_body { r.index } else { 0 },
         }
     }
+}
+
+/// Flächenbezüge der abgeleiteten Kurven, die [`for_each_face_ref`] nicht aufzählt („Auf Fläche
+/// projizieren“, Schnittkurve, Drehprofil): Ruft `f` für jeden auf und liefert die Körper, die der
+/// Bezug ganz nennt.
+fn curve_refs(source: &CopySource, f: &mut dyn FnMut(&FaceRef)) -> Vec<BodyRef> {
+    let (mut curves, mut bodies): (&[CurveSource], _) = (&[], Vec::new());
+    match source {
+        CopySource::OnSurface(p) => {
+            curves = &p.sources;
+            for t in &p.faces {
+                if let FaceTarget::Face(r) = t {
+                    f(r);
+                }
+            }
+        }
+        CopySource::Intersection(p) => {
+            curves = &p.curves;
+            for t in &p.targets {
+                if let IntersectTarget::Face(r) = t {
+                    f(r);
+                }
+            }
+        }
+        CopySource::SpunProfile(p) => {
+            match &p.selection {
+                SpunSelection::Bodies(list) => bodies.clone_from(list),
+                SpunSelection::Elements(items) => curves = items,
+            }
+            if let SpunAxis::Ref(AxisRef::Edge(e)) = &p.axis {
+                f(&e.a);
+                f(&e.b);
+            }
+        }
+        _ => {}
+    }
+    for c in curves {
+        if let CurveSource::Edge(e) | CurveSource::Vertex(VertexRef { edge: e, .. }) = c {
+            f(&e.a);
+            f(&e.b);
+        }
+    }
+    bodies
 }

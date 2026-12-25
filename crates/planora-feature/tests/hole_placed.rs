@@ -584,6 +584,79 @@ fn a_sketch_on_a_copy_leads_to_its_own_body() {
     }
 }
 
+/// Projektionen in der Skizze auf der Kopie: Eine vom eigenen Körper zieht den anderen Körper des
+/// Kopierschritts nicht herein, eine von einem fremden Körper zählt weiter.
+#[test]
+fn projections_in_a_sketch_on_a_copy_count_by_body() {
+    use surface_project::{CurveSource, FaceTarget, ProjectType, SurfaceProjection};
+    type Source = fn(&Document, BodyRef) -> CopySource;
+    let kinds: [(&str, Source); 3] = [
+        ("Kante", |d, r| CopySource::Edge(top_edge(d, r, DVec3::X))),
+        ("Auf Fläche projizieren", |d, r| {
+            CopySource::OnSurface(SurfaceProjection {
+                sources: vec![CurveSource::Edge(top_edge(d, r, DVec3::X))],
+                faces: vec![FaceTarget::Face(face(d, r, "Deckel"))],
+                kind: ProjectType::ClosestPoint,
+            })
+        }),
+        ("Drehprofil", |_, r| {
+            CopySource::SpunProfile(SpunSpec {
+                selection: SpunSelection::Bodies(vec![r]),
+                axis: SpunAxis::Ref(planes::AxisRef::Standard(planes::StdAxis::X)),
+                tolerance: 0.01,
+                flip: false,
+            })
+        }),
+    ];
+    for (what, source) in kinds {
+        for from in ["eigener", "verschoben", "andere Kopie", "fremder"] {
+            let mut d = Document::new();
+            let a = block(&mut d, DVec3::ZERO);
+            let b = block(&mut d, v(200.0, 0.0, 0.0));
+            let e = block(&mut d, v(400.0, 0.0, 0.0));
+            let c = d.add_body_copy("Kopie", &[a, b]).unwrap();
+            let mut mine = body(c, 1);
+            let mut steps = vec![c];
+            if from == "verschoben" {
+                let kind = FeatureKind::MoveBodies(BodyMove {
+                    bodies: vec![body(c, 0), mine],
+                    motion: by(v(0.0, 100.0, 0.0)),
+                });
+                mine = body(add(&mut d, "Verschieben", kind), 1);
+                steps.push(mine.feature);
+            }
+            let mut sketch = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+            let at = sketch.add_point(30.0, 30.0).unwrap();
+            let to = sketch.add_point(40.0, 30.0).unwrap();
+            let line = sketch.add_line(at, to).unwrap();
+            let (of, mut own) = match from {
+                "eigener" | "verschoben" => (mine, vec![b.feature]),
+                "andere Kopie" => (body(c, 0), vec![a.feature, b.feature]),
+                _ => (e, vec![b.feature, e.feature]),
+            };
+            let kind = FeatureKind::Sketch(SketchFeature {
+                sketch,
+                plane: SketchPlane::OnFace(face(&d, mine, "Deckel")),
+                copies: vec![EdgeCopy::new(line, source(&d, of))],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            });
+            // Ob die Projektion rechnet, ist hier gleich: Es geht um ihre Bezüge.
+            let sk = d.add_feature("Skizze", kind).unwrap();
+            let point = HolePoint::Free(DVec2::ZERO);
+            let mut h = spec(&d, mine, point, HoleExtent::Distance(10.0));
+            h.placement = HolePlacement::FromSketch(vec![(sk, at)]);
+            h.participants = Participants::Fixed(vec![mine]);
+            let hole = d.add_feature("Bohrung", FeatureKind::Hole(Box::new(h)));
+            let last = body(hole.unwrap(), 0);
+            own.extend(steps);
+            own.extend([sk, last.feature]);
+            assert_eq!(d.body_chain(last), own, "{what}, {from}");
+            assert_eq!(d.body_origin_chain(last), own, "{what}, {from}");
+        }
+    }
+}
+
 /// Der Name einer Bohrungsfläche ist an der Kopie derselbe.
 #[test]
 fn a_copied_face_keeps_the_name_of_the_hole() {
