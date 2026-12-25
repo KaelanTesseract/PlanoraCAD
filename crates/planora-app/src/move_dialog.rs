@@ -795,8 +795,8 @@ impl MoveDialog {
     }
 
     /// Wie [`MoveDialog::take_click`]; `at` ist die getroffene Stelle einer Fläche. Der Klick auf
-    /// den ersten Körper oder die erste Fläche setzt die Triade dorthin, Z ist die Normale (O5). Die anderen Typen
-    /// haben keine Triade: Dort bleiben die Zahlen stehen.
+    /// den ersten Körper oder die erste Fläche setzt die Triade dorthin, Z ist die Normale (O5). Die
+    /// anderen Typen haben keine Triade: Dort bleiben die Zahlen stehen.
     fn take_click_at(&mut self, state: &AppState, click: PlaneClick, at: Option<DVec3>) {
         let first =
             self.kind == MoveType::Free && self.active == MoveSlot::Bodies && self.nothing_chosen();

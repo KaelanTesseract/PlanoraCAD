@@ -26,8 +26,8 @@ pub(super) struct Editing {
 }
 
 impl MoveDialog {
-    /// Fenster „Bearbeiten“ für den Schritt „Verschieben“ `id` (Körper, alt oder neu, oder Flächen); `None` für andere
-    /// Schritte, auch „Ausrichten“. Die Ansicht muss den Stand direkt vor dem Schritt zeigen
+    /// Fenster „Bearbeiten“ für den Schritt „Verschieben“ `id` (Körper, alt oder neu, oder Flächen);
+    /// `None` für andere Schritte, auch „Ausrichten“. Die Ansicht muss den Stand direkt vor dem Schritt zeigen
     /// ([`AppState::begin_edit_marker`]). Bei der freien Verschiebung stehen die Felder auf 0,
     /// Neues kommt zur gespeicherten Lage dazu (O11).
     pub fn edit(state: &AppState, id: FeatureId) -> Option<MoveDialog> {

@@ -506,6 +506,7 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
             }
             (_, kind) => match kind {
                 FeatureKind::MoveBodies(m) => m.motion.label(),
+                FeatureKind::MoveFaces(s) => s.motion.label(),
                 FeatureKind::ScaleBodies(_) => tr!("feature-label-scale"),
                 FeatureKind::Move { .. } | FeatureKind::MeshBody { .. } => tr!("undo-move"),
                 FeatureKind::Sketch(_) => tr!("undo-sketch-edit"),

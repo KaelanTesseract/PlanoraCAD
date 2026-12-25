@@ -314,6 +314,27 @@ fn edit_reopens_the_step() {
     assert_eq!(undo_len(&mut rig), steps + 1);
 }
 
+/// Enter, bevor die Vorschau fertig ist: Das Unmögliche kommt auch dann nicht ins Dokument.
+#[test]
+fn edit_refuses_an_impossible_move_at_once() {
+    let (mut rig, _, id) = edit_rig();
+    let steps = undo_len(&mut rig);
+    let mut d = rig.st().move_dialog.take().unwrap();
+    d.set_text(rig.st(), Z, "-25");
+    assert!(d.ok(rig.st()).is_err());
+    assert!(d.error().is_some());
+    rig.st().move_dialog = Some(d);
+    rig.settle();
+    assert_eq!(undo_len(&mut rig), steps);
+    // Danach geht es mit einem möglichen Wert weiter.
+    rig.set(Z, "8");
+    wait_ready(&mut rig);
+    rig.press(Key::Enter);
+    assert!(rig.st().move_dialog.is_none());
+    assert_eq!(rig.step().0, id);
+    assert!((top_of(&mut rig, 0) - 28.0).abs() < 1e-9);
+}
+
 /// „OK“ ohne Änderung schließt nur das Fenster.
 #[test]
 fn edit_without_a_change_is_no_step() {

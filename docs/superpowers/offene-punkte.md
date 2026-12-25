@@ -5401,6 +5401,7 @@ Stand: 2026-12-25. Plan: `plans/2026-12-25-tp13-flaechen-verschieben.md`, Messwe
 
 ### Hinweise
 - **Dateiformat 50:** 49 ist für die Gewinde aus TP 11 frei gehalten (`RESERVED_FORMAT` in `convert.rs`); kommt TP 11 dazu, entfällt die Konstante.
+- **Drücken/Ziehen nach „Flächen verschieben“:** Wurde nur eine Rundung verschoben und der Deckel wanderte mit, ändert Q am Deckel weiter die Höhe der Extrusion. Nur wenn die Bewegung einen Punkt am Deckel selbst als Bezug hat, wäre ein neuer Versatz richtig; das erkennt das Programm nicht.
 - **Klicks bei offener Vorschau** treffen den Körper dort, wo er vor dem Schritt war, wie bei „Fläche versetzen“. Das gilt auch für „Drehpunkt festlegen“.
 
 ## TP 13 Etappe 2 – Flächen versetzen, ersetzen, Drücken/Ziehen (Zweig `feature/tp13-direkt`)
@@ -5414,7 +5415,7 @@ Stand: 2026-12-24. Plan: `plans/2026-12-24-tp13-etappe2-flaechen.md`, Messwerte:
 - Kegeldeckel genau bis zur Spitze (N16 +10): Kegel mit Spitze; Fusion meldet einen Fehler, baut die Form bei +12 aber selbst.
 
 ### Lücken gegen Fusion
-- **„Flächen verschieben“:** erledigt am 25.12.2026, siehe der nächste Abschnitt.
+- **„Flächen verschieben“:** erledigt am 25.12.2026, siehe den Abschnitt „TP 13 – Flächen verschieben“ darüber.
 - **Freiform** irgendwo am Körper wird abgelehnt, wie bei der Schale.
 - **Rundung oder Fase um eine gekippte Bohrung:** Meldung; die Fläche wäre weder Torus noch Kegel.
 - **Fenster „Drücken/Ziehen“ ohne Auswahl:** Ein Klick in eine Profilfläche wählt das Profil (seit dem Handtest vom 24.12.2026). Über einer Körperfläche gilt das nur für Profile, die auf ihr liegen und noch keinen Schritt haben, weil fertige Skizzen hier sichtbar bleiben (Fusion blendet sie aus). Das Profil unter dem Zeiger wird noch nicht hervorgehoben.
