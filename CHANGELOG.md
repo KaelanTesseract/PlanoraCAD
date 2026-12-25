@@ -29,6 +29,9 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 ### Geändert
 
 - „Verschieben/Kopieren“ ist im Markierungsmenü jetzt auch im Modell frei.
+- Fenster öffnen in der Mitte und bleiben dann stehen: Wird ihr Inhalt größer, wachsen sie nach unten und rechts. Vorher rutschten die Knöpfe unter dem Zeiger weg.
+- „Kopieren“ und „Einfügen“ im Menü „Bearbeiten“ gelten jetzt auch für Körper, nicht nur für Skizzen.
+- Körper behalten im Baum ihren Platz, auch wenn du sie verschiebst, verbindest oder anders änderst.
 - „In Browser suchen“ und „In Fenster suchen“ finden jetzt auch Körper aus Schritten, die mehrere Körper haben. Die Suche an einem Schritt zeigt immer dessen eigene Körper in ihrem letzten Stand, nicht mehr einen anderen Körper, der davon abhängt.
 - Die Taste H startet im Modell „Bohrung“. Hattest du H schon selbst belegt, bleibt deine Belegung.
 - In den Einstellungen stehen Hinweise auf Tasten, die ein Plug-in dem Programm abnimmt, jetzt vor den Hinweisen auf bloße Vorschläge. Bei vielen Plug-ins gehen sie nicht mehr in der gekürzten Liste unter.

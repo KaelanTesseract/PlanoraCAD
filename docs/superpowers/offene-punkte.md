@@ -5300,6 +5300,7 @@ Stand: 2026-12-23. Spec: `specs/2026-12-23-tp13-direkt-aendern-design.md`, Plan:
 - **Kopien von Kopien:** Die Rolle einer Flächenmarke in einem Maßbezug ist auf 64 Zeichen begrenzt (`MAX_ROLE_CHARS`, `dimensions.rs:36`); jede Kopie verlängert sie. Bei sehr tiefen Ketten passt ein Maß in der Zeichnung nicht mehr. Grund: Schutz vor überlangen Einträgen in der Datei; im Alltag nicht zu erwarten.
 - **Netz-Körper** werden von „Verschieben/Kopieren“, Strg+C/Strg+V und „Entfernen“ nicht unterstützt. Grund: Sie haben eine eigene Lage am Schritt (Eigenschaftenfenster) und keine exakten Flächen.
 - **Menü:** „Verschieben/Kopieren“ und „Entfernen“ stehen im Menü „Bearbeiten“, in Fusion unter „Ändern“. Grund: PlanoraCAD hat im Modell kein Menü „Ändern“; „Abrunden“ und „Fase“ stehen auch dort.
+- **Körper ausschneiden fehlt:** „Kopieren“ und „Einfügen“ im Menü „Bearbeiten“ wirken im Modell auf Körper wie Strg+C und Strg+V; „Ausschneiden“ ist ohne offene Skizze grau. Körper ausschneiden kommt mit den Komponenten (TP 17).
 - **„Suchen“ an einem Schritt** nimmt immer das Ende seiner eigenen Körper, nicht mehr teils einen abhängigen Körper. Grund: eindeutiges Ziel auch bei Schritten mit mehreren Körpern.
 
 ### Bearbeiten (Task 8)
@@ -5357,7 +5358,7 @@ In Fusion nicht gemessen, eigene Festlegungen; Prüfpunkte Handtest:
 
 ### Zusammen mit der Schale (Merge mit TP 13, 2026-12-24)
 - **Schale, „Fläche versetzen“ und „Fläche ersetzen“ an elliptischen Flächen** lehnt das Programm mit dem Namen der Fläche ab, auch wenn nur ein Nachbar am Körper elliptisch ist: Die versetzte Fläche ist keine elliptische mehr, gleichmäßig dick ginge es nur genähert (wie bei Freiformflächen).
-- **Dateiformat:** Schale 44, versetzte und ersetzte Flächen 45, die Schritte aus TP 9 46. Es gilt die höchste Nummer, die das Dokument braucht.
+- **Dateiformat:** Schale 44, versetzte und ersetzte Flächen 45, die Bohrung 46, die Schritte aus TP 9 47. Es gilt die höchste Nummer, die das Dokument braucht.
 - **Kette eines Körpers:** Eine Schale mit mehreren Körpern zählt je Körper, wie „Verschieben“. Bei einem abgetrennten Stück steht nicht fest, von welchem Körper es stammt; „In Zeitachse suchen“ wählt dann die Schritte aller Körper der Schale.
 - **Menü „Bearbeiten“ in niedrigen Fenstern:** Bei etwa 600 Punkten Höhe passen nicht alle Einträge ins Bild; das Menü rollt dann mit dem Mausrad und folgt den Pfeiltasten.
 - **„Automatisch“ nach „Maßstab“:** Die Zahl der Extrusion oder Rundung passt nicht mehr zum Weg der Fläche; „Drücken/Ziehen“ legt deshalb einen neuen Versatz an. An verschobenen und ausgerichteten Körpern ändert es weiter den Ursprung (Ausnahme: nächster Punkt), an einer Kopie entsteht ein neuer Versatz. In Fusion nicht gemessen.
@@ -5378,7 +5379,8 @@ Bekannte Grenzen, älter als TP 9 (dieselben Körper scheitern ohne die neuen Sc
 
 ## TP 9 zusammen mit TP 11 – Bohrung an bewegten, kopierten und skalierten Körpern (2026-12-25)
 
-- **Kosmetische Gewinde gehen mit dem Körper (eigene Entscheidung):** Verschieben, Ausrichten und Maßstab bilden die Linie genauso ab wie den Körper; bei „Nicht einheitlich“ wird sie also oval und ihre Steigung gestreckt. Eine Kopie hat ihr eigenes Gewinde, ein entfernter Körper keines. Bezeichnung und Maße im Schritt „Bohrung“ bleiben unverändert: Ein auf das Doppelte skaliertes M10 heißt dort weiter M10. Auch die Vorschau der drei Fenster nimmt die Linie mit. In Fusion nicht gemessen.
+- **Kosmetische Gewinde gehen mit dem Körper (eigene Entscheidung):** Verschieben, Ausrichten und Maßstab bilden die Linie genauso ab wie den Körper; bei „Nicht einheitlich“ wird sie also oval und ihre Steigung gestreckt. Eine Kopie hat ihr eigenes Gewinde, ein entfernter Körper keines. Bezeichnung und Maße im Schritt „Bohrung“ bleiben unverändert: Ein auf das Doppelte skaliertes M10 heißt dort weiter M10. Auch die Vorschau der drei Fenster nimmt die Linie mit. Der kleine Abstand der Linie zur Wand (0,02 mm) bleibt beim Skalieren gleich. In Fusion nicht gemessen.
+- **Drücken/Ziehen an einem ausgerichteten Körper (Bezüge, die nur halb mitwandern):** Hängt die Bewegung an der gezogenen Fläche, ändert Q nicht die Zahl der Extrusion, sondern legt einen neuen Versatz an, damit die Fläche unter der Hand wandert. Erkannt werden Bezüge direkt am Körper (Fläche, Kante, Ende einer Kante, Fangpunkt darauf). Nicht erkannt werden die Mitte einer Kante, die auf der gezogenen Fläche endet (sie wandert nur um die Hälfte mit), und ein Punkt, eine Achse oder ein Benutzerkoordinatensystem, die als eigener Schritt an der Fläche hängen. Dann ändert Q die Zahl der Extrusion, und der Körper verschiebt sich dabei mit seinem Bezug. Das Ergebnis ist gültig und mit Strg+Z zurückzunehmen.
 - **„Bis“ an einer ovalen Fläche:** Geht nicht; die Meldung nennt die Fläche. In einen ovalen Körper bohren geht, auch durch die ovale Seite hinaus („Alle“). Fusion-Verhalten nicht gemessen.
 - **Reihenfolge in der Zeitleiste:** Die Bohrung liest auch die Körper ihrer Platzierung, ihrer Bezugskanten und ihres Ziels. Ein Schritt, der einen davon verbraucht, lässt sich nicht davor ziehen (wie bei „Fläche ersetzen“).
 - **Drücken/Ziehen an der Wand einer Bohrung:** legt wie bisher einen neuen Versatz an und ändert nicht den Durchmesser der Bohrung (Stand aus TP 11, hier nicht geändert).
