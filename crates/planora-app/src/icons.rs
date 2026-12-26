@@ -685,6 +685,8 @@ pub enum FeatureIcon {
     ReplaceFaces,
     /// Körper teilen (TP 13 E3): ein Körper in zwei Stücken mit der Trennlinie dazwischen.
     SplitBody,
+    /// Verjüngung (TP 13 E4): ein Körper, dessen Wände sich nach oben neigen.
+    Taper,
     /// Fläche teilen (TP 13 E3): eine Fläche mit einer Linie darin.
     SplitFace,
     /// Silhouette geteilt (TP 13 E3): ein runder Körper mit seiner Umrisslinie.
@@ -741,6 +743,7 @@ impl FeatureIcon {
             K::Combine(_) => FeatureIcon::Body(BodyKind::Combined),
             K::SplitBody(_) => FeatureIcon::SplitBody,
             K::SplitFace(_) => FeatureIcon::SplitFace,
+            K::Taper(_) => FeatureIcon::Taper,
             K::SilhouetteSplit(_) => FeatureIcon::SilhouetteSplit,
             K::MeshBody { .. } => FeatureIcon::Body(BodyKind::Mesh),
             K::StepBody { .. } => FeatureIcon::Body(BodyKind::Step),
@@ -809,6 +812,14 @@ pub fn split_body_entry() -> (String, IconSource) {
     )
 }
 
+/// Eintrag „Verjüngung“ für das Menü.
+pub fn taper_entry() -> (String, IconSource) {
+    (
+        planora_i18n::tr!("menu-taper"),
+        IconSource::Feature(FeatureIcon::Taper),
+    )
+}
+
 /// Eintrag „Fläche teilen“ für das Menü.
 pub fn split_face_entry() -> (String, IconSource) {
     (
@@ -866,6 +877,7 @@ pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, colo
         FeatureIcon::ReplaceFaces => paint_replace_faces_icon(painter, rect, color),
         FeatureIcon::SplitBody => paint_split_body_icon(painter, rect, color),
         FeatureIcon::SplitFace => paint_split_face_icon(painter, rect, color),
+        FeatureIcon::Taper => paint_taper_icon(painter, rect, color),
         FeatureIcon::SilhouetteSplit => paint_silhouette_icon(painter, rect, color),
         FeatureIcon::Plane => paint_plane_icon(painter, rect, None, color),
         FeatureIcon::Axis => paint_axis_icon(painter, rect, color),
@@ -1375,6 +1387,20 @@ fn paint_split_face_icon(painter: &Painter, rect: Rect, color: Color32) {
     let line = [(0.25, -0.6), (0.3, -0.2), (-0.3, 0.2), (-0.25, 0.6)];
     let pts = line.map(|(x, y)| c + vec2(x * r, y * r)).to_vec();
     painter.add(egui::Shape::line(pts, stroke));
+}
+
+/// Zeichnet „Verjüngung“: ein Trapez und gestrichelt die senkrechten Wände davor.
+fn paint_taper_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.38;
+    let at = |(x, y): (f32, f32)| c + vec2(x * r, y * r);
+    let pts = [(-0.45, -0.8), (0.45, -0.8), (0.95, 0.8), (-0.95, 0.8)].map(at);
+    painter.add(egui::Shape::closed_line(pts.to_vec(), stroke));
+    for x in [-0.95, 0.95] {
+        let wall = [at((x, 0.4)), at((x, -0.8))];
+        painter.extend(egui::Shape::dashed_line(&wall, stroke, r * 0.25, r * 0.25));
+    }
 }
 
 /// Zeichnet „Silhouette geteilt“: ein runder Körper mit seiner Umrisslinie als flacher Ellipse.

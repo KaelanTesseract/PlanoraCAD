@@ -4,7 +4,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ## 0.0.2-dev.10
 
-**Wichtig vor dem Update:** Diese Version liest und schreibt die Dateiformate bis 50, die Version 0.0.2-dev.9 nur die Formate bis 43. Ein Dokument mit einer Schale (Format 44), mit „Fläche versetzen“ oder „Fläche ersetzen“ (Format 45), mit einer Bohrung (Format 46), mit Körpern, die du mit den neuen Befehlen verschoben, ausgerichtet, skaliert, kopiert oder entfernt hast (Format 47), mit einem neuen Schritt „Kombinieren“, „Körper teilen“, „Fläche teilen“ oder „Silhouette geteilt“ (Format 48), mit einem Schritt „Gewinde“ oder eigenen Gewinden (Format 49) oder mit verschobenen Flächen (Format 50) lässt sich in 0.0.2-dev.9 nicht mehr öffnen. Alle anderen Dateien bleiben unverändert im alten Format. Sichere wichtige Projekte vor dem Update.
+**Wichtig vor dem Update:** Diese Version liest und schreibt die Dateiformate bis 51, die Version 0.0.2-dev.9 nur die Formate bis 43. Ein Dokument mit einer Schale (Format 44), mit „Fläche versetzen“ oder „Fläche ersetzen“ (Format 45), mit einer Bohrung (Format 46), mit Körpern, die du mit den neuen Befehlen verschoben, ausgerichtet, skaliert, kopiert oder entfernt hast (Format 47), mit einem neuen Schritt „Kombinieren“, „Körper teilen“, „Fläche teilen“ oder „Silhouette geteilt“ (Format 48), mit einem Schritt „Gewinde“ oder eigenen Gewinden (Format 49), mit verschobenen Flächen (Format 50) oder mit „Verjüngung“ (Format 51) lässt sich in 0.0.2-dev.9 nicht mehr öffnen. Alle anderen Dateien bleiben unverändert im alten Format. Sichere wichtige Projekte vor dem Update.
 
 **Plattformen:** Windows (64 Bit) mit Installer und Updates aus dem Programm. Ubuntu wird auch unterstützt: Dort baust du das Programm selbst und holst neue Versionen von Hand, Updates aus dem Programm gibt es dort nicht.
 
@@ -30,6 +30,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Ein Verschieben lässt sich später ändern: Doppelklick auf den Schritt in der Zeitleiste öffnet das Fenster mit seinen Werten, auch bei Dokumenten aus älteren Versionen. Körper, Typ und Werte sind änderbar; spätere Schritte wie Rundungen bleiben an ihrem Körper.
 - Körper teilen: Körper mit Ebenen, Flächen, Skizzenkurven oder anderen Körpern in Stücke zerlegen.
 - Fläche teilen: neue Kanten auf Flächen ziehen, ohne die Form zu ändern, auch als Projektion einer Skizzenkurve.
+- „Verjüngung“ wie in Fusion: Wände schräg stellen, zum Beispiel damit ein Gussteil aus der Form geht. Du wählst eine Ebene als Zugrichtung, dann die Flächen und den Winkel, als Zahl oder mit dem Drehpfeil. Auf Wunsch kippen die Wände an einer Trennfuge, nach einer oder nach beiden Seiten.
 - Silhouette geteilt: einen Körper an seinem Umriss teilen, gesehen aus einer Richtung deiner Wahl.
 
 ### Geändert

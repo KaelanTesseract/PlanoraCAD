@@ -1457,6 +1457,7 @@ impl ExtrudeForm {
         state.revolve_grip = None;
         // Ebenso Griffe und Punktwahl des Fensters „Bohrung“.
         state.hole_grip = None;
+        state.taper_grip = None;
         state.hole_pick = None;
         crate::pull_pick::publish_step(state, false);
         state.extrude_preview = None;

@@ -223,7 +223,7 @@ fn face_cells(
         .filter(|(s, touching)| probe.matters(s, *touching))
         .map(|(s, _)| s)
         .collect();
-    let segs = without_loose_ends(segs, face, tol);
+    let segs = without_loose_ends(segs, tol);
     let mut out = Vec::new();
     for region in split_face(face, &segs, tol)? {
         budget::check()?;
@@ -430,6 +430,22 @@ fn conic_points(a: &Seg, b: &Seg, tol: &Tolerance) -> Option<Vec<DVec3>> {
                 radius: rb,
             },
         ) => Some(circle_circle((fa, *ra), (fb, *rb), tol)),
+        (
+            Curve::Line { .. },
+            Curve::Ellipse {
+                frame,
+                major,
+                minor,
+            },
+        ) => Some(line_ellipse(a, frame, *major, *minor)),
+        (
+            Curve::Ellipse {
+                frame,
+                major,
+                minor,
+            },
+            Curve::Line { .. },
+        ) => Some(line_ellipse(b, frame, *major, *minor)),
         _ => None,
     }
 }
@@ -473,6 +489,25 @@ fn conic_meets_plane(c: &Curve, f: &Frame, tol: &Tolerance) -> Option<Vec<DVec3>
     )
 }
 
+/// Schnittpunkte einer Geraden mit einer Ellipse in derselben Ebene, gerechnet am Einheitskreis.
+/// Wo die Gerade nur berührt, ist es ein Punkt, auch wenn sie um Rundungsfehler danebenliegt.
+fn line_ellipse(l: &Seg, f: &Frame, major: f64, minor: f64) -> Vec<DVec3> {
+    let flat = |v: DVec3| DVec2::new(v.dot(f.x) / major, v.dot(f.y) / minor);
+    let (p, dir) = (l.start(), l.tangent_at(0.0));
+    let (q, d) = (flat(p - f.origin), flat(dir));
+    let len = d.length();
+    let foot = -q.dot(d) / (len * len);
+    let room = 1.0 - (q + d * foot).length_squared();
+    if room.abs() <= 1e-9 {
+        return vec![p + dir * foot];
+    }
+    if room < 0.0 {
+        return vec![];
+    }
+    let half = room.sqrt() / len;
+    vec![p + dir * (foot - half), p + dir * (foot + half)]
+}
+
 /// Schnittpunkte einer Geraden mit einem Kreis in derselben Ebene.
 fn line_circle(l: &Seg, f: &Frame, r: f64) -> Vec<DVec3> {
     let (p, d) = (l.start(), l.tangent_at(0.0));
@@ -503,14 +538,14 @@ fn same_piece(a: &Seg, b: &Seg, tol: &Tolerance) -> bool {
         && closest(a, b.at(0.5)).1 <= 4.0 * tol.linear
 }
 
-/// Entfernt Stücke mit einem freien Ende im Inneren der Fläche, bis keines mehr übrig ist.
-fn without_loose_ends(mut segs: Vec<Seg>, face: &FaceGeom, tol: &Tolerance) -> Vec<Seg> {
+/// Entfernt Stücke mit einem freien Ende, bis keines mehr übrig ist. Auch ein Ende am Rand des
+/// Trägers ist frei: Der Träger reicht überall über den Körper hinaus, eine Zelle an seinem Rand
+/// begrenzt ihn nie.
+fn without_loose_ends(mut segs: Vec<Seg>, tol: &Tolerance) -> Vec<Seg> {
     let near = 4.0 * tol.linear;
-    let on_rim = |p: DVec3| face.loops.iter().flatten().any(|s| closest(s, p).1 <= near);
     loop {
         let ends: Vec<DVec3> = segs.iter().flat_map(|s| [s.start(), s.end()]).collect();
-        let held =
-            |p: DVec3| ends.iter().filter(|q| q.distance(p) <= near).count() > 1 || on_rim(p);
+        let held = |p: DVec3| ends.iter().filter(|q| q.distance(p) <= near).count() > 1;
         let keep: Vec<bool> = segs
             .iter()
             .map(|s| held(s.start()) && held(s.end()))
@@ -560,7 +595,10 @@ impl Probe<'_> {
                 self.sides(foot)
             };
             let (left, right) = (at(1.0), at(-1.0));
-            left != right || (touching && left.0 != left.1)
+            let bounds = |side: (bool, bool)| side.0 != side.1;
+            // Zwei Zellen, die beide nicht zum Körper gehören, braucht niemand zu trennen, auch
+            // wenn die eine im Körper liegt und die andere draußen.
+            (left != right && (bounds(left) || bounds(right))) || (touching && bounds(left))
         })
     }
 

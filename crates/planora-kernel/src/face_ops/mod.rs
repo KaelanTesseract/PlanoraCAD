@@ -14,6 +14,7 @@ pub mod shell;
 pub mod skin;
 pub mod split_body;
 pub mod split_faces;
+pub mod taper;
 
 pub use arrange::{Carrier, arrange};
 pub use carrier::{offset_surface, tangent_faces};
@@ -25,3 +26,4 @@ pub use shell::{ShellRequest, ShellWall};
 pub use skin::{Corner, Side, SkinRule};
 pub use split_body::{BodySplit, split_body};
 pub use split_faces::{FaceCutter, FacesSplit, split_faces};
+pub use taper::{MovingSide, TaperKind, TaperMode, TaperRequest, TaperSides, taper_faces};

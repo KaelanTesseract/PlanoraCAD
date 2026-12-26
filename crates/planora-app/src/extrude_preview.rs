@@ -825,6 +825,7 @@ fn split_changed(
         (None, FeatureKind::MoveFaces(s)) => (&s.picks, false),
         (None, FeatureKind::ReplaceFaces(s)) => (&s.picks, s.tangent_chain),
         (None, FeatureKind::SplitFace(s)) => (&s.faces, false),
+        (None, FeatureKind::Taper(s)) => (&s.picks, s.tangent_chain),
         _ => return Vec::new(),
     };
     let mut tags: Vec<FaceTag> = Vec::new();
@@ -832,11 +833,18 @@ fn split_changed(
         let Some(solid) = doc.body(p.body) else {
             continue;
         };
-        let target = ShellTarget {
-            body: p.body,
-            faces: p.faces.clone(),
+        let faces = if let FeatureKind::Taper(s) = &step.kind {
+            let before = doc.visible_bodies();
+            let solids: Vec<_> = before.iter().map(|b| b.solid).collect();
+            s.leaned(doc, &solids, solid, p, &Tolerance::default())
+        } else {
+            let target = ShellTarget {
+                body: p.body,
+                faces: p.faces.clone(),
+            };
+            opened_of(solid, &target, chain)
         };
-        let faces = opened_of(solid, &target, chain).into_iter();
+        let faces = faces.into_iter();
         tags.extend(faces.filter_map(|f| solid.faces.get(f)?.tag.clone()));
     }
     let mut out = Vec::new();

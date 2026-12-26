@@ -326,6 +326,7 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
         | Action::ReplaceFace
         | Action::SplitBody
         | Action::SplitFace
+        | Action::Taper
         | Action::SilhouetteSplit => {
             if read_only {
                 old()
@@ -482,6 +483,7 @@ fn icon_of(a: Action) -> Option<IconSource> {
         A::ReplaceFace => Some(IconSource::Feature(FeatureIcon::ReplaceFaces)),
         A::SplitBody => Some(IconSource::Feature(FeatureIcon::SplitBody)),
         A::SplitFace => Some(IconSource::Feature(FeatureIcon::SplitFace)),
+        A::Taper => Some(IconSource::Feature(FeatureIcon::Taper)),
         A::SilhouetteSplit => Some(IconSource::Feature(FeatureIcon::SilhouetteSplit)),
         A::CreateBox => Some(crate::icons::body_icon(BodyKind::Box)),
         A::CreateCylinder => Some(crate::icons::body_icon(BodyKind::Cylinder)),

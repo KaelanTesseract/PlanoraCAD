@@ -85,6 +85,18 @@ fn m10() -> HoleTap {
 
 /// „Fläche versetzen“ an der ersten Wand (Zylinder oder Kegel) von `r`, die `pick` annimmt.
 fn offset_wall(d: &mut Document, r: BodyRef, distance: f64, pick: impl Fn(f64) -> bool) -> BodyRef {
+    let picks = wall(d, r, pick);
+    let kind = FeatureKind::OffsetFaces(OffsetFacesSpec { picks, distance });
+    let id = d.add_feature("Versetzen", kind).unwrap();
+    assert_ok(d, id);
+    BodyRef {
+        feature: id,
+        index: 0,
+    }
+}
+
+/// Die erste Wand (Zylinder oder Kegel) von `r`, die `pick` annimmt.
+fn wall(d: &Document, r: BodyRef, pick: impl Fn(f64) -> bool) -> Vec<FacePick> {
     let solid = d.body(r).unwrap();
     let (wall, _) = solid
         .faces
@@ -99,14 +111,31 @@ fn offset_wall(d: &mut Document, r: BodyRef, distance: f64, pick: impl Fn(f64) -
         })
         .expect("keine Wand");
     let faces = vec![FaceRef::from_face(solid, wall, &Tolerance::default()).unwrap()];
-    let picks = vec![FacePick { body: r, faces }];
-    let kind = FeatureKind::OffsetFaces(OffsetFacesSpec { picks, distance });
-    let id = d.add_feature("Versetzen", kind).unwrap();
-    assert_ok(d, id);
-    BodyRef {
-        feature: id,
-        index: 0,
-    }
+    vec![FacePick { body: r, faces }]
+}
+
+/// Eine geneigte Gewindewand ist ein Kegel: Die Linie verschwindet mit der Verjüngung.
+#[test]
+fn a_leaned_tapped_wall_has_no_line() {
+    let mut d = Document::new();
+    let q = quader(&mut d);
+    let h = drill(&mut d, q, m10(), HoleExtent::Distance(25.0));
+    assert_eq!(cosmetic_threads(&d).len(), 1);
+    let kind = FeatureKind::Taper(TaperSpec {
+        picks: wall(&d, h, |_| true),
+        tangent_chain: false,
+        pull: planes::PlaneBase::Standard(StandardPlane::XY),
+        flip: false,
+        kind: TaperType::Plane {
+            absolute: false,
+            sides: TaperExtent::One,
+        },
+        angle: 2.0,
+        angle2: 0.0,
+    });
+    let id = d.add_feature("Verjüngung", kind).unwrap();
+    assert_ok(&d, id);
+    assert!(cosmetic_threads(&d).is_empty());
 }
 
 /// Nach dem Maßstab versetzt: Auch dann hängt keine Linie in der Luft, und ohne den Versatz ist sie

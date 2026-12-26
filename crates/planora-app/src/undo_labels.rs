@@ -564,6 +564,7 @@ fn created_label(kind: &FeatureKind) -> String {
         },
         FeatureKind::SplitBody(_) => tr!("undo-split-body"),
         FeatureKind::SplitFace(_) => tr!("undo-split-face"),
+        FeatureKind::Taper(_) => tr!("feature-label-taper"),
         FeatureKind::SilhouetteSplit(_) => tr!("undo-silhouette-split"),
         FeatureKind::MeshBody { .. } => tr!("undo-mesh-import"),
         FeatureKind::StepBody { .. } => tr!("undo-step-import"),

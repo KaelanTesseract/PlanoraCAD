@@ -1695,6 +1695,34 @@ pub enum TeilungswerkzeugDto {
     },
 }
 
+/// Trennwerkzeug der Verjüngung (ab Format 51).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "art", rename_all = "snake_case")]
+pub enum TrennwerkzeugDto {
+    Werkzeug { werkzeug: TeilungswerkzeugDto },
+    Kante { kante: EdgeRefDto },
+}
+
+/// Verjüngungstyp (ab Format 51); `seiten`: `eine`, `zwei`, `symmetrisch`; `seite`: `darueber`,
+/// `darunter`, `beide`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "art", rename_all = "snake_case")]
+pub enum VerjuengungstypDto {
+    Ebene {
+        absolut: bool,
+        seiten: String,
+    },
+    FugeFixieren {
+        werkzeuge: Vec<TrennwerkzeugDto>,
+        seiten: String,
+    },
+    FugeVerschieben {
+        werkzeuge: Vec<TrennwerkzeugDto>,
+        seite: String,
+        feste_kanten: Vec<EdgeRefDto>,
+    },
+}
+
 /// Teilungstyp von „Fläche teilen“.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "art", rename_all = "snake_case")]
@@ -3225,6 +3253,16 @@ pub enum KindDto {
     FlaechenVerschieben {
         auswahl: Vec<FlaechenWahlDto>,
         bewegung: Box<BewegungDto>,
+    },
+    /// Verjüngung (ab Format 51, TP 13 Etappe 4), Winkel in Grad.
+    Verjuengung {
+        auswahl: Vec<FlaechenWahlDto>,
+        tangentenkette: bool,
+        zugrichtung: PlaneDto,
+        umkehren: bool,
+        verjuengungstyp: VerjuengungstypDto,
+        winkel: f64,
+        winkel2: f64,
     },
     /// Fläche ersetzen (ab Format 45).
     FlaecheErsetzen {

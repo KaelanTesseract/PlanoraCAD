@@ -77,13 +77,15 @@ use planora_feature::{
     ZebraDef, ZebraDirection, ZebraView, check_compound_recipe, check_props,
 };
 use planora_feature::{
-    FacePick, MAX_FACE_PICKS, MoveFacesSpec, OffsetFacesSpec, ReplaceFacesSpec, ReplaceWith,
+    FacePick, MAX_FACE_PICKS, MoveFacesSpec, OffsetFacesSpec, PartingTool, ReplaceFacesSpec,
+    ReplaceWith, TaperExtent, TaperSpec, TaperType,
 };
 use planora_feature::{
     HoleEdge, HoleExtent, HoleFeature, HolePlacement, HolePoint, HoleShape, HoleTap, HoleTarget,
     ThreadEnd, ThreadFeature, ThreadPart, ThreadRange, ThreadSpec,
 };
 use planora_i18n::{DisplayUnit, tr};
+use planora_kernel::face_ops::MovingSide;
 use planora_kernel::face_ops::SilhouetteKind;
 use planora_kernel::{BoolOp, Id, Profile, ProfileLoop, Segment};
 use planora_material::{
@@ -105,7 +107,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 50;
+pub const FORMAT_VERSION: u32 = 51;
 
 /// Stammt eine Datei mit dieser Formatnummer aus einem neueren Programm?
 pub(crate) fn is_too_new(format: u32) -> bool {
@@ -122,7 +124,8 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 50
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 51
+/// mit einer Verjüngung ([`needs_format_51`], TP 13 Etappe 4), 50
 /// mit verschobenen Flächen ([`needs_format_50`], TP 13), 49
 /// mit dem Schritt „Gewinde“ oder einem eigenen Gewinde ([`needs_format_49`], TP 11 Etappe 2), 48
 /// mit Kombinieren oder einem Teilen-Schritt ([`needs_format_48`], TP 13 Etappe 3), 47
@@ -200,7 +203,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_50(s) {
+    if needs_format_51(s) {
+        51
+    } else if needs_format_50(s) {
         50
     } else if needs_format_49(s) {
         49
@@ -319,6 +324,14 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         1
     }
 }
+/// Braucht der Stand Format 51? Mindestens ein Schritt „Verjüngung“ (TP 13 Etappe 4), auch
+/// unterdrückt. [`decode_version`] prüft damit auch gelesene Dateien.
+pub fn needs_format_51(s: &Snapshot) -> bool {
+    s.features
+        .iter()
+        .any(|f| matches!(f.kind, FeatureKind::Taper(_)))
+}
+
 /// Braucht der Stand Format 50? Mindestens ein Schritt „Flächen verschieben“ (TP 13), auch
 /// unterdrückt. [`decode_version`] prüft damit auch gelesene Dateien.
 pub fn needs_format_50(s: &Snapshot) -> bool {
@@ -2680,6 +2693,7 @@ fn kind_to(
             auswahl: s.picks.iter().map(pick_to).collect(),
             abstand: s.distance,
         },
+        FeatureKind::Taper(s) => taper_to(s),
         FeatureKind::MoveFaces(s) => KindDto::FlaechenVerschieben {
             auswahl: s.picks.iter().map(pick_to).collect(),
             bewegung: Box::new(motion_to(&s.motion)),
@@ -5430,28 +5444,133 @@ fn split_tool_to(t: &SplitTool) -> TeilungswerkzeugDto {
 
 fn split_tools_from(origin: &str, name: &str, d: &[TeilungswerkzeugDto]) -> Result<Vec<SplitTool>> {
     check_pick_count(origin, name, d.len())?;
-    d.iter()
-        .map(|t| {
+    d.iter().map(|t| split_tool_from(origin, name, t)).collect()
+}
+
+fn split_tool_from(origin: &str, name: &str, t: &TeilungswerkzeugDto) -> Result<SplitTool> {
+    Ok(match t {
+        TeilungswerkzeugDto::Ebene { ebene } => SplitTool::Plane(base_from(origin, name, ebene)?),
+        TeilungswerkzeugDto::Flaeche { flaeche } => {
+            SplitTool::Face(face_from(origin, name, flaeche)?)
+        }
+        TeilungswerkzeugDto::Kurve {
+            skizze,
+            kurve,
+            kette,
+        } => SplitTool::Curve {
+            sketch: FeatureId(*skizze),
+            curve: CurveId::from_index(sketch_index(origin, name, *kurve)?),
+            chain: *kette,
+        },
+        TeilungswerkzeugDto::Koerper { koerper } => SplitTool::Body(body_from(koerper)),
+    })
+}
+
+fn taper_to(s: &TaperSpec) -> KindDto {
+    let tools = |list: &[PartingTool]| {
+        let tool = |t: &PartingTool| match t {
+            PartingTool::Tool(t) => TrennwerkzeugDto::Werkzeug {
+                werkzeug: split_tool_to(t),
+            },
+            PartingTool::Edge(e) => TrennwerkzeugDto::Kante { kante: edge_to(e) },
+        };
+        list.iter().map(tool).collect()
+    };
+    let sides = |e: TaperExtent| -> String {
+        match e {
+            TaperExtent::One => "eine",
+            TaperExtent::Two => "zwei",
+            TaperExtent::Symmetric => "symmetrisch",
+        }
+        .into()
+    };
+    KindDto::Verjuengung {
+        auswahl: s.picks.iter().map(pick_to).collect(),
+        tangentenkette: s.tangent_chain,
+        zugrichtung: base_to(&s.pull),
+        umkehren: s.flip,
+        verjuengungstyp: match &s.kind {
+            TaperType::Plane { absolute, sides: e } => VerjuengungstypDto::Ebene {
+                absolut: *absolute,
+                seiten: sides(*e),
+            },
+            TaperType::Fixed { tools: t, sides: e } => VerjuengungstypDto::FugeFixieren {
+                werkzeuge: tools(t),
+                seiten: sides(*e),
+            },
+            TaperType::Moving {
+                tools: t,
+                side,
+                fixed,
+            } => VerjuengungstypDto::FugeVerschieben {
+                werkzeuge: tools(t),
+                seite: match side {
+                    MovingSide::Above => "darueber",
+                    MovingSide::Below => "darunter",
+                    MovingSide::Both => "beide",
+                }
+                .into(),
+                feste_kanten: fixed.iter().map(edge_to).collect(),
+            },
+        },
+        winkel: s.angle,
+        winkel2: s.angle2,
+    }
+}
+
+fn taper_type_from(origin: &str, name: &str, d: &VerjuengungstypDto) -> Result<TaperType> {
+    let unknown = |v: &str| feature_corrupt(origin, name, tr!("proj-unknown-operation", value = v));
+    let tools = |list: &[TrennwerkzeugDto]| {
+        check_pick_count(origin, name, list.len())?;
+        let tool = |t: &TrennwerkzeugDto| {
             Ok(match t {
-                TeilungswerkzeugDto::Ebene { ebene } => {
-                    SplitTool::Plane(base_from(origin, name, ebene)?)
+                TrennwerkzeugDto::Werkzeug { werkzeug } => {
+                    PartingTool::Tool(split_tool_from(origin, name, werkzeug)?)
                 }
-                TeilungswerkzeugDto::Flaeche { flaeche } => {
-                    SplitTool::Face(face_from(origin, name, flaeche)?)
+                TrennwerkzeugDto::Kante { kante } => {
+                    PartingTool::Edge(edge_from(origin, name, kante)?)
                 }
-                TeilungswerkzeugDto::Kurve {
-                    skizze,
-                    kurve,
-                    kette,
-                } => SplitTool::Curve {
-                    sketch: FeatureId(*skizze),
-                    curve: CurveId::from_index(sketch_index(origin, name, *kurve)?),
-                    chain: *kette,
-                },
-                TeilungswerkzeugDto::Koerper { koerper } => SplitTool::Body(body_from(koerper)),
             })
-        })
-        .collect()
+        };
+        list.iter().map(tool).collect::<Result<Vec<_>>>()
+    };
+    let sides = |v: &str| match v {
+        "eine" => Ok(TaperExtent::One),
+        "zwei" => Ok(TaperExtent::Two),
+        "symmetrisch" => Ok(TaperExtent::Symmetric),
+        other => Err(unknown(other)),
+    };
+    Ok(match d {
+        VerjuengungstypDto::Ebene { absolut, seiten } => TaperType::Plane {
+            absolute: *absolut,
+            sides: sides(seiten)?,
+        },
+        VerjuengungstypDto::FugeFixieren { werkzeuge, seiten } => TaperType::Fixed {
+            tools: tools(werkzeuge)?,
+            sides: sides(seiten)?,
+        },
+        VerjuengungstypDto::FugeVerschieben {
+            werkzeuge,
+            seite,
+            feste_kanten,
+        } => {
+            // Feste Kanten sind freiwillig.
+            check_pick_count(origin, name, feste_kanten.len().max(1))?;
+            TaperType::Moving {
+                tools: tools(werkzeuge)?,
+                side: match seite.as_str() {
+                    "darueber" => MovingSide::Above,
+                    "darunter" => MovingSide::Below,
+                    "beide" => MovingSide::Both,
+                    other => return Err(unknown(other)),
+                },
+                fixed: feste_kanten
+                    .iter()
+                    .map(|k| edge_from(origin, name, k))
+                    .collect::<Result<_>>()?,
+            }
+        }
+    })
 }
 
 fn pick_to(p: &FacePick) -> FlaechenWahlDto {
@@ -5765,6 +5884,28 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
             FeatureKind::OffsetFaces(OffsetFacesSpec {
                 picks: picks_from(origin, name, auswahl)?,
                 distance: n(|| tr!("proj-l-distance"), *abstand)?,
+            })
+        }
+        KindDto::Verjuengung {
+            auswahl,
+            tangentenkette,
+            zugrichtung,
+            umkehren,
+            verjuengungstyp,
+            winkel,
+            winkel2,
+        } => {
+            // Ein Winkel über der Grenze (aus einer Formel) ist ein Fehler des Schritts, nicht der
+            // Datei: Das Dokument muss sich weiter speichern und öffnen lassen.
+            let angle = |v: f64| n(|| tr!("feature-unit-angle"), v);
+            FeatureKind::Taper(TaperSpec {
+                picks: picks_from(origin, name, auswahl)?,
+                tangent_chain: *tangentenkette,
+                pull: base_from(origin, name, zugrichtung)?,
+                flip: *umkehren,
+                kind: taper_type_from(origin, name, verjuengungstyp)?,
+                angle: angle(*winkel)?,
+                angle2: angle(*winkel2)?,
             })
         }
         KindDto::FlaechenVerschieben { auswahl, bewegung } => {
@@ -9879,6 +10020,16 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         views,
         plugin_sections,
     };
+    if file.format < 51 && needs_format_51(&snapshot) {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-taper"),
+                format = "51"
+            ),
+        ));
+    }
     if file.format < 50 && needs_format_50(&snapshot) {
         return Err(ProjectError::corrupt(
             origin,

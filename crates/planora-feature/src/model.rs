@@ -682,6 +682,8 @@ pub enum FeatureKind {
     SplitFace(crate::split::SplitFaceSpec),
     /// Silhouette geteilt (TP 13 Etappe 3).
     SilhouetteSplit(crate::split::SilhouetteSpec),
+    /// Verjüngung (TP 13 Etappe 4).
+    Taper(crate::taper::TaperSpec),
     /// Eingelesenes Netz („Netz-Körper“, Spec §6, Plan P10): Verweis in die Netztabelle des
     /// Dokuments und Lage (erst skalieren, dann drehen, dann verschieben). Erzeugt keinen
     /// Kernel-Körper.
@@ -740,6 +742,7 @@ impl FeatureKind {
             FeatureKind::Combine(_) => tr!("feature-label-combine"),
             FeatureKind::SplitBody(_) => tr!("feature-label-split-body"),
             FeatureKind::SplitFace(_) => tr!("feature-label-split-face"),
+            FeatureKind::Taper(_) => tr!("feature-label-taper"),
             FeatureKind::SilhouetteSplit(_) => tr!("feature-label-silhouette-split"),
             FeatureKind::MeshBody { .. } => tr!("feature-label-mesh"),
             FeatureKind::StepBody { .. } => tr!("feature-label-step"),
@@ -829,6 +832,7 @@ impl FeatureKind {
             FeatureKind::Combine(s) => s.bodies().iter().map(|b| b.feature).collect(),
             FeatureKind::SplitBody(s) => s.dependencies(),
             FeatureKind::SplitFace(s) => s.dependencies(),
+            FeatureKind::Taper(s) => s.dependencies(),
             FeatureKind::SilhouetteSplit(s) => s.dependencies(),
             FeatureKind::Plane(p) => p.dependencies(),
             FeatureKind::Axis(a) => a.dependencies(),
@@ -899,6 +903,7 @@ impl FeatureKind {
             FeatureKind::Combine(s) => s.consumed(),
             FeatureKind::SplitBody(s) => s.bodies.clone(),
             FeatureKind::SplitFace(s) => crate::face_edit::pick_bodies(&s.faces),
+            FeatureKind::Taper(s) => crate::face_edit::pick_bodies(&s.picks),
             FeatureKind::SilhouetteSplit(s) => vec![s.body],
             FeatureKind::Sketch(_)
             | FeatureKind::Box { .. }
@@ -946,6 +951,7 @@ impl FeatureKind {
             | FeatureKind::OffsetFaces(_)
             | FeatureKind::MoveFaces(_)
             | FeatureKind::ReplaceFaces(_)
+            | FeatureKind::Taper(_)
             | FeatureKind::Thread(_)
             | FeatureKind::Combine(_)
             | FeatureKind::SplitBody(_)
@@ -973,6 +979,7 @@ impl FeatureKind {
                 | FeatureKind::OffsetFaces(_)
                 | FeatureKind::MoveFaces(_)
                 | FeatureKind::ReplaceFaces(_)
+                | FeatureKind::Taper(_)
                 | FeatureKind::Thread(_)
                 | FeatureKind::Combine(_)
                 | FeatureKind::SplitBody(_)

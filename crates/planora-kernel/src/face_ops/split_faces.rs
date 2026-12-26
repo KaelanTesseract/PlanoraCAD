@@ -32,6 +32,8 @@ pub struct FacesSplit {
     pub solid: Solid,
     /// Zahl der Flächen, die wirklich geteilt wurden. 0: Das Werkzeug liegt genau auf dem Rand.
     pub changed: usize,
+    /// Je Fläche von `solid`, in dessen Reihenfolge: die alte Fläche, aus der sie stammt.
+    pub from: Vec<Id<Face>>,
 }
 
 /// Teilt die Flächen mit allen Werkzeugen nacheinander. Trifft ein Werkzeug keine der Flächen:
@@ -55,6 +57,7 @@ pub fn split_faces(
             .iter()
             .map(|(id, _)| faces.contains(&id))
             .collect(),
+        from: solid.faces.iter().map(|(id, _)| id).collect(),
         changed: 0,
         tol,
     };
@@ -90,6 +93,7 @@ pub fn split_faces(
     Ok(FacesSplit {
         solid: work.solid,
         changed: work.changed,
+        from: work.from,
     })
 }
 
@@ -97,6 +101,8 @@ struct Work<'t> {
     solid: Solid,
     /// Je Fläche (in der Reihenfolge des Körpers): gewählt oder Stück einer gewählten?
     chosen: Vec<bool>,
+    /// Je Fläche die alte Fläche, aus der sie stammt.
+    from: Vec<Id<Face>>,
     changed: usize,
     tol: &'t Tolerance,
 }
@@ -143,6 +149,7 @@ impl Work<'_> {
     ) -> Result<(), FaceOpError> {
         let mut pieces: Vec<Piece> = Vec::new();
         let mut chosen = Vec::new();
+        let mut from = Vec::new();
         let (mut changed, mut met) = (0, false);
         for (i, (id, _)) in self.solid.faces.iter().enumerate() {
             budget::check()?;
@@ -158,6 +165,7 @@ impl Work<'_> {
             for r in regions {
                 pieces.extend(kept(&g, r));
                 chosen.push(self.chosen[i]);
+                from.push(self.from[i]);
             }
         }
         if !met {
@@ -172,6 +180,7 @@ impl Work<'_> {
         }
         self.solid = solid;
         self.chosen = chosen;
+        self.from = from;
         self.changed += changed;
         Ok(())
     }

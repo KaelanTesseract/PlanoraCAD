@@ -215,6 +215,8 @@ pub mod step_import_dialog;
 pub mod surface_project_dialog;
 pub mod system_language;
 pub mod tabs;
+pub mod taper_dialog;
+pub mod taper_grip;
 pub mod theme;
 pub mod thread_choice;
 pub mod thread_dialog;
