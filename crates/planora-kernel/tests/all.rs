@@ -184,6 +184,8 @@ mod surfsurf;
 mod tags;
 #[path = "tags_boolean.rs"]
 mod tags_boolean;
+#[path = "thread_form.rs"]
+mod thread_form;
 #[path = "topology.rs"]
 mod topology;
 #[path = "transform.rs"]

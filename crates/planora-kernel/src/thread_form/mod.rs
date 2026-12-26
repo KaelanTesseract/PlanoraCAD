@@ -1,0 +1,49 @@
+//! Modellierte Gewinde (TP 11 Etappe 3, Entwurf §9.1). Der Umriss quer zur Achse ist überall
+//! gleich, nur gedreht. Die Gewindeflächen lassen sich deshalb direkt aufbauen, ohne Schnitt.
+
+mod build;
+mod profile;
+
+pub use build::thread_body;
+pub use profile::ThreadForm;
+
+use planora_i18n::tr;
+use std::fmt;
+
+/// Höchstzahl Gänge je Wand.
+pub const MAX_MODELED_TURNS: u32 = 200;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ThreadFormError {
+    /// Die Maße sind nicht endlich, oder der Umriss schneidet sich selbst.
+    Dimensions,
+    /// Mehr als [`MAX_MODELED_TURNS`] Gänge.
+    TooManyTurns,
+    /// Das Gewinde hat keine Länge.
+    TooShort,
+    /// Die Wand ist für ein modelliertes Gewinde nicht geeignet.
+    Wall,
+    /// Eine Nachbarfläche lässt am Ende des Gewindes keinen Platz.
+    Neighbour,
+    /// Das Gewinde lässt sich nicht auf die Wand zuschneiden (mit Grund).
+    Trim(String),
+}
+
+impl fmt::Display for ThreadFormError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&match self {
+            ThreadFormError::Dimensions => tr!("kernel-thread-dimensions"),
+            ThreadFormError::TooManyTurns => {
+                tr!("kernel-thread-too-many-turns", max = MAX_MODELED_TURNS)
+            }
+            ThreadFormError::TooShort => tr!("kernel-thread-too-short"),
+            ThreadFormError::Wall => tr!("kernel-thread-wall"),
+            ThreadFormError::Neighbour => tr!("kernel-thread-neighbour"),
+            ThreadFormError::Trim(reason) => {
+                tr!("kernel-thread-trim", reason = reason.as_str())
+            }
+        })
+    }
+}
+
+impl std::error::Error for ThreadFormError {}

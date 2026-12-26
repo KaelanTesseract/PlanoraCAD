@@ -29,6 +29,7 @@ pub mod revolve_sweep;
 mod rim;
 mod scale;
 mod scale_fit;
+pub mod thread_form;
 pub mod topology;
 mod transform;
 pub mod validate;
