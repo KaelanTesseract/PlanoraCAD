@@ -1,4 +1,4 @@
-//! Skizzen 5, Task 10: das Werkzeug Kreisförmige Anordnung. Die ganze App läuft ohne Fenster bei
+//! Skizzen 5, Task 10: das Werkzeug Runde Anordnung. Die ganze App läuft ohne Fenster bei
 //! 1920×1080 (Fang auf den Ursprung, Winkelgriff, Esc, Rechtsklick, Werkzeugwechsel, Eingabe); die
 //! reinen Teile (Vorschau gegen Ergebnis, Raster, Strg, Griffrechnung über dichte Folgen) gehen über
 //! die Sitzung.

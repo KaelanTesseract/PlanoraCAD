@@ -48,6 +48,7 @@ pub(crate) fn unit_of(key: FieldKey) -> ParamUnit {
         | FieldKey::Winkel2
         | FieldKey::SenkWinkel
         | FieldKey::SpitzenWinkel => ParamUnit::Angle,
+        FieldKey::Anzahl1 | FieldKey::Anzahl2 => ParamUnit::Number,
         _ => ParamUnit::Length,
     }
 }
@@ -1458,6 +1459,7 @@ impl ExtrudeForm {
         // Ebenso Griffe und Punktwahl des Fensters „Bohrung“.
         state.hole_grip = None;
         state.taper_grip = None;
+        state.pattern_grip = None;
         state.hole_pick = None;
         crate::pull_pick::publish_step(state, false);
         state.extrude_preview = None;

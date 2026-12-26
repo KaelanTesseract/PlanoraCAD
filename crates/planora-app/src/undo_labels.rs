@@ -566,6 +566,9 @@ fn created_label(kind: &FeatureKind) -> String {
         FeatureKind::SplitFace(_) => tr!("undo-split-face"),
         FeatureKind::Taper(_) => tr!("feature-label-taper"),
         FeatureKind::SilhouetteSplit(_) => tr!("undo-silhouette-split"),
+        FeatureKind::Pattern(p) if p.layout.is_circle() => tr!("feature-label-pattern-circle"),
+        FeatureKind::Pattern(_) => tr!("feature-label-pattern"),
+        FeatureKind::Mirror(_) => tr!("feature-label-mirror"),
         FeatureKind::MeshBody { .. } => tr!("undo-mesh-import"),
         FeatureKind::StepBody { .. } => tr!("undo-step-import"),
         // Plug-in-Körper legt die Oberfläche selbst an (Etappe 6, Task 6); bis dahin die Art.

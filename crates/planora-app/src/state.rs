@@ -581,6 +581,8 @@ pub struct AppState {
     pub hole_grip: Option<crate::hole_grip::HoleGrips>,
     /// Griffe des Fensters „Verjüngung“ ([`crate::taper_grip`]).
     pub taper_grip: Option<crate::taper_grip::TaperGrips>,
+    /// Griffe und Kästchen des Fensters „Anordnung“ ([`crate::pattern_grip`]).
+    pub pattern_grip: Option<crate::pattern_grip::PatternGrips>,
     /// Punktwahl des Fensters „Bohrung“ ([`crate::hole_pick`]); gilt nur zusammen mit `plane_pick`.
     pub hole_pick: Option<crate::hole_pick::HolePick>,
     /// Wo die gewählte Fläche angeklickt wurde ([`crate::hole_pick::FaceClick`]).
@@ -1829,6 +1831,7 @@ impl AppState {
             revolve_grip: None,
             hole_grip: None,
             taper_grip: None,
+            pattern_grip: None,
             hole_pick: None,
             face_click: None,
             hole_last: Default::default(),
@@ -2981,6 +2984,8 @@ impl AppState {
                     | FeatureKind::SplitFace(_)
                     | FeatureKind::SilhouetteSplit(_)
                     | FeatureKind::Taper(_)
+                    | FeatureKind::Pattern(_)
+                    | FeatureKind::Mirror(_)
             )
         );
         if face_step || self.is_body_step(step) {

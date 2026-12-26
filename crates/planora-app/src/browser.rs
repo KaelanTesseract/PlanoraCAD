@@ -1038,7 +1038,14 @@ fn body_rows(state: &AppState, dark: bool) -> Vec<BodyRow> {
             });
             let copy = doc
                 .feature(target)
-                .is_some_and(|f| matches!(f.kind, FeatureKind::CopyBodies(_)))
+                .is_some_and(|f| {
+                    matches!(
+                        f.kind,
+                        FeatureKind::CopyBodies(_)
+                            | FeatureKind::Pattern(_)
+                            | FeatureKind::Mirror(_)
+                    )
+                })
                 .then(|| doc.naming_origin(r));
             rows.push(BodyRow {
                 tip,

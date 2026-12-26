@@ -107,6 +107,16 @@ impl PatternLayout {
         self.numbered().map(drop)
     }
 
+    pub fn is_circle(&self) -> bool {
+        matches!(self, PatternLayout::Circle { .. })
+    }
+
+    /// Die Nummern aller Exemplare, mit Original.
+    pub fn numbers(&self) -> Result<HashSet<[i32; 2]>, FeatureError> {
+        self.check()?;
+        Ok(self.numbered()?.into_iter().map(|(id, _)| id).collect())
+    }
+
     /// Nummer und Weg jedes Exemplars je Richtung, mit Original; erst läuft Richtung 1.
     fn numbered(&self) -> Result<Vec<([i32; 2], [f64; 2])>, FeatureError> {
         let (first, second) = match self {

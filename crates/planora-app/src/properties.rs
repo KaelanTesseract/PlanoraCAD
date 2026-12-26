@@ -702,6 +702,8 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
         FeatureKind::SplitFace(spec) => crate::split_info::split_face_rows(state, spec),
         FeatureKind::Taper(spec) => crate::face_edit_info::taper_rows(state, spec),
         FeatureKind::SilhouetteSplit(spec) => crate::split_info::silhouette_rows(state, spec),
+        FeatureKind::Pattern(p) => crate::pattern_dialog::property_rows(state, p),
+        FeatureKind::Mirror(m) => crate::mirror_dialog::property_rows(state, m),
         FeatureKind::Move { body, delta } => vec![
             (tr!("props-body"), state.body_ref_name(*body)),
             (tr!("props-displacement"), triple(*delta)),

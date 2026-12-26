@@ -3246,6 +3246,20 @@ pub fn open_split(ws: &mut Workspace, action: Action) {
     });
 }
 
+/// Öffnet das Fenster „Anordnung“ oder „Spiegeln“ (TP 12) mit den gewählten Körpern.
+pub fn open_pattern(ws: &mut Workspace, action: Action) {
+    use crate::mirror_dialog::MirrorForm;
+    use crate::pattern_dialog::{PatternForm, PatternType};
+    open_face_window(ws, |s| {
+        let kind = match action {
+            Action::PatternRect => PatternType::Rect,
+            Action::PatternCircle => PatternType::Circle,
+            _ => return CreateDialog::Mirror(Box::new(MirrorForm::new_create(s))),
+        };
+        CreateDialog::Pattern(Box::new(PatternForm::new_create(s, kind)))
+    });
+}
+
 fn open_face_window(ws: &mut Workspace, form: impl FnOnce(&mut AppState) -> CreateDialog) {
     let tab = ws.active_tab_mut();
     if !tab.start_insert() || tab.state.try_close_sketch().is_err() {
@@ -3655,6 +3669,23 @@ pub fn create_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
             .clicked()
         {
             run_create(ws, *kind);
+            ui.close();
+        }
+    }
+    ui.separator();
+    for action in [
+        Action::PatternRect,
+        Action::PatternCircle,
+        Action::MirrorBodies,
+    ] {
+        let free = crate::command_catalog::availability(ws, action);
+        let keys = keymap::shortcut_hint(&ws.keymap, action);
+        let (label, source) = icons::pattern_entry(action);
+        if icons::source_entry_keys(ui, source, &label, &keys, free.is_ok())
+            .on_disabled_hover_text(free.err().unwrap_or_default())
+            .clicked()
+        {
+            commands::run_action_from(ws, action, commands::Origin::Menu);
             ui.close();
         }
     }
@@ -4308,6 +4339,8 @@ pub fn clear_profile_pick_without_dialog(tab: &mut crate::workspace::DocTab) {
                 | CreateDialog::SplitFace(_)
                 | CreateDialog::Taper(_)
                 | CreateDialog::Silhouette(_)
+                | CreateDialog::Pattern(_)
+                | CreateDialog::Mirror(_)
                 | CreateDialog::PressPull
                 | CreateDialog::Thread(_)
         )

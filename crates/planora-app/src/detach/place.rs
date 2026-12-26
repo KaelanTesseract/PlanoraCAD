@@ -40,6 +40,9 @@ pub const DIALOG_KEYS: &[&str] = &[
     "split_face",
     "taper",
     "silhouette_split",
+    // Anordnung und Spiegeln (`pattern_dialog`, `mirror_dialog`, TP 12)
+    "pattern",
+    "mirror_bodies",
     // Bearbeiten eines Features (`feature_dialog`), je Art; eigene Plätze, weil das Fenster
     // „Bearbeiten“ neben dem Erzeugen-Fenster derselben Art offen sein kann
     "edit_box",
