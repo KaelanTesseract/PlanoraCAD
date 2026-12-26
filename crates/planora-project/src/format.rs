@@ -3224,6 +3224,27 @@ pub enum KindDto {
     KoerperKopieren {
         kopien: Vec<KopieDto>,
     },
+    /// Rechteckige oder runde Anordnung von Körpern (ab Format 52, TP 12).
+    Anordnung {
+        koerper: Vec<BodyRefDto>,
+        lage: Box<AnordnungslageDto>,
+        /// Abgewählte Exemplare, Nummer je Richtung.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        abgewaehlt: Vec<[i32; 2]>,
+        /// Name je Kopie, nach der Nummer ihrer Kennung.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        #[serde(deserialize_with = "number_keys")]
+        namen: BTreeMap<u32, String>,
+    },
+    /// Körper spiegeln (ab Format 52, TP 12).
+    Spiegeln {
+        koerper: Vec<BodyRefDto>,
+        ebene: PlaneDto,
+        verbinden: bool,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        #[serde(deserialize_with = "number_keys")]
+        namen: BTreeMap<u32, String>,
+    },
     /// Körper entfernen (ab Format 47, TP 9).
     KoerperEntfernen {
         koerper: BodyRefDto,
@@ -3336,6 +3357,35 @@ pub enum FaktorenDto {
     NichtEinheitlich {
         achsen: V3,
     },
+}
+
+/// Lage der Exemplare einer Anordnung (ab Format 52); `verteilung`: `voll`, `winkel`,
+/// `symmetrisch`, Winkel in Grad.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "art", rename_all = "snake_case")]
+pub enum AnordnungslageDto {
+    Rechteckig {
+        richtung1: ReiheDto,
+        richtung2: ReiheDto,
+    },
+    Rund {
+        achse: DrehgeradeDto,
+        anzahl: f64,
+        winkel: f64,
+        verteilung: String,
+    },
+}
+
+/// Eine Richtung der rechteckigen Anordnung (ab Format 52), `wert` in mm; `verteilung`: `abstand`,
+/// `ausdehnung`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ReiheDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub achse: Option<AchseDto>,
+    pub anzahl: f64,
+    pub verteilung: String,
+    pub wert: f64,
+    pub symmetrisch: bool,
 }
 
 /// Ein kopierter Körper (ab Format 47): Original und fester Name der Kopie.
@@ -3786,3 +3836,16 @@ pub struct ProfilVerweisDto {
 /// Ein Stück eines Profilrands als Tupel: Kurven-Index, normierter Parameterbereich `u0`, `u1`,
 /// liegt die Fläche links der Kurvenrichtung, Länge in mm.
 pub type StueckDto = (usize, f64, f64, bool, f64);
+
+/// Liest eine Tabelle mit Zahlen als Schlüssel. In JSON sind Schlüssel Texte, und in einem
+/// Schritt (nach seiner Art getrennt gelesen) wandelt serde sie nicht selbst um.
+fn number_keys<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> std::result::Result<BTreeMap<u32, String>, D::Error> {
+    let texts = BTreeMap::<String, String>::deserialize(from)?;
+    let number = |(key, value): (String, String)| {
+        let n = key.parse::<u32>().map_err(serde::de::Error::custom)?;
+        Ok((n, value))
+    };
+    texts.into_iter().map(number).collect()
+}

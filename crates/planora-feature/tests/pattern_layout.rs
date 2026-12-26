@@ -5,33 +5,54 @@ use planora_feature::pattern::layout::*;
 fn near(got: &[(i32, f64)], want: &[(i32, f64)]) {
     assert_eq!(got.len(), want.len(), "{got:?} statt {want:?}");
     for (g, w) in got.iter().zip(want) {
-        assert!(g.0 == w.0 && (g.1 - w.1).abs() < 1e-9, "{got:?} statt {want:?}");
+        assert!(
+            g.0 == w.0 && (g.1 - w.1).abs() < 1e-9,
+            "{got:?} statt {want:?}"
+        );
     }
 }
 
 #[test]
 fn line_one_way() {
     use {Spread::*, Way::One};
-    near(&line_steps(3, 20.0, Spacing, One), &[(0, 0.0), (1, 20.0), (2, 40.0)]);
-    near(&line_steps(3, 40.0, Extent, One), &[(0, 0.0), (1, 20.0), (2, 40.0)]);
-    near(&line_steps(3, -20.0, Spacing, One), &[(0, 0.0), (1, -20.0), (2, -40.0)]);
+    near(
+        &line_steps(3, 20.0, Spacing, One),
+        &[(0, 0.0), (1, 20.0), (2, 40.0)],
+    );
+    near(
+        &line_steps(3, 40.0, Extent, One),
+        &[(0, 0.0), (1, 20.0), (2, 40.0)],
+    );
+    near(
+        &line_steps(3, -20.0, Spacing, One),
+        &[(0, 0.0), (1, -20.0), (2, -40.0)],
+    );
     near(&line_steps(2, 0.0, Spacing, One), &[(0, 0.0), (1, 0.0)]);
 }
 
 #[test]
 fn line_symmetric_puts_the_odd_one_ahead() {
     use {Spread::*, Way::Symmetric};
-    near(&line_steps(3, 20.0, Spacing, Symmetric), &[(-1, -20.0), (0, 0.0), (1, 20.0)]);
+    near(
+        &line_steps(3, 20.0, Spacing, Symmetric),
+        &[(-1, -20.0), (0, 0.0), (1, 20.0)],
+    );
     near(
         &line_steps(4, 20.0, Spacing, Symmetric),
         &[(-1, -20.0), (0, 0.0), (1, 20.0), (2, 40.0)],
     );
-    near(&line_steps(3, 60.0, Extent, Symmetric), &[(-1, -60.0), (0, 0.0), (1, 60.0)]);
+    near(
+        &line_steps(3, 60.0, Extent, Symmetric),
+        &[(-1, -60.0), (0, 0.0), (1, 60.0)],
+    );
     near(
         &line_steps(4, 60.0, Extent, Symmetric),
         &[(-1, -30.0), (0, 0.0), (1, 30.0), (2, 60.0)],
     );
-    near(&line_steps(2, 60.0, Extent, Symmetric), &[(0, 0.0), (1, 60.0)]);
+    near(
+        &line_steps(2, 60.0, Extent, Symmetric),
+        &[(0, 0.0), (1, 60.0)],
+    );
 }
 
 #[test]

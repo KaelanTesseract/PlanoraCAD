@@ -188,6 +188,8 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
         FeatureKind::MoveBodies(m) => m.check()?,
         FeatureKind::ScaleBodies(s) => s.check()?,
         FeatureKind::CopyBodies(c) => c.check()?,
+        FeatureKind::Pattern(p) => p.check()?,
+        FeatureKind::Mirror(m) => m.check()?,
         FeatureKind::Verrunden { edges, art, .. } => {
             if edges.is_empty() {
                 return Err(FeatureError::InvalidInput(tr!("feature-no-edge")));
@@ -624,6 +626,8 @@ fn compute_unchecked(
         FeatureKind::SplitFace(spec) => crate::split::compute_split_face(split_env, spec),
         FeatureKind::Taper(spec) => crate::taper::compute_taper(split_env, spec),
         FeatureKind::SilhouetteSplit(spec) => crate::split::compute_silhouette(split_env, spec),
+        FeatureKind::Pattern(p) => p.compute(doc, kernel, id, visible),
+        FeatureKind::Mirror(m) => m.compute(doc, kernel, id, visible),
         FeatureKind::Combine(spec) => {
             crate::combine_step::compute_combine(doc, visible, id, spec, kernel)
         }

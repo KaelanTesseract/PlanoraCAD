@@ -132,6 +132,8 @@ mod lost_projections;
 mod materials;
 #[path = "mesh_bodies.rs"]
 mod mesh_bodies;
+#[path = "mirror_bodies.rs"]
+mod mirror_bodies;
 #[path = "move_edit.rs"]
 mod move_edit;
 #[path = "named_views.rs"]
@@ -150,6 +152,8 @@ mod parts;
 mod parts_sheets;
 #[path = "parts_sheets_languages.rs"]
 mod parts_sheets_languages;
+#[path = "pattern_bodies.rs"]
+mod pattern_bodies;
 #[path = "pattern_layout.rs"]
 mod pattern_layout;
 #[path = "placement.rs"]

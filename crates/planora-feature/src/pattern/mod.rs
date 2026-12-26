@@ -1,3 +1,8 @@
 //! Anordnungen und Spiegeln im Modell (TP 12).
 
+mod bodies;
 pub mod layout;
+pub mod mirror;
+pub mod step;
+
+pub(crate) use bodies::{copy_names, copy_names_mut};

@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use planora_drawing::parts::BodyKey;
 use planora_i18n::tr;
 use planora_kernel::{Solid, copied_from, copy_role};
 
@@ -12,6 +13,7 @@ use crate::compute::visible_body;
 use crate::error::FeatureError;
 use crate::materials::MAX_ASSIGNED;
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
+use crate::pattern::{copy_names, copy_names_mut};
 use crate::placement::name_body_missing_at;
 use crate::refs::FaceRef;
 
@@ -80,15 +82,21 @@ fn free_name(mut name: String, taken: &HashSet<String>) -> String {
 
 impl Document {
     /// Vergebene Körpernamen: die sichtbaren Körper und alle Kopien, auch zurückgesetzte.
-    fn taken_body_names(&self) -> HashSet<String> {
+    pub(crate) fn taken_body_names(&self) -> HashSet<String> {
         let copies = self.features().iter().flat_map(|f| match &f.kind {
             FeatureKind::CopyBodies(c) => c.items.as_slice(),
             _ => &[],
         });
+        let placed = self
+            .features()
+            .iter()
+            .filter_map(|f| copy_names(&f.kind))
+            .flat_map(|n| n.values().cloned());
         self.visible_bodies()
             .into_iter()
             .filter_map(|v| self.body_display_name(v.body))
             .chain(copies.map(|i| i.name.clone()))
+            .chain(placed)
             .collect()
     }
 
@@ -126,15 +134,26 @@ impl Document {
         }
         let copy = BodyCopy { items };
         copy.check()?;
-        self.check_copied_looks(bodies)?;
+        self.check_copied_looks(bodies.iter().map(|r| self.body_key(*r)))?;
         let id = self.add_feature(name, FeatureKind::CopyBodies(copy))?;
-        self.take_looks(bodies, id);
+        let looks: Vec<_> = bodies
+            .iter()
+            .enumerate()
+            .map(|(index, r)| {
+                let to = self.body_key(BodyRef { feature: id, index });
+                (self.body_key(*r), to, index)
+            })
+            .collect();
+        self.take_looks(&looks);
         Ok(id)
     }
 
     /// Haben Material und Darstellungen der Kopien noch Platz im Dokument?
-    fn check_copied_looks(&self, bodies: &[BodyRef]) -> Result<(), FeatureError> {
-        let keys: Vec<_> = bodies.iter().map(|r| self.body_key(*r)).collect();
+    pub(crate) fn check_copied_looks(
+        &self,
+        originals: impl Iterator<Item = BodyKey>,
+    ) -> Result<(), FeatureError> {
+        let keys: Vec<_> = originals.collect();
         let (m, a) = (&self.materials, &self.appearances);
         let assigned = keys.iter().filter(|k| m.assigned.contains_key(k)).count();
         if m.assigned.len() + assigned > MAX_ASSIGNED {
@@ -165,12 +184,10 @@ impl Document {
         Ok(())
     }
 
-    /// Überträgt Material und Darstellungen auf die Kopien im Schritt `id`. Ohne eigenen Zähler:
-    /// Es gehört zum Anlegen des Schritts.
-    fn take_looks(&mut self, bodies: &[BodyRef], id: FeatureId) {
-        for (index, r) in bodies.iter().enumerate() {
-            let from = self.body_key(*r);
-            let to = self.body_key(BodyRef { feature: id, index });
+    /// Überträgt Material und Darstellungen auf Kopien: je Original, Kopie und Nummer in den
+    /// Rollen ihrer Flächen ([`copy_role`]). Ohne eigenen Zähler: Es gehört zum Anlegen.
+    pub(crate) fn take_looks(&mut self, copies: &[(BodyKey, BodyKey, usize)]) {
+        for &(from, to, slot) in copies {
             if let Some(m) = self.materials.assigned.get(&from).cloned() {
                 self.materials.assigned.insert(to, m);
             }
@@ -185,8 +202,8 @@ impl Document {
                 .map(|f| FaceAppearance {
                     body: to,
                     face: FaceRef {
-                        origin: id.0,
-                        role: copy_role(&f.face.role, index, f.face.origin),
+                        origin: to.feature,
+                        role: copy_role(&f.face.role, slot, f.face.origin),
                         hint: f.face.hint,
                     },
                     appearance: f.appearance.clone(),
@@ -204,22 +221,25 @@ impl Document {
         let idx = self
             .index_of(r.feature)
             .ok_or(FeatureError::UnknownFeature)?;
-        let FeatureKind::CopyBodies(copy) = &mut self.features[idx].kind else {
-            return self.rename(r.feature, name);
+        let number = self.placed_copy_number(r);
+        let kind = &mut self.features[idx].kind;
+        let slot = match kind {
+            FeatureKind::CopyBodies(copy) => copy.items.get_mut(r.index).map(|i| &mut i.name),
+            kind => match copy_names_mut(kind) {
+                Some(names) => number.and_then(|n| names.get_mut(&n)),
+                None => return self.rename(r.feature, name),
+            },
         };
         let name = name.into();
         if name.trim().is_empty() {
             return Err(FeatureError::InvalidInput(tr!("feature-name-empty")));
         }
-        let item = copy
-            .items
-            .get_mut(r.index)
-            .ok_or(FeatureError::BodyNotFound {
-                feature: r.feature.0,
-                index: r.index,
-            })?;
-        if item.name != name {
-            item.name = name;
+        let slot = slot.ok_or(FeatureError::BodyNotFound {
+            feature: r.feature.0,
+            index: r.index,
+        })?;
+        if *slot != name {
+            *slot = name;
             self.edits += 1;
             // Gleichnamige Körper fassen die Stückliste zusammen oder teilen sie wieder.
             self.sync_parts_sheets();
@@ -235,7 +255,7 @@ impl Document {
         for _ in 0..self.features.len() {
             let source = match self.feature(r.feature).map(|f| &f.kind) {
                 Some(FeatureKind::CopyBodies(c)) => c.items.get(r.index).map(|i| i.body),
-                _ => None,
+                _ => self.placed_copy_source(r),
             };
             match source {
                 Some(body) => r = self.naming_origin(body),
@@ -252,7 +272,8 @@ impl Document {
         // Jeder Schritt nimmt der Rolle einen Zusatz: Die Schleife endet.
         while r.origin != id.0 {
             let step = self.feature(FeatureId(r.origin))?;
-            if !matches!(step.kind, FeatureKind::CopyBodies(_)) {
+            let copies = matches!(step.kind, FeatureKind::CopyBodies(_));
+            if !copies && copy_names(&step.kind).is_none() {
                 return None;
             }
             let (role, origin) = copied_from(&r.role)?;

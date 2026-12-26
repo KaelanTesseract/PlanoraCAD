@@ -6154,3 +6154,17 @@ scale-factor-one = A factor of 1 changes nothing.
 
 # Anordnungen und Spiegeln im Modell (TP 12)
 pattern-error-angle = The angle must be between -360° and 360° and must not be 0.
+feature-label-pattern = Rectangular Pattern
+feature-label-pattern-circle = Circular Pattern
+feature-label-mirror = Mirror
+pattern-error-no-axis = No axis is selected.
+pattern-error-too-many = At most { $max } instances are possible.
+mirror-warning-not-joined = Join not possible, multiple bodies were created.
+proj-l-pattern = A pattern or mirror
+proj-pattern-spread-unknown = unknown distribution “{ $value }”
+pattern-field-count = Quantity
+pattern-field-count-1 = Quantity 1
+pattern-field-count-2 = Quantity 2
+pattern-field-distance-1 = Distance 1
+pattern-field-distance-2 = Distance 2
+pattern-field-angle = Angle

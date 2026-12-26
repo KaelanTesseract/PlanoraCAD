@@ -54,6 +54,8 @@ impl Document {
                     | FeatureKind::ReplaceFaces(_)
                     | FeatureKind::Taper(_)
                     | FeatureKind::Combine(_)
+                    | FeatureKind::Pattern(_)
+                    | FeatureKind::Mirror(_)
                     | FeatureKind::SplitBody(_)
                     | FeatureKind::SplitFace(_)
                     | FeatureKind::SilhouetteSplit(_),
@@ -74,6 +76,9 @@ impl Document {
         let f = self.feature(r.feature)?;
         if let FeatureKind::CopyBodies(c) = &f.kind {
             return c.items.get(r.index).map(|i| i.name.clone());
+        }
+        if let Some(name) = self.placed_copy_name(r) {
+            return Some(name.clone());
         }
         let several = r.index > 0
             || self
@@ -110,6 +115,8 @@ impl Document {
                     | FeatureKind::ReplaceFaces(_)
                     | FeatureKind::Taper(_)
                     | FeatureKind::Combine(_)
+                    | FeatureKind::Pattern(_)
+                    | FeatureKind::Mirror(_)
                     | FeatureKind::SplitBody(_)
                     | FeatureKind::SplitFace(_)
                     | FeatureKind::SilhouetteSplit(_),

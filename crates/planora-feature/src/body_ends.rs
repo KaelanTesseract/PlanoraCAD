@@ -9,6 +9,7 @@ use crate::face_refs::for_each_face_ref;
 use crate::model::{
     BodyRef, CopySource, Document, Feature, FeatureId, FeatureKind, FeatureStatus, VertexRef,
 };
+use crate::pattern::copy_names;
 use crate::planes::AxisRef;
 use crate::refs::FaceRef;
 use crate::split::{SplitBodySpec, SplitFaceSpec};
@@ -236,11 +237,13 @@ impl Document {
     fn take_copies(&self, kind: &FeatureKind, steps: &mut Vec<FeatureId>) -> Vec<BodyRef> {
         let copies = |id: FeatureId| match self.feature(id).map(|f| &f.kind) {
             Some(FeatureKind::CopyBodies(c)) => c.items.len(),
+            Some(k) if copy_names(k).is_some() => self.feature(id).map_or(0, body_count),
             _ => 0,
         };
         let by_place = |id: &FeatureId| {
-            self.feature(*id)
-                .is_some_and(|f| bodies_by_place(&f.kind).is_some())
+            self.feature(*id).is_some_and(|f| {
+                bodies_by_place(&f.kind).is_some() || copy_names(&f.kind).is_some()
+            })
         };
         if !steps.iter().any(by_place) {
             return Vec::new();

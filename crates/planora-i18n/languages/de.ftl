@@ -6132,3 +6132,17 @@ scale-factor-one = Mit dem Faktor 1 ändert sich nichts.
 
 # Anordnungen und Spiegeln im Modell (TP 12)
 pattern-error-angle = Der Winkel muss zwischen -360° und 360° liegen und darf nicht 0 sein.
+feature-label-pattern = Rechteckige Anordnung
+feature-label-pattern-circle = Runde Anordnung
+feature-label-mirror = Spiegeln
+pattern-error-no-axis = Es ist keine Achse gewählt.
+pattern-error-too-many = Es sind höchstens { $max } Exemplare möglich.
+mirror-warning-not-joined = Verbinden nicht möglich, es wurden mehrere Körper erstellt.
+proj-l-pattern = Eine Anordnung oder Spiegelung
+proj-pattern-spread-unknown = unbekannte Verteilung „{ $value }“
+pattern-field-count = Anzahl
+pattern-field-count-1 = Anzahl 1
+pattern-field-count-2 = Anzahl 2
+pattern-field-distance-1 = Abstand 1
+pattern-field-distance-2 = Abstand 2
+pattern-field-angle = Winkel

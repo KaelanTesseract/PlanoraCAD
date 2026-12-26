@@ -20,7 +20,7 @@ use planora_mesh::{TessellationOptions, mass_properties, tessellate};
 use std::collections::HashMap;
 
 /// Oberes Bit des Index: Kennung eines abgetrennten Stücks (nie ein Ergebnis-Index).
-const PIECE_KEY_BIT: u32 = 0x8000_0000;
+pub(crate) const PIECE_KEY_BIT: u32 = 0x8000_0000;
 
 /// Ergebnis von [`combine`].
 #[derive(Debug)]

@@ -126,7 +126,7 @@ impl LineRef {
         }
     }
 
-    fn dependencies(&self, out: &mut Vec<FeatureId>) {
+    pub(crate) fn dependencies(&self, out: &mut Vec<FeatureId>) {
         match self {
             LineRef::Axis(a) => DirRef::Axis(a.clone()).dependencies(out),
             LineRef::Revolved(f) => out.push(FeatureId(f.origin)),
@@ -418,6 +418,8 @@ pub(crate) fn name_missing_body(doc: &Document, idx: usize, e: FeatureError) -> 
         FeatureKind::MoveBodies(_)
             | FeatureKind::ScaleBodies(_)
             | FeatureKind::CopyBodies(_)
+            | FeatureKind::Pattern(_)
+            | FeatureKind::Mirror(_)
             | FeatureKind::RemoveBody { .. }
     );
     name_body_missing_at(doc, idx, always, e)

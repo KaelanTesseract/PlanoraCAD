@@ -209,6 +209,7 @@ impl Document {
             return RecomputeReport::default();
         }
         let report = self.recompute_features(cancel);
+        self.name_placed_copies();
         self.sync_parts_sheets();
         report
     }
@@ -458,6 +459,8 @@ impl Document {
             | FeatureKind::MoveBodies(_)
             | FeatureKind::ScaleBodies(_)
             | FeatureKind::CopyBodies(_)
+            | FeatureKind::Pattern(_)
+            | FeatureKind::Mirror(_)
             | FeatureKind::RemoveBody { .. }
             | FeatureKind::Verrunden { .. }
             | FeatureKind::Hole(_)
