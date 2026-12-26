@@ -134,6 +134,8 @@ mod materials;
 mod mesh_bodies;
 #[path = "mirror_bodies.rs"]
 mod mirror_bodies;
+#[path = "modeled_threads.rs"]
+mod modeled_threads;
 #[path = "move_edit.rs"]
 mod move_edit;
 #[path = "named_views.rs"]

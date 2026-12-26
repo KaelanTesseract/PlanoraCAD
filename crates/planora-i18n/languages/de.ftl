@@ -3757,6 +3757,7 @@ proj-err-not-found = „{ $name }“ wurde nicht gefunden.
 proj-err-locked = Das Dokument wird gerade von einem anderen Programm benutzt (gesperrt seit { $since }).
 proj-err-lock-lost = Die Sperre wurde von einem anderen Programm übernommen. Das Dokument wurde nicht verändert; bitte neu öffnen.
 proj-err-needs-branch = Diese Version ist nicht die neueste ihres Zweigs. Bitte einen neuen Zweignamen angeben.
+proj-thread-modeled = Ein modelliertes Gewinde lässt sich noch nicht speichern.
 proj-plugin-body-freeform = Ein Plug-in-Körper mit Freiformkurve im Profil lässt sich nicht speichern.
 proj-plugin-body-bad-direction = Unbekannte Richtung „{ $text }“
 proj-plugin-body-bad-op = Unbekannte Verknüpfung „{ $text }“
@@ -5952,6 +5953,14 @@ thread-error-mixed = Die gewählten Flächen passen nicht zusammen. Ein Außenge
 thread-error-not-cylinder = Ein Gewinde geht nur an zylindrischen Flächen.
 thread-error-face = Die Fläche lässt sich nicht auf das Maß des Gewindes bringen: Sie verschwindet dabei, oder eine glatt anschließende gewählte Fläche braucht einen anderen Versatz.
 thread-error-dims = Die Maße des Gewindes sind ungültig. Durchmesser und Steigung müssen größer als 0 sein.
+thread-error-modeled-dimensions = { $cause } Wähle eine andere Größe oder Klasse.
+thread-error-modeled-turns = { $cause } Kürze das Gewinde oder wähle eine größere Steigung.
+thread-error-modeled-short = { $cause } Wähle eine größere Gewindelänge oder eine längere Fläche.
+thread-error-modeled-wall = { $cause } Lege das Gewinde an, bevor du die Fläche weiter bearbeitest, oder modelliere es nicht.
+thread-error-modeled-neighbour = { $cause } Lege das Gewinde vor der Nut oder Bohrung daneben an, oder kürze es.
+thread-error-modeled-protrusion = Das Gewinde lässt sich nicht modellieren. { $cause }
+thread-error-modeled-trim = { $cause } Lege das Gewinde vor der Nut an.
+thread-error-modeled-hole-length = Ein modelliertes Gewinde darf nicht über die Wand der Bohrung hinausreichen. Verkleinere Gewindelänge oder Gewindeversatz, oder nimm die volle Länge.
 hole-error-not-cut = Die Bohrung lässt sich an keinem Körper schneiden. { $cause }
 hole-warning-missing = { $n ->
     [one] 1 Bohrung fehlt: Ihr Skizzenpunkt ist gelöscht, oder sie lässt sich am Körper nicht schneiden, etwa weil ihre Wand eine Fläche nur tangential berührt.
@@ -5960,6 +5969,10 @@ hole-warning-missing = { $n ->
 hole-warning-partial = { $n ->
     [one] 1 Bohrung ist unvollständig: Sie lässt sich an einem der Körper nicht schneiden, etwa weil ihre Wand dort eine Fläche nur tangential berührt.
    *[other] { $n } Bohrungen sind unvollständig: Sie lassen sich an einem der Körper nicht schneiden, etwa weil ihre Wand dort eine Fläche nur tangential berührt.
+}
+hole-warning-modeled = { $n ->
+    [one] 1 Gewinde ließ sich nicht modellieren, seine Wand bleibt glatt. { $cause }
+   *[other] { $n } Gewinde ließen sich nicht modellieren, ihre Wände bleiben glatt. { $cause }
 }
 hole-field-diameter = Durchmesser
 hole-field-sink-diameter = Senkdurchmesser

@@ -352,6 +352,7 @@ fn hundred_threaded_holes_timing() {
             tap: HoleTap::Tapped {
                 thread,
                 range: None,
+                modeled: false,
             },
             diameter: 6.0,
             tip_angle: None,

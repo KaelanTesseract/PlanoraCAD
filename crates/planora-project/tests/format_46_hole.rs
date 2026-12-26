@@ -148,6 +148,7 @@ fn tapped(standard: ThreadStandard, right_handed: bool, range: Option<ThreadRang
             dims: dims(),
         },
         range,
+        modeled: false,
     }
 }
 
@@ -544,6 +545,7 @@ fn dims_come_from_the_file_not_from_the_library() {
                 tap: HoleTap::Tapped {
                     thread: spec,
                     range: None,
+                    modeled: false,
                 },
                 ..h.clone()
             },

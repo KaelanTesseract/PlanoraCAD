@@ -118,6 +118,7 @@ fn a_thread_shows_its_values() {
             .unwrap(),
             internal: false,
             part,
+            modeled: false,
         }))
     };
     let part = ThreadPart {
@@ -173,6 +174,7 @@ fn a_left_hand_thread_and_a_nameless_class_show_cleanly() {
                 .unwrap(),
             internal,
             part: None,
+            modeled: false,
         }))
     };
     let g_size = &thread_sizes(&lib, ThreadStandard::PipeParallel, true)[0];

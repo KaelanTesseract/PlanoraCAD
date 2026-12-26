@@ -746,6 +746,7 @@ fn a_hole_alone_stays_at_46_and_both_need_47() {
         tap: HoleTap::Tapped {
             thread,
             range: None,
+            modeled: false,
         },
         diameter: 3.0,
         tip_angle: Some(118.0),

@@ -212,7 +212,7 @@ impl HoleForm {
                 };
                 v.set_stored_clearance(screw, &scope);
             }
-            HoleTap::Tapped { thread, range } => {
+            HoleTap::Tapped { thread, range, .. } => {
                 v.tap = HoleTapKind::Tapped;
                 let t = &mut v.thread;
                 t.standard = thread.standard;
@@ -655,6 +655,7 @@ impl HoleForm {
                         offset: value(&v.thread_offset)?,
                     })
                 },
+                modeled: false,
             },
             HoleTapKind::Tapered => v.taper.tap()?,
         };

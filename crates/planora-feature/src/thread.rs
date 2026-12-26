@@ -16,6 +16,7 @@ use crate::face_edit::{self, FacePick, check_picks, kernel_error};
 use crate::formulas::{FieldKey, Formulas, field_keys, field_value};
 use crate::hole::ThreadSpec;
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
+use crate::modeled_thread;
 use crate::refs::{RefCache, find_face};
 
 /// Ende einer Zylinderfläche entlang `frame().z` der Fläche im Körper vor dem Schritt.
@@ -42,6 +43,8 @@ pub struct ThreadFeature {
     pub internal: bool,
     /// `None` = volle Länge.
     pub part: Option<ThreadPart>,
+    /// Echte Gänge am Körper ([`crate::modeled_thread`]); `false` = nur die Linie der Ansicht.
+    pub modeled: bool,
 }
 
 /// Durchmesser, Seite und Länge einer Zylinderfläche (mm).
@@ -116,9 +119,16 @@ impl Cylinder {
         self.frame.z.cross(other.frame.z).length() <= tol.angular
     }
 
-    fn same_axis(&self, other: &Cylinder, tol: &Tolerance) -> bool {
+    pub(crate) fn same_axis(&self, other: &Cylinder, tol: &Tolerance) -> bool {
         let (a, b) = (&self.frame, &other.frame);
         self.parallel(other, tol) && (b.origin - a.origin).cross(a.z).length() <= tol.linear
+    }
+
+    /// Liegt `other` auf diesem Zylinder, wenn er den Radius `radius` hätte?
+    pub(crate) fn same_wall(&self, other: &Cylinder, radius: f64, tol: &Tolerance) -> bool {
+        other.internal == self.internal
+            && (other.radius - radius).abs() <= tol.linear
+            && self.same_axis(other, tol)
     }
 }
 
@@ -181,7 +191,7 @@ impl ThreadFeature {
 
     /// Bereich der Linie auf einer Wand von `lo` bis `hi`. `up`: Die Tiefen zählen in dieselbe
     /// Richtung wie die z-Achse der Fläche vor dem Schritt.
-    fn range(&self, lo: f64, hi: f64, up: bool) -> (f64, f64) {
+    pub(crate) fn range(&self, lo: f64, hi: f64, up: bool) -> (f64, f64) {
         let Some(p) = &self.part else {
             return (lo, hi);
         };
@@ -194,15 +204,23 @@ impl ThreadFeature {
 }
 
 /// Eine gewählte Fläche im Körper vor dem Schritt.
-struct Picked {
-    face: Id<Face>,
-    wall: Cylinder,
+pub(crate) struct Picked {
+    pub(crate) face: Id<Face>,
+    pub(crate) wall: Cylinder,
     /// Tiefen ihrer Enden im eigenen Rahmen.
-    lo: f64,
-    hi: f64,
+    pub(crate) lo: f64,
+    pub(crate) hi: f64,
 }
 
 impl Picked {
+    /// `None`, wenn `face` kein Zylinder ist.
+    pub(crate) fn of(s: &Solid, face: Id<Face>) -> Option<Picked> {
+        let f = &s.faces[face];
+        let wall = Cylinder::of(f)?;
+        let (lo, hi) = depth_range(s, std::iter::once(f), wall.frame.origin, wall.frame.z)?;
+        Some(Picked { face, wall, lo, hi })
+    }
+
     /// Tiefenbereich von Flächen aus `s` im Rahmen dieser Fläche.
     fn depths<'a>(&self, s: &Solid, faces: impl Iterator<Item = &'a Face>) -> Option<(f64, f64)> {
         depth_range(s, faces, self.wall.frame.origin, self.wall.frame.z)
@@ -222,19 +240,16 @@ fn picked(
         if out.iter().any(|p| p.face == face) {
             continue;
         }
-        let f = &s.faces[face];
         let not_cylinder = || FeatureError::InvalidInput(tr!("thread-error-not-cylinder"));
-        let wall = Cylinder::of(f).ok_or_else(not_cylinder)?;
-        let (o, z) = (wall.frame.origin, wall.frame.z);
-        let (lo, hi) = depth_range(s, std::iter::once(f), o, z).ok_or_else(not_cylinder)?;
-        if wall.internal != spec.internal {
+        let picked = Picked::of(s, face).ok_or_else(not_cylinder)?;
+        if picked.wall.internal != spec.internal {
             return Err(FeatureError::InvalidInput(tr!("thread-error-mixed")));
         }
-        let too_long = |p: &ThreadPart| p.offset + p.length > hi - lo + tol.linear;
+        let too_long = |p: &ThreadPart| p.offset + p.length > picked.hi - picked.lo + tol.linear;
         if spec.part.as_ref().is_some_and(too_long) {
             return Err(FeatureError::InvalidInput(tr!("thread-error-length")));
         }
-        out.push(Picked { face, wall, lo, hi });
+        out.push(picked);
     }
     Ok(out)
 }
@@ -307,7 +322,7 @@ fn merged(p: &Picked, after: &Solid, radius: f64, tol: &Tolerance) -> Vec<Id<Fac
 
 /// Bringt die Flächen `picks` von `s` auf den Radius `radius`, Flächen mit gleichem Versatz
 /// zusammen.
-fn resize(
+pub(crate) fn resize(
     s: &Solid,
     picks: &[Picked],
     radius: f64,
@@ -363,7 +378,7 @@ fn resize(
 /// Bereich der gewählten Fläche `p` auf den Flächen `faces` von `after`, im Rahmen von `p`. Ihre
 /// Enden folgen dem Ergebnis (an einem schrägen Ende oder Kegel rückt der Rand mit dem Radius); wo
 /// sie mit einem Nachbarn auf derselben Achse verschmolzen ist, bleibt ihr altes Ende.
-fn own_range(
+pub(crate) fn own_range(
     before: &Solid,
     p: &Picked,
     after: &Solid,
@@ -486,6 +501,9 @@ pub(crate) fn compute(
     for pick in &spec.picks {
         let s = visible_body(doc, visible, pick.body)?;
         before.push((s, picked(s, pick, spec, tol)?));
+    }
+    if spec.modeled {
+        return modeled_thread::compute(doc, id, spec, &before, tol, cancel);
     }
     let (mut computed, sources) = face_edit::rebuild(doc, id, &spec.picks, |i| {
         let (s, picks) = &before[i];

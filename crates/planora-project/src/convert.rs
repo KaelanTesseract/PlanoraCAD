@@ -2604,6 +2604,13 @@ fn kind_to(
                 .filter(|o| !o.is_default())
                 .map(|o| Box::new(options_to(o))),
         },
+        // Das Format kennt modellierte Gewinde noch nicht. Als kosmetische kämen sie falsch zurück.
+        FeatureKind::Hole(h) if matches!(h.tap, HoleTap::Tapped { modeled: true, .. }) => {
+            return Err(ProjectError::Invalid(tr!("proj-thread-modeled")));
+        }
+        FeatureKind::Thread(t) if t.modeled => {
+            return Err(ProjectError::Invalid(tr!("proj-thread-modeled")));
+        }
         FeatureKind::Hole(h) => KindDto::Bohrung(Box::new(hole_to(h))),
         FeatureKind::Thread(t) => KindDto::Gewinde(Box::new(thread_to(t))),
         FeatureKind::Revolve {
@@ -5049,7 +5056,7 @@ fn hole_tap_to(t: &HoleTap) -> BohrGewindeDto {
                 Fit::Loose => PassungDto::Weit,
             },
         },
-        HoleTap::Tapped { thread, range } => BohrGewindeDto::Gewinde {
+        HoleTap::Tapped { thread, range, .. } => BohrGewindeDto::Gewinde {
             norm: thread_standard_to(thread.standard),
             bezeichnung: thread.designation.clone(),
             klasse: thread.class.clone(),
@@ -5128,6 +5135,7 @@ fn hole_tap_from(origin: &str, name: &str, d: &BohrGewindeDto) -> Result<HoleTap
                 }),
                 None => None,
             },
+            modeled: false,
         },
         BohrGewindeDto::Verjuengt {
             norm,
@@ -5497,6 +5505,7 @@ fn thread_from(origin: &str, name: &str, d: &GewindeDto) -> Result<ThreadFeature
             }),
             None => None,
         },
+        modeled: false,
     })
 }
 

@@ -646,6 +646,7 @@ fn a_thread_ends_at_the_shallowest_point_of_the_floor() {
     let tapped = |range| HoleTap::Tapped {
         thread: thread.clone(),
         range,
+        modeled: false,
     };
     h.tap = tapped(None);
     let mut e = d.clone();

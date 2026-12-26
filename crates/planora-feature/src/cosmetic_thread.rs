@@ -8,7 +8,7 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
 
-use crate::hole::HoleFeature;
+use crate::hole::{HoleFeature, HoleTap};
 use crate::hole_build::{drills, face_mark};
 use crate::hole_thread::{reach, span, thread_shape, thread_zone};
 use crate::hole_wall::Walls;
@@ -231,7 +231,7 @@ fn radius_at(
 /// Eintrag für jedes zusammenhängende Stück Wand im Bereich des Gewindes (auch mehrfach, etwa nach
 /// dem Vereinigen mit seiner Kopie). Wandstücke mit geändertem Radius zählen nicht. Tragen zwei
 /// Schritte ein Gewinde auf derselben Fläche, gilt dort das im Verlauf spätere. Unterdrückte und
-/// fehlerhafte Schritte liefern keinen.
+/// fehlerhafte Schritte liefern keinen, modellierte Gewinde auch nicht.
 pub fn cosmetic_threads(doc: &Document) -> Vec<CosmeticThread> {
     // Rückwärts, damit jeder Schritt weiß, was spätere überdecken; ausgegeben wird im Verlauf.
     let mut steps: Vec<Vec<CosmeticThread>> = Vec::new();
@@ -267,10 +267,22 @@ pub fn cosmetic_threads(doc: &Document) -> Vec<CosmeticThread> {
             ),
             _ => {}
         }
+        // Wo ein modelliertes Gewinde sitzt, liegt keine Linie, auch keine eines früheren Schritts.
+        if is_modeled(&f.kind) {
+            out.clear();
+        }
         covered.finish_step();
         steps.push(out);
     }
     steps.into_iter().rev().flatten().collect()
+}
+
+fn is_modeled(kind: &FeatureKind) -> bool {
+    match kind {
+        FeatureKind::Hole(h) => matches!(h.tap, HoleTap::Tapped { modeled: true, .. }),
+        FeatureKind::Thread(t) => t.modeled,
+        _ => false,
+    }
 }
 
 /// Achse und Tiefenrichtung im fertigen Körper: Die Tiefe eines Punkts `p` dort ist

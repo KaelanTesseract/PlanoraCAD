@@ -529,7 +529,7 @@ fn tapped_shows_the_thread_fields_and_the_core_size() {
     assert!(!has(&seen, "Durchmesser"), "{}", all(&seen));
     assert!(!has(&seen, "Gewindelänge") && !has(&seen, "Gewindeversatz"));
     let h = rig.feature();
-    let HoleTap::Tapped { thread, range } = &h.tap else {
+    let HoleTap::Tapped { thread, range, .. } = &h.tap else {
         panic!("{:?}", h.tap)
     };
     assert!(thread.right_handed);
@@ -962,7 +962,7 @@ fn threads_follow_the_core_size() {
         rig.set(FieldKey::Durchmesser, d);
         to(&mut rig, Tapped);
         assert_eq!(choice(&mut rig), size);
-        let HoleTap::Tapped { thread, range } = rig.feature().tap else {
+        let HoleTap::Tapped { thread, range, .. } = rig.feature().tap else {
             panic!()
         };
         assert_eq!(range, None);
@@ -1458,6 +1458,7 @@ fn unknown_threads_stay_as_stored() {
             dims,
         },
         range: None,
+        modeled: false,
     };
     let taper = HoleTap::Tapered {
         standard: ThreadStandard::IsoMetric,
@@ -1523,6 +1524,7 @@ fn unchanged_window_returns_the_stored_feature() {
                 length: 11.0,
                 offset: 1.0,
             }),
+            modeled: false,
         },
     ];
     let extents = [
@@ -1629,6 +1631,7 @@ fn properties_list_the_hole() {
                 )
                 .unwrap(),
                 range: None,
+                modeled: false,
             }
         },
         Formulas::new(),
@@ -1757,6 +1760,7 @@ fn tapped(standard: ThreadStandard, designation: &str, class: &str) -> HoleTap {
         )
         .unwrap(),
         range: None,
+        modeled: false,
     }
 }
 
@@ -1776,6 +1780,7 @@ fn own_thread() -> HoleTap {
             },
         },
         range: None,
+        modeled: false,
     }
 }
 
@@ -2829,6 +2834,7 @@ fn a_stored_custom_thread_stays_without_the_library() {
             },
         },
         range: None,
+        modeled: false,
     };
     let (mut rig, _) = edited(|h| h.tap = tap.clone(), Formulas::new());
     assert_eq!(rig.feature().tap, tap);

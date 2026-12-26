@@ -119,6 +119,7 @@ fn thread(
         thread,
         internal,
         part,
+        modeled: false,
     }))
 }
 
@@ -379,7 +380,11 @@ fn with_hole(tap: HoleTap) -> Document {
 
 fn tapped(thread: ThreadSpec) -> HoleTap {
     let range = None;
-    HoleTap::Tapped { thread, range }
+    HoleTap::Tapped {
+        thread,
+        range,
+        modeled: false,
+    }
 }
 
 #[test]
@@ -415,6 +420,31 @@ fn a_hole_with_a_custom_thread_needs_it() {
     assert!(needs_format_49(&s));
     let back = decode_version(&encode_version(&s).unwrap(), "x.json").unwrap();
     assert_eq!(back.features[1].kind, s.features[1].kind);
+}
+
+/// Bis das Format modellierte Gewinde kennt, ist Speichern ein Fehler: Sie kämen sonst still als
+/// kosmetische zurück.
+#[test]
+fn a_modeled_thread_is_never_saved_as_a_cosmetic_one() {
+    for d in [bolt().0, with_hole(tapped(m10(true, true)))] {
+        let mut s = d.snapshot();
+        encode_version(&s).unwrap();
+        match &mut s.features.last_mut().unwrap().kind {
+            FeatureKind::Thread(t) => t.modeled = true,
+            FeatureKind::Hole(h) => {
+                let HoleTap::Tapped { modeled, .. } = &mut h.tap else {
+                    panic!("kein Gewinde")
+                };
+                *modeled = true;
+            }
+            _ => panic!("kein Gewinde"),
+        }
+        let want = ProjectError::Invalid(planora_i18n::t("proj-thread-modeled"));
+        assert_eq!(
+            encode_version(&s).unwrap_err().to_string(),
+            want.to_string()
+        );
+    }
 }
 
 #[test]

@@ -132,6 +132,7 @@ fn thread(
         thread,
         internal,
         part,
+        modeled: false,
     }))
 }
 

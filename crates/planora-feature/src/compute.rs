@@ -556,7 +556,7 @@ fn compute_unchecked(
                 ..Computed::default()
             })
         }
-        FeatureKind::Hole(h) => crate::hole_bodies::compute(doc, kernel, id, h, visible),
+        FeatureKind::Hole(h) => crate::hole_bodies::compute(doc, kernel, id, h, visible, cancel),
         FeatureKind::Boolean { target, tool, op } => {
             let a = visible_body(doc, visible, *target)?;
             let b = visible_body(doc, visible, *tool)?;

@@ -3774,6 +3774,7 @@ proj-err-not-found = "{ $name }" was not found.
 proj-err-locked = The document is currently in use by another program (locked since { $since }).
 proj-err-lock-lost = The lock was taken over by another program. The document was not changed; please open it again.
 proj-err-needs-branch = This version is not the newest of its branch. Please give a new branch name.
+proj-thread-modeled = A modeled thread cannot be saved yet.
 proj-plugin-body-freeform = A plug-in body with a freeform curve in its profile cannot be saved.
 proj-plugin-body-bad-direction = Unknown direction "{ $text }"
 proj-plugin-body-bad-op = Unknown operation "{ $text }"
@@ -5974,6 +5975,14 @@ thread-error-mixed = The selected faces do not go together. An external thread n
 thread-error-not-cylinder = Threads only work on cylindrical faces.
 thread-error-face = The face cannot be brought to the size of the thread: It would vanish, or a selected face that adjoins it smoothly needs a different offset.
 thread-error-dims = The thread dimensions are invalid. Diameters and pitch must be greater than 0.
+thread-error-modeled-dimensions = { $cause } Choose another size or class.
+thread-error-modeled-turns = { $cause } Shorten the thread or choose a coarser pitch.
+thread-error-modeled-short = { $cause } Choose a greater thread length or a longer face.
+thread-error-modeled-wall = { $cause } Create the thread before you edit the face further, or do not model it.
+thread-error-modeled-neighbour = { $cause } Create the thread before the groove or hole next to it, or shorten it.
+thread-error-modeled-protrusion = The thread cannot be modeled. { $cause }
+thread-error-modeled-trim = { $cause } Create the thread before the groove.
+thread-error-modeled-hole-length = A modeled thread must not extend beyond the wall of the hole. Reduce the thread length or thread offset, or use the full length.
 hole-error-not-cut = The hole cannot be cut into any body. { $cause }
 hole-warning-missing = { $n ->
     [one] 1 hole is missing: its sketch point was deleted, or the body cannot be cut there, for example because the hole wall only touches a face tangentially.
@@ -5982,6 +5991,10 @@ hole-warning-missing = { $n ->
 hole-warning-partial = { $n ->
     [one] 1 hole is incomplete: one of the bodies cannot be cut there, for example because the hole wall only touches a face tangentially.
    *[other] { $n } holes are incomplete: one of the bodies cannot be cut there, for example because the hole wall only touches a face tangentially.
+}
+hole-warning-modeled = { $n ->
+    [one] 1 thread could not be modeled, its wall stays smooth. { $cause }
+   *[other] { $n } threads could not be modeled, their walls stay smooth. { $cause }
 }
 hole-field-diameter = Diameter
 hole-field-sink-diameter = Counterbore/Countersink Diameter

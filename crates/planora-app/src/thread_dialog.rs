@@ -395,6 +395,7 @@ impl FaceWindow for ThreadForm {
             thread: self.choice.spec()?,
             internal: self.choice.internal,
             part,
+            modeled: false,
         }));
         Ok(FaceStep {
             kind,

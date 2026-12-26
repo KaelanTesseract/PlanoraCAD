@@ -420,6 +420,7 @@ fn m10(range: Option<(f64, f64)>) -> HoleTap {
         )
         .unwrap(),
         range: range.map(|(length, offset)| ThreadRange { length, offset }),
+        modeled: false,
     }
 }
 
