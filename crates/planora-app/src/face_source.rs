@@ -149,6 +149,17 @@ fn changed_later<'a>(state: &'a AppState, source: &Feature, tag: &FaceTag) -> Op
             FeatureKind::ReplaceFaces(s) => &s.picks,
             FeatureKind::Thread(t) => &t.picks,
             FeatureKind::MoveFaces(s) => &s.picks,
+            FeatureKind::Taper(s) => {
+                let before = doc.visible_bodies_before(f.id);
+                let solids: Vec<_> = before.iter().map(|b| b.solid).collect();
+                return s.picks.iter().any(|p| {
+                    let Some(b) = doc.body(p.body) else {
+                        return false;
+                    };
+                    let faces = s.leaned(doc, &solids, b, p, &state.kernel.tolerance);
+                    faces.iter().any(|f| b.faces[*f].tag.as_ref() == Some(tag))
+                });
+            }
             FeatureKind::ScaleBodies(s) => {
                 let mut scaled = s.bodies.iter().filter_map(|b| doc.body(*b));
                 return scaled.any(|b| has_face(&b));

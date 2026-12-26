@@ -5382,7 +5382,7 @@ In Fusion nicht gemessen, eigene Festlegungen; Prüfpunkte Handtest:
 
 ### Zusammen mit der Schale (Merge mit TP 13, 2026-12-24)
 - **Schale, „Fläche versetzen“ und „Fläche ersetzen“ an elliptischen Flächen** lehnt das Programm mit dem Namen der Fläche ab, auch wenn nur ein Nachbar am Körper elliptisch ist: Die versetzte Fläche ist keine elliptische mehr, gleichmäßig dick ginge es nur genähert (wie bei Freiformflächen).
-- **Dateiformat:** Schale 44, versetzte und ersetzte Flächen 45, die Bohrung 46, die Schritte aus TP 9 47, Teilen und Kombinieren 48, „Gewinde“ und eigene Gewinde 49, „Flächen verschieben“ 50. Es gilt die höchste Nummer, die das Dokument braucht.
+- **Dateiformat:** Schale 44, versetzte und ersetzte Flächen 45, die Bohrung 46, die Schritte aus TP 9 47, Teilen und Kombinieren 48, „Gewinde“ und eigene Gewinde 49, „Flächen verschieben“ 50, „Verjüngung“ 51. Es gilt die höchste Nummer, die das Dokument braucht.
 - **Kette eines Körpers:** Eine Schale mit mehreren Körpern zählt je Körper, wie „Verschieben“. Bei einem abgetrennten Stück steht nicht fest, von welchem Körper es stammt; „In Zeitachse suchen“ wählt dann die Schritte aller Körper der Schale.
 - **Menü „Bearbeiten“ in niedrigen Fenstern:** Bei etwa 600 Punkten Höhe passen nicht alle Einträge ins Bild; das Menü rollt dann mit dem Mausrad und folgt den Pfeiltasten.
 - **„Automatisch“ nach „Maßstab“:** Die Zahl der Extrusion oder Rundung passt nicht mehr zum Weg der Fläche; „Drücken/Ziehen“ legt deshalb einen neuen Versatz an. An verschobenen und ausgerichteten Körpern ändert es weiter den Ursprung (Ausnahme: nächster Punkt), an einer Kopie entsteht ein neuer Versatz. In Fusion nicht gemessen.
@@ -5408,6 +5408,34 @@ Bekannte Grenzen, älter als TP 9 (dieselben Körper scheitern ohne die neuen Sc
 - **„Bis“ an einer ovalen Fläche:** Geht nicht; die Meldung nennt die Fläche. In einen ovalen Körper bohren geht, auch durch die ovale Seite hinaus („Alle“). Fusion-Verhalten nicht gemessen.
 - **Reihenfolge in der Zeitleiste:** Die Bohrung liest auch die Körper ihrer Platzierung, ihrer Bezugskanten und ihres Ziels. Ein Schritt, der einen davon verbraucht, lässt sich nicht davor ziehen (wie bei „Fläche ersetzen“).
 - **Drücken/Ziehen an der Wand einer Bohrung:** legt wie bisher einen neuen Versatz an und ändert nicht den Durchmesser der Bohrung (Stand aus TP 11, hier nicht geändert).
+
+## TP 13 Etappe 4 – Verjüngung (Zweig `feature/tp13-verjuengung`)
+
+Stand: 2026-12-26. Plan: `plans/2026-12-26-tp13-etappe4-verjuengung.md`, Messwerte: `specs/2026-12-26-tp13-verjuengung-messung.md`.
+
+### Bewusst anders als Fusion (mit dem Plan freigegeben)
+- **A1 Trennfuge nur mit geradem Schnitt:** Die Trennfuge muss jede gewählte Fläche in einer geraden Linie schneiden, einen Zylinder in einem Kreis quer zur Achse. Bogen, Knick und Stufe ergäben windschiefe Flächen, die der Kernel nicht kennt. Es kommt eine Meldung.
+- **A2 „Trennfuge verschieben“** geht nur, wenn die Fuge parallel zur gegenüberliegenden Kante läuft.
+- **A3 Nur Ebenen sowie Zylinder und Kegel längs der Zugrichtung.** Kugel, Torus, ovale Flächen, Freiform und quer liegende Zylinder gehen nicht.
+
+### In Fusion nicht gemessen
+- Winkel von −89° bis 89°.
+- Rundungen zwischen geneigten und stehenden Ebenen behalten ihren Radius, auch am Deckel. Gemessen ist nur die senkrechte Ecke.
+- Eckrundungen längs der Zugrichtung werden an einer Trennfuge zu Kegeln, nur so passen beide Seiten zusammen.
+- Eine Kante als Trennwerkzeug neigt die gewählten Flächen, an denen sie liegt, ohne sie zu teilen.
+- Sind bei „Beide“ beide Außenkanten fest, kommt eine Meldung.
+- Vorgaben beim Öffnen: Feste Ebene, Eine Seite, Relativ, Tangentenkette an, 0°.
+- Die Tangentenkette lässt Ebenen quer zur Zugrichtung aus, etwa den Deckel hinter einer runden Kante. Selbst gewählt, geben sie eine Meldung.
+
+### Lücken gegen Fusion (Meldung, nie ein falscher Körper)
+- Nur eine Seite neigen, wenn der Deckel rundum verrundet ist.
+- Nur eine Seite auf beiden Seiten der Ebene neigen, wenn der Körper Eckrundungen hat und die Tangentenkette aus ist.
+- Ein ganz verrundeter Körper mit Teilung.
+- In diesen Fällen hilft es, die Verjüngung vor die Rundung zu setzen.
+
+### Hinweise
+- **Gewinde:** Eine geneigte Gewindewand ist ein Kegel, die Gewindelinie verschwindet dort wie nach „Fläche versetzen“.
+- **Drücken/Ziehen:** An einer geneigten Fläche legt Q einen neuen Versatz an, die Höhe der Extrusion bleibt.
 
 ## TP 13 – Flächen verschieben (Zweig `feature/tp13-flaechen-verschieben`)
 

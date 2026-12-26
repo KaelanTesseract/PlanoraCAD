@@ -38,6 +38,7 @@ pub const DIALOG_KEYS: &[&str] = &[
     "thread",
     "split_body",
     "split_face",
+    "taper",
     "silhouette_split",
     // Bearbeiten eines Features (`feature_dialog`), je Art; eigene Plätze, weil das Fenster
     // „Bearbeiten“ neben dem Erzeugen-Fenster derselben Art offen sein kann

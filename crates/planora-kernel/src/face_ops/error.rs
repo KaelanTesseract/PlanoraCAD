@@ -32,6 +32,14 @@ pub enum FaceOpError {
     PartingNotPlanar,
     /// Silhouette: „Körper mit Wandung“ an einem Körper ohne geschlossenen Hohlraum.
     NoShell,
+    /// Verjüngung: Die Fläche liegt quer zur Zugrichtung.
+    AcrossPull,
+    /// Verjüngung: weder Ebene noch Zylinder oder Kegel längs der Zugrichtung.
+    TaperSurface,
+    /// Verjüngung: Die Trennfuge schneidet die Fläche nicht in einer Geraden.
+    TaperCut,
+    /// „Trennfuge verschieben“: Die Fuge läuft nicht parallel zur Außenkante.
+    TaperNotParallel,
     Unsupported(String),
     Boolean(BooleanError),
     Cancelled,
@@ -61,6 +69,10 @@ impl fmt::Display for FaceOpError {
             FaceOpError::ToolTooShort => tr!("kernel-face-op-tool-too-short"),
             FaceOpError::PartingNotPlanar => tr!("kernel-face-op-parting-not-planar"),
             FaceOpError::NoShell => tr!("kernel-face-op-no-shell"),
+            FaceOpError::AcrossPull => tr!("kernel-face-op-across-pull"),
+            FaceOpError::TaperSurface => tr!("kernel-face-op-taper-surface"),
+            FaceOpError::TaperCut => tr!("kernel-face-op-taper-cut"),
+            FaceOpError::TaperNotParallel => tr!("kernel-face-op-taper-not-parallel"),
             FaceOpError::Unsupported(msg) => msg.clone(),
             FaceOpError::Boolean(e) => e.to_string(),
             FaceOpError::Cancelled => BooleanError::Cancelled.to_string(),

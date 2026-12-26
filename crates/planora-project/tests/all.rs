@@ -138,6 +138,8 @@ mod format_48_split;
 mod format_49_thread;
 #[path = "format_50_move_faces.rs"]
 mod format_50_move_faces;
+#[path = "format_51_taper.rs"]
+mod format_51_taper;
 #[path = "format_voll.rs"]
 mod format_voll;
 #[path = "fsutil.rs"]

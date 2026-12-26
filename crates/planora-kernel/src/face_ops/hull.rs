@@ -56,6 +56,11 @@ pub(crate) trait Path {
     fn carry(&self, face: Id<Face>, p: DVec3, along: DVec3, s: f64) -> Option<(DVec3, DVec3)>;
     /// Bleiben gerade Kanten gerade?
     fn keeps_lines(&self) -> bool;
+    /// Die Ebene, in der die Fuge zwischen zwei Stücken derselben Fläche liegt und wandert. Die
+    /// Träger der Stücke fallen anfangs zusammen und bestimmen die Fuge darum nicht selbst.
+    fn hinge(&self, _a: Id<Face>, _b: Id<Face>) -> Option<Surface> {
+        None
+    }
     /// Die starre Bewegung bei `s`, die alle diese Flächen mitmachen: Jede wandert mit oder liegt
     /// so, dass die Bewegung sie in sich verschiebt.
     fn rigid(&self, faces: &[Id<Face>], s: f64) -> Option<DMat4>;
@@ -88,6 +93,9 @@ impl Path for Part<'_> {
     }
     fn keeps_lines(&self) -> bool {
         self.path.keeps_lines()
+    }
+    fn hinge(&self, a: Id<Face>, b: Id<Face>) -> Option<Surface> {
+        self.path.hinge(a, b)
     }
     fn rigid(&self, faces: &[Id<Face>], s: f64) -> Option<DMat4> {
         self.path.rigid(faces, s * self.t)
@@ -693,6 +701,9 @@ impl<'a> Builder<'a> {
         if faces.len() < 3 {
             return Ok(Corner::Free);
         }
+        if let Some(h) = pairs.iter().find_map(|(a, b)| self.path.hinge(*a, *b)) {
+            return self.hinge_corner(p, &pairs, &edges, &h);
+        }
         let touching: Vec<(Id<Face>, Id<Face>)> = edges
             .iter()
             .filter(|e| self.smooth[e.index()])
@@ -752,6 +763,48 @@ impl<'a> Builder<'a> {
             }
         }
         Err(crowded_corner())
+    }
+
+    /// Ende einer Fuge: zwei Nachbarn auf derselben Seite der Fuge und deren Ebene.
+    fn hinge_corner(
+        &self,
+        p: DVec3,
+        pairs: &[(Id<Face>, Id<Face>)],
+        edges: &[Id<Edge>],
+        hinge: &Surface,
+    ) -> Result<Corner, FaceOpError> {
+        let smooth = |pair: &(Id<Face>, Id<Face>)| {
+            edges
+                .iter()
+                .any(|e| self.smooth[e.index()] && self.pairs[e.index()] == Some(*pair))
+        };
+        let q = pairs
+            .iter()
+            .filter(|(a, b)| self.path.hinge(*a, *b).is_none())
+            .find_map(|pair| {
+                let smooth = smooth(pair);
+                track(p, &|s| {
+                    let (x, y) = (self.path.surface(pair.0, s)?, self.path.surface(pair.1, s)?);
+                    if smooth {
+                        let c = contact_surface(&x, &y, self.tol)
+                            .or_else(|| contact_surface(&y, &x, self.tol))?;
+                        Some([x, c, hinge.clone()])
+                    } else {
+                        Some([x, y, hinge.clone()])
+                    }
+                })
+            })
+            .ok_or_else(no_contact)?;
+        let on = |f: &Id<Face>| {
+            self.last[f.index()]
+                .as_ref()
+                .is_some_and(|s| s.implicit(q).abs() <= self.tol.linear)
+        };
+        if pairs.iter().all(|(a, b)| on(a) && on(b)) {
+            Ok(Corner::One(q))
+        } else {
+            Err(crowded_corner())
+        }
     }
 
     /// Ecke, an der sich zwei gleich dicke Zylinder mit sich schneidenden Achsen kreuzen (vier
@@ -1095,7 +1148,10 @@ impl<'a> Builder<'a> {
         let curve = if still {
             e.curve.clone()
         } else {
-            let contact = smooth.then(|| contact_surface(sa, sb, self.tol)).flatten();
+            let contact = self
+                .path
+                .hinge(a, b)
+                .or_else(|| smooth.then(|| contact_surface(sa, sb, self.tol)).flatten());
             let tries = match &contact {
                 Some(c) => vec![(sa, c), (sb, c)],
                 None => vec![(sa, sb)],
@@ -1165,7 +1221,9 @@ impl<'a> Builder<'a> {
                 frame: planora_math::Frame::from_origin_normal(q, n),
             };
             let (x, y) = (self.path.surface(a, s)?, self.path.surface(b, s)?);
-            if smooth {
+            if let Some(h) = self.path.hinge(a, b) {
+                Some([x, h, across])
+            } else if smooth {
                 let c = contact_surface(&x, &y, self.tol)?;
                 let flat = matches!(x, Surface::Plane { .. } | Surface::Cylinder { .. });
                 Some([if flat { x } else { y }, c, across])

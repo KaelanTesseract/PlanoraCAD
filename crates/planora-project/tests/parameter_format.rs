@@ -206,7 +206,7 @@ const NEW_KEYS: [&str; 3] = ["\"parameter\"", "\"formeln\"", "\"naechster_parame
 
 #[test]
 fn format_9_only_with_parameters_or_formulas() {
-    assert_eq!(FORMAT_VERSION, 50); // seit Skizzen 10 (3D-Skizze)
+    assert_eq!(FORMAT_VERSION, 51); // seit Skizzen 10 (3D-Skizze)
     let mut d = quader();
     assert_eq!(required_format(&d.snapshot()), 1);
 
@@ -842,10 +842,10 @@ fn limits_count_characters_not_bytes() {
 #[test]
 fn too_new() {
     let good = encode_version(&full_document().snapshot()).unwrap();
-    let e = bad(&good.replacen("\"format\": 9", "\"format\": 51", 1));
-    assert!(matches!(e, ProjectError::TooNew { found: 51, .. }), "{e:?}");
-    let e = bad("{\"format\": 51, \"parameter\": \"ganz anders\"}");
-    assert!(matches!(e, ProjectError::TooNew { found: 51, .. }), "{e:?}");
+    let e = bad(&good.replacen("\"format\": 9", "\"format\": 52", 1));
+    assert!(matches!(e, ProjectError::TooNew { found: 52, .. }), "{e:?}");
+    let e = bad("{\"format\": 52, \"parameter\": \"ganz anders\"}");
+    assert!(matches!(e, ProjectError::TooNew { found: 52, .. }), "{e:?}");
     // Format 9 selbst ist nicht zu neu.
     assert!(decode_version(&good, "x").is_ok());
 }

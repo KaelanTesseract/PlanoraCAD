@@ -226,6 +226,8 @@ mod spun_profile;
 mod step_bodies;
 #[path = "surface_project.rs"]
 mod surface_project;
+#[path = "taper.rs"]
+mod taper;
 #[path = "text_refs.rs"]
 mod text_refs;
 #[path = "thread_feature.rs"]

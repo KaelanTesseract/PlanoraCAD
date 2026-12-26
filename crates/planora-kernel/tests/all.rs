@@ -98,6 +98,8 @@ mod face_ops_arrange;
 mod face_ops_skin;
 #[path = "face_profile.rs"]
 mod face_profile;
+#[path = "face_taper.rs"]
+mod face_taper;
 #[path = "geometry.rs"]
 mod geometry;
 #[path = "ids.rs"]

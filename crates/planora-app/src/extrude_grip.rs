@@ -258,10 +258,13 @@ fn taper_screen_deg(map: &Map, shape: GripShape, q: Pos2) -> Option<f64> {
     Some(deg * f64::from(sign))
 }
 
+/// Stelle des Drehgriffs in [`grip_start`] und [`drag_value`].
+pub(crate) const TURN: usize = 2;
+
 /// Drehpunkt und 0°-Arm des Konusgriffs auf dem Bildschirm und das Vorzeichen, mit dem eine
 /// Drehung auf dem Bildschirm in den Konuswinkel eingeht. `None`, wenn die Drehung von vorn
 /// nicht zu sehen ist (Achse zeigt auf den Betrachter).
-fn taper_screen_frame(map: &Map, shape: GripShape) -> Option<(Pos2, egui::Vec2, f32)> {
+pub(crate) fn taper_screen_frame(map: &Map, shape: GripShape) -> Option<(Pos2, egui::Vec2, f32)> {
     let GripShape::Angle {
         center,
         axis,
@@ -286,7 +289,7 @@ fn taper_screen_frame(map: &Map, shape: GripShape) -> Option<(Pos2, egui::Vec2, 
 /// Weltpunkt, an dem der Zug am Griff `i` beginnt: beim Konusgriff ein Punkt auf dem Sehstrahl
 /// durch den Zeiger (in Tiefe des Drehpunkts, sein Bildpunkt ist der Zeiger), sonst wie beim
 /// Ebenen-Griff.
-fn grip_start(map: &Map, i: usize, shape: GripShape, q: Pos2) -> Option<DVec3> {
+pub(crate) fn grip_start(map: &Map, i: usize, shape: GripShape, q: Pos2) -> Option<DVec3> {
     match shape {
         GripShape::Angle { center, .. } if i == 2 => {
             let (o, dir) = map.ray(q);
@@ -299,7 +302,7 @@ fn grip_start(map: &Map, i: usize, shape: GripShape, q: Pos2) -> Option<DVec3> {
 /// Gezogener Wert des Griffs `i`: beim Konusgriff der Startwert plus die Drehung des Zeigers um
 /// den Drehpunkt auf dem Bildschirm (Zeiger beim Greifen: Bildpunkt von `d.start`), sonst wie
 /// beim Ebenen-Griff.
-fn drag_value(map: &Map, i: usize, d: GripDrag, q: Pos2) -> Option<f64> {
+pub(crate) fn drag_value(map: &Map, i: usize, d: GripDrag, q: Pos2) -> Option<f64> {
     if i != 2 {
         return dragged(map, d, q);
     }

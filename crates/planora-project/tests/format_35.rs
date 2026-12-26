@@ -125,7 +125,7 @@ fn arts(v: &serde_json::Value) -> Vec<&serde_json::Value> {
 
 #[test]
 fn newest_format_is_35() {
-    assert_eq!(FORMAT_VERSION, 50);
+    assert_eq!(FORMAT_VERSION, 51);
 }
 
 #[test]

@@ -220,6 +220,8 @@ action_table! {
     Chamfer, "modell.fase", "action-chamfer", Model, [];
     /// Fusion „Schale“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
     Shell, "modell.schale", "action-shell", Model, [];
+    /// Fusion „Verjüngung“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
+    Taper, "modell.verjuengung", "action-taper", Model, [];
     /// Fusion „Fläche versetzen“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
     OffsetFace, "modell.flaeche_versetzen", "action-offset-face", Model, [];
     /// Fusion „Fläche ersetzen“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
@@ -679,6 +681,7 @@ impl Action {
                 | Action::OffsetFace
                 | Action::ReplaceFace
                 | Action::SplitFace
+                | Action::Taper
                 | Action::SplitBody
                 | Action::SilhouetteSplit
                 | Action::CreateSketch
