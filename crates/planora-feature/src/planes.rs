@@ -15,6 +15,7 @@ use crate::ucs::{child_axis, child_plane, require_ucs_frame};
 use planora_i18n::tr;
 use planora_kernel::{Curve, Solid, Surface};
 use planora_math::{DQuat, DVec3, Frame, Tolerance};
+use planora_sketch::path::{PathPiece, chain};
 use planora_sketch::{CurveId, CurveKind, PointId, plane_of_face};
 
 /// Bezug einer Ebene: Grundebene, ebene Körperfläche oder eine frühere Konstruktionsebene.
@@ -1311,192 +1312,8 @@ fn two_edges_frame(
     Ok(fusion_default_frame(origin, n))
 }
 
-/// Ein Stück eines Pfades in Laufrichtung.
-#[derive(Clone, Debug)]
-enum PathPiece {
-    Line {
-        a: DVec3,
-        b: DVec3,
-    },
-    /// `center + radius (cos t ex + sin t ey)`, t von `t0` bis `t0 + sweep`.
-    Arc {
-        center: DVec3,
-        ex: DVec3,
-        ey: DVec3,
-        radius: f64,
-        t0: f64,
-        sweep: f64,
-    },
-    /// Linienzug (Ellipse, Spline, Freiform: angenähert).
-    Poly(Vec<DVec3>),
-}
-
 /// Punkte je Freiformkante (Annäherung als Linienzug).
 const PATH_POLY_STEPS: usize = 512;
-
-impl PathPiece {
-    fn arc_point(center: DVec3, ex: DVec3, ey: DVec3, r: f64, t: f64) -> DVec3 {
-        center + (ex * t.cos() + ey * t.sin()) * r
-    }
-
-    fn start(&self) -> DVec3 {
-        match self {
-            PathPiece::Line { a, .. } => *a,
-            PathPiece::Arc {
-                center,
-                ex,
-                ey,
-                radius,
-                t0,
-                ..
-            } => Self::arc_point(*center, *ex, *ey, *radius, *t0),
-            PathPiece::Poly(p) => p[0],
-        }
-    }
-
-    fn end(&self) -> DVec3 {
-        match self {
-            PathPiece::Line { b, .. } => *b,
-            PathPiece::Arc {
-                center,
-                ex,
-                ey,
-                radius,
-                t0,
-                sweep,
-            } => Self::arc_point(*center, *ex, *ey, *radius, t0 + sweep),
-            PathPiece::Poly(p) => p[p.len() - 1],
-        }
-    }
-
-    fn length(&self) -> f64 {
-        match self {
-            PathPiece::Line { a, b } => a.distance(*b),
-            PathPiece::Arc { radius, sweep, .. } => radius * sweep.abs(),
-            PathPiece::Poly(p) => p.windows(2).map(|w| w[0].distance(w[1])).sum(),
-        }
-    }
-
-    fn reversed(self) -> PathPiece {
-        match self {
-            PathPiece::Line { a, b } => PathPiece::Line { a: b, b: a },
-            PathPiece::Arc {
-                center,
-                ex,
-                ey,
-                radius,
-                t0,
-                sweep,
-            } => PathPiece::Arc {
-                center,
-                ex,
-                ey,
-                radius,
-                t0: t0 + sweep,
-                sweep: -sweep,
-            },
-            PathPiece::Poly(mut p) => {
-                p.reverse();
-                PathPiece::Poly(p)
-            }
-        }
-    }
-
-    /// Punkt und Einheitstangente bei der Bogenlänge `s` (0 ≤ s ≤ Länge).
-    fn at(&self, s: f64) -> (DVec3, DVec3) {
-        match self {
-            PathPiece::Line { a, b } => {
-                let d = (*b - *a).normalize_or_zero();
-                (*a + d * s, d)
-            }
-            PathPiece::Arc {
-                center,
-                ex,
-                ey,
-                radius,
-                t0,
-                sweep,
-            } => {
-                let t = t0 + sweep.signum() * s / radius;
-                let tangent = (*ey * t.cos() - *ex * t.sin()) * sweep.signum();
-                (Self::arc_point(*center, *ex, *ey, *radius, t), tangent)
-            }
-            PathPiece::Poly(p) => {
-                let mut rest = s;
-                for w in p.windows(2) {
-                    let l = w[0].distance(w[1]);
-                    if l <= 0.0 {
-                        continue;
-                    }
-                    let d = (w[1] - w[0]) / l;
-                    if rest <= l {
-                        return (w[0] + d * rest, d);
-                    }
-                    rest -= l;
-                }
-                let n = p.len();
-                let d = (p[n - 1] - p[n - 2]).normalize_or_zero();
-                (p[n - 1], d)
-            }
-        }
-    }
-
-    /// Bogenlänge und Abstand des Punktes des Stücks, der `q` am nächsten liegt.
-    fn closest(&self, q: DVec3) -> (f64, f64) {
-        let on_segment = |a: DVec3, b: DVec3| {
-            let l = a.distance(b);
-            let s = if l > 0.0 {
-                ((q - a).dot(b - a) / l).clamp(0.0, l)
-            } else {
-                0.0
-            };
-            let p = if l > 0.0 { a + (b - a) * (s / l) } else { a };
-            (s, p.distance(q))
-        };
-        match self {
-            PathPiece::Line { a, b } => on_segment(*a, *b),
-            PathPiece::Arc {
-                center,
-                ex,
-                ey,
-                radius,
-                t0,
-                sweep,
-            } => {
-                let l = q - *center;
-                let t = l.dot(*ey).atan2(l.dot(*ex));
-                // Winkel ab dem Anfang in Laufrichtung, in [0, 2π).
-                let rel = ((t - t0) * sweep.signum()).rem_euclid(std::f64::consts::TAU);
-                let mut best = (0.0, self.start().distance(q));
-                let len = self.length();
-                let e = (len, self.end().distance(q));
-                if e.1 < best.1 {
-                    best = e;
-                }
-                if rel <= sweep.abs() {
-                    let s = rel * radius;
-                    let d = self.at(s).0.distance(q);
-                    if d < best.1 {
-                        best = (s, d);
-                    }
-                }
-                best
-            }
-            PathPiece::Poly(p) => {
-                let mut acc = 0.0;
-                let mut best = (0.0, f64::INFINITY);
-                for w in p.windows(2) {
-                    let (s, d) = on_segment(w[0], w[1]);
-                    if d < best.1 {
-                        best = (acc + s, d);
-                    }
-                    acc += w[0].distance(w[1]);
-                }
-                best
-            }
-        }
-    }
-}
 
 fn path_empty() -> FeatureError {
     FeatureError::InvalidInput(tr!("feature-plane-path-empty"))
@@ -1674,37 +1491,17 @@ fn path_chain<'a>(
     tol: &Tolerance,
     cache: &RefCache<'a>,
 ) -> Result<Vec<Piece>, FeatureError> {
-    let mut pieces = edges
+    let pieces = edges
         .iter()
         .map(|e| path_piece(doc, e, solids, cache))
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter();
-    let first = pieces.next().ok_or_else(path_empty)?;
-    let mut chain = std::collections::VecDeque::from([first]);
-    let near = |a: DVec3, b: DVec3| a.distance(b) <= tol.linear.max(1e-9);
-    let mut rest: Vec<Piece> = pieces.collect();
-    while !rest.is_empty() {
-        let (head, tail) = (chain[0].start(), chain[chain.len() - 1].end());
-        let Some(i) = rest.iter().position(|p| {
-            near(p.start(), tail)
-                || near(p.end(), tail)
-                || near(p.end(), head)
-                || near(p.start(), head)
-        }) else {
-            return Err(path_empty());
-        };
-        let p = rest.remove(i);
-        if near(p.start(), tail) {
-            chain.push_back(p);
-        } else if near(p.end(), tail) {
-            chain.push_back(p.reversed());
-        } else if near(p.end(), head) {
-            chain.push_front(p);
-        } else {
-            chain.push_front(p.reversed());
-        }
-    }
-    Ok(chain.into())
+        .collect::<Result<Vec<_>, _>>()?;
+    chain(
+        pieces,
+        |p| (p.start(), p.end()),
+        Piece::reversed,
+        tol.linear.max(1e-9),
+    )
+    .ok_or_else(path_empty)
 }
 
 /// Länge des Pfades in mm; `None` bei einer Achse (unbegrenzt). Fehler bei leerem oder nicht

@@ -25,6 +25,7 @@ pub(crate) mod intersect;
 pub mod linalg;
 pub mod model;
 pub mod offset;
+pub mod path;
 pub mod pattern;
 pub(crate) mod pattern_cycles;
 pub mod profile;
