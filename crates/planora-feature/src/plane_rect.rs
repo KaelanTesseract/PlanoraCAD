@@ -14,7 +14,7 @@
 use crate::planes::{PerpBase, PlaneBase, PlaneDef};
 use crate::refs::FaceRef;
 use planora_kernel::{Face, Id, Solid, Surface};
-use planora_math::{DVec3, Frame};
+use planora_math::{DVec3, Frame, Tolerance};
 use planora_mesh::{Discretizer, Mesh, TessellationOptions, tessellate, tessellate_face};
 use std::cell::OnceCell;
 
@@ -81,6 +81,12 @@ fn fixed_mesh(solid: &Solid) -> Option<Mesh> {
 /// Hüllquader des Netzes eines Körpers (feste Sehnentoleranz); `None` ohne Netz.
 pub fn solid_bounds(solid: &Solid) -> Option<(DVec3, DVec3)> {
     mesh_bounds(&fixed_mesh(solid)?)
+}
+
+/// Genaue Hülle eines Körpers ([`planora_kernel::bounds::exact_bounds`]) mit dem festen Netz.
+pub(crate) fn exact_box(solid: &Solid, tol: &Tolerance) -> Option<(DVec3, DVec3)> {
+    let mesh = fixed_mesh(solid)?;
+    planora_kernel::bounds::exact_bounds(solid, &mesh.positions, tol).map(|b| (b.min, b.max))
 }
 
 fn mesh_bounds(mesh: &Mesh) -> Option<(DVec3, DVec3)> {

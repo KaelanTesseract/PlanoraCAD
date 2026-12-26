@@ -262,6 +262,7 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
                 ..
             } => vec![Anzahl1],
             PatternLayout::Circle { .. } => vec![Anzahl1, Winkel],
+            PatternLayout::Path(_) => vec![Anzahl1, Abstand1, Anteil],
         },
         FeatureKind::OffsetFaces(_) => vec![Abstand],
         FeatureKind::Taper(s) if s.kind.two_angles() => vec![Winkel, Winkel2],
@@ -415,6 +416,12 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
         (_, FieldKey::Y) => tr!("props-position-y"),
         (_, FieldKey::Z) => tr!("props-position-z"),
         (_, FieldKey::Abstand) => tr!("blend-field-distance"),
+        (FeatureKind::Pattern(p), FieldKey::Abstand1)
+            if matches!(p.layout, PatternLayout::Path(_)) =>
+        {
+            tr!("pattern-field-distance")
+        }
+        (FeatureKind::Pattern(_), FieldKey::Anteil) => tr!("pattern-field-start"),
         (FeatureKind::Pattern(_), FieldKey::Abstand1) => tr!("pattern-field-distance-1"),
         (FeatureKind::Pattern(_), FieldKey::Abstand2) => tr!("pattern-field-distance-2"),
         (FeatureKind::Pattern(_), FieldKey::Winkel) => tr!("pattern-field-angle"),
@@ -454,7 +461,7 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
         (_, FieldKey::GewindeLaenge) => tr!("hole-field-thread-length"),
         (_, FieldKey::GewindeVersatz) => tr!("hole-field-thread-offset"),
         (FeatureKind::Pattern(p), FieldKey::Anzahl1)
-            if matches!(p.layout, PatternLayout::Circle { .. }) =>
+            if !matches!(p.layout, PatternLayout::Rect { .. }) =>
         {
             tr!("pattern-field-count")
         }
@@ -581,6 +588,9 @@ macro_rules! field_table {
                 (PatternLayout::Rect { second, .. }, Abstand2) => Some($($r)+ second.value),
                 (PatternLayout::Circle { count, .. }, Anzahl1) => Some(count),
                 (PatternLayout::Circle { angle, .. }, Winkel) => Some(angle),
+                (PatternLayout::Path(p), Anzahl1) => Some($($r)+ p.count),
+                (PatternLayout::Path(p), Abstand1) => Some($($r)+ p.value),
+                (PatternLayout::Path(p), Anteil) => Some($($r)+ p.start),
                 _ => None,
             },
             FeatureKind::OffsetFaces(s) => match $key {

@@ -7,17 +7,20 @@ use planora_kernel::Solid;
 use planora_math::{DMat4, DVec3, Tolerance};
 
 use super::layout::{MAX_INSTANCES, Spread, Way, circle_steps, line_steps};
+use crate::axes::AxisEdgeRef;
 use crate::compute::in_range;
 use crate::error::FeatureError;
 use crate::model::{BodyRef, Document, FeatureId};
 use crate::placement::LineRef;
-use crate::planes::{AxisRef, axis_dependencies};
+use crate::plane_rect::exact_box;
+use crate::planes::{AxisRef, axis_dependencies, path_edge_dependencies, resolve_path};
+use planora_sketch::path::{Path, PathRun, path_steps};
 
 /// Namen der Kopien, nach der Nummer ihrer Kennung ([`planora_drawing::parts::BodyKey::index`]).
 /// Das Rechnen trägt neue ein; ein Name bleibt auch, wenn sein Exemplar gerade fehlt.
 pub type CopyNames = BTreeMap<u32, String>;
 
-/// Schritt „Rechteckige/Runde Anordnung“. Die Originale bleiben; Ergebnisse sind die Kopien, erst
+/// Schritt „Rechteckige/Runde Anordnung“ und „Anordnung auf Pfad“. Die Originale bleiben; Ergebnisse sind die Kopien, erst
 /// alle des ersten Körpers, dann die des nächsten.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PatternStep {
@@ -31,7 +34,10 @@ pub struct PatternStep {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PatternLayout {
     /// Ohne zweite Achse oder mit einer gleichlaufenden steht Richtung 2 senkrecht auf Richtung 1.
-    Rect { first: Row, second: Row },
+    Rect {
+        first: Row,
+        second: Row,
+    },
     Circle {
         axis: LineRef,
         /// Wird gerundet, mindestens 1.
@@ -40,6 +46,27 @@ pub enum PatternLayout {
         angle: f64,
         spread: CircleSpread,
     },
+    Path(PathRow),
+}
+
+/// Exemplare entlang eines Pfads.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PathRow {
+    /// Zusammenhängende Kanten und Skizzenkurven; Laufrichtung ist die der ersten.
+    pub edges: Vec<AxisEdgeRef>,
+    /// Läuft andersherum. Das Fenster stellt es beim Wählen so ein, dass der Pfad am Ende neben
+    /// den Objekten beginnt; danach bleibt es, auch wenn sich Objekte oder Pfad bewegen.
+    pub flip: bool,
+    /// Wird gerundet, mindestens 1.
+    pub count: f64,
+    pub spread: Spread,
+    /// Abstand oder Ausdehnung in mm, nicht negativ.
+    pub value: f64,
+    /// Startpunkt als Anteil der Pfadlänge, 0…1, ab dem Anfang in Laufrichtung.
+    pub start: f64,
+    pub way: Way,
+    /// „Pfadrichtung“: Die Exemplare drehen sich mit dem Pfad. Sonst „Identisch“.
+    pub along: bool,
 }
 
 /// Eine Richtung der rechteckigen Anordnung.
@@ -96,6 +123,18 @@ impl PatternLayout {
                 ([first.count, second.count], [first.value, second.value])
             }
             PatternLayout::Circle { count, angle, .. } => ([*count, 1.0], [*angle, 0.0]),
+            PatternLayout::Path(p) => {
+                if p.edges.is_empty() {
+                    return Err(invalid(tr!("pattern-error-no-path")));
+                }
+                if p.value < 0.0 {
+                    return Err(invalid(tr!("pattern-error-negative")));
+                }
+                if !(0.0..=1.0).contains(&p.start) {
+                    return Err(invalid(tr!("pattern-error-start")));
+                }
+                ([p.count, 1.0], [p.value, p.start])
+            }
         };
         if !values.into_iter().all(in_range) || !counts.into_iter().all(f64::is_finite) {
             return Err(FeatureError::OutOfRange(tr!("feature-label-pattern")));
@@ -138,6 +177,7 @@ impl PatternLayout {
                 let n = instance_count(*count);
                 (circle_steps(n, angle, way)?, vec![(0, 0.0)])
             }
+            PatternLayout::Path(p) => (p.steps(), vec![(0, 0.0)]),
         };
         Ok(second
             .iter()
@@ -145,12 +185,14 @@ impl PatternLayout {
             .collect())
     }
 
-    /// Nummer und Bewegung jedes Exemplars, mit Original. `solids` ist der Stand vor dem Schritt.
+    /// Nummer und Bewegung jedes Exemplars, mit Original. `solids` ist der Stand vor dem Schritt,
+    /// `middle` liefert die Mitte der Objekte (nur für „Pfadrichtung“ gefragt).
     pub fn motions(
         &self,
         doc: &Document,
         solids: &[&Solid],
         tol: &Tolerance,
+        middle: impl FnOnce() -> DVec3,
     ) -> Result<Vec<([i32; 2], DMat4)>, FeatureError> {
         self.check()?;
         let numbered = self.numbered()?.into_iter();
@@ -174,6 +216,17 @@ impl PatternLayout {
                     })
                     .collect()
             }
+            PatternLayout::Path(p) => {
+                let path = p.resolve(doc, solids, tol)?;
+                let run = PathRun {
+                    start: p.start,
+                    along: p.along,
+                    near: if p.along { middle() } else { DVec3::ZERO },
+                };
+                numbered
+                    .map(|(at, [s, _])| (at, run.motion(&path, s)))
+                    .collect()
+            }
         })
     }
 
@@ -185,8 +238,39 @@ impl PatternLayout {
                 }
             }
             PatternLayout::Circle { axis, .. } => axis.dependencies(out),
+            PatternLayout::Path(p) => path_edge_dependencies(&p.edges, out),
         }
     }
+}
+
+impl PathRow {
+    fn steps(&self) -> Vec<(i32, f64)> {
+        path_steps(
+            instance_count(self.count),
+            self.value,
+            self.spread == Spread::Extent,
+            self.way == Way::Symmetric,
+        )
+    }
+
+    /// Der Pfad in seiner Laufrichtung.
+    pub fn resolve(
+        &self,
+        doc: &Document,
+        solids: &[&Solid],
+        tol: &Tolerance,
+    ) -> Result<Path, FeatureError> {
+        let path = resolve_path(doc, &self.edges, solids, tol)?;
+        Ok(if self.flip { path.reversed() } else { path })
+    }
+}
+
+/// Mitte der gemeinsamen Hülle der Körper; ohne Körper der Ursprung.
+pub fn middle_of(solids: &[&Solid], tol: &Tolerance) -> DVec3 {
+    let boxes = solids.iter().filter_map(|s| exact_box(s, tol));
+    boxes
+        .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
+        .map_or(DVec3::ZERO, |(lo, hi)| (lo + hi) * 0.5)
 }
 
 /// Einheitsrichtungen beider Reihen.
@@ -240,6 +324,7 @@ impl PatternStep {
         match self.layout {
             PatternLayout::Rect { .. } => tr!("feature-label-pattern"),
             PatternLayout::Circle { .. } => tr!("feature-label-pattern-circle"),
+            PatternLayout::Path(_) => tr!("feature-label-pattern-path"),
         }
     }
 

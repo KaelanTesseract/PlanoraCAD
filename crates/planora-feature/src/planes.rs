@@ -15,7 +15,7 @@ use crate::ucs::{child_axis, child_plane, require_ucs_frame};
 use planora_i18n::tr;
 use planora_kernel::{Curve, Solid, Surface};
 use planora_math::{DQuat, DVec3, Frame, Tolerance};
-use planora_sketch::path::{PathPiece, chain};
+use planora_sketch::path::{Path, PathPiece, chain};
 use planora_sketch::{CurveId, CurveKind, PointId, plane_of_face};
 
 /// Bezug einer Ebene: Grundebene, ebene Körperfläche oder eine frühere Konstruktionsebene.
@@ -283,15 +283,19 @@ impl PointRef {
 }
 
 /// Features, auf die ein Pfad samt „Auf Objekt“-Punkt verweist (Ebene und Punkt entlang Pfad).
+pub(crate) fn path_edge_dependencies(edges: &[AxisEdgeRef], out: &mut Vec<FeatureId>) {
+    for e in edges {
+        match e {
+            AxisEdgeRef::Body(e) => edge_dependencies(e, out),
+            AxisEdgeRef::Sketch { sketch, .. } => out.push(*sketch),
+        }
+    }
+}
+
 pub(crate) fn path_dependencies(path: &PathRef, extent: &PathExtent, out: &mut Vec<FeatureId>) {
     match path {
         PathRef::Edges(edges) => {
-            for e in edges {
-                match e {
-                    AxisEdgeRef::Body(e) => edge_dependencies(e, out),
-                    AxisEdgeRef::Sketch { sketch, .. } => out.push(*sketch),
-                }
-            }
+            path_edge_dependencies(edges, out);
         }
         PathRef::Axis(a) => axis_dependencies(a, out),
     }
@@ -1502,6 +1506,17 @@ fn path_chain<'a>(
         tol.linear.max(1e-9),
     )
     .ok_or_else(path_empty)
+}
+
+/// Die Kanten und Skizzenkurven als ein Pfad in Laufrichtung der ersten (Anordnung auf Pfad).
+pub fn resolve_path(
+    doc: &Document,
+    edges: &[AxisEdgeRef],
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<Path, FeatureError> {
+    let chain = path_chain(doc, edges, solids, tol, &RefCache::new())?;
+    Path::new(chain.into_iter().map(|p| p.geom).collect(), tol.linear).ok_or_else(path_empty)
 }
 
 /// Länge des Pfades in mm; `None` bei einer Achse (unbegrenzt). Fehler bei leerem oder nicht

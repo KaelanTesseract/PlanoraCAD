@@ -6,7 +6,7 @@ use planora_drawing::parts::BodyKey;
 use planora_kernel::{AnalyticKernel, Solid, copy_role};
 use planora_math::DMat4;
 
-use super::step::{CopyNames, PatternStep};
+use super::step::{CopyNames, PatternStep, middle_of};
 use crate::combine::{PIECE_KEY_BIT, piece_key};
 use crate::compute::{Computed, visible_body};
 use crate::error::FeatureError;
@@ -49,7 +49,12 @@ impl PatternStep {
         visible: &[BodyRef],
     ) -> Result<Computed, FeatureError> {
         let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
-        let mut motions = self.layout.motions(doc, &solids, &kernel.tolerance)?;
+        let tol = &kernel.tolerance;
+        let middle = || {
+            let sources: Vec<&Solid> = self.objects.iter().filter_map(|r| doc.body(*r)).collect();
+            middle_of(&sources, tol)
+        };
+        let mut motions = self.layout.motions(doc, &solids, tol, middle)?;
         motions.retain(|(at, _)| self.is_copy(at));
         let mut out = Computed::default();
         for r in &self.objects {
