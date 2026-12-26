@@ -1,4 +1,4 @@
-//! Muster (Rechteckige und Kreisförmige Anordnung) mit gehaltenen Exemplaren.
+//! Muster (Rechteckige und Runde Anordnung) mit gehaltenen Exemplaren.
 //!
 //! Ein Muster steht als eigene Art ([`PatternData`]) in der Skizze. Die Lage jedes Exemplars ist
 //! eine reine Funktion der Vorlage und der Musterwerte ([`Sketch::pattern_transforms`]). Die

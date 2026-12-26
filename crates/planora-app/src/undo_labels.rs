@@ -4,6 +4,8 @@
 
 use planora_drawing::Drawing;
 use planora_drawing::model::{Balloon, DrawingKind, ViewSpec};
+use planora_feature::pattern::mirror::MirrorStep;
+use planora_feature::pattern::step::PatternStep;
 use planora_feature::{FeatureKind, Parameter, Snapshot, SnapshotFeature};
 use planora_i18n::tr;
 use planora_kernel::boolean::BoolOp;
@@ -504,6 +506,26 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
             {
                 tr!("undo-rename")
             }
+            (FeatureKind::Pattern(b), FeatureKind::Pattern(a))
+                if b.names != a.names
+                    && **a
+                        == PatternStep {
+                            names: a.names.clone(),
+                            ..(**b).clone()
+                        } =>
+            {
+                tr!("undo-rename")
+            }
+            (FeatureKind::Mirror(b), FeatureKind::Mirror(a))
+                if b.names != a.names
+                    && **a
+                        == MirrorStep {
+                            names: a.names.clone(),
+                            ..(**b).clone()
+                        } =>
+            {
+                tr!("undo-rename")
+            }
             (_, kind) => match kind {
                 FeatureKind::MoveBodies(m) => m.motion.label(),
                 FeatureKind::MoveFaces(s) => s.motion.label(),
@@ -566,6 +588,9 @@ fn created_label(kind: &FeatureKind) -> String {
         FeatureKind::SplitFace(_) => tr!("undo-split-face"),
         FeatureKind::Taper(_) => tr!("feature-label-taper"),
         FeatureKind::SilhouetteSplit(_) => tr!("undo-silhouette-split"),
+        FeatureKind::Pattern(p) if p.layout.is_circle() => tr!("feature-label-pattern-circle"),
+        FeatureKind::Pattern(_) => tr!("feature-label-pattern"),
+        FeatureKind::Mirror(_) => tr!("feature-label-mirror"),
         FeatureKind::MeshBody { .. } => tr!("undo-mesh-import"),
         FeatureKind::StepBody { .. } => tr!("undo-step-import"),
         // Plug-in-Körper legt die Oberfläche selbst an (Etappe 6, Task 6); bis dahin die Art.

@@ -232,6 +232,12 @@ action_table! {
     SplitBody, "modell.koerper_teilen", "action-split-body", Model, [];
     /// Fusion „Silhouette geteilt“ (Ändern, TP 13); in Fusion ohne Vorgabetaste.
     SilhouetteSplit, "modell.silhouette_teilen", "action-silhouette-split", Model, [];
+    /// Fusion „Rechteckige Anordnung“ (Erzeugen, TP 12); in Fusion ohne Vorgabetaste.
+    PatternRect, "modell.anordnung_rechteckig", "action-pattern-rect", Model, [];
+    /// Fusion „Runde Anordnung“ (Erzeugen, TP 12); in Fusion ohne Vorgabetaste.
+    PatternCircle, "modell.anordnung_rund", "action-pattern-circle", Model, [];
+    /// Fusion „Spiegeln“ (Erzeugen, TP 12); in Fusion ohne Vorgabetaste.
+    MirrorBodies, "modell.spiegeln", "action-mirror-bodies", Model, [];
     /// Boolesche Operation „Vereinigen“ (Fenster wie im Menü).
     BooleanUnion, "modell.vereinigen", "action-boolean-union", Model, [];
     /// Boolesche Operation „Abziehen“.
@@ -519,7 +525,7 @@ action_table! {
     SketchDimension, "skizze.bemassen", "action-sketch-dimension", Sketch, [key(Key::D)];
     /// Fusion „Rechteckige Anordnung“ (Skizzen 5): ohne Vorgabetaste wie in Fusion, belegbar.
     SketchPatternRect, "skizze.muster_rechteck", "action-sketch-pattern-rect", Sketch, [];
-    /// Fusion „Kreisförmige Anordnung“ (Skizzen 5): ohne Vorgabetaste wie in Fusion, belegbar.
+    /// Fusion „Runde Anordnung“ (Skizzen 5): ohne Vorgabetaste wie in Fusion, belegbar.
     SketchPatternCircular, "skizze.muster_kreis", "action-sketch-pattern-circular", Sketch, [];
     /// Fusion „Text“ (Skizzen 8): im Menü „Erzeugen“, nicht in der Leiste; ohne Vorgabetaste
     /// (**Annahme**: Fusion hat keine), belegbar.
@@ -684,6 +690,9 @@ impl Action {
                 | Action::Taper
                 | Action::SplitBody
                 | Action::SilhouetteSplit
+                | Action::PatternRect
+                | Action::PatternCircle
+                | Action::MirrorBodies
                 | Action::CreateSketch
                 | Action::CreateBox
                 | Action::CreateCylinder

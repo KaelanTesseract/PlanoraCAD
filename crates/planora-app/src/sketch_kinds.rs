@@ -164,7 +164,7 @@ pub enum ToolKind {
     ChamferTwoDistances,
     /// Fusion „Rechteckige Anordnung“ (Skizzen 5, [`crate::sketch_pattern`]).
     PatternRect,
-    /// Fusion „Kreisförmige Anordnung“ (Skizzen 5).
+    /// Fusion „Runde Anordnung“ (Skizzen 5).
     PatternCircular,
     /// Fusion „Projizieren“ im Klappmenü „Projizieren/Einschließen“ (Skizzen 6); läuft über
     /// [`crate::state::AppState::project_into_sketch`], nicht über die Stufen der Formen.
@@ -536,7 +536,7 @@ pub struct ToolKinds {
     pub polygon: ToolKind,
     pub slot: ToolKind,
     pub fillet: ToolKind,
-    /// Rechteckige oder Kreisförmige Anordnung (Skizzen 5).
+    /// Rechteckige oder Runde Anordnung (Skizzen 5).
     pub pattern: ToolKind,
     /// Projizieren, Schneiden, Silhouette (Skizzen 6) oder 3D-Geometrie einbeziehen (Skizzen 10).
     pub project: ToolKind,

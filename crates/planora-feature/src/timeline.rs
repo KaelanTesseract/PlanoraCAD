@@ -630,6 +630,16 @@ impl Document {
                 }
                 // Eine Kopie liest ihre Originale nur.
                 FeatureKind::CopyBodies(c) => c.bodies().collect(),
+                FeatureKind::Pattern(p) => {
+                    let mut read = read_through(p.axis_dependencies());
+                    read.extend(&p.objects);
+                    read
+                }
+                FeatureKind::Mirror(m) => {
+                    let mut read = read_through(m.plane_dependencies());
+                    read.extend(&m.objects);
+                    read
+                }
                 kind if kind.combines_bodies() => {
                     // Kombinieren und Teilen lesen auch Werkzeuge, die stehen bleiben.
                     let mut all = consumed;
@@ -728,6 +738,8 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
         FeatureKind::MoveBodies(m) => m.bodies.iter_mut().collect(),
         FeatureKind::ScaleBodies(s) => s.bodies.iter_mut().collect(),
         FeatureKind::CopyBodies(c) => c.items.iter_mut().map(|i| &mut i.body).collect(),
+        FeatureKind::Pattern(p) => p.objects.iter_mut().collect(),
+        FeatureKind::Mirror(m) => m.objects.iter_mut().collect(),
         FeatureKind::SplitBody(s) => s
             .bodies
             .iter_mut()
@@ -813,6 +825,8 @@ pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
         FeatureKind::MoveBodies(m) => m.bodies.clone(),
         FeatureKind::ScaleBodies(s) => s.bodies.clone(),
         FeatureKind::CopyBodies(c) => c.bodies().collect(),
+        FeatureKind::Pattern(p) => p.objects.clone(),
+        FeatureKind::Mirror(m) => m.objects.clone(),
         FeatureKind::Extrude {
             options: Some(o), ..
         } if o.op != crate::extrude_options::BodyOp::NewBody => match &o.participants {

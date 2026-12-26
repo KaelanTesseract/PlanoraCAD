@@ -67,7 +67,7 @@ pub enum Tool {
     /// Fusion „Skizzenbemaßung“ (Skizzen 5): Objekte wählen, der Zeiger wählt die Art, ein Klick
     /// setzt das Maß und öffnet sein Feld ([`crate::sketch_dimension`]).
     Dimension,
-    /// Fusion „Rechteckige Anordnung“ und „Kreisförmige Anordnung“ (Skizzen 5); die Art steht in
+    /// Fusion „Rechteckige Anordnung“ und „Runde Anordnung“ (Skizzen 5); die Art steht in
     /// [`SketchSession::kinds`], der Ablauf in [`crate::sketch_pattern`].
     Pattern,
     /// Befehl einer geometrischen Abhängigkeit „erst Befehl, dann Auswahl“ (Handtest Skizzen 5,
@@ -803,7 +803,7 @@ pub struct SketchSession {
     pub grip_drag3: Option<crate::sketch_grips::GripDrag3>,
     /// Skizzenbemaßung.
     pub dim: DimToolState,
-    /// Rechteckige und Kreisförmige Anordnung.
+    /// Rechteckige und Runde Anordnung.
     pub pattern: crate::sketch_pattern::PatternToolState,
     /// Übergangskurve ([`Tool::BlendCurve`]); gehört dem Werkzeug, die Art bleibt aber für die Sitzung.
     pub blend: BlendState,

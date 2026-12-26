@@ -4,7 +4,9 @@ use crate::extrude_dialog::ExtrudeForm;
 use crate::face_edit_step;
 use crate::formula_field::{FormulaField, names_hint, resolve_kept, value_field_text};
 use crate::hole_dialog::HoleForm;
+use crate::mirror_dialog::MirrorForm;
 use crate::offset_face_dialog::OffsetFaceForm;
+use crate::pattern_dialog::PatternForm;
 use crate::replace_face_dialog::ReplaceFaceForm;
 use crate::revolve_dialog::RevolveForm;
 use crate::shell_dialog::ShellForm;
@@ -27,7 +29,7 @@ pub const DEFAULT_SKETCH_HEIGHT: f64 = 10.0;
 
 /// Feste Namen aller Erzeugen-Fenster (für das Aufräumen der eingegebenen Texte); sie hängen
 /// nicht von der Sprache ab, damit ein Wechsel der Sprache bei offenem Fenster nichts verliert.
-const KEYS: [&str; 17] = [
+const KEYS: [&str; 19] = [
     "box",
     "cylinder",
     "sphere",
@@ -45,6 +47,8 @@ const KEYS: [&str; 17] = [
     "split_face",
     "silhouette_split",
     "taper",
+    "pattern",
+    "mirror_bodies",
 ];
 
 /// Kennung der eingegebenen Texte eines Erzeugen-Fensters im egui-Speicher: je Fenster und
@@ -124,6 +128,10 @@ pub enum CreateDialog {
     Taper(Box<TaperForm>),
     /// Das Fenster „Silhouette geteilt“ (TP 13 Etappe 3).
     Silhouette(Box<SilhouetteForm>),
+    /// Das Fenster „Anordnung“ (TP 12).
+    Pattern(Box<PatternForm>),
+    /// Das Fenster „Spiegeln“ (TP 12).
+    Mirror(Box<MirrorForm>),
     /// Fenster „Drücken/Ziehen“ ohne eindeutige Auswahl ([`crate::press_pull`]).
     PressPull,
 }
@@ -266,6 +274,8 @@ impl CreateDialog {
                 | CreateDialog::SplitBody(_)
                 | CreateDialog::SplitFace(_)
                 | CreateDialog::Silhouette(_)
+                | CreateDialog::Pattern(_)
+                | CreateDialog::Mirror(_)
                 | CreateDialog::Taper(_)
                 | CreateDialog::PressPull
                 | CreateDialog::Thread(_)
@@ -290,6 +300,8 @@ impl CreateDialog {
             CreateDialog::SplitFace(f) => face_edit_step::title(f.as_ref()),
             CreateDialog::Taper(f) => face_edit_step::title(f.as_ref()),
             CreateDialog::Silhouette(f) => face_edit_step::title(f.as_ref()),
+            CreateDialog::Pattern(f) => face_edit_step::title(f.as_ref()),
+            CreateDialog::Mirror(f) => face_edit_step::title(f.as_ref()),
             CreateDialog::PressPull => tr!("action-press-pull"),
         }
     }
@@ -314,6 +326,8 @@ impl CreateDialog {
             CreateDialog::SplitFace(_) => KEYS[14],
             CreateDialog::Silhouette(_) => KEYS[15],
             CreateDialog::Taper(_) => KEYS[16],
+            CreateDialog::Pattern(_) => KEYS[17],
+            CreateDialog::Mirror(_) => KEYS[18],
         }
     }
 
@@ -350,6 +364,8 @@ impl CreateDialog {
             | CreateDialog::SplitBody(_)
             | CreateDialog::SplitFace(_)
             | CreateDialog::Silhouette(_)
+            | CreateDialog::Pattern(_)
+            | CreateDialog::Mirror(_)
             | CreateDialog::PressPull
             | CreateDialog::Taper(_)
             | CreateDialog::Thread(_) => Vec::new(),
@@ -462,6 +478,12 @@ impl CreateDialog {
         if let CreateDialog::Silhouette(f) = self {
             return face_edit_step::show(f.as_mut(), ctx, state);
         }
+        if let CreateDialog::Pattern(f) = self {
+            return face_edit_step::show(f.as_mut(), ctx, state);
+        }
+        if let CreateDialog::Mirror(f) = self {
+            return face_edit_step::show(f.as_mut(), ctx, state);
+        }
         if matches!(self, CreateDialog::PressPull) {
             return crate::press_pull::show(ctx, state);
         }
@@ -503,6 +525,8 @@ impl CreateDialog {
                     | CreateDialog::SplitBody(_)
                     | CreateDialog::SplitFace(_)
                     | CreateDialog::Silhouette(_)
+                    | CreateDialog::Pattern(_)
+                    | CreateDialog::Mirror(_)
                     | CreateDialog::PressPull
                     | CreateDialog::Taper(_)
                     | CreateDialog::Thread(_) => {}
@@ -656,6 +680,8 @@ impl CreateDialog {
                 | CreateDialog::SplitBody(_)
                 | CreateDialog::SplitFace(_)
                 | CreateDialog::Silhouette(_)
+                | CreateDialog::Pattern(_)
+                | CreateDialog::Mirror(_)
                 | CreateDialog::PressPull
                 | CreateDialog::Taper(_)
                 | CreateDialog::Thread(_),
@@ -686,7 +712,9 @@ impl CreateDialog {
 mod tests {
     use super::{CreateDialog, KEYS};
     use crate::combine_dialog::CombineForm;
+    use crate::mirror_dialog::MirrorForm;
     use crate::offset_face_dialog::OffsetFaceForm;
+    use crate::pattern_dialog::{PatternForm, PatternType};
     use crate::replace_face_dialog::ReplaceFaceForm;
     use crate::shell_dialog::ShellForm;
     use crate::silhouette_dialog::SilhouetteForm;
@@ -734,6 +762,11 @@ mod tests {
             CreateDialog::SplitFace(Box::new(SplitFaceForm::new_create(&mut AppState::new()))),
             CreateDialog::Silhouette(Box::new(SilhouetteForm::new_create(&mut AppState::new()))),
             CreateDialog::Taper(Box::new(TaperForm::new_create(&mut AppState::new()))),
+            CreateDialog::Pattern(Box::new(PatternForm::new_create(
+                &mut AppState::new(),
+                PatternType::Rect,
+            ))),
+            CreateDialog::Mirror(Box::new(MirrorForm::new_create(&mut AppState::new()))),
         ];
         let keys: Vec<&str> = all.iter().map(CreateDialog::key).collect();
         assert_eq!(keys, KEYS);

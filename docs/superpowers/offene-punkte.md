@@ -5526,3 +5526,25 @@ Stand: 2026-12-25. Plan: `plans/2026-12-24-tp13-etappe3-teilen-kombinieren.md`, 
 - Werden mehrere Körper ohne „Teilungswerkzeug(e) erweitern“ geteilt und das Werkzeug geht nur durch einen davon ganz durch, bleibt der andere ohne Hinweis ganz.
 - Tauschen zwei Stücke desselben Körpers ihre Größenfolge, tauschen sie auch ihre Kennung (wie bei Extrusionen).
 - Die Vorschau färbt die Stücke, das Werkzeug aber nicht rot wie Fusion; es ist als Auswahl hervorgehoben.
+
+## TP 12 Etappe 1 – Körper anordnen und spiegeln (Zweig `feature/tp12-muster`)
+
+Stand: 2026-12-26. Spec `specs/2026-12-26-tp12-muster-design.md`, Messwerte `specs/2026-12-26-tp12-muster-messung.md`, Plan `plans/2026-12-26-tp12-muster.md`.
+
+### Am Fusion-Fenster noch nachzusehen
+- **F1:** Vorgaben eines neuen Fensters. Angenommen: Anzahl 3 (zweite Richtung 1), Abstand 20 mm, „Abstand“, „Eine Richtung“; rund 3 und „Voll“.
+- **F2:** Startpunkt der Pfad-Anordnung (Etappe 2).
+- **F3:** Ob sich das Original abwählen lässt und ob abgewählte Exemplare bei kleinerer Anzahl vergessen werden. Angenommen: nein und ja.
+- **F4:** Ob es einen Knopf zum Umkehren der Richtung gibt. Bis dahin geht es mit einem negativen Abstand.
+
+### Bewusst so
+- **Vorschau:** Sie rechnet den Schritt wirklich, wie bei „Kombinieren“, statt nur Kopien der Anzeige zu verschieben.
+- **Spiegeln, „Verbinden“ und Nähte:** Bündige ebene Flächen und halbe Bohrungen werden wie in Fusion eine Fläche (Handtest E1). Eine Naht bleibt, wenn ein Zylinder an seiner Stirnfläche gespiegelt wird (Kreis als Trennung), bei einer Kegelspitze und bei ovalen Flächen. Das ist die Grenze des Zusammenlegens im Kern, „Kombinieren“ hat sie genauso.
+- **Richtung 1 an Kanten:** Fusion folgt dem Umlauf der ersten Nachbarfläche, bei uns zählt die Richtung der Kante selbst. Eine Kante kann deshalb zur anderen Seite zeigen; ein negativer Abstand dreht sie um.
+- **„Verbinden“ beim Spiegeln:** Eigene Farben der gespiegelten Hälfte werden nicht übernommen.
+
+### Lücken gegen Fusion (spätere Etappen)
+- Pfad, Flächen, Schritte, Konstruktionselemente, Berechnungsart, Bohrungen und Gewinde.
+- Gewindelinien an Kopien (`hole_wall.rs`, Etappe mit den Bohrungen).
+- Die Grenze von 900 Exemplaren gilt je Körper; eine Gesamtgrenze für viele Körper zugleich fehlt.
+- Komponenten kommen mit TP 17.

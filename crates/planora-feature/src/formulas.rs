@@ -31,6 +31,7 @@ use crate::model::{
     MIN_CHAMFER_ANGLE_DEG, MIN_MESH_SCALE, SketchFeature,
 };
 use crate::params::ParamScope;
+use crate::pattern::step::{CircleSpread, PatternLayout};
 use crate::placement::{BodyMove, Motion};
 use crate::planes::{PathExtent, PlaneDef};
 use crate::points::PointDef;
@@ -103,13 +104,17 @@ pub enum FieldKey {
     GewindeLaenge,
     /// Versatz des Gewindes, nur ohne „Volle Länge“.
     GewindeVersatz,
+    /// Anzahl der Exemplare einer Anordnung (in Richtung 1 oder um die Achse).
+    Anzahl1,
+    /// Anzahl der Exemplare in Richtung 2.
+    Anzahl2,
 }
 
 /// Formeln eines Features: Feld → Formeltext.
 pub type Formulas = BTreeMap<FieldKey, String>;
 
 impl FieldKey {
-    const ALL: [FieldKey; 39] = [
+    const ALL: [FieldKey; 41] = [
         FieldKey::Breite,
         FieldKey::Tiefe,
         FieldKey::Hoehe,
@@ -149,6 +154,8 @@ impl FieldKey {
         FieldKey::SpitzenWinkel,
         FieldKey::GewindeLaenge,
         FieldKey::GewindeVersatz,
+        FieldKey::Anzahl1,
+        FieldKey::Anzahl2,
     ];
 
     /// Schlüssel in der Projektdatei.
@@ -193,6 +200,8 @@ impl FieldKey {
             FieldKey::SpitzenWinkel => "spitzenwinkel",
             FieldKey::GewindeLaenge => "gewindelaenge",
             FieldKey::GewindeVersatz => "gewindeversatz",
+            FieldKey::Anzahl1 => "anzahl1",
+            FieldKey::Anzahl2 => "anzahl2",
         }
     }
 
@@ -244,6 +253,15 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
             BlendArt::FaseWinkel { .. } => vec![Abstand, Winkel],
             // Die Punkte der variablen Rundung bleiben ohne Formeln (Spec §4a.2).
             BlendArt::RundungVariabel { .. } => Vec::new(),
+        },
+        FeatureKind::Pattern(p) => match p.layout {
+            PatternLayout::Rect { .. } => vec![Anzahl1, Anzahl2, Abstand1, Abstand2],
+            // „Voll“ hat kein Winkelfeld.
+            PatternLayout::Circle {
+                spread: CircleSpread::Full,
+                ..
+            } => vec![Anzahl1],
+            PatternLayout::Circle { .. } => vec![Anzahl1, Winkel],
         },
         FeatureKind::OffsetFaces(_) => vec![Abstand],
         FeatureKind::Taper(s) if s.kind.two_angles() => vec![Winkel, Winkel2],
@@ -315,6 +333,7 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
         FeatureKind::Sketch(_)
         | FeatureKind::Boolean { .. }
         | FeatureKind::CopyBodies(_)
+        | FeatureKind::Mirror(_)
         | FeatureKind::RemoveBody { .. }
         | FeatureKind::StepBody { .. }
         | FeatureKind::PluginBody(_)
@@ -396,6 +415,9 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
         (_, FieldKey::Y) => tr!("props-position-y"),
         (_, FieldKey::Z) => tr!("props-position-z"),
         (_, FieldKey::Abstand) => tr!("blend-field-distance"),
+        (FeatureKind::Pattern(_), FieldKey::Abstand1) => tr!("pattern-field-distance-1"),
+        (FeatureKind::Pattern(_), FieldKey::Abstand2) => tr!("pattern-field-distance-2"),
+        (FeatureKind::Pattern(_), FieldKey::Winkel) => tr!("pattern-field-angle"),
         (_, FieldKey::Abstand1) => tr!("blend-field-distance-1"),
         (_, FieldKey::Abstand2) => tr!("blend-field-distance-2"),
         (FeatureKind::Taper(s), FieldKey::Winkel) if s.kind.two_angles() => {
@@ -431,6 +453,13 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
         (_, FieldKey::SpitzenWinkel) => tr!("hole-field-tip-angle"),
         (_, FieldKey::GewindeLaenge) => tr!("hole-field-thread-length"),
         (_, FieldKey::GewindeVersatz) => tr!("hole-field-thread-offset"),
+        (FeatureKind::Pattern(p), FieldKey::Anzahl1)
+            if matches!(p.layout, PatternLayout::Circle { .. }) =>
+        {
+            tr!("pattern-field-count")
+        }
+        (_, FieldKey::Anzahl1) => tr!("pattern-field-count-1"),
+        (_, FieldKey::Anzahl2) => tr!("pattern-field-count-2"),
     }
 }
 
@@ -452,7 +481,9 @@ pub fn field_unit(_kind: &FeatureKind, key: FieldKey) -> ParamUnit {
         | FieldKey::MassstabX
         | FieldKey::MassstabY
         | FieldKey::MassstabZ
-        | FieldKey::Anteil => ParamUnit::Number,
+        | FieldKey::Anteil
+        | FieldKey::Anzahl1
+        | FieldKey::Anzahl2 => ParamUnit::Number,
         _ => ParamUnit::Length,
     }
 }
@@ -541,6 +572,15 @@ macro_rules! field_table {
                 Y => Some($($r)+ offset.y),
                 Z => Some($($r)+ offset.z),
                 Massstab => Some($($r)+ *scale),
+                _ => None,
+            },
+            FeatureKind::Pattern(p) => match ($($r)+ p.layout, $key) {
+                (PatternLayout::Rect { first, .. }, Anzahl1) => Some($($r)+ first.count),
+                (PatternLayout::Rect { second, .. }, Anzahl2) => Some($($r)+ second.count),
+                (PatternLayout::Rect { first, .. }, Abstand1) => Some($($r)+ first.value),
+                (PatternLayout::Rect { second, .. }, Abstand2) => Some($($r)+ second.value),
+                (PatternLayout::Circle { count, .. }, Anzahl1) => Some(count),
+                (PatternLayout::Circle { angle, .. }, Winkel) => Some(angle),
                 _ => None,
             },
             FeatureKind::OffsetFaces(s) => match $key {
@@ -733,6 +773,7 @@ fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Opt
     // Verschieben (Körper, Flächen): Abstand und Winkel mit jedem Vorzeichen; Verjüngung ebenso, ihre
     // Grenze prüft die Berechnung.
     // Fläche versetzen: negativ = in den Körper hinein; 0 weist die Berechnung ab.
+    // Anordnung: jedes Vorzeichen; Anzahl und Winkel prüft die Berechnung.
     // Punkt entlang Pfad: wie die Ebene entlang Pfad (auch vor dem Anfang, gerade verlängert).
     if matches!(
         kind,
@@ -744,6 +785,7 @@ fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Opt
             | FeatureKind::MoveBodies(_)
             | FeatureKind::MoveFaces(_)
             | FeatureKind::Taper(_)
+            | FeatureKind::Pattern(_)
     ) {
         return None;
     }

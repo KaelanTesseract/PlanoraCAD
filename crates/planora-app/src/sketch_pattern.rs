@@ -1,5 +1,5 @@
-//! Rechteckige und Kreisförmige Anordnung (Skizzen 5, Fusion „Rechteckige Anordnung“ und
-//! „Kreisförmige Anordnung“). Die Stufen gehen wie bei Verschieben/Kopieren: `Picking` wählt die
+//! Rechteckige und Runde Anordnung (Skizzen 5, Fusion „Rechteckige Anordnung“ und
+//! „Runde Anordnung“). Die Stufen gehen wie bei Verschieben/Kopieren: `Picking` wählt die
 //! Vorlage (Klick, Rahmen und Vorauswahl gelten), das Kreismuster wartet danach in `SetBase` auf
 //! den Klick auf seine Mitte, `Active` zeigt Felder, Pfeilgriffe und die Vorschau. Ein Klick auf ein
 //! Exemplar der Vorschau wählt es ab oder wieder an, nach „Linie wählen“ setzt ein Klick auf eine

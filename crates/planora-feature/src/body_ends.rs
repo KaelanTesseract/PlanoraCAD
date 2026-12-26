@@ -9,6 +9,7 @@ use crate::face_refs::for_each_face_ref;
 use crate::model::{
     BodyRef, CopySource, Document, Feature, FeatureId, FeatureKind, FeatureStatus, VertexRef,
 };
+use crate::pattern::{copy_names, placed_parts};
 use crate::planes::AxisRef;
 use crate::refs::FaceRef;
 use crate::split::{SplitBodySpec, SplitFaceSpec};
@@ -68,7 +69,11 @@ fn bodies_by_place(kind: &FeatureKind) -> Option<Vec<BodyRef>> {
 }
 
 /// Zahl der Körper, die der Schritt hat oder nach seiner Art hätte (ohne Ergebnis); mindestens 1.
+/// Nur eine Anordnung kann gelingen und keinen eigenen Körper haben: Es bleibt das Original.
 fn body_count(f: &Feature) -> usize {
+    if let (Some(_), Some(r)) = (copy_names(&f.kind), &f.result) {
+        return r.bodies.len();
+    }
     let planned = bodies_by_place(&f.kind).map_or(1, |b| b.len());
     f.result.as_ref().map_or(0, |r| r.bodies.len()).max(planned)
 }
@@ -236,11 +241,13 @@ impl Document {
     fn take_copies(&self, kind: &FeatureKind, steps: &mut Vec<FeatureId>) -> Vec<BodyRef> {
         let copies = |id: FeatureId| match self.feature(id).map(|f| &f.kind) {
             Some(FeatureKind::CopyBodies(c)) => c.items.len(),
+            Some(k) if copy_names(k).is_some() => self.feature(id).map_or(0, body_count),
             _ => 0,
         };
         let by_place = |id: &FeatureId| {
-            self.feature(*id)
-                .is_some_and(|f| bodies_by_place(&f.kind).is_some())
+            self.feature(*id).is_some_and(|f| {
+                bodies_by_place(&f.kind).is_some() || copy_names(&f.kind).is_some()
+            })
         };
         if !steps.iter().any(by_place) {
             return Vec::new();
@@ -335,6 +342,17 @@ impl Document {
                     s.bodies.clone()
                 }
                 FeatureKind::CopyBodies(c) => c.bodies().collect(),
+                // Jeder Körper stammt von genau einem Original; ist es nicht bekannt, zählen alle.
+                kind if let Some((objects, place)) = placed_parts(kind) => {
+                    let own = bodies.iter().filter(|b| b.feature == f.id);
+                    let from: Option<Vec<_>> = own.map(|b| self.placed_from(*b)).collect();
+                    let used = from.filter(|_| !all).unwrap_or_else(|| objects.to_vec());
+                    if placement {
+                        whole.extend(self.placement_steps(kind, place, &used));
+                    }
+                    bodies.extend(used);
+                    continue;
+                }
                 // Die gewählten Flächen liegen am Körper selbst. Bei einem abgetrennten Stück
                 // steht nicht fest, von welchem Körper es stammt: Dann zählen alle.
                 kind @ (FeatureKind::Shell(_)
@@ -402,11 +420,11 @@ impl Document {
     }
 
     /// Körper mit gleichem Schlüssel haben dieselbe [`Document::body_chain`]: Nur bei Schritten
-    /// mit einem Ergebnis je Körper ([`bodies_by_place`]) hängt sie vom Platz im Schritt ab.
+    /// mit einem Ergebnis je Körper ([`bodies_by_place`]) und bei Kopien ([`copy_names`]) hängt sie vom Platz im Schritt ab.
     pub fn chain_key(&self, r: BodyRef) -> BodyRef {
         let by_body = self
             .feature(r.feature)
-            .is_some_and(|f| bodies_by_place(&f.kind).is_some());
+            .is_some_and(|f| bodies_by_place(&f.kind).is_some() || copy_names(&f.kind).is_some());
         BodyRef {
             feature: r.feature,
             index: if by_body { r.index } else { 0 },

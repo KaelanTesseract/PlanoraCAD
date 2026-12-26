@@ -12,6 +12,7 @@ use crate::align::AlignRef;
 use crate::axes::{AxisDef, AxisEdgeRef};
 use crate::hole::{HoleExtent, HolePlacement, HolePoint, HoleTarget};
 use crate::model::{CopySource, Document, FeatureId, FeatureKind, IncludeRef, VertexRef};
+use crate::pattern::step::PatternLayout;
 use crate::placement::{LineRef, Motion};
 use crate::planes::{AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PointRef};
 use crate::points::{CenterRef, PointDef};
@@ -108,16 +109,20 @@ fn direction(d: &mut DirectionRef, out: &mut dyn FnMut(&mut FaceRef)) {
     }
 }
 
+fn line(l: &mut LineRef, out: &mut dyn FnMut(&mut FaceRef)) {
+    match l {
+        LineRef::Axis(AxisRef::Edge(e)) => edge(e, out),
+        LineRef::Axis(_) => {}
+        LineRef::Revolved(f) => out(f),
+    }
+}
+
 /// Die Flächenbezüge einer Bewegung.
 fn motion(m: &mut Motion, out: &mut dyn FnMut(&mut FaceRef)) {
     match m {
         Motion::Free { .. } | Motion::Translate { .. } => {}
         Motion::Along { dir, .. } => move_direction(dir, out),
-        Motion::Rotate { axis, .. } => match axis {
-            LineRef::Axis(AxisRef::Edge(e)) => edge(e, out),
-            LineRef::Axis(_) => {}
-            LineRef::Revolved(f) => out(f),
-        },
+        Motion::Rotate { axis, .. } => line(axis, out),
         Motion::PointToPoint { from, to } => {
             snap(from, out);
             snap(to, out);
@@ -149,6 +154,17 @@ fn move_direction(d: &mut DirRef, out: &mut dyn FnMut(&mut FaceRef)) {
 /// einfachen Kopien einer Skizze (Kante, Schnitt, Umriss, Einbeziehen, isoparametrische Kurve).
 fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
     match kind {
+        FeatureKind::Pattern(p) => match &mut p.layout {
+            PatternLayout::Rect { first, second } => {
+                for a in [&mut first.axis, &mut second.axis].into_iter().flatten() {
+                    if let AxisRef::Edge(e) = a {
+                        edge(e, out);
+                    }
+                }
+            }
+            PatternLayout::Circle { axis, .. } => line(axis, out),
+        },
+        FeatureKind::Mirror(m) => base(&mut m.plane, out),
         FeatureKind::Sketch(s) => {
             if let crate::model::SketchPlane::OnFace(r) = &mut s.plane {
                 out(r);

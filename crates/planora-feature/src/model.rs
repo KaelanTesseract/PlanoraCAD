@@ -655,6 +655,10 @@ pub enum FeatureKind {
     /// Körper kopieren/einfügen (TP 9): Ergebnis `i` ist die Kopie von `items[i]`; die Originale
     /// bleiben stehen.
     CopyBodies(crate::body_copy::BodyCopy),
+    /// Rechteckige oder runde Anordnung (TP 12): Ergebnisse sind die Kopien, die Originale bleiben.
+    Pattern(Box<crate::pattern::step::PatternStep>),
+    /// Spiegeln (TP 12): wie [`FeatureKind::Pattern`], mit „Verbinden“ ersetzt es die Originale.
+    Mirror(Box<crate::pattern::mirror::MirrorStep>),
     /// Körper entfernen (TP 9): verbraucht den Körper und erzeugt keinen.
     RemoveBody {
         body: BodyRef,
@@ -733,6 +737,8 @@ impl FeatureKind {
             FeatureKind::MoveBodies(m) => m.motion.label(),
             FeatureKind::ScaleBodies(_) => tr!("feature-label-scale"),
             FeatureKind::CopyBodies(_) => tr!("feature-label-copy-bodies"),
+            FeatureKind::Pattern(p) => p.label(),
+            FeatureKind::Mirror(_) => tr!("feature-label-mirror"),
             FeatureKind::RemoveBody { .. } => tr!("feature-label-remove-body"),
             FeatureKind::Verrunden { art, .. } => art.label(),
             FeatureKind::Shell(_) => tr!("feature-label-shell"),
@@ -810,6 +816,8 @@ impl FeatureKind {
                 vec![body.feature]
             }
             FeatureKind::CopyBodies(c) => c.bodies().map(|b| b.feature).collect(),
+            FeatureKind::Pattern(p) => p.dependencies(),
+            FeatureKind::Mirror(m) => m.dependencies(),
             FeatureKind::MoveBodies(m) => {
                 let mut d = m.motion.dependencies();
                 d.extend(m.bodies.iter().map(|b| b.feature));
@@ -901,6 +909,7 @@ impl FeatureKind {
             FeatureKind::MoveFaces(s) => crate::face_edit::pick_bodies(&s.picks),
             FeatureKind::ReplaceFaces(s) => crate::face_edit::pick_bodies(&s.picks),
             FeatureKind::Combine(s) => s.consumed(),
+            FeatureKind::Mirror(m) if m.join => m.objects.clone(),
             FeatureKind::SplitBody(s) => s.bodies.clone(),
             FeatureKind::SplitFace(s) => crate::face_edit::pick_bodies(&s.faces),
             FeatureKind::Taper(s) => crate::face_edit::pick_bodies(&s.picks),
@@ -913,6 +922,8 @@ impl FeatureKind {
             | FeatureKind::Extrude { .. }
             | FeatureKind::Revolve { .. }
             | FeatureKind::CopyBodies(_)
+            | FeatureKind::Pattern(_)
+            | FeatureKind::Mirror(_)
             | FeatureKind::MeshBody { .. }
             | FeatureKind::StepBody { .. }
             | FeatureKind::PluginBody(_)
@@ -946,6 +957,8 @@ impl FeatureKind {
             | FeatureKind::Revolve { .. }
             | FeatureKind::Boolean { .. }
             | FeatureKind::CopyBodies(_)
+            | FeatureKind::Pattern(_)
+            | FeatureKind::Mirror(_)
             | FeatureKind::RemoveBody { .. }
             | FeatureKind::Shell(_)
             | FeatureKind::OffsetFaces(_)
@@ -976,6 +989,8 @@ impl FeatureKind {
         matches!(
             self,
             FeatureKind::Shell(_)
+                | FeatureKind::Pattern(_)
+                | FeatureKind::Mirror(_)
                 | FeatureKind::OffsetFaces(_)
                 | FeatureKind::MoveFaces(_)
                 | FeatureKind::ReplaceFaces(_)

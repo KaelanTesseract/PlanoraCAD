@@ -691,6 +691,12 @@ pub enum FeatureIcon {
     SplitFace,
     /// Silhouette geteilt (TP 13 E3): ein runder Körper mit seiner Umrisslinie.
     SilhouetteSplit,
+    /// Rechteckige Anordnung (TP 12), dasselbe Zeichen wie in der Skizze.
+    PatternRect,
+    /// Runde Anordnung (TP 12), dasselbe Zeichen wie in der Skizze.
+    PatternCircle,
+    /// Spiegeln (TP 12): ein Körper und sein dünnes Spiegelbild an einer Linie.
+    Mirror,
     /// Konstruktionsebene (Skizzen 6).
     Plane,
     /// Konstruktionsachse (TP 5c): eine Gerade mit zwei Endpunkten.
@@ -745,6 +751,9 @@ impl FeatureIcon {
             K::SplitFace(_) => FeatureIcon::SplitFace,
             K::Taper(_) => FeatureIcon::Taper,
             K::SilhouetteSplit(_) => FeatureIcon::SilhouetteSplit,
+            K::Pattern(p) if p.layout.is_circle() => FeatureIcon::PatternCircle,
+            K::Pattern(_) => FeatureIcon::PatternRect,
+            K::Mirror(_) => FeatureIcon::Mirror,
             K::MeshBody { .. } => FeatureIcon::Body(BodyKind::Mesh),
             K::StepBody { .. } => FeatureIcon::Body(BodyKind::Step),
             K::PluginBody(b) => FeatureIcon::Body(crate::plugin_look::recipe_kind(&b.recipe)),
@@ -860,6 +869,23 @@ pub fn scale_entry() -> (String, IconSource) {
     )
 }
 
+/// Eintrag einer Anordnung oder des Spiegelns für das Menü (TP 12).
+pub fn pattern_entry(action: crate::keymap::Action) -> (String, IconSource) {
+    use crate::keymap::Action;
+    let (label, icon) = match action {
+        Action::PatternRect => (
+            planora_i18n::tr!("menu-pattern-rect"),
+            FeatureIcon::PatternRect,
+        ),
+        Action::PatternCircle => (
+            planora_i18n::tr!("menu-pattern-circle"),
+            FeatureIcon::PatternCircle,
+        ),
+        _ => (planora_i18n::tr!("menu-mirror-bodies"), FeatureIcon::Mirror),
+    };
+    (label, IconSource::Feature(icon))
+}
+
 /// Zeichnet das Symbol eines Features in `rect`.
 pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, color: Color32) {
     match icon {
@@ -879,6 +905,11 @@ pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, colo
         FeatureIcon::SplitFace => paint_split_face_icon(painter, rect, color),
         FeatureIcon::Taper => paint_taper_icon(painter, rect, color),
         FeatureIcon::SilhouetteSplit => paint_silhouette_icon(painter, rect, color),
+        FeatureIcon::PatternRect => paint_hand_icon(painter, rect, HandIcon::PatternRect, color),
+        FeatureIcon::PatternCircle => {
+            paint_hand_icon(painter, rect, HandIcon::PatternCircular, color)
+        }
+        FeatureIcon::Mirror => paint_mirror_icon(painter, rect, color),
         FeatureIcon::Plane => paint_plane_icon(painter, rect, None, color),
         FeatureIcon::Axis => paint_axis_icon(painter, rect, color),
         FeatureIcon::Point => paint_point_icon(painter, rect, color),
@@ -1412,6 +1443,20 @@ fn paint_silhouette_icon(painter: &Painter, rect: Rect, color: Color32) {
     painter.add(egui::Shape::ellipse_stroke(c, vec2(r, r * 0.32), stroke));
 }
 
+/// Zeichnet „Spiegeln“: ein Dreieck, die Spiegellinie und das dünne Spiegelbild.
+fn paint_mirror_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.38;
+    let thin = Stroke::new(1.0, color);
+    painter.line_segment([c + vec2(0.0, -r), c + vec2(0.0, r)], thin);
+    for (side, width) in [(-1.0, STROKE_WIDTH), (1.0, 1.0)] {
+        let points = [(0.25, 0.65), (1.0, 0.65), (0.25, -0.65)];
+        let points = points.map(|(x, y)| c + vec2(side * x * r, y * r));
+        let stroke = Stroke::new(width, color);
+        painter.add(egui::Shape::closed_line(points.to_vec(), stroke));
+    }
+}
+
 /// Zeichnet das Skizzensymbol in `rect`: ein Rechteck mit Eckpunkten und ein Kreis.
 pub fn paint_sketch_icon(painter: &Painter, rect: Rect, color: Color32) {
     let stroke = Stroke::new(STROKE_WIDTH, color);
@@ -1612,7 +1657,7 @@ pub enum HandIcon {
     /// Rechteckige Anordnung: 2 × 2 kleine Quadrate, das erste (die Vorlage) kräftig, die
     /// Kopien dünn.
     PatternRect,
-    /// Kreisförmige Anordnung: kleine Kreise auf einem Kreis um eine Mitte, der erste (die
+    /// Runde Anordnung: kleine Kreise auf einem Kreis um eine Mitte, der erste (die
     /// Vorlage) kräftig.
     PatternCircular,
     /// Skizzenbemaßung: zwei Hilfslinien, dazwischen die Maßlinie mit zwei Pfeilspitzen.

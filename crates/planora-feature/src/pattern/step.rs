@@ -1,0 +1,277 @@
+//! Schritt „Anordnung“: Eingaben, Prüfung und Lage der Exemplare im Raum.
+
+use std::collections::{BTreeMap, HashSet};
+
+use planora_i18n::tr;
+use planora_kernel::Solid;
+use planora_math::{DMat4, DVec3, Tolerance};
+
+use super::layout::{MAX_INSTANCES, Spread, Way, circle_steps, line_steps};
+use crate::compute::in_range;
+use crate::error::FeatureError;
+use crate::model::{BodyRef, Document, FeatureId};
+use crate::placement::LineRef;
+use crate::planes::{AxisRef, axis_dependencies};
+
+/// Namen der Kopien, nach der Nummer ihrer Kennung ([`planora_drawing::parts::BodyKey::index`]).
+/// Das Rechnen trägt neue ein; ein Name bleibt auch, wenn sein Exemplar gerade fehlt.
+pub type CopyNames = BTreeMap<u32, String>;
+
+/// Schritt „Rechteckige/Runde Anordnung“. Die Originale bleiben; Ergebnisse sind die Kopien, erst
+/// alle des ersten Körpers, dann die des nächsten.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PatternStep {
+    pub objects: Vec<BodyRef>,
+    pub layout: PatternLayout,
+    /// Abgewählte Exemplare (Nummer je Richtung). Das Original `[0, 0]` ist nicht abwählbar.
+    pub suppressed: Vec<[i32; 2]>,
+    pub names: CopyNames,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PatternLayout {
+    /// Ohne zweite Achse oder mit einer gleichlaufenden steht Richtung 2 senkrecht auf Richtung 1.
+    Rect { first: Row, second: Row },
+    Circle {
+        axis: LineRef,
+        /// Wird gerundet, mindestens 1.
+        count: f64,
+        /// In Grad; bei [`CircleSpread::Full`] ohne Wirkung.
+        angle: f64,
+        spread: CircleSpread,
+    },
+}
+
+/// Eine Richtung der rechteckigen Anordnung.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub axis: Option<AxisRef>,
+    /// Wird gerundet, mindestens 1.
+    pub count: f64,
+    pub spread: Spread,
+    /// Abstand oder Ausdehnung in mm, negativ läuft andersherum.
+    pub value: f64,
+    pub way: Way,
+}
+
+/// Verteilung der runden Anordnung.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CircleSpread {
+    #[default]
+    Full,
+    Angle,
+    Symmetric,
+}
+
+/// Anzahl nach der Eingabe: gerundet, mindestens 1 (nur das Original).
+pub fn instance_count(count: f64) -> u32 {
+    count.round().clamp(1.0, f64::from(u32::MAX)) as u32
+}
+
+fn invalid(text: String) -> FeatureError {
+    FeatureError::InvalidInput(text)
+}
+
+impl Row {
+    fn steps(&self) -> Vec<(i32, f64)> {
+        line_steps(
+            instance_count(self.count),
+            self.value,
+            self.spread,
+            self.way,
+        )
+    }
+}
+
+/// Nummer eines Exemplars und sein Weg je Richtung (mm oder Grad).
+type Numbered = ([i32; 2], [f64; 2]);
+
+impl PatternLayout {
+    fn check(&self) -> Result<(), FeatureError> {
+        let (counts, values) = match self {
+            PatternLayout::Rect { first, second } => {
+                if first.axis.is_none() {
+                    return Err(invalid(tr!("pattern-error-no-axis")));
+                }
+                ([first.count, second.count], [first.value, second.value])
+            }
+            PatternLayout::Circle { count, angle, .. } => ([*count, 1.0], [*angle, 0.0]),
+        };
+        if !values.into_iter().all(in_range) || !counts.into_iter().all(f64::is_finite) {
+            return Err(FeatureError::OutOfRange(tr!("feature-label-pattern")));
+        }
+        let [a, b] = counts.map(|n| u64::from(instance_count(n)));
+        if a.saturating_mul(b) > MAX_INSTANCES as u64 {
+            return Err(invalid(tr!(
+                "pattern-error-too-many",
+                max = MAX_INSTANCES.to_string()
+            )));
+        }
+        self.numbered().map(drop)
+    }
+
+    pub fn is_circle(&self) -> bool {
+        matches!(self, PatternLayout::Circle { .. })
+    }
+
+    /// Die Nummern aller Exemplare, mit Original.
+    pub fn numbers(&self) -> Result<HashSet<[i32; 2]>, FeatureError> {
+        self.check()?;
+        Ok(self.numbered()?.into_iter().map(|(id, _)| id).collect())
+    }
+
+    /// Nummer und Weg jedes Exemplars je Richtung, mit Original; erst läuft Richtung 1.
+    fn numbered(&self) -> Result<Vec<Numbered>, FeatureError> {
+        let (first, second) = match self {
+            PatternLayout::Rect { first, second } => (first.steps(), second.steps()),
+            PatternLayout::Circle {
+                count,
+                angle,
+                spread,
+                ..
+            } => {
+                let (angle, way) = match spread {
+                    CircleSpread::Full => (360.0, Way::One),
+                    CircleSpread::Angle => (*angle, Way::One),
+                    CircleSpread::Symmetric => (*angle, Way::Symmetric),
+                };
+                let n = instance_count(*count);
+                (circle_steps(n, angle, way)?, vec![(0, 0.0)])
+            }
+        };
+        Ok(second
+            .iter()
+            .flat_map(|(j, b)| first.iter().map(move |(i, a)| ([*i, *j], [*a, *b])))
+            .collect())
+    }
+
+    /// Nummer und Bewegung jedes Exemplars, mit Original. `solids` ist der Stand vor dem Schritt.
+    pub fn motions(
+        &self,
+        doc: &Document,
+        solids: &[&Solid],
+        tol: &Tolerance,
+    ) -> Result<Vec<([i32; 2], DMat4)>, FeatureError> {
+        self.check()?;
+        let numbered = self.numbered()?.into_iter();
+        Ok(match self {
+            PatternLayout::Rect { first, second } => {
+                let [u, v] = rect_directions(first, second, doc, solids, tol)?;
+                numbered
+                    .map(|(at, [a, b])| (at, DMat4::from_translation(u * a + v * b)))
+                    .collect()
+            }
+            PatternLayout::Circle { axis, .. } => {
+                let (point, dir) = axis.resolve(doc, solids, tol)?;
+                let (to, back) = (
+                    DMat4::from_translation(point),
+                    DMat4::from_translation(-point),
+                );
+                numbered
+                    .map(|(at, [a, _])| {
+                        let turn = DMat4::from_axis_angle(dir, a.to_radians());
+                        (at, to * turn * back)
+                    })
+                    .collect()
+            }
+        })
+    }
+
+    pub(crate) fn dependencies(&self, out: &mut Vec<FeatureId>) {
+        match self {
+            PatternLayout::Rect { first, second } => {
+                for a in [&first.axis, &second.axis].into_iter().flatten() {
+                    axis_dependencies(a, out);
+                }
+            }
+            PatternLayout::Circle { axis, .. } => axis.dependencies(out),
+        }
+    }
+}
+
+/// Einheitsrichtungen beider Reihen.
+pub fn rect_directions(
+    first: &Row,
+    second: &Row,
+    doc: &Document,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<[DVec3; 2], FeatureError> {
+    let Some(axis) = &first.axis else {
+        return Err(invalid(tr!("pattern-error-no-axis")));
+    };
+    let direction = |a: &AxisRef| {
+        LineRef::Axis(a.clone())
+            .resolve(doc, solids, tol)
+            .map(|r| r.1)
+    };
+    let u = direction(axis)?;
+    if let Some(a) = &second.axis {
+        let v = direction(a)?;
+        if u.cross(v).length() > tol.angular {
+            return Ok([u, v]);
+        }
+    }
+    // Wie in Fusion gemessen: waagerecht und senkrecht zu Richtung 1; steht diese selbst senkrecht,
+    // gilt X (nach unten −X).
+    let flat = DVec3::Z.cross(u);
+    let v = if flat.length() > tol.angular {
+        flat.normalize()
+    } else {
+        DVec3::X * u.z.signum()
+    };
+    Ok([u, v])
+}
+
+/// Prüft die gewählten Körper: mindestens einer, keiner doppelt.
+pub(super) fn check_objects(objects: &[BodyRef]) -> Result<(), FeatureError> {
+    if objects.is_empty() {
+        return Err(invalid(tr!("move-error-no-body")));
+    }
+    let mut seen = HashSet::new();
+    if !objects.iter().all(|r| seen.insert(*r)) {
+        return Err(invalid(tr!("feature-shell-body-twice")));
+    }
+    Ok(())
+}
+
+impl PatternStep {
+    pub fn label(&self) -> String {
+        match self.layout {
+            PatternLayout::Rect { .. } => tr!("feature-label-pattern"),
+            PatternLayout::Circle { .. } => tr!("feature-label-pattern-circle"),
+        }
+    }
+
+    pub(crate) fn check(&self) -> Result<(), FeatureError> {
+        check_objects(&self.objects)?;
+        self.layout.check()
+    }
+
+    /// Nummern der Kopien in der Reihenfolge der Ergebnisse je Körper: ohne Original und
+    /// Abgewählte.
+    pub fn places(&self) -> Vec<[i32; 2]> {
+        let all = self.layout.numbered().unwrap_or_default();
+        all.into_iter()
+            .map(|(at, _)| at)
+            .filter(|at| self.is_copy(at))
+            .collect()
+    }
+
+    pub(super) fn is_copy(&self, at: &[i32; 2]) -> bool {
+        *at != [0, 0] && !self.suppressed.contains(at)
+    }
+
+    /// Schritte, an denen die Achsen hängen.
+    pub(crate) fn axis_dependencies(&self) -> Vec<FeatureId> {
+        let mut out = Vec::new();
+        self.layout.dependencies(&mut out);
+        out
+    }
+
+    pub(crate) fn dependencies(&self) -> Vec<FeatureId> {
+        let mut out: Vec<_> = self.objects.iter().map(|b| b.feature).collect();
+        self.layout.dependencies(&mut out);
+        out
+    }
+}

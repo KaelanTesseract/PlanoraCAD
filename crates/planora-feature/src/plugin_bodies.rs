@@ -1150,6 +1150,8 @@ impl Document {
                     | FeatureKind::ReplaceFaces(_)
                     | FeatureKind::Taper(_)
                     | FeatureKind::Combine(_)
+                    | FeatureKind::Pattern(_)
+                    | FeatureKind::Mirror(_)
                     | FeatureKind::SplitBody(_)
                     | FeatureKind::SplitFace(_)
                     | FeatureKind::SilhouetteSplit(_),
