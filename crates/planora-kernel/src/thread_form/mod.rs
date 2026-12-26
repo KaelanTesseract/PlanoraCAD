@@ -15,11 +15,11 @@ pub const MAX_MODELED_TURNS: u32 = 200;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ThreadFormError {
-    /// Die Maße sind nicht endlich, oder der Umriss schneidet sich selbst.
+    /// Die Maße sind nicht endlich, zu klein oder zu groß, oder der Umriss schneidet sich selbst.
     Dimensions,
     /// Mehr als [`MAX_MODELED_TURNS`] Gänge.
     TooManyTurns,
-    /// Das Gewinde hat keine Länge.
+    /// Das Gewinde hat keine oder fast keine Länge.
     TooShort,
     /// Die Wand ist für ein modelliertes Gewinde nicht geeignet.
     Wall,

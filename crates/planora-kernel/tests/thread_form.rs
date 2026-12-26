@@ -2,7 +2,7 @@
 
 use planora_kernel::thread_form::{ThreadForm, ThreadFormError, thread_body};
 use planora_kernel::*;
-use planora_math::{DMat4, DVec3, Frame, PI, Tolerance};
+use planora_math::{DMat4, DVec3, Frame, PI};
 use std::f64::consts::FRAC_PI_2;
 
 /// Größen außen: Spitze, Grund, Flanke, Steigung.
@@ -111,41 +111,42 @@ fn volume_matches_fusion() {
     }
 }
 
-fn check_turns(size: [f64; 4], turns: f64) {
-    for right_handed in [true, false] {
-        let f = ThreadForm {
-            right_handed,
-            ..form(size)
-        };
-        let length = turns * f.pitch;
-        let s = body(&f, length);
-        assert_sound(&s, &format!("{f:?}, {turns} Gänge"));
-        assert_volume(&s, area(&f) * length, 1e-5);
-    }
+fn check_turns(size: [f64; 4], turns: f64, right_handed: bool) {
+    let f = ThreadForm {
+        right_handed,
+        ..form(size)
+    };
+    let length = turns * f.pitch;
+    let s = body(&f, length);
+    assert_sound(&s, &format!("{f:?}, {turns} Gänge"));
+    assert_volume(&s, area(&f) * length, 1e-5);
 }
 
 macro_rules! turns_are_valid_and_watertight {
-    ($($name:ident: $size:expr, $turns:expr;)*) => {$(
+    ($($name:ident: $size:expr, $turns:expr, $hands:expr;)*) => {$(
         #[test]
         fn $name() {
-            check_turns($size, $turns);
+            for right_handed in $hands {
+                check_turns($size, $turns, right_handed);
+            }
         }
     )*};
 }
 
 turns_are_valid_and_watertight! {
-    three_turns_are_valid_and_watertight_m3: M3, 3.3;
-    three_turns_are_valid_and_watertight_m10_fine: M10_FINE, 3.3;
-    three_turns_are_valid_and_watertight_m10: M10, 3.3;
-    three_turns_are_valid_and_watertight_m24: M24, 3.3;
-    three_turns_are_valid_and_watertight_m64: M64, 3.3;
-    three_turns_are_valid_and_watertight_inner: M10_INNER, 3.3;
-    twenty_turns_are_valid_and_watertight_m3: M3, 20.0;
-    twenty_turns_are_valid_and_watertight_m10_fine: M10_FINE, 20.0;
-    twenty_turns_are_valid_and_watertight_m10: M10, 20.0;
-    twenty_turns_are_valid_and_watertight_m24: M24, 20.0;
-    twenty_turns_are_valid_and_watertight_m64: M64, 20.0;
-    twenty_turns_are_valid_and_watertight_inner: M10_INNER, 20.0;
+    three_turns_are_valid_and_watertight_m3: M3, 3.3, [true, false];
+    three_turns_are_valid_and_watertight_m10_fine: M10_FINE, 3.3, [true, false];
+    three_turns_are_valid_and_watertight_m10: M10, 3.3, [true, false];
+    three_turns_are_valid_and_watertight_m24: M24, 3.3, [true, false];
+    three_turns_are_valid_and_watertight_m64: M64, 3.3, [true, false];
+    three_turns_are_valid_and_watertight_inner: M10_INNER, 3.3, [true, false];
+    twenty_turns_are_valid_and_watertight_m3: M3, 20.0, [true, false];
+    twenty_turns_are_valid_and_watertight_m10_fine: M10_FINE, 20.0, [true, false];
+    twenty_turns_are_valid_and_watertight_m10: M10, 20.0, [true, false];
+    twenty_turns_are_valid_and_watertight_m24: M24, 20.0, [true, false];
+    twenty_turns_are_valid_and_watertight_m64_right: M64, 20.0, [true];
+    twenty_turns_are_valid_and_watertight_m64_left: M64, 20.0, [false];
+    twenty_turns_are_valid_and_watertight_inner: M10_INNER, 20.0, [true, false];
 }
 
 /// Größtes Rohrgewinde G 6 (55°): Die Abweichung der Schraubenkanten wächst mit dem Radius.
@@ -178,8 +179,14 @@ fn length_next_to_a_section_height_is_valid() {
 
 #[test]
 fn edges_lie_on_both_faces() {
-    for size in [M3, M10, M64, M10_INNER] {
-        let s = body(&form(size), 3.3 * size[3]);
+    let hands = [true, false];
+    let sizes = [M3, M10, M64, M10_INNER];
+    for (size, right_handed) in sizes.iter().flat_map(|s| hands.map(|h| (*s, h))) {
+        let f = ThreadForm {
+            right_handed,
+            ..form(size)
+        };
+        let s = body(&f, 3.3 * f.pitch);
         let mut checked = 0;
         for (id, e) in s.edges.iter() {
             let height = s.vertices[e.end].point.z - s.vertices[e.start].point.z;
@@ -452,11 +459,6 @@ fn impossible_lengths_are_refused() {
     let f = form(M10);
     assert_error(&f, 0.0, ThreadFormError::TooShort);
     assert_error(&f, -5.0, ThreadFormError::TooShort);
-    assert_error(
-        &f,
-        0.5 * Tolerance::default().linear,
-        ThreadFormError::TooShort,
-    );
     assert_error(&f, f64::NAN, ThreadFormError::Dimensions);
     assert_error(&f, f64::INFINITY, ThreadFormError::Dimensions);
     assert_error(&f, 201.0 * f.pitch, ThreadFormError::TooManyTurns);
@@ -469,6 +471,91 @@ fn impossible_lengths_are_refused() {
     };
     let skewed = thread_body(&f, &skewed, 0.0, 9.0, 0.0);
     assert_eq!(skewed.map(|_| ()), Err(ThreadFormError::Dimensions));
+}
+
+// --- Grenzen: davor ein Fehler, dahinter ein gültiger Körper ---
+
+/// `under` wird abgelehnt, `over` ergibt einen gültigen, dichten Körper.
+fn check_limit(under: &ThreadForm, over: &ThreadForm) {
+    assert_error(under, 3.3 * under.pitch, ThreadFormError::Dimensions);
+    let length = 3.3 * over.pitch;
+    let s = body(over, length);
+    assert_sound(&s, &format!("{over:?}"));
+    assert_volume(&s, area(over) * length, 1e-5);
+}
+
+#[test]
+fn depth_limit() {
+    let with_depth = |depth: f64| ThreadForm {
+        root: M10[0] - depth,
+        ..form(M10)
+    };
+    check_limit(&with_depth(0.9e-4), &with_depth(1.1e-4));
+}
+
+/// Radius, bei dem sich die Flanken treffen: `side` 1 außen, -1 innen; davor bleibt der halbe
+/// Bogen `width` (mm) frei.
+fn radius_with_width(side: f64, width: f64) -> f64 {
+    let f = form(M10);
+    let slope = 2.0 * f.half_angle.tan();
+    let sharp = f.flank + side * 0.5 * f.pitch / slope;
+    sharp - side * width * f.pitch / (PI * sharp * slope)
+}
+
+#[test]
+fn crest_width_limit() {
+    let with_width = |width: f64| ThreadForm {
+        crest: radius_with_width(1.0, width),
+        ..form(M10)
+    };
+    check_limit(&with_width(0.9e-4), &with_width(1.1e-4));
+}
+
+#[test]
+fn root_width_limit() {
+    let with_width = |width: f64| ThreadForm {
+        root: radius_with_width(-1.0, width),
+        ..form(M10)
+    };
+    check_limit(&with_width(0.9e-4), &with_width(1.1e-4));
+}
+
+#[test]
+fn length_limit() {
+    for size in [M3, M10, M64, M10_INNER] {
+        let f = form(size);
+        assert_error(&f, 0.9e-4, ThreadFormError::TooShort);
+        assert_sound(&body(&f, 1.1e-4), &format!("{f:?}, kürzeste Länge"));
+    }
+}
+
+#[test]
+fn radius_limit_outer() {
+    let with_radius = |crest: f64| form([crest, crest - 3.46, crest - 1.86, 6.0]);
+    check_limit(&with_radius(400.1), &with_radius(399.9));
+}
+
+#[test]
+fn radius_limit_inner() {
+    let with_radius = |root: f64| form([root - 3.46, root, root - 1.86, 6.0]);
+    check_limit(&with_radius(400.1), &with_radius(399.9));
+}
+
+/// Bei winzigen Steigungen ist auch der Rest am Ende winzig; er darf keinen Abschnitt bilden, den
+/// der Validator nicht mehr trennen kann.
+#[test]
+fn tiny_pitch_leaves_no_sliver() {
+    for pitch in [0.0004, 0.0005, 0.001, 0.003, 0.01] {
+        let depth = 0.35 * pitch / 30f64.to_radians().tan();
+        let f = form([5.0 + 0.5 * depth, 5.0 - 0.5 * depth, 5.0, pitch]);
+        for half_turns in [0.4238, 0.8, 1.42, 1.6, 4.4238, 6.6] {
+            let length = half_turns * 0.5 * pitch;
+            if length > 1e-4 {
+                let s = body(&f, length);
+                validate(&s).unwrap_or_else(|e| panic!("{f:?}, {half_turns}: {e}"));
+            }
+        }
+    }
 }
 
 #[test]

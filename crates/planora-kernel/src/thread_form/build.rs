@@ -1,7 +1,7 @@
 //! Aufbau der Gewindeflächen: Abschnitte von etwa einem halben Gang, dazwischen je vier Flächen
 //! (großer Bogen, Flanke, kleiner Bogen, Flanke).
 
-use super::profile::{DEGREE, Outline, even_knots, greville, interpolate};
+use super::profile::{DEGREE, MIN_SIZE, Outline, even_knots, greville, interpolate};
 use super::{MAX_MODELED_TURNS, ThreadForm, ThreadFormError};
 use crate::geometry::{Curve, Surface, UvRect};
 use crate::ids::Id;
@@ -15,13 +15,14 @@ use std::sync::Arc;
 /// Länge des ersten Abschnitts in halben Gängen. Krumm, damit keine Abschnittsgrenze auf einem
 /// runden Bruchteil der Steigung liegt: Dort setzen spätere Schnitte gern an.
 const FIRST_SECTION: f64 = 0.4137;
-/// Ein kürzerer Rest (in halben Gängen) am Ende gehört zum letzten Abschnitt.
+/// Ein kürzerer Rest (in halben Gängen, mindestens [`MIN_SIZE`]) am Ende gehört zum letzten
+/// Abschnitt.
 const MIN_SECTION: f64 = 0.01;
 /// Stützabschnitte je Abschnitt entlang der Schraubenlinie.
 ///
 /// Die angenäherte Schraubenlinie weicht auf einem halben Gang um 2,2e-8 des Radius ab, die
 /// Abweichung wächst also mit dem Radius: M64 7e-7 mm, G 6 1,8e-6 mm. Bis etwa 450 mm Radius bleibt
-/// sie unter `NURBS_EDGE_TOL` (1e-5 mm), darüber ist der Körper ungültig. Mit 8 Abschnitten sind es
+/// sie unter `NURBS_EDGE_TOL` (1e-5 mm); [`ThreadForm::check`] lehnt größere Radien vorher ab. Mit 8 Abschnitten sind es
 /// 2,7e-7 des Radius, dann wäre schon ab etwa 37 mm Schluss.
 const ALONG_SPANS: usize = 12;
 /// Rundungsspielraum beim Zählen der Gänge.
@@ -87,7 +88,7 @@ pub(super) fn add_thread_faces(
     if !finite || !frame.is_orthonormal(Tolerance::default().linear) {
         return Err(ThreadFormError::Dimensions);
     }
-    if z1 - z0 <= Tolerance::default().linear {
+    if z1 - z0 <= MIN_SIZE {
         return Err(ThreadFormError::TooShort);
     }
     if (z1 - z0) / form.pitch > f64::from(MAX_MODELED_TURNS) + TURNS_SLACK {
@@ -134,7 +135,7 @@ fn raised(frame: &Frame, z: f64) -> Frame {
 
 /// Höhen der Abschnittsgrenzen, beide Enden eingeschlossen.
 fn section_heights(z0: f64, z1: f64, half_turn: f64) -> Vec<f64> {
-    let last = z1 - MIN_SECTION * half_turn;
+    let last = z1 - (MIN_SECTION * half_turn).max(MIN_SIZE);
     let mut heights = vec![z0];
     heights.extend(
         (0..)

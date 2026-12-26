@@ -1,14 +1,21 @@
 //! Maße eines Gewindes und sein Umriss quer zur Achse.
 
 use super::ThreadFormError;
+use crate::validate::NURBS_EDGE_TOL;
 use planora_math::nurbs::{KnotVector, NurbsError};
-use planora_math::{DVec2, PI, TAU, Tolerance};
+use planora_math::{DVec2, PI, TAU};
 use std::f64::consts::FRAC_PI_2;
 
 /// Grad der Flanken und Schraubenkanten in beiden Richtungen.
 pub(super) const DEGREE: usize = 5;
 /// Stützabschnitte einer Flanke von der Spitze zum Grund.
 const ACROSS_SPANS: usize = 3;
+/// Kleinstes Maß (mm) für Tiefe, halbe Breite von Spitze und Nutgrund und für die Länge. Der
+/// Validator prüft Freiformkanten mit [`NURBS_EDGE_TOL`]; kleinere Flächen kann er nicht trennen.
+pub(super) const MIN_SIZE: f64 = 10.0 * NURBS_EDGE_TOL;
+/// Größter Radius (mm). Die Abweichung der Schraubenkanten wächst mit dem Radius und erreicht
+/// [`NURBS_EDGE_TOL`] bei etwa 450 mm.
+const MAX_RADIUS: f64 = 400.0;
 
 /// Maße eines Gewindes. Radien; außen ist `crest > root`, innen `crest < root`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,7 +38,7 @@ impl ThreadForm {
         self.crest < self.root
     }
 
-    /// Fehler, wenn ein Maß nicht endlich oder nicht positiv ist oder wenn sich die Flanken vor
+    /// Fehler, wenn ein Maß nicht endlich, zu klein oder zu groß ist oder wenn sich die Flanken vor
     /// der Spitze oder vor dem Grund treffen.
     pub fn check(&self) -> Result<(), ThreadFormError> {
         let lengths = [self.crest, self.root, self.flank, self.pitch];
@@ -41,11 +48,11 @@ impl ThreadForm {
         if !positive || !angle {
             return Err(ThreadFormError::Dimensions);
         }
-        let min = Tolerance::default().linear;
         let depth = (self.crest - self.root).abs();
         let tip = self.half_width(self.crest) * self.crest;
         let bottom = (PI - self.half_width(self.root)) * self.root;
-        if depth > min && tip > min && bottom > min {
+        let large_enough = [depth, tip, bottom].iter().all(|l| *l > MIN_SIZE);
+        if large_enough && self.crest.max(self.root) <= MAX_RADIUS {
             Ok(())
         } else {
             Err(ThreadFormError::Dimensions)
