@@ -101,7 +101,7 @@ fn round_trip_keeps_every_motion() {
 
 #[test]
 fn old_files_stay_the_same() {
-    assert_eq!(FORMAT_VERSION, 50);
+    assert_eq!(FORMAT_VERSION, 51);
     for (name, text, exact) in old_files() {
         let text = text.trim_end_matches('\n');
         let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -129,7 +129,7 @@ fn deleting_the_steps_restores_the_old_format() {
 fn the_reserved_number_is_too_new() {
     let (d, _) = with_steps();
     let mut v = value(&encode_version(&d.snapshot()).unwrap());
-    for (format, new) in [(49, true), (50, false), (51, true)] {
+    for (format, new) in [(49, true), (50, false), (51, false), (52, true)] {
         v["format"] = format.into();
         let got = decode_version(&v.to_string(), "x");
         let refused = matches!(got, Err(ProjectError::TooNew { found, .. }) if found == format);

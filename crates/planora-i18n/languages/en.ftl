@@ -4030,6 +4030,7 @@ proj-l-shell = shells
 proj-l-face-edit = Offset and replaced faces
 proj-pick-empty = The selection is empty.
 proj-l-split-steps = Combine and split bodies or faces
+proj-l-taper = A draft
 proj-l-move-faces = A moved face
 proj-l-shell-inside = inside thickness
 proj-l-shell-outside = outside thickness

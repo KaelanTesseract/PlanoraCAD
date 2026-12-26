@@ -54,7 +54,7 @@ fn grouped_value() -> (serde_json::Value, Vec<FeatureId>) {
 
 #[test]
 fn neuestes_format_ist_29() {
-    assert_eq!(FORMAT_VERSION, 50);
+    assert_eq!(FORMAT_VERSION, 51);
 }
 
 /// Jede vorhandene Testdatei lädt ohne Gruppen und wird bytegleich geschrieben (ohne
