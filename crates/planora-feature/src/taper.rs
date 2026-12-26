@@ -4,9 +4,9 @@
 use crate::compute::Computed;
 use crate::error::FeatureError;
 use crate::face_edit::{FacePick, check_picks, compute, kernel_error, pick_dependencies};
-use crate::model::FeatureId;
+use crate::model::{Document, FeatureId};
 use crate::planes::{PlaneBase, edge_dependencies, resolve_plane_base};
-use crate::refs::{EdgeRef, resolve_edge};
+use crate::refs::{EdgeRef, resolve_edge, resolve_face};
 use crate::split::{Env, Hits, SplitTool, check_count, is_miss};
 use planora_i18n::tr;
 use planora_kernel::face_ops::{
@@ -147,6 +147,25 @@ impl TaperType {
 }
 
 impl TaperSpec {
+    /// Alle Flächen, die der Schritt an `solid` neigt, wenn `pick` dort liegt. `solids` sind die
+    /// Körper vor dem Schritt (für den Bezug der Zugrichtung).
+    pub fn leaned(
+        &self,
+        doc: &Document,
+        solids: &[&Solid],
+        solid: &Solid,
+        pick: &FacePick,
+        tol: &Tolerance,
+    ) -> Vec<Id<Face>> {
+        let found = pick.faces.iter();
+        let found = found.filter_map(|r| Some(resolve_face(&[solid], r, tol).ok()?.face));
+        let faces: Vec<_> = found.collect();
+        match resolve_plane_base(doc, &self.pull, solids, tol) {
+            Ok(frame) => taper_chain(solid, &faces, self.tangent_chain, frame.z, tol),
+            Err(_) => faces,
+        }
+    }
+
     pub(crate) fn check(&self) -> Result<(), FeatureError> {
         check_picks(&self.picks)?;
         let steep = |a: f64| !a.is_finite() || a.abs() > MAX_TAPER_ANGLE_DEG;

@@ -235,6 +235,49 @@ fn end_face_of_a_scaled_body_gets_a_new_offset() {
     assert!((top - 47.0).abs() < 1e-6, "{top}");
 }
 
+/// Die Tangentenkette der Verjüngung lässt den Deckel hinter einer Rundung stehen: Q ändert dort
+/// weiter die Höhe der Extrusion.
+#[test]
+fn a_lid_beside_a_leaned_wall_still_changes_the_extrusion() {
+    let (mut rig, _) = extruded(20.0);
+    let solid = rig.st().bodies[0].solid.clone();
+    let on = |v| {
+        let p: DVec3 = solid.vertices[v].point;
+        (p.x - 40.0).abs() < 1e-9 && (p.z - 20.0).abs() < 1e-9
+    };
+    let mut edges = solid.edges.iter();
+    let rim = edges.find(|(_, e)| on(e.start) && on(e.end)).unwrap().0;
+    rig.st()
+        .add_blend(0, &[rim], BlendArt::Rundung { radius: 2.0 }, false)
+        .unwrap();
+    let right = face(rig.st(), 0, DVec3::X);
+    let s = &rig.st().bodies[0];
+    let r = planora_feature::FaceRef::from_face(&s.solid, right, &Tolerance::default()).unwrap();
+    let body = whole(rig.st().document.features().last().unwrap().id);
+    let kind = FeatureKind::Taper(TaperSpec {
+        picks: vec![FacePick {
+            body,
+            faces: vec![r],
+        }],
+        tangent_chain: true,
+        pull: PlaneBase::Standard(StandardPlane::XY),
+        flip: false,
+        kind: TaperType::Plane {
+            absolute: false,
+            sides: TaperExtent::One,
+        },
+        angle: 5.0,
+        angle2: 0.0,
+    });
+    let id = rig.st().add_feature(None, kind).unwrap();
+    let step = rig.st().document.feature(id).unwrap();
+    assert_eq!(step.status, FeatureStatus::Ok);
+    let top = face(rig.st(), 0, DVec3::Z);
+    select(&mut rig, 0, top);
+    rig.press(Key::Q);
+    assert_eq!(form(&mut rig).value(D), 20.0);
+}
+
 /// Eine geneigte Deckfläche wandert nicht mehr gerade mit der Höhe: Q legt einen Versatz an.
 #[test]
 fn a_leaned_end_face_gets_a_new_offset() {

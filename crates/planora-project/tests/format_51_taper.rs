@@ -207,6 +207,24 @@ fn corrupt(v: &serde_json::Value) -> String {
     }
 }
 
+/// Ein Winkel über 89° (aus einer Formel) ist ein Fehler des Schritts; speichern und öffnen geht.
+#[test]
+fn too_steep_angles_are_saved_and_loaded() {
+    let (mut d, ids) = with_steps();
+    d.update(ids[0], |k| {
+        if let FeatureKind::Taper(s) = k {
+            (s.angle, s.angle2) = (100.0, -95.0);
+        }
+    })
+    .unwrap();
+    let text = encode_version(&d.snapshot()).unwrap();
+    let back = decode_version(&text, "x").unwrap();
+    let e = Document::from_snapshot(back, 0.01).unwrap();
+    let step = e.feature(ids[0]).unwrap();
+    assert!(matches!(&step.kind, FeatureKind::Taper(s) if (s.angle, s.angle2) == (100.0, -95.0)));
+    assert!(matches!(step.status, FeatureStatus::Error(_)));
+}
+
 #[test]
 fn bad_values_are_a_clear_error() {
     let (d, _) = with_steps();
@@ -229,7 +247,5 @@ fn bad_values_are_a_clear_error() {
         assert_ne!(step.to_string(), old);
         corrupt(&v)
     };
-    assert!(bad("/winkel", 95.0.into()).contains("89"));
-    assert!(bad("/winkel2", (-90.0).into()).contains("89"));
     assert!(bad("/verjuengungstyp/seiten", "drei".into()).contains("drei"));
 }

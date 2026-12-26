@@ -626,7 +626,7 @@ Der **Typ** bestimmt, wo die Flächen kippen:
 - **Feste Ebene:** Die Flächen kippen dort, wo sie die Ebene der Zugrichtung schneiden. „Relativ“ misst den Winkel ab der jetzigen Neigung, „Absolut“ ab der Zugrichtung.
 - **Trennfuge:** Ein Trennwerkzeug (Ebene, Fläche, Kante oder Skizzenkurve) teilt die Flächen, und sie kippen an dieser Linie. „Trennfuge fixieren“ lässt die Linie stehen. „Trennfuge verschieben“ hält die Außenkante fest, und die Linie wandert. Mit „Richtung“ wählst du dann, welche Seite den Winkel bekommt; unter „Feste Kanten“ legst du fest, welche Außenkanten stehen bleiben.
 
-Unter **Verjüngungsseiten** steht, ob die Flächen nur in Zugrichtung kippen, auf beiden Seiten mit eigenen Winkeln oder auf beiden Seiten gleich.
+Unter **Verjüngungsseiten** wählst du „Eine Seite“, „Zwei Seiten“ mit eigenen Winkeln oder „Symmetrisch“ mit demselben Winkel. Bei „Eine Seite“ kippt an der festen Ebene die ganze Fläche in einem Stück, an einer Trennfuge nur der Teil in Zugrichtung.
 
 Was nicht geht, meldet das Fenster und ändert nichts: Kugeln, Ringe, ovale Flächen und Freiform, Trennfugen mit Bogen oder Knick und manche Körper mit runden Deckelkanten. Setz die Verjüngung dann in der Zeitleiste vor die Rundung. Dokumente mit diesem Schritt speichert das Programm im Dateiformat 51.
 

@@ -450,12 +450,17 @@ impl Path for EditPath<'_> {
             }
             _ if self.follower(face).is_some() => {
                 let now = self.surface(face, s)?;
-                let mut shift = now.frame().origin - old.frame().origin;
-                // Wo der Bezugspunkt auf der Achse eines Zylinders sitzt, ist Zufall.
-                if let Surface::Cylinder { frame, .. } = &now {
-                    shift -= frame.z * shift.dot(frame.z);
-                }
-                Some((p + shift, along))
+                let (a, b) = (old.frame(), now.frame());
+                let Surface::Cylinder { .. } = &now else {
+                    return Some((p + b.origin - a.origin, along));
+                };
+                // Wo der Bezugspunkt auf der Achse eines Zylinders sitzt, ist Zufall. Kippt die
+                // Achse, wandert sie in jeder Höhe anders weit: Es zählt der Fußpunkt von `p`.
+                let axis = if a.z.dot(b.z) < 0.0 { -b.z } else { b.z };
+                let turn = DQuat::from_rotation_arc(a.z, axis);
+                let foot = a.origin + a.z * (p - a.origin).dot(a.z);
+                let moved = b.origin + axis * (foot - b.origin).dot(axis);
+                Some((moved + turn * (p - foot), turn * along))
             }
             _ => None,
         }

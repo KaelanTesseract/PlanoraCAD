@@ -77,8 +77,8 @@ use planora_feature::{
     ZebraDef, ZebraDirection, ZebraView, check_compound_recipe, check_props,
 };
 use planora_feature::{
-    FacePick, MAX_FACE_PICKS, MAX_TAPER_ANGLE_DEG, MoveFacesSpec, OffsetFacesSpec, PartingTool,
-    ReplaceFacesSpec, ReplaceWith, TaperExtent, TaperSpec, TaperType,
+    FacePick, MAX_FACE_PICKS, MoveFacesSpec, OffsetFacesSpec, PartingTool, ReplaceFacesSpec,
+    ReplaceWith, TaperExtent, TaperSpec, TaperType,
 };
 use planora_feature::{
     HoleEdge, HoleExtent, HoleFeature, HolePlacement, HolePoint, HoleShape, HoleTap, HoleTarget,
@@ -5895,15 +5895,9 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
             winkel,
             winkel2,
         } => {
-            let angle = |v: f64| {
-                let v = n(|| tr!("feature-unit-angle"), v)?;
-                if v.abs() > MAX_TAPER_ANGLE_DEG {
-                    let max = MAX_TAPER_ANGLE_DEG.to_string();
-                    let msg = tr!("feature-taper-angle", max = max);
-                    return Err(feature_corrupt(origin, name, msg));
-                }
-                Ok(v)
-            };
+            // Ein Winkel über der Grenze (aus einer Formel) ist ein Fehler des Schritts, nicht der
+            // Datei: Das Dokument muss sich weiter speichern und öffnen lassen.
+            let angle = |v: f64| n(|| tr!("feature-unit-angle"), v);
             FeatureKind::Taper(TaperSpec {
                 picks: picks_from(origin, name, auswahl)?,
                 tangent_chain: *tangentenkette,

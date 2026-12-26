@@ -375,6 +375,38 @@ fn dragging_the_arc_sets_the_angle() {
     assert_eq!(form.value(W), 7.0);
 }
 
+/// Der Arm liegt dort, wo die Fläche nach dem Schritt liegt: „Absolut“ zählt ab der Zugrichtung,
+/// „Winkel unterhalb“ neigt den unteren Teil.
+#[test]
+fn the_arc_starts_where_the_angle_counts_from() {
+    let mut rig = ready_rig();
+    rig.form().set_text(W, "10");
+    rig.press(Key::Enter);
+    run_action(&mut rig, Action::Taper);
+    rig.hit(XY);
+    let leaned = {
+        let s = &rig.st().bodies[0].solid;
+        let out = |f: &planora_kernel::Face| {
+            f.surface.frame().z.x * if f.same_sense { 1.0 } else { -1.0 }
+        };
+        s.faces.iter().find(|(_, f)| out(f) > 0.9).unwrap().0
+    };
+    rig.pick(0, leaned);
+    let up = |rig: &mut Rig| {
+        rig.settle();
+        rig.st().taper_grip.unwrap().spec.lean.unwrap().up
+    };
+    let slope = DVec3::new(-(10f64.to_radians().sin()), 0.0, 10f64.to_radians().cos());
+    assert!((up(&mut rig) - slope).length() < 1e-9);
+    rig.form().absolute = true;
+    assert!((up(&mut rig) - DVec3::Z).length() < 1e-9);
+    rig.form().set_parting(true);
+    rig.form().set_moving(true);
+    assert!((up(&mut rig) - slope).length() < 1e-9);
+    rig.form().side = MovingSide::Below;
+    assert!((up(&mut rig) + slope).length() < 1e-9);
+}
+
 #[test]
 fn parting_line_from_a_sketch() {
     for (moving, want) in [(false, 23811.0245), (true, 24314.9592)] {

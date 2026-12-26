@@ -129,6 +129,44 @@ fn corner_rounds_keep_their_radius() {
     );
 }
 
+/// Rauminhalt des Quaders 40×30×20 mit Eckrundungen `r`, alle Wände um `degrees` geneigt: Schnitt
+/// je Höhe ist ein Rechteck, dessen Ecken Ellipsen sind.
+fn leaned_rounded(r: f64, degrees: f64) -> f64 {
+    let t = degrees.to_radians().tan();
+    let area = |z: f64| (40.0 - 2.0 * z * t) * (30.0 - 2.0 * z * t);
+    // Die Ecke fehlt so wie in Richtung ihrer schrägen Achse gesehen: gleich hoch, überall gleich.
+    let n = [
+        DVec3::new(1.0, 0.0, t).normalize(),
+        DVec3::new(0.0, 1.0, t).normalize(),
+    ];
+    let half = 0.5 * n[0].dot(n[1]).acos();
+    let missing = r * r * (half.tan() - half);
+    let axis = n[0].cross(n[1]).normalize().z.abs();
+    let full = 20.0 * (area(0.0) + 4.0 * area(10.0) + area(20.0)) / 6.0;
+    full - 4.0 * missing / axis * 20.0
+}
+
+/// Der Weg der Ecke am Deckel darf ein Vielfaches des Radius sein.
+#[test]
+fn small_corner_rounds_follow_large_angles() {
+    let mut bad = Vec::new();
+    for r in [1.0, 2.0, 5.0] {
+        let s = quader_r(r, false);
+        for degrees in [5.0, 8.0, 15.0, 25.0, 30.0, -5.0, -15.0, -30.0] {
+            let want = leaned_rounded(r, degrees);
+            // Der Deckel ist dort nur noch 6,9 mm breit: kein Platz für zwei Rundungen.
+            let no_room = r == 5.0 && degrees == 30.0;
+            match relative(&s, &sides(&s), DVec3::ZERO, Z, degrees) {
+                Err(FaceOpError::RoundTooBig) if no_room => {}
+                Ok(b) if !no_room && (volume(&b[0]) - want).abs() < 1e-5 * want => {}
+                Ok(b) => bad.push(format!("r {r}, {degrees}°: {} statt {want}", volume(&b[0]))),
+                Err(e) => bad.push(format!("r {r}, {degrees}°: {e}")),
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
 /// Annahme: Eine Rundung am Deckel behält ihren Radius.
 #[test]
 fn a_round_on_the_lid_follows() {

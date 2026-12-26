@@ -24,9 +24,10 @@ pub const ANGLE_2: usize = 2;
 pub struct Leaning {
     /// Punkt auf der Fläche.
     pub at: DVec3,
-    /// Richtung in der Fläche mit dem Zug (Länge 1).
+    /// Nulllage des Arms für Winkel (1), Länge 1: in der Fläche mit dem Zug, bei „Absolut“ der Zug
+    /// selbst, bei „Winkel unterhalb“ gegen den Zug.
     pub up: DVec3,
-    /// Außennormale der Fläche (Länge 1).
+    /// Außennormale der Fläche, quer zu `up` (Länge 1).
     pub normal: DVec3,
     /// Grad.
     pub angle: f64,

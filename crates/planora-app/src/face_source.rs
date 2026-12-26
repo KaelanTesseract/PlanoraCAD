@@ -5,12 +5,10 @@
 use crate::msg::Msg;
 use crate::state::AppState;
 use planora_feature::{
-    BlendArt, BodyRef, Extent, ExtrudeDirection2, FaceRef, Feature, FeatureId, FeatureKind,
-    FieldKey, Formulas, resolve_face,
+    BlendArt, BodyRef, Extent, ExtrudeDirection2, Feature, FeatureId, FeatureKind, FieldKey,
+    Formulas,
 };
-use planora_kernel::face_ops::tangent_faces;
 use planora_kernel::{Face, FaceTag, Solid};
-use planora_math::Tolerance;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FaceSource {
@@ -151,13 +149,17 @@ fn changed_later<'a>(state: &'a AppState, source: &Feature, tag: &FaceTag) -> Op
             FeatureKind::ReplaceFaces(s) => &s.picks,
             FeatureKind::Thread(t) => &t.picks,
             FeatureKind::MoveFaces(s) => &s.picks,
-            FeatureKind::Taper(s) if s.tangent_chain => {
+            FeatureKind::Taper(s) => {
+                let before = doc.visible_bodies_before(f.id);
+                let solids: Vec<_> = before.iter().map(|b| b.solid).collect();
                 return s.picks.iter().any(|p| {
-                    doc.body(p.body)
-                        .is_some_and(|b| chain_has(b, &p.faces, tag, &Tolerance::default()))
+                    let Some(b) = doc.body(p.body) else {
+                        return false;
+                    };
+                    let faces = s.leaned(doc, &solids, b, p, &state.kernel.tolerance);
+                    faces.iter().any(|f| b.faces[*f].tag.as_ref() == Some(tag))
                 });
             }
-            FeatureKind::Taper(s) => &s.picks,
             FeatureKind::ScaleBodies(s) => {
                 let mut scaled = s.bodies.iter().filter_map(|b| doc.body(*b));
                 return scaled.any(|b| has_face(&b));
@@ -171,13 +173,4 @@ fn changed_later<'a>(state: &'a AppState, source: &Feature, tag: &FaceTag) -> Op
         };
         picks.iter().flat_map(|p| &p.faces).any(|r| r.tag() == *tag)
     })
-}
-
-/// Liegt die Fläche mit der Marke `tag` in der Tangentenkette der gewählten?
-fn chain_has(solid: &Solid, faces: &[FaceRef], tag: &FaceTag, tol: &Tolerance) -> bool {
-    let found = faces
-        .iter()
-        .filter_map(|r| resolve_face(&[solid], r, tol).ok());
-    let mut all = found.flat_map(|f| tangent_faces(solid, f.face, tol));
-    all.any(|f| solid.faces[f].tag.as_ref() == Some(tag))
 }

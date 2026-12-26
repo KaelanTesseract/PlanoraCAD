@@ -351,9 +351,21 @@ impl TaperForm {
         let scope = state.document.param_scope();
         let lean = || {
             let (at, normal) = self.faces.anchor()?;
-            let up = frame.z - normal * normal.dot(frame.z);
-            // Quer zur Zugrichtung neigt sich nichts.
-            let up = (up.length() > 1e-6).then(|| up.normalize())?;
+            let across = |a: DVec3, b: DVec3| {
+                let c = a - b * a.dot(b);
+                // Quer zur Zugrichtung neigt sich nichts.
+                (c.length() > 1e-6).then(|| c.normalize())
+            };
+            // Relativ zählt ab der Fläche, absolut ab der Zugrichtung.
+            let (mut up, normal) = if self.absolute && !self.parting {
+                (frame.z, across(normal, frame.z)?)
+            } else {
+                (across(frame.z, normal)?, normal)
+            };
+            // Nur der Teil gegen die Zugrichtung bekommt den Winkel.
+            if self.shifts() && self.side == MovingSide::Below {
+                up = -up;
+            }
             let second = || Some(self.angle2.read(&scope).ok()?.0);
             Some(Leaning {
                 at,
