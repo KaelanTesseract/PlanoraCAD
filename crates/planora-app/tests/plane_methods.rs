@@ -612,3 +612,21 @@ fn along_path_to_object_folds_stored_value_into_offset() {
         "{before:?} {after:?}"
     );
 }
+
+/// Die Einheit wechselt bei offenem Fenster: Abstand und Versatz bleiben, die Texte folgen.
+#[test]
+fn changing_the_unit_keeps_the_distances() {
+    let mut s = AppState::new();
+    let mut o = PlaneDialog::new(PlaneCommand::Offset);
+    o.fill(SlotValue::Base(PlaneBase::Standard(StandardPlane::XY)));
+    o.set_text("10");
+    o.set_offset_text("2 mm + 3 mm");
+    let _ = o.sync(&mut s);
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Zoll, || {
+        let _ = o.sync(&mut s);
+        let (pf, _) = o.feature(&s).unwrap();
+        assert!((pf.offset - 5.0).abs() < 1e-6, "{}", pf.offset);
+        let (_, frame) = o.preview(&s).unwrap();
+        assert!((frame.origin.z - 15.0).abs() < 1e-6, "{frame:?}");
+    });
+}

@@ -350,6 +350,7 @@ pub struct ExtrudeForm {
     tangent_chain: bool,
     start: StartKind,
     start_offset: Num,
+    unit: FieldUnit,
     start_object: Option<PlaneBase>,
     direction: DirectionKind,
     full_length: bool,
@@ -426,6 +427,7 @@ impl ExtrudeForm {
             tangent_chain: true,
             start: StartKind::ProfilePlane,
             start_offset: Num::new(FieldKey::StartVersatz, 0.0, None, &scope),
+            unit: FieldUnit::now(),
             start_object: None,
             direction: DirectionKind::OneSide,
             full_length: false,
@@ -797,6 +799,24 @@ impl ExtrudeForm {
         ]
         .into_iter()
         .find(|n| n.key == key)
+    }
+
+    /// Hält die Längen, wenn die Anzeigeeinheit umgestellt wurde ([`FieldUnit::sync`]).
+    fn follow_unit(&mut self, scope: &ParamScope) {
+        let [s1, s2] = &mut self.sides;
+        self.unit.sync(
+            [
+                &mut s1.distance,
+                &mut s1.taper,
+                &mut s1.offset,
+                &mut s2.distance,
+                &mut s2.taper,
+                &mut s2.offset,
+                &mut self.start_offset,
+                &mut self.wall,
+            ],
+            scope,
+        );
     }
 
     fn all_numbers(&self) -> Vec<&Num> {
@@ -1489,6 +1509,7 @@ impl ExtrudeForm {
             .extrude_grip
             .as_ref()
             .is_some_and(ExtrudeGrips::esc_taken);
+        self.follow_unit(&state.document.param_scope());
         self.take_clicks(state);
         self.take_grip(state);
         self.refresh(state);

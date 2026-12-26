@@ -11,7 +11,7 @@ use planora_feature::expr::{
     display_formula, eval_text_unit, number_text, plain_number, rewrite_bare_lengths,
 };
 use planora_feature::{ParamScope, ParamUnit};
-use planora_i18n::{DisplayUnit, current_unit, fmt_len, localize_decimal, tr};
+use planora_i18n::{DisplayUnit, current_unit, fmt_len, localize_decimal, tr, with_unit};
 
 /// Zahl als Text für ein Feld, das aus einem Zahlenwert vorbelegt wird: verlustfrei wie
 /// [`number_text`], aber mit dem Dezimaltrenner der Sprache (wie die Vorgaben der Skizzenfelder).
@@ -444,6 +444,78 @@ pub fn exact_field_text(v: f64, unit: ParamUnit) -> String {
             number_field_text(u.to_display(v))
         }
         _ => number_field_text(v),
+    }
+}
+
+/// Anzeigeeinheit, in der die Texte eines Fensters stehen. Wird die Einheit bei offenem Fenster
+/// umgestellt, rechnet es seine Texte damit einmal um ([`text_from_unit`]); die Längen bleiben.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextUnit(DisplayUnit);
+
+impl Default for TextUnit {
+    fn default() -> TextUnit {
+        TextUnit::now()
+    }
+}
+
+impl TextUnit {
+    /// Die jetzige Einheit (das Fenster schreibt seine Texte gerade).
+    pub fn now() -> TextUnit {
+        TextUnit(current_unit())
+    }
+
+    /// Die bisherige Einheit der Texte, wenn sie umgestellt wurde (nur beim ersten Aufruf danach).
+    pub fn changed(&mut self) -> Option<DisplayUnit> {
+        let old = std::mem::replace(&mut self.0, current_unit());
+        (old != self.0).then_some(old)
+    }
+}
+
+/// Der Feldtext `text` (geschrieben in der Einheit `from`) in der jetzigen Anzeigeeinheit, mit
+/// derselben Länge. `kept` sind Wert und Formel, aus denen das Feld vorbelegt wurde: Stehen sie
+/// noch da, zeigt es sie wie beim Öffnen. Winkel, Zahlen und unlesbare Texte bleiben, wie sie sind.
+pub fn text_from_unit(
+    text: &str,
+    unit: ParamUnit,
+    scope: &ParamScope,
+    from: DisplayUnit,
+    kept: Option<(f64, Option<&str>)>,
+) -> String {
+    let read = with_unit(from, || match kept {
+        Some((value, formula)) => resolve_kept(text, unit, scope, value, formula),
+        None => resolve(text, unit, scope),
+    });
+    match (read, kept) {
+        (Ok((v, f)), Some((value, formula))) if v == value && f.as_deref() == formula => {
+            stored_text(value, formula, unit, scope)
+        }
+        (Ok((_, Some(f))), _) => formula_text(&f, unit, scope),
+        (Ok((v, None)), _) if unit == ParamUnit::Length => length_text(v),
+        _ => text.to_string(),
+    }
+}
+
+/// Wie [`text_from_unit`] für ein Längenfeld, das nur Zahlen nimmt; `kept` ist sein Vorgabewert
+/// in mm.
+pub fn number_from_unit(text: &str, from: DisplayUnit, kept: f64) -> String {
+    let shown = || value_field_text(kept, ParamUnit::Length);
+    if text.trim() == with_unit(from, shown) {
+        return shown();
+    }
+    match classify(text) {
+        Some(FieldInput::Number(v)) => length_text(from.from_display(v)),
+        _ => text.to_string(),
+    }
+}
+
+/// Länge `mm` als Feldtext: auf sechs Nachkommastellen, wenn das dieselbe Länge ergibt, sonst
+/// verlustfrei.
+fn length_text(mm: f64) -> String {
+    let unit = current_unit();
+    let short = six_places(unit.to_display(mm));
+    match plain_number(&short) {
+        Some(v) if (unit.from_display(v) - mm).abs() <= 1e-9 => short,
+        _ => exact_field_text(mm, ParamUnit::Length),
     }
 }
 

@@ -962,3 +962,28 @@ fn origin_plane_section_grip_stays_at_origin() {
     assert!(at.length() < 1e-6, "{at}");
     r.frame(vec![]);
 }
+
+/// Die Einheit wechselt bei offenem Fenster: Abstand und Winkel bleiben, die Texte folgen.
+#[test]
+fn changing_the_unit_keeps_the_offset() {
+    let mut r = Rig::new("planora-querschnitt-einheit");
+    section_analysis::open(&mut r.ws);
+    r.frame(vec![]);
+    let (click, _) = top_face_click(r.st());
+    r.pick(click);
+    {
+        let d = r.ws.active_tab_mut().section_dialog.as_mut().unwrap();
+        d.offset.text = "-10".into();
+        d.angle.text = "30".into();
+    }
+    r.frame(vec![]);
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Zoll, || {
+        r.frame(vec![]);
+        r.frame(vec![]);
+        let tab = r.ws.active_tab_mut();
+        let d = tab.section_dialog.as_ref().unwrap();
+        let def = d.definition(&tab.state).unwrap();
+        assert!((def.offset_mm + 10.0).abs() < 1e-6, "{}", def.offset_mm);
+        assert_eq!(def.angle_deg, 30.0);
+    });
+}

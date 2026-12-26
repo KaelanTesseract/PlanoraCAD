@@ -1074,3 +1074,32 @@ fn a_locked_ok_without_a_motion_says_why() {
     d.set_text(s, FieldKey::X, "5");
     assert_eq!(d.idle_reason(s), None);
 }
+
+/// Die Einheit wechselt bei offenem Fenster: Abstände und Winkel bleiben, die Texte folgen.
+#[test]
+fn changing_the_unit_keeps_the_motion() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let mut d = MoveDialog::new(s);
+    d.set_type(s, MoveType::Translate);
+    d.set_direction(MoveDirection::Design);
+    d.set_text(s, FieldKey::X, "5");
+    d.set_text(s, FieldKey::Y, "2 mm + 1 mm");
+    let _ = d.sync(s);
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Zoll, || {
+        let m = d.sync(s).unwrap();
+        let moved = m.transform_point3(DVec3::ZERO);
+        assert!(moved.distance(v(5.0, 3.0, 0.0)) < 1e-6, "{moved}");
+    });
+    // Die freie Verschiebung führt Abstände und Winkel zugleich.
+    let mut d = MoveDialog::new(s);
+    d.set_type(s, MoveType::Free);
+    d.set_text(s, FieldKey::X, "5");
+    d.set_text(s, FieldKey::WinkelZ, "30");
+    let before = d.sync(s).unwrap();
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Zoll, || {
+        let after = d.sync(s).unwrap();
+        assert!(after.abs_diff_eq(before, 1e-6), "{after} statt {before}");
+        assert_eq!(d.text(s, FieldKey::WinkelZ), "30");
+    });
+}

@@ -1330,3 +1330,18 @@ fn wheel_cancel(rig: &mut Rig, at: egui::Pos2) {
     rig.frame(vec![]);
     rig.frame(vec![]);
 }
+
+/// Die Einheit wechselt, während der Abschnitt „Text“ offen ist: Die Höhe bleibt, ihr Text folgt.
+#[test]
+fn changing_the_unit_updates_the_height_field() {
+    let mut rig = Rig::new();
+    rig.frame_text();
+    let scope = rig.scope();
+    rig.tool().set_height_text("50.8", &scope);
+    rig.settle();
+    with_unit(DisplayUnit::Zoll, || {
+        rig.settle();
+        assert_eq!(rig.tool().height_text, "2");
+        assert!((rig.tool().params.height - 50.8).abs() < 1e-9);
+    });
+}
