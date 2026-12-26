@@ -3,7 +3,7 @@
 use planora_feature::pattern::mirror::MirrorStep;
 use planora_feature::planes::PlaneBase;
 use planora_feature::*;
-use planora_kernel::{Solid, validate};
+use planora_kernel::{BoolOp, Solid, validate};
 use planora_math::{DVec3, Frame, Tolerance};
 
 fn body(feature: FeatureId, index: usize) -> BodyRef {
@@ -99,6 +99,9 @@ fn join_replaces_the_original() {
     assert_eq!(d.body_key(r), d.body_key(a));
     assert_eq!(d.body_display_name(r).unwrap(), "Klotz");
     assert_eq!(d.feature(id).unwrap().warning(), None);
+    // Gemessen in Fusion (Handtest E1): keine Naht, 6 Flächen und 12 Kanten.
+    let s = d.body(r).unwrap();
+    assert_eq!((s.faces.len(), s.edges.len()), (6, 12));
 }
 
 #[test]
@@ -231,4 +234,37 @@ fn a_mirror_image_can_be_rounded_and_drilled() {
     assert_eq!(d.feature(r).unwrap().status, FeatureStatus::Ok);
     let cut = (1.0 - std::f64::consts::FRAC_PI_4) * 6.0;
     close(volume(&d, body(r, 0)), bored - cut, 0.1);
+}
+
+/// Halbes Teil mit halber Bohrung: „Verbinden“ macht wie Fusion eine runde Fläche daraus, ohne Naht
+/// in den ebenen Flächen.
+#[test]
+fn halves_join_to_whole_round_faces() {
+    let origin = DVec3::new(0.0, 4.0, 0.0);
+    let radius = 2.0;
+    let round = FeatureKind::Cylinder {
+        radius,
+        height: 6.0,
+        origin,
+    };
+    let sharp = FeatureKind::Cone {
+        radius,
+        height: 9.0,
+        origin,
+    };
+    for kind in [round, sharp] {
+        let mut d = Document::new();
+        let target = add_box(&mut d, "Klotz", 0.0);
+        let tool = body(d.add_feature("Werkzeug", kind).unwrap(), 0);
+        let kind = FeatureKind::Boolean {
+            target,
+            tool,
+            op: BoolOp::Difference,
+        };
+        let part = body(d.add_feature("Abziehen", kind).unwrap(), 0);
+        let half = volume(&d, part);
+        let whole = body(mirror(&mut d, &[part], true), 0);
+        close(volume(&d, whole), 2.0 * half, 1e-6);
+        assert_eq!(d.body(whole).unwrap().faces.len(), 7);
+    }
 }

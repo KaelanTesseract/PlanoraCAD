@@ -28,7 +28,7 @@ Rechteckige Anordnung, Runde Anordnung, Anordnung auf Pfad, Spiegeln. Schritte h
 - Negativer Abstand geht bei R (Gegenrichtung). Beim Pfad lehnt die Schnittstelle ihn ab („distance should be greater or equal to zero“).
 - Abstand 0 legt alle Exemplare aufeinander, ohne Fehler. Überlappen ist erlaubt, die Körper bleiben einzeln.
 - Kreiswinkel nur −360…360 und nicht 0, sonst Fehler. Anzahl 2,4 wird zu 2; Anzahl 1 lässt nur das Original; 0 lässt ebenfalls nur das Original.
-- Ohne zweite Achse steht Richtung 2 senkrecht auf Richtung 1. Sind beide Achsen parallel, gilt für Richtung 2 ebenfalls die Senkrechte.
+- Ohne zweite Achse steht Richtung 2 senkrecht auf Richtung 1: Z × Richtung 1, bei Richtung 1 = +Z gilt +X, bei −Z gilt −X. Die Nachbarflächen einer Kante und die Ebene einer Skizze zählen nicht (nachgemessen an 12 Kanten, 3 Achsen und 12 Skizzenlinien). Bei Kanten läuft Richtung 1 in Fusion mit dem Umlauf der ersten Nachbarfläche; das ist innere Reihenfolge und bei uns nicht nachgebildet. Sind beide Achsen parallel, gilt für Richtung 2 ebenfalls die Senkrechte.
 - Reihenfolge: erst Richtung 1, dann Richtung 2 (`(0,0),(1,0),(0,1),(1,1)…`).
 - Parameter: Anzahl 1, Anzahl 2, Abstand 1, Abstand 2; Kreis: Anzahl, Gesamtwinkel. Alle nehmen Formeln.
 

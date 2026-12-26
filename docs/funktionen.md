@@ -672,7 +672,7 @@ Alle vier Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unt
 
 Mit diesen Befehlen machst du aus einem Körper viele, wie in Fusion. Du findest sie im Menü „Erzeugen“ und in der Befehlsbox (S). Eine Taste kannst du ihnen in den Einstellungen geben. Solange ein Fenster offen ist, zeigt die Ansicht das Ergebnis.
 
-**Rechteckige Anordnung** legt Kopien in einer oder zwei Richtungen an. Wähle unter „Objekte“ die Körper und unter „Achsen“ eine gerade Kante, eine Skizzenlinie oder eine Achse. Ohne zweite Achse steht Richtung 2 senkrecht auf Richtung 1. Die Anzahl zählt das Original mit.
+**Rechteckige Anordnung** legt Kopien in einer oder zwei Richtungen an. Wähle unter „Objekte“ die Körper und unter „Achsen“ eine gerade Kante, eine Skizzenlinie oder eine Achse. Ohne zweite Achse steht Richtung 2 senkrecht auf Richtung 1 und liegt waagerecht. Die Anzahl zählt das Original mit.
 
 - **Verteilung:** Bei „Abstand“ gilt der Wert von Exemplar zu Exemplar, bei „Ausdehnung“ für die ganze Reihe.
 - **Richtung:** „Eine Richtung“ oder „Symmetrisch“ zu beiden Seiten des Originals. Ein negativer Abstand dreht die Richtung um.

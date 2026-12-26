@@ -322,3 +322,42 @@ fn a_copy_descends_from_its_original_only() {
     let whole = d.body_chain(body(id, 0));
     assert_eq!(whole, [a.feature, b.feature, id], "die Lage braucht A");
 }
+
+/// Gemessen in Fusion (Handtest E1): Richtung 2 hängt nur von Richtung 1 ab und liegt waagerecht,
+/// die Nachbarflächen der Kante zählen nicht.
+#[test]
+fn the_free_second_direction_lies_flat() {
+    let mut d = Document::new();
+    let b = add_box(&mut d, "Quader", 0.0);
+    let free = row(None, 2.0, 5.0);
+    let directions = |axis: AxisRef| {
+        let first = Row {
+            axis: Some(axis),
+            ..free.clone()
+        };
+        let s = d.body(b).unwrap();
+        rect_directions(&first, &free, &d, &[s], &Default::default()).unwrap()
+    };
+    let near = |got: DVec3, want: DVec3| assert!((got - want).length() < EPS, "{got} statt {want}");
+    for (axis, second) in [
+        (StdAxis::X, DVec3::Y),
+        (StdAxis::Y, DVec3::NEG_X),
+        (StdAxis::Z, DVec3::X),
+    ] {
+        near(directions(AxisRef::Standard(axis))[1], second);
+    }
+    let s = d.body(b).unwrap();
+    let mut seen = 0;
+    for (e, _) in s.edges.iter() {
+        let edge = EdgeRef::from_edge(s, e, &Default::default()).unwrap();
+        let [u, v] = directions(AxisRef::Edge(edge));
+        let want = if u.z.abs() > 0.5 {
+            DVec3::X * u.z.signum()
+        } else {
+            DVec3::Z.cross(u)
+        };
+        near(v, want);
+        seen += 1;
+    }
+    assert_eq!(seen, 12);
+}

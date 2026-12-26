@@ -5519,7 +5519,8 @@ Stand: 2026-12-26. Spec `specs/2026-12-26-tp12-muster-design.md`, Messwerte `spe
 
 ### Bewusst so
 - **Vorschau:** Sie rechnet den Schritt wirklich, wie bei „Kombinieren“, statt nur Kopien der Anzeige zu verschieben.
-- **Richtung 2 ohne zweite Achse:** senkrecht zu Richtung 1; das Vorzeichen ist nicht gemessen.
+- **Spiegeln, „Verbinden“ und Nähte:** Bündige ebene Flächen und halbe Bohrungen werden wie in Fusion eine Fläche (Handtest E1). Eine Naht bleibt, wenn ein Zylinder an seiner Stirnfläche gespiegelt wird (Kreis als Trennung), bei einer Kegelspitze und bei ovalen Flächen. Das ist die Grenze des Zusammenlegens im Kern, „Kombinieren“ hat sie genauso.
+- **Richtung 1 an Kanten:** Fusion folgt dem Umlauf der ersten Nachbarfläche, bei uns zählt die Richtung der Kante selbst. Eine Kante kann deshalb zur anderen Seite zeigen; ein negativer Abstand dreht sie um.
 - **„Verbinden“ beim Spiegeln:** Eigene Farben der gespiegelten Hälfte werden nicht übernommen.
 
 ### Lücken gegen Fusion (spätere Etappen)

@@ -11,7 +11,7 @@ use crate::compute::in_range;
 use crate::error::FeatureError;
 use crate::model::{BodyRef, Document, FeatureId};
 use crate::placement::LineRef;
-use crate::planes::{AxisRef, axis_dependencies, resolve_axis};
+use crate::planes::{AxisRef, axis_dependencies};
 
 /// Namen der Kopien, nach der Nummer ihrer Kennung ([`planora_drawing::parts::BodyKey::index`]).
 /// Das Rechnen trägt neue ein; ein Name bleibt auch, wenn sein Exemplar gerade fehlt.
@@ -212,13 +212,13 @@ pub fn rect_directions(
             return Ok([u, v]);
         }
     }
-    // Senkrecht in der Bezugsebene der Achse (X und Y: XY).
-    let normal = resolve_axis(doc, axis, solids, tol)?.2;
-    let v = normal.cross(u).normalize_or_zero();
-    let v = if v == DVec3::ZERO {
-        u.any_orthonormal_vector()
+    // Wie in Fusion gemessen: waagerecht und senkrecht zu Richtung 1; steht diese selbst senkrecht,
+    // gilt X (nach unten −X).
+    let flat = DVec3::Z.cross(u);
+    let v = if flat.length() > tol.angular {
+        flat.normalize()
     } else {
-        v
+        DVec3::X * u.z.signum()
     };
     Ok([u, v])
 }
