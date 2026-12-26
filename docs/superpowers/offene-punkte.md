@@ -5256,7 +5256,8 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   Darüber wird sie gröber und zeigt weniger Gänge als das Gewinde hat. Maße und Körper bleiben gleich.
 - **Modelliertes Gewinde an einer Wand mit Aussparung:** Eine gerundete Kante zwischen
   Querloch oder Nut und der Wand und eine geteilte ebene Fläche an der Wand gehen nur, wenn die Wand mindestens
-  0,1 % des Radius über der Spitze steht und an ebenen Stirnen endet. Sonst kommt ein Fehler mit Grund; beides geht
+  0,1 % des Radius über der Spitze steht und an Ebenen quer zur Achse oder an Kegeln um sie endet (Fase, Senkung,
+  Bohrgrund). An einer schrägen Stirn oder einer Hohlkehle geht es nicht. Sonst kommt ein Fehler mit Grund; beides geht
   dann nach dem Gewinde. Der Kernel rückt die Wand sonst vor dem Schnitt weg; Rundungen wanderten mit, geteilte
   Flächen verlören ihre Teilung. In Fusion geht die gerundete Kante (an einer Nut gemessen).
 - **Modelliertes Gewinde, Material vor der Wand (Abweichung von Fusion):** Steht im Bereich des Gewindes Material
@@ -5264,7 +5265,11 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   unsichtbare Nut. Grund: Eine Schraube passt dort nicht hinein, und den Hohlraum sähe niemand. Neben dem Gewinde
   bleibt das Material stehen, ebenso ein Zapfen oder Stift ohne Berührung. Steht er näher als etwa 3 % des Radius
   vor der Wand, kommt ein Fehler, weil der Schnitt so viel Platz braucht. Dasselbe gilt oft, wenn eine Nase
-  direkt am Ende des Gewindes beginnt; etwa 0,1 mm Abstand genügen.
+  direkt am Ende des Gewindes beginnt; etwa 0,2 mm Abstand genügen.
+- **Modelliertes Gewinde, Nase mit Hohlkehle:** Steht neben dem Gewinde eine Nase, deren Übergang zur Wand
+  ausgerundet ist, scheitert das Gewinde bei einer Wand mit Überstand. Auf Maß geht es.
+- **Modelliertes Gewinde, schmaler Kopf:** Ist ein Kopf oder Vierkant am Ende der Wand stellenweise schmaler als
+  der Schaft, kommt die Meldung, eine andere Fläche lasse dem Gewinde keinen Platz.
 - **Modelliertes Gewinde an mehreren Stücken derselben Wand (Abweichung von Fusion):** Alle Stücke auf demselben
   Zylinder, die nebeneinander liegen, bekommen das Gewinde, auch wenn nur eines gewählt ist (zwei Arme mit
   Schlitz). Fusion schneidet nur das gewählte und lässt unter den anderen Hohlräume. Grund: Diese Hohlräume will

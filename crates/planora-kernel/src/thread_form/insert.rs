@@ -35,7 +35,10 @@ pub struct ThreadCut {
 /// der Wand, alle übrigen Flächen behalten ihre.
 ///
 /// Der Radius der Wand ist `cut.form.crest` oder steht höchstens um die Gewindetiefe darüber (außen
-/// größer, innen kleiner); dann kommt sie dabei auf dieses Maß. An Kanten, die zur Wand hin
+/// größer, innen kleiner); dann kommt sie dabei auf dieses Maß. An einem Kegel oder einer schrägen
+/// Fläche verschiebt das ihr Ende. `start` und `end` zählen ab der alten Wand: Ein Ende des Gewindes,
+/// das bis an das Ende der Wand reicht, wandert mit, jedes andere bleibt an seiner Stelle. Der Gang
+/// ist am unteren Ende der neuen Wand verankert. An Kanten, die zur Wand hin
 /// gerundet sind, geht das Gewinde nur mit einem solchen Überstand.
 ///
 /// Querlöcher, Längsnuten und Abflachungen schneiden die Gänge durch. Zerlegen sie die Wand in
@@ -113,8 +116,8 @@ fn insert_oversized(
     tol: &Tolerance,
     cancel: Option<&AtomicBool>,
 ) -> Result<Solid, ThreadFormError> {
-    match resized(solid, wall, cut.form.crest, tol, cancel) {
-        Ok((sized, wall)) => insert_thread(&sized, wall, cut, tol, cancel),
+    match resized(solid, wall, cut, tol, cancel) {
+        Ok((sized, wall, cut)) => insert_thread(&sized, wall, &cut, tol, cancel),
         Err(ThreadFormError::Trim(_)) => insert_trimmed(solid, wall, cut, tol, cancel),
         Err(e) => Err(e),
     }

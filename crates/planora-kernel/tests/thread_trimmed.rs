@@ -1078,3 +1078,392 @@ fn twenty_turns_with_cutouts_are_fast() {
         }
     }
 }
+
+// --- Überstand an Enden, die mit der Wand wandern ---
+
+/// Inhalt der Punkte zwischen zwei Radien und Höhen, für die `keep` stimmt. Ohne den Kernel.
+fn ring(radii: [f64; 2], heights: [f64; 2], keep: impl Fn(DVec3) -> bool) -> f64 {
+    let (rings, around) = (20, 1440);
+    let layers = ((heights[1] - heights[0]) * 30.0).ceil().max(4.0) as u32;
+    let dr = (radii[1] - radii[0]) / f64::from(rings);
+    let dz = (heights[1] - heights[0]) / f64::from(layers);
+    let da = TAU / f64::from(around);
+    let mut sum = 0.0;
+    for i in 0..rings {
+        let r = radii[0] + (f64::from(i) + 0.5) * dr;
+        for j in 0..layers {
+            let z = heights[0] + (f64::from(j) + 0.5) * dz;
+            let hit = |a: &i32| {
+                let a = (f64::from(*a) + 0.5) * da;
+                keep(DVec3::new(r * a.cos(), r * a.sin(), z))
+            };
+            sum += (0..around).filter(hit).count() as f64 * r * da * dr * dz;
+        }
+    }
+    sum
+}
+
+/// Höhen der ebenen Gewindeenden, jede einmal.
+fn end_heights(s: &Solid) -> Vec<f64> {
+    let mut z: Vec<f64> = flat_ends(s).into_iter().map(|e| e.0).collect();
+    z.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    z
+}
+
+fn assert_heights(s: &Solid, want: &[f64], what: &str) {
+    let got = end_heights(s);
+    let same = got.len() == want.len() && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-6);
+    assert!(same, "{what}: Enden {got:?}, erwartet {want:?}");
+}
+
+/// Sackloch r 4,2 von z 4 bis 20 mit Grund 118°, die Spitze liegt bei 4,263.
+fn oversized_hole((sink, high): (f64, f64), cross: bool) {
+    let f = form(M10_INNER);
+    let slope = 59f64.to_radians().tan();
+    let (r, low) = (4.2, 4.0);
+    let new_low = low + (f.crest - r) / slope;
+    // Die Senkung wandert mit der Wand, ihr Ende bleibt deshalb auf seiner Höhe.
+    let mut points = vec![(0.0, low - r / slope), (r, low), (r, high)];
+    if sink > 0.0 {
+        points.push((r + sink + 1.0, high + sink + 1.0));
+        points.push((0.0, high + sink + 1.0));
+    } else {
+        points.extend([(r, 21.0), (0.0, 21.0)]);
+    }
+    points.dedup();
+    let block = block([-15.0, -15.0, 0.0], [15.0, 15.0, 20.0]);
+    let plain = minus(&block, &turned(&points));
+    let hole = || cross_hole(1.2, 12.0, 0.4, 0.0, 0.0);
+    let cutouts: Vec<Cutout> = cross.then(hole).into_iter().collect();
+    let what = format!("Senkung {sink}, {} Querlöcher", cutouts.len());
+    let s = with(&plain, &cutouts);
+    let free = |p: DVec3| !cutouts.iter().any(|c| (c.contains)(p));
+    // Was beim Aufbohren wegfällt; Grund und Senkung reichen schon in diesen Bereich.
+    let mut shaved = ring([r, f.crest], [low - 0.1, high], |p| {
+        let rho = p.truncate().length();
+        p.z > low + (rho - r) / slope && free(p)
+    });
+    if sink > 0.0 {
+        // Die mitgewanderte Senkung nimmt über ihre ganze Höhe einen Streifen weg.
+        shaved += (0..1000)
+            .map(|i| (f64::from(i) + 0.5) * 1e-3)
+            .map(|up| (disc(f.crest + up) - disc(r + up)) * 1e-3)
+            .sum::<f64>();
+    }
+    let length = high - low;
+    // Verlangt, und wo es danach liegt; ein Ende an der Oberseite hat keine eigene Fläche.
+    let top: Vec<f64> = if sink > 0.0 { vec![high] } else { vec![] };
+    for (span, at, ends) in [
+        (
+            [0.0, length],
+            [new_low, high],
+            [vec![new_low], top.clone()].concat(),
+        ),
+        ([0.0, 9.0], [new_low, low + 9.0], vec![new_low, low + 9.0]),
+        (
+            [length - 10.0, length],
+            [high - 10.0, high],
+            [vec![high - 10.0], top.clone()].concat(),
+        ),
+        (
+            [3.0, 11.0],
+            [low + 3.0, low + 11.0],
+            vec![low + 3.0, low + 11.0],
+        ),
+    ] {
+        let what = format!("{what}, {span:?}");
+        let t = insert_at(&s, cylinder_r(&s, r)[0], f, span)
+            .unwrap_or_else(|e| panic!("{what}: {e:?}"));
+        assert_sound(&t, &what);
+        assert_heights(&t, &ends, &what);
+        let groove = removed(&f, new_low, at.map(|z| z - new_low), &cutouts);
+        assert_volume(&t, volume(&s) - shaved - groove, 2e-5);
+    }
+}
+
+#[test]
+fn oversized_hole_with_a_drill_point() {
+    oversized_hole((0.0, 20.0), false);
+}
+
+#[test]
+fn oversized_hole_with_a_drill_point_and_a_cross_hole() {
+    oversized_hole((0.0, 20.0), true);
+}
+
+#[test]
+fn oversized_hole_with_a_countersink() {
+    oversized_hole((1.0, 19.0), false);
+}
+
+#[test]
+fn oversized_hole_with_a_countersink_and_a_cross_hole() {
+    oversized_hole((1.0, 19.0), true);
+}
+
+/// Bolzen Ø 10 mit schräger Stirn: Das obere Ende der Wand wandert nach unten.
+#[test]
+fn oversized_bolt_with_a_slanted_end() {
+    let f = form(M10);
+    let tilt = 0.3_f64;
+    let tool = extrude_at(rect(-50.0, -50.0, 50.0, 50.0), 0.0, 50.0);
+    let place = DMat4::from_translation(DVec3::new(0.0, 0.0, 12.0)) * DMat4::from_rotation_x(tilt);
+    let back = place.inverse();
+    let cutouts = [Cutout {
+        tool: k().transform(&tool, &place).unwrap(),
+        contains: Box::new(move |p| back.transform_point3(p).z > 0.0),
+    }];
+    let s = with(&cylinder(5.0, 0.0, 15.0), &cutouts);
+    let free = |p: DVec3| !(cutouts[0].contains)(p);
+    let shaved = ring([f.crest, 5.0], [0.0, 14.0], free);
+    let high = 12.0 + 5.0 * tilt.tan();
+    let new_high = 12.0 + f.crest * tilt.tan();
+    for (span, at, ends) in [
+        ([0.0, high], [0.0, new_high], vec![]),
+        ([2.0, 8.0], [2.0, 8.0], vec![2.0, 8.0]),
+        ([3.0, high], [3.0, new_high], vec![3.0]),
+    ] {
+        let what = format!("schräg {span:?}");
+        let t = insert_at(&s, cylinder_r(&s, 5.0)[0], f, span)
+            .unwrap_or_else(|e| panic!("{what}: {e:?}"));
+        assert_sound(&t, &what);
+        assert_heights(&t, &ends, &what);
+        assert_volume(
+            &t,
+            volume(&s) - shaved - removed(&f, 0.0, at, &cutouts),
+            5e-5,
+        );
+    }
+}
+
+/// Stutzen auf einem Rohr: Das untere Ende der Wand ist eine Sattellinie.
+#[test]
+fn oversized_stub_on_a_pipe() {
+    let f = form(M10);
+    let along =
+        DMat4::from_translation(DVec3::new(-15.0, 0.0, 0.0)) * DMat4::from_rotation_y(FRAC_PI_2);
+    let pipe = k().make_cylinder(8.0, 30.0).unwrap();
+    let pipe = k().transform(&pipe, &along).unwrap();
+    let s = union(&pipe, &cylinder(5.0, 0.0, 20.0));
+    let above = |p: DVec3| p.y.hypot(p.z) > 8.0;
+    let shaved = ring([f.crest, 5.0], [6.0, 20.0], above);
+    let low = |r: f64| (64.0 - r * r).sqrt();
+    let t = insert_at(&s, cylinder_r(&s, 5.0)[0], f, [3.0, 20.0 - low(5.0)]).unwrap();
+    assert_sound(&t, "Stutzen");
+    assert_heights(&t, &[low(5.0) + 3.0], "Stutzen");
+    let at = [low(5.0) + 3.0 - low(f.crest), 20.0 - low(f.crest)];
+    let groove = removed(&f, low(f.crest), at, &[]);
+    assert_volume(&t, volume(&s) - shaved - groove, 2e-5);
+}
+
+/// Was Rundung oder Fase `size` an den beiden Kanten der Nut `y` = ±1 am Bolzen `r` wegnimmt.
+fn off_the_groove_edges(r: f64, size: f64, chamfer: bool) -> impl Fn(DVec3) -> bool {
+    let corner = DVec3::new((r * r - 1.0).sqrt(), 1.0, 0.0);
+    let turn = 2.0 * (0.5 * size / r).asin() + (1.0 / r).asin();
+    let on_wall = DVec3::new(r * turn.cos(), r * turn.sin(), 0.0);
+    let on_side = corner - DVec3::X * size;
+    let across = on_wall - on_side;
+    let y = 1.0 + size;
+    let center = DVec3::new(((r - size).powi(2) - y * y).sqrt(), y, 0.0);
+    move |p| {
+        let p = DVec3::new(p.x, p.y.abs(), 0.0);
+        if p.x < 0.0 || p.y < 1.0 {
+            false
+        } else if chamfer {
+            across.cross(p - on_side).z < 0.0
+        } else {
+            // Zwischen den Berührpunkten, außerhalb des Kreises.
+            let q = p - center;
+            p.x > center.x && center.cross(p).z < 0.0 && q.length() > size
+        }
+    }
+}
+
+/// Bolzen Ø 10 mit Fase 1 × 45° und einer Nut mit gerundeten oder gefasten Kanten.
+#[test]
+fn chamfered_bolt_with_a_rounded_groove() {
+    groove_on_a_chamfered_bolt(false);
+}
+
+#[test]
+fn chamfered_bolt_with_a_chamfered_groove() {
+    groove_on_a_chamfered_bolt(true);
+}
+
+fn groove_on_a_chamfered_bolt(chamfer: bool) {
+    let f = form(M10);
+    let bolt = turned(&[
+        (0.0, 0.0),
+        (5.0, 0.0),
+        (5.0, 11.0),
+        (4.0, 12.0),
+        (0.0, 12.0),
+    ]);
+    let groove = || slot([3.0, -1.0, -1.0], [6.0, 1.0, 13.0], 0.0);
+    let sharp = with(&bolt, &[groove()]);
+    let long = |p: DVec3| (p.truncate().length() - 5.0).abs() < 1e-9 && p.z > 0.1 && p.z < 11.9;
+    let in_groove = groove().contains;
+    // Erst die Nut mit ihren Kanten, dann die Fase am Ende.
+    let s = with(&cylinder(5.0, 0.0, 12.0), &[groove()]);
+    let around_end = minus(&cylinder(7.0, 11.0, 2.0), &bolt);
+    let s = minus(&blend(&s, 0.3, chamfer, long), &around_end);
+    let gone = off_the_groove_edges(5.0, 0.3, chamfer);
+    // Abstand unter der Fase am Ende.
+    let under = |p: DVec3| 5.0 - (p.z - 11.0).max(0.0) - p.truncate().length();
+    // Die Formel stimmt schon am Körper vor dem Gewinde.
+    let edges = ring([4.5, 5.0], [0.0, 12.0], |p| gone(p) && under(p) > 0.0);
+    let cut = volume(&sharp) - volume(&s);
+    assert!((cut - edges).abs() < 0.03 * cut, "{cut} statt {edges}");
+    // Wand auf Maß; die Fase wandert mit wie in Fusion.
+    let free = |p: DVec3| !in_groove(p) && !gone(p);
+    let step = 0.05;
+    let end = (0..20).map(|i| (f64::from(i) + 0.5) * step).map(|up| {
+        let z = [11.0 + up - 0.5 * step, 11.0 + up + 0.5 * step];
+        ring([f.crest - up, 5.0 - up], z, free)
+    });
+    let shaved = ring([f.crest, 5.0], [0.0, 11.0], free) + end.sum::<f64>();
+    for (span, ends) in [
+        ([0.0, 11.0], vec![11.0]),
+        ([0.0, 8.0], vec![8.0]),
+        ([3.0, 11.0], vec![3.0, 11.0]),
+    ] {
+        let what = format!("Fase an der Nut {chamfer}, {span:?}");
+        let t = insert_at(&s, cylinder_r(&s, 5.0)[0], f, span)
+            .unwrap_or_else(|e| panic!("{what}: {e:?}"));
+        assert_sound(&t, &what);
+        assert_heights(&t, &ends, &what);
+        let edge = Cutout {
+            tool: groove().tool,
+            contains: Box::new(off_the_groove_edges(5.0, 0.3, chamfer)),
+        };
+        let want = volume(&s) - shaved - removed(&f, 0.0, span, &[groove(), edge]);
+        println!("{what}: {} gerechnet {want}", volume(&t));
+        assert_volume(&t, want, 5e-5);
+    }
+}
+
+/// Sackloch mit Senkung und einer Nut mit gerundeten Kanten.
+#[test]
+fn drilled_hole_with_a_rounded_groove() {
+    rounded_groove_in_a_hole(false);
+}
+
+#[test]
+fn drilled_hole_with_a_rounded_groove_through_both_ends() {
+    rounded_groove_in_a_hole(true);
+}
+
+fn rounded_groove_in_a_hole(through: bool) {
+    let f = form(M10_INNER);
+    let slope = 59f64.to_radians().tan();
+    let (r, low) = (4.2, 4.0);
+    let hole = turned(&[
+        (0.0, low - r / slope),
+        (r, low),
+        (r, 19.0),
+        (r + 2.0, 21.0),
+        (0.0, 21.0),
+    ]);
+    let plain = minus(&block([-15.0, -15.0, 0.0], [15.0, 15.0, 20.0]), &hole);
+    let long = |p: DVec3| {
+        (p.truncate().length() - r).abs() < 1e-9 && p.y.abs() < 1.01 && (p.z - 11.0).abs() < 1.5
+    };
+    let new_low = low + (f.crest - r) / slope;
+    // Was die Rundung 0,2 an den Kanten wegnimmt.
+    let center = DVec3::new((4.4_f64.powi(2) - 1.44).sqrt(), 1.2, 0.0);
+    let rounded = move |p: DVec3| {
+        let p = DVec3::new(p.x, p.y.abs(), 0.0);
+        let near = p.y > 1.0 && p.x < center.x && center.cross(p).z < 0.0;
+        near && p.distance(center) > 0.2
+    };
+    // Kurze Nut zwischen den Enden, dann eine durch Grund und Senkung.
+    let straight = minus(
+        &block([-15.0, -15.0, 0.0], [15.0, 15.0, 20.0]),
+        &cylinder(r, -1.0, 22.0),
+    );
+    let floor = minus(&cylinder(9.0, 0.0, 6.0), &hole);
+    let s = if through {
+        let nut = slot([0.0, -1.0, -1.0], [6.0, 1.0, 21.0], 0.0);
+        // Der Grund kommt als Stopfen wieder hinein, die Nut läuft daran vorbei.
+        let s = blend(&with(&straight, &[nut]), 0.2, false, long);
+        let plug = minus(
+            &floor,
+            &minus(&cylinder(10.0, -1.0, 8.0), &cylinder(r, -2.0, 10.0)),
+        );
+        minus(&union(&s, &plug), &hole)
+    } else {
+        let nut = slot([0.0, -1.0, 7.0], [6.0, 1.0, 15.0], 0.0);
+        blend(&with(&plain, &[nut]), 0.2, false, long)
+    };
+    for (span, ends) in [
+        ([0.0, 15.0], vec![new_low, 19.0]),
+        ([0.0, 9.0], vec![new_low, low + 9.0]),
+        ([5.0, 15.0], vec![low + 5.0, 19.0]),
+    ] {
+        let what = format!("Nut durch {through}, {span:?}");
+        let t = insert_at(&s, cylinder_r(&s, r)[0], f, span)
+            .unwrap_or_else(|e| panic!("{what}: {e:?}"));
+        assert_sound(&t, &what);
+        assert_heights(&t, &ends, &what);
+        let at = [
+            if span[0] == 0.0 {
+                0.0
+            } else {
+                low + span[0] - new_low
+            },
+            low + span[1] - new_low,
+        ];
+        let cutouts = || {
+            let from = if through { -1.0 } else { 7.0 };
+            let to = if through { 21.0 } else { 15.0 };
+            let edge = Cutout {
+                tool: Solid::default(),
+                contains: Box::new(move |p| p.z > from && p.z < to && rounded(p)),
+            };
+            [slot([0.0, -1.0, from], [6.0, 1.0, to], 0.0), edge]
+        };
+        let open = cutouts();
+        let free = |p: DVec3| !open.iter().any(|c| (c.contains)(p));
+        let step = 0.05;
+        let sink = (0..20).map(|i| (f64::from(i) + 0.5) * step).map(|up| {
+            let z = [19.0 + up - 0.5 * step, 19.0 + up + 0.5 * step];
+            ring([r + up, f.crest + up], z, free)
+        });
+        let shaved = ring([r, f.crest], [low, new_low], |p| {
+            p.z > low + (p.truncate().length() - r) / slope && free(p)
+        }) + ring([r, f.crest], [new_low, 19.0], free)
+            + sink.sum::<f64>();
+        let want = volume(&s) - shaved - removed(&f, new_low, at, &open);
+        println!("{what}: {} gerechnet {want}", volume(&t));
+        assert_volume(&t, want, 2e-5);
+    }
+}
+
+/// Fase zwischen Schaft und Kopf: Die Wand wird dort beim Aufmaß nicht länger, der Kopf bleibt.
+#[test]
+fn chamfer_towards_the_head_with_a_rounded_groove() {
+    let f = form(M10);
+    let bolt = turned(&[
+        (0.0, -5.0),
+        (8.0, -5.0),
+        (8.0, 0.0),
+        (6.0, 0.0),
+        (5.0, 1.0),
+        (5.0, 12.0),
+        (0.0, 12.0),
+    ]);
+    let groove = [slot([3.0, -1.0, 4.0], [6.0, 1.0, 13.0], 0.0)];
+    let long = |p: DVec3| (p.truncate().length() - 5.0).abs() < 1e-9 && p.z > 4.1 && p.z < 11.9;
+    let s = blend(&with(&bolt, &groove), 0.3, false, long);
+    let sharp = with(&bolt, &groove);
+    // Die Kanten machen keinen Unterschied für die Enden: wie an der scharfen Nut.
+    for (span, ends) in [([0.0, 11.0], vec![1.0]), ([4.0, 11.0], vec![5.0])] {
+        let on = |s: &Solid| insert_at(s, cylinder_r(s, 5.0)[0], f, span);
+        let (t, plain) = (on(&s).unwrap(), on(&sharp).unwrap());
+        assert_sound(&t, "Fase am Kopf");
+        assert_heights(&t, &ends, "Fase am Kopf");
+        assert_heights(&plain, &ends, "Fase am Kopf, scharfe Nut");
+        let (cut, all) = (volume(&plain) - volume(&t), volume(&sharp) - volume(&s));
+        assert!(cut > 0.0 && cut < 0.3 * all, "{cut} von {all}");
+    }
+}

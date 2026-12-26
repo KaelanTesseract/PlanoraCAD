@@ -309,7 +309,8 @@ nicht gezeichnet. Höchstens 200 Gänge je Wand, darüber ein Fehler mit Grund. 
 abweichen. Kegelige Gewinde gibt es nicht modelliert, wie in Fusion.
 An Wänden mit Querloch oder Nut rückt der Kernel die Wand für den Schnitt weg. Eine zur Wand hin gerundete Kante
 und eine geteilte ebene Fläche an der Wand gehen deshalb nur, wenn die Wand mindestens 0,1 % des Radius über der
-Spitze steht und an ebenen Stirnen endet; sonst kommt ein Fehler mit Grund. Der Bolzen Ø 10 mit M10 erfüllt das.
+Spitze steht und an Ebenen quer zur Achse oder an Kegeln um sie endet (Stirn, Kopf, Fase, Senkung, Bohrgrund);
+sonst kommt ein Fehler mit Grund. Der Bolzen Ø 10 mit M10 erfüllt das, auch mit Fase am Ende.
 An einer glatten Wand geht eine geteilte Stirn immer.
 
 **Zweite Messung in Fusion (26.12.2026, M10x1,5, volle Länge):** Fusion bringt die gewählte Fläche auf Maß und
@@ -325,6 +326,10 @@ zieht dann nur den Ring zwischen Spitze und Grund vom ganzen Körper ab.
 | D-Loch, Feder, Nase im Loch | 10061,385 / 10013,140 / 10001,861 | Fehler mit Grund |
 | Nase außen, 1 mm oder 0,1 mm hoch | 635,760 / 633,060 | Fehler mit Grund |
 
+- **Enden beim Aufmaß:** Eine Fase wandert mit der Wand, das Wandende bleibt auf seiner Höhe. An einem anderen
+  Kegel (Bohrgrund) oder einer schrägen Stirn verschiebt es sich, bei Ø 8,4 auf 8,526 und 118° um 0,038 mm.
+  Ein Gewinde bis zum Ende der Wand geht mit; ein Ende dazwischen bleibt auf seiner Höhe. Weil Fusion die Wand
+  zuerst auf Maß bringt, beginnt der Gang am unteren Ende der neuen Wand.
 - **Material vor der Wand:** Fusion schneidet dahinter eine von außen unsichtbare Nut. Ein Gegenstück ließe sich
   dort nicht einschrauben. Bei uns ist das im Bereich des Gewindes ein Fehler mit Grund. Neben dem Gewinde bleibt
   das Material unverändert, ebenso ein Zapfen oder Stift, der die Wand nicht berührt.

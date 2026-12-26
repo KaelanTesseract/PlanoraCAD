@@ -4,7 +4,8 @@
 //! Läge die Spitze des Gewindekörpers beim Schnitt auf der Wand, berührten sich beide Flächen nur.
 //! Die Wand rückt deshalb vorher ein Stück vom Material weg, die Aussparungen wachsen mit. Danach
 //! schneidet der Gewindekörper Spitze, Flanken und Grund in einem Zug. Steht die Wand schon weit
-//! genug über der Spitze, entfällt das Wegrücken; nur so gehen gerundete Kanten an der Wand.
+//! genug über der Spitze, entfällt das Wegrücken ([`insert_direct`]); nur so gehen gerundete Kanten
+//! an der Wand.
 //!
 //! 1. Das Stück mit der Wand vom übrigen Körper trennen, sodass die Wand an beiden Enden an einer
 //!    freien Ebene aufhört. Fasen, Köpfe und Bohrgründe liegen dann im übrigen Körper und bleiben,
@@ -21,6 +22,7 @@
 //! Alle Flächen tragen dabei vorläufige Marken; am Ende bekommt jede ihre eigene zurück.
 
 use super::build::{CREST_ROLE, END_ROLE, check_length, raised, tag};
+use super::direct::insert_direct;
 use super::insert::SmoothWall;
 use super::profile::MIN_SIZE;
 use super::rejoin::rejoin;
@@ -65,8 +67,8 @@ const SLEEVE: f64 = 0.3;
 const SEAM_ANGLE: f64 = 0.7137;
 
 /// Vorläufige Marken: Fläche des Körpers mit ihrer Nummer, Schnittfläche beim Trennen.
-const OWN: u64 = u64::MAX;
-const CUT: u64 = u64::MAX - 1;
+pub(super) const OWN: u64 = u64::MAX;
+pub(super) const CUT: u64 = u64::MAX - 1;
 /// Neue Spitze und glatter Rest, mit der Nummer des Wandstücks.
 const CREST: u64 = u64::MAX - 2;
 
@@ -94,6 +96,7 @@ pub(super) fn insert_trimmed(
         span,
         reaches,
         range: [wall.low, wall.high],
+        anchor: wall.low,
         tol,
         cancel: cancel.unwrap_or(&never),
     };
@@ -101,28 +104,34 @@ pub(super) fn insert_trimmed(
         return trimmer.run(&RAISES);
     }
     // Wie Fusion erst die Wand auf Maß bringen; was an ihr ansetzt, wandert mit.
-    let sized = resized(solid, face, cut.form.crest, tol, cancel)
-        .and_then(|(sized, face)| insert_trimmed(&sized, face, cut, tol, cancel));
-    let clear = surplus >= CLEAR_SURPLUS * wall.radius && wall.has_plain_ends(tol);
+    let sized = resized(solid, face, cut, tol, cancel)
+        .and_then(|(sized, face, cut)| insert_trimmed(&sized, face, &cut, tol, cancel));
+    let clear = surplus >= CLEAR_SURPLUS * wall.radius;
     match sized {
         // Der Schnitt nimmt auch den Überstand weg.
-        Err(ThreadFormError::Trim(reason)) if clear => match trimmer.run(&[0.0]) {
-            Err(ThreadFormError::Trim(_)) => Err(ThreadFormError::Trim(reason)),
-            direct => direct,
-        },
+        Err(ThreadFormError::Trim(reason)) if clear => {
+            match insert_direct(solid, face, cut, tol, trimmer.cancel) {
+                Err(ThreadFormError::Trim(_)) => Err(ThreadFormError::Trim(reason)),
+                direct => direct,
+            }
+        }
         sized => sized,
     }
 }
 
-/// Bringt die Wand, zu der `face` gehört, auf den Radius `crest`; Fasen wandern mit. Gibt auch das
-/// Stück zurück, das aus `face` wurde.
+/// Bringt die Wand, zu der `face` gehört, auf den Radius der Spitze; Fasen wandern mit. Gibt auch das
+/// Stück zurück, das aus `face` wurde, und das Gewinde, gezählt ab dem neuen unteren Ende.
+///
+/// An einem Kegel oder einer schrägen Fläche verschiebt sich dabei das Ende der Wand. Ein erreichtes
+/// Ende bleibt erreicht, jedes andere behält seine Höhe im Körper.
 pub(super) fn resized(
     solid: &Solid,
     face: Id<Face>,
-    crest: f64,
+    cut: &ThreadCut,
     tol: &Tolerance,
     cancel: Option<&AtomicBool>,
-) -> Result<(Solid, Id<Face>), ThreadFormError> {
+) -> Result<(Solid, Id<Face>, ThreadCut), ThreadFormError> {
+    let crest = cut.form.crest;
     let wall = CutWall::new(solid, face, tol).ok_or(ThreadFormError::Wall)?;
     let mut marked = solid.clone();
     mark(&mut marked, |i, _| Some(provisional(OWN, i)));
@@ -137,15 +146,31 @@ pub(super) fn resized(
         let face = &mut sized.faces[id];
         face.tag = own_index(face).and_then(|i| solid.faces[Id::from_index(i)].tag.clone());
     }
-    Ok((sized, new))
+    let (span, reaches) = cut.on_wall([wall.low, wall.high], tol)?;
+    let after = CutWall::new(&sized, new, tol).ok_or(ThreadFormError::Wall)?;
+    let length = after.high - after.low;
+    let above_low = |z: f64| {
+        let z = after.frame.to_local(wall.frame.point(0.0, 0.0, z)).z - after.low;
+        z.clamp(0.0, length)
+    };
+    let cut = ThreadCut {
+        start: if reaches[0] { 0.0 } else { above_low(span[0]) },
+        end: if reaches[1] {
+            length
+        } else {
+            above_low(span[1])
+        },
+        ..*cut
+    };
+    Ok((sized, new, cut))
 }
 
-fn trim(reason: impl ToString) -> ThreadFormError {
+pub(super) fn trim(reason: impl ToString) -> ThreadFormError {
     ThreadFormError::Trim(reason.to_string())
 }
 
 /// Ein Abbruch bleibt ein Abbruch.
-fn from_boolean(e: BooleanError) -> ThreadFormError {
+pub(super) fn from_boolean(e: BooleanError) -> ThreadFormError {
     match e {
         BooleanError::Cancelled => ThreadFormError::Cancelled,
         e => trim(e),
@@ -160,19 +185,19 @@ fn from_face_op(e: FaceOpError) -> ThreadFormError {
 }
 
 /// Alle Stücke einer Zylinderwand.
-struct CutWall<'a> {
+pub(super) struct CutWall<'a> {
     solid: &'a Solid,
-    frame: Frame,
-    radius: f64,
+    pub(super) frame: Frame,
+    pub(super) radius: f64,
     /// Lochwand: Die Normale zeigt zur Achse.
-    inward: bool,
+    pub(super) inward: bool,
     pieces: Vec<Id<Face>>,
-    low: f64,
-    high: f64,
+    pub(super) low: f64,
+    pub(super) high: f64,
 }
 
 impl<'a> CutWall<'a> {
-    fn new(solid: &'a Solid, id: Id<Face>, tol: &Tolerance) -> Option<CutWall<'a>> {
+    pub(super) fn new(solid: &'a Solid, id: Id<Face>, tol: &Tolerance) -> Option<CutWall<'a>> {
         let face = solid.faces.get(id)?;
         let Surface::Cylinder { frame, radius } = face.surface else {
             return None;
@@ -219,7 +244,7 @@ impl<'a> CutWall<'a> {
     }
 
     /// Radius im Abstand `d` von der Wand, vom Material weg.
-    fn beyond(&self, d: f64) -> f64 {
+    pub(super) fn beyond(&self, d: f64) -> f64 {
         if self.inward {
             self.radius - d
         } else {
@@ -240,7 +265,7 @@ impl<'a> CutWall<'a> {
     }
 
     /// Kanten zwischen der Wand und anderen Flächen, mit deren Halbkante.
-    fn rim(&self) -> Vec<(&'a Edge, EdgeUse)> {
+    pub(super) fn rim(&self) -> Vec<(&'a Edge, EdgeUse)> {
         let mut rim = Vec::new();
         for ((_, edge), uses) in self.solid.edges.iter().zip(edge_uses(self.solid)) {
             let (own, foreign): (Vec<_>, Vec<_>) = uses
@@ -256,22 +281,21 @@ impl<'a> CutWall<'a> {
 
     /// Liegt die Kante ganz am unteren oder oberen Ende der Wand?
     fn is_at_end(&self, edge: &Edge, tol: &Tolerance) -> bool {
-        let [a, b] = edge_heights(edge, &self.frame);
         [self.low, self.high]
             .iter()
-            .any(|z| (a - z).abs() <= tol.linear && (b - z).abs() <= tol.linear)
+            .any(|z| self.is_at(edge, *z, tol))
     }
 
-    fn is_across(&self, f: &Face, tol: &Tolerance) -> bool {
+    /// Liegt die Kante ganz in der Höhe `z`?
+    pub(super) fn is_at(&self, edge: &Edge, z: f64, tol: &Tolerance) -> bool {
+        edge_heights(edge, &self.frame)
+            .iter()
+            .all(|h| (h - z).abs() <= tol.linear)
+    }
+
+    pub(super) fn is_across(&self, f: &Face, tol: &Tolerance) -> bool {
         matches!(&f.surface, Surface::Plane { frame }
             if frame.z.cross(self.frame.z).length() * self.radius <= tol.linear)
-    }
-
-    /// Liegen an beiden Enden nur Ebenen quer zur Achse?
-    fn has_plain_ends(&self, tol: &Tolerance) -> bool {
-        self.rim().iter().all(|(edge, (face, ..))| {
-            !self.is_at_end(edge, tol) || self.is_across(&self.solid.faces[*face], tol)
-        })
     }
 
     /// Höhen der Kanten, an denen eine andere Fläche von der Wand aus vom Material weg läuft: Dort
@@ -317,74 +341,41 @@ impl<'a> CutWall<'a> {
         tol: &Tolerance,
         cancel: Option<&AtomicBool>,
     ) -> Result<Solid, ThreadFormError> {
+        let wall = self.pieces.iter().map(|p| p.index()).collect();
+        let beside = self.rim().iter().map(|(_, at)| at.0.index()).collect();
+        let followers = if strict { HashSet::new() } else { beside };
+        self.moved_faces(work, (&wall, distance), &followers, tol, cancel)
+    }
+
+    /// Versetzt die Flächen mit den Nummern `chosen` im markierten Körper `work` um den Abstand
+    /// dahinter. Außer ihnen dürfen nur die Flächen `followers` ihre Lage ändern.
+    pub(super) fn moved_faces(
+        &self,
+        work: &Solid,
+        (chosen, distance): (&HashSet<usize>, f64),
+        followers: &HashSet<usize>,
+        tol: &Tolerance,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Solid, ThreadFormError> {
+        let is_chosen = |f: &Face| own_index(f).is_some_and(|i| chosen.contains(&i));
         // Lose Stücke im Loch gehen den Vorgang nichts an.
         let (with_wall, mut lumps): (Vec<Solid>, Vec<Solid>) = split_lumps(work, tol)
             .into_iter()
-            .partition(|lump| lump.faces.iter().any(|(_, f)| self.is_wall(f)));
+            .partition(|lump| lump.faces.iter().any(|(_, f)| is_chosen(f)));
         if with_wall.is_empty() {
             return Err(ThreadFormError::Wall);
         }
         for lump in &with_wall {
-            let wall = lump.faces.iter().filter(|(_, f)| self.is_wall(f));
+            let moving = lump.faces.iter().filter(|(_, f)| is_chosen(f));
             let edit = FaceEdit {
-                faces: wall.map(|(id, _)| id).collect(),
+                faces: moving.map(|(id, _)| id).collect(),
                 change: FaceChange::Offset(distance),
             };
             let moved = edit_faces(lump, &edit, tol, cancel).map_err(from_face_op)?;
-            self.check_moved(lump, &moved, strict, tol)?;
+            check_moved(lump, &moved, (chosen, followers), tol)?;
             lumps.extend(moved);
         }
         Ok(gather_lumps(&lumps))
-    }
-
-    /// Außer der Wand muss jede Fläche noch da sein und auf ihrem Träger liegen. Ohne `strict`
-    /// dürfen die direkten Nachbarn der Wand gewandert sein.
-    fn check_moved(
-        &self,
-        before: &Solid,
-        after: &[Solid],
-        strict: bool,
-        tol: &Tolerance,
-    ) -> Result<(), ThreadFormError> {
-        let old: HashMap<usize, &Face> = before
-            .faces
-            .iter()
-            .filter(|(_, f)| !self.is_wall(f))
-            .filter_map(|(_, f)| Some((own_index(f)?, f)))
-            .collect();
-        let beside: HashSet<usize> = self.rim().iter().map(|(_, at)| at.0.index()).collect();
-        let mut missing: HashSet<usize> = old.keys().copied().collect();
-        let mut carriers: Vec<&Face> = Vec::new();
-        for (solid, face) in after
-            .iter()
-            .flat_map(|s| s.faces.iter().map(move |(_, f)| (s, f)))
-        {
-            let Some((i, was)) = own_index(face).and_then(|i| Some((i, old.get(&i)?))) else {
-                continue;
-            };
-            // Eine Rundung zur Wand hin wandert mit und nimmt die Wände der Aussparung mit.
-            let stays = !strict && beside.contains(&i)
-                || std::iter::once(&face.outer)
-                    .chain(&face.inner)
-                    .flat_map(|lp| &lp.half_edges)
-                    .flat_map(|he| points(&solid.edges[he.edge], 4))
-                    .all(|p| on_carrier(&was.surface, p, tol));
-            if !stays {
-                return Err(trim(tr!("kernel-thread-cutout-rounded")));
-            }
-            missing.remove(&i);
-            carriers.push(was);
-        }
-        let Some(lost) = missing.iter().min() else {
-            return Ok(());
-        };
-        // Geteilte ebene Flächen führt `edit_faces` zusammen; ihre Marken gingen verloren.
-        let split = carriers.iter().any(|f| same_plane(f, old[lost], tol));
-        Err(trim(if split {
-            tr!("kernel-thread-cutout-split")
-        } else {
-            tr!("kernel-thread-cutout-lost")
-        }))
     }
 
     /// Was das Gewinde von `span[0]` bis `span[1]` treffen darf.
@@ -424,6 +415,54 @@ impl<'a> CutWall<'a> {
             tol,
         }
     }
+}
+
+/// Außer den versetzten Flächen `chosen` muss jede noch da sein und auf ihrem Träger liegen; nur
+/// `followers` dürfen gewandert sein.
+fn check_moved(
+    before: &Solid,
+    after: &[Solid],
+    (chosen, followers): (&HashSet<usize>, &HashSet<usize>),
+    tol: &Tolerance,
+) -> Result<(), ThreadFormError> {
+    let old: HashMap<usize, &Face> = before
+        .faces
+        .iter()
+        .filter_map(|(_, f)| Some((own_index(f)?, f)))
+        .filter(|(i, _)| !chosen.contains(i))
+        .collect();
+    let mut missing: HashSet<usize> = old.keys().copied().collect();
+    let mut carriers: Vec<&Face> = Vec::new();
+    for (solid, face) in after
+        .iter()
+        .flat_map(|s| s.faces.iter().map(move |(_, f)| (s, f)))
+    {
+        let Some((i, was)) = own_index(face).and_then(|i| Some((i, old.get(&i)?))) else {
+            continue;
+        };
+        // Eine Rundung zur Wand hin wandert mit und nimmt die Wände der Aussparung mit.
+        let stays = followers.contains(&i)
+            || std::iter::once(&face.outer)
+                .chain(&face.inner)
+                .flat_map(|lp| &lp.half_edges)
+                .flat_map(|he| points(&solid.edges[he.edge], 4))
+                .all(|p| on_carrier(&was.surface, p, tol));
+        if !stays {
+            return Err(trim(tr!("kernel-thread-cutout-rounded")));
+        }
+        missing.remove(&i);
+        carriers.push(was);
+    }
+    let Some(lost) = missing.iter().min() else {
+        return Ok(());
+    };
+    // Geteilte ebene Flächen führt `edit_faces` zusammen; ihre Marken gingen verloren.
+    let split = carriers.iter().any(|f| same_plane(f, old[lost], tol));
+    Err(trim(if split {
+        tr!("kernel-thread-cutout-split")
+    } else {
+        tr!("kernel-thread-cutout-lost")
+    }))
 }
 
 /// Umgebung der Wand: wo die Nut auf andere Flächen treffen darf.
@@ -503,7 +542,7 @@ fn edge_heights(e: &Edge, frame: &Frame) -> [f64; 2] {
     [lowest(1.0), lowest(-1.0)]
 }
 
-fn face_heights(solid: &Solid, face: &Face, frame: &Frame) -> [f64; 2] {
+pub(super) fn face_heights(solid: &Solid, face: &Face, frame: &Frame) -> [f64; 2] {
     std::iter::once(&face.outer)
         .chain(&face.inner)
         .flat_map(|lp| &lp.half_edges)
@@ -521,18 +560,20 @@ struct Parts {
 }
 
 #[derive(Clone)]
-struct Trimmer<'a> {
-    wall: &'a CutWall<'a>,
-    form: ThreadForm,
+pub(super) struct Trimmer<'a> {
+    pub(super) wall: &'a CutWall<'a>,
+    pub(super) form: ThreadForm,
     /// Anfang und Ende des Gewindes im Rahmen der Wand.
-    span: [f64; 2],
+    pub(super) span: [f64; 2],
     /// Reicht das Gewinde bis an dieses Ende der Wand?
-    reaches: [bool; 2],
-    /// Bereich der Wand, den der Schnitt bearbeitet: die ganze Wand, oder weniger, wenn neben dem
-    /// Gewinde Material vorsteht.
-    range: [f64; 2],
-    tol: &'a Tolerance,
-    cancel: &'a AtomicBool,
+    pub(super) reaches: [bool; 2],
+    /// Bereich längs der Achse, den der Schnitt bearbeitet: die ganze Wand, oder weniger, wenn neben
+    /// dem Gewinde Material vorsteht, oder mehr, wenn sie in einen Kegel hinein länger wird.
+    pub(super) range: [f64; 2],
+    /// Höhe, in der der Gang beginnt: das untere Ende der fertigen Wand.
+    pub(super) anchor: f64,
+    pub(super) tol: &'a Tolerance,
+    pub(super) cancel: &'a AtomicBool,
 }
 
 /// Material vor der Wand.
@@ -544,7 +585,7 @@ struct Obstacle {
 
 impl Trimmer<'_> {
     /// Schneidet mit dem ersten Wert aus `raises`, bei dem es gelingt.
-    fn run(&self, raises: &[f64]) -> Result<Solid, ThreadFormError> {
+    pub(super) fn run(&self, raises: &[f64]) -> Result<Solid, ThreadFormError> {
         self.check_cancel()?;
         let ledges: Vec<Obstacle> = self
             .wall
@@ -581,7 +622,7 @@ impl Trimmer<'_> {
         let this = self
             .beside(ledges, self.tol.linear)?
             .beside(&self.obstacles(raise)?, slack)?;
-        if raise == 0.0 && this.range != [self.wall.low, self.wall.high] {
+        if raise == 0.0 && this.range != self.range {
             // Neben dem Vorsprung bliebe die Wand sonst auf ihrem alten Maß.
             return Err(trim(""));
         }
@@ -597,7 +638,7 @@ impl Trimmer<'_> {
         self.mark_crest(&mut result)?;
         if let Some(rest) = rest {
             result = match self.boolean(&result, &rest, BoolOp::Union) {
-                Err(ThreadFormError::Trim(_)) if this.is_tight() => {
+                Err(ThreadFormError::Trim(_)) if this.is_tight(self.range) => {
                     return Err(trim(tr!("kernel-thread-cutout-next")));
                 }
                 united => united?,
@@ -613,10 +654,9 @@ impl Trimmer<'_> {
 
     /// Beginnt vorstehendes Material so dicht neben dem Gewinde, dass der Schnitt durch die Wand am
     /// Gang selbst liegt?
-    fn is_tight(&self) -> bool {
-        let wall = [self.wall.low, self.wall.high];
+    fn is_tight(&self, whole: [f64; 2]) -> bool {
         (0..2).any(|i| {
-            (self.range[i] - wall[i]).abs() > self.tol.linear
+            (self.range[i] - whole[i]).abs() > self.tol.linear
                 && (self.range[i] - self.span[i]).abs() < TIGHT
         })
     }
@@ -778,7 +818,7 @@ impl Trimmer<'_> {
             id,
             &self.form,
             (ends.map(|z| z + shift), self.reaches),
-            wall.low + shift,
+            self.anchor + shift,
             self.tol,
         )?;
         if !wall.inward {
@@ -1101,7 +1141,7 @@ fn core(sleeve: &Solid, outer: f64, tol: &Tolerance) -> Solid {
     without_unused(&out)
 }
 
-fn provisional(origin: u64, index: usize) -> FaceTag {
+pub(super) fn provisional(origin: u64, index: usize) -> FaceTag {
     FaceTag {
         origin,
         role: index.to_string(),
@@ -1109,7 +1149,7 @@ fn provisional(origin: u64, index: usize) -> FaceTag {
 }
 
 /// Gibt jeder Fläche die Marke `new(Nummer, bisherige Marke)`.
-fn mark(solid: &mut Solid, new: impl Fn(usize, &Option<FaceTag>) -> Option<FaceTag>) {
+pub(super) fn mark(solid: &mut Solid, new: impl Fn(usize, &Option<FaceTag>) -> Option<FaceTag>) {
     for id in solid.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
         let face = &mut solid.faces[id];
         face.tag = new(id.index(), &face.tag);
@@ -1143,7 +1183,7 @@ fn raise_cones(solid: &mut Solid) {
 }
 
 /// Fügt Flächen wieder zusammen, die erst das Trennen und Vereinigen geteilt hat.
-fn rejoined(solid: Solid, tol: &Tolerance) -> Solid {
+pub(super) fn rejoined(solid: Solid, tol: &Tolerance) -> Solid {
     rejoin(solid, tol, &|a, b| {
         // Die Abschnitte der Spitze bleiben eigene Flächen, wie am glatten Gewinde.
         let own = own_index(a).is_some() || own_index(b).is_some();
@@ -1163,7 +1203,7 @@ fn origin(solid: &Solid, face: Id<Face>) -> Option<u64> {
 }
 
 /// Nummer der Fläche des Körpers, von der diese stammt.
-fn own_index(face: &Face) -> Option<usize> {
+pub(super) fn own_index(face: &Face) -> Option<usize> {
     let tag = face.tag.as_ref().filter(|t| t.origin == OWN)?;
     tag.role.parse().ok()
 }
