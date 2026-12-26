@@ -32,7 +32,7 @@ const OVERHANG: f64 = 0.0537;
 /// Rundungsspielraum beim Zählen der Gänge.
 const TURNS_SLACK: f64 = 1e-9;
 
-const CREST_ROLE: &str = "gewinde:spitze";
+pub(super) const CREST_ROLE: &str = "gewinde:spitze";
 const ROOT_ROLE: &str = "gewinde:grund";
 const FLANK_ROLES: [&str; 2] = ["gewinde:flanke-a", "gewinde:flanke-b"];
 pub(super) const END_ROLE: &str = "gewinde:ende";
@@ -63,6 +63,7 @@ pub fn thread_body(
     z1: f64,
     anchor: f64,
 ) -> Result<Solid, ThreadFormError> {
+    check_length(form, [z0, z1])?;
     let mut solid = Solid::new();
     let skin = Skin {
         crest_tag: tag(CREST_ROLE),
@@ -91,6 +92,20 @@ pub fn thread_body(
     Ok(solid)
 }
 
+/// Prüft die Maße und ob das Gewinde lang genug ist und nicht zu viele Gänge hat.
+pub(super) fn check_length(form: &ThreadForm, [z0, z1]: [f64; 2]) -> Result<(), ThreadFormError> {
+    form.check()?;
+    if !z0.is_finite() || !z1.is_finite() {
+        Err(ThreadFormError::Dimensions)
+    } else if z1 - z0 <= MIN_SIZE {
+        Err(ThreadFormError::TooShort)
+    } else if (z1 - z0) / form.pitch > f64::from(MAX_MODELED_TURNS) + TURNS_SLACK {
+        Err(ThreadFormError::TooManyTurns)
+    } else {
+        Ok(())
+    }
+}
+
 /// Fügt `solid` die Gewindeflächen ohne Enden hinzu.
 pub(super) fn add_thread_faces(
     solid: &mut Solid,
@@ -104,12 +119,6 @@ pub(super) fn add_thread_faces(
     let finite = [z0, z1, anchor].iter().all(|z| z.is_finite());
     if !finite || !frame.is_orthonormal(Tolerance::default().linear) {
         return Err(ThreadFormError::Dimensions);
-    }
-    if z1 - z0 <= MIN_SIZE {
-        return Err(ThreadFormError::TooShort);
-    }
-    if (z1 - z0) / form.pitch > f64::from(MAX_MODELED_TURNS) + TURNS_SLACK {
-        return Err(ThreadFormError::TooManyTurns);
     }
     let builder = Builder {
         form,

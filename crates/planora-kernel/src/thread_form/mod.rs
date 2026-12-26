@@ -5,6 +5,7 @@ mod build;
 mod insert;
 mod profile;
 mod room;
+mod trimmed;
 
 pub use build::thread_body;
 pub use insert::{ThreadCut, insert_thread};

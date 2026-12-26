@@ -1,0 +1,643 @@
+//! Gewinde an Wänden mit Querlöchern, Nuten und Abflachungen (TP 11 Etappe 3).
+//! Volumen „Fusion“: gemessen in Fusion, Entwurf TP 11 §9.1. Die übrigen Sollwerte rechnet
+//! [`removed`] ohne den Kernel aus.
+
+mod face_common;
+mod shell_common;
+mod thread_common;
+
+use face_common::{blend, circle_at, cylinder_r, faces_where};
+use planora_kernel::boolean::{cancel_at_check_for_tests, checks_for_tests};
+use planora_kernel::face_ops::{Cutter, FaceCutter, split_faces};
+use planora_kernel::thread_form::{ThreadCut, ThreadForm, ThreadFormError, insert_thread};
+use planora_kernel::*;
+use planora_math::{DMat4, DVec3, Frame, PI, TAU, Tolerance};
+use shell_common::{extrude_at, k, minus, rect, union, volume};
+use std::f64::consts::FRAC_PI_2;
+use std::sync::atomic::AtomicBool;
+use std::time::Instant;
+use thread_common::*;
+
+/// Aussparung: Werkzeug und dieselbe Form als Formel.
+struct Cutout {
+    tool: Solid,
+    contains: Box<dyn Fn(DVec3) -> bool>,
+}
+
+/// Rundes Loch quer zur Achse: um `x` gekippt, um die Achse gedreht, `aside` neben der Achse.
+fn cross_hole(r: f64, z: f64, turn: f64, tilt: f64, aside: f64) -> Cutout {
+    let length = 80.0;
+    let place = DMat4::from_rotation_z(turn)
+        * DMat4::from_translation(DVec3::new(0.0, aside, z))
+        * DMat4::from_rotation_y(FRAC_PI_2 + tilt)
+        * DMat4::from_translation(DVec3::new(0.0, 0.0, -0.5 * length));
+    let tool = k().make_cylinder(r, length).unwrap();
+    let back = place.inverse();
+    Cutout {
+        tool: k().transform(&tool, &place).unwrap(),
+        contains: Box::new(move |p| {
+            let q = back.transform_point3(p);
+            q.x.hypot(q.y) < r && q.z > 0.0 && q.z < length
+        }),
+    }
+}
+
+/// Quader von `lo` bis `hi`, um die Achse gedreht.
+fn slot(lo: [f64; 3], hi: [f64; 3], turn: f64) -> Cutout {
+    let block = extrude_at(rect(lo[0], lo[1], hi[0], hi[1]), lo[2], hi[2] - lo[2]);
+    let place = DMat4::from_rotation_z(turn);
+    let back = place.inverse();
+    let (lo, hi) = (DVec3::from_array(lo), DVec3::from_array(hi));
+    Cutout {
+        tool: k().transform(&block, &place).unwrap(),
+        contains: Box::new(move |p| {
+            let q = back.transform_point3(p);
+            q.cmpgt(lo).all() && q.cmplt(hi).all()
+        }),
+    }
+}
+
+fn with(s: &Solid, cutouts: &[Cutout]) -> Solid {
+    cutouts.iter().fold(s.clone(), |s, c| minus(&s, &c.tool))
+}
+
+/// Inhalt der Nut von `start` bis `end`, der nicht schon in einer Aussparung liegt. Die Wand
+/// beginnt in der Höhe `low`. Nur aus den Formeln des Gewindes, ohne den Kernel.
+fn removed(f: &ThreadForm, low: f64, [start, end]: [f64; 2], cutouts: &[Cutout]) -> f64 {
+    let internal = f.crest < f.root;
+    let (rings, around) = (24, 720);
+    let layers = ((end - start) / f.pitch * 48.0).ceil() as u32;
+    let dr = (f.root - f.crest).abs() / f64::from(rings);
+    let dz = (end - start) / f64::from(layers);
+    let hand = if f.right_handed { 1.0 } else { -1.0 };
+    let mut sum = 0.0;
+    for layer in 0..layers {
+        let up = start + (f64::from(layer) + 0.5) * dz;
+        // Auf +Y liegt unten außen die Mitte der Spitze, innen die der Nut.
+        let middle = FRAC_PI_2 + hand * TAU * up / f.pitch + if internal { 0.0 } else { PI };
+        for ring in 0..rings {
+            let r = f.crest.min(f.root) + (f64::from(ring) + 0.5) * dr;
+            let half = PI - f.half_width(r);
+            let step = 2.0 * half / f64::from(around);
+            let free = (0..around)
+                .map(|i| middle - half + (f64::from(i) + 0.5) * step)
+                .map(|a| DVec3::new(r * a.cos(), r * a.sin(), low + up))
+                .filter(|p| !cutouts.iter().any(|c| (c.contains)(*p)))
+                .count();
+            sum += free as f64 * r * step * dr * dz;
+        }
+    }
+    sum
+}
+
+/// Stücke der Wand mit dem Radius der Spitze.
+fn walls(s: &Solid, f: &ThreadForm) -> Vec<Id<Face>> {
+    cylinder_r(s, f.crest)
+}
+
+fn insert_at(
+    s: &Solid,
+    wall: Id<Face>,
+    f: ThreadForm,
+    [start, end]: [f64; 2],
+) -> Result<Solid, ThreadFormError> {
+    let cut = ThreadCut {
+        form: f,
+        start,
+        end,
+    };
+    insert_thread(s, wall, &cut, &Tolerance::default(), None)
+}
+
+fn threaded(s: &Solid, f: ThreadForm, span: [f64; 2]) -> Solid {
+    let t = insert_at(s, walls(s, &f)[0], f, span).unwrap_or_else(|e| panic!("{e} ({e:?})"));
+    assert_sound(&t, "Gewinde");
+    t
+}
+
+/// Setzt das Gewinde in `s` mit den Aussparungen ein und vergleicht das Volumen mit der Rechnung.
+fn check(s: &Solid, cutouts: &[Cutout], f: ThreadForm, low: f64, span: [f64; 2]) -> Solid {
+    let s = with(s, cutouts);
+    let t = threaded(&s, f, span);
+    assert_volume(&t, volume(&s) - removed(&f, low, span, cutouts), 2e-5);
+    t
+}
+
+fn left(f: ThreadForm) -> ThreadForm {
+    ThreadForm {
+        right_handed: false,
+        ..f
+    }
+}
+
+// --- Sollwerte aus Fusion ---
+
+#[test]
+fn cross_hole_through_the_bolt() {
+    let cutouts = [cross_hole(1.5, 15.0, 0.0, 0.0, 0.0)];
+    let t = check(&bolt(30.0), &cutouts, form(M10), 0.0, [0.0, 30.0]);
+    assert_volume(&t, 1835.041, 5e-4);
+    assert_ends(&t, &[]);
+}
+
+#[test]
+fn groove_along_the_bolt() {
+    let cutouts = [slot([3.5, -1.0, -1.0], [9.0, 1.0, 31.0], 0.0)];
+    let t = check(&bolt(30.0), &cutouts, form(M10), 0.0, [0.0, 30.0]);
+    assert_volume(&t, 1841.165, 5e-4);
+    assert_ends(&t, &[]);
+}
+
+// --- Aussparungen ---
+
+#[test]
+fn cross_hole_through_a_tapped_hole() {
+    let cutouts = [cross_hole(1.5, 6.0, 0.4, 0.0, 0.7)];
+    check(&plate(12.0), &cutouts, form(M10_INNER), 0.0, [0.0, 12.0]);
+    check(
+        &plate(12.0),
+        &cutouts,
+        left(form(M10_INNER)),
+        0.0,
+        [0.0, 12.0],
+    );
+}
+
+#[test]
+fn groove_over_a_part_of_the_length() {
+    let cutouts = [slot([3.5, -1.0, 4.0], [9.0, 1.0, 9.0], 1.1)];
+    check(&bolt(12.0), &cutouts, left(form(M10)), 0.0, [0.0, 12.0]);
+    // Der Nutgrund liegt im Raum des Gewindes.
+    let shallow = [slot([4.5, -1.0, 4.0], [9.0, 1.0, 9.0], 1.1)];
+    check(&bolt(12.0), &shallow, form(M10), 0.0, [0.0, 12.0]);
+    let inner = [slot([0.0, -1.0, 4.0], [5.5, 1.0, 9.0], 1.1)];
+    check(&plate(12.0), &inner, form(M10_INNER), 0.0, [0.0, 12.0]);
+}
+
+#[test]
+fn two_cross_holes() {
+    let cutouts = [
+        cross_hole(1.2, 3.5, 0.3, 0.2, 0.5),
+        cross_hole(0.8, 8.0, 1.9, -0.3, -1.0),
+    ];
+    check(&bolt(12.0), &cutouts, form(M10), 0.0, [0.0, 12.0]);
+    check(&plate(12.0), &cutouts, form(M10_INNER), 0.0, [0.0, 12.0]);
+}
+
+#[test]
+fn bolt_without_one_half() {
+    let cutouts = [slot([0.2, -9.0, -1.0], [9.0, 9.0, 13.0], 0.6)];
+    check(&bolt(12.0), &cutouts, form(M10), 0.0, [0.0, 12.0]);
+}
+
+/// Schräg abgeschnitten: Das obere Ende der Wand ist nur ein Punkt.
+#[test]
+fn slanted_end() {
+    let f = form(M10);
+    let block = extrude_at(rect(-50.0, -50.0, 50.0, 50.0), 0.0, 50.0);
+    let place = DMat4::from_translation(DVec3::new(0.0, 0.0, 12.0)) * DMat4::from_rotation_x(0.3);
+    let back = place.inverse();
+    let cutouts = [Cutout {
+        tool: k().transform(&block, &place).unwrap(),
+        contains: Box::new(move |p| back.transform_point3(p).z > 0.0),
+    }];
+    check(&bolt(15.0), &cutouts, f, 0.0, [0.0, 11.5]);
+}
+
+// --- Enden ---
+
+/// Kopf unten, Fase oben, Gewinde auf ganzer Länge und auf einem Teil.
+#[test]
+fn head_and_chamfer_stay_as_they_are() {
+    let f = form(M10);
+    let s = turned(&[
+        (0.0, 0.0),
+        (8.0, 0.0),
+        (8.0, 5.0),
+        (4.925, 5.0),
+        (4.925, 15.0),
+        (3.925, 16.0),
+        (0.0, 16.0),
+    ]);
+    let cutouts = [cross_hole(1.2, 10.0, 0.3, 0.0, 0.0)];
+    let t = check(&s, &cutouts, f, 5.0, [0.0, 10.0]);
+    assert_ends(&t, &[(15.0, -1.0)]);
+    // Wie ohne Querloch: Am Kopf setzt keine eigene Fläche an.
+    assert_eq!(faces_where(&t, |p, _| (p.z - 5.0).abs() < 1e-9).len(), 1);
+    let t = check(&s, &cutouts, f, 5.0, [2.0, 8.0]);
+    assert_ends(&t, &[(7.0, 1.0), (13.0, -1.0)]);
+}
+
+/// Sackloch mit Bohrkegel und Senkung: Unter dem Gewinde bleibt ein glatter Rest.
+#[test]
+fn blind_hole_with_a_drill_point() {
+    let f = form(M10_INNER);
+    let hole = turned(&[
+        (0.0, 4.5),
+        (4.263, 7.0),
+        (4.263, 19.0),
+        (6.263, 21.0),
+        (0.0, 21.0),
+    ]);
+    let s = minus(
+        &extrude_at(rect(-10.0, -10.0, 10.0, 10.0), 0.0, 20.0),
+        &hole,
+    );
+    let cutouts = [cross_hole(1.2, 14.0, 0.3, 0.0, 0.0)];
+    let t = check(&s, &cutouts, f, 7.0, [2.5, 12.0]);
+    assert_ends(&t, &[(9.5, 1.0), (19.0, -1.0)]);
+}
+
+/// Die Nut reicht über die Senkung hinaus. Ihre Kanten sind danach nicht zusätzlich geteilt.
+#[test]
+fn groove_through_a_counterbore() {
+    let bore = turned(&[(0.0, 8.0), (6.0, 8.0), (6.0, 13.0), (0.0, 13.0)]);
+    let s = minus(&plate(12.0), &bore);
+    let cutouts = [slot([3.0, -4.0, -1.0], [8.0, 4.0, 13.0], 0.0)];
+    let t = check(&s, &cutouts, form(M10_INNER), 0.0, [0.0, 8.0]);
+    let corners = |s: &Solid| {
+        let far = s.vertices.iter().filter(|(_, v)| v.point.x > 7.9);
+        far.count()
+    };
+    assert_eq!(corners(&t), corners(&with(&s, &cutouts)));
+}
+
+/// Der Gang liegt an der ganzen Wand so wie ohne Aussparung.
+#[test]
+fn thread_keeps_its_place() {
+    // Abweichung der Schraubenkanten vom Gewinde aus der Formel.
+    let off = |t: &Solid, f: &ThreadForm, low: f64| -> (f64, usize) {
+        let internal = f.crest < f.root;
+        let hand = if f.right_handed { 1.0 } else { -1.0 };
+        let mut worst = (0.0_f64, 0);
+        for (_, e) in t.edges.iter() {
+            if !matches!(e.curve, Curve::Nurbs(_)) {
+                continue;
+            }
+            let at = |i: f64| e.curve.point(e.t0 + (e.t1 - e.t0) * i / 4.0);
+            for r in [f.crest, f.root] {
+                let on = |p: DVec3| (p.truncate().length() - r).abs() < 1e-5;
+                // Nur Schraubenlinien, keine Schnitte mit dem Loch.
+                if !(0..=4).all(|i| on(at(f64::from(i)))) || (at(0.0).z - at(4.0).z).abs() < 1e-3 {
+                    continue;
+                }
+                let p = at(2.0);
+                let half = if internal {
+                    PI - f.half_width(r)
+                } else {
+                    f.half_width(r)
+                };
+                let turn = p.y.atan2(p.x) - FRAC_PI_2 - hand * TAU * (p.z - low) / f.pitch;
+                let turn = (turn + PI).rem_euclid(TAU) - PI;
+                let near_hole = p.distance(DVec3::new(0.0, r, low + 6.0)) < 0.5;
+                if !near_hole {
+                    worst = (worst.0.max((turn.abs() - half).abs() * r), worst.1 + 1);
+                }
+            }
+        }
+        worst
+    };
+    let head = union(&cylinder(8.0, 0.0, 5.0), &bolt(17.0));
+    for (s, f, low) in [(head, form(M10), 5.0), (plate(12.0), form(M10_INNER), 0.0)] {
+        let tiny = with(&s, &[cross_hole(0.1, low + 6.0, FRAC_PI_2, 0.0, 0.0)]);
+        for f in [f, left(f)] {
+            for span in [[0.0, 12.0], [2.2, 12.0], [0.0, 9.7]] {
+                for body in [&s, &tiny] {
+                    let t = insert_at(body, walls(body, &f)[0], f, span).unwrap();
+                    let (distance, count) = off(&t, &f, low);
+                    assert!(count > 40, "{count} Schraubenlinien");
+                    assert!(distance < 2e-5, "{f:?} {span:?}: {distance}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn moved_and_mirrored_bodies() {
+    let f = form(M10);
+    let cutouts = [cross_hole(1.5, 5.0, 0.3, 0.2, 0.0)];
+    let s = with(&bolt(12.0), &cutouts);
+    let span = [0.0, 8.0];
+    let want = volume(&s) - removed(&f, 0.0, span, &cutouts);
+    let place = DMat4::from_translation(DVec3::new(30.0, -7.0, 12.0))
+        * DMat4::from_rotation_x(2.1)
+        * DMat4::from_rotation_z(0.4);
+    assert_volume(
+        &threaded(&k().transform(&s, &place).unwrap(), f, span),
+        want,
+        2e-5,
+    );
+    let mirror = DMat4::from_scale(DVec3::new(1.0, -1.0, 1.0));
+    threaded(&k().transform(&s, &mirror).unwrap(), f, span);
+}
+
+// --- Stücke der Wand ---
+
+/// Zwei Nuten teilen die Wand in zwei Flächen; jede davon steht für die ganze.
+#[test]
+fn every_piece_of_the_wall_gets_the_thread() {
+    let f = form(M10);
+    let cutouts = [
+        slot([3.5, -1.0, -1.0], [9.0, 1.0, 11.0], 0.2),
+        slot([3.5, -1.0, -1.0], [9.0, 1.0, 11.0], 2.7),
+    ];
+    let s = with(&bolt(10.0), &cutouts);
+    let pieces = walls(&s, &f);
+    assert_eq!(pieces.len(), 2);
+    let want = volume(&s) - removed(&f, 0.0, [0.0, 10.0], &cutouts);
+    for piece in pieces {
+        let t = insert_at(&s, piece, f, [0.0, 10.0]).unwrap();
+        assert_sound(&t, "Stück der Wand");
+        assert_volume(&t, want, 2e-5);
+    }
+}
+
+/// Ein Freistich trennt zwei Wände; nur die gewählte bekommt das Gewinde.
+#[test]
+fn walls_above_each_other_are_separate() {
+    let f = form(M10);
+    let s = turned(&[
+        (0.0, 0.0),
+        (4.925, 0.0),
+        (4.925, 9.0),
+        (3.5, 9.0),
+        (3.5, 12.0),
+        (4.925, 12.0),
+        (4.925, 21.0),
+        (0.0, 21.0),
+    ]);
+    let cutouts = [cross_hole(1.2, 16.5, 0.3, 0.0, 0.0)];
+    let s = with(&s, &cutouts);
+    let upper = faces_where(&s, |p, _| {
+        p.z > 12.0 && (p.truncate().length() - f.crest).abs() < 1e-6
+    });
+    assert_eq!(upper.len(), 1);
+    let t = insert_at(&s, upper[0], f, [0.0, 9.0]).unwrap();
+    assert_sound(&t, "obere Wand");
+    let want = volume(&s) - removed(&f, 12.0, [0.0, 9.0], &cutouts);
+    assert_volume(&t, want, 2e-5);
+    // Die untere ist noch glatt.
+    assert_eq!(faces_where(&t, |p, _| p.z > 0.1 && p.z < 8.9).len(), 1);
+}
+
+/// Neben einem fertigen Gewinde: Dessen Freiformflächen stören nicht.
+#[test]
+fn second_tapped_hole_in_a_plate() {
+    let f = form(M10_INNER);
+    let block = extrude_at(rect(-8.0, -8.0, 24.0, 8.0), 0.0, 10.0);
+    let s = minus(&block, &cylinder(4.263, -1.0, 12.0));
+    let s = minus(&s, &circle_at(16.0, 0.0, 4.263, -1.0, 12.0));
+    let cutouts = [slot([0.0, -1.0, 4.0], [5.5, 1.0, 7.0], 2.0)];
+    let s = with(&s, &cutouts);
+    let at = |s: &Solid, x: f64| {
+        faces_where(s, |p, _| {
+            ((p - DVec3::X * x).truncate().length() - f.crest).abs() < 1e-6
+        })[0]
+    };
+    let first = insert_at(&s, at(&s, 16.0), f, [0.0, 10.0]).unwrap();
+    let both = insert_at(&first, at(&first, 0.0), f, [0.0, 10.0]).unwrap();
+    assert_sound(&both, "zweites Gewinde");
+    let span = [0.0, 10.0];
+    let want = volume(&s) - removed(&f, 0.0, span, &[]) - removed(&f, 0.0, span, &cutouts);
+    assert_volume(&both, want, 2e-5);
+}
+
+// --- Marken ---
+
+#[test]
+fn tags_are_kept() {
+    let tag = |role: &str| {
+        Some(FaceTag {
+            origin: 7,
+            role: role.to_owned(),
+        })
+    };
+    let cutouts = || [cross_hole(1.2, 6.0, 0.3, 0.0, 0.0)];
+    for (s, f) in [
+        (with(&bolt(12.0), &cutouts()), form(M10)),
+        (with(&plate(12.0), &cutouts()), form(M10_INNER)),
+    ] {
+        let mut s = s;
+        let wall = walls(&s, &f)[0];
+        let hole = cylinder_r(&s, 1.2);
+        for id in s.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
+            let role = match id {
+                id if id == wall => "wand",
+                id if hole.contains(&id) => "loch",
+                _ => "sonst",
+            };
+            s.faces[id].tag = tag(role);
+        }
+        let t = threaded(&s, f, [2.0, 12.0]);
+        let count = |role: &str| faces_with_role(&t, role).len();
+        assert_eq!(count("loch"), hole.len());
+        assert_eq!(count("sonst"), s.faces.len() - hole.len() - 1);
+        assert_eq!(count("gewinde:ende"), 1);
+        for role in [
+            "wand",
+            "gewinde:grund",
+            "gewinde:flanke-a",
+            "gewinde:flanke-b",
+        ] {
+            assert!(count(role) >= 12, "{role}: {}", count(role));
+        }
+        for face in faces_with_role(&t, "wand") {
+            assert_eq!(face.tag, tag("wand"));
+            let on_wall = matches!(face.surface, Surface::Cylinder { radius, .. }
+                if (radius - f.crest).abs() < 1e-9);
+            assert!(on_wall, "{:?}", face.surface);
+        }
+        let named = ["wand", "loch", "sonst"].map(count).iter().sum::<usize>()
+            + faces_with_role(&t, "gewinde:grund").len()
+            + faces_with_role(&t, "gewinde:flanke-a").len()
+            + faces_with_role(&t, "gewinde:flanke-b").len()
+            + 1;
+        assert_eq!(named, t.faces.len());
+    }
+}
+
+// --- Fehler ---
+
+#[test]
+fn no_room_next_to_the_cutout() {
+    let f = form(M10_INNER);
+    let cutouts = [cross_hole(1.0, 5.0, 0.3, 0.0, 0.0)];
+    // Dünne Hülse: Die Nut käme außen heraus.
+    let tube = |r: f64| {
+        with(
+            &minus(&cylinder(r, 0.0, 10.0), &cylinder(4.263, -1.0, 12.0)),
+            &cutouts,
+        )
+    };
+    let thin = tube(4.8);
+    let got = insert_at(&thin, walls(&thin, &f)[0], f, [0.0, 10.0]);
+    assert_eq!(got.map(|_| ()), Err(ThreadFormError::Neighbour));
+    threaded(&tube(5.3), f, [0.0, 10.0]);
+    // Freistich, flacher als das Gewinde tief.
+    let f = form(M10);
+    let undercut = |r: f64| {
+        let s = turned(&[
+            (0.0, 0.0),
+            (8.0, 0.0),
+            (8.0, 5.0),
+            (r, 5.0),
+            (r, 7.0),
+            (4.925, 7.0),
+            (4.925, 17.0),
+            (0.0, 17.0),
+        ]);
+        with(&s, &[cross_hole(1.0, 12.0, 0.3, 0.0, 0.0)])
+    };
+    let shallow = undercut(4.5);
+    let got = insert_at(&shallow, walls(&shallow, &f)[0], f, [0.0, 10.0]);
+    assert_eq!(got.map(|_| ()), Err(ThreadFormError::Neighbour));
+    threaded(&undercut(3.5), f, [0.0, 10.0]);
+}
+
+/// Eine Rundung zwischen Nut und Wand müsste das Gewinde anschneiden.
+#[test]
+fn unsolvable_cutout_names_the_reason() {
+    let f = form(M10);
+    let s = with(
+        &bolt(12.0),
+        &[slot([3.5, -1.0, -1.0], [9.0, 1.0, 13.0], 0.0)],
+    );
+    let s = blend(&s, 0.2, false, |p| {
+        (p.truncate().length() - 4.925).abs() < 1e-9 && p.z > 0.1 && p.z < 11.9
+    });
+    let before = format!("{s:?}");
+    match insert_at(&s, walls(&s, &f)[0], f, [0.0, 12.0]) {
+        Err(ThreadFormError::Trim(reason)) => assert!(!reason.trim().is_empty()),
+        other => panic!("{:?}", other.map(|s| s.faces.len())),
+    }
+    assert_eq!(format!("{s:?}"), before);
+}
+
+/// Geteilte ebene Flächen: Weit weg bleiben sie geteilt, an der Wand ist es ein Fehler.
+#[test]
+fn split_faces_are_not_merged() {
+    let f = form(M10_INNER);
+    let cutouts = [cross_hole(1.0, 5.0, 0.0, 0.0, 0.0)];
+    let halves = |s: &Solid, normal: DVec3| {
+        let face = faces_where(s, |_, n| n.dot(normal) > 0.9);
+        let plane = Frame {
+            origin: DVec3::ZERO,
+            x: DVec3::Z,
+            y: DVec3::X,
+            z: DVec3::Y,
+        };
+        let cutter = FaceCutter::Surface {
+            cutter: Cutter::Plane(if normal.y == 0.0 {
+                plane
+            } else {
+                Frame {
+                    y: -DVec3::Y,
+                    z: DVec3::X,
+                    ..plane
+                }
+            }),
+            extend: false,
+        };
+        split_faces(s, &face, &[cutter], &Tolerance::default(), None)
+            .unwrap()
+            .solid
+    };
+    let s = with(&plate(10.0), &cutouts);
+    let side = halves(&s, DVec3::Y);
+    assert_eq!(side.faces.len(), s.faces.len() + 1);
+    let t = threaded(&side, f, [0.0, 10.0]);
+    assert_eq!(faces_where(&t, |_, n| n.y > 0.999).len(), 2);
+    let top = halves(&s, DVec3::Z);
+    let got = insert_at(&top, walls(&top, &f)[0], f, [0.0, 10.0]);
+    assert!(matches!(got, Err(ThreadFormError::Trim(reason)) if !reason.is_empty()));
+}
+
+#[test]
+fn unsuitable_lengths_and_sizes_are_refused() {
+    let f = form(M10);
+    let s = with(&bolt(12.0), &[cross_hole(1.5, 6.0, 0.0, 0.0, 0.0)]);
+    let wall = walls(&s, &f)[0];
+    let refused = |f: ThreadForm, span| insert_at(&s, wall, f, span).map(|_| ()).unwrap_err();
+    assert_eq!(refused(f, [0.0, 12.001]), ThreadFormError::Wall);
+    assert_eq!(refused(f, [0.0, f64::NAN]), ThreadFormError::Wall);
+    assert_eq!(refused(f, [5.0, 5.0]), ThreadFormError::TooShort);
+    assert_eq!(refused(form(M20), [0.0, 5.0]), ThreadFormError::Wall);
+    let inverted = form([4.925, 5.76, 5.22, 1.5]);
+    assert_eq!(refused(inverted, [0.0, 5.0]), ThreadFormError::Wall);
+}
+
+/// Der Abbruch bleibt auf jeder Stufe ein Abbruch.
+#[test]
+fn cancelling_stops_at_every_stage() {
+    let f = form(M10_INNER);
+    let hole = turned(&[(0.0, 2.0), (4.263, 3.5), (4.263, 11.0), (0.0, 11.0)]);
+    let s = minus(&extrude_at(rect(-8.0, -8.0, 8.0, 8.0), 0.0, 10.0), &hole);
+    let s = with(&s, &[cross_hole(1.0, 6.5, 0.3, 0.0, 0.0)]);
+    let cut = ThreadCut {
+        form: f,
+        start: 0.0,
+        end: 6.5,
+    };
+    let flag = AtomicBool::new(false);
+    let run = || {
+        flag.store(false, std::sync::atomic::Ordering::Relaxed);
+        insert_thread(
+            &s,
+            walls(&s, &f)[0],
+            &cut,
+            &Tolerance::default(),
+            Some(&flag),
+        )
+        .map(|_| ())
+    };
+    let first = checks_for_tests();
+    assert_eq!(run(), Ok(()));
+    let count = checks_for_tests() - first;
+    assert!(count > 20, "{count} Prüfstellen");
+    const STAGES: u64 = 9;
+    for i in 0..STAGES {
+        let at = checks_for_tests() + 1 + count * i / STAGES;
+        let _guard = cancel_at_check_for_tests(at);
+        assert_eq!(
+            run(),
+            Err(ThreadFormError::Cancelled),
+            "Stelle {i} von {STAGES}"
+        );
+    }
+}
+
+// --- Dauer ---
+
+/// 20 Gänge M10x1,5 mit Querloch und Nut.
+#[test]
+#[ignore = "Messtest, nur mit --release --ignored"]
+fn twenty_turns_with_cutouts_are_fast() {
+    let cutouts = |inner: bool| {
+        let groove = if inner {
+            slot([0.0, -1.0, -1.0], [6.0, 1.0, 31.0], 1.2)
+        } else {
+            slot([3.5, -1.0, -1.0], [9.0, 1.0, 31.0], 1.2)
+        };
+        [cross_hole(1.5, 15.0, 0.0, 0.0, 0.0), groove]
+    };
+    for (what, s, f, cutouts) in [
+        ("außen", bolt(30.0), form(M10), cutouts(false)),
+        ("innen", plate(30.0), form(M10_INNER), cutouts(true)),
+    ] {
+        for (which, cutouts) in [
+            ("Querloch", &cutouts[..1]),
+            ("Nut", &cutouts[1..]),
+            ("beides", &cutouts[..]),
+        ] {
+            let s = with(&s, cutouts);
+            let start = Instant::now();
+            let t = insert_at(&s, walls(&s, &f)[0], f, [0.0, 30.0]).unwrap();
+            let took = start.elapsed().as_secs_f64();
+            println!("{what} {which}: {took:.2} s");
+            let want = volume(&s) - removed(&f, 0.0, [0.0, 30.0], cutouts);
+            assert_volume(&t, want, 2e-5);
+            assert!(took < 10.0, "{what} {which}: {took} s");
+        }
+    }
+}

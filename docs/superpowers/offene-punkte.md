@@ -5254,6 +5254,10 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   Stellen je Freiformkante. Eine Länge genau am Austritt kann knapp abgelehnt werden.
 - **Sehr viele Gewindelinien:** Eine Linie hat höchstens 20 000 Schritte, alle zusammen 100 000.
   Darüber wird sie gröber und zeigt weniger Gänge als das Gewinde hat. Maße und Körper bleiben gleich.
+- **Modelliertes Gewinde an einer Wand mit Aussparung:** Ist die Kante zwischen Querloch oder Nut und der Wand
+  abgerundet, oder ist eine ebene Fläche an der Wand geteilt, kommt ein Fehler mit Grund. Beides geht nach dem
+  Gewinde. Der Kernel rückt die Wand vor dem Schnitt weg; Rundungen wanderten mit, geteilte Flächen
+  verlören ihre Teilung. In Fusion nicht gemessen.
 - **Rechenzeit:** 100 Bohrungen M6 in einer Platte 300×300×10 brauchen im Release unter Windows 4,2 bis
   4,4 s (Zeittest `hundred_threaded_holes_timing`, Grenzwert 8,9 s). Fast alles davon ist das Bohren, die
   Gewindelinien brauchen unter 1 ms. Die Vorschau braucht nach jeder Änderung genauso lange (bei

@@ -49,6 +49,16 @@ pub fn merge_same_faces(solid: &Solid, tol: &Tolerance) -> Option<Solid> {
 /// unberührt. Die zusammengeführte Fläche trägt die Marke ihrer ersten Fläche, die nicht vom
 /// Werkzeug stammt – Bezüge auf den Zielkörper bleiben so auflösbar.
 pub fn merge_same_faces_at(solid: &Solid, tol: &Tolerance, tool: Option<u64>) -> Option<Solid> {
+    merge_same_faces_where(solid, tol, tool, &|_, _| true)
+}
+
+/// Wie [`merge_same_faces_at`], aber nur über Kanten, für deren beide Flächen `may_merge` zustimmt.
+pub(crate) fn merge_same_faces_where(
+    solid: &Solid,
+    tol: &Tolerance,
+    tool: Option<u64>,
+    may_merge: &dyn Fn(Id<Face>, Id<Face>) -> bool,
+) -> Option<Solid> {
     let from_tool = |f: Id<Face>| {
         tool.is_some_and(|o| solid.faces[f].tag.as_ref().is_some_and(|t| t.origin == o))
     };
@@ -70,7 +80,7 @@ pub fn merge_same_faces_at(solid: &Solid, tol: &Tolerance, tool: Option<u64>) ->
         if ha.forward == hb.forward {
             continue;
         }
-        if tool.is_some() && from_tool(fa) == from_tool(fb) {
+        if tool.is_some() && from_tool(fa) == from_tool(fb) || !may_merge(fa, fb) {
             continue;
         }
         let Some(c) = same_carrier(&solid.faces[fa], &solid.faces[fb], tol) else {

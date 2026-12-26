@@ -4,10 +4,13 @@
 //! Achse, bekommt deren Schleife den Umriss des Gewindes. An jedem anderen Ende schließt eine ebene
 //! Fläche die Nut; der Kreis der Wand zerfällt dort in den Bogen der Spitze und den Bogen über der
 //! Nut. Bleibt ein Stück Wand übrig, ist es eine eigene glatte Fläche.
+//!
+//! Wände mit Aussparungen bearbeitet [`insert_trimmed`].
 
-use super::build::{END_ROLE, Skin, add_thread_faces, raised, tag};
+use super::build::{END_ROLE, Skin, add_thread_faces, check_length, raised, tag};
 use super::profile::MIN_SIZE;
 use super::room::Room;
+use super::trimmed::insert_trimmed;
 use super::{ThreadForm, ThreadFormError};
 use crate::geometry::{Curve, Surface, UvRect};
 use crate::ids::Id;
@@ -31,10 +34,17 @@ pub struct ThreadCut {
 /// Ersetzt die Zylinderfläche `wall` durch ein Gewinde. Ihr Radius ist `cut.form.crest`. Spitze und
 /// glatter Rest tragen die Marke der Wand, alle übrigen Flächen behalten ihre.
 ///
-/// Fehler: [`Wall`](ThreadFormError::Wall), wenn die Wand nicht glatt ist (Rand aus zwei vollen
-/// Kreisen quer zur Achse), nicht zu den Maßen passt oder kürzer ist als das Gewinde;
-/// [`Neighbour`](ThreadFormError::Neighbour), wenn die Nut eine andere Fläche träfe. Bei Abbruch
-/// über `cancel` ist es [`Cancelled`](ThreadFormError::Cancelled).
+/// Querlöcher, Längsnuten und Abflachungen schneiden die Gänge durch. Zerlegen sie die Wand in
+/// mehrere Flächen, gehören alle Stücke dazu, die auf demselben Zylinder mit derselben Seite zum
+/// Material liegen und deren Höhen sich mit denen von `wall` überschneiden, auch über weitere Stücke
+/// hinweg. Stücke, die nur übereinander liegen (etwa beiderseits eines Freistichs), sind eigene
+/// Wände. Das untere Ende ist das tiefste aller Stücke.
+///
+/// Fehler: [`Wall`](ThreadFormError::Wall), wenn `wall` kein Zylinder ist, nicht zu den Maßen passt
+/// oder kürzer ist als das Gewinde; [`Neighbour`](ThreadFormError::Neighbour), wenn die Nut abseits
+/// der Aussparungen eine andere Fläche träfe; [`Trim`](ThreadFormError::Trim), wenn sich das Gewinde
+/// nicht auf die Aussparungen zuschneiden lässt. Bei Abbruch über `cancel` ist es
+/// [`Cancelled`](ThreadFormError::Cancelled).
 ///
 /// Ein glatter Rest unter [`MIN_SIZE`] entsteht nicht: Das Gewinde reicht dann bis an das Ende der
 /// Wand.
@@ -49,33 +59,23 @@ pub fn insert_thread(
         return Err(ThreadFormError::Cancelled);
     }
     cut.form.check()?;
-    let smooth = SmoothWall::new(solid, wall, tol).ok_or(ThreadFormError::Wall)?;
+    let Some(smooth) = SmoothWall::new(solid, wall, tol) else {
+        return insert_trimmed(solid, wall, cut, tol, cancel);
+    };
     let fits = (smooth.radius - cut.form.crest).abs() <= tol.linear
         && smooth.inward == cut.form.is_internal();
     let [low, high] = smooth.rims.each_ref().map(|rim| rim.z);
-    // So zählt auch NaN als Fehler.
-    let inside = cut.start >= -tol.linear && cut.end <= high - low + tol.linear;
-    if !fits || !inside {
+    if !fits {
         return Err(ThreadFormError::Wall);
     }
+    let (span, reaches) = cut.on_wall([low, high], tol)?;
     let form = ThreadForm {
         crest: smooth.radius,
         ..cut.form
     };
-    // Eine so schmale Fläche könnte kein späterer Schnitt und kein Import mehr auflösen.
-    let reaches = [cut.start < MIN_SIZE, cut.end > high - low - MIN_SIZE];
-    let span = [
-        if reaches[0] { low } else { low + cut.start },
-        if reaches[1] { high } else { low + cut.end },
-    ];
+    check_length(&form, span)?;
 
-    let mut work = solid.clone();
-    let skin = Skin {
-        crest_tag: smooth.tag.clone(),
-        inward: smooth.inward,
-    };
-    let thread = add_thread_faces(&mut work, &form, &smooth.frame, span, low, &skin)?;
-    let end_planes = [0, 1].map(|i| smooth.rims[i].plane.filter(|_| reaches[i]));
+    let end_planes = smooth.end_planes(reaches);
     Room {
         solid,
         wall,
@@ -88,25 +88,32 @@ pub fn insert_thread(
         cancel,
     }
     .check()?;
-
-    let mut swap = Swap {
-        work,
-        wall: &smooth,
-        tol,
-        added: thread.faces,
-        pieces: HashMap::new(),
-        merged: HashMap::new(),
-    };
-    for (i, outline) in [thread.start, thread.end].into_iter().enumerate() {
-        match end_planes[i] {
-            Some((face, at)) => swap.outline_plane(face, at, &smooth.rims[i], outline),
-            None => swap.close_groove(i, span[i], reaches[i], outline),
-        }
-    }
-    let result = swap.finish(wall);
+    let result = smooth.insert(solid, wall, &form, (span, reaches), low, tol)?;
     match validate_with(&result, tol) {
         Ok(_) => Ok(result),
         Err(e) => Err(ThreadFormError::Trim(e.to_string())),
+    }
+}
+
+impl ThreadCut {
+    /// Höhen des Gewindes an einer Wand von `low` bis `high`, und ob es ihre Enden erreicht.
+    pub(super) fn on_wall(
+        &self,
+        [low, high]: [f64; 2],
+        tol: &Tolerance,
+    ) -> Result<([f64; 2], [bool; 2]), ThreadFormError> {
+        // So zählt auch NaN als Fehler.
+        let inside = self.start >= -tol.linear && self.end <= high - low + tol.linear;
+        if !inside {
+            return Err(ThreadFormError::Wall);
+        }
+        // Eine so schmale Fläche könnte kein späterer Schnitt und kein Import mehr auflösen.
+        let reaches = [self.start < MIN_SIZE, self.end > high - low - MIN_SIZE];
+        let span = [
+            if reaches[0] { low } else { low + self.start },
+            if reaches[1] { high } else { low + self.end },
+        ];
+        Ok((span, reaches))
     }
 }
 
@@ -176,8 +183,8 @@ fn loop_of(face: &Face, at: usize) -> &Loop {
 }
 
 /// Zylinderfläche zwischen zwei vollen Kreisen quer zur Achse.
-struct SmoothWall {
-    frame: Frame,
+pub(super) struct SmoothWall {
+    pub(super) frame: Frame,
     radius: f64,
     /// Lochwand: Die Normale zeigt zur Achse.
     inward: bool,
@@ -187,7 +194,7 @@ struct SmoothWall {
 }
 
 impl SmoothWall {
-    fn new(solid: &Solid, id: Id<Face>, tol: &Tolerance) -> Option<SmoothWall> {
+    pub(super) fn new(solid: &Solid, id: Id<Face>, tol: &Tolerance) -> Option<SmoothWall> {
         let face = solid.faces.get(id)?;
         let Surface::Cylinder { frame, radius } = face.surface else {
             return None;
@@ -223,6 +230,48 @@ impl SmoothWall {
             tag: face.tag.clone(),
             rims,
         })
+    }
+}
+
+impl SmoothWall {
+    /// Ebenen, die an den erreichten Enden den Umriss des Gewindes bekommen.
+    fn end_planes(&self, reaches: [bool; 2]) -> [Option<(Id<Face>, usize)>; 2] {
+        [0, 1].map(|i| self.rims[i].plane.filter(|_| reaches[i]))
+    }
+
+    /// Setzt das Gewinde an die Stelle der Wand `id`. Ob es Platz hat, prüft der Aufrufer, ebenso
+    /// das Ergebnis.
+    pub(super) fn insert(
+        &self,
+        solid: &Solid,
+        id: Id<Face>,
+        form: &ThreadForm,
+        (span, reaches): ([f64; 2], [bool; 2]),
+        anchor: f64,
+        tol: &Tolerance,
+    ) -> Result<Solid, ThreadFormError> {
+        let mut work = solid.clone();
+        let skin = Skin {
+            crest_tag: self.tag.clone(),
+            inward: self.inward,
+        };
+        let thread = add_thread_faces(&mut work, form, &self.frame, span, anchor, &skin)?;
+        let mut swap = Swap {
+            work,
+            wall: self,
+            tol,
+            added: thread.faces,
+            pieces: HashMap::new(),
+            merged: HashMap::new(),
+        };
+        let planes = self.end_planes(reaches);
+        for (i, outline) in [thread.start, thread.end].into_iter().enumerate() {
+            match planes[i] {
+                Some((face, at)) => swap.outline_plane(face, at, &self.rims[i], outline),
+                None => swap.close_groove(i, span[i], reaches[i], outline),
+            }
+        }
+        Ok(swap.finish(id))
     }
 }
 

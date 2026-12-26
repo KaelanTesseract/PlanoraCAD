@@ -307,6 +307,9 @@ sind heute 15 Millionen; eine Längsnut braucht mehr als das Doppelte davon. Das
 **Abweichungen von Fusion:** Eine Flanke besteht aus zwei Flächen je Gang statt aus einer; die Nähte werden
 nicht gezeichnet. Höchstens 200 Gänge je Wand, darüber ein Fehler mit Grund. Der Startwinkel des Gangs kann
 abweichen. Kegelige Gewinde gibt es nicht modelliert, wie in Fusion.
+An Wänden mit Querloch oder Nut gibt es zwei Fehler mit Grund, weil der Kernel die Wand für den Schnitt
+wegrücken muss: Die Kante zwischen Aussparung und Wand ist abgerundet, oder eine ebene Fläche an der Wand ist
+geteilt. Was Fusion dort macht, ist nicht gemessen.
 
 ## 10. Datei
 

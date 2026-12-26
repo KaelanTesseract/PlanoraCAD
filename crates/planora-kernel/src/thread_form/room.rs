@@ -135,6 +135,14 @@ impl Room<'_> {
         Ok(())
     }
 
+    /// Ist die Fläche eine Drehfläche um die Achse, je Ring im Raum mindestens ein Punkt (Radius,
+    /// Höhe). Ob die Fläche ihn auch bedeckt, hängt vom Winkel ab.
+    pub(super) fn coaxial_points(&self, id: Id<Face>) -> Vec<DVec2> {
+        let tube = self.exact_tube(true);
+        let hits = self.coaxial_hits(&self.solid.faces[id].surface, &tube);
+        hits.unwrap_or_default()
+    }
+
     /// Raum ohne einen Streifen `rim_gap` an der Spitze.
     fn tube(&self, rim_gap: f64) -> Tube {
         let crest = self.crest + (self.root - self.crest).signum() * rim_gap;
@@ -408,14 +416,14 @@ impl Steps<'_> {
 }
 
 /// Begrenzte Fläche, erst beim ersten Gebrauch aufbereitet.
-struct LazyFace<'a> {
+pub(super) struct LazyFace<'a> {
     solid: &'a Solid,
     id: Id<Face>,
     geom: OnceCell<(FaceGeom, FaceAccel)>,
 }
 
 impl<'a> LazyFace<'a> {
-    fn new(solid: &'a Solid, id: Id<Face>) -> Self {
+    pub(super) fn new(solid: &'a Solid, id: Id<Face>) -> Self {
         LazyFace {
             solid,
             id,
@@ -424,7 +432,7 @@ impl<'a> LazyFace<'a> {
     }
 
     /// Liegt der Punkt der Trägerfläche in der Fläche oder auf ihrem Rand?
-    fn covers(&self, p: DVec3, tol: &Tolerance) -> bool {
+    pub(super) fn covers(&self, p: DVec3, tol: &Tolerance) -> bool {
         let (g, accel) = self
             .geom
             .get_or_init(|| (face_geom(self.solid, self.id), FaceAccel::new()));
