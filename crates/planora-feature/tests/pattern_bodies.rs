@@ -277,3 +277,48 @@ fn wrong_input_is_refused() {
         assert!(refused, "{text}");
     }
 }
+
+#[test]
+fn only_the_original_leaves_no_own_body() {
+    let mut d = Document::new();
+    let a = add_box(&mut d, "Klotz", 0.0);
+    let id = add(&mut d, step(&[a], along_x(1.0)));
+    assert_eq!(d.body_ends().open(), [a]);
+    edit(&mut d, id, |s| s.layout = along_x(3.0));
+    assert_eq!(d.body_ends().open(), [a, body(id, 0), body(id, 1)]);
+    edit(&mut d, id, |s| s.suppressed = vec![[1, 0], [2, 0]]);
+    assert_eq!(d.body_ends().open(), [a]);
+}
+
+/// Farbe und Platz einer Kopie kommen von ihrem Original, nicht von den anderen Körpern des
+/// Schritts und nicht vom Körper der Achse.
+#[test]
+fn a_copy_descends_from_its_original_only() {
+    let mut d = Document::new();
+    let a = add_box(&mut d, "A", 0.0);
+    let b = add_box(&mut d, "B", 100.0);
+    let id = add(&mut d, step(&[a, b], along_x(3.0)));
+    for (i, from) in [a, a, b, b].into_iter().enumerate() {
+        let copy = body(id, i);
+        assert_eq!(d.body_origin_chain(copy), [from.feature, id], "{i}");
+        assert_eq!(d.body_chain(copy), [from.feature, id], "{i}");
+    }
+    assert_ne!(d.chain_key(body(id, 0)), d.chain_key(body(id, 2)));
+
+    let s = d.body(a).unwrap();
+    let along = s.edges.iter().find(|(_, e)| {
+        let [p, q] = [e.start, e.end].map(|v| s.vertices.get(v).unwrap().point);
+        (q - p).normalize().dot(DVec3::X).abs() > 0.999
+    });
+    let edge = EdgeRef::from_edge(s, along.unwrap().0, &Default::default()).unwrap();
+    edit(&mut d, id, |s| {
+        s.objects = vec![b];
+        let mut first = row(None, 3.0, 20.0);
+        first.axis = Some(AxisRef::Edge(edge));
+        s.layout = rect(first, row(None, 1.0, 0.0));
+    });
+    assert_eq!(status(&d, id), FeatureStatus::Ok);
+    assert_eq!(d.body_origin_chain(body(id, 0)), [b.feature, id]);
+    let whole = d.body_chain(body(id, 0));
+    assert_eq!(whole, [a.feature, b.feature, id], "die Lage braucht A");
+}

@@ -5,4 +5,4 @@ pub mod layout;
 pub mod mirror;
 pub mod step;
 
-pub(crate) use bodies::{copy_names, copy_names_mut};
+pub(crate) use bodies::{copy_names, copy_names_mut, placed_parts};

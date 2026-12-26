@@ -257,6 +257,9 @@ impl PatternForm {
             (PatternType::Rect, LineRef::Axis(a)) => {
                 if let Some(at) = self.axes.iter().position(|b| *b == a) {
                     self.axes.remove(at);
+                    if at == 0 && !self.axes.is_empty() {
+                        self.swap_rows();
+                    }
                 } else {
                     self.axes.truncate(1);
                     self.axes.push(a);
@@ -265,6 +268,19 @@ impl PatternForm {
             (PatternType::Rect, LineRef::Revolved(_)) => {}
         }
         self.error = None;
+    }
+
+    /// Vertauscht die Werte der beiden Richtungen; so behält eine Achse ihre Werte, wenn sie an
+    /// die andere Stelle rückt.
+    fn swap_rows(&mut self) {
+        let n = &mut self.numbers;
+        for pair in [&mut n.counts, &mut n.values] {
+            let keys = [pair[0].key, pair[1].key];
+            pair.swap(0, 1);
+            (pair[0].key, pair[1].key) = (keys[0], keys[1]);
+        }
+        self.ways.swap(0, 1);
+        self.suppressed.iter_mut().for_each(|id| id.swap(0, 1));
     }
 
     fn click(&mut self, state: &AppState, click: PlaneClick) {

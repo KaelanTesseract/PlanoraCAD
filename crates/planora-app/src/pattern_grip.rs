@@ -12,6 +12,7 @@ use crate::plane_grip::{
 use crate::state::AppState;
 use egui::{Align2, FontId, PointerButton, Pos2, Rect, Stroke, StrokeKind, Vec2, vec2};
 use planora_feature::ParamUnit;
+use planora_feature::pattern::layout::MAX_INSTANCES;
 use planora_math::DVec3;
 
 /// Weg des Zeigers für ein Exemplar mehr oder weniger.
@@ -210,7 +211,10 @@ fn step(
         if let Some(d) = g.count_drag {
             let way = q - d.from;
             let more = ((way.x - way.y) / COUNT_PX).round() as i64;
-            let count = (i64::from(d.count) + more).max(1) as u32;
+            // Ein Zug über die Höchstzahl hinaus bleibt an ihr stehen, statt den Griff zu verlieren.
+            let other = g.spec.counts[1 - d.row].map_or(1, |c| c.count.max(1));
+            let most = (MAX_INSTANCES as i64 / i64::from(other)).max(1);
+            let count = (i64::from(d.count) + more).clamp(1, most) as u32;
             let now = g.spec.counts[d.row]?.count;
             return (count != now).then_some(PatternGripMove::Count(d.row, count));
         }

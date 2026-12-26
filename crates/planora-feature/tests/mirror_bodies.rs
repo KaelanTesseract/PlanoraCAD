@@ -3,8 +3,8 @@
 use planora_feature::pattern::mirror::MirrorStep;
 use planora_feature::planes::PlaneBase;
 use planora_feature::*;
-use planora_kernel::validate;
-use planora_math::DVec3;
+use planora_kernel::{Solid, validate};
+use planora_math::{DVec3, Frame, Tolerance};
 
 fn body(feature: FeatureId, index: usize) -> BodyRef {
     BodyRef { feature, index }
@@ -149,4 +149,86 @@ fn a_later_step_follows_the_join() {
     .unwrap();
     assert_eq!(d.feature(m).unwrap().status, FeatureStatus::Ok);
     close(volume(&d, body(m, 0)), 960.0, 1e-6);
+}
+
+#[test]
+fn each_joined_body_keeps_its_own_line() {
+    let mut d = Document::new();
+    let a = add_box(&mut d, "A", 0.0);
+    let b = add_box(&mut d, "B", 40.0);
+    let id = mirror(&mut d, &[a, b], true);
+    // A berührt sein Spiegelbild, B nicht: A, B und die Kopie von B.
+    for (i, from) in [a, b, b].into_iter().enumerate() {
+        let chain = d.body_origin_chain(body(id, i));
+        assert_eq!(chain, [from.feature, id], "{i}");
+    }
+}
+
+/// Die Oberseite von `r` (z nach außen).
+fn top(s: &Solid) -> (FaceRef, Frame) {
+    let up = |f| planora_sketch::plane_of_face(s, f).is_some_and(|p| p.z.dot(DVec3::Z) > 0.999);
+    let face = s.faces.iter().map(|(id, _)| id).find(|f| up(*f)).unwrap();
+    let at = planora_sketch::plane_of_face(s, face).unwrap();
+    (
+        FaceRef::from_face(s, face, &Tolerance::default()).unwrap(),
+        at,
+    )
+}
+
+/// Rundung und Bohrung am Spiegelbild tragen ab wie am Original.
+#[test]
+fn a_mirror_image_can_be_rounded_and_drilled() {
+    let mut d = Document::new();
+    let a = add_box(&mut d, "A", 5.0);
+    let id = mirror(&mut d, &[a], false);
+    let copy = body(id, 0);
+    let s = d.body(copy).unwrap();
+    let (face, frame) = top(s);
+    let (edge, _) = s
+        .edges
+        .iter()
+        .find(|(_, e)| {
+            let [p, q] = [e.start, e.end].map(|v| s.vertices.get(v).unwrap().point);
+            (q - p).normalize().dot(DVec3::Z).abs() > 0.999
+        })
+        .unwrap();
+    let edge = EdgeRef::from_edge(s, edge, &Tolerance::default()).unwrap();
+
+    let middle = DVec3::new(-10.0, 4.0, 6.0) - frame.origin;
+    let (u, v) = (middle.dot(frame.x), middle.dot(frame.y));
+    let mut sketch = planora_sketch::Sketch::new(frame, "Skizze", Tolerance::default());
+    let p = sketch.add_point(u, v).unwrap();
+    let sketch = FeatureKind::Sketch(SketchFeature {
+        sketch,
+        plane: SketchPlane::OnFace(face),
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    });
+    let sk = d.add_feature("Skizze 1", sketch).unwrap();
+    let hole = FeatureKind::Hole(Box::new(HoleFeature {
+        placement: HolePlacement::FromSketch(vec![(sk, p)]),
+        shape: HoleShape::Simple,
+        tap: HoleTap::None,
+        diameter: 2.0,
+        tip_angle: None,
+        extent: HoleExtent::Distance(3.0),
+        flip: false,
+        participants: Participants::Auto,
+    }));
+    let h = d.add_feature("Bohrung 1", hole).unwrap();
+    assert_eq!(d.feature(h).unwrap().status, FeatureStatus::Ok);
+    let bored = 480.0 - std::f64::consts::PI * 3.0;
+    close(volume(&d, body(h, 0)), bored, 0.1);
+
+    let round = FeatureKind::Verrunden {
+        body: body(h, 0),
+        edges: vec![edge],
+        art: BlendArt::Rundung { radius: 1.0 },
+        tangentenkette: true,
+    };
+    let r = d.add_feature("Rundung 1", round).unwrap();
+    assert_eq!(d.feature(r).unwrap().status, FeatureStatus::Ok);
+    let cut = (1.0 - std::f64::consts::FRAC_PI_4) * 6.0;
+    close(volume(&d, body(r, 0)), bored - cut, 0.1);
 }

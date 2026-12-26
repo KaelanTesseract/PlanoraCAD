@@ -4,6 +4,8 @@
 
 use planora_drawing::Drawing;
 use planora_drawing::model::{Balloon, DrawingKind, ViewSpec};
+use planora_feature::pattern::mirror::MirrorStep;
+use planora_feature::pattern::step::PatternStep;
 use planora_feature::{FeatureKind, Parameter, Snapshot, SnapshotFeature};
 use planora_i18n::tr;
 use planora_kernel::boolean::BoolOp;
@@ -501,6 +503,26 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
             // Nur der Name einer Kopie geändert (`Document::rename_body`).
             (FeatureKind::CopyBodies(b), FeatureKind::CopyBodies(a))
                 if b.bodies().eq(a.bodies()) =>
+            {
+                tr!("undo-rename")
+            }
+            (FeatureKind::Pattern(b), FeatureKind::Pattern(a))
+                if b.names != a.names
+                    && **a
+                        == PatternStep {
+                            names: a.names.clone(),
+                            ..(**b).clone()
+                        } =>
+            {
+                tr!("undo-rename")
+            }
+            (FeatureKind::Mirror(b), FeatureKind::Mirror(a))
+                if b.names != a.names
+                    && **a
+                        == MirrorStep {
+                            names: a.names.clone(),
+                            ..(**b).clone()
+                        } =>
             {
                 tr!("undo-rename")
             }

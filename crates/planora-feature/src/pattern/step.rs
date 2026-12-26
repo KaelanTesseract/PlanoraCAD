@@ -177,7 +177,7 @@ impl PatternLayout {
         })
     }
 
-    fn dependencies(&self, out: &mut Vec<FeatureId>) {
+    pub(crate) fn dependencies(&self, out: &mut Vec<FeatureId>) {
         match self {
             PatternLayout::Rect { first, second } => {
                 for a in [&first.axis, &second.axis].into_iter().flatten() {

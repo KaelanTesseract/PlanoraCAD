@@ -74,6 +74,22 @@ pub(crate) fn copy_names(kind: &FeatureKind) -> Option<&CopyNames> {
     }
 }
 
+/// Körper des Schritts und die Schritte, die nur die Lage bestimmen (Achsen, Spiegelebene).
+pub(crate) fn placed_parts(kind: &FeatureKind) -> Option<(&[BodyRef], Vec<FeatureId>)> {
+    let mut place = Vec::new();
+    match kind {
+        FeatureKind::Pattern(p) => {
+            p.layout.dependencies(&mut place);
+            Some((&p.objects, place))
+        }
+        FeatureKind::Mirror(m) => {
+            m.plane.dependencies(&mut place);
+            Some((&m.objects, place))
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn copy_names_mut(kind: &mut FeatureKind) -> Option<&mut CopyNames> {
     match kind {
         FeatureKind::Pattern(p) => Some(&mut p.names),
@@ -116,6 +132,17 @@ impl Document {
                 })
             }
             _ => None,
+        }
+    }
+
+    /// Woraus der Körper `r` eines Schritts „Anordnung“ oder „Spiegeln“ entstanden ist: das
+    /// Original der Kopie, beim Verbinden der ersetzte Körper. Ohne Ergebnis nicht bekannt.
+    pub(crate) fn placed_from(&self, r: BodyRef) -> Option<BodyRef> {
+        let kept = self.feature(r.feature)?.result.as_ref()?.participants.len();
+        if r.index < kept {
+            self.consumed_by(r.feature).get(r.index).copied()
+        } else {
+            self.placed_copy_source(r)
         }
     }
 

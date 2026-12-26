@@ -690,6 +690,8 @@ Die Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrü
 - Anordnen und spiegeln lassen sich bisher nur ganze Körper, noch keine Flächen, Schritte oder Konstruktionselemente.
 - Eine Anordnung entlang eines Pfads gibt es noch nicht.
 - Das Original lässt sich nicht abwählen.
+- Kopien eines Körpers mit Gewinde zeigen die Gewindelinien noch nicht.
+- Eine Anordnung hat höchstens 900 Exemplare je Körper.
 
 ## Netz-Austausch (Export und Import)
 

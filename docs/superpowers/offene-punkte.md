@@ -5524,4 +5524,6 @@ Stand: 2026-12-26. Spec `specs/2026-12-26-tp12-muster-design.md`, Messwerte `spe
 
 ### Lücken gegen Fusion (spätere Etappen)
 - Pfad, Flächen, Schritte, Konstruktionselemente, Berechnungsart, Bohrungen und Gewinde.
+- Gewindelinien an Kopien (`hole_wall.rs`, Etappe mit den Bohrungen).
+- Die Grenze von 900 Exemplaren gilt je Körper; eine Gesamtgrenze für viele Körper zugleich fehlt.
 - Komponenten kommen mit TP 17.

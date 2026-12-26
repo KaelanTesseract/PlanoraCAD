@@ -535,3 +535,64 @@ fn origin_axes_are_offered() {
     let want = LineRef::Axis(AxisRef::Standard(StdAxis::Y));
     assert_eq!(pattern(&mut rig).axes(), [want]);
 }
+
+#[test]
+fn dragging_the_count_stops_at_the_limit() {
+    let (mut rig, _) = open(Action::PatternRect);
+    pattern(&mut rig).set_text(FieldKey::Anzahl1, "9");
+    pattern(&mut rig).set_text(FieldKey::Anzahl2, "100");
+    look(&mut rig);
+    rig.settle();
+    let mut form = pattern(&mut rig).clone();
+    let s = rig.st();
+    let g = s.pattern_grip.as_mut().expect("Griffe");
+    // Die Reihe ist zu lang für die Ansicht: das Schild an eine sichtbare Stelle.
+    g.spec.counts[0].as_mut().unwrap().at = DVec3::new(40.0, 15.0, 10.0);
+    let from = count_point(s, full(), 0).unwrap();
+    grip_input(s, full(), Some(from), held(from, true));
+    let to = from + egui::vec2(200.0, 0.0);
+    let _ = grip_input(s, full(), Some(to), held(to, false));
+    form.take_input(s);
+    form.publish(s);
+    let g = s.pattern_grip.as_ref().expect("der Zug hält");
+    assert!(g.dragging());
+    assert_eq!(g.spec.counts[0].unwrap().count, 9, "900 / 100");
+}
+
+#[test]
+fn deselecting_the_first_axis_keeps_the_values_of_the_second() {
+    let (mut rig, _) = open(Action::PatternRect);
+    let (x, y) = (edge(&mut rig, DVec3::X), edge(&mut rig, DVec3::Y));
+    click(&mut rig, y);
+    let f = pattern(&mut rig);
+    f.set_text(FieldKey::Anzahl2, "2");
+    f.set_text(FieldKey::Abstand2, "70");
+    f.ways[1] = Way::Symmetric;
+    f.toggle_instance([2, 1]);
+    click(&mut rig, x);
+    let p = finish(&mut rig);
+    let PatternLayout::Rect { first, second } = p.layout else {
+        panic!()
+    };
+    assert!(second.axis.is_none());
+    assert_eq!((first.count, first.value), (2.0, 70.0));
+    assert_eq!((first.way, second.way), (Way::Symmetric, Way::One));
+    assert_eq!((second.count, second.value), (3.0, 20.0));
+    assert_eq!(p.suppressed, [[1, 2]]);
+}
+
+#[test]
+fn renaming_a_copy_is_called_renaming() {
+    let (mut rig, _) = open(Action::PatternRect);
+    finish(&mut rig);
+    let (id, _) = last(&mut rig);
+    let copy = BodyRef {
+        feature: id,
+        index: 0,
+    };
+    rig.settle();
+    rig.st().rename_body_ref(copy, "Links").unwrap();
+    rig.settle();
+    let label = rig.tab().history().undo_label().map(str::to_string);
+    assert_eq!(label.as_deref(), Some("Umbenennen"));
+}
