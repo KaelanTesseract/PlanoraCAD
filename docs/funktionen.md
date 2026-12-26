@@ -190,6 +190,8 @@ Die Werkzeuge stehen unter der Leiste links und unter „Bearbeiten → Ändern�
 
 *Runde Anordnung:* Kurven wählen, die Mitte anklicken (Fang, Raster und Strg wie beim Zeichnen), dann Anzahl und Winkel. „Voll“ verteilt die Kopien über den ganzen Kreis, „Winkel“ über den eingestellten Winkel, „Symmetrisch“ zu beiden Seiten der Vorlage. Am Ende des Bogens sitzt ein Griff für den Winkel.
 
+*Anordnung auf Pfad:* Kurven wählen, dann den Pfad anklicken. Glatt anschließende Kurven kommen gleich mit. Danach stellst du Anzahl, Abstand und Startpunkt ein und wählst, ob sich die Kopien mit dem Pfad drehen. Mit „Pfad wählen“ nimmst du weitere Kurven dazu oder heraus. Der Pfad muss in derselben Skizze liegen und darf nicht zur Vorlage gehören.
+
 *Muster bleiben änderbar:* Ein Doppelklick auf eine Kopie oder die Vorlage öffnet das Muster wieder; Anzahl und Abstand lassen sich auch in der Liste der Maße oder mit Formeln und Parametern ändern. Ändert man die Vorlage, folgen die Kopien. Maße und Abhängigkeiten, die an Kopien hängen, bleiben bestehen. Ein Maß nur zwischen Kopien zeigt den Wert bloß an, denn Kopien folgen immer der Vorlage; eine andere Abhängigkeit nur an Kopien (etwa „waagerecht“) lehnt das Programm mit einer Meldung ab. Wird die Anzahl kleiner, entfallen die Abhängigkeiten der weggefallenen Kopien, und die Statuszeile nennt die Zahl. Löscht man eine Kopie, wird sie nur abgewählt, das Muster bleibt. Wird die Vorlage gelöscht oder gestutzt, löst sich das Muster auf; die Kopien bleiben als normale Linien liegen, auch das meldet die Statuszeile. Ein Muster hat höchstens 900 Plätze, die Vorlage mitgezählt (also höchstens 899 Kopien), und alle Kopien zusammen höchstens 3600 Kurven (Linien, Bögen, Kreise und so weiter); darüber lehnt das Programm es mit einer Meldung ab. Eine Abhängigkeit oder ein Bogen zwischen der Vorlage und einer eigenen Kopie wird abgelehnt, weil das im Kreis liefe.
 
 *Skizzenbemaßung* (Taste D, Menü „Erzeugen“): Du klickst zwei Dinge an (oder eines) und dann an die Stelle, wo das Maß stehen soll; das Programm sucht sich das passende Maß. Bei zwei Punkten hängt es von der Zeigerlage ab, ob es das direkte, das waagerechte oder das senkrechte Maß wird; eine einzelne Linie macht es genauso. Ein Kreis gibt den Durchmesser, ein Bogen den Radius, eine Ellipse die Halbachse, die dem Zeiger näher liegt. Der Winkel zwischen zwei Linien liegt immer zwischen 0° und 180°; den Gegenwinkel wählt das Programm nicht über den Zeiger (anders als Fusion). Das Feld zeigt den gemessenen Wert; Enter legt das Maß mit diesem oder dem getippten Wert an. Ein Klick in die Zeichnung legt es ebenfalls an. Bemaßt du etwas gegen eine Mittellinie, entsteht ein Durchmessermaß (der doppelte Abstand, mit Ø). Mit Tab oder dem Knopf „Ø/R“ wechselst du zwischen Durchmesser und Radius; eine getippte Zahl bleibt dabei stehen. Ein Maß, das schon aus anderen folgt, wird nur anzeigend. Ein Doppelklick auf den Maßtext in der Zeichnung öffnet sein Feld, wie ein Doppelklick in der Liste.
@@ -670,25 +672,32 @@ Alle vier Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unt
 
 ## Anordnen und Spiegeln
 
-Mit diesen Befehlen machst du aus einem Körper viele, wie in Fusion. Du findest sie im Menü „Erzeugen“ und in der Befehlsbox (S). Eine Taste kannst du ihnen in den Einstellungen geben. Solange ein Fenster offen ist, zeigt die Ansicht das Ergebnis.
+Mit diesen Befehlen machst du aus einem Körper viele, wie in Fusion. Auch Ebenen, Achsen und Punkte lassen sich so vervielfältigen. Du findest sie im Menü „Erzeugen“ und in der Befehlsbox (S). Eine Taste kannst du ihnen in den Einstellungen geben. Solange ein Fenster offen ist, zeigt die Ansicht das Ergebnis.
 
 **Rechteckige Anordnung** legt Kopien in einer oder zwei Richtungen an. Wähle unter „Objekte“ die Körper und unter „Achsen“ eine gerade Kante, eine Skizzenlinie oder eine Achse. Ohne zweite Achse steht Richtung 2 senkrecht auf Richtung 1 und liegt waagerecht. Die Anzahl zählt das Original mit.
 
 - **Verteilung:** Bei „Abstand“ gilt der Wert von Exemplar zu Exemplar, bei „Ausdehnung“ für die ganze Reihe.
 - **Richtung:** „Eine Richtung“ oder „Symmetrisch“ zu beiden Seiten des Originals. Ein negativer Abstand dreht die Richtung um.
 
-**Runde Anordnung** verteilt Kopien um eine Achse. Als Achse gehen auch Kreiskanten und runde Flächen. „Voll“ nimmt den ganzen Kreis, „Winkel“ den eingestellten Winkel, „Symmetrisch“ den Winkel zu beiden Seiten des Originals. Unter „Typ“ wechselst du zwischen beiden Anordnungen.
+**Runde Anordnung** verteilt Kopien um eine Achse. Als Achse gehen auch Kreiskanten und runde Flächen. „Voll“ nimmt den ganzen Kreis, „Winkel“ den eingestellten Winkel, „Symmetrisch“ den Winkel zu beiden Seiten des Originals. Unter „Typ“ wechselst du zwischen den Anordnungen.
+
+**Anordnung auf Pfad** reiht Kopien entlang eines Wegs auf. Als „Pfad“ wählst du Kanten oder Skizzenkurven, die zusammenhängen. Ein Klick nimmt glatt anschließende Kurven gleich mit, ein weiterer Klick nimmt eine Kurve heraus. Die Reihe beginnt an dem Ende, das dem Original näher liegt; „Umkehren“ dreht sie um. Am Ende eines offenen Pfads geht es geradeaus weiter, auf einem geschlossenen Pfad im Kreis.
+
+- **Startpunkt:** ein Wert von 0 bis 1. Er sagt, an welcher Stelle des Pfads das Original sitzt. Von dort aus folgen die Kopien dem Pfad. Auf einer geraden Strecke ändert er nichts.
+- **Ausrichtung:** Bei „Pfadrichtung“ drehen sich die Kopien mit dem Pfad, bei „Identisch“ bleiben sie so gedreht wie das Original.
 
 In der Ansicht ziehst du am Pfeil den Abstand oder Winkel und am Schild die Anzahl. An jeder Kopie sitzt ein Kästchen: Ohne Haken entfällt sie. Mit „Unterdrückung“ schaltest du die Kästchen ab, dann entstehen alle Kopien.
 
 **Spiegeln** legt von jedem Körper ein Spiegelbild an. Als „Spiegelebene“ dient eine ebene Fläche, eine Grundebene oder eine Konstruktionsebene. „Neuer Körper“ lässt das Spiegelbild für sich stehen, „Verbinden“ vereinigt es mit dem Original. Berühren sich die beiden nicht, bleiben es zwei Körper, und der Schritt zeigt einen Hinweis.
 
+**Ebenen, Achsen und Punkte:** Stell „Objekttyp“ auf „Konstruktion“ und wähle ein Objekt, auch aus dem Ursprung. Danach wartet das Fenster gleich auf die Richtung, den Pfad oder die Spiegelebene. Je Schritt geht genau eines. Die Kopien stehen im Browser unter „Konstruktion“ und heißen zum Beispiel „Ebene 2“. Du kannst sie umbenennen, ausblenden und darauf zeichnen. Einzelne Kopien entfernst du über ihr Kästchen im Fenster.
+
 Die Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Änderst du das Original vorher, folgen die Kopien. Anzahl, Abstand und Winkel nehmen auch Formeln und Parameter. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 52, alle anderen bleiben im bisherigen Format.
 
 **Grenzen**
 
-- Anordnen und spiegeln lassen sich bisher nur ganze Körper, noch keine Flächen, Schritte oder Konstruktionselemente.
-- Eine Anordnung entlang eines Pfads gibt es noch nicht.
+- Anordnen und spiegeln lassen sich bisher nur ganze Körper, Ebenen, Achsen und Punkte, noch keine Flächen oder Schritte.
+- Eine Konstruktionsachse geht wie in Fusion nicht als Pfad.
 - Das Original lässt sich nicht abwählen.
 - Kopien eines Körpers mit Gewinde zeigen die Gewindelinien noch nicht.
 - Eine Anordnung hat höchstens 900 Exemplare je Körper.
@@ -1339,7 +1348,6 @@ Alles, was du baust, steht als Liste von Schritten im Dokument: Quader, Skizze, 
 
 **Was (noch) nicht geht**
 - Keine benannten Maße oder Gleichungen.
-- Keine Muster- oder Spiegel-Schritte.
 - Die Ebene einer Skizze lässt sich mit „Skizzenebene neu festlegen“ ändern (nicht auf Features nach der Skizze).
 - Ein Körper lässt sich nicht nachträglich vor eine Skizze setzen, die ihn braucht.
 - Verschiebst du einen Körper im Eigenschaftenfenster, kommt ein neuer Schritt ans Ende; Skizzen und Extrusionen davor ziehen nicht mit. Änderst du dagegen die Maße des Quaders selbst, folgen sie.
