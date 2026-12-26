@@ -42,6 +42,8 @@ mod boolean_curved;
 mod boolean_planar;
 #[path = "boolean_properties.rs"]
 mod boolean_properties;
+#[path = "coarse_outline.rs"]
+mod coarse_outline;
 #[path = "general_position.rs"]
 mod general_position;
 #[path = "inside.rs"]

@@ -1,5 +1,6 @@
 use crate::discretize::Discretizer;
 use crate::mesh::{EdgeLine, FaceRange, Mesh, TessellationOptions};
+use crate::separate::Separator;
 use planora_i18n::tr;
 use planora_kernel::{Edge, Face, Id, Loop, Solid, Surface, UvRect};
 use planora_math::{DVec2, DVec3, Frame, TAU};
@@ -49,16 +50,29 @@ pub fn tessellate(solid: &Solid, options: &TessellationOptions) -> Result<Mesh, 
 
 /// Wie [`tessellate`], mit vorgegebener Teilung (etwa [`Discretizer::for_solids`], damit mehrere
 /// Körper vergleichbar vernetzt werden).
+///
+/// Schneiden sich bei dieser Teilung Kantenzüge, die sich als Kurven nicht schneiden, und scheitert
+/// daran eine Fläche, bekommen die beteiligten Kanten dort mehr Punkte (`separate`).
 pub fn tessellate_with(solid: &Solid, disc: &Discretizer) -> Result<Mesh, MeshError> {
-    let polylines: Vec<Vec<DVec3>> = (0..solid.edges.len())
+    let mut polylines: Vec<Vec<DVec3>> = (0..solid.edges.len())
         .map(|i| disc.edge_polyline(solid, Id::from_index(i)))
         .collect();
+    let mut mesh = separating(
+        solid,
+        || solid.faces.iter().map(|(fid, _)| fid),
+        &mut polylines,
+        |polylines| {
+            let mut mesh = Mesh::default();
+            for (fid, face) in solid.faces.iter() {
+                mesh_face(solid, fid, face, disc, polylines, &mut mesh)?;
+            }
+            Ok(mesh)
+        },
+    )?;
 
-    let mut mesh = Mesh::default();
     // Angrenzende Flächen je Kante (Index = Kantenindex), aus den Schleifen der Flächen.
     let mut adjacent: Vec<Vec<Id<Face>>> = vec![Vec::new(); solid.edges.len()];
     for (fid, face) in solid.faces.iter() {
-        mesh_face(solid, fid, face, disc, &polylines, &mut mesh)?;
         for he in std::iter::once(&face.outer)
             .chain(face.inner.iter())
             .flat_map(|lp| lp.half_edges.iter())
@@ -82,8 +96,38 @@ pub fn tessellate_with(solid: &Solid, disc: &Discretizer) -> Result<Mesh, MeshEr
     Ok(mesh)
 }
 
+/// Höchstzahl der Anläufe mit getrennten Kantenzügen: Punkte für eine Fläche können bei einer schon
+/// geprüften Nachbarfläche einen neuen Schnitt ergeben.
+const MAX_SEPARATED_TRIES: usize = 3;
+
+/// Vernetzt mit `run`; scheitert die Triangulierung, noch einmal mit getrennten Kantenzügen der Flächen
+/// `faces`. Hilft das nicht, gilt der Fehler des ersten Anlaufs.
+fn separating<I: Iterator<Item = Id<Face>>>(
+    solid: &Solid,
+    faces: impl Fn() -> I,
+    polylines: &mut [Vec<DVec3>],
+    run: impl Fn(&[Vec<DVec3>]) -> Result<Mesh, MeshError>,
+) -> Result<Mesh, MeshError> {
+    let first = match run(polylines) {
+        Err(e @ MeshError::Triangulation(_)) => e,
+        done => return done,
+    };
+    let mut separator = Separator::new(solid);
+    for _ in 0..MAX_SEPARATED_TRIES {
+        if !separator.separate(faces(), polylines) {
+            break;
+        }
+        if let Ok(mesh) = run(polylines) {
+            return Ok(mesh);
+        }
+    }
+    Err(first)
+}
+
 /// Netz nur der Fläche `face`: genau ein [`FaceRange`]; die Dreiecke sind bitgleich mit dem
-/// Abschnitt dieser Fläche in [`tessellate_with`] mit derselben Teilung. `edge_lines` enthält nur
+/// Abschnitt dieser Fläche in [`tessellate_with`] mit derselben Teilung (außer im ganzen Körper
+/// scheiterte eine Fläche an sich schneidenden Kantenzügen: Dann haben dort auch Nachbarn mehr
+/// Punkte, hier nur die Fläche, die selbst scheitert). `edge_lines` enthält nur
 /// die Kanten dieser Fläche (in der Reihenfolge ihres ersten Auftretens; Zugriff über
 /// [`EdgeLine::edge`], nicht über den Index).
 pub fn tessellate_face(
@@ -104,8 +148,16 @@ pub fn tessellate_face(
             polylines[he.edge.index()] = disc.edge_polyline(solid, he.edge);
         }
     }
-    let mut mesh = Mesh::default();
-    mesh_face(solid, face, f, disc, &polylines, &mut mesh)?;
+    let mut mesh = separating(
+        solid,
+        || std::iter::once(face),
+        &mut polylines,
+        |polylines| {
+            let mut mesh = Mesh::default();
+            mesh_face(solid, face, f, disc, polylines, &mut mesh)?;
+            Ok(mesh)
+        },
+    )?;
     mesh.edge_lines = own
         .into_iter()
         .map(|edge| EdgeLine {
@@ -279,16 +331,22 @@ fn tessellate_planar(
         let local = frame.to_local(*p);
         mesh.uvs.push(DVec2::new(local.x, local.y));
     }
+    let area2 = |t: &[usize; 3]| {
+        let [a, b, c] = *t;
+        (flat[2 * b] - flat[2 * a]) * (flat[2 * c + 1] - flat[2 * a + 1])
+            - (flat[2 * c] - flat[2 * a]) * (flat[2 * b + 1] - flat[2 * a + 1])
+    };
+    // Beide Verfahren liefern alle Dreiecke mit demselben Drehsinn; er folgt aus der Summe der Flächen.
+    // Je Dreieck bestimmt entschiede bei drei Punkten auf einer Geraden die Rundung, das Dreieck läge
+    // verkehrt herum und das Netz wäre offen.
+    let triangles = triangles.as_chunks::<3>().0;
+    let clockwise = triangles.iter().map(area2).sum::<f64>() < 0.0;
+    // Gegen den Uhrzeigersinn in der Ebene = Normale +z des Frames.
+    let swap = clockwise == face.same_sense;
     // Durch `ensure_room` passen `base + a` usw. sicher in `u32`.
-    for t in triangles.as_chunks::<3>().0 {
+    for t in triangles {
         let (a, mut b, mut c) = (t[0], t[1], t[2]);
-        let area2 = (flat[2 * b] - flat[2 * a]) * (flat[2 * c + 1] - flat[2 * a + 1])
-            - (flat[2 * c] - flat[2 * a]) * (flat[2 * b + 1] - flat[2 * a + 1]);
-        // Gegen den Uhrzeigersinn in der Ebene = Normale +z des Frames.
-        if area2 < 0.0 {
-            std::mem::swap(&mut b, &mut c);
-        }
-        if !face.same_sense {
+        if swap {
             std::mem::swap(&mut b, &mut c);
         }
         mesh.indices

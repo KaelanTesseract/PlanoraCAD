@@ -129,7 +129,7 @@ impl Axis {
 
 /// Abbildung `(u, v)` → gestreckter Raum der Triangulierung (je Richtung eine [`Axis`]).
 #[derive(Clone, Debug)]
-struct UvMap {
+pub(crate) struct UvMap {
     u: Axis,
     v: Axis,
 }
@@ -158,7 +158,7 @@ impl UvMap {
     }
 
     /// Mittlerer Maßstab je Richtung.
-    fn mean(&self) -> DVec2 {
+    pub(crate) fn mean(&self) -> DVec2 {
         DVec2::new(self.u.mean(), self.v.mean())
     }
 }
@@ -228,7 +228,7 @@ fn span_axis(
 /// Abbildung in den gestreckten Raum: analytische Flächen und gleichmäßige Freiformflächen linear
 /// mit [`uv_scale`]; Freiformflächen mit stark schwankender Ableitungslänge zwischen den
 /// Knotenabschnitten stückweise ([`span_axis`]).
-fn uv_map(surface: &Surface, polys: &[Vec<DVec2>]) -> UvMap {
+pub(crate) fn uv_map(surface: &Surface, polys: &[Vec<DVec2>]) -> UvMap {
     let lin = UvMap::linear(uv_scale(surface, polys));
     let Surface::Nurbs(d) = surface else {
         return lin;
