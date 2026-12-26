@@ -185,19 +185,18 @@ fn deleting_the_steps_restores_the_old_format() {
     assert!(required_format(&d.snapshot()) < 51);
 }
 
-/// Eine ältere Nummer mit diesem Schritt ist eine kaputte Datei, 49 kennt dieser Stand nicht.
+/// Eine ältere Nummer mit diesem Schritt ist eine kaputte Datei, eine höhere zu neu.
 #[test]
 fn other_numbers_are_refused() {
     let (d, _) = with_steps();
     let mut v = value(&encode_version(&d.snapshot()).unwrap());
-    for format in [49, 52] {
+    v["format"] = 52.into();
+    let got = decode_version(&v.to_string(), "x");
+    assert!(matches!(got, Err(ProjectError::TooNew { found: 52, .. })));
+    for format in [49, 50] {
         v["format"] = format.into();
-        let got = decode_version(&v.to_string(), "x");
-        let new = matches!(got, Err(ProjectError::TooNew { found, .. }) if found == format);
-        assert!(new, "Format {format}");
+        assert!(corrupt(&v).contains("51"), "Format {format}");
     }
-    v["format"] = 50.into();
-    assert!(corrupt(&v).contains("51"));
 }
 
 fn corrupt(v: &serde_json::Value) -> String {
