@@ -5382,7 +5382,7 @@ In Fusion nicht gemessen, eigene Festlegungen; Prüfpunkte Handtest:
 
 ### Zusammen mit der Schale (Merge mit TP 13, 2026-12-24)
 - **Schale, „Fläche versetzen“ und „Fläche ersetzen“ an elliptischen Flächen** lehnt das Programm mit dem Namen der Fläche ab, auch wenn nur ein Nachbar am Körper elliptisch ist: Die versetzte Fläche ist keine elliptische mehr, gleichmäßig dick ginge es nur genähert (wie bei Freiformflächen).
-- **Dateiformat:** Schale 44, versetzte und ersetzte Flächen 45, die Bohrung 46, die Schritte aus TP 9 47, Teilen und Kombinieren 48, „Gewinde“ und eigene Gewinde 49. Es gilt die höchste Nummer, die das Dokument braucht.
+- **Dateiformat:** Schale 44, versetzte und ersetzte Flächen 45, die Bohrung 46, die Schritte aus TP 9 47, Teilen und Kombinieren 48, „Gewinde“ und eigene Gewinde 49, „Flächen verschieben“ 50. Es gilt die höchste Nummer, die das Dokument braucht.
 - **Kette eines Körpers:** Eine Schale mit mehreren Körpern zählt je Körper, wie „Verschieben“. Bei einem abgetrennten Stück steht nicht fest, von welchem Körper es stammt; „In Zeitachse suchen“ wählt dann die Schritte aller Körper der Schale.
 - **Menü „Bearbeiten“ in niedrigen Fenstern:** Bei etwa 600 Punkten Höhe passen nicht alle Einträge ins Bild; das Menü rollt dann mit dem Mausrad und folgt den Pfeiltasten.
 - **„Automatisch“ nach „Maßstab“:** Die Zahl der Extrusion oder Rundung passt nicht mehr zum Weg der Fläche; „Drücken/Ziehen“ legt deshalb einen neuen Versatz an. An verschobenen und ausgerichteten Körpern ändert es weiter den Ursprung (Ausnahme: nächster Punkt), an einer Kopie entsteht ein neuer Versatz. In Fusion nicht gemessen.
@@ -5403,11 +5403,30 @@ Bekannte Grenzen, älter als TP 9 (dieselben Körper scheitern ohne die neuen Sc
 
 ## TP 9 zusammen mit TP 11 – Bohrung an bewegten, kopierten und skalierten Körpern (2026-12-25)
 
-- **Kosmetische Gewinde gehen mit dem Körper (eigene Entscheidung):** Verschieben, Ausrichten und Maßstab bilden die Linie genauso ab wie den Körper; bei „Nicht einheitlich“ wird sie also oval und ihre Steigung gestreckt. Eine Kopie hat ihr eigenes Gewinde, ein entfernter Körper keines. Das gilt genauso für den Schritt „Gewinde“, auch bei Teillängen. Bezeichnung und Maße in den Schritten „Bohrung“ und „Gewinde“ bleiben unverändert: Ein auf das Doppelte skaliertes M10 heißt dort weiter M10. Ändert ein späterer Schritt die Fläche selbst (etwa „Fläche versetzen“), entfällt die Linie dort. Auch die Vorschau der drei Fenster nimmt die Linie mit. Der kleine Abstand der Linie zur Wand (0,02 mm) bleibt beim Skalieren gleich. In Fusion nicht gemessen.
+- **Kosmetische Gewinde gehen mit dem Körper (eigene Entscheidung):** Verschieben, Ausrichten und Maßstab bilden die Linie genauso ab wie den Körper; bei „Nicht einheitlich“ wird sie also oval und ihre Steigung gestreckt. Eine Kopie hat ihr eigenes Gewinde, ein entfernter Körper keines. Das gilt genauso für den Schritt „Gewinde“, auch bei Teillängen. Bezeichnung und Maße in den Schritten „Bohrung“ und „Gewinde“ bleiben unverändert: Ein auf das Doppelte skaliertes M10 heißt dort weiter M10. Ändert ein späterer Schritt die Fläche selbst (etwa „Fläche versetzen“), entfällt die Linie dort. Nach „Flächen verschieben“ geht die Linie des Schritts „Gewinde“ mit einer seitlich verschobenen Wand mit, die einer Gewindebohrung entfällt; gekippt entfallen beide. Wandert nur ein Nachbar wie der Deckel, bleibt die Linie, soweit ihre Wand noch steht. Auch die Vorschau der drei Fenster nimmt die Linie mit. Der kleine Abstand der Linie zur Wand (0,02 mm) bleibt beim Skalieren gleich. In Fusion nicht gemessen.
 - **Drücken/Ziehen an einem ausgerichteten Körper (Bezüge, die nur halb mitwandern):** Hängt die Bewegung an der gezogenen Fläche, ändert Q nicht die Zahl der Extrusion, sondern legt einen neuen Versatz an, damit die Fläche unter der Hand wandert. Erkannt werden Bezüge direkt am Körper (Fläche, Kante, Ende einer Kante, Fangpunkt darauf). Nicht erkannt werden die Mitte einer Kante, die auf der gezogenen Fläche endet (sie wandert nur um die Hälfte mit), und ein Punkt, eine Achse oder ein Benutzerkoordinatensystem, die als eigener Schritt an der Fläche hängen. Dann ändert Q die Zahl der Extrusion, und der Körper verschiebt sich dabei mit seinem Bezug. Das Ergebnis ist gültig und mit Strg+Z zurückzunehmen.
 - **„Bis“ an einer ovalen Fläche:** Geht nicht; die Meldung nennt die Fläche. In einen ovalen Körper bohren geht, auch durch die ovale Seite hinaus („Alle“). Fusion-Verhalten nicht gemessen.
 - **Reihenfolge in der Zeitleiste:** Die Bohrung liest auch die Körper ihrer Platzierung, ihrer Bezugskanten und ihres Ziels. Ein Schritt, der einen davon verbraucht, lässt sich nicht davor ziehen (wie bei „Fläche ersetzen“).
 - **Drücken/Ziehen an der Wand einer Bohrung:** legt wie bisher einen neuen Versatz an und ändert nicht den Durchmesser der Bohrung (Stand aus TP 11, hier nicht geändert).
+
+## TP 13 – Flächen verschieben (Zweig `feature/tp13-flaechen-verschieben`)
+
+Stand: 2026-12-25. Plan: `plans/2026-12-25-tp13-flaechen-verschieben.md`, Messwerte: `specs/2026-12-25-tp13-flaechen-verschieben-messung.md`.
+
+### Bewusst anders als Fusion (mit dem Plan freigegeben)
+- **A1:** Ein Schritt bewegt entweder Körper oder Flächen. Fusions Schnittstelle nimmt gemischt nur den Körper und lässt die Fläche still weg.
+- **A2:** Beim Bearbeiten steht „Objekt verschieben“ fest; sonst verlören spätere Schritte ihre Bezüge.
+- **A3:** Ovale Flächen und Freiformflächen lassen sich nicht verschieben, wie bei „Fläche versetzen“; es kommt eine Meldung.
+
+### In Fusion nicht geprüft (nur im Fenster zu sehen)
+- „Kopie erstellen“ fehlt bei „Flächen“.
+- Das Fenster öffnet immer mit „Körper“, auch wenn vorher eine Fläche gewählt war.
+- Beim Wechsel von „Objekt verschieben“ beginnen Auswahl und Bewegung neu.
+
+### Hinweise
+- **Dateiformat 50:** 49 gehört den Gewinden aus TP 11 Etappe 2. Enthält ein Dokument beides, gilt 50.
+- **Drücken/Ziehen nach „Flächen verschieben“:** Wurde nur eine Rundung verschoben und der Deckel wanderte mit, ändert Q am Deckel weiter die Höhe der Extrusion. Nur wenn die Bewegung einen Punkt am Deckel selbst als Bezug hat, wäre ein neuer Versatz richtig; das erkennt das Programm nicht.
+- **Klicks bei offener Vorschau** treffen den Körper dort, wo er vor dem Schritt war, wie bei „Fläche versetzen“. Das gilt auch für „Drehpunkt festlegen“.
 
 ## TP 13 Etappe 2 – Flächen versetzen, ersetzen, Drücken/Ziehen (Zweig `feature/tp13-direkt`)
 
@@ -5420,7 +5439,7 @@ Stand: 2026-12-24. Plan: `plans/2026-12-24-tp13-etappe2-flaechen.md`, Messwerte:
 - Kegeldeckel genau bis zur Spitze (N16 +10): Kegel mit Spitze; Fusion meldet einen Fehler, baut die Form bei +12 aber selbst.
 
 ### Lücken gegen Fusion
-- **„Flächen verschieben“:** Der Kernel kann es, Schritt und Fenstereintrag fehlen. Die gemeinsame Bewegung (`Motion`) ist mit TP 9 da; Schritt und Eintrag im Fenster „Verschieben/Kopieren“ sind noch zu bauen.
+- **„Flächen verschieben“:** erledigt am 25.12.2026, siehe den Abschnitt „TP 13 – Flächen verschieben“ darüber.
 - **Freiform** irgendwo am Körper wird abgelehnt, wie bei der Schale.
 - **Rundung oder Fase um eine gekippte Bohrung:** Meldung; die Fläche wäre weder Torus noch Kegel.
 - **Fenster „Drücken/Ziehen“ ohne Auswahl:** Ein Klick in eine Profilfläche wählt das Profil (seit dem Handtest vom 24.12.2026). Über einer Körperfläche gilt das nur für Profile, die auf ihr liegen und noch keinen Schritt haben, weil fertige Skizzen hier sichtbar bleiben (Fusion blendet sie aus). Das Profil unter dem Zeiger wird noch nicht hervorgehoben.

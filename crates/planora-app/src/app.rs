@@ -4313,7 +4313,7 @@ pub fn clear_profile_pick_without_dialog(tab: &mut crate::workspace::DocTab) {
             || d.hole_form().is_some()
             || d.shell_form().is_some()
             || d.edits_faces()
-    });
+    }) || tab.state.moving_faces();
     if !extruding {
         crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
     }

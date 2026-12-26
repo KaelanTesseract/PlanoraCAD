@@ -56,6 +56,7 @@ fn bodies_by_place(kind: &FeatureKind) -> Option<Vec<BodyRef>> {
         FeatureKind::CopyBodies(c) => Some(c.bodies().collect()),
         FeatureKind::Shell(_)
         | FeatureKind::OffsetFaces(_)
+        | FeatureKind::MoveFaces(_)
         | FeatureKind::ReplaceFaces(_)
         | FeatureKind::Thread(_)
         | FeatureKind::SplitBody(_)
@@ -337,6 +338,7 @@ impl Document {
                 // steht nicht fest, von welchem Körper es stammt: Dann zählen alle.
                 kind @ (FeatureKind::Shell(_)
                 | FeatureKind::OffsetFaces(_)
+                | FeatureKind::MoveFaces(_)
                 | FeatureKind::ReplaceFaces(_)
                 | FeatureKind::Thread(_)
                 | FeatureKind::SplitBody(_)
@@ -347,6 +349,10 @@ impl Document {
                         .any(|b| b.feature == f.id && b.index >= kind.consumed_bodies().len()) =>
                 {
                     let used = kind.consumed_bodies();
+                    // Kanten und Punkte der Bewegung können an anderen Körpern liegen.
+                    if let FeatureKind::MoveFaces(s) = kind {
+                        whole.extend(self.placement_steps(kind, s.motion.dependencies(), &used));
+                    }
                     // Das Ziel bestimmt die Form mit, auch wenn es an einem anderen Körper liegt.
                     if let FeatureKind::ReplaceFaces(s) = kind {
                         whole.extend(self.placement_steps(kind, s.target_dependencies(), &used));

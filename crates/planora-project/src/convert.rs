@@ -76,7 +76,9 @@ use planora_feature::{
     SpunSpec, TextFormulas, TimelineGroup, TimelineGroupId, TimelineGroups, UserPose, UserSet,
     ZebraDef, ZebraDirection, ZebraView, check_compound_recipe, check_props,
 };
-use planora_feature::{FacePick, MAX_FACE_PICKS, OffsetFacesSpec, ReplaceFacesSpec, ReplaceWith};
+use planora_feature::{
+    FacePick, MAX_FACE_PICKS, MoveFacesSpec, OffsetFacesSpec, ReplaceFacesSpec, ReplaceWith,
+};
 use planora_feature::{
     HoleEdge, HoleExtent, HoleFeature, HolePlacement, HolePoint, HoleShape, HoleTap, HoleTarget,
     ThreadEnd, ThreadFeature, ThreadPart, ThreadRange, ThreadSpec,
@@ -103,7 +105,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 49;
+pub const FORMAT_VERSION: u32 = 50;
+
+/// Stammt eine Datei mit dieser Formatnummer aus einem neueren Programm?
+pub(crate) fn is_too_new(format: u32) -> bool {
+    format > FORMAT_VERSION
+}
+
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -114,7 +122,8 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 49
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 50
+/// mit verschobenen Flächen ([`needs_format_50`], TP 13), 49
 /// mit dem Schritt „Gewinde“ oder einem eigenen Gewinde ([`needs_format_49`], TP 11 Etappe 2), 48
 /// mit Kombinieren oder einem Teilen-Schritt ([`needs_format_48`], TP 13 Etappe 3), 47
 /// mit einem Schritt, der Körper bewegt, skaliert, kopiert oder entfernt ([`needs_format_47`],
@@ -191,7 +200,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_49(s) {
+    if needs_format_50(s) {
+        50
+    } else if needs_format_49(s) {
         49
     } else if needs_format_48(s) {
         48
@@ -308,6 +319,14 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         1
     }
 }
+/// Braucht der Stand Format 50? Mindestens ein Schritt „Flächen verschieben“ (TP 13), auch
+/// unterdrückt. [`decode_version`] prüft damit auch gelesene Dateien.
+pub fn needs_format_50(s: &Snapshot) -> bool {
+    s.features
+        .iter()
+        .any(|f| matches!(f.kind, FeatureKind::MoveFaces(_)))
+}
+
 /// Braucht der Stand Format 49? Mindestens ein Schritt „Gewinde“ oder eine Bohrung mit eigenem
 /// Gewinde, auch unterdrückt.
 pub fn needs_format_49(s: &Snapshot) -> bool {
@@ -2098,7 +2117,8 @@ fn snaps_of(kind: &FeatureKind) -> Vec<&SnapRef> {
     }
     match kind {
         FeatureKind::Ucs(u) => vec![&u.snap],
-        FeatureKind::MoveBodies(m) => match &m.motion {
+        FeatureKind::MoveBodies(BodyMove { motion, .. })
+        | FeatureKind::MoveFaces(MoveFacesSpec { motion, .. }) => match motion {
             Motion::PointToPoint { from, to } => vec![from, to],
             Motion::PointToPosition { point, .. } => vec![point],
             Motion::Align { from, to, .. } => [from, to].into_iter().filter_map(aligned).collect(),
@@ -2659,6 +2679,10 @@ fn kind_to(
         FeatureKind::OffsetFaces(s) => KindDto::FlaecheVersetzen {
             auswahl: s.picks.iter().map(pick_to).collect(),
             abstand: s.distance,
+        },
+        FeatureKind::MoveFaces(s) => KindDto::FlaechenVerschieben {
+            auswahl: s.picks.iter().map(pick_to).collect(),
+            bewegung: Box::new(motion_to(&s.motion)),
         },
         FeatureKind::ReplaceFaces(s) => KindDto::FlaecheErsetzen {
             auswahl: s.picks.iter().map(pick_to).collect(),
@@ -5741,6 +5765,17 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
             FeatureKind::OffsetFaces(OffsetFacesSpec {
                 picks: picks_from(origin, name, auswahl)?,
                 distance: n(|| tr!("proj-l-distance"), *abstand)?,
+            })
+        }
+        KindDto::FlaechenVerschieben { auswahl, bewegung } => {
+            let motion = motion_from(origin, name, bewegung)?;
+            if matches!(motion, Motion::Align { .. }) {
+                let msg = tr!("feature-move-faces-align");
+                return Err(feature_corrupt(origin, name, msg));
+            }
+            FeatureKind::MoveFaces(MoveFacesSpec {
+                picks: picks_from(origin, name, auswahl)?,
+                motion,
             })
         }
         KindDto::FlaecheErsetzen {
@@ -9105,7 +9140,7 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
     if head.format == 0 {
         return Err(ProjectError::corrupt(origin, tr!("proj-format-zero")));
     }
-    if head.format > FORMAT_VERSION {
+    if is_too_new(head.format) {
         return Err(ProjectError::TooNew {
             path: origin.into(),
             found: head.format,
@@ -9844,6 +9879,16 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         views,
         plugin_sections,
     };
+    if file.format < 50 && needs_format_50(&snapshot) {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-move-faces"),
+                format = "50"
+            ),
+        ));
+    }
     // Schritte aus Format 47 in einer älteren Datei: erst am fertigen Stand geprüft, damit es nur
     // die eine Liste in [`needs_format_47`] gibt.
     if file.format < 47 && needs_format_47(&snapshot) {

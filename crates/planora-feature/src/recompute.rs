@@ -464,6 +464,7 @@ impl Document {
             | FeatureKind::Shell(_)
             | FeatureKind::OffsetFaces(_)
             | FeatureKind::Thread(_)
+            | FeatureKind::MoveFaces(_)
             | FeatureKind::ReplaceFaces(_)
             | FeatureKind::Combine(_)
             | FeatureKind::SplitBody(_)

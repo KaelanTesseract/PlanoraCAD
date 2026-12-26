@@ -822,6 +822,7 @@ fn split_changed(
         (Some((_, picks)), _) => (picks, false),
         (None, FeatureKind::OffsetFaces(s)) => (&s.picks, false),
         (None, FeatureKind::Thread(t)) => (&t.picks, false),
+        (None, FeatureKind::MoveFaces(s)) => (&s.picks, false),
         (None, FeatureKind::ReplaceFaces(s)) => (&s.picks, s.tangent_chain),
         (None, FeatureKind::SplitFace(s)) => (&s.faces, false),
         _ => return Vec::new(),

@@ -136,6 +136,8 @@ mod format_47_bodies;
 mod format_48_split;
 #[path = "format_49_thread.rs"]
 mod format_49_thread;
+#[path = "format_50_move_faces.rs"]
+mod format_50_move_faces;
 #[path = "format_voll.rs"]
 mod format_voll;
 #[path = "fsutil.rs"]

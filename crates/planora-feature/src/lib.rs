@@ -26,6 +26,7 @@ mod extrude_build;
 pub mod extrude_options;
 mod extrude_thin;
 pub mod face_edit;
+mod face_move;
 mod face_refs;
 pub mod formulas;
 pub mod georef;
@@ -143,6 +144,7 @@ pub use extrude_options::{
 };
 pub use extrude_thin::sketch_tangent_chain;
 pub use face_edit::{FacePick, MAX_FACE_PICKS, OffsetFacesSpec, ReplaceFacesSpec, ReplaceWith};
+pub use face_move::MoveFacesSpec;
 pub use formulas::{
     FieldKey, Formulas, constraint_unit, field_keys, field_label, field_unit, field_value,
     set_field_value,

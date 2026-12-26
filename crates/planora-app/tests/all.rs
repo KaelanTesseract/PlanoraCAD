@@ -360,6 +360,8 @@ mod modelling_english;
 mod move_dialog;
 #[path = "move_edit.rs"]
 mod move_edit;
+#[path = "move_faces.rs"]
+mod move_faces;
 #[path = "move_triad.rs"]
 mod move_triad;
 #[path = "move_window_use.rs"]

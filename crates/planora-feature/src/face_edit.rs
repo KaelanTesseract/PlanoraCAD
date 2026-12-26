@@ -170,9 +170,9 @@ pub(crate) fn kernel_error(e: FaceOpError) -> FeatureError {
 }
 
 /// Die Änderung der Flächen an einem Körper.
-type Change<'a> = &'a dyn Fn(&Solid, Vec<Id<Face>>) -> Result<Vec<Solid>, FeatureError>;
+pub(crate) type Change<'a> = &'a dyn Fn(&Solid, Vec<Id<Face>>) -> Result<Vec<Solid>, FeatureError>;
 
-fn compute(
+pub(crate) fn compute(
     doc: &Document,
     visible: &[BodyRef],
     id: FeatureId,

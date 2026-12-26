@@ -156,6 +156,22 @@ fn search_combine_finds_the_three_operations() {
     );
 }
 
+/// „Flächen verschieben“ ist in Fusion wie hier eine Wahl im Fenster „Verschieben/Kopieren“.
+#[test]
+fn search_move_faces_finds_the_move_command() {
+    de();
+    let w = model_ws();
+    let found = |hits: Vec<planora_app::command_box::Hit>| {
+        hits.iter()
+            .any(|h| h.action == HitAction::App(Action::MoveCopy))
+    };
+    assert!(found(search("Flächen verschieben", Area::Model, &w)));
+    let en = planora_i18n::with_lang(&planora_i18n::english(), || {
+        search("move faces", Area::Model, &w)
+    });
+    assert!(found(en));
+}
+
 #[test]
 fn search_caps_at_12_and_grey_last() {
     de();

@@ -3,7 +3,7 @@
 
 use crate::state::{AppState, EditOutcome, status_message};
 use planora_feature::{
-    Document, FeatureError, FeatureId, FeatureKind, FeatureStatus, Formulas, ShellSpec,
+    BodyRef, Document, FeatureError, FeatureId, FeatureKind, FeatureStatus, Formulas, ShellSpec,
 };
 use planora_i18n::tr;
 
@@ -68,6 +68,39 @@ pub fn shell_on_copy(
     kind_on_copy(doc, &step.kind(), &step.formulas, editing, cancelled)
 }
 
+/// Geht die Bearbeitung `kind` des Schritts `id`? Rechnet sie auf einer Kopie, mit den ausdrücklich
+/// neu gewählten Körpern `repicked`; sonst der Grund.
+pub(crate) fn check_edit(
+    doc: &Document,
+    id: FeatureId,
+    kind: &FeatureKind,
+    formulas: &Formulas,
+    repicked: &[BodyRef],
+) -> Result<(), String> {
+    let mut doc = doc.clone();
+    edit_kind(&mut doc, id, kind.clone(), formulas.clone(), repicked)?;
+    match doc.feature(id).map(|f| f.status.clone()) {
+        Some(FeatureStatus::Ok) => Ok(()),
+        status => Err(status_message(status)),
+    }
+}
+
+/// Ändert den Schritt `id` und stellt den Marker direkt dahinter.
+fn edit_kind(
+    doc: &mut Document,
+    id: FeatureId,
+    kind: FeatureKind,
+    formulas: Formulas,
+    repicked: &[BodyRef],
+) -> Result<(), String> {
+    let gone = || FeatureError::UnknownFeature.to_string();
+    let at = doc.index_of(id).ok_or_else(gone)?;
+    doc.update_with_formulas_repicked(id, |k| *k = kind, formulas, repicked)
+        .map_err(|e| tr!("edit-rejected", error = e.to_string()))?;
+    doc.set_marker(at + 1).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Rechnet einen Schritt auf einer Kopie des Dokuments, neu oder als Bearbeitung von `editing`.
 pub(crate) fn kind_on_copy(
     doc: &Document,
@@ -88,11 +121,7 @@ pub(crate) fn kind_on_copy(
                 .map_err(|e| e.to_string())?
         }
         Some(id) => {
-            let gone = || FeatureError::UnknownFeature.to_string();
-            let at = doc.index_of(id).ok_or_else(gone)?;
-            doc.update_with_formulas(id, |k| *k = kind, formulas.clone())
-                .map_err(|e| tr!("edit-rejected", error = e.to_string()))?;
-            doc.set_marker(at + 1).map_err(|e| e.to_string())?;
+            edit_kind(&mut doc, id, kind, formulas.clone(), &[])?;
             id
         }
     };

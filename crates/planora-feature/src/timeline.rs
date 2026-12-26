@@ -4,6 +4,7 @@
 
 use crate::error::FeatureError;
 use crate::face_edit::{OffsetFacesSpec, ReplaceFacesSpec};
+use crate::face_move::MoveFacesSpec;
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, FeatureStatus};
 use crate::recompute::RecomputeReport;
 use crate::timeline_groups::{TimelineGroupId, TimelineGroups};
@@ -603,6 +604,11 @@ impl Document {
                     read.extend(consumed);
                     read
                 }
+                FeatureKind::MoveFaces(s) => {
+                    let mut read = read_through(s.motion.dependencies());
+                    read.extend(consumed);
+                    read
+                }
                 // Auch das Ziel, an einem anderen Körper oder einer Ebene.
                 FeatureKind::ReplaceFaces(s) => {
                     let mut read = read_through(s.target_dependencies());
@@ -730,6 +736,7 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
         FeatureKind::Combine(s) => std::iter::once(&mut s.target).chain(&mut s.tools).collect(),
         FeatureKind::Shell(s) => s.targets.iter_mut().map(|t| &mut t.body).collect(),
         FeatureKind::OffsetFaces(OffsetFacesSpec { picks, .. })
+        | FeatureKind::MoveFaces(MoveFacesSpec { picks, .. })
         | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
             picks.iter_mut().map(|p| &mut p.body).collect()
         }
@@ -785,6 +792,7 @@ pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
         FeatureKind::Combine(s) => s.bodies(),
         FeatureKind::Shell(s) => s.bodies(),
         FeatureKind::OffsetFaces(OffsetFacesSpec { picks, .. })
+        | FeatureKind::MoveFaces(MoveFacesSpec { picks, .. })
         | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
             crate::face_edit::pick_bodies(picks)
         }

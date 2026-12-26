@@ -139,9 +139,14 @@ fn bolt() -> (Document, FeatureId) {
 /// Schreibt, liest und rechnet neu: gleiche Schritte, Bytes, Körper und Gewindelinien.
 #[track_caller]
 fn assert_comes_back(d: &Document) {
+    assert_comes_back_as(d, 49);
+}
+
+#[track_caller]
+fn assert_comes_back_as(d: &Document, format: u32) {
     let snap = d.snapshot();
     let text = encode_version(&snap).unwrap();
-    assert_eq!(value(&text)["format"], 49);
+    assert_eq!(value(&text)["format"], format);
     let back = decode_version(&text, "x.json").unwrap();
     for (x, y) in snap.features.iter().zip(&back.features) {
         assert_eq!(x.kind, y.kind);
@@ -164,7 +169,7 @@ fn assert_comes_back(d: &Document) {
 
 #[test]
 fn old_files_stay_the_same() {
-    assert_eq!(FORMAT_VERSION, 49);
+    assert_eq!(FORMAT_VERSION, 50);
     for (name, text, exact) in old_files() {
         let text = text.trim_end_matches('\n');
         let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -313,6 +318,33 @@ fn split_and_combine_with_a_thread_need_it() {
         }
         assert_eq!(format_of(&d.snapshot()), 49);
     }
+}
+
+/// „Flächen verschieben“ (Format 50) nach einem Gewinde: 50, ohne den Schritt wieder 49. Die
+/// Gewindelinie übersteht Speichern und Laden.
+#[test]
+fn moved_faces_after_a_thread_need_format_50() {
+    let (mut d, g) = bolt();
+    let body = BodyRef {
+        feature: g,
+        index: 0,
+    };
+    let s = d.body(body).unwrap();
+    let is_top = |f: &planora_kernel::Face| f.tag.as_ref().is_some_and(|t| t.role == "Deckel");
+    let (top, _) = s.faces.iter().find(|(_, f)| is_top(f)).unwrap();
+    let faces = vec![FaceRef::from_face(s, top, &Tolerance::default()).unwrap()];
+    let kind = FeatureKind::MoveFaces(MoveFacesSpec {
+        picks: vec![FacePick { body, faces }],
+        motion: Motion::Translate {
+            space: Space::Component,
+            delta: DVec3::new(0.0, 0.0, 5.0),
+        },
+    });
+    let moved = add(&mut d, "Verschieben 1", kind);
+    assert_comes_back_as(&d, 50);
+    assert!(!cosmetic_threads(&d).is_empty());
+    d.delete(moved.feature).unwrap();
+    assert_comes_back(&d);
 }
 
 /// Quader mit einer Bohrung in der Deckfläche.
@@ -567,9 +599,9 @@ fn older_numbers_are_refused() {
         });
     }
     let mut v = step;
-    v["format"] = 50.into();
+    v["format"] = 51.into();
     let e = decode_version(&v.to_string(), "x.json").map(|_| ());
-    assert!(matches!(e, Err(ProjectError::TooNew { found: 50, .. })));
+    assert!(matches!(e, Err(ProjectError::TooNew { found: 51, .. })));
 }
 
 /// Die Stelle `at` in der Art des zweiten Schritts von `good` durch `bad` ersetzt.
@@ -658,17 +690,17 @@ fn bad_faces_and_names_are_refused() {
     }
 }
 
-/// Es gibt keine Lücke mehr in den Nummern: 46 bis 49 lesen, erst 50 ist zu neu.
+/// Es gibt keine Lücke mehr in den Nummern: 46 bis 50 lesen, erst 51 ist zu neu.
 #[test]
 fn only_numbers_above_the_highest_are_too_new() {
     let (d, _) = bolt();
     let text = encode_version(&d.snapshot()).unwrap();
     assert_eq!(value(&text)["format"], 49);
     let with = |n: u32| text.replacen("\"format\": 49", &format!("\"format\": {n}"), 1);
-    let e = decode_version(&with(50), "x.json").unwrap_err();
-    assert!(matches!(e, ProjectError::TooNew { found: 50, .. }), "{e:?}");
+    let e = decode_version(&with(51), "x.json").unwrap_err();
+    assert!(matches!(e, ProjectError::TooNew { found: 51, .. }), "{e:?}");
     // 46 bis 48 kennen Gewinde nicht: Ein Schritt „Gewinde“ ist dort ein Fehler, aber keiner der Version.
-    for n in [46, 47, 48, 49] {
+    for n in [46, 47, 48, 49, 50] {
         let e = decode_version(&with(n), "x.json");
         assert!(!matches!(e, Err(ProjectError::TooNew { .. })), "{n}: {e:?}");
     }

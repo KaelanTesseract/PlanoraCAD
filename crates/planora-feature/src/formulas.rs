@@ -23,6 +23,7 @@
 use crate::body_scale::{ScaleFactors, valid_factor};
 use crate::error::FeatureError;
 use crate::expr::{self, ParamUnit};
+use crate::face_move::MoveFacesSpec;
 use crate::hole::{HoleExtent, HoleFeature, HolePlacement, HoleTap};
 use crate::hole_profile::HoleShape;
 use crate::model::{
@@ -220,7 +221,8 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
             .map(|o| o.field_keys())
             .unwrap_or_default(),
         FeatureKind::Move { .. } => vec![X, Y, Z],
-        FeatureKind::MoveBodies(m) => match m.motion {
+        FeatureKind::MoveBodies(BodyMove { motion, .. })
+        | FeatureKind::MoveFaces(MoveFacesSpec { motion, .. }) => match motion {
             Motion::Translate { .. } | Motion::PointToPosition { .. } => vec![X, Y, Z],
             Motion::Along { .. } => vec![Abstand],
             Motion::Rotate { .. } => vec![Winkel],
@@ -358,6 +360,10 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
             | FeatureKind::MoveBodies(BodyMove {
                 motion: Motion::Translate { .. },
                 ..
+            })
+            | FeatureKind::MoveFaces(MoveFacesSpec {
+                motion: Motion::Translate { .. },
+                ..
             }),
             FieldKey::X | FieldKey::Y | FieldKey::Z,
         ) => match key {
@@ -367,6 +373,10 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
         },
         (
             FeatureKind::MoveBodies(BodyMove {
+                motion: Motion::PointToPosition { .. },
+                ..
+            })
+            | FeatureKind::MoveFaces(MoveFacesSpec {
                 motion: Motion::PointToPosition { .. },
                 ..
             }),
@@ -502,7 +512,8 @@ macro_rules! field_table {
                 Z => Some($($r)+ delta.z),
                 _ => None,
             },
-            FeatureKind::MoveBodies(m) => match ($($r)+ m.motion, $key) {
+            FeatureKind::MoveBodies(BodyMove { motion, .. })
+            | FeatureKind::MoveFaces(MoveFacesSpec { motion, .. }) => match (motion, $key) {
                 (Motion::Translate { delta, .. }, X) => Some($($r)+ delta.x),
                 (Motion::Translate { delta, .. }, Y) => Some($($r)+ delta.y),
                 (Motion::Translate { delta, .. }, Z) => Some($($r)+ delta.z),
@@ -709,6 +720,7 @@ fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Opt
     // Konstruktionsebenen: Abstand mit jedem Vorzeichen (andere Seite der Basis), Winkel ohne
     // Grenzen (Skizzen 6, wie Fusion); die Bereichsprüfung macht die Berechnung.
     // Drehen: Winkel mit Vorzeichen bis ±360° (die Berechnung prüft den Bereich).
+    // Verschieben (Körper, Flächen): Abstand und Winkel mit jedem Vorzeichen.
     // Fläche versetzen: negativ = in den Körper hinein; 0 weist die Berechnung ab.
     // Punkt entlang Pfad: wie die Ebene entlang Pfad (auch vor dem Anfang, gerade verlängert).
     if matches!(
@@ -718,6 +730,8 @@ fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Opt
             | FeatureKind::Ucs(_)
             | FeatureKind::Revolve { .. }
             | FeatureKind::OffsetFaces(_)
+            | FeatureKind::MoveBodies(_)
+            | FeatureKind::MoveFaces(_)
     ) {
         return None;
     }

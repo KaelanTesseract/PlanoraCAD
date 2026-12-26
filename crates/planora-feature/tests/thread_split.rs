@@ -1,7 +1,7 @@
 //! Kosmetische Gewinde (Schritt „Gewinde“ und Gewindebohrung) zusammen mit Teilen und Kombinieren
 //! (TP 13 Etappe 3): Die Linie liegt nur dort, wo ihre Wand noch steht, je Körper einmal.
 
-use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature, StdAxis};
+use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, StdAxis};
 use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::*;
 use planora_kernel::face_ops::SilhouetteKind;
@@ -1073,4 +1073,67 @@ fn a_thread_stays_on_its_wall_when_another_one_shares_name_and_axis() {
         let r = add(&mut d, "Gewinde", thread(vec![low], true, None));
         assert_eq!(lines_in(&d, r), [[0.0, 0.0, 10.0]], "behalten {keep}");
     }
+}
+
+/// „Flächen verschieben“ (TP 13) nach dem Gewinde: Wandert nur der Deckel, bleibt die Linie, soweit
+/// ihre Wand noch steht. Rückt die Gewindewand zur Seite, geht die Linie des Schritts „Gewinde“
+/// mit; die einer Bohrung entfällt, denn ihre Lage kommt aus dem Bohrpunkt. Gekippt entfallen beide.
+#[test]
+fn moved_faces_never_leave_a_line_without_its_wall() {
+    let moved = |make: Make, wanted: fn(&Face) -> bool, motion: Motion| {
+        let mut d = Document::new();
+        let r = make(&mut d);
+        let picks = vec![pick(&d, r, wanted)];
+        let kind = FeatureKind::MoveFaces(MoveFacesSpec { picks, motion });
+        add(&mut d, "Verschieben", kind);
+        d
+    };
+    let top = |f: &Face| {
+        let role = f.tag.as_ref().map(|t| t.role.as_str());
+        role == Some("Deckel") && matches!(f.surface, Surface::Plane { .. })
+    };
+    let by = |x: f64, z: f64| Motion::Translate {
+        space: Space::Component,
+        delta: v(x, 0.0, z),
+    };
+    let tilt = || Motion::Rotate {
+        axis: LineRef::Axis(AxisRef::Standard(StdAxis::X)),
+        angle_deg: 2.0,
+    };
+    for (name, make) in PARTS {
+        let d = moved(make, top, by(0.0, 5.0));
+        assert_lines(&d, &format!("{name}, Deckel höher"), &[(0.0, 30.0)]);
+        let d = moved(make, top, by(0.0, -5.0));
+        assert_lines(&d, &format!("{name}, Deckel tiefer"), &[(0.0, 25.0)]);
+        let d = moved(make, is_round, by(3.0, 0.0));
+        let full = [(0.0, 30.0)];
+        let want: &[(f64, f64)] = if name == "Gewindebohrung" { &[] } else { &full };
+        assert_lines(&d, &format!("{name}, Wand zur Seite"), want);
+        for t in &cosmetic_threads(&d) {
+            assert!((t.placed.transform_point3(t.origin).x - 3.0).abs() < 1e-9);
+        }
+        let d = moved(make, is_round, tilt());
+        assert_lines(&d, &format!("{name}, Wand gekippt"), &[]);
+    }
+}
+
+/// Eine verschobene Wand bekommt ein neues Gewinde; die Linie liegt am neuen Platz.
+#[test]
+fn a_moved_wall_takes_a_new_thread() {
+    let mut d = Document::new();
+    let target = block(&mut d, 0.0, 30.0);
+    let tool = cylinder(&mut d, 9.0, -5.0, 35.0);
+    let r = combine(&mut d, target, &[tool], BoolOp::Difference, false);
+    let picks = vec![pick(&d, r, is_round)];
+    let motion = Motion::Translate {
+        space: Space::Component,
+        delta: v(3.0, 0.0, 0.0),
+    };
+    let kind = FeatureKind::MoveFaces(MoveFacesSpec { picks, motion });
+    let r = add(&mut d, "Verschieben", kind);
+    let kind = thread(vec![pick(&d, r, is_round)], true, None);
+    add(&mut d, "Gewinde", kind);
+    assert_lines(&d, "neu", &[(0.0, 30.0)]);
+    let t = &cosmetic_threads(&d)[0];
+    assert!((t.placed.transform_point3(t.origin).x - 3.0).abs() < 1e-9);
 }

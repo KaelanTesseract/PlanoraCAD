@@ -433,7 +433,7 @@ Mit „Bohrung“ setzt du Löcher in vorhandene Körper: einfach, mit Senkung, 
 - **Startwerte:** Beim ersten Mal richten sich Tiefe und Durchmesser nach dem Ausschnitt, den du siehst. Danach beginnt das Fenster mit den Werten der letzten angelegten Bohrung, in allen Tabs und bis du das Programm beendest. „Abbrechen“ merkt sich nichts.
 - **Bearbeiten:** Ein Doppelklick in der Zeitleiste oder im Baum öffnet dasselbe Fenster. Fehlt später ein Skizzenpunkt oder lässt sich ein Loch nicht schneiden, bleiben die anderen Löcher stehen, und der Schritt zeigt eine Warnung. Bleibt kein Loch übrig, ist es ein Fehler.
 - **Mit den Körperbefehlen:** Verschiebst, kopierst, ausrichtest oder skalierst du einen gebohrten Körper, geht die Bohrung mit, und auch die Gewindelinie folgt ihm. Streckst du ihn ungleich, wird sie mitgestreckt; die Bezeichnung des Gewindes im Schritt „Bohrung“ bleibt. Bis zu einer ovalen Fläche („Bis“) lässt sich nicht bohren, in einen ovalen Körper hinein schon.
-- **Datei:** Ein Dokument mit einer Bohrung hat das Dateiformat 46; ältere Programmversionen können es nicht öffnen. Enthält es auch einen Schritt zum Verschieben/Kopieren, Ausrichten, Skalieren oder Entfernen von Körpern, gilt das Dateiformat 47, mit und ohne Bohrung; mit einem Schritt zum Teilen oder dem neuen „Kombinieren“ das Dateiformat 48. Mit einem Schritt „Gewinde“ oder einem eigenen Gewinde gilt immer das Dateiformat 49. Dokumente ohne diese Schritte bleiben im alten Format. Das gilt für Windows und Ubuntu gleich.
+- **Datei:** Ein Dokument mit einer Bohrung hat das Dateiformat 46; ältere Programmversionen können es nicht öffnen. Enthält es auch einen Schritt zum Verschieben/Kopieren, Ausrichten, Skalieren oder Entfernen von Körpern, gilt das Dateiformat 47, mit und ohne Bohrung; mit einem Schritt zum Teilen oder dem neuen „Kombinieren“ das Dateiformat 48. Mit einem Schritt „Gewinde“ oder einem eigenen Gewinde gilt das Dateiformat 49, mit verschobenen Flächen das Dateiformat 50. Dokumente ohne diese Schritte bleiben im alten Format. Das gilt für Windows und Ubuntu gleich.
 
 **Grenzen**
 - Modellierte Gewinde gibt es noch nicht. Für Bolzen und schon vorhandene Löcher gibt es den Befehl „Gewinde“ (nächster Abschnitt).
@@ -458,7 +458,7 @@ Mit „Gewinde“ versiehst du Bolzen und schon vorhandene Löcher mit einem Gew
 - **Bearbeiten:** Ein Doppelklick in der Zeitleiste oder im Baum öffnet dasselbe Fenster. Wird der Bolzen später zu kurz für Länge und Versatz, zeigt der Schritt einen Fehler. Wird er wieder länger, ist alles in Ordnung.
 - **Zwei Gewinde auf einer Fläche:** Wo sie sich überdecken, siehst du nur das spätere in der Zeitleiste.
 - **Mit den Körperbefehlen:** Verschiebst, kopierst, ausrichtest oder skalierst du einen Körper mit Gewinde, geht die Linie mit. Streckst du ihn ungleich, wird sie mitgestreckt; die Bezeichnung im Schritt „Gewinde“ bleibt. An einer ovalen Fläche lässt sich kein Gewinde anlegen.
-- **Datei:** Ein Dokument mit einem Schritt „Gewinde“ oder mit einem eigenen Gewinde hat das Dateiformat 49; ältere Programmversionen können es nicht öffnen. Alle anderen Dokumente bleiben im alten Format.
+- **Datei:** Ein Dokument mit einem Schritt „Gewinde“ oder mit einem eigenen Gewinde hat das Dateiformat 49 (mit verschobenen Flächen 50); ältere Programmversionen können es nicht öffnen. Alle anderen Dokumente bleiben im alten Format.
 
 ### Eigene Gewinde
 
@@ -548,6 +548,8 @@ Die Schale steht in der Zeitleiste und lässt sich dort bearbeiten, unterdrücke
 
 In den Zahlenfeldern gehen auch Formeln und Parameter; nur die freie Verschiebung merkt sich das Ergebnis statt der Formel. Mit dem Haken „Kopie erstellen“ bleibt der alte Körper stehen, und eine Kopie wird bewegt. Bei der freien Verschiebung setzt du den Haken, bevor du etwas bewegst; danach ist er gesperrt.
 
+Mit „Objekt verschieben“ wählst du, ob du ganze Körper oder einzelne Flächen bewegst. Was bei „Flächen“ anders ist, steht unter „Fläche versetzen“ im Absatz „Flächen verschieben“.
+
 **Ausrichten.** Legt einen Körper mit einer Stelle genau an einen anderen. Der Befehl steht im Menü „Bearbeiten“, in der Befehlsbox und im Browser per Rechtsklick auf den Körper; er hat keine Taste, du kannst ihm aber in den Einstellungen eine geben. Er bewegt einen Körper auf einmal.
 - **Von:** eine Stelle an dem Körper, der sich bewegen soll. Ist beim Start genau eine Fläche, Kante oder Ecke gewählt, steht sie schon im Feld.
 - **Nach:** das Ziel. Es liegt an einem anderen Körper; möglich sind auch der Ursprung, Skizzenpunkte, Konstruktionspunkte und der Ursprung eines Benutzerkoordinatensystems.
@@ -604,6 +606,15 @@ Diese Befehle ändern einen fertigen Körper an seinen Flächen, ohne dass du di
 
 **Fläche ersetzen** setzt die gewählten Quellflächen auf eine andere Fläche oder Ebene. Das Ziel muss den Bereich ganz überdecken. „Tangentenkette“ nimmt glatt anschließende Flächen mit.
 
+**Flächen verschieben** ist ein Teil von „Verschieben/Kopieren“ (Taste M): Stelle „Objekt verschieben“ auf „Flächen“ und klicke eine oder mehrere Flächen an, auch an verschiedenen Körpern. Ein zweiter Klick nimmt eine Fläche wieder heraus. Alle Typen gehen wie bei Körpern, also ziehen, Abstände eintippen, um eine Achse drehen oder Punkt zu Punkt.
+- Die Nachbarn werden verlängert oder gekürzt; der Körper bleibt geschlossen. Eine Bohrung oder ein Zapfen wandert oder kippt als Ganzes und behält den Radius.
+- Rundungen an der gewählten Fläche wandern mit. Wählst du nur eine Rundung, bewegen sich die Flächen mit, an die sie glatt anschließt. Eine Fase allein bewegt sich ohne ihre Nachbarn.
+- Eine Bewegung in der Ebene der Fläche selbst ändert nichts am Körper.
+- „Kopie erstellen“ gibt es nur für Körper. Beim Bearbeiten steht „Objekt verschieben“ fest.
+- Geht die Bewegung nicht, sagt das Fenster warum und sperrt „OK“. Bei Flächen an mehreren Körpern ändert sich dann keiner.
+
+Dokumente mit diesem Schritt speichert das Programm im Dateiformat 50.
+
 „Fläche versetzen“ und „Fläche ersetzen“ stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 45, alle anderen bleiben im bisherigen Format.
 
 **Grenzen**
@@ -631,7 +642,7 @@ Diese Befehle zerlegen und verrechnen fertige Körper, wie in Fusion. Sie stehen
 
 **Silhouette geteilt** teilt einen Körper dort, wo aus einer Ansichtsrichtung gesehen sein Umriss liegt, etwa für eine Gussform. Die Richtung kommt aus einer Achse, einer Kante, einer Fläche oder einer Ebene. „Nur Flächen teilen“ zieht nur Kanten. „Körper mit Wandung teilen“ braucht einen hohlen Körper, „Volumenkörper teilen“ einen vollen. Körper mit ovalen Zylinder- oder Kegelflächen lassen sich so noch nicht teilen.
 
-Alle vier Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 48 (mit „Gewinde“ oder eigenen Gewinden im Format 49), alle anderen bleiben im bisherigen Format. Gewindelinien bleiben an jedem Stück stehen, soweit dort noch Gewindewand ist. Ein „Kombinieren“ aus einer älteren Datei bleibt darin unverändert.
+Alle vier Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 48 (mit „Gewinde“ oder eigenen Gewinden im Format 49, mit verschobenen Flächen im Format 50), alle anderen bleiben im bisherigen Format. Gewindelinien bleiben an jedem Stück stehen, soweit dort noch Gewindewand ist. Ein „Kombinieren“ aus einer älteren Datei bleibt darin unverändert.
 
 **Grenzen**
 

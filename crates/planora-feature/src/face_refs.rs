@@ -106,6 +106,34 @@ fn direction(d: &mut DirectionRef, out: &mut dyn FnMut(&mut FaceRef)) {
     }
 }
 
+/// Die Flächenbezüge einer Bewegung.
+fn motion(m: &mut Motion, out: &mut dyn FnMut(&mut FaceRef)) {
+    match m {
+        Motion::Free { .. } | Motion::Translate { .. } => {}
+        Motion::Along { dir, .. } => move_direction(dir, out),
+        Motion::Rotate { axis, .. } => match axis {
+            LineRef::Axis(AxisRef::Edge(e)) => edge(e, out),
+            LineRef::Axis(_) => {}
+            LineRef::Revolved(f) => out(f),
+        },
+        Motion::PointToPoint { from, to } => {
+            snap(from, out);
+            snap(to, out);
+        }
+        Motion::PointToPosition { point, .. } => snap(point, out),
+        Motion::Align { from, to, .. } => {
+            for r in [from, to] {
+                match r {
+                    AlignRef::Point(p) => point(p, out),
+                    AlignRef::Edge(e) => edge(e, out),
+                    AlignRef::Face(f) => out(f),
+                    AlignRef::Snap(s) => snap(s, out),
+                }
+            }
+        }
+    }
+}
+
 fn move_direction(d: &mut DirRef, out: &mut dyn FnMut(&mut FaceRef)) {
     match d {
         DirRef::Axis(AxisRef::Edge(e)) => edge(e, out),
@@ -190,6 +218,12 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
             for p in &mut t.picks {
                 p.faces.iter_mut().for_each(&mut *out);
             }
+        }
+        FeatureKind::MoveFaces(s) => {
+            for p in &mut s.picks {
+                p.faces.iter_mut().for_each(&mut *out);
+            }
+            motion(&mut s.motion, out);
         }
         FeatureKind::ReplaceFaces(s) => {
             for p in &mut s.picks {
@@ -343,30 +377,7 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
                 move_direction(dir, out);
             }
         }
-        FeatureKind::MoveBodies(m) => match &mut m.motion {
-            Motion::Free { .. } | Motion::Translate { .. } => {}
-            Motion::Along { dir, .. } => move_direction(dir, out),
-            Motion::Rotate { axis, .. } => match axis {
-                LineRef::Axis(AxisRef::Edge(e)) => edge(e, out),
-                LineRef::Axis(_) => {}
-                LineRef::Revolved(f) => out(f),
-            },
-            Motion::PointToPoint { from, to } => {
-                snap(from, out);
-                snap(to, out);
-            }
-            Motion::PointToPosition { point, .. } => snap(point, out),
-            Motion::Align { from, to, .. } => {
-                for r in [from, to] {
-                    match r {
-                        AlignRef::Point(p) => point(p, out),
-                        AlignRef::Edge(e) => edge(e, out),
-                        AlignRef::Face(f) => out(f),
-                        AlignRef::Snap(s) => snap(s, out),
-                    }
-                }
-            }
-        },
+        FeatureKind::MoveBodies(m) => motion(&mut m.motion, out),
         FeatureKind::ScaleBodies(s) => point(&mut s.point, out),
         FeatureKind::Canvas(c) => {
             if let crate::canvas::CanvasBase::Face(r) = &mut c.base {

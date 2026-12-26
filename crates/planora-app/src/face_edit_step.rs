@@ -7,7 +7,7 @@ use crate::extrude_dialog::ExtrudeForm;
 use crate::msg::Msg;
 use crate::operation_ui;
 use crate::profile_pick_ui;
-use crate::shell_step::kind_on_copy;
+use crate::shell_step::{check_edit, kind_on_copy};
 use crate::state::{AppState, EditOutcome, status_message};
 use planora_feature::{
     BodyRef, Document, FacePick, Feature, FeatureError, FeatureId, FeatureKind, FeatureStatus,
@@ -59,7 +59,8 @@ impl AppState {
         Ok(id)
     }
 
-    /// Übernimmt den bearbeiteten Schritt `id` (ein Rückgängig-Schritt).
+    /// Übernimmt den bearbeiteten Schritt `id` (ein Rückgängig-Schritt). Lässt er sich nicht rechnen,
+    /// bleibt das Dokument unverändert, auch wenn die Vorschau das noch nicht weiß.
     pub fn apply_face_step_edit(
         &mut self,
         id: FeatureId,
@@ -76,6 +77,14 @@ impl AppState {
         };
         if !self.document.feature(id).is_some_and(|f| same(&f.kind)) {
             return self.fail(FeatureError::UnknownFeature.to_string());
+        }
+        // Im Fenster steht der Marker vor dem Schritt. Ein Schritt, der schon mit einem Fehler
+        // dasteht, darf ihn behalten.
+        let broken = |f: &Feature| matches!(f.status, FeatureStatus::Error(_));
+        if !self.document.feature(id).is_some_and(broken)
+            && let Err(e) = check_edit(&self.document, id, &step.kind, &step.formulas, repicked)
+        {
+            return self.fail(e);
         }
         self.end_sketch_for(None)?;
         self.edit_marker_behind(id);
