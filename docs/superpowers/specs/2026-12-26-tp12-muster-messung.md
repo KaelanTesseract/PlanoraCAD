@@ -1,0 +1,90 @@
+# TP 12 Muster und Spiegeln: Messung in Fusion
+
+Fusion 2707.1.38, 2026-12-26, nur über die Schnittstelle, Parametrikmodus, eigene Dokumente ohne Speichern. Maße in mm. Quellen für Felder und Reihenfolge: Fusion-Hilfe „Pattern reference“, „Mirror reference“, „Mirrors and patterns“ und die Schrittseiten dazu. Was aus der Schnittstelle stammt, kann im Fenster anders heißen oder anders vorbelegt sein; das steht jeweils dabei.
+
+## Namen und Befehle
+
+Rechteckige Anordnung, Runde Anordnung, Anordnung auf Pfad, Spiegeln. Schritte heißen `R-Anordnung1`, `C-Anordnung1`, `Pfadanordnung1`, `Spiegeln1`. In der Skizze gibt es nur Rechteckige und Runde Anordnung sowie Spiegeln; **eine Anordnung auf Pfad gibt es in der Skizze nicht** (weder als Befehl noch in der Hilfe).
+
+## Lage der Exemplare
+
+`n` = Anzahl mit Original, `d` = Eingabe, `k` = Nummer, Original = 0.
+
+| Fall | Schritt | Lagen |
+|---|---|---|
+| R Abstand | `d` | 0 … n−1 |
+| R Ausdehnung | `d/(n−1)` | 0 … n−1 |
+| R symmetrisch, Abstand | `d` | n=3: −1,0,1 · n=4: −1,0,1,2 (Überzähliges in Plusrichtung) |
+| R symmetrisch, Ausdehnung 60 | n=3: 60 · n=4: 30 | wie oben; `d` ist die längere Seite, also `d/⌊n/2⌋` |
+| C 360° | `360/n` | gegen den Uhrzeigersinn |
+| C Winkel ≠ 360° | `w/(n−1)` | 0 … n−1, letztes liegt auf dem Winkel; negativ = andersherum |
+| C symmetrisch 90° | n=3: 45° · n=4: 30° (`w/(n−1)`) | n=4: −2,−1,0,1 (Überzähliges in Minusrichtung) |
+| C symmetrisch 360° | `360/n` | n=4: −2,−1,0,1 |
+| Pfad Abstand | `d` | 0 … n−1 |
+| Pfad Ausdehnung | `d/(n−1)` | auch auf geschlossenem Pfad: Das letzte Exemplar liegt auf dem Original |
+| Pfad symmetrisch, Abstand | `d` | n=4: −2,−1,0,1 (Überzähliges in Minusrichtung) |
+| Pfad symmetrisch, Ausdehnung 40 | n=3: 40 · n=4: 26,67 (`2d/(n−1)`) | wie oben |
+
+- Negativer Abstand geht bei R (Gegenrichtung). Beim Pfad lehnt die Schnittstelle ihn ab („distance should be greater or equal to zero“).
+- Abstand 0 legt alle Exemplare aufeinander, ohne Fehler. Überlappen ist erlaubt, die Körper bleiben einzeln.
+- Kreiswinkel nur −360…360 und nicht 0, sonst Fehler. Anzahl 2,4 wird zu 2; Anzahl 1 lässt nur das Original; 0 lässt ebenfalls nur das Original.
+- Ohne zweite Achse steht Richtung 2 senkrecht auf Richtung 1. Sind beide Achsen parallel, gilt für Richtung 2 ebenfalls die Senkrechte.
+- Reihenfolge: erst Richtung 1, dann Richtung 2 (`(0,0),(1,0),(0,1),(1,1)…`).
+- Parameter: Anzahl 1, Anzahl 2, Abstand 1, Abstand 2; Kreis: Anzahl, Gesamtwinkel. Alle nehmen Formeln.
+
+## Pfad: Lage und Drehung
+
+Pfad `P(s)` mit Tangente `T(s)`, Länge `L`, Start `s0 = Start·L` (Anteil 0…1).
+
+- Verschiebung des Exemplars: `P(s) − P(s0)`. Der Körper muss nicht auf dem Pfad liegen.
+- Über die Enden hinaus läuft der Pfad gerade in Tangentenrichtung weiter.
+- „Identisch“: nur Verschiebung. „Pfadrichtung“: zusätzlich Drehung von `T(q)` nach `T(s)` um `q`; `q` ist der Punkt des Pfads, der der Mitte des Objekts am nächsten liegt. Nachgerechnet an Linie+Bogen bei s = 30, 60, 90, 120 und bei Start 0,8; ein um 10 mm versetzter Körper ergibt dieselben Matrizen.
+- Mit Start ≠ 0 rechnet die Schnittstelle den Schritt als `d − s0` statt `d` (L=100, Start 0,5: d=20 → −30, d=10 → −40, d=30 → −20; Ausdehnung 40, n=3 → −5). **Ob das Fenster das auch so macht, ist offen (F2).**
+
+## Körper
+
+Kopien heißen wie beim Kopieren: `Klotz (1)`, `Klotz (2)`; Vorgabenamen zählen weiter (`Körper2`). Das Original bleibt unverändert. Mehrere Körper gehen in einem Schritt. Objekte müssen alle von einer Art sein. Wird die Quelle unterdrückt, ruht der Schritt mit (Zustand „unterdrückt“, ohne Meldung). Gelöschte Quelle: nicht gemessen.
+
+Spiegeln: Vorgabe „Neuer Körper“. „Verbinden“ vereinigt jede Kopie mit ihrem Original, auch bei bloßer Flächenberührung; das Ergebnis ist das Original. Berühren sie sich nicht, bleiben zwei Körper mit Warnung „Verbinden nicht möglich, es wurden mehrere Körper erstellt“. Bei mehreren Körpern gilt das je Körper. Die eigene Seitenfläche darf Spiegelebene sein.
+
+## Konstruktionsgeometrie
+
+Nur **ein** Objekt je Schritt. Ebenen, Achsen, Punkte, auch die des Ursprungs. Kopien heißen `Ebene2`, `Achse2`, `Punkt2`. Spiegeln: Normale wird mitgespiegelt; eine Ebene, die auf der Spiegelebene liegt oder senkrecht zu ihr steht, ist ein Fehler.
+
+## Features
+
+Platte 100×40×10, Loch oder Zapfen r=4 bei x=10.
+
+| Fall | Optimiert | Identisch | Angepasst |
+|---|---|---|---|
+| Löcher ganz auf der Platte | geht | gleich | gleich |
+| Loch halb über die Kante | halbes Loch | gleich | gleich |
+| Einzelne Löcher neben der Platte | fallen still weg | gleich | gleich |
+| **Kein** Exemplar trifft | Fehler „konnten nicht mit dem ursprünglichen Körper geschnitten werden“ | gleich | gleich |
+| Zapfen halb über die Kante | fällt still weg | halb überstehend verbunden | wie Identisch |
+| Zapfen ganz daneben | fällt still weg | eigener neuer Körper | wie Identisch |
+| Überlappende Löcher | geht | gleich | gleich |
+| Zweiter Körper, den das Original nicht trifft | bleibt ganz | bleibt ganz | bleibt ganz |
+| Extrusion bis zu schräger Fläche | gleiche Höhe wie Original | gleiche Höhe | Höhe je Exemplar neu |
+| Neuer Körper | neue Körper | gleich | gleich |
+| Neuer Körper mit späterer Rundung, die nicht gewählt ist | Fehler | Kopie ohne Rundung | Kopie ohne Rundung |
+| Zapfen, durch den später ein Loch geht (nicht gewählt) | Kopie mit Loch | Kopie ohne Loch | Kopie ohne Loch |
+| Zapfen + Rundung | geht | gleich | gleich |
+| Rundung allein | Fehler | Fehler „Keine abgerundete Kante gefunden“ | wie Identisch |
+| Quader + Schale | geht | gleich | gleich |
+| Zapfen und Loch, verkehrt herum gewählt | falsches Ergebnis (nur Löcher) | richtig, Reihenfolge der Zeitleiste | wie Identisch |
+| Anordnung einer Anordnung | nicht messbar (Fehler der Schnittstelle) | geht | geht |
+| Quelle unterdrückt | ruht mit (Zustand „unterdrückt“, ohne Meldung) | gleich | gleich |
+
+Vorgabe der Schnittstelle: Angepasst. Spiegeln von Features: Loch, neuer Körper gehen in allen drei Arten.
+
+## Flächen
+
+Lochwand: geht, auch halb über die Kante; daneben fällt still weg. Zapfenflächen: ganz auf der Platte gehen sie, halb oder ganz daneben fallen sie still weg. Überlappende Löcher gehen. Deckfläche allein: Fehler wie „kein Exemplar trifft“. Das Verhalten ist genau das von „Optimiert“.
+
+## Offen, nur im Fenster ablesbar
+
+- **F1** Vorbelegung: Anzahl, Abstand, Verteilung, Berechnung, Ausrichtung (die Schnittstelle legt in Richtung 2 von sich aus drei Exemplare an).
+- **F2** Startpunkt ≠ 0: Schritt `d` oder `d − s0`?
+- **F3** Unterdrücken: Darf man das Original abwählen? Was passiert mit abgewählten Exemplaren, wenn die Anzahl sinkt und wieder steigt? (In der Schnittstelle nicht umgesetzt.)
+- **F4** Zeigen Kreis und Pfad „Richtung umkehren“ als Knopf?
