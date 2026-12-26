@@ -195,7 +195,7 @@ fn preview_ok_is_one_undo_step() {
     assert!(rig.tab().dialog.is_none() && rig.st().pattern_grip.is_none());
     assert_eq!(rig.tab().history().undo_len(), steps + 1);
     let (id, p) = last_pattern(&mut rig);
-    assert_eq!(p.objects, [a]);
+    assert_eq!(p.objects.bodies(), [a]);
     let sign = (centers(&mut rig)[1].x - 20.0).signum();
     let at = |n: f64| DVec3::new(20.0 + sign * 50.0 * n, 15.0, 10.0);
     same(&centers(&mut rig), &[at(0.0), at(1.0), at(2.0)]);
@@ -483,7 +483,7 @@ fn mirror_new_body_and_join() {
         let MirrorStep {
             objects, join: j, ..
         } = &*m;
-        assert_eq!((objects.as_slice(), *j), (&[a][..], join));
+        assert_eq!((objects.bodies(), *j), (&[a][..], join));
         assert_eq!(rig.st().document.feature(id).unwrap().name, "Spiegeln 1");
         let whole = |x| DVec3::new(x, 15.0, 10.0);
         if join {

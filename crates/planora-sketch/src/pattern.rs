@@ -12,10 +12,11 @@
 use crate::constraint::{ConstraintId, ConstraintKind};
 use crate::error::SketchError;
 use crate::model::{CurveId, CurveKind, MAX_COORD, PointId, Sketch};
+use crate::path::{Path, PathPiece, PathRun, chain, path_steps};
 use crate::transform::Similarity;
 use planora_i18n::tr;
 use planora_kernel::Id;
-use planora_math::{DVec2, TAU};
+use planora_math::{DMat4, DVec2, DVec3, Frame, TAU};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, TryLockError};
@@ -78,7 +79,8 @@ pub enum PatternDir {
     Perpendicular,
 }
 
-/// Feld eines Musterwerts: Anzahl und Abstand je Richtung (Rechteck), Anzahl und Winkel (Kreis).
+/// Feld eines Musterwerts: Anzahl und Abstand je Richtung (Rechteck), Anzahl und Winkel (Kreis),
+/// Anzahl, `Spacing1` und Startpunkt (Pfad).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PatternSlot {
     Count1,
@@ -87,6 +89,8 @@ pub enum PatternSlot {
     Spacing2,
     Count,
     Angle,
+    /// Startpunkt auf dem Pfad als Anteil seiner Länge, 0 bis 1.
+    Start,
 }
 
 impl PatternSlot {
@@ -116,6 +120,10 @@ impl PatternSlot {
                 self == PatternSlot::Count
                     || (self == PatternSlot::Angle && *mode != CircularMode::Full)
             }
+            PatternKind::Path { .. } => matches!(
+                self,
+                PatternSlot::Count | PatternSlot::Spacing1 | PatternSlot::Start
+            ),
         }
     }
 }
@@ -129,8 +137,9 @@ pub enum CircularMode {
 }
 
 /// Art eines Musters. `extent`: der Wert ist die Gesamtlänge statt des Abstands; `symmetric`:
-/// Exemplare zu beiden Seiten der Vorlage, die Anzahl zählt je Seite einschließlich Vorlage.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Exemplare zu beiden Seiten der Vorlage, die Anzahl zählt je Seite einschließlich Vorlage (auf
+/// einem Pfad zählt sie wie im Modell insgesamt).
+#[derive(Clone, Debug, PartialEq)]
 pub enum PatternKind {
     Rect {
         dirs: [PatternDir; 2],
@@ -141,6 +150,40 @@ pub enum PatternKind {
         center: PointId,
         mode: CircularMode,
     },
+    Path {
+        /// Verbundene Kurven; die Laufrichtung folgt der ersten.
+        curves: Vec<CurveId>,
+        extent: bool,
+        symmetric: bool,
+        /// Läuft gegen die Richtung der ersten Kurve.
+        flip: bool,
+        /// Die Exemplare drehen sich mit dem Pfad.
+        along: bool,
+    },
+}
+
+impl PatternKind {
+    /// Kurven, nach denen sich das Muster richtet: Richtungslinien oder der Pfad.
+    pub fn guides(&self) -> Vec<CurveId> {
+        match self {
+            PatternKind::Rect { dirs, .. } => {
+                let line = |d: &PatternDir| match d {
+                    PatternDir::Line(l) => Some(*l),
+                    _ => None,
+                };
+                dirs.iter().filter_map(line).collect()
+            }
+            PatternKind::Circular { .. } => Vec::new(),
+            PatternKind::Path { curves, .. } => curves.clone(),
+        }
+    }
+
+    pub fn center(&self) -> Option<PointId> {
+        match self {
+            PatternKind::Circular { center, .. } => Some(*center),
+            _ => None,
+        }
+    }
 }
 
 /// Ein Exemplar an der Lage `at`: Punkte parallel zu `PatternData::source_points`, Kurven
@@ -168,7 +211,8 @@ pub struct PatternData {
 }
 
 /// Was ein Muster werden soll. `values`: die Abstände (oder Gesamtlängen) je Richtung, beim
-/// Kreismuster `[Winkel, 0]`; `counts[1]` zählt beim Kreismuster nicht.
+/// Kreismuster `[Winkel, 0]`, auf einem Pfad `[Abstand, Startpunkt]`; `counts[1]` zählt nur beim
+/// Rechteckmuster.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PatternPlan {
     pub kind: PatternKind,
@@ -197,7 +241,7 @@ impl PatternPlan {
             PatternSlot::Count1 | PatternSlot::Count => self.counts[0] = count,
             PatternSlot::Count2 => self.counts[1] = count,
             PatternSlot::Spacing1 | PatternSlot::Angle => self.values[0] = v,
-            PatternSlot::Spacing2 => self.values[1] = v,
+            PatternSlot::Spacing2 | PatternSlot::Start => self.values[1] = v,
         }
         self
     }
@@ -214,6 +258,12 @@ pub enum PatternProblem {
     ZeroStep,
     /// Richtungslinie oder Mitte fehlt oder ist entartet.
     BadDirection,
+    /// Die Kurven des Pfads hängen nicht zusammen oder haben keine Länge.
+    BadPath,
+    /// Der Startpunkt liegt nicht auf dem Pfad.
+    BadStart,
+    /// Eine Kurve ist zugleich Pfad und Vorlage.
+    PathIsSource,
     /// Beide Richtungen eines Rechteckmusters sind parallel: Das Gitter hat keine Fläche.
     ParallelDirections,
     /// Ein Exemplar soll Vorlage, Richtungslinie oder Mitte sein.
@@ -241,6 +291,9 @@ impl PatternProblem {
             PatternProblem::TooMany => "sketch-pattern-too-many",
             PatternProblem::ZeroStep => "sketch-pattern-zero-step",
             PatternProblem::BadDirection => "sketch-pattern-direction",
+            PatternProblem::BadPath => "sketch-pattern-path",
+            PatternProblem::BadStart => "sketch-pattern-start",
+            PatternProblem::PathIsSource => "sketch-pattern-path-source",
             PatternProblem::ParallelDirections => "sketch-pattern-grid-parallel",
             PatternProblem::InstanceAsSource => "sketch-pattern-instance-source",
             PatternProblem::Cycle => "sketch-pattern-cycle",
@@ -268,6 +321,7 @@ impl PatternProblem {
         match self {
             PatternProblem::ZeroStep
             | PatternProblem::BadDirection
+            | PatternProblem::BadPath
             | PatternProblem::ParallelDirections => SketchError::Degenerate(self.message()),
             _ => SketchError::InvalidInput(self.message()),
         }
@@ -294,6 +348,14 @@ fn inverse_apply(t: &Similarity, p: DVec2) -> DVec2 {
     t.base + DVec2::new(v.x * cos - v.y * sin, v.x * sin + v.y * cos)
 }
 
+/// Eine Bewegung in der Skizzenebene als Ähnlichkeit.
+fn in_plane(m: &DMat4) -> Similarity {
+    let mut t = Similarity::identity(DVec2::ZERO);
+    t.offset = m.w_axis.truncate().truncate();
+    t.angle = m.x_axis.y.atan2(m.x_axis.x);
+    t
+}
+
 /// Die Musterwerte eines Plans: bei „Voll“ ohne Winkel, beim Rechteck auch Anzahl und Abstand
 /// der zweiten Richtung bei Anzahl 1.
 fn pattern_slots(plan: &PatternPlan) -> Vec<(PatternSlot, f64)> {
@@ -312,6 +374,11 @@ fn pattern_slots(plan: &PatternPlan) -> Vec<(PatternSlot, f64)> {
         PatternKind::Circular { .. } => vec![
             (PatternSlot::Count, count(plan.counts[0])),
             (PatternSlot::Angle, plan.values[0]),
+        ],
+        PatternKind::Path { .. } => vec![
+            (PatternSlot::Count, count(plan.counts[0])),
+            (PatternSlot::Spacing1, plan.values[0]),
+            (PatternSlot::Start, plan.values[1]),
         ],
     }
 }
@@ -337,6 +404,13 @@ impl Sketch {
     /// Alle lebenden Muster.
     pub fn patterns(&self) -> impl Iterator<Item = (PatternId, &PatternData)> {
         self.patterns.iter().filter(|(_, d)| d.alive)
+    }
+
+    /// Steht in der Skizze eine Anordnung auf einem Pfad? Auch eine aufgelöste zählt, sie steht
+    /// weiter in der Datei.
+    pub fn uses_path_patterns(&self) -> bool {
+        let mut all = self.patterns.iter();
+        all.any(|(_, d)| matches!(d.kind, PatternKind::Path { .. }))
     }
 
     pub fn pattern_count(&self) -> usize {
@@ -460,7 +534,7 @@ impl Sketch {
                 instances.push(s.add_instance(&plan.sources, &source_points, *at, t)?);
             }
             let id = s.patterns.push(PatternData {
-                kind: plan.kind,
+                kind: plan.kind.clone(),
                 sources: plan.sources.clone(),
                 source_points,
                 values: Vec::new(),
@@ -534,9 +608,13 @@ impl Sketch {
                     0.0,
                 ],
             ),
+            PatternKind::Path { .. } => (
+                [count(value(PatternSlot::Count)?), 1],
+                [value(PatternSlot::Spacing1)?, value(PatternSlot::Start)?],
+            ),
         };
         Some(PatternPlan {
-            kind: d.kind,
+            kind: d.kind.clone(),
             sources: self.without_handle_parts(&d.sources),
             counts,
             values,
@@ -668,17 +746,14 @@ impl Sketch {
         for &c in &d.sources {
             inputs.extend(crate::solver::own_vars(&self.curves[c].kind));
         }
-        match d.kind {
-            PatternKind::Rect { dirs, .. } => {
-                for dir in dirs {
-                    if let PatternDir::Line(l) = dir {
-                        for p in self.curves[l].kind.points() {
-                            point(p, &mut inputs);
-                        }
-                    }
-                }
+        for c in d.kind.guides() {
+            for p in self.curves[c].kind.points() {
+                point(p, &mut inputs);
             }
-            PatternKind::Circular { center, .. } => point(center, &mut inputs),
+            inputs.extend(crate::solver::own_vars(&self.curves[c].kind));
+        }
+        if let Some(center) = d.kind.center() {
+            point(center, &mut inputs);
         }
         let mut outputs = HashSet::new();
         for inst in &d.instances {
@@ -753,29 +828,20 @@ impl Sketch {
             }
         }
         // Richtungslinie oder Mitte an einem Buchstaben: Sie hält der Text, nicht das Muster.
-        let glyph_ref = match plan.kind {
-            PatternKind::Rect { dirs, .. } => dirs
-                .iter()
-                .any(|d| matches!(d, PatternDir::Line(l) if self.has_glyph(&[*l]))),
-            PatternKind::Circular { center, .. } => self.is_text_point(center),
-        };
+        let (guides, center) = (plan.kind.guides(), plan.kind.center());
+        let glyph_ref = self.has_glyph(&guides) || center.is_some_and(|p| self.is_text_point(p));
+        if let PatternKind::Path { curves, .. } = &plan.kind
+            && curves.iter().any(|c| plan.sources.contains(c))
+        {
+            return Err(PatternProblem::PathIsSource);
+        }
         if self.has_glyph(&plan.sources) || glyph_ref {
             return Err(PatternProblem::Text);
         }
-        let dir_lines: Vec<CurveId> = match plan.kind {
-            PatternKind::Rect { dirs, .. } => dirs
-                .iter()
-                .filter_map(|d| match d {
-                    PatternDir::Line(l) => Some(*l),
-                    _ => None,
-                })
-                .collect(),
-            PatternKind::Circular { .. } => Vec::new(),
-        };
         if plan
             .sources
             .iter()
-            .chain(&dir_lines)
+            .chain(&guides)
             .any(|&c| self.is_3d_curve(c))
         {
             return Err(PatternProblem::NotIn3d);
@@ -792,12 +858,8 @@ impl Sketch {
             || points_of(self, &plan.sources)
                 .iter()
                 .any(|p| points.contains(p));
-        let instance_ref = match plan.kind {
-            PatternKind::Rect { dirs, .. } => dirs
-                .iter()
-                .any(|d| matches!(d, PatternDir::Line(l) if curves.contains(l))),
-            PatternKind::Circular { center, .. } => points.contains(&center),
-        };
+        let instance_ref = guides.iter().any(|c| curves.contains(c))
+            || center.is_some_and(|p| points.contains(&p));
         if instance_curve || instance_ref {
             return Err(PatternProblem::InstanceAsSource);
         }
@@ -847,8 +909,8 @@ impl Sketch {
                 || (positions - 1) * plan.sources.len() > PATTERN_MAX_CURVES
         };
         let mut out = Vec::new();
-        match plan.kind {
-            PatternKind::Rect {
+        match &plan.kind {
+            &PatternKind::Rect {
                 dirs,
                 extent,
                 symmetric,
@@ -902,7 +964,7 @@ impl Sketch {
                     }
                 }
             }
-            PatternKind::Circular { center, mode } => {
+            &PatternKind::Circular { center, mode } => {
                 if self.check_point(center).is_err() {
                     return Err(PatternProblem::BadDirection);
                 }
@@ -947,8 +1009,62 @@ impl Sketch {
                     out.push(([k, 0], t));
                 }
             }
+            PatternKind::Path {
+                curves,
+                extent,
+                symmetric,
+                flip,
+                along,
+            } => {
+                let n = count(plan.counts[0])?;
+                if too_many(n as usize) {
+                    return Err(PatternProblem::TooMany);
+                }
+                let [value, start] = plan.values;
+                if !(value.is_finite() && value > tol.linear && value <= MAX_COORD) {
+                    return Err(PatternProblem::ZeroStep);
+                }
+                if !(0.0..=1.0).contains(&start) {
+                    return Err(PatternProblem::BadStart);
+                }
+                let steps = path_steps(n as u32, value, *extent, *symmetric);
+                if steps.windows(2).any(|w| w[1].1 - w[0].1 <= tol.linear) {
+                    return Err(PatternProblem::ZeroStep);
+                }
+                let path = self.pattern_path(curves, *flip)?;
+                let run = PathRun {
+                    start,
+                    along: *along,
+                    near: self.middle_of(&plan.sources),
+                };
+                for (k, s) in steps.into_iter().filter(|(k, _)| *k != 0) {
+                    out.push(([k, 0], in_plane(&run.motion(&path, s))));
+                }
+            }
         }
         Ok(out)
+    }
+
+    /// Der Pfad aus den Kurven in seiner Laufrichtung.
+    pub fn pattern_path(&self, curves: &[CurveId], flip: bool) -> Result<Path, PatternProblem> {
+        let pieces: Option<Vec<PathPiece>> = curves
+            .iter()
+            .map(|&c| self.path_piece(c, &Frame::WORLD))
+            .collect();
+        let tol = self.tol.linear;
+        let path = pieces
+            .and_then(|p| chain(p, |p| (p.start(), p.end()), PathPiece::reversed, tol))
+            .and_then(|p| Path::new(p, tol))
+            .ok_or(PatternProblem::BadPath)?;
+        Ok(if flip { path.reversed() } else { path })
+    }
+
+    /// Mitte der gemeinsamen Hülle der Kurven.
+    pub fn middle_of(&self, curves: &[CurveId]) -> DVec3 {
+        let boxes = curves.iter().filter_map(|&c| Some(self.geom(c)?.bbox()));
+        boxes
+            .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
+            .map_or(DVec3::ZERO, |(lo, hi)| ((lo + hi) * 0.5).extend(0.0))
     }
 
     /// Legt ein Exemplar an der Lage `t` an: neue Punkte zu `source_points`, Kopien der Kurven
@@ -1007,6 +1123,9 @@ impl Sketch {
                 wanted.values[0] = 0.0;
             }
         }
+        if let PatternKind::Path { .. } = wanted.kind {
+            wanted.counts[1] = 1;
+        }
         if wanted == current {
             return Ok(PatternEdit::default());
         }
@@ -1023,7 +1142,7 @@ impl Sketch {
                 s.patterns[id].sources = wanted.sources.clone();
                 s.patterns[id].source_points = points_of(s, &wanted.sources);
             }
-            s.patterns[id].kind = wanted.kind;
+            s.patterns[id].kind = wanted.kind.clone();
             s.patterns[id].suppressed = wanted.suppressed.clone();
             s.write_pattern_values(id, &wanted)?;
             let sync = s.sync_pattern(id)?;
@@ -1287,9 +1406,9 @@ impl Sketch {
             return;
         }
         self.dissolve_where(|d| {
-            let direction = matches!(d.kind, PatternKind::Rect { dirs, .. }
-                if dirs.contains(&PatternDir::Line(c)));
-            direction || d.sources.contains(&c) || d.instances.iter().any(|i| i.curves.contains(&c))
+            d.kind.guides().contains(&c)
+                || d.sources.contains(&c)
+                || d.instances.iter().any(|i| i.curves.contains(&c))
         });
     }
 
@@ -1300,8 +1419,7 @@ impl Sketch {
             return;
         }
         self.dissolve_where(|d| {
-            let center = matches!(d.kind, PatternKind::Circular { center, .. } if center == p);
-            center
+            d.kind.center() == Some(p)
                 || d.source_points.contains(&p)
                 || d.instances.iter().any(|i| i.points.contains(&p))
         });
@@ -1310,10 +1428,7 @@ impl Sketch {
     /// Die Mitten aller lebenden Kreismuster: Sie gelten als benutzt, auch ohne Kurve.
     pub(crate) fn pattern_centers(&self) -> Vec<PointId> {
         self.patterns()
-            .filter_map(|(_, d)| match d.kind {
-                PatternKind::Circular { center, .. } => Some(center),
-                PatternKind::Rect { .. } => None,
-            })
+            .filter_map(|(_, d)| d.kind.center())
             .collect()
     }
 
@@ -1348,7 +1463,7 @@ impl Sketch {
         vec![c]
     }
 
-    /// Multipliziert die Abstände der Rechteckmuster mit `factor`, deren Vorlagen alle in
+    /// Multipliziert die Abstände der Rechteck- und Pfadmuster mit `factor`, deren Vorlagen alle in
     /// `curves` liegen und deren Richtungslinien in `curves` liegen oder festgehalten sind
     /// (`held_line`). Anzahl und Winkel bleiben. Liefert die geänderten Werte; `None`, wenn ein
     /// Abstand aus dem erlaubten Bereich fiele.
@@ -1362,13 +1477,15 @@ impl Sketch {
         let ids: Vec<PatternId> = self.patterns().map(|(id, _)| id).collect();
         for id in ids {
             let d = &self.patterns[id];
-            let PatternKind::Rect { dirs, .. } = d.kind else {
-                continue;
+            let lines_ok = match &d.kind {
+                PatternKind::Circular { .. } => continue,
+                kind @ PatternKind::Rect { .. } => kind
+                    .guides()
+                    .iter()
+                    .all(|l| curves.contains(l) || held_line(*l)),
+                // Ein festgehaltener Pfad wächst nicht mit.
+                PatternKind::Path { curves: path, .. } => path.iter().all(|c| curves.contains(c)),
             };
-            let lines_ok = dirs.iter().all(|dir| match *dir {
-                PatternDir::Line(l) => curves.contains(&l) || held_line(l),
-                _ => true,
-            });
             if !lines_ok || !d.sources.iter().all(|c| curves.contains(c)) {
                 continue;
             }

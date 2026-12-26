@@ -152,7 +152,9 @@ pub fn suggestion(se: &SketchSession, sf: &SketchFeature, kind: FieldKind) -> St
             format_number(v.to_degrees(), 1)
         }
         // Faktor und Rho haben keine Einheit: Zoll darf sie nicht umrechnen.
-        Some(v) if kind == FieldKind::ScaleFactor => format_factor(v),
+        Some(v) if matches!(kind, FieldKind::ScaleFactor | FieldKind::PatternStart) => {
+            format_factor(v)
+        }
         Some(v) if kind == FieldKind::Rho => format_rho(v),
         Some(v) => planora_i18n::fmt_len_num(v),
         None => String::new(),

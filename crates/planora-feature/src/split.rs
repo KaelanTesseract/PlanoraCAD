@@ -164,9 +164,7 @@ pub(crate) fn direction_dependencies(d: &DirectionRef, out: &mut Vec<FeatureId>)
         DirectionRef::Plane(b) => b.dependencies(out),
         DirectionRef::Edge(e) => edge_dependencies(e, out),
         DirectionRef::Face(f) => out.push(FeatureId(f.origin)),
-        DirectionRef::ConstructionAxis(id) | DirectionRef::UcsAxis(id, _) => {
-            out.push(id.owner())
-        }
+        DirectionRef::ConstructionAxis(id) | DirectionRef::UcsAxis(id, _) => out.push(id.owner()),
     }
 }
 

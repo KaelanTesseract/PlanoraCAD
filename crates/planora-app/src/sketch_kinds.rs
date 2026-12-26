@@ -166,6 +166,8 @@ pub enum ToolKind {
     PatternRect,
     /// Fusion „Runde Anordnung“ (Skizzen 5).
     PatternCircular,
+    /// „Anordnung auf Pfad“ in der Skizze (TP 12); Fusion hat sie nur im Modell.
+    PatternPath,
     /// Fusion „Projizieren“ im Klappmenü „Projizieren/Einschließen“ (Skizzen 6); läuft über
     /// [`crate::state::AppState::project_into_sketch`], nicht über die Stufen der Formen.
     Project,
@@ -234,6 +236,7 @@ impl ToolKind {
         ToolKind::ChamferTwoDistances,
         ToolKind::PatternRect,
         ToolKind::PatternCircular,
+        ToolKind::PatternPath,
         ToolKind::Project,
         ToolKind::Intersect,
         ToolKind::Silhouette,
@@ -260,7 +263,7 @@ impl ToolKind {
             SlotCenterToCenter | SlotOverall | SlotCenterPoint | SlotThreePointArc
             | SlotCenterPointArc => Tool::Slot,
             Fillet | ChamferEqual | ChamferDistanceAngle | ChamferTwoDistances => Tool::Fillet,
-            PatternRect | PatternCircular => Tool::Pattern,
+            PatternRect | PatternCircular | PatternPath => Tool::Pattern,
             Project | Intersect | Silhouette | Include3d | ProjectToSurface | IntersectionCurve
             | SpunProfile | Isoparametric => Tool::ProjectEdge,
             SplineFit | SplineControl | Conic => Tool::Spline,
@@ -278,10 +281,10 @@ impl ToolKind {
             Tool::Polygon => &all[11..14],
             Tool::Slot => &all[14..19],
             Tool::Fillet => &all[19..23],
-            Tool::Pattern => &all[23..25],
-            Tool::ProjectEdge => &all[25..33],
-            Tool::Spline => &all[33..36],
-            Tool::Line => &all[36..38],
+            Tool::Pattern => &all[23..26],
+            Tool::ProjectEdge => &all[26..34],
+            Tool::Spline => &all[34..37],
+            Tool::Line => &all[37..39],
             _ => &[],
         }
     }
@@ -357,7 +360,7 @@ impl ToolKind {
             ChamferDistanceAngle => &[&[], &[], &[F::Distance, F::Angle]],
             ChamferTwoDistances => &[&[], &[], &[F::Distance, F::Distance2]],
             // Die Muster haben ihren eigenen Ablauf (`sketch_pattern::pattern_fields`).
-            PatternRect | PatternCircular => &[&[]],
+            PatternRect | PatternCircular | PatternPath => &[&[]],
             Project | Intersect | Silhouette | Include3d | ProjectToSurface | IntersectionCurve
             | SpunProfile | Isoparametric => &[&[]],
             // Die Klicks sammelt `click_spline`, Eingabe oder Doppelklick schließt ab.
@@ -404,6 +407,7 @@ impl ToolKind {
             ChamferTwoDistances => tr!("sketch-kind-chamfer-two-distances-hint"),
             PatternRect => tr!("sketch-kind-pattern-rect-hint"),
             PatternCircular => tr!("sketch-kind-pattern-circular-hint"),
+            PatternPath => tr!("sketch-kind-pattern-path-hint"),
             Project => tr!("sketch-tool-project-edge-hint"),
             Intersect => tr!("sketch-kind-intersect-hint"),
             Silhouette => tr!("sketch-kind-silhouette-hint"),
@@ -449,6 +453,7 @@ impl ToolKind {
             ChamferTwoDistances => Action::SketchChamferTwoDistances,
             PatternRect => Action::SketchPatternRect,
             PatternCircular => Action::SketchPatternCircular,
+            PatternPath => Action::SketchPatternPath,
             Project => Action::SketchProjectEdge,
             Intersect => Action::SketchIntersect,
             Silhouette => Action::SketchSilhouette,
@@ -491,7 +496,7 @@ impl ToolKind {
             ChamferEqual | ChamferDistanceAngle | ChamferTwoDistances => {
                 crate::msg!("sketch-chamfer-too-big")
             }
-            PatternRect | PatternCircular => crate::msg!("sketch-pattern-empty"),
+            PatternRect | PatternCircular | PatternPath => crate::msg!("sketch-pattern-empty"),
             Project => crate::msg!("sketch-pick-project"),
             Intersect => crate::msg!("sketch-pick-intersect"),
             Silhouette => crate::msg!("sketch-pick-silhouette"),

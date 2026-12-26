@@ -30,9 +30,9 @@ use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature};
 use planora_feature::body_copy::{BodyCopy, CopyItem};
 use planora_feature::body_scale::{BodyScale, ScaleFactors};
 use planora_feature::clearance::{ClearanceStandard, Fastener, Fit};
+use planora_feature::pattern::construct::ConstructionRef;
 use planora_feature::pattern::layout::{Spread, Way};
 use planora_feature::pattern::mirror::MirrorStep;
-use planora_feature::pattern::construct::ConstructionRef;
 use planora_feature::pattern::step::{
     CircleSpread, PathRow, PatternLayout, PatternStep, PlacedObjects, Row,
 };
@@ -334,11 +334,13 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     }
 }
 /// Braucht der Stand Format 52? Mindestens ein Schritt „Anordnung“ oder „Spiegeln“ (TP 12), auch
-/// unterdrückt. [`decode_version`] prüft damit auch gelesene Dateien.
+/// unterdrückt, oder eine Skizze mit einer Anordnung auf einem Pfad. [`decode_version`] prüft damit auch gelesene Dateien.
 pub fn needs_format_52(s: &Snapshot) -> bool {
-    s.features
-        .iter()
-        .any(|f| matches!(f.kind, FeatureKind::Pattern(_) | FeatureKind::Mirror(_)))
+    s.features.iter().any(|f| match &f.kind {
+        FeatureKind::Pattern(_) | FeatureKind::Mirror(_) => true,
+        FeatureKind::Sketch(s) => s.sketch.uses_path_patterns(),
+        _ => false,
+    })
 }
 
 /// Braucht der Stand Format 51? Mindestens ein Schritt „Verjüngung“ (TP 13 Etappe 4), auch
@@ -1383,6 +1385,7 @@ fn constraint_to(k: &ConstraintKind) -> ConstraintKindDto {
                 PatternSlot::Spacing2 => MusterFeldDto::Abstand2,
                 PatternSlot::Count => MusterFeldDto::Anzahl,
                 PatternSlot::Angle => MusterFeldDto::Winkel,
+                PatternSlot::Start => MusterFeldDto::Start,
             },
             wert: *v,
         },
@@ -1465,6 +1468,7 @@ fn constraint_from(d: &ConstraintKindDto) -> std::result::Result<ConstraintKind,
                 MusterFeldDto::Abstand2 => PatternSlot::Spacing2,
                 MusterFeldDto::Anzahl => PatternSlot::Count,
                 MusterFeldDto::Winkel => PatternSlot::Angle,
+                MusterFeldDto::Start => PatternSlot::Start,
             },
             *wert,
         ),
@@ -1489,8 +1493,8 @@ fn pattern_to(m: &PatternRecord) -> PatternDto {
         PatternDir::Perpendicular => MusterRichtungDto::Senkrecht,
     };
     PatternDto {
-        art: match m.kind {
-            PatternKind::Rect {
+        art: match &m.kind {
+            &PatternKind::Rect {
                 dirs,
                 extent,
                 symmetric,
@@ -1498,6 +1502,19 @@ fn pattern_to(m: &PatternRecord) -> PatternDto {
                 richtungen: dirs.map(dir),
                 gesamt: extent,
                 symmetrisch: symmetric,
+            },
+            PatternKind::Path {
+                curves,
+                extent,
+                symmetric,
+                flip,
+                along,
+            } => MusterArtDto::Pfad {
+                kurven: curves.iter().map(|c| c.index()).collect(),
+                gesamt: *extent,
+                symmetrisch: *symmetric,
+                umgekehrt: *flip,
+                entlang: *along,
             },
             PatternKind::Circular { center, mode } => MusterArtDto::Kreis {
                 mitte: center.index(),
@@ -1573,7 +1590,7 @@ fn patterns_from(origin: &str, feature: &str, d: &SketchDto) -> Result<Vec<Patte
             check_len(origin, &|| tr!("proj-l-points"), e.punkte.len())?;
             check_len(origin, &|| tr!("proj-l-curves"), e.kurven.len())?;
         }
-        let kind = match m.art {
+        let kind = match m.art.clone() {
             MusterArtDto::Rechteck {
                 richtungen,
                 gesamt,
@@ -1582,6 +1599,19 @@ fn patterns_from(origin: &str, feature: &str, d: &SketchDto) -> Result<Vec<Patte
                 dirs: [dir(richtungen[0])?, dir(richtungen[1])?],
                 extent: gesamt,
                 symmetric: symmetrisch,
+            },
+            MusterArtDto::Pfad {
+                kurven,
+                gesamt,
+                symmetrisch,
+                umgekehrt,
+                entlang,
+            } => PatternKind::Path {
+                curves: kurven.iter().map(|&i| curve(i)).collect::<Result<_>>()?,
+                extent: gesamt,
+                symmetric: symmetrisch,
+                flip: umgekehrt,
+                along: entlang,
             },
             MusterArtDto::Kreis { mitte, art } => PatternKind::Circular {
                 center: point(mitte)?,

@@ -28,6 +28,7 @@ pub mod command_catalog;
 pub mod commands;
 pub mod compound_build;
 pub mod construct_dialog;
+pub mod construct_object;
 pub mod crash;
 pub mod crash_addr;
 pub mod crash_dialog;

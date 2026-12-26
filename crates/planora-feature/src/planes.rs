@@ -8,6 +8,7 @@
 use crate::axes::AxisEdgeRef;
 use crate::error::FeatureError;
 use crate::model::{Document, FeatureId, FeatureKind, SketchPlane, StandardPlane};
+use crate::pattern::construct::ConstructionGeom;
 use crate::refs::{
     EdgeRef, FaceRef, RefCache, first_face, resolve_edge, resolve_edge_cached, resolve_face,
 };
@@ -15,8 +16,7 @@ use crate::ucs::{child_axis, child_plane, require_ucs_frame};
 use planora_i18n::tr;
 use planora_kernel::{Curve, Solid, Surface};
 use planora_math::{DQuat, DVec3, Frame, Tolerance};
-use crate::pattern::construct::ConstructionGeom;
-use planora_sketch::path::{Path, PathPiece, chain};
+use planora_sketch::path::{PATH_POLY_STEPS, Path, PathPiece, chain};
 use planora_sketch::{CurveId, CurveKind, PointId, plane_of_face};
 
 /// Bezug einer Ebene: Grundebene, ebene Körperfläche oder eine frühere Konstruktionsebene.
@@ -444,9 +444,9 @@ pub fn resolve_plane_base(
             plane_of_face(solids[found.body], found.face)
                 .ok_or_else(|| FeatureError::InvalidInput(tr!("feature-plane-face-not-flat")))
         }
-        PlaneBase::Plane(id) => doc.plane_frame(*id).ok_or_else(|| {
-            doc.no_place(*id, |name| tr!("feature-plane-not-plane", name = name))
-        }),
+        PlaneBase::Plane(id) => doc
+            .plane_frame(*id)
+            .ok_or_else(|| doc.no_place(*id, |name| tr!("feature-plane-not-plane", name = name))),
         PlaneBase::Ucs(id, p) => Ok(child_plane(&require_ucs_frame(doc, *id)?, *p)),
     }
 }
@@ -1320,9 +1320,6 @@ fn two_edges_frame(
     Ok(fusion_default_frame(origin, n))
 }
 
-/// Punkte je Freiformkante (Annäherung als Linienzug).
-const PATH_POLY_STEPS: usize = 512;
-
 fn path_empty() -> FeatureError {
     FeatureError::InvalidInput(tr!("feature-plane-path-empty"))
 }
@@ -1367,44 +1364,7 @@ fn path_geom<'a>(
         }
         AxisEdgeRef::Sketch { sketch, curve } => {
             let sk = computed_sketch(doc, *sketch)?;
-            let frame = *sk.frame();
-            let world = |p: PointId| -> Result<DVec3, FeatureError> {
-                let l = sk.point_xyz(p).map_err(|_| path_empty())?;
-                Ok(frame.point(l.x, l.y, l.z))
-            };
-            match sk.curve(*curve).map(|c| c.kind.clone()) {
-                Some(CurveKind::Line { a, b }) => Ok(PathPiece::Line {
-                    a: world(a)?,
-                    b: world(b)?,
-                }),
-                Some(CurveKind::Arc { center, start, end }) => {
-                    let xy = |p: PointId| sk.point_xy(p).map_err(|_| path_empty());
-                    let (c, s, e) = (xy(center)?, xy(start)?, xy(end)?);
-                    let (ds, de) = (s - c, e - c);
-                    let t0 = ds.y.atan2(ds.x);
-                    let mut sweep = (de.y.atan2(de.x) - t0).rem_euclid(std::f64::consts::TAU);
-                    if sweep <= 0.0 {
-                        sweep = std::f64::consts::TAU;
-                    }
-                    Ok(PathPiece::Arc {
-                        center: frame.point(c.x, c.y, 0.0),
-                        ex: frame.x,
-                        ey: frame.y,
-                        radius: ds.length(),
-                        t0,
-                        sweep,
-                    })
-                }
-                Some(_) => {
-                    let pl = sk
-                        .curve_polyline(*curve, PATH_POLY_STEPS)
-                        .ok_or_else(path_empty)?;
-                    Ok(PathPiece::Poly(
-                        pl.into_iter().map(|p| frame.point(p.x, p.y, 0.0)).collect(),
-                    ))
-                }
-                None => Err(path_empty()),
-            }
+            sk.path_piece(*curve, sk.frame()).ok_or_else(path_empty)
         }
     }
 }

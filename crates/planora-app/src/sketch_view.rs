@@ -773,6 +773,7 @@ pub fn kind_msg(kind: &ConstraintKind) -> crate::msg::Msg {
             PatternSlot::Spacing2 => crate::msg!("sketch-pattern-slot-spacing2"),
             PatternSlot::Count => crate::msg!("sketch-pattern-slot-count"),
             PatternSlot::Angle => crate::msg!("sketch-pattern-slot-angle"),
+            PatternSlot::Start => crate::msg!("sketch-pattern-slot-start"),
         },
     }
 }
@@ -1336,7 +1337,8 @@ fn shown_planes(state: &AppState) -> Vec<(planora_render::PlaneRect, bool)> {
         .into_iter()
         .map(|(id, p, r)| (r, state.ucs_part_highlighted(id, UcsPart::Plane(p))));
     // Vorschau des offenen Ebenen-Fensters in der Hervorhebungsfarbe (noch kein Feature).
-    let preview = state.plane_pick.and_then(|p| p.preview).map(|r| (r, true));
+    let preview = state.plane_pick.and_then(|p| p.preview).into_iter();
+    let preview = preview.chain(state.previewed_planes()).map(|r| (r, true));
     origins
         .chain(features)
         .chain(children)
@@ -1446,7 +1448,8 @@ pub fn construction_axis_strokes(state: &AppState, view: &StrokeView, out: &mut 
         );
     }
     // Vorschau des offenen Achsfensters in der Hervorhebungsfarbe (noch kein Feature).
-    if let Some((a, b)) = state.plane_pick.and_then(|p| p.axis_preview) {
+    let preview = state.plane_pick.and_then(|p| p.axis_preview).into_iter();
+    for (a, b) in preview.chain(state.previewed_axes()) {
         push_stroke(
             out,
             view,
@@ -1501,7 +1504,8 @@ pub fn construction_point_strokes(
     };
     // Dazu die eingeblendeten Ursprünge der Benutzerkoordinatensysteme (TP 7 E3) und die Vorschau
     // des offenen Punktfensters, hervorgehoben (noch kein Feature).
-    let preview = state.plane_pick.and_then(|p| p.point_preview);
+    let preview = state.plane_pick.and_then(|p| p.point_preview).into_iter();
+    let preview = preview.chain(state.previewed_points());
     let markers = state
         .point_markers()
         .into_iter()

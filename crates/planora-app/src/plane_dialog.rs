@@ -416,11 +416,12 @@ pub struct PlaneDialog {
 }
 
 /// Name eines Features für die Anzeige im Feld.
-fn feature_name(state: &AppState, id: FeatureId) -> String {
-    state
-        .document
-        .feature(id)
-        .map_or_else(|| tr!("state-feature-n", n = id.0), |f| f.name.clone())
+pub(crate) fn feature_name(state: &AppState, id: FeatureId) -> String {
+    // Auch Kopien von Ebenen, Achsen und Punkten (TP 12).
+    match state.document.object_name(id) {
+        "" => tr!("state-feature-n", n = id.owner().0),
+        name => name.to_string(),
+    }
 }
 
 pub(crate) fn standard_label(p: StandardPlane) -> String {
@@ -1946,7 +1947,7 @@ pub(crate) fn uses_later_geometry(
     };
     origins
         .into_iter()
-        .any(|o| doc.index_of(FeatureId(o)).is_none_or(|i| i >= own))
+        .any(|o| doc.index_of(FeatureId(o).owner()).is_none_or(|i| i >= own))
 }
 
 /// Liegt das Feature `id` beim Bearbeiten von `editing` nicht davor (es selbst oder ein
@@ -1956,7 +1957,8 @@ pub(crate) fn is_later(state: &AppState, editing: Option<FeatureId>, id: Feature
         return false;
     };
     let doc = &state.document;
-    match (doc.index_of(id), doc.index_of(editing)) {
+    // Eine Kopie steht an der Stelle ihres Musters.
+    match (doc.index_of(id.owner()), doc.index_of(editing)) {
         (Some(a), Some(b)) => a >= b,
         _ => true,
     }

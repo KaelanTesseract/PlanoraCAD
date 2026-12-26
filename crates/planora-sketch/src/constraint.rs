@@ -1973,6 +1973,12 @@ impl Sketch {
         } else if slot.is_spacing() {
             finite(v)?;
             self.check_positive(v.abs())
+        } else if slot == PatternSlot::Start {
+            if (0.0..=1.0).contains(&v) {
+                Ok(())
+            } else {
+                Err(PatternProblem::BadStart.error())
+            }
         } else {
             finite_angle(v)?;
             let tol = self.tolerance().angular;

@@ -71,9 +71,7 @@ impl SpunSpec {
         }
         match &self.axis {
             SpunAxis::Ref(AxisRef::Edge(e)) => edge_origins(e, out),
-            SpunAxis::Ref(AxisRef::Construction(id) | AxisRef::Ucs(id, _)) => {
-                out.push(id.owner())
-            }
+            SpunAxis::Ref(AxisRef::Construction(id) | AxisRef::Ucs(id, _)) => out.push(id.owner()),
             _ => {}
         }
     }

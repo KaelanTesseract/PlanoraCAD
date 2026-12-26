@@ -77,9 +77,7 @@ impl ConstructionRef {
     pub(super) fn check(&self) -> Result<(), FeatureError> {
         let ok = match self {
             ConstructionRef::Plane(b) => !matches!(b, PlaneBase::Face(_)),
-            ConstructionRef::Axis(a) => {
-                !matches!(a, AxisRef::Edge(_) | AxisRef::SketchLine { .. })
-            }
+            ConstructionRef::Axis(a) => !matches!(a, AxisRef::Edge(_) | AxisRef::SketchLine { .. }),
             ConstructionRef::Point(p) => {
                 !matches!(p, PointRef::EdgeEnd { .. } | PointRef::SketchPoint { .. })
             }

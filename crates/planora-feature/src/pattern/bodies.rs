@@ -54,7 +54,12 @@ impl PatternStep {
             return self.compute_construction(source, doc, &solids, tol);
         }
         let middle = || {
-            let sources: Vec<&Solid> = self.objects.bodies().iter().filter_map(|r| doc.body(*r)).collect();
+            let sources: Vec<&Solid> = self
+                .objects
+                .bodies()
+                .iter()
+                .filter_map(|r| doc.body(*r))
+                .collect();
             middle_of(&sources, tol)
         };
         let mut motions = self.layout.motions(doc, &solids, tol, middle)?;
@@ -129,7 +134,10 @@ impl Document {
         match &f.kind {
             FeatureKind::Pattern(p) => {
                 let per_body = f.result.as_ref()?.bodies.len() / p.objects.bodies().len().max(1);
-                p.objects.bodies().get(r.index.checked_div(per_body)?).copied()
+                p.objects
+                    .bodies()
+                    .get(r.index.checked_div(per_body)?)
+                    .copied()
             }
             FeatureKind::Mirror(m) => {
                 let key = self.body_key(r);

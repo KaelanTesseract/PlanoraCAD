@@ -68,6 +68,10 @@ pub enum FieldKind {
     PatternSpacing2,
     /// Anzahl des Kreismusters.
     PatternCount,
+    /// Abstand (oder Gesamtlänge) auf einem Pfad, größer als null (TP 12).
+    PatternDistance,
+    /// Startpunkt auf dem Pfad als Anteil seiner Länge, 0 bis 1.
+    PatternStart,
     /// Gesamtwinkel des Kreismusters in Grad: Vorzeichen erlaubt, nie null, höchstens 360°.
     PatternAngle,
     /// Rho des Kegelschnitts (Skizzen 7): reine Zahl nach [`planora_sketch::conic_rho_ok`], wird nie
@@ -93,6 +97,7 @@ impl FieldKind {
             | FieldKind::PatternCount1
             | FieldKind::PatternCount2
             | FieldKind::PatternCount
+            | FieldKind::PatternStart
             | FieldKind::Rho => ParamUnit::Number,
             _ => ParamUnit::Length,
         }
@@ -127,6 +132,8 @@ impl FieldKind {
             FieldKind::PatternCount2 => tr!("sketch-pattern-slot-count2"),
             FieldKind::PatternSpacing2 => tr!("sketch-pattern-slot-spacing2"),
             FieldKind::PatternCount => tr!("sketch-pattern-slot-count"),
+            FieldKind::PatternDistance => tr!("sketch-field-distance"),
+            FieldKind::PatternStart => tr!("sketch-pattern-slot-start"),
             FieldKind::PatternAngle => tr!("sketch-pattern-slot-angle"),
             FieldKind::Rho => tr!("sketch-field-rho"),
             FieldKind::ZDistance => tr!("sketch-field-z-distance"),
@@ -141,6 +148,8 @@ impl FieldKind {
             FieldKind::PatternCount2 => PatternSlot::Count2,
             FieldKind::PatternSpacing2 => PatternSlot::Spacing2,
             FieldKind::PatternCount => PatternSlot::Count,
+            FieldKind::PatternDistance => PatternSlot::Spacing1,
+            FieldKind::PatternStart => PatternSlot::Start,
             FieldKind::PatternAngle => PatternSlot::Angle,
             _ => return None,
         })
@@ -354,6 +363,10 @@ fn read_field(
         FieldKind::PatternSpacing1 | FieldKind::PatternSpacing2 if !v.is_finite() || v == 0.0 => {
             Err(tr!("sketch-field-pattern-spacing"))
         }
+        FieldKind::PatternDistance if !(v.is_finite() && v > 0.0) => {
+            Err(tr!("sketch-field-pattern-distance"))
+        }
+        FieldKind::PatternStart if !(0.0..=1.0).contains(&v) => Err(tr!("sketch-pattern-start")),
         FieldKind::PatternAngle if !v.is_finite() || v == 0.0 || v.abs() > 360.0 => {
             Err(tr!("sketch-pattern-angle-range"))
         }
@@ -361,6 +374,8 @@ fn read_field(
         FieldKind::PatternCount1
         | FieldKind::PatternCount2
         | FieldKind::PatternCount
+        | FieldKind::PatternDistance
+        | FieldKind::PatternStart
         | FieldKind::PatternSpacing1
         | FieldKind::PatternSpacing2 => Ok(Some(v)),
         FieldKind::Sides if !(3.0..=64.0).contains(&v) || v.fract() != 0.0 => {
@@ -734,6 +749,8 @@ impl SketchSession {
             | F::PatternCount2
             | F::PatternSpacing2
             | F::PatternCount
+            | F::PatternDistance
+            | F::PatternStart
             | F::PatternAngle
             | F::Rho
             | F::ZDistance => return None,

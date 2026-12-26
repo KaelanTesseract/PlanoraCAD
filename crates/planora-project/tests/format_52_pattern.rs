@@ -289,7 +289,10 @@ fn round_trip_keeps_paths_and_construction() {
     let loaded = Document::from_snapshot(back, 0.01).unwrap();
     for id in ids {
         let (a, b) = (loaded.feature(id).unwrap(), d.feature(id).unwrap());
-        assert_eq!(a.kind, b.kind);
+        // Skizzen zählen beim Laden ihren Stand neu; sie vergleicht der Text oben.
+        if !matches!(a.kind, FeatureKind::Sketch(_)) {
+            assert_eq!(a.kind, b.kind);
+        }
         assert_eq!(a.status, b.status);
     }
     let copies = |d: &Document| -> Vec<_> {
@@ -319,4 +322,71 @@ fn step_numbers_stay_below_the_copies() {
     let mut snap = d.snapshot();
     snap.next_id = 1 << 32;
     assert!(Document::from_snapshot(snap, 0.01).is_err());
+}
+
+/// Eine Skizze mit einer Linie als Pfad und einem Kreis als Vorlage; `on_path` ordnet auf dem Pfad
+/// an, sonst rechteckig.
+fn sketch_pattern(on_path: bool) -> Document {
+    use planora_sketch::{PatternDir, PatternKind, PatternPlan};
+    let mut sk = Sketch::new(Frame::WORLD, "S", Tolerance::default());
+    let (a, b) = (sk.add_point(0.0, 0.0), sk.add_point(40.0, 0.0));
+    let line = sk.add_line(a.unwrap(), b.unwrap()).unwrap();
+    let c = sk.add_point(0.0, 5.0).unwrap();
+    let circle = sk.add_circle(c, 1.0).unwrap();
+    let kind = if on_path {
+        PatternKind::Path {
+            curves: vec![line],
+            extent: true,
+            symmetric: true,
+            flip: true,
+            along: false,
+        }
+    } else {
+        PatternKind::Rect {
+            dirs: [PatternDir::Line(line), PatternDir::Perpendicular],
+            extent: [false; 2],
+            symmetric: [false; 2],
+        }
+    };
+    sk.add_pattern(&PatternPlan {
+        kind,
+        sources: vec![circle],
+        counts: [3, 1],
+        values: [10.0, if on_path { 0.25 } else { 10.0 }],
+        suppressed: vec![],
+    })
+    .unwrap();
+    let mut d = Document::new();
+    let sketch = SketchFeature {
+        sketch: sk,
+        plane: SketchPlane::Standard(StandardPlane::XY),
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    };
+    d.add_feature("Skizze", FeatureKind::Sketch(sketch))
+        .unwrap();
+    d
+}
+
+#[test]
+fn only_a_path_in_a_sketch_needs_the_format() {
+    let old = sketch_pattern(false).snapshot();
+    assert!(!needs_format_52(&old));
+    let snap = sketch_pattern(true).snapshot();
+    assert!(needs_format_52(&snap));
+    let text = encode_version(&snap).unwrap();
+    assert_eq!(value(&text)["format"], 52);
+    let back = decode_version(&text, "x").unwrap();
+    let again = encode_version(&back).unwrap();
+    assert_eq!(value(&again), value(&text));
+    let kinds = |s: &Snapshot| -> Vec<planora_sketch::PatternKind> {
+        let sketch = s.features.iter().find_map(|f| match &f.kind {
+            FeatureKind::Sketch(k) => Some(k),
+            _ => None,
+        });
+        let all = sketch.unwrap().sketch.patterns();
+        all.map(|(_, d)| d.kind.clone()).collect()
+    };
+    assert_eq!(kinds(&back), kinds(&snap));
 }

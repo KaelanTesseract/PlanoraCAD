@@ -6,6 +6,7 @@ use planora_i18n::tr;
 use planora_kernel::Solid;
 use planora_math::{DMat4, DVec3, Tolerance};
 
+use super::construct::ConstructionRef;
 use super::layout::{MAX_INSTANCES, Spread, Way, circle_steps, line_steps};
 use crate::axes::AxisEdgeRef;
 use crate::compute::in_range;
@@ -14,7 +15,6 @@ use crate::model::{BodyRef, Document, FeatureId};
 use crate::placement::LineRef;
 use crate::plane_rect::exact_box;
 use crate::planes::{AxisRef, axis_dependencies, path_edge_dependencies, resolve_path};
-use super::construct::ConstructionRef;
 use planora_sketch::path::{Path, PathRun, path_steps};
 
 /// Namen der Kopien, nach der Nummer ihrer Kennung ([`planora_drawing::parts::BodyKey::index`]).
@@ -204,6 +204,10 @@ impl PatternLayout {
 
     pub fn is_circle(&self) -> bool {
         matches!(self, PatternLayout::Circle { .. })
+    }
+
+    pub fn is_path(&self) -> bool {
+        matches!(self, PatternLayout::Path(_))
     }
 
     /// Die Nummern aller Exemplare, mit Original.

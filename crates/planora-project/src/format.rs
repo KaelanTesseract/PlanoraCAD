@@ -2944,6 +2944,8 @@ pub enum MusterFeldDto {
     Abstand2,
     Anzahl,
     Winkel,
+    /// Startpunkt auf dem Pfad (ab Format 52).
+    Start,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -3068,7 +3070,7 @@ pub enum KreisArtDto {
 }
 
 /// Art eines Musters (ab Format 15). `gesamt`: der Wert ist die Gesamtlänge statt des Abstands.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
 pub enum MusterArtDto {
     Rechteck {
@@ -3079,6 +3081,14 @@ pub enum MusterArtDto {
     Kreis {
         mitte: usize,
         art: KreisArtDto,
+    },
+    /// Ab Format 52 (TP 12).
+    Pfad {
+        kurven: Vec<usize>,
+        gesamt: bool,
+        symmetrisch: bool,
+        umgekehrt: bool,
+        entlang: bool,
     },
 }
 

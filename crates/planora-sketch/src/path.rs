@@ -2,8 +2,12 @@
 //! Bogenlänge. Eine Rechnung für „Anordnung auf Pfad“ im Modell und in der Skizze, für Vorschau und
 //! Griffe (gemessen in Fusion, `2026-12-26-tp12-muster-messung.md`).
 
-use planora_math::{DMat4, DQuat, DVec3};
+use crate::model::{CurveId, CurveKind, Sketch};
+use planora_math::{DMat4, DQuat, DVec3, Frame, TAU};
 use std::collections::VecDeque;
+
+/// Teilung freier Kurven (Ellipsen, Splines) als Linienzug.
+pub const PATH_POLY_STEPS: usize = 512;
 
 /// Ein Stück eines Pfades in Laufrichtung.
 #[derive(Clone, Debug, PartialEq)]
@@ -420,6 +424,44 @@ impl Path {
     }
 }
 
+impl Sketch {
+    /// Die Kurve als Pfadstück in ihrer Laufrichtung, mit `frame` als Lage der Skizze. `None`, wenn
+    /// es sie nicht gibt.
+    pub fn path_piece(&self, curve: CurveId, frame: &Frame) -> Option<PathPiece> {
+        let arc = |center: planora_math::DVec2, radius, t0, sweep| PathPiece::Arc {
+            center: frame.point(center.x, center.y, 0.0),
+            ex: frame.x,
+            ey: frame.y,
+            radius,
+            t0,
+            sweep,
+        };
+        Some(match &self.curve(curve)?.kind {
+            CurveKind::Line { a, b } => {
+                let world = |p| self.point_xyz(p).ok().map(|l| frame.point(l.x, l.y, l.z));
+                PathPiece::Line {
+                    a: world(*a)?,
+                    b: world(*b)?,
+                }
+            }
+            CurveKind::Circle { center, radius } => {
+                arc(self.pos(*center), self.vars[*radius], 0.0, TAU)
+            }
+            CurveKind::Arc { center, start, end } => {
+                let c = self.pos(*center);
+                let (ds, de) = (self.pos(*start) - c, self.pos(*end) - c);
+                let t0 = ds.y.atan2(ds.x);
+                let sweep = (de.y.atan2(de.x) - t0).rem_euclid(TAU);
+                arc(c, ds.length(), t0, if sweep > 0.0 { sweep } else { TAU })
+            }
+            _ => {
+                let line = self.curve_polyline(curve, PATH_POLY_STEPS)?;
+                PathPiece::Poly(line.iter().map(|p| frame.point(p.x, p.y, 0.0)).collect())
+            }
+        })
+    }
+}
+
 /// Exemplare auf einem Pfad: Nummer und Bogenlänge ab dem Startpunkt. Bei gerader Anzahl und
 /// „Symmetrisch“ liegt das überzählige in Minusrichtung. Anzahl 0 zählt wie 1.
 pub fn path_steps(count: u32, value: f64, extent: bool, symmetric: bool) -> Vec<(i32, f64)> {
@@ -448,6 +490,28 @@ pub struct PathRun {
 }
 
 impl PathRun {
+    /// Bogenlänge ab dem Startpunkt, bei der die Mitte `near` eines mitlaufenden Objekts der
+    /// Stelle `p` am nächsten kommt (Zug an einem Griff). Hinter offenen Enden zählt der gerade
+    /// Verlauf weiter.
+    pub fn travel(&self, path: &Path, p: DVec3) -> f64 {
+        let start = self.start * path.length;
+        let anchor = if self.along {
+            path.at(path.closest(self.near)).0
+        } else {
+            self.near
+        };
+        let p = p - anchor + path.at(start).0;
+        let s = path.closest(p);
+        let end = s <= 1e-9 || s >= path.length - 1e-9;
+        let beyond = if end && !path.closed {
+            let (q, t) = path.at(s);
+            (p - q).dot(t)
+        } else {
+            0.0
+        };
+        s + beyond - start
+    }
+
     /// Bewegung des Exemplars bei der Bogenlänge `s` ab dem Startpunkt.
     pub fn motion(&self, path: &Path, s: f64) -> DMat4 {
         let start = self.start * path.length();

@@ -195,12 +195,12 @@ fn a_snapshot_with_huge_numbers_loads_with_an_error_status_not_a_panic() {
 #[test]
 fn an_exhausted_id_counter_is_rejected_and_never_overflows() {
     let mut s = sample().snapshot();
-    s.next_id = u64::MAX;
+    s.next_id = 1 << 32;
     assert!(Document::from_snapshot(s, 0.05).is_err());
 
     // Größter zulässiger Zähler: ein Feature passt noch hinein, danach ist Schluss.
     let mut s = sample().snapshot();
-    s.next_id = u64::MAX - 1;
+    s.next_id = (1 << 32) - 2;
     for (i, f) in s.features.iter_mut().enumerate() {
         f.id = FeatureId(i as u64 + 1);
     }

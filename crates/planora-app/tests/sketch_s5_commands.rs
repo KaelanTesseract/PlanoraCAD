@@ -311,7 +311,7 @@ fn pattern_and_dimension_have_their_own_icons() {
 }
 
 #[test]
-fn the_pattern_button_lists_two_kinds_and_remembers_the_last() {
+fn the_pattern_button_lists_its_kinds_and_remembers_the_last() {
     with_lang(&german(), || {
         let mut rig = Rig::new();
         assert!(sketch_panel::has_flyout(Tool::Pattern));
@@ -319,7 +319,15 @@ fn the_pattern_button_lists_two_kinds_and_remembers_the_last() {
         let button = rig.strip_rect("Muster");
         rig.click_with(button.center(), PointerButton::Secondary);
         let names: Vec<String> = rig.entries().into_iter().map(|(n, _)| n).collect();
-        assert_eq!(names, ["Rechteckige Anordnung", "Runde Anordnung"]);
+        // TP 12 bewusst angepasst: Anordnung auf Pfad kam dazu.
+        assert_eq!(
+            names,
+            [
+                "Rechteckige Anordnung",
+                "Runde Anordnung",
+                "Anordnung auf Pfad"
+            ]
+        );
         let circular = rig.entries()[1].1.center();
         rig.click(circular);
         assert_eq!(rig.se().tool, Tool::Pattern);

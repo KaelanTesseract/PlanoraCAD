@@ -100,10 +100,7 @@ impl AppState {
         }
         // Im Browser gewählte Skizze oder Konstruktionsobjekt (ohne Element in der Auswahl).
         if let Some(id) = self.selected_feature
-            && self
-                .document
-                .feature(id)
-                .is_some_and(|f| lockable(&f.kind) || matches!(f.kind, FeatureKind::Canvas(_)))
+            && (self.can_lock(id) || self.canvas_selectable(id).is_some())
         {
             add(id, &mut features);
         }
@@ -136,14 +133,10 @@ impl AppState {
         let mut feats = BTreeSet::new();
         let mut canvases = BTreeSet::new();
         for &id in features {
-            match self.document.feature(id).map(|f| &f.kind) {
-                Some(FeatureKind::Canvas(_)) => {
-                    canvases.insert(id);
-                }
-                Some(k) if lockable(k) => {
-                    feats.insert(id);
-                }
-                _ => {}
+            if self.canvas_selectable(id).is_some() {
+                canvases.insert(id);
+            } else if self.can_lock(id) {
+                feats.insert(id);
             }
         }
         (keys, feats, canvases)

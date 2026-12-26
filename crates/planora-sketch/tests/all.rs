@@ -92,6 +92,8 @@ mod pattern;
 mod pattern_cycles;
 #[path = "pattern_edit.rs"]
 mod pattern_edit;
+#[path = "pattern_path.rs"]
+mod pattern_path;
 #[path = "pattern_perf.rs"]
 mod pattern_perf;
 #[path = "profile.rs"]

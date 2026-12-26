@@ -128,6 +128,7 @@ pub(crate) fn inserts_step(a: Action) -> bool {
             | A::Scale
             | A::PatternRect
             | A::PatternCircle
+            | A::PatternPath
             | A::MirrorBodies
             | A::BodyPaste
             | A::RemoveBody
@@ -333,6 +334,7 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
         | Action::SilhouetteSplit
         | Action::PatternRect
         | Action::PatternCircle
+        | Action::PatternPath
         | Action::MirrorBodies => {
             if read_only {
                 old()
@@ -493,6 +495,7 @@ fn icon_of(a: Action) -> Option<IconSource> {
         A::SilhouetteSplit => Some(IconSource::Feature(FeatureIcon::SilhouetteSplit)),
         A::PatternRect => Some(IconSource::Feature(FeatureIcon::PatternRect)),
         A::PatternCircle => Some(IconSource::Feature(FeatureIcon::PatternCircle)),
+        A::PatternPath => Some(IconSource::Feature(FeatureIcon::PatternPath)),
         A::MirrorBodies => Some(IconSource::Feature(FeatureIcon::Mirror)),
         A::CreateBox => Some(crate::icons::body_icon(BodyKind::Box)),
         A::CreateCylinder => Some(crate::icons::body_icon(BodyKind::Cylinder)),

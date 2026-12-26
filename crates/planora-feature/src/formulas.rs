@@ -964,6 +964,7 @@ pub fn constraint_unit(kind: &ConstraintKind) -> ParamUnit {
     match kind {
         ConstraintKind::Angle(..) | ConstraintKind::EllipseAngle(..) => ParamUnit::Angle,
         // Musterwerte (Skizzen 5): Anzahl ohne Einheit, Winkel in Grad, Abstand als Länge.
+        ConstraintKind::PatternValue(_, PatternSlot::Start, _) => ParamUnit::Number,
         ConstraintKind::PatternValue(_, slot, _) if slot.is_count() => ParamUnit::Number,
         ConstraintKind::PatternValue(_, PatternSlot::Angle, _) => ParamUnit::Angle,
         _ => ParamUnit::Length,

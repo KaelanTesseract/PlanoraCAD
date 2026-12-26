@@ -75,7 +75,8 @@ impl Document {
         let next_id = self
             .next_id
             .checked_add(1)
-            .filter(|_| id.copy_number().is_none())
+            // Darüber stehen die Kennungen der Kopien.
+            .filter(|n| FeatureId(*n).copy_number().is_none())
             .ok_or_else(|| FeatureError::InvalidInput(tr!("feature-feature-ids-used")))?;
         self.next_id = next_id;
         let version = self.bump();

@@ -1,12 +1,15 @@
-//! Fenster „Anordnung“ (TP 12): rechteckig oder rund, in einem Fenster umschaltbar wie in Fusion.
+//! Fenster „Anordnung“ (TP 12): rechteckig, rund oder auf Pfad, in einem Fenster umschaltbar wie
+//! in Fusion.
 //! Felder und Reihenfolge nach dem Entwurf §3. Die Vorschau rechnet den Schritt wie beim
 //! Übernehmen ([`FaceWindow`]); Griffe und Kästchen zeichnet [`crate::pattern_grip`].
 
 pub(crate) mod axes;
 pub(crate) mod objects;
+pub(crate) mod path;
 
 use crate::extrude_dialog::{FieldUnit, Num, labelled_number_row};
-use crate::face_edit_step::{Editing, FaceStep, FaceWindow, slot_row};
+use crate::extrude_grip::LENGTH_STEP;
+use crate::face_edit_step::{Editing, FaceStep, FaceWindow};
 use crate::formula_field::value_field_text;
 use crate::msg::Msg;
 use crate::operation_ui::combo;
@@ -16,22 +19,29 @@ use crate::pattern_grip::{
 use crate::plane_dialog::{PlaneClick, SlotKind, SlotValue, extra_choice, solids};
 use crate::plane_grip::GripShape;
 use crate::profile_pick_ui;
-use crate::state::{AppState, PickFilter};
+use crate::state::AppState;
 use objects::ObjectPicks;
+pub use objects::ObjectType;
+use path::PathPicks;
+use planora_feature::pattern::construct::ConstructionRef;
 use planora_feature::pattern::layout::{Spread, Way};
 use planora_feature::pattern::step::{
-    CircleSpread, CopyNames, PatternLayout, PatternStep, Row, instance_count, rect_directions,
+    CircleSpread, CopyNames, PathRow, PatternLayout, PatternStep, Row, instance_count,
+    rect_directions,
 };
 use planora_feature::planes::AxisRef;
 use planora_feature::{
-    BodyRef, FeatureId, FeatureKind, FieldKey, Formulas, LineRef, ParamScope, ParamUnit,
+    AxisEdgeRef, BodyRef, FeatureId, FeatureKind, FieldKey, Formulas, LineRef, ParamScope,
+    ParamUnit,
 };
 use planora_i18n::tr;
+use planora_sketch::path::{PathRun, path_steps};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PatternType {
     Rect,
     Circle,
+    Path,
 }
 
 /// Das Auswahlfeld, das Klicks der Ansicht bekommt.
@@ -53,6 +63,9 @@ struct Numbers {
     values: [Num; 2],
     count: Num,
     angle: Num,
+    path_count: Num,
+    distance: Num,
+    start: Num,
 }
 
 impl Numbers {
@@ -66,6 +79,9 @@ impl Numbers {
             ],
             count: num(FieldKey::Anzahl1, COUNT),
             angle: num(FieldKey::Winkel, FULL_TURN),
+            path_count: num(FieldKey::Anzahl1, COUNT),
+            distance: num(FieldKey::Abstand1, DISTANCE),
+            start: num(FieldKey::Anteil, 0.0),
         }
     }
 }
@@ -78,6 +94,12 @@ pub struct PatternForm {
     axes: Vec<AxisRef>,
     /// Achse der runden Anordnung.
     axis: Option<LineRef>,
+    path: PathPicks,
+    /// Verteilung und Richtung auf dem Pfad.
+    pub path_spread: Spread,
+    pub path_way: Way,
+    /// „Pfadrichtung“ statt „Identisch“.
+    pub along: bool,
     pub spread: Spread,
     pub ways: [Way; 2],
     pub circle: CircleSpread,
@@ -101,6 +123,10 @@ impl PatternForm {
             objects,
             axes: Vec::new(),
             axis: None,
+            path: PathPicks::default(),
+            path_spread: Spread::default(),
+            path_way: Way::default(),
+            along: true,
             spread: Spread::default(),
             ways: [Way::default(); 2],
             circle: CircleSpread::default(),
@@ -120,7 +146,7 @@ impl PatternForm {
     pub fn new_create(state: &mut AppState, kind: PatternType) -> PatternForm {
         let objects = ObjectPicks::from_selection(state);
         let mut f = PatternForm::blank(state, kind, objects);
-        if !f.objects.list().is_empty() {
+        if !f.objects.is_empty() {
             f.active = PatternSlot::Axes;
         }
         f
@@ -139,6 +165,7 @@ impl PatternForm {
         let kind = match p.layout {
             PatternLayout::Rect { .. } => PatternType::Rect,
             PatternLayout::Circle { .. } => PatternType::Circle,
+            PatternLayout::Path(_) => PatternType::Path,
         };
         let mut f = PatternForm::blank(state, kind, ObjectPicks::of(&p.objects));
         match &p.layout {
@@ -166,6 +193,13 @@ impl PatternForm {
                 f.numbers.count = num(FieldKey::Anzahl1, *count);
                 f.numbers.angle = num(FieldKey::Winkel, *angle);
             }
+            PatternLayout::Path(p) => {
+                f.path = PathPicks::of(p);
+                (f.path_spread, f.path_way, f.along) = (p.spread, p.way, p.along);
+                f.numbers.path_count = num(FieldKey::Anzahl1, p.count);
+                f.numbers.distance = num(FieldKey::Abstand1, p.value);
+                f.numbers.start = num(FieldKey::Anteil, p.start);
+            }
         }
         f.suppressed.clone_from(&p.suppressed);
         f.names.clone_from(&p.names);
@@ -190,7 +224,7 @@ impl PatternForm {
         self.kind = kind;
         self.suppressed.clear();
         self.error = None;
-        if !self.objects.list().is_empty() {
+        if !self.objects.is_empty() {
             self.active = PatternSlot::Axes;
         }
     }
@@ -199,11 +233,35 @@ impl PatternForm {
         self.objects.list()
     }
 
+    pub fn construction(&self) -> Option<&ConstructionRef> {
+        self.objects.construction()
+    }
+
+    pub fn object_type(&self) -> ObjectType {
+        self.objects.kind()
+    }
+
+    pub fn set_object_type(&mut self, kind: ObjectType) {
+        self.objects.set_kind(kind);
+        self.active = PatternSlot::Objects;
+        self.error = None;
+    }
+
+    /// Der gewählte Pfad und ob er andersherum läuft.
+    pub fn path(&self) -> (&[AxisEdgeRef], bool) {
+        (self.path.edges(), self.path.flip)
+    }
+
+    pub fn reverse_path(&mut self) {
+        self.path.reverse();
+    }
+
     /// Die Achsen des gewählten Typs.
     pub fn axes(&self) -> Vec<LineRef> {
         match self.kind {
             PatternType::Rect => self.axes.iter().cloned().map(LineRef::Axis).collect(),
             PatternType::Circle => self.axis.iter().cloned().collect(),
+            PatternType::Path => Vec::new(),
         }
     }
 
@@ -229,6 +287,9 @@ impl PatternForm {
             (PatternType::Rect, FieldKey::Abstand2) => &mut n.values[1],
             (PatternType::Circle, FieldKey::Anzahl1) => &mut n.count,
             (PatternType::Circle, FieldKey::Winkel) => &mut n.angle,
+            (PatternType::Path, FieldKey::Anzahl1) => &mut n.path_count,
+            (PatternType::Path, FieldKey::Abstand1) => &mut n.distance,
+            (PatternType::Path, FieldKey::Anteil) => &mut n.start,
             _ => return false,
         };
         field.text = text.to_string();
@@ -265,7 +326,7 @@ impl PatternForm {
                     self.axes.push(a);
                 }
             }
-            (PatternType::Rect, LineRef::Revolved(_)) => {}
+            (PatternType::Rect, LineRef::Revolved(_)) | (PatternType::Path, _) => {}
         }
         self.error = None;
     }
@@ -286,12 +347,25 @@ impl PatternForm {
     fn click(&mut self, state: &AppState, click: PlaneClick) {
         let round = self.kind == PatternType::Circle;
         let done = match self.active {
-            PatternSlot::Objects => self.objects.click(state, click),
+            // Eine Ebene, Achse oder ein Punkt füllt das Feld; die nächsten Klicks gelten der Lage.
+            PatternSlot::Objects => self.objects.click(state, click).map(|()| {
+                if self.objects.construction().is_some() {
+                    self.active = PatternSlot::Axes;
+                }
+            }),
+            PatternSlot::Axes if self.kind == PatternType::Path => self.path.click(state, click),
             PatternSlot::Axes => {
                 axes::line_of_click(state, click, round).map(|line| self.take_axis(line))
             }
         };
         self.error = done.err();
+    }
+
+    /// Ein neuer Pfad beginnt am Ende neben den Objekten.
+    fn aim_path(&mut self, state: &AppState) {
+        if let Some(near) = self.objects.middle(state) {
+            self.path.aim(state, near);
+        }
     }
 
     /// Lage der Exemplare nach den Eingaben, dazu die Formeln der Felder.
@@ -333,6 +407,16 @@ impl PatternForm {
                 },
                 spread: self.circle,
             },
+            PatternType::Path => PatternLayout::Path(PathRow {
+                edges: self.path.edges().to_vec(),
+                flip: self.path.flip,
+                count: read(&n.path_count, count_label(None))?,
+                spread: self.path_spread,
+                value: read(&n.distance, tr!("pattern-field-distance"))?,
+                start: read(&n.start, tr!("pattern-field-start"))?,
+                way: self.path_way,
+                along: self.along,
+            }),
         };
         Ok((layout, formulas))
     }
@@ -340,11 +424,12 @@ impl PatternForm {
     /// Pfeile, Schilder und Kästchen zu den Eingaben; ohne gültige Lage keine.
     fn grips(&self, state: &AppState) -> Option<PatternGripSpec> {
         let (layout, _) = self.layout(state).ok()?;
-        let body = state.body_index(*self.objects.list().first()?)?;
-        let (lo, hi) = state.bodies.get(body)?.bounds;
-        let base = (lo + hi) * 0.5;
+        let (base, size) = self.objects.anchor(state)?;
+        let near = self.objects.middle(state)?;
         let (solids, tol) = (solids(state), &state.kernel.tolerance);
-        let motions = layout.motions(&state.document, &solids, tol).ok()?;
+        let motions = layout
+            .motions(&state.document, &solids, tol, || near)
+            .ok()?;
         let place = |id: [i32; 2]| {
             let found = motions.iter().find(|(at, _)| *at == id);
             found.map(|(_, m)| m.transform_point3(base))
@@ -390,7 +475,7 @@ impl PatternForm {
                 let arm = base - center;
                 // Liegt der Körper auf der Achse, zeigt der Arm irgendwohin quer dazu.
                 let arm = if arm.length() < 1e-6 {
-                    dir.any_orthonormal_vector() * (hi - lo).length().max(1.0)
+                    dir.any_orthonormal_vector() * size.max(1.0)
                 } else {
                     arm
                 };
@@ -410,6 +495,47 @@ impl PatternForm {
                     at,
                     dir: if out.length() < 1e-6 { arm } else { out }.normalize(),
                     count: instance_count(*count),
+                });
+            }
+            PatternLayout::Path(p) => {
+                let path = p.resolve(&state.document, &solids, tol).ok()?;
+                let start = p.start * path.length();
+                let run = PathRun {
+                    start: p.start,
+                    along: p.along,
+                    near,
+                };
+                let count = instance_count(p.count);
+                spec.values[0] = (count > 1).then(|| {
+                    let dir = path.at(start + p.value).1;
+                    let at = run.motion(&path, p.value).transform_point3(base);
+                    let value = p.value;
+                    ValueGrip {
+                        shape: GripShape::Distance { at, dir, value },
+                        dir,
+                    }
+                });
+                // Startpunkt: Pfeil auf dem Pfad selbst, in mm ab seinem Anfang.
+                let (at, dir) = path.at(start);
+                spec.values[1] = Some(ValueGrip {
+                    shape: GripShape::Distance {
+                        at,
+                        dir,
+                        value: start,
+                    },
+                    dir,
+                });
+                let steps = path_steps(
+                    count,
+                    p.value,
+                    p.spread == Spread::Extent,
+                    p.way == Way::Symmetric,
+                );
+                let far = steps.iter().map(|(_, s)| *s).fold(0.0, f64::max);
+                spec.counts[0] = Some(CountGrip {
+                    at: last(0)?,
+                    dir: path.at(start + far).1,
+                    count,
                 });
             }
         }
@@ -438,9 +564,23 @@ impl PatternForm {
         } else if let Some(m) = moved {
             let old = self.numbers.clone();
             let scope = state.document.param_scope();
+            let length = self.path.resolve(state).map(|p| p.length());
             let n = &mut self.numbers;
             let round = self.kind == PatternType::Circle;
+            let on_path = self.kind == PatternType::Path;
             match m {
+                // Ein Pfad läuft nie rückwärts.
+                PatternGripMove::Value(0, v) if on_path => {
+                    n.distance.set_value(v.max(LENGTH_STEP), &scope);
+                }
+                PatternGripMove::Value(_, v) if on_path => {
+                    if let Some(length) = length {
+                        n.start.set_value((v / length).clamp(0.0, 1.0), &scope);
+                    }
+                }
+                PatternGripMove::Count(_, c) if on_path => {
+                    n.path_count.set_value(c.into(), &scope);
+                }
                 PatternGripMove::Value(_, v) if round => n.angle.set_value(v, &scope),
                 PatternGripMove::Value(i, v) => n.values[i].set_value(v, &scope),
                 PatternGripMove::Count(_, c) if round => n.count.set_value(c.into(), &scope),
@@ -457,8 +597,39 @@ impl PatternForm {
         }
     }
 
+    /// Zeile „Pfad“ mit „Entfernen“ und „Umkehren“.
+    fn path_row(&mut self, ui: &mut egui::Ui, state: &AppState) {
+        ui.label(tr!("pattern-field-path"))
+            .on_hover_text(tr!("pattern-tip-path"));
+        let filled = !self.path.edges().is_empty();
+        ui.horizontal(|ui| {
+            let on = self.active == PatternSlot::Axes;
+            if ui.selectable_label(on, self.path.text(state)).clicked() {
+                self.active = PatternSlot::Axes;
+            }
+            if filled && ui.small_button(tr!("analysis-remove")).clicked() {
+                self.active = PatternSlot::Axes;
+                self.error = None;
+                self.path.clear();
+            }
+            let reverse = tr!("pattern-path-reverse");
+            if filled
+                && ui
+                    .small_button(reverse)
+                    .on_hover_text(tr!("pattern-tip-path-reverse"))
+                    .clicked()
+            {
+                self.path.reverse();
+            }
+        });
+        ui.end_row();
+    }
+
     /// Zeile „Achsen“: das Feld, „Entfernen“ und das Menü der Ursprungsachsen.
     fn axes_row(&mut self, ui: &mut egui::Ui, state: &AppState) {
+        if self.kind == PatternType::Path {
+            return self.path_row(ui, state);
+        }
         let round = self.kind == PatternType::Circle;
         let (label, tip) = if round {
             (tr!("pattern-field-axis"), tr!("pattern-tip-axis"))
@@ -534,6 +705,14 @@ fn way_name(w: Way) -> String {
     }
 }
 
+fn along_name(along: bool) -> String {
+    if along {
+        tr!("pattern-orientation-path")
+    } else {
+        tr!("pattern-orientation-identical")
+    }
+}
+
 impl FaceWindow for PatternForm {
     const KEY: &'static str = "pattern";
 
@@ -554,10 +733,12 @@ impl FaceWindow for PatternForm {
     }
 
     fn step(&self, state: &AppState) -> Result<FaceStep, Msg> {
-        if self.objects.list().is_empty() {
-            return Err(crate::msg!("pattern-pick-objects"));
-        }
-        if self.axes().is_empty() {
+        let objects = self.objects.placed()?;
+        if self.kind == PatternType::Path {
+            if self.path.edges().is_empty() {
+                return Err(crate::msg!("pattern-error-no-path"));
+            }
+        } else if self.axes().is_empty() {
             return Err(crate::msg!("pattern-error-no-axis"));
         }
         let (layout, formulas) = self.layout(state)?;
@@ -570,7 +751,7 @@ impl FaceWindow for PatternForm {
         }
         Ok(FaceStep {
             kind: FeatureKind::Pattern(Box::new(PatternStep {
-                objects: self.objects.list().to_vec(),
+                objects,
                 layout,
                 suppressed,
                 names: self.names.clone(),
@@ -590,21 +771,28 @@ impl FaceWindow for PatternForm {
         if let Some(done) = self.objects.take_browser_click(state) {
             self.error = done.err();
         }
+        self.aim_path(state);
         self.take_grip(state);
         let scope = state.document.param_scope();
         let n = &mut self.numbers;
         let ([c1, c2], [v1, v2]) = (&mut n.counts, &mut n.values);
-        self.unit
-            .sync([c1, c2, v1, v2, &mut n.count, &mut n.angle], &scope);
+        let (round, angle) = (&mut n.count, &mut n.angle);
+        let (path, way, start) = (&mut n.path_count, &mut n.distance, &mut n.start);
+        let all = [c1, c2, v1, v2, round, angle, path, way, start];
+        self.unit.sync(all, &scope);
     }
 
     fn publish(&mut self, state: &mut AppState) {
         let filter = match self.active {
-            PatternSlot::Objects => PickFilter::FACES,
+            PatternSlot::Objects => self.objects.filter(),
+            PatternSlot::Axes if self.kind == PatternType::Path => path::FILTER,
             PatternSlot::Axes => axes::filter(self.kind == PatternType::Circle),
         };
         profile_pick_ui::publish_filter(state, filter);
         let mut marks = self.objects.marks(state);
+        if self.kind == PatternType::Path {
+            marks.extend(self.path.marks(state));
+        }
         marks.extend(self.axes().iter().filter_map(|a| axes::mark(state, a)));
         state.set_dialog_marks(marks);
         state.extrude_grip = None;
@@ -625,21 +813,16 @@ impl FaceWindow for PatternForm {
         let kinds = [
             (PatternType::Rect, tr!("feature-label-pattern")),
             (PatternType::Circle, tr!("feature-label-pattern-circle")),
+            (PatternType::Path, tr!("feature-label-pattern-path")),
         ];
         if combo(ui, "pattern-type", &mut kind, &kinds) {
             self.set_kind(kind);
         }
         ui.end_row();
 
-        let label = (tr!("pattern-field-objects"), tr!("pattern-tip-objects"));
-        let filled = !self.objects.list().is_empty();
         let on = self.active == PatternSlot::Objects;
-        let clicks = slot_row(ui, label, on, self.objects.text(state), filled);
-        if clicks.chosen {
+        if self.objects.rows(ui, state, on).chosen {
             self.active = PatternSlot::Objects;
-        }
-        if clicks.cleared {
-            self.objects.clear();
             self.error = None;
         }
         self.axes_row(ui, state);
@@ -685,6 +868,28 @@ impl FaceWindow for PatternForm {
                 labelled_number_row(ui, &label, &mut n.count, &scope, errors, field_enter)
                     .on_hover_text(tr!("pattern-tip-count"));
             }
+            PatternType::Path => {
+                let spreads = [Spread::Spacing, Spread::Extent].map(|s| (s, spread_name(s)));
+                combo(ui, "pattern-path-spread", &mut self.path_spread, &spreads);
+                ui.end_row();
+                let label = count_label(None);
+                labelled_number_row(ui, &label, &mut n.path_count, &scope, errors, field_enter)
+                    .on_hover_text(tr!("pattern-tip-count"));
+                let label = tr!("pattern-field-distance");
+                labelled_number_row(ui, &label, &mut n.distance, &scope, errors, field_enter);
+                let label = tr!("pattern-field-start");
+                labelled_number_row(ui, &label, &mut n.start, &scope, errors, field_enter)
+                    .on_hover_text(tr!("pattern-tip-start"));
+                ui.label(tr!("pattern-field-way"));
+                let ways = [Way::One, Way::Symmetric].map(|w| (w, way_name(w)));
+                combo(ui, "pattern-path-way", &mut self.path_way, &ways);
+                ui.end_row();
+                ui.label(tr!("pattern-field-orientation"))
+                    .on_hover_text(tr!("pattern-tip-orientation"));
+                let turns = [true, false].map(|a| (a, along_name(a)));
+                combo(ui, "pattern-orientation", &mut self.along, &turns);
+                ui.end_row();
+            }
         }
 
         ui.label(tr!("pattern-field-suppress"))
@@ -696,11 +901,8 @@ impl FaceWindow for PatternForm {
 
 /// Zeilen im Eigenschaftenfeld.
 pub fn property_rows(state: &AppState, p: &PatternStep) -> Vec<(String, String)> {
-    let names = |bodies: &[BodyRef]| {
-        let names: Vec<_> = bodies.iter().map(|b| state.body_ref_name(*b)).collect();
-        names.join(", ")
-    };
-    let mut rows = vec![(tr!("pattern-field-objects"), names(&p.objects))];
+    let objects = objects::placed_text(state, &p.objects);
+    let mut rows = vec![(tr!("pattern-field-objects"), objects)];
     let mut axis = |label: String, line: LineRef| rows.push((label, axes::text(state, &line)));
     match &p.layout {
         PatternLayout::Rect { first, second } => {
@@ -729,6 +931,18 @@ pub fn property_rows(state: &AppState, p: &PatternStep) -> Vec<(String, String)>
             }
             let count = instance_count(*count).to_string();
             rows.push((count_label(None), count));
+        }
+        PatternLayout::Path(p) => {
+            rows.push((tr!("pattern-field-path"), path::text(state, &p.edges)));
+            rows.push((tr!("pattern-field-spread"), spread_name(p.spread)));
+            let count = instance_count(p.count).to_string();
+            rows.push((count_label(None), count));
+            let value = planora_i18n::fmt_len(p.value);
+            rows.push((tr!("pattern-field-distance"), value));
+            let start = value_field_text(p.start, ParamUnit::Number);
+            rows.push((tr!("pattern-field-start"), start));
+            rows.push((tr!("pattern-field-way"), way_name(p.way)));
+            rows.push((tr!("pattern-field-orientation"), along_name(p.along)));
         }
     }
     if !p.suppressed.is_empty() {
