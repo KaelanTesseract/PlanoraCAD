@@ -188,6 +188,8 @@ mod tags_boolean;
 mod thread_form;
 #[path = "thread_insert.rs"]
 mod thread_insert;
+#[path = "thread_later_cuts.rs"]
+mod thread_later_cuts;
 #[path = "topology.rs"]
 mod topology;
 #[path = "transform.rs"]

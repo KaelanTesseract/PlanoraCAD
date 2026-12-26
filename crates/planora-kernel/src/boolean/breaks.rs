@@ -2,8 +2,9 @@
 //! Kurve an diesen Punkten und Lage der Stücke zu einer Fläche. Gemeinsam genutzt vom Beschnitt
 //! der Booleschen Operationen (`imprint.rs`) und vom Ebenenschnitt (`section.rs`).
 
+use super::compare::shortcuts;
 use super::roots::{CurveSurface, curve_surface_roots};
-use super::seg::Seg;
+use super::seg::{SOUND_BOX_SLACK, Seg};
 use super::split::pole_point;
 use super::uv::{Containment, FaceAccel, FaceGeom, loop_points, point_in_face, point_in_face_with};
 use crate::geometry::{Curve, Surface};
@@ -59,8 +60,20 @@ fn kinked_at_start(c: &Curve, a: f64, period: f64, tol: &Tolerance) -> bool {
 /// Punkte, an denen die Randkante `e` die Trägerfläche `other` trifft: Nullstellen, Kantenenden
 /// innerhalb der Toleranz auf der Fläche und bei ganz aufliegenden (nicht geschlossenen) Kanten
 /// ihre Enden.
+///
+/// Jeder Treffer liegt höchstens `edge_surface_tol` neben der Fläche. Kommt kein Flicken einer
+/// Freiformfläche dem Quader der Kante so nahe, gibt es keinen, und die teure Suche entfällt.
 pub(super) fn edge_hits(e: &Seg, other: &Surface, tol: &Tolerance) -> Vec<DVec3> {
     let mut out = Vec::new();
+    if let Surface::Nurbs(d) = other
+        && shortcuts()
+        && !d.may_meet_box(
+            e.sound_box(),
+            edge_surface_tol(&e.curve, other, tol) + SOUND_BOX_SLACK,
+        )
+    {
+        return out;
+    }
     match curve_surface_roots(&e.curve, e.t0, e.t1, other, tol) {
         CurveSurface::Roots(rs) => {
             for r in rs {

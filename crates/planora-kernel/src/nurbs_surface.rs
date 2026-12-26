@@ -772,6 +772,18 @@ impl NurbsSurfaceData {
             .get_or_init(|| uncounted(|| self.build_patch_tree()))
     }
 
+    /// Kommt die Fläche dem Quader `(lo, hi)` bis auf `gap` nahe? `false` ist sicher (kein
+    /// Hüllquader ihrer geteilten Bézier-Flicken kommt so nahe), `true` heißt nur „vielleicht“.
+    /// Ohne Auswertung.
+    pub(crate) fn may_meet_box(&self, (lo, hi): (DVec3, DVec3), gap: f64) -> bool {
+        let tree = self.patch_tree();
+        let apart = |b: &(DVec3, DVec3)| (lo - b.1).max(b.0 - hi).max(DVec3::ZERO).length() > gap;
+        tree.is_empty()
+            || tree
+                .iter()
+                .any(|n| !apart(&n.bounds) && n.leaves.iter().any(|(b, _)| !apart(b)))
+    }
+
     /// Baum für `patch_check` (leer, wenn die Zerlegung zu groß wäre; Blätter nur bis
     /// `PATCH_TREE_MAX` Flicken, sonst ist jeder Flicken sein eigenes Blatt).
     fn build_patch_tree(&self) -> Vec<PatchNode> {

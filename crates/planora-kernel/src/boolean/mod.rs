@@ -26,7 +26,7 @@ pub(crate) mod uv;
 pub(crate) use breaks::bbox as face_box;
 pub use budget::{
     CancelAtCheckGuard, MAX_FREEFORM_EVALUATIONS, cancel_at_check_for_tests, cancelled,
-    checks_for_tests, too_expensive,
+    checks_for_tests, evaluation_limit, too_expensive,
 };
 pub use classify::{
     Class, Location, classify_region, edge_probe_point, face_probe_point, solid_contains,
@@ -191,9 +191,9 @@ fn check_input(s: &Solid, tol: &Tolerance) -> Result<(), String> {
 }
 
 /// Boolesche Operation `a op b`. Das Ergebnis besteht immer den Validator; sonst ein benannter Fehler.
-/// Mit Freiformflächen gilt die Arbeitsgrenze [`MAX_FREEFORM_EVALUATIONS`].
+/// Mit Freiformflächen gilt die Arbeitsgrenze [`evaluation_limit`].
 pub fn boolean(a: &Solid, b: &Solid, op: BoolOp, tol: &Tolerance) -> Result<Solid, BooleanError> {
-    boolean_limited(a, b, op, tol, MAX_FREEFORM_EVALUATIONS)
+    boolean_limited(a, b, op, tol, limit_for(a, b))
 }
 
 /// Wie [`boolean`], mit eigener Arbeitsgrenze für Operationen mit Freiformflächen: Nach mehr als
@@ -212,7 +212,7 @@ pub fn boolean_limited(
 
 /// Wie [`boolean`], aber abbrechbar: Ist `cancel` `true` (vor dem Start oder währenddessen, etwa
 /// von einem anderen Thread gesetzt), endet die Operation an der nächsten Prüfstelle mit
-/// `Cancelled`. Die Arbeitsgrenze [`MAX_FREEFORM_EVALUATIONS`] gilt wie bei [`boolean`].
+/// `Cancelled`. Die Arbeitsgrenze [`evaluation_limit`] gilt wie bei [`boolean`].
 pub fn boolean_cancellable(
     a: &Solid,
     b: &Solid,
@@ -220,7 +220,18 @@ pub fn boolean_cancellable(
     tol: &Tolerance,
     cancel: &AtomicBool,
 ) -> Result<Solid, BooleanError> {
-    run(a, b, op, tol, MAX_FREEFORM_EVALUATIONS, Some(cancel))
+    run(a, b, op, tol, limit_for(a, b), Some(cancel))
+}
+
+/// Arbeitsgrenze nach der Zahl der Freiformflächen beider Körper.
+fn limit_for(a: &Solid, b: &Solid) -> u64 {
+    let freeform = |s: &Solid| {
+        s.faces
+            .iter()
+            .filter(|(_, f)| matches!(f.surface, Surface::Nurbs(_)))
+            .count()
+    };
+    evaluation_limit(freeform(a) + freeform(b))
 }
 
 /// Gemeinsamer Ablauf von `boolean_limited` und `boolean_cancellable`.
@@ -241,16 +252,15 @@ fn run(
     // Die Arbeitsgrenze gilt nur mit Freiformflächen; das Abbruchflag immer.
     let _scope = (freeform || cancel.is_some())
         .then(|| budget::Scope::start(freeform.then_some(max_evaluations), cancel));
-    // Kern-Tempo Task 9: Ohne Freiformfläche und mit Abkürzungen rechnen Einprägen und
-    // Lagebestimmung parallel (mit demselben Ergebnis, siehe `imprint::imprint_in` und
-    // `classify_side_parallel`). Die Arbeits-Threads tragen das Abbruchflag sowie Sprache,
-    // Einheit und Abkürzungen des Aufrufers (`budget::ScopeHandle`); eine Grenze gilt
-    // ohne Freiform ohnehin nicht, und ihr Aufwand zählt danach hier (`budget::par_map`).
-    let par =
-        (!freeform && compare::shortcuts() && budget::parallel_allowed()).then(|| match &_scope {
-            Some(scope) => scope.fork(),
-            None => budget::ScopeHandle::detached(),
-        });
+    // Kern-Tempo Task 9: Mit Abkürzungen rechnen Einprägen und Lagebestimmung parallel (mit
+    // demselben Ergebnis, siehe `imprint::imprint_in` und `classify_side_parallel`). Die
+    // Arbeits-Threads tragen das Abbruchflag sowie Sprache, Einheit und Abkürzungen des Aufrufers
+    // (`budget::ScopeHandle`); ihr Aufwand zählt danach hier in serieller Reihenfolge gegen die
+    // Grenze (`budget::Effort::settle`).
+    let par = (compare::shortcuts() && budget::parallel_allowed()).then(|| match &_scope {
+        Some(scope) => scope.fork(),
+        None => budget::ScopeHandle::detached(),
+    });
     // Ein schon gesetztes Flag überspringt so das ganze Einprägen (imprint).
     budget::check()?;
     let imprint::Imprinted {
@@ -384,31 +394,62 @@ type SplitDone = Result<(Vec<Region>, Option<(usize, BooleanError)>), BooleanErr
 /// 4. Seriell in Reihenfolge (Fläche, Stück) zusammenführen: Meldungen in dieser Reihenfolge
 ///    (die erste gewinnt, wie seriell), Weitergabe, `shared_volume`, Auswahl der Stücke.
 ///
-/// Prüfstellen und NURBS-Auswertungen zählen ohne Meldung genau wie seriell (`par_map`).
+/// Mit einer Grenze laufen die Schritte für kleine Gruppen von Flächen nacheinander
+/// ([`budget::ScopeHandle::chunk`]). Prüfstellen und NURBS-Auswertungen zählen genau wie seriell,
+/// auch die Grenze fällt an derselben Stelle auf ([`budget::Effort::settle`]).
 fn classify_side_parallel(
     handle: &budget::ScopeHandle<'_>,
     c: &SideCtx<'_>,
     pieces: &mut Vec<Piece>,
     shared_volume: &mut bool,
 ) -> Result<(), BooleanError> {
-    let tol = c.tol;
     let faces: Vec<usize> = (0..c.works.len()).collect();
-    // 1. Zerlegen.
-    let split: Vec<SplitDone> = budget::par_map(handle, &faces, |&i| {
-        let w = &c.works[i];
-        let regions = split_face(&w.geom, &w.sections, tol)?;
-        let stop = (0..regions.len()).find_map(|k| budget::check().err().map(|e| (k, e)));
-        Ok((regions, stop))
-    });
     let far: Vec<bool> = c
         .works
         .iter()
         .map(|w| !imprint::overlaps(&w.bbox, &c.other_box))
         .collect();
-    // 2. Was der serielle Weg einordnen würde (bis zur ersten Meldung aus 1.).
+    let mut groups = Groups {
+        claimed: vec![false; c.works.len()],
+        class: vec![None; c.works.len()],
+    };
+    for chunk in faces.chunks(handle.chunk(faces.len())) {
+        classify_faces_parallel(handle, c, chunk, &far, &mut groups, pieces, shared_volume)?;
+    }
+    Ok(())
+}
+
+/// Weitergabe der Lage in [`classify_side_parallel`], je Gruppe (Nummer des Vertreters).
+struct Groups {
+    /// Das erste Stück der Gruppe wird schon eingeordnet.
+    claimed: Vec<bool>,
+    /// Seine Lage.
+    class: Vec<Option<Class>>,
+}
+
+/// Die Schritte 1 bis 4 von [`classify_side_parallel`] für die Flächen `faces` (aufsteigend).
+fn classify_faces_parallel(
+    handle: &budget::ScopeHandle<'_>,
+    c: &SideCtx<'_>,
+    faces: &[usize],
+    far: &[bool],
+    groups: &mut Groups,
+    pieces: &mut Vec<Piece>,
+    shared_volume: &mut bool,
+) -> Result<(), BooleanError> {
+    let tol = c.tol;
+    // 1. Zerlegen.
+    let split: Vec<(SplitDone, budget::Effort)> = budget::par_run(handle, faces, |&i| {
+        let w = &c.works[i];
+        let regions = split_face(&w.geom, &w.sections, tol)?;
+        let stop = (0..regions.len()).find_map(|k| budget::check().err().map(|e| (k, e)));
+        Ok((regions, stop))
+    });
+    // 2. Was der serielle Weg einordnen würde (bis zur ersten Meldung aus 1.). `at`: Stelle der
+    //    Fläche in `faces`.
     let mut jobs: Vec<(usize, usize)> = Vec::new();
-    let mut claimed = vec![false; c.works.len()];
-    'faces: for (i, done) in split.iter().enumerate() {
+    'faces: for (at, (done, _)) in split.iter().enumerate() {
+        let i = faces[at];
         let Ok((regions, stop)) = done else {
             break;
         };
@@ -420,25 +461,25 @@ fn classify_side_parallel(
                 continue;
             }
             match c.groups[i] {
-                Some(r) if claimed[r] => {}
+                Some(r) if groups.claimed[r] => {}
                 Some(r) => {
-                    claimed[r] = true;
-                    jobs.push((i, k));
+                    groups.claimed[r] = true;
+                    jobs.push((at, k));
                 }
-                None => jobs.push((i, k)),
+                None => jobs.push((at, k)),
             }
         }
     }
     // 3. Einordnen.
     let classes = {
-        let regions_of = |i: usize| match &split[i] {
+        let regions_of = |at: usize| match &split[at].0 {
             Ok((regions, _)) => regions,
             Err(_) => unreachable!("jobs only exist before the first error"),
         };
-        budget::par_map(handle, &jobs, |&(i, k)| {
+        budget::par_run(handle, &jobs, |&(at, k)| {
             classify::classify_region_in(
-                &c.works[i].geom,
-                &regions_of(i)[k],
+                &c.works[faces[at]].geom,
+                &regions_of(at)[k],
                 c.other,
                 Some(c.other_pre),
                 tol,
@@ -447,26 +488,31 @@ fn classify_side_parallel(
     };
     // 4. Zusammenführen in serieller Reihenfolge.
     let mut classes = jobs.iter().zip(classes).peekable();
-    let mut shared: Vec<Option<Class>> = vec![None; c.works.len()];
-    for (i, done) in split.into_iter().enumerate() {
+    for (at, (done, effort)) in split.into_iter().enumerate() {
+        let i = faces[at];
         let w = &c.works[i];
+        effort.settle()?;
         let (regions, mut stop) = done?;
         for (k, region) in regions.into_iter().enumerate() {
             if let Some((_, e)) = stop.take_if(|(s, _)| *s == k) {
                 return Err(e);
             }
+            // Die Prüfstelle vor diesem Stück ist in 1. gezählt; die Grenze gilt aber erst nach dem
+            // Einordnen der Stücke davor.
+            budget::check_limit()?;
             let class = if far[i] {
                 Class::Outside
-            } else if let Some((_, r)) = classes.next_if(|(job, _)| **job == (i, k)) {
+            } else if let Some((_, (r, effort))) = classes.next_if(|(job, _)| **job == (at, k)) {
+                effort.settle()?;
                 let class = r?;
                 if let Some(g) = c.groups[i] {
-                    shared[g].get_or_insert(class);
+                    groups.class[g].get_or_insert(class);
                 }
                 class
             } else {
                 // Mitglied einer Gruppe, deren erstes Stück schon eingeordnet ist.
                 let g = c.groups[i].expect("without a group every piece is classified");
-                shared[g].expect("the first piece of the group came earlier")
+                groups.class[g].expect("the first piece of the group came earlier")
             };
             *shared_volume |= matches!(class, Class::Inside | Class::OnSame);
             if let Some(mut p) = select_piece(c.op, c.side, class, &w.geom, region) {

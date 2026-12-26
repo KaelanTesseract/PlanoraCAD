@@ -9,12 +9,12 @@ use super::compare::shortcuts;
 use super::error::BooleanError;
 use super::index::BoxIndex;
 use super::roots::{CurveSurface, curve_surface_roots};
-use super::seg::{SOUND_BOX_SLACK, Seg, box_distance};
+use super::seg::{SOUND_BOX_SLACK, Seg, box_distance, union_box};
 use super::split::Region;
 use super::uv::{
     Containment, FaceAccel, FaceGeom, MAX_ARC_REFINE, arc_band, face_geom, face_polys, loop_points,
     loop_points_refined, point_in_face, point_in_face_at, point_in_face_at_with,
-    point_in_face_with, points_to_uv, poly_box, samples, winding, winding_in_box,
+    point_in_face_with, points_to_uv, poly_box, rim_size, samples, winding, winding_in_box,
 };
 use super::{face_is_freeform, seg_is_freeform};
 use crate::geometry::{Curve, Surface};
@@ -83,6 +83,20 @@ fn outward_normal(g: &FaceGeom, p: DVec3) -> DVec3 {
     g.surface.normal(u, v) * if g.same_sense { 1.0 } else { -1.0 }
 }
 
+/// Sicherer Quader einer Ebene oder eines Zylinders mit Freiformkanten aus den Kontrollpunkten der
+/// Kanten (mit der weiten Toleranz als Zuschlag); sonst `None`. Durch jeden Punkt dieser Flächen
+/// läuft eine Gerade der Trägerfläche, die nach beiden Seiten am Rand endet: Der Punkt liegt
+/// zwischen zwei Randpunkten, also im Quader des Rands.
+fn rim_box(g: &FaceGeom) -> Option<(DVec3, DVec3)> {
+    if !matches!(g.surface, Surface::Plane { .. } | Surface::Cylinder { .. }) {
+        return None;
+    }
+    let edges: Vec<_> = g.loops.iter().flatten().map(Seg::sound_box).collect();
+    let (lo, hi) = union_box(&edges)?;
+    let margin = DVec3::splat(super::NURBS_NODE_TOL);
+    (lo.is_finite() && hi.is_finite()).then_some((lo - margin, hi + margin))
+}
+
 /// Einmal je Boolescher Operation berechnete Hilfen zum anderen Körper: die Hüllquader seiner
 /// Flächen (gleiche Reihenfolge wie die Flächen), ob sie sicher sind, und die Randpunkte für
 /// [`reach`].
@@ -91,8 +105,9 @@ pub(crate) struct Prefilter {
     /// Ist der Quader der Fläche sicher? Nur bei analytischen Flächen mit analytischen Rändern:
     /// Er kommt aus Abtastpunkten des Randes (`breaks::bbox`), und nur deren Sehnenabweichung
     /// deckt der Zuschlag. Eine Freiformkante (etwa die Schnittkurve zweier Zylinder) kann sich
-    /// zwischen zwei Abtastpunkten weiter hinauswölben (Gesamtreview I2); solche Flächen prüft
-    /// der Vorfilter nicht, wie [`face_is_freeform`] beim Einprägen.
+    /// zwischen zwei Abtastpunkten weiter hinauswölben (Gesamtreview I2). Für Ebenen und Zylinder
+    /// mit solchen Kanten gilt darum der Quader aus [`rim_box`]; alle anderen Flächen mit
+    /// Freiformbeteiligung prüft der Vorfilter nicht, wie [`face_is_freeform`] beim Einprägen.
     safe: Vec<bool>,
     rim: Vec<DVec3>,
     /// Hilfen für Punkt-in-Fläche je Fläche (gleiche Reihenfolge wie die Flächen), erst beim
@@ -116,12 +131,26 @@ impl Prefilter {
     /// dem Einprägen); sie entstehen erst beim ersten Gebrauch (siehe [`FaceAccel`]).
     pub(crate) fn with_accel(
         faces: &[FaceGeom],
-        boxes: Vec<(DVec3, DVec3)>,
+        mut boxes: Vec<(DVec3, DVec3)>,
         accel: Vec<FaceAccel>,
     ) -> Self {
         assert_eq!(faces.len(), boxes.len(), "one box per face");
         assert_eq!(faces.len(), accel.len(), "one accel per face");
-        let safe: Vec<bool> = faces.iter().map(|g| !face_is_freeform(g)).collect();
+        let safe: Vec<bool> = faces
+            .iter()
+            .zip(&mut boxes)
+            .map(|(g, b)| {
+                let sound = if face_is_freeform(g) {
+                    rim_box(g)
+                } else {
+                    Some(*b)
+                };
+                if let Some((lo, hi)) = sound {
+                    *b = (b.0.min(lo), b.1.max(hi));
+                }
+                sound.is_some()
+            })
+            .collect();
         Prefilter {
             faces: BoxIndex::new(&boxes),
             unsafe_faces: (0..safe.len()).filter(|&i| !safe[i]).collect(),
@@ -237,6 +266,13 @@ fn on_surface_face<'a>(
             Some(a) => point_in_face_with(g, a, p, tol),
             None => point_in_face(g, p, tol),
         };
+        // Sicher neben allen Flicken einer Freiformfläche: spart die Fußpunktsuche.
+        if let Surface::Nurbs(d) = &g.surface
+            && shortcuts()
+            && !d.may_meet_box((p, p), point_surface_tol(&g.surface, tol) + SOUND_BOX_SLACK)
+        {
+            return None;
+        }
         (g.surface.implicit(p).abs() <= point_surface_tol(&g.surface, tol)
             && inside(p) != Containment::Outside)
             .then_some(g)
@@ -336,20 +372,11 @@ struct FreeformFace {
 }
 
 impl FreeformFace {
-    fn new(g: &FaceGeom) -> Self {
-        let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
-        for q in g.loops.iter().flat_map(|l| loop_points(l)) {
-            lo = lo.min(q);
-            hi = hi.max(q);
-        }
-        let size = if lo.x <= hi.x {
-            (hi - lo).length()
-        } else {
-            0.0
-        };
+    /// Mit den Hilfen `accel` kommt die Größe von dort (einmal je Operation statt je Einordnung).
+    fn new(g: &FaceGeom, accel: Option<&FaceAccel>) -> Self {
         FreeformFace {
             polys: OnceCell::new(),
-            size,
+            size: accel.map_or_else(|| rim_size(g), |a| a.rim_size(g)),
         }
     }
 
@@ -407,7 +434,7 @@ fn cast(
         let g = &other[i];
         let accel = pre.and_then(|f| f.accel(i));
         if let Surface::Nurbs(d) = &g.surface {
-            let info = cache[i].get_or_init(|| FreeformFace::new(g));
+            let info = cache[i].get_or_init(|| FreeformFace::new(g, accel));
             let at = |hit, uv| match accel {
                 Some(a) => point_in_face_at_with(g, a, hit, uv, tol),
                 None => point_in_face_at(g, info.polys.get_or_init(|| face_polys(g)), hit, uv, tol),

@@ -501,6 +501,21 @@ pub(crate) fn winding_containment(
 pub(crate) struct FaceAccel {
     polys: OnceLock<AccelPolys>,
     edges: OnceLock<AccelEdges>,
+    rim_size: OnceLock<f64>,
+}
+
+/// Diagonale des Hüllquaders der abgetasteten Randpunkte (0 ohne Rand).
+pub(crate) fn rim_size(f: &FaceGeom) -> f64 {
+    let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
+    for q in f.loops.iter().flat_map(|l| loop_points(l)) {
+        lo = lo.min(q);
+        hi = hi.max(q);
+    }
+    if lo.x <= hi.x {
+        (hi - lo).length()
+    } else {
+        0.0
+    }
 }
 
 /// Polygone im Parameterraum samt Quadern (siehe [`FaceAccel`]).
@@ -526,13 +541,21 @@ impl FaceAccel {
         Self::default()
     }
 
-    /// Polygone und Parameterquader der Fläche `f` (beim ersten Aufruf berechnet).
+    /// Polygone und Parameterquader der Fläche `f` (beim ersten Aufruf berechnet; die Auswertungen
+    /// zählen nicht, sonst hinge der Aufwand einer Aufgabe davon ab, welche zuerst fragt).
     fn polys(&self, f: &FaceGeom) -> &AccelPolys {
         self.polys.get_or_init(|| {
-            let polys = face_polys(f);
+            let polys = planora_math::nurbs::uncounted(|| face_polys(f));
             let boxes = polys.iter().map(|poly| poly_box(poly)).collect();
             AccelPolys { polys, boxes }
         })
+    }
+
+    /// [`rim_size`] der Fläche `f` (beim ersten Aufruf berechnet, die Auswertungen zählen nicht).
+    pub(crate) fn rim_size(&self, f: &FaceGeom) -> f64 {
+        *self
+            .rim_size
+            .get_or_init(|| planora_math::nurbs::uncounted(|| rim_size(f)))
     }
 
     /// Index über die Randstücke der Fläche `f` (beim ersten Aufruf berechnet; ohne

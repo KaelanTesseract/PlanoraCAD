@@ -6,6 +6,7 @@
 //! Fläche liegt.
 
 use super::breaks::{bbox, breakpoints_counted, classify_seg, edge_hits, split_at};
+use super::budget::{Effort, counted, par_run};
 use super::compare::shortcuts;
 use super::error::BooleanError;
 use super::roots::seg_intersections;
@@ -466,13 +467,25 @@ struct PairEnds {
     stops: Vec<DVec3>,
 }
 
-/// Kommt das Paar überhaupt in Frage (Quader überlappen, keine Ebene daneben)?
+/// Kommt das Paar überhaupt in Frage (Quader überlappen, keine Ebene daneben, bei Freiform auch
+/// die Quader ihrer Flicken)?
 fn candidate(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> bool {
     let analytic = !face_is_freeform(&fa.geom) && !face_is_freeform(&fb.geom);
     overlaps(&fa.bbox, &fb.bbox)
         && !(analytic
             && (beside_plane(&fa.bbox, &fb.geom.surface, tol)
                 || beside_plane(&fb.bbox, &fa.geom.surface, tol)))
+        && patches_near(&fa.geom, &fb.bbox)
+        && patches_near(&fb.geom, &fa.bbox)
+}
+
+/// Reicht die Trägerfläche in den Quader der anderen Fläche? Für eine Freiformfläche über ihre
+/// Bézier-Flicken (viel enger als ihr Hüllquader), sonst immer `true`.
+fn patches_near(g: &FaceGeom, other: &(DVec3, DVec3)) -> bool {
+    match &g.surface {
+        Surface::Nurbs(d) => !shortcuts() || d.may_meet_box(*other, 0.0),
+        _ => true,
+    }
 }
 
 /// Fehler, wenn kein Weg den Schnitt der Flächen `a` und `b` rechnet: Läuft er durch eine
@@ -719,6 +732,17 @@ impl Gathered {
     }
 }
 
+/// Ein Flächenpaar auf dem parallelen Weg von [`gather`], bis vor die Schnittstücke.
+struct PairJob {
+    i: usize,
+    j: usize,
+    meeting: Option<Meeting>,
+    /// Haltepunkte, wenn sie schon seriell bestimmt sind (Freiformpaare).
+    hits: Option<Vec<DVec3>>,
+    /// Aufwand bisher, in serieller Reihenfolge.
+    efforts: Vec<Effort>,
+}
+
 /// Schnittstücke aller Flächenpaare (ohne Endenprüfung), siehe [`imprint_in`].
 fn gather(
     a: &Solid,
@@ -787,46 +811,78 @@ fn gather(
         }
     }
     if let Some(handle) = par {
-        let met = super::budget::par_map(&handle, &pairs, |&(i, j)| meeting(&pa[i], &pb[j], tol));
-        // Die erste Meldung in serieller Reihenfolge gewinnt.
-        let mut todo: Vec<(usize, usize, Meeting, Option<Vec<DVec3>>)> = Vec::new();
-        for (&(i, j), m) in pairs.iter().zip(met) {
-            if let Some(m) = m? {
-                // Haltepunkte der Freiformpaare seriell (Zwischenspeicher wie bisher).
-                let hits = match &m {
-                    Meeting::Curves {
-                        freeform: true,
-                        ptol,
-                        ..
-                    } => Some(pair_hits(&pa[i], &pb[j], ptol, Some((&mut cache, i, j)))),
-                    _ => None,
+        for chunk in pairs.chunks(handle.chunk(pairs.len())) {
+            let met = par_run(&handle, chunk, |&(i, j)| meeting(&pa[i], &pb[j], tol));
+            // Die erste Meldung in serieller Reihenfolge gewinnt; was danach kommt, entfällt.
+            let mut todo: Vec<PairJob> = Vec::new();
+            let mut failed = None;
+            for (&(i, j), (met, effort)) in chunk.iter().zip(met) {
+                let meeting = match met {
+                    Ok(m) => m,
+                    Err(e) => {
+                        failed = Some((e, effort));
+                        break;
+                    }
                 };
-                todo.push((i, j, m, hits));
-            }
-        }
-        let outs = super::budget::par_map(&handle, &todo, |(i, j, m, hits)| {
-            let (fa, fb) = (&pa[*i], &pb[*j]);
-            match (m, hits) {
-                (_, Some(h)) => pair_sections(fa, fb, m, h),
-                (Meeting::Curves { ptol, .. }, None) => {
-                    pair_sections(fa, fb, m, &pair_hits(fa, fb, ptol, None))
+                let mut job = PairJob {
+                    i,
+                    j,
+                    meeting,
+                    hits: None,
+                    efforts: vec![effort],
+                };
+                // Haltepunkte der Freiformpaare seriell (Zwischenspeicher wie bisher).
+                if let Some(Meeting::Curves {
+                    freeform: true,
+                    ptol,
+                    ..
+                }) = &job.meeting
+                {
+                    let (hits, effort) = counted(&handle, || {
+                        pair_hits(&pa[i], &pb[j], ptol, Some((&mut cache, i, j)))
+                    });
+                    job.hits = Some(hits);
+                    job.efforts.push(effort);
                 }
-                (Meeting::Coincident { .. }, None) => pair_sections(fa, fb, m, &[]),
+                todo.push(job);
             }
-        });
-        for ((i, j, m, _), out) in todo.iter().zip(outs) {
-            let names = (
-                surface_name(&pa[*i].geom.surface),
-                surface_name(&pb[*j].geom.surface),
-            );
-            insert(
-                (&mut sa[*i], &mut oa[*i]),
-                (&mut sb[*j], &mut ob[*j]),
-                out,
-                m,
-                names,
-                &mut ends,
-            );
+            let outs = par_run(&handle, &todo, |job| {
+                let (fa, fb) = (&pa[job.i], &pb[job.j]);
+                let m = job.meeting.as_ref()?;
+                Some(match (m, &job.hits) {
+                    (_, Some(h)) => pair_sections(fa, fb, m, h),
+                    (Meeting::Curves { ptol, .. }, None) => {
+                        pair_sections(fa, fb, m, &pair_hits(fa, fb, ptol, None))
+                    }
+                    (Meeting::Coincident { .. }, None) => pair_sections(fa, fb, m, &[]),
+                })
+            });
+            for (job, (out, effort)) in todo.into_iter().zip(outs) {
+                let PairJob { i, j, .. } = job;
+                for e in job.efforts {
+                    e.settle()?;
+                }
+                effort.settle()?;
+                let (Some(m), Some(out)) = (&job.meeting, out) else {
+                    continue;
+                };
+                let names = (
+                    surface_name(&pa[i].geom.surface),
+                    surface_name(&pb[j].geom.surface),
+                );
+                insert(
+                    (&mut sa[i], &mut oa[i]),
+                    (&mut sb[j], &mut ob[j]),
+                    out,
+                    m,
+                    names,
+                    &mut ends,
+                );
+            }
+            if let Some((e, effort)) = failed {
+                effort.settle()?;
+                return Err(e);
+            }
         }
     }
     let work = |p: Vec<Prepared>, s: Vec<Vec<Seg>>| -> (Vec<FaceWork>, Vec<FaceAccel>) {
