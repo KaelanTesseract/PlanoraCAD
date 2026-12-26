@@ -49,6 +49,7 @@ mod ops;
 pub mod params;
 mod parts;
 mod parts_sheets;
+pub mod pattern;
 pub mod placement;
 pub mod plane_rect;
 pub mod planes;

@@ -6129,3 +6129,6 @@ scale-no-body = Es gibt noch keinen Körper zum Skalieren.
 scale-error-pick = Das geht nicht als Punkt. Möglich sind Ecken von Körpern, Skizzenpunkte, Konstruktionspunkte und der Ursprung.
 scale-later-geometry = Dieser Punkt entsteht im Verlauf erst nach dem Maßstab.
 scale-factor-one = Mit dem Faktor 1 ändert sich nichts.
+
+# Anordnungen und Spiegeln im Modell (TP 12)
+pattern-error-angle = Der Winkel muss zwischen -360° und 360° liegen und darf nicht 0 sein.

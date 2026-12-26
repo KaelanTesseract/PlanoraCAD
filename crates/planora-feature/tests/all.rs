@@ -150,6 +150,8 @@ mod parts;
 mod parts_sheets;
 #[path = "parts_sheets_languages.rs"]
 mod parts_sheets_languages;
+#[path = "pattern_layout.rs"]
+mod pattern_layout;
 #[path = "placement.rs"]
 mod placement;
 #[path = "planes.rs"]

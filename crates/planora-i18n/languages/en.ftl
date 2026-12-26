@@ -6151,3 +6151,6 @@ scale-no-body = There is no body to scale yet.
 scale-error-pick = This cannot be used as the point. You can use corners of bodies, sketch points, construction points and the origin.
 scale-later-geometry = This point is only created after the scale in the timeline.
 scale-factor-one = A factor of 1 changes nothing.
+
+# Anordnungen und Spiegeln im Modell (TP 12)
+pattern-error-angle = The angle must be between -360° and 360° and must not be 0.
