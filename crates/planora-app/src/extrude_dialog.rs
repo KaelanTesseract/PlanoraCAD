@@ -1988,11 +1988,10 @@ pub(crate) fn named_number_row(
     errors: &mut Vec<String>,
     field_enter: &mut bool,
 ) -> egui::Response {
-    let label = label_of(n.key);
-    labelled_number_row(ui, &label, n, scope, errors, field_enter)
+    labelled_number_row(ui, &label_of(n.key), n, scope, errors, field_enter)
 }
 
-/// Wie [`named_number_row`], mit eigener Bezeichnung.
+/// Wie [`named_number_row`] mit eigener Bezeichnung.
 pub(crate) fn labelled_number_row(
     ui: &mut egui::Ui,
     label: &str,

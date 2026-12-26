@@ -17,6 +17,7 @@ use planora_kernel::bounds::exact_bounds;
 use planora_kernel::{AnalyticKernel, BoolOp, Kernel, Solid, gather_lumps, split_lumps};
 use planora_math::DVec3;
 use planora_mesh::{TessellationOptions, mass_properties, tessellate};
+use std::collections::HashMap;
 
 /// Oberes Bit des Index: Kennung eines abgetrennten Stücks (nie ein Ergebnis-Index).
 const PIECE_KEY_BIT: u32 = 0x8000_0000;
@@ -682,6 +683,33 @@ pub(crate) fn piece_key(id: FeatureId, owner: BodyKey, n: usize, taken: &[BodyKe
         feature: id.0,
         index,
     }
+}
+
+/// Zu jedem Eintrag von `keys` (Kennungen aus [`piece_key`]) der Platz des Beteiligten in `owners`,
+/// von dem das Stück stammt; `None`, wenn es keiner ist oder die Kennung ausweichen musste.
+pub(crate) fn piece_owners(
+    id: FeatureId,
+    owners: &[BodyKey],
+    keys: &[BodyKey],
+) -> Vec<Option<usize>> {
+    let mut out = vec![None; keys.len()];
+    let place: HashMap<u32, usize> = keys.iter().enumerate().map(|(i, k)| (k.index, i)).collect();
+    let mut open = keys.len();
+    for n in 1..=keys.len() {
+        for (i, owner) in owners.iter().enumerate() {
+            let key = piece_key(id, *owner, n, &[]);
+            if let Some(slot) = place.get(&key.index).map(|p| &mut out[*p])
+                && slot.is_none()
+            {
+                *slot = Some(i);
+                open -= 1;
+            }
+        }
+        if open == 0 {
+            break;
+        }
+    }
+    out
 }
 
 /// Vereinigt die Werkzeuge zu einem Körper (getrennte Werkzeuge bleiben getrennte Schalen) und

@@ -6,7 +6,7 @@ use std::f64::consts::PI;
 
 use planora_feature::planes::{PlaneBase, PointRef};
 use planora_feature::points::CenterRef;
-use planora_feature::thread_library::ThreadStandard;
+use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::*;
 use planora_i18n::{english, german, tr, with_lang};
 use planora_kernel::blend::topo::face_name;
@@ -100,18 +100,32 @@ fn top_edge(d: &Document, r: BodyRef, out: DVec3) -> EdgeRef {
 
 fn m10() -> HoleTap {
     HoleTap::Tapped {
-        thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", false)
-            .unwrap(),
+        thread: ThreadSpec::from_library(
+            &ThreadLibrary::default(),
+            ThreadStandard::IsoMetric,
+            "M10x1.5",
+            "6H",
+            true,
+            false,
+        )
+        .unwrap(),
         range: None,
     }
 }
 
 /// Durchmesser des Kernlochs von [`m10`].
 fn drill() -> f64 {
-    ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", false)
-        .unwrap()
-        .dims
-        .minor
+    ThreadSpec::from_library(
+        &ThreadLibrary::default(),
+        ThreadStandard::IsoMetric,
+        "M10x1.5",
+        "6H",
+        true,
+        false,
+    )
+    .unwrap()
+    .dims
+    .minor
 }
 
 fn circle(diameter: f64) -> f64 {

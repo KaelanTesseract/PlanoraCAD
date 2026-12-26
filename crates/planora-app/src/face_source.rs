@@ -135,7 +135,7 @@ fn own_face<'a>(state: &'a AppState, tag: &FaceTag) -> Option<&'a Face> {
 
 /// Der erste spätere Schritt mit Ergebnis, nach dem die Zahl von `source` die Fläche nicht mehr
 /// führt (ein unterdrückter oder gescheiterter hat nichts geändert):
-/// - Er hat genau diese Fläche versetzt, ersetzt oder verschoben.
+/// - Er hat genau diese Fläche versetzt, ersetzt, verschoben oder auf ein Gewindemaß gebracht.
 /// - „Maßstab“ (TP 9): Pfeil und Zahl liefen verschieden weit.
 /// - Verschieben oder Ausrichten mit einem Bezug auf dieser Fläche: Sie bliebe stehen, und die
 ///   Gegenseite wanderte. Andere Bewegungen nehmen die Fläche nur mit.
@@ -149,6 +149,7 @@ fn changed_later<'a>(state: &'a AppState, source: &Feature, tag: &FaceTag) -> Op
         let picks = match &f.kind {
             FeatureKind::OffsetFaces(s) => &s.picks,
             FeatureKind::ReplaceFaces(s) => &s.picks,
+            FeatureKind::Thread(t) => &t.picks,
             FeatureKind::MoveFaces(s) => &s.picks,
             FeatureKind::Taper(s) if s.tangent_chain => {
                 return s.picks.iter().any(|p| {

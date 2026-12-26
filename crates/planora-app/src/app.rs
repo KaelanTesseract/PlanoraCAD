@@ -33,6 +33,7 @@ use crate::shell::ShellState;
 use crate::sketch_state::Tool;
 use crate::state::{AppState, BodyKind, FontState, SketchRequest};
 use crate::step_import_dialog::{self, StepImportDialog};
+use crate::thread_choice::ThreadFolder;
 use crate::update_check::{self, CheckRequest, CheckResult, NoNetwork, UpdateChecker};
 use crate::update_dialog::{self, InstallView, UpdateAction, UpdateDialog};
 use crate::update_install::{
@@ -338,6 +339,9 @@ impl PlanoraApp {
         let library = planora_project::library::Library::open(&root).ok();
         let mut ws = Workspace::new(library, config);
         ws.analysis_exact = analysis_exact;
+        // Nur hier: Tests lesen und schreiben den echten Einstellungsordner nie.
+        ws.thread_memory
+            .set_file(Some(planora_project::custom_threads::custom_threads_path()));
         ws.analysis_limits =
             planora_render::analysis::AnalysisLimits::for_device(&render_state.device.limits());
         // Nur hier laufen die Plug-ins aus den Fundorten des Programms (Tests nehmen Temp-Ordner).
@@ -2903,10 +2907,11 @@ pub enum CreateKind {
     Extrusion,
     Revolution,
     Hole,
+    Thread,
 }
 
 impl CreateKind {
-    pub const ALL: [CreateKind; 7] = [
+    pub const ALL: [CreateKind; 8] = [
         CreateKind::Box,
         CreateKind::Cylinder,
         CreateKind::Sphere,
@@ -2914,6 +2919,7 @@ impl CreateKind {
         CreateKind::Extrusion,
         CreateKind::Revolution,
         CreateKind::Hole,
+        CreateKind::Thread,
     ];
 
     /// Beschriftung im Menü (und Hinweistext im Befehlsfeld).
@@ -2926,6 +2932,7 @@ impl CreateKind {
             CreateKind::Extrusion => tr!("menu-create-extrude"),
             CreateKind::Revolution => tr!("menu-create-revolve"),
             CreateKind::Hole => tr!("menu-create-hole"),
+            CreateKind::Thread => tr!("menu-create-thread"),
         }
     }
 
@@ -2939,6 +2946,7 @@ impl CreateKind {
             CreateKind::Extrusion => "Extrude sketch",
             CreateKind::Revolution => "Revolve sketch",
             CreateKind::Hole => "Hole",
+            CreateKind::Thread => "Thread",
         }
     }
 
@@ -2953,6 +2961,7 @@ impl CreateKind {
             CreateKind::Extrusion => Action::ExtrudeSketch,
             CreateKind::Revolution => Action::RevolveSketch,
             CreateKind::Hole => Action::Hole,
+            CreateKind::Thread => Action::Thread,
         })
     }
 
@@ -2965,8 +2974,9 @@ impl CreateKind {
             CreateKind::Cone => BodyKind::Cone,
             CreateKind::Extrusion => BodyKind::Extrusion,
             CreateKind::Revolution => BodyKind::Revolution,
-            // Die Bohrung ist keine Körperart: das Symbol ihres Features.
+            // Bohrung und Gewinde sind keine Körperart: das Symbol ihres Features.
             CreateKind::Hole => return icons::IconSource::Feature(icons::FeatureIcon::Hole),
+            CreateKind::Thread => return icons::IconSource::Feature(icons::FeatureIcon::Thread),
         })
     }
 }
@@ -3008,10 +3018,12 @@ pub fn create_blocked(ws: &Workspace, kind: CreateKind) -> Option<String> {
         CreateKind::Extrusion | CreateKind::Revolution => sketch_target(state)
             .is_none()
             .then(|| tr!("menu-create-need-sketch")),
-        // Die Bohrung geht immer, nur nicht bei offener Skizze und nicht in der Zeichnung.
-        CreateKind::Hole => match keymap::dispatch::current_area(state) {
+        // Beide gehen nicht bei offener Skizze und nicht in der Zeichnung; das Gewinde braucht dazu
+        // einen Körper.
+        CreateKind::Hole | CreateKind::Thread => match keymap::dispatch::current_area(state) {
             keymap::Area::Sketch => Some(crate::state::sketch_open_lock()),
             keymap::Area::Drawing | keymap::Area::Canvas => Some(tr!("catalog-not-in-drawing")),
+            _ if kind == CreateKind::Thread => state.face_edit_blocked(),
             _ => None,
         },
         _ => None,
@@ -3044,6 +3056,7 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
         },
         // Das Fenster öffnet [`dialog_for_request`] noch im selben Bild.
         CreateKind::Hole => return tab.state.request_hole_dialog(),
+        CreateKind::Thread => return open_thread(ws),
         CreateKind::Extrusion | CreateKind::Revolution => {
             let picked = extrude_pick(&tab.state)
                 .filter(|(_, p)| kind == CreateKind::Extrusion || matches!(p, Pick::Face(_)));
@@ -3178,6 +3191,14 @@ pub fn open_offset_face(ws: &mut Workspace) {
     use crate::offset_face_dialog::OffsetFaceForm;
     open_face_window(ws, |s| {
         CreateDialog::OffsetFace(Box::new(OffsetFaceForm::new_create(s)))
+    });
+}
+
+/// Öffnet das Fenster „Gewinde“ (TP 11 Etappe 2).
+pub fn open_thread(ws: &mut Workspace) {
+    use crate::thread_dialog::ThreadForm;
+    open_face_window(ws, |s| {
+        CreateDialog::Thread(Box::new(ThreadForm::new_create(s)))
     });
 }
 
@@ -3622,7 +3643,7 @@ pub fn create_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     sketch_create_entries(ui, ws);
     ui.separator();
     // Körper aus Skizzen: die gewählte (sonst die geöffnete, sonst die letzte) Skizze; danach
-    // die Bohrung (wie in Fusion hinter „Drehen“).
+    // Bohrung und Gewinde (wie in Fusion hinter „Drehen“).
     for kind in &CreateKind::ALL[4..] {
         let action = kind.action();
         let blocked = action
@@ -4288,6 +4309,7 @@ pub fn clear_profile_pick_without_dialog(tab: &mut crate::workspace::DocTab) {
                 | CreateDialog::Taper(_)
                 | CreateDialog::Silhouette(_)
                 | CreateDialog::PressPull
+                | CreateDialog::Thread(_)
         )
     ) || tab.feature_dialog.as_ref().is_some_and(|d| {
         d.extrude_form().is_some()
@@ -4310,7 +4332,10 @@ pub fn dialog_for_request(state: &mut AppState) -> Option<CreateDialog> {
     match request {
         SketchRequest::Extrude(i) => Some(CreateDialog::extrude_sketch(state, i)),
         SketchRequest::Revolve(i) => Some(CreateDialog::revolve_sketch(state, i)),
-        SketchRequest::Hole => Some(CreateDialog::hole(state)),
+        SketchRequest::Hole => {
+            state.reload_threads();
+            Some(CreateDialog::hole(state))
+        }
     }
 }
 
@@ -4652,6 +4677,12 @@ impl eframe::App for PlanoraApp {
             && dialog.show(&ctx, &mut tab.state)
         {
             tab.feature_dialog = Some(dialog);
+        }
+        if let Some(ThreadFolder::Open(dir)) = &tab.state.thread_folder {
+            let opened = self.system_open.open_folder(dir);
+            tab.state.thread_folder = (!opened).then_some(ThreadFolder::Failed);
+            // Die Meldung zeigt das Fenster im nächsten Bild.
+            ctx.request_repaint();
         }
         clear_profile_pick_without_dialog(tab);
         if let Some(mut dialog) = tab.blend_dialog.take()

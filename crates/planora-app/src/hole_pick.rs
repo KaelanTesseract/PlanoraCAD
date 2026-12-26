@@ -118,7 +118,7 @@ impl AppState {
         };
     }
 
-    fn clicked_on(&self, face: planora_render::FaceRef) -> Option<DVec3> {
+    pub(crate) fn clicked_on(&self, face: planora_render::FaceRef) -> Option<DVec3> {
         self.face_click
             .filter(|c| c.face == face && c.bodies == self.bodies_revision)
             .map(|c| c.at)

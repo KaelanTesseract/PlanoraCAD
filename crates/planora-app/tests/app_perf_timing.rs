@@ -291,7 +291,7 @@ const HOLES_LIMIT_MS: f64 = 8864.0;
 #[test]
 #[ignore = "Zeitmessung, nur im Release-Build von Hand"]
 fn hundred_threaded_holes_timing() {
-    use planora_feature::thread_library::ThreadStandard;
+    use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
     use planora_feature::{
         BodyRef, FaceRef, HoleExtent, HoleFeature, HolePlacement, HoleShape, HoleTap, Participants,
         ThreadSpec,
@@ -337,8 +337,15 @@ fn hundred_threaded_holes_timing() {
             text_formulas: Default::default(),
         });
         let sketch = s.add_feature(Some("Skizze"), kind).unwrap();
-        let thread =
-            ThreadSpec::from_library(ThreadStandard::IsoMetric, "M6x1", "6H", true).unwrap();
+        let thread = ThreadSpec::from_library(
+            &ThreadLibrary::default(),
+            ThreadStandard::IsoMetric,
+            "M6x1",
+            "6H",
+            true,
+            true,
+        )
+        .unwrap();
         let hole = FeatureKind::Hole(Box::new(HoleFeature {
             placement: HolePlacement::FromSketch(points.iter().map(|p| (sketch, *p)).collect()),
             shape: HoleShape::Simple,

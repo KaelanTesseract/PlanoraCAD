@@ -1303,10 +1303,12 @@ pub fn bottom_buttons(ctx: &egui::Context) -> Vec<(String, egui::Rect)> {
 }
 
 /// Chip in den Farben `(Fläche, Schrift)` aus der Palette; beim Überfahren und Drücken wird die
-/// Fläche zur Schriftfarbe hin heller bzw. kräftiger ([`theme::chip_fill`]).
+/// Fläche zur Schriftfarbe hin heller bzw. kräftiger ([`theme::chip_fill`]). `pad` ist der Rand
+/// links und rechts der Schrift.
 fn chip(
     ui: &mut egui::Ui,
     label: &str,
+    pad: f32,
     (fill, ink): (egui::Color32, egui::Color32),
 ) -> egui::Response {
     let enabled = ui.is_enabled();
@@ -1315,7 +1317,7 @@ fn chip(
         egui::TextStyle::Button.resolve(ui.style()),
         ink,
     );
-    let size = vec2(galley.size().x + 2.0 * theme::SPACE_2, theme::ROW_H);
+    let size = vec2(galley.size().x + 2.0 * pad, theme::ROW_H);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     if ui.is_rect_visible(rect) {
@@ -1379,13 +1381,16 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
                 ui.set_max_width(TABS_UNWRAPPED);
                 ui.set_height(inner.y);
                 // Eng gesetzt, damit alle Knöpfe schon bei 1100 px Fensterbreite sichtbar sind; in
-                // schmalen Fenstern ganz ohne Lücke (seit „Bohrung“ und „Schale“). Maß ist das
-                // Fenster, nicht das Feld: Dessen Breite folgt dem Inhalt.
-                ui.spacing_mut().item_spacing.x = if ui.ctx().content_rect().width() < 1200.0 {
-                    0.0
+                // schmalen Fenstern ganz ohne Lücke (seit „Bohrung“ und „Schale“) und mit schmalerem
+                // Rand der Chips (seit „Gewinde“). Maß ist das Fenster, nicht das Feld: Dessen Breite
+                // folgt dem Inhalt.
+                let narrow = ui.ctx().content_rect().width() < 1200.0;
+                let (gap, chip_pad) = if narrow {
+                    (0.0, 0.75 * theme::SPACE_2)
                 } else {
-                    theme::SPACE_1 / 2.0
+                    (theme::SPACE_1 / 2.0, theme::SPACE_2)
                 };
+                ui.spacing_mut().item_spacing.x = gap;
                 ui.spacing_mut().button_padding.x = theme::SPACE_1;
                 let start = ui.cursor().left();
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -1396,7 +1401,9 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
                     ] {
                         let reason = lock.clone().or(boolean_blocked.clone());
                         let r = ui
-                            .add_enabled_ui(reason.is_none(), |ui| chip(ui, &label, colors))
+                            .add_enabled_ui(reason.is_none(), |ui| {
+                                chip(ui, &label, chip_pad, colors)
+                            })
                             .inner;
                         let r = match reason {
                             Some(why) => explain(r, &label, &why),

@@ -170,6 +170,7 @@ pub fn delete_plan(state: &AppState, id: FeatureId) -> DeletePlan {
                 | FeatureKind::Hole(_)
                 | FeatureKind::Shell(_)
                 | FeatureKind::OffsetFaces(_)
+                | FeatureKind::Thread(_)
                 | FeatureKind::ReplaceFaces(_)
                 | FeatureKind::MoveFaces(_)
                 | FeatureKind::Combine(_)

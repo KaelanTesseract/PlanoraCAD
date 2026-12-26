@@ -4,7 +4,7 @@
 
 use planora_drawing::BodyKey;
 use planora_feature::planes::{AxisRef, PlaneBase, PointRef, StdAxis};
-use planora_feature::thread_library::ThreadStandard;
+use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::*;
 use planora_i18n::tr;
 use planora_kernel::Surface;
@@ -727,8 +727,15 @@ fn a_hole_alone_stays_at_46_and_both_need_47() {
     let is_top = |f: &planora_kernel::Face| f.tag.as_ref().is_some_and(|t| t.role == "Deckel");
     let (top, _) = solid.faces.iter().find(|(_, f)| is_top(f)).unwrap();
     let top = FaceRef::from_face(solid, top, &Tolerance::default()).unwrap();
-    let thread =
-        ThreadSpec::from_library(ThreadStandard::IsoMetric, "M3x0.5", "6H", false).unwrap();
+    let thread = ThreadSpec::from_library(
+        &ThreadLibrary::default(),
+        ThreadStandard::IsoMetric,
+        "M3x0.5",
+        "6H",
+        true,
+        false,
+    )
+    .unwrap();
     let hole = HoleFeature {
         placement: HolePlacement::AtPoint {
             plane: PlaneBase::Face(top),

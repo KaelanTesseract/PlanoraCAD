@@ -46,10 +46,14 @@ mod compute;
 mod conic_extrude;
 #[path = "control_spline_extrude.rs"]
 mod control_spline_extrude;
+#[path = "cosmetic_threads.rs"]
+mod cosmetic_threads;
 #[path = "cross_hole_sketch.rs"]
 mod cross_hole_sketch;
 #[path = "curvature_analysis.rs"]
 mod curvature_analysis;
+#[path = "custom_threads.rs"]
+mod custom_threads;
 #[path = "dimensions.rs"]
 mod dimensions;
 #[path = "draft_access_model.rs"]
@@ -226,8 +230,14 @@ mod surface_project;
 mod taper;
 #[path = "text_refs.rs"]
 mod text_refs;
+#[path = "thread_feature.rs"]
+mod thread_feature;
 #[path = "thread_library.rs"]
 mod thread_library;
+#[path = "thread_placed.rs"]
+mod thread_placed;
+#[path = "thread_split.rs"]
+mod thread_split;
 #[path = "timeline.rs"]
 mod timeline;
 #[path = "timeline_groups.rs"]

@@ -54,6 +54,8 @@ mod config_unknown_fields;
 mod config_update;
 #[path = "config_verbose.rs"]
 mod config_verbose;
+#[path = "custom_threads.rs"]
+mod custom_threads;
 #[path = "dimensions_format.rs"]
 mod dimensions_format;
 #[path = "docstore.rs"]
@@ -132,6 +134,8 @@ mod format_46_hole;
 mod format_47_bodies;
 #[path = "format_48_split.rs"]
 mod format_48_split;
+#[path = "format_49_thread.rs"]
+mod format_49_thread;
 #[path = "format_50_move_faces.rs"]
 mod format_50_move_faces;
 #[path = "format_51_taper.rs"]

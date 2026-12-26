@@ -1145,6 +1145,7 @@ impl Document {
                     | FeatureKind::Hole(_)
                     | FeatureKind::Shell(_)
                     | FeatureKind::OffsetFaces(_)
+                    | FeatureKind::Thread(_)
                     | FeatureKind::MoveFaces(_)
                     | FeatureKind::ReplaceFaces(_)
                     | FeatureKind::Taper(_)

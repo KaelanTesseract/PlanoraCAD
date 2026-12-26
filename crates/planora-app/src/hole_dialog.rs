@@ -29,6 +29,7 @@ use crate::operation_ui::{self, OpChoice, combo, icon_combo, icon_combo_blocked}
 use crate::plane_dialog::{SlotValue, describe};
 use crate::profile_pick_ui;
 use crate::state::AppState;
+use crate::thread_choice::{choice_rows, modeled_row, standard_row, text_combo};
 use planora_feature::clearance::{ClearanceStandard, Fastener, Fit};
 use planora_feature::planes::PlaneBase;
 use planora_feature::thread_library::ThreadStandard;
@@ -131,7 +132,7 @@ impl HoleForm {
             points: Vec::new(),
             target: None,
             flip: false,
-            values: HoleValues::new(&scope, size),
+            values: HoleValues::new(&scope, size, &state.thread_library),
             choice: OpChoice::stored(BodyOp::Cut, false),
             active: HoleField::Points,
             touched: Vec::new(),
@@ -148,7 +149,7 @@ impl HoleForm {
     pub fn new_create(state: &AppState) -> HoleForm {
         let mut f = HoleForm::blank(state);
         if let Some(last) = state.hole_last.get() {
-            f.values = last.reused(&state.document.param_scope());
+            f.values = last.reused(&state.document.param_scope(), &state.thread_library);
         }
         f.preselect(state);
         f
@@ -467,19 +468,6 @@ impl HoleForm {
     /// Wechselt die Gewindenorm; jede behält ihre letzte Wahl.
     pub fn set_thread_standard(&mut self, s: ThreadStandard) {
         self.values.thread.set_standard(s);
-    }
-
-    /// Wählt die Größe mit ihrem Regelgewinde.
-    pub fn set_thread_size(&mut self, size: &str) {
-        self.values.thread.set_size(size);
-    }
-
-    pub fn set_thread_designation(&mut self, d: &str) {
-        self.values.thread.set_designation(d.to_string());
-    }
-
-    pub fn set_thread_class(&mut self, c: &str) {
-        self.values.thread.class = c.to_string();
     }
 
     pub fn set_right_handed(&mut self, right: bool) {
@@ -1252,41 +1240,12 @@ impl HoleForm {
 
     fn thread_rows(&mut self, ui: &mut egui::Ui, scope: &ParamScope, rows: &mut Rows) {
         let id = self.editing();
-        let t = self.values.thread.clone();
-        if let Some(s) = standard_row(ui, id, t.standard, t.standard_list()) {
+        let t = &self.values.thread;
+        if let Some(s) = standard_row(ui, id, &tr!("hole-standard"), t.standard, t.standard_list())
+        {
             self.set_thread_standard(s);
         }
-        ui.label(tr!("hole-size"));
-        if let Some(size) = text_combo(ui, ("hole-size", id), &t.size(), || t.size_list()) {
-            self.set_thread_size(&size);
-        }
-        ui.end_row();
-        ui.label(tr!("hole-designation"));
-        let list = || t.designation_list();
-        if let Some(d) = text_combo(ui, ("hole-designation", id), &t.designation, list) {
-            self.set_thread_designation(&d);
-        }
-        ui.end_row();
-        // G hat innen nur eine Klasse ohne Namen: kein Feld.
-        let classes = t.class_list();
-        if !t.class.is_empty() || classes.iter().any(|c| !c.is_empty()) {
-            ui.label(tr!("hole-class"));
-            if let Some(c) = text_combo(ui, ("hole-class", id), &t.class, || classes) {
-                self.set_thread_class(&c);
-            }
-            ui.end_row();
-        }
-        ui.label(tr!("extrude-direction"));
-        combo(
-            ui,
-            ("hole-hand", id),
-            &mut self.values.thread.right_handed,
-            &[
-                (true, tr!("hole-hand-right")),
-                (false, tr!("hole-hand-left")),
-            ],
-        );
-        ui.end_row();
+        choice_rows(ui, id, &mut self.values.thread);
         ui.label("");
         ui.checkbox(&mut self.values.thread.full, tr!("hole-full-length"));
         ui.end_row();
@@ -1294,16 +1253,14 @@ impl HoleForm {
             rows.number(ui, &mut self.values.thread_length, scope);
             rows.number(ui, &mut self.values.thread_offset, scope);
         }
-        ui.label("");
-        ui.add_enabled(false, egui::Checkbox::new(&mut false, tr!("hole-modeled")))
-            .on_disabled_hover_text(tr!("hole-modeled-later"));
-        ui.end_row();
+        modeled_row(ui);
     }
 
     fn taper_rows(&mut self, ui: &mut egui::Ui) {
         let id = self.editing();
         let t = self.values.taper.clone();
-        if let Some(s) = standard_row(ui, id, t.standard, t.standard_list()) {
+        if let Some(s) = standard_row(ui, id, &tr!("hole-standard"), t.standard, t.standard_list())
+        {
             self.set_taper_standard(s);
         }
         ui.label(tr!("hole-size"));
@@ -1393,52 +1350,6 @@ fn point_text(state: &AppState, p: &HolePoint) -> String {
         HolePoint::EdgeMid(e) => SlotValue::Edge(AxisEdgeRef::Body(e.clone())),
     };
     describe(state, &value)
-}
-
-/// Öffentlicher Name der Gewindenorm.
-fn standard_text(s: ThreadStandard) -> String {
-    match s {
-        ThreadStandard::IsoMetric => tr!("hole-thread-iso"),
-        ThreadStandard::Unified => tr!("hole-thread-unified"),
-        ThreadStandard::PipeParallel => tr!("hole-thread-g"),
-        ThreadStandard::Npt => tr!("hole-thread-npt"),
-        ThreadStandard::RcTaper => tr!("hole-thread-rc"),
-    }
-}
-
-/// Zeile „Norm“ der Gewinde mit den Normen `list`; liefert die neu gewählte.
-fn standard_row(
-    ui: &mut egui::Ui,
-    id: Option<FeatureId>,
-    mut s: ThreadStandard,
-    list: Vec<ThreadStandard>,
-) -> Option<ThreadStandard> {
-    ui.label(tr!("hole-standard"));
-    let entries: Vec<_> = list.into_iter().map(|s| (s, standard_text(s))).collect();
-    let changed = combo(ui, ("hole-standard", id), &mut s, &entries);
-    ui.end_row();
-    changed.then_some(s)
-}
-
-/// Auswahlliste aus Texten; `list` läuft nur, solange sie aufgeklappt ist. Der jetzige Text steht
-/// auch dann da, wenn er in der Liste fehlt. Liefert den neu gewählten.
-fn text_combo(
-    ui: &mut egui::Ui,
-    salt: impl std::hash::Hash + std::fmt::Debug,
-    current: &str,
-    list: impl FnOnce() -> Vec<String>,
-) -> Option<String> {
-    let mut picked = None;
-    egui::ComboBox::from_id_salt(salt)
-        .selected_text(current)
-        .show_ui(ui, |ui| {
-            for text in list() {
-                if ui.selectable_label(text == current, &text).clicked() && text != current {
-                    picked = Some(text);
-                }
-            }
-        });
-    picked
 }
 
 /// Zeilen der Eigenschaften einer Bohrung: Art, Gewinde oder Schraube und ihre Maße.

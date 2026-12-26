@@ -27,6 +27,7 @@ use crate::split_face_dialog::SplitFaceForm;
 use crate::state::{AppState, MAX_COORD_MM};
 use crate::taper_dialog::TaperForm;
 use crate::theme;
+use crate::thread_dialog::ThreadForm;
 use planora_feature::expr::number_text;
 use planora_feature::{
     BlendArt, BodyRef, FeatureId, FeatureKind, FeatureStatus, FieldKey, Formulas, ParamScope,
@@ -65,6 +66,8 @@ pub struct FeatureDialog {
     /// Die Fenster „Fläche versetzen“ und „Fläche ersetzen“ (TP 13 Etappe 2).
     offset_face: Option<Box<OffsetFaceForm>>,
     replace_face: Option<Box<ReplaceFaceForm>>,
+    /// Das Fenster „Gewinde“, wenn der Dialog ein Gewinde an Flächen bearbeitet (TP 11 Etappe 2).
+    thread: Option<Box<ThreadForm>>,
     combine: Option<Box<CombineForm>>,
     split_body: Option<Box<SplitBodyForm>>,
     split_face: Option<Box<SplitFaceForm>>,
@@ -325,6 +328,7 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         | FeatureKind::Ucs(_)
         | FeatureKind::Shell(_)
         | FeatureKind::OffsetFaces(_)
+        | FeatureKind::Thread(_)
         | FeatureKind::ReplaceFaces(_)
         | FeatureKind::MoveFaces(_)
         | FeatureKind::Boolean { .. }
@@ -387,6 +391,7 @@ impl FeatureDialog {
             shell: ShellForm::edit(state, id).map(Box::new),
             offset_face: OffsetFaceForm::edit(state, id).map(Box::new),
             replace_face: ReplaceFaceForm::edit(state, id).map(Box::new),
+            thread: ThreadForm::edit(state, id).map(Box::new),
             combine: CombineForm::edit(state, id).map(Box::new),
             split_body: SplitBodyForm::edit(state, id).map(Box::new),
             split_face: SplitFaceForm::edit(state, id).map(Box::new),
@@ -446,6 +451,11 @@ impl FeatureDialog {
         self.replace_face.as_deref_mut()
     }
 
+    /// Das Fenster „Gewinde“, wenn der Dialog ein Gewinde an Flächen bearbeitet.
+    pub fn thread_form_mut(&mut self) -> Option<&mut ThreadForm> {
+        self.thread.as_deref_mut()
+    }
+
     /// Das Fenster „Kombinieren“, wenn der Dialog einen solchen Schritt bearbeitet.
     pub fn combine_form_mut(&mut self) -> Option<&mut CombineForm> {
         self.combine.as_deref_mut()
@@ -475,6 +485,7 @@ impl FeatureDialog {
     pub fn edits_faces(&self) -> bool {
         self.offset_face.is_some()
             || self.replace_face.is_some()
+            || self.thread.is_some()
             || self.combine.is_some()
             || self.split_body.is_some()
             || self.split_face.is_some()
@@ -889,6 +900,19 @@ impl FeatureDialog {
                 Err(form.error().or(state.message.clone()).unwrap_or_default())
             };
         }
+        if let Some(form) = &self.thread {
+            let mut form = (**form).clone();
+            for n in &self.numbers {
+                if let Some(key) = n.key {
+                    form.set_text(key, &n.text);
+                }
+            }
+            return if face_edit_step::run(&mut form, state) {
+                Ok(())
+            } else {
+                Err(form.error().or(state.message.clone()).unwrap_or_default())
+            };
+        }
         if let Some(form) = &self.combine {
             let mut form = (**form).clone();
             return if face_edit_step::run(&mut form, state) {
@@ -1049,6 +1073,9 @@ impl FeatureDialog {
             return face_edit_step::show(form, ctx, state);
         }
         if let Some(form) = self.replace_face.as_deref_mut() {
+            return face_edit_step::show(form, ctx, state);
+        }
+        if let Some(form) = self.thread.as_deref_mut() {
             return face_edit_step::show(form, ctx, state);
         }
         if let Some(form) = self.combine.as_deref_mut() {

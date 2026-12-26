@@ -18,7 +18,7 @@ use planora_app::thread_strokes::{
 use planora_app::viewport::stroke_view;
 use planora_app::workspace::Workspace;
 use planora_feature::planes::PlaneBase;
-use planora_feature::thread_library::ThreadStandard;
+use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::{
     BodyRef, CosmeticThread, FaceRef, FeatureId, FeatureKind, FeatureStatus, HoleExtent,
     HoleFeature, HolePlacement, HolePoint, HoleShape, HoleTap, Participants, SketchFeature,
@@ -49,6 +49,7 @@ fn thread(right_handed: bool, half_angle: f64) -> CosmeticThread {
         pitch: 1.5,
         half_angle,
         right_handed,
+        internal: true,
         placed: DMat4::IDENTITY,
     }
 }
@@ -89,6 +90,25 @@ fn polyline_runs_from_start_to_end_with_24_points_per_turn() {
     // davor nicht.
     let longer = thread_polyline(&CosmeticThread { end: 14.0, ..t });
     assert!((longer[3] - line[3]).length() < 1e-9);
+}
+
+#[test]
+fn outer_lines_lie_outside_the_wall() {
+    for (internal, radius, want) in [
+        (false, 4.925, 4.925 + WALL_INSET),
+        (true, 4.263, 4.263 - WALL_INSET),
+    ] {
+        let t = CosmeticThread {
+            internal,
+            radius,
+            ..thread(true, 0.0)
+        };
+        let line = thread_polyline(&t);
+        assert!(!line.is_empty());
+        for p in line {
+            assert!((radius_of(&t, p) - want).abs() < 1e-9);
+        }
+    }
 }
 
 #[test]
@@ -162,8 +182,15 @@ fn many_threads_share_the_limit() {
 
 fn m10() -> HoleTap {
     HoleTap::Tapped {
-        thread: ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", false)
-            .unwrap(),
+        thread: ThreadSpec::from_library(
+            &ThreadLibrary::default(),
+            ThreadStandard::IsoMetric,
+            "M10x1.5",
+            "6H",
+            true,
+            false,
+        )
+        .unwrap(),
         range: None,
     }
 }
@@ -551,10 +578,22 @@ fn a_thread_goes_along_with_the_preview_of_a_move() {
 
 /// Die Abbildung seit der Bohrung gilt für die fertige Linie: gestreckt wird auch der Querschnitt.
 /// Der Abstand zur Wand bleibt dabei `WALL_INSET`, gemessen am fertigen Körper: Verkleinert
-/// verschwindet die Linie nicht in der Wand, vergrößert schwebt sie nicht davor.
+/// verschwindet die Linie nicht in der Wand, vergrößert schwebt sie nicht davor. Außen an einem
+/// Bolzen liegt sie genauso weit vor der Wand.
 #[test]
 fn the_line_is_stretched_like_its_body() {
-    let t = thread(true, 0.0);
+    for internal in [true, false] {
+        stretched(internal);
+    }
+}
+
+#[track_caller]
+fn stretched(internal: bool) {
+    let t = CosmeticThread {
+        internal,
+        ..thread(true, 0.0)
+    };
+    let want = if internal { WALL_INSET } else { -WALL_INSET };
     let plain = thread_polyline(&t);
     for scale in [
         DVec3::new(2.0, 1.0, 3.0),
@@ -572,7 +611,7 @@ fn the_line_is_stretched_like_its_body() {
             let d = q - t.origin;
             let out = (d - t.dir * d.dot(t.dir)).normalize();
             let gap = (t.radius - radius_of(&t, q)) / (out / scale).length();
-            assert!((gap - WALL_INSET).abs() < 1e-9, "{scale}: {gap}");
+            assert!((gap - want).abs() < 1e-9, "{scale}: {gap}");
         }
     }
 }

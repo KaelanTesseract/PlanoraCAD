@@ -15,6 +15,7 @@ pub mod clipboard;
 mod combine;
 mod combine_step;
 mod compute;
+mod cosmetic_thread;
 mod dimensions;
 mod drawings;
 mod edge_comb;
@@ -73,6 +74,7 @@ mod step_bodies;
 pub mod surface_project;
 mod taper;
 pub mod text_refs;
+mod thread;
 pub mod thread_library;
 mod timeline;
 pub mod timeline_groups;
@@ -122,6 +124,7 @@ pub use combine::combine_runs;
 pub use combine::{extrude_tool_bounds, extrude_touched_bodies, revolve_axis_geometry};
 pub use combine_step::{CombineSpec, MAX_COMBINE_TOOLS};
 pub use compute::MAX_COORD_MM;
+pub use cosmetic_thread::{CosmeticThread, cosmetic_threads};
 pub use dimensions::{
     MAX_DECIMALS, MAX_DIM_TEXT_CHARS, MAX_FIT_CHARS, MAX_HINT_MM, MAX_ROLE_CHARS, MAX_TOL_MM,
     resolve_drawing_dimensions, resolve_drawing_dimensions_keyed, resolve_drawing_dimensions_views,
@@ -160,7 +163,7 @@ pub use hole_build::{HoleAxis, hole_axes, hole_edge_at, hole_tools};
 pub use hole_profile::{
     HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile, profile_volume,
 };
-pub use hole_thread::{CosmeticThread, cosmetic_threads};
+pub use hole_wall::wall_visits;
 pub use include::{included_pieces, sketch_curve_points};
 pub use isocurves::{
     FaceIso, FaceOutline, IsoError, IsoParams, IsoPiece, IsoUv, face_isocurves, face_outline,
@@ -241,6 +244,7 @@ pub use surface_project::{
     ProjectType, SURFACE_PROJECT_BUDGET, SurfaceProjection, intersection_curve, project_to_surface,
 };
 pub use text_refs::has_param_ref;
+pub use thread::{ThreadEnd, ThreadFeature, ThreadPart, ThreadWall, thread_end_near, thread_wall};
 pub use timeline::{DropGroup, DropTarget, MoveCheck, MoveRefusal, Violation};
 pub use timeline_groups::{
     MAX_TIMELINE_GROUP_NAME_CHARS, MAX_TIMELINE_GROUPS, TimelineGroup, TimelineGroupId,

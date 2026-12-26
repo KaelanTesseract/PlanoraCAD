@@ -1,4 +1,5 @@
-//! Eigenschaftszeilen der Schritte „Fläche versetzen“ und „Fläche ersetzen“ (TP 13 Etappe 2).
+//! Eigenschaftszeilen der Schritte „Fläche versetzen“, „Fläche ersetzen“ (TP 13 Etappe 2) und
+//! „Gewinde“ (TP 11).
 
 use crate::plane_dialog::{SlotValue, describe};
 use crate::state::AppState;
@@ -6,7 +7,7 @@ use crate::taper_dialog::{extent_name, parting_name, side_name};
 use planora_feature::planes::PlaneBase;
 use planora_feature::{
     FacePick, FeatureKind, FieldKey, OffsetFacesSpec, ParamUnit, ReplaceFacesSpec, ReplaceWith,
-    TaperSpec, TaperType, field_keys, field_label,
+    TaperSpec, TaperType, ThreadFeature, field_keys, field_label,
 };
 use planora_i18n::{fmt_len, tr};
 
@@ -25,6 +26,21 @@ pub fn pick_rows(state: &AppState, picks: &[FacePick]) -> Rows {
 pub fn offset_rows(state: &AppState, spec: &OffsetFacesSpec) -> Rows {
     let mut rows = pick_rows(state, &spec.picks);
     rows.push((tr!("blend-field-distance"), fmt_len(spec.distance)));
+    rows
+}
+
+pub fn thread_rows(state: &AppState, spec: &ThreadFeature) -> Rows {
+    let mut rows = pick_rows(state, &spec.picks);
+    let t = &spec.thread;
+    let name = format!("{} {}", t.designation, t.class);
+    rows.push((tr!("feature-label-thread"), name.trim_end().to_string()));
+    if !t.right_handed {
+        rows.push((tr!("extrude-direction"), tr!("hole-hand-left")));
+    }
+    if let Some(p) = &spec.part {
+        rows.push((tr!("hole-field-thread-length"), fmt_len(p.length)));
+        rows.push((tr!("hole-field-thread-offset"), fmt_len(p.offset)));
+    }
     rows
 }
 

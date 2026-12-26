@@ -49,6 +49,33 @@ fn iso_mean_dims() {
     assert_eq!(dims(IsoMetric, "M10x1.5", "6H", true).unwrap().pitch, 1.5);
 }
 
+/// Mittlere Maße aus Fusion (25.12.2026): innen Kern und Flanke, außen Außenmaß und Flanke.
+#[test]
+fn iso_basic_sizes_are_rounded_like_the_norm() {
+    for (d, minor, pitch) in [
+        ("M3x0.5", 2.529, 2.725),
+        ("M8x1.25", 6.7795, 7.268),
+        ("M10x1.5", 8.526, 9.116),
+        ("M12x1.75", 10.2735, 10.963),
+        ("M16x2", 14.0225, 14.807),
+        ("M20x2.5", 17.519, 18.488),
+    ] {
+        let got = dims(IsoMetric, d, "6H", true).expect(d);
+        near(got.minor, minor, 5e-5, d);
+        near(got.pitch_diameter, pitch, 5e-5, d);
+    }
+    for (d, major, pitch) in [
+        ("M8x1.25", 7.866, 7.101),
+        ("M10x1.5", 9.850, 8.928),
+        ("M12x1.75", 11.8335, 10.754),
+        ("M20x2.5", 19.7905, 18.249),
+    ] {
+        let got = dims(IsoMetric, d, "6g", false).expect(d);
+        near(got.major, major, 5e-5, d);
+        near(got.pitch_diameter, pitch, 5e-5, d);
+    }
+}
+
 /// (Bezeichnung, d max, d min, d2 max, d2 min) der Bolzengewinde. M2,5 fehlt: die Quelle
 /// hat dort beim Flankendurchmesser einen Druckfehler.
 #[rustfmt::skip]

@@ -3,7 +3,7 @@
 
 use crate::compute::Computed;
 use crate::error::FeatureError;
-use crate::face_edit::{FacePick, check_picks, compute, pick_dependencies};
+use crate::face_edit::{FacePick, check_picks, compute, kernel_error, pick_dependencies};
 use crate::model::FeatureId;
 use crate::planes::{PlaneBase, edge_dependencies, resolve_plane_base};
 use crate::refs::{EdgeRef, resolve_edge};
@@ -251,12 +251,12 @@ pub(crate) fn compute_taper(env: Env<'_>, spec: &TaperSpec) -> Result<Computed, 
                         hits.borrow_mut().miss(n, e.clone());
                         missed = e;
                     }
-                    Err(e) => return Err(e),
+                    Err(e) => return Err(kernel_error(e)),
                 }
             }
             let parting = !matches!(spec.kind, TaperType::Plane { .. });
             if parting && used.is_empty() && edges.is_empty() {
-                return Err(missed);
+                return Err(kernel_error(missed));
             }
             let kind = match &spec.kind {
                 TaperType::Plane { absolute, sides } => TaperKind::Plane {
@@ -286,7 +286,7 @@ pub(crate) fn compute_taper(env: Env<'_>, spec: &TaperSpec) -> Result<Computed, 
                 pull: frame.z,
                 kind,
             };
-            taper_faces(s, &request, tol, env.cancel)
+            taper_faces(s, &request, tol, env.cancel).map_err(kernel_error)
         },
     )?;
     hits.into_inner().check()?;

@@ -433,16 +433,65 @@ Mit „Bohrung“ setzt du Löcher in vorhandene Körper: einfach, mit Senkung, 
 - **Startwerte:** Beim ersten Mal richten sich Tiefe und Durchmesser nach dem Ausschnitt, den du siehst. Danach beginnt das Fenster mit den Werten der letzten angelegten Bohrung, in allen Tabs und bis du das Programm beendest. „Abbrechen“ merkt sich nichts.
 - **Bearbeiten:** Ein Doppelklick in der Zeitleiste oder im Baum öffnet dasselbe Fenster. Fehlt später ein Skizzenpunkt oder lässt sich ein Loch nicht schneiden, bleiben die anderen Löcher stehen, und der Schritt zeigt eine Warnung. Bleibt kein Loch übrig, ist es ein Fehler.
 - **Mit den Körperbefehlen:** Verschiebst, kopierst, ausrichtest oder skalierst du einen gebohrten Körper, geht die Bohrung mit, und auch die Gewindelinie folgt ihm. Streckst du ihn ungleich, wird sie mitgestreckt; die Bezeichnung des Gewindes im Schritt „Bohrung“ bleibt. Bis zu einer ovalen Fläche („Bis“) lässt sich nicht bohren, in einen ovalen Körper hinein schon.
-- **Datei:** Ein Dokument mit einer Bohrung hat das Dateiformat 46; ältere Programmversionen können es nicht öffnen. Enthält es auch einen Schritt zum Verschieben/Kopieren, Ausrichten, Skalieren oder Entfernen von Körpern, gilt das Dateiformat 47, mit und ohne Bohrung. Dokumente ohne diese Schritte bleiben im alten Format. Das gilt für Windows und Ubuntu gleich.
+- **Datei:** Ein Dokument mit einer Bohrung hat das Dateiformat 46; ältere Programmversionen können es nicht öffnen. Enthält es auch einen Schritt zum Verschieben/Kopieren, Ausrichten, Skalieren oder Entfernen von Körpern, gilt das Dateiformat 47, mit und ohne Bohrung; mit einem Schritt zum Teilen oder dem neuen „Kombinieren“ das Dateiformat 48. Mit einem Schritt „Gewinde“ oder einem eigenen Gewinde gilt das Dateiformat 49, mit verschobenen Flächen das Dateiformat 50. Dokumente ohne diese Schritte bleiben im alten Format. Das gilt für Windows und Ubuntu gleich.
 
 **Grenzen**
-- Den Befehl „Gewinde“ für Bolzen und vorhandene Löcher, eigene Einträge in der Gewindebibliothek und modellierte Gewinde gibt es noch nicht.
+- Modellierte Gewinde gibt es noch nicht. Für Bolzen und schon vorhandene Löcher gibt es den Befehl „Gewinde“ (nächster Abschnitt).
 - „Bis“ geht nicht zu Ringflächen (Torus), nicht zu Freiformflächen und nicht zu Ebenen, die fast in Richtung des Lochs liegen (unter 1°).
 - Endet eine Senkung fast genau dort, wo das schräge oder runde Ziel von „Bis“ beginnt, kann die Bohrung mit einer Meldung scheitern. Dann hilft eine etwas flachere Senkung: meist genügen 0,001 mm, bei einer konischen Senkung können es einige Hundertstel sein.
 - Berührt die Wand eines Lochs eine vorhandene Fläche genau von innen, lehnt das Programm dieses Loch unter Umständen ab.
 - Nicht jede Schraube hat Senkmaße: Was sich nicht belegen ließ, fehlt, zum Beispiel die Senkung für Sechskantschrauben in Zoll und für einige metrische Größen wie M14 oder M18.
 
 Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „TP 11 Bohrung“.
+
+## Gewinde
+
+Mit „Gewinde“ versiehst du Bolzen und schon vorhandene Löcher mit einem Gewinde. Du startest den Befehl über „Erzeugen → Gewinde …“, in der Werkzeugleiste neben „Bohrung“ oder über die Befehlsbox (S). Eine Taste hat er ab Werk nicht, in den Einstellungen kannst du eine vergeben. Ein Gewinde ist ein Schritt in der Zeitleiste.
+
+- **Flächen:** Du klickst eine oder mehrere zylindrische Flächen an, entweder lauter Außenflächen oder lauter Lochwände. Alle bekommen dasselbe Gewinde.
+- **Der Durchmesser passt sich an:** Der Zylinder bekommt das mittlere Maß des Gewindes, ein Bolzen Ø 10 mit M10x1.5 in Klasse 6g also 9,85 mm. Das gilt immer für die ganze Fläche, auch wenn das Gewinde nur einen Teil bedeckt. Fasen und Rundungen am Rand und glatt anschließende Flächen wandern mit.
+- **Vorschlag und Warnung:** Das Fenster beginnt mit der Größe, deren Nennmaß am besten zur Fläche passt. Weicht der Durchmesser um mehr als eine Steigung vom Gewinde ab, steht eine Warnung im Fenster; anlegen kannst du es trotzdem.
+- **Länge:** Ab Werk gilt „Volle Länge“. Ohne den Haken gibst du Länge und Versatz ab einem Ende an. Es gilt das Ende, das deinem Klick näher liegt; „Ende umkehren“ nimmt das andere. Länge und Versatz dürfen zusammen nicht länger sein als die Fläche. Formeln mit Parametern gehen auch hier.
+- **Gewindetyp:** metrisch ISO, UNC, UNF und UNEF oder Rohrgewinde G, dazu Größe, Bezeichnung, Klasse und Richtung (rechts oder links). Außen und innen gibt es jeweils die passenden Klassen.
+- **Größe speichern:** Mit diesem Haken beginnt das nächste Gewinde mit derselben Größe, in allen Tabs und bis du das Programm beendest.
+- **Nur gezeichnet:** Wie bei der Bohrung liegt eine dünne Schraubenlinie auf der Fläche, der Körper bleibt glatt, auch in STEP und STL. „Objektsichtbarkeit“ blendet die Linien aus und ein.
+- **Bearbeiten:** Ein Doppelklick in der Zeitleiste oder im Baum öffnet dasselbe Fenster. Wird der Bolzen später zu kurz für Länge und Versatz, zeigt der Schritt einen Fehler. Wird er wieder länger, ist alles in Ordnung.
+- **Zwei Gewinde auf einer Fläche:** Wo sie sich überdecken, siehst du nur das spätere in der Zeitleiste.
+- **Mit den Körperbefehlen:** Verschiebst, kopierst, ausrichtest oder skalierst du einen Körper mit Gewinde, geht die Linie mit. Streckst du ihn ungleich, wird sie mitgestreckt; die Bezeichnung im Schritt „Gewinde“ bleibt. An einer ovalen Fläche lässt sich kein Gewinde anlegen.
+- **Datei:** Ein Dokument mit einem Schritt „Gewinde“ oder mit einem eigenen Gewinde hat das Dateiformat 49 (mit verschobenen Flächen 50); ältere Programmversionen können es nicht öffnen. Alle anderen Dokumente bleiben im alten Format.
+
+### Eigene Gewinde
+
+Fehlt dir ein Gewinde, trägst du es selbst in die Datei `threads.json` ein. Die Einträge erscheinen unter „Eigene Gewinde“, im Fenster „Gewinde“ und bei der Bohrung.
+
+1. Klicke im Fenster „Gewinde“ auf „Eigene Gewinde …“. Das Programm öffnet den Ordner und legt die Datei mit einem Beispiel an, falls sie fehlt.
+2. Ändere die Datei in einem Texteditor und speichere sie als UTF-8.
+3. Öffne das Fenster neu. Fehler in der Datei stehen dort mit dem betroffenen Eintrag; die anderen Einträge gelten trotzdem.
+
+Die Datei liegt unter Windows in `%APPDATA%\PlanoraCAD\threads.json`, unter Ubuntu in `~/.config/planora-cad/threads.json`. Ist unter Ubuntu `XDG_CONFIG_HOME` gesetzt, gilt statt `~/.config` dieser Ordner, die Datei liegt dann in `$XDG_CONFIG_HOME/planora-cad/threads.json`.
+
+```json
+{
+  "version": 1,
+  "threads": [
+    { "size": "20", "designation": "Beispiel 20x2", "nominal": 20.0, "pitch": 2.0,
+      "external": [{ "class": "a", "major": 19.9, "pitch_diameter": 18.6, "minor": 17.4 }],
+      "internal": [{ "class": "A", "major": 20.1, "pitch_diameter": 18.8, "minor": 17.8 }] }
+  ]
+}
+```
+
+- Alle Maße sind Millimeter mit Dezimalpunkt. `size` ist die Größe in der Liste, `designation` die Bezeichnung, `nominal` das Nennmaß und `pitch` die Steigung.
+- `external` sind die Klassen für Bolzen, `internal` die für Löcher; mindestens eine Klasse muss es geben. `major` ist der Außen-, `pitch_diameter` der Flanken- und `minor` der Kerndurchmesser. Es gilt `minor` < `pitch_diameter` < `major`, und `pitch` muss kleiner sein als `nominal`.
+- Eine Bezeichnung darf nur einmal vorkommen. Haben zwei Einträge dieselbe Größe, aber verschiedene Nennmaße, gilt für die Größe das erste.
+- Höchstens 2000 Einträge und 1 MiB.
+- Das Dokument speichert die Maße mit. Es sieht also auch auf einem Rechner ohne deine `threads.json` gleich aus und lässt sich dort bearbeiten.
+- Änderst du Maße in `threads.json`, wirken sie nur auf neue Schritte. Schon angelegte Schritte „Gewinde“ und Bohrungen behalten die gespeicherten Maße, solange du im Fenster dieselbe Bezeichnung und Klasse gewählt lässt. Willst du einen Schritt auf die neuen Maße bringen, öffne ihn mit einem Doppelklick, wähle eine andere Größe oder Klasse und bestätige. Öffne ihn dann noch einmal, wähle wieder die ursprüngliche Größe und Klasse und bestätige: Jetzt gelten die neuen Maße. Oder lege den Schritt neu an.
+
+**Grenzen**
+- Modellierte Gewinde gibt es noch nicht, „Modelliert“ steht grau im Fenster.
+- Kegelige Gewinde gehen nur mit „Bohrung“.
+- Bekommen zwei Stufen eines Bolzens nacheinander in zwei Schritten dasselbe Gewinde, fehlt an der ersten die Linie. Wähle beide Stufen in einem Schritt.
 
 ## Rundungen und Fasen
 
@@ -566,6 +615,21 @@ Diese Befehle ändern einen fertigen Körper an seinen Flächen, ohne dass du di
 
 Dokumente mit diesem Schritt speichert das Programm im Dateiformat 50.
 
+**Verjüngung** stellt Wände schräg, zum Beispiel damit ein Teil aus seiner Gussform geht. Du findest den Befehl im Menü „Bearbeiten“ und mit der Taste S; eine eigene Taste kannst du in den Einstellungen vergeben. So geht es:
+
+1. Klicke eine Ebene oder eine ebene Fläche als **Zugrichtung** an. Ein Pfeil zeigt die Richtung.
+2. Klicke die **Flächen** an, die geneigt werden. Mit „Tangentenkette“ kommen glatt anschließende Flächen mit; Flächen quer zur Zugrichtung wie der Deckel bleiben dabei stehen.
+3. Gib den **Winkel** ein oder zieh am Drehpfeil. Bei einem positiven Winkel wird der Körper in Zugrichtung schmaler. „Umkehren“ oder ein Klick auf den Pfeil neigt zur anderen Seite.
+
+Der **Typ** bestimmt, wo die Flächen kippen:
+
+- **Feste Ebene:** Die Flächen kippen dort, wo sie die Ebene der Zugrichtung schneiden. „Relativ“ misst den Winkel ab der jetzigen Neigung, „Absolut“ ab der Zugrichtung.
+- **Trennfuge:** Ein Trennwerkzeug (Ebene, Fläche, Kante oder Skizzenkurve) teilt die Flächen, und sie kippen an dieser Linie. „Trennfuge fixieren“ lässt die Linie stehen. „Trennfuge verschieben“ hält die Außenkante fest, und die Linie wandert. Mit „Richtung“ wählst du dann, welche Seite den Winkel bekommt; unter „Feste Kanten“ legst du fest, welche Außenkanten stehen bleiben.
+
+Unter **Verjüngungsseiten** steht, ob die Flächen nur in Zugrichtung kippen, auf beiden Seiten mit eigenen Winkeln oder auf beiden Seiten gleich.
+
+Was nicht geht, meldet das Fenster und ändert nichts: Kugeln, Ringe, ovale Flächen und Freiform, Trennfugen mit Bogen oder Knick und manche Körper mit runden Deckelkanten. Setz die Verjüngung dann in der Zeitleiste vor die Rundung. Dokumente mit diesem Schritt speichert das Programm im Dateiformat 51.
+
 „Fläche versetzen“ und „Fläche ersetzen“ stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 45, alle anderen bleiben im bisherigen Format.
 
 **Grenzen**
@@ -593,7 +657,7 @@ Diese Befehle zerlegen und verrechnen fertige Körper, wie in Fusion. Sie stehen
 
 **Silhouette geteilt** teilt einen Körper dort, wo aus einer Ansichtsrichtung gesehen sein Umriss liegt, etwa für eine Gussform. Die Richtung kommt aus einer Achse, einer Kante, einer Fläche oder einer Ebene. „Nur Flächen teilen“ zieht nur Kanten. „Körper mit Wandung teilen“ braucht einen hohlen Körper, „Volumenkörper teilen“ einen vollen. Körper mit ovalen Zylinder- oder Kegelflächen lassen sich so noch nicht teilen.
 
-Alle vier Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 48, alle anderen bleiben im bisherigen Format. Ein „Kombinieren“ aus einer älteren Datei bleibt darin unverändert.
+Alle vier Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 48 (mit „Gewinde“ oder eigenen Gewinden im Format 49, mit verschobenen Flächen im Format 50, mit „Verjüngung“ im Format 51), alle anderen bleiben im bisherigen Format. Gewindelinien bleiben an jedem Stück stehen, soweit dort noch Gewindewand ist. Ein „Kombinieren“ aus einer älteren Datei bleibt darin unverändert.
 
 **Grenzen**
 

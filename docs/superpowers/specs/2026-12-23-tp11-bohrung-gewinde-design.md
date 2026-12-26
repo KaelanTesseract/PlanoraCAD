@@ -71,6 +71,28 @@ hier eingearbeitet. Was danach noch ungemessen ist, steht als „nicht gemessen�
   Fenster „Bohrung“ zählt dagegen der Kerndurchmesser (gemessen am 24.12.2026): Ø 10 ergibt M12, Ø 20
   M22.
 
+**Gewinde, Nachmessung am 25.12.2026** (Schnittstelle, Fusion 2707.1.23; Zylinder Ø 10 × 30, M10x1,5 6g)
+- **Fase und Rundung am Rand wandern mit** und behalten ihr Maß: Ø 10 mit Fase 1 × 45° → V 2271,614 mm³,
+  Kegel 45° von z 29 bis 30; Ø 12 mit derselben Fase genauso. Ø 12 mit Fase 3 × 45° → 2175,062. Rundung R 1 an
+  Ø 10 und an Ø 12 → 2279,699.
+- Mehrere Flächen in einem Schritt bekommen alle dasselbe Maß (Ø 10 und Ø 12 → beide 9,850).
+- Außen- und Innenfläche zusammen, Ebene oder Kegel: Fehler.
+- Ein zweites Gewinde auf derselben Fläche ist erlaubt, das spätere bestimmt das Maß (M10, dann M8x1,25 →
+  7,866; Loch 6H M10, dann M12x1,75 → 10,2735). Zwei Teilgewinde M10 an beiden Enden gehen ebenso.
+- Halbe Zylinder gehen (halbes Loch Ø 9 → 8,526). Passt das Maß schon (Ø 9,85), bleibt der Körper gleich.
+- Der Schaft darf größer werden als der Kopf daneben (Ø 10 auf Kopf Ø 20, M24x3 → 23,7645, V 16448,235).
+- Länge plus Versatz genau gleich der Fläche geht, darüber ist ein Fehler. Wird der Bolzen später zu kurz,
+  steht der Fehler am Schritt und der Zylinder behält Ø 10; wird er wieder länger, ist alles heil.
+- Länge 0 geht: Der Zylinder ändert sich, ohne Gewindelinie. Negative Länge und negativer Versatz: Fehler.
+- **Glatt anschließende Nachbarn wandern mit, nichts wird abgelehnt.** Langloch 25 × 9 in 40 × 30 × 30, nur ein Ende
+  gewählt, 6H → beide Enden Ø 8,526, Ebenen rücken nach, V 30194,739 (mit beiden Enden gewählt gleich). Langbolzen
+  26 × 10 × 30, ein Ende, 6g → 25,85 × 9,85, V 7014,039. Rundung R 5 an einer Kante eines Quaders 20 × 20 × 30, 6g →
+  Ø 9,85, die beiden anschließenden Seiten rücken nach (19,925 × 19,925), V 11754,010.
+- **Gestufter Bolzen** (Ø 12 × 10, darauf Ø 10 × 20), beide Flächen, M10: verschmilzt zu einem Zylinder Ø 9,85 × 30 mit
+  einer Linie. Teillänge 5 ab `Low` → eine Linie z 0 bis 5. Teillänge 15 → Fehler: Länge plus Versatz muss auf
+  **jede gewählte Fläche des Körpers vor dem Schritt** passen (hier 10).
+- Nicht gemessen: welches Ende bei Teillänge die Vorgabe ist (nur im Fenster zu sehen).
+
 **Dialoge (Vorgaben)**
 - Bohrung: Platzierung „An Punkt (einzelne Bohrung)“ / „Aus Skizze (mehrere Bohrungen)“; ein
   vorgewählter Skizzenpunkt stellt auf „Aus Skizze“. Grenzen „Abstand“ / „Bis“ / „Alle“, „Richtung
@@ -101,6 +123,9 @@ hier eingearbeitet. Was danach noch ungemessen ist, steht als „nicht gemessen�
   und M20 (6H, 6g, 4g6g) traf Fusion am Bolzen auf höchstens 0,003 mm und innen auf höchstens
   0,006 mm; einzige Ausnahme war der Kern von M20 (0,013 mm). Die Reste sind Rundungen der Norm, eine
   kleine Tabelle der Toleranzwerte je Steigung räumt sie aus.
+  Stichprobe am 25.12.2026 (M3, M8, M10, M12, M16, M20): D1 und D2/d2 des Grundprofils werden wie in der Norm auf
+  0,001 mm gerundet, erst danach kommen Abmaß und halbe Toleranz dazu (M10 6H 8,526; M12 6H 10,2735; M20 6H 17,519).
+  So trifft die Rechnung Fusion an Kern innen und Flanke auf 0,0001 mm.
 - B: FreeCADs Tabelle (LGPL-2.1+). Enthält sichtbare Fehler und bringt fremde Lizenz ins Repo.
 - C: Aus Fusion auslesen. Ausgeschlossen (Autodesk-Material).
 
@@ -229,9 +254,9 @@ die gerechneten Maße mit, damit eine Datei auf jedem Rechner gleich aussieht.
 
 Neu `FeatureKind::Thread` in `thread.rs`: Flächen, Bibliothek, Typ, Größe, Bezeichnung, Klasse,
 Richtung, volle Länge oder Länge und Versatz ab einem Ende, Größe speichern.
-- Der Zylinder wird auf das Maß aus §3 gebracht. Dafür soll das Versetzen von Flächen aus TP 13 dienen;
-  Etappe 2 beginnt deshalb erst, wenn TP 13 gemergt ist.
-- Lässt sich die Fläche nicht versetzen (etwa an einer Verrundung), ist das ein Fehler mit Grund.
+- Der Zylinder wird mit dem Versetzen von Flächen aus TP 13 auf das Maß aus §3 gebracht. Fasen, Rundungen und
+  glatt anschließende Nachbarn wandern mit.
+- Lässt sich die Fläche nicht auf das Maß bringen (etwa weil sie dabei verschwindet), ist das ein Fehler mit Grund.
 - Weicht der Durchmesser um mehr als eine Steigung vom Gewinde ab, warnt das Fenster. Fusion warnt hier
   nicht; das ist eine bewusste Ergänzung, gerechnet wird wie in Fusion.
 
@@ -244,7 +269,7 @@ vertretbarem Aufwand, entscheidet Dennis neu. Den Entwurf dafür schreibt Etappe
 ## 10. Datei
 
 Format 46, nur wenn das Dokument eine Bohrung enthält. 44 ist die Schale, 45 sind versetzte und
-ersetzte Flächen (beide TP 13); zusammen mit einer Bohrung ergibt es 46. Alte Dateien bleiben bytegleich. Etappe 2 und 3 nehmen die dann nächste freie Nummer. Eine unbekannte Gewindebezeichnung ist kein Ladefehler, weil die Maße mitgespeichert sind.
+ersetzte Flächen (beide TP 13); zusammen mit einer Bohrung ergibt es 46. Etappe 2 hat Format 49: mit einem Schritt „Gewinde“ oder einem eigenen Gewinde, auch in einer Bohrung. 47 gehört TP 9, 48 TP 13 Etappe 3. Alte Dateien bleiben bytegleich. Etappe 3 nimmt die dann nächste freie Nummer. Eine unbekannte Gewindebezeichnung ist kein Ladefehler, weil die Maße mitgespeichert sind.
 
 ## 11. Fehler und Randfälle
 

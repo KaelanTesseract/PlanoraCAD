@@ -73,6 +73,8 @@ pub(crate) struct Computed {
     pub(crate) joined: Option<usize>,
     /// Kennungen der abgetrennten Stücke (siehe `FeatureResult::piece_keys`).
     pub(crate) piece_keys: Vec<planora_drawing::parts::BodyKey>,
+    /// Gewindestücke des Schritts „Gewinde“ (siehe `FeatureResult::threads`).
+    pub(crate) threads: Vec<crate::thread::ThreadMark>,
 }
 
 impl Computed {
@@ -218,6 +220,7 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
         }
         FeatureKind::MoveFaces(s) => s.check()?,
         FeatureKind::ReplaceFaces(s) => s.check()?,
+        FeatureKind::Thread(t) => t.check()?,
         FeatureKind::Combine(s) => s.check()?,
         FeatureKind::SplitBody(s) => s.check()?,
         FeatureKind::SplitFace(s) => s.check()?,
@@ -616,6 +619,7 @@ fn compute_unchecked(
         FeatureKind::ReplaceFaces(spec) => {
             crate::face_edit::compute_replace(doc, visible, id, spec, kernel, cancel)
         }
+        FeatureKind::Thread(spec) => crate::thread::compute(doc, visible, id, spec, kernel, cancel),
         FeatureKind::SplitBody(spec) => crate::split::compute_split_body(split_env, spec),
         FeatureKind::SplitFace(spec) => crate::split::compute_split_face(split_env, spec),
         FeatureKind::Taper(spec) => crate::taper::compute_taper(split_env, spec),

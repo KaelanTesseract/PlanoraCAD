@@ -28,7 +28,8 @@
 //! Die Tests vergleichen mit Grenzmaßen aus einer zweiten Quelle.
 //!
 //! Profilmaße (H = 0,866025 P):
-//! - d2 = D2 = d - 0,649519 P (= 3/4 H), D1 = d - 1,082532 P (= 5/4 H): Grundprofil.
+//! - d2 = D2 = d - 0,649519 P (= 3/4 H), D1 = d - 1,082532 P (= 5/4 H): Grundprofil,
+//!   wie in der Norm auf 0,001 mm gerundet, bevor Abmaß und Toleranz dazukommen.
 //! - Größtes Außenmaß innen: D_max = D2_max + 11/12 H = D2_max + 0,793857 P (ASME B1.13M).
 //! - Mittlerer Kern außen: d2_mittel - 0,524519 P. ASME B1.13M gibt den flachen Kern als
 //!   oberes Grenzmaß d1_max = d2_max - 0,433013 P (= H/2) und den gerundeten Kern als
@@ -222,8 +223,10 @@ pub(super) fn dims(designation: &str, class: &str, internal: bool) -> Option<Thr
     // Bis 1,4 mm gelten 5H und die Lage h (ISO 965-2).
     let small = d <= 1.4;
     let mm = |um: u16| f64::from(um) / 1000.0;
-    // Grundprofil (Profilmaße im Kopf): Flankendurchmesser.
-    let d2 = d - 0.649519 * pitch;
+    // Grundprofil (Profilmaße im Kopf), auf 0,001 mm gerundet: Flanken- und Kerndurchmesser.
+    let rounded = |v: f64| (v * 1000.0).round() / 1000.0;
+    let d2 = rounded(d - 0.649519 * pitch);
+    let d1 = rounded(d - 1.082532 * pitch);
 
     if internal {
         // Ohne genormten Grad 6 (M2x0,25) gilt ebenfalls Grad 5.
@@ -236,7 +239,7 @@ pub(super) fn dims(designation: &str, class: &str, internal: bool) -> Option<Thr
         Some(ThreadDims {
             major: (d + major_max) / 2.0,
             pitch_diameter: d2 + mm(td2) / 2.0,
-            minor: d - 1.082532 * pitch + mm(td1) / 2.0,
+            minor: d1 + mm(td1) / 2.0,
             pitch,
         })
     } else {

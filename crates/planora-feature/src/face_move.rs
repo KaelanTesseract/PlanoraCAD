@@ -3,7 +3,7 @@
 
 use crate::compute::Computed;
 use crate::error::FeatureError;
-use crate::face_edit::{FacePick, check_picks, compute, pick_dependencies};
+use crate::face_edit::{FacePick, check_picks, compute, kernel_error, pick_dependencies};
 use crate::model::{BodyRef, Document, FeatureId};
 use crate::placement::{Motion, solids_at};
 use planora_i18n::tr;
@@ -58,6 +58,6 @@ pub(crate) fn compute_move(
             faces,
             change: FaceChange::Move(matrix),
         };
-        edit_faces(s, &edit, &kernel.tolerance, cancel)
+        edit_faces(s, &edit, &kernel.tolerance, cancel).map_err(kernel_error)
     })
 }

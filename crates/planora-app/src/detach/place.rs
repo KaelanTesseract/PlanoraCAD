@@ -34,6 +34,8 @@ pub const DIALOG_KEYS: &[&str] = &[
     "offset_face",
     "press_pull",
     "replace_face",
+    // Gewinde (`thread_dialog`, TP 11 Etappe 2): Anlegen und Bearbeiten in einem Fenster
+    "thread",
     "split_body",
     "split_face",
     "taper",

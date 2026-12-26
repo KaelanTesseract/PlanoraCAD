@@ -4,7 +4,7 @@
 
 use planora_feature::clearance::{ClearanceStandard, Fastener, Fit};
 use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature};
-use planora_feature::thread_library::ThreadStandard;
+use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::*;
 use planora_i18n::{english, german, tr, with_lang};
 use planora_kernel::Solid;
@@ -154,7 +154,15 @@ fn pruefe(edit: impl FnOnce(&mut HoleFeature), expected: f64) {
 }
 
 fn m10() -> ThreadSpec {
-    ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true).unwrap()
+    ThreadSpec::from_library(
+        &ThreadLibrary::default(),
+        ThreadStandard::IsoMetric,
+        "M10x1.5",
+        "6H",
+        true,
+        true,
+    )
+    .unwrap()
 }
 
 fn mit_gewinde(diameter: f64, thread: ThreadSpec) -> impl FnOnce(&mut HoleFeature) {
@@ -205,18 +213,8 @@ fn all_goes_through_without_a_tip() {
 
 #[test]
 fn a_tapped_hole_takes_its_size_from_the_thread() {
-    // Der Messwert gilt für Fusions auf 0,001 mm gerundetes Kernmaß 8,526. Die Bibliothek rechnet
-    // ungerundet 8,52619; das sind über die Tiefe 0,067 mm³ weniger Rest.
-    let library = m10();
-    assert!((library.dims.minor - 8.526).abs() < 5e-4);
-    let mut measured = library.clone();
-    measured.dims.minor = 8.526;
-    let r = library.dims.minor / 2.0;
-    let pi = std::f64::consts::PI;
-    let hole = pi * r * r * 25.0 + pi / 3.0 * r.powi(3) / 59.0_f64.to_radians().tan();
     for diameter in [10.0, 7.0] {
-        pruefe(mit_gewinde(diameter, measured.clone()), 142_523.936);
-        pruefe(mit_gewinde(diameter, library.clone()), 144_000.0 - hole);
+        pruefe(mit_gewinde(diameter, m10()), 142_523.936);
     }
 }
 
@@ -261,9 +259,25 @@ fn a_tapered_hole_uses_the_library_drill_and_cone() {
 #[test]
 fn an_unknown_designation_or_class_is_an_error() {
     let text = |e: FeatureError| e.to_string();
-    let e = ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x9", "6H", true).unwrap_err();
+    let e = ThreadSpec::from_library(
+        &ThreadLibrary::default(),
+        ThreadStandard::IsoMetric,
+        "M10x9",
+        "6H",
+        true,
+        true,
+    )
+    .unwrap_err();
     assert!(text(e).contains("M10x9"));
-    let e = ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "9Z", true).unwrap_err();
+    let e = ThreadSpec::from_library(
+        &ThreadLibrary::default(),
+        ThreadStandard::IsoMetric,
+        "M10x1.5",
+        "9Z",
+        true,
+        true,
+    )
+    .unwrap_err();
     assert!(text(e).contains("9Z"));
     let e = HoleTap::tapered(ThreadStandard::Npt, "NPT 99").unwrap_err();
     assert!(text(e).contains("NPT 99"));

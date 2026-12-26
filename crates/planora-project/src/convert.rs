@@ -36,7 +36,9 @@ use planora_feature::planes::{
     StdAxis, UvDirection,
 };
 use planora_feature::points::{CenterRef, PointDef, PointFeature};
-use planora_feature::thread_library::{TaperDims, ThreadDims, ThreadStandard};
+use planora_feature::thread_library::{
+    MAX_THREAD_NAME_CHARS, TaperDims, ThreadDims, ThreadStandard,
+};
 use planora_feature::ucs::{CurveAt, DirRef, FaceAt, SnapRef, UcsFeature, UcsPart};
 use planora_feature::{
     AccessSides, AccessibilityDef, CombAnalysisDef, CombDef, CurvatureDef, CurvatureKind,
@@ -80,7 +82,7 @@ use planora_feature::{
 };
 use planora_feature::{
     HoleEdge, HoleExtent, HoleFeature, HolePlacement, HolePoint, HoleShape, HoleTap, HoleTarget,
-    ThreadRange, ThreadSpec,
+    ThreadEnd, ThreadFeature, ThreadPart, ThreadRange, ThreadSpec,
 };
 use planora_i18n::{DisplayUnit, tr};
 use planora_kernel::face_ops::MovingSide;
@@ -106,13 +108,10 @@ use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
 pub const FORMAT_VERSION: u32 = 51;
-/// Vergebene, hier noch unbekannte Nummer: 49 gehört dem Schritt „Gewinde“ (TP 11 Etappe 2). Wer
-/// ihn einführt, nimmt sie hier heraus.
-const RESERVED_FORMAT: u32 = 49;
 
 /// Stammt eine Datei mit dieser Formatnummer aus einem neueren Programm?
 pub(crate) fn is_too_new(format: u32) -> bool {
-    format > FORMAT_VERSION || format == RESERVED_FORMAT
+    format > FORMAT_VERSION
 }
 
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
@@ -126,7 +125,9 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
 /// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 51
-/// mit einer Verjüngung ([`needs_format_51`], TP 13 Etappe 4), 50 mit verschobenen Flächen ([`needs_format_50`], TP 13), 48
+/// mit einer Verjüngung ([`needs_format_51`], TP 13 Etappe 4), 50
+/// mit verschobenen Flächen ([`needs_format_50`], TP 13), 49
+/// mit dem Schritt „Gewinde“ oder einem eigenen Gewinde ([`needs_format_49`], TP 11 Etappe 2), 48
 /// mit Kombinieren oder einem Teilen-Schritt ([`needs_format_48`], TP 13 Etappe 3), 47
 /// mit einem Schritt, der Körper bewegt, skaliert, kopiert oder entfernt ([`needs_format_47`],
 /// TP 9), 46 mit einer Bohrung ([`needs_format_46`], TP 11), 45 mit einer versetzten oder
@@ -206,6 +207,8 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         51
     } else if needs_format_50(s) {
         50
+    } else if needs_format_49(s) {
+        49
     } else if needs_format_48(s) {
         48
     } else if needs_format_47(s) {
@@ -335,6 +338,21 @@ pub fn needs_format_50(s: &Snapshot) -> bool {
     s.features
         .iter()
         .any(|f| matches!(f.kind, FeatureKind::MoveFaces(_)))
+}
+
+/// Braucht der Stand Format 49? Mindestens ein Schritt „Gewinde“ oder eine Bohrung mit eigenem
+/// Gewinde, auch unterdrückt.
+pub fn needs_format_49(s: &Snapshot) -> bool {
+    let new = |k: &FeatureKind| match k {
+        FeatureKind::Thread(_) => true,
+        FeatureKind::Hole(h) => match &h.tap {
+            HoleTap::Tapped { thread, .. } => thread.standard == ThreadStandard::Custom,
+            HoleTap::Tapered { standard, .. } => *standard == ThreadStandard::Custom,
+            HoleTap::None | HoleTap::Clearance { .. } => false,
+        },
+        _ => false,
+    };
+    s.features.iter().any(|f| new(&f.kind))
 }
 
 /// Braucht der Stand Format 48? Mindestens ein Schritt Kombinieren, Körper teilen, Fläche teilen
@@ -2573,6 +2591,7 @@ fn kind_to(
                 .map(|o| Box::new(options_to(o))),
         },
         FeatureKind::Hole(h) => KindDto::Bohrung(Box::new(hole_to(h))),
+        FeatureKind::Thread(t) => KindDto::Gewinde(Box::new(thread_to(t))),
         FeatureKind::Revolve {
             sketch,
             axis,
@@ -4794,6 +4813,7 @@ fn thread_standard_to(s: ThreadStandard) -> GewindeNormDto {
         ThreadStandard::PipeParallel => GewindeNormDto::RohrZylindrisch,
         ThreadStandard::Npt => GewindeNormDto::Npt,
         ThreadStandard::RcTaper => GewindeNormDto::Rc,
+        ThreadStandard::Custom => GewindeNormDto::Eigene,
     }
 }
 
@@ -4804,7 +4824,61 @@ fn thread_standard_from(d: GewindeNormDto) -> ThreadStandard {
         GewindeNormDto::RohrZylindrisch => ThreadStandard::PipeParallel,
         GewindeNormDto::Npt => ThreadStandard::Npt,
         GewindeNormDto::Rc => ThreadStandard::RcTaper,
+        GewindeNormDto::Eigene => ThreadStandard::Custom,
     }
+}
+
+fn thread_dims_to(d: &ThreadDims) -> GewindeMasseDto {
+    GewindeMasseDto {
+        aussen: d.major,
+        flanke: d.pitch_diameter,
+        kern: d.minor,
+        steigung: d.pitch,
+    }
+}
+
+/// Gewindemaß aus der Datei: endlich, im Rechenbereich und größer als 0.
+fn thread_dim_from(origin: &str, name: &str, x: f64) -> Result<f64> {
+    let x = num(origin, &|| field_label(name, tr!("proj-l-thread-dim")), x)?;
+    if x > 0.0 {
+        Ok(x)
+    } else {
+        Err(feature_corrupt(origin, name, tr!("thread-error-dims")))
+    }
+}
+
+/// Bezeichnung oder Klasse eines Gewindes aus der Datei.
+fn thread_name_from(origin: &str, name: &str, text: &str) -> Result<String> {
+    if text.chars().count() > MAX_THREAD_NAME_CHARS {
+        let msg = tr!("proj-thread-name-too-long", max = MAX_THREAD_NAME_CHARS);
+        return Err(feature_corrupt(origin, name, msg));
+    }
+    Ok(text.to_string())
+}
+
+/// Gewinde aus der Datei. Die Maße gelten, wie sie dastehen: Eine andere Bibliothek auf diesem
+/// Rechner ändert den Schritt nicht.
+fn thread_spec_from(
+    origin: &str,
+    name: &str,
+    standard: GewindeNormDto,
+    [designation, class]: [&str; 2],
+    left_handed: bool,
+    d: &GewindeMasseDto,
+) -> Result<ThreadSpec> {
+    let dim = |x: f64| thread_dim_from(origin, name, x);
+    Ok(ThreadSpec {
+        standard: thread_standard_from(standard),
+        designation: thread_name_from(origin, name, designation)?,
+        class: thread_name_from(origin, name, class)?,
+        right_handed: !left_handed,
+        dims: ThreadDims {
+            major: dim(d.aussen)?,
+            pitch_diameter: dim(d.flanke)?,
+            minor: dim(d.kern)?,
+            pitch: dim(d.steigung)?,
+        },
+    })
 }
 
 fn hole_tap_to(t: &HoleTap) -> BohrGewindeDto {
@@ -4837,12 +4911,7 @@ fn hole_tap_to(t: &HoleTap) -> BohrGewindeDto {
             bezeichnung: thread.designation.clone(),
             klasse: thread.class.clone(),
             linksgewinde: !thread.right_handed,
-            masse: GewindeMasseDto {
-                aussen: thread.dims.major,
-                flanke: thread.dims.pitch_diameter,
-                kern: thread.dims.minor,
-                steigung: thread.dims.pitch,
-            },
+            masse: thread_dims_to(&thread.dims),
             bereich: range.map(|r| GewindeBereichDto {
                 laenge: r.length,
                 versatz: r.offset,
@@ -4865,11 +4934,10 @@ fn hole_tap_to(t: &HoleTap) -> BohrGewindeDto {
     }
 }
 
-/// Gewindetyp aus der Datei. Die Maße gelten, wie sie dastehen: Eine andere Bibliothek auf diesem
-/// Rechner ändert die Bohrung nicht.
+/// Gewindetyp aus der Datei.
 fn hole_tap_from(origin: &str, name: &str, d: &BohrGewindeDto) -> Result<HoleTap> {
     let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
-    let dim = |x: f64| n(|| tr!("proj-l-thread-dim"), x);
+    let dim = |x: f64| thread_dim_from(origin, name, x);
     Ok(match d {
         BohrGewindeDto::Ohne => HoleTap::None,
         BohrGewindeDto::Durchgang {
@@ -4902,18 +4970,14 @@ fn hole_tap_from(origin: &str, name: &str, d: &BohrGewindeDto) -> Result<HoleTap
             masse,
             bereich,
         } => HoleTap::Tapped {
-            thread: ThreadSpec {
-                standard: thread_standard_from(*norm),
-                designation: bezeichnung.clone(),
-                class: klasse.clone(),
-                right_handed: !linksgewinde,
-                dims: ThreadDims {
-                    major: dim(masse.aussen)?,
-                    pitch_diameter: dim(masse.flanke)?,
-                    minor: dim(masse.kern)?,
-                    pitch: dim(masse.steigung)?,
-                },
-            },
+            thread: thread_spec_from(
+                origin,
+                name,
+                *norm,
+                [bezeichnung, klasse],
+                *linksgewinde,
+                masse,
+            )?,
             range: match bereich {
                 Some(b) => Some(ThreadRange {
                     length: n(|| tr!("hole-field-thread-length"), b.laenge)?,
@@ -4928,7 +4992,7 @@ fn hole_tap_from(origin: &str, name: &str, d: &BohrGewindeDto) -> Result<HoleTap
             masse,
         } => HoleTap::Tapered {
             standard: thread_standard_from(*norm),
-            designation: bezeichnung.clone(),
+            designation: thread_name_from(origin, name, bezeichnung)?,
             dims: TaperDims {
                 drill: dim(masse.kernloch)?,
                 useful_length: dim(masse.nutzlaenge)?,
@@ -5072,8 +5136,8 @@ fn hole_to(h: &HoleFeature) -> BohrungDto {
     }
 }
 
-/// Bohrung aus der Datei: Zahlen endlich und im Rechenbereich, höchstens zwei Bezugskanten. Ob die
-/// Maße eine Bohrung ergeben, meldet das Feature beim Berechnen.
+/// Bohrung aus der Datei: Zahlen endlich und im Rechenbereich, Gewindemaße größer als 0, höchstens
+/// zwei Bezugskanten. Ob die Maße eine Bohrung ergeben, meldet das Feature beim Berechnen.
 fn hole_from(origin: &str, name: &str, d: &BohrungDto) -> Result<HoleFeature> {
     let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
     check_len(origin, &|| tr!("proj-l-hole-bodies"), d.beteiligte.len())?;
@@ -5242,6 +5306,81 @@ fn shell_targets_from(origin: &str, name: &str, d: &[SchaleZielDto]) -> Result<V
             })
         })
         .collect()
+}
+
+fn thread_to(t: &ThreadFeature) -> GewindeDto {
+    GewindeDto {
+        auswahl: t.picks.iter().map(pick_to).collect(),
+        norm: thread_standard_to(t.thread.standard),
+        bezeichnung: t.thread.designation.clone(),
+        klasse: t.thread.class.clone(),
+        linksgewinde: !t.thread.right_handed,
+        masse: thread_dims_to(&t.thread.dims),
+        innen: t.internal,
+        bereich: t.part.map(|p| GewindeTeilDto {
+            ende: match p.end {
+                ThreadEnd::Low => GewindeEndeDto::Unten,
+                ThreadEnd::High => GewindeEndeDto::Oben,
+            },
+            laenge: p.length,
+            versatz: p.offset,
+        }),
+    }
+}
+
+/// Schritt „Gewinde“ aus der Datei. Negative Länge und negativen Versatz prüft
+/// [`check_thread_part`], sobald die Formeln gelesen sind.
+fn thread_from(origin: &str, name: &str, d: &GewindeDto) -> Result<ThreadFeature> {
+    let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
+    Ok(ThreadFeature {
+        picks: picks_from(origin, name, &d.auswahl)?,
+        thread: thread_spec_from(
+            origin,
+            name,
+            d.norm,
+            [&d.bezeichnung, &d.klasse],
+            d.linksgewinde,
+            &d.masse,
+        )?,
+        internal: d.innen,
+        part: match &d.bereich {
+            Some(b) => Some(ThreadPart {
+                end: match b.ende {
+                    GewindeEndeDto::Unten => ThreadEnd::Low,
+                    GewindeEndeDto::Oben => ThreadEnd::High,
+                },
+                length: n(|| tr!("hole-field-thread-length"), b.laenge)?,
+                offset: n(|| tr!("hole-field-thread-offset"), b.versatz)?,
+            }),
+            None => None,
+        },
+    })
+}
+
+/// Länge und Versatz eines Teilgewindes sind nicht negativ. Ein Wert aus einer Formel darf es sein:
+/// Er entsteht im Programm (Fehler am Schritt), und das Projekt muss speicherbar bleiben.
+fn check_thread_part(
+    origin: &str,
+    name: &str,
+    kind: &FeatureKind,
+    formulas: &Formulas,
+) -> Result<()> {
+    let FeatureKind::Thread(t) = kind else {
+        return Ok(());
+    };
+    let Some(p) = &t.part else {
+        return Ok(());
+    };
+    let bad = |x: f64, key: FieldKey| x < 0.0 && !formulas.contains_key(&key);
+    if bad(p.length, FieldKey::GewindeLaenge) {
+        let msg = tr!("thread-error-length-value");
+        return Err(feature_corrupt(origin, name, msg));
+    }
+    if bad(p.offset, FieldKey::GewindeVersatz) {
+        let msg = tr!("thread-error-offset-value");
+        return Err(feature_corrupt(origin, name, msg));
+    }
+    Ok(())
 }
 
 fn bool_op_to(op: BoolOp) -> String {
@@ -5843,6 +5982,7 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
             FeatureKind::Point(construction_point_from(origin, name, p)?)
         }
         KindDto::Bohrung(h) => FeatureKind::Hole(Box::new(hole_from(origin, name, h)?)),
+        KindDto::Gewinde(t) => FeatureKind::Thread(Box::new(thread_from(origin, name, t)?)),
         KindDto::Benutzerkoordinatensystem(b) => FeatureKind::Ucs(ucs_from(origin, name, b)?),
         KindDto::Leinwand(c) => FeatureKind::Canvas(canvas_from(origin, name, c)?),
         KindDto::PluginKoerper(p) => {
@@ -8806,6 +8946,24 @@ fn has_plane_38_data(file: &VersionFile) -> bool {
         })
 }
 
+/// Schritt „Gewinde“ oder Bohrung mit eigenem Gewinde (Gegenstück zu [`needs_format_49`])?
+fn has_format_49_data(k: &KindDto) -> bool {
+    match k {
+        KindDto::Gewinde(_) => true,
+        KindDto::Bohrung(h) => matches!(
+            h.gewindetyp,
+            BohrGewindeDto::Gewinde {
+                norm: GewindeNormDto::Eigene,
+                ..
+            } | BohrGewindeDto::Verjuengt {
+                norm: GewindeNormDto::Eigene,
+                ..
+            }
+        ),
+        _ => false,
+    }
+}
+
 /// Steht in der Datei eine Achse als neue Quelle (Gegenstück zu [`needs_format_42`])?
 fn has_axis_42_data(file: &VersionFile) -> bool {
     let source = |q: &KurvenquelleDto| {
@@ -9395,6 +9553,17 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             ),
         ));
     }
+    // Ein Gewinde an einer Fläche oder ein eigenes Gewinde in einer Datei vor Format 49 ebenso.
+    if file.format < 49 && file.features.iter().any(|f| has_format_49_data(&f.art)) {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-feat-threads"),
+                format = "49"
+            ),
+        ));
+    }
     if file.format < 46
         && file
             .features
@@ -9798,6 +9967,7 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
     for f in &file.features {
         let kind = kind_from(origin, &f.name, &f.art, &mut dissolved_patterns)?;
         let formulas = feature_formulas_from(origin, f, &kind)?;
+        check_thread_part(origin, &f.name, &kind, &formulas)?;
         features.push(SnapshotFeature {
             id: FeatureId(f.id),
             name: f.name.clone(),

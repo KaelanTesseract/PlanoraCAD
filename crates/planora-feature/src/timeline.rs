@@ -748,6 +748,7 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
         | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
             picks.iter_mut().map(|p| &mut p.body).collect()
         }
+        FeatureKind::Thread(t) => t.picks.iter_mut().map(|p| &mut p.body).collect(),
         FeatureKind::Extrude {
             options: Some(o), ..
         } if o.op != crate::extrude_options::BodyOp::NewBody => match &mut o.participants {
@@ -804,6 +805,7 @@ pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
         | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
             crate::face_edit::pick_bodies(picks)
         }
+        FeatureKind::Thread(t) => crate::face_edit::pick_bodies(&t.picks),
         FeatureKind::Boolean { target, tool, .. } => vec![*target, *tool],
         FeatureKind::Move { body, .. }
         | FeatureKind::Verrunden { body, .. }

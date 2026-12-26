@@ -463,6 +463,7 @@ impl Document {
             | FeatureKind::Hole(_)
             | FeatureKind::Shell(_)
             | FeatureKind::OffsetFaces(_)
+            | FeatureKind::Thread(_)
             | FeatureKind::MoveFaces(_)
             | FeatureKind::ReplaceFaces(_)
             | FeatureKind::Taper(_)
@@ -638,6 +639,7 @@ impl Document {
             absorbed,
             joined,
             piece_keys,
+            threads,
         } = computed;
         // Der Rückfall nach einem vollen Neubau gilt bis zur ersten Berechnung (Ruling T17-1).
         let id = self.features[idx].id;
@@ -660,6 +662,7 @@ impl Document {
             absorbed,
             joined,
             piece_keys,
+            threads,
         });
         if let (Some(h), FeatureKind::Sketch(sf)) = (hints, &mut f.kind) {
             sf.plane = h.plane;

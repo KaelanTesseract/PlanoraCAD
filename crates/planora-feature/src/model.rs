@@ -713,6 +713,8 @@ pub enum FeatureKind {
     PluginBody(Box<crate::plugin_bodies::PluginBody>),
     /// Bohrung (TP 11): zieht je Punkt einen Drehkörper von den beteiligten Körpern ab.
     Hole(Box<crate::hole::HoleFeature>),
+    /// Gewinde an zylindrischen Flächen (TP 11).
+    Thread(Box<crate::thread::ThreadFeature>),
 }
 
 impl FeatureKind {
@@ -751,6 +753,7 @@ impl FeatureKind {
             FeatureKind::Canvas(_) => tr!("feature-label-canvas"),
             FeatureKind::PluginBody(_) => tr!("feature-label-plugin-body"),
             FeatureKind::Hole(_) => tr!("feature-label-hole"),
+            FeatureKind::Thread(_) => tr!("feature-label-thread"),
         }
     }
 
@@ -823,6 +826,7 @@ impl FeatureKind {
             }
             FeatureKind::Shell(s) => s.dependencies(),
             FeatureKind::OffsetFaces(s) => crate::face_edit::pick_dependencies(&s.picks),
+            FeatureKind::Thread(t) => crate::face_edit::pick_dependencies(&t.picks),
             FeatureKind::MoveFaces(s) => s.dependencies(),
             FeatureKind::ReplaceFaces(s) => s.dependencies(),
             FeatureKind::Combine(s) => s.bodies().iter().map(|b| b.feature).collect(),
@@ -893,6 +897,7 @@ impl FeatureKind {
             FeatureKind::ScaleBodies(s) => s.bodies.clone(),
             FeatureKind::Shell(s) => s.bodies(),
             FeatureKind::OffsetFaces(s) => crate::face_edit::pick_bodies(&s.picks),
+            FeatureKind::Thread(t) => crate::face_edit::pick_bodies(&t.picks),
             FeatureKind::MoveFaces(s) => crate::face_edit::pick_bodies(&s.picks),
             FeatureKind::ReplaceFaces(s) => crate::face_edit::pick_bodies(&s.picks),
             FeatureKind::Combine(s) => s.consumed(),
@@ -947,6 +952,7 @@ impl FeatureKind {
             | FeatureKind::MoveFaces(_)
             | FeatureKind::ReplaceFaces(_)
             | FeatureKind::Taper(_)
+            | FeatureKind::Thread(_)
             | FeatureKind::Combine(_)
             | FeatureKind::SplitBody(_)
             | FeatureKind::SplitFace(_)
@@ -974,6 +980,7 @@ impl FeatureKind {
                 | FeatureKind::MoveFaces(_)
                 | FeatureKind::ReplaceFaces(_)
                 | FeatureKind::Taper(_)
+                | FeatureKind::Thread(_)
                 | FeatureKind::Combine(_)
                 | FeatureKind::SplitBody(_)
                 | FeatureKind::SplitFace(_)
@@ -1123,6 +1130,8 @@ pub(crate) struct FeatureResult {
     pub(crate) joined: Option<usize>,
     /// Feste Kennungen der neuen Körper hinter den Plätzen (abgetrennte Stücke).
     pub(crate) piece_keys: Vec<planora_drawing::parts::BodyKey>,
+    /// Gewindestücke des Schritts „Gewinde“ ([`crate::cosmetic_threads`]).
+    pub(crate) threads: Vec<crate::thread::ThreadMark>,
 }
 
 #[derive(Clone, Debug)]
