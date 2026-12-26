@@ -1,6 +1,6 @@
 # TP 12 Muster und Spiegeln im Modell: Entwurf
 
-Stand 2026-12-26, zur Freigabe. Grundlage: `2026-12-26-tp12-muster-messung.md` (unten „Messung“).
+Stand 2026-12-26, von Dennis freigegeben (mit Anordnung auf Pfad in der Skizze). Grundlage: `2026-12-26-tp12-muster-messung.md` (unten „Messung“).
 
 ## 1. Ziel
 
@@ -75,6 +75,12 @@ Unterstützt: Grundkörper, Extrusion, Drehen, Rundung, Fase, Schale, Anordnung,
 
 **Fehler.** Quelle gelöscht; Achse, Pfad oder Ebene fehlt; Winkel 0 oder über 360°; Spiegelebene liegt auf der Ebene oder senkrecht dazu; mehr als 900 Exemplare (Grenze wie in der Skizze).
 
+## 4a. Anordnung auf Pfad in der Skizze (Zusatz, nicht aus Fusion)
+
+- Dritte Art neben Rechteckig und Rund, gleiches Fenster und gleiche Bedienung wie die zwei vorhandenen Skizzenanordnungen: Abwahl, Bearbeiten, Auflösen, Maße als Formeln.
+- Pfad: zusammenhängende Kurven derselben Skizze. Felder wie im Modell: Anzahl, Verteilung, Abstand, Startpunkt, Richtung, Ausrichtung. Es gelten dieselben Lagen und dieselbe Drehregel wie im Modell.
+- Die Exemplare folgen, wenn der Pfad sich ändert. Eine Kurve darf nicht zugleich Pfad und Vorlage derselben Anordnung sein; eine Schleife über Exemplare wird abgelehnt wie bei den vorhandenen Arten.
+
 ## 5. Technik
 
 - `planora-feature/src/pattern/`: `layout.rs` (reine Lagen), `step.rs` (`PatternStep`, `MirrorStep`), `bodies.rs`, `construct.rs`, `features.rs`, `faces.rs`. Neue `FeatureKind::Pattern(Box<PatternStep>)` und `FeatureKind::Mirror(Box<MirrorStep>)`.
@@ -86,7 +92,7 @@ Unterstützt: Grundkörper, Extrusion, Drehen, Rundung, Fase, Schale, Anordnung,
 
 ## 6. Abweichungen und Entscheidungen
 
-1. **Anordnung auf Pfad in der Skizze:** Fusion hat sie nicht. Empfehlung: weglassen. *Dennis entscheidet.*
+1. **Anordnung auf Pfad in der Skizze:** Fusion hat sie nicht. Dennis will sie trotzdem (2026-12-26), siehe §4a.
 2. Optimiert mit verkehrter Auswahlreihenfolge rechnet bei uns richtig statt wie Fusion falsch.
 3. Grenze 900 Exemplare.
 4. Startpunkt ≠ 0: Bis F2 beantwortet ist, gilt der eingegebene Abstand als Abstand.
