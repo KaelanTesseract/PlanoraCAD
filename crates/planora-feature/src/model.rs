@@ -670,6 +670,8 @@ pub enum FeatureKind {
     Shell(crate::shell::ShellSpec),
     /// Fläche versetzen (TP 13 Etappe 2).
     OffsetFaces(crate::face_edit::OffsetFacesSpec),
+    /// Flächen verschieben (TP 13).
+    MoveFaces(crate::face_move::MoveFacesSpec),
     /// Fläche ersetzen (TP 13 Etappe 2).
     ReplaceFaces(crate::face_edit::ReplaceFacesSpec),
     /// Kombinieren (TP 13 Etappe 3).
@@ -731,6 +733,7 @@ impl FeatureKind {
             FeatureKind::Verrunden { art, .. } => art.label(),
             FeatureKind::Shell(_) => tr!("feature-label-shell"),
             FeatureKind::OffsetFaces(_) => tr!("feature-label-offset-faces"),
+            FeatureKind::MoveFaces(s) => s.motion.label(),
             FeatureKind::ReplaceFaces(_) => tr!("feature-label-replace-faces"),
             FeatureKind::Combine(_) => tr!("feature-label-combine"),
             FeatureKind::SplitBody(_) => tr!("feature-label-split-body"),
@@ -817,6 +820,7 @@ impl FeatureKind {
             }
             FeatureKind::Shell(s) => s.dependencies(),
             FeatureKind::OffsetFaces(s) => crate::face_edit::pick_dependencies(&s.picks),
+            FeatureKind::MoveFaces(s) => s.dependencies(),
             FeatureKind::ReplaceFaces(s) => s.dependencies(),
             FeatureKind::Combine(s) => s.bodies().iter().map(|b| b.feature).collect(),
             FeatureKind::SplitBody(s) => s.dependencies(),
@@ -885,6 +889,7 @@ impl FeatureKind {
             FeatureKind::ScaleBodies(s) => s.bodies.clone(),
             FeatureKind::Shell(s) => s.bodies(),
             FeatureKind::OffsetFaces(s) => crate::face_edit::pick_bodies(&s.picks),
+            FeatureKind::MoveFaces(s) => crate::face_edit::pick_bodies(&s.picks),
             FeatureKind::ReplaceFaces(s) => crate::face_edit::pick_bodies(&s.picks),
             FeatureKind::Combine(s) => s.consumed(),
             FeatureKind::SplitBody(s) => s.bodies.clone(),
@@ -934,6 +939,7 @@ impl FeatureKind {
             | FeatureKind::RemoveBody { .. }
             | FeatureKind::Shell(_)
             | FeatureKind::OffsetFaces(_)
+            | FeatureKind::MoveFaces(_)
             | FeatureKind::ReplaceFaces(_)
             | FeatureKind::Combine(_)
             | FeatureKind::SplitBody(_)
@@ -959,6 +965,7 @@ impl FeatureKind {
             self,
             FeatureKind::Shell(_)
                 | FeatureKind::OffsetFaces(_)
+                | FeatureKind::MoveFaces(_)
                 | FeatureKind::ReplaceFaces(_)
                 | FeatureKind::Combine(_)
                 | FeatureKind::SplitBody(_)

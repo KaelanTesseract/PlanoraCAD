@@ -216,6 +216,7 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
             }
             s.check()?;
         }
+        FeatureKind::MoveFaces(s) => s.check()?,
         FeatureKind::ReplaceFaces(s) => s.check()?,
         FeatureKind::Combine(s) => s.check()?,
         FeatureKind::SplitBody(s) => s.check()?,
@@ -607,6 +608,9 @@ fn compute_unchecked(
         }
         FeatureKind::OffsetFaces(spec) => {
             crate::face_edit::compute_offset(doc, visible, id, spec, kernel, cancel)
+        }
+        FeatureKind::MoveFaces(spec) => {
+            crate::face_move::compute_move(doc, visible, id, spec, kernel, cancel)
         }
         FeatureKind::ReplaceFaces(spec) => {
             crate::face_edit::compute_replace(doc, visible, id, spec, kernel, cancel)

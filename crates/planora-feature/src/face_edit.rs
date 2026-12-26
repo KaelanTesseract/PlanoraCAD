@@ -163,9 +163,9 @@ pub(crate) fn compute_replace(
 }
 
 /// Die Änderung einer Fläche an einem Körper.
-type Change<'a> = &'a dyn Fn(&Solid, Vec<Id<Face>>) -> Result<Vec<Solid>, FaceOpError>;
+pub(crate) type Change<'a> = &'a dyn Fn(&Solid, Vec<Id<Face>>) -> Result<Vec<Solid>, FaceOpError>;
 
-fn compute(
+pub(crate) fn compute(
     doc: &Document,
     visible: &[BodyRef],
     id: FeatureId,

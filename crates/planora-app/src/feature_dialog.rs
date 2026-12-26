@@ -323,6 +323,7 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         | FeatureKind::Shell(_)
         | FeatureKind::OffsetFaces(_)
         | FeatureKind::ReplaceFaces(_)
+        | FeatureKind::MoveFaces(_)
         | FeatureKind::Boolean { .. }
         | FeatureKind::Combine(_)
         | FeatureKind::SplitBody(_)
@@ -350,6 +351,7 @@ impl FeatureDialog {
                 // (move_dialog.rs, TP 9); „Kopieren“ und „Entfernen“ haben keine Felder.
                 | FeatureKind::Move { .. }
                 | FeatureKind::MoveBodies(_)
+                | FeatureKind::MoveFaces(_)
                 // „Maßstab“ bekommt ein eigenes Fenster (TP 9 E3).
                 | FeatureKind::ScaleBodies(_)
                 | FeatureKind::CopyBodies(_)

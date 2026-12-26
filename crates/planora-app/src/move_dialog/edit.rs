@@ -2,14 +2,15 @@
 //! nennt verlorene Körper und Bezüge und ändert den Schritt an seiner Stelle.
 
 use planora_feature::{
-    BodyMove, BodyRef, FeatureId, FeatureKind, FieldKey, Formulas, Motion, Space,
+    BodyMove, BodyRef, FacePick, FeatureId, FeatureKind, FieldKey, Formulas, Motion, Space,
 };
 use planora_math::{DMat4, DVec3};
 
 use super::{
-    MoveDialog, MoveDirection, MoveField, MoveMemory, MoveSlot, MoveType, Number, frame_at, moves,
-    unit_of,
+    MoveDialog, MoveDirection, MoveField, MoveMemory, MoveObject, MoveSlot, MoveType, Number,
+    frame_at, moves, unit_of,
 };
+use crate::face_picks::FaceList;
 use crate::formula_field::stored_text;
 use crate::msg::Msg;
 use crate::plane_dialog::solids;
@@ -25,13 +26,18 @@ pub(super) struct Editing {
 }
 
 impl MoveDialog {
-    /// Fenster „Bearbeiten“ für den Schritt „Verschieben“ `id` (alt oder neu); `None` für andere
-    /// Schritte, auch „Ausrichten“. Die Ansicht muss den Stand direkt vor dem Schritt zeigen
+    /// Fenster „Bearbeiten“ für den Schritt „Verschieben“ `id` (Körper, alt oder neu, oder Flächen);
+    /// `None` für andere Schritte, auch „Ausrichten“. Die Ansicht muss den Stand direkt vor dem Schritt zeigen
     /// ([`AppState::begin_edit_marker`]). Bei der freien Verschiebung stehen die Felder auf 0,
     /// Neues kommt zur gespeicherten Lage dazu (O11).
     pub fn edit(state: &AppState, id: FeatureId) -> Option<MoveDialog> {
         let f = state.document.feature(id)?;
+        let mut picks: &[FacePick] = &[];
         let (bodies, motion) = match &f.kind {
+            FeatureKind::MoveFaces(s) => {
+                picks = &s.picks;
+                (Vec::new(), s.motion.clone())
+            }
             FeatureKind::MoveBodies(m) if !matches!(m.motion, Motion::Align { .. }) => {
                 (m.bodies.clone(), m.motion.clone())
             }
@@ -46,6 +52,10 @@ impl MoveDialog {
         };
         let mut d = MoveDialog::empty(MoveMemory::default());
         d.bodies = bodies;
+        d.faces = FaceList::of(picks);
+        if !picks.is_empty() {
+            d.object = MoveObject::Faces;
+        }
         d.editing = Some(Editing {
             step: StepEdit::new(f),
             free: None,
@@ -193,6 +203,9 @@ impl MoveDialog {
 
     /// Ergäbe „OK“ beim Bearbeiten genau den Schritt, den es schon gibt?
     pub(super) fn unchanged(&self, state: &AppState) -> bool {
+        if self.moves_faces() {
+            return self.faces_unchanged(state);
+        }
         let (Some(step), Ok((motion, formulas))) = (self.step(), self.motion(state)) else {
             return false;
         };

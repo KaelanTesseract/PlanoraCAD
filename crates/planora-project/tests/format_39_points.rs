@@ -232,7 +232,7 @@ fn format38_probe_stays_byte_identical() {
 
 #[test]
 fn a_point_needs_format_39() {
-    assert_eq!(FORMAT_VERSION, 48);
+    assert_eq!(FORMAT_VERSION, 50);
     let (mut d, _, _, _) = base();
     assert!(required_format(&d.snapshot()) < 39);
     d.add_feature("Punkt 1", point(PointDef::AtPoint(PointRef::Origin)))
@@ -561,9 +561,9 @@ fn a_file_from_the_future_is_too_new() {
     d.add_feature("Punkt 1", point(PointDef::AtPoint(PointRef::Origin)))
         .unwrap();
     let mut v = value(&encode_version(&d.snapshot()).unwrap());
-    v["format"] = 49.into();
+    v["format"] = 51.into();
     match load_err(&v) {
-        ProjectError::TooNew { found, .. } => assert_eq!(found, 49),
+        ProjectError::TooNew { found, .. } => assert_eq!(found, 51),
         e => panic!("{e:?}"),
     }
 }

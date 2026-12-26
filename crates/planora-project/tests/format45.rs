@@ -91,7 +91,7 @@ fn round_trip_keeps_every_field() {
 
 #[test]
 fn old_files_stay_the_same() {
-    assert_eq!(FORMAT_VERSION, 48);
+    assert_eq!(FORMAT_VERSION, 50);
     for (name, text, exact) in old_files() {
         let text = text.trim_end_matches('\n');
         let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));

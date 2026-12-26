@@ -5385,6 +5385,25 @@ Bekannte Grenzen, älter als TP 9 (dieselben Körper scheitern ohne die neuen Sc
 - **Reihenfolge in der Zeitleiste:** Die Bohrung liest auch die Körper ihrer Platzierung, ihrer Bezugskanten und ihres Ziels. Ein Schritt, der einen davon verbraucht, lässt sich nicht davor ziehen (wie bei „Fläche ersetzen“).
 - **Drücken/Ziehen an der Wand einer Bohrung:** legt wie bisher einen neuen Versatz an und ändert nicht den Durchmesser der Bohrung (Stand aus TP 11, hier nicht geändert).
 
+## TP 13 – Flächen verschieben (Zweig `feature/tp13-flaechen-verschieben`)
+
+Stand: 2026-12-25. Plan: `plans/2026-12-25-tp13-flaechen-verschieben.md`, Messwerte: `specs/2026-12-25-tp13-flaechen-verschieben-messung.md`.
+
+### Bewusst anders als Fusion (mit dem Plan freigegeben)
+- **A1:** Ein Schritt bewegt entweder Körper oder Flächen. Fusions Schnittstelle nimmt gemischt nur den Körper und lässt die Fläche still weg.
+- **A2:** Beim Bearbeiten steht „Objekt verschieben“ fest; sonst verlören spätere Schritte ihre Bezüge.
+- **A3:** Ovale Flächen und Freiformflächen lassen sich nicht verschieben, wie bei „Fläche versetzen“; es kommt eine Meldung.
+
+### In Fusion nicht geprüft (nur im Fenster zu sehen)
+- „Kopie erstellen“ fehlt bei „Flächen“.
+- Das Fenster öffnet immer mit „Körper“, auch wenn vorher eine Fläche gewählt war.
+- Beim Wechsel von „Objekt verschieben“ beginnen Auswahl und Bewegung neu.
+
+### Hinweise
+- **Dateiformat 50:** 49 ist für die Gewinde aus TP 11 frei gehalten (`RESERVED_FORMAT` in `convert.rs`); kommt TP 11 dazu, entfällt die Konstante.
+- **Drücken/Ziehen nach „Flächen verschieben“:** Wurde nur eine Rundung verschoben und der Deckel wanderte mit, ändert Q am Deckel weiter die Höhe der Extrusion. Nur wenn die Bewegung einen Punkt am Deckel selbst als Bezug hat, wäre ein neuer Versatz richtig; das erkennt das Programm nicht.
+- **Klicks bei offener Vorschau** treffen den Körper dort, wo er vor dem Schritt war, wie bei „Fläche versetzen“. Das gilt auch für „Drehpunkt festlegen“.
+
 ## TP 13 Etappe 2 – Flächen versetzen, ersetzen, Drücken/Ziehen (Zweig `feature/tp13-direkt`)
 
 Stand: 2026-12-24. Plan: `plans/2026-12-24-tp13-etappe2-flaechen.md`, Messwerte: Spec §9.
@@ -5396,7 +5415,7 @@ Stand: 2026-12-24. Plan: `plans/2026-12-24-tp13-etappe2-flaechen.md`, Messwerte:
 - Kegeldeckel genau bis zur Spitze (N16 +10): Kegel mit Spitze; Fusion meldet einen Fehler, baut die Form bei +12 aber selbst.
 
 ### Lücken gegen Fusion
-- **„Flächen verschieben“:** Der Kernel kann es, Schritt und Fenstereintrag fehlen. Die gemeinsame Bewegung (`Motion`) ist mit TP 9 da; Schritt und Eintrag im Fenster „Verschieben/Kopieren“ sind noch zu bauen.
+- **„Flächen verschieben“:** erledigt am 25.12.2026, siehe den Abschnitt „TP 13 – Flächen verschieben“ darüber.
 - **Freiform** irgendwo am Körper wird abgelehnt, wie bei der Schale.
 - **Rundung oder Fase um eine gekippte Bohrung:** Meldung; die Fläche wäre weder Torus noch Kegel.
 - **Fenster „Drücken/Ziehen“ ohne Auswahl:** Ein Klick in eine Profilfläche wählt das Profil (seit dem Handtest vom 24.12.2026). Über einer Körperfläche gilt das nur für Profile, die auf ihr liegen und noch keinen Schritt haben, weil fertige Skizzen hier sichtbar bleiben (Fusion blendet sie aus). Das Profil unter dem Zeiger wird noch nicht hervorgehoben.

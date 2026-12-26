@@ -463,6 +463,7 @@ impl Document {
             | FeatureKind::Hole(_)
             | FeatureKind::Shell(_)
             | FeatureKind::OffsetFaces(_)
+            | FeatureKind::MoveFaces(_)
             | FeatureKind::ReplaceFaces(_)
             | FeatureKind::Combine(_)
             | FeatureKind::SplitBody(_)

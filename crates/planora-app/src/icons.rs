@@ -728,7 +728,7 @@ impl FeatureIcon {
             K::MoveBodies(m) if matches!(m.motion, planora_feature::Motion::Align { .. }) => {
                 FeatureIcon::Align
             }
-            K::Move { .. } | K::MoveBodies(_) => FeatureIcon::Move,
+            K::Move { .. } | K::MoveBodies(_) | K::MoveFaces(_) => FeatureIcon::Move,
             K::ScaleBodies(_) => FeatureIcon::Scale,
             K::CopyBodies(_) | K::RemoveBody { .. } => FeatureIcon::Body(BodyKind::Combined),
             K::Verrunden { art, .. } => FeatureIcon::for_blend(art.is_chamfer()),

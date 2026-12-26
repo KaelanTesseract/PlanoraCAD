@@ -1,6 +1,6 @@
 //! Versionsspeicher eines Dokuments: `dokument.json` (Versionsbaum) und `versionen/NNNN.json`.
 
-use crate::convert::{CONTAINER_FORMAT, FORMAT_VERSION, decode_version, encode_version};
+use crate::convert::{CONTAINER_FORMAT, decode_version, encode_version};
 use crate::error::{ProjectError, Result};
 use crate::fsutil::{DocLock, atomic_write, new_id, now_iso};
 use crate::library::DOCUMENT_FILE;
@@ -188,7 +188,7 @@ fn check_head<'a>(text: &'a str, origin: &str) -> Result<&'a str> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let head: Head =
         serde_json::from_str(text).map_err(|e| ProjectError::corrupt(origin, e.to_string()))?;
-    if head.format > FORMAT_VERSION {
+    if crate::convert::is_too_new(head.format) {
         return Err(ProjectError::TooNew {
             path: origin.into(),
             found: head.format,

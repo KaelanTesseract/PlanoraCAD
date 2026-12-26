@@ -130,12 +130,11 @@ fn fields_match_each_type() {
     use MoveField::{Copy, Direction, Number, Pivot, ResetPosition, Slot, Space, Type};
     let mut w = two_boxes();
     let s = st(&mut w);
-    let head = [Slot(MoveSlot::Bodies), Type];
+    let head = [MoveField::Object, Slot(MoveSlot::Bodies), Type];
     let of = |d: &MoveDialog| {
         let all = d.fields();
-        // Nur eine Objektart: kein Feld „Objekt verschieben“.
-        assert_eq!(all[..2], head);
-        all[2..].to_vec()
+        assert_eq!(all[..3], head);
+        all[3..].to_vec()
     };
     let mut d = MoveDialog::new(s);
     assert_eq!(d.move_type(), MoveType::Free);
