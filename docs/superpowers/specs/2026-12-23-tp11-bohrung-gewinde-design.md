@@ -266,6 +266,48 @@ Ziel: Länge bis 20 Gänge außen und innen, gültiger und dichter Körper, und 
 ebene Schnitte müssen gehen. Zuerst ein Versuch am Kernel mit klarem Ausgang: Gelingt das nicht mit
 vertretbarem Aufwand, entscheidet Dennis neu. Den Entwurf dafür schreibt Etappe 3 selbst.
 
+### 9.1 Entwurf (26.12.2026)
+
+**Gemessen in Fusion** (M10x1,5; außen 6g, innen 6H; ohne Speichern):
+
+- Fusion bringt zuerst die Wand auf das Maß, eine Fase wandert mit. Dann schneidet es die Nut nur auf der
+  Länge der Zylinderwand. Die Nut läuft nie in eine Fase, einen Kopf oder den Bohrgrund.
+- Ein Ende an einer ebenen Stirn: Die Stirn bekommt den Umriss des Gewindes. Jedes andere Ende (Fase,
+  Teillänge): eine ebene Fläche zwischen Grund und Spitze quer zur Achse.
+- Der Gang ist immer am unteren Ende der Wand verankert, auch bei Versatz und bei Länge ab dem oberen Ende.
+- Außen: Spitze `major`, Grund `minor`. Innen: Spitze `minor`, Grund `major`. Flanken 60° durch
+  `pitch_diameter`.
+- Querloch und Längsnut vor dem Gewinde gehen, sie schneiden die Gänge durch.
+- Teillänge über die Wand hinaus ist ein Fehler. „Modelliert“ ist ab Werk aus, in beiden Befehlen.
+
+| Fall (Ø 10 mm, wenn nicht anders genannt) | Volumen mm³ |
+|---|---|
+| Bolzen 30 lang, volle Länge, rechts oder links | 1897,398 |
+| dasselbe mit Fase 1 mm oben | 1895,960 |
+| Bolzen 30 lang, Gewinde 10 lang | 2156,495 |
+| Bolzen 20 lang auf Kopf Ø 16 × 5 | 2270,230 |
+| Platte 20 × 20 × 20, Loch Ø 8,4 durch | 6663,563 |
+| Platte 20 × 20 × 20, Gewindebohrung 12 tief, 118°, Gewinde 10 lang | 7168,983 |
+| Bolzen 30 lang, vorher Querloch Ø 3 in der Mitte | 1835,041 |
+| Bolzen 30 lang, vorher Nut 2 breit, ab 3,5 mm von der Achse | 1841,165 |
+
+**Wege.** (a) Nut als Boolescher Schnitt: scheitert ab etwa 10 Gängen und bei manchen Größen ganz.
+(b) Gewinde nur als Netz: Körper wäre danach nicht mehr bearbeitbar, das ist das Anti-Ziel. (c) **Gewählt:**
+Der Umriss quer zur Achse ist überall gleich, nur gedreht. Die Gewindeflächen lassen sich deshalb direkt
+aufbauen und anstelle der glatten Wand in den Körper einsetzen, ohne Schnitt.
+
+**Ergebnis des Versuchs:** M3, M10, M24 und M64 mit 20 Gängen gültig und dicht, Volumen auf 0,0001 % genau,
+Aufbau unter 1 ms. Ebene Schnitte, schräge Schnitte und Querbohrungen: 90 von 90 Lagen (M3, M10, M24, je
+3 Gänge). Wände mit vorhandenem Querloch oder Nut: außen 6 von 6, innen 12 von 12. STEP hin und zurück geht
+(M3, M10, M64). Nicht probiert: das Einsetzen selbst, linksgängige Körper, Rundung am Gewindeende.
+Voraussetzung: zwei Abschnitte je Gang, deren Grenzen nicht auf runden Bruchteilen der Steigung liegen.
+Offen ist nur die Rechenzeit: Längsschnitte brauchen bei 20 Gängen 45 bis 50 Millionen Auswertungen, erlaubt
+sind heute 15 Millionen; eine Längsnut braucht mehr als das Doppelte davon. Das löst Aufgabe 3 im Plan.
+
+**Abweichungen von Fusion:** Eine Flanke besteht aus zwei Flächen je Gang statt aus einer; die Nähte werden
+nicht gezeichnet. Höchstens 200 Gänge je Wand, darüber ein Fehler mit Grund. Der Startwinkel des Gangs kann
+abweichen. Kegelige Gewinde gibt es nicht modelliert, wie in Fusion.
+
 ## 10. Datei
 
 Format 46, nur wenn das Dokument eine Bohrung enthält. 44 ist die Schale, 45 sind versetzte und
