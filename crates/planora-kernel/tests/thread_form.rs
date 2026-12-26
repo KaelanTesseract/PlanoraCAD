@@ -616,7 +616,7 @@ fn check_accepted_dimensions(radius: f64, inner: bool) {
         failures.len(),
         failures.join("\n")
     );
-    assert!(built >= 75, "nur {built} gebaut, {refused} abgelehnt");
+    assert_eq!((built, refused), (90, 0), "gebaut, abgelehnt");
 }
 
 macro_rules! accepted_dimensions_are_always_valid {

@@ -24,17 +24,30 @@ const MIN_SECTION: f64 = 0.01;
 /// sie unter `NURBS_EDGE_TOL` (1e-5 mm); [`ThreadForm::check`] lehnt größere Radien vorher ab. Mit 8 Abschnitten sind es
 /// 2,7e-7 des Radius, dann wäre schon ab etwa 37 mm Schluss.
 const ALONG_SPANS: usize = 12;
+/// So weit (in halben Gängen) laufen die Flanken als Träger über die Enden des Gewindes hinaus; die
+/// Fläche selbst endet genau dort. Sonst liefe eine Ebene, die später genau am Ende schneidet,
+/// längs des Rands der Freiformfläche, und der Schnitt scheiterte je nach Rundung.
+const OVERHANG: f64 = 0.05;
 /// Rundungsspielraum beim Zählen der Gänge.
 const TURNS_SLACK: f64 = 1e-9;
 
 const CREST_ROLE: &str = "gewinde:spitze";
 const ROOT_ROLE: &str = "gewinde:grund";
 const FLANK_ROLES: [&str; 2] = ["gewinde:flanke-a", "gewinde:flanke-b"];
-const END_ROLE: &str = "gewinde:ende";
+pub(super) const END_ROLE: &str = "gewinde:ende";
 
-/// Umrisse an beiden Enden eingesetzter Gewindeflächen. Beide laufen gegen den Uhrzeigersinn um
-/// `frame.z`: großer Bogen, Flanke, kleiner Bogen, Flanke.
-pub(super) struct ThreadEnds {
+/// Wie Gewindeflächen in einem Körper sitzen.
+pub(super) struct Skin {
+    /// Marke der Flächen an der Spitze.
+    pub(super) crest_tag: Option<FaceTag>,
+    /// Die Normalen zeigen zur Achse: Wand eines Lochs.
+    pub(super) inward: bool,
+}
+
+/// Eingesetzte Gewindeflächen mit den Umrissen an beiden Enden. Die Umrisse laufen gegen den
+/// Uhrzeigersinn um `frame.z`: großer Bogen, Flanke, kleiner Bogen, Flanke.
+pub(super) struct ThreadFaces {
+    pub(super) faces: Vec<Id<Face>>,
     pub(super) start: [HalfEdge; 4],
     pub(super) end: [HalfEdge; 4],
 }
@@ -50,7 +63,11 @@ pub fn thread_body(
     anchor: f64,
 ) -> Result<Solid, ThreadFormError> {
     let mut solid = Solid::new();
-    let ends = add_thread_faces(&mut solid, form, frame, z0, z1, anchor)?;
+    let skin = Skin {
+        crest_tag: tag(CREST_ROLE),
+        inward: false,
+    };
+    let ends = add_thread_faces(&mut solid, form, frame, [z0, z1], anchor, &skin)?;
     let start = Loop {
         half_edges: ends.start.to_vec(),
     };
@@ -73,15 +90,15 @@ pub fn thread_body(
     Ok(solid)
 }
 
-/// Setzt die Gewindeflächen ohne Enden in `solid` ein; die Normalen zeigen von der Achse weg.
+/// Fügt `solid` die Gewindeflächen ohne Enden hinzu.
 pub(super) fn add_thread_faces(
     solid: &mut Solid,
     form: &ThreadForm,
     frame: &Frame,
-    z0: f64,
-    z1: f64,
+    [z0, z1]: [f64; 2],
     anchor: f64,
-) -> Result<ThreadEnds, ThreadFormError> {
+    skin: &Skin,
+) -> Result<ThreadFaces, ThreadFormError> {
     form.check()?;
     let finite = [z0, z1, anchor].iter().all(|z| z.is_finite());
     if !finite || !frame.is_orthonormal(Tolerance::default().linear) {
@@ -97,6 +114,7 @@ pub(super) fn add_thread_faces(
         form,
         frame,
         anchor,
+        skin,
         outline: Outline::new(form).map_err(out_of_range)?,
         along: even_knots(ALONG_SPANS).map_err(out_of_range)?,
     };
@@ -104,10 +122,14 @@ pub(super) fn add_thread_faces(
         .into_iter()
         .map(|z| builder.section(solid, z))
         .collect::<Result<Vec<_>, _>>()?;
-    for pair in sections.windows(2) {
-        builder.connect(solid, &pair[0], &pair[1])?;
+    let mut faces = Vec::with_capacity(4 * sections.len());
+    let last = sections.len() - 2;
+    for (i, pair) in sections.windows(2).enumerate() {
+        let at_end = [i == 0, i == last];
+        faces.extend(builder.connect(solid, &pair[0], &pair[1], at_end)?);
     }
-    Ok(ThreadEnds {
+    Ok(ThreadFaces {
+        faces,
         start: sections[0].outline,
         end: sections[sections.len() - 1].outline,
     })
@@ -118,14 +140,14 @@ fn out_of_range<E>(_: E) -> ThreadFormError {
     ThreadFormError::Dimensions
 }
 
-fn tag(role: &str) -> Option<FaceTag> {
+pub(super) fn tag(role: &str) -> Option<FaceTag> {
     Some(FaceTag {
         origin: 0,
         role: role.to_owned(),
     })
 }
 
-fn raised(frame: &Frame, z: f64) -> Frame {
+pub(super) fn raised(frame: &Frame, z: f64) -> Frame {
     Frame {
         origin: frame.point(0.0, 0.0, z),
         ..*frame
@@ -154,7 +176,7 @@ struct Section {
     outline: [HalfEdge; 4],
 }
 
-/// Weg von einem Abschnitt zum nächsten: Drehung und Höhe je Kontrollpunkt.
+/// Weg von einem Abschnitt zum nächsten: Drehung ab dem ersten und Höhe je Kontrollpunkt.
 struct Climb {
     turn: Vec<DVec2>,
     height: Vec<f64>,
@@ -164,6 +186,7 @@ struct Builder<'a> {
     form: &'a ThreadForm,
     frame: &'a Frame,
     anchor: f64,
+    skin: &'a Skin,
     outline: Outline,
     along: KnotVector,
 }
@@ -228,11 +251,12 @@ impl Builder<'_> {
         })
     }
 
-    fn climb(&self, dz: f64) -> Climb {
-        let turn = self.turn(dz);
+    /// Weg von der Höhe `z0` zur Höhe `z1`; die Drehung zählt ab der Höhe `base`.
+    fn climb(&self, knots: &KnotVector, base: f64, [z0, z1]: [f64; 2]) -> Climb {
+        let height = |x: f64| z0 * (1.0 - x) + z1 * x;
         Climb {
-            turn: interpolate(&self.along, |x| DVec2::from_angle(turn * x)),
-            height: greville(&self.along).iter().map(|x| x * dz).collect(),
+            turn: interpolate(knots, |x| DVec2::from_angle(self.turn(height(x) - base))),
+            height: greville(knots).into_iter().map(height).collect(),
         }
     }
 
@@ -244,28 +268,31 @@ impl Builder<'_> {
         steps
             .map(|(turn, height)| {
                 let q = turn.rotate(p);
-                self.frame.point(q.x, q.y, from.z + height)
+                self.frame.point(q.x, q.y, *height)
             })
             .collect()
     }
 
-    /// Die vier Flächen zwischen zwei Abschnitten.
+    /// Die vier Flächen zwischen zwei Abschnitten. `at_end`: Der erste oder zweite ist ein Ende des
+    /// Gewindes.
     fn connect(
         &self,
         solid: &mut Solid,
         from: &Section,
         to: &Section,
-    ) -> Result<(), ThreadFormError> {
-        let climb = self.climb(to.z - from.z);
+        at_end: [bool; 2],
+    ) -> Result<[Id<Face>; 4], ThreadFormError> {
+        let climb = self.climb(&self.along, from.z, [from.z, to.z]);
         let mut rails = Vec::with_capacity(4);
         for (i, p) in self.outline.corners().into_iter().enumerate() {
             let curve = self.curve(&self.along, self.helix(p, from, &climb))?;
             rails.push(solid.add_edge(curve, 0.0, 1.0, from.corners[i], to.corners[i]));
         }
-        for i in 0..4 {
-            let (surface, patch, role) = match i {
+        let mut faces = [Id::from_index(0); 4];
+        for (i, face) in faces.iter_mut().enumerate() {
+            let (surface, patch, tag) = match i {
                 0 | 2 => self.arc_face(i / 2, from, to),
-                _ => self.flank_face(i / 2, from, &climb)?,
+                _ => self.flank_face(i / 2, from, to, &climb, at_end)?,
             };
             let top = to.outline[i];
             let half_edges = vec![
@@ -283,16 +310,21 @@ impl Builder<'_> {
                     forward: false,
                 },
             ];
-            solid.add_face(Face {
+            let outer = Loop { half_edges };
+            *face = solid.add_face(Face {
                 surface,
-                same_sense: true,
-                outer: Loop { half_edges },
+                same_sense: !self.skin.inward,
+                outer: if self.skin.inward {
+                    outer.reversed()
+                } else {
+                    outer
+                },
                 inner: Vec::new(),
                 patch: Some(patch),
-                tag: tag(role),
+                tag,
             });
         }
-        Ok(())
+        Ok(faces)
     }
 
     fn arc_face(
@@ -300,7 +332,7 @@ impl Builder<'_> {
         arc: usize,
         from: &Section,
         to: &Section,
-    ) -> (Surface, UvRect, &'static str) {
+    ) -> (Surface, UvRect, Option<FaceTag>) {
         let radius = [self.outline.outer, self.outline.inner][arc];
         let (u0, u1) = self.arc_range(arc, from.angle);
         let turn = self.turn(to.z - from.z);
@@ -315,32 +347,62 @@ impl Builder<'_> {
             v1: to.z,
         };
         let is_crest = (arc == 1) == self.form.is_internal();
-        (
-            surface,
-            patch,
-            if is_crest { CREST_ROLE } else { ROOT_ROLE },
-        )
+        let tag = if is_crest {
+            self.skin.crest_tag.clone()
+        } else {
+            tag(ROOT_ROLE)
+        };
+        (surface, patch, tag)
     }
 
     fn flank_face(
         &self,
         flank: usize,
         from: &Section,
+        to: &Section,
         climb: &Climb,
-    ) -> Result<(Surface, UvRect, &'static str), ThreadFormError> {
+        at_end: [bool; 2],
+    ) -> Result<(Surface, UvRect, Option<FaceTag>), ThreadFormError> {
+        let overhang = 0.5 * OVERHANG * self.form.pitch;
+        let short = even_knots(1).map_err(out_of_range)?;
+        let before = self.climb(&short, from.z, [from.z - overhang, from.z]);
+        let after = self.climb(&short, from.z, [to.z, to.z + overhang]);
         let points = &self.outline.flanks[flank];
-        let control: Vec<DVec3> = points
-            .iter()
-            .flat_map(|p| self.helix(*p, from, climb))
-            .collect();
+        let mut control = Vec::new();
+        let mut rows = 0;
+        for p in points {
+            let mut row = self.helix(*p, from, climb);
+            // Am Übergang gehört der Punkt beiden Stücken.
+            if at_end[0] {
+                let mut longer = self.helix(*p, from, &before);
+                longer.pop();
+                longer.append(&mut row);
+                row = longer;
+            }
+            if at_end[1] {
+                row.extend(self.helix(*p, from, &after).into_iter().skip(1));
+            }
+            rows = row.len();
+            control.extend(row);
+        }
+        // Ein Knoten mit der Vielfachheit des Grads: Die Fläche geht dort genau durch den Umriss.
+        let step = overhang / (to.z - from.z);
+        let mut knots = self.along.knots().to_vec();
+        if at_end[0] {
+            knots.splice(..1, [-step; DEGREE + 1]);
+        }
+        if at_end[1] {
+            knots.pop();
+            knots.extend([1.0 + step; DEGREE + 1]);
+        }
         let weights = vec![1.0; control.len()];
         let surface = NurbsSurface::new(
             DEGREE,
             DEGREE,
             self.outline.across.knots().to_vec(),
-            self.along.knots().to_vec(),
+            knots,
             points.len(),
-            climb.height.len(),
+            rows,
             control,
             weights,
         )
@@ -352,6 +414,10 @@ impl Builder<'_> {
             v0: 0.0,
             v1: 1.0,
         };
-        Ok((Surface::Nurbs(Arc::new(data)), patch, FLANK_ROLES[flank]))
+        Ok((
+            Surface::Nurbs(Arc::new(data)),
+            patch,
+            tag(FLANK_ROLES[flank]),
+        ))
     }
 }

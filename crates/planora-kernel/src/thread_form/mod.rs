@@ -2,9 +2,12 @@
 //! gleich, nur gedreht. Die Gewindeflächen lassen sich deshalb direkt aufbauen, ohne Schnitt.
 
 mod build;
+mod insert;
 mod profile;
+mod room;
 
 pub use build::thread_body;
+pub use insert::{ThreadCut, insert_thread};
 pub use profile::ThreadForm;
 
 use planora_i18n::tr;
@@ -23,7 +26,7 @@ pub enum ThreadFormError {
     TooShort,
     /// Die Wand ist für ein modelliertes Gewinde nicht geeignet.
     Wall,
-    /// Eine Nachbarfläche lässt am Ende des Gewindes keinen Platz.
+    /// Eine andere Fläche lässt neben oder am Ende des Gewindes keinen Platz.
     Neighbour,
     /// Das Gewinde lässt sich nicht auf die Wand zuschneiden (mit Grund).
     Trim(String),
