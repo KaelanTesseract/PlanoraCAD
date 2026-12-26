@@ -78,6 +78,8 @@ mod scale_boolean;
 mod tessellate;
 #[path = "tessellate_golden.rs"]
 mod tessellate_golden;
+#[path = "thread_mesh.rs"]
+mod thread_mesh;
 #[path = "transforms.rs"]
 mod transforms;
 #[path = "trimmed.rs"]

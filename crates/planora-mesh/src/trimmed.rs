@@ -548,15 +548,46 @@ fn fin_tolerance(boundary: &[DVec3]) -> f64 {
 /// Flächenpunkt an der Parametermitte `uv` (eine obere Schranke); liegt dieser weiter als
 /// `limit` entfernt, entscheidet der echte Abstand zur Fläche. Nötig an Polen: Dort ist `u`
 /// beliebig, die Parametermitte einer Kante vom Pol liegt dann weit neben der Sehne, obwohl
-/// die Sehne die Fläche genau trifft.
+/// die Sehne die Fläche genau trifft. Ebenso auf verdrehten Flächen (Gewindeflanken), wo die
+/// Parametermitte je nach Richtung der Dreiecksseite längs der Fläche wegrutscht.
+///
+/// Vor der teuren Suche über die ganze Fläche kommt ein Schritt von `uv` zum Fußpunkt: Der Abstand
+/// des Flächenpunkts dort ist auch eine obere Schranke. Ob die Abweichung über `limit` liegt,
+/// ändert das nicht.
 fn deviation(surface: &Surface, uv: DVec2, p: DVec3, limit: f64) -> f64 {
     let quick = surface.point(uv.x, uv.y).distance(p);
     if quick <= limit {
         quick
     } else {
-        surface.implicit(p).abs().min(quick)
+        match step_to_foot(surface, uv, p) {
+            Some(near) if near <= limit => near,
+            _ => surface.implicit(p).abs().min(quick),
+        }
     }
 }
+
+/// Abstand von `p` zum Flächenpunkt, den ein Schritt von `uv` aus längs der Tangentialebene unter
+/// `p` erreicht. Nur Freiformflächen; `None` auch bei entarteter Ableitung.
+fn step_to_foot(surface: &Surface, uv: DVec2, p: DVec3) -> Option<f64> {
+    let Surface::Nurbs(d) = surface else {
+        return None;
+    };
+    let (u, v) = d.wrap(uv.x, uv.y);
+    let ds = d.surface().derivs(u, v, 1);
+    let (r, su, sv) = (p - ds[0][0], ds[1][0], ds[0][1]);
+    let (a, b, c) = (su.dot(su), su.dot(sv), sv.dot(sv));
+    let det = a * c - b * b;
+    if det.is_nan() || det <= FOOT_STEP_DET * a * c {
+        return None;
+    }
+    let (ru, rv) = (r.dot(su), r.dot(sv));
+    let q = DVec2::new(u, v) + DVec2::new(ru * c - rv * b, rv * a - ru * b) / det;
+    // `point` bleibt im Parameterbereich, das Ergebnis liegt also immer auf der Fläche.
+    Some(d.point(q.x, q.y).distance(p))
+}
+
+/// Kleinster Sinus² des Winkels zwischen den Ableitungen, mit dem [`step_to_foot`] rechnet.
+const FOOT_STEP_DET: f64 = 1e-6;
 
 /// Kleinster Abstand zweier Ecken eines Dreiecks im Raum, unter dem es als entartet gilt (wie in
 /// der Ausgabe: Polpunkte haben zwei Parameterlagen, aber eine 3D-Lage).
