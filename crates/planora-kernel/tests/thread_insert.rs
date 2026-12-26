@@ -369,9 +369,11 @@ fn split_plane_at_the_end_of_the_wall() {
     let t = threaded(&halves(&s, 5.0), f, 0.0, 7.0);
     assert_volume(&t, 7.0 * area(&f) + 5.0 * disc(8.0), 1e-6);
     assert_ends(&t, &[(5.0, 1.0)]);
-    // An der freien Stirn liefe sie durch die Nut.
-    let split = halves(&s, 12.0);
-    assert_refused(&split, f, 0.0, 7.0, ThreadFormError::Neighbour);
+    // An der freien Stirn laufen beide Hälften um die Nut.
+    let t = threaded(&halves(&s, 12.0), f, 0.0, 7.0);
+    assert_volume(&t, 7.0 * area(&f) + 5.0 * disc(8.0), 1e-6);
+    let top = faces_where(&t, |p, n| (p.z - 12.0).abs() < 1e-9 && n.z > 0.9);
+    assert_eq!(top.len(), 2);
 }
 
 // --- Kein Platz ---

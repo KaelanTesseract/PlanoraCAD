@@ -3,20 +3,27 @@
 //!
 //! Läge die Spitze des Gewindekörpers beim Schnitt auf der Wand, berührten sich beide Flächen nur.
 //! Die Wand rückt deshalb vorher ein Stück vom Material weg, die Aussparungen wachsen mit. Danach
-//! schneidet der Gewindekörper Spitze, Flanken und Grund in einem Zug.
+//! schneidet der Gewindekörper Spitze, Flanken und Grund in einem Zug. Steht die Wand schon weit
+//! genug über der Spitze, entfällt das Wegrücken; nur so gehen gerundete Kanten an der Wand.
 //!
 //! 1. Das Stück mit der Wand vom übrigen Körper trennen, sodass die Wand an beiden Enden an einer
 //!    freien Ebene aufhört. Fasen, Köpfe und Bohrgründe liegen dann im übrigen Körper und bleiben,
-//!    wie sie sind.
+//!    wie sie sind; ebenso der glatte Rest, wenn dort Material vorsteht.
 //! 2. Die Wand wegrücken und mit dem Gewindekörper schneiden. Er umfasst auch die glatten Reste und
-//!    steht an beiden Enden über, damit keine Ebene am Rand seiner Freiformflächen liegt.
+//!    steht an beiden Enden über, damit keine Ebene am Rand seiner Freiformflächen liegt. Im Loch
+//!    ist er ein Ring: Ein Zapfen oder Stift darin bleibt stehen.
 //! 3. Beide Stücke wieder vereinigen. Sie berühren sich nur in Ebenen, innen dazu auf einem
 //!    Zylinder neben dem Ende.
+//!
+//! Material, das vor der Wand im Weg des Rings steht, ginge verloren. [`Trimmer::obstacles`] sucht
+//! es vor dem Schnitt; im Bereich des Gewindes ist es ein Fehler.
 //!
 //! Alle Flächen tragen dabei vorläufige Marken; am Ende bekommt jede ihre eigene zurück.
 
 use super::build::{CREST_ROLE, END_ROLE, check_length, raised, tag};
 use super::insert::SmoothWall;
+use super::profile::MIN_SIZE;
+use super::rejoin::rejoin;
 use super::room::{LazyFace, Room};
 use super::{ThreadCut, ThreadForm, ThreadFormError};
 use crate::boolean::sew::{merge_collinear_at, without_unused};
@@ -25,13 +32,13 @@ use crate::boolean::{
 };
 use crate::bounds::exact_bounds;
 use crate::extrude::extrude;
-use crate::face_merge::{merge_same_faces, merge_same_faces_where};
+use crate::face_merge::merge_same_faces;
 use crate::face_ops::{FaceChange, FaceEdit, FaceOpError, edit_faces};
 use crate::geometry::{Curve, Surface};
 use crate::ids::{Arena, Id};
-use crate::lumps::gather_lumps;
+use crate::lumps::{gather_lumps, split_lumps};
 use crate::profile::{Profile, ProfileLoop};
-use crate::topology::{Edge, Face, FaceTag, Solid, Vertex, edge_uses};
+use crate::topology::{Edge, EdgeUse, Face, FaceTag, Solid, Vertex, edge_uses};
 use crate::validate::validate_with;
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3, Frame, TAU, Tolerance};
@@ -41,6 +48,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// So weit (Anteil des Radius) rückt die Wand vom Material weg. Scheitert der Schnitt, etwa weil sich
 /// zwei Aussparungen dort ungünstig treffen, folgen die weiteren Werte.
 const RAISES: [f64; 3] = [0.05, 0.02, 0.08];
+/// So weit (Anteil des Radius) reicht der Schnitt über die weggerückte Wand hinaus.
+const MARGIN: f64 = 0.01;
+/// Ab diesem Abstand (Anteil des Radius) zwischen Wand und Spitze ist kein Wegrücken nötig.
+const CLEAR_SURPLUS: f64 = 0.001;
+/// Abstand zur Wand, ab dem Material davor gesucht wird. Was an der Wand selbst ansetzt, findet
+/// [`CutWall::ledges`].
+const CLEARANCE: f64 = 2e-3;
+/// Näher am Ende des Gewindes (mm) misslingt der Schnitt durch die Wand neben einem Vorsprung oft.
+const TIGHT: f64 = 0.05;
 /// So weit (in Steigungen) steht der Gewindekörper über die Enden des Gewindes hinaus.
 const OVERRUN: f64 = 0.3;
 /// Außenrand des abgetrennten Stücks neben einer Lochwand, ab dem Grund in Gewindetiefen.
@@ -48,9 +64,11 @@ const SLEEVE: f64 = 0.3;
 /// Drehung der Naht des Trennzylinders. Krumm, damit sie nicht auf einer Aussparung liegt.
 const SEAM_ANGLE: f64 = 0.7137;
 
-/// Vorläufige Marken: Fläche des Körpers mit ihrer Nummer, und Schnittfläche beim Trennen.
+/// Vorläufige Marken: Fläche des Körpers mit ihrer Nummer, Schnittfläche beim Trennen.
 const OWN: u64 = u64::MAX;
 const CUT: u64 = u64::MAX - 1;
+/// Neue Spitze und glatter Rest, mit der Nummer des Wandstücks.
+const CREST: u64 = u64::MAX - 2;
 
 /// Gewinde an der Wand, zu der `face` gehört; sonst wie [`insert_thread`](super::insert_thread).
 pub(super) fn insert_trimmed(
@@ -61,27 +79,65 @@ pub(super) fn insert_trimmed(
     cancel: Option<&AtomicBool>,
 ) -> Result<Solid, ThreadFormError> {
     let wall = CutWall::new(solid, face, tol).ok_or(ThreadFormError::Wall)?;
-    let fits =
-        (wall.radius - cut.form.crest).abs() <= tol.linear && wall.inward == cut.form.is_internal();
-    if !fits {
-        return Err(ThreadFormError::Wall);
-    }
+    let surplus = cut.surplus(wall.radius, wall.inward, tol)?;
+    let on_size = surplus <= tol.linear;
     let (span, reaches) = cut.on_wall([wall.low, wall.high], tol)?;
     let form = ThreadForm {
-        crest: wall.radius,
+        crest: if on_size { wall.radius } else { cut.form.crest },
         ..cut.form
     };
     check_length(&form, span)?;
     let never = AtomicBool::new(false);
-    Trimmer {
+    let trimmer = Trimmer {
         wall: &wall,
         form,
         span,
         reaches,
+        range: [wall.low, wall.high],
         tol,
         cancel: cancel.unwrap_or(&never),
+    };
+    if on_size {
+        return trimmer.run(&RAISES);
     }
-    .run()
+    // Wie Fusion erst die Wand auf Maß bringen; was an ihr ansetzt, wandert mit.
+    let sized = resized(solid, face, cut.form.crest, tol, cancel)
+        .and_then(|(sized, face)| insert_trimmed(&sized, face, cut, tol, cancel));
+    let clear = surplus >= CLEAR_SURPLUS * wall.radius && wall.has_plain_ends(tol);
+    match sized {
+        // Der Schnitt nimmt auch den Überstand weg.
+        Err(ThreadFormError::Trim(reason)) if clear => match trimmer.run(&[0.0]) {
+            Err(ThreadFormError::Trim(_)) => Err(ThreadFormError::Trim(reason)),
+            direct => direct,
+        },
+        sized => sized,
+    }
+}
+
+/// Bringt die Wand, zu der `face` gehört, auf den Radius `crest`; Fasen wandern mit. Gibt auch das
+/// Stück zurück, das aus `face` wurde.
+pub(super) fn resized(
+    solid: &Solid,
+    face: Id<Face>,
+    crest: f64,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Result<(Solid, Id<Face>), ThreadFormError> {
+    let wall = CutWall::new(solid, face, tol).ok_or(ThreadFormError::Wall)?;
+    let mut marked = solid.clone();
+    mark(&mut marked, |i, _| Some(provisional(OWN, i)));
+    let mut sized = wall.moved(&marked, -(wall.radius - crest).abs(), false, tol, cancel)?;
+    let new = sized
+        .faces
+        .iter()
+        .find(|(_, f)| own_index(f) == Some(face.index()))
+        .map(|(id, _)| id)
+        .ok_or_else(|| trim(tr!("kernel-thread-cutout-lost")))?;
+    for id in sized.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
+        let face = &mut sized.faces[id];
+        face.tag = own_index(face).and_then(|i| solid.faces[Id::from_index(i)].tag.clone());
+    }
+    Ok((sized, new))
 }
 
 fn trim(reason: impl ToString) -> ThreadFormError {
@@ -162,6 +218,175 @@ impl<'a> CutWall<'a> {
         })
     }
 
+    /// Radius im Abstand `d` von der Wand, vom Material weg.
+    fn beyond(&self, d: f64) -> f64 {
+        if self.inward {
+            self.radius - d
+        } else {
+            self.radius + d
+        }
+    }
+
+    /// Der Punkt der Wand über oder unter `p`.
+    fn on_wall(&self, p: DVec3) -> DVec3 {
+        let local = self.frame.to_local(p);
+        let scale = self.radius / local.truncate().length();
+        self.frame.point(local.x * scale, local.y * scale, local.z)
+    }
+
+    /// Stück der Wand im markierten Körper, auch weggerückt?
+    fn is_wall(&self, f: &Face) -> bool {
+        own_index(f).is_some_and(|i| self.pieces.iter().any(|p| p.index() == i))
+    }
+
+    /// Kanten zwischen der Wand und anderen Flächen, mit deren Halbkante.
+    fn rim(&self) -> Vec<(&'a Edge, EdgeUse)> {
+        let mut rim = Vec::new();
+        for ((_, edge), uses) in self.solid.edges.iter().zip(edge_uses(self.solid)) {
+            let (own, foreign): (Vec<_>, Vec<_>) = uses
+                .iter()
+                .copied()
+                .partition(|u: &EdgeUse| self.pieces.contains(&u.0));
+            if !edge.is_point() && !own.is_empty() {
+                rim.extend(foreign.into_iter().map(|u| (edge, u)));
+            }
+        }
+        rim
+    }
+
+    /// Liegt die Kante ganz am unteren oder oberen Ende der Wand?
+    fn is_at_end(&self, edge: &Edge, tol: &Tolerance) -> bool {
+        let [a, b] = edge_heights(edge, &self.frame);
+        [self.low, self.high]
+            .iter()
+            .any(|z| (a - z).abs() <= tol.linear && (b - z).abs() <= tol.linear)
+    }
+
+    fn is_across(&self, f: &Face, tol: &Tolerance) -> bool {
+        matches!(&f.surface, Surface::Plane { frame }
+            if frame.z.cross(self.frame.z).length() * self.radius <= tol.linear)
+    }
+
+    /// Liegen an beiden Enden nur Ebenen quer zur Achse?
+    fn has_plain_ends(&self, tol: &Tolerance) -> bool {
+        self.rim().iter().all(|(edge, (face, ..))| {
+            !self.is_at_end(edge, tol) || self.is_across(&self.solid.faces[*face], tol)
+        })
+    }
+
+    /// Höhen der Kanten, an denen eine andere Fläche von der Wand aus vom Material weg läuft: Dort
+    /// steht Material vor. Köpfe und Böden an den Enden der Wand zählen nicht.
+    fn ledges(&self, tol: &Tolerance) -> Vec<[f64; 2]> {
+        let rises = |edge: &Edge, at: EdgeUse| {
+            let face = &self.solid.faces[at.0];
+            let forward = self.solid.half_edge_at(at).forward;
+            [0.25, 0.5, 0.75].iter().any(|k| {
+                let t = edge.t0 + (edge.t1 - edge.t0) * k;
+                let p = edge.curve.point(t);
+                // Die Kante darf gegen den Parameter laufen.
+                let along = (edge.curve.tangent(t) * (edge.t1 - edge.t0)).normalize_or_zero();
+                let (u, v) = face.surface.project(p);
+                let normal = face.surface.normal(u, v);
+                // Links vom Rand liegt die Fläche.
+                let into = normal.cross(along)
+                    * if forward == face.same_sense {
+                        1.0
+                    } else {
+                        -1.0
+                    };
+                let local = self.frame.to_local(p);
+                let radial = self.frame.point(local.x, local.y, 0.0) - self.frame.origin;
+                let rise = into.dot(radial.normalize_or_zero());
+                (if self.inward { -rise } else { rise }) > LEDGE_SLOPE
+            })
+        };
+        self.rim()
+            .into_iter()
+            .filter(|(edge, at)| !self.is_at_end(edge, tol) && rises(edge, *at))
+            .map(|(edge, _)| edge_heights(edge, &self.frame))
+            .collect()
+    }
+
+    /// Rückt die Wand im markierten Körper `work` um `distance` vom Material weg. Mit `strict`
+    /// darf außer ihr keine Fläche ihre Lage ändern.
+    fn moved(
+        &self,
+        work: &Solid,
+        distance: f64,
+        strict: bool,
+        tol: &Tolerance,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Solid, ThreadFormError> {
+        // Lose Stücke im Loch gehen den Vorgang nichts an.
+        let (with_wall, mut lumps): (Vec<Solid>, Vec<Solid>) = split_lumps(work, tol)
+            .into_iter()
+            .partition(|lump| lump.faces.iter().any(|(_, f)| self.is_wall(f)));
+        if with_wall.is_empty() {
+            return Err(ThreadFormError::Wall);
+        }
+        for lump in &with_wall {
+            let wall = lump.faces.iter().filter(|(_, f)| self.is_wall(f));
+            let edit = FaceEdit {
+                faces: wall.map(|(id, _)| id).collect(),
+                change: FaceChange::Offset(distance),
+            };
+            let moved = edit_faces(lump, &edit, tol, cancel).map_err(from_face_op)?;
+            self.check_moved(lump, &moved, strict, tol)?;
+            lumps.extend(moved);
+        }
+        Ok(gather_lumps(&lumps))
+    }
+
+    /// Außer der Wand muss jede Fläche noch da sein und auf ihrem Träger liegen. Ohne `strict`
+    /// dürfen die direkten Nachbarn der Wand gewandert sein.
+    fn check_moved(
+        &self,
+        before: &Solid,
+        after: &[Solid],
+        strict: bool,
+        tol: &Tolerance,
+    ) -> Result<(), ThreadFormError> {
+        let old: HashMap<usize, &Face> = before
+            .faces
+            .iter()
+            .filter(|(_, f)| !self.is_wall(f))
+            .filter_map(|(_, f)| Some((own_index(f)?, f)))
+            .collect();
+        let beside: HashSet<usize> = self.rim().iter().map(|(_, at)| at.0.index()).collect();
+        let mut missing: HashSet<usize> = old.keys().copied().collect();
+        let mut carriers: Vec<&Face> = Vec::new();
+        for (solid, face) in after
+            .iter()
+            .flat_map(|s| s.faces.iter().map(move |(_, f)| (s, f)))
+        {
+            let Some((i, was)) = own_index(face).and_then(|i| Some((i, old.get(&i)?))) else {
+                continue;
+            };
+            // Eine Rundung zur Wand hin wandert mit und nimmt die Wände der Aussparung mit.
+            let stays = !strict && beside.contains(&i)
+                || std::iter::once(&face.outer)
+                    .chain(&face.inner)
+                    .flat_map(|lp| &lp.half_edges)
+                    .flat_map(|he| points(&solid.edges[he.edge], 4))
+                    .all(|p| on_carrier(&was.surface, p, tol));
+            if !stays {
+                return Err(trim(tr!("kernel-thread-cutout-rounded")));
+            }
+            missing.remove(&i);
+            carriers.push(was);
+        }
+        let Some(lost) = missing.iter().min() else {
+            return Ok(());
+        };
+        // Geteilte ebene Flächen führt `edit_faces` zusammen; ihre Marken gingen verloren.
+        let split = carriers.iter().any(|f| same_plane(f, old[lost], tol));
+        Err(trim(if split {
+            tr!("kernel-thread-cutout-split")
+        } else {
+            tr!("kernel-thread-cutout-lost")
+        }))
+    }
+
     /// Was das Gewinde von `span[0]` bis `span[1]` treffen darf.
     fn surroundings(
         &'a self,
@@ -171,30 +396,17 @@ impl<'a> CutWall<'a> {
     ) -> Surroundings<'a> {
         let mut allowed: HashSet<Id<Face>> = self.pieces.iter().copied().collect();
         let mut rim = Vec::new();
-        for ((_, edge), uses) in self.solid.edges.iter().zip(edge_uses(self.solid)) {
-            let (own, foreign): (Vec<_>, Vec<_>) = uses
-                .iter()
-                .map(|u| u.0)
-                .partition(|f| self.pieces.contains(f));
-            if edge.is_point() || own.is_empty() || foreign.is_empty() {
-                continue;
-            }
+        for (edge, (face, ..)) in self.rim() {
             // Alles außer den Kreisbögen an den beiden Enden ist der Rand einer Aussparung.
-            let [a, b] = edge_heights(edge, &self.frame);
-            let level = |z: f64| (a - z).abs() <= tol.linear && (b - z).abs() <= tol.linear;
-            if !level(self.low) && !level(self.high) {
-                allowed.extend(foreign);
+            if !self.is_at_end(edge, tol) {
+                allowed.insert(face);
                 rim.extend(points(edge, SAMPLES));
             }
         }
         // Ebenen quer zur Achse an den Enden des Gewindes.
         let is_end = |f: &Face| {
-            let Surface::Plane { frame } = &f.surface else {
-                return false;
-            };
-            let z = self.frame.to_local(frame.origin).z;
-            frame.z.cross(self.frame.z).length() * self.radius <= tol.linear
-                && span.iter().any(|s| (s - z).abs() <= tol.linear)
+            let z = self.frame.to_local(f.surface.frame().origin).z;
+            self.is_across(f, tol) && span.iter().any(|s| (s - z).abs() <= tol.linear)
         };
         let ends = self.solid.faces.iter().filter(|(_, f)| is_end(f));
         allowed.extend(ends.map(|(id, _)| id));
@@ -207,6 +419,7 @@ impl<'a> CutWall<'a> {
                 .iter()
                 .map(|p| LazyFace::new(self.solid, *p))
                 .collect(),
+            crest: form.crest,
             reach: 2.0 * (form.crest - form.root).abs(),
             tol,
         }
@@ -221,6 +434,7 @@ struct Surroundings<'a> {
     /// Punkte auf den Rändern der Aussparungen.
     rim: Vec<DVec3>,
     pieces: Vec<LazyFace<'a>>,
+    crest: f64,
     /// So weit kann eine schräge Aussparung unter die Wand reichen.
     reach: f64,
     tol: &'a Tolerance,
@@ -232,17 +446,26 @@ impl Surroundings<'_> {
     }
 
     /// Liegt über dem Punkt die Wand, und zwar abseits der Aussparungen? Dann dürfte die Nut ihn
-    /// nicht erreichen. Punkte auf der Wand selbst zählen nicht.
+    /// nicht erreichen. Punkte auf der Wand oder der Spitze selbst zählen nicht.
     fn behind_wall(&self, p: DVec3) -> bool {
-        let wall = self.wall;
-        let local = wall.frame.to_local(p);
-        let r = local.truncate().length();
-        let scale = wall.radius / r;
-        let above = wall.frame.point(local.x * scale, local.y * scale, local.z);
-        (r - wall.radius).abs() > 10.0 * self.tol.linear
+        let above = self.wall.on_wall(p);
+        let r = self.wall.frame.to_local(p).truncate().length();
+        let apart = |other: f64| (r - other).abs() > 10.0 * self.tol.linear;
+        apart(self.wall.radius)
+            && apart(self.crest)
             && self.pieces.iter().any(|f| f.covers(above, self.tol))
             && !self.rim.iter().any(|q| q.distance(p) <= self.reach)
     }
+}
+
+/// Ab dieser Steigung gegen die Wand steht eine Fläche vor. Tangentiale Rundungen findet
+/// [`Trimmer::obstacles`].
+const LEDGE_SLOPE: f64 = 1e-3;
+
+/// Liegt der Punkt auf dem unbegrenzten Träger?
+fn on_carrier(surface: &Surface, p: DVec3, tol: &Tolerance) -> bool {
+    let (u, v) = surface.project(p);
+    surface.point(u, v).distance(p) <= 10.0 * tol.linear
 }
 
 /// Stützpunkte einer Kante bei der Suche nach Höhen und Abständen.
@@ -297,6 +520,7 @@ struct Parts {
     rest: Option<Solid>,
 }
 
+#[derive(Clone)]
 struct Trimmer<'a> {
     wall: &'a CutWall<'a>,
     form: ThreadForm,
@@ -304,19 +528,41 @@ struct Trimmer<'a> {
     span: [f64; 2],
     /// Reicht das Gewinde bis an dieses Ende der Wand?
     reaches: [bool; 2],
+    /// Bereich der Wand, den der Schnitt bearbeitet: die ganze Wand, oder weniger, wenn neben dem
+    /// Gewinde Material vorsteht.
+    range: [f64; 2],
     tol: &'a Tolerance,
     cancel: &'a AtomicBool,
 }
 
+/// Material vor der Wand.
+struct Obstacle {
+    heights: [f64; 2],
+    /// Setzt es an der Wand an?
+    on_wall: bool,
+}
+
 impl Trimmer<'_> {
-    fn run(&self) -> Result<Solid, ThreadFormError> {
+    /// Schneidet mit dem ersten Wert aus `raises`, bei dem es gelingt.
+    fn run(&self, raises: &[f64]) -> Result<Solid, ThreadFormError> {
         self.check_cancel()?;
+        let ledges: Vec<Obstacle> = self
+            .wall
+            .ledges(self.tol)
+            .into_iter()
+            .map(|heights| Obstacle {
+                heights,
+                on_wall: true,
+            })
+            .collect();
+        self.beside(&ledges, self.tol.linear)?;
+        self.check_rest()?;
         let around = self.wall.surroundings(&self.form, self.span, self.tol);
         self.check_room(&around)?;
-        let tool = self.tool()?;
         let mut first = None;
-        for raise in RAISES {
-            match self.cut(&tool, raise, &around) {
+        for raise in raises {
+            match self.cut(*raise, &ledges, &around) {
+                // Der Grund des ersten Versuchs sagt am meisten.
                 Err(ThreadFormError::Trim(reason)) => first = first.or(Some(reason)),
                 done => return done,
             }
@@ -326,27 +572,138 @@ impl Trimmer<'_> {
 
     fn cut(
         &self,
-        tool: &Solid,
         raise: f64,
+        ledges: &[Obstacle],
         around: &Surroundings<'_>,
     ) -> Result<Solid, ThreadFormError> {
-        let Parts { work, rest } = self.separate(raise)?;
-        let work = self.raise(&work, raise)?;
+        // Die Suche spart an den Enden der Wand etwas aus.
+        let slack = CLEARANCE + self.tol.linear;
+        let this = self
+            .beside(ledges, self.tol.linear)?
+            .beside(&self.obstacles(raise)?, slack)?;
+        if raise == 0.0 && this.range != [self.wall.low, self.wall.high] {
+            // Neben dem Vorsprung bliebe die Wand sonst auf ihrem alten Maß.
+            return Err(trim(""));
+        }
+        let tool = this.tool(raise)?;
+        let Parts { work, rest } = this.separate(raise)?;
+        let work = this.raise(work, raise)?;
         let op = if self.wall.inward {
             BoolOp::Difference
         } else {
             BoolOp::Intersection
         };
-        let mut result = self.boolean(&work, tool, op)?;
+        let mut result = self.boolean(&work, &tool, op)?;
+        self.mark_crest(&mut result)?;
         if let Some(rest) = rest {
-            result = rejoined(self.boolean(&result, &rest, BoolOp::Union)?, self.tol);
+            result = match self.boolean(&result, &rest, BoolOp::Union) {
+                Err(ThreadFormError::Trim(_)) if this.is_tight() => {
+                    return Err(trim(tr!("kernel-thread-cutout-next")));
+                }
+                united => united?,
+            };
         }
-        result = self.without_split_edges(result);
+        result = self.without_split_edges(rejoined(result, self.tol));
         self.check_edges(&result, around)?;
         self.restore_tags(&mut result)?;
         self.check_cancel()?;
         validate_with(&result, self.tol).map_err(trim)?;
         Ok(result)
+    }
+
+    /// Beginnt vorstehendes Material so dicht neben dem Gewinde, dass der Schnitt durch die Wand am
+    /// Gang selbst liegt?
+    fn is_tight(&self) -> bool {
+        let wall = [self.wall.low, self.wall.high];
+        (0..2).any(|i| {
+            (self.range[i] - wall[i]).abs() > self.tol.linear
+                && (self.range[i] - self.span[i]).abs() < TIGHT
+        })
+    }
+
+    /// So weit reicht der Schnitt über die Wand hinaus.
+    fn limit(&self, raise: f64) -> f64 {
+        self.wall.beyond((raise + MARGIN) * self.wall.radius)
+    }
+
+    /// Material vor der Wand, das der Schnitt beim Wegrücken um `raise` mitnähme.
+    fn obstacles(&self, raise: f64) -> Result<Vec<Obstacle>, ThreadFormError> {
+        let wall = self.wall;
+        let near = wall.beyond(CLEARANCE);
+        let z = [wall.low + CLEARANCE, wall.high - CLEARANCE];
+        let zone = self.tube([near, self.limit(raise)], z)?;
+        let found = match boolean_cancellable(
+            wall.solid,
+            &zone,
+            BoolOp::Intersection,
+            self.tol,
+            self.cancel,
+        ) {
+            Err(BooleanError::EmptyResult) => return Ok(Vec::new()),
+            found => found.map_err(from_boolean)?,
+        };
+        let on_wall = |f: &Face| {
+            matches!(f.surface, Surface::Cylinder { radius, .. } if (radius - near).abs() <= self.tol.linear)
+                && f.tag.as_ref().is_some_and(|t| t.origin == CUT)
+        };
+        let lumps = split_lumps(&found, self.tol);
+        let obstacle = |lump: &Solid| Obstacle {
+            heights: lump
+                .faces
+                .iter()
+                .map(|(_, f)| face_heights(lump, f, &wall.frame))
+                .fold([f64::INFINITY, f64::NEG_INFINITY], |[a, b], [c, d]| {
+                    [a.min(c), b.max(d)]
+                }),
+            on_wall: lump.faces.iter().any(|(_, f)| on_wall(f)),
+        };
+        Ok(lumps.iter().map(obstacle).collect())
+    }
+
+    /// Beschränkt den Schnitt auf den Bereich zwischen den Hindernissen. Ein Fehler, wenn eines mehr
+    /// als `slack` in den Bereich des Gewindes reicht.
+    fn beside(&self, obstacles: &[Obstacle], slack: f64) -> Result<Self, ThreadFormError> {
+        let mut this = self.clone();
+        let [start, end] = self.span;
+        for Obstacle {
+            heights: [a, b],
+            on_wall,
+        } in obstacles
+        {
+            if *b <= start + slack {
+                this.range[0] = this.range[0].max(0.5 * (b.min(start) + start));
+            } else if *a >= end - slack {
+                this.range[1] = this.range[1].min(0.5 * (a.max(end) + end));
+            } else if *on_wall {
+                return Err(ThreadFormError::Protrusion);
+            } else {
+                return Err(trim(tr!("kernel-thread-cutout-close")));
+            }
+        }
+        for (i, sign) in [(0, -1.0), (1, 1.0)] {
+            // Für einen so schmalen glatten Rest ist kein Platz.
+            if sign * (this.range[i] - this.span[i]) < MIN_SIZE {
+                this.range[i] = this.span[i];
+                this.reaches[i] = true;
+            }
+        }
+        Ok(this)
+    }
+
+    /// Ein Steg am Ende der Wand muss breit genug bleiben, um ihn später noch auflösen zu können.
+    fn check_rest(&self) -> Result<(), ThreadFormError> {
+        let wall = self.wall;
+        for (edge, _) in wall.rim() {
+            let [a, b] = edge_heights(edge, &wall.frame);
+            let thin = [a - wall.low, wall.high - b]
+                .iter()
+                .zip(self.reaches)
+                .any(|(gap, reached)| reached && *gap > self.tol.linear && *gap < MIN_SIZE);
+            if thin {
+                return Err(trim(tr!("kernel-thread-cutout-thin")));
+            }
+        }
+        Ok(())
     }
 
     /// Fügt gerade Kanten wieder zusammen, die erst das Trennen geteilt hat.
@@ -382,23 +739,24 @@ impl Trimmer<'_> {
         boolean_cancellable(a, b, op, self.tol, self.cancel).map_err(from_boolean)
     }
 
-    /// Gewindekörper mit der ganzen Wand, innen sein Kern: neben dem Gewinde glatt, an beiden Enden
-    /// der Wand übersteht er.
-    fn tool(&self) -> Result<Solid, ThreadFormError> {
+    /// Gewindekörper für den ganzen Bereich, innen sein Kern: neben dem Gewinde glatt, an beiden Enden
+    /// des Bereichs übersteht er. Innen fehlt ihm die Mitte.
+    fn tool(&self, raise: f64) -> Result<Solid, ThreadFormError> {
         let wall = self.wall;
         let over = OVERRUN * self.form.pitch;
-        let (low, high) = (wall.low - over, wall.high + over);
+        let (low, high) = (self.range[0] - over, self.range[1] + over);
         let outer = 2.0 * self.form.root;
-        let mut host = self.cylinder(wall.radius, low, high, 0.0)?;
+        let crest = self.form.crest;
+        let mut host = self.cylinder(crest, low, high, 0.0)?;
         if wall.inward {
             // Hülse, weit genug für die Nut.
             let block = self.cylinder(outer, low, high, 0.0)?;
-            let bore = self.cylinder(wall.radius, low - over, high + over, 0.0)?;
+            let bore = self.cylinder(crest, low - over, high + over, 0.0)?;
             host = self.boolean(&block, &bore, BoolOp::Difference)?;
         }
         let is_wall = |f: &Face| {
             matches!(f.surface, Surface::Cylinder { radius, .. }
-                if (radius - wall.radius).abs() <= self.tol.linear)
+                if (radius - crest).abs() <= self.tol.linear)
         };
         let id = host
             .faces
@@ -423,18 +781,19 @@ impl Trimmer<'_> {
             wall.low + shift,
             self.tol,
         )?;
-        Ok(if wall.inward {
-            core(&threaded, outer, self.tol)
-        } else {
-            threaded
-        })
+        if !wall.inward {
+            return Ok(threaded);
+        }
+        let middle = self.cylinder(self.limit(raise), low - over, high + over, SEAM_ANGLE)?;
+        let core = core(&threaded, outer, self.tol);
+        self.boolean(&core, &middle, BoolOp::Difference)
     }
 
     fn separate(&self, raise: f64) -> Result<Parts, ThreadFormError> {
         let mut marked = self.wall.solid.clone();
         mark(&mut marked, |i, _| Some(provisional(OWN, i)));
         raise_cones(&mut marked);
-        let [z0, z1] = [self.wall.low, self.wall.high];
+        let [z0, z1] = self.range;
         let depth = (self.form.crest - self.form.root).abs();
         let sleeve = self.form.root + SLEEVE * depth;
         // `edit_faces` nimmt nur Körper ohne solche Flächen, auch wenn sie weit weg liegen.
@@ -447,7 +806,7 @@ impl Trimmer<'_> {
             let radius = if self.wall.inward {
                 sleeve
             } else {
-                (1.0 + raise) * self.wall.radius
+                self.limit(raise)
             };
             let region = self.cylinder(radius, z0, z1, SEAM_ANGLE)?;
             let work = self.part(&marked, &region, BoolOp::Intersection)?;
@@ -461,7 +820,7 @@ impl Trimmer<'_> {
         let far = (bounds.max - bounds.min).length() + 1.0;
         let mut columns = Vec::new();
         for (end, a, b) in [(0, z0 - far, z0), (1, z1, z1 + far)] {
-            if !self.is_free(end)? {
+            if !self.is_free(end, raise)? {
                 columns.push(self.cylinder(sleeve, a, b, SEAM_ANGLE)?);
             }
         }
@@ -531,17 +890,39 @@ impl Trimmer<'_> {
             y: frame.y * cos - frame.x * sin,
             ..frame
         };
+        self.extruded(vec![radius], &turned, z1 - z0)
+    }
+
+    /// Rohr um die Achse der Wand zwischen zwei Radien und zwei Höhen.
+    fn tube(&self, [a, b]: [f64; 2], [z0, z1]: [f64; 2]) -> Result<Solid, ThreadFormError> {
+        let frame = raised(&self.wall.frame, z0);
+        self.extruded(vec![a.max(b), a.min(b)], &frame, z1 - z0)
+    }
+
+    /// Prisma über Kreisen um den Ursprung: der erste außen, die übrigen Löcher.
+    fn extruded(
+        &self,
+        radii: Vec<f64>,
+        frame: &Frame,
+        height: f64,
+    ) -> Result<Solid, ThreadFormError> {
+        let mut circles = radii
+            .into_iter()
+            .map(|r| ProfileLoop::circle(DVec2::ZERO, r));
         let profile = Profile {
-            outer: ProfileLoop::circle(DVec2::ZERO, radius),
-            holes: Vec::new(),
+            outer: circles.next().ok_or(ThreadFormError::Wall)?,
+            holes: circles.collect(),
         };
-        let mut cylinder = extrude(&profile, &turned, z1 - z0, self.tol).map_err(trim)?;
-        mark(&mut cylinder, |_, _| Some(provisional(CUT, 0)));
-        Ok(cylinder)
+        let mut solid = extrude(&profile, frame, height, self.tol).map_err(trim)?;
+        mark(&mut solid, |_, _| Some(provisional(CUT, 0)));
+        Ok(solid)
     }
 
     /// Endet die Wand hier, und liegt neben ihr weit genug nichts, wo der Gewindekörper übersteht?
-    fn is_free(&self, end: usize) -> Result<bool, ThreadFormError> {
+    fn is_free(&self, end: usize, raise: f64) -> Result<bool, ThreadFormError> {
+        if self.range[end] != [self.wall.low, self.wall.high][end] {
+            return Ok(false);
+        }
         let pitch = self.form.pitch;
         let (near, far) = (0.02 * pitch, 1.2 * OVERRUN * pitch);
         let span = if end == 0 {
@@ -549,7 +930,7 @@ impl Trimmer<'_> {
         } else {
             [self.wall.high + near, self.wall.high + far]
         };
-        match self.room(span).check() {
+        match self.room(self.limit(raise), span).check() {
             Err(ThreadFormError::Neighbour) => return Ok(false),
             checked => checked?,
         }
@@ -562,56 +943,27 @@ impl Trimmer<'_> {
     }
 
     /// Rückt die Wand vom Material weg.
-    fn raise(&self, work: &Solid, raise: f64) -> Result<Solid, ThreadFormError> {
-        let faces: Vec<Id<Face>> = work
-            .faces
-            .iter()
-            .filter(|(_, f)| self.is_wall(f))
-            .map(|(id, _)| id)
-            .collect();
-        if faces.is_empty() {
-            return Err(ThreadFormError::Wall);
+    fn raise(&self, work: Solid, raise: f64) -> Result<Solid, ThreadFormError> {
+        if raise == 0.0 {
+            return Ok(work);
         }
-        let edit = FaceEdit {
-            faces,
-            change: FaceChange::Offset(raise * self.wall.radius),
-        };
-        let lumps = edit_faces(work, &edit, self.tol, Some(self.cancel)).map_err(from_face_op)?;
-        let surfaces = |s: &Solid| -> HashMap<usize, HashSet<String>> {
-            let mut all: HashMap<usize, HashSet<String>> = HashMap::new();
-            for (_, f) in s.faces.iter().filter(|(_, f)| !self.is_wall(f)) {
-                if let Some(i) = own_index(f) {
-                    all.entry(i).or_default().insert(format!("{:?}", f.surface));
-                }
-            }
-            all
-        };
-        let before = surfaces(work);
-        let mut left: HashSet<usize> = HashSet::new();
-        for (i, now) in lumps.iter().flat_map(surfaces) {
-            // Eine Rundung zur Wand hin wandert mit; danach fehlte sie am Gewinde.
-            if !before.get(&i).is_some_and(|b| now.is_subset(b)) {
-                return Err(trim(tr!("kernel-thread-cutout-rounded")));
-            }
-            left.insert(i);
+        let wall = self.wall;
+        let distance = raise * wall.radius;
+        if SmoothWall::new(wall.solid, wall.pieces[0], self.tol).is_none() {
+            return wall.moved(&work, distance, true, self.tol, Some(self.cancel));
         }
-        // Geteilte ebene Flächen führt `edit_faces` zusammen; ihre Marken gingen verloren.
-        if left.len() < before.len() {
-            return Err(trim(tr!("kernel-thread-cutout-split")));
-        }
-        Ok(gather_lumps(&lumps))
-    }
-
-    /// Stück der Wand, auch weggerückt?
-    fn is_wall(&self, f: &Face) -> bool {
-        own_index(f).is_some_and(|i| self.wall.pieces.iter().any(|p| p.index() == i))
+        // Eine glatte Wand kommt nur mit einer geteilten Stirn hierher, und die verlöre beim
+        // Versetzen ihre Teilung. Ein Rohr darum bringt die Wand genauso weg.
+        let inside = 0.5 * (self.form.root + wall.radius);
+        let sleeve = self.tube([inside, wall.beyond(distance)], self.range)?;
+        self.boolean(&work, &sleeve, BoolOp::Union)
     }
 
     /// Trifft die Nut eine andere Fläche, die ganz um die Achse läuft? Das fiele nach dem Schnitt
     /// auch auf, aber solche Schnitte scheitern oft vorher.
     fn check_room(&self, around: &Surroundings<'_>) -> Result<(), ThreadFormError> {
         let wall = self.wall;
-        let room = self.room(self.span);
+        let room = self.room(self.form.crest, self.span);
         for (id, _) in wall
             .solid
             .faces
@@ -658,12 +1010,12 @@ impl Trimmer<'_> {
         Ok(())
     }
 
-    fn room(&self, span: [f64; 2]) -> Room<'_> {
+    fn room(&self, crest: f64, span: [f64; 2]) -> Room<'_> {
         Room {
             solid: self.wall.solid,
             wall: self.wall.pieces[0],
             frame: &self.wall.frame,
-            crest: self.form.crest,
+            crest,
             root: self.form.root,
             span,
             end_planes: Vec::new(),
@@ -672,24 +1024,50 @@ impl Trimmer<'_> {
         }
     }
 
-    fn restore_tags(&self, result: &mut Solid) -> Result<(), ThreadFormError> {
+    /// Merkt sich an Spitze und glattem Rest, zu welchem Stück der Wand sie gehören.
+    fn mark_crest(&self, cut: &mut Solid) -> Result<(), ThreadFormError> {
         let wall = self.wall;
-        let crest = wall.solid.faces[wall.pieces[0]].tag.clone();
-        for id in result.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
-            let face = &mut result.faces[id];
-            if let Some(i) = own_index(face) {
-                // Von der weggerückten Wand darf nichts übrig sein.
-                if self.is_wall(face) {
-                    return Err(trim(tr!("kernel-thread-cutout-leftover")));
-                }
-                face.tag = wall.solid.faces[Id::from_index(i)].tag.clone();
+        let pieces: Vec<LazyFace> = wall
+            .pieces
+            .iter()
+            .map(|p| LazyFace::new(wall.solid, *p))
+            .collect();
+        for id in cut.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
+            let face = &cut.faces[id];
+            // Von der weggerückten Wand darf nichts übrig sein.
+            if wall.is_wall(face) {
+                return Err(trim(tr!("kernel-thread-cutout-leftover")));
+            }
+            if !face.tag.as_ref().is_some_and(|t| t.role == CREST_ROLE) {
                 continue;
             }
+            let rim: Vec<DVec3> = face
+                .outer
+                .half_edges
+                .iter()
+                .flat_map(|he| points(&cut.edges[he.edge], 4))
+                .map(|p| wall.on_wall(p))
+                .collect();
+            let hits = |i: &usize| {
+                rim.iter()
+                    .filter(|p| pieces[*i].covers(**p, self.tol))
+                    .count()
+            };
+            // Bei Gleichstand das erste Stück.
+            let best = (0..pieces.len()).rev().max_by_key(hits).unwrap_or(0);
+            cut.faces[id].tag = Some(provisional(CREST, wall.pieces[best].index()));
+        }
+        Ok(())
+    }
+
+    fn restore_tags(&self, result: &mut Solid) -> Result<(), ThreadFormError> {
+        for id in result.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
+            let face = &mut result.faces[id];
             let plane = matches!(face.surface, Surface::Plane { .. });
-            match face.tag.as_ref() {
-                Some(t) if t.origin == CUT && plane => face.tag = tag(END_ROLE),
-                Some(t) if t.role == CREST_ROLE => face.tag = crest.clone(),
-                Some(t) if t.origin != CUT => {}
+            match (source(face), face.tag.as_ref()) {
+                (Some(i), _) => face.tag = self.wall.solid.faces[i].tag.clone(),
+                (None, Some(t)) if t.origin == CUT && plane => face.tag = tag(END_ROLE),
+                (None, Some(t)) if t.origin != CUT => {}
                 _ => return Err(trim(tr!("kernel-thread-cutout-leftover"))),
             }
         }
@@ -766,11 +1144,18 @@ fn raise_cones(solid: &mut Solid) {
 
 /// Fügt Flächen wieder zusammen, die erst das Trennen und Vereinigen geteilt hat.
 fn rejoined(solid: Solid, tol: &Tolerance) -> Solid {
-    let same = |a: Id<Face>, b: Id<Face>| {
-        let (a, b) = (&solid.faces[a], &solid.faces[b]);
-        own_index(a).is_some() && a.tag == b.tag
-    };
-    merge_same_faces_where(&solid, tol, None, &same).unwrap_or(solid)
+    rejoin(solid, tol, &|a, b| {
+        // Die Abschnitte der Spitze bleiben eigene Flächen, wie am glatten Gewinde.
+        let own = own_index(a).is_some() || own_index(b).is_some();
+        own && source(a).is_some() && source(a) == source(b)
+    })
+}
+
+/// Fläche des Körpers, zu der diese am Ende gehört.
+fn source(face: &Face) -> Option<Id<Face>> {
+    let tag = face.tag.as_ref();
+    let tag = tag.filter(|t| t.origin == OWN || t.origin == CREST)?;
+    tag.role.parse().ok().map(Id::from_index)
 }
 
 fn origin(solid: &Solid, face: Id<Face>) -> Option<u64> {

@@ -5254,10 +5254,21 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   Stellen je Freiformkante. Eine Länge genau am Austritt kann knapp abgelehnt werden.
 - **Sehr viele Gewindelinien:** Eine Linie hat höchstens 20 000 Schritte, alle zusammen 100 000.
   Darüber wird sie gröber und zeigt weniger Gänge als das Gewinde hat. Maße und Körper bleiben gleich.
-- **Modelliertes Gewinde an einer Wand mit Aussparung:** Ist die Kante zwischen Querloch oder Nut und der Wand
-  abgerundet, oder ist eine ebene Fläche an der Wand geteilt, kommt ein Fehler mit Grund. Beides geht nach dem
-  Gewinde. Der Kernel rückt die Wand vor dem Schnitt weg; Rundungen wanderten mit, geteilte Flächen
-  verlören ihre Teilung. In Fusion nicht gemessen.
+- **Modelliertes Gewinde an einer Wand mit Aussparung:** Eine gerundete Kante zwischen
+  Querloch oder Nut und der Wand und eine geteilte ebene Fläche an der Wand gehen nur, wenn die Wand mindestens
+  0,1 % des Radius über der Spitze steht und an ebenen Stirnen endet. Sonst kommt ein Fehler mit Grund; beides geht
+  dann nach dem Gewinde. Der Kernel rückt die Wand sonst vor dem Schnitt weg; Rundungen wanderten mit, geteilte
+  Flächen verlören ihre Teilung. In Fusion geht die gerundete Kante (an einer Nut gemessen).
+- **Modelliertes Gewinde, Material vor der Wand (Abweichung von Fusion):** Steht im Bereich des Gewindes Material
+  von der Wand vor (D-Loch, Feder, Nase), kommt ein Fehler mit Grund. Fusion schneidet dahinter eine von außen
+  unsichtbare Nut. Grund: Eine Schraube passt dort nicht hinein, und den Hohlraum sähe niemand. Neben dem Gewinde
+  bleibt das Material stehen, ebenso ein Zapfen oder Stift ohne Berührung. Steht er näher als etwa 3 % des Radius
+  vor der Wand, kommt ein Fehler, weil der Schnitt so viel Platz braucht. Dasselbe gilt oft, wenn eine Nase
+  direkt am Ende des Gewindes beginnt; etwa 0,1 mm Abstand genügen.
+- **Modelliertes Gewinde an mehreren Stücken derselben Wand (Abweichung von Fusion):** Alle Stücke auf demselben
+  Zylinder, die nebeneinander liegen, bekommen das Gewinde, auch wenn nur eines gewählt ist (zwei Arme mit
+  Schlitz). Fusion schneidet nur das gewählte und lässt unter den anderen Hohlräume. Grund: Diese Hohlräume will
+  niemand, und eine Mutter passt nur, wenn beide Arme das Gewinde tragen.
 - **Rechenzeit:** 100 Bohrungen M6 in einer Platte 300×300×10 brauchen im Release unter Windows 4,2 bis
   4,4 s (Zeittest `hundred_threaded_holes_timing`, Grenzwert 8,9 s). Fast alles davon ist das Bohren, die
   Gewindelinien brauchen unter 1 ms. Die Vorschau braucht nach jeder Änderung genauso lange (bei

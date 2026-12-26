@@ -49,16 +49,6 @@ pub fn merge_same_faces(solid: &Solid, tol: &Tolerance) -> Option<Solid> {
 /// unberührt. Die zusammengeführte Fläche trägt die Marke ihrer ersten Fläche, die nicht vom
 /// Werkzeug stammt – Bezüge auf den Zielkörper bleiben so auflösbar.
 pub fn merge_same_faces_at(solid: &Solid, tol: &Tolerance, tool: Option<u64>) -> Option<Solid> {
-    merge_same_faces_where(solid, tol, tool, &|_, _| true)
-}
-
-/// Wie [`merge_same_faces_at`], aber nur über Kanten, für deren beide Flächen `may_merge` zustimmt.
-pub(crate) fn merge_same_faces_where(
-    solid: &Solid,
-    tol: &Tolerance,
-    tool: Option<u64>,
-    may_merge: &dyn Fn(Id<Face>, Id<Face>) -> bool,
-) -> Option<Solid> {
     let from_tool = |f: Id<Face>| {
         tool.is_some_and(|o| solid.faces[f].tag.as_ref().is_some_and(|t| t.origin == o))
     };
@@ -80,7 +70,7 @@ pub(crate) fn merge_same_faces_where(
         if ha.forward == hb.forward {
             continue;
         }
-        if tool.is_some() && from_tool(fa) == from_tool(fb) || !may_merge(fa, fb) {
+        if tool.is_some() && from_tool(fa) == from_tool(fb) {
             continue;
         }
         let Some(c) = same_carrier(&solid.faces[fa], &solid.faces[fb], tol) else {
@@ -578,7 +568,7 @@ fn conic(c: &Curve) -> Option<(Frame, f64, f64)> {
 /// Treffen sich an der Ecke `v` genau zwei Bögen desselben Kreises oder derselben Ellipse,
 /// die in jeder Schleife unmittelbar aufeinander folgen, werden sie ein Bogen (ein ganzer Kreis
 /// oder eine ganze Ellipse, wenn sie den Umlauf schließen). Sonst bleibt alles, wie es ist.
-fn merge_cocircular_at(solid: &mut Solid, v: Id<Vertex>, tol: &Tolerance) {
+pub(crate) fn merge_cocircular_at(solid: &mut Solid, v: Id<Vertex>, tol: &Tolerance) {
     let mut at_v: Vec<Id<Edge>> = solid
         .faces
         .iter()

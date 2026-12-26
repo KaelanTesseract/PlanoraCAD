@@ -7,6 +7,7 @@ mod shell_common;
 mod thread_common;
 
 use face_common::{blend, circle_at, cylinder_r, faces_where};
+use planora_i18n::tr;
 use planora_kernel::boolean::{cancel_at_check_for_tests, checks_for_tests};
 use planora_kernel::face_ops::{Cutter, FaceCutter, split_faces};
 use planora_kernel::thread_form::{ThreadCut, ThreadForm, ThreadFormError, insert_thread};
@@ -457,6 +458,398 @@ fn tags_are_kept() {
     }
 }
 
+// --- Material vor der Wand ---
+
+fn block(lo: [f64; 3], hi: [f64; 3]) -> Solid {
+    slot(lo, hi, 0.0).tool
+}
+
+/// Block 30 × 30 × 12 mit Loch für M10, dazu Material aus `extra`.
+fn block_with(extra: &Solid) -> Solid {
+    let hole = cylinder(M10_INNER[0], -1.0, 14.0);
+    let s = minus(&block([-15.0, -15.0, 0.0], [15.0, 15.0, 12.0]), &hole);
+    union(&s, extra)
+}
+
+/// Sackloch 12 tief mit einer Nut an der Wand.
+fn grooved_blind_hole() -> (Solid, [Cutout; 1]) {
+    let hole = cylinder(M10_INNER[0], 0.0, 13.0);
+    let s = minus(&block([-15.0, -15.0, -5.0], [15.0, 15.0, 12.0]), &hole);
+    (s, [slot([3.0, -0.5, 0.0], [6.0, 0.5, 13.0], 0.0)])
+}
+
+/// Unterschied der Volumen innerhalb von `tool`.
+fn changed_near(a: &Solid, b: &Solid, tool: &Solid) -> f64 {
+    let part = |s: &Solid| volume(&k().boolean(s, tool, BoolOp::Intersection).unwrap());
+    (part(a) - part(b)).abs()
+}
+
+#[test]
+fn pins_in_the_hole_stay() {
+    let f = form(M10_INNER);
+    let (s, cutouts) = grooved_blind_hole();
+    let grooved = with(&s, &cutouts);
+    let want = volume(&grooved) - removed(&f, 0.0, [0.0, 12.0], &cutouts);
+    let pin = cylinder(1.5, 0.0, 12.0);
+    let t = threaded(&union(&grooved, &pin), f, [0.0, 12.0]);
+    assert_volume(&t, want + 12.0 * disc(1.5), 2e-5);
+    assert_volume(&t, 14566.1741, 5e-4);
+    // Ein loser Stift, auch wenn er aus dem Loch ragt oder dicht an der Wand steht.
+    for (r, z, h) in [(1.5, 2.0, 6.0), (1.5, 3.0, 20.0), (4.0, 2.0, 6.0)] {
+        // Der dicke Stift stieße in der Nut an nichts.
+        let t = threaded(&union(&grooved, &cylinder(r, z, h)), f, [0.0, 12.0]);
+        assert_volume(&t, want + h * disc(r), 2e-5);
+        let pin = cylinder(r + 0.05, z - 0.5, h + 1.0);
+        assert!(changed_near(&t, &union(&grooved, &cylinder(r, z, h)), &pin) < 1e-6);
+    }
+    // Ein Pilzkopf dicht über dem Loch.
+    let head = turned(&[
+        (0.0, 6.0),
+        (1.5, 6.0),
+        (1.5, 12.2),
+        (4.5, 12.2),
+        (4.5, 14.0),
+        (0.0, 14.0),
+    ]);
+    let t = threaded(&union(&grooved, &head), f, [0.0, 12.0]);
+    assert_volume(&t, want + volume(&head), 2e-5);
+}
+
+/// Körper mit Material, das von der Wand vorsteht.
+fn protrusions() -> Vec<(&'static str, Solid, ThreadForm, f64)> {
+    let inner = |lo: [f64; 3], hi| (block_with(&block(lo, hi)), form(M10_INNER), 12.0);
+    let outer = |x: f64| {
+        let nose = block([4.0, -0.5, 4.0], [x, 0.5, 7.0]);
+        (union(&cylinder(5.0, 0.0, 10.0), &nose), form(M10), 10.0)
+    };
+    [
+        ("D-Loch", inner([3.0, -4.0, 0.0], [6.0, 4.0, 12.0])),
+        ("Feder", inner([3.0, -0.5, 0.0], [6.0, 0.5, 12.0])),
+        ("Nase innen", inner([3.0, -0.5, 4.0], [6.0, 0.5, 7.0])),
+        ("Nase außen", outer(6.0)),
+        ("flache Nase außen", outer(5.1)),
+        ("sehr flache Nase außen", outer(5.001)),
+    ]
+    .into_iter()
+    .map(|(what, (s, f, length))| (what, s, f, length))
+    .collect()
+}
+
+#[test]
+fn protruding_material_is_refused() {
+    // Aus Fusion; die letzte Nase ist nicht gemessen.
+    let volumes = [10178.1707, 10129.9261, 10118.6473, 788.4232, 785.7232];
+    for (i, (what, s, f, length)) in protrusions().into_iter().enumerate() {
+        if let Some(before) = volumes.get(i) {
+            assert_volume(&s, *before, 1e-5);
+        }
+        let wall = wall_nearest(&s, &f);
+        let got = insert_at(&s, wall, f, [0.0, length]).map(|t| volume(&t));
+        assert_eq!(got, Err(ThreadFormError::Protrusion), "{what}");
+    }
+}
+
+/// Zylinderfläche um die Achse, deren Radius der Spitze am nächsten liegt.
+fn wall_nearest(s: &Solid, f: &ThreadForm) -> Id<Face> {
+    let off = |face: &Face| match face.surface {
+        Surface::Cylinder { radius, frame } if frame.z.z.abs() > 0.999 => (radius - f.crest).abs(),
+        _ => f64::INFINITY,
+    };
+    s.faces
+        .iter()
+        .min_by(|a, b| off(a.1).total_cmp(&off(b.1)))
+        .unwrap()
+        .0
+}
+
+/// Dieselben Nasen neben dem Gewinde: Es gelingt, die Nase bleibt.
+#[test]
+fn material_beside_the_thread_stays() {
+    for (what, s, f, _) in protrusions().into_iter().skip(2) {
+        let inner = f.crest < f.root;
+        let whole = if inner { 12.0 } else { 10.0 };
+        for span in [[0.0, 3.5], [7.8, whole]] {
+            let wall = wall_nearest(&s, &f);
+            let t = insert_at(&s, wall, f, span).unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert_sound(&t, what);
+            // Außen kommt der Schaft überall auf Maß, unter der Nase nicht.
+            let shaft = if inner {
+                0.0
+            } else {
+                let half =
+                    |r: f64| 0.5_f64.mul_add((r * r - 0.25).sqrt(), r * r * (0.5 / r).asin());
+                let under = half(5.0) - half(f.crest);
+                whole * (disc(5.0) - disc(f.crest)) - 3.0 * under
+            };
+            let want = volume(&s) - shaft - removed(&f, 0.0, span, &[]);
+            assert_volume(&t, want, 2e-5);
+            let around = if inner {
+                block([2.0, -0.6, 3.9], [4.26, 0.6, 7.1])
+            } else {
+                block([5.0, -0.6, 3.9], [7.0, 0.6, 7.1])
+            };
+            assert!(changed_near(&t, &s, &around) < 1e-3, "{what} {span:?}");
+        }
+    }
+}
+
+/// Dasselbe, wenn zugleich eine Aussparung durch Gewinde und glatten Rest läuft.
+#[test]
+fn material_beside_the_thread_stays_next_to_a_cutout() {
+    let f = form(M10);
+    let s = with(
+        &cylinder(f.crest, 0.0, 12.0),
+        &[slot([3.5, -20.0, -1.0], [20.0, 20.0, 13.0], 0.0)],
+    );
+    for (nose, span) in [([7.6, 10.0], [0.0, 7.5]), ([2.0, 4.4], [4.5, 12.0])] {
+        let nose = block([-6.0, -0.5, nose[0]], [-4.0, 0.5, nose[1]]);
+        let with_nose = union(&s, &nose);
+        let wall = |s: &Solid| cylinder_r(s, f.crest)[0];
+        let t = insert_at(&with_nose, wall(&with_nose), f, span).unwrap();
+        assert_sound(&t, "Nase und Abflachung");
+        let plain = insert_at(&s, wall(&s), f, span).unwrap();
+        let want = volume(&plain) + volume(&with_nose) - volume(&s);
+        assert_volume(&t, want, 1e-5);
+    }
+    // Schließt die Nase genau an, kommt ein verständlicher Grund.
+    let s = union(&s, &block([-6.0, -0.5, 7.5], [-4.0, 0.5, 10.0]));
+    let t = insert_at(&s, cylinder_r(&s, f.crest)[0], f, [0.0, 7.5]);
+    assert_eq!(reason(t), tr!("kernel-thread-cutout-next"));
+}
+
+// --- Werte aus Fusion ---
+
+/// Bolzen Ø 10, 10 lang, mit einer 2 breiten Nut; `edges` bearbeitet ihre Längskanten.
+fn grooved_bolt(edges: impl Fn(Solid) -> Solid) -> Solid {
+    edges(with(
+        &cylinder(5.0, 0.0, 10.0),
+        &[slot([3.0, -1.0, -1.0], [6.0, 1.0, 11.0], 0.0)],
+    ))
+}
+
+#[test]
+fn groove_with_sharp_rounded_or_chamfered_edges() {
+    let f = form(M10);
+    let long = |p: DVec3| (p.truncate().length() - 5.0).abs() < 1e-9 && p.z > 0.1 && p.z < 9.9;
+    let thread = |s: &Solid, before: f64, after: f64| {
+        assert_volume(s, before, 1e-5);
+        let t = insert_at(s, cylinder_r(s, 5.0)[0], f, [0.0, 10.0]).unwrap();
+        assert_sound(&t, "Nut");
+        assert_volume(&t, after, 5e-4);
+        assert!(cylinder_r(&t, 5.0).is_empty());
+        volume(&t)
+    };
+    let sharp = thread(&grooved_bolt(|s| s), 746.0689, 604.0533);
+    let round = |s: Solid| blend(&s, 0.3, false, long);
+    let round = thread(&grooved_bolt(round), 745.3852, 603.8941);
+    let chamfer = |s: Solid| blend(&s, 0.3, true, long);
+    let chamfer = thread(&grooved_bolt(chamfer), 745.1839, 603.8426);
+    // Der Schnitt kürzt die Kante um den Überstand (0,075). Fusion kommt auf 0,159 und 0,211, schiebt
+    // sie also wohl mit der Wand mit. Die Sollwerte hier sind für den Schnitt von Hand gerechnet.
+    assert!((sharp - round - 0.0643).abs() < 0.01, "{}", sharp - round);
+    assert!(
+        (sharp - chamfer - 0.0993).abs() < 0.01,
+        "{}",
+        sharp - chamfer
+    );
+}
+
+/// Je größer das Gewinde, desto kleiner der Anteil des Überstands am Radius.
+#[test]
+fn rounded_groove_with_a_small_surplus() {
+    for (what, r, crest, depth, pitch) in [
+        ("M20x1", 10.0, 9.942, 0.57, 1.0),
+        ("M30x3,5", 15.0, 14.867, 1.99, 3.5),
+        ("M64x6", 32.0, 31.81, 3.41, 6.0),
+    ] {
+        let f = form([crest, crest - depth, crest - 0.5 * depth, pitch]);
+        let h = 3.3 * pitch;
+        let cut = [slot(
+            [0.6 * r, -0.2 * r, -1.0],
+            [1.2 * r, 0.2 * r, h + 1.0],
+            0.0,
+        )];
+        let long =
+            |p: DVec3| (p.truncate().length() - r).abs() < 1e-9 && p.z > 0.01 * h && p.z < 0.99 * h;
+        let sharp = with(&cylinder(r, 0.0, h), &cut);
+        let on_size = with(&cylinder(crest, 0.0, h), &cut);
+        let want =
+            volume(&insert_at(&on_size, cylinder_r(&on_size, crest)[0], f, [0.0, h]).unwrap());
+        for chamfer in [false, true] {
+            let s = blend(&sharp, 0.06 * r, chamfer, long);
+            let t = insert_at(&s, cylinder_r(&s, r)[0], f, [0.0, h])
+                .unwrap_or_else(|e| panic!("{what} Fase {chamfer}: {e:?}"));
+            assert_sound(&t, what);
+            assert!(cylinder_r(&t, r).is_empty());
+            // Die Kante nimmt höchstens das weg, was sie am glatten Bolzen wegnimmt.
+            let (edge, lost) = (volume(&sharp) - volume(&s), want - volume(&t));
+            assert!(
+                lost > 0.0 && lost < edge,
+                "{what} Fase {chamfer}: {lost} von {edge}"
+            );
+        }
+    }
+}
+
+/// Zwei Arme: Alle Stücke der Wand bekommen das Gewinde, wie in Fusion mit beiden gewählt.
+#[test]
+fn two_arms() {
+    let f = form(M10);
+    let plate = block([-15.0, -15.0, -5.0], [15.0, 15.0, 0.0]);
+    let s = union(&plate, &cylinder(5.0, 0.0, 10.0));
+    let s = minus(&s, &block([-1.0, -9.0, 0.0], [1.0, 9.0, 11.0]));
+    assert_volume(&s, 5086.7396, 1e-6);
+    let arms = cylinder_r(&s, 5.0);
+    assert_eq!(arms.len(), 2);
+    for arm in arms {
+        let t = insert_at(&s, arm, f, [0.0, 10.0]).unwrap();
+        assert_sound(&t, "zwei Arme");
+        assert_volume(&t, 4954.9999, 5e-5);
+    }
+}
+
+/// Die Stirn ist geteilt; beide Hälften bleiben.
+#[test]
+fn split_end_keeps_its_halves() {
+    let f = form(M10);
+    let through_axis = Frame {
+        origin: DVec3::ZERO,
+        x: DVec3::Z,
+        y: DVec3::X,
+        z: DVec3::Y,
+    };
+    let split = |s: &Solid, z: f64| {
+        let cutter = FaceCutter::Surface {
+            cutter: Cutter::Plane(through_axis),
+            extend: false,
+        };
+        let top = faces_where(s, |p, n| n.z > 0.9 && (p.z - z).abs() < 1e-9);
+        split_faces(s, &top, &[cutter], &Tolerance::default(), None)
+            .unwrap()
+            .solid
+    };
+    let halves = |t: &Solid, z: f64| faces_where(t, |p, n| n.z > 0.9 && (p.z - z).abs() < 1e-9);
+    // Auf Maß und mit Überstand, wie in Fusion.
+    for r in [5.0, f.crest] {
+        let s = split(&cylinder(r, 0.0, 10.0), 10.0);
+        let t = insert_at(&s, cylinder_r(&s, r)[0], f, [0.0, 10.0]).unwrap();
+        assert_sound(&t, "geteilte Stirn");
+        assert_volume(&t, 632.4155, 5e-4);
+        assert_volume(&t, 10.0 * area(&f), 2e-5);
+        assert_eq!(halves(&t, 10.0).len(), 2);
+    }
+    // Mit Nut geht es, solange die Wand über der Spitze steht.
+    let s = split(&grooved_bolt(|s| s), 10.0);
+    assert_eq!(halves(&s, 10.0).len(), 2);
+    let t = insert_at(&s, cylinder_r(&s, 5.0)[0], f, [0.0, 10.0]).unwrap();
+    assert_sound(&t, "geteilte Stirn mit Nut");
+    assert_volume(&t, 604.0533, 5e-4);
+    assert_eq!(halves(&t, 10.0).len(), 2);
+    let inner = form(M10_INNER);
+    let s = split(&plate(12.0), 12.0);
+    let t = threaded(&s, inner, [0.0, 12.0]);
+    assert_volume(
+        &t,
+        volume(&s) - removed(&inner, 0.0, [0.0, 12.0], &[]),
+        2e-5,
+    );
+    assert_eq!(halves(&t, 12.0).len(), 2);
+}
+
+/// Eine glatte Wand mit Überstand kommt auf Maß, ihre Fase wandert mit.
+#[test]
+fn oversized_wall_is_cut_to_size() {
+    let f = form(M10);
+    let s = turned(&[(0.0, 0.0), (5.0, 0.0), (5.0, 9.0), (4.0, 10.0), (0.0, 10.0)]);
+    let t = insert_at(&s, cylinder_r(&s, 5.0)[0], f, [0.0, 9.0]).unwrap();
+    assert_sound(&t, "Überstand");
+    assert!(cylinder_r(&t, 5.0).is_empty());
+    // Auf Maß geht dieselbe Fase auch mit Nut.
+    let sized = turned(&[
+        (0.0, 0.0),
+        (4.925, 0.0),
+        (4.925, 9.0),
+        (3.925, 10.0),
+        (0.0, 10.0),
+    ]);
+    let cutouts = [slot([3.5, -1.0, -1.0], [9.0, 1.0, 11.0], 0.0)];
+    check(&sized, &cutouts, f, 0.0, [0.0, 9.0]);
+    // Mehr als die Gewindetiefe ist kein Überstand mehr.
+    let thick = cylinder(6.0, 0.0, 10.0);
+    let got = insert_at(&thick, cylinder_r(&thick, 6.0)[0], f, [0.0, 10.0]);
+    assert_eq!(got.map(|t| volume(&t)), Err(ThreadFormError::Wall));
+}
+
+// --- Flächen bleiben ganz ---
+
+/// Jede Fläche mit eigener Marke; das Ergebnis der Prüfung: Außer der Wand gibt es jede genau
+/// einmal.
+fn assert_faces_stay_whole(s: &Solid, f: ThreadForm, span: [f64; 2], what: &str) {
+    let mut s = s.clone();
+    for id in s.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
+        s.faces[id].tag = Some(FaceTag {
+            origin: 7,
+            role: format!("f{}", id.index()),
+        });
+    }
+    let pieces = walls(&s, &f);
+    let t = threaded(&s, f, span);
+    for (id, _) in s.faces.iter() {
+        let count = faces_with_role(&t, &format!("f{}", id.index())).len();
+        if pieces.contains(&id) {
+            assert!(count > 0, "{what}: Wandstück {id:?} hat keine Spitze");
+        } else {
+            assert_eq!(count, 1, "{what}: Fläche {id:?}");
+        }
+    }
+}
+
+/// Das Querloch läuft über das Ende der Wand hinaus.
+#[test]
+fn cross_hole_over_the_end_of_the_wall_stays_whole() {
+    let hole = |z: f64, tilt: f64| [cross_hole(1.2, z, 0.3, tilt, 0.2)];
+    let head = union(&cylinder(8.0, -5.0, 5.0), &bolt(12.0));
+    let chamfer = turned(&[
+        (0.0, 0.0),
+        (4.925, 0.0),
+        (4.925, 12.0),
+        (3.5, 13.425),
+        (0.0, 13.425),
+    ]);
+    let cone = turned(&[(0.0, 2.0), (4.263, 4.5), (4.263, 21.0), (0.0, 21.0)]);
+    let blind = minus(
+        &extrude_at(rect(-10.0, -10.0, 10.0, 10.0), 0.0, 16.5),
+        &cone,
+    );
+    let sunk = turned(&[(0.0, 12.0), (4.263, 12.0), (7.263, 15.0), (0.0, 15.0)]);
+    let sunk = minus(&plate(14.0), &sunk);
+    let (outer, inner) = (form(M10), form(M10_INNER));
+    for tilt in [0.0, 0.25] {
+        for (what, s, f, z) in [
+            ("Kopf", &head, outer, 0.3),
+            ("Fase", &chamfer, outer, 11.7),
+            ("Kegelgrund", &blind, inner, 4.6),
+            ("Senkung", &sunk, inner, 11.8),
+        ] {
+            let what = format!("{what}, Neigung {tilt}");
+            assert_faces_stay_whole(&with(s, &hole(z, tilt)), f, [0.0, 12.0], &what);
+        }
+    }
+}
+
+/// Jedes Stück der Wand behält seine eigene Marke.
+#[test]
+fn each_piece_of_the_wall_keeps_its_tag() {
+    let cutouts = [
+        slot([3.5, -1.0, -1.0], [9.0, 1.0, 11.0], 0.2),
+        slot([3.5, -1.0, -1.0], [9.0, 1.0, 11.0], 2.7),
+    ];
+    let s = with(&bolt(10.0), &cutouts);
+    for span in [[0.0, 10.0], [0.0, 6.0]] {
+        assert_faces_stay_whole(&s, form(M10), span, "zwei Stücke");
+    }
+}
+
 // --- Fehler ---
 
 #[test]
@@ -495,7 +888,7 @@ fn no_room_next_to_the_cutout() {
     threaded(&undercut(3.5), f, [0.0, 10.0]);
 }
 
-/// Eine Rundung zwischen Nut und Wand müsste das Gewinde anschneiden.
+/// Ohne Überstand wanderte eine Rundung zwischen Nut und Wand mit.
 #[test]
 fn unsolvable_cutout_names_the_reason() {
     let f = form(M10);
@@ -551,6 +944,50 @@ fn split_faces_are_not_merged() {
     let top = halves(&s, DVec3::Z);
     let got = insert_at(&top, walls(&top, &f)[0], f, [0.0, 10.0]);
     assert!(matches!(got, Err(ThreadFormError::Trim(reason)) if !reason.is_empty()));
+}
+
+fn reason(got: Result<Solid, ThreadFormError>) -> String {
+    match got {
+        Err(ThreadFormError::Trim(reason)) => reason,
+        Err(e) => panic!("anderer Fehler: {e:?}"),
+        Ok(t) => panic!("gelungen, Volumen {}", volume(&t)),
+    }
+}
+
+/// Der Grund nennt, was wirklich stört.
+#[test]
+fn reasons_are_told_apart() {
+    let f = form(M10_INNER);
+    let insert = |s: &Solid| insert_at(s, walls(s, &f)[0], f, [0.0, 10.0]);
+    // Zwei Hälften einer Stirn, dazu ein Querloch: geteilt, nicht abgerundet.
+    let s = with(&plate(10.0), &[cross_hole(1.0, 5.0, 0.3, 0.0, 0.0)]);
+    let cutter = FaceCutter::Surface {
+        cutter: Cutter::Plane(Frame {
+            origin: DVec3::ZERO,
+            x: DVec3::Z,
+            y: DVec3::X,
+            z: DVec3::Y,
+        }),
+        extend: false,
+    };
+    let top = faces_where(&s, |_, n| n.z > 0.9);
+    let split = split_faces(&s, &top, &[cutter], &Tolerance::default(), None)
+        .unwrap()
+        .solid;
+    assert_eq!(reason(insert(&split)), tr!("kernel-thread-cutout-split"));
+    // Ein Querloch, das am Ende nur 0,005 mm stehen lässt.
+    let s = with(&plate(10.0), &[cross_hole(1.0, 8.995, 0.3, 0.0, 0.0)]);
+    assert_eq!(reason(insert(&s)), tr!("kernel-thread-cutout-thin"));
+    // Mit etwas mehr Abstand geht es.
+    let s = with(&plate(10.0), &[cross_hole(1.0, 8.95, 0.3, 0.0, 0.0)]);
+    assert_sound(&insert(&s).unwrap(), "dünner Steg");
+    // Ein Stift dicht an der Wand.
+    let pin = circle_at(3.2, 0.0, 1.05, 2.0, 4.0);
+    let s = union(
+        &with(&plate(10.0), &[cross_hole(1.0, 5.0, 1.5, 0.0, 0.0)]),
+        &pin,
+    );
+    assert_eq!(reason(insert(&s)), tr!("kernel-thread-cutout-close"));
 }
 
 #[test]

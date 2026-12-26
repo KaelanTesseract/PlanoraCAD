@@ -4,6 +4,7 @@
 mod build;
 mod insert;
 mod profile;
+mod rejoin;
 mod room;
 mod trimmed;
 
@@ -30,6 +31,9 @@ pub enum ThreadFormError {
     Wall,
     /// Eine andere Fläche lässt neben oder am Ende des Gewindes keinen Platz.
     Neighbour,
+    /// Vor der Wand steht im Bereich des Gewindes Material vor, etwa eine Nase oder eine
+    /// Abflachung im Loch.
+    Protrusion,
     /// Das Gewinde lässt sich nicht auf die Wand zuschneiden (mit Grund).
     Trim(String),
     /// Abbruch durch den Aufrufer.
@@ -46,6 +50,7 @@ impl fmt::Display for ThreadFormError {
             ThreadFormError::TooShort => tr!("kernel-thread-too-short"),
             ThreadFormError::Wall => tr!("kernel-thread-wall"),
             ThreadFormError::Neighbour => tr!("kernel-thread-neighbour"),
+            ThreadFormError::Protrusion => tr!("kernel-thread-protrusion"),
             ThreadFormError::Trim(reason) => {
                 tr!("kernel-thread-trim", reason = reason.as_str())
             }

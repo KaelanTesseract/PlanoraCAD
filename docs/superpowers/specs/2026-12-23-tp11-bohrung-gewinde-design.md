@@ -307,9 +307,31 @@ sind heute 15 Millionen; eine Längsnut braucht mehr als das Doppelte davon. Das
 **Abweichungen von Fusion:** Eine Flanke besteht aus zwei Flächen je Gang statt aus einer; die Nähte werden
 nicht gezeichnet. Höchstens 200 Gänge je Wand, darüber ein Fehler mit Grund. Der Startwinkel des Gangs kann
 abweichen. Kegelige Gewinde gibt es nicht modelliert, wie in Fusion.
-An Wänden mit Querloch oder Nut gibt es zwei Fehler mit Grund, weil der Kernel die Wand für den Schnitt
-wegrücken muss: Die Kante zwischen Aussparung und Wand ist abgerundet, oder eine ebene Fläche an der Wand ist
-geteilt. Was Fusion dort macht, ist nicht gemessen.
+An Wänden mit Querloch oder Nut rückt der Kernel die Wand für den Schnitt weg. Eine zur Wand hin gerundete Kante
+und eine geteilte ebene Fläche an der Wand gehen deshalb nur, wenn die Wand mindestens 0,1 % des Radius über der
+Spitze steht und an ebenen Stirnen endet; sonst kommt ein Fehler mit Grund. Der Bolzen Ø 10 mit M10 erfüllt das.
+An einer glatten Wand geht eine geteilte Stirn immer.
+
+**Zweite Messung in Fusion (26.12.2026, M10x1,5, volle Länge):** Fusion bringt die gewählte Fläche auf Maß und
+zieht dann nur den Ring zwischen Spitze und Grund vom ganzen Körper ab.
+
+| Fall (Bolzen Ø 10 × 10; Block 30 × 30 × 12, Loch Ø 8,526) | Volumen mm³ | Bei uns |
+|---|---|---|
+| Sackloch 12 tief (Block 17 hoch) mit Zapfen Ø 3 und Nut | 14566,174 | gleich, Zapfen bleibt |
+| Platte mit zwei Armen, beide gewählt | 4955,000 | gleich, aber immer beide |
+| Bolzen mit Nut 2 breit, Kanten scharf | 604,053 | gleich |
+| dasselbe, Kanten Rundung 0,3 / Fase 0,3 | 603,894 / 603,843 | 603,993 / 603,961 |
+| Stirn durch eine Ebene geteilt | 632,416 | geht, beide Hälften bleiben |
+| D-Loch, Feder, Nase im Loch | 10061,385 / 10013,140 / 10001,861 | Fehler mit Grund |
+| Nase außen, 1 mm oder 0,1 mm hoch | 635,760 / 633,060 | Fehler mit Grund |
+
+- **Material vor der Wand:** Fusion schneidet dahinter eine von außen unsichtbare Nut. Ein Gegenstück ließe sich
+  dort nicht einschrauben. Bei uns ist das im Bereich des Gewindes ein Fehler mit Grund. Neben dem Gewinde bleibt
+  das Material unverändert, ebenso ein Zapfen oder Stift, der die Wand nicht berührt.
+- **Mehrere Stücke derselben Wand:** Fusion schneidet nur das gewählte Stück, unter den anderen entstehen
+  Hohlräume. Bei uns bekommen alle Stücke das Gewinde.
+- **Rundung und Fase:** Der Unterschied von 0,10 und 0,12 mm³ (0,02 %) kommt wohl daher, dass Fusion die Kante mit
+  der Wand auf das Maß schiebt. Bei uns kürzt der Schnitt sie um den Überstand.
 
 ## 10. Datei
 

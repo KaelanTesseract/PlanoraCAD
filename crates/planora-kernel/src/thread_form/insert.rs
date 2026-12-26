@@ -10,7 +10,7 @@
 use super::build::{END_ROLE, Skin, add_thread_faces, check_length, raised, tag};
 use super::profile::MIN_SIZE;
 use super::room::Room;
-use super::trimmed::insert_trimmed;
+use super::trimmed::{insert_trimmed, resized};
 use super::{ThreadForm, ThreadFormError};
 use crate::geometry::{Curve, Surface, UvRect};
 use crate::ids::Id;
@@ -19,7 +19,7 @@ use crate::topology::{
 };
 use crate::validate::validate_with;
 use planora_math::{Frame, TAU, Tolerance};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Gewinde auf einem Teil einer Wand. `start` und `end` zählen ab dem unteren Ende der Wand, das ist
@@ -31,8 +31,12 @@ pub struct ThreadCut {
     pub end: f64,
 }
 
-/// Ersetzt die Zylinderfläche `wall` durch ein Gewinde. Ihr Radius ist `cut.form.crest`. Spitze und
-/// glatter Rest tragen die Marke der Wand, alle übrigen Flächen behalten ihre.
+/// Ersetzt die Zylinderfläche `wall` durch ein Gewinde. Spitze und glatter Rest tragen die Marke
+/// der Wand, alle übrigen Flächen behalten ihre.
+///
+/// Der Radius der Wand ist `cut.form.crest` oder steht höchstens um die Gewindetiefe darüber (außen
+/// größer, innen kleiner); dann kommt sie dabei auf dieses Maß. An Kanten, die zur Wand hin
+/// gerundet sind, geht das Gewinde nur mit einem solchen Überstand.
 ///
 /// Querlöcher, Längsnuten und Abflachungen schneiden die Gänge durch. Zerlegen sie die Wand in
 /// mehrere Flächen, gehören alle Stücke dazu, die auf demselben Zylinder mit derselben Seite zum
@@ -41,7 +45,8 @@ pub struct ThreadCut {
 /// Wände. Das untere Ende ist das tiefste aller Stücke.
 ///
 /// Fehler: [`Wall`](ThreadFormError::Wall), wenn `wall` kein Zylinder ist, nicht zu den Maßen passt
-/// oder kürzer ist als das Gewinde; [`Neighbour`](ThreadFormError::Neighbour), wenn die Nut abseits
+/// oder kürzer ist als das Gewinde; [`Protrusion`](ThreadFormError::Protrusion), wenn im Bereich des
+/// Gewindes Material von der Wand vorsteht; [`Neighbour`](ThreadFormError::Neighbour), wenn die Nut abseits
 /// der Aussparungen eine andere Fläche träfe; [`Trim`](ThreadFormError::Trim), wenn sich das Gewinde
 /// nicht auf die Aussparungen zuschneiden lässt. Bei Abbruch über `cancel` ist es
 /// [`Cancelled`](ThreadFormError::Cancelled).
@@ -62,11 +67,9 @@ pub fn insert_thread(
     let Some(smooth) = SmoothWall::new(solid, wall, tol) else {
         return insert_trimmed(solid, wall, cut, tol, cancel);
     };
-    let fits = (smooth.radius - cut.form.crest).abs() <= tol.linear
-        && smooth.inward == cut.form.is_internal();
     let [low, high] = smooth.rims.each_ref().map(|rim| rim.z);
-    if !fits {
-        return Err(ThreadFormError::Wall);
+    if cut.surplus(smooth.radius, smooth.inward, tol)? > tol.linear {
+        return insert_oversized(solid, wall, cut, tol, cancel);
     }
     let (span, reaches) = cut.on_wall([low, high], tol)?;
     let form = ThreadForm {
@@ -76,7 +79,7 @@ pub fn insert_thread(
     check_length(&form, span)?;
 
     let end_planes = smooth.end_planes(reaches);
-    Room {
+    let room = Room {
         solid,
         wall,
         frame: &smooth.frame,
@@ -86,8 +89,14 @@ pub fn insert_thread(
         end_planes: end_planes.iter().flatten().map(|(face, _)| *face).collect(),
         tol,
         cancel,
+    };
+    match room.check() {
+        // Die Teilung einer Stirn liefe durch die Nut.
+        Err(ThreadFormError::Neighbour) if smooth.has_split_end(solid, reaches, tol) => {
+            return insert_trimmed(solid, wall, cut, tol, cancel);
+        }
+        checked => checked?,
     }
-    .check()?;
     let result = smooth.insert(solid, wall, &form, (span, reaches), low, tol)?;
     match validate_with(&result, tol) {
         Ok(_) => Ok(result),
@@ -95,7 +104,41 @@ pub fn insert_thread(
     }
 }
 
+/// Bringt erst die glatte Wand auf Maß. Geht das nicht, weil eine Stirn geteilt ist, schneidet
+/// [`insert_trimmed`] sie gleich mit.
+fn insert_oversized(
+    solid: &Solid,
+    wall: Id<Face>,
+    cut: &ThreadCut,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Result<Solid, ThreadFormError> {
+    match resized(solid, wall, cut.form.crest, tol, cancel) {
+        Ok((sized, wall)) => insert_thread(&sized, wall, cut, tol, cancel),
+        Err(ThreadFormError::Trim(_)) => insert_trimmed(solid, wall, cut, tol, cancel),
+        Err(e) => Err(e),
+    }
+}
+
 impl ThreadCut {
+    /// So weit steht eine Wand mit diesem Radius über der Spitze; ein Fehler, wenn sie nicht passt.
+    pub(super) fn surplus(
+        &self,
+        radius: f64,
+        inward: bool,
+        tol: &Tolerance,
+    ) -> Result<f64, ThreadFormError> {
+        let form = &self.form;
+        let surplus = if inward {
+            form.crest - radius
+        } else {
+            radius - form.crest
+        };
+        let depth = (form.crest - form.root).abs();
+        let fits = surplus >= -tol.linear && surplus <= depth && inward == form.is_internal();
+        fits.then_some(surplus).ok_or(ThreadFormError::Wall)
+    }
+
     /// Höhen des Gewindes an einer Wand von `low` bis `high`, und ob es ihre Enden erreicht.
     pub(super) fn on_wall(
         &self,
@@ -133,6 +176,8 @@ struct Rim {
     arcs: Vec<RimArc>,
     /// Ebene, deren Schleife (Nummer wie in [`EdgeUse`]) genau dieser Kreis ist.
     plane: Option<(Id<Face>, usize)>,
+    /// Die andere Fläche je Bogen.
+    neighbours: Vec<Id<Face>>,
 }
 
 impl Rim {
@@ -167,6 +212,7 @@ impl Rim {
             z,
             arcs,
             plane: whole.then_some((face, at)),
+            neighbours: neighbours.iter().map(|n| n.0).collect(),
         })
     }
 }
@@ -234,6 +280,18 @@ impl SmoothWall {
 }
 
 impl SmoothWall {
+    /// Besteht ein erreichtes Ende nur aus Ebenen quer zur Achse, aber aus mehreren?
+    fn has_split_end(&self, solid: &Solid, reaches: [bool; 2], tol: &Tolerance) -> bool {
+        self.rims.iter().zip(reaches).any(|(rim, reached)| {
+            let planes = rim.neighbours.iter().collect::<HashSet<_>>();
+            let across = |id: &&Id<Face>| {
+                matches!(&solid.faces[**id].surface, Surface::Plane { frame }
+                    if frame.z.cross(self.frame.z).length() * self.radius <= tol.linear)
+            };
+            reached && planes.len() > 1 && planes.iter().all(across)
+        })
+    }
+
     /// Ebenen, die an den erreichten Enden den Umriss des Gewindes bekommen.
     fn end_planes(&self, reaches: [bool; 2]) -> [Option<(Id<Face>, usize)>; 2] {
         [0, 1].map(|i| self.rims[i].plane.filter(|_| reaches[i]))
