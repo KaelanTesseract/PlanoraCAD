@@ -87,7 +87,7 @@ fn outward_normal(g: &FaceGeom, p: DVec3) -> DVec3 {
 /// Kanten (mit der weiten Toleranz als Zuschlag); sonst `None`. Durch jeden Punkt dieser Flächen
 /// läuft eine Gerade der Trägerfläche, die nach beiden Seiten am Rand endet: Der Punkt liegt
 /// zwischen zwei Randpunkten, also im Quader des Rands.
-fn rim_box(g: &FaceGeom) -> Option<(DVec3, DVec3)> {
+pub(super) fn rim_box(g: &FaceGeom) -> Option<(DVec3, DVec3)> {
     if !matches!(g.surface, Surface::Plane { .. } | Surface::Cylinder { .. }) {
         return None;
     }
@@ -900,7 +900,7 @@ pub(crate) fn classify_region_in(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::breaks::bbox;
     use super::*;
     use planora_math::Frame;
@@ -921,7 +921,7 @@ mod tests {
     /// Ebene z = 0, oben von einer Freiformkante begrenzt: ein Parabelbogen von (10, 0) über den
     /// Scheitel (5, 50) nach (0, 0), so gewichtet (1, k, k²), dass der Scheitel zwischen den
     /// ersten beiden Abtastpunkten liegt; unten ein Streifen bis y = −1.
-    fn ebene_mit_beule() -> FaceGeom {
+    pub(in crate::boolean) fn ebene_mit_beule() -> FaceGeom {
         let k = 1e3;
         let bogen = NurbsCurve::new(
             2,

@@ -251,7 +251,8 @@ fn cancel_stops_a_long_cut() {
     assert!(checks_for_tests() <= at + 1);
 }
 
-/// Der Abbruch erreicht auch die Arbeits-Threads: Der Schnitt endet lange vor seiner Zeit.
+/// Der Abbruch erreicht auch die Arbeits-Threads. Im Release dauert der ganze Schnitt nur etwa 3 s;
+/// dort sagt nur die Prüfung auf `Cancelled` etwas aus, die Zeitgrenze erst in Debug.
 #[test]
 fn cancel_reaches_the_worker_threads() {
     let (s, length) = rod(20);

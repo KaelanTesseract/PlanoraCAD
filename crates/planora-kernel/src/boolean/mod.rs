@@ -395,8 +395,10 @@ type SplitDone = Result<(Vec<Region>, Option<(usize, BooleanError)>), BooleanErr
 ///    (die erste gewinnt, wie seriell), Weitergabe, `shared_volume`, Auswahl der Stücke.
 ///
 /// Mit einer Grenze laufen die Schritte für kleine Gruppen von Flächen nacheinander
-/// ([`budget::ScopeHandle::chunk`]). Prüfstellen und NURBS-Auswertungen zählen genau wie seriell,
-/// auch die Grenze fällt an derselben Stelle auf ([`budget::Effort::settle`]).
+/// ([`budget::ScopeHandle::chunk`]). Ergebnis, Meldung und NURBS-Auswertungen sind wie seriell, auch
+/// die Grenze fällt an derselben Stelle auf ([`budget::Effort::settle`]). Die Zahl der Prüfstellen
+/// kann abweichen, wenn die Operation mit einer Meldung endet: Die Prüfstellen aller Stücke einer
+/// Fläche zählen schon beim Zerlegen.
 fn classify_side_parallel(
     handle: &budget::ScopeHandle<'_>,
     c: &SideCtx<'_>,

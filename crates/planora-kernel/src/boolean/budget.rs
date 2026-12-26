@@ -14,9 +14,10 @@
 //! | längs halbieren | 8,2 | 1,7 s |
 //! | abflachen (0,8 × Spitze) | 9,1 | 1,7 s |
 //! | Längsnut (0,4 × Spitze breit) | 10,1 | 1,8 s |
-//! | Vierkant (0,85 × Spitze) | 32,5 | 3,3 s |
+//! | Querbohrung (Radius 0,2 × Spitze) | 3,7 | 0,8 s |
+//! | Vierkant (0,85 × Spitze) | 34,0 | 3,1 s |
 //!
-//! Je Freiformfläche sind das 0,1 bis 0,4 Millionen, bei 100 Gängen genauso viel. Am meisten
+//! Je Freiformfläche sind das bis 0,41 Millionen, bei 100 Gängen kaum mehr. Am meisten
 //! brauchte der Vierkant auf M64: 0,684 Millionen je Fläche. [`EVALUATIONS_PER_FACE`] ist das
 //! 1,5-Fache davon.
 

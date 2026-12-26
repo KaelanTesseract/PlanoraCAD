@@ -7,6 +7,7 @@
 
 use super::breaks::{bbox, breakpoints_counted, classify_seg, edge_hits, split_at};
 use super::budget::{Effort, counted, par_run};
+use super::classify::rim_box;
 use super::compare::shortcuts;
 use super::error::BooleanError;
 use super::roots::seg_intersections;
@@ -475,17 +476,31 @@ fn candidate(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> bool {
         && !(analytic
             && (beside_plane(&fa.bbox, &fb.geom.surface, tol)
                 || beside_plane(&fb.bbox, &fa.geom.surface, tol)))
-        && patches_near(&fa.geom, &fb.bbox)
-        && patches_near(&fb.geom, &fa.bbox)
+        && patches_near(&fa.geom, fb)
+        && patches_near(&fb.geom, fa)
 }
 
 /// Reicht die Trägerfläche in den Quader der anderen Fläche? Für eine Freiformfläche über ihre
 /// Bézier-Flicken (viel enger als ihr Hüllquader), sonst immer `true`.
-fn patches_near(g: &FaceGeom, other: &(DVec3, DVec3)) -> bool {
-    match &g.surface {
-        Surface::Nurbs(d) => !shortcuts() || d.may_meet_box(*other, 0.0),
-        _ => true,
+///
+/// Der abgetastete Quader einer Fläche mit Freiformkanten kann eine Wölbung zwischen zwei
+/// Abtastpunkten verfehlen. Er gilt darum nur zusammen mit [`rim_box`]; gibt es den nicht, schließt
+/// der enge Vergleich nichts aus.
+fn patches_near(g: &FaceGeom, other: &Prepared) -> bool {
+    let Surface::Nurbs(d) = &g.surface else {
+        return true;
+    };
+    if !shortcuts() {
+        return true;
     }
+    let (mut lo, mut hi) = other.bbox;
+    if face_is_freeform(&other.geom) {
+        let Some(rim) = rim_box(&other.geom) else {
+            return true;
+        };
+        (lo, hi) = (lo.min(rim.0), hi.max(rim.1));
+    }
+    d.may_meet_box((lo, hi), 0.0)
 }
 
 /// Fehler, wenn kein Weg den Schnitt der Flächen `a` und `b` rechnet: Läuft er durch eine
@@ -1132,6 +1147,51 @@ mod tests {
             * DMat4::from_rotation_y(phi)
             * DMat4::from_translation(DVec3::new(0.0, -10.0, -10.0));
         k().transform(&b, &m).unwrap()
+    }
+
+    /// Eine Freiformfläche, die nur mit einem Flicken in die Beule einer Ebene reicht, bleibt
+    /// Kandidat: Der abgetastete Quader der Ebene verfehlt die Beule zwischen zwei Abtastpunkten.
+    /// Der Rest der Freiformfläche läuft um die Ebene herum, darum überlappen die Hüllquader.
+    #[test]
+    fn a_patch_in_the_bulge_of_a_plane_stays_a_candidate() {
+        use crate::boolean::classify::tests::ebene_mit_beule;
+        let tol = Tolerance::default();
+        let plane = prepare_face(ebene_mit_beule(), &tol).unwrap();
+        // Linienzug in x, y, von z = -1 bis 1; der erste Abschnitt schneidet die Beule bei y = 50.
+        let line = [(5.0, 48.0), (5.0, 60.0), (-60.0, 60.0), (-60.0, -20.0)];
+        let n = line.len();
+        let control = line
+            .iter()
+            .flat_map(|&(x, y)| [-1.0, 1.0].map(|z| DVec3::new(x, y, z)))
+            .collect();
+        let surface = planora_math::nurbs::NurbsSurface::new(
+            1,
+            1,
+            vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            n,
+            2,
+            control,
+            vec![1.0; 2 * n],
+        )
+        .unwrap();
+        let geom = FaceGeom {
+            surface: Surface::nurbs(surface, false, false).unwrap(),
+            same_sense: true,
+            domain: None,
+            loops: vec![],
+            tag: None,
+        };
+        let bent = Prepared {
+            bbox: bbox(&geom, &tol),
+            geom,
+            seams: vec![],
+            accel: FaceAccel::new(),
+        };
+        assert!(plane.bbox.1.y < 48.0, "Voraussetzung: {:?}", plane.bbox);
+        assert!(overlaps(&plane.bbox, &bent.bbox), "Voraussetzung");
+        assert!(candidate(&plane, &bent, &tol));
+        assert!(candidate(&bent, &plane, &tol));
     }
 
     fn cone_face(w: &[FaceWork]) -> &FaceWork {
