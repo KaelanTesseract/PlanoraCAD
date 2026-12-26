@@ -20,8 +20,8 @@ use crate::plane_dialog::{PlaneClick, SlotKind, SlotValue, extra_choice, solids}
 use crate::plane_grip::GripShape;
 use crate::profile_pick_ui;
 use crate::state::AppState;
-use objects::ObjectPicks;
 pub use objects::ObjectType;
+use objects::{ObjectPicks, RowClick};
 use path::PathPicks;
 use planora_feature::pattern::construct::ConstructionRef;
 use planora_feature::pattern::layout::{Spread, Way};
@@ -830,8 +830,11 @@ impl FaceWindow for PatternForm {
         ui.end_row();
 
         let on = self.active == PatternSlot::Objects;
-        if self.objects.rows(ui, state, on).chosen {
-            self.active = PatternSlot::Objects;
+        if let Some(click) = self.objects.rows(ui, state, on) {
+            self.active = match click {
+                RowClick::Field => PatternSlot::Objects,
+                RowClick::Picked => PatternSlot::Axes,
+            };
             self.error = None;
         }
         self.axes_row(ui, state);

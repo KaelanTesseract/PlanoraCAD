@@ -3,10 +3,12 @@
 //! ein Punkt.
 
 use crate::body_picks::{self, BrowserBody, bodies_text};
-use crate::face_edit_step::{SlotClicks, slot_row};
+use crate::face_edit_step::slot_row;
 use crate::msg::Msg;
 use crate::operation_ui::combo;
-use crate::plane_dialog::{PlaneClick, SlotKind, SlotValue, convert_raw, describe, extra_choice};
+use crate::plane_dialog::{
+    PlaneClick, SlotKind, SlotValue, base_choice, convert_raw, describe, extra_choice,
+};
 use crate::state::{AppState, IncludePick, PickFilter};
 use crate::tool_picks::base_mark;
 use planora_feature::pattern::construct::{ConstructionGeom, ConstructionRef};
@@ -39,7 +41,8 @@ pub(crate) struct ObjectPicks {
 
 impl ObjectPicks {
     /// Nimmt die Auswahl der Ansicht als Vorauswahl; die Ansicht hat danach keine mehr. Ohne
-    /// Körper zählt eine gewählte Ebene, Achse oder ein Punkt.
+    /// Körper zählt eine gewählte Ebene, Achse oder ein Punkt. Gibt es im Dokument keinen Körper,
+    /// steht „Konstruktion“ bereit.
     pub(crate) fn from_selection(state: &mut AppState) -> ObjectPicks {
         let items = state.selection.items().iter();
         let construction = items
@@ -50,6 +53,9 @@ impl ObjectPicks {
         ObjectPicks {
             kind: match construction {
                 Some(_) => ObjectType::Construction,
+                None if list.is_empty() && state.shell_blocked().is_some() => {
+                    ObjectType::Construction
+                }
                 None => ObjectType::Bodies,
             },
             list,
@@ -223,7 +229,12 @@ impl ObjectPicks {
     }
 
     /// Die Zeilen „Objekttyp“ und „Objekte“. `on`: Das Feld nimmt gerade die Klicks.
-    pub(crate) fn rows(&mut self, ui: &mut egui::Ui, state: &AppState, on: bool) -> SlotClicks {
+    pub(crate) fn rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        state: &AppState,
+        on: bool,
+    ) -> Option<RowClick> {
         ui.label(tr!("pattern-field-object-type"));
         let mut kind = self.kind;
         let kinds = [
@@ -244,14 +255,20 @@ impl ObjectPicks {
             tr!("pattern-tip-objects")
         };
         let label = (tr!("pattern-field-objects"), tip);
-        let mut clicks = slot_row(ui, label, on, self.text(state), !self.is_empty());
+        let clicks = slot_row(ui, label, on, self.text(state), !self.is_empty());
         if clicks.cleared {
             self.clear();
         }
         if construction {
             ui.label("");
-            let kinds = [SlotKind::Base, SlotKind::Axis, SlotKind::Point];
-            let origin = ui.horizontal(|ui| kinds.map(|k| extra_choice(ui, k)));
+            // „Ebene“ statt „Ursprung“: So heißt hier schon der Knopf für den Punkt.
+            let origin = ui.horizontal(|ui| {
+                [
+                    base_choice(ui, tr!("plane-slot-plane")),
+                    extra_choice(ui, SlotKind::Axis),
+                    extra_choice(ui, SlotKind::Point),
+                ]
+            });
             ui.end_row();
             let new = origin
                 .inner
@@ -260,12 +277,21 @@ impl ObjectPicks {
                 .find_map(construction_from);
             if let Some(new) = new {
                 self.construction = Some(new);
-                clicks.chosen = true;
+                return Some(RowClick::Picked);
             }
         }
-        clicks.chosen |= switched;
-        clicks
+        (clicks.chosen || switched).then_some(RowClick::Field)
     }
+}
+
+/// Was der Nutzer in den Zeilen von [`ObjectPicks::rows`] getan hat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowClick {
+    /// Das Feld angeklickt oder den Objekttyp gewechselt: Es nimmt jetzt die Klicks.
+    Field,
+    /// Ein Objekt über einen Knopf gewählt: Weiter ins nächste Feld, wie nach einem Klick in der
+    /// Ansicht.
+    Picked,
 }
 
 fn construction_from(value: SlotValue) -> Option<ConstructionRef> {

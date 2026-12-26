@@ -331,15 +331,22 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
         | Action::SplitBody
         | Action::SplitFace
         | Action::Taper
-        | Action::SilhouetteSplit
-        | Action::PatternRect
+        | Action::SilhouetteSplit => {
+            if read_only {
+                old()
+            } else {
+                state.shell_blocked().map_or(Ok(()), Err)
+            }
+        }
+        // Auch ohne Körper: Ebenen, Achsen und Punkte (samt Ursprung) lassen sich anordnen.
+        Action::PatternRect
         | Action::PatternCircle
         | Action::PatternPath
         | Action::MirrorBodies => {
             if read_only {
                 old()
             } else {
-                state.shell_blocked().map_or(Ok(()), Err)
+                Ok(())
             }
         }
         Action::BooleanUnion | Action::BooleanSubtract | Action::BooleanIntersect => {

@@ -4,7 +4,7 @@ use crate::face_edit_step::{Editing, FaceStep, FaceWindow};
 use crate::msg::Msg;
 use crate::operation_ui::combo;
 use crate::pattern_dialog::ObjectType;
-use crate::pattern_dialog::objects::{ObjectPicks, placed_text};
+use crate::pattern_dialog::objects::{ObjectPicks, RowClick, placed_text};
 use crate::plane_dialog::{PlaneClick, SlotKind, SlotValue, convert_raw, describe, extra_choice};
 use crate::profile_pick_ui;
 use crate::state::{AppState, PickFilter};
@@ -82,6 +82,10 @@ impl MirrorForm {
 
     pub fn objects(&self) -> &[BodyRef] {
         self.objects.list()
+    }
+
+    pub fn object_type(&self) -> ObjectType {
+        self.objects.kind()
     }
 
     pub fn construction(&self) -> Option<&ConstructionRef> {
@@ -211,8 +215,11 @@ impl FaceWindow for MirrorForm {
         _field_enter: &mut bool,
     ) {
         let on = self.active == MirrorSlot::Objects;
-        if self.objects.rows(ui, state, on).chosen {
-            self.active = MirrorSlot::Objects;
+        if let Some(click) = self.objects.rows(ui, state, on) {
+            self.active = match click {
+                RowClick::Field => MirrorSlot::Objects,
+                RowClick::Picked => MirrorSlot::Plane,
+            };
             self.error = None;
         }
 

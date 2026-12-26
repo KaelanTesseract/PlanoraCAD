@@ -6,11 +6,12 @@ mod common;
 use common::window_rig::*;
 use egui::Key;
 use planora_app::browser;
+use planora_app::command_catalog;
 use planora_app::construct_object::ConstructKind;
 use planora_app::create_dialog::CreateDialog;
 use planora_app::keymap::Action;
 use planora_app::mirror_dialog::{MirrorForm, MirrorSlot};
-use planora_app::pattern_dialog::{ObjectType, PatternForm};
+use planora_app::pattern_dialog::{ObjectType, PatternForm, PatternSlot};
 use planora_app::plane_dialog::PlaneClick;
 use planora_app::sketch_kinds::ToolKind;
 use planora_app::spun_profile_dialog::SpunField;
@@ -22,6 +23,7 @@ use planora_feature::{
     AxisDef, AxisFeature, FeatureId, FeatureKind, FeatureStatus, FieldKey, PlaneId, SketchPlane,
     StandardPlane,
 };
+use planora_i18n::tr;
 use planora_math::DVec3;
 use planora_render::{EdgeRef, Pick};
 
@@ -372,4 +374,58 @@ fn another_kind_of_object_renames_the_copies() {
     };
     assert_eq!(change(PlaneClick::View(Pick::Plane(other))), "Anschlag");
     assert_eq!(change(PlaneClick::View(Pick::Axis(axis))), "Achse 2");
+}
+
+/// Handtest 2026-12-27: Ohne Körper waren die Befehle gesperrt, obwohl Ebenen, Achsen und Punkte
+/// auch dann angeordnet und gespiegelt werden können.
+#[test]
+fn without_a_body_the_windows_offer_construction() {
+    let actions = [
+        Action::PatternRect,
+        Action::PatternCircle,
+        Action::PatternPath,
+        Action::MirrorBodies,
+    ];
+    for a in actions {
+        let mut rig = Rig::new(ws());
+        assert_eq!(
+            command_catalog::availability(rig.app.ws(), a),
+            Ok(()),
+            "{a:?}"
+        );
+        run_action(&mut rig, a);
+        let kind = match a {
+            Action::MirrorBodies => mirror(&mut rig).object_type(),
+            _ => form(&mut rig).object_type(),
+        };
+        assert_eq!(kind, ObjectType::Construction, "{a:?}");
+    }
+}
+
+/// Handtest 2026-12-27: Die Wahl über einen Knopf führt wie ein Klick in der Ansicht ins nächste
+/// Feld; die Knöpfe für Grundebene und Ursprung heißen verschieden.
+#[test]
+fn a_button_choice_moves_on_to_the_next_field() {
+    let (mut rig, _) = box_rig();
+    run_action(&mut rig, Action::PatternPath);
+    let title = tr!("pattern-title");
+    form(&mut rig).set_object_type(ObjectType::Construction);
+    rig.settle();
+    assert_eq!(form(&mut rig).active(), PatternSlot::Objects);
+    rig.click_text(&title, &tr!("plane-value-origin"));
+    rig.settle();
+    assert!(form(&mut rig).construction().is_some());
+    assert_eq!(form(&mut rig).active(), PatternSlot::Axes);
+
+    let (mut rig, _) = box_rig();
+    run_action(&mut rig, Action::MirrorBodies);
+    let title = tr!("feature-label-mirror");
+    mirror(&mut rig).set_object_type(ObjectType::Construction);
+    rig.settle();
+    rig.click_text(&title, &tr!("plane-slot-plane"));
+    rig.click_text(&title, "XZ-Ebene");
+    rig.settle();
+    let xz = ConstructionRef::Plane(PlaneBase::Standard(StandardPlane::XZ));
+    assert_eq!(mirror(&mut rig).construction(), Some(&xz));
+    assert_eq!(mirror(&mut rig).active(), MirrorSlot::Plane);
 }

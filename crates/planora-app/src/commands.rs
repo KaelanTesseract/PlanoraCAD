@@ -406,20 +406,14 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         | Action::PatternCircle
         | Action::PatternPath
         | Action::MirrorBodies => {
-            let state = &mut ws.active_tab_mut().state;
-            match state.shell_blocked() {
-                Some(why) => hint(state, &why),
-                None => {
-                    let name = match a {
-                        Action::PatternRect => "Create rectangular pattern",
-                        Action::PatternCircle => "Create circular pattern",
-                        Action::PatternPath => "Create path pattern",
-                        _ => "Create mirror",
-                    };
-                    timed(name, || app::open_pattern(ws, a));
-                    track(ws, a);
-                }
-            }
+            let name = match a {
+                Action::PatternRect => "Create rectangular pattern",
+                Action::PatternCircle => "Create circular pattern",
+                Action::PatternPath => "Create path pattern",
+                _ => "Create mirror",
+            };
+            timed(name, || app::open_pattern(ws, a));
+            track(ws, a);
         }
         Action::Shell => {
             let state = &mut ws.active_tab_mut().state;

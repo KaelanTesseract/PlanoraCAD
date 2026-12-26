@@ -690,7 +690,7 @@ In der Ansicht ziehst du am Pfeil den Abstand oder Winkel und am Schild die Anza
 
 **Spiegeln** legt von jedem Körper ein Spiegelbild an. Als „Spiegelebene“ dient eine ebene Fläche, eine Grundebene oder eine Konstruktionsebene. „Neuer Körper“ lässt das Spiegelbild für sich stehen, „Verbinden“ vereinigt es mit dem Original. Berühren sich die beiden nicht, bleiben es zwei Körper, und der Schritt zeigt einen Hinweis.
 
-**Ebenen, Achsen und Punkte:** Stell „Objekttyp“ auf „Konstruktion“ und wähle ein Objekt, auch aus dem Ursprung. Danach wartet das Fenster gleich auf die Richtung, den Pfad oder die Spiegelebene. Je Schritt geht genau eines. Die Kopien stehen im Browser unter „Konstruktion“ und heißen zum Beispiel „Ebene 2“. Du kannst sie umbenennen, ausblenden und darauf zeichnen. Einzelne Kopien entfernst du über ihr Kästchen im Fenster.
+**Ebenen, Achsen und Punkte:** Stell „Objekttyp“ auf „Konstruktion“ und wähle ein Objekt, auch aus dem Ursprung. Ohne Körper im Dokument steht „Konstruktion“ schon bereit. Danach wartet das Fenster gleich auf die Richtung, den Pfad oder die Spiegelebene. Je Schritt geht genau eines. Die Kopien stehen im Browser unter „Konstruktion“ und heißen zum Beispiel „Ebene 2“. Du kannst sie umbenennen, ausblenden und darauf zeichnen. Einzelne Kopien entfernst du über ihr Kästchen im Fenster.
 
 Die Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Änderst du das Original vorher, folgen die Kopien. Anzahl, Abstand und Winkel nehmen auch Formeln und Parameter. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 52, alle anderen bleiben im bisherigen Format.
 
