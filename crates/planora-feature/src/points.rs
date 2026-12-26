@@ -8,6 +8,7 @@
 
 use crate::error::FeatureError;
 use crate::model::{Document, FeatureId, FeatureStatus};
+use crate::pattern::construct::ConstructionGeom;
 use crate::planes::{
     AxisRef, PARALLEL_SIN, PathExtent, PathRef, PlaneBase, PointRef, axis_dependencies,
     computed_sketch, edge_dependencies, path_dependencies, path_point, path_reads_bodies,
@@ -120,6 +121,12 @@ impl Document {
     /// Berechnete Lage des Konstruktionspunkts `id`; nur bei Status `Ok`, sonst (und für andere
     /// Features) `None`.
     pub fn point_pos(&self, id: FeatureId) -> Option<DVec3> {
+        if id.copy_number().is_some() {
+            return match self.construction_copy(id)? {
+                ConstructionGeom::Point(p) => Some(p),
+                _ => None,
+            };
+        }
         self.feature(id)?.point_pos()
     }
 }
@@ -138,7 +145,7 @@ impl crate::model::Feature {
 /// (Einbeziehen, Auf Fläche projizieren): nur ein berechneter Punkt vor `at` gilt. Gelöscht,
 /// dahinter geschoben oder fehlerhaft gibt es keine Lage (verlorener Bezug, Warnung).
 pub fn construction_point_before(doc: &Document, id: FeatureId, at: usize) -> Option<DVec3> {
-    if doc.index_of(id)? >= at {
+    if doc.index_of(id.owner())? >= at {
         return None;
     }
     doc.point_pos(id)

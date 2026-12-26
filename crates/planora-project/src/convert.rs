@@ -32,7 +32,10 @@ use planora_feature::body_scale::{BodyScale, ScaleFactors};
 use planora_feature::clearance::{ClearanceStandard, Fastener, Fit};
 use planora_feature::pattern::layout::{Spread, Way};
 use planora_feature::pattern::mirror::MirrorStep;
-use planora_feature::pattern::step::{CircleSpread, PatternLayout, PatternStep, Row};
+use planora_feature::pattern::construct::ConstructionRef;
+use planora_feature::pattern::step::{
+    CircleSpread, PathRow, PatternLayout, PatternStep, PlacedObjects, Row,
+};
 use planora_feature::placement::{BodyMove, LineRef, Motion, Space};
 use planora_feature::planes::{
     AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PlaneFeature, PlaneSize, PointRef,
@@ -2651,13 +2654,15 @@ fn kind_to(
                 .collect(),
         },
         FeatureKind::Pattern(p) => KindDto::Anordnung {
-            koerper: p.objects.iter().map(body_to).collect(),
+            koerper: p.objects.bodies().iter().map(body_to).collect(),
+            konstruktion: construction_to(&p.objects),
             lage: Box::new(pattern_layout_to(&p.layout)),
             abgewaehlt: p.suppressed.clone(),
             namen: p.names.clone(),
         },
         FeatureKind::Mirror(m) => KindDto::Spiegeln {
-            koerper: m.objects.iter().map(body_to).collect(),
+            koerper: m.objects.bodies().iter().map(body_to).collect(),
+            konstruktion: construction_to(&m.objects),
             ebene: base_to(&m.plane),
             verbinden: m.join,
             namen: m.names.clone(),
@@ -4567,15 +4572,30 @@ fn line_from(origin: &str, name: &str, d: &DrehgeradeDto) -> Result<LineRef> {
     })
 }
 
+fn spread_name(s: Spread) -> &'static str {
+    match s {
+        Spread::Spacing => "abstand",
+        Spread::Extent => "ausdehnung",
+    }
+}
+
+fn spread_from(origin: &str, name: &str, d: &str) -> Result<Spread> {
+    match d {
+        "abstand" => Ok(Spread::Spacing),
+        "ausdehnung" => Ok(Spread::Extent),
+        other => Err(pattern_spread_invalid(origin, name, other)),
+    }
+}
+
+fn way_from(symmetric: bool) -> Way {
+    if symmetric { Way::Symmetric } else { Way::One }
+}
+
 fn pattern_row_to(r: &Row) -> ReiheDto {
     ReiheDto {
         achse: r.axis.as_ref().map(axis_ref_to),
         anzahl: r.count,
-        verteilung: match r.spread {
-            Spread::Spacing => "abstand",
-            Spread::Extent => "ausdehnung",
-        }
-        .to_string(),
+        verteilung: spread_name(r.spread).to_string(),
         wert: r.value,
         symmetrisch: r.way == Way::Symmetric,
     }
@@ -4586,17 +4606,9 @@ fn pattern_row_from(origin: &str, name: &str, d: &ReiheDto) -> Result<Row> {
     Ok(Row {
         axis: achse.map(|a| axis_ref_from(origin, name, a)).transpose()?,
         count: num(origin, &|| tr!("pattern-field-count"), d.anzahl)?,
-        spread: match d.verteilung.as_str() {
-            "abstand" => Spread::Spacing,
-            "ausdehnung" => Spread::Extent,
-            other => return Err(pattern_spread_invalid(origin, name, other)),
-        },
+        spread: spread_from(origin, name, &d.verteilung)?,
         value: num(origin, &|| tr!("proj-l-distance"), d.wert)?,
-        way: if d.symmetrisch {
-            Way::Symmetric
-        } else {
-            Way::One
-        },
+        way: way_from(d.symmetrisch),
     })
 }
 
@@ -4627,6 +4639,16 @@ fn pattern_layout_to(l: &PatternLayout) -> AnordnungslageDto {
             }
             .to_string(),
         },
+        PatternLayout::Path(p) => AnordnungslageDto::Pfad {
+            kanten: p.edges.iter().map(axis_edge_to).collect(),
+            umgekehrt: p.flip,
+            anzahl: p.count,
+            verteilung: spread_name(p.spread).to_string(),
+            wert: p.value,
+            start: p.start,
+            symmetrisch: p.way == Way::Symmetric,
+            entlang: p.along,
+        },
     }
 }
 
@@ -4655,17 +4677,57 @@ fn pattern_layout_from(origin: &str, name: &str, d: &AnordnungslageDto) -> Resul
                 other => return Err(pattern_spread_invalid(origin, name, other)),
             },
         },
+        AnordnungslageDto::Pfad {
+            kanten,
+            umgekehrt,
+            anzahl,
+            verteilung,
+            wert,
+            start,
+            symmetrisch,
+            entlang,
+        } => {
+            check_len(origin, &|| tr!("proj-l-path-edges"), kanten.len())?;
+            let edge = |k| axis_edge_from(origin, name, k);
+            PatternLayout::Path(PathRow {
+                edges: kanten.iter().map(edge).collect::<Result<_>>()?,
+                flip: *umgekehrt,
+                count: num(origin, &|| tr!("pattern-field-count"), *anzahl)?,
+                spread: spread_from(origin, name, verteilung)?,
+                value: num(origin, &|| tr!("proj-l-distance"), *wert)?,
+                start: num(origin, &|| tr!("pattern-field-start"), *start)?,
+                way: way_from(*symmetrisch),
+                along: *entlang,
+            })
+        }
     })
 }
 
-/// Die Originale einer Anordnung oder Spiegelung; prüft auch die Namen der Kopien.
-fn copied_bodies_from(
+fn construction_to(o: &PlacedObjects) -> Option<Box<KonstruktionDto>> {
+    Some(Box::new(match o.construction()? {
+        ConstructionRef::Plane(b) => KonstruktionDto::Ebene(base_to(b)),
+        ConstructionRef::Axis(a) => KonstruktionDto::Achse(axis_ref_to(a)),
+        ConstructionRef::Point(p) => KonstruktionDto::Punkt(point_to(p)),
+    }))
+}
+
+fn construction_from(origin: &str, name: &str, d: &KonstruktionDto) -> Result<ConstructionRef> {
+    Ok(match d {
+        KonstruktionDto::Ebene(b) => ConstructionRef::Plane(base_from(origin, name, b)?),
+        KonstruktionDto::Achse(a) => ConstructionRef::Axis(axis_ref_from(origin, name, a)?),
+        KonstruktionDto::Punkt(p) => ConstructionRef::Point(point_from(origin, name, p)?),
+    })
+}
+
+/// Die Originale einer Anordnung oder Spiegelung, entweder Körper oder Konstruktionsgeometrie;
+/// prüft auch die Namen der Kopien.
+fn placed_objects_from(
     origin: &str,
     name: &str,
     bodies: &[BodyRefDto],
+    construction: Option<&KonstruktionDto>,
     names: &BTreeMap<u32, String>,
-) -> Result<Vec<BodyRef>> {
-    check_bodies(origin, name, bodies.len())?;
+) -> Result<PlacedObjects> {
     check_len(
         origin,
         &|| field_label(name, tr!("props-body")),
@@ -4674,8 +4736,17 @@ fn copied_bodies_from(
     if names.values().any(|n| n.trim().is_empty()) {
         return Err(feature_corrupt(origin, name, tr!("feature-name-empty")));
     }
+    if let Some(c) = construction {
+        if !bodies.is_empty() {
+            return Err(feature_corrupt(origin, name, tr!("proj-pattern-mixed")));
+        }
+        let source = construction_from(origin, name, c)?;
+        return Ok(PlacedObjects::Construction(source));
+    }
+    check_bodies(origin, name, bodies.len())?;
     let body = |b| step_body_from(origin, name, b);
-    bodies.iter().map(body).collect()
+    let bodies: Result<_> = bodies.iter().map(body).collect();
+    Ok(PlacedObjects::Bodies(bodies?))
 }
 
 fn motion_to(m: &Motion) -> BewegungDto {
@@ -5937,11 +6008,12 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
         }
         KindDto::Anordnung {
             koerper,
+            konstruktion,
             lage,
             abgewaehlt,
             namen,
         } => FeatureKind::Pattern(Box::new(PatternStep {
-            objects: copied_bodies_from(origin, name, koerper, namen)?,
+            objects: placed_objects_from(origin, name, koerper, konstruktion.as_deref(), namen)?,
             layout: pattern_layout_from(origin, name, lage)?,
             suppressed: {
                 let what = || field_label(name, tr!("feature-label-pattern"));
@@ -5952,11 +6024,12 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
         })),
         KindDto::Spiegeln {
             koerper,
+            konstruktion,
             ebene,
             verbinden,
             namen,
         } => FeatureKind::Mirror(Box::new(MirrorStep {
-            objects: copied_bodies_from(origin, name, koerper, namen)?,
+            objects: placed_objects_from(origin, name, koerper, konstruktion.as_deref(), namen)?,
             plane: base_from(origin, name, ebene)?,
             join: *verbinden,
             names: namen.clone(),

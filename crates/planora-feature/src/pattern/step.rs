@@ -14,17 +14,70 @@ use crate::model::{BodyRef, Document, FeatureId};
 use crate::placement::LineRef;
 use crate::plane_rect::exact_box;
 use crate::planes::{AxisRef, axis_dependencies, path_edge_dependencies, resolve_path};
+use super::construct::ConstructionRef;
 use planora_sketch::path::{Path, PathRun, path_steps};
 
 /// Namen der Kopien, nach der Nummer ihrer Kennung ([`planora_drawing::parts::BodyKey::index`]).
 /// Das Rechnen trägt neue ein; ein Name bleibt auch, wenn sein Exemplar gerade fehlt.
 pub type CopyNames = BTreeMap<u32, String>;
 
+/// Was ein Schritt „Anordnung“ oder „Spiegeln“ kopiert: immer nur eine Art.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlacedObjects {
+    Bodies(Vec<BodyRef>),
+    /// Fusion nimmt genau ein Objekt je Schritt.
+    Construction(ConstructionRef),
+}
+
+impl PlacedObjects {
+    pub fn bodies(&self) -> &[BodyRef] {
+        match self {
+            PlacedObjects::Bodies(b) => b,
+            PlacedObjects::Construction(_) => &[],
+        }
+    }
+
+    pub(crate) fn bodies_mut(&mut self) -> &mut [BodyRef] {
+        match self {
+            PlacedObjects::Bodies(b) => b,
+            PlacedObjects::Construction(_) => &mut [],
+        }
+    }
+
+    pub fn construction(&self) -> Option<&ConstructionRef> {
+        match self {
+            PlacedObjects::Bodies(_) => None,
+            PlacedObjects::Construction(c) => Some(c),
+        }
+    }
+
+    /// Prüft die Auswahl: mindestens ein Körper, keiner doppelt; nur Konstruktionsgeometrie.
+    pub(super) fn check(&self) -> Result<(), FeatureError> {
+        match self {
+            PlacedObjects::Bodies(b) => check_objects(b),
+            PlacedObjects::Construction(c) => c.check(),
+        }
+    }
+
+    pub(super) fn dependencies(&self, out: &mut Vec<FeatureId>) {
+        match self {
+            PlacedObjects::Bodies(b) => out.extend(b.iter().map(|b| b.feature)),
+            PlacedObjects::Construction(c) => c.dependencies(out),
+        }
+    }
+}
+
+impl From<Vec<BodyRef>> for PlacedObjects {
+    fn from(bodies: Vec<BodyRef>) -> Self {
+        PlacedObjects::Bodies(bodies)
+    }
+}
+
 /// Schritt „Rechteckige/Runde Anordnung“ und „Anordnung auf Pfad“. Die Originale bleiben; Ergebnisse sind die Kopien, erst
 /// alle des ersten Körpers, dann die des nächsten.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PatternStep {
-    pub objects: Vec<BodyRef>,
+    pub objects: PlacedObjects,
     pub layout: PatternLayout,
     /// Abgewählte Exemplare (Nummer je Richtung). Das Original `[0, 0]` ist nicht abwählbar.
     pub suppressed: Vec<[i32; 2]>,
@@ -308,7 +361,7 @@ pub fn rect_directions(
 }
 
 /// Prüft die gewählten Körper: mindestens einer, keiner doppelt.
-pub(super) fn check_objects(objects: &[BodyRef]) -> Result<(), FeatureError> {
+fn check_objects(objects: &[BodyRef]) -> Result<(), FeatureError> {
     if objects.is_empty() {
         return Err(invalid(tr!("move-error-no-body")));
     }
@@ -329,7 +382,7 @@ impl PatternStep {
     }
 
     pub(crate) fn check(&self) -> Result<(), FeatureError> {
-        check_objects(&self.objects)?;
+        self.objects.check()?;
         self.layout.check()
     }
 
@@ -347,15 +400,19 @@ impl PatternStep {
         *at != [0, 0] && !self.suppressed.contains(at)
     }
 
-    /// Schritte, an denen die Achsen hängen.
+    /// Schritte, an denen die Achsen und eine kopierte Konstruktionsgeometrie hängen.
     pub(crate) fn axis_dependencies(&self) -> Vec<FeatureId> {
         let mut out = Vec::new();
+        if let Some(c) = self.objects.construction() {
+            c.dependencies(&mut out);
+        }
         self.layout.dependencies(&mut out);
         out
     }
 
     pub(crate) fn dependencies(&self) -> Vec<FeatureId> {
-        let mut out: Vec<_> = self.objects.iter().map(|b| b.feature).collect();
+        let mut out = Vec::new();
+        self.objects.dependencies(&mut out);
         self.layout.dependencies(&mut out);
         out
     }

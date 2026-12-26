@@ -81,7 +81,7 @@ fn row(t: &Track, count: f64, value: f64) -> PathRow {
 
 fn step(bodies: &[BodyRef], row: PathRow) -> PatternStep {
     PatternStep {
-        objects: bodies.to_vec(),
+        objects: bodies.to_vec().into(),
         layout: PatternLayout::Path(row),
         suppressed: vec![],
         names: Default::default(),

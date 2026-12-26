@@ -154,6 +154,8 @@ mod parts_sheets;
 mod parts_sheets_languages;
 #[path = "pattern_bodies.rs"]
 mod pattern_bodies;
+#[path = "pattern_construct.rs"]
+mod pattern_construct;
 #[path = "pattern_layout.rs"]
 mod pattern_layout;
 #[path = "pattern_path.rs"]

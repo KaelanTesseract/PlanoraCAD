@@ -3224,9 +3224,13 @@ pub enum KindDto {
     KoerperKopieren {
         kopien: Vec<KopieDto>,
     },
-    /// Rechteckige oder runde Anordnung von Körpern (ab Format 52, TP 12).
+    /// Rechteckige Anordnung, runde oder auf einem Pfad (ab Format 52, TP 12): entweder Körper
+    /// oder ein Stück Konstruktionsgeometrie.
     Anordnung {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         koerper: Vec<BodyRefDto>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        konstruktion: Option<Box<KonstruktionDto>>,
         lage: Box<AnordnungslageDto>,
         /// Abgewählte Exemplare, Nummer je Richtung.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -3236,9 +3240,12 @@ pub enum KindDto {
         #[serde(deserialize_with = "number_keys")]
         namen: BTreeMap<u32, String>,
     },
-    /// Körper spiegeln (ab Format 52, TP 12).
+    /// Körper oder ein Stück Konstruktionsgeometrie spiegeln (ab Format 52, TP 12).
     Spiegeln {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         koerper: Vec<BodyRefDto>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        konstruktion: Option<Box<KonstruktionDto>>,
         ebene: PlaneDto,
         verbinden: bool,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -3374,6 +3381,28 @@ pub enum AnordnungslageDto {
         winkel: f64,
         verteilung: String,
     },
+    /// `start` als Anteil der Pfadlänge (0 bis 1); ohne `entlang` behalten die Exemplare ihre
+    /// Ausrichtung.
+    Pfad {
+        kanten: Vec<AchsKanteDto>,
+        umgekehrt: bool,
+        anzahl: f64,
+        verteilung: String,
+        wert: f64,
+        start: f64,
+        symmetrisch: bool,
+        entlang: bool,
+    },
+}
+
+/// Ebene, Achse oder Punkt als Quelle einer Anordnung oder Spiegelung (ab Format 52). Eine Kopie
+/// davon steht in Verweisen als `Schritt + Nummer · 2³²`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum KonstruktionDto {
+    Ebene(PlaneDto),
+    Achse(AchseDto),
+    Punkt(PunktDto),
 }
 
 /// Eine Richtung der rechteckigen Anordnung (ab Format 52), `wert` in mm; `verteilung`: `abstand`,

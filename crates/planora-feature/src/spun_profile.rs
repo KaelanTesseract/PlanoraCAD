@@ -71,7 +71,9 @@ impl SpunSpec {
         }
         match &self.axis {
             SpunAxis::Ref(AxisRef::Edge(e)) => edge_origins(e, out),
-            SpunAxis::Ref(AxisRef::Construction(id) | AxisRef::Ucs(id, _)) => out.push(*id),
+            SpunAxis::Ref(AxisRef::Construction(id) | AxisRef::Ucs(id, _)) => {
+                out.push(id.owner())
+            }
             _ => {}
         }
     }
@@ -270,8 +272,8 @@ fn resolve_spin_axis(
             }
             // Eine Konstruktionsachse muss vor der Skizze im Verlauf stehen.
             if let AxisRef::Construction(id) = r {
-                let i = view.doc.index_of(*id).ok_or(lost)?;
-                if i >= view.at || !matches!(view.doc.features[i].kind, FeatureKind::Axis(_)) {
+                let i = view.doc.index_of(id.owner()).ok_or(lost)?;
+                if i >= view.at || view.doc.axis_line(*id).is_none() {
                     return Err(lost);
                 }
             }

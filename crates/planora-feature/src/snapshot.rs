@@ -366,7 +366,8 @@ impl Document {
         compound: crate::plugin_bodies::CompoundBuilds,
     ) -> Result<Document, FeatureError> {
         let bad = |m: String| FeatureError::InvalidInput(m);
-        if s.next_id == u64::MAX {
+        // Ab 2³² beginnen die Kennungen der Kopien.
+        if FeatureId(s.next_id).copy_number().is_some() {
             return Err(bad(tr!("feature-snap-id-counter")));
         }
         Document::check_snapshot_groups(&s)?;

@@ -15,6 +15,7 @@ use crate::ucs::{child_axis, child_plane, require_ucs_frame};
 use planora_i18n::tr;
 use planora_kernel::{Curve, Solid, Surface};
 use planora_math::{DQuat, DVec3, Frame, Tolerance};
+use crate::pattern::construct::ConstructionGeom;
 use planora_sketch::path::{Path, PathPiece, chain};
 use planora_sketch::{CurveId, CurveKind, PointId, plane_of_face};
 
@@ -248,7 +249,7 @@ impl PlaneBase {
         match self {
             PlaneBase::Standard(_) => {}
             PlaneBase::Face(r) => out.push(FeatureId(r.origin)),
-            PlaneBase::Plane(id) | PlaneBase::Ucs(id, _) => out.push(*id),
+            PlaneBase::Plane(id) | PlaneBase::Ucs(id, _) => out.push(id.owner()),
         }
     }
 
@@ -267,7 +268,7 @@ pub(crate) fn axis_dependencies(axis: &AxisRef, out: &mut Vec<FeatureId>) {
         AxisRef::Standard(_) => {}
         AxisRef::Edge(e) => edge_dependencies(e, out),
         AxisRef::SketchLine { sketch, .. } => out.push(*sketch),
-        AxisRef::Construction(id) | AxisRef::Ucs(id, _) => out.push(*id),
+        AxisRef::Construction(id) | AxisRef::Ucs(id, _) => out.push(id.owner()),
     }
 }
 
@@ -277,7 +278,7 @@ impl PointRef {
             PointRef::Origin => {}
             PointRef::EdgeEnd { edge, .. } => edge_dependencies(edge, out),
             PointRef::SketchPoint { sketch, .. } => out.push(*sketch),
-            PointRef::Construction(id) | PointRef::Ucs(id) => out.push(*id),
+            PointRef::Construction(id) | PointRef::Ucs(id) => out.push(id.owner()),
         }
     }
 }
@@ -413,6 +414,12 @@ impl Document {
     /// Koordinatensystem der Konstruktionsebene `id`; nur bei Status `Ok`, sonst (und für
     /// andere Features) `None`.
     pub fn plane_frame(&self, id: FeatureId) -> Option<Frame> {
+        if id.copy_number().is_some() {
+            return match self.construction_copy(id)? {
+                ConstructionGeom::Plane(f) => Some(f),
+                _ => None,
+            };
+        }
         let f = self.feature(id)?;
         if f.status != crate::model::FeatureStatus::Ok {
             return None;
@@ -438,10 +445,7 @@ pub fn resolve_plane_base(
                 .ok_or_else(|| FeatureError::InvalidInput(tr!("feature-plane-face-not-flat")))
         }
         PlaneBase::Plane(id) => doc.plane_frame(*id).ok_or_else(|| {
-            let name = doc
-                .feature(*id)
-                .map_or_else(String::new, |f| f.name.clone());
-            FeatureError::InvalidInput(tr!("feature-plane-not-plane", name = name))
+            doc.no_place(*id, |name| tr!("feature-plane-not-plane", name = name))
         }),
         PlaneBase::Ucs(id, p) => Ok(child_plane(&require_ucs_frame(doc, *id)?, *p)),
     }
@@ -616,10 +620,7 @@ pub(crate) fn resolve_axis(
         }
         AxisRef::Construction(id) => {
             let line = doc.axis_line(*id).ok_or_else(|| {
-                let name = doc
-                    .feature(*id)
-                    .map_or_else(String::new, |f| f.name.clone());
-                FeatureError::InvalidInput(tr!("feature-axis-not-axis", name = name))
+                doc.no_place(*id, |name| tr!("feature-axis-not-axis", name = name))
             })?;
             // Bezugsnormale: die z-Achse ohne den Anteil längs der Achse; liegt die Achse (fast)
             // auf z, stattdessen die Normale von XZ.
@@ -673,6 +674,9 @@ pub fn fusion_normal(
         PlaneBase::Plane(id) => {
             // Fehler (Ebene nicht berechnet) wie überall über die Rahmenauflösung melden.
             resolve_plane_base(doc, base, solids, tol)?;
+            if let Some(n) = doc.copy_fusion_normal(*id, tol) {
+                return Ok(n);
+            }
             match doc.feature(*id).map(|f| &f.kind) {
                 Some(FeatureKind::Plane(pf)) => fusion_def_normal(doc, pf, solids, tol),
                 _ => Ok(resolve_plane_base(doc, base, solids, tol)?.z),

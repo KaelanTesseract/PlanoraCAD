@@ -2,15 +2,17 @@
 //! bytegleich im alten Format.
 
 use planora_feature::formulas::{FieldKey, Formulas};
+use planora_feature::pattern::construct::ConstructionRef;
 use planora_feature::pattern::layout::{Spread, Way};
 use planora_feature::pattern::mirror::MirrorStep;
 use planora_feature::pattern::step::*;
-use planora_feature::planes::{AxisRef, PlaneBase, StdAxis};
+use planora_feature::planes::{AxisRef, PlaneBase, PointRef, StdAxis};
 use planora_feature::*;
-use planora_math::DVec3;
+use planora_math::{DVec3, Frame, Tolerance};
 use planora_project::{
     FORMAT_VERSION, ProjectError, decode_version, encode_version, needs_format_52, required_format,
 };
+use planora_sketch::Sketch;
 
 #[path = "common/old_files.rs"]
 mod old_files;
@@ -60,7 +62,7 @@ fn with_steps() -> (Document, Vec<FeatureId>) {
     let mut ids = Vec::new();
     for (n, layout) in layouts.into_iter().enumerate() {
         let step = PatternStep {
-            objects: vec![cube],
+            objects: vec![cube].into(),
             layout,
             suppressed: if n == 0 { vec![[-1, 1]] } else { vec![] },
             names: Default::default(),
@@ -71,7 +73,7 @@ fn with_steps() -> (Document, Vec<FeatureId>) {
         );
     }
     let mirror = MirrorStep {
-        objects: vec![body(ids[0], 1)],
+        objects: vec![body(ids[0], 1)].into(),
         plane: PlaneBase::Standard(StandardPlane::YZ),
         join: true,
         names: Default::default(),
@@ -205,4 +207,116 @@ fn bad_values_are_a_clear_error() {
         let got = decode_version(&v.to_string(), "x");
         assert!(matches!(got, Err(ProjectError::Corrupt { .. })), "Fall {n}");
     }
+}
+
+/// Ebene, Achse und Punkt des Ursprungs auf einem Pfad, dazu eine Skizze auf einer Kopie.
+fn with_construction() -> (Document, Vec<FeatureId>) {
+    let mut d = Document::new();
+    let mut sk = Sketch::new(Frame::WORLD, "Pfad", Tolerance::default());
+    let (a, b) = (sk.add_point(0.0, 0.0), sk.add_point(90.0, 0.0));
+    let curve = sk.add_line(a.unwrap(), b.unwrap()).unwrap();
+    let on = |sketch, plane| {
+        FeatureKind::Sketch(SketchFeature {
+            sketch,
+            plane,
+            copies: vec![],
+            formulas: Default::default(),
+            text_formulas: Default::default(),
+        })
+    };
+    let standard = SketchPlane::Standard(StandardPlane::XY);
+    let sketch = d.add_feature("Pfad", on(sk, standard)).unwrap();
+    let path = |spread, way, along: bool| PathRow {
+        edges: vec![AxisEdgeRef::Sketch { sketch, curve }],
+        flip: !along,
+        count: 3.0,
+        spread,
+        value: 20.0,
+        start: 0.25,
+        way,
+        along,
+    };
+    let steps = [
+        (
+            ConstructionRef::Plane(PlaneBase::Standard(StandardPlane::YZ)),
+            path(Spread::Spacing, Way::One, true),
+        ),
+        (
+            ConstructionRef::Axis(AxisRef::Standard(StdAxis::Y)),
+            path(Spread::Extent, Way::Symmetric, false),
+        ),
+        (
+            ConstructionRef::Point(PointRef::Origin),
+            path(Spread::Extent, Way::One, true),
+        ),
+    ];
+    let mut ids = Vec::new();
+    for (source, row) in steps {
+        let step = PatternStep {
+            objects: PlacedObjects::Construction(source),
+            layout: PatternLayout::Path(row),
+            suppressed: vec![],
+            names: Default::default(),
+        };
+        let kind = FeatureKind::Pattern(Box::new(step));
+        ids.push(d.add_feature("A", kind).unwrap());
+    }
+    let first = d.construction_copies().next().unwrap().id;
+    let mirror = MirrorStep {
+        objects: PlacedObjects::Construction(ConstructionRef::Plane(PlaneBase::Plane(first))),
+        plane: PlaneBase::Standard(StandardPlane::YZ),
+        join: false,
+        names: Default::default(),
+    };
+    let kind = FeatureKind::Mirror(Box::new(mirror));
+    ids.push(d.add_feature("S", kind).unwrap());
+    let empty = Sketch::new(Frame::WORLD, "Skizze2", Tolerance::default());
+    let kind = on(empty, SketchPlane::OnPlane(first));
+    ids.push(d.add_feature("Skizze2", kind).unwrap());
+    for id in &ids {
+        assert_eq!(d.feature(*id).unwrap().status, FeatureStatus::Ok);
+    }
+    (d, ids)
+}
+
+#[test]
+fn round_trip_keeps_paths_and_construction() {
+    let (d, ids) = with_construction();
+    let text = encode_version(&d.snapshot()).unwrap();
+    assert_eq!(value(&text)["format"], 52);
+    let back = decode_version(&text, "x").unwrap();
+    assert_eq!(encode_version(&back).unwrap(), text);
+    let loaded = Document::from_snapshot(back, 0.01).unwrap();
+    for id in ids {
+        let (a, b) = (loaded.feature(id).unwrap(), d.feature(id).unwrap());
+        assert_eq!(a.kind, b.kind);
+        assert_eq!(a.status, b.status);
+    }
+    let copies = |d: &Document| -> Vec<_> {
+        d.construction_copies()
+            .map(|c| (c.id, c.name.to_string(), c.geom))
+            .collect()
+    };
+    assert_eq!(copies(&d).len(), 7);
+    assert_eq!(copies(&loaded), copies(&d));
+    assert_eq!(encode_version(&loaded.snapshot()).unwrap(), text);
+}
+
+#[test]
+fn bodies_and_construction_do_not_mix() {
+    let (d, _) = with_construction();
+    let mut v = value(&encode_version(&d.snapshot()).unwrap());
+    let step = &mut v["features"][1]["art"];
+    assert!(step.get("koerper").is_none(), "{step}");
+    step["koerper"] = serde_json::json!([{"feature": 1, "index": 0}]);
+    let got = decode_version(&v.to_string(), "x");
+    assert!(matches!(got, Err(ProjectError::Corrupt { .. })));
+}
+
+#[test]
+fn step_numbers_stay_below_the_copies() {
+    let (d, _) = with_construction();
+    let mut snap = d.snapshot();
+    snap.next_id = 1 << 32;
+    assert!(Document::from_snapshot(snap, 0.01).is_err());
 }

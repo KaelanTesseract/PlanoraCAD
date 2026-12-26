@@ -13,7 +13,7 @@ use crate::error::FeatureError;
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, FeatureStatus};
 
 /// Nummer eines Exemplars für [`piece_key`]: fest je Lage, unabhängig von Anzahl und Abwahl.
-fn place_number(at: [i32; 2]) -> usize {
+pub(super) fn place_number(at: [i32; 2]) -> usize {
     let [i, j] = at.map(|n| n.rem_euclid(1 << 16) as usize);
     i << 16 | j
 }
@@ -50,14 +50,17 @@ impl PatternStep {
     ) -> Result<Computed, FeatureError> {
         let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
         let tol = &kernel.tolerance;
+        if let Some(source) = self.objects.construction() {
+            return self.compute_construction(source, doc, &solids, tol);
+        }
         let middle = || {
-            let sources: Vec<&Solid> = self.objects.iter().filter_map(|r| doc.body(*r)).collect();
+            let sources: Vec<&Solid> = self.objects.bodies().iter().filter_map(|r| doc.body(*r)).collect();
             middle_of(&sources, tol)
         };
         let mut motions = self.layout.motions(doc, &solids, tol, middle)?;
         motions.retain(|(at, _)| self.is_copy(at));
         let mut out = Computed::default();
-        for r in &self.objects {
+        for r in self.objects.bodies() {
             let solid = visible_body(doc, visible, *r)?;
             let owner = doc.body_key(*r);
             for (at, matrix) in &motions {
@@ -84,12 +87,12 @@ pub(crate) fn placed_parts(kind: &FeatureKind) -> Option<(&[BodyRef], Vec<Featur
     let mut place = Vec::new();
     match kind {
         FeatureKind::Pattern(p) => {
-            p.layout.dependencies(&mut place);
-            Some((&p.objects, place))
+            place.extend(p.axis_dependencies());
+            Some((p.objects.bodies(), place))
         }
         FeatureKind::Mirror(m) => {
-            m.plane.dependencies(&mut place);
-            Some((&m.objects, place))
+            place.extend(m.plane_dependencies());
+            Some((m.objects.bodies(), place))
         }
         _ => None,
     }
@@ -125,13 +128,13 @@ impl Document {
         let f = self.feature(r.feature)?;
         match &f.kind {
             FeatureKind::Pattern(p) => {
-                let per_body = f.result.as_ref()?.bodies.len() / p.objects.len().max(1);
-                p.objects.get(r.index.checked_div(per_body)?).copied()
+                let per_body = f.result.as_ref()?.bodies.len() / p.objects.bodies().len().max(1);
+                p.objects.bodies().get(r.index.checked_div(per_body)?).copied()
             }
             FeatureKind::Mirror(m) => {
                 let key = self.body_key(r);
                 let pieces = f.result.as_ref()?.piece_keys.len();
-                m.objects.iter().copied().find(|o| {
+                m.objects.bodies().iter().copied().find(|o| {
                     let owner = self.body_key(*o);
                     (1..=pieces).any(|n| piece_key(f.id, owner, n, &[]) == key)
                 })
@@ -154,6 +157,7 @@ impl Document {
     /// Gibt neuen Kopien nach dem Rechnen Namen, Material und Darstellungen ihrer Originale. Ein
     /// vorhandener Name bleibt; so ändert sich an alten Exemplaren nichts.
     pub(crate) fn name_placed_copies(&mut self) {
+        self.name_construction_copies();
         let mut new: Vec<(BodyRef, BodyKey)> = Vec::new();
         for f in &self.features {
             let (Some(names), Some(res)) = (copy_names(&f.kind), &f.result) else {

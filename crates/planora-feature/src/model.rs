@@ -849,6 +849,8 @@ impl FeatureKind {
             FeatureKind::Canvas(c) => c.dependencies(),
             FeatureKind::Hole(h) => h.dependencies(),
         };
+        // Eine Kopie von Konstruktionsgeometrie steht für ihren Schritt.
+        deps.iter_mut().for_each(|d| *d = d.owner());
         deps.sort();
         deps.dedup();
         deps
@@ -873,6 +875,7 @@ impl FeatureKind {
                 d.extend(c.source.weak_sources());
                 d
             })
+            .map(FeatureId::owner)
             .collect();
         deps.sort();
         deps.dedup();
@@ -909,7 +912,7 @@ impl FeatureKind {
             FeatureKind::MoveFaces(s) => crate::face_edit::pick_bodies(&s.picks),
             FeatureKind::ReplaceFaces(s) => crate::face_edit::pick_bodies(&s.picks),
             FeatureKind::Combine(s) => s.consumed(),
-            FeatureKind::Mirror(m) if m.join => m.objects.clone(),
+            FeatureKind::Mirror(m) if m.join => m.objects.bodies().to_vec(),
             FeatureKind::SplitBody(s) => s.bodies.clone(),
             FeatureKind::SplitFace(s) => crate::face_edit::pick_bodies(&s.faces),
             FeatureKind::Taper(s) => crate::face_edit::pick_bodies(&s.picks),
@@ -1129,6 +1132,8 @@ pub(crate) struct FeatureResult {
     pub(crate) axis: Option<crate::axes::AxisLine>,
     /// Lage eines Konstruktionspunkts (siehe [`Document::point_pos`]).
     pub(crate) point: Option<DVec3>,
+    /// Kopien von Konstruktionsgeometrie ([`Document::construction_copies`]).
+    pub(crate) placed: Vec<crate::pattern::construct::ConstructionCopy>,
     /// Koordinatensystem eines Benutzerkoordinatensystems (siehe [`Document::ucs_frame`]).
     pub(crate) ucs: Option<Frame>,
     /// Koordinatensystem des Trägers einer Leinwand (siehe [`Document::canvas_frame`]); bei

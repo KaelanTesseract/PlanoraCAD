@@ -49,7 +49,7 @@ Pfad `P(s)` mit Tangente `T(s)`, Länge `L`, Start `s0 = Start·L` (Anteil 0…1
 - **Ecke genau getroffen:** Es gilt die Richtung des Stücks davor.
 - **Laufrichtung:** Der Pfad beginnt am Ende, das den Objekten am nächsten liegt. Die Schnittstelle zählt den Startpunkt dabei aber weiter vom ursprünglichen Anfang und läuft so vom Pfad weg (Körper am fernen Ende, Start 0, Abstand 10: −10, −20 in gerader Verlängerung). Das ist sichtbar ein Fehler der Schnittstelle; „umkehren“ und Startpunkt widersprechen sich dort auch sonst („start point and flip direction set cannot work“).
 - **Konstruktionsachse als Pfad** nimmt Fusion nicht an, nur Kanten und Skizzenkurven.
-- **Konstruktionsgeometrie:** `q` gehört zum Ursprung der Ebene, zum Anfang der Achse oder zum Punkt. Kopien der Ursprungsebenen heißen `Ebene1`, `Ebene2` … (fortlaufende Vorgabenamen). Aufeinanderliegende Kopien sind erlaubt.
+- **Konstruktionsgeometrie:** `q` gehört zum Ursprung der Ebene, zur Mitte der gezeichneten Achsenstrecke (Ursprungsachse X: 12,125 mm) oder zum Punkt. Kopien der Ursprungsebenen heißen `Ebene1`, `Ebene2` … (fortlaufende Vorgabenamen). Aufeinanderliegende Kopien sind erlaubt.
 - **Rechteckig mit Ebene oder Achse:** Eine gewählte Richtung, die in der Ebene liegt oder mit der Achse gleichläuft, ist bei Anzahl > 1 ein Fehler („Die ausgewählten Achsen sind komplanar“ / „kollinear“). Die freie zweite Richtung wird nicht geprüft. Beim Kreis gibt es keine solche Prüfung.
 - **Spiegeln:** Achse in der Spiegelebene oder senkrecht dazu: Fehler. Punkt auf der Spiegelebene: Fehler. Eine Ebene, die die Spiegelebene schräg schneidet, geht. Bei der Ebene werden Normale und U gespiegelt.
 

@@ -50,7 +50,7 @@ fn circle(count: f64, angle: f64, spread: CircleSpread) -> PatternLayout {
 
 fn step(bodies: &[BodyRef], layout: PatternLayout) -> PatternStep {
     PatternStep {
-        objects: bodies.to_vec(),
+        objects: bodies.to_vec().into(),
         layout,
         suppressed: vec![],
         names: Default::default(),
@@ -312,7 +312,7 @@ fn a_copy_descends_from_its_original_only() {
     });
     let edge = EdgeRef::from_edge(s, along.unwrap().0, &Default::default()).unwrap();
     edit(&mut d, id, |s| {
-        s.objects = vec![b];
+        s.objects = vec![b].into();
         let mut first = row(None, 3.0, 20.0);
         first.axis = Some(AxisRef::Edge(edge));
         s.layout = rect(first, row(None, 1.0, 0.0));
