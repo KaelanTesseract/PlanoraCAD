@@ -454,7 +454,7 @@ fn corner_of_the_thread_on_the_seam() {
     for side in [-1.0, 1.0] {
         let turns = 0.75 + side * f.half_width(f.crest) / TAU;
         for shift in [0.0, 4e-8, 1e-5] {
-            let z = (6.0 + turns) * f.pitch + shift;
+            let z = (1.0 + turns) * f.pitch + shift;
             // Mit Fase ab der Höhe `z`, dann mit glattem Rest.
             let chamfered = turned(&[
                 (0.0, 0.0),
@@ -771,7 +771,7 @@ fn cancelling_stops_the_insertion() {
     };
     let stop = AtomicBool::new(true);
     let got = insert_thread(&s, wall(&s, &f), &cut, &Tolerance::default(), Some(&stop));
-    assert!(matches!(got, Err(ThreadFormError::Trim(_))), "{got:?}");
+    assert_eq!(got.map(|_| ()), Err(ThreadFormError::Cancelled));
 }
 
 // --- Spätere Schritte ---
@@ -831,6 +831,136 @@ cuts_at_the_end_of_the_thread! {
     cut_at_the_end_between_turns: 6.3, DMat4::IDENTITY;
     cut_at_the_end_tilted: 5.0, tilted();
     cut_at_the_end_tilted_between_turns: 6.5, tilted();
+}
+
+/// Schnitt 0,025 Steigungen hinter dem Gewindeende. Dort hörte die Flankenfläche einmal auf, und
+/// der Schnitt scheiterte. `size`: Radius der Spitze und Steigung, `head`: Kopf statt glattem Rest.
+fn check_cut_just_behind_the_end(size: [f64; 2], turns: f64, right_handed: bool, head: bool) {
+    let [crest, pitch] = size;
+    let f = ThreadForm {
+        right_handed,
+        ..form([crest, crest - 0.57 * pitch, crest - 0.3 * pitch, pitch])
+    };
+    let length = turns * pitch;
+    let radius = if head { 2.0 * crest } else { crest };
+    let behind = 0.025 * pitch;
+    // Oben und unten: Das Gewinde endet oder beginnt dort.
+    let [top, bottom] = [[0.0, length], [-pitch, 0.0]].map(|[from, to]| {
+        if head {
+            let shaft = cylinder(crest, 0.0, length);
+            union(
+                &shaft,
+                &cylinder(radius, if from < 0.0 { from } else { to }, pitch),
+            )
+        } else {
+            cylinder(crest, from, length + pitch)
+        }
+    });
+    let want = length * area(&f) + behind * disc(radius);
+    let start = if head { 0.0 } else { pitch };
+    let part = below(&threaded(&top, f, 0.0, length), length + behind);
+    assert_sound(&part, "Schnitt über dem Ende");
+    assert_volume(&part, want, 1e-5);
+    let part = above(&threaded(&bottom, f, start, start + length), -behind);
+    assert_sound(&part, "Schnitt unter dem Anfang");
+    assert_volume(&part, want, 1e-5);
+}
+
+macro_rules! cuts_just_behind_the_end {
+    ($($name:ident: $size:expr, $turns:expr, $right:expr, $head:expr;)*) => {$(
+        #[test]
+        fn $name() {
+            check_cut_just_behind_the_end($size, $turns, $right, $head);
+        }
+    )*};
+}
+
+cuts_just_behind_the_end! {
+    cut_just_behind_the_end_in_the_shaft: [4.97, 1.5], 3.0, true, false;
+    cut_just_behind_the_end_in_the_shaft_between_turns: [7.97, 2.0], 3.4, true, false;
+    cut_just_behind_the_end_in_the_shaft_left: [4.97, 1.5], 3.0, false, false;
+    cut_just_behind_the_end_in_the_head: [4.97, 1.5], 3.0, true, true;
+    cut_just_behind_the_end_in_the_head_between_turns: [17.97, 4.0], 3.4, true, true;
+    cut_just_behind_the_end_in_the_head_left: [17.97, 4.0], 3.4, false, true;
+}
+
+/// Ein Rest unter 0,01 mm wäre für jeden späteren Schnitt zu schmal: Das Gewinde rastet ein.
+fn check_tiny_rest(s: &Solid, f: ThreadForm) {
+    let whole = volume(&threaded(s, f, 0.0, 6.0));
+    for gap in [2e-6, 1e-5, 1e-3] {
+        for (start, end) in [(0.0, 6.0 - gap), (gap, 6.0), (gap, 6.0 - gap)] {
+            let t = threaded(s, f, start, end);
+            assert_ends(&t, &[]);
+            assert_volume(&t, whole, 1e-9);
+            assert_volume(&below(&t, 2.5), whole * 2.5 / 6.0, 1e-5);
+        }
+    }
+}
+
+#[test]
+fn tiny_rest_joins_the_thread_on_a_bolt() {
+    check_tiny_rest(&bolt(6.0), form(M10));
+}
+
+#[test]
+fn tiny_rest_joins_the_thread_in_a_hole() {
+    check_tiny_rest(&plate(6.0), form(M10_INNER));
+}
+
+/// Ein breiterer Rest bleibt stehen und lässt sich schneiden.
+#[test]
+fn narrow_rest_can_still_be_cut() {
+    let f = form(M10);
+    let t = threaded(&bolt(9.0), f, 0.02, 8.98);
+    assert_ends(&t, &[(0.02, 1.0), (8.98, -1.0)]);
+    let part = below(&t, 4.0);
+    assert_sound(&part, "Schnitt");
+    assert_volume(&part, 3.98 * area(&f) + 0.02 * disc(f.crest), 1e-5);
+}
+
+/// Auch zwischen zwei Gewinden bleibt kein haarfeiner Rest: Ihre Nuten liefen ineinander.
+#[test]
+fn tiny_rest_between_two_threads_is_refused() {
+    let f = form(M10);
+    let s = threaded(&bolt(14.0), f, 5.0, 9.0);
+    let rests = |upper: bool| {
+        let found = faces_where(&s, |p, _| {
+            let on_wall = (p.truncate().length() - f.crest).abs() < 1e-6;
+            on_wall && if upper { p.z > 9.5 } else { p.z < 4.5 }
+        });
+        assert_eq!(found.len(), 1);
+        found[0]
+    };
+    let insert = |upper: bool, start: f64, end: f64| {
+        let cut = ThreadCut {
+            form: f,
+            start,
+            end,
+        };
+        insert_thread(&s, rests(upper), &cut, &Tolerance::default(), None)
+    };
+    for gap in [2e-6, 1e-5, 1e-3] {
+        for got in [insert(true, gap, 4.0), insert(false, 1.0, 5.0 - gap)] {
+            assert_eq!(got.map(|_| ()), Err(ThreadFormError::Neighbour), "{gap}");
+        }
+        // Am freien Ende des Rests rastet auch das zweite Gewinde ein.
+        let t = insert(true, 1.0, 5.0 - gap).unwrap();
+        assert_ends(&t, &[(5.0, 1.0), (9.0, -1.0), (10.0, 1.0)]);
+        let part = below(&t, 12.0);
+        assert_sound(&part, "Schnitt durch das zweite Gewinde");
+        assert_volume(&part, 6.0 * area(&f) + 6.0 * disc(f.crest), 1e-5);
+    }
+}
+
+#[test]
+fn head_and_its_chamfer_after_the_thread() {
+    let f = form(M10);
+    let t = union(&threaded(&bolt(9.0), f, 0.0, 9.0), &cylinder(8.0, 9.0, 5.0));
+    let rim = |p: DVec3| (p.z - 14.0).abs() < 1e-9 && (p.truncate().length() - 8.0).abs() < 1e-9;
+    let t = blend(&t, 1.0, true, rim);
+    assert_sound(&t, "Kopf mit Fase");
+    let cone = PI * (64.0 + 56.0 + 49.0) / 3.0;
+    assert_volume(&t, 9.0 * area(&f) + 4.0 * disc(8.0) + cone, 1e-5);
 }
 
 #[test]

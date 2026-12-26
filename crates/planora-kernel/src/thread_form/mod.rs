@@ -10,6 +10,7 @@ pub use build::thread_body;
 pub use insert::{ThreadCut, insert_thread};
 pub use profile::ThreadForm;
 
+use crate::boolean::budget::cancelled;
 use planora_i18n::tr;
 use std::fmt;
 
@@ -30,6 +31,8 @@ pub enum ThreadFormError {
     Neighbour,
     /// Das Gewinde lässt sich nicht auf die Wand zuschneiden (mit Grund).
     Trim(String),
+    /// Abbruch durch den Aufrufer.
+    Cancelled,
 }
 
 impl fmt::Display for ThreadFormError {
@@ -45,6 +48,7 @@ impl fmt::Display for ThreadFormError {
             ThreadFormError::Trim(reason) => {
                 tr!("kernel-thread-trim", reason = reason.as_str())
             }
+            ThreadFormError::Cancelled => cancelled(),
         })
     }
 }

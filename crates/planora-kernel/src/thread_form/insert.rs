@@ -6,9 +6,9 @@
 //! Nut. Bleibt ein Stück Wand übrig, ist es eine eigene glatte Fläche.
 
 use super::build::{END_ROLE, Skin, add_thread_faces, raised, tag};
+use super::profile::MIN_SIZE;
 use super::room::Room;
 use super::{ThreadForm, ThreadFormError};
-use crate::boolean::budget::cancelled;
 use crate::geometry::{Curve, Surface, UvRect};
 use crate::ids::Id;
 use crate::topology::{
@@ -34,7 +34,10 @@ pub struct ThreadCut {
 /// Fehler: [`Wall`](ThreadFormError::Wall), wenn die Wand nicht glatt ist (Rand aus zwei vollen
 /// Kreisen quer zur Achse), nicht zu den Maßen passt oder kürzer ist als das Gewinde;
 /// [`Neighbour`](ThreadFormError::Neighbour), wenn die Nut eine andere Fläche träfe. Bei Abbruch
-/// über `cancel` ist es [`Trim`](ThreadFormError::Trim).
+/// über `cancel` ist es [`Cancelled`](ThreadFormError::Cancelled).
+///
+/// Ein glatter Rest unter [`MIN_SIZE`] entsteht nicht: Das Gewinde reicht dann bis an das Ende der
+/// Wand.
 pub fn insert_thread(
     solid: &Solid,
     wall: Id<Face>,
@@ -43,7 +46,7 @@ pub fn insert_thread(
     cancel: Option<&AtomicBool>,
 ) -> Result<Solid, ThreadFormError> {
     if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
-        return Err(ThreadFormError::Trim(cancelled()));
+        return Err(ThreadFormError::Cancelled);
     }
     cut.form.check()?;
     let smooth = SmoothWall::new(solid, wall, tol).ok_or(ThreadFormError::Wall)?;
@@ -59,7 +62,8 @@ pub fn insert_thread(
         crest: smooth.radius,
         ..cut.form
     };
-    let reaches = [cut.start <= tol.linear, cut.end >= high - low - tol.linear];
+    // Eine so schmale Fläche könnte kein späterer Schnitt und kein Import mehr auflösen.
+    let reaches = [cut.start < MIN_SIZE, cut.end > high - low - MIN_SIZE];
     let span = [
         if reaches[0] { low } else { low + cut.start },
         if reaches[1] { high } else { low + cut.end },

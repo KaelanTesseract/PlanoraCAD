@@ -7,7 +7,6 @@
 //! Flächen.
 
 use super::ThreadFormError;
-use crate::boolean::budget::cancelled;
 use crate::boolean::uv::{Containment, FaceAccel, point_in_face_with};
 use crate::boolean::{FaceGeom, face_geom};
 use crate::bounds::curve_extremes;
@@ -239,12 +238,11 @@ impl Room<'_> {
                 radius,
                 slope,
             } if self.is_axis(frame) => {
-                // Der zweite Mantel liegt gespiegelt zur Achse.
-                let hits = [1.0, -1.0].map(|side| {
-                    let from = DVec2::new(side * radius, at(frame));
-                    tube.on_line(from, DVec2::new(side * slope, up(frame)))
-                });
-                Some(hits.into_iter().flatten().collect())
+                let hit = tube.on_line(
+                    DVec2::new(*radius, at(frame)),
+                    DVec2::new(*slope, up(frame)),
+                );
+                Some(hit.into_iter().collect())
             }
             Surface::Sphere { frame, radius }
                 if self.meridian(frame.origin).x <= self.tol.linear =>
@@ -403,7 +401,7 @@ impl Steps<'_> {
         self.count.set(n.wrapping_add(1));
         if n.is_multiple_of(CANCEL_EVERY) && self.cancel.is_some_and(|c| c.load(Ordering::Relaxed))
         {
-            return Err(ThreadFormError::Trim(cancelled()));
+            return Err(ThreadFormError::Cancelled);
         }
         Ok(())
     }
@@ -440,7 +438,9 @@ fn face_edges(face: &Face) -> impl Iterator<Item = Id<Edge>> + '_ {
         .flat_map(|lp| lp.half_edges.iter().map(|he| he.edge))
 }
 
-/// Abstand zur unbegrenzten analytischen Fläche, höchstens der wahre.
+/// Abstand zur unbegrenzten analytischen Fläche, höchstens der wahre. Bei Kegeln zählt nur der
+/// Mantel mit positivem Radius; Flächen auf dem zweiten hinter der Spitze kennt der Kernel nicht
+/// (siehe [`Surface::project`]).
 fn surface_distance(surface: &Surface, p: DVec3) -> f64 {
     let outer = surface.implicit(p).abs();
     match surface {
@@ -508,4 +508,53 @@ fn surface_speed(s: &NurbsSurface) -> DVec2 {
             polygon_speed(s.knots_u(), along_u),
             polygon_speed(s.knots_v(), along_v),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boolean::{BoolOp, boolean};
+    use crate::primitives::{make_box, make_cylinder};
+
+    /// Der Abbruch wirkt auch, wenn er erst während der Prüfung kommt.
+    #[test]
+    fn a_later_cancel_stops_the_search() {
+        let stop = AtomicBool::new(false);
+        let steps = Steps {
+            cancel: Some(&stop),
+            count: Cell::new(0),
+        };
+        assert_eq!(steps.next(), Ok(()));
+        stop.store(true, Ordering::Relaxed);
+        let more = (0..CANCEL_EVERY).position(|_| steps.next().is_err());
+        assert_eq!(more, Some(CANCEL_EVERY as usize - 1));
+    }
+
+    #[test]
+    fn a_cancelled_check_says_so() {
+        let tol = Tolerance::default();
+        // Viertelloch an der Ecke eines Quaders: Seine geraden Kanten müssen abgesucht werden.
+        let block = make_box(DVec3::splat(20.0), &tol).unwrap();
+        let tool = make_cylinder(5.0, 20.0, &tol).unwrap();
+        let solid = boolean(&block, &tool, BoolOp::Difference, &tol).unwrap();
+        let is_wall = |f: &Face| matches!(f.surface, Surface::Cylinder { .. });
+        let wall = solid.faces.iter().find(|(_, f)| is_wall(f)).unwrap().0;
+        let stop = AtomicBool::new(true);
+        let check = |cancel| {
+            Room {
+                solid: &solid,
+                wall,
+                frame: &Frame::WORLD,
+                crest: 5.0,
+                root: 6.0,
+                span: [2.0, 18.0],
+                end_planes: Vec::new(),
+                tol: &tol,
+                cancel,
+            }
+            .check()
+        };
+        assert_eq!(check(None), Err(ThreadFormError::Neighbour));
+        assert_eq!(check(Some(&stop)), Err(ThreadFormError::Cancelled));
+    }
 }

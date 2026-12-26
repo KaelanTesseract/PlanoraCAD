@@ -656,4 +656,6 @@ fn errors_have_a_text() {
     let trim = ThreadFormError::Trim("Ursache".into()).to_string();
     assert!(trim.contains("Ursache"));
     assert!(ThreadFormError::TooManyTurns.to_string().contains("200"));
+    let cancelled = ThreadFormError::Cancelled.to_string();
+    assert_eq!(cancelled, BooleanError::Cancelled.to_string());
 }

@@ -26,8 +26,9 @@ const MIN_SECTION: f64 = 0.01;
 const ALONG_SPANS: usize = 12;
 /// So weit (in halben Gängen) laufen die Flanken als Träger über die Enden des Gewindes hinaus; die
 /// Fläche selbst endet genau dort. Sonst liefe eine Ebene, die später genau am Ende schneidet,
-/// längs des Rands der Freiformfläche, und der Schnitt scheiterte je nach Rundung.
-const OVERHANG: f64 = 0.05;
+/// längs des Rands der Freiformfläche, und der Schnitt scheiterte je nach Rundung. Genau am Ende des
+/// Überstands scheitert er weiter; der Wert ist deshalb krumm wie [`FIRST_SECTION`].
+const OVERHANG: f64 = 0.0537;
 /// Rundungsspielraum beim Zählen der Gänge.
 const TURNS_SLACK: f64 = 1e-9;
 
