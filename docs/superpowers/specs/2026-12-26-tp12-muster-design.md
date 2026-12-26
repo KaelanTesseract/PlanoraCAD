@@ -82,7 +82,7 @@ Unterstützt: Grundkörper, Extrusion, Drehen, Rundung, Fase, Schale, Anordnung,
 - Kernel: neu nur `face_ops/paste.rs` in Etappe 4.
 - Flächen der Kopien bekommen den Schritt als Herkunft und Exemplar + alte Rolle als Rolle; so bleiben Flächenbezüge eindeutig.
 - `thread_form/`, `hole*.rs`, `thread.rs` bleiben unberührt bis Etappe 5.
-- Datei: neue Nummer nur, wenn das Dokument eine Anordnung oder Spiegelung enthält. Nächste freie Nummer beim Merge (heute 52), mit TP 11 abgesprochen.
+- Datei: neue Nummer nur, wenn das Dokument eine Anordnung oder Spiegelung enthält. Nummer 52, mit TP 11 abgesprochen (TP 11 Etappe 3 nimmt 53).
 
 ## 6. Abweichungen und Entscheidungen
 
