@@ -89,6 +89,7 @@ impl Document {
         repicked: &[BodyRef],
     ) -> Result<RecomputeReport, FeatureError> {
         prune_sketch(&mut kind);
+        crate::thread::check_plain_values(&kind, &formulas)?;
         let f = &self.features[idx];
         Document::check_new_broken(
             Some(f.id),

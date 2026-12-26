@@ -80,6 +80,7 @@ pub fn entry(a: Action) -> Option<CatalogEntry> {
 pub fn search_words(a: Action) -> String {
     match a {
         Action::Shell => tr!("search-words-shell"),
+        Action::Thread => tr!("search-words-thread"),
         // Das Fenster heißt „Kombinieren“, wie in Fusion.
         Action::BooleanUnion | Action::BooleanSubtract | Action::BooleanIntersect => {
             tr!("boolean-title")
@@ -294,14 +295,15 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
                 Ok(())
             }
         }
-        Action::ExtrudeSketch | Action::RevolveSketch | Action::Hole => {
+        Action::ExtrudeSketch | Action::RevolveSketch | Action::Hole | Action::Thread => {
             if read_only {
                 return old();
             }
             let kind = match a {
                 Action::ExtrudeSketch => CreateKind::Extrusion,
                 Action::RevolveSketch => CreateKind::Revolution,
-                _ => CreateKind::Hole,
+                Action::Hole => CreateKind::Hole,
+                _ => CreateKind::Thread,
             };
             crate::app::create_blocked(ws, kind).map_or(Ok(()), Err)
         }
@@ -499,6 +501,7 @@ fn icon_of(a: Action) -> Option<IconSource> {
         A::RemoveBody => font(Icon::Close),
         A::PressPull => font(Icon::Extrude),
         A::Hole => Some(IconSource::Feature(FeatureIcon::Hole)),
+        A::Thread => Some(IconSource::Feature(FeatureIcon::Thread)),
         A::ToggleVisibility | A::Isolate | A::Unisolate | A::ShowAll => font(Icon::Visible),
         A::ToggleSelectable => font(Icon::Lock),
         // Stift auf Blatt (Phosphor `note-pencil`): Bearbeiten.

@@ -22,7 +22,7 @@ use crate::state::{AppState, redo_failed, undo_failed};
 use crate::step_import_dialog::StepImportDialog;
 use crate::ucs_dialog::UcsDialog;
 use crate::undo_labels::describe_change;
-use planora_feature::{FeatureId, PluginBodyOp, PluginSection, Snapshot};
+use planora_feature::{FeatureId, FeatureKind, PluginBodyOp, PluginSection, Snapshot};
 use planora_i18n::tr;
 use planora_plugin_host::runtime::DocumentEvent;
 use planora_project::config::{
@@ -1346,6 +1346,10 @@ impl DocTab {
             // „Verschieben/Kopieren“, „Ausrichten“, „Konstruktionsgeometrie“ und BKS wählen in
             // derselben Ansicht. Der Marker gehört schon zu diesem Schritt und bleibt.
             self.close_construct_dialog();
+            let kind = self.state.document.feature(id).map(|f| &f.kind);
+            if matches!(kind, Some(FeatureKind::Hole(_) | FeatureKind::Thread(_))) {
+                self.state.reload_threads();
+            }
             self.feature_dialog = FeatureDialog::new(&self.state, id);
             // Die Bohrung wählt Punkt, Kanten und Ziel in der Ansicht: „Konstruktionsgeometrie“
             // und „BKS“ schließen wie beim Anlegen einer Bohrung.
@@ -1460,14 +1464,16 @@ impl DocTab {
     /// Ersetzt den ganzen Zustand des Tabs (Autosicherung übernommen, Version wiederhergestellt):
     /// ein neuer Verlauf beginnt, die Fenster des alten Stands schließen.
     pub fn replace_state(&mut self, state: AppState) {
-        // Die gemerkten Werte des Werkzeugs „Text“ und des Fensters „Bohrung“ gehören zum
+        // Die gemerkten Werte des Werkzeugs „Text“, der Bohrung und der Gewinde gehören zum
         // Programmlauf, nicht zum Stand.
         let memory = self.state.text_memory_share().clone();
         let holes = self.state.hole_last.clone();
+        let threads = self.state.thread_memory.clone();
         let before = self.state.document.plugin_sections().clone();
         self.state = state;
         self.state.share_text_memory(&memory);
         self.state.share_hole_memory(&holes);
+        self.state.share_thread_memory(&threads);
         (self.history, self.tracker) = fresh_history(&self.state);
         self.count_change(&before);
         self.reshape_due = true;
@@ -1687,6 +1693,8 @@ pub struct Workspace {
     text_memory: crate::sketch_text::TextMemoryShare,
     /// Die zuletzt benutzten Werte des Fensters „Bohrung“, ebenso für alle Tabs.
     hole_memory: crate::hole_dialog::HoleMemory,
+    /// Gemerkte Gewindegröße und Ort von threads.json, ebenso für alle Tabs.
+    pub(crate) thread_memory: crate::thread_choice::ThreadMemory,
     /// Die Grafikkarte rechnet die Normalen der Analyse (Zebra) genau aus der Fläche
     /// ([`planora_render::gpu::GpuScene::install`]); sonst nimmt sie die Netznormale.
     pub analysis_exact: bool,
@@ -1760,6 +1768,7 @@ impl Workspace {
             untitled: 0,
             text_memory: Default::default(),
             hole_memory: Default::default(),
+            thread_memory: Default::default(),
             analysis_exact: true,
             analysis_limits: Default::default(),
         };
@@ -1797,6 +1806,7 @@ impl Workspace {
         init_default_material(&mut state, &self.config);
         state.share_text_memory(&self.text_memory);
         state.share_hole_memory(&self.hole_memory);
+        state.share_thread_memory(&self.thread_memory);
         state.dark = dark;
         state.rebuild_scene();
         state.frame_all();
@@ -2125,6 +2135,7 @@ impl Workspace {
     fn push_tab(&mut self, mut tab: DocTab) -> usize {
         tab.state.share_text_memory(&self.text_memory);
         tab.state.share_hole_memory(&self.hole_memory);
+        tab.state.share_thread_memory(&self.thread_memory);
         if self.replace_empty_start_tab() {
             self.tabs[0] = tab;
             self.active = 0;
@@ -2333,6 +2344,7 @@ impl Workspace {
         tab.plugin_pending = prepared.pending;
         tab.state.share_text_memory(&self.text_memory);
         tab.state.share_hole_memory(&self.hole_memory);
+        tab.state.share_thread_memory(&self.thread_memory);
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
         self.plugins.document.queue(DocumentEvent::Opened);

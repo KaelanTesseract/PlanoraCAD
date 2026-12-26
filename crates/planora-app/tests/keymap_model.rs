@@ -413,6 +413,7 @@ fn model_defaults_and_conflicts_with_all_actions() {
             Action::BooleanIntersect,
             Action::PressPull,
             Action::Hole,
+            Action::Thread,
             // TP 9: „Verschieben/Kopieren“, „Ausrichten“ und „Maßstab“.
             Action::MoveCopy,
             Action::Align,

@@ -555,6 +555,7 @@ fn created_label(kind: &FeatureKind) -> String {
         FeatureKind::Shell(_) => tr!("undo-shell"),
         FeatureKind::OffsetFaces(_) => tr!("undo-offset-faces"),
         FeatureKind::ReplaceFaces(_) => tr!("undo-replace-faces"),
+        FeatureKind::Thread(_) => tr!("undo-thread"),
         FeatureKind::MoveFaces(s) => s.motion.label(),
         FeatureKind::Combine(s) => match s.op {
             BoolOp::Union => tr!("undo-union"),

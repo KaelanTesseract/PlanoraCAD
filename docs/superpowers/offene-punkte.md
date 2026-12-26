@@ -5119,9 +5119,11 @@ trotzdem das Durchgangsloch. Die Senkfelder sind dann nicht grau: Sie beginnen m
 ### Weggelassene Normen und spätere Etappen
 
 - **Nebennormen fehlen:** ACME, Trapez-, Holz-, Blech- und Kunststoffgewinde, GOST, GB und JIS. Die
-  erweiterbare Bibliothek (Etappe 2) soll Einzelfälle abdecken.
-- **Etappe 2 ist offen:** Befehl „Gewinde“ an Bolzen und vorhandenen Löchern, eigene Einträge in der
-  Bibliothek. Sie braucht das Versetzen von Flächen aus TP 13; Etappe 1 davon (Schale) ist gemergt.
+  eigenen Einträge in `threads.json` (Etappe 2) decken Einzelfälle ab.
+- **Etappe 2 ist umgesetzt** (Zweig `feature/tp11-gewinde`, Plan `plans/2026-12-25-tp11-etappe2-gewinde.md`): Befehl
+  „Gewinde“ an Bolzen und vorhandenen Löchern, eigene Einträge in der Bibliothek. Am 25.12.2026 in Fusion
+  nachgemessen (Spec §3). Nicht gemessen: welches Ende bei Teillänge die Vorgabe ist; bis dahin gilt das Ende,
+  das dem Klick näher liegt.
 - **Etappe 3 ist offen:** „Modelliert“ in beiden Befehlen, mit Arbeit am Kernel. Bis dahin steht der
   Schalter grau im Fenster.
 - **Kein Zahlenvergleich:** Für M42 bis M64 außen fehlt eine zweite Quelle. Diese Größen rechnen mit
@@ -5148,7 +5150,6 @@ offen, genähert oder nicht gemessen ist.
   Zylinderschraube zeigen wir Größen ohne Senkmaß (M1, M7), Fusion beginnt bei M1,4.
 - **Bohrung und „Fläche versetzen“/„Drücken/Ziehen“ (TP 13):** An Wand, Boden oder Senkung einer Bohrung entsteht immer
   ein neuer Schritt; die Bohrung selbst ändert sich nicht. Ob Fusion hier die Bohrung bearbeitet, ist nicht gemessen.
-  Versetzt man die Wand einer Gewindebohrung, bleibt die Gewindelinie auf dem alten Durchmesser stehen.
 - **Größe M2,3** fehlt in der Bibliothek. Fusion schlägt sie bei Ø 1,875 vor, wir die nächste vorhandene.
 
 **Fenster, nicht in Fusion gemessen** (Claudes Festlegungen, von Dennis prüfbar):
@@ -5219,6 +5220,29 @@ im Rad an derselben Stelle und nicht in der Liste darunter.
 
 **Nicht verglichen:** „Bohrung“ im Kontextmenü der Skizze im Baum, Start im Zylinder, Berührung von
 innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „Alle Arbeitselemente“.
+
+### Grenzen des Gewindes an Flächen
+
+- **Langloch, Linie am anderen Ende:** Das Gewinde an einem Ende bringt beide Enden auf das Maß, die Linie
+  liegt nur auf den gewählten. Ob Fusion sie auch am nicht gewählten Ende zeichnet, ist nicht gemessen.
+- **Stufen, die erst ein späterer Schritt verschmilzt:** Bekommt erst ein weiterer Schritt den Nachbarn auf
+  dasselbe Maß, behält die gemeinsame Fläche nur eine Marke. Die Linie der anderen Stufe fehlt dann.
+  In einem gemeinsamen Schritt gewählt, tragen beide die Linie.
+- **Teilen und Kombinieren (TP 13):** Jedes Stück zeigt die Linie, soweit seine Wand reicht; beim Kombinieren
+  auch an der Wand, die vom Werkzeug kommt, mit und ohne „Werkzeuge beibehalten“. Ein abgezogener Gewindebolzen
+  hinterlässt keine Linie im Loch, ein abgezogenes Teil mit Gewindeloch keine am Zapfen. An einer halben Wand
+  läuft die Linie wie bisher ganz herum; nach einem schrägen Schnitt reicht sie in jedem Stück bis zum
+  äußersten Punkt der Wand, steht dort also auf einer Seite über. Stoßen beim Kombinieren
+  zwei Teilstücke derselben Gewindewand aneinander und bleibt ein Werkzeug stehen (quer geteilter Bolzen, als
+  Schnittmenge oder wieder vereinigt), hat die Wand zwei Linien, die sich an der Naht treffen; die
+  Schraubenlinie kann dort versetzt sein. In Fusion nicht gemessen.
+- **Zwei Gewinde auf derselben Fläche (eigene Entscheidung):** Wo sie sich überdecken, zeigt die Ansicht nur
+  das im Verlauf spätere; vom älteren bleibt der Rest. In Fusion nicht gemessen.
+  Besteht die Wand aus Flächen mit verschiedenen Marken (vor allem zwei Halbschalen aus einer STEP-Datei) und
+  trägt nur eine davon das spätere Gewinde, bleibt die ältere Linie ganz stehen; beide liegen dann übereinander.
+  Grund: Die Überdeckung zählt je Fläche (`Covered` in `cosmetic_thread.rs`), nicht je Achse und Durchmesser.
+  Mit „Fläche teilen“ geteilte Wände sind nicht betroffen: Beide Hälften behalten ihre Marke, und das spätere
+  Gewinde gilt für beide. Ob Fusion bei der Wahl einer Hälfte auch die andere mitnimmt, ist nicht gemessen.
 
 ### Grenzen der Bohrung
 
@@ -5358,7 +5382,7 @@ In Fusion nicht gemessen, eigene Festlegungen; Prüfpunkte Handtest:
 
 ### Zusammen mit der Schale (Merge mit TP 13, 2026-12-24)
 - **Schale, „Fläche versetzen“ und „Fläche ersetzen“ an elliptischen Flächen** lehnt das Programm mit dem Namen der Fläche ab, auch wenn nur ein Nachbar am Körper elliptisch ist: Die versetzte Fläche ist keine elliptische mehr, gleichmäßig dick ginge es nur genähert (wie bei Freiformflächen).
-- **Dateiformat:** Schale 44, versetzte und ersetzte Flächen 45, die Bohrung 46, die Schritte aus TP 9 47. Es gilt die höchste Nummer, die das Dokument braucht.
+- **Dateiformat:** Schale 44, versetzte und ersetzte Flächen 45, die Bohrung 46, die Schritte aus TP 9 47, Teilen und Kombinieren 48, „Gewinde“ und eigene Gewinde 49, „Flächen verschieben“ 50. Es gilt die höchste Nummer, die das Dokument braucht.
 - **Kette eines Körpers:** Eine Schale mit mehreren Körpern zählt je Körper, wie „Verschieben“. Bei einem abgetrennten Stück steht nicht fest, von welchem Körper es stammt; „In Zeitachse suchen“ wählt dann die Schritte aller Körper der Schale.
 - **Menü „Bearbeiten“ in niedrigen Fenstern:** Bei etwa 600 Punkten Höhe passen nicht alle Einträge ins Bild; das Menü rollt dann mit dem Mausrad und folgt den Pfeiltasten.
 - **„Automatisch“ nach „Maßstab“:** Die Zahl der Extrusion oder Rundung passt nicht mehr zum Weg der Fläche; „Drücken/Ziehen“ legt deshalb einen neuen Versatz an. An verschobenen und ausgerichteten Körpern ändert es weiter den Ursprung (Ausnahme: nächster Punkt), an einer Kopie entsteht ein neuer Versatz. In Fusion nicht gemessen.
@@ -5379,7 +5403,7 @@ Bekannte Grenzen, älter als TP 9 (dieselben Körper scheitern ohne die neuen Sc
 
 ## TP 9 zusammen mit TP 11 – Bohrung an bewegten, kopierten und skalierten Körpern (2026-12-25)
 
-- **Kosmetische Gewinde gehen mit dem Körper (eigene Entscheidung):** Verschieben, Ausrichten und Maßstab bilden die Linie genauso ab wie den Körper; bei „Nicht einheitlich“ wird sie also oval und ihre Steigung gestreckt. Eine Kopie hat ihr eigenes Gewinde, ein entfernter Körper keines. Bezeichnung und Maße im Schritt „Bohrung“ bleiben unverändert: Ein auf das Doppelte skaliertes M10 heißt dort weiter M10. Auch die Vorschau der drei Fenster nimmt die Linie mit. Der kleine Abstand der Linie zur Wand (0,02 mm) bleibt beim Skalieren gleich. In Fusion nicht gemessen.
+- **Kosmetische Gewinde gehen mit dem Körper (eigene Entscheidung):** Verschieben, Ausrichten und Maßstab bilden die Linie genauso ab wie den Körper; bei „Nicht einheitlich“ wird sie also oval und ihre Steigung gestreckt. Eine Kopie hat ihr eigenes Gewinde, ein entfernter Körper keines. Das gilt genauso für den Schritt „Gewinde“, auch bei Teillängen. Bezeichnung und Maße in den Schritten „Bohrung“ und „Gewinde“ bleiben unverändert: Ein auf das Doppelte skaliertes M10 heißt dort weiter M10. Ändert ein späterer Schritt die Fläche selbst (etwa „Fläche versetzen“), entfällt die Linie dort. Nach „Flächen verschieben“ geht die Linie des Schritts „Gewinde“ mit einer seitlich verschobenen Wand mit, die einer Gewindebohrung entfällt; gekippt entfallen beide. Wandert nur ein Nachbar wie der Deckel, bleibt die Linie, soweit ihre Wand noch steht. Auch die Vorschau der drei Fenster nimmt die Linie mit. Der kleine Abstand der Linie zur Wand (0,02 mm) bleibt beim Skalieren gleich. In Fusion nicht gemessen.
 - **Drücken/Ziehen an einem ausgerichteten Körper (Bezüge, die nur halb mitwandern):** Hängt die Bewegung an der gezogenen Fläche, ändert Q nicht die Zahl der Extrusion, sondern legt einen neuen Versatz an, damit die Fläche unter der Hand wandert. Erkannt werden Bezüge direkt am Körper (Fläche, Kante, Ende einer Kante, Fangpunkt darauf). Nicht erkannt werden die Mitte einer Kante, die auf der gezogenen Fläche endet (sie wandert nur um die Hälfte mit), und ein Punkt, eine Achse oder ein Benutzerkoordinatensystem, die als eigener Schritt an der Fläche hängen. Dann ändert Q die Zahl der Extrusion, und der Körper verschiebt sich dabei mit seinem Bezug. Das Ergebnis ist gültig und mit Strg+Z zurückzunehmen.
 - **„Bis“ an einer ovalen Fläche:** Geht nicht; die Meldung nennt die Fläche. In einen ovalen Körper bohren geht, auch durch die ovale Seite hinaus („Alle“). Fusion-Verhalten nicht gemessen.
 - **Reihenfolge in der Zeitleiste:** Die Bohrung liest auch die Körper ihrer Platzierung, ihrer Bezugskanten und ihres Ziels. Ein Schritt, der einen davon verbraucht, lässt sich nicht davor ziehen (wie bei „Fläche ersetzen“).
@@ -5400,7 +5424,7 @@ Stand: 2026-12-25. Plan: `plans/2026-12-25-tp13-flaechen-verschieben.md`, Messwe
 - Beim Wechsel von „Objekt verschieben“ beginnen Auswahl und Bewegung neu.
 
 ### Hinweise
-- **Dateiformat 50:** 49 ist für die Gewinde aus TP 11 frei gehalten (`RESERVED_FORMAT` in `convert.rs`); kommt TP 11 dazu, entfällt die Konstante.
+- **Dateiformat 50:** 49 gehört den Gewinden aus TP 11 Etappe 2. Enthält ein Dokument beides, gilt 50.
 - **Drücken/Ziehen nach „Flächen verschieben“:** Wurde nur eine Rundung verschoben und der Deckel wanderte mit, ändert Q am Deckel weiter die Höhe der Extrusion. Nur wenn die Bewegung einen Punkt am Deckel selbst als Bezug hat, wäre ein neuer Versatz richtig; das erkennt das Programm nicht.
 - **Klicks bei offener Vorschau** treffen den Körper dort, wo er vor dem Schritt war, wie bei „Fläche versetzen“. Das gilt auch für „Drehpunkt festlegen“.
 

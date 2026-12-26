@@ -214,6 +214,11 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
                 p.faces.iter_mut().for_each(&mut *out);
             }
         }
+        FeatureKind::Thread(t) => {
+            for p in &mut t.picks {
+                p.faces.iter_mut().for_each(&mut *out);
+            }
+        }
         FeatureKind::MoveFaces(s) => {
             for p in &mut s.picks {
                 p.faces.iter_mut().for_each(&mut *out);

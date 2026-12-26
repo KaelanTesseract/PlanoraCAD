@@ -246,6 +246,10 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
             BlendArt::RundungVariabel { .. } => Vec::new(),
         },
         FeatureKind::OffsetFaces(_) => vec![Abstand],
+        FeatureKind::Thread(t) => match t.part {
+            Some(_) => vec![GewindeLaenge, GewindeVersatz],
+            None => Vec::new(),
+        },
         FeatureKind::ReplaceFaces(_)
         | FeatureKind::Combine(_)
         | FeatureKind::SplitBody(_)
@@ -538,6 +542,11 @@ macro_rules! field_table {
                 Abstand => Some($($r)+ s.distance),
                 _ => None,
             },
+            FeatureKind::Thread(t) => match ($($r)+ t.part, $key) {
+                (Some(p), GewindeLaenge) => Some($($r)+ p.length),
+                (Some(p), GewindeVersatz) => Some($($r)+ p.offset),
+                _ => None,
+            },
             FeatureKind::Shell(s) => match $key {
                 InnereDicke => Some($($r)+ s.inside),
                 AeussereDicke => Some($($r)+ s.outside),
@@ -725,6 +734,10 @@ fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Opt
             | FeatureKind::MoveFaces(_)
     ) {
         return None;
+    }
+    // Gewinde: Länge und Versatz dürfen 0 sein, negativ nicht.
+    if matches!(kind, FeatureKind::Thread(_)) {
+        return crate::thread::field_fault(key, v);
     }
     // Körper skalieren (TP 9): jeder Faktor über 0 (S3, S4), ohne die Grenzen des Netz-Maßstabs.
     if matches!(kind, FeatureKind::ScaleBodies(_)) {
@@ -1258,6 +1271,7 @@ impl Document {
         prune_sketch(&mut kind);
         self.check_references(&kind, self.marker)?;
         check_keys(&kind, &formulas)?;
+        crate::thread::check_plain_values(&kind, &formulas)?;
         Document::check_new_broken(
             None,
             &name,

@@ -3,7 +3,7 @@
 //! 60×60×60 mit einer Ecke im Ursprung, gebohrt wird von oben (z = 60), wenn nichts anderes steht.
 
 use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, StdAxis};
-use planora_feature::thread_library::ThreadStandard;
+use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::*;
 use planora_i18n::tr;
 use planora_kernel::{BoolOp, Solid, Surface, validate::validate};
@@ -633,8 +633,15 @@ fn a_thread_ends_at_the_shallowest_point_of_the_floor() {
     let (mut d, q) = quader();
     let target = schraege(&mut d);
     let mut h = oben(&mut d, q, (30.0, 30.0), 8.0, target);
-    let thread =
-        ThreadSpec::from_library(ThreadStandard::IsoMetric, "M10x1.5", "6H", true).unwrap();
+    let thread = ThreadSpec::from_library(
+        &ThreadLibrary::default(),
+        ThreadStandard::IsoMetric,
+        "M10x1.5",
+        "6H",
+        true,
+        true,
+    )
+    .unwrap();
     let depth = 35.0 - thread.dims.minor / 4.0;
     let tapped = |range| HoleTap::Tapped {
         thread: thread.clone(),

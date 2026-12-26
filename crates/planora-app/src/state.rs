@@ -586,6 +586,14 @@ pub struct AppState {
     /// Zuletzt benutzte Werte des Fensters „Bohrung“; alle Tabs teilen den Speicher des
     /// Arbeitsbereichs ([`AppState::share_hole_memory`]).
     pub hole_last: crate::hole_dialog::HoleMemory,
+    /// Gewinde zur Auswahl: die Normen und die eigenen. Ein Fenster nimmt sie beim Öffnen mit.
+    pub thread_library: std::sync::Arc<planora_feature::thread_library::ThreadLibrary>,
+    /// Meldungen zu threads.json vom letzten Lesen ([`AppState::reload_threads`]).
+    pub thread_problems: Vec<String>,
+    /// Gemerkte Größe und Ort der eigenen Gewinde; alle Tabs teilen ihn wie `hole_last`.
+    pub thread_memory: crate::thread_choice::ThreadMemory,
+    /// Das Fenster „Gewinde“ möchte den Ordner von threads.json öffnen.
+    pub thread_folder: Option<crate::thread_choice::ThreadFolder>,
     /// Griffe des Fensters „Benutzerkoordinatensystem (BKS)“ ([`crate::ucs_grip`]); zugleich die
     /// Vorschau.
     pub ucs_grip: Option<crate::ucs_grip::UcsGrip>,
@@ -1821,6 +1829,10 @@ impl AppState {
             hole_pick: None,
             face_click: None,
             hole_last: Default::default(),
+            thread_library: Default::default(),
+            thread_problems: Vec::new(),
+            thread_memory: Default::default(),
+            thread_folder: None,
             ucs_grip: None,
             extrude_preview: None,
             press_pull_picked: false,
@@ -1953,6 +1965,12 @@ impl AppState {
     /// Arbeitsbereichs.
     pub fn share_hole_memory(&mut self, share: &crate::hole_dialog::HoleMemory) {
         self.hole_last = share.clone();
+    }
+
+    /// Teilt gemerkte Größe und Ort der eigenen Gewinde mit `share`, dem Speicher des
+    /// Arbeitsbereichs.
+    pub fn share_thread_memory(&mut self, share: &crate::thread_choice::ThreadMemory) {
+        self.thread_memory = share.clone();
     }
 
     /// Der Speicher der gemerkten Werte des Werkzeugs „Text“.
@@ -2941,10 +2959,10 @@ impl AppState {
     }
 
     /// Wo der Marker beim Bearbeiten von `step` (Platz `idx`) steht: hinter dem Schritt, bei
-    /// „Verschieben“, „Maßstab“, der Schale, bei geänderten Flächen, beim Kombinieren und Teilen
-    /// davor. „Verschieben“ und „Maßstab“ zeigen wie in Fusion die Körper davor und ihre Vorschau.
-    /// Die gewählten Flächen und Körper der übrigen sind im Ergebnis weg oder woanders; nur davor
-    /// sind sie zu sehen und zu wählen (wie Fusion).
+    /// „Verschieben“, „Maßstab“, der Schale, bei geänderten Flächen, beim Gewinde, beim Kombinieren
+    /// und Teilen davor. „Verschieben“ und „Maßstab“ zeigen wie in Fusion die Körper davor und ihre
+    /// Vorschau. Die gewählten Flächen und Körper der übrigen sind im Ergebnis weg oder woanders; nur
+    /// davor sind sie zu sehen und zu wählen (wie Fusion).
     fn edit_position(&self, step: FeatureId, idx: usize) -> usize {
         let kind = self.document.feature(step).map(|f| &f.kind);
         let face_step = matches!(
@@ -2953,6 +2971,7 @@ impl AppState {
                 FeatureKind::Shell(_)
                     | FeatureKind::OffsetFaces(_)
                     | FeatureKind::ReplaceFaces(_)
+                    | FeatureKind::Thread(_)
                     | FeatureKind::Boolean { .. }
                     | FeatureKind::Combine(_)
                     | FeatureKind::SplitBody(_)
@@ -9653,8 +9672,8 @@ pub fn relink_pick_filter(family: &CopySource) -> PickFilter {
 
 /// Die Körper, die Schritte fortführen (Ergebnis, Eingang; für den Nutzer „derselbe Körper“):
 /// Verschieben und Maßstab, auch mehrerer Körper, Verrunden/Fase, bei Booleschen Operationen und
-/// Kombinieren das Ziel, bei Schale, Fläche versetzen, ersetzen und teilen und Körper teilen jeder
-/// ihrer Körper. Platz im Ergebnis = Platz in der Liste.
+/// Kombinieren das Ziel, bei Schale, Fläche versetzen, ersetzen und teilen, Gewinde und Körper
+/// teilen jeder ihrer Körper. Platz im Ergebnis = Platz in der Liste.
 fn carried_bodies(doc: &Document) -> Vec<(BodyRef, BodyRef)> {
     let mut out = Vec::new();
     for f in doc.features() {
@@ -9669,6 +9688,7 @@ fn carried_bodies(doc: &Document) -> Vec<(BodyRef, BodyRef)> {
             | FeatureKind::MoveFaces(MoveFacesSpec { picks, .. }) => {
                 picks.iter().map(|p| p.body).collect()
             }
+            FeatureKind::Thread(t) => t.picks.iter().map(|p| p.body).collect(),
             FeatureKind::Combine(s) => vec![s.target],
             FeatureKind::SplitBody(s) => s.bodies.clone(),
             FeatureKind::SplitFace(s) => s.faces.iter().map(|p| p.body).collect(),

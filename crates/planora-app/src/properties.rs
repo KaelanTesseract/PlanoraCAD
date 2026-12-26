@@ -694,6 +694,7 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
         FeatureKind::RemoveBody { body } => vec![(tr!("props-body"), state.body_ref_name(*body))],
         FeatureKind::Shell(spec) => crate::shell_info::property_rows(state, spec),
         FeatureKind::OffsetFaces(spec) => crate::face_edit_info::offset_rows(state, spec),
+        FeatureKind::Thread(spec) => crate::face_edit_info::thread_rows(state, spec),
         FeatureKind::MoveFaces(spec) => crate::face_edit_info::pick_rows(state, &spec.picks),
         FeatureKind::ReplaceFaces(spec) => crate::face_edit_info::replace_rows(state, spec),
         FeatureKind::Combine(spec) => crate::split_info::combine_rows(state, spec),

@@ -124,12 +124,12 @@ fn deleting_the_steps_restores_the_old_format() {
     assert!(required_format(&d.snapshot()) < 50);
 }
 
-/// 49 gehört dem Schritt „Gewinde“, den dieser Stand noch nicht kennt.
+/// 49 gehört dem Schritt „Gewinde“ und ist bekannt.
 #[test]
-fn the_reserved_number_is_too_new() {
+fn only_higher_numbers_are_too_new() {
     let (d, _) = with_steps();
     let mut v = value(&encode_version(&d.snapshot()).unwrap());
-    for (format, new) in [(49, true), (50, false), (51, true)] {
+    for (format, new) in [(49, false), (50, false), (51, true)] {
         v["format"] = format.into();
         let got = decode_version(&v.to_string(), "x");
         let refused = matches!(got, Err(ProjectError::TooNew { found, .. }) if found == format);

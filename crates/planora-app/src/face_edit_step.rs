@@ -1,6 +1,6 @@
-//! Die Schritte „Fläche versetzen“ und „Fläche ersetzen“ am Dokument der App (TP 13 Etappe 2):
-//! anlegen, bearbeiten und für die Vorschau auf einer Kopie rechnen; dazu der gemeinsame Ablauf
-//! ihrer Fenster ([`FaceWindow`]).
+//! Die Schritte „Fläche versetzen“, „Fläche ersetzen“ (TP 13 Etappe 2) und „Gewinde“ (TP 11) am
+//! Dokument der App: anlegen, bearbeiten und für die Vorschau auf einer Kopie rechnen; dazu der
+//! gemeinsame Ablauf ihrer Fenster ([`FaceWindow`]).
 
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::ExtrudeForm;
@@ -15,7 +15,8 @@ use planora_feature::{
 };
 use planora_i18n::tr;
 
-/// Eingaben eines Schritts samt Formeln. `kind` ist die Art des Fensters, mit `existing` die neue Fassung dieses Schritts.
+/// Eingaben eines Schritts samt Formeln. `kind` ist die Art des Fensters, mit `existing` die neue
+/// Fassung dieses Schritts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FaceStep {
     pub kind: FeatureKind,
@@ -166,8 +167,8 @@ impl Editing {
     }
 }
 
-/// Was die Fenster der Schritte aus TP 13 (Flächen ändern, Kombinieren, Teilen) unterscheidet; Ablauf, Vorschau und
-/// Übernehmen sind gleich ([`show`], [`run`]).
+/// Was die Fenster „Gewinde“ und die der Schritte aus TP 13 (Flächen ändern, Kombinieren, Teilen)
+/// unterscheidet; Ablauf, Vorschau und Übernehmen sind gleich ([`show`], [`run`]).
 pub trait FaceWindow {
     /// Schlüssel zum Andocken, zugleich Kennung des Fensters.
     const KEY: &'static str;
@@ -193,6 +194,10 @@ pub trait FaceWindow {
         errors: &mut Vec<String>,
         field_enter: &mut bool,
     );
+    /// Was unter den Feldern steht, auf `width` umgebrochen.
+    fn below(&self, _ui: &mut egui::Ui, _state: &AppState, _width: f32) {}
+    /// Nach dem Anlegen bzw. Übernehmen.
+    fn done(&self, _state: &AppState) {}
 }
 
 pub fn title(f: &impl FaceWindow) -> String {
@@ -229,7 +234,7 @@ pub fn run(f: &mut impl FaceWindow, state: &mut AppState) -> bool {
     };
     let editing = f.editing().map(|e| (e.id, e.version));
     let repicked = f.repicked();
-    profile_pick_ui::finish_run(
+    let done = profile_pick_ui::finish_run(
         state,
         step,
         f.error_slot(),
@@ -237,7 +242,11 @@ pub fn run(f: &mut impl FaceWindow, state: &mut AppState) -> bool {
         repicked,
         |st, step| st.add_face_step(step).map(|_| ()),
         |st, step, id, new| st.apply_face_step_edit(id, step, new).map(|_| ()),
-    )
+    );
+    if done {
+        f.done(state);
+    }
+    done
 }
 
 /// Zeigt das Fenster; `true`, solange es offen bleiben soll.
@@ -268,6 +277,7 @@ pub fn show<F: FaceWindow>(f: &mut F, ctx: &egui::Context, state: &mut AppState)
                 .spacing([8.0, 6.0])
                 .show(ui, |ui| f.rows(ui, st, &mut errors, &mut field_enter));
             let width = ui.available_width();
+            f.below(ui, st, width);
             let check = f.step(st);
             ready = operation_ui::notes(
                 ui,
