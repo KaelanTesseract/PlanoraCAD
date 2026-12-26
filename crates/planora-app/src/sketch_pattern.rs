@@ -381,7 +381,8 @@ fn path_run(sk: &Sketch, plan: &PatternPlan) -> Option<(Path, PathRun)> {
         near: sk.middle_of(&plan.sources),
     };
     let start_ok = (0.0..=1.0).contains(&run.start);
-    Some((sk.pattern_path(curves, *flip).ok()?, run)).filter(|_| start_ok)
+    let path = sk.pattern_path(curves, *flip).ok()?;
+    start_ok.then_some((path, run))
 }
 
 /// Weg des letzten Exemplars je mm Abstand (oder Gesamtlänge) auf einem Pfad.
