@@ -1231,7 +1231,7 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
         Action::Ucs => matches!(kind, FeatureKind::Ucs(_)),
         Action::MoveCopy => match kind {
             FeatureKind::MoveBodies(m) => !matches!(m.motion, Motion::Align { .. }),
-            kind => matches!(kind, FeatureKind::CopyBodies(_)),
+            kind => matches!(kind, FeatureKind::CopyBodies(_) | FeatureKind::MoveFaces(_)),
         },
         Action::Align => matches!(kind, FeatureKind::MoveBodies(m)
             if matches!(m.motion, Motion::Align { .. })),

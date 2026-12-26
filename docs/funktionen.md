@@ -499,6 +499,8 @@ Die Schale steht in der Zeitleiste und lässt sich dort bearbeiten, unterdrücke
 
 In den Zahlenfeldern gehen auch Formeln und Parameter; nur die freie Verschiebung merkt sich das Ergebnis statt der Formel. Mit dem Haken „Kopie erstellen“ bleibt der alte Körper stehen, und eine Kopie wird bewegt. Bei der freien Verschiebung setzt du den Haken, bevor du etwas bewegst; danach ist er gesperrt.
 
+Mit „Objekt verschieben“ wählst du, ob du ganze Körper oder einzelne Flächen bewegst. Was bei „Flächen“ anders ist, steht unter „Fläche versetzen“ im Absatz „Flächen verschieben“.
+
 **Ausrichten.** Legt einen Körper mit einer Stelle genau an einen anderen. Der Befehl steht im Menü „Bearbeiten“, in der Befehlsbox und im Browser per Rechtsklick auf den Körper; er hat keine Taste, du kannst ihm aber in den Einstellungen eine geben. Er bewegt einen Körper auf einmal.
 - **Von:** eine Stelle an dem Körper, der sich bewegen soll. Ist beim Start genau eine Fläche, Kante oder Ecke gewählt, steht sie schon im Feld.
 - **Nach:** das Ziel. Es liegt an einem anderen Körper; möglich sind auch der Ursprung, Skizzenpunkte, Konstruktionspunkte und der Ursprung eines Benutzerkoordinatensystems.
@@ -554,6 +556,15 @@ Diese Befehle ändern einen fertigen Körper an seinen Flächen, ohne dass du di
 **Fläche versetzen** verschiebt Flächen um einen Abstand, positiv aus dem Körper heraus, negativ hinein. Die Nachbarn werden verlängert oder gekürzt. Bohrungen und Zapfen ändern dabei ihren Radius. Rundungen und Fasen am Rand wandern mit und behalten ihre Größe. Der Abstand lässt sich eintippen (auch als Formel) oder am Pfeil ziehen.
 
 **Fläche ersetzen** setzt die gewählten Quellflächen auf eine andere Fläche oder Ebene. Das Ziel muss den Bereich ganz überdecken. „Tangentenkette“ nimmt glatt anschließende Flächen mit.
+
+**Flächen verschieben** ist ein Teil von „Verschieben/Kopieren“ (Taste M): Stelle „Objekt verschieben“ auf „Flächen“ und klicke eine oder mehrere Flächen an, auch an verschiedenen Körpern. Ein zweiter Klick nimmt eine Fläche wieder heraus. Alle Typen gehen wie bei Körpern, also ziehen, Abstände eintippen, um eine Achse drehen oder Punkt zu Punkt.
+- Die Nachbarn werden verlängert oder gekürzt; der Körper bleibt geschlossen. Eine Bohrung oder ein Zapfen wandert oder kippt als Ganzes und behält den Radius.
+- Rundungen an der gewählten Fläche wandern mit. Wählst du nur eine Rundung, bewegen sich die Flächen mit, an die sie glatt anschließt. Eine Fase allein bewegt sich ohne ihre Nachbarn.
+- Eine Bewegung in der Ebene der Fläche selbst ändert nichts am Körper.
+- „Kopie erstellen“ gibt es nur für Körper. Beim Bearbeiten steht „Objekt verschieben“ fest.
+- Geht die Bewegung nicht, sagt das Fenster warum und sperrt „OK“. Bei Flächen an mehreren Körpern ändert sich dann keiner.
+
+Dokumente mit diesem Schritt speichert das Programm im Dateiformat 50.
 
 „Fläche versetzen“ und „Fläche ersetzen“ stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 45, alle anderen bleiben im bisherigen Format.
 

@@ -66,8 +66,13 @@ pub fn edit_faces(
             let pivot = inner_point(solid, edit.faces[0], tol)?;
             let rigid = Rigid::new(m, pivot)
                 .ok_or_else(|| FaceOpError::Unsupported(tr!("kernel-face-op-not-rigid")))?;
-            check_borders(&details, &edit.faces)?;
-            (edit.faces.clone(), Motion::Rigid(rigid))
+            // Wie beim Versetzen wandern die Stützflächen einer Rundung und glatte Ketten mit (W2,
+            // S1, B1). Eine Kugelecke allein bewegt nichts.
+            let moved = details.moved_with(&edit.faces);
+            if moved.is_empty() {
+                return Err(FaceOpError::SmoothNeighbour);
+            }
+            (moved, Motion::Rigid(rigid))
         }
     };
     if moved.is_empty() {
@@ -203,8 +208,8 @@ fn check_input(solid: &Solid, faces: &[Id<Face>]) -> Result<(), FaceOpError> {
     Ok(())
 }
 
-/// Beim Ersetzen und Verschieben reißt eine glatte Kante auf, wenn nur eine ihrer Flächen
-/// mitkommt; nur Rundungen neben der Fläche passen sich an.
+/// Beim Ersetzen reißt eine glatte Kante auf, wenn nur eine ihrer Flächen mitkommt; nur Rundungen
+/// neben der Fläche passen sich an.
 fn check_borders(details: &Details, faces: &[Id<Face>]) -> Result<(), FaceOpError> {
     let torn = |f: &Id<Face>| {
         details

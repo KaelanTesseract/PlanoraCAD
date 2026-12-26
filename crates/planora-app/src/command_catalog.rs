@@ -84,6 +84,8 @@ pub fn search_words(a: Action) -> String {
         Action::BooleanUnion | Action::BooleanSubtract | Action::BooleanIntersect => {
             tr!("boolean-title")
         }
+        // „Flächen“ ist eine Wahl im Fenster „Verschieben/Kopieren“, kein eigener Befehl.
+        Action::MoveCopy => tr!("search-words-move"),
         _ => String::new(),
     }
 }

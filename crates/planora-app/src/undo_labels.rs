@@ -506,6 +506,7 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
             }
             (_, kind) => match kind {
                 FeatureKind::MoveBodies(m) => m.motion.label(),
+                FeatureKind::MoveFaces(s) => s.motion.label(),
                 FeatureKind::ScaleBodies(_) => tr!("feature-label-scale"),
                 FeatureKind::Move { .. } | FeatureKind::MeshBody { .. } => tr!("undo-move"),
                 FeatureKind::Sketch(_) => tr!("undo-sketch-edit"),
@@ -554,6 +555,7 @@ fn created_label(kind: &FeatureKind) -> String {
         FeatureKind::Shell(_) => tr!("undo-shell"),
         FeatureKind::OffsetFaces(_) => tr!("undo-offset-faces"),
         FeatureKind::ReplaceFaces(_) => tr!("undo-replace-faces"),
+        FeatureKind::MoveFaces(s) => s.motion.label(),
         FeatureKind::Combine(s) => match s.op {
             BoolOp::Union => tr!("undo-union"),
             BoolOp::Difference => tr!("undo-subtract"),

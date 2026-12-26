@@ -4,7 +4,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ## 0.0.2-dev.10
 
-**Wichtig vor dem Update:** Diese Version liest und schreibt die Dateiformate bis 48, die Version 0.0.2-dev.9 nur die Formate bis 43. Ein Dokument mit einer Schale (Format 44), mit „Fläche versetzen“ oder „Fläche ersetzen“ (Format 45), mit einer Bohrung (Format 46) oder mit einem neuen Schritt „Kombinieren“, „Körper teilen“, „Fläche teilen“ oder „Silhouette geteilt“ (Format 48) lässt sich in 0.0.2-dev.9 nicht mehr öffnen. Alle anderen Dateien bleiben unverändert im alten Format. Sichere wichtige Projekte vor dem Update.
+**Wichtig vor dem Update:** Diese Version liest und schreibt die Dateiformate bis 50, die Version 0.0.2-dev.9 nur die Formate bis 43. Ein Dokument mit einer Schale (Format 44), mit „Fläche versetzen“ oder „Fläche ersetzen“ (Format 45), mit einer Bohrung (Format 46), mit einem neuen Schritt „Kombinieren“, „Körper teilen“, „Fläche teilen“ oder „Silhouette geteilt“ (Format 48) oder mit verschobenen Flächen (Format 50) lässt sich in 0.0.2-dev.9 nicht mehr öffnen. Alle anderen Dateien bleiben unverändert im alten Format. Sichere wichtige Projekte vor dem Update.
 
 **Plattformen:** Windows (64 Bit) mit Installer und Updates aus dem Programm. Ubuntu wird auch unterstützt: Dort baust du das Programm selbst und holst neue Versionen von Hand, Updates aus dem Programm gibt es dort nicht.
 
@@ -19,6 +19,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Fläche versetzen: Flächen, Bohrungen und Zapfen eines fertigen Körpers um einen Abstand verschieben. Rundungen und Fasen am Rand wandern mit.
 - Fläche ersetzen: Flächen eines Körpers auf eine andere Fläche oder Ebene setzen.
 - Verschieben/Kopieren (Taste M): Du kannst jetzt einen oder mehrere Körper auf einmal bewegen und drehen und siehst die neue Lage sofort. Zieh an den Griffen, tippe Abstände und Winkel ein, dreh um eine Achse oder setz einen Punkt genau auf einen anderen. Mit „Kopie erstellen“ bleibt das Original stehen.
+- Flächen verschieben: Stell in „Verschieben/Kopieren“ (Taste M) „Objekt verschieben“ auf „Flächen“, und du bewegst einzelne Flächen statt des ganzen Körpers. Zieh einen Deckel höher, setz eine Bohrung an eine andere Stelle oder kipp eine Wand; der Rest des Körpers passt sich an, und die Vorschau zeigt es gleich.
 - Ausrichten (Menü „Bearbeiten“): Klick auf eine Stelle an einem Körper und auf eine Stelle an einem anderen, schon sitzt er genau dort, etwa Ecke auf Ecke oder Fläche an Fläche. Mit „Umkehren“ und „Winkel“ drehst du ihn passend. Ändert sich das Ziel später, wandert der Körper mit.
 - Maßstab (Menü „Bearbeiten“): Mach Körper größer oder kleiner, überall gleich oder in X, Y und Z verschieden. Ein Punkt deiner Wahl bleibt dabei liegen. Zieh an den Pfeilen oder tippe den Faktor ein; du siehst das Ergebnis sofort und kannst den Schritt später per Doppelklick ändern.
 - Ovale Zylinder und Kegel: Sie entstehen, wenn du runde Körper je Achse verschieden streckst. Du kannst sie bohren, vereinigen, messen, zeichnen und als STEP speichern.

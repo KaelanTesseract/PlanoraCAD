@@ -8,7 +8,8 @@ use planora_i18n::{fmt_len, tr};
 
 type Rows = Vec<(String, String)>;
 
-fn pick_rows(state: &AppState, picks: &[FacePick]) -> Rows {
+/// Körper und Zahl der Flächen; mehr zeigt „Flächen verschieben“ nicht, wie bei Körpern.
+pub fn pick_rows(state: &AppState, picks: &[FacePick]) -> Rows {
     let bodies: Vec<String> = picks.iter().map(|p| state.body_ref_name(p.body)).collect();
     let faces: usize = picks.iter().map(|p| p.faces.len()).sum();
     vec![

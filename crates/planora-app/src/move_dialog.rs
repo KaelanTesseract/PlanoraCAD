@@ -9,6 +9,7 @@
 //! sie sind ein eigener Schritt davor).
 
 mod edit;
+mod faces;
 
 use std::collections::BTreeMap;
 
@@ -16,12 +17,13 @@ use planora_feature::{
     BodyMove, BodyRef, DirRef, FeatureKind, FieldKey, Formulas, LineRef, Motion, ParamUnit,
     SnapRef, Space, face_point_frame, snap_frame,
 };
-use planora_i18n::tr;
+use planora_i18n::{DisplayUnit, current_unit, tr};
 use planora_math::{DMat4, DVec3, Frame};
 use planora_render::{FaceRef, MovedBodies, Pick};
 
 use crate::browser::error_color;
 use crate::dialog::{Dialog, DialogSize};
+use crate::face_picks::FaceList;
 use crate::formula_field::{FormulaField, names_hint, stored_text};
 use crate::icons::{self, HandIcon, Icon, IconSource};
 use crate::keymap::Action;
@@ -41,19 +43,21 @@ use edit::Editing;
 /// Kleiner als das ist eine Bewegung keine (mm bzw. Anteil der Drehmatrix).
 const NO_MOTION: f64 = 1e-9;
 
-/// „Objekt verschieben“: Was das Fenster bewegt. Das Feld erscheint erst ab zwei Einträgen
-/// („Flächen“ kommt mit TP 13).
+/// „Objekt verschieben“: Was das Fenster bewegt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MoveObject {
     Bodies,
+    /// Einzelne Flächen; die Körper verformen sich (TP 13).
+    Faces,
 }
 
 impl MoveObject {
-    pub const ALL: [MoveObject; 1] = [MoveObject::Bodies];
+    pub const ALL: [MoveObject; 2] = [MoveObject::Bodies, MoveObject::Faces];
 
     fn label(self) -> String {
         match self {
             MoveObject::Bodies => tr!("move-object-bodies"),
+            MoveObject::Faces => tr!("move-object-faces"),
         }
     }
 }
@@ -137,7 +141,7 @@ pub struct MoveMemory {
 /// Die Auswahlfelder des Fensters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MoveSlot {
-    /// „Auswahl“: die Körper; ein Klick nimmt einen dazu oder heraus.
+    /// „Auswahl“: die Körper oder Flächen; ein Klick nimmt einen dazu oder heraus.
     Bodies,
     /// „Kante/Achse“ bei „Richtung auswählen“.
     Direction,
@@ -234,6 +238,8 @@ enum PivotOrigin {
     Unset,
     /// Kleinste Ecke dieses Körpers (O5).
     Corner(BodyRef),
+    /// Die erste gewählte Fläche.
+    Face,
     /// Klick auf den ersten Körper oder „Drehpunkt festlegen“: bleibt.
     Chosen,
 }
@@ -276,6 +282,8 @@ pub struct MoveDialog {
     editing: Option<Editing>,
     object: MoveObject,
     bodies: Vec<BodyRef>,
+    /// Die gewählten Flächen bei [`MoveObject::Faces`].
+    faces: FaceList,
     kind: MoveType,
     direction: MoveDirection,
     space: Space,
@@ -285,6 +293,8 @@ pub struct MoveDialog {
     to: Option<SnapRef>,
     point: Option<SnapRef>,
     numbers: BTreeMap<FieldKey, Number>,
+    /// Einheit, in der die Texte der Längen stehen.
+    unit: DisplayUnit,
     /// Drehpunkt, Achsen und bisherige Bewegung der freien Verschiebung.
     triad: MoveTriad,
     pivot_from: PivotOrigin,
@@ -361,6 +371,7 @@ impl MoveDialog {
             editing: None,
             object: MoveObject::Bodies,
             bodies: Vec::new(),
+            faces: FaceList::default(),
             kind: memory.kind,
             direction: memory.direction,
             space: Space::Design,
@@ -370,6 +381,7 @@ impl MoveDialog {
             to: None,
             point: None,
             numbers: BTreeMap::new(),
+            unit: current_unit(),
             triad: MoveTriad::default(),
             pivot_from: PivotOrigin::Unset,
             grip: TriadGrip::default(),
@@ -425,6 +437,11 @@ impl MoveDialog {
             return;
         }
         self.kind = kind;
+        self.restart(state);
+    }
+
+    /// Die Bewegung beginnt neu: ohne Zahlen und Bezüge.
+    fn restart(&mut self, state: &AppState) {
         self.dir = None;
         self.axis = None;
         self.from = None;
@@ -463,8 +480,16 @@ impl MoveDialog {
 
     /// Schaltet „Kopie erstellen“; gesperrt ohne Wirkung.
     pub fn set_copy(&mut self, copy: bool) {
-        if self.editing.is_none() && !self.copy_locked() {
+        if self.editing.is_none() && !self.moves_faces() && !self.copy_locked() {
             self.copy = copy;
+        }
+    }
+
+    /// Hinweis im leeren Feld `slot`.
+    fn prompt(&self, slot: MoveSlot) -> String {
+        match slot {
+            MoveSlot::Bodies if self.moves_faces() => tr!("move-pick-faces"),
+            slot => slot.prompt(),
         }
     }
 
@@ -477,12 +502,12 @@ impl MoveDialog {
     /// Auswahl eines Körpers da, und was einen Bezug braucht, erst mit ihm (O1 bis O3).
     pub fn fields(&self) -> Vec<MoveField> {
         use FieldKey::{Abstand, Winkel, WinkelX, WinkelY, WinkelZ, X, Y, Z};
-        let mut out = Vec::new();
-        if MoveObject::ALL.len() > 1 {
-            out.push(MoveField::Object);
-        }
-        out.extend([MoveField::Slot(MoveSlot::Bodies), MoveField::Type]);
-        if self.bodies.is_empty() {
+        let mut out = vec![
+            MoveField::Object,
+            MoveField::Slot(MoveSlot::Bodies),
+            MoveField::Type,
+        ];
+        if self.nothing_chosen() {
             return out;
         }
         let xyz = [X, Y, Z].map(MoveField::Number);
@@ -519,7 +544,7 @@ impl MoveDialog {
                 }
             }
         }
-        if self.editing.is_none() {
+        if self.editing.is_none() && !self.moves_faces() {
             out.push(MoveField::Copy);
         }
         out
@@ -574,6 +599,26 @@ impl MoveDialog {
         })
     }
 
+    /// Merkt die gültigen Eingaben. Wurde die Einheit umgestellt, stehen die Texte noch in der
+    /// alten: Dann entstehen sie neu aus den gemerkten Werten, die Längen bleiben.
+    fn follow_unit(&mut self, state: &AppState) {
+        let scope = state.document.param_scope();
+        let same = self.unit == current_unit();
+        let keys: Vec<FieldKey> = self.numbers.keys().copied().collect();
+        for key in keys {
+            let read = same.then(|| self.value(state, key));
+            let Some(n) = self.numbers.get_mut(&key) else {
+                continue;
+            };
+            match read {
+                Some(Ok((value, formula))) => (n.value, n.formula) = (value, formula),
+                Some(Err(_)) => {}
+                None => n.text = stored_text(n.value, n.formula.as_deref(), unit_of(key), &scope),
+            }
+        }
+        self.unit = current_unit();
+    }
+
     /// Text des Zahlenfelds `key`.
     pub fn text(&self, state: &AppState, key: FieldKey) -> String {
         self.number(state, key).text
@@ -590,7 +635,7 @@ impl MoveDialog {
 
     fn filled(&self, slot: MoveSlot) -> bool {
         match slot {
-            MoveSlot::Bodies => !self.bodies.is_empty(),
+            MoveSlot::Bodies => !self.nothing_chosen(),
             MoveSlot::Direction => self.dir.is_some(),
             MoveSlot::Axis => self.axis.is_some(),
             MoveSlot::From => self.from.is_some(),
@@ -634,6 +679,10 @@ impl MoveDialog {
     /// gibt (O5), beim Bearbeiten dorthin, wo sie nach der gespeicherten Bewegung liegt. Nach einer
     /// Bewegung oder einer eigenen Wahl bleibt er, wo er ist.
     fn place_pivot(&mut self, state: &AppState) {
+        if self.moves_faces() {
+            self.place_pivot_on_face(state);
+            return;
+        }
         if self.bodies.is_empty() {
             self.forget_pivot();
             return;
@@ -724,9 +773,10 @@ impl MoveDialog {
         self.error = None;
     }
 
-    /// Leert die Auswahl der Körper.
+    /// Leert die Auswahl der Körper oder Flächen.
     pub fn clear_bodies(&mut self) {
         self.bodies.clear();
+        self.faces.clear();
         self.forget_pivot();
         self.active = MoveSlot::Bodies;
         self.error = None;
@@ -745,12 +795,11 @@ impl MoveDialog {
     }
 
     /// Wie [`MoveDialog::take_click`]; `at` ist die getroffene Stelle einer Fläche. Der Klick auf
-    /// den ersten Körper setzt die Triade dorthin, Z ist die Flächennormale (O5). Die anderen Typen
-    /// haben keine Triade: Dort bleiben die Zahlen stehen.
+    /// den ersten Körper oder die erste Fläche setzt die Triade dorthin, Z ist die Normale (O5). Die
+    /// anderen Typen haben keine Triade: Dort bleiben die Zahlen stehen.
     fn take_click_at(&mut self, state: &AppState, click: PlaneClick, at: Option<DVec3>) {
-        let first = self.kind == MoveType::Free
-            && self.active == MoveSlot::Bodies
-            && self.bodies.is_empty();
+        let first =
+            self.kind == MoveType::Free && self.active == MoveSlot::Bodies && self.nothing_chosen();
         if self.take_click(state, click)
             && first
             && !moves(&self.triad.total())
@@ -766,6 +815,7 @@ impl MoveDialog {
     fn click(&mut self, state: &AppState, click: PlaneClick) -> Result<(), Msg> {
         let wrong = |slot: MoveSlot| crate::msg!("plane-wrong-pick", what = slot.prompt());
         match self.active {
+            MoveSlot::Bodies if self.moves_faces() => self.click_face(state, click),
             MoveSlot::Bodies => {
                 // Fläche in der Ansicht oder Körperzeile im Browser.
                 let j = match click {
@@ -979,19 +1029,27 @@ impl MoveDialog {
     /// Geht „OK“ mit der Bewegung `matrix`? Ohne Bewegung nur mit „Kopie erstellen“ oder nach
     /// Strg+V.
     fn accepts(&self, matrix: &DMat4) -> bool {
-        !self.bodies.is_empty() && (self.copy || self.pasted || moves(matrix))
+        !self.nothing_chosen() && (self.copy || self.pasted || moves(matrix))
     }
 
     /// Geht „OK“? Beim Bearbeiten auch, wenn alles bleibt, wie es war.
     pub fn ready(&self, state: &AppState) -> bool {
-        self.preview(state)
-            .is_ok_and(|m| self.accepts(&m) || self.unchanged(state))
+        self.face_error(state).is_none()
+            && self
+                .preview(state)
+                .is_ok_and(|m| self.accepts(&m) || self.unchanged(state))
     }
 
     /// Warum „OK“ gesperrt ist, obwohl alles ausgefüllt ist: Es bewegt sich nichts.
     pub fn idle_reason(&self, state: &AppState) -> Option<String> {
-        let idle = !self.bodies.is_empty() && self.preview(state).is_ok() && !self.ready(state);
-        idle.then(|| tr!("move-no-motion"))
+        let idle = !self.nothing_chosen()
+            && self.face_error(state).is_none()
+            && self.preview(state).is_ok()
+            && !self.ready(state);
+        idle.then(|| match self.object {
+            MoveObject::Bodies => tr!("move-no-motion"),
+            MoveObject::Faces => tr!("move-no-motion-faces"),
+        })
     }
 
     /// „OK“: Kopierschritt (mit „Kopie erstellen“) und Verschiebeschritt (nur bei einer
@@ -1001,6 +1059,7 @@ impl MoveDialog {
     pub fn ok(&mut self, state: &mut AppState) -> Result<Vec<BodyRef>, String> {
         self.remember(state);
         let result = match self.step().cloned() {
+            _ if self.moves_faces() => self.ok_faces(state),
             Some(step) => self.ok_edit(state, step),
             None => self.ok_msg(state),
         };
@@ -1043,6 +1102,7 @@ impl MoveDialog {
     /// Bewegung (oder warum es keine gibt).
     pub fn sync(&mut self, state: &mut AppState) -> Result<DMat4, Msg> {
         self.remember(state);
+        self.follow_unit(state);
         state.construct_editing = self.editing();
         // Ein Körper, den es nicht mehr gibt, fällt aus der Auswahl. Beim Bearbeiten bleibt er
         // stehen und sperrt „OK“: Der Schritt soll ihn nicht still verlieren.
@@ -1063,8 +1123,8 @@ impl MoveDialog {
         } else if state.plane_pick.is_some_and(|p| p.missed) {
             self.error = None;
         }
-        // Ohne Körper zeigt das Fenster nur „Auswahl“; ein verborgenes Feld nimmt keine Klicks.
-        if self.bodies.is_empty() {
+        // Ohne Wahl zeigt das Fenster nur „Auswahl“; ein verborgenes Feld nimmt keine Klicks.
+        if self.nothing_chosen() {
             self.active = MoveSlot::Bodies;
         }
         // Wechselt das Feld von einem Punkt weg, gelten Fangpunkte und gehaltene Fläche nicht mehr.
@@ -1088,6 +1148,7 @@ impl MoveDialog {
         self.follow_fields(state);
         let result = self.preview(state);
         self.show_preview(state, &result);
+        self.show_faces(state, result.as_ref().ok());
         self.previewed = Some(result.clone());
         result
     }
@@ -1109,9 +1170,9 @@ impl MoveDialog {
             });
     }
 
-    /// Zeigt die Ansicht die Triade? Nur in der freien Verschiebung mit gewähltem Körper.
+    /// Zeigt die Ansicht die Triade? Nur in der freien Verschiebung, wenn etwas gewählt ist.
     pub(crate) fn triad_shown(&self) -> bool {
-        self.kind == MoveType::Free && !self.bodies.is_empty()
+        self.kind == MoveType::Free && !self.nothing_chosen()
     }
 
     /// Ein Griff ist gefasst: merkt den Stand für den Abbruch.
@@ -1160,13 +1221,18 @@ impl MoveDialog {
         crate::construct_dialog::ConstructDialog::finish(state);
         state.snap_pick = None;
         state.move_preview = None;
+        // Vorschau und Hervorhebung verschobener Flächen.
+        state.extrude_preview = None;
+        state.set_dialog_marks(Vec::new());
     }
 
     /// Zeigt das Fenster; `true`, solange es offen bleiben soll.
     pub fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
         let before = state.move_preview.clone();
+        let was_busy = crate::extrude_preview::busy(state);
         let _ = self.sync(state);
         request_preview_frame(ctx, state, before.as_ref());
+        crate::extrude_preview::request_frames(ctx, state, was_busy);
         let mut open = true;
         let (mut ok, mut cancel, mut escape) = (false, false, false);
         Dialog::new(self.title(), DialogSize::Normal)
@@ -1230,7 +1296,7 @@ impl MoveDialog {
             .show(ui, |ui| {
                 for field in &fields {
                     match *field {
-                        MoveField::Object => self.object_row(ui),
+                        MoveField::Object => self.object_row(ui, state),
                         MoveField::Type => self.type_row(ui, state),
                         MoveField::Direction => self.direction_row(ui),
                         MoveField::Slot(slot) => self.slot_row(ui, state, slot),
@@ -1264,6 +1330,7 @@ impl MoveDialog {
         });
         let reason = match &self.previewed {
             Some(Err(e)) if complete && field_error.is_none() => Some(e.text()),
+            Some(Ok(_)) => self.face_error(state),
             _ => None,
         };
         let dark = ui.visuals().dark_mode;
@@ -1274,19 +1341,21 @@ impl MoveDialog {
         (field_error.is_none() && self.ready(state), enter)
     }
 
-    fn object_row(&mut self, ui: &mut egui::Ui) {
+    fn object_row(&mut self, ui: &mut egui::Ui, state: &AppState) {
         ui.label(tr!("move-object"));
         if self.object_locked() {
             ui.label(self.object.label());
             return;
         }
+        let mut chosen = self.object;
         egui::ComboBox::from_id_salt("move-object")
-            .selected_text(self.object.label())
+            .selected_text(chosen.label())
             .show_ui(ui, |ui| {
                 for o in MoveObject::ALL {
-                    ui.selectable_value(&mut self.object, o, o.label());
+                    ui.selectable_value(&mut chosen, o, o.label());
                 }
             });
+        self.set_object(state, chosen);
     }
 
     fn type_row(&mut self, ui: &mut egui::Ui, state: &AppState) {
@@ -1340,7 +1409,7 @@ impl MoveDialog {
             ui.horizontal(|ui| {
                 let point = |s: &SnapRef| describe_snap(state, s);
                 let filled = match slot {
-                    MoveSlot::Bodies => match self.bodies.len() {
+                    MoveSlot::Bodies => match self.bodies.len() + self.faces.len() {
                         0 => None,
                         n => Some(tr!("move-bodies-chosen", n = n)),
                     },
@@ -1351,13 +1420,13 @@ impl MoveDialog {
                     MoveSlot::To => self.to.as_ref().map(point),
                     MoveSlot::Point => self.point.as_ref().map(point),
                 };
-                let text = filled.unwrap_or_else(|| slot.prompt());
+                let text = filled.unwrap_or_else(|| self.prompt(slot));
                 if ui.selectable_label(self.active == slot, text).clicked() {
                     self.set_active(slot);
                 }
                 let kind = match slot {
                     MoveSlot::Bodies => {
-                        if !self.bodies.is_empty()
+                        if !self.nothing_chosen()
                             && ui.small_button(tr!("analysis-remove")).clicked()
                         {
                             self.clear_bodies();

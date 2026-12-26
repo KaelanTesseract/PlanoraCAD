@@ -84,6 +84,8 @@ mod extrude_taper;
 mod face_bodies;
 #[path = "face_edit.rs"]
 mod face_edit;
+#[path = "face_move.rs"]
+mod face_move;
 #[path = "feature_speaks_english.rs"]
 mod feature_speaks_english;
 #[path = "formulas.rs"]

@@ -87,7 +87,7 @@ fn full() -> (Document, Vec<FeatureId>, Vec<BodyKey>) {
 
 #[test]
 fn format_version_is_27() {
-    assert_eq!(FORMAT_VERSION, 48);
+    assert_eq!(FORMAT_VERSION, 50);
 }
 
 #[test]
@@ -288,7 +288,7 @@ fn bad_data_is_corrupt_not_a_panic() {
     assert!(Document::from_snapshot(snap, 0.05).is_err());
     // Neuere Datei.
     let mut v = good.clone();
-    v["format"] = 49.into();
+    v["format"] = 51.into();
     assert!(decode_version(&v.to_string(), "x.json").is_err());
 }
 

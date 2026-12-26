@@ -93,7 +93,7 @@ fn fmt(d: &Document) -> u32 {
 
 #[test]
 fn format_7_only_with_parts_data() {
-    assert_eq!(FORMAT_VERSION, 48); // seit Skizzen 10 (3D-Skizze)
+    assert_eq!(FORMAT_VERSION, 50); // seit Skizzen 10 (3D-Skizze)
 
     // nichts: wie bisher
     assert_eq!(fmt(&with_box()), 1);
@@ -360,9 +360,9 @@ fn rejects_bad_parts_data() {
         assert!(m.contains("erst ab Dateiformat 7"), "{name}: {m}");
     }
 
-    // Format 49 ist zu neu (Skizzen 10: 20 ist jetzt bekannt), Format 7 nicht
-    let t = edited(|v| v["format"] = 49.into());
-    assert!(matches!(bad(&t), ProjectError::TooNew { found: 49, .. }));
+    // Format 51 ist zu neu (Skizzen 10: 20 ist jetzt bekannt), Format 7 nicht
+    let t = edited(|v| v["format"] = 51.into());
+    assert!(matches!(bad(&t), ProjectError::TooNew { found: 51, .. }));
     assert!(decode_version(&text7(), "x.json").is_ok());
 
     // 201 Kreise
