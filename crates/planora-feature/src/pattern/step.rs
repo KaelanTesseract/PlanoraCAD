@@ -83,6 +83,9 @@ impl Row {
     }
 }
 
+/// Nummer eines Exemplars und sein Weg je Richtung (mm oder Grad).
+type Numbered = ([i32; 2], [f64; 2]);
+
 impl PatternLayout {
     fn check(&self) -> Result<(), FeatureError> {
         let (counts, values) = match self {
@@ -118,7 +121,7 @@ impl PatternLayout {
     }
 
     /// Nummer und Weg jedes Exemplars je Richtung, mit Original; erst läuft Richtung 1.
-    fn numbered(&self) -> Result<Vec<([i32; 2], [f64; 2])>, FeatureError> {
+    fn numbered(&self) -> Result<Vec<Numbered>, FeatureError> {
         let (first, second) = match self {
             PatternLayout::Rect { first, second } => (first.steps(), second.steps()),
             PatternLayout::Circle {

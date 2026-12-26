@@ -62,7 +62,7 @@ impl ObjectPicks {
     }
 
     /// Der im Browser gewählte Körper seit dem letzten Bild.
-    pub(crate) fn from_browser(&mut self, state: &mut AppState) -> Option<Result<(), Msg>> {
+    pub(crate) fn take_browser_click(&mut self, state: &mut AppState) -> Option<Result<(), Msg>> {
         let index = self.browser.take(state)?;
         Some(self.toggle(state, index))
     }

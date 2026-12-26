@@ -160,7 +160,7 @@ impl FaceWindow for MirrorForm {
         if profile_pick_ui::take_missed_click(state) {
             self.error = None;
         }
-        if let Some(done) = self.objects.from_browser(state) {
+        if let Some(done) = self.objects.take_browser_click(state) {
             self.error = done.err();
         }
     }
