@@ -394,6 +394,9 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
         (_, FieldKey::Abstand) => tr!("blend-field-distance"),
         (_, FieldKey::Abstand1) => tr!("blend-field-distance-1"),
         (_, FieldKey::Abstand2) => tr!("blend-field-distance-2"),
+        (FeatureKind::Taper(s), FieldKey::Winkel) if s.kind.two_angles() => {
+            tr!("taper-field-angle-1")
+        }
         (_, FieldKey::Winkel) => tr!("feature-unit-angle"),
         (FeatureKind::ScaleBodies(_), FieldKey::Massstab) => tr!("scale-field-factor"),
         (_, FieldKey::Massstab) => tr!("props-scale"),

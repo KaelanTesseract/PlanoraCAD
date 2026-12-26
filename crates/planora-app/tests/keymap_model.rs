@@ -403,6 +403,7 @@ fn model_defaults_and_conflicts_with_all_actions() {
             Action::Chamfer,
             // TP 13 E1.
             Action::Shell,
+            Action::Taper,
             Action::OffsetFace,
             Action::ReplaceFace,
             Action::SplitFace,

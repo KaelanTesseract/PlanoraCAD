@@ -95,6 +95,7 @@ const XY: PlaneBase = PlaneBase::Standard(StandardPlane::XY);
 fn spec(picks: Vec<FacePick>, angle: f64) -> TaperSpec {
     TaperSpec {
         picks,
+        tangent_chain: false,
         pull: XY,
         flip: false,
         kind: TaperType::Plane {
@@ -350,4 +351,31 @@ fn angles_outside_89_are_refused() {
     }
     let f = add(&mut d, spec(picks, 89.0));
     assert_close(&volumes(&d, f), &[418.9216]);
+}
+
+/// Der Deckel hinter runden Deckelkanten hängt glatt an der Wand, kommt aber nicht mit.
+#[test]
+fn chain_leaves_out_the_lid() {
+    let mut d = Document::new();
+    let b = quader(&mut d);
+    let rim = edge(&d, b, v(40.0, 0.0, 20.0), v(40.0, 30.0, 20.0));
+    let kind = FeatureKind::Verrunden {
+        body: b,
+        edges: vec![rim],
+        art: BlendArt::Rundung { radius: 2.0 },
+        tangentenkette: true,
+    };
+    let round = of(d.add_feature("Rundung 1", kind).unwrap());
+    let mut got = Vec::new();
+    for chain in [false, true] {
+        let mut d = d.clone();
+        let mut s = spec(vec![pick(&d, round, "Rechts")], 5.0);
+        s.tangent_chain = chain;
+        let f = add(&mut d, s);
+        got.push(volumes(&d, f)[0]);
+    }
+    assert!(
+        (got[0] - got[1]).abs() < 1e-6 && got[0] < 23475.0,
+        "{got:?}"
+    );
 }

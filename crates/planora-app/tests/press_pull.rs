@@ -14,9 +14,9 @@ use planora_app::offset_face_dialog::{OffsetFaceForm, OffsetType};
 use planora_app::state::AppState;
 use planora_feature::planes::{AxisRef, PlaneBase, PointRef};
 use planora_feature::{
-    AlignRef, BlendArt, BodyMove, BodyRef, BodyScale, DirRef, ExtrudeOptions, FaceAt, FeatureId,
-    FeatureKind, FeatureStatus, FieldKey, LineRef, Motion, ProfileSel, ScaleFactors, SketchPlane,
-    SnapRef, Space, StandardPlane,
+    AlignRef, BlendArt, BodyMove, BodyRef, BodyScale, DirRef, ExtrudeOptions, FaceAt, FacePick,
+    FeatureId, FeatureKind, FeatureStatus, FieldKey, LineRef, Motion, ProfileSel, ScaleFactors,
+    SketchPlane, SnapRef, Space, StandardPlane, TaperExtent, TaperSpec, TaperType,
 };
 use planora_kernel::{Face, Id};
 use planora_math::{DQuat, DVec2, DVec3, Tolerance};
@@ -233,6 +233,44 @@ fn end_face_of_a_scaled_body_gets_a_new_offset() {
     let top = solid.vertices.iter().map(|(_, v)| v.point.z);
     let top = top.fold(f64::MIN, f64::max);
     assert!((top - 47.0).abs() < 1e-6, "{top}");
+}
+
+/// Eine geneigte Deckfläche wandert nicht mehr gerade mit der Höhe: Q legt einen Versatz an.
+#[test]
+fn a_leaned_end_face_gets_a_new_offset() {
+    for chain in [false, true] {
+        let (mut rig, id) = extruded(20.0);
+        let top = face(rig.st(), 0, DVec3::Z);
+        let r = planora_feature::FaceRef::from_face(
+            &rig.st().bodies[0].solid,
+            top,
+            &Tolerance::default(),
+        );
+        let kind = FeatureKind::Taper(TaperSpec {
+            picks: vec![FacePick {
+                body: whole(id),
+                faces: vec![r.unwrap()],
+            }],
+            tangent_chain: chain,
+            pull: PlaneBase::Standard(StandardPlane::XZ),
+            flip: false,
+            kind: TaperType::Plane {
+                absolute: false,
+                sides: TaperExtent::One,
+            },
+            angle: 5.0,
+            angle2: 0.0,
+        });
+        rig.st().add_feature(None, kind).unwrap();
+        let solid = rig.st().bodies[0].solid.clone();
+        let up = |f: &Face| f.surface.frame().z.z * if f.same_sense { 1.0 } else { -1.0 };
+        let mut faces = solid.faces.iter();
+        let (leaned, _) = faces.find(|(_, f)| up(f) > 0.99).unwrap();
+        select(&mut rig, 0, leaned);
+        rig.press(Key::Q);
+        assert_eq!(form(&mut rig).value(D), 0.0);
+        assert_eq!(height(&mut rig, id), 20.0);
+    }
 }
 
 /// Ein späterer Schritt, der nicht gerechnet werden konnte, hat die Fläche nicht geändert: Q

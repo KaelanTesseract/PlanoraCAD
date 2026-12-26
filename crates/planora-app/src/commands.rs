@@ -379,7 +379,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 }
             }
         }
-        Action::SplitBody | Action::SplitFace | Action::SilhouetteSplit => {
+        Action::SplitBody | Action::SplitFace | Action::SilhouetteSplit | Action::Taper => {
             let state = &mut ws.active_tab_mut().state;
             match state.face_edit_blocked() {
                 Some(why) => hint(state, &why),
@@ -387,6 +387,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                     let name = match a {
                         Action::SplitBody => "Create split body",
                         Action::SplitFace => "Create split face",
+                        Action::Taper => "Create draft",
                         _ => "Create silhouette split",
                     };
                     timed(name, || app::open_split(ws, a));
@@ -1118,6 +1119,7 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
         Action::ReplaceFace => matches!(tab.dialog, Some(CreateDialog::ReplaceFace(_))),
         Action::SplitBody => matches!(tab.dialog, Some(CreateDialog::SplitBody(_))),
         Action::SplitFace => matches!(tab.dialog, Some(CreateDialog::SplitFace(_))),
+        Action::Taper => matches!(tab.dialog, Some(CreateDialog::Taper(_))),
         Action::SilhouetteSplit => matches!(tab.dialog, Some(CreateDialog::Silhouette(_))),
         Action::CreateBox => matches!(tab.dialog, Some(CreateDialog::Box { .. })),
         Action::CreateCylinder => matches!(tab.dialog, Some(CreateDialog::Cylinder { .. })),
@@ -1223,6 +1225,7 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
         Action::ReplaceFace => matches!(kind, FeatureKind::ReplaceFaces(_)),
         Action::SplitBody => matches!(kind, FeatureKind::SplitBody(_)),
         Action::SplitFace => matches!(kind, FeatureKind::SplitFace(_)),
+        Action::Taper => matches!(kind, FeatureKind::Taper(_)),
         Action::SilhouetteSplit => matches!(kind, FeatureKind::SilhouetteSplit(_)),
         Action::CreateBox => matches!(kind, FeatureKind::Box { .. }),
         Action::CreateCylinder => matches!(kind, FeatureKind::Cylinder { .. }),

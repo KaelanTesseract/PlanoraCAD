@@ -2,8 +2,12 @@
 
 use crate::plane_dialog::{SlotValue, describe};
 use crate::state::AppState;
+use crate::taper_dialog::{extent_name, parting_name, side_name};
 use planora_feature::planes::PlaneBase;
-use planora_feature::{FacePick, OffsetFacesSpec, ReplaceFacesSpec, ReplaceWith};
+use planora_feature::{
+    FacePick, FeatureKind, FieldKey, OffsetFacesSpec, ParamUnit, ReplaceFacesSpec, ReplaceWith,
+    TaperSpec, TaperType, field_keys, field_label,
+};
 use planora_i18n::{fmt_len, tr};
 
 type Rows = Vec<(String, String)>;
@@ -37,5 +41,49 @@ pub fn replace_rows(state: &AppState, spec: &ReplaceFacesSpec) -> Rows {
     let mut rows = pick_rows(state, &spec.picks);
     rows.push((tr!("props-tangent-chain"), chain));
     rows.push((tr!("edit-target"), describe(state, &SlotValue::Base(base))));
+    rows
+}
+
+pub fn taper_rows(state: &AppState, spec: &TaperSpec) -> Rows {
+    let mut rows = pick_rows(state, &spec.picks);
+    let pull = describe(state, &SlotValue::Base(spec.pull.clone()));
+    rows.push((tr!("taper-field-pull"), pull));
+    let tools = || {
+        let names = spec.kind.tools().iter();
+        let names: Vec<_> = names.map(|t| parting_name(state, t)).collect();
+        (tr!("taper-field-tool"), names.join(", "))
+    };
+    match &spec.kind {
+        TaperType::Plane { absolute, sides } => {
+            rows.push((tr!("taper-field-type"), tr!("taper-type-plane")));
+            let mode = if *absolute {
+                tr!("taper-mode-absolute")
+            } else {
+                tr!("taper-mode-relative")
+            };
+            rows.push((tr!("taper-field-mode"), mode));
+            rows.push((tr!("taper-field-sides"), extent_name(*sides)));
+        }
+        TaperType::Fixed { sides, .. } => {
+            rows.push((tr!("taper-field-type"), tr!("taper-parting-fixed")));
+            rows.push(tools());
+            rows.push((tr!("taper-field-sides"), extent_name(*sides)));
+        }
+        TaperType::Moving { side, .. } => {
+            rows.push((tr!("taper-field-type"), tr!("taper-parting-moving")));
+            rows.push(tools());
+            rows.push((tr!("taper-field-side"), side_name(*side)));
+        }
+    }
+    let kind = FeatureKind::Taper(spec.clone());
+    for (key, v) in [
+        (FieldKey::Winkel, spec.angle),
+        (FieldKey::Winkel2, spec.angle2),
+    ] {
+        if field_keys(&kind).contains(&key) {
+            let text = crate::formula_field::value_field_text(v, ParamUnit::Angle);
+            rows.push((field_label(&kind, key), format!("{text}°")));
+        }
+    }
     rows
 }

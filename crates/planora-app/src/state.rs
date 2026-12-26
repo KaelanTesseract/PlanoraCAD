@@ -579,6 +579,8 @@ pub struct AppState {
     pub revolve_grip: Option<crate::revolve_grip::RevolveGrips>,
     /// Griffe des Fensters „Bohrung“ ([`crate::hole_grip`]).
     pub hole_grip: Option<crate::hole_grip::HoleGrips>,
+    /// Griffe des Fensters „Verjüngung“ ([`crate::taper_grip`]).
+    pub taper_grip: Option<crate::taper_grip::TaperGrips>,
     /// Punktwahl des Fensters „Bohrung“ ([`crate::hole_pick`]); gilt nur zusammen mit `plane_pick`.
     pub hole_pick: Option<crate::hole_pick::HolePick>,
     /// Wo die gewählte Fläche angeklickt wurde ([`crate::hole_pick::FaceClick`]).
@@ -1818,6 +1820,7 @@ impl AppState {
             extrude_grip: None,
             revolve_grip: None,
             hole_grip: None,
+            taper_grip: None,
             hole_pick: None,
             face_click: None,
             hole_last: Default::default(),
@@ -2958,6 +2961,7 @@ impl AppState {
                     | FeatureKind::SplitBody(_)
                     | FeatureKind::SplitFace(_)
                     | FeatureKind::SilhouetteSplit(_)
+                    | FeatureKind::Taper(_)
             )
         );
         if face_step || self.is_body_step(step) {
@@ -9672,6 +9676,7 @@ fn carried_bodies(doc: &Document) -> Vec<(BodyRef, BodyRef)> {
             FeatureKind::Combine(s) => vec![s.target],
             FeatureKind::SplitBody(s) => s.bodies.clone(),
             FeatureKind::SplitFace(s) => s.faces.iter().map(|p| p.body).collect(),
+            FeatureKind::Taper(s) => s.picks.iter().map(|p| p.body).collect(),
             FeatureKind::SilhouetteSplit(s) => vec![s.body],
             kind => kind.carried_body(0).into_iter().collect(),
         };

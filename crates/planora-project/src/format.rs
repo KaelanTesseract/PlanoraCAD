@@ -3257,6 +3257,7 @@ pub enum KindDto {
     /// Verjüngung (ab Format 51, TP 13 Etappe 4), Winkel in Grad.
     Verjuengung {
         auswahl: Vec<FlaechenWahlDto>,
+        tangentenkette: bool,
         zugrichtung: PlaneDto,
         umkehren: bool,
         verjuengungstyp: VerjuengungstypDto,

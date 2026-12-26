@@ -121,6 +121,7 @@ fn with_steps() -> (Document, Vec<FeatureId>) {
         .enumerate()
         .map(|(n, kind)| TaperSpec {
             picks: picks.clone(),
+            tangent_chain: n % 2 == 1,
             pull: if n % 2 == 0 {
                 base.clone()
             } else {

@@ -25,6 +25,7 @@ use crate::silhouette_dialog::SilhouetteForm;
 use crate::split_body_dialog::SplitBodyForm;
 use crate::split_face_dialog::SplitFaceForm;
 use crate::state::{AppState, MAX_COORD_MM};
+use crate::taper_dialog::TaperForm;
 use crate::theme;
 use planora_feature::expr::number_text;
 use planora_feature::{
@@ -67,6 +68,8 @@ pub struct FeatureDialog {
     combine: Option<Box<CombineForm>>,
     split_body: Option<Box<SplitBodyForm>>,
     split_face: Option<Box<SplitFaceForm>>,
+    /// Das Fenster „Verjüngung“ (TP 13 Etappe 4).
+    taper: Option<Box<TaperForm>>,
     silhouette: Option<Box<SilhouetteForm>>,
     /// Körper, die der Nutzer in diesem Dialog ausdrücklich gewählt hat (auch denselben Platz wie
     /// vorher): Beim Übernehmen entfällt deren gemerkte Kennung (Spec §6.1), ein Bezug „nicht
@@ -328,6 +331,7 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         | FeatureKind::Combine(_)
         | FeatureKind::SplitBody(_)
         | FeatureKind::SplitFace(_)
+        | FeatureKind::Taper(_)
         | FeatureKind::SilhouetteSplit(_)
         | FeatureKind::Canvas(_) => "edit_feature",
         FeatureKind::Hole(_) => "hole",
@@ -386,6 +390,7 @@ impl FeatureDialog {
             combine: CombineForm::edit(state, id).map(Box::new),
             split_body: SplitBodyForm::edit(state, id).map(Box::new),
             split_face: SplitFaceForm::edit(state, id).map(Box::new),
+            taper: TaperForm::edit(state, id).map(Box::new),
             silhouette: SilhouetteForm::edit(state, id).map(Box::new),
             repicked: Vec::new(),
         })
@@ -456,6 +461,11 @@ impl FeatureDialog {
         self.split_face.as_deref_mut()
     }
 
+    /// Das Fenster „Verjüngung“, wenn der Dialog einen solchen Schritt bearbeitet.
+    pub fn taper_form_mut(&mut self) -> Option<&mut TaperForm> {
+        self.taper.as_deref_mut()
+    }
+
     /// Das Fenster „Silhouette geteilt“, wenn der Dialog einen solchen Schritt bearbeitet.
     pub fn silhouette_form_mut(&mut self) -> Option<&mut SilhouetteForm> {
         self.silhouette.as_deref_mut()
@@ -468,6 +478,7 @@ impl FeatureDialog {
             || self.combine.is_some()
             || self.split_body.is_some()
             || self.split_face.is_some()
+            || self.taper.is_some()
             || self.silhouette.is_some()
     }
 
@@ -902,6 +913,14 @@ impl FeatureDialog {
                 Err(form.error().or(state.message.clone()).unwrap_or_default())
             };
         }
+        if let Some(form) = &self.taper {
+            let mut form = (**form).clone();
+            return if face_edit_step::run(&mut form, state) {
+                Ok(())
+            } else {
+                Err(form.error().or(state.message.clone()).unwrap_or_default())
+            };
+        }
         if let Some(form) = &self.silhouette {
             let mut form = (**form).clone();
             return if face_edit_step::run(&mut form, state) {
@@ -1039,6 +1058,9 @@ impl FeatureDialog {
             return face_edit_step::show(form, ctx, state);
         }
         if let Some(form) = self.split_face.as_deref_mut() {
+            return face_edit_step::show(form, ctx, state);
+        }
+        if let Some(form) = self.taper.as_deref_mut() {
             return face_edit_step::show(form, ctx, state);
         }
         if let Some(form) = self.silhouette.as_deref_mut() {

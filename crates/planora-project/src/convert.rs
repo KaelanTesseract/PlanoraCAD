@@ -5347,6 +5347,7 @@ fn taper_to(s: &TaperSpec) -> KindDto {
     };
     KindDto::Verjuengung {
         auswahl: s.picks.iter().map(pick_to).collect(),
+        tangentenkette: s.tangent_chain,
         zugrichtung: base_to(&s.pull),
         umkehren: s.flip,
         verjuengungstyp: match &s.kind {
@@ -5748,6 +5749,7 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
         }
         KindDto::Verjuengung {
             auswahl,
+            tangentenkette,
             zugrichtung,
             umkehren,
             verjuengungstyp,
@@ -5765,6 +5767,7 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
             };
             FeatureKind::Taper(TaperSpec {
                 picks: picks_from(origin, name, auswahl)?,
+                tangent_chain: *tangentenkette,
                 pull: base_from(origin, name, zugrichtung)?,
                 flip: *umkehren,
                 kind: taper_type_from(origin, name, verjuengungstyp)?,

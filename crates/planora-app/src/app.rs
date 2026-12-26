@@ -3210,15 +3210,17 @@ pub fn open_replace_face(ws: &mut Workspace) {
     });
 }
 
-/// Öffnet eines der Fenster „Körper teilen“, „Fläche teilen“ und „Silhouette geteilt“ (TP 13
-/// Etappe 3).
+/// Öffnet eines der Fenster „Körper teilen“, „Fläche teilen“, „Silhouette geteilt“ (TP 13 Etappe
+/// 3) und „Verjüngung“ (Etappe 4).
 pub fn open_split(ws: &mut Workspace, action: Action) {
     use crate::silhouette_dialog::SilhouetteForm;
     use crate::split_body_dialog::SplitBodyForm;
     use crate::split_face_dialog::SplitFaceForm;
+    use crate::taper_dialog::TaperForm;
     open_face_window(ws, |s| match action {
         Action::SplitBody => CreateDialog::SplitBody(Box::new(SplitBodyForm::new_create(s))),
         Action::SplitFace => CreateDialog::SplitFace(Box::new(SplitFaceForm::new_create(s))),
+        Action::Taper => CreateDialog::Taper(Box::new(TaperForm::new_create(s))),
         _ => CreateDialog::Silhouette(Box::new(SilhouetteForm::new_create(s))),
     });
 }
@@ -3872,6 +3874,7 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     for (action, (label, source)) in [
         (Action::PressPull, icons::press_pull_entry()),
         (Action::Shell, icons::shell_entry()),
+        (Action::Taper, icons::taper_entry()),
         (Action::OffsetFace, icons::offset_face_entry()),
         (Action::ReplaceFace, icons::replace_face_entry()),
         (Action::MoveCopy, icons::move_copy_entry()),
@@ -4282,6 +4285,7 @@ pub fn clear_profile_pick_without_dialog(tab: &mut crate::workspace::DocTab) {
                 | CreateDialog::Combine(_)
                 | CreateDialog::SplitBody(_)
                 | CreateDialog::SplitFace(_)
+                | CreateDialog::Taper(_)
                 | CreateDialog::Silhouette(_)
                 | CreateDialog::PressPull
         )

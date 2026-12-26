@@ -756,6 +756,8 @@ mod stroke_timing;
 mod surface_project_dialog;
 #[path = "tabs_ui.rs"]
 mod tabs_ui;
+#[path = "taper_dialog.rs"]
+mod taper_dialog;
 #[path = "theme.rs"]
 mod theme;
 #[path = "theme_persist.rs"]

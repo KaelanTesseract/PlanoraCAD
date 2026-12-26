@@ -819,6 +819,7 @@ fn split_changed(
         (None, FeatureKind::MoveFaces(s)) => (&s.picks, false),
         (None, FeatureKind::ReplaceFaces(s)) => (&s.picks, s.tangent_chain),
         (None, FeatureKind::SplitFace(s)) => (&s.faces, false),
+        (None, FeatureKind::Taper(s)) => (&s.picks, s.tangent_chain),
         _ => return Vec::new(),
     };
     let mut tags: Vec<FaceTag> = Vec::new();

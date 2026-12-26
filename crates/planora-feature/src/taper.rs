@@ -11,9 +11,10 @@ use crate::split::{Env, Hits, SplitTool, check_count, is_miss};
 use planora_i18n::tr;
 use planora_kernel::face_ops::{
     FaceCutter, FaceOpError, MovingSide, TaperKind, TaperMode, TaperRequest, TaperSides,
-    split_faces, taper_faces,
+    split_faces, tangent_faces, taper_faces,
 };
-use planora_kernel::{Edge, Id, Solid};
+use planora_kernel::{Edge, Face, Id, Solid, Surface};
+use planora_math::{DVec3, Tolerance};
 use std::cell::RefCell;
 
 /// Größter Winkel in Grad, in beide Richtungen.
@@ -54,6 +55,8 @@ pub enum TaperType {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TaperSpec {
     pub picks: Vec<FacePick>,
+    /// Nimmt glatt anschließende Flächen mit ([`taper_chain`]).
+    pub tangent_chain: bool,
     /// Zugrichtung: die Normale dieser Ebene, bei einer Körperfläche die äußere.
     pub pull: PlaneBase,
     /// Neigt in die Gegenrichtung. Die Seiten für `angle` und `angle2` bleiben (Fusion, B7).
@@ -63,6 +66,34 @@ pub struct TaperSpec {
     pub angle: f64,
     /// Grad, nur bei [`TaperExtent::Two`].
     pub angle2: f64,
+}
+
+/// Die gewählten Flächen, mit `chain` samt allen glatt anschließenden. Ebenen quer zur Zugrichtung
+/// (der Deckel hinter einer Rundung) kommen nur mit, wenn sie selbst gewählt sind: Sie lassen sich
+/// nicht neigen.
+pub fn taper_chain(
+    solid: &Solid,
+    faces: &[Id<Face>],
+    chain: bool,
+    pull: DVec3,
+    tol: &Tolerance,
+) -> Vec<Id<Face>> {
+    let mut out = faces.to_vec();
+    if !chain {
+        return out;
+    }
+    let across = |f: Id<Face>| match &solid.faces[f].surface {
+        Surface::Plane { frame } => frame.z.cross(pull).length() < tol.angular,
+        _ => false,
+    };
+    for f in faces {
+        for g in tangent_faces(solid, *f, tol) {
+            if !out.contains(&g) && !across(g) {
+                out.push(g);
+            }
+        }
+    }
+    out
 }
 
 fn invalid(text: String) -> FeatureError {
@@ -206,6 +237,7 @@ pub(crate) fn compute_taper(env: Env<'_>, spec: &TaperSpec) -> Result<Computed, 
         &spec.picks,
         env.kernel,
         &|s, faces| {
+            let faces = taper_chain(s, &faces, spec.tangent_chain, frame.z, tol);
             let edges = own(&edges, s);
             let mut used = Vec::new();
             let mut missed = FaceOpError::TaperCut;
