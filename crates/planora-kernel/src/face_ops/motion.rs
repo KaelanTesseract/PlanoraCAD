@@ -5,6 +5,7 @@ use super::carrier::{feet, offset_surface};
 use super::detail::{Detail, Details, radius_of};
 use super::error::FaceOpError;
 use super::hull::Path;
+use super::taper::Tilt;
 use crate::boolean::face_probe_point;
 use crate::geometry::Surface;
 use crate::ids::Id;
@@ -24,6 +25,8 @@ pub(super) enum Motion {
     Offset(f64),
     Rigid(Rigid),
     Replace(HashMap<Id<Face>, Approach>),
+    /// Verjüngung: jede Fläche um ihre Drehlinie.
+    Tilt(HashMap<Id<Face>, Tilt>),
 }
 
 /// Starre Bewegung als gleichmäßige Drehung um `pivot` und Verschiebung.
@@ -230,7 +233,7 @@ fn carried(s: &Surface, m: &DMat4) -> Option<Surface> {
 }
 
 /// Liegt derselbe Träger, nur anders ausgerichtet, an derselben Stelle?
-fn same_place(a: &Surface, b: &Surface) -> bool {
+pub(super) fn same_place(a: &Surface, b: &Surface) -> bool {
     let (f, g) = (a.frame(), b.frame());
     let d = g.origin - f.origin;
     let parallel = f.z.cross(g.z).length() <= SAME_DIRECTION;
@@ -261,6 +264,8 @@ pub(super) struct EditPath<'a> {
     /// Fasen, deren Stützflächen sich gegeneinander neigen: Sie bleiben liegen und werden nur
     /// verlängert (Fusion, Z3).
     loose: Vec<Id<Face>>,
+    /// Verjüngung: je Fläche die Fläche, aus der sie geteilt wurde.
+    pub(super) siblings: Vec<Id<Face>>,
 }
 
 impl<'a> EditPath<'a> {
@@ -277,6 +282,7 @@ impl<'a> EditPath<'a> {
             motion,
             known: RefCell::default(),
             loose: Vec::new(),
+            siblings: Vec::new(),
         };
         let tilt = |s: f64, [a, b]: [Id<Face>; 2]| {
             let z = |f: Id<Face>| Some(path.plain(f, s)?.frame().z);
@@ -362,6 +368,13 @@ impl<'a> EditPath<'a> {
     /// Der Träger der Fläche für sich allein, ohne Rücksicht auf Nachbarn.
     fn plain(&self, face: Id<Face>, s: f64) -> Option<Surface> {
         let f = &self.solid.faces[face];
+        if let Motion::Tilt(tilts) = &self.motion {
+            // Auch bei 0: Der Bezugspunkt liegt dann schon auf der Höhe der Drehlinie.
+            return match tilts.get(&face) {
+                Some(t) => t.at(s),
+                None => Some(f.surface.clone()),
+            };
+        }
         if !self.chosen(face) || s <= 0.0 {
             return Some(f.surface.clone());
         }
@@ -369,6 +382,7 @@ impl<'a> EditPath<'a> {
             Motion::Offset(d) => offset_surface(&f.surface, f.same_sense, d * s),
             Motion::Rigid(r) => carried(&f.surface, &r.at(s)),
             Motion::Replace(to) => to.get(&face)?.at(s),
+            Motion::Tilt(_) => Some(f.surface.clone()),
         }
     }
 
@@ -449,6 +463,16 @@ impl Path for EditPath<'_> {
 
     fn keeps_lines(&self) -> bool {
         matches!(self.motion, Motion::Offset(_))
+    }
+
+    fn hinge(&self, a: Id<Face>, b: Id<Face>) -> Option<Surface> {
+        let Motion::Tilt(tilts) = &self.motion else {
+            return None;
+        };
+        tilts
+            .get(&a)
+            .or_else(|| tilts.get(&b))?
+            .parting(self.siblings.get(a.index())?, self.siblings.get(b.index())?)
     }
 
     fn rigid(&self, faces: &[Id<Face>], s: f64) -> Option<DMat4> {

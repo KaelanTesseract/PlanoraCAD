@@ -188,7 +188,7 @@ pub fn replace_faces(
     Ok(split_lumps(&body, tol))
 }
 
-fn check_input(solid: &Solid, faces: &[Id<Face>]) -> Result<(), FaceOpError> {
+pub(super) fn check_input(solid: &Solid, faces: &[Id<Face>]) -> Result<(), FaceOpError> {
     if solid
         .faces
         .iter()
@@ -234,7 +234,7 @@ fn overlaps(old: &Solid, new: &Solid, tol: &Tolerance) -> bool {
 }
 
 /// Der Körper überall dort, wo die Hülle eine positive Umlaufzahl hat; `None`: nirgends.
-fn fill(
+pub(super) fn fill(
     hull: &Hull,
     tol: &Tolerance,
     cancel: Option<&AtomicBool>,
@@ -306,7 +306,7 @@ fn name_by_hull(mut s: Solid, hull: &Hull, tol: &Tolerance) -> Solid {
     s
 }
 
-/// Geraden, an denen sich zwei Träger nur berühren (Ebene an Zylinder, Zylinder an Zylinder). Der
+/// Geraden, an denen sich zwei Träger nur berühren (Ebene an Zylinder oder Kegel, Zylinder an Zylinder). Der
 /// Flächenschnitt meldet sie nicht, als Kante des Ergebnisses können sie trotzdem gebraucht werden.
 /// Wahr, wenn es welche gibt.
 fn add_touching_lines(carriers: &mut [Carrier], tol: &Tolerance) -> bool {
@@ -358,6 +358,23 @@ fn touching_line(a: &Surface, b: &Surface, tol: &Tolerance) -> Option<Curve> {
                 1.0
             };
             line(p.origin + d / apart * (side * r), p.z)
+        }
+        (Surface::Cone { .. }, Surface::Plane { .. }) => touching_line(b, a, tol),
+        // Die Ebene berührt den Kegel, wenn sie durch die Spitze geht und so steil steht wie er.
+        (
+            Surface::Plane { frame: p },
+            Surface::Cone {
+                frame: c,
+                radius,
+                slope,
+            },
+        ) => {
+            let tip = c.origin - c.z * (radius / slope);
+            let steep = slope.abs() / (1.0 + slope * slope).sqrt();
+            let dir = (c.z - p.z * c.z.dot(p.z)).try_normalize()?;
+            let touch = (c.z.dot(p.z).abs() - steep).abs() <= tol.angular
+                && (tip - p.origin).dot(p.z).abs() <= tol.linear;
+            touch.then(|| line(tip, dir)).flatten()
         }
         _ => None,
     }
