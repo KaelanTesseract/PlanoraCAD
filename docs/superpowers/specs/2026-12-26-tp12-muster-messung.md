@@ -41,6 +41,18 @@ Pfad `P(s)` mit Tangente `T(s)`, Länge `L`, Start `s0 = Start·L` (Anteil 0…1
 - „Identisch“: nur Verschiebung. „Pfadrichtung“: zusätzlich Drehung von `T(q)` nach `T(s)` um `q`; `q` ist der Punkt des Pfads, der der Mitte des Objekts am nächsten liegt. Nachgerechnet an Linie+Bogen bei s = 30, 60, 90, 120 und bei Start 0,8; ein um 10 mm versetzter Körper ergibt dieselben Matrizen.
 - Mit Start ≠ 0 rechnet die Schnittstelle den Schritt als `d − s0` statt `d` (L=100, Start 0,5: d=20 → −30, d=10 → −40, d=30 → −20; Ausdehnung 40, n=3 → −5). **Ob das Fenster das auch so macht, ist offen (F2).**
 
+### Nachmessung für Etappe 2
+
+- **Ein gemeinsamer Bezug für alle Objekte.** `q` gehört zur Mitte der gemeinsamen Hülle aller gewählten Körper, nicht zum Schwerpunkt und nicht zu jedem Körper einzeln (L-Körper: Hülle (56 | 16,5), Schwerpunkt (50,2 | 10,7), Drehung 77,66° passt nur zur Hülle; ein Körper am Bogen dreht allein, zusammen mit einem Körper an der Linie nicht mehr).
+- **Drehung im Raum läuft am Pfad mit**, Stück für Stück, auch über Ecken. Würfelkanten x→y→z: 0°, 90° um Z, dann 120° um (1, −1, 1)/√3. Die kürzeste Drehung von x nach z wäre 90° und ist es nicht.
+- **Geschlossener Pfad:** Lage und Drehung laufen über den Umfang hinaus weiter im Kreis (Kreis r=20, Abstand 40, n=5: 114,6°, 229,2°, 343,8°, 458,4°).
+- **Ecke genau getroffen:** Es gilt die Richtung des Stücks davor.
+- **Laufrichtung:** Der Pfad beginnt am Ende, das den Objekten am nächsten liegt. Die Schnittstelle zählt den Startpunkt dabei aber weiter vom ursprünglichen Anfang und läuft so vom Pfad weg (Körper am fernen Ende, Start 0, Abstand 10: −10, −20 in gerader Verlängerung). Das ist sichtbar ein Fehler der Schnittstelle; „umkehren“ und Startpunkt widersprechen sich dort auch sonst („start point and flip direction set cannot work“).
+- **Konstruktionsachse als Pfad** nimmt Fusion nicht an, nur Kanten und Skizzenkurven.
+- **Konstruktionsgeometrie:** `q` gehört zum Ursprung der Ebene, zum Anfang der Achse oder zum Punkt. Kopien der Ursprungsebenen heißen `Ebene1`, `Ebene2` … (fortlaufende Vorgabenamen). Aufeinanderliegende Kopien sind erlaubt.
+- **Rechteckig mit Ebene oder Achse:** Eine gewählte Richtung, die in der Ebene liegt oder mit der Achse gleichläuft, ist bei Anzahl > 1 ein Fehler („Die ausgewählten Achsen sind komplanar“ / „kollinear“). Die freie zweite Richtung wird nicht geprüft. Beim Kreis gibt es keine solche Prüfung.
+- **Spiegeln:** Achse in der Spiegelebene oder senkrecht dazu: Fehler. Punkt auf der Spiegelebene: Fehler. Eine Ebene, die die Spiegelebene schräg schneidet, geht. Bei der Ebene werden Normale und U gespiegelt.
+
 ## Körper
 
 Kopien heißen wie beim Kopieren: `Klotz (1)`, `Klotz (2)`; Vorgabenamen zählen weiter (`Körper2`). Das Original bleibt unverändert. Mehrere Körper gehen in einem Schritt. Objekte müssen alle von einer Art sein. Wird die Quelle unterdrückt, ruht der Schritt mit (Zustand „unterdrückt“, ohne Meldung). Gelöschte Quelle: nicht gemessen.
