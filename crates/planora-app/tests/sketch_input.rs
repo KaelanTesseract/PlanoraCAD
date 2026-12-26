@@ -983,3 +983,18 @@ fn a_locked_length_aims_at_the_pointer_not_at_the_grid() {
     let (aim, seen) = ((raw - from).normalize(), (got - from).normalize());
     assert!(aim.distance(seen) < 1e-9, "{aim} {seen}");
 }
+
+/// Die Einheit wechselt zwischen Tippen und Klick: Das Maß bekommt die getippte Länge.
+#[test]
+fn changing_the_unit_keeps_the_typed_length() {
+    let mut w = rig();
+    let start = line_started(&mut w);
+    type_in(&mut w, F::Length, "25");
+    with_unit(DisplayUnit::Zoll, || {
+        commit(&mut w, start + v(30.0, 17.0)).unwrap();
+    });
+    let sk = sk(&w);
+    let line = lines(sk, false)[0];
+    let length = sk.line_length(line).unwrap();
+    assert!((length - 25.0).abs() < 1e-6, "{length}");
+}

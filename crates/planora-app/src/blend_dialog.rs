@@ -4,8 +4,8 @@
 use crate::browser::error_color;
 use crate::dialog::{Dialog, DialogSize};
 use crate::formula_field::{
-    FieldInput, FormulaField, classify, eval_shown, exact_field_text, names_hint, resolve_kept,
-    stored_formula, value_field_text,
+    FieldInput, FormulaField, TextUnit, classify, eval_shown, exact_field_text, names_hint,
+    number_from_unit, resolve_kept, stored_formula, text_from_unit, value_field_text,
 };
 use crate::msg::{Msg, MsgArg};
 use crate::sketch_view::{format_number, parse_number};
@@ -249,6 +249,7 @@ pub struct BlendDialog {
     pub art: ArtChoice,
     pub first: String,
     pub second: String,
+    unit: TextUnit,
     pub tangentenkette: bool,
     /// Punkte der variablen Rundung: Position in % und Radius.
     pub points: Vec<(String, String)>,
@@ -341,6 +342,7 @@ impl BlendDialog {
             art: ArtChoice::Rundung,
             first: default_size(),
             second: String::new(),
+            unit: TextUnit::now(),
             tangentenkette: true,
             points: Vec::new(),
             first_face: None,
@@ -355,6 +357,7 @@ impl BlendDialog {
             art: ArtChoice::FaseGleich,
             first: default_size(),
             second: DEFAULT_ANGLE.into(),
+            unit: TextUnit::now(),
             tangentenkette: true,
             points: Vec::new(),
             first_face: None,
@@ -369,6 +372,21 @@ impl BlendDialog {
             art: ArtChoice::RundungVariabel,
             points: vec![("0".into(), default_size()), ("100".into(), default_size())],
             ..BlendDialog::fillet()
+        }
+    }
+
+    /// Rechnet die Texte um, wenn die Anzeigeeinheit umgestellt wurde; die Maße bleiben.
+    fn follow_unit(&mut self, scope: &ParamScope) {
+        let Some(from) = self.unit.changed() else {
+            return;
+        };
+        let kept = Some((DEFAULT_SIZE_MM, None));
+        self.first = text_from_unit(&self.first, ParamUnit::Length, scope, from, kept);
+        if self.art.keys().1 == Some(FieldKey::Abstand2) {
+            self.second = text_from_unit(&self.second, ParamUnit::Length, scope, from, kept);
+        }
+        for (_, radius) in &mut self.points {
+            *radius = number_from_unit(radius, from, DEFAULT_SIZE_MM);
         }
     }
 
@@ -663,6 +681,7 @@ impl BlendDialog {
 
     /// Zeigt das Fenster; `true`, solange es offen bleiben soll.
     pub fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
+        self.follow_unit(&state.document.param_scope());
         state.edge_picking = true;
         state.set_chain_marking(self.tangentenkette);
         if !self.seeded {

@@ -506,6 +506,7 @@ impl PointDialog {
     /// Holt einen Klick ab und gibt Filter und Vorschau an Ansicht und Browser; liefert die
     /// Vorschau (oder warum es keine gibt).
     pub fn sync(&mut self, state: &mut AppState) -> Result<DVec3, Msg> {
+        self.f.follow_unit(&state.document.param_scope());
         if let Some(click) = state.plane_pick.as_mut().and_then(|p| p.clicked.take()) {
             self.take_click(state, click);
         }

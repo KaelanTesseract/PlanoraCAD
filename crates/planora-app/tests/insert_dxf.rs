@@ -816,3 +816,44 @@ fn a_dxf_without_usable_elements_names_the_reason() {
     assert!(why.contains("nichts"), "{why}");
     assert!(why.contains("Schraffur"), "{why}");
 }
+
+/// Die Einheit wechselt bei offenem Fenster: Der getippte Versatz bleibt.
+#[test]
+fn changing_the_unit_keeps_the_offset() {
+    let dir = temp_dir("einheit");
+    let path = write(&dir, "plan.dxf", BASIC);
+    let mut s = AppState::new();
+    s.select_origin_plane(StandardPlane::XY);
+    let mut d = loaded(&dir, path, &s);
+    let mut last = DialogAction::Open;
+    let mut screen = Screen::new(1920.0, 1080.0);
+    let seen = screen.settle(4, &mut show_on(&mut d, &mut s, &mut last));
+    let label = find(&seen, &planora_i18n::tr!("insert-offset-x"))
+        .expect("Versatz X")
+        .rect;
+    let field = seen
+        .iter()
+        .filter(|t| {
+            t.rect.left() > label.right() && (t.rect.center().y - label.center().y).abs() < 6.0
+        })
+        .min_by(|a, b| a.rect.left().total_cmp(&b.rect.left()))
+        .expect("Feld")
+        .rect;
+    screen.click(field.center(), &mut show_on(&mut d, &mut s, &mut last));
+    let all = Event::Key {
+        key: Key::A,
+        physical_key: Some(Key::A),
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    };
+    for e in [all, Event::Text("5".into())] {
+        screen.frame(vec![e], &mut show_on(&mut d, &mut s, &mut last));
+    }
+    assert_eq!(d.offset, DVec2::new(5.0, 0.0));
+    planora_i18n::with_unit(DisplayUnit::Zoll, || {
+        screen.settle(2, &mut show_on(&mut d, &mut s, &mut last));
+        assert!((d.offset.x - 5.0).abs() < 1e-6, "{}", d.offset.x);
+    });
+    let _ = fs::remove_dir_all(&dir);
+}

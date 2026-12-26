@@ -1506,3 +1506,23 @@ fn double_click_on_the_timeline_step_opens_the_ucs_for_editing() {
     assert_eq!(tab.state.construct_editing, Some(id));
     assert!(tab.state.ucs_markers().is_empty(), "das alte BKS ist aus");
 }
+
+/// Die Einheit wechselt bei offenem Fenster: Versätze und Winkel bleiben, die Texte folgen.
+#[test]
+fn changing_the_unit_keeps_offsets_and_angles() {
+    let mut s = AppState::new();
+    let mut d = UcsDialog::new();
+    assert!(d.take_snap(&s, SnapRef::Point(PointRef::Origin)));
+    d.set_text(FieldKey::VersatzX, "5");
+    d.set_text(FieldKey::VersatzY, "2 mm + 1 mm");
+    d.set_text(FieldKey::WinkelZ, "30");
+    let _ = d.sync(&mut s);
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Zoll, || {
+        let _ = d.sync(&mut s);
+        let (u, _) = d.definition(&s).unwrap();
+        for (value, wanted) in u.offsets.iter().zip([5.0, 3.0, 0.0]) {
+            assert!((value - wanted).abs() < 1e-6, "{value} statt {wanted}");
+        }
+        assert_eq!(u.angles[2], 30.0);
+    });
+}

@@ -683,3 +683,26 @@ fn esc_or_right_click_aborts_only_the_grip_drag() {
     assert!(s.insert_grips.is_none());
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Die Einheit wechselt bei offenem Fenster: Der Versatz bleibt, auch beim Weitertippen im
+/// anderen Feld; Winkel und Maßstab ändern sich nicht.
+#[test]
+fn changing_the_unit_keeps_the_offset() {
+    let dir = temp_dir("einheit");
+    let path = write(&dir, "r.svg", &rect_svg());
+    let mut s = AppState::new();
+    let mut d = loaded(&dir, path, &s);
+    d.target
+        .take_click(&s, PlaneClick::Standard(StandardPlane::XY));
+    let mut last = DialogAction::Open;
+    let mut screen = Screen::new(W, H);
+    screen.settle(3, &mut show_on(&mut d, &mut s, &mut last));
+    d.texts[0] = "50.8".into();
+    screen.settle(2, &mut show_on(&mut d, &mut s, &mut last));
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Zoll, || {
+        screen.settle(2, &mut show_on(&mut d, &mut s, &mut last));
+        assert_eq!(d.offset, DVec2::new(50.8, 0.0));
+        assert_eq!(d.texts, ["2", "0", "0", "1"], "Texte in Zoll");
+    });
+    let _ = fs::remove_dir_all(&dir);
+}

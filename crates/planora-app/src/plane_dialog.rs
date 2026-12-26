@@ -14,7 +14,7 @@
 //! Werten einer bestehenden Ebene.
 
 use crate::browser::error_color;
-use crate::formula_field::{FormulaField, names_hint, resolve_kept, stored_text};
+use crate::formula_field::{FormulaField, names_hint, resolve_kept, stored_text, text_from_unit};
 use crate::keymap::Action;
 use crate::method_fields::MethodFields;
 use crate::msg::{Msg, MsgArg};
@@ -1329,6 +1329,12 @@ impl PlaneDialog {
     /// Holt einen Klick ab und gibt Filter und Vorschau an Ansicht und Browser; liefert die
     /// Vorschau (oder warum es keine gibt).
     pub fn sync(&mut self, state: &mut AppState) -> Result<(PlaneDef, Frame), Msg> {
+        let scope = state.document.param_scope();
+        if let Some(from) = self.f.follow_unit(&scope) {
+            let kept = Some((self.offset, self.offset_formula.as_deref()));
+            self.offset_text =
+                text_from_unit(&self.offset_text, ParamUnit::Length, &scope, from, kept);
+        }
         if let Some(click) = state.plane_pick.as_mut().and_then(|p| p.clicked.take()) {
             self.take_click(state, click);
         }
