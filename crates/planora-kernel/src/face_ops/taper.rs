@@ -10,8 +10,8 @@ use super::motion::{EditPath, Motion, inner_point, same_place};
 use super::split_faces::{FaceCutter, split_faces};
 use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
-use crate::lumps::split_lumps;
-use crate::topology::{Edge, Face, Solid, edge_uses};
+use crate::lumps::{copy_shells, split_lumps};
+use crate::topology::{Edge, Face, Solid, edge_uses, shell_skins};
 use planora_i18n::tr;
 use planora_math::{DQuat, DVec3, Frame, Tolerance};
 use std::collections::HashMap;
@@ -747,12 +747,21 @@ fn lean(
     path.check_details()?;
     let hull = Hull::new(solid, &path, tol)?;
     let body = fill(&hull, tol, cancel)?.ok_or(FaceOpError::Vanished)?;
-    // Laufen gegenüberliegende Seiten vor dem Ende zusammen, füllt die Hülle hinter der Spitze ein
-    // umgestülptes Stück. Es gehört nicht zum Körper.
-    let mut lumps = split_lumps(&body, tol);
-    lumps.retain(|b| !hull.turned(b, tol));
-    if lumps.is_empty() {
+    // Laufen gegenüberliegende Seiten vor dem Ende zusammen, liegt hinter der Spitze noch ein
+    // umgestülptes Stück: neben einem Körper Material, unter einer Tasche ein Hohlraum.
+    let straight = |faces: &&Vec<Id<Face>>| !hull.turned(&copy_shells(&body, &[*faces]), tol);
+    // Beides berührt den Rest höchstens in der Spitze und ist darum eine eigene Haut.
+    let skins: Vec<_> = body
+        .shells
+        .iter()
+        .flat_map(|s| shell_skins(&body, &s.faces))
+        .collect();
+    let kept: Vec<_> = skins.iter().filter(straight).collect();
+    if kept.is_empty() {
         return Err(FaceOpError::Vanished);
     }
-    Ok(lumps)
+    if kept.len() == skins.len() {
+        return Ok(split_lumps(&body, tol));
+    }
+    Ok(split_lumps(&copy_shells(&body, &kept), tol))
 }

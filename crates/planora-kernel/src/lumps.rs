@@ -130,7 +130,7 @@ fn diagonal_squared(s: &Solid) -> f64 {
 
 /// Neuer Körper aus den Flächen der angegebenen Schalen von `s`; Ecken und Kanten werden nur
 /// einmal kopiert, die Marken der Flächen bleiben.
-fn copy_shells(s: &Solid, shells: &[&Vec<Id<Face>>]) -> Solid {
+pub(crate) fn copy_shells(s: &Solid, shells: &[&Vec<Id<Face>>]) -> Solid {
     let mut out = Solid::new();
     copy_shells_into(&mut out, s, shells);
     out

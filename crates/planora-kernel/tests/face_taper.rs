@@ -503,3 +503,40 @@ fn an_edge_works_as_parting_line() {
     let far = go(&[plane_at(&s, Y, 30.0)], TaperSides::One(a));
     assert_eq!(far.unwrap_err(), FaceOpError::TaperCut);
 }
+
+/// Rundungen rund um den Deckel (und an allen Kanten) folgen den geneigten Seiten.
+#[test]
+fn rounds_around_the_lid_follow() {
+    let flat = |s: &Solid| {
+        faces_where(s, |_, n| {
+            n.z.abs() < 1e-6 && n.x.abs().max(n.y.abs()) > 0.999
+        })
+    };
+    let lid = rounded(&quader(), 2.0, false);
+    let b = relative(&lid, &flat(&lid), DVec3::ZERO, Z, 5.0).unwrap();
+    assert_eq!((b.len(), b[0].faces.len()), (1, 10));
+    assert_eq!(cylinder_r(&b[0], 2.0).len(), 4);
+    // Oben fehlt je Kante etwas mehr als eine Viertelrundung (Winkel über 90°).
+    let gone = 21631.9629 - volume(&b[0]);
+    assert!(gone > 70.0 && gone < 115.0, "{gone}");
+    let two = two(&lid, &flat(&lid), 8.0, 5.0, 3.0).unwrap();
+    assert_eq!((two.len(), two[0].faces.len()), (1, 14));
+    let ball = rounded(&quader(), 2.0, true);
+    let b = relative(&ball, &flat(&ball), DVec3::ZERO, Z, 5.0).unwrap();
+    assert_eq!((b.len(), b[0].faces.len()), (1, 26));
+    let b = relative(&ball, &flat(&ball)[..1], DVec3::ZERO, Z, 5.0).unwrap();
+    assert_eq!((b.len(), b[0].faces.len()), (1, 26));
+}
+
+/// Steile Wände einer Tasche treffen sich vor deren Boden.
+#[test]
+fn a_pocket_ends_in_a_tip() {
+    let p = pocket();
+    let wall = faces_where(&p, |q, n| {
+        n.z.abs() < 0.1 && (q - v3(20.0, 15.0, 17.5)).abs().max_element() < 6.0
+    });
+    assert_eq!(wall.len(), 4);
+    let deep = 5.0 / 60f64.to_radians().tan();
+    let got = relative(&p, &wall, v3(0.0, 0.0, 20.0), Z, 60.0);
+    expect("Spitze", got, 24000.0 - 100.0 * deep / 3.0, 10);
+}
