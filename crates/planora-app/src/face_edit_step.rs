@@ -217,7 +217,8 @@ pub fn sync_preview(f: &impl FaceWindow, state: &mut AppState) {
         Err(_) => pv.clear(),
     }
     let dragging = state.extrude_grip.as_ref().is_some_and(|g| g.dragging())
-        || state.taper_grip.as_ref().is_some_and(|g| g.dragging());
+        || state.taper_grip.as_ref().is_some_and(|g| g.dragging())
+        || state.pattern_grip.as_ref().is_some_and(|g| g.dragging());
     pv.tick(state, dragging);
     state.extrude_preview = Some(pv);
 }
@@ -259,7 +260,8 @@ pub fn show<F: FaceWindow>(f: &mut F, ctx: &egui::Context, state: &mut AppState)
     }
     // Hat Esc in diesem Bild nur einen Zug am Griff abgebrochen, bleibt das Fenster offen.
     let esc_taken = state.extrude_grip.as_ref().is_some_and(|g| g.esc_taken())
-        || state.taper_grip.as_ref().is_some_and(|g| g.esc_taken());
+        || state.taper_grip.as_ref().is_some_and(|g| g.esc_taken())
+        || state.pattern_grip.as_ref().is_some_and(|g| g.esc_taken());
     f.take_input(state);
     let mut open = true;
     let (mut run_now, mut cancel, mut ready) = (false, false, false);

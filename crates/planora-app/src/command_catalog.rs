@@ -126,6 +126,9 @@ pub(crate) fn inserts_step(a: Action) -> bool {
             | A::MoveCopy
             | A::Align
             | A::Scale
+            | A::PatternRect
+            | A::PatternCircle
+            | A::MirrorBodies
             | A::BodyPaste
             | A::RemoveBody
             | A::Ucs
@@ -327,7 +330,10 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
         | Action::SplitBody
         | Action::SplitFace
         | Action::Taper
-        | Action::SilhouetteSplit => {
+        | Action::SilhouetteSplit
+        | Action::PatternRect
+        | Action::PatternCircle
+        | Action::MirrorBodies => {
             if read_only {
                 old()
             } else {
@@ -485,6 +491,9 @@ fn icon_of(a: Action) -> Option<IconSource> {
         A::SplitFace => Some(IconSource::Feature(FeatureIcon::SplitFace)),
         A::Taper => Some(IconSource::Feature(FeatureIcon::Taper)),
         A::SilhouetteSplit => Some(IconSource::Feature(FeatureIcon::SilhouetteSplit)),
+        A::PatternRect => Some(IconSource::Feature(FeatureIcon::PatternRect)),
+        A::PatternCircle => Some(IconSource::Feature(FeatureIcon::PatternCircle)),
+        A::MirrorBodies => Some(IconSource::Feature(FeatureIcon::Mirror)),
         A::CreateBox => Some(crate::icons::body_icon(BodyKind::Box)),
         A::CreateCylinder => Some(crate::icons::body_icon(BodyKind::Cylinder)),
         A::CreateSphere => Some(crate::icons::body_icon(BodyKind::Sphere)),

@@ -16,8 +16,10 @@ use crate::formula_field::{
     value_field_text,
 };
 use crate::hole_dialog::HoleForm;
+use crate::mirror_dialog::MirrorForm;
 use crate::msg::{Msg, MsgArg};
 use crate::offset_face_dialog::OffsetFaceForm;
+use crate::pattern_dialog::PatternForm;
 use crate::replace_face_dialog::ReplaceFaceForm;
 use crate::revolve_dialog::RevolveForm;
 use crate::shell_dialog::ShellForm;
@@ -74,6 +76,9 @@ pub struct FeatureDialog {
     /// Das Fenster „Verjüngung“ (TP 13 Etappe 4).
     taper: Option<Box<TaperForm>>,
     silhouette: Option<Box<SilhouetteForm>>,
+    /// Die Fenster „Anordnung“ und „Spiegeln“ (TP 12).
+    pattern: Option<Box<PatternForm>>,
+    mirror: Option<Box<MirrorForm>>,
     /// Körper, die der Nutzer in diesem Dialog ausdrücklich gewählt hat (auch denselben Platz wie
     /// vorher): Beim Übernehmen entfällt deren gemerkte Kennung (Spec §6.1), ein Bezug „nicht
     /// mehr vorhanden“ meint danach den Körper an diesem Platz.
@@ -337,6 +342,8 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         | FeatureKind::SplitFace(_)
         | FeatureKind::Taper(_)
         | FeatureKind::SilhouetteSplit(_)
+        | FeatureKind::Pattern(_)
+        | FeatureKind::Mirror(_)
         | FeatureKind::Canvas(_) => "edit_feature",
         FeatureKind::Hole(_) => "hole",
     }
@@ -396,6 +403,8 @@ impl FeatureDialog {
             split_body: SplitBodyForm::edit(state, id).map(Box::new),
             split_face: SplitFaceForm::edit(state, id).map(Box::new),
             taper: TaperForm::edit(state, id).map(Box::new),
+            pattern: PatternForm::edit(state, id).map(Box::new),
+            mirror: MirrorForm::edit(state, id).map(Box::new),
             silhouette: SilhouetteForm::edit(state, id).map(Box::new),
             repicked: Vec::new(),
         })
@@ -481,6 +490,16 @@ impl FeatureDialog {
         self.silhouette.as_deref_mut()
     }
 
+    /// Das Fenster „Anordnung“, wenn der Dialog einen solchen Schritt bearbeitet.
+    pub fn pattern_form_mut(&mut self) -> Option<&mut PatternForm> {
+        self.pattern.as_deref_mut()
+    }
+
+    /// Das Fenster „Spiegeln“, wenn der Dialog einen solchen Schritt bearbeitet.
+    pub fn mirror_form_mut(&mut self) -> Option<&mut MirrorForm> {
+        self.mirror.as_deref_mut()
+    }
+
     /// Bearbeitet der Dialog einen Schritt, der Flächen ändert, Körper verrechnet oder teilt?
     pub fn edits_faces(&self) -> bool {
         self.offset_face.is_some()
@@ -491,6 +510,8 @@ impl FeatureDialog {
             || self.split_face.is_some()
             || self.taper.is_some()
             || self.silhouette.is_some()
+            || self.pattern.is_some()
+            || self.mirror.is_some()
     }
 
     /// Schließt das Fenster von außen (ein anderes Fenster mit Profilwahl öffnet): Wahlmodus,
@@ -953,6 +974,22 @@ impl FeatureDialog {
                 Err(form.error().or(state.message.clone()).unwrap_or_default())
             };
         }
+        if let Some(form) = &self.pattern {
+            let mut form = (**form).clone();
+            return if face_edit_step::run(&mut form, state) {
+                Ok(())
+            } else {
+                Err(form.error().or(state.message.clone()).unwrap_or_default())
+            };
+        }
+        if let Some(form) = &self.mirror {
+            let mut form = (**form).clone();
+            return if face_edit_step::run(&mut form, state) {
+                Ok(())
+            } else {
+                Err(form.error().or(state.message.clone()).unwrap_or_default())
+            };
+        }
         // Eine Drehung übernimmt das Fenster „Drehen“ (mit den Texten der Felder).
         if let Some(form) = &self.revolve {
             let mut form = (**form).clone();
@@ -1091,6 +1128,12 @@ impl FeatureDialog {
             return face_edit_step::show(form, ctx, state);
         }
         if let Some(form) = self.silhouette.as_deref_mut() {
+            return face_edit_step::show(form, ctx, state);
+        }
+        if let Some(form) = self.pattern.as_deref_mut() {
+            return face_edit_step::show(form, ctx, state);
+        }
+        if let Some(form) = self.mirror.as_deref_mut() {
             return face_edit_step::show(form, ctx, state);
         }
         let mut open = true;

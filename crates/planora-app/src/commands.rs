@@ -402,6 +402,21 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 }
             }
         }
+        Action::PatternRect | Action::PatternCircle | Action::MirrorBodies => {
+            let state = &mut ws.active_tab_mut().state;
+            match state.shell_blocked() {
+                Some(why) => hint(state, &why),
+                None => {
+                    let name = match a {
+                        Action::PatternRect => "Create rectangular pattern",
+                        Action::PatternCircle => "Create circular pattern",
+                        _ => "Create mirror",
+                    };
+                    timed(name, || app::open_pattern(ws, a));
+                    track(ws, a);
+                }
+            }
+        }
         Action::Shell => {
             let state = &mut ws.active_tab_mut().state;
             match state.shell_blocked() {
@@ -1129,6 +1144,10 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
         Action::SplitFace => matches!(tab.dialog, Some(CreateDialog::SplitFace(_))),
         Action::Taper => matches!(tab.dialog, Some(CreateDialog::Taper(_))),
         Action::SilhouetteSplit => matches!(tab.dialog, Some(CreateDialog::Silhouette(_))),
+        Action::PatternRect | Action::PatternCircle => {
+            matches!(tab.dialog, Some(CreateDialog::Pattern(_)))
+        }
+        Action::MirrorBodies => matches!(tab.dialog, Some(CreateDialog::Mirror(_))),
         Action::CreateBox => matches!(tab.dialog, Some(CreateDialog::Box { .. })),
         Action::CreateCylinder => matches!(tab.dialog, Some(CreateDialog::Cylinder { .. })),
         Action::CreateSphere => matches!(tab.dialog, Some(CreateDialog::Sphere { .. })),
@@ -1236,6 +1255,11 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
         Action::SplitFace => matches!(kind, FeatureKind::SplitFace(_)),
         Action::Taper => matches!(kind, FeatureKind::Taper(_)),
         Action::SilhouetteSplit => matches!(kind, FeatureKind::SilhouetteSplit(_)),
+        Action::PatternRect | Action::PatternCircle => match kind {
+            FeatureKind::Pattern(p) => p.layout.is_circle() == (a == Action::PatternCircle),
+            _ => false,
+        },
+        Action::MirrorBodies => matches!(kind, FeatureKind::Mirror(_)),
         Action::CreateBox => matches!(kind, FeatureKind::Box { .. }),
         Action::CreateCylinder => matches!(kind, FeatureKind::Cylinder { .. }),
         Action::CreateSphere => matches!(kind, FeatureKind::Sphere { .. }),

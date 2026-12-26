@@ -17,6 +17,7 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 - [Körper verschieben, skalieren, kopieren und entfernen](#körper-verschieben-skalieren-kopieren-und-entfernen)
 - [Flächen direkt ändern](#flächen-direkt-ändern)
 - [Teilen und Kombinieren](#teilen-und-kombinieren)
+- [Anordnen und Spiegeln](#anordnen-und-spiegeln)
 - [Netz-Austausch (Export und Import)](#netz-austausch-export-und-import)
 - [STEP-Export (exakte Körper)](#step-export-exakte-körper)
 - [STEP-Import (exakte Körper)](#step-import-exakte-körper)
@@ -187,7 +188,7 @@ Die Werkzeuge stehen unter der Leiste links und unter „Bearbeiten → Ändern�
 
 *Rechteckige Anordnung* (Leiste „Muster“, Menü „Erzeugen“): Du wählst Kurven in der Skizze und dann „Rechteckige Anordnung“. Das Programm zeigt die Kopien schon vorab. Für jede der zwei Richtungen stellst du Anzahl und Abstand ein, entweder im Feld oder indem du am Pfeil ziehst. Der Abstand gilt von Kopie zu Kopie oder, nach Umschalten, für die ganze Reihe („Gesamtlänge“). „Symmetrisch“ legt Kopien auf beide Seiten der Vorlage. Die Richtung ist ab Werk die Achse der Skizze; du kannst auch eine Linie anklicken, dann folgt die Anordnung der Linie. Richtung 2 steht ab Werk senkrecht zu Richtung 1; hast du dort eine eigene Linie gewählt, bringt der Knopf „Senkrecht zu 1“ sie zurück. Ein Klick auf eine Kopie in der Vorschau nimmt sie heraus, ein zweiter Klick holt sie zurück. Enter legt das Muster an, Esc bricht ab.
 
-*Kreisförmige Anordnung:* Kurven wählen, die Mitte anklicken (Fang, Raster und Strg wie beim Zeichnen), dann Anzahl und Winkel. „Voll“ verteilt die Kopien über den ganzen Kreis, „Winkel“ über den eingestellten Winkel, „Symmetrisch“ zu beiden Seiten der Vorlage. Am Ende des Bogens sitzt ein Griff für den Winkel.
+*Runde Anordnung:* Kurven wählen, die Mitte anklicken (Fang, Raster und Strg wie beim Zeichnen), dann Anzahl und Winkel. „Voll“ verteilt die Kopien über den ganzen Kreis, „Winkel“ über den eingestellten Winkel, „Symmetrisch“ zu beiden Seiten der Vorlage. Am Ende des Bogens sitzt ein Griff für den Winkel.
 
 *Muster bleiben änderbar:* Ein Doppelklick auf eine Kopie oder die Vorlage öffnet das Muster wieder; Anzahl und Abstand lassen sich auch in der Liste der Maße oder mit Formeln und Parametern ändern. Ändert man die Vorlage, folgen die Kopien. Maße und Abhängigkeiten, die an Kopien hängen, bleiben bestehen. Ein Maß nur zwischen Kopien zeigt den Wert bloß an, denn Kopien folgen immer der Vorlage; eine andere Abhängigkeit nur an Kopien (etwa „waagerecht“) lehnt das Programm mit einer Meldung ab. Wird die Anzahl kleiner, entfallen die Abhängigkeiten der weggefallenen Kopien, und die Statuszeile nennt die Zahl. Löscht man eine Kopie, wird sie nur abgewählt, das Muster bleibt. Wird die Vorlage gelöscht oder gestutzt, löst sich das Muster auf; die Kopien bleiben als normale Linien liegen, auch das meldet die Statuszeile. Ein Muster hat höchstens 900 Plätze, die Vorlage mitgezählt (also höchstens 899 Kopien), und alle Kopien zusammen höchstens 3600 Kurven (Linien, Bögen, Kreise und so weiter); darüber lehnt das Programm es mit einer Meldung ab. Eine Abhängigkeit oder ein Bogen zwischen der Vorlage und einer eigenen Kopie wird abgelehnt, weil das im Kreis liefe.
 
@@ -666,6 +667,31 @@ Alle vier Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unt
 - Liegt die Trennlinie einer Silhouette in keiner Ebene, meldet das Programm das und ändert nichts.
 - „Neue Komponente“ beim Kombinieren gibt es noch nicht.
 - Netz-Körper lassen sich nicht teilen oder kombinieren.
+
+## Anordnen und Spiegeln
+
+Mit diesen Befehlen machst du aus einem Körper viele, wie in Fusion. Du findest sie im Menü „Erzeugen“ und in der Befehlsbox (S). Eine Taste kannst du ihnen in den Einstellungen geben. Solange ein Fenster offen ist, zeigt die Ansicht das Ergebnis.
+
+**Rechteckige Anordnung** legt Kopien in einer oder zwei Richtungen an. Wähle unter „Objekte“ die Körper und unter „Achsen“ eine gerade Kante, eine Skizzenlinie oder eine Achse. Ohne zweite Achse steht Richtung 2 senkrecht auf Richtung 1 und liegt waagerecht. Die Anzahl zählt das Original mit.
+
+- **Verteilung:** Bei „Abstand“ gilt der Wert von Exemplar zu Exemplar, bei „Ausdehnung“ für die ganze Reihe.
+- **Richtung:** „Eine Richtung“ oder „Symmetrisch“ zu beiden Seiten des Originals. Ein negativer Abstand dreht die Richtung um.
+
+**Runde Anordnung** verteilt Kopien um eine Achse. Als Achse gehen auch Kreiskanten und runde Flächen. „Voll“ nimmt den ganzen Kreis, „Winkel“ den eingestellten Winkel, „Symmetrisch“ den Winkel zu beiden Seiten des Originals. Unter „Typ“ wechselst du zwischen beiden Anordnungen.
+
+In der Ansicht ziehst du am Pfeil den Abstand oder Winkel und am Schild die Anzahl. An jeder Kopie sitzt ein Kästchen: Ohne Haken entfällt sie. Mit „Unterdrückung“ schaltest du die Kästchen ab, dann entstehen alle Kopien.
+
+**Spiegeln** legt von jedem Körper ein Spiegelbild an. Als „Spiegelebene“ dient eine ebene Fläche, eine Grundebene oder eine Konstruktionsebene. „Neuer Körper“ lässt das Spiegelbild für sich stehen, „Verbinden“ vereinigt es mit dem Original. Berühren sich die beiden nicht, bleiben es zwei Körper, und der Schritt zeigt einen Hinweis.
+
+Die Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Änderst du das Original vorher, folgen die Kopien. Anzahl, Abstand und Winkel nehmen auch Formeln und Parameter. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 52, alle anderen bleiben im bisherigen Format.
+
+**Grenzen**
+
+- Anordnen und spiegeln lassen sich bisher nur ganze Körper, noch keine Flächen, Schritte oder Konstruktionselemente.
+- Eine Anordnung entlang eines Pfads gibt es noch nicht.
+- Das Original lässt sich nicht abwählen.
+- Kopien eines Körpers mit Gewinde zeigen die Gewindelinien noch nicht.
+- Eine Anordnung hat höchstens 900 Exemplare je Körper.
 
 ## Netz-Austausch (Export und Import)
 

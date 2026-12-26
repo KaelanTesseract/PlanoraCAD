@@ -319,7 +319,7 @@ fn the_pattern_button_lists_two_kinds_and_remembers_the_last() {
         let button = rig.strip_rect("Muster");
         rig.click_with(button.center(), PointerButton::Secondary);
         let names: Vec<String> = rig.entries().into_iter().map(|(n, _)| n).collect();
-        assert_eq!(names, ["Rechteckige Anordnung", "Kreisförmige Anordnung"]);
+        assert_eq!(names, ["Rechteckige Anordnung", "Runde Anordnung"]);
         let circular = rig.entries()[1].1.center();
         rig.click(circular);
         assert_eq!(rig.se().tool, Tool::Pattern);
@@ -341,7 +341,7 @@ fn the_pattern_button_lists_two_kinds_and_remembers_the_last() {
         let se = rig.se();
         assert_eq!(
             sketch_panel::strip_title(&km, se, Tool::Pattern),
-            "Kreisförmige Anordnung"
+            "Runde Anordnung"
         );
         // Der Knopf der Leiste ist der Skizzenbemaßung: D wie in Fusion.
         rig.press(Key::Escape);
@@ -370,7 +370,7 @@ const SIX: [(Action, &str, &str, &str); 6] = [
     (
         Action::SketchPatternCircular,
         "skizze.muster_kreis",
-        "Kreisförmige Anordnung",
+        "Runde Anordnung",
         "Circular Pattern",
     ),
     (
@@ -548,7 +548,7 @@ fn the_create_menu_shows_the_three_entries_only_with_an_open_sketch() {
     with_lang(&german(), || {
         let three = [
             "Rechteckige Anordnung",
-            "Kreisförmige Anordnung",
+            "Runde Anordnung",
             "Skizzenbemaßung",
         ];
         let mut rig = Rig::plain();

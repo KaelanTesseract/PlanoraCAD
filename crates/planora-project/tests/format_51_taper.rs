@@ -162,7 +162,7 @@ fn round_trip_keeps_every_type() {
 
 #[test]
 fn old_files_stay_the_same() {
-    assert_eq!(FORMAT_VERSION, 51);
+    assert_eq!(FORMAT_VERSION, 52);
     for (name, text, exact) in old_files() {
         let text = text.trim_end_matches('\n');
         let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -190,9 +190,9 @@ fn deleting_the_steps_restores_the_old_format() {
 fn other_numbers_are_refused() {
     let (d, _) = with_steps();
     let mut v = value(&encode_version(&d.snapshot()).unwrap());
-    v["format"] = 52.into();
+    v["format"] = 53.into();
     let got = decode_version(&v.to_string(), "x");
-    assert!(matches!(got, Err(ProjectError::TooNew { found: 52, .. })));
+    assert!(matches!(got, Err(ProjectError::TooNew { found: 53, .. })));
     for format in [49, 50] {
         v["format"] = format.into();
         assert!(corrupt(&v).contains("51"), "Format {format}");

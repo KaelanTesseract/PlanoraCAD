@@ -43,7 +43,7 @@ pub use curvature::Curvature;
 pub use error::KernelError;
 pub use extrude::extrude;
 pub use extrude_taper::extrude_tapered;
-pub use face_merge::{merge_same_faces, merge_same_faces_at};
+pub use face_merge::{merge_same_faces, merge_same_faces_at, merge_split_faces_at};
 pub use face_profile::planar_face_profile;
 pub use geometry::{
     Curve, CurveKind, Surface, SurfaceKind, UvRect, curve_is_freeform, nurbs_divisions,

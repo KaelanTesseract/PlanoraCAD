@@ -398,6 +398,8 @@ mod parameter_state;
 mod parameter_ui;
 #[path = "parts_sheet.rs"]
 mod parts_sheet;
+#[path = "pattern_dialog.rs"]
+mod pattern_dialog;
 #[path = "plane_commands.rs"]
 mod plane_commands;
 #[path = "plane_dialog_sketch_refs.rs"]

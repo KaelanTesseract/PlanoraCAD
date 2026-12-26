@@ -1171,6 +1171,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             | crate::revolve_grip::input(ui, rect, state, grip_hover)
             | crate::hole_grip::input(ui, rect, state, grip_hover)
             | crate::taper_grip::input(ui, rect, state, grip_hover)
+            | crate::pattern_grip::input(ui, rect, state, grip_hover)
             | crate::select_boundary::input(ui, rect, state, grip_hover)
             | crate::ucs_grip::input(ui, rect, state, grip_hover)
             | crate::move_triad::input(ui, rect, state, grip_hover)
@@ -2066,6 +2067,8 @@ fn paint_pane(
         // Griffe des Fensters „Bohrung“ (Tiefe, Durchmesser).
         crate::hole_grip::paint(painter, rect, state);
         crate::taper_grip::paint(painter, rect, state);
+        // Griffe und Kästchen des Fensters „Anordnung“ (TP 12).
+        crate::pattern_grip::paint(painter, rect, state);
         // Maßgriffe des Fensters „Nach Begrenzung auswählen“.
         crate::select_boundary::paint(painter, rect, state);
         // Versatzpfeile und Winkelbögen des Fensters „Benutzerkoordinatensystem (BKS)“.

@@ -158,7 +158,7 @@ pub(crate) fn arrange_in(
 
 /// Der Körper mit genauem Parameterbereich (statt des ganzen Umlaufs) an allen Zylinder- und Kegelstücken, die ein
 /// Rechteck aus Mantellinien und Kreisbögen sind. Nur solche führt [`merge_same_faces`] zusammen.
-fn with_patches(solid: &Solid, tol: &Tolerance) -> Solid {
+pub(crate) fn with_patches(solid: &Solid, tol: &Tolerance) -> Solid {
     let mut out = solid.clone();
     for (id, f) in solid.faces.iter() {
         if f.inner.is_empty()

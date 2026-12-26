@@ -30,6 +30,9 @@ use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature};
 use planora_feature::body_copy::{BodyCopy, CopyItem};
 use planora_feature::body_scale::{BodyScale, ScaleFactors};
 use planora_feature::clearance::{ClearanceStandard, Fastener, Fit};
+use planora_feature::pattern::layout::{Spread, Way};
+use planora_feature::pattern::mirror::MirrorStep;
+use planora_feature::pattern::step::{CircleSpread, PatternLayout, PatternStep, Row};
 use planora_feature::placement::{BodyMove, LineRef, Motion, Space};
 use planora_feature::planes::{
     AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PlaneFeature, PlaneSize, PointRef,
@@ -107,7 +110,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 51;
+pub const FORMAT_VERSION: u32 = 52;
 
 /// Stammt eine Datei mit dieser Formatnummer aus einem neueren Programm?
 pub(crate) fn is_too_new(format: u32) -> bool {
@@ -124,7 +127,8 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 51
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 52
+/// mit einer Anordnung oder Spiegelung ([`needs_format_52`], TP 12), 51
 /// mit einer Verjüngung ([`needs_format_51`], TP 13 Etappe 4), 50
 /// mit verschobenen Flächen ([`needs_format_50`], TP 13), 49
 /// mit dem Schritt „Gewinde“ oder einem eigenen Gewinde ([`needs_format_49`], TP 11 Etappe 2), 48
@@ -203,7 +207,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_51(s) {
+    if needs_format_52(s) {
+        52
+    } else if needs_format_51(s) {
         51
     } else if needs_format_50(s) {
         50
@@ -324,6 +330,14 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         1
     }
 }
+/// Braucht der Stand Format 52? Mindestens ein Schritt „Anordnung“ oder „Spiegeln“ (TP 12), auch
+/// unterdrückt. [`decode_version`] prüft damit auch gelesene Dateien.
+pub fn needs_format_52(s: &Snapshot) -> bool {
+    s.features
+        .iter()
+        .any(|f| matches!(f.kind, FeatureKind::Pattern(_) | FeatureKind::Mirror(_)))
+}
+
 /// Braucht der Stand Format 51? Mindestens ein Schritt „Verjüngung“ (TP 13 Etappe 4), auch
 /// unterdrückt. [`decode_version`] prüft damit auch gelesene Dateien.
 pub fn needs_format_51(s: &Snapshot) -> bool {
@@ -2636,6 +2650,18 @@ fn kind_to(
                 })
                 .collect(),
         },
+        FeatureKind::Pattern(p) => KindDto::Anordnung {
+            koerper: p.objects.iter().map(body_to).collect(),
+            lage: Box::new(pattern_layout_to(&p.layout)),
+            abgewaehlt: p.suppressed.clone(),
+            namen: p.names.clone(),
+        },
+        FeatureKind::Mirror(m) => KindDto::Spiegeln {
+            koerper: m.objects.iter().map(body_to).collect(),
+            ebene: base_to(&m.plane),
+            verbinden: m.join,
+            namen: m.names.clone(),
+        },
         FeatureKind::RemoveBody { body } => KindDto::KoerperEntfernen {
             koerper: body_to(body),
         },
@@ -4521,6 +4547,137 @@ fn ucs_direction_from(origin: &str, name: &str, d: &BksRichtungDto) -> Result<Di
     })
 }
 
+fn line_to(l: &LineRef) -> DrehgeradeDto {
+    match l {
+        LineRef::Axis(a) => DrehgeradeDto::Achse {
+            achse: axis_ref_to(a),
+        },
+        LineRef::Revolved(f) => DrehgeradeDto::Rotationsflaeche {
+            flaeche: face_to(f),
+        },
+    }
+}
+
+fn line_from(origin: &str, name: &str, d: &DrehgeradeDto) -> Result<LineRef> {
+    Ok(match d {
+        DrehgeradeDto::Achse { achse } => LineRef::Axis(axis_ref_from(origin, name, achse)?),
+        DrehgeradeDto::Rotationsflaeche { flaeche } => {
+            LineRef::Revolved(face_from(origin, name, flaeche)?)
+        }
+    })
+}
+
+fn pattern_row_to(r: &Row) -> ReiheDto {
+    ReiheDto {
+        achse: r.axis.as_ref().map(axis_ref_to),
+        anzahl: r.count,
+        verteilung: match r.spread {
+            Spread::Spacing => "abstand",
+            Spread::Extent => "ausdehnung",
+        }
+        .to_string(),
+        wert: r.value,
+        symmetrisch: r.way == Way::Symmetric,
+    }
+}
+
+fn pattern_row_from(origin: &str, name: &str, d: &ReiheDto) -> Result<Row> {
+    let achse = d.achse.as_ref();
+    Ok(Row {
+        axis: achse.map(|a| axis_ref_from(origin, name, a)).transpose()?,
+        count: num(origin, &|| tr!("pattern-field-count"), d.anzahl)?,
+        spread: match d.verteilung.as_str() {
+            "abstand" => Spread::Spacing,
+            "ausdehnung" => Spread::Extent,
+            other => return Err(pattern_spread_invalid(origin, name, other)),
+        },
+        value: num(origin, &|| tr!("proj-l-distance"), d.wert)?,
+        way: if d.symmetrisch {
+            Way::Symmetric
+        } else {
+            Way::One
+        },
+    })
+}
+
+fn pattern_spread_invalid(origin: &str, name: &str, value: &str) -> ProjectError {
+    let text = tr!("proj-pattern-spread-unknown", value = value);
+    feature_corrupt(origin, name, text)
+}
+
+fn pattern_layout_to(l: &PatternLayout) -> AnordnungslageDto {
+    match l {
+        PatternLayout::Rect { first, second } => AnordnungslageDto::Rechteckig {
+            richtung1: pattern_row_to(first),
+            richtung2: pattern_row_to(second),
+        },
+        PatternLayout::Circle {
+            axis,
+            count,
+            angle,
+            spread,
+        } => AnordnungslageDto::Rund {
+            achse: line_to(axis),
+            anzahl: *count,
+            winkel: *angle,
+            verteilung: match spread {
+                CircleSpread::Full => "voll",
+                CircleSpread::Angle => "winkel",
+                CircleSpread::Symmetric => "symmetrisch",
+            }
+            .to_string(),
+        },
+    }
+}
+
+fn pattern_layout_from(origin: &str, name: &str, d: &AnordnungslageDto) -> Result<PatternLayout> {
+    Ok(match d {
+        AnordnungslageDto::Rechteckig {
+            richtung1,
+            richtung2,
+        } => PatternLayout::Rect {
+            first: pattern_row_from(origin, name, richtung1)?,
+            second: pattern_row_from(origin, name, richtung2)?,
+        },
+        AnordnungslageDto::Rund {
+            achse,
+            anzahl,
+            winkel,
+            verteilung,
+        } => PatternLayout::Circle {
+            axis: line_from(origin, name, achse)?,
+            count: num(origin, &|| tr!("pattern-field-count"), *anzahl)?,
+            angle: num(origin, &|| tr!("proj-l-angle"), *winkel)?,
+            spread: match verteilung.as_str() {
+                "voll" => CircleSpread::Full,
+                "winkel" => CircleSpread::Angle,
+                "symmetrisch" => CircleSpread::Symmetric,
+                other => return Err(pattern_spread_invalid(origin, name, other)),
+            },
+        },
+    })
+}
+
+/// Die Originale einer Anordnung oder Spiegelung; prüft auch die Namen der Kopien.
+fn copied_bodies_from(
+    origin: &str,
+    name: &str,
+    bodies: &[BodyRefDto],
+    names: &BTreeMap<u32, String>,
+) -> Result<Vec<BodyRef>> {
+    check_bodies(origin, name, bodies.len())?;
+    check_len(
+        origin,
+        &|| field_label(name, tr!("props-body")),
+        names.len(),
+    )?;
+    if names.values().any(|n| n.trim().is_empty()) {
+        return Err(feature_corrupt(origin, name, tr!("feature-name-empty")));
+    }
+    let body = |b| step_body_from(origin, name, b);
+    bodies.iter().map(body).collect()
+}
+
 fn motion_to(m: &Motion) -> BewegungDto {
     match m {
         Motion::Free {
@@ -4541,14 +4698,7 @@ fn motion_to(m: &Motion) -> BewegungDto {
             abstand: *distance,
         },
         Motion::Rotate { axis, angle_deg } => BewegungDto::Drehen {
-            achse: match axis {
-                LineRef::Axis(a) => DrehgeradeDto::Achse {
-                    achse: axis_ref_to(a),
-                },
-                LineRef::Revolved(f) => DrehgeradeDto::Rotationsflaeche {
-                    flaeche: face_to(f),
-                },
-            },
+            achse: line_to(axis),
             winkel: *angle_deg,
         },
         Motion::PointToPoint { from, to } => BewegungDto::PunktZuPunkt {
@@ -4645,14 +4795,7 @@ fn motion_from(origin: &str, name: &str, d: &BewegungDto) -> Result<Motion> {
             distance: n(|| tr!("proj-l-distance"), *abstand)?,
         },
         BewegungDto::Drehen { achse, winkel } => Motion::Rotate {
-            axis: match achse {
-                DrehgeradeDto::Achse { achse } => {
-                    LineRef::Axis(axis_ref_from(origin, name, achse)?)
-                }
-                DrehgeradeDto::Rotationsflaeche { flaeche } => {
-                    LineRef::Revolved(face_from(origin, name, flaeche)?)
-                }
-            },
+            axis: line_from(origin, name, achse)?,
             angle_deg: n(|| tr!("proj-l-angle"), *winkel)?,
         },
         BewegungDto::PunktZuPunkt { von, nach } => Motion::PointToPoint {
@@ -5792,6 +5935,32 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
                 items: kopien.iter().map(item).collect::<Result<_>>()?,
             })
         }
+        KindDto::Anordnung {
+            koerper,
+            lage,
+            abgewaehlt,
+            namen,
+        } => FeatureKind::Pattern(Box::new(PatternStep {
+            objects: copied_bodies_from(origin, name, koerper, namen)?,
+            layout: pattern_layout_from(origin, name, lage)?,
+            suppressed: {
+                let what = || field_label(name, tr!("feature-label-pattern"));
+                check_len(origin, &what, abgewaehlt.len())?;
+                abgewaehlt.clone()
+            },
+            names: namen.clone(),
+        })),
+        KindDto::Spiegeln {
+            koerper,
+            ebene,
+            verbinden,
+            namen,
+        } => FeatureKind::Mirror(Box::new(MirrorStep {
+            objects: copied_bodies_from(origin, name, koerper, namen)?,
+            plane: base_from(origin, name, ebene)?,
+            join: *verbinden,
+            names: namen.clone(),
+        })),
         KindDto::KoerperEntfernen { koerper } => FeatureKind::RemoveBody {
             body: step_body_from(origin, name, koerper)?,
         },
@@ -10020,6 +10189,16 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         views,
         plugin_sections,
     };
+    if file.format < 52 && needs_format_52(&snapshot) {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-pattern"),
+                format = "52"
+            ),
+        ));
+    }
     if file.format < 51 && needs_format_51(&snapshot) {
         return Err(ProjectError::corrupt(
             origin,

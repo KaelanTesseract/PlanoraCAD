@@ -409,6 +409,10 @@ fn model_defaults_and_conflicts_with_all_actions() {
             Action::SplitFace,
             Action::SplitBody,
             Action::SilhouetteSplit,
+            // TP 12.
+            Action::PatternRect,
+            Action::PatternCircle,
+            Action::MirrorBodies,
             Action::BooleanUnion,
             Action::BooleanSubtract,
             Action::BooleanIntersect,

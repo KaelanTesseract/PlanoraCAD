@@ -24,6 +24,15 @@ pub(crate) fn split(state: &AppState, bodies: &[BodyRef]) -> BodyDelete {
     for (body, origin) in bodies.iter().zip(&origins) {
         let copies = match doc.feature(origin.feature).map(|f| &f.kind) {
             Some(FeatureKind::CopyBodies(c)) => c.items.len(),
+            // Alle Körper des Schritts, soweit er sie gerade ergibt.
+            Some(FeatureKind::Pattern(_) | FeatureKind::Mirror(_)) => (0..)
+                .take_while(|index| {
+                    let feature = origin.feature;
+                    let index = *index;
+                    doc.body(BodyRef { feature, index }).is_some()
+                })
+                .count()
+                .max(1),
             _ => 1,
         };
         let all = copies == 1

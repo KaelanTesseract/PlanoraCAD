@@ -12,6 +12,7 @@
 
 use crate::boolean::face_geom;
 use crate::boolean::sew::{merge_collinear_at, without_unused};
+use crate::face_ops::arrange::with_patches;
 use crate::geometry::{Curve, Surface, UvRect};
 use crate::ids::{Arena, Id};
 use crate::rim::rim_range;
@@ -41,6 +42,13 @@ enum Carrier {
 /// das Ergebnis nicht gültig wäre.
 pub fn merge_same_faces(solid: &Solid, tol: &Tolerance) -> Option<Solid> {
     merge_same_faces_at(solid, tol, None)
+}
+
+/// Wie [`merge_same_faces_at`], auch für Zylinder- und Kegelstücke, die nach einem Schnitt noch den
+/// Bereich der ganzen Fläche tragen (halbe Bohrung). Eigener Weg, damit sich Körper älterer
+/// Schritte nicht ändern.
+pub fn merge_split_faces_at(solid: &Solid, tol: &Tolerance, tool: Option<u64>) -> Option<Solid> {
+    merge_same_faces_at(&with_patches(solid, tol), tol, tool)
 }
 
 /// Wie [`merge_same_faces`]; mit `tool = Some(o)` nur an der Berührung des Werkzeugs (Flächen mit
