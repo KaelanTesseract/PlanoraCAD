@@ -983,6 +983,7 @@ impl Sketch {
             s.refuse_text_parts(&curves, || tr!("sketch-text-no-fillet"))?;
             s.refuse_3d(&curves)?;
             s.dissolve_patterns_at(&curves);
+            let paths = s.pattern_paths_at(&curves);
             if let Some(f0) = equal_to
                 && s.radius(f0)
                     .is_some_and(|r| (r - plan.radius).abs() > s.tolerance().linear)
@@ -1083,6 +1084,7 @@ impl Sketch {
                 }
                 None => Some(s.add_constraint(ConstraintKind::Radius(arc, plan.radius))?),
             };
+            s.mend_pattern_paths(paths, &[arc]);
             Ok(FilletIds {
                 arc,
                 center,
@@ -1110,6 +1112,7 @@ impl Sketch {
             s.refuse_text_parts(&curves, || tr!("sketch-text-no-chamfer"))?;
             s.refuse_3d(&curves)?;
             s.dissolve_patterns_at(&curves);
+            let paths = s.pattern_paths_at(&curves);
             let touch = [
                 s.add_point(plan.touch[0].x, plan.touch[0].y)?,
                 s.add_point(plan.touch[1].x, plan.touch[1].y)?,
@@ -1168,6 +1171,7 @@ impl Sketch {
                     })?);
                 }
             }
+            s.mend_pattern_paths(paths, &[line]);
             Ok(ChamferIds {
                 line,
                 touch,

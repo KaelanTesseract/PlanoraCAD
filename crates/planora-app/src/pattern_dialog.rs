@@ -36,6 +36,7 @@ use planora_feature::{
 };
 use planora_i18n::tr;
 use planora_sketch::path::{PathRun, path_steps};
+use std::mem::Discriminant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PatternType {
@@ -108,6 +109,8 @@ pub struct PatternForm {
     pub suppress: bool,
     suppressed: Vec<[i32; 2]>,
     names: CopyNames,
+    /// Art des Vorbilds, zu dem `names` gehören.
+    named: Option<Discriminant<ConstructionRef>>,
     active: PatternSlot,
     editing: Option<Editing>,
     error: Option<Msg>,
@@ -134,6 +137,7 @@ impl PatternForm {
             suppress: true,
             suppressed: Vec::new(),
             names: CopyNames::new(),
+            named: None,
             active: PatternSlot::Objects,
             editing: None,
             error: None,
@@ -203,6 +207,7 @@ impl PatternForm {
         }
         f.suppressed.clone_from(&p.suppressed);
         f.names.clone_from(&p.names);
+        f.named = f.objects.sort();
         f.editing = Editing::of(state, id);
         Some(f)
     }
@@ -754,7 +759,11 @@ impl FaceWindow for PatternForm {
                 objects,
                 layout,
                 suppressed,
-                names: self.names.clone(),
+                names: if self.objects.sort() == self.named {
+                    self.names.clone()
+                } else {
+                    CopyNames::new()
+                },
             })),
             formulas,
             existing: None,

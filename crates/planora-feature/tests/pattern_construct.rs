@@ -400,3 +400,26 @@ fn hiding_a_copy_survives_a_missing_instance() {
     d.delete(id).unwrap();
     assert!(d.visibility().features.is_empty());
 }
+
+/// Fehlt das Exemplar eines Punkts, nennt die Meldung ihn beim Namen.
+#[test]
+fn a_missing_point_copy_is_named() {
+    let mut d = Document::new();
+    let p = point(&mut d);
+    let id = add(&mut d, pattern(of_point(p), along(X, 3.0)));
+    let last = copies(&d)[1].clone();
+    let def = PointDef::AtPoint(PointRef::Construction(last.0));
+    let on = d
+        .add_feature("Punkt 9", FeatureKind::Point(PointFeature { def }))
+        .unwrap();
+    assert_eq!(d.feature(on).unwrap().status, FeatureStatus::Ok);
+    set_count(&mut d, id, 2.0);
+    let FeatureStatus::Error(text) = &d.feature(on).unwrap().status else {
+        panic!("der Punkt hat keine Lage mehr");
+    };
+    let text = text.to_string();
+    assert!(
+        text.contains("Exemplar") && text.contains(&last.1),
+        "{text}"
+    );
+}

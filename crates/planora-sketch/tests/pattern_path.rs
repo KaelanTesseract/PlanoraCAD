@@ -271,3 +271,118 @@ fn a_dragged_instance_reads_back_its_distance() {
     let at = run.motion(&path, d).transform_point3(near);
     assert!((run.travel(&path, at) - d).abs() < 1e-6);
 }
+
+fn line(s: &mut Sketch, a: (f64, f64), b: (f64, f64)) -> CurveId {
+    let [a, b] = [a, b].map(|(x, y)| s.add_point(x, y).unwrap());
+    s.add_line(a, b).unwrap()
+}
+
+fn path_of(s: &Sketch, id: PatternId) -> Vec<CurveId> {
+    s.pattern(id).expect("Muster bleibt").kind.guides()
+}
+
+/// Rundung und Fase an einer Ecke des Pfads: Das neue Stück gehört zum Pfad.
+#[test]
+fn a_rounded_or_cut_corner_stays_on_the_path() {
+    for round in [true, false] {
+        let mut s = sketch();
+        let [a, b, c] =
+            [(0.0, 0.0), (40.0, 0.0), (40.0, 40.0)].map(|(x, y)| s.add_point(x, y).unwrap());
+        let path = [s.add_line(a, b).unwrap(), s.add_line(b, c).unwrap()];
+        let src = dash(&mut s, (0.0, 5.0));
+        let id = s.add_pattern(&plan(on_path(&path), src, 3, 25.0)).unwrap();
+        let picks = [
+            CurvePick {
+                curve: path[0],
+                at: DVec2::new(30.0, 0.0),
+            },
+            CurvePick {
+                curve: path[1],
+                at: DVec2::new(40.0, 10.0),
+            },
+        ];
+        let new = if round {
+            let plan = s.fillet_plan(picks[0], picks[1], 5.0).unwrap();
+            s.add_fillet(&plan, None).unwrap().arc
+        } else {
+            let kind = ChamferKind::Equal(5.0);
+            let plan = s.chamfer_plan(picks[0], picks[1], kind).unwrap();
+            s.add_chamfer(&plan).unwrap().line
+        };
+        assert_eq!(path_of(&s, id), [path[0], path[1], new]);
+        assert_eq!(s.solve().status, SolveStatus::Solved);
+        // Das dritte Exemplar (50 mm) liegt hinter der Ecke auf der zweiten Linie, um ein Viertel
+        // gedreht: Pfadpunkt (40 | 5 + Rest), die Vorlage lag 5 mm links vom Pfad.
+        let corner = if round {
+            2.5 * std::f64::consts::PI
+        } else {
+            50f64.sqrt()
+        };
+        let last = middles(&s, id)[1];
+        assert!(near(last, 35.0, 5.0 + 50.0 - 35.0 - corner), "{last:?}");
+    }
+}
+
+/// Brechen ändert den Verlauf nicht: Alle Teile bleiben im Pfad, die Exemplare liegen gleich.
+#[test]
+fn a_broken_path_keeps_its_course() {
+    let mut s = sketch();
+    let path = track(&mut s);
+    let src = dash(&mut s, (0.0, 5.0));
+    let id = s.add_pattern(&plan(on_path(&path), src, 4, 20.0)).unwrap();
+    let before = middles(&s, id);
+    line(&mut s, (20.0, -5.0), (20.0, 5.0));
+    let parts = s.break_curve(path[0], DVec2::new(10.0, 0.0)).unwrap();
+    assert_eq!(parts.len(), 2);
+    assert_eq!(path_of(&s, id), [path[0], path[1], parts[1]]);
+    assert_eq!(s.solve().status, SolveStatus::Solved);
+    for (a, b) in before.iter().zip(middles(&s, id)) {
+        assert!(near(b, a.x, a.y), "{a:?} {b:?}");
+    }
+}
+
+/// Wo der Pfad danach anders liefe oder eine Lücke hätte, löst sich das Muster auf; die
+/// Exemplare bleiben liegen.
+#[test]
+fn a_gap_or_another_start_dissolves_the_pattern() {
+    let mut s = sketch();
+    let path = line(&mut s, (0.0, 0.0), (60.0, 0.0));
+    let src = dash(&mut s, (0.0, 5.0));
+    let id = s
+        .add_pattern(&plan(on_path(&[path]), src, 3, 20.0))
+        .unwrap();
+    let copy = s.pattern(id).unwrap().instances[1].curves[0];
+    line(&mut s, (25.0, -5.0), (25.0, 5.0));
+    line(&mut s, (35.0, -5.0), (35.0, 5.0));
+    s.trim(path, DVec2::new(30.0, 0.0)).unwrap();
+    assert!(s.pattern(id).is_none());
+    assert_eq!(ends(&s, copy)[0].x, 38.0);
+
+    let mut s = sketch();
+    let c = s.add_point(0.0, 0.0).unwrap();
+    let circle = s.add_circle(c, 20.0).unwrap();
+    let src = dash(&mut s, (30.0, 0.0));
+    let id = s
+        .add_pattern(&plan(on_path(&[circle]), src, 3, 20.0))
+        .unwrap();
+    line(&mut s, (0.0, -30.0), (0.0, 30.0));
+    s.break_curve(circle, DVec2::new(20.0, 0.0)).unwrap();
+    assert!(s.pattern(id).is_none());
+}
+
+/// Kürzen und Dehnen am Ende: Das Muster folgt dem Pfad weiter.
+#[test]
+fn a_trimmed_or_extended_end_keeps_the_pattern() {
+    let mut s = sketch();
+    let path = line(&mut s, (0.0, 0.0), (60.0, 0.0));
+    let src = dash(&mut s, (0.0, 5.0));
+    let id = s
+        .add_pattern(&plan(on_path(&[path]), src, 3, 20.0))
+        .unwrap();
+    line(&mut s, (45.0, -5.0), (45.0, 5.0));
+    s.trim(path, DVec2::new(55.0, 0.0)).unwrap();
+    line(&mut s, (80.0, -5.0), (80.0, 5.0));
+    assert_eq!(path_of(&s, id), [path]);
+    assert_eq!(s.solve().status, SolveStatus::Solved);
+    assert!(near(middles(&s, id)[1], 40.0, 5.0));
+}

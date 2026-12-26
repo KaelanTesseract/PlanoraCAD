@@ -882,12 +882,9 @@ pub(crate) fn resolve_point(
                 .map_err(|_| FeatureError::InvalidInput(tr!("feature-plane-point-missing")))?;
             Ok(sk.frame().point(p.x, p.y, p.z))
         }
-        PointRef::Construction(id) => doc.point_pos(*id).ok_or_else(|| {
-            let name = doc
-                .feature(*id)
-                .map_or_else(String::new, |f| f.name.clone());
-            FeatureError::InvalidInput(tr!("feature-point-not-point", name = name))
-        }),
+        PointRef::Construction(id) => doc
+            .point_pos(*id)
+            .ok_or_else(|| doc.no_place(*id, |name| tr!("feature-point-not-point", name = name))),
         PointRef::Ucs(id) => Ok(require_ucs_frame(doc, *id)?.origin),
     }
 }

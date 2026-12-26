@@ -1106,6 +1106,7 @@ param-other-row = Parameter „{ $name }“: { $message }
 ## Eigenschaften
 props-name = Name
 props-kind = Art
+props-belongs-to = Gehört zu
 props-status = Status
 props-status-ok = berechnet
 props-status-error = Fehler: { $error }

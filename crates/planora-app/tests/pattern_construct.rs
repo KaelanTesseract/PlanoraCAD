@@ -9,7 +9,7 @@ use planora_app::browser;
 use planora_app::construct_object::ConstructKind;
 use planora_app::create_dialog::CreateDialog;
 use planora_app::keymap::Action;
-use planora_app::mirror_dialog::MirrorForm;
+use planora_app::mirror_dialog::{MirrorForm, MirrorSlot};
 use planora_app::pattern_dialog::{ObjectType, PatternForm};
 use planora_app::plane_dialog::PlaneClick;
 use planora_app::sketch_kinds::ToolKind;
@@ -319,4 +319,57 @@ fn a_later_sketch_uses_the_copies() {
     };
     d.focus = SpunField::Axis;
     assert!(spd::deliver(s, IncludePick::ConstructionAxis(axis)));
+}
+
+/// Das Eigenschaftenfeld kennt die gewählte Kopie und nennt die Ebene einer Skizze darauf.
+#[test]
+fn the_properties_know_the_copies() {
+    let (mut rig, _, [a, _]) = made();
+    rig.click_text(FOLDER, "Ebene 2");
+    let seen = rig.settle();
+    let step = rig.st().document.feature(a.owner()).unwrap().name.clone();
+    for text in ["Gehört zu", step.as_str()] {
+        assert!(has(&seen, text), "{text}: {}", all(&seen));
+    }
+    assert!(!has(&seen, "Nichts ausgewählt."), "{}", all(&seen));
+
+    let sk = rig.st().new_sketch_on_plane(a).unwrap();
+    let kind = rig.st().document.feature(sk).unwrap().kind.clone();
+    let rows = planora_app::properties::parameter_rows(rig.st(), &kind);
+    assert!(rows.iter().any(|(_, v)| v == "Ebene 2"), "{rows:?}");
+}
+
+/// Wird aus der Ebene eine Achse, heißen auch die Kopien neu; bei derselben Art bleiben die Namen.
+#[test]
+fn another_kind_of_object_renames_the_copies() {
+    let (mut rig, _) = box_rig();
+    let p = plane(&mut rig, 10.0);
+    let other = plane(&mut rig, 12.0);
+    let def = AxisDef::TwoPlanes(PlaneBase::Standard(StandardPlane::XZ), PlaneBase::Plane(p));
+    let kind = FeatureKind::Axis(AxisFeature { def });
+    let axis = rig.st().add_feature(None, kind).unwrap();
+    run_action(&mut rig, Action::MirrorBodies);
+    mirror(&mut rig).set_object_type(ObjectType::Construction);
+    rig.settle();
+    click(&mut rig, PlaneClick::View(Pick::Plane(p)));
+    click(&mut rig, PlaneClick::Standard(StandardPlane::YZ));
+    wait_ready(&mut rig);
+    rig.press(Key::Enter);
+    let copy = rig.st().document.construction_copies().next().unwrap().id;
+    rig.st().rename_feature(copy, "Anschlag").unwrap();
+
+    let mut change = |to: PlaneClick| {
+        browser::open_editor(rig.st(), copy.owner());
+        rig.settle();
+        let d = rig.tab().feature_dialog.as_mut().expect("Fenster offen");
+        let f = d.mirror_form_mut().expect("Spiegeln");
+        f.activate(MirrorSlot::Objects);
+        rig.settle();
+        click(&mut rig, to);
+        wait_ready(&mut rig);
+        rig.press(Key::Enter);
+        rig.st().document.object_name(copy).to_string()
+    };
+    assert_eq!(change(PlaneClick::View(Pick::Plane(other))), "Anschlag");
+    assert_eq!(change(PlaneClick::View(Pick::Axis(axis))), "Achse 2");
 }

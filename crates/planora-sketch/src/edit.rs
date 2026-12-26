@@ -147,9 +147,11 @@ impl Sketch {
         };
         let backup = self.clone();
         self.dissolve_patterns_at(&[c]);
+        let paths = self.pattern_paths_at(&[c]);
         let result = self.apply_split(c, &g, &b, false);
-        if result.is_err() {
-            *self = backup;
+        match &result {
+            Ok(parts) => self.mend_pattern_paths(paths, parts.get(1..).unwrap_or_default()),
+            Err(_) => *self = backup,
         }
         result
     }
@@ -193,9 +195,11 @@ impl Sketch {
         };
         let backup = self.clone();
         self.dissolve_patterns_at(&[c]);
+        let paths = self.pattern_paths_at(&[c]);
         let result = self.apply_extend(c, &x);
-        if result.is_err() {
-            *self = backup;
+        match &result {
+            Ok(()) => self.mend_pattern_paths(paths, &[]),
+            Err(_) => *self = backup,
         }
         result.map(|()| true)
     }
@@ -224,9 +228,11 @@ impl Sketch {
         };
         let backup = self.clone();
         self.dissolve_patterns_at(&[c]);
+        let paths = self.pattern_paths_at(&[c]);
         let result = self.apply_split(c, &g, &b, true);
-        if result.is_err() {
-            *self = backup;
+        match &result {
+            Ok(parts) => self.mend_pattern_paths(paths, parts.get(1..).unwrap_or_default()),
+            Err(_) => *self = backup,
         }
         result
     }

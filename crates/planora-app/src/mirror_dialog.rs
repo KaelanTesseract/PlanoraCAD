@@ -15,6 +15,7 @@ use planora_feature::pattern::step::CopyNames;
 use planora_feature::planes::PlaneBase;
 use planora_feature::{BodyRef, FeatureId, FeatureKind, Formulas};
 use planora_i18n::tr;
+use std::mem::Discriminant;
 
 /// Das Auswahlfeld, das Klicks der Ansicht bekommt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +31,8 @@ pub struct MirrorForm {
     /// Operation „Verbinden“ statt „Neuer Körper“.
     pub join: bool,
     names: CopyNames,
+    /// Art des Vorbilds, zu dem `names` gehören.
+    named: Option<Discriminant<ConstructionRef>>,
     active: MirrorSlot,
     editing: Option<Editing>,
     error: Option<Msg>,
@@ -42,6 +45,7 @@ impl MirrorForm {
             plane: None,
             join: false,
             names: CopyNames::new(),
+            named: None,
             active: MirrorSlot::Objects,
             editing: None,
             error: None,
@@ -66,6 +70,7 @@ impl MirrorForm {
             plane: Some(m.plane.clone()),
             join: m.join,
             names: m.names.clone(),
+            named: ObjectPicks::of(&m.objects).sort(),
             editing: Editing::of(state, id),
             ..MirrorForm::blank(ObjectPicks::of(&m.objects))
         })
@@ -163,7 +168,11 @@ impl FaceWindow for MirrorForm {
                 objects,
                 plane,
                 join,
-                names: self.names.clone(),
+                names: if self.objects.sort() == self.named {
+                    self.names.clone()
+                } else {
+                    CopyNames::new()
+                },
             })),
             formulas: Formulas::new(),
             existing: None,

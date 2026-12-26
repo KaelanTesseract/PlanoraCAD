@@ -16,6 +16,7 @@ use planora_feature::{BodyRef, UcsPart};
 use planora_i18n::tr;
 use planora_math::DVec3;
 use planora_render::Pick;
+use std::mem::{Discriminant, discriminant};
 
 /// Art der Objekte. Ein Schritt nimmt nur eine.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -76,6 +77,12 @@ impl ObjectPicks {
 
     pub(crate) fn construction(&self) -> Option<&ConstructionRef> {
         self.construction.as_ref()
+    }
+
+    /// Art des Vorbilds: Ebene, Achse oder Punkt; `None` sind Körper. Wechselt sie, passen die
+    /// Namen der Kopien nicht mehr.
+    pub(crate) fn sort(&self) -> Option<Discriminant<ConstructionRef>> {
+        self.construction.as_ref().map(discriminant)
     }
 
     pub(crate) fn kind(&self) -> ObjectType {

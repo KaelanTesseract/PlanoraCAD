@@ -186,6 +186,15 @@ impl PatternKind {
     }
 }
 
+/// Ein Muster auf einem Pfad vor einer Änderung an dessen Kurven
+/// ([`Sketch::pattern_paths_at`]).
+pub(crate) struct PathBefore {
+    id: PatternId,
+    /// Alle geänderten Kurven liegen auf dem Pfad (sonst gehören neue Stücke nicht dazu).
+    whole: bool,
+    ends: Option<[DVec3; 2]>,
+}
+
 /// Ein Exemplar an der Lage `at`: Punkte parallel zu `PatternData::source_points`, Kurven
 /// parallel zu `PatternData::sources`.
 #[derive(Clone, Debug, PartialEq)]
@@ -1397,6 +1406,59 @@ impl Sketch {
                 .iter()
                 .any(|c| d.sources.contains(c) || d.instances.iter().any(|i| i.curves.contains(c)))
         });
+    }
+
+    /// Vor Stutzen, Dehnen, Brechen, Rundung und Fase: die Muster, auf deren Pfad alle `curves`
+    /// liegen, mit Anfang und Ende ihres Pfads. Danach gehört [`Sketch::mend_pattern_paths`]
+    /// gerufen.
+    pub(crate) fn pattern_paths_at(&self, curves: &[CurveId]) -> Vec<PathBefore> {
+        let on_path = |(id, d): (PatternId, &PatternData)| match &d.kind {
+            PatternKind::Path {
+                curves: path, flip, ..
+            } if curves.iter().any(|c| path.contains(c)) => {
+                let ends = self.pattern_path(path, *flip).ok();
+                Some(PathBefore {
+                    id,
+                    whole: curves.iter().all(|c| path.contains(c)),
+                    ends: ends.map(|p| [p.at(0.0).0, p.at(p.length()).0]),
+                })
+            }
+            _ => None,
+        };
+        self.patterns().filter_map(on_path).collect()
+    }
+
+    /// Nach der Änderung: Die neuen Stücke `new` gehören zum Pfad, wenn er damit denselben Weg von
+    /// Anfang bis Ende hat. Bekäme er eine Lücke oder einen anderen Anfang, wird das Muster
+    /// aufgelöst; die Exemplare bleiben liegen.
+    pub(crate) fn mend_pattern_paths(&mut self, before: Vec<PathBefore>, new: &[CurveId]) {
+        let tol = self.tol.linear;
+        for b in before {
+            let Some(PatternKind::Path { curves, flip, .. }) =
+                self.pattern(b.id).map(|d| d.kind.clone())
+            else {
+                continue;
+            };
+            let mut path = curves;
+            let grows = b.whole && !new.is_empty();
+            if grows {
+                path.extend_from_slice(new);
+            }
+            let same = self.pattern_path(&path, flip).is_ok_and(|p| {
+                let now = [p.at(0.0).0, p.at(p.length()).0];
+                !grows
+                    || b.ends
+                        .is_some_and(|old| (0..2).all(|i| old[i].distance(now[i]) <= tol))
+            });
+            if !same {
+                self.dissolve(b.id);
+            } else if grows && let PatternKind::Path { curves, .. } = &mut self.patterns[b.id].kind
+            {
+                *curves = path;
+                self.touch_structure();
+            }
+        }
+        self.dissolve_cycles();
     }
 
     /// Beim Löschen der Kurve `c`: Muster, deren Vorlage, Exemplar oder Richtungslinie sie ist,

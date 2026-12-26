@@ -117,6 +117,12 @@ pub fn show_content(ui: &mut egui::Ui, state: &mut AppState) {
         .filter(|id| state.document.feature(*id).is_some())
     {
         feature(ui, state, id);
+    } else if let Some((id, kind)) = state
+        .selected_feature
+        .filter(|id| state.is_construction_copy(*id))
+        .and_then(|id| Some((id, state.construct_kind(id)?)))
+    {
+        construction_copy(ui, state, id, kind);
     } else if let Some(p) = state.selected_origin_plane() {
         ui.label(crate::browser::origin_plane_name(p));
     } else if let Some(id) = state.selected_analysis_id() {
@@ -574,10 +580,7 @@ fn scale_rows(state: &AppState, kind: &FeatureKind, s: &BodyScale) -> Vec<(Strin
 /// was an ihm hängt (Formeln, berechnete Lage); dafür [`feature_rows`].
 pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, String)> {
     let doc = &state.document;
-    let feature_name = |id: FeatureId| {
-        doc.feature(id)
-            .map_or_else(|| tr!("state-feature-n", n = id.0), |f| f.name.clone())
-    };
+    let feature_name = |id: FeatureId| crate::plane_dialog::feature_name(state, id);
     match kind {
         FeatureKind::Axis(af) => crate::axis_info::property_rows(state, &af.def),
         FeatureKind::Point(pf) => crate::point_info::property_rows(state, &pf.def),
@@ -834,6 +837,38 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
 }
 
 /// Eigenschaften eines Features der Zeitleiste.
+/// Kopie einer Ebene, einer Achse oder eines Punkts: Name, Art und der Schritt, der sie anlegt;
+/// „Bearbeiten“ öffnet diesen.
+fn construction_copy(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    id: FeatureId,
+    kind: crate::construct_object::ConstructKind,
+) {
+    use crate::construct_object::ConstructKind as K;
+    let label = match kind {
+        K::Plane => tr!("feature-label-plane"),
+        K::Axis => tr!("feature-label-axis"),
+        K::Point => tr!("feature-label-point"),
+        K::Ucs => tr!("feature-label-ucs"),
+    };
+    let name = state.document.object_name(id).to_string();
+    let step = state.document.object_name(id.owner()).to_string();
+    ui.label(tr!("props-name"));
+    let renamed = name_field(ui, Some(id), &name);
+    ui.add_space(6.0);
+    row(ui, &tr!("props-kind"), theme::value(label));
+    row(ui, &tr!("props-belongs-to"), theme::value(step));
+    ui.add_space(8.0);
+    let edit = ui.button(tr!("props-edit")).clicked();
+    if let Some(name) = renamed {
+        let _ = state.rename_feature(id, &name);
+    }
+    if edit {
+        crate::browser::open_editor(state, id.owner());
+    }
+}
+
 fn feature(ui: &mut egui::Ui, state: &mut AppState, id: FeatureId) {
     let Some(f) = state.document.feature(id) else {
         return;
