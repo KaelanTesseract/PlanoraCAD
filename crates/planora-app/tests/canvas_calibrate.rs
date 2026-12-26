@@ -661,3 +661,23 @@ fn plugin_pick_closes_the_axis_window() {
     );
     assert!(tab.state.plane_pick.is_none(), "Auswahl der Achse weg");
 }
+
+/// Die Einheit wechselt, während der Abstand getippt ist: Die Länge bleibt.
+#[test]
+fn changing_the_unit_keeps_the_typed_distance() {
+    let mut s = AppState::new();
+    let id = insert(&mut s);
+    let mut v = View::new();
+    s.start_calibrate(id).unwrap();
+    let c = s.calibrate.as_mut().unwrap();
+    c.first = Some(DVec2::new(0.0, 0.0));
+    c.second = Some(DVec2::new(10.0, 0.0));
+    s.calibrate_type("20");
+    v.frame(&mut s, vec![]);
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Zoll, || {
+        v.frame(&mut s, vec![]);
+        s.apply_calibrate().unwrap();
+    });
+    let f = canvas(&s, id);
+    assert!((f.scale.x - 2.0).abs() < 1e-6, "{}", f.scale.x);
+}

@@ -13,7 +13,7 @@ use crate::cards::card_row;
 use crate::dialog::{Dialog, DialogSize};
 use crate::export_dialog::{PROGRESS_WIDTH, REPAINT, file_name};
 use crate::file_chooser::{ChooserAction, FileChooser};
-use crate::formula_field::{FormulaField, eval_shown, value_field_text};
+use crate::formula_field::{FormulaField, TextUnit, eval_shown, text_from_unit, value_field_text};
 use crate::mesh_body::warning_color;
 use crate::msg::Msg;
 use crate::places::Places;
@@ -64,6 +64,8 @@ pub struct DxfDialog {
     /// X- und Y-Abstand in mm (Y positiv nach oben).
     pub offset: DVec2,
     offset_text: [String; 2],
+    /// Anzeigeeinheit, in der `offset_text` steht.
+    text_unit: TextUnit,
     /// Häkchen je Layer (gleiche Stelle wie in `Import2d::layers`).
     pub layers: Vec<bool>,
     /// Kontrollpunktrahmen.
@@ -94,6 +96,7 @@ impl DxfDialog {
                 value_field_text(0.0, ParamUnit::Length),
                 value_field_text(0.0, ParamUnit::Length),
             ],
+            text_unit: TextUnit::now(),
             layers: Vec::new(),
             frame: false,
             target: TargetPick::new(state),
@@ -366,6 +369,11 @@ impl DxfDialog {
         let (mut body_action, mut footer_action) = (ChooserAction::None, ChooserAction::None);
         let (mut units, mut single, mut frame) = (self.units, self.single, self.frame);
         let mut layers = self.layers.clone();
+        if let Some(from) = self.text_unit.changed() {
+            for t in &mut self.offset_text {
+                *t = text_from_unit(t, ParamUnit::Length, &scope, from, None);
+            }
+        }
         let mut texts = self.offset_text.clone();
         let mut field_errors: Vec<String> = Vec::new();
         let target = &mut self.target;

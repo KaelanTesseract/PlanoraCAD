@@ -10,7 +10,7 @@
 //! [`CanvasFeature::offset`] (ohne Versatz, Winkel und Maßstab). Ob ein Pixel durchsichtig ist,
 //! zählt hier nicht: Getroffen werden muss nur das Rechteck des Bildes.
 
-use crate::formula_field::{FormulaField, resolve, value_field_text};
+use crate::formula_field::{FormulaField, TextUnit, resolve, text_from_unit, value_field_text};
 use crate::state::AppState;
 use crate::theme;
 use crate::view_panes::PaneView;
@@ -18,7 +18,7 @@ use egui::{Event, ImeEvent, Key, Order, Pos2, Rect, Shape, Stroke, pos2};
 use glam::Vec2;
 use planora_feature::{
     CanvasFeature, CanvasImage, FeatureId, FeatureKind, MAX_CANVAS_SCALE, MIN_CANVAS_SCALE,
-    ParamUnit,
+    ParamScope, ParamUnit,
 };
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3, Frame};
@@ -51,6 +51,8 @@ pub struct Calibrate {
     pub hover: Option<DVec2>,
     /// Text des Abstandsfelds (vorbelegt mit dem gemessenen Abstand in der Anzeigeeinheit).
     pub text: String,
+    /// Anzeigeeinheit, in der `text` steht.
+    unit: TextUnit,
     /// Wurde getippt? Sonst steht der gemessene Abstand da, und Enter ändert nichts.
     pub touched: bool,
     /// Meldung zum Feld (ungültige Eingabe), bis wieder getippt wird.
@@ -65,8 +67,17 @@ impl Calibrate {
             second: None,
             hover: None,
             text: String::new(),
+            unit: TextUnit::now(),
             touched: false,
             error: None,
+        }
+    }
+
+    /// Rechnet den Text um, wenn die Anzeigeeinheit umgestellt wurde; der Abstand bleibt.
+    fn follow_unit(&mut self, scope: &ParamScope) {
+        if let Some(from) = self.unit.changed() {
+            let kept = self.measured().filter(|_| !self.touched).map(|v| (v, None));
+            self.text = text_from_unit(&self.text, ParamUnit::Length, scope, from, kept);
         }
     }
 
@@ -263,6 +274,10 @@ impl AppState {
     /// „Kalibrieren“, der Modus endet. Unverändert der gemessene Abstand: endet ohne Änderung.
     /// Eine ungültige Eingabe bleibt mit Meldung im Feld stehen.
     pub fn apply_calibrate(&mut self) -> Result<(), String> {
+        let scope = self.document.param_scope();
+        if let Some(c) = self.calibrate.as_mut() {
+            c.follow_unit(&scope);
+        }
         let Some(c) = self.calibrate.clone() else {
             return Ok(());
         };
@@ -273,7 +288,6 @@ impl AppState {
             self.calibrate = None;
             return Ok(());
         }
-        let scope = self.document.param_scope();
         let result = resolve(&c.text, ParamUnit::Length, &scope).and_then(|(mm, _)| {
             let f = match self.document.feature(c.canvas).map(|f| &f.kind) {
                 Some(FeatureKind::Canvas(f)) => f,
@@ -428,6 +442,7 @@ fn distance_field(ctx: &egui::Context, rect: Rect, state: &mut AppState) {
     let Some(c) = state.calibrate.as_mut() else {
         return;
     };
+    c.follow_unit(&scope);
     let has_keys = field_has_keyboard(ctx);
     let mut text = c.text.clone();
     // Das erste Zeichen ersetzt den Vorschlag, die Rücktaste davor leert das Feld.

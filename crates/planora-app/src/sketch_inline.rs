@@ -363,6 +363,7 @@ fn draw_rows(
     } = place;
     let avoid: Vec<Rect> = avoid.into_iter().flatten().collect();
     let mut drawn = Vec::new();
+    se.input.follow_unit(scope);
     let rows = se.input.fields.len();
     let (mut enter, mut esc, mut typed) = (false, false, false);
     for i in 0..rows {

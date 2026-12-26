@@ -8,12 +8,13 @@
 //! Zahlenfeld zeigt), geben die Fenster als Argumente herein.
 
 use crate::construct_dialog::{Carry, first_empty, keep_slots};
-use crate::formula_field::{resolve_kept, stored_text};
+use crate::formula_field::{TextUnit, resolve_kept, stored_text, text_from_unit};
 use crate::msg::{Msg, MsgArg};
 use crate::plane_dialog::{ExtentChoice, SlotKind, SlotValue, build_path};
 use crate::state::{AppState, MAX_COORD_MM};
 use planora_feature::planes::{PathExtent, PathRef, PointRef};
-use planora_feature::{FieldKey, ParamUnit};
+use planora_feature::{FieldKey, ParamScope, ParamUnit};
+use planora_i18n::DisplayUnit;
 
 /// Auswahlfelder, Größe, Tangentenkette und Zahlenfeld einer Methode.
 #[derive(Clone, Debug)]
@@ -35,6 +36,8 @@ pub(crate) struct MethodFields {
     /// Einheit, in der `text` geschrieben ist: Wechselt die Einheit des Zahlenfelds (Methode
     /// oder Größe), beginnt es neu bei 0.
     pub text_unit: ParamUnit,
+    /// Anzeigeeinheit, in der `text` steht.
+    shown: TextUnit,
 }
 
 impl MethodFields {
@@ -49,6 +52,7 @@ impl MethodFields {
             value: 0.0,
             formula: None,
             text_unit: unit,
+            shown: TextUnit::now(),
         }
     }
 
@@ -85,6 +89,15 @@ impl MethodFields {
         }
         self.active = first_empty(&slots);
         self.slots = slots;
+    }
+
+    /// Rechnet den Text um, wenn die Anzeigeeinheit umgestellt wurde, und liefert dann die alte
+    /// (für weitere Felder des Fensters).
+    pub fn follow_unit(&mut self, scope: &ParamScope) -> Option<DisplayUnit> {
+        let from = self.shown.changed()?;
+        let kept = Some((self.value, self.formula.as_deref()));
+        self.text = text_from_unit(&self.text, self.text_unit, scope, from, kept);
+        Some(from)
     }
 
     /// Zeigt das Zahlenfeld jetzt `unit` (`None`: keines) und sein Text eine andere Einheit,

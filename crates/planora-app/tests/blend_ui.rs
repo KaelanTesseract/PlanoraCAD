@@ -1,6 +1,6 @@
 //! Fenster ohne Bildschirm (Teilprojekt 8, Task 8).
 
-use planora_app::blend_dialog::BlendDialog;
+use planora_app::blend_dialog::{ArtChoice, BlendDialog};
 use planora_app::feature_dialog::FeatureDialog;
 use planora_app::state::*;
 use planora_app::{fonts, properties};
@@ -142,7 +142,7 @@ fn blend_params_state() -> AppState {
 
 #[test]
 fn blend_dialog_formulas() {
-    use planora_app::blend_dialog::{ArtChoice, angle_message};
+    use planora_app::blend_dialog::angle_message;
     use planora_feature::{FeatureKind, FieldKey};
     // Rundung: Radius „Breite/20“ → 2, Formel am Radius.
     let mut s = blend_params_state();
@@ -218,4 +218,66 @@ fn blend_dialog_formulas() {
     }
     assert!(text.contains(msg), "Meldung fehlt:\n{text}");
     assert_eq!(s.document.features().len(), count);
+}
+
+/// Die Einheit wechselt bei offenem Fenster: Maße und Punktradien bleiben, die Texte folgen.
+#[test]
+fn changing_the_unit_keeps_the_sizes() {
+    let ctx = context();
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    let scope = s.document.param_scope();
+    let draw = |d: &mut BlendDialog, s: &mut AppState| {
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            d.show(ui.ctx(), s);
+        })
+        .drop_without_applying_deltas();
+    };
+    let mut d = BlendDialog::chamfer();
+    d.art = ArtChoice::FaseZwei;
+    d.first = "5".into();
+    d.second = "2 mm + 1 mm".into();
+    let mut angle = BlendDialog::chamfer();
+    angle.art = ArtChoice::FaseWinkel;
+    angle.first = "5".into();
+    angle.second = "30".into();
+    let mut v = BlendDialog::variable();
+    v.points[1].1 = "5".into();
+    let mut untouched = BlendDialog::fillet();
+    for d in [&mut d, &mut angle, &mut v, &mut untouched] {
+        draw(d, &mut s);
+    }
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Zoll, || {
+        for d in [&mut d, &mut angle, &mut v, &mut untouched] {
+            draw(d, &mut s);
+        }
+        let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-6, "{a} statt {b}");
+        match d.art_formulas(&scope).unwrap().0 {
+            BlendArt::FaseZwei { abstand1, abstand2 } => {
+                near(abstand1, 5.0);
+                near(abstand2, 3.0);
+            }
+            a => panic!("{a:?}"),
+        }
+        match angle.art_formulas(&scope).unwrap().0 {
+            BlendArt::FaseWinkel { abstand, winkel } => {
+                near(abstand, 5.0);
+                near(winkel, 30.0);
+            }
+            a => panic!("{a:?}"),
+        }
+        match v.art_formulas(&scope).unwrap().0 {
+            BlendArt::RundungVariabel { punkte } => {
+                assert_eq!(punkte[0], (0.0, 1.0), "Vorgabe genau");
+                near(punkte[1].0, 100.0);
+                near(punkte[1].1, 5.0);
+            }
+            a => panic!("{a:?}"),
+        }
+        // Die unveränderte Vorgabe bleibt genau, ohne Formel.
+        assert_eq!(untouched.first, "0,03937");
+        let (art, f) = untouched.art_formulas(&scope).unwrap();
+        assert_eq!(art, BlendArt::Rundung { radius: 1.0 });
+        assert!(f.is_empty());
+    });
 }

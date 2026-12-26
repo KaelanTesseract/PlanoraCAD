@@ -14,7 +14,7 @@
 
 use crate::browser::error_color;
 use crate::dialog::{Dialog, DialogSize};
-use crate::formula_field::{FormulaField, names_hint, stored_text};
+use crate::formula_field::{FormulaField, TextUnit, names_hint, stored_text, text_from_unit};
 use crate::method_fields::number_value;
 use crate::msg::Msg;
 use crate::plane_dialog::{
@@ -79,6 +79,7 @@ pub struct UcsDialog {
     x_axis: Option<DirRef>,
     /// Wie [`NUMBERS`].
     numbers: [Number; 6],
+    unit: TextUnit,
     /// Feld, das den nächsten Klick bekommt.
     active: UcsSlot,
     error: Option<Msg>,
@@ -231,6 +232,7 @@ impl UcsDialog {
                 value: 0.0,
                 formula: None,
             }),
+            unit: TextUnit::now(),
             active: UcsSlot::Snap,
             error: None,
             before_drag: None,
@@ -518,6 +520,13 @@ impl UcsDialog {
     /// Holt einen Klick ab und gibt Filter und Vorschau an Ansicht und Browser; liefert die
     /// Vorschau (oder warum es keine gibt).
     pub fn sync(&mut self, state: &mut AppState) -> Result<Frame, Msg> {
+        if let Some(from) = self.unit.changed() {
+            let scope = state.document.param_scope();
+            for (n, (_, unit)) in self.numbers.iter_mut().zip(NUMBERS) {
+                let kept = Some((n.value, n.formula.as_deref()));
+                n.text = text_from_unit(&n.text, unit, &scope, from, kept);
+            }
+        }
         state.construct_editing = self.editing();
         let mut pick = state.snap_pick.take().unwrap_or_default();
         if let Some(hit) = pick.clicked.take()

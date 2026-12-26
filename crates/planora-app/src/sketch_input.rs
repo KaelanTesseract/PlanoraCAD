@@ -2,7 +2,7 @@
 //! als letzter Schritt des aufgelösten Zeigers und die Maße, die beim Abschluss daraus werden.
 //! Nicht Getipptes bleibt frei und ergibt kein Maß.
 
-use crate::formula_field::resolve;
+use crate::formula_field::{TextUnit, resolve, text_from_unit};
 use crate::msg::Msg;
 use crate::sketch_cursor::{DrawCursor, leaving_direction};
 use crate::sketch_kinds::ToolKind;
@@ -188,9 +188,24 @@ pub struct DrawInput {
     carried: Vec<(FieldKind, String)>,
     /// Größte kleine Halbachse dieser Stufe (die große Halbachse mit Toleranz).
     minor_limit: Option<f64>,
+    /// Anzeigeeinheit, in der die Texte stehen.
+    unit: TextUnit,
 }
 
 impl DrawInput {
+    /// Rechnet die getippten Texte um, wenn die Anzeigeeinheit umgestellt wurde: Die gesperrten
+    /// Werte bleiben, und die Maße entstehen beim Abschluss aus demselben Wert.
+    pub(crate) fn follow_unit(&mut self, scope: &ParamScope) {
+        let Some(from) = self.unit.changed() else {
+            return;
+        };
+        let fields = self.fields.iter_mut().map(|f| (f.kind, &mut f.text));
+        let carried = self.carried.iter_mut().map(|(kind, text)| (*kind, text));
+        for (kind, text) in fields.chain(carried) {
+            *text = text_from_unit(text, kind.unit(), scope, from, None);
+        }
+    }
+
     pub(crate) fn locked(&self, kind: FieldKind) -> Option<f64> {
         self.fields
             .iter()
@@ -578,6 +593,7 @@ impl SketchSession {
     /// Text des Felds `i`: Gültiges sperrt sofort, leer gibt frei, Ungültiges gibt frei und zeigt
     /// die Meldung (der Abschluss wird dann abgelehnt).
     pub fn type_field(&mut self, i: usize, text: &str, scope: &ParamScope) {
+        self.input.follow_unit(scope);
         let limit = self.input.minor_limit;
         let Some(field) = self.input.fields.get_mut(i) else {
             return;
@@ -1070,6 +1086,7 @@ impl SketchSession {
         extend: bool,
         scope: &ParamScope,
     ) -> Result<(), Msg> {
+        self.input.follow_unit(scope);
         let key = self.input.key.clone();
         let chain = self.line_chain;
         let mut typed = self.input.carried.clone();
@@ -1219,6 +1236,7 @@ impl SketchSession {
         sf: &mut SketchFeature,
         scope: &ParamScope,
     ) -> Result<(), String> {
+        self.input.follow_unit(scope);
         self.sync_input(&sf.sketch);
         if let Some(e) = self.input.fields.iter().find_map(|f| f.error.clone()) {
             self.message = Some(Msg::Raw(e.clone()));

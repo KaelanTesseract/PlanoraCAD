@@ -627,3 +627,28 @@ fn created_point_is_remembered_for_repeat_last() {
         assert_eq!(w.last_command.last(), Some(cmd.action()), "{cmd:?}");
     }
 }
+
+/// Die Einheit wechselt bei offenem Fenster: Der Abstand entlang des Pfads bleibt.
+#[test]
+fn changing_the_unit_keeps_the_distance_along_the_path() {
+    let mut w = scene();
+    let s = &mut w.active_tab_mut().state;
+    let mut d = PointDialog::new(PointCommand::AlongPath);
+    fill_all(PointCommand::AlongPath, &mut d, s);
+    d.set_text("6");
+    let _ = d.sync(s);
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Zoll, || {
+        let _ = d.sync(s);
+        let id = d.ok(s).unwrap();
+        match &s.document.feature(id).unwrap().kind {
+            FeatureKind::Point(pf) => match &pf.def {
+                PointDef::AlongPath { mode, value, .. } => {
+                    assert_eq!(*mode, PathExtent::Absolute);
+                    assert!((value - 6.0).abs() < 1e-6, "{value}");
+                }
+                def => panic!("{def:?}"),
+            },
+            k => panic!("{k:?}"),
+        }
+    });
+}

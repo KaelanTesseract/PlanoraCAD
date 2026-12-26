@@ -18,7 +18,7 @@ use crate::cards::card_row;
 use crate::dialog::{Dialog, DialogSize};
 use crate::export_dialog::{PROGRESS_WIDTH, REPAINT, file_name};
 use crate::file_chooser::{ChooserAction, FileChooser};
-use crate::formula_field::{FormulaField, eval_shown, value_field_text};
+use crate::formula_field::{FormulaField, TextUnit, eval_shown, value_field_text};
 use crate::msg::Msg;
 use crate::places::Places;
 use crate::state::{AppState, InsertGrips};
@@ -129,6 +129,8 @@ pub struct CanvasDialog {
     pub texts: [String; 5],
     shown: [String; 5],
     shown_values: [f64; 5],
+    /// Anzeigeeinheit, in der die Texte stehen.
+    unit: TextUnit,
     pub target: TargetPick,
     /// Meldung im Fenster; wird beim Zeichnen übersetzt.
     pub error: Option<Msg>,
@@ -205,6 +207,7 @@ impl CanvasDialog {
             texts: Default::default(),
             shown: Default::default(),
             shown_values: [f64::NAN; 5],
+            unit: TextUnit::now(),
             target,
             error: None,
             last_rect: None,
@@ -413,6 +416,10 @@ impl CanvasDialog {
     }
 
     fn refresh_texts(&mut self) {
+        // Einheit umgestellt: Die Werte gelten weiter, alle Texte entstehen neu.
+        if self.unit.changed().is_some() {
+            self.shown_values = [f64::NAN; 5];
+        }
         for (i, v) in self.values().into_iter().enumerate() {
             if v.to_bits() != self.shown_values[i].to_bits() {
                 let t = value_field_text(v, UNITS[i]);

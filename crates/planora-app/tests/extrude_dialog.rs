@@ -223,6 +223,11 @@ impl Rig {
         }
     }
 
+    fn with_spec(&mut self) -> planora_app::state::ExtrudeSpec {
+        let form = self.form().clone();
+        form.spec(self.st()).unwrap()
+    }
+
     fn last_feature(&mut self) -> (FeatureId, FeatureKind, Formulas) {
         let f = self.st().document.features().last().unwrap().clone();
         (f.id, f.kind.clone(), f.formulas().clone())
@@ -1750,4 +1755,49 @@ fn commands_are_named_like_fusion() {
         assert_eq!(tr!("menu-create-revolve"), "Revolve …");
         assert_eq!(tr!("create-revolve-title"), "Revolve");
     });
+}
+
+/// Die Einheit wechselt bei offenem Fenster: Alle Längen bleiben, die Texte folgen.
+#[test]
+fn changing_the_unit_keeps_the_lengths() {
+    for (typed, formula) in [("5", None), ("2 mm + 3 mm", Some("2 mm + 3 mm"))] {
+        let (w, _) = sketch_ws();
+        let mut rig = Rig::new(w);
+        rig.press(Key::E);
+        rig.form().set_start(StartKind::Offset);
+        rig.form().set_direction(DirectionKind::TwoSides);
+        rig.form().set_thin(true);
+        for (key, text) in [
+            (FieldKey::Hoehe, typed),
+            (FieldKey::Abstand2, "7"),
+            (FieldKey::StartVersatz, "3"),
+            (FieldKey::Wandstaerke, "0.5"),
+            (FieldKey::Verjuengung, "2"),
+        ] {
+            assert!(rig.form().set_text(key, text));
+        }
+        rig.settle();
+        planora_i18n::with_unit(planora_i18n::DisplayUnit::Zoll, || {
+            rig.settle();
+            assert_eq!(rig.form().text(FieldKey::Verjuengung), Some("2"), "Winkel");
+            let spec = rig.with_spec();
+            assert!((spec.height - 5.0).abs() < 1e-9, "{}", spec.height);
+            let o = &spec.options;
+            let ExtrudeStart::Offset(start) = o.start else {
+                panic!("{:?}", o.start)
+            };
+            assert!((start - 3.0).abs() < 1e-9, "{start}");
+            let ExtrudeDirection2::TwoSides(side) = &o.direction else {
+                panic!("{:?}", o.direction)
+            };
+            assert!((side.distance - 7.0).abs() < 1e-9, "{}", side.distance);
+            let wall = o.thin.as_ref().unwrap().thickness;
+            assert!((wall - 0.5).abs() < 1e-9, "{wall}");
+            let f = spec.formulas.get(&FieldKey::Hoehe).map(String::as_str);
+            assert_eq!(f, formula);
+        });
+        // Zurück in Millimeter steht wieder die getippte Eingabe da.
+        rig.settle();
+        assert_eq!(rig.form().text(FieldKey::Hoehe), Some(typed));
+    }
 }
