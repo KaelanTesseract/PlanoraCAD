@@ -71,6 +71,7 @@ pub mod split;
 pub mod spun_profile;
 mod step_bodies;
 pub mod surface_project;
+mod taper;
 pub mod text_refs;
 pub mod thread_library;
 mod timeline;
@@ -228,6 +229,7 @@ pub use step_bodies::{
     limit_step_text_sum_for_tests, step_builds, step_text_megabytes, step_text_sum,
     step_text_sum_limit,
 };
+pub use taper::{MAX_TAPER_ANGLE_DEG, PartingTool, TaperExtent, TaperSpec, TaperType};
 pub use ucs::{
     CurveAt, DirRef, FaceAt, SnapRef, UcsFeature, UcsPart, compute_ucs, face_point_frame, hint_dir,
     snap_frame, snap_frame_cached, ucs_stages,

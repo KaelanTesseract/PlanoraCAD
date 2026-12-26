@@ -58,6 +58,7 @@ fn bodies_by_place(kind: &FeatureKind) -> Option<Vec<BodyRef>> {
         | FeatureKind::OffsetFaces(_)
         | FeatureKind::MoveFaces(_)
         | FeatureKind::ReplaceFaces(_)
+        | FeatureKind::Taper(_)
         | FeatureKind::SplitBody(_)
         | FeatureKind::SplitFace(_)
         | FeatureKind::SilhouetteSplit(_) => Some(kind.consumed_bodies()),
@@ -339,6 +340,7 @@ impl Document {
                 | FeatureKind::OffsetFaces(_)
                 | FeatureKind::MoveFaces(_)
                 | FeatureKind::ReplaceFaces(_)
+                | FeatureKind::Taper(_)
                 | FeatureKind::SplitBody(_)
                 | FeatureKind::SplitFace(_)
                 | FeatureKind::SilhouetteSplit(_))

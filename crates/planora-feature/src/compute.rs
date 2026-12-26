@@ -221,6 +221,7 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
         FeatureKind::Combine(s) => s.check()?,
         FeatureKind::SplitBody(s) => s.check()?,
         FeatureKind::SplitFace(s) => s.check()?,
+        FeatureKind::Taper(s) => s.check()?,
         FeatureKind::SilhouetteSplit(_) => {}
         FeatureKind::Shell(s) => {
             if !s.numbers().iter().all(|v| in_range(*v)) {
@@ -617,6 +618,7 @@ fn compute_unchecked(
         }
         FeatureKind::SplitBody(spec) => crate::split::compute_split_body(split_env, spec),
         FeatureKind::SplitFace(spec) => crate::split::compute_split_face(split_env, spec),
+        FeatureKind::Taper(spec) => crate::taper::compute_taper(split_env, spec),
         FeatureKind::SilhouetteSplit(spec) => crate::split::compute_silhouette(split_env, spec),
         FeatureKind::Combine(spec) => {
             crate::combine_step::compute_combine(doc, visible, id, spec, kernel)

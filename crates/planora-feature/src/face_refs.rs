@@ -71,12 +71,14 @@ fn base(b: &mut PlaneBase, out: &mut dyn FnMut(&mut FaceRef)) {
 }
 
 fn split_tools(tools: &mut [crate::split::SplitTool], out: &mut dyn FnMut(&mut FaceRef)) {
-    for t in tools {
-        match t {
-            crate::split::SplitTool::Plane(b) => base(b, out),
-            crate::split::SplitTool::Face(f) => out(f),
-            crate::split::SplitTool::Curve { .. } | crate::split::SplitTool::Body(_) => {}
-        }
+    tools.iter_mut().for_each(|t| split_tool(t, out));
+}
+
+fn split_tool(t: &mut crate::split::SplitTool, out: &mut dyn FnMut(&mut FaceRef)) {
+    match t {
+        crate::split::SplitTool::Plane(b) => base(b, out),
+        crate::split::SplitTool::Face(f) => out(f),
+        crate::split::SplitTool::Curve { .. } | crate::split::SplitTool::Body(_) => {}
     }
 }
 
@@ -240,6 +242,21 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
             }
         }
         FeatureKind::SilhouetteSplit(s) => direction(&mut s.view, out),
+        FeatureKind::Taper(s) => {
+            for p in &mut s.picks {
+                p.faces.iter_mut().for_each(&mut *out);
+            }
+            base(&mut s.pull, out);
+            for t in s.kind.tools_mut() {
+                match t {
+                    crate::taper::PartingTool::Tool(t) => split_tool(t, out),
+                    crate::taper::PartingTool::Edge(e) => edge(e, out),
+                }
+            }
+            if let crate::taper::TaperType::Moving { fixed, .. } = &mut s.kind {
+                fixed.iter_mut().for_each(|e| edge(e, out));
+            }
+        }
         FeatureKind::Shell(s) => {
             for t in &mut s.targets {
                 t.faces.iter_mut().for_each(&mut *out);

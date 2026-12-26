@@ -7,6 +7,7 @@ use crate::face_edit::{OffsetFacesSpec, ReplaceFacesSpec};
 use crate::face_move::MoveFacesSpec;
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, FeatureStatus};
 use crate::recompute::RecomputeReport;
+use crate::taper::TaperSpec;
 use crate::timeline_groups::{TimelineGroupId, TimelineGroups};
 use planora_i18n::tr;
 use planora_kernel::BoolOp;
@@ -615,6 +616,12 @@ impl Document {
                     read.extend(consumed);
                     read
                 }
+                // Auch Zugrichtung, Trennwerkzeug und feste Kanten.
+                FeatureKind::Taper(s) => {
+                    let mut read = read_through(s.tool_dependencies());
+                    read.extend(consumed);
+                    read
+                }
                 // Auch Platzierung, Bezugskanten und Ziel der Bohrung.
                 FeatureKind::Hole(h) => {
                     let mut read = read_through(h.dependencies());
@@ -737,6 +744,7 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
         FeatureKind::Shell(s) => s.targets.iter_mut().map(|t| &mut t.body).collect(),
         FeatureKind::OffsetFaces(OffsetFacesSpec { picks, .. })
         | FeatureKind::MoveFaces(MoveFacesSpec { picks, .. })
+        | FeatureKind::Taper(TaperSpec { picks, .. })
         | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
             picks.iter_mut().map(|p| &mut p.body).collect()
         }
@@ -792,6 +800,7 @@ pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
         FeatureKind::Shell(s) => s.bodies(),
         FeatureKind::OffsetFaces(OffsetFacesSpec { picks, .. })
         | FeatureKind::MoveFaces(MoveFacesSpec { picks, .. })
+        | FeatureKind::Taper(TaperSpec { picks, .. })
         | FeatureKind::ReplaceFaces(ReplaceFacesSpec { picks, .. }) => {
             crate::face_edit::pick_bodies(picks)
         }

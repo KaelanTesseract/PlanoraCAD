@@ -21,6 +21,8 @@ use std::sync::atomic::AtomicBool;
 const ALONG: f64 = 1e-9;
 /// So weit (Kosinus) muss die Fuge mindestens quer zur Zugrichtung laufen.
 const STEEP: f64 = 1e-6;
+/// Ab dieser Neigung (rad, knapp 90°) läge die Fläche quer zur Zugrichtung.
+const STEEPEST: f64 = 1.57;
 /// Kleinere Winkel (rad) sind keine Neigung: Der Kegel ist dann ein Zylinder.
 const UPRIGHT: f64 = 1e-12;
 
@@ -736,6 +738,9 @@ fn lean(
     tol: &Tolerance,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Solid>, FaceOpError> {
+    if tilts.values().any(|t| t.to.abs() >= STEEPEST) {
+        return Err(FaceOpError::Unsupported(tr!("kernel-face-op-taper-steep")));
+    }
     if tilts.values().all(Tilt::still) {
         return Ok(vec![solid.clone()]);
     }

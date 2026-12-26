@@ -465,6 +465,7 @@ impl Document {
             | FeatureKind::OffsetFaces(_)
             | FeatureKind::MoveFaces(_)
             | FeatureKind::ReplaceFaces(_)
+            | FeatureKind::Taper(_)
             | FeatureKind::Combine(_)
             | FeatureKind::SplitBody(_)
             | FeatureKind::SplitFace(_)

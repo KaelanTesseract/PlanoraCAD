@@ -48,7 +48,7 @@ pub enum SplitTool {
 }
 
 impl SplitTool {
-    fn dependencies(&self, out: &mut Vec<FeatureId>) {
+    pub(crate) fn dependencies(&self, out: &mut Vec<FeatureId>) {
         match self {
             SplitTool::Plane(b) => b.dependencies(out),
             SplitTool::Face(f) => out.push(FeatureId(f.origin)),
@@ -87,6 +87,10 @@ pub(crate) fn tool_dependencies(kind: &FeatureKind) -> Vec<FeatureId> {
         }
         FeatureKind::SilhouetteSplit(s) => {
             direction_dependencies(&s.view, &mut out);
+            &[]
+        }
+        FeatureKind::Taper(s) => {
+            out.extend(s.tool_dependencies());
             &[]
         }
         _ => &[],
@@ -146,7 +150,7 @@ fn check_tools(tools: &[SplitTool]) -> Result<(), FeatureError> {
     check_count(tools.len())
 }
 
-fn check_count(n: usize) -> Result<(), FeatureError> {
+pub(crate) fn check_count(n: usize) -> Result<(), FeatureError> {
     if n > MAX_SPLIT_PICKS {
         let max = MAX_SPLIT_PICKS.to_string();
         return Err(invalid(tr!("feature-shell-too-many", max = max)));
@@ -227,11 +231,11 @@ pub(crate) struct Env<'a> {
 }
 
 impl<'a> Env<'a> {
-    fn tol(&self) -> &'a Tolerance {
+    pub(crate) fn tol(&self) -> &'a Tolerance {
         &self.kernel.tolerance
     }
 
-    fn solids(&self) -> Vec<&'a Solid> {
+    pub(crate) fn solids(&self) -> Vec<&'a Solid> {
         let doc = self.doc;
         self.visible.iter().filter_map(|r| doc.body(*r)).collect()
     }
@@ -254,7 +258,7 @@ impl<'a> Env<'a> {
         })
     }
 
-    fn cutter(&self, tool: &SplitTool, whole: bool) -> Result<Cutter<'a>, FeatureError> {
+    pub(crate) fn cutter(&self, tool: &SplitTool, whole: bool) -> Result<Cutter<'a>, FeatureError> {
         let solids = self.solids();
         Ok(match tool {
             SplitTool::Plane(b) => {
@@ -315,29 +319,29 @@ fn kernel_error(e: &FaceOpError) -> FeatureError {
 }
 
 /// Trifft das Werkzeug diesen Körper nicht? Dann zählt nur, ob es einen anderen trifft.
-fn is_miss(e: &FaceOpError) -> bool {
+pub(crate) fn is_miss(e: &FaceOpError) -> bool {
     matches!(e, FaceOpError::NoIntersection | FaceOpError::ToolTooShort)
 }
 
 /// Merkt sich je Werkzeug, ob es etwas getroffen hat, und sonst den hilfreicheren Grund.
-struct Hits(Vec<Result<(), FaceOpError>>);
+pub(crate) struct Hits(Vec<Result<(), FaceOpError>>);
 
 impl Hits {
-    fn new(n: usize) -> Hits {
+    pub(crate) fn new(n: usize) -> Hits {
         Hits(vec![Err(FaceOpError::NoIntersection); n])
     }
 
-    fn hit(&mut self, tool: usize) {
+    pub(crate) fn hit(&mut self, tool: usize) {
         self.0[tool] = Ok(());
     }
 
-    fn miss(&mut self, tool: usize, e: FaceOpError) {
+    pub(crate) fn miss(&mut self, tool: usize, e: FaceOpError) {
         if self.0[tool].is_err() && matches!(e, FaceOpError::ToolTooShort) {
             self.0[tool] = Err(e);
         }
     }
 
-    fn check(self) -> Result<(), FeatureError> {
+    pub(crate) fn check(self) -> Result<(), FeatureError> {
         self.0
             .into_iter()
             .collect::<Result<(), _>>()

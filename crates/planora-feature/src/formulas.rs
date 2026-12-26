@@ -246,6 +246,8 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
             BlendArt::RundungVariabel { .. } => Vec::new(),
         },
         FeatureKind::OffsetFaces(_) => vec![Abstand],
+        FeatureKind::Taper(s) if s.kind.two_angles() => vec![Winkel, Winkel2],
+        FeatureKind::Taper(_) => vec![Winkel],
         FeatureKind::ReplaceFaces(_)
         | FeatureKind::Combine(_)
         | FeatureKind::SplitBody(_)
@@ -538,6 +540,11 @@ macro_rules! field_table {
                 Abstand => Some($($r)+ s.distance),
                 _ => None,
             },
+            FeatureKind::Taper(s) => match $key {
+                Winkel => Some($($r)+ s.angle),
+                Winkel2 => Some($($r)+ s.angle2),
+                _ => None,
+            },
             FeatureKind::Shell(s) => match $key {
                 InnereDicke => Some($($r)+ s.inside),
                 AeussereDicke => Some($($r)+ s.outside),
@@ -711,7 +718,8 @@ fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Opt
     // Konstruktionsebenen: Abstand mit jedem Vorzeichen (andere Seite der Basis), Winkel ohne
     // Grenzen (Skizzen 6, wie Fusion); die Bereichsprüfung macht die Berechnung.
     // Drehen: Winkel mit Vorzeichen bis ±360° (die Berechnung prüft den Bereich).
-    // Verschieben (Körper, Flächen): Abstand und Winkel mit jedem Vorzeichen.
+    // Verschieben (Körper, Flächen): Abstand und Winkel mit jedem Vorzeichen; Verjüngung ebenso, ihre
+    // Grenze prüft die Berechnung.
     // Fläche versetzen: negativ = in den Körper hinein; 0 weist die Berechnung ab.
     // Punkt entlang Pfad: wie die Ebene entlang Pfad (auch vor dem Anfang, gerade verlängert).
     if matches!(
@@ -723,6 +731,7 @@ fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Opt
             | FeatureKind::OffsetFaces(_)
             | FeatureKind::MoveBodies(_)
             | FeatureKind::MoveFaces(_)
+            | FeatureKind::Taper(_)
     ) {
         return None;
     }
