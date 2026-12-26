@@ -15,8 +15,7 @@ use std::sync::Arc;
 /// Länge des ersten Abschnitts in halben Gängen. Krumm, damit keine Abschnittsgrenze auf einem
 /// runden Bruchteil der Steigung liegt: Dort setzen spätere Schnitte gern an.
 const FIRST_SECTION: f64 = 0.4137;
-/// Ein kürzerer Rest (in halben Gängen, mindestens [`MIN_SIZE`]) am Ende gehört zum letzten
-/// Abschnitt.
+/// Ein kürzerer Rest (in halben Gängen) am Ende gehört zum letzten Abschnitt.
 const MIN_SECTION: f64 = 0.01;
 /// Stützabschnitte je Abschnitt entlang der Schraubenlinie.
 ///
@@ -135,7 +134,7 @@ fn raised(frame: &Frame, z: f64) -> Frame {
 
 /// Höhen der Abschnittsgrenzen, beide Enden eingeschlossen.
 fn section_heights(z0: f64, z1: f64, half_turn: f64) -> Vec<f64> {
-    let last = z1 - (MIN_SECTION * half_turn).max(MIN_SIZE);
+    let last = z1 - MIN_SECTION * half_turn;
     let mut heights = vec![z0];
     heights.extend(
         (0..)

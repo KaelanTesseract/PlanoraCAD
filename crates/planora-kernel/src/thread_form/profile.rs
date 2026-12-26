@@ -1,7 +1,6 @@
 //! Maße eines Gewindes und sein Umriss quer zur Achse.
 
 use super::ThreadFormError;
-use crate::validate::NURBS_EDGE_TOL;
 use planora_math::nurbs::{KnotVector, NurbsError};
 use planora_math::{DVec2, PI, TAU};
 use std::f64::consts::FRAC_PI_2;
@@ -10,11 +9,18 @@ use std::f64::consts::FRAC_PI_2;
 pub(super) const DEGREE: usize = 5;
 /// Stützabschnitte einer Flanke von der Spitze zum Grund.
 const ACROSS_SPANS: usize = 3;
-/// Kleinstes Maß (mm) für Tiefe, halbe Breite von Spitze und Nutgrund und für die Länge. Der
-/// Validator prüft Freiformkanten mit [`NURBS_EDGE_TOL`]; kleinere Flächen kann er nicht trennen.
-pub(super) const MIN_SIZE: f64 = 10.0 * NURBS_EDGE_TOL;
+/// Kleinstes Maß (mm) für Tiefe, halbe Breite von Spitze und Nutgrund und für die Länge. Weit unter
+/// jedem echten Gewinde (das kleinste ist M1) und weit über [`NURBS_EDGE_TOL`](crate::validate::NURBS_EDGE_TOL).
+pub(super) const MIN_SIZE: f64 = 0.01;
+/// Kleinste Steigung (mm), das ist M1x0,2: Darunter verfehlt die Punktsuche ([`Surface::project`])
+/// auf den langen, sehr schmalen Flanken großer Radien den nächsten Punkt, und der Validator lehnt
+/// den richtigen Körper ab (Stichprobe: Steigung 0,05 161 von 2160, 0,1 73 von 2448, 0,15 8 von
+/// 864, 0,2 0 von 864).
+///
+/// [`Surface::project`]: crate::geometry::Surface::project
+const MIN_PITCH: f64 = 0.2;
 /// Größter Radius (mm). Die Abweichung der Schraubenkanten wächst mit dem Radius und erreicht
-/// [`NURBS_EDGE_TOL`] bei etwa 450 mm.
+/// [`NURBS_EDGE_TOL`](crate::validate::NURBS_EDGE_TOL) bei etwa 450 mm.
 const MAX_RADIUS: f64 = 400.0;
 
 /// Maße eines Gewindes. Radien; außen ist `crest > root`, innen `crest < root`.
@@ -52,6 +58,7 @@ impl ThreadForm {
         let tip = self.half_width(self.crest) * self.crest;
         let bottom = (PI - self.half_width(self.root)) * self.root;
         let large_enough = [depth, tip, bottom].iter().all(|l| *l > MIN_SIZE);
+        let large_enough = large_enough && self.pitch >= MIN_PITCH;
         if large_enough && self.crest.max(self.root) <= MAX_RADIUS {
             Ok(())
         } else {

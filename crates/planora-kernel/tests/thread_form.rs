@@ -490,7 +490,7 @@ fn depth_limit() {
         root: M10[0] - depth,
         ..form(M10)
     };
-    check_limit(&with_depth(0.9e-4), &with_depth(1.1e-4));
+    check_limit(&with_depth(0.0099), &with_depth(0.0101));
 }
 
 /// Radius, bei dem sich die Flanken treffen: `side` 1 außen, -1 innen; davor bleibt der halbe
@@ -508,7 +508,7 @@ fn crest_width_limit() {
         crest: radius_with_width(1.0, width),
         ..form(M10)
     };
-    check_limit(&with_width(0.9e-4), &with_width(1.1e-4));
+    check_limit(&with_width(0.0099), &with_width(0.0101));
 }
 
 #[test]
@@ -517,15 +517,15 @@ fn root_width_limit() {
         root: radius_with_width(-1.0, width),
         ..form(M10)
     };
-    check_limit(&with_width(0.9e-4), &with_width(1.1e-4));
+    check_limit(&with_width(0.0099), &with_width(0.0101));
 }
 
 #[test]
 fn length_limit() {
     for size in [M3, M10, M64, M10_INNER] {
         let f = form(size);
-        assert_error(&f, 0.9e-4, ThreadFormError::TooShort);
-        assert_sound(&body(&f, 1.1e-4), &format!("{f:?}, kürzeste Länge"));
+        assert_error(&f, 0.0099, ThreadFormError::TooShort);
+        assert_sound(&body(&f, 0.0101), &format!("{f:?}, kürzeste Länge"));
     }
 }
 
@@ -541,21 +541,100 @@ fn radius_limit_inner() {
     check_limit(&with_radius(400.1), &with_radius(399.9));
 }
 
-/// Bei winzigen Steigungen ist auch der Rest am Ende winzig; er darf keinen Abschnitt bilden, den
-/// der Validator nicht mehr trennen kann.
 #[test]
-fn tiny_pitch_leaves_no_sliver() {
-    for pitch in [0.0004, 0.0005, 0.001, 0.003, 0.01] {
-        let depth = 0.35 * pitch / 30f64.to_radians().tan();
-        let f = form([5.0 + 0.5 * depth, 5.0 - 0.5 * depth, 5.0, pitch]);
-        for half_turns in [0.4238, 0.8, 1.42, 1.6, 4.4238, 6.6] {
-            let length = half_turns * 0.5 * pitch;
-            if length > 1e-4 {
+fn pitch_limit() {
+    let with_pitch = |pitch: f64| form([5.0, 4.98, 4.99, pitch]);
+    check_limit(&with_pitch(0.199), &with_pitch(0.2));
+}
+
+/// Gewinde mit dem größeren Radius `radius`; die Flanke liegt in der Mitte.
+fn centred(radius: f64, depth: f64, pitch: f64, inner: bool) -> ThreadForm {
+    let (large, small) = (radius, radius - depth);
+    let (crest, root) = if inner {
+        (small, large)
+    } else {
+        (large, small)
+    };
+    form([crest, root, radius - 0.5 * depth, pitch])
+}
+
+/// Größte Tiefe, die `check` noch annimmt; `depth` muss angenommen werden.
+fn largest_depth(depth: f64, accepted: impl Fn(f64) -> bool) -> f64 {
+    let (mut low, mut high) = (depth, 100.0);
+    for _ in 0..60 {
+        let middle = 0.5 * (low + high);
+        if accepted(middle) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    low
+}
+
+/// Ecken des erlaubten Bereichs: Was `check` annimmt, ergibt immer einen gültigen Körper.
+fn check_accepted_dimensions(radius: f64, inner: bool) {
+    let (mut built, mut refused, mut failures) = (0, 0, Vec::new());
+    for pitch in [0.2, 1.5, 6.0] {
+        // Bei `pitch / (2 tan 30°)` treffen sich die Flanken an Spitze und Grund.
+        let sharp = 0.5 * pitch / 30f64.to_radians().tan();
+        let medium = 0.5 * sharp.min(radius);
+        let accepted = |depth: f64| centred(radius, depth, pitch, inner).check().is_ok();
+        for depth in [0.0101, medium, largest_depth(medium, accepted)] {
+            let half_turn = 0.5 * pitch;
+            // 0,4137: erste Abschnittsgrenze; 0,4238: kleinster Rest, der ein Abschnitt wird.
+            let lengths = [
+                0.0101,
+                0.4127 * half_turn,
+                0.4147 * half_turn,
+                0.4238 * half_turn,
+                3.3 * pitch,
+            ];
+            for (length, right_handed) in lengths.iter().flat_map(|l| [(*l, true), (*l, false)]) {
+                let f = ThreadForm {
+                    right_handed,
+                    ..centred(radius, depth, pitch, inner)
+                };
+                if f.check().is_err() {
+                    refused += 1;
+                    continue;
+                }
                 let s = body(&f, length);
-                validate(&s).unwrap_or_else(|e| panic!("{f:?}, {half_turns}: {e}"));
+                built += 1;
+                if let Err(e) = validate(&s) {
+                    failures.push(format!("{f:?}, Länge {length}: {e}"));
+                } else if radius < 100.0 && length < pitch {
+                    assert_sound(&s, &format!("{f:?}, Länge {length}"));
+                }
             }
         }
     }
+    println!("{built} gebaut, {refused} abgelehnt");
+    assert!(
+        failures.is_empty(),
+        "{} ungültig:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    assert!(built >= 75, "nur {built} gebaut, {refused} abgelehnt");
+}
+
+macro_rules! accepted_dimensions_are_always_valid {
+    ($($name:ident: $radius:expr, $inner:expr;)*) => {$(
+        #[test]
+        fn $name() {
+            check_accepted_dimensions($radius, $inner);
+        }
+    )*};
+}
+
+accepted_dimensions_are_always_valid! {
+    accepted_dimensions_are_always_valid_small_outer: 0.5, false;
+    accepted_dimensions_are_always_valid_small_inner: 0.5, true;
+    accepted_dimensions_are_always_valid_medium_outer: 40.0, false;
+    accepted_dimensions_are_always_valid_medium_inner: 40.0, true;
+    accepted_dimensions_are_always_valid_largest_outer: 400.0, false;
+    accepted_dimensions_are_always_valid_largest_inner: 400.0, true;
 }
 
 #[test]
