@@ -36,9 +36,11 @@ use planora_kernel::boolean::{
     points_to_uv_indexed, winding,
 };
 use planora_kernel::nurbs_surface::ray_tree::{Held, RayStore, RayTree};
+use planora_kernel::thread_form::is_thread_flank;
 use planora_kernel::{Curve, Surface};
 use planora_math::nurbs::BezierPatch;
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
+use std::cell::Cell;
 use std::f64::consts::PI;
 
 /// Einordnungs- und Hüllbox-Toleranz in Vielfachen von `geom_tol(E)`.
@@ -80,6 +82,14 @@ const PATCH_MAX_DEPTH: usize = 40;
 const PATCH_MAX_VISITS: usize = 20_000;
 const PATCH_FLATNESS: f64 = 1e-3;
 const PATCH_GRAZING_COS: f64 = 0.01;
+/// So viel weniger als `|d·n|` darf sich `d·n` im Flicken ändern ([`crosses_once`]).
+const TURN_MARGIN: f64 = 4.0;
+/// Vorprüfung dazu: So viel dünner als der Anstieg des Strahls muss die Schicht des Flickens sein.
+const THICK_SLAB: f64 = 2.0;
+/// Bis hier ist `d·n` von null nicht sicher zu unterscheiden.
+const PATCH_NORMAL_NOISE: f64 = 1e-7;
+/// So viele Flickendiagonalen neben der Flickenmitte liegt ein Durchstoß noch dicht dabei.
+const NEAR_LEAF: f64 = 4.0;
 const PATCH_PAD_REL: f64 = 1e-12;
 const PATCH_NEWTON_STEPS: usize = 32;
 const PATCH_RESIDUAL_REL: f64 = 1e-12;
@@ -123,31 +133,59 @@ pub trait Caster {
     fn cast(&self, origin: DVec3, dir: DVec3, min_s: f64) -> Ray;
 
     /// Wie [`Caster::cast`], nur gegen die Fläche `(Körper, Fläche)`; `None`, wenn das nicht
-    /// unterstützt wird.
+    /// unterstützt wird. Ein Treffer auf der Fläche hinter `enough` genügt dem Aufrufer: Die übrigen
+    /// können dann fehlen.
     fn cast_face(
         &self,
         _face: (usize, usize),
         _origin: DVec3,
         _dir: DVec3,
         _min_s: f64,
+        _enough: f64,
     ) -> Option<Ray> {
         None
     }
+
+    /// Flicken, die streifende Strahlen bisher untersucht haben (Maß für die Rechenzeit).
+    fn patch_visits(&self) -> u64 {
+        0
+    }
+}
+
+/// Vorgaben und Zähler der Flickenteilung.
+#[derive(Clone, Copy)]
+struct Search<'a> {
+    /// Zählt die Flicken aller Strahlen ([`Caster::patch_visits`]).
+    visits: &'a Cell<u64>,
+    /// Gewindeflanke: nur quer zur Krümmung halbieren ([`split_bent`](planora_kernel::nurbs_surface::ray_tree::Roots::split_bent)). Beulen in beiden
+    /// Richtungen lösen sich so zu langsam auf.
+    flank: bool,
 }
 
 /// Schnittparameter `s` und, wenn bekannt (Freiform), die Flächenparameter `(u, v)`.
 type Candidate = (f64, Option<(f64, f64)>);
-/// Berührstelle der Flickenteilung: Strahlparameter und Diagonale des Flickens.
-type Touch = (f64, f64);
+/// Prüfungen der Flickenteilung: Macht eine Berührung (Strahlparameter, Diagonale des Flickens) den
+/// Strahl unsicher; genügt ein Treffer schon.
+type LeafTests<'a> = (
+    &'a dyn Fn(f64, f64) -> Result<(), &'static str>,
+    &'a dyn Fn(f64, (f64, f64)) -> bool,
+);
 /// Lagefragen an eine Freiformfläche: liegt ein Punkt auf der beschnittenen Fläche; liegt er
-/// höchstens `tol` + Größe von ihrem Rand entfernt.
-type FaceTests<'a> = (&'a dyn Fn(DVec3) -> bool, &'a dyn Fn(DVec3, f64) -> bool);
+/// höchstens `tol` + Größe von ihrem Rand entfernt; genügt ein Treffer (Strahlparameter,
+/// Flächenparameter) schon.
+type FaceTests<'a> = (
+    &'a dyn Fn(DVec3) -> bool,
+    &'a dyn Fn(DVec3, f64) -> bool,
+    &'a dyn Fn(f64, (f64, f64)) -> bool,
+);
 
 /// Eine Fläche, vorbereitet für viele Strahlen.
 struct FaceData {
     body: usize,
     face: usize,
     region: Region,
+    /// Flanke eines modellierten Gewindes?
+    flank: bool,
     /// Freiform: Unterteilung in [`Scene::store`] (beim ersten Bedarf; None, wenn zu viele
     /// Bézier-Flicken).
     tree: std::cell::OnceCell<Option<RayTree>>,
@@ -319,6 +357,8 @@ pub struct Scene {
     /// Gemerkte Unterteilungen aller Freiformflächen, zusammen begrenzt; mit der Szene (also
     /// nach der Ansicht, auch nach Abbruch oder Fehler) wieder frei.
     store: RayStore,
+    /// Siehe [`Caster::patch_visits`].
+    patch_visits: Cell<u64>,
     /// Hüllbox-Baum über den (aufgeblähten) Flächenboxen: Strahlen und Durchstoßsuche prüfen
     /// nur Flächen, deren Box sie erreichen (bei vielen Körpern sonst je Strahl alle Flächen).
     bvh: Bvh,
@@ -349,7 +389,7 @@ impl Scene {
         let mut all_hi = DVec3::splat(f64::NEG_INFINITY);
         for (bi, body) in bodies.iter().enumerate() {
             let solid = body.solid;
-            for (fid, _) in solid.faces.iter() {
+            for (fid, face) in solid.faces.iter() {
                 progress.check()?;
                 let geom = face_geom(solid, fid);
                 check_finite(&geom.surface)?;
@@ -368,6 +408,7 @@ impl Scene {
                     body: bi,
                     face: fid.index(),
                     region: Region::new(geom, pad),
+                    flank: is_thread_flank(&face.surface, face.tag.as_ref()),
                     tree: std::cell::OnceCell::new(),
                     lo: lo - DVec3::splat(p),
                     hi: hi + DVec3::splat(p),
@@ -383,6 +424,7 @@ impl Scene {
         Ok(Scene {
             faces,
             store: RayStore::new(RAY_STORE_BYTES),
+            patch_visits: Cell::new(0),
             bvh,
             reach: diameter + extent,
             scene_lo: all_lo,
@@ -424,17 +466,18 @@ impl Scene {
         self.bvh
             .ray(origin, d, min_s, self.reach, &mut |i| idx.push(i));
         idx.sort_unstable();
-        self.cast_among(idx, origin, d, min_s)
+        self.cast_among(idx, origin, d, min_s, f64::INFINITY)
     }
 
-    /// Treffer mit den Flächen `idx` (Richtung `d` normiert), siehe [`Scene::cast`].
-    fn cast_among(&self, idx: Vec<usize>, origin: DVec3, d: DVec3, min_s: f64) -> Ray {
+    /// Treffer mit den Flächen `idx` (Richtung `d` normiert), siehe [`Scene::cast`]; `enough` wie bei
+    /// [`Caster::cast_face`].
+    fn cast_among(&self, idx: Vec<usize>, origin: DVec3, d: DVec3, min_s: f64, enough: f64) -> Ray {
         let mut out = Vec::new();
         for f in idx.into_iter().map(|i| &self.faces[i]) {
             let Some((sa, sb)) = ray_box(origin, d, min_s, self.reach, f.lo, f.hi) else {
                 continue;
             };
-            let cands = match self.face_hits(f, origin, d, min_s, (sa, sb)) {
+            let cands = match self.face_hits(f, origin, d, (min_s, enough), (sa, sb)) {
                 Ok(c) => c,
                 Err(why) => return Ray::Unsafe(why),
             };
@@ -465,7 +508,7 @@ impl Scene {
         f: &FaceData,
         o: DVec3,
         d: DVec3,
-        min_s: f64,
+        (min_s, enough): (f64, f64),
         (sa, sb): (f64, f64),
     ) -> Result<Vec<Candidate>, &'static str> {
         let e = self.extent;
@@ -574,7 +617,15 @@ impl Scene {
                 // Rand des Parameterbereichs, soweit er Rand der Fläche ist).
                 let near_rim =
                     |p: DVec3, size: f64| f.region.rim_distance(p) <= self.tol.linear + size;
-                return nurbs_hits(n, tree, o, d, (start, end), e, min_s, (&on_face, &near_rim));
+                let done = |t: f64, uv: (f64, f64)| {
+                    t > enough && self.classify(f, o + d * t, uv).is_some()
+                };
+                let tests = (&on_face as _, &near_rim as _, &done as _);
+                let search = Search {
+                    visits: &self.patch_visits,
+                    flank: f.flank,
+                };
+                return nurbs_hits(n, tree, o, d, (start, end), e, min_s, tests, search);
             }
         };
         Ok(roots.into_iter().map(|s| (s, None)).collect())
@@ -801,6 +852,7 @@ impl Caster for Scene {
         origin: DVec3,
         dir: DVec3,
         min_s: f64,
+        enough: f64,
     ) -> Option<Ray> {
         let i = self
             .faces
@@ -810,7 +862,11 @@ impl Caster for Scene {
         if !(origin.is_finite() && len.is_finite() && len > 0.0) || min_s >= self.reach {
             return None;
         }
-        Some(self.cast_among(vec![i], origin, dir / len, min_s))
+        Some(self.cast_among(vec![i], origin, dir / len, min_s, enough))
+    }
+
+    fn patch_visits(&self) -> u64 {
+        self.patch_visits.get()
     }
 }
 
@@ -1261,7 +1317,8 @@ fn nurbs_hits(
     (start, end): (f64, f64),
     e: f64,
     min_s: f64,
-    (on_face, near_rim): FaceTests,
+    (on_face, near_rim, done): FaceTests,
+    search: Search,
 ) -> Result<Vec<Candidate>, &'static str> {
     if let Some(h) = n.ray_hits_in(tree, o + d * start, d, end - start) {
         return Ok(h
@@ -1269,24 +1326,32 @@ fn nurbs_hits(
             .map(|(t, u, v)| (t + start, Some((u, v))))
             .collect());
     }
-    let (hits, touches) = patch_hits(n, tree, o, d, (start, end), IMPLICIT_LEAF_REL * e)?;
     let on_surface = std::cell::LazyCell::new(|| n.signed_distance(o).abs() <= IN_SURFACE_REL * e);
     let skip = start + crate::limits::own_eps(e);
-    for (t, size) in touches {
-        if t <= skip && *on_surface {
-            continue;
+    let touch = |t: f64, size: f64| {
+        if t <= min_s || (t <= skip && *on_surface) {
+            return Ok(());
         }
-        if t > min_s {
-            let p = o + d * t;
-            if on_face(p) {
-                return Err("ray grazes a freeform face");
-            }
-            if near_rim(p, size) {
-                return Err("ray grazes the rim of a freeform face");
-            }
+        let p = o + d * t;
+        if on_face(p) {
+            Err("ray grazes a freeform face")
+        } else if near_rim(p, size) {
+            Err("ray grazes the rim of a freeform face")
+        } else {
+            Ok(())
         }
-    }
-    Ok(hits)
+    };
+    let tests = (&touch as _, done);
+    patch_hits(
+        n,
+        tree,
+        o,
+        d,
+        (start, end),
+        IMPLICIT_LEAF_REL * e,
+        tests,
+        search,
+    )
 }
 
 /// Schnitte des Strahls mit den Bézier-Flicken der Fläche durch Unterteilung (Gewichte positiv:
@@ -1296,8 +1361,16 @@ fn nurbs_hits(
 /// Ebenheit ≤ 1e-3 · Diagonale, `|d·n| ≥ RAY_GRAZING_COS`) entscheidet Newton (Treffer im
 /// Flicken oder keiner); streifende werden – anders als im Kernel – weiter geteilt, bis die
 /// Diagonale `leaf` unterschreitet. Dort liefert Newton einen Treffer, sonst ist die Stelle
-/// eine Berührung (Rückgabe: Strahlparameter und Flickendiagonale). Mehr als
+/// eine Berührung; `touch` (Strahlparameter, Flickendiagonale) sagt sofort, ob sie den Strahl
+/// unsicher macht. Läuft er weit an der Fläche entlang, endet die Suche so an der ersten Stelle.
+/// Ebenso endet sie am ersten Treffer, der `done` genügt.
+///
+/// Ein ebener Flicken gilt trotz `|d·n| < PATCH_GRAZING_COS` nicht als streifend, wenn `d·n` in
+/// ihm das Vorzeichen behält ([`crosses_once`]): Läge mehr als ein Treffer im Flicken,
+/// stünde seine Normale irgendwo quer zur Verbindung beider, also quer zum Strahl. Findet Newton dann
+/// den einen Durchstoß dicht neben dem Flicken, liegt im Flicken keiner. Mehr als
 /// `PATCH_MAX_VISITS` Flicken → unsicher.
+#[allow(clippy::too_many_arguments)]
 fn patch_hits(
     n: &planora_kernel::NurbsSurfaceData,
     tree: &RayTree,
@@ -1305,7 +1378,9 @@ fn patch_hits(
     d: DVec3,
     (start, end): (f64, f64),
     leaf: f64,
-) -> Result<(Vec<Candidate>, Vec<Touch>), &'static str> {
+    (touch, done): LeafTests,
+    search: Search,
+) -> Result<Vec<Candidate>, &'static str> {
     const UNSAFE: &str = "freeform face cannot be decided safely";
     let sf = n.surface();
     let tree = tree.roots();
@@ -1320,9 +1395,9 @@ fn patch_hits(
         tree.nodes().iter().map(|q| (Held::Kept(q), 0)).collect();
     let mut visits = 0usize;
     let mut hits: Vec<Candidate> = Vec::new();
-    let mut touches = Vec::new();
     while let Some((q, depth)) = stack.pop() {
         visits += 1;
+        search.visits.set(search.visits.get() + 1);
         if visits > PATCH_MAX_VISITS {
             return Err(UNSAFE);
         }
@@ -1363,25 +1438,55 @@ fn patch_hits(
         let diag = (hi - lo).length();
         let small = diag <= leaf || depth >= PATCH_MAX_DEPTH;
         let flat = q.flatness() <= PATCH_FLATNESS * diag;
-        let grazing = nrm == DVec3::ZERO || nrm.dot(d).abs() < PATCH_GRAZING_COS;
-        if small || (flat && !grazing) {
+        let steep = nrm.dot(d).abs() >= PATCH_GRAZING_COS;
+        // Ist die Schicht dicker als der Strahl auf Flickenlänge steigt, dreht sich die Normale zu
+        // stark; die genaue Prüfung lohnt dann nicht.
+        let once = flat
+            && !steep
+            && nrm != DVec3::ZERO
+            && nrm.dot(d).abs() * diag > THICK_SLAB * (shi - slo)
+            && crosses_once(sf, n, &q.patch, nrm, d);
+        if small || (flat && steep) || once {
             match leaf_newton(sf, n, &q.patch, o, d, (uc, vc), scale) {
-                Some((t, u, v)) => {
+                Some((t, u, v, true)) => {
                     if t >= start && t <= end {
+                        if done(t, (u, v)) {
+                            return Ok(vec![(t, Some((u, v)))]);
+                        }
                         hits.push((t, Some((u, v))));
                     }
                     continue;
                 }
-                None if small => {
-                    touches.push(((0.5 * (lo + hi) - o).dot(d).clamp(start, end), diag));
+                Some((t, _, _, false))
+                    if once && (o + d * t).distance(0.5 * (lo + hi)) <= NEAR_LEAF * diag =>
+                {
+                    continue;
+                }
+                _ if small => {
+                    touch((0.5 * (lo + hi) - o).dot(d).clamp(start, end), diag)?;
                     continue;
                 }
                 // Ebener, nicht streifender Flicken ohne Konvergenz: weiter teilen.
-                None => {}
+                _ => {}
             }
         }
-        for c in tree.split(&q) {
-            stack.push((c, depth + 1));
+        // Streifend liegen die Teile im Hüllquader oft neben dem Strahl: Die Kontrollpunkte liegen dann
+        // quer zu Strahl und Normale alle auf einer Seite (streng für jede Richtung `side ⟂ d`).
+        let side = if steep { DVec3::ZERO } else { d.cross(nrm) };
+        let at = side.dot(o);
+        let parts = if search.flank {
+            tree.split_bent(n, &q)
+        } else {
+            tree.split(&q).into()
+        };
+        for c in parts {
+            let (left, right) = c.patch.control.iter().fold((false, false), |(l, r), p| {
+                let x = side.dot(*p) - at;
+                (l || x <= pad, r || x >= -pad)
+            });
+            if left && right {
+                stack.push((c, depth + 1));
+            }
         }
     }
     hits.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1392,11 +1497,32 @@ fn patch_hits(
             out.push(h);
         }
     }
-    Ok((out, touches))
+    Ok(out)
 }
 
-/// Newton auf `S(u, v) − o − t·d = 0` vom Flickenmittelpunkt aus; `Some((t, u, v))`, wenn er
-/// konvergiert (Rest ≤ `PATCH_RESIDUAL_REL · Maß`) und `(u, v)` im Flicken liegt (± 1e-9 der
+/// Trifft der Strahl den ebenen Flicken `q` (Normale `nrm` in der Mitte) höchstens einmal? `d·n`
+/// weicht an seinen Ecken höchstens um `|d·nrm| / TURN_MARGIN` vom Wert in der Mitte ab, wird im
+/// Flicken also nirgends null. Eine Drehung der Normale um den Strahl herum stört nicht.
+fn crosses_once(
+    sf: &planora_math::nurbs::NurbsSurface,
+    n: &planora_kernel::NurbsSurfaceData,
+    q: &BezierPatch,
+    nrm: DVec3,
+    d: DVec3,
+) -> bool {
+    let mid = nrm.dot(d);
+    mid.abs() > PATCH_NORMAL_NOISE
+        && [q.u.0, q.u.1].iter().all(|&u| {
+            [q.v.0, q.v.1].iter().all(|&v| {
+                let (u, v) = n.wrap(u, v);
+                let c = sf.normal(u, v);
+                c != DVec3::ZERO && (c.dot(d) - mid).abs() <= mid.abs() / TURN_MARGIN
+            })
+        })
+}
+
+/// Newton auf `S(u, v) − o − t·d = 0` vom Flickenmittelpunkt aus; `Some((t, u, v, innen))`, wenn er
+/// konvergiert (Rest ≤ `PATCH_RESIDUAL_REL · Maß`). `innen`: `(u, v)` liegt im Flicken (± 1e-9 der
 /// Bereichsbreite, geschlossene Richtungen auch um eine Periode versetzt).
 fn leaf_newton(
     sf: &planora_math::nurbs::NurbsSurface,
@@ -1406,7 +1532,7 @@ fn leaf_newton(
     d: DVec3,
     (u0, v0): (f64, f64),
     scale: f64,
-) -> Option<(f64, f64, f64)> {
+) -> Option<(f64, f64, f64, bool)> {
     let limit = PATCH_RESIDUAL_REL * scale;
     let (mut u, mut v) = (u0, v0);
     let mut t = (sf.point(u, v) - o).dot(d);
@@ -1443,8 +1569,9 @@ fn leaf_newton(
             y >= a - s && y <= b + s
         })
     };
-    (inside(u, q.u, du1 - du0, n.is_periodic_u()) && inside(v, q.v, dv1 - dv0, n.is_periodic_v()))
-        .then_some((t, wu, wv))
+    let within = inside(u, q.u, du1 - du0, n.is_periodic_u())
+        && inside(v, q.v, dv1 - dv0, n.is_periodic_v());
+    Some((t, wu, wv, within))
 }
 /// Nullstelle von `f` in `[a, b]` mit `f(a)` vom Vorzeichen `fa`, `f(b)` vom anderen.
 fn bisect(f: &impl Fn(f64) -> f64, mut a: f64, mut b: f64, fa: f64) -> f64 {
@@ -1890,10 +2017,18 @@ mod tests {
                 (0.0, 20.0),
                 10.0,
                 0.0,
-                (&|_| false, &|_, _| {
-                    asked.set(true);
-                    rim
-                }),
+                (
+                    &|_| false,
+                    &|_, _| {
+                        asked.set(true);
+                        rim
+                    },
+                    &|_, _| false,
+                ),
+                Search {
+                    visits: &Cell::new(0),
+                    flank: false,
+                },
             )
         };
         assert!(matches!(run(true), Err(m) if m.contains("rim")));

@@ -81,6 +81,10 @@ fn all_messages() -> Vec<(String, String)> {
         ("Cancelled", DrawError::Cancelled),
         ("Io", DrawError::Io(std::io::Error::from_raw_os_error(32))),
         ("InvalidBody", DrawError::InvalidBody(zero_width())),
+        (
+            "ModeledThread",
+            DrawError::ModeledThread(Box::new(DrawError::TooComplex(123))),
+        ),
         ("Unsupported", DrawError::Unsupported(pole_message())),
         (
             "Unsupported hidden",

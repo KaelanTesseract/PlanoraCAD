@@ -4112,6 +4112,7 @@ drawing-err-io = Die Datei lässt sich nicht schreiben: { $msg }
 drawing-err-io-locked = Ist die Datei in einem anderen Programm geöffnet? Bitte dort schließen.
 drawing-err-invalid-body = Der Körper ist fehlerhaft: { $detail }
 drawing-err-unsupported = Das wird nicht unterstützt: { $detail }
+drawing-err-modeled-thread = Diese Ansicht lässt sich mit dem modellierten Gewinde nicht berechnen. Bei „Bohrung“ oder „Gewinde“ das Kästchen „Modelliert“ ausschalten oder eine andere Ansicht wählen.
 drawing-dim-err-not-across = Die Kante steht nicht quer zum Maß.
 drawing-dim-err-not-visible = Der Bezug ist in dieser Ansicht nicht zu sehen.
 drawing-dim-err-ambiguous = Der Bezug ist nicht eindeutig.

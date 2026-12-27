@@ -14,8 +14,8 @@ use crate::basis::Basis;
 use crate::error::DrawError;
 use crate::isect::{Images, Prepared, tip_params};
 use crate::limits::{
-    BISECT_TOL, MAX_PAIR_TESTS, MAX_PIECES, MAX_RAY_TESTS, MAX_SUBDIVISION_DEPTH, SILHOUETTE_TOL,
-    geom_tol, own_eps, self_eps,
+    BISECT_TOL, MAX_PAIR_TESTS, MAX_PATCH_VISITS, MAX_PIECES, MAX_RAY_TESTS, MAX_SUBDIVISION_DEPTH,
+    SILHOUETTE_TOL, geom_tol, own_eps, self_eps,
 };
 use crate::raycast::{Caster, HitClass, Ray};
 use crate::stroke::{Stroke, StrokeOrigin};
@@ -191,9 +191,9 @@ fn sample_raw(
             count(counter)?;
             // Ist die Stelle schon einmal verdeckt, zählt nur noch, ob ein Strahl frei ist. Trifft
             // er die verdeckende Fläche, ist er es nicht (oder unsicher), was auch immer die
-            // anderen Flächen ergeben.
+            // anderen Flächen ergeben. Dafür genügt ein Treffer, den [`vote`] sicher mitzählt.
             if let Some(f) = blocker
-                && let Some(ray) = caster.cast_face(f, p, dir, min_s)
+                && let Some(ray) = caster.cast_face(f, p, dir, min_s, own_eps.max(near_eps(extent)))
                 && !matches!(
                     vote(&ray, own, body, own_eps, near_eps(extent)),
                     RayVote::Free
@@ -258,6 +258,7 @@ struct Ctx<'a> {
     extent: f64,
     name: &'a str,
     counter: &'a Cell<u64>,
+    progress: &'a Progress,
     min_width: f64,
     /// Prüfpunkt zu einem Strichpunkt (Spline-Umrisse: Punkt des wahren Umrisses).
     map: &'a dyn Fn(DVec3) -> DVec3,
@@ -266,7 +267,8 @@ struct Ctx<'a> {
 impl Ctx<'_> {
     /// Urteil an der Stelle `f` des Stücks `[ta, tb]`; unbrauchbar → Ausweichstellen. Streift
     /// an `f` jeder Strahl ([`Sample::Grazing`]) und entscheidet keine Ausweichstelle: verdeckt.
-    fn judge(&self, ta: f64, tb: f64, f: f64) -> Result<Visibility, DrawError> {
+    /// Dazu, ob `f` selbst entschieden hat (ohne auszuweichen).
+    fn judge(&self, ta: f64, tb: f64, f: f64) -> Result<(Visibility, bool), DrawError> {
         let candidates = std::iter::once(f).chain(
             SHIFTS
                 .iter()
@@ -285,14 +287,14 @@ impl Ctx<'_> {
                 self.extent,
                 self.counter,
             )? {
-                Sample::Seen(true) => return Ok(Visibility::Visible),
-                Sample::Seen(false) => return Ok(Visibility::Hidden),
+                Sample::Seen(true) => return Ok((Visibility::Visible, k == 0)),
+                Sample::Seen(false) => return Ok((Visibility::Hidden, k == 0)),
                 Sample::Grazing if k == 0 => grazing = true,
                 _ => {}
             }
         }
         if grazing {
-            return Ok(Visibility::Hidden);
+            return Ok((Visibility::Hidden, false));
         }
         Err(DrawError::AmbiguousVisibility(self.name.to_string()))
     }
@@ -313,7 +315,9 @@ impl Ctx<'_> {
 
     /// Beurteilt `[ta, tb]`. `left`/`right`: bekannte Urteile genau an den Enden (Mittelstellen
     /// der übergeordneten Stücke), damit ein Wechsel zwischen einer Stützstelle und dem Ende
-    /// nicht verloren geht.
+    /// nicht verloren geht. `center`: Urteil genau in der Mitte, wenn die übergeordnete Teilung es dort
+    /// schon gefällt hat (ihre Viertelstellen sind die Mitten der Hälften).
+    #[allow(clippy::too_many_arguments)]
     fn range(
         &self,
         ta: f64,
@@ -321,10 +325,21 @@ impl Ctx<'_> {
         depth: u32,
         left: Option<Visibility>,
         right: Option<Visibility>,
+        center: Option<Visibility>,
         out: &mut Vec<(f64, f64, Visibility)>,
     ) -> Result<(), DrawError> {
+        self.progress.check()?;
+        let visits = self.caster.patch_visits();
+        if visits > MAX_PATCH_VISITS {
+            return Err(DrawError::TooComplex(visits));
+        }
         let mut v = [Visibility::Visible; 3];
+        let mut exact = [false; 3];
         for (k, f) in SAMPLE_FRACTIONS.iter().enumerate() {
+            if let Some(known) = center.filter(|_| k == 1) {
+                (v[k], exact[k]) = (known, true);
+                continue;
+            }
             let vis = match self.judge(ta, tb, *f) {
                 Ok(x) => x,
                 Err(DrawError::AmbiguousVisibility(name)) => {
@@ -344,7 +359,7 @@ impl Ctx<'_> {
                 }
                 Err(e) => return Err(e),
             };
-            v[k] = vis;
+            (v[k], exact[k]) = vis;
         }
         let uniform = v.iter().all(|x| *x == v[0])
             && left.is_none_or(|l| l == v[0])
@@ -363,8 +378,9 @@ impl Ctx<'_> {
         // urteilt eine Hälfte uneinheitlich und wird weiter halbiert – das kostet nur Schritte,
         // der Wechsel bleibt auf die Breite der Ausweichstelle genau.
         let mid = Some(v[1]);
-        self.range(ta, tm, depth + 1, left, mid, out)?;
-        self.range(tm, tb, depth + 1, mid, right, out)
+        let quarter = |k: usize| exact[k].then_some(v[k]);
+        self.range(ta, tm, depth + 1, left, mid, quarter(0), out)?;
+        self.range(tm, tb, depth + 1, mid, right, quarter(2), out)
     }
 }
 
@@ -404,6 +420,7 @@ pub fn classify_range(
         extent,
         name,
         counter,
+        &Progress::new(),
         &|p| p,
     )
 }
@@ -424,6 +441,7 @@ pub fn classify_range_mapped(
     extent: f64,
     name: &str,
     counter: &Cell<u64>,
+    progress: &Progress,
     map: &dyn Fn(DVec3) -> DVec3,
 ) -> Result<Vec<(f64, f64, Visibility)>, DrawError> {
     let (ta, tb) = (ta.min(tb), ta.max(tb));
@@ -436,6 +454,7 @@ pub fn classify_range_mapped(
         extent,
         name,
         counter,
+        progress,
         min_width: BISECT_TOL * stroke.param_len(),
         map,
     };
@@ -454,7 +473,7 @@ pub fn classify_range_mapped(
     };
     let (left, right) = (probe(END_PROBE)?, probe(1.0 - END_PROBE)?);
     let mut raw = Vec::new();
-    ctx.range(ta, tb, 0, left, right, &mut raw)?;
+    ctx.range(ta, tb, 0, left, right, None, &mut raw)?;
     let mut out: Vec<(f64, f64, Visibility)> = Vec::with_capacity(raw.len());
     for (a, b, vis) in raw {
         match out.last_mut() {
@@ -1156,6 +1175,7 @@ mod tests {
         let st = line(0.0, 1);
         let own = [1, FREEFORM_STROKE];
         let id = |p: DVec3| p;
+        let progress = Progress::new();
         let ctx = |caster: &'static dyn Caster| Ctx {
             caster,
             basis: &basis,
@@ -1165,17 +1185,21 @@ mod tests {
             extent: 10.0,
             name: "S",
             counter: &n,
+            progress: &progress,
             min_width: 1e-9,
             map: &id,
         };
         // Stelle x = 1,0 streift, die Ausweichstelle x ≈ 1,025 ist frei.
         assert_eq!(
-            ctx(&Split).judge(0.0, 2.0, 0.5).unwrap(),
+            ctx(&Split).judge(0.0, 2.0, 0.5).unwrap().0,
             Visibility::Visible
         );
         // Überall streifend: verdeckt.
         static ALL: Fixed2 = Fixed2;
-        assert_eq!(ctx(&ALL).judge(0.0, 2.0, 0.5).unwrap(), Visibility::Hidden);
+        assert_eq!(
+            ctx(&ALL).judge(0.0, 2.0, 0.5).unwrap().0,
+            Visibility::Hidden
+        );
     }
 
     struct Fixed2;
@@ -1183,6 +1207,36 @@ mod tests {
         fn cast(&self, _: DVec3, _: DVec3, _: f64) -> Ray {
             Ray::Hits(vec![hit(0.01, 13, HitClass::Boundary)])
         }
+    }
+
+    /// Frei, aber mit erschöpftem Aufwand für streifende Strahlen.
+    struct Exhausted;
+    impl Caster for Exhausted {
+        fn cast(&self, _: DVec3, _: DVec3, _: f64) -> Ray {
+            Ray::Hits(Vec::new())
+        }
+
+        fn patch_visits(&self) -> u64 {
+            MAX_PATCH_VISITS + 1
+        }
+    }
+
+    /// Laufen die Strahlen einer Ansicht zu lange an Flächen entlang, endet sie mit einem Fehler.
+    #[test]
+    fn too_many_patches_end_the_view() {
+        let r = classify_range(
+            &Exhausted,
+            &Basis::of(ViewKind::Top),
+            &line(0.0, 1),
+            &[1],
+            0,
+            0.0,
+            1.0,
+            10.0,
+            "S",
+            &Cell::new(0),
+        );
+        assert!(matches!(r, Err(DrawError::TooComplex(n)) if n > MAX_PATCH_VISITS));
     }
 
     fn line(y: f64, edge: usize) -> Stroke {

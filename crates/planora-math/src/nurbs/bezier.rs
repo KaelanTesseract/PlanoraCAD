@@ -348,10 +348,16 @@ impl BezierPatch {
                     .sum::<f64>()
             })
             .fold(0.0, f64::max);
+        self.halve(along_u > along_v)
+    }
+
+    /// Teilung in zwei Hälften an der Mitte in `u` (`along_u`) oder in `v`.
+    pub fn halve(&self, along_u: bool) -> [BezierPatch; 2] {
+        let (nu, nv) = (self.degree_u + 1, self.degree_v + 1);
         let h = self.homogeneous();
         let (mut lo, mut hi) = (vec![DVec4::ZERO; nu * nv], vec![DVec4::ZERO; nu * nv]);
         let (du, dv) = (self.degree_u, self.degree_v);
-        if along_u > along_v {
+        if along_u {
             for j in 0..nv {
                 let col: Vec<DVec4> = (0..nu).map(|i| h[i * nv + j]).collect();
                 let (l, r) = split_row_half(&col);

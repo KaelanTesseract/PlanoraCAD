@@ -19,6 +19,14 @@ use std::rc::Rc;
 /// Gemessen an 20 modellierten Gängen (166 Flächen): 512 braucht 37 bis 53 MB je Ansicht, 2048 rund
 /// 190 bis 233 MB und ist nur bis zu einem Sechstel schneller.
 const MAX_KEPT_NODES: usize = 512;
+/// Beginnt ein Baum nach weniger Strahlen neu, darf er danach doppelt so viel behalten, bis zum
+/// [`MOST_GROWTH`]-Fachen: Strahlen, die weit an der Fläche entlang laufen, brauchen je bis zu tausend
+/// Flicken und die nächsten fast dieselben (Gewindeflanken bei gekippter Achse: dreimal so schnell).
+const FEW_RAYS: usize = 64;
+const MOST_GROWTH: usize = 32;
+/// Wölbt sich ein Flicken in einer Richtung so viel stärker als in der anderen, teilt
+/// [`Roots::split_bent`] nur diese.
+const BENT_RATIO: f64 = 2.0;
 /// Zuschlag je Speicherblock für die Verwaltung des Speichers (Schätzung).
 const BLOCK_OVERHEAD: usize = 16;
 
@@ -32,6 +40,8 @@ pub struct RayNode {
     normal: OnceCell<DVec3>,
     slab: OnceCell<(DVec3, f64, f64)>,
     children: OnceCell<Box<[RayNode; 4]>>,
+    /// Hälften, wenn der Flicken nur in einer Richtung geteilt wird ([`Roots::split_bent`]).
+    halves: OnceCell<Box<[RayNode; 2]>>,
 }
 
 impl RayNode {
@@ -45,6 +55,31 @@ impl RayNode {
             normal: OnceCell::new(),
             slab: OnceCell::new(),
             children: OnceCell::new(),
+            halves: OnceCell::new(),
+        }
+    }
+
+    /// Wölbt sich der Flicken quer zur Schicht über [`BENT_RATIO`]-mal so stark in `u`
+    /// (`Some(true)`) oder in `v` (`Some(false)`) wie in der anderen Richtung? Maß ist der größte
+    /// Abstand der Kontrollpunkte einer Reihe von der Verbindung ihrer Enden.
+    fn bent_along(&self, s: &NurbsSurfaceData) -> Option<bool> {
+        let n = self.slab(s).0;
+        let (du, dv) = (self.patch.degree_u, self.patch.degree_v);
+        let h = |i: usize, j: usize| n.dot(self.patch.control[i * (dv + 1) + j]);
+        let (mut u, mut v) = (0.0_f64, 0.0_f64);
+        for i in 0..=du {
+            for j in 0..=dv {
+                let (x, y) = (i as f64 / du as f64, j as f64 / dv as f64);
+                u = u.max((h(i, j) - h(0, j) * (1.0 - x) - h(du, j) * x).abs());
+                v = v.max((h(i, j) - h(i, 0) * (1.0 - y) - h(i, dv) * y).abs());
+            }
+        }
+        if u > BENT_RATIO * v {
+            Some(true)
+        } else if v > BENT_RATIO * u {
+            Some(false)
+        } else {
+            None
         }
     }
 
@@ -148,20 +183,40 @@ impl Roots {
         if let Held::Kept(n) = node {
             let n: &'a RayNode = n;
             if n.children.get().is_some() || self.total.has_room() {
-                let c = n.children.get_or_init(|| {
-                    let c = Box::new(n.patch.subdivide().map(RayNode::new));
-                    let bytes = size_of::<[RayNode; 4]>()
-                        + BLOCK_OVERHEAD
-                        + c.iter().map(RayNode::heap_bytes).sum::<usize>();
-                    self.kept.set(self.kept.get() + 4);
-                    self.bytes.set(self.bytes.get() + bytes);
-                    self.total.add(bytes);
-                    c
-                });
+                let c = n.children.get_or_init(|| self.keep(n.patch.subdivide()));
                 return c.each_ref().map(Held::Kept);
             }
         }
         node.patch.subdivide().map(Held::own)
+    }
+
+    /// Wie [`Self::split`], wölbt sich der Flicken aber vor allem in einer Richtung, wird nur sie
+    /// halbiert. Läuft ein Strahl weit an der Fläche entlang, etwa längs der Geraden einer
+    /// Gewindeflanke, trifft er so wenige lange statt vieler kleiner Flicken.
+    pub fn split_bent<'a>(&'a self, s: &NurbsSurfaceData, node: &Held<'a>) -> Vec<Held<'a>> {
+        let Some(along_u) = node.bent_along(s) else {
+            return self.split(node).into();
+        };
+        if let Held::Kept(n) = node {
+            let n: &'a RayNode = n;
+            if n.halves.get().is_some() || self.total.has_room() {
+                let c = n.halves.get_or_init(|| self.keep(n.patch.halve(along_u)));
+                return c.iter().map(Held::Kept).collect();
+            }
+        }
+        node.patch.halve(along_u).map(Held::own).into()
+    }
+
+    /// Behält Teilflicken und zählt ihren Speicher.
+    fn keep<const N: usize>(&self, parts: [BezierPatch; N]) -> Box<[RayNode; N]> {
+        let c = Box::new(parts.map(RayNode::new));
+        let bytes = size_of::<[RayNode; N]>()
+            + BLOCK_OVERHEAD
+            + c.iter().map(RayNode::heap_bytes).sum::<usize>();
+        self.kept.set(self.kept.get() + N);
+        self.bytes.set(self.bytes.get() + bytes);
+        self.total.add(bytes);
+        c
     }
 }
 
@@ -253,7 +308,9 @@ impl RayStore {
             current,
             total: self.total.clone(),
             trees: self.trees.clone(),
-            max_nodes: self.max_nodes,
+            max_nodes: Cell::new(self.max_nodes),
+            most_nodes: self.max_nodes.saturating_mul(MOST_GROWTH),
+            rays: Cell::new(0),
             bounds: s.control_bounds(),
         })
     }
@@ -269,7 +326,11 @@ pub struct RayTree {
     current: Current,
     total: Rc<Total>,
     trees: Rc<RefCell<Vec<Current>>>,
-    max_nodes: usize,
+    /// Ab so vielen behaltenen Teilflicken beginnt der Baum neu; der Wert wächst bis `most_nodes`.
+    max_nodes: Cell<usize>,
+    most_nodes: usize,
+    /// Strahlen seit dem letzten Neubeginn.
+    rays: Cell<usize>,
     /// Hüllquader der Kontrollpunkte der Fläche (Kennzeichen für [`RayTree::belongs_to`]).
     bounds: (DVec3, DVec3),
 }
@@ -291,12 +352,17 @@ impl RayTree {
     /// Der Stand für einen Strahl. Ist der Speicher aller Flächen voll, beginnen alle Bäume neu;
     /// ist nur dieser voll, nur er.
     pub fn roots(&self) -> Rc<Roots> {
+        self.rays.set(self.rays.get() + 1);
         if !self.total.has_room() {
             for t in self.trees.borrow().iter() {
                 restart(t);
             }
-        } else if self.current.borrow().kept.get() >= self.max_nodes {
+        } else if self.current.borrow().kept.get() >= self.max_nodes.get() {
             restart(&self.current);
+            if self.rays.replace(0) < FEW_RAYS {
+                let more = self.max_nodes.get().saturating_mul(2);
+                self.max_nodes.set(more.min(self.most_nodes));
+            }
         }
         self.current.borrow().clone()
     }

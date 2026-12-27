@@ -15,9 +15,10 @@ use planora_drawing::{
 };
 use planora_exchange::Progress;
 use planora_kernel::nurbs_surface::ray_tree::live_bytes;
-use planora_kernel::thread_form::{ThreadCut, insert_thread, thread_seams};
+use planora_kernel::thread_form::{ThreadCut, insert_thread, is_thread_flank, thread_seams};
 use planora_kernel::*;
-use planora_math::{DVec3, Tolerance};
+use planora_math::{DMat4, DVec3, Tolerance};
+use planora_mesh::{TessellationOptions, tessellate};
 use std::collections::HashSet;
 
 fn body(solid: &Solid) -> DrawBody<'_> {
@@ -273,21 +274,10 @@ fn a_view_frees_its_memory_also_when_cancelled() {
     assert!(live_bytes().1 > 1 << 20, "der Speicher wurde benutzt");
     let mut stopped = 0;
     for wait in [20, 200, 600, 1200] {
-        let progress = std::sync::Arc::new(Progress::new());
-        let other = progress.clone();
-        let timer = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(wait));
-            other.cancel();
-            std::time::Instant::now()
-        });
-        let r = compute_view(&[body(&s)], ViewKind::Front, &progress);
-        let end = std::time::Instant::now();
-        let asked = timer.join().unwrap();
+        let late = late_after_cancel(&s, wait);
         assert_eq!(live_bytes().0, before);
-        if r.is_err() {
-            assert!(matches!(r, Err(DrawError::Cancelled)), "{r:?}");
+        if let Some(late) = late {
             // Gemessen unter 0,1 s; großzügig für belastete Rechner.
-            let late = end.saturating_duration_since(asked).as_secs_f64();
             println!("Abbruch nach {wait} ms: {late:.3} s");
             assert!(late < 3.0, "{late} s");
             stopped += 1;
@@ -296,23 +286,137 @@ fn a_view_frees_its_memory_also_when_cancelled() {
     assert!(stopped > 0);
 }
 
+/// Der Körper, um `degrees` um x gekippt.
+fn tilted(s: &Solid, degrees: f64) -> Solid {
+    s.transformed(&DMat4::from_rotation_x(degrees.to_radians()))
+        .unwrap()
+}
+
+/// Steht die Achse des Gewindes schräg zum Blatt, geht die Ansicht, und keine Umrisslinie fehlt: Wo in
+/// einem Dreieck des Netzes die Normale von vorn nach hinten wechselt, verläuft ein Strich.
+#[test]
+fn tilted_threads_have_their_whole_outline() {
+    let straight = bolt(1);
+    for degrees in [2.0, 15.0, 28.0, 45.0] {
+        let s = tilted(&straight, degrees);
+        let v = compute_view(&[body(&s)], ViewKind::Front, &Progress::new())
+            .unwrap_or_else(|e| panic!("{degrees}°: {e:?}"));
+        let line: Vec<DVec3> = v
+            .strokes
+            .iter()
+            .flat_map(|st| {
+                (0..=200).map(|i| st.point(st.t0 + (st.t1 - st.t0) * f64::from(i) / 200.0))
+            })
+            .collect();
+        let options = TessellationOptions {
+            chord_tolerance: 0.02,
+        };
+        let mesh = tessellate(&s, &options).unwrap();
+        let mut turns = 0;
+        for r in &mesh.face_ranges {
+            let f = &s.faces[r.face];
+            if !is_thread_flank(&f.surface, f.tag.as_ref()) {
+                continue;
+            }
+            let indices = &mesh.indices[r.first_index as usize..][..r.index_count as usize];
+            for t in indices.chunks(3) {
+                let p = [0, 1, 2].map(|k| mesh.positions[t[k] as usize]);
+                let g = [0, 1, 2].map(|k| mesh.normals[t[k] as usize].dot(v.basis.d));
+                let size = p[0]
+                    .distance(p[1])
+                    .max(p[1].distance(p[2]))
+                    .max(p[2].distance(p[0]));
+                // Deutlich auf beiden Seiten, damit die Rundung der Netzpunkte nicht mitredet.
+                if g.iter().any(|g| *g > 0.01) && g.iter().any(|g| *g < -0.01) {
+                    turns += 1;
+                    let c = (p[0] + p[1] + p[2]) / 3.0;
+                    let near = line
+                        .iter()
+                        .map(|q| q.distance(c))
+                        .fold(f64::INFINITY, f64::min);
+                    assert!(
+                        near <= size + 0.05,
+                        "{degrees}°: {c} liegt {near} neben jedem Strich"
+                    );
+                }
+            }
+        }
+        println!("{degrees}°: {turns} Dreiecke am Umriss");
+        // Nahe am Flankenwinkel (30°) wechselt die Normale nur noch flach.
+        assert!(turns > 10 || degrees > 20.0, "{degrees}°: {turns}");
+    }
+}
+
+/// Zeit vom Abbruch nach `wait` ms bis zum Ende der Ansicht; `None`, wenn sie vorher fertig war.
+fn late_after_cancel(s: &Solid, wait: u64) -> Option<f64> {
+    let progress = std::sync::Arc::new(Progress::new());
+    let other = progress.clone();
+    let timer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        other.cancel();
+        std::time::Instant::now()
+    });
+    let r = compute_view(&[body(s)], ViewKind::Front, &progress);
+    let end = std::time::Instant::now();
+    let asked = timer.join().unwrap();
+    r.is_err().then(|| {
+        assert!(matches!(r, Err(DrawError::Cancelled)), "{r:?}");
+        end.saturating_duration_since(asked).as_secs_f64()
+    })
+}
+
+/// Abbrechen greift auch in den langsamsten Ansichten: kaum gekippt und genau längs der Flanke (30°),
+/// wo jeder Strahl dicht an der Fläche entlangläuft.
+#[test]
+fn slow_tilted_views_stop_at_once() {
+    let straight = bolt(4);
+    for degrees in [0.5, 30.0] {
+        let s = tilted(&straight, degrees);
+        for wait in [300, 1500] {
+            let late = late_after_cancel(&s, wait);
+            println!("{degrees}° nach {wait} ms: {late:?}");
+            // Gemessen unter 0,4 s; großzügig für belastete Rechner.
+            assert!(late.is_none_or(|t| t < 3.0), "{degrees}°: {late:?}");
+            assert!(late.is_some() || degrees < 30.0);
+        }
+    }
+}
+
 /// Größter Speicher der gemerkten Unterteilungen je Ansicht (`RAY_STORE_BYTES`, eine Teilung
 /// Zuschlag).
 const STORE_LIMIT: usize = (256 << 20) + (64 << 10);
 
-/// Messtest: 20 Gänge M10 von vorn, oben und räumlich. Grenzwert je Ansicht: das Doppelte der
-/// besten von drei Messungen ohne anderen Lauf, höchstens 10 s. Gemessen 4,6 bis 5,5 s, 4,3 bis
-/// 5,1 s und 5,3 bis 6,5 s (räumlich also das 1,9-Fache); vor dem Beschleunigen 31 s, 779 s und
-/// 262 s.
+/// Messtest: Bolzen M10 mit 4 Gängen, um x gekippt, von vorn. Grenzwert je Winkel: das Doppelte der
+/// Messung (1,0 s, 3,4 s, 6,7 s und 1,9 s am 27.12.2026).
+#[test]
+#[ignore = "Messtest: --release -- --ignored"]
+fn tilted_bolts_are_drawn_in_seconds() {
+    let straight = bolt(4);
+    let mut slow = Vec::new();
+    for (degrees, limit) in [(0.5, 2.0), (15.0, 6.7), (28.0, 13.4), (45.0, 3.8)] {
+        let s = tilted(&straight, degrees);
+        let start = std::time::Instant::now();
+        compute_view(&[body(&s)], ViewKind::Front, &Progress::new()).unwrap();
+        let used = start.elapsed().as_secs_f64();
+        println!("{degrees}°: {used:.2} s");
+        if used > limit {
+            slow.push((degrees, used, limit));
+        }
+    }
+    assert!(slow.is_empty(), "{slow:?}");
+}
+
+/// Messtest: 20 Gänge M10 von vorn, oben und räumlich. Grenzwert je Ansicht: das Doppelte der Messung
+/// ohne anderen Lauf (4,2 s, 3,7 s und 5,2 s am 27.12.2026); vor dem Beschleunigen 31 s, 779 s und 262 s.
 #[test]
 #[ignore = "Messtest: --release -- --ignored"]
 fn twenty_turns_are_drawn_in_seconds() {
     let s = bolt(20);
     let mut slow = Vec::new();
     for (kind, limit) in [
-        (ViewKind::Front, 9.3),
-        (ViewKind::Top, 8.5),
-        (ViewKind::Isometric, 10.0),
+        (ViewKind::Front, 8.4),
+        (ViewKind::Top, 7.5),
+        (ViewKind::Isometric, 10.4),
     ] {
         let start = std::time::Instant::now();
         compute_view(&[body(&s)], kind, &Progress::new()).unwrap();

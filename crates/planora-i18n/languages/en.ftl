@@ -4129,6 +4129,7 @@ drawing-err-io = The file cannot be written: { $msg }
 drawing-err-io-locked = Is the file open in another program? Please close it there.
 drawing-err-invalid-body = The body is faulty: { $detail }
 drawing-err-unsupported = This is not supported: { $detail }
+drawing-err-modeled-thread = This view cannot be calculated with the modeled thread. Turn off "Modeled" in "Hole" or "Thread", or choose another view.
 drawing-dim-err-not-across = The edge is not across the dimension.
 drawing-dim-err-not-visible = The reference cannot be seen in this view.
 drawing-dim-err-ambiguous = The reference is not unique.

@@ -111,6 +111,9 @@ const NEWTON_ACCEPT: f64 = 1e-9;
 /// Freiform: `|g|` darunter gilt an Rasterpunkten als 0 (Vorzeichen +); sind alle Rasterwerte so
 /// klein, wird die Fläche nur von der Seite gesehen und hat keinen Umriss.
 const ZERO_G: f64 = 1e-12;
+/// Abstand (mm) zweier Punkte beiderseits des Umrisses, bis zu dem er als gefunden gilt
+/// ([`newton_outline`]); weit unter `SILHOUETTE_TOL`.
+const KINK_GAP: f64 = 1e-6;
 /// Meldung, wenn ein Freiform-Umriss eine Stelle ohne Normale erreicht.
 pub fn pole_message() -> String {
     tr!("drawing-err-outline-pole")
@@ -659,6 +662,11 @@ fn g_at(sf: &NurbsSurface, data: &NurbsSurfaceData, d: DVec3, u: f64, v: f64) ->
 /// Newton auf `g = 0` in Richtung `∇g` (höchstens `NEWTON_STEPS`, bis `|g| < NEWTON_G`);
 /// nicht geschlossene Richtungen bleiben im Bereich. Liefert den besten Punkt, `None`, wenn dort
 /// nicht `|g| ≤ NEWTON_ACCEPT` gilt (der Punkt läge neben dem Umriss).
+///
+/// An einem Knick der Fläche (die Normale springt an einem Knoten, etwa um 1e-8 am Überstand der
+/// Gewindeflanken) gibt es keinen Punkt mit `g = 0`; die Schritte pendeln dann über den Knick. Der
+/// Umriss läuft dort auf dem Knick: Liegen zwei Punkte mit verschiedenem Vorzeichen höchstens
+/// `KINK_GAP` auseinander, zählt der bessere.
 fn newton_outline(data: &NurbsSurfaceData, d: DVec3, uv0: DVec2) -> Option<DVec2> {
     let sf = data.surface();
     let ((u0, u1), (v0, v1)) = sf.domain();
@@ -678,10 +686,16 @@ fn newton_outline(data: &NurbsSurfaceData, d: DVec3, uv0: DVec2) -> Option<DVec2
     };
     let mut uv = keep(uv0);
     let mut best = (f64::INFINITY, uv);
+    // Bester Punkt je Vorzeichen von `g`.
+    let mut sides = [(f64::INFINITY, uv); 2];
     for _ in 0..=NEWTON_STEPS {
         let Some((g, grad)) = g_grad(sf, data, d, uv) else {
             break;
         };
+        let side = &mut sides[usize::from(g >= 0.0)];
+        if g.abs() < side.0 {
+            *side = (g.abs(), uv);
+        }
         if g.abs() < best.0 {
             best = (g.abs(), uv);
         }
@@ -691,7 +705,12 @@ fn newton_outline(data: &NurbsSurfaceData, d: DVec3, uv0: DVec2) -> Option<DVec2
         }
         uv = keep(uv - grad * (g / gg));
     }
-    (best.0 <= NEWTON_ACCEPT).then_some(best.1)
+    let point = |uv: DVec2| data.point(uv.x, uv.y);
+    let on_kink = || {
+        sides.iter().all(|s| s.0.is_finite())
+            && point(sides[0].1).distance(point(sides[1].1)) <= KINK_GAP
+    };
+    (best.0 <= NEWTON_ACCEPT || on_kink()).then_some(best.1)
 }
 
 /// Rasterlinien einer Richtung: je Bézier-Spanne gleich viele Teile, insgesamt mindestens

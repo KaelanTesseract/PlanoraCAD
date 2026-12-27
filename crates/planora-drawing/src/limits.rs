@@ -25,6 +25,11 @@ pub const MAX_OUTLINE_POINTS: u64 = 400_000;
 pub const MAX_PAIR_TESTS: u64 = 50_000_000;
 /// Höchstzahl an Sichtprüfungen (Strahltests).
 pub const MAX_RAY_TESTS: u64 = 20_000_000;
+/// Höchstzahl an Flicken, die streifende Strahlen je Ansicht untersuchen. Blickt man genau längs der
+/// Flanke eines modellierten Gewindes, läuft jeder Strahl dicht an ihr entlang und braucht Tausende.
+/// Gemessen: M10 mit 4 Gängen, 15° gekippt 2 Millionen, 28° 7 Millionen (10 s); genau 30° ein
+/// Vielfaches der Grenze (14 min). Die Grenze ist nach etwa 40 s erreicht.
+pub const MAX_PATCH_VISITS: u64 = 60_000_000;
 /// Höchstzahl an Maßen je Zeichnung.
 pub const MAX_DIMENSIONS: usize = 2000;
 /// Höchste Teilungstiefe.
