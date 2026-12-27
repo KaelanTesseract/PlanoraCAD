@@ -231,7 +231,8 @@ fn with_construction() -> (Document, Vec<FeatureId>) {
         flip: !along,
         count: 3.0,
         spread,
-        value: 20.0,
+        // Zählt ab dem Anfang des Pfads: Startpunkt 22,5 mm und 20 mm dahinter.
+        value: 42.5,
         start: 0.25,
         way,
         along,
@@ -352,7 +353,7 @@ fn sketch_pattern(on_path: bool) -> Document {
         kind,
         sources: vec![circle],
         counts: [3, 1],
-        values: [10.0, if on_path { 0.25 } else { 10.0 }],
+        values: if on_path { [20.0, 0.25] } else { [10.0; 2] },
         suppressed: vec![],
     })
     .unwrap();
