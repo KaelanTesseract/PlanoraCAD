@@ -76,6 +76,7 @@ pub(super) fn insert_direct(
         span,
         reaches,
         range,
+        exits: [None; 2],
         anchor: low,
         tol,
         cancel,

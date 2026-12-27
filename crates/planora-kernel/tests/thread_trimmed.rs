@@ -166,6 +166,58 @@ fn cross_hole_through_a_tapped_hole() {
     );
 }
 
+/// Gewindeloch, das in eine Bohrung quer dazu mündet (Madenschraube im Stellring): Die Wand endet dort auf
+/// einer Sattellinie. Die Nut läuft in die Bohrung aus. Ist diese enger als der Grund des Gewindes,
+/// endet die Nut 0,3 Steigungen hinter der Wand.
+#[test]
+fn tapped_hole_into_a_bore() {
+    let f = form(M10_INNER);
+    let high = 14.0;
+    for (r, aside) in [(5.0, 0.0), (6.5, 0.0), (6.5, 0.7), (9.0, 0.7)] {
+        let block = extrude_at(rect(-12.0, -12.0, 12.0, 12.0), -12.0, 12.0 + high);
+        let block = minus(&block, &cylinder(f.crest, 0.0, high + 1.0));
+        let bore = [cross_hole(r, 0.0, 0.0, 0.0, aside)];
+        let s = with(&block, &bore);
+        let low = (r.powi(2) - (aside + f.crest).powi(2)).sqrt();
+        let t = threaded(&s, f, [0.0, high - low]);
+        let start = if r < f.root { -0.3 * f.pitch } else { -low };
+        let groove = removed(&f, low, [start, high - low], &bore);
+        assert_volume(&t, volume(&s) - groove, 2e-5);
+        // Der andere Weg: erst das Gewinde, dann die Bohrung.
+        if r > f.root + aside {
+            let turns = (low / f.pitch).ceil() * f.pitch;
+            let deep = extrude_at(rect(-12.0, -12.0, 12.0, 12.0), -12.0, 12.0 + high);
+            let deep = minus(&deep, &cylinder(f.crest, low - turns, high + 3.0));
+            let first = threaded(&deep, f, [0.0, high - low + turns]);
+            assert_volume(&with(&first, &bore), volume(&t), 1e-7);
+        }
+    }
+}
+
+/// Unter dem Gewinde liegt eine flache Senkung, dann hört die Platte auf: Die Nut endet an der Wand und läuft
+/// nicht durch die Senkung ins Freie wie in eine Bohrung quer dazu.
+#[test]
+fn thread_above_a_countersink_ends_at_the_wall() {
+    let f = form(M10_INNER);
+    // Die Wand steht noch über Maß; so rückt der Schritt sie erst weg.
+    let (r, high) = (f.crest - 0.04, 10.0);
+    let hole = turned(&[
+        (0.0, -1.0),
+        (r + 0.5, -1.0),
+        (r, 0.0),
+        (r, high + 1.0),
+        (0.0, high + 1.0),
+    ]);
+    let block = extrude_at(rect(-12.0, -12.0, 12.0, 12.0), -0.6, high + 0.6);
+    let s = minus(&block, &hole);
+    let cutouts = [cross_hole(1.2, 5.0, 0.4, 0.0, 0.5)];
+    let s = with(&s, &cutouts);
+    let t = insert_at(&s, cylinder_r(&s, r)[0], f, [0.0, high]).unwrap();
+    assert_sound(&t, "Gewinde");
+    // Mit der Wand auf Maß beginnt die Senkung 0,08 mm tiefer.
+    assert_ends(&t, &[(-0.08, 1.0)]);
+}
+
 #[test]
 fn groove_over_a_part_of_the_length() {
     let cutouts = [slot([3.5, -1.0, 4.0], [9.0, 1.0, 9.0], 1.1)];

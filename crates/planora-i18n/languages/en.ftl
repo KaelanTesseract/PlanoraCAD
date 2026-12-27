@@ -3396,6 +3396,7 @@ kernel-thread-protrusion = Material protrudes from the wall in the area of the t
 kernel-thread-smooth = In the area of the thread, the cylindrical wall runs smoothly into a neighboring face, for example at a slot or a rounded edge.
 kernel-thread-edge-too-far = The wall is too far from the thread size to take the rounded edge along. Bring the wall to the nominal size before rounding the edge: the nominal diameter outside, the minor diameter inside.
 kernel-thread-cutout-close = Material stands too close to the wall in the area of the thread. End the thread before it or add the material afterwards.
+kernel-thread-into-bore = The hole opens into a bore or slanted face that is in the way of the thread. Create the thread first, then that bore or cutout.
 kernel-thread-cutout-next = Material protrudes from the wall right at the end of the thread. Leave a small gap, about 0.2 mm.
 kernel-thread-cutout-lost = A small face next to the wall would be lost.
 kernel-thread-cutout-thin = A cutout leaves less than 0.01 mm at the end of the wall. Create the cutout after the thread.

@@ -1022,6 +1022,48 @@ fn tapped_hole_matches_fusion() {
     assert_volume(&d, first(id), 7168.983);
 }
 
+/// Stellring mit Madenschraube: Die Gewindebohrung mündet quer in eine fertige Längsbohrung. Mit „Bohrung“ und mit
+/// „Gewinde“ am fertigen Querloch entsteht derselbe Körper. Der andere Weg, erst das Gewinde, dann die
+/// Längsbohrung, nimmt fast gleich viel weg: Nur der Anfang des Gangs liegt anders.
+#[test]
+fn a_set_screw_hole_opens_into_the_bore() {
+    let corner = v(-15.0, -15.0, -15.0);
+    let size = v(30.0, 30.0, 30.0);
+    let down = |h: &mut HoleFeature| {
+        h.extent = HoleExtent::Distance(15.0);
+        h.tip_angle = None;
+    };
+    let mut d = Document::new();
+    let first_thread = {
+        let q = block(&mut d, corner, size);
+        let id = hole(&mut d, q, 15.0, &[(0.0, 0.0)], tapped(true, None), down);
+        assert_valid(&d, id);
+        cross_hole(&mut d, first(id), 16.0, 0.0, 0.0)
+    };
+    let want = volume(&d, first_thread);
+    let bored = |d: &mut Document| {
+        let q = block(d, corner, size);
+        cross_hole(d, q, 16.0, 0.0, 0.0)
+    };
+
+    let mut d = Document::new();
+    let q = bored(&mut d);
+    let id = hole(&mut d, q, 15.0, &[(0.0, 0.0)], tapped(true, None), down);
+    assert_valid(&d, id);
+    assert_eq!(d.feature(id).unwrap().warning(), None);
+    let by_hole = volume(&d, first(id));
+
+    let mut d = Document::new();
+    let q = bored(&mut d);
+    let drill = cylinder_at(&mut d, 8.4, 20.0, v(0.0, 0.0, 0.0));
+    let q = combine(&mut d, q, drill, BoolOp::Difference);
+    let wall = pick(&d, q, |f| is_radius(f, 4.2));
+    let g = add(&mut d, "Gewinde", kind(step(vec![wall], m10(true), true)));
+    let by_step = volume(&d, g);
+    assert!((by_hole - by_step).abs() < 1e-2, "{by_hole} {by_step}");
+    assert!((by_hole - want).abs() < 0.5, "{by_hole} statt {want}");
+}
+
 /// Sackloch 118°, volle Länge und Teillänge, ohne und mit Senkung: Das Gewinde nimmt genau seine Nut
 /// weg, und zwar auf der Länge der kosmetischen Linie.
 #[test]
