@@ -196,7 +196,8 @@ impl NurbsSurfaceData {
     /// der Blätter). Dieselben Treffer; nur Absagen wegen eines streifenden Blatts, das der Strahl
     /// nachweislich verfehlt, entfallen.
     ///
-    /// Nicht für Boolesche Operationen: Gemerkte Normalen zählen nur einmal zur Arbeit.
+    /// `tree` muss zu dieser Fläche gehören (in Debug-Bauten geprüft), sonst wären die Treffer
+    /// falsch. Nicht für Boolesche Operationen: Gemerkte Normalen zählen nur einmal zur Arbeit.
     pub fn ray_hits_in(
         &self,
         tree: &RayTree,
@@ -204,6 +205,7 @@ impl NurbsSurfaceData {
         dir: DVec3,
         reach: f64,
     ) -> Option<Vec<(f64, f64, f64)>> {
+        debug_assert!(tree.belongs_to(self), "Baum einer anderen Fläche");
         self.ray_hits_impl(Some(&tree.roots()), origin, dir, reach, true)
     }
 

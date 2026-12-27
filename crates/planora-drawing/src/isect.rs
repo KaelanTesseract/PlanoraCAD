@@ -380,7 +380,12 @@ fn cross_in(ctx: &Ctx, a: &Ev, b: &Ev) -> Result<Vec<Cross>, DrawError> {
 /// Gewindes längs seiner Achse gesehen)? Mitten- und Radiusabstand samt der Abweichungen beider
 /// Bilder vom Kreis bleiben zusammen unter [`ARC_TOL`]: Dann liegen sie, wo sie sich überdecken,
 /// überall höchstens so weit auseinander, und Kreuzungen dazwischen sind Rauschen der
-/// angenäherten Kurven. Ihre Enden teilen den anderen Strich über die Fußpunkte.
+/// angenäherten Kurven.
+///
+/// Ihre Enden teilen den anderen Strich über die Fußpunkte nur bis zum Gleichheitsabstand
+/// ([`Ctx::near`], meist etwa 1,6e-8 mm); `ARC_TOL` reicht bis 2e-5 mm. Liegen die Bilder dazwischen,
+/// entsteht keine Teilstelle. Einen Wechsel der Sichtbarkeit dort sucht die Sichtprüfung selbst; bliebe
+/// er unentdeckt, läge der Fehler höchstens `ARC_TOL` neben der anderen Linie.
 fn same_arc(a: &Ev, b: &Ev) -> bool {
     let arc = |e: &Ev| *e.arc.get_or_init(|| arc_of(e, ARC_TOL));
     let (Some((ca, ra, da)), Some((cb, rb, db))) = (arc(a), arc(b)) else {

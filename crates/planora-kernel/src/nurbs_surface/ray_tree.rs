@@ -216,6 +216,9 @@ type Current = Rc<RefCell<Rc<Roots>>>;
 /// voll, beginnen alle Bäume neu: Aufeinanderfolgende Strahlen laufen meist durch dieselben
 /// Flicken, die alten braucht kaum noch einer. Frei wird er mit dem letzten Besitzer
 /// (`RayStore` und seine [`RayTree`]s).
+///
+/// Nicht mitgezählt sind die Bézier-Flicken, mit denen jeder Baum beginnt: Ihre Menge ist je Fläche
+/// fest und klein, und ein Neubeginn gäbe sie nicht frei.
 pub struct RayStore {
     total: Rc<Total>,
     trees: Rc<RefCell<Vec<Current>>>,
@@ -251,6 +254,7 @@ impl RayStore {
             total: self.total.clone(),
             trees: self.trees.clone(),
             max_nodes: self.max_nodes,
+            bounds: s.control_bounds(),
         })
     }
 
@@ -266,9 +270,24 @@ pub struct RayTree {
     total: Rc<Total>,
     trees: Rc<RefCell<Vec<Current>>>,
     max_nodes: usize,
+    /// Hüllquader der Kontrollpunkte der Fläche (Kennzeichen für [`RayTree::belongs_to`]).
+    bounds: (DVec3, DVec3),
 }
 
 impl RayTree {
+    /// Gehört der Baum zur Fläche `s`? Nur ein Merkmal (Hüllquader und Eckpunkte), gegen Verwechslung
+    /// in Debug-Bauten.
+    pub(super) fn belongs_to(&self, s: &NurbsSurfaceData) -> bool {
+        let ((u0, u1), (v0, v1)) = s.surface().domain();
+        let current = self.current.borrow();
+        let (Some(a), Some(b)) = (current.nodes.first(), current.nodes.last()) else {
+            return false;
+        };
+        self.bounds == s.control_bounds()
+            && (a.patch.u.0, a.patch.v.0) == (u0, v0)
+            && (b.patch.u.1, b.patch.v.1) == (u1, v1)
+    }
+
     /// Der Stand für einen Strahl. Ist der Speicher aller Flächen voll, beginnen alle Bäume neu;
     /// ist nur dieser voll, nur er.
     pub fn roots(&self) -> Rc<Roots> {
@@ -355,6 +374,14 @@ mod tests {
             let small = RayStore::with_node_limit(limit, nodes);
             assert_eq!(first, cast(&s, &small.tree(&s).unwrap()));
         }
+    }
+
+    #[test]
+    fn a_tree_knows_its_surface() {
+        let (s, other) = (hump(2.0), hump(2.5));
+        let tree = RayStore::new(usize::MAX).tree(&s).unwrap();
+        assert!(tree.belongs_to(&s));
+        assert!(!tree.belongs_to(&other));
     }
 
     #[test]

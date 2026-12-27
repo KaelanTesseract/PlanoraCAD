@@ -444,8 +444,7 @@ impl Scene {
                 }
                 let p = origin + d * s;
                 let uv = uv.unwrap_or_else(|| f.region.geom.surface.project(p));
-                let kl = self.classify(f, p, uv);
-                if let Some(class) = kl {
+                if let Some(class) = self.classify(f, p, uv) {
                     out.push(Hit {
                         s,
                         body: f.body,

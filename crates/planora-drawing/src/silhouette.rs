@@ -1824,6 +1824,88 @@ mod tests {
         }
     }
 
+    /// Drehfläche einer Meridiankurve um die z-Achse (Naht bei `(r, 0)`).
+    fn revolved(meridian: &NurbsCurve) -> Surface {
+        let s = NurbsSurface::revolve(meridian, DVec3::ZERO, DVec3::Z, 0.0, TAU).unwrap();
+        Surface::Nurbs(std::sync::Arc::new(
+            NurbsSurfaceData::new(s, true, false).unwrap(),
+        ))
+    }
+
+    /// [`foot_on`] längs eines Wegs auf der Fläche gegen die globale Suche: derselbe Raumpunkt, und
+    /// (außer am Pol, wo `u` beliebig ist) dieselben Parameter bis auf eine Periode in `u`.
+    #[track_caller]
+    fn assert_feet_on_path(surface: &Surface, path: impl Iterator<Item = DVec3>) {
+        let tol = 1e-6;
+        let ((u0, u1), _) = match surface {
+            Surface::Nurbs(d) => d.surface().domain(),
+            _ => unreachable!(),
+        };
+        let last = std::cell::Cell::new((f64::NAN, f64::NAN));
+        let (mut near_seam, mut near_pole) = (0, 0);
+        for p in path {
+            let (u, v) = foot_on(surface, p, &last, tol);
+            assert_eq!(last.get(), (u, v));
+            let (gu, gv) = surface.project(p);
+            let found = surface.point(u, v);
+            assert!(found.distance(p) <= tol, "{p:?}: {found:?}");
+            let axis = p.x.hypot(p.y);
+            near_pole += usize::from(axis < 0.05);
+            if axis < 1e-3 {
+                continue;
+            }
+            let du = (u - gu).abs();
+            let du = du.min((u1 - u0 - du).abs());
+            assert!(
+                du < 1e-6 && (v - gv).abs() < 1e-6,
+                "{p:?}: {u} {v}, {gu} {gv}"
+            );
+            near_seam += usize::from((u - u0).min(u1 - u) < 0.02 * (u1 - u0));
+        }
+        assert!(near_seam + near_pole > 0, "weder Naht noch Pol berührt");
+    }
+
+    #[test]
+    fn feet_along_a_path_cross_the_seam() {
+        let line = NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![DVec3::new(5.0, 0.0, 0.0), DVec3::new(3.0, 0.0, 10.0)],
+            vec![1.0; 2],
+        );
+        let cone = revolved(&line.unwrap());
+        // Zweimal um die Achse, in beiden Richtungen, mit einem Punkt genau auf der Naht.
+        for sense in [1.0, -1.0] {
+            let path = (-40..=120).map(|i| {
+                let (a, z) = (sense * TAU * i as f64 / 80.0, 1.0 + 0.05 * (i + 40) as f64);
+                DVec3::new(a.cos(), a.sin(), 0.0) * (5.0 - 0.2 * z) + DVec3::Z * z
+            });
+            assert_feet_on_path(&cone, path);
+        }
+    }
+
+    #[test]
+    fn feet_along_a_path_cross_the_pole() {
+        let half = NurbsCurve::elliptic_arc(
+            DVec3::ZERO,
+            DVec3::new(0.0, 0.0, 2.0),
+            DVec3::new(2.0, 0.0, 0.0),
+            0.0,
+            std::f64::consts::PI,
+        );
+        let ball = revolved(&half.unwrap());
+        // Großkreise über beide Pole: genau hindurch, dicht daneben, und längs der Naht.
+        for (turn, off) in [(0.7, 0.0), (0.7, 1e-4), (2.5, 1e-2), (0.0, 0.0)] {
+            let side = DVec3::new(f64::cos(turn), f64::sin(turn), 0.0);
+            let path = (0..=200).map(|i| {
+                let a = TAU * i as f64 / 200.0;
+                let q = side * a.sin() + DVec3::Z * a.cos() + side.cross(DVec3::Z) * off;
+                q.normalize() * 2.0
+            });
+            assert_feet_on_path(&ball, path);
+        }
+    }
+
     #[test]
     fn a_huge_number_of_tiny_boundary_pieces_is_too_complex() {
         // 4000 winzige Randstücke längs des Umrisses ergeben je 17 Stellen (68 000 > 65 536):
