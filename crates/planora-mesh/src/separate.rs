@@ -13,9 +13,10 @@
 //! Das läuft nur, wenn eine Fläche sonst scheitert ([`crate::tessellate_with`]); alle anderen Netze
 //! bleiben, wie sie sind.
 
+use crate::tessellate::line_points;
 use crate::trimmed::uv_map;
 use planora_kernel::boolean::points_to_uv_indexed;
-use planora_kernel::{Edge, Face, Id, Loop, Solid, Surface};
+use planora_kernel::{Edge, Face, Id, Solid, Surface};
 use planora_math::{DVec2, DVec3};
 
 /// Höchstzahl der Runden. Je Runde halbiert sich ein beteiligter Abschnitt, seine Pfeilhöhe fällt auf
@@ -80,42 +81,67 @@ impl<'a> Separator<'a> {
     }
 
     /// Teilt in `polylines` die Abschnitte, an denen sich die Kantenzüge der Flächen `faces` schneiden
-    /// oder berühren. `false`, wenn nichts zu teilen war oder das nicht hilft (die Kurven berühren sich
-    /// wirklich, oder die Grenzen reichen nicht); dann lohnt kein weiterer Anlauf.
+    /// oder berühren. Eine Fläche, bei der das nicht hilft (ihre Kurven berühren sich wirklich, oder die
+    /// Runden reichen nicht), bleibt, wie sie war. `false`, wenn nichts geteilt wurde oder es zu viele
+    /// Punkte würden; dann lohnt kein weiterer Anlauf.
     pub(crate) fn separate(
         &mut self,
         faces: impl Iterator<Item = Id<Face>>,
         polylines: &mut [Vec<DVec3>],
     ) -> bool {
-        let before = self.added;
+        let mut any = false;
         for face in faces {
-            let mut rounds = 0;
-            loop {
-                let (split, stuck) = self.pieces_to_split(&self.solid.faces[face], polylines);
-                if stuck && rounds > 0 {
-                    return false;
-                }
-                if split.is_empty() {
-                    break;
-                }
-                if rounds == 0 && has_tangent_pinch(self.solid, &self.solid.faces[face]) {
-                    return false;
-                }
-                rounds += 1;
-                self.added += split.len();
-                if rounds > MAX_ROUNDS || self.added > MAX_NEW_POINTS {
-                    return false;
-                }
-                // Von hinten einfügen, damit die Nummern der vorderen Abschnitte stimmen.
-                for &piece in split.iter().rev() {
-                    let (t, point) = self.middle(polylines, piece);
-                    let (edge, i) = piece;
-                    self.params_of(polylines, edge).insert(i + 1, t);
-                    polylines[edge].insert(i + 1, point);
+            // Je Teilung Kante und Nummer des neuen Punkts, zum Zurücknehmen.
+            let mut log: Vec<Piece> = Vec::new();
+            if self.separate_face(&self.solid.faces[face], polylines, &mut log) {
+                any |= !log.is_empty();
+            } else {
+                for &(edge, i) in log.iter().rev() {
+                    self.params_of(polylines, edge).remove(i);
+                    polylines[edge].remove(i);
                 }
             }
+            // Zurückgenommene Punkte zählen mit: Die Grenze gilt dem Aufwand.
+            if self.added > MAX_NEW_POINTS {
+                return false;
+            }
         }
-        self.added > before
+        any
+    }
+
+    /// Teilt für eine Fläche, bis sich nichts mehr schneidet; `false`, wenn das nicht gelingt.
+    fn separate_face(
+        &mut self,
+        face: &Face,
+        polylines: &mut [Vec<DVec3>],
+        log: &mut Vec<Piece>,
+    ) -> bool {
+        let mut rounds = 0;
+        loop {
+            let (split, stuck) = self.pieces_to_split(face, polylines);
+            if stuck && rounds > 0 {
+                return false;
+            }
+            if split.is_empty() {
+                return true;
+            }
+            if rounds == 0 && has_tangent_pinch(self.solid, face) {
+                return false;
+            }
+            rounds += 1;
+            self.added += split.len();
+            if rounds > MAX_ROUNDS || self.added > MAX_NEW_POINTS {
+                return false;
+            }
+            // Von hinten einfügen, damit die Nummern der vorderen Abschnitte stimmen.
+            for &piece in split.iter().rev() {
+                let (t, point) = self.middle(polylines, piece);
+                let (edge, i) = piece;
+                self.params_of(polylines, edge).insert(i + 1, t);
+                polylines[edge].insert(i + 1, point);
+                log.push((edge, i + 1));
+            }
+        }
     }
 
     /// Je Schnitt der gröbere der beiden Abschnitte, bei ähnlicher Pfeilhöhe beide; aufsteigend.
@@ -195,28 +221,24 @@ fn has_tangent_pinch(solid: &Solid, face: &Face) -> bool {
     })
 }
 
-/// Die Strecken aller Ringe einer Fläche, so wie sie trianguliert werden.
+/// Die Strecken aller Ringe einer Fläche, so wie sie trianguliert werden: nur ebene Flächen ohne ihre
+/// Schlitze. Auf gekrümmten gehört eine Naht bis zu einem Pol dazu.
 fn sides(solid: &Solid, face: &Face, polylines: &[Vec<DVec3>]) -> Vec<Side> {
+    let flat = matches!(face.surface, Surface::Plane { .. });
     let mut out = Vec::new();
     let loops = std::iter::once(&face.outer)
         .chain(face.inner.iter().filter(|l| !solid.is_vertex_loop(l)))
-        .map(Loop::without_slits);
+        .map(|l| if flat { l.without_slits() } else { l.clone() });
     for lp in loops {
         let mut points = Vec::new();
         let mut nodes = Vec::new();
         let mut pieces = Vec::new();
         for he in &lp.half_edges {
             let edge = he.edge.index();
-            let line = &polylines[edge];
-            let n = line.len().saturating_sub(1);
-            for k in 0..n {
-                let (point, piece) = if he.forward {
-                    (k, k)
-                } else {
-                    (n - k, n - 1 - k)
-                };
-                points.push(line[point]);
-                pieces.push((edge, piece));
+            let n = polylines[edge].len().saturating_sub(1);
+            for point in line_points(he, polylines) {
+                points.push(polylines[edge][point]);
+                pieces.push((edge, if he.forward { point } else { point - 1 }));
                 nodes.push(if point == 0 {
                     Node::Vertex(solid.edges[he.edge].start.index())
                 } else if point == n {
@@ -246,7 +268,7 @@ fn sides(solid: &Solid, face: &Face, polylines: &[Vec<DVec3>]) -> Vec<Side> {
             }
         }));
     }
-    if !matches!(face.surface, Surface::Plane { .. }) {
+    if !flat {
         let outline: Vec<DVec2> = out.iter().map(|s| s.a).collect();
         let scale = uv_map(&face.surface, &[outline]).mean();
         for s in &mut out {
@@ -334,4 +356,102 @@ fn touch(s: &Side, o: &Side, slack: f64) -> bool {
         || near(s.b, o)
         || near(o.a, s)
         || near(o.b, s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Discretizer;
+    use planora_kernel::{AnalyticKernel, BoolOp, Kernel, Profile, ProfileLoop, Segment};
+    use planora_math::Frame;
+
+    fn extruded(outer: ProfileLoop, z0: f64, height: f64) -> Solid {
+        let profile = Profile {
+            outer,
+            holes: Vec::new(),
+        };
+        let frame = Frame {
+            origin: DVec3::Z * z0,
+            ..Frame::WORLD
+        };
+        AnalyticKernel::default()
+            .extrude(&profile, &frame, height)
+            .unwrap()
+    }
+
+    /// Schmale Sichel weit neben dem Zylinder. Der innere Bogen beginnt mit einem kurzen Stück und
+    /// ist dort feiner geteilt; bei grober Sehne schneidet ihn deshalb der äußere.
+    fn crescent() -> Solid {
+        let (half, inner_half) = (1.4_f64, 1.38_f64);
+        let r = 10.0 * half.sin() / inner_half.sin();
+        let x = 100.0;
+        let inner = DVec2::new(x + 10.0 * half.cos() - r * inner_half.cos(), 0.0);
+        let outline = ProfileLoop {
+            start: DVec2::new(x + 10.0 * half.cos(), -10.0 * half.sin()),
+            segments: vec![
+                Segment::Arc {
+                    center: DVec2::new(x, 0.0),
+                    sweep: 2.0 * half,
+                },
+                Segment::Arc {
+                    center: inner,
+                    sweep: -0.4,
+                },
+                Segment::Arc {
+                    center: inner,
+                    sweep: 0.4 - 2.0 * inner_half,
+                },
+            ],
+        };
+        extruded(outline, 0.0, 2.0)
+    }
+
+    /// Eine Fläche, deren Ringe sich wirklich berühren (eine Bohrung am Mantel), bleibt, wie sie ist, und
+    /// hindert die Reparatur der anderen nicht, gleich in welcher Reihenfolge.
+    #[test]
+    fn a_touching_face_does_not_stop_the_others() {
+        let k = AnalyticKernel::default();
+        let blank = k.make_cylinder(30.0, 2.0).unwrap();
+        let bore = extruded(
+            ProfileLoop::circle(DVec2::from_angle(0.7) * 25.0, 5.0),
+            -1.0,
+            4.0,
+        );
+        for (a, b) in [(&blank, &crescent()), (&crescent(), &blank)] {
+            let both = k.boolean(a, b, BoolOp::Union).unwrap();
+            let s = k.boolean(&both, &bore, BoolOp::Difference).unwrap();
+            let disc = Discretizer::new(&s, 0.5);
+            let before: Vec<Vec<DVec3>> = (0..s.edges.len())
+                .map(|i| disc.edge_polyline(&s, Id::from_index(i)))
+                .collect();
+            let mut lines = before.clone();
+            assert!(Separator::new(&s).separate(s.faces.iter().map(|(id, _)| id), &mut lines));
+            for (_, face) in s.faces.iter() {
+                let touching = has_tangent_pinch(&s, face);
+                let left = !conflicts(&sides(&s, face, &lines)).is_empty();
+                assert_eq!(left, touching);
+                let own = |lines: &[Vec<DVec3>]| sides(&s, face, lines).len();
+                assert!(!touching || own(&lines) == own(&before));
+            }
+        }
+    }
+
+    /// Der Kegelmantel bis zur Spitze hat eine Naht, die im Ring hin und zurück läuft. Ohne sie schlösse
+    /// sich der Umriss quer über den Mantel und schnitte sich überall selbst.
+    #[test]
+    fn a_cone_up_to_its_tip_has_no_conflicts() {
+        let k = AnalyticKernel::default();
+        let cone = k.make_cone(30.0, 20.0).unwrap();
+        let s = k.boolean(&cone, &crescent(), BoolOp::Union).unwrap();
+        let disc = Discretizer::new(&s, 0.5);
+        let mut lines: Vec<Vec<DVec3>> = (0..s.edges.len())
+            .map(|i| disc.edge_polyline(&s, Id::from_index(i)))
+            .collect();
+        for (_, face) in s.faces.iter() {
+            if matches!(face.surface, Surface::Cone { .. }) {
+                assert_eq!(conflicts(&sides(&s, face, &lines)).len(), 0);
+            }
+        }
+        assert!(Separator::new(&s).separate(s.faces.iter().map(|(id, _)| id), &mut lines));
+    }
 }

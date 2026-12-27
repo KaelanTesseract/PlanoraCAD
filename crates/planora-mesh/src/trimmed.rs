@@ -6,6 +6,7 @@ use crate::tessellate::{MeshError, ensure_room, index_u32};
 use planora_kernel::boolean::{
     FaceGeom, loop_points, oriented_area, points_to_uv, points_to_uv_indexed, winding,
 };
+use planora_kernel::thread_form::is_thread_flank;
 use planora_kernel::{Id, NURBS_EDGE_TOL, NurbsSurfaceData, Surface, UvRect};
 use planora_math::nurbs::NurbsSurface;
 use planora_math::{DVec2, DVec3, TAU};
@@ -132,6 +133,8 @@ impl Axis {
 pub(crate) struct UvMap {
     u: Axis,
     v: Axis,
+    /// Gestrecktes `y` je Einheit von gestrecktem `x`; nur bei Gewindeflanken nicht null.
+    shear: f64,
 }
 
 impl UvMap {
@@ -139,10 +142,26 @@ impl UvMap {
         UvMap {
             u: Axis::Linear(scale.x),
             v: Axis::Linear(scale.y),
+            shear: 0.0,
         }
     }
 
     fn apply(&self, p: DVec2) -> DVec2 {
+        let q = self.stretch(p);
+        if self.shear == 0.0 {
+            return q;
+        }
+        DVec2::new(q.x, q.y + self.shear * q.x)
+    }
+
+    fn invert(&self, q: DVec2) -> DVec2 {
+        if self.shear == 0.0 {
+            return self.unstretch(q);
+        }
+        self.unstretch(DVec2::new(q.x, q.y - self.shear * q.x))
+    }
+
+    fn stretch(&self, p: DVec2) -> DVec2 {
         match (&self.u, &self.v) {
             // genau wie früher `p * scale`
             (Axis::Linear(a), Axis::Linear(b)) => p * DVec2::new(*a, *b),
@@ -150,7 +169,7 @@ impl UvMap {
         }
     }
 
-    fn invert(&self, q: DVec2) -> DVec2 {
+    fn unstretch(&self, q: DVec2) -> DVec2 {
         match (&self.u, &self.v) {
             (Axis::Linear(a), Axis::Linear(b)) => q / DVec2::new(*a, *b),
             _ => DVec2::new(self.u.inverse(q.x), self.v.inverse(q.y)),
@@ -245,7 +264,37 @@ pub(crate) fn uv_map(surface: &Surface, polys: &[Vec<DVec2>]) -> UvMap {
     UvMap {
         u: u.unwrap_or(lin.u),
         v: v.unwrap_or(lin.v),
+        shear: 0.0,
     }
+}
+
+/// Abbildung einer Gewindeflanke, längentreu im Mittel: `x` quer über die Flanke, `y` längs der
+/// Schraubenlinie. Die Parameterlinien der Flanke (Umriss quer zur Achse und Schraubenlinie) laufen fast
+/// gleich; ohne Scherung wären die Dreiecke auf der schmalen Flanke lange, schräge Nadeln.
+/// `None` bei entarteten Ableitungen.
+fn flank_map(s: &NurbsSurface, patch: &UvRect) -> Option<UvMap> {
+    let n = SCALE_SAMPLES;
+    let (mut a, mut b, mut c) = (0.0, 0.0, 0.0);
+    for i in 0..n {
+        for j in 0..n {
+            let u = patch.u0 + (patch.u1 - patch.u0) * i as f64 / (n - 1) as f64;
+            let v = patch.v0 + (patch.v1 - patch.v0) * j as f64 / (n - 1) as f64;
+            let d = s.derivs(u, v, 1);
+            let (su, sv) = (d[1][0], d[0][1]);
+            a += su.dot(su);
+            b += su.dot(sv);
+            c += sv.dot(sv);
+        }
+    }
+    let count = (n * n) as f64;
+    let along = (c / count).sqrt();
+    let across = ((a - b * b / c) / count).sqrt();
+    let shear = b / count / (along * across);
+    (along > 0.0 && across > 0.0 && shear.is_finite()).then_some(UvMap {
+        u: Axis::Linear(across),
+        v: Axis::Linear(along),
+        shear,
+    })
 }
 
 /// Zahl der Stützstellen je Richtung für die mittleren Ableitungslängen einer Freiformfläche.
@@ -344,12 +393,14 @@ const MAX_EDGE_SPLIT: f64 = 16.0;
 /// der Fläche abweicht, auch unter `tol`. Sonst kann ein solches Dreieck über einem kurzen
 /// Bogenstück einer ebenen Schnittkante genau in der Ebene der Nachbarfläche liegen, die dasselbe
 /// Stück zwischen Bogen und Sehne mit denselben Randpunkten abdeckt: vier Dreiecke an einer Kante
-/// („Flosse“), das Netz wäre nicht geschlossen.
+/// („Flosse“), das Netz wäre nicht geschlossen. Auf einer Gewindeflanke (`is_flank`) entfällt er, wo er
+/// eine Falte schlüge ([`folds_over`]).
 fn refine_to_chord_tolerance(
     b: &mut Builder,
     surface: &Surface,
     tol: f64,
     n_boundary: usize,
+    is_flank: bool,
 ) -> Result<bool, ()> {
     use std::collections::HashMap;
     let fin_tol = fin_tolerance(&b.pts3[..n_boundary.min(b.pts3.len())]);
@@ -433,6 +484,7 @@ fn refine_to_chord_tolerance(
                 inserts.push(c);
             } else if idx.iter().all(|i| *i < n_boundary)
                 && deviation(surface, c, avg, fin_tol) > fin_tol
+                && !(is_flank && folds_over(b, surface, idx, c))
             {
                 fin_inserts.push(c);
             }
@@ -514,6 +566,17 @@ fn insert_fin_centroids(
         b.add_interior(q, surface.point(q.x, q.y))?;
     }
     Ok(true)
+}
+
+/// Stünde eines der drei Dreiecke, in die der Flächenpunkt an `c` das Dreieck `idx` teilt, verkehrt
+/// herum, obwohl `idx` selbst richtig steht? So ist es in den spitzen Enden einer Gewindeflanke: Dort
+/// liegt der Flächenpunkt schon außerhalb der groben Randsehne.
+fn folds_over(b: &Builder, surface: &Surface, idx: [usize; 3], c: DVec2) -> bool {
+    let normal = surface.normal(c.x, c.y);
+    let turned = |p: DVec3, q: DVec3, r: DVec3| (q - p).cross(r - p).dot(normal) <= 0.0;
+    let [p, q, r] = idx.map(|i| b.pts3[i]);
+    let m = surface.point(c.x, c.y);
+    !turned(p, q, r) && (turned(p, q, m) || turned(q, r, m) || turned(r, p, m))
 }
 
 /// Anteil der Flächengröße (Diagonale der Randpunkte), ab dem ein Dreieck nur aus Randpunkten
@@ -1097,7 +1160,14 @@ pub fn tessellate_trimmed(
         join_slits(ring, scale);
     }
     let polys = polygons(&indexed);
-    let map = uv_map(&g.surface, &polys);
+    let flank = match &g.surface {
+        Surface::Nurbs(d) if is_thread_flank(&g.surface, g.tag.as_ref()) => {
+            flank_map(d.surface(), &nurbs_patch(d, &polys))
+        }
+        _ => None,
+    };
+    let is_flank = flank.is_some();
+    let map = flank.unwrap_or_else(|| uv_map(&g.surface, &polys));
     let scale = map.mean();
     let mut b = Builder {
         cdt: Cdt::new(),
@@ -1129,7 +1199,11 @@ pub fn tessellate_trimmed(
     // so überspannt kein Dreieck mehr als etwa einen Winkelschritt und die Sehnentoleranz hält.
     // Freiformflächen: Teilung aus `nurbs_grid` (Bézier-Abschnitte, Knickwinkel, Sehnenprüfung)
     // über dem Parameterrechteck der Randpolygone.
+    // Gewindeflanken brauchen kein Raster: Der Rand ist nie weiter als die Flankenhöhe entfernt, und was
+    // fehlt, setzt `refine_to_chord_tolerance`. Rasterpunkte nahe am Rand lägen bei grober Sehne außerhalb
+    // der Randsehnen und schlügen Falten.
     let grid = match &g.surface {
+        _ if is_flank => Vec::new(),
         Surface::Nurbs(d) => {
             let patch = nurbs_patch(d, &polys);
             let cells = |(nu, nv): (usize, usize)| {
@@ -1192,9 +1266,14 @@ pub fn tessellate_trimmed(
     }
 
     if matches!(g.surface, Surface::Nurbs(_)) {
-        let exact =
-            refine_to_chord_tolerance(&mut b, &g.surface, disc.chord_tolerance(), n_boundary)
-                .map_err(|_| fail())?;
+        let exact = refine_to_chord_tolerance(
+            &mut b,
+            &g.surface,
+            disc.chord_tolerance(),
+            n_boundary,
+            is_flank,
+        )
+        .map_err(|_| fail())?;
         if !exact {
             mesh.inexact_faces.push(Id::from_index(face_index));
         }
@@ -1354,7 +1433,7 @@ mod tests {
             b.cdt.add_constraint(hs[i], hs[(i + 1) % hs.len()]);
         }
         assert!(
-            refine_to_chord_tolerance(&mut b, &s, tol, ring.len()).unwrap(),
+            refine_to_chord_tolerance(&mut b, &s, tol, ring.len(), false).unwrap(),
             "Toleranz erreicht"
         );
         assert!(b.pts3.len() > ring.len(), "Verfeinerung fügt Punkte ein");

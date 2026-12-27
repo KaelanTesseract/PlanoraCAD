@@ -10,18 +10,19 @@ use planora_mesh::{
     mass_properties, tessellate, tessellate_face,
 };
 
-const M3: [f64; 4] = [1.4635, 1.1775, 1.30875, 0.5];
-const M5: [f64; 4] = [2.4505, 1.9945, 2.20425, 0.8];
-const M10: [f64; 4] = [4.925, 4.0705, 4.464, 1.5];
-const M64: [f64; 4] = [31.81, 28.3, 29.9, 6.0];
-const M3_INNER: [f64; 4] = [1.2645, 1.543, 1.3625, 0.5];
-const M10_INNER: [f64; 4] = [4.263, 5.099, 4.558, 1.5];
+pub(crate) const M3: [f64; 4] = [1.4635, 1.1775, 1.30875, 0.5];
+pub(crate) const M5: [f64; 4] = [2.4505, 1.9945, 2.20425, 0.8];
+pub(crate) const M10: [f64; 4] = [4.925, 4.0705, 4.464, 1.5];
+pub(crate) const M64: [f64; 4] = [31.81, 28.3, 29.9, 6.0];
+pub(crate) const M3_INNER: [f64; 4] = [1.2645, 1.543, 1.3625, 0.5];
+pub(crate) const M10_INNER: [f64; 4] = [4.263, 5.099, 4.558, 1.5];
+pub(crate) const M64_INNER: [f64; 4] = [28.6, 32.2, 30.1, 6.0];
 
 fn kernel() -> AnalyticKernel {
     AnalyticKernel::default()
 }
 
-fn mesh(s: &Solid, chord: f64) -> Result<Mesh, MeshError> {
+pub(crate) fn mesh(s: &Solid, chord: f64) -> Result<Mesh, MeshError> {
     let options = TessellationOptions {
         chord_tolerance: chord,
     };
@@ -86,7 +87,7 @@ fn threaded(s: &Solid, form: ThreadForm, start: f64, end: f64) -> Solid {
 }
 
 /// Bolzen mit Fasen an beiden Enden, das Gewinde reicht über die ganze Wand.
-fn chamfered_bolt(size: [f64; 4], turns: f64, right_handed: bool) -> Solid {
+pub(crate) fn chamfered_bolt(size: [f64; 4], turns: f64, right_handed: bool) -> Solid {
     let [r, _, _, p] = size;
     let (c, h) = (0.6 * p, turns * p);
     let blank = turned(&[
@@ -101,14 +102,14 @@ fn chamfered_bolt(size: [f64; 4], turns: f64, right_handed: bool) -> Solid {
 }
 
 /// Glatter Bolzen, das Gewinde endet mitten auf der Wand.
-fn partly_threaded_bolt(size: [f64; 4], right_handed: bool) -> Solid {
+pub(crate) fn partly_threaded_bolt(size: [f64; 4], right_handed: bool) -> Solid {
     let [r, _, _, p] = size;
     let blank = kernel().make_cylinder(r, 4.37 * p).unwrap();
     threaded(&blank, form(size, right_handed), 0.0, 3.07 * p)
 }
 
 /// Platte mit gesenktem Gewindeloch, das Gewinde endet mitten im Loch.
-fn nut(size: [f64; 4], right_handed: bool) -> Solid {
+pub(crate) fn nut(size: [f64; 4], right_handed: bool) -> Solid {
     let [r, root, _, p] = size;
     let (c, h) = (0.6 * p, 4.0 * p);
     let bore = turned(&[
@@ -246,7 +247,7 @@ fn smooth_bolts_m10_and_m64() {
 
 #[test]
 fn nuts_stay_closed() {
-    for (name, size) in [("M3", M3_INNER), ("M10", M10_INNER)] {
+    for (name, size) in [("M3", M3_INNER), ("M10", M10_INNER), ("M64", M64_INNER)] {
         for right in [true, false] {
             let what = format!("Mutter {name}, rechts {right}");
             assert_meshes(&nut(size, right), &[0.1, 0.5], &what);
@@ -255,8 +256,8 @@ fn nuts_stay_closed() {
 }
 
 /// Bolzen mit Querloch und mit Längsnut (wie in der Zufallsprobe), bei der Sehne der Anzeige.
-#[test]
-fn bolts_with_cutouts() {
+/// Bolzen M3 mit Querloch und mit Längsnut, rechts und links.
+pub(crate) fn bolts_with_cutouts() -> Vec<(String, Solid)> {
     let size @ [r, _, _, p] = M3;
     let h = 4.0 * p;
     let blank = kernel().make_cylinder(r, h + 1.2 * p).unwrap();
@@ -270,13 +271,36 @@ fn bolts_with_cutouts() {
         &blank,
         &slot(DVec2::new(1.0, -0.3), DVec2::new(5.0, 0.3), -1.0, 9.0),
     );
+    let mut bolts = Vec::new();
     for right in [true, false] {
         for (name, blank) in [("Querloch", &drilled), ("Nut", &grooved)] {
-            let what = format!("{name}, rechts {right}");
             let bolt = threaded(blank, form(size, right), 0.0, h);
-            assert_meshes(&bolt, &[0.05, 0.1, 0.5], &what);
+            bolts.push((format!("{name}, rechts {right}"), bolt));
         }
     }
+    bolts
+}
+
+#[test]
+fn bolts_with_cutouts_stay_closed() {
+    for (what, bolt) in bolts_with_cutouts() {
+        assert_meshes(&bolt, &[0.05, 0.1, 0.5], &what);
+    }
+}
+
+/// Eine kleine Nase in einem Sackloch: Der Bogen auf ihrer Stirn ist bei jeder üblichen Sehne ein
+/// einziger Abschnitt und liegt auf seiner geraden Gegenseite. Das wird getrennt, auch wenn daneben der
+/// Bohrgrund mit seiner Naht bis zur Spitze läuft.
+#[test]
+fn a_small_nose_above_a_drill_tip() {
+    let c = 4.0;
+    let bore = turned(&[(0.0, -0.6 * c), (c, 0.0), (c, 9.0), (0.0, 9.0)]);
+    let block = slot(DVec2::splat(-8.0), DVec2::splat(8.0), -8.0, 13.0);
+    let nose = slot(DVec2::new(-0.3, 0.9995 * c), DVec2::new(0.3, 5.0), 0.6, 1.3);
+    let s = kernel()
+        .boolean(&minus(&block, &bore), &nose, BoolOp::Union)
+        .unwrap();
+    assert_meshes(&s, &[0.05, 0.1, 0.5], "Nase im Sackloch");
 }
 
 /// Vieleckige Scheibe mit dreieckigem Loch, dessen eine Kante genau auf eine Ecke der Scheibe zeigt:

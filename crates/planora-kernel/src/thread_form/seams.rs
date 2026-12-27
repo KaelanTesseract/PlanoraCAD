@@ -9,7 +9,7 @@ use super::rejoin::same_carrier;
 use crate::blend::topo::base_role;
 use crate::geometry::Surface;
 use crate::ids::Id;
-use crate::topology::{Edge, Face, Solid, edge_uses};
+use crate::topology::{Edge, Face, FaceTag, Solid, edge_uses};
 use planora_math::{DVec3, Tolerance};
 use std::collections::HashSet;
 
@@ -59,13 +59,17 @@ pub fn thread_seams(solid: &Solid) -> HashSet<Id<Edge>> {
 
 /// Eine Gewindeflanke, auch am kopierten Körper oder von einem Werkzeug, das stehen blieb: Dann hat
 /// die Rolle einen Zusatz dahinter ([`base_role`]) oder ein „tool#…/“ davor.
-fn is_flank(f: &Face) -> bool {
+pub fn is_thread_flank(surface: &Surface, tag: Option<&FaceTag>) -> bool {
     let of_flank = |role: &str| {
         let role = base_role(role);
         let own = role.rsplit_once('/').map_or(role, |(_, own)| own);
         FLANK_ROLES.contains(&own)
     };
-    matches!(f.surface, Surface::Nurbs(_)) && f.tag.as_ref().is_some_and(|t| of_flank(&t.role))
+    matches!(surface, Surface::Nurbs(_)) && tag.is_some_and(|t| of_flank(&t.role))
+}
+
+fn is_flank(f: &Face) -> bool {
+    is_thread_flank(&f.surface, f.tag.as_ref())
 }
 
 /// Beginnt das Flankenstück `b` glatt an dem Umriss, an dem `a` endet? Zwei Stücke desselben

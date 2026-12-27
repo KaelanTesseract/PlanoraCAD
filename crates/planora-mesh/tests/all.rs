@@ -80,6 +80,8 @@ mod scale_boolean;
 mod tessellate;
 #[path = "tessellate_golden.rs"]
 mod tessellate_golden;
+#[path = "thread_flanks.rs"]
+mod thread_flanks;
 #[path = "thread_mesh.rs"]
 mod thread_mesh;
 #[path = "thread_seams.rs"]

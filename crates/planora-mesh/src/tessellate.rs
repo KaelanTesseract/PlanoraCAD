@@ -3,7 +3,7 @@ use crate::mesh::{EdgeLine, FaceRange, Mesh, TessellationOptions};
 use crate::separate::Separator;
 use planora_i18n::tr;
 use planora_kernel::thread_form::thread_seams;
-use planora_kernel::{Edge, Face, Id, Loop, Solid, Surface, UvRect};
+use planora_kernel::{Edge, Face, HalfEdge, Id, Loop, Solid, Surface, UvRect};
 use planora_math::{DVec2, DVec3, Frame, TAU};
 use std::collections::HashMap;
 use std::fmt;
@@ -245,17 +245,22 @@ fn mesh_face(
     Ok(())
 }
 
+/// Nummern der Punkte des Kantenzugs von `he` in Laufrichtung, ohne den letzten: Er ist der erste der
+/// nächsten Kante im Ring.
+pub(crate) fn line_points(
+    he: &HalfEdge,
+    polylines: &[Vec<DVec3>],
+) -> impl Iterator<Item = usize> + use<> {
+    let n = polylines[he.edge.index()].len().saturating_sub(1);
+    let forward = he.forward;
+    (0..n).map(move |k| if forward { k } else { n - k })
+}
+
 fn loop_points(lp: &Loop, polylines: &[Vec<DVec3>]) -> Vec<DVec3> {
-    let mut pts = Vec::new();
-    for he in &lp.half_edges {
-        let poly = &polylines[he.edge.index()];
-        if he.forward {
-            pts.extend_from_slice(&poly[..poly.len() - 1]);
-        } else {
-            pts.extend(poly[1..].iter().rev());
-        }
-    }
-    pts
+    lp.half_edges
+        .iter()
+        .flat_map(|he| line_points(he, polylines).map(|i| polylines[he.edge.index()][i]))
+        .collect()
 }
 
 enum PlanarError {
