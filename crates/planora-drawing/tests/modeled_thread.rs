@@ -1,6 +1,10 @@
 //! Zeichnungen modellierter Gewinde (TP 11 Etappe 3): Die Schraubenkanten erscheinen, die Nähte
 //! zwischen den Abschnitten der Gewindeflächen nicht. Der Kernel teilt jede Fläche in zwei je Gang.
 
+#[path = "common/bolt.rs"]
+mod bolt;
+
+use bolt::{M10, bolt, drilled};
 use planora_drawing::centerline::CenterSource;
 use planora_drawing::raycast::{Caster, Ray, Scene};
 use planora_drawing::section::SectionPlane;
@@ -11,46 +15,10 @@ use planora_drawing::{
 };
 use planora_exchange::Progress;
 use planora_kernel::nurbs_surface::ray_tree::live_bytes;
-use planora_kernel::thread_form::{ThreadCut, ThreadForm, insert_thread, thread_seams};
+use planora_kernel::thread_form::{ThreadCut, insert_thread, thread_seams};
 use planora_kernel::*;
-use planora_math::{DMat4, DVec3, PI, Tolerance};
+use planora_math::{DVec3, Tolerance};
 use std::collections::HashSet;
-
-/// M10x1,5 außen (6g).
-const M10: ThreadForm = ThreadForm {
-    crest: 4.925,
-    root: 4.0705,
-    flank: 4.464,
-    pitch: 1.5,
-    half_angle: PI / 6.0,
-    right_handed: true,
-};
-
-/// Bolzen mit `turns` Gängen auf voller Länge.
-fn bolt(turns: u32) -> Solid {
-    let length = f64::from(turns) * M10.pitch;
-    let mut s = AnalyticKernel::default()
-        .make_cylinder(M10.crest, length)
-        .unwrap();
-    s.assign_origin(1);
-    let round = |f: &Face| matches!(f.surface, Surface::Cylinder { .. });
-    let wall = s.faces.iter().find(|(_, f)| round(f)).unwrap().0;
-    let cut = ThreadCut {
-        form: M10,
-        start: 0.0,
-        end: length,
-    };
-    insert_thread(&s, wall, &cut, &Tolerance::default(), None).unwrap()
-}
-
-/// Der Bolzen mit einem Querloch Ø 2 entlang x in der Höhe `z`.
-fn drilled(s: &Solid, z: f64) -> Solid {
-    let k = AnalyticKernel::default();
-    let across =
-        DMat4::from_translation(DVec3::new(-10.0, 0.0, z)) * DMat4::from_rotation_y(PI / 2.0);
-    let tool = k.make_cylinder(1.0, 20.0).unwrap().transformed(&across);
-    k.boolean(s, &tool.unwrap(), BoolOp::Difference).unwrap()
-}
 
 fn body(solid: &Solid) -> DrawBody<'_> {
     DrawBody {
@@ -333,17 +301,18 @@ fn a_view_frees_its_memory_also_when_cancelled() {
 const STORE_LIMIT: usize = (256 << 20) + (64 << 10);
 
 /// Messtest: 20 Gänge M10 von vorn, oben und räumlich. Grenzwert je Ansicht: das Doppelte der
-/// ersten Messung nach dem Beschleunigen (6,3 s, 5,6 s und 7,2 s neben einem anderen Lauf; davor
-/// 31 s, 779 s und 262 s).
+/// besten von drei Messungen ohne anderen Lauf, höchstens 10 s. Gemessen 4,6 bis 5,5 s, 4,3 bis
+/// 5,1 s und 5,3 bis 6,5 s (räumlich also das 1,9-Fache); vor dem Beschleunigen 31 s, 779 s und
+/// 262 s.
 #[test]
 #[ignore = "Messtest: --release -- --ignored"]
 fn twenty_turns_are_drawn_in_seconds() {
     let s = bolt(20);
     let mut slow = Vec::new();
     for (kind, limit) in [
-        (ViewKind::Front, 12.6),
-        (ViewKind::Top, 11.2),
-        (ViewKind::Isometric, 14.4),
+        (ViewKind::Front, 9.3),
+        (ViewKind::Top, 8.5),
+        (ViewKind::Isometric, 10.0),
     ] {
         let start = std::time::Instant::now();
         compute_view(&[body(&s)], kind, &Progress::new()).unwrap();
