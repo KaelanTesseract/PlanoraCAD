@@ -6,16 +6,21 @@
 
 use crate::boolean::sew::{merge_collinear_at, without_unused};
 use crate::face_merge::merge_cocircular_at;
-use crate::geometry::{Surface, UvRect};
+use crate::geometry::{Curve, Surface, UvRect};
 use crate::ids::Id;
 use crate::topology::{
     Edge, EdgeUse, Face, HalfEdge, Loop, Solid, UnionFind, Vertex, connected_shells, edge_uses,
 };
-use planora_math::{Frame, Tolerance};
+use planora_math::{DVec3, Frame, PI, TAU, Tolerance};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Schritte je Kante beim Flächeninhalt einer Schleife im Parameterraum.
 const AREA_STEPS: u32 = 16;
+
+/// Schritte je Kante bei der Suche nach Rändern, die eine verlängerte Naht kreuzt.
+const CROSS_STEPS: u32 = 64;
+/// So nah (mm) liegt ein Punkt auf der Achse oder der Naht.
+const NEAR: f64 = 1e-6;
 
 /// Kante auf einem Weg mit der Ecke, von der er kommt.
 type Step = (Id<Edge>, Id<Vertex>);
@@ -58,9 +63,12 @@ pub(super) fn rejoin(
             .map(|(id, _)| id)
             .filter(|id| groups.find(id.index()) == group)
             .collect();
-        let Some(face) = joined(&solid, &members, &shared) else {
+        let Some(Joined { face, seam }) = joined(&solid, &members, &shared) else {
             continue;
         };
+        if let Some((id, edge)) = seam {
+            out.edges[id] = edge;
+        }
         out.faces[members[0]] = face;
         dropped.extend(&members[1..]);
         let edges = shared.iter().map(|(id, _)| &solid.edges[*id]);
@@ -132,22 +140,58 @@ pub(super) fn same_carrier(a: &Face, b: &Face, tol: &Tolerance) -> bool {
                 minor: n,
             },
         ) => near(*r, *s) && near(*m, *n) && same_frame(p, q),
+        (
+            Surface::Sphere {
+                frame: p,
+                radius: r,
+            },
+            Surface::Sphere {
+                frame: q,
+                radius: s,
+            },
+        ) => near(*r, *s) && same_frame(p, q),
         _ => false,
     };
     same_surface && a.same_sense == b.same_sense
 }
 
+/// Zusammengefügte Fläche; dazu die Naht, wenn sie dafür länger wird.
+struct Joined {
+    face: Face,
+    seam: Option<(Id<Edge>, Edge)>,
+}
+
 /// Eine Fläche aus `members` ohne die gemeinsamen Kanten. Läuft sie um den ganzen Träger, bleiben
 /// einige davon als Naht. `None`, wenn keine eindeutige äußere Schleife entsteht.
-fn joined(solid: &Solid, members: &[Id<Face>], shared: &[Seam]) -> Option<Face> {
+fn joined(solid: &Solid, members: &[Id<Face>], shared: &[Seam]) -> Option<Joined> {
     let surface = &solid.faces[members[0]].surface;
-    let loops = loops_without(solid, members, shared)?;
+    let mut loops = loops_without(solid, members, shared)?;
+    let mut seam = None;
+    if let Some(i) = loops.iter().position(is_loose_seam) {
+        // Das Stück ohne Spitze oder Pol hatte keine Naht. Sie läuft bis zum Rand weiter.
+        let loose = loops.swap_remove(i);
+        seam = Some(extend_seam(solid, surface, &loose, &mut loops)?);
+    }
+    if loops.iter().any(is_loose_seam) {
+        return None;
+    }
+    let whole = |face: Face| Joined { face, seam };
+    if matches!(surface, Surface::Sphere { .. })
+        && let Some(outer) = sphere_outer(&loops)
+    {
+        return Some(whole(Face {
+            outer: loops.remove(outer),
+            inner: loops,
+            patch: whole_patch(solid, members),
+            ..solid.faces[members[0]].clone()
+        }));
+    }
     let around: Vec<&Loop> = loops
         .iter()
         .filter(|lp| area(solid, surface, lp).is_none())
         .collect();
     match around[..] {
-        [] => face_of(solid, members, loops),
+        [] => face_of(solid, members, loops).map(whole),
         // Kegel bis zur Spitze: Sein Rand läuft rundum, die Naht zur Spitze gehört dazu.
         [only] => {
             let tip = |id: &&Id<Face>| {
@@ -157,12 +201,12 @@ fn joined(solid: &Solid, members: &[Id<Face>], shared: &[Seam]) -> Option<Face> 
             };
             let tip = *members.iter().find(tip)?;
             let inner = loops.iter().filter(|lp| !std::ptr::eq(*lp, only));
-            Some(Face {
+            Some(whole(Face {
                 inner: inner.cloned().collect(),
                 outer: only.clone(),
                 patch: whole_patch(solid, members),
                 ..solid.faces[tip].clone()
-            })
+            }))
         }
         [a, b] => {
             let seam = path(solid, a, b, shared)?;
@@ -171,10 +215,127 @@ fn joined(solid: &Solid, members: &[Id<Face>], shared: &[Seam]) -> Option<Face> 
                 .filter(|(edge, _)| !seam.contains(edge))
                 .copied()
                 .collect();
-            face_of(solid, members, loops_without(solid, members, &rest)?)
+            face_of(solid, members, loops_without(solid, members, &rest)?).map(whole)
         }
         _ => None,
     }
+}
+
+/// Besteht der Rand nur aus einer Naht, die nirgends an einen anderen Rand stößt?
+fn is_loose_seam(lp: &Loop) -> bool {
+    let twice = |he: &HalfEdge| lp.half_edges.iter().filter(|o| o.edge == he.edge).count() == 2;
+    lp.half_edges.iter().all(twice)
+}
+
+/// Verlängert die lose Naht `loose` der Fläche `surface` auf ihrer Kurve bis zur nächsten Ecke eines
+/// der Ränder `loops` und fügt sie dort ein. Gibt die längere Kante zurück; `None`, wenn das nicht
+/// eindeutig geht.
+fn extend_seam(
+    solid: &Solid,
+    surface: &Surface,
+    loose: &Loop,
+    loops: &mut [Loop],
+) -> Option<(Id<Edge>, Edge)> {
+    let [first, second] = loose.half_edges[..] else {
+        return None;
+    };
+    let edge = &solid.edges[first.edge];
+    let axis = surface.frame();
+    let off_axis = |p: DVec3| axis.to_local(p).truncate().length();
+    // Am anderen Ende liegt die Spitze oder der Pol.
+    let at_end = off_axis(edge.curve.point(edge.t1)) > off_axis(edge.curve.point(edge.t0));
+    let (tip, from) = if at_end {
+        (edge.t0, edge.t1)
+    } else {
+        (edge.t1, edge.t0)
+    };
+    if off_axis(edge.curve.point(tip)) > NEAR {
+        return None;
+    }
+    let sign = if at_end { 1.0 } else { -1.0 };
+    // Wie weit liegt `p` auf der Kurve hinter dem freien Ende?
+    let ahead = |p: DVec3| match &edge.curve {
+        Curve::Circle { frame, .. } => {
+            let q = frame.to_local(p);
+            Some((sign * (q.y.atan2(q.x) - from)).rem_euclid(TAU))
+        }
+        Curve::Line { origin, dir } => {
+            Some(sign * ((p - *origin).dot(*dir) / dir.length_squared() - from))
+        }
+        _ => None,
+    };
+    // Hinter dem anderen Pol liefe sie auf der Rückseite weiter.
+    let limit = match &edge.curve {
+        Curve::Circle { .. } => PI - (edge.t1 - edge.t0).abs() + 1e-9,
+        _ => f64::INFINITY,
+    };
+    let mut found: Option<(f64, usize, usize)> = None;
+    for (l, lp) in loops.iter().enumerate() {
+        for (h, he) in lp.half_edges.iter().enumerate() {
+            let p = solid.vertices[solid.half_edge_start(*he)].point;
+            let far = ahead(p)?;
+            let on_curve = edge.curve.point(from + sign * far).distance(p) <= NEAR;
+            if on_curve && far > 1e-9 && far <= limit && found.is_none_or(|f| far < f.0) {
+                found = Some((far, l, h));
+            }
+        }
+    }
+    let (far, l, h) = found?;
+    // Unterwegs darf sie keinen Rand kreuzen. Sie liegt in der Ebene durch die Achse.
+    let start = axis
+        .to_local(edge.curve.point(from))
+        .truncate()
+        .normalize_or_zero();
+    let crosses = |e: &Edge| {
+        let at = |i: u32| {
+            let t = e.t0 + (e.t1 - e.t0) * f64::from(i) / f64::from(CROSS_STEPS);
+            let p = e.curve.point(t);
+            (p, start.perp_dot(axis.to_local(p).truncate()))
+        };
+        (0..CROSS_STEPS).any(|i| {
+            let ((p, a), (q, b)) = (at(i), at(i + 1));
+            // Beginnt die Kante auf der Ebene, zählt die Ecke oben.
+            if a * b >= 0.0 || a.abs() <= NEAR || b.abs() <= NEAR {
+                return false;
+            }
+            let p = p.lerp(q, a / (a - b));
+            start.dot(axis.to_local(p).truncate()) > 0.0
+                && ahead(p).is_none_or(|x| x > 0.0 && x < far)
+        })
+    };
+    let mut rims = loops.iter().flat_map(|lp| &lp.half_edges);
+    if rims.any(|he| crosses(&solid.edges[he.edge])) {
+        return None;
+    }
+    let corner = solid.half_edge_start(loops[l].half_edges[h]);
+    let mut longer = edge.clone();
+    if at_end {
+        (longer.t1, longer.end) = (from + far, corner);
+    } else {
+        (longer.t0, longer.start) = (from - far, corner);
+    }
+    // Vom Rand zur Spitze und zurück.
+    let (there, back) = if first.forward != at_end {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    loops[l].half_edges.splice(h..h, [there, back]);
+    Some((first.edge, longer))
+}
+
+/// Der äußere Rand eines Kugelstücks: der einzige, oder der mit der Naht zum Pol. Am Pol springt der
+/// Winkel, der Inhalt im Parameterraum taugt dort nicht.
+fn sphere_outer(loops: &[Loop]) -> Option<usize> {
+    let has_seam = |lp: &Loop| {
+        let edges: HashSet<Id<Edge>> = lp.half_edges.iter().map(|he| he.edge).collect();
+        edges.len() < lp.half_edges.len()
+    };
+    if loops.len() == 1 {
+        return Some(0);
+    }
+    let mut seamed = (0..loops.len()).filter(|i| has_seam(&loops[*i]));
+    seamed.next().filter(|_| seamed.next().is_none())
 }
 
 /// Kürzester Weg über die Kanten `shared` von der Schleife `a` zur Schleife `b`.

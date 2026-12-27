@@ -333,6 +333,8 @@ zieht dann nur den Ring zwischen Spitze und Grund vom ganzen Körper ab.
 - **Aufmaß neben vorhandenen Gängen:** Auch dann bringt das Gewinde seine Wand auf Maß. Der Kernel trennt dafür das
   Stück mit der Wand als Rohr ab, versetzt sie dort und fügt beide Stücke wieder zusammen
   (`thread_form/resize.rs`). Grenzen die Gänge direkt an die Wand, ist das ein Fehler mit Grund.
+  Mehrere Wände wandern gemeinsam, auch wenn sich ihre Bohrungen kreuzen. Bliebe nach dem Zusammenfügen eine
+  Fläche geteilt, ist das ebenfalls ein Fehler.
 - **Material vor der Wand:** Fusion schneidet dahinter eine von außen unsichtbare Nut. Ein Gegenstück ließe sich
   dort nicht einschrauben. Bei uns ist das im Bereich des Gewindes ein Fehler mit Grund. Neben dem Gewinde bleibt
   das Material unverändert, ebenso ein Zapfen oder Stift, der die Wand nicht berührt.

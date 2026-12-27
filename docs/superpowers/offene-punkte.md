@@ -5277,8 +5277,9 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 - **Weiteres Gewinde an einem Körper mit Gängen:** Das Gewinde bringt seine Wand auch dann auf Maß, wenn der
   Körper schon Gänge oder andere Freiformflächen hat. Grenzen sie direkt an diese Wand (glatter Rest neben einem
   Gewinde, oder eine Fase, die bis an die Nut des Nachbarn reicht), kommt ein Fehler mit Grund. Dann zuerst das Maß
-  ändern. Vereinzelt scheitert es auch an gerundeten Nutkanten, die ohne Gänge gehen (in der Zufallsprobe
-  1 von 449 Körpern).
+  ändern. Dasselbe gilt, wenn eine Fläche neben der Wand (etwa eine Kugel) beim Zusammenfügen geteilt bliebe.
+  Vereinzelt kann es auch an gerundeten Nutkanten scheitern, die ohne Gänge gehen (erste Zufallsprobe: 1 von
+  449 Körpern, zweite: keiner von 526).
 - **„Fläche versetzen“, „Fläche ersetzen“ und „Flächen verschieben“ an einem Körper mit modellierten Gängen**
   lehnt das Programm ab, auch wenn die Fläche weit weg liegt (Abweichung von Fusion). Grund: Die
   Flächenbefehle bauen den ganzen Körper neu auf und können das mit Freiformflächen nicht. Abhilfe: die Fläche

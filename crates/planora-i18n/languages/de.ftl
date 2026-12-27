@@ -3344,6 +3344,7 @@ kernel-face-op-corner = An einer Ecke treffen zu viele Flächen zusammen.
 kernel-face-op-edit-freeform = Körper mit Freiformflächen lassen sich so noch nicht ändern.
 kernel-face-op-beside-freeform = Neben der Wand liegen Freiformflächen, zum Beispiel Gewindegänge. Ihr Durchmesser lässt sich deshalb nicht mehr ändern. Das Maß vor dem modellierten Gewinde ändern.
 kernel-face-op-out-of-reach = Die Änderung reicht zu weit um die Wand herum, um sie von den Freiformflächen des Körpers zu trennen. Die Wand vor dem modellierten Gewinde auf Maß bringen.
+kernel-face-op-left-split = Beim Zusammensetzen neben der Wand bliebe eine Fläche geteilt. Die Wand vor dem modellierten Gewinde auf Maß bringen.
 kernel-face-op-distance = Der Abstand darf nicht 0 sein.
 kernel-face-op-across-pull = Eine Fläche liegt quer zur Zugrichtung und lässt sich nicht verjüngen.
 kernel-face-op-taper-steep = Zusammen mit der vorhandenen Neigung wird der Winkel zu groß.

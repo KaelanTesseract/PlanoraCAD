@@ -2,8 +2,9 @@
 //! Gänge eines früheren Gewindes.
 //!
 //! [`edit_faces`] nimmt keinen Körper mit solchen Flächen. Ein Rohr um die Achse der Wand trennt
-//! deshalb das Stück mit der Wand und allem ab, was mit ihr wandert. Dieses Stück geht durch
-//! [`edit_faces`], danach werden beide wieder vereinigt.
+//! deshalb das Stück mit der Wand und allem ab, was mit ihr wandert. Mehrere Wände bekommen je ein
+//! Rohr und wandern gemeinsam, denn sie können sich kreuzen. Die Stücke gehen durch [`edit_faces`],
+//! danach werden sie wieder mit dem übrigen Körper vereinigt.
 //!
 //! Das Ergebnis stimmt genau dann mit dem am ganzen Körper überein, wenn die Änderung im Rohr
 //! bleibt. Dann heben sich die Schnittflächen beider Stücke beim Vereinigen vollständig auf. Bleibt
@@ -17,16 +18,17 @@ use super::trimmed::{
     without_split_edges,
 };
 use crate::boolean::{BoolOp, BooleanError, boolean_cancellable, face_probe_point};
+use crate::bounds::{ExactBounds, exact_bounds};
 use crate::face_ops::detail::Details;
 use crate::face_ops::{FaceChange, FaceEdit, FaceOpError, edit_faces};
 use crate::geometry::Surface;
 use crate::ids::Id;
 use crate::lumps::{gather_lumps, split_lumps};
-use crate::topology::{Face, Solid};
+use crate::topology::{Face, Solid, edge_uses};
 use crate::validate::validate_with;
 use planora_i18n::tr;
 use planora_math::{DVec3, Frame, Tolerance};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// So weit (Anteil des Radius) reicht das Rohr über die Wand und ihre Fasen hinaus. Trifft der
@@ -66,23 +68,18 @@ pub fn offset_walls(
     let mut current = solid.clone();
     mark(&mut current, |i, _| Some(provisional(OWN, i)));
     raise_cones(&mut current);
-    let mut todo: HashSet<usize> = faces.iter().map(|f| f.index()).collect();
-    while let Some(first) = todo.iter().min().copied() {
-        let details = Details::find(&current, tol);
-        let Some(shift) = Shift::new(&current, &details, first, &todo, distance, tol) else {
-            // Der vorige Schritt hat die Fläche aufgebraucht.
-            todo.remove(&first);
-            continue;
-        };
-        todo.retain(|i| !shift.chosen.contains(i));
-        current = shift.run(&edit, tol, cancel)?;
-    }
+    let mut current = Shift::new(&current, faces, distance, tol)?.run(&edit, tol, cancel)?;
     for id in current.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
         let i = own_index(&current.faces[id]).ok_or_else(out_of_reach)?;
         current.faces[id].tag = solid.faces[Id::from_index(i)].tag.clone();
     }
     validate_with(&current, tol).map_err(|e| FaceOpError::Unsupported(e.to_string()))?;
     Ok(split_lumps(&current, tol))
+}
+
+/// Flächen, die kein abgetrenntes Stück haben darf.
+fn is_foreign(f: &Face) -> bool {
+    is_freeform(f) || f.surface.is_elliptic()
 }
 
 fn is_freeform(f: &Face) -> bool {
@@ -130,8 +127,8 @@ impl Zone {
         let along = match &face.surface {
             Surface::Plane { frame } => frame.z.dot(axis.z).abs() <= 1e-9,
             Surface::Cylinder { frame, .. } => frame.z.cross(axis.z).length() <= 1e-9,
-            // Gänge: Grund und Spitze laufen bis an ihre Ränder.
-            Surface::Nurbs(_) => true,
+            // Ihnen weicht das Rohr nur aus; träfe es sie doch, lehnte [`edit_faces`] das Stück ab.
+            _ if is_foreign(face) => true,
             s => around(s, axis, tol),
         };
         if !along {
@@ -180,18 +177,11 @@ impl Zone {
         Ok(())
     }
 
-    /// Liegt das Stück ganz im Rohr?
-    fn holds(&self, solid: &Solid, axis: &Frame, tol: &Tolerance) -> bool {
-        solid.edges.iter().all(|(_, e)| {
-            points(e, SAMPLES).into_iter().all(|p| {
-                let local = axis.to_local(p);
-                let r = local.truncate().length();
-                let within = |x: f64, [a, b]: [f64; 2]| {
-                    x >= a - 10.0 * tol.linear && x <= b + 10.0 * tol.linear
-                };
-                within(r, self.r) && within(local.z, self.z)
-            })
-        })
+    /// Liegt der Punkt (im Rahmen der Achse) im Rohr oder auf seiner Wand?
+    fn holds(&self, local: DVec3, tol: &Tolerance) -> bool {
+        let slack = 10.0 * tol.linear;
+        let within = |x: f64, [a, b]: [f64; 2]| x >= a - slack && x <= b + slack;
+        within(local.truncate().length(), self.r) && within(local.z, self.z)
     }
 }
 
@@ -210,36 +200,26 @@ fn around(s: &Surface, axis: &Frame, tol: &Tolerance) -> bool {
 /// Versetzt die genannten Flächen eines Körpers ohne Freiformflächen.
 type Edit<'a> = &'a dyn Fn(&Solid, Vec<Id<Face>>) -> Result<Vec<Solid>, FaceOpError>;
 
-/// Wände, die zusammen wandern: auf derselben Achse aneinander oder über glatte Übergänge
-/// verbunden.
-struct Shift<'a> {
-    solid: &'a Solid,
+/// Rohr um Wände, die auf derselben Achse aneinanderstoßen oder über glatte Übergänge verbunden sind.
+struct Tube {
     axis: Frame,
     radius: f64,
-    /// Nummern der gewählten Flächen darin.
-    chosen: HashSet<usize>,
     /// Alles, was wandert, vorher und nachher.
     moving: Zone,
-    freeform: Vec<Zone>,
+    /// Flächen, denen das Rohr ausweicht.
+    foreign: Vec<Zone>,
 }
 
-impl<'a> Shift<'a> {
+impl Tube {
+    /// Rohr um die Wand `start`; nimmt die Wände aus `todo`, die es umfasst.
     fn new(
-        solid: &'a Solid,
+        solid: &Solid,
         details: &Details,
-        first: usize,
-        todo: &HashSet<usize>,
+        start: Id<Face>,
+        todo: &mut Vec<Id<Face>>,
         distance: f64,
         tol: &Tolerance,
-    ) -> Option<Shift<'a>> {
-        let index = |id: Id<Face>| own_index(&solid.faces[id]);
-        let candidates: Vec<Id<Face>> = solid
-            .faces
-            .iter()
-            .map(|(id, _)| id)
-            .filter(|id| index(*id).is_some_and(|i| todo.contains(&i)))
-            .collect();
-        let start = *candidates.iter().find(|id| index(**id) == Some(first))?;
+    ) -> Option<Tube> {
         let Surface::Cylinder {
             frame: axis,
             radius,
@@ -254,17 +234,15 @@ impl<'a> Shift<'a> {
         let mut walls = vec![start];
         let mut moved = details.moved_with(&walls);
         let mut heights = zone(start).z;
-        loop {
-            let next = candidates.iter().find(|id| {
-                let beside = || {
-                    around(&solid.faces[**id].surface, &axis, tol) && touches(zone(**id).z, heights)
-                };
-                !walls.contains(id) && (moved.contains(id) || beside())
-            });
-            let Some(next) = next else { break };
-            let z = zone(*next).z;
+        todo.retain(|id| *id != start);
+        while let Some(i) = todo.iter().position(|id| {
+            moved.contains(id)
+                || around(&solid.faces[*id].surface, &axis, tol) && touches(zone(*id).z, heights)
+        }) {
+            let next = todo.swap_remove(i);
+            let z = zone(next).z;
             heights = [heights[0].min(z[0]), heights[1].max(z[1])];
-            walls.push(*next);
+            walls.push(next);
             moved = details.moved_with(&walls);
         }
         // Fasen und Rundungen, die an einer wandernden Fläche hängen, und Nachbarn, die mit der Wand
@@ -294,21 +272,91 @@ impl<'a> Shift<'a> {
         } else {
             [-by, by]
         };
-        Some(Shift {
-            solid,
+        let foreign = solid.faces.iter().filter(|(_, f)| is_foreign(f));
+        Some(Tube {
             axis,
             radius,
-            chosen: walls.iter().filter_map(|id| index(*id)).collect(),
             moving: Zone {
                 r: [(moving.r[0] + closer).max(0.0), moving.r[1] + farther],
                 z: [moving.z[0] - by, moving.z[1] + by],
             },
-            freeform: solid
-                .faces
-                .iter()
-                .filter(|(_, f)| is_freeform(f))
-                .map(|(id, _)| zone(id))
-                .collect(),
+            foreign: foreign.map(|(id, _)| zone(id)).collect(),
+        })
+    }
+
+    /// So groß wird das Rohr: um `reach` weiter als alles, was wandert, aber neben den fremden Flächen.
+    fn zone(&self, reach: f64, share: f64) -> Result<Zone, FaceOpError> {
+        let inner = &self.moving;
+        let mut zone = Zone {
+            r: [0.0, inner.r[1] + reach],
+            z: [inner.z[0] - reach, inner.z[1] + reach],
+        };
+        for other in &self.foreign {
+            zone.avoid(other, inner, share)?;
+        }
+        Ok(zone)
+    }
+
+    fn body(&self, zone: &Zone, tol: &Tolerance) -> Result<Solid, FaceOpError> {
+        let base = raised(&self.axis, zone.z[0]);
+        let (sin, cos) = SEAM_ANGLE.sin_cos();
+        let frame = Frame {
+            x: base.x * cos + base.y * sin,
+            y: base.y * cos - base.x * sin,
+            ..base
+        };
+        let mut radii = vec![zone.r[1]];
+        radii.extend((zone.r[0] > 0.0).then_some(zone.r[0]));
+        prism(radii, &frame, zone.z[1] - zone.z[0], tol)
+            .map_err(|e| FaceOpError::Unsupported(e.to_string()))
+    }
+}
+
+/// Die Rohre `tubes` als ein Körper. Nur solche, die sich berühren können, werden vereinigt.
+fn joined(tubes: Vec<Solid>, tol: &Tolerance, cancel: &AtomicBool) -> Result<Solid, FaceOpError> {
+    let mut apart: Vec<(Solid, ExactBounds)> = Vec::new();
+    for tube in tubes {
+        let mut all = tube;
+        let mut bounds = exact_bounds(&all, &[], tol).ok_or_else(out_of_reach)?;
+        while let Some(i) = apart.iter().position(|(_, b)| {
+            b.min.cmple(bounds.max + 1.0).all() && bounds.min.cmple(b.max + 1.0).all()
+        }) {
+            let (other, _) = apart.swap_remove(i);
+            all = boolean_cancellable(&other, &all, BoolOp::Union, tol, cancel)?;
+            bounds = exact_bounds(&all, &[], tol).ok_or_else(out_of_reach)?;
+        }
+        apart.push((all, bounds));
+    }
+    let lumps: Vec<Solid> = apart.into_iter().map(|(s, _)| s).collect();
+    Ok(gather_lumps(&lumps))
+}
+
+/// Alle gewählten Wände mit ihren Rohren.
+struct Shift<'a> {
+    solid: &'a Solid,
+    /// Nummern der gewählten Flächen.
+    chosen: HashSet<usize>,
+    tubes: Vec<Tube>,
+}
+
+impl<'a> Shift<'a> {
+    fn new(
+        solid: &'a Solid,
+        faces: &[Id<Face>],
+        distance: f64,
+        tol: &Tolerance,
+    ) -> Result<Shift<'a>, FaceOpError> {
+        let details = Details::find(solid, tol);
+        let mut todo = faces.to_vec();
+        let mut tubes = Vec::new();
+        while let Some(start) = todo.first().copied() {
+            let tube = Tube::new(solid, &details, start, &mut todo, distance, tol);
+            tubes.push(tube.ok_or_else(out_of_reach)?);
+        }
+        Ok(Shift {
+            solid,
+            chosen: faces.iter().map(|f| f.index()).collect(),
+            tubes,
         })
     }
 
@@ -323,7 +371,7 @@ impl<'a> Shift<'a> {
             if cancel.load(Ordering::Relaxed) {
                 return Err(FaceOpError::Cancelled);
             }
-            match self.attempt(reach * self.radius, share, edit, tol, cancel) {
+            match self.attempt(reach, share, edit, tol, cancel) {
                 Ok(solid) => return Ok(solid),
                 Err(FaceOpError::Cancelled) => return Err(FaceOpError::Cancelled),
                 Err(e) => first = first.or(Some(e)),
@@ -340,15 +388,16 @@ impl<'a> Shift<'a> {
         tol: &Tolerance,
         cancel: &AtomicBool,
     ) -> Result<Solid, FaceOpError> {
-        let inner = &self.moving;
-        let mut zone = Zone {
-            r: [0.0, inner.r[1] + reach],
-            z: [inner.z[0] - reach, inner.z[1] + reach],
-        };
-        for other in &self.freeform {
-            zone.avoid(other, inner, share)?;
-        }
-        let region = self.tube(&zone, tol)?;
+        // Verschieden große Rohre: Gleich dicke, die sich kreuzen, berührten sich nur.
+        let sizes = (0..7).map(|k| 1.0 + 0.0371 * f64::from(k)).cycle();
+        let zones: Vec<(&Tube, Zone)> = self
+            .tubes
+            .iter()
+            .zip(sizes)
+            .map(|(t, size)| Ok((t, t.zone(reach * size * t.radius, share)?)))
+            .collect::<Result<_, FaceOpError>>()?;
+        let tubes = zones.iter().map(|(t, zone)| t.body(zone, tol));
+        let region = joined(tubes.collect::<Result<_, _>>()?, tol, cancel)?;
         let part = |op: BoolOp| match boolean_cancellable(self.solid, &region, op, tol, cancel) {
             Err(BooleanError::EmptyResult) => Ok(None),
             part => Ok::<_, FaceOpError>(Some(part?)),
@@ -360,7 +409,16 @@ impl<'a> Shift<'a> {
             .iter()
             .filter(|(_, f)| own_index(f).is_some_and(|i| self.chosen.contains(&i)));
         let moved = gather_lumps(&edit(&work, chosen.map(|(id, _)| id).collect())?);
-        if !zone.holds(&moved, &self.axis, tol) {
+        let held = |p: DVec3| {
+            zones
+                .iter()
+                .any(|(t, zone)| zone.holds(t.axis.to_local(p), tol))
+        };
+        let inside = moved
+            .edges
+            .iter()
+            .all(|(_, e)| points(e, SAMPLES).into_iter().all(held));
+        if !inside {
             return Err(out_of_reach());
         }
         let Some(mut rest) = rest else {
@@ -377,6 +435,14 @@ impl<'a> Shift<'a> {
         }
         let whole = rejoin(united, tol, &|a, b| own_index(a) == own_index(b));
         let mut whole = without_split_edges(whole, self.solid, tol);
+        // Was schon beim Versetzen oder vorher zerfiel, zerfällt auch ohne Freiformflächen.
+        let known = split_faces(&moved);
+        if split_faces(&whole)
+            .iter()
+            .any(|(i, n)| known.get(i).is_none_or(|k| n > k))
+        {
+            return Err(FaceOpError::Unsupported(tr!("kernel-face-op-left-split")));
+        }
         self.name_merged(&mut whole, &merged, tol);
         Ok(whole)
     }
@@ -404,20 +470,6 @@ impl<'a> Shift<'a> {
                 whole.faces[id].tag = old.tag.clone();
             }
         }
-    }
-
-    fn tube(&self, zone: &Zone, tol: &Tolerance) -> Result<Solid, FaceOpError> {
-        let base = raised(&self.axis, zone.z[0]);
-        let (sin, cos) = SEAM_ANGLE.sin_cos();
-        let frame = Frame {
-            x: base.x * cos + base.y * sin,
-            y: base.y * cos - base.x * sin,
-            ..base
-        };
-        let mut radii = vec![zone.r[1]];
-        radii.extend((zone.r[0] > 0.0).then_some(zone.r[0]));
-        prism(radii, &frame, zone.z[1] - zone.z[0], tol)
-            .map_err(|e| FaceOpError::Unsupported(e.to_string()))
     }
 }
 
@@ -453,4 +505,20 @@ fn follow_merged(
         }
     }
     merged
+}
+
+/// Nummern der Flächen, deren Teile noch aneinanderstoßen, mit der Zahl der Kanten dazwischen.
+fn split_faces(solid: &Solid) -> HashMap<usize, usize> {
+    let number = |f: Id<Face>| own_index(&solid.faces[f]);
+    let mut out = HashMap::new();
+    for uses in edge_uses(solid).iter() {
+        if let [a, b] = uses[..]
+            && a.0 != b.0
+            && number(a.0) == number(b.0)
+            && let Some(i) = number(a.0)
+        {
+            *out.entry(i).or_default() += 1;
+        }
+    }
+    out
 }

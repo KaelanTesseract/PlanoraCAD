@@ -3361,6 +3361,7 @@ kernel-face-op-corner = Too many faces meet at one corner.
 kernel-face-op-edit-freeform = Bodies with freeform faces cannot be changed this way yet.
 kernel-face-op-beside-freeform = Freeform faces such as modeled threads lie next to the wall, so its diameter can no longer be changed. Change the size before the modeled thread.
 kernel-face-op-out-of-reach = The change reaches too far around the wall to keep it apart from the freeform faces of the body. Bring the wall to size before the modeled thread.
+kernel-face-op-left-split = A face next to the wall would stay split when the body is put back together. Bring the wall to size before the modeled thread.
 kernel-face-op-distance = The distance must not be 0.
 kernel-face-op-across-pull = A face lies across the pull direction and cannot be drafted.
 kernel-face-op-taper-steep = Together with the existing slope, the angle becomes too large.

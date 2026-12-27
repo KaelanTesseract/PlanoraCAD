@@ -387,7 +387,6 @@ fn cancelling_is_told_apart() {
 fn second_thread_on_an_oversized_wall() {
     let f = form(M10);
     let s = union(&cylinder(4.928, -20.0, 15.0), &screw());
-    let s = union(&cylinder(4.928, -20.0, 15.0), &s);
     let first = insert_thread(
         &s,
         wall(&s, &f),
@@ -432,4 +431,101 @@ fn split_faces_end_up_as_without_turns() {
     let f = form(M10);
     let with = threaded(&s, f, wall(&s, &f), [0.0, 20.0]);
     check("geteilt", &s, &with, 8.0, 0.1);
+}
+
+/// Das Rohr um das Loch schneidet durch Kugeln, neben ihrem Pol und um ihn herum.
+fn beside_spheres(balls: &[(&str, f64, f64)], op: BoolOp) {
+    let hole = circle_at(17.0, 0.0, HOLE, -1.0, 22.0);
+    for (what, r, x) in balls {
+        let ball = k().make_sphere(*r).unwrap();
+        let place = DMat4::from_translation(DVec3::new(*x, 0.0, 20.0));
+        let ball = k().transform(&ball, &place).unwrap();
+        // Das Loch zuletzt: Es schneidet auch eine überstehende Kuppe an.
+        let block = extrude_at(rect(-10.0, -10.0, 30.0, 10.0), 0.0, 20.0);
+        let s = k().boolean(&block, &ball, op).unwrap();
+        let s = minus(&minus(&s, &cylinder(M10_INNER[0], -1.0, 22.0)), &hole);
+        let (s, f) = (tagged(s), form(M10_INNER));
+        let with = threaded(&s, f, wall(&s, &f), [0.0, 20.0]);
+        for d in [0.062, -0.1] {
+            check(&format!("{what}, {d}"), &s, &with, HOLE, d);
+        }
+    }
+}
+
+#[test]
+fn domes_beside_the_hole_stay_whole() {
+    let balls = [("Kuppe", 4.0, 26.0), ("Kuppe, Pol am Rohr", 5.0, 23.0)];
+    beside_spheres(&balls, BoolOp::Union);
+}
+
+#[test]
+fn dents_beside_the_hole_stay_whole() {
+    // In der zweiten läuft die Naht vom Pol im Rohr bis zum Rand außerhalb.
+    let balls = [("Mulde", 3.5, 25.5), ("Mulde, Pol im Rohr", 1.7, 22.3)];
+    beside_spheres(&balls, BoolOp::Difference);
+}
+
+/// Loch Ø 2`r` quer zum Loch bei x = 18, seine Achse `aside` daneben.
+fn across(r: f64, aside: f64) -> Solid {
+    let drill = k().make_cylinder(r, 30.0).unwrap();
+    let place = DMat4::from_translation(DVec3::new(18.0 + aside, 15.0, 10.0))
+        * DMat4::from_rotation_x(FRAC_PI_2);
+    k().transform(&drill, &place).unwrap()
+}
+
+/// Zwei gewählte Löcher, die sich kreuzen, wandern zusammen.
+fn crossing(aside: f64, distances: &[f64]) {
+    let both = union(&circle_at(18.0, 0.0, 4.0, -1.0, 22.0), &across(4.0, aside));
+    let (s, f) = (tagged(drilled(&both)), form(M10_INNER));
+    let with = threaded(&s, f, wall(&s, &f), [0.0, 20.0]);
+    for d in distances {
+        check(&format!("Versatz {aside}, {d}"), &s, &with, 4.0, *d);
+    }
+}
+
+#[test]
+fn crossing_holes_move_together() {
+    crossing(0.0, &[-0.1, 0.062]);
+}
+
+#[test]
+fn holes_that_cross_off_centre_move_together() {
+    crossing(0.3, &[-0.1, -0.4]);
+}
+
+/// Zwei Löcher, die sich erst beim Aufweiten treffen.
+#[test]
+fn holes_that_meet_while_growing() {
+    let hole = circle_at(18.0, 0.0, 4.0, -1.0, 22.0);
+    let near = union(&hole, &across(4.0, 8.05));
+    let block = extrude_at(rect(-10.0, -10.0, 34.0, 10.0), 0.0, 20.0);
+    let s = minus(&block, &cylinder(M10_INNER[0], -1.0, 22.0));
+    let (s, f) = (tagged(minus(&s, &near)), form(M10_INNER));
+    let with = threaded(&s, f, wall(&s, &f), [0.0, 20.0]);
+    for d in [-0.02, -0.4] {
+        check(&format!("{d}"), &s, &with, 4.0, d);
+    }
+}
+
+/// Das große Loch verschluckt beim Aufweiten die Mitte des kleinen. Nacheinander versetzt, zerfiele
+/// dessen Wand in zwei Stücke, bevor sie an der Reihe ist; beide müssen mitwandern.
+#[test]
+fn a_growing_hole_swallows_the_middle_of_another() {
+    let block = extrude_at(rect(-10.0, -10.0, 34.0, 10.0), 0.0, 20.0);
+    let s = minus(&block, &cylinder(M10_INNER[0], -1.0, 22.0));
+    let s = minus(&s, &circle_at(18.0, 0.0, 5.0, -1.0, 22.0));
+    let (s, f) = (tagged(minus(&s, &across(0.5, 5.6))), form(M10_INNER));
+    let with = threaded(&s, f, wall(&s, &f), [0.0, 20.0]);
+    let both = |s: &Solid| [cylinder_r(s, 5.0), cylinder_r(s, 0.5)].concat();
+    let got = resized(&with, &both(&with), -1.5).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(got.len(), 1);
+    assert_sound(&got[0], "verschluckt");
+    // Sollwert: derselbe Körper, gleich mit den Zielmaßen gebaut.
+    let want = minus(&block, &cylinder(M10_INNER[0], -1.0, 22.0));
+    let want = minus(&want, &circle_at(18.0, 0.0, 6.5, -1.0, 22.0));
+    let want = minus(&want, &across(2.0, 5.6));
+    let want = volume(&want) + volume(&with) - volume(&s);
+    let v = volume(&got[0]);
+    assert!((v - want).abs() < 1e-6 * want, "{v} statt {want}");
+    assert!(cylinder_r(&got[0], 0.5).is_empty());
 }
