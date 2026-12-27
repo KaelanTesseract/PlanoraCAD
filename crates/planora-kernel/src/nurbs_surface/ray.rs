@@ -205,7 +205,7 @@ impl NurbsSurfaceData {
         dir: DVec3,
         reach: f64,
     ) -> Option<Vec<(f64, f64, f64)>> {
-        debug_assert!(tree.belongs_to(self), "Baum einer anderen Fläche");
+        debug_assert!(tree.belongs_to(self), "tree of another face");
         self.ray_hits_impl(Some(&tree.roots()), origin, dir, reach, true)
     }
 

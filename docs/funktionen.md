@@ -469,13 +469,16 @@ Mit dem Haken „Modelliert“ in „Gewinde“ oder „Bohrung“ entstehen ech
 - **Maße:** Zuerst kommt die Wand auf das Maß des Gewindes, dann entstehen die Gänge. Die Flanken haben 60°, beim Rohrgewinde G 55°. In eine Fase, einen Kopf oder den Bohrgrund läuft das Gewinde nicht hinein.
 - **Danach weiterarbeiten:** Bohren, Schneiden, Kopieren, Anordnen und Spiegeln gehen auch mit Gängen.
 - **Erst das Gewinde, dann die Nut:** Querloch oder Nut dürfen schon da sein. Meldet das Programm dort einen Fehler, lege zuerst das Gewinde an und schneide Nut oder Loch danach.
+- **Quer in eine Bohrung (Madenschraube im Stellring):** Die Reihenfolge ist egal, die Gewindegänge laufen in die Bohrung aus. Ist sie enger als das Gewinde, enden sie knapp hinter ihrer Wand.
+- **Erst fasen, dann das Gewinde:** Eine Fase oder Rundung am Ende des Gewindes geht nur vorher. Danach meldet „Fase“ oder „Abrunden“ einen Fehler.
 - **Ein- und ausschalten:** Der Haken lässt sich beim Bearbeiten jederzeit ändern.
 
 Grenzen:
 - Höchstens 200 Gänge je Fläche, Steigung ab 0,2 mm, Radius bis 400 mm. Darüber oder darunter nennt das Programm den Grund.
 - An Langlöchern, Ovalen und gerundeten Kanten, die glatt in die Nachbarfläche übergehen, geht es nicht, ebenso wenig, wenn im Bereich des Gewindes Material vor der Wand steht (Feder, Nase, D-Loch).
-- „Fläche versetzen“, „Fläche ersetzen“ und „Flächen verschieben“ gehen an einem Körper mit Gängen nicht. Ändere die Fläche vor dem Gewinde.
+- „Fläche versetzen“, „Fläche ersetzen“, „Flächen verschieben“ und „Schale“ gehen an einem Körper mit Gängen nicht. Ändere die Fläche oder höhle den Körper vor dem Gewinde aus.
 - Die Vorschau rechnet im Hintergrund. Beim Bestätigen steht das Fenster, bis alles gerechnet ist, bei vielen Gängen auch länger. Zeichnungsansichten mit modellierten Gängen brauchen einen Moment: bei vier Gängen etwa eine Sekunde (mit Querloch bis drei), bei zwanzig etwa 5 bis 8 Sekunden, bei sehr vielen Gängen Minuten (200 Gänge von oben: etwa fünf).
+- Liegt die Gewindeachse schräg zum Blatt, dauert die Ansicht länger, bei vier Gängen meist 1 bis 7 Sekunden, bei zwanzig bis etwa eine halbe Minute. Blickst du genau längs der Gewindeflanke (M-Gewinde um 30° gekippt, Rohrgewinde G um 27,5°), bricht das Programm nach etwa einer Minute mit einer Meldung ab. Dann „Modelliert“ ausschalten oder eine andere Ansicht wählen. „Abbrechen“ geht jederzeit.
 
 ### Eigene Gewinde
 

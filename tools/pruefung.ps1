@@ -141,7 +141,10 @@ try {
         "$messBasis -E `"not package(planora-kernel)`" --test-threads 1",
         # Aus planora-mesh nur die Zeitmessung "Nach Begrenzung"; die uebrigen ignorierten Reihen
         # dort sind lange Genauigkeitslaeufe ohne Zeitgrenze.
-        "cargo nextest run --cargo-profile release --run-ignored only --no-fail-fast -p planora-mesh -E `"test(/^inside_timing::/)`" --test-threads 1")
+        "cargo nextest run --cargo-profile release --run-ignored only --no-fail-fast -p planora-mesh -E `"test(/^inside_timing::/)`" --test-threads 1",
+        # Aus planora-drawing nur die Zeitmessung der Gewinde; die uebrigen ignorierten Tests dort
+        # schreiben Musterblaetter.
+        "cargo nextest run --cargo-profile release --run-ignored only --no-fail-fast -p planora-drawing -E `"test(/^modeled_thread::/)`" --test-threads 1")
     Invoke-Schritt "cargo deny" "cargo deny check"
     # SDK (sdk/) und Beispiel-Plug-ins (plugins/) sind eigene Arbeitsbereiche mit eigenem
     # Cargo.lock. --locked: ein veralteter Lockfile faellt auf, statt still neu geschrieben zu

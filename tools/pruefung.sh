@@ -88,6 +88,10 @@ messtests() {
     # sind lange Genauigkeitsläufe ohne Zeitgrenze.
     cargo nextest run --cargo-profile release -p planora-mesh --run-ignored only --no-fail-fast \
         -E 'test(/^inside_timing::/)' --test-threads 1 || rc=1
+    # Aus planora-drawing nur die Zeitmessung der Gewinde; die übrigen ignorierten Tests dort
+    # schreiben Musterblätter.
+    cargo nextest run --cargo-profile release -p planora-drawing --run-ignored only --no-fail-fast \
+        -E 'test(/^modeled_thread::/)' --test-threads 1 || rc=1
     return $rc
 }
 schritt "Messtests (release, ignored)" messtests

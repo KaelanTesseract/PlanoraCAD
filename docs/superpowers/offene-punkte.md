@@ -5308,7 +5308,21 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 - **„Fläche versetzen“, „Fläche ersetzen“ und „Flächen verschieben“ an einem Körper mit modellierten Gängen**
   lehnt das Programm ab, auch wenn die Fläche weit weg liegt (Abweichung von Fusion). Grund: Die
   Flächenbefehle bauen den ganzen Körper neu auf und können das mit Freiformflächen nicht. Abhilfe: die Fläche
-  vor dem Gewinde ändern.
+  vor dem Gewinde ändern. „Schale“ lehnt solche Körper aus demselben Grund ab.
+- **Fase oder Rundung am Ende eines modellierten Gewindes** geht nur vor dem Gewinde. Danach scheitert sie mit „Die Kugel
+  findet entlang der Kante keine Lage“ (auch bei einer Fase). In `funktionen.md` steht der Rat „erst fasen, dann das Gewinde“.
+- **Gewindeloch quer in eine Bohrung:** Ist die Bohrung enger als der Grund des Gewindes (etwa Ø 6 mit M6), kommt die Nut
+  nicht ringsum ins Freie. Sie endet dann 0,3 Steigungen hinter der Wand, nicht am Rand der Bohrung; das macht höchstens
+  etwa 0,3 mm³ aus. In Fusion ist das nicht gemessen. Trifft die Querbohrung die Längsbohrung fast mit gleichem Durchmesser
+  (5,02 in 5,03 mm), geht es nicht; die Meldung rät, zuerst das Gewinde anzulegen.
+- **Gewinde quer durch ein modelliertes Gewinde** (M6 in M10): Die Ablehnung kommt in drei von vier Fällen erst nach 15 bis
+  17 s. Abbrechen geht.
+- **Teilweise gescheiterte Gewinde einer Bohrung:** Schlagen bei mehreren Bohrungen nur einige Gewinde fehl, steht die
+  Warnung erst nach OK im Baum und in der Zeitachse; das Fenster zeigt vorher nur Fehler.
+- **Vormerkung, doppelte Logik:** `thread_form/profile.rs` (Kernel) hat einen eigenen Gleichungslöser neben `solve_dense`
+  in `planora-math`. Bei der nächsten Änderung zusammenlegen.
+- **Vormerkung, Größe:** `thread_form/trimmed.rs` hat über 1300 Zeilen (Umgebung, Hindernisse, Schnitt, Marken). Bei der
+  nächsten Änderung aufteilen.
 - **Modellierte Gewinde, Grenzen des Programms:** Steigung ab 0,2 mm, kleinstes Maß im Profil 0,01 mm, Radius bis
   400 mm, höchstens 200 Gänge je Wand. Darüber und darunter ein Fehler mit Grund. Der Startwinkel des Gangs kann von
   Fusion abweichen; jede Gewindefläche besteht aus zwei Abschnitten je Gang, die Nähte sind weder in der Ansicht
@@ -5341,9 +5355,16 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   Messtest `twenty_turns_are_drawn_in_seconds` (Grenzwert je Ansicht: erste Messung × 2). Ursachen waren: Schraubenkanten
   desselben Durchmessers liegen von oben genau aufeinander und wurden wie sich kreuzende Kurven zerlegt; jeder
   Prüfstrahl teilte die Freiformflächen neu auf. Jetzt gilt dieselbe Kreislinie als deckungsgleich, und die
-  Unterteilung wird je Ansicht gemerkt, für alle Flächen zusammen höchstens 256 MB (20 Gänge: bis 53 MB). Die
+  Unterteilung wird je Ansicht gemerkt, für alle Flächen zusammen höchstens 256 MB (20 Gänge: bis 106 MB). Die
   Ansichten sind dieselben wie vorher (15 Ansichten mit 2 bis 20 Gängen und die mit Querloch bytegleich verglichen).
   Offen: 200 Gänge von oben brauchen noch etwa fünf Minuten und rund 400 MB; der Aufwand wächst dort stärker als die Zahl der Gänge.
+- **Zeichnungsansicht mit geneigter Gewindeachse:** Bolzen, Mutter, Zoll- und Rohrgewinde mit 4 bis 5 Gängen gehen in
+  Sekunden, auch im Schnitt (M10 ohne andere Last: 15° 3,4 s, 28° 6,7 s; 20 Gänge bei 15° auf belastetem Rechner 35 bis 45 s). Ausnahme: Blickt man genau längs der
+  Flanke (Achse um den halben Flankenwinkel gekippt, 30° oder 27,5°, je nach Ansicht auch 60°), läuft jeder Prüfstrahl µm-nah
+  an der Fläche entlang und braucht Tausende Teilflicken. Ohne Grenze rechnet M10 mit 4 Gängen dort 14 min. Nach
+  `MAX_PATCH_VISITS` Flicken (rund 40 s) endet die Ansicht mit einer Meldung, die „Modelliert“ nennt. Besser ginge es nur mit
+  einem eigenen Schnitt von Strahl und Schraubenfläche (eindimensionale Gleichung im Drehwinkel) statt der allgemeinen
+  Flickenteilung; das wäre ein Umbau von `raycast.rs`.
 - **Querloch mit gerundeter oder gefaster Mündung:** Der Kernel kann die Kante zwischen Querloch und Bolzen nicht runden
   und nicht fasen (Ø 3 durch Ø 10: „An der Ecke treffen 2 Flächen zusammen; unterstützt sind drei“). Ein modelliertes
   Gewinde neben so einem Loch ist deshalb ungeprüft.

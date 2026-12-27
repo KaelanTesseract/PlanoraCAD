@@ -18,7 +18,8 @@ use planora_kernel::{Curve, Solid};
 use planora_math::{DVec2, DVec3};
 use std::fmt::Write;
 
-/// Zulässiger Unterschied der Länge (mm), des Moments (mm²) und der Stückzahl.
+/// Zulässiger Unterschied der Länge (mm), des Moments (mm²) und der Stückzahl. Stücke bis 0,02 mm darf
+/// der Vergleich übersehen.
 ///
 /// So grob, weil Rundung in der letzten Stelle (anderes `sin` und `cos` unter Linux) Ansichten bewegt, in
 /// denen Linien genau aufeinander liegen. Gemessen mit allen Körpern, um 1e-15 bis 1e-12 rad gedreht:
