@@ -212,7 +212,11 @@ impl HoleForm {
                 };
                 v.set_stored_clearance(screw, &scope);
             }
-            HoleTap::Tapped { thread, range, .. } => {
+            HoleTap::Tapped {
+                thread,
+                range,
+                modeled,
+            } => {
                 v.tap = HoleTapKind::Tapped;
                 let t = &mut v.thread;
                 t.standard = thread.standard;
@@ -220,6 +224,7 @@ impl HoleForm {
                 t.class = thread.class.clone();
                 t.right_handed = thread.right_handed;
                 t.full = range.is_none();
+                t.modeled = *modeled;
                 t.stored = Some(thread.clone());
                 if let Some(r) = range {
                     v.thread_length = num(FieldKey::GewindeLaenge, r.length);
@@ -655,7 +660,7 @@ impl HoleForm {
                         offset: value(&v.thread_offset)?,
                     })
                 },
-                modeled: false,
+                modeled: v.thread.modeled,
             },
             HoleTapKind::Tapered => v.taper.tap()?,
         };
@@ -1254,7 +1259,7 @@ impl HoleForm {
             rows.number(ui, &mut self.values.thread_length, scope);
             rows.number(ui, &mut self.values.thread_offset, scope);
         }
-        modeled_row(ui);
+        modeled_row(ui, &mut self.values.thread.modeled);
     }
 
     fn taper_rows(&mut self, ui: &mut egui::Ui) {

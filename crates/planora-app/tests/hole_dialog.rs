@@ -478,6 +478,152 @@ fn opens_with_the_start_values_and_esc_leaves_nothing() {
     assert_eq!(rig.steps(), steps);
 }
 
+/// Wie viele Flankenflächen modellierter Gewinde der erste Körper hat.
+fn flanks(s: &AppState) -> usize {
+    let faces = s.bodies[0].solid.faces.iter();
+    faces
+        .filter(|(_, f)| {
+            let tag = f.tag.as_ref();
+            tag.is_some_and(|t| t.role.starts_with("gewinde:flanke"))
+        })
+        .count()
+}
+
+fn is_modeled(h: &HoleFeature) -> bool {
+    match h.tap {
+        HoleTap::Tapped { modeled, .. } => modeled,
+        _ => panic!("{:?}", h.tap),
+    }
+}
+
+/// Gewindebohrung M12, 7 tief (vier Gänge), im offenen Fenster.
+fn low_tapped() -> Rig {
+    let mut rig = Rig::placed();
+    rig.with(|f, s| f.set_tap(s, HoleTapKind::Tapped));
+    rig.set(FieldKey::Tiefe, "7");
+    rig
+}
+
+#[test]
+fn modeled_is_off_and_can_be_switched() {
+    let mut rig = low_tapped();
+    let before = rig.st().document.snapshot();
+    let steps = rig.steps();
+    assert!(!is_modeled(&rig.feature()), "ab Werk aus");
+    let seen = rig.hover("Modelliert");
+    let hint = "Echte Gewindegänge im Körper. Rechnet länger.";
+    assert!(has(&seen, hint), "{}", all(&seen));
+    rig.click_text("Modelliert");
+    assert!(is_modeled(&rig.feature()));
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
+    let (id, h, _) = rig.last();
+    assert!(is_modeled(&h) && flanks(rig.st()) > 0);
+    assert_eq!(rig.steps(), steps + 1);
+    let edit = |rig: &mut Rig| {
+        rig.st().edit_request = Some(id);
+        rig.settle();
+        assert!(rig.tab().feature_dialog.is_some());
+    };
+
+    // Unverändert übernehmen behält die Gänge und ergibt keinen Schritt.
+    edit(&mut rig);
+    assert!(is_modeled(&rig.feature()));
+    rig.press(Key::Enter);
+    assert!(rig.tab().feature_dialog.is_none());
+    assert!(is_modeled(&rig.last().1) && flanks(rig.st()) > 0);
+    assert_eq!(rig.steps(), steps + 1);
+
+    // Esc verwirft, Enter übernimmt.
+    for (key, on, more) in [(Key::Escape, true, 1), (Key::Enter, false, 2)] {
+        edit(&mut rig);
+        rig.click_text("Modelliert");
+        assert!(!is_modeled(&rig.feature()));
+        rig.press(key);
+        assert!(rig.tab().feature_dialog.is_none());
+        assert_eq!(is_modeled(&rig.last().1), on);
+        assert_eq!(flanks(rig.st()) > 0, on);
+        assert_eq!(rig.steps(), steps + more);
+    }
+    let undo = planora_app::keymap::Action::Undo;
+    for _ in 0..2 {
+        planora_app::commands::run_action(rig.app.ws_mut(), undo);
+        rig.settle();
+    }
+    assert!(rig.st().document.snapshot().same_content(&before));
+}
+
+/// Der Haken gehört zu den zuletzt benutzten Werten; Esc merkt nichts.
+#[test]
+fn modeled_is_remembered_like_the_other_values() {
+    let mut rig = low_tapped();
+    let before = rig.st().document.snapshot();
+    let steps = rig.steps();
+    rig.click_text("Modelliert");
+    rig.press(Key::Escape);
+    assert!(rig.tab().dialog.is_none() && clean(rig.st()));
+    assert!(rig.st().document.snapshot().same_content(&before));
+    assert_eq!(rig.steps(), steps);
+    assert!(rig.st().hole_last.get().is_none());
+
+    let mut rig = low_tapped();
+    rig.click_text("Modelliert");
+    rig.press(Key::Enter);
+    rig.open();
+    let q = rig.st().document.features()[0].id;
+    let at = placement(rig.st(), q);
+    rig.with(|f, _| f.set_placement(at));
+    rig.settle();
+    assert!(is_modeled(&rig.feature()));
+}
+
+/// Nur ein zylindrisches Gewinde lässt sich modellieren.
+#[test]
+fn only_a_tapped_hole_offers_modeled() {
+    let mut rig = Rig::placed();
+    for (tap, offered) in [
+        (HoleTapKind::Simple, false),
+        (HoleTapKind::Clearance, false),
+        (HoleTapKind::Tapped, true),
+        (HoleTapKind::Tapered, false),
+    ] {
+        rig.with(|f, s| f.set_tap(s, tap));
+        let seen = rig.settle();
+        assert_eq!(has(&seen, "Modelliert"), offered, "{tap:?}");
+    }
+}
+
+/// Auch die Bohrung zeigt ihre Gänge aus dem Hintergrund; das Fenster zeichnet derweil weiter.
+#[test]
+fn preview_shows_the_turns_in_the_background() {
+    let mut rig = low_tapped();
+    let seams = |rig: &mut Rig| {
+        let pv = rig.st().extrude_preview.as_ref().unwrap();
+        pv.result()
+            .iter()
+            .map(|m| m.seam_lines.len())
+            .sum::<usize>()
+    };
+    assert_eq!(seams(&mut rig), 0);
+    rig.click_text("Modelliert");
+    rig.settle();
+    let short = seams(&mut rig);
+    assert!(short > 0);
+    let n = rig.st().document.features().len();
+    for depth in ["12", "9"] {
+        assert!(rig.with(|f, _| f.set_text(FieldKey::Tiefe, depth)));
+        rig.frame(vec![]);
+        assert!(rig.busy(), "{depth}: der Auftrag läuft");
+        let live = rig.st().extrude_preview.as_ref().unwrap().live_jobs();
+        assert!(live <= 1);
+    }
+    rig.settle();
+    // Bei 9 mm sind es weniger Nähte als bei 12 mm, aber mehr als bei 7 mm.
+    let last = seams(&mut rig);
+    assert!(last > short && last < 2 * short, "{short} → {last}");
+    assert_eq!(rig.st().document.features().len(), n);
+}
+
 #[test]
 fn enter_creates_one_step_and_the_next_window_starts_with_the_last_values() {
     let mut rig = Rig::placed();
@@ -534,12 +680,6 @@ fn tapped_shows_the_thread_fields_and_the_core_size() {
     };
     assert!(thread.right_handed);
     assert_eq!(*range, None);
-    // „Modelliert“ ist grau und nennt den Grund.
-    let reason = tr!("hole-modeled-later");
-    let seen = rig.hover("Modelliert");
-    assert!(has(&seen, &reason), "{}", all(&seen));
-    rig.click_text("Modelliert");
-    assert_eq!(rig.feature(), h);
     // Ohne volle Länge gelten Länge und Versatz.
     rig.click_text("Volle Länge");
     let seen = rig.settle();
