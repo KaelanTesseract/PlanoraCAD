@@ -23,7 +23,8 @@ use planora_i18n::tr;
 use planora_kernel::Curve;
 use planora_math::nurbs::BezierSegment;
 use planora_math::{DVec2, DVec3};
-use std::cell::Cell;
+use std::borrow::Cow;
+use std::cell::{Cell, OnceCell};
 
 /// Vielfaches von `geom_tol`, bis zu dem zwei Punkte als derselbe gelten (Duplikate, Endpunkt
 /// auf Strich, Annahme einer Newton-Wurzel).
@@ -56,6 +57,10 @@ const FLAT_REL: f64 = 1e-2;
 const CELL_SAMPLES: usize = 9;
 /// Abschnitte für die Suche des Fußpunkts eines Endpunkts.
 const FOOT_SAMPLES: usize = 128;
+/// Größte Summe der Abweichungen, bei der zwei Bilder als dieselbe Kreislinie gelten
+/// ([`same_arc`], mm): jede der beiden Kurven darf so ungenau sein wie eine Freiformkante des
+/// Kernels.
+const ARC_TOL: f64 = 2.0 * planora_kernel::NURBS_EDGE_TOL;
 /// Schritte des Goldenen Schnitts bei der Fußpunktsuche.
 const GOLDEN_STEPS: usize = 100;
 /// Abbruchprüfung je so vielen Paartests.
@@ -106,8 +111,14 @@ impl Ctx<'_> {
 /// Kegelschnitt in geschlossener Form mit `origin − r`, Freiformkurven als um `−r` verschobene
 /// Kopie. Ableitungen sind dieselben wie die des Strichs.
 struct Ev<'a> {
-    s: &'a Stroke,
+    s: Cow<'a, Stroke>,
     kind: Kind,
+    /// Proben der Fußpunktsuche (hängen nicht vom gesuchten Punkt ab).
+    samples: OnceCell<(Vec<f64>, Vec<DVec2>)>,
+    /// Kreis, auf dem das Bild liegt (siehe [`arc_of`]).
+    arc: OnceCell<Option<(DVec2, f64, f64)>>,
+    /// Obere Schranke der Bildgeschwindigkeit |dp/dt|.
+    speed: OnceCell<f64>,
 }
 
 enum Kind {
@@ -139,15 +150,10 @@ fn proj(basis: &Basis, v: DVec3) -> DVec2 {
 
 impl<'a> Ev<'a> {
     fn new(s: &'a Stroke, basis: &Basis, r: DVec3) -> Result<Ev<'a>, DrawError> {
-        Ev::build(s, basis, r, true)
+        Ev::build(Cow::Borrowed(s), basis, r, true)
     }
 
-    /// Wie [`Ev::new`], ohne die Bézier-Stücke (nur Punkte und Fußpunkte, keine Zerlegung).
-    fn light(s: &'a Stroke, basis: &Basis, r: DVec3) -> Result<Ev<'a>, DrawError> {
-        Ev::build(s, basis, r, false)
-    }
-
-    fn build(s: &'a Stroke, basis: &Basis, r: DVec3, segs: bool) -> Result<Ev<'a>, DrawError> {
+    fn build(s: Cow<'a, Stroke>, basis: &Basis, r: DVec3, segs: bool) -> Result<Ev<'a>, DrawError> {
         let kind = match &s.curve {
             Curve::Line { origin, dir } => Kind::Line {
                 o: proj(basis, *origin - r),
@@ -188,7 +194,13 @@ impl<'a> Ev<'a> {
                 }
             }
         };
-        Ok(Ev { s, kind })
+        Ok(Ev {
+            s,
+            kind,
+            samples: OnceCell::new(),
+            arc: OnceCell::new(),
+            speed: OnceCell::new(),
+        })
     }
 
     /// Lokaler 2D-Punkt bei `t`.
@@ -201,6 +213,45 @@ impl<'a> Ev<'a> {
                 DVec2::new(q.dot(*ex), q.dot(*ey))
             }
         }
+    }
+
+    /// Obere Schranke der Bildgeschwindigkeit `|dp/dt|` im ganzen Kurvenbereich: Zwei Bildpunkte
+    /// liegen höchstens `max_speed · |Δt|` auseinander (auch über Knicke hinweg).
+    ///
+    /// Kegelschnitt: `|−u·sin t + v·cos t| ≤ |u| + |v|`. Freiform je Bézier-Stück vom Grad `n`
+    /// (`x ∈ [0, 1]`, `W = Σ w_i·B_i`, `D` = längste Seite des Kontrollpolygons): Aus der
+    /// Quotientenregel und `B_i' = B_i·(i − n·x)/(x(1 − x))` folgt
+    /// `C' = 1/W² · Σ_{i<j} w_i·w_j·B_i·B_j·(j − i)/(x(1 − x)) · (P_j − P_i)`. Mit
+    /// `|P_j − P_i| ≤ (j − i)·D` und `Σ_{i<j} B_i·B_j·(j − i)² = n·x(1 − x)` (Varianz der
+    /// Binomialverteilung) ist `|C'| ≤ n·(wmax/wmin)²·D`; geteilt durch die Breite des Stücks gilt
+    /// das für `t` (vgl. Floater, Derivatives of rational Bézier curves, 1992).
+    fn max_speed(&self) -> f64 {
+        *self.speed.get_or_init(|| match &self.kind {
+            Kind::Line { d, .. } => d.length(),
+            Kind::Conic { u, v, .. } => u.length() + v.length(),
+            Kind::Free { curve, ex, ey, .. } => {
+                let Curve::Nurbs(c) = curve else {
+                    return f64::INFINITY;
+                };
+                c.bezier_segments()
+                    .iter()
+                    .map(|g| {
+                        let w =
+                            |f: fn(f64, f64) -> f64, x: f64| g.weights.iter().copied().fold(x, f);
+                        let q = w(f64::max, 0.0) / w(f64::min, f64::INFINITY);
+                        let step = g
+                            .control
+                            .windows(2)
+                            .map(|p| {
+                                let d = p[1] - p[0];
+                                DVec2::new(d.dot(*ex), d.dot(*ey)).length()
+                            })
+                            .fold(0.0, f64::max);
+                        (g.control.len() - 1) as f64 * q * q * step / (g.u.1 - g.u.0)
+                    })
+                    .fold(0.0, f64::max)
+            }
+        })
     }
 
     /// Ableitung des 2D-Punkts nach `t`.
@@ -312,6 +363,8 @@ fn cross_in(ctx: &Ctx, a: &Ev, b: &Ev) -> Result<Vec<Cross>, DrawError> {
         // Dieselbe projizierte Ellipse (deckungsgleiche Kreise, etwa Ober- und Unterkante einer
         // Bohrung von oben): keine Kreuzungen, ohne Zerlegung.
         (Kind::Conic { .. }, Kind::Conic { .. }) if same_conic(ctx, a, b) => Vec::new(),
+        // Dieselbe Kreislinie mit Freiformkurven (Schraubenkanten längs der Achse gesehen).
+        (Kind::Free { .. }, _) | (_, Kind::Free { .. }) if same_arc(a, b) => Vec::new(),
         (Kind::Line { .. }, Kind::Line { .. }) => line_line(a, b),
         (Kind::Line { .. }, Kind::Conic { .. }) => line_conic(ctx, a, b),
         (Kind::Conic { .. }, Kind::Line { .. }) => line_conic(ctx, b, a)
@@ -321,6 +374,87 @@ fn cross_in(ctx: &Ctx, a: &Ev, b: &Ev) -> Result<Vec<Cross>, DrawError> {
         _ => generic(ctx, a, b)?,
     };
     Ok(finish(ctx, a, b, roots))
+}
+
+/// Liegen beide Bilder auf derselben Kreislinie (Freiformkurven, etwa die Schraubenkanten eines
+/// Gewindes längs seiner Achse gesehen)? Mitten- und Radiusabstand samt der Abweichungen beider
+/// Bilder vom Kreis bleiben zusammen unter [`ARC_TOL`]: Dann liegen sie, wo sie sich überdecken,
+/// überall höchstens so weit auseinander, und Kreuzungen dazwischen sind Rauschen der
+/// angenäherten Kurven. Ihre Enden teilen den anderen Strich über die Fußpunkte.
+fn same_arc(a: &Ev, b: &Ev) -> bool {
+    let arc = |e: &Ev| *e.arc.get_or_init(|| arc_of(e, ARC_TOL));
+    let (Some((ca, ra, da)), Some((cb, rb, db))) = (arc(a), arc(b)) else {
+        return false;
+    };
+    ca.distance(cb) + (ra - rb).abs() + da + db <= ARC_TOL
+}
+
+/// Kreis, von dem das ganze Bild höchstens `near` abweicht: Mitte, Radius und eine Schranke der
+/// Abweichung.
+fn arc_of(e: &Ev, near: f64) -> Option<(DVec2, f64, f64)> {
+    match &e.kind {
+        Kind::Line { .. } => None,
+        Kind::Conic { c, u, v } => {
+            let (a, b) = (u.length(), v.length());
+            ((a - b).abs() <= near && u.dot(*v).abs() <= near * a).then_some((
+                *c,
+                a,
+                (a - b).abs() + u.dot(*v).abs() / a,
+            ))
+        }
+        Kind::Free {
+            segs,
+            domain: (t0, t1),
+            ex,
+            ey,
+            ..
+        } if !segs.is_empty() => {
+            let at = |w: f64| e.p(t0 + w * (t1 - t0));
+            let (p, q, r) = (at(0.0), at(0.35), at(0.7));
+            let (b, c) = (q - p, r - p);
+            let det = 2.0 * b.perp_dot(c);
+            if !exceeds(det.abs(), 1e-6 * b.length() * c.length()) {
+                return None;
+            }
+            let (bb, cc) = (b.length_squared(), c.length_squared());
+            let m = DVec2::new(c.y * bb - b.y * cc, b.x * cc - c.x * bb) / det;
+            let (center, radius) = (p + m, m.length());
+            // Mit C = P/W (P um die Mitte verschoben) ist |P|² − r²·W² ein Bézier-Polynom vom
+            // doppelten Grad; seine Koeffizienten begrenzen es auf dem ganzen Stück. Geteilt
+            // durch W² ≥ wmin² begrenzt das | |C|² − r² | ≥ r·| |C| − r |.
+            let mut worst: f64 = 0.0;
+            for g in segs {
+                let n = g.control.len() - 1;
+                let h: Vec<(DVec2, f64)> = g
+                    .control
+                    .iter()
+                    .zip(&g.weights)
+                    .map(|(q, w)| ((DVec2::new(q.dot(*ex), q.dot(*ey)) - center) * *w, *w))
+                    .collect();
+                let wmin = g.weights.iter().copied().fold(f64::INFINITY, f64::min);
+                let binom = |n: usize, k: usize| {
+                    (0..k).fold(1.0, |x, i| x * (n - i) as f64 / (i + 1) as f64)
+                };
+                for k in 0..=2 * n {
+                    let mut sum = 0.0;
+                    for i in k.saturating_sub(n)..=k.min(n) {
+                        let j = k - i;
+                        sum += binom(n, i)
+                            * binom(n, j)
+                            * (h[i].0.dot(h[j].0) - radius * radius * h[i].1 * h[j].1);
+                    }
+                    let bound = (sum / binom(2 * n, k)).abs() / (wmin * wmin);
+                    worst = worst.max(bound / radius);
+                    if !exceeds(near * radius, bound) {
+                        return None;
+                    }
+                }
+            }
+            Some((center, radius, worst))
+        }
+        // Ohne Bézier-Stücke gibt es keine Schranke.
+        Kind::Free { .. } => None,
+    }
 }
 
 /// Liegen zwei projizierte Kegelschnitte auf derselben Kurve? Die Bildkurve
@@ -375,7 +509,7 @@ fn line_line(a: &Ev, b: &Ev) -> Vec<(f64, f64)> {
     let w = ob - oa;
     let s = w.perp_dot(db) / cr;
     let t = w.perp_dot(da) / cr;
-    match (in_range(a.s, s), in_range(b.s, t)) {
+    match (in_range(&a.s, s), in_range(&b.s, t)) {
         (Some(s), Some(t)) => vec![(s, t)],
         _ => vec![],
     }
@@ -433,9 +567,9 @@ fn line_conic(ctx: &Ctx, l: &Ev, c: &Ev) -> Vec<(f64, f64)> {
     let delta = (-kk / r).clamp(-1.0, 1.0).acos();
     let mut out = Vec::new();
     for theta in [phi + delta, phi - delta] {
-        for t in periodic_in_range(c.s, theta) {
+        for t in periodic_in_range(&c.s, theta) {
             let q = c.p(t);
-            if let Some(s) = in_range(l.s, (q - o).dot(d) / (dl * dl)) {
+            if let Some(s) = in_range(&l.s, (q - o).dot(d) / (dl * dl)) {
                 out.push((s, t));
             }
         }
@@ -582,7 +716,7 @@ fn free_hull(s: &Ev, lo: f64, hi: f64, add: &mut dyn FnMut(DVec2)) {
 /// Kartesische Kontrollpunkte des Teilstücks `[t0, t1] ⊂ [0, 1]` eines rationalen
 /// Bézier-Stücks (homogenes de Casteljau: erst bei `t1` teilen, dann den linken Teil bei
 /// `t0 / t1`).
-fn bezier_part(g: &BezierSegment, t0: f64, t1: f64) -> Vec<DVec3> {
+pub(crate) fn bezier_part(g: &BezierSegment, t0: f64, t1: f64) -> Vec<DVec3> {
     let mut h: Vec<(DVec3, f64)> = g
         .control
         .iter()
@@ -629,8 +763,8 @@ fn halves(ctx: &Ctx, s: &Ev, p: &Piece) -> [Piece; 2] {
 
 /// Alle übrigen Paare: Zerlegung beider Bereiche, Newton je überlebendem Abschnittspaar.
 fn generic(ctx: &Ctx, a: &Ev, b: &Ev) -> Result<Vec<(f64, f64)>, DrawError> {
-    let (alo, ahi) = range(a.s);
-    let (blo, bhi) = range(b.s);
+    let (alo, ahi) = range(&a.s);
+    let (blo, bhi) = range(&b.s);
     // Ganzer Strich: die konservative Hüllbox des Strichs (exakte Kegelschnitt-Extrema,
     // Kontrollpunkte bei Freiformkurven) zusammen mit der Probe.
     let top = |s: &Ev, lo: f64, hi: f64| {
@@ -704,8 +838,8 @@ fn subdivide(
 /// höchstens `NEWTON_STEPS` Schritte, Abbruch bei `|F| < geom_tol` (gut gestellt) bzw. wenn kein
 /// Schritt `|F|` mehr verkleinert (nahe Berührung). Angenommen, wenn `|F| ≤ 16·geom_tol`.
 fn newton(ctx: &Ctx, a: &Ev, b: &Ev, s0: f64, t0: f64) -> Option<(f64, f64)> {
-    let (alo, ahi) = range(a.s);
-    let (blo, bhi) = range(b.s);
+    let (alo, ahi) = range(&a.s);
+    let (blo, bhi) = range(&b.s);
     let f_at = |s: f64, t: f64| a.p(s) - b.p(t);
     let (mut s, mut t) = (s0, t0);
     let mut f = f_at(s, t);
@@ -769,6 +903,10 @@ fn newton(ctx: &Ctx, a: &Ev, b: &Ev, s0: f64, t0: f64) -> Option<(f64, f64)> {
 fn finish(ctx: &Ctx, a: &Ev, b: &Ev, roots: Vec<(f64, f64)>) -> Vec<Cross> {
     let (wa, wb) = (a.s.param_len(), b.s.param_len());
     let mut out: Vec<(Cross, f64)> = Vec::new();
+    // Fächer der Breite `LEAF_REL · wa` über `ta`: Duplikate liegen im selben oder im Nachbarfach.
+    let slot_of = |t: f64| ((t - range(&a.s).0) / (LEAF_REL * wa)).floor() as i64;
+    let mut slots: std::collections::HashMap<i64, Vec<usize>> = std::collections::HashMap::new();
+    let laps = a.s.curve.period().map(|p| p / (LEAF_REL * wa));
     for (s, t) in roots {
         let (qa, qb) = (a.p(s), b.p(t));
         let err = qa.distance(qb);
@@ -781,17 +919,32 @@ fn finish(ctx: &Ctx, a: &Ev, b: &Ev, roots: Vec<(f64, f64)>) -> Vec<Cross> {
             transversal,
         };
         let same = |e: &Cross| {
-            let params = param_dist(a.s, e.ta, s) <= LEAF_REL * wa
-                && param_dist(b.s, e.tb, t) <= LEAF_REL * wb;
+            let params = param_dist(&a.s, e.ta, s) <= LEAF_REL * wa
+                && param_dist(&b.s, e.tb, t) <= LEAF_REL * wb;
             params && (e.p.distance(c.p) < ctx.near() || !(e.transversal || transversal))
         };
-        match out.iter_mut().find(|(e, _)| same(e)) {
-            Some(slot) => {
-                if err < slot.1 {
-                    *slot = (c, err);
+        let k = slot_of(s);
+        let mut near: Vec<usize> = Vec::new();
+        for base in [Some(0.0), laps, laps.map(|l| -l)].into_iter().flatten() {
+            let b = base.round() as i64;
+            for d in -2..=2 {
+                if let Some(v) = slots.get(&(k + b + d)) {
+                    near.extend(v);
                 }
             }
-            None => out.push((c, err)),
+        }
+        near.sort_unstable();
+        match near.into_iter().find(|&i| same(&out[i].0)) {
+            Some(i) => {
+                if err < out[i].1 {
+                    out[i] = (c, err);
+                    slots.entry(k).or_default().push(i);
+                }
+            }
+            None => {
+                slots.entry(k).or_default().push(out.len());
+                out.push((c, err));
+            }
         }
     }
     let mut v: Vec<Cross> = out
@@ -808,8 +961,17 @@ fn finish(ctx: &Ctx, a: &Ev, b: &Ev, roots: Vec<(f64, f64)>) -> Vec<Cross> {
 /// Parameter auf `s`, an denen der Punkt `q` (2D) höchstens `near` vom Strich entfernt liegt
 /// (Fußpunkte). Gerade geschlossen; sonst Probe und Goldener Schnitt um jedes örtliche Minimum.
 fn foot_params(ctx: &Ctx, ev: &Ev, q: DVec2) -> Vec<f64> {
+    feet_search(ctx, ev, q, false)
+}
+
+/// Wie [`foot_params`]; mit `any` genügt der erste Nachweis eines Punkts im Gleichheitsabstand
+/// (das Ergebnis sagt dann nur „leer“ oder „nicht leer“).
+///
+/// Abschnitte, in denen nach der Schranke [`Ev::max_speed`] kein Punkt im Gleichheitsabstand
+/// liegen kann, werden nicht weiter durchsucht; ihr Minimum fiele am Ende ohnehin weg.
+fn feet_search(ctx: &Ctx, ev: &Ev, q: DVec2, any: bool) -> Vec<f64> {
     let near = ctx.near();
-    let s = ev.s;
+    let s = &*ev.s;
     let (lo, hi) = range(s);
     if let Kind::Line { o, d } = ev.kind {
         let dd = d.dot(d);
@@ -822,12 +984,22 @@ fn foot_params(ctx: &Ctx, ev: &Ev, q: DVec2) -> Vec<f64> {
             .collect();
     }
     let n = FOOT_SAMPLES;
-    let ts: Vec<f64> = (0..=n)
-        .map(|i| lo + (hi - lo) * i as f64 / n as f64)
-        .collect();
-    let pts: Vec<DVec2> = ts.iter().map(|&t| ev.p(t)).collect();
+    let (ts, pts) = ev.samples.get_or_init(|| {
+        let ts: Vec<f64> = (0..=n)
+            .map(|i| lo + (hi - lo) * i as f64 / n as f64)
+            .collect();
+        let pts = ts.iter().map(|&t| ev.p(t)).collect();
+        (ts, pts)
+    });
     let dist: Vec<f64> = pts.iter().map(|p| p.distance(q)).collect();
     let mut out: Vec<f64> = Vec::new();
+    let speed = ev.max_speed();
+    // Kleiner Zuschlag gegen Rundung in den Schranken.
+    let far = near * (1.0 + 1e-6) + 1e-12;
+    let half = 0.5 * (hi - lo).abs() / n as f64;
+    if any && dist.iter().any(|d| *d <= near) {
+        return vec![lo];
+    }
     for i in 0..=n {
         let left = if i > 0 { dist[i - 1] } else { f64::INFINITY };
         let right = if i < n { dist[i + 1] } else { f64::INFINITY };
@@ -843,12 +1015,27 @@ fn foot_params(ctx: &Ctx, ev: &Ev, q: DVec2) -> Vec<f64> {
         if dist[i] > 2.0 * reach + near {
             continue;
         }
+        // Jeder Punkt der beiden Teilstücke liegt höchstens `half` (Parameter) neben einer der
+        // drei Proben, und keine davon ist näher an `q` als `dist[i]`.
+        if dist[i] - speed * half > far {
+            continue;
+        }
         let (mut x0, mut x1) = (ts[i.saturating_sub(1)], ts[(i + 1).min(n)]);
         let g = |t: f64| ev.p(t).distance_squared(q);
         let r = 0.5 * (5f64.sqrt() - 1.0);
         let (mut c, mut d) = (x1 - r * (x1 - x0), x0 + r * (x1 - x0));
         let (mut gc, mut gd) = (g(c), g(d));
+        let mut none = false;
         for _ in 0..GOLDEN_STEPS {
+            // Nur klar im Gleichheitsabstand: An seiner Grenze entscheidet wie sonst der Endwert.
+            if any && gc.min(gd).sqrt() <= near * (1.0 - 1e-6) {
+                return vec![c];
+            }
+            // Im ganzen Restintervall kein Punkt im Gleichheitsabstand: auch der Endwert nicht.
+            if dist[i] > far && gc.sqrt() - speed * (c - x0).abs().max((x1 - c).abs()) > far {
+                none = true;
+                break;
+            }
             if gc <= gd {
                 x1 = d;
                 d = c;
@@ -862,6 +1049,9 @@ fn foot_params(ctx: &Ctx, ev: &Ev, q: DVec2) -> Vec<f64> {
                 d = x0 + r * (x1 - x0);
                 gd = g(d);
             }
+        }
+        if none {
+            continue;
         }
         let t = 0.5 * (x0 + x1);
         // Ränder des Bereichs mitprüfen (Minimum genau am Ende).
@@ -956,11 +1146,21 @@ pub fn split_params_counted(
                     cand[j].push(c.tb);
                 }
             }
-            for t in ends(b.s) {
-                cand[i].extend(foot_params(&ctx, a, b.p(t)));
+            // Außerhalb der (gepolsterten) Hüllbox gibt es keinen Fußpunkt.
+            let inside = |q: DVec2, k: usize| {
+                let q = q + ctx.shift;
+                let pad = DVec2::splat(ctx.near());
+                q.cmpge(boxes[k].0 - pad).all() && q.cmple(boxes[k].1 + pad).all()
+            };
+            for q in ends(&b.s).into_iter().map(|t| b.p(t)) {
+                if inside(q, i) {
+                    cand[i].extend(foot_params(&ctx, a, q));
+                }
             }
-            for t in ends(a.s) {
-                cand[j].extend(foot_params(&ctx, b, a.p(t)));
+            for q in ends(&a.s).into_iter().map(|t| a.p(t)) {
+                if inside(q, j) {
+                    cand[j].extend(foot_params(&ctx, b, q));
+                }
             }
         }
     }
@@ -995,15 +1195,19 @@ impl<'a> Images<'a> {
         NEAR_FACTOR * self.tol
     }
 
-    /// Bildpunkt von `s` bei `t`, relativ zur Projektion von `r`.
-    pub(crate) fn point(&self, s: &Stroke, t: f64) -> Result<DVec2, DrawError> {
-        Ok(Ev::light(s, self.basis, self.r)?.p(t))
+    /// Bereitet einen Strich für viele Fragen vor (Bezugspunkt und Ansicht dieser Bilder).
+    pub(crate) fn prepare(&self, s: Stroke) -> Result<Prepared, DrawError> {
+        Ok(Prepared(Ev::build(
+            Cow::Owned(s),
+            self.basis,
+            self.r,
+            false,
+        )?))
     }
 
-    /// Parameter im Bereich von `s` (ein Stück: `t0 … t1`), an denen das Bild höchstens den
-    /// Gleichheitsabstand neben `q` (relativ wie [`Images::point`]) liegt.
-    pub(crate) fn feet(&self, s: &Stroke, q: DVec2) -> Result<Vec<f64>, DrawError> {
-        let ev = Ev::light(s, self.basis, self.r)?;
+    /// Liegt das Bild irgendwo höchstens den Gleichheitsabstand neben `q`? Wie
+    /// [`Images::feet`], ohne die Stellen zu bestimmen.
+    pub(crate) fn touches(&self, s: &Prepared, q: DVec2) -> bool {
         let pairs = Cell::new(0);
         let ctx = Ctx {
             basis: self.basis,
@@ -1012,7 +1216,35 @@ impl<'a> Images<'a> {
             pairs: &pairs,
             progress: None,
         };
-        Ok(foot_params(&ctx, &ev, q))
+        !feet_search(&ctx, &s.0, q, true).is_empty()
+    }
+
+    /// Parameter im Bereich von `s` (ein Stück: `t0 … t1`), an denen das Bild höchstens den
+    /// Gleichheitsabstand neben `q` (relativ wie [`Prepared::point`]) liegt.
+    pub(crate) fn feet(&self, s: &Prepared, q: DVec2) -> Vec<f64> {
+        let pairs = Cell::new(0);
+        let ctx = Ctx {
+            basis: self.basis,
+            shift: self.basis.project(self.r),
+            tol: self.tol,
+            pairs: &pairs,
+            progress: None,
+        };
+        foot_params(&ctx, &s.0, q)
+    }
+}
+
+/// Vorbereitete Bildkurve eines Strichs für [`Images`].
+pub(crate) struct Prepared(Ev<'static>);
+
+impl Prepared {
+    pub(crate) fn stroke(&self) -> &Stroke {
+        &self.0.s
+    }
+
+    /// Bildpunkt bei `t`, relativ zur Projektion des Bezugspunkts.
+    pub(crate) fn point(&self, t: f64) -> DVec2 {
+        self.0.p(t)
     }
 }
 
@@ -1171,6 +1403,252 @@ mod tests {
         assert!(cross_in(&ctx, &ev(&a), &ev(&circ)).is_ok());
         assert!(cross_in(&ctx, &ev(&circ), &ev(&circ)).unwrap().is_empty());
         assert_eq!(pairs.get(), MAX_PAIR_TESTS);
+    }
+
+    fn ctx<'a>(basis: &'a Basis, pairs: &'a Cell<u64>) -> Ctx<'a> {
+        Ctx {
+            basis,
+            shift: DVec2::ZERO,
+            tol: geom_tol(20.0),
+            pairs,
+            progress: None,
+        }
+    }
+
+    fn stroke(curve: Curve, t0: f64, t1: f64) -> Stroke {
+        Stroke {
+            curve,
+            t0,
+            t1,
+            origin: crate::stroke::StrokeOrigin::Edge { body: 0, edge: 0 },
+        }
+    }
+
+    /// Rationale Kurve durch `points` (Grad 3, Knoten ganzzahlig).
+    fn spline(points: &[DVec3], weights: &[f64]) -> Curve {
+        let n = points.len();
+        let knots = (0..n + 4)
+            .map(|i| i.saturating_sub(3).min(n - 3) as f64)
+            .collect();
+        let c = planora_math::nurbs::NurbsCurve::new(3, knots, points.to_vec(), weights.to_vec());
+        Curve::nurbs(c.unwrap())
+    }
+
+    /// Bogen um die z-Achse als Freiformkurve; die Höhe steigt um `rise`, `bump` beult ihn aus.
+    fn helix(r: f64, from: f64, to: f64, rise: f64, bump: f64) -> Stroke {
+        let arc = planora_math::nurbs::NurbsCurve::elliptic_arc(
+            DVec3::ZERO,
+            DVec3::X * r,
+            DVec3::Y * r,
+            from,
+            to,
+        )
+        .unwrap();
+        let (d0, d1) = arc.domain();
+        let control: Vec<DVec3> = arc
+            .control_points()
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let h = rise * i as f64 / (arc.control_points().len() - 1) as f64;
+                let out = if i == 1 {
+                    p.normalize() * bump
+                } else {
+                    DVec3::ZERO
+                };
+                *p + out + DVec3::Z * h
+            })
+            .collect();
+        let c = planora_math::nurbs::NurbsCurve::new(
+            arc.degree(),
+            arc.knots().knots().to_vec(),
+            control,
+            arc.weights().to_vec(),
+        )
+        .unwrap();
+        stroke(Curve::nurbs(c), d0, d1)
+    }
+
+    /// Striche verschiedener Art für die Fußpunktsuche.
+    fn mixed() -> Vec<Stroke> {
+        let points = [
+            DVec3::new(0.0, 0.0, 0.0),
+            DVec3::new(1.0, 4.0, 1.0),
+            DVec3::new(3.0, -3.0, 2.0),
+            DVec3::new(5.0, 5.0, 1.0),
+            DVec3::new(6.0, 0.0, 0.0),
+            DVec3::new(9.0, 1.0, -1.0),
+        ];
+        let frame = planora_math::Frame::from_origin_normal(
+            DVec3::new(1.0, 2.0, 0.0),
+            DVec3::new(0.3, 0.5, 0.8),
+        );
+        vec![
+            stroke(spline(&points, &[1.0; 6]), 0.0, 3.0),
+            stroke(spline(&points, &[1.0, 5.0, 0.3, 2.0, 0.5, 1.0]), 0.2, 2.7),
+            stroke(Curve::Circle { frame, radius: 4.0 }, 0.5, 5.0),
+            helix(4.0, 0.3, 4.0, 2.0, 0.0),
+        ]
+    }
+
+    /// [`Ev::max_speed`] begrenzt die Sehnen dichter Proben und liegt nicht beliebig hoch.
+    #[test]
+    fn max_speed_bounds_dense_samples() {
+        for view in [ViewKind::Top, ViewKind::Front, ViewKind::Isometric] {
+            let basis = Basis::of(view);
+            for (k, s) in mixed().iter().enumerate() {
+                let ev = Ev::new(s, &basis, DVec3::ZERO).unwrap();
+                let (lo, hi) = range(s);
+                let n = 20_000;
+                let step = (hi - lo) / n as f64;
+                let fastest = (0..n)
+                    .map(|i| {
+                        let t = lo + step * i as f64;
+                        ev.p(t).distance(ev.p(t + step)) / step
+                    })
+                    .fold(0.0, f64::max);
+                let bound = ev.max_speed();
+                assert!(fastest <= bound * (1.0 + 1e-9), "{k}: {fastest} > {bound}");
+                // Mit gleichen Gewichten ist die Schranke brauchbar scharf.
+                if k != 1 {
+                    assert!(bound < 5.0 * fastest, "{k}: {bound} gegen {fastest}");
+                }
+            }
+        }
+    }
+
+    /// Fußpunktsuche mit Schranken gegen `Seg::closest` des Kernels: Wo dieser einen Punkt im
+    /// Gleichheitsabstand findet, findet sie ihn auch, und wo sie einen meldet, liegt er dort.
+    #[test]
+    fn feet_agree_with_the_closest_point_of_the_kernel() {
+        let basis = Basis::of(ViewKind::Top);
+        let pairs = Cell::new(0);
+        let ctx = ctx(&basis, &pairs);
+        let near = ctx.near();
+        let (mut found, mut missed) = (0, 0);
+        for (k, s) in mixed().iter().enumerate() {
+            let ev = Ev::new(s, &basis, DVec3::ZERO).unwrap();
+            // Dasselbe Bild als flache Kurve für den Kernel.
+            let flat = match &s.curve {
+                Curve::Nurbs(c) => {
+                    let control = c.control_points().iter().map(|p| p.with_z(0.0)).collect();
+                    Curve::nurbs(
+                        planora_math::nurbs::NurbsCurve::new(
+                            c.degree(),
+                            c.knots().knots().to_vec(),
+                            control,
+                            c.weights().to_vec(),
+                        )
+                        .unwrap(),
+                    )
+                }
+                _ => continue,
+            };
+            let seg = planora_kernel::boolean::Seg::new(flat, s.t0, s.t1);
+            for i in 0..400 {
+                let t = s.t0 + (s.t1 - s.t0) * ((i * 37) % 401) as f64 / 401.0;
+                let side = ev.d(t).perp().normalize();
+                let off = [0.0, 0.5, 0.99, 1.01, 1.5, 30.0, 1e4][i % 7] * near;
+                let q = ev.p(t) + side * off;
+                let feet = foot_params(&ctx, &ev, q);
+                let touches = !feet_search(&ctx, &ev, q, true).is_empty();
+                let dist = seg.closest(q.extend(0.0)).1;
+                if dist <= near * (1.0 - 1e-3) {
+                    assert!(!feet.is_empty() && touches, "{k} {t}: {dist}");
+                    found += 1;
+                } else if dist > near * (1.0 + 1e-3) {
+                    assert!(feet.is_empty() && !touches, "{k} {t}: {dist}");
+                    missed += 1;
+                }
+                for f in feet {
+                    assert!(ev.p(f).distance(q) <= near * (1.0 + 1e-9));
+                }
+            }
+        }
+        assert!(found > 400 && missed > 400, "{found} {missed}");
+    }
+
+    /// Schraubenkanten desselben Durchmessers längs der Achse gesehen: dieselbe Kreislinie, ohne
+    /// Zerlegung. Ein anderer Radius, eine andere Mitte, eine Beule oder ein anderer Blick nicht.
+    #[test]
+    fn helices_seen_along_the_axis_share_one_circle() {
+        let top = Basis::of(ViewKind::Top);
+        let same = |a: &Stroke, b: &Stroke, basis: &Basis| {
+            same_arc(
+                &Ev::new(a, basis, DVec3::ZERO).unwrap(),
+                &Ev::new(b, basis, DVec3::ZERO).unwrap(),
+            )
+        };
+        let a = helix(4.925, 0.0, 3.0, 1.0, 0.0);
+        let b = helix(4.925, 1.0, 4.5, -2.0, 0.0);
+        assert!(same(&a, &b, &top));
+        let circle = |r: f64, x: f64| {
+            let frame = planora_math::Frame {
+                origin: DVec3::new(x, 0.0, 7.0),
+                ..planora_math::Frame::WORLD
+            };
+            stroke(Curve::Circle { frame, radius: r }, 0.0, 6.0)
+        };
+        assert!(same(&a, &circle(4.925, 0.0), &top));
+        assert!(same(&circle(4.925, 0.0), &a, &top));
+        assert!(!same(&a, &circle(4.925 + 1.01 * ARC_TOL, 0.0), &top));
+        assert!(!same(&a, &circle(4.925, 1.01 * ARC_TOL), &top));
+        assert!(!same(&a, &helix(4.925, 0.0, 3.0, 1.0, 1e-4), &top));
+        assert!(!same(&a, &b, &Basis::of(ViewKind::Front)));
+        // Eine Strecke ist kein Kreis.
+        assert!(!same(&a, &line(DVec3::ZERO, DVec3::X, 0), &top));
+        let pairs = Cell::new(MAX_PAIR_TESTS);
+        let ctx = ctx(&top, &pairs);
+        let ev = |s| Ev::new(s, &top, DVec3::ZERO).unwrap();
+        assert!(cross_in(&ctx, &ev(&a), &ev(&b)).unwrap().is_empty());
+        assert_eq!(pairs.get(), MAX_PAIR_TESTS, "keine Zerlegung");
+    }
+
+    /// Das Zusammenfassen über Fächer liefert dasselbe wie der Vergleich mit allen bisherigen
+    /// Wurzeln, auch über die Naht einer geschlossenen Kurve.
+    #[test]
+    fn merging_roots_by_slots_matches_the_full_search() {
+        let basis = Basis::of(ViewKind::Top);
+        let pairs = Cell::new(0);
+        let ctx = ctx(&basis, &pairs);
+        let full = std::f64::consts::TAU;
+        let frame = planora_math::Frame::WORLD;
+        for s in [
+            stroke(Curve::Circle { frame, radius: 5.0 }, 0.0, full),
+            stroke(Curve::Circle { frame, radius: 5.0 }, 1.0, 1.0 + full),
+            helix(5.0, 0.0, 3.0, 0.0, 0.0),
+        ] {
+            let ev = Ev::new(&s, &basis, DVec3::ZERO).unwrap();
+            let (lo, hi) = range(&s);
+            let w = hi - lo;
+            // Haufen dicht beieinander, zwei davon beidseits der Naht.
+            let roots: Vec<(f64, f64)> = (0..600)
+                .map(|i| {
+                    let base = [0.0, 0.2, 0.2 + 1.5 * LEAF_REL, 0.7, 1.0][i % 5];
+                    let jitter = (((i * 71) % 113) as f64 / 113.0 - 0.5) * 2.5 * LEAF_REL;
+                    let s = lo + w * (base + jitter).clamp(0.0, 1.0);
+                    (s, s)
+                })
+                .collect();
+            // Zwei gleiche Kurven: keine Wurzel ist transversal, der Fehler ist immer null.
+            let mut want: Vec<(f64, f64)> = Vec::new();
+            for &(a, b) in &roots {
+                let same = |e: &&(f64, f64)| {
+                    param_dist(&s, e.0, a) <= LEAF_REL * w && param_dist(&s, e.1, b) <= LEAF_REL * w
+                };
+                if want.iter().find(same).is_none() {
+                    want.push((a, b));
+                }
+            }
+            want.sort_by(|x, y| x.0.total_cmp(&y.0));
+            let mut got: Vec<(f64, f64)> = finish(&ctx, &ev, &ev, roots)
+                .iter()
+                .map(|c| (c.ta, c.tb))
+                .collect();
+            got.sort_by(|x, y| x.0.total_cmp(&y.0));
+            assert_eq!(got, want);
+            assert!(want.len() >= 4 && want.len() < 40, "{}", want.len());
+        }
     }
 
     #[test]

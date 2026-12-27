@@ -36,7 +36,9 @@ use crate::raycast::Region;
 use crate::stroke::{Stroke, StrokeOrigin};
 use planora_exchange::Progress;
 use planora_i18n::tr;
-use planora_kernel::boolean::{Containment, FaceGeom, face_geom, loop_points, point_in_face};
+use planora_kernel::boolean::{
+    Containment, FaceAccel, FaceGeom, face_geom, loop_points, winding_at_with,
+};
 use planora_kernel::{Curve, NurbsSurfaceData, Surface};
 use planora_math::nurbs::{NurbsCurve, NurbsSurface};
 use planora_math::{DVec2, DVec3, Frame, TAU, Tolerance};
@@ -165,11 +167,34 @@ pub fn silhouette_strokes(
             // und projiziert dabei jeden Randpunkt auf die Fläche).
             let region = matches!(surface, Surface::Nurbs(_))
                 .then(|| Region::new(fg.clone(), REGION_FACTOR * tol.linear));
+            // Analytische Flächen fragen wie `point_in_face` des Kernels: erst der Rand, dann der
+            // Umlauf. Randstücke und Randpolygone sind dafür einmal vorbereitet.
+            let accel = FaceAccel::new();
+            let rim: Vec<_> = match &region {
+                Some(_) => Vec::new(),
+                None => fg
+                    .loops
+                    .iter()
+                    .flatten()
+                    .map(|s| (s, crate::raycast::seg_part_boxes(s), s.search_points()))
+                    .collect(),
+            };
+            let last = std::cell::Cell::new((f64::NAN, f64::NAN));
             let in_face = |p: DVec3| match &region {
                 Some(r) => r
-                    .classify(REGION_FACTOR * tol.linear, p, surface.project(p))
+                    .classify(
+                        REGION_FACTOR * tol.linear,
+                        p,
+                        foot_on(surface, p, &last, tol.linear),
+                    )
                     .is_some(),
-                None => point_in_face(&fg, p, &tol) != Containment::Outside,
+                None => {
+                    rim.iter().any(|(s, parts, points)| {
+                        crate::raycast::parts_distance(parts, p) <= tol.linear
+                            && s.closest_among(points, p).1 <= tol.linear
+                    }) || winding_at_with(&fg, &accel, p, surface.project(p))
+                        != Containment::Outside
+                }
             };
             let origin = StrokeOrigin::Silhouette {
                 body: bi,
@@ -759,6 +784,28 @@ fn hidden_change(
     }
     Ok(false)
 }
+
+/// `(u, v)` eines Punkts, der auf der Fläche liegt: vom vorigen Punkt aus (die Punkte eines Wegs
+/// liegen dicht beieinander). Nur ein Ergebnis im Abstand höchstens `tol` zählt, ein näheres gibt
+/// es dann nicht; sonst die globale Suche.
+fn foot_on(
+    surface: &Surface,
+    p: DVec3,
+    last: &std::cell::Cell<(f64, f64)>,
+    tol: f64,
+) -> (f64, f64) {
+    let uv = match surface {
+        Surface::Nurbs(data) if last.get().0.is_finite() => data
+            .closest(p, Some(last.get()))
+            .filter(|r| r.2 <= tol)
+            .map(|r| (r.0, r.1)),
+        _ => None,
+    }
+    .unwrap_or_else(|| surface.project(p));
+    last.set(uv);
+    uv
+}
+
 /// Umrissketten einer Freiformfläche (siehe Modulbeschreibung).
 fn outline_chains(
     data: &NurbsSurfaceData,

@@ -108,6 +108,8 @@ mod stage9_sheet;
 mod units;
 #[path = "vertex_loop.rs"]
 mod vertex_loop;
+#[path = "views_unchanged.rs"]
+mod views_unchanged;
 // --- END Testliste ---
 
 /// Schlägt fehl, wenn eine Datei in `tests/` nicht in der Liste oben steht (sie liefe sonst
