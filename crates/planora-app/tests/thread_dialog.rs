@@ -681,6 +681,33 @@ fn applying_ignores_a_preview_of_something_else() {
     }
 }
 
+/// Ein anderer Modellstand und eine Vorschau, die noch läuft, zählen auch nicht.
+#[test]
+fn applying_ignores_a_preview_of_another_model_or_still_running() {
+    for running in [true, false] {
+        let mut rig = low_bolt();
+        let (id, step) = shortened(&mut rig);
+        preview_says(&mut rig, "Grund der Vorschau");
+        if running {
+            let pv = rig.st().extrude_preview.as_mut().unwrap();
+            let key = pv.key().expect("Wunsch").clone();
+            pv.request_with(key, planora_feature::BodyOp::Join, |progress| {
+                while !progress.is_cancelled() {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                Err("abgebrochen".into())
+            });
+            assert!(pv.busy());
+        } else {
+            let before = rig.st().document.model_edit_count();
+            rig.st().document.add_parameter_default().unwrap();
+            assert_ne!(rig.st().document.model_edit_count(), before);
+        }
+        rig.st().apply_face_step_edit(id, step, &[]).unwrap();
+        assert!(flanks(rig.st(), 0) > 0);
+    }
+}
+
 #[test]
 fn a_copied_body_keeps_the_turns() {
     let mut rig = low_bolt();

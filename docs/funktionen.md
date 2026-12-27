@@ -475,7 +475,7 @@ Grenzen:
 - Höchstens 200 Gänge je Fläche, Steigung ab 0,2 mm, Radius bis 400 mm. Darüber oder darunter nennt das Programm den Grund.
 - An Langlöchern, Ovalen und gerundeten Kanten, die glatt in die Nachbarfläche übergehen, geht es nicht, ebenso wenig, wenn im Bereich des Gewindes Material vor der Wand steht (Feder, Nase, D-Loch).
 - „Fläche versetzen“, „Fläche ersetzen“ und „Flächen verschieben“ gehen an einem Körper mit Gängen nicht. Ändere die Fläche vor dem Gewinde.
-- Die Vorschau rechnet im Hintergrund. Beim Bestätigen steht das Fenster, bis alles gerechnet ist, bei vielen Gängen auch länger. Zeichnungsansichten mit modellierten Gängen rechnen lange: bei vier Gängen etwa 6 bis 30 Sekunden, bei acht bis zu zwei Minuten, bei zwanzig von oben über zehn.
+- Die Vorschau rechnet im Hintergrund. Beim Bestätigen steht das Fenster, bis alles gerechnet ist, bei vielen Gängen auch länger. Zeichnungsansichten mit modellierten Gängen brauchen einen Moment: bei vier Gängen etwa eine Sekunde (mit Querloch bis drei), bei zwanzig etwa 5 bis 8 Sekunden, bei sehr vielen Gängen Minuten (200 Gänge von oben: etwa fünf).
 
 ### Eigene Gewinde
 

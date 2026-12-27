@@ -5272,7 +5272,8 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 - **Modelliertes Gewinde, mehrere gerundete Nuten mit Fase:** Drei gerundete Nuten, die auch die Fase am Ende
   teilen, lehnt das Programm oft ab (Bolzen Ø 10, Fase 1 × 45°, Rundung 0,3: in einer Probe 11 von 52, bei
   gleichmäßig verteilten Nuten 39 von 48). Meist ist dann die Arbeitsgrenze für Freiformflächen erreicht; der
-  Fehler nennt den Grund. Mit scharfen Kanten geht es.
+  Fehler nennt den Grund. Mit wenigen scharfen Nuten (geprüft: drei) geht es; ab etwa acht scharfen Nuten scheitert
+  auch das oft an der Arbeitsgrenze.
 - **Modelliertes Gewinde, Material vor der Wand (Abweichung von Fusion):** Steht im Bereich des Gewindes Material
   von der Wand vor (D-Loch, Feder, Nase), kommt ein Fehler mit Grund. Fusion schneidet dahinter eine von außen
   unsichtbare Nut. Grund: Eine Schraube passt dort nicht hinein, und den Hohlraum sähe niemand. Neben dem Gewinde
@@ -5322,12 +5323,27 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   modellierten Gewinden ist das spürbar. Schritt samt Netz im Release unter Windows (27.12.2026, Messtests
   `twenty_modeled_turns_with_mesh_are_fast` und `sixteen_modeled_holes_are_fast`): 20 Gänge M10x1,5 1,2 bis 1,4 s,
   davon 0,2 bis 0,3 s der Schritt (Grenzwert 3 s); Platte mit 16 Bohrungen M6, 10 tief, 14,1 bis 14,9 s, davon rund 6,5 s der Schritt
-  (Grenzwert 30 s). Übernehmen fragt seit dieser Etappe zuerst die Vorschau und rechnet dann nur einmal; wer schneller bestätigt, als die
-  Vorschau fertig ist, wartet weiter doppelt. Lehnt die Vorschau ab, gilt ihr Grund, auch wenn nur das Netz scheitert.
-- **Zeichnungsansicht mit modellierten Gängen rechnet lange** (M10x1,5, Release, Einzelmessung vom 27.12.2026, teils mit
-  anderen Läufen nebenher): mit 4 Gängen 6 s von vorn, 29 s von oben, 24 s isometrisch; mit 8 Gängen 10, 111 und 117 s;
-  mit 20 Gängen 30 s von vorn und 812 s von oben; mit 4 Gängen und Querloch 56, 96
-  und 38 s. Die Rechnung läuft im Hintergrund. Die Ursache ist nicht untersucht. Für Zeichnungen ist das gezeichnete Gewinde die bessere Wahl.
+  (Grenzwert 30 s). „Übernehmen“ beim Bearbeiten fragt zuerst die Vorschau und rechnet dann nur einmal; das gilt für die
+  Bohrung und die Fenster über `face_edit_step.rs` (Gewinde, „Fläche versetzen“, „Fläche ersetzen“, „Flächen
+  verschieben“, Teilen, Kombinieren), nicht für Extrusion, Drehung und Schale. Wer schneller bestätigt, als die
+  Vorschau fertig ist, wartet doppelt und erfährt nicht, wenn nur das Netz scheitert.
+- **Zeichnungsansicht mit modellierten Gängen** (M10x1,5, Release unter Windows, Einzelmessungen vom 27.12.2026; von
+  vorn, von oben und isometrisch; in Klammern vor der Beschleunigung):
+
+  | Gänge | vorn | oben | isometrisch |
+  |---|---|---|---|
+  | 4 | 1,0 s (6) | 0,5 s (26) | 1,0 s (36) |
+  | 4 mit Querloch | 2,8 s (79) | 1,4 s (109) | 1,3 s (40) |
+  | 8 | 1,9 s (13) | 1,2 s (121) | 2,5 s (122) |
+  | 20 | 6,2 s (31) | 4,7 s (779) | 5,5 s (262) |
+  | 20 mit Querloch | 4,9 s (38) | 7,9 s (1412) | 5,6 s (224) |
+
+  Messtest `twenty_turns_are_drawn_in_seconds` (Grenzwert je Ansicht: erste Messung × 2). Ursachen waren: Schraubenkanten
+  desselben Durchmessers liegen von oben genau aufeinander und wurden wie sich kreuzende Kurven zerlegt; jeder
+  Prüfstrahl teilte die Freiformflächen neu auf. Jetzt gilt dieselbe Kreislinie als deckungsgleich, und die
+  Unterteilung wird je Ansicht gemerkt, für alle Flächen zusammen höchstens 256 MB (20 Gänge: bis 53 MB). Die
+  Ansichten sind dieselben wie vorher (15 Ansichten mit 2 bis 20 Gängen und die mit Querloch bytegleich verglichen).
+  Offen: 200 Gänge von oben brauchen noch etwa fünf Minuten und rund 400 MB; der Aufwand wächst dort stärker als die Zahl der Gänge.
 - **Querloch mit gerundeter oder gefaster Mündung:** Der Kernel kann die Kante zwischen Querloch und Bolzen nicht runden
   und nicht fasen (Ø 3 durch Ø 10: „An der Ecke treffen 2 Flächen zusammen; unterstützt sind drei“). Ein modelliertes
   Gewinde neben so einem Loch ist deshalb ungeprüft.

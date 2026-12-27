@@ -336,6 +336,10 @@ impl Body<'_> {
     }
 
     /// Der Raum zwischen dem Umriss `body` und dem Radius `clear`, um `gap` vom Körper abgerückt.
+    ///
+    /// Setzt an Fasen gleiche Schenkel (45°) voraus, wie `Detail::Chamfer` sie verlangt: An den Enden
+    /// wird nur die Höhe um `gap` begrenzt, der Radius nicht nachgeführt. Bei anderen Winkeln passte
+    /// die Zone an einer Fase in einer Innenecke dort nicht mehr zum Körper.
     fn zone(
         &self,
         wall: &CutWall<'_>,
