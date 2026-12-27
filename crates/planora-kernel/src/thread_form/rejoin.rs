@@ -4,6 +4,7 @@
 //! Mantellinien. Hier stammen beide Stücke aus derselben Fläche; deshalb darf die Trennkante
 //! beliebig verlaufen, und Träger und Parameterbereich bleiben die der ganzen Fläche.
 
+use super::extent::is_kept;
 use crate::boolean::sew::{merge_collinear_at, without_unused};
 use crate::face_merge::merge_cocircular_at;
 use crate::geometry::{Curve, Surface, UvRect};
@@ -66,6 +67,10 @@ pub(super) fn rejoin(
         let Some(Joined { face, seam }) = joined(&solid, &members, &shared) else {
             continue;
         };
+        // Das Zusammenfügen darf das Volumen nicht ändern.
+        if !is_kept(&solid, &members, &face, seam.as_ref()) {
+            continue;
+        }
         if let Some((id, edge)) = seam {
             out.edges[id] = edge;
         }

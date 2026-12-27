@@ -522,3 +522,27 @@ fn split_faces(solid: &Solid) -> HashMap<usize, usize> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::primitives::make_cylinder;
+
+    /// Der Mantel stößt an Boden und Deckel. Tragen Mantel und Deckel dieselbe Nummer, gelten sie als
+    /// Teile einer Fläche.
+    #[test]
+    fn faces_that_stay_split_are_counted() {
+        let mut s = make_cylinder(5.0, 10.0, &Tolerance::default()).unwrap();
+        mark(&mut s, |i, _| Some(provisional(OWN, i)));
+        assert!(split_faces(&s).is_empty());
+        let is_wall = |f: &Face| matches!(f.surface, Surface::Cylinder { .. });
+        let wall = s.faces.iter().find(|(_, f)| is_wall(f)).unwrap().0;
+        let lids = s.faces.iter().filter(|(_, f)| !is_wall(f));
+        let lids: Vec<_> = lids.map(|(id, _)| id).collect();
+        for (n, lid) in lids.into_iter().enumerate() {
+            s.faces[lid].tag = s.faces[wall].tag.clone();
+            let split = split_faces(&s);
+            assert_eq!(split, HashMap::from([(wall.index(), n + 1)]));
+        }
+    }
+}

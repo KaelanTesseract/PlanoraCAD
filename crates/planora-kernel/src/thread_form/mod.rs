@@ -3,6 +3,7 @@
 
 mod build;
 mod direct;
+mod extent;
 mod insert;
 mod profile;
 mod rejoin;

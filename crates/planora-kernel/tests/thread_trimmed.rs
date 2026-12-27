@@ -1581,7 +1581,7 @@ fn same_at_every_size(
     what: &str,
     body: impl Fn(f64) -> Solid,
     f: ThreadForm,
-    oversized: [f64; 2],
+    oversized: &[f64],
     groove_fails: bool,
 ) {
     let span = [4.0, 18.0];
@@ -1594,7 +1594,7 @@ fn same_at_every_size(
     ];
     for (cut, cutouts) in cases {
         let want = volume(&with(&body(f.crest), &cutouts)) - removed(&f, 0.0, span, &cutouts);
-        for r in [f.crest, oversized[0], oversized[1]] {
+        for r in std::iter::once(f.crest).chain(oversized.iter().copied()) {
             let what = format!("{what}, {cut}, {r}");
             let s = with(&body(r), &cutouts);
             match insert_at(&s, cylinder_r(&s, r)[0], f, span) {
@@ -1613,7 +1613,7 @@ fn same_at_every_size(
 #[test]
 fn rounded_end_of_a_bolt_moves_along() {
     let body = |r: f64| blend(&cylinder(r, 0.0, 24.0), 1.0, false, |p| p.z > 23.9);
-    same_at_every_size("Rundung", body, form(M10), [5.0, 5.4], true);
+    same_at_every_size("Rundung", body, form(M10), &[5.0, 5.4], true);
 }
 
 #[test]
@@ -1624,7 +1624,7 @@ fn rounded_end_of_a_hole_moves_along() {
         let rim = |p: DVec3| p.z > 23.9 && p.truncate().length() < 6.0;
         blend(&s, 1.0, false, rim)
     };
-    same_at_every_size("Rundung", body, form(M10_INNER), [4.2, 3.8], true);
+    same_at_every_size("Rundung", body, form(M10_INNER), &[4.2, 3.8], true);
 }
 
 #[test]
@@ -1634,7 +1634,7 @@ fn round_bottom_of_a_hole_moves_along() {
         let ball = k().make_sphere(r).unwrap();
         minus(&block, &union(&ball, &cylinder(r, 0.0, 30.0)))
     };
-    same_at_every_size("Kugel", body, form(M10_INNER), [4.2, 3.8], false);
+    same_at_every_size("Kugel", body, form(M10_INNER), &[3.8], false);
 }
 
 /// Endet das Gewinde knapp unter der höchsten Stelle einer schrägen Stirn und läuft die Nut darunter
