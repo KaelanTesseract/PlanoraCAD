@@ -53,12 +53,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// zwei Aussparungen dort ungünstig treffen, folgen die weiteren Werte.
 const RAISES: [f64; 3] = [0.05, 0.02, 0.08];
 /// So weit (Anteil des Radius) reicht der Schnitt über die weggerückte Wand hinaus.
-const MARGIN: f64 = 0.01;
+pub(super) const MARGIN: f64 = 0.01;
 /// Ab diesem Abstand (Anteil des Radius) zwischen Wand und Spitze ist kein Wegrücken nötig.
 const CLEAR_SURPLUS: f64 = 0.001;
 /// Abstand zur Wand, ab dem Material davor gesucht wird. Was an der Wand selbst ansetzt, findet
 /// [`CutWall::ledges`].
-const CLEARANCE: f64 = 2e-3;
+pub(super) const CLEARANCE: f64 = 2e-3;
 /// Näher am Ende des Gewindes (mm) misslingt der Schnitt durch die Wand neben einem Vorsprung oft.
 const TIGHT: f64 = 0.05;
 /// So weit (in Steigungen) steht der Gewindekörper über die Enden des Gewindes hinaus.

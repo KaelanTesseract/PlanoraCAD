@@ -5278,7 +5278,8 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   unsichtbare Nut. Grund: Eine Schraube passt dort nicht hinein, und den Hohlraum sähe niemand. Neben dem Gewinde
   bleibt das Material stehen, ebenso ein Zapfen oder Stift ohne Berührung. Steht er näher als etwa 3 % des Radius
   vor der Wand, kommt ein Fehler, weil der Schnitt so viel Platz braucht. Dasselbe gilt oft, wenn eine Nase
-  direkt am Ende des Gewindes beginnt; etwa 0,2 mm Abstand genügen.
+  direkt am Ende des Gewindes beginnt; etwa 0,2 mm Abstand genügen. Auf einer Fase am Gewinde ist eine Nase, die in
+  den Schnitt ragt, ebenso ein Fehler; steht sie dort weniger als etwa 0,004 mm vor, geht dieser Rest ohne Meldung weg.
 - **Modelliertes Gewinde, Nase mit Hohlkehle:** Steht neben dem Gewinde eine Nase, deren Übergang zur Wand
   ausgerundet ist, scheitert das Gewinde bei einer Wand mit Überstand. Auf Maß geht es.
 - **Modelliertes Gewinde, schmaler Kopf:** Ist ein Kopf oder Vierkant am Ende der Wand stellenweise schmaler als

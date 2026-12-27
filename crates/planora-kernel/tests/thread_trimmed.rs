@@ -1477,6 +1477,63 @@ fn a_nose_on_the_chamfer_is_whole_or_refused() {
     }
 }
 
+/// Eine Kugel hat über der Fase keine Kante außer ihrer Naht. Auch sie bleibt ganz oder ist ein Fehler,
+/// gleich, wie sie gedreht ist, am Bolzen wie in der Senkung einer Mutter.
+#[test]
+fn a_ball_on_the_chamfer_is_whole_or_refused() {
+    let bolt = grooved_and_chamfered(&[slot([3.0, -1.0, -1.0], [6.0, 1.0, 13.0], 0.0)], true);
+    let nut = grooved_hole(false);
+    let poles = [
+        ("längs Z", DMat4::IDENTITY),
+        ("längs Y", DMat4::from_rotation_x(FRAC_PI_2)),
+        ("längs -Y", DMat4::from_rotation_x(-FRAC_PI_2)),
+        ("längs X", DMat4::from_rotation_y(FRAC_PI_2)),
+        (
+            "schräg",
+            DMat4::from_rotation_y(0.7) * DMat4::from_rotation_x(0.4),
+        ),
+    ];
+    // Mitte, Radius und ob die Kugel sicher in den Schnitt ragt.
+    let noses = [
+        ("Bolzen", &bolt, 5.0, form(M10), [0.0, 8.0], (-4.5, 11.4)),
+        (
+            "Mutter",
+            &nut,
+            4.2,
+            form(M10_INNER),
+            [0.0, 15.0],
+            (-4.6, 19.4),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (body, plain, wall, form, span, (x, z)) in noses {
+        insert_at(plain, cylinder_r(plain, wall)[0], form, span).unwrap();
+        for (radius, cut) in [(0.5, true), (0.4, body == "Mutter"), (0.3, false)] {
+            for (pole, turn) in &poles {
+                let ball = k().make_sphere(radius).unwrap();
+                let place = DMat4::from_translation(DVec3::new(x, 0.0, z)) * *turn;
+                let ball = ball.transformed(&place).unwrap();
+                let s = union(plain, &ball);
+                let ok = match insert_at(&s, cylinder_r(&s, wall)[0], form, span) {
+                    Err(e) => e == ThreadFormError::Protrusion,
+                    Ok(t) => {
+                        let kept = k().boolean(&t, &ball, BoolOp::Intersection).unwrap();
+                        !cut && (volume(&kept) - volume(&ball)).abs() < 1e-7
+                    }
+                };
+                println!(
+                    "{body} r {radius} {pole}: {}",
+                    if ok { "gut" } else { "falsch" }
+                );
+                if !ok {
+                    wrong.push(format!("{body} r {radius} {pole}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "still angeschnitten: {wrong:?}");
+}
+
 /// Sackloch mit Senkung und einer Nut mit gerundeten Kanten.
 #[test]
 fn drilled_hole_with_a_rounded_groove() {
@@ -1488,8 +1545,81 @@ fn drilled_hole_with_a_rounded_groove_through_both_ends() {
     rounded_groove_in_a_hole(true);
 }
 
-fn rounded_groove_in_a_hole(through: bool) {
-    let f = form(M10_INNER);
+/// Durchgangslöcher mit Senkung und einer Nut mit gefasten Kanten, bei denen die Suche nach Nasen mit dem
+/// ersten Abstand zum Körper scheitert. Sie haben keine Nase und werden nicht abgelehnt.
+#[test]
+fn countersunk_holes_with_a_chamfered_groove_have_no_nose() {
+    // Radius, Höhe der Wand, Höhe oben, Steigung oben, Senkung unten 45°.
+    let m30 = [
+        13.269771912418799,
+        21.664606179504315,
+        25.200078180119295,
+        1.0,
+        0.0,
+    ];
+    let m8 = [
+        3.4020452689972758,
+        7.90135671027236,
+        8.807605318280842,
+        0.5501825797822435,
+        0.8838780439702019,
+    ];
+    let grooves = [
+        [
+            23.769771912418797,
+            3.630692320968226,
+            1.2344682763944355,
+            2.1720224297771824,
+        ],
+        [
+            6.202045268997276,
+            0.5555820343026995,
+            0.14735615871224,
+            4.733615887010624,
+        ],
+    ];
+    let forms = [
+        [13.36321198684824, 15.3, 14.0906733260268, 3.5],
+        [3.4154328524458, 4.08, 3.675240473581, 1.25],
+    ];
+    for (i, [r, wall, top, slope, below]) in [m30, m8].into_iter().enumerate() {
+        let [deep, half, size, turn] = grooves[i];
+        let hole = minus(
+            &block([-4.0 * r, -4.0 * r, -below], [4.0 * r, 4.0 * r, top]),
+            &cylinder(r, -below - 1.0, top + below + 2.0),
+        );
+        let groove = slot([0.0, -half, -below - 2.0], [deep, half, top + 2.0], turn);
+        let s = blend(&with(&hole, &[groove]), size, true, |p| {
+            let along = p.truncate().dot(DVec2::from_angle(turn));
+            along > 0.0 && (p.truncate().length() - r).abs() < 1e-7 && p.z > 0.1 && p.z < wall
+        });
+        let up = top - wall + 1.0;
+        let s = minus(
+            &s,
+            &turned(&[
+                (0.0, wall),
+                (r, wall),
+                (r + slope * up, wall + up),
+                (0.0, wall + up),
+            ]),
+        );
+        let s = if below > 0.0 {
+            let down = below + 1.0;
+            let cone = [(0.0, -down), (r + down, -down), (r, 0.0), (0.0, 0.0)];
+            minus(&s, &turned(&cone))
+        } else {
+            s
+        };
+        let form = form(forms[i]);
+        let t = insert_at(&s, cylinder_r(&s, r)[0], form, [1.0, 0.9 * wall])
+            .unwrap_or_else(|e| panic!("Körper {i}: {e:?}"));
+        assert_sound(&t, "Senkung und gefaste Nut");
+    }
+}
+
+/// Sackloch r 4,2 von 4 bis 19 mit Senkung 1 × 45°, dazu eine Nut mit gerundeten Kanten: kurz zwischen
+/// den Enden oder durch Grund und Senkung.
+fn grooved_hole(through: bool) -> Solid {
     let slope = 59f64.to_radians().tan();
     let (r, low) = (4.2, 4.0);
     let hole = turned(&[
@@ -1503,21 +1633,13 @@ fn rounded_groove_in_a_hole(through: bool) {
     let long = |p: DVec3| {
         (p.truncate().length() - r).abs() < 1e-9 && p.y.abs() < 1.01 && (p.z - 11.0).abs() < 1.5
     };
-    let new_low = low + (f.crest - r) / slope;
-    // Was die Rundung 0,2 an den Kanten wegnimmt.
-    let center = DVec3::new((4.4_f64.powi(2) - 1.44).sqrt(), 1.2, 0.0);
-    let rounded = move |p: DVec3| {
-        let p = DVec3::new(p.x, p.y.abs(), 0.0);
-        let near = p.y > 1.0 && p.x < center.x && center.cross(p).z < 0.0;
-        near && p.distance(center) > 0.2
-    };
     // Kurze Nut zwischen den Enden, dann eine durch Grund und Senkung.
     let straight = minus(
         &block([-15.0, -15.0, 0.0], [15.0, 15.0, 20.0]),
         &cylinder(r, -1.0, 22.0),
     );
     let floor = minus(&cylinder(9.0, 0.0, 6.0), &hole);
-    let s = if through {
+    if through {
         let nut = slot([0.0, -1.0, -1.0], [6.0, 1.0, 21.0], 0.0);
         // Der Grund kommt als Stopfen wieder hinein, die Nut läuft daran vorbei.
         let s = blend(&with(&straight, &[nut]), 0.2, false, long);
@@ -1529,7 +1651,22 @@ fn rounded_groove_in_a_hole(through: bool) {
     } else {
         let nut = slot([0.0, -1.0, 7.0], [6.0, 1.0, 15.0], 0.0);
         blend(&with(&plain, &[nut]), 0.2, false, long)
+    }
+}
+
+fn rounded_groove_in_a_hole(through: bool) {
+    let f = form(M10_INNER);
+    let slope = 59f64.to_radians().tan();
+    let (r, low) = (4.2, 4.0);
+    let new_low = low + (f.crest - r) / slope;
+    // Was die Rundung 0,2 an den Kanten wegnimmt.
+    let center = DVec3::new((4.4_f64.powi(2) - 1.44).sqrt(), 1.2, 0.0);
+    let rounded = move |p: DVec3| {
+        let p = DVec3::new(p.x, p.y.abs(), 0.0);
+        let near = p.y > 1.0 && p.x < center.x && center.cross(p).z < 0.0;
+        near && p.distance(center) > 0.2
     };
+    let s = grooved_hole(through);
     for (span, ends) in [
         ([0.0, 15.0], vec![new_low, 19.0]),
         ([0.0, 9.0], vec![new_low, low + 9.0]),

@@ -12,13 +12,13 @@
 use super::build::{END_ROLE, check_length, raised, tag};
 use super::profile::MIN_SIZE;
 use super::trimmed::{
-    CUT, CutWall, OWN, Trimmer, face_heights, from_boolean, mark, own_index, points, provisional,
-    rejoined, trim,
+    CLEARANCE, CUT, CutWall, MARGIN, OWN, Trimmer, face_heights, from_boolean, mark, own_index,
+    points, provisional, rejoined, trim,
 };
 use super::{ThreadCut, ThreadFormError};
-use crate::boolean::{BoolOp, boolean_cancellable};
+use crate::boolean::{BoolOp, BooleanError, boolean_cancellable};
 use crate::face_ops::detail::{Detail, Details};
-use crate::geometry::{Curve, Surface};
+use crate::geometry::Surface;
 use crate::ids::Id;
 use crate::profile::{ProfileLoop, Segment};
 use crate::revolve::revolve;
@@ -27,8 +27,11 @@ use crate::validate::NURBS_EDGE_TOL;
 use planora_math::{DVec2, DVec3, Tolerance};
 use std::sync::atomic::AtomicBool;
 
-/// Punkte je Kante für die Suche nach Material, das vorsteht.
+/// Punkte je Kante für die Suche nach dem nächsten Stück einer Fase.
 const SAMPLES: u32 = 64;
+/// Vielfache des Abstands, mit denen [`Body::check_clear`] nach Vorsprüngen sucht. Scheitert der Schnitt mit
+/// einem, weil eine Fläche des Körpers dort ungünstig liegt, folgt der nächste.
+const GAP_PARTS: [f64; 5] = [1.0, 0.5, 1.5, 2.0, 0.2];
 
 /// Gewinde an der Wand, zu der `face` gehört. Ihre Enden müssen Ebenen quer zur Achse oder Kegel um
 /// sie sein; sonst ist es [`Trim`](ThreadFormError::Trim) ohne Text, den der Aufrufer ersetzt.
@@ -179,19 +182,10 @@ impl Body<'_> {
                 {
                     return Err(unsuitable());
                 }
-                // Bis `beyond` schneidet das Gewinde alles bis zur Spitze weg.
-                let allowed = |h: f64| {
-                    let cone = radius + slope * (h - z);
-                    if wall.inward {
-                        cone.min(self.crest)
-                    } else {
-                        cone.max(self.crest)
-                    }
-                };
-                let clear = wall.radius + (wall.radius - self.crest);
-                if self.sticks_out(wall, [z, beyond], allowed, clear) {
-                    return Err(ThreadFormError::Protrusion);
-                }
+                // Bis `beyond` schneidet das Gewinde alles bis zur Spitze weg, nach außen bis zum Rand
+                // seines Kerns.
+                let body = [(z, radius), (height, self.crest), (beyond, self.crest)];
+                self.check_clear(wall, &body, wall.beyond(MARGIN * wall.radius))?;
                 End {
                     height,
                     beyond: Some(beyond),
@@ -273,20 +267,17 @@ impl Body<'_> {
                     flat: None,
                 }
             };
-            // Was über den Körper ohne Vorsprünge hinausragt, schnitte der Ring still an.
-            let allowed = |h: f64| {
-                if (h - z) * out <= 0.0 {
-                    wall.radius
-                } else if (h - far) * out <= NURBS_EDGE_TOL {
-                    radius + slope * (h - z)
-                } else {
-                    ring.radius_at(h)
-                }
-            };
-            let clear = self.clear_of(&wall, &ring);
-            if self.sticks_out(&wall, [ring.from.0, ring.to.0], allowed, clear) {
-                return Err(ThreadFormError::Protrusion);
+            // Umriss des Körpers ohne Vorsprünge im Bereich des Rings.
+            let edge = radius + slope * (far - z);
+            let mut body = vec![(ring.from.0, wall.radius), (z, wall.radius)];
+            if ring.flat.is_some() {
+                body = vec![(z, wall.radius), (far, edge)];
+            } else if !ring.step {
+                // Hinter der Stirn ist kein Körper mehr, dort zählt der Ring selbst.
+                let behind = far + out * self.gap(&wall);
+                body.extend([(behind, edge), (behind, ring.radius_at(behind)), ring.to]);
             }
+            self.check_clear(&wall, &body, self.clear_of(&wall, &ring))?;
             let cut = self.carved(&wall, &beside, &ring)?;
             self = self.with(cut)?;
         }
@@ -304,55 +295,102 @@ impl Body<'_> {
         }
     }
 
-    /// Steht zwischen den Höhen `span` Material weiter vor als der erlaubte Radius in dieser Höhe? Was
-    /// erst jenseits von `clear` beginnt, steht frei daneben und zählt nicht.
-    fn sticks_out(
+    /// Abstand, den die Suche nach Vorsprüngen zum Körper hält, damit sie ihn selbst nicht trifft.
+    fn gap(&self, wall: &CutWall<'_>) -> f64 {
+        CLEARANCE.min(0.25 * (wall.radius - self.crest).abs())
+    }
+
+    /// Ein Fehler, wenn zwischen dem Umriss `body` (Höhe und Radius) und dem Radius `clear` Material
+    /// steht: Es fehlte nach dem Schnitt. Was weniger als etwa [`gap`](Self::gap) vorsteht, zählt nicht.
+    fn check_clear(
         &self,
         wall: &CutWall<'_>,
-        span: [f64; 2],
-        allowed: impl Fn(f64) -> f64,
+        body: &[(f64, f64)],
         clear: f64,
-    ) -> bool {
-        // Genau an den Enden liegen die Flächen, an denen der Schnitt aufhört, etwa die unter einem Kopf.
-        let low = span[0].min(span[1]) + NURBS_EDGE_TOL;
-        let high = span[0].max(span[1]) - NURBS_EDGE_TOL;
-        let side = if wall.inward { -1.0 } else { 1.0 };
-        // Lage quer zur Achse: 0 erlaubt, 1 im Weg, 2 frei daneben.
-        let zone = |p: &DVec3| {
-            let r = p.truncate().length();
-            if (r - allowed(p.z)) * side <= NURBS_EDGE_TOL {
-                0
-            } else if (r - clear) * side < 0.0 {
-                1
-            } else {
-                2
+    ) -> Result<(), ThreadFormError> {
+        let length = (body[body.len() - 1].0 - body[0].0).abs();
+        let gap = self.gap(wall).min(0.2 * length);
+        let mut failed = trim("");
+        for part in GAP_PARTS {
+            let found =
+                self.zone(wall, body, clear, part * gap).and_then(
+                    |zone| match boolean_cancellable(
+                        &self.solid,
+                        &zone,
+                        BoolOp::Intersection,
+                        self.tol,
+                        self.cancel,
+                    ) {
+                        Err(BooleanError::EmptyResult) => Ok(false),
+                        found => found.map(|_| true).map_err(from_boolean),
+                    },
+                );
+            match found {
+                Ok(false) => return Ok(()),
+                Ok(true) => return Err(ThreadFormError::Protrusion),
+                Err(e @ ThreadFormError::Trim(_)) => failed = e,
+                Err(e) => return Err(e),
             }
+        }
+        Err(failed)
+    }
+
+    /// Der Raum zwischen dem Umriss `body` und dem Radius `clear`, um `gap` vom Körper abgerückt.
+    fn zone(
+        &self,
+        wall: &CutWall<'_>,
+        body: &[(f64, f64)],
+        clear: f64,
+        gap: f64,
+    ) -> Result<Solid, ThreadFormError> {
+        let (first, last) = (body[0].0, body[body.len() - 1].0);
+        // Auch an den Enden Abstand: Dort liegen Flächen, an denen der Schnitt aufhört, etwa die
+        // unter einem Kopf.
+        let (low, high) = (first.min(last) + gap, first.max(last) - gap);
+        let away = if wall.inward { -gap } else { gap };
+        let mut line: Vec<(f64, f64)> = body
+            .iter()
+            .map(|&(h, r)| (r + away, h.clamp(low, high)))
+            .collect();
+        if last < first {
+            line.reverse();
+        }
+        // Drehkörper unter der Linie; `over` steht er oben und unten über.
+        let under = |line: &[(f64, f64)], over: f64| {
+            let (a, b) = (line[0].0, line[line.len() - 1].0);
+            let mut points = vec![(0.0, low - over), (a, low - over)];
+            if over > 0.0 {
+                points.push((a, low));
+            }
+            points.extend(&line[1..line.len() - 1]);
+            if over > 0.0 {
+                points.push((b, high));
+            }
+            points.extend([(b, high + over), (0.0, high + over)]);
+            self.turned(wall, &points)
         };
-        let edges = self.solid.edges.iter().filter(|(_, e)| !e.is_point());
-        edges.map(|(_, e)| e).any(|e| {
-            let mut points: Vec<DVec3> = points(e, SAMPLES)
-                .into_iter()
-                .map(|p| wall.frame.to_local(p))
-                .collect();
-            // Eine lange Gerade liefe sonst zwischen zwei Punkten durch den Bereich.
-            let (a, b) = (points[0], points[points.len() - 1]);
-            if matches!(e.curve, Curve::Line { .. }) && (b.z - a.z).abs() > self.tol.linear {
-                let at = |z: f64| ((z - a.z) / (b.z - a.z)).clamp(0.0, 1.0);
-                let (t0, t1) = (at(low), at(high));
-                for (i, p) in points.iter_mut().enumerate() {
-                    *p = a.lerp(b, t0 + (t1 - t0) * i as f64 / f64::from(SAMPLES));
-                }
-            }
-            let zones: Vec<Option<i32>> = points
+        let round = [(clear, low), (clear, high)];
+        let (whole, inner) = if wall.inward {
+            (under(&line, 0.0)?, under(&round, 1.0)?)
+        } else {
+            (under(&round, 0.0)?, under(&line, 1.0)?)
+        };
+        boolean_cancellable(&whole, &inner, BoolOp::Difference, self.tol, self.cancel)
+            .map_err(from_boolean)
+    }
+
+    /// Drehkörper um die Achse der Wand aus Punkten (Radius, Höhe), auf der Achse beginnend und endend.
+    fn turned(&self, wall: &CutWall<'_>, points: &[(f64, f64)]) -> Result<Solid, ThreadFormError> {
+        let low = points[0].1;
+        let to = |&(r, z): &(f64, f64)| DVec2::new(r, z - low);
+        let chain = ProfileLoop {
+            start: to(&points[0]),
+            segments: points[1..]
                 .iter()
-                .map(|p| (low..=high).contains(&p.z).then(|| zone(p)))
-                .collect();
-            // Auch wer von einem Punkt zum nächsten hindurchspringt, liegt im Weg.
-            zones.contains(&Some(1))
-                || zones
-                    .windows(2)
-                    .any(|w| matches!(w, [Some(a), Some(b)] if a != b))
-        })
+                .map(|p| Segment::Line { to: to(p) })
+                .collect(),
+        };
+        revolve(&chain, &raised(&wall.frame, low), self.tol).map_err(trim)
     }
 
     /// Das Stück des Kegels `pieces`, das in Richtung der neuen Kegelfläche `new` liegt. Die Stücke sind
@@ -429,29 +467,19 @@ impl Body<'_> {
         } else {
             [to, from]
         };
-        let frame = raised(&wall.frame, low);
-        let up = high - low;
         let clear = self.clear_of(wall, ring);
-        let turned = |points: &[(f64, f64)]| {
-            let to = |&(r, z): &(f64, f64)| DVec2::new(r, z);
-            let chain = ProfileLoop {
-                start: to(&points[0]),
-                segments: points[1..]
-                    .iter()
-                    .map(|p| Segment::Line { to: to(p) })
-                    .collect(),
-            };
-            revolve(&chain, &frame, self.tol).map_err(trim)
-        };
-        let cone = turned(&[(0.0, 0.0), (a, 0.0), (b, up), (0.0, up)])?;
+        let cone = self.turned(wall, &[(0.0, low), (a, low), (b, high), (0.0, high)])?;
         // Was innen wegkommt, steht oben und unten über.
-        let far = if wall.inward { up } else { 0.0 };
-        let round = turned(&[
-            (0.0, -far),
-            (clear, -far),
-            (clear, up + far),
-            (0.0, up + far),
-        ])?;
+        let far = if wall.inward { high - low } else { 0.0 };
+        let round = self.turned(
+            wall,
+            &[
+                (0.0, low - far),
+                (clear, low - far),
+                (clear, high + far),
+                (0.0, high + far),
+            ],
+        )?;
         let (whole, inside) = if wall.inward {
             (cone, round)
         } else {
