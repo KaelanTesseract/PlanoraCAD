@@ -14,7 +14,7 @@ use crate::model::{BodyRef, Document};
 use crate::planes::PlaneBase;
 use planora_i18n::tr;
 use planora_kernel::{Profile, ProfileLoop, Segment, Solid, segment_end};
-use planora_math::{DVec2, DVec3, Frame};
+use planora_math::{DMat4, DVec2, DVec3, Frame};
 
 /// Zuschlag in mm über das Ziel hinaus (schräge Ebene, „Alle“).
 const MARGIN: f64 = 1.0;
@@ -47,6 +47,8 @@ pub(crate) fn travel_sign(extent: &Extent, distance: f64) -> f64 {
 /// hinter dem Start, dreht die Seite wie in Fusion selbst um (−1, Handtest D1). `profiles` sind die Profile in Koordinaten von `frame`; `taper` (Grad)
 /// verlängert das Werkzeug bei schrägem Ziel so, dass auch der gewachsene Querschnitt die
 /// Ebene erreicht. `visible` sind die Körper vor dem Feature (Ziel-Auflösung und „Alle“).
+/// `home` rechnet für die Kopie einer Anordnung das Ziel an den Ort des Originals zurück.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn side_length(
     doc: &Document,
     frame: &Frame,
@@ -55,7 +57,9 @@ pub(crate) fn side_length(
     visible: &[BodyRef],
     profiles: &[Profile],
     taper: f64,
+    home: Option<&DMat4>,
 ) -> Result<(f64, SideLength), FeatureError> {
+    let back = |p: DVec3| home.map_or(p, |m| m.transform_point3(p));
     let u = frame.z * travel_sign(extent, distance);
     let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
     let tol = doc.kernel.tolerance;
@@ -79,7 +83,7 @@ pub(crate) fn side_length(
                         )
                     })
                 })
-                .map(|c| (c - frame.origin).dot(u))
+                .map(|c| (back(c) - frame.origin).dot(u))
                 .fold(f64::NEG_INFINITY, f64::max);
             if far <= tol.linear {
                 return Err(FeatureError::InvalidInput(tr!("extrude-all-no-bodies")));
@@ -98,14 +102,15 @@ pub(crate) fn side_length(
                     let (pf, _) = resolve_base_frame(doc, base, &solids, || {
                         tr!("extrude-target-unsupported")
                     })?;
-                    (pf.origin, pf.z)
+                    let z = home.map_or(pf.z, |m| m.transform_vector3(pf.z));
+                    (back(pf.origin), z)
                 }
                 ExtentTarget::Vertex(v) => {
                     let found = crate::refs::resolve_edge(&solids, &v.edge, &tol)?;
                     let s = solids[found.body];
                     let e = &s.edges[found.edge];
                     let p = s.vertices[if v.end { e.end } else { e.start }].point;
-                    (p, frame.z)
+                    (back(p), frame.z)
                 }
             };
             let reach = |u| {

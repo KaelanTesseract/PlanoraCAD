@@ -1,0 +1,726 @@
+//! Arbeitsschritte anordnen und spiegeln (TP 12 E3). Zahlen aus der Nachmessung in Fusion:
+//! Platte 100×40×10, Zapfen r=4 h=5 bei (20|20), Loch r=2, Rundung r=1.
+
+use planora_feature::extrude_options::{
+    BodyOp, ExtendMode, Extent, ExtentTarget, ExtrudeOptions, ExtrudeStart, Participants,
+};
+use planora_feature::pattern::features::{Compute, FeatureSet};
+use planora_feature::pattern::layout::{Spread, Way};
+use planora_feature::pattern::mirror::MirrorStep;
+use planora_feature::pattern::step::*;
+use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, StdAxis};
+use planora_feature::*;
+use planora_kernel::{Solid, validate};
+use planora_math::{DVec3, Frame, Tolerance};
+use planora_mesh::{TessellationOptions, mass_properties, tessellate};
+use planora_sketch::model::Sketch;
+
+const MODES: [Compute; 2] = [Compute::Identical, Compute::Adjusted];
+
+fn plate(d: &mut Document) -> FeatureId {
+    let size = DVec3::new(100.0, 40.0, 10.0);
+    let origin = DVec3::ZERO;
+    d.add_feature("Platte", FeatureKind::Box { size, origin })
+        .unwrap()
+}
+
+/// Kreis als Extrusion von `z` über die Höhe `h`.
+fn pin(d: &mut Document, at: (f64, f64), r: f64, z: f64, h: f64, op: BodyOp) -> FeatureId {
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    let c = sk.add_point(at.0, at.1).unwrap();
+    sk.add_circle(c, r).unwrap();
+    let refs = sk.profiles().refs;
+    let sketch = d
+        .add_feature(
+            "Skizze",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let options = ExtrudeOptions {
+        op,
+        start: ExtrudeStart::Offset(z),
+        merge_faces: true,
+        participants: Participants::Auto,
+        ..Default::default()
+    };
+    let kind = FeatureKind::Extrude {
+        sketch,
+        profiles: ProfileSel::Refs(refs),
+        height: h,
+        taper: 0.0,
+        options: Some(Box::new(options)),
+    };
+    let id = d.add_feature("Kreis", kind).unwrap();
+    ok(d, id);
+    id
+}
+
+fn boss(d: &mut Document) -> FeatureId {
+    pin(d, (20.0, 20.0), 4.0, 10.0, 5.0, BodyOp::Join)
+}
+
+fn hole(d: &mut Document, x: f64) -> FeatureId {
+    pin(d, (x, 20.0), 2.0, 0.0, 15.0, BodyOp::Cut)
+}
+
+fn ok(d: &Document, id: FeatureId) {
+    let f = d.feature(id).unwrap();
+    assert_eq!(f.status, FeatureStatus::Ok, "{}", f.name);
+}
+
+fn set(steps: &[FeatureId], compute: Compute) -> PlacedObjects {
+    PlacedObjects::Features(FeatureSet {
+        steps: steps.to_vec(),
+        compute,
+    })
+}
+
+fn along_x(count: f64, value: f64) -> PatternLayout {
+    let row = |axis, count, value| Row {
+        axis,
+        count,
+        spread: Spread::Spacing,
+        value,
+        way: Way::One,
+    };
+    PatternLayout::Rect {
+        first: row(Some(AxisRef::Standard(StdAxis::X)), count, value),
+        second: row(None, 1.0, 0.0),
+    }
+}
+
+fn pattern(steps: &[FeatureId], count: f64, value: f64, compute: Compute) -> FeatureKind {
+    FeatureKind::Pattern(Box::new(PatternStep {
+        objects: set(steps, compute),
+        layout: along_x(count, value),
+        suppressed: vec![],
+        names: Default::default(),
+    }))
+}
+
+fn add(d: &mut Document, kind: FeatureKind) -> FeatureId {
+    d.add_feature("Anordnung", kind).unwrap()
+}
+
+fn exact(s: &Solid) -> f64 {
+    let options = TessellationOptions {
+        chord_tolerance: 1e-3,
+    };
+    mass_properties(&tessellate(s, &options).unwrap()).volume
+}
+
+/// Volumen und Flächenzahl aller Körper am Ende.
+fn bodies(d: &Document) -> Vec<(f64, usize)> {
+    let all = d.visible_bodies();
+    for b in &all {
+        validate(b.solid).unwrap();
+    }
+    all.iter()
+        .map(|b| (exact(b.solid), b.solid.faces.len()))
+        .collect()
+}
+
+#[track_caller]
+fn expect(d: &Document, want: &[(f64, usize)]) {
+    let got = bodies(d);
+    let near = |(g, w): (&(f64, usize), &(f64, usize))| (g.0 - w.0).abs() < 1.0 && g.1 == w.1;
+    assert!(
+        got.len() == want.len() && got.iter().zip(want).all(near),
+        "{got:?} statt {want:?}"
+    );
+}
+
+#[track_caller]
+fn error(d: &Document, id: FeatureId, key: &str) {
+    let FeatureStatus::Error(e) = &d.feature(id).unwrap().status else {
+        panic!("{:?}", d.feature(id).unwrap().status)
+    };
+    let want = planora_i18n::t(key);
+    assert!(e.to_string().contains(&want), "{e} statt {want}");
+}
+
+#[test]
+fn holes_are_cut_where_they_hit_the_plate() {
+    for mode in MODES {
+        // x = 10, 40, 70 ganz; 100 halb (teilt die Seite); 130 daneben.
+        let mut d = Document::new();
+        plate(&mut d);
+        let h = hole(&mut d, 10.0);
+        let p = add(&mut d, pattern(&[h], 5.0, 30.0, mode));
+        ok(&d, p);
+        let one = 125.664;
+        expect(&d, &[(40000.0 - 3.5 * one, 11)]);
+    }
+}
+
+#[test]
+fn a_pattern_that_hits_nothing_is_an_error() {
+    for mode in MODES {
+        let mut d = Document::new();
+        plate(&mut d);
+        let h = hole(&mut d, 10.0);
+        let p = add(&mut d, pattern(&[h], 2.0, 200.0, mode));
+        error(&d, p, "pattern-error-no-instance-hits");
+    }
+}
+
+#[test]
+fn bosses_join_or_become_their_own_body() {
+    for mode in MODES {
+        // 20 (Original), 100 halb überstehend, 180 frei.
+        let mut d = Document::new();
+        plate(&mut d);
+        let b = boss(&mut d);
+        let p = add(&mut d, pattern(&[b], 3.0, 80.0, mode));
+        ok(&d, p);
+        let got = bodies(&d);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!((got[0].0 - 40502.65).abs() < 1.0, "{got:?}");
+        assert!((got[1].0 - 251.33).abs() < 0.5 && got[1].1 == 3, "{got:?}");
+    }
+}
+
+#[test]
+fn overlapping_bosses_merge() {
+    for mode in MODES {
+        let mut d = Document::new();
+        plate(&mut d);
+        let b = boss(&mut d);
+        add(&mut d, pattern(&[b], 3.0, 5.0, mode));
+        expect(&d, &[(40623.49, 11)]);
+    }
+}
+
+#[test]
+fn a_body_the_original_does_not_touch_stays_whole() {
+    for mode in MODES {
+        let mut d = Document::new();
+        plate(&mut d);
+        let kind = FeatureKind::Box {
+            size: DVec3::new(80.0, 40.0, 10.0),
+            origin: DVec3::new(120.0, 0.0, 0.0),
+        };
+        d.add_feature("Nachbar", kind).unwrap();
+        let b = boss(&mut d);
+        add(&mut d, pattern(&[b], 2.0, 120.0, mode));
+        let mut got = bodies(&d);
+        got.sort_by(|a, b| b.0.total_cmp(&a.0));
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert!(
+            (got[1].0 - 32000.0).abs() < 1e-3 && got[1].1 == 6,
+            "{got:?}"
+        );
+        assert!((got[2].0 - 251.33).abs() < 0.5, "{got:?}");
+    }
+}
+
+/// Q1: erst alle Kopien des Zapfens, dann alle des Lochs, auch bei verkehrter Auswahl.
+#[test]
+fn steps_play_one_after_the_other_in_timeline_order() {
+    for mode in MODES {
+        for turned in [false, true] {
+            let mut d = Document::new();
+            plate(&mut d);
+            let mut steps = [boss(&mut d), hole(&mut d, 20.0)];
+            if turned {
+                steps.reverse();
+            }
+            let p = add(&mut d, pattern(&steps, 3.0, 5.0, mode));
+            ok(&d, p);
+            let got = bodies(&d);
+            assert_eq!(got.len(), 1);
+            assert!((got[0].0 - 40068.46).abs() < 1.0, "{got:?}");
+        }
+    }
+}
+
+#[test]
+fn a_new_body_is_copied_next_to_a_joined_boss() {
+    for mode in MODES {
+        let mut d = Document::new();
+        plate(&mut d);
+        let b = boss(&mut d);
+        let n = pin(&mut d, (20.0, 20.0), 2.0, 20.0, 30.0, BodyOp::NewBody);
+        let p = add(&mut d, pattern(&[b, n], 2.0, 20.0, mode));
+        ok(&d, p);
+        let mut got = bodies(&d);
+        got.sort_by(|a, b| b.0.total_cmp(&a.0));
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert!(
+            (got[0].0 - 40502.65).abs() < 1.0 && got[0].1 == 10,
+            "{got:?}"
+        );
+        assert!(
+            got[1..]
+                .iter()
+                .all(|g| (g.0 - 376.99).abs() < 0.5 && g.1 == 3)
+        );
+    }
+}
+
+/// Q9: Das Loch schneidet auch die frei gebliebene Kopie des Zapfens.
+#[test]
+fn a_hole_goes_through_a_loose_copy_of_its_boss() {
+    for mode in MODES {
+        let mut d = Document::new();
+        plate(&mut d);
+        let steps = [boss(&mut d), hole(&mut d, 20.0)];
+        add(&mut d, pattern(&steps, 2.0, 120.0, mode));
+        expect(&d, &[(40062.83, 9), (188.50, 4)]);
+    }
+}
+
+#[test]
+fn mirroring_repeats_the_step_on_the_other_side() {
+    for mode in MODES {
+        let mut d = Document::new();
+        plate(&mut d);
+        let b = boss(&mut d);
+        let mid = d
+            .add_feature(
+                "Mitte",
+                FeatureKind::Plane(PlaneFeature {
+                    def: PlaneDef::Offset {
+                        base: PlaneBase::Standard(StandardPlane::YZ),
+                        distance: 50.0,
+                        to: None,
+                    },
+                    offset: 0.0,
+                    size: Default::default(),
+                }),
+            )
+            .unwrap();
+        let kind = FeatureKind::Mirror(Box::new(MirrorStep {
+            objects: set(&[b], mode),
+            plane: PlaneBase::Plane(mid),
+            join: false,
+            names: Default::default(),
+        }));
+        let m = add(&mut d, kind);
+        ok(&d, m);
+        expect(&d, &[(40502.65, 10)]);
+    }
+}
+
+#[test]
+fn what_cannot_be_repeated_is_refused_with_a_reason() {
+    let mut d = Document::new();
+    let base = plate(&mut d);
+    let b = boss(&mut d);
+    let common = pin(&mut d, (20.0, 20.0), 9.0, 0.0, 15.0, BodyOp::Intersect);
+    let step = |d: &mut Document, s: &[FeatureId]| add(d, pattern(s, 2.0, 5.0, Compute::Adjusted));
+    let p = step(&mut d, &[]);
+    error(&d, p, "pattern-error-no-steps");
+    let p = step(&mut d, &[b, b]);
+    error(&d, p, "pattern-error-double-step");
+    let p = step(&mut d, &[common]);
+    error(&d, p, "pattern-error-intersect");
+    let gone = FeatureKind::RemoveBody {
+        body: BodyRef {
+            feature: base,
+            index: 0,
+        },
+    };
+    assert!(planora_feature::pattern::features::unsupported_reason(&gone).is_some());
+}
+
+/// Neue Körper heißen nach dem Körper, von dem sie stammen.
+#[test]
+fn new_bodies_take_the_name_of_their_source() {
+    let mut d = Document::new();
+    plate(&mut d);
+    let b = boss(&mut d);
+    let n = pin(&mut d, (20.0, 20.0), 2.0, 20.0, 30.0, BodyOp::NewBody);
+    let p = add(&mut d, pattern(&[b, n], 3.0, 60.0, Compute::Adjusted));
+    let name = |feature, index| d.body_display_name(BodyRef { feature, index }).unwrap();
+    assert_eq!(name(p, 0), name(b, 0));
+    assert_eq!(name(p, 1), format!("{} (1)", name(b, 0)));
+    assert_eq!(name(p, 2), format!("{} (1)", name(n, 0)));
+    assert_eq!(name(p, 3), format!("{} (2)", name(n, 0)));
+}
+
+/// Der angeordnete Schritt darf nicht hinter die Anordnung, ein fremder schon.
+#[test]
+fn the_timeline_keeps_sources_before_the_pattern() {
+    let mut d = Document::new();
+    plate(&mut d);
+    let h = hole(&mut d, 10.0);
+    let p = add(&mut d, pattern(&[h], 3.0, 30.0, Compute::Adjusted));
+    let other = pin(&mut d, (50.0, 200.0), 2.0, 0.0, 5.0, BodyOp::NewBody);
+    let out = DropGroup::Outside;
+    assert!(d.move_steps(&[h], DropTarget::End, out).is_err());
+    let sketch = d.features()[d.index_of(other).unwrap() - 1].id;
+    d.move_steps(&[sketch, other], DropTarget::Before(p), out)
+        .unwrap();
+    ok(&d, p);
+}
+
+/// Der Schritt ruht mit seiner Quelle; danach steht alles wieder da.
+#[test]
+fn a_suppressed_source_rests_the_pattern() {
+    let mut d = Document::new();
+    plate(&mut d);
+    let h = hole(&mut d, 10.0);
+    let p = add(&mut d, pattern(&[h], 3.0, 30.0, Compute::Adjusted));
+    let before = bodies(&d);
+    d.set_suppressed(h, true).unwrap();
+    assert!(matches!(
+        d.feature(p).unwrap().status,
+        FeatureStatus::Skipped(_)
+    ));
+    expect(&d, &[(40000.0, 6)]);
+    d.set_suppressed(h, false).unwrap();
+    assert_eq!(bodies(&d), before);
+}
+
+// --- Runden, Fasen, Schale ---
+
+/// Kante zwischen dem Deckel des Kreises `step` und seiner Wand, `z` ist ihre Höhe.
+fn rim(d: &Document, step: FeatureId, z: f64) -> (BodyRef, EdgeRef) {
+    let tol = Tolerance::default();
+    let all = d.visible_bodies();
+    for b in &all {
+        for (e, _) in b.solid.edges.iter() {
+            let Ok(r) = EdgeRef::from_edge(b.solid, e, &tol) else {
+                continue;
+            };
+            let own = r.a.origin == step.0 || r.b.origin == step.0;
+            if own && (r.hint.z - z).abs() < 1e-6 {
+                return (b.body, r);
+            }
+        }
+    }
+    panic!("keine Kante auf z = {z}")
+}
+
+fn blend(d: &mut Document, step: FeatureId, z: f64, art: BlendArt) -> FeatureId {
+    let (body, edge) = rim(d, step, z);
+    let kind = FeatureKind::Verrunden {
+        body,
+        edges: vec![edge],
+        art,
+        tangentenkette: true,
+    };
+    let id = d.add_feature("Rundung", kind).unwrap();
+    ok(d, id);
+    id
+}
+
+fn round(radius: f64) -> BlendArt {
+    BlendArt::Rundung { radius }
+}
+
+/// Q2a und Q2: Rundung oben am Zapfen und unten an der Platte, beide Kopien treffen.
+#[test]
+fn fillets_follow_their_boss() {
+    for mode in MODES {
+        // Der zweite Zapfen steht ganz auf der Platte oder halb über ihrer Kante (Q4b). Die
+        // Fußrundung halb über der Kante (Q2) kann der Kern auch an einem einzelnen Zapfen nicht.
+        for (z, step, volume, faces) in [
+            (15.0, 60.0, 40492.47, 12),
+            (10.0, 60.0, 40514.04, 12),
+            (15.0, 80.0, 40492.47, 13),
+        ] {
+            let mut d = Document::new();
+            plate(&mut d);
+            let b = boss(&mut d);
+            let f = blend(&mut d, b, z, round(1.0));
+            let p = add(&mut d, pattern(&[f, b], 2.0, step, mode));
+            ok(&d, p);
+            expect(&d, &[(volume, faces)]);
+        }
+    }
+}
+
+/// Q3 und Q4: An der freien Kopie rundet nur „Angepasst“, auch wo die Platte fehlt.
+#[test]
+fn a_loose_copy_is_rounded_only_when_adjusted() {
+    for z in [15.0, 10.0] {
+        let build = |mode| {
+            let mut d = Document::new();
+            plate(&mut d);
+            let b = boss(&mut d);
+            let f = blend(&mut d, b, z, round(1.0));
+            let p = add(&mut d, pattern(&[b, f], 2.0, 120.0, mode));
+            (d, p)
+        };
+        let (d, p) = build(Compute::Identical);
+        let FeatureStatus::Error(e) = &d.feature(p).unwrap().status else {
+            panic!("{z}: {:?}", d.feature(p).unwrap().status)
+        };
+        assert!(e.to_string().contains("Rundung"), "{e}");
+        let (d, p) = build(Compute::Adjusted);
+        ok(&d, p);
+        let got = bodies(&d);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(
+            (got[0].0 - 246.24).abs() < 0.5 || (got[1].0 - 246.24).abs() < 0.5,
+            "{z}: {got:?}"
+        );
+    }
+}
+
+#[test]
+fn a_fillet_alone_is_refused() {
+    for mode in MODES {
+        let mut d = Document::new();
+        plate(&mut d);
+        let b = boss(&mut d);
+        let f = blend(&mut d, b, 15.0, round(1.0));
+        let p = add(&mut d, pattern(&[f], 2.0, 60.0, mode));
+        let FeatureStatus::Error(e) = &d.feature(p).unwrap().status else {
+            panic!("ohne Zapfen darf es keine Rundung geben")
+        };
+        assert!(e.to_string().contains("nur zusammen"), "{e}");
+    }
+}
+
+#[test]
+fn chamfers_and_mirrors_work_like_fillets() {
+    for mode in MODES {
+        let mut d = Document::new();
+        plate(&mut d);
+        let b = boss(&mut d);
+        let f = blend(&mut d, b, 15.0, BlendArt::FaseGleich { abstand: 1.0 });
+        let one = bodies(&d)[0];
+        let kind = FeatureKind::Mirror(Box::new(MirrorStep {
+            objects: set(&[b, f], mode),
+            plane: PlaneBase::Standard(StandardPlane::XZ),
+            join: false,
+            names: Default::default(),
+        }));
+        // Gespiegelt an y = 0 liegt der zweite Zapfen neben der Platte.
+        let m = add(&mut d, kind);
+        if mode == Compute::Adjusted {
+            ok(&d, m);
+            let got = bodies(&d);
+            assert_eq!(got.len(), 2, "{got:?}");
+            let sum: f64 = got.iter().map(|g| g.0).sum();
+            assert!(
+                (sum - 40000.0 - 2.0 * (one.0 - 40000.0)).abs() < 1.0,
+                "{got:?}"
+            );
+        } else {
+            assert!(matches!(
+                d.feature(m).unwrap().status,
+                FeatureStatus::Error(_)
+            ));
+        }
+    }
+}
+
+/// Eine Rundung über mehrere Schritte, dann die Anordnung einer Anordnung.
+#[test]
+fn a_pattern_of_a_pattern_repeats_everything() {
+    for mode in MODES {
+        let mut d = Document::new();
+        plate(&mut d);
+        let h = hole(&mut d, 10.0);
+        let first = add(&mut d, pattern(&[h], 2.0, 10.0, mode));
+        ok(&d, first);
+        let second = add(&mut d, pattern(&[h, first], 2.0, 50.0, mode));
+        ok(&d, second);
+        expect(&d, &[(40000.0 - 4.0 * 125.664, 10)]);
+    }
+}
+
+#[test]
+fn a_shell_needs_the_step_that_makes_its_body() {
+    for mode in MODES {
+        let mut d = Document::new();
+        let kind = FeatureKind::Box {
+            size: DVec3::new(20.0, 20.0, 10.0),
+            origin: DVec3::ZERO,
+        };
+        let b = d.add_feature("Kasten", kind).unwrap();
+        let body = BodyRef {
+            feature: b,
+            index: 0,
+        };
+        let top = {
+            let s = d.body(body).unwrap();
+            let tol = Tolerance::default();
+            let refs = s
+                .faces
+                .iter()
+                .map(|(f, _)| FaceRef::from_face(s, f, &tol).unwrap());
+            refs.into_iter().find(|r| r.hint.z > 9.99).unwrap()
+        };
+        let spec = ShellSpec {
+            targets: vec![ShellTarget {
+                body,
+                faces: vec![top],
+            }],
+            tangent_chain: false,
+            kind: ShellKind::Sharp,
+            direction: ShellDirection::Inside,
+            inside: 1.0,
+            outside: 1.0,
+        };
+        let s = d.add_feature("Schale", FeatureKind::Shell(spec)).unwrap();
+        ok(&d, s);
+        let one = bodies(&d)[0];
+        let p = add(&mut d, pattern(&[s], 2.0, 50.0, mode));
+        let FeatureStatus::Error(e) = &d.feature(p).unwrap().status else {
+            panic!("ohne Kasten darf es keine Schale geben")
+        };
+        assert!(e.to_string().contains("nur zusammen"), "{e}");
+        d.delete(p).unwrap();
+        let p = add(&mut d, pattern(&[b, s], 2.0, 50.0, mode));
+        ok(&d, p);
+        expect(&d, &[one, one]);
+    }
+}
+
+// --- Grenzen „Auf Objekt“ und „Alle“ ---
+
+/// Konstruktionsebene, die von z = 20 bei x = 0 auf 70 bei x = 100 steigt.
+fn slope(d: &mut Document) -> FeatureId {
+    let normal = DVec3::new(-0.5, 0.0, 1.0).normalize();
+    let angle = 0.5_f64.atan().to_degrees();
+    for angle in [angle, -angle, 90.0 - angle, angle - 90.0] {
+        let kind = |offset| {
+            FeatureKind::Plane(PlaneFeature {
+                def: PlaneDef::Angle {
+                    axis: AxisRef::Standard(StdAxis::Y),
+                    angle,
+                },
+                offset,
+                size: Default::default(),
+            })
+        };
+        let id = d.add_feature("Schräge", kind(0.0)).unwrap();
+        let across = d.plane_frame(id).unwrap().z.dot(normal);
+        if across.abs() > 0.999 {
+            let up = 20.0 * normal.z * across.signum();
+            d.update(id, |k| *k = kind(up)).unwrap();
+            return id;
+        }
+        d.delete(id).unwrap();
+    }
+    panic!("keine Schräge")
+}
+
+/// Zapfen r = 2 bei (10|20) von z = 10 bis zur Grenze.
+fn limited_pin(d: &mut Document, extent: Extent, op: BodyOp) -> FeatureId {
+    let id = pin(d, (10.0, 20.0), 2.0, 10.0, 5.0, op);
+    let mut kind = d.feature(id).unwrap().kind.clone();
+    let FeatureKind::Extrude {
+        options: Some(o), ..
+    } = &mut kind
+    else {
+        unreachable!()
+    };
+    o.extent = extent;
+    d.update(id, |k| *k = kind).unwrap();
+    ok(d, id);
+    id
+}
+
+fn to_plane(plane: FeatureId) -> Extent {
+    Extent::ToObject {
+        target: ExtentTarget::Base(PlaneBase::Plane(plane)),
+        extend: ExtendMode::default(),
+        offset: 0.0,
+    }
+}
+
+const CIRCLE: f64 = std::f64::consts::PI * 4.0;
+
+/// Höhe über der Platte an der Stelle x: 20 + x/2 − 10.
+#[test]
+fn adjusted_copies_reach_the_slope_again() {
+    for (mode, heights) in [
+        (Compute::Identical, [15.0, 15.0, 15.0]),
+        (Compute::Adjusted, [15.0, 25.0, 35.0]),
+    ] {
+        let mut d = Document::new();
+        plate(&mut d);
+        let s = slope(&mut d);
+        let b = limited_pin(&mut d, to_plane(s), BodyOp::Join);
+        let p = add(&mut d, pattern(&[b], 3.0, 20.0, mode));
+        ok(&d, p);
+        let want = 40000.0 + CIRCLE * heights.iter().sum::<f64>();
+        expect(&d, &[(want, 12)]);
+    }
+}
+
+#[test]
+fn adjusted_new_bodies_and_mirrors_reach_the_slope_too() {
+    let mut d = Document::new();
+    let s = slope(&mut d);
+    let b = limited_pin(&mut d, to_plane(s), BodyOp::NewBody);
+    let kind = FeatureKind::Mirror(Box::new(MirrorStep {
+        objects: set(&[b], Compute::Adjusted),
+        plane: PlaneBase::Standard(StandardPlane::YZ),
+        join: false,
+        names: Default::default(),
+    }));
+    let m = add(&mut d, kind);
+    ok(&d, m);
+    // Gespiegelt bei x = −10: bis z = 15, also 5 hoch.
+    expect(&d, &[(CIRCLE * 15.0, 3), (CIRCLE * 5.0, 3)]);
+}
+
+/// „Alle“ reicht gedreht bis ans Ende der Körper in der neuen Richtung.
+#[test]
+fn adjusted_cuts_go_through_everything_in_their_own_direction() {
+    let mut d = Document::new();
+    let size = DVec3::new(100.0, 40.0, 10.0);
+    let origin = DVec3::new(-50.0, -20.0, 0.0);
+    d.add_feature("Platte", FeatureKind::Box { size, origin })
+        .unwrap();
+    // Bohrung längs x ab x = 0: halbe Platte. Eine Kopie um 180° gedreht: die andere Hälfte.
+    let mut sk = Sketch::new(StandardPlane::YZ.frame(), "Skizze", Tolerance::default());
+    let c = sk.add_point(0.0, 5.0).unwrap();
+    sk.add_circle(c, 2.0).unwrap();
+    let refs = sk.profiles().refs;
+    let kind = FeatureKind::Sketch(SketchFeature {
+        plane: SketchPlane::Standard(StandardPlane::YZ),
+        sketch: sk,
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    });
+    let sketch = d.add_feature("Skizze", kind).unwrap();
+    let options = ExtrudeOptions {
+        op: BodyOp::Cut,
+        extent: Extent::All { flip: false },
+        merge_faces: true,
+        participants: Participants::Auto,
+        ..Default::default()
+    };
+    let kind = FeatureKind::Extrude {
+        sketch,
+        profiles: ProfileSel::Refs(refs),
+        height: 5.0,
+        taper: 0.0,
+        options: Some(Box::new(options)),
+    };
+    let cut = d.add_feature("Alle", kind).unwrap();
+    ok(&d, cut);
+    let layout = PatternLayout::Circle {
+        axis: LineRef::Axis(AxisRef::Standard(StdAxis::Z)),
+        count: 4.0,
+        angle: 360.0,
+        spread: CircleSpread::Full,
+    };
+    let kind = FeatureKind::Pattern(Box::new(PatternStep {
+        objects: set(&[cut], Compute::Adjusted),
+        layout,
+        suppressed: vec![],
+        names: Default::default(),
+    }));
+    let p = add(&mut d, kind);
+    ok(&d, p);
+    // Zwei gekreuzte Rohre r = 2, 100 und 40 lang; Schnitt zweier Zylinder: 16/3·r³.
+    let want = 40000.0 - CIRCLE * 140.0 + 16.0 / 3.0 * 8.0;
+    let got = bodies(&d);
+    assert!((got[0].0 - want).abs() < 2.0, "{got:?} statt {want}");
+}

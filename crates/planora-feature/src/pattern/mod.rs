@@ -2,6 +2,7 @@
 
 mod bodies;
 pub mod construct;
+pub mod features;
 pub mod layout;
 pub mod mirror;
 pub mod step;

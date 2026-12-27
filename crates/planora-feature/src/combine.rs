@@ -131,16 +131,33 @@ fn end_before(doc: &Document, before: Option<FeatureId>) -> usize {
 
 /// Werkzeugkörper der Extrusion, Drehung oder Bohrung `kind` (Verteiler auf `extrude_build`,
 /// `revolve_build` und `hole_build`); für andere Arten ein Fehler.
-fn tools_of(
+pub(crate) fn tools_of(
     doc: &Document,
     kernel: &planora_kernel::AnalyticKernel,
     id: FeatureId,
     kind: &FeatureKind,
     visible: &[BodyRef],
 ) -> Result<Vec<Solid>, FeatureError> {
+    tools_for(doc, kernel, id, kind, visible, None)
+}
+
+/// Wie [`tools_of`] für die Kopie einer Anordnung: Die Grenzen „Auf Objekt“ und „Alle“ gelten,
+/// wie sie am Ort der Kopie liegen; `home` führt von dort zum Original.
+pub(crate) fn tools_for(
+    doc: &Document,
+    kernel: &planora_kernel::AnalyticKernel,
+    id: FeatureId,
+    kind: &FeatureKind,
+    visible: &[BodyRef],
+    home: Option<&planora_math::DMat4>,
+) -> Result<Vec<Solid>, FeatureError> {
     match kind {
-        FeatureKind::Extrude { .. } => crate::extrude_build::tools(doc, kernel, id, kind, visible),
-        FeatureKind::Revolve { .. } => crate::revolve_build::tools(doc, kernel, id, kind, visible),
+        FeatureKind::Extrude { .. } => {
+            crate::extrude_build::tools_for(doc, kernel, id, kind, visible, home)
+        }
+        FeatureKind::Revolve { .. } => {
+            crate::revolve_build::tools_for(doc, kernel, id, kind, visible, home)
+        }
         FeatureKind::Hole(h) => crate::hole_build::tools(doc, kernel, id, h, visible),
         _ => Err(FeatureError::InvalidInput(tr!("feature-kind-fixed"))),
     }
@@ -646,7 +663,7 @@ pub(crate) fn combine_candidates(
     })
 }
 
-fn no_target() -> FeatureError {
+pub(crate) fn no_target() -> FeatureError {
     FeatureError::InvalidInput(tr!("extrude-no-target"))
 }
 

@@ -344,6 +344,12 @@ impl Document {
                 FeatureKind::CopyBodies(c) => c.bodies().collect(),
                 // Jeder Körper stammt von genau einem Original; ist es nicht bekannt, zählen alle.
                 kind if let Some((objects, place)) = placed_parts(kind) => {
+                    let changed = self.consumed_by(f.id);
+                    let objects = if objects.is_empty() {
+                        &changed
+                    } else {
+                        objects
+                    };
                     let own = bodies.iter().filter(|b| b.feature == f.id);
                     let from: Option<Vec<_>> = own.map(|b| self.placed_from(*b)).collect();
                     let used = from.filter(|_| !all).unwrap_or_else(|| objects.to_vec());

@@ -1,0 +1,929 @@
+//! Arbeitsschritte anordnen und spiegeln: Der Schritt spielt die gewählten Schritte an jeder Lage
+//! noch einmal ab. Wie in Fusion erst alle Kopien des ersten Schritts, dann alle des nächsten.
+//!
+//! Gerechnet wird auf der Werkbank ([`Bench`]), nicht im Dokument: Eine Rundung sitzt oft auf
+//! einem Körper, den derselbe Schritt eben erst verändert hat.
+
+use std::sync::Arc;
+
+use planora_drawing::parts::BodyKey;
+use planora_i18n::tr;
+use planora_kernel::{
+    AnalyticKernel, BlendEdge, BlendRequest, Solid, copy_role, merge_same_faces_at,
+};
+use planora_math::DMat4;
+
+use super::bodies::place_number;
+use super::mirror::{mirror_matrix, upright};
+use super::step::{PatternStep, PlacedObjects, middle_of};
+use crate::combine::{
+    Candidate, Refused, combine_candidates, no_target, piece_key, piece_owners, tools_for, tools_of,
+};
+use crate::compute::Computed;
+use crate::error::FeatureError;
+use crate::extrude_options::{BodyOp, Extent, ExtrudeDirection2};
+use crate::model::{BlendArt, BodyRef, Document, FeatureId, FeatureKind};
+use crate::planes::resolve_plane_base;
+use crate::refs::{EdgeRef, FaceRef, edge_uses, first_face, resolve_edge};
+use crate::revolve_options::RevolveExtent;
+use crate::shell::{ShellSpec, ShellTarget};
+
+/// Wie eine Kopie entsteht. „Optimiert“ folgt mit den Flächen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Compute {
+    /// Das fertige Werkzeug wird bewegt.
+    Identical,
+    /// Das Werkzeug wird am neuen Ort neu bestimmt.
+    #[default]
+    Adjusted,
+}
+
+/// Die gewählten Schritte. Gerechnet wird in der Reihenfolge der Zeitleiste.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FeatureSet {
+    pub steps: Vec<FeatureId>,
+    pub compute: Compute,
+}
+
+impl FeatureSet {
+    pub(super) fn check(&self) -> Result<(), FeatureError> {
+        if self.steps.is_empty() {
+            return Err(invalid(tr!("pattern-error-no-steps")));
+        }
+        let twice = |(i, s): (usize, &FeatureId)| self.steps[..i].contains(s);
+        if self.steps.iter().enumerate().any(twice) {
+            return Err(invalid(tr!("pattern-error-double-step")));
+        }
+        Ok(())
+    }
+}
+
+fn invalid(text: String) -> FeatureError {
+    FeatureError::InvalidInput(text)
+}
+
+/// Warum sich ein Schritt nicht anordnen lässt; `None`, wenn es geht.
+pub fn unsupported_reason(kind: &FeatureKind) -> Option<String> {
+    let intersects = |op| (op == BodyOp::Intersect).then(|| tr!("pattern-error-intersect"));
+    match kind {
+        FeatureKind::Box { .. }
+        | FeatureKind::Cylinder { .. }
+        | FeatureKind::Sphere { .. }
+        | FeatureKind::Cone { .. }
+        | FeatureKind::Verrunden { .. }
+        | FeatureKind::Shell(_) => None,
+        FeatureKind::Extrude { options, .. } => options.as_ref().and_then(|o| intersects(o.op)),
+        FeatureKind::Revolve { options, .. } => options.as_ref().and_then(|o| intersects(o.op)),
+        FeatureKind::Pattern(p) if p.objects.construction().is_none() => None,
+        FeatureKind::Mirror(m) if m.objects.construction().is_none() && !m.join => None,
+        other => Some(tr!("pattern-error-step-kind", name = other.label())),
+    }
+}
+
+/// Hängt die Form von Körpern ab, die an einer anderen Lage anders liegen („Auf Objekt“,
+/// „Alle“)?
+fn has_limits(kind: &FeatureKind) -> bool {
+    match kind {
+        FeatureKind::Extrude {
+            options: Some(o), ..
+        } => {
+            let second = match &o.direction {
+                ExtrudeDirection2::TwoSides(s) => s.extent != Extent::Distance,
+                _ => false,
+            };
+            second || o.extent != Extent::Distance
+        }
+        FeatureKind::Revolve {
+            options: Some(o), ..
+        } => {
+            let to_object = |e: &RevolveExtent| matches!(e, RevolveExtent::ToObject(_));
+            to_object(&o.extent) || o.side2().is_some_and(|s| to_object(&s.extent))
+        }
+        _ => false,
+    }
+}
+
+/// Eine Kopie in einer Ebene der Verschachtelung.
+#[derive(Clone)]
+struct Move {
+    id: FeatureId,
+    place: usize,
+    matrix: DMat4,
+    compute: Compute,
+    /// Die Schritte dieser Ebene: Nur ihre Flächen haben eine Kopie.
+    steps: Arc<[FeatureId]>,
+}
+
+impl Move {
+    fn face(&self, r: &FaceRef) -> FaceRef {
+        let own = self.steps.contains(&FeatureId(r.origin));
+        FaceRef {
+            origin: if own { self.id.0 } else { r.origin },
+            role: if own {
+                copy_role(&r.role, self.place, r.origin)
+            } else {
+                r.role.clone()
+            },
+            hint: self.matrix.transform_point3(r.hint),
+        }
+    }
+}
+
+/// Wo eine Kopie liegt: von innen nach außen, leer für das Original.
+type Moves = Vec<Move>;
+
+fn moved_face(moves: &[Move], r: &FaceRef) -> FaceRef {
+    moves.iter().fold(r.clone(), |r, m| m.face(&r))
+}
+
+fn moved_edge(moves: &[Move], r: &EdgeRef) -> EdgeRef {
+    EdgeRef {
+        a: moved_face(moves, &r.a),
+        b: moved_face(moves, &r.b),
+        hint: moves
+            .iter()
+            .fold(r.hint, |p, m| m.matrix.transform_point3(p)),
+    }
+}
+
+/// Gehört die Fläche `r` zu einem der gewählten Schritte?
+fn is_own(moves: &[Move], r: &FaceRef) -> bool {
+    moves
+        .first()
+        .is_some_and(|m| m.steps.contains(&FeatureId(r.origin)))
+}
+
+/// `solid` bewegt, jede Fläche mit eigener Marke.
+fn moved_solid(moves: &[Move], solid: &Solid) -> Result<Solid, FeatureError> {
+    let mut out = solid.clone();
+    for m in moves {
+        out = out
+            .transformed(&m.matrix)
+            .map_err(|e| FeatureError::Kernel(e.to_string()))?;
+        let mirrored = m.matrix.determinant() < 0.0;
+        let faces: Vec<_> = out.faces.iter().map(|(f, _)| f).collect();
+        for f in faces {
+            let face = &mut out.faces[f];
+            if mirrored {
+                upright(face);
+            }
+            if let Some(tag) = face.tag.as_mut() {
+                tag.role = copy_role(&tag.role, m.place, tag.origin);
+                tag.origin = m.id.0;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Vorläufige Herkunft der Kopie, die gerade verbunden wird: Gleiche Flächen verschmelzen nur
+/// zwischen Werkzeug und übrigem Körper, und dort liegen schon andere Kopien.
+const JOINING: FeatureId = FeatureId(u64::MAX);
+
+/// Ersetzt die Herkunft `from` aller Flächen durch `to`.
+fn reorigin(solid: &mut Solid, from: FeatureId, to: FeatureId) {
+    let faces: Vec<_> = solid.faces.iter().map(|(f, _)| f).collect();
+    for f in faces {
+        if let Some(tag) = solid.faces[f].tag.as_mut().filter(|t| t.origin == from.0) {
+            tag.origin = to.0;
+        }
+    }
+}
+
+/// Gibt den eben entstandenen Flächen die Marke der Kopie von `step`.
+fn mark_new(solid: &mut Solid, step: FeatureId, moves: &[Move]) {
+    let faces: Vec<_> = solid.faces.iter().map(|(f, _)| f).collect();
+    for f in faces {
+        let Some(tag) = solid.faces[f].tag.as_mut().filter(|t| t.origin == 0) else {
+            continue;
+        };
+        tag.origin = step.0;
+        for m in moves {
+            tag.role = copy_role(&tag.role, m.place, tag.origin);
+            tag.origin = m.id.0;
+        }
+    }
+}
+
+/// Ein Werkzeug an seinem ursprünglichen Ort und die Wege seiner Kopie.
+#[derive(Clone)]
+struct Tool {
+    solid: Arc<Solid>,
+    /// Der Körper, den das Original ergäbe.
+    source: BodyKey,
+    /// Körper nach dem Schritt: Von ihm hat eine Kopie, die ein eigener Körper wird, Namen und
+    /// Farbe.
+    of: BodyRef,
+    /// Platz unter den Werkzeugen des Schritts, wenn „Angepasst“ es neu bauen muss.
+    limited: Option<usize>,
+    moves: Moves,
+}
+
+#[derive(Clone)]
+enum Action {
+    Combine {
+        op: BodyOp,
+        merge: bool,
+        tools: Vec<Tool>,
+    },
+    Blend {
+        edges: Arc<[EdgeRef]>,
+        art: BlendArt,
+        chain: bool,
+        moves: Vec<Moves>,
+    },
+    Shell {
+        spec: Arc<ShellSpec>,
+        moves: Vec<Moves>,
+    },
+}
+
+/// Ein gewählter Schritt mit allen seinen Kopien.
+#[derive(Clone)]
+struct Play {
+    step: FeatureId,
+    /// Körper, die das Original verändert hat.
+    changed: Vec<BodyKey>,
+    action: Action,
+}
+
+impl Play {
+    /// Dieselbe Handlung an jeder der Lagen `at`.
+    fn at_each(mut self, at: &[Move]) -> Play {
+        let spread = |old: &[Moves]| -> Vec<Moves> {
+            let one = |m: &Move| {
+                let m = m.clone();
+                old.iter()
+                    .map(move |o| o.iter().cloned().chain([m.clone()]).collect())
+            };
+            at.iter().flat_map(one).collect()
+        };
+        match &mut self.action {
+            Action::Combine { tools, .. } => {
+                let one = |m: &Move| {
+                    let m = m.clone();
+                    tools.iter().map(move |t| {
+                        let mut t = t.clone();
+                        t.moves.push(m.clone());
+                        t
+                    })
+                };
+                *tools = at.iter().flat_map(one).collect();
+            }
+            Action::Blend { moves, .. } | Action::Shell { moves, .. } => *moves = spread(moves),
+        }
+        self
+    }
+}
+
+/// Was der Schritt `step` tut; eine Anordnung zerfällt in die Schritte, die sie wiederholt.
+fn plays_of(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    step: FeatureId,
+) -> Result<Vec<Play>, FeatureError> {
+    let at = doc.index_of(step).ok_or(FeatureError::UnknownFeature)?;
+    let f = &doc.features[at];
+    if let Some(reason) = unsupported_reason(&f.kind) {
+        return Err(invalid(reason));
+    }
+    let result = f.result.as_ref();
+    let changed: Vec<BodyKey> = result
+        .iter()
+        .flat_map(|r| &r.participants)
+        .map(|r| doc.body_key(*r))
+        .collect();
+    let one = |changed, action| {
+        Ok(vec![Play {
+            step,
+            changed,
+            action,
+        }])
+    };
+    let combine = |op, merge, solids: Vec<Solid>, keys: &dyn Fn(usize) -> BodyKey| {
+        let tool = |(n, solid)| Tool {
+            solid: Arc::new(solid),
+            source: keys(n),
+            of: BodyRef {
+                feature: step,
+                index: if op == BodyOp::NewBody { n } else { 0 },
+            },
+            limited: has_limits(&f.kind).then_some(n),
+            moves: Vec::new(),
+        };
+        Action::Combine {
+            op,
+            merge,
+            tools: solids.into_iter().enumerate().map(tool).collect(),
+        }
+    };
+    let key = |index| BodyKey {
+        feature: step.0,
+        index: index as u32,
+    };
+    // Die Körper, wie der Schritt sie hinterlassen hat, als neue Körper.
+    let as_bodies = || {
+        let bodies = result.map(|r| r.bodies.clone()).unwrap_or_default();
+        combine(BodyOp::NewBody, false, bodies, &|index| {
+            doc.body_key(BodyRef {
+                feature: step,
+                index,
+            })
+        })
+    };
+    let op = match &f.kind {
+        FeatureKind::Extrude { options, .. } => options.as_ref().map(|o| (o.op, o.merge_faces)),
+        FeatureKind::Revolve { options, .. } => options.as_ref().map(|o| (o.op, o.merge_faces)),
+        _ => None,
+    };
+    match &f.kind {
+        _ if op.is_some_and(|(op, _)| op != BodyOp::NewBody) => {
+            let (op, merge) = op.unwrap_or_default();
+            let tools = tools_of(doc, kernel, step, &f.kind, &doc.visible_at(at))?;
+            one(changed, combine(op, merge, tools, &key))
+        }
+        FeatureKind::Verrunden {
+            body,
+            edges,
+            art,
+            tangentenkette,
+        } => one(
+            vec![doc.body_key(*body)],
+            Action::Blend {
+                edges: edges.clone().into(),
+                art: art.clone(),
+                chain: *tangentenkette,
+                moves: vec![Vec::new()],
+            },
+        ),
+        FeatureKind::Shell(spec) => one(
+            changed,
+            Action::Shell {
+                spec: Arc::new(spec.clone()),
+                moves: vec![Vec::new()],
+            },
+        ),
+        FeatureKind::Pattern(p) => match &p.objects {
+            PlacedObjects::Features(set) => {
+                let solids = doc.solids_before(at);
+                let places = p.feature_places(doc, kernel, &solids, set)?;
+                plays(doc, kernel, step, set, &places)
+            }
+            _ => one(changed, as_bodies()),
+        },
+        FeatureKind::Mirror(m) => match &m.objects {
+            PlacedObjects::Features(set) => {
+                let solids = doc.solids_before(at);
+                let plane = resolve_plane_base(doc, &m.plane, &solids, &kernel.tolerance)?;
+                plays(doc, kernel, step, set, &[(1, mirror_matrix(&plane))])
+            }
+            _ => one(changed, as_bodies()),
+        },
+        _ => one(changed, as_bodies()),
+    }
+}
+
+impl PatternStep {
+    /// Die nicht abgewählten Lagen mit der festen Nummer ihres Exemplars, ohne Original.
+    pub(super) fn feature_places(
+        &self,
+        doc: &Document,
+        kernel: &AnalyticKernel,
+        solids: &[&Solid],
+        set: &FeatureSet,
+    ) -> Result<Vec<(usize, DMat4)>, FeatureError> {
+        let tol = &kernel.tolerance;
+        // Nur für „Pfadrichtung“: die Mitte dessen, was die Schritte hinzufügen oder wegnehmen.
+        let middle = || {
+            let plays = plays(doc, kernel, FeatureId(0), set, &[(0, DMat4::IDENTITY)]);
+            let plays = plays.unwrap_or_default();
+            let tools: Vec<&Solid> = plays
+                .iter()
+                .flat_map(|p| match &p.action {
+                    Action::Combine { tools, .. } => tools.as_slice(),
+                    _ => &[],
+                })
+                .map(|t| &*t.solid)
+                .collect();
+            middle_of(&tools, tol)
+        };
+        let motions = self.layout.motions(doc, solids, tol, middle)?;
+        let copies = motions.into_iter().filter(|(at, _)| self.is_copy(at));
+        Ok(copies.map(|(at, m)| (place_number(at), m)).collect())
+    }
+}
+
+impl Document {
+    fn solids_before(&self, at: usize) -> Vec<&Solid> {
+        let visible = self.visible_at(at);
+        visible.iter().filter_map(|r| self.body(*r)).collect()
+    }
+}
+
+/// Alle Schritte von `set` in der Reihenfolge der Zeitleiste, an jeder Lage.
+fn plays(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    id: FeatureId,
+    set: &FeatureSet,
+    places: &[(usize, DMat4)],
+) -> Result<Vec<Play>, FeatureError> {
+    let mut order = set.steps.clone();
+    order.sort_by_key(|s| doc.index_of(*s));
+    let steps: Arc<[FeatureId]> = order.clone().into();
+    let at: Moves = places
+        .iter()
+        .map(|(place, matrix)| Move {
+            id,
+            place: *place,
+            matrix: *matrix,
+            compute: set.compute,
+            steps: steps.clone(),
+        })
+        .collect();
+    let mut out = Vec::new();
+    for step in order {
+        let inner = plays_of(doc, kernel, step)?;
+        out.extend(inner.into_iter().map(|p| p.at_each(&at)));
+    }
+    Ok(out)
+}
+
+/// Woher ein Körper der Werkbank kommt.
+#[derive(Clone, PartialEq)]
+enum Stock {
+    /// Er stand schon vor dem Schritt da.
+    Given(BodyRef),
+    /// Kopie eines neuen Körpers.
+    Copied(BodyKey, Vec<(FeatureId, usize)>),
+    /// Eine Kopie, die beim Verbinden nichts traf, oder ein abgeschnittenes Stück.
+    Loose,
+}
+
+struct BenchBody {
+    solid: Solid,
+    key: BodyKey,
+    /// Platzhalter für [`Candidate::body`].
+    handle: BodyRef,
+    stock: Stock,
+    of: Option<BodyRef>,
+    touched: bool,
+}
+
+struct Bench<'a> {
+    doc: &'a Document,
+    kernel: &'a AnalyticKernel,
+    id: FeatureId,
+    compute: Compute,
+    bodies: Vec<BenchBody>,
+    absorbed: Vec<BodyRef>,
+    /// Körper, in dem zuletzt ein anderer aufging.
+    joined: Option<BodyRef>,
+    made: usize,
+}
+
+fn path_of(moves: &[Move]) -> Vec<(FeatureId, usize)> {
+    moves.iter().map(|m| (m.id, m.place)).collect()
+}
+
+impl Bench<'_> {
+    fn keys(&self) -> Vec<BodyKey> {
+        self.bodies.iter().map(|b| b.key).collect()
+    }
+
+    fn add(&mut self, solid: Solid, key: BodyKey, stock: Stock, of: Option<BodyRef>) {
+        self.made += 1;
+        self.bodies.push(BenchBody {
+            solid,
+            key,
+            // Kein Körper des Dokuments hat so einen Platz.
+            handle: BodyRef {
+                feature: self.id,
+                index: usize::MAX - self.made,
+            },
+            stock,
+            of,
+            touched: true,
+        });
+    }
+
+    /// Feste Kennung der Kopie von `source` an der Lage `moves`.
+    fn copy_key(&self, source: BodyKey, moves: &[Move]) -> BodyKey {
+        let taken = self.keys();
+        moves
+            .iter()
+            .fold(source, |k, m| piece_key(m.id, k, m.place, &taken))
+    }
+
+    fn takes_part(b: &BenchBody, changed: &[BodyKey]) -> bool {
+        match &b.stock {
+            Stock::Given(_) => changed.contains(&b.key),
+            Stock::Copied(source, _) => changed.contains(source),
+            Stock::Loose => true,
+        }
+    }
+
+    /// Alle Werkzeuge des Schritts von `t` mit den Grenzen am Ort der Kopie.
+    fn rebuilt(&self, t: &Tool) -> Result<Vec<Solid>, FeatureError> {
+        let step = t.of.feature;
+        let at = self
+            .doc
+            .index_of(step)
+            .ok_or(FeatureError::UnknownFeature)?;
+        let there = t
+            .moves
+            .iter()
+            .fold(DMat4::IDENTITY, |all, m| m.matrix * all);
+        let kind = &self.doc.features[at].kind;
+        let visible = self.doc.visible_at(at);
+        tools_for(
+            self.doc,
+            self.kernel,
+            step,
+            kind,
+            &visible,
+            Some(&there.inverse()),
+        )
+    }
+
+    fn combine(
+        &mut self,
+        op: BodyOp,
+        merge: bool,
+        tools: &[Tool],
+        changed: &[BodyKey],
+    ) -> Result<(), FeatureError> {
+        let mut solids = Vec::with_capacity(tools.len());
+        // Zuletzt gebaute Werkzeuge: Die eines Exemplars liegen hintereinander.
+        let mut built: Option<(Vec<(FeatureId, usize)>, Vec<Solid>)> = None;
+        for t in tools {
+            let adjusted = t.moves.iter().all(|m| m.compute == Compute::Adjusted);
+            let Some(n) = t.limited.filter(|_| adjusted) else {
+                solids.push(moved_solid(&t.moves, &t.solid)?);
+                continue;
+            };
+            let path = path_of(&t.moves);
+            if built.as_ref().is_none_or(|(p, _)| *p != path) {
+                built = Some((path, self.rebuilt(t)?));
+            }
+            // Ein Ziel kann ein Werkzeug nicht verschwinden lassen, nur ändern.
+            let solid = built.as_ref().and_then(|(_, all)| all.get(n));
+            solids.push(moved_solid(&t.moves, solid.unwrap_or(&t.solid))?);
+        }
+        match op {
+            BodyOp::NewBody => {
+                for (t, solid) in tools.iter().zip(solids) {
+                    let key = self.copy_key(t.source, &t.moves);
+                    let stock = Stock::Copied(t.source, path_of(&t.moves));
+                    self.add(solid, key, stock, Some(t.of));
+                }
+            }
+            // Einzeln: Nur so ist klar, welche Kopie frei bleibt.
+            BodyOp::Join => {
+                for (t, solid) in tools.iter().zip(solids) {
+                    let key = self.copy_key(t.source, &t.moves);
+                    if let Some(free) = self.apply(op, merge, vec![solid], changed)? {
+                        for solid in free {
+                            self.add(solid, key, Stock::Loose, Some(t.of));
+                        }
+                    }
+                }
+            }
+            BodyOp::Cut | BodyOp::Intersect => {
+                self.apply(op, merge, solids, changed)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Verrechnet `tools` mit den beteiligten Körpern; `Some` sind Werkzeuge, die beim Verbinden
+    /// nichts trafen.
+    fn apply(
+        &mut self,
+        op: BodyOp,
+        merge: bool,
+        mut tools: Vec<Solid>,
+        changed: &[BodyKey],
+    ) -> Result<Option<Vec<Solid>>, FeatureError> {
+        let join = op == BodyOp::Join;
+        let id = if join { JOINING } else { self.id };
+        if join {
+            for t in &mut tools {
+                reorigin(t, self.id, JOINING);
+            }
+        }
+        let offered: Vec<Candidate> = self
+            .bodies
+            .iter()
+            .filter(|b| Self::takes_part(b, changed))
+            .map(|b| Candidate {
+                body: b.handle,
+                solid: &b.solid,
+                key: b.key,
+                name: String::new(),
+            })
+            .collect();
+        let done = combine_candidates(
+            self.doc,
+            self.kernel,
+            id,
+            op,
+            tools,
+            offered,
+            true,
+            merge,
+            Refused::Error,
+        );
+        let done = match done {
+            // Ein Exemplar neben dem Körper fällt still weg.
+            Err(e) if e == no_target() => return Ok(None),
+            done => done?,
+        };
+        let mut done = done;
+        if join {
+            for b in &mut done.bodies {
+                // Überlappen sich zwei Kopien, zerfällt ihr gemeinsamer Deckel in drei Stücke;
+                // jeder Durchgang nimmt eines dazu.
+                while merge
+                    && let Some(whole) =
+                        merge_same_faces_at(b, &self.kernel.tolerance, Some(JOINING.0))
+                {
+                    *b = whole;
+                }
+                reorigin(b, JOINING, self.id);
+            }
+        }
+        if join && done.joined.is_none() {
+            return Ok(Some(done.bodies));
+        }
+        let owners = piece_owners(id, &self.keys(), &done.piece_keys);
+        let owners: Vec<Option<BodyRef>> = owners.into_iter().map(|n| self.bodies[n?].of).collect();
+        let mut solids = done.bodies.into_iter();
+        for (r, solid) in done.participants.iter().zip(solids.by_ref()) {
+            if let Some(b) = self.bodies.iter_mut().find(|b| b.handle == *r) {
+                b.solid = solid;
+                b.touched = true;
+            }
+        }
+        let into = done.joined.and_then(|n| done.participants.get(n));
+        for r in &done.absorbed {
+            if let Some(n) = self.bodies.iter().position(|b| b.handle == *r)
+                && let Stock::Given(given) = self.bodies.remove(n).stock
+            {
+                self.absorbed.push(given);
+                self.joined = into.copied().or(self.joined);
+            }
+        }
+        for ((solid, key), of) in solids.zip(done.piece_keys).zip(owners) {
+            let taken = self.keys();
+            let key = if taken.contains(&key) {
+                piece_key(self.id, key, 1, &taken)
+            } else {
+                key
+            };
+            self.add(solid, key, Stock::Loose, of);
+        }
+        Ok(None)
+    }
+
+    /// Die Kante zu `r` an einer Kopie: Körper und Kante.
+    fn edge(&self, r: &EdgeRef, moves: &[Move]) -> Option<(usize, BlendEdge)> {
+        let solids: Vec<&Solid> = self.bodies.iter().map(|b| &b.solid).collect();
+        let tol = &self.kernel.tolerance;
+        let there = moved_edge(moves, r);
+        if let Ok(found) = resolve_edge(&solids, &there, tol) {
+            let edge = BlendEdge {
+                edge: found.edge,
+                first_face: first_face(solids[found.body], found.edge, &there.a),
+            };
+            // „Identisch“ rundet wie Fusion nicht an einer frei gebliebenen Kopie.
+            let loose = self.bodies[found.body].stock == Stock::Loose;
+            return (self.compute == Compute::Adjusted || !loose).then_some((found.body, edge));
+        }
+        if self.compute == Compute::Identical {
+            return None;
+        }
+        // Der Nachbar fehlt, etwa die Platte unter einem freien Zapfen: die Kante der eigenen
+        // Fläche an derselben Stelle.
+        let sides = [(&r.a, &there.a), (&r.b, &there.b)];
+        sides
+            .into_iter()
+            .filter(|(was, _)| is_own(moves, was))
+            .find_map(|(_, own)| {
+                solids.iter().enumerate().find_map(|(n, s)| {
+                    let edge = edge_at(s, own, &there, tol.linear * 100.0, tol)?;
+                    let first_face = first_face(s, edge.edge, own);
+                    Some((
+                        n,
+                        BlendEdge {
+                            edge: edge.edge,
+                            first_face,
+                        },
+                    ))
+                })
+            })
+    }
+
+    fn blend(
+        &mut self,
+        step: FeatureId,
+        edges: &[EdgeRef],
+        art: &BlendArt,
+        chain: bool,
+        moves: &[Move],
+    ) -> Result<(), FeatureError> {
+        let name = || {
+            let f = self.doc.feature(step);
+            f.map(|f| f.name.to_string()).unwrap_or_default()
+        };
+        if !edges
+            .iter()
+            .any(|e| is_own(moves, &e.a) || is_own(moves, &e.b))
+        {
+            return Err(invalid(tr!("pattern-error-edge-alone", name = name())));
+        }
+        let mut by_body: Vec<(usize, Vec<BlendEdge>)> = Vec::new();
+        for r in edges {
+            let (body, edge) = self
+                .edge(r, moves)
+                .ok_or_else(|| invalid(tr!("pattern-error-no-edge", name = name())))?;
+            match by_body.iter_mut().find(|(b, _)| *b == body) {
+                Some((_, list)) => list.push(edge),
+                None => by_body.push((body, vec![edge])),
+            }
+        }
+        for (n, edges) in by_body {
+            let b = &mut self.bodies[n];
+            let request = BlendRequest {
+                edges,
+                kind: art.kernel_kind(),
+                tangent_chain: chain,
+            };
+            let mut solid = crate::compute::blended(self.doc, self.kernel, &b.solid, &request)?;
+            mark_new(&mut solid, step, moves);
+            b.solid = solid;
+            b.touched = true;
+        }
+        Ok(())
+    }
+
+    fn shell(
+        &mut self,
+        step: FeatureId,
+        spec: &ShellSpec,
+        moves: &[Move],
+    ) -> Result<(), FeatureError> {
+        for target in &spec.targets {
+            let stock = Stock::Copied(self.doc.body_key(target.body), path_of(moves));
+            let Some(n) = self.bodies.iter().position(|b| b.stock == stock) else {
+                let f = self.doc.feature(step);
+                let name = f.map(|f| f.name.to_string()).unwrap_or_default();
+                return Err(invalid(tr!("pattern-error-shell-alone", name = name)));
+            };
+            let there = ShellTarget {
+                body: target.body,
+                faces: target.faces.iter().map(|r| moved_face(moves, r)).collect(),
+            };
+            let solid = &self.bodies[n].solid;
+            let pieces = crate::shell::hollow(self.doc, self.kernel, spec, &there, solid, None)?;
+            for (k, mut piece) in pieces.into_iter().enumerate() {
+                mark_new(&mut piece, step, moves);
+                if k == 0 {
+                    self.bodies[n].solid = piece;
+                } else {
+                    let key = piece_key(self.id, self.bodies[n].key, k, &self.keys());
+                    let of = self.bodies[n].of;
+                    self.add(piece, key, Stock::Loose, of);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Erst die veränderten Körper in alter Reihenfolge, dann die neuen.
+    fn finish(self) -> Result<Computed, FeatureError> {
+        let mut out = Computed {
+            absorbed: self.absorbed,
+            ..Computed::default()
+        };
+        let touched = self.bodies.into_iter().filter(|b| b.touched);
+        let (old, new): (Vec<_>, Vec<_>) =
+            touched.partition(|b| matches!(b.stock, Stock::Given(_)));
+        if old.is_empty() && new.is_empty() {
+            return Err(invalid(tr!("pattern-error-no-instance-hits")));
+        }
+        for b in old {
+            out.participants.push(b.handle);
+            out.bodies.push(b.solid);
+        }
+        let joined = self.joined;
+        out.joined = out.participants.iter().position(|r| Some(*r) == joined);
+        for b in new {
+            out.bodies.push(b.solid);
+            out.piece_keys.push(b.key);
+            out.piece_sources.push(b.of);
+        }
+        Ok(out)
+    }
+}
+
+/// Die Kante der Fläche `own`, deren Prüfpunkt höchstens `near` neben dem von `there` liegt.
+fn edge_at(
+    s: &Solid,
+    own: &FaceRef,
+    there: &EdgeRef,
+    near: f64,
+    tol: &planora_math::Tolerance,
+) -> Option<crate::refs::ResolvedEdge> {
+    let tag = own.tag();
+    let mut best: Option<crate::refs::ResolvedEdge> = None;
+    for faces in edge_uses(s).values() {
+        let tags = || faces.iter().filter_map(|f| s.faces.get(*f)?.tag.as_ref());
+        if !tags().any(|t| *t == tag) {
+            continue;
+        }
+        for other in tags().filter(|t| **t != tag) {
+            let r = EdgeRef {
+                a: own.clone(),
+                b: FaceRef {
+                    origin: other.origin,
+                    role: other.role.clone(),
+                    hint: own.hint,
+                },
+                hint: there.hint,
+            };
+            let Ok(found) = resolve_edge(&[s], &r, tol) else {
+                continue;
+            };
+            let far = |e: &crate::refs::ResolvedEdge| e.hint.distance(there.hint);
+            if far(&found) <= near && best.as_ref().is_none_or(|b| far(&found) < far(b)) {
+                best = Some(found);
+            }
+        }
+    }
+    best
+}
+
+/// Rechnet die Kopien aller Schritte von `set` an den Lagen `places`.
+pub(super) fn repeat(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    id: FeatureId,
+    set: &FeatureSet,
+    places: &[(usize, DMat4)],
+    visible: &[BodyRef],
+) -> Result<Computed, FeatureError> {
+    let plays = plays(doc, kernel, id, set, places)?;
+    if places.is_empty() {
+        return Ok(Computed::default());
+    }
+    let needed = |key: &BodyKey| plays.iter().any(|p| p.changed.contains(key));
+    let bodies = visible
+        .iter()
+        .filter_map(|r| {
+            let key = doc.body_key(*r);
+            let solid = needed(&key).then(|| doc.body(*r))??.clone();
+            Some(BenchBody {
+                solid,
+                key,
+                handle: *r,
+                stock: Stock::Given(*r),
+                of: Some(*r),
+                touched: false,
+            })
+        })
+        .collect();
+    let mut bench = Bench {
+        doc,
+        kernel,
+        id,
+        compute: set.compute,
+        bodies,
+        absorbed: Vec::new(),
+        joined: None,
+        made: 0,
+    };
+    for p in &plays {
+        match &p.action {
+            Action::Combine { op, merge, tools } => {
+                bench.combine(*op, *merge, tools, &p.changed)?;
+            }
+            Action::Blend {
+                edges,
+                art,
+                chain,
+                moves,
+            } => {
+                for m in moves {
+                    bench.blend(p.step, edges, art, *chain, m)?;
+                }
+            }
+            Action::Shell { spec, moves } => {
+                for m in moves {
+                    bench.shell(p.step, spec, m)?;
+                }
+            }
+        }
+    }
+    bench.finish()
+}

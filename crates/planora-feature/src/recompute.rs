@@ -645,6 +645,7 @@ impl Document {
             absorbed,
             joined,
             piece_keys,
+            piece_sources,
             threads,
         } = computed;
         // Der Rückfall nach einem vollen Neubau gilt bis zur ersten Berechnung (Ruling T17-1).
@@ -669,6 +670,7 @@ impl Document {
             absorbed,
             joined,
             piece_keys,
+            piece_sources,
             threads,
         });
         if let (Some(h), FeatureKind::Sketch(sf)) = (hints, &mut f.kind) {
