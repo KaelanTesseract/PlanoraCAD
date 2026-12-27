@@ -11,10 +11,12 @@
 //!   Skizze ([`solid_bounds`], feste Sehnentoleranz). Spätere Körper zählen dort nicht mit
 //!   (bekannte Abweichung zur Anzeige).
 
-use crate::planes::{PerpBase, PlaneBase, PlaneDef};
+use crate::model::{Document, FeatureId};
+use crate::pattern::construct::ConstructionRef;
+use crate::planes::{PerpBase, PlaneBase, PlaneDef, resolve_plane_base};
 use crate::refs::FaceRef;
 use planora_kernel::{Face, Id, Solid, Surface};
-use planora_math::{DVec3, Frame};
+use planora_math::{DVec3, Frame, Tolerance};
 use planora_mesh::{Discretizer, Mesh, TessellationOptions, tessellate, tessellate_face};
 use std::cell::OnceCell;
 
@@ -44,6 +46,26 @@ pub fn plane_half_for_bounds(bounds: impl IntoIterator<Item = (DVec3, DVec3)>) -
 pub fn plane_rect_center(frame: &Frame, anchor: Option<DVec3>) -> DVec3 {
     let a = anchor.unwrap_or(DVec3::ZERO);
     a - frame.z * (a - frame.origin).dot(frame.z)
+}
+
+/// Anker der Ebenenkopie `id`: die mitbewegte Mitte ihrer Quelle. `plane` liefert den Anker einer
+/// Konstruktionsebene; `None`, wenn `id` keine berechnete Kopie ist.
+pub fn copy_anchor(
+    doc: &Document,
+    id: FeatureId,
+    tol: &Tolerance,
+    plane: impl FnOnce(FeatureId) -> Option<DVec3>,
+) -> Option<DVec3> {
+    let (ConstructionRef::Plane(base), motion) = doc.copy_origin(id)? else {
+        return None;
+    };
+    let frame = resolve_plane_base(doc, base, &[], tol).ok()?;
+    let anchor = match base {
+        PlaneBase::Plane(id) => plane(*id),
+        PlaneBase::Ucs(..) => Some(frame.origin),
+        PlaneBase::Standard(_) | PlaneBase::Face(_) => None,
+    };
+    Some(motion.transform_point3(plane_rect_center(&frame, anchor)))
 }
 
 /// Anker aus den Punkten des Umrisses einer Fläche: die Mitte ihres Hüllquaders.
@@ -81,6 +103,12 @@ fn fixed_mesh(solid: &Solid) -> Option<Mesh> {
 /// Hüllquader des Netzes eines Körpers (feste Sehnentoleranz); `None` ohne Netz.
 pub fn solid_bounds(solid: &Solid) -> Option<(DVec3, DVec3)> {
     mesh_bounds(&fixed_mesh(solid)?)
+}
+
+/// Genaue Hülle eines Körpers ([`planora_kernel::bounds::exact_bounds`]) mit dem festen Netz.
+pub(crate) fn exact_box(solid: &Solid, tol: &Tolerance) -> Option<(DVec3, DVec3)> {
+    let mesh = fixed_mesh(solid)?;
+    planora_kernel::bounds::exact_bounds(solid, &mesh.positions, tol).map(|b| (b.min, b.max))
 }
 
 fn mesh_bounds(mesh: &Mesh) -> Option<(DVec3, DVec3)> {

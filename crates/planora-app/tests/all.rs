@@ -398,8 +398,12 @@ mod parameter_state;
 mod parameter_ui;
 #[path = "parts_sheet.rs"]
 mod parts_sheet;
+#[path = "pattern_construct.rs"]
+mod pattern_construct;
 #[path = "pattern_dialog.rs"]
 mod pattern_dialog;
+#[path = "pattern_dialog_path.rs"]
+mod pattern_dialog_path;
 #[path = "plane_commands.rs"]
 mod plane_commands;
 #[path = "plane_dialog_sketch_refs.rs"]
@@ -688,6 +692,8 @@ mod sketch_move_copy;
 mod sketch_offset;
 #[path = "sketch_pattern_circular.rs"]
 mod sketch_pattern_circular;
+#[path = "sketch_pattern_path.rs"]
+mod sketch_pattern_path;
 #[path = "sketch_pattern_reason.rs"]
 mod sketch_pattern_reason;
 #[path = "sketch_pattern_rect.rs"]

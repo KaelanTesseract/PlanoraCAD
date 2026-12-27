@@ -144,7 +144,7 @@ pub use extrude_options::{
     BodyOp, ExtendMode, Extent, ExtentTarget, ExtrudeDirection2, ExtrudeOptions, ExtrudeStart,
     Participants, Side2, Thin, WallLocation,
 };
-pub use extrude_thin::sketch_tangent_chain;
+pub use extrude_thin::{sketch_path_chain, sketch_tangent_chain};
 pub use face_edit::{FacePick, MAX_FACE_PICKS, OffsetFacesSpec, ReplaceFacesSpec, ReplaceWith};
 pub use face_move::MoveFacesSpec;
 pub use formulas::{

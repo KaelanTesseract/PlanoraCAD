@@ -22,6 +22,7 @@
 //! Designs auf der halbdurchsichtigen Fläche dahinter). Die Namen sind nur gemalt und fangen keine
 //! Klicks ab.
 
+use crate::construct_object::ConstructKind;
 use crate::keymap::Action;
 use crate::selection::SelectMode;
 use crate::sketch_view::{LABEL_SIZE, Mapper};
@@ -270,14 +271,18 @@ impl AppState {
         if ov.all_on() {
             return false;
         }
-        match self.document.feature(id).map(|f| &f.kind) {
-            Some(FeatureKind::Sketch(_)) => !ov.sketches && self.open_sketch_id() != Some(id),
-            Some(FeatureKind::Plane(_)) => !ov.construction_planes,
-            Some(FeatureKind::Axis(_)) => !ov.construction_axes,
-            Some(FeatureKind::Point(_)) => !ov.construction_points,
-            Some(FeatureKind::Ucs(_)) => !ov.ucs,
-            _ => false,
+        if let Some(kind) = self.construct_kind(id) {
+            return !match kind {
+                ConstructKind::Plane => ov.construction_planes,
+                ConstructKind::Axis => ov.construction_axes,
+                ConstructKind::Point => ov.construction_points,
+                ConstructKind::Ucs => ov.ucs,
+            };
         }
+        let sketch = |f: &planora_feature::Feature| matches!(f.kind, FeatureKind::Sketch(_));
+        !ov.sketches
+            && self.open_sketch_id() != Some(id)
+            && self.document.feature(id).is_some_and(sketch)
     }
 
     /// Ist die Grundebene `p` in der Ansicht zu sehen (Auge im Ordner „Ursprung“ und
@@ -356,9 +361,7 @@ pub fn plane_labels(state: &AppState, pv: &PaneView) -> Vec<PlaneLabel> {
     }
     if ov.construction_plane_names {
         for (id, rect) in state.plane_rects() {
-            if let Some(f) = state.document.feature(id) {
-                push(f.name.clone(), &rect);
-            }
+            push(state.document.object_name(id).to_string(), &rect);
         }
         for (_, p, rect) in state.ucs_plane_rects() {
             push(crate::browser::ucs_part_name(UcsPart::Plane(p)), &rect);

@@ -51,12 +51,7 @@ fn standard_label(p: StandardPlane) -> String {
     }
 }
 
-fn feature_name(state: &AppState, id: FeatureId) -> String {
-    state
-        .document
-        .feature(id)
-        .map_or_else(|| tr!("state-feature-n", n = id.0), |f| f.name.clone())
-}
+use crate::plane_dialog::feature_name;
 
 impl TargetPick {
     /// Feld für den Zustand beim Öffnen: offene Skizze, sonst die passende Auswahl (gewählte

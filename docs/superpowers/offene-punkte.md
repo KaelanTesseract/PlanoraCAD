@@ -5524,7 +5524,28 @@ Stand: 2026-12-26. Spec `specs/2026-12-26-tp12-muster-design.md`, Messwerte `spe
 - **„Verbinden“ beim Spiegeln:** Eigene Farben der gespiegelten Hälfte werden nicht übernommen.
 
 ### Lücken gegen Fusion (spätere Etappen)
-- Pfad, Flächen, Schritte, Konstruktionselemente, Berechnungsart, Bohrungen und Gewinde.
+- Flächen, Schritte, Berechnungsart, Bohrungen und Gewinde. (Pfad und Konstruktionselemente: Etappe 2.)
 - Gewindelinien an Kopien (`hole_wall.rs`, Etappe mit den Bohrungen).
 - Die Grenze von 900 Exemplaren gilt je Körper; eine Gesamtgrenze für viele Körper zugleich fehlt.
 - Komponenten kommen mit TP 17.
+
+## TP 12 Etappe 2 – Anordnung auf Pfad, Ebenen, Achsen und Punkte (Zweig `feature/tp12-muster`)
+
+Stand: 2026-12-26. Plan `plans/2026-12-26-tp12-etappe2.md`, Messwerte wie Etappe 1 (Abschnitt Etappe 2).
+
+### Am Fusion-Fenster noch nachzusehen
+- **Startpunkt (F2):** Angenommen wird ein Wert von 0 bis 1 ab dem Pfadende, das den Objekten näher liegt. So rechnet die Schnittstelle von Fusion; die Beschriftung im Fenster ist nicht abgelesen.
+- **Tangentenkette:** Ob ein Klick auf eine Kurve in Fusion die glatt anschließenden mitnimmt. Angenommen: ja, wie bei den anderen Pfadfeldern.
+
+### Bewusst so
+- **Achse als Pfad:** Fusion lehnt sie ab, also geht sie auch hier nicht (Abweichung vom Entwurf §3).
+- **Ein Objekt je Schritt** bei Ebenen, Achsen und Punkten: Fusion nimmt dort nicht mehr an.
+- **Laufrichtung:** Sie wird beim Wählen festgelegt und bleibt danach, auch wenn Körper oder Pfad sich bewegen.
+- **Kopien löschen:** Eine einzelne Ebenen-, Achsen- oder Punktkopie wird über ihr Kästchen abgewählt. Entf zeigt dazu einen Hinweis.
+- **Skizze:** Der Pfad liegt in derselben Skizze und darf nicht Teil der Vorlage sein.
+
+### Klein
+- Die Liste der Maße in der Skizze nennt den Pfadabstand „Abstand 1“.
+- „In Browser suchen“ klappt bei einer Ebenen-, Achsen- oder Punktkopie den Ordner „Körper“ auf statt „Konstruktion“ (`find_in.rs`, `history_bar/model.rs`).
+- „Umkehren“ von Hand geht verloren, wenn man danach eine weitere Kurve zum Pfad nimmt: Die Reihe beginnt wieder am näheren Ende (`pattern_dialog/path.rs`, `sketch_pattern.rs`).
+- Wird ein geschlossener Skizzenpfad an seinem Anfang gerundet oder gebrochen, löst sich die Anordnung auf, statt mit dem neuen Anfang weiterzulaufen.

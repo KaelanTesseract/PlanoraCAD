@@ -349,7 +349,8 @@ fn bundled() -> FontLibrary {
 
 #[test]
 fn create_menu_has_text_entry() {
-    assert_eq!(SKETCH_CREATE_ACTIONS.len(), 5);
+    // TP 12 bewusst angepasst: Anordnung auf Pfad (5 → 6).
+    assert_eq!(SKETCH_CREATE_ACTIONS.len(), 6);
     assert!(SKETCH_CREATE_ACTIONS.contains(&Action::SketchText));
     assert_eq!(Action::SketchText.sketch_tool(), Some(Tool::Text));
     let mut rig = Rig::new();

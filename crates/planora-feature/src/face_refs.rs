@@ -163,6 +163,13 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
                 }
             }
             PatternLayout::Circle { axis, .. } => line(axis, out),
+            PatternLayout::Path(p) => {
+                for e in &mut p.edges {
+                    if let AxisEdgeRef::Body(e) = e {
+                        edge(e, out);
+                    }
+                }
+            }
         },
         FeatureKind::Mirror(m) => base(&mut m.plane, out),
         FeatureKind::Sketch(s) => {

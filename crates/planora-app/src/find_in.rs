@@ -14,6 +14,7 @@
 //! - **In Zeitachse suchen** wählt die Schritte: bei Körpern die Kette ihrer Spitze, sonst den
 //!   Schritt selbst. Grundebenen haben keinen Schritt.
 
+use crate::construct_object::ConstructKind;
 use std::collections::HashSet;
 
 use crate::history_bar;
@@ -115,12 +116,15 @@ fn bodies_of_feature(state: &AppState, id: FeatureId) -> Vec<usize> {
 /// Die Ziele eines Features (Browserzeile oder Schritt): eigene Zeilen für sich, Körperschritte
 /// die Körper ihrer Kette. Ohne berechneten Körper leer.
 fn feature_targets(state: &AppState, id: FeatureId) -> Vec<Target> {
+    match state.construct_kind(id) {
+        Some(ConstructKind::Plane) => return vec![Target::Pick(Pick::Plane(id))],
+        Some(ConstructKind::Axis) => return vec![Target::Pick(Pick::Axis(id))],
+        Some(ConstructKind::Point) => return vec![Target::Pick(Pick::Point(id))],
+        Some(ConstructKind::Ucs) | None => {}
+    }
     match state.document.feature(id).map(|f| &f.kind) {
         None => Vec::new(),
         Some(FeatureKind::Sketch(_)) => vec![Target::Sketch(id)],
-        Some(FeatureKind::Plane(_)) => vec![Target::Pick(Pick::Plane(id))],
-        Some(FeatureKind::Axis(_)) => vec![Target::Pick(Pick::Axis(id))],
-        Some(FeatureKind::Point(_)) => vec![Target::Pick(Pick::Point(id))],
         Some(FeatureKind::Canvas(_)) => vec![Target::Pick(Pick::Canvas(id))],
         Some(_) => bodies_of_feature(state, id)
             .into_iter()
@@ -188,7 +192,10 @@ fn target_feature(state: &AppState, t: Target) -> Option<FeatureId> {
             Pick::Face(f) => body(f.body),
             Pick::Edge(e) => body(e.body),
             Pick::Vertex { body: j, .. } => body(j),
-            Pick::Plane(id) | Pick::Axis(id) | Pick::Point(id) | Pick::Canvas(id) => Some(id),
+            // Der Schritt einer Kopie ist ihre Anordnung.
+            Pick::Plane(id) | Pick::Axis(id) | Pick::Point(id) | Pick::Canvas(id) => {
+                Some(id.owner())
+            }
             // Ein Kind eines BKS hat keinen eigenen Schritt: Es gilt das BKS.
             Pick::Ucs(id) | Pick::UcsPart(id, _) => Some(id),
             Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. } => Some(sketch),
@@ -375,6 +382,10 @@ fn target_points(state: &AppState, t: Target) -> Vec<DVec3> {
 
 /// Rechteck der Konstruktionsebene `id` in Standardgröße (wie gezeichnet ohne „Erweitert“).
 fn plane_points(state: &AppState, id: FeatureId) -> Vec<DVec3> {
+    if id.copy_number().is_some() {
+        let rect = state.plane_rect(id);
+        return rect.map(|r| r.corners().to_vec()).unwrap_or_default();
+    }
     let Some(FeatureKind::Plane(pf)) = state.document.feature(id).map(|f| &f.kind) else {
         return Vec::new();
     };

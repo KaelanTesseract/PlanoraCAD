@@ -392,7 +392,8 @@ impl SpunProfileDialog {
                 let before = state
                     .open_sketch_id()
                     .and_then(|s| state.document.index_of(s));
-                if !matches!((state.document.index_of(id), before), (Some(a), Some(b)) if a < b) {
+                let at = state.document.index_of(id.owner());
+                if !matches!((at, before), (Some(a), Some(b)) if a < b) {
                     return Err(crate::msg!("spun-axis-later"));
                 }
                 (SpunAxis::Ref(AxisRef::Construction(id)), false)

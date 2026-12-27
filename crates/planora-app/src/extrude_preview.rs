@@ -21,12 +21,13 @@ use crate::state::{
 };
 use crate::thread_strokes::{ThreadLine, thread_lines};
 use planora_exchange::Progress;
+use planora_feature::pattern::construct::{ConstructionGeom, ConstructionRef};
 use planora_feature::{
     BodyOp, BodyRef, Document, FeatureId, FeatureKind, Participants, ShellTarget, resolve_face,
 };
 use planora_kernel::face_ops::tangent_faces;
 use planora_kernel::{Face, FaceTag, Id, Solid};
-use planora_math::{DVec3, Tolerance};
+use planora_math::{DMat4, DVec3, Tolerance};
 use planora_mesh::{Mesh, TessellationOptions, tessellate};
 use planora_render::{OverlayDraw, Palette, overlay_edges, overlay_triangles};
 use std::time::{Duration, Instant};
@@ -64,6 +65,17 @@ pub struct Shown {
     pub marks: Vec<Mesh>,
     /// Das Ergebnis sind Stücke eines geteilten Körpers: jedes in seiner Farbe, wie in Fusion.
     pub pieces: bool,
+    /// Die Ebenen, Achsen oder Punkte, die „Anordnung“ oder „Spiegeln“ anlegen würde.
+    pub copies: Vec<ShownCopy>,
+}
+
+/// Eine Kopie von Konstruktionsgeometrie in der Vorschau.
+#[derive(Clone, Debug)]
+pub struct ShownCopy {
+    pub source: ConstructionRef,
+    /// Bringt das Vorbild an die Stelle der Kopie.
+    pub motion: DMat4,
+    pub geom: ConstructionGeom,
 }
 
 /// Gewindelinien der Vorschau „Bohrung“ oder „Gewinde“. Es sind alle des Dokuments, weil sie sich
@@ -466,6 +478,11 @@ impl ExtrudePreview {
         self.shown.tool.len()
     }
 
+    /// Die gezeigten Kopien von Konstruktionsgeometrie.
+    pub fn copies(&self) -> &[ShownCopy] {
+        &self.shown.copies
+    }
+
     /// Die Netze des Ergebnisses.
     pub fn result(&self) -> &[Mesh] {
         &self.shown.result
@@ -732,6 +749,7 @@ fn shown_of(
                 step.kind,
                 FeatureKind::SplitBody(_) | FeatureKind::SilhouetteSplit(_)
             ),
+            copies: copies_of(&real, id),
             ..Shown::default()
         });
     }
@@ -771,9 +789,21 @@ fn shown_of(
         result,
         hidden,
         threads,
-        marks: Vec::new(),
-        pieces: false,
+        ..Shown::default()
     })
+}
+
+fn copies_of(doc: &Document, step: FeatureId) -> Vec<ShownCopy> {
+    let copies = doc.construction_copies().filter(|c| c.id.owner() == step);
+    let shown = copies.filter_map(|c| {
+        let (source, motion) = doc.copy_origin(c.id)?;
+        Some(ShownCopy {
+            source: source.clone(),
+            motion,
+            geom: c.geom,
+        })
+    });
+    shown.collect()
 }
 
 /// Je Ziel der Schale ein Netz seiner geöffneten Flächen (mit Tangentenkette alle der Kette).

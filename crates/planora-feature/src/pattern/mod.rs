@@ -1,6 +1,7 @@
 //! Anordnungen und Spiegeln im Modell (TP 12).
 
 mod bodies;
+pub mod construct;
 pub mod layout;
 pub mod mirror;
 pub mod step;

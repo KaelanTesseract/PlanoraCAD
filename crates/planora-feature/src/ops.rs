@@ -150,6 +150,7 @@ impl Document {
             return Ok(());
         }
         if let SketchPlane::OnPlane(id) = &plane
+            && id.copy_number().is_none()
             && let Some(p) = self.feature(*id)
             && !matches!(p.kind, FeatureKind::Plane(_))
         {
@@ -436,6 +437,9 @@ impl Document {
         let name = name.into();
         if name.trim().is_empty() {
             return Err(FeatureError::InvalidInput(tr!("feature-name-empty")));
+        }
+        if id.copy_number().is_some() {
+            return self.rename_construction_copy(id, name);
         }
         let idx = self.index_of(id).ok_or(FeatureError::UnknownFeature)?;
         // Ein Plug-in-Körper muss sich mit dem Namen noch speichern und öffnen lassen.

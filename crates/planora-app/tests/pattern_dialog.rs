@@ -139,7 +139,7 @@ fn fields_in_order_with_defaults() {
     assert!(tops.windows(2).all(|w| w[0] < w[1]), "{tops:?}");
     let f = pattern(&mut rig);
     assert_eq!(f.kind(), PatternType::Rect);
-    assert!(f.objects().is_empty() && f.axes().is_empty() && f.suppress);
+    assert!(f.objects().is_empty() && f.axes().is_empty() && !f.suppress);
     assert_eq!((f.spread, f.ways), (Spread::Spacing, [Way::One; 2]));
     assert_eq!(f.active(), PatternSlot::Objects);
     assert!(rig.st().pattern_grip.is_none());
@@ -195,7 +195,7 @@ fn preview_ok_is_one_undo_step() {
     assert!(rig.tab().dialog.is_none() && rig.st().pattern_grip.is_none());
     assert_eq!(rig.tab().history().undo_len(), steps + 1);
     let (id, p) = last_pattern(&mut rig);
-    assert_eq!(p.objects, [a]);
+    assert_eq!(p.objects.bodies(), [a]);
     let sign = (centers(&mut rig)[1].x - 20.0).signum();
     let at = |n: f64| DVec3::new(20.0 + sign * 50.0 * n, 15.0, 10.0);
     same(&centers(&mut rig), &[at(0.0), at(1.0), at(2.0)]);
@@ -284,6 +284,10 @@ fn boxes_deselect_instances() {
     let (mut rig, _) = open(Action::PatternRect);
     pattern(&mut rig).set_text(FieldKey::Abstand1, "50");
     rig.settle();
+    let g = rig.st().pattern_grip.as_ref().unwrap();
+    assert!(g.spec.boxes.is_empty(), "erst mit „Unterdrückung“");
+    pattern(&mut rig).suppress = true;
+    rig.settle();
     look(&mut rig);
     let s = rig.st();
     let at = box_point(s, full(), [1, 0]).expect("Kästchen");
@@ -293,8 +297,13 @@ fn boxes_deselect_instances() {
     grip_input(s, full(), Some(at), Pointer::default());
     rig.settle();
     assert_eq!(pattern(&mut rig).suppressed(), [[1, 0]]);
-    // Eine Nummer jenseits der Anzahl ist mit OK vergessen.
-    pattern(&mut rig).toggle_instance([7, 0]);
+    // Was die Anzahl nicht mehr hergibt, ist sofort vergessen (in Fusion gemessen).
+    pattern(&mut rig).toggle_instance([2, 0]);
+    pattern(&mut rig).set_text(FieldKey::Anzahl1, "2");
+    rig.settle();
+    pattern(&mut rig).set_text(FieldKey::Anzahl1, "3");
+    rig.settle();
+    assert_eq!(pattern(&mut rig).suppressed(), [[1, 0]]);
     wait_ready(&mut rig);
     rig.press(Key::Enter);
     assert_eq!(last_pattern(&mut rig).1.suppressed, [[1, 0]]);
@@ -302,7 +311,7 @@ fn boxes_deselect_instances() {
 }
 
 #[test]
-fn without_suppression_all_instances_exist() {
+fn switching_suppression_off_only_hides_the_boxes() {
     let (mut rig, _) = open(Action::PatternRect);
     let f = pattern(&mut rig);
     f.toggle_instance([1, 0]);
@@ -312,8 +321,8 @@ fn without_suppression_all_instances_exist() {
     assert!(g.spec.boxes.is_empty());
     wait_ready(&mut rig);
     rig.press(Key::Enter);
-    assert!(last_pattern(&mut rig).1.suppressed.is_empty());
-    assert_eq!(rig.st().bodies.len(), 3);
+    assert_eq!(last_pattern(&mut rig).1.suppressed, [[1, 0]]);
+    assert_eq!(rig.st().bodies.len(), 2);
 }
 
 #[test]
@@ -483,7 +492,7 @@ fn mirror_new_body_and_join() {
         let MirrorStep {
             objects, join: j, ..
         } = &*m;
-        assert_eq!((objects.as_slice(), *j), (&[a][..], join));
+        assert_eq!((objects.bodies(), *j), (&[a][..], join));
         assert_eq!(rig.st().document.feature(id).unwrap().name, "Spiegeln 1");
         let whole = |x| DVec3::new(x, 15.0, 10.0);
         if join {

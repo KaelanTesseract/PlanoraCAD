@@ -416,11 +416,12 @@ pub struct PlaneDialog {
 }
 
 /// Name eines Features für die Anzeige im Feld.
-fn feature_name(state: &AppState, id: FeatureId) -> String {
-    state
-        .document
-        .feature(id)
-        .map_or_else(|| tr!("state-feature-n", n = id.0), |f| f.name.clone())
+pub(crate) fn feature_name(state: &AppState, id: FeatureId) -> String {
+    // Auch Kopien von Ebenen, Achsen und Punkten (TP 12).
+    match state.document.object_name(id) {
+        "" => tr!("state-feature-n", n = id.owner().0),
+        name => name.to_string(),
+    }
 }
 
 pub(crate) fn standard_label(p: StandardPlane) -> String {
@@ -1594,20 +1595,27 @@ fn size_label(size: PlaneSize) -> String {
     }
 }
 
+/// Der Knopf `label` mit den drei Grundebenen.
+pub(crate) fn base_choice(ui: &mut egui::Ui, label: String) -> Option<SlotValue> {
+    let mut chosen = None;
+    ui.menu_button(label, |ui| {
+        for p in [StandardPlane::XY, StandardPlane::XZ, StandardPlane::YZ] {
+            if ui.button(standard_label(p)).clicked() {
+                chosen = Some(SlotValue::Base(PlaneBase::Standard(p)));
+                ui.close();
+            }
+        }
+    });
+    chosen
+}
+
 /// Wahl eines Felds der Art `kind` ohne Klick in die Ansicht (Grundebene, Ursprungsachse,
 /// Ursprung); gemeinsam für die Fenster der Ebenen und der Achsen.
 pub(crate) fn extra_choice(ui: &mut egui::Ui, kind: SlotKind) -> Option<SlotValue> {
     let mut chosen = None;
     match kind {
         SlotKind::Base | SlotKind::PerpFace => {
-            ui.menu_button(tr!("plane-origin-planes"), |ui| {
-                for p in [StandardPlane::XY, StandardPlane::XZ, StandardPlane::YZ] {
-                    if ui.button(standard_label(p)).clicked() {
-                        chosen = Some(SlotValue::Base(PlaneBase::Standard(p)));
-                        ui.close();
-                    }
-                }
-            });
+            chosen = base_choice(ui, tr!("plane-origin-planes"));
         }
         SlotKind::Axis | SlotKind::Line | SlotKind::Path => {
             ui.menu_button(tr!("plane-origin-axes"), |ui| {
@@ -1946,7 +1954,7 @@ pub(crate) fn uses_later_geometry(
     };
     origins
         .into_iter()
-        .any(|o| doc.index_of(FeatureId(o)).is_none_or(|i| i >= own))
+        .any(|o| doc.index_of(FeatureId(o).owner()).is_none_or(|i| i >= own))
 }
 
 /// Liegt das Feature `id` beim Bearbeiten von `editing` nicht davor (es selbst oder ein
@@ -1956,7 +1964,8 @@ pub(crate) fn is_later(state: &AppState, editing: Option<FeatureId>, id: Feature
         return false;
     };
     let doc = &state.document;
-    match (doc.index_of(id), doc.index_of(editing)) {
+    // Eine Kopie steht an der Stelle ihres Musters.
+    match (doc.index_of(id.owner()), doc.index_of(editing)) {
         (Some(a), Some(b)) => a >= b,
         _ => true,
     }

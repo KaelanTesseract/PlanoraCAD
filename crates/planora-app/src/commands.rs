@@ -402,20 +402,18 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 }
             }
         }
-        Action::PatternRect | Action::PatternCircle | Action::MirrorBodies => {
-            let state = &mut ws.active_tab_mut().state;
-            match state.shell_blocked() {
-                Some(why) => hint(state, &why),
-                None => {
-                    let name = match a {
-                        Action::PatternRect => "Create rectangular pattern",
-                        Action::PatternCircle => "Create circular pattern",
-                        _ => "Create mirror",
-                    };
-                    timed(name, || app::open_pattern(ws, a));
-                    track(ws, a);
-                }
-            }
+        Action::PatternRect
+        | Action::PatternCircle
+        | Action::PatternPath
+        | Action::MirrorBodies => {
+            let name = match a {
+                Action::PatternRect => "Create rectangular pattern",
+                Action::PatternCircle => "Create circular pattern",
+                Action::PatternPath => "Create path pattern",
+                _ => "Create mirror",
+            };
+            timed(name, || app::open_pattern(ws, a));
+            track(ws, a);
         }
         Action::Shell => {
             let state = &mut ws.active_tab_mut().state;
@@ -681,6 +679,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         | Action::SketchChamferTwoDistances
         | Action::SketchPatternRect
         | Action::SketchPatternCircular
+        | Action::SketchPatternPath
         // Skizzen 6: P wählt immer die Art „Projizieren“, auch wenn zuletzt „Schneiden“ oder
         // „Silhouette“ im Klappmenü gewählt war.
         | Action::SketchProjectEdge
@@ -1100,6 +1099,11 @@ fn delete_selection(state: &mut AppState) {
         crate::browser::request_delete_many(state, &picked);
         return;
     }
+    let copy = state.selected_feature;
+    if let Some(text) = copy.and_then(|id| state.copy_delete_hint(id)) {
+        hint(state, &text);
+        return;
+    }
     let step = state
         .selected_feature
         .filter(|id| state.document.feature(*id).is_some());
@@ -1144,7 +1148,7 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
         Action::SplitFace => matches!(tab.dialog, Some(CreateDialog::SplitFace(_))),
         Action::Taper => matches!(tab.dialog, Some(CreateDialog::Taper(_))),
         Action::SilhouetteSplit => matches!(tab.dialog, Some(CreateDialog::Silhouette(_))),
-        Action::PatternRect | Action::PatternCircle => {
+        Action::PatternRect | Action::PatternCircle | Action::PatternPath => {
             matches!(tab.dialog, Some(CreateDialog::Pattern(_)))
         }
         Action::MirrorBodies => matches!(tab.dialog, Some(CreateDialog::Mirror(_))),
@@ -1255,8 +1259,15 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
         Action::SplitFace => matches!(kind, FeatureKind::SplitFace(_)),
         Action::Taper => matches!(kind, FeatureKind::Taper(_)),
         Action::SilhouetteSplit => matches!(kind, FeatureKind::SilhouetteSplit(_)),
-        Action::PatternRect | Action::PatternCircle => match kind {
-            FeatureKind::Pattern(p) => p.layout.is_circle() == (a == Action::PatternCircle),
+        Action::PatternRect | Action::PatternCircle | Action::PatternPath => match kind {
+            FeatureKind::Pattern(p) => {
+                use planora_feature::pattern::step::PatternLayout as L;
+                a == match p.layout {
+                    L::Rect { .. } => Action::PatternRect,
+                    L::Circle { .. } => Action::PatternCircle,
+                    L::Path { .. } => Action::PatternPath,
+                }
+            }
             _ => false,
         },
         Action::MirrorBodies => matches!(kind, FeatureKind::Mirror(_)),

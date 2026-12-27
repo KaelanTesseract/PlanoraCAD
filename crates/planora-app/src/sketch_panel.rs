@@ -1470,7 +1470,13 @@ fn project_options(ui: &mut egui::Ui, se: &mut SketchSession) {
 fn pattern_options(ui: &mut egui::Ui, se: &mut SketchSession, sf: &mut SketchFeature) {
     use planora_sketch::pattern::{CircularMode, PatternDir, PatternKind};
     let active = se.pattern.stage == TransformStage::Active;
-    if let Some(kind) = se.pattern.plan.as_ref().map(|p| p.kind).filter(|_| active) {
+    if let Some(kind) = se
+        .pattern
+        .plan
+        .as_ref()
+        .map(|p| p.kind.clone())
+        .filter(|_| active)
+    {
         match kind {
             PatternKind::Rect {
                 dirs,
@@ -1532,6 +1538,42 @@ fn pattern_options(ui: &mut egui::Ui, se: &mut SketchSession, sf: &mut SketchFea
                 }
                 if let Some(k) = pick {
                     se.pick_pattern_direction(k);
+                }
+            }
+            PatternKind::Path {
+                curves,
+                mut extent,
+                mut symmetric,
+                mut flip,
+                mut along,
+            } => {
+                ui.label(tr!("sketch-pattern-path-n", n = curves.len()));
+                ui.horizontal_wrapped(|ui| {
+                    let picking = se.pattern.picking_direction;
+                    if ui
+                        .selectable_label(picking, tr!("sketch-pattern-pick-path"))
+                        .on_hover_text(tr!("sketch-pattern-pick-path-hint"))
+                        .clicked()
+                    {
+                        se.pattern.picking_direction = !picking;
+                    }
+                    ui.checkbox(&mut flip, tr!("sketch-pattern-flip"))
+                        .on_hover_text(tr!("sketch-pattern-flip-hint"));
+                    ui.checkbox(&mut along, tr!("sketch-pattern-along"))
+                        .on_hover_text(tr!("sketch-pattern-along-hint"));
+                    ui.checkbox(&mut extent, tr!("sketch-pattern-extent"))
+                        .on_hover_text(tr!("sketch-pattern-extent-hint"));
+                    ui.checkbox(&mut symmetric, tr!("sketch-pattern-symmetric"))
+                        .on_hover_text(tr!("sketch-pattern-path-symmetric-hint"));
+                });
+                if let Some(plan) = se.pattern.plan.as_mut() {
+                    plan.kind = PatternKind::Path {
+                        curves,
+                        extent,
+                        symmetric,
+                        flip,
+                        along,
+                    };
                 }
             }
             PatternKind::Circular { center, mode } => {
@@ -2206,8 +2248,8 @@ fn tool_button_state(
 /// Nachkommastellen, in einer anderen Anzeigeeinheit umgerechnet wie die Formelfelder).
 fn editor_text(value: f64, unit: ParamUnit) -> String {
     if unit == ParamUnit::Number {
-        // Die Anzahl eines Musters: ganzzahlig, ohne Einheit.
-        format_number(value, 0)
+        // Anzahl oder Startpunkt eines Musters, ohne Einheit.
+        crate::sketch_inline::format_factor(value)
     } else if unit == ParamUnit::Angle {
         format_number(value.to_degrees(), 1)
     } else if current_unit() == DisplayUnit::Millimeter {

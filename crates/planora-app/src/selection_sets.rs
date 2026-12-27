@@ -4,6 +4,7 @@
 //! letzten Neuberechnung auflösen lässt. Was nicht auflösbar ist, bleibt im Satz gespeichert und
 //! ist nur eine Warnung („n Elemente nicht gefunden“).
 
+use crate::construct_object::ConstructKind;
 use crate::selection::SelectMode;
 use crate::state::{AppState, BodyKind};
 use planora_feature::{
@@ -54,10 +55,10 @@ impl AppState {
         let Some(id) = self.selected_feature else {
             return Vec::new();
         };
-        match self.document.feature(id).map(|f| &f.kind) {
-            Some(FeatureKind::Plane(_)) => vec![Pick::Plane(id)],
-            Some(FeatureKind::Axis(_)) => vec![Pick::Axis(id)],
-            Some(FeatureKind::Canvas(_)) => vec![Pick::Canvas(id)],
+        match self.construct_kind(id) {
+            Some(ConstructKind::Plane) => vec![Pick::Plane(id)],
+            Some(ConstructKind::Axis) => vec![Pick::Axis(id)],
+            None if self.is_canvas(id) => vec![Pick::Canvas(id)],
             _ => Vec::new(),
         }
     }
@@ -327,10 +328,10 @@ impl AppState {
                     point: *point,
                 }),
             SetItem::Plane(id) => {
-                matches!(kind(*id), Some(FeatureKind::Plane(_))).then_some(Pick::Plane(*id))
+                (self.construct_kind(*id) == Some(ConstructKind::Plane)).then_some(Pick::Plane(*id))
             }
             SetItem::Axis(id) => {
-                matches!(kind(*id), Some(FeatureKind::Axis(_))).then_some(Pick::Axis(*id))
+                (self.construct_kind(*id) == Some(ConstructKind::Axis)).then_some(Pick::Axis(*id))
             }
             SetItem::Canvas(id) => {
                 matches!(kind(*id), Some(FeatureKind::Canvas(_))).then_some(Pick::Canvas(*id))

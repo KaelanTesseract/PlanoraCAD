@@ -140,8 +140,10 @@ impl AppState {
             .document
             .features()
             .iter()
-            .filter(|f| hideable(&f.kind) && !v.features.contains(&f.id) && open != Some(f.id))
+            .filter(|f| hideable(&f.kind))
             .map(|f| f.id)
+            .chain(self.document.construction_copies().map(|c| c.id))
+            .filter(|id| !v.features.contains(id) && open != Some(*id))
             .collect();
         let hidden_groups: BTreeSet<SketchGroupId> = self
             .document
@@ -241,13 +243,18 @@ impl AppState {
             return !self.bodies.is_empty()
                 && (0..self.bodies.len()).all(|j| self.is_body_hidden(j));
         }
-        let mut items = self
-            .document
-            .features()
-            .iter()
-            .filter(|x| folder_of(&x.kind) == Some(f))
-            .peekable();
-        items.peek().is_some() && items.all(|x| self.is_feature_hidden(x.id))
+        let mut items = self.folder_items(f).peekable();
+        items.peek().is_some() && items.all(|id| self.is_feature_hidden(id))
+    }
+
+    /// Alles im Ordner `f` außer Körpern, mit den Kopien von Konstruktionsgeometrie.
+    fn folder_items(&self, f: Folder) -> impl Iterator<Item = FeatureId> + '_ {
+        let steps = self.document.features().iter();
+        let copies = (f == Folder::Construction).then(|| self.document.construction_copies());
+        steps
+            .filter(move |x| folder_of(&x.kind) == Some(f))
+            .map(|x| x.id)
+            .chain(copies.into_iter().flatten().map(|c| c.id))
     }
 
     /// Nimmt den Inhalt des Ordners `f` aus der Schicht (Auge am Ordner während einer
@@ -264,10 +271,8 @@ impl AppState {
             }
             return;
         }
-        for x in self.document.features() {
-            if folder_of(&x.kind) == Some(f) {
-                iso.hidden_features.remove(&x.id);
-            }
+        for id in self.folder_items(f) {
+            iso.hidden_features.remove(&id);
         }
         if f == Folder::Sketches {
             iso.hidden_groups.clear();
