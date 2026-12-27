@@ -5124,8 +5124,8 @@ trotzdem das Durchgangsloch. Die Senkfelder sind dann nicht grau: Sie beginnen m
   „Gewinde“ an Bolzen und vorhandenen Löchern, eigene Einträge in der Bibliothek. Am 25.12.2026 in Fusion
   nachgemessen (Spec §3). Nicht gemessen: welches Ende bei Teillänge die Vorgabe ist; bis dahin gilt das Ende,
   das dem Klick näher liegt.
-- **Etappe 3 ist offen:** „Modelliert“ in beiden Befehlen, mit Arbeit am Kernel. Bis dahin steht der
-  Schalter grau im Fenster.
+- **Etappe 3 ist umgesetzt** (Zweig `feature/tp11-modellierte-gewinde`): „Modelliert“ in beiden Befehlen, Dateiformat 53.
+  Entwurf, Messungen und Abweichungen von Fusion in Spec §9.1, der Rest unter „Grenzen des Gewindes an Flächen“.
 - **Kein Zahlenvergleich:** Für M42 bis M64 außen fehlt eine zweite Quelle. Diese Größen rechnen mit
   denselben Formeln und Tabellen wie die geprüften. Die Formel für Td2 ist nur mit dem Namen der Norm
   belegt.
@@ -5262,10 +5262,13 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   vor dem Schnitt weg; Rundungen wanderten mit, geteilte Flächen verlören ihre Teilung. In Fusion geht die gerundete
   Kante (an einer Nut gemessen). Außerdem darf die Wand bei gerundeten Kanten höchstens 0,105 Steigungen (am Radius)
   neben der Spitze stehen. Die Rundung bleibt auf dem alten Maß; weiter weg verschwände sie still, darum kommt ein
-  Fehler. Auf Nennmaß bleibt eine kleine Abweichung (M10 an einer Nut, Rundung 0,3: 603,993 statt 603,894 mm³ in
+  Fehler. Rundungen, die kleiner sind als der Überstand, fallen auch darunter still weg (0,05 an R 5,0: 1327,910 mm³ wie
+  scharf; bei M10 höchstens rund 0,04 mm³). Auf Nennmaß bleibt eine kleine Abweichung (M10 an einer Nut, Rundung 0,3: 603,993 statt 603,894 mm³ in
   Fusion). Alle 842 Bibliotheksgewinde liegen auf Nennmaß unter der Grenze (höchstens 0,103 Steigungen). Gefaste
   Kanten prüft der Kernel nicht: Er kann sie nicht von einer schrägen Nutwand unterscheiden. An einem zu dicken
-  Bolzen fällt die Fase deshalb weg.
+  Bolzen wird die Fase deshalb kleiner oder fällt weg, einzelne scheitern mit einem Fehler (0,6 bei R 5,4). Das
+  kosmetische Gewinde verliert eine kleine Fase genauso (0,3 bei R 5,4: 1448,388 mm³ wie scharf). Fusion ist dazu
+  nicht gemessen.
 - **Modelliertes Gewinde, mehrere gerundete Nuten mit Fase:** Drei gerundete Nuten, die auch die Fase am Ende
   teilen, lehnt das Programm oft ab (Bolzen Ø 10, Fase 1 × 45°, Rundung 0,3: in einer Probe 11 von 52, bei
   gleichmäßig verteilten Nuten 39 von 48). Meist ist dann die Arbeitsgrenze für Freiformflächen erreicht; der
@@ -5304,6 +5307,45 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   lehnt das Programm ab, auch wenn die Fläche weit weg liegt (Abweichung von Fusion). Grund: Die
   Flächenbefehle bauen den ganzen Körper neu auf und können das mit Freiformflächen nicht. Abhilfe: die Fläche
   vor dem Gewinde ändern.
+- **Modellierte Gewinde, Grenzen des Programms:** Steigung ab 0,2 mm, kleinstes Maß im Profil 0,01 mm, Radius bis
+  400 mm, höchstens 200 Gänge je Wand. Darüber und darunter ein Fehler mit Grund. Der Startwinkel des Gangs kann von
+  Fusion abweichen; jede Gewindefläche besteht aus zwei Abschnitten je Gang, die Nähte sind weder in der Ansicht
+  noch in der Zeichnung noch bei „Körper projizieren“ Kanten. Projizierst du eine einzelne Gewindefläche, zählt ihr
+  ganzer Rand, also auch die Nähte.
+- **Gänge zweier Körper übereinander:** Jeder Teil der Wand hat seinen eigenen Anfang, an der Fuge laufen die Gänge
+  nicht durch. In Fusion ist das nicht gemessen.
+- **„Modelliert“ in den Eigenschaften:** Die Eigenschaften von „Gewinde“ und „Bohrung“ nennen den Haken nicht; man
+  sieht ihn nur beim Bearbeiten.
+- **„Gewinde“ merkt sich „Modelliert“ nicht, „Bohrung“ schon** (mit ihren übrigen Startwerten).
+- **OK und Übernehmen rechnen im Oberflächen-Thread** (alle Fenster über `finish_run`): Das Fenster steht so lange. Bei
+  modellierten Gewinden ist das spürbar. Schritt samt Netz im Release unter Windows (27.12.2026, Messtests
+  `twenty_modeled_turns_with_mesh_are_fast` und `sixteen_modeled_holes_are_fast`): 20 Gänge M10x1,5 1,2 bis 1,4 s,
+  davon 0,2 bis 0,3 s der Schritt (Grenzwert 3 s); Platte mit 16 Bohrungen M6, 10 tief, 14,1 bis 14,9 s, davon rund 6,5 s der Schritt
+  (Grenzwert 30 s). Übernehmen fragt seit dieser Etappe zuerst die Vorschau und rechnet dann nur einmal; wer schneller bestätigt, als die
+  Vorschau fertig ist, wartet weiter doppelt. Lehnt die Vorschau ab, gilt ihr Grund, auch wenn nur das Netz scheitert.
+- **Zeichnungsansicht mit modellierten Gängen rechnet lange** (M10x1,5, Release, Einzelmessung vom 27.12.2026, teils mit
+  anderen Läufen nebenher): mit 4 Gängen 6 s von vorn, 29 s von oben, 24 s isometrisch; mit 8 Gängen 10, 111 und 117 s;
+  mit 20 Gängen 30 s von vorn und 812 s von oben; mit 4 Gängen und Querloch 56, 96
+  und 38 s. Die Rechnung läuft im Hintergrund. Die Ursache ist nicht untersucht. Für Zeichnungen ist das gezeichnete Gewinde die bessere Wahl.
+- **Querloch mit gerundeter oder gefaster Mündung:** Der Kernel kann die Kante zwischen Querloch und Bolzen nicht runden
+  und nicht fasen (Ø 3 durch Ø 10: „An der Ecke treffen 2 Flächen zusammen; unterstützt sind drei“). Ein modelliertes
+  Gewinde neben so einem Loch ist deshalb ungeprüft.
+- **Skizze am Körper mit modellierten Gängen:** „Schneiden“ mit dem ganzen Körper geht nicht, sobald die Ebene durch die
+  Gänge läuft, und die Silhouette einer Flanke auch nicht („geht noch nicht“ bei Freiformflächen). Nähte ziehen beide
+  nicht ein, ebenso wenig „Auf Fläche projizieren“ und „Schnittkurve“: Sie nehmen nur gewählte Flächen und Kurven.
+- **Aussichtslose Operation an vielen Freiformflächen:** Die Arbeitsgrenze wächst mit der Zahl der Flächen. Bis der Fehler
+  kommt, vergehen bei 82 Flächen etwa 8 bis 10 s, bei 402 etwa 40 bis 50 s (Testprofil).
+- **Netz modellierter Gewinde, kleine Faltenreste:** In 6 von 604 Probekörpern bleiben auf Flanken einzelne verkehrt
+  stehende Dreiecke, höchstens 0,088 mm² (M24x3 mit Querloch), auf Nachbarflächen höchstens 0,87 mm² bei Sehne 0,5.
+- **Kernel, Schnitte an Gewindeflächen:** Ein Schnitt genau am krummen Ende des Trägers (0,02685 Steigungen hinter dem
+  Gewindeende) scheitert in 26 von 80 Fällen; Ursache ungeklärt. Neben der Wandnaht können kurze Bogenstücke
+  (1e-5 bis 3e-3 mm) entstehen, an denen spätere Schnitte teils scheitern (selten, etwa 1 zu 10 000).
+- **Kernel, `Surface::project` auf sehr schmalen Flächen:** verfehlt auf langen, schmalen Flanken (Radius ab 100 mm,
+  Steigung bis 0,15) den nächsten Punkt um bis zu 0,09 mm. Deshalb die Grenze von 0,2 mm Steigung.
+- **Kernel, `overlaps` und `BoxIndex`** prüfen nur den Quader der Abtastpunkte. Liegt die Gegenfläche ganz in der Wölbung
+  dazwischen, entfällt das Paar. War schon vor den Gewinden so.
+- **Tangentiale Bohrung:** Die Bohrung erkennt „berührt nur“ daran, dass das Netz scheitert. Das ist wacklig: In 6 von 54
+  Lagen gelang das Netz trotz Berührung. Besser wäre eine Prüfung im Kernel.
 - **Rechenzeit:** 100 Bohrungen M6 in einer Platte 300×300×10 brauchen im Release unter Windows 4,2 bis
   4,4 s (Zeittest `hundred_threaded_holes_timing`, Grenzwert 8,9 s). Fast alles davon ist das Bohren, die
   Gewindelinien brauchen unter 1 ms. Die Vorschau braucht nach jeder Änderung genauso lange (bei

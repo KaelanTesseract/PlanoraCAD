@@ -316,7 +316,11 @@ Mit gerundeten Kanten darf die Wand höchstens 0,105 Steigungen (am Radius) nebe
 0,075 von 0,158). Der Schnitt lässt die Rundung auf dem alten Maß; an einem Bolzen Ø 10,8 fiele eine Rundung von 0,3
 ganz weg. Darüber kommt ein Fehler mit dem Rat, die Wand vor dem Runden auf das Nennmaß zu bringen. Bis zur Grenze
 bleibt eine kleine Abweichung: Bolzen Ø 10 × 20 mit Abflachung bei x = 3,8 und Rundung 2,4, Gang von 4 bis 14:
-1319,706 mm³ bei Ø 10 und 1320,674 mm³ knapp an der Grenze (Ø 10,16). Scharfe und gefaste Kanten sind nicht begrenzt.
+1319,706 mm³ bei Ø 10 und 1320,674 mm³ knapp an der Grenze (Ø 10,16). Rundungen, die kleiner sind als der Überstand,
+fallen auch darunter weg (Nut mit Rundung 0,05 an R 5,0: 1327,910 mm³ wie die scharfe Nut; bei M10 geht es um höchstens
+rund 0,04 mm³). Scharfe Kanten sind nicht begrenzt. Für gefaste gibt es keine Prüfung: An einem zu dicken Bolzen wird die
+Fase kleiner oder fällt weg, einzelne scheitern (Fase 0,6 bei R 5,4 mit Fehler, 0,3 und 1,0 gehen). Das kosmetische
+Gewinde verliert eine kleine Fase genauso (0,3 bei R 5,4: 1448,388 mm³ wie scharf). In Fusion ist das nicht gemessen.
 Eine gerundete Kante ist nach außen gewölbt und läuft in eine ebene oder hohle Fläche aus. Geht die Wand anders
 glatt in einen Nachbarn über (Langloch, Oval, Quaderkante), kommt bei jedem Ausgangsmaß ein Fehler.
 
