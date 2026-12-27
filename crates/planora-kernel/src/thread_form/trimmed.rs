@@ -129,7 +129,11 @@ pub(super) fn insert_trimmed(
                 return Err(trim(tr!("kernel-thread-edge-too-far")));
             }
             match insert_direct(solid, face, cut, tol, trimmer.cancel) {
-                Err(ThreadFormError::Trim(_)) => Err(ThreadFormError::Trim(reason)),
+                // Ohne Text kommt der Weg für diesen Körper nicht in Frage; sonst ist es der Schnitt
+                // selbst, an dem das Gewinde scheitert, und nicht das Versetzen davor.
+                Err(ThreadFormError::Trim(why)) if why.is_empty() => {
+                    Err(ThreadFormError::Trim(reason))
+                }
                 direct => direct,
             }
         }

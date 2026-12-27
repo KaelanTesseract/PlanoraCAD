@@ -5266,6 +5266,10 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   Fusion). Alle 842 Bibliotheksgewinde liegen auf Nennmaß unter der Grenze (höchstens 0,103 Steigungen). Gefaste
   Kanten prüft der Kernel nicht: Er kann sie nicht von einer schrägen Nutwand unterscheiden. An einem zu dicken
   Bolzen fällt die Fase deshalb weg.
+- **Modelliertes Gewinde, mehrere gerundete Nuten mit Fase:** Drei gerundete Nuten, die auch die Fase am Ende
+  teilen, lehnt das Programm oft ab (Bolzen Ø 10, Fase 1 × 45°, Rundung 0,3: in einer Probe 11 von 52, bei
+  gleichmäßig verteilten Nuten 39 von 48). Meist ist dann die Arbeitsgrenze für Freiformflächen erreicht; der
+  Fehler nennt den Grund. Mit scharfen Kanten geht es.
 - **Modelliertes Gewinde, Material vor der Wand (Abweichung von Fusion):** Steht im Bereich des Gewindes Material
   von der Wand vor (D-Loch, Feder, Nase), kommt ein Fehler mit Grund. Fusion schneidet dahinter eine von außen
   unsichtbare Nut. Grund: Eine Schraube passt dort nicht hinein, und den Hohlraum sähe niemand. Neben dem Gewinde

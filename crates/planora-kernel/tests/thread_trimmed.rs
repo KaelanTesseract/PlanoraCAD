@@ -1344,6 +1344,139 @@ fn groove_on_a_chamfered_bolt(chamfer: bool) {
     }
 }
 
+/// Bolzen Ø 10 × 12 mit Nuten, deren Längskanten auf Wunsch gerundet sind, und einer Fase 1 × 45°, die
+/// sie teilen.
+fn grooved_and_chamfered(grooves: &[Cutout], rounded: bool) -> Solid {
+    let mut s = with(&cylinder(5.0, 0.0, 12.0), grooves);
+    if rounded {
+        s = blend(&s, 0.3, false, |p| {
+            (p.truncate().length() - 5.0).abs() < 1e-9 && p.z > 0.1 && p.z < 11.9
+        });
+    }
+    let tip = turned(&[
+        (0.0, 0.0),
+        (5.0, 0.0),
+        (5.0, 11.0),
+        (4.0, 12.0),
+        (0.0, 12.0),
+    ]);
+    minus(&s, &minus(&cylinder(7.0, 11.0, 2.0), &tip))
+}
+
+/// Drei gleichmäßig verteilte Nuten der halben Breite `half`, die erste um `turn` gedreht.
+fn three_grooves(turn: f64, half: f64) -> [Cutout; 3] {
+    [0, 1, 2].map(|i| {
+        let turn = turn + f64::from(i) * TAU / 3.0;
+        slot([3.5, -half, -1.0], [6.5, half, 13.0], turn)
+    })
+}
+
+/// Der Rand der Fase an der Stirn liegt je nach Drehung um einen Rundungsfehler höher als die Stirn und
+/// zählt nicht als Nase.
+#[test]
+fn chamfer_pieces_are_no_noses() {
+    for (turn, half) in [(0.61, 1.0), (1.12, 0.6)] {
+        let s = grooved_and_chamfered(&three_grooves(turn, half), false);
+        let t = insert_at(&s, cylinder_r(&s, 5.0)[0], form(M10), [0.0, 8.0]).unwrap();
+        assert_sound(&t, "drei scharfe Nuten");
+    }
+}
+
+/// Jedes Stück der Fase behält seine eigene Marke, auch wenn sie mit der Wand wandert.
+#[test]
+fn each_piece_of_the_chamfer_keeps_its_tag() {
+    let grooves = [0.3, 2.3, 4.4].map(|turn| slot([3.5, -0.8, -1.0], [6.0, 0.8, 13.0], turn));
+    let mut s = grooved_and_chamfered(&grooves, true);
+    for id in s.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
+        s.faces[id].tag = Some(FaceTag {
+            origin: 7,
+            role: format!("f{}", id.index()),
+        });
+    }
+    // Marke und Richtung (Mitte der Randpunkte) der Stücke einer Fase.
+    let pieces = |s: &Solid| -> Vec<(FaceTag, DVec3)> {
+        let of_cone = |f: &&Face| matches!(f.surface, Surface::Cone { .. });
+        let faces = s.faces.iter().map(|(_, f)| f).filter(of_cone);
+        faces
+            .map(|f| {
+                let edges = f.outer.half_edges.iter().map(|h| &s.edges[h.edge]);
+                let mid = edges.map(|e| e.curve.point(0.5 * (e.t0 + e.t1)));
+                let sum: DVec3 = mid.sum();
+                let out = DVec3::new(sum.x, sum.y, 0.0).normalize();
+                (f.tag.clone().unwrap(), out)
+            })
+            .collect()
+    };
+    let before = pieces(&s);
+    assert_eq!(before.len(), 3);
+    let t = insert_at(&s, cylinder_r(&s, 5.0)[0], form(M10), [0.0, 8.0]).unwrap();
+    assert_sound(&t, "drei Nuten");
+    let after = pieces(&t);
+    assert_eq!(after.len(), 3);
+    for (tag, out) in &after {
+        let (was, _) = before
+            .iter()
+            .max_by(|a, b| a.1.dot(*out).total_cmp(&b.1.dot(*out)))
+            .unwrap();
+        assert_eq!(tag, was);
+    }
+}
+
+/// Material neben der Fase, das sie nicht berührt, stört nicht: ein Pfosten neben dem Bolzen.
+#[test]
+fn a_post_beside_the_chamfer_stays() {
+    let bolt = grooved_and_chamfered(&[slot([3.0, -1.0, -1.0], [6.0, 1.0, 13.0], 0.0)], true);
+    let foot = union(
+        &block([-12.0, -6.0, -3.0], [6.0, 6.0, 0.0]),
+        &block([-12.0, -6.0, -3.0], [-7.0, 6.0, 15.0]),
+    );
+    let s = union(&bolt, &foot);
+    let t = insert_at(&s, cylinder_r(&s, 5.0)[0], form(M10), [2.0, 8.0]).unwrap();
+    assert_sound(&t, "Pfosten");
+    let alone = insert_at(&bolt, cylinder_r(&bolt, 5.0)[0], form(M10), [2.0, 8.0]).unwrap();
+    assert_volume(&t, volume(&alone) + volume(&foot), 1e-9);
+}
+
+/// Scheitern beide Wege, nennt der Fehler, woran der Schnitt selbst scheitert (hier am Aufwand), nicht
+/// das Versetzen der Wand, das mit gerundeten Kanten nie geht.
+#[test]
+fn the_reason_comes_from_the_cut_itself() {
+    let s = grooved_and_chamfered(&three_grooves(0.1, 0.6), true);
+    let got = reason(insert_at(&s, cylinder_r(&s, 5.0)[0], form(M10), [0.0, 8.0]));
+    assert!(!got.is_empty());
+    assert_ne!(got, tr!("kernel-face-op-no-contact"));
+}
+
+/// Eine Nase auf der Fase, die über die Spitze des Gewindes ragt, aber nicht über den Schaft, wird nicht
+/// still angeschnitten, ebenso eine auf der Stirn, wo die Fase mit der Wand wandert. Reicht sie nicht bis
+/// zur Spitze, bleibt sie ganz.
+#[test]
+fn a_nose_on_the_chamfer_is_whole_or_refused() {
+    let plain = grooved_and_chamfered(&[slot([3.0, -1.0, -1.0], [6.0, 1.0, 13.0], 0.0)], true);
+    for (what, x, z, whole) in [
+        ("keine Nase", 3.5, [11.4, 11.8], true),
+        ("bis 4,8", 4.8, [11.4, 11.8], true),
+        ("bis 4,95", 4.95, [11.4, 11.8], false),
+        ("über die Stirn", 4.95, [11.4, 12.5], false),
+        ("auf der Stirn", 4.95, [12.0, 12.5], false),
+    ] {
+        let nose = block([-x, -0.5, z[0]], [-3.0, 0.5, z[1]]);
+        let s = union(&plain, &nose);
+        let got = insert_at(&s, cylinder_r(&s, 5.0)[0], form(M10), [0.0, 8.0]);
+        let kept = got.map(|t| {
+            assert_sound(&t, what);
+            let kept = k().boolean(&t, &nose, BoolOp::Intersection).unwrap();
+            (volume(&kept) - volume(&nose)).abs() < 1e-9
+        });
+        let want = if whole {
+            Ok(true)
+        } else {
+            Err(ThreadFormError::Protrusion)
+        };
+        assert_eq!(kept, want, "{what}");
+    }
+}
+
 /// Sackloch mit Senkung und einer Nut mit gerundeten Kanten.
 #[test]
 fn drilled_hole_with_a_rounded_groove() {

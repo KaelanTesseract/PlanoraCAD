@@ -12,19 +12,23 @@
 use super::build::{END_ROLE, check_length, raised, tag};
 use super::profile::MIN_SIZE;
 use super::trimmed::{
-    CUT, CutWall, OWN, Trimmer, face_heights, from_boolean, mark, own_index, provisional, rejoined,
-    trim,
+    CUT, CutWall, OWN, Trimmer, face_heights, from_boolean, mark, own_index, points, provisional,
+    rejoined, trim,
 };
 use super::{ThreadCut, ThreadFormError};
 use crate::boolean::{BoolOp, boolean_cancellable};
 use crate::face_ops::detail::{Detail, Details};
-use crate::geometry::Surface;
+use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
 use crate::profile::{ProfileLoop, Segment};
 use crate::revolve::revolve;
 use crate::topology::{Face, Solid};
-use planora_math::{DVec2, Tolerance};
+use crate::validate::NURBS_EDGE_TOL;
+use planora_math::{DVec2, DVec3, Tolerance};
 use std::sync::atomic::AtomicBool;
+
+/// Punkte je Kante für die Suche nach Material, das vorsteht.
+const SAMPLES: u32 = 64;
 
 /// Gewinde an der Wand, zu der `face` gehört. Ihre Enden müssen Ebenen quer zur Achse oder Kegel um
 /// sie sein; sonst ist es [`Trim`](ThreadFormError::Trim) ohne Text, den der Aufrufer ersetzt.
@@ -175,6 +179,19 @@ impl Body<'_> {
                 {
                     return Err(unsuitable());
                 }
+                // Bis `beyond` schneidet das Gewinde alles bis zur Spitze weg.
+                let allowed = |h: f64| {
+                    let cone = radius + slope * (h - z);
+                    if wall.inward {
+                        cone.min(self.crest)
+                    } else {
+                        cone.max(self.crest)
+                    }
+                };
+                let clear = wall.radius + (wall.radius - self.crest);
+                if self.sticks_out(wall, [z, beyond], allowed, clear) {
+                    return Err(ThreadFormError::Protrusion);
+                }
                 End {
                     height,
                     beyond: Some(beyond),
@@ -256,18 +273,120 @@ impl Body<'_> {
                     flat: None,
                 }
             };
-            let cut = self.carved(&wall, cone, &ring)?;
+            // Was über den Körper ohne Vorsprünge hinausragt, schnitte der Ring still an.
+            let allowed = |h: f64| {
+                if (h - z) * out <= 0.0 {
+                    wall.radius
+                } else if (h - far) * out <= NURBS_EDGE_TOL {
+                    radius + slope * (h - z)
+                } else {
+                    ring.radius_at(h)
+                }
+            };
+            let clear = self.clear_of(&wall, &ring);
+            if self.sticks_out(&wall, [ring.from.0, ring.to.0], allowed, clear) {
+                return Err(ThreadFormError::Protrusion);
+            }
+            let cut = self.carved(&wall, &beside, &ring)?;
             self = self.with(cut)?;
         }
         Ok(self)
     }
 
-    /// Zieht den Ring ab. Seine Kegelfläche gilt als Stück der Fläche `cone`. Träfe er anderes
+    /// Radius, bis zu dem ein Ring schneidet, der überall vor der Wand liegt.
+    fn clear_of(&self, wall: &CutWall<'_>, ring: &ConeRing) -> f64 {
+        let (a, b) = (ring.from.1, ring.to.1);
+        let gap = (wall.radius - self.crest).abs();
+        if wall.inward {
+            a.min(b).min(wall.radius) - gap
+        } else {
+            a.max(b).max(wall.radius) + gap
+        }
+    }
+
+    /// Steht zwischen den Höhen `span` Material weiter vor als der erlaubte Radius in dieser Höhe? Was
+    /// erst jenseits von `clear` beginnt, steht frei daneben und zählt nicht.
+    fn sticks_out(
+        &self,
+        wall: &CutWall<'_>,
+        span: [f64; 2],
+        allowed: impl Fn(f64) -> f64,
+        clear: f64,
+    ) -> bool {
+        // Genau an den Enden liegen die Flächen, an denen der Schnitt aufhört, etwa die unter einem Kopf.
+        let low = span[0].min(span[1]) + NURBS_EDGE_TOL;
+        let high = span[0].max(span[1]) - NURBS_EDGE_TOL;
+        let side = if wall.inward { -1.0 } else { 1.0 };
+        // Lage quer zur Achse: 0 erlaubt, 1 im Weg, 2 frei daneben.
+        let zone = |p: &DVec3| {
+            let r = p.truncate().length();
+            if (r - allowed(p.z)) * side <= NURBS_EDGE_TOL {
+                0
+            } else if (r - clear) * side < 0.0 {
+                1
+            } else {
+                2
+            }
+        };
+        let edges = self.solid.edges.iter().filter(|(_, e)| !e.is_point());
+        edges.map(|(_, e)| e).any(|e| {
+            let mut points: Vec<DVec3> = points(e, SAMPLES)
+                .into_iter()
+                .map(|p| wall.frame.to_local(p))
+                .collect();
+            // Eine lange Gerade liefe sonst zwischen zwei Punkten durch den Bereich.
+            let (a, b) = (points[0], points[points.len() - 1]);
+            if matches!(e.curve, Curve::Line { .. }) && (b.z - a.z).abs() > self.tol.linear {
+                let at = |z: f64| ((z - a.z) / (b.z - a.z)).clamp(0.0, 1.0);
+                let (t0, t1) = (at(low), at(high));
+                for (i, p) in points.iter_mut().enumerate() {
+                    *p = a.lerp(b, t0 + (t1 - t0) * i as f64 / f64::from(SAMPLES));
+                }
+            }
+            let zones: Vec<Option<i32>> = points
+                .iter()
+                .map(|p| (low..=high).contains(&p.z).then(|| zone(p)))
+                .collect();
+            // Auch wer von einem Punkt zum nächsten hindurchspringt, liegt im Weg.
+            zones.contains(&Some(1))
+                || zones
+                    .windows(2)
+                    .any(|w| matches!(w, [Some(a), Some(b)] if a != b))
+        })
+    }
+
+    /// Das Stück des Kegels `pieces`, das in Richtung der neuen Kegelfläche `new` liegt. Die Stücke sind
+    /// durch Aussparungen getrennt.
+    fn piece_at(&self, wall: &CutWall<'_>, pieces: &[Id<Face>], cut: &Solid, new: &Face) -> usize {
+        let toward = |p: DVec3| wall.frame.to_local(p).truncate().normalize_or_zero();
+        // Die Mitte einer Kante quer zur Achse liegt sicher neben den Aussparungen.
+        let across = |s: &Solid, f: &Face, n: u32| -> Vec<Vec<DVec2>> {
+            let edges = f.outer.half_edges.iter().map(|he| &s.edges[he.edge]);
+            edges
+                .map(|e| points(e, n))
+                .filter(|p| {
+                    let z = |p: DVec3| wall.frame.to_local(p).z;
+                    p.iter().all(|q| (z(*q) - z(p[0])).abs() <= NURBS_EDGE_TOL)
+                })
+                .map(|p| p.into_iter().map(toward).collect())
+                .collect()
+        };
+        let mid = across(cut, new, 2).first().map_or(DVec2::ZERO, |p| p[1]);
+        let near = |f: &Id<Face>| {
+            let edges = across(&self.solid, &self.solid.faces[*f], SAMPLES);
+            let near = edges.iter().flatten().map(|p| p.dot(mid));
+            near.fold(-1.0, f64::max)
+        };
+        let best = pieces.iter().max_by(|a, b| near(a).total_cmp(&near(b)));
+        best.map_or(self.face, |f| *f).index()
+    }
+
+    /// Zieht den Ring ab. Seine Kegelfläche gilt als Fortsetzung der Stücke `cones`. Träfe er anderes
     /// Material als das am Kegel, ist es ein Fehler.
     fn carved(
         &self,
         wall: &CutWall<'_>,
-        cone: Id<Face>,
+        cones: &[Id<Face>],
         ring: &ConeRing,
     ) -> Result<Solid, ThreadFormError> {
         let mut marked = self.solid.clone();
@@ -279,15 +398,21 @@ impl Body<'_> {
         let mut tool = self.ring(wall, ring)?;
         for id in tool.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
             let face = &mut tool.faces[id];
-            let own = match ring.flat {
-                _ if matches!(face.surface, Surface::Cone { .. }) => Some(cone.index()),
-                Some(flat) if is_at(face, ring.to.0) => Some(flat),
-                _ => None,
-            };
-            face.tag = Some(own.map_or(provisional(CUT, 0), |i| provisional(OWN, i)));
+            face.tag = Some(match ring.flat {
+                _ if matches!(face.surface, Surface::Cone { .. }) => provisional(CUT, 1),
+                Some(flat) if is_at(face, ring.to.0) => provisional(OWN, flat),
+                _ => provisional(CUT, 0),
+            });
         }
-        let cut = boolean_cancellable(&marked, &tool, BoolOp::Difference, self.tol, self.cancel)
-            .map_err(from_boolean)?;
+        let mut cut =
+            boolean_cancellable(&marked, &tool, BoolOp::Difference, self.tol, self.cancel)
+                .map_err(from_boolean)?;
+        for id in cut.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
+            if cut.faces[id].tag == Some(provisional(CUT, 1)) {
+                let piece = self.piece_at(wall, cones, &cut, &cut.faces[id]);
+                cut.faces[id].tag = Some(provisional(OWN, piece));
+            }
+        }
         let cut = rejoined(cut, self.tol);
         let clean = cut
             .faces
@@ -306,12 +431,7 @@ impl Body<'_> {
         };
         let frame = raised(&wall.frame, low);
         let up = high - low;
-        let gap = (wall.radius - self.crest).abs();
-        let clear = if wall.inward {
-            a.min(b).min(wall.radius) - gap
-        } else {
-            a.max(b).max(wall.radius) + gap
-        };
+        let clear = self.clear_of(wall, ring);
         let turned = |points: &[(f64, f64)]| {
             let to = |&(r, z): &(f64, f64)| DVec2::new(r, z);
             let chain = ProfileLoop {
@@ -352,4 +472,12 @@ struct ConeRing {
     step: bool,
     /// Ebene des Körpers, die der Ring bei `to` fortsetzt.
     flat: Option<usize>,
+}
+
+impl ConeRing {
+    /// Radius der kegligen Seite in der Höhe `z`.
+    fn radius_at(&self, z: f64) -> f64 {
+        let ((z0, r0), (z1, r1)) = (self.from, self.to);
+        r0 + (r1 - r0) * (z - z0) / (z1 - z0)
+    }
 }
