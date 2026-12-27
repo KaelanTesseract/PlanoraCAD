@@ -142,6 +142,8 @@ mod format_50_move_faces;
 mod format_51_taper;
 #[path = "format_52_pattern.rs"]
 mod format_52_pattern;
+#[path = "format_53_modeled.rs"]
+mod format_53_modeled;
 #[path = "format_voll.rs"]
 mod format_voll;
 #[path = "fsutil.rs"]
