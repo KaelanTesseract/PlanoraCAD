@@ -109,14 +109,15 @@ pub fn tessellate_with(solid: &Solid, disc: &Discretizer) -> Result<Mesh, MeshEr
 const MAX_SEPARATED_TRIES: usize = 3;
 
 /// Vernetzt mit `run`; scheitert die Triangulierung, noch einmal mit getrennten Kantenzügen der Flächen
-/// `faces`. Hilft das nicht, gilt der Fehler des ersten Anlaufs.
+/// `faces`. Hilft das nicht, gilt der Fehler des letzten Anlaufs: Die
+/// Fläche des ersten kann inzwischen repariert sein.
 fn separating<I: Iterator<Item = Id<Face>>>(
     solid: &Solid,
     faces: impl Fn() -> I,
     polylines: &mut [Vec<DVec3>],
     run: impl Fn(&[Vec<DVec3>]) -> Result<Mesh, MeshError>,
 ) -> Result<Mesh, MeshError> {
-    let first = match run(polylines) {
+    let mut last = match run(polylines) {
         Err(e @ MeshError::Triangulation(_)) => e,
         done => return done,
     };
@@ -125,11 +126,12 @@ fn separating<I: Iterator<Item = Id<Face>>>(
         if !separator.separate(faces(), polylines) {
             break;
         }
-        if let Ok(mesh) = run(polylines) {
-            return Ok(mesh);
+        match run(polylines) {
+            Err(e) => last = e,
+            done => return done,
         }
     }
-    Err(first)
+    Err(last)
 }
 
 /// Netz nur der Fläche `face`: genau ein [`FaceRange`]; die Dreiecke sind bitgleich mit dem

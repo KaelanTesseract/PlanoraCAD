@@ -10,8 +10,8 @@
 //! Berühren sich die Kurven wirklich (etwa eine Bohrung, die den Mantel nur tangential trifft), hilft
 //! keine Teilung. Das bleibt ein Fehler, denn die Fläche hat dort die Breite 0.
 //!
-//! Das läuft nur, wenn eine Fläche sonst scheitert ([`crate::tessellate_with`]); alle anderen Netze
-//! bleiben, wie sie sind.
+//! Das läuft nur, wenn eine Fläche sonst scheitert ([`crate::tessellate_with`]), dann aber bei jedem
+//! Körper, nicht nur bei Gewinden. Netze, die ohne das gelingen, bleiben, wie sie sind.
 
 use crate::tessellate::line_points;
 use crate::trimmed::uv_map;
@@ -361,7 +361,7 @@ fn touch(s: &Side, o: &Side, slack: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Discretizer;
+    use crate::{Discretizer, MeshError, TessellationOptions, tessellate};
     use planora_kernel::{AnalyticKernel, BoolOp, Kernel, Profile, ProfileLoop, Segment};
     use planora_math::Frame;
 
@@ -433,6 +433,14 @@ mod tests {
                 let own = |lines: &[Vec<DVec3>]| sides(&s, face, lines).len();
                 assert!(!touching || own(&lines) == own(&before));
             }
+            let coarse = TessellationOptions {
+                chord_tolerance: 0.5,
+            };
+            // Der Körper als Ganzes scheitert weiter, und zwar an der Fläche, die sich berührt.
+            let Err(MeshError::Triangulation(failed)) = tessellate(&s, &coarse) else {
+                panic!("die Berührung fällt nicht auf");
+            };
+            assert!(has_tangent_pinch(&s, &s.faces[Id::from_index(failed)]));
         }
     }
 
