@@ -10,6 +10,8 @@ use planora_app::app;
 use planora_app::browser;
 use planora_app::commands;
 use planora_app::create_dialog::CreateDialog;
+use planora_app::extrude_preview::PreviewSpec;
+use planora_app::face_edit_step::FaceStep;
 use planora_app::feedback::SystemOpen;
 use planora_app::keymap::Action;
 use planora_app::plane_dialog::PlaneClick;
@@ -581,6 +583,102 @@ fn a_refused_modeled_thread_names_its_reason() {
     rig.press(Key::Enter);
     assert!(rig.tab().dialog.is_some());
     assert_eq!(rig.st().document.features().len(), 1);
+}
+
+/// Bearbeitet das modellierte Gewinde auf 3 mm Teillänge, wartet auf die Vorschau und liefert deren
+/// Eingaben samt dem Schritt.
+fn shortened(rig: &mut Rig) -> (FeatureId, FaceStep) {
+    rig.click_text(TITLE, "Modelliert");
+    rig.ok();
+    let id = edit(rig);
+    rig.form().set_full(false);
+    rig.form().set_text(L, "3");
+    wait_ready(rig);
+    let pv = rig.st().extrude_preview.as_ref().unwrap();
+    match &pv.key().expect("Wunsch").spec {
+        PreviewSpec::Faces(step) => (id, step.clone()),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Ersetzt das Ergebnis der Vorschau durch `error`, zu denselben Eingaben.
+fn preview_says(rig: &mut Rig, error: &str) {
+    let error = error.to_string();
+    let mut pv = rig.st().extrude_preview.take().unwrap();
+    let key = pv.key().expect("Wunsch").clone();
+    pv.request_with(key, planora_feature::BodyOp::Join, move |_| Err(error));
+    while pv.busy() {
+        pv.tick(rig.st(), false);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    rig.st().extrude_preview = Some(pv);
+}
+
+/// Übernehmen rechnet nicht noch einmal, was die Vorschau zu denselben Eingaben schon weiß.
+#[test]
+fn applying_uses_the_finished_preview() {
+    use planora_math::nurbs::evaluations;
+    // Auswertungen beim Übernehmen und, zum Vergleich, einer Rechnung des Schritts auf einer Kopie.
+    let work = |preview: bool| {
+        let mut rig = low_bolt();
+        let (id, step) = shortened(&mut rig);
+        let mut copy = rig.st().document.clone();
+        let (kind, formulas) = (step.kind.clone(), step.formulas.clone());
+        let before = evaluations();
+        copy.update_with_formulas(id, |k| *k = kind, formulas)
+            .unwrap();
+        // Im Fenster steht der Marker vor dem Schritt; erst dahinter wird er gerechnet.
+        copy.set_marker(copy.index_of(id).unwrap() + 1).unwrap();
+        let once = evaluations() - before;
+        if !preview {
+            rig.st().extrude_preview = None;
+        }
+        let before = evaluations();
+        rig.st().apply_face_step_edit(id, step, &[]).unwrap();
+        let used = evaluations() - before;
+        assert!(rig.step().1.part.is_some() && flanks(rig.st(), 0) > 0);
+        (used, once)
+    };
+    let ((with, once), (without, _)) = (work(true), work(false));
+    assert!(
+        once > 0 && with + once <= without,
+        "{with} + {once} statt {without}"
+    );
+}
+
+/// Was die Vorschau ablehnt, wird mit ihrem Grund nicht übernommen.
+#[test]
+fn applying_reports_the_reason_of_the_preview() {
+    let mut rig = low_bolt();
+    let (id, step) = shortened(&mut rig);
+    let before = rig.st().document.snapshot();
+    preview_says(&mut rig, "Grund der Vorschau");
+    let refused = rig.st().apply_face_step_edit(id, step, &[]);
+    assert_eq!(refused.unwrap_err(), "Grund der Vorschau");
+    assert!(rig.st().document.snapshot().same_content(&before));
+}
+
+/// Andere Eingaben und neu gewählte Körper kennt die Vorschau nicht: Dann rechnet das Übernehmen
+/// selbst.
+#[test]
+fn applying_ignores_a_preview_of_something_else() {
+    for other_length in [true, false] {
+        let mut rig = low_bolt();
+        let (id, mut step) = shortened(&mut rig);
+        preview_says(&mut rig, "Grund der Vorschau");
+        let mut repicked = Vec::new();
+        if other_length {
+            let FeatureKind::Thread(t) = &mut step.kind else {
+                panic!("Gewinde")
+            };
+            t.part.as_mut().unwrap().length = 4.0;
+            step.formulas = Default::default();
+        } else {
+            repicked.push(rig.st().bodies[0].source);
+        }
+        rig.st().apply_face_step_edit(id, step, &repicked).unwrap();
+        assert!(flanks(rig.st(), 0) > 0);
+    }
 }
 
 #[test]
