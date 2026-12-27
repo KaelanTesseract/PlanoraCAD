@@ -90,6 +90,29 @@ Platte 100×40×10, Loch oder Zapfen r=4 bei x=10.
 
 Vorgabe der Schnittstelle: Angepasst. Spiegeln von Features: Loch, neuer Körper gehen in allen drei Arten.
 
+### Nachmessung für Etappe 3 (2026-12-27, Schnittstelle, Richtung 2 fest auf 1)
+
+Platte 100×40×10, Zapfen r=4, h=5 bei (20|20), Loch r=2 durch Zapfen und Platte, Rundung r=1. Volumen in mm³.
+
+| Fall | Identisch | Angepasst |
+|---|---|---|
+| Q1 Zapfen + Loch, 3 im Abstand 5 | 40068,46 | interner Fehler |
+| Q2a Zapfen + Fußrundung, 2 im Abstand 30 | 40514,04, 12 Flächen | gleich |
+| Q2 wie Q2a, Abstand 80 (halb über der Kante) | 40511,20, 13 Flächen | gleich |
+| Q3 wie Q2a, Abstand 120 (ganz daneben) | Fehler „Keine abgerundete Kante gefunden“ | 40257,02 und eigener Körper 246,24 |
+| Q3b wie Q2a, 3 im Abstand 60 (einer daneben) | Fehler wie Q3 | 40514,04 und 246,24 |
+| Q4 Zapfen + Deckelrundung, ganz daneben | Fehler wie Q3 | 40246,24 und 246,24 |
+| Q4b wie Q4, halb über der Kante | 40492,47, 13 Flächen | gleich |
+| Q5 Schnittmenge | interner Fehler | interner Fehler |
+| Q6 Zapfen landet auf einem unbeteiligten Körper | eigener Körper 251,33, der andere bleibt ganz | gleich |
+| Q7 Zapfen, 3 im Abstand 5 (überlappend) | 40623,49, 11 Flächen | gleich |
+| Q8 Zapfen + neuer Körper, Abstand 20 | 40502,65 und zweimal 376,99 | gleich |
+| Q9 Zapfen + Loch ganz daneben | interner Fehler | 40062,83 und 188,50 |
+
+- **Reihenfolge (Q1):** Erst alle Kopien des ersten Schritts, dann alle Kopien des zweiten. Rechnerisch: ohne Zufüllen 40058,01; gemessen sind genau einmal 10,45 mehr. Der zweite Zapfen füllt also das Originalloch zum Teil, der dritte das zweite Loch nicht.
+- **Fußrundung ohne Platte (Q3):** Bei „Angepasst“ wird die untere Kante der freien Kopie gerundet, es fehlen 5,09 mm³.
+- Ein interner Fehler von Fusion ist kein gewolltes Verhalten.
+
 ## Flächen
 
 Lochwand: geht, auch halb über die Kante; daneben fällt still weg. Zapfenflächen: ganz auf der Platte gehen sie, halb oder ganz daneben fallen sie still weg. Überlappende Löcher gehen. Deckfläche allein: Fehler wie „kein Exemplar trifft“. Das Verhalten ist genau das von „Optimiert“.
