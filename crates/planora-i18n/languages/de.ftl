@@ -3377,6 +3377,7 @@ kernel-thread-cutout-leftover = Neben den Aussparungen bliebe ein Rest der alten
 kernel-thread-cutout-split = Eine Fläche neben der Wand ist geteilt. Das Gewinde vor dem Teilen anlegen.
 kernel-thread-protrusion = Im Bereich des Gewindes steht an der Wand Material vor, zum Beispiel eine Nase, eine Feder oder die flache Seite eines D-Lochs. Das Gewinde davor enden lassen oder das Material erst danach anbauen.
 kernel-thread-smooth = Die Zylinderwand geht im Bereich des Gewindes glatt in eine Nachbarfläche über, zum Beispiel an einem Langloch oder einer gerundeten Kante.
+kernel-thread-edge-too-far = Die Wand ist zu weit vom Gewindemaß entfernt, um die gerundete Kante daran mitzunehmen. Die Wand schon vor dem Runden auf das Nennmaß bringen: außen auf den Nenndurchmesser, innen auf den Kerndurchmesser.
 kernel-thread-cutout-close = Im Bereich des Gewindes steht Material zu dicht vor der Wand. Das Gewinde davor enden lassen oder das Material erst danach anbauen.
 kernel-thread-cutout-next = Direkt am Ende des Gewindes steht an der Wand Material vor. Etwas Abstand dazu lassen, etwa 0,2 mm.
 kernel-thread-cutout-lost = Neben der Wand ginge eine kleine Fläche verloren.

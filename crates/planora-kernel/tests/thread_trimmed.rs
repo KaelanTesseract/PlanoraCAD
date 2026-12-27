@@ -10,7 +10,9 @@ use face_common::{blend, circle_at, cylinder_r, faces_where};
 use planora_i18n::tr;
 use planora_kernel::boolean::{cancel_at_check_for_tests, checks_for_tests};
 use planora_kernel::face_ops::{Cutter, FaceCutter, split_faces};
-use planora_kernel::thread_form::{ThreadCut, ThreadForm, ThreadFormError, insert_thread};
+use planora_kernel::thread_form::{
+    ThreadCut, ThreadForm, ThreadFormError, insert_thread, offset_walls,
+};
 use planora_kernel::*;
 use planora_math::{DMat4, DVec2, DVec3, Frame, PI, TAU, Tolerance};
 use shell_common::{extrude_at, k, minus, rect, union, volume};
@@ -1549,6 +1551,188 @@ fn curved_slot_is_refused_at_every_size() {
             let got = insert_at(&s, wall, f, [0.0, 30.0]).map(|t| volume(&t));
             assert_eq!(got, Err(ThreadFormError::Smooth), "{r}");
         }
+    }
+}
+
+fn arc(x: f64, y: f64, sweep: f64) -> Segment {
+    Segment::Arc {
+        center: DVec2::new(x, y),
+        sweep,
+    }
+}
+
+/// Oval aus vier Bögen: die Wand `r` um die Z-Achse, ihr gegenüber eine gleiche, dazwischen zwei
+/// kleine Bögen. Auf dem Maß `crest` haben diese den Radius `small`; alle Mitten sind fest.
+fn oval(r: f64, crest: f64, small: f64) -> ProfileLoop {
+    let x: f64 = 2.0;
+    let y = ((crest - small).powi(2) - x * x).sqrt();
+    let a = y.atan2(x);
+    ProfileLoop {
+        start: DVec2::new(a.cos(), -a.sin()) * r,
+        segments: vec![
+            arc(0.0, 0.0, 2.0 * a),
+            arc(x, y, PI - 2.0 * a),
+            arc(2.0 * x, 0.0, 2.0 * a),
+            arc(x, -y, PI - 2.0 * a),
+        ],
+    }
+}
+
+/// Kosmetisch wachsen alle vier Bögen mit. Früher blieben die kleinen still stehen.
+#[test]
+fn ovals_are_refused_at_every_size() {
+    let mut wrong = Vec::new();
+    for small in [0.3, 1.0, 2.0, 2.4, 2.8] {
+        let bolts =
+            [4.925, 5.0, 5.4].map(|r| (extrude_at(oval(r, 4.925, small), 0.0, 20.0), form(M10), r));
+        let holes = [4.263, 4.2, 4.0].map(|r| {
+            let plate = Profile {
+                outer: rect(-12.0, -12.0, 16.0, 12.0),
+                holes: vec![oval(r, 4.263, (0.8 * small).max(0.3))],
+            };
+            let plate = k().extrude(&plate, &Frame::WORLD, 20.0).unwrap();
+            (plate, form(M10_INNER), r)
+        });
+        for (s, f, r) in bolts.into_iter().chain(holes) {
+            let walls = cylinder_r(&s, r);
+            let near = |w: &Id<Face>| s.faces[*w].surface.frame().origin.x.abs() < 1e-9;
+            let wall = walls.into_iter().find(near).unwrap();
+            let got = insert_at(&s, wall, f, [4.0, 14.0]).map(|t| volume(&t));
+            if got != Err(ThreadFormError::Smooth) {
+                wrong.push(format!("{small}, Wand {r}: {got:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Bolzen mit Abflachung bei x = 3,8, 20 hoch, ihre Kanten mit `size` gerundet.
+fn flattened(r: f64, size: f64) -> Solid {
+    let s = minus(
+        &cylinder(r, 0.0, 20.0),
+        &extrude_at(rect(3.8, -9.0, 9.0, 9.0), -1.0, 22.0),
+    );
+    let edge = |p: DVec3| (p.x - 3.8).abs() < 1e-9 && p.y.abs() > 1.0 && p.z > 0.1 && p.z < 19.9;
+    blend(&s, size, false, edge)
+}
+
+fn too_far() -> Result<f64, ThreadFormError> {
+    let reason = tr!("kernel-thread-edge-too-far");
+    Err(ThreadFormError::Trim(reason.to_string()))
+}
+
+/// Gerundete Kanten bleiben beim Schnitt stehen. Auf Nennmaß macht das fast nichts aus, weiter weg ist es
+/// ein Fehler. Auf den Radius der Rundung kommt es nicht an.
+#[test]
+fn rounded_edges_need_a_wall_near_the_size() {
+    let f = form(M10);
+    // Mit Rundung 2,4 bis 3,0 am Bolzen Ø 10 vor der Änderung gemessen.
+    for (size, want) in [(2.4, 1319.706), (2.6, 1318.762), (3.0, 1315.928)] {
+        let thread = |r: f64| {
+            let s = flattened(r, size);
+            insert_at(&s, cylinder_r(&s, r)[0], f, [4.0, 14.0])
+        };
+        let t = thread(5.0).unwrap_or_else(|e| panic!("{size}: {e:?}"));
+        assert_sound(&t, "Abflachung");
+        assert_volume(&t, want, 1e-5);
+        // Die Grenze liegt bei 0,1 Steigungen.
+        assert!(thread(f.crest + 0.149).is_ok(), "{size}");
+        for r in [f.crest + 0.151, 5.4] {
+            assert_eq!(thread(r).map(|t| volume(&t)), too_far(), "{size}, {r}");
+        }
+    }
+}
+
+/// Bolzen oder Loch `r`, 20 hoch, mit einer Nut `y` = ±1.
+fn grooved(inner: bool, r: f64) -> Solid {
+    let groove = |x: [f64; 2]| slot([x[0], -1.0, -1.0], [x[1], 1.0, 21.0], 0.0);
+    if inner {
+        let block = extrude_at(rect(-12.0, -12.0, 12.0, 12.0), 0.0, 20.0);
+        let hole = minus(&block, &cylinder(r, -1.0, 22.0));
+        with(&hole, &[groove([2.0, 7.0])])
+    } else {
+        with(&cylinder(r, 0.0, 20.0), &[groove([3.0, 7.0])])
+    }
+}
+
+/// Rundet oder fast die Kanten zwischen Nut und Wand `r`.
+fn dress_groove(s: &Solid, r: f64, chamfer: bool) -> Solid {
+    let edge =
+        |p: DVec3| (p.truncate().length() - r).abs() < 1e-9 && p.x > 0.0 && p.z > 0.1 && p.z < 19.9;
+    blend(s, 0.3, chamfer, edge)
+}
+
+/// Der Rat der Meldung hilft: erst die Wand auf das Nennmaß versetzen, dann runden, dann das Gewinde.
+#[test]
+fn a_far_wall_works_when_it_is_sized_before_rounding() {
+    let tol = Tolerance::default();
+    for (inner, f, r, to, want) in [
+        (false, M10, 5.4, 5.0, 1327.527),
+        (true, M10_INNER, 3.9, 4.188, 10176.590),
+    ] {
+        let s = grooved(inner, r);
+        let by = -f64::abs(to - r);
+        let sized = offset_walls(&s, &cylinder_r(&s, r), by, &tol, None).unwrap();
+        let s = dress_groove(&sized[0], to, false);
+        let t = insert_at(&s, cylinder_r(&s, to)[0], form(f), [4.0, 14.0]).unwrap();
+        assert_sound(&t, "erst auf Maß");
+        assert_volume(&t, want, 1e-6);
+    }
+}
+
+/// Dasselbe an einer Nut in Bolzen und Loch. Scharfe und gefaste Kanten gehen bei jedem Maß.
+#[test]
+fn grooves_with_rounded_edges_need_a_wall_near_the_size() {
+    let mut wrong = Vec::new();
+    for (inner, sizes) in [(false, [5.0, 5.4]), (true, [4.188, 3.9])] {
+        let f = form(if inner { M10_INNER } else { M10 });
+        for (r, far) in sizes.into_iter().zip([false, true]) {
+            let s = grooved(inner, r);
+            for (what, s, rounded) in [
+                ("scharf", s.clone(), false),
+                ("rund", dress_groove(&s, r, false), true),
+                ("Fase", dress_groove(&s, r, true), false),
+            ] {
+                let got = insert_at(&s, cylinder_r(&s, r)[0], f, [4.0, 14.0]).map(|t| volume(&t));
+                let as_wanted = if far && rounded {
+                    got == too_far()
+                } else {
+                    got.is_ok()
+                };
+                if !as_wanted {
+                    wrong.push(format!("innen {inner}, {what}, Wand {r}: {got:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Eine Rundung aus zwei glatten Bögen erkennt der Kernel nicht: Das ist ein Fehler, kein Körper.
+#[test]
+fn an_edge_rounded_by_two_arcs_is_refused() {
+    for r in [4.925, 5.0, 5.4] {
+        let (a, b, s1, s2) = (0.8_f64, 0.4_f64, 1.5, 0.7);
+        let c1 = DVec2::from_angle(a) * (r - s1);
+        let c2 = c1 + DVec2::from_angle(b) * (s1 - s2);
+        let line = Segment::Line {
+            to: DVec2::new(c2.x + s2, c2.y),
+        };
+        let chain = ProfileLoop {
+            start: DVec2::new(c2.x + s2, -c2.y),
+            segments: vec![
+                line,
+                arc(c2.x, c2.y, b),
+                arc(c1.x, c1.y, a - b),
+                arc(0.0, 0.0, TAU - 2.0 * a),
+                arc(c1.x, -c1.y, a - b),
+                arc(c2.x, -c2.y, b),
+            ],
+        };
+        let s = extrude_at(chain, 0.0, 20.0);
+        let got = insert_at(&s, cylinder_r(&s, r)[0], form(M10), [4.0, 14.0]);
+        let got = got.map(|t| volume(&t));
+        assert_eq!(got, Err(ThreadFormError::Smooth), "{r}");
     }
 }
 

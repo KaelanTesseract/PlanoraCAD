@@ -68,8 +68,9 @@ const SLEEVE: f64 = 0.3;
 /// Drehung der Naht des Trennzylinders. Krumm, damit sie nicht auf einer Aussparung liegt.
 pub(super) const SEAM_ANGLE: f64 = 0.7137;
 
-/// Bis zu diesem Anteil des Wandradius ist ein glatt anschließender Zylinder eine gerundete Kante.
-const MAX_ROUNDING: f64 = 0.5;
+/// Bis zu diesem Überstand (in Steigungen) schneidet [`insert_direct`] eine Wand mit gerundeten Kanten.
+/// Die Rundungen bleiben dabei auf dem alten Maß; bei großem Überstand verschwänden sie still.
+const MAX_ROUNDED_SURPLUS: f64 = 0.1;
 /// Vorläufige Marken: Fläche des Körpers mit ihrer Nummer, Schnittfläche beim Trennen.
 pub(super) const OWN: u64 = u64::MAX;
 pub(super) const CUT: u64 = u64::MAX - 1;
@@ -105,7 +106,8 @@ pub(super) fn insert_trimmed(
         cancel: cancel.unwrap_or(&never),
     };
     // Beim Wegrücken wie beim Aufmaß müssten solche Nachbarn mitwandern.
-    let smooth = wall.smooth_sides(tol);
+    let details = Details::find(solid, tol);
+    let smooth = wall.smooth_sides(&details, tol);
     let in_thread = |[a, b]: &[f64; 2]| *a < span[1] - tol.linear && *b > span[0] + tol.linear;
     if smooth.iter().any(in_thread) {
         return Err(ThreadFormError::Smooth);
@@ -121,6 +123,10 @@ pub(super) fn insert_trimmed(
     match sized {
         // Der Schnitt nimmt auch den Überstand weg.
         Err(ThreadFormError::Trim(reason)) if clear => {
+            let is_far = surplus > MAX_ROUNDED_SURPLUS * cut.form.pitch;
+            if is_far && wall.has_rounded_edge(&details, tol) {
+                return Err(trim(tr!("kernel-thread-edge-too-far")));
+            }
             match insert_direct(solid, face, cut, tol, trimmer.cancel) {
                 Err(ThreadFormError::Trim(_)) => Err(ThreadFormError::Trim(reason)),
                 direct => direct,
@@ -313,20 +319,45 @@ impl<'a> CutWall<'a> {
     }
 
     /// Höhen der Kanten, an denen die Wand glatt in eine Fläche übergeht, die mit ihr wandern müsste
-    /// (Langloch, gerundete Kante eines Quaders). Gerundete Kanten einer Aussparung und Übergänge an
-    /// den Enden der Wand zählen nicht.
-    fn smooth_sides(&self, tol: &Tolerance) -> Vec<[f64; 2]> {
+    /// (Langloch, Oval, gerundete Kante eines Quaders). Gerundete Kanten einer Aussparung und Übergänge
+    /// an den Enden der Wand zählen nicht.
+    fn smooth_sides(&self, details: &Details, tol: &Tolerance) -> Vec<[f64; 2]> {
         // Eine solche Fläche schließt entlang der Achse an.
-        let along = |e: &Edge| matches!(e.curve, Curve::Line { .. }) && !self.is_at_end(e, tol);
-        let is_rounding = |f: &Face| matches!(f.surface, Surface::Cylinder { radius, .. } if radius <= MAX_ROUNDING * self.radius);
-        let details = Details::find(self.solid, tol);
+        let along = |e: Id<Edge>| {
+            let edge = &self.solid.edges[e];
+            matches!(edge.curve, Curve::Line { .. }) && !self.is_at_end(edge, tol)
+        };
+        // Eine gerundete Kante ist nach außen gewölbt und läuft in eine ebene oder hohle Fläche aus. Der
+        // kleine Bogen eines Ovals läuft in den nächsten gewölbten; im Loch ist er selbst hohl.
+        let is_rounding = |id: Id<Face>| {
+            let face = &self.solid.faces[id];
+            let beyond: Vec<&Face> = details
+                .smooth_edges(id)
+                .iter()
+                .filter(|(e, f)| along(*e) && !self.pieces.contains(f))
+                .map(|(_, f)| &self.solid.faces[*f])
+                .collect();
+            let ends_it = |f: &&Face| match f.surface {
+                Surface::Plane { .. } => true,
+                Surface::Cylinder { .. } => !f.same_sense,
+                _ => false,
+            };
+            matches!(face.surface, Surface::Cylinder { .. })
+                && face.same_sense
+                && !beyond.is_empty()
+                && beyond.iter().all(ends_it)
+        };
         let edges = self.pieces.iter().flat_map(|p| details.smooth_edges(*p));
         edges
-            .filter(|(_, f)| !self.pieces.contains(f) && !is_rounding(&self.solid.faces[*f]))
-            .map(|(e, _)| &self.solid.edges[*e])
-            .filter(|e| along(e))
-            .map(|e| edge_heights(e, &self.frame))
+            .filter(|(e, f)| along(*e) && !self.pieces.contains(f) && !is_rounding(*f))
+            .map(|(e, _)| edge_heights(&self.solid.edges[*e], &self.frame))
             .collect()
+    }
+
+    /// Hat die Wand abseits ihrer Enden eine gerundete Kante?
+    fn has_rounded_edge(&self, details: &Details, tol: &Tolerance) -> bool {
+        let mut edges = self.pieces.iter().flat_map(|p| details.smooth_edges(*p));
+        edges.any(|(e, f)| !self.pieces.contains(f) && !self.is_at_end(&self.solid.edges[*e], tol))
     }
 
     /// Liegt die Kante ganz am unteren oder oberen Ende der Wand?

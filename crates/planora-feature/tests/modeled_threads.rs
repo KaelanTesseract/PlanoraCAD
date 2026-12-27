@@ -1346,3 +1346,116 @@ fn a_rounded_edge_is_refused_at_every_size() {
         assert!(got.ends_with(&text), "R {radius}: {got}");
     }
 }
+
+/// Ovalbolzen aus vier Bögen: Kosmetisch wachsen alle mit, modelliert ist es bei jedem Maß ein Fehler.
+#[test]
+fn an_oval_bolt_is_refused_at_every_size() {
+    let text = tr!(
+        "thread-error-modeled-smooth",
+        cause = tr!("kernel-thread-smooth").as_str()
+    );
+    for (small, r) in [0.3_f64, 1.0, 2.0]
+        .into_iter()
+        .flat_map(|s| [4.925, 5.0, 5.4].map(|r| (s, r)))
+    {
+        let x: f64 = 2.0;
+        let y = ((4.925 - small).powi(2) - x * x).sqrt();
+        let (c, s) = (x / (4.925 - small), y / (4.925 - small));
+        let mut sk = Sketch::new(Frame::WORLD, "Oval", Tolerance::default());
+        let mut p = |x: f64, y: f64| sk.add_point(x, y).unwrap();
+        let mids = [p(0.0, 0.0), p(x, y), p(2.0 * x, 0.0), p(x, -y)];
+        let ends = [
+            p(r * c, -r * s),
+            p(r * c, r * s),
+            p(2.0 * x - r * c, r * s),
+            p(2.0 * x - r * c, -r * s),
+        ];
+        for i in 0..4 {
+            sk.add_arc(mids[i], ends[i], ends[(i + 1) % 4]).unwrap();
+        }
+        let mut d = Document::new();
+        let sketch = sketch(&mut d, sk, SketchPlane::Standard(StandardPlane::XY));
+        let bolt = FeatureKind::Extrude {
+            sketch,
+            profiles: ProfileSel::Index(0),
+            height: 20.0,
+            taper: 0.0,
+            options: None,
+        };
+        let b = add(&mut d, "Oval", bolt);
+        let wall = |f: &Face| is_radius(f, r) && f.surface.frame().origin.x.abs() < 1e-6;
+        let t = step(vec![pick(&d, b, wall)], m10(false), false);
+        let got = refused(&mut d, kind(t));
+        assert!(got.ends_with(&text), "{small}, R {r}: {got}");
+    }
+}
+
+/// Gerundete Nut: auf Nennmaß wie bisher, an einem zu dicken Bolzen ein Fehler mit Rat.
+#[test]
+fn rounded_groove_edges_need_the_nominal_size() {
+    let mut d = Document::new();
+    let b = bolt(&mut d, 10.8, 10.0);
+    let tool = block(&mut d, v(3.0, -1.0, -1.0), v(5.0, 2.0, 12.0));
+    let b = combine(&mut d, b, tool, BoolOp::Difference);
+    let b = round_groove(&mut d, b);
+    let t = step(vec![pick(&d, b, |f| is_radius(f, 5.4))], m10(false), false);
+    let got = refused(&mut d, kind(t));
+    let reason = tr!("kernel-thread-edge-too-far");
+    assert!(got.ends_with(reason.as_str()), "{got}");
+}
+
+/// Auf Nennmaß soll eine gerundete Kante gehen: Der Überstand bleibt unter 0,1 Steigungen.
+#[test]
+fn nominal_walls_of_the_library_are_near_the_size() {
+    let library = ThreadLibrary::default();
+    let mut far = Vec::new();
+    let mut count = 0;
+    for standard in library.standards(false) {
+        for (size, nominal) in library.sizes(standard) {
+            for designation in library.designations(standard, &size) {
+                for internal in [false, true] {
+                    for class in library.classes_of(standard, &designation, internal) {
+                        let Ok(spec) = ThreadSpec::from_library(
+                            &library,
+                            standard,
+                            &designation,
+                            &class,
+                            internal,
+                            true,
+                        ) else {
+                            continue;
+                        };
+                        count += 1;
+                        // Tiefe des Kerns unter dem Nenndurchmesser, in Steigungen.
+                        let depth = match standard {
+                            ThreadStandard::PipeParallel => 1.280_654,
+                            _ => 1.082_532,
+                        };
+                        let d = &spec.dims;
+                        let surplus = if internal {
+                            d.minor - (nominal - depth * d.pitch)
+                        } else {
+                            nominal - d.major
+                        };
+                        if surplus / 2.0 > 0.1 * d.pitch {
+                            far.push(format!("{designation} {class}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(count > 800);
+    // Diese acht liegen mit 0,101 bis 0,103 Steigungen knapp darüber: Dort geht die gerundete Kante nicht.
+    let known = [
+        "M2x0.25 6g",
+        "M2x0.25 4g6g",
+        "M2.2x0.25 6g",
+        "M2.2x0.25 4g6g",
+        "#0-80 UNF 2B",
+        "#0-80 UNF 3B",
+        "#1-72 UNF 2B",
+        "#1-72 UNF 3B",
+    ];
+    assert_eq!(far, known);
+}

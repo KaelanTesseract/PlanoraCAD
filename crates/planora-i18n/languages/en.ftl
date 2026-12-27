@@ -3394,6 +3394,7 @@ kernel-thread-cutout-leftover = A remnant of the old wall would remain next to t
 kernel-thread-cutout-split = A face next to the wall is split. Create the thread before splitting it.
 kernel-thread-protrusion = Material protrudes from the wall in the area of the thread, for example a lug, a key or the flat side of a D-shaped hole. End the thread before it or add the material afterwards.
 kernel-thread-smooth = In the area of the thread, the cylindrical wall runs smoothly into a neighboring face, for example at a slot or a rounded edge.
+kernel-thread-edge-too-far = The wall is too far from the thread size to take the rounded edge along. Bring the wall to the nominal size before rounding the edge: the nominal diameter outside, the minor diameter inside.
 kernel-thread-cutout-close = Material stands too close to the wall in the area of the thread. End the thread before it or add the material afterwards.
 kernel-thread-cutout-next = Material protrudes from the wall right at the end of the thread. Leave a small gap, about 0.2 mm.
 kernel-thread-cutout-lost = A small face next to the wall would be lost.

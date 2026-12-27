@@ -5260,6 +5260,12 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   Bohrgrund). An einer schrägen Stirn oder einer Hohlkehle geht es nicht. Sonst kommt ein Fehler mit Grund; beides geht
   dann nach dem Gewinde. Der Kernel rückt die Wand sonst vor dem Schnitt weg; Rundungen wanderten mit, geteilte
   Flächen verlören ihre Teilung. In Fusion geht die gerundete Kante (an einer Nut gemessen).
+  Außerdem darf die Wand bei gerundeten Kanten höchstens 0,1 Steigungen (am Radius) neben der Spitze stehen. Die
+  Rundung bleibt auf dem alten Maß; weiter weg verschwände sie still, darum kommt ein Fehler. Auf Nennmaß bleibt
+  eine kleine Abweichung (M10 an einer Nut, Rundung 0,3: 603,993 statt 603,894 mm³ in Fusion). Acht der 842
+  Bibliotheksgewinde liegen auf Nennmaß knapp darüber (M2x0,25 und M2,2x0,25 außen, #0-80 und #1-72 UNF innen,
+  0,101 bis 0,103 Steigungen) und gehen mit gerundeter Kante nicht. Gefaste Kanten prüft der Kernel nicht: Er kann
+  sie nicht von einer schrägen Nutwand unterscheiden. An einem zu dicken Bolzen fällt die Fase deshalb weg.
 - **Modelliertes Gewinde, Material vor der Wand (Abweichung von Fusion):** Steht im Bereich des Gewindes Material
   von der Wand vor (D-Loch, Feder, Nase), kommt ein Fehler mit Grund. Fusion schneidet dahinter eine von außen
   unsichtbare Nut. Grund: Eine Schraube passt dort nicht hinein, und den Hohlraum sähe niemand. Neben dem Gewinde
@@ -5274,11 +5280,10 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   Zylinder, die nebeneinander liegen, bekommen das Gewinde, auch wenn nur eines gewählt ist (zwei Arme mit
   Schlitz). Fusion schneidet nur das gewählte und lässt unter den anderen Hohlräume. Grund: Diese Hohlräume will
   niemand, und eine Mutter passt nur, wenn beide Arme das Gewinde tragen.
-- **Modelliertes Gewinde an einer Wand, die glatt in Nachbarn übergeht:** Am Langloch, am Langbolzen und an der
+- **Modelliertes Gewinde an einer Wand, die glatt in Nachbarn übergeht:** Am Langloch, am Langbolzen, am Oval und an der
   gerundeten Kante eines Quaders kommt bei jedem Ausgangsmaß ein Fehler mit Grund; kosmetisch geht es. Die
   Nachbarn müssten beim Zuschneiden der Gänge mitwandern, das kann der Kernel nicht. In Fusion ist nur gemessen, dass
-  sie beim Aufmaß mitwandern. Ein glatt anschließender Zylinder bis zum halben Radius der Wand gilt als gerundete
-  Kante einer Aussparung und bleibt stehen, auch wenn er zu einem Oval gehört.
+  sie beim Aufmaß mitwandern.
 - **Quer geteilte Wand:** Ist nur eine Hälfte gewählt, kommen beide auf das Maß des Gewindes. In Fusion ist das nicht
   gemessen.
 - **Modelliertes Gewinde knapp unter einer schrägen Stirn:** Endet es kurz vor der höchsten Stelle der Wand und
