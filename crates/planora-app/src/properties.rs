@@ -1196,13 +1196,9 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
             let body = &state.bodies[index];
             match state.kernel.edge_kind(&body.solid, e.edge) {
                 Some(kind) => {
-                    let length: f64 = body
-                        .mesh
-                        .edge_lines
-                        .get(e.edge.index())
-                        .map_or(0.0, |line| {
-                            line.points.windows(2).map(|w| w[0].distance(w[1])).sum()
-                        });
+                    let length: f64 = body.mesh.line(e.edge).map_or(0.0, |line| {
+                        line.points.windows(2).map(|w| w[0].distance(w[1])).sum()
+                    });
                     ui.label(theme::value(tr!(
                         "props-selected-edge",
                         kind = kind.label(),

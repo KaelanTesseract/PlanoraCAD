@@ -61,6 +61,7 @@ pub fn display_mesh(mesh: &ExchangeMesh, t: &MeshTransform, max_triangles: usize
             index_count,
         }],
         edge_lines: Vec::new(),
+        seam_lines: Vec::new(),
         inexact_faces: Vec::new(),
     };
     (out, stride > 1)

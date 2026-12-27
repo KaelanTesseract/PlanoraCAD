@@ -2,6 +2,7 @@ use crate::discretize::Discretizer;
 use crate::mesh::{EdgeLine, FaceRange, Mesh, TessellationOptions};
 use crate::separate::Separator;
 use planora_i18n::tr;
+use planora_kernel::thread_form::thread_seams;
 use planora_kernel::{Edge, Face, Id, Loop, Solid, Surface, UvRect};
 use planora_math::{DVec2, DVec3, Frame, TAU};
 use std::collections::HashMap;
@@ -93,6 +94,13 @@ pub fn tessellate_with(solid: &Solid, disc: &Discretizer) -> Result<Mesh, MeshEr
             faces,
         })
         .collect();
+    // Ohne modelliertes Gewinde bleibt die Liste, wie sie ist.
+    let seams = thread_seams(solid);
+    if !seams.is_empty() {
+        (mesh.seam_lines, mesh.edge_lines) = std::mem::take(&mut mesh.edge_lines)
+            .into_iter()
+            .partition(|l| seams.contains(&l.edge));
+    }
     Ok(mesh)
 }
 
@@ -129,7 +137,7 @@ fn separating<I: Iterator<Item = Id<Face>>>(
 /// scheiterte eine Fläche an sich schneidenden Kantenzügen: Dann haben dort auch Nachbarn mehr
 /// Punkte, hier nur die Fläche, die selbst scheitert). `edge_lines` enthält nur
 /// die Kanten dieser Fläche (in der Reihenfolge ihres ersten Auftretens; Zugriff über
-/// [`EdgeLine::edge`], nicht über den Index).
+/// [`EdgeLine::edge`], nicht über den Index), auch Nähte modellierter Gewinde.
 pub fn tessellate_face(
     solid: &Solid,
     face: Id<Face>,

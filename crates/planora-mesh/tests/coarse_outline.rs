@@ -141,7 +141,7 @@ fn assert_flat_faces_covered_once(s: &Solid, m: &Mesh, what: &str) {
             .flat_map(|l| &l.half_edges)
         {
             let sense = if he.forward { 0.5 } else { -0.5 };
-            for w in m.edge_lines[he.edge.index()].points.windows(2) {
+            for w in m.line(he.edge).unwrap().points.windows(2) {
                 outline += sense * (w[0] - frame.origin).cross(w[1] - frame.origin);
             }
         }

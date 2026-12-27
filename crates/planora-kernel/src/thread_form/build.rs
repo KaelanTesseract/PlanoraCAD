@@ -34,7 +34,7 @@ const TURNS_SLACK: f64 = 1e-9;
 
 pub(super) const CREST_ROLE: &str = "gewinde:spitze";
 const ROOT_ROLE: &str = "gewinde:grund";
-const FLANK_ROLES: [&str; 2] = ["gewinde:flanke-a", "gewinde:flanke-b"];
+pub(super) const FLANK_ROLES: [&str; 2] = ["gewinde:flanke-a", "gewinde:flanke-b"];
 pub(super) const END_ROLE: &str = "gewinde:ende";
 
 /// Wie Gewindeflächen in einem Körper sitzen.

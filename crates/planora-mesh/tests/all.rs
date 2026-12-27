@@ -82,6 +82,8 @@ mod tessellate;
 mod tessellate_golden;
 #[path = "thread_mesh.rs"]
 mod thread_mesh;
+#[path = "thread_seams.rs"]
+mod thread_seams;
 #[path = "transforms.rs"]
 mod transforms;
 #[path = "trimmed.rs"]
