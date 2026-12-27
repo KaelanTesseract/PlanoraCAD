@@ -3389,13 +3389,13 @@ kernel-thread-wall = A thread cannot be modeled on this face.
 kernel-thread-neighbour = Another face leaves no room for the thread.
 kernel-thread-trim = The thread cannot be fitted to the body: { $reason }
 kernel-thread-cutout-rounded = A cutout is rounded towards the cylinder wall. Create the fillet after the thread.
-kernel-thread-cutout-leftover = A remnant of the old wall would remain next to the cutouts.
+kernel-thread-cutout-leftover = A remnant of the old wall would remain next to the cutouts. Create the cutout after the thread.
 kernel-thread-cutout-split = A face next to the wall is split. Create the thread before splitting it.
 kernel-thread-protrusion = Material protrudes from the wall in the area of the thread, for example a lug, a key or the flat side of a D-shaped hole. End the thread before it or add the material afterwards.
-kernel-thread-cutout-close = Material stands too close to the wall in the area of the thread.
+kernel-thread-cutout-close = Material stands too close to the wall in the area of the thread. End the thread before it or add the material afterwards.
 kernel-thread-cutout-next = Material protrudes from the wall right at the end of the thread. Leave a small gap, about 0.2 mm.
 kernel-thread-cutout-lost = A small face next to the wall would be lost.
-kernel-thread-cutout-thin = A cutout leaves less than 0.01 mm at the end of the wall.
+kernel-thread-cutout-thin = A cutout leaves less than 0.01 mm at the end of the wall. Create the cutout after the thread.
 kernel-section-unsupported = Intersecting the plane with this face ({ $surface }) is not supported in this position
 kernel-section-freeform = Intersecting the plane with freeform faces is not supported yet
 kernel-kind-plane = Plane
@@ -5983,7 +5983,6 @@ thread-error-modeled-short = { $cause } Choose a greater thread length or a long
 thread-error-modeled-wall = { $cause } Create the thread before you edit the face further, or do not model it.
 thread-error-modeled-neighbour = { $cause } Create the thread before the groove or hole next to it, or shorten it.
 thread-error-modeled-protrusion = The thread cannot be modeled. { $cause }
-thread-error-modeled-trim = { $cause } Create the thread before the groove.
 thread-error-modeled-hole-length = A modeled thread must not extend beyond the wall of the hole. Reduce the thread length or thread offset, or use the full length.
 hole-error-not-cut = The hole cannot be cut into any body. { $cause }
 hole-warning-missing = { $n ->
@@ -5997,6 +5996,10 @@ hole-warning-partial = { $n ->
 hole-warning-modeled = { $n ->
     [one] 1 thread could not be modeled, its wall stays smooth. { $cause }
    *[other] { $n } threads could not be modeled, their walls stay smooth. { $cause }
+}
+hole-warning-modeled-partial = { $n ->
+    [one] 1 thread is incomplete: part of its wall stays smooth. { $cause }
+   *[other] { $n } threads are incomplete: part of their walls stays smooth. { $cause }
 }
 hole-field-diameter = Diameter
 hole-field-sink-diameter = Counterbore/Countersink Diameter

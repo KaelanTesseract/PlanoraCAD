@@ -124,11 +124,14 @@ impl Cylinder {
         self.parallel(other, tol) && (b.origin - a.origin).cross(a.z).length() <= tol.linear
     }
 
-    /// Liegt `other` auf diesem Zylinder, wenn er den Radius `radius` hätte?
+    /// Liegt `other` auf diesem Zylinder, wenn er den Radius `radius` hätte? Dasselbe Maß wie
+    /// `CutWall::new` im Kernel: Die Neigung zählt am Umfang.
     pub(crate) fn same_wall(&self, other: &Cylinder, radius: f64, tol: &Tolerance) -> bool {
+        let (a, b) = (&self.frame, &other.frame);
         other.internal == self.internal
             && (other.radius - radius).abs() <= tol.linear
-            && self.same_axis(other, tol)
+            && a.z.cross(b.z).length() * radius <= tol.linear
+            && (b.origin - a.origin).cross(a.z).length() <= tol.linear
     }
 }
 

@@ -14,6 +14,7 @@ pub use build::thread_body;
 pub use insert::{ThreadCut, insert_thread};
 pub use profile::ThreadForm;
 pub use resize::offset_walls;
+pub use trimmed::{WholeWall, whole_wall};
 
 use crate::boolean::budget::cancelled;
 use planora_i18n::tr;

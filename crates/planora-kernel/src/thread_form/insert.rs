@@ -71,7 +71,7 @@ pub fn insert_thread(
         return insert_trimmed(solid, wall, cut, tol, cancel);
     };
     let [low, high] = smooth.rims.each_ref().map(|rim| rim.z);
-    if cut.surplus(smooth.radius, smooth.inward, tol)? > tol.linear {
+    if cut.form.surplus(smooth.radius, smooth.inward, tol)? > tol.linear {
         return insert_oversized(solid, wall, cut, tol, cancel);
     }
     let (span, reaches) = cut.on_wall([low, high], tol)?;
@@ -123,7 +123,13 @@ fn insert_oversized(
     }
 }
 
-impl ThreadCut {
+impl ThreadForm {
+    /// Nimmt [`insert_thread`] eine Wand mit diesem Radius, ohne dass sie vorher auf Maß kommt?
+    /// `inward`: Lochwand.
+    pub fn takes_wall(&self, radius: f64, inward: bool, tol: &Tolerance) -> bool {
+        self.surplus(radius, inward, tol).is_ok()
+    }
+
     /// So weit steht eine Wand mit diesem Radius über der Spitze; ein Fehler, wenn sie nicht passt.
     pub(super) fn surplus(
         &self,
@@ -131,17 +137,18 @@ impl ThreadCut {
         inward: bool,
         tol: &Tolerance,
     ) -> Result<f64, ThreadFormError> {
-        let form = &self.form;
         let surplus = if inward {
-            form.crest - radius
+            self.crest - radius
         } else {
-            radius - form.crest
+            radius - self.crest
         };
-        let depth = (form.crest - form.root).abs();
-        let fits = surplus >= -tol.linear && surplus <= depth && inward == form.is_internal();
+        let depth = (self.crest - self.root).abs();
+        let fits = surplus >= -tol.linear && surplus <= depth && inward == self.is_internal();
         fits.then_some(surplus).ok_or(ThreadFormError::Wall)
     }
+}
 
+impl ThreadCut {
     /// Höhen des Gewindes an einer Wand von `low` bis `high`, und ob es ihre Enden erreicht.
     pub(super) fn on_wall(
         &self,

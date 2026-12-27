@@ -216,10 +216,32 @@ fn grooved(d: &mut Document) -> BodyRef {
     combine(d, b, tool, BoolOp::Difference)
 }
 
-/// Platte mit einem Bolzen Ø 10 × 10, den ein Schlitz in zwei Arme teilt.
-fn two_arms(d: &mut Document) -> BodyRef {
+/// Rundet die beiden Längskanten der Nut an der Wand mit 0,3 mm.
+fn round_groove(d: &mut Document, b: BodyRef) -> BodyRef {
+    let s = d.body(b).unwrap();
+    let edges: Vec<EdgeRef> = s
+        .edges
+        .iter()
+        .filter(|(_, e)| {
+            let [a, b] = [e.t0, e.t1].map(|t| e.curve.point(t));
+            (a.z - b.z).abs() > 9.0 && (a.y.abs() - 1.0).abs() < 1e-9 && a.x > 4.0
+        })
+        .map(|(id, _)| EdgeRef::from_edge(s, id, &Tolerance::default()).unwrap())
+        .collect();
+    assert_eq!(edges.len(), 2);
+    let rounded = FeatureKind::Verrunden {
+        body: b,
+        edges,
+        art: BlendArt::Rundung { radius: 0.3 },
+        tangentenkette: true,
+    };
+    add(d, "Rundung", rounded)
+}
+
+/// Platte mit einem Bolzen Ø `diameter` × 10, den ein Schlitz in zwei Arme teilt.
+fn two_arms(d: &mut Document, diameter: f64) -> BodyRef {
     let plate = block(d, v(-15.0, -15.0, -5.0), v(30.0, 30.0, 5.0));
-    let b = bolt(d, 10.0, 10.0);
+    let b = bolt(d, diameter, 10.0);
     let s = combine(d, plate, b, BoolOp::Union);
     let slot = block(d, v(-1.0, -9.0, 0.0), v(2.0, 18.0, 11.0));
     combine(d, s, slot, BoolOp::Difference)
@@ -335,24 +357,7 @@ fn rounded_groove_edges_work_on_an_oversized_wall() {
     let b = bolt(&mut d, 10.0, 10.0);
     let tool = block(&mut d, v(3.0, -1.0, -1.0), v(5.0, 2.0, 12.0));
     let b = combine(&mut d, b, tool, BoolOp::Difference);
-    let s = d.body(b).unwrap();
-    let edges: Vec<EdgeRef> = s
-        .edges
-        .iter()
-        .filter(|(_, e)| {
-            let [a, b] = [e.t0, e.t1].map(|t| e.curve.point(t));
-            (a.z - b.z).abs() > 9.0 && (a.y.abs() - 1.0).abs() < 1e-9 && a.x > 4.0
-        })
-        .map(|(id, _)| EdgeRef::from_edge(s, id, &Tolerance::default()).unwrap())
-        .collect();
-    assert_eq!(edges.len(), 2);
-    let rounded = FeatureKind::Verrunden {
-        body: b,
-        edges,
-        art: BlendArt::Rundung { radius: 0.3 },
-        tangentenkette: true,
-    };
-    let b = add(&mut d, "Rundung", rounded);
+    let b = round_groove(&mut d, b);
     let t = step(vec![pick(&d, b, |f| is_radius(f, 5.0))], m10(false), false);
     let g = add(&mut d, "Gewinde", kind(t));
     let got = volume(&d, g);
@@ -365,7 +370,7 @@ fn two_picks_on_one_wall_cut_once() {
     let arms = |d: &Document, b| pick(d, b, |f| is_radius(f, 5.0));
     for chosen in [&[0, 1][..], &[0], &[1]] {
         let mut d = Document::new();
-        let b = two_arms(&mut d);
+        let b = two_arms(&mut d, 10.0);
         assert!((volume(&d, b) - 5086.7396).abs() < 1e-3);
         let all = arms(&d, b);
         assert_eq!(all.faces.len(), 2);
@@ -409,39 +414,174 @@ fn picked_steps_become_one_thread() {
     assert_volume(&d, g, 1897.398);
 }
 
+/// Bolzen Ø `diameter` × 30, die Wand bei z = 13 quer geteilt.
+fn split_bolt(d: &mut Document, diameter: f64) -> BodyRef {
+    let b = bolt(d, diameter, 30.0);
+    let plane = FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+        base: PlaneBase::Standard(StandardPlane::XY),
+        distance: 13.0,
+        to: None,
+    }));
+    let plane = d.add_feature("Ebene", plane).unwrap();
+    let faces = FeatureKind::SplitFace(SplitFaceSpec {
+        faces: vec![pick(d, b, is_round)],
+        tools: vec![SplitTool::Plane(PlaneBase::Plane(plane))],
+        kind: FaceSplitKind::Surface { extend: true },
+    });
+    let s = add(d, "Fläche teilen", faces);
+    assert_eq!(pick(d, s, is_round).faces.len(), 2);
+    s
+}
+
 /// Die Wand ist quer geteilt. Beide Hälften gewählt: ein Gewinde; auf Maß lassen sie sich nicht
 /// verschmelzen, zwei Gewinde Stirn an Stirn gäben einen Spalt ohne Dicke.
 #[test]
 fn a_wall_split_across_is_one_thread_or_refused() {
-    let split = |d: &mut Document, diameter: f64| {
-        let b = bolt(d, diameter, 30.0);
-        let plane = FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
-            base: PlaneBase::Standard(StandardPlane::XY),
-            distance: 13.0,
-            to: None,
-        }));
-        let plane = d.add_feature("Ebene", plane).unwrap();
-        let faces = FeatureKind::SplitFace(SplitFaceSpec {
-            faces: vec![pick(d, b, is_round)],
-            tools: vec![SplitTool::Plane(PlaneBase::Plane(plane))],
-            kind: FaceSplitKind::Surface { extend: true },
-        });
-        let s = add(d, "Fläche teilen", faces);
-        assert_eq!(pick(d, s, is_round).faces.len(), 2);
-        s
-    };
     for diameter in [10.0, 12.0] {
         let mut d = Document::new();
-        let s = split(&mut d, diameter);
+        let s = split_bolt(&mut d, diameter);
         let t = kind(m10_on(&d, s, false));
         let g = add(&mut d, "Gewinde", t);
         assert_volume(&d, g, 1897.398);
     }
     let mut d = Document::new();
-    let s = split(&mut d, m10(false).dims.major);
+    let s = split_bolt(&mut d, m10(false).dims.major);
     let t = kind(m10_on(&d, s, false));
     let text = refused(&mut d, t);
     assert!(text.contains(&text_of("kernel-thread-neighbour")), "{text}");
+}
+
+/// Zwei Stufen, je 10 hoch: unten Ø `low`, oben Ø `high`.
+fn stepped(d: &mut Document, low: f64, high: f64) -> BodyRef {
+    let a = bolt(d, low, 10.0);
+    let b = cylinder_at(d, high, 10.0, v(0.0, 0.0, 10.0));
+    combine(d, a, b, BoolOp::Union)
+}
+
+/// Auf Maß wird die gewählte Stufe so dick wie ihr Nachbar. Der Gang bleibt auf ihr, gleich ob ihre
+/// Wand vorher ein wenig (Ø 10) oder weit (Ø 12) übersteht.
+#[test]
+fn a_neighbour_on_size_stays_smooth() {
+    let major = m10(false).dims.major;
+    let ring = PI / 4.0 * major * major * 10.0;
+    for diameter in [10.0, 12.0] {
+        for picked_above in [false, true] {
+            let mut d = Document::new();
+            let s = if picked_above {
+                stepped(&mut d, major, diameter)
+            } else {
+                stepped(&mut d, diameter, major)
+            };
+            let wall = pick(&d, s, |f| is_radius(f, diameter / 2.0));
+            let g = add(&mut d, "Gewinde", kind(step(vec![wall], m10(false), false)));
+            assert_volume(&d, g, ring + 1897.398 / 3.0);
+            assert_turns(
+                &d,
+                g,
+                if picked_above {
+                    (10.0, 20.0)
+                } else {
+                    (0.0, 10.0)
+                },
+            );
+        }
+    }
+}
+
+/// z-Bereich der Ecken innerhalb der glatten Wand: So weit reicht der Gang.
+#[track_caller]
+fn assert_turns(d: &Document, r: BodyRef, want: (f64, f64)) {
+    let s = d.body(r).unwrap();
+    let inside = s.vertices.iter().map(|(_, v)| v.point);
+    let (lo, hi) = inside
+        .filter(|p| p.truncate().length() < 4.8)
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
+            (a.min(p.z), b.max(p.z))
+        });
+    assert_near(lo, want.0, 1e-6);
+    assert_near(hi, want.1, 1e-6);
+}
+
+#[test]
+fn a_modeled_thread_above_a_cosmetic_one() {
+    let major = m10(false).dims.major;
+    for diameter in [10.0, 12.0] {
+        let mut d = Document::new();
+        let s = stepped(&mut d, 14.0, diameter);
+        let mut plain = step(vec![pick(&d, s, |f| is_radius(f, 7.0))], m10(false), false);
+        plain.modeled = false;
+        let g = add(&mut d, "Gewinde", kind(plain));
+        let above = pick(&d, g, |f| is_radius(f, diameter / 2.0));
+        let g = add(
+            &mut d,
+            "Gewinde",
+            kind(step(vec![above], m10(false), false)),
+        );
+        assert_volume(&d, g, PI / 4.0 * major * major * 10.0 + 1897.398 / 3.0);
+        assert_turns(&d, g, (10.0, 20.0));
+        let [line] = cosmetic_threads(&d)[..] else {
+            panic!("eine Linie erwartet");
+        };
+        assert_near(line.start, 0.0, 1e-6);
+        assert_near(line.end, 10.0, 1e-6);
+    }
+}
+
+/// Beide Hälften liegen auf demselben Zylinder und kommen zusammen auf Maß; Gänge bekommt die gewählte.
+#[test]
+fn one_half_of_a_wall_split_across() {
+    let major = m10(false).dims.major;
+    for diameter in [10.0, 12.0] {
+        for (half, turns) in [((0.0, 13.0), 13.0), ((13.0, 30.0), 17.0)] {
+            let mut d = Document::new();
+            let s = split_bolt(&mut d, diameter);
+            let solid = d.body(s).unwrap();
+            let wall = faces(solid, is_round).into_iter().find(|f| {
+                let edges = solid.faces[*f].outer.half_edges.iter();
+                let z = |z: f64| (z - half.0).abs() < 1e-9 || (z - half.1).abs() < 1e-9;
+                edges
+                    .map(|h| solid.vertices[solid.edges[h.edge].start].point.z)
+                    .all(z)
+            });
+            let wall = FaceRef::from_face(solid, wall.unwrap(), &Tolerance::default()).unwrap();
+            let picks = vec![FacePick {
+                body: s,
+                faces: vec![wall],
+            }];
+            let g = add(&mut d, "Gewinde", kind(step(picks, m10(false), false)));
+            let smooth = PI / 4.0 * major * major * (30.0 - turns);
+            assert_volume(&d, g, smooth + 1897.398 * turns / 30.0);
+            assert_turns(&d, g, half);
+        }
+    }
+}
+
+/// Ein Arm ist nur 7 hoch. Die Gänge liegen wie an zwei gleich hohen Armen, von denen einer erst nach
+/// dem Gewinde gekürzt wird.
+#[test]
+fn arms_of_different_height_share_the_thread() {
+    let shorten = |d: &mut Document, s: BodyRef| {
+        let tool = block(d, v(1.0, -9.0, 7.0), v(8.0, 18.0, 4.0));
+        combine(d, s, tool, BoolOp::Difference)
+    };
+    let mut d = Document::new();
+    let s = two_arms(&mut d, 10.0);
+    let picks = vec![pick(&d, s, |f| is_radius(f, 5.0))];
+    let g = add(&mut d, "Gewinde", kind(step(picks, m10(false), false)));
+    let s = shorten(&mut d, g);
+    let want = volume(&d, s);
+    for diameter in [10.0, 12.0] {
+        for order in [[0, 1], [1, 0]] {
+            let mut d = Document::new();
+            let s = two_arms(&mut d, diameter);
+            let s = shorten(&mut d, s);
+            let all = pick(&d, s, |f| is_radius(f, diameter / 2.0));
+            let faces = order.map(|i: usize| all.faces[i].clone()).to_vec();
+            let picks = vec![FacePick { body: s, faces }];
+            let g = add(&mut d, "Gewinde", kind(step(picks, m10(false), false)));
+            assert_near(volume(&d, g), want, 1e-3);
+        }
+    }
 }
 
 #[test]
@@ -680,6 +820,22 @@ fn too_many_turns_is_an_error() {
     );
     let text = error(&d, id);
     assert!(text.contains(&want), "{text}");
+}
+
+/// Der Kernel nennt Grund und Abhilfe; von einer Nut ist nur die Rede, wo eine ist.
+#[test]
+fn a_trim_reason_brings_its_own_remedy() {
+    let mut d = Document::new();
+    let b = bolt(&mut d, m10(false).dims.major, 10.0);
+    let tool = block(&mut d, v(3.0, -1.0, -1.0), v(5.0, 2.0, 12.0));
+    let b = combine(&mut d, b, tool, BoolOp::Difference);
+    let b = round_groove(&mut d, b);
+    let wall = pick(&d, b, |f| is_radius(f, m10(false).dims.major / 2.0));
+    let text = refused(&mut d, kind(step(vec![wall], m10(false), false)));
+    assert!(
+        text.ends_with(&text_of("kernel-thread-cutout-rounded")),
+        "{text}"
+    );
 }
 
 #[test]
@@ -939,7 +1095,7 @@ const FOUR: [(f64, f64); 4] = [(-15.0, -15.0), (15.0, -15.0), (15.0, 15.0), (-15
 #[test]
 fn hole_pattern_of_modeled_threads() {
     // Ein Querloch durch eine der vier Bohrungen.
-    let build = |modeled| {
+    let build = |modeled, points: &[(f64, f64)]| {
         let mut d = Document::new();
         let q = block(&mut d, v(-30.0, -30.0, 0.0), v(60.0, 60.0, 20.0));
         let mut sk = Sketch::new(Frame::WORLD, "Kreis", Tolerance::default());
@@ -956,16 +1112,17 @@ fn hole_pattern_of_modeled_threads() {
         };
         let tool = add(&mut d, "Extrusion", tool);
         let q = combine(&mut d, q, tool, BoolOp::Difference);
-        let id = hole(&mut d, q, 20.0, &FOUR, tapped(modeled, None), |_| {});
+        let id = hole(&mut d, q, 20.0, points, tapped(modeled, None), |_| {});
         assert_valid(&d, id);
         assert_eq!(d.feature(id).unwrap().warning(), None);
         volume(&d, first(id))
     };
-    let (smooth, cut) = (build(false), build(true));
-    let want = 4.0 * removed(&m10(true), 60.0, 12.0);
-    let got = smooth - cut;
-    // Das Querloch nimmt einem der vier etwas von seiner Nut.
-    assert!(got < want - 1.0 && got > want - 40.0, "{got} {want}");
+    let threads = |points: &[(f64, f64)]| build(false, points) - build(true, points);
+    let whole = removed(&m10(true), 60.0, 12.0);
+    // Das Querloch nimmt der zweiten Bohrung etwas von ihrer Nut.
+    let crossed = threads(&FOUR[1..2]);
+    assert!(crossed < whole - 1.0, "{crossed} {whole}");
+    assert_near(threads(&FOUR), 3.0 * whole + crossed, 1e-3);
 }
 
 /// Neben einer der Bohrungen liegt ein Loch so nah, dass für ihre Nut kein Platz ist.
@@ -996,6 +1153,37 @@ fn one_failed_thread_of_four_is_a_warning() {
     let (d, id) = build(true, &FOUR[3..]);
     let text = error(&d, id);
     assert!(text.contains(&cause), "{text}");
+}
+
+/// Die Bohrung geht durch zwei Körper, am unteren ist für die Nut kein Platz.
+#[test]
+fn a_thread_that_fails_in_one_body_is_incomplete() {
+    let build = |modeled| {
+        let mut d = Document::new();
+        let q = block(&mut d, v(-10.0, -10.0, 0.0), v(20.0, 20.0, 10.0));
+        let tool = cylinder_at(&mut d, 4.0, 30.0, v(0.0, 4.263 + 2.0 + 0.4, -5.0));
+        combine(&mut d, q, tool, BoolOp::Difference);
+        let q = block(&mut d, v(-10.0, -10.0, 10.0), v(20.0, 20.0, 10.0));
+        let tap = tapped(modeled, None);
+        let id = hole(&mut d, q, 20.0, &[(0.0, 0.0)], tap, |h| {
+            h.extent = HoleExtent::All;
+        });
+        assert_valid(&d, id);
+        let mut all = [0, 1].map(|index| volume(&d, BodyRef { feature: id, index }));
+        all.sort_by(f64::total_cmp);
+        (all, d.feature(id).unwrap().warning().map(str::to_string))
+    };
+    let ((smooth, none), (cut, warning)) = (build(false), build(true));
+    assert_eq!(none, None);
+    assert_near(smooth[0], cut[0], 1e-9);
+    assert_near(smooth[1] - cut[1], removed(&m10(true), 60.0, 10.0), 1e-3);
+    let warning = warning.unwrap();
+    let start = tr!("hole-warning-modeled-partial", n = 1, cause = "");
+    assert!(warning.starts_with(start.trim()), "{warning}");
+    assert!(
+        warning.contains(&text_of("kernel-thread-neighbour")),
+        "{warning}"
+    );
 }
 
 // --- Spätere Schritte ---

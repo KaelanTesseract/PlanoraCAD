@@ -82,7 +82,7 @@ pub(super) fn insert_trimmed(
     cancel: Option<&AtomicBool>,
 ) -> Result<Solid, ThreadFormError> {
     let wall = CutWall::new(solid, face, tol).ok_or(ThreadFormError::Wall)?;
-    let surplus = cut.surplus(wall.radius, wall.inward, tol)?;
+    let surplus = cut.form.surplus(wall.radius, wall.inward, tol)?;
     let on_size = surplus <= tol.linear;
     let (span, reaches) = cut.on_wall([wall.low, wall.high], tol)?;
     let form = ThreadForm {
@@ -195,6 +195,28 @@ pub(super) struct CutWall<'a> {
     pieces: Vec<Id<Face>>,
     pub(super) low: f64,
     pub(super) high: f64,
+}
+
+/// Eine glatte Wand, wie [`insert_thread`](super::insert_thread) sie schneidet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WholeWall {
+    /// Alle Stücke, das gefragte zuerst.
+    pub pieces: Vec<Id<Face>>,
+    /// Enden aller Stücke entlang der z-Achse des gefragten, ab seinem Ursprung. Bei `low` beginnt
+    /// der Gang.
+    pub low: f64,
+    pub high: f64,
+}
+
+/// Die Wand, zu der `face` gehört: gleicher Zylinder, gleiche Seite, Höhen, die sich überschneiden.
+/// `None`, wenn `face` kein Zylinder ist.
+pub fn whole_wall(solid: &Solid, face: Id<Face>, tol: &Tolerance) -> Option<WholeWall> {
+    let wall = CutWall::new(solid, face, tol)?;
+    Some(WholeWall {
+        pieces: wall.pieces,
+        low: wall.low,
+        high: wall.high,
+    })
 }
 
 impl<'a> CutWall<'a> {

@@ -141,11 +141,11 @@ pub(crate) fn compute(
     let warnings: Vec<String> = [
         (missing > 0).then(|| tr!("hole-warning-missing", n = missing)),
         (partial > 0).then(|| tr!("hole-warning-partial", n = partial)),
-        unthreaded,
         combined.warning,
     ]
     .into_iter()
     .flatten()
+    .chain(unthreaded)
     .collect();
     Ok(Computed {
         bodies: combined.bodies,

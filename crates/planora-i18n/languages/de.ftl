@@ -3372,13 +3372,13 @@ kernel-thread-wall = An dieser Fläche lässt sich kein Gewinde modellieren.
 kernel-thread-neighbour = Eine andere Fläche lässt dem Gewinde keinen Platz.
 kernel-thread-trim = Das Gewinde lässt sich nicht an den Körper anpassen: { $reason }
 kernel-thread-cutout-rounded = Eine Aussparung ist zur Zylinderwand hin abgerundet. Die Rundung erst nach dem Gewinde anlegen.
-kernel-thread-cutout-leftover = Neben den Aussparungen bliebe ein Rest der alten Wand stehen.
+kernel-thread-cutout-leftover = Neben den Aussparungen bliebe ein Rest der alten Wand stehen. Die Aussparung erst nach dem Gewinde anlegen.
 kernel-thread-cutout-split = Eine Fläche neben der Wand ist geteilt. Das Gewinde vor dem Teilen anlegen.
 kernel-thread-protrusion = Im Bereich des Gewindes steht an der Wand Material vor, zum Beispiel eine Nase, eine Feder oder die flache Seite eines D-Lochs. Das Gewinde davor enden lassen oder das Material erst danach anbauen.
-kernel-thread-cutout-close = Im Bereich des Gewindes steht Material zu dicht vor der Wand.
+kernel-thread-cutout-close = Im Bereich des Gewindes steht Material zu dicht vor der Wand. Das Gewinde davor enden lassen oder das Material erst danach anbauen.
 kernel-thread-cutout-next = Direkt am Ende des Gewindes steht an der Wand Material vor. Etwas Abstand dazu lassen, etwa 0,2 mm.
 kernel-thread-cutout-lost = Neben der Wand ginge eine kleine Fläche verloren.
-kernel-thread-cutout-thin = Eine Aussparung lässt am Ende der Wand weniger als 0,01 mm stehen.
+kernel-thread-cutout-thin = Eine Aussparung lässt am Ende der Wand weniger als 0,01 mm stehen. Die Aussparung erst nach dem Gewinde anlegen.
 kernel-section-unsupported = Der Ebenenschnitt mit dieser Fläche ({ $surface }) wird in dieser Lage nicht unterstützt
 kernel-section-freeform = Der Ebenenschnitt mit Freiformflächen wird noch nicht unterstützt
 kernel-kind-plane = Ebene
@@ -5961,7 +5961,6 @@ thread-error-modeled-short = { $cause } Wähle eine größere Gewindelänge oder
 thread-error-modeled-wall = { $cause } Lege das Gewinde an, bevor du die Fläche weiter bearbeitest, oder modelliere es nicht.
 thread-error-modeled-neighbour = { $cause } Lege das Gewinde vor der Nut oder Bohrung daneben an, oder kürze es.
 thread-error-modeled-protrusion = Das Gewinde lässt sich nicht modellieren. { $cause }
-thread-error-modeled-trim = { $cause } Lege das Gewinde vor der Nut an.
 thread-error-modeled-hole-length = Ein modelliertes Gewinde darf nicht über die Wand der Bohrung hinausreichen. Verkleinere Gewindelänge oder Gewindeversatz, oder nimm die volle Länge.
 hole-error-not-cut = Die Bohrung lässt sich an keinem Körper schneiden. { $cause }
 hole-warning-missing = { $n ->
@@ -5975,6 +5974,10 @@ hole-warning-partial = { $n ->
 hole-warning-modeled = { $n ->
     [one] 1 Gewinde ließ sich nicht modellieren, seine Wand bleibt glatt. { $cause }
    *[other] { $n } Gewinde ließen sich nicht modellieren, ihre Wände bleiben glatt. { $cause }
+}
+hole-warning-modeled-partial = { $n ->
+    [one] 1 Gewinde ist unvollständig: Ein Teil seiner Wand bleibt glatt. { $cause }
+   *[other] { $n } Gewinde sind unvollständig: Ein Teil ihrer Wand bleibt glatt. { $cause }
 }
 hole-field-diameter = Durchmesser
 hole-field-sink-diameter = Senkdurchmesser
