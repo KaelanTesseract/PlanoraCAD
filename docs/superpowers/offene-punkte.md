@@ -5365,6 +5365,10 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   `MAX_PATCH_VISITS` Flicken (rund 40 s) endet die Ansicht mit einer Meldung, die „Modelliert“ nennt. Besser ginge es nur mit
   einem eigenen Schnitt von Strahl und Schraubenfläche (eindimensionale Gleichung im Drehwinkel) statt der allgemeinen
   Flickenteilung; das wäre ein Umbau von `raycast.rs`.
+  Zwei Folgen (Nachprüfung der Etappe 3): Die Grenze gilt für jede Ansicht, auch ohne Gewinde. Zehn Freiformplatten mit
+  Loch enden so nach 76 s mit „zu aufwendig“; das trifft nur Ansichten, die schon vorher sehr lange rechneten. Und die
+  Meldung nennt „Modelliert“, sobald irgendein Körper der Ansicht ein modelliertes Gewinde trägt, auch wenn ein anderer
+  Körper der Grund ist (`DrawError::for_view`). Dann hilft der Rat nicht, und der wahre Grund fehlt in der Meldung.
 - **Querloch mit gerundeter oder gefaster Mündung:** Der Kernel kann die Kante zwischen Querloch und Bolzen nicht runden
   und nicht fasen (Ø 3 durch Ø 10: „An der Ecke treffen 2 Flächen zusammen; unterstützt sind drei“). Ein modelliertes
   Gewinde neben so einem Loch ist deshalb ungeprüft.
