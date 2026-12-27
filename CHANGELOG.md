@@ -35,6 +35,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - „Spiegeln“ für Körper: Kopien an einer Fläche oder Ebene spiegeln, als neue Körper oder gleich mit dem Original verbunden.
 - „Anordnung auf Pfad“ wie in Fusion, für Körper und in Skizzen: Kopien folgen Kanten oder Skizzenkurven und drehen sich auf Wunsch mit.
 - Auch Ebenen, Achsen und Punkte lassen sich anordnen und spiegeln. Auf den Kopien kannst du zeichnen.
+- **Arbeitsschritte anordnen und spiegeln:** Ein Loch, ein Zapfen mit Rundung oder eine ganze Anordnung lässt sich mit einem Schritt wiederholen. „Angepasst“ rechnet jede Kopie an ihrem Ort neu, „Identisch“ kopiert die fertige Form.
 - Silhouette geteilt: einen Körper an seinem Umriss teilen, gesehen aus einer Richtung deiner Wahl.
 
 ### Geändert

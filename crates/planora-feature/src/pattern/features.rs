@@ -12,11 +12,11 @@ use planora_i18n::tr;
 use planora_kernel::{
     AnalyticKernel, BlendEdge, BlendRequest, Solid, copy_role, merge_same_faces_at,
 };
-use planora_math::DMat4;
+use planora_math::{DMat4, DVec3};
 
 use super::bodies::place_number;
 use super::mirror::{mirror_matrix, upright};
-use super::step::{PatternStep, PlacedObjects, middle_of};
+use super::step::{PatternStep, PlacedObjects};
 use crate::combine::{
     Candidate, Refused, combine_candidates, no_target, piece_key, piece_owners, tools_for, tools_of,
 };
@@ -24,6 +24,7 @@ use crate::compute::Computed;
 use crate::error::FeatureError;
 use crate::extrude_options::{BodyOp, Extent, ExtrudeDirection2};
 use crate::model::{BlendArt, BodyRef, Document, FeatureId, FeatureKind};
+use crate::plane_rect::exact_box;
 use crate::planes::resolve_plane_base;
 use crate::refs::{EdgeRef, FaceRef, edge_uses, first_face, resolve_edge};
 use crate::revolve_options::RevolveExtent;
@@ -384,6 +385,22 @@ fn plays_of(
     }
 }
 
+/// Hülle dessen, was die Schritte hinzufügen oder wegnehmen; ohne Werkzeug (nur Rundungen)
+/// keine.
+pub fn steps_box(doc: &Document, steps: &[FeatureId]) -> Option<(DVec3, DVec3)> {
+    let kernel = &doc.kernel;
+    let boxes = steps
+        .iter()
+        .filter_map(|s| plays_of(doc, kernel, *s).ok())
+        .flatten()
+        .flat_map(|p| match p.action {
+            Action::Combine { tools, .. } => tools,
+            _ => Vec::new(),
+        })
+        .filter_map(|t| exact_box(&t.solid, &kernel.tolerance));
+    boxes.reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
+}
+
 impl PatternStep {
     /// Die nicht abgewählten Lagen mit der festen Nummer ihres Exemplars, ohne Original.
     pub(super) fn feature_places(
@@ -396,17 +413,8 @@ impl PatternStep {
         let tol = &kernel.tolerance;
         // Nur für „Pfadrichtung“: die Mitte dessen, was die Schritte hinzufügen oder wegnehmen.
         let middle = || {
-            let plays = plays(doc, kernel, FeatureId(0), set, &[(0, DMat4::IDENTITY)]);
-            let plays = plays.unwrap_or_default();
-            let tools: Vec<&Solid> = plays
-                .iter()
-                .flat_map(|p| match &p.action {
-                    Action::Combine { tools, .. } => tools.as_slice(),
-                    _ => &[],
-                })
-                .map(|t| &*t.solid)
-                .collect();
-            middle_of(&tools, tol)
+            let hull = steps_box(doc, &set.steps);
+            hull.map_or(DVec3::ZERO, |(lo, hi)| (lo + hi) * 0.5)
         };
         let motions = self.layout.motions(doc, solids, tol, middle)?;
         let copies = motions.into_iter().filter(|(at, _)| self.is_copy(at));
@@ -450,13 +458,16 @@ fn plays(
     Ok(out)
 }
 
+/// Schritt und Nummer des Exemplars je Ebene der Verschachtelung.
+type CopyPath = Vec<(FeatureId, usize)>;
+
 /// Woher ein Körper der Werkbank kommt.
 #[derive(Clone, PartialEq)]
 enum Stock {
     /// Er stand schon vor dem Schritt da.
     Given(BodyRef),
     /// Kopie eines neuen Körpers.
-    Copied(BodyKey, Vec<(FeatureId, usize)>),
+    Copied(BodyKey, CopyPath),
     /// Eine Kopie, die beim Verbinden nichts traf, oder ein abgeschnittenes Stück.
     Loose,
 }
@@ -483,7 +494,7 @@ struct Bench<'a> {
     made: usize,
 }
 
-fn path_of(moves: &[Move]) -> Vec<(FeatureId, usize)> {
+fn path_of(moves: &[Move]) -> CopyPath {
     moves.iter().map(|m| (m.id, m.place)).collect()
 }
 
@@ -556,7 +567,7 @@ impl Bench<'_> {
     ) -> Result<(), FeatureError> {
         let mut solids = Vec::with_capacity(tools.len());
         // Zuletzt gebaute Werkzeuge: Die eines Exemplars liegen hintereinander.
-        let mut built: Option<(Vec<(FeatureId, usize)>, Vec<Solid>)> = None;
+        let mut built: Option<(CopyPath, Vec<Solid>)> = None;
         for t in tools {
             let adjusted = t.moves.iter().all(|m| m.compute == Compute::Adjusted);
             let Some(n) = t.limited.filter(|_| adjusted) else {
