@@ -55,8 +55,8 @@ impl PathPicks {
         resolve(state, &self.edges, self.flip).ok()
     }
 
-    /// Klick: Eine gewählte Kurve fällt weg, eine neue kommt mit ihrer Tangentenkette dazu. Hängt
-    /// sie mit den bisherigen nicht zusammen, ist sie der neue Pfad.
+    /// Klick: Eine gewählte Kurve fällt weg, eine neue kommt mit ihrem Pfad dazu ([`whole`]).
+    /// Hängt sie mit den bisherigen nicht zusammen, ist sie der neue Pfad.
     pub(crate) fn click(&mut self, state: &AppState, click: PlaneClick) -> Result<(), Msg> {
         let wrong = || {
             crate::msg!(
@@ -78,9 +78,7 @@ impl PathPicks {
         if let Some(at) = edges.iter().position(|e| *e == first) {
             edges.remove(at);
         } else {
-            let SlotValue::Path(PathRef::Edges(chain)) = build_path(state, first, true)? else {
-                return Err(wrong());
-            };
+            let chain = whole(state, first)?;
             let new = chain.iter().filter(|e| !self.edges.contains(e)).cloned();
             edges.extend(new);
             if resolve(state, &edges, false).is_err() {
@@ -125,6 +123,25 @@ impl PathPicks {
             }
         };
         self.edges.iter().filter_map(mark).collect()
+    }
+}
+
+/// Was ein Klick auf `first` in Fusion nimmt: bei einer Skizzenkurve den ganzen Pfad, auch über
+/// Ecken, bei einer Körperkante nur die Tangentenkette.
+fn whole(state: &AppState, first: AxisEdgeRef) -> Result<Vec<AxisEdgeRef>, Msg> {
+    if let AxisEdgeRef::Sketch { sketch, curve } = first
+        && let Some(sk) = state.document.sketch_of(sketch)
+    {
+        let chain = planora_feature::sketch_path_chain(sk, curve, |_| true);
+        let edge = |curve| AxisEdgeRef::Sketch { sketch, curve };
+        return Ok(chain.into_iter().map(edge).collect());
+    }
+    match build_path(state, first, true)? {
+        SlotValue::Path(PathRef::Edges(chain)) => Ok(chain),
+        _ => Err(crate::msg!(
+            "plane-wrong-pick",
+            what = planora_i18n::tr!("pattern-pick-path")
+        )),
     }
 }
 

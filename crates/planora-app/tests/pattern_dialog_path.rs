@@ -7,17 +7,19 @@ use common::window_rig::*;
 use egui::{Key, Pos2, Rect};
 use planora_app::create_dialog::CreateDialog;
 use planora_app::extrude_grip::Pointer;
+use planora_app::face_edit_step::FaceWindow;
 use planora_app::keymap::Action;
 use planora_app::pattern_dialog::{PatternForm, PatternType};
 use planora_app::pattern_grip::{PatternGripMove, count_point, grip_input, value_point};
 use planora_app::plane_dialog::PlaneClick;
+use planora_app::state::AppState;
 use planora_feature::pattern::layout::{Spread, Way};
 use planora_feature::pattern::step::{PathRow, PatternLayout};
 use planora_feature::{
     FeatureId, FeatureKind, FeatureStatus, FieldKey, SketchFeature, SketchPlane, StandardPlane,
 };
 use planora_math::{DVec3, Frame, Tolerance};
-use planora_render::{OrbitCamera, Pick};
+use planora_render::{EdgeRef, OrbitCamera, Pick};
 use planora_sketch::model::{CurveId, Sketch};
 
 const TITLE: &str = "Anordnung";
@@ -115,16 +117,20 @@ fn a_click_takes_the_tangent_chain_and_ok_places_the_copies() {
     let (edges, flip) = form(&mut rig).path();
     assert_eq!((edges.len(), flip), (2, false), "mit dem Bogen");
     let f = form(&mut rig);
-    f.set_text(FieldKey::Anzahl1, "3");
-    f.set_text(FieldKey::Abstand1, "20");
-    f.along = false;
+    // Vorbelegung wie im Fenster von Fusion: 3 Stück, „Ausdehnung“ 0, „Identisch“.
+    assert_eq!((f.path_spread(), f.path_way), (Spread::Extent, Way::One));
+    assert!(!f.along && !f.suppress);
+    let g = rig.st().pattern_grip.as_ref().expect("Pfeil ohne Abstand");
+    assert!(g.spec.values[0].is_some() && g.spec.counts[0].is_none());
+    let f = form(&mut rig);
+    f.set_text(FieldKey::Abstand1, "40");
     wait_ready(&mut rig);
     let preview = rig.st().extrude_preview.as_ref().unwrap();
     assert_eq!((preview.error(), preview.result_count()), (None, 2));
     let steps = rig.tab().history().undo_len();
     let (id, row) = finish(&mut rig);
     assert_eq!(rig.tab().history().undo_len(), steps + 1);
-    assert_eq!((row.count, row.value, row.start), (3.0, 20.0, 0.0));
+    assert_eq!((row.count, row.value, row.start), (3.0, 40.0, 0.0));
     let at = |x| DVec3::new(x, 15.0, 10.0);
     same(&centers(&mut rig), &[at(20.0), at(40.0), at(60.0)]);
     let name = rig.st().document.feature(id).unwrap().name.clone();
@@ -185,6 +191,8 @@ fn the_window_shows_the_fields_of_the_path() {
     // Der Startpunkt ist ein Anteil des Pfads und hat keine Einheit; mm steht nur am Abstand.
     assert_eq!(all(&seen).matches("| mm").count(), 1, "{}", all(&seen));
     // Ein leerer oder zu großer Startpunkt hält das Übernehmen auf.
+    form(&mut rig).set_text(FieldKey::Abstand1, "20");
+    wait_ready(&mut rig);
     form(&mut rig).set_text(FieldKey::Anteil, "1.5");
     rig.press(Key::Enter);
     let seen = rig.settle();
@@ -201,7 +209,7 @@ fn editing_keeps_direction_and_formulas() {
     let (mut rig, _) = open();
     let f = form(&mut rig);
     f.set_text(FieldKey::Anzahl1, "1+2");
-    f.path_spread = Spread::Extent;
+    f.set_text(FieldKey::Abstand1, "60");
     f.path_way = Way::Symmetric;
     f.reverse_path();
     let (id, made) = finish(&mut rig);
@@ -212,6 +220,7 @@ fn editing_keeps_direction_and_formulas() {
     let f = form(&mut rig);
     assert_eq!((f.path().0.len(), f.path().1), (2, true));
     f.set_text(FieldKey::Anteil, "0.5");
+    f.set_text(FieldKey::Abstand1, "60");
     wait_ready(&mut rig);
     rig.press(Key::Enter);
     let f = rig.st().document.feature(id).unwrap();
@@ -268,8 +277,138 @@ fn cancel_leaves_nothing() {
     rig.st().selection.add(Pick::Body(0));
     run_action(&mut rig, Action::PatternPath);
     click(&mut rig, t.sketch, t.line);
+    form(&mut rig).set_text(FieldKey::Abstand1, "20");
     wait_ready(&mut rig);
     rig.press(Key::Escape);
     assert_clean(&mut rig, &before, steps);
     assert!(rig.st().pattern_grip.is_none());
+}
+
+/// Zahl in einem Feld, wie sie der Schritt bekäme.
+fn made(rig: &mut Rig) -> PathRow {
+    let f = form(rig).clone();
+    let step = f.step(rig.st()).expect("Schritt");
+    let FeatureKind::Pattern(p) = step.kind else {
+        panic!()
+    };
+    let PatternLayout::Path(row) = p.layout else {
+        panic!()
+    };
+    row
+}
+
+#[test]
+fn a_click_takes_the_whole_sketch_path_but_only_smooth_body_edges() {
+    let (mut rig, t) = open();
+    let mut s = Sketch::new(Frame::WORLD, "Skizze 2", Tolerance::default());
+    let p = [(0.0, -50.0), (40.0, -50.0), (40.0, -90.0), (80.0, -90.0)];
+    let p = p.map(|(x, y)| s.add_point(x, y).unwrap());
+    let lines = [0, 1, 2].map(|i| s.add_line(p[i], p[i + 1]).unwrap());
+    let kind = FeatureKind::Sketch(SketchFeature {
+        sketch: s,
+        plane: SketchPlane::Standard(StandardPlane::XY),
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    });
+    let id = rig.st().add_feature(None, kind).unwrap();
+    rig.settle();
+    click(&mut rig, id, lines[1]);
+    assert_eq!(form(&mut rig).path().0.len(), 3, "über beide Ecken");
+    click(&mut rig, id, lines[2]);
+    assert_eq!(
+        form(&mut rig).path().0.len(),
+        2,
+        "ein Klick nimmt eine heraus"
+    );
+    click(&mut rig, t.sketch, t.apart);
+    assert_eq!(form(&mut rig).path().0.len(), 1);
+    let edge = rig.st().bodies[0].solid.edges.iter().next().unwrap().0;
+    let edge = PlaneClick::View(Pick::Edge(EdgeRef { body: 0, edge }));
+    rig.st().plane_pick.as_mut().unwrap().clicked = Some(edge);
+    rig.settle();
+    assert_eq!(form(&mut rig).path().0.len(), 1, "Würfelkante bis zur Ecke");
+}
+
+#[test]
+fn switching_the_spread_keeps_the_copies_in_place() {
+    let (mut rig, t) = open();
+    click(&mut rig, t.sketch, t.apart);
+    form(&mut rig).set_text(FieldKey::Abstand1, "80");
+    let change = |rig: &mut Rig, spread| {
+        let mut f = form(rig).clone();
+        f.set_path_spread(rig.st(), spread);
+        *form(rig) = f;
+        rig.settle();
+        made(rig).value
+    };
+    // In Fusion gemessen: 80 ↔ 40 bei 3 Stück.
+    assert_eq!(change(&mut rig, Spread::Spacing), 40.0);
+    assert_eq!(change(&mut rig, Spread::Extent), 80.0);
+    // Pfad 200 mm, Startpunkt bei 50.
+    form(&mut rig).set_text(FieldKey::Anteil, "0.25");
+    assert_eq!(change(&mut rig, Spread::Spacing), 65.0);
+    form(&mut rig).path_way = Way::Symmetric;
+    assert_eq!(change(&mut rig, Spread::Extent), 65.0);
+}
+
+#[test]
+fn dragging_behind_the_start_point_turns_the_row_round() {
+    let full = Rect::from_min_size(Pos2::ZERO, SIZE);
+    let held = |p: Pos2, pressed| Pointer {
+        down: true,
+        pressed,
+        pos: Some(p),
+        ..Pointer::default()
+    };
+    let (mut rig, t) = open();
+    click(&mut rig, t.sketch, t.apart);
+    let s = rig.st();
+    let target = glam::Vec3::new(80.0, 15.0, 10.0);
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(target, 900.0, 0.3, 1.2);
+    s.camera_mut().set_viewport(SIZE.x, SIZE.y);
+    form(&mut rig).set_text(FieldKey::Anteil, "0.25");
+    let arrow = |rig: &mut Rig, text: &str| {
+        form(rig).set_text(FieldKey::Abstand1, text);
+        rig.settle();
+        value_point(rig.st(), full, 0).expect("Pfeil")
+    };
+    let (far, from) = (arrow(&mut rig, "130"), arrow(&mut rig, "90"));
+    let mut f = form(&mut rig).clone();
+    let s = rig.st();
+    let row = |f: &PatternForm, s: &AppState| {
+        let FeatureKind::Pattern(p) = f.step(s).expect("Schritt").kind else {
+            panic!()
+        };
+        let PatternLayout::Path(row) = p.layout else {
+            panic!()
+        };
+        row
+    };
+    let before = row(&f, s);
+    grip_input(s, full, Some(from), held(from, true));
+    let mut drag = |f: &mut PatternForm, mm: f32| {
+        let to = from + (far - from) * (mm / 40.0);
+        grip_input(s, full, Some(to), held(to, false));
+        f.take_input(s);
+        f.publish(s);
+        row(f, s)
+    };
+    // Pfad 200 mm, Startpunkt bei 50: 60 zurück ist 20 dahinter, vom anderen Ende bei 170.
+    let back = drag(&mut f, -60.0);
+    assert_eq!((back.flip, back.start), (!before.flip, 0.75));
+    assert!((back.value - 170.0).abs() < 8.0, "{}", back.value);
+    // Im selben Zug wieder zurück.
+    let again = drag(&mut f, -20.0);
+    assert_eq!((again.flip, again.start), (before.flip, 0.25));
+    assert!((again.value - 70.0).abs() < 8.0, "{}", again.value);
+    // Esc stellt alles wieder her.
+    let esc = Pointer {
+        esc: true,
+        ..held(from, false)
+    };
+    let s = rig.st();
+    grip_input(s, full, Some(from), esc);
+    f.take_input(s);
+    assert_eq!(row(&f, s), before);
 }

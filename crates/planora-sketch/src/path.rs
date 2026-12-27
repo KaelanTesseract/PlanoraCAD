@@ -490,6 +490,12 @@ pub struct PathRun {
 }
 
 impl PathRun {
+    /// Strecke, auf die sich die Exemplare verteilen: Der eingegebene Abstand `value` zählt wie in
+    /// Fusion ab dem Anfang des Pfads, nicht ab dem Startpunkt. Nicht positiv, wenn er davor endet.
+    pub fn span(&self, path: &Path, value: f64) -> f64 {
+        value - self.start * path.length()
+    }
+
     /// Bogenlänge ab dem Startpunkt, bei der die Mitte `near` eines mitlaufenden Objekts der
     /// Stelle `p` am nächsten kommt (Zug an einem Griff). Hinter offenen Enden zählt der gerade
     /// Verlauf weiter.

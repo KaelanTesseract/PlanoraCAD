@@ -10,7 +10,7 @@ use planora_app::sketch_state::{Item, Tool, TransformStage};
 use planora_app::state::{AppState, StandardPlane};
 use planora_feature::SketchPlane;
 use planora_math::DVec2;
-use planora_sketch::model::{CurveId, Sketch};
+use planora_sketch::model::{CurveId, CurveKind, Sketch};
 use planora_sketch::pattern::{PatternKind, PatternPlan};
 
 const PICK: f64 = 0.5;
@@ -179,7 +179,11 @@ fn the_start_must_lie_on_the_path() {
     r.click(v(20.0, 0.0));
     r.type_field(FieldKind::PatternStart, "1.5");
     assert!(r.finish().is_err());
+    // Der Abstand zählt ab dem Anfang des Pfads und muss hinter dem Startpunkt liegen.
     r.type_field(FieldKind::PatternStart, "0.5");
+    r.type_field(FieldKind::PatternDistance, "20");
+    assert!(r.finish().is_err());
+    r.type_field(FieldKind::PatternDistance, "60");
     r.finish().unwrap();
     let (_, p) = r.sk().patterns().next().unwrap();
     assert!(matches!(p.kind, PatternKind::Path { .. }));
@@ -234,4 +238,56 @@ fn the_distance_grip_follows_the_path() {
     se.end_pattern_grip();
     let got = r.plan().values[0];
     assert!((got - 25.0).abs() < 1e-6, "{got}");
+}
+
+#[test]
+fn the_grip_stands_at_the_copy_and_stops_at_the_start_point() {
+    let mut r = Rig::new();
+    r.click(v(200.0, 0.0));
+    r.type_field(FieldKind::PatternCount, "2");
+    r.type_field(FieldKind::PatternStart, "0.25");
+    r.type_field(FieldKind::PatternDistance, "80");
+    let (se, sk) = r.s.session_sketch_mut().unwrap();
+    let from = se.pattern_handles(sk).expect("Griffe").arrows[0].unwrap().0;
+    // Der Pfad läuft von (100|0) nach (300|0): 80 − 50 = 30 mm neben dem Kreis.
+    assert!(from.distance(v(30.0, 10.0)) < 1e-6, "{from}");
+    let grip = PatternGrip::Arrow(0);
+    se.begin_pattern_grip(sk, grip, from);
+    se.pattern_grip_to(sk, from - v(90.0, 0.0));
+    se.end_pattern_grip();
+    let got = r.plan().values[0];
+    assert!(got > 50.0 && got < 50.1, "{got}");
+}
+
+#[test]
+fn a_click_takes_the_whole_path_across_corners_up_to_a_branch() {
+    let mut r = Rig::new();
+    let (_, sk) = r.s.session_sketch_mut().unwrap();
+    let CurveKind::Arc { end, .. } = sk.curve(r.arc).unwrap().kind else {
+        panic!()
+    };
+    let up = sk.add_point(60.0, 50.0).unwrap();
+    let left = sk.add_point(30.0, 70.0).unwrap();
+    let riser = sk.add_line(end, up).unwrap();
+    let corner = sk.add_line(up, left).unwrap();
+    r.click(v(60.0, 40.0));
+    let mut got = r.path().0;
+    got.sort();
+    assert_eq!(got, [r.line, r.arc, riser, corner], "über die Ecke");
+    // An einer Verzweigung ist Schluss: Welcher Ast gemeint ist, sagt ein weiterer Klick.
+    let mut r2 = Rig::new();
+    let (_, sk) = r2.s.session_sketch_mut().unwrap();
+    let CurveKind::Arc { end, .. } = sk.curve(r2.arc).unwrap().kind else {
+        panic!()
+    };
+    let up = sk.add_point(60.0, 50.0).unwrap();
+    let ends = [30.0, 90.0].map(|x| sk.add_point(x, 70.0).unwrap());
+    let riser = sk.add_line(end, up).unwrap();
+    for e in ends {
+        sk.add_line(up, e).unwrap();
+    }
+    r2.click(v(20.0, 0.0));
+    let mut got = r2.path().0;
+    got.sort();
+    assert_eq!(got, [r2.line, r2.arc, riser]);
 }

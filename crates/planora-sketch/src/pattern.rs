@@ -271,6 +271,8 @@ pub enum PatternProblem {
     BadPath,
     /// Der Startpunkt liegt nicht auf dem Pfad.
     BadStart,
+    /// Der Abstand zählt ab dem Anfang des Pfads und endet vor dem Startpunkt.
+    BeforeStart,
     /// Eine Kurve ist zugleich Pfad und Vorlage.
     PathIsSource,
     /// Beide Richtungen eines Rechteckmusters sind parallel: Das Gitter hat keine Fläche.
@@ -302,6 +304,7 @@ impl PatternProblem {
             PatternProblem::BadDirection => "sketch-pattern-direction",
             PatternProblem::BadPath => "sketch-pattern-path",
             PatternProblem::BadStart => "sketch-pattern-start",
+            PatternProblem::BeforeStart => "sketch-pattern-before-start",
             PatternProblem::PathIsSource => "sketch-pattern-path-source",
             PatternProblem::ParallelDirections => "sketch-pattern-grid-parallel",
             PatternProblem::InstanceAsSource => "sketch-pattern-instance-source",
@@ -1036,16 +1039,20 @@ impl Sketch {
                 if !(0.0..=1.0).contains(&start) {
                     return Err(PatternProblem::BadStart);
                 }
-                let steps = path_steps(n as u32, value, *extent, *symmetric);
-                if steps.windows(2).any(|w| w[1].1 - w[0].1 <= tol.linear) {
-                    return Err(PatternProblem::ZeroStep);
-                }
                 let path = self.pattern_path(curves, *flip)?;
                 let run = PathRun {
                     start,
                     along: *along,
                     near: self.middle_of(&plan.sources),
                 };
+                let span = run.span(&path, value);
+                if span <= tol.linear {
+                    return Err(PatternProblem::BeforeStart);
+                }
+                let steps = path_steps(n as u32, span, *extent, *symmetric);
+                if steps.windows(2).any(|w| w[1].1 - w[0].1 <= tol.linear) {
+                    return Err(PatternProblem::ZeroStep);
+                }
                 for (k, s) in steps.into_iter().filter(|(k, _)| *k != 0) {
                     out.push(([k, 0], in_plane(&run.motion(&path, s))));
                 }

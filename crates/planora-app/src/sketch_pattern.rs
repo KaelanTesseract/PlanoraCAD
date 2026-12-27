@@ -355,7 +355,7 @@ fn default_path_plan(sk: &Sketch, sources: Vec<CurveId>) -> Option<PatternPlan> 
             extent: false,
             symmetric: false,
             flip: false,
-            along: true,
+            along: false,
         },
         sources,
         counts: [PATTERN_RECT_COUNTS[0], 1],
@@ -722,13 +722,12 @@ impl SketchSession {
                 curves.remove(k);
             }
         } else {
-            let mut chain = planora_feature::sketch_tangent_chain(sk, c);
-            chain.retain(|x| {
-                *x == c
-                    || !(plan.sources.contains(x)
-                        || curves.contains(x)
-                        || instance_of_item(sk, Item::Curve(*x)).is_some())
-            });
+            let free = |x: CurveId| {
+                !(plan.sources.contains(&x)
+                    || curves.contains(&x)
+                    || instance_of_item(sk, Item::Curve(x)).is_some())
+            };
+            let chain = planora_feature::sketch_path_chain(sk, c, free);
             let longer = |new: &[CurveId]| [curves.as_slice(), new].concat();
             let tries = [longer(&chain), longer(&[c]), chain.clone(), vec![c]];
             let fits = |t: &Vec<CurveId>| sk.pattern_path(t, false).is_ok();
@@ -965,7 +964,7 @@ impl SketchSession {
         }
         let plan = self.pattern_now()?;
         if let Some((path, run)) = path_run(sk, &plan) {
-            let s = plan.values[0] * path_reach(&plan);
+            let s = run.span(&path, plan.values[0]) * path_reach(&plan);
             let at = run.motion(&path, s).transform_point3(run.near);
             let out = path.at(run.start * path.length() + s).1;
             let arrow = Some((at.truncate(), out.truncate()));
@@ -1124,12 +1123,14 @@ impl SketchSession {
         let Some(d) = self.pattern.drag.clone() else {
             return;
         };
+        // Mit den getippten Werten der Felder, etwa dem Startpunkt.
+        let on_path = self.pattern_now().and_then(|now| path_run(sk, &now));
         let Some(plan) = self.pattern.plan.as_mut() else {
             return;
         };
         match (d.grip, plan.kind.clone()) {
             (PatternGrip::Arrow(_), PatternKind::Path { .. }) => {
-                let Some((path, run)) = path_run(sk, plan) else {
+                let Some((path, run)) = on_path else {
                     return;
                 };
                 let s = |p: DVec2| run.travel(&path, p.extend(0.0));
@@ -1141,7 +1142,7 @@ impl SketchSession {
                 }
                 self.pattern.grip_turned = moved;
                 // Ein Pfad läuft nie rückwärts.
-                let least = sk.tolerance().linear * 10.0;
+                let least = run.start * path.length() + sk.tolerance().linear * 10.0;
                 plan.values[0] = (d.start + moved / d.divisor).max(least);
             }
             (PatternGrip::Arrow(k), PatternKind::Rect { dirs, .. }) => {

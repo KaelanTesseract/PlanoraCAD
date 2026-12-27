@@ -95,7 +95,10 @@ Unterstützt: Grundkörper, Extrusion, Drehen, Rundung, Fase, Schale, Anordnung,
 1. **Anordnung auf Pfad in der Skizze:** Fusion hat sie nicht. Dennis will sie trotzdem (2026-12-26), siehe §4a.
 2. Optimiert mit verkehrter Auswahlreihenfolge rechnet bei uns richtig statt wie Fusion falsch.
 3. Grenze 900 Exemplare.
-4. Startpunkt ≠ 0: Bis F2 beantwortet ist, gilt der eingegebene Abstand als Abstand.
+4. Startpunkt ≠ 0: wie Fusion (F2, im Fenster gemessen): Der Abstand zählt ab dem Anfang des Pfads, verteilt wird `d − s0`. `d ≤ s0` wird abgelehnt. Gilt auch in der Skizze.
+5. Knopf „Umkehren“ bleibt als Zusatz; Fusion hat ihn nicht (F4). Der Zug am Pfeil hinter den Startpunkt kehrt um wie in Fusion. Bei Startpunkt 0 bleibt der Pfeil am Anfang stehen (in Fusion nicht gemessen).
+6. „Größe“ ↔ „Abstand“ rechnet die Strecke ab dem Startpunkt um, die Kopien bleiben liegen. Fusion lässt bei Startpunkt ≠ 0 anscheinend den Startpunkt weg (Feld 14,858) und zeigt danach keine Vorschau.
+7. Verzweigte Skizzenpfade: An einer Verzweigung geht es nur glatt weiter, sonst ist Schluss (in Fusion nicht gemessen).
 
 ## 7. Prüfung
 

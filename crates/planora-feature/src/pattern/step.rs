@@ -113,7 +113,8 @@ pub struct PathRow {
     /// Wird gerundet, mindestens 1.
     pub count: f64,
     pub spread: Spread,
-    /// Abstand oder Ausdehnung in mm, nicht negativ.
+    /// Abstand oder Ausdehnung in mm; zählt wie in Fusion ab dem Anfang des Pfads und endet
+    /// deshalb hinter dem Startpunkt.
     pub value: f64,
     /// Startpunkt als Anteil der Pfadlänge, 0…1, ab dem Anfang in Laufrichtung.
     pub start: f64,
@@ -180,7 +181,7 @@ impl PatternLayout {
                 if p.edges.is_empty() {
                     return Err(invalid(tr!("pattern-error-no-path")));
                 }
-                if p.value < 0.0 {
+                if p.value < 0.0 || p.value == 0.0 && instance_count(p.count) > 1 {
                     return Err(invalid(tr!("pattern-error-negative")));
                 }
                 if !(0.0..=1.0).contains(&p.start) {
@@ -234,7 +235,7 @@ impl PatternLayout {
                 let n = instance_count(*count);
                 (circle_steps(n, angle, way)?, vec![(0, 0.0)])
             }
-            PatternLayout::Path(p) => (p.steps(), vec![(0, 0.0)]),
+            PatternLayout::Path(p) => (p.steps(p.value), vec![(0, 0.0)]),
         };
         Ok(second
             .iter()
@@ -280,8 +281,13 @@ impl PatternLayout {
                     along: p.along,
                     near: if p.along { middle() } else { DVec3::ZERO },
                 };
-                numbered
-                    .map(|(at, [s, _])| (at, run.motion(&path, s)))
+                let span = run.span(&path, p.value);
+                if span <= tol.linear && instance_count(p.count) > 1 {
+                    return Err(invalid(tr!("pattern-error-before-start")));
+                }
+                p.steps(span)
+                    .into_iter()
+                    .map(|(k, s)| ([k, 0], run.motion(&path, s)))
                     .collect()
             }
         })
@@ -301,10 +307,11 @@ impl PatternLayout {
 }
 
 impl PathRow {
-    fn steps(&self) -> Vec<(i32, f64)> {
+    /// Nummern und Wege ab dem Startpunkt, verteilt auf die Strecke `span`.
+    pub fn steps(&self, span: f64) -> Vec<(i32, f64)> {
         path_steps(
             instance_count(self.count),
-            self.value,
+            span,
             self.spread == Spread::Extent,
             self.way == Way::Symmetric,
         )

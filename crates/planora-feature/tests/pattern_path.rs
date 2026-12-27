@@ -175,8 +175,8 @@ fn start_point_direction_and_both_ways() {
         ..row(&t, 2.0, 15.0)
     };
     let id = add(&mut d, step(&[a], line_only));
-    // Der eingegebene Abstand zählt auch bei Startpunkt 0,5.
-    edit(&mut d, id, |_, r| r.start = 0.5);
+    // Der Abstand zählt ab dem Anfang des Pfads (in Fusion gemessen), der Startpunkt liegt bei 20.
+    edit(&mut d, id, |_, r| (r.start, r.value) = (0.5, 35.0));
     same(&middles(&d, id), &[v(15.0, 0.0, 2.0)]);
     edit(&mut d, id, |_, r| r.flip = true);
     same(&middles(&d, id), &[v(-15.0, 0.0, 2.0)]);
@@ -191,18 +191,70 @@ fn start_point_direction_and_both_ways() {
     same(&middles(&d, id)[2..], &[v(10.0, 0.0, 2.0)]);
 }
 
+/// Gemessen im Fenster von Fusion 2707.1.38: Linie 40, Viertelbogen r = 20, Linie 40, nach einer
+/// Ecke Linie 40; Startpunkt 0,2 (30,283 mm), „Identisch“.
+#[test]
+fn the_distance_counts_from_the_beginning_of_the_path() {
+    let mut d = Document::new();
+    let mut s = Sketch::new(Frame::WORLD, "Skizze1", Tolerance::default());
+    let at = [
+        (0.0, 0.0),
+        (40.0, 0.0),
+        (60.0, 20.0),
+        (60.0, 60.0),
+        (100.0, 60.0),
+    ];
+    let p = at.map(|(x, y)| s.add_point(x, y).unwrap());
+    let c = s.add_point(40.0, 20.0).unwrap();
+    let curves = [
+        s.add_line(p[0], p[1]).unwrap(),
+        s.add_arc(c, p[1], p[2]).unwrap(),
+        s.add_line(p[2], p[3]).unwrap(),
+        s.add_line(p[3], p[4]).unwrap(),
+    ];
+    let sketch = d.add_feature("Skizze1", on_xy(s)).unwrap();
+    let a = block(&mut d, DVec3::ZERO);
+    let r = PathRow {
+        edges: curves
+            .map(|curve| AxisEdgeRef::Sketch { sketch, curve })
+            .to_vec(),
+        flip: false,
+        count: 3.0,
+        spread: Spread::Extent,
+        value: 60.0,
+        start: 0.2,
+        way: Way::One,
+        along: false,
+    };
+    let id = add(&mut d, step(&[a], r));
+    let near = |got: Vec<DVec3>, want: [(f64, f64); 2]| {
+        assert_eq!(got.len(), 2);
+        for (g, (x, y)) in got.iter().zip(want) {
+            assert!(g.distance(v(x, y, 0.0)) < 2e-3, "{g:?} statt {x}|{y}");
+        }
+    };
+    near(middles(&d, id), [(14.802, 0.657), (26.546, 9.194)]);
+    edit(&mut d, id, |_, r| {
+        (r.spread, r.value) = (Spread::Spacing, 40.0)
+    });
+    near(middles(&d, id), [(9.717, 0.0), (19.056, 2.314)]);
+}
+
 #[test]
 fn wrong_input_is_refused() {
     let mut d = Document::new();
     let t = track(&mut d);
     let a = block(&mut d, DVec3::ZERO);
-    let bad: [fn(&mut PathRow); 6] = [
+    let bad: [fn(&mut PathRow); 8] = [
         |r| r.value = -1.0,
         |r| r.start = 1.2,
         |r| r.start = -0.1,
         |r| r.edges.clear(),
         |r| r.count = 901.0,
         |r| r.value = f64::NAN,
+        // Bis zum Startpunkt oder davor bleibt kein Abstand übrig.
+        |r| r.value = 0.0,
+        |r| (r.start, r.value) = (0.5, 10.0),
     ];
     for f in bad {
         let mut r = row(&t, 3.0, 20.0);
@@ -340,7 +392,12 @@ fn formulas_drive_the_path() {
     let texts = [(Anzahl1, "n"), (Abstand1, "a"), (Anteil, "n/30")];
     let texts = texts.map(|(k, t)| (k, t.to_string())).into();
     let id = d.add_feature_with_formulas("P", kind, texts).unwrap();
-    same(&middles(&d, id), &[v(10.0, 0.0, 2.0), v(20.0, 0.0, 2.0)]);
+    // Startpunkt 3/30 der Länge 40 + 10π; ab dort bleibt der Rest von 10.
+    let step = 10.0 - (40.0 + 10.0 * std::f64::consts::PI) * 0.1;
+    same(
+        &middles(&d, id),
+        &[v(step, 0.0, 2.0), v(2.0 * step, 0.0, 2.0)],
+    );
 }
 
 /// Ein späterer Bezug auf Exemplar 2 bleibt dort (3 → 2 → 3), und der Schritt hängt an der Skizze.

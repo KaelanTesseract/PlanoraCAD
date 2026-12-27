@@ -101,8 +101,9 @@ fn a_longer_path_moves_the_instances() {
     s.add_constraint(ConstraintKind::Fixed(b, 0.0, 80.0))
         .unwrap();
     s.solve();
+    // Der Startpunkt wandert mit der Länge auf 20, der Abstand 40 zählt weiter ab dem Anfang.
     let m = middles(&s, id);
-    assert!(near(m[0], 0.0, 45.0) && near(m[1], 0.0, 85.0), "{m:?}");
+    assert!(near(m[0], 0.0, 25.0) && near(m[1], 0.0, 45.0), "{m:?}");
 }
 
 #[test]
@@ -134,7 +135,7 @@ fn symmetric_counts_like_the_model() {
     if let PatternKind::Path { symmetric, .. } = &mut kind {
         *symmetric = true;
     }
-    let mut p = plan(kind, src, 4, 5.0);
+    let mut p = plan(kind, src, 4, 40.0);
     p.values[1] = 0.3;
     let id = s.add_pattern(&p).unwrap();
     let at: Vec<i32> = s
@@ -169,6 +170,7 @@ fn bad_paths_are_refused() {
         (-5.0, 0.0, PatternProblem::ZeroStep),
         (5.0, 1.5, PatternProblem::BadStart),
         (5.0, f64::NAN, PatternProblem::BadStart),
+        (20.0, 0.5, PatternProblem::BeforeStart),
     ] {
         let p = PatternPlan {
             values: [value, start],
@@ -229,10 +231,12 @@ fn data_round_trip_and_values() {
     let values = s.pattern(id).unwrap().values.clone();
     assert_eq!(values.len(), 3);
     s.set_constraint_value(values[0], 5.0).unwrap();
+    assert!(s.set_constraint_value(values[2], 0.5).is_err());
+    s.set_constraint_value(values[1], 60.0).unwrap();
     s.set_constraint_value(values[2], 0.5).unwrap();
     assert!(s.set_constraint_value(values[2], 1.2).is_err());
     let plan = s.pattern_plan(id).unwrap();
-    assert_eq!((plan.counts[0], plan.values), (5, [10.0, 0.5]));
+    assert_eq!((plan.counts[0], plan.values), (5, [60.0, 0.5]));
     assert_eq!(s.pattern(id).unwrap().instances.len(), 4);
 
     let mut bad = s.to_data();

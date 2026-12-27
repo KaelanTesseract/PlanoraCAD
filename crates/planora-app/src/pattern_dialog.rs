@@ -35,7 +35,7 @@ use planora_feature::{
     ParamUnit,
 };
 use planora_i18n::tr;
-use planora_sketch::path::{PathRun, path_steps};
+use planora_sketch::path::PathRun;
 use std::mem::Discriminant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,7 +81,8 @@ impl Numbers {
             count: num(FieldKey::Anzahl1, COUNT),
             angle: num(FieldKey::Winkel, FULL_TURN),
             path_count: num(FieldKey::Anzahl1, COUNT),
-            distance: num(FieldKey::Abstand1, DISTANCE),
+            // Wie in Fusion: Erst mit einem Abstand entstehen Kopien.
+            distance: num(FieldKey::Abstand1, 0.0),
             start: num(FieldKey::Anteil, 0.0),
         }
     }
@@ -97,7 +98,7 @@ pub struct PatternForm {
     axis: Option<LineRef>,
     path: PathPicks,
     /// Verteilung und Richtung auf dem Pfad.
-    pub path_spread: Spread,
+    path_spread: Spread,
     pub path_way: Way,
     /// „Pfadrichtung“ statt „Identisch“.
     pub along: bool,
@@ -105,7 +106,7 @@ pub struct PatternForm {
     pub ways: [Way; 2],
     pub circle: CircleSpread,
     numbers: Numbers,
-    /// „Unterdrückung“: Kästchen zeigen und die abgewählten Exemplare weglassen.
+    /// „Unterdrückung“: Kästchen zeigen. Ohne Haken bleiben abgewählte Exemplare weg (wie Fusion).
     pub suppress: bool,
     suppressed: Vec<[i32; 2]>,
     names: CopyNames,
@@ -114,8 +115,8 @@ pub struct PatternForm {
     active: PatternSlot,
     editing: Option<Editing>,
     error: Option<Msg>,
-    /// Die Zahlen vor dem laufenden Zug.
-    grip_backup: Option<Numbers>,
+    /// Zahlen, Pfad und abgewählte Exemplare vor dem laufenden Zug.
+    grip_backup: Option<(Numbers, PathPicks, Vec<[i32; 2]>)>,
     unit: FieldUnit,
 }
 
@@ -127,14 +128,14 @@ impl PatternForm {
             axes: Vec::new(),
             axis: None,
             path: PathPicks::default(),
-            path_spread: Spread::default(),
+            path_spread: Spread::Extent,
             path_way: Way::default(),
-            along: true,
+            along: false,
             spread: Spread::default(),
             ways: [Way::default(); 2],
             circle: CircleSpread::default(),
             numbers: Numbers::new(&state.document.param_scope()),
-            suppress: true,
+            suppress: false,
             suppressed: Vec::new(),
             names: CopyNames::new(),
             named: None,
@@ -259,6 +260,51 @@ impl PatternForm {
 
     pub fn reverse_path(&mut self) {
         self.path.reverse();
+    }
+
+    pub fn path_spread(&self) -> Spread {
+        self.path_spread
+    }
+
+    /// Stellt die Verteilung auf dem Pfad um und rechnet den Abstand mit: Die Kopien bleiben, wo
+    /// sie sind.
+    pub fn set_path_spread(&mut self, state: &AppState, spread: Spread) {
+        let old = std::mem::replace(&mut self.path_spread, spread);
+        let Ok((PatternLayout::Path(p), _)) = self.layout(state) else {
+            return;
+        };
+        let length = self.path.resolve(state).map(|path| path.length());
+        if old == spread || p.value == 0.0 || length.is_none() && p.start != 0.0 {
+            return;
+        }
+        // Strecke, die mit „Ausdehnung“ einen Schritt von 1 mm ergibt.
+        let unit = PathRow {
+            spread: Spread::Extent,
+            ..p.clone()
+        }
+        .steps(1.0);
+        let [Some((_, a)), Some((_, b))] = [unit.first(), unit.get(1)] else {
+            return;
+        };
+        let before = p.start * length.unwrap_or(0.0);
+        let span = p.value - before;
+        let span = if spread == Spread::Extent {
+            span / (b - a)
+        } else {
+            span * (b - a)
+        };
+        let scope = state.document.param_scope();
+        self.numbers.distance.set_value(before + span, &scope);
+    }
+
+    /// Vergisst abgewählte Exemplare, die es mit der jetzigen Anzahl nicht mehr gibt.
+    fn forget_missing(&mut self, state: &AppState) {
+        if !self.suppressed.is_empty()
+            && let Ok((layout, _)) = self.layout(state)
+            && let Ok(numbers) = layout.numbers()
+        {
+            self.suppressed.retain(|id| numbers.contains(id));
+        }
     }
 
     /// Die Achsen des gewählten Typs.
@@ -432,9 +478,15 @@ impl PatternForm {
         let (base, size) = self.objects.anchor(state)?;
         let near = self.objects.middle(state)?;
         let (solids, tol) = (solids(state), &state.kernel.tolerance);
-        let motions = layout
-            .motions(&state.document, &solids, tol, || near)
-            .ok()?;
+        let motions = match (
+            layout.motions(&state.document, &solids, tol, || near),
+            &layout,
+        ) {
+            (Ok(all), _) => all,
+            // Ohne Abstand gibt es noch keine Kopien, aber schon den Pfeil dafür.
+            (Err(_), PatternLayout::Path(p)) if (0.0..=1.0).contains(&p.start) => Vec::new(),
+            (Err(_), _) => return None,
+        };
         let place = |id: [i32; 2]| {
             let found = motions.iter().find(|(at, _)| *at == id);
             found.map(|(_, m)| m.transform_point3(base))
@@ -511,13 +563,16 @@ impl PatternForm {
                     near,
                 };
                 let count = instance_count(p.count);
+                // Der Zug zählt immer in der Richtung, die der Pfeil beim Greifen hatte.
+                let held = |i| state.pattern_grip.as_ref().and_then(|g| g.held_dir(i));
                 spec.values[0] = (count > 1).then(|| {
-                    let dir = path.at(start + p.value).1;
-                    let at = run.motion(&path, p.value).transform_point3(base);
                     let value = p.value;
+                    let dir = path.at(value).1;
+                    let at = run.motion(&path, run.span(&path, value));
+                    let at = at.transform_point3(base);
                     ValueGrip {
                         shape: GripShape::Distance { at, dir, value },
-                        dir,
+                        dir: held(0).unwrap_or(dir),
                     }
                 });
                 // Startpunkt: Pfeil auf dem Pfad selbst, in mm ab seinem Anfang.
@@ -528,17 +583,12 @@ impl PatternForm {
                         dir,
                         value: start,
                     },
-                    dir,
+                    dir: held(1).unwrap_or(dir),
                 });
-                let steps = path_steps(
-                    count,
-                    p.value,
-                    p.spread == Spread::Extent,
-                    p.way == Way::Symmetric,
-                );
+                let steps = p.steps(run.span(&path, p.value));
                 let far = steps.iter().map(|(_, s)| *s).fold(0.0, f64::max);
-                spec.counts[0] = Some(CountGrip {
-                    at: last(0)?,
+                spec.counts[0] = last(0).map(|at| CountGrip {
+                    at,
                     dir: path.at(start + far).1,
                     count,
                 });
@@ -564,19 +614,37 @@ impl PatternForm {
         let (cancelled, moved, dragging) = (g.take_cancel(), g.take_move(), g.dragging());
         if cancelled {
             if let Some(old) = self.grip_backup.take() {
-                self.numbers = old;
+                (self.numbers, self.path, self.suppressed) = old;
             }
         } else if let Some(m) = moved {
-            let old = self.numbers.clone();
+            let now = (
+                self.numbers.clone(),
+                self.path.clone(),
+                self.suppressed.clone(),
+            );
             let scope = state.document.param_scope();
             let length = self.path.resolve(state).map(|p| p.length());
             let n = &mut self.numbers;
             let round = self.kind == PatternType::Circle;
             let on_path = self.kind == PatternType::Path;
             match m {
-                // Ein Pfad läuft nie rückwärts.
                 PatternGripMove::Value(0, v) if on_path => {
-                    n.distance.set_value(v.max(LENGTH_STEP), &scope);
+                    // Gerechnet wird ab dem Stand beim Greifen, denn der Zug kann hin und her gehen.
+                    let (was, path, _) = self.grip_backup.as_ref().unwrap_or(&now);
+                    n.start.clone_from(&was.start);
+                    self.path.clone_from(path);
+                    let (share, length) = (was.start.value, length.unwrap_or(0.0));
+                    let start = share * length;
+                    if share > 0.0 && v < start {
+                        // Hinter den Startpunkt gezogen läuft die Reihe andersherum, und alles
+                        // zählt vom anderen Ende (in Fusion gemessen).
+                        self.path.reverse();
+                        n.start.set_value(1.0 - share, &scope);
+                        n.distance.set_value(length - v, &scope);
+                    } else {
+                        // Am Anfang des Pfads ist kein Platz dahinter.
+                        n.distance.set_value(v.max(start + LENGTH_STEP), &scope);
+                    }
                 }
                 PatternGripMove::Value(_, v) if on_path => {
                     if let Some(length) = length {
@@ -593,7 +661,7 @@ impl PatternForm {
                 PatternGripMove::Toggle(id) => self.toggle_instance(id),
             }
             if !matches!(m, PatternGripMove::Toggle(_)) {
-                self.grip_backup.get_or_insert(old);
+                self.grip_backup.get_or_insert(now);
             }
             self.error = None;
         }
@@ -747,11 +815,9 @@ impl FaceWindow for PatternForm {
             return Err(crate::msg!("pattern-error-no-axis"));
         }
         let (layout, formulas) = self.layout(state)?;
-        // Abgewählte Exemplare außerhalb der jetzigen Anzahl sind mit dem Übernehmen vergessen.
+        // Ein Exemplar außerhalb der jetzigen Anzahl gibt es nicht mehr.
         let mut suppressed = self.suppressed.clone();
-        if !self.suppress {
-            suppressed.clear();
-        } else if let Ok(numbers) = layout.numbers() {
+        if let Ok(numbers) = layout.numbers() {
             suppressed.retain(|id| numbers.contains(id));
         }
         Ok(FaceStep {
@@ -782,6 +848,7 @@ impl FaceWindow for PatternForm {
         }
         self.aim_path(state);
         self.take_grip(state);
+        self.forget_missing(state);
         let scope = state.document.param_scope();
         let n = &mut self.numbers;
         let ([c1, c2], [v1, v2]) = (&mut n.counts, &mut n.values);
@@ -882,7 +949,11 @@ impl FaceWindow for PatternForm {
             }
             PatternType::Path => {
                 let spreads = [Spread::Spacing, Spread::Extent].map(|s| (s, spread_name(s)));
-                combo(ui, "pattern-path-spread", &mut self.path_spread, &spreads);
+                let mut spread = self.path_spread;
+                if combo(ui, "pattern-path-spread", &mut spread, &spreads) {
+                    self.set_path_spread(state, spread);
+                }
+                let n = &mut self.numbers;
                 ui.end_row();
                 let label = count_label(None);
                 labelled_number_row(ui, &label, &mut n.path_count, &scope, errors, field_enter)
