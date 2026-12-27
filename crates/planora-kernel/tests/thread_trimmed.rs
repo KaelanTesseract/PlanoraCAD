@@ -1833,7 +1833,8 @@ fn a_rounded_groove_names_what_it_needs() {
     assert!(!reason(got).is_empty());
 }
 
-/// Dasselbe an einer Nut in Bolzen und Loch. Scharfe und gefaste Kanten gehen bei jedem Maß.
+/// Dasselbe an einer Nut in Bolzen und Loch. Scharfe Kanten gehen bei jedem Maß, die hier
+/// geprüfte Fase 0,3 auch (sie fällt beim Aufmaß weg). Fase 0,6 an R 5,4 endet dagegen mit einem Fehler.
 #[test]
 fn grooves_with_rounded_edges_need_a_wall_near_the_size() {
     let mut wrong = Vec::new();

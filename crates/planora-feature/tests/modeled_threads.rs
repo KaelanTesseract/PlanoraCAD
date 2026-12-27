@@ -12,6 +12,7 @@ use planora_kernel::{BoolOp, Curve, Face, Id, Solid, Surface};
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_sketch::model::{PointId, Sketch};
 use std::f64::consts::PI;
+use std::time::Instant;
 
 fn v(x: f64, y: f64, z: f64) -> DVec3 {
     DVec3::new(x, y, z)
@@ -1447,4 +1448,91 @@ fn nominal_walls_of_the_library_are_near_the_size() {
     }
     assert!(count > 800);
     assert!(far.is_empty(), "{far:#?}");
+}
+
+// --- Messtests ---
+
+/// Netz aller sichtbaren Körper mit der Sehne der Ansicht.
+fn mesh_all(d: &Document) {
+    let options = planora_mesh::TessellationOptions {
+        chord_tolerance: 0.05,
+    };
+    for b in d.visible_bodies() {
+        let mesh = planora_mesh::tessellate(b.solid, &options).unwrap();
+        assert!(planora_mesh::is_watertight(&mesh, 1e-6));
+    }
+}
+
+/// Rechnet dreimal, druckt Schritt und Netz und liefert die längste Dauer beider zusammen, in Sekunden.
+fn slowest(
+    what: &str,
+    run: impl Fn(&mut Document) -> FeatureId,
+    build: impl Fn() -> Document,
+) -> f64 {
+    let mut worst = 0.0_f64;
+    for _ in 0..3 {
+        let mut d = build();
+        let start = Instant::now();
+        let id = run(&mut d);
+        let step = start.elapsed().as_secs_f64();
+        mesh_all(&d);
+        let took = start.elapsed().as_secs_f64();
+        println!("{what}: Schritt {step:.3} s, samt Netz {took:.3} s");
+        assert_valid(&d, id);
+        assert_eq!(d.feature(id).unwrap().warning(), None);
+        worst = worst.max(took);
+    }
+    worst
+}
+
+/// „Gewinde“ M10x1,5 mit 20 Gängen samt Netz.
+#[test]
+#[ignore = "Messtest, nur im Release sinnvoll"]
+fn twenty_modeled_turns_with_mesh_are_fast() {
+    let bolted = || {
+        let mut d = Document::new();
+        bolt(&mut d, 10.0, 30.0);
+        d
+    };
+    let run = |d: &mut Document| {
+        let body = d.visible_bodies()[0].body;
+        let t = kind(m10_on(d, body, false));
+        d.add_feature("Gewinde", t).unwrap()
+    };
+    let worst = slowest("Gewinde mit 20 Gängen", run, bolted);
+    assert!(worst < 3.0, "{worst:.3} s, erlaubt 3 s");
+}
+
+/// Grenze für 16 Bohrungen: das Doppelte der ersten Messung (27.12.2026, Release, Windows, ohne
+/// andere Läufe: 14,1 bis 14,9 s).
+const SIXTEEN_HOLES_SECONDS: f64 = 30.0;
+
+/// Platte mit 16 modellierten Gewindebohrungen M6, 10 tief, samt Netz.
+#[test]
+#[ignore = "Messtest, nur im Release sinnvoll"]
+fn sixteen_modeled_holes_are_fast() {
+    let plate = || {
+        let mut d = Document::new();
+        block(&mut d, v(-40.0, -40.0, 0.0), v(80.0, 80.0, 15.0));
+        d
+    };
+    let run = |d: &mut Document| {
+        let body = d.visible_bodies()[0].body;
+        let at = |i: u32| -30.0 + 20.0 * f64::from(i);
+        let points: Vec<(f64, f64)> = (0..16).map(|i| (at(i % 4), at(i / 4))).collect();
+        let tap = HoleTap::Tapped {
+            thread: library(ThreadStandard::IsoMetric, "M6x1", true),
+            range: Some(ThreadRange {
+                length: 10.0,
+                offset: 0.0,
+            }),
+            modeled: true,
+        };
+        hole(d, body, 15.0, &points, tap, |_| {})
+    };
+    let worst = slowest("16 Gewindebohrungen M6", run, plate);
+    assert!(
+        worst < SIXTEEN_HOLES_SECONDS,
+        "{worst:.3} s, erlaubt {SIXTEEN_HOLES_SECONDS} s"
+    );
 }

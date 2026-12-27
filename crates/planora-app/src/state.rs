@@ -5814,9 +5814,11 @@ fn face_edges(solid: &Solid, face: Id<Face>) -> Option<Vec<Id<Edge>>> {
     Some(out)
 }
 
-/// Alle Kanten des Körpers ohne Nähte und Kanten der Länge 0.
+/// Alle Kanten des Körpers ohne Nähte (auch die zwischen Abschnitten eines modellierten Gewindes) und
+/// Kanten der Länge 0.
 fn body_edges(solid: &Solid) -> Vec<Id<Edge>> {
-    let skipped = skipped_edges(solid);
+    let mut skipped = skipped_edges(solid);
+    skipped.extend(planora_kernel::thread_form::thread_seams(solid));
     solid
         .edges
         .iter()

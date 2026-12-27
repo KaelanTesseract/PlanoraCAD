@@ -6,6 +6,7 @@ use crate::basis::Basis;
 use crate::error::DrawError;
 use crate::limits::{MAX_RAW_STROKES, SMOOTH_ANGLE, geom_tol};
 use planora_i18n::tr;
+use planora_kernel::thread_form::thread_seams;
 use planora_kernel::{Curve, Edge, Face, Id, Solid, Surface};
 use planora_math::{DVec2, DVec3};
 
@@ -231,8 +232,9 @@ fn is_smooth(solid: &Solid, edge: &Edge, fa: usize, fb: usize) -> bool {
     true
 }
 
-/// Je Kante der Körper ein Strich, außer Nähten (beide Seiten derselben Fläche) und glatten
-/// Kanten. Striche, die in der Ansicht zu einem Punkt entarten, bleiben erhalten.
+/// Je Kante der Körper ein Strich, außer Nähten (beide Seiten derselben Fläche oder zwei Abschnitte
+/// einer Gewindefläche, [`thread_seams`]) und glatten Kanten. Striche, die in der Ansicht zu einem
+/// Punkt entarten, bleiben erhalten.
 pub fn edge_strokes(
     bodies: &[DrawBody],
     _basis: &Basis,
@@ -242,6 +244,7 @@ pub fn edge_strokes(
     for (bi, body) in bodies.iter().enumerate() {
         let solid = body.solid;
         let uses = edge_faces(solid);
+        let seams = thread_seams(solid);
         for (eid, e) in solid.edges.iter() {
             let ei = eid.index();
             if !(e.t0.is_finite() && e.t1.is_finite()) {
@@ -255,8 +258,8 @@ pub fn edge_strokes(
             if faces.len() < 2 {
                 return Err(DrawError::InvalidBody(tr!("drawing-err-edge-faces")));
             }
-            // Naht: alle Halbkanten in derselben Fläche.
-            if faces.iter().all(|&f| f == faces[0]) {
+            // Naht: alle Halbkanten in derselben Fläche, oder zwischen Abschnitten eines Gewindes.
+            if faces.iter().all(|&f| f == faces[0]) || seams.contains(&eid) {
                 continue;
             }
             if faces.len() == 2 && is_smooth(solid, e, faces[0], faces[1]) {

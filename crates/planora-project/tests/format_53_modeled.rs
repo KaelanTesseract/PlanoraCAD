@@ -129,12 +129,15 @@ fn model(s: &mut Snapshot, on: bool) {
     }
 }
 
+/// Steht „Modelliert“ am letzten Gewinde des Stands?
 fn modeled_flag(s: &Snapshot) -> bool {
-    match &s.features.last().unwrap().kind {
-        FeatureKind::Thread(t) => t.modeled,
-        FeatureKind::Hole(h) => matches!(h.tap, HoleTap::Tapped { modeled: true, .. }),
-        _ => panic!("kein Gewinde"),
-    }
+    let flag = |kind: &FeatureKind| match kind {
+        FeatureKind::Thread(t) => Some(t.modeled),
+        FeatureKind::Hole(h) => Some(matches!(h.tap, HoleTap::Tapped { modeled: true, .. })),
+        _ => None,
+    };
+    let mut kinds = s.features.iter().rev().map(|f| &f.kind);
+    kinds.find_map(flag).expect("kein Gewinde")
 }
 
 /// Beide Schritte, kosmetisch und modelliert.
@@ -206,28 +209,45 @@ fn only_a_modeled_thread_needs_it() {
     }
 }
 
+/// Schreibt `s`, prüft Format 53 und das Häkchen nach dem Laden, und liefert das Geladene.
+#[track_caller]
+fn reloaded(s: &Snapshot) -> Snapshot {
+    assert_eq!(format_of(s), 53);
+    let back = decode_version(&encode_version(s).unwrap(), "x.json").unwrap();
+    assert!(modeled_flag(&back), "„Modelliert“ ging verloren");
+    assert_eq!(back.features.len(), s.features.len());
+    for (x, y) in s.features.iter().zip(&back.features) {
+        assert_eq!((&x.name, &x.kind), (&y.name, &y.kind));
+        assert_eq!(x.suppressed, y.suppressed);
+    }
+    back
+}
+
 /// Die Nummer hängt am Schritt, nicht an seinem Zustand: unterdrückt oder hinter der Verlaufsmarke
-/// bleibt er in der Datei.
+/// bleibt er in der Datei, samt „Modelliert“.
 #[test]
 fn a_suppressed_or_rolled_back_thread_still_needs_it() {
     let (d, g) = bolt(None);
     let mut s = d.snapshot();
     model(&mut s, true);
     let mut d = Document::from_snapshot(s, 0.01).unwrap();
-    assert_eq!(format_of(&d.snapshot()), 53);
+    reloaded(&d.snapshot());
     d.set_suppressed(g, true).unwrap();
-    assert_eq!(format_of(&d.snapshot()), 53);
+    let back = reloaded(&d.snapshot());
+    assert!(back.features.iter().any(|f| f.suppressed));
     d.set_suppressed(g, false).unwrap();
     d.set_marker(1).unwrap();
-    assert_eq!(format_of(&d.snapshot()), 53);
+    let back = reloaded(&d.snapshot());
+    assert_eq!(back.marker, d.snapshot().marker);
     d.set_marker(2).unwrap();
     d.delete(g).unwrap();
     assert_eq!(format_of(&d.snapshot()), 1);
 }
 
-/// Mit einer Anordnung (52) oder einer Verjüngung (51) im selben Dokument gilt die höhere Nummer 53.
+/// Mit einem „Spiegeln“ (52) im selben Dokument gilt die höhere Nummer 53, und beide Schritte kommen
+/// zurück.
 #[test]
-fn it_wins_over_patterns_and_older_numbers() {
+fn it_wins_over_a_mirror() {
     let (d, g) = bolt(None);
     let mut s = d.snapshot();
     model(&mut s, true);
@@ -245,9 +265,9 @@ fn it_wins_over_patterns_and_older_numbers() {
     d.add_feature("Spiegeln 1", step).unwrap();
     let s = d.snapshot();
     assert!(needs_format_53(&s));
-    assert_eq!(format_of(&s), 53);
-    let back = decode_version(&encode_version(&s).unwrap(), "x.json").unwrap();
-    assert_eq!(back.features.len(), s.features.len());
+    let back = reloaded(&s);
+    let mirrored = |f: &SnapshotFeature| matches!(f.kind, FeatureKind::Mirror(_));
+    assert!(back.features.iter().any(mirrored));
 }
 
 /// Eine Datei mit Gewinde unter 53 kann „modelliert“ nicht tragen: Ladefehler mit Grund.
