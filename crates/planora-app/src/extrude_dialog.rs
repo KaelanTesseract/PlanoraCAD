@@ -48,7 +48,7 @@ pub(crate) fn unit_of(key: FieldKey) -> ParamUnit {
         | FieldKey::Winkel2
         | FieldKey::SenkWinkel
         | FieldKey::SpitzenWinkel => ParamUnit::Angle,
-        FieldKey::Anzahl1 | FieldKey::Anzahl2 => ParamUnit::Number,
+        FieldKey::Anzahl1 | FieldKey::Anzahl2 | FieldKey::Anteil => ParamUnit::Number,
         _ => ParamUnit::Length,
     }
 }

@@ -39,7 +39,19 @@ Pfad `P(s)` mit Tangente `T(s)`, Länge `L`, Start `s0 = Start·L` (Anteil 0…1
 - Verschiebung des Exemplars: `P(s) − P(s0)`. Der Körper muss nicht auf dem Pfad liegen.
 - Über die Enden hinaus läuft der Pfad gerade in Tangentenrichtung weiter.
 - „Identisch“: nur Verschiebung. „Pfadrichtung“: zusätzlich Drehung von `T(q)` nach `T(s)` um `q`; `q` ist der Punkt des Pfads, der der Mitte des Objekts am nächsten liegt. Nachgerechnet an Linie+Bogen bei s = 30, 60, 90, 120 und bei Start 0,8; ein um 10 mm versetzter Körper ergibt dieselben Matrizen.
-- Mit Start ≠ 0 rechnet die Schnittstelle den Schritt als `d − s0` statt `d` (L=100, Start 0,5: d=20 → −30, d=10 → −40, d=30 → −20; Ausdehnung 40, n=3 → −5). **Ob das Fenster das auch so macht, ist offen (F2).**
+- Mit Start ≠ 0 rechnet die Schnittstelle den Schritt als `d − s0` statt `d` (L=100, Start 0,5: d=20 → −30, d=10 → −40, d=30 → −20; Ausdehnung 40, n=3 → −5). Das Fenster rechnet genauso (F2, unten).
+
+### Nachmessung für Etappe 2
+
+- **Ein gemeinsamer Bezug für alle Objekte.** `q` gehört zur Mitte der gemeinsamen Hülle aller gewählten Körper, nicht zum Schwerpunkt und nicht zu jedem Körper einzeln (L-Körper: Hülle (56 | 16,5), Schwerpunkt (50,2 | 10,7), Drehung 77,66° passt nur zur Hülle; ein Körper am Bogen dreht allein, zusammen mit einem Körper an der Linie nicht mehr).
+- **Drehung im Raum läuft am Pfad mit**, Stück für Stück, auch über Ecken. Würfelkanten x→y→z: 0°, 90° um Z, dann 120° um (1, −1, 1)/√3. Die kürzeste Drehung von x nach z wäre 90° und ist es nicht.
+- **Geschlossener Pfad:** Lage und Drehung laufen über den Umfang hinaus weiter im Kreis (Kreis r=20, Abstand 40, n=5: 114,6°, 229,2°, 343,8°, 458,4°).
+- **Ecke genau getroffen:** Es gilt die Richtung des Stücks davor.
+- **Laufrichtung:** Der Pfad beginnt am Ende, das den Objekten am nächsten liegt. Die Schnittstelle zählt den Startpunkt dabei aber weiter vom ursprünglichen Anfang und läuft so vom Pfad weg (Körper am fernen Ende, Start 0, Abstand 10: −10, −20 in gerader Verlängerung). Das ist sichtbar ein Fehler der Schnittstelle; „umkehren“ und Startpunkt widersprechen sich dort auch sonst („start point and flip direction set cannot work“).
+- **Konstruktionsachse als Pfad** nimmt Fusion nicht an, nur Kanten und Skizzenkurven.
+- **Konstruktionsgeometrie:** `q` gehört zum Ursprung der Ebene, zur Mitte der gezeichneten Achsenstrecke (Ursprungsachse X: 12,125 mm) oder zum Punkt. Kopien der Ursprungsebenen heißen `Ebene1`, `Ebene2` … (fortlaufende Vorgabenamen). Aufeinanderliegende Kopien sind erlaubt.
+- **Rechteckig mit Ebene oder Achse:** Eine gewählte Richtung, die in der Ebene liegt oder mit der Achse gleichläuft, ist bei Anzahl > 1 ein Fehler („Die ausgewählten Achsen sind komplanar“ / „kollinear“). Die freie zweite Richtung wird nicht geprüft. Beim Kreis gibt es keine solche Prüfung.
+- **Spiegeln:** Achse in der Spiegelebene oder senkrecht dazu: Fehler. Punkt auf der Spiegelebene: Fehler. Eine Ebene, die die Spiegelebene schräg schneidet, geht. Bei der Ebene werden Normale und U gespiegelt.
 
 ## Körper
 
@@ -82,9 +94,14 @@ Vorgabe der Schnittstelle: Angepasst. Spiegeln von Features: Loch, neuer Körper
 
 Lochwand: geht, auch halb über die Kante; daneben fällt still weg. Zapfenflächen: ganz auf der Platte gehen sie, halb oder ganz daneben fallen sie still weg. Überlappende Löcher gehen. Deckfläche allein: Fehler wie „kein Exemplar trifft“. Das Verhalten ist genau das von „Optimiert“.
 
-## Offen, nur im Fenster ablesbar
+## Im Fenster gemessen (Fusion 2707.1.38, 2026-12-27)
 
-- **F1** Vorbelegung: Anzahl, Abstand, Verteilung, Berechnung, Ausrichtung (die Schnittstelle legt in Richtung 2 von sich aus drei Exemplare an).
-- **F2** Startpunkt ≠ 0: Schritt `d` oder `d − s0`?
-- **F3** Unterdrücken: Darf man das Original abwählen? Was passiert mit abgewählten Exemplaren, wenn die Anzahl sinkt und wieder steigt? (In der Schnittstelle nicht umgesetzt.)
-- **F4** Zeigen Kreis und Pfad „Richtung umkehren“ als Knopf?
+Pfad: Linie 40, Viertelbogen r = 20, Linie 40, Ecke, Linie 40; L = 151,416 mm; Würfel 6 mm am Anfang.
+
+- **F1 Vorbelegung (Pfad):** Unterdrückung aus, Menge 3 (Feld erst sichtbar, wenn der Abstand nicht 0 ist), Abstand 0, Startpunkt 0, Verteilung „Größe“, eine Richtung, Ausrichtung „Identisch“. Rechteckig und rund nicht nachgemessen.
+- **Pfadwahl:** Ein Klick auf eine Skizzenkurve nimmt den ganzen zusammenhängenden Pfad, auch über die Ecke. Ein Klick auf eine Körperkante nimmt nur die Tangentenkette. Ein Klick auf eine angrenzende Kante verlängert.
+- **F2 Startpunkt:** Der Abstand zählt ab dem Anfang des Pfads. „Größe“: Schritt (d − s0)/(n − 1); d = 60, Start 0,2 → Versatz (14,802 | 0,657), (26,546 | 9,194). „Abstand“: Schritt d − s0; d = 40 → (9,717 | 0), (19,056 | 2,314). d < s0 oder negativ: Feld rot, OK grau, keine Vorschau.
+- **Verteilung umschalten:** bei Startpunkt 0 mal oder durch (n − 1) (40 ↔ 80).
+- **F3 Unterdrücken:** Kästchen an jeder Kopie, keines am Original. Sinkt die Anzahl, sind abgewählte Kopien dahinter vergessen. Häkchen aus blendet nur die Kästchen aus.
+- **F4 Umkehren:** kein Knopf. Der Pfeil hinter den Startpunkt gezogen dreht die Richtung um; Startpunkt und Abstand zählen dann vom anderen Ende (Start 0,4 → 0,60, Abstand 95,708).
+- Offen: „Symmetrisch“ mit Startpunkt 0 zeigte in Fusion keine Vorschau, nicht weiter gemessen.

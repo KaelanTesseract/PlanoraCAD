@@ -21,7 +21,7 @@ fn add_box(d: &mut Document, name: &str, x: f64) -> BodyRef {
 /// Spiegelt an der YZ-Ebene (x → −x).
 fn mirror(d: &mut Document, bodies: &[BodyRef], join: bool) -> FeatureId {
     let s = MirrorStep {
-        objects: bodies.to_vec(),
+        objects: bodies.to_vec().into(),
         plane: PlaneBase::Standard(StandardPlane::YZ),
         join,
         names: Default::default(),

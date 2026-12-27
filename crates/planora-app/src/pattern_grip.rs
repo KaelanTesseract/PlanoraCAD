@@ -125,6 +125,14 @@ impl PatternGrips {
         self.count_drag.is_some() || self.held().is_some()
     }
 
+    /// Richtung, in der der gefasste Pfeil `row` beim Greifen zeigte.
+    pub(crate) fn held_dir(&self, row: usize) -> Option<DVec3> {
+        match self.grips[row]?.drag?.shape {
+            GripShape::Distance { dir, .. } => Some(dir),
+            GripShape::Angle { .. } => None,
+        }
+    }
+
     /// Hat Esc in diesem Bild nur einen Zug abgebrochen (das Fenster schließt darauf nicht)?
     pub fn esc_taken(&self) -> bool {
         self.esc_taken

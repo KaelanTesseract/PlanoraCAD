@@ -1,18 +1,21 @@
 //! Fenster „Spiegeln“ (TP 12), wie in Fusion: Objekte, Spiegelebene und Operation.
 
-use crate::face_edit_step::{Editing, FaceStep, FaceWindow, slot_row};
+use crate::face_edit_step::{Editing, FaceStep, FaceWindow};
 use crate::msg::Msg;
 use crate::operation_ui::combo;
-use crate::pattern_dialog::objects::ObjectPicks;
+use crate::pattern_dialog::ObjectType;
+use crate::pattern_dialog::objects::{ObjectPicks, RowClick, placed_text};
 use crate::plane_dialog::{PlaneClick, SlotKind, SlotValue, convert_raw, describe, extra_choice};
 use crate::profile_pick_ui;
 use crate::state::{AppState, PickFilter};
 use crate::tool_picks::base_mark;
+use planora_feature::pattern::construct::ConstructionRef;
 use planora_feature::pattern::mirror::MirrorStep;
 use planora_feature::pattern::step::CopyNames;
 use planora_feature::planes::PlaneBase;
 use planora_feature::{BodyRef, FeatureId, FeatureKind, Formulas};
 use planora_i18n::tr;
+use std::mem::Discriminant;
 
 /// Das Auswahlfeld, das Klicks der Ansicht bekommt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +31,8 @@ pub struct MirrorForm {
     /// Operation „Verbinden“ statt „Neuer Körper“.
     pub join: bool,
     names: CopyNames,
+    /// Art des Vorbilds, zu dem `names` gehören.
+    named: Option<Discriminant<ConstructionRef>>,
     active: MirrorSlot,
     editing: Option<Editing>,
     error: Option<Msg>,
@@ -40,6 +45,7 @@ impl MirrorForm {
             plane: None,
             join: false,
             names: CopyNames::new(),
+            named: None,
             active: MirrorSlot::Objects,
             editing: None,
             error: None,
@@ -49,7 +55,7 @@ impl MirrorForm {
     /// Neues Fenster; gewählte Körper werden übernommen, dann wartet die Spiegelebene.
     pub fn new_create(state: &mut AppState) -> MirrorForm {
         let mut f = MirrorForm::blank(ObjectPicks::from_selection(state));
-        if !f.objects.list().is_empty() {
+        if !f.objects.is_empty() {
             f.active = MirrorSlot::Plane;
         }
         f
@@ -64,6 +70,7 @@ impl MirrorForm {
             plane: Some(m.plane.clone()),
             join: m.join,
             names: m.names.clone(),
+            named: ObjectPicks::of(&m.objects).sort(),
             editing: Editing::of(state, id),
             ..MirrorForm::blank(ObjectPicks::of(&m.objects))
         })
@@ -75,6 +82,20 @@ impl MirrorForm {
 
     pub fn objects(&self) -> &[BodyRef] {
         self.objects.list()
+    }
+
+    pub fn object_type(&self) -> ObjectType {
+        self.objects.kind()
+    }
+
+    pub fn construction(&self) -> Option<&ConstructionRef> {
+        self.objects.construction()
+    }
+
+    pub fn set_object_type(&mut self, kind: ObjectType) {
+        self.objects.set_kind(kind);
+        self.active = MirrorSlot::Objects;
+        self.error = None;
     }
 
     pub fn plane(&self) -> Option<&PlaneBase> {
@@ -91,7 +112,12 @@ impl MirrorForm {
 
     fn click(&mut self, state: &AppState, click: PlaneClick) {
         let done = match self.active {
-            MirrorSlot::Objects => self.objects.click(state, click),
+            // Eine Ebene, Achse oder ein Punkt füllt das Feld; der nächste Klick ist die Ebene.
+            MirrorSlot::Objects => self.objects.click(state, click).map(|()| {
+                if self.objects.construction().is_some() {
+                    self.active = MirrorSlot::Plane;
+                }
+            }),
             MirrorSlot::Plane => {
                 let value = convert_raw(state, SlotKind::Base, click, &|_| Ok(()));
                 value.map(|v| self.take_plane(v))
@@ -136,17 +162,21 @@ impl FaceWindow for MirrorForm {
     }
 
     fn step(&self, _state: &AppState) -> Result<FaceStep, Msg> {
-        if self.objects.list().is_empty() {
-            return Err(crate::msg!("pattern-pick-objects"));
-        }
+        let objects = self.objects.placed()?;
+        // „Operation“ gibt es nur bei Körpern.
+        let join = self.join && self.objects.kind() == ObjectType::Bodies;
         let plane = self.plane.clone();
         let plane = plane.ok_or_else(|| crate::msg!("mirror-pick-plane"))?;
         Ok(FaceStep {
             kind: FeatureKind::Mirror(Box::new(MirrorStep {
-                objects: self.objects.list().to_vec(),
+                objects,
                 plane,
-                join: self.join,
-                names: self.names.clone(),
+                join,
+                names: if self.objects.sort() == self.named {
+                    self.names.clone()
+                } else {
+                    CopyNames::new()
+                },
             })),
             formulas: Formulas::new(),
             existing: None,
@@ -167,7 +197,7 @@ impl FaceWindow for MirrorForm {
 
     fn publish(&mut self, state: &mut AppState) {
         let filter = match self.active {
-            MirrorSlot::Objects => PickFilter::FACES,
+            MirrorSlot::Objects => self.objects.filter(),
             MirrorSlot::Plane => PickFilter::BASES,
         };
         profile_pick_ui::publish_filter(state, filter);
@@ -184,15 +214,12 @@ impl FaceWindow for MirrorForm {
         _errors: &mut Vec<String>,
         _field_enter: &mut bool,
     ) {
-        let label = (tr!("pattern-field-objects"), tr!("pattern-tip-objects"));
-        let filled = !self.objects.list().is_empty();
         let on = self.active == MirrorSlot::Objects;
-        let clicks = slot_row(ui, label, on, self.objects.text(state), filled);
-        if clicks.chosen {
-            self.active = MirrorSlot::Objects;
-        }
-        if clicks.cleared {
-            self.objects.clear();
+        if let Some(click) = self.objects.rows(ui, state, on) {
+            self.active = match click {
+                RowClick::Field => MirrorSlot::Objects,
+                RowClick::Picked => MirrorSlot::Plane,
+            };
             self.error = None;
         }
 
@@ -219,6 +246,9 @@ impl FaceWindow for MirrorForm {
         });
         ui.end_row();
 
+        if self.objects.kind() == ObjectType::Construction {
+            return;
+        }
         ui.label(tr!("props-operation"))
             .on_hover_text(tr!("mirror-tip-operation"));
         let ops = [false, true].map(|j| (j, operation_name(j)));
@@ -229,13 +259,15 @@ impl FaceWindow for MirrorForm {
 
 /// Zeilen im Eigenschaftenfeld.
 pub fn property_rows(state: &AppState, m: &MirrorStep) -> Vec<(String, String)> {
-    let names: Vec<_> = m.objects.iter().map(|b| state.body_ref_name(*b)).collect();
-    vec![
-        (tr!("pattern-field-objects"), names.join(", ")),
+    let mut rows = vec![
+        (tr!("pattern-field-objects"), placed_text(state, &m.objects)),
         (
             tr!("mirror-field-plane"),
             describe(state, &SlotValue::Base(m.plane.clone())),
         ),
-        (tr!("props-operation"), operation_name(m.join)),
-    ]
+    ];
+    if m.objects.construction().is_none() {
+        rows.push((tr!("props-operation"), operation_name(m.join)));
+    }
+    rows
 }

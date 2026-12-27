@@ -128,6 +128,7 @@ pub(crate) fn inserts_step(a: Action) -> bool {
             | A::Scale
             | A::PatternRect
             | A::PatternCircle
+            | A::PatternPath
             | A::MirrorBodies
             | A::BodyPaste
             | A::RemoveBody
@@ -330,14 +331,22 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
         | Action::SplitBody
         | Action::SplitFace
         | Action::Taper
-        | Action::SilhouetteSplit
-        | Action::PatternRect
-        | Action::PatternCircle
-        | Action::MirrorBodies => {
+        | Action::SilhouetteSplit => {
             if read_only {
                 old()
             } else {
                 state.shell_blocked().map_or(Ok(()), Err)
+            }
+        }
+        // Auch ohne Körper: Ebenen, Achsen und Punkte (samt Ursprung) lassen sich anordnen.
+        Action::PatternRect
+        | Action::PatternCircle
+        | Action::PatternPath
+        | Action::MirrorBodies => {
+            if read_only {
+                old()
+            } else {
+                Ok(())
             }
         }
         Action::BooleanUnion | Action::BooleanSubtract | Action::BooleanIntersect => {
@@ -493,6 +502,7 @@ fn icon_of(a: Action) -> Option<IconSource> {
         A::SilhouetteSplit => Some(IconSource::Feature(FeatureIcon::SilhouetteSplit)),
         A::PatternRect => Some(IconSource::Feature(FeatureIcon::PatternRect)),
         A::PatternCircle => Some(IconSource::Feature(FeatureIcon::PatternCircle)),
+        A::PatternPath => Some(IconSource::Feature(FeatureIcon::PatternPath)),
         A::MirrorBodies => Some(IconSource::Feature(FeatureIcon::Mirror)),
         A::CreateBox => Some(crate::icons::body_icon(BodyKind::Box)),
         A::CreateCylinder => Some(crate::icons::body_icon(BodyKind::Cylinder)),

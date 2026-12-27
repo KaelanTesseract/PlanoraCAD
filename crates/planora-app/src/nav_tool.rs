@@ -3,6 +3,7 @@
 //! „geändert“ noch im Rückgängig-Verlauf, nicht im Dokument. Ein offener Befehl bleibt offen;
 //! startet aber ein anderer Befehl, endet das Werkzeug wie in Fusion ([`CommandMark`]).
 
+use crate::construct_object::ConstructKind;
 use crate::state::AppState;
 use egui::{Pos2, Rect};
 use glam::Vec2;
@@ -175,9 +176,11 @@ impl AppState {
             _ => {}
         }
         let id = self.selected_feature?;
+        if self.construct_kind(id) == Some(ConstructKind::Plane) {
+            return Some(LookTarget::Plane(id));
+        }
         match self.document.feature(id)?.kind {
             planora_feature::FeatureKind::Sketch(_) => Some(LookTarget::Sketch(id)),
-            planora_feature::FeatureKind::Plane(_) => Some(LookTarget::Plane(id)),
             _ => None,
         }
     }

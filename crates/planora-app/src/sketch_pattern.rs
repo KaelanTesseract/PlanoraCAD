@@ -1,5 +1,6 @@
 //! Rechteckige und Runde Anordnung (Skizzen 5, Fusion „Rechteckige Anordnung“ und
-//! „Runde Anordnung“). Die Stufen gehen wie bei Verschieben/Kopieren: `Picking` wählt die
+//! „Runde Anordnung“), dazu „Anordnung auf Pfad“ (TP 12, in der Skizze ein Zusatz: nach der
+//! Vorlage wartet sie auf den Klick auf den Pfad). Die Stufen gehen wie bei Verschieben/Kopieren: `Picking` wählt die
 //! Vorlage (Klick, Rahmen und Vorauswahl gelten), das Kreismuster wartet danach in `SetBase` auf
 //! den Klick auf seine Mitte, `Active` zeigt Felder, Pfeilgriffe und die Vorschau. Ein Klick auf ein
 //! Exemplar der Vorschau wählt es ab oder wieder an, nach „Linie wählen“ setzt ein Klick auf eine
@@ -20,8 +21,10 @@ use planora_feature::SketchFeature;
 use planora_math::DVec2;
 use planora_sketch::constraint::ConstraintKind;
 use planora_sketch::model::{CurveId, CurveKind, PointId, Sketch};
+use planora_sketch::path::{Path, PathRun, path_steps};
 use planora_sketch::pattern::{
-    CircularMode, PatternDir, PatternId, PatternKind, PatternPlan, PatternPreview, PatternSlot,
+    CircularMode, PatternDir, PatternId, PatternKind, PatternPlan, PatternPreview, PatternProblem,
+    PatternSlot,
 };
 use planora_sketch::snap::SnapHit;
 use std::borrow::Cow;
@@ -48,6 +51,11 @@ const RECT_FIELDS: &[FieldKind] = &[
 ];
 const CIRCULAR_FULL_FIELDS: &[FieldKind] = &[FieldKind::PatternCount];
 const CIRCULAR_ANGLE_FIELDS: &[FieldKind] = &[FieldKind::PatternCount, FieldKind::PatternAngle];
+const PATH_FIELDS: &[FieldKind] = &[
+    FieldKind::PatternCount,
+    FieldKind::PatternDistance,
+    FieldKind::PatternStart,
+];
 /// Länge und halbe Breite der Pfeilspitze in Bildpunkten.
 const HEAD_PX: (f32, f32) = (12.0, 5.0);
 /// Strichstärke der Griffe, normal und unter dem Zeiger.
@@ -212,7 +220,8 @@ pub struct PatternToolState {
     /// Die Auswahl vor dem Befehl: Abbrechen stellt sie wieder her.
     pub selection_before: Vec<Item>,
     /// „Linie wählen“ läuft: Der nächste Klick auf eine Linie setzt die Richtung
-    /// [`direction_slot`](Self::direction_slot).
+    /// [`direction_slot`](Self::direction_slot). Bei der Anordnung auf Pfad „Pfad wählen“: Jeder
+    /// Klick auf eine Kurve nimmt sie zum Pfad dazu oder heraus.
     pub picking_direction: bool,
     /// Die Richtung (0 oder 1), die „Linie wählen“ setzt.
     pub direction_slot: usize,
@@ -335,13 +344,66 @@ fn default_rect_plan(sk: &Sketch, sources: Vec<CurveId>) -> Option<PatternPlan> 
     })
 }
 
+/// Eine neue Anordnung auf dem Pfad `curve`: Anzahl 3, Abstand 1,5 × Ausdehnung der Vorlage, mit
+/// Pfadrichtung.
+fn default_path_plan(sk: &Sketch, sources: Vec<CurveId>) -> Option<PatternPlan> {
+    let (lo, hi) = bounds(sk, &sources)?;
+    let size = (hi - lo).max_element();
+    Some(PatternPlan {
+        kind: PatternKind::Path {
+            curves: Vec::new(),
+            extent: false,
+            symmetric: false,
+            flip: false,
+            along: false,
+        },
+        sources,
+        counts: [PATTERN_RECT_COUNTS[0], 1],
+        values: [default_spacing(size, size, sk.tolerance().linear), 0.0],
+        suppressed: Vec::new(),
+    })
+}
+
+/// Pfad und Lauf eines Plans auf einem Pfad.
+fn path_run(sk: &Sketch, plan: &PatternPlan) -> Option<(Path, PathRun)> {
+    let PatternKind::Path {
+        curves,
+        flip,
+        along,
+        ..
+    } = &plan.kind
+    else {
+        return None;
+    };
+    let run = PathRun {
+        start: plan.values[1],
+        along: *along,
+        near: sk.middle_of(&plan.sources),
+    };
+    let start_ok = (0.0..=1.0).contains(&run.start);
+    let path = sk.pattern_path(curves, *flip).ok()?;
+    start_ok.then_some((path, run))
+}
+
+/// Weg des letzten Exemplars je mm Abstand (oder Gesamtlänge) auf einem Pfad.
+fn path_reach(plan: &PatternPlan) -> f64 {
+    let PatternKind::Path {
+        extent, symmetric, ..
+    } = plan.kind
+    else {
+        return 0.0;
+    };
+    let steps = path_steps(plan.counts[0], 1.0, extent, symmetric);
+    steps.iter().map(|(_, s)| *s).fold(0.0, f64::max)
+}
+
 /// Der Wert des Plans im Feld `slot`.
 fn slot_value(plan: &PatternPlan, slot: PatternSlot) -> f64 {
     match slot {
         PatternSlot::Count1 | PatternSlot::Count => f64::from(plan.counts[0]),
         PatternSlot::Count2 => f64::from(plan.counts[1]),
         PatternSlot::Spacing1 | PatternSlot::Angle => plan.values[0],
-        PatternSlot::Spacing2 => plan.values[1],
+        PatternSlot::Spacing2 | PatternSlot::Start => plan.values[1],
     }
 }
 
@@ -441,7 +503,9 @@ impl SketchSession {
             return;
         }
         match self.kinds.pattern {
-            ToolKind::PatternCircular => self.pattern.stage = TransformStage::SetBase,
+            ToolKind::PatternCircular | ToolKind::PatternPath => {
+                self.pattern.stage = TransformStage::SetBase;
+            }
             _ => {
                 let Some(plan) = default_rect_plan(sk, sources) else {
                     return;
@@ -480,6 +544,7 @@ impl SketchSession {
         self.kinds.pattern = match plan.kind {
             PatternKind::Rect { .. } => ToolKind::PatternRect,
             PatternKind::Circular { .. } => ToolKind::PatternCircular,
+            PatternKind::Path { .. } => ToolKind::PatternPath,
         };
         self.set_tool(sk, Tool::Pattern);
         self.message = None;
@@ -535,6 +600,9 @@ impl SketchSession {
                     None => self.selection.push(item),
                 }
             }
+            TransformStage::SetBase if self.kinds.pattern == ToolKind::PatternPath => {
+                self.click_pattern_path(sk, cur);
+            }
             TransformStage::SetBase => {
                 // Wie ein gezeichneter Punkt: auf einem Punkt bindet die Mitte an ihn, sonst
                 // entsteht beim Anlegen ein neuer an der gefangenen Stelle (Raster, Strg).
@@ -571,6 +639,12 @@ impl SketchSession {
                     suppressed: Vec::new(),
                 });
                 self.pattern.stage = TransformStage::Active;
+            }
+            TransformStage::Active
+                if self.pattern.picking_direction
+                    && self.kinds.pattern == ToolKind::PatternPath =>
+            {
+                self.click_pattern_path(sk, cur);
             }
             TransformStage::Active if self.pattern.picking_direction => {
                 let line = match self.snap(sk, cur.raw, radius) {
@@ -609,6 +683,62 @@ impl SketchSession {
                 }
             }
         }
+    }
+
+    /// Klick auf den Pfad der Anordnung.
+    fn click_pattern_path(&mut self, sk: &Sketch, cur: &DrawCursor) {
+        match self.snap(sk, cur.raw, self.pick_radius) {
+            Snap::Curve(c) => self.toggle_pattern_path(sk, c),
+            _ => self.message = Some(crate::msg!("sketch-pattern-path-curve")),
+        }
+    }
+
+    /// Nimmt die Kurve `c` mit ihrer Tangentenkette zum Pfad dazu oder sie allein heraus; die
+    /// letzte bleibt. Hängt sie mit dem bisherigen Pfad nicht zusammen, ist sie der neue Pfad. Die Laufrichtung beginnt danach am
+    /// Ende, das der Vorlage näher liegt.
+    pub fn toggle_pattern_path(&mut self, sk: &Sketch, c: CurveId) {
+        let old = self.pattern.plan.clone();
+        let sources = match &old {
+            Some(p) => p.sources.clone(),
+            None => self.picked_sources(sk),
+        };
+        if sources.contains(&c) {
+            self.message = Some(err(PatternProblem::PathIsSource.error()));
+            return;
+        }
+        if instance_of_item(sk, Item::Curve(c)).is_some() {
+            self.message = Some(crate::msg!("sketch-pattern-instance-source"));
+            return;
+        }
+        let Some(mut plan) = old.or_else(|| default_path_plan(sk, sources)) else {
+            return;
+        };
+        let near = sk.middle_of(&plan.sources);
+        let PatternKind::Path { curves, flip, .. } = &mut plan.kind else {
+            return;
+        };
+        if let Some(k) = curves.iter().position(|x| *x == c) {
+            if curves.len() > 1 {
+                curves.remove(k);
+            }
+        } else {
+            let free = |x: CurveId| {
+                !(plan.sources.contains(&x)
+                    || curves.contains(&x)
+                    || instance_of_item(sk, Item::Curve(x)).is_some())
+            };
+            let chain = planora_feature::sketch_path_chain(sk, c, free);
+            let longer = |new: &[CurveId]| [curves.as_slice(), new].concat();
+            let tries = [longer(&chain), longer(&[c]), chain.clone(), vec![c]];
+            let fits = |t: &Vec<CurveId>| sk.pattern_path(t, false).is_ok();
+            *curves = tries.into_iter().find(fits).unwrap_or_else(|| vec![c]);
+        }
+        if let Ok(path) = sk.pattern_path(curves, false) {
+            *flip = path.starts_far_from(near);
+        }
+        self.message = None;
+        self.pattern.plan = Some(plan);
+        self.pattern.stage = TransformStage::Active;
     }
 
     /// Setzt die Richtung `slot` des Rechteckmusters. Bekommt die erste Richtung eine Linie und
@@ -666,13 +796,14 @@ impl SketchSession {
         if self.pattern.stage != TransformStage::Active {
             return &[];
         }
-        match self.pattern.plan.as_ref().map(|p| p.kind) {
+        match self.pattern.plan.as_ref().map(|p| &p.kind) {
             Some(PatternKind::Rect { .. }) => RECT_FIELDS,
             Some(PatternKind::Circular {
                 mode: CircularMode::Full,
                 ..
             }) => CIRCULAR_FULL_FIELDS,
             Some(PatternKind::Circular { .. }) => CIRCULAR_ANGLE_FIELDS,
+            Some(PatternKind::Path { .. }) => PATH_FIELDS,
             None => &[],
         }
     }
@@ -682,11 +813,15 @@ impl SketchSession {
         if !self.runs_pattern() {
             return None;
         }
+        let on_path = self.kinds.pattern == ToolKind::PatternPath;
+        let waits = self.pattern.stage == TransformStage::SetBase;
+        if on_path && (waits || self.pattern.picking_direction) {
+            return Some(planora_i18n::tr!("sketch-pattern-pick-path-hint"));
+        }
         if self.pattern.picking_direction {
             return Some(planora_i18n::tr!("sketch-pattern-pick-direction-hint"));
         }
-        (self.pattern.stage == TransformStage::SetBase)
-            .then(|| planora_i18n::tr!("sketch-pattern-pick-center-hint"))
+        waits.then(|| planora_i18n::tr!("sketch-pattern-pick-center-hint"))
     }
 
     /// Linienzüge der Exemplare, die Eingabe anlegen würde (ohne abgewählte), aus derselben Rechnung
@@ -821,13 +956,23 @@ impl SketchSession {
         tip.is_finite().then_some((c, tip))
     }
 
-    /// Griffpunkte in der Skizze (nur Rechteckmuster): die Mitte der Vorlage und je Richtung das
-    /// letzte Exemplar mit der Richtung nach außen.
+    /// Griffpunkte in der Skizze (Rechteck und Pfad): die Mitte der Vorlage und je Richtung das
+    /// letzte Exemplar mit der Richtung nach außen, auf einem Pfad mit dessen Tangente.
     pub fn pattern_handles(&self, sk: &Sketch) -> Option<PatternHandles> {
         if self.pattern.stage != TransformStage::Active || self.pattern.picking_direction {
             return None;
         }
         let plan = self.pattern_now()?;
+        if let Some((path, run)) = path_run(sk, &plan) {
+            let s = run.span(&path, plan.values[0]) * path_reach(&plan);
+            let at = run.motion(&path, s).transform_point3(run.near);
+            let out = path.at(run.start * path.length() + s).1;
+            let arrow = Some((at.truncate(), out.truncate()));
+            return at.is_finite().then_some(PatternHandles {
+                origin: run.near.truncate(),
+                arrows: [arrow, None],
+            });
+        }
         let PatternKind::Rect { dirs, extent, .. } = plan.kind else {
             return None;
         };
@@ -875,6 +1020,10 @@ impl SketchSession {
             PatternKind::Circular { center, .. } => {
                 circular_field_anchor(self.pattern_center_xy(sk, center)?, lo, hi)
             }
+            PatternKind::Path { ref curves, .. } => {
+                let middle = sk.middle_of(curves).truncate();
+                rect_field_anchor(lo, hi, middle - (lo + hi) * 0.5)
+            }
         };
         (anchor.at.is_finite() && anchor.away.is_finite()).then_some(anchor)
     }
@@ -888,7 +1037,9 @@ impl SketchSession {
         let Some(now) = self.pattern_now() else {
             return;
         };
+        let on_path = matches!(now.kind, PatternKind::Path { .. });
         let (slot, field) = match grip {
+            PatternGrip::Arrow(0) if on_path => (PatternSlot::Spacing1, FieldKind::PatternDistance),
             PatternGrip::Arrow(0) => (PatternSlot::Spacing1, FieldKind::PatternSpacing1),
             PatternGrip::Arrow(_) => (PatternSlot::Spacing2, FieldKind::PatternSpacing2),
             PatternGrip::Angle => (PatternSlot::Angle, FieldKind::PatternAngle),
@@ -916,7 +1067,11 @@ impl SketchSession {
             *plan = plan.clone().with_value(slot, start);
         }
         self.unlock_field(field, slot);
-        let (divisor, center) = match (grip, now.kind) {
+        let (divisor, center) = match (grip, &now.kind) {
+            (PatternGrip::Arrow(_), PatternKind::Path { .. }) => {
+                let reach = path_reach(&now);
+                (if reach > 0.0 { reach } else { 1.0 }, DVec2::ZERO)
+            }
             (PatternGrip::Arrow(k), PatternKind::Rect { extent, .. }) => {
                 let n = now.counts[k.min(1)];
                 let steps = if extent[k.min(1)] || n <= 1 {
@@ -926,7 +1081,7 @@ impl SketchSession {
                 };
                 (steps, DVec2::ZERO)
             }
-            (PatternGrip::Angle, PatternKind::Circular { center, mode }) => {
+            (PatternGrip::Angle, &PatternKind::Circular { center, mode }) => {
                 let Some(c) = self.pattern_center_xy(sk, center) else {
                     return;
                 };
@@ -968,10 +1123,28 @@ impl SketchSession {
         let Some(d) = self.pattern.drag.clone() else {
             return;
         };
+        // Mit den getippten Werten der Felder, etwa dem Startpunkt.
+        let on_path = self.pattern_now().and_then(|now| path_run(sk, &now));
         let Some(plan) = self.pattern.plan.as_mut() else {
             return;
         };
-        match (d.grip, plan.kind) {
+        match (d.grip, plan.kind.clone()) {
+            (PatternGrip::Arrow(_), PatternKind::Path { .. }) => {
+                let Some((path, run)) = on_path else {
+                    return;
+                };
+                let s = |p: DVec2| run.travel(&path, p.extend(0.0));
+                let mut moved = s(at) - s(d.press);
+                if path.is_closed() {
+                    // Über die Naht eines geschlossenen Pfads läuft der Zug weiter.
+                    let turns = (self.pattern.grip_turned - moved) / path.length();
+                    moved += turns.round() * path.length();
+                }
+                self.pattern.grip_turned = moved;
+                // Ein Pfad läuft nie rückwärts.
+                let least = run.start * path.length() + sk.tolerance().linear * 10.0;
+                plan.values[0] = (d.start + moved / d.divisor).max(least);
+            }
             (PatternGrip::Arrow(k), PatternKind::Rect { dirs, .. }) => {
                 let Some(dir) = dir_unit(sk, dirs, k.min(1)) else {
                     return;
@@ -1075,12 +1248,17 @@ impl SketchSession {
         // Beim Bearbeiten: der Entwurf davor, damit ein unverändertes Bestätigen keinen
         // Schrittnamen setzt.
         let untouched = editing.map(|_| (sf.sketch.to_data(), sf.formulas.clone()));
-        let circular = matches!(plan.kind, PatternKind::Circular { .. });
+        let label = match (editing, &plan.kind) {
+            (Some(_), _) => crate::msg!("undo-pattern-edit"),
+            (None, PatternKind::Rect { .. }) => crate::msg!("undo-pattern-rect"),
+            (None, PatternKind::Circular { .. }) => crate::msg!("undo-pattern-circular"),
+            (None, PatternKind::Path { .. }) => crate::msg!("undo-pattern-path"),
+        };
         let new_center = self.pattern.new_center;
         let mut plan = plan;
         let id = self.atomic(&mut sf.sketch, |se, sk, prior| {
             // Die neue Mitte entsteht im selben Schritt wie das Muster.
-            if let (Some(hit), PatternKind::Circular { mode, .. }) = (new_center, plan.kind) {
+            if let (Some(hit), &PatternKind::Circular { mode, .. }) = (new_center, &plan.kind) {
                 let center = attach_point(sk, None, &DrawCursor::remembered(hit, prior))?;
                 plan.kind = PatternKind::Circular { center, mode };
             }
@@ -1102,11 +1280,7 @@ impl SketchSession {
                     id
                 }
             };
-            se.edit_label = Some(match (editing, circular) {
-                (Some(_), _) => crate::msg!("undo-pattern-edit"),
-                (None, true) => crate::msg!("undo-pattern-circular"),
-                (None, false) => crate::msg!("undo-pattern-rect"),
-            });
+            se.edit_label = Some(label);
             Ok(id)
         })?;
         // Formeln: getippt ⇒ die neue (oder keine); sonst bleibt sie, solange der Wert gleich ist.

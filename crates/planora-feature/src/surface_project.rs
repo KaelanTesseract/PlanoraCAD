@@ -707,7 +707,7 @@ fn resolve_target(
         }
         FaceTarget::Plane(PlaneId::Standard(p)) => Some(Target::Plane(p.frame())),
         FaceTarget::Plane(PlaneId::Feature(id)) => {
-            let i = view.doc.index_of(*id)?;
+            let i = view.doc.index_of(id.owner())?;
             if i >= view.at {
                 return None;
             }

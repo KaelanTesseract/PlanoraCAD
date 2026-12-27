@@ -4,7 +4,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ## 0.0.2-dev.10
 
-**Wichtig vor dem Update:** Diese Version liest und schreibt die Dateiformate bis 53, die Version 0.0.2-dev.9 nur die Formate bis 43. Ein Dokument mit einer Schale (Format 44), mit „Fläche versetzen“ oder „Fläche ersetzen“ (Format 45), mit einer Bohrung (Format 46), mit Körpern, die du mit den neuen Befehlen verschoben, ausgerichtet, skaliert, kopiert oder entfernt hast (Format 47), mit einem neuen Schritt „Kombinieren“, „Körper teilen“, „Fläche teilen“ oder „Silhouette geteilt“ (Format 48), mit einem Schritt „Gewinde“ oder eigenen Gewinden (Format 49), mit verschobenen Flächen (Format 50), mit „Verjüngung“ (Format 51), mit angeordneten oder gespiegelten Körpern (Format 52) oder mit modellierten Gewinden (Format 53) lässt sich in 0.0.2-dev.9 nicht mehr öffnen. Alle anderen Dateien bleiben unverändert im alten Format. Sichere wichtige Projekte vor dem Update.
+**Wichtig vor dem Update:** Diese Version liest und schreibt die Dateiformate bis 53, die Version 0.0.2-dev.9 nur die Formate bis 43. Ein Dokument mit einer Schale (Format 44), mit „Fläche versetzen“ oder „Fläche ersetzen“ (Format 45), mit einer Bohrung (Format 46), mit Körpern, die du mit den neuen Befehlen verschoben, ausgerichtet, skaliert, kopiert oder entfernt hast (Format 47), mit einem neuen Schritt „Kombinieren“, „Körper teilen“, „Fläche teilen“ oder „Silhouette geteilt“ (Format 48), mit einem Schritt „Gewinde“ oder eigenen Gewinden (Format 49), mit verschobenen Flächen (Format 50), mit „Verjüngung“ (Format 51), mit angeordneten oder gespiegelten Körpern, Ebenen, Achsen und Punkten oder einer „Anordnung auf Pfad“ (Format 52) oder mit modellierten Gewinden (Format 53) lässt sich in 0.0.2-dev.9 nicht mehr öffnen. Alle anderen Dateien bleiben unverändert im alten Format. Sichere wichtige Projekte vor dem Update.
 
 **Plattformen:** Windows (64 Bit) mit Installer und Updates aus dem Programm. Ubuntu wird auch unterstützt: Dort baust du das Programm selbst und holst neue Versionen von Hand, Updates aus dem Programm gibt es dort nicht.
 
@@ -34,6 +34,8 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - „Verjüngung“ wie in Fusion: Wände schräg stellen, zum Beispiel damit ein Gussteil aus der Form geht. Du wählst eine Ebene als Zugrichtung, dann die Flächen und den Winkel, als Zahl oder mit dem Drehpfeil. Auf Wunsch kippen die Wände an einer Trennfuge, nach einer oder nach beiden Seiten.
 - „Rechteckige Anordnung“ und „Runde Anordnung“ für Körper wie in Fusion: Du legst Kopien in Reihen oder rund um eine Achse an, mit Anzahl und Abstand, Pfeilen zum Ziehen und einem Kästchen an jeder Kopie, um einzelne wegzulassen (Menü „Erzeugen“).
 - „Spiegeln“ für Körper: Kopien an einer Fläche oder Ebene spiegeln, als neue Körper oder gleich mit dem Original verbunden.
+- „Anordnung auf Pfad“ wie in Fusion, für Körper und in Skizzen: Kopien folgen Kanten oder Skizzenkurven und drehen sich auf Wunsch mit.
+- Auch Ebenen, Achsen und Punkte lassen sich anordnen und spiegeln. Auf den Kopien kannst du zeichnen.
 - Silhouette geteilt: einen Körper an seinem Umriss teilen, gesehen aus einer Richtung deiner Wahl.
 
 ### Geändert

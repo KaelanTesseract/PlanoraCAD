@@ -9,7 +9,8 @@
 
 use crate::error::FeatureError;
 use crate::model::{Document, FeatureId, FeatureKind, FeatureStatus, include_plane_half};
-use crate::plane_rect::{SolidExtents, interval};
+use crate::pattern::construct::ConstructionGeom;
+use crate::plane_rect::{SolidExtents, copy_anchor, interval};
 use crate::planes::{
     PlaneBase, PointRef, StdAxis, computed_sketch, edge_dependencies, fusion_normal,
     resolve_plane_base, resolve_point, sketch_fusion_normal,
@@ -148,6 +149,12 @@ impl Document {
     /// Berechnete Gerade der Konstruktionsachse `id`; nur bei Status `Ok`, sonst (und für andere
     /// Features) `None`.
     pub fn axis_line(&self, id: FeatureId) -> Option<AxisLine> {
+        if id.copy_number().is_some() {
+            return match self.construction_copy(id)? {
+                ConstructionGeom::Axis(a) => Some(a),
+                _ => None,
+            };
+        }
         let f = self.feature(id)?;
         if f.status != FeatureStatus::Ok {
             return None;
@@ -467,7 +474,7 @@ pub(crate) fn axis_source_segment(
 /// (Einbeziehen): nur eine berechnete Achse vor `at` gilt. Gelöscht, dahinter geschoben,
 /// unterdrückt oder fehlerhaft gibt es keine Gerade (verlorener Bezug, Warnung).
 pub fn construction_axis_before(doc: &Document, id: FeatureId, at: usize) -> Option<AxisLine> {
-    if doc.index_of(id)? >= at {
+    if doc.index_of(id.owner())? >= at {
         return None;
     }
     doc.axis_line(id)
@@ -484,6 +491,25 @@ fn with_overhang(lo: f64, hi: f64, p: f64) -> (f64, f64) {
 fn body_span((lo, hi): (f64, f64), p: f64) -> Option<(f64, f64)> {
     let (lo, hi) = (lo.min(0.0), hi.max(0.0));
     (hi > lo).then(|| with_overhang(lo, hi, p))
+}
+
+/// Anker des Rechtecks der Konstruktionsebene `id` oder einer Kopie.
+fn plane_anchor(
+    doc: &Document,
+    id: FeatureId,
+    extents: &SolidExtents,
+    tol: &Tolerance,
+) -> Option<DVec3> {
+    if id.copy_number().is_some() {
+        return copy_anchor(doc, id, tol, |of| plane_anchor(doc, of, extents, tol));
+    }
+    let FeatureKind::Plane(pf) = &doc.feature(id)?.kind else {
+        return None;
+    };
+    let r = crate::plane_rect::plane_base_face(&pf.def)?;
+    let f = find_face(extents.solids(), r, tol).ok()?;
+    let pts = extents.face_points(f.body, f.face)?;
+    crate::plane_rect::outline_anchor(&pts)
 }
 
 /// Das Intervall einer Ebene entlang der Geraden: bei einer Körperfläche ihre Netzpunkte, sonst
@@ -506,13 +532,7 @@ fn plane_interval(
         }
         PlaneBase::Standard(_) => None,
         PlaneBase::Ucs(..) => Some(frame.origin),
-        PlaneBase::Plane(id) => match &doc.feature(*id)?.kind {
-            FeatureKind::Plane(pf) => crate::plane_rect::plane_base_face(&pf.def)
-                .and_then(|r| find_face(solids, r, tol).ok())
-                .and_then(|f| extents.face_points(f.body, f.face))
-                .and_then(|pts| crate::plane_rect::outline_anchor(&pts)),
-            _ => None,
-        },
+        PlaneBase::Plane(id) => plane_anchor(doc, *id, extents, tol),
     };
     let h = extents.include_half();
     let c = crate::plane_rect::plane_rect_center(frame, anchor);

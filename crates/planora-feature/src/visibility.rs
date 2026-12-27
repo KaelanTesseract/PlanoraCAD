@@ -8,6 +8,8 @@
 //! Stückliste, Export und Vorschaubilder folgen weiter nur den Augen).
 
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, StandardPlane};
+use crate::pattern::construct::construction_source;
+use crate::pattern::copy_names;
 use crate::sketch_groups::SketchGroupId;
 use crate::ucs::UcsPart;
 use planora_drawing::BodyKey;
@@ -134,6 +136,14 @@ impl Document {
         let body_ok = |k: &BodyKey| self.feature(FeatureId(k.feature)).is_some();
         // Ausblendbar: Skizzen, Konstruktionsobjekte und Leinwände.
         let hideable = |id: &FeatureId| {
+            // Eine Kopie von Konstruktionsgeometrie bleibt ausgeblendet, auch wenn ihr Exemplar
+            // gerade fehlt.
+            if let Some(n) = id.copy_number() {
+                return self.feature(id.owner()).is_some_and(|f| {
+                    construction_source(&f.kind).is_some()
+                        && copy_names(&f.kind).is_some_and(|names| names.contains_key(&n))
+                });
+            }
             self.feature(*id).is_some_and(|f| {
                 matches!(
                     f.kind,

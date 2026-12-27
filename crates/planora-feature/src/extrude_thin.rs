@@ -371,6 +371,59 @@ pub fn sketch_tangent_chain(sk: &Sketch, curve: CurveId) -> Vec<CurveId> {
     chain
 }
 
+/// Der Pfad um die Kurve `curve`, wie ihn in Fusion ein Klick auf eine Skizzenkurve nimmt: alles,
+/// was an ihren Enden weitergeht, auch über Ecken. An einer Verzweigung geht es nur glatt weiter,
+/// sonst ist dort Schluss. `usable` schließt Kurven aus; Hilfslinien kommen nie von selbst dazu.
+pub fn sketch_path_chain(
+    sk: &Sketch,
+    curve: CurveId,
+    usable: impl Fn(CurveId) -> bool,
+) -> Vec<CurveId> {
+    let mut chain = vec![curve];
+    let Some([(back, _), (front, _)]) = ends(sk, curve) else {
+        return chain;
+    };
+    let tol = sk.tolerance().linear;
+    let mut around = sk.connected_chain(curve);
+    around.retain(|&c| c != curve && usable(c) && sk.curve(c).is_some_and(|d| !d.construction));
+    for (mut tip, other) in [(front, back), (back, front)] {
+        let mut last = curve;
+        loop {
+            // Der Ring ist zu; was an seiner Naht noch abzweigt, gehört nicht dazu.
+            if tip.distance(other) <= tol {
+                return chain;
+            }
+            let next: Vec<(CurveId, DVec2)> = around
+                .iter()
+                .filter(|c| !chain.contains(c))
+                .filter_map(|&c| {
+                    let [(a, _), (b, _)] = ends(sk, c)?;
+                    let far = if a.distance(tip) <= tol {
+                        b
+                    } else if b.distance(tip) <= tol {
+                        a
+                    } else {
+                        return None;
+                    };
+                    Some((c, far))
+                })
+                .collect();
+            let smooth: Vec<_> = next
+                .iter()
+                .filter(|(c, _)| tangent_joined(sk, last, *c))
+                .collect();
+            let (c, far) = match (next.as_slice(), smooth.as_slice()) {
+                ([one], _) => *one,
+                (_, [one]) => **one,
+                _ => break,
+            };
+            chain.push(c);
+            (last, tip) = (c, far);
+        }
+    }
+    chain
+}
+
 /// Gewählte Kurven samt allen tangential angeschlossenen (Häkchen „Tangentenkette“).
 fn with_tangent_chain(sk: &Sketch, picked: &[CurveId]) -> Vec<CurveId> {
     let mut set: BTreeSet<CurveId> = picked.iter().copied().collect();

@@ -4,6 +4,7 @@
 //! in der Verlaufsleiste ([`crate::history_bar`]). Die Zustandsfunktionen (Löschen mit Folgen,
 //! Unterdrücken, globaler Marker) sind ohne Oberfläche testbar.
 
+use crate::construct_object::{ConstructKind, ConstructObject};
 use crate::dialog::{Dialog, DialogSize};
 use crate::find_in::FindRow;
 use crate::icons::{FeatureIcon, Icon, IconSource, paint_feature_icon, paint_source};
@@ -3365,59 +3366,45 @@ fn origin_axes(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
 
 /// Ist `id` eine Konstruktionsachse?
 fn is_axis_feature(state: &AppState, id: FeatureId) -> bool {
-    state
-        .document
-        .feature(id)
-        .is_some_and(|f| matches!(f.kind, FeatureKind::Axis(_)))
+    state.construct_kind(id) == Some(ConstructKind::Axis)
+}
+
+/// Ist `id` eine Konstruktionsebene?
+fn is_plane_feature(state: &AppState, id: FeatureId) -> bool {
+    state.construct_kind(id) == Some(ConstructKind::Plane)
 }
 
 /// Gibt es eine Konstruktionsebene, -achse, einen -punkt oder ein Benutzerkoordinatensystem (dann
 /// steht der Ordner „Konstruktion“ im Baum)?
 pub(crate) fn has_construction(state: &AppState) -> bool {
-    state.document.features().iter().any(|f| {
-        matches!(
-            f.kind,
-            FeatureKind::Plane(_)
-                | FeatureKind::Axis(_)
-                | FeatureKind::Point(_)
-                | FeatureKind::Ucs(_)
-        )
-    })
-}
-
-/// Art einer Zeile im Ordner „Konstruktion“.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ConstructionKind {
-    Plane,
-    Axis,
-    Point,
-    Ucs,
+    let copied = state.document.construction_copies().next().is_some();
+    copied
+        || state.document.features().iter().any(|f| {
+            matches!(
+                f.kind,
+                FeatureKind::Plane(_)
+                    | FeatureKind::Axis(_)
+                    | FeatureKind::Point(_)
+                    | FeatureKind::Ucs(_)
+            )
+        })
 }
 
 /// Ordner „Konstruktion“: je Konstruktionsebene, -achse, -punkt und Benutzerkoordinatensystem (in
 /// der Reihenfolge des Verlaufs) eine Zeile mit Status und Kontextmenü (Bearbeiten, Skizze
 /// erstellen nur bei Ebenen, Umbenennen, Unterdrücken, Löschen); unter einem aufgeklappten
-/// Benutzerkoordinatensystem seine Kinder ([`ucs_parts`]).
+/// Benutzerkoordinatensystem seine Kinder ([`ucs_parts`]). Kopien aus „Anordnung“ und „Spiegeln“
+/// stehen an der Stelle ihres Schritts ([`copy_menu`]).
 fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
     let weak = ui.visuals().weak_text_color();
     prime_status_words(ui);
-    let rows: Vec<(FeatureId, String, bool, FeatureStatus, ConstructionKind)> = state
-        .document
-        .features()
-        .iter()
-        .filter_map(|f| {
-            let kind = match f.kind {
-                FeatureKind::Plane(_) => ConstructionKind::Plane,
-                FeatureKind::Axis(_) => ConstructionKind::Axis,
-                FeatureKind::Point(_) => ConstructionKind::Point,
-                FeatureKind::Ucs(_) => ConstructionKind::Ucs,
-                _ => return None,
-            };
-            Some((f.id, f.name.clone(), f.suppressed, f.status.clone(), kind))
-        })
-        .collect();
-    for (id, name, suppressed, status, kind) in rows {
-        let ucs = kind == ConstructionKind::Ucs;
+    for ConstructObject { id, kind, name } in state.construct_objects() {
+        // Eine Kopie steht nur da, wenn sie berechnet ist.
+        let (suppressed, status) = match state.document.feature(id) {
+            Some(f) => (f.suppressed, f.status.clone()),
+            None => (false, FeatureStatus::Ok),
+        };
+        let ucs = kind == ConstructKind::Ucs;
         let caret_lead = if ucs { CARET + theme::SPACE_1 } else { 0.0 };
         let selected = state.selected_feature == Some(id);
         let hidden = state.is_feature_hidden(id);
@@ -3436,10 +3423,10 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
             None,
             |p, rect, c| {
                 let icon = match kind {
-                    ConstructionKind::Axis => FeatureIcon::Axis,
-                    ConstructionKind::Point => FeatureIcon::Point,
-                    ConstructionKind::Ucs => FeatureIcon::Ucs,
-                    ConstructionKind::Plane => FeatureIcon::Plane,
+                    ConstructKind::Axis => FeatureIcon::Axis,
+                    ConstructKind::Point => FeatureIcon::Point,
+                    ConstructKind::Ucs => FeatureIcon::Ucs,
+                    ConstructKind::Plane => FeatureIcon::Plane,
                 };
                 paint_feature_icon(p, rect, icon, c);
                 if state.is_feature_locked(id) {
@@ -3448,25 +3435,25 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
             },
         )
         .on_hover_text(reason.unwrap_or_else(|| match kind {
-            ConstructionKind::Axis => tr!("tree-axis-hint"),
-            ConstructionKind::Point => tr!("tree-point-hint"),
-            ConstructionKind::Ucs => tr!("tree-ucs-hint"),
-            ConstructionKind::Plane => tr!("tree-construction-hint"),
+            ConstructKind::Axis => tr!("tree-axis-hint"),
+            ConstructKind::Point => tr!("tree-point-hint"),
+            ConstructKind::Ucs => tr!("tree-ucs-hint"),
+            ConstructKind::Plane => tr!("tree-construction-hint"),
         }));
         let texts = (tr!("tree-show-item"), tr!("tree-hide-item"));
         let eye = (state.own_feature_hidden(id), hidden);
         let eye_key = match kind {
-            ConstructionKind::Axis => "eye-axis",
-            ConstructionKind::Point => "eye-point",
-            ConstructionKind::Ucs => "eye-ucs",
-            ConstructionKind::Plane => "eye-plane",
+            ConstructKind::Axis => "eye-axis",
+            ConstructKind::Point => "eye-point",
+            ConstructKind::Ucs => "eye-ucs",
+            ConstructKind::Plane => "eye-plane",
         };
         if eye_button(ui, resp.rect, (eye_key, id), &name, eye, texts) {
             *action = Some(Action::ToggleFeatureHidden(id));
         }
         let open = ucs && state.tree_ucs_open.contains(&id);
         if resp.double_clicked() {
-            *action = Some(Action::Edit(id));
+            *action = Some(Action::Edit(id.owner()));
         } else if resp.clicked() {
             *action = Some(Action::Select(id));
         }
@@ -3476,7 +3463,7 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
         let set_entry = |ui: &mut egui::Ui, action: &mut Option<Action>| {
             ui.separator();
             if selection_set_create_entry(ui, !state.read_only_view) {
-                let pick = if kind == ConstructionKind::Axis {
+                let pick = if kind == ConstructKind::Axis {
                     Pick::Axis(id)
                 } else {
                     Pick::Plane(id)
@@ -3485,8 +3472,19 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
                 ui.close();
             }
         };
+        if id.copy_number().is_some() {
+            resp.context_menu(|ui| {
+                copy_menu(ui, action, id, kind == ConstructKind::Plane);
+                selectable_entry(ui, state, action, Vec::new(), vec![id]);
+                find_entries(ui, state, action, FindRow::Feature(id));
+                if matches!(kind, ConstructKind::Plane | ConstructKind::Axis) {
+                    set_entry(ui, action);
+                }
+            });
+            continue;
+        }
         match kind {
-            ConstructionKind::Axis => {
+            ConstructKind::Axis => {
                 resp.context_menu(|ui| {
                     axis_menu(ui, action, id, suppressed);
                     selectable_entry(ui, state, action, Vec::new(), vec![id]);
@@ -3496,7 +3494,7 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
                 continue;
             }
             // Punkt und BKS: dieselben Befehle wie die Achse; Auswahlmengen kennen sie nicht.
-            ConstructionKind::Point | ConstructionKind::Ucs => {
+            ConstructKind::Point | ConstructKind::Ucs => {
                 resp.context_menu(|ui| {
                     axis_menu(ui, action, id, suppressed);
                     selectable_entry(ui, state, action, Vec::new(), vec![id]);
@@ -3507,7 +3505,7 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
                 }
                 continue;
             }
-            ConstructionKind::Plane => {}
+            ConstructKind::Plane => {}
         }
         // „Skizze erstellen“ nur auf einer berechneten Ebene.
         let sketch_block = state
@@ -4136,6 +4134,23 @@ fn axis_menu(ui: &mut egui::Ui, action: &mut Option<Action>, id: FeatureId, supp
     delete_entry(ui, action, id);
 }
 
+/// Kontextmenü einer Kopie aus „Anordnung“ oder „Spiegeln“: Unterdrücken und Löschen gibt es nur
+/// am Schritt selbst, einzelne Kopien schaltet dort ihr Kästchen aus.
+fn copy_menu(ui: &mut egui::Ui, action: &mut Option<Action>, id: FeatureId, plane: bool) {
+    if ui.button(tr!("tree-edit")).clicked() {
+        *action = Some(Action::Edit(id.owner()));
+        ui.close();
+    }
+    if plane && ui.button(tr!("tree-create-sketch")).clicked() {
+        *action = Some(Action::SketchOnPlane(id));
+        ui.close();
+    }
+    if ui.button(tr!("tree-rename")).clicked() {
+        *action = Some(Action::Rename(id));
+        ui.close();
+    }
+}
+
 /// Kontextmenü einer Konstruktionsebene.
 fn plane_menu(
     ui: &mut egui::Ui,
@@ -4246,13 +4261,7 @@ fn run(state: &mut AppState, action: Action) {
         Action::PickStandard(plane) if state.pending_pick.is_some() => {
             state.pick_sketch_plane(PlaneClick::Standard(plane));
         }
-        Action::Select(id)
-            if state.pending_pick.is_some()
-                && state
-                    .document
-                    .feature(id)
-                    .is_some_and(|f| matches!(f.kind, FeatureKind::Plane(_))) =>
-        {
+        Action::Select(id) if state.pending_pick.is_some() && is_plane_feature(state, id) => {
             state.pick_sketch_plane(PlaneClick::View(Pick::Plane(id)));
         }
         Action::RedefinePlane(id) => {
@@ -4457,10 +4466,7 @@ fn run(state: &mut AppState, action: Action) {
         // Konstruktionspunkt des Baums: füllt das aktive Punktfeld des offenen Fensters (TP 7 E2),
         // wie der Klick auf sein Symbol in der Ansicht.
         Action::Select(id)
-            if state
-                .document
-                .feature(id)
-                .is_some_and(|f| matches!(f.kind, FeatureKind::Point(_)))
+            if state.construct_kind(id) == Some(ConstructKind::Point)
                 && state.plane_pick.as_ref().is_some_and(|p| p.filter.points) =>
         {
             if let Some(p) = state.plane_pick.as_mut() {
@@ -4468,24 +4474,14 @@ fn run(state: &mut AppState, action: Action) {
             }
         }
         Action::Select(id)
-            if crate::pull_pick::picking_direction(state)
-                && state
-                    .document
-                    .feature(id)
-                    .is_some_and(|f| matches!(f.kind, FeatureKind::Plane(_))) =>
+            if crate::pull_pick::picking_direction(state) && is_plane_feature(state, id) =>
         {
             if let Some(p) = state.pull_pick.as_mut() {
                 p.clicked = Some(DirectionRef::Plane(PlaneBase::Plane(id)));
             }
         }
         // Offenes Ebenen-Fenster: Eine Ebene des Baums füllt sein aktives Feld.
-        Action::Select(id)
-            if state.plane_pick.is_some()
-                && state
-                    .document
-                    .feature(id)
-                    .is_some_and(|f| matches!(f.kind, FeatureKind::Plane(_))) =>
-        {
+        Action::Select(id) if state.plane_pick.is_some() && is_plane_feature(state, id) => {
             if let Some(p) = state.plane_pick.as_mut() {
                 p.clicked = Some(PlaneClick::View(Pick::Plane(id)));
             }
@@ -4592,8 +4588,9 @@ fn run(state: &mut AppState, action: Action) {
         Action::Find(row, to) => crate::find_in::run_row(state, row, to),
         Action::Edit(id) => edit(state, id),
         Action::Rename(id) => {
-            if let Some(f) = state.document.feature(id) {
-                state.rename_draft = Some((id, f.name.clone()));
+            let name = state.document.object_name(id).to_string();
+            if !name.is_empty() {
+                state.rename_draft = Some((id, name));
                 state.rename_copy = None;
             }
         }

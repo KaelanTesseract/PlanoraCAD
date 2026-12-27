@@ -333,7 +333,7 @@ fn include_ref_pieces(ctx: &IncludeCtx<'_>, r: &IncludeRef) -> Option<(IncludeRe
             let pf = match id {
                 PlaneId::Standard(p) => p.frame(),
                 PlaneId::Feature(f) => {
-                    let i = ctx.doc.index_of(*f)?;
+                    let i = ctx.doc.index_of(f.owner())?;
                     if i >= ctx.idx {
                         return None;
                     }
@@ -403,6 +403,9 @@ fn include_ref_pieces(ctx: &IncludeCtx<'_>, r: &IncludeRef) -> Option<(IncludeRe
 /// Basisfläche unter den Körpern vor der Skizze; `None` ohne Basisfläche oder wenn sie sich nicht
 /// auflösen lässt.
 fn plane_anchor(ctx: &IncludeCtx<'_>, f: crate::FeatureId) -> Option<DVec3> {
+    if f.copy_number().is_some() {
+        return crate::plane_rect::copy_anchor(ctx.doc, f, ctx.tol, |id| plane_anchor(ctx, id));
+    }
     let FeatureKind::Plane(pf) = &ctx.doc.feature(f)?.kind else {
         return None;
     };

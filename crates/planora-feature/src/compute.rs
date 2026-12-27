@@ -60,6 +60,8 @@ pub(crate) struct Computed {
     pub(crate) axis: Option<crate::axes::AxisLine>,
     /// Lage eines Konstruktionspunkts.
     pub(crate) point: Option<planora_math::DVec3>,
+    /// Kopien von Konstruktionsgeometrie.
+    pub(crate) placed: Vec<crate::pattern::construct::ConstructionCopy>,
     /// Koordinatensystem eines Benutzerkoordinatensystems.
     pub(crate) ucs: Option<planora_math::Frame>,
     /// Koordinatensystem des Trägers einer Leinwand.
@@ -780,8 +782,7 @@ pub(crate) fn resolve_base_frame(
         }
         BaseRef::Plane(id) => {
             let frame = doc.plane_frame(id).ok_or_else(|| {
-                let name = doc.feature(id).map_or_else(String::new, |f| f.name.clone());
-                FeatureError::InvalidInput(tr!("feature-plane-not-plane", name = name))
+                doc.no_place(id, |name| tr!("feature-plane-not-plane", name = name))
             })?;
             Ok((frame, None))
         }

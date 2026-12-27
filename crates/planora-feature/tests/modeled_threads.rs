@@ -1296,7 +1296,7 @@ fn a_threaded_body_can_be_arranged_and_mirrored() {
         way: Way::One,
     };
     let pattern = FeatureKind::Pattern(Box::new(PatternStep {
-        objects: vec![g],
+        objects: vec![g].into(),
         layout: PatternLayout::Rect {
             first: row(Some(AxisRef::Standard(StdAxis::X)), 3.0, 20.0),
             second: row(None, 1.0, 0.0),
@@ -1309,7 +1309,7 @@ fn a_threaded_body_can_be_arranged_and_mirrored() {
         assert_volume(&d, BodyRef { index, ..p }, one);
     }
     let mirror = FeatureKind::Mirror(Box::new(MirrorStep {
-        objects: vec![g],
+        objects: vec![g].into(),
         plane: PlaneBase::Standard(StandardPlane::YZ),
         join: false,
         names: Default::default(),

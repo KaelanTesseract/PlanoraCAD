@@ -681,7 +681,7 @@ fn pick_exists(state: &AppState, p: &Pick) -> bool {
             state.document.sketch_of(sketch).is_some()
         }
         Pick::Plane(id) | Pick::Axis(id) | Pick::Point(id) | Pick::Canvas(id) => {
-            state.document.feature(id).is_some()
+            state.document.feature(id).is_some() || state.is_construction_copy(id)
         }
         Pick::Ucs(id) | Pick::UcsPart(id, _) => state
             .document

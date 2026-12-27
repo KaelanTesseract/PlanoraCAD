@@ -236,6 +236,8 @@ action_table! {
     PatternRect, "modell.anordnung_rechteckig", "action-pattern-rect", Model, [];
     /// Fusion „Runde Anordnung“ (Erzeugen, TP 12); in Fusion ohne Vorgabetaste.
     PatternCircle, "modell.anordnung_rund", "action-pattern-circle", Model, [];
+    /// Fusion „Anordnung auf Pfad“ (Erzeugen, TP 12); in Fusion ohne Vorgabetaste.
+    PatternPath, "modell.anordnung_pfad", "action-pattern-path", Model, [];
     /// Fusion „Spiegeln“ (Erzeugen, TP 12); in Fusion ohne Vorgabetaste.
     MirrorBodies, "modell.spiegeln", "action-mirror-bodies", Model, [];
     /// Boolesche Operation „Vereinigen“ (Fenster wie im Menü).
@@ -527,6 +529,8 @@ action_table! {
     SketchPatternRect, "skizze.muster_rechteck", "action-sketch-pattern-rect", Sketch, [];
     /// Fusion „Runde Anordnung“ (Skizzen 5): ohne Vorgabetaste wie in Fusion, belegbar.
     SketchPatternCircular, "skizze.muster_kreis", "action-sketch-pattern-circular", Sketch, [];
+    /// „Anordnung auf Pfad“ in der Skizze (TP 12): ohne Vorgabetaste, belegbar.
+    SketchPatternPath, "skizze.muster_pfad", "action-sketch-pattern-path", Sketch, [];
     /// Fusion „Text“ (Skizzen 8): im Menü „Erzeugen“, nicht in der Leiste; ohne Vorgabetaste
     /// (**Annahme**: Fusion hat keine), belegbar.
     SketchText, "skizze.text", "action-sketch-text", Sketch, [];
@@ -692,6 +696,7 @@ impl Action {
                 | Action::SilhouetteSplit
                 | Action::PatternRect
                 | Action::PatternCircle
+                | Action::PatternPath
                 | Action::MirrorBodies
                 | Action::CreateSketch
                 | Action::CreateBox

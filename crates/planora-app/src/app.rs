@@ -3254,6 +3254,7 @@ pub fn open_pattern(ws: &mut Workspace, action: Action) {
         let kind = match action {
             Action::PatternRect => PatternType::Rect,
             Action::PatternCircle => PatternType::Circle,
+            Action::PatternPath => PatternType::Path,
             _ => return CreateDialog::Mirror(Box::new(MirrorForm::new_create(s))),
         };
         CreateDialog::Pattern(Box::new(PatternForm::new_create(s, kind)))
@@ -3676,6 +3677,7 @@ pub fn create_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     for action in [
         Action::PatternRect,
         Action::PatternCircle,
+        Action::PatternPath,
         Action::MirrorBodies,
     ] {
         let free = crate::command_catalog::availability(ws, action);
@@ -4155,12 +4157,13 @@ fn sketch_kinds_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
 }
 
 /// Die Einträge des Menüs „Erzeugen“ bei offener Skizze ohne Untermenü (wie Fusion „Create“):
-/// der Kegelschnitt, beide Muster, die Skizzenbemaßung und Text (Skizzen 8, wie in Fusion nicht in
+/// der Kegelschnitt, die drei Muster, die Skizzenbemaßung und Text (Skizzen 8, wie in Fusion nicht in
 /// der Leiste).
-pub const SKETCH_CREATE_ACTIONS: [Action; 5] = [
+pub const SKETCH_CREATE_ACTIONS: [Action; 6] = [
     Action::SketchConic,
     Action::SketchPatternRect,
     Action::SketchPatternCircular,
+    Action::SketchPatternPath,
     Action::SketchDimension,
     Action::SketchText,
 ];

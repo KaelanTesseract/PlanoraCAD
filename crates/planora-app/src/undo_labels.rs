@@ -589,6 +589,7 @@ fn created_label(kind: &FeatureKind) -> String {
         FeatureKind::Taper(_) => tr!("feature-label-taper"),
         FeatureKind::SilhouetteSplit(_) => tr!("undo-silhouette-split"),
         FeatureKind::Pattern(p) if p.layout.is_circle() => tr!("feature-label-pattern-circle"),
+        FeatureKind::Pattern(p) if p.layout.is_path() => tr!("feature-label-pattern-path"),
         FeatureKind::Pattern(_) => tr!("feature-label-pattern"),
         FeatureKind::Mirror(_) => tr!("feature-label-mirror"),
         FeatureKind::MeshBody { .. } => tr!("undo-mesh-import"),

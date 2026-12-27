@@ -495,12 +495,7 @@ fn sketch_curve_2d(
 
 // ---- Anzeige ------------------------------------------------------------------------------------
 
-pub(crate) fn feature_name(state: &AppState, id: FeatureId) -> String {
-    state
-        .document
-        .feature(id)
-        .map_or_else(|| tr!("state-feature-n", n = id.0), |f| f.name.clone())
-}
+pub(crate) use crate::plane_dialog::feature_name;
 
 fn plane_label(state: &AppState, p: &PlaneId) -> String {
     match p {

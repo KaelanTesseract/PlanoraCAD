@@ -695,6 +695,8 @@ pub enum FeatureIcon {
     PatternRect,
     /// Runde Anordnung (TP 12), dasselbe Zeichen wie in der Skizze.
     PatternCircle,
+    /// Fusion „Anordnung auf Pfad“ (TP 12).
+    PatternPath,
     /// Spiegeln (TP 12): ein Körper und sein dünnes Spiegelbild an einer Linie.
     Mirror,
     /// Konstruktionsebene (Skizzen 6).
@@ -752,6 +754,7 @@ impl FeatureIcon {
             K::Taper(_) => FeatureIcon::Taper,
             K::SilhouetteSplit(_) => FeatureIcon::SilhouetteSplit,
             K::Pattern(p) if p.layout.is_circle() => FeatureIcon::PatternCircle,
+            K::Pattern(p) if p.layout.is_path() => FeatureIcon::PatternPath,
             K::Pattern(_) => FeatureIcon::PatternRect,
             K::Mirror(_) => FeatureIcon::Mirror,
             K::MeshBody { .. } => FeatureIcon::Body(BodyKind::Mesh),
@@ -881,6 +884,10 @@ pub fn pattern_entry(action: crate::keymap::Action) -> (String, IconSource) {
             planora_i18n::tr!("menu-pattern-circle"),
             FeatureIcon::PatternCircle,
         ),
+        Action::PatternPath => (
+            planora_i18n::tr!("menu-pattern-path"),
+            FeatureIcon::PatternPath,
+        ),
         _ => (planora_i18n::tr!("menu-mirror-bodies"), FeatureIcon::Mirror),
     };
     (label, IconSource::Feature(icon))
@@ -909,6 +916,7 @@ pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, colo
         FeatureIcon::PatternCircle => {
             paint_hand_icon(painter, rect, HandIcon::PatternCircular, color)
         }
+        FeatureIcon::PatternPath => paint_hand_icon(painter, rect, HandIcon::PatternPath, color),
         FeatureIcon::Mirror => paint_mirror_icon(painter, rect, color),
         FeatureIcon::Plane => paint_plane_icon(painter, rect, None, color),
         FeatureIcon::Axis => paint_axis_icon(painter, rect, color),
@@ -1660,6 +1668,8 @@ pub enum HandIcon {
     /// Runde Anordnung: kleine Kreise auf einem Kreis um eine Mitte, der erste (die
     /// Vorlage) kräftig.
     PatternCircular,
+    /// Fusion „Anordnung auf Pfad“ (TP 12).
+    PatternPath,
     /// Skizzenbemaßung: zwei Hilfslinien, dazwischen die Maßlinie mit zwei Pfeilspitzen.
     SketchDimension,
     /// Schneiden (Skizzen 6): ein Körper als dünner Kreis, die Skizzenebene als dünne
@@ -1759,6 +1769,7 @@ pub const HAND_DRAWN: &[HandIcon] = &[
     HandIcon::Smooth,
     HandIcon::PatternRect,
     HandIcon::PatternCircular,
+    HandIcon::PatternPath,
     HandIcon::SketchDimension,
     HandIcon::SketchIntersect,
     HandIcon::SketchSilhouette,
@@ -2069,6 +2080,22 @@ pub fn paint_hand_icon(painter: &Painter, rect: Rect, icon: HandIcon, color: Col
                 let a = std::f32::consts::FRAC_PI_2 + std::f32::consts::FRAC_PI_3 * i as f32;
                 let at = c + vec2(a.cos(), -a.sin()) * r * 0.8;
                 painter.circle_stroke(at, r * 0.26, if i == 0 { stroke } else { thin });
+            }
+        }
+        HandIcon::PatternPath => {
+            // Ein Bogen und darauf drei kleine Quadrate, das linke (die Vorlage) kräftig.
+            let thin = Stroke::new(1.0, color);
+            let at = |deg: f32| {
+                let a = deg.to_radians();
+                c + vec2(a.cos() * r * 0.8, r * 0.5 - a.sin() * r * 1.1)
+            };
+            let line: Vec<_> = (0..=12).map(|i| at(180.0 - 15.0 * i as f32)).collect();
+            painter.add(egui::Shape::line(line, thin));
+            for (i, deg) in [180.0, 90.0, 0.0].into_iter().enumerate() {
+                let half = vec2(r * 0.5, r * 0.5);
+                let pen = if i == 0 { stroke } else { thin };
+                let square = Rect::from_center_size(at(deg), half);
+                painter.rect_stroke(square, 0.0, pen, egui::StrokeKind::Middle);
             }
         }
         HandIcon::SketchDimension => {
@@ -2658,6 +2685,7 @@ pub fn sketch_kind_icon(kind: crate::sketch_kinds::ToolKind) -> IconSource {
             IconSource::Hand(HandIcon::Chamfer)
         }
         K::PatternCircular => IconSource::Hand(HandIcon::PatternCircular),
+        K::PatternPath => IconSource::Hand(HandIcon::PatternPath),
         K::Intersect => IconSource::Hand(HandIcon::SketchIntersect),
         K::Silhouette => IconSource::Hand(HandIcon::SketchSilhouette),
         K::Include3d => IconSource::Hand(HandIcon::SketchInclude3d),

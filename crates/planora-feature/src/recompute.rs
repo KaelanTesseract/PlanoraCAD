@@ -75,6 +75,8 @@ impl Document {
         let next_id = self
             .next_id
             .checked_add(1)
+            // Darüber stehen die Kennungen der Kopien.
+            .filter(|n| FeatureId(*n).copy_number().is_none())
             .ok_or_else(|| FeatureError::InvalidInput(tr!("feature-feature-ids-used")))?;
         self.next_id = next_id;
         let version = self.bump();
@@ -569,14 +571,14 @@ impl Document {
             FeatureKind::Sketch(s) => match &s.plane {
                 SketchPlane::Standard(_) => false,
                 SketchPlane::OnFace(r) => FeatureId(r.origin) == dep,
-                SketchPlane::OnPlane(id) | SketchPlane::OnUcs(id, _) => *id == dep,
+                SketchPlane::OnPlane(id) | SketchPlane::OnUcs(id, _) => id.owner() == dep,
             },
             // Eine verlorene Trägerfläche ist eine Warnung (die Leinwand bleibt an ihrer letzten
             // Lage), kein Stillstand; eine Konstruktions- oder Kinderebene hält sie an wie eine
             // Skizze.
             FeatureKind::Canvas(c) => {
                 use crate::canvas::CanvasBase;
-                matches!(c.base, CanvasBase::Plane(id) | CanvasBase::Ucs(id, _) if id == dep)
+                matches!(c.base, CanvasBase::Plane(id) | CanvasBase::Ucs(id, _) if id.owner() == dep)
             }
             _ => true,
         }
@@ -635,6 +637,7 @@ impl Document {
             plane,
             axis,
             point,
+            placed,
             ucs,
             canvas,
             canvas_face,
@@ -659,6 +662,7 @@ impl Document {
             plane,
             axis,
             point,
+            placed,
             ucs,
             canvas,
             participants,

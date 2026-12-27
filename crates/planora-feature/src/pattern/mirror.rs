@@ -5,7 +5,8 @@ use planora_kernel::{AnalyticKernel, Face, Solid, Surface, merge_split_faces_at}
 use planora_math::{DMat4, DVec3, Frame};
 
 use super::bodies::placed_copy;
-use super::step::{CopyNames, check_objects};
+use super::construct::mirror_construction;
+use super::step::{CopyNames, PlacedObjects};
 use crate::combine::{combine, piece_key};
 use crate::compute::{Computed, visible_body};
 use crate::error::FeatureError;
@@ -18,7 +19,7 @@ const FIRST_COPY: usize = 1;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MirrorStep {
-    pub objects: Vec<BodyRef>,
+    pub objects: PlacedObjects,
     pub plane: PlaneBase,
     /// „Verbinden“: Jede Kopie wird mit ihrem Original vereinigt, das Ergebnis ist das Original.
     pub join: bool,
@@ -75,17 +76,24 @@ fn upright(face: &mut Face) {
 
 impl MirrorStep {
     pub(crate) fn check(&self) -> Result<(), FeatureError> {
-        check_objects(&self.objects)
+        if self.join && self.objects.construction().is_some() {
+            return Err(FeatureError::InvalidInput(tr!("mirror-error-join")));
+        }
+        self.objects.check()
     }
 
     pub(crate) fn plane_dependencies(&self) -> Vec<FeatureId> {
         let mut out = Vec::new();
+        if let Some(c) = self.objects.construction() {
+            c.dependencies(&mut out);
+        }
         self.plane.dependencies(&mut out);
         out
     }
 
     pub(crate) fn dependencies(&self) -> Vec<FeatureId> {
-        let mut out: Vec<_> = self.objects.iter().map(|b| b.feature).collect();
+        let mut out = Vec::new();
+        self.objects.dependencies(&mut out);
         self.plane.dependencies(&mut out);
         out
     }
@@ -100,9 +108,12 @@ impl MirrorStep {
         let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
         let plane = resolve_plane_base(doc, &self.plane, &solids, &kernel.tolerance)?;
         let matrix = mirror_matrix(&plane);
+        if let Some(source) = self.objects.construction() {
+            return mirror_construction(source, &plane, matrix, doc, &kernel.tolerance);
+        }
         let mut out = Computed::default();
         let mut copies = Vec::new();
-        for r in &self.objects {
+        for r in self.objects.bodies() {
             let solid = visible_body(doc, visible, *r)?;
             let owner = doc.body_key(*r);
             let key = piece_key(id, owner, FIRST_COPY, &out.piece_keys);

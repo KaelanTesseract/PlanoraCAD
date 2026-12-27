@@ -226,7 +226,7 @@ Issues on GitHub are public. Please do not write anything private in them.
 
 - A ready-made installer exists only for Windows (64-bit). On Ubuntu you build the program yourself, and there are no updates from within the program.
 - No assemblies. From STEP assemblies, every solid is imported on its own.
-- No loft and no sweep. Patterns and mirroring exist only in sketches, not on solids.
+- No loft and no sweep. Patterns and mirroring work on solids, planes, axes and points and in sketches, but not yet on single faces or steps.
 - When extruding and revolving, solids and curved faces cannot yet be the target, nor can "New Component" or extruding up to a face. Revolve cannot use open curves as a profile, and an axis outside the profile plane only works for profiles made of lines parallel or perpendicular to the axis.
 - In some cases the program refuses fillets, chamfers and combining solids. It would rather give no result than a wrong one.
 - Complex calculations, especially with freeform surfaces, can take a few seconds. During that time the window does not respond.

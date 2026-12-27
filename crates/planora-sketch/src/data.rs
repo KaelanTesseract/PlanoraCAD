@@ -211,7 +211,7 @@ impl Sketch {
                 .patterns
                 .iter()
                 .map(|(_, m)| PatternRecord {
-                    kind: m.kind,
+                    kind: m.kind.clone(),
                     sources: m.sources.clone(),
                     source_points: m.source_points.clone(),
                     values: m.values.clone(),
@@ -750,12 +750,8 @@ fn check_patterns(d: &SketchData) -> Result<(), SketchError> {
         {
             return Err(bad(tr!("sketch-err-data-pattern-direction")));
         }
-        let refs_ok = match m.kind {
-            PatternKind::Rect { dirs, .. } => dirs
-                .iter()
-                .all(|dir| !matches!(dir, PatternDir::Line(l) if l.index() >= nc)),
-            PatternKind::Circular { center, .. } => center.index() < np,
-        };
+        let refs_ok = m.kind.guides().iter().all(|c| c.index() < nc)
+            && m.kind.center().is_none_or(|p| p.index() < np);
         let points_ok = m
             .source_points
             .iter()
@@ -801,22 +797,13 @@ fn check_patterns(d: &SketchData) -> Result<(), SketchError> {
         if m.sources.is_empty() || own_points != m.source_points {
             return Err(instance());
         }
-        match m.kind {
-            PatternKind::Rect { dirs, .. } => {
-                for dir in dirs {
-                    if let PatternDir::Line(l) = dir
-                        && !(curve_alive(l)
-                            && matches!(d.curves[l.index()].kind, CurveKind::Line { .. }))
-                    {
-                        return Err(deleted());
-                    }
-                }
-            }
-            PatternKind::Circular { center, .. } => {
-                if !point_alive(center) {
-                    return Err(deleted());
-                }
-            }
+        let guide_ok = |c: &CurveId| {
+            let line = matches!(d.curves[c.index()].kind, CurveKind::Line { .. });
+            curve_alive(*c) && (line || matches!(m.kind, PatternKind::Path { .. }))
+        };
+        if !m.kind.guides().iter().all(guide_ok) || m.kind.center().is_some_and(|p| !point_alive(p))
+        {
+            return Err(deleted());
         }
         // Exemplare: so viele Punkte und Kurven wie die Vorlage, lebend, je eine eigene Lage.
         let suppressed: HashSet<[i32; 2]> = m.suppressed.iter().copied().collect();
@@ -866,19 +853,19 @@ fn check_patterns(d: &SketchData) -> Result<(), SketchError> {
                 ..
             } => &[PatternSlot::Count],
             PatternKind::Circular { .. } => &[PatternSlot::Count, PatternSlot::Angle],
+            PatternKind::Path { .. } => &[
+                PatternSlot::Count,
+                PatternSlot::Spacing1,
+                PatternSlot::Start,
+            ],
         };
         if slots.len() != wanted.len() || !wanted.iter().all(|w| slots.contains(w)) {
             return Err(value());
         }
     }
     for m in d.patterns.iter().filter(|m| m.alive) {
-        let used = match m.kind {
-            PatternKind::Rect { dirs, .. } => dirs
-                .iter()
-                .any(|dir| matches!(dir, PatternDir::Line(l) if inst_curves.contains(l))),
-            PatternKind::Circular { center, .. } => inst_points.contains(&center),
-        };
-        if used
+        if m.kind.guides().iter().any(|c| inst_curves.contains(c))
+            || m.kind.center().is_some_and(|p| inst_points.contains(&p))
             || m.sources.iter().any(|c| inst_curves.contains(c))
             || m.source_points.iter().any(|p| inst_points.contains(p))
         {
@@ -1094,17 +1081,8 @@ fn pattern_parts(d: &SketchData) -> (HashSet<CurveId>, HashSet<PointId>) {
             curves.extend(&inst.curves);
             points.extend(&inst.points);
         }
-        match m.kind {
-            PatternKind::Rect { dirs, .. } => {
-                curves.extend(dirs.iter().filter_map(|dir| match dir {
-                    PatternDir::Line(l) => Some(*l),
-                    _ => None,
-                }));
-            }
-            PatternKind::Circular { center, .. } => {
-                points.insert(center);
-            }
-        }
+        curves.extend(m.kind.guides());
+        points.extend(m.kind.center());
     }
     (curves, points)
 }

@@ -257,7 +257,7 @@ fn it_wins_over_a_mirror() {
         index: 0,
     };
     let step = FeatureKind::Mirror(Box::new(MirrorStep {
-        objects: vec![body],
+        objects: vec![body].into(),
         plane: planes::PlaneBase::Standard(StandardPlane::XY),
         join: false,
         names: Default::default(),

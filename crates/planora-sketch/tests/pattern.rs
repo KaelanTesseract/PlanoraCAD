@@ -141,6 +141,7 @@ fn current_plan(s: &Sketch, id: PatternId) -> PatternPlan {
             })
     };
     let (counts, values) = match data.kind {
+        PatternKind::Path { .. } => unreachable!(),
         PatternKind::Rect { .. } => (
             [
                 val(PatternSlot::Count1).unwrap() as u32,
@@ -157,7 +158,7 @@ fn current_plan(s: &Sketch, id: PatternId) -> PatternPlan {
         ),
     };
     PatternPlan {
-        kind: data.kind,
+        kind: data.kind.clone(),
         sources: data.sources.clone(),
         counts,
         values,

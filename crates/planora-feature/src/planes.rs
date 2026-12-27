@@ -8,6 +8,7 @@
 use crate::axes::AxisEdgeRef;
 use crate::error::FeatureError;
 use crate::model::{Document, FeatureId, FeatureKind, SketchPlane, StandardPlane};
+use crate::pattern::construct::ConstructionGeom;
 use crate::refs::{
     EdgeRef, FaceRef, RefCache, first_face, resolve_edge, resolve_edge_cached, resolve_face,
 };
@@ -15,6 +16,7 @@ use crate::ucs::{child_axis, child_plane, require_ucs_frame};
 use planora_i18n::tr;
 use planora_kernel::{Curve, Solid, Surface};
 use planora_math::{DQuat, DVec3, Frame, Tolerance};
+use planora_sketch::path::{PATH_POLY_STEPS, Path, PathPiece, chain};
 use planora_sketch::{CurveId, CurveKind, PointId, plane_of_face};
 
 /// Bezug einer Ebene: Grundebene, ebene Körperfläche oder eine frühere Konstruktionsebene.
@@ -247,7 +249,7 @@ impl PlaneBase {
         match self {
             PlaneBase::Standard(_) => {}
             PlaneBase::Face(r) => out.push(FeatureId(r.origin)),
-            PlaneBase::Plane(id) | PlaneBase::Ucs(id, _) => out.push(*id),
+            PlaneBase::Plane(id) | PlaneBase::Ucs(id, _) => out.push(id.owner()),
         }
     }
 
@@ -266,7 +268,7 @@ pub(crate) fn axis_dependencies(axis: &AxisRef, out: &mut Vec<FeatureId>) {
         AxisRef::Standard(_) => {}
         AxisRef::Edge(e) => edge_dependencies(e, out),
         AxisRef::SketchLine { sketch, .. } => out.push(*sketch),
-        AxisRef::Construction(id) | AxisRef::Ucs(id, _) => out.push(*id),
+        AxisRef::Construction(id) | AxisRef::Ucs(id, _) => out.push(id.owner()),
     }
 }
 
@@ -276,21 +278,25 @@ impl PointRef {
             PointRef::Origin => {}
             PointRef::EdgeEnd { edge, .. } => edge_dependencies(edge, out),
             PointRef::SketchPoint { sketch, .. } => out.push(*sketch),
-            PointRef::Construction(id) | PointRef::Ucs(id) => out.push(*id),
+            PointRef::Construction(id) | PointRef::Ucs(id) => out.push(id.owner()),
         }
     }
 }
 
 /// Features, auf die ein Pfad samt „Auf Objekt“-Punkt verweist (Ebene und Punkt entlang Pfad).
+pub(crate) fn path_edge_dependencies(edges: &[AxisEdgeRef], out: &mut Vec<FeatureId>) {
+    for e in edges {
+        match e {
+            AxisEdgeRef::Body(e) => edge_dependencies(e, out),
+            AxisEdgeRef::Sketch { sketch, .. } => out.push(*sketch),
+        }
+    }
+}
+
 pub(crate) fn path_dependencies(path: &PathRef, extent: &PathExtent, out: &mut Vec<FeatureId>) {
     match path {
         PathRef::Edges(edges) => {
-            for e in edges {
-                match e {
-                    AxisEdgeRef::Body(e) => edge_dependencies(e, out),
-                    AxisEdgeRef::Sketch { sketch, .. } => out.push(*sketch),
-                }
-            }
+            path_edge_dependencies(edges, out);
         }
         PathRef::Axis(a) => axis_dependencies(a, out),
     }
@@ -408,6 +414,12 @@ impl Document {
     /// Koordinatensystem der Konstruktionsebene `id`; nur bei Status `Ok`, sonst (und für
     /// andere Features) `None`.
     pub fn plane_frame(&self, id: FeatureId) -> Option<Frame> {
+        if id.copy_number().is_some() {
+            return match self.construction_copy(id)? {
+                ConstructionGeom::Plane(f) => Some(f),
+                _ => None,
+            };
+        }
         let f = self.feature(id)?;
         if f.status != crate::model::FeatureStatus::Ok {
             return None;
@@ -432,12 +444,9 @@ pub fn resolve_plane_base(
             plane_of_face(solids[found.body], found.face)
                 .ok_or_else(|| FeatureError::InvalidInput(tr!("feature-plane-face-not-flat")))
         }
-        PlaneBase::Plane(id) => doc.plane_frame(*id).ok_or_else(|| {
-            let name = doc
-                .feature(*id)
-                .map_or_else(String::new, |f| f.name.clone());
-            FeatureError::InvalidInput(tr!("feature-plane-not-plane", name = name))
-        }),
+        PlaneBase::Plane(id) => doc
+            .plane_frame(*id)
+            .ok_or_else(|| doc.no_place(*id, |name| tr!("feature-plane-not-plane", name = name))),
         PlaneBase::Ucs(id, p) => Ok(child_plane(&require_ucs_frame(doc, *id)?, *p)),
     }
 }
@@ -611,10 +620,7 @@ pub(crate) fn resolve_axis(
         }
         AxisRef::Construction(id) => {
             let line = doc.axis_line(*id).ok_or_else(|| {
-                let name = doc
-                    .feature(*id)
-                    .map_or_else(String::new, |f| f.name.clone());
-                FeatureError::InvalidInput(tr!("feature-axis-not-axis", name = name))
+                doc.no_place(*id, |name| tr!("feature-axis-not-axis", name = name))
             })?;
             // Bezugsnormale: die z-Achse ohne den Anteil längs der Achse; liegt die Achse (fast)
             // auf z, stattdessen die Normale von XZ.
@@ -668,6 +674,9 @@ pub fn fusion_normal(
         PlaneBase::Plane(id) => {
             // Fehler (Ebene nicht berechnet) wie überall über die Rahmenauflösung melden.
             resolve_plane_base(doc, base, solids, tol)?;
+            if let Some(n) = doc.copy_fusion_normal(*id, tol) {
+                return Ok(n);
+            }
             match doc.feature(*id).map(|f| &f.kind) {
                 Some(FeatureKind::Plane(pf)) => fusion_def_normal(doc, pf, solids, tol),
                 _ => Ok(resolve_plane_base(doc, base, solids, tol)?.z),
@@ -873,12 +882,9 @@ pub(crate) fn resolve_point(
                 .map_err(|_| FeatureError::InvalidInput(tr!("feature-plane-point-missing")))?;
             Ok(sk.frame().point(p.x, p.y, p.z))
         }
-        PointRef::Construction(id) => doc.point_pos(*id).ok_or_else(|| {
-            let name = doc
-                .feature(*id)
-                .map_or_else(String::new, |f| f.name.clone());
-            FeatureError::InvalidInput(tr!("feature-point-not-point", name = name))
-        }),
+        PointRef::Construction(id) => doc
+            .point_pos(*id)
+            .ok_or_else(|| doc.no_place(*id, |name| tr!("feature-point-not-point", name = name))),
         PointRef::Ucs(id) => Ok(require_ucs_frame(doc, *id)?.origin),
     }
 }
@@ -1311,193 +1317,6 @@ fn two_edges_frame(
     Ok(fusion_default_frame(origin, n))
 }
 
-/// Ein Stück eines Pfades in Laufrichtung.
-#[derive(Clone, Debug)]
-enum PathPiece {
-    Line {
-        a: DVec3,
-        b: DVec3,
-    },
-    /// `center + radius (cos t ex + sin t ey)`, t von `t0` bis `t0 + sweep`.
-    Arc {
-        center: DVec3,
-        ex: DVec3,
-        ey: DVec3,
-        radius: f64,
-        t0: f64,
-        sweep: f64,
-    },
-    /// Linienzug (Ellipse, Spline, Freiform: angenähert).
-    Poly(Vec<DVec3>),
-}
-
-/// Punkte je Freiformkante (Annäherung als Linienzug).
-const PATH_POLY_STEPS: usize = 512;
-
-impl PathPiece {
-    fn arc_point(center: DVec3, ex: DVec3, ey: DVec3, r: f64, t: f64) -> DVec3 {
-        center + (ex * t.cos() + ey * t.sin()) * r
-    }
-
-    fn start(&self) -> DVec3 {
-        match self {
-            PathPiece::Line { a, .. } => *a,
-            PathPiece::Arc {
-                center,
-                ex,
-                ey,
-                radius,
-                t0,
-                ..
-            } => Self::arc_point(*center, *ex, *ey, *radius, *t0),
-            PathPiece::Poly(p) => p[0],
-        }
-    }
-
-    fn end(&self) -> DVec3 {
-        match self {
-            PathPiece::Line { b, .. } => *b,
-            PathPiece::Arc {
-                center,
-                ex,
-                ey,
-                radius,
-                t0,
-                sweep,
-            } => Self::arc_point(*center, *ex, *ey, *radius, t0 + sweep),
-            PathPiece::Poly(p) => p[p.len() - 1],
-        }
-    }
-
-    fn length(&self) -> f64 {
-        match self {
-            PathPiece::Line { a, b } => a.distance(*b),
-            PathPiece::Arc { radius, sweep, .. } => radius * sweep.abs(),
-            PathPiece::Poly(p) => p.windows(2).map(|w| w[0].distance(w[1])).sum(),
-        }
-    }
-
-    fn reversed(self) -> PathPiece {
-        match self {
-            PathPiece::Line { a, b } => PathPiece::Line { a: b, b: a },
-            PathPiece::Arc {
-                center,
-                ex,
-                ey,
-                radius,
-                t0,
-                sweep,
-            } => PathPiece::Arc {
-                center,
-                ex,
-                ey,
-                radius,
-                t0: t0 + sweep,
-                sweep: -sweep,
-            },
-            PathPiece::Poly(mut p) => {
-                p.reverse();
-                PathPiece::Poly(p)
-            }
-        }
-    }
-
-    /// Punkt und Einheitstangente bei der Bogenlänge `s` (0 ≤ s ≤ Länge).
-    fn at(&self, s: f64) -> (DVec3, DVec3) {
-        match self {
-            PathPiece::Line { a, b } => {
-                let d = (*b - *a).normalize_or_zero();
-                (*a + d * s, d)
-            }
-            PathPiece::Arc {
-                center,
-                ex,
-                ey,
-                radius,
-                t0,
-                sweep,
-            } => {
-                let t = t0 + sweep.signum() * s / radius;
-                let tangent = (*ey * t.cos() - *ex * t.sin()) * sweep.signum();
-                (Self::arc_point(*center, *ex, *ey, *radius, t), tangent)
-            }
-            PathPiece::Poly(p) => {
-                let mut rest = s;
-                for w in p.windows(2) {
-                    let l = w[0].distance(w[1]);
-                    if l <= 0.0 {
-                        continue;
-                    }
-                    let d = (w[1] - w[0]) / l;
-                    if rest <= l {
-                        return (w[0] + d * rest, d);
-                    }
-                    rest -= l;
-                }
-                let n = p.len();
-                let d = (p[n - 1] - p[n - 2]).normalize_or_zero();
-                (p[n - 1], d)
-            }
-        }
-    }
-
-    /// Bogenlänge und Abstand des Punktes des Stücks, der `q` am nächsten liegt.
-    fn closest(&self, q: DVec3) -> (f64, f64) {
-        let on_segment = |a: DVec3, b: DVec3| {
-            let l = a.distance(b);
-            let s = if l > 0.0 {
-                ((q - a).dot(b - a) / l).clamp(0.0, l)
-            } else {
-                0.0
-            };
-            let p = if l > 0.0 { a + (b - a) * (s / l) } else { a };
-            (s, p.distance(q))
-        };
-        match self {
-            PathPiece::Line { a, b } => on_segment(*a, *b),
-            PathPiece::Arc {
-                center,
-                ex,
-                ey,
-                radius,
-                t0,
-                sweep,
-            } => {
-                let l = q - *center;
-                let t = l.dot(*ey).atan2(l.dot(*ex));
-                // Winkel ab dem Anfang in Laufrichtung, in [0, 2π).
-                let rel = ((t - t0) * sweep.signum()).rem_euclid(std::f64::consts::TAU);
-                let mut best = (0.0, self.start().distance(q));
-                let len = self.length();
-                let e = (len, self.end().distance(q));
-                if e.1 < best.1 {
-                    best = e;
-                }
-                if rel <= sweep.abs() {
-                    let s = rel * radius;
-                    let d = self.at(s).0.distance(q);
-                    if d < best.1 {
-                        best = (s, d);
-                    }
-                }
-                best
-            }
-            PathPiece::Poly(p) => {
-                let mut acc = 0.0;
-                let mut best = (0.0, f64::INFINITY);
-                for w in p.windows(2) {
-                    let (s, d) = on_segment(w[0], w[1]);
-                    if d < best.1 {
-                        best = (acc + s, d);
-                    }
-                    acc += w[0].distance(w[1]);
-                }
-                best
-            }
-        }
-    }
-}
-
 fn path_empty() -> FeatureError {
     FeatureError::InvalidInput(tr!("feature-plane-path-empty"))
 }
@@ -1542,44 +1361,7 @@ fn path_geom<'a>(
         }
         AxisEdgeRef::Sketch { sketch, curve } => {
             let sk = computed_sketch(doc, *sketch)?;
-            let frame = *sk.frame();
-            let world = |p: PointId| -> Result<DVec3, FeatureError> {
-                let l = sk.point_xyz(p).map_err(|_| path_empty())?;
-                Ok(frame.point(l.x, l.y, l.z))
-            };
-            match sk.curve(*curve).map(|c| c.kind.clone()) {
-                Some(CurveKind::Line { a, b }) => Ok(PathPiece::Line {
-                    a: world(a)?,
-                    b: world(b)?,
-                }),
-                Some(CurveKind::Arc { center, start, end }) => {
-                    let xy = |p: PointId| sk.point_xy(p).map_err(|_| path_empty());
-                    let (c, s, e) = (xy(center)?, xy(start)?, xy(end)?);
-                    let (ds, de) = (s - c, e - c);
-                    let t0 = ds.y.atan2(ds.x);
-                    let mut sweep = (de.y.atan2(de.x) - t0).rem_euclid(std::f64::consts::TAU);
-                    if sweep <= 0.0 {
-                        sweep = std::f64::consts::TAU;
-                    }
-                    Ok(PathPiece::Arc {
-                        center: frame.point(c.x, c.y, 0.0),
-                        ex: frame.x,
-                        ey: frame.y,
-                        radius: ds.length(),
-                        t0,
-                        sweep,
-                    })
-                }
-                Some(_) => {
-                    let pl = sk
-                        .curve_polyline(*curve, PATH_POLY_STEPS)
-                        .ok_or_else(path_empty)?;
-                    Ok(PathPiece::Poly(
-                        pl.into_iter().map(|p| frame.point(p.x, p.y, 0.0)).collect(),
-                    ))
-                }
-                None => Err(path_empty()),
-            }
+            sk.path_piece(*curve, sk.frame()).ok_or_else(path_empty)
         }
     }
 }
@@ -1674,37 +1456,28 @@ fn path_chain<'a>(
     tol: &Tolerance,
     cache: &RefCache<'a>,
 ) -> Result<Vec<Piece>, FeatureError> {
-    let mut pieces = edges
+    let pieces = edges
         .iter()
         .map(|e| path_piece(doc, e, solids, cache))
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter();
-    let first = pieces.next().ok_or_else(path_empty)?;
-    let mut chain = std::collections::VecDeque::from([first]);
-    let near = |a: DVec3, b: DVec3| a.distance(b) <= tol.linear.max(1e-9);
-    let mut rest: Vec<Piece> = pieces.collect();
-    while !rest.is_empty() {
-        let (head, tail) = (chain[0].start(), chain[chain.len() - 1].end());
-        let Some(i) = rest.iter().position(|p| {
-            near(p.start(), tail)
-                || near(p.end(), tail)
-                || near(p.end(), head)
-                || near(p.start(), head)
-        }) else {
-            return Err(path_empty());
-        };
-        let p = rest.remove(i);
-        if near(p.start(), tail) {
-            chain.push_back(p);
-        } else if near(p.end(), tail) {
-            chain.push_back(p.reversed());
-        } else if near(p.end(), head) {
-            chain.push_front(p);
-        } else {
-            chain.push_front(p.reversed());
-        }
-    }
-    Ok(chain.into())
+        .collect::<Result<Vec<_>, _>>()?;
+    chain(
+        pieces,
+        |p| (p.start(), p.end()),
+        Piece::reversed,
+        tol.linear.max(1e-9),
+    )
+    .ok_or_else(path_empty)
+}
+
+/// Die Kanten und Skizzenkurven als ein Pfad in Laufrichtung der ersten (Anordnung auf Pfad).
+pub fn resolve_path(
+    doc: &Document,
+    edges: &[AxisEdgeRef],
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<Path, FeatureError> {
+    let chain = path_chain(doc, edges, solids, tol, &RefCache::new())?;
+    Path::new(chain.into_iter().map(|p| p.geom).collect(), tol.linear).ok_or_else(path_empty)
 }
 
 /// Länge des Pfades in mm; `None` bei einer Achse (unbegrenzt). Fehler bei leerem oder nicht

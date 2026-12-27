@@ -246,6 +246,7 @@ fn set_param(s: &mut AppState, id: ParamId, formula: &str) {
 fn draft_value(s: &AppState, id: ConstraintId) -> f64 {
     match &s.session_sketch().unwrap().constraint(id).unwrap().kind {
         K::Distance(_, _, v) | K::Angle(_, _, v) | K::DistancePointLine(_, _, v) => *v,
+        K::PatternValue(_, _, v) => *v,
         k => panic!("{k:?}"),
     }
 }
@@ -524,6 +525,50 @@ fn angle_display_is_rounded_or_the_formula() {
     let shot = settle(&c, &mut r.app, SIZE);
     assert!(shot.has_in(side(&c), "45,5"), "Winkel als Zahl, gerundet");
     assert!(shot.has_in(side(&c), "°"));
+}
+
+/// Der Startpunkt einer Anordnung auf Pfad ist ein Anteil: Die Liste zeigt ihn ohne mm, und das
+/// Maßfeld rundet ihn nicht auf 0.
+#[test]
+fn the_start_of_a_path_pattern_is_a_fraction() {
+    use planora_sketch::pattern::{PatternKind, PatternPlan, PatternSlot};
+    let c = context(true);
+    let mut r = rig();
+    let start = {
+        let line = r.line;
+        let (_, sf) = state(&mut r.app).session_draft_mut().unwrap();
+        let center = sf.sketch.add_point(0.0, 20.0).unwrap();
+        let circle = sf.sketch.add_circle(center, 2.0).unwrap();
+        let plan = PatternPlan {
+            kind: PatternKind::Path {
+                curves: vec![line],
+                extent: false,
+                symmetric: false,
+                flip: false,
+                along: false,
+            },
+            sources: vec![circle],
+            counts: [2, 1],
+            values: [15.0, 0.25],
+            suppressed: vec![],
+        };
+        sf.sketch.add_pattern(&plan).unwrap();
+        let slot = |k: &K| matches!(k, K::PatternValue(_, PatternSlot::Start, _));
+        let found = sf.sketch.constraints().find(|(_, c)| slot(&c.kind));
+        found.expect("Startpunkt").0
+    };
+    {
+        use planora_app::sketch_view::{constraint_name_among, round_centers};
+        let sk = state(&mut r.app).session_sketch().unwrap();
+        let kind = &sk.constraint(start).unwrap().kind;
+        let row = constraint_name_among(sk, &round_centers(sk), kind, false, false);
+        assert_eq!(row, "Startpunkt 0,25");
+    }
+    sketch_panel::open_existing_dimension_editor(&c, state(&mut r.app), start);
+    let shot = settle(&c, &mut r.app, SIZE);
+    assert!(shot.has_in(side(&c), "0,25"), "Wert im Maßfeld");
+    enter(&c, &mut r.app, SIZE);
+    assert_eq!(draft_value(state(&mut r.app), start), 0.25);
 }
 
 // ---- (d) nicht lösbar -----------------------------------------------------------------------

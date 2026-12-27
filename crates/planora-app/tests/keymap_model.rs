@@ -412,6 +412,7 @@ fn model_defaults_and_conflicts_with_all_actions() {
             // TP 12.
             Action::PatternRect,
             Action::PatternCircle,
+            Action::PatternPath,
             Action::MirrorBodies,
             Action::BooleanUnion,
             Action::BooleanSubtract,

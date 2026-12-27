@@ -1,3 +1,4 @@
+use crate::construct_object::ConstructKind;
 use crate::history::{History, sketch_bytes};
 use crate::msg::Msg;
 use crate::select_filter::SelectionTools;
@@ -6,6 +7,7 @@ use crate::sketch_state::SketchSession;
 use crate::view_panes::ViewPanes;
 use glam::{Vec2, Vec3};
 use planora_exchange::{ExchangeMesh, MeshReport, MeshTransform, check_mesh};
+use planora_feature::pattern::construct::ConstructionGeom;
 use planora_feature::planes::{PlaneBase, PlaneDef, StdAxis};
 use planora_feature::{
     BlendArt, BodyOp, BodyRef, CopySource, CopyTarget, Document, EdgeCopy, ExtrudeOptions,
@@ -2289,6 +2291,8 @@ impl AppState {
                 | FeatureKind::Ucs(_),
             ) => (v.folders.planes, false),
             Some(FeatureKind::Canvas(_)) => (v.folders.canvases, false),
+            // Kopie einer Ebene, einer Achse oder eines Punkts (TP 12).
+            None if id.copy_number().is_some() => (v.folders.planes, false),
             _ => (false, false),
         };
         // Skizzen 11b: eine Skizze in einer ausgeblendeten Gruppe (ihr eigenes Auge bleibt).
@@ -2532,18 +2536,7 @@ impl AppState {
     /// auf ihr entfallen; eine ausgeblendete Skizze wird in 3D nicht gezeichnet. Andere Features
     /// und das Ausblenden der geöffneten Skizze (sie bleibt sichtbar) ändern nichts.
     pub fn set_feature_hidden(&mut self, id: FeatureId, hidden: bool) {
-        let hideable = self.document.feature(id).is_some_and(|f| {
-            matches!(
-                f.kind,
-                FeatureKind::Sketch(_)
-                    | FeatureKind::Plane(_)
-                    | FeatureKind::Axis(_)
-                    | FeatureKind::Point(_)
-                    | FeatureKind::Ucs(_)
-                    | FeatureKind::Canvas(_)
-            )
-        });
-        if !hideable || (hidden && self.open_sketch_id() == Some(id)) {
+        if !self.can_hide(id) || (hidden && self.open_sketch_id() == Some(id)) {
             return;
         }
         let mut v = self.document.visibility().clone();
@@ -2868,19 +2861,7 @@ impl AppState {
             self.set_feature_hidden(id, !hidden);
             return true;
         }
-        let feature = self.selected_feature.filter(|id| {
-            self.document.feature(*id).is_some_and(|f| {
-                matches!(
-                    f.kind,
-                    FeatureKind::Sketch(_)
-                        | FeatureKind::Plane(_)
-                        | FeatureKind::Axis(_)
-                        | FeatureKind::Point(_)
-                        | FeatureKind::Ucs(_)
-                        | FeatureKind::Canvas(_)
-                )
-            })
-        });
+        let feature = self.selected_feature.filter(|id| self.can_hide(*id));
         if let Some(id) = feature {
             let hidden = self.own_feature_hidden(id);
             self.set_feature_hidden(id, !hidden);
@@ -3388,19 +3369,22 @@ impl AppState {
 
     /// Nächster Name `{Bezeichnung} {Nummer}` für `label`, ohne den Zähler zu erhöhen.
     pub(crate) fn next_name(&self, label: &str) -> String {
-        let n = self
-            .name_counters
-            .get(label)
-            .copied()
-            .unwrap_or(0)
-            .saturating_add(1);
-        format!("{label} {n}")
+        format!("{label} {}", self.next_number(label))
+    }
+
+    /// Nächste Nummer für `label`; Kopien von Konstruktionsgeometrie zählen mit („Ebene 3“ nach
+    /// der Kopie „Ebene 2“, TP 12).
+    fn next_number(&self, label: &str) -> u64 {
+        let counted = self.name_counters.get(label).copied().unwrap_or(0);
+        counted
+            .max(self.document.last_copy_number(label))
+            .saturating_add(1)
     }
 
     /// Zählt den Namenszähler für `label` weiter (nur nach erfolgreichem Anlegen).
     pub(crate) fn count_name(&mut self, label: &str) {
-        let c = self.name_counters.entry(label.to_string()).or_insert(0);
-        *c = c.saturating_add(1);
+        let n = self.next_number(label);
+        self.name_counters.insert(label.to_string(), n);
     }
 
     /// Legt ein Feature `{Bezeichnung} {Nummer}` am Marker an (Bezeichnung `base_name` oder
@@ -4999,6 +4983,11 @@ impl AppState {
                 let (a, b) = self.axis_segment(f.id)?;
                 Some((f.id, a, b, self.axis_highlighted(f.id)))
             })
+            .chain(self.copies_in_view().filter_map(|(id, geom)| {
+                matches!(geom, ConstructionGeom::Axis(_)).then_some(())?;
+                let (a, b) = self.axis_segment(id)?;
+                Some((id, a, b, self.axis_highlighted(id)))
+            }))
             .collect()
     }
 
@@ -5040,6 +5029,12 @@ impl AppState {
                 p.is_finite()
                     .then(|| (f.id, p, self.point_highlighted(f.id)))
             })
+            .chain(self.copies_in_view().filter_map(|(id, geom)| match geom {
+                ConstructionGeom::Point(p) if p.is_finite() => {
+                    Some((id, p, self.point_highlighted(id)))
+                }
+                _ => None,
+            }))
             .collect()
     }
 
@@ -5232,7 +5227,13 @@ impl AppState {
             .filter(|f| matches!(f.kind, FeatureKind::Plane(_)))
             .filter(|f| !self.feature_hidden_in_view(f.id))
             .filter(|f| self.construct_editing != Some(f.id))
-            .filter_map(|f| self.plane_rect(f.id).map(|r| (f.id, r)))
+            .map(|f| f.id)
+            .chain(
+                self.copies_in_view().filter_map(|(id, geom)| {
+                    matches!(geom, ConstructionGeom::Plane(_)).then_some(id)
+                }),
+            )
+            .filter_map(|id| self.plane_rect(id).map(|r| (id, r)))
             .collect()
     }
 
@@ -5246,15 +5247,18 @@ impl AppState {
         [StandardPlane::XY, StandardPlane::XZ, StandardPlane::YZ]
             .into_iter()
             .filter(|p| picking || self.origin_plane_in_view(*p))
-            .filter_map(|p| {
-                let def = PlaneDef::Offset {
-                    base: PlaneBase::Standard(p),
-                    distance: 0.0,
-                    to: None,
-                };
-                self.plane_rect_for(&def, p.frame()).map(|r| (p, r))
-            })
+            .filter_map(|p| self.origin_plane_rect(p).map(|r| (p, r)))
             .collect()
+    }
+
+    /// Rechteck der Grundebene `p`, auch wenn sie ausgeblendet ist.
+    pub(crate) fn origin_plane_rect(&self, p: StandardPlane) -> Option<PlaneRect> {
+        let def = PlaneDef::Offset {
+            base: PlaneBase::Standard(p),
+            distance: 0.0,
+            to: None,
+        };
+        self.plane_rect_for(&def, p.frame())
     }
 
     /// Die vorderste gezeichnete Grundebene unter dem Zeiger, für die `keep` gilt, und die
@@ -5444,6 +5448,9 @@ impl AppState {
     /// Körper. Mitte: Mitte der Basisfläche (Versatz von einer Fläche, Tangentialebene) in die
     /// Ebene gelegt, sonst der Fußpunkt des Ursprungs.
     pub fn plane_rect(&self, id: FeatureId) -> Option<PlaneRect> {
+        if id.copy_number().is_some() {
+            return self.copied_plane_rect(id);
+        }
         let Some(FeatureKind::Plane(pf)) = self.document.feature(id).map(|f| &f.kind) else {
             return None;
         };
@@ -6477,11 +6484,7 @@ impl AppState {
     /// „Skizze erstellen“, „Skizze auf gewählter Fläche“ mit gewählter Ebene). Die Skizze folgt
     /// der Ebene. Nur für berechnete Ebenen.
     pub fn new_sketch_on_plane(&mut self, id: FeatureId) -> Result<FeatureId, String> {
-        if !self
-            .document
-            .feature(id)
-            .is_some_and(|f| matches!(f.kind, FeatureKind::Plane(_)))
-        {
+        if self.construct_kind(id) != Some(ConstructKind::Plane) {
             return self.fail(tr!("state-plane-not-found"));
         }
         let Some(frame) = self.document.plane_frame(id) else {
@@ -8228,7 +8231,7 @@ impl AppState {
             }),
             IncludePick::Plane(p) => {
                 if let PlaneId::Feature(f) = p
-                    && !self.document.index_of(f).is_some_and(|i| i < idx)
+                    && !self.document.index_of(f.owner()).is_some_and(|i| i < idx)
                 {
                     return Err(crate::msg!("sketch-include-plane-later"));
                 }
