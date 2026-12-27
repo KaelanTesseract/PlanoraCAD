@@ -5309,8 +5309,13 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   lehnt das Programm ab, auch wenn die Fläche weit weg liegt (Abweichung von Fusion). Grund: Die
   Flächenbefehle bauen den ganzen Körper neu auf und können das mit Freiformflächen nicht. Abhilfe: die Fläche
   vor dem Gewinde ändern. „Schale“ lehnt solche Körper aus demselben Grund ab.
-- **Fase oder Rundung am Ende eines modellierten Gewindes** geht nur vor dem Gewinde. Danach scheitert sie mit „Die Kugel
-  findet entlang der Kante keine Lage“ (auch bei einer Fase). In `funktionen.md` steht der Rat „erst fasen, dann das Gewinde“.
+- **Fase oder Rundung am Ende eines modellierten Gewindes** geht nur vor dem Gewinde. Danach scheitert sie; die Meldung
+  nennt seit dem Handtest vom 2026-12-27 die Reihenfolge, die geht (erst Fase oder Rundung, dann das Gewinde).
+- **Miniatur im Fenster „Projekte“:** Rechnet ein Dokument mit modellierten Gewinden länger als 3 s (M10 × 20 mit Querloch:
+  rund 4 s), steht dort „Miniatur zu aufwendig“. Grund: Die Grenze `MAX_BUILD` gilt für alle Dokumente. Abhilfe wäre, beim
+  Speichern das schon fertige Netz der Ansicht zu nehmen.
+- **OK bei sehr langen Gewinden:** M3 auf 100 mm (200 Gänge) hält das Fenster rund 17 s an (Release, Handtest 2026-12-27);
+  die Vorschau davor rechnet im Hintergrund.
 - **Gewindeloch quer in eine Bohrung:** Ist die Bohrung enger als der Grund des Gewindes (etwa Ø 6 mit M6), kommt die Nut
   nicht ringsum ins Freie. Sie endet dann 0,3 Steigungen hinter der Wand, nicht am Rand der Bohrung; das macht höchstens
   etwa 0,3 mm³ aus. In Fusion ist das nicht gemessen. Trifft die Querbohrung die Längsbohrung fast mit gleichem Durchmesser

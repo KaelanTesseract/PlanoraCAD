@@ -2751,6 +2751,7 @@ feature-what-canvas-position = The position of the canvas
 feature-what-canvas = The canvas
 feature-snap-image-id = An image has an invalid id
 feature-target-tool = Target and tool must be different bodies
+feature-blend-at-thread = { $cause }. If the edge touches a modeled thread, create the chamfer or fillet first, then the thread.
 feature-freeform-prefix = For bodies with freeform faces: { $cause }
 feature-freeform-hint = For bodies with freeform faces: { $cause }; please change the position or size of a body slightly
 feature-boolean-result-invalid = The bodies touch too narrowly here (for example only along a line or at a point) to form a valid body; please change the position or size of a body slightly

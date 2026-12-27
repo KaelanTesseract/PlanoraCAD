@@ -441,6 +441,11 @@ fn row(ui: &mut egui::Ui, label: &str, value: impl Into<egui::WidgetText>) {
     }
 }
 
+/// Rundungsreste unter 1e-6 mm als 0: Sonst zeigt das Feld „-0.0“.
+fn without_residue(mm: f64) -> f64 {
+    if mm.abs() < 1e-6 { 0.0 } else { mm }
+}
+
 /// Drei Zahlenfelder x, y, z unter der Bezeichnung `label`, nebeneinander in der Breite des
 /// Felds. Passt eine Zahl nicht in ihr Drittel, stehen die drei Felder im nächsten Bild
 /// untereinander (mit x, y, z davor), damit keine Zahl abgeschnitten wird; während des Ziehens
@@ -1127,9 +1132,9 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
         // Die Felder zeigen die Anzeigeeinheit (Schritt beim Ziehen 0,5 mm bzw. 0,02 in).
         let unit = current_unit();
         let shown = DVec3::new(
-            unit.to_display(min.x),
-            unit.to_display(min.y),
-            unit.to_display(min.z),
+            unit.to_display(without_residue(min.x)),
+            unit.to_display(without_residue(min.y)),
+            unit.to_display(without_residue(min.z)),
         );
         let mut position = shown;
         let speed = match unit {
@@ -1537,8 +1542,17 @@ pub fn body_step_shape(
 
 #[cfg(test)]
 mod tests {
-    use super::{closed_at_import_label, import_warning, mesh_body_hint};
+    use super::{closed_at_import_label, import_warning, mesh_body_hint, without_residue};
     use planora_exchange::MeshReport;
+
+    #[test]
+    fn a_position_never_reads_minus_zero() {
+        for mm in [-0.0, -1e-15, -9e-7, 9e-7] {
+            assert!(without_residue(mm).is_sign_positive() && without_residue(mm) == 0.0);
+        }
+        assert_eq!(without_residue(-4.925), -4.925);
+        assert_eq!(without_residue(-1e-5), -1e-5);
+    }
 
     #[test]
     fn the_report_is_labelled_as_taken_when_the_file_was_read() {

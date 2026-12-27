@@ -265,6 +265,39 @@ fn thread_step_cuts_real_turns() {
     }
 }
 
+/// Eine Fase am Gewindeende geht nicht; die Meldung nennt die Reihenfolge, die geht.
+#[test]
+fn a_chamfer_at_the_turns_names_the_way_out() {
+    let mut d = Document::new();
+    let b = bolt(&mut d, 10.0, 6.0);
+    let t = kind(m10_on(&d, b, false));
+    let g = add(&mut d, "Gewinde", t);
+    let s = d.body(g).unwrap();
+    let on_end = |p: DVec3| p.z.abs() < 1e-9;
+    let (edge, _) = s
+        .edges
+        .iter()
+        .find(|(_, e)| {
+            matches!(e.curve, Curve::Nurbs(_))
+                && [e.t0, 0.5 * (e.t0 + e.t1), e.t1]
+                    .map(|t| e.curve.point(t))
+                    .into_iter()
+                    .all(on_end)
+        })
+        .unwrap();
+    let edges = vec![EdgeRef::from_edge(s, edge, &Tolerance::default()).unwrap()];
+    let chamfer = FeatureKind::Verrunden {
+        body: g,
+        edges,
+        art: BlendArt::FaseGleich { abstand: 1.0 },
+        tangentenkette: true,
+    };
+    let cause = tr!("kernel-blend-spine-lost");
+    let text = tr!("feature-blend-at-thread", cause = cause.as_str());
+    let got = refused(&mut d, chamfer);
+    assert!(got.ends_with(&text), "{got}");
+}
+
 #[test]
 fn chamfer_head_and_part_length_match_fusion() {
     let mut d = Document::new();
