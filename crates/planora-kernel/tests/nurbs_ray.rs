@@ -526,3 +526,56 @@ fn rays_through_both_poles_never_give_a_wrong_location() {
     let q = q.normalize() * 1.0; // sicher innen
     assert_eq!(solid_contains(&faces, q, &tol), Ok(Location::Inside));
 }
+
+// Arbeitsgrenze der Booleschen Operationen: Der Strahlschnitt zählt seine Auswertungen.
+
+/// Gewellte bikubische Fläche mit Gewichten; nur Grundrechenarten, damit die Zählung auf jedem
+/// System dieselbe ist.
+fn waves() -> NurbsSurfaceData {
+    let n = 9usize;
+    let knots: Vec<f64> = (0..n + 4)
+        .map(|i| i.saturating_sub(3).min(n - 3) as f64)
+        .collect();
+    let (mut control, mut weights) = (Vec::new(), Vec::new());
+    for i in 0..n {
+        for j in 0..n {
+            let h = [0.0, 1.5, 0.25, -1.0, 0.75][(3 * i + 2 * j) % 5];
+            control.push(DVec3::new(i as f64, j as f64, h));
+            weights.push([1.0, 0.75, 1.25][(i + 2 * j) % 3]);
+        }
+    }
+    let s = NurbsSurface::new(3, 3, knots.clone(), knots, n, n, control, weights).unwrap();
+    NurbsSurfaceData::new(s, false, false).unwrap()
+}
+
+/// 2000 feste Strahlen durch die Umgebung von [`waves`].
+fn wave_rays() -> Vec<(DVec3, DVec3)> {
+    (0..2000)
+        .map(|k| {
+            let f = |m: usize, s: f64| ((k * m) % 1009) as f64 / 1009.0 * s;
+            // Jeder zweite Strahl läuft flach durch die Wellen (streifende Blätter).
+            let (z, dz) = [(3.0, -0.25 - f(7, 1.0)), (0.4, f(7, 0.1) - 0.05)][k % 2];
+            let o = DVec3::new(f(17, 8.0), f(29, 8.0), z);
+            let d = DVec3::new(f(41, 2.0) - 1.0, f(53, 2.0) - 1.0, dz);
+            (o, d)
+        })
+        .collect()
+}
+
+/// Boolesche Operationen begrenzen ihre Arbeit über diese Zählung (`evaluation_limit`). Die Zahl
+/// stammt aus der Fassung vor dem Unterteilungsbaum der Zeichnungen (812e2b2c); ändert sie sich,
+/// ändert sich, welche Operationen an der Grenze scheitern.
+#[test]
+fn checked_rays_count_as_much_work_as_before_the_tree() {
+    let d = waves();
+    let run = || {
+        let start = planora_math::nurbs::evaluations();
+        let hits: usize = wave_rays()
+            .iter()
+            .map(|(o, dir)| d.ray_hits_checked(*o, *dir, 20.0).map_or(1000, |h| h.len()))
+            .sum();
+        (hits, planora_math::nurbs::evaluations() - start)
+    };
+    assert_eq!(run(), (1923, 18043));
+    assert_eq!(run(), (1923, 18043), "auch beim zweiten Mal");
+}

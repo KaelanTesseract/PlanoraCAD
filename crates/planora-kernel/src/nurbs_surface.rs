@@ -4,6 +4,7 @@
 
 mod pole;
 mod ray;
+pub mod ray_tree;
 mod sheets;
 
 pub use ray::RAY_GRAZING_COS;

@@ -176,10 +176,30 @@ impl Seg {
             };
             return (f, (self.curve.point(t) - p).length());
         }
+        self.closest_among(&self.search_points(), p)
+    }
+
+    /// Stützpunkte der Suche in [`Self::closest`] (leer bei Geraden). Wer viele Punkte gegen
+    /// dasselbe Stück prüft, berechnet sie einmal und nimmt [`Self::closest_among`]. Boolesche
+    /// Operationen tun das nicht: Ihre Arbeitsgrenze zählt die Stützpunkte jeder Suche.
+    pub fn search_points(&self) -> Vec<DVec3> {
+        if matches!(self.curve, Curve::Line { .. }) {
+            return Vec::new();
+        }
         let n = curve_sample_count(&self.curve, self.t0, self.t1, 96, 8);
+        (0..=n).map(|i| self.at(i as f64 / n as f64)).collect()
+    }
+
+    /// Wie [`Self::closest`] (gleiches Ergebnis) mit den Stützpunkten aus
+    /// [`Self::search_points`].
+    pub fn closest_among(&self, points: &[DVec3], p: DVec3) -> (f64, f64) {
+        if points.is_empty() {
+            return self.closest(p);
+        }
+        let n = points.len() - 1;
         let mut best = (0usize, f64::MAX);
-        for i in 0..=n {
-            let d = (self.at(i as f64 / n as f64) - p).length();
+        for (i, q) in points.iter().enumerate() {
+            let d = (*q - p).length();
             if d < best.1 {
                 best = (i, d);
             }
@@ -428,5 +448,24 @@ pub(crate) mod testgen {
                     && x.t1.to_bits() == y.t1.to_bits()
                     && format!("{:?}", x.curve) == format!("{:?}", y.curve)
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testgen::{Lcg, random_points, random_segs};
+
+    /// Mit vorab berechneten Stützpunkten kommt bitgleich dasselbe heraus.
+    #[test]
+    fn closest_among_the_search_points_is_closest() {
+        let mut rng = Lcg(7);
+        let segs = random_segs(&mut rng, 60);
+        let points = random_points(&mut rng, &segs, 80, &planora_math::Tolerance::default());
+        for s in &segs {
+            let search = s.search_points();
+            for p in &points {
+                assert_eq!(s.closest_among(&search, *p), s.closest(*p));
+            }
+        }
     }
 }

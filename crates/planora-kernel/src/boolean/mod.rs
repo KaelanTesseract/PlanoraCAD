@@ -64,8 +64,8 @@ pub(crate) use split::seam_segments;
 pub use split::{Region, node_frame_for_tests, order_at_node_for_tests, split_face};
 pub use surfsurf::{SurfaceIntersection, intersect_surfaces, surface_label, surface_name};
 pub use uv::{
-    Containment, FaceGeom, face_geom, face_polys, loop_points, oriented_area, point_in_face,
-    point_in_face_at, points_to_uv, points_to_uv_indexed, winding,
+    Containment, FaceAccel, FaceGeom, face_geom, face_polys, loop_points, oriented_area,
+    point_in_face, point_in_face_at, points_to_uv, points_to_uv_indexed, winding, winding_at_with,
 };
 pub(crate) use uv::{on_face_boundary, winding_containment};
 

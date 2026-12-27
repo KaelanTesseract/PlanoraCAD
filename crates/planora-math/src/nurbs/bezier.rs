@@ -177,6 +177,19 @@ fn split_row_half(row: &[DVec4]) -> (Vec<DVec4>, Vec<DVec4>) {
     (left, right)
 }
 
+/// Wie [`split_row_half`] am Platz: Die Reihe `at + i·step` (`i < n`) in `row` wird zur rechten
+/// Hälfte, die linke steht an denselben Stellen in `left`.
+fn split_half(row: &mut [DVec4], left: &mut [DVec4], at: usize, step: usize, n: usize) {
+    left[at] = row[at];
+    for level in 1..n {
+        for i in 0..n - level {
+            let k = at + i * step;
+            row[k] = (row[k] + row[k + step]) * 0.5;
+        }
+        left[at + level * step] = row[at];
+    }
+}
+
 /// Hüllquader von Punkten.
 fn bounds_of(points: &[DVec3]) -> (DVec3, DVec3) {
     let mut lo = DVec3::splat(f64::INFINITY);
@@ -280,39 +293,39 @@ impl BezierPatch {
     /// (u unten, v unten), (u unten, v oben), (u oben, v unten), (u oben, v oben).
     pub fn subdivide(&self) -> [BezierPatch; 4] {
         let (nu, nv) = (self.degree_u + 1, self.degree_v + 1);
-        let h = self.homogeneous();
+        let n = nu * nv;
+        // Ein Puffer für alle vier Teile; je Teilung bleibt die obere Hälfte am Platz.
+        let mut h = vec![DVec4::ZERO; 4 * n];
+        for (x, (p, w)) in h[2 * n..]
+            .iter_mut()
+            .zip(self.control.iter().zip(&self.weights))
+        {
+            *x = homogeneous(*p, *w);
+        }
         // Erst in u: jede Spalte j (feste v-Stelle) ist eine Bézier-Kurve in u.
-        let mut lo_u = vec![DVec4::ZERO; nu * nv];
-        let mut hi_u = vec![DVec4::ZERO; nu * nv];
-        for j in 0..nv {
-            let col: Vec<DVec4> = (0..nu).map(|i| h[i * nv + j]).collect();
-            let (l, r) = split_row_half(&col);
-            for i in 0..nu {
-                lo_u[i * nv + j] = l[i];
-                hi_u[i * nv + j] = r[i];
+        {
+            let (lo, hi) = h.split_at_mut(2 * n);
+            for j in 0..nv {
+                split_half(&mut hi[..n], &mut lo[..n], j, nv, nu);
             }
         }
         // Dann in v: jede Zeile i ist eine Bézier-Kurve in v.
-        let split_v = |g: &[DVec4]| {
-            let mut lo = Vec::with_capacity(nu * nv);
-            let mut hi = Vec::with_capacity(nu * nv);
+        for part in h.chunks_exact_mut(2 * n) {
+            let (lo, hi) = part.split_at_mut(n);
+            hi.copy_from_slice(lo);
             for i in 0..nu {
-                let (l, r) = split_row_half(&g[i * nv..(i + 1) * nv]);
-                lo.extend(l);
-                hi.extend(r);
+                split_half(hi, lo, i * nv, 1, nv);
             }
-            (lo, hi)
-        };
-        let (a, b) = split_v(&lo_u);
-        let (c, d) = split_v(&hi_u);
+        }
+        let (a, b, c, d) = (&h[..n], &h[n..2 * n], &h[2 * n..3 * n], &h[3 * n..]);
         let um = 0.5 * (self.u.0 + self.u.1);
         let vm = 0.5 * (self.v.0 + self.v.1);
         let (du, dv) = (self.degree_u, self.degree_v);
         [
-            BezierPatch::from_homogeneous((self.u.0, um), (self.v.0, vm), du, dv, &a),
-            BezierPatch::from_homogeneous((self.u.0, um), (vm, self.v.1), du, dv, &b),
-            BezierPatch::from_homogeneous((um, self.u.1), (self.v.0, vm), du, dv, &c),
-            BezierPatch::from_homogeneous((um, self.u.1), (vm, self.v.1), du, dv, &d),
+            BezierPatch::from_homogeneous((self.u.0, um), (self.v.0, vm), du, dv, a),
+            BezierPatch::from_homogeneous((self.u.0, um), (vm, self.v.1), du, dv, b),
+            BezierPatch::from_homogeneous((um, self.u.1), (self.v.0, vm), du, dv, c),
+            BezierPatch::from_homogeneous((um, self.u.1), (vm, self.v.1), du, dv, d),
         ]
     }
 
@@ -591,6 +604,54 @@ impl NurbsCurve {
 #[cfg(test)]
 mod decompose_tests {
     use super::*;
+
+    /// [`BezierPatch::subdivide`] am Platz liefert bitgleich, was die Teilung Reihe für Reihe
+    /// ([`split_row_half`]) ergibt.
+    #[test]
+    fn subdividing_in_place_matches_the_row_by_row_split() {
+        for (du, dv) in [(1, 1), (1, 3), (2, 1), (3, 3), (2, 5), (4, 2)] {
+            let (nu, nv) = (du + 1, dv + 1);
+            let x = |k: usize, m: usize| ((k * m + 3) % 17) as f64 / 7.0;
+            let q = BezierPatch {
+                u: (0.1, 0.7),
+                v: (-2.0, 5.0),
+                degree_u: du,
+                degree_v: dv,
+                control: (0..nu * nv)
+                    .map(|k| DVec3::new(x(k, 5), x(k, 11), x(k, 13)))
+                    .collect(),
+                weights: (0..nu * nv).map(|k| 0.3 + x(k, 7)).collect(),
+            };
+            let h = q.homogeneous();
+            let mut halves = [vec![DVec4::ZERO; nu * nv], vec![DVec4::ZERO; nu * nv]];
+            for j in 0..nv {
+                let col: Vec<DVec4> = (0..nu).map(|i| h[i * nv + j]).collect();
+                let (l, r) = split_row_half(&col);
+                for i in 0..nu {
+                    halves[0][i * nv + j] = l[i];
+                    halves[1][i * nv + j] = r[i];
+                }
+            }
+            let mut parts = Vec::new();
+            for g in &halves {
+                let rows: Vec<_> = g.chunks(nv).map(split_row_half).collect();
+                parts.push(rows.iter().flat_map(|r| r.0.clone()).collect::<Vec<_>>());
+                parts.push(rows.iter().flat_map(|r| r.1.clone()).collect::<Vec<_>>());
+            }
+            let (um, vm) = (0.5 * (q.u.0 + q.u.1), 0.5 * (q.v.0 + q.v.1));
+            let ranges = [
+                ((q.u.0, um), (q.v.0, vm)),
+                ((q.u.0, um), (vm, q.v.1)),
+                ((um, q.u.1), (q.v.0, vm)),
+                ((um, q.u.1), (vm, q.v.1)),
+            ];
+            for ((c, want), range) in q.subdivide().iter().zip(&parts).zip(ranges) {
+                let (p, w): (Vec<DVec3>, Vec<f64>) = want.iter().map(|q| cartesian(*q)).unzip();
+                assert_eq!((c.u, c.v), range);
+                assert_eq!((&c.control, &c.weights), (&p, &w), "{du}x{dv}");
+            }
+        }
+    }
 
     /// Bisheriger Weg: jeden inneren Knoten bis zur Vielfachheit p einfügen (Vergleich).
     fn by_insertion(p: usize, knots: &[f64], pw: &[DVec4]) -> Vec<DVec4> {

@@ -498,7 +498,7 @@ pub(crate) fn winding_containment(
 /// parallele Lagebestimmung dieselben Hilfen teilen kann. Die Hilfen gehören zu genau einer
 /// Fläche: Jeder Aufruf muss dieselbe [`FaceGeom`] übergeben.
 #[derive(Default)]
-pub(crate) struct FaceAccel {
+pub struct FaceAccel {
     polys: OnceLock<AccelPolys>,
     edges: OnceLock<AccelEdges>,
     rim_size: OnceLock<f64>,
@@ -537,7 +537,7 @@ struct AccelEdges {
 
 impl FaceAccel {
     /// Leere Hilfen; die Teile entstehen beim ersten Gebrauch.
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::default()
     }
 
@@ -639,9 +639,9 @@ pub(crate) fn point_in_face_at_with(
     winding_at_with(f, a, p, uv)
 }
 
-/// Wie [`winding_at`], mit den Hilfen `a`: Der genaue Weg nur, wenn `p` im [`arc_band`] eines
-/// Bogens liegt.
-fn winding_at_with(f: &FaceGeom, a: &FaceAccel, p: DVec3, uv: (f64, f64)) -> Containment {
+/// Lage von `p` (Parameter `uv`) zur Fläche `f` ohne Rand, wie `winding_at`, mit den Hilfen `a`
+/// dieser Fläche: Der genaue Weg nur, wenn `p` im `arc_band` eines Bogens liegt.
+pub fn winding_at_with(f: &FaceGeom, a: &FaceAccel, p: DVec3, uv: (f64, f64)) -> Containment {
     let edges = a.edge_index(f);
     if edges.band > 0.0 {
         let mut near = Vec::new();
