@@ -4,6 +4,7 @@
 //! Gerechnet wird auf der Werkbank ([`Bench`]), nicht im Dokument: Eine Rundung sitzt oft auf
 //! einem Körper, den derselbe Schritt eben erst verändert hat.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use planora_drawing::parts::BodyKey;
@@ -50,8 +51,8 @@ impl FeatureSet {
         if self.steps.is_empty() {
             return Err(invalid(tr!("pattern-error-no-steps")));
         }
-        let twice = |(i, s): (usize, &FeatureId)| self.steps[..i].contains(s);
-        if self.steps.iter().enumerate().any(twice) {
+        let mut seen = HashSet::new();
+        if !self.steps.iter().all(|s| seen.insert(*s)) {
             return Err(invalid(tr!("pattern-error-double-step")));
         }
         Ok(())

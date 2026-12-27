@@ -977,3 +977,43 @@ fn revolve_about_a_construction_axis_parallel_to_the_profile_plane_is_a_space_ax
     let (lo, hi) = bounds(body_of(&d, r));
     assert_range((lo.z, hi.z), (0.0, 20.0));
 }
+
+/// Anordnung des Schritts um die Drehachse: „Angepasst“ dreht jede Kopie neu bis zur Ebene,
+/// „Identisch“ übernimmt die 60°.
+#[test]
+fn a_patterned_revolution_reaches_its_target_again_when_adjusted() {
+    use planora_feature::pattern::features::{Compute, FeatureSet};
+    use planora_feature::pattern::step::*;
+    for compute in [Compute::Identical, Compute::Adjusted] {
+        let (mut d, s, axis) = base();
+        let plus = plane_about_y(&mut d, 60.0);
+        let r = revolve(&mut d, s, axis, to_object(plane_target(plus)));
+        let first = volume(body_of(&d, r));
+        let kind = FeatureKind::Pattern(Box::new(PatternStep {
+            objects: PlacedObjects::Features(FeatureSet {
+                steps: vec![r],
+                compute,
+            }),
+            layout: PatternLayout::Circle {
+                axis: LineRef::Axis(planes::AxisRef::Standard(planes::StdAxis::Y)),
+                count: 2.0,
+                angle: 30.0,
+                spread: CircleSpread::Angle,
+            },
+            suppressed: vec![],
+            names: Default::default(),
+        }));
+        let p = d.add_feature("Anordnung", kind).unwrap();
+        let copy = volume(body_of(&d, p));
+        // 3000π je Umdrehung: 30° mehr oder weniger sind 250π.
+        let change = if compute == Compute::Adjusted {
+            250.0 * PI
+        } else {
+            0.0
+        };
+        assert!(
+            ((copy - first).abs() - change).abs() < 1.0,
+            "{compute:?}: {first} und {copy}"
+        );
+    }
+}
