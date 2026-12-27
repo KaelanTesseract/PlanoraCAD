@@ -12,7 +12,7 @@ use planora_kernel::boolean::{cancel_at_check_for_tests, checks_for_tests};
 use planora_kernel::face_ops::{Cutter, FaceCutter, split_faces};
 use planora_kernel::thread_form::{ThreadCut, ThreadForm, ThreadFormError, insert_thread};
 use planora_kernel::*;
-use planora_math::{DMat4, DVec3, Frame, PI, TAU, Tolerance};
+use planora_math::{DMat4, DVec2, DVec3, Frame, PI, TAU, Tolerance};
 use shell_common::{extrude_at, k, minus, rect, union, volume};
 use std::f64::consts::FRAC_PI_2;
 use std::sync::atomic::AtomicBool;
@@ -1465,5 +1465,209 @@ fn chamfer_towards_the_head_with_a_rounded_groove() {
         assert_heights(&plain, &ends, "Fase am Kopf, scharfe Nut");
         let (cut, all) = (volume(&plain) - volume(&t), volume(&sharp) - volume(&s));
         assert!(cut > 0.0 && cut < 0.3 * all, "{cut} von {all}");
+    }
+}
+
+// --- Glatt anschließende Nachbarn ---
+
+/// Stab mit zwei halbrunden Enden, eines davon um die Z-Achse, das andere bei x = `gap`.
+fn stadium(r: f64, gap: f64, z: f64, h: f64) -> Solid {
+    let arc = |x: f64| Segment::Arc {
+        center: DVec2::new(x, 0.0),
+        sweep: PI,
+    };
+    let line = |x: f64, y: f64| Segment::Line {
+        to: DVec2::new(x, y),
+    };
+    let chain = ProfileLoop {
+        start: DVec2::new(0.0, -r),
+        segments: vec![line(gap, -r), arc(gap), line(0.0, r), arc(0.0)],
+    };
+    extrude_at(chain, z, h)
+}
+
+/// Langloch, Langbolzen und gerundete Quaderkante: Die Ebenen neben der Wand müssten mitwandern. Bei
+/// jedem Maß der Wand kommt derselbe Fehler, nie ein Körper, in dem sie stehen geblieben sind.
+#[test]
+fn smooth_neighbours_are_refused_at_every_size() {
+    let (inner, outer) = (form(M10_INNER), form(M10));
+    let slotted = |r: f64| {
+        let block = extrude_at(rect(-12.0, -15.0, 28.0, 15.0), 0.0, 30.0);
+        minus(&block, &stadium(r, 16.0, -1.0, 32.0))
+    };
+    let edge = |r: f64| {
+        let block = extrude_at(rect(-r, -r, 20.0, 20.0), 0.0, 30.0);
+        let near = |p: DVec3| (p.x + r).abs() < 1e-9 && (p.y + r).abs() < 1e-9;
+        blend(&block, r, false, near)
+    };
+    let mut cases = Vec::new();
+    for r in [4.263, 4.255, 4.2, 4.0, 3.5] {
+        cases.push((format!("Langloch {r}"), slotted(r), inner, r));
+    }
+    for r in [4.925, 4.93, 5.0, 5.5] {
+        cases.push((
+            format!("Langbolzen {r}"),
+            stadium(r, 16.0, 0.0, 30.0),
+            outer,
+            r,
+        ));
+        cases.push((format!("Kante {r}"), edge(r), outer, r));
+    }
+    for (what, s, f, r) in cases {
+        for wall in cylinder_r(&s, r) {
+            for span in [[0.0, 30.0], [5.0, 20.0]] {
+                let got = insert_at(&s, wall, f, span).map(|t| volume(&t));
+                assert_eq!(got, Err(ThreadFormError::Smooth), "{what} {span:?}");
+            }
+        }
+    }
+}
+
+/// Gebogenes Langloch: Neben dem runden Ende liegen Bögen statt Ebenen, der innere kleiner als die Wand.
+#[test]
+fn curved_slot_is_refused_at_every_size() {
+    let f = form(M10_INNER);
+    for r in [4.263, 4.2, 3.5] {
+        let middle = 6.0;
+        let center = DVec2::new(middle, 0.0);
+        let arc = |center: DVec2, sweep: f64| Segment::Arc { center, sweep };
+        // Von der Wand um die Z-Achse eine Vierteldrehung um `center`.
+        let chain = ProfileLoop {
+            start: DVec2::new(-r, 0.0),
+            segments: vec![
+                arc(DVec2::ZERO, PI),
+                arc(center, -FRAC_PI_2),
+                arc(DVec2::new(middle, middle), PI),
+                arc(center, FRAC_PI_2),
+            ],
+        };
+        let block = extrude_at(rect(-15.0, -15.0, 25.0, 25.0), 0.0, 30.0);
+        let s = minus(&block, &extrude_at(chain, -1.0, 32.0));
+        let walls = cylinder_r(&s, r);
+        assert_eq!(walls.len(), 2);
+        for wall in walls {
+            let got = insert_at(&s, wall, f, [0.0, 30.0]).map(|t| volume(&t));
+            assert_eq!(got, Err(ThreadFormError::Smooth), "{r}");
+        }
+    }
+}
+
+/// Unten ein runder Schaft, darüber ein Langbolzen mit demselben runden Ende: Nur dort schließen Ebenen
+/// glatt an. Neben dem Gewinde stören sie nicht. Mit Überstand müssten sie mitwandern, das kann
+/// `edit_faces` hier nicht; still stehen bleiben sie nie.
+#[test]
+fn smooth_neighbours_beside_the_thread() {
+    let f = form(M10);
+    let threaded = |r: f64| {
+        let s = union(&cylinder(r, 0.0, 20.0), &stadium(r, 16.0, 20.0, 10.0));
+        let near = |face: &Face| face.surface.frame().origin.x.abs() < 1e-9;
+        let wall = cylinder_r(&s, r).into_iter().find(|w| near(&s.faces[*w]));
+        (volume(&s), insert_at(&s, wall.unwrap(), f, [0.0, 12.0]))
+    };
+    let (before, t) = threaded(f.crest);
+    let t = t.unwrap_or_else(|e| panic!("{e} ({e:?})"));
+    assert_sound(&t, "Schaft");
+    assert_volume(&t, before - removed(&f, 0.0, [0.0, 12.0], &[]), 2e-5);
+    for r in [5.0, 5.4] {
+        let got = threaded(r).1.map(|t| volume(&t));
+        assert!(matches!(got, Err(ThreadFormError::Trim(_))), "{r}: {got:?}");
+    }
+}
+
+/// Setzt das Gewinde an `body` (Wand mit dem Radius der Spitze und mit Überstand) ein, ohne Aussparung,
+/// mit Nut und mit Querloch: Bei jedem Maß entsteht derselbe Körper. Nur mit `groove_fails` darf eine
+/// Nut bei Überstand ein Fehler sein.
+fn same_at_every_size(
+    what: &str,
+    body: impl Fn(f64) -> Solid,
+    f: ThreadForm,
+    oversized: [f64; 2],
+    groove_fails: bool,
+) {
+    let span = [4.0, 18.0];
+    let groove = slot([4.0, -1.0, -5.0], [9.0, 1.0, 40.0], 0.4);
+    let hole = cross_hole(1.5, 11.0, 0.3, 0.0, 0.0);
+    let cases = [
+        ("glatt", vec![]),
+        ("Nut", vec![groove]),
+        ("quer", vec![hole]),
+    ];
+    for (cut, cutouts) in cases {
+        let want = volume(&with(&body(f.crest), &cutouts)) - removed(&f, 0.0, span, &cutouts);
+        for r in [f.crest, oversized[0], oversized[1]] {
+            let what = format!("{what}, {cut}, {r}");
+            let s = with(&body(r), &cutouts);
+            match insert_at(&s, cylinder_r(&s, r)[0], f, span) {
+                Err(ThreadFormError::Trim(_)) if groove_fails && cut == "Nut" && r != f.crest => {}
+                got => {
+                    let t = got.unwrap_or_else(|e| panic!("{what}: {e:?}"));
+                    assert_sound(&t, &what);
+                    assert_volume(&t, want, 2e-5);
+                }
+            }
+        }
+    }
+}
+
+/// Rundung am Ende der Wand: Sie wandert mit, an einer Nut geht das nicht.
+#[test]
+fn rounded_end_of_a_bolt_moves_along() {
+    let body = |r: f64| blend(&cylinder(r, 0.0, 24.0), 1.0, false, |p| p.z > 23.9);
+    same_at_every_size("Rundung", body, form(M10), [5.0, 5.4], true);
+}
+
+#[test]
+fn rounded_end_of_a_hole_moves_along() {
+    let body = |r: f64| {
+        let block = extrude_at(rect(-12.0, -12.0, 12.0, 12.0), 0.0, 24.0);
+        let s = minus(&block, &cylinder(r, -1.0, 30.0));
+        let rim = |p: DVec3| p.z > 23.9 && p.truncate().length() < 6.0;
+        blend(&s, 1.0, false, rim)
+    };
+    same_at_every_size("Rundung", body, form(M10_INNER), [4.2, 3.8], true);
+}
+
+#[test]
+fn round_bottom_of_a_hole_moves_along() {
+    let body = |r: f64| {
+        let block = extrude_at(rect(-12.0, -12.0, 12.0, 12.0), -12.0, 36.0);
+        let ball = k().make_sphere(r).unwrap();
+        minus(&block, &union(&ball, &cylinder(r, 0.0, 30.0)))
+    };
+    same_at_every_size("Kugel", body, form(M10_INNER), [4.2, 3.8], false);
+}
+
+/// Endet das Gewinde knapp unter der höchsten Stelle einer schrägen Stirn und läuft die Nut darunter
+/// durch, hängt der Rest der Wand an nichts mehr: Er ist wirklich ein eigenes Stück, kein Rechenfehler.
+/// Sein Volumen kommt aus der Formel für den Zylinderabschnitt.
+#[test]
+fn a_sliver_above_the_last_turn_is_real() {
+    let f = form(M10);
+    let (tilt, below) = (0.3_f64, 0.033);
+    let r = f.crest;
+    // Der Abschnitt beginnt im Abstand `y` von der Achse. Er ist schmaler als die Nut tief.
+    let y = r - below / tilt.tan();
+    assert!(y > f.root);
+    let chord = (r * r - y * y).sqrt();
+    let segment = r * r * (y / r).acos() - y * chord;
+    let sliver = tilt.tan() * (2.0 / 3.0 * chord.powi(3) - y * segment);
+    let tool = extrude_at(rect(-50.0, -50.0, 50.0, 50.0), 0.0, 50.0);
+    let end = 12.0 + r * tilt.tan() - below;
+    // Nach diesen Drehungen liegt einmal der stehende Gang, sonst die Nut unter der Stelle.
+    for (turn, loose) in [(0.0, false), (90.0_f64, true), (180.0, true)] {
+        let place = DMat4::from_rotation_z(turn.to_radians())
+            * DMat4::from_translation(DVec3::new(0.0, 0.0, 12.0))
+            * DMat4::from_rotation_x(tilt);
+        let s = minus(&bolt(15.0), &k().transform(&tool, &place).unwrap());
+        let t = threaded(&s, f, [0.0, end]);
+        let lumps = split_lumps(&t, &Tolerance::default());
+        assert_eq!(lumps.len(), if loose { 2 } else { 1 }, "{turn}°");
+        if loose {
+            let small = lumps.iter().map(volume).fold(f64::INFINITY, f64::min);
+            assert!(
+                (small - sliver).abs() < 1e-6 * sliver,
+                "{small} statt {sliver}"
+            );
+        }
     }
 }

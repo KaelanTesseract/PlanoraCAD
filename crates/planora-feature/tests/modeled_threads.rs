@@ -9,7 +9,7 @@ use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::*;
 use planora_i18n::{t as text_of, tr};
 use planora_kernel::{BoolOp, Curve, Face, Id, Solid, Surface};
-use planora_math::{DVec3, Frame, Tolerance};
+use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_sketch::model::{PointId, Sketch};
 use std::f64::consts::PI;
 
@@ -1241,4 +1241,108 @@ fn a_threaded_body_can_be_arranged_and_mirrored() {
     let m = add(&mut d, "Spiegeln", mirror);
     assert_volume(&d, m, one);
     assert!(!right_handed_turns(d.body(m).unwrap(), -20.0));
+}
+
+/// Säule der Höhe `h` über einem Langloch-Umriss: gesamte Länge `length`, Breite `width`, Mitte
+/// `center`, Länge entlang x.
+fn stadium(d: &mut Document, length: f64, width: f64, h: f64, center: DVec2) -> BodyRef {
+    let mut sketch = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    let (half, r) = ((length - width) / 2.0, width / 2.0);
+    let mut point = |x: f64, y: f64| sketch.add_point(center.x + x, center.y + y).unwrap();
+    let (left, right) = (point(-half, 0.0), point(half, 0.0));
+    let (a, b) = (point(-half, -r), point(half, -r));
+    let (c, e) = (point(half, r), point(-half, r));
+    sketch.add_line(a, b).unwrap();
+    sketch.add_arc(right, b, c).unwrap();
+    sketch.add_line(c, e).unwrap();
+    sketch.add_arc(left, e, a).unwrap();
+    let kind = FeatureKind::Sketch(SketchFeature {
+        sketch,
+        plane: SketchPlane::Standard(StandardPlane::XY),
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    });
+    let sketch = d.add_feature("Skizze", kind).unwrap();
+    let kind = FeatureKind::Extrude {
+        sketch,
+        profiles: ProfileSel::Index(0),
+        height: h,
+        taper: 0.0,
+        options: None,
+    };
+    add(d, "Extrusion", kind)
+}
+
+/// Kosmetisch wandern die Ebenen neben der gewählten Wand mit, modelliert geht es dort nicht. Das darf nicht
+/// vom Ausgangsmaß abhängen; früher blieben sie bei manchen Breiten still stehen.
+#[test]
+fn walls_with_smooth_neighbours_are_refused_at_every_size() {
+    let text = tr!(
+        "thread-error-modeled-smooth",
+        cause = tr!("kernel-thread-smooth").as_str()
+    );
+    let check =
+        |what: &str, build: &dyn Fn(&mut Document) -> BodyRef, internal: bool, want: f64| {
+            for both in [false, true] {
+                let mut d = Document::new();
+                let b = build(&mut d);
+                let chosen = |f: &Face| is_round(f) && (both || f.surface.frame().origin.x > 20.0);
+                let modeled = step(vec![pick(&d, b, chosen)], m10(internal), internal);
+                assert!(modeled.modeled);
+                let cosmetic = ThreadFeature {
+                    modeled: false,
+                    ..modeled.clone()
+                };
+                let got = refused(&mut d, kind(modeled));
+                assert!(got.ends_with(&text), "{what}, beide {both}: {got}");
+                let mut d = Document::new();
+                build(&mut d);
+                let c = add(&mut d, "Gewinde", kind(cosmetic));
+                assert_volume(&d, c, want);
+            }
+        };
+    for width in [8.526, 8.4, 7.0, 6.0] {
+        let slotted = |d: &mut Document| {
+            let q = block(d, DVec3::ZERO, v(40.0, 30.0, 30.0));
+            let tool = stadium(d, 16.0 + width, width, 30.0, DVec2::new(20.0, 15.0));
+            combine(d, q, tool, BoolOp::Difference)
+        };
+        check(&format!("Langloch {width}"), &slotted, true, 30194.739);
+    }
+    for width in [9.85, 10.0, 11.0, 12.0] {
+        let bolt = |d: &mut Document| stadium(d, 16.0 + width, width, 30.0, DVec2::new(20.0, 0.0));
+        check(&format!("Langbolzen {width}"), &bolt, false, 7014.039);
+    }
+}
+
+/// Dasselbe an einer gerundeten Kante eines Quaders.
+#[test]
+fn a_rounded_edge_is_refused_at_every_size() {
+    let text = tr!(
+        "thread-error-modeled-smooth",
+        cause = tr!("kernel-thread-smooth").as_str()
+    );
+    for radius in [4.925, 5.0, 5.5, 6.0] {
+        let mut d = Document::new();
+        let q = block(&mut d, DVec3::ZERO, v(20.0, 20.0, 30.0));
+        let s = d.body(q).unwrap();
+        let near = |p: DVec3| p.truncate().length() < 1e-9;
+        let (edge, _) = s
+            .edges
+            .iter()
+            .find(|(_, e)| near(e.curve.point(e.t0)) && near(e.curve.point(e.t1)))
+            .unwrap();
+        let edges = vec![EdgeRef::from_edge(s, edge, &Tolerance::default()).unwrap()];
+        let round = FeatureKind::Verrunden {
+            body: q,
+            edges,
+            art: BlendArt::Rundung { radius },
+            tangentenkette: true,
+        };
+        let q = add(&mut d, "Rundung", round);
+        let modeled = kind(m10_on(&d, q, false));
+        let got = refused(&mut d, modeled);
+        assert!(got.ends_with(&text), "R {radius}: {got}");
+    }
 }

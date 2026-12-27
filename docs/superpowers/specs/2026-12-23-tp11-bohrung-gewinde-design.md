@@ -335,6 +335,8 @@ zieht dann nur den Ring zwischen Spitze und Grund vom ganzen Körper ab.
   (`thread_form/resize.rs`). Grenzen die Gänge direkt an die Wand, ist das ein Fehler mit Grund.
   Mehrere Wände wandern gemeinsam, auch wenn sich ihre Bohrungen kreuzen. Bliebe nach dem Zusammenfügen eine
   Fläche geteilt, ist das ebenfalls ein Fehler.
+- **Glatt anschließende Nachbarn:** Am Langloch, am Langbolzen und an gerundeten Quaderkanten ist das modellierte
+  Gewinde bei jedem Ausgangsmaß ein Fehler mit Grund. Kosmetisch wandern die Nachbarn mit (§3).
 - **Material vor der Wand:** Fusion schneidet dahinter eine von außen unsichtbare Nut. Ein Gegenstück ließe sich
   dort nicht einschrauben. Bei uns ist das im Bereich des Gewindes ein Fehler mit Grund. Neben dem Gewinde bleibt
   das Material unverändert, ebenso ein Zapfen oder Stift, der die Wand nicht berührt.

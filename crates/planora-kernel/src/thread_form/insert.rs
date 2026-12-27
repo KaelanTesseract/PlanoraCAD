@@ -49,7 +49,8 @@ pub struct ThreadCut {
 ///
 /// Fehler: [`Wall`](ThreadFormError::Wall), wenn `wall` kein Zylinder ist, nicht zu den Maßen passt
 /// oder kürzer ist als das Gewinde; [`Protrusion`](ThreadFormError::Protrusion), wenn im Bereich des
-/// Gewindes Material von der Wand vorsteht; [`Neighbour`](ThreadFormError::Neighbour), wenn die Nut abseits
+/// Gewindes Material von der Wand vorsteht; [`Smooth`](ThreadFormError::Smooth), wenn sie dort glatt in
+/// eine Fläche übergeht, die mit ihr wandern müsste; [`Neighbour`](ThreadFormError::Neighbour), wenn die Nut abseits
 /// der Aussparungen eine andere Fläche träfe; [`Trim`](ThreadFormError::Trim), wenn sich das Gewinde
 /// nicht auf die Aussparungen zuschneiden lässt. Bei Abbruch über `cancel` ist es
 /// [`Cancelled`](ThreadFormError::Cancelled).

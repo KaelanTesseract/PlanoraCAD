@@ -37,6 +37,7 @@ use crate::bounds::exact_bounds;
 use crate::extrude::extrude;
 use crate::face_merge::merge_same_faces;
 use crate::face_ops::FaceOpError;
+use crate::face_ops::detail::Details;
 use crate::geometry::{Curve, Surface};
 use crate::ids::{Arena, Id};
 use crate::lumps::{gather_lumps, split_lumps};
@@ -67,6 +68,8 @@ const SLEEVE: f64 = 0.3;
 /// Drehung der Naht des Trennzylinders. Krumm, damit sie nicht auf einer Aussparung liegt.
 pub(super) const SEAM_ANGLE: f64 = 0.7137;
 
+/// Bis zu diesem Anteil des Wandradius ist ein glatt anschließender Zylinder eine gerundete Kante.
+const MAX_ROUNDING: f64 = 0.5;
 /// Vorläufige Marken: Fläche des Körpers mit ihrer Nummer, Schnittfläche beim Trennen.
 pub(super) const OWN: u64 = u64::MAX;
 pub(super) const CUT: u64 = u64::MAX - 1;
@@ -101,13 +104,20 @@ pub(super) fn insert_trimmed(
         tol,
         cancel: cancel.unwrap_or(&never),
     };
+    // Beim Wegrücken wie beim Aufmaß müssten solche Nachbarn mitwandern.
+    let smooth = wall.smooth_sides(tol);
+    let in_thread = |[a, b]: &[f64; 2]| *a < span[1] - tol.linear && *b > span[0] + tol.linear;
+    if smooth.iter().any(in_thread) {
+        return Err(ThreadFormError::Smooth);
+    }
     if on_size {
         return trimmer.run(&RAISES);
     }
     // Wie Fusion erst die Wand auf Maß bringen; was an ihr ansetzt, wandert mit.
     let sized = resized(solid, face, cut, tol, cancel)
         .and_then(|(sized, face, cut)| insert_trimmed(&sized, face, &cut, tol, cancel));
-    let clear = surplus >= CLEAR_SURPLUS * wall.radius;
+    // [`insert_direct`] ließe die glatten Nachbarn auf dem alten Maß stehen.
+    let clear = surplus >= CLEAR_SURPLUS * wall.radius && smooth.is_empty();
     match sized {
         // Der Schnitt nimmt auch den Überstand weg.
         Err(ThreadFormError::Trim(reason)) if clear => {
@@ -300,6 +310,23 @@ impl<'a> CutWall<'a> {
             }
         }
         rim
+    }
+
+    /// Höhen der Kanten, an denen die Wand glatt in eine Fläche übergeht, die mit ihr wandern müsste
+    /// (Langloch, gerundete Kante eines Quaders). Gerundete Kanten einer Aussparung und Übergänge an
+    /// den Enden der Wand zählen nicht.
+    fn smooth_sides(&self, tol: &Tolerance) -> Vec<[f64; 2]> {
+        // Eine solche Fläche schließt entlang der Achse an.
+        let along = |e: &Edge| matches!(e.curve, Curve::Line { .. }) && !self.is_at_end(e, tol);
+        let is_rounding = |f: &Face| matches!(f.surface, Surface::Cylinder { radius, .. } if radius <= MAX_ROUNDING * self.radius);
+        let details = Details::find(self.solid, tol);
+        let edges = self.pieces.iter().flat_map(|p| details.smooth_edges(*p));
+        edges
+            .filter(|(_, f)| !self.pieces.contains(f) && !is_rounding(&self.solid.faces[*f]))
+            .map(|(e, _)| &self.solid.edges[*e])
+            .filter(|e| along(e))
+            .map(|e| edge_heights(e, &self.frame))
+            .collect()
     }
 
     /// Liegt die Kante ganz am unteren oder oberen Ende der Wand?

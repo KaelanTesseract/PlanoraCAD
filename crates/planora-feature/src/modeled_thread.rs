@@ -53,6 +53,7 @@ fn reason(e: &ThreadFormError) -> String {
         ThreadFormError::Wall => tr!("thread-error-modeled-wall", cause = cause),
         ThreadFormError::Neighbour => tr!("thread-error-modeled-neighbour", cause = cause),
         ThreadFormError::Protrusion => tr!("thread-error-modeled-protrusion", cause = cause),
+        ThreadFormError::Smooth => tr!("thread-error-modeled-smooth", cause = cause),
         // Der Kernel nennt die Abhilfe selbst, wo es eine gibt.
         ThreadFormError::Trim(_) | ThreadFormError::Cancelled => cause,
     }

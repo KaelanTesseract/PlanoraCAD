@@ -38,6 +38,8 @@ pub enum ThreadFormError {
     /// Vor der Wand steht im Bereich des Gewindes Material vor, etwa eine Nase oder eine
     /// Abflachung im Loch.
     Protrusion,
+    /// Die Wand geht im Bereich des Gewindes glatt in eine andere Fläche über, etwa am Langloch.
+    Smooth,
     /// Das Gewinde lässt sich nicht auf die Wand zuschneiden (mit Grund).
     Trim(String),
     /// Abbruch durch den Aufrufer.
@@ -55,6 +57,7 @@ impl fmt::Display for ThreadFormError {
             ThreadFormError::Wall => tr!("kernel-thread-wall"),
             ThreadFormError::Neighbour => tr!("kernel-thread-neighbour"),
             ThreadFormError::Protrusion => tr!("kernel-thread-protrusion"),
+            ThreadFormError::Smooth => tr!("kernel-thread-smooth"),
             ThreadFormError::Trim(reason) => {
                 tr!("kernel-thread-trim", reason = reason.as_str())
             }
