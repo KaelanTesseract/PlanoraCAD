@@ -188,6 +188,9 @@ fn the_window_shows_the_fields_of_the_path() {
     ] {
         assert!(has(&seen, text), "{text}: {}", all(&seen));
     }
+    // Der Abstand steht anfangs auf 0: Das ist ein Hinweis und noch kein Fehler.
+    assert!(has(&seen, "Gib einen Abstand ein."), "{}", all(&seen));
+    assert!(!all(&seen).contains("Ungültige Eingabe"), "{}", all(&seen));
     // Der Startpunkt ist ein Anteil des Pfads und hat keine Einheit; mm steht nur am Abstand.
     assert_eq!(all(&seen).matches("| mm").count(), 1, "{}", all(&seen));
     // Ein leerer oder zu großer Startpunkt hält das Übernehmen auf.

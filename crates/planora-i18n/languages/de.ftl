@@ -6209,6 +6209,7 @@ pattern-tip-construction = Eine Ebene, Achse oder einen Punkt in der Ansicht ode
 pattern-field-path = Pfad
 pattern-tip-path = Kanten oder Skizzenkurven, die zusammenhängen. Ein weiterer Klick nimmt eine dazu oder heraus.
 pattern-pick-path = eine Kante oder Skizzenkurve
+pattern-pick-distance = Gib einen Abstand ein.
 pattern-path-reverse = Umkehren
 pattern-tip-path-reverse = Beginnt am anderen Ende des Pfads.
 pattern-tip-start = Anteil der Pfadlänge von 0 bis 1, bei dem das Original sitzt. Der Abstand zählt trotzdem ab dem Anfang des Pfads.

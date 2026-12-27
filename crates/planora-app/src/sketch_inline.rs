@@ -161,8 +161,8 @@ pub fn suggestion(se: &SketchSession, sf: &SketchFeature, kind: FieldKind) -> St
     }
 }
 
-/// Der Faktor des Maßstabs als Zahl ohne Einheit, ohne überflüssige Nullen.
-fn format_factor(v: f64) -> String {
+/// Eine Zahl ohne Einheit (Maßstab, Startpunkt, Anzahl), ohne überflüssige Nullen.
+pub(crate) fn format_factor(v: f64) -> String {
     trimmed_number(v, 4)
 }
 

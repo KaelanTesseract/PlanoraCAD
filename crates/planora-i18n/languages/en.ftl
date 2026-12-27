@@ -6231,6 +6231,7 @@ pattern-tip-construction = Click a plane, axis or point in the view or the brows
 pattern-field-path = Path
 pattern-tip-path = Connected edges or sketch curves. Another click adds or removes one.
 pattern-pick-path = an edge or a sketch curve
+pattern-pick-distance = Enter a distance.
 pattern-path-reverse = Reverse
 pattern-tip-path-reverse = Starts at the other end of the path.
 pattern-tip-start = Fraction of the path length from 0 to 1 at which the original sits. The distance still counts from the beginning of the path.

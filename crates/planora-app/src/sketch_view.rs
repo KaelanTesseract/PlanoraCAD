@@ -719,12 +719,15 @@ pub fn shown_value(
     }
 }
 
-/// Wert mit Einheit (Anzeigeeinheit oder °).
+/// Wert mit Einheit (Anzeigeeinheit oder °); Anzahl und Startpunkt eines Musters ohne.
 pub fn value_text(kind: &ConstraintKind, v: f64) -> String {
     if is_angle(kind) {
         format_angle(v)
     } else if is_count(kind) {
         format_number(v, 0)
+    } else if matches!(kind, ConstraintKind::PatternValue(_, PatternSlot::Start, _)) {
+        // Der Startpunkt ist ein Anteil des Pfads.
+        crate::sketch_inline::format_factor(v)
     } else {
         format_length(v)
     }

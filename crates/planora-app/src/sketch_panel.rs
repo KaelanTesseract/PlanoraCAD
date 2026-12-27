@@ -2248,8 +2248,8 @@ fn tool_button_state(
 /// Nachkommastellen, in einer anderen Anzeigeeinheit umgerechnet wie die Formelfelder).
 fn editor_text(value: f64, unit: ParamUnit) -> String {
     if unit == ParamUnit::Number {
-        // Die Anzahl eines Musters: ganzzahlig, ohne Einheit.
-        format_number(value, 0)
+        // Anzahl oder Startpunkt eines Musters, ohne Einheit.
+        crate::sketch_inline::format_factor(value)
     } else if unit == ParamUnit::Angle {
         format_number(value.to_degrees(), 1)
     } else if current_unit() == DisplayUnit::Millimeter {

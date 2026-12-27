@@ -815,6 +815,13 @@ impl FaceWindow for PatternForm {
             return Err(crate::msg!("pattern-error-no-axis"));
         }
         let (layout, formulas) = self.layout(state)?;
+        // Die Vorgabe 0 ist noch keine falsche Eingabe.
+        if let PatternLayout::Path(p) = &layout
+            && p.value == 0.0
+            && p.count.round() > 1.0
+        {
+            return Err(crate::msg!("pattern-pick-distance"));
+        }
         // Ein Exemplar außerhalb der jetzigen Anzahl gibt es nicht mehr.
         let mut suppressed = self.suppressed.clone();
         if let Ok(numbers) = layout.numbers() {
