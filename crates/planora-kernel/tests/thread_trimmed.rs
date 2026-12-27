@@ -1635,9 +1635,10 @@ fn rounded_edges_need_a_wall_near_the_size() {
         let t = thread(5.0).unwrap_or_else(|e| panic!("{size}: {e:?}"));
         assert_sound(&t, "Abflachung");
         assert_volume(&t, want, 1e-5);
-        // Die Grenze liegt bei 0,1 Steigungen.
-        assert!(thread(f.crest + 0.149).is_ok(), "{size}");
-        for r in [f.crest + 0.151, 5.4] {
+        // Die Grenze liegt bei 0,105 Steigungen.
+        let near = thread(f.crest + 0.157).unwrap_or_else(|e| panic!("{size}: {e:?}"));
+        assert_sound(&near, "Grenze");
+        for r in [f.crest + 0.158, 5.4] {
             assert_eq!(thread(r).map(|t| volume(&t)), too_far(), "{size}, {r}");
         }
     }
@@ -1678,6 +1679,25 @@ fn a_far_wall_works_when_it_is_sized_before_rounding() {
         assert_sound(&t, "erst auf Maß");
         assert_volume(&t, want, 1e-6);
     }
+}
+
+/// Genau auf dem Maß der Spitze und an einer schrägen Stirn geht eine gerundete Nut nicht. Die Meldung nennt
+/// beide Bedingungen; dass es geht, wenn sie erfüllt sind, prüft `grooves_with_rounded_edges_need_a_wall_near_the_size`.
+#[test]
+fn a_rounded_groove_names_what_it_needs() {
+    let want = tr!("kernel-thread-cutout-rounded").to_string();
+    for (inner, f, r) in [(false, M10, 4.925), (true, M10_INNER, 4.263)] {
+        let s = dress_groove(&grooved(inner, r), r, false);
+        let got = insert_at(&s, cylinder_r(&s, r)[0], form(f), [4.0, 14.0]);
+        assert_eq!(reason(got), want, "innen {inner}");
+    }
+    let above = turned(&[(0.0, 0.0), (20.0, 0.0), (20.0, 9.0), (0.0, 9.0)]);
+    let tilt = DMat4::from_translation(DVec3::Z * 18.0) * DMat4::from_rotation_y(0.2);
+    let above = k().transform(&above, &tilt).unwrap();
+    let s = dress_groove(&minus(&grooved(false, 5.0), &above), 5.0, false);
+    let got = insert_at(&s, cylinder_r(&s, 5.0)[0], form(M10), [4.0, 14.0]);
+    // Dort scheitert schon der Schnitt, mit eigenem Grund.
+    assert!(!reason(got).is_empty());
 }
 
 /// Dasselbe an einer Nut in Bolzen und Loch. Scharfe und gefaste Kanten gehen bei jedem Maß.

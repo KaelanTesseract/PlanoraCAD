@@ -70,7 +70,8 @@ pub(super) const SEAM_ANGLE: f64 = 0.7137;
 
 /// Bis zu diesem Überstand (in Steigungen) schneidet [`insert_direct`] eine Wand mit gerundeten Kanten.
 /// Die Rundungen bleiben dabei auf dem alten Maß; bei großem Überstand verschwänden sie still.
-const MAX_ROUNDED_SURPLUS: f64 = 0.1;
+/// Auf Nennmaß stehen die Gewinde der Bibliothek bis zu 0,103 Steigungen ab.
+const MAX_ROUNDED_SURPLUS: f64 = 0.105;
 /// Vorläufige Marken: Fläche des Körpers mit ihrer Nummer, Schnittfläche beim Trennen.
 pub(super) const OWN: u64 = u64::MAX;
 pub(super) const CUT: u64 = u64::MAX - 1;

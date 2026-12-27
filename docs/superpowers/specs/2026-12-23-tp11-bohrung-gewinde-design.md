@@ -312,11 +312,11 @@ und eine geteilte ebene Fläche an der Wand gehen deshalb nur, wenn die Wand min
 Spitze steht und an Ebenen quer zur Achse oder an Kegeln um sie endet (Stirn, Kopf, Fase, Senkung, Bohrgrund);
 sonst kommt ein Fehler mit Grund. Der Bolzen Ø 10 mit M10 erfüllt das, auch mit Fase am Ende.
 An einer glatten Wand geht eine geteilte Stirn immer.
-Mit gerundeten Kanten darf die Wand höchstens 0,1 Steigungen (am Radius) neben der Spitze stehen (M10 auf Ø 10:
-0,075 von 0,15). Der Schnitt lässt die Rundung auf dem alten Maß; an einem Bolzen Ø 10,8 fiele eine Rundung von 0,3
+Mit gerundeten Kanten darf die Wand höchstens 0,105 Steigungen (am Radius) neben der Spitze stehen (M10 auf Ø 10:
+0,075 von 0,158). Der Schnitt lässt die Rundung auf dem alten Maß; an einem Bolzen Ø 10,8 fiele eine Rundung von 0,3
 ganz weg. Darüber kommt ein Fehler mit dem Rat, die Wand vor dem Runden auf das Nennmaß zu bringen. Bis zur Grenze
 bleibt eine kleine Abweichung: Bolzen Ø 10 × 20 mit Abflachung bei x = 3,8 und Rundung 2,4, Gang von 4 bis 14:
-1319,706 mm³ bei Ø 10 und 1320,617 mm³ knapp an der Grenze (Ø 10,15). Scharfe und gefaste Kanten sind nicht begrenzt.
+1319,706 mm³ bei Ø 10 und 1320,674 mm³ knapp an der Grenze (Ø 10,16). Scharfe und gefaste Kanten sind nicht begrenzt.
 Eine gerundete Kante ist nach außen gewölbt und läuft in eine ebene oder hohle Fläche aus. Geht die Wand anders
 glatt in einen Nachbarn über (Langloch, Oval, Quaderkante), kommt bei jedem Ausgangsmaß ein Fehler.
 

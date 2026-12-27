@@ -5254,18 +5254,18 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   Stellen je Freiformkante. Eine Länge genau am Austritt kann knapp abgelehnt werden.
 - **Sehr viele Gewindelinien:** Eine Linie hat höchstens 20 000 Schritte, alle zusammen 100 000.
   Darüber wird sie gröber und zeigt weniger Gänge als das Gewinde hat. Maße und Körper bleiben gleich.
-- **Modelliertes Gewinde an einer Wand mit Aussparung:** Eine gerundete Kante zwischen
-  Querloch oder Nut und der Wand und eine geteilte ebene Fläche an der Wand gehen nur, wenn die Wand mindestens
-  0,1 % des Radius über der Spitze steht und an Ebenen quer zur Achse oder an Kegeln um sie endet (Fase, Senkung,
-  Bohrgrund). An einer schrägen Stirn oder einer Hohlkehle geht es nicht. Sonst kommt ein Fehler mit Grund; beides geht
-  dann nach dem Gewinde. Der Kernel rückt die Wand sonst vor dem Schnitt weg; Rundungen wanderten mit, geteilte
-  Flächen verlören ihre Teilung. In Fusion geht die gerundete Kante (an einer Nut gemessen).
-  Außerdem darf die Wand bei gerundeten Kanten höchstens 0,1 Steigungen (am Radius) neben der Spitze stehen. Die
-  Rundung bleibt auf dem alten Maß; weiter weg verschwände sie still, darum kommt ein Fehler. Auf Nennmaß bleibt
-  eine kleine Abweichung (M10 an einer Nut, Rundung 0,3: 603,993 statt 603,894 mm³ in Fusion). Acht der 842
-  Bibliotheksgewinde liegen auf Nennmaß knapp darüber (M2x0,25 und M2,2x0,25 außen, #0-80 und #1-72 UNF innen,
-  0,101 bis 0,103 Steigungen) und gehen mit gerundeter Kante nicht. Gefaste Kanten prüft der Kernel nicht: Er kann
-  sie nicht von einer schrägen Nutwand unterscheiden. An einem zu dicken Bolzen fällt die Fase deshalb weg.
+- **Modelliertes Gewinde an einer Wand mit Aussparung:** Eine gerundete Kante zwischen Querloch oder Nut und der
+  Wand und eine geteilte ebene Fläche an der Wand gehen nur, wenn die Wand mindestens 0,1 % des Radius über der
+  Spitze steht und an Ebenen quer zur Achse oder an Kegeln um sie endet (Fase, Senkung, Bohrgrund). An einer
+  schrägen Stirn oder einer Hohlkehle geht es nicht. Sonst kommt ein Fehler mit Grund; die Teilung geht dann nach
+  dem Gewinde, die Rundung nur an einer Wand, die vor dem Runden auf Nennmaß lag. Der Kernel rückt die Wand sonst
+  vor dem Schnitt weg; Rundungen wanderten mit, geteilte Flächen verlören ihre Teilung. In Fusion geht die gerundete
+  Kante (an einer Nut gemessen). Außerdem darf die Wand bei gerundeten Kanten höchstens 0,105 Steigungen (am Radius)
+  neben der Spitze stehen. Die Rundung bleibt auf dem alten Maß; weiter weg verschwände sie still, darum kommt ein
+  Fehler. Auf Nennmaß bleibt eine kleine Abweichung (M10 an einer Nut, Rundung 0,3: 603,993 statt 603,894 mm³ in
+  Fusion). Alle 842 Bibliotheksgewinde liegen auf Nennmaß unter der Grenze (höchstens 0,103 Steigungen). Gefaste
+  Kanten prüft der Kernel nicht: Er kann sie nicht von einer schrägen Nutwand unterscheiden. An einem zu dicken
+  Bolzen fällt die Fase deshalb weg.
 - **Modelliertes Gewinde, Material vor der Wand (Abweichung von Fusion):** Steht im Bereich des Gewindes Material
   von der Wand vor (D-Loch, Feder, Nase), kommt ein Fehler mit Grund. Fusion schneidet dahinter eine von außen
   unsichtbare Nut. Grund: Eine Schraube passt dort nicht hinein, und den Hohlraum sähe niemand. Neben dem Gewinde
