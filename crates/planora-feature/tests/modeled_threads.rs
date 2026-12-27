@@ -547,7 +547,7 @@ fn an_earlier_line_stays_beside_the_modeled_part() {
 fn switching_keeps_references() {
     let mut d = Document::new();
     let m16 = library(ThreadStandard::IsoMetric, "M16x2", false);
-    let head = cylinder_at(&mut d, m16.dims.major, 5.0, v(0.0, 0.0, -5.0));
+    let head = cylinder_at(&mut d, 16.0, 5.0, v(0.0, 0.0, -5.0));
     let b = bolt(&mut d, 10.0, 20.0);
     let b = combine(&mut d, head, b, BoolOp::Union);
     let shaft = pick(&d, b, |f| is_radius(f, 5.0));
@@ -562,15 +562,9 @@ fn switching_keeps_references() {
     let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
     sk.add_point(1.0, 1.0).unwrap();
     let sketch = sketch(&mut d, sk, SketchPlane::OnFace(end));
-    let chamfer = blend(
-        &mut d,
-        g,
-        m16.dims.major / 2.0,
-        -5.0,
-        BlendArt::FaseGleich { abstand: 0.5 },
-    );
+    let chamfer = blend(&mut d, g, 8.0, -5.0, BlendArt::FaseGleich { abstand: 0.5 });
     let mut plain = step(
-        vec![pick(&d, chamfer, |f| is_radius(f, m16.dims.major / 2.0))],
+        vec![pick(&d, chamfer, |f| is_radius(f, 8.0))],
         m16.clone(),
         false,
     );
@@ -618,6 +612,48 @@ fn a_second_step_threads_another_wall() {
             faces: walls.faces[..1].to_vec(),
         }];
         s = add(&mut d, "Gewinde", kind(step(picks, m10(false), false)));
+    }
+    assert_volume(&d, s, 5000.0 + 2.0 * 1897.398 / 3.0);
+}
+
+/// Ein kosmetisches Gewinde bringt den Kopf auf sein Maß, obwohl der Schaft schon Gänge hat.
+#[test]
+fn a_cosmetic_thread_resizes_beside_modeled_turns() {
+    let mut d = Document::new();
+    let m16 = library(ThreadStandard::IsoMetric, "M16x2", false);
+    let head = cylinder_at(&mut d, 16.0, 5.0, v(0.0, 0.0, -5.0));
+    let shaft = bolt(&mut d, 10.0, 20.0);
+    let b = combine(&mut d, head, shaft, BoolOp::Union);
+    let shaft = pick(&d, b, |f| is_radius(f, 5.0));
+    let turned = add(
+        &mut d,
+        "Gewinde",
+        kind(step(vec![shaft], m10(false), false)),
+    );
+    let before = volume(&d, turned);
+    let r = m16.dims.major / 2.0;
+    let mut plain = step(vec![pick(&d, turned, |f| is_radius(f, 8.0))], m16, false);
+    plain.modeled = false;
+    let last = add(&mut d, "Gewinde", kind(plain));
+    let want = before - PI * 5.0 * (64.0 - r * r);
+    assert_near(volume(&d, last), want, 1e-6 * want);
+    let lines = cosmetic_threads(&d);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].feature, last.feature);
+}
+
+/// Die zweite Wand ist zu dünn und wächst neben den Gängen der ersten auf ihr Maß.
+#[test]
+fn a_second_modeled_thread_on_a_thin_wall() {
+    let mut d = Document::new();
+    let plate = block(&mut d, v(-10.0, -10.0, -5.0), v(50.0, 20.0, 5.0));
+    let a = bolt(&mut d, 10.0, 10.0);
+    let b = cylinder_at(&mut d, 9.6, 10.0, v(30.0, 0.0, 0.0));
+    let s = combine(&mut d, plate, a, BoolOp::Union);
+    let mut s = combine(&mut d, s, b, BoolOp::Union);
+    for r in [5.0, 4.8] {
+        let wall = pick(&d, s, |f| is_radius(f, r));
+        s = add(&mut d, "Gewinde", kind(step(vec![wall], m10(false), false)));
     }
     assert_volume(&d, s, 5000.0 + 2.0 * 1897.398 / 3.0);
 }

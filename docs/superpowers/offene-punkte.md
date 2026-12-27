@@ -5274,6 +5274,15 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   Zylinder, die nebeneinander liegen, bekommen das Gewinde, auch wenn nur eines gewählt ist (zwei Arme mit
   Schlitz). Fusion schneidet nur das gewählte und lässt unter den anderen Hohlräume. Grund: Diese Hohlräume will
   niemand, und eine Mutter passt nur, wenn beide Arme das Gewinde tragen.
+- **Weiteres Gewinde an einem Körper mit Gängen:** Das Gewinde bringt seine Wand auch dann auf Maß, wenn der
+  Körper schon Gänge oder andere Freiformflächen hat. Grenzen sie direkt an diese Wand (glatter Rest neben einem
+  Gewinde, oder eine Fase, die bis an die Nut des Nachbarn reicht), kommt ein Fehler mit Grund. Dann zuerst das Maß
+  ändern. Vereinzelt scheitert es auch an gerundeten Nutkanten, die ohne Gänge gehen (in der Zufallsprobe
+  1 von 449 Körpern).
+- **„Fläche versetzen“, „Fläche ersetzen“ und „Flächen verschieben“ an einem Körper mit modellierten Gängen**
+  lehnt das Programm ab, auch wenn die Fläche weit weg liegt (Abweichung von Fusion). Grund: Die
+  Flächenbefehle bauen den ganzen Körper neu auf und können das mit Freiformflächen nicht. Abhilfe: die Fläche
+  vor dem Gewinde ändern.
 - **Rechenzeit:** 100 Bohrungen M6 in einer Platte 300×300×10 brauchen im Release unter Windows 4,2 bis
   4,4 s (Zeittest `hundred_threaded_holes_timing`, Grenzwert 8,9 s). Fast alles davon ist das Bohren, die
   Gewindelinien brauchen unter 1 ms. Die Vorschau braucht nach jeder Änderung genauso lange (bei

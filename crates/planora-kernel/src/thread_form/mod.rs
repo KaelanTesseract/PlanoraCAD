@@ -6,12 +6,14 @@ mod direct;
 mod insert;
 mod profile;
 mod rejoin;
+mod resize;
 mod room;
 mod trimmed;
 
 pub use build::thread_body;
 pub use insert::{ThreadCut, insert_thread};
 pub use profile::ThreadForm;
+pub use resize::offset_walls;
 
 use crate::boolean::budget::cancelled;
 use planora_i18n::tr;

@@ -4,7 +4,7 @@
 //! anschließen (Langloch, Rundung zwischen zwei Seiten).
 
 use planora_i18n::tr;
-use planora_kernel::face_ops::{FaceChange, FaceEdit, edit_faces};
+use planora_kernel::thread_form::offset_walls;
 use planora_kernel::{AnalyticKernel, Face, FaceTag, Id, Solid, Surface};
 use planora_math::{DVec3, Frame, Tolerance};
 use std::sync::atomic::AtomicBool;
@@ -321,7 +321,7 @@ fn merged(p: &Picked, after: &Solid, radius: f64, tol: &Tolerance) -> Vec<Id<Fac
 }
 
 /// Bringt die Flächen `picks` von `s` auf den Radius `radius`, Flächen mit gleichem Versatz
-/// zusammen.
+/// zusammen. Freiformflächen abseits davon, etwa frühere Gänge, bleiben unberührt.
 pub(crate) fn resize(
     s: &Solid,
     picks: &[Picked],
@@ -364,11 +364,8 @@ pub(crate) fn resize(
                 next.push(piece);
                 continue;
             }
-            let edit = FaceEdit {
-                faces,
-                change: FaceChange::Offset(distance),
-            };
-            next.extend(edit_faces(&piece, &edit, tol, cancel).map_err(kernel_error)?);
+            let moved = offset_walls(&piece, &faces, distance, tol, cancel);
+            next.extend(moved.map_err(kernel_error)?);
         }
         pieces = next;
     }

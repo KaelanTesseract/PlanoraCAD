@@ -192,6 +192,8 @@ mod thread_form;
 mod thread_insert;
 #[path = "thread_later_cuts.rs"]
 mod thread_later_cuts;
+#[path = "thread_resize.rs"]
+mod thread_resize;
 #[path = "thread_trimmed.rs"]
 mod thread_trimmed;
 #[path = "topology.rs"]

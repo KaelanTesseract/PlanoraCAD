@@ -6,7 +6,7 @@
 
 use crate::boolean::sew::{merge_collinear_at, without_unused};
 use crate::face_merge::merge_cocircular_at;
-use crate::geometry::Surface;
+use crate::geometry::{Surface, UvRect};
 use crate::ids::Id;
 use crate::topology::{
     Edge, EdgeUse, Face, HalfEdge, Loop, Solid, UnionFind, Vertex, connected_shells, edge_uses,
@@ -82,7 +82,7 @@ pub(super) fn rejoin(
 }
 
 /// Derselbe Träger mit demselben Rahmen, damit auch der Parameterbereich passt.
-fn same_carrier(a: &Face, b: &Face, tol: &Tolerance) -> bool {
+pub(super) fn same_carrier(a: &Face, b: &Face, tol: &Tolerance) -> bool {
     let near = |x: f64, y: f64| (x - y).abs() <= tol.linear;
     let same_frame = |a: &Frame, b: &Frame| {
         a.origin.distance(b.origin) <= tol.linear
@@ -147,7 +147,23 @@ fn joined(solid: &Solid, members: &[Id<Face>], shared: &[Seam]) -> Option<Face> 
         .filter(|lp| area(solid, surface, lp).is_none())
         .collect();
     match around[..] {
-        [] => face_of(solid, members[0], loops),
+        [] => face_of(solid, members, loops),
+        // Kegel bis zur Spitze: Sein Rand läuft rundum, die Naht zur Spitze gehört dazu.
+        [only] => {
+            let tip = |id: &&Id<Face>| {
+                let face = &solid.faces[**id];
+                matches!(face.surface, Surface::Cone { .. })
+                    && area(solid, surface, &face.outer).is_none()
+            };
+            let tip = *members.iter().find(tip)?;
+            let inner = loops.iter().filter(|lp| !std::ptr::eq(*lp, only));
+            Some(Face {
+                inner: inner.cloned().collect(),
+                outer: only.clone(),
+                patch: whole_patch(solid, members),
+                ..solid.faces[tip].clone()
+            })
+        }
         [a, b] => {
             let seam = path(solid, a, b, shared)?;
             let rest: Vec<Seam> = shared
@@ -155,7 +171,7 @@ fn joined(solid: &Solid, members: &[Id<Face>], shared: &[Seam]) -> Option<Face> 
                 .filter(|(edge, _)| !seam.contains(edge))
                 .copied()
                 .collect();
-            face_of(solid, members[0], loops_without(solid, members, &rest)?)
+            face_of(solid, members, loops_without(solid, members, &rest)?)
         }
         _ => None,
     }
@@ -247,9 +263,31 @@ fn loops_without(solid: &Solid, members: &[Id<Face>], shared: &[Seam]) -> Option
     Some(loops)
 }
 
-/// Fläche wie `like` mit diesen Schleifen; die mit dem Umlaufsinn seiner äußeren ist außen.
-fn face_of(solid: &Solid, like: Id<Face>, mut loops: Vec<Loop>) -> Option<Face> {
-    let like = &solid.faces[like];
+/// Parameterbereich, der die aller Flächen `members` umfasst. Nach dem Versetzen eines Stücks sind
+/// sie verschieden groß.
+fn whole_patch(solid: &Solid, members: &[Id<Face>]) -> Option<UvRect> {
+    let surface = &solid.faces[members[0]].surface;
+    let united = |[a0, a1]: [f64; 2], [b0, b1]: [f64; 2], period: Option<f64>| {
+        let shift = period.map_or(0.0, |p| p * (0.5 * (a0 + a1 - b0 - b1) / p).round());
+        let (lo, hi) = (a0.min(b0 + shift), a1.max(b1 + shift));
+        match period {
+            Some(p) if hi - lo >= p && a1 - a0 >= p - 1e-9 => (a0, a1),
+            Some(p) if hi - lo >= p => (lo, lo + p),
+            _ => (lo, hi),
+        }
+    };
+    let patches = members.iter().map(|id| solid.faces[*id].patch);
+    patches.reduce(|a, b| {
+        let (a, b) = (a?, b?);
+        let (u0, u1) = united([a.u0, a.u1], [b.u0, b.u1], surface.u_period());
+        let (v0, v1) = united([a.v0, a.v1], [b.v0, b.v1], surface.v_period());
+        Some(UvRect { u0, u1, v0, v1 })
+    })?
+}
+
+/// Fläche wie `members[0]` mit diesen Schleifen; die mit dem Umlaufsinn seiner äußeren ist außen.
+fn face_of(solid: &Solid, members: &[Id<Face>], mut loops: Vec<Loop>) -> Option<Face> {
+    let like = &solid.faces[members[0]];
     let sign = area(solid, &like.surface, &like.outer)?.signum();
     let areas: Vec<f64> = loops
         .iter()
@@ -265,6 +303,7 @@ fn face_of(solid: &Solid, like: Id<Face>, mut loops: Vec<Loop>) -> Option<Face> 
     Some(Face {
         outer,
         inner: loops,
+        patch: whole_patch(solid, members),
         ..like.clone()
     })
 }

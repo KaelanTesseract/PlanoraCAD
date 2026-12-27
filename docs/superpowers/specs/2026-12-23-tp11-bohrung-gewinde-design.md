@@ -330,6 +330,9 @@ zieht dann nur den Ring zwischen Spitze und Grund vom ganzen Körper ab.
   Kegel (Bohrgrund) oder einer schrägen Stirn verschiebt es sich, bei Ø 8,4 auf 8,526 und 118° um 0,038 mm.
   Ein Gewinde bis zum Ende der Wand geht mit; ein Ende dazwischen bleibt auf seiner Höhe. Weil Fusion die Wand
   zuerst auf Maß bringt, beginnt der Gang am unteren Ende der neuen Wand.
+- **Aufmaß neben vorhandenen Gängen:** Auch dann bringt das Gewinde seine Wand auf Maß. Der Kernel trennt dafür das
+  Stück mit der Wand als Rohr ab, versetzt sie dort und fügt beide Stücke wieder zusammen
+  (`thread_form/resize.rs`). Grenzen die Gänge direkt an die Wand, ist das ein Fehler mit Grund.
 - **Material vor der Wand:** Fusion schneidet dahinter eine von außen unsichtbare Nut. Ein Gegenstück ließe sich
   dort nicht einschrauben. Bei uns ist das im Bereich des Gewindes ein Fehler mit Grund. Neben dem Gewinde bleibt
   das Material unverändert, ebenso ein Zapfen oder Stift, der die Wand nicht berührt.

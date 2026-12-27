@@ -26,6 +26,7 @@ use super::direct::insert_direct;
 use super::insert::SmoothWall;
 use super::profile::MIN_SIZE;
 use super::rejoin::rejoin;
+use super::resize::offset_walls;
 use super::room::{LazyFace, Room};
 use super::{ThreadCut, ThreadForm, ThreadFormError};
 use crate::boolean::sew::{merge_collinear_at, without_unused};
@@ -35,7 +36,7 @@ use crate::boolean::{
 use crate::bounds::exact_bounds;
 use crate::extrude::extrude;
 use crate::face_merge::merge_same_faces;
-use crate::face_ops::{FaceChange, FaceEdit, FaceOpError, edit_faces};
+use crate::face_ops::FaceOpError;
 use crate::geometry::{Curve, Surface};
 use crate::ids::{Arena, Id};
 use crate::lumps::{gather_lumps, split_lumps};
@@ -64,7 +65,7 @@ const OVERRUN: f64 = 0.3;
 /// Außenrand des abgetrennten Stücks neben einer Lochwand, ab dem Grund in Gewindetiefen.
 const SLEEVE: f64 = 0.3;
 /// Drehung der Naht des Trennzylinders. Krumm, damit sie nicht auf einer Aussparung liegt.
-const SEAM_ANGLE: f64 = 0.7137;
+pub(super) const SEAM_ANGLE: f64 = 0.7137;
 
 /// Vorläufige Marken: Fläche des Körpers mit ihrer Nummer, Schnittfläche beim Trennen.
 pub(super) const OWN: u64 = u64::MAX;
@@ -367,11 +368,8 @@ impl<'a> CutWall<'a> {
         }
         for lump in &with_wall {
             let moving = lump.faces.iter().filter(|(_, f)| is_chosen(f));
-            let edit = FaceEdit {
-                faces: moving.map(|(id, _)| id).collect(),
-                change: FaceChange::Offset(distance),
-            };
-            let moved = edit_faces(lump, &edit, tol, cancel).map_err(from_face_op)?;
+            let moving: Vec<Id<Face>> = moving.map(|(id, _)| id).collect();
+            let moved = offset_walls(lump, &moving, distance, tol, cancel).map_err(from_face_op)?;
             check_moved(lump, &moved, (chosen, followers), tol)?;
             lumps.extend(moved);
         }
@@ -511,7 +509,7 @@ fn on_carrier(surface: &Surface, p: DVec3, tol: &Tolerance) -> bool {
 const SAMPLES: u32 = 64;
 
 /// `n + 1` Punkte der Kante, beide Enden eingeschlossen.
-fn points(e: &Edge, n: u32) -> Vec<DVec3> {
+pub(super) fn points(e: &Edge, n: u32) -> Vec<DVec3> {
     (0..=n)
         .map(|i| e.t0 + (e.t1 - e.t0) * f64::from(i) / f64::from(n))
         .map(|t| e.curve.point(t))
@@ -644,7 +642,7 @@ impl Trimmer<'_> {
                 united => united?,
             };
         }
-        result = self.without_split_edges(rejoined(result, self.tol));
+        result = without_split_edges(rejoined(result, self.tol), self.wall.solid, self.tol);
         self.check_edges(&result, around)?;
         self.restore_tags(&mut result)?;
         self.check_cancel()?;
@@ -744,27 +742,6 @@ impl Trimmer<'_> {
             }
         }
         Ok(())
-    }
-
-    /// Fügt gerade Kanten wieder zusammen, die erst das Trennen geteilt hat.
-    fn without_split_edges(&self, mut solid: Solid) -> Solid {
-        let before: Vec<DVec3> = self
-            .wall
-            .solid
-            .vertices
-            .iter()
-            .map(|(_, v)| v.point)
-            .collect();
-        let new: Vec<Id<Vertex>> = solid
-            .vertices
-            .iter()
-            .filter(|(_, v)| before.iter().all(|p| p.distance(v.point) > self.tol.linear))
-            .map(|(id, _)| id)
-            .collect();
-        for v in new {
-            merge_collinear_at(&mut solid, v);
-        }
-        without_unused(&solid)
     }
 
     fn check_cancel(&self) -> Result<(), ThreadFormError> {
@@ -930,32 +907,13 @@ impl Trimmer<'_> {
             y: frame.y * cos - frame.x * sin,
             ..frame
         };
-        self.extruded(vec![radius], &turned, z1 - z0)
+        prism(vec![radius], &turned, z1 - z0, self.tol)
     }
 
     /// Rohr um die Achse der Wand zwischen zwei Radien und zwei Höhen.
     fn tube(&self, [a, b]: [f64; 2], [z0, z1]: [f64; 2]) -> Result<Solid, ThreadFormError> {
         let frame = raised(&self.wall.frame, z0);
-        self.extruded(vec![a.max(b), a.min(b)], &frame, z1 - z0)
-    }
-
-    /// Prisma über Kreisen um den Ursprung: der erste außen, die übrigen Löcher.
-    fn extruded(
-        &self,
-        radii: Vec<f64>,
-        frame: &Frame,
-        height: f64,
-    ) -> Result<Solid, ThreadFormError> {
-        let mut circles = radii
-            .into_iter()
-            .map(|r| ProfileLoop::circle(DVec2::ZERO, r));
-        let profile = Profile {
-            outer: circles.next().ok_or(ThreadFormError::Wall)?,
-            holes: circles.collect(),
-        };
-        let mut solid = extrude(&profile, frame, height, self.tol).map_err(trim)?;
-        mark(&mut solid, |_, _| Some(provisional(CUT, 0)));
-        Ok(solid)
+        prism(vec![a.max(b), a.min(b)], &frame, z1 - z0, self.tol)
     }
 
     /// Endet die Wand hier, und liegt neben ihr weit genug nichts, wo der Gewindekörper übersteht?
@@ -1115,6 +1073,40 @@ impl Trimmer<'_> {
     }
 }
 
+/// Fügt gerade Kanten wieder zusammen, die erst das Trennen von `whole` geteilt hat.
+pub(super) fn without_split_edges(mut solid: Solid, whole: &Solid, tol: &Tolerance) -> Solid {
+    let before: Vec<DVec3> = whole.vertices.iter().map(|(_, v)| v.point).collect();
+    let new: Vec<Id<Vertex>> = solid
+        .vertices
+        .iter()
+        .filter(|(_, v)| before.iter().all(|p| p.distance(v.point) > tol.linear))
+        .map(|(id, _)| id)
+        .collect();
+    for v in new {
+        merge_collinear_at(&mut solid, v);
+    }
+    without_unused(&solid)
+}
+
+/// Prisma über Kreisen um den Ursprung: der erste außen, die übrigen Löcher.
+pub(super) fn prism(
+    radii: Vec<f64>,
+    frame: &Frame,
+    height: f64,
+    tol: &Tolerance,
+) -> Result<Solid, ThreadFormError> {
+    let mut circles = radii
+        .into_iter()
+        .map(|r| ProfileLoop::circle(DVec2::ZERO, r));
+    let profile = Profile {
+        outer: circles.next().ok_or(ThreadFormError::Wall)?,
+        holes: circles.collect(),
+    };
+    let mut solid = extrude(&profile, frame, height, tol).map_err(trim)?;
+    mark(&mut solid, |_, _| Some(provisional(CUT, 0)));
+    Ok(solid)
+}
+
 /// Der Kern im Loch einer Hülse, deren Außenwand den Radius `outer` hat.
 fn core(sleeve: &Solid, outer: f64, tol: &Tolerance) -> Solid {
     let mut out = Solid {
@@ -1158,7 +1150,7 @@ pub(super) fn mark(solid: &mut Solid, new: impl Fn(usize, &Option<FaceTag>) -> O
 
 /// Legt den Ursprung von Kegeln, der jenseits ihrer Spitze liegt, auf die Fläche. Der
 /// Schnittrechner für Freiformflächen lehnt sie sonst ab.
-fn raise_cones(solid: &mut Solid) {
+pub(super) fn raise_cones(solid: &mut Solid) {
     for id in solid.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
         let Face { surface, patch, .. } = &mut solid.faces[id];
         let (
@@ -1198,7 +1190,7 @@ fn source(face: &Face) -> Option<Id<Face>> {
     tag.role.parse().ok().map(Id::from_index)
 }
 
-fn origin(solid: &Solid, face: Id<Face>) -> Option<u64> {
+pub(super) fn origin(solid: &Solid, face: Id<Face>) -> Option<u64> {
     solid.faces[face].tag.as_ref().map(|t| t.origin)
 }
 
