@@ -4,7 +4,7 @@
 pub mod arrange;
 pub mod carrier;
 pub mod cutter;
-mod detail;
+pub(crate) mod detail;
 pub mod edit;
 pub mod error;
 mod hull;

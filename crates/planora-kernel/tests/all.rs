@@ -186,6 +186,16 @@ mod surfsurf;
 mod tags;
 #[path = "tags_boolean.rs"]
 mod tags_boolean;
+#[path = "thread_form.rs"]
+mod thread_form;
+#[path = "thread_insert.rs"]
+mod thread_insert;
+#[path = "thread_later_cuts.rs"]
+mod thread_later_cuts;
+#[path = "thread_resize.rs"]
+mod thread_resize;
+#[path = "thread_trimmed.rs"]
+mod thread_trimmed;
 #[path = "topology.rs"]
 mod topology;
 #[path = "transform.rs"]

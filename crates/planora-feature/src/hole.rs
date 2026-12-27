@@ -151,6 +151,8 @@ pub enum HoleTap {
         thread: ThreadSpec,
         /// `None` = volle Länge.
         range: Option<ThreadRange>,
+        /// Echte Gänge am Körper; `false` = nur die Linie der Ansicht.
+        modeled: bool,
     },
     Tapered {
         standard: ThreadStandard,

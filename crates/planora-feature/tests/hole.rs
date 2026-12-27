@@ -171,6 +171,7 @@ fn mit_gewinde(diameter: f64, thread: ThreadSpec) -> impl FnOnce(&mut HoleFeatur
         h.tap = HoleTap::Tapped {
             thread,
             range: None,
+            modeled: false,
         };
     }
 }

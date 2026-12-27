@@ -308,3 +308,31 @@ fn half_space_cut_just_beside_a_bore_axis_succeeds() {
         );
     }
 }
+
+/// Die Suche an einer Freiformkurve zählt so viele Auswertungen wie vor der Trennung in
+/// Stützpunkte und Feinsuche (812e2b2c); daran hängt die Arbeitsgrenze der Booleschen
+/// Operationen. Nur Grundrechenarten, damit die Zahl auf jedem System dieselbe ist.
+#[test]
+fn closest_on_a_spline_counts_as_much_work_as_before() {
+    use planora_math::nurbs::{NurbsCurve, evaluations};
+    let c = NurbsCurve::new(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0],
+        vec![
+            DVec3::ZERO,
+            DVec3::new(1.0, 2.0, 0.0),
+            DVec3::new(3.0, -1.0, 1.0),
+            DVec3::new(4.0, 2.0, 2.0),
+            DVec3::new(6.0, 0.0, 1.0),
+        ],
+        vec![1.0, 2.0, 0.5, 1.0, 1.0],
+    )
+    .unwrap();
+    let s = Seg::new(Curve::Nurbs(std::sync::Arc::new(c)), 0.0, 2.0);
+    let start = evaluations();
+    for k in 0..50 {
+        let f = |m: usize| ((k * m) % 13) as f64 * 0.5;
+        s.closest(DVec3::new(f(3), f(5) - 2.0, f(7) - 2.0));
+    }
+    assert_eq!(evaluations() - start, 9000);
+}

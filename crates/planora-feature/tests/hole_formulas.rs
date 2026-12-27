@@ -104,6 +104,7 @@ fn gewinde(range: Option<ThreadRange>) -> HoleTap {
         )
         .unwrap(),
         range,
+        modeled: false,
     }
 }
 

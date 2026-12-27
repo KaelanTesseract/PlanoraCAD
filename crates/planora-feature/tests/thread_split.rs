@@ -76,6 +76,7 @@ fn thread(picks: Vec<FacePick>, internal: bool, part: Option<ThreadPart>) -> Fea
         thread: spec(internal),
         internal,
         part,
+        modeled: false,
     }))
 }
 
@@ -108,6 +109,7 @@ fn tapped(d: &mut Document) -> BodyRef {
         tap: HoleTap::Tapped {
             thread: spec(true),
             range: None,
+            modeled: false,
         },
         diameter: 4.0,
         tip_angle: None,

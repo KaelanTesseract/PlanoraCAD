@@ -4,6 +4,7 @@
 
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::ExtrudeForm;
+use crate::extrude_preview::PreviewSpec;
 use crate::msg::Msg;
 use crate::operation_ui;
 use crate::profile_pick_ui;
@@ -82,13 +83,30 @@ impl AppState {
         // dasteht, darf ihn behalten.
         let broken = |f: &Feature| matches!(f.status, FeatureStatus::Error(_));
         if !self.document.feature(id).is_some_and(broken)
-            && let Err(e) = check_edit(&self.document, id, &step.kind, &step.formulas, repicked)
+            && let Err(e) = self.check_face_step(id, &step, repicked)
         {
             return self.fail(e);
         }
         self.end_sketch_for(None)?;
         self.edit_marker_behind(id);
         self.apply_kind_edit(id, step.kind, step.formulas, repicked)
+    }
+
+    /// Geht die Bearbeitung `step` des Schritts `id`? Ist die Vorschau zu genau diesen Eingaben fertig,
+    /// zählt ihr Ergebnis; sonst rechnet [`check_edit`]. Neu gewählte Körper kennt die Vorschau nicht.
+    fn check_face_step(
+        &self,
+        id: FeatureId,
+        step: &FaceStep,
+        repicked: &[BodyRef],
+    ) -> Result<(), String> {
+        let preview = self.extrude_preview.as_ref();
+        if let Some(preview) = preview.filter(|_| repicked.is_empty())
+            && let Some(known) = preview.verdict(self, &PreviewSpec::Faces(step.clone()), Some(id))
+        {
+            return known;
+        }
+        check_edit(&self.document, id, &step.kind, &step.formulas, repicked)
     }
 }
 

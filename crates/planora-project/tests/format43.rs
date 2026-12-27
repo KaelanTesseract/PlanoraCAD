@@ -68,7 +68,7 @@ fn base() -> (Document, FeatureId, FeatureId, FeatureId) {
 
 #[test]
 fn old_file_bytes_unchanged() {
-    assert_eq!(FORMAT_VERSION, 52);
+    assert_eq!(FORMAT_VERSION, 53);
     for (name, text, exact) in old_files() {
         let text = text.trim_end_matches('\n');
         let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -153,9 +153,9 @@ fn isolation_round_trips() {
     let e = decode_version(&v.to_string(), "x.json").unwrap_err();
     assert!(matches!(e, ProjectError::Corrupt { .. }), "{e:?}");
     // Eine Datei aus der Zukunft meldet „zu neu“.
-    v["format"] = 53.into();
+    v["format"] = 54.into();
     let e = decode_version(&v.to_string(), "x.json").unwrap_err();
-    assert!(matches!(e, ProjectError::TooNew { found: 53, .. }), "{e:?}");
+    assert!(matches!(e, ProjectError::TooNew { found: 54, .. }), "{e:?}");
     // Eine Isolierung ohne isolierten Körper gibt es nicht: Sie wird beim Lesen verworfen.
     let mut v = value(&text);
     v["sichtbarkeit"]["isolierung"]["isoliert"] = serde_json::json!([]);

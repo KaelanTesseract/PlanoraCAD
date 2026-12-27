@@ -1,5 +1,5 @@
 use crate::mesh::Mesh;
-use planora_kernel::Solid;
+use planora_kernel::{Id, Solid};
 use planora_math::DVec3;
 use std::collections::HashMap;
 
@@ -119,7 +119,7 @@ impl PointIndex {
 /// Prüft die Randbedingung jeder Fläche eines Netzes von `solid` (aus [`crate::tessellate`]): Der
 /// Rand ihrer Dreiecke (gerichtete Kanten, die sich innerhalb der Fläche nicht mit einer
 /// Gegenkante aufheben) besteht genau aus den Strecken zwischen aufeinanderfolgenden Punkten ihrer
-/// Schleifen (Kantenpolylinien `mesh.edge_lines` in Schleifenrichtung). Netzpunkte werden über
+/// Schleifen (Kantenpolylinien aus [`Mesh::line`] in Schleifenrichtung). Netzpunkte werden über
 /// ihre Lage den Schleifenpunkten zugeordnet ([`BOUNDARY_MATCH_REL`]); Strecken einer Naht, die
 /// eine Schleife hin und zurück durchläuft, heben sich auf wie die Nahtkanten des Netzes.
 ///
@@ -127,12 +127,8 @@ impl PointIndex {
 /// einer Kante haben genau deren Polylinienpunkte als Rand). Überlagerte Dreiecke im Inneren
 /// zweier Flächen erkennt sie nicht. `Err` nennt die erste Fläche, für die sie nicht gilt.
 pub fn check_face_boundaries(solid: &Solid, mesh: &Mesh) -> Result<(), String> {
-    let polyline = |e: usize| -> Option<&Vec<DVec3>> {
-        mesh.edge_lines
-            .get(e)
-            .filter(|l| l.edge.index() == e)
-            .map(|l| &l.points)
-    };
+    let polyline =
+        |e: usize| -> Option<&Vec<DVec3>> { mesh.line(Id::from_index(e)).map(|l| &l.points) };
     for range in &mesh.face_ranges {
         let fid = range.face;
         let Some(face) = solid.faces.get(fid) else {

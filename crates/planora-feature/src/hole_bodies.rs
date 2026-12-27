@@ -12,6 +12,8 @@ use crate::hole::HoleFeature;
 use crate::hole_build::{drills, hole_face, tools_of_drills};
 use crate::hole_thread;
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, FeatureStatus};
+use crate::modeled_thread::thread_holes;
+use std::sync::atomic::AtomicBool;
 
 /// Sichtbare getroffene Körper; `Auto`, wenn kein ausgeblendeter mitgetroffen wird, sonst feste
 /// Liste. Gerechnet an der Stelle vor `before` (beim Bearbeiten die Bohrung selbst), ohne am
@@ -85,16 +87,18 @@ impl Document {
 
 /// Zieht die Bohrungen von den Beteiligten ab; `visible` sind die Körper vor dem Feature `id`.
 /// Eine Bohrung, die wegen eines gelöschten Punkts oder eines gescheiterten Schnitts ganz oder an
-/// einem Körper fehlt, ist eine Warnung, solange überhaupt etwas geschnitten wird.
+/// einem Körper fehlt, ist eine Warnung, solange überhaupt etwas geschnitten wird. Ebenso ein
+/// modelliertes Gewinde, das sich nicht einsetzen lässt ([`thread_holes`]).
 pub(crate) fn compute(
     doc: &Document,
     kernel: &AnalyticKernel,
     id: FeatureId,
     h: &HoleFeature,
     visible: &[BodyRef],
+    cancel: Option<&AtomicBool>,
 ) -> Result<Computed, FeatureError> {
     let drills = drills(doc, kernel, h, visible)?;
-    let combined = combine_with(
+    let mut combined = combine_with(
         doc,
         kernel,
         id,
@@ -133,6 +137,7 @@ pub(crate) fn compute(
         .filter(|(i, _)| combined.tangent_tools.iter().any(|u| u.tool == *i));
     let (partial, whole): (Vec<_>, Vec<_>) = failed.partition(|(_, d)| cuts(d.key));
     let (partial, missing) = (partial.len(), drills.missing + whole.len());
+    let unthreaded = thread_holes(doc, id, h, &drills, &mut combined.bodies, cancel)?;
     let warnings: Vec<String> = [
         (missing > 0).then(|| tr!("hole-warning-missing", n = missing)),
         (partial > 0).then(|| tr!("hole-warning-partial", n = partial)),
@@ -140,6 +145,7 @@ pub(crate) fn compute(
     ]
     .into_iter()
     .flatten()
+    .chain(unthreaded)
     .collect();
     Ok(Computed {
         bodies: combined.bodies,

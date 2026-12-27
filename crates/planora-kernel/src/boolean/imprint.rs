@@ -6,6 +6,8 @@
 //! Fläche liegt.
 
 use super::breaks::{bbox, breakpoints_counted, classify_seg, edge_hits, split_at};
+use super::budget::{Effort, counted, par_run};
+use super::classify::rim_box;
 use super::compare::shortcuts;
 use super::error::BooleanError;
 use super::roots::seg_intersections;
@@ -13,7 +15,7 @@ use super::section::plane_cone_conic;
 use super::seg::{SOUND_BOX_SLACK, Seg};
 use super::split::seam_segments;
 use super::surfsurf::{SurfaceIntersection, intersect_surfaces, surface_label, surface_name};
-use super::uv::{Containment, FaceAccel, FaceGeom, check_loops_on_surface, face_geom};
+use super::uv::{Containment, FaceAccel, FaceGeom, check_loops_on_surface, face_geom, loop_points};
 use super::{face_is_freeform, pipeline_tol};
 use crate::geometry::{Curve, Surface, curve_is_freeform};
 use crate::topology::Solid;
@@ -466,13 +468,80 @@ struct PairEnds {
     stops: Vec<DVec3>,
 }
 
-/// Kommt das Paar überhaupt in Frage (Quader überlappen, keine Ebene daneben)?
+/// Kommt das Paar überhaupt in Frage (Quader überlappen, keine Ebene daneben, bei Freiform auch
+/// die Quader ihrer Flicken)?
 fn candidate(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> bool {
     let analytic = !face_is_freeform(&fa.geom) && !face_is_freeform(&fb.geom);
     overlaps(&fa.bbox, &fb.bbox)
         && !(analytic
             && (beside_plane(&fa.bbox, &fb.geom.surface, tol)
                 || beside_plane(&fb.bbox, &fa.geom.surface, tol)))
+        && patches_near(&fa.geom, fb)
+        && patches_near(&fb.geom, fa)
+        && !apart_along_axis(&fa.geom, &fb.geom, tol)
+        && !apart_along_axis(&fb.geom, &fa.geom, tol)
+}
+
+/// Zuschlag zu den Höhen am Rand eines Zylinders als Anteil ihres Bereichs. Er deckt ab, was die
+/// Abtastung schräger Ellipsen in Schritten von 5° verfehlt (höchstens 0,1 %).
+const AXIS_MARGIN_FRACTION: f64 = 2e-3;
+
+/// Liegt die Freiformfläche ganz über oder unter dem Zylinderstück? Seine Höhen entlang der Achse
+/// reichen nur so weit wie sein Rand, ihre höchstens so weit wie ihre Kontrollpunkte. Das ist enger
+/// als die Quader; sonst scheiterte der Schnitt an Trägern, die sich weiter weg berühren (Gewinde
+/// und Wand daneben).
+fn apart_along_axis(wall: &FaceGeom, freeform: &FaceGeom, tol: &Tolerance) -> bool {
+    let (Surface::Cylinder { frame, .. }, Surface::Nurbs(d)) = (&wall.surface, &freeform.surface)
+    else {
+        return false;
+    };
+    if !shortcuts() {
+        return false;
+    }
+    let range = |points: &mut dyn Iterator<Item = DVec3>| {
+        points
+            .map(|p| (p - frame.origin).dot(frame.z))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                (lo.min(v), hi.max(v))
+            })
+    };
+    let sampled = wall.loops.iter().flat_map(|lp| loop_points(lp));
+    // Eine Freiformkante kann sich zwischen den Abtastpunkten hinauswölben.
+    let bent = wall.loops.iter().flatten().filter_map(|s| match &s.curve {
+        Curve::Nurbs(c) => Some(c.control_points().iter().copied()),
+        _ => None,
+    });
+    let (lo, hi) = range(&mut sampled.chain(bent.flatten()));
+    let (nu, nv) = d.surface().counts();
+    let mut controls = (0..nu)
+        .flat_map(|i| (0..nv).map(move |j| (i, j)))
+        .map(|(i, j)| d.surface().control_at(i, j));
+    let (from, to) = range(&mut controls);
+    let margin = AXIS_MARGIN_FRACTION * (hi - lo) + 10.0 * tol.linear;
+    from > hi + margin || to < lo - margin
+}
+
+/// Reicht die Trägerfläche in den Quader der anderen Fläche? Für eine Freiformfläche über ihre
+/// Bézier-Flicken (viel enger als ihr Hüllquader), sonst immer `true`.
+///
+/// Der abgetastete Quader einer Fläche mit Freiformkanten kann eine Wölbung zwischen zwei
+/// Abtastpunkten verfehlen. Er gilt darum nur zusammen mit [`rim_box`]; gibt es den nicht, schließt
+/// der enge Vergleich nichts aus.
+fn patches_near(g: &FaceGeom, other: &Prepared) -> bool {
+    let Surface::Nurbs(d) = &g.surface else {
+        return true;
+    };
+    if !shortcuts() {
+        return true;
+    }
+    let (mut lo, mut hi) = other.bbox;
+    if face_is_freeform(&other.geom) {
+        let Some(rim) = rim_box(&other.geom) else {
+            return true;
+        };
+        (lo, hi) = (lo.min(rim.0), hi.max(rim.1));
+    }
+    d.may_meet_box((lo, hi), 0.0)
 }
 
 /// Fehler, wenn kein Weg den Schnitt der Flächen `a` und `b` rechnet: Läuft er durch eine
@@ -719,6 +788,17 @@ impl Gathered {
     }
 }
 
+/// Ein Flächenpaar auf dem parallelen Weg von [`gather`], bis vor die Schnittstücke.
+struct PairJob {
+    i: usize,
+    j: usize,
+    meeting: Option<Meeting>,
+    /// Haltepunkte, wenn sie schon seriell bestimmt sind (Freiformpaare).
+    hits: Option<Vec<DVec3>>,
+    /// Aufwand bisher, in serieller Reihenfolge.
+    efforts: Vec<Effort>,
+}
+
 /// Schnittstücke aller Flächenpaare (ohne Endenprüfung), siehe [`imprint_in`].
 fn gather(
     a: &Solid,
@@ -787,46 +867,78 @@ fn gather(
         }
     }
     if let Some(handle) = par {
-        let met = super::budget::par_map(&handle, &pairs, |&(i, j)| meeting(&pa[i], &pb[j], tol));
-        // Die erste Meldung in serieller Reihenfolge gewinnt.
-        let mut todo: Vec<(usize, usize, Meeting, Option<Vec<DVec3>>)> = Vec::new();
-        for (&(i, j), m) in pairs.iter().zip(met) {
-            if let Some(m) = m? {
-                // Haltepunkte der Freiformpaare seriell (Zwischenspeicher wie bisher).
-                let hits = match &m {
-                    Meeting::Curves {
-                        freeform: true,
-                        ptol,
-                        ..
-                    } => Some(pair_hits(&pa[i], &pb[j], ptol, Some((&mut cache, i, j)))),
-                    _ => None,
+        for chunk in pairs.chunks(handle.chunk(pairs.len())) {
+            let met = par_run(&handle, chunk, |&(i, j)| meeting(&pa[i], &pb[j], tol));
+            // Die erste Meldung in serieller Reihenfolge gewinnt; was danach kommt, entfällt.
+            let mut todo: Vec<PairJob> = Vec::new();
+            let mut failed = None;
+            for (&(i, j), (met, effort)) in chunk.iter().zip(met) {
+                let meeting = match met {
+                    Ok(m) => m,
+                    Err(e) => {
+                        failed = Some((e, effort));
+                        break;
+                    }
                 };
-                todo.push((i, j, m, hits));
-            }
-        }
-        let outs = super::budget::par_map(&handle, &todo, |(i, j, m, hits)| {
-            let (fa, fb) = (&pa[*i], &pb[*j]);
-            match (m, hits) {
-                (_, Some(h)) => pair_sections(fa, fb, m, h),
-                (Meeting::Curves { ptol, .. }, None) => {
-                    pair_sections(fa, fb, m, &pair_hits(fa, fb, ptol, None))
+                let mut job = PairJob {
+                    i,
+                    j,
+                    meeting,
+                    hits: None,
+                    efforts: vec![effort],
+                };
+                // Haltepunkte der Freiformpaare seriell (Zwischenspeicher wie bisher).
+                if let Some(Meeting::Curves {
+                    freeform: true,
+                    ptol,
+                    ..
+                }) = &job.meeting
+                {
+                    let (hits, effort) = counted(&handle, || {
+                        pair_hits(&pa[i], &pb[j], ptol, Some((&mut cache, i, j)))
+                    });
+                    job.hits = Some(hits);
+                    job.efforts.push(effort);
                 }
-                (Meeting::Coincident { .. }, None) => pair_sections(fa, fb, m, &[]),
+                todo.push(job);
             }
-        });
-        for ((i, j, m, _), out) in todo.iter().zip(outs) {
-            let names = (
-                surface_name(&pa[*i].geom.surface),
-                surface_name(&pb[*j].geom.surface),
-            );
-            insert(
-                (&mut sa[*i], &mut oa[*i]),
-                (&mut sb[*j], &mut ob[*j]),
-                out,
-                m,
-                names,
-                &mut ends,
-            );
+            let outs = par_run(&handle, &todo, |job| {
+                let (fa, fb) = (&pa[job.i], &pb[job.j]);
+                let m = job.meeting.as_ref()?;
+                Some(match (m, &job.hits) {
+                    (_, Some(h)) => pair_sections(fa, fb, m, h),
+                    (Meeting::Curves { ptol, .. }, None) => {
+                        pair_sections(fa, fb, m, &pair_hits(fa, fb, ptol, None))
+                    }
+                    (Meeting::Coincident { .. }, None) => pair_sections(fa, fb, m, &[]),
+                })
+            });
+            for (job, (out, effort)) in todo.into_iter().zip(outs) {
+                let PairJob { i, j, .. } = job;
+                for e in job.efforts {
+                    e.settle()?;
+                }
+                effort.settle()?;
+                let (Some(m), Some(out)) = (&job.meeting, out) else {
+                    continue;
+                };
+                let names = (
+                    surface_name(&pa[i].geom.surface),
+                    surface_name(&pb[j].geom.surface),
+                );
+                insert(
+                    (&mut sa[i], &mut oa[i]),
+                    (&mut sb[j], &mut ob[j]),
+                    out,
+                    m,
+                    names,
+                    &mut ends,
+                );
+            }
+            if let Some((e, effort)) = failed {
+                effort.settle()?;
+                return Err(e);
+            }
         }
     }
     let work = |p: Vec<Prepared>, s: Vec<Vec<Seg>>| -> (Vec<FaceWork>, Vec<FaceAccel>) {
@@ -1076,6 +1188,110 @@ mod tests {
             * DMat4::from_rotation_y(phi)
             * DMat4::from_translation(DVec3::new(0.0, -10.0, -10.0));
         k().transform(&b, &m).unwrap()
+    }
+
+    /// Eine Freiformfläche, die nur mit einem Flicken in die Beule einer Ebene reicht, bleibt
+    /// Kandidat: Der abgetastete Quader der Ebene verfehlt die Beule zwischen zwei Abtastpunkten.
+    /// Der Rest der Freiformfläche läuft um die Ebene herum, darum überlappen die Hüllquader.
+    #[test]
+    fn a_patch_in_the_bulge_of_a_plane_stays_a_candidate() {
+        use crate::boolean::classify::tests::ebene_mit_beule;
+        let tol = Tolerance::default();
+        let plane = prepare_face(ebene_mit_beule(), &tol).unwrap();
+        // Linienzug in x, y, von z = -1 bis 1; der erste Abschnitt schneidet die Beule bei y = 50.
+        let line = [(5.0, 48.0), (5.0, 60.0), (-60.0, 60.0), (-60.0, -20.0)];
+        let n = line.len();
+        let control = line
+            .iter()
+            .flat_map(|&(x, y)| [-1.0, 1.0].map(|z| DVec3::new(x, y, z)))
+            .collect();
+        let surface = planora_math::nurbs::NurbsSurface::new(
+            1,
+            1,
+            vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            n,
+            2,
+            control,
+            vec![1.0; 2 * n],
+        )
+        .unwrap();
+        let geom = FaceGeom {
+            surface: Surface::nurbs(surface, false, false).unwrap(),
+            same_sense: true,
+            domain: None,
+            loops: vec![],
+            tag: None,
+        };
+        let bent = Prepared {
+            bbox: bbox(&geom, &tol),
+            geom,
+            seams: vec![],
+            accel: FaceAccel::new(),
+        };
+        assert!(plane.bbox.1.y < 48.0, "Voraussetzung: {:?}", plane.bbox);
+        assert!(overlaps(&plane.bbox, &bent.bbox), "Voraussetzung");
+        assert!(candidate(&plane, &bent, &tol));
+        assert!(candidate(&bent, &plane, &tol));
+    }
+
+    /// Eine Freiformfläche dicht über einem Zylinder scheidet aus, obwohl die Quader überlappen;
+    /// reicht sie auf seine Höhe, bleibt sie ein Kandidat. Auch schräg im Raum.
+    #[test]
+    fn freeform_beside_a_cylinder_along_its_axis_is_no_candidate() {
+        let tol = Tolerance::default();
+        for z in [DVec3::Z, DVec3::new(0.3, -0.5, 0.8).normalize()] {
+            let frame = Frame::from_origin_normal(DVec3::new(3.0, 1.0, -2.0), z);
+            let place = DMat4::from_cols(
+                frame.x.extend(0.0),
+                frame.y.extend(0.0),
+                frame.z.extend(0.0),
+                frame.origin.extend(1.0),
+            );
+            let wall = k().make_cylinder(5.0, 10.0).unwrap();
+            let wall = k().transform(&wall, &place).unwrap();
+            let (id, _) = wall
+                .faces
+                .iter()
+                .find(|(_, f)| matches!(f.surface, Surface::Cylinder { .. }))
+                .unwrap();
+            let wall = prepare_face(face_geom(&wall, id), &tol).unwrap();
+            for (height, near) in [(10.05, false), (9.99, true), (-1.05, false), (-0.99, true)] {
+                let control = [(4.0, -3.0), (6.0, -3.0), (4.0, 3.0), (6.0, 3.0)]
+                    .iter()
+                    .zip([0.0, 0.5, 0.7, 1.0])
+                    .map(|((x, y), up)| frame.point(*x, *y, height + up))
+                    .collect();
+                let knots = vec![0.0, 0.0, 1.0, 1.0];
+                let surface = planora_math::nurbs::NurbsSurface::new(
+                    1,
+                    1,
+                    knots.clone(),
+                    knots,
+                    2,
+                    2,
+                    control,
+                    vec![1.0; 4],
+                )
+                .unwrap();
+                let geom = FaceGeom {
+                    surface: Surface::nurbs(surface, false, false).unwrap(),
+                    same_sense: true,
+                    domain: None,
+                    loops: vec![],
+                    tag: None,
+                };
+                let patch = Prepared {
+                    bbox: bbox(&geom, &tol),
+                    geom,
+                    seams: vec![],
+                    accel: FaceAccel::new(),
+                };
+                assert!(overlaps(&wall.bbox, &patch.bbox), "Voraussetzung {height}");
+                assert_eq!(candidate(&wall, &patch, &tol), near, "{height}");
+                assert_eq!(candidate(&patch, &wall, &tol), near, "{height}");
+            }
+        }
     }
 
     fn cone_face(w: &[FaceWork]) -> &FaceWork {

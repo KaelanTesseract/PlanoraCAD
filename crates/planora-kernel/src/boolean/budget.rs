@@ -5,11 +5,26 @@
 //! den Eingaben ab und ist bei jedem Lauf gleich. Geprüft wird an festen Stellen der Pipeline
 //! (je Flächenpaar beim Schnitt, je Fläche beim Teilen, je Flächenstück beim Einordnen); eine
 //! einzelne Stufe kann die Grenze daher um ihren eigenen Aufwand überschreiten.
+//!
+//! Gemessen im Dezember 2026 (Release, Gewindekörper M10x1,5 mit 20 Gängen, 82 Freiformflächen;
+//! Zeit mit 32 Threads), Millionen Auswertungen:
+//!
+//! | Schnitt | Auswertungen | Zeit |
+//! |---|---|---|
+//! | längs halbieren | 8,2 | 1,7 s |
+//! | abflachen (0,8 × Spitze) | 9,1 | 1,7 s |
+//! | Längsnut (0,4 × Spitze breit) | 10,1 | 1,8 s |
+//! | Querbohrung (Radius 0,2 × Spitze) | 3,7 | 0,8 s |
+//! | Vierkant (0,85 × Spitze) | 34,0 | 3,1 s |
+//!
+//! Je Freiformfläche sind das bis 0,41 Millionen, bei 100 Gängen kaum mehr. Am meisten
+//! brauchte der Vierkant auf M64: 0,684 Millionen je Fläche. [`EVALUATIONS_PER_FACE`] ist das
+//! 1,5-Fache davon.
 
 use super::BooleanError;
 use planora_i18n::tr;
 use planora_math::nurbs::evaluations;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -22,8 +37,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Grenze enden. Eine Operation dauert damit bis etwa 16 s (geprüft wird an festen Stellen, die
 /// letzte Stufe läuft über die Grenze hinaus). Nicht gezählt werden Auswertungen von
 /// Bézier-Flicken (Strahlschnitt, Unterteilung im Schnittrechner); der Schnittrechner hat dafür
-/// eigene Grenzen (`MAX_PROBES` u. a.).
+/// eigene Grenzen (`MAX_PROBES` u. a.). Bei vielen Freiformflächen gilt mehr, siehe
+/// [`evaluation_limit`].
 pub const MAX_FREEFORM_EVALUATIONS: u64 = 15_000_000;
+
+/// So viele Auswertungen darf eine Operation je Freiformfläche brauchen, wenn das mehr ist als
+/// [`MAX_FREEFORM_EVALUATIONS`].
+const EVALUATIONS_PER_FACE: u64 = 1_030_000;
+
+/// Höchstzahl der NURBS-Auswertungen einer Booleschen Operation, deren Körper zusammen
+/// `freeform_faces` Freiformflächen haben: mindestens [`MAX_FREEFORM_EVALUATIONS`] (das gilt bis 14
+/// Flächen), darüber wächst sie mit der Zahl der Flächen.
+pub fn evaluation_limit(freeform_faces: usize) -> u64 {
+    (freeform_faces as u64)
+        .saturating_mul(EVALUATIONS_PER_FACE)
+        .max(MAX_FREEFORM_EVALUATIONS)
+}
 
 /// Meldung bei überschrittener Arbeitsgrenze.
 pub fn too_expensive() -> String {
@@ -45,6 +74,9 @@ thread_local! {
     static CHECKS: Cell<u64> = const { Cell::new(0) };
     /// Bei dieser Prüfstelle (Stand von [`CHECKS`]) setzt die Prüfung das Abbruchflag.
     static CANCEL_AT_CHECK: Cell<Option<u64>> = const { Cell::new(None) };
+    /// Stand des Zählers an jeder Prüfstelle der laufenden Aufgabe eines Arbeits-Threads (`None`:
+    /// wird nicht gebraucht), siehe [`Effort::settle`].
+    static MARKS: RefCell<Option<Vec<u64>>> = const { RefCell::new(None) };
 }
 
 /// Wie viele Prüfstellen dieser Thread bisher durchlaufen hat (nur für Prüfungen: so lässt sich
@@ -108,8 +140,8 @@ impl<'a> Scope<'a> {
     }
 
     /// Griff für Arbeits-Threads: trägt das Abbruchflag dieses `Scope` und die Zustände des
-    /// aufrufenden Threads dorthin (siehe [`ScopeHandle`]). Die Grenze trägt er nicht; die Arbeit
-    /// zählt nach der parallelen Stufe beim Aufrufer ([`par_map`]).
+    /// aufrufenden Threads dorthin (siehe [`ScopeHandle`]). Die Grenze gilt dort nicht; die Arbeit
+    /// zählt nach der parallelen Stufe beim Aufrufer ([`par_map`], [`Effort::settle`]).
     pub(crate) fn fork(&self) -> ScopeHandle<'a> {
         ScopeHandle::capture(self.cancel)
     }
@@ -145,6 +177,17 @@ pub(crate) fn check() -> Result<(), BooleanError> {
             return Err(BooleanError::Cancelled);
         }
     }
+    MARKS.with(|m| {
+        if let Some(marks) = m.borrow_mut().as_mut() {
+            marks.push(evaluations());
+        }
+    });
+    check_limit()
+}
+
+/// Nur die Grenze einer Prüfstelle, ohne Abbruchflag und ohne zu zählen: für Prüfstellen, die in
+/// einer parallelen Stufe schon gezählt wurden, aber seriell erst später kämen.
+pub(crate) fn check_limit() -> Result<(), BooleanError> {
     match STOP_AT.with(Cell::get) {
         Some(stop) if evaluations() > stop => Err(BooleanError::TooExpensive),
         _ => Ok(()),
@@ -162,7 +205,13 @@ pub(crate) struct ScopeHandle<'a> {
     lang: planora_i18n::Lang,
     unit: planora_i18n::DisplayUnit,
     legacy: u32,
+    /// Hat der Aufrufer eine Grenze?
+    limited: bool,
 }
+
+/// So viele Aufgaben rechnet eine parallele Stufe mit Grenze höchstens auf einmal. Fest und nicht
+/// nach der Zahl der Threads, damit auch der Aufwand über die Grenze hinaus überall gleich ist.
+const LIMITED_CHUNK: usize = 32;
 
 impl<'a> ScopeHandle<'a> {
     /// Hält Flag und Einstellungen des laufenden Threads fest.
@@ -172,6 +221,17 @@ impl<'a> ScopeHandle<'a> {
             lang: planora_i18n::current(),
             unit: planora_i18n::current_unit(),
             legacy: super::compare::legacy_depth(),
+            limited: STOP_AT.with(Cell::get).is_some(),
+        }
+    }
+
+    /// Wie viele von `len` Aufgaben auf einmal gerechnet werden: ohne Grenze alle, mit Grenze
+    /// kleine Gruppen, damit die Rechnung bald nach dem Überschreiten endet.
+    pub(crate) fn chunk(&self, len: usize) -> usize {
+        if self.limited {
+            LIMITED_CHUNK
+        } else {
+            len.max(1)
         }
     }
 
@@ -190,26 +250,58 @@ impl<'a> ScopeHandle<'a> {
 
 /// Darf die laufende Operation parallel rechnen? Nicht unter `wasm32` (keine Threads) und nicht,
 /// solange im laufenden Thread [`cancel_at_check_for_tests`] wirkt: Die Wache zählt die
-/// Prüfstellen eines Threads in serieller Reihenfolge. Die übrigen Bedingungen (keine
-/// Freiformfläche, Abkürzungen an) prüft der Aufrufer.
+/// Prüfstellen eines Threads in serieller Reihenfolge. Ob die Abkürzungen an sind, prüft der
+/// Aufrufer.
 pub(crate) fn parallel_allowed() -> bool {
     cfg!(not(target_arch = "wasm32")) && CANCEL_AT_CHECK.with(Cell::get).is_none()
 }
 
 /// Aufwand einer Aufgabe in einem Arbeits-Thread.
 #[derive(Default)]
-struct Effort {
+pub(crate) struct Effort {
     evaluations: u64,
     checks: u64,
+    /// Auswertungen der Aufgabe bis zu jeder ihrer Prüfstellen (nur mit Grenze beim Aufrufer).
+    marks: Vec<u64>,
     #[cfg(test)]
     general_calls: u64,
 }
 
+impl Effort {
+    /// Rechnet den Aufwand dem laufenden Thread zu.
+    fn absorb(self) {
+        planora_math::nurbs::add_evaluations(self.evaluations);
+        CHECKS.with(|c| c.set(c.get() + self.checks));
+        #[cfg(test)]
+        super::general::add_calls_for_tests(self.general_calls);
+    }
+
+    /// Wie [`Self::absorb`], aber mit der Grenze des laufenden Threads: `TooExpensive` genau dann,
+    /// wenn die Aufgabe seriell an einer ihrer Prüfstellen daran gescheitert wäre, mit demselben
+    /// Stand der Zähler. Der Aufrufer ruft es in serieller Reihenfolge der Aufgaben auf; so hängen
+    /// Meldung und Zählung nicht von der Zahl der Threads ab.
+    pub(crate) fn settle(self) -> Result<(), BooleanError> {
+        let start = evaluations();
+        let over = STOP_AT.with(Cell::get).and_then(|stop| {
+            self.marks
+                .iter()
+                .position(|m| start.saturating_add(*m) > stop)
+        });
+        let Some(k) = over else {
+            self.absorb();
+            return Ok(());
+        };
+        planora_math::nurbs::add_evaluations(self.marks[k]);
+        CHECKS.with(|c| c.set(c.get() + k as u64 + 1));
+        Err(BooleanError::TooExpensive)
+    }
+}
+
 /// Führt `f` mit dem Flag aus `handle` aus und liefert Ergebnis und Aufwand; die Zähler des
 /// ausführenden Threads (NURBS-Auswertungen, Prüfstellen) bleiben dabei unverändert, damit der
-/// Aufwand genau einmal gezählt wird ([`par_map`] rechnet ihn dem Aufrufer zu, auch wenn die
-/// Aufgabe in dessen eigenem Thread lief).
-fn counted<T>(handle: &ScopeHandle<'_>, f: impl FnOnce() -> T) -> (T, Effort) {
+/// Aufwand genau einmal gezählt wird (der Aufrufer rechnet ihn sich zu, auch wenn die Aufgabe in
+/// dessen eigenem Thread lief).
+pub(crate) fn counted<T>(handle: &ScopeHandle<'_>, f: impl FnOnce() -> T) -> (T, Effort) {
     let _scope = handle.enter();
     let f = || {
         planora_i18n::with_unit(handle.unit, || {
@@ -221,29 +313,22 @@ fn counted<T>(handle: &ScopeHandle<'_>, f: impl FnOnce() -> T) -> (T, Effort) {
     let checks = CHECKS.with(Cell::get);
     #[cfg(test)]
     let calls = super::general::calls_for_tests();
-    let (value, evaluations) = planora_math::nurbs::uncounted(|| {
+    let outer_marks = MARKS.with(|m| m.replace(handle.limited.then(Vec::new)));
+    let (value, start, evaluations) = planora_math::nurbs::uncounted(|| {
         let start = evaluations();
         let value = f();
-        (value, evaluations().wrapping_sub(start))
+        (value, start, evaluations().wrapping_sub(start))
     });
+    let mut marks = MARKS.with(|m| m.replace(outer_marks)).unwrap_or_default();
+    marks.iter_mut().for_each(|m| *m = m.wrapping_sub(start));
     let effort = Effort {
         evaluations,
+        marks,
         checks: CHECKS.with(|c| c.replace(checks)) - checks,
         #[cfg(test)]
         general_calls: super::general::take_calls_for_tests(calls),
     };
     (value, effort)
-}
-
-/// Rechnet den Aufwand der Arbeits-Threads dem laufenden Thread zu (Summe ganzer Zahlen, also
-/// unabhängig von der Reihenfolge).
-fn absorb(efforts: impl Iterator<Item = Effort>) {
-    for e in efforts {
-        planora_math::nurbs::add_evaluations(e.evaluations);
-        CHECKS.with(|c| c.set(c.get() + e.checks));
-        #[cfg(test)]
-        super::general::add_calls_for_tests(e.general_calls);
-    }
 }
 
 /// Wendet `f` parallel (globaler rayon-Pool) auf alle `items` an und liefert die Ergebnisse in
@@ -252,32 +337,45 @@ fn absorb(efforts: impl Iterator<Item = Effort>) {
 /// NURBS-Auswertungen und Prüfstellen zählen danach im aufrufenden Thread, als wäre seriell
 /// gerechnet worden. Unterschied zum seriellen Weg: Eine Grenze ([`STOP_AT`]) sehen die
 /// Arbeits-Threads nicht; ihr Überschreiten fällt erst an der nächsten Prüfstelle des Aufrufers
-/// nach der parallelen Stufe auf. Parallel rechnet nur, was ohne Freiformfläche läuft, und dort
-/// gilt keine Grenze (siehe `run`).
-///
-/// Unter `wasm32` seriell (dort ruft es niemand: [`parallel_allowed`] ist `false`).
+/// nach der parallelen Stufe auf. Wer eine Grenze hat, nimmt [`par_run`] und [`Effort::settle`].
 pub(crate) fn par_map<I, T, F>(handle: &ScopeHandle<'_>, items: &[I], f: F) -> Vec<T>
 where
     I: Sync,
     T: Send,
     F: Fn(&I) -> T + Sync,
 {
+    par_run(handle, items, f)
+        .into_iter()
+        .map(|(value, effort)| {
+            effort.absorb();
+            value
+        })
+        .collect()
+}
+
+/// Wie [`par_map`], aber der Aufwand jeder Aufgabe kommt mit zurück und zählt erst, wenn der
+/// Aufrufer ihn mit [`Effort::settle`] übernimmt.
+///
+/// Unter `wasm32` seriell (dort ruft es niemand: [`parallel_allowed`] ist `false`).
+pub(crate) fn par_run<I, T, F>(handle: &ScopeHandle<'_>, items: &[I], f: F) -> Vec<(T, Effort)>
+where
+    I: Sync,
+    T: Send,
+    F: Fn(&I) -> T + Sync,
+{
     #[cfg(not(target_arch = "wasm32"))]
-    let done: Vec<(T, Effort)> = {
+    {
         use rayon::prelude::*;
         items
             .par_iter()
             .map(|item| counted(handle, || f(item)))
             .collect()
-    };
+    }
     #[cfg(target_arch = "wasm32")]
-    let done: Vec<(T, Effort)> = items
+    items
         .iter()
         .map(|item| counted(handle, || f(item)))
-        .collect();
-    let (values, efforts): (Vec<T>, Vec<Effort>) = done.into_iter().unzip();
-    absorb(efforts.into_iter());
-    values
+        .collect()
 }
 
 #[cfg(test)]
@@ -342,5 +440,35 @@ mod tests {
         });
         assert!(r.iter().all(Result::is_ok), "no limit in worker threads");
         assert!(matches!(check(), Err(BooleanError::TooExpensive)));
+    }
+
+    /// Mit [`Effort::settle`] endet eine parallele Stufe an derselben Prüfstelle und mit demselben
+    /// Stand der Zähler wie die serielle Rechnung.
+    #[test]
+    fn grenze_faellt_an_derselben_pruefstelle_auf_wie_seriell() {
+        let work = |n: &u64| {
+            planora_math::nurbs::add_evaluations(*n);
+            check()?;
+            planora_math::nurbs::add_evaluations(2 * n);
+            check()
+        };
+        let items: Vec<u64> = (1..=20).collect();
+        let run = |limit: u64, parallel: bool| {
+            let (c0, e0) = (checks_for_tests(), evaluations());
+            let scope = Scope::start(Some(limit), None);
+            let r = if parallel {
+                par_run(&scope.fork(), &items, work)
+                    .into_iter()
+                    .try_for_each(|(r, effort)| effort.settle().and(r))
+            } else {
+                items.iter().try_for_each(work)
+            };
+            (r.is_ok(), checks_for_tests() - c0, evaluations() - e0)
+        };
+        for limit in [0, 1, 2, 3, 50, 100, 629, 630, 1000] {
+            assert_eq!(run(limit, true), run(limit, false), "Grenze {limit}");
+        }
+        assert_eq!(run(630, true), (true, 40, 630));
+        assert!(!run(629, true).0);
     }
 }

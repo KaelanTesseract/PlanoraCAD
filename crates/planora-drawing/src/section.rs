@@ -541,7 +541,7 @@ pub fn compute_section_keyed(
         // verschobenen Ebene rechnen (wie im Tangentialfall S3). Das gilt nur, wenn dabei
         // dieselben Körper Schnittflächen haben (sonst fiele ein knapp angeschnittener Körper
         // still weg); sonst und wenn auch das nicht geht, bleibt die erste Meldung.
-        Err(first @ DrawError::AmbiguousVisibility(_)) => {
+        Err(first) if first.is_ambiguous() => {
             let (_, da) = plane.axis().expect("checked above");
             let shifted = SectionPlane {
                 kind: plane.kind,
@@ -562,7 +562,7 @@ pub fn compute_section_keyed(
                     again.nudged = true;
                     Ok(SectionLines { lines, data: again })
                 }
-                Err(DrawError::AmbiguousVisibility(_)) => Err(first),
+                Err(e) if e.is_ambiguous() => Err(first),
                 Err(e) => Err(e),
             }
         }

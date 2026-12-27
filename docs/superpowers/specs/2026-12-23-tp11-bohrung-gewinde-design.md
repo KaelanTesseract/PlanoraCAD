@@ -266,6 +266,96 @@ Ziel: Länge bis 20 Gänge außen und innen, gültiger und dichter Körper, und 
 ebene Schnitte müssen gehen. Zuerst ein Versuch am Kernel mit klarem Ausgang: Gelingt das nicht mit
 vertretbarem Aufwand, entscheidet Dennis neu. Den Entwurf dafür schreibt Etappe 3 selbst.
 
+### 9.1 Entwurf (26.12.2026)
+
+**Gemessen in Fusion** (M10x1,5; außen 6g, innen 6H; ohne Speichern):
+
+- Fusion bringt zuerst die Wand auf das Maß, eine Fase wandert mit. Dann schneidet es die Nut nur auf der
+  Länge der Zylinderwand. Die Nut läuft nie in eine Fase, einen Kopf oder den Bohrgrund.
+- Ein Ende an einer ebenen Stirn: Die Stirn bekommt den Umriss des Gewindes. Jedes andere Ende (Fase,
+  Teillänge): eine ebene Fläche zwischen Grund und Spitze quer zur Achse.
+- Der Gang ist immer am unteren Ende der Wand verankert, auch bei Versatz und bei Länge ab dem oberen Ende.
+- Außen: Spitze `major`, Grund `minor`. Innen: Spitze `minor`, Grund `major`. Flanken 60° durch
+  `pitch_diameter`.
+- Querloch und Längsnut vor dem Gewinde gehen, sie schneiden die Gänge durch.
+- Teillänge über die Wand hinaus ist ein Fehler. „Modelliert“ ist ab Werk aus, in beiden Befehlen.
+
+| Fall (Ø 10 mm, wenn nicht anders genannt) | Volumen mm³ |
+|---|---|
+| Bolzen 30 lang, volle Länge, rechts oder links | 1897,398 |
+| dasselbe mit Fase 1 mm oben | 1895,960 |
+| Bolzen 30 lang, Gewinde 10 lang | 2156,495 |
+| Bolzen 20 lang auf Kopf Ø 16 × 5 | 2270,230 |
+| Platte 20 × 20 × 20, Loch Ø 8,4 durch | 6663,563 |
+| Platte 20 × 20 × 20, Gewindebohrung 12 tief, 118°, Gewinde 10 lang | 7168,983 |
+| Bolzen 30 lang, vorher Querloch Ø 3 in der Mitte | 1835,041 |
+| Bolzen 30 lang, vorher Nut 2 breit, ab 3,5 mm von der Achse | 1841,165 |
+
+**Wege.** (a) Nut als Boolescher Schnitt: scheitert ab etwa 10 Gängen und bei manchen Größen ganz.
+(b) Gewinde nur als Netz: Körper wäre danach nicht mehr bearbeitbar, das ist das Anti-Ziel. (c) **Gewählt:**
+Der Umriss quer zur Achse ist überall gleich, nur gedreht. Die Gewindeflächen lassen sich deshalb direkt
+aufbauen und anstelle der glatten Wand in den Körper einsetzen, ohne Schnitt.
+
+**Ergebnis des Versuchs:** M3, M10, M24 und M64 mit 20 Gängen gültig und dicht, Volumen auf 0,0001 % genau,
+Aufbau unter 1 ms. Ebene Schnitte, schräge Schnitte und Querbohrungen: 90 von 90 Lagen (M3, M10, M24, je
+3 Gänge). Wände mit vorhandenem Querloch oder Nut: außen 6 von 6, innen 12 von 12. STEP hin und zurück geht
+(M3, M10, M64). Nicht probiert: das Einsetzen selbst, linksgängige Körper, Rundung am Gewindeende.
+Voraussetzung: zwei Abschnitte je Gang, deren Grenzen nicht auf runden Bruchteilen der Steigung liegen.
+Offen ist nur die Rechenzeit: Längsschnitte brauchen bei 20 Gängen 45 bis 50 Millionen Auswertungen, erlaubt
+sind heute 15 Millionen; eine Längsnut braucht mehr als das Doppelte davon. Das löst Aufgabe 3 im Plan.
+
+**Abweichungen von Fusion:** Eine Flanke besteht aus zwei Flächen je Gang statt aus einer; die Nähte werden
+nicht gezeichnet. Höchstens 200 Gänge je Wand, darüber ein Fehler mit Grund. Der Startwinkel des Gangs kann
+abweichen. Kegelige Gewinde gibt es nicht modelliert, wie in Fusion.
+An Wänden mit Querloch oder Nut rückt der Kernel die Wand für den Schnitt weg. Eine zur Wand hin gerundete Kante
+und eine geteilte ebene Fläche an der Wand gehen deshalb nur, wenn die Wand mindestens 0,1 % des Radius über der
+Spitze steht und an Ebenen quer zur Achse oder an Kegeln um sie endet (Stirn, Kopf, Fase, Senkung, Bohrgrund);
+sonst kommt ein Fehler mit Grund. Der Bolzen Ø 10 mit M10 erfüllt das, auch mit Fase am Ende.
+An einer glatten Wand geht eine geteilte Stirn immer.
+Mit gerundeten Kanten darf die Wand höchstens 0,105 Steigungen (am Radius) neben der Spitze stehen (M10 auf Ø 10:
+0,075 von 0,158). Der Schnitt lässt die Rundung auf dem alten Maß; an einem Bolzen Ø 10,8 fiele eine Rundung von 0,3
+ganz weg. Darüber kommt ein Fehler mit dem Rat, die Wand vor dem Runden auf das Nennmaß zu bringen. Bis zur Grenze
+bleibt eine kleine Abweichung: Bolzen Ø 10 × 20 mit Abflachung bei x = 3,8 und Rundung 2,4, Gang von 4 bis 14:
+1319,706 mm³ bei Ø 10 und 1320,674 mm³ knapp an der Grenze (Ø 10,16). Rundungen, die kleiner sind als der Überstand,
+fallen auch darunter weg (Nut mit Rundung 0,05 an R 5,0: 1327,910 mm³ wie die scharfe Nut; bei M10 geht es um höchstens
+rund 0,04 mm³). Scharfe Kanten sind nicht begrenzt. Für gefaste gibt es keine Prüfung: An einem zu dicken Bolzen wird die
+Fase kleiner oder fällt weg, einzelne scheitern (Fase 0,6 bei R 5,4 mit Fehler, 0,3 und 1,0 gehen). Das kosmetische
+Gewinde verliert eine kleine Fase genauso (0,3 bei R 5,4: 1448,388 mm³ wie scharf). In Fusion ist das nicht gemessen.
+Eine gerundete Kante ist nach außen gewölbt und läuft in eine ebene oder hohle Fläche aus. Geht die Wand anders
+glatt in einen Nachbarn über (Langloch, Oval, Quaderkante), kommt bei jedem Ausgangsmaß ein Fehler.
+
+**Zweite Messung in Fusion (26.12.2026, M10x1,5, volle Länge):** Fusion bringt die gewählte Fläche auf Maß und
+zieht dann nur den Ring zwischen Spitze und Grund vom ganzen Körper ab.
+
+| Fall (Bolzen Ø 10 × 10; Block 30 × 30 × 12, Loch Ø 8,526) | Volumen mm³ | Bei uns |
+|---|---|---|
+| Sackloch 12 tief (Block 17 hoch) mit Zapfen Ø 3 und Nut | 14566,174 | gleich, Zapfen bleibt |
+| Platte mit zwei Armen, beide gewählt | 4955,000 | gleich, aber immer beide |
+| Bolzen mit Nut 2 breit, Kanten scharf | 604,053 | gleich |
+| dasselbe, Kanten Rundung 0,3 / Fase 0,3 | 603,894 / 603,843 | 603,993 / 603,961 |
+| Stirn durch eine Ebene geteilt | 632,416 | geht, beide Hälften bleiben |
+| D-Loch, Feder, Nase im Loch | 10061,385 / 10013,140 / 10001,861 | Fehler mit Grund |
+| Nase außen, 1 mm oder 0,1 mm hoch | 635,760 / 633,060 | Fehler mit Grund |
+
+- **Enden beim Aufmaß:** Eine Fase wandert mit der Wand, das Wandende bleibt auf seiner Höhe. An einem anderen
+  Kegel (Bohrgrund) oder einer schrägen Stirn verschiebt es sich, bei Ø 8,4 auf 8,526 und 118° um 0,038 mm.
+  Ein Gewinde bis zum Ende der Wand geht mit; ein Ende dazwischen bleibt auf seiner Höhe. Weil Fusion die Wand
+  zuerst auf Maß bringt, beginnt der Gang am unteren Ende der neuen Wand.
+- **Aufmaß neben vorhandenen Gängen:** Auch dann bringt das Gewinde seine Wand auf Maß. Der Kernel trennt dafür das
+  Stück mit der Wand als Rohr ab, versetzt sie dort und fügt beide Stücke wieder zusammen
+  (`thread_form/resize.rs`). Grenzen die Gänge direkt an die Wand, ist das ein Fehler mit Grund.
+  Mehrere Wände wandern gemeinsam, auch wenn sich ihre Bohrungen kreuzen. Bliebe nach dem Zusammenfügen eine
+  Fläche geteilt, ist das ebenfalls ein Fehler.
+- **Glatt anschließende Nachbarn:** Am Langloch, am Langbolzen und an gerundeten Quaderkanten ist das modellierte
+  Gewinde bei jedem Ausgangsmaß ein Fehler mit Grund. Kosmetisch wandern die Nachbarn mit (§3).
+- **Material vor der Wand:** Fusion schneidet dahinter eine von außen unsichtbare Nut. Ein Gegenstück ließe sich
+  dort nicht einschrauben. Bei uns ist das im Bereich des Gewindes ein Fehler mit Grund. Neben dem Gewinde bleibt
+  das Material unverändert, ebenso ein Zapfen oder Stift, der die Wand nicht berührt.
+- **Mehrere Stücke derselben Wand:** Fusion schneidet nur das gewählte Stück, unter den anderen entstehen
+  Hohlräume. Bei uns bekommen alle Stücke das Gewinde.
+- **Rundung und Fase:** Der Unterschied von 0,10 und 0,12 mm³ (0,02 %) kommt wohl daher, dass Fusion die Kante mit
+  der Wand auf das Maß schiebt. Bei uns kürzt der Schnitt sie um den Überstand.
+
 ## 10. Datei
 
 Format 46, nur wenn das Dokument eine Bohrung enthält. 44 ist die Schale, 45 sind versetzte und

@@ -134,6 +134,7 @@ impl ThreadForm {
         c.class = t.thread.class.clone();
         c.right_handed = t.thread.right_handed;
         c.full = t.part.is_none();
+        c.modeled = t.modeled;
         c.stored = Some(t.thread.clone());
         if let Some(p) = &t.part {
             let scope = state.document.param_scope();
@@ -395,6 +396,7 @@ impl FaceWindow for ThreadForm {
             thread: self.choice.spec()?,
             internal: self.choice.internal,
             part,
+            modeled: self.choice.modeled,
         }));
         Ok(FaceStep {
             kind,
@@ -448,7 +450,10 @@ impl FaceWindow for ThreadForm {
             }
         });
         ui.end_row();
-        modeled_row(ui);
+        if modeled_row(ui, &mut self.choice.modeled) {
+            // Ein Fehler vom letzten OK gilt für die neue Wahl nicht mehr.
+            self.error = None;
+        }
         ui.label("");
         ui.checkbox(&mut self.choice.full, tr!("hole-full-length"));
         ui.end_row();

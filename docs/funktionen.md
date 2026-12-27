@@ -430,16 +430,16 @@ Mit „Bohrung“ setzt du Löcher in vorhandene Körper: einfach, mit Senkung, 
 - **Gewindetyp „Durchgang“:** Du wählst Norm, Schraube, Größe und Passung (Fein, Mittel oder Grob). Es beginnt mit der kleinsten Größe. Durchmesser und Senkung kommen aus der Norm und sind deshalb grau. Kennt das Programm für eine Schraube keine Senkmaße, trägst du sie selbst ein. Die Schraube passt zur Senkung: zur konischen gehört die Senkschraube, zur zylindrischen jede andere.
 - **Gewindetyp „Gewinde“:** metrisches ISO-Gewinde M1 bis M64, Zollgewinde UNC, UNF und UNEF oder Rohrgewinde G, rechts oder links. Der Durchmesser des Lochs kommt aus dem Gewinde. Wechselst du von „Einfach“ hierher, schlägt das Programm die Größe vor, deren Kernloch am besten zu deinem Durchmesser passt (aus 10 mm wird M12). Zurück auf „Einfach“ bleibt das Kernloch als Durchmesser. Das Gewinde gilt ab Werk für die volle Länge; du kannst auch eine eigene Länge mit Versatz angeben.
 - **Gewindetyp „Gewinde mit Verjüngung“:** kegelige Rohrgewinde NPT und Rc. Sie gehen nur bei einfacher Bohrung und konischer Senkung.
-- **Gewinde sind nur gezeichnet:** In der Ansicht liegt eine dünne Schraubenlinie auf der Wand, der Körper selbst bleibt dort glatt. STEP- und STL-Dateien enthalten das Gewinde nicht. „Modelliert“ steht deshalb noch grau im Fenster. Unter „Objektsichtbarkeit“ blendest du alle Gewinde aus und ein. Bei sehr vielen oder sehr langen Gewinden wird die Linie gröber gezeichnet; die Maße ändern sich dadurch nicht.
+- **Gewinde gezeichnet oder modelliert:** Ab Werk liegt nur eine dünne Schraubenlinie auf der Wand, der Körper selbst bleibt dort glatt, auch in STEP- und STL-Dateien. Mit dem Haken „Modelliert“ schneidet das Programm echte Gänge in den Körper, etwa für den 3D-Druck; mehr dazu im Abschnitt „Modellierte Gewinde“. Den Haken gibt es nur beim Gewindetyp „Gewinde“, und die nächste Bohrung beginnt wieder mit ihm. Unter „Objektsichtbarkeit“ blendest du die gezeichneten Gewinde aus und ein. Bei sehr vielen oder sehr langen Gewinden wird die Linie gröber gezeichnet; die Maße ändern sich dadurch nicht.
 - **Körper:** Ausgeschnitten wird aus den sichtbaren Körpern, die das Loch trifft. In der Liste nimmst du einzelne heraus.
 - **Vorschau und Griffe:** Solange das Fenster offen ist, zeigt die Ansicht das Ergebnis samt Gewindelinien. An Pfeilen ziehst du die Tiefe (bei „Abstand“) und den Durchmesser (bei „Einfach“). In die Felder kannst du auch Formeln mit Parametern schreiben.
 - **Startwerte:** Beim ersten Mal richten sich Tiefe und Durchmesser nach dem Ausschnitt, den du siehst. Danach beginnt das Fenster mit den Werten der letzten angelegten Bohrung, in allen Tabs und bis du das Programm beendest. „Abbrechen“ merkt sich nichts.
 - **Bearbeiten:** Ein Doppelklick in der Zeitleiste oder im Baum öffnet dasselbe Fenster. Fehlt später ein Skizzenpunkt oder lässt sich ein Loch nicht schneiden, bleiben die anderen Löcher stehen, und der Schritt zeigt eine Warnung. Bleibt kein Loch übrig, ist es ein Fehler.
 - **Mit den Körperbefehlen:** Verschiebst, kopierst, ausrichtest oder skalierst du einen gebohrten Körper, geht die Bohrung mit, und auch die Gewindelinie folgt ihm. Streckst du ihn ungleich, wird sie mitgestreckt; die Bezeichnung des Gewindes im Schritt „Bohrung“ bleibt. Bis zu einer ovalen Fläche („Bis“) lässt sich nicht bohren, in einen ovalen Körper hinein schon.
-- **Datei:** Ein Dokument mit einer Bohrung hat das Dateiformat 46; ältere Programmversionen können es nicht öffnen. Enthält es auch einen Schritt zum Verschieben/Kopieren, Ausrichten, Skalieren oder Entfernen von Körpern, gilt das Dateiformat 47, mit und ohne Bohrung; mit einem Schritt zum Teilen oder dem neuen „Kombinieren“ das Dateiformat 48. Mit einem Schritt „Gewinde“ oder einem eigenen Gewinde gilt das Dateiformat 49, mit verschobenen Flächen das Dateiformat 50. Dokumente ohne diese Schritte bleiben im alten Format. Das gilt für Windows und Ubuntu gleich.
+- **Datei:** Ein Dokument mit einer Bohrung hat das Dateiformat 46; ältere Programmversionen können es nicht öffnen. Enthält es auch einen Schritt zum Verschieben/Kopieren, Ausrichten, Skalieren oder Entfernen von Körpern, gilt das Dateiformat 47, mit und ohne Bohrung; mit einem Schritt zum Teilen oder dem neuen „Kombinieren“ das Dateiformat 48. Mit einem Schritt „Gewinde“ oder einem eigenen Gewinde gilt das Dateiformat 49, mit verschobenen Flächen das Dateiformat 50, mit einem modellierten Gewinde das Dateiformat 53. Dokumente ohne diese Schritte bleiben im alten Format. Das gilt für Windows und Ubuntu gleich.
 
 **Grenzen**
-- Modellierte Gewinde gibt es noch nicht. Für Bolzen und schon vorhandene Löcher gibt es den Befehl „Gewinde“ (nächster Abschnitt).
+- Für Bolzen und schon vorhandene Löcher gibt es den Befehl „Gewinde“ (nächster Abschnitt). Kegelige Gewinde werden nur gezeichnet.
 - „Bis“ geht nicht zu Ringflächen (Torus), nicht zu Freiformflächen und nicht zu Ebenen, die fast in Richtung des Lochs liegen (unter 1°).
 - Endet eine Senkung fast genau dort, wo das schräge oder runde Ziel von „Bis“ beginnt, kann die Bohrung mit einer Meldung scheitern. Dann hilft eine etwas flachere Senkung: meist genügen 0,001 mm, bei einer konischen Senkung können es einige Hundertstel sein.
 - Berührt die Wand eines Lochs eine vorhandene Fläche genau von innen, lehnt das Programm dieses Loch unter Umständen ab.
@@ -457,11 +457,30 @@ Mit „Gewinde“ versiehst du Bolzen und schon vorhandene Löcher mit einem Gew
 - **Länge:** Ab Werk gilt „Volle Länge“. Ohne den Haken gibst du Länge und Versatz ab einem Ende an. Es gilt das Ende, das deinem Klick näher liegt; „Ende umkehren“ nimmt das andere. Länge und Versatz dürfen zusammen nicht länger sein als die Fläche. Formeln mit Parametern gehen auch hier.
 - **Gewindetyp:** metrisch ISO, UNC, UNF und UNEF oder Rohrgewinde G, dazu Größe, Bezeichnung, Klasse und Richtung (rechts oder links). Außen und innen gibt es jeweils die passenden Klassen.
 - **Größe speichern:** Mit diesem Haken beginnt das nächste Gewinde mit derselben Größe, in allen Tabs und bis du das Programm beendest.
-- **Nur gezeichnet:** Wie bei der Bohrung liegt eine dünne Schraubenlinie auf der Fläche, der Körper bleibt glatt, auch in STEP und STL. „Objektsichtbarkeit“ blendet die Linien aus und ein.
+- **Gezeichnet oder modelliert:** Wie bei der Bohrung liegt ab Werk eine dünne Schraubenlinie auf der Fläche, und der Körper bleibt glatt, auch in STEP und STL. „Objektsichtbarkeit“ blendet die Linien aus und ein. Mit „Modelliert“ bekommt der Körper echte Gänge. Das Fenster merkt sich diesen Haken nicht: Jedes neue Gewinde beginnt ohne ihn.
 - **Bearbeiten:** Ein Doppelklick in der Zeitleiste oder im Baum öffnet dasselbe Fenster. Wird der Bolzen später zu kurz für Länge und Versatz, zeigt der Schritt einen Fehler. Wird er wieder länger, ist alles in Ordnung.
 - **Zwei Gewinde auf einer Fläche:** Wo sie sich überdecken, siehst du nur das spätere in der Zeitleiste.
 - **Mit den Körperbefehlen:** Verschiebst, kopierst, ausrichtest oder skalierst du einen Körper mit Gewinde, geht die Linie mit. Streckst du ihn ungleich, wird sie mitgestreckt; die Bezeichnung im Schritt „Gewinde“ bleibt. An einer ovalen Fläche lässt sich kein Gewinde anlegen.
-- **Datei:** Ein Dokument mit einem Schritt „Gewinde“ oder mit einem eigenen Gewinde hat das Dateiformat 49 (mit verschobenen Flächen 50); ältere Programmversionen können es nicht öffnen. Alle anderen Dokumente bleiben im alten Format.
+- **Datei:** Ein Dokument mit einem Schritt „Gewinde“ oder mit einem eigenen Gewinde hat das Dateiformat 49 (mit verschobenen Flächen 50, mit einem modellierten Gewinde 53); ältere Programmversionen können es nicht öffnen. Alle anderen Dokumente bleiben im alten Format.
+
+### Modellierte Gewinde
+
+Mit dem Haken „Modelliert“ in „Gewinde“ oder „Bohrung“ entstehen echte Gänge im Körper statt einer gezeichneten Linie, außen und innen, rechts und links.
+
+- **Wofür:** Die Gänge gehören zum Körper. Sie stehen in STEP, STL und 3MF und in den Ansichten und Schnitten der Zeichnung. Zum Konstruieren und für Zeichnungen genügt meist das gezeichnete Gewinde, es rechnet viel schneller.
+- **Maße:** Zuerst kommt die Wand auf das Maß des Gewindes, dann entstehen die Gänge. Die Flanken haben 60°, beim Rohrgewinde G 55°. In eine Fase, einen Kopf oder den Bohrgrund läuft das Gewinde nicht hinein.
+- **Danach weiterarbeiten:** Bohren, Schneiden, Kopieren, Anordnen und Spiegeln gehen auch mit Gängen.
+- **Erst das Gewinde, dann die Nut:** Querloch oder Nut dürfen schon da sein. Meldet das Programm dort einen Fehler, lege zuerst das Gewinde an und schneide Nut oder Loch danach.
+- **Quer in eine Bohrung (Madenschraube im Stellring):** Die Reihenfolge ist egal, die Gewindegänge laufen in die Bohrung aus. Ist sie enger als das Gewinde, enden sie knapp hinter ihrer Wand.
+- **Erst fasen, dann das Gewinde:** Eine Fase oder Rundung am Ende des Gewindes geht nur vorher. Danach meldet „Fase“ oder „Abrunden“ einen Fehler.
+- **Ein- und ausschalten:** Der Haken lässt sich beim Bearbeiten jederzeit ändern.
+
+Grenzen:
+- Höchstens 200 Gänge je Fläche, Steigung ab 0,2 mm, Radius bis 400 mm. Darüber oder darunter nennt das Programm den Grund.
+- An Langlöchern, Ovalen und gerundeten Kanten, die glatt in die Nachbarfläche übergehen, geht es nicht, ebenso wenig, wenn im Bereich des Gewindes Material vor der Wand steht (Feder, Nase, D-Loch).
+- „Fläche versetzen“, „Fläche ersetzen“, „Flächen verschieben“ und „Schale“ gehen an einem Körper mit Gängen nicht. Ändere die Fläche oder höhle den Körper vor dem Gewinde aus.
+- Die Vorschau rechnet im Hintergrund. Beim Bestätigen steht das Fenster, bis alles gerechnet ist, bei vielen Gängen auch länger. Zeichnungsansichten mit modellierten Gängen brauchen einen Moment: bei vier Gängen etwa eine Sekunde (mit Querloch bis drei), bei zwanzig etwa 5 bis 8 Sekunden, bei sehr vielen Gängen Minuten (200 Gänge von oben: etwa fünf).
+- Liegt die Gewindeachse schräg zum Blatt, dauert die Ansicht länger, bei vier Gängen meist 1 bis 7 Sekunden, bei zwanzig bis etwa eine halbe Minute. Blickst du genau längs der Gewindeflanke (M-Gewinde um 30° gekippt, Rohrgewinde G um 27,5°), bricht das Programm nach etwa einer Minute mit einer Meldung ab. Dann „Modelliert“ ausschalten oder eine andere Ansicht wählen. „Abbrechen“ geht jederzeit.
 
 ### Eigene Gewinde
 
@@ -492,7 +511,6 @@ Die Datei liegt unter Windows in `%APPDATA%\PlanoraCAD\threads.json`, unter Ubun
 - Änderst du Maße in `threads.json`, wirken sie nur auf neue Schritte. Schon angelegte Schritte „Gewinde“ und Bohrungen behalten die gespeicherten Maße, solange du im Fenster dieselbe Bezeichnung und Klasse gewählt lässt. Willst du einen Schritt auf die neuen Maße bringen, öffne ihn mit einem Doppelklick, wähle eine andere Größe oder Klasse und bestätige. Öffne ihn dann noch einmal, wähle wieder die ursprüngliche Größe und Klasse und bestätige: Jetzt gelten die neuen Maße. Oder lege den Schritt neu an.
 
 **Grenzen**
-- Modellierte Gewinde gibt es noch nicht, „Modelliert“ steht grau im Fenster.
 - Kegelige Gewinde gehen nur mit „Bohrung“.
 - Bekommen zwei Stufen eines Bolzens nacheinander in zwei Schritten dasselbe Gewinde, fehlt an der ersten die Linie. Wähle beide Stufen in einem Schritt.
 
@@ -699,7 +717,7 @@ Die Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrü
 - Anordnen und spiegeln lassen sich bisher nur ganze Körper, Ebenen, Achsen und Punkte, noch keine Flächen oder Schritte.
 - Eine Konstruktionsachse geht wie in Fusion nicht als Pfad.
 - Das Original lässt sich nicht abwählen.
-- Kopien eines Körpers mit Gewinde zeigen die Gewindelinien noch nicht.
+- Kopien eines Körpers mit Gewinde zeigen die Gewindelinien noch nicht. Modellierte Gänge werden mitkopiert.
 - Eine Anordnung hat höchstens 900 Exemplare je Körper.
 
 ## Netz-Austausch (Export und Import)

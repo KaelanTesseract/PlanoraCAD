@@ -498,9 +498,24 @@ pub(crate) fn winding_containment(
 /// parallele Lagebestimmung dieselben Hilfen teilen kann. Die Hilfen gehören zu genau einer
 /// Fläche: Jeder Aufruf muss dieselbe [`FaceGeom`] übergeben.
 #[derive(Default)]
-pub(crate) struct FaceAccel {
+pub struct FaceAccel {
     polys: OnceLock<AccelPolys>,
     edges: OnceLock<AccelEdges>,
+    rim_size: OnceLock<f64>,
+}
+
+/// Diagonale des Hüllquaders der abgetasteten Randpunkte (0 ohne Rand).
+pub(crate) fn rim_size(f: &FaceGeom) -> f64 {
+    let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
+    for q in f.loops.iter().flat_map(|l| loop_points(l)) {
+        lo = lo.min(q);
+        hi = hi.max(q);
+    }
+    if lo.x <= hi.x {
+        (hi - lo).length()
+    } else {
+        0.0
+    }
 }
 
 /// Polygone im Parameterraum samt Quadern (siehe [`FaceAccel`]).
@@ -522,17 +537,25 @@ struct AccelEdges {
 
 impl FaceAccel {
     /// Leere Hilfen; die Teile entstehen beim ersten Gebrauch.
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::default()
     }
 
-    /// Polygone und Parameterquader der Fläche `f` (beim ersten Aufruf berechnet).
+    /// Polygone und Parameterquader der Fläche `f` (beim ersten Aufruf berechnet; die Auswertungen
+    /// zählen nicht, sonst hinge der Aufwand einer Aufgabe davon ab, welche zuerst fragt).
     fn polys(&self, f: &FaceGeom) -> &AccelPolys {
         self.polys.get_or_init(|| {
-            let polys = face_polys(f);
+            let polys = planora_math::nurbs::uncounted(|| face_polys(f));
             let boxes = polys.iter().map(|poly| poly_box(poly)).collect();
             AccelPolys { polys, boxes }
         })
+    }
+
+    /// [`rim_size`] der Fläche `f` (beim ersten Aufruf berechnet, die Auswertungen zählen nicht).
+    pub(crate) fn rim_size(&self, f: &FaceGeom) -> f64 {
+        *self
+            .rim_size
+            .get_or_init(|| planora_math::nurbs::uncounted(|| rim_size(f)))
     }
 
     /// Index über die Randstücke der Fläche `f` (beim ersten Aufruf berechnet; ohne
@@ -616,9 +639,9 @@ pub(crate) fn point_in_face_at_with(
     winding_at_with(f, a, p, uv)
 }
 
-/// Wie [`winding_at`], mit den Hilfen `a`: Der genaue Weg nur, wenn `p` im [`arc_band`] eines
-/// Bogens liegt.
-fn winding_at_with(f: &FaceGeom, a: &FaceAccel, p: DVec3, uv: (f64, f64)) -> Containment {
+/// Lage von `p` (Parameter `uv`) zur Fläche `f` ohne Rand, wie `winding_at`, mit den Hilfen `a`
+/// dieser Fläche: Der genaue Weg nur, wenn `p` im `arc_band` eines Bogens liegt.
+pub fn winding_at_with(f: &FaceGeom, a: &FaceAccel, p: DVec3, uv: (f64, f64)) -> Containment {
     let edges = a.edge_index(f);
     if edges.band > 0.0 {
         let mut near = Vec::new();

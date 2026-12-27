@@ -77,7 +77,7 @@ fn with_views() -> Document {
 
 #[test]
 fn views_need_format_40() {
-    assert_eq!(FORMAT_VERSION, 52);
+    assert_eq!(FORMAT_VERSION, 53);
     let mut only_user = base();
     only_user
         .create_named_view("A", cam(5.0, CameraMode::Perspective))
@@ -192,10 +192,10 @@ fn file_without_views_is_bytewise_unchanged() {
 fn old_program_rejects_40() {
     let mut v = value(&encode_version(&with_views().snapshot()).unwrap());
     // Eine Datei aus der Zukunft meldet „zu neu“.
-    v["format"] = 53.into();
+    v["format"] = 54.into();
     assert!(matches!(
         load_err(&v),
-        ProjectError::TooNew { found: 53, .. }
+        ProjectError::TooNew { found: 54, .. }
     ));
     // Eine Datei mit Ansichten, aber älterer Formatnummer, ist beschädigt.
     v["format"] = 38.into();

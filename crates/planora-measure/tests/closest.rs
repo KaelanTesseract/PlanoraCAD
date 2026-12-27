@@ -711,6 +711,7 @@ fn grid_mesh(n: u32) -> planora_mesh::Mesh {
         indices,
         face_ranges: Vec::new(),
         edge_lines: Vec::new(),
+        seam_lines: Vec::new(),
         inexact_faces: Vec::new(),
     }
 }

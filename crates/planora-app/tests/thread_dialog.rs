@@ -10,6 +10,8 @@ use planora_app::app;
 use planora_app::browser;
 use planora_app::commands;
 use planora_app::create_dialog::CreateDialog;
+use planora_app::extrude_preview::PreviewSpec;
+use planora_app::face_edit_step::FaceStep;
 use planora_app::feedback::SystemOpen;
 use planora_app::keymap::Action;
 use planora_app::plane_dialog::PlaneClick;
@@ -433,12 +435,294 @@ fn a_standard_chosen_first_still_follows_the_face() {
     assert_eq!(rig.form().size(), "3/4");
 }
 
+// ---- Modelliert -----------------------------------------------------------------------------
+
+/// Kurzer Bolzen Ø 10 mit vier Gängen, sonst wie [`bolt`].
+fn low_bolt() -> Rig {
+    let mut rig = rig_with(|s| {
+        cylinder(s, 10.0, 6.0, 0.0);
+    });
+    open(&mut rig);
+    let side = round(rig.st(), 0, 10.0);
+    rig.pick(0, side);
+    rig
+}
+
+/// Wie viele Flankenflächen eines modellierten Gewindes der Körper `body` hat.
+fn flanks(s: &AppState, body: usize) -> usize {
+    let faces = s.bodies[body].solid.faces.iter();
+    faces
+        .filter(|(_, f)| {
+            let tag = f.tag.as_ref();
+            tag.is_some_and(|t| t.role.starts_with("gewinde:flanke"))
+        })
+        .count()
+}
+
 #[test]
-fn modeled_is_locked() {
-    let mut rig = bolt(10.0);
+fn modeled_is_off_and_can_be_switched() {
+    let mut rig = low_bolt();
+    rig.ok();
+    assert!(!rig.step().1.modeled, "ab Werk aus");
+    assert_eq!(flanks(rig.st(), 0), 0);
+
+    let mut rig = low_bolt();
+    let before = rig.st().document.snapshot();
+    let steps = rig.tab().history().undo_len();
     rig.click_text(TITLE, "Modelliert");
     rig.ok();
-    assert_eq!(rig.step().1.thread.designation, "M10x1.5");
+    assert!(rig.tab().dialog.is_none());
+    assert!(rig.step().1.modeled);
+    assert_eq!(rig.tab().history().undo_len(), steps + 1);
+    assert!(flanks(rig.st(), 0) > 0);
+    // Eine kosmetische Linie gibt es dann nicht.
+    assert!(planora_app::thread_strokes::thread_lines(&rig.st().document).is_empty());
+
+    // Unverändert übernehmen behält die Gänge und ergibt keinen Schritt.
+    let id = edit(&mut rig);
+    rig.ok();
+    assert!(rig.tab().feature_dialog.is_none());
+    let (same, step) = rig.step();
+    assert!(same == id && step.modeled);
+    assert!(flanks(rig.st(), 0) > 0);
+    assert_eq!(rig.tab().history().undo_len(), steps + 1);
+
+    // Das Fenster zeigt den Haken: Ein Klick nimmt ihn weg.
+    edit(&mut rig);
+    rig.click_text("„Gewinde 1“ bearbeiten", "Modelliert");
+    rig.ok();
+    assert!(!rig.step().1.modeled);
+    assert_eq!(flanks(rig.st(), 0), 0);
+    assert_eq!(rig.tab().history().undo_len(), steps + 2);
+    run_action(&mut rig, Action::Undo);
+    assert!(rig.step().1.modeled && flanks(rig.st(), 0) > 0);
+    run_action(&mut rig, Action::Undo);
+    assert!(rig.st().document.snapshot().same_content(&before));
+}
+
+#[test]
+fn escape_after_modeled_leaves_nothing() {
+    let mut rig = low_bolt();
+    let before = rig.st().document.snapshot();
+    let steps = rig.tab().history().undo_len();
+    rig.click_text(TITLE, "Modelliert");
+    wait_ready(&mut rig);
+    rig.press(Key::Escape);
+    assert_clean(&mut rig, &before, steps);
+    // Auch beim Bearbeiten.
+    open(&mut rig);
+    let side = round(rig.st(), 0, 10.0);
+    rig.pick(0, side);
+    rig.click_text(TITLE, "Modelliert");
+    rig.ok();
+    let (before, steps) = (rig.st().document.snapshot(), rig.tab().history().undo_len());
+    edit(&mut rig);
+    rig.click_text("„Gewinde 1“ bearbeiten", "Modelliert");
+    rig.press(Key::Escape);
+    assert_clean(&mut rig, &before, steps);
+    assert!(rig.step().1.modeled && flanks(rig.st(), 0) > 0);
+}
+
+/// Die Gänge der Vorschau rechnet ein Auftrag im Hintergrund; neue Eingaben brechen ihn ab, und nur
+/// die letzten erscheinen.
+#[test]
+fn preview_shows_the_turns_in_the_background() {
+    let mut rig = low_bolt();
+    rig.click_text(TITLE, "Modelliert");
+    wait_ready(&mut rig);
+    let top = |rig: &mut Rig| {
+        let pv = rig.st().extrude_preview.as_ref().unwrap();
+        assert!(pv.threads().is_none_or(|t| t.lines.is_empty()));
+        let seams = pv.result().iter().flat_map(|m| &m.seam_lines);
+        let points = seams.flat_map(|l| &l.points);
+        points.map(|p| p.z).fold(f64::NEG_INFINITY, f64::max)
+    };
+    let full = top(&mut rig);
+    assert!(full > 5.0, "Gänge bis oben: {full}");
+
+    rig.form().set_full(false);
+    rig.form().set_text(L, "5");
+    rig.frame(vec![]);
+    assert!(planora_app::extrude_preview::busy(rig.st()), "läuft noch");
+    // Ein Auftrag, der bis zum Abbruch rechnet, steht für den langen.
+    let (stopped, seen) = std::sync::mpsc::channel();
+    let pv = rig.st().extrude_preview.as_mut().unwrap();
+    let key = pv.key().expect("Wunsch").clone();
+    pv.request_with(key, planora_feature::BodyOp::Cut, move |p| {
+        while !p.is_cancelled() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        stopped.send(()).unwrap();
+        Err("abgebrochen".to_string())
+    });
+    rig.form().set_text(L, "3");
+    rig.frame(vec![]);
+    let limit = std::time::Duration::from_secs(20);
+    seen.recv_timeout(limit).expect("abgebrochen");
+    assert!(rig.st().extrude_preview.as_ref().unwrap().live_jobs() <= 1);
+    wait_ready(&mut rig);
+    let short = top(&mut rig);
+    assert!(short > 2.0 && short <= 3.0 + 1e-6, "{short}");
+    assert_eq!(rig.st().document.features().len(), 1, "nur Vorschau");
+}
+
+/// Der Kernel lehnt mehr als 200 Gänge ab; sein Grund steht im Fenster, und nichts entsteht.
+#[test]
+fn a_refused_modeled_thread_names_its_reason() {
+    let mut rig = rig_with(|s| {
+        cylinder(s, 10.0, 310.0, 0.0);
+    });
+    open(&mut rig);
+    let side = round(rig.st(), 0, 10.0);
+    rig.pick(0, side);
+    rig.click_text(TITLE, "Modelliert");
+    wait_ready(&mut rig);
+    let seen = rig.settle();
+    let advice = "Kürze das Gewinde oder wähle eine größere Steigung.";
+    assert!(has_part(&seen, advice), "{}", all(&seen));
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_some());
+    assert_eq!(rig.st().document.features().len(), 1);
+}
+
+/// Bearbeitet das modellierte Gewinde auf 3 mm Teillänge, wartet auf die Vorschau und liefert deren
+/// Eingaben samt dem Schritt.
+fn shortened(rig: &mut Rig) -> (FeatureId, FaceStep) {
+    rig.click_text(TITLE, "Modelliert");
+    rig.ok();
+    let id = edit(rig);
+    rig.form().set_full(false);
+    rig.form().set_text(L, "3");
+    wait_ready(rig);
+    let pv = rig.st().extrude_preview.as_ref().unwrap();
+    match &pv.key().expect("Wunsch").spec {
+        PreviewSpec::Faces(step) => (id, step.clone()),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Ersetzt das Ergebnis der Vorschau durch `error`, zu denselben Eingaben.
+fn preview_says(rig: &mut Rig, error: &str) {
+    let error = error.to_string();
+    let mut pv = rig.st().extrude_preview.take().unwrap();
+    let key = pv.key().expect("Wunsch").clone();
+    pv.request_with(key, planora_feature::BodyOp::Join, move |_| Err(error));
+    while pv.busy() {
+        pv.tick(rig.st(), false);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    rig.st().extrude_preview = Some(pv);
+}
+
+/// Übernehmen rechnet nicht noch einmal, was die Vorschau zu denselben Eingaben schon weiß.
+#[test]
+fn applying_uses_the_finished_preview() {
+    use planora_math::nurbs::evaluations;
+    // Auswertungen beim Übernehmen und, zum Vergleich, einer Rechnung des Schritts auf einer Kopie.
+    let work = |preview: bool| {
+        let mut rig = low_bolt();
+        let (id, step) = shortened(&mut rig);
+        let mut copy = rig.st().document.clone();
+        let (kind, formulas) = (step.kind.clone(), step.formulas.clone());
+        let before = evaluations();
+        copy.update_with_formulas(id, |k| *k = kind, formulas)
+            .unwrap();
+        // Im Fenster steht der Marker vor dem Schritt; erst dahinter wird er gerechnet.
+        copy.set_marker(copy.index_of(id).unwrap() + 1).unwrap();
+        let once = evaluations() - before;
+        if !preview {
+            rig.st().extrude_preview = None;
+        }
+        let before = evaluations();
+        rig.st().apply_face_step_edit(id, step, &[]).unwrap();
+        let used = evaluations() - before;
+        assert!(rig.step().1.part.is_some() && flanks(rig.st(), 0) > 0);
+        (used, once)
+    };
+    let ((with, once), (without, _)) = (work(true), work(false));
+    assert!(
+        once > 0 && with + once <= without,
+        "{with} + {once} statt {without}"
+    );
+}
+
+/// Was die Vorschau ablehnt, wird mit ihrem Grund nicht übernommen.
+#[test]
+fn applying_reports_the_reason_of_the_preview() {
+    let mut rig = low_bolt();
+    let (id, step) = shortened(&mut rig);
+    let before = rig.st().document.snapshot();
+    preview_says(&mut rig, "Grund der Vorschau");
+    let refused = rig.st().apply_face_step_edit(id, step, &[]);
+    assert_eq!(refused.unwrap_err(), "Grund der Vorschau");
+    assert!(rig.st().document.snapshot().same_content(&before));
+}
+
+/// Andere Eingaben und neu gewählte Körper kennt die Vorschau nicht: Dann rechnet das Übernehmen
+/// selbst.
+#[test]
+fn applying_ignores_a_preview_of_something_else() {
+    for other_length in [true, false] {
+        let mut rig = low_bolt();
+        let (id, mut step) = shortened(&mut rig);
+        preview_says(&mut rig, "Grund der Vorschau");
+        let mut repicked = Vec::new();
+        if other_length {
+            let FeatureKind::Thread(t) = &mut step.kind else {
+                panic!("Gewinde")
+            };
+            t.part.as_mut().unwrap().length = 4.0;
+            step.formulas = Default::default();
+        } else {
+            repicked.push(rig.st().bodies[0].source);
+        }
+        rig.st().apply_face_step_edit(id, step, &repicked).unwrap();
+        assert!(flanks(rig.st(), 0) > 0);
+    }
+}
+
+/// Ein anderer Modellstand und eine Vorschau, die noch läuft, zählen auch nicht.
+#[test]
+fn applying_ignores_a_preview_of_another_model_or_still_running() {
+    for running in [true, false] {
+        let mut rig = low_bolt();
+        let (id, step) = shortened(&mut rig);
+        preview_says(&mut rig, "Grund der Vorschau");
+        if running {
+            let pv = rig.st().extrude_preview.as_mut().unwrap();
+            let key = pv.key().expect("Wunsch").clone();
+            pv.request_with(key, planora_feature::BodyOp::Join, |progress| {
+                while !progress.is_cancelled() {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                Err("abgebrochen".into())
+            });
+            assert!(pv.busy());
+        } else {
+            let before = rig.st().document.model_edit_count();
+            rig.st().document.add_parameter_default().unwrap();
+            assert_ne!(rig.st().document.model_edit_count(), before);
+        }
+        rig.st().apply_face_step_edit(id, step, &[]).unwrap();
+        assert!(flanks(rig.st(), 0) > 0);
+    }
+}
+
+#[test]
+fn a_copied_body_keeps_the_turns() {
+    let mut rig = low_bolt();
+    rig.click_text(TITLE, "Modelliert");
+    rig.ok();
+    let s = rig.st();
+    let turns = flanks(s, 0);
+    s.select_single_body(Some(0));
+    assert_eq!(s.copy_bodies(), 1);
+    assert_eq!(s.paste_bodies().unwrap().len(), 1);
+    assert_eq!(s.bodies.len(), 2);
+    assert!(turns > 0);
+    assert_eq!(flanks(s, 1), turns);
+    let seams = |i: usize| s.bodies[i].mesh.seam_lines.len();
+    assert!(seams(0) > 0 && seams(1) == seams(0));
 }
 
 // ---- Länge und Versatz ----------------------------------------------------------------------

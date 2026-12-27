@@ -143,7 +143,8 @@ pub fn compute_view(
         &v.basis,
         v.extent,
         progress,
-    )?;
+    )
+    .map_err(|e| e.for_view(bodies))?;
     v.bbox = pieces_bbox(&v.strokes, &v.pieces, &v.basis);
     Ok(v)
 }
@@ -151,6 +152,14 @@ pub fn compute_view(
 /// Wie [`compute_view`], aber ohne das Zusammenfassen: die Stücke so, wie Teilen und
 /// Sichtprüfung sie liefern (lückenlos je Strich). Für Prüfungen der Einzelschritte.
 pub fn compute_view_unmerged(
+    bodies: &[DrawBody],
+    kind: ViewKind,
+    progress: &Progress,
+) -> Result<ViewLines, DrawError> {
+    view_pieces(bodies, kind, progress).map_err(|e| e.for_view(bodies))
+}
+
+fn view_pieces(
     bodies: &[DrawBody],
     kind: ViewKind,
     progress: &Progress,
@@ -284,6 +293,7 @@ pub fn compute_view_unmerged(
             extent,
             &name,
             &counter,
+            progress,
             &map,
         ) {
             Ok(parts) => {

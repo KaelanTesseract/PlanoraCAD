@@ -36,7 +36,9 @@ use crate::raycast::Region;
 use crate::stroke::{Stroke, StrokeOrigin};
 use planora_exchange::Progress;
 use planora_i18n::tr;
-use planora_kernel::boolean::{Containment, FaceGeom, face_geom, loop_points, point_in_face};
+use planora_kernel::boolean::{
+    Containment, FaceAccel, FaceGeom, face_geom, loop_points, winding_at_with,
+};
 use planora_kernel::{Curve, NurbsSurfaceData, Surface};
 use planora_math::nurbs::{NurbsCurve, NurbsSurface};
 use planora_math::{DVec2, DVec3, Frame, TAU, Tolerance};
@@ -109,6 +111,9 @@ const NEWTON_ACCEPT: f64 = 1e-9;
 /// Freiform: `|g|` darunter gilt an Rasterpunkten als 0 (Vorzeichen +); sind alle Rasterwerte so
 /// klein, wird die Fläche nur von der Seite gesehen und hat keinen Umriss.
 const ZERO_G: f64 = 1e-12;
+/// Abstand (mm) zweier Punkte beiderseits des Umrisses, bis zu dem er als gefunden gilt
+/// ([`newton_outline`]); weit unter `SILHOUETTE_TOL`.
+const KINK_GAP: f64 = 1e-6;
 /// Meldung, wenn ein Freiform-Umriss eine Stelle ohne Normale erreicht.
 pub fn pole_message() -> String {
     tr!("drawing-err-outline-pole")
@@ -165,11 +170,34 @@ pub fn silhouette_strokes(
             // und projiziert dabei jeden Randpunkt auf die Fläche).
             let region = matches!(surface, Surface::Nurbs(_))
                 .then(|| Region::new(fg.clone(), REGION_FACTOR * tol.linear));
+            // Analytische Flächen fragen wie `point_in_face` des Kernels: erst der Rand, dann der
+            // Umlauf. Randstücke und Randpolygone sind dafür einmal vorbereitet.
+            let accel = FaceAccel::new();
+            let rim: Vec<_> = match &region {
+                Some(_) => Vec::new(),
+                None => fg
+                    .loops
+                    .iter()
+                    .flatten()
+                    .map(|s| (s, crate::raycast::seg_part_boxes(s), s.search_points()))
+                    .collect(),
+            };
+            let last = std::cell::Cell::new((f64::NAN, f64::NAN));
             let in_face = |p: DVec3| match &region {
                 Some(r) => r
-                    .classify(REGION_FACTOR * tol.linear, p, surface.project(p))
+                    .classify(
+                        REGION_FACTOR * tol.linear,
+                        p,
+                        foot_on(surface, p, &last, tol.linear),
+                    )
                     .is_some(),
-                None => point_in_face(&fg, p, &tol) != Containment::Outside,
+                None => {
+                    rim.iter().any(|(s, parts, points)| {
+                        crate::raycast::parts_distance(parts, p) <= tol.linear
+                            && s.closest_among(points, p).1 <= tol.linear
+                    }) || winding_at_with(&fg, &accel, p, surface.project(p))
+                        != Containment::Outside
+                }
             };
             let origin = StrokeOrigin::Silhouette {
                 body: bi,
@@ -634,6 +662,11 @@ fn g_at(sf: &NurbsSurface, data: &NurbsSurfaceData, d: DVec3, u: f64, v: f64) ->
 /// Newton auf `g = 0` in Richtung `∇g` (höchstens `NEWTON_STEPS`, bis `|g| < NEWTON_G`);
 /// nicht geschlossene Richtungen bleiben im Bereich. Liefert den besten Punkt, `None`, wenn dort
 /// nicht `|g| ≤ NEWTON_ACCEPT` gilt (der Punkt läge neben dem Umriss).
+///
+/// An einem Knick der Fläche (die Normale springt an einem Knoten, etwa um 1e-8 am Überstand der
+/// Gewindeflanken) gibt es keinen Punkt mit `g = 0`; die Schritte pendeln dann über den Knick. Der
+/// Umriss läuft dort auf dem Knick: Liegen zwei Punkte mit verschiedenem Vorzeichen höchstens
+/// `KINK_GAP` auseinander, zählt der bessere.
 fn newton_outline(data: &NurbsSurfaceData, d: DVec3, uv0: DVec2) -> Option<DVec2> {
     let sf = data.surface();
     let ((u0, u1), (v0, v1)) = sf.domain();
@@ -653,10 +686,16 @@ fn newton_outline(data: &NurbsSurfaceData, d: DVec3, uv0: DVec2) -> Option<DVec2
     };
     let mut uv = keep(uv0);
     let mut best = (f64::INFINITY, uv);
+    // Bester Punkt je Vorzeichen von `g`.
+    let mut sides = [(f64::INFINITY, uv); 2];
     for _ in 0..=NEWTON_STEPS {
         let Some((g, grad)) = g_grad(sf, data, d, uv) else {
             break;
         };
+        let side = &mut sides[usize::from(g >= 0.0)];
+        if g.abs() < side.0 {
+            *side = (g.abs(), uv);
+        }
         if g.abs() < best.0 {
             best = (g.abs(), uv);
         }
@@ -666,7 +705,12 @@ fn newton_outline(data: &NurbsSurfaceData, d: DVec3, uv0: DVec2) -> Option<DVec2
         }
         uv = keep(uv - grad * (g / gg));
     }
-    (best.0 <= NEWTON_ACCEPT).then_some(best.1)
+    let point = |uv: DVec2| data.point(uv.x, uv.y);
+    let on_kink = || {
+        sides.iter().all(|s| s.0.is_finite())
+            && point(sides[0].1).distance(point(sides[1].1)) <= KINK_GAP
+    };
+    (best.0 <= NEWTON_ACCEPT || on_kink()).then_some(best.1)
 }
 
 /// Rasterlinien einer Richtung: je Bézier-Spanne gleich viele Teile, insgesamt mindestens
@@ -759,6 +803,28 @@ fn hidden_change(
     }
     Ok(false)
 }
+
+/// `(u, v)` eines Punkts, der auf der Fläche liegt: vom vorigen Punkt aus (die Punkte eines Wegs
+/// liegen dicht beieinander). Nur ein Ergebnis im Abstand höchstens `tol` zählt, ein näheres gibt
+/// es dann nicht; sonst die globale Suche.
+fn foot_on(
+    surface: &Surface,
+    p: DVec3,
+    last: &std::cell::Cell<(f64, f64)>,
+    tol: f64,
+) -> (f64, f64) {
+    let uv = match surface {
+        Surface::Nurbs(data) if last.get().0.is_finite() => data
+            .closest(p, Some(last.get()))
+            .filter(|r| r.2 <= tol)
+            .map(|r| (r.0, r.1)),
+        _ => None,
+    }
+    .unwrap_or_else(|| surface.project(p));
+    last.set(uv);
+    uv
+}
+
 /// Umrissketten einer Freiformfläche (siehe Modulbeschreibung).
 fn outline_chains(
     data: &NurbsSurfaceData,
@@ -1774,6 +1840,88 @@ mod tests {
             t0: 0.0,
             t1: 10.0,
             closed: false,
+        }
+    }
+
+    /// Drehfläche einer Meridiankurve um die z-Achse (Naht bei `(r, 0)`).
+    fn revolved(meridian: &NurbsCurve) -> Surface {
+        let s = NurbsSurface::revolve(meridian, DVec3::ZERO, DVec3::Z, 0.0, TAU).unwrap();
+        Surface::Nurbs(std::sync::Arc::new(
+            NurbsSurfaceData::new(s, true, false).unwrap(),
+        ))
+    }
+
+    /// [`foot_on`] längs eines Wegs auf der Fläche gegen die globale Suche: derselbe Raumpunkt, und
+    /// (außer am Pol, wo `u` beliebig ist) dieselben Parameter bis auf eine Periode in `u`.
+    #[track_caller]
+    fn assert_feet_on_path(surface: &Surface, path: impl Iterator<Item = DVec3>) {
+        let tol = 1e-6;
+        let ((u0, u1), _) = match surface {
+            Surface::Nurbs(d) => d.surface().domain(),
+            _ => unreachable!(),
+        };
+        let last = std::cell::Cell::new((f64::NAN, f64::NAN));
+        let (mut near_seam, mut near_pole) = (0, 0);
+        for p in path {
+            let (u, v) = foot_on(surface, p, &last, tol);
+            assert_eq!(last.get(), (u, v));
+            let (gu, gv) = surface.project(p);
+            let found = surface.point(u, v);
+            assert!(found.distance(p) <= tol, "{p:?}: {found:?}");
+            let axis = p.x.hypot(p.y);
+            near_pole += usize::from(axis < 0.05);
+            if axis < 1e-3 {
+                continue;
+            }
+            let du = (u - gu).abs();
+            let du = du.min((u1 - u0 - du).abs());
+            assert!(
+                du < 1e-6 && (v - gv).abs() < 1e-6,
+                "{p:?}: {u} {v}, {gu} {gv}"
+            );
+            near_seam += usize::from((u - u0).min(u1 - u) < 0.02 * (u1 - u0));
+        }
+        assert!(near_seam + near_pole > 0, "weder Naht noch Pol berührt");
+    }
+
+    #[test]
+    fn feet_along_a_path_cross_the_seam() {
+        let line = NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![DVec3::new(5.0, 0.0, 0.0), DVec3::new(3.0, 0.0, 10.0)],
+            vec![1.0; 2],
+        );
+        let cone = revolved(&line.unwrap());
+        // Zweimal um die Achse, in beiden Richtungen, mit einem Punkt genau auf der Naht.
+        for sense in [1.0, -1.0] {
+            let path = (-40..=120).map(|i| {
+                let (a, z) = (sense * TAU * i as f64 / 80.0, 1.0 + 0.05 * (i + 40) as f64);
+                DVec3::new(a.cos(), a.sin(), 0.0) * (5.0 - 0.2 * z) + DVec3::Z * z
+            });
+            assert_feet_on_path(&cone, path);
+        }
+    }
+
+    #[test]
+    fn feet_along_a_path_cross_the_pole() {
+        let half = NurbsCurve::elliptic_arc(
+            DVec3::ZERO,
+            DVec3::new(0.0, 0.0, 2.0),
+            DVec3::new(2.0, 0.0, 0.0),
+            0.0,
+            std::f64::consts::PI,
+        );
+        let ball = revolved(&half.unwrap());
+        // Großkreise über beide Pole: genau hindurch, dicht daneben, und längs der Naht.
+        for (turn, off) in [(0.7, 0.0), (0.7, 1e-4), (2.5, 1e-2), (0.0, 0.0)] {
+            let side = DVec3::new(f64::cos(turn), f64::sin(turn), 0.0);
+            let path = (0..=200).map(|i| {
+                let a = TAU * i as f64 / 200.0;
+                let q = side * a.sin() + DVec3::Z * a.cos() + side.cross(DVec3::Z) * off;
+                q.normalize() * 2.0
+            });
+            assert_feet_on_path(&ball, path);
         }
     }
 

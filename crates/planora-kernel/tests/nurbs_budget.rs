@@ -3,8 +3,8 @@
 //! Die Grenze zählt NURBS-Auswertungen, nicht Zeit; das Ergebnis ist bei jedem Lauf gleich.
 
 use planora_kernel::boolean::{
-    BooleanError, MAX_FREEFORM_EVALUATIONS, boolean, boolean_limited, legacy_paths_for_tests,
-    too_expensive,
+    BooleanError, MAX_FREEFORM_EVALUATIONS, boolean, boolean_limited, evaluation_limit,
+    legacy_paths_for_tests, too_expensive,
 };
 use planora_kernel::{AnalyticKernel, BoolOp, Kernel, ProfileLoop, Segment, Solid, revolve};
 use planora_math::nurbs::{NurbsCurve, evaluations};
@@ -251,4 +251,22 @@ fn shortcuts_never_count_more_nurbs_work_than_the_legacy_path() {
             }
         }
     }
+}
+
+/// Die Grenze wächst mit der Zahl der Freiformflächen; bis 8 Flächen bleibt sie, wie sie war.
+#[test]
+fn limit_grows_with_the_faces() {
+    assert_eq!(MAX_FREEFORM_EVALUATIONS, 15_000_000);
+    for n in 0..=8 {
+        assert_eq!(evaluation_limit(n), 15_000_000, "{n} Flächen");
+    }
+    for n in 8..200 {
+        assert!(
+            evaluation_limit(n + 1) >= evaluation_limit(n),
+            "{n} Flächen"
+        );
+    }
+    // Vierkant auf M64 mit 20 Gängen (82 Flächen): 56,1 Millionen gemessen.
+    assert!(evaluation_limit(82) >= 84_000_000);
+    assert!(evaluation_limit(usize::MAX) >= evaluation_limit(200));
 }

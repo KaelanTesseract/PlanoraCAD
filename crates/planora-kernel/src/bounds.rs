@@ -113,7 +113,7 @@ pub fn exact_bounds(solid: &Solid, points: &[DVec3], tol: &Tolerance) -> Option<
 /// Punkte, deren Hülle die Hülle des Kurvenstücks `t0 … t1` ist: Geraden über ihre Enden,
 /// Kreis und Ellipse über Enden und Scheitel im Bereich (genau), Freiformkurven über
 /// [`NURBS_EDGE_SAMPLES`] Kurvenpunkte (von innen genähert; die Kontrollpunkte lägen außen).
-fn curve_extremes(curve: &Curve, t0: f64, t1: f64) -> Vec<DVec3> {
+pub(crate) fn curve_extremes(curve: &Curve, t0: f64, t1: f64) -> Vec<DVec3> {
     let mut out = vec![curve.point(t0), curve.point(t1)];
     let (frame, ax, ay) = match curve {
         Curve::Line { .. } => return out,

@@ -55,6 +55,7 @@ pub fn draw_error_msg(e: &DrawError) -> Msg {
             crate::msg!("drawing-err-invalid-body", detail = detail)
         }
         DrawError::Unsupported(detail) => crate::msg!("drawing-err-unsupported", detail = detail),
+        DrawError::ModeledThread(_) => crate::msg!("drawing-err-modeled-thread"),
         DrawError::Io(_) => Msg::Raw(e.to_string()),
     }
 }

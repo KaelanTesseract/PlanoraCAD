@@ -12,6 +12,7 @@ use planora_exchange::{ExchangeMesh, MeshTransform};
 use planora_i18n::tr;
 use planora_kernel::blend::{MAX_BLEND_EDGES, MAX_RADIUS_POINTS};
 use planora_kernel::boolean::BooleanError;
+use planora_kernel::thread_form::is_thread_flank;
 use planora_kernel::{
     BlendEdge, BlendError, BlendRequest, Blended, BoolOp, Kernel, Solid, SurfaceKind,
 };
@@ -558,7 +559,7 @@ fn compute_unchecked(
                 ..Computed::default()
             })
         }
-        FeatureKind::Hole(h) => crate::hole_bodies::compute(doc, kernel, id, h, visible),
+        FeatureKind::Hole(h) => crate::hole_bodies::compute(doc, kernel, id, h, visible, cancel),
         FeatureKind::Boolean { target, tool, op } => {
             let a = visible_body(doc, visible, *target)?;
             let b = visible_body(doc, visible, *tool)?;
@@ -887,14 +888,23 @@ fn is_freeform(s: &Solid) -> bool {
         .any(|(_, f)| f.surface.kind() == SurfaceKind::Nurbs)
 }
 
+/// Hat der Körper Gänge eines modellierten Gewindes?
+fn has_turns(s: &Solid) -> bool {
+    s.faces
+        .iter()
+        .any(|(_, f)| is_thread_flank(&f.surface, f.tag.as_ref()))
+}
+
 /// Meldung einer gescheiterten Verrundung (P11): bei Freiformkörpern und Ursachen aus der Bahn
-/// mit dem bekannten Vorsatz.
+/// mit dem bekannten Vorsatz, bei modellierten Gewinden mit dem Rat zur Reihenfolge.
 fn blend_error(input: &Solid, e: &BlendError) -> FeatureError {
     let limit = matches!(
         e,
         BlendError::SpineLost | BlendError::Unsupported(_) | BlendError::TooExpensive
     );
-    if is_freeform(input) && limit {
+    if has_turns(input) && limit {
+        FeatureError::Kernel(tr!("feature-blend-at-thread", cause = e.to_string()))
+    } else if is_freeform(input) && limit {
         FeatureError::Kernel(tr!("feature-freeform-prefix", cause = e.to_string()))
     } else {
         FeatureError::Kernel(e.to_string())

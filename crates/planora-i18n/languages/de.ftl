@@ -2756,6 +2756,7 @@ feature-what-canvas-position = Die Position der Leinwand
 feature-what-canvas = Die Leinwand
 feature-snap-image-id = Ein Bild hat eine ungültige Kennung
 feature-target-tool = Ziel und Werkzeug müssen verschiedene Körper sein
+feature-blend-at-thread = { $cause }. Liegt die Kante an einem modellierten Gewinde, erst Fase oder Rundung anlegen, dann das Gewinde.
 feature-freeform-prefix = Bei Körpern mit Freiformflächen: { $cause }
 feature-freeform-hint = Bei Körpern mit Freiformflächen: { $cause }; bitte Lage oder Maße eines Körpers leicht ändern
 feature-boolean-result-invalid = Die Körper berühren sich hier zu knapp (etwa nur entlang einer Linie oder in einem Punkt), als dass ein gültiger Körper entsteht; bitte Lage oder Maße eines Körpers leicht ändern
@@ -3364,6 +3365,9 @@ kernel-face-op-vanished = Der Körper löst sich dabei auf. Einen anderen Abstan
 kernel-face-op-no-contact = Die Nachbarflächen lassen sich nicht bis zur neuen Lage verlängern.
 kernel-face-op-corner = An einer Ecke treffen zu viele Flächen zusammen.
 kernel-face-op-edit-freeform = Körper mit Freiformflächen lassen sich so noch nicht ändern.
+kernel-face-op-beside-freeform = Neben der Wand liegen Freiformflächen, zum Beispiel Gewindegänge. Ihr Durchmesser lässt sich deshalb nicht mehr ändern. Das Maß vor dem modellierten Gewinde ändern.
+kernel-face-op-out-of-reach = Die Änderung reicht zu weit um die Wand herum, um sie von den Freiformflächen des Körpers zu trennen. Die Wand vor dem modellierten Gewinde auf Maß bringen.
+kernel-face-op-left-split = Beim Zusammensetzen neben der Wand bliebe eine Fläche geteilt. Die Wand vor dem modellierten Gewinde auf Maß bringen.
 kernel-face-op-distance = Der Abstand darf nicht 0 sein.
 kernel-face-op-across-pull = Eine Fläche liegt quer zur Zugrichtung und lässt sich nicht verjüngen.
 kernel-face-op-taper-steep = Zusammen mit der vorhandenen Neigung wird der Winkel zu groß.
@@ -3385,6 +3389,23 @@ kernel-face-op-no-shell = Das geht nur bei Körpern mit geschlossenem Hohlraum. 
 kernel-face-op-silhouette-surface = Für eine Fläche dieses Körpers lässt sich der Umriss in dieser Richtung noch nicht berechnen.
 kernel-face-op-cutter-chain = Mit diesem Kurvenzug lässt sich nicht teilen. Er kreuzt sich selbst oder seine Verlängerung.
 kernel-face-op-touching = Zwei Flächen berühren sich dabei nur längs einer Linie. Den Abstand leicht ändern.
+kernel-thread-dimensions = Mit diesen Maßen gibt es kein Gewinde. Durchmesser, Steigung und Flankenwinkel prüfen.
+kernel-thread-too-many-turns = Das Gewinde hat zu viele Gänge. Höchstens { $max } sind möglich.
+kernel-thread-too-short = Das Gewinde ist zu kurz.
+kernel-thread-wall = An dieser Fläche lässt sich kein Gewinde modellieren.
+kernel-thread-neighbour = Eine andere Fläche lässt dem Gewinde keinen Platz.
+kernel-thread-trim = Das Gewinde lässt sich nicht an den Körper anpassen: { $reason }
+kernel-thread-cutout-rounded = Eine Aussparung ist zur Zylinderwand hin abgerundet. Das geht nur, wenn die Wand schon vor dem Runden auf dem Nennmaß lag (außen der Nenndurchmesser, innen der Kerndurchmesser) und an ebenen Flächen quer zur Achse oder an Kegelflächen (Fase, Senkung) endet.
+kernel-thread-cutout-leftover = Neben den Aussparungen bliebe ein Rest der alten Wand stehen. Die Aussparung erst nach dem Gewinde anlegen.
+kernel-thread-cutout-split = Eine Fläche neben der Wand ist geteilt. Das Gewinde vor dem Teilen anlegen.
+kernel-thread-protrusion = Im Bereich des Gewindes steht an der Wand Material vor, zum Beispiel eine Nase, eine Feder oder die flache Seite eines D-Lochs. Das Gewinde davor enden lassen oder das Material erst danach anbauen.
+kernel-thread-smooth = Die Zylinderwand geht im Bereich des Gewindes glatt in eine Nachbarfläche über, zum Beispiel an einem Langloch oder einer gerundeten Kante.
+kernel-thread-edge-too-far = Die Wand ist zu weit vom Gewindemaß entfernt, um die gerundete Kante daran mitzunehmen. Die Wand schon vor dem Runden auf das Nennmaß bringen: außen auf den Nenndurchmesser, innen auf den Kerndurchmesser.
+kernel-thread-cutout-close = Im Bereich des Gewindes steht Material zu dicht vor der Wand. Das Gewinde davor enden lassen oder das Material erst danach anbauen.
+kernel-thread-into-bore = Das Loch mündet in eine Bohrung oder schräge Fläche, die das Gewinde behindert. Zuerst das Gewinde anlegen, danach diese Bohrung oder diesen Ausschnitt.
+kernel-thread-cutout-next = Direkt am Ende des Gewindes steht an der Wand Material vor. Etwas Abstand dazu lassen, etwa 0,2 mm.
+kernel-thread-cutout-lost = Neben der Wand ginge eine kleine Fläche verloren.
+kernel-thread-cutout-thin = Eine Aussparung lässt am Ende der Wand weniger als 0,01 mm stehen. Die Aussparung erst nach dem Gewinde anlegen.
 kernel-section-unsupported = Der Ebenenschnitt mit dieser Fläche ({ $surface }) wird in dieser Lage nicht unterstützt
 kernel-section-freeform = Der Ebenenschnitt mit Freiformflächen wird noch nicht unterstützt
 kernel-kind-plane = Ebene
@@ -4114,6 +4135,7 @@ drawing-err-io = Die Datei lässt sich nicht schreiben: { $msg }
 drawing-err-io-locked = Ist die Datei in einem anderen Programm geöffnet? Bitte dort schließen.
 drawing-err-invalid-body = Der Körper ist fehlerhaft: { $detail }
 drawing-err-unsupported = Das wird nicht unterstützt: { $detail }
+drawing-err-modeled-thread = Diese Ansicht lässt sich mit dem modellierten Gewinde nicht berechnen. Bei „Bohrung“ oder „Gewinde“ das Kästchen „Modelliert“ ausschalten oder eine andere Ansicht wählen.
 drawing-dim-err-not-across = Die Kante steht nicht quer zum Maß.
 drawing-dim-err-not-visible = Der Bezug ist in dieser Ansicht nicht zu sehen.
 drawing-dim-err-ambiguous = Der Bezug ist nicht eindeutig.
@@ -5960,6 +5982,14 @@ thread-error-mixed = Die gewählten Flächen passen nicht zusammen. Ein Außenge
 thread-error-not-cylinder = Ein Gewinde geht nur an zylindrischen Flächen.
 thread-error-face = Die Fläche lässt sich nicht auf das Maß des Gewindes bringen: Sie verschwindet dabei, oder eine glatt anschließende gewählte Fläche braucht einen anderen Versatz.
 thread-error-dims = Die Maße des Gewindes sind ungültig. Durchmesser und Steigung müssen größer als 0 sein.
+thread-error-modeled-dimensions = { $cause } Wähle eine andere Größe oder Klasse.
+thread-error-modeled-turns = { $cause } Kürze das Gewinde oder wähle eine größere Steigung.
+thread-error-modeled-short = { $cause } Wähle eine größere Gewindelänge oder eine längere Fläche.
+thread-error-modeled-wall = { $cause } Lege das Gewinde an, bevor du die Fläche weiter bearbeitest, oder modelliere es nicht.
+thread-error-modeled-neighbour = { $cause } Lege das Gewinde vor der Nut oder Bohrung daneben an, oder kürze es.
+thread-error-modeled-protrusion = Das Gewinde lässt sich nicht modellieren. { $cause }
+thread-error-modeled-smooth = Das Gewinde lässt sich nicht modellieren. { $cause } „Modelliert“ ausschalten.
+thread-error-modeled-hole-length = Ein modelliertes Gewinde darf nicht über die Wand der Bohrung hinausreichen. Verkleinere Gewindelänge oder Gewindeversatz, oder nimm die volle Länge.
 hole-error-not-cut = Die Bohrung lässt sich an keinem Körper schneiden. { $cause }
 hole-warning-missing = { $n ->
     [one] 1 Bohrung fehlt: Ihr Skizzenpunkt ist gelöscht, oder sie lässt sich am Körper nicht schneiden, etwa weil ihre Wand eine Fläche nur tangential berührt.
@@ -5968,6 +5998,14 @@ hole-warning-missing = { $n ->
 hole-warning-partial = { $n ->
     [one] 1 Bohrung ist unvollständig: Sie lässt sich an einem der Körper nicht schneiden, etwa weil ihre Wand dort eine Fläche nur tangential berührt.
    *[other] { $n } Bohrungen sind unvollständig: Sie lassen sich an einem der Körper nicht schneiden, etwa weil ihre Wand dort eine Fläche nur tangential berührt.
+}
+hole-warning-modeled = { $n ->
+    [one] 1 Gewinde ließ sich nicht modellieren, seine Wand bleibt glatt. { $cause }
+   *[other] { $n } Gewinde ließen sich nicht modellieren, ihre Wände bleiben glatt. { $cause }
+}
+hole-warning-modeled-partial = { $n ->
+    [one] 1 Gewinde ist unvollständig: Ein Teil seiner Wand bleibt glatt. { $cause }
+   *[other] { $n } Gewinde sind unvollständig: Ein Teil ihrer Wand bleibt glatt. { $cause }
 }
 hole-field-diameter = Durchmesser
 hole-field-sink-diameter = Senkdurchmesser
@@ -6017,7 +6055,7 @@ hole-hand-right = Rechts
 hole-hand-left = Links
 hole-full-length = Volle Länge
 hole-modeled = Modelliert
-hole-modeled-later = Modellierte Gewinde kommen in einer späteren Version. Das Gewinde wird bis dahin nur gezeichnet.
+hole-modeled-tip = Echte Gewindegänge im Körper. Rechnet länger.
 hole-minor-diameter = Kerndurchmesser
 hole-taper-drill = Kernlochdurchmesser
 hole-thread-iso = ISO metrisch (ISO 261, ISO 965)
@@ -6177,6 +6215,7 @@ pattern-error-no-axis = Es ist keine Achse gewählt.
 pattern-error-too-many = Es sind höchstens { $max } Exemplare möglich.
 mirror-warning-not-joined = Verbinden nicht möglich, es wurden mehrere Körper erstellt.
 proj-l-pattern = Eine Anordnung oder Spiegelung
+proj-l-modeled-thread = Ein modelliertes Gewinde
 proj-pattern-mixed = Der Schritt enthält Körper und Konstruktionsgeometrie zugleich.
 proj-pattern-spread-unknown = unbekannte Verteilung „{ $value }“
 pattern-field-count = Anzahl
