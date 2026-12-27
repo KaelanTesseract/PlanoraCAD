@@ -950,7 +950,13 @@ fn grid_points_with(
 /// `earcut` kein dichtes Ergebnis liefert, siehe `tessellate_planar`). `points` sind alle
 /// Ringpunkte hintereinander, `rings` die Indexbereiche je Ring. Liefert Dreiecke gegen den
 /// Uhrzeigersinn aus Indizes in `points`; jeder Ringpunkt bleibt eine Ecke (keine T-Stöße).
-/// `None`, wenn sich Randkanten kreuzen oder ein Punkt nicht eingefügt werden kann.
+/// `None`, wenn sich Randkanten kreuzen, aufeinander liegen oder durch einen anderen Randpunkt laufen,
+/// oder wenn ein Punkt nicht eingefügt werden kann.
+///
+/// Jede Randkante ist danach eine eigene Zwangskante. An jeder Ecke enden also gerade viele, innen und
+/// außen sind überall eindeutig, und das Netz ist am Rand dicht. Stünde eine Zwangskante für zwei
+/// Randkanten, wechselte die Zugehörigkeit dort einmal statt zweimal: Das Netz wäre offen, und welche
+/// Dreiecke bleiben, hinge an der Rundung.
 pub(crate) fn triangulate_planar_cdt(
     points: &[DVec2],
     rings: &[std::ops::Range<usize>],
@@ -970,13 +976,17 @@ pub(crate) fn triangulate_planar_cdt(
         let n = r.len();
         for k in 0..n {
             let (p, q) = (handles[r.start + k], handles[r.start + (k + 1) % n]);
-            if p == q || cdt.exists_constraint(p, q) {
+            if p == q {
                 continue;
             }
-            if !cdt.can_add_constraint(p, q) {
+            if cdt.exists_constraint(p, q) || !cdt.can_add_constraint(p, q) {
                 return None;
             }
             cdt.add_constraint(p, q);
+            // Liegt ein Randpunkt genau auf der Strecke, teilt `spade` sie dort.
+            if !cdt.exists_constraint(p, q) {
+                return None;
+            }
         }
     }
     let inner = inner_faces_by_parity(&cdt);
@@ -1470,5 +1480,44 @@ mod tests {
             Ok(())
         );
         assert!(!mesh.indices.is_empty());
+    }
+
+    /// Dreiecke des Umrisses aus Ringen mit den Punkten (x, y).
+    fn planar(rings: &[&[(f64, f64)]]) -> Option<usize> {
+        let points: Vec<DVec2> = rings
+            .iter()
+            .flat_map(|r| r.iter().map(|&(x, y)| DVec2::new(x, y)))
+            .collect();
+        let mut start = 0;
+        let ranges: Vec<_> = rings
+            .iter()
+            .map(|r| {
+                start += r.len();
+                start - r.len()..start
+            })
+            .collect();
+        triangulate_planar_cdt(&points, &ranges).map(|t| t.len())
+    }
+
+    /// Randkanten, die aufeinander liegen oder durch einen anderen Randpunkt laufen, ergäben ein offenes
+    /// Netz. Ringe, die sich nur in einer Ecke berühren, sind in Ordnung.
+    #[test]
+    fn planar_outline_with_overlapping_edges_is_refused() {
+        let square: &[(f64, f64)] = &[(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
+        assert_eq!(planar(&[square]), Some(2));
+        let corner: &[(f64, f64)] = &[(0.0, 0.0), (1.0, 2.0), (2.0, 1.0)];
+        // Der Rest ist ein Siebeneck; ein freies Loch braucht zwei Dreiecke mehr.
+        assert_eq!(planar(&[square, corner]), Some(5));
+        let free: &[(f64, f64)] = &[(1.0, 1.0), (1.0, 3.0), (3.0, 2.0)];
+        assert_eq!(planar(&[square, free]), Some(7));
+        let shared: &[(f64, f64)] = &[(0.0, 0.0), (2.0, 2.0), (4.0, 0.0)];
+        assert_eq!(planar(&[square, shared]), None);
+        let on_edge: &[(f64, f64)] = &[(2.0, 0.0), (1.0, 2.0), (3.0, 2.0)];
+        assert_eq!(planar(&[square, on_edge]), None);
+        // Hin und zurück über dieselben Punkte: ein Umriss ohne Breite.
+        assert_eq!(
+            planar(&[&[(0.0, 0.0), (2.0, 1.0), (4.0, 0.0), (2.0, 1.0)]]),
+            None
+        );
     }
 }

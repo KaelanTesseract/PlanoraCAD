@@ -338,11 +338,9 @@ fn triangle_without_area_keeps_its_orientation() {
     assert!(open.is_empty(), "nicht dicht: {} {open:?}", open.len());
 }
 
-/// Liegen zwei Kanten wirklich aufeinander, hilft keine Teilung: Es bleibt beim Fehler, und der
-/// Aufwand bis dahin ist begrenzt.
-#[test]
-fn coincident_edges_fail_after_bounded_work() {
-    let mut s = crescent(1.4, 0.05);
+/// Sichel ohne Breite: Die inneren Bögen liegen genau auf den äußeren.
+fn flat_crescent(half: f64) -> Solid {
+    let mut s = crescent(half, 0.05);
     let arcs: Vec<(Id<Edge>, Edge, DVec3, DVec3)> = s
         .edges
         .iter()
@@ -369,10 +367,28 @@ fn coincident_edges_fail_after_bounded_work() {
             ..e.clone()
         };
     }
-    let started = std::time::Instant::now();
-    assert!(matches!(mesh(&s, 0.5), Err(MeshError::Triangulation(_))));
-    let took = started.elapsed();
-    assert!(took.as_secs() < 5, "{took:?}");
+    s
+}
+
+/// Liegen zwei Kanten wirklich aufeinander, hilft keine Teilung: Es bleibt beim Fehler, und der
+/// Aufwand bis dahin ist begrenzt. Viele Maße, denn früher entschied die letzte Rundungsstelle, ob
+/// stattdessen ein offenes Netz herauskam: bei 1,4 nur unter Linux, bei 1,5 auch unter Windows.
+#[test]
+fn coincident_edges_fail_after_bounded_work() {
+    let mut meshed = Vec::new();
+    for half in [0.2, 0.5, 0.9, 1.1, 1.3, 1.4, 1.5, 1.7, 2.0, 2.4, 2.9] {
+        let s = flat_crescent(half);
+        for chord in [0.05, 0.1, 0.2, 0.5] {
+            let started = std::time::Instant::now();
+            let result = mesh(&s, chord);
+            let took = started.elapsed();
+            assert!(took.as_secs() < 5, "{half}, Sehne {chord}: {took:?}");
+            if !matches!(result, Err(MeshError::Triangulation(_))) {
+                meshed.push((half, chord));
+            }
+        }
+    }
+    assert!(meshed.is_empty(), "kein Fehler bei {meshed:?}");
 }
 
 /// Berührt eine Bohrung den Mantel wirklich (Wanddicke 0), bleibt es beim Fehler: Die Feature-Ebene
