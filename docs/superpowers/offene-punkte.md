@@ -4685,12 +4685,12 @@ Gemessen am 2026-12-19 mit einem Wegwerf-Test (nicht eingecheckt): alle Schnittk
 
 **Für das spätere Teilprojekt „Abrundung an Schnittkanten“** (je Fall, in dem Fusion rundet und wir nicht):
 
-- [ ] Fall 8 (Senkung schräg zur Welle): r = 1 an der geschlossenen Kegel–Zylinder-Kante. Ziel wie Fusion: 5 Flächen, 6 Kanten, etwa 12092,94 mm³.
-- [ ] Fall 9 (Kugel auf der Welle, Vereinigung): r = 1 an der Kugel–Zylinder-Kante. Ziel: 5 Flächen, 5 Kanten, etwa 12910,90 mm³.
-- [ ] Fall 10 (Kegel durch Kegel): r = 1 an beiden geschlossenen Kegel–Kegel-Kanten. Ziel: 6 Flächen, 8 Kanten, etwa 6570,47 mm³.
-- [ ] Fall 11 (Kugel im Kegel, Differenz): r = 1 an der Kugel–Kegel-Kante. Ziel: 5 Flächen, 5 Kanten, etwa 7130,89 mm³.
+- [x] Fall 8 (Senkung schräg zur Welle): r = 1 an der geschlossenen Kegel–Zylinder-Kante. Ziel wie Fusion: 5 Flächen, 6 Kanten, etwa 12092,94 mm³. **Erledigt am 28.12.2026 (Restpunkte 4.2):** 12092,949 mm³, 5 F (Fusion genau gemessen 12092,954).
+- [x] Fall 9 (Kugel auf der Welle, Vereinigung): r = 1 an der Kugel–Zylinder-Kante. Ziel: 5 Flächen, 5 Kanten, etwa 12910,90 mm³. **Erledigt am 28.12.2026 (Restpunkte 4.2):** 12910,982 mm³, 5 F (Fusion 12910,981).
+- [x] Fall 10 (Kegel durch Kegel): r = 1 an beiden geschlossenen Kegel–Kegel-Kanten. Ziel: 6 Flächen, 8 Kanten, etwa 6570,47 mm³. **Erledigt am 28.12.2026 (Restpunkte 4.2):** 6570,458 mm³, 6 F (Fusion 6570,458).
+- [x] Fall 11 (Kugel im Kegel, Differenz): r = 1 an der Kugel–Kegel-Kante. Ziel: 5 Flächen, 5 Kanten, etwa 7130,89 mm³. **Erledigt am 28.12.2026 (Restpunkte 4.2):** 7130,892 mm³, 5 F (Fusion 7130,890).
 - [ ] Fall 13 (Kegelspitze auf dem Mantel): r = 1 an den zwei Kanten, die in der Spitze enden. Ziel: 6 Flächen, 8 Kanten, etwa 11972,17 mm³.
-- Gemeinsame Voraussetzungen: Ecken mit nur zwei Flächen an Nahtteilungen einer glatten Kante (Rundung läuft über die Teilung hinweg), Ecken an einer Kegelspitze, und ein Schnittweg der Rundung, der Quadrikpaare wie `imprint::meeting` exakt rechnet (heute schneidet die Rundung über `intersect_surfaces`).
+- Gemeinsame Voraussetzungen: Ecken mit nur zwei Flächen an Nahtteilungen einer glatten Kante (erledigt, `blend/chain.rs` `Rail` und `blend/seam.rs`; Tests in `tests/blend_seams.rs`, auch für das Querloch und die gekippte Bohrung), Ecken an einer Kegelspitze (offen, Fall 13), und ein Schnittweg der Rundung, der Quadrikpaare wie `imprint::meeting` exakt rechnet (heute schneidet die Rundung über `intersect_surfaces`).
 
 ## TP 7 E1: Fusion-Abgleich unvollständig (2026-12-19)
 
