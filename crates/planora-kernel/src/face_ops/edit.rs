@@ -128,8 +128,26 @@ pub fn replace_faces(
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Solid>, FaceOpError> {
     check_input(solid, faces)?;
-    let details = Details::find(solid, tol);
-    check_borders(&details, faces)?;
+    replace_with(
+        solid,
+        faces,
+        target,
+        &Details::find(solid, tol),
+        tol,
+        cancel,
+    )
+}
+
+/// [`replace_faces`] mit den Rundungen und Fasen, die der neuen Lage folgen sollen.
+pub(super) fn replace_with(
+    solid: &Solid,
+    faces: &[Id<Face>],
+    target: ReplaceTarget<'_>,
+    details: &Details,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Solid>, FaceOpError> {
+    check_borders(details, faces)?;
     if faces.iter().any(|f| details.is_round(*f)) {
         return Err(FaceOpError::SmoothNeighbour);
     }
@@ -155,7 +173,7 @@ pub fn replace_faces(
             .ok_or(FaceOpError::SmoothNeighbour)?;
         ways.insert(*f, way);
     }
-    let path = EditPath::new(solid, &details, faces.to_vec(), Motion::Replace(ways));
+    let path = EditPath::new(solid, details, faces.to_vec(), Motion::Replace(ways));
     path.check_details()?;
     let hull = Hull::new(solid, &path, tol).map_err(|e| {
         if e == no_contact() {

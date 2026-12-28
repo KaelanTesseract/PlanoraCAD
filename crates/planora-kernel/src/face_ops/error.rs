@@ -40,6 +40,10 @@ pub enum FaceOpError {
     TaperCut,
     /// „Trennfuge verschieben“: Die Fuge läuft nicht parallel zur Außenkante.
     TaperNotParallel,
+    /// Anordnen: Die Flächen bilden weder Tasche noch Zapfen.
+    NotPatternable,
+    /// Anordnen: Das Werkzeug passt an seiner neuen Lage nicht auf den Körper.
+    PasteGap,
     Unsupported(String),
     Boolean(BooleanError),
     Cancelled,
@@ -73,6 +77,8 @@ impl fmt::Display for FaceOpError {
             FaceOpError::TaperSurface => tr!("kernel-face-op-taper-surface"),
             FaceOpError::TaperCut => tr!("kernel-face-op-taper-cut"),
             FaceOpError::TaperNotParallel => tr!("kernel-face-op-taper-not-parallel"),
+            FaceOpError::NotPatternable => tr!("kernel-face-op-not-patternable"),
+            FaceOpError::PasteGap => tr!("kernel-face-op-paste-gap"),
             FaceOpError::Unsupported(msg) => msg.clone(),
             FaceOpError::Boolean(e) => e.to_string(),
             FaceOpError::Cancelled => BooleanError::Cancelled.to_string(),
