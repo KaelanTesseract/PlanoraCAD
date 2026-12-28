@@ -677,6 +677,7 @@ fn projection_users(p: PlaneId) -> Vec<FeatureKind> {
                 FaceTarget::Plane(p.clone()),
             ],
             kind: ProjectType::ClosestPoint,
+            exact: false,
         }),
         CopySource::Intersection(IntersectionSpec {
             curves: vec![CurveSource::SketchCurve {
@@ -717,6 +718,7 @@ fn child_users(u: FeatureId) -> Vec<FeatureKind> {
             sources: vec![CurveSource::UcsOrigin(u)],
             faces: vec![FaceTarget::Face(face(1, "top"))],
             kind: ProjectType::ClosestPoint,
+            exact: false,
         },
     )]));
     out.push(world_sketch(vec![CopySource::Intersection(

@@ -342,14 +342,15 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
 }
 
 /// Braucht der Stand Format 54? Eine Skizze mit einer projizierten Achse
-/// ([`CopySource::ProjectedAxis`]), auch wenn die Achse selbst gelöscht ist oder mit einem
-/// Drehprofil um die projizierte Achse. [`decode_version`]
+/// ([`CopySource::ProjectedAxis`]), auch wenn die Achse selbst gelöscht ist, mit einem Drehprofil um
+/// die projizierte Achse oder mit einer exakt auf Flächen projizierten Achse. [`decode_version`]
 /// prüft damit auch gelesene Dateien.
 pub fn needs_format_54(s: &Snapshot) -> bool {
     s.features.iter().any(|f| match &f.kind {
         FeatureKind::Sketch(sf) => sf.copies.iter().any(|c| match &c.source {
             CopySource::ProjectedAxis(_) => true,
             CopySource::SpunProfile(p) => p.project,
+            CopySource::OnSurface(p) => p.exact,
             _ => false,
         }),
         _ => false,
@@ -4058,6 +4059,7 @@ fn on_surface_to(p: &SurfaceProjection) -> AufFlaecheDto {
             ProjectType::ClosestPoint => ProjektionsartDto::NaechsterPunkt,
             ProjectType::AlongVector(d) => ProjektionsartDto::EntlangVektor { richtung: v3(d) },
         },
+        achsen_exakt: p.exact,
     }
 }
 
@@ -4096,6 +4098,7 @@ fn on_surface_from(origin: &str, name: &str, d: &AufFlaecheDto) -> Result<Surfac
         sources,
         faces,
         kind,
+        exact: d.achsen_exakt,
     })
 }
 

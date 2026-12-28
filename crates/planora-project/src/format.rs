@@ -2158,6 +2158,9 @@ pub struct AufFlaecheDto {
     #[serde(default)]
     pub flaechen: Vec<FlaechenzielDto>,
     pub art: ProjektionsartDto,
+    /// Achsen als Linie, Kreis oder Ellipse statt als Spline (ab Format 54).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub achsen_exakt: bool,
 }
 
 /// Quelle von „Auf Fläche projizieren“ (ab Format 20): Kurve einer anderen Skizze, Körperkante,

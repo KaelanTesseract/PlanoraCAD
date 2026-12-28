@@ -593,6 +593,7 @@ impl<'a> Source<'a> {
                 .collect(),
             faces: pick.faces.iter().cloned().map(FaceTarget::Face).collect(),
             kind: ProjectType::ClosestPoint,
+            exact: false,
         };
         let at = env.doc.index_of(env.id).unwrap_or(usize::MAX);
         let view = DocView::new(env.doc, at, Frame::WORLD);

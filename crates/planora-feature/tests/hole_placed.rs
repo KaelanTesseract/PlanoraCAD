@@ -612,6 +612,7 @@ fn projections_in_a_sketch_on_a_copy_count_by_body() {
                 sources: vec![CurveSource::Edge(top_edge(d, r, DVec3::X))],
                 faces: vec![FaceTarget::Face(face(d, r, "Deckel"))],
                 kind: ProjectType::ClosestPoint,
+                exact: false,
             })
         }),
         ("Drehprofil", |_, r| {

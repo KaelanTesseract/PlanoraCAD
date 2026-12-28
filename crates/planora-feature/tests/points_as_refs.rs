@@ -280,6 +280,7 @@ fn a_construction_point_projects_onto_a_plane() {
         sources: vec![CurveSource::ConstructionPoint(b)],
         faces: vec![FaceTarget::Plane(PlaneId::Standard(StandardPlane::XY))],
         kind: ProjectType::ClosestPoint,
+        exact: false,
     };
     let view = DocView::new(&d, d.features().len(), Frame::WORLD);
     let got =

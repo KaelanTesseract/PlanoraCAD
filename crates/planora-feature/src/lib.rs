@@ -74,6 +74,7 @@ mod snapshot;
 pub mod split;
 pub mod spun_profile;
 mod step_bodies;
+mod surface_exact;
 pub mod surface_project;
 mod taper;
 pub mod text_refs;

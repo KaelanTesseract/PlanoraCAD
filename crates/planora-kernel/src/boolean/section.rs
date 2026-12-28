@@ -598,7 +598,7 @@ fn near_vertex_ellipse(
 /// Ebene, `e1` als Richtung des Achsenschattens und `c = n·a`, `σ = a·e1`:
 /// `A·u² + v² − 2·B·u + F = 0` mit `A = c² − slope²·σ²`, `B = k·h·c·σ`, `F = h²·(1 − k·c²)`; dabei
 /// ist `B² − A·F = slope²·h²`.
-pub(crate) fn plane_cone_conic(
+pub fn plane_cone_conic(
     plane: &Frame,
     cone: &Frame,
     radius: f64,

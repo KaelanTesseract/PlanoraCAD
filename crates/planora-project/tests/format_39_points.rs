@@ -518,6 +518,7 @@ fn included_construction_points_roundtrip_and_placeholders_stay_old() {
                 sources: vec![CurveSource::ConstructionPoint(p)],
                 faces: vec![FaceTarget::Face(face(cube.0, "top"))],
                 kind: ProjectType::ClosestPoint,
+                exact: false,
             }),
         ]),
     )

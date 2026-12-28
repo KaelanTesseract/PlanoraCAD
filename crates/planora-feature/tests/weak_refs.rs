@@ -270,6 +270,7 @@ fn surface_doc() -> (Document, FeatureId, FeatureId, FeatureId) {
         sources: vec![curve.clone()],
         faces: vec![FaceTarget::Face(face.clone())],
         kind: ProjectType::AlongVector(DVec3::Z),
+        exact: false,
     });
     let cut = CopySource::Intersection(IntersectionSpec {
         curves: vec![curve],

@@ -788,6 +788,7 @@ impl SurfaceProjectDialog {
             sources: self.curves.clone(),
             faces: self.faces.clone(),
             kind,
+            exact: self.curves.iter().any(CurveSource::is_axis),
         })
     }
 

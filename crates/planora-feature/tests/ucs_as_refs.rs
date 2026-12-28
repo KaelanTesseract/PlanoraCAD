@@ -872,6 +872,7 @@ fn child_planes_as_projection_targets() {
         sources: vec![CurveSource::ConstructionPoint(corner)],
         faces: vec![FaceTarget::Plane(PlaneId::Ucs(u, StandardPlane::YZ))],
         kind: ProjectType::ClosestPoint,
+        exact: false,
     };
     let tol = Tolerance::default();
     let late = DocView::new(&d, at, Frame::WORLD);
@@ -935,6 +936,7 @@ fn a_child_origin_projects_onto_a_plane() {
         sources: vec![CurveSource::UcsOrigin(u)],
         faces: vec![FaceTarget::Plane(PlaneId::Standard(StandardPlane::XY))],
         kind: ProjectType::ClosestPoint,
+        exact: false,
     };
     let tol = Tolerance::default();
     let late = DocView::new(&d, d.features().len(), Frame::WORLD);
