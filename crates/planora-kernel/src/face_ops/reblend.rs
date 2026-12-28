@@ -565,6 +565,9 @@ impl Sharp {
 /// Eine Änderung an Flächen eines Körpers.
 type Change<'a> = dyn Fn(&Solid, &[Id<Face>]) -> Result<Vec<Solid>, FaceOpError> + 'a;
 
+/// Dasselbe am scharfen Körper, der noch weiß, woher seine Flächen kommen.
+type SharpChange<'a> = dyn Fn(&Sharp, &[Id<Face>]) -> Result<Vec<Solid>, FaceOpError> + 'a;
+
 /// Ändert die Flächen mit `change` am Körper ohne seine Rundungen und rundet ihn wieder. Für
 /// Körper, deren Rundungen zu knapp beieinander liegen, um sie mitzuführen. `None`: So geht es
 /// auch nicht.
@@ -599,7 +602,7 @@ pub(super) fn change_skins(
     solid: &Solid,
     faces: &[Id<Face>],
     tol: &Tolerance,
-    change: &dyn Fn(&Sharp, &[Id<Face>]) -> Result<Vec<Solid>, FaceOpError>,
+    change: &SharpChange<'_>,
 ) -> Option<Result<Vec<Solid>, FaceOpError>> {
     let known = faces.iter().all(|f| solid.faces.get(*f).is_some());
     let freeform = |f: &Face| matches!(f.surface, crate::Surface::Nurbs(_));

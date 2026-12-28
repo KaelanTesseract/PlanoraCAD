@@ -87,7 +87,13 @@ fn edit_directly(
             if !d.is_finite() || d.abs() <= tol.linear {
                 return Err(FaceOpError::Unsupported(tr!("kernel-face-op-distance")));
             }
-            (details.moved_with(&edit.faces), Motion::Offset(*d))
+            let moved = details.moved_with(&edit.faces);
+            // Der Versatz einer ovalen Fläche ist keine ovale mehr. Ihre Nachbarn dürfen wandern.
+            let surfaces = moved.iter().map(|f| &solid.faces[*f].surface);
+            if let Some(s) = surfaces.filter(|s| s.is_elliptic()).next() {
+                return Err(FaceOpError::Unsupported(unsupported(s)));
+            }
+            (moved, Motion::Offset(*d))
         }
         FaceChange::Move(m) => {
             let pivot = inner_point(solid, edit.faces[0], tol)?;
@@ -196,9 +202,6 @@ pub(super) fn replace_with(
             "kernel-face-op-edit-freeform"
         )));
     }
-    if surface.is_elliptic() {
-        return Err(FaceOpError::Unsupported(unsupported(&surface)));
-    }
     let mut ways = HashMap::new();
     for f in faces {
         let from = inner_point(solid, *f, tol)?;
@@ -249,14 +252,18 @@ pub(super) fn check_input(solid: &Solid, faces: &[Id<Face>]) -> Result<(), FaceO
             "kernel-face-op-edit-freeform"
         )));
     }
-    // Elliptische Flächen lassen sich nicht exakt versetzen: ablehnen, mit Namen (wie die Schale).
-    if let Some((_, f)) = solid.faces.iter().find(|(_, f)| f.surface.is_elliptic()) {
-        return Err(FaceOpError::Unsupported(unsupported(&f.surface)));
-    }
     if faces.is_empty() || faces.iter().any(|f| solid.faces.get(*f).is_none()) {
         return Err(FaceOpError::Unsupported(tr!("kernel-face-op-unknown-face")));
     }
     Ok(())
+}
+
+/// Lehnt Körper mit ovalen Flächen ab, mit ihrem Namen.
+pub(super) fn check_round(solid: &Solid) -> Result<(), FaceOpError> {
+    match solid.faces.iter().find(|(_, f)| f.surface.is_elliptic()) {
+        Some((_, f)) => Err(FaceOpError::Unsupported(unsupported(&f.surface))),
+        None => Ok(()),
+    }
 }
 
 /// Beim Ersetzen reißt eine glatte Kante auf, wenn nur eine ihrer Flächen mitkommt; nur Rundungen

@@ -96,7 +96,6 @@ impl Approach {
         };
         let against = normal(old, from).dot(normal(new, to)) < 0.0;
         let (new, flipped) = match (old, new) {
-            (_, new) if new.is_elliptic() => return None,
             (Surface::Plane { .. }, Surface::Nurbs(_)) => return None,
             (Surface::Plane { .. }, Surface::Plane { frame }) if against => (
                 Surface::Plane {
@@ -213,9 +212,27 @@ fn scaled(s: &Surface, center: DVec3, k: f64) -> Option<Surface> {
             major: major * k,
             minor: minor * k,
         },
-        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
-            return None;
-        }
+        Surface::EllipticCylinder {
+            frame,
+            major,
+            minor,
+        } => Surface::EllipticCylinder {
+            frame: place(frame),
+            major: major * k,
+            minor: minor * k,
+        },
+        Surface::EllipticCone {
+            frame,
+            radius,
+            slope,
+            ratio,
+        } => Surface::EllipticCone {
+            frame: place(frame),
+            radius: radius * k,
+            slope: *slope,
+            ratio: *ratio,
+        },
+        Surface::Nurbs(_) => return None,
     })
 }
 
@@ -226,10 +243,10 @@ fn carried(s: &Surface, m: &DMat4) -> Option<Surface> {
         | Surface::Cylinder { frame, .. }
         | Surface::Cone { frame, .. }
         | Surface::Sphere { frame, .. }
-        | Surface::Torus { frame, .. } => *frame = frame.transformed(m),
-        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
-            return None;
-        }
+        | Surface::Torus { frame, .. }
+        | Surface::EllipticCylinder { frame, .. }
+        | Surface::EllipticCone { frame, .. } => *frame = frame.transformed(m),
+        Surface::Nurbs(_) => return None,
     }
     Some(s)
 }
@@ -247,9 +264,16 @@ pub(super) fn same_place(a: &Surface, b: &Surface) -> bool {
         Surface::Cone { .. } => f.z.distance(g.z) <= SAME_DIRECTION && d.length() <= SAME_PLACE,
         Surface::Torus { .. } => parallel && d.length() <= SAME_PLACE,
         Surface::Sphere { .. } => d.length() <= SAME_PLACE,
-        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
-            false
+        // Die lange Halbachse liegt fest: Um seine Achse gedreht ist ein Oval ein anderes.
+        Surface::EllipticCylinder { .. } => {
+            let turned = f.x.cross(g.x).length() > SAME_DIRECTION;
+            parallel && !turned && d.cross(f.z).length() <= SAME_PLACE
         }
+        Surface::EllipticCone { .. } => {
+            let turned = f.x.cross(g.x).length() > SAME_DIRECTION;
+            f.z.distance(g.z) <= SAME_DIRECTION && !turned && d.length() <= SAME_PLACE
+        }
+        Surface::Nurbs(_) => false,
     }
 }
 

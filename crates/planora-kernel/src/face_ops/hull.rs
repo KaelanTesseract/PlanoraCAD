@@ -6,7 +6,8 @@ use super::carrier::smooth_between;
 use super::error::FaceOpError;
 
 use crate::boolean::{
-    CurveSurface, Seg, curve_surface_roots, exact_curves, face_probe_point, reverse_loop,
+    CurveSurface, Seg, SurfaceIntersection, curve_surface_roots, exact_curves, face_probe_point,
+    intersect_bounded, reverse_loop,
 };
 use crate::bounds::{sphere_extremes, torus_extremes};
 use crate::geometry::{Curve, Surface};
@@ -1159,7 +1160,7 @@ impl<'a> Builder<'a> {
             tries
                 .into_iter()
                 .find_map(|(x, y)| {
-                    exact_curves(x, y, self.tol).into_iter().find(|c| {
+                    curves_near(x, y, &points, self.tol).into_iter().find(|c| {
                         points
                             .iter()
                             .all(|p| c.point(c.project(*p)).distance(*p) <= ON_CURVE)
@@ -1317,6 +1318,19 @@ pub(crate) fn contact_surface(a: &Surface, b: &Surface, tol: &Tolerance) -> Opti
         | (Cylinder { .. } | Cone { .. } | Torus { .. }, Sphere { .. })
         | (Cylinder { .. } | Cone { .. }, Torus { .. }) => contact_surface(b, a, tol),
         _ => None,
+    }
+}
+
+/// Die Schnittkurven zweier Träger. Ovale mit gekrümmten Flächen schneiden sich in Freiformkurven;
+/// die gibt es nur für ein begrenztes Stück, hier um die Punkte `near`.
+fn curves_near(a: &Surface, b: &Surface, near: &[DVec3], tol: &Tolerance) -> Vec<Curve> {
+    let flat = |s: &Surface| matches!(s, Surface::Plane { .. });
+    if !(a.is_elliptic() || b.is_elliptic()) || flat(a) || flat(b) {
+        return exact_curves(a, b, tol);
+    }
+    match intersect_bounded(a, near, b, near, tol) {
+        SurfaceIntersection::Curves(found) => found,
+        _ => Vec::new(),
     }
 }
 
@@ -1545,13 +1559,11 @@ impl HullFace {
     /// Länge (mm) je Einheit von `u`, für Umrechnungen zwischen Winkel und Strecke.
     fn scale(&self) -> f64 {
         match &self.surface {
-            Surface::Plane { .. }
-            | Surface::EllipticCylinder { .. }
-            | Surface::EllipticCone { .. }
-            | Surface::Nurbs(_) => 1.0,
-            Surface::Cylinder { radius, .. } | Surface::Cone { radius, .. } => {
-                radius.abs().max(1.0)
-            }
+            Surface::Plane { .. } | Surface::Nurbs(_) => 1.0,
+            Surface::Cylinder { radius, .. }
+            | Surface::Cone { radius, .. }
+            | Surface::EllipticCone { radius, .. }
+            | Surface::EllipticCylinder { major: radius, .. } => radius.abs().max(1.0),
             Surface::Sphere { .. } | Surface::Torus { .. } => 1.0,
         }
     }
@@ -1565,7 +1577,9 @@ impl HullFace {
         let mut q = DVec2::new(u, v);
         // Beim Kegel weg von der Spitze.
         let up = match &self.surface {
-            Surface::Cone { slope, .. } if *slope < 0.0 => -1.0,
+            Surface::Cone { slope, .. } | Surface::EllipticCone { slope, .. } if *slope < 0.0 => {
+                -1.0
+            }
             _ => 1.0,
         };
         let ring = matches!(self.surface, Surface::Torus { .. });
@@ -1653,7 +1667,9 @@ impl HullFace {
     /// Treffer des Strahls auf dem unbegrenzten Träger.
     fn hits(&self, p: DVec3, dir: DVec3) -> Vec<DVec3> {
         let f = self.surface.frame();
-        let local = |v: DVec3| DVec3::new(v.dot(f.x), v.dot(f.y), v.dot(f.z));
+        // Ovale werden entlang der kleinen Halbachse rund gestreckt; der Kurvenwert bleibt dabei.
+        let ratio = self.surface.axis_ratio();
+        let local = |v: DVec3| DVec3::new(v.dot(f.x), v.dot(f.y) / ratio, v.dot(f.z));
         let (o, d) = (local(p - f.origin), local(dir));
         let ts: Vec<f64> = match &self.surface {
             Surface::Plane { .. } => {
@@ -1663,12 +1679,14 @@ impl HullFace {
                     vec![-o.z / d.z]
                 }
             }
-            Surface::Cylinder { radius, .. } => quadratic(
-                d.x * d.x + d.y * d.y,
-                2.0 * (o.x * d.x + o.y * d.y),
-                o.x * o.x + o.y * o.y - radius * radius,
-            ),
-            Surface::Cone { radius, slope, .. } => {
+            Surface::Cylinder { radius, .. } | Surface::EllipticCylinder { major: radius, .. } => {
+                quadratic(
+                    d.x * d.x + d.y * d.y,
+                    2.0 * (o.x * d.x + o.y * d.y),
+                    o.x * o.x + o.y * o.y - radius * radius,
+                )
+            }
+            Surface::Cone { radius, slope, .. } | Surface::EllipticCone { radius, slope, .. } => {
                 let (r, dr) = (radius + slope * o.z, slope * d.z);
                 quadratic(
                     d.x * d.x + d.y * d.y - dr * dr,
@@ -1694,9 +1712,7 @@ impl HullFace {
                     CurveSurface::Lies => vec![],
                 }
             }
-            Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
-                vec![]
-            }
+            Surface::Nurbs(_) => vec![],
         };
         ts.into_iter()
             .filter(|t| *t > 0.0)
@@ -1712,7 +1728,9 @@ impl HullFace {
             .iter()
             .flat_map(|b| (0..=16).map(|i| b.seg.at(i as f64 / 16.0)))
             .collect();
-        if let Surface::Cone { radius, slope, .. } = &self.surface {
+        if let Surface::Cone { radius, slope, .. } | Surface::EllipticCone { radius, slope, .. } =
+            &self.surface
+        {
             let tip = -radius / slope;
             let beside = tip + 1e-3 * slope.signum();
             if self.turns(self.surface.point(0.1234, beside)) != 0 {

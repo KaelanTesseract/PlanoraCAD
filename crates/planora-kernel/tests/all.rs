@@ -108,6 +108,8 @@ mod face_merge;
 mod face_ops_arrange;
 #[path = "face_ops_skin.rs"]
 mod face_ops_skin;
+#[path = "face_oval.rs"]
+mod face_oval;
 #[path = "face_paste.rs"]
 mod face_paste;
 #[path = "face_profile.rs"]

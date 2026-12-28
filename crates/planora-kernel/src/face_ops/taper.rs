@@ -3,7 +3,7 @@
 
 use super::cutter::Cutter;
 use super::detail::{Detail, Details};
-use super::edit::{check_input, fill};
+use super::edit::{check_input, check_round, fill};
 use super::error::FaceOpError;
 use super::hull::Hull;
 use super::motion::{EditPath, Motion, inner_point, same_place};
@@ -333,6 +333,7 @@ pub fn taper_faces(
         return got;
     }
     check_input(solid, &req.faces)?;
+    check_round(solid)?;
     let details = Details::find(solid, tol);
     let faces = leaning(solid, &details, &req.faces);
     if faces.is_empty() {

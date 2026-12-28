@@ -49,6 +49,9 @@ pub(super) fn skins(solid: &Solid) -> Option<Vec<Option<Skin>>> {
     solid.faces.iter().map(one).collect()
 }
 
+/// Nachbar an einer Seite, Länge und Kennung der längsten gemeinsamen Kante.
+type Beside = (Id<Face>, f64, Id<Edge>);
+
 fn skin(
     solid: &Solid,
     uses: &[Vec<crate::topology::EdgeUse>],
@@ -64,7 +67,7 @@ fn skin(
         return None;
     }
     let (_, (v0, v1)) = shape.surface().domain();
-    let mut beside: [Vec<(Id<Face>, f64, Id<Edge>)>; 2] = [Vec::new(), Vec::new()];
+    let mut beside: [Vec<Beside>; 2] = [Vec::new(), Vec::new()];
     for (i, u) in uses.iter().enumerate() {
         let other = match u[..] {
             [(a, ..), (b, ..)] if a == id && b != id => b,
@@ -90,8 +93,7 @@ fn skin(
             None => beside[side].push((other, len, Id::from_index(i))),
         }
     }
-    let long =
-        |s: &[(Id<Face>, f64, Id<Edge>)]| s.iter().max_by(|x, y| x.1.total_cmp(&y.1)).copied();
+    let long = |s: &[Beside]| s.iter().max_by(|x, y| x.1.total_cmp(&y.1)).copied();
     let (a, b) = (long(&beside[0])?, long(&beside[1])?);
     let contacts = PROBES
         .iter()
