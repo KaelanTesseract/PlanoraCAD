@@ -160,6 +160,8 @@ pub mod properties_dialog;
 pub mod pull_arrow;
 pub mod pull_dialog;
 pub mod pull_pick;
+#[cfg(any(test, feature = "fernsteuerung-test"))]
+pub mod remote_test;
 pub mod replace_face_dialog;
 pub mod revolve_dialog;
 pub mod revolve_grip;

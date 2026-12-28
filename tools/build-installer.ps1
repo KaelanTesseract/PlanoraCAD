@@ -65,6 +65,13 @@ $versionNumeric = '{0}.{1}.{2}' -f $m.Groups[1].Value, $m.Groups[2].Value, $m.Gr
 if (-not (Test-Path -LiteralPath $Exe)) {
     Stop-Build "Programmdatei fehlt: $Exe`nErst bauen: cargo build --release --locked -p planora-app"
 }
+# Die Fernsteuerung fuer Handtests (Schalter "fernsteuerung-test") oeffnet einen Anschluss ohne
+# Passwort und darf nie zum Nutzer. Nur mit dem Schalter steht der Name des Bausteins im Programm.
+$exeText = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($Exe))
+if ($exeText.IndexOf('egui_inspection', [StringComparison]::Ordinal) -ge 0) {
+    Stop-Build "Die Programmdatei enthaelt die Test-Fernsteuerung: $Exe`nNeu bauen, ohne --features: cargo build --release --locked -p planora-app"
+}
+$exeText = $null
 
 $isccPath = $null
 if ($Iscc -ne '') {

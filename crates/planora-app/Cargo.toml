@@ -24,6 +24,9 @@ update-test-source = ["planora-update/update-test-source"]
 # Strg+Umschalt+Alt+F12 löst absichtlich eine Panik aus (Absturzbericht von Hand prüfen).
 # Standardmäßig AUS; Release-Builds dürfen ihn NIE einschalten.
 absturz-test = []
+# Fernsteuerung für Handtests (src/remote_test.rs, tools/fern-test.ps1). Standardmäßig AUS;
+# Release-Builds dürfen ihn NIE einschalten (tools/build-installer.ps1 prüft das).
+fernsteuerung-test = ["eframe/inspection"]
 
 [dependencies]
 planora-math.workspace = true
