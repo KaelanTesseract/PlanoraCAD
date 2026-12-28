@@ -309,7 +309,8 @@ fn the_target_body_is_read_by_the_replace_step() {
     );
 }
 
-/// Ungleichmäßig gestreckte Rolle: Der Schritt nennt den ovalen Zylinder.
+/// Ungleichmäßig gestreckte Rolle: Ihr Deckel lässt sich versetzen und ersetzen wie in Fusion. Der
+/// ovale Mantel selbst nicht; dieser Schritt nennt ihn.
 #[test]
 fn an_oval_body_names_its_face() {
     let mut d = Document::new();
@@ -326,23 +327,36 @@ fn an_oval_body_names_its_face() {
     let surface = tr!("kernel-surface-elliptic-cylinder");
     let detail = tr!("kernel-elliptic-unsupported", surface = surface);
     let want = tr!("feature-err-kernel", detail = detail);
-    let steps = [
-        FeatureKind::OffsetFaces(OffsetFacesSpec {
-            picks: picks(&d, &[s]),
-            distance: 1.0,
-        }),
-        FeatureKind::ReplaceFaces(ReplaceFacesSpec {
-            picks: picks(&d, &[s]),
-            tangent_chain: true,
-            target: ReplaceWith::Plane(PlaneBase::Standard(StandardPlane::XY)),
-        }),
-    ];
-    for kind in steps {
-        let id = d.add_feature("Fläche 1", kind).unwrap();
-        assert_eq!(
-            d.feature(id).unwrap().status,
-            FeatureStatus::Error(want.clone())
-        );
-        d.delete(id).unwrap();
-    }
+    let side = {
+        let solid = d.body(s).unwrap();
+        let mut faces = solid.faces.iter();
+        let (id, _) = faces.find(|(_, f)| f.surface.is_elliptic()).unwrap();
+        FaceRef::from_face(solid, id, &Tolerance::default()).unwrap()
+    };
+    let spec = OffsetFacesSpec {
+        picks: vec![FacePick {
+            body: s,
+            faces: vec![side],
+        }],
+        distance: 1.0,
+    };
+    let kind = FeatureKind::OffsetFaces(spec);
+    let id = d.add_feature("Fläche 1", kind).unwrap();
+    assert_eq!(d.feature(id).unwrap().status, FeatureStatus::Error(want));
+    d.delete(id).unwrap();
+
+    let area = 50.0 * std::f64::consts::PI;
+    let r = offset(&mut d, &[s], 1.0);
+    ok(&d, r);
+    let got = volume(d.body(body(r, 0)).unwrap());
+    assert!((got - 11.0 * area).abs() < 1e-3, "{got}");
+    d.delete(r).unwrap();
+    let b = block(&mut d, "B", 100.0);
+    let target = ReplaceWith::Plane(PlaneBase::Face(top(&d, b)));
+    let height = d.body(b).unwrap().vertices.iter();
+    let height = height.map(|(_, v)| v.point.z).fold(f64::MIN, f64::max);
+    let r = replace(&mut d, &[s], target);
+    ok(&d, r);
+    let got = volume(d.body(body(r, 0)).unwrap());
+    assert!((got - height * area).abs() < 1e-3, "{got}");
 }

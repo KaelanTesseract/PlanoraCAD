@@ -89,8 +89,8 @@ fn edit_directly(
             }
             let moved = details.moved_with(&edit.faces);
             // Der Versatz einer ovalen Fläche ist keine ovale mehr. Ihre Nachbarn dürfen wandern.
-            let surfaces = moved.iter().map(|f| &solid.faces[*f].surface);
-            if let Some(s) = surfaces.filter(|s| s.is_elliptic()).next() {
+            let mut surfaces = moved.iter().map(|f| &solid.faces[*f].surface);
+            if let Some(s) = surfaces.find(|s| s.is_elliptic()) {
                 return Err(FaceOpError::Unsupported(unsupported(s)));
             }
             (moved, Motion::Offset(*d))

@@ -65,7 +65,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 ### Hinweise
 
 - Neue Tasten im Modell: Q, H, M, Strg+C und Strg+V. Du kannst sie wie alle anderen in „Datei → Einstellungen …“ ändern.
-- Bekannte Grenzen: Netz-Körper lassen sich mit den neuen Befehlen nicht bewegen (das geht nur im Eigenschaftenfenster) und nicht skalieren. Runden, Fasen, Schalen und das Versetzen oder Ersetzen von Flächen gehen an Körpern mit ovalen Flächen nicht. Aus STEP-Dateien kommen ovale Flächen als Freiformflächen zurück, Form und Volumen bleiben gleich. Ausrichten geht nicht an Kugel-, Torus- und Freiformflächen und nicht an Ebenen und Achsen. Analysen sind ausgeblendet, solange die Vorschau läuft.
+- Bekannte Grenzen: Netz-Körper lassen sich mit den neuen Befehlen nicht bewegen (das geht nur im Eigenschaftenfenster) und nicht skalieren. Runden, Fasen, „Fläche ersetzen“ und „Flächen verschieben“ gehen auch an ovalen Flächen, und ihre Nachbarn lassen sich versetzen. Schalen, Verjüngen und das Versetzen einer ovalen Fläche selbst gehen nicht. Aus STEP-Dateien kommen ovale Flächen als Freiformflächen zurück, Form und Volumen bleiben gleich. Ausrichten geht nicht an Kugel-, Torus- und Freiformflächen und nicht an Ebenen und Achsen. Analysen sind ausgeblendet, solange die Vorschau läuft.
 
 ## 0.0.2-dev.9
 

@@ -594,7 +594,7 @@ Ein Faktor muss größer als 0 sein; Formeln und Parameter gehen auch. Du kannst
 
 Die Ansicht zeigt das Ergebnis sofort, das Dokument ändert erst „OK“. Lässt sich ein Körper nicht so strecken, bleibt das Fenster offen und nennt den Grund. Ein Doppelklick auf den Schritt in der Zeitleiste öffnet das Fenster wieder: Körper, Punkt, Typ und Faktoren sind änderbar, spätere Schritte bleiben an ihrem Körper.
 
-Streckst du runde Körper je Achse verschieden, werden aus Zylindern und Kegeln ovale. Damit kannst du weiterarbeiten wie mit runden, zum Beispiel bohren, vereinigen, runden, fasen, messen, zeichnen und als STEP speichern. Ist der Radius größer als die engste Stelle des Ovals, nennt die Meldung den größten möglichen. Schalen sowie das Versetzen und Ersetzen von Flächen gehen an ovalen Flächen nicht; die Meldung nennt die Fläche. Netz-Körper lassen sich nicht skalieren.
+Streckst du runde Körper je Achse verschieden, werden aus Zylindern und Kegeln ovale. Damit kannst du weiterarbeiten wie mit runden, zum Beispiel bohren, vereinigen, runden, fasen, messen, zeichnen und als STEP speichern. Ist der Radius größer als die engste Stelle des Ovals, nennt die Meldung den größten möglichen. Ovale Flächen lassen sich verschieben und durch Ebenen ersetzen, und ihre Nachbarn kannst du versetzen; sie bleiben dabei genau oval. Eine Schale, eine Verjüngung und das Versetzen einer ovalen Fläche selbst gehen nicht; die Meldung nennt die Fläche. Netz-Körper lassen sich nicht skalieren.
 
 **Kopieren und Einfügen (Strg+C, Strg+V).** Strg+C merkt sich die gewählten Körper. Strg+V legt Kopien davon an derselben Stelle an und öffnet „Verschieben/Kopieren“, damit du sie gleich wegziehen kannst. Brichst du das Fenster ab, bleiben die Kopien an ihrem Platz; Strg+Z nimmt sie zurück. Eine Kopie hängt am Original: Ändert sich das Original vor dem Kopieren im Verlauf, ändert sie sich mit. Kopierte Körper lassen sich nur in ihrem eigenen Dokument einfügen, nicht in einem anderen Tab (anders als Kurven einer Skizze).
 
@@ -655,7 +655,7 @@ Was nicht geht, meldet das Fenster und ändert nichts: Kugeln, Ringe, ovale Flä
 
 **Grenzen**
 
-- Körper mit Freiformflächen (etwa aus STEP-Dateien) oder ovalen Flächen lassen sich so noch nicht ändern.
+- Körper mit Freiformflächen (etwa aus STEP-Dateien) lassen sich so noch nicht ändern. Ausnahme sind Rundungen und Fasen, die du hier im Programm gesetzt hast. Eine ovale Fläche selbst lässt sich nicht versetzen, ihre Nachbarn schon.
 - Passt eine Rundung nach dem Versetzen nicht mehr, meldet das Programm das und ändert nichts.
 - Bei Extrusionen „Symmetrisch“ oder „Zwei Seiten“, bei Fasen und an skalierten Körpern ändert „Automatisch“ nicht den vorhandenen Schritt, sondern versetzt die Fläche neu. Das gilt auch, wenn ein späteres Verschieben oder Ausrichten seinen Bezug auf der gezogenen Fläche hat.
 - Hast du einen runden Körper je Achse verschieden skaliert, sind seine Seiten oval, und auch der neue Versatz an der Endfläche geht nicht. Ändere dann die Extrusion direkt in der Zeitleiste.
