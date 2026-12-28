@@ -786,3 +786,20 @@ fn a_set_vertex_keeps_its_corner_after_a_recompute() {
         assert_eq!(body, b);
     }
 }
+
+/// 4837: Ursprungsachsen sind in der Ansicht nicht wählbar (es gibt kein `Pick` dafür); ein Satz
+/// aus einer Datei mit einer solchen Achse löst sie zu nichts auf, ohne sie als verloren zu zählen.
+#[test]
+fn an_origin_axis_in_a_set_is_skipped_without_a_warning() {
+    let mut w = ws();
+    st(&mut w).create_box(DVec3::splat(10.0)).unwrap();
+    observe(&mut w);
+    let s = st(&mut w);
+    let id = s.create_selection_set_of(&[Pick::Body(0)]).unwrap();
+    let mut items = s.document.selection_sets().get(id).unwrap().items.clone();
+    items.push(SetItem::OriginAxis(planora_feature::planes::StdAxis::X));
+    assert!(s.document.update_selection_set(id, items));
+    let (picks, missing) = s.resolve_set(id);
+    assert_eq!(picks, vec![Pick::Body(0)]);
+    assert_eq!(missing, 0, "nicht gewählt und nicht verloren");
+}
