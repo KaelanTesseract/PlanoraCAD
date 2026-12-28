@@ -796,3 +796,72 @@ fn own_axis_must_be_live_line() {
         assert!(has_axial(&sketch_lines(&d, t, &curves), 10.0, 0.0, 30.0));
     }
 }
+
+/// Quader von `lo` bis `hi`.
+fn block(d: &mut Document, lo: DVec3, hi: DVec3) -> FeatureId {
+    let kind = FeatureKind::Box {
+        size: hi - lo,
+        origin: lo,
+    };
+    d.add_feature("Quader", kind).unwrap()
+}
+
+/// OP 4602: Ein um 90° gedrehter Körper (ebene Endflächen durch die Achse) geht wie ein voller, egal
+/// in welchem Viertel er liegt und ob die Skizzenebene ihn trifft, berührt oder verfehlt.
+#[test]
+fn a_quarter_turn_gives_the_outline_of_the_full_one() {
+    for (x, y) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
+        let mut d = Document::new();
+        let (_, s) = shaft(&mut d, 10.0);
+        let corner = DVec3::new(20.0 * x, 20.0 * y, 0.0);
+        let (lo, hi) = (corner.min(DVec3::ZERO), corner.max(DVec3::ZERO));
+        let b = block(&mut d, lo - DVec3::Z, hi + DVec3::Z * 60.0);
+        let q = boolean(&mut d, s, b, BoolOp::Intersection);
+        let g = run(&d, &body_spec(q, z_axis())).unwrap();
+        all_flat(&g);
+        let ls = lines(&g);
+        assert_eq!(ls.len(), 5, "{x} {y}: {ls:?}");
+        assert!(has_axial(&ls, 10.0, 0.0, 30.0), "{ls:?}");
+        assert!(has_axial(&ls, 5.0, 30.0, 50.0), "{ls:?}");
+        assert!(has_radial(&ls, 0.0, 0.0, 10.0), "{ls:?}");
+        assert!(has_radial(&ls, 30.0, 5.0, 10.0), "{ls:?}");
+        assert!(has_radial(&ls, 50.0, 0.0, 5.0), "{ls:?}");
+    }
+}
+
+/// Ein Rohrstück von 270° und eine Kugel mit herausgeschnittenem Viertel; ein Viertel mit kleinerem
+/// Radius bleibt im Umriss des großen unsichtbar.
+#[test]
+fn bodies_with_a_missing_quarter_give_their_outer_outline() {
+    let far = DVec3::new(20.0, 20.0, 60.0);
+    let mut d = Document::new();
+    let outer = cyl(&mut d, 10.0, 30.0, 0.0);
+    let inner = cyl(&mut d, 6.0, 40.0, -5.0);
+    let t = boolean(&mut d, outer, inner, BoolOp::Difference);
+    let b = block(&mut d, DVec3::new(0.0, 0.0, -20.0), far);
+    let t = boolean(&mut d, t, b, BoolOp::Difference);
+    let ls = lines(&run(&d, &body_spec(t, z_axis())).unwrap());
+    assert_eq!(ls.len(), 4, "{ls:?}");
+    assert!(has_axial(&ls, 10.0, 0.0, 30.0), "{ls:?}");
+    assert!(has_axial(&ls, 6.0, 0.0, 30.0), "{ls:?}");
+
+    let mut d = Document::new();
+    let s = sphere(&mut d, 8.0);
+    let b = block(&mut d, DVec3::new(0.0, 0.0, -20.0), far);
+    let s = boolean(&mut d, s, b, BoolOp::Difference);
+    let g = run(&d, &body_spec(s, z_axis())).unwrap();
+    let a = arcs(&g);
+    assert_eq!(a.len(), 1, "{g:?}");
+    assert!((a[0].1 - 8.0).abs() < EPS, "{a:?}");
+
+    // Das fehlende Viertel ist nur außen weg: innen steht noch der Kern mit R 5.
+    let mut d = Document::new();
+    let big = cyl(&mut d, 10.0, 30.0, 0.0);
+    let b = block(&mut d, DVec3::new(0.0, 0.0, -20.0), far);
+    let cut = boolean(&mut d, big, b, BoolOp::Difference);
+    let core = cyl(&mut d, 5.0, 30.0, 0.0);
+    let s = boolean(&mut d, cut, core, BoolOp::Union);
+    let ls = lines(&run(&d, &body_spec(s, z_axis())).unwrap());
+    assert_eq!(ls.len(), 3, "{ls:?}");
+    assert!(has_axial(&ls, 10.0, 0.0, 30.0), "{ls:?}");
+}
