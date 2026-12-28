@@ -814,3 +814,25 @@ fn move_preview_is_drawn_without_mouse() {
     rig.frame(vec![]);
     assert_eq!(rig.repaint, std::time::Duration::ZERO);
 }
+
+/// T-A18: Beim Bearbeiten nimmt die Eingabetaste, bevor die Vorschau fertig ist, keine zu dicke
+/// Wand an: Das Fenster bleibt mit dem Fehler offen, die Schale bleibt, wie sie war.
+#[test]
+fn edit_enter_before_the_preview_refuses_a_too_thick_wall() {
+    let (mut rig, _, id) = edit_rig(|_| {});
+    let steps = rig.tab().history().undo_len();
+    edit_form(&mut rig).set_text(FieldKey::InnereDicke, "16");
+    rig.press(Key::Enter);
+    assert!(
+        rig.tab().feature_dialog.is_some(),
+        "mit zu dicker Wand bleibt das Fenster offen"
+    );
+    let f = rig.st().document.feature(id).unwrap();
+    // Beim Bearbeiten steht der Marker vor dem Schritt (nicht berechnet): nur kein Fehler.
+    assert!(!matches!(f.status, FeatureStatus::Error(_)));
+    let FeatureKind::Shell(spec) = &f.kind else {
+        panic!("keine Schale")
+    };
+    assert_eq!(spec.inside, 2.0);
+    assert_eq!(rig.tab().history().undo_len(), steps);
+}
