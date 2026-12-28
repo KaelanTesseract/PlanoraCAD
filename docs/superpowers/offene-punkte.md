@@ -4620,7 +4620,7 @@ Stand: 2026-12-18, Etappe 1 (Zweig `feature/tp6-raumkurven`). Spec: `docs/superp
 
 ### Offen für später
 
-- **Abrunden r = 1 an der Querbohrungskante:** Noch nicht geprüft (Entscheidung Dennis: „Nur messen, später“). In Fusion gelingt es in den Fällen 1, 2 und 4 bis 7 und scheitert nur in Fall 3 („nicht-mannigfaltige Kante“). Bei uns ist es weder gemessen noch getestet. Hinweis für später: Der Rundungsweg schneidet Flächen über `intersect_surfaces`, nicht über den neuen Weg der Booleschen Operation (`imprint::meeting`); Zylinder mit Zylinder bei gekreuzten Achsen lehnt `intersect_surfaces` weiter benannt ab. Ziel: ein späteres Teilprojekt (Rundungen).
+- **Abrunden r = 1 an der Querbohrungskante:** **Erledigt am 28.12.2026 (Restpunkte 4.2):** Welle Ø 20, Bohrung Ø 8 gelingt mit 11559,017 mm³ und 6 Flächen (Fusion 11559,015). Ob die übrigen Fälle 2 bis 7 gehen, ist nicht eigens geprüft. Früherer Stand: Noch nicht geprüft (Entscheidung Dennis: „Nur messen, später“). In Fusion gelingt es in den Fällen 1, 2 und 4 bis 7 und scheitert nur in Fall 3 („nicht-mannigfaltige Kante“). Bei uns ist es weder gemessen noch getestet. Hinweis für später: Der Rundungsweg schneidet Flächen über `intersect_surfaces`, nicht über den neuen Weg der Booleschen Operation (`imprint::meeting`); Zylinder mit Zylinder bei gekreuzten Achsen lehnt `intersect_surfaces` weiter benannt ab. Ziel: ein späteres Teilprojekt (Rundungen).
 - ~~Etappe 2: Kegel und Kugel mit Zylinder (Fälle 8 und 9 der Spec)~~ erledigt in Etappe 2 (2026-12-19, Fälle 8 bis 13), siehe „Etappe 2: Kegel und Kugel“ unten. Torus in allgemeiner Lage bleibt Folgearbeit.
 
 ### Handtest

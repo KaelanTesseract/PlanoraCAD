@@ -434,6 +434,20 @@ fn wide_cross_hole_with_both_mouths() {
     }
 }
 
+/// Querbohrung aus Etappe 1 (Welle Ø 20 × 40, Bohrung Ø 8), im Handtest abgelehnt.
+#[test]
+fn cross_hole_of_the_hand_test() {
+    let hole = turned(
+        &bar(4.0, -20.0, 20.0, 0.0),
+        at(0.0, 0.0, 20.0) * DMat4::from_rotation_y(PI / 2.0),
+    );
+    let s = k()
+        .boolean(&bar(10.0, 0.0, 40.0, 0.0), &hole, BoolOp::Difference)
+        .unwrap();
+    let label = "Querbohrung Ø 8";
+    check(label, &s, &cut_edges(&s), fillet(1.0), (11559.015, 6));
+}
+
 /// T-C7, nur die Mündung bei +x.
 #[test]
 fn cross_hole_with_one_mouth() {
