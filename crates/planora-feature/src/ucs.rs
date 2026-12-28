@@ -362,12 +362,12 @@ fn curve_spot<'a>(
                 .map(|c| c.kind.clone())
                 .ok_or_else(|| invalid(tr!("ucs-error-curve-missing")))?;
             let round = |center, closed| -> Result<Shape, FeatureError> {
-                let xy = sk
-                    .point_xy(center)
+                let center = sk
+                    .point_world(center)
                     .map_err(|_| invalid(tr!("ucs-error-curve-missing")))?;
                 Ok(Shape::Round {
-                    center: sk.frame().point(xy.x, xy.y, 0.0),
-                    normal: sk.frame().z,
+                    center,
+                    normal: sk.curve_normal_world(*curve),
                     closed,
                 })
             };

@@ -93,7 +93,8 @@ fn option_axis(
             // Eine Skizzenlinie der Länge 0 meldet wie die Linie der Skizze selbst der Kernel.
             if let AxisRef::SketchLine { sketch, curve } = a
                 && let Some(sk) = doc.sketch_of(*sketch)
-                && let Ok((pa, pb)) = sketch_axis(sk, *curve)
+                && let Some(CurveKind::Line { a, b }) = sk.curve(*curve).map(|c| c.kind.clone())
+                && let (Ok(pa), Ok(pb)) = (sk.point_xyz(a), sk.point_xyz(b))
                 && pa.distance(pb) <= tol.linear
             {
                 return Err(kernel_err(planora_kernel::KernelError::RevolveAxisZero));

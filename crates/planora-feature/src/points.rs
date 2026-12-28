@@ -306,10 +306,8 @@ pub(crate) fn center(
                 None => return Err(invalid(tr!("point-error-curve-missing"))),
                 _ => return Err(invalid(tr!("point-error-not-circular"))),
             };
-            let xy = sk
-                .point_xy(center)
-                .map_err(|_| invalid(tr!("point-error-center-missing")))?;
-            Ok(sk.frame().point(xy.x, xy.y, 0.0))
+            sk.point_world(center)
+                .map_err(|_| invalid(tr!("point-error-center-missing")))
         }
         CenterRef::Face(f) => {
             let found = resolve_face(solids, f, tol)?;

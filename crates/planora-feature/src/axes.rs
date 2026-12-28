@@ -376,14 +376,22 @@ fn sketch_curve_axis(
     tol: &Tolerance,
 ) -> Result<AxisLine, FeatureError> {
     let sk = computed_sketch(doc, sketch)?;
-    let frame = *sk.frame();
-    // Richtung von Kreis und Bogen: Fusion-Skizzennormale (Annahme, nicht messbar).
-    let normal = || sketch_fusion_normal(doc, sketch, solids, tol);
+    // Richtung von Kreis und Bogen: Fusion-Skizzennormale (Annahme, nicht messbar); ein gekippter
+    // Kreis einer 3D-Skizze hat seine eigene Normale, auf der Seite der Skizzennormale.
+    let normal = || -> Result<DVec3, FeatureError> {
+        let fusion = sketch_fusion_normal(doc, sketch, solids, tol)?;
+        let own = sk.curve_normal_world(curve);
+        Ok(if own == sk.frame().z {
+            fusion
+        } else if own.dot(fusion) < 0.0 {
+            -own
+        } else {
+            own
+        })
+    };
     let at = |p| -> Result<DVec3, FeatureError> {
-        let xy = sk
-            .point_xy(p)
-            .map_err(|_| invalid(tr!("feature-plane-point-missing")))?;
-        Ok(frame.point(xy.x, xy.y, 0.0))
+        sk.point_world(p)
+            .map_err(|_| invalid(tr!("feature-plane-point-missing")))
     };
     match sk.curve(curve).map(|c| c.kind.clone()) {
         Some(CurveKind::Line { a, b }) => line_axis(at(a)?, at(b)?),

@@ -234,6 +234,8 @@ mod sketch_display;
 mod sketch_dxf;
 #[path = "sketch_groups.rs"]
 mod sketch_groups;
+#[path = "sketch_height.rs"]
+mod sketch_height;
 #[path = "sketch_text.rs"]
 mod sketch_text;
 #[path = "sketch_transfer_data.rs"]
