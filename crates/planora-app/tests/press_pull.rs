@@ -1217,3 +1217,41 @@ fn vanished_face_keeps_its_mark() {
     assert!(pv.marks().iter().all(|m| m.indices.is_empty()));
     assert_eq!(marked(&mut rig), 1);
 }
+
+/// T-A13: Q ohne Auswahl, dann Klick auf eine Fläche eines Netzkörpers: „Fläche versetzen“ öffnet
+/// sich nicht stumm mit leerer Wahl, sondern nennt den Grund.
+#[test]
+fn mesh_face_from_q_says_why_nothing_is_picked() {
+    let (mut rig, _) = box_rig();
+    let mesh = planora_exchange::ExchangeMesh {
+        positions: vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0],
+        ],
+        indices: vec![
+            0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7,
+            3, 1, 2, 6, 1, 6, 5,
+        ],
+    };
+    rig.st()
+        .import_mesh("Netz", std::sync::Arc::new(mesh), 10.0)
+        .unwrap();
+    rig.settle();
+    let i = rig.st().bodies.len() - 1;
+    assert!(rig.st().is_mesh(i));
+    select(&mut rig, i, Id::from_index(0));
+    rig.press(Key::Q);
+    let f = form(&mut rig);
+    assert_eq!(
+        f.pick_count(),
+        0,
+        "ein Netzkörper hat keine Flächen zum Versetzen"
+    );
+    assert_eq!(f.error(), Some(planora_app::state::mesh_locked_hint()));
+}
