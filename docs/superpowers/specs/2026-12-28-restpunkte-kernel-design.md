@@ -116,12 +116,21 @@ K6 läuft nur, wenn der alte Weg an Knick oder schrägem Ende scheitert.
 
 ### 1.2a Abweichungen beim Bau von 4.1 und 4.2
 
-- **`EndCut::links` fehlt noch.** Bis 4.4 würde das Feld niemand auswerten; es kommt mit K3. Die Stücke des Abschlusses (`pieces`) sind da.
+- **`EndCut::links`** kam erst mit 4.4 (siehe 1.2b). Die Stücke des Abschlusses (`pieces`) sind da.
 - **`Rail`** trägt zusätzlich `joints` (Bogenlänge der Teilungen). `rails` liefert je Zug auch den `ChainedEdge` für das Maß. Ein geteilter Kreis oder eine geteilte Gerade wird wieder zu einer analytischen Kante. Alle Stücke eines Zugs kommen auch ohne Tangentenkette mit.
 - **`seam_hits`** bekommt die Fläche und liefert alle Treffer ohne Fehler; die Auswahl trifft `trimming_hit`.
 - **Zwei Lagen kamen dazu**, die der Entwurf nicht kennt: Eine Naht läuft neben der Kante durch den abgetragenen Bereich (`cut_passing_seams`), oder sie endet an einem Pol darin (`drop_lost_spurs`, O-A2 Fall 11).
 - **Vergleich mit Fusion (1.6):** Verglichen wird das Volumen mit Rundung, nicht die Differenz. Die Fusion-Volumen der Körper ohne Rundung liegen bis 0,12 mm³ neben dem exakten Integral, mit Rundung stimmen sie. Grenze 0,02 mm³. Nur die Fasen am Querloch (T-C7) weichen bis 0,18 mm³ ab; dort gilt 2e-4 relativ, dazu prüft der Test die Fasenränder auf 2e-5 mm.
 - **T-C15** mit der Naht in der Kippebene ging schon vorher.
+
+### 1.2b Abweichungen beim Bau von 4.3, 4.4 und 5.1
+
+- **K5 (`vanish.rs`)** gilt auch an konvexen Kanten: Ein Würfel 10 mit Radius genau 10 wird ein Viertelzylinder mit fünf Flächen. In Fusion ist das nicht gemessen.
+- **K3 (`cap.rs`)** gilt nur an Ecken mit einer anderen Zahl als drei Flächen; Ecken mit drei gehen den alten Weg. Konvexe Kanten teilen den Abschluss auf mehrere Flächen auf (`cut_end`). Konkave setzen genau eine Fläche fort (`fill_end`); passen mehrere, kommt die Meldung `kernel-blend-end-ambiguous`.
+- **`EndCut::links`** hat zwei Plätze, je Berührkurve einen: die neue Kante von der Ecke zum Berührpunkt. `a_incoming` sagt, auf welcher Seite die Rundung ankommt.
+- **`trace` statt `intersect_general`:** Der Abschluss wird längs des Rundungszugs punktweise genau gerechnet und als Kurve angenähert. Das geht nur bei analytischen Rundungen; Freiformrundungen bekommen an solchen Ecken eine Meldung (Aufgabe 4.6).
+- **Schleifennummern:** `EdgeUse::loop_index` zählt Eckenschleifen mit, `face_geom().loops` nicht. Wer Schleifen nachschlägt, nimmt `loop_indices`.
+- **5.1:** Ovale laufen über den Freiformweg (`march::is_freeform`). `check_oval` prüft den Radius vorab längs der Kante und nennt die Grenze (`BlendError::RadiusAboveOval`); die Prüfung je Station bleibt. Rundung 7 am Oval 32 × 20 bleibt wie geplant eine Meldung.
 
 ### 1.3 Verworfen
 

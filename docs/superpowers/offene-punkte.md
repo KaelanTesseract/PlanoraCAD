@@ -5496,7 +5496,7 @@ Eigene Entscheidungen, in Fusion nicht gemessen; Prüfpunkte Handtest:
 
 Sie entstehen, wenn ein Körper je Achse verschieden gestreckt wird. Achse, Richtung, Ausrichten, Ebenen, Messen, Zeichnung, Analyse und STEP gehen wie bei runden Flächen.
 
-- **Keine Rundung und keine Fase** an Kanten einer elliptischen Fläche (Festlegung F6): Die Kugelbahn ist dort keine einfache Kurve. Die Meldung nennt die Fläche.
+- ~~**Keine Rundung und keine Fase** an Kanten einer elliptischen Fläche (Festlegung F6): Die Kugelbahn ist dort keine einfache Kurve. Die Meldung nennt die Fläche.~~ Erledigt (Restpunkte vor dev.10, Aufgabe 5.1; `tests/blend_oval.rs`). Offen: Über dem kleinsten Krümmungsradius kommt eine Meldung mit dem größten Radius; Fusion baut dort teils noch eine Fläche aus mehreren Stücken (Oval 32 × 20, r 7).
 - **Kein Radius, Durchmesser oder Kreismittelpunkt** an einer elliptischen Fläche oder Kante: Es gibt keinen einzelnen Wert. Die Zeichnung schlägt auch keinen vor. „Mittelpunkt“ einer Ellipse geht weiter als Fangpunkt.
 - **Umriss in die Skizze** nur quer oder längs zur Achse, wie bei runden Flächen. Schräge Lagen meldet das Programm mit dem Namen der Fläche.
 - **Drehprofil ableiten** geht nicht: Eine elliptische Fläche ist keine Drehfläche.
@@ -5703,7 +5703,7 @@ Bewusst so:
 Lücken gegen Fusion:
 
 - Komponenten (TP 17). Bohrung und Gewinde als Arbeitsschritt kamen mit Etappe 5.
-- Fußrundung an einem Zapfen, der halb über die Plattenkante steht: Der Rundungskern kann eine Kante nicht, die an der Körperkante endet. Das gilt auch ohne Anordnung.
+- ~~Fußrundung an einem Zapfen, der halb über die Plattenkante steht: Der Rundungskern kann eine Kante nicht, die an der Körperkante endet. Das gilt auch ohne Anordnung.~~ Erledigt (Restpunkte vor dev.10, Aufgabe 4.4; `tests/blend_open_end.rs`). Offen: Endet eine Rundung mit Freiformfläche oder ein Ende mit mehreren konkaven Anschlüssen an einer Ecke mit mehr als drei Flächen, kommt weiter eine Meldung.
 - Nicht nachgemessen: eine Grenze an einer Konstruktionsebene, die auf einem mit angeordneten Körper liegt. „Angepasst“ nimmt sie als fest.
 - Nehmen in einer Anordnung zwei getrennte Kopien je einen anderen Körper auf, folgen Bezüge auf den ersten dem zuletzt verbundenen Körper.
 - Verbindet eine Extrusion zwei Körper zugleich, bleiben am Original zwei Nähte in der gemeinsamen Ebene stehen; die Kopie hat keine. Das Original verhielt sich schon vor TP 12 so.
@@ -5721,7 +5721,7 @@ Bewusst so:
 Lücken gegen Fusion:
 
 - Loch mit gerundetem Rand, dessen Kopie halb über die Körperkante ragt (g5b, Fusion 39234,525 mm³): Der Rundungskern kann diese Ecke nicht, der Schritt meldet einen Fehler.
-- Zapfen mit Fußrundung auf einer höheren Stufe, wenn vom Zapfen nur noch genau die Höhe der Rundung übrig bleibt (k2, Fusion 56994,74 mm³): Meldung „Das Maß ist zu groß“.
+- Zapfen mit Fußrundung auf einer höheren Stufe, wenn vom Zapfen nur noch genau die Höhe der Rundung übrig bleibt (k2, Fusion 56994,74 mm³): ~~Meldung „Das Maß ist zu groß“~~ erledigt (Restpunkte vor dev.10, Aufgabe 4.3; `tests/blend_vanish.rs`).
 - Kegelloch, dessen Spitze an der neuen Stelle im Material läge: Die Kopie fällt ohne Hinweis weg. In Fusion nicht nachgemessen; die Regel stammt von den Zapfen (e5b–d).
 - Browser, älterer Fehler: Ist der Grundkörper unterdrückt, steht eine spätere ausschneidende Extrusion als eigene Zeile unter „Körper“ (Anordnung und Spiegelung nicht mehr).
 - Wird eine gewählte Fläche später geteilt, findet der Schritt nur noch ein Stück davon. In den Proben stimmte das Ergebnis trotzdem.
