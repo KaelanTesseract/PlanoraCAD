@@ -938,14 +938,12 @@ impl Document {
                 })
                 .find(|c| self.body_key(*c) == key)
                 .or_else(|| {
-                    let into = res.joined?;
-                    res.absorbed
-                        .iter()
-                        .any(|a| self.body_key(*a) == key)
-                        .then_some(BodyRef {
-                            feature: r.feature,
-                            index: into,
-                        })
+                    let mut absorbed = res.absorbed.iter();
+                    let gone = absorbed.find(|a| self.body_key(**a) == key)?;
+                    Some(BodyRef {
+                        feature: r.feature,
+                        index: res.heir_of(*gone)?,
+                    })
                 })
                 // Nicht mehr beteiligt (Umstellen auf „Neuer Körper“, aus der festen Liste
                 // genommen): Der Körper mit der gemerkten Kennung liegt wieder unverändert vor

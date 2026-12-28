@@ -5721,7 +5721,7 @@ Lücken gegen Fusion:
 - Komponenten (TP 17). Bohrung und Gewinde als Arbeitsschritt kamen mit Etappe 5.
 - Fußrundung an einem Zapfen, der halb über die Plattenkante steht: Der Rundungskern kann eine Kante nicht, die an der Körperkante endet. Das gilt auch ohne Anordnung.
 - Nicht nachgemessen: eine Grenze an einer Konstruktionsebene, die auf einem mit angeordneten Körper liegt. „Angepasst“ nimmt sie als fest.
-- Nehmen in einer Anordnung zwei getrennte Kopien je einen anderen Körper auf, folgen Bezüge auf den ersten dem zuletzt verbundenen Körper.
+- ~~Nehmen in einer Anordnung zwei getrennte Kopien je einen anderen Körper auf, folgen Bezüge auf den ersten dem zuletzt verbundenen Körper.~~ Erledigt (2026-12-28, M-E3): Jeder aufgegangene Körper folgt seinem eigenen Erben (`FeatureResult::heir_of`). Wie Fusion einen späteren Bezug auf den aufgegangenen Körper behandelt, ist nicht messbar; hier folgt er seinem Paar.
 - Verbindet eine Extrusion zwei Körper zugleich, bleiben am Original zwei Nähte in der gemeinsamen Ebene stehen; die Kopie hat keine. Das Original verhielt sich schon vor TP 12 so.
 
 ## TP 12 Etappe 4 – Flächen und „Optimiert“ (Zweig `feature/tp12-muster`)

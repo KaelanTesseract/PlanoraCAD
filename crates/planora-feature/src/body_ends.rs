@@ -153,7 +153,7 @@ impl Document {
             // Aufgenommene Körper (nicht beteiligt) stecken in der Vereinigung.
             (None, Some(res)) if f.kind.combines_bodies() => {
                 let place = res.participants.iter().position(|b| *b == r);
-                place.or(res.joined)
+                place.or_else(|| res.heir_of(r))
             }
             _ => None,
         };

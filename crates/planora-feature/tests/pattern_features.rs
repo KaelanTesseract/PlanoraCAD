@@ -1021,3 +1021,92 @@ fn adjusted_cuts_go_through_everything_in_their_own_direction() {
     let got = bodies(&d);
     assert!((got[0].0 - want).abs() < 2.0, "{got:?} statt {want}");
 }
+
+// --- M-E3: Jede Kopie verbindet ihr eigenes Paar ---
+
+/// Steg x 10…16, y 5…25, z 2…6, der zwei Blöcke verbindet; alle Körper nehmen teil.
+fn bar(d: &mut Document) -> FeatureId {
+    let all = d.visible_bodies().iter().map(|b| b.body).collect();
+    let mut sk = Sketch::new(Frame::WORLD, "Steg", Tolerance::default());
+    let p = [(10.0, 5.0), (16.0, 5.0), (16.0, 25.0), (10.0, 25.0)]
+        .map(|(x, y)| sk.add_point(x, y).unwrap());
+    for i in 0..4 {
+        sk.add_line(p[i], p[(i + 1) % 4]).unwrap();
+    }
+    let sketch = FeatureKind::Sketch(SketchFeature {
+        sketch: sk,
+        plane: SketchPlane::Standard(StandardPlane::XY),
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    });
+    let sketch = d.add_feature("Steg", sketch).unwrap();
+    let options = ExtrudeOptions {
+        op: BodyOp::Join,
+        start: ExtrudeStart::Offset(2.0),
+        merge_faces: true,
+        participants: Participants::Fixed(all),
+        ..Default::default()
+    };
+    let kind = FeatureKind::Extrude {
+        sketch,
+        profiles: ProfileSel::Index(0),
+        height: 4.0,
+        taper: 0.0,
+        options: Some(Box::new(options)),
+    };
+    let id = d.add_feature("Steg", kind).unwrap();
+    ok(d, id);
+    id
+}
+
+/// In Fusion gemessen („Angepasst“): drei Körper, je 4240 mm³ und 16 Flächen, jeder behält den Namen
+/// des zuerst angelegten Blocks. Was auf den aufgegangenen Block zeigt, folgt seinem Paar und nicht
+/// dem zuletzt verbundenen.
+#[test]
+fn every_copy_of_a_bar_joins_its_own_pair() {
+    let mut d = Document::new();
+    let size = DVec3::new(20.0, 10.0, 10.0);
+    let mut row = |name: &str, y: f64| {
+        [0.0, 40.0, 80.0].map(|x| {
+            let origin = DVec3::new(x, y, 0.0);
+            let kind = FeatureKind::Box { size, origin };
+            let feature = d.add_feature(name, kind).unwrap();
+            BodyRef { feature, index: 0 }
+        })
+    };
+    let (b, a) = (row("B", 20.0), row("A", 0.0));
+    let steg = bar(&mut d);
+    // Ein Loch im zweiten Block A, bevor er in B aufgeht.
+    let drill = pin(&mut d, (43.0, 3.0), 1.0, 0.0, 10.0, BodyOp::Cut);
+    let p = add(&mut d, pattern(&[steg], 3.0, 40.0, Compute::Adjusted));
+    ok(&d, p);
+    let hole = std::f64::consts::PI * 10.0;
+    expect(&d, &[(4240.0, 16), (4240.0 - hole, 17), (4240.0, 16)]);
+    let ends = d.body_ends();
+    for (a, b) in a.into_iter().zip(b) {
+        assert_eq!(ends.end(a), ends.end(b), "A folgt seinem B");
+    }
+    assert_ne!(ends.end(b[1]), ends.end(b[2]));
+    // Das Loch angeordnet: Die Kopie bei x = 55 liegt im selben Körper.
+    let more = add(&mut d, pattern(&[drill], 2.0, 12.0, Compute::Adjusted));
+    ok(&d, more);
+    expect(&d, &[(4240.0, 16), (4240.0 - 2.0 * hole, 18), (4240.0, 16)]);
+}
+
+/// Mit einer durchgehenden Leiste statt der Blöcke A wird daraus wie gemessen ein Körper.
+#[test]
+fn bars_on_one_rail_join_everything() {
+    let mut d = Document::new();
+    let size = DVec3::new(20.0, 10.0, 10.0);
+    for x in [0.0, 40.0, 75.0] {
+        let origin = DVec3::new(x, 20.0, 0.0);
+        d.add_feature("B", FeatureKind::Box { size, origin })
+            .unwrap();
+    }
+    block(&mut d, 0.0, DVec3::new(100.0, 10.0, 10.0));
+    let steg = bar(&mut d);
+    let p = add(&mut d, pattern(&[steg], 3.0, 35.0, Compute::Adjusted));
+    ok(&d, p);
+    expect(&d, &[(16720.0, 36)]);
+}

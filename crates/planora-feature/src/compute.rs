@@ -76,6 +76,8 @@ pub(crate) struct Computed {
     pub(crate) absorbed: Vec<BodyRef>,
     /// Platz der Vereinigung (siehe `FeatureResult::joined`).
     pub(crate) joined: Option<usize>,
+    /// Siehe `FeatureResult::heirs`.
+    pub(crate) heirs: Vec<Option<usize>>,
     /// Kennungen der abgetrennten Stücke (siehe `FeatureResult::piece_keys`).
     pub(crate) piece_keys: Vec<planora_drawing::parts::BodyKey>,
     /// Siehe `FeatureResult::piece_sources`.

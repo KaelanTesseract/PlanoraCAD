@@ -718,6 +718,8 @@ pub(super) struct Bench<'a> {
     kept: Vec<(CopyPath, ThreadedWall)>,
     pub(super) bodies: Vec<BenchBody>,
     absorbed: Vec<BodyRef>,
+    /// Zu jedem Eintrag von `absorbed` der Körper, in dem er aufging.
+    taken_by: Vec<Option<BodyRef>>,
     /// Körper, in dem zuletzt ein anderer aufging.
     joined: Option<BodyRef>,
     made: usize,
@@ -1016,6 +1018,7 @@ impl Bench<'_> {
                 && let Stock::Given(given) = self.bodies.remove(n).stock
             {
                 self.absorbed.push(given);
+                self.taken_by.push(into.copied());
                 self.joined = into.copied().or(self.joined);
             }
         }
@@ -1203,6 +1206,19 @@ impl Bench<'_> {
         out.warning = (!warnings.is_empty()).then(|| warnings.join("; "));
         let joined = self.joined;
         out.joined = out.participants.iter().position(|r| Some(*r) == joined);
+        // Wer selbst aufging, gibt weiter; der Weg ist höchstens so lang wie die Liste.
+        let heir = |first: &Option<BodyRef>| {
+            let mut into = (*first)?;
+            for _ in 0..=self.taken_by.len() {
+                if let Some(place) = out.participants.iter().position(|r| *r == into) {
+                    return Some(place);
+                }
+                let next = out.absorbed.iter().position(|r| *r == into)?;
+                into = self.taken_by[next]?;
+            }
+            None
+        };
+        out.heirs = self.taken_by.iter().map(heir).collect();
         for b in new {
             out.bodies.push(b.solid);
             out.piece_keys.push(b.key);
@@ -1319,6 +1335,7 @@ pub(super) fn play(
         kept: Vec::new(),
         bodies,
         absorbed: Vec::new(),
+        taken_by: Vec::new(),
         joined: None,
         made: 0,
     };

@@ -1166,6 +1166,9 @@ pub(crate) struct FeatureResult {
     pub(crate) absorbed: Vec<BodyRef>,
     /// Platz der Vereinigung beim Verbinden (dorthin folgen Bezüge auf `absorbed`).
     pub(crate) joined: Option<usize>,
+    /// Verbinden mehrere Kopien je ihre eigenen Körper: zu jedem Eintrag von `absorbed` der Platz
+    /// seiner Vereinigung (M-E3). Leer: Alle gehen in `joined` auf.
+    pub(crate) heirs: Vec<Option<usize>>,
     /// Feste Kennungen der neuen Körper hinter den Plätzen (abgetrennte Stücke).
     pub(crate) piece_keys: Vec<planora_drawing::parts::BodyKey>,
     /// Anordnung oder Spiegeln von Arbeitsschritten: zu jeder Kennung der Körper, dessen Namen
@@ -1173,6 +1176,15 @@ pub(crate) struct FeatureResult {
     pub(crate) piece_sources: Vec<Option<BodyRef>>,
     /// Gewindestücke des Schritts „Gewinde“ ([`crate::cosmetic_threads`]).
     pub(crate) threads: Vec<crate::thread::ThreadMark>,
+}
+
+impl FeatureResult {
+    /// Platz der Vereinigung, in der der beteiligte Körper `r` aufging.
+    pub(crate) fn heir_of(&self, r: BodyRef) -> Option<usize> {
+        let n = self.absorbed.iter().position(|a| *a == r);
+        let own = n.and_then(|n| self.heirs.get(n).copied().flatten());
+        own.or(self.joined)
+    }
 }
 
 /// Eine fehlgeschlagene Berechnung.

@@ -10,7 +10,7 @@ use planora_math::{DMat4, DVec3, Frame, Tolerance};
 
 use crate::combine::{Owner, piece_owners};
 use crate::combine_step::{CombineSpec, kept_tool};
-use crate::model::{BodyRef, Document, Feature, FeatureId, FeatureKind, FeatureResult};
+use crate::model::{BodyRef, Document, Feature, FeatureId, FeatureKind};
 use crate::pattern::places::{CopyPlace, CopySource, copy_places};
 
 thread_local! {
@@ -438,12 +438,11 @@ impl<'a> Walls<'a> {
             return doc.consumed_by(r.feature);
         };
         let mut out = vec![own];
-        let joined = |res: &&FeatureResult| {
-            let place = res.joined.and_then(|i| res.participants.get(i));
-            place == Some(&own)
-        };
-        if let Some(res) = f.result.as_ref().filter(joined) {
-            out.extend(&res.absorbed);
+        if let Some(res) = &f.result
+            && let Some(place) = res.participants.iter().position(|p| *p == own)
+        {
+            let into = |a: &&BodyRef| res.heir_of(**a) == Some(place);
+            out.extend(res.absorbed.iter().filter(into));
         }
         out
     }
