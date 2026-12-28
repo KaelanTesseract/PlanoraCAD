@@ -5681,7 +5681,8 @@ Stand: 2026-12-26. Spec `specs/2026-12-26-tp12-muster-design.md`, Messwerte `spe
 ### Lücken gegen Fusion (spätere Etappen)
 - ~~Flächen, Schritte, Berechnungsart, Bohrungen und Gewinde. (Pfad und Konstruktionselemente: Etappe 2.)~~ erledigt mit den Etappen 2 bis 5 (`pattern/features.rs`, `pattern/faces.rs`, `pattern/threads.rs`).
 - ~~Gewindelinien an Kopien (`hole_wall.rs`, Etappe mit den Bohrungen).~~ erledigt mit Etappe 5.
-- Die Grenze von 900 Exemplaren gilt je Körper; eine Gesamtgrenze für viele Körper zugleich fehlt.
+- ~~Die Grenze von 900 Exemplaren gilt je Körper; eine Gesamtgrenze für viele Körper zugleich fehlt.~~ Erledigt (2026-12-28, M-C3): 10 000 Exemplare bei Körpern und Konstruktion, 1024 bei Arbeitsschritten und Flächen (so weit in Fusion gemessen), dazu eine Gesamtgrenze in Flächen über alle Körper (`pattern/layout.rs`). Die Skizze behält 900, dort nicht nachgemessen.
+- **Viele Löcher als Arbeitsschritt sind langsam:** Jede Kopie rechnet am ganzen Körper, die Zeit wächst mit dem Quadrat. Im Testbau 256 Löcher 13 s, 484 Löcher 50 s, „Optimiert“ 256 Löcher 71 s; Fusion braucht für 1024 Löcher 0,1 s. Das Fenster steht so lange. Abhilfe: Werkzeuge, die sich nicht berühren, zusammen abziehen, oder die Rechnung abbrechbar im Hintergrund.
 - Komponenten kommen mit TP 17.
 
 ## TP 12 Etappe 2 – Anordnung auf Pfad, Ebenen, Achsen und Punkte (Zweig `feature/tp12-muster`)

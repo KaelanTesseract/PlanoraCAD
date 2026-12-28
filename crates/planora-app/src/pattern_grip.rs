@@ -13,7 +13,6 @@ use crate::plane_grip::{
 use crate::state::AppState;
 use egui::{Align2, FontId, Pos2, Rect, Stroke, StrokeKind, Vec2, vec2};
 use planora_feature::ParamUnit;
-use planora_feature::pattern::layout::MAX_INSTANCES;
 use planora_math::DVec3;
 
 /// Weg des Zeigers für ein Exemplar mehr oder weniger.
@@ -51,6 +50,8 @@ pub struct PatternGripSpec {
     pub values: [Option<ValueGrip>; 2],
     pub counts: [Option<CountGrip>; 2],
     pub boxes: Vec<InstanceBox>,
+    /// So viele Exemplare gehen höchstens (`PlacedObjects::max_instances`).
+    pub most: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -222,7 +223,7 @@ fn step(
             let more = ((way.x - way.y) / COUNT_PX).round() as i64;
             // Ein Zug über die Höchstzahl hinaus bleibt an ihr stehen, statt den Griff zu verlieren.
             let other = g.spec.counts[1 - d.row].map_or(1, |c| c.count.max(1));
-            let most = (MAX_INSTANCES as i64 / i64::from(other)).max(1);
+            let most = (g.spec.most as i64 / i64::from(other)).max(1);
             let count = (i64::from(d.count) + more).clamp(1, most) as u32;
             let now = g.spec.counts[d.row]?.count;
             return (count != now).then_some(PatternGripMove::Count(d.row, count));

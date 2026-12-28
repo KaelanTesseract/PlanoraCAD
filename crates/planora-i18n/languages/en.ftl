@@ -6263,6 +6263,7 @@ pattern-field-start = Start Point
 feature-label-mirror = Mirror
 pattern-error-no-axis = No axis is selected.
 pattern-error-too-many = At most { $max } instances are possible.
+pattern-error-too-big = That would be { $count } new bodies with too many faces in total for the memory. Select fewer bodies or a smaller quantity.
 mirror-warning-not-joined = Join not possible, multiple bodies were created.
 proj-l-pattern = A pattern or mirror
 proj-l-modeled-thread = Modeled threads

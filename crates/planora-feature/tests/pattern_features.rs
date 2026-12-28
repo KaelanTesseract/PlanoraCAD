@@ -10,6 +10,7 @@ use planora_feature::pattern::mirror::MirrorStep;
 use planora_feature::pattern::step::*;
 use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, StdAxis};
 use planora_feature::*;
+use planora_i18n::tr;
 use planora_kernel::{Solid, validate};
 use planora_math::{DVec3, Frame, Tolerance};
 use planora_mesh::{TessellationOptions, mass_properties, tessellate};
@@ -155,6 +156,15 @@ pub(crate) fn error(d: &Document, id: FeatureId, key: &str) {
     };
     let want = planora_i18n::t(key);
     assert!(e.to_string().contains(&want), "{e} statt {want}");
+}
+
+#[track_caller]
+fn says(d: &Document, id: FeatureId, want: &str) {
+    let status = &d.feature(id).unwrap().status;
+    let FeatureStatus::Error(e) = status else {
+        panic!("{status:?}")
+    };
+    assert!(e.to_string().contains(want), "{e} statt {want}");
 }
 
 #[test]
@@ -1109,4 +1119,88 @@ fn bars_on_one_rail_join_everything() {
     let p = add(&mut d, pattern(&[steg], 3.0, 35.0, Compute::Adjusted));
     ok(&d, p);
     expect(&d, &[(16720.0, 36)]);
+}
+
+// --- M-C3: Grenze der Exemplare ---
+
+/// `x` mal `y` Exemplare.
+fn grid(objects: PlacedObjects, (x, y): (f64, f64), step: f64) -> PatternStep {
+    let row = |axis, count| Row {
+        axis: Some(AxisRef::Standard(axis)),
+        count,
+        spread: Spread::Spacing,
+        value: step,
+        way: Way::One,
+    };
+    PatternStep {
+        objects,
+        layout: PatternLayout::Rect {
+            first: row(StdAxis::X, x),
+            second: row(StdAxis::Y, y),
+        },
+        suppressed: vec![],
+        names: Default::default(),
+    }
+}
+
+fn cubes(d: &mut Document, count: usize) -> PlacedObjects {
+    let one = |i| {
+        let feature = block(d, -2.0 * i as f64, DVec3::splat(1.0));
+        BodyRef { feature, index: 0 }
+    };
+    PlacedObjects::Bodies((0..count).map(one).collect())
+}
+
+/// In Fusion gemessen: 31 × 31 und 40 × 40 Körper gehen ohne Fehler.
+#[test]
+fn more_than_900_bodies_are_fine() {
+    for n in [31, 40] {
+        let mut d = Document::new();
+        let cube = cubes(&mut d, 1);
+        let step = grid(cube, (f64::from(n), f64::from(n)), 2.0);
+        let p = add(&mut d, FeatureKind::Pattern(Box::new(step)));
+        ok(&d, p);
+        assert_eq!(d.visible_bodies().len(), (n * n) as usize);
+    }
+}
+
+/// 32 × 32 = 1024 Löcher gehen in Fusion. Hier zählen nur vier davon wirklich, die übrigen sind
+/// abgewählt: Alle zu rechnen dauert Minuten.
+#[test]
+fn a_step_may_be_repeated_1024_times() {
+    for mode in MODES {
+        let mut d = Document::new();
+        block(&mut d, 0.0, DVec3::new(128.0, 128.0, 5.0));
+        let h = pin(&mut d, (2.0, 2.0), 1.0, 0.0, 5.0, BodyOp::Cut);
+        let mut step = grid(set(&[h], mode), (32.0, 32.0), 4.0);
+        let used = |at: &[i32; 2]| at.iter().all(|n| [0, 31].contains(n));
+        step.suppressed = step.places().into_iter().filter(|at| !used(at)).collect();
+        let p = add(&mut d, FeatureKind::Pattern(Box::new(step)));
+        ok(&d, p);
+        let holes = 4.0 * std::f64::consts::PI * 5.0;
+        expect(&d, &[(128.0 * 128.0 * 5.0 - holes, 10)]);
+        let more = grid(set(&[h], mode), (33.0, 32.0), 4.0);
+        let p = add(&mut d, FeatureKind::Pattern(Box::new(more)));
+        says(&d, p, &tr!("pattern-error-too-many", max = "1024"));
+    }
+}
+
+/// Viele Körper zugleich und Anordnungen in Anordnungen haben eine Gesamtgrenze.
+#[test]
+fn all_copies_together_have_a_limit() {
+    let mut d = Document::new();
+    let ten = cubes(&mut d, 10);
+    let p = add(
+        &mut d,
+        FeatureKind::Pattern(Box::new(grid(ten, (100.0, 30.0), 2.0))),
+    );
+    says(&d, p, &tr!("pattern-error-too-big", count = "29990"));
+
+    let mut d = Document::new();
+    let one = pin(&mut d, (0.0, 0.0), 1.0, 0.0, 5.0, BodyOp::NewBody);
+    let row = add(&mut d, pattern(&[one], 101.0, 3.0, Compute::Identical));
+    ok(&d, row);
+    let step = grid(set(&[one, row], Compute::Identical), (1.0, 101.0), 3.0);
+    let p = add(&mut d, FeatureKind::Pattern(Box::new(step)));
+    says(&d, p, &tr!("pattern-error-too-many", max = "10000"));
 }

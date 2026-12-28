@@ -20,8 +20,9 @@ use super::exits::{Exit, exits, shortened};
 use super::faces::{FaceSource, face_plays, optimized_plays};
 use super::home::{Home, Level};
 use super::kin::heirs;
+use super::layout::MAX_REPEATS;
 use super::mirror::mirror_matrix;
-use super::step::{PatternStep, PlacedObjects};
+use super::step::{PatternStep, PlacedObjects, too_many};
 use super::threads::{Tap, ThreadSource, ThreadedWall, moved_frame};
 use crate::combine::{
     Candidate, Refused, combine_candidates, no_target, piece_key, piece_owners, tools_for, tools_of,
@@ -296,6 +297,17 @@ pub(super) struct Play {
 }
 
 impl Play {
+    /// An so vielen Lagen geschieht es.
+    fn repeats(&self) -> usize {
+        match &self.action {
+            Action::Combine { tools, .. } => tools.len(),
+            Action::Blend { moves, .. }
+            | Action::Shell { moves, .. }
+            | Action::Paste { moves, .. }
+            | Action::Thread { moves, .. } => moves.len(),
+        }
+    }
+
     /// Dieselbe Handlung an jeder der Lagen `at`.
     pub(super) fn at_each(mut self, at: &[Move]) -> Play {
         let spread = |old: &[Moves]| -> Vec<Moves> {
@@ -633,8 +645,13 @@ fn plays(
         })
         .collect();
     let mut out = Vec::new();
+    let mut repeats = 0;
     for step in order {
         let inner = plays_of(doc, kernel, step, cancel)?;
+        repeats += inner.iter().map(Play::repeats).sum::<usize>() * at.len();
+        if repeats > MAX_REPEATS {
+            return Err(too_many(MAX_REPEATS));
+        }
         out.extend(inner.into_iter().map(|p| p.at_each(&at)));
     }
     Ok(out)

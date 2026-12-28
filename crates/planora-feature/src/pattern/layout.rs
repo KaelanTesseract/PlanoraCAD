@@ -6,8 +6,24 @@
 use crate::error::FeatureError;
 use planora_i18n::tr;
 
-/// So viele Exemplare (mit Original) sind höchstens erlaubt, wie in der Skizze.
-pub const MAX_INSTANCES: usize = 900;
+/// So viele Exemplare (mit Original) sind höchstens erlaubt. Fusion hat keine Grenze (1600 Körper
+/// nachgemessen); 10 000 Würfel rechnet der Kernel in 0,06 s.
+pub const MAX_INSTANCES: usize = 10_000;
+
+/// Höchstzahl bei Arbeitsschritten und Flächen, in Fusion so nachgemessen. Jede Kopie rechnet am
+/// ganzen Körper, die Zeit wächst also mit dem Quadrat der Zahl: 256 Löcher brauchen im Testbau
+/// 13 s, 484 schon 50 s.
+pub const MAX_STEP_INSTANCES: usize = 1024;
+
+/// So oft wiederholt ein Schritt andere höchstens, wenn darin wieder Anordnungen stecken.
+pub(super) const MAX_REPEATS: usize = 10_000;
+
+/// Gesamtgrenze für die Kopien aller Körper eines Schritts, in Flächen; eine Fläche mit Kanten,
+/// Ecken und Netz belegt grob 2 KB.
+pub(super) const MAX_COPIED_FACES: usize = 1_000_000;
+
+/// So viel zählt eine Kopie mindestens: Auch ein Würfel hat Zeile, Netz und Kennung.
+pub(super) const MIN_COPY_FACES: usize = 50;
 
 /// Winkel (Grad), ab dem ein Kreis als voll gilt: Dann fiele das letzte Exemplar auf das erste.
 const FULL_TURN: f64 = 360.0;

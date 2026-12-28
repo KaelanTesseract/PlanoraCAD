@@ -6241,6 +6241,7 @@ pattern-field-start = Startpunkt
 feature-label-mirror = Spiegeln
 pattern-error-no-axis = Es ist keine Achse gewählt.
 pattern-error-too-many = Es sind höchstens { $max } Exemplare möglich.
+pattern-error-too-big = Das wären { $count } neue Körper mit zusammen zu vielen Flächen für den Arbeitsspeicher. Wähle weniger Körper oder eine kleinere Anzahl.
 mirror-warning-not-joined = Verbinden nicht möglich, es wurden mehrere Körper erstellt.
 proj-l-pattern = Eine Anordnung oder Spiegelung
 proj-l-modeled-thread = Ein modelliertes Gewinde
