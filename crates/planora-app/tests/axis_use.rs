@@ -579,3 +579,20 @@ fn revolve_construction_axis_replaces_chosen_axis() {
     );
     assert_eq!(f.active(), RevolveField::Profiles);
 }
+
+/// Der Hinweis der Richtungswahl nennt auch die Konstruktionsachsen und -ebenen (O-A12), die
+/// Ansicht und Baum annehmen.
+#[test]
+fn the_direction_hint_names_construction_geometry() {
+    use planora_i18n::{english, german, tr, with_lang};
+    with_lang(&german(), || {
+        let text = tr!("draft-pick-direction");
+        assert!(text.contains("Konstruktionsachse"), "{text}");
+        assert!(text.contains("Konstruktionsebene"), "{text}");
+    });
+    with_lang(&english(), || {
+        let text = tr!("draft-pick-direction");
+        assert!(text.contains("construction axis"), "{text}");
+        assert!(text.contains("construction plane"), "{text}");
+    });
+}

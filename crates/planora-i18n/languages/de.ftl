@@ -5535,7 +5535,7 @@ draft-angle = Entformschräge
 draft-start = Start
 draft-stop = Stopp
 draft-tolerance = Toleranzzone
-draft-pick-direction = Kante, Fläche, Ebene oder Grundebene in der Ansicht anklicken, oder eine Grundebene bzw. Achse im Ordner „Ursprung“.
+draft-pick-direction = Kante, Fläche, Konstruktionsebene, Konstruktionsachse oder Grundebene in der Ansicht anklicken, oder im Browser eine Konstruktionsebene, eine Konstruktionsachse oder eine Grundebene bzw. Achse im Ordner „Ursprung“.
 tree-draft-hint = Entformschräge-Analyse: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 tree-direction-pick-hint = Ein Klick übernimmt sie als Richtung in das offene Fenster.
 

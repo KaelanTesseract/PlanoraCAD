@@ -5554,7 +5554,7 @@ draft-angle = Draft Angle
 draft-start = Start
 draft-stop = Stop
 draft-tolerance = Tolerance Zone
-draft-pick-direction = Click an edge, face, plane or origin plane in the view, or an origin plane or axis in the "Origin" folder.
+draft-pick-direction = Click an edge, face, construction plane, construction axis or origin plane in the view, or a construction plane, a construction axis or an origin plane or axis in the "Origin" folder in the browser.
 tree-draft-hint = Draft analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
 tree-direction-pick-hint = A click takes it as the direction in the open window.
 
