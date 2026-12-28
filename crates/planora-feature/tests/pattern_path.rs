@@ -252,7 +252,7 @@ fn wrong_input_is_refused() {
         |r| r.start = 1.2,
         |r| r.start = -0.1,
         |r| r.edges.clear(),
-        |r| r.count = 901.0,
+        |r| r.count = 10_001.0,
         |r| r.value = f64::NAN,
         // Bis zum Startpunkt oder davor bleibt kein Abstand übrig.
         |r| r.value = 0.0,

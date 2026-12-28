@@ -142,7 +142,7 @@ fn counts_round_and_one_leaves_only_the_original() {
         assert_eq!(status(&d, id), FeatureStatus::Ok);
         assert_eq!(d.visible_bodies().len(), 1);
     }
-    let too_many = step(&[a], along_x(901.0));
+    let too_many = step(&[a], along_x(10_001.0));
     let id = d.add_feature("X", FeatureKind::Pattern(Box::new(too_many)));
     assert!(id.is_err() || matches!(status(&d, id.unwrap()), FeatureStatus::Error(_)));
 }
