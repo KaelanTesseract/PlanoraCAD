@@ -2,13 +2,14 @@
 //! gewählten Kanten in Ketten mit Längen (für den variablen Radius, Task 14).
 
 use super::error::BlendError;
-use super::topo::{edge_angle, edge_sides, edge_uses, vertex_edges};
+use super::topo::{EdgeSides, edge_angle, edge_sides, edge_uses, vertex_edges};
 use super::{BlendEdge, BlendRequest, MAX_BLEND_EDGES};
 use crate::boolean::Seg;
+use crate::geometry::Curve;
 use crate::ids::Id;
 use crate::topology::{Edge, Face, Solid, Vertex};
 use planora_i18n::tr;
-use planora_math::{DVec3, PI};
+use planora_math::{DVec3, PI, TAU, Tolerance};
 use std::collections::VecDeque;
 
 /// Größter Winkel zwischen den Richtungen zweier Kanten an ihrer gemeinsamen Ecke (0,5°), bei
@@ -107,15 +108,35 @@ fn other_end(solid: &Solid, edge: Id<Edge>, v: Id<Vertex>) -> Id<Vertex> {
     if e.start == v { e.end } else { e.start }
 }
 
-/// Tangentenkette ab `edge`, höchstens `limit` Kanten (danach abgebrochen).
-fn walk_chain(solid: &Solid, edge: Id<Edge>, limit: usize) -> Vec<Id<Edge>> {
+/// Teilt an `v` nur eine Naht die Kante zwischen denselben beiden Flächen in `a` und `b`? Dann
+/// sind beide für die Rundung eine einzige Kante (Fusion kennt die Teilung nicht).
+fn split_by_seams(solid: &Solid, a: Id<Edge>, b: Id<Edge>, v: Id<Vertex>) -> bool {
+    let sorted = |e: Id<Edge>| {
+        let mut f = faces_of(solid, e);
+        f.sort();
+        f
+    };
+    let fa = sorted(a);
+    fa.len() == 2
+        && fa == sorted(b)
+        && vertex_edges(solid, v)
+            .into_iter()
+            .all(|e| e == a || e == b || is_seam(solid, e))
+}
+
+/// Tangentenkette ab `edge`, höchstens `limit` Kanten (danach abgebrochen); mit `seams_only` nur
+/// über Ecken, an denen eine Naht dieselbe Kante teilt ([`split_by_seams`]).
+fn walk_chain(solid: &Solid, edge: Id<Edge>, limit: usize, seams_only: bool) -> Vec<Id<Edge>> {
+    let next_of = |cur: Id<Edge>, v: Id<Vertex>| {
+        smooth_neighbour(solid, cur, v).filter(|&n| !seams_only || split_by_seams(solid, cur, n, v))
+    };
     let Some(e) = solid.edges.get(edge) else {
         return Vec::new();
     };
     let mut forward = vec![edge];
     let (mut cur, mut v) = (edge, e.end);
     while forward.len() < limit {
-        let Some(next) = smooth_neighbour(solid, cur, v) else {
+        let Some(next) = next_of(cur, v) else {
             break;
         };
         if forward.contains(&next) {
@@ -128,7 +149,7 @@ fn walk_chain(solid: &Solid, edge: Id<Edge>, limit: usize) -> Vec<Id<Edge>> {
     let mut back: Vec<Id<Edge>> = Vec::new();
     let (mut cur, mut v) = (edge, e.start);
     while forward.len() + back.len() < limit {
-        let Some(prev) = smooth_neighbour(solid, cur, v) else {
+        let Some(prev) = next_of(cur, v) else {
             break;
         };
         if forward.contains(&prev) || back.contains(&prev) {
@@ -146,7 +167,7 @@ fn walk_chain(solid: &Solid, edge: Id<Edge>, limit: usize) -> Vec<Id<Edge>> {
 /// Tangentenkette ab `edge`: die Kante und alle über glatte Ecken anschließenden, in Laufrichtung
 /// geordnet (bei geschlossenen Ketten beginnend bei `edge`). Leer bei unbekannter Kante.
 pub fn tangent_chain(solid: &Solid, edge: Id<Edge>) -> Vec<Id<Edge>> {
-    walk_chain(solid, edge, usize::MAX)
+    walk_chain(solid, edge, usize::MAX, false)
 }
 
 /// Länge einer Kante für die Kettenanteile eines variablen Radius. Ketten nur aus Geraden und
@@ -211,7 +232,8 @@ fn first_faces(
 /// Gewählte Kanten ohne Doppelte, bei eingeschalteter Tangentenkette mit ihren glatt
 /// anschließenden Kanten (P9: je gewählte Kante ihre Kette in Laufrichtung, schon enthaltene
 /// Kanten entfallen), gruppiert in Ketten. Die gewählte Kante behält ihre Fläche 1; ihre
-/// Kettenmitglieder bekommen die Fläche, die diese glatt fortsetzt. Die Höchstzahl
+/// Kettenmitglieder bekommen die Fläche, die diese glatt fortsetzt. Stücke einer Kante, die nur
+/// eine Naht teilt, kommen auch ohne Tangentenkette mit. Die Höchstzahl
 /// [`MAX_BLEND_EDGES`] gilt nach Ausdehnung und ohne Doppelte.
 pub fn select_edges(solid: &Solid, r: &BlendRequest) -> Result<Vec<ChainedEdge>, BlendError> {
     let too_many =
@@ -224,12 +246,8 @@ pub fn select_edges(solid: &Solid, r: &BlendRequest) -> Result<Vec<ChainedEdge>,
         if picked.iter().any(|p| p.edge == be.edge) {
             continue;
         }
-        let members = if r.tangent_chain {
-            // Eine Kante mehr als erlaubt genügt, um „zu viele“ zu erkennen.
-            walk_chain(solid, be.edge, MAX_BLEND_EDGES + 1)
-        } else {
-            vec![be.edge]
-        };
+        // Eine Kante mehr als erlaubt genügt, um „zu viele“ zu erkennen.
+        let members = walk_chain(solid, be.edge, MAX_BLEND_EDGES + 1, !r.tangent_chain);
         let p = members.iter().position(|&e| e == be.edge).unwrap_or(0);
         let faces = first_faces(solid, &members, p, be.first_face);
         for (e, first_face) in members.into_iter().zip(faces) {
@@ -304,6 +322,193 @@ fn group(solid: &Solid, picked: &[BlendEdge]) -> Result<Vec<ChainedEdge>, BlendE
         chain += 1;
     }
     Ok(out.into_iter().flatten().collect())
+}
+
+/// Kantenzug (K1): Kanten zwischen denselben zwei Flächen, die nur Nähte voneinander trennen. Er
+/// bekommt eine einzige Rundungsfläche.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rail {
+    /// Kanten in Richtung des Zugs; `true`: Die Kante läuft in dieser Richtung.
+    pub parts: Vec<(Id<Edge>, bool)>,
+    /// Anteil der Länge an jeder Ecke des Zugs, von 0 (Anfang) bis 1 (Ende).
+    pub joints: Vec<f64>,
+    /// Schließt sich der Zug?
+    pub closed: bool,
+}
+
+impl Rail {
+    /// Zug aus einer einzigen Kante (in Kantenrichtung).
+    pub fn single(edge: Id<Edge>, closed: bool) -> Rail {
+        Rail {
+            parts: vec![(edge, true)],
+            joints: vec![0.0, 1.0],
+            closed,
+        }
+    }
+
+    /// Letzte (`at_end`) bzw. erste Kante des Zugs.
+    pub fn tip_edge(&self, at_end: bool) -> Id<Edge> {
+        self.parts[if at_end { self.parts.len() - 1 } else { 0 }].0
+    }
+
+    /// Ecke am Ende bzw. Anfang des Zugs.
+    pub fn tip_vertex(&self, solid: &Solid, at_end: bool) -> Option<Id<Vertex>> {
+        let (edge, forward) = self.parts[if at_end { self.parts.len() - 1 } else { 0 }];
+        let e = solid.edges.get(edge)?;
+        Some(if forward == at_end { e.end } else { e.start })
+    }
+
+    /// Die Seiten des Stücks `k`, Fläche `a` zuerst.
+    pub fn sides(&self, solid: &Solid, k: usize, a: Id<Face>) -> Result<EdgeSides, BlendError> {
+        edge_sides(solid, self.parts[k].0, Some(a))
+    }
+
+    /// Der ganze Zug als eine Kante, wenn alle Stücke auf derselben Geraden oder demselben Kreis
+    /// liegen; sonst `None`.
+    pub fn as_edge(&self, solid: &Solid, tol: &Tolerance) -> Option<Edge> {
+        let first = solid.edges.get(self.parts[0].0)?;
+        if self.parts.len() == 1 {
+            return Some(first.clone());
+        }
+        let mut sweep = 0.0;
+        for &(id, _) in &self.parts {
+            let e = solid.edges.get(id)?;
+            let same = match (&first.curve, &e.curve) {
+                (Curve::Line { .. }, Curve::Line { .. }) => true,
+                (
+                    Curve::Circle {
+                        frame: f,
+                        radius: r,
+                    },
+                    Curve::Circle {
+                        frame: g,
+                        radius: s,
+                    },
+                ) => {
+                    f.origin.distance(g.origin) <= tol.linear
+                        && f.z.cross(g.z).length() <= super::analytic::COAXIAL_ANGLE
+                        && (r - s).abs() <= tol.linear
+                }
+                _ => false,
+            };
+            // Bei einer Geraden müssen auch die Enden auf ihr liegen; Kreise prüft `same`.
+            let on = [e.t0, e.t1].iter().all(|&t| {
+                let p = e.curve.point(t);
+                first.curve.point(first.curve.project(p)).distance(p) <= tol.linear
+            });
+            if !(same && on) {
+                return None;
+            }
+            sweep += (e.t1 - e.t0).abs();
+        }
+        if self.closed {
+            sweep = TAU;
+        }
+        // Läuft das erste Stück gegen den Zug, beginnt dieser an seinem Ende.
+        let (from, sign) = {
+            let s = (first.t1 - first.t0).signum();
+            if self.parts[0].1 {
+                (first.t0, s)
+            } else {
+                (first.t1, -s)
+            }
+        };
+        Some(Edge {
+            curve: first.curve.clone(),
+            t0: from,
+            t1: from + sign * sweep,
+            start: self.tip_vertex(solid, false)?,
+            end: self.tip_vertex(solid, true)?,
+        })
+    }
+}
+
+/// Fasst die gewählten Kanten zu Kantenzügen zusammen, je Zug mit seiner Lage in der Kette
+/// (Reihenfolge wie `chained`, nach der ersten Kante des Zugs; einzelne Kanten unverändert).
+///
+/// `join_ends`: Beginnt eine geschlossene Kette mitten in einem Zug, werden ihr Ende und ihr
+/// Anfang verbunden. Der Zug reicht dann über den Kettenanfang; mit einem Radiengesetz längs der
+/// Kette geht das nicht.
+pub fn rails(
+    solid: &Solid,
+    chained: &[ChainedEdge],
+    join_ends: bool,
+) -> Result<Vec<(Rail, ChainedEdge)>, BlendError> {
+    let chains = chained.iter().map(|c| c.chain + 1).max().unwrap_or(0);
+    // (Platz der ersten Kante in `chained`, Zug, Lage).
+    let mut out: Vec<(usize, Rail, ChainedEdge)> = Vec::new();
+    for chain in 0..chains {
+        let mut run: Vec<(usize, ChainedEdge)> = chained
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, c)| c.chain == chain)
+            .collect();
+        run.sort_by(|x, y| x.1.offset.total_cmp(&y.1.offset));
+        let m = run.len();
+        // Verbindet eine Naht das Ende von `x` mit dem Anfang von `y`?
+        let joined = |x: &ChainedEdge, y: &ChainedEdge| {
+            let (ex, ey) = (&solid.edges[x.edge.edge], &solid.edges[y.edge.edge]);
+            let v = if x.reversed { ex.start } else { ex.end };
+            let w = if y.reversed { ey.end } else { ey.start };
+            v == w
+                && x.edge.edge != y.edge.edge
+                && smooth_neighbour(solid, x.edge.edge, v) == Some(y.edge.edge)
+                && split_by_seams(solid, x.edge.edge, y.edge.edge, v)
+        };
+        let mut groups: Vec<Vec<(usize, ChainedEdge)>> = Vec::new();
+        for item in run {
+            match groups.last_mut() {
+                Some(g) if joined(&g[g.len() - 1].1, &item.1) => g.push(item),
+                _ => groups.push(vec![item]),
+            }
+        }
+        let wraps = m > 1 && {
+            let (f, l) = (&groups[0][0].1, &groups[groups.len() - 1]);
+            joined(&l[l.len() - 1].1, f)
+        };
+        let closed = wraps && groups.len() == 1;
+        if wraps && !closed && join_ends {
+            let head = groups.remove(0);
+            if let Some(tail) = groups.last_mut() {
+                tail.extend(head);
+            }
+        }
+        for g in groups {
+            let first = g.iter().map(|(i, _)| *i).min().unwrap_or(0);
+            let (_, c) = g[0];
+            if g.len() == 1 {
+                let e = &solid.edges[c.edge.edge];
+                out.push((first, Rail::single(c.edge.edge, e.start == e.end), c));
+                continue;
+            }
+            let lengths: Vec<f64> = g
+                .iter()
+                .map(|(_, c)| super::march::arc_length(&solid.edges[c.edge.edge]))
+                .collect();
+            let total: f64 = lengths.iter().sum();
+            let mut joints = vec![0.0];
+            let mut acc = 0.0;
+            for l in &lengths[..lengths.len() - 1] {
+                acc += l;
+                joints.push(acc / total);
+            }
+            joints.push(1.0);
+            let rail = Rail {
+                parts: g.iter().map(|(_, c)| (c.edge.edge, !c.reversed)).collect(),
+                joints,
+                closed,
+            };
+            let at = ChainedEdge {
+                length: g.iter().map(|(_, c)| c.length).sum(),
+                reversed: false,
+                ..c
+            };
+            out.push((first, rail, at));
+        }
+    }
+    out.sort_by_key(|(i, _, _)| *i);
+    Ok(out.into_iter().map(|(_, r, c)| (r, c)).collect())
 }
 
 #[cfg(test)]

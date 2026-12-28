@@ -106,7 +106,7 @@ pub fn miter_pair(
     // Die dritte, ungerundete Kante an der Ecke (zwischen den beiden nicht gemeinsamen Flächen).
     let third: Vec<_> = vertex_edges(solid, v)
         .into_iter()
-        .filter(|&e| e != gi.edge && e != gj.edge)
+        .filter(|&e| e != gi.rail.tip_edge(ei) && e != gj.rail.tip_edge(ej))
         .collect();
     let [third] = third.as_slice() else {
         return Err(BlendError::Corner(tr!(
@@ -138,8 +138,9 @@ pub fn miter_pair(
         )));
     }
     let vp = solid.vertices[v].point;
-    let n = (leaving_direction(solid, gi.edge, v) - leaving_direction(solid, gj.edge, v))
-        .normalize_or_zero();
+    let n = (leaving_direction(solid, gi.rail.tip_edge(ei), v)
+        - leaving_direction(solid, gj.rail.tip_edge(ej), v))
+    .normalize_or_zero();
     if !n.is_finite() || n == DVec3::ZERO {
         return Err(at_corner(
             solid,
@@ -288,7 +289,10 @@ pub fn corner_three(
     for &(i, end) in list {
         let g = &geoms[i];
         let plane = Surface::Plane {
-            frame: Frame::from_origin_normal(center, leaving_direction(solid, g.edge, v)),
+            frame: Frame::from_origin_normal(
+                center,
+                leaving_direction(solid, g.rail.tip_edge(end), v),
+            ),
         };
         // Suchfenster bis zum Kugelmittelpunkt (spitze Ecken: Mittelpunkt weit von der Ecke).
         let reach = center.distance(vp);
@@ -374,14 +378,14 @@ fn corner_cell_volume(
     let vp = solid.vertices[v].point;
     let normal = |f: Id<Face>| faces.iter().position(|x| *x == f).map(|k| n[k]);
     let mut cell = 0.0;
-    for &(i, _) in list {
+    for &(i, end) in list {
         let g = &geoms[i];
         let (Some(na), Some(nb)) = (normal(g.sides.a.face), normal(g.sides.b.face)) else {
             continue;
         };
         // cot(θ/2) = tan(φ/2) mit φ = Winkel zwischen den Außennormalen = π − θ.
         let cot_half = na.cross(nb).length() / (1.0 + na.dot(nb));
-        let alpha = (center - vp).dot(leaving_direction(solid, g.edge, v));
+        let alpha = (center - vp).dot(leaving_direction(solid, g.rail.tip_edge(end), v));
         cell += alpha * cot_half;
     }
     let det = n[0].dot(n[1].cross(n[2])).abs();

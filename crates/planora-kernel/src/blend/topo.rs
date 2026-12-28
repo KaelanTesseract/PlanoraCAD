@@ -176,7 +176,12 @@ pub fn inward_directions(
     sides: &EdgeSides,
     t: f64,
 ) -> (DVec3, DVec3) {
-    let e = &solid.edges[edge];
+    inward_at(solid, &solid.edges[edge], sides, t)
+}
+
+/// Wie [`inward_directions`] für eine Kante, die so nicht im Körper stehen muss (ganzer
+/// Kantenzug, `chain::Rail::as_edge`); `sides` gilt für ihre Richtung.
+pub(super) fn inward_at(solid: &Solid, e: &Edge, sides: &EdgeSides, t: f64) -> (DVec3, DVec3) {
     let p = e.curve.point(t);
     let tangent = edge_tangent(e, t);
     let ta = if sides.a.forward { tangent } else { -tangent };

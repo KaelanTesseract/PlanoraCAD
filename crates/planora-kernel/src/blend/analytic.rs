@@ -5,11 +5,12 @@
 //! bzw. einen Kegel, Zylinder oder eine Ebene. Der Querschnitt wird einmal per Newton gerechnet
 //! (Task 2) und dann verschoben bzw. gedreht.
 
+use super::chain::Rail;
 use super::error::BlendError;
 use super::section::{
     ChamferSpec, Section, Side, chamfer_section, check_curvature, fillet_section,
 };
-use super::topo::{EdgeSides, face_name, inward_directions};
+use super::topo::{EdgeSides, face_name, inward_at};
 use crate::boolean::Seg;
 use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
@@ -63,8 +64,11 @@ pub enum VolumeModel {
 /// Geometrie der Verrundung einer Kante.
 #[derive(Clone, Debug)]
 pub struct EdgeGeom {
+    /// Erste Kante des Zugs und ihre beiden Seiten.
     pub edge: Id<Edge>,
     pub sides: EdgeSides,
+    /// Alle Kanten, über die diese eine Rundungsfläche läuft; „Kante“ meint unten den ganzen Zug.
+    pub rail: Rail,
     pub convex: bool,
     /// Rundungs- bzw. Fasenfläche und ihre Außenrichtung.
     pub surface: Surface,
@@ -126,7 +130,11 @@ pub fn classify(
     sides: &EdgeSides,
     tol: &Tolerance,
 ) -> Option<Sweep> {
-    let e = solid.edges.get(edge)?;
+    classify_edge(solid, solid.edges.get(edge)?, sides, tol)
+}
+
+/// [`classify`] für eine Kante, die so nicht im Körper stehen muss.
+fn classify_edge(solid: &Solid, e: &Edge, sides: &EdgeSides, tol: &Tolerance) -> Option<Sweep> {
     let sa = &solid.faces.get(sides.a.face)?.surface;
     let sb = &solid.faces.get(sides.b.face)?.surface;
     let sign = (e.t1 - e.t0).signum();
@@ -259,15 +267,30 @@ pub fn analytic_geom(
     kind: SectionKind,
     tol: &Tolerance,
 ) -> Result<Option<EdgeGeom>, BlendError> {
-    let Some(sweep) = classify(solid, edge, sides, tol) else {
+    let Some(e) = solid.edges.get(edge) else {
         return Ok(None);
     };
-    // `classify` hat Kante und Flächen schon nachgeschlagen; fehlende Ids ergeben dort `None`.
-    let (Some(e), Some(fa), Some(fb)) = (
-        solid.edges.get(edge),
-        solid.faces.get(sides.a.face),
-        solid.faces.get(sides.b.face),
-    ) else {
+    let rail = Rail::single(edge, e.start == e.end);
+    analytic_rail(solid, rail, e, sides, convex, kind, tol)
+}
+
+/// [`analytic_geom`] für einen ganzen Kantenzug; `e` ist er als eine Kante
+/// ([`Rail::as_edge`]), `sides` gilt für ihre Richtung.
+pub(super) fn analytic_rail(
+    solid: &Solid,
+    rail: Rail,
+    e: &Edge,
+    sides: &EdgeSides,
+    convex: bool,
+    kind: SectionKind,
+    tol: &Tolerance,
+) -> Result<Option<EdgeGeom>, BlendError> {
+    let Some(sweep) = classify_edge(solid, e, sides, tol) else {
+        return Ok(None);
+    };
+    // `classify_edge` hat die Flächen schon nachgeschlagen; fehlende Ids ergeben dort `None`.
+    let (Some(fa), Some(fb)) = (solid.faces.get(sides.a.face), solid.faces.get(sides.b.face))
+    else {
         return Ok(None);
     };
     let a = Side {
@@ -287,15 +310,15 @@ pub fn analytic_geom(
             fillet_section(a, b, o, tangent, convex, radius, None)?
         }
         SectionKind::Chamfer(spec) => {
-            let (wa, wb) = inward_directions(solid, edge, sides, e.t0);
+            let (wa, wb) = inward_at(solid, e, sides, e.t0);
             chamfer_section(a, b, o, tangent, convex, wa, wb, spec)?
         }
     };
     check_section(kind, o, &sec, tol)?;
-    let closed = e.start == e.end;
+    let closed = rail.closed;
     let geom = match sweep {
         Sweep::Translate { dir, length } => {
-            translate_geom(edge, *sides, convex, kind, o, dir, length, sec)
+            translate_geom(rail, *sides, convex, kind, o, dir, length, sec)
         }
         Sweep::Rotate {
             center,
@@ -304,7 +327,7 @@ pub fn analytic_geom(
             sweep,
         } => rotate_geom(
             solid,
-            edge,
+            rail,
             *sides,
             convex,
             kind,
@@ -419,7 +442,7 @@ fn geom_is_finite(g: &EdgeGeom) -> bool {
 /// Gerade Kante: Zylinder (Rundung) bzw. Ebene (Fase) längs `dir`.
 #[allow(clippy::too_many_arguments)]
 fn translate_geom(
-    edge: Id<Edge>,
+    rail: Rail,
     sides: EdgeSides,
     convex: bool,
     kind: SectionKind,
@@ -457,7 +480,8 @@ fn translate_geom(
     };
     let (area, _) = polygon_area_centroid(&section_polygon(kind, o, &sec));
     EdgeGeom {
-        edge,
+        edge: rail.tip_edge(false),
+        rail,
         sides,
         convex,
         same_sense: outward_sense(natural, m, o, convex),
@@ -484,7 +508,7 @@ fn translate_geom(
 #[allow(clippy::too_many_arguments, clippy::neg_cmp_op_on_partial_ord)]
 fn rotate_geom(
     solid: &Solid,
-    edge: Id<Edge>,
+    rail: Rail,
     sides: EdgeSides,
     convex: bool,
     kind: SectionKind,
@@ -589,7 +613,8 @@ fn rotate_geom(
     };
     let (area, centroid) = polygon_area_centroid(&section_polygon(kind, o, &sec));
     Ok(EdgeGeom {
-        edge,
+        edge: rail.tip_edge(false),
+        rail,
         sides,
         convex,
         same_sense: outward_sense(natural, m, o, convex),

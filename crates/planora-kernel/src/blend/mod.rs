@@ -8,6 +8,7 @@ pub mod corner;
 pub mod error;
 pub mod march;
 mod overlap;
+mod seam;
 pub(crate) use overlap::coincident_overlap;
 pub mod section;
 pub mod topo;
@@ -18,10 +19,10 @@ use crate::boolean::{Containment, face_geom, pipeline_tol, point_in_face};
 use crate::ids::Id;
 use crate::topology::{Edge, Face, Solid, Vertex};
 use crate::validate::validate_with;
-use analytic::{EdgeGeom, SectionKind, VolumeModel, analytic_geom};
+use analytic::{EdgeGeom, SectionKind, VolumeModel, analytic_rail};
 use build::{EndCut, EndPlan, assemble, cavity, end_cuts, has_cavity};
-use chain::{ChainedEdge, select_edges};
-use march::{SectionLaw, march_geom};
+use chain::{ChainedEdge, Rail, rails, select_edges};
+use march::{SectionLaw, march_rail};
 use planora_i18n::tr;
 use planora_math::nurbs::MAX_COORD;
 use planora_math::{PI, RadiusLaw, Tolerance};
@@ -344,15 +345,17 @@ fn edge_geom(
 ) -> Result<EdgeGeom, BlendError> {
     let sides = edge_sides(solid, be.edge, be.first_face)?;
     let angle = edge_angle(solid, be.edge, &sides)?;
-    analytic_geom(solid, be.edge, &sides, angle.convex, kind, tol)?.ok_or(BlendError::SpineLost)
+    analytic::analytic_geom(solid, be.edge, &sides, angle.convex, kind, tol)?
+        .ok_or(BlendError::SpineLost)
 }
 
-/// Geometrie einer Kante der Anfrage: mit Radiengesetz über die Bahn mit Hautfläche (Task 14);
+/// Geometrie eines Kantenzugs der Anfrage: mit Radiengesetz über die Bahn mit Hautfläche (Task 14);
 /// konstante Rundungen und Fasen analytisch, wenn die Kante einer analytischen Klasse angehört
 /// (unverändert wie in Stufe 1 und 2), sonst – Freiformflächen und -kanten, übrige Flächenpaare –
 /// ebenfalls über die Bahn (Task 15).
 fn chained_geom(
     solid: &Solid,
+    rail: Rail,
     ce: &ChainedEdge,
     kind: &BlendKind,
     law: Option<&RadiusLaw>,
@@ -360,10 +363,28 @@ fn chained_geom(
 ) -> Result<EdgeGeom, BlendError> {
     let sides = edge_sides(solid, ce.edge.edge, ce.edge.first_face)?;
     let angle = edge_angle(solid, ce.edge.edge, &sides)?;
+    for k in 1..rail.parts.len() {
+        let s = rail.sides(solid, k, sides.a.face)?;
+        if edge_angle(solid, rail.parts[k].0, &s)?.convex != angle.convex {
+            return Err(BlendError::Unsupported(tr!(
+                "kernel-blend-edge-convex-concave"
+            )));
+        }
+    }
     let Some(l) = law else {
         let sk = section_kind(kind).ok_or(BlendError::SpineLost)?;
-        if let Some(g) = analytic_geom(solid, ce.edge.edge, &sides, angle.convex, sk, tol)? {
-            return Ok(g);
+        if let Some(e) = rail.as_edge(solid, tol) {
+            // `as_edge` läuft in Richtung des Zugs, `sides` gilt für die erste Kante.
+            let mut s = sides;
+            if !rail.parts[0].1 {
+                s.a.forward = !s.a.forward;
+                s.b.forward = !s.b.forward;
+            }
+            let g = analytic_rail(solid, rail.clone(), &e, &s, angle.convex, sk, tol)?;
+            if let Some(mut g) = g {
+                g.sides = sides;
+                return Ok(g);
+            }
         }
         // Die Bahn ergibt eine Hautfläche (Freiform): Umbau und Verschweißen dann mit der
         // Knotentoleranz, also das Mindestmaß für Freiformkörper (wie beim variablen Radius).
@@ -372,10 +393,11 @@ fn chained_geom(
             SectionKind::Fillet { radius } => SectionLaw::Fillet(radius),
             SectionKind::Chamfer(spec) => SectionLaw::Chamfer(spec),
         };
-        return march_geom(solid, ce, &sides, angle.convex, law, tol);
+        return march_rail(solid, rail, ce, &sides, angle.convex, law, tol);
     };
-    march_geom(
+    march_rail(
         solid,
+        rail,
         ce,
         &sides,
         angle.convex,
@@ -539,10 +561,11 @@ pub fn blend_limited(
     if let Some(l) = &law {
         check_closed_chains(solid, &chained, l, tol)?;
     }
-    let geoms = chained
-        .iter()
-        .map(|ce| {
-            let g = chained_geom(solid, ce, &request.kind, law.as_ref(), tol)?;
+    // Eine Rundungsfläche je Kantenzug: Nähte teilen Kanten nur für uns, nicht für Fusion (K1).
+    let geoms = rails(solid, &chained, law.is_none())?
+        .into_iter()
+        .map(|(rail, ce)| {
+            let g = chained_geom(solid, rail, &ce, &request.kind, law.as_ref(), tol)?;
             march::check_budget()?;
             Ok(g)
         })
