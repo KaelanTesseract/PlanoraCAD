@@ -634,11 +634,13 @@ impl Document {
                 FeatureKind::Pattern(p) => {
                     let mut read = read_through(p.axis_dependencies());
                     read.extend(p.objects.bodies());
+                    read.extend(consumed);
                     read
                 }
                 FeatureKind::Mirror(m) => {
                     let mut read = read_through(m.plane_dependencies());
                     read.extend(m.objects.bodies());
+                    read.extend(consumed);
                     read
                 }
                 kind if kind.combines_bodies() => {

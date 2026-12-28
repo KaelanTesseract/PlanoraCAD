@@ -31,6 +31,7 @@ use planora_feature::body_copy::{BodyCopy, CopyItem};
 use planora_feature::body_scale::{BodyScale, ScaleFactors};
 use planora_feature::clearance::{ClearanceStandard, Fastener, Fit};
 use planora_feature::pattern::construct::ConstructionRef;
+use planora_feature::pattern::features::{Compute, FeatureSet};
 use planora_feature::pattern::layout::{Spread, Way};
 use planora_feature::pattern::mirror::MirrorStep;
 use planora_feature::pattern::step::{
@@ -2702,6 +2703,8 @@ fn kind_to(
         FeatureKind::Pattern(p) => KindDto::Anordnung {
             koerper: p.objects.bodies().iter().map(body_to).collect(),
             konstruktion: construction_to(&p.objects),
+            schritte: placed_steps_to(&p.objects),
+            berechnen: compute_to(&p.objects),
             lage: Box::new(pattern_layout_to(&p.layout)),
             abgewaehlt: p.suppressed.clone(),
             namen: p.names.clone(),
@@ -2709,6 +2712,8 @@ fn kind_to(
         FeatureKind::Mirror(m) => KindDto::Spiegeln {
             koerper: m.objects.bodies().iter().map(body_to).collect(),
             konstruktion: construction_to(&m.objects),
+            schritte: placed_steps_to(&m.objects),
+            berechnen: compute_to(&m.objects),
             ebene: base_to(&m.plane),
             verbinden: m.join,
             namen: m.names.clone(),
@@ -4757,6 +4762,19 @@ fn construction_to(o: &PlacedObjects) -> Option<Box<KonstruktionDto>> {
     }))
 }
 
+fn placed_steps_to(o: &PlacedObjects) -> Vec<u64> {
+    let steps = o.features().map(|s| s.steps.as_slice());
+    steps.unwrap_or_default().iter().map(|s| s.0).collect()
+}
+
+fn compute_to(o: &PlacedObjects) -> Option<String> {
+    let word = match o.features()?.compute {
+        Compute::Identical => "identisch",
+        Compute::Adjusted => "angepasst",
+    };
+    Some(word.into())
+}
+
 fn construction_from(origin: &str, name: &str, d: &KonstruktionDto) -> Result<ConstructionRef> {
     Ok(match d {
         KonstruktionDto::Ebene(b) => ConstructionRef::Plane(base_from(origin, name, b)?),
@@ -4765,13 +4783,14 @@ fn construction_from(origin: &str, name: &str, d: &KonstruktionDto) -> Result<Co
     })
 }
 
-/// Die Originale einer Anordnung oder Spiegelung, entweder Körper oder Konstruktionsgeometrie;
-/// prüft auch die Namen der Kopien.
+/// Die Originale einer Anordnung oder Spiegelung, entweder Körper, Arbeitsschritte (`steps` mit
+/// der Berechnung) oder Konstruktionsgeometrie; prüft auch die Namen der Kopien.
 fn placed_objects_from(
     origin: &str,
     name: &str,
     bodies: &[BodyRefDto],
     construction: Option<&KonstruktionDto>,
+    steps: (&[u64], Option<&str>),
     names: &BTreeMap<u32, String>,
 ) -> Result<PlacedObjects> {
     check_len(
@@ -4781,6 +4800,24 @@ fn placed_objects_from(
     )?;
     if names.values().any(|n| n.trim().is_empty()) {
         return Err(feature_corrupt(origin, name, tr!("feature-name-empty")));
+    }
+    if let Some(compute) = steps.1 {
+        if !bodies.is_empty() || construction.is_some() {
+            return Err(feature_corrupt(origin, name, tr!("proj-pattern-mixed")));
+        }
+        let compute = match compute {
+            "identisch" => Compute::Identical,
+            "angepasst" => Compute::Adjusted,
+            _ => return Err(feature_corrupt(origin, name, tr!("proj-pattern-compute"))),
+        };
+        check_bodies(origin, name, steps.0.len())?;
+        return Ok(PlacedObjects::Features(FeatureSet {
+            steps: steps.0.iter().map(|s| FeatureId(*s)).collect(),
+            compute,
+        }));
+    }
+    if !steps.0.is_empty() {
+        return Err(feature_corrupt(origin, name, tr!("proj-pattern-compute")));
     }
     if let Some(c) = construction {
         if !bodies.is_empty() {
@@ -6064,11 +6101,20 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
         KindDto::Anordnung {
             koerper,
             konstruktion,
+            schritte,
+            berechnen,
             lage,
             abgewaehlt,
             namen,
         } => FeatureKind::Pattern(Box::new(PatternStep {
-            objects: placed_objects_from(origin, name, koerper, konstruktion.as_deref(), namen)?,
+            objects: placed_objects_from(
+                origin,
+                name,
+                koerper,
+                konstruktion.as_deref(),
+                (schritte, berechnen.as_deref()),
+                namen,
+            )?,
             layout: pattern_layout_from(origin, name, lage)?,
             suppressed: {
                 let what = || field_label(name, tr!("feature-label-pattern"));
@@ -6080,11 +6126,20 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
         KindDto::Spiegeln {
             koerper,
             konstruktion,
+            schritte,
+            berechnen,
             ebene,
             verbinden,
             namen,
         } => FeatureKind::Mirror(Box::new(MirrorStep {
-            objects: placed_objects_from(origin, name, koerper, konstruktion.as_deref(), namen)?,
+            objects: placed_objects_from(
+                origin,
+                name,
+                koerper,
+                konstruktion.as_deref(),
+                (schritte, berechnen.as_deref()),
+                namen,
+            )?,
             plane: base_from(origin, name, ebene)?,
             join: *verbinden,
             names: namen.clone(),

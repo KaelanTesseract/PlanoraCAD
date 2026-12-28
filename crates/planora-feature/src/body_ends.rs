@@ -150,9 +150,10 @@ impl Document {
     fn carried_into(&self, f: &Feature, r: BodyRef) -> BodyRef {
         let index = match (bodies_by_place(&f.kind), &f.result) {
             (Some(bodies), _) => bodies.iter().position(|b| *b == r),
-            // Aufgenommene Körper (nicht beteiligt) stecken im ersten Ergebnis.
+            // Aufgenommene Körper (nicht beteiligt) stecken in der Vereinigung.
             (None, Some(res)) if f.kind.combines_bodies() => {
-                res.participants.iter().position(|b| *b == r)
+                let place = res.participants.iter().position(|b| *b == r);
+                place.or(res.joined)
             }
             _ => None,
         };
@@ -344,6 +345,12 @@ impl Document {
                 FeatureKind::CopyBodies(c) => c.bodies().collect(),
                 // Jeder Körper stammt von genau einem Original; ist es nicht bekannt, zählen alle.
                 kind if let Some((objects, place)) = placed_parts(kind) => {
+                    let changed = self.consumed_by(f.id);
+                    let objects = if objects.is_empty() {
+                        &changed
+                    } else {
+                        objects
+                    };
                     let own = bodies.iter().filter(|b| b.feature == f.id);
                     let from: Option<Vec<_>> = own.map(|b| self.placed_from(*b)).collect();
                     let used = from.filter(|_| !all).unwrap_or_else(|| objects.to_vec());

@@ -5688,3 +5688,22 @@ Stand: 2026-12-26. Plan `plans/2026-12-26-tp12-etappe2.md`, Messwerte wie Etappe
 - „In Browser suchen“ klappt bei einer Ebenen-, Achsen- oder Punktkopie den Ordner „Körper“ auf statt „Konstruktion“ (`find_in.rs`, `history_bar/model.rs`).
 - „Umkehren“ von Hand geht verloren, wenn man danach eine weitere Kurve zum Pfad nimmt: Die Reihe beginnt wieder am näheren Ende (`pattern_dialog/path.rs`, `sketch_pattern.rs`).
 - Wird ein geschlossener Skizzenpfad an seinem Anfang gerundet oder gebrochen, löst sich die Anordnung auf, statt mit dem neuen Anfang weiterzulaufen.
+
+## TP 12 Etappe 3 – Arbeitsschritte anordnen und spiegeln (Zweig `feature/tp12-muster`)
+
+Stand 2026-12-27, Plan `plans/2026-12-27-tp12-etappe3.md`, Messwerte in `specs/2026-12-26-tp12-muster-messung.md`.
+
+Bewusst so:
+
+- „Optimiert“ gibt es erst mit den Flächen (Etappe 4). Vorgabe ist „Angepasst“.
+- „Schnittmenge“ wird mit Begründung abgelehnt; Fusion bricht hier mit einem internen Fehler ab.
+- Zapfen und Loch ganz daneben gehen auch mit „Identisch“; Fusion bricht hier mit einem internen Fehler ab.
+- Neue Körper heißen wie der Körper, von dem sie stammen, mit Nummer.
+
+Lücken gegen Fusion:
+
+- Bohrung und Gewinde als Arbeitsschritt (Etappe 5), Komponenten (TP 17).
+- Fußrundung an einem Zapfen, der halb über die Plattenkante steht: Der Rundungskern kann eine Kante nicht, die an der Körperkante endet. Das gilt auch ohne Anordnung.
+- Nicht nachgemessen: eine Grenze an einer Konstruktionsebene, die auf einem mit angeordneten Körper liegt. „Angepasst“ nimmt sie als fest.
+- Nehmen in einer Anordnung zwei getrennte Kopien je einen anderen Körper auf, folgen Bezüge auf den ersten dem zuletzt verbundenen Körper.
+- Verbindet eine Extrusion zwei Körper zugleich, bleiben am Original zwei Nähte in der gemeinsamen Ebene stehen; die Kopie hat keine. Das Original verhielt sich schon vor TP 12 so.

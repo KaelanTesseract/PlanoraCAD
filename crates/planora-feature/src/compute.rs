@@ -76,6 +76,8 @@ pub(crate) struct Computed {
     pub(crate) joined: Option<usize>,
     /// Kennungen der abgetrennten Stücke (siehe `FeatureResult::piece_keys`).
     pub(crate) piece_keys: Vec<planora_drawing::parts::BodyKey>,
+    /// Siehe `FeatureResult::piece_sources`.
+    pub(crate) piece_sources: Vec<Option<BodyRef>>,
     /// Gewindestücke des Schritts „Gewinde“ (siehe `FeatureResult::threads`).
     pub(crate) threads: Vec<crate::thread::ThreadMark>,
 }
@@ -609,9 +611,7 @@ fn compute_unchecked(
                 kind: art.kernel_kind(),
                 tangent_chain: *tangentenkette,
             };
-            let blended = kernel.blend(s, &request).map_err(|e| blend_error(s, &e))?;
-            check_blend_volume(doc, s, &blended)?;
-            let mut result = blended.solid;
+            let mut result = blended(doc, kernel, s, &request)?;
             result.assign_origin(id.0);
             Ok(Computed::bodies(vec![result]))
         }
@@ -886,6 +886,18 @@ fn is_freeform(s: &Solid) -> bool {
     s.faces
         .iter()
         .any(|(_, f)| f.surface.kind() == SurfaceKind::Nurbs)
+}
+
+/// Rundet oder fast `s` und prüft das Ergebnis; neue Flächen haben noch keine Herkunft.
+pub(crate) fn blended(
+    doc: &Document,
+    kernel: &planora_kernel::AnalyticKernel,
+    s: &Solid,
+    request: &BlendRequest,
+) -> Result<Solid, FeatureError> {
+    let blended = kernel.blend(s, request).map_err(|e| blend_error(s, &e))?;
+    check_blend_volume(doc, s, &blended)?;
+    Ok(blended.solid)
 }
 
 /// Hat der Körper Gänge eines modellierten Gewindes?

@@ -4,18 +4,20 @@ use crate::face_edit_step::{Editing, FaceStep, FaceWindow};
 use crate::msg::Msg;
 use crate::operation_ui::combo;
 use crate::pattern_dialog::ObjectType;
-use crate::pattern_dialog::objects::{ObjectPicks, RowClick, placed_text};
+use crate::pattern_dialog::objects::{
+    ObjectPicks, ObjectSort, RowClick, compute_name, placed_text,
+};
 use crate::plane_dialog::{PlaneClick, SlotKind, SlotValue, convert_raw, describe, extra_choice};
 use crate::profile_pick_ui;
 use crate::state::{AppState, PickFilter};
 use crate::tool_picks::base_mark;
 use planora_feature::pattern::construct::ConstructionRef;
+use planora_feature::pattern::features::Compute;
 use planora_feature::pattern::mirror::MirrorStep;
 use planora_feature::pattern::step::CopyNames;
 use planora_feature::planes::PlaneBase;
 use planora_feature::{BodyRef, FeatureId, FeatureKind, Formulas};
 use planora_i18n::tr;
-use std::mem::Discriminant;
 
 /// Das Auswahlfeld, das Klicks der Ansicht bekommt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,7 +34,7 @@ pub struct MirrorForm {
     pub join: bool,
     names: CopyNames,
     /// Art des Vorbilds, zu dem `names` gehören.
-    named: Option<Discriminant<ConstructionRef>>,
+    named: ObjectSort,
     active: MirrorSlot,
     editing: Option<Editing>,
     error: Option<Msg>,
@@ -45,7 +47,7 @@ impl MirrorForm {
             plane: None,
             join: false,
             names: CopyNames::new(),
-            named: None,
+            named: ObjectSort::default(),
             active: MirrorSlot::Objects,
             editing: None,
             error: None,
@@ -66,13 +68,15 @@ impl MirrorForm {
         let FeatureKind::Mirror(m) = &state.document.feature(id)?.kind else {
             return None;
         };
+        let mut objects = ObjectPicks::of(&m.objects);
+        objects.before = Some(id);
         Some(MirrorForm {
             plane: Some(m.plane.clone()),
             join: m.join,
             names: m.names.clone(),
-            named: ObjectPicks::of(&m.objects).sort(),
+            named: objects.sort(),
             editing: Editing::of(state, id),
-            ..MirrorForm::blank(ObjectPicks::of(&m.objects))
+            ..MirrorForm::blank(objects)
         })
     }
 
@@ -90,6 +94,18 @@ impl MirrorForm {
 
     pub fn construction(&self) -> Option<&ConstructionRef> {
         self.objects.construction()
+    }
+
+    pub fn steps(&self) -> &[FeatureId] {
+        self.objects.steps()
+    }
+
+    pub fn compute(&self) -> Compute {
+        self.objects.compute
+    }
+
+    pub fn set_compute(&mut self, compute: Compute) {
+        self.objects.compute = compute;
     }
 
     pub fn set_object_type(&mut self, kind: ObjectType) {
@@ -246,7 +262,8 @@ impl FaceWindow for MirrorForm {
         });
         ui.end_row();
 
-        if self.objects.kind() == ObjectType::Construction {
+        self.objects.compute_row(ui);
+        if self.objects.kind() != ObjectType::Bodies {
             return;
         }
         ui.label(tr!("props-operation"))
@@ -266,7 +283,9 @@ pub fn property_rows(state: &AppState, m: &MirrorStep) -> Vec<(String, String)> 
             describe(state, &SlotValue::Base(m.plane.clone())),
         ),
     ];
-    if m.objects.construction().is_none() {
+    if let Some(set) = m.objects.features() {
+        rows.push((tr!("pattern-field-compute"), compute_name(set.compute)));
+    } else if m.objects.construction().is_none() {
         rows.push((tr!("props-operation"), operation_name(m.join)));
     }
     rows

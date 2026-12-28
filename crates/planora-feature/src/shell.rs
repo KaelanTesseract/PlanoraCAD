@@ -137,28 +137,9 @@ pub(crate) fn compute_shell(
     let (mut extra, mut piece_keys) = (Vec::new(), Vec::new());
     for target in &spec.targets {
         let s = visible_body(doc, visible, target.body)?;
-        let mut removed = Vec::with_capacity(target.faces.len());
-        for r in &target.faces {
-            let face = find_face(&[s], r, &kernel.tolerance)?.face;
-            if !removed.contains(&face) {
-                removed.push(face);
-            }
-        }
-        let request = ShellRequest {
-            removed,
-            tangent_chain: spec.tangent_chain,
-            corner: match spec.kind {
-                ShellKind::Sharp => Corner::Sharp,
-                ShellKind::Rounded => Corner::Round,
-            },
-            wall: spec.wall(),
-        };
-        let pieces = kernel
-            .shell(s, &request, cancel)
-            .map_err(|e| shell_error(doc, target.body, e))?;
-        check_shell_volume(doc, spec, s, &pieces)?;
+        let pieces = hollow(doc, kernel, spec, target, s, cancel)?;
         let owner = doc.body_key(target.body);
-        for (n, mut piece) in ordered(doc, pieces)?.into_iter().enumerate() {
+        for (n, mut piece) in pieces.into_iter().enumerate() {
             piece.assign_origin(id.0);
             if n == 0 {
                 bodies.push(piece);
@@ -175,6 +156,39 @@ pub(crate) fn compute_shell(
         piece_keys,
         ..Computed::default()
     })
+}
+
+/// Höhlt `s` aus wie den Körper von `target`; die Stücke, das größte zuerst. Neue Flächen haben
+/// noch keine Herkunft.
+pub(crate) fn hollow(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    spec: &ShellSpec,
+    target: &ShellTarget,
+    s: &Solid,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Solid>, FeatureError> {
+    let mut removed = Vec::with_capacity(target.faces.len());
+    for r in &target.faces {
+        let face = find_face(&[s], r, &kernel.tolerance)?.face;
+        if !removed.contains(&face) {
+            removed.push(face);
+        }
+    }
+    let request = ShellRequest {
+        removed,
+        tangent_chain: spec.tangent_chain,
+        corner: match spec.kind {
+            ShellKind::Sharp => Corner::Sharp,
+            ShellKind::Rounded => Corner::Round,
+        },
+        wall: spec.wall(),
+    };
+    let pieces = kernel
+        .shell(s, &request, cancel)
+        .map_err(|e| shell_error(doc, target.body, e))?;
+    check_shell_volume(doc, spec, s, &pieces)?;
+    ordered(doc, pieces)
 }
 
 /// Fehler des Kernels; „zu dick“ nennt den Körper, denn eine Schale kann mehrere haben.

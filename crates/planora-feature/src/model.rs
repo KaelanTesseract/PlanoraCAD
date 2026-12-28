@@ -1150,6 +1150,9 @@ pub(crate) struct FeatureResult {
     pub(crate) joined: Option<usize>,
     /// Feste Kennungen der neuen Körper hinter den Plätzen (abgetrennte Stücke).
     pub(crate) piece_keys: Vec<planora_drawing::parts::BodyKey>,
+    /// Anordnung oder Spiegeln von Arbeitsschritten: zu jeder Kennung der Körper, dessen Namen
+    /// und Farbe der neue übernimmt. Sonst leer.
+    pub(crate) piece_sources: Vec<Option<BodyRef>>,
     /// Gewindestücke des Schritts „Gewinde“ ([`crate::cosmetic_threads`]).
     pub(crate) threads: Vec<crate::thread::ThreadMark>,
 }

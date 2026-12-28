@@ -6,7 +6,8 @@ use planora_drawing::parts::BodyKey;
 use planora_kernel::{AnalyticKernel, Solid, copy_role};
 use planora_math::DMat4;
 
-use super::step::{CopyNames, PatternStep, middle_of};
+use super::features::repeat;
+use super::step::{CopyNames, PatternStep, PlacedObjects, middle_of};
 use crate::combine::{PIECE_KEY_BIT, piece_key};
 use crate::compute::{Computed, visible_body};
 use crate::error::FeatureError;
@@ -50,6 +51,10 @@ impl PatternStep {
     ) -> Result<Computed, FeatureError> {
         let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
         let tol = &kernel.tolerance;
+        if let PlacedObjects::Features(set) = &self.objects {
+            let places = self.feature_places(doc, kernel, &solids, set)?;
+            return repeat(doc, kernel, id, set, &places, visible);
+        }
         if let Some(source) = self.objects.construction() {
             return self.compute_construction(source, doc, &solids, tol);
         }
@@ -131,9 +136,14 @@ impl Document {
     /// Das Original der Kopie `r` eines Schritts „Anordnung“ oder „Spiegeln“.
     pub(crate) fn placed_copy_source(&self, r: BodyRef) -> Option<BodyRef> {
         let f = self.feature(r.feature)?;
+        let res = f.result.as_ref()?;
+        if !res.piece_sources.is_empty() {
+            let n = r.index.checked_sub(res.participants.len())?;
+            return *res.piece_sources.get(n)?;
+        }
         match &f.kind {
             FeatureKind::Pattern(p) => {
-                let per_body = f.result.as_ref()?.bodies.len() / p.objects.bodies().len().max(1);
+                let per_body = res.bodies.len() / p.objects.bodies().len().max(1);
                 p.objects
                     .bodies()
                     .get(r.index.checked_div(per_body)?)
@@ -141,7 +151,7 @@ impl Document {
             }
             FeatureKind::Mirror(m) => {
                 let key = self.body_key(r);
-                let pieces = f.result.as_ref()?.piece_keys.len();
+                let pieces = res.piece_keys.len();
                 m.objects.bodies().iter().copied().find(|o| {
                     let owner = self.body_key(*o);
                     (1..=pieces).any(|n| piece_key(f.id, owner, n, &[]) == key)

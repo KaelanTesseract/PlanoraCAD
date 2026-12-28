@@ -424,7 +424,7 @@ pub(crate) fn distance(probe: Option<DVec3>, hint: DVec3) -> f64 {
 /// Für jede Kante die Flächen, deren Schleifen sie benutzen, in der Reihenfolge
 /// (Fläche aufsteigend, äußere vor inneren Schleifen, Halbkanten-Reihenfolge). Benutzt eine
 /// Fläche die Kante zweimal (Naht), steht sie zweimal in der Liste.
-fn edge_uses(solid: &Solid) -> EdgeUses {
+pub(crate) fn edge_uses(solid: &Solid) -> EdgeUses {
     let mut uses: EdgeUses = BTreeMap::new();
     for (fid, face) in solid.faces.iter() {
         for lp in std::iter::once(&face.outer).chain(face.inner.iter()) {

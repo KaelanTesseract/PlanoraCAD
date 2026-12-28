@@ -3,6 +3,7 @@
 
 use planora_feature::formulas::{FieldKey, Formulas};
 use planora_feature::pattern::construct::ConstructionRef;
+use planora_feature::pattern::features::{Compute, FeatureSet};
 use planora_feature::pattern::layout::{Spread, Way};
 use planora_feature::pattern::mirror::MirrorStep;
 use planora_feature::pattern::step::*;
@@ -390,4 +391,84 @@ fn only_a_path_in_a_sketch_needs_the_format() {
         all.map(|(_, d)| d.kind.clone()).collect()
     };
     assert_eq!(kinds(&back), kinds(&snap));
+}
+
+/// Würfel, an x angeordnet und an YZ gespiegelt, als Arbeitsschritte.
+fn with_features(compute: Compute) -> Document {
+    let mut d = Document::new();
+    let size = DVec3::splat(10.0);
+    let origin = DVec3::new(5.0, 0.0, 0.0);
+    let cube = d
+        .add_feature("Würfel", FeatureKind::Box { size, origin })
+        .unwrap();
+    let objects = |steps: &[FeatureId]| {
+        PlacedObjects::Features(FeatureSet {
+            steps: steps.to_vec(),
+            compute,
+        })
+    };
+    let layout = PatternLayout::Rect {
+        first: row(Some(StdAxis::X), 3.0, Spread::Spacing, Way::One),
+        second: row(None, 1.0, Spread::Spacing, Way::One),
+    };
+    let kind = FeatureKind::Pattern(Box::new(PatternStep {
+        objects: objects(&[cube]),
+        layout,
+        suppressed: vec![[1, 0]],
+        names: Default::default(),
+    }));
+    let pattern = d.add_feature("Anordnung", kind).unwrap();
+    let kind = FeatureKind::Mirror(Box::new(MirrorStep {
+        objects: objects(&[pattern, cube]),
+        plane: PlaneBase::Standard(StandardPlane::YZ),
+        join: false,
+        names: Default::default(),
+    }));
+    d.add_feature("Spiegeln", kind).unwrap();
+    d
+}
+
+#[test]
+fn round_trip_keeps_features_and_their_compute_option() {
+    for compute in [Compute::Identical, Compute::Adjusted] {
+        let d = with_features(compute);
+        assert_eq!(d.visible_bodies().len(), 4);
+        let text = encode_version(&d.snapshot()).unwrap();
+        assert_eq!(value(&text)["format"], 52);
+        let loaded = Document::from_snapshot(decode_version(&text, "x").unwrap(), 0.01).unwrap();
+        for (a, b) in d.features().iter().zip(loaded.features()) {
+            assert_eq!((&a.kind, &a.status), (&b.kind, &b.status));
+            assert_eq!(b.status, FeatureStatus::Ok);
+        }
+        assert_eq!(encode_version(&loaded.snapshot()).unwrap(), text);
+    }
+}
+
+#[test]
+fn bad_feature_lists_are_refused() {
+    let good = value(&encode_version(&with_features(Compute::Adjusted).snapshot()).unwrap());
+    let edits: [fn(&mut serde_json::Value); 4] = [
+        |a| a["berechnen"] = "optimal".into(),
+        |a| a["berechnen"] = serde_json::Value::Null,
+        |a| a["koerper"] = serde_json::json!([{"feature": 1, "index": 0}]),
+        |a| a["schritte"] = serde_json::json!([]),
+    ];
+    for (n, edit) in edits.iter().enumerate() {
+        let mut v = good.clone();
+        edit(&mut v["features"][1]["art"]);
+        let got = decode_version(&v.to_string(), "x");
+        assert!(matches!(got, Err(ProjectError::Corrupt { .. })), "Fall {n}");
+    }
+    // Ein Schritt, den es nicht gibt, der Schritt selbst oder ein späterer: nur ein Fehler am
+    // Schritt, kein Absturz.
+    for wrong in [99, 2, 3] {
+        let mut v = good.clone();
+        v["features"][1]["art"]["schritte"] = serde_json::json!([wrong]);
+        if let Ok(s) = decode_version(&v.to_string(), "x")
+            && let Ok(d) = Document::from_snapshot(s, 0.01)
+        {
+            let status = &d.features()[1].status;
+            assert_ne!(*status, FeatureStatus::Ok, "{wrong}");
+        }
+    }
 }
