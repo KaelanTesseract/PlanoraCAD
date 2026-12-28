@@ -134,21 +134,39 @@ if (-not $bereit) { Stop-Skript "Keine Verbindung nach 60 s (Prozess $($app.Id))
 
 # Die App beachtet -WindowStyle Minimized nicht, darum hier minimieren (7 = SW_SHOWMINNOACTIVE:
 # ohne das Fenster zu wechseln, in dem gerade gearbeitet wird). Bilder gehen auch minimiert.
+# Nicht MainWindowHandle: winit legt auch ein unsichtbares Hilfsfenster ohne Titel an, das Windows
+# als sichtbar fuehrt. Das echte Fenster erscheint erst nach dem ersten Bild und hat einen Titel.
 Add-Type -Namespace FernTest -Name Fenster -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int befehl);
 [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
-'@
-$frist = (Get-Date).AddSeconds(10)
-$minimiert = $false
-while (-not $minimiert -and (Get-Date) -lt $frist) {
-    $app.Refresh()
-    if ($app.HasExited) { Stop-Skript "Die App hat sich beendet (Code $($app.ExitCode)). Testordner: $Ordner" }
-    $fenster = $app.MainWindowHandle
-    if ($fenster -ne [IntPtr]::Zero) { [void][FernTest.Fenster]::ShowWindowAsync($fenster, 7) }
-    Start-Sleep -Milliseconds 300
-    if ($fenster -ne [IntPtr]::Zero) { $minimiert = [FernTest.Fenster]::IsIconic($fenster) }
+[DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextLength(IntPtr h);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr eltern, IntPtr nach, string klasse, string titel);
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint prozess);
+public static IntPtr Suche(int prozess) {
+    IntPtr h = IntPtr.Zero;
+    while ((h = FindWindowEx(IntPtr.Zero, h, null, null)) != IntPtr.Zero) {
+        uint p;
+        GetWindowThreadProcessId(h, out p);
+        if (p == (uint)prozess && IsWindowVisible(h) && GetWindowTextLength(h) > 0) return h;
+    }
+    return IntPtr.Zero;
 }
-if (-not $minimiert) { "Hinweis: Das Fenster liess sich nicht minimieren." }
+'@
+$frist = (Get-Date).AddSeconds(20)
+$ruhig = 0   # so viele Pruefungen hintereinander war das Fenster schon minimiert
+while ($ruhig -lt 5 -and (Get-Date) -lt $frist) {
+    if ($app.HasExited) { Stop-Skript "Die App hat sich beendet (Code $($app.ExitCode)). Testordner: $Ordner" }
+    $fenster = [FernTest.Fenster]::Suche($app.Id)
+    if ($fenster -ne [IntPtr]::Zero -and [FernTest.Fenster]::IsIconic($fenster)) {
+        $ruhig++
+    } else {
+        $ruhig = 0
+        if ($fenster -ne [IntPtr]::Zero) { [void][FernTest.Fenster]::ShowWindowAsync($fenster, 7) }
+    }
+    Start-Sleep -Milliseconds 300
+}
+if ($ruhig -lt 5) { "Hinweis: Das Fenster liess sich nicht minimieren." }
 "Adresse: 127.0.0.1:$Port"
 "Ordner:  $Ordner"
 "Prozess: $($app.Id)"
