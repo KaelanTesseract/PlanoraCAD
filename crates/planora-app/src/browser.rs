@@ -10,7 +10,8 @@ use crate::find_in::FindRow;
 use crate::icons::{FeatureIcon, Icon, IconSource, paint_feature_icon, paint_source};
 use crate::plane_dialog::PlaneClick;
 use crate::selection::SelectMode;
-use crate::state::{AppState, SketchRequest};
+use crate::sketch_state::ProjectFilter;
+use crate::state::{AppState, AxisPick, IncludePick, PickFilter, ProjectTarget, SketchRequest};
 use crate::theme;
 use egui::{Color32, Sense, vec2};
 use planora_drawing::BodyKey;
@@ -3377,6 +3378,56 @@ fn is_axis_feature(state: &AppState, id: FeatureId) -> bool {
     state.construct_kind(id) == Some(ConstructKind::Axis)
 }
 
+/// Die Konstruktionsachse oder der Konstruktionspunkt `id` als Wahl für das Werkzeug der offenen
+/// Skizze, wenn es gerade danach fragt: „3D-Geometrie einbeziehen“, „Projizieren“ (nur Achsen,
+/// Filter „Objekte“) oder das aktive Feld eines Dialogs („Auf Fläche projizieren“, Achse des
+/// Drehprofils). Dieselben Regeln wie in der Ansicht.
+fn sketch_tool_pick(state: &AppState, id: FeatureId) -> Option<IncludePick> {
+    use crate::sketch_kinds::ToolKind;
+    let se = state.sketch_session.as_ref()?;
+    if se.tool != crate::sketch_state::Tool::ProjectEdge || se.relink.is_some() {
+        return None;
+    }
+    let kind = se.kinds.project;
+    let filter = if kind.picks_like_include() {
+        crate::spun_profile_dialog::pick_filter(state)
+    } else if kind == ToolKind::Project && se.project.filter == ProjectFilter::Entities {
+        PickFilter::PROJECT
+    } else {
+        return None;
+    };
+    match state.construct_kind(id)? {
+        ConstructKind::Axis if filter.axes => Some(IncludePick::ConstructionAxis(id)),
+        ConstructKind::Point if filter.points => Some(IncludePick::ConstructionPoint(id)),
+        _ => None,
+    }
+}
+
+/// Gibt die Wahl aus [`sketch_tool_pick`] an das Werkzeug; Fehler stehen in der Meldung der
+/// Skizze bzw. im Dialog.
+fn take_sketch_tool_pick(state: &mut AppState, pick: IncludePick) {
+    use crate::sketch_kinds::ToolKind;
+    let Some((kind, link)) = state
+        .sketch_session
+        .as_ref()
+        .map(|se| (se.kinds.project, se.project.link))
+    else {
+        return;
+    };
+    match (kind, pick) {
+        (ToolKind::Project, IncludePick::ConstructionAxis(id)) => {
+            let _ =
+                state.project_into_sketch(ProjectTarget::Axis(AxisPick::Construction(id)), link);
+        }
+        (ToolKind::Include3d, pick) => {
+            let _ = state.include_into_sketch(pick);
+        }
+        (_, pick) => {
+            crate::surface_project_dialog::deliver(state, pick);
+        }
+    }
+}
+
 /// Ist `id` eine Konstruktionsebene?
 fn is_plane_feature(state: &AppState, id: FeatureId) -> bool {
     state.construct_kind(id) == Some(ConstructKind::Plane)
@@ -4446,12 +4497,11 @@ fn run(state: &mut AppState, action: Action) {
         // Ohne Richtungswahl (Fenster gerade geschlossen) ohne Wirkung.
         Action::PickAxis(_) => {}
         // Konstruktionsachse des Baums: Sie wird die Richtung bzw. füllt das aktive Achsfeld des
-        // offenen Fensters (Ebene unter Winkel, Drehen, Drehprofil).
+        // offenen Fensters (Ebene unter Winkel, Drehen).
         Action::Select(id)
             if is_axis_feature(state, id)
                 && (crate::pull_pick::picking_direction(state)
-                    || state.plane_pick.as_ref().is_some_and(|p| p.filter.axes)
-                    || crate::spun_profile_dialog::wants_own_axis(state)) =>
+                    || state.plane_pick.as_ref().is_some_and(|p| p.filter.axes)) =>
         {
             if crate::pull_pick::picking_direction(state) {
                 // Wie der Klick in der Ansicht: Eine Achse ohne Gerade wird mit Meldung abgelehnt.
@@ -4464,11 +4514,6 @@ fn run(state: &mut AppState, action: Action) {
                 }
             } else if let Some(p) = state.plane_pick.as_mut() {
                 p.clicked = Some(PlaneClick::View(Pick::Axis(id)));
-            } else {
-                crate::surface_project_dialog::deliver(
-                    state,
-                    crate::state::IncludePick::ConstructionAxis(id),
-                );
             }
         }
         // Konstruktionspunkt des Baums: füllt das aktive Punktfeld des offenen Fensters (TP 7 E2),
@@ -4479,6 +4524,12 @@ fn run(state: &mut AppState, action: Action) {
         {
             if let Some(p) = state.plane_pick.as_mut() {
                 p.clicked = Some(PlaneClick::View(Pick::Point(id)));
+            }
+        }
+        // Achse oder Punkt für das Werkzeug der offenen Skizze, wie der Klick in der Ansicht.
+        Action::Select(id) if sketch_tool_pick(state, id).is_some() => {
+            if let Some(pick) = sketch_tool_pick(state, id) {
+                take_sketch_tool_pick(state, pick);
             }
         }
         Action::Select(id)
