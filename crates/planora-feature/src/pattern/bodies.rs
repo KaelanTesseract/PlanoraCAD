@@ -6,6 +6,7 @@ use planora_drawing::parts::BodyKey;
 use planora_kernel::{AnalyticKernel, Solid, copy_role};
 use planora_math::DMat4;
 
+use super::faces::repeat_faces;
 use super::features::repeat;
 use super::step::{CopyNames, PatternStep, PlacedObjects, middle_of};
 use crate::combine::{PIECE_KEY_BIT, piece_key};
@@ -54,6 +55,10 @@ impl PatternStep {
         if let PlacedObjects::Features(set) = &self.objects {
             let places = self.feature_places(doc, kernel, &solids, set)?;
             return repeat(doc, kernel, id, set, &places, visible);
+        }
+        if let PlacedObjects::Faces(picks) = &self.objects {
+            let places = self.face_places(doc, kernel, &solids, picks)?;
+            return repeat_faces(doc, kernel, id, picks, &places, visible);
         }
         if let Some(source) = self.objects.construction() {
             return self.compute_construction(source, doc, &solids, tol);

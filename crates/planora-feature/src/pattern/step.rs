@@ -12,6 +12,7 @@ use super::layout::{MAX_INSTANCES, Spread, Way, circle_steps, line_steps};
 use crate::axes::AxisEdgeRef;
 use crate::compute::in_range;
 use crate::error::FeatureError;
+use crate::face_edit::{FacePick, check_picks, pick_bodies, pick_dependencies};
 use crate::model::{BodyRef, Document, FeatureId};
 use crate::placement::LineRef;
 use crate::plane_rect::exact_box;
@@ -30,27 +31,52 @@ pub enum PlacedObjects {
     Construction(ConstructionRef),
     /// Arbeitsschritte (TP 12 E3).
     Features(FeatureSet),
+    /// Flächen, je Körper zusammengefasst (TP 12 E4).
+    Faces(Vec<FacePick>),
 }
 
 impl PlacedObjects {
     pub fn bodies(&self) -> &[BodyRef] {
         match self {
             PlacedObjects::Bodies(b) => b,
-            PlacedObjects::Construction(_) | PlacedObjects::Features(_) => &[],
+            _ => &[],
         }
     }
 
-    pub(crate) fn bodies_mut(&mut self) -> &mut [BodyRef] {
+    /// Körper, auf die sich die Auswahl bezieht: die Körper selbst oder die der Flächen.
+    pub(crate) fn body_refs(&self) -> Vec<BodyRef> {
         match self {
-            PlacedObjects::Bodies(b) => b,
-            PlacedObjects::Construction(_) | PlacedObjects::Features(_) => &mut [],
+            PlacedObjects::Faces(picks) => pick_bodies(picks),
+            _ => self.bodies().to_vec(),
+        }
+    }
+
+    pub(crate) fn body_refs_mut(&mut self) -> Vec<&mut BodyRef> {
+        match self {
+            PlacedObjects::Bodies(b) => b.iter_mut().collect(),
+            PlacedObjects::Faces(picks) => picks.iter_mut().map(|p| &mut p.body).collect(),
+            PlacedObjects::Construction(_) | PlacedObjects::Features(_) => Vec::new(),
+        }
+    }
+
+    pub fn faces(&self) -> &[FacePick] {
+        match self {
+            PlacedObjects::Faces(picks) => picks,
+            _ => &[],
+        }
+    }
+
+    /// Schritte, die nur gelesen werden: Quelle von Konstruktion, Arbeitsschritten und Flächen.
+    pub(super) fn sources(&self, out: &mut Vec<FeatureId>) {
+        if !matches!(self, PlacedObjects::Bodies(_)) {
+            self.dependencies(out);
         }
     }
 
     pub fn construction(&self) -> Option<&ConstructionRef> {
         match self {
-            PlacedObjects::Bodies(_) | PlacedObjects::Features(_) => None,
             PlacedObjects::Construction(c) => Some(c),
+            _ => None,
         }
     }
 
@@ -67,6 +93,7 @@ impl PlacedObjects {
             PlacedObjects::Bodies(b) => check_objects(b),
             PlacedObjects::Construction(c) => c.check(),
             PlacedObjects::Features(set) => set.check(),
+            PlacedObjects::Faces(picks) => check_picks(picks),
         }
     }
 
@@ -75,6 +102,7 @@ impl PlacedObjects {
             PlacedObjects::Bodies(b) => out.extend(b.iter().map(|b| b.feature)),
             PlacedObjects::Construction(c) => c.dependencies(out),
             PlacedObjects::Features(set) => out.extend(&set.steps),
+            PlacedObjects::Faces(picks) => out.extend(pick_dependencies(picks)),
         }
     }
 }
@@ -426,12 +454,7 @@ impl PatternStep {
     /// Schritte, an denen die Achsen und eine kopierte Konstruktionsgeometrie hängen.
     pub(crate) fn axis_dependencies(&self) -> Vec<FeatureId> {
         let mut out = Vec::new();
-        if let Some(c) = self.objects.construction() {
-            c.dependencies(&mut out);
-        }
-        if let Some(set) = self.objects.features() {
-            out.extend(&set.steps);
-        }
+        self.objects.sources(&mut out);
         self.layout.dependencies(&mut out);
         out
     }

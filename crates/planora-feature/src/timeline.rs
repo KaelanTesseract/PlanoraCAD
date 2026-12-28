@@ -633,13 +633,13 @@ impl Document {
                 FeatureKind::CopyBodies(c) => c.bodies().collect(),
                 FeatureKind::Pattern(p) => {
                     let mut read = read_through(p.axis_dependencies());
-                    read.extend(p.objects.bodies());
+                    read.extend(p.objects.body_refs());
                     read.extend(consumed);
                     read
                 }
                 FeatureKind::Mirror(m) => {
                     let mut read = read_through(m.plane_dependencies());
-                    read.extend(m.objects.bodies());
+                    read.extend(m.objects.body_refs());
                     read.extend(consumed);
                     read
                 }
@@ -741,8 +741,8 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
         FeatureKind::MoveBodies(m) => m.bodies.iter_mut().collect(),
         FeatureKind::ScaleBodies(s) => s.bodies.iter_mut().collect(),
         FeatureKind::CopyBodies(c) => c.items.iter_mut().map(|i| &mut i.body).collect(),
-        FeatureKind::Pattern(p) => p.objects.bodies_mut().iter_mut().collect(),
-        FeatureKind::Mirror(m) => m.objects.bodies_mut().iter_mut().collect(),
+        FeatureKind::Pattern(p) => p.objects.body_refs_mut(),
+        FeatureKind::Mirror(m) => m.objects.body_refs_mut(),
         FeatureKind::SplitBody(s) => s
             .bodies
             .iter_mut()
@@ -828,8 +828,8 @@ pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
         FeatureKind::MoveBodies(m) => m.bodies.clone(),
         FeatureKind::ScaleBodies(s) => s.bodies.clone(),
         FeatureKind::CopyBodies(c) => c.bodies().collect(),
-        FeatureKind::Pattern(p) => p.objects.bodies().to_vec(),
-        FeatureKind::Mirror(m) => m.objects.bodies().to_vec(),
+        FeatureKind::Pattern(p) => p.objects.body_refs(),
+        FeatureKind::Mirror(m) => m.objects.body_refs(),
         FeatureKind::Extrude {
             options: Some(o), ..
         } if o.op != crate::extrude_options::BodyOp::NewBody => match &o.participants {

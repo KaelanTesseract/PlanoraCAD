@@ -213,6 +213,16 @@ impl Details {
         Details { list, smooth }
     }
 
+    /// Fasen gelten als gewöhnliche Flächen: Sie laufen weiter, statt ihren Nachbarn zu folgen.
+    pub(super) fn without_chamfers(mut self) -> Details {
+        for d in &mut self.list {
+            if matches!(d, Some(Detail::Chamfer { .. })) {
+                *d = None;
+            }
+        }
+        self
+    }
+
     pub(crate) fn get(&self, face: Id<Face>) -> Option<&Detail> {
         self.list[face.index()].as_ref()
     }

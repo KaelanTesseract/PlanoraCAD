@@ -8,7 +8,8 @@
 
 use crate::boolean::uv::{Containment, FaceAccel, face_geom, point_in_face_at_with};
 use crate::geometry::{Curve, Surface};
-use crate::topology::Solid;
+use crate::ids::Id;
+use crate::topology::{Face, Solid};
 use planora_math::{DVec3, Frame, PI, TAU, Tolerance};
 
 /// Zahl der Kurvenpunkte einer Freiformkante (Enden eingeschlossen).
@@ -186,4 +187,9 @@ fn directions() -> impl Iterator<Item = DVec3> {
     [DVec3::X, DVec3::Y, DVec3::Z]
         .into_iter()
         .flat_map(|e| [e, -e])
+}
+
+/// Hülle einer einzelnen Fläche; bei gekrümmten kann sie etwas größer sein.
+pub fn face_bounds(solid: &Solid, face: Id<Face>, tol: &Tolerance) -> (DVec3, DVec3) {
+    crate::boolean::face_box(&crate::boolean::face_geom(solid, face), tol)
 }

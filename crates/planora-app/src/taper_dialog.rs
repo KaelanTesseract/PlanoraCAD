@@ -502,6 +502,7 @@ impl FaceWindow for TaperForm {
         let formulas = [(FieldKey::Winkel, first), (FieldKey::Winkel2, second)];
         let formulas = formulas.into_iter().filter_map(|(k, f)| Some((k, f?)));
         Ok(FaceStep {
+            repicked: Vec::new(),
             kind: FeatureKind::Taper(TaperSpec {
                 picks: self.faces.picks(),
                 tangent_chain: self.tangent_chain,

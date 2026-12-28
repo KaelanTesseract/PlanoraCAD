@@ -32,8 +32,8 @@ use planora_feature::pattern::step::{
 };
 use planora_feature::planes::AxisRef;
 use planora_feature::{
-    AxisEdgeRef, BodyRef, FeatureId, FeatureKind, FieldKey, Formulas, LineRef, ParamScope,
-    ParamUnit,
+    AxisEdgeRef, BodyRef, FacePick, FeatureId, FeatureKind, FieldKey, Formulas, LineRef,
+    ParamScope, ParamUnit,
 };
 use planora_i18n::tr;
 use planora_sketch::path::PathRun;
@@ -250,6 +250,10 @@ impl PatternForm {
 
     pub fn steps(&self) -> &[FeatureId] {
         self.objects.steps()
+    }
+
+    pub fn faces(&self) -> Vec<FacePick> {
+        self.objects.faces()
     }
 
     pub fn compute(&self) -> Compute {
@@ -841,6 +845,7 @@ impl FaceWindow for PatternForm {
             suppressed.retain(|id| numbers.contains(id));
         }
         Ok(FaceStep {
+            repicked: Vec::new(),
             kind: FeatureKind::Pattern(Box::new(PatternStep {
                 objects,
                 layout,

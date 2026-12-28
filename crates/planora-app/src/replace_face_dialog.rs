@@ -165,6 +165,7 @@ impl FaceWindow for ReplaceFaceForm {
         });
         let formulas = Formulas::new();
         Ok(FaceStep {
+            repicked: Vec::new(),
             kind,
             formulas,
             existing: None,

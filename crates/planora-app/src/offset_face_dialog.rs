@@ -208,6 +208,7 @@ impl FaceWindow for OffsetFaceForm {
                 .with_value(state, distance, formula)
                 .ok_or_else(|| crate::msg!("press-pull-no-existing"))?;
             return Ok(FaceStep {
+                repicked: Vec::new(),
                 kind,
                 formulas,
                 existing: Some((s.feature, self.faces.picks())),
@@ -226,6 +227,7 @@ impl FaceWindow for OffsetFaceForm {
         let picks = self.faces.picks();
         let kind = FeatureKind::OffsetFaces(OffsetFacesSpec { picks, distance });
         Ok(FaceStep {
+            repicked: Vec::new(),
             kind,
             formulas,
             existing: None,

@@ -1,0 +1,251 @@
+//! Flächen anordnen und spiegeln, und „Optimiert“ für Arbeitsschritte (TP 12 E4): Flächen des
+//! fertigen Körpers werden kopiert und eingesetzt ([`planora_kernel::face_ops::paste`]).
+
+use std::sync::Arc;
+
+use planora_drawing::parts::BodyKey;
+use planora_i18n::tr;
+use planora_kernel::face_ops::{PasteTool, face_groups, paste_tool};
+use planora_kernel::{AnalyticKernel, Face, FaceTag, Id, Solid, copy_role};
+use planora_math::{DMat4, DVec3, Tolerance};
+
+use super::bodies::place_number;
+use super::features::{
+    Action, Bench, Compute, Move, Moves, Play, Stock, invalid, path_of, play, unsupported_reason,
+};
+use super::step::PatternStep;
+use crate::compute::{Computed, visible_body};
+use crate::error::FeatureError;
+use crate::extrude_options::BodyOp;
+use crate::face_edit::{FacePick, kernel_error};
+use crate::model::{BodyRef, Document, FeatureId};
+use crate::refs::find_face;
+
+/// Flächen eines Körpers, so wie er vor der Anordnung aussieht.
+pub(super) struct FaceSource {
+    solid: Solid,
+    key: BodyKey,
+    body: BodyRef,
+    faces: Vec<Id<Face>>,
+}
+
+impl FaceSource {
+    /// Ein Schritt, der die Flächen an alle Lagen `at` kopiert. Verändert wird nur ihr Körper.
+    fn play(self, step: FeatureId, at: &[Move]) -> Play {
+        Play {
+            step,
+            changed: vec![self.key],
+            action: Action::Paste {
+                source: Arc::new(self),
+                moves: at.iter().map(|m| vec![m.clone()]).collect(),
+            },
+        }
+    }
+}
+
+fn moves_of(id: FeatureId, steps: Arc<[FeatureId]>, places: &[(usize, DMat4)]) -> Moves {
+    let one = |(place, matrix): &(usize, DMat4)| Move {
+        id,
+        place: *place,
+        matrix: *matrix,
+        compute: Compute::Optimized,
+        steps: steps.clone(),
+    };
+    places.iter().map(one).collect()
+}
+
+/// Die gewählten Flächen an jeder Lage, je Körper ein Schritt.
+pub(super) fn face_plays(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    id: FeatureId,
+    picks: &[FacePick],
+    places: &[(usize, DMat4)],
+    visible: &[BodyRef],
+) -> Result<Vec<Play>, FeatureError> {
+    let at = moves_of(id, Arc::new([]), places);
+    let one = |pick: &FacePick| {
+        let faces = picked(doc, visible, pick, &kernel.tolerance)?;
+        let source = FaceSource {
+            solid: visible_body(doc, visible, pick.body)?.clone(),
+            key: doc.body_key(pick.body),
+            body: pick.body,
+            faces,
+        };
+        Ok(source.play(id, &at))
+    };
+    picks.iter().map(one).collect()
+}
+
+fn picked(
+    doc: &Document,
+    visible: &[BodyRef],
+    pick: &FacePick,
+    tol: &Tolerance,
+) -> Result<Vec<Id<Face>>, FeatureError> {
+    let solid = visible_body(doc, visible, pick.body)?;
+    let mut out = Vec::with_capacity(pick.faces.len());
+    for r in &pick.faces {
+        let face = find_face(&[solid], r, tol)?.face;
+        if !out.contains(&face) {
+            out.push(face);
+        }
+    }
+    Ok(out)
+}
+
+/// „Optimiert“: alles, was am fertigen Körper von den Schritten `steps` stammt.
+pub(super) fn optimized_plays(
+    doc: &Document,
+    id: FeatureId,
+    steps: &Arc<[FeatureId]>,
+    places: &[(usize, DMat4)],
+) -> Result<Vec<Play>, FeatureError> {
+    for step in steps.iter() {
+        let f = doc.feature(*step).ok_or(FeatureError::UnknownFeature)?;
+        if let Some(reason) = unsupported_reason(&f.kind) {
+            return Err(invalid(reason));
+        }
+    }
+    let at = moves_of(id, steps.clone(), places);
+    let until = doc.index_of(id).unwrap_or(doc.features.len());
+    let mut out = Vec::new();
+    for r in doc.visible_at(until) {
+        let Some(solid) = doc.body(r) else {
+            continue;
+        };
+        let own = |f: &Face| {
+            let origin = f.tag.as_ref().map(|t| FeatureId(t.origin));
+            origin.is_some_and(|o| steps.contains(&o))
+        };
+        let faces: Vec<_> = solid.faces.iter().filter(|(_, f)| own(f)).collect();
+        if faces.is_empty() {
+            continue;
+        }
+        let source = FaceSource {
+            faces: faces.into_iter().map(|(n, _)| n).collect(),
+            solid: solid.clone(),
+            key: doc.body_key(r),
+            body: r,
+        };
+        out.push(source.play(id, &at));
+    }
+    if out.is_empty() {
+        return Err(invalid(tr!("pattern-error-no-faces")));
+    }
+    Ok(out)
+}
+
+/// Kopiert die gewählten Flächen an die Lagen `places`.
+pub(super) fn repeat_faces(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    id: FeatureId,
+    picks: &[FacePick],
+    places: &[(usize, DMat4)],
+    visible: &[BodyRef],
+) -> Result<Computed, FeatureError> {
+    let plays = face_plays(doc, kernel, id, picks, places, visible)?;
+    let compute = Compute::Optimized;
+    play(doc, kernel, id, compute, plays, places.is_empty(), visible)
+}
+
+/// Hülle der gewählten Flächen.
+pub fn faces_box(doc: &Document, picks: &[FacePick]) -> Option<(DVec3, DVec3)> {
+    let tol = &doc.kernel.tolerance;
+    let boxes = picks.iter().flat_map(|p| {
+        let solid = doc.body(p.body);
+        let faces = solid.map(|s| {
+            let found = p.faces.iter().filter_map(|r| find_face(&[s], r, tol).ok());
+            found.map(|f| planora_kernel::bounds::face_bounds(s, f.face, tol))
+        });
+        faces.into_iter().flatten()
+    });
+    boxes.reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
+}
+
+impl PatternStep {
+    /// Die nicht abgewählten Lagen für Flächen, ohne Original.
+    pub(super) fn face_places(
+        &self,
+        doc: &Document,
+        kernel: &AnalyticKernel,
+        solids: &[&Solid],
+        picks: &[FacePick],
+    ) -> Result<Vec<(usize, DMat4)>, FeatureError> {
+        let middle = || faces_box(doc, picks).map_or(DVec3::ZERO, |(lo, hi)| (lo + hi) * 0.5);
+        let motions = self
+            .layout
+            .motions(doc, solids, &kernel.tolerance, middle)?;
+        let copies = motions.into_iter().filter(|(at, _)| self.is_copy(at));
+        Ok(copies.map(|(at, m)| (place_number(at), m)).collect())
+    }
+}
+
+impl Bench<'_> {
+    pub(super) fn paste(
+        &mut self,
+        source: &FaceSource,
+        moves: &[Moves],
+        changed: &[BodyKey],
+    ) -> Result<(), FeatureError> {
+        let tol = self.kernel.tolerance;
+        let whole = |m: &Moves| m.iter().fold(DMat4::IDENTITY, |all, m| m.matrix * all);
+        let places: Vec<DMat4> = moves.iter().map(whole).collect();
+        let tools: Vec<PasteTool> = face_groups(&source.solid, &source.faces)
+            .iter()
+            .map(|g| paste_tool(&source.solid, g, &places, &tol))
+            .collect::<Result<_, _>>()
+            .map_err(kernel_error)?;
+        for (m, matrix) in moves.iter().zip(&places) {
+            let mark = |t: &FaceTag| {
+                m.iter().fold(t.clone(), |t, m| FaceTag {
+                    role: copy_role(&t.role, m.place, t.origin),
+                    origin: m.id.0,
+                })
+            };
+            for tool in &tools {
+                if let Some(copy) = tool.whole_at(matrix, &mark) {
+                    let key = self.copy_key(source.key, m);
+                    let stock = Stock::Copied(source.key, path_of(m));
+                    self.add(copy.map_err(kernel_error)?, key, stock, Some(source.body));
+                    continue;
+                }
+                let with = self.bodies.iter().filter(|b| Self::takes_part(b, changed));
+                let with: Vec<BodyRef> = with.map(|b| b.handle).collect();
+                for handle in with {
+                    self.paste_into(handle, tool, matrix, &mark)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Setzt ein Exemplar in den Körper `handle` ein, falls es dort passt.
+    fn paste_into(
+        &mut self,
+        handle: BodyRef,
+        tool: &PasteTool,
+        matrix: &DMat4,
+        mark: &dyn Fn(&FaceTag) -> FaceTag,
+    ) -> Result<(), FeatureError> {
+        let tol = self.kernel.tolerance;
+        let Some(body) = self.bodies.iter().find(|b| b.handle == handle) else {
+            return Ok(());
+        };
+        let fit = tool.fit(&body.solid, matrix, mark, &tol);
+        let Some(fit) = fit.map_err(kernel_error)? else {
+            return Ok(());
+        };
+        let op = if fit.cut { BodyOp::Cut } else { BodyOp::Join };
+        self.apply_to(op, true, fit.tools, &[handle])?;
+        if tool.rounds_rims() {
+            for b in self.bodies.iter_mut().filter(|b| b.touched) {
+                b.solid = tool
+                    .round(&b.solid, matrix, mark, &tol)
+                    .map_err(kernel_error)?;
+            }
+        }
+        Ok(())
+    }
+}

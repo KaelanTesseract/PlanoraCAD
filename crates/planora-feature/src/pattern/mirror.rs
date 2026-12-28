@@ -1,11 +1,13 @@
 //! Schritt „Spiegeln“ für Körper.
 
 use planora_i18n::tr;
-use planora_kernel::{AnalyticKernel, Face, Solid, Surface, merge_split_faces_at};
+use planora_kernel::face_ops::upright;
+use planora_kernel::{AnalyticKernel, Solid, merge_split_faces_at};
 use planora_math::{DMat4, DVec3, Frame};
 
 use super::bodies::placed_copy;
 use super::construct::mirror_construction;
+use super::faces::repeat_faces;
 use super::features::repeat;
 use super::step::{CopyNames, PlacedObjects};
 use crate::combine::{combine, piece_key};
@@ -40,41 +42,6 @@ pub fn mirror_matrix(plane: &Frame) -> DMat4 {
     )
 }
 
-/// Beschreibt eine gespiegelte Fläche wieder so wie das Original. Der Kern hält Rahmen
-/// rechtshändig und dreht dafür beim Spiegeln z um. Fläche und Außenseite bleiben hier gleich, aber
-/// z zeigt wie beim Original; nur dann erkennt „Verbinden“ bündige Flächen als eine.
-pub(super) fn upright(face: &mut Face) {
-    let turned = |f: &Frame, angle: f64| {
-        let (sin, cos) = angle.sin_cos();
-        let x = f.x * cos + f.y * sin;
-        Frame {
-            origin: f.origin,
-            x,
-            y: x.cross(f.z),
-            z: -f.z,
-        }
-    };
-    // Der Winkel läuft danach andersherum; der Bereich beginnt wie üblich bei 0.
-    let end = face.patch.map_or(0.0, |p| p.u1);
-    match &mut face.surface {
-        Surface::Plane { frame } => {
-            *frame = turned(frame, 0.0);
-            face.same_sense = !face.same_sense;
-            return;
-        }
-        Surface::Cylinder { frame, .. } => *frame = turned(frame, end),
-        Surface::Cone { frame, slope, .. } => {
-            *frame = turned(frame, end);
-            *slope = -*slope;
-        }
-        _ => return,
-    }
-    if let Some(p) = &mut face.patch {
-        (p.u0, p.u1) = (0.0, p.u1 - p.u0);
-        (p.v0, p.v1) = (-p.v1, -p.v0);
-    }
-}
-
 impl MirrorStep {
     pub(crate) fn check(&self) -> Result<(), FeatureError> {
         if self.join && !matches!(self.objects, PlacedObjects::Bodies(_)) {
@@ -85,12 +52,7 @@ impl MirrorStep {
 
     pub(crate) fn plane_dependencies(&self) -> Vec<FeatureId> {
         let mut out = Vec::new();
-        if let Some(set) = self.objects.features() {
-            out.extend(&set.steps);
-        }
-        if let Some(c) = self.objects.construction() {
-            c.dependencies(&mut out);
-        }
+        self.objects.sources(&mut out);
         self.plane.dependencies(&mut out);
         out
     }
@@ -112,8 +74,15 @@ impl MirrorStep {
         let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
         let plane = resolve_plane_base(doc, &self.plane, &solids, &kernel.tolerance)?;
         let matrix = mirror_matrix(&plane);
-        if let PlacedObjects::Features(set) = &self.objects {
-            return repeat(doc, kernel, id, set, &[(FIRST_COPY, matrix)], visible);
+        let places = [(FIRST_COPY, matrix)];
+        match &self.objects {
+            PlacedObjects::Features(set) => {
+                return repeat(doc, kernel, id, set, &places, visible);
+            }
+            PlacedObjects::Faces(picks) => {
+                return repeat_faces(doc, kernel, id, picks, &places, visible);
+            }
+            _ => {}
         }
         if let Some(source) = self.objects.construction() {
             return mirror_construction(source, &plane, matrix, doc, &kernel.tolerance);

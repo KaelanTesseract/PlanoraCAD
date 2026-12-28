@@ -25,6 +25,9 @@ pub struct FaceStep {
     /// Statt eines neuen Schritts ändert sich dieser vorhandene; dazu die gewählten Flächen für
     /// die Vorschau. Die Zeitleiste bleibt, wo sie ist.
     pub existing: Option<(FeatureId, Vec<FacePick>)>,
+    /// Beim Bearbeiten ausdrücklich neu gewählte Körper, nur für die Vorschau: Ohne sie meldete
+    /// sie den verlorenen Bezug weiter und sperrte „Übernehmen“.
+    pub repicked: Vec<BodyRef>,
 }
 
 impl AppState {
@@ -93,7 +96,8 @@ impl AppState {
     }
 
     /// Geht die Bearbeitung `step` des Schritts `id`? Ist die Vorschau zu genau diesen Eingaben fertig,
-    /// zählt ihr Ergebnis; sonst rechnet [`check_edit`]. Neu gewählte Körper kennt die Vorschau nicht.
+    /// zählt ihr Ergebnis; sonst rechnet [`check_edit`]. Mit neu gewählten Körpern
+    /// wird immer frisch gerechnet.
     fn check_face_step(
         &self,
         id: FeatureId,
@@ -163,7 +167,8 @@ pub fn face_step_on_copy(
             status => Err(status_message(status)),
         };
     }
-    kind_on_copy(doc, &step.kind, &step.formulas, editing, cancelled)
+    let new = &step.repicked;
+    kind_on_copy(doc, &step.kind, &step.formulas, editing, new, cancelled)
 }
 
 /// Der Schritt, den ein Fenster bearbeitet, mit seinem Stand beim Öffnen.
@@ -229,7 +234,8 @@ pub fn title(f: &impl FaceWindow) -> String {
 pub fn sync_preview(f: &impl FaceWindow, state: &mut AppState) {
     let mut pv = state.extrude_preview.take().unwrap_or_default();
     match f.step(state) {
-        Ok(step) => {
+        Ok(mut step) => {
+            step.repicked = f.repicked();
             pv.request(state, step, f.editing().map(|e| e.id));
         }
         Err(_) => pv.clear(),

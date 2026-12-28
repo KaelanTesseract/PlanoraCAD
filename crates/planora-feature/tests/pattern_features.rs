@@ -17,7 +17,7 @@ use planora_sketch::model::Sketch;
 
 const MODES: [Compute; 2] = [Compute::Identical, Compute::Adjusted];
 
-fn plate(d: &mut Document) -> FeatureId {
+pub(crate) fn plate(d: &mut Document) -> FeatureId {
     let size = DVec3::new(100.0, 40.0, 10.0);
     let origin = DVec3::ZERO;
     d.add_feature("Platte", FeatureKind::Box { size, origin })
@@ -25,7 +25,14 @@ fn plate(d: &mut Document) -> FeatureId {
 }
 
 /// Kreis als Extrusion von `z` über die Höhe `h`.
-fn pin(d: &mut Document, at: (f64, f64), r: f64, z: f64, h: f64, op: BodyOp) -> FeatureId {
+pub(crate) fn pin(
+    d: &mut Document,
+    at: (f64, f64),
+    r: f64,
+    z: f64,
+    h: f64,
+    op: BodyOp,
+) -> FeatureId {
     let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
     let c = sk.add_point(at.0, at.1).unwrap();
     sk.add_circle(c, r).unwrap();
@@ -61,27 +68,27 @@ fn pin(d: &mut Document, at: (f64, f64), r: f64, z: f64, h: f64, op: BodyOp) -> 
     id
 }
 
-fn boss(d: &mut Document) -> FeatureId {
+pub(crate) fn boss(d: &mut Document) -> FeatureId {
     pin(d, (20.0, 20.0), 4.0, 10.0, 5.0, BodyOp::Join)
 }
 
-fn hole(d: &mut Document, x: f64) -> FeatureId {
+pub(crate) fn hole(d: &mut Document, x: f64) -> FeatureId {
     pin(d, (x, 20.0), 2.0, 0.0, 15.0, BodyOp::Cut)
 }
 
-fn ok(d: &Document, id: FeatureId) {
+pub(crate) fn ok(d: &Document, id: FeatureId) {
     let f = d.feature(id).unwrap();
     assert_eq!(f.status, FeatureStatus::Ok, "{}", f.name);
 }
 
-fn set(steps: &[FeatureId], compute: Compute) -> PlacedObjects {
+pub(crate) fn set(steps: &[FeatureId], compute: Compute) -> PlacedObjects {
     PlacedObjects::Features(FeatureSet {
         steps: steps.to_vec(),
         compute,
     })
 }
 
-fn along_x(count: f64, value: f64) -> PatternLayout {
+pub(crate) fn along_x(count: f64, value: f64) -> PatternLayout {
     let row = |axis, count, value| Row {
         axis,
         count,
@@ -95,7 +102,12 @@ fn along_x(count: f64, value: f64) -> PatternLayout {
     }
 }
 
-fn pattern(steps: &[FeatureId], count: f64, value: f64, compute: Compute) -> FeatureKind {
+pub(crate) fn pattern(
+    steps: &[FeatureId],
+    count: f64,
+    value: f64,
+    compute: Compute,
+) -> FeatureKind {
     FeatureKind::Pattern(Box::new(PatternStep {
         objects: set(steps, compute),
         layout: along_x(count, value),
@@ -104,11 +116,11 @@ fn pattern(steps: &[FeatureId], count: f64, value: f64, compute: Compute) -> Fea
     }))
 }
 
-fn add(d: &mut Document, kind: FeatureKind) -> FeatureId {
+pub(crate) fn add(d: &mut Document, kind: FeatureKind) -> FeatureId {
     d.add_feature("Anordnung", kind).unwrap()
 }
 
-fn exact(s: &Solid) -> f64 {
+pub(crate) fn exact(s: &Solid) -> f64 {
     let options = TessellationOptions {
         chord_tolerance: 1e-3,
     };
@@ -116,7 +128,7 @@ fn exact(s: &Solid) -> f64 {
 }
 
 /// Volumen und Flächenzahl aller Körper am Ende.
-fn bodies(d: &Document) -> Vec<(f64, usize)> {
+pub(crate) fn bodies(d: &Document) -> Vec<(f64, usize)> {
     let all = d.visible_bodies();
     for b in &all {
         validate(b.solid).unwrap();
@@ -127,7 +139,7 @@ fn bodies(d: &Document) -> Vec<(f64, usize)> {
 }
 
 #[track_caller]
-fn expect(d: &Document, want: &[(f64, usize)]) {
+pub(crate) fn expect(d: &Document, want: &[(f64, usize)]) {
     let got = bodies(d);
     let near = |(g, w): (&(f64, usize), &(f64, usize))| (g.0 - w.0).abs() < 1.0 && g.1 == w.1;
     assert!(
@@ -137,7 +149,7 @@ fn expect(d: &Document, want: &[(f64, usize)]) {
 }
 
 #[track_caller]
-fn error(d: &Document, id: FeatureId, key: &str) {
+pub(crate) fn error(d: &Document, id: FeatureId, key: &str) {
     let FeatureStatus::Error(e) = &d.feature(id).unwrap().status else {
         panic!("{:?}", d.feature(id).unwrap().status)
     };
@@ -382,7 +394,7 @@ fn a_suppressed_source_rests_the_pattern() {
 // --- Runden, Fasen, Schale ---
 
 /// Kante zwischen dem Deckel des Kreises `step` und seiner Wand, `z` ist ihre Höhe.
-fn rim(d: &Document, step: FeatureId, z: f64) -> (BodyRef, EdgeRef) {
+pub(crate) fn rim(d: &Document, step: FeatureId, z: f64) -> (BodyRef, EdgeRef) {
     let tol = Tolerance::default();
     let all = d.visible_bodies();
     for b in &all {
@@ -399,7 +411,7 @@ fn rim(d: &Document, step: FeatureId, z: f64) -> (BodyRef, EdgeRef) {
     panic!("keine Kante auf z = {z}")
 }
 
-fn blend(d: &mut Document, step: FeatureId, z: f64, art: BlendArt) -> FeatureId {
+pub(crate) fn blend(d: &mut Document, step: FeatureId, z: f64, art: BlendArt) -> FeatureId {
     let (body, edge) = rim(d, step, z);
     let kind = FeatureKind::Verrunden {
         body,
@@ -412,7 +424,7 @@ fn blend(d: &mut Document, step: FeatureId, z: f64, art: BlendArt) -> FeatureId 
     id
 }
 
-fn round(radius: f64) -> BlendArt {
+pub(crate) fn round(radius: f64) -> BlendArt {
     BlendArt::Rundung { radius }
 }
 
@@ -564,7 +576,7 @@ fn a_pattern_of_a_pattern_repeats_everything() {
     }
 }
 
-fn block(d: &mut Document, x: f64, size: DVec3) -> FeatureId {
+pub(crate) fn block(d: &mut Document, x: f64, size: DVec3) -> FeatureId {
     let origin = DVec3::new(x, 0.0, 0.0);
     d.add_feature("Block", FeatureKind::Box { size, origin })
         .unwrap()
@@ -650,7 +662,7 @@ fn a_hole_in_a_copy_is_repeated_with_the_pattern_of_its_body() {
 }
 
 /// Die Fläche von `body`, deren Prüfpunkt passt.
-fn face_at(d: &Document, body: BodyRef, fits: impl Fn(DVec3) -> bool) -> FaceRef {
+pub(crate) fn face_at(d: &Document, body: BodyRef, fits: impl Fn(DVec3) -> bool) -> FaceRef {
     let s = d.body(body).unwrap();
     let tol = Tolerance::default();
     s.faces

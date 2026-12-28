@@ -16,7 +16,7 @@ use planora_feature::pattern::features::Compute;
 use planora_feature::pattern::mirror::MirrorStep;
 use planora_feature::pattern::step::CopyNames;
 use planora_feature::planes::PlaneBase;
-use planora_feature::{BodyRef, FeatureId, FeatureKind, Formulas};
+use planora_feature::{BodyRef, FacePick, FeatureId, FeatureKind, Formulas};
 use planora_i18n::tr;
 
 /// Das Auswahlfeld, das Klicks der Ansicht bekommt.
@@ -98,6 +98,10 @@ impl MirrorForm {
 
     pub fn steps(&self) -> &[FeatureId] {
         self.objects.steps()
+    }
+
+    pub fn faces(&self) -> Vec<FacePick> {
+        self.objects.faces()
     }
 
     pub fn compute(&self) -> Compute {
@@ -184,6 +188,7 @@ impl FaceWindow for MirrorForm {
         let plane = self.plane.clone();
         let plane = plane.ok_or_else(|| crate::msg!("mirror-pick-plane"))?;
         Ok(FaceStep {
+            repicked: Vec::new(),
             kind: FeatureKind::Mirror(Box::new(MirrorStep {
                 objects,
                 plane,
@@ -285,7 +290,7 @@ pub fn property_rows(state: &AppState, m: &MirrorStep) -> Vec<(String, String)> 
     ];
     if let Some(set) = m.objects.features() {
         rows.push((tr!("pattern-field-compute"), compute_name(set.compute)));
-    } else if m.objects.construction().is_none() {
+    } else if !m.objects.bodies().is_empty() {
         rows.push((tr!("props-operation"), operation_name(m.join)));
     }
     rows

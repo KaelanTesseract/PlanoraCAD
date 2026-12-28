@@ -1183,6 +1183,13 @@ pub fn assemble(
             .unwrap_or_default();
         let others = (0..kept)
             .filter(|&k| !sides.contains(&fids[k]))
+            // Eine ebene Nachbarfläche berührt die Rundung nur an der Berührkurve. Ein anderes
+            // Stück derselben Ebene (etwa der Boden im Rohr) trifft sie darum nie.
+            .filter(|&k| {
+                let on =
+                    |f: &Id<Face>| same_plane(&solid.faces[*f].surface, &pieces[k].surface, tol);
+                !sides.iter().any(on)
+            })
             .map(|k| (k, &names[k]))
             .chain(((kept + n + 1)..pieces.len()).map(|m| (m, &new_names[m - kept])));
         for (k, name) in others {
@@ -1209,6 +1216,15 @@ pub fn assemble(
     let result = sew(pieces, tol).map_err(|e| BlendError::ResultInvalid(e.to_string()))?;
     validate_with(&result, tol).map_err(|e| BlendError::ResultInvalid(e.to_string()))?;
     Ok(result)
+}
+
+/// Liegen beide auf derselben Ebene?
+fn same_plane(a: &Surface, b: &Surface, tol: &Tolerance) -> bool {
+    let (Surface::Plane { frame: a }, Surface::Plane { frame: b }) = (a, b) else {
+        return false;
+    };
+    a.z.cross(b.z).length() <= tol.angular.max(1e-9)
+        && (b.origin - a.origin).dot(a.z).abs() <= tol.linear
 }
 
 #[cfg(test)]

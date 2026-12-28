@@ -5695,7 +5695,7 @@ Stand 2026-12-27, Plan `plans/2026-12-27-tp12-etappe3.md`, Messwerte in `specs/2
 
 Bewusst so:
 
-- „Optimiert“ gibt es erst mit den Flächen (Etappe 4). Vorgabe ist „Angepasst“.
+- Vorgabe ist „Angepasst“. „Optimiert“ kam mit Etappe 4 dazu.
 - „Schnittmenge“ wird mit Begründung abgelehnt; Fusion bricht hier mit einem internen Fehler ab.
 - Zapfen und Loch ganz daneben gehen auch mit „Identisch“; Fusion bricht hier mit einem internen Fehler ab.
 - Neue Körper heißen wie der Körper, von dem sie stammen, mit Nummer.
@@ -5707,3 +5707,22 @@ Lücken gegen Fusion:
 - Nicht nachgemessen: eine Grenze an einer Konstruktionsebene, die auf einem mit angeordneten Körper liegt. „Angepasst“ nimmt sie als fest.
 - Nehmen in einer Anordnung zwei getrennte Kopien je einen anderen Körper auf, folgen Bezüge auf den ersten dem zuletzt verbundenen Körper.
 - Verbindet eine Extrusion zwei Körper zugleich, bleiben am Original zwei Nähte in der gemeinsamen Ebene stehen; die Kopie hat keine. Das Original verhielt sich schon vor TP 12 so.
+
+## TP 12 Etappe 4 – Flächen und „Optimiert“ (Zweig `feature/tp12-muster`)
+
+Stand 2026-12-28, Plan `plans/2026-12-28-tp12-etappe4.md`, Messwerte in `specs/2026-12-26-tp12-muster-messung.md` (Nachmessung für Etappe 4).
+
+Bewusst so:
+
+- Wo Fusion mit einem internen Fehler abbricht oder das Teil zerstört (g8b, g9, g11, g12), gibt es hier eine verständliche Meldung oder ein richtiges Ergebnis.
+- Bilden mehrere gewählte Schritte oder Flächen getrennte Formen und eine davon ist kein Loch, keine Tasche und kein Zapfen, meldet der ganze Schritt einen Fehler.
+- Sind beim Öffnen des Fensters Flächen in der Ansicht gewählt, zählen sie wie bisher als ihre Körper.
+
+Lücken gegen Fusion:
+
+- Loch mit gerundetem Rand, dessen Kopie halb über die Körperkante ragt (g5b, Fusion 39234,525 mm³): Der Rundungskern kann diese Ecke nicht, der Schritt meldet einen Fehler.
+- Zapfen mit Fußrundung auf einer höheren Stufe, wenn vom Zapfen nur noch genau die Höhe der Rundung übrig bleibt (k2, Fusion 56994,74 mm³): Meldung „Das Maß ist zu groß“.
+- Kegelloch, dessen Spitze an der neuen Stelle im Material läge: Die Kopie fällt ohne Hinweis weg. In Fusion nicht nachgemessen; die Regel stammt von den Zapfen (e5b–d).
+- Browser, älterer Fehler: Ist der Grundkörper unterdrückt, steht eine spätere ausschneidende Extrusion als eigene Zeile unter „Körper“ (Anordnung und Spiegelung nicht mehr).
+- Wird eine gewählte Fläche später geteilt, findet der Schritt nur noch ein Stück davon. In den Proben stimmte das Ergebnis trotzdem.
+- Bohrung und Gewinde als Arbeitsschritt (Etappe 5), Komponenten (TP 17).

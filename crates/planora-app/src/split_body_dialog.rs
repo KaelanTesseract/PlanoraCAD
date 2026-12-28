@@ -149,6 +149,7 @@ impl FaceWindow for SplitBodyForm {
             return Err(crate::msg!("split-pick-tool"));
         }
         Ok(FaceStep {
+            repicked: Vec::new(),
             kind: FeatureKind::SplitBody(SplitBodySpec {
                 bodies: self.bodies.clone(),
                 tools: self.tools.tools().to_vec(),

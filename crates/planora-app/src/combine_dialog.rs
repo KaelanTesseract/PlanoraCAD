@@ -188,6 +188,7 @@ impl FaceWindow for CombineForm {
             }),
         };
         Ok(FaceStep {
+            repicked: Vec::new(),
             kind,
             formulas: Formulas::new(),
             existing: None,

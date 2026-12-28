@@ -225,6 +225,7 @@ impl FaceWindow for SplitFaceForm {
             .full_kind()
             .ok_or_else(|| crate::msg!("split-pick-direction"))?;
         Ok(FaceStep {
+            repicked: Vec::new(),
             kind: FeatureKind::SplitFace(SplitFaceSpec {
                 faces: self.faces.picks(),
                 tools: self.tools.tools().to_vec(),

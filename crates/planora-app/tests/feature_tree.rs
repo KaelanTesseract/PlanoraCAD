@@ -747,3 +747,68 @@ fn grouped_sketches_sit_indented_under_their_group() {
     assert!(t.row("Skizze 1").is_none());
     assert!(t.row("Skizze 2").is_some());
 }
+
+/// Fällt der Schritt davor aus, stehen Anordnung und Spiegelung nicht als eigene Körper da.
+#[test]
+fn copies_without_a_result_have_no_body_row() {
+    use planora_feature::FeatureKind;
+    use planora_feature::pattern::layout::{Spread, Way};
+    use planora_feature::pattern::mirror::MirrorStep;
+    use planora_feature::pattern::step::*;
+    use planora_feature::planes::{AxisRef, PlaneBase};
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(4.0)).unwrap();
+    let cube = s.document.features()[0].id;
+    let body = planora_feature::BodyRef {
+        feature: cube,
+        index: 0,
+    };
+    let row = |axis, count| Row {
+        axis,
+        count,
+        value: 10.0,
+        spread: Spread::Spacing,
+        way: Way::One,
+    };
+    let x = AxisRef::Standard(planora_feature::planes::StdAxis::X);
+    let kind = FeatureKind::Pattern(Box::new(PatternStep {
+        objects: vec![body].into(),
+        layout: PatternLayout::Rect {
+            first: row(Some(x), 2.0),
+            second: row(None, 1.0),
+        },
+        suppressed: vec![],
+        names: Default::default(),
+    }));
+    s.document.add_feature("Reihe", kind).unwrap();
+    let kind = FeatureKind::Mirror(Box::new(MirrorStep {
+        objects: vec![body].into(),
+        plane: PlaneBase::Standard(planora_feature::StandardPlane::YZ),
+        join: false,
+        names: Default::default(),
+    }));
+    s.document.add_feature("Spiegelbild", kind).unwrap();
+    s.refresh();
+    let mut t = Tree::new(true);
+    t.settle(&mut s);
+    let count = |t: &Tree, part: &str| t.names().iter().filter(|n| n.contains(part)).count();
+    let before = t.names();
+    assert_eq!(s.bodies.len(), 3, "{before:?}");
+    s.document
+        .update(cube, |k| {
+            if let FeatureKind::Box { size, .. } = k {
+                size.x = -1.0;
+            }
+        })
+        .unwrap();
+    s.refresh();
+    t.settle(&mut s);
+    assert_eq!(s.bodies.len(), 0);
+    let names = t.names();
+    assert_eq!(count(&t, "Quader 1"), 1, "{names:?}");
+    assert_eq!(
+        count(&t, "Reihe") + count(&t, "Spiegelbild"),
+        0,
+        "{names:?}"
+    );
+}

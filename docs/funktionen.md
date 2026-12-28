@@ -713,13 +713,16 @@ In der Ansicht ziehst du am Pfeil den Abstand oder Winkel und am Schild die Anza
 **Arbeitsschritte:** Mit dem Objekttyp „Arbeitsschritte“ wiederholt die Anordnung oder das Spiegeln einzelne Schritte, zum Beispiel ein Loch oder einen Zapfen mit seiner Rundung. Gewählt wird in der Zeitleiste, im Browser oder über eine Fläche des Schritts. Es gehen Grundkörper, Extrusion, Drehen, Runden, Fasen, Schale und andere Anordnungen und Spiegelungen. Eine Rundung oder Fase geht nur zusammen mit dem Schritt, dessen Kante sie bearbeitet, eine Schale nur mit dem Schritt, der den Körper erzeugt.
 
 - Eine Kopie, die den Körper nicht trifft, fällt beim Ausschneiden weg. Beim Verbinden wird sie ein eigener Körper.
-- „Berechnen“ legt fest, wie die Kopien entstehen. „Identisch“ kopiert die fertige Form. „Angepasst“ rechnet jede Kopie an ihrem Ort neu: Ein Zapfen bis zu einer schrägen Ebene wird dort so lang, wie er sein muss.
+- „Berechnen“ legt fest, wie die Kopien entstehen. „Optimiert“ nimmt nur die Flächen der Schritte und setzt sie am neuen Ort ein. Eine Kopie, die nur halb auf dem Körper liegt, entfällt dabei. „Identisch“ kopiert die fertige Form. „Angepasst“ rechnet jede Kopie an ihrem Ort neu: Ein Zapfen bis zu einer schrägen Ebene wird dort so lang, wie er sein muss.
+
+**Flächen:** Mit dem Objekttyp „Flächen“ wiederholst du einzelne Flächen, zum Beispiel die Wand eines Lochs oder alle Flächen eines Zapfens. Das geht auch an eingelesenen STEP-Körpern, die keine Arbeitsschritte haben. Zusammen müssen die Flächen eine geschlossene Form ergeben, also ein Loch, eine Tasche oder einen Zapfen. Wählst du alle Flächen eines Körpers, entsteht ein neuer Körper. Jede Kopie landet nur an dem Körper, von dem die Flächen stammen.
 
 Die Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Änderst du das Original vorher, folgen die Kopien. Anzahl, Abstand und Winkel nehmen auch Formeln und Parameter. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 52, alle anderen bleiben im bisherigen Format.
 
 **Grenzen**
 
-- Einzelne Flächen lassen sich noch nicht anordnen, Bohrungen und Gewinde als Arbeitsschritt auch nicht.
+- Bohrungen und Gewinde lassen sich noch nicht als Arbeitsschritt anordnen. Eine Bohrung ohne Gewinde geht über ihre Flächen.
+- Ein Loch mit gerundetem Rand, das als Fläche oder mit „Optimiert“ halb über die Körperkante kopiert würde, meldet einen Fehler.
 - Eine Konstruktionsachse geht wie in Fusion nicht als Pfad.
 - Das Original lässt sich nicht abwählen.
 - Kopien eines Körpers mit Gewinde zeigen die Gewindelinien noch nicht. Modellierte Gänge werden mitkopiert.

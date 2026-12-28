@@ -15,9 +15,10 @@ use planora_kernel::{
 use planora_math::{DMat4, DVec3};
 
 use super::bodies::place_number;
+use super::faces::{FaceSource, face_plays, optimized_plays};
 use super::home::{Home, Level};
 use super::kin::heirs;
-use super::mirror::{mirror_matrix, upright};
+use super::mirror::mirror_matrix;
 use super::step::{PatternStep, PlacedObjects};
 use crate::combine::{
     Candidate, Refused, combine_candidates, no_target, piece_key, piece_owners, tools_for, tools_of,
@@ -32,7 +33,7 @@ use crate::refs::{EdgeRef, FaceRef, edge_uses, first_face, resolve_edge};
 use crate::revolve_options::RevolveExtent;
 use crate::shell::{ShellSpec, ShellTarget};
 
-/// Wie eine Kopie entsteht. „Optimiert“ folgt mit den Flächen.
+/// Wie eine Kopie entsteht.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Compute {
     /// Das fertige Werkzeug wird bewegt.
@@ -40,6 +41,8 @@ pub enum Compute {
     /// Das Werkzeug wird am neuen Ort neu bestimmt.
     #[default]
     Adjusted,
+    /// Die Flächen der Schritte am fertigen Körper werden kopiert und eingesetzt.
+    Optimized,
 }
 
 /// Die gewählten Schritte. Gerechnet wird in der Reihenfolge der Zeitleiste.
@@ -62,7 +65,7 @@ impl FeatureSet {
     }
 }
 
-fn invalid(text: String) -> FeatureError {
+pub(super) fn invalid(text: String) -> FeatureError {
     FeatureError::InvalidInput(text)
 }
 
@@ -110,13 +113,13 @@ fn has_limits(kind: &FeatureKind) -> bool {
 
 /// Eine Kopie in einer Ebene der Verschachtelung.
 #[derive(Clone)]
-struct Move {
-    id: FeatureId,
-    place: usize,
-    matrix: DMat4,
-    compute: Compute,
+pub(super) struct Move {
+    pub(super) id: FeatureId,
+    pub(super) place: usize,
+    pub(super) matrix: DMat4,
+    pub(super) compute: Compute,
     /// Die Schritte dieser Ebene: Nur ihre Flächen haben eine Kopie.
-    steps: Arc<[FeatureId]>,
+    pub(super) steps: Arc<[FeatureId]>,
 }
 
 impl Move {
@@ -135,7 +138,7 @@ impl Move {
 }
 
 /// Wo eine Kopie liegt: von innen nach außen, leer für das Original.
-type Moves = Vec<Move>;
+pub(super) type Moves = Vec<Move>;
 
 fn moved_face(moves: &[Move], r: &FaceRef) -> FaceRef {
     moves.iter().fold(r.clone(), |r, m| m.face(&r))
@@ -170,7 +173,7 @@ fn moved_solid(moves: &[Move], solid: &Solid) -> Result<Solid, FeatureError> {
         for f in faces {
             let face = &mut out.faces[f];
             if mirrored {
-                upright(face);
+                planora_kernel::face_ops::upright(face);
             }
             if let Some(tag) = face.tag.as_mut() {
                 tag.role = copy_role(&tag.role, m.place, tag.origin);
@@ -212,7 +215,7 @@ fn mark_new(solid: &mut Solid, step: FeatureId, moves: &[Move]) {
 
 /// Ein Werkzeug an seinem ursprünglichen Ort und die Wege seiner Kopie.
 #[derive(Clone)]
-struct Tool {
+pub(super) struct Tool {
     solid: Arc<Solid>,
     /// Der Körper, den das Original ergäbe.
     source: BodyKey,
@@ -225,7 +228,7 @@ struct Tool {
 }
 
 #[derive(Clone)]
-enum Action {
+pub(super) enum Action {
     Combine {
         op: BodyOp,
         merge: bool,
@@ -241,15 +244,19 @@ enum Action {
         spec: Arc<ShellSpec>,
         moves: Vec<Moves>,
     },
+    Paste {
+        source: Arc<FaceSource>,
+        moves: Vec<Moves>,
+    },
 }
 
 /// Ein gewählter Schritt mit allen seinen Kopien.
 #[derive(Clone)]
-struct Play {
-    step: FeatureId,
+pub(super) struct Play {
+    pub(super) step: FeatureId,
     /// Körper, die das Original verändert hat, in [`repeat`] auch die, in denen sie weiterleben.
-    changed: Vec<BodyKey>,
-    action: Action,
+    pub(super) changed: Vec<BodyKey>,
+    pub(super) action: Action,
 }
 
 impl Play {
@@ -275,7 +282,9 @@ impl Play {
                 };
                 *tools = at.iter().flat_map(one).collect();
             }
-            Action::Blend { moves, .. } | Action::Shell { moves, .. } => *moves = spread(moves),
+            Action::Blend { moves, .. }
+            | Action::Shell { moves, .. }
+            | Action::Paste { moves, .. } => *moves = spread(moves),
         }
         self
     }
@@ -374,6 +383,11 @@ fn plays_of(
                 let places = p.feature_places(doc, kernel, &solids, set)?;
                 plays(doc, kernel, step, set, &places)
             }
+            PlacedObjects::Faces(picks) => {
+                let solids = doc.solids_before(at);
+                let places = p.face_places(doc, kernel, &solids, picks)?;
+                face_plays(doc, kernel, step, picks, &places, &doc.visible_at(at))
+            }
             _ => one(changed, as_bodies()),
         },
         FeatureKind::Mirror(m) => match &m.objects {
@@ -381,6 +395,12 @@ fn plays_of(
                 let solids = doc.solids_before(at);
                 let plane = resolve_plane_base(doc, &m.plane, &solids, &kernel.tolerance)?;
                 plays(doc, kernel, step, set, &[(1, mirror_matrix(&plane))])
+            }
+            PlacedObjects::Faces(picks) => {
+                let solids = doc.solids_before(at);
+                let plane = resolve_plane_base(doc, &m.plane, &solids, &kernel.tolerance)?;
+                let places = [(1, mirror_matrix(&plane))];
+                face_plays(doc, kernel, step, picks, &places, &doc.visible_at(at))
             }
             _ => one(changed, as_bodies()),
         },
@@ -426,7 +446,7 @@ impl PatternStep {
 }
 
 impl Document {
-    fn solids_before(&self, at: usize) -> Vec<&Solid> {
+    pub(super) fn solids_before(&self, at: usize) -> Vec<&Solid> {
         let visible = self.visible_at(at);
         visible.iter().filter_map(|r| self.body(*r)).collect()
     }
@@ -443,6 +463,9 @@ fn plays(
     let mut order = set.steps.clone();
     order.sort_by_key(|s| doc.index_of(*s));
     let steps: Arc<[FeatureId]> = order.clone().into();
+    if set.compute == Compute::Optimized {
+        return optimized_plays(doc, id, &steps, places);
+    }
     let at: Moves = places
         .iter()
         .map(|(place, matrix)| Move {
@@ -462,7 +485,7 @@ fn plays(
 }
 
 /// Schritt und Nummer des Exemplars je Ebene der Verschachtelung.
-type CopyPath = Vec<(FeatureId, usize)>;
+pub(super) type CopyPath = Vec<(FeatureId, usize)>;
 
 /// Ist die Kopie von `source` am Ende von `path` eine Kopie des Körpers `key` entlang `rest`? Die
 /// inneren Kopien stehen selbst im Dokument, darum passt auch ein Teil des Wegs.
@@ -479,7 +502,7 @@ fn inner_key(source: BodyKey, path: &[(FeatureId, usize)]) -> BodyKey {
 
 /// Woher ein Körper der Werkbank kommt.
 #[derive(Clone, PartialEq)]
-enum Stock {
+pub(super) enum Stock {
     /// Er stand schon vor dem Schritt da.
     Given(BodyRef),
     /// Kopie eines neuen Körpers.
@@ -488,29 +511,29 @@ enum Stock {
     Loose,
 }
 
-struct BenchBody {
-    solid: Solid,
+pub(super) struct BenchBody {
+    pub(super) solid: Solid,
     key: BodyKey,
     /// Platzhalter für [`Candidate::body`].
-    handle: BodyRef,
+    pub(super) handle: BodyRef,
     stock: Stock,
     of: Option<BodyRef>,
-    touched: bool,
+    pub(super) touched: bool,
 }
 
-struct Bench<'a> {
+pub(super) struct Bench<'a> {
     doc: &'a Document,
-    kernel: &'a AnalyticKernel,
+    pub(super) kernel: &'a AnalyticKernel,
     id: FeatureId,
     compute: Compute,
-    bodies: Vec<BenchBody>,
+    pub(super) bodies: Vec<BenchBody>,
     absorbed: Vec<BodyRef>,
     /// Körper, in dem zuletzt ein anderer aufging.
     joined: Option<BodyRef>,
     made: usize,
 }
 
-fn path_of(moves: &[Move]) -> CopyPath {
+pub(super) fn path_of(moves: &[Move]) -> CopyPath {
     moves.iter().map(|m| (m.id, m.place)).collect()
 }
 
@@ -519,7 +542,7 @@ impl Bench<'_> {
         self.bodies.iter().map(|b| b.key).collect()
     }
 
-    fn add(&mut self, solid: Solid, key: BodyKey, stock: Stock, of: Option<BodyRef>) {
+    pub(super) fn add(&mut self, solid: Solid, key: BodyKey, stock: Stock, of: Option<BodyRef>) {
         self.made += 1;
         self.bodies.push(BenchBody {
             solid,
@@ -536,14 +559,14 @@ impl Bench<'_> {
     }
 
     /// Feste Kennung der Kopie von `source` an der Lage `moves`.
-    fn copy_key(&self, source: BodyKey, moves: &[Move]) -> BodyKey {
+    pub(super) fn copy_key(&self, source: BodyKey, moves: &[Move]) -> BodyKey {
         let taken = self.keys();
         moves
             .iter()
             .fold(source, |k, m| piece_key(m.id, k, m.place, &taken))
     }
 
-    fn takes_part(b: &BenchBody, changed: &[BodyKey]) -> bool {
+    pub(super) fn takes_part(b: &BenchBody, changed: &[BodyKey]) -> bool {
         match &b.stock {
             Stock::Given(_) => changed.contains(&b.key),
             Stock::Copied(source, path) => {
@@ -627,8 +650,21 @@ impl Bench<'_> {
         &mut self,
         op: BodyOp,
         merge: bool,
-        mut tools: Vec<Solid>,
+        tools: Vec<Solid>,
         changed: &[BodyKey],
+    ) -> Result<Option<Vec<Solid>>, FeatureError> {
+        let with = self.bodies.iter().filter(|b| Self::takes_part(b, changed));
+        let with: Vec<BodyRef> = with.map(|b| b.handle).collect();
+        self.apply_to(op, merge, tools, &with)
+    }
+
+    /// [`Bench::apply`] mit genau den Körpern `with`.
+    pub(super) fn apply_to(
+        &mut self,
+        op: BodyOp,
+        merge: bool,
+        mut tools: Vec<Solid>,
+        with: &[BodyRef],
     ) -> Result<Option<Vec<Solid>>, FeatureError> {
         let join = op == BodyOp::Join;
         let id = if join { JOINING } else { self.id };
@@ -640,7 +676,7 @@ impl Bench<'_> {
         let offered: Vec<Candidate> = self
             .bodies
             .iter()
-            .filter(|b| Self::takes_part(b, changed))
+            .filter(|b| with.contains(&b.handle))
             .map(|b| Candidate {
                 body: b.handle,
                 solid: &b.solid,
@@ -902,11 +938,32 @@ pub(super) fn repeat(
     places: &[(usize, DMat4)],
     visible: &[BodyRef],
 ) -> Result<Computed, FeatureError> {
-    let mut plays = plays(doc, kernel, id, set, places)?;
+    let plays = plays(doc, kernel, id, set, places)?;
+    play(
+        doc,
+        kernel,
+        id,
+        set.compute,
+        plays,
+        places.is_empty(),
+        visible,
+    )
+}
+
+/// Spielt `plays` auf der Werkbank ab.
+pub(super) fn play(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    id: FeatureId,
+    compute: Compute,
+    mut plays: Vec<Play>,
+    idle: bool,
+    visible: &[BodyRef],
+) -> Result<Computed, FeatureError> {
     for p in &mut plays {
         p.changed = heirs(doc, p.step, id, &p.changed);
     }
-    if places.is_empty() {
+    if idle {
         return Ok(Computed::default());
     }
     let needed = |key: &BodyKey| plays.iter().any(|p| p.changed.contains(key));
@@ -929,7 +986,7 @@ pub(super) fn repeat(
         doc,
         kernel,
         id,
-        compute: set.compute,
+        compute,
         bodies,
         absorbed: Vec::new(),
         joined: None,
@@ -955,6 +1012,7 @@ pub(super) fn repeat(
                     bench.shell(p.step, spec, m)?;
                 }
             }
+            Action::Paste { source, moves } => bench.paste(source, moves, &p.changed)?,
         }
     }
     bench.finish()
