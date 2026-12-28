@@ -172,6 +172,20 @@ Platte 100×40×10, „Stufe z“: ab x = 50 so hoch. Loch und Zapfen r = 4 bei 
 | g9, g11, g12 | interner Fehler der Schnittstelle |
 | g10 Spiegeln, Zapfen auf Stufe 6, Optimiert | 32703,72 |
 
+Nachmessung beim Handtest (Zapfen r 6, h 10, „Optimiert“, um 60; was später kam, ist nicht gewählt):
+
+| Fall | Ergebnis |
+|---|---|
+| h1, h2 Sackloch im Zapfen (auch mit Fußrundung), auch auf Stufe 18 / 6; h6, h7 Stufenloch | Fehler „kein anordnungsfähiges Objekt“ |
+| h3 / k4 Loch t 15 bis in die Platte, ohne / mit Fußrundung 2 | 41947,79 (14 Flächen) / 42017,33 (16) |
+| k1, k3 Durchgangsloch r 2,5 mit Fußrundung 2, eben / auf Stufe 6 | 41742,44 (15) / 34116,29 (17) |
+| k2 wie k1 auf Stufe 18 (nur noch 2 hoch) | 56994,74 (16) |
+| k5 Durchgangsloch ohne Rundung auf Stufe 6 | 34046,75 (15) |
+| h8 kleiner Zapfen später obendrauf | 42375,04 (12): Kopie ohne Aufsatz, Deckfläche zu |
+| h9 Querloch durch den Zapfen | 42093,10 (12): Kopie mit Querloch |
+| i3 Tasche, später Durchgangsloch im Boden | 38592,57 (11): Kopie mit geschlossenem Boden |
+| i1, i2, k6 Zapfen oder Sackloch in der Tasche, Randrundung | interner Fehler von Fusion, nicht maßgeblich |
+
 ## Im Fenster gemessen (Fusion 2707.1.38, 2026-12-27)
 
 Pfad: Linie 40, Viertelbogen r = 20, Linie 40, Ecke, Linie 40; L = 151,416 mm; Würfel 6 mm am Anfang.

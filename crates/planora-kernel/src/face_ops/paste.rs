@@ -188,7 +188,7 @@ pub fn paste_tool(
     if group.is_empty() || group.iter().any(|f| solid.faces.get(*f).is_none()) {
         return Err(FaceOpError::NotPatternable);
     }
-    let source = Source::new(solid, group, tol);
+    let mut source = Source::new(solid, group, tol);
     let tags = source.tags.clone();
     if group.len() == solid.faces.len() {
         let shape = Shape::Whole(source.solid);
@@ -334,22 +334,61 @@ impl Source {
     }
 
     /// Das Werkzeug bis zum alten Rand; `None`: Die Flächen bilden so herum keines.
-    fn closed(&self, cut: bool, tol: &Tolerance) -> Option<Solid> {
+    fn closed(&mut self, cut: bool, tol: &Tolerance) -> Option<Solid> {
+        let gaps = self.gaps(cut);
+        if !gaps.is_empty() {
+            let all = self.rims.clone();
+            self.rims.retain(|r| !gaps.contains(&r.0));
+            let whole = self.neighbours(cut).and_then(|(open, closing)| {
+                if open.is_empty() {
+                    return None;
+                }
+                self.capped(cut, &open, &closing, &gaps, tol)
+                    .or_else(|| self.cut_free(cut, &open, &closing, &gaps, tol))
+            });
+            if whole.is_some() {
+                return whole;
+            }
+            self.rims = all;
+        }
         let (open, closing) = self.neighbours(cut)?;
         if open.is_empty() {
             return None;
         }
-        self.capped(cut, &open, &closing, tol)
-            .or_else(|| self.cut_free(cut, &open, &closing, tol))
+        let none = HashSet::new();
+        self.capped(cut, &open, &closing, &none, tol)
+            .or_else(|| self.cut_free(cut, &open, &closing, &none, tol))
+    }
+
+    /// Kanten von Löchern in ebenen Flächen der Gruppe, hinter denen es offen weitergeht: der
+    /// Durchbruch im Boden einer Tasche, der Fuß eines Aufsatzes auf dem Zapfen. In der Kopie
+    /// ist die Fläche dort zu.
+    fn gaps(&self, cut: bool) -> HashSet<Id<Edge>> {
+        let opens = if cut { Bend::Convex } else { Bend::Concave };
+        let mut out = HashSet::new();
+        for f in &self.group {
+            let face = &self.solid.faces[*f];
+            if !matches!(face.surface, Surface::Plane { .. }) {
+                continue;
+            }
+            for lp in &face.inner {
+                let open = |e: Id<Edge>| self.rims.iter().any(|r| r.0 == e && r.3 == opens);
+                if lp.half_edges.iter().all(|h| open(h.edge)) {
+                    out.extend(lp.half_edges.iter().map(|h| h.edge));
+                }
+            }
+        }
+        out
     }
 
     /// Gruppe und Nachbarn, die offenen Ringe mit den Trägern ihrer Nachbarn gedeckelt. Geht nur,
-    /// wenn jeder offene Rand ein Loch im Nachbarn ist.
+    /// wenn jeder offene Rand ein Loch im Nachbarn ist. Die Löcher `gaps` entfallen.
     fn capped(
         &self,
         cut: bool,
         open: &[Id<Face>],
         closing: &[Id<Face>],
+        gaps: &HashSet<Id<Edge>>,
         tol: &Tolerance,
     ) -> Option<Solid> {
         let s = &self.solid;
@@ -360,6 +399,9 @@ impl Source {
         let mut lids: Vec<(Id<Face>, Loop)> = Vec::new();
         let mut bare: HashSet<Id<Edge>> = HashSet::new();
         for (i, uses) in edge_uses(s).iter().enumerate() {
+            if gaps.contains(&Id::from_index(i)) {
+                continue;
+            }
             let inside = uses.iter().filter(|(f, ..)| set.contains(f)).count();
             match (inside, uses.len()) {
                 (0, _) => {}
@@ -410,7 +452,9 @@ impl Source {
         };
         for (_, f) in s.faces.iter().filter(|(id, _)| set.contains(id)) {
             let outer = copied(&mut out, &f.outer);
-            let inner = f.inner.iter().map(|l| copied(&mut out, l)).collect();
+            let gap = |l: &&Loop| l.half_edges.iter().any(|h| gaps.contains(&h.edge));
+            let holes = f.inner.iter().filter(|l| !gap(l));
+            let inner = holes.map(|l| copied(&mut out, l)).collect();
             out.add_face(Face {
                 outer,
                 inner,
@@ -443,6 +487,7 @@ impl Source {
         cut: bool,
         open: &[Id<Face>],
         closing: &[Id<Face>],
+        gaps: &HashSet<Id<Edge>>,
         tol: &Tolerance,
     ) -> Option<Solid> {
         let base = if cut {
@@ -463,7 +508,17 @@ impl Source {
         let holds_group = |s: &Solid| s.faces.iter().any(|(_, f)| in_group(f));
         let mut pieces = split_lumps(&base, tol);
         pieces.retain(holds_group);
-        for face in open {
+        // Was hinter den Löchern `gaps` liegt, wird an deren eigener Fläche abgeschnitten.
+        let shut: Vec<Id<Face>> = (self.group.iter().copied())
+            .filter(|f| {
+                let edges = self.solid.faces[*f]
+                    .inner
+                    .iter()
+                    .flat_map(|l| &l.half_edges);
+                edges.into_iter().any(|h| gaps.contains(&h.edge))
+            })
+            .collect();
+        for face in open.iter().chain(&shut) {
             let cutter = Cutter::Face {
                 solid: &self.solid,
                 face: *face,
@@ -499,8 +554,13 @@ impl Source {
                 let (u, v) = s.project(q);
                 s.point(u, v).distance(q) <= tol.linear * 100.0
             };
-            open.iter().find(on)?;
-            out.faces[id].tag = Some(own_tag(LID.into()));
+            out.faces[id].tag = Some(match shut.iter().find(on) {
+                Some(f) => own_tag(f.index().to_string()),
+                None => {
+                    open.iter().find(on)?;
+                    own_tag(LID.into())
+                }
+            });
         }
         // Von der Gruppe darf nichts fehlen.
         let have: HashSet<usize> = out

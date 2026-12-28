@@ -755,3 +755,28 @@ fn a_mirrored_copy_merges_flush_faces() {
         want("bündig", paste_at(&s, &f, &[by]), 42000.0, 15);
     }
 }
+
+/// h9: Ein späteres Querloch durch den Zapfen kommt mit. Volumen aus der Formel (Fusion nähert die
+/// Durchdringung und zeigt 42093,10).
+#[test]
+fn a_cross_bore_comes_along() {
+    let post = shifted(k().make_cylinder(6.0, 10.0).unwrap(), v3(20.0, 20.0, 10.0));
+    let s = k().boolean(&plate(), &post, BoolOp::Union).unwrap();
+    let turn = DMat4::from_rotation_x(std::f64::consts::FRAC_PI_2);
+    let bar = k().make_cylinder(1.5, 30.0).unwrap();
+    let bar = k().transform(&bar, &turn).unwrap();
+    let s = named(minus(&s, &shifted(bar, v3(20.0, 35.0, 15.0))));
+    let own = |f: &Face| match &f.surface {
+        Surface::Cylinder { radius, .. } => (*radius - 6.0).abs() < 1e-9,
+        Surface::Plane { frame } => frame.z.z.abs() > 0.5 && (frame.origin.z - 20.0).abs() < 1e-9,
+        _ => false,
+    };
+    let f: Vec<_> = (s.faces.iter().filter(|(_, f)| own(f)))
+        .map(|(id, _)| id)
+        .collect();
+    want("h9", paste_at(&s, &f, &[far()]), 42093.63, 12);
+}
+
+fn shifted(s: Solid, by: DVec3) -> Solid {
+    k().transform(&s, &DMat4::from_translation(by)).unwrap()
+}

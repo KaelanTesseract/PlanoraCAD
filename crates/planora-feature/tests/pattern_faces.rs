@@ -241,6 +241,94 @@ fn optimized_copies_the_finished_faces() {
     error(&d, id, "kernel-face-op-not-patternable");
 }
 
+/// Großer Zapfen, später geändert, dann „Optimiert“ um 60 kopiert.
+fn later(z: f64, foot: bool, change: impl FnOnce(&mut Document)) -> (Document, FeatureId) {
+    let mut d = Document::new();
+    if z == 10.0 {
+        plate(&mut d);
+    } else {
+        step_plate(&mut d, z);
+    }
+    let mut steps = vec![pin(&mut d, (20.0, 20.0), 6.0, 10.0, 10.0, BodyOp::Join)];
+    if foot {
+        let f = blend(&mut d, steps[0], 10.0, round(2.0));
+        steps.push(f);
+    }
+    change(&mut d);
+    let id = add(&mut d, pattern(&steps, 2.0, 60.0, OPT));
+    (d, id)
+}
+
+fn cut(d: &mut Document, r: f64, z: f64, h: f64) {
+    pin(d, (20.0, 20.0), r, z, h, BodyOp::Cut);
+}
+
+/// k1 bis k5, h3: Ein späteres Loch bis in die Platte kommt mit, auch mit Fußrundung und auf einer
+/// anderen Stufe.
+#[test]
+fn optimized_bosses_keep_a_later_bore() {
+    let bore = |d: &mut Document| cut(d, 2.5, 0.0, 20.0);
+    let deep = |d: &mut Document| cut(d, 2.0, 5.0, 15.0);
+    let check = |(d, id): (Document, FeatureId), want: (f64, usize)| {
+        ok(&d, id);
+        expect(&d, &[want]);
+    };
+    check(later(10.0, true, bore), (41742.439, 15));
+    check(later(6.0, true, bore), (34116.289, 17));
+    check(later(10.0, true, deep), (42017.329, 16));
+    check(later(6.0, false, bore), (34046.748, 15));
+    check(later(10.0, false, deep), (41947.787, 14));
+}
+
+/// h1, h2, h6, h8, i3: Ein Loch, das im Zapfen endet, bildet mit ihm kein Objekt; was später
+/// obendrauf kam oder im Boden einer Tasche fehlt, bleibt weg.
+#[test]
+fn optimized_shapes_with_later_details() {
+    for foot in [false, true] {
+        let (d, id) = later(10.0, foot, |d| cut(d, 2.0, 14.0, 6.0));
+        error(&d, id, "kernel-face-op-not-patternable");
+    }
+    let (d, id) = later(10.0, false, |d| {
+        cut(d, 2.0, 0.0, 20.0);
+        cut(d, 4.0, 16.0, 4.0);
+    });
+    error(&d, id, "kernel-face-op-not-patternable");
+    let (d, id) = later(10.0, false, |d| {
+        pin(d, (20.0, 20.0), 3.0, 20.0, 4.0, BodyOp::Join);
+    });
+    ok(&d, id);
+    expect(&d, &[(42375.044, 12)]);
+    let mut d = Document::new();
+    plate(&mut d);
+    let pocket = pin(&mut d, (20.0, 20.0), 6.0, 4.0, 6.0, BodyOp::Cut);
+    cut(&mut d, 2.0, 0.0, 4.0);
+    let id = add(&mut d, pattern(&[pocket], 2.0, 60.0, OPT));
+    ok(&d, id);
+    expect(&d, &[(38592.566, 11)]);
+}
+
+/// Wie i3, aber die Tasche ist auch zur Seite offen.
+#[test]
+fn optimized_side_pocket_with_a_later_bore() {
+    let make = |bore: bool| {
+        let mut d = Document::new();
+        plate(&mut d);
+        let pocket = pin(&mut d, (20.0, 3.0), 6.0, 4.0, 6.0, BodyOp::Cut);
+        if bore {
+            pin(&mut d, (20.0, 4.0), 1.0, 0.0, 4.0, BodyOp::Cut);
+        }
+        let id = add(&mut d, pattern(&[pocket], 2.0, 60.0, OPT));
+        ok(&d, id);
+        bodies(&d)[0]
+    };
+    let (plain, with) = (make(false), make(true));
+    assert!(
+        (plain.0 - with.0 - 4.0 * std::f64::consts::PI).abs() < 0.01,
+        "{plain:?} {with:?}"
+    );
+    assert_eq!(with.1, plain.1 + 1);
+}
+
 /// g6: Ein neuer Körper wird kopiert.
 #[test]
 fn optimized_new_bodies() {

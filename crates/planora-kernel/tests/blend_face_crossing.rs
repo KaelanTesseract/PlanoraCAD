@@ -255,3 +255,34 @@ fn seeded_pockets_300() {
     let (ok, refused, unknown) = random_pockets(300, 0x5eed_0b02, 60);
     eprintln!("Kugeltaschen: {ok} Ok, {refused} abgelehnt, davon {unknown} nicht prüfbar");
 }
+
+/// Rohr auf einer Platte: Der Boden im Rohr liegt auf derselben Ebene wie der Plattendeckel, die
+/// Rundung am Fuß kommt ihm aber nicht nahe.
+#[test]
+fn the_foot_of_a_tube_can_be_rounded() {
+    let at = |s: Solid, p: DVec3| k().transform(&s, &DMat4::from_translation(p)).unwrap();
+    let plate = k().make_box(DVec3::new(40.0, 40.0, 10.0)).unwrap();
+    let post = at(
+        k().make_cylinder(6.0, 10.0).unwrap(),
+        DVec3::new(20.0, 20.0, 10.0),
+    );
+    let bore = at(
+        k().make_cylinder(2.5, 12.0).unwrap(),
+        DVec3::new(20.0, 20.0, 10.0),
+    );
+    let tube = k().boolean(&post, &bore, BoolOp::Difference).unwrap();
+    let s = k().boolean(&plate, &tube, BoolOp::Union).unwrap();
+    let foot = s.edges.iter().find(|(_, e)| {
+        let p = e.curve.point(0.5 * (e.t0 + e.t1)) - DVec3::new(20.0, 20.0, 10.0);
+        (p.length() - 6.0).abs() < 1e-9 && p.z.abs() < 1e-9
+    });
+    let done = fillet(&s, foot.unwrap().0, 2.0).unwrap().solid;
+    // Kehlquerschnitt (1 − π/4)·r², Schwerpunkt nach Guldin.
+    let (area, r) = ((1.0 - PI / 4.0) * 4.0, 2.0);
+    let arm = 6.0 + (r * r * r / 2.0 - (PI * r * r / 4.0) * (r - 4.0 * r / (3.0 * PI))) / area;
+    let want = 16000.0 + PI * (36.0 - 6.25) * 10.0 + 2.0 * PI * arm * area;
+    let got = planora_measure::mass_properties(&done, 1e-9, &|| false)
+        .unwrap()
+        .volume;
+    assert!((got - want).abs() < 0.5, "{got} statt {want}");
+}
