@@ -512,3 +512,35 @@ fn a_shrunk_canvas_averages_fine_lines() {
         }
     }
 }
+
+/// Scheitern die Pipelines der Deckflächen in der Grafikkarte, bleibt das Bild ohne Deckfläche
+/// stehen, statt das Programm abzubrechen; auch die Darstellungsstile fallen auf die Vorgabe zurück.
+#[test]
+fn failed_late_pipelines_leave_the_picture_without_cap() {
+    let Some((_, device, queue)) = gpu() else {
+        return;
+    };
+    let _g = gpu_lock();
+    let mesh = mesh_of(&k().make_box(DVec3::new(2.0, 3.0, 4.0)).unwrap());
+    let cam = camera(&[&mesh]);
+    let mut cb = frame(
+        &[&mesh],
+        &[blue()],
+        &cam,
+        DVec3::new(0.0, 0.0, 2.0),
+        DVec3::Z,
+        false,
+    );
+    cb.style = VisualStyle::Wireframe;
+    let mut scene = GpuScene::new(&device, wgpu::TextureFormat::Rgba8Unorm, false);
+    scene.break_late_pipelines_for_tests();
+    let mut resources = egui_wgpu::CallbackResources::default();
+    resources.insert(scene);
+    for _ in 0..2 {
+        let pixels = render_in(&device, &queue, &cb, &mut resources);
+        let centre = at(&pixels, (SIZE as usize / 2, SIZE as usize / 2));
+        assert!(!red(centre), "no section colour: {centre:?}");
+        assert_ne!(centre, [0, 0, 0, 255], "the body is still drawn");
+    }
+    assert!(!resources.get::<GpuScene>().unwrap().has_cap_pipelines());
+}
