@@ -829,7 +829,17 @@ pub fn constraint_name_among(
     driven: bool,
     supplement: bool,
 ) -> String {
-    let label = constraint_label(centers, kind);
+    let label = match kind {
+        // Beim Pfadmuster gibt es nur einen Abstand: Er heißt nicht „Abstand 1“.
+        ConstraintKind::PatternValue(id, PatternSlot::Spacing1, _)
+            if sk.pattern(*id).is_some_and(|p| {
+                matches!(p.kind, planora_sketch::pattern::PatternKind::Path { .. })
+            }) =>
+        {
+            tr!("sketch-field-distance")
+        }
+        _ => constraint_label(centers, kind),
+    };
     match shown_value(sk, kind, driven, supplement) {
         Some(v) if driven => format!("{label} ({})", value_text(kind, v)),
         Some(v) => format!("{label} {}", value_text(kind, v)),

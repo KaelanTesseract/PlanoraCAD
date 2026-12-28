@@ -291,3 +291,32 @@ fn a_click_takes_the_whole_path_across_corners_up_to_a_branch() {
     got.sort();
     assert_eq!(got, [r2.line, r2.arc, riser]);
 }
+
+/// M-D3: Der Abstand auf einem Pfad heißt in der Maßliste „Abstand“, nicht „Abstand 1“ (es gibt
+/// nur einen; „Abstand 1“ gehört zum Rechteckmuster mit zwei Richtungen).
+#[test]
+fn the_path_distance_is_not_called_distance_one() {
+    let mut r = Rig::new();
+    r.click(v(20.0, 0.0));
+    r.type_field(FieldKind::PatternDistance, "20");
+    r.finish().unwrap();
+    let sk = r.sk();
+    let names: Vec<String> = sk
+        .constraints()
+        .filter(|(_, c)| {
+            matches!(
+                c.kind,
+                planora_sketch::constraint::ConstraintKind::PatternValue(..)
+            )
+        })
+        .map(|(_, c)| planora_app::sketch_view::constraint_name(sk, &c.kind, false))
+        .collect();
+    assert!(!names.is_empty(), "das Maß steht in der Liste");
+    for n in &names {
+        assert!(
+            !n.starts_with("Abstand 1 ") && !n.starts_with("Abstand 2 "),
+            "{n}"
+        );
+    }
+    assert!(names.iter().any(|n| n.starts_with("Abstand ")), "{names:?}");
+}
