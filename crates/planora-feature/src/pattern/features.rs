@@ -284,7 +284,7 @@ pub(super) struct Play {
 
 impl Play {
     /// Dieselbe Handlung an jeder der Lagen `at`.
-    fn at_each(mut self, at: &[Move]) -> Play {
+    pub(super) fn at_each(mut self, at: &[Move]) -> Play {
         let spread = |old: &[Moves]| -> Vec<Moves> {
             let one = |m: &Move| {
                 let m = m.clone();
@@ -325,7 +325,7 @@ fn with_exits(mut action: Action, exits: Vec<Vec<Exit>>) -> Action {
 }
 
 /// Was der Schritt `step` tut; eine Anordnung zerfällt in die Schritte, die sie wiederholt.
-fn plays_of(
+pub(super) fn plays_of(
     doc: &Document,
     kernel: &AnalyticKernel,
     step: FeatureId,
@@ -527,7 +527,7 @@ fn plays(
     order.sort_by_key(|s| doc.index_of(*s));
     let steps: Arc<[FeatureId]> = order.clone().into();
     if set.compute == Compute::Optimized {
-        return optimized_plays(doc, id, &steps, places);
+        return optimized_plays(doc, kernel, id, &steps, places);
     }
     let at: Moves = places
         .iter()

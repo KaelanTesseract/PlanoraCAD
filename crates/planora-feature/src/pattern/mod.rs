@@ -9,6 +9,7 @@ pub(crate) mod home;
 mod kin;
 pub mod layout;
 pub mod mirror;
+mod smooth;
 pub mod step;
 mod threads;
 

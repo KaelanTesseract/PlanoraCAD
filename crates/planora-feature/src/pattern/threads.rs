@@ -9,6 +9,7 @@ use planora_math::{DVec3, Frame};
 
 use super::features::{Bench, Move, Stock, is_own, mark_new, moved_face};
 use super::home::Home;
+use super::smooth::turns_hand;
 use crate::combine::piece_key;
 use crate::cosmetic_thread::depth_range;
 use crate::error::FeatureError;
@@ -209,6 +210,8 @@ impl Bench<'_> {
             };
             let reach = shoulder.unwrap_or(exit);
             let too_long = |key| Err(FeatureError::InvalidInput(key));
+            // Als Flächen wächst das volle Gewinde mit der Wand der Kopie.
+            let depth = depth.filter(|_| moves.iter().all(|m| m.compute != Compute::Optimized));
             let own = span(self.doc, h, d, depth.unwrap_or(reach))?;
             match &h.tap {
                 // Auch an einer kürzeren Bohrung bleibt das Gewinde so lang wie am Original.
@@ -243,7 +246,8 @@ impl Bench<'_> {
                 .map(|(_, b)| &mut b.solid)
                 .collect();
             let wall = moved_tag(moves, face_mark(step, d.key, HoleZone::Wall));
-            let form = form_of(thread, true);
+            let mut form = form_of(thread, true);
+            form.right_handed ^= turns_hand(moves);
             let (done, fault) = thread_copy(
                 &mut solids,
                 &wall,
@@ -277,7 +281,7 @@ impl Bench<'_> {
     ) -> Result<(), FeatureError> {
         let tol = &self.kernel.tolerance;
         // „Identisch“ lässt eine frei gebliebene Kopie wie Fusion glatt.
-        let free = self.compute == Compute::Adjusted;
+        let free = self.compute != Compute::Identical;
         let part = |b: &super::features::BenchBody| {
             Self::takes_part(b, changed) && (free || b.stock != Stock::Loose)
         };
@@ -323,6 +327,7 @@ impl Bench<'_> {
             }
         }
         let mut spec = spec.clone();
+        spec.thread.right_handed ^= turns_hand(moves);
         if let Some(part) = spec.part.as_mut().filter(|_| turned) {
             part.end = match part.end {
                 ThreadEnd::Low => ThreadEnd::High,

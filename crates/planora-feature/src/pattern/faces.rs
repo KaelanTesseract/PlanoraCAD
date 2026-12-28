@@ -11,8 +11,10 @@ use planora_math::{DMat4, DVec3, Tolerance};
 
 use super::bodies::place_number;
 use super::features::{
-    Action, Bench, Compute, Move, Moves, Play, Stock, invalid, path_of, play, unsupported_reason,
+    Action, Bench, Compute, Move, Moves, Play, Stock, invalid, path_of, play, plays_of,
+    unsupported_reason,
 };
+use super::smooth::{guests, origins, smooth, thread_play, thread_steps, wall_under};
 use super::step::PatternStep;
 use crate::combine::Refused;
 use crate::compute::{Computed, visible_body};
@@ -65,6 +67,14 @@ pub(super) fn face_plays(
     visible: &[BodyRef],
 ) -> Result<Vec<Play>, FeatureError> {
     let at = moves_of(id, Arc::new([]), places);
+    let mut threads = Vec::new();
+    thread_steps(doc, &origins(picks), &mut threads);
+    if !threads.is_empty()
+        && let Some(flat) = smooth(doc, id, &threads)
+        && let Some(plays) = smooth_face_plays(doc, &flat, id, picks, places, &threads)?
+    {
+        return Ok(plays);
+    }
     let one = |pick: &FacePick| {
         let faces = picked(doc, visible, pick, &kernel.tolerance)?;
         let source = FaceSource {
@@ -76,6 +86,53 @@ pub(super) fn face_plays(
         Ok(source.play(id, &at))
     };
     picks.iter().map(one).collect()
+}
+
+/// [`face_plays`] mit den glatten Wänden aus `flat`, danach die Gewinde der Schritte `threads`.
+/// `None`, wenn sich eine Fläche dort nicht wiederfindet.
+fn smooth_face_plays(
+    doc: &Document,
+    flat: &Document,
+    id: FeatureId,
+    picks: &[FacePick],
+    places: &[(usize, DMat4)],
+    threads: &[FeatureId],
+) -> Result<Option<Vec<Play>>, FeatureError> {
+    let at = moves_of(id, Arc::new([]), places);
+    let mut out = Vec::new();
+    let mut own = threads.to_vec();
+    for pick in picks {
+        let Some(solid) = flat.body(pick.body) else {
+            return Ok(None);
+        };
+        let mut faces = Vec::new();
+        for r in &pick.faces {
+            let found = find_face(&[solid], r, &doc.kernel.tolerance);
+            let Some(face) = found.map(|f| f.face).ok().or_else(|| wall_under(solid, r)) else {
+                return Ok(None);
+            };
+            if !faces.contains(&face) {
+                own.extend(solid.faces[face].tag.as_ref().map(|t| FeatureId(t.origin)));
+                faces.push(face);
+            }
+        }
+        let source = FaceSource {
+            solid: solid.clone(),
+            key: doc.body_key(pick.body),
+            body: pick.body,
+            faces,
+        };
+        out.push(source.play(id, &at));
+    }
+    let at = moves_of(id, own.into(), places);
+    let keys: Vec<BodyKey> = picks.iter().map(|p| doc.body_key(p.body)).collect();
+    for step in threads {
+        if let Some(mut play) = thread_play(doc, *step)? {
+            play.changed.clone_from(&keys);
+            out.push(play.at_each(&at));
+        }
+    }
+    Ok(Some(out))
 }
 
 fn picked(
@@ -98,6 +155,7 @@ fn picked(
 /// „Optimiert“: alles, was am fertigen Körper von den Schritten `steps` stammt.
 pub(super) fn optimized_plays(
     doc: &Document,
+    kernel: &AnalyticKernel,
     id: FeatureId,
     steps: &Arc<[FeatureId]>,
     places: &[(usize, DMat4)],
@@ -110,6 +168,24 @@ pub(super) fn optimized_plays(
     }
     let at = moves_of(id, steps.clone(), places);
     let until = doc.index_of(id).unwrap_or(doc.features.len());
+    let mut threads = Vec::new();
+    thread_steps(doc, steps, &mut threads);
+    let guests = guests(doc, id, steps);
+    threads.extend(
+        guests
+            .iter()
+            .filter(|g| !threads.contains(g))
+            .copied()
+            .collect::<Vec<_>>(),
+    );
+    let flat = if threads.is_empty() {
+        None
+    } else {
+        smooth(doc, id, &threads)
+    };
+    let with_threads = flat.is_some();
+    let real = doc;
+    let doc = flat.as_ref().unwrap_or(doc);
     let mut out = Vec::new();
     for r in doc.visible_at(until) {
         let Some(solid) = doc.body(r) else {
@@ -133,6 +209,30 @@ pub(super) fn optimized_plays(
     }
     if out.is_empty() {
         return Err(invalid(tr!("pattern-error-no-faces")));
+    }
+    if with_threads {
+        let keys: Vec<BodyKey> = out.iter().flat_map(|p| p.changed.clone()).collect();
+        let mut after = Vec::new();
+        for step in steps.iter() {
+            let mut leaves = Vec::new();
+            thread_steps(real, &[*step], &mut leaves);
+            if leaves.is_empty() {
+                continue;
+            }
+            let inner = plays_of(real, kernel, *step)?;
+            after.extend(
+                inner
+                    .into_iter()
+                    .filter(|p| matches!(p.action, Action::Thread { .. })),
+            );
+        }
+        for step in guests {
+            after.extend(thread_play(real, step)?);
+        }
+        for mut play in after {
+            play.changed.clone_from(&keys);
+            out.push(play.at_each(&at));
+        }
     }
     Ok(out)
 }

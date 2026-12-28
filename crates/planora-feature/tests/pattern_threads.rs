@@ -266,7 +266,7 @@ fn u2_a_blind_hole_with_a_partial_thread() {
 }
 
 #[test]
-fn u3_u6_two_directions_and_a_pattern_of_a_pattern() {
+fn u3_two_directions() {
     for mode in NEW {
         let mut d = Document::new();
         plate(&mut d);
@@ -292,7 +292,12 @@ fn u3_u6_two_directions_and_a_pattern_of_a_pattern() {
         );
         ok(&d, p);
         volumes(&d, &[38574.72]);
+    }
+}
 
+#[test]
+fn u6_a_pattern_of_a_pattern() {
+    for mode in NEW {
         let mut d = Document::new();
         plate(&mut d);
         let h = tapped(&mut d);
@@ -508,4 +513,126 @@ fn w8_x1_a_full_thread_follows_the_wall_of_the_copy() {
         (Compute::Adjusted, &[59292.20]),
     ];
     twice(thick, 60.0, want);
+}
+
+// --- „Optimiert“ und Flächen: Gespiegelt wird aus rechts links ---
+
+const OPT: Compute = Compute::Optimized;
+
+/// Ordnet mit „Optimiert“ zweimal im Abstand `step` an.
+#[track_caller]
+fn optimized(
+    build: impl Fn(&mut Document) -> Vec<FeatureId>,
+    step: f64,
+    want: f64,
+) -> (Document, FeatureId) {
+    let mut d = Document::new();
+    let steps = build(&mut d);
+    let p = add(&mut d, pattern(&steps, 2.0, step, OPT));
+    ok(&d, p);
+    volumes(&d, &[want]);
+    (d, p)
+}
+
+#[test]
+fn optimized_repeats_holes_with_threads() {
+    let hole = |d: &mut Document| vec![tapped(d)];
+    let (d, _) = optimized(on_plate(hole), 40.0, 39524.31);
+    assert_eq!(hand(&d, 60.0), Some(true));
+    optimized(on_plate(hole), 80.0, 39642.19);
+}
+
+/// g5, u4: Das Gewinde wächst und schrumpft mit der Wand.
+#[test]
+fn an_optimized_thread_follows_the_wall() {
+    for (outline, want) in [(&THICK, 59283.06), (&THIN, 27666.02)] {
+        let build = |d: &mut Document| {
+            block(d, outline);
+            vec![tapped(d)]
+        };
+        optimized(build, 60.0, want);
+    }
+}
+
+#[test]
+fn an_optimized_mirror_turns_the_hand() {
+    for step in [false, true] {
+        let mut d = Document::new();
+        plate(&mut d);
+        let steps = if step {
+            bore_and_thread(&mut d)
+        } else {
+            vec![tapped(&mut d)]
+        };
+        let m = mirror(&mut d, &steps, OPT);
+        ok(&d, m);
+        volumes(&d, &[39523.10]);
+        assert_eq!(hand(&d, 20.0), Some(true));
+        assert_eq!(hand(&d, 80.0), Some(false));
+    }
+}
+
+#[test]
+fn optimized_steps_with_a_thread() {
+    optimized(on_plate(bore_and_thread), 40.0, 39525.51);
+    optimized(on_plate(bore_and_thread), 80.0, 39645.42);
+    optimized(on_plate(stud_and_thread), 40.0, 40529.23);
+    // t7: Das Gewinde am fertigen Zapfen geht mit.
+    let stud_only = |d: &mut Document| vec![stud_and_thread(d)[0]];
+    let (d, _) = optimized(on_plate(stud_only), 40.0, 40529.23);
+    assert_eq!(hand(&d, 60.0), Some(true));
+}
+
+/// t2, t5, t6: Fehler wie in Fusion.
+#[test]
+fn optimized_threads_without_a_place_are_errors() {
+    let thread_only = |d: &mut Document| vec![bore_and_thread(d)[1]];
+    let cases: [(&dyn Fn(&mut Document) -> Vec<FeatureId>, f64, &str); 3] = [
+        (&thread_only, 40.0, "pattern-error-no-faces"),
+        (&stud_and_thread, 80.0, "pattern-error-no-instance-hits"),
+        (&stud_and_thread, 120.0, "pattern-error-no-instance-hits"),
+    ];
+    for (build, step, key) in cases {
+        let mut d = Document::new();
+        plate(&mut d);
+        let steps = build(&mut d);
+        let p = add(&mut d, pattern(&steps, 2.0, step, OPT));
+        error(&d, p, key);
+    }
+}
+
+#[test]
+fn u5_the_faces_of_a_tapped_hole_are_repeated() {
+    let mut d = Document::new();
+    plate(&mut d);
+    let h = tapped(&mut d);
+    let body = d.visible_bodies()[0].body;
+    let s = d.body(body).unwrap();
+    let own = |f: &planora_kernel::Face| f.tag.as_ref().is_some_and(|t| t.origin == h.0);
+    let faces = s.faces.iter().filter(|(_, f)| own(f));
+    let faces = faces
+        .map(|(f, _)| FaceRef::from_face(s, f, &Tolerance::default()).unwrap())
+        .collect();
+    let mut kind = pattern(&[h], 2.0, 40.0, OPT);
+    if let FeatureKind::Pattern(p) = &mut kind {
+        p.objects = PlacedObjects::Faces(vec![FacePick { body, faces }]);
+    }
+    let p = add(&mut d, kind);
+    ok(&d, p);
+    volumes(&d, &[39524.31]);
+    assert_eq!(hand(&d, 60.0), Some(true));
+}
+
+#[test]
+fn an_optimized_pattern_of_an_optimized_pattern() {
+    let mut d = Document::new();
+    plate(&mut d);
+    let h = tapped(&mut d);
+    let inner = add(&mut d, pattern(&[h], 2.0, 15.0, OPT));
+    let m = mirror(&mut d, &[h, inner], OPT);
+    ok(&d, m);
+    volumes(&d, &[39048.01]);
+    for (x, right) in [(35.0, true), (65.0, false), (80.0, false)] {
+        assert_eq!(hand(&d, x), Some(right), "x = {x}");
+    }
 }
