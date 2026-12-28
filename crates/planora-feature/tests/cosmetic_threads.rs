@@ -80,6 +80,7 @@ fn m10() -> HoleTap {
         )
         .unwrap(),
         range: None,
+        modeled: false,
     }
 }
 

@@ -221,6 +221,11 @@ impl Details {
         self.smooth[face.index()].iter().map(|(_, g)| *g)
     }
 
+    /// Kanten, an denen `face` glatt in eine andere Fläche übergeht.
+    pub(crate) fn smooth_edges(&self, face: Id<Face>) -> &[(Id<Edge>, Id<Face>)] {
+        &self.smooth[face.index()]
+    }
+
     pub(crate) fn is_round(&self, face: Id<Face>) -> bool {
         matches!(
             self.get(face),

@@ -5,7 +5,7 @@
 //! Schnitte: Ebene (linear), Zylinder, Kegel, Kugel (quadratisch im lokalen Rahmen der Fläche),
 //! Torus (Vorzeichenwechsel der impliziten Funktion auf 2048 Stützstellen, Bisektion; Berührung
 //! ohne Vorzeichenwechsel ist unsicher, außer der Strahl beginnt auf dem Torus und entfernt sich
-//! von ihm), Freiform (`ray_hits_checked` des Kernels; verweigert er einen fast tangentialen
+//! von ihm), Freiform (`ray_hits_in` des Kernels; verweigert er einen fast tangentialen
 //! Strahl, entscheidet eine eigene Unterteilung der Bézier-Flicken mit strengen Ausschlüssen, siehe
 //! `nurbs_hits`).
 //!
@@ -35,9 +35,12 @@ use planora_kernel::boolean::{
     CurveSurface, FaceGeom, Seg, curve_surface_roots, face_geom, loop_points, points_to_uv,
     points_to_uv_indexed, winding,
 };
+use planora_kernel::nurbs_surface::ray_tree::{Held, RayStore, RayTree};
+use planora_kernel::thread_form::is_thread_flank;
 use planora_kernel::{Curve, Surface};
 use planora_math::nurbs::BezierPatch;
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
+use std::cell::Cell;
 use std::f64::consts::PI;
 
 /// Einordnungs- und Hüllbox-Toleranz in Vielfachen von `geom_tol(E)`.
@@ -79,6 +82,14 @@ const PATCH_MAX_DEPTH: usize = 40;
 const PATCH_MAX_VISITS: usize = 20_000;
 const PATCH_FLATNESS: f64 = 1e-3;
 const PATCH_GRAZING_COS: f64 = 0.01;
+/// So viel weniger als `|d·n|` darf sich `d·n` im Flicken ändern ([`crosses_once`]).
+const TURN_MARGIN: f64 = 4.0;
+/// Vorprüfung dazu: So viel dünner als der Anstieg des Strahls muss die Schicht des Flickens sein.
+const THICK_SLAB: f64 = 2.0;
+/// Bis hier ist `d·n` von null nicht sicher zu unterscheiden.
+const PATCH_NORMAL_NOISE: f64 = 1e-7;
+/// So viele Flickendiagonalen neben der Flickenmitte liegt ein Durchstoß noch dicht dabei.
+const NEAR_LEAF: f64 = 4.0;
 const PATCH_PAD_REL: f64 = 1e-12;
 const PATCH_NEWTON_STEPS: usize = 32;
 const PATCH_RESIDUAL_REL: f64 = 1e-12;
@@ -120,23 +131,64 @@ pub enum Ray {
 pub trait Caster {
     /// Wie [`Scene::cast`].
     fn cast(&self, origin: DVec3, dir: DVec3, min_s: f64) -> Ray;
+
+    /// Wie [`Caster::cast`], nur gegen die Fläche `(Körper, Fläche)`; `None`, wenn das nicht
+    /// unterstützt wird. Ein Treffer auf der Fläche hinter `enough` genügt dem Aufrufer: Die übrigen
+    /// können dann fehlen.
+    fn cast_face(
+        &self,
+        _face: (usize, usize),
+        _origin: DVec3,
+        _dir: DVec3,
+        _min_s: f64,
+        _enough: f64,
+    ) -> Option<Ray> {
+        None
+    }
+
+    /// Flicken, die streifende Strahlen bisher untersucht haben (Maß für die Rechenzeit).
+    fn patch_visits(&self) -> u64 {
+        0
+    }
+}
+
+/// Vorgaben und Zähler der Flickenteilung.
+#[derive(Clone, Copy)]
+struct Search<'a> {
+    /// Zählt die Flicken aller Strahlen ([`Caster::patch_visits`]).
+    visits: &'a Cell<u64>,
+    /// Gewindeflanke: nur quer zur Krümmung halbieren ([`split_bent`](planora_kernel::nurbs_surface::ray_tree::Roots::split_bent)). Beulen in beiden
+    /// Richtungen lösen sich so zu langsam auf.
+    flank: bool,
 }
 
 /// Schnittparameter `s` und, wenn bekannt (Freiform), die Flächenparameter `(u, v)`.
 type Candidate = (f64, Option<(f64, f64)>);
-/// Berührstelle der Flickenteilung: Strahlparameter und Diagonale des Flickens.
-type Touch = (f64, f64);
+/// Prüfungen der Flickenteilung: Macht eine Berührung (Strahlparameter, Diagonale des Flickens) den
+/// Strahl unsicher; genügt ein Treffer schon.
+type LeafTests<'a> = (
+    &'a dyn Fn(f64, f64) -> Result<(), &'static str>,
+    &'a dyn Fn(f64, (f64, f64)) -> bool,
+);
 /// Lagefragen an eine Freiformfläche: liegt ein Punkt auf der beschnittenen Fläche; liegt er
-/// höchstens `tol` + Größe von ihrem Rand entfernt.
-type FaceTests<'a> = (&'a dyn Fn(DVec3) -> bool, &'a dyn Fn(DVec3, f64) -> bool);
+/// höchstens `tol` + Größe von ihrem Rand entfernt; genügt ein Treffer (Strahlparameter,
+/// Flächenparameter) schon.
+type FaceTests<'a> = (
+    &'a dyn Fn(DVec3) -> bool,
+    &'a dyn Fn(DVec3, f64) -> bool,
+    &'a dyn Fn(f64, (f64, f64)) -> bool,
+);
 
 /// Eine Fläche, vorbereitet für viele Strahlen.
 struct FaceData {
     body: usize,
     face: usize,
     region: Region,
-    /// Freiform: Bézier-Flicken (beim ersten Bedarf zerlegt; None, wenn zu viele).
-    patches: std::cell::OnceCell<Option<Vec<BezierPatch>>>,
+    /// Flanke eines modellierten Gewindes?
+    flank: bool,
+    /// Freiform: Unterteilung in [`Scene::store`] (beim ersten Bedarf; None, wenn zu viele
+    /// Bézier-Flicken).
+    tree: std::cell::OnceCell<Option<RayTree>>,
     /// Hüllbox der Fläche, aufgebläht.
     lo: DVec3,
     hi: DVec3,
@@ -154,6 +206,10 @@ pub(crate) struct Region {
     /// Hüllbox je Randstück (gleiche Reihenfolge) und je Randpolygon (im Parameterraum): Bei
     /// Flächen mit vielen Löchern prüft die Einordnung nur Randstücke und Polygone in der Nähe.
     seg_boxes: Vec<(DVec3, DVec3)>,
+    /// Freiform-Randstücke: Hüllboxen ihrer Teile (siehe [`seg_part_boxes`]).
+    seg_parts: Vec<Vec<(DVec3, DVec3)>>,
+    /// Stützpunkte der Fußpunktsuche je Randstück ([`Seg::search_points`]).
+    seg_points: Vec<Vec<DVec3>>,
     poly_boxes: Vec<(DVec2, DVec2)>,
     /// Größte Bandbreite aller Randstücke (mindestens die Einordnungstoleranz): Randstücke, deren
     /// Hüllbox weiter entfernt liegt, können weder Rand noch nächster Randpunkt im Band sein.
@@ -170,6 +226,13 @@ impl Region {
             .collect();
         let segs = seg_infos(&geom, tol);
         let seg_boxes = geom.loops.iter().flatten().map(seg_bbox).collect();
+        let seg_parts = geom.loops.iter().flatten().map(seg_part_boxes).collect();
+        let seg_points = geom
+            .loops
+            .iter()
+            .flatten()
+            .map(Seg::search_points)
+            .collect();
         let poly_boxes = polys
             .iter()
             .map(|poly| {
@@ -185,6 +248,8 @@ impl Region {
             polys,
             segs,
             seg_boxes,
+            seg_parts,
+            seg_points,
             poly_boxes,
             reach,
         }
@@ -289,6 +354,11 @@ fn seg_infos(g: &FaceGeom, tol: f64) -> Vec<SegInfo> {
 /// einmal berechnet).
 pub struct Scene {
     faces: Vec<FaceData>,
+    /// Gemerkte Unterteilungen aller Freiformflächen, zusammen begrenzt; mit der Szene (also
+    /// nach der Ansicht, auch nach Abbruch oder Fehler) wieder frei.
+    store: RayStore,
+    /// Siehe [`Caster::patch_visits`].
+    patch_visits: Cell<u64>,
     /// Hüllbox-Baum über den (aufgeblähten) Flächenboxen: Strahlen und Durchstoßsuche prüfen
     /// nur Flächen, deren Box sie erreichen (bei vielen Körpern sonst je Strahl alle Flächen).
     bvh: Bvh,
@@ -319,7 +389,7 @@ impl Scene {
         let mut all_hi = DVec3::splat(f64::NEG_INFINITY);
         for (bi, body) in bodies.iter().enumerate() {
             let solid = body.solid;
-            for (fid, _) in solid.faces.iter() {
+            for (fid, face) in solid.faces.iter() {
                 progress.check()?;
                 let geom = face_geom(solid, fid);
                 check_finite(&geom.surface)?;
@@ -338,7 +408,8 @@ impl Scene {
                     body: bi,
                     face: fid.index(),
                     region: Region::new(geom, pad),
-                    patches: std::cell::OnceCell::new(),
+                    flank: is_thread_flank(&face.surface, face.tag.as_ref()),
+                    tree: std::cell::OnceCell::new(),
                     lo: lo - DVec3::splat(p),
                     hi: hi + DVec3::splat(p),
                 });
@@ -352,6 +423,8 @@ impl Scene {
         let bvh = Bvh::new(&faces);
         Ok(Scene {
             faces,
+            store: RayStore::new(RAY_STORE_BYTES),
+            patch_visits: Cell::new(0),
             bvh,
             reach: diameter + extent,
             scene_lo: all_lo,
@@ -384,9 +457,8 @@ impl Scene {
                         .all()),
             "ray origin more than `extent` outside the scene: `reach` is too short"
         );
-        let mut out = Vec::new();
         if min_s >= self.reach {
-            return Ray::Hits(out);
+            return Ray::Hits(Vec::new());
         }
         // Flächen, deren Box der Strahl erreicht, in ihrer Reihenfolge (gleiches Ergebnis wie
         // die Prüfung aller Flächen).
@@ -394,11 +466,18 @@ impl Scene {
         self.bvh
             .ray(origin, d, min_s, self.reach, &mut |i| idx.push(i));
         idx.sort_unstable();
+        self.cast_among(idx, origin, d, min_s, f64::INFINITY)
+    }
+
+    /// Treffer mit den Flächen `idx` (Richtung `d` normiert), siehe [`Scene::cast`]; `enough` wie bei
+    /// [`Caster::cast_face`].
+    fn cast_among(&self, idx: Vec<usize>, origin: DVec3, d: DVec3, min_s: f64, enough: f64) -> Ray {
+        let mut out = Vec::new();
         for f in idx.into_iter().map(|i| &self.faces[i]) {
             let Some((sa, sb)) = ray_box(origin, d, min_s, self.reach, f.lo, f.hi) else {
                 continue;
             };
-            let cands = match self.face_hits(f, origin, d, min_s, (sa, sb)) {
+            let cands = match self.face_hits(f, origin, d, (min_s, enough), (sa, sb)) {
                 Ok(c) => c,
                 Err(why) => return Ray::Unsafe(why),
             };
@@ -429,7 +508,7 @@ impl Scene {
         f: &FaceData,
         o: DVec3,
         d: DVec3,
-        min_s: f64,
+        (min_s, enough): (f64, f64),
         (sa, sb): (f64, f64),
     ) -> Result<Vec<Candidate>, &'static str> {
         let e = self.extent;
@@ -531,27 +610,22 @@ impl Scene {
                     let uv = f.region.geom.surface.project(p);
                     self.classify(f, p, uv).is_some()
                 };
-                let Some(patches) = f
-                    .patches
-                    .get_or_init(|| n.surface().bezier_patches().ok())
-                    .as_deref()
-                else {
+                let Some(tree) = f.tree.get_or_init(|| self.store.tree(n)) else {
                     return Err("freeform face cannot be decided safely");
                 };
                 // Abstand zum Rand der Fläche (Randkurven einschließlich Nähte, also auch zum
                 // Rand des Parameterbereichs, soweit er Rand der Fläche ist).
                 let near_rim =
                     |p: DVec3, size: f64| f.region.rim_distance(p) <= self.tol.linear + size;
-                return nurbs_hits(
-                    n,
-                    patches,
-                    o,
-                    d,
-                    (start, end),
-                    e,
-                    min_s,
-                    (&on_face, &near_rim),
-                );
+                let done = |t: f64, uv: (f64, f64)| {
+                    t > enough && self.classify(f, o + d * t, uv).is_some()
+                };
+                let tests = (&on_face as _, &near_rim as _, &done as _);
+                let search = Search {
+                    visits: &self.patch_visits,
+                    flank: f.flank,
+                };
+                return nurbs_hits(n, tree, o, d, (start, end), e, min_s, tests, search);
             }
         };
         Ok(roots.into_iter().map(|s| (s, None)).collect())
@@ -573,20 +647,21 @@ impl Region {
         let mut nearest: Option<(f64, &Seg, SegInfo, f64)> = None;
         let mut in_band = false;
         let reach = self.reach.max(tol);
-        for ((s, info), (lo, hi)) in self
+        for (((s, info), (lo, hi)), (parts, points)) in self
             .geom
             .loops
             .iter()
             .flatten()
             .zip(&self.segs)
             .zip(&self.seg_boxes)
+            .zip(self.seg_parts.iter().zip(&self.seg_points))
         {
             // Hüllbox weiter als jedes Band entfernt: weder Rand noch nächster Randpunkt im Band
             // (NaN-Boxen werden nicht übersprungen).
-            if p.clamp(*lo, *hi).distance(p) > reach {
+            if p.clamp(*lo, *hi).distance(p) > reach || parts_distance(parts, p) > reach {
                 continue;
             }
-            let (fr, dist) = s.closest(p);
+            let (fr, dist) = s.closest_among(points, p);
             if dist <= tol {
                 return Some(HitClass::Boundary);
             }
@@ -640,11 +715,18 @@ impl Region {
     /// Kleinster Abstand von `p` zu einem Randstück der Fläche (Nähte eingeschlossen).
     pub(crate) fn rim_distance(&self, p: DVec3) -> f64 {
         let mut best = f64::INFINITY;
-        for (s, (lo, hi)) in self.geom.loops.iter().flatten().zip(&self.seg_boxes) {
-            if p.clamp(*lo, *hi).distance(p) >= best {
+        for ((s, (lo, hi)), (parts, points)) in self
+            .geom
+            .loops
+            .iter()
+            .flatten()
+            .zip(&self.seg_boxes)
+            .zip(self.seg_parts.iter().zip(&self.seg_points))
+        {
+            if p.clamp(*lo, *hi).distance(p) >= best || parts_distance(parts, p) >= best {
                 continue;
             }
-            best = best.min(s.closest(p).1);
+            best = best.min(s.closest_among(points, p).1);
         }
         best
     }
@@ -762,6 +844,29 @@ impl Scene {
 impl Caster for Scene {
     fn cast(&self, origin: DVec3, dir: DVec3, min_s: f64) -> Ray {
         Scene::cast(self, origin, dir, min_s)
+    }
+
+    fn cast_face(
+        &self,
+        face: (usize, usize),
+        origin: DVec3,
+        dir: DVec3,
+        min_s: f64,
+        enough: f64,
+    ) -> Option<Ray> {
+        let i = self
+            .faces
+            .binary_search_by_key(&face, |f| (f.body, f.face))
+            .ok()?;
+        let len = dir.length();
+        if !(origin.is_finite() && len.is_finite() && len > 0.0) || min_s >= self.reach {
+            return None;
+        }
+        Some(self.cast_among(vec![i], origin, dir / len, min_s, enough))
+    }
+
+    fn patch_visits(&self) -> u64 {
+        self.patch_visits.get()
     }
 }
 
@@ -1188,7 +1293,7 @@ fn torus_roots_sampled(
 }
 
 /// Schnitte des Strahls `o + s·d`, `s ∈ [start, end]`, mit der Freiformfläche: zuerst
-/// `ray_hits_checked` des Kernels. Der Kernel verweigert jeden Strahl, der ein Flächenstück fast
+/// `ray_hits_in` des Kernels. Der Kernel verweigert jeden Strahl, der ein Flächenstück fast
 /// tangential durchläuft (`RAY_GRAZING_COS`) – etwa Prüfstrahlen vom Umriss der Fläche oder von
 /// einer Kante, an der eine Freiformwand tangential ansetzt. Dann entscheidet
 /// [`patch_hits`] (Unterteilung der Bézier-Flicken mit strengen Ausschlüssen). Bleiben dort
@@ -1206,38 +1311,47 @@ fn torus_roots_sampled(
 #[allow(clippy::too_many_arguments)]
 fn nurbs_hits(
     n: &planora_kernel::NurbsSurfaceData,
-    patches: &[BezierPatch],
+    tree: &RayTree,
     o: DVec3,
     d: DVec3,
     (start, end): (f64, f64),
     e: f64,
     min_s: f64,
-    (on_face, near_rim): FaceTests,
+    (on_face, near_rim, done): FaceTests,
+    search: Search,
 ) -> Result<Vec<Candidate>, &'static str> {
-    if let Some(h) = n.ray_hits_checked(o + d * start, d, end - start) {
+    if let Some(h) = n.ray_hits_in(tree, o + d * start, d, end - start) {
         return Ok(h
             .into_iter()
             .map(|(t, u, v)| (t + start, Some((u, v))))
             .collect());
     }
-    let (hits, touches) = patch_hits(n, patches, o, d, (start, end), IMPLICIT_LEAF_REL * e)?;
-    let on_surface = n.signed_distance(o).abs() <= IN_SURFACE_REL * e;
+    let on_surface = std::cell::LazyCell::new(|| n.signed_distance(o).abs() <= IN_SURFACE_REL * e);
     let skip = start + crate::limits::own_eps(e);
-    for (t, size) in touches {
-        if on_surface && t <= skip {
-            continue;
+    let touch = |t: f64, size: f64| {
+        if t <= min_s || (t <= skip && *on_surface) {
+            return Ok(());
         }
-        if t > min_s {
-            let p = o + d * t;
-            if on_face(p) {
-                return Err("ray grazes a freeform face");
-            }
-            if near_rim(p, size) {
-                return Err("ray grazes the rim of a freeform face");
-            }
+        let p = o + d * t;
+        if on_face(p) {
+            Err("ray grazes a freeform face")
+        } else if near_rim(p, size) {
+            Err("ray grazes the rim of a freeform face")
+        } else {
+            Ok(())
         }
-    }
-    Ok(hits)
+    };
+    let tests = (&touch as _, done);
+    patch_hits(
+        n,
+        tree,
+        o,
+        d,
+        (start, end),
+        IMPLICIT_LEAF_REL * e,
+        tests,
+        search,
+    )
 }
 
 /// Schnitte des Strahls mit den Bézier-Flicken der Fläche durch Unterteilung (Gewichte positiv:
@@ -1247,37 +1361,47 @@ fn nurbs_hits(
 /// Ebenheit ≤ 1e-3 · Diagonale, `|d·n| ≥ RAY_GRAZING_COS`) entscheidet Newton (Treffer im
 /// Flicken oder keiner); streifende werden – anders als im Kernel – weiter geteilt, bis die
 /// Diagonale `leaf` unterschreitet. Dort liefert Newton einen Treffer, sonst ist die Stelle
-/// eine Berührung (Rückgabe: Strahlparameter und Flickendiagonale). Mehr als
+/// eine Berührung; `touch` (Strahlparameter, Flickendiagonale) sagt sofort, ob sie den Strahl
+/// unsicher macht. Läuft er weit an der Fläche entlang, endet die Suche so an der ersten Stelle.
+/// Ebenso endet sie am ersten Treffer, der `done` genügt.
+///
+/// Ein ebener Flicken gilt trotz `|d·n| < PATCH_GRAZING_COS` nicht als streifend, wenn `d·n` in
+/// ihm das Vorzeichen behält ([`crosses_once`]): Läge mehr als ein Treffer im Flicken,
+/// stünde seine Normale irgendwo quer zur Verbindung beider, also quer zum Strahl. Findet Newton dann
+/// den einen Durchstoß dicht neben dem Flicken, liegt im Flicken keiner. Mehr als
 /// `PATCH_MAX_VISITS` Flicken → unsicher.
+#[allow(clippy::too_many_arguments)]
 fn patch_hits(
     n: &planora_kernel::NurbsSurfaceData,
-    patches: &[BezierPatch],
+    tree: &RayTree,
     o: DVec3,
     d: DVec3,
     (start, end): (f64, f64),
     leaf: f64,
-) -> Result<(Vec<Candidate>, Vec<Touch>), &'static str> {
+    (touch, done): LeafTests,
+    search: Search,
+) -> Result<Vec<Candidate>, &'static str> {
     const UNSAFE: &str = "freeform face cannot be decided safely";
     let sf = n.surface();
-    let scale = patches
+    let tree = tree.roots();
+    let scale = tree
+        .nodes()
         .iter()
-        .map(|q| {
-            let (lo, hi) = q.bounds();
-            lo.abs().max(hi.abs()).max_element()
-        })
+        .map(|q| q.lo.abs().max(q.hi.abs()).max_element())
         .fold(o.abs().max_element(), f64::max)
         .max(1.0);
     let pad = PATCH_PAD_REL * scale;
-    let mut stack: Vec<(BezierPatch, usize)> = patches.iter().map(|q| (q.clone(), 0)).collect();
+    let mut stack: Vec<(Held<'_>, usize)> =
+        tree.nodes().iter().map(|q| (Held::Kept(q), 0)).collect();
     let mut visits = 0usize;
     let mut hits: Vec<Candidate> = Vec::new();
-    let mut touches = Vec::new();
     while let Some((q, depth)) = stack.pop() {
         visits += 1;
+        search.visits.set(search.visits.get() + 1);
         if visits > PATCH_MAX_VISITS {
             return Err(UNSAFE);
         }
-        let (lo, hi) = q.bounds();
+        let (lo, hi) = (q.lo, q.hi);
         let Some((t0, t1)) = ray_box(
             o,
             d,
@@ -1288,24 +1412,24 @@ fn patch_hits(
         ) else {
             continue;
         };
-        let (uc, vc) = (0.5 * (q.u.0 + q.u.1), 0.5 * (q.v.0 + q.v.1));
-        let mut nrm = sf.normal(uc, vc);
+        let (uc, vc) = q.center();
+        let (mut nrm, mut slo, mut shi) = q.slab(n);
         if nrm == DVec3::ZERO {
             // Pol oder entartete Mitte: Normale der Eckdiagonalen (jede Richtung ist zulässig,
             // die Schicht bleibt eine strenge Schranke).
-            let c = &q.control;
-            let (nu, nv) = (q.degree_u + 1, q.degree_v + 1);
+            let c = &q.patch.control;
+            let (nu, nv) = (q.patch.degree_u + 1, q.patch.degree_v + 1);
             let a = c[nu * nv - 1] - c[0];
             let b = c[nv - 1] - c[(nu - 1) * nv];
             nrm = a.cross(b).normalize_or_zero();
-        }
-        if nrm != DVec3::ZERO {
-            let (mut slo, mut shi) = (f64::INFINITY, f64::NEG_INFINITY);
-            for c in &q.control {
+            (slo, shi) = (f64::INFINITY, f64::NEG_INFINITY);
+            for c in &q.patch.control {
                 let x = nrm.dot(*c);
                 slo = slo.min(x);
                 shi = shi.max(x);
             }
+        }
+        if nrm != DVec3::ZERO {
             let (sa, sb) = (nrm.dot(o + d * t0), nrm.dot(o + d * t1));
             if (sa < slo - pad && sb < slo - pad) || (sa > shi + pad && sb > shi + pad) {
                 continue;
@@ -1314,25 +1438,55 @@ fn patch_hits(
         let diag = (hi - lo).length();
         let small = diag <= leaf || depth >= PATCH_MAX_DEPTH;
         let flat = q.flatness() <= PATCH_FLATNESS * diag;
-        let grazing = nrm == DVec3::ZERO || nrm.dot(d).abs() < PATCH_GRAZING_COS;
-        if small || (flat && !grazing) {
-            match leaf_newton(sf, n, &q, o, d, (uc, vc), scale) {
-                Some((t, u, v)) => {
+        let steep = nrm.dot(d).abs() >= PATCH_GRAZING_COS;
+        // Ist die Schicht dicker als der Strahl auf Flickenlänge steigt, dreht sich die Normale zu
+        // stark; die genaue Prüfung lohnt dann nicht.
+        let once = flat
+            && !steep
+            && nrm != DVec3::ZERO
+            && nrm.dot(d).abs() * diag > THICK_SLAB * (shi - slo)
+            && crosses_once(sf, n, &q.patch, nrm, d);
+        if small || (flat && steep) || once {
+            match leaf_newton(sf, n, &q.patch, o, d, (uc, vc), scale) {
+                Some((t, u, v, true)) => {
                     if t >= start && t <= end {
+                        if done(t, (u, v)) {
+                            return Ok(vec![(t, Some((u, v)))]);
+                        }
                         hits.push((t, Some((u, v))));
                     }
                     continue;
                 }
-                None if small => {
-                    touches.push(((0.5 * (lo + hi) - o).dot(d).clamp(start, end), diag));
+                Some((t, _, _, false))
+                    if once && (o + d * t).distance(0.5 * (lo + hi)) <= NEAR_LEAF * diag =>
+                {
+                    continue;
+                }
+                _ if small => {
+                    touch((0.5 * (lo + hi) - o).dot(d).clamp(start, end), diag)?;
                     continue;
                 }
                 // Ebener, nicht streifender Flicken ohne Konvergenz: weiter teilen.
-                None => {}
+                _ => {}
             }
         }
-        for c in q.subdivide() {
-            stack.push((c, depth + 1));
+        // Streifend liegen die Teile im Hüllquader oft neben dem Strahl: Die Kontrollpunkte liegen dann
+        // quer zu Strahl und Normale alle auf einer Seite (streng für jede Richtung `side ⟂ d`).
+        let side = if steep { DVec3::ZERO } else { d.cross(nrm) };
+        let at = side.dot(o);
+        let parts = if search.flank {
+            tree.split_bent(n, &q)
+        } else {
+            tree.split(&q).into()
+        };
+        for c in parts {
+            let (left, right) = c.patch.control.iter().fold((false, false), |(l, r), p| {
+                let x = side.dot(*p) - at;
+                (l || x <= pad, r || x >= -pad)
+            });
+            if left && right {
+                stack.push((c, depth + 1));
+            }
         }
     }
     hits.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1343,11 +1497,32 @@ fn patch_hits(
             out.push(h);
         }
     }
-    Ok((out, touches))
+    Ok(out)
 }
 
-/// Newton auf `S(u, v) − o − t·d = 0` vom Flickenmittelpunkt aus; `Some((t, u, v))`, wenn er
-/// konvergiert (Rest ≤ `PATCH_RESIDUAL_REL · Maß`) und `(u, v)` im Flicken liegt (± 1e-9 der
+/// Trifft der Strahl den ebenen Flicken `q` (Normale `nrm` in der Mitte) höchstens einmal? `d·n`
+/// weicht an seinen Ecken höchstens um `|d·nrm| / TURN_MARGIN` vom Wert in der Mitte ab, wird im
+/// Flicken also nirgends null. Eine Drehung der Normale um den Strahl herum stört nicht.
+fn crosses_once(
+    sf: &planora_math::nurbs::NurbsSurface,
+    n: &planora_kernel::NurbsSurfaceData,
+    q: &BezierPatch,
+    nrm: DVec3,
+    d: DVec3,
+) -> bool {
+    let mid = nrm.dot(d);
+    mid.abs() > PATCH_NORMAL_NOISE
+        && [q.u.0, q.u.1].iter().all(|&u| {
+            [q.v.0, q.v.1].iter().all(|&v| {
+                let (u, v) = n.wrap(u, v);
+                let c = sf.normal(u, v);
+                c != DVec3::ZERO && (c.dot(d) - mid).abs() <= mid.abs() / TURN_MARGIN
+            })
+        })
+}
+
+/// Newton auf `S(u, v) − o − t·d = 0` vom Flickenmittelpunkt aus; `Some((t, u, v, innen))`, wenn er
+/// konvergiert (Rest ≤ `PATCH_RESIDUAL_REL · Maß`). `innen`: `(u, v)` liegt im Flicken (± 1e-9 der
 /// Bereichsbreite, geschlossene Richtungen auch um eine Periode versetzt).
 fn leaf_newton(
     sf: &planora_math::nurbs::NurbsSurface,
@@ -1357,7 +1532,7 @@ fn leaf_newton(
     d: DVec3,
     (u0, v0): (f64, f64),
     scale: f64,
-) -> Option<(f64, f64, f64)> {
+) -> Option<(f64, f64, f64, bool)> {
     let limit = PATCH_RESIDUAL_REL * scale;
     let (mut u, mut v) = (u0, v0);
     let mut t = (sf.point(u, v) - o).dot(d);
@@ -1394,8 +1569,9 @@ fn leaf_newton(
             y >= a - s && y <= b + s
         })
     };
-    (inside(u, q.u, du1 - du0, n.is_periodic_u()) && inside(v, q.v, dv1 - dv0, n.is_periodic_v()))
-        .then_some((t, wu, wv))
+    let within = inside(u, q.u, du1 - du0, n.is_periodic_u())
+        && inside(v, q.v, dv1 - dv0, n.is_periodic_v());
+    Some((t, wu, wv, within))
 }
 /// Nullstelle von `f` in `[a, b]` mit `f(a)` vom Vorzeichen `fa`, `f(b)` vom anderen.
 fn bisect(f: &impl Fn(f64) -> f64, mut a: f64, mut b: f64, fa: f64) -> f64 {
@@ -1507,6 +1683,60 @@ fn face_bbox(g: &FaceGeom) -> (DVec3, DVec3) {
         }
         Surface::Nurbs(n) => n.control_bounds(),
     }
+}
+
+/// Grenze der gemerkten Flickenunterteilungen einer Ansicht (Bytes, alle Flächen zusammen).
+const RAY_STORE_BYTES: usize = 256 << 20;
+/// Teile je Bézier-Abschnitt eines Freiform-Randstücks ([`seg_part_boxes`]).
+const SEG_PARTS: usize = 16;
+
+/// Hüllboxen der Teile eines Freiform-Randstücks: je Bézier-Abschnitt [`SEG_PARTS`] gleich lange
+/// Teile, begrenzt durch ihre Kontrollpunkte. Zusammen enthalten sie das ganze Stück. Leer bei
+/// anderen Kurven und bei Stücken über den Kurvenbereich hinaus (dann gilt nur die Hüllbox des
+/// ganzen Stücks).
+pub(crate) fn seg_part_boxes(s: &Seg) -> Vec<(DVec3, DVec3)> {
+    let Curve::Nurbs(c) = &s.curve else {
+        return Vec::new();
+    };
+    let (a, b) = (s.t0.min(s.t1), s.t0.max(s.t1));
+    let (d0, d1) = c.domain();
+    let slack = 1e-9 * (d1 - d0);
+    if !(a >= d0 - slack && b <= d1 + slack) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for g in c.bezier_segments() {
+        let w = g.u.1 - g.u.0;
+        for k in 0..SEG_PARTS {
+            let (x, y) = (
+                k as f64 / SEG_PARTS as f64,
+                (k + 1) as f64 / SEG_PARTS as f64,
+            );
+            if g.u.0 + w * y < a - slack || g.u.0 + w * x > b + slack {
+                continue;
+            }
+            let q = crate::isect::bezier_part(&g, x, y);
+            let pad = DVec3::splat(1e-12 * (1.0 + q[0].abs().max_element()));
+            let lo = q.iter().fold(DVec3::splat(f64::INFINITY), |m, p| m.min(*p));
+            let hi = q
+                .iter()
+                .fold(DVec3::splat(f64::NEG_INFINITY), |m, p| m.max(*p));
+            out.push((lo - pad, hi + pad));
+        }
+    }
+    out
+}
+
+/// Untere Schranke des Abstands zu einem Randstück aus den Boxen seiner Teile (0 ohne Teile).
+pub(crate) fn parts_distance(parts: &[(DVec3, DVec3)], p: DVec3) -> f64 {
+    if parts.is_empty() {
+        return 0.0;
+    }
+    parts
+        .iter()
+        .map(|(lo, hi)| p.clamp(*lo, *hi).distance_squared(p))
+        .fold(f64::INFINITY, f64::min)
+        .sqrt()
 }
 
 /// Hüllbox eines Kurvenstücks: Geraden ihre Enden, Kreis und Ellipse dazu die Achsextrema im
@@ -1772,7 +2002,6 @@ mod tests {
         let sf = NurbsSurface::new(2, 2, k.clone(), k, 3, 3, control, vec![1.0; 9]).unwrap();
         let n = planora_kernel::NurbsSurfaceData::new(sf, false, false).unwrap();
         assert!((n.surface().point(0.5, 0.5).z - 1.0).abs() < 1e-12);
-        let patches = n.surface().bezier_patches().unwrap();
         let (o, d) = (DVec3::new(-5.0, 5.0, 1.0), DVec3::X);
         assert!(
             n.ray_hits_checked(o, d, 20.0).is_none(),
@@ -1782,16 +2011,24 @@ mod tests {
         let run = |rim: bool| {
             nurbs_hits(
                 &n,
-                &patches,
+                &RayStore::new(usize::MAX).tree(&n).unwrap(),
                 o,
                 d,
                 (0.0, 20.0),
                 10.0,
                 0.0,
-                (&|_| false, &|_, _| {
-                    asked.set(true);
-                    rim
-                }),
+                (
+                    &|_| false,
+                    &|_, _| {
+                        asked.set(true);
+                        rim
+                    },
+                    &|_, _| false,
+                ),
+                Search {
+                    visits: &Cell::new(0),
+                    flank: false,
+                },
             )
         };
         assert!(matches!(run(true), Err(m) if m.contains("rim")));
@@ -1814,5 +2051,49 @@ mod tests {
         assert_eq!(r.len(), 1);
         assert!((r[0] * r[0] * r[0] + r[0] + 1.0).abs() < 1e-14);
         assert_eq!(depressed_cubic_roots(0.0, 0.0), vec![0.0]);
+    }
+
+    /// Die Boxen der Teile enthalten das Randstück; ihr Abstand liegt nie über dem wahren, auch
+    /// bei einem gekürzten Stück und ungleichen Gewichten.
+    #[test]
+    fn part_boxes_bound_the_distance_to_a_rim_spline() {
+        let points: Vec<DVec3> = (0..8)
+            .map(|i| {
+                let x = i as f64;
+                DVec3::new(x, [0.0, 3.0, -2.0, 1.0][i % 4], [0.0, 1.0, 4.0][i % 3])
+            })
+            .collect();
+        let knots = (0..12usize)
+            .map(|i| i.saturating_sub(3).min(5) as f64)
+            .collect();
+        let weights = vec![1.0, 4.0, 0.5, 1.0, 2.0, 0.3, 1.0, 1.0];
+        let c = planora_math::nurbs::NurbsCurve::new(3, knots, points, weights).unwrap();
+        for (t0, t1) in [(0.0, 5.0), (3.3, 1.2)] {
+            let s = Seg::new(Curve::nurbs(c.clone()), t0, t1);
+            let parts = seg_part_boxes(&s);
+            assert!(parts.len() >= SEG_PARTS);
+            for i in 0..=1000 {
+                assert_eq!(parts_distance(&parts, s.at(i as f64 / 1000.0)), 0.0);
+            }
+            let mut far = 0;
+            for i in 0..500 {
+                let f = |m: usize| ((i * m) % 503) as f64 / 503.0;
+                let p = DVec3::new(f(7) * 9.0 - 1.0, f(31) * 8.0 - 4.0, f(97) * 6.0 - 1.0);
+                let (bound, dist) = (parts_distance(&parts, p), s.closest(p).1);
+                assert!(bound <= dist, "{p:?}: {bound} > {dist}");
+                far += usize::from(bound > 0.8 * dist);
+            }
+            assert!(far > 250, "die Schranke ist brauchbar scharf: {far}");
+        }
+        let line = Seg::new(
+            Curve::Line {
+                origin: DVec3::ZERO,
+                dir: DVec3::X,
+            },
+            0.0,
+            1.0,
+        );
+        assert!(seg_part_boxes(&line).is_empty());
+        assert_eq!(parts_distance(&[], DVec3::splat(9.0)), 0.0);
     }
 }

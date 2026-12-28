@@ -5,6 +5,7 @@ mod discretize;
 mod inside;
 mod mass;
 mod mesh;
+mod separate;
 mod tessellate;
 mod trimmed;
 mod volume;

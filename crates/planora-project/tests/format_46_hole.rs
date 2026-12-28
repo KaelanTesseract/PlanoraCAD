@@ -148,6 +148,7 @@ fn tapped(standard: ThreadStandard, right_handed: bool, range: Option<ThreadRang
             dims: dims(),
         },
         range,
+        modeled: false,
     }
 }
 
@@ -162,7 +163,7 @@ fn round_trip(s: &Snapshot, h: HoleFeature) {
 
 #[test]
 fn old_file_bytes_unchanged() {
-    assert_eq!(FORMAT_VERSION, 52);
+    assert_eq!(FORMAT_VERSION, 53);
     for (name, text, exact) in old_files() {
         let text = text.trim_end_matches('\n');
         let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -544,6 +545,7 @@ fn dims_come_from_the_file_not_from_the_library() {
                 tap: HoleTap::Tapped {
                     thread: spec,
                     range: None,
+                    modeled: false,
                 },
                 ..h.clone()
             },

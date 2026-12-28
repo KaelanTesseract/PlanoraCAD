@@ -7,6 +7,7 @@
 //! eines Nachbarflickens wird dort gefunden).
 
 use super::NurbsSurfaceData;
+use super::ray_tree::{Held, RayNode, RayTree, Roots};
 use planora_math::DVec3;
 use planora_math::nurbs::BezierPatch;
 
@@ -57,25 +58,17 @@ enum Newton {
 /// Schichtprobe: Alle Kontrollpunkte des Flickens (und damit der Flicken, Gewichte positiv)
 /// liegen längs `n` im Intervall `[lo, hi]`. Liegt das Stück des Strahls im Hüllquader ganz auf
 /// einer Seite dieser Schicht, trifft er den Flicken sicher nicht.
-fn slab_excludes(
-    q: &BezierPatch,
-    n: DVec3,
-    origin: DVec3,
-    dir: DVec3,
-    reach: f64,
-    pad: f64,
-) -> bool {
+fn slab_excludes(q: &RayNode, n: DVec3, origin: DVec3, dir: DVec3, reach: f64, pad: f64) -> bool {
     let len = n.length();
     if len.is_nan() || len <= 0.0 {
         return false;
     }
     let n = n / len;
-    let (blo, bhi) = q.bounds();
-    let Some((ta, tb)) = ray_box_interval(origin, dir, reach, blo, bhi, pad) else {
+    let Some((ta, tb)) = ray_box_interval(origin, dir, reach, q.lo, q.hi, pad) else {
         return true;
     };
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-    for c in &q.control {
+    for c in &q.patch.control {
         let x = n.dot(*c);
         lo = lo.min(x);
         hi = hi.max(x);
@@ -134,6 +127,30 @@ fn ray_box_interval(
     Some((t0, t1))
 }
 
+/// Legt die Teilflicken von `q` auf den Stapel, deren Hüllquader der Strahl trifft (`meets`).
+fn push_parts<'t>(
+    tree: Option<&'t Roots>,
+    q: &Held<'t>,
+    depth: usize,
+    meets: &impl Fn(DVec3, DVec3) -> bool,
+    stack: &mut Vec<(Held<'t>, usize)>,
+) {
+    match tree {
+        Some(tree) => {
+            let parts = tree.split(q).into_iter();
+            stack.extend(parts.filter(|c| meets(c.lo, c.hi)).map(|c| (c, depth)));
+        }
+        None => {
+            for c in q.patch.subdivide() {
+                let (lo, hi) = c.bounds();
+                if meets(lo, hi) {
+                    stack.push((Held::own(c), depth));
+                }
+            }
+        }
+    }
+}
+
 impl NurbsSurfaceData {
     /// Bézier-Flicken der Fläche (beim ersten Gebrauch berechnet; `None`, wenn die Zerlegung die
     /// Grenze `MAX_BEZIER_PATCHES` überschreitet).
@@ -154,7 +171,7 @@ impl NurbsSurfaceData {
     /// Unsichere Blätter (Strahl fast tangential, Newton ohne Konvergenz, Arbeitsgrenze) werden
     /// hier übergangen; wer das unterscheiden muss, nimmt [`Self::ray_hits_checked`].
     pub fn ray_hits(&self, origin: DVec3, dir: DVec3, reach: f64) -> Vec<(f64, f64, f64)> {
-        self.ray_hits_impl(origin, dir, reach, false)
+        self.ray_hits_impl(None, origin, dir, reach, false)
             .unwrap_or_default()
     }
 
@@ -170,11 +187,33 @@ impl NurbsSurfaceData {
         dir: DVec3,
         reach: f64,
     ) -> Option<Vec<(f64, f64, f64)>> {
-        self.ray_hits_impl(origin, dir, reach, true)
+        self.ray_hits_impl(None, origin, dir, reach, true)
     }
 
+    /// Wie [`Self::ray_hits_checked`] für viele Strahlen gegen dieselbe Fläche: mit dem gemerkten
+    /// Baum `tree` dieser Fläche. Er verwirft Flicken schon vor dem Teilen, wenn der Strahl neben
+    /// ihrer Schicht längs der Normale in der Flickenmitte bleibt (streng wie die Schichtprobe
+    /// der Blätter). Dieselben Treffer; nur Absagen wegen eines streifenden Blatts, das der Strahl
+    /// nachweislich verfehlt, entfallen.
+    ///
+    /// `tree` muss zu dieser Fläche gehören (in Debug-Bauten geprüft), sonst wären die Treffer
+    /// falsch. Nicht für Boolesche Operationen: Gemerkte Normalen zählen nur einmal zur Arbeit.
+    pub fn ray_hits_in(
+        &self,
+        tree: &RayTree,
+        origin: DVec3,
+        dir: DVec3,
+        reach: f64,
+    ) -> Option<Vec<(f64, f64, f64)>> {
+        debug_assert!(tree.belongs_to(self), "tree of another face");
+        self.ray_hits_impl(Some(&tree.roots()), origin, dir, reach, true)
+    }
+
+    /// Strahlschnitt; mit `tree` samt Schichtprobe vor dem Teilen, ohne wird jeder Flicken nur
+    /// für diesen Strahl berechnet.
     fn ray_hits_impl(
         &self,
+        tree: Option<&Roots>,
         origin: DVec3,
         dir: DVec3,
         reach: f64,
@@ -187,7 +226,10 @@ impl NurbsSurfaceData {
         if dir_len == 0.0 {
             return None;
         }
-        let patches = self.bezier()?;
+        let patches = match tree {
+            Some(_) => &[],
+            None => self.bezier()?,
+        };
         let (blo, bhi) = self.control_bounds();
         let scale = blo
             .abs()
@@ -197,13 +239,16 @@ impl NurbsSurfaceData {
             .max((bhi - blo).length())
             .max(RAY_SCALE_FLOOR);
         let pad = RAY_BOX_PAD_RATIO * scale;
-        let mut stack: Vec<(BezierPatch, usize)> = patches
-            .iter()
-            .filter(|q| {
-                let (lo, hi) = q.bounds();
-                ray_box(origin, dir, reach, lo, hi, pad)
-            })
-            .map(|q| (q.clone(), 0))
+        let meets = |lo: DVec3, hi: DVec3| ray_box(origin, dir, reach, lo, hi, pad);
+        let own = patches.iter().filter(|q| {
+            let (lo, hi) = q.bounds();
+            meets(lo, hi)
+        });
+        let kept = tree.map_or(&[][..], Roots::nodes).iter();
+        let mut stack: Vec<(Held<'_>, usize)> = own
+            .map(|q| Held::own(q.clone()))
+            .chain(kept.filter(|q| meets(q.lo, q.hi)).map(Held::Kept))
+            .map(|q| (q, 0))
             .collect();
         let mut visits = 0usize;
         let mut unresolved_splits = 0usize;
@@ -217,21 +262,25 @@ impl NurbsSurfaceData {
                     Some(sorted(hits, dir_len, scale))
                 };
             }
-            let (lo, hi) = q.bounds();
-            let flat = q.flatness() <= RAY_FLATNESS_RATIO * (hi - lo).length();
-            if !flat && depth < RAY_MAX_DEPTH {
-                for c in q.subdivide() {
-                    let (lo, hi) = c.bounds();
-                    if ray_box(origin, dir, reach, lo, hi, pad) {
-                        stack.push((c, depth + 1));
-                    }
+            if tree.is_some() {
+                let (n, lo, hi) = q.slab(self);
+                let Some((ta, tb)) = ray_box_interval(origin, dir, reach, q.lo, q.hi, pad) else {
+                    continue;
+                };
+                let (sa, sb) = (n.dot(origin + dir * ta), n.dot(origin + dir * tb));
+                if n != DVec3::ZERO && (sa.max(sb) < lo - pad || sa.min(sb) > hi + pad) {
+                    continue;
                 }
+            }
+            let flat = q.flatness() <= RAY_FLATNESS_RATIO * (q.hi - q.lo).length();
+            if !flat && depth < RAY_MAX_DEPTH {
+                push_parts(tree, &q, depth + 1, &meets, &mut stack);
                 continue;
             }
             // Blatt. Ein Blatt, das der Strahl sicher nicht trifft (Schichtprobe), braucht
             // keine Rechnung; sonst ist ein fast tangentialer Strahl unsicher.
-            let (uc, vc) = (0.5 * (q.u.0 + q.u.1), 0.5 * (q.v.0 + q.v.1));
-            let n = self.normal(uc, vc);
+            let (uc, vc) = q.center();
+            let n = q.normal(self);
             if slab_excludes(&q, n, origin, dir, reach, pad) {
                 continue;
             }
@@ -240,7 +289,7 @@ impl NurbsSurfaceData {
             }
             let unresolved = match self.ray_newton(origin, dir, uc, vc, scale) {
                 Newton::Root(t, u, v) => {
-                    if t >= 0.0 && t <= reach && self.in_patch(&q, u, v) {
+                    if t >= 0.0 && t <= reach && self.in_patch(&q.patch, u, v) {
                         hits.push((t, u, v));
                     }
                     false
@@ -250,7 +299,7 @@ impl NurbsSurfaceData {
                 // Pol). Dort ist „verlassen“ kein Nachweis für „kein Treffer“. An gewöhnlichen
                 // Rändern setzt Newton vom Randpunkt neu an (`ray_newton`); die Regel für alle
                 // Ränder (Runde 1) machte Strahlen an Rändern und Nähten unnötig oft mehrdeutig.
-                Newton::Left => self.touches_pole(&q),
+                Newton::Left => self.touches_pole(&q.patch),
                 Newton::Failed => true,
             };
             if unresolved && strict {
@@ -260,12 +309,7 @@ impl NurbsSurfaceData {
                 if depth >= RAY_UNRESOLVED_DEPTH || unresolved_splits > RAY_UNRESOLVED_SPLITS {
                     return None;
                 }
-                for c in q.subdivide() {
-                    let (lo, hi) = c.bounds();
-                    if ray_box(origin, dir, reach, lo, hi, pad) {
-                        stack.push((c, depth + 1));
-                    }
-                }
+                push_parts(tree, &q, depth + 1, &meets, &mut stack);
             }
         }
         Some(sorted(hits, dir_len, scale))

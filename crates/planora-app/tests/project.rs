@@ -843,3 +843,66 @@ fn escape_ending_project_clears_its_message() {
     assert_eq!(se.tool, Tool::Select);
     assert!(se.message.is_none(), "{:?}", se.message);
 }
+
+/// Bolzen Ø 10 × 6 mit modelliertem M10x1,5 (vier Gänge) und eine offene Skizze auf YZ.
+fn threaded_bolt_with_sketch() -> AppState {
+    use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
+    use planora_feature::{FacePick, FaceRef as FaceLink, ThreadFeature, ThreadSpec};
+    let mut s = AppState::new();
+    let rod = FeatureKind::Cylinder {
+        radius: 5.0,
+        height: 6.0,
+        origin: DVec3::ZERO,
+    };
+    let feature = s.document.add_feature("Bolzen", rod).unwrap();
+    let body = planora_feature::BodyRef { feature, index: 0 };
+    let solid = s.document.body(body).unwrap();
+    let round = |f: &Face| matches!(f.surface, planora_kernel::Surface::Cylinder { .. });
+    let (wall, _) = solid.faces.iter().find(|(_, f)| round(f)).unwrap();
+    let faces = vec![FaceLink::from_face(solid, wall, &Tolerance::default()).unwrap()];
+    let library = ThreadLibrary::default();
+    let iso = ThreadStandard::IsoMetric;
+    let thread = ThreadFeature {
+        picks: vec![FacePick { body, faces }],
+        thread: ThreadSpec::from_library(&library, iso, "M10x1.5", "6g", false, true).unwrap(),
+        internal: false,
+        part: None,
+        modeled: true,
+    };
+    let kind = FeatureKind::Thread(Box::new(thread));
+    s.document.add_feature("Gewinde", kind).unwrap();
+    s.refresh();
+    let plane = SketchPlane::Standard(StandardPlane::YZ);
+    let id = s.add_sketch(plane).unwrap();
+    s.open_sketch(id).unwrap();
+    s.observe_sketch(false);
+    s
+}
+
+/// Die Nähte zwischen den Abschnitten eines modellierten Gewindes sind keine Kanten: „Körper
+/// projizieren“ nimmt nur die Schraubenkanten mit.
+#[test]
+fn projecting_a_modeled_thread_takes_no_seams() {
+    let mut s = threaded_bolt_with_sketch();
+    s.project_into_sketch(ProjectTarget::Body(0), true).unwrap();
+
+    let tol = Tolerance::default();
+    let solid = &s.bodies[0].solid;
+    let seams = planora_kernel::thread_form::thread_seams(solid);
+    assert_eq!(seams.len(), 32, "vier Gänge");
+    let (mut from_seams, mut helices) = (0, 0);
+    for copy in &draft(&s).copies {
+        let CopySource::Edge(r) = &copy.source else {
+            panic!("{:?}", copy.source)
+        };
+        let edge = planora_feature::resolve_edge(&[&**solid], r, &tol)
+            .unwrap()
+            .edge;
+        let e = &solid.edges[edge];
+        let rise = e.curve.point(e.t1).z - e.curve.point(e.t0).z;
+        from_seams += usize::from(seams.contains(&edge));
+        helices += usize::from(!seams.contains(&edge) && rise.abs() > 0.1);
+    }
+    assert_eq!(from_seams, 0);
+    assert!(helices >= 4 * 8, "{helices}");
+}

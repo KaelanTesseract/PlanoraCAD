@@ -42,6 +42,8 @@ mod boolean_curved;
 mod boolean_planar;
 #[path = "boolean_properties.rs"]
 mod boolean_properties;
+#[path = "coarse_outline.rs"]
+mod coarse_outline;
 #[path = "general_position.rs"]
 mod general_position;
 #[path = "inside.rs"]
@@ -78,6 +80,12 @@ mod scale_boolean;
 mod tessellate;
 #[path = "tessellate_golden.rs"]
 mod tessellate_golden;
+#[path = "thread_flanks.rs"]
+mod thread_flanks;
+#[path = "thread_mesh.rs"]
+mod thread_mesh;
+#[path = "thread_seams.rs"]
+mod thread_seams;
 #[path = "transforms.rs"]
 mod transforms;
 #[path = "trimmed.rs"]

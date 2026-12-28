@@ -3564,6 +3564,9 @@ pub enum BohrGewindeDto {
         /// Fehlt bei voller Länge.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bereich: Option<GewindeBereichDto>,
+        /// Echte Gänge am Körper (ab Format 53); fehlt bei einem kosmetischen Gewinde.
+        #[serde(default, skip_serializing_if = "is_false")]
+        modelliert: bool,
     },
     Verjuengt {
         norm: GewindeNormDto,
@@ -3653,6 +3656,9 @@ pub struct GewindeDto {
     /// Fehlt bei voller Länge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bereich: Option<GewindeTeilDto>,
+    /// Echte Gänge am Körper (ab Format 53); fehlt bei einem kosmetischen Gewinde.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub modelliert: bool,
 }
 
 /// Teilgewinde: Länge und Versatz zählen beide ab `ende`.

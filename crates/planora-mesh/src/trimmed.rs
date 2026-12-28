@@ -6,6 +6,7 @@ use crate::tessellate::{MeshError, ensure_room, index_u32};
 use planora_kernel::boolean::{
     FaceGeom, loop_points, oriented_area, points_to_uv, points_to_uv_indexed, winding,
 };
+use planora_kernel::thread_form::is_thread_flank;
 use planora_kernel::{Id, NURBS_EDGE_TOL, NurbsSurfaceData, Surface, UvRect};
 use planora_math::nurbs::NurbsSurface;
 use planora_math::{DVec2, DVec3, TAU};
@@ -129,9 +130,11 @@ impl Axis {
 
 /// Abbildung `(u, v)` → gestreckter Raum der Triangulierung (je Richtung eine [`Axis`]).
 #[derive(Clone, Debug)]
-struct UvMap {
+pub(crate) struct UvMap {
     u: Axis,
     v: Axis,
+    /// Gestrecktes `y` je Einheit von gestrecktem `x`; nur bei Gewindeflanken nicht null.
+    shear: f64,
 }
 
 impl UvMap {
@@ -139,10 +142,26 @@ impl UvMap {
         UvMap {
             u: Axis::Linear(scale.x),
             v: Axis::Linear(scale.y),
+            shear: 0.0,
         }
     }
 
     fn apply(&self, p: DVec2) -> DVec2 {
+        let q = self.stretch(p);
+        if self.shear == 0.0 {
+            return q;
+        }
+        DVec2::new(q.x, q.y + self.shear * q.x)
+    }
+
+    fn invert(&self, q: DVec2) -> DVec2 {
+        if self.shear == 0.0 {
+            return self.unstretch(q);
+        }
+        self.unstretch(DVec2::new(q.x, q.y - self.shear * q.x))
+    }
+
+    fn stretch(&self, p: DVec2) -> DVec2 {
         match (&self.u, &self.v) {
             // genau wie früher `p * scale`
             (Axis::Linear(a), Axis::Linear(b)) => p * DVec2::new(*a, *b),
@@ -150,7 +169,7 @@ impl UvMap {
         }
     }
 
-    fn invert(&self, q: DVec2) -> DVec2 {
+    fn unstretch(&self, q: DVec2) -> DVec2 {
         match (&self.u, &self.v) {
             (Axis::Linear(a), Axis::Linear(b)) => q / DVec2::new(*a, *b),
             _ => DVec2::new(self.u.inverse(q.x), self.v.inverse(q.y)),
@@ -158,7 +177,7 @@ impl UvMap {
     }
 
     /// Mittlerer Maßstab je Richtung.
-    fn mean(&self) -> DVec2 {
+    pub(crate) fn mean(&self) -> DVec2 {
         DVec2::new(self.u.mean(), self.v.mean())
     }
 }
@@ -228,7 +247,7 @@ fn span_axis(
 /// Abbildung in den gestreckten Raum: analytische Flächen und gleichmäßige Freiformflächen linear
 /// mit [`uv_scale`]; Freiformflächen mit stark schwankender Ableitungslänge zwischen den
 /// Knotenabschnitten stückweise ([`span_axis`]).
-fn uv_map(surface: &Surface, polys: &[Vec<DVec2>]) -> UvMap {
+pub(crate) fn uv_map(surface: &Surface, polys: &[Vec<DVec2>]) -> UvMap {
     let lin = UvMap::linear(uv_scale(surface, polys));
     let Surface::Nurbs(d) = surface else {
         return lin;
@@ -245,7 +264,37 @@ fn uv_map(surface: &Surface, polys: &[Vec<DVec2>]) -> UvMap {
     UvMap {
         u: u.unwrap_or(lin.u),
         v: v.unwrap_or(lin.v),
+        shear: 0.0,
     }
+}
+
+/// Abbildung einer Gewindeflanke, längentreu im Mittel: `x` quer über die Flanke, `y` längs der
+/// Schraubenlinie. Die Parameterlinien der Flanke (Umriss quer zur Achse und Schraubenlinie) laufen fast
+/// gleich; ohne Scherung wären die Dreiecke auf der schmalen Flanke lange, schräge Nadeln.
+/// `None` bei entarteten Ableitungen.
+fn flank_map(s: &NurbsSurface, patch: &UvRect) -> Option<UvMap> {
+    let n = SCALE_SAMPLES;
+    let (mut a, mut b, mut c) = (0.0, 0.0, 0.0);
+    for i in 0..n {
+        for j in 0..n {
+            let u = patch.u0 + (patch.u1 - patch.u0) * i as f64 / (n - 1) as f64;
+            let v = patch.v0 + (patch.v1 - patch.v0) * j as f64 / (n - 1) as f64;
+            let d = s.derivs(u, v, 1);
+            let (su, sv) = (d[1][0], d[0][1]);
+            a += su.dot(su);
+            b += su.dot(sv);
+            c += sv.dot(sv);
+        }
+    }
+    let count = (n * n) as f64;
+    let along = (c / count).sqrt();
+    let across = ((a - b * b / c) / count).sqrt();
+    let shear = b / count / (along * across);
+    (along > 0.0 && across > 0.0 && shear.is_finite()).then_some(UvMap {
+        u: Axis::Linear(across),
+        v: Axis::Linear(along),
+        shear,
+    })
 }
 
 /// Zahl der Stützstellen je Richtung für die mittleren Ableitungslängen einer Freiformfläche.
@@ -344,12 +393,14 @@ const MAX_EDGE_SPLIT: f64 = 16.0;
 /// der Fläche abweicht, auch unter `tol`. Sonst kann ein solches Dreieck über einem kurzen
 /// Bogenstück einer ebenen Schnittkante genau in der Ebene der Nachbarfläche liegen, die dasselbe
 /// Stück zwischen Bogen und Sehne mit denselben Randpunkten abdeckt: vier Dreiecke an einer Kante
-/// („Flosse“), das Netz wäre nicht geschlossen.
+/// („Flosse“), das Netz wäre nicht geschlossen. Auf einer Gewindeflanke (`is_flank`) entfällt er, wo er
+/// eine Falte schlüge ([`folds_over`]).
 fn refine_to_chord_tolerance(
     b: &mut Builder,
     surface: &Surface,
     tol: f64,
     n_boundary: usize,
+    is_flank: bool,
 ) -> Result<bool, ()> {
     use std::collections::HashMap;
     let fin_tol = fin_tolerance(&b.pts3[..n_boundary.min(b.pts3.len())]);
@@ -433,6 +484,7 @@ fn refine_to_chord_tolerance(
                 inserts.push(c);
             } else if idx.iter().all(|i| *i < n_boundary)
                 && deviation(surface, c, avg, fin_tol) > fin_tol
+                && !(is_flank && folds_over(b, surface, idx, c))
             {
                 fin_inserts.push(c);
             }
@@ -516,6 +568,17 @@ fn insert_fin_centroids(
     Ok(true)
 }
 
+/// Stünde eines der drei Dreiecke, in die der Flächenpunkt an `c` das Dreieck `idx` teilt, verkehrt
+/// herum, obwohl `idx` selbst richtig steht? So ist es in den spitzen Enden einer Gewindeflanke: Dort
+/// liegt der Flächenpunkt schon außerhalb der groben Randsehne.
+fn folds_over(b: &Builder, surface: &Surface, idx: [usize; 3], c: DVec2) -> bool {
+    let normal = surface.normal(c.x, c.y);
+    let turned = |p: DVec3, q: DVec3, r: DVec3| (q - p).cross(r - p).dot(normal) <= 0.0;
+    let [p, q, r] = idx.map(|i| b.pts3[i]);
+    let m = surface.point(c.x, c.y);
+    !turned(p, q, r) && (turned(p, q, m) || turned(q, r, m) || turned(r, p, m))
+}
+
 /// Anteil der Flächengröße (Diagonale der Randpunkte), ab dem ein Dreieck nur aus Randpunkten
 /// als von der Fläche abweichend gilt (siehe [`refine_to_chord_tolerance`]).
 const FIN_REL: f64 = 1e-9;
@@ -548,15 +611,46 @@ fn fin_tolerance(boundary: &[DVec3]) -> f64 {
 /// Flächenpunkt an der Parametermitte `uv` (eine obere Schranke); liegt dieser weiter als
 /// `limit` entfernt, entscheidet der echte Abstand zur Fläche. Nötig an Polen: Dort ist `u`
 /// beliebig, die Parametermitte einer Kante vom Pol liegt dann weit neben der Sehne, obwohl
-/// die Sehne die Fläche genau trifft.
+/// die Sehne die Fläche genau trifft. Ebenso auf verdrehten Flächen (Gewindeflanken), wo die
+/// Parametermitte je nach Richtung der Dreiecksseite längs der Fläche wegrutscht.
+///
+/// Vor der teuren Suche über die ganze Fläche kommt ein Schritt von `uv` zum Fußpunkt: Der Abstand
+/// des Flächenpunkts dort ist auch eine obere Schranke. Ob die Abweichung über `limit` liegt,
+/// ändert das nicht.
 fn deviation(surface: &Surface, uv: DVec2, p: DVec3, limit: f64) -> f64 {
     let quick = surface.point(uv.x, uv.y).distance(p);
     if quick <= limit {
         quick
     } else {
-        surface.implicit(p).abs().min(quick)
+        match step_to_foot(surface, uv, p) {
+            Some(near) if near <= limit => near,
+            _ => surface.implicit(p).abs().min(quick),
+        }
     }
 }
+
+/// Abstand von `p` zum Flächenpunkt, den ein Schritt von `uv` aus längs der Tangentialebene unter
+/// `p` erreicht. Nur Freiformflächen; `None` auch bei entarteter Ableitung.
+fn step_to_foot(surface: &Surface, uv: DVec2, p: DVec3) -> Option<f64> {
+    let Surface::Nurbs(d) = surface else {
+        return None;
+    };
+    let (u, v) = d.wrap(uv.x, uv.y);
+    let ds = d.surface().derivs(u, v, 1);
+    let (r, su, sv) = (p - ds[0][0], ds[1][0], ds[0][1]);
+    let (a, b, c) = (su.dot(su), su.dot(sv), sv.dot(sv));
+    let det = a * c - b * b;
+    if det.is_nan() || det <= FOOT_STEP_DET * a * c {
+        return None;
+    }
+    let (ru, rv) = (r.dot(su), r.dot(sv));
+    let q = DVec2::new(u, v) + DVec2::new(ru * c - rv * b, rv * a - ru * b) / det;
+    // `point` bleibt im Parameterbereich, das Ergebnis liegt also immer auf der Fläche.
+    Some(d.point(q.x, q.y).distance(p))
+}
+
+/// Kleinster Sinus² des Winkels zwischen den Ableitungen, mit dem [`step_to_foot`] rechnet.
+const FOOT_STEP_DET: f64 = 1e-6;
 
 /// Kleinster Abstand zweier Ecken eines Dreiecks im Raum, unter dem es als entartet gilt (wie in
 /// der Ausgabe: Polpunkte haben zwei Parameterlagen, aber eine 3D-Lage).
@@ -856,7 +950,13 @@ fn grid_points_with(
 /// `earcut` kein dichtes Ergebnis liefert, siehe `tessellate_planar`). `points` sind alle
 /// Ringpunkte hintereinander, `rings` die Indexbereiche je Ring. Liefert Dreiecke gegen den
 /// Uhrzeigersinn aus Indizes in `points`; jeder Ringpunkt bleibt eine Ecke (keine T-Stöße).
-/// `None`, wenn sich Randkanten kreuzen oder ein Punkt nicht eingefügt werden kann.
+/// `None`, wenn sich Randkanten kreuzen, aufeinander liegen oder durch einen anderen Randpunkt laufen,
+/// oder wenn ein Punkt nicht eingefügt werden kann.
+///
+/// Jede Randkante ist danach eine eigene Zwangskante. An jeder Ecke enden also gerade viele, innen und
+/// außen sind überall eindeutig, und das Netz ist am Rand dicht. Stünde eine Zwangskante für zwei
+/// Randkanten, wechselte die Zugehörigkeit dort einmal statt zweimal: Das Netz wäre offen, und welche
+/// Dreiecke bleiben, hinge an der Rundung.
 pub(crate) fn triangulate_planar_cdt(
     points: &[DVec2],
     rings: &[std::ops::Range<usize>],
@@ -876,13 +976,17 @@ pub(crate) fn triangulate_planar_cdt(
         let n = r.len();
         for k in 0..n {
             let (p, q) = (handles[r.start + k], handles[r.start + (k + 1) % n]);
-            if p == q || cdt.exists_constraint(p, q) {
+            if p == q {
                 continue;
             }
-            if !cdt.can_add_constraint(p, q) {
+            if cdt.exists_constraint(p, q) || !cdt.can_add_constraint(p, q) {
                 return None;
             }
             cdt.add_constraint(p, q);
+            // Liegt ein Randpunkt genau auf der Strecke, teilt `spade` sie dort.
+            if !cdt.exists_constraint(p, q) {
+                return None;
+            }
         }
     }
     let inner = inner_faces_by_parity(&cdt);
@@ -1066,7 +1170,14 @@ pub fn tessellate_trimmed(
         join_slits(ring, scale);
     }
     let polys = polygons(&indexed);
-    let map = uv_map(&g.surface, &polys);
+    let flank = match &g.surface {
+        Surface::Nurbs(d) if is_thread_flank(&g.surface, g.tag.as_ref()) => {
+            flank_map(d.surface(), &nurbs_patch(d, &polys))
+        }
+        _ => None,
+    };
+    let is_flank = flank.is_some();
+    let map = flank.unwrap_or_else(|| uv_map(&g.surface, &polys));
     let scale = map.mean();
     let mut b = Builder {
         cdt: Cdt::new(),
@@ -1098,7 +1209,11 @@ pub fn tessellate_trimmed(
     // so überspannt kein Dreieck mehr als etwa einen Winkelschritt und die Sehnentoleranz hält.
     // Freiformflächen: Teilung aus `nurbs_grid` (Bézier-Abschnitte, Knickwinkel, Sehnenprüfung)
     // über dem Parameterrechteck der Randpolygone.
+    // Gewindeflanken brauchen kein Raster: Der Rand ist nie weiter als die Flankenhöhe entfernt, und was
+    // fehlt, setzt `refine_to_chord_tolerance`. Rasterpunkte nahe am Rand lägen bei grober Sehne außerhalb
+    // der Randsehnen und schlügen Falten.
     let grid = match &g.surface {
+        _ if is_flank => Vec::new(),
         Surface::Nurbs(d) => {
             let patch = nurbs_patch(d, &polys);
             let cells = |(nu, nv): (usize, usize)| {
@@ -1161,9 +1276,14 @@ pub fn tessellate_trimmed(
     }
 
     if matches!(g.surface, Surface::Nurbs(_)) {
-        let exact =
-            refine_to_chord_tolerance(&mut b, &g.surface, disc.chord_tolerance(), n_boundary)
-                .map_err(|_| fail())?;
+        let exact = refine_to_chord_tolerance(
+            &mut b,
+            &g.surface,
+            disc.chord_tolerance(),
+            n_boundary,
+            is_flank,
+        )
+        .map_err(|_| fail())?;
         if !exact {
             mesh.inexact_faces.push(Id::from_index(face_index));
         }
@@ -1323,7 +1443,7 @@ mod tests {
             b.cdt.add_constraint(hs[i], hs[(i + 1) % hs.len()]);
         }
         assert!(
-            refine_to_chord_tolerance(&mut b, &s, tol, ring.len()).unwrap(),
+            refine_to_chord_tolerance(&mut b, &s, tol, ring.len(), false).unwrap(),
             "Toleranz erreicht"
         );
         assert!(b.pts3.len() > ring.len(), "Verfeinerung fügt Punkte ein");
@@ -1360,5 +1480,44 @@ mod tests {
             Ok(())
         );
         assert!(!mesh.indices.is_empty());
+    }
+
+    /// Dreiecke des Umrisses aus Ringen mit den Punkten (x, y).
+    fn planar(rings: &[&[(f64, f64)]]) -> Option<usize> {
+        let points: Vec<DVec2> = rings
+            .iter()
+            .flat_map(|r| r.iter().map(|&(x, y)| DVec2::new(x, y)))
+            .collect();
+        let mut start = 0;
+        let ranges: Vec<_> = rings
+            .iter()
+            .map(|r| {
+                start += r.len();
+                start - r.len()..start
+            })
+            .collect();
+        triangulate_planar_cdt(&points, &ranges).map(|t| t.len())
+    }
+
+    /// Randkanten, die aufeinander liegen oder durch einen anderen Randpunkt laufen, ergäben ein offenes
+    /// Netz. Ringe, die sich nur in einer Ecke berühren, sind in Ordnung.
+    #[test]
+    fn planar_outline_with_overlapping_edges_is_refused() {
+        let square: &[(f64, f64)] = &[(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
+        assert_eq!(planar(&[square]), Some(2));
+        let corner: &[(f64, f64)] = &[(0.0, 0.0), (1.0, 2.0), (2.0, 1.0)];
+        // Der Rest ist ein Siebeneck; ein freies Loch braucht zwei Dreiecke mehr.
+        assert_eq!(planar(&[square, corner]), Some(5));
+        let free: &[(f64, f64)] = &[(1.0, 1.0), (1.0, 3.0), (3.0, 2.0)];
+        assert_eq!(planar(&[square, free]), Some(7));
+        let shared: &[(f64, f64)] = &[(0.0, 0.0), (2.0, 2.0), (4.0, 0.0)];
+        assert_eq!(planar(&[square, shared]), None);
+        let on_edge: &[(f64, f64)] = &[(2.0, 0.0), (1.0, 2.0), (3.0, 2.0)];
+        assert_eq!(planar(&[square, on_edge]), None);
+        // Hin und zurück über dieselben Punkte: ein Umriss ohne Breite.
+        assert_eq!(
+            planar(&[&[(0.0, 0.0), (2.0, 1.0), (4.0, 0.0), (2.0, 1.0)]]),
+            None
+        );
     }
 }

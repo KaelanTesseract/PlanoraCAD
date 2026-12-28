@@ -2773,6 +2773,7 @@ feature-what-canvas-position = The position of the canvas
 feature-what-canvas = The canvas
 feature-snap-image-id = An image has an invalid id
 feature-target-tool = Target and tool must be different bodies
+feature-blend-at-thread = { $cause }. If the edge touches a modeled thread, create the chamfer or fillet first, then the thread.
 feature-freeform-prefix = For bodies with freeform faces: { $cause }
 feature-freeform-hint = For bodies with freeform faces: { $cause }; please change the position or size of a body slightly
 feature-boolean-result-invalid = The bodies touch too narrowly here (for example only along a line or at a point) to form a valid body; please change the position or size of a body slightly
@@ -3381,6 +3382,9 @@ kernel-face-op-vanished = The body disappears with this change. Choose a differe
 kernel-face-op-no-contact = The neighboring faces cannot be extended to the new position.
 kernel-face-op-corner = Too many faces meet at one corner.
 kernel-face-op-edit-freeform = Bodies with freeform faces cannot be changed this way yet.
+kernel-face-op-beside-freeform = Freeform faces such as modeled threads lie next to the wall, so its diameter can no longer be changed. Change the size before the modeled thread.
+kernel-face-op-out-of-reach = The change reaches too far around the wall to keep it apart from the freeform faces of the body. Bring the wall to size before the modeled thread.
+kernel-face-op-left-split = A face next to the wall would stay split when the body is put back together. Bring the wall to size before the modeled thread.
 kernel-face-op-distance = The distance must not be 0.
 kernel-face-op-across-pull = A face lies across the pull direction and cannot be drafted.
 kernel-face-op-taper-steep = Together with the existing slope, the angle becomes too large.
@@ -3402,6 +3406,23 @@ kernel-face-op-no-shell = This only works for bodies with a closed cavity. Choos
 kernel-face-op-silhouette-surface = The outline of one face of this body cannot be computed in this direction yet.
 kernel-face-op-cutter-chain = This chain of curves cannot be used to split. It crosses itself or its own extension.
 kernel-face-op-touching = Two faces would only touch along a line. Change the distance slightly.
+kernel-thread-dimensions = These dimensions do not give a thread. Check the diameters, pitch and flank angle.
+kernel-thread-too-many-turns = The thread has too many turns. At most { $max } are possible.
+kernel-thread-too-short = The thread is too short.
+kernel-thread-wall = A thread cannot be modeled on this face.
+kernel-thread-neighbour = Another face leaves no room for the thread.
+kernel-thread-trim = The thread cannot be fitted to the body: { $reason }
+kernel-thread-cutout-rounded = A cutout is rounded towards the cylinder wall. This only works if the wall was at the nominal size before rounding (the nominal diameter outside, the minor diameter inside) and ends at flat faces square to the axis or at conical faces (chamfer, countersink).
+kernel-thread-cutout-leftover = A remnant of the old wall would remain next to the cutouts. Create the cutout after the thread.
+kernel-thread-cutout-split = A face next to the wall is split. Create the thread before splitting it.
+kernel-thread-protrusion = Material protrudes from the wall in the area of the thread, for example a lug, a key or the flat side of a D-shaped hole. End the thread before it or add the material afterwards.
+kernel-thread-smooth = In the area of the thread, the cylindrical wall runs smoothly into a neighboring face, for example at a slot or a rounded edge.
+kernel-thread-edge-too-far = The wall is too far from the thread size to take the rounded edge along. Bring the wall to the nominal size before rounding the edge: the nominal diameter outside, the minor diameter inside.
+kernel-thread-cutout-close = Material stands too close to the wall in the area of the thread. End the thread before it or add the material afterwards.
+kernel-thread-into-bore = The hole opens into a bore or slanted face that is in the way of the thread. Create the thread first, then that bore or cutout.
+kernel-thread-cutout-next = Material protrudes from the wall right at the end of the thread. Leave a small gap, about 0.2 mm.
+kernel-thread-cutout-lost = A small face next to the wall would be lost.
+kernel-thread-cutout-thin = A cutout leaves less than 0.01 mm at the end of the wall. Create the cutout after the thread.
 kernel-section-unsupported = Intersecting the plane with this face ({ $surface }) is not supported in this position
 kernel-section-freeform = Intersecting the plane with freeform faces is not supported yet
 kernel-kind-plane = Plane
@@ -4131,6 +4152,7 @@ drawing-err-io = The file cannot be written: { $msg }
 drawing-err-io-locked = Is the file open in another program? Please close it there.
 drawing-err-invalid-body = The body is faulty: { $detail }
 drawing-err-unsupported = This is not supported: { $detail }
+drawing-err-modeled-thread = This view cannot be calculated with the modeled thread. Turn off "Modeled" in "Hole" or "Thread", or choose another view.
 drawing-dim-err-not-across = The edge is not across the dimension.
 drawing-dim-err-not-visible = The reference cannot be seen in this view.
 drawing-dim-err-ambiguous = The reference is not unique.
@@ -5982,6 +6004,14 @@ thread-error-mixed = The selected faces do not go together. An external thread n
 thread-error-not-cylinder = Threads only work on cylindrical faces.
 thread-error-face = The face cannot be brought to the size of the thread: It would vanish, or a selected face that adjoins it smoothly needs a different offset.
 thread-error-dims = The thread dimensions are invalid. Diameters and pitch must be greater than 0.
+thread-error-modeled-dimensions = { $cause } Choose another size or class.
+thread-error-modeled-turns = { $cause } Shorten the thread or choose a coarser pitch.
+thread-error-modeled-short = { $cause } Choose a greater thread length or a longer face.
+thread-error-modeled-wall = { $cause } Create the thread before you edit the face further, or do not model it.
+thread-error-modeled-neighbour = { $cause } Create the thread before the groove or hole next to it, or shorten it.
+thread-error-modeled-protrusion = The thread cannot be modeled. { $cause }
+thread-error-modeled-smooth = The thread cannot be modeled. { $cause } Turn off “Modeled”.
+thread-error-modeled-hole-length = A modeled thread must not extend beyond the wall of the hole. Reduce the thread length or thread offset, or use the full length.
 hole-error-not-cut = The hole cannot be cut into any body. { $cause }
 hole-warning-missing = { $n ->
     [one] 1 hole is missing: its sketch point was deleted, or the body cannot be cut there, for example because the hole wall only touches a face tangentially.
@@ -5990,6 +6020,14 @@ hole-warning-missing = { $n ->
 hole-warning-partial = { $n ->
     [one] 1 hole is incomplete: one of the bodies cannot be cut there, for example because the hole wall only touches a face tangentially.
    *[other] { $n } holes are incomplete: one of the bodies cannot be cut there, for example because the hole wall only touches a face tangentially.
+}
+hole-warning-modeled = { $n ->
+    [one] 1 thread could not be modeled, its wall stays smooth. { $cause }
+   *[other] { $n } threads could not be modeled, their walls stay smooth. { $cause }
+}
+hole-warning-modeled-partial = { $n ->
+    [one] 1 thread is incomplete: part of its wall stays smooth. { $cause }
+   *[other] { $n } threads are incomplete: part of their walls stays smooth. { $cause }
 }
 hole-field-diameter = Diameter
 hole-field-sink-diameter = Counterbore/Countersink Diameter
@@ -6039,7 +6077,7 @@ hole-hand-right = Right Hand
 hole-hand-left = Left Hand
 hole-full-length = Full Length
 hole-modeled = Modeled
-hole-modeled-later = Modeled threads will come in a later version. Until then the thread is only drawn.
+hole-modeled-tip = Real thread turns in the body. Takes longer to compute.
 hole-minor-diameter = Minor Diameter
 hole-taper-drill = Tap Drill Diameter
 hole-thread-iso = ISO Metric (ISO 261, ISO 965)
@@ -6207,6 +6245,7 @@ pattern-error-no-axis = No axis is selected.
 pattern-error-too-many = At most { $max } instances are possible.
 mirror-warning-not-joined = Join not possible, multiple bodies were created.
 proj-l-pattern = A pattern or mirror
+proj-l-modeled-thread = Modeled threads
 proj-pattern-mixed = The step contains different kinds of objects at the same time.
 proj-pattern-compute = The features have no valid compute option.
 proj-pattern-spread-unknown = unknown distribution “{ $value }”

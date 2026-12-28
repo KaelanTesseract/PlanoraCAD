@@ -1091,12 +1091,7 @@ fn loop_segments<'a>(
         let e = &solid.edges[he.edge];
         // Kantenzug über `EdgeLine::edge` (das Netz einer einzelnen Fläche hat nur ihre
         // Kanten); im Netz des ganzen Körpers steht er meist am Kantenindex.
-        let Some(line) = mesh
-            .edge_lines
-            .get(he.edge.index())
-            .filter(|x| x.edge == he.edge)
-            .or_else(|| mesh.edge_lines.iter().find(|x| x.edge == he.edge))
-        else {
+        let Some(line) = mesh.line(he.edge) else {
             continue;
         };
         let p = &line.points;

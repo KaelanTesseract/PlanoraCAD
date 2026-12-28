@@ -14,11 +14,28 @@ pub struct Mesh {
     pub uvs: Vec<DVec2>,
     pub indices: Vec<u32>,
     pub face_ranges: Vec<FaceRange>,
+    /// Die sichtbaren und wählbaren Kanten. Meist steht jede an ihrem Kantenindex; bei modellierten
+    /// Gewinden fehlen die Nähte ([`Self::seam_lines`]), dann nur Zugriff über [`Mesh::line`].
     pub edge_lines: Vec<EdgeLine>,
+    /// Nähte zwischen den Abschnitten modellierter Gewindeflächen
+    /// ([`planora_kernel::thread_form::thread_seams`]): Rand der Dreiecke, aber keine Kante der
+    /// Ansicht.
+    pub seam_lines: Vec<EdgeLine>,
     /// Flächen, auf denen die Sehnentoleranz nicht überall garantiert ist, weil eine Grenze der
     /// Verfeinerung (Rundenzahl, Punktzahl) erreicht wurde. Das Netz ist trotzdem geschlossen und
     /// brauchbar, nur gröber als verlangt; leer im Normalfall.
     pub inexact_faces: Vec<Id<Face>>,
+}
+
+impl Mesh {
+    /// Der Linienzug der Kante `edge`, auch wenn sie eine Naht ist.
+    pub fn line(&self, edge: Id<Edge>) -> Option<&EdgeLine> {
+        let at_index = self.edge_lines.get(edge.index());
+        at_index.filter(|l| l.edge == edge).or_else(|| {
+            let mut all = self.edge_lines.iter().chain(&self.seam_lines);
+            all.find(|l| l.edge == edge)
+        })
+    }
 }
 
 /// Indexbereich `first_index .. first_index + index_count` gehört zu `face`.

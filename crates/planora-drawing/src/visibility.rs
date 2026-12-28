@@ -12,10 +12,10 @@
 
 use crate::basis::Basis;
 use crate::error::DrawError;
-use crate::isect::{Images, tip_params};
+use crate::isect::{Images, Prepared, tip_params};
 use crate::limits::{
-    BISECT_TOL, MAX_PAIR_TESTS, MAX_PIECES, MAX_RAY_TESTS, MAX_SUBDIVISION_DEPTH, SILHOUETTE_TOL,
-    geom_tol, own_eps, self_eps,
+    BISECT_TOL, MAX_PAIR_TESTS, MAX_PATCH_VISITS, MAX_PIECES, MAX_RAY_TESTS, MAX_SUBDIVISION_DEPTH,
+    SILHOUETTE_TOL, geom_tol, own_eps, self_eps,
 };
 use crate::raycast::{Caster, HitClass, Ray};
 use crate::stroke::{Stroke, StrokeOrigin};
@@ -64,7 +64,7 @@ fn count(counter: &Cell<u64>) -> Result<(), DrawError> {
 /// Ein Strahl: Treffer auf eigenen Flächen mit `s ≤ OWN_EPS` entfallen, ebenso Randtreffer auf
 /// Nachbarflächen über Freiformkanten mit `s ≤ near_eps` ([`NEIGHBOR_FLAG`]); bleibt ein
 /// Randtreffer, ist der Strahl unbrauchbar, sonst verdeckt ihn ein Innentreffer.
-fn vote(ray: Ray, own: &[usize], body: usize, own_eps: f64, near_eps: f64) -> RayVote {
+fn vote(ray: &Ray, own: &[usize], body: usize, own_eps: f64, near_eps: f64) -> RayVote {
     let Ray::Hits(hits) = ray else {
         return RayVote::Unusable;
     };
@@ -182,14 +182,39 @@ fn sample_raw(
         &[TILT]
     };
     let mut blocked = false;
+    let mut blocker: Option<(usize, usize)> = None;
     let mut all_grazing = true;
     for &tilt in tilts {
         for k in 0..TILT_DIRECTIONS {
             let phi = k as f64 * std::f64::consts::TAU / TILT_DIRECTIONS as f64;
             let dir = (eye + (basis.ex * phi.cos() + basis.ey * phi.sin()) * tilt).normalize();
             count(counter)?;
+            // Ist die Stelle schon einmal verdeckt, zählt nur noch, ob ein Strahl frei ist. Trifft
+            // er die verdeckende Fläche, ist er es nicht (oder unsicher), was auch immer die
+            // anderen Flächen ergeben. Dafür genügt ein Treffer, den [`vote`] sicher mitzählt.
+            if let Some(f) = blocker
+                && let Some(ray) = caster.cast_face(f, p, dir, min_s, own_eps.max(near_eps(extent)))
+                && !matches!(
+                    vote(&ray, own, body, own_eps, near_eps(extent)),
+                    RayVote::Free
+                )
+            {
+                continue;
+            }
             let ray = caster.cast(p, dir, min_s);
-            match vote(ray, own, body, own_eps, near_eps(extent)) {
+            let v = vote(&ray, own, body, own_eps, near_eps(extent));
+            if matches!(v, RayVote::Blocked)
+                && blocker.is_none()
+                && let Ray::Hits(h) = &ray
+            {
+                blocker = h
+                    .iter()
+                    .find(|h| {
+                        matches!(h.class, HitClass::Inside) && h.s > own_eps.max(near_eps(extent))
+                    })
+                    .map(|h| (h.body, h.face));
+            }
+            match v {
                 RayVote::Free => return Ok(Sample::Seen(true)),
                 RayVote::Blocked => blocked = true,
                 RayVote::Unusable => all_grazing = false,
@@ -233,6 +258,7 @@ struct Ctx<'a> {
     extent: f64,
     name: &'a str,
     counter: &'a Cell<u64>,
+    progress: &'a Progress,
     min_width: f64,
     /// Prüfpunkt zu einem Strichpunkt (Spline-Umrisse: Punkt des wahren Umrisses).
     map: &'a dyn Fn(DVec3) -> DVec3,
@@ -241,7 +267,8 @@ struct Ctx<'a> {
 impl Ctx<'_> {
     /// Urteil an der Stelle `f` des Stücks `[ta, tb]`; unbrauchbar → Ausweichstellen. Streift
     /// an `f` jeder Strahl ([`Sample::Grazing`]) und entscheidet keine Ausweichstelle: verdeckt.
-    fn judge(&self, ta: f64, tb: f64, f: f64) -> Result<Visibility, DrawError> {
+    /// Dazu, ob `f` selbst entschieden hat (ohne auszuweichen).
+    fn judge(&self, ta: f64, tb: f64, f: f64) -> Result<(Visibility, bool), DrawError> {
         let candidates = std::iter::once(f).chain(
             SHIFTS
                 .iter()
@@ -260,14 +287,14 @@ impl Ctx<'_> {
                 self.extent,
                 self.counter,
             )? {
-                Sample::Seen(true) => return Ok(Visibility::Visible),
-                Sample::Seen(false) => return Ok(Visibility::Hidden),
+                Sample::Seen(true) => return Ok((Visibility::Visible, k == 0)),
+                Sample::Seen(false) => return Ok((Visibility::Hidden, k == 0)),
                 Sample::Grazing if k == 0 => grazing = true,
                 _ => {}
             }
         }
         if grazing {
-            return Ok(Visibility::Hidden);
+            return Ok((Visibility::Hidden, false));
         }
         Err(DrawError::AmbiguousVisibility(self.name.to_string()))
     }
@@ -288,7 +315,9 @@ impl Ctx<'_> {
 
     /// Beurteilt `[ta, tb]`. `left`/`right`: bekannte Urteile genau an den Enden (Mittelstellen
     /// der übergeordneten Stücke), damit ein Wechsel zwischen einer Stützstelle und dem Ende
-    /// nicht verloren geht.
+    /// nicht verloren geht. `center`: Urteil genau in der Mitte, wenn die übergeordnete Teilung es dort
+    /// schon gefällt hat (ihre Viertelstellen sind die Mitten der Hälften).
+    #[allow(clippy::too_many_arguments)]
     fn range(
         &self,
         ta: f64,
@@ -296,10 +325,21 @@ impl Ctx<'_> {
         depth: u32,
         left: Option<Visibility>,
         right: Option<Visibility>,
+        center: Option<Visibility>,
         out: &mut Vec<(f64, f64, Visibility)>,
     ) -> Result<(), DrawError> {
+        self.progress.check()?;
+        let visits = self.caster.patch_visits();
+        if visits > MAX_PATCH_VISITS {
+            return Err(DrawError::TooComplex(visits));
+        }
         let mut v = [Visibility::Visible; 3];
+        let mut exact = [false; 3];
         for (k, f) in SAMPLE_FRACTIONS.iter().enumerate() {
+            if let Some(known) = center.filter(|_| k == 1) {
+                (v[k], exact[k]) = (known, true);
+                continue;
+            }
             let vis = match self.judge(ta, tb, *f) {
                 Ok(x) => x,
                 Err(DrawError::AmbiguousVisibility(name)) => {
@@ -319,7 +359,7 @@ impl Ctx<'_> {
                 }
                 Err(e) => return Err(e),
             };
-            v[k] = vis;
+            (v[k], exact[k]) = vis;
         }
         let uniform = v.iter().all(|x| *x == v[0])
             && left.is_none_or(|l| l == v[0])
@@ -338,8 +378,9 @@ impl Ctx<'_> {
         // urteilt eine Hälfte uneinheitlich und wird weiter halbiert – das kostet nur Schritte,
         // der Wechsel bleibt auf die Breite der Ausweichstelle genau.
         let mid = Some(v[1]);
-        self.range(ta, tm, depth + 1, left, mid, out)?;
-        self.range(tm, tb, depth + 1, mid, right, out)
+        let quarter = |k: usize| exact[k].then_some(v[k]);
+        self.range(ta, tm, depth + 1, left, mid, quarter(0), out)?;
+        self.range(tm, tb, depth + 1, mid, right, quarter(2), out)
     }
 }
 
@@ -379,6 +420,7 @@ pub fn classify_range(
         extent,
         name,
         counter,
+        &Progress::new(),
         &|p| p,
     )
 }
@@ -399,6 +441,7 @@ pub fn classify_range_mapped(
     extent: f64,
     name: &str,
     counter: &Cell<u64>,
+    progress: &Progress,
     map: &dyn Fn(DVec3) -> DVec3,
 ) -> Result<Vec<(f64, f64, Visibility)>, DrawError> {
     let (ta, tb) = (ta.min(tb), ta.max(tb));
@@ -411,6 +454,7 @@ pub fn classify_range_mapped(
         extent,
         name,
         counter,
+        progress,
         min_width: BISECT_TOL * stroke.param_len(),
         map,
     };
@@ -429,7 +473,7 @@ pub fn classify_range_mapped(
     };
     let (left, right) = (probe(END_PROBE)?, probe(1.0 - END_PROBE)?);
     let mut raw = Vec::new();
-    ctx.range(ta, tb, 0, left, right, &mut raw)?;
+    ctx.range(ta, tb, 0, left, right, None, &mut raw)?;
     let mut out: Vec<(f64, f64, Visibility)> = Vec::with_capacity(raw.len());
     for (a, b, vis) in raw {
         match out.last_mut() {
@@ -814,12 +858,12 @@ fn trim_covered(
     );
     let mut grid = MergeGrid::new(glo, ghi);
     // Behaltene Stücke: (Stück als Strich, Hüllbox).
-    let mut kept: Vec<(Piece, Stroke)> = Vec::with_capacity(pieces.len());
+    let mut kept: Vec<(Piece, Prepared, (DVec2, DVec2))> = Vec::with_capacity(pieces.len());
     let mut pairs: u64 = 0;
     for idx in rank_order(&pieces, &depth, &fitted) {
         progress.check()?;
         let p = pieces[idx];
-        let ps = piece_stroke(strokes, &p);
+        let ps = images.prepare(piece_stroke(strokes, &p))?;
         let (plo, phi) = boxes[idx];
         let mut open: Vec<(f64, f64)> = vec![(p.t0, p.t1)];
         for q in grid.query(plo, phi) {
@@ -830,9 +874,8 @@ fn trim_covered(
             if pairs.is_multiple_of(MERGE_CHECK_EVERY as u64) {
                 progress.check()?;
             }
-            let qs = &kept[q].1;
-            let q_class = class_of(qs);
-            let (qlo, qhi) = qs.bbox2(basis, pad(q_class));
+            let (_, qs, (qlo, qhi)) = &kept[q];
+            let q_class = class_of(qs.stroke());
             let images = if class[idx] == 0 && q_class == 0 {
                 &images
             } else {
@@ -843,10 +886,10 @@ fn trim_covered(
             }
             // Teilstellen: Fußpunkte der Enden des anderen Stücks auf diesem. Ein gemeinsamer
             // Abschnitt zweier Stücke derselben Bildkurve endet an einem ihrer Enden.
-            let mut cuts = images.feet(&ps, images.point(qs, qs.t0)?)?;
-            cuts.extend(images.feet(&ps, images.point(qs, qs.t1)?)?);
-            let ends_near = !images.feet(qs, images.point(&ps, p.t0)?)?.is_empty()
-                || !images.feet(qs, images.point(&ps, p.t1)?)?.is_empty();
+            let mut cuts = images.feet(&ps, qs.point(qs.stroke().t0));
+            cuts.extend(images.feet(&ps, qs.point(qs.stroke().t1)));
+            let ends_near =
+                images.touches(qs, ps.point(p.t0)) || images.touches(qs, ps.point(p.t1));
             // Freiformkante (C15b): Sie kann das andere Stück im Bild berühren und dort ein Stück
             // weit innerhalb des Gleichheitsabstands laufen (Schnittkurve tangential am Umriss);
             // dann auch an den Stellen teilen, an denen sie diesen Abstand verlässt.
@@ -858,21 +901,19 @@ fn trim_covered(
             let scan = &scan_images[class[idx]][q_class];
             let mut scan_cuts: Vec<f64> = Vec::new();
             if freeform_pair {
-                let near_at = |t: f64| -> Result<bool, DrawError> {
-                    Ok(!scan.feet(qs, scan.point(&ps, t)?)?.is_empty())
-                };
+                let near_at = |t: f64| scan.touches(qs, ps.point(t));
                 for &(a, b) in &open {
                     let ts: Vec<f64> = (0..=COVER_SCAN)
                         .map(|i| a + (b - a) * i as f64 / COVER_SCAN as f64)
                         .collect();
-                    let mut prev = near_at(ts[0])?;
+                    let mut prev = near_at(ts[0]);
                     for w in ts.windows(2) {
-                        let now = near_at(w[1])?;
+                        let now = near_at(w[1]);
                         if now != prev {
                             let (mut lo, mut hi) = (w[0], w[1]);
                             for _ in 0..COVER_BISECT {
                                 let mid = 0.5 * (lo + hi);
-                                if near_at(mid)? == prev {
+                                if near_at(mid) == prev {
                                     lo = mid;
                                 } else {
                                     hi = mid;
@@ -915,8 +956,8 @@ fn trim_covered(
                     let mut covered = true;
                     for f in COVER_FRACTIONS {
                         let f = inset + (1.0 - 2.0 * inset) * f;
-                        let pt = test.point(&ps, x + f * (y - x))?;
-                        if test.feet(qs, pt)?.is_empty() {
+                        let pt = ps.point(x + f * (y - x));
+                        if !test.touches(qs, pt) {
                             covered = false;
                             break;
                         }
@@ -957,10 +998,10 @@ fn trim_covered(
             let st = piece_stroke(strokes, &piece);
             let (lo, hi) = st.bbox2(basis, pad(class[idx]));
             grid.insert(kept.len(), lo, hi);
-            kept.push((piece, st));
+            kept.push((piece, images.prepare(st)?, (lo, hi)));
         }
     }
-    Ok(sorted(kept.into_iter().map(|(p, _)| p).collect()))
+    Ok(sorted(kept.into_iter().map(|(p, ..)| p).collect()))
 }
 
 /// Bildlänge eines Stücks: Summe der Sehnen über `LENGTH_SAMPLES` Abschnitte.
@@ -1034,7 +1075,7 @@ mod tests {
     fn near_rim_hits_on_freeform_neighbours_are_ignored() {
         let own = [3, 5 | NEIGHBOR_FLAG];
         let (own_eps, near) = (1e-4, 0.02);
-        let v = |h: Vec<crate::raycast::Hit>| vote(Ray::Hits(h), &own, 0, own_eps, near);
+        let v = |h: Vec<crate::raycast::Hit>| vote(&Ray::Hits(h), &own, 0, own_eps, near);
         assert!(matches!(
             v(vec![hit(0.001, 5, HitClass::Boundary)]),
             RayVote::Free
@@ -1062,7 +1103,7 @@ mod tests {
         ));
         // Eine Freiformkante: Treffer auf eigenen Flächen zählen bis `near_eps` nicht.
         let own_ff = [3, FREEFORM_STROKE];
-        let w = |h: Vec<crate::raycast::Hit>| vote(Ray::Hits(h), &own_ff, 0, own_eps, near);
+        let w = |h: Vec<crate::raycast::Hit>| vote(&Ray::Hits(h), &own_ff, 0, own_eps, near);
         assert!(matches!(
             w(vec![hit(0.001, 3, HitClass::Inside)]),
             RayVote::Free
@@ -1081,7 +1122,7 @@ mod tests {
         };
         assert!(matches!(w(both()), RayVote::Blocked));
         assert!(matches!(
-            vote(Ray::Hits(both()), &[3], 0, own_eps, near),
+            vote(&Ray::Hits(both()), &[3], 0, own_eps, near),
             RayVote::Grazing
         ));
     }
@@ -1134,6 +1175,7 @@ mod tests {
         let st = line(0.0, 1);
         let own = [1, FREEFORM_STROKE];
         let id = |p: DVec3| p;
+        let progress = Progress::new();
         let ctx = |caster: &'static dyn Caster| Ctx {
             caster,
             basis: &basis,
@@ -1143,17 +1185,21 @@ mod tests {
             extent: 10.0,
             name: "S",
             counter: &n,
+            progress: &progress,
             min_width: 1e-9,
             map: &id,
         };
         // Stelle x = 1,0 streift, die Ausweichstelle x ≈ 1,025 ist frei.
         assert_eq!(
-            ctx(&Split).judge(0.0, 2.0, 0.5).unwrap(),
+            ctx(&Split).judge(0.0, 2.0, 0.5).unwrap().0,
             Visibility::Visible
         );
         // Überall streifend: verdeckt.
         static ALL: Fixed2 = Fixed2;
-        assert_eq!(ctx(&ALL).judge(0.0, 2.0, 0.5).unwrap(), Visibility::Hidden);
+        assert_eq!(
+            ctx(&ALL).judge(0.0, 2.0, 0.5).unwrap().0,
+            Visibility::Hidden
+        );
     }
 
     struct Fixed2;
@@ -1161,6 +1207,36 @@ mod tests {
         fn cast(&self, _: DVec3, _: DVec3, _: f64) -> Ray {
             Ray::Hits(vec![hit(0.01, 13, HitClass::Boundary)])
         }
+    }
+
+    /// Frei, aber mit erschöpftem Aufwand für streifende Strahlen.
+    struct Exhausted;
+    impl Caster for Exhausted {
+        fn cast(&self, _: DVec3, _: DVec3, _: f64) -> Ray {
+            Ray::Hits(Vec::new())
+        }
+
+        fn patch_visits(&self) -> u64 {
+            MAX_PATCH_VISITS + 1
+        }
+    }
+
+    /// Laufen die Strahlen einer Ansicht zu lange an Flächen entlang, endet sie mit einem Fehler.
+    #[test]
+    fn too_many_patches_end_the_view() {
+        let r = classify_range(
+            &Exhausted,
+            &Basis::of(ViewKind::Top),
+            &line(0.0, 1),
+            &[1],
+            0,
+            0.0,
+            1.0,
+            10.0,
+            "S",
+            &Cell::new(0),
+        );
+        assert!(matches!(r, Err(DrawError::TooComplex(n)) if n > MAX_PATCH_VISITS));
     }
 
     fn line(y: f64, edge: usize) -> Stroke {

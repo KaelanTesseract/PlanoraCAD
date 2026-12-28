@@ -26,6 +26,8 @@ mod exchange_speaks_english;
 mod gltf;
 #[path = "image_read.rs"]
 mod image_read;
+#[path = "modeled_thread.rs"]
+mod modeled_thread;
 #[path = "obj.rs"]
 mod obj;
 #[path = "seam_zero.rs"]

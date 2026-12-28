@@ -105,6 +105,7 @@ fn thread(picks: Vec<FacePick>, internal: bool, part: Option<ThreadPart>) -> Fea
         thread: m10(internal),
         internal,
         part,
+        modeled: false,
     }))
 }
 
@@ -544,6 +545,7 @@ fn tapped() -> HoleTap {
     HoleTap::Tapped {
         thread: m10(true),
         range: None,
+        modeled: false,
     }
 }
 

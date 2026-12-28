@@ -170,6 +170,7 @@ fn errors_name_their_field() {
         )
         .unwrap(),
         range: Some(ThreadRange { length, offset }),
+        modeled: false,
     };
     let faelle: Vec<(FieldKey, HoleFeature)> = vec![
         (

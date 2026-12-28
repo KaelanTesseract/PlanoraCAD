@@ -334,6 +334,7 @@ fn a_thread_step_computes_without_the_library() {
         thread,
         internal: false,
         part: None,
+        modeled: false,
     }));
     let feature = d.add_feature("Gewinde", kind).unwrap();
     assert_eq!(d.feature(feature).unwrap().status, FeatureStatus::Ok);

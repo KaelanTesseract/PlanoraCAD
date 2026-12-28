@@ -130,6 +130,8 @@ pub(crate) struct ThreadChoice {
     pub(crate) right_handed: bool,
     /// Volle Länge statt Länge und Versatz.
     pub(crate) full: bool,
+    /// „Modelliert“: echte Gänge im Körper statt nur einer Linie.
+    pub(crate) modeled: bool,
     /// Das gespeicherte Gewinde: Seine Maße gelten, solange die Wahl dieselbe ist.
     pub(crate) stored: Option<ThreadSpec>,
     /// Seite, für die [`Self::stored`] gilt.
@@ -208,6 +210,7 @@ impl ThreadChoice {
             class: String::new(),
             right_handed: true,
             full: true,
+            modeled: false,
             stored: None,
             stored_internal: internal,
             kept: Vec::new(),
@@ -509,12 +512,13 @@ pub(crate) fn standard_row(
     changed.then_some(s)
 }
 
-/// „Modelliert“: gesperrt, bis es modellierte Gewinde gibt.
-pub(crate) fn modeled_row(ui: &mut egui::Ui) {
+/// „Modelliert“; `true`, wenn sich der Haken geändert hat.
+pub(crate) fn modeled_row(ui: &mut egui::Ui, on: &mut bool) -> bool {
     ui.label("");
-    ui.add_enabled(false, egui::Checkbox::new(&mut false, tr!("hole-modeled")))
-        .on_disabled_hover_text(tr!("hole-modeled-later"));
+    let row = ui.checkbox(on, tr!("hole-modeled"));
+    let changed = row.on_hover_text(tr!("hole-modeled-tip")).changed();
     ui.end_row();
+    changed
 }
 
 /// Das mit „Größe speichern“ gemerkte Gewinde.

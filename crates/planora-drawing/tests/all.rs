@@ -30,6 +30,8 @@ mod hand_samples_pdf;
 mod hand_samples_section;
 #[path = "hand_samples_sheet.rs"]
 mod hand_samples_sheet;
+#[path = "modeled_thread.rs"]
+mod modeled_thread;
 #[path = "plain_dxf.rs"]
 mod plain_dxf;
 #[path = "stage10_svg.rs"]
@@ -106,6 +108,8 @@ mod stage9_sheet;
 mod units;
 #[path = "vertex_loop.rs"]
 mod vertex_loop;
+#[path = "views_unchanged.rs"]
+mod views_unchanged;
 // --- END Testliste ---
 
 /// Schlägt fehl, wenn eine Datei in `tests/` nicht in der Liste oben steht (sie liefe sonst

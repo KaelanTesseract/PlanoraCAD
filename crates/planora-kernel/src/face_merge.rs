@@ -576,7 +576,7 @@ fn conic(c: &Curve) -> Option<(Frame, f64, f64)> {
 /// Treffen sich an der Ecke `v` genau zwei Bögen desselben Kreises oder derselben Ellipse,
 /// die in jeder Schleife unmittelbar aufeinander folgen, werden sie ein Bogen (ein ganzer Kreis
 /// oder eine ganze Ellipse, wenn sie den Umlauf schließen). Sonst bleibt alles, wie es ist.
-fn merge_cocircular_at(solid: &mut Solid, v: Id<Vertex>, tol: &Tolerance) {
+pub(crate) fn merge_cocircular_at(solid: &mut Solid, v: Id<Vertex>, tol: &Tolerance) {
     let mut at_v: Vec<Id<Edge>> = solid
         .faces
         .iter()

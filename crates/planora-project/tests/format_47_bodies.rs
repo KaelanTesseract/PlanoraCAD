@@ -394,7 +394,7 @@ fn text_with_step(which: usize) -> String {
 
 #[test]
 fn documents_without_new_steps_stay_byte_identical() {
-    assert_eq!(FORMAT_VERSION, 52);
+    assert_eq!(FORMAT_VERSION, 53);
     for (name, text, exact) in old_files() {
         let text = text.trim_end_matches('\n');
         let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -438,10 +438,10 @@ fn an_older_format_with_a_new_step_is_rejected() {
                 other => panic!("{which}/{format}: {other:?}"),
             }
         }
-        v["format"] = 53.into();
+        v["format"] = 54.into();
         assert!(matches!(
             decode_version(&v.to_string(), "v"),
-            Err(ProjectError::TooNew { found: 53, .. })
+            Err(ProjectError::TooNew { found: 54, .. })
         ));
     }
 }
@@ -746,6 +746,7 @@ fn a_hole_alone_stays_at_46_and_both_need_47() {
         tap: HoleTap::Tapped {
             thread,
             range: None,
+            modeled: false,
         },
         diameter: 3.0,
         tip_angle: Some(118.0),

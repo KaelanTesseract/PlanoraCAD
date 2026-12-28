@@ -114,7 +114,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 52;
+pub const FORMAT_VERSION: u32 = 53;
 
 /// Stammt eine Datei mit dieser Formatnummer aus einem neueren Programm?
 pub(crate) fn is_too_new(format: u32) -> bool {
@@ -131,7 +131,8 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 52
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 53
+/// mit einem modellierten Gewinde ([`needs_format_53`], TP 11 Etappe 3), 52
 /// mit einer Anordnung oder Spiegelung ([`needs_format_52`], TP 12), 51
 /// mit einer Verjüngung ([`needs_format_51`], TP 13 Etappe 4), 50
 /// mit verschobenen Flächen ([`needs_format_50`], TP 13), 49
@@ -211,7 +212,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_52(s) {
+    if needs_format_53(s) {
+        53
+    } else if needs_format_52(s) {
         52
     } else if needs_format_51(s) {
         51
@@ -334,6 +337,19 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         1
     }
 }
+/// Braucht der Stand Format 53? Mindestens ein Schritt „Gewinde“ oder eine Bohrung mit Gewinde, in
+/// dem „Modelliert“ an ist (TP 11 Etappe 3), auch unterdrückt oder hinter der Verlaufsmarke.
+/// Muster und Spiegelungen tragen keine eigenen Schritte, sie verweisen nur auf Körper: Ein Gewinde
+/// steht immer als eigener Schritt in der Liste. [`decode_version`] prüft damit auch gelesene
+/// Dateien.
+pub fn needs_format_53(s: &Snapshot) -> bool {
+    s.features.iter().any(|f| match &f.kind {
+        FeatureKind::Thread(t) => t.modeled,
+        FeatureKind::Hole(h) => matches!(h.tap, HoleTap::Tapped { modeled: true, .. }),
+        _ => false,
+    })
+}
+
 /// Braucht der Stand Format 52? Mindestens ein Schritt „Anordnung“ oder „Spiegeln“ (TP 12), auch
 /// unterdrückt, oder eine Skizze mit einer Anordnung auf einem Pfad. [`decode_version`] prüft damit auch gelesene Dateien.
 pub fn needs_format_52(s: &Snapshot) -> bool {
@@ -5187,7 +5203,11 @@ fn hole_tap_to(t: &HoleTap) -> BohrGewindeDto {
                 Fit::Loose => PassungDto::Weit,
             },
         },
-        HoleTap::Tapped { thread, range } => BohrGewindeDto::Gewinde {
+        HoleTap::Tapped {
+            thread,
+            range,
+            modeled,
+        } => BohrGewindeDto::Gewinde {
             norm: thread_standard_to(thread.standard),
             bezeichnung: thread.designation.clone(),
             klasse: thread.class.clone(),
@@ -5197,6 +5217,7 @@ fn hole_tap_to(t: &HoleTap) -> BohrGewindeDto {
                 laenge: r.length,
                 versatz: r.offset,
             }),
+            modelliert: *modeled,
         },
         HoleTap::Tapered {
             standard,
@@ -5250,6 +5271,7 @@ fn hole_tap_from(origin: &str, name: &str, d: &BohrGewindeDto) -> Result<HoleTap
             linksgewinde,
             masse,
             bereich,
+            modelliert,
         } => HoleTap::Tapped {
             thread: thread_spec_from(
                 origin,
@@ -5266,6 +5288,7 @@ fn hole_tap_from(origin: &str, name: &str, d: &BohrGewindeDto) -> Result<HoleTap
                 }),
                 None => None,
             },
+            modeled: *modelliert,
         },
         BohrGewindeDto::Verjuengt {
             norm,
@@ -5606,6 +5629,7 @@ fn thread_to(t: &ThreadFeature) -> GewindeDto {
             laenge: p.length,
             versatz: p.offset,
         }),
+        modelliert: t.modeled,
     }
 }
 
@@ -5635,6 +5659,7 @@ fn thread_from(origin: &str, name: &str, d: &GewindeDto) -> Result<ThreadFeature
             }),
             None => None,
         },
+        modeled: d.modelliert,
     })
 }
 
@@ -10347,6 +10372,16 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         views,
         plugin_sections,
     };
+    if file.format < 53 && needs_format_53(&snapshot) {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-modeled-thread"),
+                format = "53"
+            ),
+        ));
+    }
     if file.format < 52 && needs_format_52(&snapshot) {
         return Err(ProjectError::corrupt(
             origin,

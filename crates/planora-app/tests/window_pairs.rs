@@ -148,6 +148,7 @@ fn thread_of(s: &AppState, bolt: FeatureId) -> ThreadFeature {
         thread: ThreadSpec::from_library(&library, iso, "M10x1.5", "6g", false, true).unwrap(),
         internal: false,
         part: None,
+        modeled: false,
     }
 }
 
