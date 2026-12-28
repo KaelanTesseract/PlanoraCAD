@@ -463,6 +463,16 @@ pub(crate) fn reveal_rows(state: &mut AppState, rows: &[FeatureId]) {
                 Folder::Construction
             }
             FeatureKind::Canvas(_) => Folder::Canvases,
+            // Ein Muster oder eine Spiegelung von Ebenen, Achsen oder Punkten hat seine Kopien
+            // unter „Konstruktion“, nicht unter „Körper“.
+            _ if state
+                .document
+                .construction_copies()
+                .any(|c| c.id.owner() == *row)
+                && state.document.end_of_step(*row).is_none() =>
+            {
+                Folder::Construction
+            }
             _ => Folder::Bodies,
         };
         state.tree_folders.set_open(folder, true);
