@@ -9,6 +9,7 @@ use super::error::BlendError;
 use super::seam::{LoopSeg, NewLoop, RailPart, cut_passing_seams, replace_rails, split_contact};
 use super::topo::role_label;
 use super::topo::{NEAR_TANGENT_ANGLE, face_name, outward_normal, vertex_faces};
+use super::vanish::{replace_rims, vanishing_faces};
 use crate::boolean::{
     Containment, CurveSurface, FaceGeom, Piece, Seg, SurfaceIntersection, curve_surface_roots,
     face_geom, intersect_surfaces, loop_points, oriented_area, pipeline_tol, point_in_face,
@@ -615,6 +616,7 @@ fn insert_cap(
     loops: &mut [Vec<Seg>],
     vp: DVec3,
     cap: &Seg,
+    gone: &[[DVec3; 2]],
     face: &str,
     tol: &Tolerance,
 ) -> Result<(), BlendError> {
@@ -640,9 +642,33 @@ fn insert_cap(
                     face = role_label(face)
                 )));
             };
-            lp[j] = retarget(&lp[j], oriented.start(), true, face, tol)?;
-            lp[k] = retarget(&lp[k], oriented.end(), false, face, tol)?;
-            lp.insert(j + 1, oriented);
+            // Kante einer wegfallenden Fläche: Der Abschluss reicht bis zu ihrem anderen Ende.
+            let near = |p: DVec3, q: DVec3| p.distance(q) <= weld;
+            let lost = |s: &Seg, far: DVec3, cap_end: DVec3| {
+                near(far, cap_end)
+                    && gone.iter().any(|&[a, b]| {
+                        (near(a, s.start()) && near(b, s.end()))
+                            || (near(b, s.start()) && near(a, s.end()))
+                    })
+            };
+            let lost_j = lost(&lp[j], lp[j].start(), oriented.start());
+            let lost_k = lost(&lp[k], lp[k].end(), oriented.end());
+            if !lost_j {
+                lp[j] = retarget(&lp[j], oriented.start(), true, face, tol)?;
+            }
+            if !lost_k {
+                lp[k] = retarget(&lp[k], oriented.end(), false, face, tol)?;
+            }
+            // Erst einsetzen, dann die entfallenen Nachbarn herausnehmen.
+            let before = std::mem::take(lp);
+            for (i, s) in before.into_iter().enumerate() {
+                if !(i == j && lost_j || i == k && lost_k) {
+                    lp.push(s);
+                }
+                if i == j {
+                    lp.push(oriented.clone());
+                }
+            }
             return Ok(());
         }
     }
@@ -1148,26 +1174,49 @@ pub fn assemble(
             }
         }
     }
+    let vanishing = vanishing_faces(solid, geoms, plan, &btol, tol);
     // Teilungen der Berührkurven an Nähten der Nachbarflächen (Rundung, Fläche A?, Parameter).
     let mut cuts: Vec<(usize, bool, f64)> = Vec::new();
     let mut pieces: Vec<Piece> = Vec::with_capacity(solid.faces.len() + geoms.len());
     let mut names: Vec<String> = Vec::with_capacity(solid.faces.len());
     let mut fids: Vec<Id<Face>> = Vec::with_capacity(solid.faces.len());
     for (fid, face) in solid.faces.iter() {
+        if vanishing.faces.contains(&fid) {
+            continue;
+        }
         fids.push(fid);
         let g = face_geom(solid, fid);
         let name = face_name(solid, fid);
         let mut rebuilt: Vec<NewLoop> = Vec::with_capacity(g.loops.len());
+        let mut on_rim = false;
         for (li, lp) in loop_indices(solid, face).zip(&g.loops) {
-            let old: Vec<LoopSeg> = lp
-                .iter()
-                .enumerate()
-                .map(|(k, s)| LoopSeg {
-                    seg: s.clone(),
-                    part: parts.get(&(fid, li, k)).copied(),
-                    seam: seam_at(face, li, k),
+            let part = |k: usize| parts.get(&(fid, li, k)).copied();
+            let rims: Vec<_> = (0..lp.len())
+                .map(|k| {
+                    let e = half_edge(face, li, k)?;
+                    vanishing.rims.get(&e).copied()
                 })
                 .collect();
+            let old: Vec<LoopSeg> = if rims.iter().any(Option::is_some) {
+                on_rim = true;
+                replace_rims(lp, &rims, geoms, plan, &mut cuts, tol)
+                    .into_iter()
+                    .map(|(seg, k)| LoopSeg {
+                        seg,
+                        part: k.and_then(part),
+                        seam: k.and_then(|k| seam_at(face, li, k)),
+                    })
+                    .collect()
+            } else {
+                lp.iter()
+                    .enumerate()
+                    .map(|(k, s)| LoopSeg {
+                        seg: s.clone(),
+                        part: part(k),
+                        seam: seam_at(face, li, k),
+                    })
+                    .collect()
+            };
             let mut lp = replace_rails(
                 &old,
                 &face.surface,
@@ -1193,9 +1242,9 @@ pub fn assemble(
                     ))
                 })?
                 .point;
-            insert_cap(&mut loops, vp, cap, &name, &btol)?;
+            insert_cap(&mut loops, vp, cap, &vanishing.gone, &name, &btol)?;
         }
-        let touched = caps.contains_key(&fid) || parts.keys().any(|(f, _, _)| *f == fid);
+        let touched = on_rim || caps.contains_key(&fid) || parts.keys().any(|(f, _, _)| *f == fid);
         if touched {
             check_crossings(&g.loops, &loops, &name, &btol)?;
             check_holes(&face.surface, face.same_sense, &loops, &name, &btol)?;
@@ -1314,12 +1363,18 @@ fn loop_indices(solid: &Solid, face: &Face) -> impl Iterator<Item = usize> {
     std::iter::once(0).chain(real.map(|(k, _)| k + 1))
 }
 
+/// Kante der Halbkante `k` in der Schleife `li`.
+fn half_edge(face: &Face, li: usize, k: usize) -> Option<Id<Edge>> {
+    let lp = std::iter::once(&face.outer).chain(&face.inner).nth(li)?;
+    Some(lp.half_edges.get(k)?.edge)
+}
+
 /// Kante der Halbkante `k` in der Schleife `li`, wenn sie eine Naht der Fläche ist (die Fläche
 /// benutzt sie zweimal).
 fn seam_at(face: &Face, li: usize, k: usize) -> Option<Id<Edge>> {
-    let loops = || std::iter::once(&face.outer).chain(&face.inner);
-    let edge = loops().nth(li)?.half_edges.get(k)?.edge;
-    let uses = loops()
+    let edge = half_edge(face, li, k)?;
+    let uses = std::iter::once(&face.outer)
+        .chain(&face.inner)
         .flat_map(|l| &l.half_edges)
         .filter(|h| h.edge == edge)
         .count();

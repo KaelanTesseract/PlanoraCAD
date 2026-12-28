@@ -275,6 +275,21 @@ fn optimized_bosses_keep_a_later_bore() {
     };
     check(later(10.0, true, bore), (41742.439, 15));
     check(later(6.0, true, bore), (34116.289, 17));
+    // k2: Vom kopierten Zapfen bleibt genau die Höhe der Fußrundung, sein Mantel entfällt. Fusion
+    // hat 16 Flächen; hier drei mehr, weil die aufgesetzte Stufe (anders als dort) bündige
+    // Seiten behält: 11 statt 8 Flächen schon an der leeren Platte.
+    let mut d = Document::new();
+    step_plate(&mut d, 18.0);
+    expect(&d, &[(56000.0, 11)]);
+    let (d, id) = later(18.0, true, bore);
+    ok(&d, id);
+    let all = d.visible_bodies();
+    // `expect` misst am Netz (0,1 mm³ daneben), hier genau.
+    let v = planora_measure::mass_properties(all[0].solid, 1e-9, &|| false)
+        .unwrap()
+        .volume;
+    assert!((v - 56994.741).abs() < 0.002, "{v}");
+    expect(&d, &[(56994.741, 16 + 3)]);
     check(later(10.0, true, deep), (42017.329, 16));
     check(later(6.0, false, bore), (34046.748, 15));
     check(later(10.0, false, deep), (41947.787, 14));

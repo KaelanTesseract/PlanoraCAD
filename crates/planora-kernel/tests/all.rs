@@ -44,6 +44,8 @@ mod blend_section;
 mod blend_stage1_fixes;
 #[path = "blend_topo.rs"]
 mod blend_topo;
+#[path = "blend_vanish.rs"]
+mod blend_vanish;
 #[path = "boolean_basic.rs"]
 mod boolean_basic;
 #[path = "boolean_cancel.rs"]

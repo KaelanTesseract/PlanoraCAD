@@ -26,7 +26,7 @@ const SEAM_PROBES: usize = 256;
 const SEAM_STEPS: usize = 60;
 /// Schweißabstand von `sew` in Vielfachen der Längentoleranz: Näher liegende Punkte werden dort
 /// eine Ecke.
-const SEW_WELD: f64 = 4.0;
+pub(super) const SEW_WELD: f64 = 4.0;
 
 /// Treffer einer Naht auf der Berührkurve.
 #[derive(Clone, Copy, Debug, PartialEq)]

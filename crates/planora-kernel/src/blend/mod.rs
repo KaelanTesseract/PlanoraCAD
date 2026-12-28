@@ -9,6 +9,7 @@ pub mod error;
 pub mod march;
 mod overlap;
 mod seam;
+mod vanish;
 pub(crate) use overlap::coincident_overlap;
 pub mod section;
 pub mod topo;
