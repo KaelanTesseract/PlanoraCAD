@@ -196,7 +196,7 @@ pub fn thread_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeV
         return;
     }
     let color = stroke_rgba(theme::sketch_colors(state.dark).thread);
-    // Die Vorschau von Bohrung und Gewinde bringt alle Gewinde mit, die danach gelten. Andere
+    // Die Vorschau von Bohrung, Gewinde, Anordnung und Spiegeln bringt alle Gewinde mit, die danach gelten. Andere
     // Vorschauen bringen keine; dort bleiben die Linien des Dokuments stehen.
     let preview = state.extrude_preview.as_ref().and_then(|p| p.threads());
     let cached = preview

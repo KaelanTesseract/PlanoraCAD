@@ -5,7 +5,7 @@
 use planora_drawing::parts::BodyKey;
 use planora_i18n::tr;
 use planora_kernel::{AnalyticKernel, FaceTag, Solid};
-use planora_math::{DVec3, Frame};
+use planora_math::{DVec3, Frame, Tolerance};
 
 use super::features::{Bench, Move, Stock, is_own, mark_new, moved_face};
 use super::home::Home;
@@ -51,7 +51,51 @@ pub(super) struct Threaded {
     alone: bool,
 }
 
+/// Modelliertes Gewinde einer Bohrung: ihr Rahmen und die Tiefe, bis zu der sie reicht.
+#[derive(Clone)]
+pub(super) struct Tap {
+    frame: Frame,
+    depth: Option<f64>,
+}
+
+impl Tap {
+    pub(super) fn at(&self, moves: &[Move]) -> Tap {
+        Tap {
+            frame: moved_frame(moves, &self.frame),
+            depth: self.depth,
+        }
+    }
+
+    /// Dieselbe Bohrung, auch von der anderen Seite?
+    pub(super) fn covers(&self, other: &Tap, tol: &Tolerance) -> bool {
+        let near = |a: DVec3, b: DVec3| a.distance(b) <= tol.linear;
+        let end = |t: &Tap| t.depth.map(|d| t.frame.origin + t.frame.z * d);
+        let (a, b) = (self.frame.origin, other.frame.origin);
+        if near(self.frame.z, other.frame.z) {
+            return near(a, b);
+        }
+        let crossed = |p: DVec3, q: Option<DVec3>| q.is_some_and(|q| near(p, q));
+        near(self.frame.z, -other.frame.z) && crossed(a, end(other)) && crossed(b, end(self))
+    }
+}
+
 impl ThreadSource {
+    /// Die modellierten Gewinde einer Bohrung am Original, in der Reihenfolge ihrer Werkzeuge.
+    pub(super) fn taps(&self) -> Vec<Tap> {
+        match self {
+            ThreadSource::Hole { hole, drills }
+                if matches!(hole.tap, HoleTap::Tapped { modeled: true, .. }) =>
+            {
+                let one = |(d, depth): &(Drill, Option<f64>)| Tap {
+                    frame: d.frame,
+                    depth: *depth,
+                };
+                drills.iter().map(one).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// `None`, wenn die Bohrung kein Gewinde hat.
     pub(super) fn of_hole(
         doc: &Document,
@@ -135,6 +179,15 @@ fn moved_frame(moves: &[Move], frame: &Frame) -> Frame {
 }
 
 impl Bench<'_> {
+    /// Sitzt dort schon das Gewinde des Originals oder einer anderen Kopie, bleibt es wie es ist. In
+    /// Fusion gilt das für „Angepasst“; „Identisch“ schneidet ein zweites hinein und zerstört es.
+    pub(super) fn is_tapped(&mut self, tap: &Tap) -> bool {
+        let tol = &self.kernel.tolerance;
+        let there = self.taps.iter().any(|t| t.covers(tap, tol));
+        self.settled |= there;
+        there
+    }
+
     /// Setzt das Gewinde `source` des Schritts `step` an der Lage `moves` ein.
     pub(super) fn thread(
         &mut self,
@@ -180,6 +233,16 @@ impl Bench<'_> {
         };
         for (d, depth) in drills {
             let frame = moved_frame(moves, &d.frame);
+            if matches!(h.tap, HoleTap::Tapped { modeled: true, .. }) {
+                let tap = Tap {
+                    frame,
+                    depth: *depth,
+                };
+                if self.is_tapped(&tap) {
+                    continue;
+                }
+                self.taps.push(tap);
+            }
             let marks: Vec<FaceTag> = drill_marks(step, d)
                 .into_iter()
                 .map(|t| moved_tag(moves, t))

@@ -588,11 +588,13 @@ fn optimized_steps_with_a_thread() {
     assert_eq!(hand(&d, 60.0), Some(true));
 }
 
+type Build<'a> = &'a dyn Fn(&mut Document) -> Vec<FeatureId>;
+
 /// t2, t5, t6: Fehler wie in Fusion.
 #[test]
 fn optimized_threads_without_a_place_are_errors() {
     let thread_only = |d: &mut Document| vec![bore_and_thread(d)[1]];
-    let cases: [(&dyn Fn(&mut Document) -> Vec<FeatureId>, f64, &str); 3] = [
+    let cases: [(Build, f64, &str); 3] = [
         (&thread_only, 40.0, "pattern-error-no-faces"),
         (&stud_and_thread, 80.0, "pattern-error-no-instance-hits"),
         (&stud_and_thread, 120.0, "pattern-error-no-instance-hits"),
@@ -640,4 +642,74 @@ fn an_optimized_pattern_of_an_optimized_pattern() {
     for (x, right) in [(35.0, true), (65.0, false), (80.0, false)] {
         assert_eq!(hand(&d, x), Some(right), "x = {x}");
     }
+}
+
+// --- Kopie genau auf dem Original (y1, y2) ---
+
+/// „Angepasst“ lässt das Gewinde wie Fusion in Ruhe. Bei „Identisch“ schneidet Fusion ein zweites
+/// hinein; hier bleibt es heil.
+#[test]
+fn y1_y2_a_thread_on_the_mirror_plane_stays_as_it_is() {
+    for mode in NEW {
+        for (at, want) in [
+            (&[(50.0, 20.0)][..], 39762.45),
+            (&[(20.0, 20.0), (50.0, 20.0)], 39287.36),
+        ] {
+            let mut d = Document::new();
+            plate(&mut d);
+            let h = tapped_at(&mut d, at, true, None);
+            let m = mirror(&mut d, &[h], mode);
+            ok(&d, m);
+            volumes(&d, &[want]);
+            assert_eq!(hand(&d, 50.0), Some(true));
+            assert_eq!(hand(&d, 80.0), (at.len() == 2).then_some(true));
+        }
+    }
+}
+
+#[test]
+fn y1_optimized_says_that_the_copy_lies_on_the_original() {
+    let mut d = Document::new();
+    plate(&mut d);
+    let h = tapped_at(&mut d, &[(20.0, 20.0), (50.0, 20.0)], true, None);
+    let m = mirror(&mut d, &[h], OPT);
+    error(&d, m, "pattern-error-thread-on-itself");
+}
+
+/// Mit einer Anordnung zusammen gespiegelt: 20, 50 und 80 liegen danach wieder aufeinander.
+#[test]
+fn a_symmetric_row_is_mirrored_onto_itself() {
+    let mut d = Document::new();
+    plate(&mut d);
+    let h = tapped(&mut d);
+    let row = add(&mut d, pattern(&[h], 3.0, 30.0, Compute::Adjusted));
+    let before = volume(d.visible_bodies()[0].solid);
+    let m = mirror(&mut d, &[h, row], Compute::Adjusted);
+    ok(&d, m);
+    assert!((volume(d.visible_bodies()[0].solid) - before).abs() < 1e-6);
+}
+
+/// An der Mittelebene liegt die Bohrung von unten auf derselben Bohrung.
+#[test]
+fn a_through_thread_is_mirrored_at_the_middle_of_the_plate() {
+    let mut d = Document::new();
+    plate(&mut d);
+    let h = tapped(&mut d);
+    let def = PlaneDef::Offset {
+        base: PlaneBase::Standard(StandardPlane::XY),
+        distance: 5.0,
+        to: None,
+    };
+    let mid = plane(&mut d, def);
+    let m = add(
+        &mut d,
+        FeatureKind::Mirror(Box::new(MirrorStep {
+            objects: set(&[h], Compute::Adjusted),
+            plane: PlaneBase::Plane(mid),
+            join: false,
+            names: Default::default(),
+        })),
+    );
+    ok(&d, m);
+    volumes(&d, &[39762.45]);
 }

@@ -5664,7 +5664,7 @@ Stand: 2026-12-26. Spec `specs/2026-12-26-tp12-muster-design.md`, Messwerte `spe
 
 ### Lücken gegen Fusion (spätere Etappen)
 - Flächen, Schritte, Berechnungsart, Bohrungen und Gewinde. (Pfad und Konstruktionselemente: Etappe 2.)
-- Gewindelinien an Kopien (`hole_wall.rs`, Etappe mit den Bohrungen).
+- ~~Gewindelinien an Kopien (`hole_wall.rs`, Etappe mit den Bohrungen).~~ erledigt mit Etappe 5.
 - Die Grenze von 900 Exemplaren gilt je Körper; eine Gesamtgrenze für viele Körper zugleich fehlt.
 - Komponenten kommen mit TP 17.
 
@@ -5702,7 +5702,7 @@ Bewusst so:
 
 Lücken gegen Fusion:
 
-- Bohrung und Gewinde als Arbeitsschritt (Etappe 5), Komponenten (TP 17).
+- Komponenten (TP 17). Bohrung und Gewinde als Arbeitsschritt kamen mit Etappe 5.
 - Fußrundung an einem Zapfen, der halb über die Plattenkante steht: Der Rundungskern kann eine Kante nicht, die an der Körperkante endet. Das gilt auch ohne Anordnung.
 - Nicht nachgemessen: eine Grenze an einer Konstruktionsebene, die auf einem mit angeordneten Körper liegt. „Angepasst“ nimmt sie als fest.
 - Nehmen in einer Anordnung zwei getrennte Kopien je einen anderen Körper auf, folgen Bezüge auf den ersten dem zuletzt verbundenen Körper.
@@ -5725,4 +5725,19 @@ Lücken gegen Fusion:
 - Kegelloch, dessen Spitze an der neuen Stelle im Material läge: Die Kopie fällt ohne Hinweis weg. In Fusion nicht nachgemessen; die Regel stammt von den Zapfen (e5b–d).
 - Browser, älterer Fehler: Ist der Grundkörper unterdrückt, steht eine spätere ausschneidende Extrusion als eigene Zeile unter „Körper“ (Anordnung und Spiegelung nicht mehr).
 - Wird eine gewählte Fläche später geteilt, findet der Schritt nur noch ein Stück davon. In den Proben stimmte das Ergebnis trotzdem.
-- Bohrung und Gewinde als Arbeitsschritt (Etappe 5), Komponenten (TP 17).
+- Komponenten (TP 17). Bohrung und Gewinde als Arbeitsschritt kamen mit Etappe 5.
+
+## TP 12 Etappe 5: Bohrungen und Gewinde anordnen und spiegeln
+
+Stand 2026-12-28, Plan `plans/2026-12-28-tp12-etappe5.md`, Messwerte in `specs/2026-12-26-tp12-muster-messung.md` (Nachmessung für Etappe 5).
+
+Bewusst so:
+
+- **„Optimiert“ mit modelliertem Gewinde:** Der Kernel setzt die Gänge nicht als Flächen ein. Das Programm rechnet den Verlauf davor ein zweites Mal ohne die Gänge, kopiert die glatte Wand und schneidet das Gewinde an der Kopie neu. Das dauert länger als bei den anderen Arten.
+- **Kopie genau auf dem Original (y1, y2):** Mit „Identisch“ schneidet Fusion ein zweites Gewinde in das erste (39731,136 mm³ statt 39762,453), mit „Optimiert“ zerfällt die Wand in 21 Stücke. Hier bleibt das Gewinde bei „Identisch“ heil, „Optimiert“ meldet einen Fehler.
+- **Zwei Körper (w6):** Fusion bohrt je nach Fall nur einen Körper. Hier folgt die Kopie dem Original.
+- Volumen modellierter Gewinde weichen bis 1,5 mm³ je Gewinde ab, am Sackloch mit vollem Gewinde bis 5,2 mm³: Fusion rundet die Maße und lässt den Gang früher enden.
+
+Lücken gegen Fusion:
+
+- Modellierter Schritt „Gewinde“ (statt einer Gewindebohrung), dessen Kopie genau auf dem Original liegt: nicht nachgemessen, das Programm erkennt den Fall nicht und kann einen Fehler melden.

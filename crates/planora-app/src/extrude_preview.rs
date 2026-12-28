@@ -78,7 +78,7 @@ pub struct ShownCopy {
     pub geom: ConstructionGeom,
 }
 
-/// Gewindelinien der Vorschau „Bohrung“ oder „Gewinde“. Es sind alle des Dokuments, weil sie sich
+/// Gewindelinien der Vorschau „Bohrung“, „Gewinde“, „Anordnung“ oder „Spiegeln“. Es sind alle des Dokuments, weil sie sich
 /// eine Grenze teilen ([`crate::thread_strokes::thread_lines`]).
 #[derive(Clone, Debug)]
 pub struct PreviewThreads {
@@ -736,7 +736,12 @@ fn shown_of(
             return gone();
         };
         let marks = split_changed(doc, &real, &shown, step, &mut result);
-        let threads = matches!(step.kind, FeatureKind::Thread(_)).then(|| PreviewThreads {
+        // An den Kopien einer Anordnung oder Spiegelung liegen auch Gewinde.
+        let threaded = matches!(
+            step.kind,
+            FeatureKind::Thread(_) | FeatureKind::Pattern(_) | FeatureKind::Mirror(_)
+        );
+        let threads = threaded.then(|| PreviewThreads {
             feature: id,
             lines: thread_lines(&real),
         });

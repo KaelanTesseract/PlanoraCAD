@@ -22,7 +22,7 @@ use super::home::{Home, Level};
 use super::kin::heirs;
 use super::mirror::mirror_matrix;
 use super::step::{PatternStep, PlacedObjects};
-use super::threads::ThreadSource;
+use super::threads::{Tap, ThreadSource};
 use crate::combine::{
     Candidate, Refused, combine_candidates, no_target, piece_key, piece_owners, tools_for, tools_of,
 };
@@ -241,6 +241,8 @@ pub(super) struct Tool {
     limited: Option<usize>,
     /// Wo ein Schnitt durch „Alle“ am Original austritt.
     exits: Arc<[Exit]>,
+    /// Das modellierte Gewinde, das nach diesem Schnitt hineinkommt.
+    tap: Option<Tap>,
     moves: Moves,
 }
 
@@ -358,6 +360,7 @@ pub(super) fn plays_of(
             },
             limited: has_limits(&f.kind).then_some(n),
             exits: Arc::from([]),
+            tap: None,
             moves: Vec::new(),
         };
         let hole = matches!(f.kind, FeatureKind::Hole(_));
@@ -422,9 +425,15 @@ pub(super) fn plays_of(
         FeatureKind::Hole(h) => {
             let tools = tools_of(doc, kernel, step, &f.kind, &doc.visible_at(at))?;
             let exits = exits_of(BodyOp::Cut, &tools)?;
-            let cut = with_exits(combine(BodyOp::Cut, false, tools, &key), exits);
+            let mut cut = with_exits(combine(BodyOp::Cut, false, tools, &key), exits);
+            let source = ThreadSource::of_hole(doc, kernel, step, h)?;
+            if let (Some(source), Action::Combine { tools, .. }) = (&source, &mut cut) {
+                for (t, tap) in tools.iter_mut().zip(source.taps()) {
+                    t.tap = Some(tap);
+                }
+            }
             let mut out = one(changed.clone(), cut)?;
-            if let Some(source) = ThreadSource::of_hole(doc, kernel, step, h)? {
+            if let Some(source) = source {
                 out.extend(one(changed, thread(source))?);
             }
             Ok(out)
@@ -616,6 +625,10 @@ pub(super) struct Bench<'a> {
     uncut: Faults,
     /// Bohrungen, deren Gewinde sich nicht modellieren ließ.
     pub(super) smooth: Faults,
+    /// Modellierte Gewinde, die schon da sind.
+    pub(super) taps: Vec<Tap>,
+    /// Lag eine Kopie genau auf einem davon?
+    pub(super) settled: bool,
     pub(super) bodies: Vec<BenchBody>,
     absorbed: Vec<BodyRef>,
     /// Körper, in dem zuletzt ein anderer aufging.
@@ -685,10 +698,21 @@ impl Bench<'_> {
         tools: &[Tool],
         changed: &[BodyKey],
     ) -> Result<(), FeatureError> {
+        let mut free = Vec::with_capacity(tools.len());
+        for t in tools {
+            let tap = t.tap.as_ref().map(|tap| tap.at(&t.moves));
+            if !tap.is_some_and(|tap| self.is_tapped(&tap)) {
+                free.push(t);
+            }
+        }
+        if free.is_empty() {
+            return Ok(());
+        }
+        let tools = free;
         let mut solids = Vec::with_capacity(tools.len());
         // Zuletzt gebaute Werkzeuge: Die eines Exemplars liegen hintereinander.
         let mut built: Option<(CopyPath, Vec<Solid>)> = None;
-        for t in tools {
+        for t in &tools {
             let adjusted = t.moves.iter().all(|m| m.compute == Compute::Adjusted);
             let Some(n) = t.limited.filter(|_| adjusted) else {
                 let solid = moved_solid(&t.moves, &t.solid)?;
@@ -1117,6 +1141,28 @@ pub(super) fn play(
             })
         })
         .collect();
+    let threads = || {
+        plays.iter().filter_map(|p| match &p.action {
+            Action::Thread { source, moves } => Some((source.taps(), moves)),
+            _ => None,
+        })
+    };
+    // Vor diesem Schritt sitzen die Originale und die Kopien gewählter Anordnungen.
+    let before = |(taps, moves): (Vec<Tap>, &Vec<Moves>)| -> Vec<Tap> {
+        let inner = moves.iter().map(|m| &m[..m.len().saturating_sub(1)]);
+        inner
+            .flat_map(|m| taps.iter().map(move |t| t.at(m)))
+            .collect()
+    };
+    let taps: Vec<Tap> = threads().flat_map(before).collect();
+    let hits = |tap: Tap| taps.iter().any(|t| t.covers(&tap, &kernel.tolerance));
+    if threads().any(|(own, moves)| {
+        let flat = |m: &&Moves| m.last().is_some_and(|m| m.compute == Compute::Optimized);
+        let mut moves = moves.iter().filter(flat);
+        moves.any(|m| own.iter().any(|t| hits(t.at(m))))
+    }) {
+        return Err(invalid(tr!("pattern-error-thread-on-itself")));
+    }
     let mut bench = Bench {
         doc,
         kernel,
@@ -1125,6 +1171,8 @@ pub(super) fn play(
         cancel,
         uncut: Faults::default(),
         smooth: Faults::default(),
+        taps,
+        settled: false,
         bodies,
         absorbed: Vec::new(),
         joined: None,
@@ -1167,7 +1215,7 @@ pub(super) fn play(
     let only_threads = plays
         .iter()
         .all(|p| matches!(p.action, Action::Thread { .. }));
-    if only_threads && !bench.bodies.iter().any(|b| b.touched) {
+    if (only_threads || bench.settled) && !bench.bodies.iter().any(|b| b.touched) {
         return Ok(Computed::default());
     }
     bench.finish()

@@ -216,6 +216,8 @@ Platte 100×40×10, Bohrung oder Loch bei (20|20) von oben, M6×1 6H, Loch r=2,5
 | u3 zwei Richtungen; u6 Anordnung einer Anordnung; u9 rund (3 auf 180°) | 38574,72; 39048,01; 39286,55 | gleich | gleich |
 | x3 sich überschneidende Gewinde, 3 im Abstand 6,5 | 39285,24 (18) | gleich | gleich |
 | u5 Flächen der Gewindebohrung anordnen | 39524,31 (14) R | – | – |
+| y1 Gewindebohrung auf der Spiegelebene (allein 39762,45) | 39742,49 (108 Flächen, zerstört) | 39731,14 (zweites Gewinde darin) | 39762,45 (unverändert) |
+| y2 Bohrungen bei 20 und auf der Ebene | 39265,59 (116) | 39254,24 (20) | 39287,36 (18) R |
 
 Schritt „Gewinde“ (modelliert, wo nicht anders gesagt), zusammen mit der Extrusion gewählt:
 
