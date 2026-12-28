@@ -70,7 +70,10 @@ fn construction_window_closes_extrude_and_revolve() {
         commands::run_action(&mut w, Action::PlaneOffset);
         assert!(construct_open(&w), "{kind:?}: Konstruktion offen");
         let t = w.active_tab();
-        assert!(t.dialog.is_none(), "{kind:?}: Anlege-Fenster muss schließen");
+        assert!(
+            t.dialog.is_none(),
+            "{kind:?}: Anlege-Fenster muss schließen"
+        );
         assert!(
             t.state.profile_pick.is_none(),
             "{kind:?}: Profilwahl darf nicht den Klick nehmen"
