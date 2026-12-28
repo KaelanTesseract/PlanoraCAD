@@ -12,9 +12,9 @@ use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 use crate::compute::MAX_COORD_MM;
-use crate::error::FeatureError;
+use crate::error::{FeatureError, HoleFault};
 use crate::hole::HoleTarget;
-use crate::hole_build::{SAME_SLOPE, invalid, turned};
+use crate::hole_build::{SAME_SLOPE, fault, turned};
 use crate::model::Document;
 use crate::pattern::home::Home;
 use crate::planes::{PARALLEL_SIN, PlaneBase, resolve_plane_base, resolve_point};
@@ -60,7 +60,10 @@ pub(crate) fn resolve_target(
                 plane @ Surface::Plane { .. } => Target::Surface(plane.clone()),
                 Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
                     let face = crate::role_label::role_label(&r.role);
-                    return Err(invalid(tr!("hole-error-target-elliptic", face = face)));
+                    return Err(fault(
+                        HoleFault::Target,
+                        tr!("hole-error-target-elliptic", face = face),
+                    ));
                 }
                 other if home.is_original() => {
                     Target::Patch(other.clone(), Patch::new(solid, found.face, tol))
@@ -301,7 +304,7 @@ impl Target {
             | Surface::EllipticCylinder { .. }
             | Surface::EllipticCone { .. }
             | Surface::Nurbs(_) => {
-                return Err(invalid(tr!("hole-error-target-surface")));
+                return Err(fault(HoleFault::Target, tr!("hole-error-target-surface")));
             }
         };
         Ok(hits)
@@ -342,11 +345,14 @@ fn nearest(hits: &[f64], linear: f64) -> Result<f64, FeatureError> {
         .min_by(f64::total_cmp)
         .or_else(|| behind.max_by(f64::total_cmp))
         .ok_or_else(|| {
-            invalid(if hits.is_empty() {
-                tr!("hole-error-target-miss")
-            } else {
-                tr!("hole-error-target-at-start")
-            })
+            fault(
+                HoleFault::Target,
+                if hits.is_empty() {
+                    tr!("hole-error-target-miss")
+                } else {
+                    tr!("hole-error-target-at-start")
+                },
+            )
         })
 }
 
@@ -365,7 +371,7 @@ pub(crate) struct Floor {
 }
 
 fn partial() -> FeatureError {
-    invalid(tr!("hole-error-target-partial"))
+    fault(HoleFault::Target, tr!("hole-error-target-partial"))
 }
 
 /// Außennormale (nicht normiert) der unbegrenzten Fläche am Punkt `p`, von ihrem Körper weg.
@@ -414,7 +420,7 @@ impl Target {
                     return Ok(None);
                 }
                 if f.z.dot(d).abs() < TOO_FLAT {
-                    return Err(invalid(tr!("hole-error-target-parallel")));
+                    return Err(fault(HoleFault::Target, tr!("hole-error-target-parallel")));
                 }
                 let away = if f.z.dot(d) > 0.0 { -f.z } else { f.z };
                 Surface::Plane {
@@ -679,7 +685,7 @@ impl Floor {
             Surface::Plane { frame: plane } => {
                 half_space(kernel, frame, (from, to), width, plane, role)
             }
-            _ => Err(invalid(tr!("hole-error-target-surface"))),
+            _ => Err(fault(HoleFault::Target, tr!("hole-error-target-surface"))),
         }
     }
 

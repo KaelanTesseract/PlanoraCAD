@@ -5,7 +5,8 @@ use crate::compute::{Computed, compute_feature};
 use crate::error::FeatureError;
 use crate::formulas::Formulas;
 use crate::model::{
-    BodyRef, Document, Feature, FeatureId, FeatureKind, FeatureResult, FeatureStatus, SketchPlane,
+    BodyRef, Document, Failed, Feature, FeatureId, FeatureKind, FeatureResult, FeatureStatus,
+    SketchPlane,
 };
 use planora_i18n::tr;
 use planora_kernel::Solid;
@@ -293,8 +294,8 @@ impl Document {
             let failed_before = self.features[idx]
                 .failed
                 .as_ref()
-                .filter(|(k, _)| *k == key)
-                .map(|(_, message)| message.clone());
+                .filter(|f| f.key == key)
+                .map(|f| f.message.clone());
             if let Some(message) = failed_before {
                 // gleiche Eingaben wie beim letzten Fehlschlag: Fehler übernehmen
                 self.features[idx].status = FeatureStatus::Error(message);
@@ -331,7 +332,14 @@ impl Document {
                     let f = &mut self.features[idx];
                     f.result = None;
                     f.status = FeatureStatus::Error(message.clone());
-                    f.failed = Some((key, message));
+                    f.failed = Some(Failed {
+                        key,
+                        message,
+                        hole: match e {
+                            FeatureError::Hole(fault, detail) => Some((fault, detail)),
+                            _ => None,
+                        },
+                    });
                 }
             }
             report.computed.push(id);

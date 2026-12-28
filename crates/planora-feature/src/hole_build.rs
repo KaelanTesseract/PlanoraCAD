@@ -11,7 +11,7 @@ use std::collections::HashSet;
 
 use crate::combine::body_bounds;
 use crate::compute::{checked, input_sketch};
-use crate::error::FeatureError;
+use crate::error::{FeatureError, HoleFault};
 use crate::extrude_options::Participants;
 use crate::hole::{
     HoleEdge, HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap, MAX_HOLE_POINTS,
@@ -62,6 +62,10 @@ pub(crate) struct Drills {
     pub all: Vec<Drill>,
     /// So viele gewählte Skizzenpunkte gibt es nicht mehr.
     pub missing: usize,
+}
+
+pub(crate) fn fault(kind: HoleFault, text: String) -> FeatureError {
+    FeatureError::Hole(kind, text)
 }
 
 pub(crate) fn invalid(text: String) -> FeatureError {
@@ -185,10 +189,6 @@ fn starts(
     if points.is_empty() {
         return Err(invalid(tr!("hole-error-no-point")));
     }
-    let mut out = Vec::with_capacity(points.len());
-    let mut missing = 0;
-    let mut seen = HashSet::with_capacity(points.len());
-    for (sketch, point) in points {
     if points.len() > MAX_HOLE_POINTS {
         return Err(invalid(tr!(
             "hole-error-too-many-points",
@@ -196,6 +196,10 @@ fn starts(
             max = MAX_HOLE_POINTS.to_string()
         )));
     }
+    let mut out = Vec::with_capacity(points.len());
+    let mut missing = 0;
+    let mut seen = HashSet::with_capacity(points.len());
+    for (sketch, point) in points {
         // Derselbe Punkt zweimal gewählt gibt eine Bohrung.
         if !seen.insert((*sketch, *point)) {
             continue;
@@ -661,7 +665,7 @@ fn tool_to(kernel: &AnalyticKernel, drill: &Drill, floor: &Floor) -> Result<Soli
             .map_err(|e| FeatureError::Kernel(e.to_string())),
         (Some(one), None) | (None, Some(one)) => Ok(one),
         // Das Ziel liegt vor der Platzierungsebene, `nearest` hat das schon abgewiesen.
-        (None, None) => Err(invalid(tr!("hole-error-target-at-start"))),
+        (None, None) => Err(fault(HoleFault::Target, tr!("hole-error-target-at-start"))),
     }
 }
 

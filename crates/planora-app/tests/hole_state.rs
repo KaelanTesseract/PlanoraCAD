@@ -149,7 +149,10 @@ fn copy_reports_the_same_error_and_leaves_the_document() {
         depth: 25.0,
     };
     let e = hole_on_copy(&s.document, &spec, None, &[], &|| false).unwrap_err();
-    assert!(e.ends_with(&tr!("hole-error-counterbore-depth")), "{e}");
+    assert!(
+        e.message.ends_with(&tr!("hole-error-counterbore-depth")),
+        "{e:?}"
+    );
     assert_eq!(s.document.features().len(), n);
 }
 
@@ -247,7 +250,7 @@ fn errors_name_their_field() {
         let e = hole_on_copy(&s.document, &spec, None, &[], &|| false).unwrap_err();
         let label = field_label(&spec.kind(), key);
         let intro = tr!("feature-err-invalid-input", detail = "");
-        let detail = e.strip_prefix(&intro).expect("ohne Einleitung");
+        let detail = e.message.strip_prefix(&intro).expect("ohne Einleitung");
         assert_eq!(
             named_error(&spec.feature, &e),
             tr!("field-error", label = label, error = detail),
@@ -255,9 +258,13 @@ fn errors_name_their_field() {
         );
     }
     // Ein Ziel, das nicht unter dem ganzen Loch liegt, gehört zum Feld „Ziel“.
+    let target = |text: &String| HoleError {
+        message: text.clone(),
+        fault: Some((HoleFault::Target, text.clone())),
+    };
     let partial = tr!("hole-error-target-partial");
     assert_eq!(
-        named_error(&grund, &partial),
+        named_error(&grund, &target(&partial)),
         tr!(
             "field-error",
             label = tr!("revolve-target"),
@@ -298,11 +305,15 @@ fn errors_name_their_field() {
         ..grund.clone()
     };
     assert_eq!(
-        named_error(&to_side, &oval),
+        named_error(&to_side, &target(&oval)),
         tr!("field-error", label = tr!("revolve-target"), error = oval)
     );
     // Ohne Feld bleibt die Meldung, wie sie ist.
-    assert_eq!(named_error(&grund, "Irgendwas"), "Irgendwas");
+    let other = HoleError {
+        message: "Irgendwas".into(),
+        fault: None,
+    };
+    assert_eq!(named_error(&grund, &other), "Irgendwas");
 }
 
 #[test]
@@ -437,4 +448,28 @@ fn custom_classes_follow_their_entry() {
         let first = default_class(&lib, ThreadStandard::Custom, d, true);
         assert_eq!(first.as_deref(), Some(want[0]));
     }
+}
+
+/// Das Feld steht auch vor einer Meldung, die in einer anderen Sprache gerechnet ist (Sprachwechsel
+/// während der Rechnung im Hintergrund).
+#[test]
+fn the_field_is_named_whatever_language_the_message_is_in() {
+    let mut s = AppState::new();
+    let q = quader(&mut s);
+    let mut spec = bohrung(&s, q);
+    spec.feature.shape = HoleShape::Counterbore {
+        diameter: 18.0,
+        depth: 25.0,
+    };
+    let english = planora_i18n::english();
+    let (e, detail) = planora_i18n::with_lang(&english, || {
+        let e = hole_on_copy(&s.document, &spec, None, &[], &|| false).unwrap_err();
+        (e, tr!("hole-error-counterbore-depth"))
+    });
+    assert_ne!(detail, tr!("hole-error-counterbore-depth"));
+    let label = field_label(&spec.kind(), FieldKey::Tiefe);
+    assert_eq!(
+        named_error(&spec.feature, &e),
+        tr!("field-error", label = label, error = detail)
+    );
 }

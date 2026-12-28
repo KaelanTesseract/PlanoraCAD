@@ -1174,6 +1174,16 @@ pub(crate) struct FeatureResult {
     pub(crate) threads: Vec<crate::thread::ThreadMark>,
 }
 
+/// Eine fehlgeschlagene Berechnung.
+#[derive(Clone, Debug)]
+pub(crate) struct Failed {
+    /// Schlüssel der Eingaben.
+    pub(crate) key: Vec<u64>,
+    pub(crate) message: String,
+    /// Bei einer Bohrung das Feld dahinter und die Meldung ohne Einleitung.
+    pub(crate) hole: Option<(crate::HoleFault, String)>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Feature {
     pub id: FeatureId,
@@ -1185,9 +1195,9 @@ pub struct Feature {
     /// ergibt).
     pub(crate) version: u64,
     pub(crate) result: Option<FeatureResult>,
-    /// Schlüssel der Eingaben und Meldung der zuletzt fehlgeschlagenen Berechnung. Bei gleichen
-    /// Eingaben wird der Fehler übernommen statt erneut gerechnet.
-    pub(crate) failed: Option<(Vec<u64>, String)>,
+    /// Die zuletzt fehlgeschlagene Berechnung. Bei gleichen Eingaben wird der Fehler übernommen
+    /// statt erneut gerechnet.
+    pub(crate) failed: Option<Failed>,
     /// Formeln der Zahlenfelder (Nebentabelle, Spec §4a.1); die Felder in `kind` tragen den
     /// zuletzt berechneten Wert.
     pub(crate) formulas: crate::formulas::Formulas,
@@ -1207,6 +1217,14 @@ impl Feature {
     /// Die Formeln der Zahlenfelder (Feld → Formeltext).
     pub fn formulas(&self) -> &crate::formulas::Formulas {
         &self.formulas
+    }
+
+    /// Scheitert die Bohrung an einem ihrer Felder: woran, und die Meldung ohne Einleitung.
+    pub fn hole_fault(&self) -> Option<(crate::HoleFault, &str)> {
+        let failed = self.failed.as_ref()?;
+        let (fault, detail) = failed.hole.as_ref()?;
+        let current = matches!(&self.status, FeatureStatus::Error(m) if *m == failed.message);
+        current.then_some((*fault, detail.as_str()))
     }
 
     /// Warnung der letzten Berechnung (nur bei Status `Ok`), etwa verlorene Bezüge projizierter
