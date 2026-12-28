@@ -1158,14 +1158,14 @@ pub fn assemble(
         let g = face_geom(solid, fid);
         let name = face_name(solid, fid);
         let mut rebuilt: Vec<NewLoop> = Vec::with_capacity(g.loops.len());
-        for (li, lp) in g.loops.iter().enumerate() {
+        for (li, lp) in loop_indices(solid, face).zip(&g.loops) {
             let old: Vec<LoopSeg> = lp
                 .iter()
                 .enumerate()
                 .map(|(k, s)| LoopSeg {
                     seg: s.clone(),
                     part: parts.get(&(fid, li, k)).copied(),
-                    seam: seam_at(solid, face, li, k),
+                    seam: seam_at(face, li, k),
                 })
                 .collect();
             let mut lp = replace_rails(
@@ -1306,16 +1306,19 @@ pub fn assemble(
     Ok(result)
 }
 
+/// Nummern (wie `EdgeUse::loop_index`) der Schleifen, die `face_geom` liefert: alle außer den
+/// Eckenschleifen unter den inneren.
+fn loop_indices(solid: &Solid, face: &Face) -> impl Iterator<Item = usize> {
+    let inner = face.inner.iter().enumerate();
+    let real = inner.filter(|(_, l)| !solid.is_vertex_loop(l));
+    std::iter::once(0).chain(real.map(|(k, _)| k + 1))
+}
+
 /// Kante der Halbkante `k` in der Schleife `li`, wenn sie eine Naht der Fläche ist (die Fläche
 /// benutzt sie zweimal).
-fn seam_at(solid: &Solid, face: &Face, li: usize, k: usize) -> Option<Id<Edge>> {
+fn seam_at(face: &Face, li: usize, k: usize) -> Option<Id<Edge>> {
     let loops = || std::iter::once(&face.outer).chain(&face.inner);
-    let edge = loops()
-        .filter(|l| !solid.is_vertex_loop(l))
-        .nth(li)?
-        .half_edges
-        .get(k)?
-        .edge;
+    let edge = loops().nth(li)?.half_edges.get(k)?.edge;
     let uses = loops()
         .flat_map(|l| &l.half_edges)
         .filter(|h| h.edge == edge)

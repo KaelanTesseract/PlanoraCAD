@@ -591,6 +591,57 @@ mod nonmanifold_blend {
             .collect()
     }
 
+    /// Eine Eckenschleife zählt nicht als Loch (`face_geom` lässt sie weg). Steht sie vor dem Loch
+    /// (eigene Körper hängen sie hinten an, eingelesene nicht immer), muss dessen Rand trotzdem
+    /// zu seiner Rundung finden: gleiches Volumen in beiden Reihenfolgen.
+    #[test]
+    fn a_vertex_loop_before_the_hole_does_not_shift_the_rounding() {
+        let plate = k().make_box(DVec3::new(30.0, 30.0, 10.0)).unwrap();
+        let drill = moved(
+            &k().make_cylinder(3.0, 20.0).unwrap(),
+            DVec3::new(15.0, 15.0, -5.0),
+        );
+        let holed = k().boolean(&plate, &drill, BoolOp::Difference).unwrap();
+        // Ein auf die Ecke gestellter Würfel berührt die Deckfläche neben dem Loch.
+        let q = DQuat::from_rotation_arc(DVec3::ONE.normalize(), DVec3::Z);
+        let c = k().transform(&cube(3.0), &DMat4::from_quat(q)).unwrap();
+        let c = moved(&c, DVec3::new(5.0, 5.0, 10.0));
+        let after = k().boolean(&holed, &c, BoolOp::Union).unwrap();
+        let (top, _) = after
+            .faces
+            .iter()
+            .find(|(_, f)| f.inner.iter().any(|l| after.is_vertex_loop(l)))
+            .unwrap();
+        assert_eq!(after.faces[top].inner.len(), 2);
+        let mut before = after.clone();
+        before.faces[top].inner.reverse();
+        assert_ne!(
+            after.is_vertex_loop(&after.faces[top].inner[0]),
+            before.is_vertex_loop(&before.faces[top].inner[0])
+        );
+        for kind in kinds() {
+            let volume = |s: &Solid| {
+                validate(s).unwrap();
+                let rim = s
+                    .edges
+                    .iter()
+                    .find(|(_, e)| {
+                        matches!(e.curve, Curve::Circle { .. })
+                            && (e.curve.point(e.t0).z - 10.0).abs() < 1e-9
+                    })
+                    .unwrap()
+                    .0;
+                let b = k().blend(s, &request(rim, kind.clone())).unwrap();
+                validate(&b.solid).unwrap();
+                planora_measure::mass_properties(&b.solid, 1e-9, &|| false)
+                    .unwrap()
+                    .volume
+            };
+            let (a, b) = (volume(&after), volume(&before));
+            assert!((a - b).abs() < 1e-9, "{a} / {b}");
+        }
+    }
+
     #[test]
     fn blend_edges_of_a_face_with_a_slit_or_vertex_loop() {
         for (what, s, n) in [
