@@ -163,6 +163,7 @@ impl Sharp {
         tol: &Tolerance,
         cancel: Option<&AtomicBool>,
     ) -> Option<Sharp> {
+        let details = &details.without_drawn_chamfers(solid);
         let gone = cluster(solid, details, faces, reach);
         let supports: Vec<Id<Face>> = gone
             .iter()

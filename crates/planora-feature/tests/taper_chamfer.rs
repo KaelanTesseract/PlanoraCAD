@@ -215,3 +215,54 @@ fn chamfers_run_over_leaning_corner_rounds() {
         }
     }
 }
+
+/// Eine schräge Linie im Profil sieht aus wie eine Fase, ist aber keine: Beim Verjüngen der
+/// Nachbarn bleibt sie liegen und wird nur verlängert. Ein Fasenschritt an derselben Stelle wird
+/// an der neuen Kante neu gesetzt.
+#[test]
+fn a_drawn_bevel_is_not_a_chamfer() {
+    let drawn = [
+        (0.0, 0.0),
+        (37.0, 0.0),
+        (40.0, 3.0),
+        (40.0, 30.0),
+        (0.0, 30.0),
+    ];
+    // Weg der geneigten Flächen über die Höhe, einmal und im Quadrat aufsummiert (oben 5°,
+    // unten 3°, je 10 hoch).
+    let (a, b) = (5.0_f64.to_radians(), 3.0_f64.to_radians());
+    let one = 50.0 * (a.tan() + b.tan());
+    let two = 1000.0 / 3.0 * (a.tan().powi(2) + b.tan().powi(2));
+    // Die Schräge liegt fest: rechts fällt je Höhe 27δ + δ²/2 weg, vorne 37δ + δ²/2.
+    let right = 23910.0 - 27.0 * one - two / 2.0;
+    let front = 37.0 * one + two / 2.0;
+    // Die Fase wird an der schrägen Kante wieder 3 breit geschnitten.
+    // Vorne ist sie waagrecht gemessen oben und unten verschieden breit; die beiden Ebenen treffen
+    // sich darum neben der Fuge, dazwischen liegt ein kleiner Vierflächner.
+    let step = 3.0 / a.cos() - 3.0 / b.cos();
+    let sliver = step * step / (a.tan() + b.tan()) / 2.0;
+    let cut = 24000.0 - 30.0 * one - 4.5 * (10.0 / a.cos() + 10.0 / b.cos()) - sliver;
+    for (sides, bevel, chamfer) in [
+        (&SIDES[..1], right, Some(cut)),
+        (&[DVec3::X, DVec3::NEG_Y][..], right - front, None),
+    ] {
+        let mut d = Document::new();
+        let e = prism(&mut d, &drawn);
+        let t = taper(&mut d, e, sides, 5.0, 3.0);
+        let got = volume(body(&d, t));
+        assert!((got - bevel).abs() < 1e-5, "gezeichnet {got} statt {bevel}");
+        let mut d = Document::new();
+        let e = prism(&mut d, &RECT);
+        let art = BlendArt::FaseGleich { abstand: 3.0 };
+        let c = blend(&mut d, e, art, |e| {
+            upright(e) && at(e, 0.5).x > 39.0 && at(e, 0.5).y < 1.0
+        });
+        assert!((volume(body(&d, c)) - 23910.0).abs() < 1e-6);
+        let t = taper(&mut d, c, sides, 5.0, 3.0);
+        let got = volume(body(&d, t));
+        match chamfer {
+            Some(want) => assert!((got - want).abs() < 1e-5, "Fase {got} statt {want}"),
+            None => assert!((got - bevel).abs() > 10.0, "Fase {got}"),
+        }
+    }
+}

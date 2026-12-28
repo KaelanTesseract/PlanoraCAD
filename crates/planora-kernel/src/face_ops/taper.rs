@@ -334,8 +334,9 @@ pub fn taper_faces(
     let mut cones = false;
     let direct = taper_directly(solid, &details, &faces, req, &mut cones, tol, cancel);
     let flat = |f: &Id<Face>| faces.contains(f);
+    let cut = details.without_drawn_chamfers(solid);
     let strips = solid.faces.iter().any(|(id, _)| {
-        matches!(details.get(id), Some(Detail::Chamfer { supports, .. }) if supports.iter().any(flat))
+        matches!(cut.get(id), Some(Detail::Chamfer { supports, .. }) if supports.iter().any(flat))
     });
     if direct.is_ok() && !cones && !strips {
         return direct;
