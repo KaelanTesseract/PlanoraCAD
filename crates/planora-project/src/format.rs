@@ -2056,6 +2056,9 @@ pub struct EdgeCopyDto {
     pub drehprofil: Option<DrehprofilDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isokurve: Option<IsokurveDto>,
+    /// In die Skizzenebene projizierte Achse (ab Format 54): nur die Achsarten.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projizierte_achse: Option<EinbezugDto>,
 }
 
 /// „Drehprofil“ (ab Format 22): Auswahl (Körper oder Elemente), Achse, Toleranz in mm und

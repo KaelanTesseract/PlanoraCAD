@@ -1124,3 +1124,79 @@ fn relink_of_an_include_picks_construction_axes() {
     };
     assert_eq!(relink_pick_filter(&edge), PickFilter::GEOMETRY);
 }
+
+// ---- Achsen projizieren (Restpunkte M-B1) --------------------------------------------------------
+
+/// „Projizieren“: Ein Klick in der Ansicht auf eine Konstruktionsachse wirft ihre Strecke in die
+/// Skizzenebene, verknüpft, in einem Schritt; ein zweiter Klick legt keine zweite Linie an.
+#[test]
+fn project_click_in_view_takes_a_construction_axis() {
+    let (mut v, axis) = construction_axis_view(ToolKind::Project);
+    let n = undo_len(&v.s);
+    let at = v.at3(DVec3::new(-20.0, 23.0, 0.0));
+    v.click(at);
+    let copies = v.s.sketch_draft.as_ref().unwrap().copies.clone();
+    let note = v.s.session_sketch_mut().unwrap().0.message.clone();
+    assert_eq!(copies.len(), 1, "{note:?}");
+    assert_eq!(
+        copies[0].source,
+        CopySource::ProjectedAxis(IncludeRef::ConstructionAxis(axis))
+    );
+    assert_eq!(undo_len(&v.s), n + 1, "ein Schritt");
+    let line = copies[0].curve().unwrap();
+    assert!(!sk(&v.s).is_3d_curve(line), "eben");
+    assert!(!sk(&v.s).curve(line).unwrap().construction);
+    v.click(at);
+    assert_eq!(v.s.sketch_draft.as_ref().unwrap().copies.len(), 1);
+}
+
+/// Neben der Achse trifft „Projizieren“ nichts und sagt, was zu wählen ist.
+#[test]
+fn project_click_beside_the_axis_takes_nothing() {
+    let (mut v, _) = construction_axis_view(ToolKind::Project);
+    v.click(v.at3(DVec3::new(-45.0, 23.0, 0.0)));
+    assert!(v.s.sketch_draft.as_ref().unwrap().copies.is_empty());
+    let note = v.s.session_sketch_mut().unwrap().0.message.clone();
+    assert_eq!(
+        note.map(|m| m.text()),
+        Some(planora_i18n::tr!("sketch-pick-project"))
+    );
+}
+
+/// Eine Ursprungsachse, wo kein Körper davor liegt: die feste Fusion-Strecke.
+#[test]
+fn project_click_in_view_takes_an_origin_axis() {
+    use planora_feature::AxisId;
+    let (mut v, _) = construction_axis_view(ToolKind::Project);
+    v.click(v.at3(DVec3::new(12.0, 0.0, 0.0)));
+    let copies = v.s.sketch_draft.as_ref().unwrap().copies.clone();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(
+        copies[0].source,
+        CopySource::ProjectedAxis(IncludeRef::Axis(AxisId::X))
+    );
+}
+
+/// „Neu verknüpfen“ einer projizierten Achse nimmt eine andere Achse und nichts anderes.
+#[test]
+fn a_projected_axis_relinks_to_another_axis_only() {
+    use planora_feature::AxisId;
+    let (mut v, axis) = construction_axis_view(ToolKind::Project);
+    v.click(v.at3(DVec3::new(-20.0, 23.0, 0.0)));
+    let target = v.s.sketch_draft.as_ref().unwrap().copies[0].target;
+    let sketch = v.s.open_sketch_id().unwrap();
+    v.s.start_relink(sketch, target).unwrap();
+    assert!(v.s.relink_include_pick(IncludePick::Origin).is_err());
+    assert!(v.s.sketch_session.as_ref().unwrap().relink.is_some());
+    v.s.relink_include_pick(IncludePick::Axis(AxisId::Y))
+        .unwrap();
+    let source = v.s.sketch_draft.as_ref().unwrap().copies[0].source.clone();
+    assert_eq!(
+        source,
+        CopySource::ProjectedAxis(IncludeRef::Axis(AxisId::Y))
+    );
+    assert_ne!(
+        source,
+        CopySource::ProjectedAxis(IncludeRef::ConstructionAxis(axis))
+    );
+}

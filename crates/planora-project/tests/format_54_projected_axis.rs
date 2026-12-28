@@ -1,0 +1,132 @@
+//! Format 54 (Restpunkte M-B1): eine mit „Projizieren“ in die Skizze geholte Achse. Nur eine
+//! Skizze damit wird als Format 54 geschrieben; alles andere bleibt Byte für Byte bei seiner Nummer.
+
+use planora_feature::planes::StdAxis;
+use planora_feature::*;
+use planora_i18n::tr;
+use planora_math::Tolerance;
+use planora_project::{
+    FORMAT_VERSION, ProjectError, decode_version, encode_version, needs_format_54, required_format,
+};
+use planora_sketch::Sketch;
+use planora_sketch::helpers::ProjectStyle;
+
+#[path = "common/old_files.rs"]
+mod old_files;
+use old_files::old_files;
+
+/// Dokument mit der Ursprungsachse `axis`, in eine Skizze auf XY projiziert.
+fn projected(axis: IncludeRef) -> (Document, FeatureId) {
+    let mut d = Document::new();
+    let frame = StandardPlane::XY.frame();
+    let mut sketch = Sketch::new(frame, "Skizze1", Tolerance::default());
+    let (c, t0, t1) = axis_piece(&d, 0, &frame, &axis).unwrap();
+    let style = ProjectStyle {
+        construction: false,
+    };
+    let line = sketch.add_projected_curve(&c, t0, t1, style).unwrap();
+    let copies = vec![EdgeCopy::new(line, CopySource::ProjectedAxis(axis))];
+    let id = d
+        .add_feature(
+            "Skizze1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies,
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    assert_eq!(d.feature(id).unwrap().status, FeatureStatus::Ok);
+    (d, id)
+}
+
+fn value(text: &str) -> serde_json::Value {
+    serde_json::from_str(text).unwrap()
+}
+
+#[test]
+fn the_highest_number_is_54() {
+    assert_eq!(FORMAT_VERSION, 54);
+}
+
+#[test]
+fn old_files_stay_the_same() {
+    for (name, text, exact) in old_files() {
+        let snap = decode_version(&text, &name).unwrap();
+        assert!(!needs_format_54(&snap), "{name}");
+        let again = encode_version(&snap).unwrap();
+        assert!(value(&again)["format"].as_u64().unwrap() <= 53, "{name}");
+        if exact {
+            assert_eq!(again, text, "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_projected_axis_needs_it_and_comes_back() {
+    let (d, id) = projected(IncludeRef::Axis(StdAxis::X));
+    let snap = d.snapshot();
+    assert_eq!(required_format(&snap), 54);
+    let text = encode_version(&snap).unwrap();
+    assert_eq!(value(&text)["format"], 54);
+    let back = decode_version(&text, "x.json").unwrap();
+    assert_eq!(encode_version(&back).unwrap(), text);
+    let FeatureKind::Sketch(sf) = &back.features[0].kind else {
+        panic!("keine Skizze")
+    };
+    let want = CopySource::ProjectedAxis(IncludeRef::Axis(StdAxis::X));
+    assert_eq!(sf.copies[0].source, want);
+    // Ohne die Verknüpfung bleibt eine gewöhnliche Skizze mit ihrer alten Nummer.
+    let mut d = d;
+    d.update(id, |k| {
+        if let FeatureKind::Sketch(sf) = k {
+            sf.copies.clear();
+        }
+    })
+    .unwrap();
+    assert!(required_format(&d.snapshot()) < 54);
+}
+
+/// Setzt den Eintrag `projizierte_achse`, wo immer er in der Datei steht; `true`, wenn es ihn gab.
+fn set_axis(v: &mut serde_json::Value, to: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Object(m) => match m.get_mut("projizierte_achse") {
+            Some(old) => {
+                *old = to.clone();
+                true
+            }
+            None => m.values_mut().any(|x| set_axis(x, to)),
+        },
+        serde_json::Value::Array(a) => a.iter_mut().any(|x| set_axis(x, to)),
+        _ => false,
+    }
+}
+
+#[test]
+fn in_an_older_file_or_with_another_source_it_is_refused() {
+    let (d, _) = projected(IncludeRef::Axis(StdAxis::X));
+    let text = encode_version(&d.snapshot()).unwrap();
+    let old = text.replacen("\"format\": 54", "\"format\": 53", 1);
+    let want = tr!(
+        "proj-since-format",
+        what = tr!("proj-l-projected-axis"),
+        format = "54"
+    );
+    match decode_version(&old, "x.json") {
+        Err(e @ ProjectError::Corrupt { .. }) => {
+            assert!(e.to_string().contains(&want), "{e}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // Als projizierte Achse gilt nur eine Achse, nicht etwa der Ursprung.
+    let mut v = value(&text);
+    let origin = serde_json::json!({ "typ": "ursprung" });
+    assert!(set_axis(&mut v, &origin), "Ort der Kopie");
+    let e = decode_version(&v.to_string(), "x.json").unwrap_err();
+    assert!(
+        e.to_string().contains(&tr!("proj-copy-source-count")),
+        "{e}"
+    );
+}

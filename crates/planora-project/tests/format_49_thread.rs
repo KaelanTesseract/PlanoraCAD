@@ -170,7 +170,7 @@ fn assert_comes_back_as(d: &Document, format: u32) {
 
 #[test]
 fn old_files_stay_the_same() {
-    assert_eq!(FORMAT_VERSION, 53);
+    assert_eq!(FORMAT_VERSION, 54);
     for (name, text, exact) in old_files() {
         let text = text.trim_end_matches('\n');
         let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -604,9 +604,9 @@ fn older_numbers_are_refused() {
         });
     }
     let mut v = step;
-    v["format"] = 54.into();
+    v["format"] = 55.into();
     let e = decode_version(&v.to_string(), "x.json").map(|_| ());
-    assert!(matches!(e, Err(ProjectError::TooNew { found: 54, .. })));
+    assert!(matches!(e, Err(ProjectError::TooNew { found: 55, .. })));
 }
 
 /// Die Stelle `at` in der Art des zweiten Schritts von `good` durch `bad` ersetzt.
@@ -695,17 +695,17 @@ fn bad_faces_and_names_are_refused() {
     }
 }
 
-/// Es gibt keine Lücke mehr in den Nummern: 46 bis 53 lesen, erst 54 ist zu neu.
+/// Es gibt keine Lücke mehr in den Nummern: 46 bis 54 lesen, erst 55 ist zu neu.
 #[test]
 fn only_numbers_above_the_highest_are_too_new() {
     let (d, _) = bolt();
     let text = encode_version(&d.snapshot()).unwrap();
     assert_eq!(value(&text)["format"], 49);
     let with = |n: u32| text.replacen("\"format\": 49", &format!("\"format\": {n}"), 1);
-    let e = decode_version(&with(54), "x.json").unwrap_err();
-    assert!(matches!(e, ProjectError::TooNew { found: 54, .. }), "{e:?}");
+    let e = decode_version(&with(55), "x.json").unwrap_err();
+    assert!(matches!(e, ProjectError::TooNew { found: 55, .. }), "{e:?}");
     // 46 bis 48 kennen Gewinde nicht: Ein Schritt „Gewinde“ ist dort ein Fehler, aber keiner der Version.
-    for n in [46, 47, 48, 49, 50, 51, 52, 53] {
+    for n in [46, 47, 48, 49, 50, 51, 52, 53, 54] {
         let e = decode_version(&with(n), "x.json");
         assert!(!matches!(e, Err(ProjectError::TooNew { .. })), "{n}: {e:?}");
     }

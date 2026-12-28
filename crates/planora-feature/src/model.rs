@@ -119,6 +119,10 @@ pub enum CopySource {
         sketch: FeatureId,
         curve: CurveId,
     },
+    /// Achse, in die Skizzenebene projiziert (Restpunkte M-B1, Format 54): die Strecke, die auch
+    /// „3D-Geometrie einbeziehen“ holt, als ebene Linie. Es gelten nur die Achsen
+    /// ([`IncludeRef::is_axis`]); ein Stück.
+    ProjectedAxis(IncludeRef),
     /// Auf Fläche projizieren (Skizzen 10, Spec 6; Rechnung in [`crate::project_to_surface`]).
     OnSurface(SurfaceProjection),
     /// Schnittkurve (Skizzen 10, Spec 7; Rechnung in [`crate::intersection_curve`]).
@@ -205,6 +209,14 @@ pub fn include_plane_half(solids: &[&Solid]) -> f64 {
 }
 
 impl IncludeRef {
+    /// Eine Achse des Ursprungs, eines BKS oder eine Konstruktionsachse?
+    pub fn is_axis(&self) -> bool {
+        matches!(
+            self,
+            IncludeRef::Axis(_) | IncludeRef::UcsAxis(..) | IncludeRef::ConstructionAxis(_)
+        )
+    }
+
     /// Features, aus denen der Verweis stammt und die vor der Skizze stehen müssen (feste
     /// Verweise wie bei Kanten). Quellskizzen, Konstruktionspunkte und -achsen sind lose Verweise
     /// ([`IncludeRef::loose_origin`]).
@@ -248,7 +260,7 @@ impl CopySource {
             CopySource::Section { face, .. } | CopySource::Silhouette { face, .. } => {
                 vec![FeatureId(face.origin)]
             }
-            CopySource::Include(r) => {
+            CopySource::Include(r) | CopySource::ProjectedAxis(r) => {
                 let mut out = Vec::new();
                 r.origins(&mut out);
                 out
@@ -282,7 +294,9 @@ impl CopySource {
             | CopySource::Section { .. }
             | CopySource::Silhouette { .. }
             | CopySource::Isoparametric { .. } => Vec::new(),
-            CopySource::Include(r) => r.loose_origin().into_iter().collect(),
+            CopySource::Include(r) | CopySource::ProjectedAxis(r) => {
+                r.loose_origin().into_iter().collect()
+            }
             CopySource::SketchCurve { sketch, .. } => vec![*sketch],
             CopySource::OnSurface(p) => p.loose_origins(),
             CopySource::Intersection(p) => p.loose_origins(),
@@ -310,7 +324,8 @@ impl CopySource {
         match self {
             CopySource::Include(
                 IncludeRef::ConstructionPoint(id) | IncludeRef::ConstructionAxis(id),
-            ) => vec![*id],
+            )
+            | CopySource::ProjectedAxis(IncludeRef::ConstructionAxis(id)) => vec![*id],
             CopySource::OnSurface(p) => points(&p.sources),
             CopySource::Intersection(p) => points(&p.curves),
             CopySource::SpunProfile(p) => match &p.selection {
@@ -324,7 +339,8 @@ impl CopySource {
     /// Gleiche Familie für „Neu verknüpfen“ (Skizzen 11a, Fusion „Relink“): Kante ↔ Kante,
     /// Schnitt ↔ Schnitt, Silhouette ↔ Silhouette, Einbeziehen mit gleicher [`IncludeRef`]-Art,
     /// Skizzenkurve ↔ Skizzenkurve, „Auf Fläche projizieren“ ↔ dasselbe, Schnittkurve ↔
-    /// Schnittkurve, Drehprofil ↔ Drehprofil, Isokurve ↔ Isokurve (Skizzen 11b).
+    /// Schnittkurve, Drehprofil ↔ Drehprofil, Isokurve ↔ Isokurve (Skizzen 11b), projizierte
+    /// Achse ↔ jede andere Achse.
     pub fn same_family(&self, other: &CopySource) -> bool {
         use std::mem::discriminant;
         match (self, other) {
@@ -334,7 +350,8 @@ impl CopySource {
     }
 
     /// Eine der Arten aus Skizzen 10 (Format 20) oder Skizzen 11b (Drehprofil, Isokurve, Format
-    /// 22)? Sie werden als Gruppe mit Stückzahl gespeichert (wie „Auf Fläche projizieren“).
+    /// 22) oder eine projizierte Achse (Format 54)? Sie werden als Gruppe mit Stückzahl gespeichert
+    /// (wie „Auf Fläche projizieren“).
     pub fn is_3d_kind(&self) -> bool {
         !matches!(
             self,

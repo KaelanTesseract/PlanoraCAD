@@ -8,7 +8,7 @@ use crate::sketch_handles::HandlePart;
 use crate::sketch_kinds::ToolKind;
 use crate::sketch_pattern::{self, PatternGrip, PatternGripLayout};
 use crate::sketch_state::{Item, ProjectFilter, SketchSession, Snap, Tool};
-use crate::state::{AppState, PickFilter, ProjectTarget};
+use crate::state::{AppState, AxisPick, PickFilter, ProjectTarget};
 use crate::theme::{self, lighten as lighter, sketch_colors as colors};
 use crate::view_panes::PaneView;
 use crate::viewport;
@@ -3752,7 +3752,11 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
                 crate::spun_profile_dialog::pick_filter(state),
             )
         } else {
-            state.pick_with(map.local(p), map.viewport(), PickFilter::GEOMETRY)
+            let filter = match (kind, settings.filter) {
+                (ToolKind::Project, ProjectFilter::Entities) => PickFilter::PROJECT,
+                _ => PickFilter::GEOMETRY,
+            };
+            state.pick_with(map.local(p), map.viewport(), filter)
         }
     };
     // „Neu verknüpfen“: siehe [`crate::state::relink_pick_filter`].
@@ -3859,6 +3863,13 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
         };
         let target = match curve {
             Some((sketch, c)) => Some(ProjectTarget::SketchCurve(sketch, c)),
+            // Eine Ursprungsachse nur, wo nichts anderes liegt: Sie läuft oft durch Körper.
+            None if picked.is_none()
+                && kind == ToolKind::Project
+                && settings.filter == ProjectFilter::Entities =>
+            {
+                origin_axis_under(state, &map, p).map(|a| ProjectTarget::Axis(AxisPick::Origin(a)))
+            }
             None => picked.and_then(|pick| project_target(pick, settings.filter)),
         };
         match (kind, picked, target) {
@@ -3885,6 +3896,35 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
     }
 }
 
+/// Die Achse des Ursprungs unter dem Zeiger `p`, über den Bildschirmabstand.
+fn origin_axis_under(state: &AppState, map: &Mapper, p: Pos2) -> Option<planora_feature::AxisId> {
+    use planora_feature::AxisId;
+    let world = |q: DVec3| map.to_screen3(map.frame.to_local(q));
+    // Die Achsen überall, wo die Ansicht sie zeichnet (Korrektur K2b), mindestens aber ±h (die
+    // halbe Kante des gezeichneten Ebenenrechtecks), damit sie auch bei kleiner Zeichnung
+    // wählbar bleiben. Eingezogen wird davon unabhängig die feste Strecke
+    // `planora_feature::axes::origin_axis_segment`.
+    let h =
+        planora_feature::plane_rect::plane_half_for_bounds(state.bodies.iter().map(|b| b.bounds));
+    let drawn = planora_render::axis_half_length(map.camera.target, map.camera.distance)
+        .map_or(0.0, f64::from);
+    for (axis, dir) in [
+        (AxisId::X, DVec3::X),
+        (AxisId::Y, DVec3::Y),
+        (AxisId::Z, DVec3::Z),
+    ] {
+        let (back, ahead) = axis_pick_span(axis, h, drawn);
+        if let (Some(a), Some(b)) = (
+            axis_end_on_screen(&world, -dir, back, h),
+            axis_end_on_screen(&world, dir, ahead, h),
+        ) && dist_to_segment(p, a, b) <= PICK_RADIUS_PX / 2.0
+        {
+            return Some(axis);
+        }
+    }
+    None
+}
+
 /// Was ein Klick mit „3D-Geometrie einbeziehen“ (Skizzen 10, Spec 5) holt: zuerst Ecke oder Kante
 /// eines Körpers, ein Konstruktionspunkt oder Ursprung eines BKS (`picked`), dann eine Kurve einer fertigen Skizze
 /// davor, der Ursprung, die Achse eines BKS und die Achsen des Ursprungs (über den
@@ -3898,7 +3938,7 @@ pub fn include_pick(
     picked: Option<Pick>,
 ) -> Option<crate::state::IncludePick> {
     use crate::state::IncludePick;
-    use planora_feature::{AxisId, PlaneId, UcsPart};
+    use planora_feature::{PlaneId, UcsPart};
     match picked {
         Some(Pick::Vertex { body, edge, end }) => {
             return Some(IncludePick::Vertex { body, edge, end });
@@ -3924,27 +3964,8 @@ pub fn include_pick(
     if let Some(Pick::UcsPart(id, UcsPart::Axis(a))) = picked {
         return Some(IncludePick::UcsAxis(id, a));
     }
-    // Die Achsen überall, wo die Ansicht sie zeichnet (Korrektur K2b), mindestens aber ±h (die
-    // halbe Kante des gezeichneten Ebenenrechtecks), damit sie auch bei kleiner Zeichnung
-    // wählbar bleiben. Eingezogen wird davon unabhängig die feste Strecke
-    // `planora_feature::axes::origin_axis_segment`.
-    let h =
-        planora_feature::plane_rect::plane_half_for_bounds(state.bodies.iter().map(|b| b.bounds));
-    let drawn = planora_render::axis_half_length(map.camera.target, map.camera.distance)
-        .map_or(0.0, f64::from);
-    for (axis, dir) in [
-        (AxisId::X, DVec3::X),
-        (AxisId::Y, DVec3::Y),
-        (AxisId::Z, DVec3::Z),
-    ] {
-        let (back, ahead) = axis_pick_span(axis, h, drawn);
-        if let (Some(a), Some(b)) = (
-            axis_end_on_screen(&world, -dir, back, h),
-            axis_end_on_screen(&world, dir, ahead, h),
-        ) && dist_to_segment(p, a, b) <= PICK_RADIUS_PX / 2.0
-        {
-            return Some(IncludePick::Axis(axis));
-        }
+    if let Some(axis) = origin_axis_under(state, map, p) {
+        return Some(IncludePick::Axis(axis));
     }
     match picked {
         Some(Pick::Face(FaceRef { body, face })) => return Some(IncludePick::Face(body, face)),
@@ -4199,7 +4220,8 @@ fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
 }
 
 /// Was ein Klick mit „Projizieren“ auf `pick` projiziert: mit „Angegebene Elemente“ die Kante
-/// oder Fläche, mit „Körper“ deren ganzen Körper. Ebenen und Eckpunkte (Skizzen 6) projiziert
+/// oder Fläche, mit „Körper“ deren ganzen Körper. eine Konstruktions- oder BKS-Achse wird selbst
+/// projiziert. Ebenen und Eckpunkte (Skizzen 6) projiziert
 /// es nicht: `None`.
 pub fn project_target(pick: Pick, filter: ProjectFilter) -> Option<ProjectTarget> {
     Some(match (filter, pick) {
@@ -4211,6 +4233,12 @@ pub fn project_target(pick: Pick, filter: ProjectFilter) -> Option<ProjectTarget
         }
         (ProjectFilter::Bodies, Pick::Edge(EdgeRef { body, .. }))
         | (ProjectFilter::Bodies, Pick::Face(FaceRef { body, .. })) => ProjectTarget::Body(body),
+        (ProjectFilter::Entities, Pick::Axis(id)) => {
+            ProjectTarget::Axis(AxisPick::Construction(id))
+        }
+        (ProjectFilter::Entities, Pick::UcsPart(id, UcsPart::Axis(a))) => {
+            ProjectTarget::Axis(AxisPick::Ucs(id, a))
+        }
         (
             _,
             Pick::Plane(_)

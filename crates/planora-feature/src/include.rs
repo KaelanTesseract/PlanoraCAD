@@ -51,18 +51,43 @@ pub fn included_pieces(
     frame: &Frame,
     r: &IncludeRef,
 ) -> Option<Vec<Included>> {
+    with_ctx(doc, at, frame, |ctx| {
+        include_ref_pieces(ctx, r).map(|(_, g)| g)
+    })
+}
+
+/// Die Achse `r` einer Skizze an der Stelle `at` des Verlaufs als Kurvenstück in
+/// Weltkoordinaten, Grundlage für „Projizieren“ einer Achse (`CopySource::ProjectedAxis`),
+/// dieselbe Rechnung wie die Neuberechnung. `None`, wenn `r` keine Achse vor `at` ist.
+pub fn axis_piece(
+    doc: &Document,
+    at: usize,
+    frame: &Frame,
+    r: &IncludeRef,
+) -> Option<(Curve, f64, f64)> {
+    with_ctx(doc, at, frame, |ctx| {
+        let (p0, p1) = axis_segment(ctx, r)?;
+        segment_curve(p0, p1)
+    })
+}
+
+/// Rechnet `f` mit den sichtbaren Körpern vor der Stelle `at` des Verlaufs.
+fn with_ctx<T>(
+    doc: &Document,
+    at: usize,
+    frame: &Frame,
+    f: impl FnOnce(&IncludeCtx<'_>) -> Option<T>,
+) -> Option<T> {
     let at = at.min(doc.features.len());
     let visible = doc.visible_at(at);
     let solids: Vec<&Solid> = visible.iter().filter_map(|b| doc.body(*b)).collect();
-    let tol = doc.kernel.tolerance;
-    let ctx = IncludeCtx {
+    f(&IncludeCtx {
         doc,
         idx: at,
         solids: &solids,
         frame,
-        tol: &tol,
-    };
-    include_ref_pieces(&ctx, r).map(|(_, g)| g)
+        tol: &doc.kernel.tolerance,
+    })
 }
 
 /// Die Schnittpunkte der Kurve `curve` der Skizze `sketch` mit der Ebene `frame` einer Skizze an
@@ -128,6 +153,11 @@ pub(crate) fn source_pieces(
                 CopySource::Include(r),
                 pieces.into_iter().map(Piece::Include).collect(),
             ))
+        }
+        CopySource::ProjectedAxis(r) => {
+            let (p0, p1) = axis_segment(ctx, r).ok_or(lost)?;
+            let (c, t0, t1) = segment_curve(p0, p1).ok_or(lost)?;
+            Ok((source.clone(), vec![Piece::Project(c, t0, t1)]))
         }
         CopySource::SketchCurve { sketch, curve } => {
             let sk = source_sketch(ctx, *sketch).ok_or(lost)?;
@@ -272,6 +302,24 @@ fn section_points(
     }
 }
 
+/// Die Strecke der Achse `r` in Weltkoordinaten; `None`, wenn `r` keine Achse oder ihr Bezug
+/// verloren ist.
+fn axis_segment(ctx: &IncludeCtx<'_>, r: &IncludeRef) -> Option<(DVec3, DVec3)> {
+    let src = match r {
+        IncludeRef::Axis(a) => AxisSource::Origin(*a),
+        IncludeRef::UcsAxis(id, a) => AxisSource::Ucs(*id, *a),
+        IncludeRef::ConstructionAxis(id) => AxisSource::Construction(*id),
+        _ => return None,
+    };
+    axis_source_segment(ctx.doc, src, ctx.idx, ctx.solids)
+}
+
+/// Die Strecke von `p0` nach `p1` als Kurve mit Bereich; `None` ohne Länge.
+fn segment_curve(p0: DVec3, p1: DVec3) -> Option<(Curve, f64, f64)> {
+    let dir = (p1 - p0).try_normalize()?;
+    Some((Curve::Line { origin: p0, dir }, 0.0, p0.distance(p1)))
+}
+
 /// Die Stücke eines Einbeziehen-Verweises mit nachgeführten Hinweispunkten.
 fn include_ref_pieces(ctx: &IncludeCtx<'_>, r: &IncludeRef) -> Option<(IncludeRef, Vec<Included>)> {
     let local = |p: DVec3| ctx.frame.to_local(p);
@@ -370,13 +418,7 @@ fn include_ref_pieces(ctx: &IncludeCtx<'_>, r: &IncludeRef) -> Option<(IncludeRe
         // BKS-Achsen fest in Plusrichtung, Konstruktionsachsen (loser Verweis wie der
         // Konstruktionspunkt) ihre angezeigte Strecke.
         IncludeRef::Axis(_) | IncludeRef::UcsAxis(..) | IncludeRef::ConstructionAxis(_) => {
-            let src = match r {
-                IncludeRef::Axis(a) => AxisSource::Origin(*a),
-                IncludeRef::UcsAxis(id, a) => AxisSource::Ucs(*id, *a),
-                IncludeRef::ConstructionAxis(id) => AxisSource::Construction(*id),
-                _ => return None,
-            };
-            let (p0, p1) = axis_source_segment(ctx.doc, src, ctx.idx, ctx.solids)?;
+            let (p0, p1) = axis_segment(ctx, r)?;
             Some((r.clone(), vec![Included::Line(local(p0), local(p1))]))
         }
         IncludeRef::UcsOrigin(id) => {

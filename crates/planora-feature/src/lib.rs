@@ -166,7 +166,7 @@ pub use hole_profile::{
     HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile, profile_volume,
 };
 pub use hole_wall::wall_visits;
-pub use include::{included_pieces, sketch_curve_points};
+pub use include::{axis_piece, included_pieces, sketch_curve_points};
 pub use isocurves::{
     FaceIso, FaceOutline, IsoError, IsoParams, IsoPiece, IsoUv, face_isocurves, face_outline,
     iso_fractions,

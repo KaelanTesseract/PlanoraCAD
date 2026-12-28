@@ -1366,6 +1366,12 @@ impl PickFilter {
         axes: true,
         ..PickFilter::INCLUDE
     };
+    /// „Projizieren“ mit dem Filter „Objekte“: Kanten, Flächen und Achsen (Restpunkte M-B1).
+    pub const PROJECT: PickFilter = PickFilter {
+        axes: true,
+        ucs_axes: true,
+        ..PickFilter::GEOMETRY
+    };
     /// „Im Modell wählen“ einer Skizze (Plug-in-Dialog): nur Kurven und Punkte fertiger Skizzen
     /// (Körper verdecken sie weiter).
     pub const SKETCHES: PickFilter = PickFilter {
@@ -5717,6 +5723,26 @@ pub enum ProjectTarget {
     Face(usize, Id<Face>),
     Body(usize),
     SketchCurve(FeatureId, CurveId),
+    /// Eine Achse (nur Projizieren): ihre Strecke fällt in die Skizzenebene.
+    Axis(AxisPick),
+}
+
+/// Eine Achse als Wahl von „Projizieren“: Ursprung, BKS oder Konstruktionsachse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AxisPick {
+    Origin(planora_feature::AxisId),
+    Ucs(FeatureId, planora_feature::AxisId),
+    Construction(FeatureId),
+}
+
+impl From<AxisPick> for IncludePick {
+    fn from(a: AxisPick) -> Self {
+        match a {
+            AxisPick::Origin(a) => IncludePick::Axis(a),
+            AxisPick::Ucs(id, a) => IncludePick::UcsAxis(id, a),
+            AxisPick::Construction(id) => IncludePick::ConstructionAxis(id),
+        }
+    }
 }
 
 /// Was „3D-Geometrie einbeziehen“ (Skizzen 10, Spec 5) in die Skizze holt; Körper je mit ihrem
@@ -7204,7 +7230,8 @@ impl AppState {
     /// Wie [`AppState::relink_pick`] für eingezogene 3D-Geometrie (Ruling T18-1): Der Klick
     /// `pick` (dieselbe Auswahl wie „3D-Geometrie einbeziehen“: Ecke, Kante, Fläche, Ebene, Achse,
     /// Ursprung, Kurve einer früheren Skizze) wird über [`AppState::include_ref`] die neue Herkunft.
-    /// Eine andere Art als die verlorene lehnt es ab (die Wahl bleibt).
+    /// Eine projizierte Achse nimmt genauso eine andere Achse. Eine andere Art als die verlorene
+    /// lehnt es ab (die Wahl bleibt).
     pub fn relink_include_pick(&mut self, pick: IncludePick) -> Result<(), String> {
         let r = self.try_relink_include(pick);
         self.report_to_session(r.map(|()| 1)).map(|_| ())
@@ -7216,7 +7243,11 @@ impl AppState {
             .as_ref()
             .and_then(|se| se.relink.clone())
             .ok_or_else(|| crate::msg!("state-no-open-sketch"))?;
-        let source = CopySource::Include(self.include_ref(pick)?);
+        let r = self.include_ref(pick)?;
+        let source = match relink.family {
+            CopySource::ProjectedAxis(_) if r.is_axis() => CopySource::ProjectedAxis(r),
+            _ => CopySource::Include(r),
+        };
         if !relink.family.same_family(&source) {
             return Err(crate::msg!("lost-relink-wrong-pick"));
         }
@@ -7943,6 +7974,22 @@ impl AppState {
                     crate::msg!("undo-edge-project"),
                 );
             }
+            ProjectTarget::Axis(axis) => {
+                // Dieselbe Strecke wie „3D-Geometrie einbeziehen“ und wie die Neuberechnung.
+                let r = self.include_ref(axis.into())?;
+                let (idx, frame) = self.open_sketch_place()?;
+                let piece = planora_feature::axis_piece(&self.document, idx, &frame, &r)
+                    .ok_or_else(|| crate::msg!("sketch-include-failed"))?;
+                let source = link.then_some(CopySource::ProjectedAxis(r));
+                return self.place_projection(
+                    &[piece],
+                    &[source],
+                    true,
+                    0,
+                    crate::msg!("sketch-project-nothing-new"),
+                    crate::msg!("undo-edge-project"),
+                );
+            }
         };
         let solid = self.solid_before_sketch(body)?;
         let tol = self.kernel.tolerance;
@@ -7954,7 +8001,7 @@ impl AppState {
             }
             ProjectTarget::Body(_) => body_edges(&solid),
             // Oben schon abgeschlossen.
-            ProjectTarget::SketchCurve(..) => Vec::new(),
+            ProjectTarget::SketchCurve(..) | ProjectTarget::Axis(_) => Vec::new(),
         };
         // Je Kante Kurvenstück und (mit Verknüpfung) Verweis; eine Kante ohne Verweis wird
         // übersprungen, bei einer einzelnen Kante ist das ein Fehler wie früher.
@@ -7999,7 +8046,9 @@ impl AppState {
 
     fn try_intersect(&mut self, target: ProjectTarget) -> Result<usize, Msg> {
         let (body, faces) = match target {
-            ProjectTarget::Edge(..) => return Err(crate::msg!("sketch-pick-intersect")),
+            ProjectTarget::Edge(..) | ProjectTarget::Axis(_) => {
+                return Err(crate::msg!("sketch-pick-intersect"));
+            }
             ProjectTarget::SketchCurve(sketch, curve) => {
                 return self.try_intersect_curve(sketch, curve);
             }
@@ -9656,6 +9705,7 @@ pub fn relink_pickable(source: &CopySource) -> bool {
         | CopySource::Silhouette { .. }
         | CopySource::SketchCurve { .. }
         | CopySource::Isoparametric { .. }
+        | CopySource::ProjectedAxis(_)
         | CopySource::Include(_) => true,
         CopySource::OnSurface(_) | CopySource::Intersection(_) | CopySource::SpunProfile(_) => {
             false
@@ -9664,10 +9714,14 @@ pub fn relink_pickable(source: &CopySource) -> bool {
 }
 
 /// Wählt „Neu verknüpfen“ für die Herkunft `family` über die Auswahl von „3D-Geometrie
-/// einbeziehen“ (Ecken, Ebenen, Achsen, Ursprung; Ruling T18-1)? Sonst über die von
+/// einbeziehen“ (Ecken, Ebenen, Achsen, Ursprung; Ruling T18-1), so auch für eine projizierte
+/// Achse? Sonst über die von
 /// „Projizieren“.
 pub fn relink_picks_like_include(family: &CopySource) -> bool {
-    matches!(family, CopySource::Include(_))
+    matches!(
+        family,
+        CopySource::Include(_) | CopySource::ProjectedAxis(_)
+    )
 }
 
 /// Was ein Klick bei „Neu verknüpfen“ für die Herkunft `family` treffen darf: eingezogene

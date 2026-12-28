@@ -144,6 +144,8 @@ mod format_51_taper;
 mod format_52_pattern;
 #[path = "format_53_modeled.rs"]
 mod format_53_modeled;
+#[path = "format_54_projected_axis.rs"]
+mod format_54_projected_axis;
 #[path = "format_voll.rs"]
 mod format_voll;
 #[path = "fsutil.rs"]
