@@ -6224,6 +6224,7 @@ pattern-error-intersect = Eine Extrusion oder Drehung mit „Schnittmenge“ lä
 pattern-error-step-kind = „{ $name }“ lässt sich nicht anordnen.
 pattern-error-no-faces = Von den gewählten Arbeitsschritten ist am Körper keine Fläche mehr da. Wähle „Angepasst“ oder „Identisch“.
 pattern-error-thread-on-itself = Eine Kopie liegt genau auf dem Gewinde des Originals. Wähle „Angepasst“ oder lass diese Kopie weg.
+pattern-error-bore-on-itself = Eine Kopie der Bohrung mit Gewinde liegt genau auf dem Original, dort lässt sich nichts mehr schneiden. Lass diese Kopie weg oder ändere Abstand oder Ebene.
 pattern-error-thread-meets = Eine Kopie trifft auf ein anderes modelliertes Gewinde. Ändere den Abstand oder nimm bei einem der Gewinde „Modelliert“ heraus. ({ $cause })
 pattern-error-thread-depth = Das Gewinde ist an einer Kopie länger als die Bohrung tief ist. Gib eine Gewindelänge an oder ändere den Abstand.
 pattern-error-no-instance-hits = Keine der Kopien trifft den Körper. Ändere Abstand oder Richtung.

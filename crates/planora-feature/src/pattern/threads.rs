@@ -24,7 +24,7 @@ use crate::modeled_thread::{form_of, thread_copy, thread_faces};
 use crate::pattern::features::Compute;
 use crate::refs::{FaceRef, find_face};
 use crate::shell::ordered;
-use crate::thread::{Cylinder, Picked, ThreadEnd, ThreadFeature};
+use crate::thread::{Picked, ThreadEnd, ThreadFeature};
 
 /// So viel darf eine Wand an der Kopie kürzer sein als das Gewinde (mm): Gekrümmte Ränder sind nur
 /// genähert.
@@ -53,6 +53,47 @@ pub(super) struct Threaded {
     axis: DVec3,
     /// Trägt am Original nur diese Fläche ihre Marke?
     alone: bool,
+    /// Rahmen und Radius der Wand am Original und die Mitten ihrer beiden Enden.
+    frame: Frame,
+    radius: f64,
+    ends: [DVec3; 2],
+}
+
+impl Threaded {
+    /// Die Wand an der Lage `moves`.
+    fn wall(&self, spec: &ThreadFeature, moves: &[Move]) -> ThreadedWall {
+        let there = |p: DVec3| moves.iter().fold(p, |p, m| m.matrix.transform_point3(p));
+        ThreadedWall {
+            frame: moved_frame(moves, &self.frame),
+            radius: self.radius,
+            internal: spec.internal,
+            ends: self.ends.map(there),
+        }
+    }
+}
+
+/// Eine Wand mit dem Gewinde eines Schritts, an der Lage einer Kopie.
+pub(super) struct ThreadedWall {
+    frame: Frame,
+    radius: f64,
+    pub(super) internal: bool,
+    ends: [DVec3; 2],
+}
+
+impl ThreadedWall {
+    /// Genau dieselbe Wand, auch andersherum?
+    pub(super) fn is_same(&self, other: &ThreadedWall, tol: &Tolerance) -> bool {
+        let near = |a: DVec3, b: DVec3| a.distance(b) <= tol.linear;
+        let ([a, b], [c, d]) = (self.ends, other.ends);
+        (self.radius - other.radius).abs() <= tol.linear
+            && (near(a, c) && near(b, d) || near(a, d) && near(b, c))
+    }
+
+    /// Hat `s` eine Fläche auf dieser Wand?
+    pub(super) fn is_made_by(&self, s: &Solid, tol: &Tolerance) -> bool {
+        let mut faces = s.faces.iter().map(|(_, f)| f);
+        faces.any(|f| is_around(f, &self.frame, self.radius, tol))
+    }
 }
 
 /// Modelliertes Gewinde einer Bohrung: ihr Rahmen und der Bereich der Gänge darin.
@@ -105,6 +146,16 @@ fn open_range(
 }
 
 impl ThreadSource {
+    /// Beim Schritt „Gewinde“ seine Wände an der Lage `moves`, wenn der Schritt, der sie macht,
+    /// dabei ist (`own`: samt der neuen Lage).
+    pub(super) fn walls(&self, moves: &[Move], own: &[Move]) -> Vec<ThreadedWall> {
+        let ThreadSource::Step { spec, faces } = self else {
+            return Vec::new();
+        };
+        let faces = faces.iter().filter(|t| is_own(own, &t.face));
+        faces.map(|t| t.wall(spec, moves)).collect()
+    }
+
     /// Die modellierten Gewinde einer Bohrung am Original, in der Reihenfolge ihrer Werkzeuge.
     pub(super) fn taps(&self, doc: &Document) -> Vec<Option<Tap>> {
         let ThreadSource::Hole { hole, drills } = self else {
@@ -164,11 +215,15 @@ impl ThreadSource {
             };
             for r in &pick.faces {
                 let face = find_face(&[s], r, &kernel.tolerance)?.face;
-                if let Some(wall) = Cylinder::of(&s.faces[face]) {
+                if let Some(p) = Picked::of(s, face) {
+                    let frame = p.wall.frame;
                     faces.push(Threaded {
                         face: r.clone(),
-                        axis: wall.frame.z,
+                        axis: frame.z,
                         alone: s.faces_with_tag(&r.tag()).len() == 1,
+                        frame,
+                        radius: p.wall.radius,
+                        ends: [p.lo, p.hi].map(|t| frame.origin + frame.z * t),
                     });
                 }
             }
@@ -430,6 +485,9 @@ impl Bench<'_> {
         // Ohne den Schritt, der die Wand macht, hat das Gewinde an der Kopie keine: Dann geschieht
         // wie in Fusion nichts.
         for t in faces.iter().filter(|t| is_own(moves, &t.face)) {
+            if self.is_kept(moves, &t.wall(spec, &[])) {
+                continue;
+            }
             let there = moved_face(moves, &t.face);
             let found: Vec<_> = if t.alone {
                 let tag = there.tag();

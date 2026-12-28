@@ -4582,14 +4582,14 @@ Stand: 2026-12-16 (Zweig `feature/tp5c-achsen`). Spec: `docs/superpowers/specs/2
 - **Name der Achse:** „Achse 1“ mit Leerzeichen, wie „Ebene 1“ in der App (Fusion schreibt „Achse1“; Entscheidung 2026-12-16).
 - **Umordnen und Umhängen:** Umordnen oder Umstellen einer Extrusion bzw. Drehung auf eine Operation hängt spätere Bezüge nicht um; nur das Einfügen am Marker tut das. Das Fusion-Verhalten dazu ist nicht gemessen.
 - **Achse mit Fehler:** Ein Schritt, der von einer Achse mit Fehler abhängt, wird übersprungen (`feature-dep-error`), wie bei allen Abhängigkeiten. Ein Bezug auf eine gelöschte Achse zählt trotzdem als Achsdaten: Die Datei bleibt dann im Format 36.
-- **„Achse projizieren“ im Drehprofil** zieht eine Konstruktionsachse nicht ein (Nicht-Ziel).
+- ~~**„Achse projizieren“ im Drehprofil** zieht eine Konstruktionsachse nicht ein (Nicht-Ziel).~~ Erledigt (2026-12-28, M-B5): Gedreht wird um die in die Skizzenebene projizierte Achse. Offen: Ob das Fenster von Fusion dazu eine Linie zeichnet, ist nur im Fenster zu sehen; PlanoraCAD zeichnet sie.
 - **Fehlermeldung:** Das Präfix „Ungültige Eingabe: …“ steht bei Ebenen- und Achsfehlern. Das war schon vorher so.
 - **Datei:** Dateien mit einer Konstruktionsachse haben das Format 36; ältere Programmstände öffnen Format 35 und 36 nicht („zu neu“), Daten gehen dabei nicht verloren. Alte Dateien werden bytegleich geschrieben.
 
 ### Nicht-Ziele (bleiben offen)
 
 - Konstruktionspunkte als eigener Schritt: Ziel ein späteres Teilprojekt.
-- Konstruktionsachse in eine Skizze projizieren („Achse projizieren“): Ziel ein späteres Teilprojekt (Skizzen).
+- ~~Konstruktionsachse in eine Skizze projizieren („Achse projizieren“): Ziel ein späteres Teilprojekt (Skizzen).~~ Erledigt (2026-12-28, M-B1).
 - Kreismuster: Ziel ein späteres Teilprojekt.
 - Alles, was den Booleschen Kern oder die geschützten Netz-Pfade bräuchte („Auf Objekt“ mit gewölbter Fläche oder Körper, Zylinder mit Zylinder schneiden, Verbinden an der Hohlraumwand, „Dehnen“, gekrümmt-tangentiale Berührungen): Ziel TP 6 oder ein Kernel-Teilprojekt.
 - Offene Kurven als Profil beim Drehen: Ziel TP 6.
@@ -5076,9 +5076,9 @@ Stand: 2026-12-22. Spec: `specs/2026-12-22-tp7-achsstrecken-design.md`. Die Stre
 - **Anzeigelänge von Ursprungs- und BKS-Achsen** in Fusion nicht gemessen; „Bildschirmgröße“ ist eine Beobachtung (Festlegung A).
 - ~~**Ebenengrößen wie Fusion:** Fusions Ursprungsebenen sind kleine Quadrate.~~ Erledigt (2026-12-28, M-B3).
 - ~~**Rechteckregel für „zwei Ebenen“** nutzt `include_plane_half`.~~ Erledigt (2026-12-28, M-B4): Mittel der Anfänge und der Enden, ±20 %.
-- **Drehprofil** („Achse projizieren“, `spun_axis_include`) zieht Konstruktionsachsen nicht ein.
+- ~~**Drehprofil** („Achse projizieren“, `spun_axis_include`) zieht Konstruktionsachsen nicht ein.~~ Erledigt (2026-12-28, M-B5).
 - ~~**Browserbaum:** Konstruktionsachsen sind (wie Konstruktionspunkte) dort nicht als Quelle für Einbeziehen und „Auf Fläche projizieren“ wählbar.~~ Erledigt (2026-12-28). Der Baumklick gibt Achse und Punkt an „3D-Geometrie einbeziehen“ und „Auf Fläche projizieren“, Achsen auch an „Projizieren“.
-- **Auf eine Körperfläche projizierte Achse** wird eine angenäherte Kurve (Spline), keine exakte Linie.
+- ~~**Auf eine Körperfläche projizierte Achse** wird eine angenäherte Kurve (Spline), keine exakte Linie.~~ Erledigt (2026-12-28, M-B7): Linie, Kreis oder Ellipse auf Ebene, Zylinder und Kegel, bei „Entlang Vektor“ vorn und hinten (`surface_exact.rs`). „Nächster Punkt“ quer oder schräg bleibt wie in Fusion ein Spline. Skizzenlinien und Kanten als Quelle rechnen wie bisher, nicht nachgemessen.
 - **Schnittkurve** nimmt Achsen nicht als Quelle (Fusion-Verhalten ungeprüft).
 - **Tempo an Freiformkörpern (Handtest):** Die Länge der Achse wird ohne ganzes Netz gerechnet (`SolidExtents`; Freiformplatte mit 490 Flächen: 1,8 s → 0,06 s). Vernetzt wird nur noch eine gekrümmte Fläche, deren Hülle über den Körperrand ragt. Weiter so lange wie ein Netz dauert der Klick, wenn viele Hüllen hinausragen: Freiformflächen, deren Kontrollpunkte weit über den Körper reichen, oder viele Kugelmulden (256 Mulden: 0,2 s). Dann hülfe eine auf den Flächenrand begrenzte Hülle.
 - **Jede Modelländerung an der Freiformplatte hält das Fenster rund 1 s an (Nachtest):** OK bei „Achse lotrecht an Punkt“ 1,2 s, „Punkt an Scheitelpunkt“ 1,0 s, Rückgängig und Wiederholen je 1,0 s. Es hängt nicht an der Achse; Ursache nicht untersucht. Die Vorschau je Klick braucht noch 0,25 s, der Großteil davon ist vermutlich der Prüfpunkt des Flächenverweises (`FaceRef::from_face`).
@@ -5703,7 +5703,7 @@ Stand: 2026-12-26. Plan `plans/2026-12-26-tp12-etappe2.md`, Messwerte wie Etappe
 - ~~Die Liste der Maße in der Skizze nennt den Pfadabstand „Abstand 1“.~~ Erledigt (2026-12-28): Beim Pfadmuster heißt das Maß „Abstand“ (`sketch_view::constraint_name_among`; `sketch_pattern_path::the_path_distance_is_not_called_distance_one`).
 - ~~„In Browser suchen“ klappt bei einer Ebenen-, Achsen- oder Punktkopie den Ordner „Körper“ auf statt „Konstruktion“ (`find_in.rs`, `history_bar/model.rs`).~~ Erledigt (2026-12-28): Es öffnet „Konstruktion“ (`history_bar::model::reveal_rows`; `pattern_construct::find_in_browser_opens_the_construction_folder_for_plane_copies`).
 - ~~„Umkehren“ von Hand geht verloren, wenn man danach eine weitere Kurve zum Pfad nimmt: Die Reihe beginnt wieder am näheren Ende (`pattern_dialog/path.rs`, `sketch_pattern.rs`).~~ Erledigt (2026-12-28): Die von Hand gewählte Richtung bleibt, im Modell und in der Skizze (`pattern_dialog_path::a_manual_reverse_survives_another_pick`, `sketch_pattern_path::a_manual_flip_survives_another_click`).
-- Wird ein geschlossener Skizzenpfad an seinem Anfang gerundet oder gebrochen, löst sich die Anordnung auf, statt mit dem neuen Anfang weiterzulaufen.
+- ~~Wird ein geschlossener Skizzenpfad an seinem Anfang gerundet oder gebrochen, löst sich die Anordnung auf, statt mit dem neuen Anfang weiterzulaufen.~~ Erledigt (2026-12-28, M-D6): Der Pfad behält seine Kurven und beginnt am freien Ende der ersten, auch im Modell. Fusion springt bei der Ecke am Anfang nach der ersten Linie zum anderen freien Ende (sichtbar ein Fehler); PlanoraCAD läuft weiter. Wird eine Ecke gerundet, an der die erste Kurve nicht liegt, ist der Anfang Annahme.
 
 ## TP 12 Etappe 3 – Arbeitsschritte anordnen und spiegeln (Zweig `feature/tp12-muster`)
 
@@ -5738,7 +5738,7 @@ Lücken gegen Fusion:
 
 - Loch mit gerundetem Rand, dessen Kopie halb über die Körperkante ragt (g5b, Fusion 39234,525 mm³): Der Rundungskern kann diese Ecke nicht, der Schritt meldet einen Fehler.
 - Zapfen mit Fußrundung auf einer höheren Stufe, wenn vom Zapfen nur noch genau die Höhe der Rundung übrig bleibt (k2, Fusion 56994,74 mm³): Meldung „Das Maß ist zu groß“.
-- Kegelloch, dessen Spitze an der neuen Stelle im Material läge: Die Kopie fällt ohne Hinweis weg. In Fusion nicht nachgemessen; die Regel stammt von den Zapfen (e5b–d).
+- ~~Kegelloch, dessen Spitze an der neuen Stelle im Material läge: Die Kopie fällt ohne Hinweis weg. In Fusion nicht nachgemessen; die Regel stammt von den Zapfen (e5b–d).~~ Erledigt (2026-12-28, M-F3) bis auf einen Fall: „Optimiert“ mit der Spitze eines Durchgangskegels im Material. Fusion lässt ihn in der Spitze auslaufen (49556,686 mm³). `face_ops/paste.rs` schiebt den Deckel nur bis kurz vor die Spitze (`pushed`, `BEFORE_APEX`), `fit` verwirft das Exemplar dann. Vorschlag: Reicht `reach` über die Spitze, das Werkzeug dort als Kegel ohne Deckel schließen. Bis dahin sagt eine Meldung, dass die Kopie fehlt.
 - ~~Browser, älterer Fehler: Ist der Grundkörper unterdrückt, steht eine spätere ausschneidende Extrusion als eigene Zeile unter „Körper“ (Anordnung und Spiegelung nicht mehr).~~ Erledigt (2026-12-28): Ein Ausschneiden ohne Zielkörper bekommt keine eigene Zeile mehr (`tree_ui::a_cut_without_a_target_has_no_row_when_the_base_body_is_suppressed`).
 - ~~Wird eine gewählte Fläche später geteilt, findet der Schritt nur noch ein Stück davon. In den Proben stimmte das Ergebnis trotzdem.~~ Erledigt (2026-12-28): Das Ergebnis stimmte nicht immer (eine geteilte Lochwand ließ den Schritt scheitern). Bilden die gefundenen Flächen keine Form, kommen die übrigen Stücke mit gleicher Marke auf derselben Fläche dazu.
 - Komponenten (TP 17). Bohrung und Gewinde als Arbeitsschritt kamen mit Etappe 5.
@@ -5758,7 +5758,7 @@ Lücken gegen Fusion:
 
 - Kosmetische Gewindebohrung mit einem Skizzenpunkt neben dem Körper: Trifft erst die Kopie dieses Punkts den Körper, ist das Loch da, die Gewindelinie fehlt dort. Modelliert stimmt es.
 - Eine Kopie, deren Bohrloch genau am Ende eines anderen modellierten Gewindes aufhört oder eines derselben Größe nur zum Teil überdeckt: Der Kernel kann die Berührung nicht, es kommt eine Meldung mit dem Grund.
-- Modellierter Schritt „Gewinde“ (statt einer Gewindebohrung), dessen Kopie genau auf dem Original liegt: nicht nachgemessen, das Programm erkennt den Fall nicht und kann einen Fehler melden.
+- ~~Modellierter Schritt „Gewinde“ (statt einer Gewindebohrung), dessen Kopie genau auf dem Original liegt: nicht nachgemessen, das Programm erkennt den Fall nicht und kann einen Fehler melden.~~ Erledigt (2026-12-28, M-G3): Der Zapfen bleibt unverändert, das Loch meldet, dass die Kopie auf dem Original liegt. Bei „Optimiert“ gibt es für beide eine Meldung.
 
 ## Noch von Hand zu prüfen (Stand 2026-12-28, Liste für Etappe 7)
 

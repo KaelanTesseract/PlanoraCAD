@@ -6245,6 +6245,7 @@ pattern-error-intersect = An extrusion or revolution with “Intersect” cannot
 pattern-error-step-kind = “{ $name }” cannot be patterned.
 pattern-error-no-faces = No face of the selected features is left on the body. Choose "Adjust" or "Identical".
 pattern-error-thread-on-itself = One of the copies lies exactly on the thread of the original. Choose "Adjust" or leave this copy out.
+pattern-error-bore-on-itself = A copy of the threaded hole lies exactly on the original, there is nothing left to cut. Leave this copy out or change the distance or the plane.
 pattern-error-thread-meets = One of the copies meets another modeled thread. Change the distance or clear "Modeled" for one of the threads. ({ $cause })
 pattern-error-thread-depth = On one of the copies the thread is longer than the hole is deep. Enter a thread length or change the distance.
 pattern-error-no-instance-hits = None of the copies touches the body. Change the distance or the direction.

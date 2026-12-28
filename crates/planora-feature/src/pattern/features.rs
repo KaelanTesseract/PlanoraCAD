@@ -22,7 +22,7 @@ use super::home::{Home, Level};
 use super::kin::heirs;
 use super::mirror::mirror_matrix;
 use super::step::{PatternStep, PlacedObjects};
-use super::threads::{Tap, ThreadSource, moved_frame};
+use super::threads::{Tap, ThreadSource, ThreadedWall, moved_frame};
 use crate::combine::{
     Candidate, Refused, combine_candidates, no_target, piece_key, piece_owners, tools_for, tools_of,
 };
@@ -713,6 +713,9 @@ pub(super) struct Bench<'a> {
     pub(super) tips: usize,
     /// Lag eine Kopie genau auf einer Bohrung, die schon da ist?
     settled: bool,
+    /// Wände des Schritts „Gewinde“, auf denen das Original oder eine andere Kopie schon genau so
+    /// sitzt, am Ort des Originals und mit dem Weg der Kopie: Dort bleibt alles, wie es ist (M-G3).
+    kept: Vec<(CopyPath, ThreadedWall)>,
     pub(super) bodies: Vec<BenchBody>,
     absorbed: Vec<BodyRef>,
     /// Körper, in dem zuletzt ein anderer aufging.
@@ -776,6 +779,47 @@ impl Bench<'_> {
         tools_for(self.doc, self.kernel, step, kind, &visible, &home)
     }
 
+    /// Merkt die Kopien des Schritts „Gewinde“ vor, die genau auf dem Original oder einer Kopie
+    /// von vorher liegen. „Optimiert“ kann das nicht, die Meldung sagt warum.
+    fn keep_threads(&mut self, plays: &[Play]) -> Result<(), FeatureError> {
+        let tol = &self.kernel.tolerance;
+        let all = || {
+            plays.iter().flat_map(|p| match &p.action {
+                Action::Thread { source, moves } => moves.iter().map(move |m| (source, m)).collect(),
+                _ => Vec::new(),
+            })
+        };
+        let before: Vec<ThreadedWall> = all()
+            .flat_map(|(source, m)| source.walls(&m[..m.len().saturating_sub(1)], m))
+            .collect();
+        let mut kept = Vec::new();
+        for (source, m) in all() {
+            for (wall, there) in source.walls(&[], m).into_iter().zip(source.walls(m, m)) {
+                if !before.iter().any(|b| b.is_same(&there, tol)) {
+                    continue;
+                }
+                if m.last().is_some_and(|m| m.compute == Compute::Optimized) {
+                    return Err(invalid(if wall.internal {
+                        tr!("pattern-error-bore-on-itself")
+                    } else {
+                        tr!("pattern-error-thread-on-itself")
+                    }));
+                }
+                kept.push((path_of(m), wall));
+            }
+        }
+        self.kept = kept;
+        Ok(())
+    }
+
+    /// Ist das Gewinde aus `source` an der Lage `moves` schon da?
+    pub(super) fn is_kept(&self, moves: &[Move], wall: &ThreadedWall) -> bool {
+        let tol = &self.kernel.tolerance;
+        let path = path_of(moves);
+        let mut kept = self.kept.iter();
+        kept.any(|(p, k)| *p == path && k.is_same(wall, tol))
+    }
+
     fn combine(
         &mut self,
         (op, merge, refused): (BodyOp, bool, Refused),
@@ -783,7 +827,13 @@ impl Bench<'_> {
         changed: &[BodyKey],
     ) -> Result<(), FeatureError> {
         let mut free = Vec::with_capacity(tools.len());
+        let tol = &self.kernel.tolerance;
         for t in tools {
+            let path = path_of(&t.moves);
+            let mut kept = self.kept.iter();
+            if kept.any(|(p, wall)| *p == path && wall.is_made_by(&t.solid, tol)) {
+                continue;
+            }
             let Some(bore) = &t.bore else {
                 free.push(t.clone());
                 continue;
@@ -1266,6 +1316,7 @@ pub(super) fn play(
         smooth: Faults::default(),
         tips: 0,
         settled: false,
+        kept: Vec::new(),
         bodies,
         absorbed: Vec::new(),
         joined: None,
@@ -1284,6 +1335,7 @@ pub(super) fn play(
             }
         }
     }
+    bench.keep_threads(&plays)?;
     for p in &plays {
         match &p.action {
             Action::Combine {
@@ -1321,7 +1373,11 @@ pub(super) fn play(
     let only_threads = plays
         .iter()
         .all(|p| matches!(p.action, Action::Thread { .. }));
-    if (only_threads || bench.settled) && !bench.bodies.iter().any(|b| b.touched) {
+    let idle = !bench.bodies.iter().any(|b| b.touched);
+    if idle && bench.kept.iter().any(|(_, w)| w.internal) {
+        return Err(invalid(tr!("pattern-error-bore-on-itself")));
+    }
+    if idle && (only_threads || bench.settled || !bench.kept.is_empty()) {
         return Ok(Computed::default());
     }
     bench.finish()
