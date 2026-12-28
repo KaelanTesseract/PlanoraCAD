@@ -1,6 +1,7 @@
 //! Kopien von Körpern: Rechnung, Kennungen, Namen und Darstellung.
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 
 use planora_drawing::parts::BodyKey;
 use planora_kernel::{AnalyticKernel, Solid, copy_role};
@@ -49,12 +50,13 @@ impl PatternStep {
         kernel: &AnalyticKernel,
         id: FeatureId,
         visible: &[BodyRef],
+        cancel: Option<&AtomicBool>,
     ) -> Result<Computed, FeatureError> {
         let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
         let tol = &kernel.tolerance;
         if let PlacedObjects::Features(set) = &self.objects {
             let places = self.feature_places(doc, kernel, &solids, set)?;
-            return repeat(doc, kernel, id, set, &places, visible);
+            return repeat(doc, kernel, id, set, &places, visible, cancel);
         }
         if let PlacedObjects::Faces(picks) = &self.objects {
             let places = self.face_places(doc, kernel, &solids, picks)?;

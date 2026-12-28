@@ -1,5 +1,7 @@
 //! Schritt „Spiegeln“ für Körper.
 
+use std::sync::atomic::AtomicBool;
+
 use planora_i18n::tr;
 use planora_kernel::face_ops::upright;
 use planora_kernel::{AnalyticKernel, Solid, merge_split_faces_at};
@@ -70,6 +72,7 @@ impl MirrorStep {
         kernel: &AnalyticKernel,
         id: FeatureId,
         visible: &[BodyRef],
+        cancel: Option<&AtomicBool>,
     ) -> Result<Computed, FeatureError> {
         let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
         let plane = resolve_plane_base(doc, &self.plane, &solids, &kernel.tolerance)?;
@@ -77,7 +80,7 @@ impl MirrorStep {
         let places = [(FIRST_COPY, matrix)];
         match &self.objects {
             PlacedObjects::Features(set) => {
-                return repeat(doc, kernel, id, set, &places, visible);
+                return repeat(doc, kernel, id, set, &places, visible, cancel);
             }
             PlacedObjects::Faces(picks) => {
                 return repeat_faces(doc, kernel, id, picks, &places, visible);

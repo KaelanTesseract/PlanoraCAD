@@ -231,7 +231,7 @@ impl Picked {
 }
 
 /// Die gewählten Flächen von `s`; Länge und Versatz müssen auf jede von ihnen passen.
-fn picked(
+pub(crate) fn picked(
     s: &Solid,
     pick: &FacePick,
     spec: &ThreadFeature,

@@ -14,6 +14,7 @@ use super::features::{
     Action, Bench, Compute, Move, Moves, Play, Stock, invalid, path_of, play, unsupported_reason,
 };
 use super::step::PatternStep;
+use crate::combine::Refused;
 use crate::compute::{Computed, visible_body};
 use crate::error::FeatureError;
 use crate::extrude_options::BodyOp;
@@ -147,7 +148,8 @@ pub(super) fn repeat_faces(
 ) -> Result<Computed, FeatureError> {
     let plays = face_plays(doc, kernel, id, picks, places, visible)?;
     let compute = Compute::Optimized;
-    play(doc, kernel, id, compute, plays, places.is_empty(), visible)
+    let idle = places.is_empty();
+    play(doc, kernel, id, compute, plays, idle, visible, None)
 }
 
 /// Hülle der gewählten Flächen.
@@ -238,7 +240,7 @@ impl Bench<'_> {
             return Ok(());
         };
         let op = if fit.cut { BodyOp::Cut } else { BodyOp::Join };
-        self.apply_to(op, true, fit.tools, &[handle])?;
+        self.apply_to(op, true, Refused::Error, fit.tools, &[handle])?;
         if tool.rounds_rims() {
             for b in self.bodies.iter_mut().filter(|b| b.touched) {
                 b.solid = tool

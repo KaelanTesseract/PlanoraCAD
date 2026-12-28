@@ -6,26 +6,30 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use planora_drawing::parts::BodyKey;
 use planora_i18n::tr;
 use planora_kernel::{
-    AnalyticKernel, BlendEdge, BlendRequest, Solid, copy_role, merge_same_faces_at,
+    AnalyticKernel, BlendEdge, BlendRequest, FaceTag, Solid, copy_role, merge_same_faces_at,
 };
 use planora_math::{DMat4, DVec3};
 
 use super::bodies::place_number;
+use super::exits::{Exit, exits, shortened};
 use super::faces::{FaceSource, face_plays, optimized_plays};
 use super::home::{Home, Level};
 use super::kin::heirs;
 use super::mirror::mirror_matrix;
 use super::step::{PatternStep, PlacedObjects};
+use super::threads::ThreadSource;
 use crate::combine::{
     Candidate, Refused, combine_candidates, no_target, piece_key, piece_owners, tools_for, tools_of,
 };
 use crate::compute::Computed;
 use crate::error::FeatureError;
 use crate::extrude_options::{BodyOp, Extent, ExtrudeDirection2, ExtrudeStart};
+use crate::hole::HoleExtent;
 use crate::model::{BlendArt, BodyRef, Document, FeatureId, FeatureKind};
 use crate::plane_rect::exact_box;
 use crate::planes::resolve_plane_base;
@@ -78,7 +82,9 @@ pub fn unsupported_reason(kind: &FeatureKind) -> Option<String> {
         | FeatureKind::Sphere { .. }
         | FeatureKind::Cone { .. }
         | FeatureKind::Verrunden { .. }
-        | FeatureKind::Shell(_) => None,
+        | FeatureKind::Shell(_)
+        | FeatureKind::Hole(_)
+        | FeatureKind::Thread(_) => None,
         FeatureKind::Extrude { options, .. } => options.as_ref().and_then(|o| intersects(o.op)),
         FeatureKind::Revolve { options, .. } => options.as_ref().and_then(|o| intersects(o.op)),
         FeatureKind::Pattern(p) if p.objects.construction().is_none() => None,
@@ -107,6 +113,7 @@ fn has_limits(kind: &FeatureKind) -> bool {
             let to_object = |e: &RevolveExtent| matches!(e, RevolveExtent::ToObject(_));
             to_object(&o.extent) || o.side2().is_some_and(|s| to_object(&s.extent))
         }
+        FeatureKind::Hole(h) => !matches!(h.extent, HoleExtent::Distance(_)),
         _ => false,
     }
 }
@@ -123,6 +130,14 @@ pub(super) struct Move {
 }
 
 impl Move {
+    pub(super) fn level(&self) -> Level {
+        Level {
+            matrix: self.matrix,
+            id: self.id,
+            steps: self.steps.clone(),
+        }
+    }
+
     fn face(&self, r: &FaceRef) -> FaceRef {
         let own = self.steps.contains(&FeatureId(r.origin));
         FaceRef {
@@ -140,7 +155,7 @@ impl Move {
 /// Wo eine Kopie liegt: von innen nach außen, leer für das Original.
 pub(super) type Moves = Vec<Move>;
 
-fn moved_face(moves: &[Move], r: &FaceRef) -> FaceRef {
+pub(super) fn moved_face(moves: &[Move], r: &FaceRef) -> FaceRef {
     moves.iter().fold(r.clone(), |r, m| m.face(&r))
 }
 
@@ -155,7 +170,7 @@ fn moved_edge(moves: &[Move], r: &EdgeRef) -> EdgeRef {
 }
 
 /// Gehört die Fläche `r` zu einem der gewählten Schritte?
-fn is_own(moves: &[Move], r: &FaceRef) -> bool {
+pub(super) fn is_own(moves: &[Move], r: &FaceRef) -> bool {
     moves
         .first()
         .is_some_and(|m| m.steps.contains(&FeatureId(r.origin)))
@@ -199,7 +214,7 @@ fn reorigin(solid: &mut Solid, from: FeatureId, to: FeatureId) {
 }
 
 /// Gibt den eben entstandenen Flächen die Marke der Kopie von `step`.
-fn mark_new(solid: &mut Solid, step: FeatureId, moves: &[Move]) {
+pub(super) fn mark_new(solid: &mut Solid, step: FeatureId, moves: &[Move]) {
     let faces: Vec<_> = solid.faces.iter().map(|(f, _)| f).collect();
     for f in faces {
         let Some(tag) = solid.faces[f].tag.as_mut().filter(|t| t.origin == 0) else {
@@ -224,6 +239,8 @@ pub(super) struct Tool {
     of: BodyRef,
     /// Platz unter den Werkzeugen des Schritts, wenn „Angepasst“ es neu bauen muss.
     limited: Option<usize>,
+    /// Wo ein Schnitt durch „Alle“ am Original austritt.
+    exits: Arc<[Exit]>,
     moves: Moves,
 }
 
@@ -232,6 +249,7 @@ pub(super) enum Action {
     Combine {
         op: BodyOp,
         merge: bool,
+        refused: Refused,
         tools: Vec<Tool>,
     },
     Blend {
@@ -246,6 +264,11 @@ pub(super) enum Action {
     },
     Paste {
         source: Arc<FaceSource>,
+        moves: Vec<Moves>,
+    },
+    /// Gewinde an Wänden, die ein anderer Schritt macht (bei der Bohrung ihr Abzug davor).
+    Thread {
+        source: Arc<ThreadSource>,
         moves: Vec<Moves>,
     },
 }
@@ -284,10 +307,21 @@ impl Play {
             }
             Action::Blend { moves, .. }
             | Action::Shell { moves, .. }
-            | Action::Paste { moves, .. } => *moves = spread(moves),
+            | Action::Paste { moves, .. }
+            | Action::Thread { moves, .. } => *moves = spread(moves),
         }
         self
     }
+}
+
+/// `action`, jedes Werkzeug mit seinen Austritten.
+fn with_exits(mut action: Action, exits: Vec<Vec<Exit>>) -> Action {
+    if let Action::Combine { tools, .. } = &mut action {
+        for (t, exits) in tools.iter_mut().zip(exits) {
+            t.exits = exits.into();
+        }
+    }
+    action
 }
 
 /// Was der Schritt `step` tut; eine Anordnung zerfällt in die Schritte, die sie wiederholt.
@@ -323,11 +357,14 @@ fn plays_of(
                 index: if op == BodyOp::NewBody { n } else { 0 },
             },
             limited: has_limits(&f.kind).then_some(n),
+            exits: Arc::from([]),
             moves: Vec::new(),
         };
+        let hole = matches!(f.kind, FeatureKind::Hole(_));
         Action::Combine {
             op,
             merge,
+            refused: if hole { Refused::Skip } else { Refused::Error },
             tools: solids.into_iter().enumerate().map(tool).collect(),
         }
     };
@@ -345,6 +382,17 @@ fn plays_of(
             })
         })
     };
+    let exits_of = |op, tools: &[Solid]| {
+        if op != BodyOp::Cut || !has_limits(&f.kind) {
+            return Ok(Vec::new());
+        }
+        let bodies = result.map_or(&[][..], |r| &r.bodies);
+        exits(doc, kernel, &f.kind, &doc.visible_at(at), tools, bodies)
+    };
+    let thread = |source| Action::Thread {
+        source: Arc::new(source),
+        moves: vec![Vec::new()],
+    };
     let op = match &f.kind {
         FeatureKind::Extrude { options, .. } => options.as_ref().map(|o| (o.op, o.merge_faces)),
         FeatureKind::Revolve { options, .. } => options.as_ref().map(|o| (o.op, o.merge_faces)),
@@ -354,7 +402,8 @@ fn plays_of(
         _ if op.is_some_and(|(op, _)| op != BodyOp::NewBody) => {
             let (op, merge) = op.unwrap_or_default();
             let tools = tools_of(doc, kernel, step, &f.kind, &doc.visible_at(at))?;
-            one(changed, combine(op, merge, tools, &key))
+            let exits = exits_of(op, &tools)?;
+            one(changed, with_exits(combine(op, merge, tools, &key), exits))
         }
         FeatureKind::Verrunden {
             body,
@@ -370,6 +419,20 @@ fn plays_of(
                 moves: vec![Vec::new()],
             },
         ),
+        FeatureKind::Hole(h) => {
+            let tools = tools_of(doc, kernel, step, &f.kind, &doc.visible_at(at))?;
+            let exits = exits_of(BodyOp::Cut, &tools)?;
+            let cut = with_exits(combine(BodyOp::Cut, false, tools, &key), exits);
+            let mut out = one(changed.clone(), cut)?;
+            if let Some(source) = ThreadSource::of_hole(doc, kernel, step, h)? {
+                out.extend(one(changed, thread(source))?);
+            }
+            Ok(out)
+        }
+        FeatureKind::Thread(spec) => {
+            let source = ThreadSource::of_step(doc, kernel, spec)?;
+            one(changed, thread(source))
+        }
         FeatureKind::Shell(spec) => one(
             changed,
             Action::Shell {
@@ -513,19 +576,46 @@ pub(super) enum Stock {
 
 pub(super) struct BenchBody {
     pub(super) solid: Solid,
-    key: BodyKey,
+    pub(super) key: BodyKey,
     /// Platzhalter für [`Candidate::body`].
     pub(super) handle: BodyRef,
-    stock: Stock,
-    of: Option<BodyRef>,
+    pub(super) stock: Stock,
+    pub(super) of: Option<BodyRef>,
     pub(super) touched: bool,
 }
 
+/// Was an Kopien von Bohrungen nicht ging, je mit dem Grund.
+#[derive(Default)]
+pub(super) struct Faults {
+    pub(super) whole: Vec<String>,
+    pub(super) partial: Vec<String>,
+}
+
+impl Faults {
+    /// Warnungen aus den Texten für ganz und für teilweise Fehlendes.
+    fn warnings(
+        &self,
+        whole: impl Fn(usize, &str) -> String,
+        partial: impl Fn(usize, &str) -> String,
+    ) -> Vec<String> {
+        let one = |list: &[String], text: &dyn Fn(usize, &str) -> String| {
+            list.first().map(|cause| text(list.len(), cause))
+        };
+        let both = [one(&self.whole, &whole), one(&self.partial, &partial)];
+        both.into_iter().flatten().collect()
+    }
+}
+
 pub(super) struct Bench<'a> {
-    doc: &'a Document,
+    pub(super) doc: &'a Document,
     pub(super) kernel: &'a AnalyticKernel,
-    id: FeatureId,
-    compute: Compute,
+    pub(super) id: FeatureId,
+    pub(super) compute: Compute,
+    pub(super) cancel: Option<&'a AtomicBool>,
+    /// Bohrungen, die sich nicht schneiden ließen.
+    uncut: Faults,
+    /// Bohrungen, deren Gewinde sich nicht modellieren ließ.
+    pub(super) smooth: Faults,
     pub(super) bodies: Vec<BenchBody>,
     absorbed: Vec<BodyRef>,
     /// Körper, in dem zuletzt ein anderer aufging.
@@ -538,7 +628,7 @@ pub(super) fn path_of(moves: &[Move]) -> CopyPath {
 }
 
 impl Bench<'_> {
-    fn keys(&self) -> Vec<BodyKey> {
+    pub(super) fn keys(&self) -> Vec<BodyKey> {
         self.bodies.iter().map(|b| b.key).collect()
     }
 
@@ -583,12 +673,7 @@ impl Bench<'_> {
             .doc
             .index_of(step)
             .ok_or(FeatureError::UnknownFeature)?;
-        let level = |m: &Move| Level {
-            matrix: m.matrix,
-            id: m.id,
-            steps: m.steps.clone(),
-        };
-        let home = Home::new(t.moves.iter().map(level).collect());
+        let home = Home::new(t.moves.iter().map(Move::level).collect());
         let kind = &self.doc.features[at].kind;
         let visible = self.doc.visible_at(at);
         tools_for(self.doc, self.kernel, step, kind, &visible, &home)
@@ -596,8 +681,7 @@ impl Bench<'_> {
 
     fn combine(
         &mut self,
-        op: BodyOp,
-        merge: bool,
+        (op, merge, refused): (BodyOp, bool, Refused),
         tools: &[Tool],
         changed: &[BodyKey],
     ) -> Result<(), FeatureError> {
@@ -607,7 +691,16 @@ impl Bench<'_> {
         for t in tools {
             let adjusted = t.moves.iter().all(|m| m.compute == Compute::Adjusted);
             let Some(n) = t.limited.filter(|_| adjusted) else {
-                solids.push(moved_solid(&t.moves, &t.solid)?);
+                let solid = moved_solid(&t.moves, &t.solid)?;
+                solids.push(if t.exits.is_empty() {
+                    solid
+                } else {
+                    let with = self.bodies.iter().filter(|b| Self::takes_part(b, changed));
+                    let bounds: Vec<_> = with
+                        .filter_map(|b| crate::combine::body_bounds(self.doc, &b.solid))
+                        .collect();
+                    shortened(self.kernel, solid, &t.exits, &t.moves, &bounds)?
+                });
                 continue;
             };
             let path = path_of(&t.moves);
@@ -630,7 +723,7 @@ impl Bench<'_> {
             BodyOp::Join => {
                 for (t, solid) in tools.iter().zip(solids) {
                     let key = self.copy_key(t.source, &t.moves);
-                    if let Some(free) = self.apply(op, merge, vec![solid], changed)? {
+                    if let Some(free) = self.apply(op, merge, refused, vec![solid], changed)? {
                         for solid in free {
                             self.add(solid, key, Stock::Loose, Some(t.of));
                         }
@@ -638,7 +731,7 @@ impl Bench<'_> {
                 }
             }
             BodyOp::Cut | BodyOp::Intersect => {
-                self.apply(op, merge, solids, changed)?;
+                self.apply(op, merge, refused, solids, changed)?;
             }
         }
         Ok(())
@@ -650,12 +743,13 @@ impl Bench<'_> {
         &mut self,
         op: BodyOp,
         merge: bool,
+        refused: Refused,
         tools: Vec<Solid>,
         changed: &[BodyKey],
     ) -> Result<Option<Vec<Solid>>, FeatureError> {
         let with = self.bodies.iter().filter(|b| Self::takes_part(b, changed));
         let with: Vec<BodyRef> = with.map(|b| b.handle).collect();
-        self.apply_to(op, merge, tools, &with)
+        self.apply_to(op, merge, refused, tools, &with)
     }
 
     /// [`Bench::apply`] mit genau den Körpern `with`.
@@ -663,6 +757,7 @@ impl Bench<'_> {
         &mut self,
         op: BodyOp,
         merge: bool,
+        refused: Refused,
         mut tools: Vec<Solid>,
         with: &[BodyRef],
     ) -> Result<Option<Vec<Solid>>, FeatureError> {
@@ -684,6 +779,12 @@ impl Bench<'_> {
                 name: String::new(),
             })
             .collect();
+        let marks: Vec<Option<FaceTag>> = if refused == Refused::Skip {
+            let mark = |t: &Solid| t.faces.iter().find_map(|(_, f)| f.tag.clone());
+            tools.iter().map(mark).collect()
+        } else {
+            Vec::new()
+        };
         let done = combine_candidates(
             self.doc,
             self.kernel,
@@ -693,7 +794,7 @@ impl Bench<'_> {
             offered,
             true,
             merge,
-            Refused::Error,
+            refused,
         );
         let done = match done {
             // Ein Exemplar neben dem Körper fällt still weg.
@@ -743,6 +844,24 @@ impl Bench<'_> {
                 key
             };
             self.add(solid, key, Stock::Loose, of);
+        }
+        for (n, mark) in marks.iter().enumerate() {
+            let Some(first) = done.tangent_tools.iter().find(|u| u.tool == n) else {
+                continue;
+            };
+            let cuts = |b: &BenchBody| {
+                let mark = mark.as_ref();
+                mark.is_some_and(|m| !b.solid.faces_with_tag(m).is_empty())
+            };
+            let list = if self.bodies.iter().any(cuts) {
+                &mut self.uncut.partial
+            } else {
+                &mut self.uncut.whole
+            };
+            list.push(match &first.cause {
+                FeatureError::Kernel(text) => text.clone(),
+                other => other.to_string(),
+            });
         }
         Ok(None)
     }
@@ -875,12 +994,24 @@ impl Bench<'_> {
         let (old, new): (Vec<_>, Vec<_>) =
             touched.partition(|b| matches!(b.stock, Stock::Given(_)));
         if old.is_empty() && new.is_empty() {
+            if let Some(cause) = self.uncut.whole.first() {
+                return Err(invalid(tr!("hole-error-not-cut", cause = cause.as_str())));
+            }
             return Err(invalid(tr!("pattern-error-no-instance-hits")));
         }
         for b in old {
             out.participants.push(b.handle);
             out.bodies.push(b.solid);
         }
+        let mut warnings = self.uncut.warnings(
+            |n, _| tr!("hole-warning-missing", n = n),
+            |n, _| tr!("hole-warning-partial", n = n),
+        );
+        warnings.extend(self.smooth.warnings(
+            |n, cause| tr!("hole-warning-modeled", n = n, cause = cause),
+            |n, cause| tr!("hole-warning-modeled-partial", n = n, cause = cause),
+        ));
+        out.warning = (!warnings.is_empty()).then(|| warnings.join("; "));
         let joined = self.joined;
         out.joined = out.participants.iter().position(|r| Some(*r) == joined);
         for b in new {
@@ -937,6 +1068,7 @@ pub(super) fn repeat(
     set: &FeatureSet,
     places: &[(usize, DMat4)],
     visible: &[BodyRef],
+    cancel: Option<&AtomicBool>,
 ) -> Result<Computed, FeatureError> {
     let plays = plays(doc, kernel, id, set, places)?;
     play(
@@ -947,10 +1079,12 @@ pub(super) fn repeat(
         plays,
         places.is_empty(),
         visible,
+        cancel,
     )
 }
 
 /// Spielt `plays` auf der Werkbank ab.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn play(
     doc: &Document,
     kernel: &AnalyticKernel,
@@ -959,6 +1093,7 @@ pub(super) fn play(
     mut plays: Vec<Play>,
     idle: bool,
     visible: &[BodyRef],
+    cancel: Option<&AtomicBool>,
 ) -> Result<Computed, FeatureError> {
     for p in &mut plays {
         p.changed = heirs(doc, p.step, id, &p.changed);
@@ -987,6 +1122,9 @@ pub(super) fn play(
         kernel,
         id,
         compute,
+        cancel,
+        uncut: Faults::default(),
+        smooth: Faults::default(),
         bodies,
         absorbed: Vec::new(),
         joined: None,
@@ -994,8 +1132,13 @@ pub(super) fn play(
     };
     for p in &plays {
         match &p.action {
-            Action::Combine { op, merge, tools } => {
-                bench.combine(*op, *merge, tools, &p.changed)?;
+            Action::Combine {
+                op,
+                merge,
+                refused,
+                tools,
+            } => {
+                bench.combine((*op, *merge, *refused), tools, &p.changed)?;
             }
             Action::Blend {
                 edges,
@@ -1013,7 +1156,19 @@ pub(super) fn play(
                 }
             }
             Action::Paste { source, moves } => bench.paste(source, moves, &p.changed)?,
+            Action::Thread { source, moves } => {
+                for m in moves {
+                    bench.thread(p.step, source, m, &p.changed)?;
+                }
+            }
         }
+    }
+    // Nur Gewinde ohne den Schritt mit ihrer Wand: Es geschieht wie in Fusion nichts.
+    let only_threads = plays
+        .iter()
+        .all(|p| matches!(p.action, Action::Thread { .. }));
+    if only_threads && !bench.bodies.iter().any(|b| b.touched) {
+        return Ok(Computed::default());
     }
     bench.finish()
 }
