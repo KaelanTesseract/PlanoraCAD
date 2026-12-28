@@ -3397,6 +3397,7 @@ kernel-face-op-round-too-big = An adjacent fillet no longer fits at the new posi
 kernel-face-op-offset-curvature = The face is curved more tightly than the distance; it must stay below { $mm } { $unit }.
 kernel-face-op-offset-corner = The face has a tip or a crease and therefore cannot be offset.
 kernel-face-op-offset-inaccurate = The offset face cannot be computed accurately enough. Choose a smaller distance.
+kernel-face-op-topology = The body cannot be changed that much here: an edge or face would vanish or run into another one. Choose a smaller value.
 kernel-face-op-extend-freeform = A freeform face cannot be extended far enough. Choose a smaller distance.
 kernel-face-op-no-intersection = The splitting tool does not intersect the target.
 kernel-face-op-tool-too-short = The splitting tool does not go all the way through. Turn on extending the tool.

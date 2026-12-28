@@ -3380,6 +3380,7 @@ kernel-face-op-round-too-big = Eine angrenzende Rundung hat an der neuen Lage ke
 kernel-face-op-offset-curvature = Die Fläche ist enger gekrümmt als der Abstand; er muss unter { $mm } { $unit } bleiben.
 kernel-face-op-offset-corner = Die Fläche hat eine Spitze oder einen Knick und lässt sich deshalb nicht versetzen.
 kernel-face-op-offset-inaccurate = Die versetzte Fläche lässt sich nicht genau genug berechnen. Einen kleineren Abstand wählen.
+kernel-face-op-topology = So stark lässt sich der Körper an dieser Stelle nicht ändern: Eine Kante oder Fläche würde verschwinden oder in eine andere laufen. Einen kleineren Wert wählen.
 kernel-face-op-extend-freeform = Eine Freiformfläche lässt sich nicht weit genug verlängern. Einen kleineren Abstand wählen.
 kernel-face-op-no-intersection = Das Teilungswerkzeug schneidet das Ziel nicht.
 kernel-face-op-tool-too-short = Das Teilungswerkzeug geht nicht ganz durch. Das Erweitern des Werkzeugs einschalten.

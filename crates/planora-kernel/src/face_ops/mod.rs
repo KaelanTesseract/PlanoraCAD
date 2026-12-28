@@ -13,6 +13,7 @@ pub mod offset_fit;
 pub mod parting;
 pub mod paste;
 mod reblend;
+mod rebuild;
 pub mod sheet_trim;
 pub mod shell;
 pub mod skin;

@@ -1,5 +1,6 @@
 //! Fehler der Flächenbefehle.
 
+use super::offset_fit::OffsetError;
 use crate::boolean::BooleanError;
 use crate::ids::Id;
 use crate::topology::Face;
@@ -44,6 +45,9 @@ pub enum FaceOpError {
     NotPatternable,
     /// Anordnen: Das Werkzeug passt an seiner neuen Lage nicht auf den Körper.
     PasteGap,
+    /// Umbau mit Freiform: Eine Kante oder Fläche verschwände, kehrte sich um oder liefe in eine
+    /// andere.
+    Topology,
     Unsupported(String),
     Boolean(BooleanError),
     Cancelled,
@@ -54,6 +58,15 @@ impl From<BooleanError> for FaceOpError {
         match e {
             BooleanError::Cancelled => FaceOpError::Cancelled,
             e => FaceOpError::Boolean(e),
+        }
+    }
+}
+
+impl From<OffsetError> for FaceOpError {
+    fn from(e: OffsetError) -> Self {
+        match e {
+            OffsetError::Cancelled => FaceOpError::Cancelled,
+            e => FaceOpError::Unsupported(e.to_string()),
         }
     }
 }
@@ -79,6 +92,7 @@ impl fmt::Display for FaceOpError {
             FaceOpError::TaperNotParallel => tr!("kernel-face-op-taper-not-parallel"),
             FaceOpError::NotPatternable => tr!("kernel-face-op-not-patternable"),
             FaceOpError::PasteGap => tr!("kernel-face-op-paste-gap"),
+            FaceOpError::Topology => tr!("kernel-face-op-topology"),
             FaceOpError::Unsupported(msg) => msg.clone(),
             FaceOpError::Boolean(e) => e.to_string(),
             FaceOpError::Cancelled => BooleanError::Cancelled.to_string(),

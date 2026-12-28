@@ -104,6 +104,8 @@ mod face_edit_review;
 mod face_edit_sharp;
 #[path = "face_merge.rs"]
 mod face_merge;
+#[path = "face_offset_free.rs"]
+mod face_offset_free;
 #[path = "face_ops_arrange.rs"]
 mod face_ops_arrange;
 #[path = "face_ops_skin.rs"]

@@ -41,7 +41,7 @@ const PROBES: [f64; 5] = [0.5, 0.381_966, 0.618_034, 0.25, 0.75];
 
 /// Ergebnis der Prüfung eines Flächenpaars.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Crossing {
+pub(crate) enum Crossing {
     /// Die Flächen durchdringen sich nicht.
     Clear,
     /// Die Flächen durchdringen (oder, nicht benachbart, berühren) sich.
@@ -714,7 +714,7 @@ fn patches_apart(a: &Piece, b: &Piece, margin: f64) -> bool {
 
 /// Prüft ein Flächenpaar. `tol` ist die Modelltoleranz (für den Flächenschnitt), `ptol` die
 /// Toleranz des Umbaus (Haltepunkte, Lage; mit Freiformflächen die weitere Knotentoleranz).
-pub(super) fn crossing(a: &Piece, b: &Piece, tol: &Tolerance, ptol: &Tolerance) -> Crossing {
+pub(crate) fn crossing(a: &Piece, b: &Piece, tol: &Tolerance, ptol: &Tolerance) -> Crossing {
     if let (Some(x), Some(y)) = (face_box(a, ptol), face_box(b, ptol))
         && apart(&x, &y, ON_CURVE_FACTOR * ptol.linear)
     {

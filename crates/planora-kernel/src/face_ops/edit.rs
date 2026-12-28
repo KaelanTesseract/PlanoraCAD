@@ -7,6 +7,7 @@ use super::error::FaceOpError;
 use super::hull::{Hull, HullFace, Path, no_contact};
 use super::motion::{Approach, EditPath, Motion, Rigid, inner_point};
 use super::reblend::{Sharp, change_sharp, change_skins};
+use super::rebuild::rebuild;
 use super::shell::patch_around;
 use crate::boolean::{BooleanError, budget, face_probe_point};
 use crate::elliptic::unsupported;
@@ -62,10 +63,19 @@ pub fn edit_faces(
     if let Some(got) = change_skins(solid, &edit.faces, tol, &sharp) {
         return got;
     }
-    check_input(solid, &edit.faces)?;
+    if matches!(edit.change, FaceChange::Offset(_)) {
+        check_known(solid, &edit.faces)?;
+    } else {
+        check_input(solid, &edit.faces)?;
+    }
     let details = Details::find(solid, tol);
     let direct = edit_directly(solid, &details, edit, tol, cancel);
-    if !matches!(direct, Err(FaceOpError::Boolean(_))) {
+    let free = is_free(solid, edit.faces.iter().copied());
+    let torn = matches!(
+        direct,
+        Err(FaceOpError::SmoothNeighbour | FaceOpError::Topology)
+    );
+    if !(matches!(direct, Err(FaceOpError::Boolean(_))) || free && torn) {
         return direct;
     }
     let change = |sharp: &Solid, faces: &[Id<Face>]| {
@@ -88,10 +98,23 @@ fn edit_directly(
                 return Err(FaceOpError::Unsupported(tr!("kernel-face-op-distance")));
             }
             let moved = details.moved_with(&edit.faces);
-            // Der Versatz einer ovalen Fläche ist keine ovale mehr. Ihre Nachbarn dürfen wandern.
-            let mut surfaces = moved.iter().map(|f| &solid.faces[*f].surface);
-            if let Some(s) = surfaces.find(|s| s.is_elliptic()) {
-                return Err(FaceOpError::Unsupported(unsupported(s)));
+            // Der Versatz einer ovalen oder freien Fläche ist nur genähert: strenger Umbau. Die
+            // Nachbarn einer ovalen Fläche wandern wie bei runden.
+            if is_free(solid, moved.iter().copied()) {
+                // Eine unbekannte Freiformfläche, die glatt anschließt, kann eine Rundung sein, die
+                // sich anpassen müsste statt mitzuwandern.
+                let nurbs = |f: &Id<Face>| matches!(solid.faces[*f].surface, Surface::Nurbs(_));
+                if moved.iter().any(|f| nurbs(f) && !edit.faces.contains(f)) {
+                    return Err(FaceOpError::Unsupported(tr!(
+                        "kernel-face-op-edit-freeform"
+                    )));
+                }
+                let scope = budget::Scope::start(None, cancel);
+                let shift = |f| if moved.contains(&f) { *d } else { 0.0 };
+                let tag = |f: Id<Face>| solid.faces[f].tag.clone();
+                let body = rebuild(solid, &shift, &tag, tol)?;
+                drop(scope);
+                return Ok(split_lumps(&body, tol));
             }
             (moved, Motion::Offset(*d))
         }
@@ -252,6 +275,16 @@ pub(super) fn check_input(solid: &Solid, faces: &[Id<Face>]) -> Result<(), FaceO
             "kernel-face-op-edit-freeform"
         )));
     }
+    check_known(solid, faces)
+}
+
+/// Hat der Körper eine Freiformfläche, oder ist eine der Flächen oval?
+fn is_free(solid: &Solid, mut faces: impl Iterator<Item = Id<Face>>) -> bool {
+    let nurbs = |f: &Face| matches!(f.surface, Surface::Nurbs(_));
+    solid.faces.iter().any(|(_, f)| nurbs(f)) || faces.any(|f| solid.faces[f].surface.is_elliptic())
+}
+
+fn check_known(solid: &Solid, faces: &[Id<Face>]) -> Result<(), FaceOpError> {
     if faces.is_empty() || faces.iter().any(|f| solid.faces.get(*f).is_none()) {
         return Err(FaceOpError::Unsupported(tr!("kernel-face-op-unknown-face")));
     }

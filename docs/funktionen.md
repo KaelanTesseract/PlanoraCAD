@@ -655,7 +655,7 @@ Was nicht geht, meldet das Fenster und ändert nichts: Kugeln, Ringe, ovale Flä
 
 **Grenzen**
 
-- Körper mit Freiformflächen (etwa aus STEP-Dateien) lassen sich so noch nicht ändern. Ausnahme sind Rundungen und Fasen, die du hier im Programm gesetzt hast. Eine ovale Fläche selbst lässt sich nicht versetzen, ihre Nachbarn schon.
+- „Fläche versetzen“ geht auch an ovalen und freien Flächen; die neue Fläche ist dann eine freie. Der Körper behält dabei alle seine Flächen und Kanten: Würde eine davon verschwinden, kommt eine Meldung. „Fläche ersetzen“ und „Flächen verschieben“ gehen an Körpern mit freien Flächen (etwa aus STEP-Dateien) noch nicht. Ausnahme sind Rundungen und Fasen, die du hier im Programm gesetzt hast.
 - Passt eine Rundung nach dem Versetzen nicht mehr, meldet das Programm das und ändert nichts.
 - Bei Extrusionen „Symmetrisch“ oder „Zwei Seiten“, bei Fasen und an skalierten Körpern ändert „Automatisch“ nicht den vorhandenen Schritt, sondern versetzt die Fläche neu. Das gilt auch, wenn ein späteres Verschieben oder Ausrichten seinen Bezug auf der gezogenen Fläche hat.
 - Hast du einen runden Körper je Achse verschieden skaliert, sind seine Seiten oval, und auch der neue Versatz an der Endfläche geht nicht. Ändere dann die Extrusion direkt in der Zeitleiste.

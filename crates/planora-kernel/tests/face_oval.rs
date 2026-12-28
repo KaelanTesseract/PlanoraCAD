@@ -310,14 +310,6 @@ fn a_flat_face_becomes_oval() {
     );
 }
 
-/// Versetzen der ovalen Fläche selbst ergäbe eine Freiformfläche.
-#[test]
-fn an_oval_wall_is_not_offset() {
-    let s = oval(10.0, 10.0, 30.0);
-    let got = offset(&s, &oval_faces(&s), 2.0);
-    assert!(matches!(got, Err(FaceOpError::Unsupported(_))), "{got:?}");
-}
-
 /// Ovaler Zapfen auf einer liegenden Welle: Der Fuß ist eine Freiformkurve und wandert mit.
 #[test]
 fn an_oval_boss_on_a_shaft_moves() {

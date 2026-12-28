@@ -9,7 +9,7 @@
 //! strenge Schranke bräuchte dritte Ableitungen von `S` (wie im Kopf von `blend/march.rs`).
 
 use crate::blend::section::FREEFORM_CURVATURE_MARGIN;
-use crate::boolean::NURBS_FIT_TOL;
+use crate::boolean::{BooleanError, NURBS_FIT_TOL, budget};
 use crate::curvature::{nurbs_curvature_scaled, pole_scale};
 use crate::curvature_bound::nurbs_max_in_range;
 use crate::error::KernelError;
@@ -67,6 +67,8 @@ pub enum OffsetError {
     Inaccurate,
     /// Es bräuchte zu viele Stücke.
     TooExpensive,
+    /// Vom Benutzer abgebrochen.
+    Cancelled,
     /// Die Fläche reicht nicht so weit, wie sie gebraucht wird.
     Range(KernelError),
 }
@@ -87,6 +89,7 @@ impl std::fmt::Display for OffsetError {
             OffsetError::Inaccurate | OffsetError::TooExpensive => {
                 tr!("kernel-face-op-offset-inaccurate")
             }
+            OffsetError::Cancelled => BooleanError::Cancelled.to_string(),
             OffsetError::Range(e) => e.to_string(),
         })
     }
@@ -737,6 +740,7 @@ impl Exact<'_> {
         };
         let mut control = Vec::with_capacity(rows_u.len() * rows_v.len());
         for (u, a) in &rows_u {
+            budget::check().map_err(|_| OffsetError::Cancelled)?;
             for (v, b) in &rows_v {
                 let j = self.jet(*u, *v);
                 control.push(j.p + j.u * *a + j.v * *b + j.uv * (a * b));
@@ -788,6 +792,7 @@ impl Exact<'_> {
         let inner = |a: f64, b: f64, i: usize| a + (b - a) * (i as f64 + 0.5) / sites as f64;
         let mut worst: f64 = 0.0;
         for (i, w) in us.windows(2).enumerate() {
+            budget::check().map_err(|_| OffsetError::Cancelled)?;
             for (j, h) in vs.windows(2).enumerate() {
                 let mut most_here: f64 = 0.0;
                 for k in 0..sites {
