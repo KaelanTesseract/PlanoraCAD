@@ -6,6 +6,7 @@ use planora_math::{DMat4, DVec3, Frame};
 
 use super::bodies::placed_copy;
 use super::construct::mirror_construction;
+use super::faces::repeat_faces;
 use super::features::repeat;
 use super::step::{CopyNames, PlacedObjects};
 use crate::combine::{combine, piece_key};
@@ -85,12 +86,7 @@ impl MirrorStep {
 
     pub(crate) fn plane_dependencies(&self) -> Vec<FeatureId> {
         let mut out = Vec::new();
-        if let Some(set) = self.objects.features() {
-            out.extend(&set.steps);
-        }
-        if let Some(c) = self.objects.construction() {
-            c.dependencies(&mut out);
-        }
+        self.objects.sources(&mut out);
         self.plane.dependencies(&mut out);
         out
     }
@@ -112,8 +108,15 @@ impl MirrorStep {
         let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
         let plane = resolve_plane_base(doc, &self.plane, &solids, &kernel.tolerance)?;
         let matrix = mirror_matrix(&plane);
-        if let PlacedObjects::Features(set) = &self.objects {
-            return repeat(doc, kernel, id, set, &[(FIRST_COPY, matrix)], visible);
+        let places = [(FIRST_COPY, matrix)];
+        match &self.objects {
+            PlacedObjects::Features(set) => {
+                return repeat(doc, kernel, id, set, &places, visible);
+            }
+            PlacedObjects::Faces(picks) => {
+                return repeat_faces(doc, kernel, id, picks, &places, visible);
+            }
+            _ => {}
         }
         if let Some(source) = self.objects.construction() {
             return mirror_construction(source, &plane, matrix, doc, &kernel.tolerance);

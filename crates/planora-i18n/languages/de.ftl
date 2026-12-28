@@ -6214,6 +6214,7 @@ pattern-error-no-steps = Wähle mindestens einen Arbeitsschritt.
 pattern-error-double-step = Ein Arbeitsschritt ist doppelt gewählt.
 pattern-error-intersect = Eine Extrusion oder Drehung mit „Schnittmenge“ lässt sich nicht anordnen.
 pattern-error-step-kind = „{ $name }“ lässt sich nicht anordnen.
+pattern-error-no-faces = Von den gewählten Arbeitsschritten ist am Körper keine Fläche mehr da. Wähle „Angepasst“ oder „Identisch“.
 pattern-error-no-instance-hits = Keine der Kopien trifft den Körper. Ändere Abstand oder Richtung.
 pattern-error-edge-alone = „{ $name }“ geht nur zusammen mit dem Arbeitsschritt, dessen Kante sie bearbeitet.
 pattern-error-no-edge = Für „{ $name }“ fehlt an einer Kopie die Kante.

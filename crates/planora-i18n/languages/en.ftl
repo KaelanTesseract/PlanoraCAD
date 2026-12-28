@@ -6235,6 +6235,7 @@ pattern-error-no-steps = Select at least one feature.
 pattern-error-double-step = A feature is selected twice.
 pattern-error-intersect = An extrusion or revolution with “Intersect” cannot be patterned.
 pattern-error-step-kind = “{ $name }” cannot be patterned.
+pattern-error-no-faces = No face of the selected features is left on the body. Choose "Adjust" or "Identical".
 pattern-error-no-instance-hits = None of the copies touches the body. Change the distance or the direction.
 pattern-error-edge-alone = “{ $name }” only works together with the feature whose edge it changes.
 pattern-error-no-edge = “{ $name }” has no edge at one of the copies.

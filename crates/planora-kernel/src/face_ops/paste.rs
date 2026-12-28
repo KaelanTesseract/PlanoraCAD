@@ -806,6 +806,11 @@ impl PasteTool {
         }))
     }
 
+    /// Muss nach dem Einsetzen noch gerundet werden ([`PasteTool::round`])?
+    pub fn rounds_rims(&self) -> bool {
+        matches!(&self.shape, Shape::Tool { rounds, long: Some(_), .. } if !rounds.is_empty())
+    }
+
     /// Rundet den neuen Rand einer Kopie so, wie ihr Original an seinem gerundet ist.
     pub fn round(
         &self,

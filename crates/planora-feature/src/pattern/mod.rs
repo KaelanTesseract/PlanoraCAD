@@ -2,6 +2,7 @@
 
 mod bodies;
 pub mod construct;
+pub mod faces;
 pub mod features;
 pub(crate) mod home;
 mod kin;

@@ -158,6 +158,8 @@ mod parts_sheets_languages;
 mod pattern_bodies;
 #[path = "pattern_construct.rs"]
 mod pattern_construct;
+#[path = "pattern_faces.rs"]
+mod pattern_faces;
 #[path = "pattern_features.rs"]
 mod pattern_features;
 #[path = "pattern_layout.rs"]
