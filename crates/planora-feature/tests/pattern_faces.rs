@@ -326,3 +326,65 @@ fn a_suppressed_source_rests_the_faces() {
     let to = DropTarget::Before(b);
     assert!(d.move_steps(&[id], to, DropGroup::Outside).is_err());
 }
+
+/// Ein eingelesener STEP-Körper hat keine Arbeitsschritte, seine Flächen gehen trotzdem.
+#[test]
+fn faces_of_a_step_body() {
+    let mut source = Document::new();
+    plate(&mut source);
+    boss(&mut source);
+    pin(&mut source, (10.0, 20.0), 2.0, 0.0, 10.0, BodyOp::Cut);
+    let solid = source.body(first(&source)).unwrap();
+    let n = planora_step::normalize(solid, "Q").unwrap();
+    let shape = std::sync::Arc::new(StepShape::with_solid(n.text, 1e-6, n.solid));
+    let mut d = Document::new();
+    let name = "Q".into();
+    d.add_step_bodies(vec![NewStepBody { name, shape }])
+        .unwrap();
+    let on = |p: DVec3| near(20.0, 20.0, 4.0)(p) && p.z > 10.01 || near(10.0, 20.0, 2.0)(p);
+    let p = pick(&d, first(&d), on);
+    let id = add(&mut d, faces(vec![p], 2.0, 50.0));
+    ok(&d, id);
+    expect(&d, &[(40000.0 + 2.0 * 251.327 - 2.0 * 125.664, 12)]);
+}
+
+/// Die Flächen einer Bohrung mit Spitze, auch wenn der Schritt selbst noch nicht geht.
+#[test]
+fn faces_of_a_drilled_hole() {
+    let mut d = Document::new();
+    plate(&mut d);
+    let top = face_at(&d, first(&d), |p| p.z > 9.99);
+    let mut frame = planora_math::Frame::WORLD;
+    frame.origin.z = 10.0;
+    let mut sketch = planora_sketch::Sketch::new(frame, "Skizze", Tolerance::default());
+    let at = sketch.add_point(20.0, 20.0).unwrap();
+    let kind = FeatureKind::Sketch(SketchFeature {
+        sketch,
+        plane: SketchPlane::OnFace(top),
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    });
+    let s = d.add_feature("Skizze", kind).unwrap();
+    let hole = HoleFeature {
+        placement: HolePlacement::FromSketch(vec![(s, at)]),
+        shape: HoleShape::Simple,
+        tap: HoleTap::None,
+        diameter: 6.0,
+        tip_angle: Some(118.0),
+        extent: HoleExtent::Distance(5.0),
+        flip: false,
+        participants: Participants::Auto,
+    };
+    let h = add(&mut d, FeatureKind::Hole(Box::new(hole)));
+    ok(&d, h);
+    let one = 40000.0 - bodies(&d)[0].0;
+    assert!(one > 100.0);
+    let p = pick(&d, first(&d), |p| {
+        near(20.0, 20.0, 3.0)(p) && p.z < 9.99 && p.z > 0.01
+    });
+    assert_eq!(p.faces.len(), 2);
+    let id = add(&mut d, faces(vec![p], 3.0, 30.0));
+    ok(&d, id);
+    expect(&d, &[(40000.0 - 3.0 * one, 12)]);
+}

@@ -993,9 +993,17 @@ fn body_rows(state: &AppState, dark: bool) -> Vec<BodyRow> {
             let used = doc.consumed_by(end.feature);
             used.iter().any(|r| ends.end(*r).feature != end.feature)
         };
+        // Ebenso eine Anordnung oder Spiegelung ohne Ergebnis: Ihre Originale stehen schon da. Nur
+        // wenn ein Körper in ihr weiterläuft, steht sie für ihn.
+        let copies = || {
+            let step = doc.feature(end.feature);
+            step.is_some_and(|f| matches!(f.kind, FeatureKind::Pattern(_) | FeatureKind::Mirror(_)))
+                && (elsewhere() || doc.consumed_by(end.feature).is_empty())
+        };
         if !shown.contains(&end.feature)
             && !hidden_tips.contains(&end.feature)
             && !(idle && elsewhere())
+            && !copies()
         {
             hidden_tips.insert(end.feature);
             lines.push((*end, None));

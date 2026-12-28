@@ -283,3 +283,97 @@ fn mirroring_a_step_has_no_operation() {
     let preview = rig.st().extrude_preview.as_ref().unwrap();
     assert!(preview.error().is_some(), "keine Kopie trifft");
 }
+
+fn wall_of(rig: &mut Rig, step: FeatureId) -> planora_kernel::Id<planora_kernel::Face> {
+    let faces = &rig.st().bodies[0].solid.faces;
+    let own = |f: &planora_kernel::Face| f.tag.as_ref().is_some_and(|t| t.origin == step.0);
+    faces.iter().find(|(_, f)| own(f)).expect("Lochwand").0
+}
+
+/// Fenster „Anordnung“ mit der Lochwand als Fläche, zwei Exemplare im Abstand 10 längs x.
+fn open_faces() -> Rig {
+    let (mut rig, _, hole) = hole_rig();
+    run_action(&mut rig, Action::PatternRect);
+    pattern(&mut rig).set_object_type(ObjectType::Faces);
+    rig.settle();
+    let wall = wall_of(&mut rig, hole);
+    for want in [1, 0, 1] {
+        rig.pick(0, wall);
+        let n: usize = pattern(&mut rig)
+            .faces()
+            .iter()
+            .map(|p| p.faces.len())
+            .sum();
+        assert_eq!(n, want, "ein zweiter Klick nimmt sie heraus");
+    }
+    rig.settle();
+    assert_eq!(marked(&mut rig), 1);
+    pattern(&mut rig).activate(PatternSlot::Axes);
+    take_x_edge(&mut rig);
+    pattern(&mut rig).set_text(FieldKey::Anzahl1, "2");
+    pattern(&mut rig).set_text(FieldKey::Abstand1, "10");
+    rig.settle();
+    rig
+}
+
+#[test]
+fn a_face_is_repeated_and_can_be_edited() {
+    let mut rig = open_faces();
+    let seen = rig.settle();
+    assert!(has(&seen, "1 Fläche") && !has(&seen, "Berechnen"));
+    assert!(rig.st().pattern_grip.is_some(), "Griffe am Loch");
+    wait_ready(&mut rig);
+    rig.press(Key::Enter);
+    let f = rig.st().document.features().last().unwrap().clone();
+    assert_eq!(f.status, FeatureStatus::Ok);
+    assert_eq!(faces(&mut rig), [8], "derselbe Körper mit zwei Löchern");
+    let rows = parameter_rows(rig.st(), &f.kind);
+    assert!(
+        rows.contains(&("Objekte".into(), "1 Fläche".into())),
+        "{rows:?}"
+    );
+    planora_app::browser::edit(rig.st(), f.id);
+    rig.settle();
+    assert_eq!(faces(&mut rig), [7], "der Stand vor dem Schritt");
+    let form = pattern(&mut rig);
+    assert_eq!(
+        (form.object_type(), form.error()),
+        (ObjectType::Faces, None)
+    );
+    form.set_text(FieldKey::Anzahl1, "1");
+    pattern(&mut rig).set_text(FieldKey::Abstand1, "8");
+    pattern(&mut rig).set_text(FieldKey::Anzahl1, "2");
+    wait_ready(&mut rig);
+    rig.press(Key::Enter);
+    assert!(rig.tab().feature_dialog.is_none());
+    assert_eq!(faces(&mut rig), [8]);
+}
+
+#[test]
+fn all_three_compute_options_are_offered_for_steps() {
+    let (mut rig, _) = open();
+    rig.choose(TITLE, "Angepasst", "Optimiert");
+    assert_eq!(pattern(&mut rig).compute(), Compute::Optimized);
+    wait_ready(&mut rig);
+    rig.press(Key::Enter);
+    let f = rig.st().document.features().last().unwrap().clone();
+    assert_eq!(f.status, FeatureStatus::Ok);
+    assert_eq!(faces(&mut rig), [8]);
+    let rows = parameter_rows(rig.st(), &f.kind);
+    assert!(rows.contains(&("Berechnen".into(), "Optimiert".into())));
+}
+
+#[test]
+fn faces_in_the_mirror_window() {
+    let (mut rig, _, hole) = hole_rig();
+    run_action(&mut rig, Action::MirrorBodies);
+    rig.settle();
+    rig.choose("Spiegeln", "Körper", "Flächen");
+    let wall = wall_of(&mut rig, hole);
+    rig.pick(0, wall);
+    let seen = rig.settle();
+    assert!(!has(&seen, "Berechnen") && !has(&seen, "Operation"));
+    assert_eq!(mirror(&mut rig).faces().len(), 1);
+    rig.choose("Spiegeln", "Flächen", "Arbeitsschritte");
+    assert!(mirror(&mut rig).faces().is_empty());
+}
