@@ -3264,6 +3264,7 @@ kernel-blend-invalid-input = The body is invalid: { $msg }
 kernel-blend-seam-edge = The edge is the seam of a curved face and cannot be rounded
 kernel-blend-nearly-tangent = The faces at the edge merge almost tangentially (edge angle { $angle }°); no blend or chamfer is possible there
 kernel-blend-too-large = The size is too large for the face "{ $face }"; please choose a smaller size
+kernel-blend-radius-above-oval = The face "{ $face }" is curved more tightly than the radius; it must stay below { $mm } { $unit }
 kernel-blend-curvature-too-small = The face "{ $face }" is curved more tightly than the radius; please choose a smaller radius
 kernel-blend-spine-lost = The ball finds no position along the edge (the path breaks off)
 kernel-blend-corner = This corner cannot be rounded: { $msg }

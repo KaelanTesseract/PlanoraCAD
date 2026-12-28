@@ -3247,6 +3247,7 @@ kernel-blend-invalid-input = Der Körper ist ungültig: { $msg }
 kernel-blend-seam-edge = Die Kante ist die Naht einer gekrümmten Fläche und lässt sich nicht runden
 kernel-blend-nearly-tangent = Die Flächen an der Kante gehen fast tangential ineinander über (Kantenwinkel { $angle }°); dort ist keine Rundung oder Fase möglich
 kernel-blend-too-large = Das Maß ist zu groß für die Fläche „{ $face }“; bitte ein kleineres Maß wählen
+kernel-blend-radius-above-oval = Die Fläche „{ $face }“ ist enger gekrümmt als der Radius; er muss unter { $mm } { $unit } bleiben
 kernel-blend-curvature-too-small = Die Fläche „{ $face }“ ist enger gekrümmt als der Radius; bitte einen kleineren Radius wählen
 kernel-blend-spine-lost = Die Kugel findet entlang der Kante keine Lage (die Bahn bricht ab)
 kernel-blend-corner = Diese Ecke lässt sich nicht runden: { $msg }

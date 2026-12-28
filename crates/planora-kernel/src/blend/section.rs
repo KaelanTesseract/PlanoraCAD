@@ -243,8 +243,8 @@ pub fn chamfer_section(
 
 /// Liegt die Kugel auf der gewölbten Innenseite einer gekrümmten Fläche und ist ihr Radius
 /// mindestens so groß wie der Krümmungsradius dort, findet sie keine Lage:
-/// `CurvatureTooSmall` (Spec §3.4). Ebenen und Freiformflächen werden hier nicht geprüft
-/// (Freiformflächen: [`check_freeform_curvature`] in der Bahn, Task 15).
+/// `CurvatureTooSmall` (Spec §3.4). Ebenen, ovale und Freiformflächen werden hier nicht
+/// geprüft (ovale und Freiformflächen: [`check_freeform_curvature`] in der Bahn, Task 15).
 pub fn check_curvature(
     side: Side,
     p: DVec3,
@@ -264,12 +264,10 @@ pub fn check_curvature(
             let l = frame.to_local(p);
             Some((l.x * l.x + l.y * l.y).sqrt() * (1.0 + slope * slope).sqrt())
         }
-        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
-            return Err(BlendError::Unsupported(crate::elliptic::unsupported(
-                side.surface,
-            )));
-        }
-        Surface::Plane { .. } | Surface::Nurbs(_) => None,
+        Surface::Plane { .. }
+        | Surface::EllipticCylinder { .. }
+        | Surface::EllipticCone { .. }
+        | Surface::Nurbs(_) => None,
     };
     match rc {
         Some(rc) if radius >= rc * (1.0 - CURVATURE_MARGIN) => {
@@ -292,7 +290,20 @@ pub fn freeform_pole() -> String {
     tr!("kernel-blend-freeform-pole")
 }
 
-/// Krümmungsprüfung für Freiformflächen (Spec §3.4): Am Fußpunkt `p` (Punkt auf der Fläche)
+/// Größte Krümmung einer ovalen Fläche am Punkt `p` zur Seite `toward` hin (positiv: Sie wölbt
+/// sich um eine Kugel dort), aus der geschlossenen Formel.
+pub fn oval_curvature(side: Side, p: DVec3, toward: DVec3) -> f64 {
+    let (u, v) = side.surface.project(p);
+    let c = side.surface.curvature(u, v);
+    // Bezogen auf die natürliche Normale ist nach außen gewölbt positiv.
+    if side.surface.normal(u, v).dot(toward) >= 0.0 {
+        -c.k2
+    } else {
+        c.k1
+    }
+}
+
+/// Krümmungsprüfung für ovale und Freiformflächen (Spec §3.4): Am Fußpunkt `p` (Punkt auf der Fläche)
 /// werden aus erster und zweiter Fundamentalform die Hauptkrümmungen zur Kugel hin (`toward`,
 /// Richtung von der Fläche zum Kugelmittelpunkt) bestimmt. Ist die größte positiv (die Fläche
 /// wölbt sich um die Kugel) und der Radius nicht deutlich kleiner als ihr Kehrwert, findet die
@@ -306,6 +317,17 @@ pub fn check_freeform_curvature(
     radius: f64,
     face: &str,
 ) -> Result<(), BlendError> {
+    if side.surface.is_elliptic() {
+        let k_max = oval_curvature(side, p, toward);
+        if !k_max.is_finite() {
+            return Err(BlendError::Unsupported(freeform_pole()));
+        }
+        return if k_max > 0.0 && radius * k_max >= 1.0 - FREEFORM_CURVATURE_MARGIN {
+            Err(BlendError::CurvatureTooSmall { face: face.into() })
+        } else {
+            Ok(())
+        };
+    }
     let Surface::Nurbs(d) = side.surface else {
         return Ok(());
     };

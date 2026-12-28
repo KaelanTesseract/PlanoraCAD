@@ -39,8 +39,8 @@ use super::analytic::{
 use super::chain::{ChainedEdge, Rail};
 use super::error::BlendError;
 use super::section::{
-    ChamferSpec, Section, Side, chamfer_section, check_curvature, check_freeform_curvature,
-    fillet_section,
+    ChamferSpec, FREEFORM_CURVATURE_MARGIN, Section, Side, chamfer_section, check_curvature,
+    check_freeform_curvature, fillet_section, oval_curvature,
 };
 use super::topo::{EdgeSides, face_name, inward_directions};
 use crate::boolean::NURBS_FIT_TOL;
@@ -513,7 +513,54 @@ fn true_corner(a: Side, b: Side, o: DVec3, t: DVec3) -> DVec3 {
 }
 
 fn is_freeform(s: &Surface) -> bool {
-    matches!(s, Surface::Nurbs(_))
+    matches!(s, Surface::Nurbs(_)) || s.is_elliptic()
+}
+
+/// Stützstellen der Suche nach der engsten Stelle einer ovalen Fläche längs der Kante.
+const OVAL_PROBES: usize = 256;
+/// Schritte der Verfeinerung an der engsten Stützstelle (Drittelung).
+const OVAL_REFINE: usize = 40;
+
+/// Prüft den Radius vorab gegen die engste Krümmung einer ovalen Fläche längs der Kante und nennt
+/// die Grenze. Ohne diese Prüfung bräche die Bahn erst irgendwo unterwegs ab.
+fn check_oval(
+    side: Side,
+    track: &Track,
+    convex: bool,
+    radius: f64,
+    face: &str,
+) -> Result<(), BlendError> {
+    if !side.surface.is_elliptic() {
+        return Ok(());
+    }
+    let k = |x: f64| {
+        let (part, t) = track.at(x);
+        let p = part.e.curve.point(t);
+        let ball = side.normal_at(p) * if convex { -1.0 } else { 1.0 };
+        oval_curvature(side, p, ball)
+    };
+    let step = track.length / OVAL_PROBES as f64;
+    let best = (0..=OVAL_PROBES)
+        .map(|i| i as f64 * step)
+        .max_by(|x, y| k(*x).total_cmp(&k(*y)))
+        .unwrap_or(0.0);
+    let (mut lo, mut hi) = ((best - step).max(0.0), (best + step).min(track.length));
+    for _ in 0..OVAL_REFINE {
+        let third = (hi - lo) / 3.0;
+        if k(lo + third) < k(hi - third) {
+            lo += third;
+        } else {
+            hi -= third;
+        }
+    }
+    let tight = k(0.5 * (lo + hi)).max(k(best));
+    if tight > 0.0 && radius * tight >= 1.0 - FREEFORM_CURVATURE_MARGIN {
+        return Err(BlendError::RadiusAboveOval {
+            face: face.into(),
+            limit: 1.0 / tight,
+        });
+    }
+    Ok(())
 }
 
 /// Fußpunkt einer Freiformfläche echt? Der Berührpunkt muss auf der Fläche liegen und der
@@ -731,6 +778,10 @@ pub(super) fn march_rail(
     let length = track.length;
     if !(length > tol.linear && length.is_finite()) {
         return Err(BlendError::SpineLost);
+    }
+    if let SectionLaw::Fillet(radius) = law {
+        check_oval(a, &track, convex, radius, &name_a)?;
+        check_oval(b, &track, convex, radius, &name_b)?;
     }
     let closed = rail.closed;
     // Bogenlänge auf der Kante → Abstand längs der Kette. Die Kettenlängen (`ChainedEdge`) sind
