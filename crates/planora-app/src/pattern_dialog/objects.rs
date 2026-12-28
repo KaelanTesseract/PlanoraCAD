@@ -1,9 +1,10 @@
 //! Felder „Objekttyp“ und „Objekte“ der Fenster „Anordnung“ und „Spiegeln“ (TP 12): Körper aus der
-//! Ansicht und dem Browser, ein zweiter Klick nimmt einen heraus; oder eine Ebene, eine Achse oder
-//! ein Punkt.
+//! Ansicht und dem Browser oder Arbeitsschritte aus der Zeitleiste, dem Browser und der Ansicht, ein
+//! zweiter Klick nimmt sie heraus; oder eine Ebene, eine Achse oder ein Punkt.
 
 use crate::body_picks::{self, BrowserBody, bodies_text};
 use crate::face_edit_step::slot_row;
+use crate::history_bar::effective_selection;
 use crate::msg::Msg;
 use crate::operation_ui::combo;
 use crate::plane_dialog::{
@@ -12,12 +13,15 @@ use crate::plane_dialog::{
 use crate::state::{AppState, IncludePick, PickFilter};
 use crate::tool_picks::base_mark;
 use planora_feature::pattern::construct::{ConstructionGeom, ConstructionRef};
+use planora_feature::pattern::features::{Compute, FeatureSet, steps_box, unsupported_reason};
 use planora_feature::pattern::step::{PlacedObjects, middle_of};
 use planora_feature::planes::{AxisRef, PointRef};
-use planora_feature::{BodyRef, UcsPart};
+use planora_feature::{BodyRef, FeatureId, UcsPart};
 use planora_i18n::tr;
+use planora_kernel::{Face, FaceTag, Id};
 use planora_math::DVec3;
 use planora_render::Pick;
+use std::cell::RefCell;
 use std::mem::{Discriminant, discriminant};
 
 /// Art der Objekte. Ein Schritt nimmt nur eine.
@@ -27,13 +31,27 @@ pub enum ObjectType {
     Bodies,
     /// Ebene, Achse oder Punkt, je Schritt genau ein Objekt wie in Fusion.
     Construction,
+    /// Arbeitsschritte.
+    Features,
 }
+
+/// Hülle der Schritte, zu denen sie gerechnet wurde.
+type StepsHull = (Vec<FeatureId>, Option<(DVec3, DVec3)>);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ObjectPicks {
     kind: ObjectType,
     list: Vec<BodyRef>,
     construction: Option<ConstructionRef>,
+    steps: Vec<FeatureId>,
+    /// Wie der Schritt die Kopien rechnet (nur bei Arbeitsschritten).
+    pub(crate) compute: Compute,
+    /// Der bearbeitete Schritt: Nur frühere lassen sich wählen.
+    pub(crate) before: Option<FeatureId>,
+    /// Was beim Öffnen gewählt war (beim Bearbeiten der Schritt selbst), ist keine Wahl.
+    started: bool,
+    /// Die Griffe fragen in jedem Bild.
+    hull: RefCell<Option<StepsHull>>,
     /// Beim Bearbeiten ausdrücklich neu gewählt (heilt einen verlorenen Bezug).
     pub(crate) repicked: Vec<BodyRef>,
     browser: BrowserBody,
@@ -41,8 +59,8 @@ pub(crate) struct ObjectPicks {
 
 impl ObjectPicks {
     /// Nimmt die Auswahl der Ansicht als Vorauswahl; die Ansicht hat danach keine mehr. Ohne
-    /// Körper zählt eine gewählte Ebene, Achse oder ein Punkt. Gibt es im Dokument keinen Körper,
-    /// steht „Konstruktion“ bereit.
+    /// Körper zählt eine gewählte Ebene, Achse oder ein Punkt, dann die in der Zeitleiste gewählten
+    /// Schritte. Gibt es im Dokument keinen Körper, steht „Konstruktion“ bereit.
     pub(crate) fn from_selection(state: &mut AppState) -> ObjectPicks {
         let items = state.selection.items().iter();
         let construction = items
@@ -50,9 +68,16 @@ impl ObjectPicks {
             .next();
         let list = body_picks::from_selection(state);
         let construction = construction.filter(|_| list.is_empty());
+        let mut steps = chosen_steps(state);
+        steps.retain(|s| check_step(state, *s, None).is_ok());
+        if !list.is_empty() || construction.is_some() {
+            steps.clear();
+        }
+        clear_steps(state);
         ObjectPicks {
             kind: match construction {
                 Some(_) => ObjectType::Construction,
+                None if !steps.is_empty() => ObjectType::Features,
                 None if list.is_empty() && state.shell_blocked().is_some() => {
                     ObjectType::Construction
                 }
@@ -60,21 +85,26 @@ impl ObjectPicks {
             },
             list,
             construction,
+            steps,
             ..ObjectPicks::default()
         }
     }
 
     pub(crate) fn of(objects: &PlacedObjects) -> ObjectPicks {
-        let (kind, construction) = match objects.construction() {
-            Some(c) => (ObjectType::Construction, Some(c.clone())),
-            None => (ObjectType::Bodies, None),
-        };
-        ObjectPicks {
-            kind,
-            list: objects.bodies().to_vec(),
-            construction,
-            ..ObjectPicks::default()
+        let mut picks = ObjectPicks::default();
+        match objects {
+            PlacedObjects::Bodies(b) => picks.list = b.clone(),
+            PlacedObjects::Construction(c) => {
+                picks.kind = ObjectType::Construction;
+                picks.construction = Some(c.clone());
+            }
+            PlacedObjects::Features(set) => {
+                picks.kind = ObjectType::Features;
+                picks.steps = set.steps.clone();
+                picks.compute = set.compute;
+            }
         }
+        picks
     }
 
     pub(crate) fn list(&self) -> &[BodyRef] {
@@ -85,10 +115,14 @@ impl ObjectPicks {
         self.construction.as_ref()
     }
 
-    /// Art des Vorbilds: Ebene, Achse oder Punkt; `None` sind Körper. Wechselt sie, passen die
+    pub(crate) fn steps(&self) -> &[FeatureId] {
+        &self.steps
+    }
+
+    /// Art des Vorbilds, bei Konstruktion auch Ebene, Achse oder Punkt. Wechselt sie, passen die
     /// Namen der Kopien nicht mehr.
-    pub(crate) fn sort(&self) -> Option<Discriminant<ConstructionRef>> {
-        self.construction.as_ref().map(discriminant)
+    pub(crate) fn sort(&self) -> ObjectSort {
+        (self.kind, self.construction.as_ref().map(discriminant))
     }
 
     pub(crate) fn kind(&self) -> ObjectType {
@@ -99,28 +133,51 @@ impl ObjectPicks {
     pub(crate) fn set_kind(&mut self, kind: ObjectType) {
         if self.kind != kind {
             self.kind = kind;
+            // Was schon vorher gewählt war, ist auch jetzt keine Wahl.
+            self.started = false;
             self.clear();
         }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.list.is_empty() && self.construction.is_none()
+        self.list.is_empty() && self.construction.is_none() && self.steps.is_empty()
     }
 
     pub(crate) fn clear(&mut self) {
         self.list.clear();
+        self.steps.clear();
         self.construction = None;
     }
 
     /// Die Objekte des Schritts; ohne Auswahl die Meldung, was fehlt.
     pub(crate) fn placed(&self) -> Result<PlacedObjects, Msg> {
-        match &self.construction {
-            Some(c) => Ok(PlacedObjects::Construction(c.clone())),
-            None if self.kind == ObjectType::Construction => {
-                Err(crate::msg!("pattern-pick-construction"))
+        match self.kind {
+            ObjectType::Construction => {
+                let source = self.construction.clone();
+                let source = source.ok_or_else(|| crate::msg!("pattern-pick-construction"))?;
+                Ok(PlacedObjects::Construction(source))
             }
-            None if self.list.is_empty() => Err(crate::msg!("pattern-pick-objects")),
-            None => Ok(self.list.clone().into()),
+            ObjectType::Bodies if self.list.is_empty() => Err(crate::msg!("pattern-pick-objects")),
+            ObjectType::Bodies => Ok(self.list.clone().into()),
+            ObjectType::Features if self.steps.is_empty() => {
+                Err(crate::msg!("pattern-pick-features"))
+            }
+            ObjectType::Features => Ok(PlacedObjects::Features(FeatureSet {
+                steps: self.steps.clone(),
+                compute: self.compute,
+            })),
+        }
+    }
+
+    fn steps_hull(&self, state: &AppState) -> Option<(DVec3, DVec3)> {
+        let mut hull = self.hull.borrow_mut();
+        match &*hull {
+            Some((of, found)) if *of == self.steps => *found,
+            _ => {
+                let found = steps_box(&state.document, &self.steps);
+                *hull = Some((self.steps.clone(), found));
+                found
+            }
         }
     }
 
@@ -129,6 +186,9 @@ impl ObjectPicks {
         let tol = &state.kernel.tolerance;
         if let Some(c) = &self.construction {
             return Some(c.resolve(&state.document, tol).ok()?.middle());
+        }
+        if self.kind == ObjectType::Features {
+            return self.steps_hull(state).map(|(lo, hi)| (lo + hi) * 0.5);
         }
         let index = |b: &BodyRef| state.body_index(*b);
         let bodies = self.list.iter().filter_map(index);
@@ -143,8 +203,12 @@ impl ObjectPicks {
             let geom: ConstructionGeom = c.resolve(&state.document, tol).ok()?;
             return Some((geom.middle(), 0.0));
         }
-        let body = state.body_index(*self.list.first()?)?;
-        let (lo, hi) = state.bodies.get(body)?.bounds;
+        let (lo, hi) = if self.kind == ObjectType::Features {
+            self.steps_hull(state)?
+        } else {
+            let body = state.body_index(*self.list.first()?)?;
+            state.bodies.get(body)?.bounds
+        };
         Some(((lo + hi) * 0.5, (hi - lo).length()))
     }
 
@@ -160,6 +224,17 @@ impl ObjectPicks {
         Ok(())
     }
 
+    /// Wählt den Schritt `step` oder nimmt ihn heraus.
+    pub(crate) fn toggle_step(&mut self, state: &AppState, step: FeatureId) -> Result<(), Msg> {
+        if let Some(n) = self.steps.iter().position(|s| *s == step) {
+            self.steps.remove(n);
+            return Ok(());
+        }
+        check_step(state, step, self.before)?;
+        self.steps.push(step);
+        Ok(())
+    }
+
     fn take_construction(&mut self, new: ConstructionRef) {
         self.construction = (self.construction.as_ref() != Some(&new)).then_some(new);
     }
@@ -171,6 +246,16 @@ impl ObjectPicks {
             self.take_construction(new);
             return Ok(());
         }
+        if self.kind == ObjectType::Features {
+            return match click {
+                PlaneClick::View(Pick::Face(at)) => {
+                    let step = maker_of(state, at.body, at.face);
+                    let step = step.ok_or_else(|| crate::msg!("pattern-pick-features"))?;
+                    self.toggle_step(state, step)
+                }
+                _ => Ok(()),
+            };
+        }
         match click {
             PlaneClick::View(p) => {
                 body_picks::body_of(p).map_or(Ok(()), |body| self.toggle(state, body))
@@ -179,8 +264,18 @@ impl ObjectPicks {
         }
     }
 
-    /// Der im Browser gewählte Körper seit dem letzten Bild.
+    /// Der im Browser oder in der Zeitleiste gewählte Körper oder Schritt seit dem letzten Bild.
     pub(crate) fn take_browser_click(&mut self, state: &mut AppState) -> Option<Result<(), Msg>> {
+        let first = !std::mem::replace(&mut self.started, true);
+        if self.kind == ObjectType::Features {
+            let chosen = chosen_steps(state);
+            clear_steps(state);
+            let done = chosen.into_iter().filter(|_| !first);
+            let done = done.map(|s| self.toggle_step(state, s));
+            if let Some(done) = done.reduce(|a, b| a.and(b)) {
+                return Some(done);
+            }
+        }
         let index = self.browser.take(state)?;
         (self.kind == ObjectType::Bodies).then(|| self.toggle(state, index))
     }
@@ -188,7 +283,7 @@ impl ObjectPicks {
     /// Was die Ansicht für das Feld trifft.
     pub(crate) fn filter(&self) -> PickFilter {
         match self.kind {
-            ObjectType::Bodies => PickFilter::FACES,
+            ObjectType::Bodies | ObjectType::Features => PickFilter::FACES,
             ObjectType::Construction => PickFilter {
                 faces: false,
                 planes: true,
@@ -202,6 +297,7 @@ impl ObjectPicks {
     pub(crate) fn text(&self, state: &AppState) -> String {
         match &self.construction {
             Some(c) => construction_text(state, c),
+            None if self.kind == ObjectType::Features => steps_text(state, &self.steps),
             None => bodies_text(state, &self.list),
         }
     }
@@ -211,6 +307,7 @@ impl ObjectPicks {
         let mut marks: Vec<_> = bodies
             .flat_map(|b| body_picks::marks_of(state, *b))
             .collect();
+        marks.extend(step_marks(state, &self.steps));
         marks.extend(self.construction.as_ref().and_then(|c| match c {
             ConstructionRef::Plane(b) => base_mark(state, b),
             ConstructionRef::Axis(AxisRef::Standard(a)) => Some(IncludePick::Axis(*a)),
@@ -239,6 +336,7 @@ impl ObjectPicks {
         let mut kind = self.kind;
         let kinds = [
             (ObjectType::Bodies, tr!("pattern-objects-bodies")),
+            (ObjectType::Features, tr!("pattern-objects-features")),
             (
                 ObjectType::Construction,
                 tr!("pattern-objects-construction"),
@@ -249,10 +347,10 @@ impl ObjectPicks {
         self.set_kind(kind);
 
         let construction = self.kind == ObjectType::Construction;
-        let tip = if construction {
-            tr!("pattern-tip-construction")
-        } else {
-            tr!("pattern-tip-objects")
+        let tip = match self.kind {
+            ObjectType::Construction => tr!("pattern-tip-construction"),
+            ObjectType::Bodies => tr!("pattern-tip-objects"),
+            ObjectType::Features => tr!("pattern-tip-features"),
         };
         let label = (tr!("pattern-field-objects"), tip);
         let clicks = slot_row(ui, label, on, self.text(state), !self.is_empty());
@@ -282,6 +380,100 @@ impl ObjectPicks {
         }
         (clicks.chosen || switched).then_some(RowClick::Field)
     }
+
+    /// Die Zeile „Berechnen“, nur bei Arbeitsschritten.
+    pub(crate) fn compute_row(&mut self, ui: &mut egui::Ui) {
+        if self.kind != ObjectType::Features {
+            return;
+        }
+        ui.label(tr!("pattern-field-compute"))
+            .on_hover_text(tr!("pattern-tip-compute"));
+        let modes = [Compute::Identical, Compute::Adjusted].map(|c| (c, compute_name(c)));
+        combo(ui, "pattern-compute", &mut self.compute, &modes);
+        ui.end_row();
+    }
+}
+
+/// Art des Vorbilds, zu dem die Namen der Kopien gehören ([`ObjectPicks::sort`]).
+pub(crate) type ObjectSort = (ObjectType, Option<Discriminant<ConstructionRef>>);
+
+pub(crate) fn compute_name(c: Compute) -> String {
+    match c {
+        Compute::Identical => tr!("pattern-compute-identical"),
+        Compute::Adjusted => tr!("pattern-compute-adjusted"),
+    }
+}
+
+/// Die in der Zeitleiste oder im Browser gewählten Schritte.
+fn chosen_steps(state: &AppState) -> Vec<FeatureId> {
+    let many = effective_selection(state);
+    if many.is_empty() {
+        state.selected_feature.into_iter().collect()
+    } else {
+        many
+    }
+}
+
+/// Gibt die Wahl wieder frei: Ein zweiter Klick auf denselben Schritt zählt auch.
+fn clear_steps(state: &mut AppState) {
+    if state.selected_feature.is_some() {
+        state.selected_feature = None;
+        state.timeline_selection.clear();
+        state.timeline_anchor = None;
+    }
+}
+
+/// Lässt sich `step` anordnen, und liegt er vor dem bearbeiteten Schritt `before`?
+fn check_step(state: &AppState, step: FeatureId, before: Option<FeatureId>) -> Result<(), Msg> {
+    let doc = &state.document;
+    let feature = doc
+        .feature(step)
+        .ok_or_else(|| crate::msg!("pattern-pick-features"))?;
+    if let Some(reason) = unsupported_reason(&feature.kind) {
+        return Err(Msg::Raw(reason));
+    }
+    if before.is_some_and(|b| doc.index_of(step) >= doc.index_of(b)) {
+        return Err(crate::msg!("pattern-pick-earlier"));
+    }
+    Ok(())
+}
+
+/// Der Schritt, der die Fläche erzeugt hat.
+fn maker_of(state: &AppState, body: usize, face: Id<Face>) -> Option<FeatureId> {
+    let solid = &state.bodies.get(body)?.solid;
+    let tag = solid.faces.get(face)?.tag.as_ref()?;
+    Some(FeatureId(tag.origin))
+}
+
+/// Alle sichtbaren Flächen, die von den Schritten stammen.
+fn step_marks(state: &AppState, steps: &[FeatureId]) -> Vec<IncludePick> {
+    if steps.is_empty() {
+        return Vec::new();
+    }
+    let bodies = state.bodies.iter().enumerate();
+    let own = |tag: &FaceTag| steps.contains(&FeatureId(tag.origin));
+    bodies
+        .flat_map(|(n, b)| {
+            let faces = b.solid.faces.iter();
+            faces
+                .filter(|(_, f)| f.tag.as_ref().is_some_and(own))
+                .map(move |(f, _)| IncludePick::Face(n, f))
+        })
+        .collect()
+}
+
+/// Name des einen Schritts, sonst die Anzahl.
+fn steps_text(state: &AppState, steps: &[FeatureId]) -> String {
+    match steps {
+        [] => tr!("extrude-slot-empty"),
+        [one] => step_name(state, *one),
+        more => tr!("pattern-picked-features", n = more.len()),
+    }
+}
+
+fn step_name(state: &AppState, step: FeatureId) -> String {
+    let f = state.document.feature(step);
+    f.map(|f| f.name.clone()).unwrap_or_default()
 }
 
 /// Was der Nutzer in den Zeilen von [`ObjectPicks::rows`] getan hat.
@@ -332,6 +524,10 @@ pub(crate) fn construction_text(state: &AppState, c: &ConstructionRef) -> String
 pub(crate) fn placed_text(state: &AppState, objects: &PlacedObjects) -> String {
     if let Some(c) = objects.construction() {
         return construction_text(state, c);
+    }
+    if let Some(set) = objects.features() {
+        let names = set.steps.iter().map(|s| step_name(state, *s));
+        return names.collect::<Vec<_>>().join(", ");
     }
     let names = objects.bodies().iter().map(|b| state.body_ref_name(*b));
     names.collect::<Vec<_>>().join(", ")

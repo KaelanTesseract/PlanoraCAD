@@ -404,6 +404,8 @@ mod pattern_construct;
 mod pattern_dialog;
 #[path = "pattern_dialog_path.rs"]
 mod pattern_dialog_path;
+#[path = "pattern_features_dialog.rs"]
+mod pattern_features_dialog;
 #[path = "plane_commands.rs"]
 mod plane_commands;
 #[path = "plane_dialog_sketch_refs.rs"]

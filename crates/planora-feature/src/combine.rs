@@ -131,16 +131,33 @@ fn end_before(doc: &Document, before: Option<FeatureId>) -> usize {
 
 /// Werkzeugkörper der Extrusion, Drehung oder Bohrung `kind` (Verteiler auf `extrude_build`,
 /// `revolve_build` und `hole_build`); für andere Arten ein Fehler.
-fn tools_of(
+pub(crate) fn tools_of(
     doc: &Document,
     kernel: &planora_kernel::AnalyticKernel,
     id: FeatureId,
     kind: &FeatureKind,
     visible: &[BodyRef],
 ) -> Result<Vec<Solid>, FeatureError> {
+    tools_for(doc, kernel, id, kind, visible, &Default::default())
+}
+
+/// Wie [`tools_of`] für die Kopie einer Anordnung: Die Grenzen „Auf Objekt“ und „Alle“ gelten,
+/// wie sie am Ort der Kopie liegen; `home` führt von dort zum Original (leer: das Original selbst).
+pub(crate) fn tools_for(
+    doc: &Document,
+    kernel: &planora_kernel::AnalyticKernel,
+    id: FeatureId,
+    kind: &FeatureKind,
+    visible: &[BodyRef],
+    home: &crate::pattern::home::Home,
+) -> Result<Vec<Solid>, FeatureError> {
     match kind {
-        FeatureKind::Extrude { .. } => crate::extrude_build::tools(doc, kernel, id, kind, visible),
-        FeatureKind::Revolve { .. } => crate::revolve_build::tools(doc, kernel, id, kind, visible),
+        FeatureKind::Extrude { .. } => {
+            crate::extrude_build::tools_for(doc, kernel, id, kind, visible, home)
+        }
+        FeatureKind::Revolve { .. } => {
+            crate::revolve_build::tools_for(doc, kernel, id, kind, visible, home)
+        }
         FeatureKind::Hole(h) => crate::hole_build::tools(doc, kernel, id, h, visible),
         _ => Err(FeatureError::InvalidInput(tr!("feature-kind-fixed"))),
     }
@@ -326,6 +343,73 @@ pub(crate) fn combine_with(
     merge_faces: bool,
     refused: Refused,
 ) -> Result<Combined, FeatureError> {
+    let auto = matches!(participants, Participants::Auto);
+    let mut candidates: Vec<Candidate> = Vec::new();
+    let taken = |body: BodyRef, solid| Candidate {
+        body,
+        solid,
+        key: doc.body_key(body),
+        // `Auto` warnt nie.
+        name: (!auto)
+            .then(|| doc.body_display_name(body))
+            .flatten()
+            .unwrap_or_default(),
+    };
+    match participants {
+        _ if op == BodyOp::NewBody || tools.is_empty() => {}
+        Participants::Auto => {
+            for r in visible {
+                // Netz-Körper nehmen nicht teil.
+                if let Ok(s) = visible_body(doc, visible, *r) {
+                    candidates.push(taken(*r, s));
+                }
+            }
+        }
+        Participants::Fixed(list) => {
+            for r in list {
+                if !candidates.iter().any(|c| c.body == *r) {
+                    candidates.push(taken(*r, visible_body(doc, visible, *r)?));
+                }
+            }
+        }
+    }
+    combine_candidates(
+        doc,
+        kernel,
+        id,
+        op,
+        tools,
+        candidates,
+        auto,
+        merge_faces,
+        refused,
+    )
+}
+
+/// Ein Körper, der an einer Verrechnung teilnimmt. Er muss keinen Platz im Dokument haben: Die
+/// Anordnung von Schritten verrechnet auch Zwischenstände (TP 12).
+pub(crate) struct Candidate<'a> {
+    pub body: BodyRef,
+    pub solid: &'a Solid,
+    pub key: BodyKey,
+    /// Für die Warnung über nicht berührte Körper.
+    pub name: String,
+}
+
+/// Der Kern von [`combine_with`] mit fertigen Teilnehmern. `auto`: Nicht berührte fallen weg,
+/// sonst bleiben sie unverändert an ihrem Platz und stehen in der Warnung.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn combine_candidates(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    id: FeatureId,
+    op: BodyOp,
+    tools: Vec<Solid>,
+    offered: Vec<Candidate>,
+    auto: bool,
+    merge_faces: bool,
+    refused: Refused,
+) -> Result<Combined, FeatureError> {
     COMBINE_RUNS.with(|n| n.set(n.get() + 1));
     let bool_op = match op {
         BodyOp::NewBody => {
@@ -343,7 +427,6 @@ pub(crate) fn combine_with(
         BodyOp::Cut => BoolOp::Difference,
         BodyOp::Intersect => BoolOp::Intersection,
     };
-    let auto = matches!(participants, Participants::Auto);
     let tool_hulls = tools
         .iter()
         .map(|t| Hull::of(doc, kernel, t))
@@ -353,27 +436,12 @@ pub(crate) fn combine_with(
     }
     // Die Kandidaten mit ihrem Körper und ihrer Hülle; bei `Auto` nur, wenn die Hülle die eines
     // Werkzeugs trifft (die eigentliche Prüfung folgt topologisch).
-    let mut candidates: Vec<(BodyRef, &Solid, Hull)> = Vec::new();
-    match participants {
-        Participants::Auto => {
-            for r in visible {
-                let Ok(s) = visible_body(doc, visible, *r) else {
-                    continue; // Netz-Körper nehmen nicht teil.
-                };
-                let hull = Hull::of(doc, kernel, s)?;
-                if tool_hulls.iter().any(|th| hull.meets(th)) {
-                    candidates.push((*r, s, hull));
-                }
-            }
-        }
-        Participants::Fixed(list) => {
-            for r in list {
-                if candidates.iter().any(|(c, _, _)| c == r) {
-                    continue;
-                }
-                let s = visible_body(doc, visible, *r)?;
-                candidates.push((*r, s, Hull::of(doc, kernel, s)?));
-            }
+    let mut candidates: Vec<(Candidate, &Solid, Hull)> = Vec::new();
+    for c in offered {
+        let hull = Hull::of(doc, kernel, c.solid)?;
+        if !auto || tool_hulls.iter().any(|th| hull.meets(th)) {
+            let solid = c.solid;
+            candidates.push((c, solid, hull));
         }
     }
 
@@ -383,7 +451,7 @@ pub(crate) fn combine_with(
     let mut tangent_tools: Vec<Uncut> = Vec::new();
     match bool_op {
         BoolOp::Difference => {
-            'candidate: for (r, s, hull) in &candidates {
+            'candidate: for (c, s, hull) in &candidates {
                 let mut current: Option<Solid> = None;
                 for (i, (t, th)) in tools.iter().zip(&tool_hulls).enumerate() {
                     if !hull.meets(th) {
@@ -393,7 +461,7 @@ pub(crate) fn combine_with(
                     let mut uncut = |cause: FeatureError| {
                         tangent_tools.push(Uncut {
                             tool: i,
-                            body: *r,
+                            body: c.body,
                             cause,
                         })
                     };
@@ -515,14 +583,15 @@ pub(crate) fn combine_with(
     let mut unchanged = 0;
     let skipped =
         |r: &BodyRef| refused == Refused::Skip && tangent_tools.iter().any(|u| u.body == *r);
-    for ((r, s, _), result) in candidates.iter().zip(results) {
+    for ((c, s, _), result) in candidates.iter().zip(results) {
+        let r = &c.body;
         let solid = match result {
             Outcome::Untouched if auto => continue,
             Outcome::Untouched => {
                 unchanged += 1;
                 // Ein nicht schneidbarer Körper ist berührt; dafür steht er in `tangent_tools`.
                 if !skipped(r) {
-                    untouched.push(doc.body_display_name(*r).unwrap_or_default());
+                    untouched.push(c.name.clone());
                 }
                 slots.push(*r);
                 bodies.push((*s).clone());
@@ -552,9 +621,8 @@ pub(crate) fn combine_with(
         let Some(first) = pieces.next() else { continue };
         slots.push(*r);
         bodies.push(first);
-        let owner = doc.body_key(*r);
         for (n, piece) in pieces.enumerate() {
-            piece_keys.push(piece_key(id, owner, n + 1, &piece_keys));
+            piece_keys.push(piece_key(id, c.key, n + 1, &piece_keys));
             extra.push(piece);
         }
     }
@@ -595,7 +663,7 @@ pub(crate) fn combine_with(
     })
 }
 
-fn no_target() -> FeatureError {
+pub(crate) fn no_target() -> FeatureError {
     FeatureError::InvalidInput(tr!("extrude-no-target"))
 }
 

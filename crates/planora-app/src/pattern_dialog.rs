@@ -21,9 +21,10 @@ use crate::plane_grip::GripShape;
 use crate::profile_pick_ui;
 use crate::state::AppState;
 pub use objects::ObjectType;
-use objects::{ObjectPicks, RowClick};
+use objects::{ObjectPicks, ObjectSort, RowClick, compute_name};
 use path::PathPicks;
 use planora_feature::pattern::construct::ConstructionRef;
+use planora_feature::pattern::features::Compute;
 use planora_feature::pattern::layout::{Spread, Way};
 use planora_feature::pattern::step::{
     CircleSpread, CopyNames, PathRow, PatternLayout, PatternStep, Row, instance_count,
@@ -36,7 +37,6 @@ use planora_feature::{
 };
 use planora_i18n::tr;
 use planora_sketch::path::PathRun;
-use std::mem::Discriminant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PatternType {
@@ -111,7 +111,7 @@ pub struct PatternForm {
     suppressed: Vec<[i32; 2]>,
     names: CopyNames,
     /// Art des Vorbilds, zu dem `names` gehören.
-    named: Option<Discriminant<ConstructionRef>>,
+    named: ObjectSort,
     active: PatternSlot,
     editing: Option<Editing>,
     error: Option<Msg>,
@@ -138,7 +138,7 @@ impl PatternForm {
             suppress: false,
             suppressed: Vec::new(),
             names: CopyNames::new(),
-            named: None,
+            named: ObjectSort::default(),
             active: PatternSlot::Objects,
             editing: None,
             error: None,
@@ -209,6 +209,7 @@ impl PatternForm {
         f.suppressed.clone_from(&p.suppressed);
         f.names.clone_from(&p.names);
         f.named = f.objects.sort();
+        f.objects.before = Some(id);
         f.editing = Editing::of(state, id);
         Some(f)
     }
@@ -245,6 +246,18 @@ impl PatternForm {
 
     pub fn object_type(&self) -> ObjectType {
         self.objects.kind()
+    }
+
+    pub fn steps(&self) -> &[FeatureId] {
+        self.objects.steps()
+    }
+
+    pub fn compute(&self) -> Compute {
+        self.objects.compute
+    }
+
+    pub fn set_compute(&mut self, compute: Compute) {
+        self.objects.compute = compute;
     }
 
     pub fn set_object_type(&mut self, kind: ObjectType) {
@@ -986,6 +999,7 @@ impl FaceWindow for PatternForm {
             .on_hover_text(tr!("pattern-tip-suppress"));
         ui.checkbox(&mut self.suppress, "");
         ui.end_row();
+        self.objects.compute_row(ui);
     }
 }
 
@@ -993,6 +1007,9 @@ impl FaceWindow for PatternForm {
 pub fn property_rows(state: &AppState, p: &PatternStep) -> Vec<(String, String)> {
     let objects = objects::placed_text(state, &p.objects);
     let mut rows = vec![(tr!("pattern-field-objects"), objects)];
+    if let Some(set) = p.objects.features() {
+        rows.push((tr!("pattern-field-compute"), compute_name(set.compute)));
+    }
     let mut axis = |label: String, line: LineRef| rows.push((label, axes::text(state, &line)));
     match &p.layout {
         PatternLayout::Rect { first, second } => {

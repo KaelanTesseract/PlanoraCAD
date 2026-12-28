@@ -7,6 +7,7 @@ use planora_kernel::Solid;
 use planora_math::{DMat4, DVec3, Tolerance};
 
 use super::construct::ConstructionRef;
+use super::features::FeatureSet;
 use super::layout::{MAX_INSTANCES, Spread, Way, circle_steps, line_steps};
 use crate::axes::AxisEdgeRef;
 use crate::compute::in_range;
@@ -27,27 +28,36 @@ pub enum PlacedObjects {
     Bodies(Vec<BodyRef>),
     /// Fusion nimmt genau ein Objekt je Schritt.
     Construction(ConstructionRef),
+    /// Arbeitsschritte (TP 12 E3).
+    Features(FeatureSet),
 }
 
 impl PlacedObjects {
     pub fn bodies(&self) -> &[BodyRef] {
         match self {
             PlacedObjects::Bodies(b) => b,
-            PlacedObjects::Construction(_) => &[],
+            PlacedObjects::Construction(_) | PlacedObjects::Features(_) => &[],
         }
     }
 
     pub(crate) fn bodies_mut(&mut self) -> &mut [BodyRef] {
         match self {
             PlacedObjects::Bodies(b) => b,
-            PlacedObjects::Construction(_) => &mut [],
+            PlacedObjects::Construction(_) | PlacedObjects::Features(_) => &mut [],
         }
     }
 
     pub fn construction(&self) -> Option<&ConstructionRef> {
         match self {
-            PlacedObjects::Bodies(_) => None,
+            PlacedObjects::Bodies(_) | PlacedObjects::Features(_) => None,
             PlacedObjects::Construction(c) => Some(c),
+        }
+    }
+
+    pub fn features(&self) -> Option<&FeatureSet> {
+        match self {
+            PlacedObjects::Features(set) => Some(set),
+            _ => None,
         }
     }
 
@@ -56,6 +66,7 @@ impl PlacedObjects {
         match self {
             PlacedObjects::Bodies(b) => check_objects(b),
             PlacedObjects::Construction(c) => c.check(),
+            PlacedObjects::Features(set) => set.check(),
         }
     }
 
@@ -63,6 +74,7 @@ impl PlacedObjects {
         match self {
             PlacedObjects::Bodies(b) => out.extend(b.iter().map(|b| b.feature)),
             PlacedObjects::Construction(c) => c.dependencies(out),
+            PlacedObjects::Features(set) => out.extend(&set.steps),
         }
     }
 }
@@ -416,6 +428,9 @@ impl PatternStep {
         let mut out = Vec::new();
         if let Some(c) = self.objects.construction() {
             c.dependencies(&mut out);
+        }
+        if let Some(set) = self.objects.features() {
+            out.extend(&set.steps);
         }
         self.layout.dependencies(&mut out);
         out

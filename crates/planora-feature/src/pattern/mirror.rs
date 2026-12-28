@@ -6,6 +6,7 @@ use planora_math::{DMat4, DVec3, Frame};
 
 use super::bodies::placed_copy;
 use super::construct::mirror_construction;
+use super::features::repeat;
 use super::step::{CopyNames, PlacedObjects};
 use crate::combine::{combine, piece_key};
 use crate::compute::{Computed, visible_body};
@@ -42,7 +43,7 @@ pub fn mirror_matrix(plane: &Frame) -> DMat4 {
 /// Beschreibt eine gespiegelte Fläche wieder so wie das Original. Der Kern hält Rahmen
 /// rechtshändig und dreht dafür beim Spiegeln z um. Fläche und Außenseite bleiben hier gleich, aber
 /// z zeigt wie beim Original; nur dann erkennt „Verbinden“ bündige Flächen als eine.
-fn upright(face: &mut Face) {
+pub(super) fn upright(face: &mut Face) {
     let turned = |f: &Frame, angle: f64| {
         let (sin, cos) = angle.sin_cos();
         let x = f.x * cos + f.y * sin;
@@ -76,7 +77,7 @@ fn upright(face: &mut Face) {
 
 impl MirrorStep {
     pub(crate) fn check(&self) -> Result<(), FeatureError> {
-        if self.join && self.objects.construction().is_some() {
+        if self.join && !matches!(self.objects, PlacedObjects::Bodies(_)) {
             return Err(FeatureError::InvalidInput(tr!("mirror-error-join")));
         }
         self.objects.check()
@@ -84,6 +85,9 @@ impl MirrorStep {
 
     pub(crate) fn plane_dependencies(&self) -> Vec<FeatureId> {
         let mut out = Vec::new();
+        if let Some(set) = self.objects.features() {
+            out.extend(&set.steps);
+        }
         if let Some(c) = self.objects.construction() {
             c.dependencies(&mut out);
         }
@@ -108,6 +112,9 @@ impl MirrorStep {
         let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
         let plane = resolve_plane_base(doc, &self.plane, &solids, &kernel.tolerance)?;
         let matrix = mirror_matrix(&plane);
+        if let PlacedObjects::Features(set) = &self.objects {
+            return repeat(doc, kernel, id, set, &[(FIRST_COPY, matrix)], visible);
+        }
         if let Some(source) = self.objects.construction() {
             return mirror_construction(source, &plane, matrix, doc, &kernel.tolerance);
         }

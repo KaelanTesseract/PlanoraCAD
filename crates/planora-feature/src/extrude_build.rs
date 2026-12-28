@@ -12,6 +12,7 @@ use crate::extent::{SideLength, side_length, travel_sign};
 use crate::extrude_options::{Extent, ExtrudeDirection2, ExtrudeOptions, ExtrudeStart, Thin};
 use crate::extrude_thin::{ChainKind, chain_kinds, thin_profiles, thin_profiles_from_loops};
 use crate::model::{BodyRef, FeatureId, FeatureKind, ProfileSel};
+use crate::pattern::home::Home;
 use crate::planes::PlaneBase;
 use crate::refs::{FaceRef, resolve_face};
 use planora_i18n::tr;
@@ -19,7 +20,7 @@ use planora_kernel::{
     AnalyticKernel, BoolOp, Kernel, KernelError, Profile, ProfileLoop, SampledLoop, Segment, Solid,
     planar_face_profile,
 };
-use planora_math::{DVec2, Frame, Tolerance};
+use planora_math::{DMat4, DVec2, Frame, Tolerance};
 
 /// Eine Hälfte des Werkzeugs: von der Profilebene aus in Richtung `dir` (+1: entlang der
 /// Normalen, −1: dagegen) um `dist` (> 0), mit Konuswinkel `taper` (positiv: der Querschnitt
@@ -40,18 +41,20 @@ struct Arm {
 /// parallele Ebene: Das Profil wandert entlang der Normalen in sie. Eine schräge Ebene (wie
 /// Fusion, Handtest D6): Der Rahmen bleibt, die Ebene kommt als zweiter Wert zurück; jeder Punkt
 /// des Profils startet dann auf ihr ([`slanted_start`]). Eine Ebene längs der Normalen ist eine
-/// benannte Ablehnung.
+/// benannte Ablehnung. `home` holt die Ebene für die Kopie einer Anordnung zum Original.
 pub(crate) fn profile_frame(
     doc: &crate::model::Document,
     base: Frame,
     start: &ExtrudeStart,
     visible: &[BodyRef],
+    home: &Home,
 ) -> Result<(Frame, Option<Frame>), FeatureError> {
     let mut f = base;
     match start {
         ExtrudeStart::ProfilePlane => {}
         ExtrudeStart::Offset(d) => f.origin += f.z * *d,
         ExtrudeStart::Object(base) => {
+            let back = home.base(base);
             let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
             let b = match base {
                 PlaneBase::Standard(p) => BaseRef::Standard(*p),
@@ -59,7 +62,13 @@ pub(crate) fn profile_frame(
                 PlaneBase::Plane(id) => BaseRef::Plane(*id),
                 PlaneBase::Ucs(id, p) => BaseRef::Ucs(*id, *p),
             };
-            let (pf, _) = resolve_base_frame(doc, b, &solids, || tr!("feature-face-not-flat"))?;
+            let (mut pf, _) = resolve_base_frame(doc, b, &solids, || tr!("feature-face-not-flat"))?;
+            if back != DMat4::IDENTITY {
+                pf = Frame::from_origin_normal(
+                    back.transform_point3(pf.origin),
+                    back.transform_vector3(pf.z),
+                );
+            }
             if pf.z.cross(f.z).length() > 1e-6 {
                 if pf.z.dot(f.z).abs() < 1e-3 {
                     return Err(FeatureError::InvalidInput(tr!(
@@ -415,8 +424,9 @@ fn side_arm(
     second: bool,
     visible: &[BodyRef],
     profiles: &[Profile],
+    home: &Home,
 ) -> Result<Arm, FeatureError> {
-    let (turn, length) = side_length(doc, frame, extent, distance, visible, profiles, taper)?;
+    let (turn, length) = side_length(doc, frame, extent, distance, visible, profiles, taper, home)?;
     let dir = travel_sign(extent, distance) * turn;
     let (dist, clip) = match length {
         SideLength::Exact(l) => (l, None),
@@ -433,6 +443,7 @@ fn side_arm(
 }
 
 /// Die Hälften der Richtung (Symmetrisch nur mit Abstand).
+#[allow(clippy::too_many_arguments)]
 fn arms(
     doc: &crate::model::Document,
     frame: &Frame,
@@ -441,6 +452,7 @@ fn arms(
     options: &ExtrudeOptions,
     visible: &[BodyRef],
     profiles: &[Profile],
+    home: &Home,
 ) -> Result<Vec<Arm>, FeatureError> {
     let first = |second| {
         side_arm(
@@ -452,6 +464,7 @@ fn arms(
             second,
             visible,
             profiles,
+            home,
         )
     };
     Ok(match &options.direction {
@@ -500,7 +513,7 @@ fn arms(
                 }
             } else {
                 side_arm(
-                    doc, frame, &s2.extent, -1.0, s2.taper, true, visible, profiles,
+                    doc, frame, &s2.extent, -1.0, s2.taper, true, visible, profiles, home,
                 )?
             };
             vec![first(false)?, b]
@@ -517,6 +530,19 @@ pub(crate) fn tools(
     id: FeatureId,
     kind: &FeatureKind,
     visible: &[BodyRef],
+) -> Result<Vec<Solid>, FeatureError> {
+    tools_for(doc, kernel, id, kind, visible, &Home::default())
+}
+
+/// Wie [`tools`] für die Kopie einer Anordnung: am Ort des Originals gebaut, die Grenzen aber
+/// so, wie sie am Ort der Kopie liegen (siehe [`side_length`]).
+pub(crate) fn tools_for(
+    doc: &crate::model::Document,
+    kernel: &AnalyticKernel,
+    id: FeatureId,
+    kind: &FeatureKind,
+    visible: &[BodyRef],
+    home: &Home,
 ) -> Result<Vec<Solid>, FeatureError> {
     let FeatureKind::Extrude {
         sketch,
@@ -564,8 +590,10 @@ pub(crate) fn tools(
             }
         }
     };
-    let (frame, slant) = profile_frame(doc, base, &options.start, visible)?;
-    let mut arms = arms(doc, &frame, *height, *taper, options, visible, &profiles)?;
+    let (frame, slant) = profile_frame(doc, base, &options.start, visible, home)?;
+    let mut arms = arms(
+        doc, &frame, *height, *taper, options, visible, &profiles, home,
+    )?;
     for a in &mut arms {
         a.thin = options.thin.is_some();
     }

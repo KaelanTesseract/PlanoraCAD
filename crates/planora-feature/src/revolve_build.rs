@@ -8,6 +8,7 @@ use crate::error::FeatureError;
 use crate::extrude_build::{face_profiles, merge_profile_tools};
 use crate::extrude_options::ExtentTarget;
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, ProfileSel};
+use crate::pattern::home::Home;
 use crate::planes::{AxisRef, PlaneBase, resolve_axis, sketch_turn_normal};
 use crate::refs::{resolve_edge, resolve_face};
 use crate::revolve_options::{RevolveAxisRef, RevolveDirection, RevolveExtent, RevolveOptions};
@@ -200,7 +201,10 @@ fn target_angle(
     profile_frame: &Frame,
     solids: &[&Solid],
     sigma: f64,
+    home: &Home,
 ) -> Result<f64, FeatureError> {
+    // Für die Kopie einer Anordnung liegt das Ziel am Ort des Originals.
+    let back = home.target(target);
     let tol = &doc.kernel.tolerance;
     let axis = af.z;
     match target {
@@ -213,8 +217,9 @@ fn target_angle(
             };
             let (pf, _) =
                 resolve_base_frame(doc, base, solids, || tr!("revolve-target-unsupported"))?;
-            let m = pf.z;
-            if (af.origin - pf.origin).dot(m).abs() > tol.linear || axis.dot(m).abs() > AXIS_DIR_EPS
+            let m = back.transform_vector3(pf.z);
+            if (af.origin - back.transform_point3(pf.origin)).dot(m).abs() > tol.linear
+                || axis.dot(m).abs() > AXIS_DIR_EPS
             {
                 return Err(invalid(tr!("revolve-target-not-through-axis")));
             }
@@ -235,7 +240,7 @@ fn target_angle(
             let s = solids[found.body];
             let e = &s.edges[found.edge];
             let p = s.vertices[if v.end { e.end } else { e.start }].point;
-            let r = p - af.origin;
+            let r = back.transform_point3(p) - af.origin;
             let w = r - axis * r.dot(axis);
             if w.length() <= tol.linear {
                 return Err(invalid(tr!("revolve-target-on-axis")));
@@ -277,6 +282,7 @@ fn angle_span(
     profile_frame: &Frame,
     af: Option<&Frame>,
     solids: &[&Solid],
+    home: &Home,
 ) -> Result<Span, FeatureError> {
     if options.extent == RevolveExtent::Full {
         return Ok(Span::Full);
@@ -296,7 +302,7 @@ fn angle_span(
             }
             RevolveExtent::ToObject(t) => {
                 let af = af.expect("axis frame is built for every to-object side");
-                let alpha = target_angle(doc, t, af, profile_frame, solids, sigma)?;
+                let alpha = target_angle(doc, t, af, profile_frame, solids, sigma, home)?;
                 Ok(sigma * alpha.to_degrees())
             }
         }
@@ -423,6 +429,7 @@ fn span_and_axis(
     normal: DVec3,
     solids: &[&Solid],
     tol: f64,
+    home: &Home,
 ) -> Result<(Span, PlacedAxis), FeatureError> {
     let (pa, pb) = match axis {
         PlacedAxis::InPlane(pa, pb) => (pa, pb),
@@ -430,7 +437,7 @@ fn span_and_axis(
             if needs_axis_frame(options) {
                 return Err(invalid(tr!("revolve-offset-to-object")));
             }
-            let span = angle_span(doc, options, frame, None, solids)?;
+            let span = angle_span(doc, options, frame, None, solids, home)?;
             if matches!(span, Span::Full) {
                 return Ok((span, axis));
             }
@@ -453,7 +460,7 @@ fn span_and_axis(
             Ok(None)
         }
     };
-    let span = angle_span(doc, options, frame, af_of(pa, pb)?.as_ref(), solids)?;
+    let span = angle_span(doc, options, frame, af_of(pa, pb)?.as_ref(), solids, home)?;
     if matches!(span, Span::Full) {
         return Ok((span, axis));
     }
@@ -462,7 +469,7 @@ fn span_and_axis(
         return Ok((span, axis));
     }
     // Die Enden von „Auf Objekt“ hängen am Achssystem: mit der orientierten Achse neu rechnen.
-    match angle_span(doc, options, frame, af_of(qa, qb)?.as_ref(), solids)? {
+    match angle_span(doc, options, frame, af_of(qa, qb)?.as_ref(), solids, home)? {
         Span::Full => Ok((Span::Full, axis)),
         part => Ok((part, PlacedAxis::InPlane(qa, qb))),
     }
@@ -519,8 +526,18 @@ pub(crate) fn axis_geometry(
     // Die Griffe folgen der orientierten Achse des ersten Profils (außer bei voller Drehung); ein
     // Fehler der Winkel („Auf Objekt“) lässt die Achse, wie sie ist.
     let placed = match profiles.first() {
-        Some(p) => span_and_axis(doc, options, p, placed, &frame, normal, &solids, tol)
-            .map_or(placed, |(_, a)| a),
+        Some(p) => span_and_axis(
+            doc,
+            options,
+            p,
+            placed,
+            &frame,
+            normal,
+            &solids,
+            tol,
+            &Home::default(),
+        )
+        .map_or(placed, |(_, a)| a),
         None => placed,
     };
     let first = profiles
@@ -579,6 +596,18 @@ pub(crate) fn tools(
     kind: &FeatureKind,
     visible: &[BodyRef],
 ) -> Result<Vec<Solid>, FeatureError> {
+    tools_for(doc, kernel, id, kind, visible, &Home::default())
+}
+
+/// Wie [`tools`] für die Kopie einer Anordnung (siehe `extrude_build::tools_for`).
+pub(crate) fn tools_for(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    id: FeatureId,
+    kind: &FeatureKind,
+    visible: &[BodyRef],
+    home: &Home,
+) -> Result<Vec<Solid>, FeatureError> {
     let FeatureKind::Revolve {
         sketch,
         profiles,
@@ -598,8 +627,9 @@ pub(crate) fn tools(
     let tol = &kernel.tolerance;
     let mut out = Vec::with_capacity(profiles.len());
     for p in &profiles {
-        let (span, axis) =
-            span_and_axis(doc, options, p, placed, &frame, normal, &solids, tol.linear)?;
+        let (span, axis) = span_and_axis(
+            doc, options, p, placed, &frame, normal, &solids, tol.linear, home,
+        )?;
         let (start, sweep) = match span {
             // Volle Drehung: genau 2π, damit der alte Weg des Kernels greift (bitgleich).
             Span::Full => (0.0, TAU),
