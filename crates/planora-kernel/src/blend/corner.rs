@@ -16,8 +16,8 @@
 
 use super::analytic::{EdgeGeom, outward_sense};
 use super::build::{
-    EndCut, ON_CURVE_FACTOR, blend_tol, chain_loop, cut_with, cut_within, loop_patch, orient_outer,
-    same_cut, three_faces,
+    CapOn, EndCut, ON_CURVE_FACTOR, blend_tol, chain_loop, cut_with, cut_within, loop_patch,
+    orient_outer, same_cut, three_faces,
 };
 use super::chain::leaving_direction;
 use super::error::BlendError;
@@ -151,32 +151,28 @@ pub fn miter_pair(
         frame: Frame::from_origin_normal(vp, n),
     };
     let cut = |g: &EdgeGeom, end: bool| {
-        cut_with(g, end, &plane, vp, tol)
-            .map(|(sa, sb, curve)| EndCut {
-                sa,
-                sb,
-                curve,
-                cap: None,
-            })
-            .ok_or_else(|| {
-                BlendError::Corner(tr!(
-                    "kernel-corner-cannot-join",
-                    faces = names(solid, &faces)
-                ))
-            })
+        cut_with(g, end, &plane, vp, tol).ok_or_else(|| {
+            BlendError::Corner(tr!(
+                "kernel-corner-cannot-join",
+                faces = names(solid, &faces)
+            ))
+        })
     };
-    let (ci, cj) = (cut(gi, ei)?, cut(gj, ej)?);
+    let ((ia, ib, ci), (ja, jb, cj)) = (cut(gi, ei)?, cut(gj, ej)?);
     let weld = ON_CURVE_FACTOR * blend_tol(solid, geoms, tol).linear;
-    if !(same_cut(&ci.curve, &cj.curve, weld)
-        && lies_on(&ci.curve, &gj.surface, weld)
-        && lies_on(&cj.curve, &gi.surface, weld))
+    if !(same_cut(&ci, &cj, weld)
+        && lies_on(&ci, &gj.surface, weld)
+        && lies_on(&cj, &gi.surface, weld))
     {
         return Err(BlendError::Corner(tr!(
             "kernel-corner-not-mirrored",
             faces = names(solid, &faces)
         )));
     }
-    Ok(vec![(i, ei, ci), (j, ej, cj)])
+    Ok(vec![
+        (i, ei, EndCut::single(ia, ib, CapOn::Blend(j), ci, None)),
+        (j, ej, EndCut::single(ja, jb, CapOn::Blend(i), cj, None)),
+    ])
 }
 
 /// Punkt im Abstand `r` innerhalb aller drei Ebenen durch `vp` mit den Außennormalen `n`:
@@ -310,16 +306,7 @@ pub fn corner_three(
         if !on_sphere {
             return Err(sphere_miss());
         }
-        cuts.push((
-            i,
-            end,
-            EndCut {
-                sa,
-                sb,
-                curve,
-                cap: None,
-            },
-        ));
+        cuts.push((i, end, EndCut::single(sa, sb, CapOn::Own, curve, None)));
     }
     // Kugel so legen, dass beide Pole außerhalb des Kugeldreiecks liegen.
     let z = [n[0] - n[1], n[1] - n[2], n[2] - n[0]]
@@ -336,8 +323,13 @@ pub fn corner_three(
         z,
     };
     let surface = Surface::Sphere { frame, radius: r };
-    let segs = chain_loop(cuts.iter().map(|(_, _, c)| c.curve.clone()).collect(), weld)
-        .ok_or_else(sphere_miss)?;
+    let segs = chain_loop(
+        cuts.iter()
+            .flat_map(|(_, _, c)| c.segs().cloned())
+            .collect(),
+        weld,
+    )
+    .ok_or_else(sphere_miss)?;
     let m = center + mid * r;
     let same_sense = outward_sense(mid, m, vp, true);
     let outer = orient_outer(&surface, same_sense, segs);

@@ -43,17 +43,74 @@ const PERPENDICULAR_SIN: f64 = 1e-9;
 /// Stützstellen, an denen der Endquerschnitt einer Hautfläche in der Abschlussebene liegen muss.
 const CAP_PROBES: usize = 16;
 
+/// Woran ein Stück eines Abschlusses liegt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CapOn {
+    /// Fläche des Körpers; das Stück wird ihre neue Kante.
+    Face(Id<Face>),
+    /// Rundungsfläche dieser Nummer (Gehrung zweier Rundungen).
+    Blend(usize),
+    /// Eigener Querschnitt: Naht, glatter Übergang oder Rand eines Eckstücks.
+    Own,
+}
+
+/// Ein Stück eines Abschlusses.
+#[derive(Clone, Debug)]
+pub struct CapPiece {
+    pub on: CapOn,
+    pub curve: Seg,
+}
+
 /// Abschluss einer Rundungsfläche an einem Ende.
 #[derive(Clone, Debug)]
 pub struct EndCut {
     /// Parameter der Berührkurven A und B am Abschluss.
     pub sa: f64,
     pub sb: f64,
-    /// Abschlusskurve auf der Rundungsfläche, von A nach B.
-    pub curve: Seg,
-    /// Abschlussfläche und Ecke, an der die Kante endete (`None` bei Naht, glattem Übergang und
-    /// Ecken).
-    pub cap: Option<(Id<Face>, Id<Vertex>)>,
+    /// Abschlusskurve auf der Rundungsfläche, von A nach B: ein oder mehrere aneinander
+    /// anschließende Stücke.
+    pub pieces: Vec<CapPiece>,
+    /// Ecke, an der die Kante endete, wenn Stücke auf Flächen des Körpers liegen ([`CapOn::Face`]).
+    pub at: Option<Id<Vertex>>,
+}
+
+impl EndCut {
+    /// Abschluss aus einem einzigen Stück.
+    pub fn single(sa: f64, sb: f64, on: CapOn, curve: Seg, at: Option<Id<Vertex>>) -> EndCut {
+        EndCut {
+            sa,
+            sb,
+            pieces: vec![CapPiece { on, curve }],
+            at,
+        }
+    }
+
+    /// Die Kurvenstücke von A nach B.
+    pub fn segs(&self) -> impl DoubleEndedIterator<Item = &Seg> {
+        self.pieces.iter().map(|p| &p.curve)
+    }
+
+    /// Liegt kein Stück auf einer Fläche des Körpers (Naht, glatter Übergang, Gehrung, Ecke)?
+    fn is_free(&self) -> bool {
+        !self.pieces.iter().any(|p| matches!(p.on, CapOn::Face(_)))
+    }
+
+    /// Hüllquader aller Stücke (`None` ohne sicheren Quader).
+    fn bounds(&self) -> Option<Aabb> {
+        self.segs()
+            .map(seg_box)
+            .reduce(|a, b| Some((a?.0.min(b?.0), a?.1.max(b?.1))))?
+    }
+}
+
+/// Rand einer Rundungsfläche: Berührkurve A, Abschluss am Ende, Berührkurve B zurück, Abschluss
+/// am Anfang zurück.
+fn blend_outline(g: &EdgeGeom, start: &EndCut, end: &EndCut) -> Vec<Seg> {
+    let mut segs = vec![Seg::new(g.contact_a.clone(), start.sa, end.sa)];
+    segs.extend(end.segs().cloned());
+    segs.push(Seg::new(g.contact_b.clone(), end.sb, start.sb));
+    segs.extend(start.segs().rev().map(Seg::reversed));
+    segs
 }
 
 /// Abschlüsse aller Kanten (Reihenfolge wie die Kanten) und Eckstücke.
@@ -202,12 +259,7 @@ fn pick_arc(cs: &[Curve], qa: DVec3, qb: DVec3, near: DVec3, tol: &Tolerance) ->
 /// Abschluss an einer Naht (geschlossene Kante): an beiden Enden derselbe Querschnitt.
 pub fn seam_cut(g: &EdgeGeom, at_end: bool) -> EndCut {
     let s = if at_end { g.range.1 } else { g.range.0 };
-    EndCut {
-        sa: s,
-        sb: s,
-        curve: g.section_start.clone(),
-        cap: None,
-    }
+    EndCut::single(s, s, CapOn::Own, g.section_start.clone(), None)
 }
 
 /// Schnitt der Rundung `g` an ihrem Anfang bzw. Ende mit `surface`: Parameter der
@@ -286,12 +338,7 @@ pub fn cap_cut(
                 face = role_label(&face_name(solid, c))
             ))
         })?;
-    Ok(EndCut {
-        sa,
-        sb,
-        curve,
-        cap: Some((c, v)),
-    })
+    Ok(EndCut::single(sa, sb, CapOn::Face(c), curve, Some(v)))
 }
 
 /// Abschluss einer Hautfläche (Task 14, P5) an der dritten Fläche `c` der Ecke `v`: nur an einer
@@ -318,32 +365,31 @@ fn skin_cap(
     {
         return Err(oblique());
     }
-    let mut cut = section_cut(g, at_end);
+    let (s, curve) = end_section(g, at_end);
     let weld = ON_CURVE_FACTOR * blend_tol(solid, std::slice::from_ref(g), tol).linear;
     let in_plane = (0..=CAP_PROBES).all(|k| {
-        let p = cut.curve.at(k as f64 / CAP_PROBES as f64);
+        let p = curve.at(k as f64 / CAP_PROBES as f64);
         frame.z.dot(p - frame.origin).abs() <= weld
     });
     if !in_plane {
         return Err(oblique());
     }
-    cut.cap = Some((c, v));
-    Ok(cut)
+    Ok(EndCut::single(s, s, CapOn::Face(c), curve.clone(), Some(v)))
+}
+
+/// Parameter der Berührkurven und Querschnitt am Anfang bzw. Ende der Kante.
+fn end_section(g: &EdgeGeom, at_end: bool) -> (f64, &Seg) {
+    if at_end {
+        (g.range.1, &g.section_end)
+    } else {
+        (g.range.0, &g.section_start)
+    }
 }
 
 /// Querschnitt als Abschluss am Anfang bzw. Ende (glatter Übergang, Task 9).
 pub(crate) fn section_cut(g: &EdgeGeom, at_end: bool) -> EndCut {
-    let s = if at_end { g.range.1 } else { g.range.0 };
-    EndCut {
-        sa: s,
-        sb: s,
-        curve: if at_end {
-            g.section_end.clone()
-        } else {
-            g.section_start.clone()
-        },
-        cap: None,
-    }
+    let (s, curve) = end_section(g, at_end);
+    EndCut::single(s, s, CapOn::Own, curve.clone(), None)
 }
 
 /// Fallen zwei Abschlusskurven zusammen (Enden in beliebiger Reihenfolge, Mitte)? NaN gilt als
@@ -380,14 +426,13 @@ fn smooth_pair(
     if gi.convex != gj.convex {
         return Err(BlendError::Unsupported(tr!("kernel-blend-smooth-switch")));
     }
-    let (ci, cj) = (section_cut(gi, ei), section_cut(gj, ej));
     let weld = ON_CURVE_FACTOR * blend_tol(solid, geoms, tol).linear;
-    if !same_cut(&ci.curve, &cj.curve, weld) {
+    if !same_cut(end_section(gi, ei).1, end_section(gj, ej).1, weld) {
         return Err(BlendError::Unsupported(tr!(
             "kernel-blend-smooth-no-continue"
         )));
     }
-    Ok(Some((ci, cj)))
+    Ok(Some((section_cut(gi, ei), section_cut(gj, ej))))
 }
 
 /// Zwei gerundete Kanten an einer Ecke: glatter Übergang, sonst Gehrung (Task 11).
@@ -838,7 +883,7 @@ pub(super) fn seg_box(seg: &Seg) -> Option<Aabb> {
 ///   beiden Enden: der volle Umlauf des Querschnitts um die Achse (`frame.z`, Ursprung auf ihr);
 ///   Höhe und Abstand von der Achse sind längs der Querschnittsstrecke an ihren Enden extrem.
 fn blend_box(g: &EdgeGeom, start: &EndCut, end: &EndCut) -> Option<Aabb> {
-    let sections = start.cap.is_none() && end.cap.is_none();
+    let sections = start.is_free() && end.is_free();
     match (&g.surface, g.volume) {
         // Hautfläche (Task 14): Hülle der Kontrollpunkte; die Fläche liegt bei positiven
         // Gewichten in deren konvexer Hülle, das beschnittene Stück erst recht.
@@ -859,8 +904,8 @@ fn blend_box(g: &EdgeGeom, start: &EndCut, end: &EndCut) -> Option<Aabb> {
             Some((frame.origin - h, frame.origin + h))
         }
         (_, VolumeModel::Prism { .. }) if sections => {
-            let (a0, a1) = seg_box(&start.curve)?;
-            let (b0, b1) = seg_box(&end.curve)?;
+            let (a0, a1) = start.bounds()?;
+            let (b0, b1) = end.bounds()?;
             Some((a0.min(b0), a1.max(b1)))
         }
         (
@@ -868,9 +913,13 @@ fn blend_box(g: &EdgeGeom, start: &EndCut, end: &EndCut) -> Option<Aabb> {
             | Surface::Cylinder { frame, .. }
             | Surface::Plane { frame },
             VolumeModel::Pappus { .. },
-        ) if sections && matches!(start.curve.curve, Curve::Line { .. }) => {
+        ) if sections
+            && start.pieces.len() == 1
+            && matches!(start.pieces[0].curve.curve, Curve::Line { .. }) =>
+        {
             let (o, z) = (frame.origin, frame.z);
-            let (pa, pb) = (start.curve.start(), start.curve.end());
+            let line = &start.pieces[0].curve;
+            let (pa, pb) = (line.start(), line.end());
             let height = |p: DVec3| (p - o).dot(z);
             let rho = |p: DVec3| (p - o - z * height(p)).length();
             let (h0, h1) = (height(pa).min(height(pb)), height(pa).max(height(pb)));
@@ -1034,9 +1083,9 @@ pub fn assemble(
     }
     let btol = blend_tol(solid, geoms, tol);
     let weld = ON_CURVE_FACTOR * btol.linear;
-    for cut in plan.starts.iter().chain(&plan.ends) {
+    for cap in plan.starts.iter().chain(&plan.ends).flat_map(EndCut::segs) {
         // NaN gilt als zu kurz.
-        if !(cut.curve.length() > weld) {
+        if !(cap.length() > weld) {
             return Err(BlendError::InvalidParameter(tr!(
                 "kernel-blend-cap-too-short",
                 mm = planora_i18n::len_arg(weld, super::show_num(weld)),
@@ -1065,8 +1114,13 @@ pub fn assemble(
     }
     let mut caps: HashMap<Id<Face>, Vec<(Id<Vertex>, Seg)>> = HashMap::new();
     for cut in plan.starts.iter().chain(&plan.ends) {
-        if let Some((f, v)) = cut.cap {
-            caps.entry(f).or_default().push((v, cut.curve.clone()));
+        let Some(v) = cut.at else {
+            continue;
+        };
+        for p in &cut.pieces {
+            if let CapOn::Face(f) = p.on {
+                caps.entry(f).or_default().push((v, p.curve.clone()));
+            }
         }
     }
     let mut pieces: Vec<Piece> = Vec::with_capacity(solid.faces.len() + geoms.len());
@@ -1127,13 +1181,7 @@ pub fn assemble(
     }
     let kept = pieces.len();
     for (i, g) in geoms.iter().enumerate() {
-        let (s, e) = (&plan.starts[i], &plan.ends[i]);
-        let segs = vec![
-            Seg::new(g.contact_a.clone(), s.sa, e.sa),
-            e.curve.clone(),
-            Seg::new(g.contact_b.clone(), e.sb, s.sb),
-            s.curve.reversed(),
-        ];
+        let segs = blend_outline(g, &plan.starts[i], &plan.ends[i]);
         let outer = orient_outer(&g.surface, g.same_sense, segs);
         pieces.push(Piece {
             surface: g.surface.clone(),
@@ -1310,12 +1358,7 @@ mod tests {
                 continue;
             };
             boxed += 1;
-            let segs = vec![
-                Seg::new(g.contact_a.clone(), s.sa, e.sa),
-                e.curve.clone(),
-                Seg::new(g.contact_b.clone(), e.sb, s.sb),
-                s.curve.reversed(),
-            ];
+            let segs = blend_outline(g, s, e);
             let outer = orient_outer(&g.surface, g.same_sense, segs);
             for p in dense_points(&outer) {
                 assert!(inside_box(&b, p), "Rand {i}: {p} nicht in {b:?}");
@@ -1345,7 +1388,7 @@ mod tests {
                 for a in 0..=GRID {
                     for c in 0..=GRID {
                         let (f, t) = (a as f64 / GRID as f64, c as f64 / GRID as f64);
-                        let p = s.curve.at(t).lerp(e.curve.at(t), f);
+                        let p = s.pieces[0].curve.at(t).lerp(e.pieces[0].curve.at(t), f);
                         hits += 1;
                         assert!(inside_box(&b, p), "Ebene {i}: {p} nicht in {b:?}");
                     }
