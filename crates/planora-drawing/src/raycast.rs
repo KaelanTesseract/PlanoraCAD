@@ -359,6 +359,8 @@ pub struct Scene {
     store: RayStore,
     /// Siehe [`Caster::patch_visits`].
     patch_visits: Cell<u64>,
+    /// Derselbe Aufwand je Körper (Nummern wie [`FaceData::body`]).
+    body_visits: Vec<Cell<u64>>,
     /// Hüllbox-Baum über den (aufgeblähten) Flächenboxen: Strahlen und Durchstoßsuche prüfen
     /// nur Flächen, deren Box sie erreichen (bei vielen Körpern sonst je Strahl alle Flächen).
     bvh: Bvh,
@@ -425,6 +427,7 @@ impl Scene {
             faces,
             store: RayStore::new(RAY_STORE_BYTES),
             patch_visits: Cell::new(0),
+            body_visits: vec![Cell::new(0); bodies.len()],
             bvh,
             reach: diameter + extent,
             scene_lo: all_lo,
@@ -625,7 +628,11 @@ impl Scene {
                     visits: &self.patch_visits,
                     flank: f.flank,
                 };
-                return nurbs_hits(n, tree, o, d, (start, end), e, min_s, tests, search);
+                let before = self.patch_visits.get();
+                let hits = nurbs_hits(n, tree, o, d, (start, end), e, min_s, tests, search);
+                let own = &self.body_visits[f.body];
+                own.set(own.get() + self.patch_visits.get() - before);
+                return hits;
             }
         };
         Ok(roots.into_iter().map(|s| (s, None)).collect())
@@ -769,6 +776,13 @@ impl Region {
 const PIERCE_BOX_SAMPLES: usize = 65;
 
 impl Scene {
+    /// Der Aufwand für streifende Strahlen je Körper, wenn er die Grenze der Ansicht
+    /// ([`crate::limits::MAX_PATCH_VISITS`]) überschritten hat.
+    pub(crate) fn exhausted_by(&self) -> Option<Vec<u64>> {
+        (self.patch_visits.get() > crate::limits::MAX_PATCH_VISITS)
+            .then(|| self.body_visits.iter().map(Cell::get).collect())
+    }
+
     /// Parameter, an denen der Strich die beschnittenen Flächen **anderer** Körper als `body`
     /// durchstößt (oder berührt): Dort kann die Sichtbarkeit wechseln, ohne dass sich im Bild
     /// zwei Striche kreuzen (Körper, die ineinander stecken). Nullstellen der impliziten

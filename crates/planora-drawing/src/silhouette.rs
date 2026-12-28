@@ -147,109 +147,108 @@ pub fn silhouette_strokes(
     extent: f64,
     progress: &Progress,
 ) -> Result<Vec<Stroke>, DrawError> {
+    let mut out = Vec::new();
+    for bi in 0..bodies.len() {
+        body_silhouettes(bodies, bi, basis, extent, progress, &mut out)?;
+    }
+    Ok(out)
+}
+
+/// Die Umrisse des Körpers `bi`, angehängt an die Striche `out` der Körper davor.
+pub(crate) fn body_silhouettes(
+    bodies: &[DrawBody],
+    bi: usize,
+    basis: &Basis,
+    extent: f64,
+    progress: &Progress,
+    out: &mut Vec<Stroke>,
+) -> Result<(), DrawError> {
     let tol = Tolerance {
         linear: geom_tol(extent),
         ..Tolerance::default()
     };
     let d = basis.d;
-    let mut out = Vec::new();
-    for (bi, body) in bodies.iter().enumerate() {
-        let solid = body.solid;
-        for (fid, face) in solid.faces.iter() {
-            progress.check()?;
-            // Aufwand je Fläche (die Striche insgesamt begrenzen MAX_RAW_STROKES und MAX_STROKES).
-            let mut work = Work::default();
-            let surface = &face.surface;
-            if matches!(surface, Surface::Plane { .. }) {
-                continue;
+    let solid = bodies[bi].solid;
+    for (fid, face) in solid.faces.iter() {
+        progress.check()?;
+        // Aufwand je Fläche (die Striche insgesamt begrenzen MAX_RAW_STROKES und MAX_STROKES).
+        let mut work = Work::default();
+        let surface = &face.surface;
+        if matches!(surface, Surface::Plane { .. }) {
+            continue;
+        }
+        check_finite(surface)?;
+        let fg = face_geom(solid, fid);
+        // Lage auf der beschnittenen Fläche: analytische Flächen wie der Kernel; Freiform-
+        // flächen über die einmal vorbereiteten Randpolygone (der Kernel baut sie je Frage neu
+        // und projiziert dabei jeden Randpunkt auf die Fläche).
+        let region = matches!(surface, Surface::Nurbs(_))
+            .then(|| Region::new(fg.clone(), REGION_FACTOR * tol.linear));
+        // Analytische Flächen fragen wie `point_in_face` des Kernels: erst der Rand, dann der
+        // Umlauf. Randstücke und Randpolygone sind dafür einmal vorbereitet.
+        let accel = FaceAccel::new();
+        let rim: Vec<_> = match &region {
+            Some(_) => Vec::new(),
+            None => fg
+                .loops
+                .iter()
+                .flatten()
+                .map(|s| (s, crate::raycast::seg_part_boxes(s), s.search_points()))
+                .collect(),
+        };
+        let last = std::cell::Cell::new((f64::NAN, f64::NAN));
+        let in_face = |p: DVec3| match &region {
+            Some(r) => r
+                .classify(
+                    REGION_FACTOR * tol.linear,
+                    p,
+                    foot_on(surface, p, &last, tol.linear),
+                )
+                .is_some(),
+            None => {
+                rim.iter().any(|(s, parts, points)| {
+                    crate::raycast::parts_distance(parts, p) <= tol.linear
+                        && s.closest_among(points, p).1 <= tol.linear
+                }) || winding_at_with(&fg, &accel, p, surface.project(p)) != Containment::Outside
             }
-            check_finite(surface)?;
-            let fg = face_geom(solid, fid);
-            // Lage auf der beschnittenen Fläche: analytische Flächen wie der Kernel; Freiform-
-            // flächen über die einmal vorbereiteten Randpolygone (der Kernel baut sie je Frage neu
-            // und projiziert dabei jeden Randpunkt auf die Fläche).
-            let region = matches!(surface, Surface::Nurbs(_))
-                .then(|| Region::new(fg.clone(), REGION_FACTOR * tol.linear));
-            // Analytische Flächen fragen wie `point_in_face` des Kernels: erst der Rand, dann der
-            // Umlauf. Randstücke und Randpolygone sind dafür einmal vorbereitet.
-            let accel = FaceAccel::new();
-            let rim: Vec<_> = match &region {
-                Some(_) => Vec::new(),
-                None => fg
-                    .loops
-                    .iter()
-                    .flatten()
-                    .map(|s| (s, crate::raycast::seg_part_boxes(s), s.search_points()))
-                    .collect(),
-            };
-            let last = std::cell::Cell::new((f64::NAN, f64::NAN));
-            let in_face = |p: DVec3| match &region {
-                Some(r) => r
-                    .classify(
-                        REGION_FACTOR * tol.linear,
-                        p,
-                        foot_on(surface, p, &last, tol.linear),
-                    )
-                    .is_some(),
-                None => {
-                    rim.iter().any(|(s, parts, points)| {
-                        crate::raycast::parts_distance(parts, p) <= tol.linear
-                            && s.closest_among(points, p).1 <= tol.linear
-                    }) || winding_at_with(&fg, &accel, p, surface.project(p))
-                        != Containment::Outside
-                }
-            };
-            let origin = StrokeOrigin::Silhouette {
-                body: bi,
-                face: fid.index(),
-            };
-            let mut push = |curve: Curve, t0: f64, t1: f64| -> Result<(), DrawError> {
-                out.push(Stroke {
-                    curve,
-                    t0,
-                    t1,
-                    origin: origin.clone(),
-                });
-                if out.len() as u64 > MAX_RAW_STROKES {
-                    return Err(DrawError::TooComplex(out.len() as u64));
-                }
-                Ok(())
-            };
-            let candidates = match surface {
-                Surface::Cylinder { frame, radius } => {
-                    cylinder_lines(&fg, frame, *radius, d, &tol)?
-                }
-                Surface::EllipticCylinder {
-                    frame,
-                    major,
-                    minor,
-                } => elliptic_cylinder_lines(&fg, frame, *major, *minor, d, &tol)?,
-                Surface::Cone { .. } => cone_lines(&fg, d, &tol, cone_angles)?,
-                Surface::EllipticCone { .. } => cone_lines(&fg, d, &tol, elliptic_cone_angles)?,
-                Surface::Sphere { frame, radius } => vec![great_circle(frame, *radius, d)],
-                Surface::Torus {
-                    frame,
-                    major,
-                    minor,
-                } => {
-                    let dl = local_dir(frame, d);
-                    if dl.z.abs() <= TORUS_FLAT {
-                        torus_circles(frame, *major, *minor, dl)
-                    } else {
-                        for k in 0..2 {
-                            let path = torus_branch(frame, *major, *minor, dl, k);
-                            for (c, t0, t1) in
-                                spline_pieces(&fg, &path, &in_face, &tol, &mut work, progress)?
-                            {
-                                push(c, t0, t1)?;
-                            }
-                        }
-                        Vec::new()
-                    }
-                }
-                Surface::Nurbs(data) => {
-                    for chain in outline_chains(data, d, &mut work, progress)? {
-                        let path = chain.path(data, d);
+        };
+        let origin = StrokeOrigin::Silhouette {
+            body: bi,
+            face: fid.index(),
+        };
+        let mut push = |curve: Curve, t0: f64, t1: f64| -> Result<(), DrawError> {
+            out.push(Stroke {
+                curve,
+                t0,
+                t1,
+                origin: origin.clone(),
+            });
+            if out.len() as u64 > MAX_RAW_STROKES {
+                return Err(DrawError::TooComplex(out.len() as u64));
+            }
+            Ok(())
+        };
+        let candidates = match surface {
+            Surface::Cylinder { frame, radius } => cylinder_lines(&fg, frame, *radius, d, &tol)?,
+            Surface::EllipticCylinder {
+                frame,
+                major,
+                minor,
+            } => elliptic_cylinder_lines(&fg, frame, *major, *minor, d, &tol)?,
+            Surface::Cone { .. } => cone_lines(&fg, d, &tol, cone_angles)?,
+            Surface::EllipticCone { .. } => cone_lines(&fg, d, &tol, elliptic_cone_angles)?,
+            Surface::Sphere { frame, radius } => vec![great_circle(frame, *radius, d)],
+            Surface::Torus {
+                frame,
+                major,
+                minor,
+            } => {
+                let dl = local_dir(frame, d);
+                if dl.z.abs() <= TORUS_FLAT {
+                    torus_circles(frame, *major, *minor, dl)
+                } else {
+                    for k in 0..2 {
+                        let path = torus_branch(frame, *major, *minor, dl, k);
                         for (c, t0, t1) in
                             spline_pieces(&fg, &path, &in_face, &tol, &mut work, progress)?
                         {
@@ -258,40 +257,51 @@ pub fn silhouette_strokes(
                     }
                     Vec::new()
                 }
-                Surface::Plane { .. } => Vec::new(),
-            };
-            for c in candidates {
-                progress.check()?;
-                let point = |t: f64| c.curve.point(t);
-                let path = Path {
-                    point: &point,
-                    t0: c.t0,
-                    t1: c.t1,
-                    closed: c.closed,
-                };
-                let proj = match &c.curve {
-                    Curve::Line { origin, dir } => Proj::Line {
-                        origin: *origin,
-                        dir: *dir,
-                    },
-                    Curve::Circle { frame, .. } => Proj::Circle(*frame),
-                    _ => unreachable!("Umrisskandidaten sind Geraden und Kreise"),
-                };
-                for r in trim_to_face(
-                    &fg,
-                    &path,
-                    &proj,
-                    &in_face,
-                    &tol,
-                    SNAP_FACTOR * tol.linear,
-                    progress,
-                )? {
-                    push(c.curve.clone(), r.a, r.b)?;
+            }
+            Surface::Nurbs(data) => {
+                for chain in outline_chains(data, d, &mut work, progress)? {
+                    let path = chain.path(data, d);
+                    for (c, t0, t1) in
+                        spline_pieces(&fg, &path, &in_face, &tol, &mut work, progress)?
+                    {
+                        push(c, t0, t1)?;
+                    }
                 }
+                Vec::new()
+            }
+            Surface::Plane { .. } => Vec::new(),
+        };
+        for c in candidates {
+            progress.check()?;
+            let point = |t: f64| c.curve.point(t);
+            let path = Path {
+                point: &point,
+                t0: c.t0,
+                t1: c.t1,
+                closed: c.closed,
+            };
+            let proj = match &c.curve {
+                Curve::Line { origin, dir } => Proj::Line {
+                    origin: *origin,
+                    dir: *dir,
+                },
+                Curve::Circle { frame, .. } => Proj::Circle(*frame),
+                _ => unreachable!("Umrisskandidaten sind Geraden und Kreise"),
+            };
+            for r in trim_to_face(
+                &fg,
+                &path,
+                &proj,
+                &in_face,
+                &tol,
+                SNAP_FACTOR * tol.linear,
+                progress,
+            )? {
+                push(c.curve.clone(), r.a, r.b)?;
             }
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 /// Zähler für den Rechenaufwand der Spline-Umrisse einer Fläche (Rasterpunkte und dichte
