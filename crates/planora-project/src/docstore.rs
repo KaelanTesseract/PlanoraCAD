@@ -21,6 +21,12 @@ pub const MAX_BRANCH_CHARS: usize = 60;
 pub const MAX_COMMENT_CHARS: usize = 500;
 /// Mehr Versionen in einer `dokument.json` gelten als beschädigt.
 const MAX_VERSIONS: usize = 100_000;
+/// Größte `dokument.json`, die gelesen wird; [`MAX_VERSIONS`] Einträge mit langen Kommentaren haben
+/// darin Platz.
+const MAX_INDEX_BYTES: u64 = 256 << 20;
+/// Größte Versionsdatei oder Autosicherung, die gelesen wird: mehr als alle erlaubten Netze, Bilder
+/// und STEP-Texte eines Dokuments zusammen (als Text je ein Drittel länger).
+const MAX_VERSION_BYTES: u64 = 4 << 30;
 const PROGRAM: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone, Debug, PartialEq)]
@@ -327,12 +333,33 @@ struct AutosaveFile {
     inhalt: String,
 }
 
+/// Liest eine Textdatei bis `max` Bytes; eine größere gar nicht erst.
+fn read_text(path: &Path, max: u64) -> std::io::Result<String> {
+    use std::io::{Error, ErrorKind, Read};
+    let too_large = || {
+        let text = tr!("proj-file-too-large", max = max >> 20);
+        Error::new(ErrorKind::FileTooLarge, text)
+    };
+    let file = fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    if len > max {
+        return Err(too_large());
+    }
+    let mut text = String::with_capacity(usize::try_from(len).unwrap_or(0));
+    // Die Datei kann beim Lesen noch wachsen.
+    file.take(max + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > max {
+        return Err(too_large());
+    }
+    Ok(text)
+}
+
 /// Liest Versionsbaum und Befund, ohne Sperre und ohne etwas zu ändern (für schreibgeschützte
 /// Ansichten und Listen).
 pub fn peek(dir: &Path) -> Result<(DocumentInfo, OpenReport)> {
     let doc = dir.join(DOCUMENT_FILE);
     let origin = doc.display().to_string();
-    let text = fs::read_to_string(&doc).map_err(|e| ProjectError::io(&doc, &e))?;
+    let text = read_text(&doc, MAX_INDEX_BYTES).map_err(|e| ProjectError::io(&doc, &e))?;
     let text = check_head(&text, &origin)?;
     let file: DocFile = serde_json::from_str(text)
         .map_err(|e| ProjectError::corrupt(origin.clone(), e.to_string()))?;
@@ -382,7 +409,7 @@ pub fn read_version_noted(dir: &Path, n: u32) -> Result<(Snapshot, Vec<String>)>
         )));
     }
     let path = dir.join(VERSIONS_DIR).join(version_file(n));
-    let text = fs::read_to_string(&path).map_err(|e| ProjectError::io(&path, &e))?;
+    let text = read_text(&path, MAX_VERSION_BYTES).map_err(|e| ProjectError::io(&path, &e))?;
     decode_with_blobs(dir, &text, &path.display().to_string())
 }
 
@@ -590,7 +617,7 @@ impl DocStore {
             )));
         }
         let path = self.dir.join(VERSIONS_DIR).join(version_file(n));
-        let text = fs::read_to_string(&path).map_err(|e| ProjectError::io(&path, &e))?;
+        let text = read_text(&path, MAX_VERSION_BYTES).map_err(|e| ProjectError::io(&path, &e))?;
         decode_with_blobs(&self.dir, &text, &path.display().to_string())
     }
 
@@ -601,7 +628,7 @@ impl DocStore {
         let mut keep = BTreeSet::new();
         for v in &self.info.versions {
             let path = self.dir.join(VERSIONS_DIR).join(version_file(v.number));
-            match fs::read_to_string(&path) {
+            match read_text(&path, MAX_VERSION_BYTES) {
                 Ok(text) => keep.extend(plugin_blobs::references(&text)?),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(_) => return None,
@@ -614,7 +641,7 @@ impl DocStore {
     /// Verweise der Autosicherung auf der Platte je Abschnitt (leer ohne Datei); `None`, wenn
     /// sie sich nicht lesen lässt.
     fn autosave_file_refs(&self) -> Option<BTreeMap<String, String>> {
-        match fs::read_to_string(self.dir.join(AUTOSAVE_FILE)) {
+        match read_text(&self.dir.join(AUTOSAVE_FILE), MAX_VERSION_BYTES) {
             Ok(text) => {
                 let text = check_head(&text, "").ok()?;
                 let f: AutosaveFile = serde_json::from_str(text).ok()?;
@@ -936,7 +963,7 @@ impl DocStore {
             return Ok(None);
         }
         let origin = path.display().to_string();
-        let text = fs::read_to_string(&path).map_err(|e| ProjectError::io(&path, &e))?;
+        let text = read_text(&path, MAX_VERSION_BYTES).map_err(|e| ProjectError::io(&path, &e))?;
         let text = check_head(&text, &origin)?;
         let f: AutosaveFile = serde_json::from_str(text)
             .map_err(|e| ProjectError::corrupt(origin.clone(), e.to_string()))?;
@@ -971,6 +998,22 @@ impl DocStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Eine unsinnig große Datei wird nicht erst in den Speicher gelesen; die Meldung sagt, woran
+    /// es liegt.
+    #[test]
+    fn an_oversized_document_file_is_refused_before_reading() {
+        let dir = std::env::temp_dir().join(format!("planora-big-{}.pcad", new_id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = fs::File::create(dir.join(DOCUMENT_FILE)).unwrap();
+        file.set_len(300 * 1024 * 1024).unwrap();
+        drop(file);
+        let e = peek(&dir).unwrap_err();
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(matches!(e, ProjectError::Io { .. }), "{e:?}");
+        let e = e.to_string();
+        assert!(e.contains(&tr!("proj-file-too-large", max = 256)), "{e}");
+    }
 
     #[test]
     fn failed_create_removes_the_folder_it_made() {

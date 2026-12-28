@@ -3784,6 +3784,7 @@ update-detail-thread = Thread: { $error }
 update-detail-create-dir = Ordner anlegen: { $error }
 
 ## Fehlermeldungen der Projektdateien
+proj-file-too-large = Die Datei ist zu groß; erlaubt sind höchstens { $max } MB.
 proj-err-io = Dateifehler bei „{ $path }“: { $msg }
 proj-err-corrupt = Die Datei „{ $path }“ ist beschädigt: { $msg }
 proj-err-too-new = Die Datei „{ $path }“ wurde mit einer neueren Programmversion erstellt (Format { $found }).
