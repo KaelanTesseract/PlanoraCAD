@@ -5416,19 +5416,19 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 
 - ~~**Klick genau auf eine Dreiecksfuge** trifft die Fläche dahinter (`AppState::face_point_under`).
   0,01 mm daneben stimmt es. Betrifft jedes Fenster, das Flächen wählt.~~ Erledigt (2026-12-28). Der Strahltest hat keine Fugen mehr (`ray_triangle`).
-- **„Extrudieren“ bleibt neben „Konstruktionsgeometrie“ offen** und nimmt ihr den Klick. Bei „Drehen“
-  nicht geprüft. Die Bohrung schließt das andere Fenster.
+- ~~**„Extrudieren“ bleibt neben „Konstruktionsgeometrie“ offen** und nimmt ihr den Klick. Bei „Drehen“
+  nicht geprüft. Die Bohrung schließt das andere Fenster.~~ Nicht nachstellbar (2026-12-28): In beiden Richtungen schließt das andere Fenster, auch bei „Drehen“ (`fenster_nacheinander::extrude_and_revolve_close_the_construction_window`, `construction_window_closes_extrude_and_revolve`); abgesichert, nichts geändert.
 - **`slots_may_move` (`ops.rs`) kennt „Drehen“ nicht:** Ändert man dort Operation oder Körper, bekommen
   spätere Bezüge ohne gemerkte Kennung vorher keine. Beim Extrudieren und Bohren geschieht das.
-- **Verlorene Vorgabe wird gespeichert:** Hat ein Befehl seine Werkstaste an eine eigene Belegung
-  verloren und ändert man danach eine Taste, steht der Verlust dauerhaft in der Datei.
-- **Frei gewordene Taste:** Ein Plug-in, dessen Vorschlag an einer belegten Taste scheiterte, bekommt
-  sie erst beim nächsten Anmelden.
+- ~~**Verlorene Vorgabe wird gespeichert:** Hat ein Befehl seine Werkstaste an eine eigene Belegung
+  verloren und ändert man danach eine Taste, steht der Verlust dauerhaft in der Datei.~~ Erledigt (2026-12-28): Wer eine Aktion ändert, die eine Taste an ein Plug-in verliehen hat, behält diese Taste, auch in der Datei (`keymap::note_edit`; `keymap_plugins::editing_a_lending_action_keeps_the_lent_key`).
+- ~~**Frei gewordene Taste:** Ein Plug-in, dessen Vorschlag an einer belegten Taste scheiterte, bekommt
+  sie erst beim nächsten Anmelden.~~ Erledigt (2026-12-28): Jede Änderung an einer Taste stimmt neu mit den Plug-ins ab; eine frei gewordene Taste kommt ohne neue Anmeldung an (`keymap_plugins::freed_key_reaches_the_plugin_without_a_new_login`).
 - **Kernelmeldungen auf Englisch** (`blend/build.rs`, `blend/error.rs`) nennen Flächen einer Bohrung
   mit ihrem deutschen Namen. Überall sonst sind die Namen übersetzt.
-- **Knöpfe springen im Querschnitt-Fenster:** Verschwindet der Hinweis „Genaue Kontur wird berechnet …“, rutschen
+- ~~**Knöpfe springen im Querschnitt-Fenster:** Verschwindet der Hinweis „Genaue Kontur wird berechnet …“, rutschen
   OK und Abbrechen hoch. Ein Klick genau in diesem Moment geht daneben. Zwei Tests waren deshalb unter
-  Last manchmal rot; sie warten jetzt auf die Rechnung.
+  Last manchmal rot; sie warten jetzt auf die Rechnung.~~ Erledigt (2026-12-28): Der Platz des Hinweises bleibt frei, die Knöpfe stehen still (`section_dialog::buttons_do_not_jump_when_the_contour_hint_disappears`).
 
 ## TP 13 Etappe 1 – Schale (Zweig `feature/tp13-direkt`)
 
@@ -5440,8 +5440,8 @@ Stand: 2026-12-23. Spec: `specs/2026-12-23-tp13-direkt-aendern-design.md`, Plan:
 - **Sackbohrung mit Spitze:** erledigt mit TP 13 Etappe 2 (`skin.rs`, `beyond_tip`): „Scharfkantig“ nach innen gelingt.
 - **Sehr flache Bögen:** erledigt am 2026-12-23. Dünne Wände an Kreis- und Ellipsenbögen (geprüft mit R 1000, 0,2 bis 2 mm) scheiterten an der Booleschen Differenz (`NotClosed`), weil die Randpolygone neben dem Bogen lagen. Freiformkurven und -flächen sind unverändert.
 - **Tangentiale Berührung** gekrümmter Flächen, die keine Nachbarn sind, lehnt der Kernel wie bisher ab.
-- **Körper nachträglich in eine Schale aufnehmen:** erledigt am 2026-12-23, ebenso für „Extrudieren“, „Drehen“ und „Bohrung“ (`Document::recompute_and_rewire`): Spätere Schritte an diesem Körper bleiben heil, auch beim Herausnehmen. Das Schalenfenster zeigt vor dem Übernehmen keine Zahl der betroffenen Schritte, anders als „Extrudieren“.
-- **Eingabe vor fertiger Vorschau:** Beim Bearbeiten übernimmt die Eingabetaste auch eine Dicke, die sich danach als zu groß erweist. Der Schritt meldet den Fehler, Rückgängig hilft. Wie bei „Extrudieren“.
+- **Körper nachträglich in eine Schale aufnehmen:** erledigt am 2026-12-23, ebenso für „Extrudieren“, „Drehen“ und „Bohrung“ (`Document::recompute_and_rewire`): Spätere Schritte an diesem Körper bleiben heil, auch beim Herausnehmen. ~~Das Schalenfenster zeigt vor dem Übernehmen keine Zahl der betroffenen Schritte, anders als „Extrudieren“.~~ Erledigt (2026-12-28): Das Fenster nennt beim Bearbeiten die Zahl der späteren Schritte, die umgehängt werden (`shell_dialog::edit_shows_the_count_of_affected_later_steps`).
+- ~~**Eingabe vor fertiger Vorschau:** Beim Bearbeiten übernimmt die Eingabetaste auch eine Dicke, die sich danach als zu groß erweist. Der Schritt meldet den Fehler, Rückgängig hilft. Wie bei „Extrudieren“.~~ Erledigt (2026-12-28) für „Schale“: Die Eingabetaste prüft die Dicke vor dem Übernehmen (`shell_dialog::edit_enter_before_the_preview_refuses_a_too_thick_wall`).
 
 ### Nachzumessen in Fusion
 - Rand an schrägen Nachbarn der entfernten Fläche (Entwurf §5.1): Hier liegt er auf der entfernten Fläche oder ihrer Verlängerung.
@@ -5621,10 +5621,10 @@ Stand: 2026-12-24. Plan: `plans/2026-12-24-tp13-etappe2-flaechen.md`, Messwerte:
 - Verbundener Zapfen, dessen Extrusionsabstand mit Q negativ wird: Hier verschwindet der Zapfen ohne Meldung, es entsteht keine Tasche, und an der Oberseite bleiben zusätzliche Teilflächen.
 
 ### Kleinigkeiten aus der Gesamtprüfung (2026-12-24)
-- „Fläche ersetzen“ weist eine Zielfläche am selben Körper nur beim Wählen des Ziels ab. Wird danach eine Quellfläche an diesem Körper gewählt, kommt erst „Die Zielfläche ist zu klein“.
-- Q ohne Auswahl, dann Klick auf einen Netzkörper: „Fläche versetzen“ öffnet sich mit leerer Wahl, ohne den Hinweis zu Netzkörpern (nur gelesen, nicht nachgestellt).
+- ~~„Fläche ersetzen“ weist eine Zielfläche am selben Körper nur beim Wählen des Ziels ab. Wird danach eine Quellfläche an diesem Körper gewählt, kommt erst „Die Zielfläche ist zu klein“.~~ Erledigt (2026-12-28): Auch eine Quellfläche am Körper des Ziels wird schon beim Wählen abgewiesen (`replace_face_dialog::source_on_the_body_of_the_target_is_refused_when_picked`).
+- ~~Q ohne Auswahl, dann Klick auf einen Netzkörper: „Fläche versetzen“ öffnet sich mit leerer Wahl, ohne den Hinweis zu Netzkörpern (nur gelesen, nicht nachgestellt).~~ Erledigt (2026-12-28): Der Hinweis zu Netzkörpern steht jetzt da (`press_pull::mesh_face_from_q_says_why_nothing_is_picked`).
 - „Drücken/Ziehen“, „Fläche versetzen“ und „Fläche ersetzen“ haben keinen Knopf in der Werkzeugleiste und keinen Eintrag in der Rechtsklick-Liste einer Fläche. Das Rad hat „Drücken/Ziehen“.
-- Kein Test für einen schnellen Griffzug über den Punkt, an dem eine Tasche zum Zapfen wird.
+- ~~Kein Test für einen schnellen Griffzug über den Punkt, an dem eine Tasche zum Zapfen wird.~~ Erledigt (2026-12-28): Test ergänzt (`press_pull::fast_grip_pull_across_the_pocket_tenon_switch`); ein Fehler ließ sich nicht nachstellen.
 
 ## TP 13 Etappe 3 – Teilen und Kombinieren (Zweig `feature/tp13-direkt`)
 
@@ -5684,9 +5684,9 @@ Stand: 2026-12-26. Plan `plans/2026-12-26-tp12-etappe2.md`, Messwerte wie Etappe
 - **Skizze:** Der Pfad liegt in derselben Skizze und darf nicht Teil der Vorlage sein.
 
 ### Klein
-- Die Liste der Maße in der Skizze nennt den Pfadabstand „Abstand 1“.
-- „In Browser suchen“ klappt bei einer Ebenen-, Achsen- oder Punktkopie den Ordner „Körper“ auf statt „Konstruktion“ (`find_in.rs`, `history_bar/model.rs`).
-- „Umkehren“ von Hand geht verloren, wenn man danach eine weitere Kurve zum Pfad nimmt: Die Reihe beginnt wieder am näheren Ende (`pattern_dialog/path.rs`, `sketch_pattern.rs`).
+- ~~Die Liste der Maße in der Skizze nennt den Pfadabstand „Abstand 1“.~~ Erledigt (2026-12-28): Beim Pfadmuster heißt das Maß „Abstand“ (`sketch_view::constraint_name_among`; `sketch_pattern_path::the_path_distance_is_not_called_distance_one`).
+- ~~„In Browser suchen“ klappt bei einer Ebenen-, Achsen- oder Punktkopie den Ordner „Körper“ auf statt „Konstruktion“ (`find_in.rs`, `history_bar/model.rs`).~~ Erledigt (2026-12-28): Es öffnet „Konstruktion“ (`history_bar::model::reveal_rows`; `pattern_construct::find_in_browser_opens_the_construction_folder_for_plane_copies`).
+- ~~„Umkehren“ von Hand geht verloren, wenn man danach eine weitere Kurve zum Pfad nimmt: Die Reihe beginnt wieder am näheren Ende (`pattern_dialog/path.rs`, `sketch_pattern.rs`).~~ Erledigt (2026-12-28): Die von Hand gewählte Richtung bleibt, im Modell und in der Skizze (`pattern_dialog_path::a_manual_reverse_survives_another_pick`, `sketch_pattern_path::a_manual_flip_survives_another_click`).
 - Wird ein geschlossener Skizzenpfad an seinem Anfang gerundet oder gebrochen, löst sich die Anordnung auf, statt mit dem neuen Anfang weiterzulaufen.
 
 ## TP 12 Etappe 3 – Arbeitsschritte anordnen und spiegeln (Zweig `feature/tp12-muster`)
@@ -5723,7 +5723,7 @@ Lücken gegen Fusion:
 - Loch mit gerundetem Rand, dessen Kopie halb über die Körperkante ragt (g5b, Fusion 39234,525 mm³): Der Rundungskern kann diese Ecke nicht, der Schritt meldet einen Fehler.
 - Zapfen mit Fußrundung auf einer höheren Stufe, wenn vom Zapfen nur noch genau die Höhe der Rundung übrig bleibt (k2, Fusion 56994,74 mm³): Meldung „Das Maß ist zu groß“.
 - Kegelloch, dessen Spitze an der neuen Stelle im Material läge: Die Kopie fällt ohne Hinweis weg. In Fusion nicht nachgemessen; die Regel stammt von den Zapfen (e5b–d).
-- Browser, älterer Fehler: Ist der Grundkörper unterdrückt, steht eine spätere ausschneidende Extrusion als eigene Zeile unter „Körper“ (Anordnung und Spiegelung nicht mehr).
+- ~~Browser, älterer Fehler: Ist der Grundkörper unterdrückt, steht eine spätere ausschneidende Extrusion als eigene Zeile unter „Körper“ (Anordnung und Spiegelung nicht mehr).~~ Erledigt (2026-12-28): Ein Ausschneiden ohne Zielkörper bekommt keine eigene Zeile mehr (`tree_ui::a_cut_without_a_target_has_no_row_when_the_base_body_is_suppressed`).
 - Wird eine gewählte Fläche später geteilt, findet der Schritt nur noch ein Stück davon. In den Proben stimmte das Ergebnis trotzdem.
 - Komponenten (TP 17). Bohrung und Gewinde als Arbeitsschritt kamen mit Etappe 5.
 
