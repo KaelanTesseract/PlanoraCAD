@@ -26,7 +26,7 @@ const THIN: [(f64, f64); 6] = [
     (0.0, 10.0),
 ];
 
-const HERE: [(f64, f64); 1] = [(20.0, 20.0)];
+pub(crate) const HERE: [(f64, f64); 1] = [(20.0, 20.0)];
 
 fn metric(name: &str, internal: bool, right: bool) -> ThreadSpec {
     let class = if internal { "6H" } else { "6g" };
@@ -35,7 +35,7 @@ fn metric(name: &str, internal: bool, right: bool) -> ThreadSpec {
 }
 
 /// M6 durch alles; `range` ist Länge und Versatz.
-fn tapped_at(
+pub(crate) fn tapped_at(
     d: &mut Document,
     at: &[(f64, f64)],
     modeled: bool,
@@ -55,7 +55,12 @@ pub(crate) fn tapped(d: &mut Document) -> FeatureId {
 }
 
 /// Schritt „Gewinde“ an den runden Flächen mit dem Radius `r` des letzten Körpers.
-fn thread_on(d: &mut Document, r: f64, name: &str, part: Option<ThreadPart>) -> FeatureId {
+pub(crate) fn thread_on(
+    d: &mut Document,
+    r: f64,
+    name: &str,
+    part: Option<ThreadPart>,
+) -> FeatureId {
     let last = d.visible_bodies().last().unwrap().body;
     let s = d.body(last).unwrap();
     let round = |f: &planora_kernel::Face| matches!(&f.surface, Surface::Cylinder { radius, .. } if (radius - r).abs() < 1e-9);
@@ -81,7 +86,7 @@ fn bore(d: &mut Document) -> FeatureId {
     pin(d, (20.0, 20.0), 2.5, 0.0, 10.0, BodyOp::Cut)
 }
 
-fn stud(d: &mut Document) -> FeatureId {
+pub(crate) fn stud(d: &mut Document) -> FeatureId {
     pin(d, (20.0, 20.0), 3.0, 10.0, 12.0, BodyOp::Join)
 }
 

@@ -34,7 +34,7 @@ pub mod topology;
 mod transform;
 pub mod validate;
 
-pub use blend::topo::{COPY_ROLE_MARK, base_role, copied_from, copy_role};
+pub use blend::topo::{COPY_ROLE_MARK, base_role, copied_from, copy_role, copy_slot};
 pub use blend::{BlendEdge, BlendError, BlendKind, BlendRequest, Blended};
 pub use boolean::{
     BoolOp, BooleanError, NURBS_NODE_TOL, SectionError, SectionPartial, SectionPiece,

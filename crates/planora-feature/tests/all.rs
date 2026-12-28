@@ -168,6 +168,8 @@ mod pattern_holes;
 mod pattern_layout;
 #[path = "pattern_path.rs"]
 mod pattern_path;
+#[path = "pattern_thread_lines.rs"]
+mod pattern_thread_lines;
 #[path = "pattern_threads.rs"]
 mod pattern_threads;
 #[path = "placement.rs"]

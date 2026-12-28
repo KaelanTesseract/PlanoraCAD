@@ -20,7 +20,7 @@ use crate::model::{BodyRef, Document, FeatureId};
 use crate::planes::{PlaneBase, resolve_plane_base};
 
 /// Nummer der ersten Kopie eines Körpers für [`piece_key`].
-const FIRST_COPY: usize = 1;
+pub(super) const FIRST_COPY: usize = 1;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MirrorStep {
