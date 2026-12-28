@@ -272,6 +272,8 @@ impl Target {
                 dq.length_squared(),
                 dq.dot(rq),
                 (rq.length() - radius) * (rq.length() + radius),
+                *radius,
+                tol.linear,
             ),
             Surface::Cone { radius, slope, .. } => {
                 // Radius der Fläche auf der Höhe des Geradenpunkts: r0 + r1·t. Negativ wäre der
@@ -281,13 +283,19 @@ impl Target {
                     dq.length_squared() - r1 * r1,
                     dq.dot(rq) - r0 * r1,
                     (rq.length() - r0) * (rq.length() + r0),
+                    r0.abs(),
+                    tol.linear,
                 );
                 hits.retain(|t| r0 + r1 * t >= -tol.linear);
                 hits
             }
-            Surface::Sphere { radius, .. } => {
-                quadratic(1.0, d.dot(r), (r.length() - radius) * (r.length() + radius))
-            }
+            Surface::Sphere { radius, .. } => quadratic(
+                1.0,
+                d.dot(r),
+                (r.length() - radius) * (r.length() + radius),
+                *radius,
+                tol.linear,
+            ),
             // Ovale Flächen lehnt [`resolve_target`] schon mit ihrem Namen ab.
             Surface::Torus { .. }
             | Surface::EllipticCylinder { .. }
@@ -301,10 +309,19 @@ impl Target {
 }
 
 /// Reelle Lösungen von a·t² + 2b·t + c = 0 im darstellbaren Bereich. Stabil auch für kleines `a`
-/// (Achse fast parallel zu Mantellinie oder Zylinder); eine Berührung zählt als Treffer.
-fn quadratic(a: f64, b: f64, c: f64) -> Vec<f64> {
+/// (Achse fast parallel zu Mantellinie oder Zylinder); eine Berührung zählt als Treffer. `radius` ist
+/// der Radius der Fläche am Start, `linear` die Genauigkeit der Lage.
+fn quadratic(a: f64, b: f64, c: f64, radius: f64, linear: f64) -> Vec<f64> {
     /// Rundungsfehler der Diskriminante bei Berührung, bezogen auf ihre Summanden.
     const TOUCH: f64 = 1e-12;
+    // Berührung im Start selbst: Er liegt auf der Fläche (c = Abstand · 2r) und die Achse läuft an
+    // ihr entlang. Beide Summanden der Diskriminante sind dann nur noch Rundung.
+    if a.abs() > PARALLEL_SIN
+        && b.abs() <= a.abs() * linear
+        && c.abs() <= linear * (2.0 * radius + linear)
+    {
+        return vec![0.0];
+    }
     let disc = b * b - a * c;
     if disc < -TOUCH * (b * b).max((a * c).abs()) {
         return vec![];
@@ -756,6 +773,37 @@ mod tests {
         // Die Fläche ist unbegrenzt: schräg weit oberhalb des Körpers.
         let d = DVec3::new(1.0, 0.0, 1.0);
         assert_hit(c(), [-30.0, 0.0, 500.0], d, 20.0 * 2.0_f64.sqrt());
+    }
+
+    /// T-A1: Berührt die Achse eine runde Fläche genau am Start, liegt das Ziel dort; es wird nicht
+    /// verfehlt. Rundung darf daran nichts ändern.
+    #[test]
+    fn a_target_touched_at_the_start_lies_in_the_placement_plane() {
+        let frame = Frame::from_origin_normal(DVec3::new(0.3, -0.7, 1.1), DVec3::Z);
+        let (r, slope) = (7.3, -0.4);
+        for k in 0..60 {
+            let (s, c) = (0.1 + 0.1 * f64::from(k)).sin_cos();
+            let (out, along) = (DVec3::new(c, s, 0.0), DVec3::new(-s, c, 0.0));
+            // Genau darauf und um weniger als die Genauigkeit daneben.
+            for off in [0.0, 4e-7, -4e-7] {
+                let o = (frame.origin + out * (r + off)).to_array();
+                for surface in [
+                    Surface::Cylinder { frame, radius: r },
+                    Surface::Sphere { frame, radius: r },
+                    Surface::Cone {
+                        frame,
+                        radius: r,
+                        slope,
+                    },
+                ] {
+                    assert_miss(surface, o, along, tr!("hole-error-target-at-start"));
+                }
+            }
+            // Deutlich daneben bleibt es verfehlt.
+            let o = (frame.origin + out * (r + 1e-3)).to_array();
+            let surface = Surface::Cylinder { frame, radius: r };
+            assert_miss(surface, o, along, tr!("hole-error-target-miss"));
+        }
     }
 
     #[test]
