@@ -205,7 +205,7 @@ pub use plugin_bodies::{
 pub use plugin_sections::{
     MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, PluginSection, SectionData,
 };
-pub use points::{CenterRef, PointDef, PointFeature, compute_point};
+pub use points::{CenterRef, PointDef, PointFeature, compute_point, curve_center};
 pub use pull_direction::{DirectionRef, PullDirection, direction_kind_ok, resolve_direction};
 pub use recompute::{RecomputeReport, VisibleBody, recompute_runs};
 pub use refs::{

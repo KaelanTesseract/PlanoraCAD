@@ -20,7 +20,6 @@ pub use crate::hole_choice::{
     DEFAULT_DIAMETER, DEFAULT_THREAD_LENGTH, DEFAULT_TIP_ANGLE, HoleExtentKind, HoleMemory,
     HoleShapeKind, HoleTapKind, HoleValues, start_size,
 };
-use crate::hole_grip::HoleGrips;
 use crate::hole_pick::AxesFor;
 use crate::hole_state::{HoleBodies, HoleSpec, affected_later_steps_hole, hole_run};
 use crate::icons::{ExtrudeIcon, HoleIcon, IconSource};
@@ -830,7 +829,7 @@ impl HoleForm {
             return false;
         }
         // Hat Esc in diesem Bild nur einen Zug am Griff abgebrochen, bleibt das Fenster offen.
-        let esc_taken = state.hole_grip.as_ref().is_some_and(HoleGrips::esc_taken);
+        let esc_taken = state.hole_grip.as_ref().is_some_and(|g| g.esc_taken());
         self.take_clicks(state);
         self.take_grip(state);
         self.refresh(state);

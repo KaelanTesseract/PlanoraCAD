@@ -6,11 +6,12 @@
 
 use crate::extrude_grip::{ANGLE_STEP, LENGTH_STEP, Pointer, snap};
 use crate::formula_field::value_field_text;
+use crate::grip_set::paint_value;
 use crate::plane_grip::{
     ARROW_PX, GripDrag, GripShape, Map, PlaneGrip, arrow, dragged, grab, nearest, paint_one, usable,
 };
 use crate::state::AppState;
-use egui::{Align2, FontId, PointerButton, Pos2, Rect, Stroke, StrokeKind, Vec2, vec2};
+use egui::{Align2, FontId, Pos2, Rect, Stroke, StrokeKind, Vec2, vec2};
 use planora_feature::ParamUnit;
 use planora_feature::pattern::layout::MAX_INSTANCES;
 use planora_math::DVec3;
@@ -273,15 +274,7 @@ pub fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2
     if state.pattern_grip.is_none() {
         return false;
     }
-    let typing = crate::viewport::typing(ui.ctx());
-    let p = ui.input(|i| Pointer {
-        down: i.pointer.primary_down(),
-        pressed: i.pointer.primary_pressed(),
-        pos: i.pointer.latest_pos(),
-        secondary: i.pointer.button_pressed(PointerButton::Secondary),
-        esc: i.key_pressed(egui::Key::Escape) && !typing,
-    });
-    grip_input(state, rect, hover, p);
+    grip_input(state, rect, hover, Pointer::read(ui));
     state.pattern_grip.as_ref().is_some_and(PatternGrips::busy)
 }
 
@@ -328,9 +321,7 @@ pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState) {
         let text = format!("{}×", c.count);
         painter.text(at, Align2::CENTER_CENTER, text, font, col.text);
     }
-    if let Some(v) = g.held().and_then(|i| g.spec.values[i])
-        && let Some(p) = painter.ctx().input(|i| i.pointer.latest_pos())
-    {
+    if let Some(v) = g.held().and_then(|i| g.spec.values[i]) {
         let text = match v.shape {
             GripShape::Angle { value, .. } => {
                 format!("{}°", value_field_text(value, ParamUnit::Angle))
@@ -341,11 +332,7 @@ pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState) {
                 planora_i18n::current_unit().symbol()
             ),
         };
-        let galley = painter.layout_no_wrap(text, FontId::proportional(14.0), col.text);
-        let at = p + vec2(16.0, -26.0);
-        let bg = Rect::from_min_size(at, galley.size()).expand(4.0);
-        painter.rect_filled(bg, 4.0, col.label_bg);
-        painter.galley(at, galley, col.text);
+        paint_value(painter, state, text);
     }
 }
 

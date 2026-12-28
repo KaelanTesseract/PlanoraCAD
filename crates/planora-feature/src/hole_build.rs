@@ -24,7 +24,7 @@ use crate::planes::{
     PARALLEL_SIN, PlaneBase, base_turn_normal, resolve_plane_base, resolve_point,
     sketch_turn_normal,
 };
-use crate::points::{center, straight_edge};
+use crate::points::{center, curve_center, straight_edge};
 use crate::refs::{EdgeRef, FaceRef, first_face, resolve_edge, resolve_face};
 use crate::ucs::face_normal;
 
@@ -377,13 +377,10 @@ fn edge_mid(e: &EdgeRef, solids: &[&Solid], tol: &Tolerance) -> Result<DVec3, Fe
     let found = resolve_edge(solids, e, tol)?;
     let solid = solids[found.body];
     let edge = &solid.edges[found.edge];
-    match &edge.curve {
-        Curve::Line { .. } => {
-            Ok((solid.vertices[edge.start].point + solid.vertices[edge.end].point) / 2.0)
-        }
-        Curve::Circle { frame, .. } | Curve::Ellipse { frame, .. } => Ok(frame.origin),
-        Curve::Nurbs(_) => Err(invalid(tr!("hole-error-edge-mid"))),
+    if let Curve::Line { .. } = edge.curve {
+        return Ok((solid.vertices[edge.start].point + solid.vertices[edge.end].point) / 2.0);
     }
+    curve_center(&edge.curve).ok_or_else(|| invalid(tr!("hole-error-edge-mid")))
 }
 
 /// Hülle des bewegten Quaders `b`.
