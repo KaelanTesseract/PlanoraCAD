@@ -572,7 +572,7 @@ const ANALYTIC_EDGE_FACTOR: f64 = 1.0;
 /// und Verschweißen arbeiten mit der weiteren Knotentoleranz; ein Gebilde dünner als diese (etwa
 /// ein Deckel 1e-5 unter einer Mantelkante) würde sonst still zu einer Fläche verschmolzen, deren
 /// Kanten neben ihr liegen. Rein analytische Operationen laufen nicht hierüber (unverändert).
-fn check_freeform_result(s: &Solid, tol: &Tolerance) -> Result<(), BooleanError> {
+pub(crate) fn check_freeform_result(s: &Solid, tol: &Tolerance) -> Result<(), BooleanError> {
     let limit = ANALYTIC_EDGE_FACTOR * tol.linear;
     let fail = || BooleanError::FreeformLimit(thin_feature());
     for (_, e) in s.edges.iter() {

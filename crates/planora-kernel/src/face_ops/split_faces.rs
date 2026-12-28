@@ -297,7 +297,7 @@ fn continued(sections: &[Seg], tol: &Tolerance) -> Option<(usize, usize, Seg)> {
 }
 
 /// Lässt Stücke weg, die mit einem Ende frei in der Fläche stehen: Sie trennen nichts.
-fn joined(mut sections: Vec<Seg>, g: &FaceGeom, tol: &Tolerance) -> Vec<Seg> {
+pub(super) fn joined(mut sections: Vec<Seg>, g: &FaceGeom, tol: &Tolerance) -> Vec<Seg> {
     let gap = tol.linear * 10.0;
     loop {
         let free = |i: usize, p: DVec3, other_end: DVec3| {

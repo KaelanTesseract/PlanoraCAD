@@ -773,8 +773,10 @@ fn an_unreachable_target_is_an_error_with_a_reason() {
     ));
 }
 
+/// Die Rundung am Rand gilt nur, wo es sie gibt; in der Mitte des Zylinders trifft die Achse sie
+/// nicht. Treffer am Torus prüft `hole_any_target`.
 #[test]
-fn a_torus_is_no_target() {
+fn a_torus_beside_the_axis_is_missed() {
     let mut d = Document::new();
     let z = neu(
         &mut d,
@@ -802,7 +804,7 @@ fn a_torus_is_no_target() {
         HoleTarget::Base(PlaneBase::Face(torus)),
     );
     let text = fehler(&d, &h);
-    assert!(text.contains(&tr!("hole-error-target-surface")), "{text}");
+    assert!(text.contains(&tr!("hole-error-target-miss")), "{text}");
 }
 
 /// Prisma der Höhe `height` über der geschlossenen Kurve, die `draw` auf `plane` zeichnet.

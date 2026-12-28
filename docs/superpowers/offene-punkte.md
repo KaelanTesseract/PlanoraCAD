@@ -5246,7 +5246,7 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 
 ### Grenzen der Bohrung
 
-- **Ziele von „Bis“:** Torus- und Freiformflächen gehen nicht.
+- ~~**Ziele von „Bis“:** Torus- und Freiformflächen gehen nicht.~~ Erledigt am 28.12.2026 (Restpunkte 5.8).
 - **Berührung von innen:** Liegt das Loch im Material und berührt es eine vorhandene Wand genau,
   schneidet der Kernel nicht. Dieses Loch fehlt dann, das Feature warnt. Berührung von außen nimmt
   nichts weg und warnt nicht.
@@ -5544,7 +5544,7 @@ Bekannte Grenzen, älter als TP 9 (dieselben Körper scheitern ohne die neuen Sc
 
 - **Kosmetische Gewinde gehen mit dem Körper (eigene Entscheidung):** Verschieben, Ausrichten und Maßstab bilden die Linie genauso ab wie den Körper; bei „Nicht einheitlich“ wird sie also oval und ihre Steigung gestreckt. Eine Kopie hat ihr eigenes Gewinde, ein entfernter Körper keines. Das gilt genauso für den Schritt „Gewinde“, auch bei Teillängen. Bezeichnung und Maße in den Schritten „Bohrung“ und „Gewinde“ bleiben unverändert: Ein auf das Doppelte skaliertes M10 heißt dort weiter M10. Ändert ein späterer Schritt die Fläche selbst (etwa „Fläche versetzen“), entfällt die Linie dort. Nach „Flächen verschieben“ geht die Linie des Schritts „Gewinde“ mit einer seitlich verschobenen Wand mit, die einer Gewindebohrung entfällt; gekippt entfallen beide. Wandert nur ein Nachbar wie der Deckel, bleibt die Linie, soweit ihre Wand noch steht. Auch die Vorschau der drei Fenster nimmt die Linie mit. Der kleine Abstand der Linie zur Wand (0,02 mm) bleibt beim Skalieren gleich. In Fusion nicht gemessen.
 - **Drücken/Ziehen an einem ausgerichteten Körper (Bezüge, die nur halb mitwandern):** Hängt die Bewegung an der gezogenen Fläche, ändert Q nicht die Zahl der Extrusion, sondern legt einen neuen Versatz an, damit die Fläche unter der Hand wandert. Erkannt werden Bezüge direkt am Körper (Fläche, Kante, Ende einer Kante, Fangpunkt darauf). Nicht erkannt werden die Mitte einer Kante, die auf der gezogenen Fläche endet (sie wandert nur um die Hälfte mit), und ein Punkt, eine Achse oder ein Benutzerkoordinatensystem, die als eigener Schritt an der Fläche hängen. Dann ändert Q die Zahl der Extrusion, und der Körper verschiebt sich dabei mit seinem Bezug. Das Ergebnis ist gültig und mit Strg+Z zurückzunehmen.
-- **„Bis“ an einer ovalen Fläche:** Geht nicht; die Meldung nennt die Fläche. In einen ovalen Körper bohren geht, auch durch die ovale Seite hinaus („Alle“). Fusion-Verhalten nicht gemessen.
+- ~~**„Bis“ an einer ovalen Fläche:** Geht nicht.~~ Erledigt am 28.12.2026 (T-B4, T-A22, T-C17, Restpunkte 5.8, `tests/hole_any_target.rs`): Torus, ovale Flächen und Freiform sind Ziele. Der Boden ist ein Abdruck der Zielfläche; deckt sie den Querschnitt nicht ganz ab, kommt eine Meldung.
 - **Reihenfolge in der Zeitleiste:** Die Bohrung liest auch die Körper ihrer Platzierung, ihrer Bezugskanten und ihres Ziels. Ein Schritt, der einen davon verbraucht, lässt sich nicht davor ziehen (wie bei „Fläche ersetzen“).
 - **Drücken/Ziehen an der Wand einer Bohrung:** legt wie bisher einen neuen Versatz an und ändert nicht den Durchmesser der Bohrung (Stand aus TP 11, hier nicht geändert).
 
