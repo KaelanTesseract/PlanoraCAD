@@ -186,6 +186,57 @@ Nachmessung beim Handtest (Zapfen r 6, h 10, „Optimiert“, um 60; was später
 | i3 Tasche, später Durchgangsloch im Boden | 38592,57 (11): Kopie mit geschlossenem Boden |
 | i1, i2, k6 Zapfen oder Sackloch in der Tasche, Randrundung | interner Fehler von Fusion, nicht maßgeblich |
 
+### Nachmessung für Etappe 5 (2026-12-28, nur Schnittstelle, je Fall ein eigenes Dokument)
+
+Platte 100×40×10, Bohrung oder Loch bei (20|20) von oben, M6×1 6H, Loch r=2,5, Zapfen r=3 mit h=12 und M6×1 6g. Zahlen sind Volumen in mm³ und Flächen. „R“ und „L“ ist die Gangrichtung der Kopie eines Rechtsgewindes. Mehrere Bauteile in einem Dokument lassen die Schnittstelle bei Gewindebohrungen mit einem internen Fehler scheitern; das ist kein Verhalten von Fusion.
+
+| Fall | Optimiert | Identisch | Angepasst |
+|---|---|---|---|
+| a1 Sackbohrung d6 t5, 3 im Abstand 30 | 39524,92 (12) | gleich | gleich |
+| a2 „Alle“, Kopie beginnt im höheren Teil | 59151,77 | 59434,51 | 59434,51 (nur ab der Ebene) |
+| a3 „Alle“, Kopie im dickeren Teil | 59151,77 (10) | 59434,51 (11, Sackloch) | 59151,77 (10) |
+| a4 halb über der Kante | 39762,46 | gleich | gleich |
+| a5 einzige Kopie ganz daneben | Fehler | Fehler | Fehler |
+| a6 „Bis“ zu schräger Ebene | 98770,08 | 98770,08 | 98695,87 (Tiefe je Kopie neu) |
+| a7 zweiter Körper, den das Original nicht trifft | bleibt ganz | gleich | gleich |
+| a8 Senkung; a9 zwei Skizzenpunkte | 78486,33 (14); 39049,84 (18) | gleich | gleich |
+| g1 M6 modelliert, 2 im Abstand 40 | 39524,31 (14) R | gleich R | gleich R |
+| **g2 gespiegelt** | 39523,10 **L** | 39523,10 **R** | 39524,91 **R** |
+| u7, u8 Linksgewinde | – | – | bleibt links, auch gespiegelt |
+| g3 halb über der Kante | 39642,19 (54) | 39643,62 (54) | 39643,62 (54) |
+| g4 kosmetisch | Linie an allen Kopien | gleich | gleich |
+| g5 „Alle“, dickerer Teil | 59283,06 (Gewinde wächst mit) | 59530,03 (Tiefe 10) | 59330,56 (Bohrung 20 tief, **Gewinde nur 10**) |
+| **u4, w1** „Alle“ mit vollem Gewinde (modelliert, kosmetisch), dünnerer Teil | 27666,02; 27721,25 | **Fehler „Gewindetiefe überschreitet Bohrungstiefe“** | wie Identisch |
+| w2 wie u4 mit Gewindelänge 3 | 27696,49 | 27701,01 | 27701,01 |
+| u1 einzige Kopie daneben | Fehler | Fehler | Fusion zerstört das Original (nicht nachbauen) |
+| w3 dritte Kopie daneben | fällt weg | fällt weg | fällt weg |
+| w4 zwei Punkte, einer daneben | 39287,36 (18) | gleich | gleich |
+| w5 kosmetisch + Fase 0,5 | 39597,57 (10) | gleich | gleich |
+| u2 Sackloch t8, Gewinde 5 ab 1 | 39630,60 (20) | 39630,24 | 39630,60 |
+| u3 zwei Richtungen; u6 Anordnung einer Anordnung; u9 rund (3 auf 180°) | 38574,72; 39048,01; 39286,55 | gleich | gleich |
+| x3 sich überschneidende Gewinde, 3 im Abstand 6,5 | 39285,24 (18) | gleich | gleich |
+| u5 Flächen der Gewindebohrung anordnen | 39524,31 (14) R | – | – |
+
+Schritt „Gewinde“ (modelliert, wo nicht anders gesagt), zusammen mit der Extrusion gewählt:
+
+| Fall | Optimiert | Identisch | Angepasst |
+|---|---|---|---|
+| t1 Loch + Gewinde | 39525,51 (14) R | gleich | gleich |
+| t1m gespiegelt | 39526,71 L | 39526,71 R | 39526,71 R |
+| w7 Teilgewinde 4 ab 1 gespiegelt | 39571,10 (18) | gleich | gleich |
+| **t2, t3, x2 nur das Gewinde** (ohne oder mit Loch an der Stelle) | Fehler / Gewinde wird eingesetzt | **nichts geschieht, kein Fehler** | wie Identisch |
+| t4 Zapfen + Außengewinde | 40529,23 (16) | gleich | gleich |
+| t5 halb über der Kante | Fehler | 40529,56 (17) | 40529,56 (17) |
+| **t6 ganz daneben** | Fehler | freier Zapfen **ohne** Gewinde 339,29 | freier Zapfen **mit** Gewinde 264,83 |
+| t7 nur der Zapfen | Kopie mit Gewinde 40529,23 | glatt, 40603,48 | glatt, 40603,48 |
+| t8 kosmetisch M5 auf r=3 | Kopie auf Maß r=2,45: 40452,76 | gleich | gleich |
+| w8 Extrusion „Alle“, dünnerer Teil | 27666,02 | 27669,96, kein Fehler | 27669,96 |
+| x1 Extrusion „Alle“, dickerer Teil | 59283,06 | 59530,03 (Tiefe 10) | 59292,20 (**Gewinde über die ganze Wand**) |
+| w9 Loch + Gewinde halb über der Kante | 39645,42 (54) | 39643,99 (54) | 39643,99 (54) |
+
+- **Gangrichtung:** „Identisch“ und „Angepasst“ schneiden das Gewinde an der Kopie neu und behalten seine Richtung. „Optimiert“ kopiert Flächen, dort wird aus rechts beim Spiegeln links.
+- **Länge:** Bei der Bohrung gilt die Gewindelänge des Originals, beim Schritt „Gewinde“ mit voller Länge die Wand der Kopie.
+
 ## Im Fenster gemessen (Fusion 2707.1.38, 2026-12-27)
 
 Pfad: Linie 40, Viertelbogen r = 20, Linie 40, Ecke, Linie 40; L = 151,416 mm; Würfel 6 mm am Anfang.
