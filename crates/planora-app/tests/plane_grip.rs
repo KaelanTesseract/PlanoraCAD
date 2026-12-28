@@ -256,6 +256,37 @@ fn dragging_the_turn_arrow_sets_the_angle() {
     assert!(r.value().abs() < a.abs(), "{} < {a}", r.value());
 }
 
+/// O-A4: Blickt die Ansicht fast streifend (unter 5°) auf die Drehebene, ist der Drehpfeil weder
+/// zu sehen noch zu greifen; der Winkel springt nicht.
+#[test]
+fn a_turn_arrow_seen_edge_on_is_neither_drawn_nor_taken() {
+    for (yaw_off_deg, usable) in [(0.0f64, false), (3.0, false), (12.0, true)] {
+        let mut d = PlaneDialog::new(PlaneCommand::Angle);
+        d.fill(SlotValue::Axis(AxisRef::Standard(StdAxis::X)));
+        let mut r = Rig::new(d);
+        // Blick entlang y, um `yaw_off_deg` zur x-Achse gedreht; die Drehebene steht auf x.
+        let off = yaw_off_deg.to_radians();
+        let to_camera = glam::Vec3::new(off.sin() as f32, -off.cos() as f32, 0.0);
+        // Die Ansicht setzt die Projektion je Bild aus der Kameraart.
+        r.s.set_camera_mode(planora_feature::CameraMode::Orthographic);
+        r.s.camera_mut().look_along(to_camera, glam::Vec3::Z);
+        r.frame(vec![]);
+        let GripShape::Angle { handle, .. } = r.grip() else {
+            panic!("Drehpfeil erwartet")
+        };
+        let p = plane_grip::screen_of(&r.s, SCREEN, handle).expect("im Bild");
+        assert_eq!(
+            plane_grip::grip_point(&r.s, SCREEN).is_some(),
+            usable,
+            "{yaw_off_deg}°"
+        );
+        r.press(p);
+        r.move_to(p + vec2(3.0, 40.0));
+        r.release(p + vec2(3.0, 40.0));
+        assert_eq!(r.value() != 0.0, usable, "{yaw_off_deg}°: {}", r.value());
+    }
+}
+
 #[test]
 fn other_plane_commands_have_no_grip() {
     for cmd in [PlaneCommand::Mid, PlaneCommand::ThreePoints] {

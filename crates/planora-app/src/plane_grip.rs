@@ -6,6 +6,7 @@
 //! liest Zeiger und Tasten ([`input`]), zeichnet den Griff ([`paint`]) und meldet einen neuen
 //! Wert über [`PlaneGrip::moved`], den das Fenster als Zahl in sein Feld übernimmt.
 
+use crate::sketch_view::MIN_PICK_ANGLE;
 use crate::state::AppState;
 use crate::theme::{lighten, sketch_colors, with_alpha};
 use egui::{PointerButton, Pos2, Rect, Shape, Stroke, pos2};
@@ -145,17 +146,35 @@ fn line_param(at: DVec3, dir: DVec3, ray: (DVec3, DVec3)) -> Option<f64> {
     Some((b * r.dot(w) - dir.dot(w)) / denom)
 }
 
-/// Schnitt des Strahls mit der Ebene durch `center` senkrecht zu `axis`, als Vektor von `center`.
-fn on_disc(center: DVec3, axis: DVec3, ray: (DVec3, DVec3)) -> Option<DVec3> {
+/// Schnitt des Strahls mit der Ebene durch `center` senkrecht zu `axis`. `None`, wenn der Blick
+/// flacher als [`MIN_PICK_ANGLE`] auf die Ebene fällt (der Punkt liefe sonst ins Unendliche) oder
+/// der Schnitt hinter der Kamera liegt; dieselbe Sperre wie an den Bögen der Triade.
+fn turn_plane_hit(center: DVec3, axis: DVec3, ray: (DVec3, DVec3)) -> Option<DVec3> {
     let (o, r) = ray;
     let den = r.dot(axis);
-    if den.abs() < 1e-6 {
+    if !den.is_finite() || den.abs() < MIN_PICK_ANGLE.sin() {
         return None;
     }
     let s = (center - o).dot(axis) / den;
-    let v = o + r * s - center;
+    (s >= 0.0).then(|| o + r * s)
+}
+
+/// Lage des Strahls um die Achse: der Schnitt [`turn_plane_hit`] als Vektor von `center`.
+fn on_disc(center: DVec3, axis: DVec3, ray: (DVec3, DVec3)) -> Option<DVec3> {
+    let v = turn_plane_hit(center, axis, ray)? - center;
     let v = v - axis * v.dot(axis);
     (v.length() > 1e-9).then_some(v)
+}
+
+/// Lässt sich der Griff aus dieser Ansicht ziehen? Ein Drehpfeil, auf dessen Ebene der Blick zu
+/// flach fällt, wird weder gezeichnet noch getroffen.
+pub(crate) fn usable(map: &Map, shape: GripShape) -> bool {
+    match shape {
+        GripShape::Distance { .. } => true,
+        GripShape::Angle { center, axis, .. } => map
+            .to_screen(center)
+            .is_some_and(|p| turn_plane_hit(center, axis, map.ray(p)).is_some()),
+    }
 }
 
 /// Vorzeichenbehafteter Winkel (Grad) von `a` nach `b` um `axis`.
@@ -293,7 +312,8 @@ pub fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2
             }
         }
     } else {
-        let near = hover.and_then(|p| nearest(&map, &grips, p));
+        let shown = grips.map(|g| g.filter(|g| usable(&map, g.shape)));
+        let near = hover.and_then(|p| nearest(&map, &shown, p));
         for (j, g) in grips.iter_mut().enumerate() {
             if let Some(g) = g {
                 g.hot = near == Some(j);
@@ -326,7 +346,9 @@ pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState) {
         return;
     };
     for g in [pick.grip, pick.second].into_iter().flatten() {
-        paint_one(painter, rect, state, g);
+        if usable(&Map { state, rect }, g.shape) {
+            paint_one(painter, rect, state, g);
+        }
     }
 }
 
@@ -441,7 +463,8 @@ fn point_of(state: &AppState, rect: Rect, g: PlaneGrip) -> Option<Pos2> {
             let (a, b) = arrow(&map, at, dir)?;
             Some(a + (b - a) * 0.6)
         }
-        GripShape::Angle { handle, .. } => map.to_screen(handle),
+        GripShape::Angle { handle, .. } if usable(&map, g.shape) => map.to_screen(handle),
+        GripShape::Angle { .. } => None,
     }
 }
 
@@ -449,4 +472,22 @@ fn point_of(state: &AppState, rect: Rect, g: PlaneGrip) -> Option<Pos2> {
 /// der Zugrichtung ([`crate::pull_arrow`]).
 pub fn screen_of(state: &AppState, rect: Rect, p: DVec3) -> Option<Pos2> {
     Map { state, rect }.to_screen(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// O-A4: Ein Schnitt hinter der Kamera und ein Strahl flacher als 5° geben keine Lage.
+    #[test]
+    fn the_turn_plane_is_only_hit_in_front_and_not_edge_on() {
+        let eye = DVec3::new(0.0, 0.0, 10.0);
+        let hit = |dir: DVec3| on_disc(DVec3::ZERO, DVec3::Z, (eye, dir.normalize()));
+        let v = hit(DVec3::new(0.2, 0.0, -1.0)).expect("vor der Kamera");
+        assert!((v - DVec3::X * 2.0).length() < 1e-9, "{v}");
+        assert_eq!(hit(DVec3::new(0.2, 0.0, 1.0)), None, "hinter der Kamera");
+        let flat = |deg: f64| hit(DVec3::new(1.0, 0.0, -deg.to_radians().tan()));
+        assert_eq!(flat(4.9), None);
+        assert!(flat(5.1).is_some());
+    }
 }

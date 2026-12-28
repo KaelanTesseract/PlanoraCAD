@@ -7,7 +7,7 @@
 use crate::extrude_grip::{ANGLE_STEP, LENGTH_STEP, Pointer, snap};
 use crate::formula_field::value_field_text;
 use crate::plane_grip::{
-    ARROW_PX, GripDrag, GripShape, Map, PlaneGrip, arrow, dragged, grab, nearest, paint_one,
+    ARROW_PX, GripDrag, GripShape, Map, PlaneGrip, arrow, dragged, grab, nearest, paint_one, usable,
 };
 use crate::state::AppState;
 use egui::{Align2, FontId, PointerButton, Pos2, Rect, Stroke, StrokeKind, Vec2, vec2};
@@ -243,9 +243,8 @@ fn step(
         .filter(|_| g.hot_box.is_none())
         .find(|i| g.spec.counts[*i].is_some_and(|c| inside(count_at(map, &c), COUNT_HALF)));
     let free = g.hot_box.is_none() && g.hot_count.is_none();
-    let near = hover
-        .filter(|_| free)
-        .and_then(|q| nearest(map, &g.grips, q));
+    let shown = g.grips.map(|g| g.filter(|g| usable(map, g.shape)));
+    let near = hover.filter(|_| free).and_then(|q| nearest(map, &shown, q));
     for (i, grip) in g.grips.iter_mut().enumerate() {
         let Some(grip) = grip else { continue };
         grip.hot = near == Some(i);
@@ -296,7 +295,9 @@ pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState) {
     for (grip, value) in g.grips.iter().zip(&g.spec.values) {
         if let (Some(mut grip), Some(v)) = (*grip, value) {
             grip.shape = v.shape;
-            paint_one(painter, rect, state, grip);
+            if usable(&map, grip.shape) {
+                paint_one(painter, rect, state, grip);
+            }
         }
     }
     let frame = |at: Rect, hot: bool| {
