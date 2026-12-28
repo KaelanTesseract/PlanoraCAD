@@ -2,7 +2,7 @@
 //! als Flächen ein. Kopiert wird darum die glatte Wand, und das Gewinde kommt danach hinein.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use planora_kernel::{Face, Id, Solid};
 use planora_math::DVec3;
@@ -79,15 +79,19 @@ pub(super) fn guests(doc: &Document, id: FeatureId, steps: &[FeatureId]) -> Vec<
         .collect()
 }
 
-/// Das Dokument vor `id`, die Gewinde der Schritte `threads` nicht modelliert. `None`, wenn dann ein
-/// Schritt scheitert, der jetzt gelingt.
-pub(super) fn smooth(doc: &Document, id: FeatureId, threads: &[FeatureId]) -> Option<Document> {
-    let until = doc.index_of(id)?;
+/// Das Dokument vor `id`, alle Gewinde darin nicht modelliert: Blieben welche übrig, rechnete jede
+/// Anordnung davor wieder so ein Dokument. `None`, wenn dann ein Schritt scheitert, der jetzt gelingt.
+pub(super) fn smooth(
+    doc: &Document,
+    id: FeatureId,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<Document>, FeatureError> {
+    let until = doc.index_of(id).ok_or(FeatureError::UnknownFeature)?;
     let mut flat = doc.clone();
     flat.marker = until;
     flat.next_version = VERSIONS.fetch_add(1 << 20, Ordering::Relaxed);
     for n in 0..until {
-        if !threads.contains(&flat.features[n].id) {
+        if !modeled(&flat.features[n].kind) {
             continue;
         }
         let version = flat.bump();
@@ -103,12 +107,15 @@ pub(super) fn smooth(doc: &Document, id: FeatureId, threads: &[FeatureId]) -> Op
             _ => {}
         }
     }
-    flat.recompute_features(None);
+    flat.recompute_features(cancel);
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return Err(FeatureError::Cancelled);
+    }
     let ok = |d: &Document| -> Vec<bool> {
         let all = d.features[..until].iter();
         all.map(|f| f.status == FeatureStatus::Ok).collect()
     };
-    (ok(doc) == ok(&flat)).then_some(flat)
+    Ok((ok(doc) == ok(&flat)).then_some(flat))
 }
 
 /// Die Fläche der glatten Wand in `flat`, auf der die Gewindefläche mit dem Prüfpunkt `hint` saß.

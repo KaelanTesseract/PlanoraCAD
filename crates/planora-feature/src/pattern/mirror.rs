@@ -83,7 +83,7 @@ impl MirrorStep {
                 return repeat(doc, kernel, id, set, &places, visible, cancel);
             }
             PlacedObjects::Faces(picks) => {
-                return repeat_faces(doc, kernel, id, picks, &places, visible);
+                return repeat_faces(doc, kernel, id, picks, &places, visible, cancel);
             }
             _ => {}
         }

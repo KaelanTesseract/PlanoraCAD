@@ -192,7 +192,7 @@ fn without(open: &[(f64, f64)], (a, b): (f64, f64), eps: f64) -> Vec<(f64, f64)>
 /// `back` führt dorthin zurück. `None`, wenn die Fläche dort nicht rund um diese Achse liegt oder
 /// keine Zylinder- oder Kegelfläche ist. Maßstab macht aus einer runden Wand eine andere Größe oder
 /// eine Ellipse; erst der Weg zurück zeigt, ob ein späterer Schritt sie geändert hat.
-fn radius_at(
+pub(crate) fn radius_at(
     s: &Surface,
     back: &DMat4,
     origin: DVec3,

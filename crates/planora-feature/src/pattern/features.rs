@@ -13,7 +13,7 @@ use planora_i18n::tr;
 use planora_kernel::{
     AnalyticKernel, BlendEdge, BlendRequest, FaceTag, Solid, copy_role, merge_same_faces_at,
 };
-use planora_math::{DMat4, DVec3};
+use planora_math::{DMat4, DVec3, Frame};
 
 use super::bodies::place_number;
 use super::exits::{Exit, exits, shortened};
@@ -22,14 +22,16 @@ use super::home::{Home, Level};
 use super::kin::heirs;
 use super::mirror::mirror_matrix;
 use super::step::{PatternStep, PlacedObjects};
-use super::threads::{Tap, ThreadSource};
+use super::threads::{Tap, ThreadSource, moved_frame};
 use crate::combine::{
     Candidate, Refused, combine_candidates, no_target, piece_key, piece_owners, tools_for, tools_of,
 };
 use crate::compute::Computed;
 use crate::error::FeatureError;
 use crate::extrude_options::{BodyOp, Extent, ExtrudeDirection2, ExtrudeStart};
-use crate::hole::HoleExtent;
+use crate::hole::{HoleExtent, HoleFeature, HoleTap};
+use crate::hole_build::{Drill, drills};
+use crate::hole_profile::HoleShape;
 use crate::model::{BlendArt, BodyRef, Document, FeatureId, FeatureKind};
 use crate::plane_rect::exact_box;
 use crate::planes::resolve_plane_base;
@@ -228,6 +230,16 @@ pub(super) fn mark_new(solid: &mut Solid, step: FeatureId, moves: &[Move]) {
     }
 }
 
+/// Was das Werkzeug einer Bohrung schneidet.
+struct Bore {
+    frame: Frame,
+    radius: f64,
+    /// Das modellierte Gewinde, das danach hineinkommt.
+    tap: Option<Tap>,
+    /// Werkzeug nur für die Senkung; das Bohrloch darin ist zu eng für die Wand.
+    sink: Option<Arc<Solid>>,
+}
+
 /// Ein Werkzeug an seinem ursprünglichen Ort und die Wege seiner Kopie.
 #[derive(Clone)]
 pub(super) struct Tool {
@@ -241,8 +253,7 @@ pub(super) struct Tool {
     limited: Option<usize>,
     /// Wo ein Schnitt durch „Alle“ am Original austritt.
     exits: Arc<[Exit]>,
-    /// Das modellierte Gewinde, das nach diesem Schnitt hineinkommt.
-    tap: Option<Tap>,
+    bore: Option<Arc<Bore>>,
     moves: Moves,
 }
 
@@ -326,11 +337,44 @@ fn with_exits(mut action: Action, exits: Vec<Vec<Exit>>) -> Action {
     action
 }
 
+/// Die Bohrungen von `h` in der Reihenfolge ihrer Werkzeuge.
+fn bores(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    step: FeatureId,
+    h: &HoleFeature,
+    taps: Vec<Option<Tap>>,
+) -> Result<Vec<Bore>, FeatureError> {
+    let at = doc.index_of(step).ok_or(FeatureError::UnknownFeature)?;
+    let visible = doc.visible_at(at);
+    let all = drills(doc, kernel, h, &visible)?.all;
+    let radius = |d: &Drill| d.profile.radius_at(d.profile.wall_start);
+    let sunk = h.shape != HoleShape::Simple && taps.iter().any(Option::is_some);
+    let mut sinks = Vec::new();
+    if let Some(d) = all.first().filter(|_| sunk) {
+        let mut slim = h.clone();
+        slim.tap = HoleTap::None;
+        slim.diameter = radius(d);
+        let kind = FeatureKind::Hole(Box::new(slim));
+        sinks = tools_of(doc, kernel, step, &kind, &visible)?;
+    }
+    let mut sinks = sinks.into_iter().map(Arc::new);
+    let mut taps = taps.into_iter();
+    let one = |d: &Drill| Bore {
+        frame: d.frame,
+        radius: radius(d),
+        tap: taps.next().flatten(),
+        sink: sinks.next(),
+    };
+    Ok(all.iter().map(one).collect())
+}
+
 /// Was der Schritt `step` tut; eine Anordnung zerfällt in die Schritte, die sie wiederholt.
 pub(super) fn plays_of(
     doc: &Document,
     kernel: &AnalyticKernel,
     step: FeatureId,
+    cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Play>, FeatureError> {
     let at = doc.index_of(step).ok_or(FeatureError::UnknownFeature)?;
     let f = &doc.features[at];
@@ -360,7 +404,7 @@ pub(super) fn plays_of(
             },
             limited: has_limits(&f.kind).then_some(n),
             exits: Arc::from([]),
-            tap: None,
+            bore: None,
             moves: Vec::new(),
         };
         let hole = matches!(f.kind, FeatureKind::Hole(_));
@@ -427,9 +471,11 @@ pub(super) fn plays_of(
             let exits = exits_of(BodyOp::Cut, &tools)?;
             let mut cut = with_exits(combine(BodyOp::Cut, false, tools, &key), exits);
             let source = ThreadSource::of_hole(doc, kernel, step, h)?;
-            if let (Some(source), Action::Combine { tools, .. }) = (&source, &mut cut) {
-                for (t, tap) in tools.iter_mut().zip(source.taps()) {
-                    t.tap = Some(tap);
+            let taps = source.as_ref().map(|s| s.taps(doc)).unwrap_or_default();
+            if let Action::Combine { tools, .. } = &mut cut {
+                let bores = bores(doc, kernel, step, h, taps)?;
+                for (t, bore) in tools.iter_mut().zip(bores) {
+                    t.bore = Some(Arc::new(bore));
                 }
             }
             let mut out = one(changed.clone(), cut)?;
@@ -453,12 +499,20 @@ pub(super) fn plays_of(
             PlacedObjects::Features(set) => {
                 let solids = doc.solids_before(at);
                 let places = p.feature_places(doc, kernel, &solids, set)?;
-                plays(doc, kernel, step, set, &places)
+                plays(doc, kernel, step, set, &places, cancel)
             }
             PlacedObjects::Faces(picks) => {
                 let solids = doc.solids_before(at);
                 let places = p.face_places(doc, kernel, &solids, picks)?;
-                face_plays(doc, kernel, step, picks, &places, &doc.visible_at(at))
+                face_plays(
+                    doc,
+                    kernel,
+                    step,
+                    picks,
+                    &places,
+                    &doc.visible_at(at),
+                    cancel,
+                )
             }
             _ => one(changed, as_bodies()),
         },
@@ -466,17 +520,45 @@ pub(super) fn plays_of(
             PlacedObjects::Features(set) => {
                 let solids = doc.solids_before(at);
                 let plane = resolve_plane_base(doc, &m.plane, &solids, &kernel.tolerance)?;
-                plays(doc, kernel, step, set, &[(1, mirror_matrix(&plane))])
+                plays(
+                    doc,
+                    kernel,
+                    step,
+                    set,
+                    &[(1, mirror_matrix(&plane))],
+                    cancel,
+                )
             }
             PlacedObjects::Faces(picks) => {
                 let solids = doc.solids_before(at);
                 let plane = resolve_plane_base(doc, &m.plane, &solids, &kernel.tolerance)?;
                 let places = [(1, mirror_matrix(&plane))];
-                face_plays(doc, kernel, step, picks, &places, &doc.visible_at(at))
+                face_plays(
+                    doc,
+                    kernel,
+                    step,
+                    picks,
+                    &places,
+                    &doc.visible_at(at),
+                    cancel,
+                )
             }
             _ => one(changed, as_bodies()),
         },
         _ => one(changed, as_bodies()),
+    }
+}
+
+/// Kopiert der Schritt Flächen? Dann hat er keine Werkzeuge.
+fn copies_faces(doc: &Document, step: FeatureId) -> bool {
+    let objects = match doc.feature(step).map(|f| &f.kind) {
+        Some(FeatureKind::Pattern(p)) => &p.objects,
+        Some(FeatureKind::Mirror(m)) => &m.objects,
+        _ => return false,
+    };
+    match objects {
+        PlacedObjects::Features(set) => set.compute == Compute::Optimized,
+        objects => matches!(objects, PlacedObjects::Faces(_)),
     }
 }
 
@@ -486,7 +568,8 @@ pub fn steps_box(doc: &Document, steps: &[FeatureId]) -> Option<(DVec3, DVec3)> 
     let kernel = &doc.kernel;
     let boxes = steps
         .iter()
-        .filter_map(|s| plays_of(doc, kernel, *s).ok())
+        .filter(|s| !copies_faces(doc, **s))
+        .filter_map(|s| plays_of(doc, kernel, *s, None).ok())
         .flatten()
         .flat_map(|p| match p.action {
             Action::Combine { tools, .. } => tools,
@@ -531,12 +614,13 @@ fn plays(
     id: FeatureId,
     set: &FeatureSet,
     places: &[(usize, DMat4)],
+    cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Play>, FeatureError> {
     let mut order = set.steps.clone();
     order.sort_by_key(|s| doc.index_of(*s));
     let steps: Arc<[FeatureId]> = order.clone().into();
     if set.compute == Compute::Optimized {
-        return optimized_plays(doc, kernel, id, &steps, places);
+        return optimized_plays(doc, id, &steps, places, cancel);
     }
     let at: Moves = places
         .iter()
@@ -550,7 +634,7 @@ fn plays(
         .collect();
     let mut out = Vec::new();
     for step in order {
-        let inner = plays_of(doc, kernel, step)?;
+        let inner = plays_of(doc, kernel, step, cancel)?;
         out.extend(inner.into_iter().map(|p| p.at_each(&at)));
     }
     Ok(out)
@@ -625,10 +709,8 @@ pub(super) struct Bench<'a> {
     uncut: Faults,
     /// Bohrungen, deren Gewinde sich nicht modellieren ließ.
     pub(super) smooth: Faults,
-    /// Modellierte Gewinde, die schon da sind.
-    pub(super) taps: Vec<Tap>,
-    /// Lag eine Kopie genau auf einem davon?
-    pub(super) settled: bool,
+    /// Lag eine Kopie genau auf einer Bohrung, die schon da ist?
+    settled: bool,
     pub(super) bodies: Vec<BenchBody>,
     absorbed: Vec<BodyRef>,
     /// Körper, in dem zuletzt ein anderer aufging.
@@ -700,14 +782,33 @@ impl Bench<'_> {
     ) -> Result<(), FeatureError> {
         let mut free = Vec::with_capacity(tools.len());
         for t in tools {
-            let tap = t.tap.as_ref().map(|tap| tap.at(&t.moves));
-            if !tap.is_some_and(|tap| self.is_tapped(&tap)) {
-                free.push(t);
+            let Some(bore) = &t.bore else {
+                free.push(t.clone());
+                continue;
+            };
+            let there = (moved_frame(&t.moves, &bore.frame), bore.radius);
+            self.settled |= self.is_bored(&there, changed);
+            let tap = bore.tap.as_ref().map(|tap| tap.at(&t.moves));
+            if !tap.is_some_and(|tap| self.is_tapped(&tap, changed)) {
+                free.push(t.clone());
+                continue;
+            }
+            self.settled = true;
+            // Von einer Bohrung mit Senkung fehlt dort noch die Senkung.
+            if let Some(sink) = &bore.sink {
+                free.push(Tool {
+                    solid: sink.clone(),
+                    limited: None,
+                    ..t.clone()
+                });
             }
         }
         if free.is_empty() {
             return Ok(());
         }
+        let threaded = free
+            .iter()
+            .any(|t| t.bore.as_ref().is_some_and(|b| b.tap.is_some()));
         let tools = free;
         let mut solids = Vec::with_capacity(tools.len());
         // Zuletzt gebaute Werkzeuge: Die eines Exemplars liegen hintereinander.
@@ -755,7 +856,13 @@ impl Bench<'_> {
                 }
             }
             BodyOp::Cut | BodyOp::Intersect => {
-                self.apply(op, merge, refused, solids, changed)?;
+                let done = self.apply(op, merge, refused, solids, changed);
+                done.map_err(|e| match e {
+                    FeatureError::Kernel(cause) if threaded => {
+                        invalid(tr!("pattern-error-thread-meets", cause = cause))
+                    }
+                    e => e,
+                })?;
             }
         }
         Ok(())
@@ -1094,7 +1201,7 @@ pub(super) fn repeat(
     visible: &[BodyRef],
     cancel: Option<&AtomicBool>,
 ) -> Result<Computed, FeatureError> {
-    let plays = plays(doc, kernel, id, set, places)?;
+    let plays = plays(doc, kernel, id, set, places, cancel)?;
     play(
         doc,
         kernel,
@@ -1141,28 +1248,6 @@ pub(super) fn play(
             })
         })
         .collect();
-    let threads = || {
-        plays.iter().filter_map(|p| match &p.action {
-            Action::Thread { source, moves } => Some((source.taps(), moves)),
-            _ => None,
-        })
-    };
-    // Vor diesem Schritt sitzen die Originale und die Kopien gewählter Anordnungen.
-    let before = |(taps, moves): (Vec<Tap>, &Vec<Moves>)| -> Vec<Tap> {
-        let inner = moves.iter().map(|m| &m[..m.len().saturating_sub(1)]);
-        inner
-            .flat_map(|m| taps.iter().map(move |t| t.at(m)))
-            .collect()
-    };
-    let taps: Vec<Tap> = threads().flat_map(before).collect();
-    let hits = |tap: Tap| taps.iter().any(|t| t.covers(&tap, &kernel.tolerance));
-    if threads().any(|(own, moves)| {
-        let flat = |m: &&Moves| m.last().is_some_and(|m| m.compute == Compute::Optimized);
-        let mut moves = moves.iter().filter(flat);
-        moves.any(|m| own.iter().any(|t| hits(t.at(m))))
-    }) {
-        return Err(invalid(tr!("pattern-error-thread-on-itself")));
-    }
     let mut bench = Bench {
         doc,
         kernel,
@@ -1171,13 +1256,25 @@ pub(super) fn play(
         cancel,
         uncut: Faults::default(),
         smooth: Faults::default(),
-        taps,
         settled: false,
         bodies,
         absorbed: Vec::new(),
         joined: None,
         made: 0,
     };
+    // „Optimiert“ setzt die glatte Wand als Fläche ein; auf einem Gewinde geht das nicht.
+    for p in &plays {
+        if let Action::Thread { source, moves } = &p.action {
+            let flat = |m: &&Moves| m.last().is_some_and(|m| m.compute == Compute::Optimized);
+            let taps = source.taps(doc);
+            for m in moves.iter().filter(flat) {
+                let mut taps = taps.iter().flatten();
+                if taps.any(|t| bench.is_tapped(&t.at(m), &p.changed)) {
+                    return Err(invalid(tr!("pattern-error-thread-on-itself")));
+                }
+            }
+        }
+    }
     for p in &plays {
         match &p.action {
             Action::Combine {

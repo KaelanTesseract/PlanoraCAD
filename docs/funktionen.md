@@ -719,7 +719,7 @@ In der Ansicht ziehst du am Pfeil den Abstand oder Winkel und am Schild die Anza
 
 - Beim Spiegeln bleibt ein Rechtsgewinde mit „Angepasst“ und „Identisch“ ein Rechtsgewinde. „Optimiert“ kopiert die Flächen, dort wird es wie in Fusion ein Linksgewinde.
 - Ist das Teil an der Kopie dünner, passt ein Gewinde über die ganze Bohrung bei „Angepasst“ und „Identisch“ nicht mehr hinein, und der Schritt meldet das. Gib dann eine Gewindelänge an oder nimm „Optimiert“.
-- Liegt eine Kopie genau auf dem Original, zum Beispiel eine Bohrung auf der Spiegelebene, bleibt das modellierte Gewinde dort, wie es ist. „Optimiert“ meldet in diesem Fall einen Fehler.
+- Liegt eine Kopie genau auf demselben modellierten Gewinde, zum Beispiel bei einer Bohrung auf der Spiegelebene, bleibt es dort, wie es ist. „Optimiert“ meldet in diesem Fall einen Fehler. Trifft eine Kopie nur teilweise auf ein anderes modelliertes Gewinde, nennt der Schritt das als Fehler.
 
 **Flächen:** Mit dem Objekttyp „Flächen“ wiederholst du einzelne Flächen, zum Beispiel die Wand eines Lochs oder alle Flächen eines Zapfens. Das geht auch an eingelesenen STEP-Körpern, die keine Arbeitsschritte haben. Zusammen müssen die Flächen eine geschlossene Form ergeben, also ein Loch, eine Tasche oder einen Zapfen. Wählst du alle Flächen eines Körpers, entsteht ein neuer Körper. Jede Kopie landet nur an dem Körper, von dem die Flächen stammen.
 

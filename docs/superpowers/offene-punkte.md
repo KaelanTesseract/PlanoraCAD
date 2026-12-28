@@ -5733,11 +5733,13 @@ Stand 2026-12-28, Plan `plans/2026-12-28-tp12-etappe5.md`, Messwerte in `specs/2
 
 Bewusst so:
 
-- **„Optimiert“ mit modelliertem Gewinde:** Der Kernel setzt die Gänge nicht als Flächen ein. Das Programm rechnet den Verlauf davor ein zweites Mal ohne die Gänge, kopiert die glatte Wand und schneidet das Gewinde an der Kopie neu. Das dauert länger als bei den anderen Arten.
+- **„Optimiert“ mit modelliertem Gewinde:** Der Kernel setzt die Gänge nicht als Flächen ein. Das Programm rechnet den Verlauf davor ein zweites Mal ohne die Gänge, kopiert die glatte Wand und schneidet das Gewinde an der Kopie neu. Das dauert länger als bei den anderen Arten; jede Anordnung mit „Optimiert“ rechnet den Verlauf davor einmal zusätzlich.
 - **Kopie genau auf dem Original (y1, y2):** Mit „Identisch“ schneidet Fusion ein zweites Gewinde in das erste (39731,136 mm³ statt 39762,453), mit „Optimiert“ zerfällt die Wand in 21 Stücke. Hier bleibt das Gewinde bei „Identisch“ heil, „Optimiert“ meldet einen Fehler.
 - **Zwei Körper (w6):** Fusion bohrt je nach Fall nur einen Körper. Hier folgt die Kopie dem Original.
 - Volumen modellierter Gewinde weichen bis 1,5 mm³ je Gewinde ab, am Sackloch mit vollem Gewinde bis 5,2 mm³: Fusion rundet die Maße und lässt den Gang früher enden.
 
 Lücken gegen Fusion:
 
+- Kosmetische Gewindebohrung mit einem Skizzenpunkt neben dem Körper: Trifft erst die Kopie dieses Punkts den Körper, ist das Loch da, die Gewindelinie fehlt dort. Modelliert stimmt es.
+- Eine Kopie, deren Bohrloch genau am Ende eines anderen modellierten Gewindes aufhört oder eines derselben Größe nur zum Teil überdeckt: Der Kernel kann die Berührung nicht, es kommt eine Meldung mit dem Grund.
 - Modellierter Schritt „Gewinde“ (statt einer Gewindebohrung), dessen Kopie genau auf dem Original liegt: nicht nachgemessen, das Programm erkennt den Fall nicht und kann einen Fehler melden.

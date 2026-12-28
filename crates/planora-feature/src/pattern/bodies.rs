@@ -60,7 +60,7 @@ impl PatternStep {
         }
         if let PlacedObjects::Faces(picks) = &self.objects {
             let places = self.face_places(doc, kernel, &solids, picks)?;
-            return repeat_faces(doc, kernel, id, picks, &places, visible);
+            return repeat_faces(doc, kernel, id, picks, &places, visible, cancel);
         }
         if let Some(source) = self.objects.construction() {
             return self.compute_construction(source, doc, &solids, tol);

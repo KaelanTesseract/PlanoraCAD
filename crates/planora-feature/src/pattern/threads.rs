@@ -4,14 +4,15 @@
 
 use planora_drawing::parts::BodyKey;
 use planora_i18n::tr;
-use planora_kernel::{AnalyticKernel, FaceTag, Solid};
-use planora_math::{DVec3, Frame, Tolerance};
+use planora_kernel::thread_form::ThreadForm;
+use planora_kernel::{AnalyticKernel, FaceTag, Solid, Surface};
+use planora_math::{DMat4, DVec3, Frame, Tolerance};
 
 use super::features::{Bench, Move, Stock, is_own, mark_new, moved_face};
 use super::home::Home;
 use super::smooth::turns_hand;
 use crate::combine::piece_key;
-use crate::cosmetic_thread::depth_range;
+use crate::cosmetic_thread::{depth_range, radius_at};
 use crate::error::FeatureError;
 use crate::hole::{HoleExtent, HoleFeature, HoleTap};
 use crate::hole_build::{Drill, drill_marks, drills, drills_for, face_mark};
@@ -29,12 +30,15 @@ use crate::thread::{Cylinder, Picked, ThreadEnd, ThreadFeature};
 /// genähert.
 const SLACK: f64 = 1e-3;
 
+/// Eine Bohrung und die Tiefe, bis zu der sie am Original reicht.
+type DrillAt = (Drill, Option<f64>);
+
 /// Das Gewinde eines gewählten Schritts, wie es am Original sitzt.
 pub(super) enum ThreadSource {
     Hole {
         hole: Box<HoleFeature>,
         /// Jede Bohrung mit der Tiefe, bis zu der sie am Original reicht.
-        drills: Vec<(Drill, Option<f64>)>,
+        drills: Vec<DrillAt>,
     },
     Step {
         spec: Box<ThreadFeature>,
@@ -51,49 +55,77 @@ pub(super) struct Threaded {
     alone: bool,
 }
 
-/// Modelliertes Gewinde einer Bohrung: ihr Rahmen und die Tiefe, bis zu der sie reicht.
+/// Modelliertes Gewinde einer Bohrung: ihr Rahmen und der Bereich der Gänge darin.
 #[derive(Clone)]
 pub(super) struct Tap {
     frame: Frame,
-    depth: Option<f64>,
+    form: ThreadForm,
+    range: (f64, f64),
 }
 
 impl Tap {
     pub(super) fn at(&self, moves: &[Move]) -> Tap {
         Tap {
             frame: moved_frame(moves, &self.frame),
-            depth: self.depth,
+            ..self.clone()
         }
     }
+}
 
-    /// Dieselbe Bohrung, auch von der anderen Seite?
-    pub(super) fn covers(&self, other: &Tap, tol: &Tolerance) -> bool {
-        let near = |a: DVec3, b: DVec3| a.distance(b) <= tol.linear;
-        let end = |t: &Tap| t.depth.map(|d| t.frame.origin + t.frame.z * d);
-        let (a, b) = (self.frame.origin, other.frame.origin);
-        if near(self.frame.z, other.frame.z) {
-            return near(a, b);
-        }
-        let crossed = |p: DVec3, q: Option<DVec3>| q.is_some_and(|q| near(p, q));
-        near(self.frame.z, -other.frame.z) && crossed(a, end(other)) && crossed(b, end(self))
-    }
+/// Liegt die Zylinderfläche mit dem Radius `radius` um die z-Achse von `frame`?
+fn is_around(f: &planora_kernel::Face, frame: &Frame, radius: f64, tol: &Tolerance) -> bool {
+    let Surface::Cylinder {
+        frame: own,
+        radius: r,
+        ..
+    } = &f.surface
+    else {
+        return false;
+    };
+    let away = own.origin - frame.origin;
+    (r - radius).abs() <= tol.linear
+        && own.z.cross(frame.z).length() <= 1e-9
+        && away.cross(frame.z).length() <= tol.linear
+}
+
+/// Tiefen von `f` ab `frame`, wenn die Fläche rund um dessen z-Achse liegt und in der Mitte
+/// mindestens den Radius `least` hat.
+fn open_range(
+    s: &Solid,
+    f: &planora_kernel::Face,
+    frame: &Frame,
+    least: f64,
+    tol: &Tolerance,
+) -> Option<(f64, f64)> {
+    let (o, z) = (frame.origin, frame.z);
+    let (lo, hi) = depth_range(s, std::iter::once(f), o, z)?;
+    let middle = (lo + hi) / 2.0;
+    let r = radius_at(&f.surface, &DMat4::IDENTITY, o, z, middle, tol.linear)?;
+    (r >= least).then_some((lo, hi))
 }
 
 impl ThreadSource {
     /// Die modellierten Gewinde einer Bohrung am Original, in der Reihenfolge ihrer Werkzeuge.
-    pub(super) fn taps(&self) -> Vec<Tap> {
-        match self {
-            ThreadSource::Hole { hole, drills }
-                if matches!(hole.tap, HoleTap::Tapped { modeled: true, .. }) =>
-            {
-                let one = |(d, depth): &(Drill, Option<f64>)| Tap {
-                    frame: d.frame,
-                    depth: *depth,
-                };
-                drills.iter().map(one).collect()
-            }
-            _ => Vec::new(),
-        }
+    pub(super) fn taps(&self, doc: &Document) -> Vec<Option<Tap>> {
+        let ThreadSource::Hole { hole, drills } = self else {
+            return Vec::new();
+        };
+        let HoleTap::Tapped {
+            thread,
+            modeled: true,
+            ..
+        } = &hole.tap
+        else {
+            return Vec::new();
+        };
+        let one = |(d, depth): &DrillAt| {
+            Some(Tap {
+                frame: d.frame,
+                form: form_of(thread, true),
+                range: span(doc, hole, d, (*depth)?).ok()??,
+            })
+        };
+        drills.iter().map(one).collect()
     }
 
     /// `None`, wenn die Bohrung kein Gewinde hat.
@@ -165,7 +197,7 @@ fn moved_dir(moves: &[Move], v: DVec3) -> DVec3 {
 }
 
 /// `frame` an der Kopie. z bleibt auch gespiegelt die Bohrrichtung.
-fn moved_frame(moves: &[Move], frame: &Frame) -> Frame {
+pub(super) fn moved_frame(moves: &[Move], frame: &Frame) -> Frame {
     let origin = moves
         .iter()
         .fold(frame.origin, |p, m| m.matrix.transform_point3(p));
@@ -179,13 +211,47 @@ fn moved_frame(moves: &[Move], frame: &Frame) -> Frame {
 }
 
 impl Bench<'_> {
-    /// Sitzt dort schon das Gewinde des Originals oder einer anderen Kopie, bleibt es wie es ist. In
-    /// Fusion gilt das für „Angepasst“; „Identisch“ schneidet ein zweites hinein und zerstört es.
-    pub(super) fn is_tapped(&mut self, tap: &Tap) -> bool {
+    /// Sitzt an dieser Stelle schon dasselbe Gewinde, vom Original, einer anderen Kopie oder einem
+    /// anderen Schritt? Es bleibt dann wie es ist. In Fusion gilt das für „Angepasst“; „Identisch“
+    /// schneidet ein zweites hinein und zerstört es.
+    pub(super) fn is_tapped(&self, tap: &Tap, changed: &[BodyKey]) -> bool {
         let tol = &self.kernel.tolerance;
-        let there = self.taps.iter().any(|t| t.covers(tap, tol));
-        self.settled |= there;
-        there
+        let mut grooved = false;
+        let mut there: Vec<(f64, f64)> = Vec::new();
+        for b in &self.bodies {
+            if !Self::takes_part(b, changed) {
+                continue;
+            }
+            for (_, f) in b.solid.faces.iter() {
+                // In einer Senkung ist vom Gewinde nichts mehr da. Eine Bohrspitze ist enger.
+                let least = tap.form.crest + tol.linear;
+                if let Some(range) = open_range(&b.solid, f, &tap.frame, least, tol) {
+                    grooved |= is_around(f, &tap.frame, tap.form.root, tol);
+                    there.push(range);
+                }
+            }
+        }
+        there.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Der Grund der Nut beginnt und endet bis zu einem Gang neben dem Gewinde.
+        let (mut end, goal) = tap.range;
+        for (lo, hi) in there {
+            if lo < end + tap.form.pitch {
+                end = end.max(hi);
+            }
+        }
+        grooved && end > goal - tap.form.pitch
+    }
+
+    /// Geht dort schon eine Bohrung mit diesem Radius durch die Ebene?
+    pub(super) fn is_bored(&self, (frame, radius): &(Frame, f64), changed: &[BodyKey]) -> bool {
+        let tol = &self.kernel.tolerance;
+        let mut with = self.bodies.iter().filter(|b| Self::takes_part(b, changed));
+        with.any(|b| {
+            let faces = b.solid.faces.iter().map(|(_, f)| f);
+            let walls = faces.filter(|f| is_around(f, frame, *radius, tol));
+            let range = depth_range(&b.solid, walls, frame.origin, frame.z);
+            range.is_some_and(|(_, hi)| hi > tol.linear)
+        })
     }
 
     /// Setzt das Gewinde `source` des Schritts `step` an der Lage `moves` ein.
@@ -198,7 +264,7 @@ impl Bench<'_> {
     ) -> Result<(), FeatureError> {
         match source {
             ThreadSource::Hole { hole, drills } => {
-                self.thread_hole(step, hole, drills, moves, changed)
+                self.thread_hole(step, hole, (drills, &source.taps(self.doc)), moves, changed)
             }
             ThreadSource::Step { spec, faces } => {
                 // Der gespiegelte Rahmen einer Wand kann andersherum stehen.
@@ -214,7 +280,7 @@ impl Bench<'_> {
         &mut self,
         step: FeatureId,
         h: &HoleFeature,
-        drills: &[(Drill, Option<f64>)],
+        (drills, taps): (&[DrillAt], &[Option<Tap>]),
         moves: &[Move],
         changed: &[BodyKey],
     ) -> Result<(), FeatureError> {
@@ -231,27 +297,35 @@ impl Bench<'_> {
             }
             _ => None,
         };
-        for (d, depth) in drills {
+        for (n, (d, depth)) in drills.iter().enumerate() {
             let frame = moved_frame(moves, &d.frame);
-            if matches!(h.tap, HoleTap::Tapped { modeled: true, .. }) {
-                let tap = Tap {
-                    frame,
-                    depth: *depth,
-                };
-                if self.is_tapped(&tap) {
-                    continue;
-                }
-                self.taps.push(tap);
+            let tap = taps.get(n).cloned().flatten();
+            if tap.is_some_and(|tap| self.is_tapped(&tap.at(moves), changed)) {
+                continue;
             }
             let marks: Vec<FaceTag> = drill_marks(step, d)
                 .into_iter()
                 .map(|t| moved_tag(moves, t))
                 .collect();
+            let core = match &h.tap {
+                HoleTap::Tapped { thread, .. } => Some(form_of(thread, true).crest),
+                _ => None,
+            };
             let exit_of = |s: &Solid| {
                 let own =
                     |f: &&planora_kernel::Face| f.tag.as_ref().is_some_and(|t| marks.contains(t));
-                let faces = s.faces.iter().map(|(_, f)| f).filter(own);
-                Some(depth_range(s, faces, frame.origin, frame.z)?.1)
+                let faces = || s.faces.iter().map(|(_, f)| f);
+                let (_, mut end) = depth_range(s, faces().filter(own), frame.origin, frame.z)?;
+                // Ein Stück Loch kann schon vorher da gewesen sein: Dort schneidet die Kopie nichts.
+                let open = |f| open_range(s, f, &frame, core? - tol.linear, tol);
+                let mut wall: Vec<_> = faces().filter_map(open).collect();
+                wall.sort_by(|a, b| a.0.total_cmp(&b.0));
+                for (lo, hi) in wall {
+                    if lo <= end + tol.linear {
+                        end = end.max(hi);
+                    }
+                }
+                Some(end)
             };
             let hit: Vec<(usize, f64)> = self
                 .bodies

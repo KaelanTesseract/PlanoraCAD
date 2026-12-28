@@ -2,6 +2,7 @@
 //! fertigen Körpers werden kopiert und eingesetzt ([`planora_kernel::face_ops::paste`]).
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use planora_drawing::parts::BodyKey;
 use planora_i18n::tr;
@@ -65,13 +66,14 @@ pub(super) fn face_plays(
     picks: &[FacePick],
     places: &[(usize, DMat4)],
     visible: &[BodyRef],
+    cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Play>, FeatureError> {
     let at = moves_of(id, Arc::new([]), places);
     let mut threads = Vec::new();
     thread_steps(doc, &origins(picks), &mut threads);
     if !threads.is_empty()
-        && let Some(flat) = smooth(doc, id, &threads)
-        && let Some(plays) = smooth_face_plays(doc, &flat, id, picks, places, &threads)?
+        && let Some(flat) = smooth(doc, id, cancel)?
+        && let Some(plays) = smooth_face_plays(doc, &flat, id, picks, places, &threads, cancel)?
     {
         return Ok(plays);
     }
@@ -97,6 +99,7 @@ fn smooth_face_plays(
     picks: &[FacePick],
     places: &[(usize, DMat4)],
     threads: &[FeatureId],
+    cancel: Option<&AtomicBool>,
 ) -> Result<Option<Vec<Play>>, FeatureError> {
     let at = moves_of(id, Arc::new([]), places);
     let mut out = Vec::new();
@@ -126,13 +129,33 @@ fn smooth_face_plays(
     }
     let at = moves_of(id, own.into(), places);
     let keys: Vec<BodyKey> = picks.iter().map(|p| doc.body_key(p.body)).collect();
-    for step in threads {
-        if let Some(mut play) = thread_play(doc, *step)? {
-            play.changed.clone_from(&keys);
-            out.push(play.at_each(&at));
-        }
+    // Über die Schritte der gewählten Flächen: Eine Kopie bringt ihren Weg vom Original mit.
+    for mut play in thread_plays(doc, &origins(picks), cancel)? {
+        play.changed.clone_from(&keys);
+        out.push(play.at_each(&at));
     }
     Ok(Some(out))
+}
+
+/// Die Gewinde der Schritte `steps`, auch in Anordnungen.
+fn thread_plays(
+    doc: &Document,
+    steps: &[FeatureId],
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Play>, FeatureError> {
+    let mut out = Vec::new();
+    for step in steps {
+        let mut leaves = Vec::new();
+        thread_steps(doc, &[*step], &mut leaves);
+        if !leaves.is_empty() {
+            let all = plays_of(doc, &doc.kernel, *step, cancel)?;
+            out.extend(
+                all.into_iter()
+                    .filter(|p| matches!(p.action, Action::Thread { .. })),
+            );
+        }
+    }
+    Ok(out)
 }
 
 fn picked(
@@ -155,10 +178,10 @@ fn picked(
 /// „Optimiert“: alles, was am fertigen Körper von den Schritten `steps` stammt.
 pub(super) fn optimized_plays(
     doc: &Document,
-    kernel: &AnalyticKernel,
     id: FeatureId,
     steps: &Arc<[FeatureId]>,
     places: &[(usize, DMat4)],
+    cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Play>, FeatureError> {
     for step in steps.iter() {
         let f = doc.feature(*step).ok_or(FeatureError::UnknownFeature)?;
@@ -181,7 +204,7 @@ pub(super) fn optimized_plays(
     let flat = if threads.is_empty() {
         None
     } else {
-        smooth(doc, id, &threads)
+        smooth(doc, id, cancel)?
     };
     let with_threads = flat.is_some();
     let real = doc;
@@ -212,20 +235,7 @@ pub(super) fn optimized_plays(
     }
     if with_threads {
         let keys: Vec<BodyKey> = out.iter().flat_map(|p| p.changed.clone()).collect();
-        let mut after = Vec::new();
-        for step in steps.iter() {
-            let mut leaves = Vec::new();
-            thread_steps(real, &[*step], &mut leaves);
-            if leaves.is_empty() {
-                continue;
-            }
-            let inner = plays_of(real, kernel, *step)?;
-            after.extend(
-                inner
-                    .into_iter()
-                    .filter(|p| matches!(p.action, Action::Thread { .. })),
-            );
-        }
+        let mut after = thread_plays(real, steps, cancel)?;
         for step in guests {
             after.extend(thread_play(real, step)?);
         }
@@ -245,11 +255,12 @@ pub(super) fn repeat_faces(
     picks: &[FacePick],
     places: &[(usize, DMat4)],
     visible: &[BodyRef],
+    cancel: Option<&AtomicBool>,
 ) -> Result<Computed, FeatureError> {
-    let plays = face_plays(doc, kernel, id, picks, places, visible)?;
+    let plays = face_plays(doc, kernel, id, picks, places, visible, cancel)?;
     let compute = Compute::Optimized;
     let idle = places.is_empty();
-    play(doc, kernel, id, compute, plays, idle, visible, None)
+    play(doc, kernel, id, compute, plays, idle, visible, cancel)
 }
 
 /// Hülle der gewählten Flächen.

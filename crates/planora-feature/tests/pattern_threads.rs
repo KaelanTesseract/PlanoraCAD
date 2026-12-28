@@ -4,7 +4,8 @@
 use crate::pattern_features::*;
 use crate::pattern_holes::{ALL, THICK, block, drill, plane};
 use planora_feature::extrude_options::{BodyOp, Extent, Participants};
-use planora_feature::hole::{HoleExtent, HoleTap, ThreadRange, ThreadSpec};
+use planora_feature::hole::{HoleExtent, HoleFeature, HoleTap, ThreadRange, ThreadSpec};
+use planora_feature::hole_profile::HoleShape;
 use planora_feature::pattern::features::Compute;
 use planora_feature::pattern::layout::{Spread, Way};
 use planora_feature::pattern::mirror::MirrorStep;
@@ -41,9 +42,22 @@ pub(crate) fn tapped_at(
     modeled: bool,
     range: Option<(f64, f64)>,
 ) -> FeatureId {
+    tapped_as(d, at, modeled, range, "M6x1", |_| ())
+}
+
+/// Wie [`tapped_at`] mit dem Gewinde `name` und weiteren Änderungen.
+fn tapped_as(
+    d: &mut Document,
+    at: &[(f64, f64)],
+    modeled: bool,
+    range: Option<(f64, f64)>,
+    name: &str,
+    change: impl FnOnce(&mut HoleFeature),
+) -> FeatureId {
     drill(d, at, 10.0, |h| {
+        change(h);
         h.tap = HoleTap::Tapped {
-            thread: metric("M6x1", true, true),
+            thread: metric(name, true, true),
             range: range.map(|(length, offset)| ThreadRange { length, offset }),
             modeled,
         }
@@ -695,21 +709,220 @@ fn a_through_thread_is_mirrored_at_the_middle_of_the_plate() {
     let mut d = Document::new();
     plate(&mut d);
     let h = tapped(&mut d);
+    let m = upside_down(&mut d, h, Compute::Adjusted);
+    ok(&d, m);
+    volumes(&d, &[39762.45]);
+}
+
+/// Spiegelt an der Mittelebene der Platte.
+fn upside_down(d: &mut Document, step: FeatureId, compute: Compute) -> FeatureId {
     let def = PlaneDef::Offset {
         base: PlaneBase::Standard(StandardPlane::XY),
         distance: 5.0,
         to: None,
     };
-    let mid = plane(&mut d, def);
-    let m = add(
-        &mut d,
-        FeatureKind::Mirror(Box::new(MirrorStep {
-            objects: set(&[h], Compute::Adjusted),
-            plane: PlaneBase::Plane(mid),
-            join: false,
-            names: Default::default(),
-        })),
-    );
-    ok(&d, m);
-    volumes(&d, &[39762.45]);
+    let mid = plane(d, def);
+    let kind = FeatureKind::Mirror(Box::new(MirrorStep {
+        objects: set(&[step], compute),
+        plane: PlaneBase::Plane(mid),
+        join: false,
+        names: Default::default(),
+    }));
+    add(d, kind)
+}
+
+/// Die Senkung kommt auf die andere Seite, das Gewinde bleibt.
+#[test]
+fn a_countersink_is_mirrored_to_the_other_side_of_its_thread() {
+    let sunk = |h: &mut HoleFeature| {
+        h.shape = HoleShape::Countersink {
+            diameter: 9.0,
+            angle: 90.0,
+        }
+    };
+    let bored = |h: &mut HoleFeature| {
+        h.shape = HoleShape::Counterbore {
+            diameter: 10.0,
+            depth: 3.0,
+        }
+    };
+    for mode in NEW {
+        let mut d = Document::new();
+        plate(&mut d);
+        let h = tapped_as(&mut d, &HERE, true, None, "M6x1", sunk);
+        let m = upside_down(&mut d, h, mode);
+        ok(&d, m);
+        volumes(&d, &[39698.40]);
+        assert_eq!(hand(&d, 20.0), Some(true));
+        for range in [None, Some((4.0, 0.0))] {
+            let mut d = Document::new();
+            plate(&mut d);
+            let h = tapped_as(&mut d, &HERE, false, range, "M6x1", sunk);
+            let m = upside_down(&mut d, h, mode);
+            ok(&d, m);
+            volumes(&d, &[39722.40]);
+            let mut d = Document::new();
+            plate(&mut d);
+            let h = tapped_as(&mut d, &HERE, false, range, "M6x1", bored);
+            let m = upside_down(&mut d, h, mode);
+            ok(&d, m);
+        }
+    }
+}
+
+/// Eine Senkbohrung auf der Spiegelebene: Auch ihre Senkung liegt auf sich selbst.
+#[test]
+fn a_sunk_thread_on_the_mirror_plane_stays_as_it_is() {
+    for modeled in [true, false] {
+        let mut d = Document::new();
+        plate(&mut d);
+        let h = tapped_as(&mut d, &[(50.0, 20.0)], modeled, None, "M6x1", |h| {
+            h.shape = HoleShape::Countersink {
+                diameter: 9.0,
+                angle: 90.0,
+            }
+        });
+        let before = volume(d.visible_bodies()[0].solid);
+        let m = mirror(&mut d, &[h], Compute::Adjusted);
+        ok(&d, m);
+        assert!((volume(d.visible_bodies()[0].solid) - before).abs() < 1e-3);
+    }
+}
+
+/// Ein anderes Gewinde an derselben Stelle ist kein Grund, die Kopie wegzulassen.
+#[test]
+fn a_larger_thread_is_cut_over_a_smaller_one() {
+    let build = |mode| {
+        let mut d = Document::new();
+        plate(&mut d);
+        let small = tapped_at(&mut d, &[(50.0, 20.0)], true, None);
+        let large = tapped_as(&mut d, &[(80.0, 20.0)], true, None, "M10x1.5", |_| ());
+        let p = add(&mut d, pattern(&[small, large], 2.0, -30.0, mode));
+        (d, p)
+    };
+    for mode in [OPT, Compute::Identical, Compute::Adjusted] {
+        let (d, p) = build(mode);
+        ok(&d, p);
+        volumes(&d, &[38425.99]);
+    }
+}
+
+/// Dieselbe Bohrung aus einem anderen Schritt zählt wie das Original.
+#[test]
+fn a_copy_on_the_same_thread_of_another_step_changes_nothing() {
+    for mode in NEW {
+        let mut d = Document::new();
+        plate(&mut d);
+        let h = tapped(&mut d);
+        tapped_at(&mut d, &[(50.0, 20.0)], true, None);
+        let before = volume(d.visible_bodies()[0].solid);
+        let p = add(&mut d, pattern(&[h], 2.0, 30.0, mode));
+        ok(&d, p);
+        assert!((volume(d.visible_bodies()[0].solid) - before).abs() < 1e-6);
+        let back = add(&mut d, pattern(&[p], 2.0, -30.0, mode));
+        ok(&d, back);
+        assert!((volume(d.visible_bodies()[0].solid) - before).abs() < 1e-6);
+    }
+}
+
+/// Zwei Sacklöcher von beiden Seiten auf einer Achse sind zwei Gewinde.
+#[test]
+fn blind_threads_from_both_sides_are_two() {
+    for mode in NEW {
+        let mut d = Document::new();
+        plate(&mut d);
+        let h = tapped_as(&mut d, &HERE, true, Some((3.0, 0.0)), "M6x1", |h| {
+            h.extent = HoleExtent::Distance(4.0);
+            h.tip_angle = None;
+        });
+        let one = 40000.0 - volume(d.visible_bodies()[0].solid);
+        let m = upside_down(&mut d, h, mode);
+        ok(&d, m);
+        volumes(&d, &[40000.0 - 2.0 * one]);
+    }
+}
+
+/// Berührt das Bohrloch das andere Gewinde nur teilweise, sagt die Meldung, woran es liegt.
+#[test]
+fn meeting_another_thread_has_a_clear_error() {
+    let mut d = Document::new();
+    plate(&mut d);
+    tapped_as(&mut d, &[(50.0, 20.0)], true, None, "M6x1", |h| {
+        h.extent = HoleExtent::Distance(5.0);
+    });
+    let h = tapped_at(&mut d, &[(80.0, 20.0)], true, None);
+    let p = add(&mut d, pattern(&[h], 2.0, -30.0, Compute::Adjusted));
+    let FeatureStatus::Error(text) = &d.feature(p).unwrap().status else {
+        panic!("Fehler erwartet");
+    };
+    assert!(text.contains("anderes modelliertes Gewinde"), "{text}");
+}
+
+/// Kosmetisch und ohne Gewinde geht es genauso: Die Kopie auf sich selbst ist kein Fehler.
+#[test]
+fn a_smooth_hole_is_mirrored_onto_itself() {
+    for mode in NEW {
+        let mut d = Document::new();
+        plate(&mut d);
+        let h = tapped_at(&mut d, &HERE, false, None);
+        let m = upside_down(&mut d, h, mode);
+        ok(&d, m);
+        volumes(&d, &[40000.0 - volume_of_core()]);
+    }
+}
+
+fn volume_of_core() -> f64 {
+    let ThreadSpec { dims, .. } = metric("M6x1", true, true);
+    std::f64::consts::PI * (dims.minor / 2.0).powi(2) * 10.0
+}
+
+/// Die Flächen einer Kopie bringen ihr Gewinde mit.
+#[test]
+fn the_faces_of_a_copy_keep_their_thread() {
+    for mode in [OPT, Compute::Adjusted] {
+        let mut d = Document::new();
+        plate(&mut d);
+        let h = tapped(&mut d);
+        let row = add(&mut d, pattern(&[h], 2.0, 20.0, mode));
+        let body = d.visible_bodies()[0].body;
+        let s = d.body(body).unwrap();
+        let own = |f: &planora_kernel::Face| f.tag.as_ref().is_some_and(|t| t.origin == row.0);
+        let faces = s.faces.iter().filter(|(_, f)| own(f));
+        let faces = faces
+            .map(|(f, _)| FaceRef::from_face(s, f, &Tolerance::default()).unwrap())
+            .collect();
+        let mut kind = pattern(&[h], 2.0, 40.0, OPT);
+        if let FeatureKind::Pattern(p) = &mut kind {
+            p.objects = PlacedObjects::Faces(vec![FacePick { body, faces }]);
+        }
+        let p = add(&mut d, kind);
+        ok(&d, p);
+        volumes(&d, &[39287.38]);
+        assert_eq!(hand(&d, 80.0), Some(true));
+    }
+}
+
+/// Jede weitere Anordnung mit „Optimiert“ rechnet den Verlauf davor genau einmal zusätzlich.
+#[test]
+fn optimized_patterns_do_not_multiply_the_work() {
+    let mut d = Document::new();
+    plate(&mut d);
+    let short = |h: &mut HoleFeature| h.extent = HoleExtent::Distance(4.0);
+    let part = Some((3.0, 0.0));
+    let holes =
+        [10.0, 20.0, 30.0].map(|y| tapped_as(&mut d, &[(20.0, y)], true, part, "M6x1", short));
+    for h in &holes {
+        let p = add(&mut d, pattern(&[*h], 2.0, 40.0, OPT));
+        ok(&d, p);
+    }
+    let first = holes[0];
+    let before = recompute_runs();
+    d.update(first, |k| {
+        if let FeatureKind::Hole(h) = k {
+            h.tip_angle = None;
+        }
+    })
+    .unwrap();
+    // Das Dokument selbst und je Anordnung eines.
+    assert_eq!(recompute_runs() - before, 4);
 }
