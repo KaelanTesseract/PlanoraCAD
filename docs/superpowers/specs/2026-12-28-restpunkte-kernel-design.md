@@ -132,6 +132,15 @@ K6 läuft nur, wenn der alte Weg an Knick oder schrägem Ende scheitert.
 - **Schleifennummern:** `EdgeUse::loop_index` zählt Eckenschleifen mit, `face_geom().loops` nicht. Wer Schleifen nachschlägt, nimmt `loop_indices`.
 - **5.1:** Ovale laufen über den Freiformweg (`march::is_freeform`). `check_oval` prüft den Radius vorab längs der Kante und nennt die Grenze (`BlendError::RadiusAboveOval`); die Prüfung je Station bleibt. Rundung 7 am Oval 32 × 20 bleibt wie geplant eine Meldung.
 
+### 1.2c Abweichungen beim Bau von 4.5, 4.6 und 4.7
+
+- **K4 (`corner.rs`):** `miter_pair` versucht zuerst die winkelhalbierende Ebene, dann `miter_general`. Das Reststück der langen Rundung ist ein `CapLink` der kurzen; die dritte Kante wird dahinter gekürzt (`Source::Miter`). Einspringende Ecken (die dritte Kante hat die andere Art) gehen mit. Trifft eine konvexe Rundung auf eine konkave, bleibt es bei der Meldung. Ein Abzug bei der Volumenschätzung war nicht nötig.
+- **Knick an vier Flächen (`corner.rs`, `kink_pair`):** gab es im Entwurf nur als Satz. Zwei Rundungen setzen sich über eine Trennfuge fort. Die weiter reichende läuft auf beiden Seiten über die Fuge hinaus. Reicht jede auf einer anderen Seite weiter, kommt eine Meldung.
+- **K6 (`spine.rs`):** Die Haut läuft über beide Enden hinaus (`EdgeGeom::free_ends`) und wird mit `cap::cut_skin` abgeschnitten. `chain::join_kinks` verbindet zwei Kanten an einer Ecke mit nur zwei Flächen, nur bei Rundungen. Schräge Enden gehen auch bei Fasen, aber nur, wenn an beiden Enden keine andere Rundung ankommt.
+- **Schräger glatter Übergang (`mod.rs`, `join_leaning`):** Eine Freiformrundung geht neben der Ecke in eine analytische über, wenn die Grenze der Nachbarfläche schräg zur Kante steht (`build::smooth_plane`). Für Fasen passt das nicht: Ihre Querschnitte unterscheiden sich dort um rund 0,001 mm.
+- **Rundungen neu bilden (`face_ops/reblend.rs`):** Vor dem Neigen wird der scharfe Körper ohne Änderung wieder gerundet. Nur wenn dabei genau der alte Körper entsteht, gilt der neue Weg, sonst der alte samt Meldung. Fasen werden auch neu gesetzt, wo der alte Weg ohne Meldung durchlief: Er ließ sie liegen, Fusion setzt sie mit gleichem Abstand neu (T-D2, 23340,582). Freiformrundungen über ihre Rolle zu finden, ist nicht gebaut.
+- **Versetzen, Verschieben, Ersetzen** nehmen den Weg über den scharfen Körper nur, wenn die Boolesche Rechnung scheitert. Nötig war das an den kleinen Reststücken der Trennfuge. T-C15 ist damit nicht erledigt.
+
 ### 1.3 Verworfen
 
 - **Rundungskörper bauen und per Boolescher Operation abziehen:** Er berührt beide Nachbarn tangential, genau das kann der Schnittrechner nicht (`Touch`), und M-E1 verlangt trotzdem eine Regel für das Ende.

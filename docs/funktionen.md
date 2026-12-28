@@ -649,7 +649,7 @@ Der **Typ** bestimmt, wo die Flächen kippen:
 
 Unter **Verjüngungsseiten** wählst du „Eine Seite“, „Zwei Seiten“ mit eigenen Winkeln oder „Symmetrisch“ mit demselben Winkel. Bei „Eine Seite“ kippt an der festen Ebene die ganze Fläche in einem Stück, an einer Trennfuge nur der Teil in Zugrichtung.
 
-Was nicht geht, meldet das Fenster und ändert nichts: Kugeln, Ringe, ovale Flächen und Freiform, Trennfugen mit Bogen oder Knick und manche Körper mit runden Deckelkanten. Setz die Verjüngung dann in der Zeitleiste vor die Rundung. Dokumente mit diesem Schritt speichert das Programm im Dateiformat 51.
+Was nicht geht, meldet das Fenster und ändert nichts: Kugeln, Ringe, ovale Flächen und Freiform sowie Trennfugen mit Bogen oder Knick. Rundungen und Fasen behalten beim Neigen ihr Maß: Sie entstehen an den neuen Kanten neu. Passt eine Rundung nicht mehr, setz die Verjüngung in der Zeitleiste davor. Dokumente mit diesem Schritt speichert das Programm im Dateiformat 51.
 
 „Fläche versetzen“ und „Fläche ersetzen“ stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 45, alle anderen bleiben im bisherigen Format.
 

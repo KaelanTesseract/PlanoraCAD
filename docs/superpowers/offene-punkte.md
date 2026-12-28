@@ -4689,8 +4689,8 @@ Gemessen am 2026-12-19 mit einem Wegwerf-Test (nicht eingecheckt): alle Schnittk
 - [x] Fall 9 (Kugel auf der Welle, Vereinigung): r = 1 an der Kugel–Zylinder-Kante. Ziel: 5 Flächen, 5 Kanten, etwa 12910,90 mm³. **Erledigt am 28.12.2026 (Restpunkte 4.2):** 12910,982 mm³, 5 F (Fusion 12910,981).
 - [x] Fall 10 (Kegel durch Kegel): r = 1 an beiden geschlossenen Kegel–Kegel-Kanten. Ziel: 6 Flächen, 8 Kanten, etwa 6570,47 mm³. **Erledigt am 28.12.2026 (Restpunkte 4.2):** 6570,458 mm³, 6 F (Fusion 6570,458).
 - [x] Fall 11 (Kugel im Kegel, Differenz): r = 1 an der Kugel–Kegel-Kante. Ziel: 5 Flächen, 5 Kanten, etwa 7130,89 mm³. **Erledigt am 28.12.2026 (Restpunkte 4.2):** 7130,892 mm³, 5 F (Fusion 7130,890).
-- [ ] Fall 13 (Kegelspitze auf dem Mantel): r = 1 an den zwei Kanten, die in der Spitze enden. Ziel: 6 Flächen, 8 Kanten, etwa 11972,17 mm³.
-- Gemeinsame Voraussetzungen: Ecken mit nur zwei Flächen an Nahtteilungen einer glatten Kante (erledigt, `blend/chain.rs` `Rail` und `blend/seam.rs`; Tests in `tests/blend_seams.rs`, auch für das Querloch und die gekippte Bohrung), Ecken an einer Kegelspitze (offen, Fall 13), und ein Schnittweg der Rundung, der Quadrikpaare wie `imprint::meeting` exakt rechnet (heute schneidet die Rundung über `intersect_surfaces`).
+- [x] Fall 13 (Kegelspitze auf dem Mantel): r = 1 an den zwei Kanten, die in der Spitze enden. Ziel nach der neuen Messung: 6 Flächen, 11970,952 mm³. **Erledigt am 28.12.2026 (Restpunkte 4.6):** 11970,953 mm³, 6 F, in sechs Nahtlagen gleich; mit r = 0,5 11979,317 mm³ (Fusion 11979,337; ein unabhängiges Integral ergibt unseren Wert). Fasen an der Spitze und eine der beiden Kanten allein bleiben eine Meldung (in Fusion nicht gemessen).
+- Gemeinsame Voraussetzungen: Ecken mit nur zwei Flächen an Nahtteilungen einer glatten Kante (erledigt, `blend/chain.rs` `Rail` und `blend/seam.rs`; Tests in `tests/blend_seams.rs`, auch für das Querloch und die gekippte Bohrung), Ecken an einer Kegelspitze (erledigt, `blend/spine.rs`), und ein Schnittweg der Rundung, der Quadrikpaare wie `imprint::meeting` exakt rechnet (heute schneidet die Rundung über `intersect_surfaces`).
 
 ## TP 7 E1: Fusion-Abgleich unvollständig (2026-12-19)
 
@@ -5559,18 +5559,17 @@ Stand: 2026-12-26. Plan: `plans/2026-12-26-tp13-etappe4-verjuengung.md`, Messwer
 
 ### In Fusion nicht gemessen
 - Winkel von −89° bis 89°.
-- Rundungen zwischen geneigten und stehenden Ebenen behalten ihren Radius, auch am Deckel. Gemessen ist nur die senkrechte Ecke.
-- Eckrundungen längs der Zugrichtung werden an einer Trennfuge zu Kegeln, nur so passen beide Seiten zusammen.
+- ~~Rundungen zwischen geneigten und stehenden Ebenen behalten ihren Radius, auch am Deckel.~~ Am 28.12.2026 gemessen (T-B29): stimmt.
+- ~~Eckrundungen längs der Zugrichtung werden an einer Trennfuge zu Kegeln.~~ Gemessen: Es sind gekippte Zylinder mit dem alten Radius. Umgestellt mit Restpunkte 4.7. Kegel bleiben nur, wo sich die Zylinder an der Fuge um 0,00001 bis 0,0002 mm verfehlen (kleine oder fast gleiche Winkel, bei Radius 5 etwa 0,3° und 0,2°).
 - Eine Kante als Trennwerkzeug neigt die gewählten Flächen, an denen sie liegt, ohne sie zu teilen.
 - Sind bei „Beide“ beide Außenkanten fest, kommt eine Meldung.
 - Vorgaben beim Öffnen: Feste Ebene, Eine Seite, Relativ, Tangentenkette an, 0°.
 - Die Tangentenkette lässt Ebenen quer zur Zugrichtung aus, etwa den Deckel hinter einer runden Kante. Selbst gewählt, geben sie eine Meldung.
 
 ### Lücken gegen Fusion (Meldung, nie ein falscher Körper)
-- Nur eine Seite neigen, wenn der Deckel rundum verrundet ist.
-- Nur eine Seite auf beiden Seiten der Ebene neigen, wenn der Körper Eckrundungen hat und die Tangentenkette aus ist.
-- Ein ganz verrundeter Körper mit Teilung.
-- In diesen Fällen hilft es, die Verjüngung vor die Rundung zu setzen.
+- ~~Nur eine Seite neigen, wenn der Deckel rundum verrundet ist; nur eine Seite beiderseits der Ebene neigen, wenn der Körper Eckrundungen hat; ein ganz verrundeter Körper mit Teilung.~~ Erledigt mit Restpunkte 4.7 (28.12.2026): Alle acht Fälle aus T-B29 und die Fälle mit einzelner Rundung oder Fase aus T-D2 stimmen auf 0,001 mm³ mit Fusion (`tests/face_reblend.rs`).
+- Fase rund um eine Kante über gekippten Eckrundungen (erst runde Ecken, dann Verjüngung, dann Fase am Deckel): Meldung am glatten Übergang. Rundungen gehen dort. **Alte Dateien:** Mit geteilter Verjüngung ging die Fase bisher, weil die Ecken Kegel waren; jetzt meldet dieser Schritt einen Fehler. Es hilft, die Fase vor die Verjüngung zu setzen.
+- Freiformrundungen an geneigten Flächen (schräger Zylinderrand) werden nicht entfernt und neu gebildet; Meldung wie bisher.
 
 ### Hinweise
 - **Gewinde:** Eine geneigte Gewindewand ist ein Kegel, die Gewindelinie verschwindet dort wie nach „Fläche versetzen“.
@@ -5720,7 +5719,7 @@ Bewusst so:
 
 Lücken gegen Fusion:
 
-- Loch mit gerundetem Rand, dessen Kopie halb über die Körperkante ragt (g5b, Fusion 39234,525 mm³): Der Rundungskern kann diese Ecke nicht, der Schritt meldet einen Fehler.
+- Loch mit gerundetem Rand, dessen Kopie halb über die Körperkante ragt (g5b, Fusion 39234,525 mm³): ~~Der Rundungskern kann diese Ecke nicht~~ erledigt (Restpunkte 4.5, 28.12.2026): 39234,542 mm³, 13 F. Das ist auch der nachgerechnete Wert; Fusion liegt 0,017 mm³ daneben.
 - Zapfen mit Fußrundung auf einer höheren Stufe, wenn vom Zapfen nur noch genau die Höhe der Rundung übrig bleibt (k2, Fusion 56994,74 mm³): ~~Meldung „Das Maß ist zu groß“~~ erledigt (Restpunkte vor dev.10, Aufgabe 4.3; `tests/blend_vanish.rs`).
 - Kegelloch, dessen Spitze an der neuen Stelle im Material läge: Die Kopie fällt ohne Hinweis weg. In Fusion nicht nachgemessen; die Regel stammt von den Zapfen (e5b–d).
 - Browser, älterer Fehler: Ist der Grundkörper unterdrückt, steht eine spätere ausschneidende Extrusion als eigene Zeile unter „Körper“ (Anordnung und Spiegelung nicht mehr).
