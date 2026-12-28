@@ -8,7 +8,9 @@
 //! früherer Features, ändert nichts.
 
 use crate::error::FeatureError;
-use crate::model::{Document, FeatureId, FeatureKind, FeatureStatus, include_plane_half};
+use crate::model::{
+    DEFAULT_CHORD_TOLERANCE, Document, FeatureId, FeatureKind, FeatureStatus, include_plane_half,
+};
 use crate::pattern::construct::ConstructionGeom;
 use crate::plane_rect::{SolidExtents, copy_anchor, interval};
 use crate::planes::{
@@ -17,7 +19,7 @@ use crate::planes::{
 };
 use crate::refs::{EdgeRef, FaceRef, find_face, resolve_edge};
 use planora_i18n::tr;
-use planora_kernel::boolean::{Containment, face_geom, face_polys, point_in_face_at};
+use planora_kernel::boolean::{Containment, FaceGeom, face_geom, face_polys, point_in_face_at};
 use planora_kernel::{Curve, Solid, Surface};
 use planora_math::{DVec3, Frame, Tolerance};
 use planora_sketch::{CurveId, CurveKind};
@@ -286,7 +288,22 @@ fn revolved_axis(
     Ok(AxisLine { point, dir, span })
 }
 
-/// Senkrechte auf der Fläche an dem Punkt, der `at` am nächsten liegt.
+/// Der nächste Punkt auf dem Rand der Fläche, höchstens die Sehnentoleranz des Netzes von `p`
+/// entfernt. Die Ansicht zeichnet Kreise als Sehnen: Ein Klick knapp am Lochrand liegt im Netz auf
+/// der Fläche, am genauen Körper aber schon im Loch.
+fn snap_to_rim(geom: &FaceGeom, p: DVec3, tol: &Tolerance) -> Option<DVec3> {
+    let reach = DEFAULT_CHORD_TOLERANCE + tol.linear;
+    geom.loops
+        .iter()
+        .flatten()
+        .map(|s| (s, s.closest(p)))
+        .filter(|(_, (_, d))| *d <= reach)
+        .min_by(|(_, (_, a)), (_, (_, b))| a.total_cmp(b))
+        .map(|(s, (f, _))| s.at(f))
+}
+
+/// Senkrechte auf der Fläche an dem Punkt, der `at` am nächsten liegt. Ein Punkt knapp neben dem
+/// Rand ([`snap_to_rim`]) gilt als Randpunkt.
 fn perp_at_point(
     face: &FaceRef,
     at: DVec3,
@@ -298,15 +315,23 @@ fn perp_at_point(
     let found = find_face(solids, face, tol)?;
     let solid = solids[found.body];
     let f = &solid.faces[found.face];
-    let (u, v) = match &f.surface {
+    let project = |at: DVec3| match &f.surface {
         // Eine Freiformfläche ohne nächsten Punkt (Suche ohne Ergebnis) gilt als „daneben“.
-        Surface::Nurbs(d) => {
-            let (u, v, _) = d.closest(at, None).ok_or_else(off)?;
-            (u, v)
-        }
-        s => s.project(at),
+        Surface::Nurbs(d) => d.closest(at, None).map(|(u, v, _)| (u, v)),
+        s => Some(s.project(at)),
     };
-    let point = f.surface.point(u, v);
+    let (mut u, mut v) = project(at).ok_or_else(off)?;
+    let mut point = f.surface.point(u, v);
+    if !point.is_finite() {
+        return Err(off());
+    }
+    let geom = face_geom(solid, found.face);
+    let polys = face_polys(&geom);
+    if point_in_face_at(&geom, &polys, point, (u, v), tol) == Containment::Outside {
+        let rim = snap_to_rim(&geom, point, tol).ok_or_else(off)?;
+        (u, v) = project(rim).ok_or_else(off)?;
+        point = f.surface.point(u, v);
+    }
     let mut dir = f.surface.normal(u, v).normalize_or_zero();
     if !(point.is_finite() && dir.is_finite()) || dir == DVec3::ZERO {
         return Err(off());
@@ -314,11 +339,6 @@ fn perp_at_point(
     // Nach außen, wie die Flächennormale von `plane_of_face`.
     if !f.same_sense {
         dir = -dir;
-    }
-    let geom = face_geom(solid, found.face);
-    let polys = face_polys(&geom);
-    if point_in_face_at(&geom, &polys, point, (u, v), tol) == Containment::Outside {
-        return Err(off());
     }
     // Strecke: der Körper, zu dem die Fläche gehört, um 0 erweitert.
     let span = extents

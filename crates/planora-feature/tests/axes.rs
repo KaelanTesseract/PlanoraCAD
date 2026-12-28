@@ -1021,3 +1021,55 @@ fn spun_profile_depends_on_the_construction_axis_and_its_order() {
     );
     assert_eq!(r.err(), Some(SpunError::Lost));
 }
+
+/// Klick am Lochrand (Restpunkte M-B11): Das Netz der Ansicht hat Sehnen statt Kreisen, der
+/// Klickpunkt liegt darum bis zur Sehnentoleranz im Loch. Er gilt als Punkt auf dem Rand; ein
+/// Punkt klar im Loch bleibt daneben.
+#[test]
+fn perpendicular_at_a_click_on_the_hole_rim_sits_on_the_rim() {
+    let mut d = Document::new();
+    let q = add_box(&mut d, DVec3::new(20.0, 20.0, 20.0), DVec3::ZERO);
+    let tool = d
+        .add_feature(
+            "Zylinder1",
+            FeatureKind::Cylinder {
+                radius: 5.0,
+                height: 40.0,
+                origin: DVec3::new(10.0, 10.0, -10.0),
+            },
+        )
+        .unwrap();
+    let body = |feature| BodyRef { feature, index: 0 };
+    let cut = d
+        .add_feature(
+            "Schnitt1",
+            FeatureKind::Boolean {
+                op: planora_kernel::BoolOp::Difference,
+                target: body(q),
+                tool: body(tool),
+            },
+        )
+        .unwrap();
+    let top = face_with_normal(solid(&d, cut), DVec3::Z);
+    let at = |x: f64| {
+        axis(AxisDef::PerpAtPoint {
+            face: top.clone(),
+            at: DVec3::new(10.0 + x, 10.0, 20.0),
+        })
+    };
+    let a = d.add_feature("Achse 1", at(4.96)).unwrap();
+    let l = line_of(&d, a);
+    assert_near(l.point, DVec3::new(15.0, 10.0, 20.0));
+    assert_near(l.dir, DVec3::Z);
+    // Neben dem Rand auf der Fläche bleibt der Punkt, wo er ist.
+    let b = d.add_feature("Achse 2", at(5.04)).unwrap();
+    assert_near(line_of(&d, b).point, DVec3::new(15.04, 10.0, 20.0));
+    for x in [4.9, 0.0] {
+        let c = d.add_feature("Achse 3", at(x)).unwrap();
+        assert_eq!(
+            error_of(&d, c),
+            planora_i18n::tr!("feature-axis-point-off-face"),
+            "{x}"
+        );
+    }
+}
