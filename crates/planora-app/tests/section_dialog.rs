@@ -1002,7 +1002,11 @@ fn buttons_do_not_jump_when_the_contour_hint_disappears() {
         .clicked = Some(xy());
     let ok = tr("common-ok");
     let (mut with_hint, mut without_hint) = (Vec::new(), Vec::new());
-    for _ in 0..400 {
+    for i in 1..=400 {
+        // Unter Last ist die Kontur manchmal schon im selben Bild fertig: dann noch einmal rechnen.
+        if i % 20 == 0 && with_hint.is_empty() {
+            a.state().section_cache = Default::default();
+        }
         let f = a.frame(vec![]);
         let y = f.at(&ok).y;
         if a.st().section_cache.hint().is_some() {
