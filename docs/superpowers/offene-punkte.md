@@ -4598,7 +4598,7 @@ Handtests 2026-12-16/17: Befund B (Schritt hieß „Rotation: …“) behoben in
 Handtest 3 (2026-12-17, master ed87e9ae, 1920×1080): Punkte 4, 7, 8 und 11 bestanden. Befunde (offen, nicht behoben):
 - **Drehen wählt die Achse selbst vor:** Beim Öffnen von „Drehen“ stand „Linie 1“ (eine Kante des Profil-Rechtecks) im Feld Achse, obwohl daneben eine eigene Achslinie lag. In Fusion bleibt das Achsfeld leer, bis man wählt (nicht gemessen, prüfen).
 - **Achse genau auf einer Körperkante:** Ein Klick dort wählt die Kante, nicht die Achse. Die Fusion-Reihenfolge ist nicht gemessen.
-- **Hinweis im Fenster „Entformschräge“:** Er nennt für die Zugrichtung nur Achsen im Ordner „Ursprung“, obwohl Konstruktionsachsen auch gehen.
+- ~~**Hinweis im Fenster „Entformschräge“:** Er nennt für die Zugrichtung nur Achsen im Ordner „Ursprung“, obwohl Konstruktionsachsen auch gehen.~~ Erledigt (2026-12-28).
 - **Drehprofil und Teildrehung:** Ein Teildrehkörper (90°) wird abgelehnt („nur für Drehkörper“), weil seine ebenen Endflächen die Achse enthalten. Ein voller Drehkörper geht.
 
 ## TP 6 – Kernel-Raumkurven
@@ -4749,7 +4749,7 @@ Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); **fü
 - **Punkt hinter der Skizze:** Liegt der Konstruktionspunkt zeitlich nach der Skizze, die ihn einbezieht, kommt nur die allgemeine Meldung „Einbeziehen fehlgeschlagen“ (`sketch-include-failed`).
 
 ### Bekannter Fehler (noch offen)
-- **Höhe von 3D-Skizzenkurven geht verloren:** Der Skizzenpunkt selbst rechnet seit der Gesamtprüfung mit Höhe (`resolve_point` mit `point_xyz`). Diese Stellen lesen aber noch `point_xy` mit z = 0: Mitte eines Skizzenkreises bei „Punkt in der Mitte …“ (`points.rs`, `CenterRef::SketchCurve`), Ebene/Achse an einer Skizzenlinie (`planes.rs` ~590, `axes.rs` ~338) und Bögen im Pfad (`planes.rs` ~1434). Eine Kurve einer 3D-Skizze außerhalb der Skizzenebene landet dort auf z = 0. Fix: wie bei `resolve_point` `point_xyz` lesen, je ein Test mit z ≠ 0.
+- ~~**Höhe von 3D-Skizzenkurven geht verloren:** Der Skizzenpunkt selbst rechnet seit der Gesamtprüfung mit Höhe (`resolve_point` mit `point_xyz`). Diese Stellen lesen aber noch `point_xy` mit z = 0: Mitte eines Skizzenkreises bei „Punkt in der Mitte …“ (`points.rs`, `CenterRef::SketchCurve`), Ebene/Achse an einer Skizzenlinie (`planes.rs` ~590, `axes.rs` ~338) und Bögen im Pfad (`planes.rs` ~1434). Eine Kurve einer 3D-Skizze außerhalb der Skizzenebene landet dort auf z = 0. Fix: wie bei `resolve_point` `point_xyz` lesen, je ein Test mit z ≠ 0.~~ Erledigt (2026-12-28). Dazu dasselbe beim BKS am Skizzenkreis und bei der Längenprüfung der Drehachse. Alte Dateien bleiben bytegleich, rechnen beim Laden aber mit der richtigen Höhe; Schritte, die an der falschen Lage hingen, wandern mit. Offen: Eine eigene Skizzenlinie mit Höhe als Drehachse legt „Drehen“ weiter in die Profilebene.
 
 ### Dateiformat
 - **Platzhalter-Id aus Format 20:** Eine Platzhalter-Id könnte später von einem neuen Punkt belegt werden. Abgemildert, weil `construction_point_before` nur frühere Punkte auflöst.
@@ -4809,7 +4809,7 @@ Dateiformat 41 (nur mit BKS im Dokument; „zu neu“ ist 42). Die Punkte stehen
 - ~~**Ladetests** für ein BKS, das sich selbst oder ein späteres BKS als Bezug hat, fehlen.~~ Erledigt: `format_41_ucs` lädt beides als `ForwardReference`, einen harten Bezug auf ein fehlendes Feature als `UnknownFeature`.
 - **Parallelprojektion:** Die meisten BKS-Tests laufen perspektivisch, die Vorgabe ist aber die Parallelprojektion. Dort richten sich die Pfeilspitzen nach der Blickrichtung (`cam.back()`), und die Pfeilwahl hebt um denselben Versatz wie die Zeichnung (`ortho_stroke_bias(cam, UCS_DEPTH_BIAS)`). Tests mit Parallelprojektion, auch mit dem Ursprung fern der Zieltiefe: Dreibein (`ucs_state::in_parallel_projection_*`), Pfeil gegen Kante, Griff (`ucs_grip::in_parallel_projection_an_arrow_grip_takes_and_drags`) und Fangmarken (`ucs_grip::in_parallel_projection_snap_markers_lie_in_front_of_the_bodies`). Ein Handtest in beiden Projektionen steht aus.
 - **Symbole** des BKS und seiner Kinder sind eigene Entwürfe und nicht mit Fusion verglichen; sie brauchen eine Sichtprüfung.
-- **Griff der Ebenen aus E1:** `plane_grip.rs` (`on_disc`) hat keine 5°-Sperre und nimmt Treffer hinter der Kamera an; der Winkelgriff einer Ebene kann bei flachem Blick springen. Nicht aus dieser Etappe.
+- ~~**Griff der Ebenen aus E1:** `plane_grip.rs` (`on_disc`) hat keine 5°-Sperre und nimmt Treffer hinter der Kamera an; der Winkelgriff einer Ebene kann bei flachem Blick springen. Nicht aus dieser Etappe.~~ Erledigt (2026-12-28). Auch für den Winkelgriff der Anordnung.
 - **Handtest 2026-12-22** (Release, 1920×1080, orthogonal und perspektivisch) ohne Fehler. Zwei Beobachtungen sind behoben:
   - Die Einträge der Objektsichtbarkeit sind jetzt Kästchen mit Haken wie in Fusion (`object_visibility::object_visibility_entries_are_check_boxes`).
   - Die Fenster „BKS“ und „Konstruktionsgeometrie“ haben beim Anlegen und Bearbeiten dieselbe Fensterkennung und öffnen daher dort, wo sie zuletzt standen.
@@ -5056,18 +5056,18 @@ Stand: 2026-12-22. Spec: `specs/2026-12-22-tp7-achsstrecken-design.md`. Die Stre
 11. **D:** Mindestlänge bei zwei Körperflächen aus zwei Körpern: größte Hüllbox-Kante beider Körper.
 
 ### Offen
-- **„Projizieren“ (P) von Achsen** fehlt. Fusion kann es (gleiche Strecke, in die Skizzenebene geworfen).
+- ~~**„Projizieren“ (P) von Achsen** fehlt. Fusion kann es (gleiche Strecke, in die Skizzenebene geworfen).~~ Erledigt (2026-12-28). `CopySource::ProjectedAxis`, Dateiformat 54 nur für Skizzen damit; Konstruktions-, BKS- und Ursprungsachsen, Bezug schwach. Eine Ursprungsachse trifft der Klick nur, wo kein Körper liegt (Festlegung, in Fusion nicht gemessen). Offen: Eine Achse senkrecht zur Skizze gibt nur eine Meldung und keinen Punkt.
 - **Anzeigelänge von Ursprungs- und BKS-Achsen** in Fusion nicht gemessen; „Bildschirmgröße“ ist eine Beobachtung (Festlegung A).
 - **Ebenengrößen wie Fusion:** Fusions Ursprungsebenen sind kleine Quadrate. Eigener Punkt.
 - **Rechteckregel für „zwei Ebenen“** nutzt `include_plane_half`; eine eigene „Größe“ der Konstruktionsebene fließt nicht ein.
 - **Drehprofil** („Achse projizieren“, `spun_axis_include`) zieht Konstruktionsachsen nicht ein.
-- **Browserbaum:** Konstruktionsachsen sind (wie Konstruktionspunkte) dort nicht als Quelle für Einbeziehen und „Auf Fläche projizieren“ wählbar.
+- ~~**Browserbaum:** Konstruktionsachsen sind (wie Konstruktionspunkte) dort nicht als Quelle für Einbeziehen und „Auf Fläche projizieren“ wählbar.~~ Erledigt (2026-12-28). Der Baumklick gibt Achse und Punkt an „3D-Geometrie einbeziehen“ und „Auf Fläche projizieren“, Achsen auch an „Projizieren“.
 - **Auf eine Körperfläche projizierte Achse** wird eine angenäherte Kurve (Spline), keine exakte Linie.
 - **Schnittkurve** nimmt Achsen nicht als Quelle (Fusion-Verhalten ungeprüft).
 - **Tempo an Freiformkörpern (Handtest):** Die Länge der Achse wird ohne ganzes Netz gerechnet (`SolidExtents`; Freiformplatte mit 490 Flächen: 1,8 s → 0,06 s). Vernetzt wird nur noch eine gekrümmte Fläche, deren Hülle über den Körperrand ragt. Weiter so lange wie ein Netz dauert der Klick, wenn viele Hüllen hinausragen: Freiformflächen, deren Kontrollpunkte weit über den Körper reichen, oder viele Kugelmulden (256 Mulden: 0,2 s). Dann hülfe eine auf den Flächenrand begrenzte Hülle.
 - **Jede Modelländerung an der Freiformplatte hält das Fenster rund 1 s an (Nachtest):** OK bei „Achse lotrecht an Punkt“ 1,2 s, „Punkt an Scheitelpunkt“ 1,0 s, Rückgängig und Wiederholen je 1,0 s. Es hängt nicht an der Achse; Ursache nicht untersucht. Die Vorschau je Klick braucht noch 0,25 s, der Großteil davon ist vermutlich der Prüfpunkt des Flächenverweises (`FaceRef::from_face`).
-- **Klick auf den Lochrand (Handtest, schon vorher so):** „Achse lotrecht an Punkt“ meldet „Der Punkt liegt nicht auf der Fläche“, obwohl die Fläche markiert ist (vermutlich trifft der Klick das Sehnennetz knapp innerhalb des Lochs).
-- **Verdeckte Skizzenlinie (Handtest, schon vorher so):** Bei „Auf Fläche projizieren“ fängt eine Linie einer früheren Skizze hinter der Fläche den Klick auf die Fläche ab.
+- ~~**Klick auf den Lochrand (Handtest, schon vorher so):** „Achse lotrecht an Punkt“ meldet „Der Punkt liegt nicht auf der Fläche“, obwohl die Fläche markiert ist (vermutlich trifft der Klick das Sehnennetz knapp innerhalb des Lochs).~~ Erledigt (2026-12-28). Ein Klickpunkt bis zur Sehnentoleranz (0,05 mm) im Loch rückt auf den Rand; weiter innen bleibt es ein Fehler.
+- ~~**Verdeckte Skizzenlinie (Handtest, schon vorher so):** Bei „Auf Fläche projizieren“ fängt eine Linie einer früheren Skizze hinter der Fläche den Klick auf die Fläche ab.~~ Erledigt (2026-12-28). Gilt für alle Werkzeuge, die Kurven früherer Skizzen wählen (auch „Projizieren“, „Schneiden“, „Einbeziehen“); eine Linie genau auf der Fläche bleibt wählbar.
 
 ## TP 11 Bohrung (2026-12-23, Zweig `feature/tp11-bohrung`)
 
@@ -5414,8 +5414,8 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 
 ### Älterer Bestand, beim Bau gefunden
 
-- **Klick genau auf eine Dreiecksfuge** trifft die Fläche dahinter (`AppState::face_point_under`).
-  0,01 mm daneben stimmt es. Betrifft jedes Fenster, das Flächen wählt.
+- ~~**Klick genau auf eine Dreiecksfuge** trifft die Fläche dahinter (`AppState::face_point_under`).
+  0,01 mm daneben stimmt es. Betrifft jedes Fenster, das Flächen wählt.~~ Erledigt (2026-12-28). Der Strahltest hat keine Fugen mehr (`ray_triangle`).
 - **„Extrudieren“ bleibt neben „Konstruktionsgeometrie“ offen** und nimmt ihr den Klick. Bei „Drehen“
   nicht geprüft. Die Bohrung schließt das andere Fenster.
 - **`slots_may_move` (`ops.rs`) kennt „Drehen“ nicht:** Ändert man dort Operation oder Körper, bekommen
