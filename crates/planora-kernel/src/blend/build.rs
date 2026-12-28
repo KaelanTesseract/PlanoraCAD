@@ -44,6 +44,10 @@ const PATCH_SAMPLES_PER_SEG: usize = 64;
 const PERPENDICULAR_SIN: f64 = 1e-9;
 /// Stützstellen, an denen der Endquerschnitt einer Hautfläche in der Abschlussebene liegen muss.
 const CAP_PROBES: usize = 16;
+/// Größte Weite einer tangentialen Berührung am gemeinsamen Ende zweier Stücke, in Schweißweiten.
+const CONTACT_REACH: f64 = 100.0;
+/// Prüfstellen je Berührung.
+const CONTACT_STEPS: usize = 8;
 
 /// Woran ein Stück eines Abschlusses liegt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -400,6 +404,12 @@ fn skin_cap(
     let vp = solid.vertices[v].point;
     let d = leaving_direction(solid, g.rail.tip_edge(at_end), v);
     let oblique = || BlendError::Unsupported(super::march::oblique_end());
+    if g.free_ends {
+        check_transversal_end(solid, g, c, vp)?;
+        let (sa, sb, curve) =
+            super::cap::cut_skin(g, at_end, &solid.faces[c].surface, tol).ok_or_else(oblique)?;
+        return Ok(EndCut::single(sa, sb, CapOn::Face(c), curve, Some(v)));
+    }
     let Surface::Plane { frame } = &solid.faces[c].surface else {
         return Err(oblique());
     };
@@ -881,6 +891,24 @@ fn check_holes(
     Ok(())
 }
 
+/// Gehört der Treffer bei `fa` auf `a` noch zu einem gemeinsamen Ende der beiden Stücke? Laufen
+/// sie dort tangential zusammen (Abschluss einer Rundung am Rand ihrer Nachbarfläche), meldet der
+/// Schnitt die Berührung ein zweites Mal knapp daneben. Es ist dieselbe, wenn `a` vom Ende bis
+/// zum Treffer durchweg auf `b` liegt; höchstens [`CONTACT_REACH`] Schweißweiten weit, damit
+/// aufeinanderliegende Stücke weiter auffallen.
+fn same_contact(a: &Seg, b: &Seg, fa: f64, weld: f64, tol: &Tolerance) -> bool {
+    [0.0, 1.0].into_iter().any(|end| {
+        let p = a.at(end);
+        let joined = b.start().distance(p) <= weld || b.end().distance(p) <= weld;
+        joined
+            && a.at(fa).distance(p) <= CONTACT_REACH * weld
+            && (1..=CONTACT_STEPS).all(|k| {
+                let f = end + (fa - end) * k as f64 / CONTACT_STEPS as f64;
+                b.closest(a.at(f)).1 <= tol.linear
+            })
+    })
+}
+
 /// Kreuzt oder berührt ein neues oder gekürztes Stück einer umgebauten Fläche (Berührkurve,
 /// Abschlusskurve, gekürzte Nachbarkante) irgendein anderes Stück ihrer Schleifen außerhalb einer
 /// gemeinsamen Ecke? Dann liefe die Berührkurve etwa durch eine Aussparung der Fläche (Sackloch,
@@ -924,7 +952,7 @@ fn check_crossings(
             };
             if seg_intersections(a, b, tol)
                 .iter()
-                .any(|&(fa, _)| !shared(a.at(fa)))
+                .any(|&(fa, _)| !shared(a.at(fa)) && !same_contact(a, b, fa, weld, tol))
             {
                 return Err(in_blend_area(&tr!(
                     "kernel-blend-what-cutout",

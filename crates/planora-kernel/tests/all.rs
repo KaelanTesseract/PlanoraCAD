@@ -46,6 +46,8 @@ mod blend_oval;
 mod blend_seams;
 #[path = "blend_section.rs"]
 mod blend_section;
+#[path = "blend_spine.rs"]
+mod blend_spine;
 #[path = "blend_stage1_fixes.rs"]
 mod blend_stage1_fixes;
 #[path = "blend_topo.rs"]

@@ -68,6 +68,16 @@ pub enum ChamferSpec {
     DistanceAngle { distance: f64, angle: f64 },
 }
 
+impl ChamferSpec {
+    /// Größter Abstand von der Kante auf den Flächen (beim Winkel: das eingegebene Maß).
+    pub fn size(&self) -> f64 {
+        match *self {
+            ChamferSpec::Distances { a, b } => a.max(b),
+            ChamferSpec::DistanceAngle { distance, .. } => distance,
+        }
+    }
+}
+
 /// Löst das 2×2-System `M · (x, y) = (f, g)`; `None` bei fast singulärer Matrix.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn solve2(m: [[f64; 2]; 2], f: f64, g: f64) -> Option<(f64, f64)> {

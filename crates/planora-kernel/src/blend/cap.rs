@@ -38,6 +38,8 @@ use std::sync::Arc;
 const TRACE_POINTS: usize = 96;
 /// Fehlerschranke der Ausgleichskurve, als Anteil der Längentoleranz.
 const TRACE_FIT: f64 = 0.1;
+/// Schritte je Querlinie in [`cut_skin`].
+const SKIN_STEPS: usize = 30;
 
 /// Fläche in der Reihe um die Ecke.
 struct RingFace {
@@ -250,6 +252,50 @@ pub(super) fn cap_between(
     exact
         .or_else(|| trace(g, at_end, surface, ends, tol))
         .filter(|s| s.length() > ON_CURVE_FACTOR * tol.linear)
+}
+
+/// Schnitt einer überstehenden Hautfläche ([`EdgeGeom::free_ends`]) mit `surface`: Jede Querlinie
+/// läuft längs der Rundung bis zur Fläche.
+pub(super) fn cut_skin(
+    g: &EdgeGeom,
+    at_end: bool,
+    surface: &Surface,
+    tol: &Tolerance,
+) -> Option<(f64, f64, Seg)> {
+    let s_ref = if at_end { g.range.1 } else { g.range.0 };
+    let len = END_SEARCH_FACTOR * (g.reach + tol.linear);
+    let sa = end_param(&g.contact_a, s_ref, len, surface, tol)?;
+    let sb = end_param(&g.contact_b, s_ref, len, surface, tol)?;
+    let (lo, hi) = (g.range.0.min(g.range.1), g.range.0.max(g.range.1));
+    let eps = 1e-3 * tol.linear;
+    let mut points = vec![g.contact_a.point(sa)];
+    let mut x = sa;
+    for i in 1..TRACE_POINTS {
+        let v = i as f64 / TRACE_POINTS as f64;
+        let f = |x: f64| surface.implicit(g.surface.point(x, v));
+        // Sekantenverfahren ab der vorigen Querlinie.
+        let (mut x0, mut x1) = (x, x + 1e-3 * g.reach);
+        let (mut f0, mut f1) = (f(x0), f(x1));
+        for _ in 0..SKIN_STEPS {
+            if f1.abs() <= eps || f1 == f0 {
+                break;
+            }
+            let next = (x1 - f1 * (x1 - x0) / (f1 - f0)).clamp(lo, hi);
+            (x0, f0) = (x1, f1);
+            x1 = next;
+            f1 = f(x1);
+        }
+        // NaN gilt als verfehlt.
+        if f1.is_nan() || f1.abs() > eps {
+            return None;
+        }
+        x = x1;
+        points.push(g.surface.point(x, v));
+    }
+    points.push(g.contact_b.point(sb));
+    let c = NurbsCurve::fit(&points, TRACE_FIT * tol.linear).ok()?;
+    let (t0, t1) = c.domain();
+    Some((sa, sb, Seg::new(Curve::Nurbs(Arc::new(c)), t0, t1)))
 }
 
 /// Wie [`cut_with`], aber auch ohne geschlossene Formel für den Schnitt.

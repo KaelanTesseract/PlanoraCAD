@@ -106,16 +106,16 @@ const LENGTH_SAMPLES: usize = 512;
 const ARC_NEWTON_STEPS: usize = 3;
 /// Schritt der zentralen Differenzen relativ zum Stationsabstand (Fehler ~ (Schritt)², Rauschen
 /// ~ Newton-Rest / Schritt; beide weit unter der Schranke).
-const DERIV_STEP: f64 = 1e-3;
+pub(super) const DERIV_STEP: f64 = 1e-3;
 /// Abstand (Bruchteil der Kantenlänge) zwischen Stützstellen des Radiengesetzes und Stationen:
 /// Stützstellen näher als das an einem Kantenende entfallen (das Ende ist schon Station); liegt
 /// eine innere gleichmäßige Station so nahe an einer Stützstelle, rückt sie genau auf die
 /// Stützstelle, sonst wird die Stützstelle als eigene Station eingefügt.
 const MIN_STATION_GAP: f64 = 1e-6;
 /// Erlaubte Abweichung der Hautfläche vom exakten Querschnitt.
-const SKIN_TOL: f64 = 0.5 * NURBS_FIT_TOL;
+pub(super) const SKIN_TOL: f64 = 0.5 * NURBS_FIT_TOL;
 /// Erlaubter Abstand der Berührkurven von ihren Flächen.
-const CONTACT_TOL: f64 = 0.5 * NURBS_EDGE_TOL;
+pub(super) const CONTACT_TOL: f64 = 0.5 * NURBS_EDGE_TOL;
 /// Stellen je Stationsabstand (Bruchteile), an denen die Hautfläche nachgeprüft wird.
 const CHECK_U: [f64; 3] = [0.25, 0.5, 0.75];
 /// Querstellen der Nachprüfung.
@@ -141,7 +141,7 @@ const AXIS_MARGIN: f64 = 1e-9;
 /// Spielraum der Krümmungsprüfung der Kante: Reichweite des Querschnitts längs der Hauptnormale
 /// mal Kantenkrümmung muss darunter bleiben (Querschnittsebenen benachbarter Stellen schneiden
 /// sich in der Krümmungsachse, im Abstand des Krümmungsradius).
-const EDGE_CURVATURE_LIMIT: f64 = 1.0 - 1e-6;
+pub(super) const EDGE_CURVATURE_LIMIT: f64 = 1.0 - 1e-6;
 /// Parameterschritt (Anteil des Kantenbereichs) der numerischen Kantenkrümmung.
 const CURVATURE_STEP: f64 = 1e-5;
 /// Untergrenze für `1 + nA · nB` beim Verschieben des Startwerts (wie `MIN_BISECTOR` des
@@ -290,17 +290,17 @@ pub(crate) fn arc_length(e: &Edge) -> f64 {
 
 /// Exakter Querschnitt an einer Station.
 #[derive(Clone, Copy, Debug)]
-struct Station {
+pub(super) struct Station {
     /// Bogenlänge ab Kantenanfang (Parameter der Hautfläche längs).
-    x: f64,
+    pub x: f64,
     /// Kantenpunkt und Einheitstangente in Kantenrichtung.
-    o: DVec3,
-    tangent: DVec3,
-    sec: Section,
-    kind: SectionKind,
+    pub o: DVec3,
+    pub tangent: DVec3,
+    pub sec: Section,
+    pub kind: SectionKind,
 }
 
-fn to_skin(st: &Station) -> Result<SkinSection, BlendError> {
+pub(super) fn to_skin(st: &Station) -> Result<SkinSection, BlendError> {
     match st.kind {
         SectionKind::Fillet { .. } => SkinSection::arc(st.sec.center, st.sec.pa, st.sec.pb)
             .map_err(|_| BlendError::Unsupported(section_arc())),
@@ -568,7 +568,12 @@ fn check_oval(
 /// hat die Fußpunktsuche einen Randpunkt der Fläche geliefert (die Kugel liegt jenseits des
 /// Flächenstücks, `implicit` springt dort) – die Fläche reicht für das Maß nicht aus.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
-fn check_foot(side: Side, center: &DVec3, foot: DVec3, face: &str) -> Result<(), BlendError> {
+pub(super) fn check_foot(
+    side: Side,
+    center: &DVec3,
+    foot: DVec3,
+    face: &str,
+) -> Result<(), BlendError> {
     if !is_freeform(side.surface) {
         return Ok(());
     }
@@ -616,7 +621,7 @@ fn section_area(st: &Station) -> (f64, DVec3) {
 /// des Bogens (von `pa` nach `pb`, kürzerer Weg): `|k|` (Anteil in der Bogenebene), wenn dessen
 /// Richtung im Bogen liegt, sonst der größere Wert an den Enden. Bei entartetem Bogen der
 /// sichere Wert `|k|`.
-fn arc_extent(sec: &Section, k: DVec3) -> f64 {
+pub(super) fn arc_extent(sec: &Section, k: DVec3) -> f64 {
     let (ea, eb) = (
         (sec.pa - sec.center).normalize_or_zero(),
         (sec.pb - sec.center).normalize_or_zero(),
@@ -701,7 +706,7 @@ fn check_spine(e: &Edge, t: f64, st: &Station, curvature: Option<DVec3>) -> Resu
 /// Querschnitt brauchbar? Nicht endliche Punkte ergeben `SpineLost`, zusammenfallende Punkte
 /// eine benannte Ablehnung (wie `analytic::check_section`).
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
-fn check_section(st: &Station, tol: &Tolerance) -> Result<(), BlendError> {
+pub(super) fn check_section(st: &Station, tol: &Tolerance) -> Result<(), BlendError> {
     let s = &st.sec;
     if !(s.center.is_finite() && s.pa.is_finite() && s.pb.is_finite()) {
         return Err(BlendError::SpineLost);
@@ -1191,15 +1196,15 @@ pub(super) fn march_rail(
 
 /// Zwischenstand der Bahn für [`march_adaptive`]: Kantenlänge, Naht, Stützstellen des Gesetzes,
 /// Knoten der Kante und die Schritte der Bahn (Querschnitt, Ableitungen, Nachprüfung, Haut).
-struct Adaptive<'a> {
-    length: f64,
-    closed: bool,
-    breaks: &'a [f64],
-    knots: Vec<f64>,
+pub(super) struct Adaptive<'a> {
+    pub length: f64,
+    pub closed: bool,
+    pub breaks: &'a [f64],
+    pub knots: Vec<f64>,
     #[allow(clippy::type_complexity)]
-    section_at: &'a dyn Fn(f64, Option<&Station>) -> Result<Station, BlendError>,
+    pub section_at: &'a dyn Fn(f64, Option<&Station>) -> Result<Station, BlendError>,
     #[allow(clippy::type_complexity)]
-    derive: &'a dyn Fn(
+    pub derive: &'a dyn Fn(
         &[Station],
         &[SkinSection],
         usize,
@@ -1209,10 +1214,10 @@ struct Adaptive<'a> {
         bool,
     ) -> Result<(SkinTangent, SkinTangent), BlendError>,
     #[allow(clippy::type_complexity)]
-    check_span:
+    pub check_span:
         &'a dyn Fn(&NurbsSurface, &[Station], &Station) -> Result<Option<Station>, BlendError>,
     #[allow(clippy::type_complexity)]
-    skin_of: &'a dyn Fn(
+    pub skin_of: &'a dyn Fn(
         &[SkinSection],
         &[SkinTangent],
         &[SkinTangent],
@@ -1238,7 +1243,9 @@ fn tangent_bits(t: &SkinTangent, out: &mut Vec<u64>) {
 /// Ergebnis hängt nur von den Eingaben ab. Die Differenzenschritte sind `DERIV_STEP` mal dem
 /// Abstand zur Nachbarstation (Rauschen des Newton-Rests / Schritt mal Stücklänge bleibt so
 /// unabhängig von der Teilung).
-fn march_adaptive(p: Adaptive) -> Result<(NurbsSurface, Vec<Station>, Vec<Station>), BlendError> {
+pub(super) fn march_adaptive(
+    p: Adaptive,
+) -> Result<(NurbsSurface, Vec<Station>, Vec<Station>), BlendError> {
     use std::collections::HashMap;
     let length = p.length;
     let inside = |x: f64| x > MIN_STATION_GAP * length && x < length * (1.0 - MIN_STATION_GAP);
@@ -1369,10 +1376,29 @@ fn march_adaptive(p: Adaptive) -> Result<(NurbsSurface, Vec<Station>, Vec<Statio
     }
 }
 
+/// Volumen zwischen den Querschnitten `stations` mit ihren Mitten `mids` (Simpson, siehe
+/// [`finish`]).
+pub(super) fn swept_volume(stations: &[Station], mids: &[Station]) -> f64 {
+    let mut volume = 0.0;
+    for (w, mid) in stations.windows(2).zip(mids) {
+        let h = w[1].x - w[0].x;
+        let ((a0, c0), (am, cm), (a1, c1)) =
+            (section_area(&w[0]), section_area(mid), section_area(&w[1]));
+        let d0 = (cm * 4.0 - c0 * 3.0 - c1) / h;
+        let dm = (c1 - c0) / h;
+        let d1 = (c0 - cm * 4.0 + c1 * 3.0) / h;
+        volume += h / 6.0
+            * (a0 * d0.dot(w[0].tangent)
+                + 4.0 * am * dm.dot(mid.tangent)
+                + a1 * d1.dot(w[1].tangent));
+    }
+    volume
+}
+
 /// Baut die Kantengeometrie aus der geprüften Hautfläche: Außenrichtung (an jeder Station und
 /// Mitte gleich, sonst klappt die Fläche um), Berührkurven, Volumen nach Simpson.
 #[allow(clippy::too_many_arguments)]
-fn finish(
+pub(super) fn finish(
     rail: Rail,
     sides: &EdgeSides,
     convex: bool,
@@ -1405,19 +1431,7 @@ fn finish(
     // Volumen = ∫ A(s) · (c′(s) · T(s)) ds (Querschnitte in den Ebenen senkrecht zur Kante,
     // c = Schwerpunkt): je Stationsabstand Simpson, c′ aus der Parabel durch die drei Schwerpunkte.
     // Bei geraden Kanten ist c′ · T = 1, also genau ∫ A ds.
-    let mut volume = 0.0;
-    for (w, mid) in stations.windows(2).zip(mids) {
-        let h = w[1].x - w[0].x;
-        let ((a0, c0), (am, cm), (a1, c1)) =
-            (section_area(&w[0]), section_area(mid), section_area(&w[1]));
-        let d0 = (cm * 4.0 - c0 * 3.0 - c1) / h;
-        let dm = (c1 - c0) / h;
-        let d1 = (c0 - cm * 4.0 + c1 * 3.0) / h;
-        volume += h / 6.0
-            * (a0 * d0.dot(w[0].tangent)
-                + 4.0 * am * dm.dot(mid.tangent)
-                + a1 * d1.dot(w[1].tangent));
-    }
+    let volume = swept_volume(stations, mids);
     if !(volume.is_finite() && volume > 0.0) {
         return Err(BlendError::ResultInvalid(tr!(
             "kernel-blend-volume-estimate-invalid"
@@ -1445,5 +1459,6 @@ fn finish(
         reach,
         closed,
         analytic: false,
+        free_ends: false,
     })
 }

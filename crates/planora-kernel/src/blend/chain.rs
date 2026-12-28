@@ -334,6 +334,8 @@ pub struct Rail {
     pub joints: Vec<f64>,
     /// Schließt sich der Zug?
     pub closed: bool,
+    /// Stoßen Kanten mit einem Knick aneinander ([`join_kinks`])?
+    pub kinked: bool,
 }
 
 impl Rail {
@@ -343,6 +345,7 @@ impl Rail {
             parts: vec![(edge, true)],
             joints: vec![0.0, 1.0],
             closed,
+            kinked: false,
         }
     }
 
@@ -423,6 +426,80 @@ impl Rail {
     }
 }
 
+/// Verbindet offene Züge, die sich an einer Ecke mit Knick treffen, an der es außer ihren beiden
+/// Flächen keine weitere gibt (K6, Spitze eines Kegels auf dem Mantel): Die Kugel rollt an der
+/// Ecke vorbei und bildet eine einzige Fläche.
+pub(super) fn join_kinks(solid: &Solid, trains: &mut Vec<(Rail, ChainedEdge)>) {
+    let mut i = 0;
+    while i < trains.len() {
+        let meets = |(rail, _): &(Rail, ChainedEdge), at_end: bool, w: Id<Vertex>| {
+            !rail.closed && rail.tip_vertex(solid, at_end) == Some(w)
+        };
+        let found = [true, false].into_iter().find_map(|end| {
+            let v = trains[i].0.tip_vertex(solid, end)?;
+            let mut own = faces_of(solid, trains[i].0.tip_edge(end));
+            own.sort();
+            let mut around = super::topo::vertex_faces(solid, v);
+            around.sort();
+            if trains[i].0.closed || own.len() != 2 || own != around {
+                return None;
+            }
+            (i + 1..trains.len())
+                .flat_map(|j| [(j, false), (j, true)])
+                .find(|&(j, e)| meets(&trains[j], e, v))
+                .map(|(j, e)| (end, j, e))
+        });
+        let Some((end, j, other)) = found else {
+            i += 1;
+            continue;
+        };
+        let turned = |parts: Vec<(Id<Edge>, bool)>| -> Vec<(Id<Edge>, bool)> {
+            parts.into_iter().rev().map(|(e, f)| (e, !f)).collect()
+        };
+        let (rail, at) = trains.remove(j);
+        let mut parts = std::mem::take(&mut trains[i].0.parts);
+        if !end {
+            parts = turned(parts);
+        }
+        parts.extend(if other {
+            turned(rail.parts)
+        } else {
+            rail.parts
+        });
+        let lengths: Vec<f64> = parts
+            .iter()
+            .map(|(e, _)| super::march::arc_length(&solid.edges[*e]))
+            .collect();
+        let total: f64 = lengths.iter().sum();
+        let mut joints = vec![0.0];
+        let mut along = 0.0;
+        for l in &lengths[..lengths.len() - 1] {
+            along += l;
+            joints.push(along / total);
+        }
+        joints.push(1.0);
+        let first = BlendEdge {
+            edge: parts[0].0,
+            first_face: None,
+        };
+        let ce = trains[i].1;
+        trains[i] = (
+            Rail {
+                parts,
+                joints,
+                closed: false,
+                kinked: true,
+            },
+            ChainedEdge {
+                edge: first,
+                length: ce.length + at.length,
+                reversed: false,
+                ..ce
+            },
+        );
+    }
+}
+
 /// Fasst die gewählten Kanten zu Kantenzügen zusammen, je Zug mit seiner Lage in der Kette
 /// (Reihenfolge wie `chained`, nach der ersten Kante des Zugs; einzelne Kanten unverändert).
 ///
@@ -498,6 +575,7 @@ pub fn rails(
                 parts: g.iter().map(|(_, c)| (c.edge.edge, !c.reversed)).collect(),
                 joints,
                 closed,
+                kinked: false,
             };
             let at = ChainedEdge {
                 length: g.iter().map(|(_, c)| c.length).sum(),

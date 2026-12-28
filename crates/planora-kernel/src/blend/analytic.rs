@@ -88,6 +88,8 @@ pub struct EdgeGeom {
     pub closed: bool,
     /// Analytische Fläche (`true`) oder Hautfläche (`false`, Task 14).
     pub analytic: bool,
+    /// Die Hautfläche reicht über beide Kantenenden hinaus (`spine.rs`): Abschluss durch Schnitt.
+    pub free_ends: bool,
 }
 
 /// Abstand eines Punkts zur Achse durch `c` mit Richtung `z`.
@@ -501,6 +503,7 @@ fn translate_geom(
         reach: sec.pa.distance(o).max(sec.pb.distance(o)),
         closed: false,
         analytic: true,
+        free_ends: false,
     }
 }
 
@@ -631,5 +634,6 @@ fn rotate_geom(
         reach: sec.pa.distance(o).max(sec.pb.distance(o)),
         closed,
         analytic: true,
+        free_ends: false,
     })
 }

@@ -10,6 +10,7 @@ pub mod error;
 pub mod march;
 mod overlap;
 mod seam;
+mod spine;
 mod vanish;
 pub(crate) use overlap::coincident_overlap;
 pub mod section;
@@ -375,6 +376,10 @@ fn chained_geom(
     }
     let Some(l) = law else {
         let sk = section_kind(kind).ok_or(BlendError::SpineLost)?;
+        if rail.kinked {
+            check_kind_min(kind, MIN_BLEND_SIZE_FACTOR * pipeline_tol(tol, true).linear)?;
+            return spine::spine_geom(solid, rail, &sides, angle.convex, sk, tol);
+        }
         if let Some(e) = rail.as_edge(solid, tol) {
             // `as_edge` läuft in Richtung des Zugs, `sides` gilt für die erste Kante.
             let mut s = sides;
@@ -500,6 +505,44 @@ fn edge_volume(g: &EdgeGeom, s: &EndCut, e: &EndCut) -> f64 {
     }
 }
 
+/// Hautflächen, die an einem Ende nicht senkrecht auf eine Ebene treffen, laufen auf der
+/// Leitkurve über beide Enden hinaus (K6). Gelingt das nicht, bleibt die alte Fläche und damit
+/// die Meldung am Ende.
+fn free_oblique_ends(
+    solid: &Solid,
+    geoms: &mut [EdgeGeom],
+    kind: &BlendKind,
+    tol: &Tolerance,
+) -> Result<(), BlendError> {
+    let Some(sk) = section_kind(kind) else {
+        return Ok(());
+    };
+    let tips: Vec<_> = geoms
+        .iter()
+        .flat_map(|g| [false, true].map(|end| g.rail.tip_vertex(solid, end)))
+        .collect();
+    for g in geoms.iter_mut() {
+        if g.analytic || g.closed || g.free_ends {
+            continue;
+        }
+        // Nur, wo an beiden Enden keine andere Rundung ankommt.
+        let alone = [false, true].iter().all(|&end| {
+            let v = g.rail.tip_vertex(solid, end);
+            tips.iter().filter(|t| **t == v).count() == 1
+        });
+        let ends = [false, true].map(|end| build::cap_cut(solid, g, end, tol).is_ok());
+        if !alone || ends == [true, true] {
+            continue;
+        }
+        let new = spine::spine_geom(solid, g.rail.clone(), &g.sides, g.convex, sk, tol);
+        march::check_budget()?;
+        if let Ok(new) = new {
+            *g = new;
+        }
+    }
+    Ok(())
+}
+
 /// Rollen der neuen Flächen (P9).
 fn roles(kind: &BlendKind, n: usize) -> Vec<String> {
     let label = if kind.is_chamfer() { "Fase" } else { "Rundung" };
@@ -557,7 +600,12 @@ pub fn blend_limited(
         check_closed_chains(solid, &chained, l, tol)?;
     }
     // Eine Rundungsfläche je Kantenzug: Nähte teilen Kanten nur für uns, nicht für Fusion (K1).
-    let geoms = rails(solid, &chained, law.is_none())?
+    let mut trains = rails(solid, &chained, law.is_none())?;
+    // Fasen haben keine Kugelmitte: Am Knick bleibt es für sie bei einer Meldung.
+    if matches!(request.kind, BlendKind::Fillet { .. }) {
+        chain::join_kinks(solid, &mut trains);
+    }
+    let mut geoms = trains
         .into_iter()
         .map(|(rail, ce)| {
             let g = chained_geom(solid, rail, &ce, &request.kind, law.as_ref(), tol)?;
@@ -566,6 +614,7 @@ pub fn blend_limited(
         })
         .collect::<Result<Vec<_>, BlendError>>()?;
     check_touch_ends(solid, &chained)?;
+    free_oblique_ends(solid, &mut geoms, &request.kind, tol)?;
     let plan = end_cuts(solid, &geoms, tol)?;
     march::check_budget()?;
     check_contacts(solid, &geoms, &plan, tol)?;
