@@ -6,7 +6,7 @@ use super::detail::Details;
 use super::error::FaceOpError;
 use super::hull::{Hull, HullFace, Path, no_contact};
 use super::motion::{Approach, EditPath, Motion, Rigid, inner_point};
-use super::reblend::change_sharp;
+use super::reblend::{Sharp, change_sharp, change_skins};
 use super::shell::patch_around;
 use crate::boolean::{BooleanError, budget, face_probe_point};
 use crate::elliptic::unsupported;
@@ -54,6 +54,14 @@ pub fn edit_faces(
     tol: &Tolerance,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Solid>, FaceOpError> {
+    let with = |faces: &[Id<Face>]| FaceEdit {
+        faces: faces.to_vec(),
+        ..edit.clone()
+    };
+    let sharp = |s: &Sharp, faces: &[Id<Face>]| edit_faces(&s.solid, &with(faces), tol, cancel);
+    if let Some(got) = change_skins(solid, &edit.faces, tol, &sharp) {
+        return got;
+    }
     check_input(solid, &edit.faces)?;
     let details = Details::find(solid, tol);
     let direct = edit_directly(solid, &details, edit, tol, cancel);
@@ -61,11 +69,7 @@ pub fn edit_faces(
         return direct;
     }
     let change = |sharp: &Solid, faces: &[Id<Face>]| {
-        let edit = FaceEdit {
-            faces: faces.to_vec(),
-            ..edit.clone()
-        };
-        edit_directly(sharp, &Details::find(sharp, tol), &edit, tol, cancel)
+        edit_directly(sharp, &Details::find(sharp, tol), &with(faces), tol, cancel)
     };
     change_sharp(solid, &details, &edit.faces, tol, cancel, &change).map_or(direct, Ok)
 }
@@ -150,6 +154,10 @@ pub fn replace_faces(
     tol: &Tolerance,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Solid>, FaceOpError> {
+    let sharp = |s: &Sharp, faces: &[Id<Face>]| replace_faces(&s.solid, faces, target, tol, cancel);
+    if let Some(got) = change_skins(solid, faces, tol, &sharp) {
+        return got;
+    }
     check_input(solid, faces)?;
     let details = Details::find(solid, tol);
     let direct = replace_with(solid, faces, target, &details, tol, cancel);

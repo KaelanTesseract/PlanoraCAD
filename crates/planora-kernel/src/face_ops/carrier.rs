@@ -104,9 +104,13 @@ pub(crate) fn feet(s: &Surface, p: DVec3) -> Vec<DVec3> {
                 [s.point(u, v), s.point(u, v + PI)]
             })
             .collect(),
-        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
-            vec![]
+        // Nur der nächste Punkt; am Rand des Parameterbereichs ist er kein Fußpunkt, und dort zählt
+        // die Kante.
+        Surface::Nurbs(_) => {
+            let (u, v) = s.project(p);
+            vec![s.point(u, v)]
         }
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => vec![],
     }
 }
 

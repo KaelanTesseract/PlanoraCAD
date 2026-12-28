@@ -1327,7 +1327,7 @@ fn straight_seg(a: DVec3, b: DVec3) -> Seg {
 
 /// Das Stück von `curve` durch die Punkte in ihrer Reihenfolge; ein Ring läuft einmal herum. Über
 /// den Anfang einer geschlossenen Freiformkurve hinweg sind es zwei Stücke.
-fn seg_through(curve: Curve, points: &[DVec3], ring: bool) -> Vec<Seg> {
+pub(super) fn seg_through(curve: Curve, points: &[DVec3], ring: bool) -> Vec<Seg> {
     let domain = curve.domain();
     let closed = domain.filter(|(lo, hi)| curve.point(*lo).distance(curve.point(*hi)) <= ON_CURVE);
     let period = curve.period().or(closed.map(|(lo, hi)| hi - lo));

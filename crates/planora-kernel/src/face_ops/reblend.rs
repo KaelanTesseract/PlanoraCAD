@@ -1,6 +1,6 @@
-//! Rundungen entfernen und neu bilden: Verjüngen mit Rundungen und Fasen (T-B29, T-D2): Die Rundungen verschwinden, die scharfen
-//! Flächen werden geändert, und die neuen Kanten bekommen das alte Maß. So rechnet Fusion laut
-//! Messung `2026-12-28-restpunkte-messung.md`.
+//! Rundungen entfernen und neu bilden (T-B29, T-D2, T-C15): Die Rundungen und Fasen verschwinden,
+//! die scharfen Flächen werden geändert, und die neuen Kanten bekommen das alte Maß. So rechnet
+//! Fusion laut Messung `2026-12-28-restpunkte-messung.md`.
 //!
 //! Der Körper wird nur so umgebaut, wenn sich seine Rundungen am unveränderten scharfen Körper
 //! genau wiederherstellen lassen. Alles andere bleibt beim alten Weg.
@@ -10,6 +10,7 @@ use super::edit::fill;
 use super::error::FaceOpError;
 use super::hull::Hull;
 use super::motion::{EditPath, Motion, inner_point, same_place};
+use super::unround::{Skin, skins, unround};
 use crate::blend::{BlendEdge, BlendKind, BlendRequest, blend};
 use crate::boolean::sew::{merge_collinear_at, without_unused};
 use crate::ids::Id;
@@ -36,6 +37,7 @@ struct Round {
 }
 
 /// Eine entfernte Eckkugel.
+#[derive(Clone)]
 struct Ball {
     center: DVec3,
     face: Id<Face>,
@@ -56,6 +58,24 @@ fn mark(old: Id<Face>) -> FaceTag {
         origin: MARK,
         role: old.index().to_string(),
     }
+}
+
+/// Der Körper mit vorläufigen Marken.
+fn marked(solid: &Solid) -> Solid {
+    let mut out = solid.clone();
+    for (id, _) in solid.faces.iter() {
+        out.faces[id].tag = Some(mark(id));
+    }
+    out
+}
+
+/// Die alte Fläche zu einer vorläufigen Marke in der Schreibweise „Herkunft/Rolle“.
+pub(super) fn marked_source(text: &str) -> Option<Id<Face>> {
+    let (from, role) = text.split_once('/')?;
+    (from.parse() == Ok(MARK))
+        .then(|| role.parse().ok())
+        .flatten()
+        .map(Id::from_index)
 }
 
 /// Die alte Fläche, zu der diese gehört.
@@ -112,6 +132,9 @@ pub(super) enum Reach {
     Edges,
     /// Auch die, die an ihnen nur enden.
     Corners,
+    /// Alle. Bleiben an anderer Stelle gekippte Eckrundungen mit einem Knick stehen, ist der Körper
+    /// dort nicht sicher auszuwerten.
+    All,
 }
 
 fn cluster(solid: &Solid, details: &Details, faces: &[Id<Face>], reach: Reach) -> Vec<Id<Face>> {
@@ -134,7 +157,10 @@ fn cluster(solid: &Solid, details: &Details, faces: &[Id<Face>], reach: Reach) -
         .map(|(id, _)| id)
         .filter(|f| {
             let stops = || at.iter().zip(&ends).any(|(g, e)| *e && g.contains(f));
-            details.get(*f).is_some_and(|d| touches(d) || stops())
+            let all = reach == Reach::All;
+            details
+                .get(*f)
+                .is_some_and(|d| all || touches(d) || stops())
         })
         .collect();
     let mut i = 0;
@@ -152,7 +178,96 @@ fn cluster(solid: &Solid, details: &Details, faces: &[Id<Face>], reach: Reach) -
     out
 }
 
+/// Die äußere Lage der Rundungen eines Körpers mit Freiformrundungen: sie selbst und die
+/// Rundungen und Fasen, die mit ihnen in einer Kette liegen. Was ihnen als Stützfläche dient
+/// (gekippte Eckrundungen), bleibt.
+fn outer_layer(solid: &Solid, details: &Details, skins: &[Option<Skin>]) -> Vec<Id<Face>> {
+    let supports = |f: Id<Face>| match &skins[f.index()] {
+        Some(s) => &s.supports[..],
+        None => details.get(f).map_or(&[][..], Detail::supports),
+    };
+    let mut at: Vec<Vec<Id<Face>>> = vec![Vec::new(); solid.vertices.len()];
+    for (u, (_, e)) in edge_uses(solid).iter().zip(solid.edges.iter()) {
+        for (f, ..) in u {
+            for v in [e.start, e.end] {
+                if !supports(*f).is_empty() && !at[v.index()].contains(f) {
+                    at[v.index()].push(*f);
+                }
+            }
+        }
+    }
+    let ids = solid.faces.iter().map(|(id, _)| id);
+    let mut out: Vec<Id<Face>> = ids.filter(|f| skins[f.index()].is_some()).collect();
+    let mut i = 0;
+    while let Some(next) = out.get(i).copied() {
+        for f in at.iter().filter(|g| g.contains(&next)).flatten() {
+            let carries = out.iter().any(|g| supports(*g).contains(f));
+            if !carries && !out.contains(f) {
+                out.push(*f);
+            }
+        }
+        i += 1;
+    }
+    out.sort_by_key(|f| f.index());
+    out
+}
+
 impl Sharp {
+    /// Entfernt alle Freiformrundungen des Körpers und die Rundungen und Fasen, die mit ihnen in
+    /// einer Kette liegen. `None`: Es gibt keine, er hat andere Freiformflächen, oder er lässt sich
+    /// so nicht zerlegen.
+    pub(super) fn without_skins(solid: &Solid, tol: &Tolerance) -> Option<Sharp> {
+        let skins = skins(solid)?;
+        if skins.iter().all(Option::is_none) {
+            return None;
+        }
+        let details = Details::find(solid, tol).without_drawn_chamfers(solid);
+        let gone = outer_layer(solid, &details, &skins);
+        let mut pairs: Vec<(Id<Face>, [Id<Face>; 2])> = Vec::new();
+        for f in &gone {
+            let two = match (&skins[f.index()], details.get(*f)) {
+                (Some(s), _) => s.supports,
+                (_, Some(Detail::Round { supports, .. } | Detail::Chamfer { supports, .. })) => {
+                    *supports
+                }
+                _ => return None,
+            };
+            if two.iter().any(|s| gone.contains(s)) {
+                return None;
+            }
+            pairs.push((*f, two));
+        }
+        let tags = solid.faces.iter().map(|(_, f)| f.tag.clone()).collect();
+        let (body, edges) = unround(&marked(solid), &pairs, tol)?;
+        let mut rounds = Vec::new();
+        for ((face, supports), edge) in pairs.into_iter().zip(edges) {
+            let (chamfer, size) = match (&skins[face.index()], details.get(face)) {
+                (Some(s), _) => (s.chamfer, s.size(solid, &edge)?),
+                (_, Some(Detail::Chamfer { leg, .. })) => (true, *leg),
+                _ => (false, radius_of(&solid.faces[face].surface)?),
+            };
+            let kind = if chamfer {
+                BlendKind::ChamferEqual { distance: size }
+            } else {
+                BlendKind::Fillet { radius: size }
+            };
+            rounds.push(Round {
+                supports,
+                kind,
+                size,
+                face,
+                edge,
+            });
+        }
+        let sharp = Sharp {
+            solid: body,
+            rounds,
+            balls: Vec::new(),
+            tags,
+        };
+        sharp.checked(solid, tol)
+    }
+
     /// Entfernt alle Rundungen und Fasen, die an den Flächen `faces` hängen. `None`: Es gibt keine,
     /// oder der Körper lässt sich so nicht zerlegen.
     pub(super) fn new(
@@ -174,11 +289,8 @@ impl Sharp {
         if gone.is_empty() || supports.iter().any(|f| gone.contains(f)) {
             return None;
         }
-        let mut marked = solid.clone();
+        let marked = marked(solid);
         let tags = solid.faces.iter().map(|(_, f)| f.tag.clone()).collect();
-        for (id, _) in solid.faces.iter() {
-            marked.faces[id].tag = Some(mark(id));
-        }
         let moved = gone.iter().chain(&supports).copied().collect();
         let path = EditPath::new(&marked, details, moved, Motion::Sharpen(gone.clone()));
         let body = fill(&Hull::new(&marked, &path, tol).ok()?, tol, cancel).ok()??;
@@ -228,13 +340,82 @@ impl Sharp {
                 edge,
             });
         }
+        sharp.checked(solid, tol)
+    }
+
+    /// Rundet einen allseits versetzten Körper. `body`: aus [`Sharp::solid`] versetzt; `source`
+    /// nennt je Fläche die Quelle, `name` gibt einer Fläche ihre Marke. `grow`: wie sich der Radius
+    /// an einer Kante ändert; sinkt er auf null, bleibt sie scharf. `None`: So geht es nicht, etwa
+    /// weil eine Fase an gekippten Wänden nach dem Versatz ungleiche Schenkel hätte.
+    pub(super) fn round_shifted(
+        &self,
+        body: &Solid,
+        removed: &[Id<Face>],
+        source: &dyn Fn(&FaceTag) -> Option<Id<Face>>,
+        name: &dyn Fn(Id<Face>) -> FaceTag,
+        grow: &dyn Fn(Id<Edge>, [Id<Face>; 2]) -> f64,
+        tol: &Tolerance,
+    ) -> Option<Solid> {
+        let mut body = body.clone();
+        let ids: Vec<Id<Face>> = body.faces.iter().map(|(id, _)| id).collect();
+        for id in ids {
+            if let Some(old) = body.faces[id].tag.as_ref().and_then(source) {
+                body.faces[id].tag = Some(mark(old));
+            }
+        }
+        let pairs = origins(&self.solid);
+        let mut rounds = Vec::new();
+        for r in &self.rounds {
+            // An einer entfernten Fläche gibt es keine Kante zu runden.
+            if r.supports.iter().any(|f| removed.contains(f)) {
+                continue;
+            }
+            let p = middle(&r.edge);
+            let same = |(id, _): &(Id<Edge>, &Edge)| {
+                pairs[id.index()].is_some_and(|two| same_pair(two, r.supports))
+            };
+            let (edge, _) = self
+                .solid
+                .edges
+                .iter()
+                .filter(same)
+                .min_by(|(_, x), (_, y)| gap(x, p).total_cmp(&gap(y, p)))?;
+            let two = [self.face(r.supports[0])?, self.face(r.supports[1])?];
+            if r.kind.is_chamfer() {
+                return None;
+            }
+            let size = r.size + grow(edge, two);
+            if size <= SAME_SIZE {
+                continue;
+            }
+            rounds.push(Round {
+                supports: r.supports,
+                kind: BlendKind::Fillet { radius: size },
+                size,
+                face: r.face,
+                edge: r.edge.clone(),
+            });
+        }
+        let next = Sharp {
+            solid: Solid::default(),
+            rounds,
+            balls: self.balls.clone(),
+            tags: (0..self.tags.len())
+                .map(|i| Some(name(Id::from_index(i))))
+                .collect(),
+        };
+        next.round_again(&body, tol)
+    }
+
+    /// Nur ein Körper, aus dem beim Runden wieder `solid` wird, taugt.
+    fn checked(mut self, solid: &Solid, tol: &Tolerance) -> Option<Sharp> {
         // Große Maße zuerst: An einer Ecke läuft die kleinere Rundung über die größere.
-        sharp.rounds.sort_by(|x, y| {
+        self.rounds.sort_by(|x, y| {
             let chamfer = |r: &Round| r.kind.is_chamfer();
             y.size.total_cmp(&x.size).then(chamfer(x).cmp(&chamfer(y)))
         });
-        let again = sharp.round_again(&sharp.solid, tol)?;
-        same_body(&tidy(solid), &again, tol).then_some(sharp)
+        let again = self.round_again(&self.solid, tol)?;
+        same_body(&tidy(solid), &again, tol).then_some(self)
     }
 
     /// Die Fläche des scharfen Körpers, die zur alten gehört; `None`, wenn es sie nicht genau
@@ -326,12 +507,25 @@ impl Sharp {
         next: &mut Solid,
         tol: &Tolerance,
     ) -> Option<()> {
-        let mut beside: Vec<Vec<Id<Face>>> = vec![Vec::new(); next.faces.len()];
-        for u in edge_uses(next) {
-            for (f, ..) in &u {
-                beside[f.index()].extend(u.iter().filter_map(|(g, ..)| origin(next, *g)));
+        // Je Fläche ihre Nachbarn mit der Länge der gemeinsamen Kante.
+        let mut beside: Vec<Vec<(Id<Face>, f64)>> = vec![Vec::new(); next.faces.len()];
+        for (u, (_, e)) in edge_uses(next).iter().zip(next.edges.iter()) {
+            let at = |t: f64| e.curve.point(t);
+            let len = at(e.t0).distance(middle(e)) + middle(e).distance(at(e.t1));
+            for (f, ..) in u {
+                let others = u.iter().filter_map(|(g, ..)| origin(next, *g));
+                beside[f.index()].extend(others.map(|g| (g, len)));
             }
         }
+        // So weit liegt die Fläche an beiden Stützflächen an. Eine Fase kann an einem schrägen
+        // Übergang ein kurzes Stück weit auch die Nachbarwand berühren.
+        let along = |f: Id<Face>, two: &[Id<Face>; 2]| {
+            let on = |s: Id<Face>| {
+                let own = beside[f.index()].iter().filter(|(g, _)| *g == s);
+                own.map(|(_, len)| len).sum::<f64>()
+            };
+            on(two[0]).min(on(two[1]))
+        };
         let fresh: Vec<Id<Face>> = next
             .faces
             .iter()
@@ -352,13 +546,12 @@ impl Sharp {
                     let p = inner_point(next, id, tol).ok()?;
                     let near = found
                         .iter()
-                        .filter(|(_, k)| {
-                            let two = &self.rounds[*k].supports;
-                            two.iter().all(|f| beside[id.index()].contains(f))
-                        })
+                        .filter(|(_, k)| along(id, &self.rounds[*k].supports) > 0.0)
                         .min_by(|x, y| {
                             let gap = |e: Id<Edge>| gap(&body.edges[e], p);
-                            gap(x.0).total_cmp(&gap(y.0))
+                            let along = |k: usize| along(id, &self.rounds[k].supports);
+                            let longer = along(y.1).total_cmp(&along(x.1));
+                            longer.then(gap(x.0).total_cmp(&gap(y.0)))
                         })?;
                     self.rounds[near.1].face
                 }
@@ -387,15 +580,45 @@ pub(super) fn change_sharp(
     if faces.iter().any(|f| details.get(*f).is_some()) {
         return None;
     }
-    let sharp = Sharp::new(solid, details, faces, Reach::Corners, tol, cancel)?;
+    [Reach::Corners, Reach::All].into_iter().find_map(|reach| {
+        let sharp = Sharp::new(solid, details, faces, reach, tol, cancel)?;
+        let own: Vec<Id<Face>> = faces
+            .iter()
+            .map(|f| sharp.face(*f))
+            .collect::<Option<_>>()?;
+        match &change(&sharp.solid, &own).ok()?[..] {
+            [body] => Some(vec![sharp.round_again(body, tol)?]),
+            _ => None,
+        }
+    })
+}
+
+/// Wie [`change_sharp`] für Körper mit Freiformrundungen: Sie lassen sich nicht mitführen. `None`:
+/// Der Körper hat keine, sie sind selbst gemeint, oder sie lassen sich nicht entfernen.
+pub(super) fn change_skins(
+    solid: &Solid,
+    faces: &[Id<Face>],
+    tol: &Tolerance,
+    change: &dyn Fn(&Sharp, &[Id<Face>]) -> Result<Vec<Solid>, FaceOpError>,
+) -> Option<Result<Vec<Solid>, FaceOpError>> {
+    let known = faces.iter().all(|f| solid.faces.get(*f).is_some());
+    let freeform = |f: &Face| matches!(f.surface, crate::Surface::Nurbs(_));
+    if !known || !solid.faces.iter().any(|(_, f)| freeform(f)) {
+        return None;
+    }
+    let sharp = Sharp::without_skins(solid, tol)?;
     let own: Vec<Id<Face>> = faces
         .iter()
         .map(|f| sharp.face(*f))
         .collect::<Option<_>>()?;
-    match &change(&sharp.solid, &own).ok()?[..] {
-        [body] => Some(vec![sharp.round_again(body, tol)?]),
-        _ => None,
-    }
+    Some(change(&sharp, &own).and_then(|bodies| match &bodies[..] {
+        [body] => Ok(vec![
+            sharp
+                .round_again(body, tol)
+                .ok_or(FaceOpError::RoundTooBig)?,
+        ]),
+        _ => Err(FaceOpError::RoundTooBig),
+    }))
 }
 
 /// Haben beide Körper dieselben Flächen und Ecken?

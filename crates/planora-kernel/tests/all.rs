@@ -114,6 +114,8 @@ mod face_paste;
 mod face_profile;
 #[path = "face_reblend.rs"]
 mod face_reblend;
+#[path = "face_skins.rs"]
+mod face_skins;
 #[path = "face_taper.rs"]
 mod face_taper;
 #[path = "geometry.rs"]

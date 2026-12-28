@@ -17,6 +17,7 @@ pub mod skin;
 pub mod split_body;
 pub mod split_faces;
 pub mod taper;
+mod unround;
 
 pub use arrange::{Carrier, arrange};
 pub use carrier::{offset_surface, tangent_faces};

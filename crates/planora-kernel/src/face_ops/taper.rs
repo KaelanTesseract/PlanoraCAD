@@ -7,7 +7,7 @@ use super::edit::{check_input, fill};
 use super::error::FaceOpError;
 use super::hull::Hull;
 use super::motion::{EditPath, Motion, inner_point, same_place};
-use super::reblend::{Reach, Sharp};
+use super::reblend::{Reach, Sharp, change_skins};
 use super::split_faces::{FaceCutter, split_faces};
 use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
@@ -325,6 +325,13 @@ pub fn taper_faces(
     tol: &Tolerance,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Solid>, FaceOpError> {
+    let sharp = |s: &Sharp, faces: &[Id<Face>]| match moved_to(s, solid, req, faces, tol) {
+        Some(req) => taper_faces(&s.solid, &req, tol, cancel),
+        None => Err(FaceOpError::RoundTooBig),
+    };
+    if let Some(got) = change_skins(solid, &req.faces, tol, &sharp) {
+        return got;
+    }
     check_input(solid, &req.faces)?;
     let details = Details::find(solid, tol);
     let faces = leaning(solid, &details, &req.faces);
@@ -341,25 +348,23 @@ pub fn taper_faces(
     if direct.is_ok() && !cones && !strips {
         return direct;
     }
-    taper_sharp(solid, &details, &faces, req, tol, cancel).map_or(direct, Ok)
+    [Reach::Edges, Reach::All]
+        .into_iter()
+        .find_map(|reach| taper_sharp(solid, &details, &faces, req, reach, tol, cancel))
+        .map_or(direct, Ok)
 }
 
-/// Neigt die Flächen des Körpers ohne seine Rundungen und rundet die neuen Kanten. `None`: So geht
-/// es nicht.
-fn taper_sharp(
+/// Die Anfrage für den scharfen Körper; `None`: Eine ihrer Kanten ist mit einer Rundung
+/// verschwunden.
+fn moved_to<'a>(
+    sharp: &Sharp,
     solid: &Solid,
-    details: &Details,
+    req: &TaperRequest<'a>,
     faces: &[Id<Face>],
-    req: &TaperRequest<'_>,
     tol: &Tolerance,
-    cancel: Option<&AtomicBool>,
-) -> Option<Vec<Solid>> {
-    let sharp = Sharp::new(solid, details, faces, Reach::Edges, tol, cancel)?;
-    let own: Vec<Id<Face>> = faces
-        .iter()
-        .map(|f| sharp.face(*f))
-        .collect::<Option<_>>()?;
+) -> Option<TaperRequest<'a>> {
     let mut req = req.clone();
+    req.faces = faces.to_vec();
     if let TaperKind::Fixed { edges, .. } | TaperKind::Moving { edges, .. } = &mut req.kind {
         for e in edges {
             *e = sharp.edge(solid, *e, tol)?;
@@ -370,6 +375,26 @@ fn taper_sharp(
             *e = sharp.edge(solid, *e, tol)?;
         }
     }
+    Some(req)
+}
+
+/// Neigt die Flächen des Körpers ohne seine Rundungen und rundet die neuen Kanten. `None`: So geht
+/// es nicht.
+fn taper_sharp(
+    solid: &Solid,
+    details: &Details,
+    faces: &[Id<Face>],
+    req: &TaperRequest<'_>,
+    reach: Reach,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Option<Vec<Solid>> {
+    let sharp = Sharp::new(solid, details, faces, reach, tol, cancel)?;
+    let own: Vec<Id<Face>> = faces
+        .iter()
+        .map(|f| sharp.face(*f))
+        .collect::<Option<_>>()?;
+    let req = moved_to(&sharp, solid, req, &own, tol)?;
     let details = Details::find(&sharp.solid, tol);
     let leant = taper_directly(&sharp.solid, &details, &own, &req, &mut false, tol, cancel);
     match &leant.ok()?[..] {
