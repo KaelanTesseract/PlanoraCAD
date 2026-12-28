@@ -378,7 +378,7 @@ fn chained_geom(
         let sk = section_kind(kind).ok_or(BlendError::SpineLost)?;
         if rail.kinked {
             check_kind_min(kind, MIN_BLEND_SIZE_FACTOR * pipeline_tol(tol, true).linear)?;
-            return spine::spine_geom(solid, rail, &sides, angle.convex, sk, tol);
+            return spine::spine_geom(solid, rail, &sides, angle.convex, sk, [None, None], tol);
         }
         if let Some(e) = rail.as_edge(solid, tol) {
             // `as_edge` läuft in Richtung des Zugs, `sides` gilt für die erste Kante.
@@ -534,10 +534,67 @@ fn free_oblique_ends(
         if !alone || ends == [true, true] {
             continue;
         }
-        let new = spine::spine_geom(solid, g.rail.clone(), &g.sides, g.convex, sk, tol);
+        let new = spine::spine_geom(
+            solid,
+            g.rail.clone(),
+            &g.sides,
+            g.convex,
+            sk,
+            [None, None],
+            tol,
+        );
         march::check_budget()?;
         if let Ok(new) = new {
             *g = new;
+        }
+    }
+    Ok(())
+}
+
+/// Hautflächen, die glatt an eine analytische Rundung anschließen, deren Querschnitt an der Ecke
+/// aber ein anderer ist (schräge Grenze der Nachbarfläche), laufen auf der Leitkurve bis zur
+/// gemeinsamen Querschnittsebene. Gelingt das nicht, bleibt die Meldung am Übergang.
+fn join_leaning(
+    solid: &Solid,
+    geoms: &mut [EdgeGeom],
+    kind: &BlendKind,
+    tol: &Tolerance,
+) -> Result<(), BlendError> {
+    let Some(sk) = section_kind(kind) else {
+        return Ok(());
+    };
+    for j in 0..geoms.len() {
+        let g = &geoms[j];
+        if g.analytic || g.closed || g.free_ends {
+            continue;
+        }
+        let mut cuts = [None, None];
+        let mut oblique = false;
+        let mut fits = true;
+        for end in [false, true] {
+            let v = g.rail.tip_vertex(solid, end);
+            let others: Vec<(usize, bool)> = (0..geoms.len())
+                .flat_map(|i| [(i, false), (i, true)])
+                .filter(|&(i, e)| (i, e) != (j, end) && geoms[i].rail.tip_vertex(solid, e) == v)
+                .collect();
+            let (Some(v), [(i, e)]) = (v, &others[..]) else {
+                fits &= others.is_empty();
+                continue;
+            };
+            let pair = build::smooth_pair(solid, geoms, v, (j, end), (*i, *e), tol);
+            oblique |= pair.is_err();
+            let plane = build::smooth_plane(solid, (&geoms[*i], *e), g, v, tol);
+            fits &= geoms[*i].analytic && !matches!(pair, Ok(None)) && plane.is_some();
+            cuts[usize::from(end)] = plane;
+        }
+        if !(oblique && fits) {
+            continue;
+        }
+        let cuts = [cuts[0].as_ref(), cuts[1].as_ref()];
+        let new = spine::spine_geom(solid, g.rail.clone(), &g.sides, g.convex, sk, cuts, tol);
+        march::check_budget()?;
+        if let Ok(new) = new {
+            geoms[j] = new;
         }
     }
     Ok(())
@@ -615,6 +672,7 @@ pub fn blend_limited(
         .collect::<Result<Vec<_>, BlendError>>()?;
     check_touch_ends(solid, &chained)?;
     free_oblique_ends(solid, &mut geoms, &request.kind, tol)?;
+    join_leaning(solid, &mut geoms, &request.kind, tol)?;
     let plan = end_cuts(solid, &geoms, tol)?;
     march::check_budget()?;
     check_contacts(solid, &geoms, &plan, tol)?;

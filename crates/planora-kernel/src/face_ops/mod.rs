@@ -11,6 +11,7 @@ mod hull;
 mod motion;
 pub mod parting;
 pub mod paste;
+mod reblend;
 pub mod shell;
 pub mod skin;
 pub mod split_body;

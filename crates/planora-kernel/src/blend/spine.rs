@@ -19,7 +19,7 @@ use super::section::{FREEFORM_CURVATURE_MARGIN, Section, Side, chamfer_section, 
 use super::topo::{EdgeSides, face_name};
 use crate::geometry::Surface;
 use crate::ids::Id;
-use crate::topology::{Face, Solid};
+use crate::topology::{Face, Solid, Vertex};
 use planora_i18n::tr;
 use planora_math::nurbs::{NurbsSurface, SkinSection, SkinTangent, skin_sided};
 use planora_math::{DMat3, DVec3, Tolerance};
@@ -184,8 +184,18 @@ struct End<'a> {
 }
 
 impl<'a> End<'a> {
-    fn new(solid: &'a Solid, rail: &Rail, sides: &EdgeSides, at_end: bool) -> Option<End<'a>> {
+    /// `cut`: die Fläche, an der die Rundung endet; sonst die dritte Fläche der Ecke.
+    fn new(
+        solid: &'a Solid,
+        rail: &Rail,
+        sides: &EdgeSides,
+        at_end: bool,
+        cut: Option<&'a Surface>,
+    ) -> Option<End<'a>> {
         let v = rail.tip_vertex(solid, at_end)?;
+        if let Some(surface) = cut {
+            return End::at(solid, rail, at_end, v, surface);
+        }
         let faces = three_faces(solid, v).ok()?;
         let rest: Vec<Id<Face>> = faces
             .into_iter()
@@ -194,7 +204,16 @@ impl<'a> End<'a> {
         let &[c] = rest.as_slice() else {
             return None;
         };
-        let surface = &solid.faces[c].surface;
+        End::at(solid, rail, at_end, v, &solid.faces[c].surface)
+    }
+
+    fn at(
+        solid: &Solid,
+        rail: &Rail,
+        at_end: bool,
+        v: Id<Vertex>,
+        surface: &'a Surface,
+    ) -> Option<End<'a>> {
         let at = solid.vertices[v].point;
         let (u, w) = surface.project(at);
         let slope = -surface
@@ -269,13 +288,15 @@ fn walk(
 }
 
 /// Rundung bzw. Fase längs des offenen Zugs `rail` auf der Bahn der Kugelmitte; sie reicht über
-/// beide Kantenenden hinaus (`free_ends`).
+/// beide Kantenenden hinaus (`free_ends`). `cuts`: Flächen, an denen sie statt an der dritten
+/// Fläche der Ecke endet (glatter Übergang in eine andere Rundung).
 pub(super) fn spine_geom(
     solid: &Solid,
     rail: Rail,
     sides: &EdgeSides,
     convex: bool,
     kind: SectionKind,
+    cuts: [Option<&Surface>; 2],
     tol: &Tolerance,
 ) -> Result<EdgeGeom, BlendError> {
     let oblique = || BlendError::Unsupported(oblique_end());
@@ -306,8 +327,8 @@ pub(super) fn spine_geom(
         size,
     };
     let ends = [
-        End::new(solid, &rail, sides, false).ok_or_else(oblique)?,
-        End::new(solid, &rail, sides, true).ok_or_else(oblique)?,
+        End::new(solid, &rail, sides, false, cuts[0]).ok_or_else(oblique)?,
+        End::new(solid, &rail, sides, true, cuts[1]).ok_or_else(oblique)?,
     ];
     let lengths: Vec<f64> = rail
         .parts

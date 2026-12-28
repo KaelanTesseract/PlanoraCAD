@@ -8,7 +8,7 @@ use super::chain::{CHAIN_ANGLE, leaving_direction};
 use super::error::BlendError;
 use super::seam::{LoopSeg, NewLoop, RailPart, cut_passing_seams, replace_rails, split_contact};
 use super::topo::role_label;
-use super::topo::{NEAR_TANGENT_ANGLE, face_name, outward_normal, vertex_faces};
+use super::topo::{NEAR_TANGENT_ANGLE, face_name, outward_normal, vertex_edges, vertex_faces};
 use super::vanish::{replace_rims, vanishing_faces};
 use crate::boolean::{
     Containment, CurveSurface, FaceGeom, Piece, Seg, SurfaceIntersection, curve_surface_roots,
@@ -21,7 +21,7 @@ use crate::lumps::region_is_void;
 use crate::topology::{Edge, Face, FaceTag, Shell, Solid, Vertex, shell_skins};
 use crate::validate::validate_with;
 use planora_i18n::tr;
-use planora_math::{DVec3, PI, Tolerance};
+use planora_math::{DVec3, Frame, PI, Tolerance};
 use std::collections::{BTreeMap, HashMap};
 
 /// Vielfaches der (ggf. erweiterten) Längentoleranz, bis zu dem ein Punkt auf einer Kurve liegt
@@ -455,11 +455,83 @@ pub(crate) fn same_cut(x: &Seg, y: &Seg, weld: f64) -> bool {
         && x.at(0.5).distance(y.at(0.5)) <= weld
 }
 
+/// Die Querschnittsebene, in der die analytische Rundung `g` glatt in die nächste übergeht: Dort
+/// trifft ihre Berührkurve die Grenze ihrer Fläche zur Nachbarfläche. Steht diese Grenze schräg
+/// zur Kante (gekippte Eckrundung einer Verjüngung), liegt die Ebene neben der Ecke `v`.
+pub(super) fn smooth_plane(
+    solid: &Solid,
+    (g, at_end): (&EdgeGeom, bool),
+    next: &EdgeGeom,
+    v: Id<Vertex>,
+    tol: &Tolerance,
+) -> Option<Surface> {
+    let beside = [next.sides.a.face, next.sides.b.face];
+    let contact = match (
+        beside.contains(&g.sides.a.face),
+        beside.contains(&g.sides.b.face),
+    ) {
+        (true, false) => &g.contact_b,
+        (false, true) => &g.contact_a,
+        _ => return None,
+    };
+    let edges: Vec<Id<Edge>> = vertex_edges(solid, v)
+        .into_iter()
+        .filter(|&e| {
+            ![false, true]
+                .iter()
+                .any(|&t| e == g.rail.tip_edge(t) || e == next.rail.tip_edge(t))
+        })
+        .collect();
+    let &[third] = edges.as_slice() else {
+        return None;
+    };
+    let third = &solid.edges[third];
+    let at = if third.start == v { third.t0 } else { third.t1 };
+    let s_ref = if at_end { g.range.1 } else { g.range.0 };
+    let weld = ON_CURVE_FACTOR * tol.linear;
+    let (s, _) = super::corner::meet(contact, s_ref, &third.curve, at, weld)?;
+    let normal = contact.tangent(s).try_normalize()?;
+    Some(Surface::Plane {
+        frame: Frame::from_origin_normal(contact.point(s), normal),
+    })
+}
+
+/// Glatter Übergang an einer schrägen Grenze: Beide Rundungen enden an der [`smooth_plane`].
+/// `None`, wenn keine der beiden dafür über das Kantenende hinausreicht ([`EdgeGeom::free_ends`]).
+fn leaning_pair(
+    solid: &Solid,
+    x: (&EdgeGeom, bool),
+    y: (&EdgeGeom, bool),
+    v: Id<Vertex>,
+    weld: f64,
+    tol: &Tolerance,
+) -> Option<(EndCut, EndCut)> {
+    let swapped = x.0.free_ends;
+    let (exact, skin) = if swapped { (y, x) } else { (x, y) };
+    if !(exact.0.analytic && skin.0.free_ends) {
+        return None;
+    }
+    let plane = smooth_plane(solid, exact, skin.0, v, tol)?;
+    let vp = solid.vertices[v].point;
+    let (ea, eb, c) = cut_with(exact.0, exact.1, &plane, vp, tol)?;
+    let (sa, sb, d) = super::cap::cut_skin(skin.0, skin.1, &plane, tol)?;
+    if !same_cut(&c, &d, weld) {
+        return None;
+    }
+    let first = EndCut::single(ea, eb, CapOn::Own, c, None);
+    let second = EndCut::single(sa, sb, CapOn::Own, d, None);
+    Some(if swapped {
+        (second, first)
+    } else {
+        (first, second)
+    })
+}
+
 /// Glatter Übergang an `v` zwischen den Enden `(i, ei)` und `(j, ej)`: beide Rundungsflächen
 /// enden an ihrem Querschnitt, der derselbe sein muss. `None`, wenn die Kanten dort nicht glatt
 /// anschließen (Richtungen nicht innerhalb `CHAIN_ANGLE` entgegengesetzt).
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
-fn smooth_pair(
+pub(super) fn smooth_pair(
     solid: &Solid,
     geoms: &[EdgeGeom],
     v: Id<Vertex>,
@@ -481,6 +553,9 @@ fn smooth_pair(
         return Err(BlendError::Unsupported(tr!("kernel-blend-smooth-switch")));
     }
     let weld = ON_CURVE_FACTOR * blend_tol(solid, geoms, tol).linear;
+    if let Some(cuts) = leaning_pair(solid, (gi, ei), (gj, ej), v, weld, tol) {
+        return Ok(Some(cuts));
+    }
     if !same_cut(end_section(gi, ei).1, end_section(gj, ej).1, weld) {
         return Err(BlendError::Unsupported(tr!(
             "kernel-blend-smooth-no-continue"
@@ -498,6 +573,12 @@ fn vertex_pair(
     y: (usize, bool),
     tol: &Tolerance,
 ) -> Result<Vec<(usize, bool, EndCut)>, BlendError> {
+    if geoms[x.0].analytic
+        && geoms[y.0].analytic
+        && let Some(cuts) = super::corner::kink_pair(solid, geoms, v, x, y, tol)
+    {
+        return cuts;
+    }
     if let Some((cx, cy)) = smooth_pair(solid, geoms, v, x, y, tol)? {
         return Ok(vec![(x.0, x.1, cx), (y.0, y.1, cy)]);
     }

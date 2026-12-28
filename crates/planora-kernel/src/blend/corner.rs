@@ -26,7 +26,7 @@ use super::topo::{edge_angle, edge_sides, face_name, vertex_edges};
 use crate::boolean::{Piece, Seg};
 use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
-use crate::topology::{Face, FaceTag, Solid, Vertex};
+use crate::topology::{Edge, Face, FaceTag, Solid, Vertex};
 use planora_i18n::tr;
 use planora_math::{DVec3, Frame, Tolerance};
 
@@ -234,7 +234,7 @@ impl Tip<'_> {
 
 /// Schnittpunkt zweier Kurven derselben Fläche nahe `sx` und `sy` (Newton auf dem kürzesten
 /// Abstand; er ist am Schnittpunkt null).
-fn meet(cx: &Curve, sx: f64, cy: &Curve, sy: f64, weld: f64) -> Option<(f64, f64)> {
+pub(super) fn meet(cx: &Curve, sx: f64, cy: &Curve, sy: f64, weld: f64) -> Option<(f64, f64)> {
     let (mut s, mut t) = (sx, sy);
     for _ in 0..MEET_STEPS {
         let d = cx.point(s) - cy.point(t);
@@ -324,6 +324,210 @@ fn miter_general(
             piece(CapOn::Face(face), rest),
         ],
     );
+    Some(vec![
+        (short.index, short.end, short_cut),
+        (long.index, long.end, long_cut),
+    ])
+}
+
+/// Knick (K4): Zwei gerundete Kanten setzen sich an einer Ecke mit vier Flächen fort, je eine
+/// ungerundete Kante trennt ihre Nachbarflächen auf jeder Seite (Trennfuge einer Verjüngung).
+/// `None`: Die Ecke sieht anders aus.
+///
+/// Treffen sich die Berührkurven auf beiden Fugen, enden die Rundungen an einer gemeinsamen
+/// Kurve. Sonst läuft die Rundung, die weiter in die Flächen reicht (`long`), über die Fuge hinaus
+/// bis zur anderen: Jede Hälfte ist für sich gerundet, und auf den Flächen der anderen bleibt je
+/// ein kleines Reststück.
+pub fn kink_pair(
+    solid: &Solid,
+    geoms: &[EdgeGeom],
+    v: Id<Vertex>,
+    x: (usize, bool),
+    y: (usize, bool),
+    tol: &Tolerance,
+) -> Option<Result<CornerCuts, BlendError>> {
+    let (gx, gy) = (&geoms[x.0], &geoms[y.0]);
+    let tips = [gx.rail.tip_edge(x.1), gy.rail.tip_edge(y.1)];
+    let between: Vec<Vec<Id<Face>>> = vertex_edges(solid, v)
+        .into_iter()
+        .filter(|e| !tips.contains(e))
+        .map(|e| edge_faces(solid, e))
+        .collect();
+    let joined = |f: Id<Face>, g: Id<Face>| {
+        f != g && between.iter().any(|b| b.contains(&f) && b.contains(&g))
+    };
+    let (xa, xb) = (gx.sides.a.face, gx.sides.b.face);
+    let (ya, yb) = (gy.sides.a.face, gy.sides.b.face);
+    // Liegt die Seite A der zweiten Rundung auf der Seite A der ersten?
+    let same_way = joined(xa, ya) && joined(xb, yb);
+    if between.len() != 2 || !(same_way || joined(xa, yb) && joined(xb, ya)) {
+        return None;
+    }
+    let faces = [xa, xb, ya, yb];
+    if gx.convex != gy.convex {
+        let text = tr!("kernel-corner-convex-concave");
+        return Some(Err(at_corner(solid, &faces, text)));
+    }
+    let vp = solid.vertices[v].point;
+    let cuts = kink(solid, geoms, x, y, same_way, vp, tol);
+    Some(cuts.ok_or_else(|| {
+        BlendError::Corner(tr!(
+            "kernel-corner-cannot-join",
+            faces = names(solid, &faces)
+        ))
+    }))
+}
+
+/// Die Flächen an der Kante.
+fn edge_faces(solid: &Solid, edge: Id<Edge>) -> Vec<Id<Face>> {
+    let uses = |f: &Face| {
+        let loops = std::iter::once(&f.outer).chain(&f.inner);
+        loops.flat_map(|l| &l.half_edges).any(|h| h.edge == edge)
+    };
+    let all = solid.faces.iter();
+    all.filter(|(_, f)| uses(f)).map(|(id, _)| id).collect()
+}
+
+/// Eine der beiden Rundungen am Knick. Seite 0 und 1 zählen für beide gleich.
+struct Limb<'a> {
+    index: usize,
+    end: bool,
+    g: &'a EdgeGeom,
+    /// Ist Seite 0 ihre Seite A?
+    a_first: bool,
+    s_ref: f64,
+}
+
+impl Limb<'_> {
+    fn on_a(&self, side: usize) -> bool {
+        (side == 0) == self.a_first
+    }
+
+    fn contact(&self, side: usize) -> &Curve {
+        if self.on_a(side) {
+            &self.g.contact_a
+        } else {
+            &self.g.contact_b
+        }
+    }
+
+    fn face(&self, side: usize) -> Id<Face> {
+        if self.on_a(side) {
+            self.g.sides.a.face
+        } else {
+            self.g.sides.b.face
+        }
+    }
+
+    /// Wo die Berührkurve der Seite auf `surface` trifft.
+    fn hit(&self, side: usize, surface: &Surface, tol: &Tolerance) -> Option<(f64, DVec3)> {
+        let len = END_SEARCH_FACTOR * (self.g.reach + tol.linear);
+        let s = end_param(self.contact(side), self.s_ref, len, surface, tol)?;
+        Some((s, self.contact(side).point(s)))
+    }
+
+    /// Abschluss aus Stücken von Seite 0 nach Seite 1.
+    fn end_cut(&self, at: [f64; 2], mut pieces: Vec<CapPiece>) -> EndCut {
+        let [mut sa, mut sb] = at;
+        if !self.a_first {
+            std::mem::swap(&mut sa, &mut sb);
+            pieces.reverse();
+            for p in &mut pieces {
+                p.curve = p.curve.reversed();
+            }
+        }
+        EndCut {
+            sa,
+            sb,
+            pieces,
+            at: None,
+            links: [None, None],
+            a_incoming: None,
+        }
+    }
+}
+
+fn kink(
+    solid: &Solid,
+    geoms: &[EdgeGeom],
+    x: (usize, bool),
+    y: (usize, bool),
+    same_way: bool,
+    vp: DVec3,
+    tol: &Tolerance,
+) -> Option<CornerCuts> {
+    let weld = ON_CURVE_FACTOR * tol.linear;
+    let limb = |(index, end): (usize, bool), a_first: bool| {
+        let g = &geoms[index];
+        Limb {
+            index,
+            end,
+            g,
+            a_first,
+            s_ref: if end { g.range.1 } else { g.range.0 },
+        }
+    };
+    let (x, y) = (limb(x, true), limb(y, same_way));
+    let surface = |l: &Limb, side: usize| &solid.faces[l.face(side)].surface;
+    // Berührpunkte auf der Fuge und wie weit sie von der Ecke weg liegen.
+    let on_seam = |l: &Limb, other: &Limb| -> Option<[(f64, DVec3); 2]> {
+        let at = |side: usize| l.hit(side, surface(other, side), tol);
+        Some([at(0)?, at(1)?])
+    };
+    let (px, py) = (on_seam(&x, &y)?, on_seam(&y, &x)?);
+    let ahead = [0, 1].map(|k| px[k].1.distance(vp) - py[k].1.distance(vp));
+    let meets = [0, 1].map(|k| px[k].1.distance(py[k].1) <= weld);
+    let (long, short, reach, back) = if (0..2).all(|k| meets[k] || ahead[k] > 0.0) {
+        (&x, &y, px, py)
+    } else if (0..2).all(|k| meets[k] || ahead[k] < 0.0) {
+        (&y, &x, py, px)
+    } else {
+        // Jede reicht auf einer anderen Seite weiter.
+        return None;
+    };
+    // Wo die kurze Rundung an der langen endet.
+    let stop = |k: usize| {
+        if meets[k] {
+            return Some(back[k]);
+        }
+        let (s, q) = short.hit(k, &long.g.surface, tol)?;
+        within_section(long.g, long.end, q, weld).then_some((s, q))
+    };
+    let ends = [stop(0)?, stop(1)?];
+    let on_long = |other: &Surface, from: DVec3, to: DVec3| {
+        cap_between(long.g, long.end, other, (from, to), vp, tol)
+    };
+    let shared = on_long(&short.g.surface, ends[0].1, ends[1].1)?;
+    if !(lies_on(&shared, &short.g.surface, weld) && lies_on(&shared, &long.g.surface, weld)) {
+        return None;
+    }
+    // Reststück der langen Rundung auf der Fläche der kurzen, von der Fuge zur kurzen.
+    let rest = |k: usize| -> Option<Option<Seg>> {
+        if meets[k] {
+            return Some(None);
+        }
+        let on = surface(short, k);
+        let seg = on_long(on, reach[k].1, ends[k].1)?;
+        (lies_on(&seg, on, weld) && lies_on(&seg, &long.g.surface, weld)).then_some(Some(seg))
+    };
+    let rests = [rest(0)?, rest(1)?];
+    let piece = |on: CapOn, curve: Seg| CapPiece { on, curve };
+    let mut pieces = vec![piece(CapOn::Blend(short.index), shared.clone())];
+    if let Some(seg) = &rests[0] {
+        pieces.insert(0, piece(CapOn::Face(short.face(0)), seg.clone()));
+    }
+    if let Some(seg) = &rests[1] {
+        pieces.push(piece(CapOn::Face(short.face(1)), seg.reversed()));
+    }
+    let long_cut = long.end_cut([reach[0].0, reach[1].0], pieces);
+    let mut short_cut = short.end_cut(
+        [ends[0].0, ends[1].0],
+        vec![piece(CapOn::Blend(long.index), shared)],
+    );
+    for (k, seg) in rests.into_iter().enumerate() {
+        short_cut.links[usize::from(!short.on_a(k))] =
+            seg.map(|seg| CapLink { seg, on_side: true });
+    }
     Some(vec![
         (short.index, short.end, short_cut),
         (long.index, long.end, long_cut),

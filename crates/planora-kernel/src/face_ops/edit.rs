@@ -6,6 +6,7 @@ use super::detail::Details;
 use super::error::FaceOpError;
 use super::hull::{Hull, HullFace, Path, no_contact};
 use super::motion::{Approach, EditPath, Motion, Rigid, inner_point};
+use super::reblend::change_sharp;
 use super::shell::patch_around;
 use crate::boolean::{BooleanError, budget, face_probe_point};
 use crate::elliptic::unsupported;
@@ -55,6 +56,28 @@ pub fn edit_faces(
 ) -> Result<Vec<Solid>, FaceOpError> {
     check_input(solid, &edit.faces)?;
     let details = Details::find(solid, tol);
+    let direct = edit_directly(solid, &details, edit, tol, cancel);
+    if !matches!(direct, Err(FaceOpError::Boolean(_))) {
+        return direct;
+    }
+    let change = |sharp: &Solid, faces: &[Id<Face>]| {
+        let edit = FaceEdit {
+            faces: faces.to_vec(),
+            ..edit.clone()
+        };
+        edit_directly(sharp, &Details::find(sharp, tol), &edit, tol, cancel)
+    };
+    change_sharp(solid, &details, &edit.faces, tol, cancel, &change).map_or(direct, Ok)
+}
+
+/// [`edit_faces`] am Körper mit seinen Rundungen.
+fn edit_directly(
+    solid: &Solid,
+    details: &Details,
+    edit: &FaceEdit,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Solid>, FaceOpError> {
     let (moved, motion) = match &edit.change {
         FaceChange::Offset(d) => {
             if !d.is_finite() || d.abs() <= tol.linear {
@@ -78,7 +101,7 @@ pub fn edit_faces(
     if moved.is_empty() {
         return Ok(vec![solid.clone()]);
     }
-    let path = EditPath::new(solid, &details, moved, motion);
+    let path = EditPath::new(solid, details, moved, motion);
     path.check_details()?;
     let hull = Hull::new(solid, &path, tol)?;
     let body = fill(&hull, tol, cancel)?.ok_or(FaceOpError::Vanished)?;
@@ -128,14 +151,16 @@ pub fn replace_faces(
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Solid>, FaceOpError> {
     check_input(solid, faces)?;
-    replace_with(
-        solid,
-        faces,
-        target,
-        &Details::find(solid, tol),
-        tol,
-        cancel,
-    )
+    let details = Details::find(solid, tol);
+    let direct = replace_with(solid, faces, target, &details, tol, cancel);
+    if !matches!(direct, Err(FaceOpError::Boolean(_))) {
+        return direct;
+    }
+    let change = |sharp: &Solid, faces: &[Id<Face>]| {
+        let details = Details::find(sharp, tol);
+        replace_with(sharp, faces, target, &details, tol, cancel)
+    };
+    change_sharp(solid, &details, faces, tol, cancel, &change).map_or(direct, Ok)
 }
 
 /// [`replace_faces`] mit den Rundungen und Fasen, die der neuen Lage folgen sollen.
