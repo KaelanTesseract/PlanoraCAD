@@ -10,8 +10,7 @@ use planora_app::sketch_view::{self, Mapper};
 use planora_app::state::{AppState, IncludePick, ProjectTarget, StandardPlane};
 use planora_app::{fonts, theme};
 use planora_feature::{
-    CopySource, CopyTarget, FeatureId, FeatureKind, IncludeRef, PlaneId, SketchFeature,
-    SketchPlane,
+    CopySource, CopyTarget, FeatureId, FeatureKind, IncludeRef, PlaneId, SketchFeature, SketchPlane,
 };
 use planora_math::DVec3;
 use planora_render::OrbitCamera;

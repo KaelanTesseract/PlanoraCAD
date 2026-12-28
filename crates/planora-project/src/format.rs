@@ -2070,6 +2070,9 @@ pub struct DrehprofilDto {
     pub toleranz: f64,
     #[serde(default, skip_serializing_if = "is_false")]
     pub umkehren: bool,
+    /// Um die in die Skizzenebene projizierte Achse gedreht (ab Format 54).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub achse_projiziert: bool,
 }
 
 /// Auswahl des Drehprofils (ab Format 22): ganze Körper oder bestimmte Elemente.

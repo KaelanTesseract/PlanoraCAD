@@ -2950,6 +2950,7 @@ surface-curve-not-2d = Only 2D sketch curves can be selected; this curve does no
 feature-surface-lost = A curve or face of the projection no longer exists
 sketch-spun-axis-off-plane = The axis must lie in the sketch plane or parallel to it.
 sketch-spun-not-revolved = Spun Profile currently works only for bodies of revolution about the chosen axis.
+sketch-spun-not-revolved-projected = The body is not a body of revolution about the projected axis. Turn off “Project Axis” or choose an axis in the sketch plane.
 sketch-spun-lost = The axis, a body or an element of the spun profile no longer exists
 sketch-spun-nothing = The selection gives no spun profile
 spun-filter-bodies = Bodies

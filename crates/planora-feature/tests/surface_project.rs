@@ -1468,6 +1468,7 @@ fn a_ucs_axis_source_is_a_hard_reference() {
             axis: SpunAxis::Ref(planora_feature::planes::AxisRef::Standard(StdAxis::Z)),
             tolerance: 0.1,
             flip: false,
+            project: false,
         }),
     ];
     for source in all {

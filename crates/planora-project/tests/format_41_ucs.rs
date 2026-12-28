@@ -593,6 +593,7 @@ fn axis_users(a: AxisRef) -> Vec<FeatureKind> {
         axis: SpunAxis::Ref(a.clone()),
         tolerance: 0.01,
         flip: false,
+        project: false,
     };
     vec![
         plane(PlaneDef::Angle {
@@ -729,6 +730,7 @@ fn child_users(u: FeatureId) -> Vec<FeatureKind> {
         axis: SpunAxis::Ref(AxisRef::Standard(StdAxis::Z)),
         tolerance: 0.1,
         flip: false,
+        project: false,
     })]));
     out
 }

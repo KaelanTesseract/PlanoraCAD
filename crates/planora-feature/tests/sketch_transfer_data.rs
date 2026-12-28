@@ -158,6 +158,7 @@ fn spun_profile_origins() {
         axis: SpunAxis::Ref(AxisRef::Edge(edge(5))),
         tolerance: 0.01,
         flip: false,
+        project: false,
     };
     let s = CopySource::SpunProfile(spec.clone());
     assert_eq!(
@@ -177,6 +178,7 @@ fn spun_profile_origins() {
         }),
         tolerance: 0.01,
         flip: true,
+        project: false,
     });
     assert_eq!(bodies.origins(), vec![FeatureId(3)]);
     assert_eq!(bodies.loose_origins(), vec![FeatureId(8)]);
@@ -185,6 +187,7 @@ fn spun_profile_origins() {
         axis: SpunAxis::Own(CurveId::from_index(0)),
         tolerance: 0.01,
         flip: false,
+        project: false,
     });
     assert!(own.origins().is_empty() && own.loose_origins().is_empty());
     let std_axis = CopySource::SpunProfile(SpunSpec {
@@ -216,6 +219,7 @@ fn isoparametric_origins() {
         axis: SpunAxis::Own(CurveId::from_index(0)),
         tolerance: 0.01,
         flip: false,
+        project: false,
     });
     assert!(!s.same_family(&spun));
 }

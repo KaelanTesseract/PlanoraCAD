@@ -5269,7 +5269,9 @@ impl AppState {
 
     /// Rechteck der Grundebene `p`, auch wenn sie ausgeblendet ist.
     pub(crate) fn origin_plane_rect(&self, p: StandardPlane) -> Option<PlaneRect> {
-        Some(rect_of(planora_feature::plane_extent::origin_plane_extent(p)))
+        Some(rect_of(planora_feature::plane_extent::origin_plane_extent(
+            p,
+        )))
     }
 
     /// Die vorderste gezeichnete Grundebene unter dem Zeiger, für die `keep` gilt, und die
@@ -8405,7 +8407,8 @@ impl AppState {
     /// offene Skizze. Mit `linked` sind sie violett verknüpft (`CopySource::SpunProfile`, eine
     /// Gruppe), sonst freie Kurven ohne Fixierung und ohne Eintrag in `copies`. Mit
     /// `project_axis` kommt die Achse dazu: eine Kante als `Include(Edge)`, eine Ursprungsachse
-    /// als `Include(Axis)`, eine Linie einer früheren Skizze als `Include(SketchCurve)`; eine
+    /// als `Include(Axis)`, eine Konstruktionsachse als
+    /// `Include(ConstructionAxis)`, eine Linie einer früheren Skizze als `Include(SketchCurve)`; eine
     /// Linie der eigenen Skizze liegt schon da. Ein Rückgängig-Schritt („Drehprofil“); bei einem
     /// Fehler bleibt die Skizze unverändert, die Meldung steht auch in der Sitzung.
     pub fn add_spun_profile(
@@ -8460,6 +8463,7 @@ impl AppState {
         spun_profile(&view, spec, own, &tol).map_err(|e| match e {
             SpunError::AxisNotInPlane => crate::msg!("sketch-spun-axis-off-plane"),
             SpunError::NotRevolved => crate::msg!("sketch-spun-not-revolved"),
+            SpunError::NotRevolvedProjected => crate::msg!("sketch-spun-not-revolved-projected"),
             SpunError::Lost => crate::msg!("sketch-spun-lost"),
             SpunError::Nothing => crate::msg!("sketch-spun-nothing"),
         })
@@ -9667,9 +9671,8 @@ fn spun_axis_include(axis: &planora_feature::SpunAxis) -> Option<planora_feature
             sketch: *sketch,
             curve: *curve,
         }),
-        // Eine Konstruktionsachse wird nicht in die Skizze eingezogen (gewollt, TP 5c Task 10).
-        SpunAxis::Ref(AxisRef::Construction(_)) => None,
-        // Die Achse eines BKS ist, anders als die Konstruktionsachse, einziehbar (TP 7 E3).
+        // Wie die Ursprungsachse (M-B5: Fusion macht keinen Unterschied).
+        SpunAxis::Ref(AxisRef::Construction(id)) => Some(IncludeRef::ConstructionAxis(*id)),
         SpunAxis::Ref(AxisRef::Ucs(id, a)) => Some(IncludeRef::UcsAxis(*id, *a)),
     }
 }

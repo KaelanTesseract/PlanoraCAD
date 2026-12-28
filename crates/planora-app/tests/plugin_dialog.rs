@@ -1527,7 +1527,10 @@ fn another_command_ends_the_plugin_pick() {
     ansicht_bild(&ansicht, s, vec![]);
     let at = s
         .camera()
-        .project(glam::Vec3::new(11.0, 11.0, 0.0), glam::Vec2::new(1920.0, 1080.0))
+        .project(
+            glam::Vec3::new(11.0, 11.0, 0.0),
+            glam::Vec2::new(1920.0, 1080.0),
+        )
         .unwrap();
     ansicht_klick(&ansicht, s, Pos2::new(at.x, at.y));
     assert!(s.pending_pick.is_none(), "Wahl beendet");

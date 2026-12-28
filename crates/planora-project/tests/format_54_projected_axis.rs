@@ -130,3 +130,32 @@ fn in_an_older_file_or_with_another_source_it_is_refused() {
         "{e}"
     );
 }
+
+/// Ein Drehprofil um die projizierte Achse (M-B5) braucht Format 54; ohne den Schalter bleibt die
+/// alte Nummer.
+#[test]
+fn a_spun_profile_about_the_projected_axis_needs_it_and_comes_back() {
+    let text_of = |project: bool| {
+        let (d, _) = projected(IncludeRef::Axis(StdAxis::X));
+        let mut snap = d.snapshot();
+        let FeatureKind::Sketch(sf) = &mut snap.features[0].kind else {
+            panic!("keine Skizze")
+        };
+        sf.copies[0].source = CopySource::SpunProfile(SpunSpec {
+            selection: SpunSelection::Bodies(vec![]),
+            axis: SpunAxis::Ref(planora_feature::planes::AxisRef::Standard(StdAxis::Z)),
+            tolerance: 0.01,
+            flip: false,
+            project,
+        });
+        assert_eq!(required_format(&snap) == 54, project);
+        encode_version(&snap).unwrap()
+    };
+    assert!(!text_of(false).contains("achse_projiziert"));
+    let text = text_of(true);
+    let back = decode_version(&text, "x.json").unwrap();
+    assert_eq!(encode_version(&back).unwrap(), text);
+    let mut v = value(&text);
+    v["format"] = 53.into();
+    assert!(decode_version(&v.to_string(), "x.json").is_err());
+}

@@ -2933,6 +2933,7 @@ surface-curve-not-2d = Nur 2D-Skizzenkurven sind wählbar; diese Kurve liegt nic
 feature-surface-lost = Eine Kurve oder Fläche der Projektion ist nicht mehr vorhanden
 sketch-spun-axis-off-plane = Die Achse muss in der Skizzenebene liegen oder parallel zu ihr sein.
 sketch-spun-not-revolved = Drehprofil geht in dieser Fassung nur für Drehkörper um die gewählte Achse.
+sketch-spun-not-revolved-projected = Um die projizierte Achse ist der Körper kein Drehkörper. Schalte „Achse projizieren“ aus oder wähle eine Achse in der Skizzenebene.
 sketch-spun-lost = Die Achse, ein Körper oder ein Element des Drehprofils ist nicht mehr vorhanden
 sketch-spun-nothing = Die Auswahl ergibt kein Drehprofil
 spun-filter-bodies = Körper

@@ -238,6 +238,7 @@ impl SpunProfileDialog {
             axis,
             tolerance: self.tolerance,
             flip: self.flip,
+            project: self.project_axis,
         })
     }
 

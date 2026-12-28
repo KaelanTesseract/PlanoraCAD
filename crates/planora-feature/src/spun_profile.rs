@@ -33,14 +33,16 @@ pub enum SpunAxis {
     Ref(AxisRef),
 }
 
-/// „Drehprofil“: Auswahl, Achse, Toleranz (mm) für angenäherte Kurven und „Umkehren“ (Ergebnis
-/// auf der anderen Seite der Achse).
+/// „Drehprofil“: Auswahl, Achse, Toleranz (mm) für angenäherte Kurven, „Umkehren“ (Ergebnis
+/// auf der anderen Seite der Achse) und „Achse projizieren“ (gedreht wird um die Projektion der
+/// Achse in die Skizzenebene, wie in Fusion; nur neben der Skizzenebene ein Unterschied).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpunSpec {
     pub selection: SpunSelection,
     pub axis: SpunAxis,
     pub tolerance: f64,
     pub flip: bool,
+    pub project: bool,
 }
 
 fn edge_origins(e: &EdgeRef, out: &mut Vec<FeatureId>) {
@@ -109,6 +111,8 @@ pub enum SpunError {
     AxisNotInPlane,
     /// Ein gewählter Körper ist kein Drehkörper um die Achse (Abweichung, Spec 5).
     NotRevolved,
+    /// Wie `NotRevolved`, aber nur wegen „Achse projizieren“: Um die Achse selbst wäre er einer.
+    NotRevolvedProjected,
     /// Achse, Körper oder Element sind nicht mehr vorhanden.
     Lost,
     /// Die Auswahl ergibt keine Geometrie.
@@ -121,6 +125,7 @@ impl SpunError {
         match self {
             SpunError::AxisNotInPlane => tr!("sketch-spun-axis-off-plane"),
             SpunError::NotRevolved => tr!("sketch-spun-not-revolved"),
+            SpunError::NotRevolvedProjected => tr!("sketch-spun-not-revolved-projected"),
             SpunError::Lost => tr!("sketch-spun-lost"),
             SpunError::Nothing => tr!("sketch-spun-nothing"),
         }
@@ -201,7 +206,7 @@ pub fn spun_profile(
     let a2 = a - frame.z * (a - frame.origin).dot(frame.z);
     let n = frame.z.cross(d).normalize();
     let spin = Spin {
-        a,
+        a: if spec.project { a2 } else { a },
         a2,
         d,
         n: if spec.flip { -n } else { n },
@@ -216,8 +221,13 @@ pub fn spun_profile(
                 }
                 chosen.push(doc.body(*b).ok_or(SpunError::Lost)?);
             }
-            if !chosen.iter().all(|s| revolved(s, a, d, tol)) {
-                return Err(SpunError::NotRevolved);
+            let about = |a| chosen.iter().all(|s| revolved(s, a, d, tol));
+            if !about(spin.a) {
+                return Err(if spec.project && about(a) {
+                    SpunError::NotRevolvedProjected
+                } else {
+                    SpunError::NotRevolved
+                });
             }
             body_outline(&spin, &chosen, tol)?
         }

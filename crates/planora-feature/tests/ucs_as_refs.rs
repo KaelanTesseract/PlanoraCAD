@@ -837,6 +837,7 @@ fn spun_profile_about_a_child_axis() {
         axis: SpunAxis::Ref(AxisRef::Ucs(u, StdAxis::Z)),
         tolerance: 0.01,
         flip: false,
+        project: false,
     };
     let frame = d.ucs_plane(u, StandardPlane::XZ).unwrap();
     let run = |at| {
@@ -893,6 +894,7 @@ fn child_planes_as_projection_targets() {
         axis: SpunAxis::Ref(AxisRef::Ucs(u, StdAxis::Z)),
         tolerance: 0.1,
         flip: false,
+        project: false,
     });
     assert_eq!(spun.origins(), vec![u]);
 }

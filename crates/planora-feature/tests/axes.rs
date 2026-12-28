@@ -1009,6 +1009,7 @@ fn spun_profile_depends_on_the_construction_axis_and_its_order() {
         axis: SpunAxis::Ref(AxisRef::Construction(a)),
         tolerance: 0.01,
         flip: false,
+        project: false,
     };
     let out = CopySource::SpunProfile(spec.clone()).origins();
     assert!(out.contains(&a), "{out:?}");

@@ -342,14 +342,16 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
 }
 
 /// Braucht der Stand Format 54? Eine Skizze mit einer projizierten Achse
-/// ([`CopySource::ProjectedAxis`]), auch wenn die Achse selbst gelöscht ist. [`decode_version`]
+/// ([`CopySource::ProjectedAxis`]), auch wenn die Achse selbst gelöscht ist oder mit einem
+/// Drehprofil um die projizierte Achse. [`decode_version`]
 /// prüft damit auch gelesene Dateien.
 pub fn needs_format_54(s: &Snapshot) -> bool {
     s.features.iter().any(|f| match &f.kind {
-        FeatureKind::Sketch(sf) => sf
-            .copies
-            .iter()
-            .any(|c| matches!(c.source, CopySource::ProjectedAxis(_))),
+        FeatureKind::Sketch(sf) => sf.copies.iter().any(|c| match &c.source {
+            CopySource::ProjectedAxis(_) => true,
+            CopySource::SpunProfile(p) => p.project,
+            _ => false,
+        }),
         _ => false,
     })
 }
@@ -3756,6 +3758,7 @@ fn spun_to(p: &SpunSpec) -> DrehprofilDto {
         },
         toleranz: p.tolerance,
         umkehren: p.flip,
+        achse_projiziert: p.project,
     }
 }
 
@@ -3801,6 +3804,7 @@ fn spun_from(origin: &str, name: &str, d: &DrehprofilDto) -> Result<SpunSpec> {
         axis,
         tolerance,
         flip: d.umkehren,
+        project: d.achse_projiziert,
     })
 }
 

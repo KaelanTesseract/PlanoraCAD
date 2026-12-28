@@ -638,6 +638,7 @@ fn bad_spun_and_iso_refused() {
         axis: SpunAxis::Own(CurveId::from_index(0)),
         tolerance: 0.1,
         flip: false,
+        project: false,
     }));
     let spun: serde_json::Value = serde_json::from_str(&encode_version(&spun).unwrap()).unwrap();
     let tolerance = tr!(
@@ -700,6 +701,7 @@ fn spun_profile_copy_roundtrips() {
             axis: SpunAxis::Ref(AxisRef::Standard(StdAxis::Z)),
             tolerance: 0.01,
             flip: false,
+            project: false,
         },
         SpunSpec {
             selection: SpunSelection::Elements(vec![
@@ -712,6 +714,7 @@ fn spun_profile_copy_roundtrips() {
             axis: SpunAxis::Own(CurveId::from_index(0)),
             tolerance: 0.25,
             flip: true,
+            project: false,
         },
         SpunSpec {
             selection: SpunSelection::Elements(vec![CurveSource::SketchCurve {
@@ -721,6 +724,7 @@ fn spun_profile_copy_roundtrips() {
             axis: SpunAxis::Ref(AxisRef::Edge(edge(id))),
             tolerance: 0.1,
             flip: false,
+            project: false,
         },
         SpunSpec {
             selection: SpunSelection::Bodies(vec![]),
@@ -730,6 +734,7 @@ fn spun_profile_copy_roundtrips() {
             }),
             tolerance: 0.1,
             flip: false,
+            project: false,
         },
     ];
     for spec in specs {

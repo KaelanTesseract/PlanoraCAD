@@ -15,8 +15,10 @@ use planora_app::spun_profile_dialog::{SpunField, SpunFilter, SpunProfileDialog}
 use planora_app::state::{AppState, IncludePick, StandardPlane};
 use planora_app::surface_project_dialog::{self as spd, DialogOutcome, SurfaceDialog};
 use planora_app::workspace::Workspace;
+use planora_feature::planes::AxisRef;
 use planora_feature::{
     AxisId, BodyRef, CopySource, FeatureId, FeatureKind, IncludeRef, SketchFeature, SketchPlane,
+    SpunAxis,
 };
 use planora_kernel::BoolOp;
 use planora_math::DVec3;
@@ -310,6 +312,43 @@ fn project_axis_adds_axis_line() {
     assert_eq!(copies.len(), curve_count(&s));
     // Ein Schritt für beides.
     assert_eq!(s.sketch_undo_label().as_deref(), Some("Drehprofil"));
+}
+
+/// M-B5: Eine Konstruktionsachse wirkt wie die Ursprungsachse, auch bei „Achse projizieren“.
+#[test]
+fn project_axis_works_with_a_construction_axis() {
+    use planora_feature::axes::{AxisDef, AxisFeature};
+    use planora_feature::planes::PlaneBase;
+    let mut s = AppState::new();
+    let u = shaft(&mut s);
+    let def = AxisDef::TwoPlanes(
+        PlaneBase::Standard(StandardPlane::YZ),
+        PlaneBase::Standard(StandardPlane::XZ),
+    );
+    let axis = s
+        .document
+        .add_feature("Achse", FeatureKind::Axis(AxisFeature { def }))
+        .unwrap();
+    open_new(&mut s, StandardPlane::XZ);
+    let bi = body_index(&s, u);
+    choose(&mut s);
+    fill_shaft(&mut s, bi);
+    let d = dialog(&mut s);
+    d.axis = Some(SpunAxis::Ref(AxisRef::Construction(axis)));
+    d.project_axis = true;
+    let mut screen = Screen::new(W, H);
+    assert_eq!(
+        frame(&mut screen, &mut s, vec![key(egui::Key::Enter)]),
+        Some(DialogOutcome::Applied)
+    );
+    s.observe_sketch(false);
+    let copies = &draft(&s).copies;
+    let count = |f: fn(&CopySource) -> bool| copies.iter().filter(|c| f(&c.source)).count();
+    assert!(count(|c| matches!(c, CopySource::SpunProfile(_))) > 0);
+    assert_eq!(
+        count(|c| matches!(c, CopySource::Include(IncludeRef::ConstructionAxis(_)))),
+        1
+    );
 }
 
 #[test]

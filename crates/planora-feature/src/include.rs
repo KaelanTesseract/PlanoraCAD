@@ -197,9 +197,7 @@ pub(crate) fn source_pieces(
             match spun_profile(&view, p, own_axis, ctx.tol) {
                 Ok(g) => Ok((source.clone(), g.into_iter().map(Piece::Include).collect())),
                 Err(SpunError::Nothing) => Ok((source.clone(), Vec::new())),
-                Err(SpunError::Lost | SpunError::NotRevolved | SpunError::AxisNotInPlane) => {
-                    Err(lost)
-                }
+                Err(_) => Err(lost),
             }
         }
         // Isokurve: Stücke neu wie bei „Auf Fläche projizieren“ (Gruppe, Zeitgrenze, kein Stück

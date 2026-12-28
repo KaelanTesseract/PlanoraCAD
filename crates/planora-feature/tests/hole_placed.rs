@@ -620,6 +620,7 @@ fn projections_in_a_sketch_on_a_copy_count_by_body() {
                 axis: SpunAxis::Ref(planes::AxisRef::Standard(planes::StdAxis::X)),
                 tolerance: 0.01,
                 flip: false,
+                project: false,
             })
         }),
     ];

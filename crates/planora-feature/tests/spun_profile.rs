@@ -57,6 +57,7 @@ fn body_spec(feature: FeatureId, axis: SpunAxis) -> SpunSpec {
         axis,
         tolerance: 0.01,
         flip: false,
+        project: false,
     }
 }
 
@@ -373,6 +374,7 @@ fn empty_selection_is_nothing() {
             axis: z_axis(),
             tolerance: 0.01,
             flip: false,
+            project: false,
         };
         assert_eq!(run(&d, &spec), Err(SpunError::Nothing));
     }
@@ -556,6 +558,7 @@ fn elements_spec(items: Vec<CurveSource>) -> SpunSpec {
         axis: z_axis(),
         tolerance: 0.01,
         flip: false,
+        project: false,
     }
 }
 
@@ -864,4 +867,105 @@ fn bodies_with_a_missing_quarter_give_their_outer_outline() {
     let ls = lines(&run(&d, &body_spec(s, z_axis())).unwrap());
     assert_eq!(ls.len(), 3, "{ls:?}");
     assert!(has_axial(&ls, 10.0, 0.0, 30.0), "{ls:?}");
+}
+
+/// Messung M-B5: Zylinder r 10 h 30 um (30 | 0), Achse parallel zu Z durch (5 | 4), Skizze auf XZ.
+/// Mit „Achse projizieren“ wird um y = 0 gedreht (Fusion 20…39,993), ohne um die Achse selbst
+/// (Fusion 20,321…40,316). Fusions Werte sind auf wenige µm genähert.
+#[test]
+fn project_axis_turns_about_the_projection() {
+    use planora_feature::axes::{AxisDef, AxisFeature};
+    let mut d = Document::new();
+    let c = d
+        .add_feature(
+            "Zylinder",
+            FeatureKind::Cylinder {
+                radius: 10.0,
+                height: 30.0,
+                origin: DVec3::new(30.0, 0.0, 0.0),
+            },
+        )
+        .unwrap();
+    let mut at = |plane, distance| {
+        let def = PlaneDef::Offset {
+            base: PlaneBase::Standard(plane),
+            distance,
+            to: None,
+        };
+        let f = FeatureKind::Plane(PlaneFeature::new(def));
+        PlaneBase::Plane(d.add_feature("Ebene", f).unwrap())
+    };
+    // Die Normale von XZ zeigt nach −Y.
+    let (x5, y4) = (at(StandardPlane::YZ, 5.0), at(StandardPlane::XZ, -4.0));
+    let def = AxisDef::TwoPlanes(x5, y4);
+    let axis = d
+        .add_feature("Achse", FeatureKind::Axis(AxisFeature { def }))
+        .unwrap();
+    let s = solid(&d, c);
+    let rim = s
+        .edges
+        .iter()
+        .find(|(_, e)| {
+            matches!(e.curve, Curve::Circle { .. }) && s.vertices[e.start].point.z > 15.0
+        })
+        .expect("obere Kreiskante")
+        .0;
+    let rim = CurveSource::Edge(EdgeRef::from_edge(&s, rim, &tol()).unwrap());
+    let range = |axis: AxisRef, project: bool| {
+        let mut spec = elements_spec(vec![rim.clone()]);
+        spec.axis = SpunAxis::Ref(axis);
+        spec.project = project;
+        // Beide Seiten der Achse sind möglich; gemessen ist die rechte.
+        let xs = [false, true].map(|flip| {
+            spec.flip = flip;
+            let g = run(&d, &spec).unwrap();
+            g.iter()
+                .flat_map(|i| match i {
+                    Included::Line(a, b) => vec![a.x, b.x],
+                    Included::Spline { curve: c } => (0..=8000)
+                        .map(|k| {
+                            let (t0, t1) = c.domain();
+                            c.point(t0 + (t1 - t0) * f64::from(k) / 8000.0).x
+                        })
+                        .collect(),
+                    other => panic!("{other:?}"),
+                })
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
+                    (lo.min(x), hi.max(x))
+                })
+        });
+        if xs[0].1 > xs[1].1 { xs[0] } else { xs[1] }
+    };
+    let own = AxisRef::Construction(axis);
+    for (axis, project, want) in [
+        (AxisRef::Standard(StdAxis::Z), true, (20.0, 40.0)),
+        (AxisRef::Standard(StdAxis::Z), false, (20.0, 40.0)),
+        (own.clone(), true, (20.0, 40.0)),
+        (own, false, (20.318, 40.318)),
+    ] {
+        let got = range(axis.clone(), project);
+        assert!(
+            (got.0 - want.0).abs() < 0.01 && (got.1 - want.1).abs() < 0.01,
+            "{axis:?} {project}: {got:?} statt {want:?}"
+        );
+    }
+}
+
+/// Ein Drehkörper um eine Achse neben der Skizzenebene ist um deren Projektion keiner mehr; die
+/// Meldung nennt den Schalter.
+#[test]
+fn a_projected_axis_beside_the_body_says_why() {
+    let mut d = Document::new();
+    let c = cyl(&mut d, 10.0, 30.0, 0.0);
+    let frame = Frame {
+        origin: DVec3::new(0.0, -5.0, 0.0),
+        ..xz()
+    };
+    let mut spec = body_spec(c, z_axis());
+    assert!(run_on(&d, frame, &spec, None).is_ok());
+    spec.project = true;
+    assert_eq!(
+        run_on(&d, frame, &spec, None),
+        Err(SpunError::NotRevolvedProjected)
+    );
 }

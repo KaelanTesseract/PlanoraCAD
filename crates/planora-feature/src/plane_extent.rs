@@ -249,17 +249,12 @@ fn axis_ends(
     match axis {
         AxisRef::Standard(a) => Some(origin_axis_segment(*a)),
         AxisRef::Ucs(id, a) => Some(ucs_axis_segment(&doc.ucs_frame(*id)?, *a)),
-        AxisRef::Construction(id) => {
-            Some(display_segment(&doc.axis_line(*id)?, PLANE_MIN_HALF_MM))
-        }
+        AxisRef::Construction(id) => Some(display_segment(&doc.axis_line(*id)?, PLANE_MIN_HALF_MM)),
         AxisRef::Edge(e) => {
             let found = resolve_edge(solids, e, tol).ok()?;
             let solid = solids[found.body];
             let e = &solid.edges[found.edge];
-            Some((
-                solid.vertices[e.start].point,
-                solid.vertices[e.end].point,
-            ))
+            Some((solid.vertices[e.start].point, solid.vertices[e.end].point))
         }
         AxisRef::SketchLine { sketch, curve } => {
             let sk = doc.sketch_of(*sketch)?;

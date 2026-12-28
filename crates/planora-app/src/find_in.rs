@@ -313,12 +313,10 @@ fn target_points(state: &AppState, t: Target) -> Vec<DVec3> {
                 .map(|p| vec![*p])
                 .unwrap_or_default(),
             Pick::Plane(id) => plane_points(state, id),
-            Pick::OriginPlane(p) => {
-                state
-                    .origin_plane_rect(p)
-                    .map(|r| r.corners().to_vec())
-                    .unwrap_or_default()
-            }
+            Pick::OriginPlane(p) => state
+                .origin_plane_rect(p)
+                .map(|r| r.corners().to_vec())
+                .unwrap_or_default(),
             Pick::Axis(id) => state
                 .axis_segment(id)
                 .map(|(a, b)| vec![a, b])
