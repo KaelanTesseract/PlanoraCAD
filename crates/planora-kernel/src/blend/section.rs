@@ -5,6 +5,7 @@
 
 use super::error::BlendError;
 use crate::geometry::Surface;
+use crate::topology::Face;
 use planora_i18n::tr;
 use planora_math::DVec3;
 
@@ -32,22 +33,65 @@ const CURVATURE_MARGIN: f64 = 1e-9;
 pub struct Side<'a> {
     pub surface: &'a Surface,
     pub same_sense: bool,
+    /// Flächen, in die sie an ihren Rändern glatt übergeht (nur für Fasen, siehe [`Beyond`]).
+    pub beyond: [Option<Beyond<'a>>; 2],
 }
 
-impl Side<'_> {
-    fn sign(&self) -> f64 {
-        if self.same_sense { 1.0 } else { -1.0 }
+/// Glatte Fortsetzung einer Fläche jenseits einer geraden Grenze. Eine Fase misst ihren Abstand
+/// auf der Fläche, die an der Stelle wirklich liegt; steht die Grenze schräg zur Kante, ist das
+/// für den Kantenpunkt und den Berührpunkt desselben Querschnitts nicht immer dieselbe.
+#[derive(Clone, Copy, Debug)]
+pub struct Beyond<'a> {
+    pub surface: &'a Surface,
+    pub same_sense: bool,
+    /// Punkt auf der Grenze.
+    pub at: DVec3,
+    /// Quer zur Grenze, zur anderen Fläche hin.
+    pub toward: DVec3,
+}
+
+impl<'a> Beyond<'a> {
+    /// Die Fläche `f`, noch ohne Grenze.
+    pub fn of(f: &'a Face) -> Beyond<'a> {
+        Beyond {
+            surface: &f.surface,
+            same_sense: f.same_sense,
+            at: DVec3::ZERO,
+            toward: DVec3::ZERO,
+        }
+    }
+}
+
+impl<'a> Side<'a> {
+    pub fn new(surface: &'a Surface, same_sense: bool) -> Side<'a> {
+        Side {
+            surface,
+            same_sense,
+            beyond: [None, None],
+        }
+    }
+
+    /// Die Fläche, die bei `p` liegt, und das Vorzeichen ihrer Außenrichtung.
+    fn there(&self, p: DVec3) -> (&'a Surface, f64) {
+        let past = |b: &&Beyond| (p - b.at).dot(b.toward) > 0.0;
+        let (surface, same) = match self.beyond.iter().flatten().find(past) {
+            Some(b) => (b.surface, b.same_sense),
+            None => (self.surface, self.same_sense),
+        };
+        (surface, if same { 1.0 } else { -1.0 })
     }
 
     /// Vorzeichenbehafteter Abstand, positiv außerhalb des Materials.
     pub fn outside(&self, p: DVec3) -> f64 {
-        self.surface.implicit(p) * self.sign()
+        let (surface, sign) = self.there(p);
+        surface.implicit(p) * sign
     }
 
     /// Außennormale am Fußpunkt von `p` (Gradient von [`Side::outside`]).
     pub fn normal_at(&self, p: DVec3) -> DVec3 {
-        let (u, v) = self.surface.project(p);
-        self.surface.normal(u, v) * self.sign()
+        let (surface, sign) = self.there(p);
+        let (u, v) = surface.project(p);
+        surface.normal(u, v) * sign
     }
 }
 

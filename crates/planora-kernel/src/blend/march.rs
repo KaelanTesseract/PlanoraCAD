@@ -757,14 +757,8 @@ pub(super) fn march_rail(
     else {
         return Err(BlendError::EdgeNotFound);
     };
-    let a = Side {
-        surface: &fa.surface,
-        same_sense: fa.same_sense,
-    };
-    let b = Side {
-        surface: &fb.surface,
-        same_sense: fb.same_sense,
-    };
+    let a = Side::new(&fa.surface, fa.same_sense);
+    let b = Side::new(&fb.surface, fb.same_sense);
     let (name_a, name_b) = (
         face_name(solid, sides.a.face),
         face_name(solid, sides.b.face),

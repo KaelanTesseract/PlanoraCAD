@@ -568,7 +568,7 @@ fn join_leaning(
         if g.analytic || g.closed || g.free_ends {
             continue;
         }
-        let mut cuts = [None, None];
+        let mut joins = [None, None];
         let mut oblique = false;
         let mut fits = true;
         for end in [false, true] {
@@ -583,15 +583,15 @@ fn join_leaning(
             };
             let pair = build::smooth_pair(solid, geoms, v, (j, end), (*i, *e), tol);
             oblique |= pair.is_err();
-            let plane = build::smooth_plane(solid, (&geoms[*i], *e), g, v, tol);
-            fits &= geoms[*i].analytic && !matches!(pair, Ok(None)) && plane.is_some();
-            cuts[usize::from(end)] = plane;
+            let join = build::smooth_join(solid, (&geoms[*i], *e), g, v, tol);
+            fits &= geoms[*i].analytic && !matches!(pair, Ok(None)) && join.is_some();
+            joins[usize::from(end)] = join;
         }
         if !(oblique && fits) {
             continue;
         }
-        let cuts = [cuts[0].as_ref(), cuts[1].as_ref()];
-        let new = spine::spine_geom(solid, g.rail.clone(), &g.sides, g.convex, sk, cuts, tol);
+        let joins = [joins[0].as_ref(), joins[1].as_ref()];
+        let new = spine::spine_geom(solid, g.rail.clone(), &g.sides, g.convex, sk, joins, tol);
         march::check_budget()?;
         if let Ok(new) = new {
             geoms[j] = new;

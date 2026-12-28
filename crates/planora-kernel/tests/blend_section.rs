@@ -12,10 +12,7 @@ fn plane(origin: DVec3, normal: DVec3) -> Surface {
 }
 
 fn side(s: &Surface) -> Side<'_> {
-    Side {
-        surface: s,
-        same_sense: true,
-    }
+    Side::new(s, true)
 }
 
 #[test]
@@ -164,9 +161,6 @@ fn a_ball_larger_than_the_curvature_is_named() {
     // Kugel außerhalb des Zylinders (konkave Kante an einem Zapfen): keine Grenze.
     assert!(check_curvature(side(&cyl), DVec3::new(1.0, 0.0, 0.0), false, 5.0, "Wand 1").is_ok());
     // Bohrung (Mantel nach innen, same_sense falsch) und konkave Kante: Kugel liegt in der Bohrung.
-    let hole = Side {
-        surface: &cyl,
-        same_sense: false,
-    };
+    let hole = Side::new(&cyl, false);
     assert!(check_curvature(hole, DVec3::new(1.0, 0.0, 0.0), false, 1.5, "Loch").is_err());
 }

@@ -252,6 +252,8 @@ mod step_bodies;
 mod surface_project;
 #[path = "taper.rs"]
 mod taper;
+#[path = "taper_chamfer.rs"]
+mod taper_chamfer;
 #[path = "text_refs.rs"]
 mod text_refs;
 #[path = "thread_feature.rs"]

@@ -295,14 +295,8 @@ pub(super) fn analytic_rail(
     else {
         return Ok(None);
     };
-    let a = Side {
-        surface: &fa.surface,
-        same_sense: fa.same_sense,
-    };
-    let b = Side {
-        surface: &fb.surface,
-        same_sense: fb.same_sense,
-    };
+    let a = Side::new(&fa.surface, fa.same_sense);
+    let b = Side::new(&fb.surface, fb.same_sense);
     let o = e.curve.point(e.t0);
     let tangent = e.curve.tangent(e.t0) * (e.t1 - e.t0).signum();
     let sec = match kind {

@@ -7,7 +7,7 @@
 //! ([`march_rail`](super::march::march_rail)) an einem Knick oder einem schrägen Ende scheitert.
 
 use super::analytic::{EdgeGeom, SectionKind, VolumeModel};
-use super::build::three_faces;
+use super::build::{Join, three_faces};
 use super::chain::{Rail, leaving_direction};
 use super::error::BlendError;
 use super::march::{
@@ -15,7 +15,9 @@ use super::march::{
     check_budget, check_foot, check_section, finish, folded, march_adaptive, oblique_end,
     swept_volume, to_skin,
 };
-use super::section::{FREEFORM_CURVATURE_MARGIN, Section, Side, chamfer_section, oval_curvature};
+use super::section::{
+    Beyond, FREEFORM_CURVATURE_MARGIN, Section, Side, chamfer_section, oval_curvature,
+};
 use super::topo::{EdgeSides, face_name};
 use crate::geometry::Surface;
 use crate::ids::Id;
@@ -288,15 +290,15 @@ fn walk(
 }
 
 /// Rundung bzw. Fase längs des offenen Zugs `rail` auf der Bahn der Kugelmitte; sie reicht über
-/// beide Kantenenden hinaus (`free_ends`). `cuts`: Flächen, an denen sie statt an der dritten
-/// Fläche der Ecke endet (glatter Übergang in eine andere Rundung).
+/// beide Kantenenden hinaus (`free_ends`). `joins`: an jedem Ende der glatte Übergang in eine
+/// andere Rundung; ohne ihn endet sie an der dritten Fläche der Ecke.
 pub(super) fn spine_geom(
     solid: &Solid,
     rail: Rail,
     sides: &EdgeSides,
     convex: bool,
     kind: SectionKind,
-    cuts: [Option<&Surface>; 2],
+    joins: [Option<&Join>; 2],
     tol: &Tolerance,
 ) -> Result<EdgeGeom, BlendError> {
     let oblique = || BlendError::Unsupported(oblique_end());
@@ -304,19 +306,28 @@ pub(super) fn spine_geom(
         solid
             .faces
             .get(f)
-            .map(|f| Side {
-                surface: &f.surface,
-                same_sense: f.same_sense,
-            })
+            .map(|f| Side::new(&f.surface, f.same_sense))
             .ok_or(BlendError::EdgeNotFound)
     };
     let (offset, size) = match kind {
         SectionKind::Fillet { radius } => (if convex { -radius } else { radius }, radius),
         SectionKind::Chamfer(spec) => (0.0, spec.size()),
     };
+    let (mut a, mut b) = (side(sides.a.face)?, side(sides.b.face)?);
+    if matches!(kind, SectionKind::Chamfer(_)) {
+        for (k, join) in joins.iter().enumerate() {
+            let Some(j) = join else { continue };
+            let own = if j.on_a { &mut a } else { &mut b };
+            own.beyond[k] = Some(Beyond {
+                at: j.at,
+                toward: j.toward,
+                ..Beyond::of(&solid.faces[j.next])
+            });
+        }
+    }
     let pair = Pair {
-        a: side(sides.a.face)?,
-        b: side(sides.b.face)?,
+        a,
+        b,
         names: [
             face_name(solid, sides.a.face),
             face_name(solid, sides.b.face),
@@ -327,8 +338,8 @@ pub(super) fn spine_geom(
         size,
     };
     let ends = [
-        End::new(solid, &rail, sides, false, cuts[0]).ok_or_else(oblique)?,
-        End::new(solid, &rail, sides, true, cuts[1]).ok_or_else(oblique)?,
+        End::new(solid, &rail, sides, false, joins[0].map(|j| &j.plane)).ok_or_else(oblique)?,
+        End::new(solid, &rail, sides, true, joins[1].map(|j| &j.plane)).ok_or_else(oblique)?,
     ];
     let lengths: Vec<f64> = rail
         .parts

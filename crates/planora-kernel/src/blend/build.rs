@@ -455,25 +455,47 @@ pub(crate) fn same_cut(x: &Seg, y: &Seg, weld: f64) -> bool {
         && x.at(0.5).distance(y.at(0.5)) <= weld
 }
 
-/// Die Querschnittsebene, in der die analytische Rundung `g` glatt in die nächste übergeht: Dort
-/// trifft ihre Berührkurve die Grenze ihrer Fläche zur Nachbarfläche. Steht diese Grenze schräg
-/// zur Kante (gekippte Eckrundung einer Verjüngung), liegt die Ebene neben der Ecke `v`.
-pub(super) fn smooth_plane(
+/// Glatter Übergang einer analytischen Rundung oder Fase in die nächste an einer geraden Grenze,
+/// die schräg zur Kante steht (gekippte Eckrundung einer Verjüngung).
+pub(super) struct Join {
+    /// Querschnittsebene, in der beide enden.
+    pub plane: Surface,
+    /// Nachbarfläche der analytischen Rundung hinter der Grenze.
+    pub next: Id<Face>,
+    /// Punkt auf der Grenze und die Richtung quer zu ihr, zu `next` hin.
+    pub at: DVec3,
+    pub toward: DVec3,
+    /// Hat die nächste Rundung dort ihre Seite A?
+    pub on_a: bool,
+    /// Die Grenze.
+    third: Id<Edge>,
+    /// Liegt der Berührpunkt in `plane` noch auf `next`, noch vor der Grenze? Dann läuft die
+    /// nächste Fase dort noch ein Stück auf dieser Fläche.
+    early: bool,
+}
+
+/// Der Übergang der Rundung `g` in `next` an der Ecke `v`.
+///
+/// Eine Rundung geht dort über, wo ihre Berührkurve die Grenze trifft: Die Kugel liegt dann an
+/// beiden Flächen zugleich. Eine Fase misst von der Kante aus. Sie ist nur so lange eben, wie auch
+/// die Kante gerade ist, und endet darum spätestens an der Ecke.
+pub(super) fn smooth_join(
     solid: &Solid,
     (g, at_end): (&EdgeGeom, bool),
     next: &EdgeGeom,
     v: Id<Vertex>,
     tol: &Tolerance,
-) -> Option<Surface> {
+) -> Option<Join> {
     let beside = [next.sides.a.face, next.sides.b.face];
-    let contact = match (
+    let (face, common, contact) = match (
         beside.contains(&g.sides.a.face),
         beside.contains(&g.sides.b.face),
     ) {
-        (true, false) => &g.contact_b,
-        (false, true) => &g.contact_a,
+        (true, false) => (g.sides.b.face, g.sides.a.face, &g.contact_b),
+        (false, true) => (g.sides.a.face, g.sides.b.face, &g.contact_a),
         _ => return None,
     };
+    let on_a = next.sides.b.face == common;
     let edges: Vec<Id<Edge>> = vertex_edges(solid, v)
         .into_iter()
         .filter(|&e| {
@@ -485,19 +507,46 @@ pub(super) fn smooth_plane(
     let &[third] = edges.as_slice() else {
         return None;
     };
-    let third = &solid.edges[third];
-    let at = if third.start == v { third.t0 } else { third.t1 };
+    let border = &solid.edges[third];
+    let t = if border.start == v {
+        border.t0
+    } else {
+        border.t1
+    };
     let s_ref = if at_end { g.range.1 } else { g.range.0 };
     let weld = ON_CURVE_FACTOR * tol.linear;
-    let (s, _) = super::corner::meet(contact, s_ref, &third.curve, at, weld)?;
+    let (s, _) = super::corner::meet(contact, s_ref, &border.curve, t, weld)?;
     let normal = contact.tangent(s).try_normalize()?;
-    Some(Surface::Plane {
-        frame: Frame::from_origin_normal(contact.point(s), normal),
+    let vp = solid.vertices[v].point;
+    let inward = leaving_direction(solid, g.rail.tip_edge(at_end), v);
+    let chamfer = matches!(g.surface, Surface::Plane { .. } | Surface::Cone { .. });
+    let early = chamfer && (contact.point(s) - vp).dot(inward) < 0.0;
+    let origin = if early { vp } else { contact.point(s) };
+    let (u, w) = solid.faces[face].surface.project(vp);
+    let across = solid.faces[face]
+        .surface
+        .normal(u, w)
+        .cross(border.curve.tangent(t));
+    let across = across.try_normalize()?;
+    Some(Join {
+        plane: Surface::Plane {
+            frame: Frame::from_origin_normal(origin, normal),
+        },
+        next: face,
+        at: vp,
+        toward: if across.dot(inward) < 0.0 {
+            -across
+        } else {
+            across
+        },
+        on_a,
+        third,
+        early,
     })
 }
 
-/// Glatter Übergang an einer schrägen Grenze: Beide Rundungen enden an der [`smooth_plane`].
-/// `None`, wenn keine der beiden dafür über das Kantenende hinausreicht ([`EdgeGeom::free_ends`]).
+/// Beide Rundungen enden an der Ebene ihres [`Join`]. `None`, wenn keine der beiden dafür über das
+/// Kantenende hinausreicht ([`EdgeGeom::free_ends`]).
 fn leaning_pair(
     solid: &Solid,
     x: (&EdgeGeom, bool),
@@ -511,15 +560,49 @@ fn leaning_pair(
     if !(exact.0.analytic && skin.0.free_ends) {
         return None;
     }
-    let plane = smooth_plane(solid, exact, skin.0, v, tol)?;
+    let join = smooth_join(solid, exact, skin.0, v, tol)?;
     let vp = solid.vertices[v].point;
-    let (ea, eb, c) = cut_with(exact.0, exact.1, &plane, vp, tol)?;
-    let (sa, sb, d) = super::cap::cut_skin(skin.0, skin.1, &plane, tol)?;
+    let (ea, eb, c) = cut_with(exact.0, exact.1, &join.plane, vp, tol)?;
+    let (sa, sb, d) = super::cap::cut_skin(skin.0, skin.1, &join.plane, tol)?;
     if !same_cut(&c, &d, weld) {
         return None;
     }
-    let first = EndCut::single(ea, eb, CapOn::Own, c, None);
-    let second = EndCut::single(sa, sb, CapOn::Own, d, None);
+    let mut first = EndCut::single(ea, eb, CapOn::Own, c, None);
+    let mut second = EndCut::single(sa, sb, CapOn::Own, d, None);
+    if join.early {
+        // Die Fase läuft noch ein Stück auf der Nachbarfläche der ersten bis zur Grenze. Wie bei
+        // einer Gehrung ist es dort eine neue Kante, und die Grenze wird bis zu ihr gekürzt.
+        let (contact, s) = if join.on_a {
+            (&skin.0.contact_a, sa)
+        } else {
+            (&skin.0.contact_b, sb)
+        };
+        let border = &solid.edges[join.third];
+        let t = if border.start == v {
+            border.t0
+        } else {
+            border.t1
+        };
+        let (stop, _) = super::corner::meet(contact, s, &border.curve, t, weld)?;
+        let rest = Seg::new(contact.clone(), stop, s);
+        if rest.length() <= weld {
+            return None;
+        }
+        let link = Some(CapLink {
+            seg: rest.clone(),
+            on_side: true,
+        });
+        first.links[usize::from(exact.0.sides.b.face == join.next)] = link;
+        let on = CapOn::Face(join.next);
+        if join.on_a {
+            second.sa = stop;
+            second.pieces.insert(0, CapPiece { on, curve: rest });
+        } else {
+            second.sb = stop;
+            let curve = rest.reversed();
+            second.pieces.push(CapPiece { on, curve });
+        }
+    }
     Some(if swapped {
         (second, first)
     } else {
