@@ -2074,7 +2074,8 @@ fn body_row(
     let tip = r.tip;
     let copy = r.copy;
     resp.context_menu(|ui| {
-        feature_menu(ui, action, target, suppressed, None);
+        let no_edit = step_body_edit_block(state, target);
+        feature_menu(ui, action, target, suppressed, None, no_edit);
         if let (Some(Action::Rename(_)), Some(copy)) = (&*action, copy) {
             *action = Some(Action::RenameCopy(copy));
         }
@@ -2613,6 +2614,7 @@ fn sketch_row(
             id,
             r.suppressed,
             Some((lost, state.sketch_dimension_menu(id))),
+            None,
         );
         selectable_entry(ui, state, action, Vec::new(), vec![id]);
         // TP 8 E3 (Spec §5.5): In Fenster suchen, In Zeitachse suchen.
@@ -2790,6 +2792,16 @@ fn group_menu(ui: &mut egui::Ui, action: &mut Option<Action>, g: SketchGroupId) 
     }
 }
 
+/// Warum „Bearbeiten“ am Körper des Schritts `id` nichts öffnen würde: Ein eingelesener STEP-Körper
+/// hat kein Fenster zum Bearbeiten (nur Verschieben, Maßstab usw. als eigene Schritte).
+pub fn step_body_edit_block(state: &AppState, id: FeatureId) -> Option<String> {
+    matches!(
+        state.document.feature(id).map(|f| &f.kind),
+        Some(FeatureKind::StepBody { .. })
+    )
+    .then(|| tr!("tree-edit-step-body"))
+}
+
 /// Kontextmenü einer Körper- oder Skizzenzeile für das Feature `id`. `sketch` (nur bei
 /// Skizzen): ob sie verlorene Projektionen hat.
 fn feature_menu(
@@ -2798,6 +2810,7 @@ fn feature_menu(
     id: FeatureId,
     suppressed: bool,
     sketch: Option<(bool, Option<bool>)>,
+    edit_block: Option<String>,
 ) {
     let pick = |action: &mut Option<Action>, a: Action, ui: &mut egui::Ui| {
         *action = Some(a);
@@ -2814,7 +2827,12 @@ fn feature_menu(
             b.shortcut_text(egui::RichText::new(keys).font(theme::kbd_font()))
         }
     };
-    if ui.button(tr!("tree-edit")).clicked() {
+    let edit = ui.add_enabled(edit_block.is_none(), egui::Button::new(tr!("tree-edit")));
+    let edit = match edit_block {
+        Some(why) => edit.on_disabled_hover_text(why),
+        None => edit,
+    };
+    if edit.clicked() {
         pick(action, Action::Edit(id), ui);
     }
     rename_and_suppress(ui, action, id, suppressed);

@@ -839,3 +839,31 @@ fn a_cut_without_a_target_has_no_row_when_the_base_body_is_suppressed() {
         "keine eigene Zeile für die Tasche:\n{text2}"
     );
 }
+
+/// 1595: „Bearbeiten …“ am Körper aus einer STEP-Datei hat keine Wirkung; der Eintrag ist grau und
+/// ein Klick darauf öffnet nichts.
+#[test]
+fn edit_entry_of_a_step_body_is_disabled() {
+    use planora_kernel::{AnalyticKernel, Kernel};
+    use std::sync::Arc;
+    let mut s = AppState::new();
+    let solid = AnalyticKernel::default()
+        .make_box(DVec3::new(10.0, 20.0, 30.0))
+        .unwrap();
+    let n = planora_step::normalize(&solid, "Teil").unwrap();
+    let shape = Arc::new(planora_feature::StepShape::with_solid(
+        n.text, 1e-6, n.solid,
+    ));
+    s.import_step(vec![("Teil".into(), shape)]).unwrap();
+    s.refresh();
+    let id = s.document.features().last().unwrap().id;
+    assert!(browser::step_body_edit_block(&s, id).is_some());
+    let c = ctx();
+    let (text, pos) = frame(&c, &mut s, vec![], "Teil");
+    let pos = pos.unwrap_or_else(|| panic!("Zeile Teil:\n{text}"));
+    frame(&c, &mut s, click(pos, egui::PointerButton::Secondary), "");
+    let (text, item) = frame(&c, &mut s, vec![], "Bearbeiten");
+    let item = item.unwrap_or_else(|| panic!("Menüeintrag Bearbeiten:\n{text}"));
+    frame(&c, &mut s, click(item, egui::PointerButton::Primary), "");
+    assert_eq!(s.edit_request, None, "grau: kein Bearbeiten");
+}
