@@ -11,10 +11,11 @@ use crate::compute::{BaseRef, resolve_base_frame};
 use crate::error::FeatureError;
 use crate::extrude_options::{Extent, ExtentTarget};
 use crate::model::{BodyRef, Document};
+use crate::pattern::home::Home;
 use crate::planes::PlaneBase;
 use planora_i18n::tr;
 use planora_kernel::{Profile, ProfileLoop, Segment, Solid, segment_end};
-use planora_math::{DMat4, DVec2, DVec3, Frame};
+use planora_math::{DVec2, DVec3, Frame};
 
 /// Zuschlag in mm über das Ziel hinaus (schräge Ebene, „Alle“).
 const MARGIN: f64 = 1.0;
@@ -57,9 +58,8 @@ pub(crate) fn side_length(
     visible: &[BodyRef],
     profiles: &[Profile],
     taper: f64,
-    home: Option<&DMat4>,
+    home: &Home,
 ) -> Result<(f64, SideLength), FeatureError> {
-    let back = |p: DVec3| home.map_or(p, |m| m.transform_point3(p));
     let u = frame.z * travel_sign(extent, distance);
     let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
     let tol = doc.kernel.tolerance;
@@ -73,17 +73,21 @@ pub(crate) fn side_length(
             // Genaue Hülle wie beim Kombinieren; ein Netz nur bei Freiformflächen.
             let far = solids
                 .iter()
-                .filter_map(|s| crate::combine::body_bounds(doc, s))
-                .flat_map(|(lo, hi)| {
-                    (0..8).map(move |i| {
+                .filter_map(|s| Some((home.body(s), crate::combine::body_bounds(doc, s)?)))
+                .flat_map(|(at, (lo, hi))| {
+                    let corner = move |i: usize| {
                         DVec3::new(
                             if i & 1 == 0 { lo.x } else { hi.x },
                             if i & 2 == 0 { lo.y } else { hi.y },
                             if i & 4 == 0 { lo.z } else { hi.z },
                         )
-                    })
+                    };
+                    let put = move |m: planora_math::DMat4| {
+                        (0..8).map(move |i| m.transform_point3(corner(i)))
+                    };
+                    at.into_iter().flat_map(put)
                 })
-                .map(|c| (back(c) - frame.origin).dot(u))
+                .map(|c| (c - frame.origin).dot(u))
                 .fold(f64::NEG_INFINITY, f64::max);
             if far <= tol.linear {
                 return Err(FeatureError::InvalidInput(tr!("extrude-all-no-bodies")));
@@ -91,6 +95,7 @@ pub(crate) fn side_length(
             Ok((1.0, SideLength::Exact(far + MARGIN)))
         }
         Extent::ToObject { target, offset, .. } => {
+            let back = home.target(target);
             let (origin, normal) = match target {
                 ExtentTarget::Base(b) => {
                     let base = match b {
@@ -102,15 +107,17 @@ pub(crate) fn side_length(
                     let (pf, _) = resolve_base_frame(doc, base, &solids, || {
                         tr!("extrude-target-unsupported")
                     })?;
-                    let z = home.map_or(pf.z, |m| m.transform_vector3(pf.z));
-                    (back(pf.origin), z)
+                    (
+                        back.transform_point3(pf.origin),
+                        back.transform_vector3(pf.z),
+                    )
                 }
                 ExtentTarget::Vertex(v) => {
                     let found = crate::refs::resolve_edge(&solids, &v.edge, &tol)?;
                     let s = solids[found.body];
                     let e = &s.edges[found.edge];
                     let p = s.vertices[if v.end { e.end } else { e.start }].point;
-                    (back(p), frame.z)
+                    (back.transform_point3(p), frame.z)
                 }
             };
             let reach = |u| {

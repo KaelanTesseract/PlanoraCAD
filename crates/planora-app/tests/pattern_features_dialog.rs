@@ -229,6 +229,27 @@ fn editing_keeps_the_choice_and_refuses_the_step_itself() {
 }
 
 #[test]
+fn changing_the_type_while_editing_ignores_the_edited_step() {
+    let (mut rig, _) = box_rig();
+    rig.st().selection.add(Pick::Body(0));
+    run_action(&mut rig, Action::PatternRect);
+    pattern(&mut rig).activate(PatternSlot::Axes);
+    take_x_edge(&mut rig);
+    pattern(&mut rig).set_text(FieldKey::Abstand1, "60");
+    wait_ready(&mut rig);
+    rig.press(Key::Enter);
+    let id = rig.st().document.features().last().unwrap().id;
+    choose(&mut rig, id);
+    planora_app::browser::edit(rig.st(), id);
+    rig.settle();
+    let title = "„Rechteckige Anordnung 1“ bearbeiten";
+    rig.choose(title, "Körper", "Arbeitsschritte");
+    rig.settle();
+    let f = pattern(&mut rig);
+    assert_eq!((f.steps(), f.error()), (&[][..], None));
+}
+
+#[test]
 fn cancel_leaves_nothing() {
     let (mut rig, _, hole) = hole_rig();
     let before = rig.st().document.snapshot();

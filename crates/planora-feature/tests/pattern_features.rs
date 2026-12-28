@@ -438,6 +438,40 @@ fn fillets_follow_their_boss() {
     }
 }
 
+/// Die Rundung erfasst neben der eigenen eine fremde Kante: Kopien runden nur die eigene.
+#[test]
+fn foreign_edges_of_a_fillet_are_left_out() {
+    for mode in MODES {
+        let build = |both: bool| {
+            let mut d = Document::new();
+            plate(&mut d);
+            let far = pin(&mut d, (90.0, 35.0), 3.0, 10.0, 5.0, BodyOp::Join);
+            let b = boss(&mut d);
+            let (body, own) = rim(&d, b, 15.0);
+            let mut edges = vec![own];
+            if both {
+                edges.push(rim(&d, far, 15.0).1);
+            }
+            let kind = FeatureKind::Verrunden {
+                body,
+                edges,
+                art: round(1.0),
+                tangentenkette: false,
+            };
+            let f = d.add_feature("Rundung", kind).unwrap();
+            ok(&d, f);
+            let before = bodies(&d)[0];
+            let p = add(&mut d, pattern(&[b, f], 2.0, 40.0, mode));
+            ok(&d, p);
+            let after = bodies(&d);
+            assert_eq!(after.len(), 1);
+            (after[0].0 - before.0, after[0].1 - before.1)
+        };
+        let (alone, both) = (build(false), build(true));
+        assert!((alone.0 - both.0).abs() < 1e-6 && alone.1 == both.1);
+    }
+}
+
 /// Q3 und Q4: An der freien Kopie rundet nur „Angepasst“, auch wo die Platte fehlt.
 #[test]
 fn a_loose_copy_is_rounded_only_when_adjusted() {
@@ -530,6 +564,140 @@ fn a_pattern_of_a_pattern_repeats_everything() {
     }
 }
 
+fn block(d: &mut Document, x: f64, size: DVec3) -> FeatureId {
+    let origin = DVec3::new(x, 0.0, 0.0);
+    d.add_feature("Block", FeatureKind::Box { size, origin })
+        .unwrap()
+}
+
+/// Ein Steg nimmt beim Verbinden zwei Körper auf; seine Kopie muss beide Kopien verbinden.
+#[test]
+fn a_bridge_joins_the_copies_of_both_bodies() {
+    for mode in MODES {
+        let mut d = Document::new();
+        let cube = DVec3::splat(10.0);
+        let (a, b) = (block(&mut d, 0.0, cube), block(&mut d, 20.0, cube));
+        let bridge = pin(&mut d, (15.0, 5.0), 6.0, 0.0, 5.0, BodyOp::Join);
+        let one = bodies(&d);
+        assert_eq!(one.len(), 1);
+        let p = add(&mut d, pattern(&[a, b, bridge], 2.0, 50.0, mode));
+        ok(&d, p);
+        // Am Original bleiben am Boden zwei Nähte, die Kopie hat keine.
+        expect(&d, &[one[0], (one[0].0, one[0].1 - 2)]);
+    }
+}
+
+/// Der gebohrte Körper geht danach in einem anderen auf und trägt dessen Kennung.
+#[test]
+fn a_hole_follows_its_body_into_a_union() {
+    for mode in MODES {
+        let mut d = Document::new();
+        block(&mut d, 0.0, DVec3::new(40.0, 40.0, 10.0));
+        block(&mut d, 60.0, DVec3::new(100.0, 40.0, 10.0));
+        let h = hole(&mut d, 80.0);
+        pin(&mut d, (50.0, 20.0), 15.0, 0.0, 10.0, BodyOp::Join);
+        let before = bodies(&d);
+        assert_eq!(before.len(), 1);
+        let p = add(&mut d, pattern(&[h], 2.0, 20.0, mode));
+        ok(&d, p);
+        expect(&d, &[(before[0].0 - 125.66, before[0].1 + 1)]);
+    }
+}
+
+/// Ein Schnitt teilt die Platte; die Kopie trifft nur das kleinere Stück.
+#[test]
+fn copies_reach_pieces_cut_off_by_the_source_or_later() {
+    for mode in MODES {
+        let mut d = Document::new();
+        plate(&mut d);
+        let h = hole(&mut d, 10.0);
+        let slit = pin(&mut d, (60.0, 20.0), 21.0, 0.0, 15.0, BodyOp::Cut);
+        let before = bodies(&d);
+        assert_eq!(before.len(), 2);
+        let p = add(&mut d, pattern(&[h], 2.0, 80.0, mode));
+        ok(&d, p);
+        let (big, small) = (before[0], before[1]);
+        expect(&d, &[big, (small.0 - 125.66, small.1 + 1)]);
+        d.delete(p).unwrap();
+        let p = add(&mut d, pattern(&[slit], 2.0, 35.0, mode));
+        ok(&d, p);
+        let after = bodies(&d);
+        assert_eq!((after.len(), after[0]), (3, big), "{after:?}");
+        assert!(after[1].0 + after[2].0 < small.0 / 2.0, "{after:?}");
+    }
+}
+
+/// Loch in der Kopie einer Anordnung: Beide zusammen noch einmal anordnen.
+#[test]
+fn a_hole_in_a_copy_is_repeated_with_the_pattern_of_its_body() {
+    for mode in MODES {
+        let mut d = Document::new();
+        let q = block(&mut d, 0.0, DVec3::splat(10.0));
+        let first = add(&mut d, pattern(&[q], 2.0, 20.0, mode));
+        let h = pin(&mut d, (25.0, 5.0), 2.0, 0.0, 15.0, BodyOp::Cut);
+        let p = add(&mut d, pattern(&[first, h], 2.0, 50.0, mode));
+        ok(&d, p);
+        let mut got = bodies(&d);
+        got.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let near = |g: (f64, usize), v: f64, n| (g.0 - v).abs() < 1.0 && g.1 == n;
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert!(near(got[0], 1000.0, 6), "{got:?}");
+        assert!(
+            near(got[1], 874.34, 7) && near(got[2], 874.34, 7),
+            "{got:?}"
+        );
+    }
+}
+
+/// Die Fläche von `body`, deren Prüfpunkt passt.
+fn face_at(d: &Document, body: BodyRef, fits: impl Fn(DVec3) -> bool) -> FaceRef {
+    let s = d.body(body).unwrap();
+    let tol = Tolerance::default();
+    s.faces
+        .iter()
+        .map(|(f, _)| FaceRef::from_face(s, f, &tol).unwrap())
+        .find(|r| fits(r.hint))
+        .unwrap()
+}
+
+/// Schale mit offener Oberseite an `body`.
+fn open_shell(d: &mut Document, body: BodyRef) -> FeatureId {
+    let top = face_at(d, body, |hint| hint.z > 9.99);
+    let spec = ShellSpec {
+        targets: vec![ShellTarget {
+            body,
+            faces: vec![top],
+        }],
+        tangent_chain: false,
+        kind: ShellKind::Sharp,
+        direction: ShellDirection::Inside,
+        inside: 1.0,
+        outside: 1.0,
+    };
+    let s = d.add_feature("Schale", FeatureKind::Shell(spec)).unwrap();
+    ok(d, s);
+    s
+}
+
+#[test]
+fn a_shell_on_a_copy_is_repeated_with_the_pattern_of_its_body() {
+    for mode in MODES {
+        let mut d = Document::new();
+        let q = block(&mut d, 0.0, DVec3::splat(10.0));
+        let first = add(&mut d, pattern(&[q], 2.0, 20.0, mode));
+        let body = BodyRef {
+            feature: first,
+            index: 0,
+        };
+        let s = open_shell(&mut d, body);
+        let p = add(&mut d, pattern(&[first, s], 2.0, 50.0, mode));
+        ok(&d, p);
+        let volumes: Vec<f64> = bodies(&d).iter().map(|b| b.0.round()).collect();
+        let hollow = 1000.0 - 8.0 * 8.0 * 9.0;
+        assert_eq!(volumes, [1000.0, hollow, hollow]);
+    }
+}
+
 #[test]
 fn a_shell_needs_the_step_that_makes_its_body() {
     for mode in MODES {
@@ -543,28 +711,7 @@ fn a_shell_needs_the_step_that_makes_its_body() {
             feature: b,
             index: 0,
         };
-        let top = {
-            let s = d.body(body).unwrap();
-            let tol = Tolerance::default();
-            let refs = s
-                .faces
-                .iter()
-                .map(|(f, _)| FaceRef::from_face(s, f, &tol).unwrap());
-            refs.into_iter().find(|r| r.hint.z > 9.99).unwrap()
-        };
-        let spec = ShellSpec {
-            targets: vec![ShellTarget {
-                body,
-                faces: vec![top],
-            }],
-            tangent_chain: false,
-            kind: ShellKind::Sharp,
-            direction: ShellDirection::Inside,
-            inside: 1.0,
-            outside: 1.0,
-        };
-        let s = d.add_feature("Schale", FeatureKind::Shell(spec)).unwrap();
-        ok(&d, s);
+        let s = open_shell(&mut d, body);
         let one = bodies(&d)[0];
         let p = add(&mut d, pattern(&[s], 2.0, 50.0, mode));
         let FeatureStatus::Error(e) = &d.feature(p).unwrap().status else {
@@ -666,6 +813,144 @@ fn adjusted_new_bodies_and_mirrors_reach_the_slope_too() {
     ok(&d, m);
     // Gespiegelt bei x = −10: bis z = 15, also 5 hoch.
     expect(&d, &[(CIRCLE * 15.0, 3), (CIRCLE * 5.0, 3)]);
+}
+
+/// Start „Objekt“: Angepasste Kopien beginnen auf der Schräge an ihrem Ort.
+#[test]
+fn adjusted_copies_start_at_the_object_again() {
+    for (mode, tops) in [
+        (Compute::Identical, [31.0, 31.0, 31.0]),
+        (Compute::Adjusted, [31.0, 41.0, 51.0]),
+    ] {
+        let mut d = Document::new();
+        let s = slope(&mut d);
+        let b = pin(&mut d, (10.0, 20.0), 2.0, 0.0, 5.0, BodyOp::NewBody);
+        let mut kind = d.feature(b).unwrap().kind.clone();
+        let FeatureKind::Extrude {
+            options: Some(o), ..
+        } = &mut kind
+        else {
+            unreachable!()
+        };
+        o.start = ExtrudeStart::Object(PlaneBase::Plane(s));
+        d.update(b, |k| *k = kind).unwrap();
+        ok(&d, b);
+        let p = add(&mut d, pattern(&[b], 3.0, 20.0, mode));
+        ok(&d, p);
+        let got = ends(&d, DVec3::Z);
+        // Höchster Punkt: 20 + (x + 2) / 2 + 5.
+        for (g, w) in got.iter().zip(tops) {
+            assert!((g - w).abs() < 0.05, "{mode:?}: {got:?}");
+        }
+        expect(&d, &[(CIRCLE * 5.0, 3); 3]);
+    }
+}
+
+/// Wie weit jeder Körper in Richtung `way` reicht, aufsteigend.
+fn ends(d: &Document, way: DVec3) -> Vec<f64> {
+    let far = |s: &Solid| {
+        let options = TessellationOptions {
+            chord_tolerance: 1e-3,
+        };
+        let mesh = tessellate(s, &options).unwrap();
+        let at = mesh.positions.iter().map(|p| p.dot(way));
+        at.fold(f64::NEG_INFINITY, f64::max)
+    };
+    let mut out: Vec<f64> = d.visible_bodies().iter().map(|b| far(b.solid)).collect();
+    out.sort_by(f64::total_cmp);
+    out
+}
+
+/// Ein Steg reicht bis an einen Pfosten, beide werden angeordnet: Das Ziel wandert mit.
+#[test]
+fn a_target_that_is_repeated_too_moves_along() {
+    for mode in MODES {
+        for start in [false, true] {
+            let mut d = Document::new();
+            let post = block(&mut d, 40.0, DVec3::new(10.0, 40.0, 30.0));
+            let body = BodyRef {
+                feature: post,
+                index: 0,
+            };
+            let near = face_at(&d, body, |hint| (hint.x - 40.0).abs() < 1e-6);
+            let bar = side_pin(&mut d, |o| {
+                let base = PlaneBase::Face(near.clone());
+                if start {
+                    o.start = ExtrudeStart::Object(base);
+                } else {
+                    o.extent = Extent::ToObject {
+                        target: ExtentTarget::Base(base),
+                        extend: ExtendMode::default(),
+                        offset: 0.0,
+                    };
+                }
+            });
+            let long = if start { 5.0 } else { 40.0 };
+            for (objects, step) in [([post, bar], 60.0), ([bar, post], 200.0)] {
+                let p = add(&mut d, pattern(&objects, 2.0, step, mode));
+                ok(&d, p);
+                let mut got = bodies(&d);
+                got.sort_by_key(|b| b.1);
+                assert!((got[0].0 + got[1].0 - 2.0 * CIRCLE * long).abs() < 1.0);
+                assert!(got.len() == 4 && got[2].1 == 6, "{got:?}");
+                let end = if start { 45.0 } else { 40.0 };
+                let want = [end, 50.0, end + step, 50.0 + step];
+                let got = ends(&d, DVec3::X);
+                let near = got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-6);
+                assert!(near, "{mode:?}: {got:?} statt {want:?}");
+                d.delete(p).unwrap();
+            }
+        }
+    }
+}
+
+/// „Alle“ durch einen Körper, der mit angeordnet wird: Der Schnitt geht auch durch die Kopie.
+#[test]
+fn a_cut_through_all_goes_through_a_repeated_body() {
+    for mode in MODES {
+        let mut d = Document::new();
+        let post = block(&mut d, 40.0, DVec3::new(10.0, 40.0, 30.0));
+        let cut = side_pin(&mut d, |o| {
+            o.op = BodyOp::Cut;
+            o.extent = Extent::All { flip: false };
+        });
+        let p = add(&mut d, pattern(&[post, cut], 2.0, 60.0, mode));
+        ok(&d, p);
+        let want = (12000.0 - CIRCLE * 10.0, 7);
+        expect(&d, &[want, want]);
+    }
+}
+
+/// Neuer Körper r = 2 längs x, ab x = 0 bei (y 20 | z 10), 5 lang; `change` ändert die Optionen.
+fn side_pin(d: &mut Document, change: impl FnOnce(&mut ExtrudeOptions)) -> FeatureId {
+    let mut sk = Sketch::new(StandardPlane::YZ.frame(), "Skizze", Tolerance::default());
+    let c = sk.add_point(20.0, 10.0).unwrap();
+    sk.add_circle(c, 2.0).unwrap();
+    let refs = sk.profiles().refs;
+    let kind = FeatureKind::Sketch(SketchFeature {
+        plane: SketchPlane::Standard(StandardPlane::YZ),
+        sketch: sk,
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    });
+    let sketch = d.add_feature("Skizze", kind).unwrap();
+    let mut options = ExtrudeOptions {
+        op: BodyOp::NewBody,
+        participants: Participants::Auto,
+        ..Default::default()
+    };
+    change(&mut options);
+    let kind = FeatureKind::Extrude {
+        sketch,
+        profiles: ProfileSel::Refs(refs),
+        height: 5.0,
+        taper: 0.0,
+        options: Some(Box::new(options)),
+    };
+    let id = d.add_feature("Steg", kind).unwrap();
+    ok(d, id);
+    id
 }
 
 /// „Alle“ reicht gedreht bis ans Ende der Körper in der neuen Richtung.

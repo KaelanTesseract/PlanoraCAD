@@ -15,6 +15,8 @@ use planora_kernel::{
 use planora_math::{DMat4, DVec3};
 
 use super::bodies::place_number;
+use super::home::{Home, Level};
+use super::kin::heirs;
 use super::mirror::{mirror_matrix, upright};
 use super::step::{PatternStep, PlacedObjects};
 use crate::combine::{
@@ -22,7 +24,7 @@ use crate::combine::{
 };
 use crate::compute::Computed;
 use crate::error::FeatureError;
-use crate::extrude_options::{BodyOp, Extent, ExtrudeDirection2};
+use crate::extrude_options::{BodyOp, Extent, ExtrudeDirection2, ExtrudeStart};
 use crate::model::{BlendArt, BodyRef, Document, FeatureId, FeatureKind};
 use crate::plane_rect::exact_box;
 use crate::planes::resolve_plane_base;
@@ -83,7 +85,7 @@ pub fn unsupported_reason(kind: &FeatureKind) -> Option<String> {
 }
 
 /// Hängt die Form von Körpern ab, die an einer anderen Lage anders liegen („Auf Objekt“,
-/// „Alle“)?
+/// „Alle“, Start „Objekt“)?
 fn has_limits(kind: &FeatureKind) -> bool {
     match kind {
         FeatureKind::Extrude {
@@ -93,7 +95,8 @@ fn has_limits(kind: &FeatureKind) -> bool {
                 ExtrudeDirection2::TwoSides(s) => s.extent != Extent::Distance,
                 _ => false,
             };
-            second || o.extent != Extent::Distance
+            let start = matches!(o.start, ExtrudeStart::Object(_));
+            start || second || o.extent != Extent::Distance
         }
         FeatureKind::Revolve {
             options: Some(o), ..
@@ -244,7 +247,7 @@ enum Action {
 #[derive(Clone)]
 struct Play {
     step: FeatureId,
-    /// Körper, die das Original verändert hat.
+    /// Körper, die das Original verändert hat, in [`repeat`] auch die, in denen sie weiterleben.
     changed: Vec<BodyKey>,
     action: Action,
 }
@@ -292,7 +295,7 @@ fn plays_of(
     let result = f.result.as_ref();
     let changed: Vec<BodyKey> = result
         .iter()
-        .flat_map(|r| &r.participants)
+        .flat_map(|r| r.participants.iter().chain(&r.absorbed))
         .map(|r| doc.body_key(*r))
         .collect();
     let one = |changed, action| {
@@ -461,6 +464,19 @@ fn plays(
 /// Schritt und Nummer des Exemplars je Ebene der Verschachtelung.
 type CopyPath = Vec<(FeatureId, usize)>;
 
+/// Ist die Kopie von `source` am Ende von `path` eine Kopie des Körpers `key` entlang `rest`? Die
+/// inneren Kopien stehen selbst im Dokument, darum passt auch ein Teil des Wegs.
+fn is_copy_of(source: BodyKey, path: &CopyPath, key: BodyKey, rest: &CopyPath) -> bool {
+    let inner = path.len().checked_sub(rest.len());
+    inner.is_some_and(|n| path[n..] == rest[..] && inner_key(source, &path[..n]) == key)
+}
+
+/// Kennung der Kopie von `source` im Dokument.
+fn inner_key(source: BodyKey, path: &[(FeatureId, usize)]) -> BodyKey {
+    path.iter()
+        .fold(source, |k, (id, place)| piece_key(*id, k, *place, &[]))
+}
+
 /// Woher ein Körper der Werkbank kommt.
 #[derive(Clone, PartialEq)]
 enum Stock {
@@ -530,7 +546,9 @@ impl Bench<'_> {
     fn takes_part(b: &BenchBody, changed: &[BodyKey]) -> bool {
         match &b.stock {
             Stock::Given(_) => changed.contains(&b.key),
-            Stock::Copied(source, _) => changed.contains(source),
+            Stock::Copied(source, path) => {
+                (0..path.len()).any(|n| changed.contains(&inner_key(*source, &path[..n])))
+            }
             Stock::Loose => true,
         }
     }
@@ -542,20 +560,15 @@ impl Bench<'_> {
             .doc
             .index_of(step)
             .ok_or(FeatureError::UnknownFeature)?;
-        let there = t
-            .moves
-            .iter()
-            .fold(DMat4::IDENTITY, |all, m| m.matrix * all);
+        let level = |m: &Move| Level {
+            matrix: m.matrix,
+            id: m.id,
+            steps: m.steps.clone(),
+        };
+        let home = Home::new(t.moves.iter().map(level).collect());
         let kind = &self.doc.features[at].kind;
         let visible = self.doc.visible_at(at);
-        tools_for(
-            self.doc,
-            self.kernel,
-            step,
-            kind,
-            &visible,
-            Some(&there.inverse()),
-        )
+        tools_for(self.doc, self.kernel, step, kind, &visible, &home)
     }
 
     fn combine(
@@ -748,10 +761,10 @@ impl Bench<'_> {
             let f = self.doc.feature(step);
             f.map(|f| f.name.to_string()).unwrap_or_default()
         };
-        if !edges
-            .iter()
-            .any(|e| is_own(moves, &e.a) || is_own(moves, &e.b))
-        {
+        // Kanten anderer Schritte bleiben wie in Fusion an den Kopien weg.
+        let own = |e: &&EdgeRef| is_own(moves, &e.a) || is_own(moves, &e.b);
+        let edges: Vec<&EdgeRef> = edges.iter().filter(own).collect();
+        if edges.is_empty() {
             return Err(invalid(tr!("pattern-error-edge-alone", name = name())));
         }
         let mut by_body: Vec<(usize, Vec<BlendEdge>)> = Vec::new();
@@ -786,8 +799,12 @@ impl Bench<'_> {
         moves: &[Move],
     ) -> Result<(), FeatureError> {
         for target in &spec.targets {
-            let stock = Stock::Copied(self.doc.body_key(target.body), path_of(moves));
-            let Some(n) = self.bodies.iter().position(|b| b.stock == stock) else {
+            let (key, rest) = (self.doc.body_key(target.body), path_of(moves));
+            let own = |b: &BenchBody| match &b.stock {
+                Stock::Copied(source, path) => is_copy_of(*source, path, key, &rest),
+                _ => false,
+            };
+            let Some(n) = self.bodies.iter().position(own) else {
                 let f = self.doc.feature(step);
                 let name = f.map(|f| f.name.to_string()).unwrap_or_default();
                 return Err(invalid(tr!("pattern-error-shell-alone", name = name)));
@@ -885,7 +902,10 @@ pub(super) fn repeat(
     places: &[(usize, DMat4)],
     visible: &[BodyRef],
 ) -> Result<Computed, FeatureError> {
-    let plays = plays(doc, kernel, id, set, places)?;
+    let mut plays = plays(doc, kernel, id, set, places)?;
+    for p in &mut plays {
+        p.changed = heirs(doc, p.step, id, &p.changed);
+    }
     if places.is_empty() {
         return Ok(Computed::default());
     }

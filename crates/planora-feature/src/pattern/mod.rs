@@ -3,6 +3,8 @@
 mod bodies;
 pub mod construct;
 pub mod features;
+pub(crate) mod home;
+mod kin;
 pub mod layout;
 pub mod mirror;
 pub mod step;

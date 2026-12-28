@@ -113,6 +113,17 @@ Platte 100×40×10, Zapfen r=4, h=5 bei (20|20), Loch r=2 durch Zapfen und Platt
 - **Fußrundung ohne Platte (Q3):** Bei „Angepasst“ wird die untere Kante der freien Kopie gerundet, es fehlen 5,09 mm³.
 - Ein interner Fehler von Fusion ist kein gewolltes Verhalten.
 
+### Grenzfälle zu Etappe 3 (2026-12-28, Schnittstelle, Richtung 2 fest auf 1)
+
+| Fall | Identisch | Angepasst |
+|---|---|---|
+| Start „Objekt“ an einer schrägen Fläche (auch mit Versatz) | Kopie nur verschoben | jede Kopie beginnt auf der Ebene der Fläche an ihrem Ort, auch neben dem Körper |
+| Rundung mit einer eigenen und einer fremden Kante | nur die eigene Kante wird wiederholt | gleich |
+| Körper zwischen Loch und Anordnung verschoben (0, 10, 3) | Kopien am alten Ort | gleich |
+| Steg „Auf Objekt“ bis an einen Pfosten, nur der Steg angeordnet | Länge bleibt 20 | Kopie endet am Pfosten (10) |
+| Steg und Pfosten zusammen, linear und rund | Länge bleibt 20, Ziel wandert mit | gleich |
+| Start „Objekt“ an der schrägen Fläche eines mit angeordneten Körpers | nur verschoben | gleich |
+
 ## Flächen
 
 Lochwand: geht, auch halb über die Kante; daneben fällt still weg. Zapfenflächen: ganz auf der Platte gehen sie, halb oder ganz daneben fallen sie still weg. Überlappende Löcher gehen. Deckfläche allein: Fehler wie „kein Exemplar trifft“. Das Verhalten ist genau das von „Optimiert“.

@@ -133,6 +133,8 @@ impl ObjectPicks {
     pub(crate) fn set_kind(&mut self, kind: ObjectType) {
         if self.kind != kind {
             self.kind = kind;
+            // Was schon vorher gewählt war, ist auch jetzt keine Wahl.
+            self.started = false;
             self.clear();
         }
     }

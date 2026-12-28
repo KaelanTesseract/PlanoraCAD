@@ -138,18 +138,18 @@ pub(crate) fn tools_of(
     kind: &FeatureKind,
     visible: &[BodyRef],
 ) -> Result<Vec<Solid>, FeatureError> {
-    tools_for(doc, kernel, id, kind, visible, None)
+    tools_for(doc, kernel, id, kind, visible, &Default::default())
 }
 
 /// Wie [`tools_of`] für die Kopie einer Anordnung: Die Grenzen „Auf Objekt“ und „Alle“ gelten,
-/// wie sie am Ort der Kopie liegen; `home` führt von dort zum Original.
+/// wie sie am Ort der Kopie liegen; `home` führt von dort zum Original (leer: das Original selbst).
 pub(crate) fn tools_for(
     doc: &Document,
     kernel: &planora_kernel::AnalyticKernel,
     id: FeatureId,
     kind: &FeatureKind,
     visible: &[BodyRef],
-    home: Option<&planora_math::DMat4>,
+    home: &crate::pattern::home::Home,
 ) -> Result<Vec<Solid>, FeatureError> {
     match kind {
         FeatureKind::Extrude { .. } => {

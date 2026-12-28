@@ -150,9 +150,10 @@ impl Document {
     fn carried_into(&self, f: &Feature, r: BodyRef) -> BodyRef {
         let index = match (bodies_by_place(&f.kind), &f.result) {
             (Some(bodies), _) => bodies.iter().position(|b| *b == r),
-            // Aufgenommene Körper (nicht beteiligt) stecken im ersten Ergebnis.
+            // Aufgenommene Körper (nicht beteiligt) stecken in der Vereinigung.
             (None, Some(res)) if f.kind.combines_bodies() => {
-                res.participants.iter().position(|b| *b == r)
+                let place = res.participants.iter().position(|b| *b == r);
+                place.or(res.joined)
             }
             _ => None,
         };
