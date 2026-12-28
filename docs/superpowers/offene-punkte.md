@@ -1596,7 +1596,7 @@ Alles unten ist bekannt, in den Reviews beurteilt und bewusst angenommen oder al
 - **Einheit je Körper:** `planora-step` kennt noch kein eigenes Einheiten-Feld je Körper. Die App findet die Einheit jeder Zeile mit einer zweiten Suche in der Datei (Anzahl und Namen müssen passen) und schreibt sonst „gemischt“. Bei gemischten Dateien stellt eine Wahl **alle** Kontexte um; der Hinweis im Fenster sagt es.
 - Die Größen in der Liste sind auf 0,1 mm gerundet und bei gekrümmten Flächen ungefähr (Netz mit Sehne 0,05 mm; die Hülle ist bis zu 0,05 mm zu klein). Der Text einer Fehlermeldung des Betriebssystems beim Lesen der Datei steht unverändert da. Lange Listen rollen als Ganzes.
 - Warnungen zu einzelnen Körpern (Lage am Ursprung) stehen nur **vor** dem Import in der Liste; danach zeigt das Eigenschaftenfeld nur die grobe Genauigkeit.
-- **Keine Größengrenze vor dem Lesen der Projektdatei** (gilt auch für Netze, Format 3): Versionsdateien und Autosicherung werden ganz gelesen, bevor die 200-MiB-Summe zählt. Vorschlag: eigene Aufgabe, die Dateigröße vor `read_to_string` zu begrenzen (etwa 2 × Summengrenze plus Rahmen).
+- ~~**Keine Größengrenze vor dem Lesen der Projektdatei** (gilt auch für Netze, Format 3): Versionsdateien und Autosicherung werden ganz gelesen, bevor die 200-MiB-Summe zählt. Vorschlag: eigene Aufgabe, die Dateigröße vor `read_to_string` zu begrenzen (etwa 2 × Summengrenze plus Rahmen).~~ Erledigt (2026-12-28): `docstore::read_text` prüft die Größe vor dem Lesen: `dokument.json` bis 256 MB, Versionen und Autosicherung bis 4 GB (mehr als alle erlaubten Netze, Bilder und STEP-Texte zusammen).
 - Die Grenzprobe für die Summe benutzt einen nur für Tests gedachten Haken (`#[doc(hidden)]`) im Produktionscode.
 
 **Tests (bewusst angenommene Lücken)**
@@ -2832,7 +2832,7 @@ Release-Build, Fenster 1920 × 1080, mit `tools/gui-drive.ps1`, APPDATA und USER
 - 10: Positiver Y-Abstand schiebt nach unten, positiver Winkel dreht im Uhrzeigersinn. Dennis wollte es kurz nach oben, dann „wie in Fusion“; die Fusion-Hilfe bestätigt den alten Stand (SVG: Y nach unten, Winkel im Uhrzeigersinn), darum bleibt er. Die Leinwand nennt die Hilfe nicht, sie zählt wie das SVG-Fenster.
 - **Offen 9:** Eine 194-MB-DXF ist in unter einer Sekunde gelesen, der Abbruch-Knopf ließ sich von Hand nicht erwischen; Abbrechen ist durch Tests abgedeckt.
 - **Offen 11:** Esc mitten im Griffziehen geht mit dem Testskript nicht (Ziehen ist ein Stück). Ein Esc bei offenem DXF-Fenster in der Skizze schließt nur das Fenster (geprüft).
-- **Offen 13:** Ein 6000-px-Bild mit feinem Schachbrett zeigt starkes Moiré (keine Mipmaps); bei echten Fotos milder. Entscheidung „tragbar?“ bleibt bei Dennis.
+- ~~**Offen 13:** Ein 6000-px-Bild mit feinem Schachbrett zeigt starkes Moiré (keine Mipmaps); bei echten Fotos milder. Entscheidung „tragbar?“ bleibt bei Dennis.~~ Erledigt (2026-12-28): Leinwandtexturen haben gemittelte Verkleinerungsstufen (`canvas::with_mips`).
 - **Beobachtungen:** (a) Die Felder zeigen nach Griffziehen und Kalibrieren alle Nachkommastellen („7,032955513211689“), wie die übrigen Felder im Programm (gemeinsamer Zahlentext); Fusion rundet in der Anzeige. (b) Der DXF-Dialog öffnet mittig und verdeckt die Vorschau am Ursprung, man muss ihn wegziehen. (c) Die Fehlerangabe aus der DXF/SVG-Bibliothek bleibt englisch („the input unexpectedly ended …“). (d) Rückgängig-Name nach „pro Layer“ ist „Ändern“ (zu M3). (e) Rechtsklick in der Skizze öffnet kein Kontextmenü (nicht Teil von Skizzen 9).
 
 
@@ -4213,7 +4213,7 @@ Abweichungen von Fusion und Grenzen der ersten Fassung:
 - **Torus- und Freiformflächen:** Berührungen an diesen Flächen erkennt die erste Fassung nicht. Das Ergebnisfenster zeigt dazu den Hinweis „Berührungen an Torus- und Freiformflächen werden nicht erkannt“. Überschneidungen mit Volumen werden dort erkannt. — *TP 10 Abschluss: erledigt (Task 10)*
 - **Netzkörper und ausgeblendete Körper:** Netzkörper kann der Kernel nicht schneiden, ausgeblendete Körper werden nicht geprüft. Das Fenster nennt beide, sobald welche betroffen sind. — *TP 10 Abschluss: erledigt (Task 11, Fusion-Vergleich F4, F5)*
 - **Schwelle für Überlappungen:** `MIN_OVERLAP_VOLUME` ist eine feste Grenze von 1e-6 mm³. Sie wächst nicht mit der Größe der Berührfläche. Bei sehr großen Berührflächen kann Rechenrauschen deshalb über der Grenze liegen und als winzige Überlappung erscheinen. — *TP 10 Abschluss: erledigt (Task 11: Schwelle wächst mit der Größe)*
-- **Nachzug für Plugins:** `model.interference` in der Plugin-Schnittstelle (`crates/planora-app/src/plugin_model.rs`) rechnet noch mit dem einfachen `boolean`, mit fester Genauigkeit und meldet passgenaue Teile als Fehler. Später soll es `boolean_cancellable` und dieselbe Fehlerzuordnung wie `outcome_for_error` nutzen. — *TP 10 Abschluss: verschoben nach Plug-in-Schnittstelle (nach 1.1)*
+- ~~**Nachzug für Plugins:** `model.interference` in der Plugin-Schnittstelle (`crates/planora-app/src/plugin_model.rs`) rechnet noch mit dem einfachen `boolean`, mit fester Genauigkeit und meldet passgenaue Teile als Fehler. Später soll es `boolean_cancellable` und dieselbe Fehlerzuordnung wie `outcome_for_error` nutzen. — *TP 10 Abschluss: verschoben nach Plug-in-Schnittstelle (nach 1.1)*~~ Erledigt (2026-12-28): `solids_overlap` rechnet wie „Kollision“ (`interference_job::overlap_volume`) und bricht auch mitten in der Kernelrechnung ab. Passgenaue Stifte meldete schon der heutige Kernel nicht mehr als Fehler; hauchdünne Überschneidungen aus Rechenrauschen zählen jetzt 0.
 
 ## Zebra (10e) (2026-12-07, Zweig feature/zebra)
 
@@ -4270,7 +4270,7 @@ Grenzen der ersten Fassung und eigene Festlegungen (zum Gegenlesen):
 - ~~**Verbund-Körper: A7-Zeitgrenzen derzeit gerissen:** Der Bau großer Verbunde liegt über den Grenzen aus A7 (Behälter 9,8 s, Grundplatte 26,6 s). Task 13 fängt das nur ab: Das Programm baut Verbunde im Hintergrund mit Fortschritt und Esc (Öffnen, Rückgängig/Wiederholen, Nutzeränderungen), und ein Plug-in-Befehl bekommt vor der Frist von 30 s sauber `cancelled`. Folgeprojekt: exakter Schnitt Ebene–Kegel im Kern und eine räumliche Suche für die Boolesche Klassifikation, damit die Grenzen wieder halten.~~ erledigt (Kern-Tempo, 2026-12-10): Behälter 3×3×6 im Median 813 ms (Windows) bzw. 949 ms (WSL), Grundplatte 6×6 980 ms bzw. 974 ms, Release, Rechner unter Fremdlast; vorher etwa 8,3 s und 25,1 s. Volumen, Rollenzahl und Prüfsumme unverändert (Messtest `messung`, Vergleich mit dem alten Weg `abkuerzungen_wie_alter_weg`). Wege: exakter Schnitt Ebene–Kegel, Quaderindex (BVH) für Einprägen, Nähen und Lagebestimmung, Lage über Kanten weitergeben, paralleles Rechnen ohne Freiform (rayon, nicht unter wasm32). Spec `specs/2026-12-09-kern-tempo-design.md`, Plan `plans/2026-12-09-kern-tempo.md`.
 - ~~**A7: Grundplatte 6 × 6 liegt knapp vor der Abbruchgrenze (Gesamtreview I3):** Die Grundplatte 6 × 6 braucht auf Dennis' Rechner im Release etwa 26,6 s (Median, frühere Messung); in der Fix-Welle nach dem Gesamtreview (2026-12-09) waren es auf demselben Rechner im Einzellauf etwa 31 s, mit und ohne die Änderung am Vorfilter, also schon über der Abbruchgrenze. Der Bau im Plug-in-Befehl bricht kurz vor der harten Frist von 30 s ab, also nach etwa 28 s (`BUILD_DEADLINE_MARGIN` in `plugin_document.rs`), und `insert-compound` liefert `cancelled`. Auf einem etwas langsameren Rechner, unter Last oder im Debug-Build lässt sich die Grundplatte darum gar nicht setzen, sie wird nicht nur langsam. Dazu kommt: Der Plug-in-Befehl selbst (Einfügen, „OK“ im Dialog, `on-edit-body`) hat keinen Fortschritt und kein Esc; die Oberfläche steht bis zu 28 s ohne Rückmeldung. Fortschritt und Esc gibt es nur beim Neuberechnen im Hintergrund (Öffnen, Rückgängig, Wiederholen). A7 („sonst Fortschritt und Abbruch“) ist damit für den wichtigsten Weg nicht erfüllt. Entscheidung von Dennis: „Kern schneller“. Folgeprojekt: exakter Schnitt Ebene–Kegel und räumliche Suche im Kern; es sollte vor der Veröffentlichung des Gridfinity-Plug-ins kommen. Bis dahin legt das Plug-in große Grundplatten in Teilen an oder bietet kleinere Raster an.~~ erledigt (Kern-Tempo, 2026-12-10): Die Grundplatte 6×6 baut im Release in unter 1 s (Median 980 ms Windows, 974 ms WSL), weit vor der Frist von 30 s. Offen bleibt: Der Plug-in-Befehl selbst hat weiter keinen Fortschritt und kein Esc; bei rund 1 s ist das unkritisch, bei größeren Rastern oder im Debug-Build kann die Oberfläche aber kurz stehen.
 - **Kern-Tempo: Schräger Schnitt Ebene–Kegel jetzt exakt (Gesamtreview M1, Hinweis):** Ein schräger Ebenenschnitt durch einen Kegel liefert seit Kern-Tempo eine exakte Ellipse statt einer NURBS-Kante; das Flächenpaar gilt nicht mehr als Freiformpaar, und `pipeline_tol` entfällt dort. Der Ergebniskörper ist damit oft nicht mehr „freiform“, und nachgelagert gilt anderes: keine Arbeitsgrenze, keine Freiform-Ergebnisprüfung, dafür paralleles Rechnen und Weitergabe der Lage über Kanten. Von der Spec gedeckt (Volumen innerhalb `NURBS_FIT_TOL`); kein Handlungsbedarf, nur bei Abweichungen gegenüber älteren Dateien hier nachsehen.
-- **Kern-Tempo: Paniken in rayon-Arbeits-Threads umgehen `crash::expected_panics` (Gesamtreview M3, Folgepunkt):** Seit dem parallelen Rechnen ohne Freiform (Task 9) kann eine Panik im Kern in einem rayon-Arbeits-Thread entstehen. Die Erkennung erwarteter Paniken der App (`crash::expected_panics`, genutzt in `thumbnail_worker.rs` und `thumbnail_cache.rs`) gilt nur für den Thread, der sie setzt; eine Panik im Arbeits-Thread wird von rayon in den Aufrufer weitergereicht, läuft aber zuvor durch den Panik-Hook ohne diese Markierung und schreibt dann einen Absturzbericht, obwohl der Aufrufer sie abfängt. Folgeprojekt: die Markierung an die Arbeits-Threads weitergeben (wie Sprache und Einheit über `budget::ScopeHandle`) oder dort, wo erwartete Paniken vorkommen (Vorschaubilder), ohne Parallelität rechnen.
+- ~~**Kern-Tempo: Paniken in rayon-Arbeits-Threads umgehen `crash::expected_panics` (Gesamtreview M3, Folgepunkt):** Seit dem parallelen Rechnen ohne Freiform (Task 9) kann eine Panik im Kern in einem rayon-Arbeits-Thread entstehen. Die Erkennung erwarteter Paniken der App (`crash::expected_panics`, genutzt in `thumbnail_worker.rs` und `thumbnail_cache.rs`) gilt nur für den Thread, der sie setzt; eine Panik im Arbeits-Thread wird von rayon in den Aufrufer weitergereicht, läuft aber zuvor durch den Panik-Hook ohne diese Markierung und schreibt dann einen Absturzbericht, obwohl der Aufrufer sie abfängt. Folgeprojekt: die Markierung an die Arbeits-Threads weitergeben (wie Sprache und Einheit über `budget::ScopeHandle`) oder dort, wo erwartete Paniken vorkommen (Vorschaubilder), ohne Parallelität rechnen.~~ Erledigt (2026-12-28): Der Arbeiter der Vorschaubilder hat eigene Rechenfäden, die Paniken als erwartet kennen (`crash::expected_panic_threads`). Der Kernel ist unverändert.
 
 ## Entformung (10g) (2026-12-08, Zweig feature/entformung)
 
@@ -4420,7 +4420,7 @@ Weitere offene Punkte aus Paket 1:
 
 - **TP 17:** Schnittfarbe „aus Komponente“ in der Querschnittanalyse; Komponentenwahl in „Interferenz“.
 - **TP 29:** Schraffurabstand in physischen Pixeln; Tiefenpuffer mit 24 Bit; Füllung an der Nahebene der Kamera; Farben der Interferenz-Überschneidungen.
-- **Plug-in-Schnittstelle (nach 1.1):** `model.interference` auf `check_pair` umstellen.
+- ~~**Plug-in-Schnittstelle (nach 1.1):** `model.interference` auf `check_pair` umstellen.~~ Erledigt (2026-12-28): siehe „Nachzug für Plugins“.
 - **Zeichnungen Stufe 2:** Schnitt in Zeichnungen und Exporten.
 
 ## Grafik ohne Vulkan (Release 0.0.2-dev.7, Zweig fix/gpu-portabilitaet)
@@ -4431,7 +4431,7 @@ Nebenwirkung, gemessen mit `pipeline_timing::cold_build_per_kind` (Release, Vulk
 
 Offen:
 - **OpenGL im Programm nur mit WebGL2-Grenzen:** egui-wgpu 0.37 fordert unter GL die Grenzen von WebGL2 an (keine Speicherpuffer). Die Analysen laufen dort darum im Rückfall über Eckenwerte (wie auf sehr alten Grafikkarten), nicht mit genauen Normalen, obwohl Mesa mehr könnte. Folgearbeit: unter GL die Grenzen des Adapters anfordern (`device_descriptor` in `main.rs`) und die Analysen dort dann auch so prüfen.
-- **Pipelines außerhalb der Analyse ohne Fehlerbereich:** Modellansicht und Linien entstehen beim Start, die Schnittkappen erst im ersten Bild mit Schnitt (`ensure_caps`), alle im UI-Faden ohne Fehlerbereich. Scheitert ihre Übersetzung auf einem unbekannten Treiber, löst wgpus Standard-Handler eine Panik aus (Absturzbericht), bei den Kappen also mitten in der Sitzung. Auf Vulkan, DX12 (FXC, WARP) und OpenGL (llvmpipe) übersetzen sie.
+- ~~**Pipelines außerhalb der Analyse ohne Fehlerbereich:** Modellansicht und Linien entstehen beim Start, die Schnittkappen erst im ersten Bild mit Schnitt (`ensure_caps`), alle im UI-Faden ohne Fehlerbereich. Scheitert ihre Übersetzung auf einem unbekannten Treiber, löst wgpus Standard-Handler eine Panik aus (Absturzbericht), bei den Kappen also mitten in der Sitzung. Auf Vulkan, DX12 (FXC, WARP) und OpenGL (llvmpipe) übersetzen sie.~~ Erledigt (2026-12-28): Schnittkappen und Darstellungsstile entstehen in einem Fehlerbereich (`gpu::guarded_build`); scheitern sie, bleibt der Schnitt ohne Deckfläche bzw. gilt der Vorgabestil. Modellansicht und Linien beim Start sind unverändert: Ohne sie gibt es kein Bild.
 - **Mehrere GL-Geräte in einem Testprozess:** Unter llvmpipe/OpenGL stürzt `cargo test` mit mehreren Testfäden in einem Prozess ab (SIGSEGV); `cargo nextest` (ein Prozess je Test, wie CI und `tools/pruefung.ps1`) läuft.
 - **Programmstart unter DX12 und OpenGL nicht von Hand geprüft:** belegt sind die Pipelines und Analysen über die Tests, nicht das laufende Programm.
 
@@ -4599,7 +4599,7 @@ Handtest 3 (2026-12-17, master ed87e9ae, 1920×1080): Punkte 4, 7, 8 und 11 best
 - **Drehen wählt die Achse selbst vor:** Beim Öffnen von „Drehen“ stand „Linie 1“ (eine Kante des Profil-Rechtecks) im Feld Achse, obwohl daneben eine eigene Achslinie lag. In Fusion bleibt das Achsfeld leer, bis man wählt (nicht gemessen, prüfen).
 - **Achse genau auf einer Körperkante:** Ein Klick dort wählt die Kante, nicht die Achse. Die Fusion-Reihenfolge ist nicht gemessen.
 - ~~**Hinweis im Fenster „Entformschräge“:** Er nennt für die Zugrichtung nur Achsen im Ordner „Ursprung“, obwohl Konstruktionsachsen auch gehen.~~ Erledigt (2026-12-28).
-- **Drehprofil und Teildrehung:** Ein Teildrehkörper (90°) wird abgelehnt („nur für Drehkörper“), weil seine ebenen Endflächen die Achse enthalten. Ein voller Drehkörper geht.
+- ~~**Drehprofil und Teildrehung:** Ein Teildrehkörper (90°) wird abgelehnt („nur für Drehkörper“), weil seine ebenen Endflächen die Achse enthalten. Ein voller Drehkörper geht.~~ Erledigt (2026-12-28): Ebenen durch die Achse sind erlaubt; je Winkelbereich zählt ein Schnitt (`spun_profile::sectors`).
 
 ## TP 6 – Kernel-Raumkurven
 
@@ -5322,8 +5322,8 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   (5,02 in 5,03 mm), geht es nicht; die Meldung rät, zuerst das Gewinde anzulegen.
 - **Gewinde quer durch ein modelliertes Gewinde** (M6 in M10): Die Ablehnung kommt in drei von vier Fällen erst nach 15 bis
   17 s. Abbrechen geht.
-- **Teilweise gescheiterte Gewinde einer Bohrung:** Schlagen bei mehreren Bohrungen nur einige Gewinde fehl, steht die
-  Warnung erst nach OK im Baum und in der Zeitachse; das Fenster zeigt vorher nur Fehler.
+- ~~**Teilweise gescheiterte Gewinde einer Bohrung:** Schlagen bei mehreren Bohrungen nur einige Gewinde fehl, steht die
+  Warnung erst nach OK im Baum und in der Zeitachse; das Fenster zeigt vorher nur Fehler.~~ Erledigt (2026-12-28): Das Fenster zeigt die Warnung schon mit der Vorschau (`ExtrudePreview::warning`).
 - **Vormerkung, doppelte Logik:** `thread_form/profile.rs` (Kernel) hat einen eigenen Gleichungslöser neben `solve_dense`
   in `planora-math`. Bei der nächsten Änderung zusammenlegen.
 - **Vormerkung, Größe:** `thread_form/trimmed.rs` hat über 1300 Zeilen (Umgebung, Hindernisse, Schnitt, Marken). Bei der
@@ -5373,7 +5373,7 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   Zwei Folgen (Nachprüfung der Etappe 3): Die Grenze gilt für jede Ansicht, auch ohne Gewinde. Zehn Freiformplatten mit
   Loch enden so nach 76 s mit „zu aufwendig“; das trifft nur Ansichten, die schon vorher sehr lange rechneten. Und die
   Meldung nennt „Modelliert“, sobald irgendein Körper der Ansicht ein modelliertes Gewinde trägt, auch wenn ein anderer
-  Körper der Grund ist (`DrawError::for_view`). Dann hilft der Rat nicht, und der wahre Grund fehlt in der Meldung.
+  Körper der Grund ist (`DrawError::for_view`). Dann hilft der Rat nicht, und der wahre Grund fehlt in der Meldung. Die falsche Nennung ist erledigt (2026-12-28): Die Meldung nennt das Gewinde nur noch, wenn der Aufwand an diesem Körper liegt (`error::Blame`); die Grenze selbst bleibt.
 - **Querloch mit gerundeter oder gefaster Mündung:** Der Kernel kann die Kante zwischen Querloch und Bolzen nicht runden
   und nicht fasen (Ø 3 durch Ø 10: „An der Ecke treffen 2 Flächen zusammen; unterstützt sind drei“). Ein modelliertes
   Gewinde neben so einem Loch ist deshalb ungeprüft.
@@ -5399,16 +5399,16 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   ausgeblendeten getroffenen Körpern bis zum Doppelten), aber im Hintergrund: Tippen, Klicken und Ziehen
   schneiden nichts. Bis das Ergebnis da ist, zeigt die Körperliste den letzten Stand. Enter vor dem
   Ergebnis rechnet im Vordergrund, erst zur Prüfung und dann beim Anlegen.
-- **„Bis“ mit einem Ziel, das die Achse genau am Start berührt:** Die Meldung lautet „trifft nicht“
-  statt „liegt in der Platzierungsebene“.
-- **Sehr viele Punkte aus einer Datei:** Eine Datei darf bis zu 1 000 000 Punkte je Bohrung enthalten.
-  Das Öffnen rechnet sie alle und blockiert solange.
+- ~~**„Bis“ mit einem Ziel, das die Achse genau am Start berührt:** Die Meldung lautet „trifft nicht“
+  statt „liegt in der Platzierungsebene“.~~ Erledigt (2026-12-28): Die Berührung am Start zählt als Treffer bei 0 (`hole_target::quadratic`).
+- ~~**Sehr viele Punkte aus einer Datei:** Eine Datei darf bis zu 1 000 000 Punkte je Bohrung enthalten.
+  Das Öffnen rechnet sie alle und blockiert solange.~~ Erledigt (2026-12-28): Eine Bohrung rechnet höchstens 10 000 Punkte (`hole::MAX_HOLE_POINTS`), darüber meldet der Schritt einen Fehler. Die Datei selbst öffnet weiterhin.
 - **Vorauswahl ohne Klickpunkt:** Ist eine Fläche schon gewählt, aber kein Klickpunkt bekannt, setzt
   das Fenster nur die Ebene; den Punkt wählt man danach.
 - **Fenster:** „Aus Skizze“ zeigt nur die Zahl der Punkte. Ein gelöschter Punkt lässt sich dort nicht
   einzeln abwählen. Gewählte Bezugskanten sind in der Ansicht nicht dauerhaft hervorgehoben.
-- **Fehler am Feld:** Welches Feld einen Fehler hat, erkennt das Fenster am übersetzten Text. Besser
-  wäre eine Fehlerart aus `planora-feature`.
+- ~~**Fehler am Feld:** Welches Feld einen Fehler hat, erkennt das Fenster am übersetzten Text. Besser
+  wäre eine Fehlerart aus `planora-feature`.~~ Erledigt (2026-12-28): `FeatureError::Hole` trägt die Art (`HoleFault`), das Fenster liest sie über `Feature::hole_fault`.
 - **Doppelter Code:** `hole_grip.rs` und das Eintragen der Punktwahl ähneln `extrude_grip.rs` und
   `profile_pick_ui.rs`; die Mitte runder Kanten rechnen `edge_mid` und `points::center` je selbst.
 
@@ -5418,8 +5418,8 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   0,01 mm daneben stimmt es. Betrifft jedes Fenster, das Flächen wählt.~~ Erledigt (2026-12-28). Der Strahltest hat keine Fugen mehr (`ray_triangle`).
 - ~~**„Extrudieren“ bleibt neben „Konstruktionsgeometrie“ offen** und nimmt ihr den Klick. Bei „Drehen“
   nicht geprüft. Die Bohrung schließt das andere Fenster.~~ Nicht nachstellbar (2026-12-28): In beiden Richtungen schließt das andere Fenster, auch bei „Drehen“ (`fenster_nacheinander::extrude_and_revolve_close_the_construction_window`, `construction_window_closes_extrude_and_revolve`); abgesichert, nichts geändert.
-- **`slots_may_move` (`ops.rs`) kennt „Drehen“ nicht:** Ändert man dort Operation oder Körper, bekommen
-  spätere Bezüge ohne gemerkte Kennung vorher keine. Beim Extrudieren und Bohren geschieht das.
+- ~~**`slots_may_move` (`ops.rs`) kennt „Drehen“ nicht:** Ändert man dort Operation oder Körper, bekommen
+  spätere Bezüge ohne gemerkte Kennung vorher keine. Beim Extrudieren und Bohren geschieht das.~~ Erledigt (2026-12-28): `slots_may_move` nutzt `combine_data`, das auch „Drehen“ kennt.
 - ~~**Verlorene Vorgabe wird gespeichert:** Hat ein Befehl seine Werkstaste an eine eigene Belegung
   verloren und ändert man danach eine Taste, steht der Verlust dauerhaft in der Datei.~~ Erledigt (2026-12-28): Wer eine Aktion ändert, die eine Taste an ein Plug-in verliehen hat, behält diese Taste, auch in der Datei (`keymap::note_edit`; `keymap_plugins::editing_a_lending_action_keeps_the_lent_key`).
 - ~~**Frei gewordene Taste:** Ein Plug-in, dessen Vorschlag an einer belegten Taste scheiterte, bekommt
@@ -5643,7 +5643,7 @@ Stand: 2026-12-25. Plan: `plans/2026-12-24-tp13-etappe3-teilen-kombinieren.md`, 
 
 ### Kleinigkeiten aus der Gesamtprüfung (2026-12-25)
 - Werden mehrere Körper ohne „Teilungswerkzeug(e) erweitern“ geteilt und das Werkzeug geht nur durch einen davon ganz durch, bleibt der andere ohne Hinweis ganz.
-- Tauschen zwei Stücke desselben Körpers ihre Größenfolge, tauschen sie auch ihre Kennung (wie bei Extrusionen).
+- ~~Tauschen zwei Stücke desselben Körpers ihre Größenfolge, tauschen sie auch ihre Kennung (wie bei Extrusionen).~~ Bewusst so (2026-12-28): Ein Stück hat keine andere Identität, die eine Änderung und das Laden übersteht; eine Zuordnung nach der Vorgeschichte ergäbe nach dem Laden etwas anderes. Abgesichert durch `split::keys_follow_the_size_order_also_after_loading`.
 - Die Vorschau färbt die Stücke, das Werkzeug aber nicht rot wie Fusion; es ist als Auswahl hervorgehoben.
 
 ## TP 12 Etappe 1 – Körper anordnen und spiegeln (Zweig `feature/tp12-muster`)
@@ -5724,7 +5724,7 @@ Lücken gegen Fusion:
 - Zapfen mit Fußrundung auf einer höheren Stufe, wenn vom Zapfen nur noch genau die Höhe der Rundung übrig bleibt (k2, Fusion 56994,74 mm³): Meldung „Das Maß ist zu groß“.
 - Kegelloch, dessen Spitze an der neuen Stelle im Material läge: Die Kopie fällt ohne Hinweis weg. In Fusion nicht nachgemessen; die Regel stammt von den Zapfen (e5b–d).
 - ~~Browser, älterer Fehler: Ist der Grundkörper unterdrückt, steht eine spätere ausschneidende Extrusion als eigene Zeile unter „Körper“ (Anordnung und Spiegelung nicht mehr).~~ Erledigt (2026-12-28): Ein Ausschneiden ohne Zielkörper bekommt keine eigene Zeile mehr (`tree_ui::a_cut_without_a_target_has_no_row_when_the_base_body_is_suppressed`).
-- Wird eine gewählte Fläche später geteilt, findet der Schritt nur noch ein Stück davon. In den Proben stimmte das Ergebnis trotzdem.
+- ~~Wird eine gewählte Fläche später geteilt, findet der Schritt nur noch ein Stück davon. In den Proben stimmte das Ergebnis trotzdem.~~ Erledigt (2026-12-28): Das Ergebnis stimmte nicht immer (eine geteilte Lochwand ließ den Schritt scheitern). Bilden die gefundenen Flächen keine Form, kommen die übrigen Stücke mit gleicher Marke auf derselben Fläche dazu.
 - Komponenten (TP 17). Bohrung und Gewinde als Arbeitsschritt kamen mit Etappe 5.
 
 ## TP 12 Etappe 5: Bohrungen und Gewinde anordnen und spiegeln
