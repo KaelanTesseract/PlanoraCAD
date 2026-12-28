@@ -128,6 +128,50 @@ Platte 100×40×10, Zapfen r=4, h=5 bei (20|20), Loch r=2 durch Zapfen und Platt
 
 Lochwand: geht, auch halb über die Kante; daneben fällt still weg. Zapfenflächen: ganz auf der Platte gehen sie, halb oder ganz daneben fallen sie still weg. Überlappende Löcher gehen. Deckfläche allein: Fehler wie „kein Exemplar trifft“. Das Verhalten ist genau das von „Optimiert“.
 
+### Nachmessung für Etappe 4 (2026-12-28, nur Schnittstelle)
+
+Platte 100×40×10, „Stufe z“: ab x = 50 so hoch. Loch und Zapfen r = 4 bei (20|20), Kopie 60 weiter, wenn nichts anderes steht. Volumen in mm³. Die Rechenart ändert bei Flächen nichts (e18: dreimal 33407,43).
+
+**Regel.** Die Kopie wird an ihren offenen Rändern mit ihren eigenen Trägern verlängert, bis sie den Körper verlässt (Abzug) oder überall auf ihm steht (Zapfen). Ränder zu nicht gewählten Flächen, die das Werkzeug abschließen, schließt die Nachbarfläche.
+
+| Fall | Ergebnis |
+|---|---|
+| a1 / a2 Durchgangsloch auf Stufe 18 / 6 | 54592,57 (18 tief) / 31195,75 |
+| a3 / a4 Sackloch t 6 auf Stufe 18 / 6 | 54994,69 (Boden bleibt bei z = 4) / 31597,88 |
+| a5 / a6 Zapfen h 12 auf Stufe 18 / 6 | 56804,25 (oben gleich) / 33407,43 |
+| b1, b3, b4 Schräge 10→30: Loch, Zapfen auf, Zapfen ab | 77989,38 / 81005,31 / 81507,96 |
+| c1 nur Mantel des Sacklochs, c3 nur Mantel des Zapfens | wie mit Boden: 39396,81 / 40502,66 |
+| c2 nur Boden | Fehler „kein Exemplar geschnitten“ |
+| d1 Randtasche 10×12×6 längs 60; d2 nach innen 20 | 38560 / 38080 (Tasche reicht bis zum Rand) |
+| d3 Randtasche 5 nach außen, d5 Nut längs verschoben | Fehler „kein Exemplar“ (nichts Neues) |
+| d4 Nut durch, 3 im Abstand 30 | 32800, 18 Flächen |
+| e1 U-Profil, Loch nur im oberen Schenkel; e2 Schenkel am Ziel dicker | 82994,69 (unterer bleibt ganz) / 90743,36 |
+| e3b Sackloch, Ziel liegt ganz darunter | Fehler „kein Exemplar“ |
+| e4 / e4b Zapfen / Sackloch genau über der Stufenkante | 57005,31 / 55195,75 |
+| e5 Zapfen im großen Sackloch | wächst bis zu dessen Boden, 39597,88 |
+| e5b, e5c, e5d Durchgangsloch unter dem Fuß, auch klein oder nur am Rand | fällt weg |
+| e6 / e6b kegeliges Sackloch / kegeliger Zapfen (20°) auf Stufe 18 / 6 | 53522,94 / 32591,77 (Kegel läuft weiter) |
+| e7, e7b, e7c Zapfen h 12 mit Fußrundung r 1 auf 10, 18, 6 | 41217,76 / 56815,64 / 33418,82: Rundung sitzt am neuen Fuß |
+| e7d Kopfrundung auf Stufe 6 | 33397,25 |
+| e9 / e9b Loch + Zapfen, Abstand 60 / 80 | 40251,33 / 40062,83: nur der Zapfen fällt weg |
+| e10 Wände zweier Körper; e10b Kopie trifft nur einen anderen Körper | jeder seinen eigenen / Fehler |
+| e11 alle Flächen eines Körpers | neuer Körper |
+| e15, e15b Tasche mit einer oder zwei von vier Wänden | Fehler „kein Exemplar“; e15c vier Wände ohne Boden geht (37600) |
+| f1, f1b Durchgangsloch, Kopie 5 / 15 höher | beide ganz durch (38994,69) |
+| f2, f2b, f3 Zapfen h 5, Kopie 3 / 20 höher, 3 tiefer | 40653,45 / 41507,96 / 40351,86; 8 tiefer fällt weg |
+| f4, f4c, f4d Sackloch 3 höher, 3 tiefer, 6 tiefer | 39547,61 / 39246,02 / 39195,75; 8 höher fällt weg |
+| f5 Stufenloch, nur obere Wand | Fehler „bilden kein anordnungsfähiges Objekt“; f5b nur untere: 39597,88 |
+| g1 Zapfen mit späterem Loch (Flächen oder Optimiert) | 40251,33, 13 Flächen: Kopie hohl, Platte darunter nicht gebohrt |
+| g1c nur Mantel davon; g2, g3 Zapfen und Loch zusammen | Fehler „kein anordnungsfähiges Objekt“ |
+| g4, g4b, g4c Zapfen + Fußrundung, Optimiert (Q2a, Q2, Q3b) | 40514,04 / Fehler / 40514,04 |
+| g4d Fußrundung auf Stufe 6: Optimiert | 32715,11; Identisch Fehler; Angepasst 32257,02 und 246,24 |
+| g4g Fußfase auf Stufe 6 | 33162,39 (Fase läuft als Kegel weiter); g4h Kopffase 40479,62 |
+| g5, g5b, g5c Loch mit gerundeter Oberkante: 60, halb über Kante, Stufe 6 | 38983,30 / 39234,53 (13 Flächen) / 31184,36 |
+| g6 neuer Körper; g6b mit nicht gewählter Rundung; g7 Quader + Schale | neuer Körper / Fehler / neuer Körper |
+| g8 Zapfen bündig mit der Plattenseite | Fehler; mit zweiter Richtung zerstört Fusion die Platte (nicht nachbauen) |
+| g9, g11, g12 | interner Fehler der Schnittstelle |
+| g10 Spiegeln, Zapfen auf Stufe 6, Optimiert | 32703,72 |
+
 ## Im Fenster gemessen (Fusion 2707.1.38, 2026-12-27)
 
 Pfad: Linie 40, Viertelbogen r = 20, Linie 40, Ecke, Linie 40; L = 151,416 mm; Würfel 6 mm am Anfang.
