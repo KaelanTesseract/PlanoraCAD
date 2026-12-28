@@ -1,7 +1,7 @@
 //! Maße eines Gewindes und sein Umriss quer zur Achse.
 
 use super::ThreadFormError;
-use planora_math::nurbs::{KnotVector, NurbsError};
+use planora_math::nurbs::{KnotVector, NurbsError, solve_dense};
 use planora_math::{DVec2, PI, TAU};
 use std::f64::consts::FRAC_PI_2;
 
@@ -110,8 +110,8 @@ impl Outline {
             })
         };
         let flanks = [
-            flank((outer, ridge), (inner, foot)),
-            flank((inner, TAU - foot), (outer, TAU - ridge)),
+            flank((outer, ridge), (inner, foot))?,
+            flank((inner, TAU - foot), (outer, TAU - ridge))?,
         ];
         Ok(Outline {
             outer,
@@ -148,33 +148,79 @@ pub(super) fn greville(knots: &KnotVector) -> Vec<f64> {
 }
 
 /// Kontrollpunkte der B-Spline-Kurve, die `f` an den Greville-Stellen trifft.
-pub(super) fn interpolate(knots: &KnotVector, f: impl Fn(f64) -> DVec2) -> Vec<DVec2> {
+pub(super) fn interpolate(
+    knots: &KnotVector,
+    f: impl Fn(f64) -> DVec2,
+) -> Result<Vec<DVec2>, NurbsError> {
     let n = knots.basis_count();
-    let mut rows: Vec<(Vec<f64>, DVec2)> = greville(knots)
-        .into_iter()
-        .map(|x| {
-            let span = knots.find_span(x);
-            let mut row = vec![0.0; n];
-            row[span - knots.degree()..=span].copy_from_slice(&knots.basis(span, x));
-            (row, f(x))
-        })
-        .collect();
-    // Die Matrix ist total positiv; die Elimination braucht deshalb keine Pivotsuche.
-    for c in 0..n {
-        let (done, rest) = rows.split_at_mut(c + 1);
-        let (pivot, value) = &done[c];
-        for (row, target) in rest {
-            let factor = row[c] / pivot[c];
-            for (a, b) in row.iter_mut().zip(pivot).skip(c) {
-                *a -= factor * b;
+    let mut matrix = vec![0.0; n * n];
+    let mut values = Vec::with_capacity(n);
+    for (x, row) in greville(knots).into_iter().zip(matrix.chunks_exact_mut(n)) {
+        let span = knots.find_span(x);
+        row[span - knots.degree()..=span].copy_from_slice(&knots.basis(span, x));
+        values.push(f(x));
+    }
+    let solve = |part: fn(&DVec2) -> f64| {
+        let mut b: Vec<f64> = values.iter().map(part).collect();
+        solve_dense(&mut matrix.clone(), &mut b, n).map(|()| b)
+    };
+    let (x, y) = (solve(|p| p.x)?, solve(|p| p.y)?);
+    Ok(x.into_iter().zip(y).map(DVec2::from).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Die frühere eigene Elimination ohne Pivotsuche, zum Vergleich mit [`solve_dense`].
+    fn without_pivot(knots: &KnotVector, f: impl Fn(f64) -> DVec2) -> Vec<DVec2> {
+        let n = knots.basis_count();
+        let mut rows: Vec<(Vec<f64>, DVec2)> = greville(knots)
+            .into_iter()
+            .map(|x| {
+                let span = knots.find_span(x);
+                let mut row = vec![0.0; n];
+                row[span - knots.degree()..=span].copy_from_slice(&knots.basis(span, x));
+                (row, f(x))
+            })
+            .collect();
+        // Die Matrix ist total positiv; die Elimination braucht deshalb keine Pivotsuche.
+        for c in 0..n {
+            let (done, rest) = rows.split_at_mut(c + 1);
+            let (pivot, value) = &done[c];
+            for (row, target) in rest {
+                let factor = row[c] / pivot[c];
+                for (a, b) in row.iter_mut().zip(pivot).skip(c) {
+                    *a -= factor * b;
+                }
+                *target -= *value * factor;
             }
-            *target -= *value * factor;
         }
+        let mut control = vec![DVec2::ZERO; n];
+        for (c, (row, value)) in rows.iter().enumerate().rev() {
+            let known: DVec2 = (c + 1..n).map(|j| control[j] * row[j]).sum();
+            control[c] = (*value - known) / row[c];
+        }
+        control
     }
-    let mut control = vec![DVec2::ZERO; n];
-    for (c, (row, value)) in rows.iter().enumerate().rev() {
-        let known: DVec2 = (c + 1..n).map(|j| control[j] * row[j]).sum();
-        control[c] = (*value - known) / row[c];
+
+    /// Beide Lösungen stimmen bis auf die letzte Rundung überein: Die Matrix ist total positiv, die
+    /// Pivotsuche tauscht nichts.
+    #[test]
+    fn control_points_equal_the_former_solver() {
+        let mut worst = 0.0f64;
+        for spans in [1, ACROSS_SPANS, 12] {
+            let knots = even_knots(spans).unwrap();
+            for turns in [0.01, 0.3, 1.0, 2.0] {
+                let f = |x: f64| DVec2::from_angle(turns * TAU * x) * (3.0 + x);
+                let new = interpolate(&knots, f).unwrap();
+                let old = without_pivot(&knots, f);
+                assert_eq!(new.len(), old.len());
+                for (a, b) in new.iter().zip(&old) {
+                    worst = worst.max(a.distance(*b));
+                }
+            }
+        }
+        assert!(worst <= 1e-14, "{worst:e}");
     }
-    control
 }
