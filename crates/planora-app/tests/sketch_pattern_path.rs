@@ -320,3 +320,25 @@ fn the_path_distance_is_not_called_distance_one() {
     }
     assert!(names.iter().any(|n| n.starts_with("Abstand ")), "{names:?}");
 }
+
+/// M-D5: Auch im Skizzenmuster bleibt eine von Hand gesetzte Richtung („Umkehren“), wenn danach
+/// eine Kurve herausfällt oder dazukommt.
+#[test]
+fn a_manual_flip_survives_another_click() {
+    let mut r = Rig::new();
+    r.click(v(20.0, 0.0));
+    let auto = r.path().1;
+    r.set(|k| {
+        if let PatternKind::Path { flip, .. } = k {
+            *flip = !auto;
+        }
+    });
+    r.s.sketch_session
+        .as_mut()
+        .unwrap()
+        .pattern
+        .picking_direction = true;
+    let arc_middle = v(40.0 + 20.0 * 0.25f64.sin(), 20.0 - 20.0 * 0.25f64.cos());
+    r.click(arc_middle);
+    assert_eq!(r.path(), (vec![r.line], !auto), "die Richtung bleibt");
+}

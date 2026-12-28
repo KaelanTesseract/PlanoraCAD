@@ -415,3 +415,23 @@ fn dragging_behind_the_start_point_turns_the_row_round() {
     f.take_input(s);
     assert_eq!(row(&f, s), before);
 }
+
+/// M-D5: Ein von Hand umgekehrter Pfad bleibt umgekehrt, wenn danach eine Kurve dazukommt oder
+/// herausfällt.
+#[test]
+fn a_manual_reverse_survives_another_pick() {
+    let (mut rig, t) = open();
+    assert_eq!(form(&mut rig).path().0.len(), 2, "Linie und Bogen");
+    let auto = form(&mut rig).path().1;
+    rig.click_text(TITLE, "Umkehren");
+    assert_eq!(form(&mut rig).path().1, !auto, "von Hand umgekehrt");
+    // Die Kette hatte die Linie und den Bogen; der Klick auf den Bogen nimmt ihn heraus.
+    click(&mut rig, t.sketch, t.arc);
+    rig.settle();
+    assert_eq!(form(&mut rig).path().0.len(), 1);
+    assert_eq!(
+        form(&mut rig).path().1,
+        !auto,
+        "bleibt, wie der Nutzer es wollte"
+    );
+}

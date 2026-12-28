@@ -86,10 +86,8 @@ impl PathPicks {
                 edges = chain;
             }
         }
-        *self = PathPicks {
-            edges,
-            ..PathPicks::default()
-        };
+        // Eine von Hand gesetzte Laufrichtung bleibt; sonst folgt sie weiter den Objekten.
+        self.edges = edges;
         Ok(())
     }
 
