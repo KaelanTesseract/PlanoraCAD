@@ -3,6 +3,7 @@
 
 pub mod analytic;
 pub mod build;
+mod cap;
 pub mod chain;
 pub mod corner;
 pub mod error;

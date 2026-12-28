@@ -3177,6 +3177,7 @@ kernel-blend-ball-near-axis = The ball path comes closer to the axis of revoluti
 kernel-blend-corner-face-count = { $n } faces meet at the corner; three are supported
 kernel-blend-face-continues-smooth = The face "{ $a }" continues the face "{ $b }" smoothly at the corner; the blend or chamfer cannot be finished there (it can only be continued together with a smoothly adjoining edge, for example via "Tangent chain")
 kernel-blend-edge-not-two-of-three = The edge does not border two of the three faces at the corner
+kernel-blend-end-ambiguous = The blend could end on more than one face here; this is ambiguous
 kernel-blend-cannot-end-on-face = The blend cannot be finished on the face "{ $face }"
 kernel-blend-smooth-switch = The edge changes between convex and concave at the smooth transition
 kernel-blend-smooth-no-continue = The blend cannot be continued at the smooth transition

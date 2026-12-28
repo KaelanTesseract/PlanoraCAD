@@ -16,7 +16,7 @@ use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
 use crate::topology::Edge;
 use planora_i18n::tr;
-use planora_math::Tolerance;
+use planora_math::{DVec3, Tolerance};
 
 /// Stützstellen auf der Berührkurve bei der Suche nach Schnitten mit einer Naht. Zwei Schnitte
 /// zwischen benachbarten Stellen (Naht fast längs der Berührkurve) bleiben unentdeckt; dann passt
@@ -159,6 +159,28 @@ pub(super) struct NewLoop {
 }
 
 impl NewLoop {
+    /// Teilt eine Naht, in deren Innerem `p` liegt.
+    pub fn split_other_use(&mut self, p: DVec3, weld: f64) {
+        let inside = |s: &Seg| {
+            let (f, d) = s.closest(p);
+            (d <= weld && s.start().distance(p) > weld && s.end().distance(p) > weld).then_some(f)
+        };
+        for k in 0..self.segs.len() {
+            if !matches!(self.sources[k], Source::Seam(_)) {
+                continue;
+            }
+            let Some(f) = inside(&self.segs[k]) else {
+                continue;
+            };
+            let s = self.segs[k].clone();
+            let t = s.t0 + f * (s.t1 - s.t0);
+            self.segs[k] = Seg::new(s.curve.clone(), s.t0, t);
+            self.segs.insert(k + 1, Seg::new(s.curve, t, s.t1));
+            self.sources.insert(k + 1, self.sources[k]);
+            return;
+        }
+    }
+
     /// Je Stück: Ist es neu?
     pub fn replaced(&self) -> Vec<bool> {
         self.sources
@@ -313,11 +335,24 @@ pub(super) fn replace_rails(
             .ok_or_else(|| BlendError::TooLarge {
                 face: face.to_string(),
             })?;
+        let mut sources = vec![Source::Contact(a.geom, a.on_a); pieces.len()];
+        // Neue Kanten zwischen der alten Ecke und dem Ende der Berührkurve (K3).
+        if !run.g.closed {
+            if let Some(l) = run.starts.side_link(a.on_a).filter(|_| lo_part == 0) {
+                pieces.insert(0, l.clone());
+                sources.insert(0, Source::Other);
+            }
+            let ends_here = hi_part + 1 == run.g.rail.parts.len();
+            if let Some(l) = run.ends.side_link(a.on_a).filter(|_| ends_here) {
+                pieces.push(l.reversed());
+                sources.push(Source::Other);
+            }
+        }
         if !a.along {
             pieces = pieces.iter().rev().map(Seg::reversed).collect();
+            sources.reverse();
         }
-        out.sources
-            .extend(pieces.iter().map(|_| Source::Contact(a.geom, a.on_a)));
+        out.sources.extend(sources);
         out.segs.extend(pieces);
         i += len;
     }

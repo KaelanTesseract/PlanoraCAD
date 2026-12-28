@@ -36,6 +36,8 @@ mod blend_freeform_seam;
 mod blend_freeform_series;
 #[path = "blend_march.rs"]
 mod blend_march;
+#[path = "blend_open_end.rs"]
+mod blend_open_end;
 #[path = "blend_seams.rs"]
 mod blend_seams;
 #[path = "blend_section.rs"]

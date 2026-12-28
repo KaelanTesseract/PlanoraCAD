@@ -3160,6 +3160,7 @@ kernel-blend-ball-near-axis = Die Kugelbahn kommt der Drehachse näher als der R
 kernel-blend-corner-face-count = An der Ecke treffen { $n } Flächen zusammen; unterstützt sind drei
 kernel-blend-face-continues-smooth = Die Fläche „{ $a }“ setzt an der Ecke die Fläche „{ $b }“ glatt fort; dort lässt sich die Rundung oder Fase nicht abschließen (fortsetzen lässt sie sich nur zusammen mit einer glatt anschließenden Kante, etwa über „Tangentenkette“)
 kernel-blend-edge-not-two-of-three = Die Kante grenzt an der Ecke nicht an zwei der drei Flächen
+kernel-blend-end-ambiguous = Die Rundung kann hier an mehreren Flächen enden; das ist nicht eindeutig
 kernel-blend-cannot-end-on-face = Die Rundung lässt sich an der Fläche „{ $face }“ nicht abschließen
 kernel-blend-smooth-switch = Am glatten Übergang wechselt die Kante zwischen konvex und konkav
 kernel-blend-smooth-no-continue = Die Rundung lässt sich am glatten Übergang nicht fortsetzen
