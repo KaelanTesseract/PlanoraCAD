@@ -2,7 +2,11 @@
 
 use planora_drawing::ViewKind;
 use planora_drawing::section::*;
-use planora_kernel::{AnalyticKernel, BoolOp, Curve, Face, Id, Kernel, Loop, Solid, validate};
+use planora_kernel::blend::blend;
+use planora_kernel::{
+    AnalyticKernel, BlendEdge, BlendKind, BlendRequest, BoolOp, Curve, Face, Id, Kernel, Loop,
+    Solid, validate,
+};
 use planora_math::{DMat4, DVec3, Tolerance};
 
 fn k() -> AnalyticKernel {
@@ -787,4 +791,54 @@ fn safe_bounds_contain_fine_samples_and_stay_tight() {
     pts.push(m.transform_point3(DVec3::ZERO));
     pts.push(m.transform_point3(DVec3::new(0.0, 0.0, 10.0)));
     check_box("Dreiviertelkreis", &pac_solid, &pts);
+}
+
+/// Längsschnitt durch eine Bohrung mit gerundetem Rand: Die Ebene geht durch den Torus der
+/// Rundung (Achsmitte, knapp daneben, beliebig und nur noch durch den aufgeweiteten Rand).
+#[test]
+fn a_bore_with_a_rounded_rim_is_cut_lengthwise() {
+    let (r, f) = (10.0, 2.0);
+    let block = diff(&boxs(100.0, 60.0, 40.0), &bore_z(r, 50.0, 30.0, 40.0));
+    let on_rim =
+        |p: DVec3| (p.z - 40.0).abs() < 1e-6 && ((p.x - 50.0).hypot(p.y - 30.0) - r).abs() < 1e-6;
+    let edges: Vec<BlendEdge> = block
+        .edges
+        .iter()
+        .filter(|(_, e)| {
+            [0.0, 0.3, 1.0]
+                .iter()
+                .all(|t| on_rim(e.curve.point(e.t0 + (e.t1 - e.t0) * t)))
+        })
+        .map(|(edge, _)| BlendEdge {
+            edge,
+            first_face: None,
+        })
+        .collect();
+    assert!(!edges.is_empty(), "Rand der Bohrung");
+    let request = BlendRequest {
+        edges,
+        kind: BlendKind::Fillet { radius: f },
+        tangent_chain: true,
+    };
+    let s = blend(&block, &request, &tol()).unwrap().solid;
+    for d in [0.0, 0.5, 3.0, 11.0_f64] {
+        // Breite der Öffnung über die Höhe: bis 38 die Bohrung, darüber der Viertelkreis
+        // z = 38 + f · sin t, Halbmesser r + f − f · cos t.
+        let half = |radius: f64| (radius * radius - d * d).max(0.0).sqrt();
+        let n = 200_000;
+        let h = std::f64::consts::FRAC_PI_2 / f64::from(n);
+        let rim: f64 = (0..n)
+            .map(|i| {
+                let t = (f64::from(i) + 0.5) * h;
+                2.0 * half(r + f - f * t.cos()) * f * t.cos() * h
+            })
+            .sum();
+        let want = 100.0 * 40.0 - 2.0 * half(r) * (40.0 - f) - rim;
+        cut_matches(
+            &s,
+            &plane(ViewKind::Front, 30.0 + d),
+            want,
+            &format!("d {d}"),
+        );
+    }
 }
