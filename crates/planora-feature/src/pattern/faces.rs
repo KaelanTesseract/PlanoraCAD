@@ -6,7 +6,8 @@ use std::sync::atomic::AtomicBool;
 
 use planora_drawing::parts::BodyKey;
 use planora_i18n::tr;
-use planora_kernel::face_ops::{PasteTool, face_groups, paste_tool};
+use planora_kernel::boolean::face_probe_point;
+use planora_kernel::face_ops::{FaceOpError, PasteTool, face_groups, paste_tool};
 use planora_kernel::{AnalyticKernel, Face, FaceTag, Id, Solid, copy_role};
 use planora_math::{DMat4, DVec3, Tolerance};
 
@@ -175,6 +176,27 @@ fn picked(
     Ok(out)
 }
 
+/// `faces` und alle Flächen mit gleicher Marke auf derselben Trägerfläche: die Stücke einer
+/// geteilten Fläche.
+fn with_pieces(solid: &Solid, faces: &[Id<Face>], tol: &Tolerance) -> Vec<Id<Face>> {
+    let mut out = faces.to_vec();
+    for f in faces {
+        let face = &solid.faces[*f];
+        let Some(tag) = &face.tag else { continue };
+        for g in solid.faces_with_tag(tag) {
+            let on_same = || {
+                let p = face_probe_point(solid, g, tol)?;
+                let (u, v) = face.surface.project(p);
+                Some(face.surface.point(u, v).distance(p) <= tol.linear * 10.0)
+            };
+            if !out.contains(&g) && on_same() == Some(true) {
+                out.push(g);
+            }
+        }
+    }
+    out
+}
+
 /// „Optimiert“: alles, was am fertigen Körper von den Schritten `steps` stammt.
 pub(super) fn optimized_plays(
     doc: &Document,
@@ -305,11 +327,23 @@ impl Bench<'_> {
         let tol = self.kernel.tolerance;
         let whole = |m: &Moves| m.iter().fold(DMat4::IDENTITY, |all, m| m.matrix * all);
         let places: Vec<DMat4> = moves.iter().map(whole).collect();
-        let tools: Vec<PasteTool> = face_groups(&source.solid, &source.faces)
-            .iter()
-            .map(|g| paste_tool(&source.solid, g, &places, &tol))
-            .collect::<Result<_, _>>()
-            .map_err(kernel_error)?;
+        let tools = |faces: &[Id<Face>]| -> Result<Vec<PasteTool>, FaceOpError> {
+            face_groups(&source.solid, faces)
+                .iter()
+                .map(|g| paste_tool(&source.solid, g, &places, &tol))
+                .collect()
+        };
+        // Bilden die gefundenen Flächen keine Form, kann ein früherer Schritt eine davon nach der
+        // Wahl geteilt haben: Dann gehören alle ihre Stücke dazu.
+        let tools = tools(&source.faces).or_else(|e| {
+            let all = with_pieces(&source.solid, &source.faces, &tol);
+            if matches!(e, FaceOpError::NotPatternable) && all.len() > source.faces.len() {
+                tools(&all).map_err(|_| e)
+            } else {
+                Err(e)
+            }
+        });
+        let tools = tools.map_err(kernel_error)?;
         for (m, matrix) in moves.iter().zip(&places) {
             let mark = |t: &FaceTag| {
                 m.iter().fold(t.clone(), |t, m| FaceTag {

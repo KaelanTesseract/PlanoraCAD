@@ -476,3 +476,72 @@ fn faces_of_a_drilled_hole() {
     ok(&d, id);
     expect(&d, &[(40000.0 - 3.0 * one, 12)]);
 }
+
+/// Teilt vor dem Schritt `before` die Flächen `faces` des Körpers `body` an der Ebene `base` im
+/// Abstand `at`; der Schritt danach rechnet neu.
+fn split_before(
+    d: &mut Document,
+    before: FeatureId,
+    faces: FacePick,
+    (base, at): (StandardPlane, f64),
+) -> FeatureId {
+    let index = d.features().iter().position(|f| f.id == before).unwrap();
+    d.set_marker(index).unwrap();
+    let plane = PlaneFeature {
+        def: PlaneDef::Offset {
+            base: PlaneBase::Standard(base),
+            distance: at,
+            to: None,
+        },
+        offset: 0.0,
+        size: Default::default(),
+    };
+    let plane = d.add_feature("Ebene", FeatureKind::Plane(plane)).unwrap();
+    let kind = FeatureKind::SplitFace(SplitFaceSpec {
+        faces: vec![faces],
+        tools: vec![SplitTool::Plane(PlaneBase::Plane(plane))],
+        kind: FaceSplitKind::Surface { extend: true },
+    });
+    let split = d.add_feature("Fläche teilen", kind).unwrap();
+    ok(d, split);
+    d.set_marker(d.features().len()).unwrap();
+    split
+}
+
+/// M-F5: Eine gewählte Fläche, die ein früherer Schritt nachträglich teilt, kommt ganz mit: Alle ihre
+/// Stücke zählen, nicht nur das nächste.
+#[test]
+fn a_picked_face_split_later_comes_along_with_all_its_pieces() {
+    let hole = near(10.0, 20.0, 2.0);
+    let wall = |p: DVec3| near(20.0, 20.0, 4.0)(p) && p.z > 10.01 && p.z < 14.9;
+    let top = |p: DVec3| near(20.0, 20.0, 4.0)(p) && p.z > 14.9;
+    let cases: [(&str, &dyn Fn(DVec3) -> bool, _); 4] = [
+        ("Lochwand quer", &hole, (StandardPlane::XY, 5.0)),
+        ("Lochwand längs", &hole, (StandardPlane::XZ, -20.0)),
+        ("Zapfenwand", &wall, (StandardPlane::XY, 12.0)),
+        ("Zapfendeckel", &top, (StandardPlane::YZ, 21.0)),
+    ];
+    for (name, on, plane) in cases {
+        let mut d = Document::new();
+        plate(&mut d);
+        boss(&mut d);
+        pin(&mut d, (10.0, 20.0), 2.0, 0.0, 15.0, BodyOp::Cut);
+        let b = first(&d);
+        let all = |p: DVec3| near(20.0, 20.0, 4.0)(p) && p.z > 10.01 || near(10.0, 20.0, 2.0)(p);
+        let picks = pick(&d, b, all);
+        let id = add(&mut d, faces(vec![picks], 2.0, 50.0));
+        ok(&d, id);
+        let part = pick(&d, b, on);
+        split_before(&mut d, id, part, plane);
+        ok(&d, id);
+        let v: f64 = d
+            .visible_bodies()
+            .iter()
+            .map(|v| exact(d.body(v.body).unwrap()))
+            .sum();
+        assert!(
+            (v - (40000.0 + 2.0 * 251.327 - 2.0 * 125.664)).abs() < 0.5,
+            "{name}: {v}"
+        );
+    }
+}
