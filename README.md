@@ -270,6 +270,16 @@ cargo deny check
 
 Den vollen Lauf mit allen Schritten erledigt `powershell -File tools\pruefung.ps1` (Windows) bzw. `powershell -File tools\pruefung.ps1 -Linux` (prüft den aktuellen Commit in WSL Ubuntu mit `tools/pruefung.sh`). Die Integrationstests eines Crates liegen als einzelne Dateien in `tests/`, werden aber über `tests/all.rs` zu einem Testprogramm gebündelt; nach dem Anlegen einer neuen Testdatei `python tools/bundle-tests.py` ausführen.
 
+**Handtest per Fernsteuerung (Windows):** Mit einem eigenen Testbuild lässt sich die App bedienen, ohne Maus und Tastatur zu belegen. Dafür `egui-mcp` einrichten (`cargo install egui_mcp --version 0.3.0 --locked`; die Version muss zu egui passen), dann:
+
+```powershell
+cargo build -p planora-app --features fernsteuerung-test
+powershell -File tools\fern-test.ps1 -Start
+powershell -File tools\fern-test.ps1 -Ende -Ordner <ausgegebener Ordner>
+```
+
+`-Start` nennt die Adresse für `egui-mcp` und legt einen eigenen Testordner an, eigene Projekte und Einstellungen bleiben unberührt. Die Verbindung hat kein Passwort und ist nur auf diesem Rechner erreichbar. Der Schalter ist standardmäßig aus; `tools\build-installer.ps1` bricht ab, wenn er in der Programmdatei steckt.
+
 Unter Ubuntu braucht es zusätzlich die Bibliotheken aus [Unter Ubuntu](#unter-ubuntu) (dieselben wie in `.github/workflows/ci.yml`). Vor einem Merge wird lokal unter Windows und Ubuntu geprüft; die CI (`ci.yml`) läuft von Hand vor einem Release.
 
 Jeden Montag prüft `.github/workflows/deps-check.yml` alle fremden Bibliotheken (auch die der Beispiel-Plug-ins): Sicherheitsmeldungen, Lizenzen, neuere Fassungen und die Ausnahmen in `deny.toml`. Der Bericht steht im Issue „Wöchentliche Prüfung der Bibliotheken“; bei einer Sicherheitsmeldung wird der Lauf rot. Geändert wird dabei nichts. Lokal geht dasselbe mit `python .github/scripts/deps_report.py` (braucht `cargo-deny` und `cargo-outdated`).

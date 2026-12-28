@@ -4376,6 +4376,15 @@ pub fn dialog_for_request(state: &mut AppState) -> Option<CreateDialog> {
 }
 
 impl eframe::App for PlanoraApp {
+    /// Nur mit dem Feature `fernsteuerung-test` (nie in Release-Builds): Im ferngesteuerten Test
+    /// zählen echte Maus und Tastatur nicht.
+    #[cfg(feature = "fernsteuerung-test")]
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if matches!(crate::remote_test::addr_from_env(), Ok(Some(_))) {
+            crate::remote_test::block_real_input(raw_input);
+        }
+    }
+
     /// Läuft vor jedem `ui` und – anders als `ui` – auch bei minimiertem oder verdecktem Fenster
     /// (eframe plant dann gedrosselte Wiederholungen ein). Deshalb stehen hier das Schließen
     /// und die Autosicherung.

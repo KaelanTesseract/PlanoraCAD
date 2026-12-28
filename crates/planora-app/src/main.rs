@@ -4,6 +4,16 @@ use planora_app::app::PlanoraApp;
 use planora_render::gpu::{DEPTH_BUFFER_BITS, MSAA_SAMPLES, STENCIL_BUFFER_BITS};
 
 fn main() -> eframe::Result {
+    // Nur mit dem Feature `fernsteuerung-test` (nie in Release-Builds): Eine andere Adresse als
+    // dieser Rechner beendet das Programm, bevor eframe sie öffnet.
+    #[cfg(feature = "fernsteuerung-test")]
+    let remote = match planora_app::remote_test::addr_from_env() {
+        Ok(addr) => addr,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
+    };
     // Protokoll im Datenordner (neben der Konfiguration), noch vor allem anderen.
     let mut run = (None, planora_app::crash::StartFinding::Clean);
     if let Some(data_dir) = planora_project::config::Config::config_path().parent() {
@@ -55,6 +65,11 @@ fn main() -> eframe::Result {
     {
         viewport = planora_app::update_install::restore_window(viewport, &window);
         place = Some(p);
+    }
+    #[cfg(feature = "fernsteuerung-test")]
+    if remote.is_some() {
+        viewport = viewport.with_inner_size(planora_app::remote_test::WINDOW_SIZE);
+        place = None;
     }
     // Ohne lesbares Symbol bleibt das Standardsymbol des Systems.
     if let Some(icon) = planora_app::logo::window_icon() {
