@@ -68,7 +68,10 @@ fn main() -> eframe::Result {
     }
     #[cfg(feature = "fernsteuerung-test")]
     if remote.is_some() {
-        viewport = viewport.with_inner_size(planora_app::remote_test::WINDOW_SIZE);
+        // Ohne Fokus öffnen: Wer gerade am Rechner tippt, soll nicht unterbrochen werden.
+        viewport = viewport
+            .with_inner_size(planora_app::remote_test::WINDOW_SIZE)
+            .with_active(false);
         place = None;
     }
     // Ohne lesbares Symbol bleibt das Standardsymbol des Systems.

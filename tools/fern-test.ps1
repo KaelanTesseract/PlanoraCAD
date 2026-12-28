@@ -131,6 +131,24 @@ while (-not $bereit -and (Get-Date) -lt $frist) {
     try { $verbindung.Connect("127.0.0.1", $Port); $bereit = $true } catch { Start-Sleep -Milliseconds 300 } finally { $verbindung.Close() }
 }
 if (-not $bereit) { Stop-Skript "Keine Verbindung nach 60 s (Prozess $($app.Id)). Aufraeumen: -Ende -Ordner `"$Ordner`"" }
+
+# Die App beachtet -WindowStyle Minimized nicht, darum hier minimieren (7 = SW_SHOWMINNOACTIVE:
+# ohne das Fenster zu wechseln, in dem gerade gearbeitet wird). Bilder gehen auch minimiert.
+Add-Type -Namespace FernTest -Name Fenster -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int befehl);
+[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+'@
+$frist = (Get-Date).AddSeconds(10)
+$minimiert = $false
+while (-not $minimiert -and (Get-Date) -lt $frist) {
+    $app.Refresh()
+    if ($app.HasExited) { Stop-Skript "Die App hat sich beendet (Code $($app.ExitCode)). Testordner: $Ordner" }
+    $fenster = $app.MainWindowHandle
+    if ($fenster -ne [IntPtr]::Zero) { [void][FernTest.Fenster]::ShowWindowAsync($fenster, 7) }
+    Start-Sleep -Milliseconds 300
+    if ($fenster -ne [IntPtr]::Zero) { $minimiert = [FernTest.Fenster]::IsIconic($fenster) }
+}
+if (-not $minimiert) { "Hinweis: Das Fenster liess sich nicht minimieren." }
 "Adresse: 127.0.0.1:$Port"
 "Ordner:  $Ordner"
 "Prozess: $($app.Id)"
