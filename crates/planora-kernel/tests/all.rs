@@ -198,6 +198,8 @@ mod split;
 mod split_body;
 #[path = "split_faces.rs"]
 mod split_faces;
+#[path = "split_oval.rs"]
+mod split_oval;
 #[path = "surface_ops.rs"]
 mod surface_ops;
 #[path = "surfsurf.rs"]

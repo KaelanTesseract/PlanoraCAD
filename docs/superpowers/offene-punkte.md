@@ -5639,7 +5639,8 @@ Stand: 2026-12-25. Plan: `plans/2026-12-24-tp13-etappe3-teilen-kombinieren.md`, 
 - **Silhouette „Nur Flächen teilen“ (S4, S7):** Fusion scheitert dort. PlanoraCAD teilt an derselben Ebene, die Fusion beim Volumen nimmt.
 - **„Körper mit Wandung teilen“ an offenen Kisten (S11):** Fusion baut einen Falz von 1 mm. PlanoraCAD meldet, dass das nicht geht; am geschlossenen Hohlkörper geht es.
 - **Freiformflächen** als Werkzeug und als zu teilende Fläche: Meldung. Splines in Skizzen gehen als Werkzeug (P17).
-- **Ovale Zylinder und Kegel** (entstehen durch ungleichmäßigen Maßstab, TP 9) gehen nicht als Teilungswerkzeug; „Silhouette geteilt“ geht an Körpern mit solchen Flächen nicht. Beides gibt eine Meldung. Grund: Der Kernel rechnet ihre Schnitte und Silhouetten für das Teilen noch nicht.
+- ~~**Ovale Zylinder und Kegel** gehen nicht als Teilungswerkzeug und nicht bei „Silhouette geteilt“.~~ Erledigt am 28.12.2026 (T-C16, Restpunkte 5.7, `tests/split_oval.rs`); die Schnittflächen bleiben genau oval. Freiformflächen fehlen noch (Restpunkte 5.9).
+- **Silhouette längs eines runden Zylinders mit schrägem Deckel:** Die Höhe der Trennebene kommt aus Proben und kann bei runden Wänden etwas neben der genauen Stelle liegen; bei ovalen wird sie genau gerechnet. Rund bleibt es so, damit sich alte Modelle nicht ändern.
 - **Nächstgelegener Punkt am Zylinder (Q11c, Q17b):** Fusion lehnt manche Kurven ohne erkennbare Regel ab. PlanoraCAD lotet sie auf die Fläche.
 - **Reihenfolge der neuen Körper** im Browser: nach Größe; Fusion hat keine feste Regel (P3, P25). Beim Verbinden behält das Stück mit dem Ziel den Platz.
 - **Aneinandergrenzende Werkzeugflächen** beim Körperteilen lehnt Fusion ab; PlanoraCAD teilt nacheinander.

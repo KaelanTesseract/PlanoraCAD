@@ -18,7 +18,7 @@ use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
 use crate::topology::{Edge, EdgeUse, Face, Solid, edge_uses};
 use planora_i18n::tr;
-use planora_math::{DVec3, Frame, TAU, Tolerance};
+use planora_math::{DVec3, Frame, PI, TAU, Tolerance};
 use std::sync::atomic::AtomicBool;
 
 /// Unter diesem Betrag steht eine Fläche längs der Ansichtsrichtung (Sinus des Winkels).
@@ -151,7 +151,9 @@ pub fn parting(solid: &Solid, view: DVec3, tol: &Tolerance) -> Result<Parting, F
 fn is_wall(s: &Surface, view: DVec3) -> bool {
     match s {
         Surface::Plane { frame } => frame.z.dot(view).abs() < ALONG,
-        Surface::Cylinder { frame, .. } => frame.z.cross(view).length() < ALONG,
+        Surface::Cylinder { frame, .. } | Surface::EllipticCylinder { frame, .. } => {
+            frame.z.cross(view).length() < ALONG
+        }
         _ => false,
     }
 }
@@ -392,15 +394,28 @@ impl<'a> Body<'a> {
                 };
                 let probes = (1..WALL_PROBES).map(|i| i as f64 / WALL_PROBES as f64);
                 out.extend(probes.filter_map(span));
-                // Am Ende selbst wechselt die Wand; der Wert folgt aus zwei Stellen daneben.
+                // Am Ende selbst wechselt die Wand; der Wert folgt aus zwei Stellen daneben, an
+                // Ovalen aus dreien.
                 for (end, sign) in [(0.0, 1.0), (1.0, -1.0)] {
                     let near = span(end + sign * NEAR_END);
                     let next = span(end + sign * 2.0 * NEAR_END);
                     if let (Some(a), Some(b)) = (near, next) {
+                        // Zieht die Krümmung ab; ohne dritte Stelle ist sie 0.
+                        let third = g
+                            .surface
+                            .is_elliptic()
+                            .then(|| span(end + sign * 3.0 * NEAR_END));
+                        let bend = third.flatten().map_or((DVec3::ZERO, 0.0, 0.0), |c| {
+                            (
+                                a.foot - 2.0 * b.foot + c.foot,
+                                a.low - 2.0 * b.low + c.low,
+                                a.high - 2.0 * b.high + c.high,
+                            )
+                        });
                         out.push(WallSpan {
-                            foot: 2.0 * a.foot - b.foot,
-                            low: 2.0 * a.low - b.low,
-                            high: 2.0 * a.high - b.high,
+                            foot: 2.0 * a.foot - b.foot + bend.0,
+                            low: 2.0 * a.low - b.low + bend.1,
+                            high: 2.0 * a.high - b.high + bend.2,
                         });
                     }
                 }
@@ -469,7 +484,9 @@ impl<'g> Wall<'g> {
 
     fn position(&self, p: DVec3) -> f64 {
         match &self.g.surface {
-            Surface::Cylinder { .. } => self.g.surface.project(p).0.rem_euclid(TAU),
+            Surface::Cylinder { .. } | Surface::EllipticCylinder { .. } => {
+                self.g.surface.project(p).0.rem_euclid(TAU)
+            }
             s => (p - s.frame().origin).dot(self.dir),
         }
     }
@@ -479,7 +496,9 @@ impl<'g> Wall<'g> {
         let s = &self.g.surface;
         let sign = if self.g.same_sense { 1.0 } else { -1.0 };
         match s {
-            Surface::Cylinder { .. } => (s.point(x, 0.0), s.normal(x, 0.0) * sign),
+            Surface::Cylinder { .. } | Surface::EllipticCylinder { .. } => {
+                (s.point(x, 0.0), s.normal(x, 0.0) * sign)
+            }
             s => (s.frame().origin + self.dir * x, s.frame().z * sign),
         }
     }
@@ -495,6 +514,21 @@ impl<'g> Wall<'g> {
                     let top = top.normalize_or_zero() * *radius;
                     points.extend([frame.origin + top, frame.origin - top]);
                 }
+                // An runden Wänden bleiben Ellipsen wie bisher bei den Proben, damit alte Modelle
+                // ihren Schnitt behalten.
+                if let (
+                    true,
+                    Curve::Ellipse {
+                        frame,
+                        major,
+                        minor,
+                    },
+                ) = (self.g.surface.is_elliptic(), &s.curve)
+                {
+                    let (x, y) = (self.view.dot(frame.x), self.view.dot(frame.y));
+                    let t = (y * minor).atan2(x * major);
+                    points.extend([s.curve.point(t), s.curve.point(t + PI)]);
+                }
                 for p in points {
                     let x = self.position(p);
                     if body.foot(self.at(x).0).distance(body.foot(p)) <= body.gap() {
@@ -505,7 +539,7 @@ impl<'g> Wall<'g> {
         }
         out.sort_by(f64::total_cmp);
         out.dedup_by(|a, b| (*a - *b).abs() < 1e-7);
-        if matches!(self.g.surface, Surface::Cylinder { .. }) {
+        if !matches!(self.g.surface, Surface::Plane { .. }) {
             // Rundum: Der letzte Abschnitt reicht über die Naht zum ersten.
             let first = out.first().copied().unwrap_or(0.0);
             out.push(first + TAU);
@@ -521,15 +555,21 @@ fn outline_curves(s: &Surface, view: DVec3, tol: &Tolerance) -> Result<Vec<Curve
         dir: (b - a).normalize(),
     };
     let f = s.frame();
-    let (x, y, z) = (view.dot(f.x), view.dot(f.y), view.dot(f.z));
+    // Bei Ovalen zeigt die Normale entlang cos(u) · x + sin(u) / Verhältnis · y - Neigung · z.
+    let (x, y, z) = (view.dot(f.x), view.dot(f.y) / s.axis_ratio(), view.dot(f.z));
     let across = x.hypot(y);
     Ok(match s {
         Surface::Plane { .. } => Vec::new(),
-        Surface::Cylinder { .. } if across < ALONG => Vec::new(),
-        Surface::Cylinder { .. } | Surface::Cone { .. } => {
+        Surface::Cylinder { .. } | Surface::EllipticCylinder { .. } if is_wall(s, view) => {
+            Vec::new()
+        }
+        Surface::Cylinder { .. }
+        | Surface::Cone { .. }
+        | Surface::EllipticCylinder { .. }
+        | Surface::EllipticCone { .. } => {
             // Normale = e(u) - slope · z; sie steht quer zu `view`, wo cos(u - m) = slope · z / across.
             let slope = match s {
-                Surface::Cone { slope, .. } => *slope,
+                Surface::Cone { slope, .. } | Surface::EllipticCone { slope, .. } => *slope,
                 _ => 0.0,
             };
             let c = slope * z / across.max(f64::MIN_POSITIVE);
@@ -557,10 +597,7 @@ fn outline_curves(s: &Surface, view: DVec3, tol: &Tolerance) -> Result<Vec<Curve
                 radius,
             })
             .collect(),
-        Surface::Torus { .. }
-        | Surface::EllipticCylinder { .. }
-        | Surface::EllipticCone { .. }
-        | Surface::Nurbs(_) => {
+        Surface::Torus { .. } | Surface::Nurbs(_) => {
             return Err(FaceOpError::Unsupported(tr!(
                 "kernel-face-op-silhouette-surface"
             )));
