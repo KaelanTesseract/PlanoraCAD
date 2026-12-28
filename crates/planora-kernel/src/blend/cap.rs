@@ -157,10 +157,25 @@ fn rail_curve(g: &EdgeGeom, p: DVec3) -> Option<Curve> {
     }
 }
 
+/// Liegt `p` auf der Rundung zwischen ihren beiden Berührkurven (längs des Zugs beliebig weit)?
+pub(super) fn within_section(g: &EdgeGeom, at_end: bool, p: DVec3, weld: f64) -> bool {
+    let section = if at_end {
+        &g.section_end
+    } else {
+        &g.section_start
+    };
+    section_back(g, section, p).is_some_and(|q| section.closest(q).1 <= weld)
+}
+
 /// Anteil auf dem Endquerschnitt, von dem aus der Punkt `p` der Rundungsfläche längs des Zugs
 /// erreicht wird.
 fn section_share(g: &EdgeGeom, section: &Seg, p: DVec3) -> Option<f64> {
-    let back = match &g.contact_a {
+    Some(section.closest(section_back(g, section, p)?).0)
+}
+
+/// Der Punkt `p` längs des Zugs in die Ebene des Endquerschnitts zurückgeschoben.
+fn section_back(g: &EdgeGeom, section: &Seg, p: DVec3) -> Option<DVec3> {
+    Some(match &g.contact_a {
         Curve::Line { dir, .. } => p - *dir * (p - section.start()).dot(*dir),
         Curve::Circle { frame, .. } => {
             let radial = |q: DVec3| {
@@ -171,8 +186,7 @@ fn section_share(g: &EdgeGeom, section: &Seg, p: DVec3) -> Option<f64> {
             level + radial(section.start()).normalize_or_zero() * radial(p).length()
         }
         _ => return None,
-    };
-    Some(section.closest(back).0)
+    })
 }
 
 /// Schnitt der analytischen Rundungsfläche mit `surface` nahe ihrem Ende, von `from` bis `to`
@@ -221,7 +235,7 @@ fn trace(
 }
 
 /// Schnitt der Rundung mit `surface` zwischen zwei Punkten: geschlossene Formel, sonst [`trace`].
-fn cap_between(
+pub(super) fn cap_between(
     g: &EdgeGeom,
     at_end: bool,
     surface: &Surface,

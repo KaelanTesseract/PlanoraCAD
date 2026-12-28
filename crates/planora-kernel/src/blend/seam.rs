@@ -148,6 +148,8 @@ pub(super) struct RailPart {
 pub(super) enum Source {
     /// Berührkurve dieser Rundung (auf Fläche A?).
     Contact(usize, bool),
+    /// Stück einer Nachbarrundung auf dieser Fläche (Gehrung, K4); die Kante dahinter wird gekürzt.
+    Miter,
     Seam(Id<Edge>),
     Other,
 }
@@ -185,7 +187,7 @@ impl NewLoop {
     pub fn replaced(&self) -> Vec<bool> {
         self.sources
             .iter()
-            .map(|s| matches!(s, Source::Contact(..)))
+            .map(|s| matches!(s, Source::Contact(..) | Source::Miter))
             .collect()
     }
 }
@@ -338,14 +340,18 @@ pub(super) fn replace_rails(
         let mut sources = vec![Source::Contact(a.geom, a.on_a); pieces.len()];
         // Neue Kanten zwischen der alten Ecke und dem Ende der Berührkurve (K3).
         if !run.g.closed {
+            let source = |cut: &EndCut| match cut.a_incoming {
+                Some(_) => Source::Other,
+                None => Source::Miter,
+            };
             if let Some(l) = run.starts.side_link(a.on_a).filter(|_| lo_part == 0) {
                 pieces.insert(0, l.clone());
-                sources.insert(0, Source::Other);
+                sources.insert(0, source(run.starts));
             }
             let ends_here = hi_part + 1 == run.g.rail.parts.len();
             if let Some(l) = run.ends.side_link(a.on_a).filter(|_| ends_here) {
                 pieces.push(l.reversed());
-                sources.push(Source::Other);
+                sources.push(source(run.ends));
             }
         }
         if !a.along {

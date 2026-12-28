@@ -67,7 +67,7 @@ pub struct CapPiece {
 /// Kante endet (K3).
 #[derive(Clone, Debug)]
 pub struct CapLink {
-    /// Von der Ecke zum Berührpunkt.
+    /// Von der Ecke zum Berührpunkt; bei einer Gehrung (K4) vom neuen Ende der dritten Kante.
     pub seg: Seg,
     /// Liegt sie auch auf der Nachbarfläche der Rundung? Sonst trennt sie die Abschlussfläche von
     /// deren Nachbarn, und die Kante gibt es dort schon.

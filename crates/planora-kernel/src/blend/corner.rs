@@ -1,30 +1,30 @@
 //! Ecken im Stil „rollende Kugel“ (Spec §4.3, R7, P6): Zwei gerundete Kanten an einer Ecke
-//! treffen sich an der winkelhalbierenden Ebene (Gehrung, nur bei spiegelgleicher Lage, sonst
-//! benannt abgelehnt); drei Rundungen mit gleichem Radius an einer Ecke aus drei Ebenen bekommen
+//! treffen sich an der Schnittkurve ihrer Flächen (Gehrung): bei spiegelgleicher Lage auf der
+//! winkelhalbierenden Ebene (`miter_pair`), sonst allgemein (`miter_general`, K4); drei
+//! Rundungen mit gleichem Radius an einer Ecke aus drei Ebenen bekommen
 //! ein Kugelstück um den Punkt im Abstand r von allen drei Ebenen (auch bei schiefen Ecken,
 //! Task 17; die Ebenen dürfen nur nicht fast parallel sein, `MIN_CORNER_DET`).
 //!
 //! Grenzen (bewusst): keine Ecken an Hautflächen (Freiformkanten, variabler Radius; abgelehnt
 //! schon in `build.rs` mit `march::variable_corner`), keine Ecken aus drei Fasen, keine konkaven Kugelecken, keine Kugelecken an gekrümmten Flächen.
 //!
-//! Gehrung nur, wenn sie die Schnittmenge der einzeln gerundeten Körper ist (P6): Die dritte,
-//! ungerundete Kante an der Ecke muss dieselbe Art (konvex/konkav) haben wie die beiden
-//! gerundeten. An einer einspringenden Ecke (zwei konvexe Kanten, dritte konkav) wiche die
-//! Gehrung davon ab; das wird benannt abgelehnt. Die Gehrung gilt erst als bewiesen, wenn beide
-//! Abschlusskurven auf der Gehrungsebene zusammenfallen und jede an Stützstellen auf der
-//! Rundungsfläche der anderen Kante liegt.
+//! Die Gehrung ist die Schnittmenge der einzeln gerundeten Körper (P6), wenn alle drei Kanten
+//! konvex sind, sonst ihre Vereinigung bzw. an einspringenden Ecken umgekehrt. Sie gilt erst als
+//! bewiesen, wenn die Abschlusskurve an Stützstellen auf beiden Rundungsflächen liegt. Treffen
+//! eine konvexe und eine konkave gerundete Kante zusammen, bleibt es bei einer Meldung.
 
 use super::analytic::{EdgeGeom, outward_sense};
 use super::build::{
-    CapOn, EndCut, ON_CURVE_FACTOR, blend_tol, chain_loop, cut_with, cut_within, loop_patch,
-    orient_outer, same_cut, three_faces,
+    CapLink, CapOn, CapPiece, END_SEARCH_FACTOR, EndCut, ON_CURVE_FACTOR, blend_tol, chain_loop,
+    cut_with, cut_within, end_param, loop_patch, orient_outer, same_cut, three_faces,
 };
+use super::cap::{cap_between, within_section};
 use super::chain::leaving_direction;
 use super::error::BlendError;
 use super::topo::role_label;
 use super::topo::{edge_angle, edge_sides, face_name, vertex_edges};
 use crate::boolean::{Piece, Seg};
-use crate::geometry::Surface;
+use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
 use crate::topology::{Face, FaceTag, Solid, Vertex};
 use planora_i18n::tr;
@@ -35,6 +35,8 @@ use planora_math::{DVec3, Frame, Tolerance};
 const MIN_CORNER_DET: f64 = 1e-6;
 /// Spielraum der Pol-Prüfung des Kugelstücks (Baryzentrische Koordinaten).
 const POLE_MARGIN: f64 = 1e-6;
+/// Newton-Schritte bis zum Treffpunkt zweier Berührkurven.
+const MEET_STEPS: usize = 20;
 /// Stützstellen je Abschlusskurve, an denen geprüft wird, dass sie auf der anderen Rundungsfläche
 /// (Gehrung) bzw. auf der Kugel (Kugelstück) liegt.
 const CORNER_PROBES: usize = 16;
@@ -115,28 +117,14 @@ pub fn miter_pair(
             n = third.len()
         )));
     };
-    let convex_third = edge_sides(solid, *third, None)
+    edge_sides(solid, *third, None)
         .and_then(|s| edge_angle(solid, *third, &s))
         .map_err(|_| {
             BlendError::Corner(tr!(
                 "kernel-corner-third-not-sharp",
                 faces = names(solid, &faces)
             ))
-        })?
-        .convex;
-    if convex_third != gi.convex {
-        let (rounded, other) = if gi.convex {
-            (tr!("kernel-word-convex-adj"), tr!("kernel-word-concave"))
-        } else {
-            (tr!("kernel-word-concave-adj"), tr!("kernel-word-convex"))
-        };
-        return Err(BlendError::Corner(tr!(
-            "kernel-corner-mixed",
-            faces = names(solid, &faces),
-            rounded = rounded,
-            other = other
-        )));
-    }
+        })?;
     let vp = solid.vertices[v].point;
     let n = (leaving_direction(solid, gi.rail.tip_edge(ei), v)
         - leaving_direction(solid, gj.rail.tip_edge(ej), v))
@@ -151,28 +139,194 @@ pub fn miter_pair(
     let plane = Surface::Plane {
         frame: Frame::from_origin_normal(vp, n),
     };
-    let cut = |g: &EdgeGeom, end: bool| {
-        cut_with(g, end, &plane, vp, tol).ok_or_else(|| {
-            BlendError::Corner(tr!(
-                "kernel-corner-cannot-join",
-                faces = names(solid, &faces)
-            ))
-        })
-    };
-    let ((ia, ib, ci), (ja, jb, cj)) = (cut(gi, ei)?, cut(gj, ej)?);
     let weld = ON_CURVE_FACTOR * blend_tol(solid, geoms, tol).linear;
-    if !(same_cut(&ci, &cj, weld)
+    if let (Some((ia, ib, ci)), Some((ja, jb, cj))) = (
+        cut_with(gi, ei, &plane, vp, tol),
+        cut_with(gj, ej, &plane, vp, tol),
+    ) && same_cut(&ci, &cj, weld)
         && lies_on(&ci, &gj.surface, weld)
-        && lies_on(&cj, &gi.surface, weld))
+        && lies_on(&cj, &gi.surface, weld)
     {
-        return Err(BlendError::Corner(tr!(
-            "kernel-corner-not-mirrored",
-            faces = names(solid, &faces)
-        )));
+        return Ok(vec![
+            (i, ei, EndCut::single(ia, ib, CapOn::Blend(j), ci, None)),
+            (j, ej, EndCut::single(ja, jb, CapOn::Blend(i), cj, None)),
+        ]);
     }
-    Ok(vec![
-        (i, ei, EndCut::single(ia, ib, CapOn::Blend(j), ci, None)),
-        (j, ej, EndCut::single(ja, jb, CapOn::Blend(i), cj, None)),
+    let common = if fj.contains(&fi[0]) { fi[0] } else { fi[1] };
+    let tip = |k: usize, end: bool| Tip {
+        index: k,
+        g: &geoms[k],
+        end,
+        common_a: geoms[k].sides.a.face == common,
+    };
+    miter_general(solid, &tip(i, ei), &tip(j, ej), vp, tol).ok_or_else(|| {
+        BlendError::Corner(tr!(
+            "kernel-corner-cannot-join",
+            faces = names(solid, &faces)
+        ))
+    })
+}
+
+/// Ende einer Rundung an der Ecke; `common_a`: Ihre Seite A ist die Fläche, die beide Rundungen
+/// gemeinsam haben.
+struct Tip<'a> {
+    index: usize,
+    g: &'a EdgeGeom,
+    end: bool,
+    common_a: bool,
+}
+
+impl Tip<'_> {
+    fn s_ref(&self) -> f64 {
+        if self.end {
+            self.g.range.1
+        } else {
+            self.g.range.0
+        }
+    }
+
+    /// Berührkurve auf der gemeinsamen Fläche.
+    fn near_contact(&self) -> &Curve {
+        if self.common_a {
+            &self.g.contact_a
+        } else {
+            &self.g.contact_b
+        }
+    }
+
+    /// Berührkurve auf der eigenen anderen Fläche.
+    fn far_contact(&self) -> &Curve {
+        if self.common_a {
+            &self.g.contact_b
+        } else {
+            &self.g.contact_a
+        }
+    }
+
+    fn far_face(&self) -> Id<Face> {
+        if self.common_a {
+            self.g.sides.b.face
+        } else {
+            self.g.sides.a.face
+        }
+    }
+
+    /// Abschluss aus Stücken von der gemeinsamen zur anderen Berührkurve.
+    fn end_cut(&self, near: f64, far: f64, mut pieces: Vec<CapPiece>) -> EndCut {
+        let (mut sa, mut sb) = (near, far);
+        if !self.common_a {
+            std::mem::swap(&mut sa, &mut sb);
+            pieces.reverse();
+            for p in &mut pieces {
+                p.curve = p.curve.reversed();
+            }
+        }
+        EndCut {
+            sa,
+            sb,
+            pieces,
+            at: None,
+            links: [None, None],
+            a_incoming: None,
+        }
+    }
+}
+
+/// Schnittpunkt zweier Kurven derselben Fläche nahe `sx` und `sy` (Newton auf dem kürzesten
+/// Abstand; er ist am Schnittpunkt null).
+fn meet(cx: &Curve, sx: f64, cy: &Curve, sy: f64, weld: f64) -> Option<(f64, f64)> {
+    let (mut s, mut t) = (sx, sy);
+    for _ in 0..MEET_STEPS {
+        let d = cx.point(s) - cy.point(t);
+        let (u, v) = (cx.tangent(s), cy.tangent(t));
+        let (uu, uv, vv) = (u.dot(u), u.dot(v), v.dot(v));
+        let det = uu * vv - uv * uv;
+        // Fast gleiche Richtung: kein sicherer Schnittpunkt.
+        if det.is_nan() || det <= MIN_CORNER_DET * uu * vv {
+            return None;
+        }
+        let (a, b) = (-d.dot(u), d.dot(v));
+        s += (a * vv + b * uv) / det;
+        t += (a * uv + b * uu) / det;
+    }
+    (cx.point(s).distance(cy.point(t)) <= weld).then_some((s, t))
+}
+
+/// Allgemeine Gehrung (K4): Die Rundungen enden an der Schnittkurve ihrer beiden Flächen. Sie
+/// beginnt, wo sich die Berührkurven auf der gemeinsamen Fläche treffen, und endet, wo eine der
+/// beiden Rundungen (`short`) ihre andere Fläche berührt. Von dort läuft die andere (`long`) auf
+/// dieser Fläche weiter bis zur dritten Kante.
+///
+/// Haben alle drei Kanten dieselbe Art, ist das Ergebnis bei konvexen Kanten die Schnittmenge der
+/// einzeln gerundeten Körper, bei konkaven ihre Vereinigung. An einer einspringenden Ecke (die
+/// dritte Kante hat die andere Art) ist es umgekehrt; die Kurven sind dieselben.
+fn miter_general(
+    solid: &Solid,
+    x: &Tip,
+    y: &Tip,
+    vp: DVec3,
+    tol: &Tolerance,
+) -> Option<CornerCuts> {
+    let weld = ON_CURVE_FACTOR * tol.linear;
+    let (nx, ny) = meet(
+        x.near_contact(),
+        x.s_ref(),
+        y.near_contact(),
+        y.s_ref(),
+        weld,
+    )?;
+    let start = x.near_contact().point(nx);
+    // Wo berührt eine der Rundungen ihre andere Fläche, noch auf der Rundung der anderen?
+    let hit = |short: &Tip, long: &Tip| {
+        let len = END_SEARCH_FACTOR * (short.g.reach + long.g.reach + tol.linear);
+        let s = end_param(
+            short.far_contact(),
+            short.s_ref(),
+            len,
+            &long.g.surface,
+            tol,
+        )?;
+        let q = short.far_contact().point(s);
+        within_section(long.g, long.end, q, weld).then_some((s, q))
+    };
+    let (short, long, near_short, near_long, (far_short, q)) = match (hit(x, y), hit(y, x)) {
+        (Some(h), None) => (x, y, nx, ny, h),
+        (None, Some(h)) => (y, x, ny, nx, h),
+        _ => return None,
+    };
+    // Vom Ende her gerechnet: Am Anfang berühren beide Rundungen dieselbe Fläche.
+    let shared = cap_between(long.g, long.end, &short.g.surface, (q, start), vp, tol)?.reversed();
+    if !(lies_on(&shared, &short.g.surface, weld) && lies_on(&shared, &long.g.surface, weld)) {
+        return None;
+    }
+    let face = short.far_face();
+    let surface = &solid.faces[face].surface;
+    let len = END_SEARCH_FACTOR * (long.g.reach + tol.linear);
+    let far_long = end_param(long.far_contact(), long.s_ref(), len, surface, tol)?;
+    let r = long.far_contact().point(far_long);
+    let rest = cap_between(long.g, long.end, surface, (q, r), vp, tol)?;
+    let piece = |on: CapOn, curve: Seg| CapPiece { on, curve };
+    let mut short_cut = short.end_cut(
+        near_short,
+        far_short,
+        vec![piece(CapOn::Blend(long.index), shared.clone())],
+    );
+    // Auf der Fläche folgt nach der Berührkurve das Stück der langen Rundung.
+    short_cut.links[usize::from(short.common_a)] = Some(CapLink {
+        seg: rest.reversed(),
+        on_side: true,
+    });
+    let long_cut = long.end_cut(
+        near_long,
+        far_long,
+        vec![
+            piece(CapOn::Blend(short.index), shared),
+            piece(CapOn::Face(face), rest),
+        ],
+    );
+    Some(vec![
+        (short.index, short.end, short_cut),
+        (long.index, long.end, long_cut),
     ])
 }
 
