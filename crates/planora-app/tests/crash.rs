@@ -572,3 +572,37 @@ fn a_panicking_reader_gives_an_error_and_no_report() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&src);
 }
+
+/// Rechnet eine Vorschau auf mehreren Fäden und einer davon panikt, fängt der Arbeiter das ab: kein
+/// Absturzbericht, auch wenn die Panik nicht in seinem eigenen Faden entsteht.
+#[test]
+fn a_panic_in_a_thread_of_a_preview_writes_no_report() {
+    use planora_app::thumbnail_cache::{Thumb, ThumbKey};
+    use planora_app::thumbnail_worker::{ThumbRequest, ThumbWorker};
+    let dir = temp_dir("vorschau-faden");
+    let diag = leaked_diag();
+    let mut done = Vec::new();
+    let calls = with_hook(&dir, diag, || {
+        let worker = ThumbWorker::start_with(|_| {
+            rayon::broadcast(|c| {
+                assert!(c.num_threads() > 1, "mehrere Fäden");
+                assert!(c.index() + 1 < c.num_threads(), "Testpanik im Rechenfaden");
+            });
+            unreachable!()
+        });
+        let request = |n: u32| ThumbRequest {
+            dir: format!("Dokument {n}").into(),
+            key: ThumbKey::new("a", n, "Haupt", true),
+        };
+        worker.set_queue(vec![request(1), request(2)], vec![]);
+        assert!(worker.wait_idle(Duration::from_secs(30)));
+        done = worker.poll();
+    });
+    assert_eq!(calls, 2, "der vorherige Hook läuft bei beiden");
+    let failed =
+        |d: &&planora_app::thumbnail_worker::ThumbDone| matches!(d.outcome.thumb, Thumb::Failed(_));
+    assert_eq!(done.iter().filter(failed).count(), 2);
+    let files = reports(&dir);
+    assert!(files.is_empty(), "{files:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

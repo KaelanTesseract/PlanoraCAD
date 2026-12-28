@@ -201,6 +201,7 @@ impl ThumbWorker {
         let inner = Arc::clone(&shared);
         let body: Spawn = Box::new(move || {
             let _alive = AliveGuard(&inner);
+            let _threads = crate::crash::expected_panic_threads();
             run(&inner, &tx, &work);
         });
         if spawn(body).is_err() {

@@ -3395,6 +3395,7 @@ dependencies = [
  "planora-text",
  "planora-update",
  "png",
+ "rayon",
  "resvg",
  "semver",
  "serde_json",
