@@ -1,7 +1,10 @@
 //! Format 54 (Restpunkte M-B1): eine mit „Projizieren“ in die Skizze geholte Achse. Nur eine
 //! Skizze damit wird als Format 54 geschrieben; alles andere bleibt Byte für Byte bei seiner Nummer.
 
-use planora_feature::planes::StdAxis;
+use planora_feature::pattern::construct::ConstructionRef;
+use planora_feature::pattern::layout::{Spread, Way};
+use planora_feature::pattern::step::*;
+use planora_feature::planes::{PointRef, StdAxis};
 use planora_feature::*;
 use planora_i18n::tr;
 use planora_math::Tolerance;
@@ -180,6 +183,58 @@ fn an_exact_axis_on_a_surface_needs_it_and_comes_back() {
         encode_version(&snap).unwrap()
     };
     assert!(!text_of(false).contains("achsen_exakt"));
+    let text = text_of(true);
+    let back = decode_version(&text, "x.json").unwrap();
+    assert_eq!(encode_version(&back).unwrap(), text);
+    let mut v = value(&text);
+    v["format"] = 53.into();
+    assert!(decode_version(&v.to_string(), "x.json").is_err());
+}
+
+/// Eine Anordnung auf einem geschlossenen Pfad (M-D6) braucht Format 54, auf einem offenen nicht.
+#[test]
+fn a_pattern_on_a_closed_path_needs_it_and_comes_back() {
+    let text_of = |closed: bool| {
+        let mut d = Document::new();
+        let mut sk = Sketch::new(StandardPlane::XY.frame(), "Pfad", Tolerance::default());
+        let c = sk.add_point(0.0, 0.0).unwrap();
+        let curve = sk.add_circle(c, 20.0).unwrap();
+        let sketch = d
+            .add_feature(
+                "Pfad",
+                FeatureKind::Sketch(SketchFeature {
+                    sketch: sk,
+                    plane: SketchPlane::Standard(StandardPlane::XY),
+                    copies: vec![],
+                    formulas: Default::default(),
+                    text_formulas: Default::default(),
+                }),
+            )
+            .unwrap();
+        let row = PathRow {
+            edges: vec![AxisEdgeRef::Sketch { sketch, curve }],
+            flip: false,
+            closed,
+            count: 3.0,
+            spread: Spread::Spacing,
+            value: 20.0,
+            start: 0.0,
+            way: Way::One,
+            along: true,
+        };
+        let step = PatternStep {
+            objects: PlacedObjects::Construction(ConstructionRef::Point(PointRef::Origin)),
+            layout: PatternLayout::Path(row),
+            suppressed: vec![],
+            names: Default::default(),
+        };
+        d.add_feature("A", FeatureKind::Pattern(Box::new(step)))
+            .unwrap();
+        let snap = d.snapshot();
+        assert_eq!(required_format(&snap) == 54, closed);
+        encode_version(&snap).unwrap()
+    };
+    assert!(!text_of(false).contains("geschlossen"));
     let text = text_of(true);
     let back = decode_version(&text, "x.json").unwrap();
     assert_eq!(encode_version(&back).unwrap(), text);

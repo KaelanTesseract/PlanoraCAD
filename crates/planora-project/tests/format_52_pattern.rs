@@ -230,6 +230,7 @@ fn with_construction() -> (Document, Vec<FeatureId>) {
     let path = |spread, way, along: bool| PathRow {
         edges: vec![AxisEdgeRef::Sketch { sketch, curve }],
         flip: !along,
+        closed: false,
         count: 3.0,
         spread,
         // Zählt ab dem Anfang des Pfads: Startpunkt 22,5 mm und 20 mm dahinter.

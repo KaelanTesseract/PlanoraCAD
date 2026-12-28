@@ -390,3 +390,71 @@ fn a_trimmed_or_extended_end_keeps_the_pattern() {
     assert_eq!(s.solve().status, SolveStatus::Solved);
     assert!(near(middles(&s, id)[1], 40.0, 5.0));
 }
+
+/// Rechteck 40 × 30 als geschlossener Pfad ab der Linie (0 | 0)–(40 | 0).
+fn rectangle(s: &mut Sketch) -> [CurveId; 4] {
+    let p = [(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (0.0, 30.0)]
+        .map(|(x, y)| s.add_point(x, y).unwrap());
+    [0, 1, 2, 3].map(|i| s.add_line(p[i], p[(i + 1) % 4]).unwrap())
+}
+
+/// Lagen in Fusion gemessen (M-D6), 8 Kopien im Abstand 12: Der Pfad behält seine vier Linien, ist
+/// nach Rundung oder Fase offen und beginnt am freien Ende der ersten. Nur den Sprung am Ende der
+/// ersten Linie bei Ecke (0 | 0) macht PlanoraCAD nicht nach, dort läuft der Pfad weiter.
+#[test]
+fn a_closed_path_opens_at_a_rounded_or_cut_corner() {
+    let at_start = [
+        (12.0, 0.0),
+        (24.0, 0.0),
+        (35.0, 1.0),
+        (35.0, 13.0),
+        (35.0, 25.0),
+        (28.0, 30.0),
+        (16.0, 30.0),
+        (4.0, 30.0),
+    ];
+    let at_second = [
+        (-12.0, 0.0),
+        (-24.0, 0.0),
+        (-35.0, 1.0),
+        (-35.0, 13.0),
+        (-35.0, 25.0),
+        (-28.0, 30.0),
+        (-16.0, 30.0),
+        (-4.0, 30.0),
+    ];
+    for round in [true, false] {
+        for (picks, want) in [
+            ([(0, 10.0, 0.0), (3, 0.0, 10.0)], at_start),
+            ([(0, 30.0, 0.0), (1, 40.0, 10.0)], at_second),
+        ] {
+            let mut s = sketch();
+            let path = rectangle(&mut s);
+            let src = dash(&mut s, (0.0, 0.0));
+            let mut kind = on_path(&path);
+            if let PatternKind::Path { along, .. } = &mut kind {
+                *along = false;
+            }
+            let id = s.add_pattern(&plan(kind, src, 9, 12.0)).unwrap();
+            assert!(near(middles(&s, id)[3], 40.0, 8.0));
+            let [a, b] = picks.map(|(i, x, y): (usize, f64, f64)| CurvePick {
+                curve: path[i],
+                at: DVec2::new(x, y),
+            });
+            if round {
+                let plan = s.fillet_plan(a, b, 5.0).unwrap();
+                s.add_fillet(&plan, None).unwrap();
+            } else {
+                let plan = s.chamfer_plan(a, b, ChamferKind::Equal(5.0)).unwrap();
+                s.add_chamfer(&plan).unwrap();
+            }
+            assert!(s.pattern(id).is_some(), "das Muster bleibt");
+            assert_eq!(path_of(&s, id), path);
+            assert_eq!(s.solve().status, SolveStatus::Solved);
+            let got = middles(&s, id);
+            for (g, (x, y)) in got.iter().zip(want) {
+                assert!(near(*g, x, y), "{got:?} statt {want:?}");
+            }
+        }
+    }
+}

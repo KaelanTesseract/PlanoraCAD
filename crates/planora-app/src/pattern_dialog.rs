@@ -478,6 +478,7 @@ impl PatternForm {
             PatternType::Path => PatternLayout::Path(PathRow {
                 edges: self.path.edges().to_vec(),
                 flip: self.path.flip,
+                closed: self.path.closed(state),
                 count: read(&n.path_count, count_label(None))?,
                 spread: self.path_spread,
                 value: read(&n.distance, tr!("pattern-field-distance"))?,

@@ -435,3 +435,32 @@ fn a_manual_reverse_survives_another_pick() {
         "bleibt, wie der Nutzer es wollte"
     );
 }
+
+/// Ein geschlossener Pfad wird als solcher im Schritt vermerkt; öffnet ihn später eine gerundete
+/// Ecke, beginnt er am freien Ende der ersten Linie (M-D6).
+#[test]
+fn a_closed_path_is_remembered_in_the_step() {
+    let (mut rig, t) = open();
+    form(&mut rig).set_text(FieldKey::Abstand1, "10");
+    assert!(!made(&mut rig).closed);
+    let mut s = Sketch::new(Frame::WORLD, "Skizze 2", Tolerance::default());
+    let p = [(0.0, -50.0), (40.0, -50.0), (40.0, -90.0), (0.0, -90.0)];
+    let p = p.map(|(x, y)| s.add_point(x, y).unwrap());
+    let lines = [0, 1, 2, 3].map(|i| s.add_line(p[i], p[(i + 1) % 4]).unwrap());
+    let kind = FeatureKind::Sketch(SketchFeature {
+        sketch: s,
+        plane: SketchPlane::Standard(StandardPlane::XY),
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    });
+    let id = rig.st().add_feature(None, kind).unwrap();
+    rig.settle();
+    click(&mut rig, id, lines[0]);
+    assert_eq!(form(&mut rig).path().0.len(), 4);
+    assert!(made(&mut rig).closed);
+    click(&mut rig, id, lines[2]);
+    assert!(!made(&mut rig).closed, "eine Linie herausgenommen");
+    click(&mut rig, t.sketch, t.line);
+    assert!(!made(&mut rig).closed);
+}

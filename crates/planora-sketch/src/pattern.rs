@@ -193,6 +193,7 @@ pub(crate) struct PathBefore {
     /// Alle geänderten Kurven liegen auf dem Pfad (sonst gehören neue Stücke nicht dazu).
     whole: bool,
     ends: Option<[DVec3; 2]>,
+    closed: bool,
 }
 
 /// Ein Exemplar an der Lage `at`: Punkte parallel zu `PatternData::source_points`, Kurven
@@ -1423,11 +1424,12 @@ impl Sketch {
             PatternKind::Path {
                 curves: path, flip, ..
             } if curves.iter().any(|c| path.contains(c)) => {
-                let ends = self.pattern_path(path, *flip).ok();
+                let run = self.pattern_path(path, *flip).ok();
                 Some(PathBefore {
                     id,
                     whole: curves.iter().all(|c| path.contains(c)),
-                    ends: ends.map(|p| [p.at(0.0).0, p.at(p.length()).0]),
+                    closed: run.as_ref().is_some_and(Path::is_closed),
+                    ends: run.map(|p| [p.at(0.0).0, p.at(p.length()).0]),
                 })
             }
             _ => None,
@@ -1466,6 +1468,37 @@ impl Sketch {
             }
         }
         self.dissolve_cycles();
+    }
+
+    /// Nach Rundung oder Fase mit dem neuen Stück `new`: Ein geschlossener Pfad behält wie in
+    /// Fusion nur seine bisherigen Kurven, ist danach offen und beginnt am freien Ende der ersten
+    /// (M-D6). Für alle anderen gilt [`Sketch::mend_pattern_paths`].
+    pub(crate) fn mend_pattern_corners(&mut self, before: Vec<PathBefore>, new: CurveId) {
+        let (rings, rest): (Vec<_>, Vec<_>) = before.into_iter().partition(|b| b.closed && b.whole);
+        for b in rings {
+            let Some(PatternKind::Path { curves, .. }) =
+                self.pattern(b.id).map(|d| d.kind.clone())
+            else {
+                continue;
+            };
+            let Ok(open) = self.pattern_path(&curves, false) else {
+                self.dissolve(b.id);
+                continue;
+            };
+            let parts = curves.iter().filter_map(|&c| {
+                let p = self.path_piece(c, &Frame::WORLD)?;
+                Some([p.start(), p.end()])
+            });
+            let head = open.at(0.0).0;
+            let turned = open.from_first_free_end(parts, self.tol.linear);
+            if turned.at(0.0).0.distance(head) > self.tol.linear
+                && let PatternKind::Path { flip, .. } = &mut self.patterns[b.id].kind
+            {
+                *flip = !*flip;
+            }
+            self.touch_structure();
+        }
+        self.mend_pattern_paths(rest, &[new]);
     }
 
     /// Beim Löschen der Kurve `c`: Muster, deren Vorlage, Exemplar oder Richtungslinie sie ist,

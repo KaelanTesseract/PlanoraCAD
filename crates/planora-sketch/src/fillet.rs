@@ -1084,7 +1084,7 @@ impl Sketch {
                 }
                 None => Some(s.add_constraint(ConstraintKind::Radius(arc, plan.radius))?),
             };
-            s.mend_pattern_paths(paths, &[arc]);
+            s.mend_pattern_corners(paths, arc);
             Ok(FilletIds {
                 arc,
                 center,
@@ -1171,7 +1171,7 @@ impl Sketch {
                     })?);
                 }
             }
-            s.mend_pattern_paths(paths, &[line]);
+            s.mend_pattern_corners(paths, line);
             Ok(ChamferIds {
                 line,
                 touch,

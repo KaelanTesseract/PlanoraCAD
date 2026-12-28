@@ -3422,6 +3422,9 @@ pub enum AnordnungslageDto {
     Pfad {
         kanten: Vec<AchsKanteDto>,
         umgekehrt: bool,
+        /// Beim Wählen geschlossen (ab Format 54).
+        #[serde(default, skip_serializing_if = "is_false")]
+        geschlossen: bool,
         anzahl: f64,
         verteilung: String,
         wert: f64,

@@ -343,7 +343,8 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
 
 /// Braucht der Stand Format 54? Eine Skizze mit einer projizierten Achse
 /// ([`CopySource::ProjectedAxis`]), auch wenn die Achse selbst gelöscht ist, mit einem Drehprofil um
-/// die projizierte Achse oder mit einer exakt auf Flächen projizierten Achse. [`decode_version`]
+/// die projizierte Achse oder mit einer exakt auf Flächen projizierten Achse; dazu
+/// jede Anordnung auf einem geschlossenen Pfad ([`PathRow::closed`]). [`decode_version`]
 /// prüft damit auch gelesene Dateien.
 pub fn needs_format_54(s: &Snapshot) -> bool {
     s.features.iter().any(|f| match &f.kind {
@@ -353,6 +354,7 @@ pub fn needs_format_54(s: &Snapshot) -> bool {
             CopySource::OnSurface(p) => p.exact,
             _ => false,
         }),
+        FeatureKind::Pattern(p) => matches!(&p.layout, PatternLayout::Path(p) if p.closed),
         _ => false,
     })
 }
@@ -4728,6 +4730,7 @@ fn pattern_layout_to(l: &PatternLayout) -> AnordnungslageDto {
         PatternLayout::Path(p) => AnordnungslageDto::Pfad {
             kanten: p.edges.iter().map(axis_edge_to).collect(),
             umgekehrt: p.flip,
+            geschlossen: p.closed,
             anzahl: p.count,
             verteilung: spread_name(p.spread).to_string(),
             wert: p.value,
@@ -4766,6 +4769,7 @@ fn pattern_layout_from(origin: &str, name: &str, d: &AnordnungslageDto) -> Resul
         AnordnungslageDto::Pfad {
             kanten,
             umgekehrt,
+            geschlossen,
             anzahl,
             verteilung,
             wert,
@@ -4778,6 +4782,7 @@ fn pattern_layout_from(origin: &str, name: &str, d: &AnordnungslageDto) -> Resul
             PatternLayout::Path(PathRow {
                 edges: kanten.iter().map(edge).collect::<Result<_>>()?,
                 flip: *umgekehrt,
+                closed: *geschlossen,
                 count: num(origin, &|| tr!("pattern-field-count"), *anzahl)?,
                 spread: spread_from(origin, name, verteilung)?,
                 value: num(origin, &|| tr!("proj-l-distance"), *wert)?,
