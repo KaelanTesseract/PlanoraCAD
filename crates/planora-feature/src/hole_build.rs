@@ -13,7 +13,9 @@ use crate::combine::body_bounds;
 use crate::compute::{checked, input_sketch};
 use crate::error::FeatureError;
 use crate::extrude_options::Participants;
-use crate::hole::{HoleEdge, HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap};
+use crate::hole::{
+    HoleEdge, HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap, MAX_HOLE_POINTS,
+};
 use crate::hole_profile::{HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile};
 use crate::hole_target::{Floor, OVERLONG, Target, resolve_target};
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
@@ -187,6 +189,13 @@ fn starts(
     let mut missing = 0;
     let mut seen = HashSet::with_capacity(points.len());
     for (sketch, point) in points {
+    if points.len() > MAX_HOLE_POINTS {
+        return Err(invalid(tr!(
+            "hole-error-too-many-points",
+            n = points.len().to_string(),
+            max = MAX_HOLE_POINTS.to_string()
+        )));
+    }
         // Derselbe Punkt zweimal gewählt gibt eine Bohrung.
         if !seen.insert((*sketch, *point)) {
             continue;

@@ -18,6 +18,10 @@ use crate::points::CenterRef;
 use crate::refs::EdgeRef;
 use crate::thread_library::{self, TaperDims, ThreadDims, ThreadLibrary, ThreadStandard};
 
+/// So viele Skizzenpunkte nimmt eine Bohrung höchstens; mehr entstehen nur in kaputten oder
+/// präparierten Dateien und rechneten ohne Ende.
+pub const MAX_HOLE_POINTS: usize = 10_000;
+
 /// Beständige Nummer einer Bohrung in ihren Flächennamen (`Bohrung {Nummer} {Zone}`). Punkt-Ids
 /// beginnen in jeder Skizze von vorn, darum gehört die Id der Skizze dazu. Beide Ids werden nicht
 /// neu vergeben: Punkte bleiben nach dem Löschen als leerer Platz stehen, Feature-Ids zählen nur

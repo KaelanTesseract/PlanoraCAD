@@ -5959,6 +5959,7 @@ hole-error-size = Jedes Maß der Bohrung muss größer als 0 sein.
 hole-error-angle = Der Winkel der Bohrung liegt außerhalb des gültigen Bereichs.
 hole-error-counterbore-depth = Die Tiefe der Bohrung muss größer als die Tiefe der zylindrischen Senkung sein.
 hole-error-sink-diameter = Der Durchmesser der Senkung muss größer als der Durchmesser der Bohrung sein.
+hole-error-too-many-points = Die Bohrung hat zu viele Skizzenpunkte ({ $n }); erlaubt sind höchstens { $max }. Verteile sie auf mehrere Bohrungen.
 hole-error-no-point = Wähle mindestens einen Skizzenpunkt für die Bohrung.
 hole-error-face-name = Eine Fläche der Bohrung lässt sich keinem Teil ihres Profils zuordnen. Ändere ein Maß der Bohrung ein wenig und versuche es noch einmal.
 feature-role-hole = Bohrung { $key } { $zone }

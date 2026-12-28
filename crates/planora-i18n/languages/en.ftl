@@ -5981,6 +5981,7 @@ hole-error-size = Every size of the hole must be greater than 0.
 hole-error-angle = The angle of the hole is outside the valid range.
 hole-error-counterbore-depth = The hole depth must be greater than the counterbore depth.
 hole-error-sink-diameter = The counterbore or countersink diameter must be greater than the hole diameter.
+hole-error-too-many-points = The hole has too many sketch points ({ $n }); at most { $max } are allowed. Split them across several holes.
 hole-error-no-point = Select at least one sketch point for the hole.
 hole-error-face-name = A face of the hole cannot be matched to a part of its profile. Change a size of the hole slightly and try again.
 feature-role-hole = Hole { $key } { $zone }

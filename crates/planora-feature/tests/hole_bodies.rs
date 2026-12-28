@@ -1046,3 +1046,31 @@ fn a_body_reached_by_editing_the_hole_keeps_its_later_move() {
         assert!(d.snapshot().same_content(&start), "wie vor dem Bearbeiten");
     }
 }
+
+/// Übermäßig viele Punkte (etwa aus einer präparierten Datei) meldet der Schritt, statt zu rechnen.
+#[test]
+fn far_too_many_points_are_refused() {
+    let (mut d, s, ids) = zylinder(&raster());
+    let id = bohre(&mut d, bohrung(s, &ids));
+    assert_ok(&d, id);
+    let limit = planora_feature::hole::MAX_HOLE_POINTS;
+    for (n, fine) in [(limit, true), (limit + 1, false)] {
+        d.update(id, |k| {
+            if let FeatureKind::Hole(h) = k {
+                h.placement = HolePlacement::FromSketch(vec![(s, ids[0]); n]);
+            }
+        })
+        .unwrap();
+        match &d.feature(id).unwrap().status {
+            FeatureStatus::Ok => assert!(fine, "{n}"),
+            FeatureStatus::Error(e) => {
+                assert!(!fine, "{e}");
+                assert!(
+                    e.contains(&n.to_string()) && e.contains(&limit.to_string()),
+                    "{e}"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
