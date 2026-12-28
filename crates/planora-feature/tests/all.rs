@@ -162,10 +162,16 @@ mod pattern_construct;
 mod pattern_faces;
 #[path = "pattern_features.rs"]
 mod pattern_features;
+#[path = "pattern_holes.rs"]
+mod pattern_holes;
 #[path = "pattern_layout.rs"]
 mod pattern_layout;
 #[path = "pattern_path.rs"]
 mod pattern_path;
+#[path = "pattern_thread_lines.rs"]
+mod pattern_thread_lines;
+#[path = "pattern_threads.rs"]
+mod pattern_threads;
 #[path = "placement.rs"]
 mod placement;
 #[path = "planes.rs"]

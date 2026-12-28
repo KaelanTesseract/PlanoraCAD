@@ -629,8 +629,8 @@ fn compute_unchecked(
         FeatureKind::SplitFace(spec) => crate::split::compute_split_face(split_env, spec),
         FeatureKind::Taper(spec) => crate::taper::compute_taper(split_env, spec),
         FeatureKind::SilhouetteSplit(spec) => crate::split::compute_silhouette(split_env, spec),
-        FeatureKind::Pattern(p) => p.compute(doc, kernel, id, visible),
-        FeatureKind::Mirror(m) => m.compute(doc, kernel, id, visible),
+        FeatureKind::Pattern(p) => p.compute(doc, kernel, id, visible, cancel),
+        FeatureKind::Mirror(m) => m.compute(doc, kernel, id, visible, cancel),
         FeatureKind::Combine(spec) => {
             crate::combine_step::compute_combine(doc, visible, id, spec, kernel)
         }

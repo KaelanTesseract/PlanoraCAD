@@ -11,7 +11,7 @@ use std::f64::consts::{PI, TAU};
 use crate::hole::{HoleFeature, HoleTap};
 use crate::hole_build::{drills, face_mark};
 use crate::hole_thread::{reach, span, thread_shape, thread_zone};
-use crate::hole_wall::Walls;
+use crate::hole_wall::{Copied, Walls};
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, FeatureStatus};
 use crate::thread::{ThreadFeature, ThreadMark};
 
@@ -192,7 +192,7 @@ fn without(open: &[(f64, f64)], (a, b): (f64, f64), eps: f64) -> Vec<(f64, f64)>
 /// `back` führt dorthin zurück. `None`, wenn die Fläche dort nicht rund um diese Achse liegt oder
 /// keine Zylinder- oder Kegelfläche ist. Maßstab macht aus einer runden Wand eine andere Größe oder
 /// eine Ellipse; erst der Weg zurück zeigt, ob ein späterer Schritt sie geändert hat.
-fn radius_at(
+pub(crate) fn radius_at(
     s: &Surface,
     back: &DMat4,
     origin: DVec3,
@@ -345,6 +345,10 @@ fn hole_threads<'d>(
                     origin,
                     dir,
                 };
+                // Als Flächen kopiert wächst das volle Gewinde mit der Wand.
+                let full = matches!(h.tap, HoleTap::Tapped { range: None, .. });
+                let grown = full && group.copied == Some(Copied::AsFaces);
+                let end = if grown { f64::INFINITY } else { end };
                 for (start, end) in wall.ranges(start, end, eps, covered) {
                     let Some((radius, pitch, half_angle, right_handed)) =
                         thread_shape(&h.tap, d, start)
@@ -362,7 +366,7 @@ fn hole_threads<'d>(
                         radius,
                         pitch,
                         half_angle,
-                        right_handed,
+                        right_handed: right_handed != group.keeps_hand,
                         placed,
                     });
                 }
@@ -430,7 +434,14 @@ fn face_threads<'d>(
                         origin,
                         dir,
                     };
-                    for (start, end) in wall.ranges(m.start, m.end, eps, covered) {
+                    // Über die ganze Länge folgt das Gewinde an der Kopie deren Wand.
+                    let whole = t.part.is_none() && group.copied.is_some();
+                    let (start, end) = if whole {
+                        (f64::NEG_INFINITY, f64::INFINITY)
+                    } else {
+                        (m.start, m.end)
+                    };
+                    for (start, end) in wall.ranges(start, end, eps, covered) {
                         let new = CosmeticThread {
                             feature: id,
                             body: *r,
@@ -442,7 +453,7 @@ fn face_threads<'d>(
                             radius: t.radius(),
                             pitch: t.thread.dims.pitch,
                             half_angle: 0.0,
-                            right_handed: t.thread.right_handed,
+                            right_handed: t.thread.right_handed != group.keeps_hand,
                             placed,
                         };
                         let known = |o: &CosmeticThread| o.body == *r && same_line(o, &new, eps);

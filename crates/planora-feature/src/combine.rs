@@ -158,7 +158,7 @@ pub(crate) fn tools_for(
         FeatureKind::Revolve { .. } => {
             crate::revolve_build::tools_for(doc, kernel, id, kind, visible, home)
         }
-        FeatureKind::Hole(h) => crate::hole_build::tools(doc, kernel, id, h, visible),
+        FeatureKind::Hole(h) => crate::hole_build::tools_for(doc, kernel, id, h, visible, home),
         _ => Err(FeatureError::InvalidInput(tr!("feature-kind-fixed"))),
     }
 }

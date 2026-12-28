@@ -345,6 +345,66 @@ impl Setting<'_> {
     }
 }
 
+/// Setzt die Gewinde des Schritts `spec` an den Flächen `picks` von `s` ein: die Stücke des Körpers
+/// und jede Gewindewand mit ihrem Bereich.
+#[allow(clippy::type_complexity)]
+fn threaded(
+    spec: &ThreadFeature,
+    s: &Solid,
+    picks: &[Picked],
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Result<(Vec<Solid>, Vec<(Wall, (f64, f64))>), FeatureError> {
+    let form = form_of(&spec.thread, spec.internal);
+    let jobs = jobs(s, picks, tol);
+    let unfit = jobs.iter().filter(|j| !j.fits(&form, tol));
+    let faces: Vec<Id<Face>> = unfit
+        .flat_map(|j| j.walls.iter().flat_map(|w| &w.pieces))
+        .map(|p| p.face)
+        .collect();
+    let unfit: Vec<Picked> = faces.iter().filter_map(|f| Picked::of(s, *f)).collect();
+    let mut pieces = resize(s, &unfit, spec.radius(), tol, cancel)?;
+    let set = Setting {
+        spec,
+        form,
+        before: s,
+        tol,
+        cancel,
+    };
+    let mut made = Vec::new();
+    for job in &jobs {
+        let mut found = false;
+        let mut next = Vec::with_capacity(pieces.len());
+        for piece in pieces {
+            for (solid, thread) in set.insert(job, piece)? {
+                next.push(solid);
+                found |= thread.is_some();
+                made.extend(thread);
+            }
+        }
+        pieces = next;
+        if !found {
+            return Err(FeatureError::InvalidInput(tr!("thread-error-face")));
+        }
+    }
+    Ok((pieces, made))
+}
+
+/// Die Stücke von `s`, nachdem die Flächen `picks` das Gewinde `spec` bekommen haben, modelliert
+/// oder nur auf Maß gebracht (für die Kopien einer Anordnung).
+pub(crate) fn thread_faces(
+    spec: &ThreadFeature,
+    s: &Solid,
+    picks: &[Picked],
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Solid>, FeatureError> {
+    if spec.modeled {
+        return Ok(threaded(spec, s, picks, tol, cancel)?.0);
+    }
+    resize(s, picks, spec.radius(), tol, cancel)
+}
+
 /// Schritt „Gewinde“ mit modellierten Gängen. `before` sind Körper und Flächen je Auswahl.
 pub(crate) fn compute(
     doc: &Document,
@@ -354,46 +414,16 @@ pub(crate) fn compute(
     tol: &Tolerance,
     cancel: Option<&AtomicBool>,
 ) -> Result<Computed, FeatureError> {
-    let form = form_of(&spec.thread, spec.internal);
     let made: RefCell<Vec<Made>> = RefCell::default();
     let (mut computed, sources) = face_edit::rebuild(doc, id, &spec.picks, |i| {
         let (s, picks) = &before[i];
-        let jobs = jobs(s, picks, tol);
-        let unfit = jobs.iter().filter(|j| !j.fits(&form, tol));
-        let faces: Vec<Id<Face>> = unfit
-            .flat_map(|j| j.walls.iter().flat_map(|w| &w.pieces))
-            .map(|p| p.face)
-            .collect();
-        let unfit: Vec<Picked> = faces.iter().filter_map(|f| Picked::of(s, *f)).collect();
-        let mut pieces = resize(s, &unfit, spec.radius(), tol, cancel)?;
-        let set = Setting {
-            spec,
-            form,
-            before: s,
-            tol,
-            cancel,
-        };
-        for job in &jobs {
-            let mut found = false;
-            let mut next = Vec::with_capacity(pieces.len());
-            for piece in pieces {
-                for (solid, thread) in set.insert(job, piece)? {
-                    next.push(solid);
-                    if let Some((wall, range)) = thread {
-                        found = true;
-                        made.borrow_mut().push(Made {
-                            source: i,
-                            wall,
-                            range,
-                        });
-                    }
-                }
-            }
-            pieces = next;
-            if !found {
-                return Err(FeatureError::InvalidInput(tr!("thread-error-face")));
-            }
-        }
+        let (pieces, new) = threaded(spec, s, picks, tol, cancel)?;
+        let new = new.into_iter().map(|(wall, range)| Made {
+            source: i,
+            wall,
+            range,
+        });
+        made.borrow_mut().extend(new);
         Ok(pieces)
     })?;
     // Sie tragen keine Linie, verdecken aber die eines früheren kosmetischen Gewindes.
@@ -422,6 +452,89 @@ pub(crate) fn compute(
 /// Nummer des Körpers, Wand darin und ein Bereich auf ihr.
 type WallAt = (usize, Wall, (f64, f64));
 
+/// Die Wände mit der Marke `mark` in den Körpern `bodies`, ihre Tiefen im Rahmen `frame`.
+fn walls_at<'s>(
+    bodies: impl Iterator<Item = &'s Solid>,
+    mark: &FaceTag,
+    frame: &Frame,
+    tol: &Tolerance,
+) -> Vec<WallAt> {
+    let mut walls: Vec<WallAt> = Vec::new();
+    for (body, s) in bodies.enumerate() {
+        for face in s.faces_with_tag(mark) {
+            if walls.iter().any(|(b, w, _)| *b == body && w.has(face)) {
+                continue;
+            }
+            if let Some(w) = Wall::of(s, face, tol) {
+                let along = moved((w.lo, w.hi), w.frame(), frame);
+                walls.push((body, w, along));
+            }
+        }
+    }
+    walls
+}
+
+/// Der Teil des Bereichs `(start, end)` aus `frame` auf jeder Wand, in ihrem Rahmen.
+fn on_walls(
+    walls: Vec<WallAt>,
+    frame: &Frame,
+    (start, end): (f64, f64),
+    tol: &Tolerance,
+) -> Vec<WallAt> {
+    let on = |(body, wall, (lo, hi)): WallAt| {
+        let (a, b) = (lo.max(start), hi.min(end));
+        let range = moved((a, b), frame, wall.frame());
+        (b - a > tol.linear).then_some((body, wall, range))
+    };
+    walls.into_iter().filter_map(on).collect()
+}
+
+/// Schneidet das Gewinde an der Wand in `s`; der innere Fehler lässt `s`, wie es ist.
+fn cut_wall(
+    s: &mut Solid,
+    (_, wall, range): &WallAt,
+    form: ThreadForm,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Result<Result<(), ThreadFormError>, FeatureError> {
+    let Some(now) = wall.again(s, form.crest, tol) else {
+        return Ok(Err(ThreadFormError::Wall));
+    };
+    let range = moved(*range, wall.frame(), now.frame());
+    match now.cut(s, form, range, tol, cancel) {
+        Ok(threaded) => {
+            *s = threaded;
+            Ok(Ok(()))
+        }
+        Err(ThreadFormError::Cancelled) => Err(FeatureError::Cancelled),
+        Err(e) => Ok(Err(e)),
+    }
+}
+
+/// Schneidet das Gewinde der Kopie einer Bohrung: an den Wänden mit der Marke `mark` im Bereich
+/// `range` ab `frame`. Liefert die Körper mit Gewinde und, wo es nicht ging, den ersten Grund.
+pub(crate) fn thread_copy(
+    bodies: &mut [&mut Solid],
+    mark: &FaceTag,
+    frame: &Frame,
+    range: (f64, f64),
+    form: ThreadForm,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Result<(Vec<usize>, Option<String>), FeatureError> {
+    let walls = walls_at(bodies.iter().map(|s| &**s), mark, frame, tol);
+    let walls = on_walls(walls, frame, range, tol);
+    let mut fault = walls.is_empty().then_some(ThreadFormError::TooShort);
+    let mut done = Vec::new();
+    for w in walls {
+        match cut_wall(bodies[w.0], &w, form, tol, cancel)? {
+            Ok(()) => done.push(w.0),
+            Err(e) => fault = fault.or(Some(e)),
+        }
+    }
+    Ok((done, fault.as_ref().map(reason)))
+}
+
 /// Setzt die Gewinde der Bohrung `h` in die gebohrten Körper `bodies` ein. Scheitern nur einige, ganz
 /// oder an einem Teil ihrer Wand, sind das Warnungen mit ihrer Zahl; dort bleibt die Wand glatt.
 pub(crate) fn thread_holes(
@@ -449,30 +562,14 @@ pub(crate) fn thread_holes(
             continue;
         };
         let mark = face_mark(id, d.key, HoleZone::Wall);
-        let mut walls: Vec<WallAt> = Vec::new();
-        for (body, s) in bodies.iter().enumerate() {
-            for face in s.faces_with_tag(&mark) {
-                if walls.iter().any(|(b, w, _)| *b == body && w.has(face)) {
-                    continue;
-                }
-                if let Some(w) = Wall::of(s, face, tol) {
-                    let along = moved((w.lo, w.hi), w.frame(), &d.frame);
-                    walls.push((body, w, along));
-                }
-            }
-        }
+        let walls = walls_at(bodies.iter(), &mark, &d.frame, tol);
         let (start, end) = span(doc, h, d, depth)?.unwrap_or_default();
         let past = |(.., (_, hi)): &WallAt| end > hi + tol.linear;
         if range.is_some() && !walls.is_empty() && walls.iter().all(past) {
             let text = tr!("thread-error-modeled-hole-length");
             return Err(FeatureError::InvalidInput(text));
         }
-        let on_wall = walls.into_iter().filter_map(|(body, wall, (lo, hi))| {
-            let (a, b) = (lo.max(start), hi.min(end));
-            let range = moved((a, b), &d.frame, wall.frame());
-            (b - a > tol.linear).then_some((body, wall, range))
-        });
-        plan.push(on_wall.collect());
+        plan.push(on_walls(walls, &d.frame, (start, end), tol));
     }
     let mut any = false;
     let (mut whole, mut partial) = (Vec::new(), Vec::new());
@@ -480,22 +577,13 @@ pub(crate) fn thread_holes(
         let mut made = false;
         // Eine Senkung kann die ganze Wand genommen haben.
         let mut fault = walls.is_empty().then_some(ThreadFormError::TooShort);
-        for (body, wall, range) in walls {
-            let s = &mut bodies[body];
-            let cut = match wall.again(s, form.crest, tol) {
-                Some(now) => {
-                    let range = moved(range, wall.frame(), now.frame());
-                    now.cut(s, form, range, tol, cancel)
-                }
-                None => Err(ThreadFormError::Wall),
-            };
-            match cut {
-                Ok(threaded) => {
-                    *s = threaded;
+        for w in walls {
+            let s = &mut bodies[w.0];
+            match cut_wall(s, &w, form, tol, cancel)? {
+                Ok(()) => {
                     s.assign_origin(id.0);
                     made = true;
                 }
-                Err(ThreadFormError::Cancelled) => return Err(FeatureError::Cancelled),
                 Err(e) => fault = fault.or(Some(e)),
             }
         }

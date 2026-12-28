@@ -16,6 +16,7 @@ use crate::error::FeatureError;
 use crate::hole::HoleTarget;
 use crate::hole_build::{SAME_SLOPE, invalid, turned};
 use crate::model::Document;
+use crate::pattern::home::Home;
 use crate::planes::{PARALLEL_SIN, PlaneBase, resolve_plane_base, resolve_point};
 use crate::refs::resolve_face;
 
@@ -29,29 +30,63 @@ pub(crate) enum Target {
     Point(DVec3),
 }
 
+/// `home` bringt das Ziel für die Kopie einer Anordnung an den Ort des Originals.
 pub(crate) fn resolve_target(
     doc: &Document,
     target: &HoleTarget,
     solids: &[&Solid],
     tol: &Tolerance,
+    home: &Home,
 ) -> Result<Target, FeatureError> {
+    let plane = |base: &PlaneBase, frame: &Frame| {
+        let back = home.base(base);
+        Target::Surface(Surface::Plane {
+            frame: Frame::from_origin_normal(
+                back.transform_point3(frame.origin),
+                back.transform_vector3(frame.z),
+            ),
+        })
+    };
     Ok(match target {
-        HoleTarget::Point(p) => Target::Point(resolve_point(doc, p, solids, tol)?),
-        HoleTarget::Base(PlaneBase::Face(r)) => {
+        HoleTarget::Point(p) => {
+            let at = resolve_point(doc, p, solids, tol)?;
+            Target::Point(home.point(p).transform_point3(at))
+        }
+        HoleTarget::Base(base @ PlaneBase::Face(r)) => {
             let found = resolve_face(solids, r, tol)?;
             let solid = solids[found.body];
             match &solid.faces[found.face].surface {
+                Surface::Plane { frame } if !home.is_original() => plane(base, frame),
                 plane @ Surface::Plane { .. } => Target::Surface(plane.clone()),
                 Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
                     let face = crate::role_label::role_label(&r.role);
                     return Err(invalid(tr!("hole-error-target-elliptic", face = face)));
                 }
-                other => Target::Patch(other.clone(), Patch::new(solid, found.face, tol)),
+                other if home.is_original() => {
+                    Target::Patch(other.clone(), Patch::new(solid, found.face, tol))
+                }
+                _ => {
+                    let back = home.base(base);
+                    let mut there = solid.transformed(&back).map_err(kernel_error)?;
+                    if back.determinant() < 0.0 {
+                        let faces: Vec<_> = there.faces.iter().map(|(f, _)| f).collect();
+                        for f in faces {
+                            planora_kernel::face_ops::upright(&mut there.faces[f]);
+                        }
+                    }
+                    let surface = there.faces[found.face].surface.clone();
+                    Target::Patch(surface, Patch::new(&there, found.face, tol))
+                }
             }
         }
-        HoleTarget::Base(base) => Target::Surface(Surface::Plane {
-            frame: resolve_plane_base(doc, base, solids, tol)?,
-        }),
+        HoleTarget::Base(base) => {
+            let frame = resolve_plane_base(doc, base, solids, tol)?;
+            if home.is_original() {
+                Target::Surface(Surface::Plane { frame })
+            } else {
+                plane(base, &frame)
+            }
+        }
     })
 }
 

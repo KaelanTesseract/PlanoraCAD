@@ -5,7 +5,7 @@ use planora_i18n::tr;
 use planora_kernel::{
     AnalyticKernel, BoolOp, Curve, Face, FaceTag, Id, Kernel, ProfileLoop, Segment, Solid, revolve,
 };
-use planora_math::{DVec2, DVec3, Frame, Tolerance};
+use planora_math::{DMat4, DVec2, DVec3, Frame, Tolerance};
 
 use std::collections::HashSet;
 
@@ -17,6 +17,7 @@ use crate::hole::{HoleEdge, HoleExtent, HoleFeature, HoleKey, HolePlacement, Hol
 use crate::hole_profile::{HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile};
 use crate::hole_target::{Floor, OVERLONG, Target, resolve_target};
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
+use crate::pattern::home::Home;
 use crate::planes::{
     PARALLEL_SIN, PlaneBase, base_turn_normal, resolve_plane_base, resolve_point,
     sketch_turn_normal,
@@ -85,7 +86,7 @@ pub fn hole_axes(
     visible: &[BodyRef],
 ) -> Result<Vec<HoleAxis>, FeatureError> {
     let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
-    let (all, ..) = placed(doc, h, &solids, &doc.kernel.tolerance)?;
+    let (all, ..) = placed(doc, h, &solids, &doc.kernel.tolerance, &Home::default())?;
     Ok(all
         .into_iter()
         .map(|p| HoleAxis {
@@ -106,10 +107,11 @@ fn placed(
     h: &HoleFeature,
     solids: &[&Solid],
     tol: &Tolerance,
+    home: &Home,
 ) -> Result<(Vec<Placed>, Option<Target>, usize), FeatureError> {
     h.check()?;
     let target = match &h.extent {
-        HoleExtent::To { target } => Some(resolve_target(doc, target, solids, tol)?),
+        HoleExtent::To { target } => Some(resolve_target(doc, target, solids, tol, home)?),
         _ => None,
     };
     let (starts, missing) = starts(doc, &h.placement, solids, tol)?;
@@ -371,6 +373,24 @@ fn edge_mid(e: &EdgeRef, solids: &[&Solid], tol: &Tolerance) -> Result<DVec3, Fe
     }
 }
 
+/// Hülle des bewegten Quaders `b`.
+fn moved_box((lo, hi): (DVec3, DVec3), m: &DMat4) -> (DVec3, DVec3) {
+    if *m == DMat4::IDENTITY {
+        return (lo, hi);
+    }
+    let corner = |i: u32| {
+        let pick = |k: u32, a: f64, b: f64| if i >> k & 1 == 0 { a } else { b };
+        m.transform_point3(DVec3::new(
+            pick(0, lo.x, hi.x),
+            pick(1, lo.y, hi.y),
+            pick(2, lo.z, hi.z),
+        ))
+    };
+    (1..8).fold((corner(0), corner(0)), |(lo, hi), i| {
+        (lo.min(corner(i)), hi.max(corner(i)))
+    })
+}
+
 /// Größte Tiefe der Hüllen `bounds` ab der Ebene von `frame` in Bohrrichtung.
 fn far_depth(bounds: &[(DVec3, DVec3)], frame: &Frame) -> f64 {
     bounds
@@ -424,6 +444,18 @@ pub(crate) fn hole_faces(
                 }
         })
     })
+}
+
+/// Marken aller Flächen, die die Bohrung `d` des Features `id` hinterlässt.
+pub(crate) fn drill_marks(id: FeatureId, d: &Drill) -> Vec<FaceTag> {
+    let roles = (0..d.profile.zones.len()).map(|i| zone_role(&d.profile, i));
+    roles
+        .chain([FLOOR])
+        .map(|zone| FaceTag {
+            origin: id.0,
+            role: face_role(d.key, zone),
+        })
+        .collect()
 }
 
 fn zone_name(zone: HoleZone) -> &'static str {
@@ -635,6 +667,28 @@ pub(crate) fn tools(
     tools_of_drills(doc, kernel, id, &drills(doc, kernel, h, visible)?)
 }
 
+/// Wie [`tools`] für die Kopie einer Anordnung: „Bis“ und „Alle“ gelten, wie sie am Ort der Kopie
+/// liegen. Reihenfolge und Zahl bleiben die des Originals.
+pub(crate) fn tools_for(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    id: FeatureId,
+    h: &HoleFeature,
+    visible: &[BodyRef],
+    home: &Home,
+) -> Result<Vec<Solid>, FeatureError> {
+    let mut there = drills_for(doc, kernel, h, visible, home)?;
+    if !home.is_original() {
+        let own: Vec<HoleKey> = drills(doc, kernel, h, visible)?
+            .all
+            .iter()
+            .map(|d| d.key)
+            .collect();
+        there.all.retain(|d| own.contains(&d.key));
+    }
+    tools_of_drills(doc, kernel, id, &there)
+}
+
 /// Die Werkzeugkörper der berechneten Bohrung `id`, je Bohrung einer (für die Vorschau).
 pub fn hole_tools(doc: &Document, id: FeatureId) -> Result<Vec<Solid>, FeatureError> {
     let Some(FeatureKind::Hole(h)) = doc.feature(id).map(|f| &f.kind) else {
@@ -682,16 +736,35 @@ pub(crate) fn drills(
     h: &HoleFeature,
     visible: &[BodyRef],
 ) -> Result<Drills, FeatureError> {
+    drills_for(doc, kernel, h, visible, &Home::default())
+}
+
+/// [`drills`] mit den Grenzen am Ort einer Kopie; dort entfällt kein Punkt.
+pub(crate) fn drills_for(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    h: &HoleFeature,
+    visible: &[BodyRef],
+    home: &Home,
+) -> Result<Drills, FeatureError> {
     let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
-    let (all, target, missing) = placed(doc, h, &solids, &kernel.tolerance)?;
+    let (all, target, missing) = placed(doc, h, &solids, &kernel.tolerance, home)?;
+    let bounds_of = |s: &Solid| {
+        let bounds = body_bounds(doc, s);
+        let at = if home.is_original() {
+            vec![DMat4::IDENTITY]
+        } else {
+            home.body(s)
+        };
+        at.into_iter()
+            .filter_map(move |m| Some(moved_box(bounds?, &m)))
+    };
     let bounds: Vec<(DVec3, DVec3)> = match (&h.extent, &h.participants) {
-        (HoleExtent::All, Participants::Auto) => {
-            solids.iter().filter_map(|s| body_bounds(doc, s)).collect()
-        }
+        (HoleExtent::All, Participants::Auto) => solids.iter().flat_map(|s| bounds_of(s)).collect(),
         (HoleExtent::All, Participants::Fixed(list)) => list
             .iter()
             .filter_map(|r| doc.body(*r))
-            .filter_map(|s| body_bounds(doc, s))
+            .flat_map(bounds_of)
             .collect(),
         _ => Vec::new(),
     };
@@ -709,7 +782,7 @@ pub(crate) fn drills(
             Some(d) => (d, h.tip_angle),
             None => {
                 let far = far_depth(&bounds, &p.frame);
-                if far <= kernel.tolerance.linear {
+                if far <= kernel.tolerance.linear && home.is_original() {
                     continue;
                 }
                 // In einer Platte, die dünner als die zylindrische Senkung ist, geht schon die
@@ -718,7 +791,7 @@ pub(crate) fn drills(
                     HoleShape::Counterbore { depth, .. } => depth,
                     _ => 0.0,
                 };
-                (far.max(sink) + ALL_OVERSHOOT, None)
+                (far.max(sink).max(0.0) + ALL_OVERSHOOT, None)
             }
         };
         let input = ProfileInput {

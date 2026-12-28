@@ -236,10 +236,14 @@ pub fn copy_role(role: &str, slot: usize, origin: u64) -> String {
 /// Rolle und Herkunft der Fläche, von der `role` kopiert wurde (Umkehrung von [`copy_role`], nur
 /// die letzte Kopie); `None` ohne gültigen Zusatz.
 pub fn copied_from(role: &str) -> Option<(&str, u64)> {
+    copy_slot(role).map(|(_, rest, origin)| (rest, origin))
+}
+
+/// Wie [`copied_from`], davor die Nummer der Kopie.
+pub fn copy_slot(role: &str) -> Option<(usize, &str, u64)> {
     let (rest, mark) = role.rsplit_once(COPY_ROLE_MARK)?;
     let (slot, origin) = mark.split_once('.')?;
-    slot.parse::<usize>().ok()?;
-    Some((rest, origin.parse().ok()?))
+    Some((slot.parse().ok()?, rest, origin.parse().ok()?))
 }
 
 /// Rolle ohne die Zusätze aller Kopien.

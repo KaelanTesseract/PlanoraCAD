@@ -5,12 +5,13 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use planora_kernel::{BoolOp, Face, FaceTag, Id, Solid, Surface, copied_from};
+use planora_kernel::{BoolOp, Face, FaceTag, Id, Solid, Surface, copied_from, copy_slot};
 use planora_math::{DMat4, DVec3, Frame, Tolerance};
 
 use crate::combine::{Owner, piece_owners};
 use crate::combine_step::{CombineSpec, kept_tool};
 use crate::model::{BodyRef, Document, Feature, FeatureId, FeatureKind, FeatureResult};
+use crate::pattern::places::{CopyPlace, CopySource, copy_places};
 
 thread_local! {
     static WALL_VISITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -26,12 +27,46 @@ pub fn wall_visits() -> u64 {
 /// Bis hierhin gelten zwei Abbildungen als gleich (Zahlen in mm bzw. ohne Einheit).
 const SAME_PLACE: f64 = 1e-9;
 
+/// Der Weg einer Wand von einem früheren Körper bis zum untersuchten.
+#[derive(Clone, Copy)]
+struct Way {
+    placed: DMat4,
+    /// Gespiegelt, aber neu geschnitten: Das Gewinde behält seine Gangrichtung.
+    keeps_hand: bool,
+    copied: Option<Copied>,
+}
+
+/// Wie eine Anordnung oder Spiegelung von Arbeitsschritten oder Flächen die Wand kopiert hat.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Copied {
+    /// Der Schritt ist an der Kopie neu gerechnet.
+    Again,
+    /// Die Flächen sind kopiert und wachsen mit dem Körper.
+    AsFaces,
+}
+
+impl Way {
+    const NONE: Way = Way {
+        placed: DMat4::IDENTITY,
+        keeps_hand: false,
+        copied: None,
+    };
+
+    /// Der Weg, der davor noch die Bewegung `step` enthält.
+    fn after(self, step: DMat4) -> Way {
+        Way {
+            placed: self.placed * step,
+            ..self
+        }
+    }
+}
+
 /// Eine Wand in einem früheren Körper und der Weg von dort bis zum untersuchten.
 struct Path {
     home: BodyRef,
     /// Marke der Wand dort.
     tag: FaceTag,
-    placed: DMat4,
+    way: Way,
     /// Flächen im untersuchten Körper, die diesen Weg gegangen sein können.
     faces: HashSet<Id<Face>>,
 }
@@ -43,6 +78,9 @@ type Lineage = HashMap<FeatureId, Vec<Path>>;
 pub(crate) struct WallGroup<'a> {
     /// Abbildung vom Stand des Schritts in den Körper.
     pub(crate) placed: DMat4,
+    /// `placed` spiegelt, das Gewinde behält aber seine Gangrichtung.
+    pub(crate) keeps_hand: bool,
+    pub(crate) copied: Option<Copied>,
     /// Die Körper des Schritts, aus denen die Flächen stammen (mehrere, wenn getrennte Stücke
     /// wieder vereinigt sind).
     pub(crate) homes: Vec<BodyRef>,
@@ -65,7 +103,7 @@ impl<'a> WallGroup<'a> {
 }
 
 /// Besuchter Körper mit Marke und Abbildung danach (deren Bits).
-type Visit = (BodyRef, FaceTag, [u64; 16]);
+type Visit = (BodyRef, FaceTag, [u64; 16], bool, Option<Copied>);
 
 /// Wand eines behaltenen Werkzeugs: sein Körper und die Marke dort.
 type ToolWall = (BodyRef, FaceTag);
@@ -76,6 +114,8 @@ pub(crate) struct Walls<'a> {
     /// Abbildung der Schritte, die Körper bewegen oder strecken; `None`, wenn sie sich nicht
     /// berechnen lässt.
     steps: HashMap<FeatureId, Option<DMat4>>,
+    /// Lagen der Anordnungen und Spiegelungen.
+    places: HashMap<FeatureId, Rc<HashMap<usize, CopyPlace>>>,
     /// Je Schritt der Körper, von dem jedes abgetrennte Stück stammt (`None`: steht nicht fest).
     pieces: HashMap<FeatureId, Vec<Option<BodyRef>>>,
     /// Die Wege je Körper und Marke; alle Gewinde dort lesen daraus.
@@ -97,6 +137,7 @@ impl<'a> Walls<'a> {
             lineages: HashMap::new(),
             found: HashMap::new(),
             steps: HashMap::new(),
+            places: HashMap::new(),
             pieces: HashMap::new(),
         }
     }
@@ -139,10 +180,11 @@ impl<'a> Walls<'a> {
             let mut walls: Vec<(HashSet<Id<Face>>, Vec<Shape<'a>>)> = Vec::new();
             for p in paths {
                 let shapes = self.shapes(p.home, mark);
-                match groups
-                    .iter()
-                    .position(|g| g.placed.abs_diff_eq(p.placed, SAME_PLACE))
-                {
+                let same = |g: &WallGroup| {
+                    g.placed.abs_diff_eq(p.way.placed, SAME_PLACE)
+                        && (g.keeps_hand, g.copied) == (p.way.keeps_hand, p.way.copied)
+                };
+                match groups.iter().position(same) {
                     Some(i) => {
                         groups[i].homes.push(p.home);
                         walls[i].0.extend(&p.faces);
@@ -152,7 +194,9 @@ impl<'a> Walls<'a> {
                     }
                     None => {
                         groups.push(WallGroup {
-                            placed: p.placed,
+                            placed: p.way.placed,
+                            keeps_hand: p.way.keeps_hand,
+                            copied: p.way.copied,
                             homes: vec![p.home],
                             faces: Vec::new(),
                             at: Vec::new(),
@@ -198,7 +242,7 @@ impl<'a> Walls<'a> {
             out: HashMap::new(),
         };
         let faces = tagged(solid, tag).map(|(id, _)| id).collect();
-        self.trace(r, tag, DMat4::IDENTITY, faces, &mut walk);
+        self.trace(r, tag, Way::NONE, faces, &mut walk);
         let done = Rc::new(walk.out);
         self.lineages.insert(key, done.clone());
         done
@@ -212,12 +256,13 @@ impl<'a> Walls<'a> {
         &mut self,
         r: BodyRef,
         tag: &FaceTag,
-        after: DMat4,
+        after: Way,
         mut faces: HashSet<Id<Face>>,
         walk: &mut Walk<'a>,
     ) {
-        let at = after.to_cols_array().map(f64::to_bits);
-        let seen = walk.seen.entry((r, tag.clone(), at)).or_default();
+        let at = after.placed.to_cols_array().map(f64::to_bits);
+        let visit = (r, tag.clone(), at, after.keeps_hand, after.copied);
+        let seen = walk.seen.entry(visit).or_default();
         faces.retain(|f| seen.insert(*f));
         if faces.is_empty() {
             return;
@@ -233,7 +278,7 @@ impl<'a> Walls<'a> {
         walk.out.entry(r.feature).or_default().push(Path {
             home: r,
             tag: tag.clone(),
-            placed: after,
+            way: after,
             faces: faces.clone(),
         });
         if self.up_to_first.contains(&r.feature) {
@@ -254,6 +299,12 @@ impl<'a> Walls<'a> {
             }
             return;
         }
+        if matches!(f.kind, FeatureKind::Pattern(_) | FeatureKind::Mirror(_))
+            && tag.origin == f.id.0
+        {
+            self.trace_copy(f.id, tag, after, faces, walk);
+            return;
+        }
         let moved = match &f.kind {
             FeatureKind::Move { body, .. } => Some(*body),
             FeatureKind::MoveBodies(m) => m.bodies.get(r.index).copied(),
@@ -262,7 +313,7 @@ impl<'a> Walls<'a> {
         };
         if let Some(before) = moved {
             if let Some(step) = self.step(f.id) {
-                self.trace(before, tag, after * step, faces, walk);
+                self.trace(before, tag, after.after(step), faces, walk);
             }
             return;
         }
@@ -271,13 +322,93 @@ impl<'a> Walls<'a> {
             && let Some((number, role)) = kept_tool(&tag.role).filter(|_| tag.origin == f.id.0)
         {
             let walls = self.kept_walls(c, number, role);
-            for ((tool, before), faces) in self.share(walls, after, &faces, walk.solid) {
+            for ((tool, before), faces) in self.share(walls, after.placed, &faces, walk.solid) {
                 self.trace(tool, &before, after, faces, walk);
             }
             return;
         }
         for before in self.sources(r) {
             self.trace(before, tag, after, faces.clone(), walk);
+        }
+    }
+
+    /// Geht von der Kopie `tag` des Schritts `id` („Anordnung“, „Spiegeln“) zum Original.
+    fn trace_copy(
+        &mut self,
+        id: FeatureId,
+        tag: &FaceTag,
+        after: Way,
+        faces: HashSet<Id<Face>>,
+        walk: &mut Walk<'a>,
+    ) {
+        let Some((slot, role, origin)) = copy_slot(&tag.role) else {
+            return;
+        };
+        let before = FaceTag {
+            origin,
+            role: role.to_string(),
+        };
+        let doc = self.doc;
+        let places = self.places.entry(id);
+        let places = places.or_insert_with(|| Rc::new(copy_places(doc, id)));
+        let places = places.clone();
+        let Some(place) = places.get(&slot) else {
+            return;
+        };
+        let mut way = after.after(place.matrix);
+        match &place.source {
+            CopySource::Bodies { bodies, whole } => {
+                if !whole {
+                    way.copied = Some(Copied::AsFaces);
+                }
+                for r in bodies {
+                    self.trace(*r, &before, way, faces.clone(), walk);
+                }
+            }
+            CopySource::Steps(steps) => {
+                way.keeps_hand ^= place.matrix.determinant() < 0.0;
+                way.copied = way.copied.or(Some(Copied::Again));
+                for step in steps {
+                    self.trace_step(*step, &before, way, &faces, walk);
+                }
+            }
+        }
+    }
+
+    /// Hält die Körper des kopierten Schritts `step` mit der Wand `tag` fest. Was davor war, zählt
+    /// nicht: Nur gewählte Schritte haben eine Kopie.
+    fn trace_step(
+        &mut self,
+        step: FeatureId,
+        tag: &FaceTag,
+        way: Way,
+        faces: &HashSet<Id<Face>>,
+        walk: &mut Walk<'a>,
+    ) {
+        let Some(f) = self.doc.feature(step) else {
+            return;
+        };
+        if matches!(f.kind, FeatureKind::Pattern(_) | FeatureKind::Mirror(_)) {
+            if tag.origin == step.0 {
+                self.trace_copy(step, tag, way, faces.clone(), walk);
+            }
+            return;
+        }
+        let bodies = f.result.iter().flat_map(|r| r.bodies.iter().enumerate());
+        for (index, s) in bodies {
+            if tagged(s, tag).next().is_none() {
+                continue;
+            }
+            WALL_VISITS.with(|c| c.set(c.get() + 1));
+            walk.out.entry(step).or_default().push(Path {
+                home: BodyRef {
+                    feature: step,
+                    index,
+                },
+                tag: tag.clone(),
+                way,
+                faces: faces.clone(),
+            });
         }
     }
 

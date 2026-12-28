@@ -5,7 +5,8 @@
 
 use crate::extrude_options::ExtentTarget;
 use crate::model::FeatureId;
-use crate::planes::PlaneBase;
+use crate::planes::{PlaneBase, PointRef};
+use crate::refs::EdgeRef;
 use planora_kernel::Solid;
 use planora_math::DMat4;
 use std::sync::Arc;
@@ -24,6 +25,10 @@ pub(crate) struct Home(Vec<Level>);
 impl Home {
     pub(crate) fn new(levels: Vec<Level>) -> Self {
         Self(levels)
+    }
+
+    pub(crate) fn is_original(&self) -> bool {
+        self.0.is_empty()
     }
 
     /// Bringt etwas, das keiner der Schritte gemacht hat, vom Ort der Kopie zum Original.
@@ -67,13 +72,20 @@ impl Home {
     pub(crate) fn target(&self, target: &ExtentTarget) -> DMat4 {
         match target {
             ExtentTarget::Base(b) => self.base(b),
-            ExtentTarget::Vertex(v) => {
-                let sides = [&v.edge.a, &v.edge.b];
-                let own = |o: &u64| self.0.iter().any(|l| l.steps.contains(&FeatureId(*o)));
-                let maker = sides.into_iter().map(|r| r.origin).find(own);
-                self.back(maker)
-            }
+            ExtentTarget::Vertex(v) => self.edge(&v.edge),
         }
+    }
+
+    pub(crate) fn point(&self, point: &PointRef) -> DMat4 {
+        match point {
+            PointRef::EdgeEnd { edge, .. } => self.edge(edge),
+            _ => self.fixed(),
+        }
+    }
+
+    fn edge(&self, edge: &EdgeRef) -> DMat4 {
+        let own = |o: &u64| self.0.iter().any(|l| l.steps.contains(&FeatureId(*o)));
+        self.back([&edge.a, &edge.b].into_iter().map(|r| r.origin).find(own))
     }
 
     /// Alle Lagen, an denen der Körper `s` neben dem Werkzeug steht: sein eigener Ort und, wenn
