@@ -378,37 +378,22 @@ fn include_ref_pieces(ctx: &IncludeCtx<'_>, r: &IncludeRef) -> Option<(IncludeRe
             ))
         }
         IncludeRef::Plane(id) => {
-            let pf = match id {
-                PlaneId::Standard(p) => p.frame(),
+            use crate::plane_extent::{origin_plane_extent, ucs_plane_extent};
+            let half = || include_plane_half(ctx.solids);
+            let rect = match id {
+                PlaneId::Standard(p) => origin_plane_extent(*p),
                 PlaneId::Feature(f) => {
-                    let i = ctx.doc.index_of(f.owner())?;
-                    if i >= ctx.idx {
+                    if ctx.doc.index_of(f.owner())? >= ctx.idx {
                         return None;
                     }
-                    ctx.doc.plane_frame(*f)?
+                    ctx.doc.plane_extent(*f, &half)?
                 }
                 PlaneId::Ucs(f, p) => {
                     let ucs = crate::ucs::ucs_frame_before(ctx.doc, *f, ctx.idx)?;
-                    crate::ucs::child_plane(&ucs, *p)
+                    ucs_plane_extent(&crate::ucs::child_plane(&ucs, *p), half())
                 }
             };
-            let h = include_plane_half(ctx.solids);
-            // Mitte nach derselben Regel wie die Anzeige: auf einer Fläche deren Mitte, bei der
-            // Kinderebene eines BKS dessen Ursprung (Fusion-Messung), sonst der Fußpunkt des
-            // Ursprungs.
-            let anchor = match id {
-                PlaneId::Feature(f) => plane_anchor(ctx, *f),
-                PlaneId::Ucs(..) => Some(pf.origin),
-                PlaneId::Standard(_) => None,
-            };
-            let c = crate::plane_rect::plane_rect_center(&pf, anchor);
-            let corner = |sx: f64, sy: f64| local(c + pf.x * (sx * h) + pf.y * (sy * h));
-            let ring = [
-                corner(-1.0, -1.0),
-                corner(1.0, -1.0),
-                corner(1.0, 1.0),
-                corner(-1.0, 1.0),
-            ];
+            let ring = rect.corners().map(local);
             let lines = (0..4)
                 .map(|k| Included::Line(ring[k], ring[(k + 1) % 4]))
                 .collect();
@@ -439,22 +424,6 @@ fn include_ref_pieces(ctx: &IncludeCtx<'_>, r: &IncludeRef) -> Option<(IncludeRe
             Some((r.clone(), vec![g]))
         }
     }
-}
-
-/// Anker des Rechtecks der Konstruktionsebene `f` (siehe [`crate::plane_rect`]): die Mitte ihrer
-/// Basisfläche unter den Körpern vor der Skizze; `None` ohne Basisfläche oder wenn sie sich nicht
-/// auflösen lässt.
-fn plane_anchor(ctx: &IncludeCtx<'_>, f: crate::FeatureId) -> Option<DVec3> {
-    if f.copy_number().is_some() {
-        return crate::plane_rect::copy_anchor(ctx.doc, f, ctx.tol, |id| plane_anchor(ctx, id));
-    }
-    let FeatureKind::Plane(pf) = &ctx.doc.feature(f)?.kind else {
-        return None;
-    };
-    let r = crate::plane_rect::plane_base_face(&pf.def)?;
-    let found = resolve_face(ctx.solids, r, ctx.tol).ok()?;
-    let pts = crate::plane_rect::solid_face_points(ctx.solids[found.body], found.face)?;
-    crate::plane_rect::outline_anchor(&pts)
 }
 
 /// Löst die Kante `e` auf: Verweis mit neuem Hinweispunkt, Körper und Kante.

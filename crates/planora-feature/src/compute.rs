@@ -56,6 +56,8 @@ pub(crate) struct Computed {
     pub(crate) lost: Vec<crate::model::CopyTarget>,
     /// Koordinatensystem einer Konstruktionsebene.
     pub(crate) plane: Option<planora_math::Frame>,
+    /// Rechteck einer Konstruktionsebene.
+    pub(crate) extent: Option<crate::plane_extent::PlaneExtent>,
     /// Gerade einer Konstruktionsachse.
     pub(crate) axis: Option<crate::axes::AxisLine>,
     /// Lage eines Konstruktionspunkts.
@@ -700,8 +702,11 @@ fn compute_unchecked(
             }
             let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
             let frame = crate::planes::compute_plane(doc, pf, &solids, &kernel.tolerance)?;
+            let extent =
+                crate::plane_extent::plane_extent(doc, &pf.def, &frame, &solids, &kernel.tolerance);
             Ok(Computed {
                 plane: Some(frame),
+                extent: Some(extent),
                 ..Computed::default()
             })
         }

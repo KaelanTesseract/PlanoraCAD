@@ -1520,12 +1520,16 @@ fn another_command_ends_the_plugin_pick() {
         Some(&FieldValue::Picked(Picked::None)),
         "Wert unverändert"
     );
-    // Der Klick in die Mitte der Ansicht trifft eine Grundebene: „Skizze erstellen“ legt die
+    // Der Klick auf (11, 11, 0) trifft eine Grundebene: „Skizze erstellen“ legt die
     // Skizze an (statt dass „Im Modell wählen“ ihn schluckt).
     let ansicht = kontext();
     let s = &mut ws.active_tab_mut().state;
     ansicht_bild(&ansicht, s, vec![]);
-    ansicht_klick(&ansicht, s, Pos2::new(960.0, 540.0));
+    let at = s
+        .camera()
+        .project(glam::Vec3::new(11.0, 11.0, 0.0), glam::Vec2::new(1920.0, 1080.0))
+        .unwrap();
+    ansicht_klick(&ansicht, s, Pos2::new(at.x, at.y));
     assert!(s.pending_pick.is_none(), "Wahl beendet");
     assert!(s.sketch_session.is_some(), "Skizze offen: {:?}", s.message);
     // Nach dem Beenden der Skizze kann das Plug-in wieder wählen (bei offener Skizze ist der

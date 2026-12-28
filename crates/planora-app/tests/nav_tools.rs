@@ -878,22 +878,17 @@ fn look_at_without_selection_waits_for_a_click() {
 #[test]
 fn look_at_click_on_an_origin_plane_looks_at_it() {
     let mut s = model();
+    // Der Körper weicht nach hinten, davor liegt die Grundebene XZ frei.
+    s.move_body(0, DVec3::new(0.0, 200.0, 0.0)).unwrap();
     s.set_origin_plane_shown(planora_feature::StandardPlane::XZ, true);
     let mut r = settled(&mut s);
-    // Ein Punkt der Grundebene XZ (y = 0) neben dem Körper, der nur sie trifft.
-    let mut hit = None;
-    for (x, z) in [(-20.0, -20.0), (-15.0, 40.0), (40.0, -15.0), (-20.0, 120.0)] {
-        let at = screen_of(&s, DVec3::new(x, 0.0, z));
-        if s.look_target_at(v(at), viewport_size())
-            == Some(planora_app::nav_tool::LookTarget::OriginPlane(
-                planora_feature::StandardPlane::XZ,
-            ))
-        {
-            hit = Some(at);
-            break;
-        }
-    }
-    let at = hit.expect("ein Punkt, der die Grundebene trifft");
+    let at = screen_of(&s, DVec3::new(11.0, 0.0, 11.0));
+    assert_eq!(
+        s.look_target_at(v(at), viewport_size()),
+        Some(planora_app::nav_tool::LookTarget::OriginPlane(
+            planora_feature::StandardPlane::XZ,
+        ))
+    );
     s.start_nav_tool(NavTool::LookAt);
     r.click(&mut s, at);
     assert_eq!(s.nav_tool, None);

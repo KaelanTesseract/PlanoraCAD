@@ -8,7 +8,7 @@ use crate::view_panes::ViewPanes;
 use glam::{Vec2, Vec3};
 use planora_exchange::{ExchangeMesh, MeshReport, MeshTransform, check_mesh};
 use planora_feature::pattern::construct::ConstructionGeom;
-use planora_feature::planes::{PlaneBase, PlaneDef, StdAxis};
+use planora_feature::planes::{PlaneDef, StdAxis};
 use planora_feature::{
     BlendArt, BodyOp, BodyRef, CopySource, CopyTarget, Document, EdgeCopy, ExtrudeOptions,
     FeatureError, FeatureId, FeatureKind, FeatureStatus, FieldKey, Formulas, MeshId, NewStepBody,
@@ -145,6 +145,14 @@ pub fn sketch_open_lock() -> String {
 }
 
 static NEXT_SCENE_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Das Rechteck einer Ebene für Anzeige und Klick.
+fn rect_of(e: planora_feature::plane_extent::PlaneExtent) -> PlaneRect {
+    PlaneRect {
+        frame: e.frame,
+        half: e.half,
+    }
+}
 
 /// Szenenstände sind über alle Tabs eindeutig, damit ein Tab-Wechsel die GPU-Szene sicher
 /// neu hochlädt (siehe viewport.rs).
@@ -4945,8 +4953,9 @@ impl AppState {
         (u.is_finite() && u > 0.0).then_some(u)
     }
 
-    /// Halbe Anzeigelänge einer Achse ohne begrenzte Quelle: wie die Ebenen.
-    fn axis_half(&self) -> f64 {
+    /// Halbe Anzeigelänge einer Achse ohne begrenzte Quelle und halbe Kante der Kinderebenen
+    /// eines BKS.
+    pub(crate) fn axis_half(&self) -> f64 {
         planora_feature::plane_rect::plane_half_for_bounds(
             self.bodies
                 .iter()
@@ -5181,7 +5190,8 @@ impl AppState {
     /// Wie [`AppState::ucs_plane_rect`] für das schon bekannte System `ucs` des BKS.
     fn ucs_plane_rect_in(&self, ucs: &Frame, plane: StandardPlane) -> Option<PlaneRect> {
         let frame = planora_feature::ucs::child_plane(ucs, plane);
-        self.plane_rect_anchored(frame, Some(frame.origin))
+        let rect = planora_feature::plane_extent::ucs_plane_extent(&frame, self.axis_half());
+        (frame.origin.is_finite() && rect.half.is_finite()).then_some(rect_of(rect))
     }
 
     /// Wird das Kind `part` des BKS `id` hervorgehoben gezeichnet? Gewählt (Ansicht oder Baum),
@@ -5259,12 +5269,7 @@ impl AppState {
 
     /// Rechteck der Grundebene `p`, auch wenn sie ausgeblendet ist.
     pub(crate) fn origin_plane_rect(&self, p: StandardPlane) -> Option<PlaneRect> {
-        let def = PlaneDef::Offset {
-            base: PlaneBase::Standard(p),
-            distance: 0.0,
-            to: None,
-        };
-        self.plane_rect_for(&def, p.frame())
+        Some(rect_of(planora_feature::plane_extent::origin_plane_extent(p)))
     }
 
     /// Die vorderste gezeichnete Grundebene unter dem Zeiger, für die `keep` gilt, und die
@@ -5450,9 +5455,7 @@ impl AppState {
 
     /// Rechteck, als das die Konstruktionsebene `id` gezeichnet und angeklickt wird (Skizzen 6);
     /// `None` für unterdrückte, fehlerhafte und zurückgerollte Ebenen und andere Features.
-    /// Halbe Kante: das Größere aus 25 mm und 0,6 × Diagonale der Hüllquader aller sichtbaren
-    /// Körper. Mitte: Mitte der Basisfläche (Versatz von einer Fläche, Tangentialebene) in die
-    /// Ebene gelegt, sonst der Fußpunkt des Ursprungs.
+    /// Lage und Größe wie in Fusion ([`planora_feature::plane_extent`]).
     pub fn plane_rect(&self, id: FeatureId) -> Option<PlaneRect> {
         if id.copy_number().is_some() {
             return self.copied_plane_rect(id);
@@ -5463,8 +5466,8 @@ impl AppState {
         if !self.document.is_active(id) {
             return None;
         }
-        let frame = self.document.plane_frame(id)?;
-        self.plane_rect_sized(&pf.def, frame, pf.size)
+        let rect = self.document.plane_extent(id, &|| self.axis_half())?;
+        Some(self.sized(rect_of(rect), pf.size))
     }
 
     /// Wie [`AppState::plane_rect_for`] mit der Anzeigegröße `size` (TP 7, Spec 5.3):
@@ -5477,48 +5480,33 @@ impl AppState {
         frame: Frame,
         size: planora_feature::planes::PlaneSize,
     ) -> Option<PlaneRect> {
-        let mut rect = self.plane_rect_for(def, frame)?;
+        Some(self.sized(self.plane_rect_for(def, frame)?, size))
+    }
+
+    /// Das Rechteck in der Anzeigegröße `size` (siehe [`AppState::plane_rect_sized`]).
+    fn sized(&self, mut rect: PlaneRect, size: planora_feature::planes::PlaneSize) -> PlaneRect {
         if size == planora_feature::planes::PlaneSize::Extended {
             // Halbe Bildhöhe am Ziel (beide Projektionen: `view_height` wächst mit dem Abstand).
             let c = self.camera();
             let fill = f64::from(c.view_height() * 0.5 * c.aspect.max(1.0));
             if fill.is_finite() {
-                rect.half = DVec2::splat(fill.max(rect.half.x));
+                rect.half = DVec2::splat(fill.max(rect.half.max_element()));
             }
         }
-        Some(rect)
+        rect
     }
 
     /// Rechteck einer Ebene mit der Definition `def` und der Lage `frame` (wie
     /// [`AppState::plane_rect`]; auch für die Vorschau des Fensters, die noch kein Feature ist).
     pub fn plane_rect_for(&self, def: &PlaneDef, frame: Frame) -> Option<PlaneRect> {
-        use planora_feature::plane_rect;
-        // Dieselbe Regel wie „3D-Geometrie einbeziehen“ (Skizzen 10, `plane_rect`).
-        let anchor = plane_rect::plane_base_face(def)
-            .and_then(|r| self.face_outline(r))
-            .and_then(|pts| plane_rect::outline_anchor(&pts));
-        self.plane_rect_anchored(frame, anchor)
-    }
-
-    /// Rechteck der Ebene `frame` um den Anker `anchor` (siehe
-    /// [`planora_feature::plane_rect::plane_rect_center`]) in der Größe der Konstruktionsebenen.
-    fn plane_rect_anchored(&self, frame: Frame, anchor: Option<DVec3>) -> Option<PlaneRect> {
-        use planora_feature::plane_rect;
-        let center = plane_rect::plane_rect_center(&frame, anchor);
-        let half = plane_rect::plane_half_for_bounds(
-            self.bodies
-                .iter()
-                .enumerate()
-                .filter(|(j, _)| !self.is_body_hidden(*j))
-                .map(|(_, b)| b.bounds),
+        let rect = planora_feature::plane_extent::plane_extent(
+            &self.document,
+            def,
+            &frame,
+            &crate::plane_dialog::solids(self),
+            &self.kernel.tolerance,
         );
-        (center.is_finite() && half.is_finite()).then_some(PlaneRect {
-            frame: Frame {
-                origin: center,
-                ..frame
-            },
-            half: DVec2::splat(half),
-        })
+        (rect.frame.origin.is_finite() && rect.half.is_finite()).then_some(rect_of(rect))
     }
 
     /// Wie [`AppState::pick`], aber nur Flächen (Kanten zählen nicht): für Schneiden und
@@ -6678,12 +6666,7 @@ impl AppState {
                 Some((rect.frame, pts(&rect.corners())))
             }
             LookTarget::OriginPlane(p) => {
-                let def = PlaneDef::Offset {
-                    base: PlaneBase::Standard(p),
-                    distance: 0.0,
-                    to: None,
-                };
-                let rect = self.plane_rect_for(&def, p.frame())?;
+                let rect = self.origin_plane_rect(p)?;
                 Some((rect.frame, pts(&rect.corners())))
             }
             LookTarget::Sketch(id) => {

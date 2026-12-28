@@ -256,6 +256,12 @@ impl PlaneBase {
     pub(crate) fn reads_bodies(&self) -> bool {
         matches!(self, PlaneBase::Face(_))
     }
+
+    /// Hängt die Größe des Rechtecks an den Körpern? Außer an Flächen auch bei Kinderebenen eines
+    /// BKS ([`crate::plane_extent::ucs_plane_extent`]).
+    pub(crate) fn size_reads_bodies(&self) -> bool {
+        self.reads_bodies() || matches!(self, PlaneBase::Ucs(..))
+    }
 }
 
 pub(crate) fn edge_dependencies(e: &EdgeRef, out: &mut Vec<FeatureId>) {
@@ -365,13 +371,13 @@ impl PlaneFeature {
     pub(crate) fn reads_bodies(&self) -> bool {
         match &self.def {
             PlaneDef::Offset { base, to, .. } => {
-                base.reads_bodies()
+                base.size_reads_bodies()
                     || to
                         .as_ref()
                         .is_some_and(|p| matches!(p, PointRef::EdgeEnd { .. }))
             }
             PlaneDef::Angle { axis, .. } => matches!(axis, AxisRef::Edge(_)),
-            PlaneDef::Mid { a, b } => a.reads_bodies() || b.reads_bodies(),
+            PlaneDef::Mid { a, b } => a.size_reads_bodies() || b.size_reads_bodies(),
             PlaneDef::ThreePoints(points) => {
                 points.iter().any(|p| matches!(p, PointRef::EdgeEnd { .. }))
             }
@@ -380,7 +386,7 @@ impl PlaneFeature {
                 base, reference, ..
             } => {
                 let base = match base {
-                    PerpBase::Flat(b) => b.reads_bodies(),
+                    PerpBase::Flat(b) => b.size_reads_bodies(),
                     PerpBase::Curved(_) => true,
                 };
                 base || reference

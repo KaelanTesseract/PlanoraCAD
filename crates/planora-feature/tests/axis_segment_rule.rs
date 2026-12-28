@@ -356,12 +356,13 @@ fn two_faces_axis_has_a_minimum_length() {
 }
 
 #[test]
-fn two_faces_without_overlap_use_the_hull() {
+fn two_faces_without_overlap_use_the_mean_ends() {
     let mut d = Document::new();
     let b1 = add_box(&mut d, DVec3::ZERO, v(10.0, 10.0, 10.0));
     let b2 = add_box(&mut d, v(20.0, 0.0, 0.0), v(30.0, 10.0, 10.0));
+    // Mittel der Anfänge 0 und 20, Mittel der Enden 10 und 30 (Regel aus M-B4).
     let l = two_faces(&mut d, (b1, DVec3::Z), (b2, -DVec3::Y));
-    assert_segment(&l, (v(-6.0, 0.0, 10.0), v(36.0, 0.0, 10.0)));
+    assert_segment(&l, (v(8.0, 0.0, 10.0), v(22.0, 0.0, 10.0)));
 }
 
 #[test]
@@ -400,12 +401,12 @@ fn two_construction_planes_axis_uses_drawn_rectangles() {
         offset(StandardPlane::XY, 50.0),
         offset(StandardPlane::XZ, -50.0),
     );
-    // Ohne Körper: Rechteck halb 25 mm, Überlappung x −25…25, dazu 20 % je Ende.
+    // Messung M-B4: beide Rechtecke 0,75…21,75, dazu 20 % je Ende.
     let l = add_axis(
         &mut d,
         AxisDef::TwoPlanes(PlaneBase::Plane(p1), PlaneBase::Plane(p2)),
     );
-    assert_segment(&l, (v(-35.0, 50.0, 50.0), v(35.0, 50.0, 50.0)));
+    assert_segment(&l, (v(-3.45, 50.0, 50.0), v(25.95, 50.0, 50.0)));
 }
 
 #[test]

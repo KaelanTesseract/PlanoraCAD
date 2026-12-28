@@ -52,6 +52,7 @@ mod parts;
 mod parts_sheets;
 pub mod pattern;
 pub mod placement;
+pub mod plane_extent;
 pub mod plane_rect;
 pub mod planes;
 pub mod plugin_bodies;
@@ -107,7 +108,7 @@ pub use appearances::{
 };
 pub use axes::{
     AxisDef, AxisEdgeRef, AxisFeature, AxisLine, EDGE_AXIS_OVERHANG, ORIGIN_AXIS_SPAN_MM,
-    ORIGIN_PLANES_AXIS_SPAN_MM, PERP_AT_POINT_AXIS_OVERHANG, PERP_TO_FACE_AXIS_OVERHANG,
+    PERP_AT_POINT_AXIS_OVERHANG, PERP_TO_FACE_AXIS_OVERHANG,
     REVOLVED_AXIS_OVERHANG, TWO_FACES_MIN_PER_BOX_EDGE, TWO_PLANES_AXIS_OVERHANG,
     TWO_POINTS_AXIS_OVERHANG, UCS_AXIS_SPAN_MM, compute_axis, construction_axis_before,
     display_segment, origin_axis_segment, ucs_axis_segment,

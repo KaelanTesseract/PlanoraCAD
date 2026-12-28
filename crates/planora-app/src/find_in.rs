@@ -22,7 +22,6 @@ use crate::keymap::Action;
 use crate::nav_tool::LookTarget;
 use crate::selection::SelectMode;
 use crate::state::AppState;
-use planora_feature::planes::{PlaneBase, PlaneDef};
 use planora_feature::{BodyRef, FeatureId, FeatureKind, StandardPlane, UcsPart};
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3};
@@ -315,13 +314,8 @@ fn target_points(state: &AppState, t: Target) -> Vec<DVec3> {
                 .unwrap_or_default(),
             Pick::Plane(id) => plane_points(state, id),
             Pick::OriginPlane(p) => {
-                let def = PlaneDef::Offset {
-                    base: PlaneBase::Standard(p),
-                    distance: 0.0,
-                    to: None,
-                };
                 state
-                    .plane_rect_for(&def, p.frame())
+                    .origin_plane_rect(p)
                     .map(|r| r.corners().to_vec())
                     .unwrap_or_default()
             }
@@ -386,16 +380,13 @@ fn plane_points(state: &AppState, id: FeatureId) -> Vec<DVec3> {
         let rect = state.plane_rect(id);
         return rect.map(|r| r.corners().to_vec()).unwrap_or_default();
     }
-    let Some(FeatureKind::Plane(pf)) = state.document.feature(id).map(|f| &f.kind) else {
-        return Vec::new();
-    };
     if !state.document.is_active(id) {
         return Vec::new();
     }
+    // Die eigene Größe, nicht die von „Erweitert“, die vom Zoom abhängt.
     state
         .document
-        .plane_frame(id)
-        .and_then(|frame| state.plane_rect_for(&pf.def, frame))
+        .plane_extent(id, &|| state.axis_half())
         .map(|r| r.corners().to_vec())
         .unwrap_or_default()
 }

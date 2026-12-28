@@ -174,6 +174,8 @@ mod pattern_thread_lines;
 mod pattern_threads;
 #[path = "placement.rs"]
 mod placement;
+#[path = "plane_size.rs"]
+mod plane_size;
 #[path = "planes.rs"]
 mod planes;
 #[path = "plugin_bodies.rs"]

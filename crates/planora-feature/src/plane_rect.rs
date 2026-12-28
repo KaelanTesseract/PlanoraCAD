@@ -1,20 +1,8 @@
-//! Das Rechteck einer Konstruktionsebene (Skizzen 6) als gemeinsame Regel für die Anzeige der
-//! App und für „3D-Geometrie einbeziehen“ (Skizzen 10, Spec 5, Fix-Runde Task 16): Mitte und
-//! halbe Kantenlänge.
-//!
-//! - **Mitte:** Bei einer Ebene auf einer Fläche (Versatz von einer Fläche, Tangentialebene) die
-//!   Mitte des Hüllquaders der Fläche, senkrecht in die Ebene gelegt; sonst der Fußpunkt des
-//!   Ursprungs ([`plane_rect_center`], [`outline_anchor`]).
-//! - **Größe:** das Größere aus 25 mm und 0,6 × Diagonale der Hüllquader der Körper
-//!   ([`plane_half_for_bounds`]). Die App misst an den Netzen aller eingeblendeten Körper;
-//!   Einbeziehen und Neuberechnung messen reproduzierbar an den Netzen der Körper **vor** der
-//!   Skizze ([`solid_bounds`], feste Sehnentoleranz). Spätere Körper zählen dort nicht mit
-//!   (bekannte Abweichung zur Anzeige).
+//! Hüllen von Körpern und Flächen an ihren Netzen mit fester Sehnentoleranz (reproduzierbar,
+//! unabhängig von der Anzeige), dazu die Größe der Kinderebenen eines BKS und der Achsen ohne
+//! eigene Strecke ([`plane_half_for_bounds`]). Die Größe der Konstruktionsebenen steht in
+//! [`crate::plane_extent`].
 
-use crate::model::{Document, FeatureId};
-use crate::pattern::construct::ConstructionRef;
-use crate::planes::{PerpBase, PlaneBase, PlaneDef, resolve_plane_base};
-use crate::refs::FaceRef;
 use planora_kernel::{Face, Id, Solid, Surface};
 use planora_math::{DVec3, Frame, Tolerance};
 use planora_mesh::{Discretizer, Mesh, TessellationOptions, tessellate, tessellate_face};
@@ -48,26 +36,6 @@ pub fn plane_rect_center(frame: &Frame, anchor: Option<DVec3>) -> DVec3 {
     a - frame.z * (a - frame.origin).dot(frame.z)
 }
 
-/// Anker der Ebenenkopie `id`: die mitbewegte Mitte ihrer Quelle. `plane` liefert den Anker einer
-/// Konstruktionsebene; `None`, wenn `id` keine berechnete Kopie ist.
-pub fn copy_anchor(
-    doc: &Document,
-    id: FeatureId,
-    tol: &Tolerance,
-    plane: impl FnOnce(FeatureId) -> Option<DVec3>,
-) -> Option<DVec3> {
-    let (ConstructionRef::Plane(base), motion) = doc.copy_origin(id)? else {
-        return None;
-    };
-    let frame = resolve_plane_base(doc, base, &[], tol).ok()?;
-    let anchor = match base {
-        PlaneBase::Plane(id) => plane(*id),
-        PlaneBase::Ucs(..) => Some(frame.origin),
-        PlaneBase::Standard(_) | PlaneBase::Face(_) => None,
-    };
-    Some(motion.transform_point3(plane_rect_center(&frame, anchor)))
-}
-
 /// Anker aus den Punkten des Umrisses einer Fläche: die Mitte ihres Hüllquaders.
 pub fn outline_anchor(points: &[DVec3]) -> Option<DVec3> {
     let first = *points.first()?;
@@ -75,23 +43,6 @@ pub fn outline_anchor(points: &[DVec3]) -> Option<DVec3> {
         .iter()
         .fold((first, first), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
     Some((lo + hi) * 0.5)
-}
-
-/// Die Fläche, auf der eine Ebene mit der Definition `def` sitzt (Versatz von einer Fläche,
-/// Tangentialebene, lotrechte Ebene auf einer Fläche); sonst `None`.
-pub fn plane_base_face(def: &PlaneDef) -> Option<&FaceRef> {
-    match def {
-        PlaneDef::Offset {
-            base: PlaneBase::Face(r),
-            ..
-        }
-        | PlaneDef::Tangent { face: r, .. }
-        | PlaneDef::Perpendicular {
-            base: PerpBase::Flat(PlaneBase::Face(r)) | PerpBase::Curved(r),
-            ..
-        } => Some(r),
-        _ => None,
-    }
 }
 
 /// Netz eines Körpers mit der festen Sehnentoleranz der Dokumentrechnung (unabhängig von der

@@ -11,7 +11,7 @@ use planora_app::state::{AppState, IncludePick, ProjectTarget, StandardPlane};
 use planora_app::{fonts, theme};
 use planora_feature::{
     CopySource, CopyTarget, FeatureId, FeatureKind, IncludeRef, PlaneId, SketchFeature,
-    SketchPlane, include_plane_half,
+    SketchPlane,
 };
 use planora_math::DVec3;
 use planora_render::OrbitCamera;
@@ -195,9 +195,8 @@ fn include_plane_gives_four_lines() {
     s.observe_sketch(false);
     let ls = lines(sk(&s));
     assert_eq!(ls.len(), 4);
-    // Die Größe misst wie die Neuberechnung (Ecken der sichtbaren Körper).
-    let solid = s.bodies[0].solid.clone();
-    let h = include_plane_half(&[&solid]);
+    // Grundebene: 2,5…20 (Messung M-B3).
+    let h = 8.75;
     for &(_, a, b) in &ls {
         let (pa, pb) = (sk(&s).point_xyz(a).unwrap(), sk(&s).point_xyz(b).unwrap());
         assert!(pa.y.abs() < 1e-9 && pb.y.abs() < 1e-9, "in der Ebene XZ");
@@ -800,19 +799,17 @@ fn include_plane_on_cylinder_face_matches_shown_rectangle() {
         "{center} gegen {}",
         rect.frame.origin
     );
-    // Größe aus den Netzgrenzen: Die Randlinien umschließen den Zylinder.
-    let half = ring
-        .iter()
-        .map(|p| (*p - center).dot(rect.frame.x).abs())
-        .fold(0.0, f64::max);
-    assert!(
-        (half - rect.half.x).abs() < 0.05,
-        "{half} gegen {}",
-        rect.half.x
-    );
-    let along = |p: DVec3, d: DVec3| (p - center).dot(d).abs();
-    for p in &s.bodies[0].mesh.positions {
-        assert!(along(*p, rect.frame.x) <= half && along(*p, rect.frame.y) <= half);
+    // Größe wie die Anzeige: Die Randlinien umschließen den Zylinder.
+    let reach = |d: DVec3| {
+        let along = |p: &DVec3| (*p - center).dot(d).abs();
+        let drawn = ring.iter().map(along).fold(0.0, f64::max);
+        let body = s.bodies[0].mesh.positions.iter().map(along);
+        (drawn, body.fold(0.0, f64::max))
+    };
+    for (d, half) in [(rect.frame.x, rect.half.x), (rect.frame.y, rect.half.y)] {
+        let (drawn, body) = reach(d);
+        assert!((drawn - half).abs() < 1e-6, "{drawn} gegen {half}");
+        assert!(body < drawn);
     }
     // Neuberechnung: dieselbe Lage, keine Warnung.
     s.close_sketch();
@@ -830,23 +827,18 @@ fn include_plane_on_cylinder_face_matches_shown_rectangle() {
 }
 
 #[test]
-fn include_plane_size_counts_a_sphere() {
+fn include_plane_size_ignores_the_bodies() {
     let mut s = AppState::new();
     s.create_sphere(40.0).unwrap();
     open_new(&mut s, StandardPlane::XY);
     s.include_into_sketch(IncludePick::Plane(PlaneId::Standard(StandardPlane::XY)))
         .unwrap();
-    let expected =
-        planora_feature::plane_rect::plane_half_for_bounds(s.bodies.iter().map(|b| b.bounds));
-    let ring = ring_world(sk(&s));
-    let center = ring.iter().copied().sum::<DVec3>() / 8.0;
-    let half = ring
-        .iter()
-        .map(|p| (*p - center).x.abs())
-        .fold(0.0, f64::max);
-    // Die Kugel zählt (0,6 × Diagonale ihres Hüllquaders), nicht nur ihre Ecken.
-    assert!((half - expected).abs() < 0.05, "{half} gegen {expected}");
-    assert!(half > 80.0);
+    // Die Grundebene bleibt 2,5…20, wie groß der Körper auch ist (Messung M-B3).
+    for p in ring_world(sk(&s)) {
+        for c in [p.x, p.y] {
+            assert!((c - 2.5).abs() < 1e-9 || (c - 20.0).abs() < 1e-9, "{p}");
+        }
+    }
 }
 
 /// Gesamtprüfung (I1-App): Blick parallel zur Skizzenebene. Über dem Horizont trifft der

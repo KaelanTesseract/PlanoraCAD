@@ -2950,7 +2950,7 @@ Stand 2026-11-14 auf dem Zweig `feature/skizzen-3d` (Spec `specs/2026-11-13-skiz
 - **Langsames Ziehen bei langen 3D-Ketten:** Der Löser rechnet je Gruppe mit dichten Matrizen (siehe Zahlen).
 - **Neuberechnen:** Die 2-s-Grenze gilt je Gruppe; viele Gruppen können beim Laden im schlimmsten Fall n × 2 s dauern.
 - **Schnittkurve:** Kurven, die sich nur berühren, findet das 64er-Raster der Nullstellensuche womöglich nicht.
-- **Ebenen-Rechteck:** Die Anzeige zählt auch spätere Körper und nutzt die Sehnentoleranz der Einstellungen; das Einbeziehen nimmt nur Körper vor der Skizze und fest 0,01 mm. Die eingezogenen Linien können darum kleiner sein als die angezeigte Ebene.
+- ~~**Ebenen-Rechteck:** Die Anzeige zählt auch spätere Körper und nutzt die Sehnentoleranz der Einstellungen; das Einbeziehen nimmt nur Körper vor der Skizze und fest 0,01 mm.~~ Erledigt (2026-12-28, M-B2/M-B3): Anzeige und Einbeziehen nehmen dasselbe Rechteck in der gemessenen Größe von Fusion, unabhängig von anderen Körpern. Offen: Fusion zieht eine Ebene über die API als eine Diagonale ein, PlanoraCAD als vier Randlinien. Nicht gemessen sind die Größe der Kinderebenen eines BKS und der senkrechten Ebenen; „Entlang Pfad“ beruht auf einer Messung.
 - **Konstruktionspunkte** lassen sich nicht einbeziehen und nicht auf Flächen projizieren (es gibt keine Punkt-Features); sie werden angenommen und dann mit Meldung abgelehnt.
 - **Ursprung, Grundebenen und Achsen** lassen sich zum Einbeziehen nur in der Ansicht wählen, nicht im Baum. Ausnahme seit TP 7 E3: Die Kinder eines BKS füllen im Baum auch „Einbeziehen“, „Auf Fläche projizieren“ und „Schnittkurve“; Konstruktionsgeometrie bleibt dort nur in der Ansicht wählbar.
 - **Tab bei fokussiertem Feld** wechselt die Felder, nicht den Drehgriff.
@@ -5074,8 +5074,8 @@ Stand: 2026-12-22. Spec: `specs/2026-12-22-tp7-achsstrecken-design.md`. Die Stre
 ### Offen
 - ~~**„Projizieren“ (P) von Achsen** fehlt. Fusion kann es (gleiche Strecke, in die Skizzenebene geworfen).~~ Erledigt (2026-12-28). `CopySource::ProjectedAxis`, Dateiformat 54 nur für Skizzen damit; Konstruktions-, BKS- und Ursprungsachsen, Bezug schwach. Eine Ursprungsachse trifft der Klick nur, wo kein Körper liegt (Festlegung, in Fusion nicht gemessen). Offen: Eine Achse senkrecht zur Skizze gibt nur eine Meldung und keinen Punkt.
 - **Anzeigelänge von Ursprungs- und BKS-Achsen** in Fusion nicht gemessen; „Bildschirmgröße“ ist eine Beobachtung (Festlegung A).
-- **Ebenengrößen wie Fusion:** Fusions Ursprungsebenen sind kleine Quadrate. Eigener Punkt.
-- **Rechteckregel für „zwei Ebenen“** nutzt `include_plane_half`; eine eigene „Größe“ der Konstruktionsebene fließt nicht ein.
+- ~~**Ebenengrößen wie Fusion:** Fusions Ursprungsebenen sind kleine Quadrate.~~ Erledigt (2026-12-28, M-B3).
+- ~~**Rechteckregel für „zwei Ebenen“** nutzt `include_plane_half`.~~ Erledigt (2026-12-28, M-B4): Mittel der Anfänge und der Enden, ±20 %.
 - **Drehprofil** („Achse projizieren“, `spun_axis_include`) zieht Konstruktionsachsen nicht ein.
 - ~~**Browserbaum:** Konstruktionsachsen sind (wie Konstruktionspunkte) dort nicht als Quelle für Einbeziehen und „Auf Fläche projizieren“ wählbar.~~ Erledigt (2026-12-28). Der Baumklick gibt Achse und Punkt an „3D-Geometrie einbeziehen“ und „Auf Fläche projizieren“, Achsen auch an „Projizieren“.
 - **Auf eine Körperfläche projizierte Achse** wird eine angenäherte Kurve (Spline), keine exakte Linie.

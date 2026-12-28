@@ -174,7 +174,7 @@ pub enum IncludeRef {
     FaceBoundary(FaceRef),
     /// Eine Körperecke (ein Punkt).
     Vertex(VertexRef),
-    /// Die vier Randlinien des Rechtecks der Ebene (siehe [`include_plane_half`]).
+    /// Die vier Randlinien des Rechtecks der Ebene (siehe [`crate::plane_extent`]).
     Plane(PlaneId),
     /// Eine Achse des Ursprungs als Linie auf der festen Fusion-Strecke
     /// ([`crate::axes::ORIGIN_AXIS_SPAN_MM`]).
@@ -195,11 +195,10 @@ pub enum IncludeRef {
     SketchCurve { sketch: FeatureId, curve: CurveId },
 }
 
-/// Halbe Kantenlänge des Rechtecks einer einbezogenen Ebene und halbe Länge einer einbezogenen
-/// Konstruktionsachse ohne eigene Strecke ([`crate::axes::display_segment`]): dieselbe Regel wie
-/// die gezeichnete Konstruktionsebene der App ([`crate::plane_rect::plane_half_for_bounds`]),
+/// Halbe Kantenlänge der Kinderebenen eines BKS und halbe Länge einer Konstruktionsachse ohne
+/// eigene Strecke ([`crate::axes::display_segment`]; [`crate::plane_rect::plane_half_for_bounds`]),
 /// gemessen an den Netzen der Körper `solids` (feste Sehnentoleranz, damit auch Zylinder und
-/// Kugeln passen). *(Annahme: die Randlinien des angezeigten Rechtecks, Spec 5.)*
+/// Kugeln passen).
 pub fn include_plane_half(solids: &[&Solid]) -> f64 {
     crate::plane_rect::plane_half_for_bounds(
         solids
@@ -1145,6 +1144,8 @@ pub(crate) struct FeatureResult {
     pub(crate) locked: bool,
     /// Koordinatensystem einer Konstruktionsebene (siehe [`Document::plane_frame`]).
     pub(crate) plane: Option<Frame>,
+    /// Rechteck einer Konstruktionsebene (siehe [`Document::plane_extent`]).
+    pub(crate) extent: Option<crate::plane_extent::PlaneExtent>,
     /// Gerade einer Konstruktionsachse (siehe [`Document::axis_line`]).
     pub(crate) axis: Option<crate::axes::AxisLine>,
     /// Lage eines Konstruktionspunkts (siehe [`Document::point_pos`]).

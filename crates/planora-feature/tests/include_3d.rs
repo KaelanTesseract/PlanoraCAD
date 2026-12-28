@@ -558,13 +558,16 @@ fn include_plane_axis_vertex_and_origin() {
     );
     let v = d.sketch_of(s).unwrap().point_xyz(vertex).unwrap();
     assert!((v.x - 30.0).abs() < 1e-9, "{v}");
-    // Das Rechteck der Ebene wächst mit den Körpern (0,6 × Diagonale), die Lage bleibt in XZ.
+    // Das Rechteck der Grundebene XZ bleibt 2,5…20, egal wie groß die Körper sind (M-B3).
     let def = sketch_def(&d, s);
-    let half = include_plane_half(&[&body(&d, b)]);
     for c in &def.copies[..4] {
         let (p0, p1) = line_ends3(&d, s, curve_of(c));
         assert!(p0.y.abs() < 1e-9 && p1.y.abs() < 1e-9);
-        assert!((p0.x.abs() - half).abs() < 1e-9 || (p0.z.abs() - half).abs() < 1e-9);
+        for p in [p0, p1] {
+            for c in [p.x, p.z] {
+                assert!((c - 2.5).abs() < 1e-9 || (c - 20.0).abs() < 1e-9, "{p}");
+            }
+        }
     }
 }
 
