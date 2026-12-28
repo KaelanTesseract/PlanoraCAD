@@ -5520,7 +5520,7 @@ In Fusion nicht gemessen, eigene Festlegungen; Prüfpunkte Handtest:
 - **OK bei lauter Faktoren 1** ist gesperrt, weil sich nichts ändert. Nur ein vorhandener Schritt mit Faktor 1 lässt sich unverändert bestätigen.
 
 ### Zusammen mit der Schale (Merge mit TP 13, 2026-12-24)
-- **Schale, „Fläche versetzen“ und „Fläche ersetzen“ an elliptischen Flächen** lehnt das Programm mit dem Namen der Fläche ab, auch wenn nur ein Nachbar am Körper elliptisch ist: Die versetzte Fläche ist keine elliptische mehr, gleichmäßig dick ginge es nur genähert (wie bei Freiformflächen).
+- **Schale und „Fläche versetzen“ an einer elliptischen Fläche selbst** lehnt das Programm mit dem Namen der Fläche ab: Die versetzte Fläche ist keine elliptische mehr, gleichmäßig dick ginge es nur genähert (Restpunkte 5.3). ~~„Fläche ersetzen“, „Flächen verschieben“ und das Versetzen ihrer Nachbarn~~ gehen seit 28.12.2026, die Flächen bleiben exakt oval (Restpunkte 5.2, `tests/face_oval.rs`). Verjüngen geht an einem Körper mit ovalen Flächen weiter nicht.
 - **Dateiformat:** Schale 44, versetzte und ersetzte Flächen 45, die Bohrung 46, die Schritte aus TP 9 47, Teilen und Kombinieren 48, „Gewinde“ und eigene Gewinde 49, „Flächen verschieben“ 50, „Verjüngung“ 51. Es gilt die höchste Nummer, die das Dokument braucht.
 - **Kette eines Körpers:** Eine Schale mit mehreren Körpern zählt je Körper, wie „Verschieben“. Bei einem abgetrennten Stück steht nicht fest, von welchem Körper es stammt; „In Zeitachse suchen“ wählt dann die Schritte aller Körper der Schale.
 - **Menü „Bearbeiten“ in niedrigen Fenstern:** Bei etwa 600 Punkten Höhe passen nicht alle Einträge ins Bild; das Menü rollt dann mit dem Mausrad und folgt den Pfeiltasten.
@@ -5568,8 +5568,13 @@ Stand: 2026-12-26. Plan: `plans/2026-12-26-tp13-etappe4-verjuengung.md`, Messwer
 
 ### Lücken gegen Fusion (Meldung, nie ein falscher Körper)
 - ~~Nur eine Seite neigen, wenn der Deckel rundum verrundet ist; nur eine Seite beiderseits der Ebene neigen, wenn der Körper Eckrundungen hat; ein ganz verrundeter Körper mit Teilung.~~ Erledigt mit Restpunkte 4.7 (28.12.2026): Alle acht Fälle aus T-B29 und die Fälle mit einzelner Rundung oder Fase aus T-D2 stimmen auf 0,001 mm³ mit Fusion (`tests/face_reblend.rs`).
-- Fase rund um eine Kante über gekippten Eckrundungen (erst runde Ecken, dann Verjüngung, dann Fase am Deckel): Meldung am glatten Übergang. Rundungen gehen dort. **Alte Dateien:** Mit geteilter Verjüngung ging die Fase bisher, weil die Ecken Kegel waren; jetzt meldet dieser Schritt einen Fehler. Es hilft, die Fase vor die Verjüngung zu setzen.
-- Freiformrundungen an geneigten Flächen (schräger Zylinderrand) werden nicht entfernt und neu gebildet; Meldung wie bisher.
+- ~~Fase rund um eine Kante über gekippten Eckrundungen (erst runde Ecken, dann Verjüngung, dann Fase am Deckel).~~ Erledigt am 28.12.2026 (`tests/taper_chamfer.rs`): Jeder Randpunkt der Fase liegt auf 0,00001 mm im eingestellten Abstand zur alten Kante.
+- **Spätere Schritte hinter gekippten Eckrundungen:** Schale, „Fläche versetzen“, „Fläche ersetzen“, „Flächen verschieben“ und eine zweite Verjüngung gehen (`tests/face_skins.rs`). **Alte Dateien:** Drei Fälle gingen mit den früheren Kegeln und melden jetzt einen Fehler:
+  - Nur eine Wand versetzen, wenn oben und unten verschieden geneigt ist (5° und 3°): Zwischen den beiden Fugen bliebe ein 0,02 mm langes Kantenstück, zu kurz für die Eckrundung. Mit gleichen Winkeln geht es.
+  - Schale mit einer Fase rund um den Deckel, wenn der Deckel stehen bleibt: Innen hätte die Fase an den Ecken ungleiche Schenkel.
+  - Schale nach außen mit „Abgerundet“: Die Kante über der gekippten Ecke ist eine Ellipse (siehe T-C3).
+- ~~Freiformrundungen an geneigten Flächen (schräger Zylinderrand) werden nicht entfernt und neu gebildet.~~ Erledigt am 28.12.2026 (T-C15), wenn die Fläche aus einem Rundungs- oder Fasenschritt stammt. Ohne Flächenmarke (STEP), mit veränderlichem Radius oder ungleichen Schenkeln bleibt die Meldung.
+- **Gezeichnete Schräge:** Eine schräge Linie im Profil sieht aus wie eine Fase. Beim Verjüngen bleibt sie liegen, eine Fase aus einem Fasenschritt wird neu gesetzt. Unterschieden wird an der Flächenmarke. In Fusion nicht gemessen.
 
 ### Hinweise
 - **Gewinde:** Eine geneigte Gewindewand ist ein Kegel, die Gewindelinie verschwindet dort wie nach „Fläche versetzen“.
@@ -5606,8 +5611,8 @@ Stand: 2026-12-24. Plan: `plans/2026-12-24-tp13-etappe2-flaechen.md`, Messwerte:
 
 ### Lücken gegen Fusion
 - **„Flächen verschieben“:** erledigt am 25.12.2026, siehe den Abschnitt „TP 13 – Flächen verschieben“ darüber.
-- **Freiform** irgendwo am Körper wird abgelehnt, wie bei der Schale.
-- **Rundung oder Fase um eine gekippte Bohrung:** Meldung; die Fläche wäre weder Torus noch Kegel.
+- **Freiform** irgendwo am Körper wird abgelehnt, außer Rundungen und Fasen aus einem eigenen Schritt (28.12.2026, T-C15).
+- ~~**Rundung oder Fase um eine gekippte Bohrung.**~~ Erledigt (Restpunkte 4.2). Seit 28.12.2026 lassen sich die Flächen daran auch versetzen, ersetzen und verschieben.
 - **Fenster „Drücken/Ziehen“ ohne Auswahl:** Ein Klick in eine Profilfläche wählt das Profil (seit dem Handtest vom 24.12.2026). Über einer Körperfläche gilt das nur für Profile, die auf ihr liegen und noch keinen Schritt haben, weil fertige Skizzen hier sichtbar bleiben (Fusion blendet sie aus). Das Profil unter dem Zeiger wird noch nicht hervorgehoben.
 - **Radius an einer Rundung:** kein Pfeil in der Ansicht, nur das Zahlenfeld.
 - **Vorschau** rechnet Schritte, die an Körpern hinter der geänderten Extrusion hängen, mit den alten Bezügen; das Übernehmen hängt sie um. Ändert sich die Zahl der Körper, kann beides kurz abweichen.
