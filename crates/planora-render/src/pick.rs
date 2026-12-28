@@ -22,27 +22,44 @@ pub(crate) fn to_vec3(p: DVec3) -> Vec3 {
     Vec3::new(p.x as f32, p.y as f32, p.z as f32)
 }
 
-/// Möller–Trumbore, beidseitig. Liefert die Strahllänge bis zum Treffer.
+/// Strahl gegen Dreieck, beidseitig und ohne Fugen (nach Woop, Benthin und Wald, „Watertight
+/// Ray/Triangle Intersection“). Liefert die Strahllänge bis zum Treffer.
+///
+/// Die Ecken werden so geschert, dass der Strahl auf der z-Achse läuft; das Vorzeichen je Kante sagt,
+/// auf welcher Seite er liegt. Zwei Dreiecke mit gemeinsamer Kante rechnen dafür mit denselben Zahlen
+/// und bekommen genau entgegengesetzte Vorzeichen: Ein Strahl auf der Fuge trifft mindestens eines
+/// von beiden. Das braucht keine Toleranz, knapp neben dem Körper trifft also nichts.
 pub(crate) fn ray_triangle(o: Vec3, d: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
-    let e1 = b - a;
-    let e2 = c - a;
-    let p = d.cross(e2);
-    let det = e1.dot(p);
-    if det.abs() < 1e-12 {
+    // Größte Richtungskomponente als z.
+    let m = d.abs();
+    let kz = if m.x > m.y && m.x > m.z {
+        0
+    } else if m.y > m.z {
+        1
+    } else {
+        2
+    };
+    let (kx, ky) = ((kz + 1) % 3, (kz + 2) % 3);
+    let dz = f64::from(d[kz]);
+    if dz == 0.0 {
         return None;
     }
-    let inv = 1.0 / det;
-    let t_vec = o - a;
-    let u = t_vec.dot(p) * inv;
-    if !(0.0..=1.0).contains(&u) {
+    let (sx, sy) = (f64::from(d[kx]) / dz, f64::from(d[ky]) / dz);
+    let shear = |p: Vec3| {
+        let q = p.as_dvec3() - o.as_dvec3();
+        DVec3::new(q[kx] - sx * q[kz], q[ky] - sy * q[kz], q[kz])
+    };
+    let (a, b, c) = (shear(a), shear(b), shear(c));
+    let u = c.x * b.y - c.y * b.x;
+    let v = a.x * c.y - a.y * c.x;
+    let w = b.x * a.y - b.y * a.x;
+    // Nur gleiche Vorzeichen (oder null) liegen innen; NaN trifft nie.
+    let inside = (u >= 0.0 && v >= 0.0 && w >= 0.0) || (u <= 0.0 && v <= 0.0 && w <= 0.0);
+    let det = u + v + w;
+    if !inside || det.abs() < 1e-12 {
         return None;
     }
-    let q = t_vec.cross(e1);
-    let v = d.dot(q) * inv;
-    if v < 0.0 || u + v > 1.0 {
-        return None;
-    }
-    let t = e2.dot(q) * inv;
+    let t = ((u * a.z + v * b.z + w * c.z) / (det * dz)) as f32;
     (t > 1e-6).then_some(t)
 }
 

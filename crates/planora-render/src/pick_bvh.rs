@@ -44,7 +44,7 @@ pub struct PickBvh {
     loose: Vec<Tri>,
 }
 
-/// Polster der Boxen: relativ zur Größe und zur Lage (Rundung von Möller–Trumbore in `f32`) und
+/// Polster der Boxen: relativ zur Größe und zur Lage (Rundung der Ecken und des Strahls in `f32`) und
 /// ein kleiner fester Anteil.
 fn pad(lo: Vec3, hi: Vec3) -> Vec3 {
     let size = (hi - lo).max_element();

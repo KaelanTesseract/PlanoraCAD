@@ -483,3 +483,97 @@ fn edge_boxes_match_unfiltered() {
         }
     }
 }
+
+/// Strahlen genau auf die gemeinsamen Kanten zweier Dreiecke, die beide der Kamera zugewandt sind
+/// (Umrisskanten zählen nicht: Dort darf der gerundete Strahl vorbeigehen). Der Treffer muss dort
+/// liegen, nie auf der Fläche dahinter. Liefert die Zahl der Strahlen und der Fehlgriffe.
+fn seam_misses(mesh: &Mesh, eye: Vec3) -> (usize, usize) {
+    let index = PickBvh::build(mesh);
+    let mid = mesh.positions.iter().sum::<DVec3>() / mesh.positions.len() as f64;
+    // Kanten nach Lage (auch über Flächengrenzen, wo jede Fläche eigene Ecken hat).
+    let key = |p: DVec3| (p * 1e6).round().as_i64vec3().to_array();
+    let mut seams = std::collections::HashMap::new();
+    for tri in mesh.indices.as_chunks::<3>().0 {
+        let p = tri.map(|i| mesh.positions[i as usize]);
+        // Die Netze hier sind konvex: Außen ist die Seite, die von der Mitte wegzeigt.
+        let mut n = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or_zero();
+        if n.dot(p[0] - mid) < 0.0 {
+            n = -n;
+        }
+        if n.dot((p[0] - eye.as_dvec3()).normalize()) > -0.05 {
+            continue;
+        }
+        for (a, b) in [(p[0], p[1]), (p[1], p[2]), (p[2], p[0])] {
+            let k = (key(a).min(key(b)), key(a).max(key(b)));
+            seams.entry(k).or_insert((a, b, 0)).2 += 1;
+        }
+    }
+    let (mut rays, mut misses) = (0, 0);
+    for (a, b, _) in seams.into_values().filter(|s| s.2 == 2) {
+        for s in [0.13, 0.37, 0.5, 0.71, 0.93] {
+            let to = dvec_to_vec3(a + (b - a) * s) - eye;
+            rays += 1;
+            let hit = pick_face_indexed(mesh, &index, eye, to.normalize());
+            if !hit.is_some_and(|h| (h.distance - to.length()).abs() < 1e-3 * to.length()) {
+                misses += 1;
+            }
+        }
+    }
+    (rays, misses)
+}
+
+/// M-A1: Ein Klick genau auf die gemeinsame Kante zweier Dreiecke trifft die vordere Fläche.
+#[test]
+fn click_on_a_triangle_seam_hits_the_front_face() {
+    let kernel = AnalyticKernel::default();
+    let cylinder = kernel.make_cylinder(17.3, 41.7).unwrap();
+    let quader = kernel.make_box(DVec3::new(31.3, 17.9, 23.1)).unwrap();
+    let mut meshes = vec![("Kugel", sphere_mesh())];
+    for (name, solid) in [("Zylinder", cylinder), ("Quader", quader)] {
+        meshes.push((
+            name,
+            tessellate(&solid, &TessellationOptions::default()).unwrap(),
+        ));
+    }
+    for (name, mesh) in &mut meshes {
+        // Außermittig, damit die Zahlen krumm sind.
+        for p in &mut mesh.positions {
+            *p += DVec3::new(3.7, -11.3, 5.9);
+        }
+        let mut total = 0;
+        for eye in [
+            Vec3::new(91.7, -73.1, 88.3),
+            Vec3::new(-61.9, -97.3, 57.7),
+            Vec3::new(-713.3, 641.7, 903.1),
+        ] {
+            let (rays, misses) = seam_misses(mesh, eye);
+            assert_eq!(misses, 0, "{name} von {eye}: {misses} von {rays}");
+            total += rays;
+        }
+        assert!(total > 30, "{name}: {total}");
+    }
+}
+
+/// Gegenprobe zu M-A1: Knapp neben dem Körper trifft nichts, knapp darauf schon.
+#[test]
+fn click_just_beside_the_body_misses() {
+    let (_, mesh) = box_mesh();
+    let down = Vec3::NEG_Z;
+    for s in [0.1f32, 0.77, 1.0, 1.9] {
+        for (beside, on) in [
+            (
+                Vec3::new(2.0 + 1e-6, s, 10.0),
+                Vec3::new(2.0 - 1e-6, s, 10.0),
+            ),
+            (Vec3::new(-1e-6, s, 10.0), Vec3::new(1e-6, s, 10.0)),
+            (
+                Vec3::new(s, 2.0 + 1e-6, 10.0),
+                Vec3::new(s, 2.0 - 1e-6, 10.0),
+            ),
+            (Vec3::new(s, -1e-6, 10.0), Vec3::new(s, 1e-6, 10.0)),
+        ] {
+            assert_eq!(pick_face(&mesh, beside, down), None, "{beside}");
+            assert!(pick_face(&mesh, on, down).is_some(), "{on}");
+        }
+    }
+}
