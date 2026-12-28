@@ -4166,12 +4166,14 @@ pub fn finished_sketch_hit(
 }
 
 /// Die Kurve einer fertigen, eingeblendeten Skizze vor der offenen (Spec 10) unter dem Zeiger
-/// `p`, über den Bildschirmabstand zur Kurve in Raumlage; die nächste gewinnt.
+/// `p`, über den Bildschirmabstand zur Kurve in Raumlage; die nächste gewinnt. Was an der Stelle
+/// ein Körper verdeckt, zählt nicht (Restpunkte M-B12); eine Linie genau auf der Fläche bleibt
+/// wählbar ([`covered_by_body`]).
 pub fn sketch_curve_under(state: &AppState, map: &Mapper, p: Pos2) -> Option<(FeatureId, CurveId)> {
     /// Stützstellen je Kurve für den Abstand.
     const SAMPLES: usize = 48;
     let open = state.open_sketch_id()?;
-    let mut best: Option<(f32, FeatureId, CurveId)> = None;
+    let mut found: Vec<(f32, FeatureId, CurveId, DVec3)> = Vec::new();
     for f in state.document.features() {
         if !planora_feature::sketch_source_allowed(&state.document, open, f.id)
             || state.feature_hidden_in_view(f.id)
@@ -4189,22 +4191,36 @@ pub fn sketch_curve_under(state: &AppState, map: &Mapper, p: Pos2) -> Option<(Fe
             let Some((curve, t0, t1)) = sk.curve_world(c) else {
                 continue;
             };
-            let screen: Vec<Pos2> = (0..=SAMPLES)
+            let param = |i: f64| t0 + (t1 - t0) * i / SAMPLES as f64;
+            let screen: Vec<(f64, Pos2)> = (0..=SAMPLES)
                 .filter_map(|i| {
-                    let t = t0 + (t1 - t0) * i as f64 / SAMPLES as f64;
-                    map.to_screen3(map.frame.to_local(curve.point(t)))
+                    let i = i as f64;
+                    let at = map.to_screen3(map.frame.to_local(curve.point(param(i))))?;
+                    Some((i, at))
                 })
                 .collect();
-            let d = screen
+            // Abstand und Stelle auf der Kurve selbst: Die Sehne läge bei einer Kurve auf einer
+            // runden Fläche im Körper.
+            let near = screen
                 .windows(2)
-                .map(|w| dist_to_segment(p, w[0], w[1]))
-                .fold(f32::INFINITY, f32::min);
-            if d <= PICK_RADIUS_PX && best.is_none_or(|(e, ..)| d < e) {
-                best = Some((d, f.id, c));
+                .map(|w| {
+                    let (d, t) = segment_distance_t(p, w[0].1, w[1].1);
+                    (d, w[0].0 + (w[1].0 - w[0].0) * f64::from(t))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((d, i)) = near
+                && d <= PICK_RADIUS_PX
+            {
+                found.push((d, f.id, c, curve.point(param(i))));
             }
         }
     }
-    best.map(|(_, s, c)| (s, c))
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let cuts = state.active_cuts_for(&map.camera);
+    found
+        .into_iter()
+        .find(|(.., at)| !covered_by_body(state, map, *at, cuts))
+        .map(|(_, s, c, _)| (s, c))
 }
 
 /// Bildschirmabstand des Punkts `p` von der Strecke `a`–`b`.

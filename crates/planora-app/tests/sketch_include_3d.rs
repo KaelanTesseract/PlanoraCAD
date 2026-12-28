@@ -1200,3 +1200,90 @@ fn a_projected_axis_relinks_to_another_axis_only() {
         CopySource::ProjectedAxis(IncludeRef::ConstructionAxis(axis))
     );
 }
+
+// ---- Verdeckte Skizzenlinien (Restpunkte M-B12) --------------------------------------------------
+
+/// Quader 10 × 20 × 5 und eine Linie einer früheren Skizze von `a` nach `b`; offene Skizze auf XY
+/// mit dem Werkzeug `kind`, Kamera schräg von oben auf die Deckfläche.
+fn line_and_box_view(kind: ToolKind, a: DVec3, b: DVec3) -> (View, FeatureId, CurveId) {
+    let mut s = AppState::new();
+    s.create_box(DVec3::new(10.0, 20.0, 5.0)).unwrap();
+    let (first, c) = finished_3d_line(&mut s, a, b);
+    open_new(&mut s, StandardPlane::XY);
+    {
+        let (se, sk) = s.session_sketch_mut().unwrap();
+        se.choose_kind(sk, kind);
+    }
+    let mut cam = OrbitCamera::from_yaw_pitch(
+        Vec3::new(5.0, 10.0, 2.0),
+        80.0,
+        OrbitCamera::DEFAULT_YAW,
+        OrbitCamera::DEFAULT_PITCH,
+    );
+    cam.look_along(Vec3::new(-0.3, -0.2, 1.0), Vec3::Y);
+    cam.set_viewport(W, H);
+    *s.camera_mut() = cam;
+    let mut v = View {
+        ctx: context(),
+        s,
+        time: 0.0,
+    };
+    for _ in 0..3 {
+        v.frame(vec![]);
+    }
+    (v, first, c)
+}
+
+/// Eine Skizzenlinie hinter dem Körper wird durch ihn hindurch nicht mehr gewählt: Der Klick
+/// nimmt die sichtbare Fläche davor.
+#[test]
+fn a_line_hidden_by_the_body_is_not_picked_through_it() {
+    let (a, b) = (DVec3::new(6.0, 7.0, -4.0), DVec3::new(6.0, 13.0, -4.0));
+    for kind in [ToolKind::Include3d, ToolKind::Project] {
+        let (mut v, ..) = line_and_box_view(kind, a, b);
+        v.click(v.at3((a + b) * 0.5));
+        let copies = v.s.sketch_draft.as_ref().unwrap().copies.clone();
+        assert_eq!(copies.len(), 4, "{kind:?}: Rand der Deckfläche, {copies:?}");
+        assert!(
+            copies.iter().all(|c| !matches!(
+                c.source,
+                CopySource::SketchCurve { .. }
+                    | CopySource::Include(IncludeRef::SketchCurve { .. })
+            )),
+            "{copies:?}"
+        );
+    }
+}
+
+/// Eine Linie genau auf der Fläche bleibt wählbar, ebenso eine davor.
+#[test]
+fn a_line_on_the_face_or_in_front_stays_pickable() {
+    for z in [5.0, 8.0] {
+        let (a, b) = (DVec3::new(5.0, 7.0, z), DVec3::new(5.0, 13.0, z));
+        for kind in [ToolKind::Include3d, ToolKind::Project] {
+            let (mut v, sketch, curve) = line_and_box_view(kind, a, b);
+            v.click(v.at3((a + b) * 0.5));
+            let copies = v.s.sketch_draft.as_ref().unwrap().copies.clone();
+            assert_eq!(copies.len(), 1, "{kind:?} z = {z}: {copies:?}");
+            let want = match kind {
+                ToolKind::Project => CopySource::SketchCurve { sketch, curve },
+                _ => CopySource::Include(IncludeRef::SketchCurve { sketch, curve }),
+            };
+            assert_eq!(copies[0].source, want);
+        }
+    }
+}
+
+/// Ragt die Linie über den Körper hinaus, bleibt ihr sichtbares Ende wählbar.
+#[test]
+fn the_visible_part_of_a_partly_hidden_line_stays_pickable() {
+    let (a, b) = (DVec3::new(5.0, 10.0, -4.0), DVec3::new(30.0, 10.0, -4.0));
+    let (mut v, sketch, curve) = line_and_box_view(ToolKind::Include3d, a, b);
+    v.click(v.at3(DVec3::new(25.0, 10.0, -4.0)));
+    let copies = v.s.sketch_draft.as_ref().unwrap().copies.clone();
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(
+        copies[0].source,
+        CopySource::Include(IncludeRef::SketchCurve { sketch, curve })
+    );
+}
