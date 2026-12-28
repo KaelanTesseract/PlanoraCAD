@@ -3384,17 +3384,18 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
             }
         }
     }
-    // Ein offenes Einfügen-Fenster (DXF, SVG) nimmt Esc selbst; die Skizze sieht sie nicht.
-    let esc = cancel_request
-        || (!flyout
-            && !dialog_takes_esc
-            && !viewport::typing(ui.ctx())
-            && ui.input(|i| i.key_pressed(egui::Key::Escape)));
+    // Ein offenes Einfügen-Fenster (DXF, SVG) nimmt Esc selbst; die Skizze sieht sie nicht. Nur ein
+    // laufender Griffzug in der Skizze geht vor: Er endet mit Esc, das Fenster bleibt offen.
+    let esc_key =
+        !flyout && !viewport::typing(ui.ctx()) && ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let esc = cancel_request || (esc_key && !dialog_takes_esc);
     // Griffzug: Die rechte Taste und Esc nehmen ihn ganz zurück. Das steht vor dem Ende des Zugs, denn
     // Esc beendet schon hier den Zug von egui, und das hieße Annehmen. Die Taste gilt damit als
     // verbraucht: Sie leert nicht auch noch die Auswahl.
     let handle_aborted = se.handle_drag_running()
-        && (esc || ui.input(|i| i.pointer.button_pressed(PointerButton::Secondary)))
+        && (cancel_request
+            || esc_key
+            || ui.input(|i| i.pointer.button_pressed(PointerButton::Secondary)))
         && se.abort_handle_drag(&mut sf.sketch);
     let esc = esc && !handle_aborted;
     if handle_aborted {

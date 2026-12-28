@@ -2798,3 +2798,47 @@ fn whether_the_radius_search_runs_follows_the_solver() {
         }
     }
 }
+
+/// 2801: Esc nimmt einen laufenden Zug an einem Griff der Skizze auch dann zurück, wenn ein
+/// Einfügen-Fenster (DXF, SVG) offen ist; es schließt dabei nicht, und der Zug gilt nicht als
+/// angenommen.
+#[test]
+fn esc_aborts_a_handle_drag_while_an_insert_window_is_open() {
+    const FOUR: [(f64, f64); 4] = [(10.66, -16.14), (17.0, -5.0), (26.0, -15.0), (36.0, -7.0)];
+    let mut ids = None;
+    let mut rig = Rig::new(|sk| {
+        let (c, pts) = add_spline(sk, &FOUR);
+        sk.activate_curvature_handle(c, pts[3]).unwrap();
+        ids = Some((c, pts));
+    });
+    let (c, pts) = ids.unwrap();
+    rig.select(&[Item::Curve(c)]);
+    let before = rig.sketch();
+    let steps = rig.undo_len();
+    let tip = {
+        let st = rig.st();
+        let session = st.sketch_session.as_ref().unwrap();
+        session
+            .visible_handles(st.session_sketch().unwrap())
+            .into_iter()
+            .find(|h| h.ghost && h.part == HandlePart::Tangent && h.point == pts[1])
+            .expect("gedämpfter Griff")
+            .tip
+    };
+    let from = rig.screen(tip);
+    let to = from + vec2(60.0, -40.0);
+    rig.time += 1.0;
+    rig.frame(vec![Event::PointerMoved(from)]);
+    rig.frame(vec![pointer(from, PointerButton::Primary, true)]);
+    rig.frame(vec![Event::PointerMoved(from + (to - from) * 0.25)]);
+    rig.frame(vec![Event::PointerMoved(to)]);
+    assert!(rig.se().handle_drag_running(), "der Zug läuft");
+    // Ein Einfügen-Fenster ist offen (der Merker der App steht im Bild davor schon).
+    rig.st().insert_dialog_open = true;
+    rig.frame(vec![key(Key::Escape)]);
+    assert!(!rig.se().handle_drag_running(), "Esc beendet den Zug");
+    rig.frame(vec![pointer(to, PointerButton::Primary, false)]);
+    rig.settle();
+    assert!(unchanged(&rig.sketch(), &before), "nichts angenommen");
+    assert_eq!(rig.undo_len(), steps);
+}
