@@ -3015,3 +3015,44 @@ fn a_custom_thread_survives_simple() {
     to(&mut rig, HoleTapKind::Tapped);
     assert_eq!(tapped_with(&mut rig).designation, "Test 12x2");
 }
+
+/// Bohrt ein Schritt nur einen Teil der Körper, sagt das Fenster es schon vor dem Übernehmen; der
+/// Schritt trägt danach dieselbe Warnung.
+#[test]
+fn an_incomplete_hole_is_announced_before_creating_it() {
+    let mut rig = Rig::placed();
+    let text = tr!("hole-warning-partial", n = 1);
+    let seen = rig.settle();
+    assert!(!has(&seen, &text), "{}", all(&seen));
+    // Die Wand der Bohrung (Ø 10) berührt den Zylinder unter dem Quader von innen.
+    let hole = rig.feature();
+    let doc = &rig.st().document;
+    let visible: Vec<BodyRef> = doc.visible_bodies().iter().map(|v| v.body).collect();
+    let at = planora_feature::hole_axes(doc, &hole, &visible).unwrap()[0].origin;
+    let kind = FeatureKind::Cylinder {
+        radius: 25.0,
+        height: 40.0,
+        origin: DVec3::new(at.x - 20.0, at.y, -40.0),
+    };
+    rig.st().document.add_feature("Zylinder", kind).unwrap();
+    rig.st().refresh();
+    rig.with(|f, _| f.set_extent(HoleExtentKind::All));
+    let seen = rig.settle();
+    let warning = |rig: &mut Rig| {
+        let pv = rig.st().extrude_preview.as_ref().unwrap();
+        pv.warning().map(str::to_string)
+    };
+    assert_eq!(warning(&mut rig), Some(text.clone()));
+    assert!(has(&seen, &text), "{}", all(&seen));
+    // Ohne den Zylinder darunter ist sie wieder weg.
+    rig.with(|f, _| f.set_extent(HoleExtentKind::Distance));
+    let seen = rig.settle();
+    assert_eq!(warning(&mut rig), None);
+    assert!(!has(&seen, &text));
+    rig.with(|f, _| f.set_extent(HoleExtentKind::All));
+    rig.settle();
+    rig.press(Key::Enter);
+    let (id, ..) = rig.last();
+    let created = rig.st().document.feature(id).unwrap();
+    assert_eq!(created.warning(), Some(text.as_str()));
+}

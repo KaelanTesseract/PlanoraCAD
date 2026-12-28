@@ -65,6 +65,8 @@ pub struct Shown {
     pub marks: Vec<Mesh>,
     /// Das Ergebnis sind Stücke eines geteilten Körpers: jedes in seiner Farbe, wie in Fusion.
     pub pieces: bool,
+    /// Warnung des gerechneten Schritts ([`planora_feature::Feature::warning`]).
+    pub warning: Option<String>,
     /// Die Ebenen, Achsen oder Punkte, die „Anordnung“ oder „Spiegeln“ anlegen würde.
     pub copies: Vec<ShownCopy>,
 }
@@ -473,6 +475,12 @@ impl ExtrudePreview {
         self.error.as_deref()
     }
 
+    /// Was am Ergebnis fehlt, obwohl der Schritt gelingt (etwa eine unvollständige Bohrung); derselbe
+    /// Text steht danach am Schritt.
+    pub fn warning(&self) -> Option<&str> {
+        self.shown.warning.as_deref()
+    }
+
     /// Anzahl der gezeigten Netze des Werkzeugs.
     pub fn mesh_count(&self) -> usize {
         self.shown.tool.len()
@@ -789,11 +797,16 @@ fn shown_of(
         };
         (r, t)
     };
+    let warning = match spec {
+        PreviewSpec::Hole { .. } => real.feature(id).and_then(|f| f.warning()),
+        _ => None,
+    };
     Ok(Shown {
         tool,
         result,
         hidden,
         threads,
+        warning: warning.map(str::to_string),
         ..Shown::default()
     })
 }
