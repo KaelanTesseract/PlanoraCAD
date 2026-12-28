@@ -16,6 +16,9 @@ use shell_common::*;
 
 type Got = Result<Vec<Solid>, FaceOpError>;
 
+/// Eine Änderung: Name, Ort der neuen Kante, Rechnung.
+type Change<'a, P> = (&'a str, P, &'a dyn Fn(&Solid) -> Got);
+
 /// Platte 60 × 60 × 20, Bohrung r 5 durch (0, 0, 10), um `alpha` Grad um y gekippt, Naht um
 /// `seam` Grad gedreht.
 fn tilted_hole(alpha: f64, seam: f64) -> Solid {
@@ -93,7 +96,7 @@ fn a_rounded_tilted_hole_follows_its_faces() {
                 s.faces.iter().filter(|(_, f)| nurbs(f)).count()
             };
             assert_eq!((s.faces.len(), free(&s)), (8, 1));
-            let changes: [(&str, Frame, &dyn Fn(&Solid) -> Got); 4] = [
+            let changes: [Change<Frame>; 4] = [
                 ("Oberseite +3", flat(23.0), &|s| shift(s, top(s), 3.0)),
                 ("Oberseite −3", flat(17.0), &|s| shift(s, top(s), -3.0)),
                 ("Schräge", slope(), &|s| {
@@ -145,7 +148,7 @@ fn a_rim_over_leaning_corners_follows_its_faces() {
     let bare = single("Verjüngung", lean(&s, walls(&s), 8.0, 5.0, 3.0));
     let lid = |z: f64| move |p: DVec3| (p.z - z).abs() < 1e-6;
     let move_top = FaceChange::Move(DMat4::from_translation(DVec3::Z * 1.5));
-    let changes: [(&str, f64, &dyn Fn(&Solid) -> Got); 4] = [
+    let changes: [Change<f64>; 4] = [
         ("Deckel +2", 22.0, &|s| shift(s, top(s), 2.0)),
         ("Boden +2", 20.0, &|s| shift(s, bottom(s), 2.0)),
         ("Deckel verschoben", 21.5, &|s| {
