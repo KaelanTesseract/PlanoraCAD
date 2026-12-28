@@ -6227,6 +6227,11 @@ pattern-error-thread-on-itself = Eine Kopie liegt genau auf dem Gewinde des Orig
 pattern-error-thread-meets = Eine Kopie trifft auf ein anderes modelliertes Gewinde. Ändere den Abstand oder nimm bei einem der Gewinde „Modelliert“ heraus. ({ $cause })
 pattern-error-thread-depth = Das Gewinde ist an einer Kopie länger als die Bohrung tief ist. Gib eine Gewindelänge an oder ändere den Abstand.
 pattern-error-no-instance-hits = Keine der Kopien trifft den Körper. Ändere Abstand oder Richtung.
+pattern-error-cone-tip = Die Spitze des Kegels liegt an der Kopie im Material. Wähle „Identisch“ oder „Angepasst“.
+pattern-warning-cone-tip = { $n ->
+    [one] 1 Kopie fehlt: Die Spitze ihres Kegels liegt im Material. Wähle „Identisch“ oder „Angepasst“.
+   *[other] { $n } Kopien fehlen: Die Spitze ihres Kegels liegt im Material. Wähle „Identisch“ oder „Angepasst“.
+}
 pattern-error-edge-alone = „{ $name }“ geht nur zusammen mit dem Arbeitsschritt, dessen Kante sie bearbeitet.
 pattern-error-no-edge = Für „{ $name }“ fehlt an einer Kopie die Kante.
 pattern-error-shell-alone = „{ $name }“ geht nur zusammen mit dem Arbeitsschritt, der den Körper erzeugt.

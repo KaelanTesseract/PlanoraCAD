@@ -6,14 +6,14 @@ use std::sync::atomic::AtomicBool;
 
 use planora_drawing::parts::BodyKey;
 use planora_i18n::tr;
-use planora_kernel::boolean::face_probe_point;
+use planora_kernel::boolean::{Location, face_geom, face_probe_point, solid_contains};
 use planora_kernel::face_ops::{FaceOpError, PasteTool, face_groups, paste_tool};
-use planora_kernel::{AnalyticKernel, Face, FaceTag, Id, Solid, copy_role};
+use planora_kernel::{AnalyticKernel, Face, FaceTag, Id, Solid, Surface, copy_role};
 use planora_math::{DMat4, DVec3, Tolerance};
 
 use super::bodies::place_number;
 use super::features::{
-    Action, Bench, Compute, Move, Moves, Play, Stock, invalid, path_of, play, plays_of,
+    Action, Bench, BenchBody, Compute, Move, Moves, Play, Stock, invalid, path_of, play, plays_of,
     unsupported_reason,
 };
 use super::smooth::{guests, origins, smooth, thread_play, thread_steps, wall_under};
@@ -45,6 +45,38 @@ impl FaceSource {
                 moves: at.iter().map(|m| vec![m.clone()]).collect(),
             },
         }
+    }
+
+    /// Läge die Spitze eines Kegellochs an der Lage `motion` im Material von `body`? Der Kegel
+    /// endet dort, bevor er die Oberfläche erreicht; das Einsetzen kann das nicht (M-F3).
+    fn tip_in(&self, body: &Solid, motion: &DMat4, tol: &Tolerance) -> bool {
+        let tip = |f: &Id<Face>| {
+            let face = &self.solid.faces[*f];
+            let Surface::Cone {
+                frame,
+                radius,
+                slope,
+            } = &face.surface
+            else {
+                return None;
+            };
+            let (u, v) = (0.0, 0.0);
+            let p = face.surface.point(u, v);
+            let out = face.surface.normal(u, v) * if face.same_sense { 1.0 } else { -1.0 };
+            let across = (p - frame.origin).reject_from_normalized(frame.z);
+            let hole = out.dot(across) < 0.0 && slope.abs() > tol.angular;
+            hole.then(|| frame.origin - frame.z * (radius / slope))
+        };
+        let mut tips = self.faces.iter().filter_map(tip).peekable();
+        if tips.peek().is_none() {
+            return false;
+        }
+        let ids = body.faces.iter().map(|(id, _)| id);
+        let geoms: Vec<_> = ids.map(|id| face_geom(body, id)).collect();
+        tips.any(|t| {
+            let there = solid_contains(&geoms, motion.transform_point3(t), tol);
+            there == Ok(Location::Inside)
+        })
     }
 }
 
@@ -360,29 +392,35 @@ impl Bench<'_> {
                 }
                 let with = self.bodies.iter().filter(|b| Self::takes_part(b, changed));
                 let with: Vec<BodyRef> = with.map(|b| b.handle).collect();
-                for handle in with {
-                    self.paste_into(handle, tool, matrix, &mark)?;
+                let mut fits = false;
+                for handle in &with {
+                    fits |= self.paste_into(*handle, tool, matrix, &mark)?;
+                }
+                if !fits {
+                    let there = |b: &&BenchBody| with.contains(&b.handle);
+                    let mut there = self.bodies.iter().filter(there);
+                    self.tips += usize::from(there.any(|b| source.tip_in(&b.solid, matrix, &tol)));
                 }
             }
         }
         Ok(())
     }
 
-    /// Setzt ein Exemplar in den Körper `handle` ein, falls es dort passt.
+    /// Setzt ein Exemplar in den Körper `handle` ein, falls es dort passt. Hat es gepasst?
     fn paste_into(
         &mut self,
         handle: BodyRef,
         tool: &PasteTool,
         matrix: &DMat4,
         mark: &dyn Fn(&FaceTag) -> FaceTag,
-    ) -> Result<(), FeatureError> {
+    ) -> Result<bool, FeatureError> {
         let tol = self.kernel.tolerance;
         let Some(body) = self.bodies.iter().find(|b| b.handle == handle) else {
-            return Ok(());
+            return Ok(false);
         };
         let fit = tool.fit(&body.solid, matrix, mark, &tol);
         let Some(fit) = fit.map_err(kernel_error)? else {
-            return Ok(());
+            return Ok(false);
         };
         let op = if fit.cut { BodyOp::Cut } else { BodyOp::Join };
         self.apply_to(op, true, Refused::Error, fit.tools, &[handle])?;
@@ -393,6 +431,6 @@ impl Bench<'_> {
                     .map_err(kernel_error)?;
             }
         }
-        Ok(())
+        Ok(true)
     }
 }

@@ -8,6 +8,7 @@ use planora_feature::pattern::mirror::MirrorStep;
 use planora_feature::pattern::step::*;
 use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature};
 use planora_feature::*;
+use planora_i18n::tr;
 use planora_math::{DVec3, Tolerance};
 
 const OPT: Compute = Compute::Optimized;
@@ -544,4 +545,138 @@ fn a_picked_face_split_later_comes_along_with_all_its_pieces() {
             "{name}: {v}"
         );
     }
+}
+
+// --- M-F3: Kegelloch, dessen Kopie höher oder tiefer sitzt ---
+
+/// Platte 50 × 40 × 10, daneben (x 50…100) um `dz` höher oder tiefer.
+fn uneven_plate(d: &mut Document, dz: f64) {
+    if dz == 0.0 {
+        plate(d);
+    } else {
+        step_plate(d, 10.0 + dz);
+    }
+}
+
+/// Dreht das Halbprofil `half` (Abstand von der Achse, Höhe) um die Achse (20 | 20) und zieht es ab.
+fn turned_cut(d: &mut Document, half: &[(f64, f64)]) -> FeatureId {
+    use planora_feature::revolve_options::RevolveOptions;
+    use planora_sketch::model::Sketch;
+    let plane = PlaneDef::Offset {
+        base: PlaneBase::Standard(StandardPlane::XZ),
+        distance: -20.0,
+        to: None,
+    };
+    let plane = d
+        .add_feature("Ebene", FeatureKind::Plane(PlaneFeature::new(plane)))
+        .unwrap();
+    let frame = d.plane_frame(plane).unwrap();
+    let mut sk = Sketch::new(frame, "Kegel", Tolerance::default());
+    let points: Vec<_> = half
+        .iter()
+        .map(|(r, z)| {
+            let p = frame.to_local(DVec3::new(20.0 + r, 20.0, *z));
+            sk.add_point(p.x, p.y).unwrap()
+        })
+        .collect();
+    let n = points.len();
+    let lines: Vec<_> = (0..n)
+        .map(|i| sk.add_line(points[i], points[(i + 1) % n]).unwrap())
+        .collect();
+    let sketch = FeatureKind::Sketch(SketchFeature {
+        sketch: sk,
+        plane: SketchPlane::OnPlane(plane),
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    });
+    let sketch = d.add_feature("Kegel", sketch).unwrap();
+    let kind = FeatureKind::Revolve {
+        sketch,
+        profiles: ProfileSel::Index(0),
+        // Die letzte Linie schließt das Profil auf der Achse.
+        axis: lines[n - 1],
+        options: Some(Box::new(RevolveOptions {
+            op: BodyOp::Cut,
+            participants: planora_feature::extrude_options::Participants::Auto,
+            ..Default::default()
+        })),
+    };
+    let id = d.add_feature("Kegelloch", kind).unwrap();
+    ok(d, id);
+    id
+}
+
+fn volume(d: &Document) -> f64 {
+    bodies(d).iter().map(|b| b.0).sum()
+}
+
+/// Senkung von oben, Rand r 4 bei z 10, Spitze bei z 4. In Fusion gemessen (M-F3): „Optimiert“
+/// wächst bis zur neuen Oberseite, sonst bleibt der Kegel gleich groß, auch als Hohlraum im
+/// Material. Trifft die Kopie nichts, ist das ein Fehler.
+#[test]
+fn a_countersink_keeps_its_copy_with_the_tip_in_the_material() {
+    let sink = [(0.0, 10.0), (4.0, 10.0), (0.0, 4.0)];
+    let one = 100.531;
+    for (dz, optimized, same) in [
+        (0.0, one, one),
+        (5.0, 619.475, one),
+        (-3.0, 12.566, 12.566),
+    ] {
+        for (compute, gone) in [
+            (OPT, optimized),
+            (Compute::Identical, same),
+            (Compute::Adjusted, same),
+        ] {
+            let mut d = Document::new();
+            uneven_plate(&mut d, dz);
+            let c = turned_cut(&mut d, &sink);
+            let before = volume(&d);
+            let p = add(&mut d, pattern(&[c], 2.0, 55.0, compute));
+            ok(&d, p);
+            let got = before - volume(&d);
+            assert!((got - gone).abs() < 0.1, "{dz} {compute:?}: {got}");
+        }
+    }
+    for compute in [OPT, Compute::Identical, Compute::Adjusted] {
+        let mut d = Document::new();
+        uneven_plate(&mut d, -7.0);
+        let c = turned_cut(&mut d, &sink);
+        let p = add(&mut d, pattern(&[c], 2.0, 55.0, compute));
+        error(&d, p, "pattern-error-no-instance-hits");
+    }
+}
+
+/// Durchgangsloch als Kegel, r 4 bei z 0, r 1 bei z 10. „Identisch“ und „Angepasst“ enden wie
+/// gemessen bei z 10. „Optimiert“ läuft in Fusion bei +5 in der Spitze (z 13,333) aus; das kann das
+/// Einsetzen von Flächen noch nicht und sagt es, statt die Kopie wegzulassen.
+#[test]
+fn a_conical_through_hole_ends_in_the_material_or_says_why() {
+    let through = [(0.0, 0.0), (4.0, 0.0), (1.0, 10.0), (0.0, 10.0)];
+    for (dz, compute, gone) in [
+        (2.0, OPT, 223.179),
+        (2.0, Compute::Identical, 219.912),
+        (2.0, Compute::Adjusted, 219.912),
+        (5.0, Compute::Identical, 219.912),
+        (5.0, Compute::Adjusted, 219.912),
+    ] {
+        let mut d = Document::new();
+        uneven_plate(&mut d, dz);
+        let c = turned_cut(&mut d, &through);
+        let before = volume(&d);
+        let p = add(&mut d, pattern(&[c], 2.0, 55.0, compute));
+        ok(&d, p);
+        let got = before - volume(&d);
+        assert!((got - gone).abs() < 0.1, "{dz} {compute:?}: {got}");
+    }
+    // Eine Kopie allein: Fehler. Mit einer zweiten, die geht: Warnung.
+    let mut d = Document::new();
+    uneven_plate(&mut d, 5.0);
+    let c = turned_cut(&mut d, &through);
+    let p = add(&mut d, pattern(&[c], 2.0, 55.0, OPT));
+    error(&d, p, "pattern-error-cone-tip");
+    d.update(p, |k| *k = pattern(&[c], 3.0, 17.5, OPT)).unwrap();
+    ok(&d, p);
+    let warning = d.feature(p).unwrap().warning().map(str::to_string);
+    assert_eq!(warning, Some(tr!("pattern-warning-cone-tip", n = 1)));
 }

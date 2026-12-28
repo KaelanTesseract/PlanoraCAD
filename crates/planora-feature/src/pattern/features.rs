@@ -709,6 +709,8 @@ pub(super) struct Bench<'a> {
     uncut: Faults,
     /// Bohrungen, deren Gewinde sich nicht modellieren ließ.
     pub(super) smooth: Faults,
+    /// „Optimierte“ Kopien eines Kegellochs, deren Spitze im Material läge.
+    pub(super) tips: usize,
     /// Lag eine Kopie genau auf einer Bohrung, die schon da ist?
     settled: bool,
     pub(super) bodies: Vec<BenchBody>,
@@ -1128,6 +1130,9 @@ impl Bench<'_> {
             if let Some(cause) = self.uncut.whole.first() {
                 return Err(invalid(tr!("hole-error-not-cut", cause = cause.as_str())));
             }
+            if self.tips > 0 {
+                return Err(invalid(tr!("pattern-error-cone-tip")));
+            }
             return Err(invalid(tr!("pattern-error-no-instance-hits")));
         }
         for b in old {
@@ -1142,6 +1147,9 @@ impl Bench<'_> {
             |n, cause| tr!("hole-warning-modeled", n = n, cause = cause),
             |n, cause| tr!("hole-warning-modeled-partial", n = n, cause = cause),
         ));
+        if self.tips > 0 {
+            warnings.push(tr!("pattern-warning-cone-tip", n = self.tips));
+        }
         out.warning = (!warnings.is_empty()).then(|| warnings.join("; "));
         let joined = self.joined;
         out.joined = out.participants.iter().position(|r| Some(*r) == joined);
@@ -1256,6 +1264,7 @@ pub(super) fn play(
         cancel,
         uncut: Faults::default(),
         smooth: Faults::default(),
+        tips: 0,
         settled: false,
         bodies,
         absorbed: Vec::new(),

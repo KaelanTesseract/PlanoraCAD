@@ -6248,6 +6248,11 @@ pattern-error-thread-on-itself = One of the copies lies exactly on the thread of
 pattern-error-thread-meets = One of the copies meets another modeled thread. Change the distance or clear "Modeled" for one of the threads. ({ $cause })
 pattern-error-thread-depth = On one of the copies the thread is longer than the hole is deep. Enter a thread length or change the distance.
 pattern-error-no-instance-hits = None of the copies touches the body. Change the distance or the direction.
+pattern-error-cone-tip = The tip of the cone lies inside the material at the copy. Choose “Identical” or “Adjust”.
+pattern-warning-cone-tip = { $n ->
+    [one] 1 copy is missing: the tip of its cone lies inside the material. Choose “Identical” or “Adjust”.
+   *[other] { $n } copies are missing: the tips of their cones lie inside the material. Choose “Identical” or “Adjust”.
+}
 pattern-error-edge-alone = “{ $name }” only works together with the feature whose edge it changes.
 pattern-error-no-edge = “{ $name }” has no edge at one of the copies.
 pattern-error-shell-alone = “{ $name }” only works together with the feature that creates the body.
