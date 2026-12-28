@@ -780,3 +780,62 @@ fn a_tree_click_replaces_the_timeline_selection_and_delete_hits_only_that_row() 
     );
     assert!(s.document.feature(b).is_some(), "die andere Skizze bleibt");
 }
+
+/// M-F4: Ist der Grundkörper unterdrückt, steht eine spätere ausschneidende Extrusion, die nun
+/// keinen Körper zum Ausschneiden hat, nicht als eigene Zeile unter „Körper“.
+#[test]
+fn a_cut_without_a_target_has_no_row_when_the_base_body_is_suppressed() {
+    use planora_feature::{
+        BodyOp, ExtrudeOptions, FeatureKind, Participants, ProfileSel, SketchPlane, StandardPlane,
+    };
+    use planora_math::DVec2;
+    let mut s = AppState::new();
+    let rectangle = |s: &mut AppState, a: DVec2, b: DVec2| {
+        let sk = s
+            .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+            .unwrap();
+        s.open_sketch(sk).unwrap();
+        let (_, sketch) = s.session_sketch_mut().unwrap();
+        sketch.add_rectangle(a, b).unwrap();
+        s.close_sketch();
+        sk
+    };
+    let extrude = |sketch, height, op| FeatureKind::Extrude {
+        sketch,
+        profiles: ProfileSel::Index(0),
+        height,
+        taper: 0.0,
+        options: Some(Box::new(ExtrudeOptions {
+            op,
+            participants: Participants::Auto,
+            ..ExtrudeOptions::default()
+        })),
+    };
+    let sk = rectangle(&mut s, DVec2::ZERO, DVec2::new(40.0, 30.0));
+    let base = s
+        .document
+        .add_feature("Grundkörper", extrude(sk, 20.0, BodyOp::NewBody))
+        .unwrap();
+    let sk2 = rectangle(&mut s, DVec2::splat(10.0), DVec2::splat(20.0));
+    s.document
+        .add_feature("Tasche", extrude(sk2, 5.0, BodyOp::Cut))
+        .unwrap();
+    s.refresh();
+    let c = ctx();
+    let (text, _) = frame(&c, &mut s, vec![], "");
+    assert!(
+        text.contains("Tasche") || text.contains("Grundkörper"),
+        "{text}"
+    );
+    browser::toggle_suppress(&mut s, base).unwrap();
+    let (text, _) = frame(&c, &mut s, vec![], "");
+    let (text2, _) = frame(&c, &mut s, vec![], "");
+    assert!(
+        text2.contains("Grundkörper"),
+        "der unterdrückte Körper bleibt:\n{text}"
+    );
+    assert!(
+        !text2.contains("Tasche"),
+        "keine eigene Zeile für die Tasche:\n{text2}"
+    );
+}

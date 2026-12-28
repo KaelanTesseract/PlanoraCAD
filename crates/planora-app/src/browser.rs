@@ -1001,10 +1001,20 @@ fn body_rows(state: &AppState, dark: bool) -> Vec<BodyRow> {
             step.is_some_and(|f| matches!(f.kind, FeatureKind::Pattern(_) | FeatureKind::Mirror(_)))
                 && (elsewhere() || doc.consumed_by(end.feature).is_empty())
         };
+        // Ein Ausschneiden oder Schneiden, das scheitert, weil davor gar kein Körper steht (der
+        // Grundkörper ist unterdrückt), hat nichts, wofür es eine Zeile bräuchte.
+        let no_target = || {
+            doc.feature(end.feature).is_some_and(|f| {
+                matches!(f.status, FeatureStatus::Error(_))
+                    && f.kind.combine_data().is_some()
+                    && doc.visible_bodies_before(end.feature).is_empty()
+            })
+        };
         if !shown.contains(&end.feature)
             && !hidden_tips.contains(&end.feature)
             && !(idle && elsewhere())
             && !copies()
+            && !no_target()
         {
             hidden_tips.insert(end.feature);
             lines.push((*end, None));
