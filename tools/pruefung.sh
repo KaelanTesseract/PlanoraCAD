@@ -72,6 +72,8 @@ echo "Stand: $(git log --oneline -1)" >> "$LOG"
 schritt "fmt" cargo fmt --all -- --check
 schritt "Testliste (all.rs)" python3 tools/bundle-tests.py --check
 schritt "clippy" cargo clippy --workspace --all-targets -- -D warnings
+# Der Schalter für ferngesteuerte Handtests ist sonst nirgends mitgebaut.
+schritt "clippy (Fernsteuerung)" cargo clippy -p planora-app --lib --bins --features fernsteuerung-test -- -D warnings
 schritt "Tests (nextest)" cargo nextest run --workspace --no-fail-fast --test-threads 16
 schritt "Doku-Tests" cargo test --workspace --doc
 # Messtests im Release-Build. Viele haben knappe Zeitgrenzen (einige ms) und laufen darum

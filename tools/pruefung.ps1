@@ -129,7 +129,10 @@ try {
         ForEach-Object { "cargo fmt -p $($_.Name) -- --check" }
     Invoke-Schritt "fmt" $fmt
     Invoke-Schritt "Testliste (all.rs)" "python tools\bundle-tests.py --check"
-    Invoke-Schritt "clippy" "cargo clippy --workspace --all-targets -- -D warnings"
+    Invoke-Schritt "clippy" @(
+        "cargo clippy --workspace --all-targets -- -D warnings",
+        # Der Schalter fuer ferngesteuerte Handtests ist sonst nirgends mitgebaut.
+        "cargo clippy -p planora-app --lib --bins --features fernsteuerung-test -- -D warnings")
     Invoke-Schritt "Tests (nextest)" "cargo nextest run --workspace --no-fail-fast --test-threads 16"
     Invoke-Schritt "Doku-Tests" "cargo test --workspace --doc"
     # Messtests im Release-Build. Viele haben knappe Zeitgrenzen (einige ms) und laufen darum
