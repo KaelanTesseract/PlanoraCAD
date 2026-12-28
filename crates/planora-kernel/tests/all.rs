@@ -152,6 +152,8 @@ mod nurbs_ray;
 mod nurbs_ssi;
 #[path = "nurbs_ssi_stress.rs"]
 mod nurbs_ssi_stress;
+#[path = "offset_fit.rs"]
+mod offset_fit;
 #[path = "parting.rs"]
 mod parting;
 #[path = "profile.rs"]

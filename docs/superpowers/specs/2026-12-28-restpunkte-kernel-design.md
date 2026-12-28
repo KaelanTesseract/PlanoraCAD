@@ -454,12 +454,12 @@ Größe: **S** eine Stelle, **M** mehrere Funktionen, **L** neues Modul mit eige
 | 4.7 | Rundungen entfernen und neu bilden, Verjüngung | L | 4.5 | acht Fälle T-B29, T-C15 beim Ändern |
 | 5.1 | Ovale runden und fasen | M | 4.2 | Tabelle 3.4 ohne Schale, Meldung bei r 7 |
 | 5.2 | Ovale in der Hülle: Ersetzen, Verschieben, Deckel | M | – | T-C2 Nachtrag, Deckel +2 |
-| 5.3 | `offset_fitted`, `least_radius`, `extended` | L | – | Eigenschaftstests, Fehler ≤ 5e-6 |
-| 5.4 | Mantel und Freiform versetzen, `Track`, strenger Umbau | L | 5.2, 5.3 | T-C1, T-C2 Versetzen |
-| 5.5 | Schale an Oval und Freiform, scharf | L | 5.3 | T-C1, T-C2 Schale, Splinequader innen |
-| 5.6 | Schale „Abgerundet“ | M | 5.5 | T-C3 |
-| 5.7 | Ovale teilen, Silhouette für Ovale | M | – | T-C16 ohne Freiform |
-| 5.8 | `trim_by_sheet`, „Bis“ | M | – | T-B4, T-C17 |
+| 5.3 | `offset_fitted`, `least_radius`, `extended` | L | – | **fertig**, siehe Abschnitt 8 |
+| 5.4 | Mantel und Freiform versetzen, `Track`, strenger Umbau | L | 5.2, 5.3 | T-C1, T-C2 Versetzen; dazu die erste Lücke aus Abschnitt 8 |
+| 5.5 | Schale an Oval und Freiform, scharf | L | 5.3 | T-C1, T-C2 Schale, Splinequader innen; dazu die zweite Lücke aus Abschnitt 8 |
+| 5.6 | Schale „Abgerundet“ | M | 5.5 | T-C3; dazu die dritte Lücke aus Abschnitt 8 |
+| 5.7 | Ovale teilen, Silhouette für Ovale | M | – | **fertig**, siehe Abschnitt 8 |
+| 5.8 | `trim_by_sheet`, „Bis“ | M | – | **fertig**, siehe Abschnitt 8 |
 | 5.9 | Umriss von Freiform, Freiform als Werkzeug | L | 5.8 | Halbellipsoid 5 F, Ellipsoid Z |
 | 5.10 | Sonderfälle T-C13 | M | 5.7 | Tabelle 4.3 |
 | 5.11 | Texte de/en, `offene-punkte.md`, Abweichungen aus Abschnitt 5 | S | alle | jeder Punkt behoben, veraltet oder begründet |
@@ -472,3 +472,28 @@ Größe: **S** eine Stelle, **M** mehrere Funktionen, **L** neues Modul mit eige
 1. Ein Test je Ursache U1 bis U6, der genau die genannte Meldung zeigt. U1 bis U6 sind am Code gelesen, aber nicht ausgeführt.
 2. Naht am Bolzen in T-C7: Liegt eine Mündung auf der Naht des Bolzens, enden dort zwei Nähte an einer Ecke. K1 muss das als Naht erkennen.
 3. Nachmessen in Fusion, wenn Zeit ist: Fase in Fall 13; Verlängerung einer Freiformfläche, deren Bereich an der Kante endet; Schale am Oval mit Dicke zwischen 6,25 und 10. Bis dahin gilt die Meldung.
+
+## 8. Nach dem Bau: Abweichungen und offene Lücken (28.12.2026)
+
+**Lücken gegen Fusion, die 5.3 bis 5.6 mitlösen sollen, soweit möglich** (5.3 hat nur die Fläche gebracht, darum bei 5.4 bis 5.6):
+
+1. Eine einzelne Wand versetzen, wenn ihre Nachbarn ungleich geneigt sind (5.4).
+2. Schale an einem Körper mit einer Fase am stehenden Deckel (5.5).
+3. Schale „Abgerundet“ über einer elliptischen Kante (5.6).
+
+**5.7 Teilen und Silhouette:**
+- Das ovale Werkzeug entsteht rund in den Koordinaten seiner Fläche und wird mit `Solid::stretched` gestaucht. Seine Naht zählt bei der Frage „reicht das Werkzeug?“ nicht als Loch (`is_seam`).
+- Die genaue Trennhöhe an schrägen Deckeln wird nur bei ovalen Wänden gerechnet. Bei runden bleibt der alte Weg, damit sich alte Modelle nicht ändern.
+
+**5.8 „Bis“:**
+- Ovale Ziele laufen über den alten Hilfskörper (rund gebaut, dann gestaucht), nicht über `trim_by_sheet`. Torus und Freiform nutzen `trim_by_sheet`.
+- Die Funktion hat statt `dir` ein Paar `(keep, facing)`: ein Punkt, dessen Seite bleibt, und die Richtung, zu der die Schnittfläche zeigen muss. Ohne das zweite schnitt bei einem Loch, das teils außen beginnt, die vordere Flächenhälfte mit.
+- Fusions Volumen sind hier nur auf etwa 0,2 mm³ genau (Zylinder 159,176 statt 159,136, Kugel 132,874 statt 132,847). Die Tests prüfen gegen das Integral und gegen Fusion nur auf 0,2.
+
+**5.3 Versatzfläche** (`face_ops/offset_fit.rs`, `tests/offset_fit.rs`):
+- Signatur ohne `tol`: Die Fehlergrenzen sind fest (5e-6 auf 4×4, 7,5e-6 auf 5×5 Stellen je Stück). Die Parameter der neuen Fläche sind die der alten.
+- `OffsetError` hat zusätzlich `Kink` (Knick in der Fläche) und `Range` (Verlängern geht nicht). Die Meldung dazu heißt `kernel-face-op-offset-corner`.
+- **Hin und zurück um `d` trifft nicht auf 2e-5**, sondern auf bis zu 6e-4 mm (200 zufällige Flächen, `d` bis zum Doppelten der Halbachse). Grund: Die Annäherung hält den Ort auf 7,5e-6, ihre Normale aber nur auf bis zu 9e-5 rad, und der Rückweg vergrößert das mit `d`. Der Test prüft genau diesen Zusammenhang. Folge für 5.4 und 5.5: immer von der **ursprünglichen** Fläche aus versetzen, nie eine schon versetzte noch einmal.
+- `least_radius` liefert eine sichere untere Schranke nur, wenn die engste Stelle zur gefragten Seite zeigt und die Schrankensuche in 4096 Schritten fertig wird, sonst den kleinsten gemessenen Wert. `offset_fitted` sucht die Schranke erst ab 95 % des Radius, weil sie bis zu mehrere Sekunden kostet.
+- Bei ovalen Kegeln gehört die Spitze nicht in den Bereich (`Pole`), auch nach außen nicht.
+- Größe: Ovale brauchen je nach Form etwa 10 bis 260 Stücke rundum. Freiform braucht oft 40×40 bis 130×130 Stücke, das Ellipsoid 128×64; der Bau dauert dort im Testbau etwa 2 s. Für Boolesche Schnitte in 5.4 und 5.5 ist das viel, dort zuerst die Laufzeit messen.
