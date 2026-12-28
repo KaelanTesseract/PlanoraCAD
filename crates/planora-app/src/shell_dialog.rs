@@ -368,6 +368,29 @@ impl ShellForm {
         }
     }
 
+    /// Wie viele spätere Schritte das Übernehmen umhängt (nur beim Bearbeiten): die, die sich auf
+    /// einen Körper beziehen, den die Schale mit dieser Wahl neu aufnimmt oder behält. Bleiben die
+    /// Körper dieselben, ändert sich nichts.
+    pub fn later_steps(&self, state: &AppState) -> usize {
+        let Some(id) = self.editing() else {
+            return 0;
+        };
+        let Some(FeatureKind::Shell(old)) = state.document.feature(id).map(|f| &f.kind) else {
+            return 0;
+        };
+        let now: Vec<_> = self.targets().iter().map(|t| t.body).collect();
+        let before: Vec<_> = old.targets.iter().map(|t| t.body).collect();
+        if now.len() == before.len() && now.iter().all(|b| before.contains(b)) {
+            return 0;
+        }
+        crate::state::later_steps_of(
+            &state.document,
+            id,
+            planora_feature::BodyOp::Cut,
+            &planora_feature::Participants::Fixed(now),
+        )
+    }
+
     /// Die Eingaben als Schritt; sonst, was noch fehlt oder nicht stimmt.
     pub fn spec(&self, state: &AppState) -> Result<ShellStep, Msg> {
         if self.picks.is_empty() {
@@ -537,6 +560,9 @@ impl ShellForm {
                     .spacing([8.0, 6.0])
                     .show(ui, |ui| self.rows(ui, st, &mut errors, &mut field_enter));
                 let width = ui.available_width();
+                operation_ui::later_steps_note_text(ui, self.later_steps(st), |n| {
+                    tr!("shell-later-steps-affected", n = n)
+                });
                 let check = self.spec(st);
                 ready = operation_ui::notes(
                     ui,

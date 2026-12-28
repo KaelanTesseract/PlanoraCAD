@@ -342,6 +342,15 @@ pub fn later_steps_note(ui: &mut egui::Ui, n: usize) {
     }
 }
 
+/// Wie [`later_steps_note`], mit dem Text `text` (für Fenster, deren Schritt nicht „Extrusion“
+/// heißt).
+pub fn later_steps_note_text(ui: &mut egui::Ui, n: usize, text: impl FnOnce(usize) -> String) {
+    if n > 0 {
+        ui.add_space(4.0);
+        ui.label(text(n));
+    }
+}
+
 /// Auswahlliste mit festen Einträgen; `true`, wenn der Nutzer gewählt hat.
 pub fn combo<T: Copy + PartialEq>(
     ui: &mut egui::Ui,

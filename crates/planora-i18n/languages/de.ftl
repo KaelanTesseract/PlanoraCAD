@@ -2662,6 +2662,10 @@ extrude-slot-hint = Feld anklicken, dann in der Ansicht oder im Browser wählen.
 extrude-pick-start-object = Bitte ein Startobjekt wählen (Ebene oder ebene Fläche).
 extrude-pick-target = Bitte das Objekt wählen, an dem die Extrusion endet (Ebene, ebene Fläche oder Eckpunkt).
 extrude-later-steps-affected = { $n ->
+shell-later-steps-affected = { $n ->
+    [one] 1 späterer Schritt bezieht sich auf Körper dieser Schale und wird umgehängt.
+   *[other] { $n } spätere Schritte beziehen sich auf Körper dieser Schale und werden umgehängt.
+}
     [one] 1 späterer Schritt bezieht sich auf Körper dieser Extrusion und wird umgehängt.
    *[other] { $n } spätere Schritte beziehen sich auf Körper dieser Extrusion und werden umgehängt.
 }

@@ -2679,6 +2679,10 @@ extrude-slot-hint = Click the field, then pick in the view or the browser.
 extrude-pick-start-object = Please pick a start object (plane or planar face).
 extrude-pick-target = Please pick the object where the extrusion ends (plane, planar face or vertex).
 extrude-later-steps-affected = { $n ->
+shell-later-steps-affected = { $n ->
+    [one] 1 later step refers to bodies of this shell and will be remapped.
+   *[other] { $n } later steps refer to bodies of this shell and will be remapped.
+}
     [one] 1 later step refers to bodies of this extrusion and will be remapped.
    *[other] { $n } later steps refer to bodies of this extrusion and will be remapped.
 }
