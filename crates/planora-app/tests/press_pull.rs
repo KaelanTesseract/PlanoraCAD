@@ -1255,3 +1255,62 @@ fn mesh_face_from_q_says_why_nothing_is_picked() {
     );
     assert_eq!(f.error(), Some(planora_app::state::mesh_locked_hint()));
 }
+
+/// T-A16: Ein schneller Zug am Pfeil über den Punkt, an dem eine Tasche zum Zapfen wird (Tiefe
+/// über null und darunter), ohne Bild dazwischen: Das Fenster zeigt den letzten Wert, und
+/// „Übernehmen“ legt einen gültigen Schritt mit genau diesem Wert an.
+#[test]
+fn fast_grip_pull_across_the_pocket_tenon_switch() {
+    let (mut rig, _) = extruded(20.0);
+    let s = rig.st();
+    let sk = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(sk).unwrap();
+    let (_, sketch) = s.session_sketch_mut().unwrap();
+    sketch
+        .add_rectangle(DVec2::splat(10.0), DVec2::splat(20.0))
+        .unwrap();
+    s.close_sketch();
+    let options = ExtrudeOptions {
+        op: planora_feature::BodyOp::Cut,
+        participants: planora_feature::Participants::Auto,
+        ..ExtrudeOptions::default()
+    };
+    let kind = FeatureKind::Extrude {
+        sketch: sk,
+        profiles: ProfileSel::Index(0),
+        height: 5.0,
+        taper: 0.0,
+        options: Some(Box::new(options)),
+    };
+    let cut = s.document.add_feature("Tasche", kind).unwrap();
+    s.refresh();
+    s.selected_feature = None;
+    let floor = s.bodies[0]
+        .solid
+        .faces
+        .iter()
+        .find(|(_, f)| {
+            let tag = f.tag.as_ref();
+            tag.is_some_and(|t| t.origin == cut.0 && t.role == "Deckel")
+        })
+        .unwrap()
+        .0;
+    select(&mut rig, 0, floor);
+    rig.press(Key::Q);
+    assert_eq!(form(&mut rig).value(D), 5.0);
+    // Über null hinweg, mehrmals hin und her, ohne Bild dazwischen.
+    drag_grip(&mut rig, &[2.0, -0.5, -3.0, 1.0, 8.0]);
+    assert_eq!(form(&mut rig).value(D), 8.0);
+    wait_ready(&mut rig);
+    let steps = rig.tab().history().undo_len();
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "übernommen");
+    assert_eq!(height(&mut rig, cut), 8.0);
+    assert_eq!(
+        rig.st().document.feature(cut).unwrap().status,
+        FeatureStatus::Ok
+    );
+    assert_eq!(rig.tab().history().undo_len(), steps + 1);
+}
