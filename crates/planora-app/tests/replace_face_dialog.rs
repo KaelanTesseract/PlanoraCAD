@@ -102,6 +102,26 @@ fn face_of_another_body_is_a_target() {
     assert!(matches!(rig.form().target(), Some(ReplaceWith::Face(r)) if r.origin != b.feature.0));
 }
 
+/// T-A12: Wählt man erst das Ziel (Fläche eines Körpers) und danach eine Quellfläche an demselben
+/// Körper, weist schon diese Wahl sie ab, nicht erst der Schritt mit „Zielfläche zu klein“.
+#[test]
+fn source_on_the_body_of_the_target_is_refused_when_picked() {
+    let (mut rig, _) = top_picked();
+    let other = face(rig.st(), 1, DVec3::Z);
+    rig.pick(1, other);
+    assert!(matches!(rig.form().target(), Some(ReplaceWith::Face(_))));
+    // Zurück ins Quellfeld und eine Fläche des Zielkörpers dazuwählen.
+    rig.click_text(TITLE, "1 Fläche");
+    assert_eq!(rig.form().active(), ReplaceSlot::Source);
+    let side = face(rig.st(), 1, DVec3::X);
+    rig.pick(1, side);
+    assert_eq!(
+        rig.form().error().as_deref(),
+        Some("Das Ziel darf nicht zum selben Körper gehören wie die Quellflächen.")
+    );
+    assert_eq!(rig.form().pick_count(), 1, "die Fläche wurde nicht gewählt");
+}
+
 #[test]
 fn origin_plane_is_a_target() {
     let (mut rig, _) = open_rig();
