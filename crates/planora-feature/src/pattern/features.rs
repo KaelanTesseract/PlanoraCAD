@@ -18,7 +18,7 @@ use super::bodies::place_number;
 use super::faces::{FaceSource, face_plays, optimized_plays};
 use super::home::{Home, Level};
 use super::kin::heirs;
-use super::mirror::{mirror_matrix, upright};
+use super::mirror::mirror_matrix;
 use super::step::{PatternStep, PlacedObjects};
 use crate::combine::{
     Candidate, Refused, combine_candidates, no_target, piece_key, piece_owners, tools_for, tools_of,
@@ -173,7 +173,7 @@ fn moved_solid(moves: &[Move], solid: &Solid) -> Result<Solid, FeatureError> {
         for f in faces {
             let face = &mut out.faces[f];
             if mirrored {
-                upright(face);
+                planora_kernel::face_ops::upright(face);
             }
             if let Some(tag) = face.tag.as_mut() {
                 tag.role = copy_role(&tag.role, m.place, tag.origin);

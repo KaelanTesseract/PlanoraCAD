@@ -377,3 +377,86 @@ fn faces_in_the_mirror_window() {
     rig.choose("Spiegeln", "Flächen", "Arbeitsschritte");
     assert!(mirror(&mut rig).faces().is_empty());
 }
+
+/// Fehlt der Körper der Flächen, heilt eine neue Wahl den Schritt.
+#[test]
+fn picking_the_faces_again_heals_a_lost_body() {
+    use planora_feature::pattern::layout::{Spread, Way};
+    use planora_feature::pattern::step::*;
+    use planora_feature::planes::{AxisRef, StdAxis};
+    use planora_feature::{BodyRef, FacePick, FaceRef};
+    let (mut rig, _) = box_rig();
+    let doc = &mut rig.st().document;
+    let row = |axis, count, value| Row {
+        axis,
+        count,
+        value,
+        spread: Spread::Spacing,
+        way: Way::One,
+    };
+    let step = |objects, axis, count, value| {
+        FeatureKind::Pattern(Box::new(PatternStep {
+            objects,
+            layout: PatternLayout::Rect {
+                first: row(Some(AxisRef::Standard(axis)), count, value),
+                second: row(None, 1.0, 0.0),
+            },
+            suppressed: vec![],
+            names: Default::default(),
+        }))
+    };
+    let cube = BodyRef {
+        feature: doc.features()[0].id,
+        index: 0,
+    };
+    let kind = step(vec![cube].into(), StdAxis::X, 3.0, 100.0);
+    let copies = doc.add_feature("Reihe", kind).unwrap();
+    let body = BodyRef {
+        feature: copies,
+        index: 0,
+    };
+    let solid = doc.body(body).unwrap();
+    let tol = Tolerance::default();
+    let all = solid.faces.iter();
+    let picks = vec![FacePick {
+        body,
+        faces: all
+            .map(|(f, _)| FaceRef::from_face(solid, f, &tol).unwrap())
+            .collect(),
+    }];
+    let kind = step(PlacedObjects::Faces(picks), StdAxis::Y, 2.0, 100.0);
+    let id = doc.add_feature("Flächen", kind).unwrap();
+    assert_eq!(doc.feature(id).unwrap().status, FeatureStatus::Ok);
+    doc.update(copies, |k| {
+        if let FeatureKind::Pattern(p) = k {
+            p.suppressed = vec![[1, 0]];
+        }
+    })
+    .unwrap();
+    let status = |rig: &mut Rig| rig.st().document.feature(id).unwrap().status.clone();
+    assert!(matches!(status(&mut rig), FeatureStatus::Error(_)));
+    rig.st().refresh();
+    rig.settle();
+    planora_app::browser::edit(rig.st(), id);
+    rig.settle();
+    // Typ hin und her: leert die Wahl.
+    pattern(&mut rig).set_object_type(ObjectType::Bodies);
+    pattern(&mut rig).set_object_type(ObjectType::Faces);
+    rig.settle();
+    let bodies = &rig.st().bodies;
+    let at = bodies.iter().position(|b| b.source.feature == copies);
+    let at = at.expect("die übrige Kopie");
+    let ids: Vec<_> = rig.st().bodies[at]
+        .solid
+        .faces
+        .iter()
+        .map(|(f, _)| f)
+        .collect();
+    for f in ids {
+        rig.pick(at, f);
+    }
+    wait_ready(&mut rig);
+    rig.press(Key::Enter);
+    assert!(rig.tab().feature_dialog.is_none());
+    assert_eq!(status(&mut rig), FeatureStatus::Ok);
+}

@@ -635,3 +635,123 @@ fn a_whole_body_is_a_copy() {
     let tool = paste_tool(&s, &groups[0], &[far()], &TOL).unwrap();
     assert!((volume(tool.whole().unwrap()) - 40000.0).abs() < 1e-6);
 }
+
+/// Quadrat 20×20 um (20|20) mit vier Eckrundungen r = 3.
+fn soft_square(z: f64, h: f64) -> Solid {
+    let s = extrude_at(rect(10.0, 10.0, 30.0, 30.0), z, h);
+    blend(&s, 3.0, false, |p| {
+        (p.x - 20.0).abs() > 9.9 && (p.y - 20.0).abs() > 9.9 && p.z > z + 0.1 && p.z < z + h - 0.1
+    })
+}
+
+/// Grundfläche von [`soft_square`].
+const SOFT: f64 = 400.0 - (4.0 - std::f64::consts::PI) * 9.0;
+
+fn inside_square(s: &Solid, half: f64, z0: f64, z1: f64) -> Vec<Id<Face>> {
+    faces_where(s, |p, n| {
+        let near = (p.x - 20.0).abs() < half && (p.y - 20.0).abs() < half;
+        near && p.z >= z0 - 1e-6
+            && p.z <= z1 + 1e-6
+            && !(n.z.abs() > 0.999 && ((p.z - 10.0).abs() < 1e-6 || p.z.abs() < 1e-6))
+    })
+}
+
+/// Gerundete senkrechte Ecken stehen quer zum Rand und verlängern sich mit.
+#[test]
+fn soft_corners_grow_and_shrink() {
+    let mirror = shift(100.0, 0.0, 0.0) * DMat4::from_scale(v3(-1.0, 1.0, 1.0));
+    for by in [far(), mirror] {
+        let s = named(union(&stepped(8.0), &soft_square(10.0, 5.0)));
+        let f = inside_square(&s, 10.1, 10.0, 15.0);
+        assert_eq!(f.len(), 9);
+        want(
+            "Zapfen",
+            paste_at(&s, &f, &[by]),
+            36000.0 + SOFT * 12.0,
+            8 + 18,
+        );
+        let s = named(minus(&stepped(14.0), &soft_square(6.0, 5.0)));
+        let f = inside_square(&s, 10.1, 6.0, 10.0);
+        assert_eq!(f.len(), 9);
+        want(
+            "Tasche",
+            paste_at(&s, &f, &[by]),
+            48000.0 - SOFT * 12.0,
+            8 + 18,
+        );
+        let s = named(minus(&stepped(14.0), &soft_square(-1.0, 12.0)));
+        let f = inside_square(&s, 10.1, 0.0, 10.0);
+        assert_eq!(f.len(), 8);
+        want(
+            "Durchbruch",
+            paste_at(&s, &f, &[by]),
+            48000.0 - SOFT * 24.0,
+            8 + 16,
+        );
+    }
+}
+
+/// Der umlaufende Rand wird in einem Zug gerundet, eben wie auf der Stufe.
+#[test]
+fn soft_corners_with_a_round_rim() {
+    for (z, n) in [(10.0, 6), (8.0, 8)] {
+        let base = if z == 10.0 { plate() } else { stepped(z) };
+        let s = union(&base, &soft_square(10.0, 5.0));
+        let s = named(blend(&s, 1.0, false, |p| {
+            (p.z - 10.0).abs() < 1e-6 && (p.x - 20.0).abs() < 10.1 && (p.y - 20.0).abs() < 10.1
+        }));
+        let f = inside_square(&s, 11.1, 10.0, 15.0);
+        assert_eq!(f.len(), 17, "{z}");
+        let one = volume(&s) - volume(&base);
+        let mm3 = volume(&base) + 2.0 * one + SOFT * (10.0 - z);
+        want("Fuß", paste_at(&s, &f, &[far()]), mm3, n + 34);
+    }
+}
+
+/// Die beiden Enden einer Bohrung dürfen verschieden gerundet sein.
+#[test]
+fn both_ends_keep_their_own_radius() {
+    let h = minus(&plate(), &at(20.0, 4.0, -1.0, 12.0));
+    let h = blend(&h, 1.0, false, at_height(10.0));
+    let s = named(blend(&h, 2.0, false, at_height(0.0)));
+    let one = 40000.0 - volume(&s);
+    let f = round_faces(&s, 6.0, 0.0, 10.0);
+    assert_eq!(f.len(), 3);
+    let got = paste_at(&s, &f, &[far()]).unwrap().unwrap();
+    want("Enden", Ok(Some(got.clone())), 40000.0 - 2.0 * one, 12);
+    let mut roles: Vec<_> = got
+        .faces
+        .iter()
+        .map(|(_, f)| f.tag.clone().unwrap())
+        .collect();
+    roles.sort_by_key(|t| (t.origin, t.role.clone()));
+    roles.dedup();
+    assert_eq!(roles.len(), 12, "jede Fläche hat ihre eigene Marke");
+}
+
+/// Ein geschlossener Hohlraum gehört zum ganzen Körper.
+#[test]
+fn a_hollow_body_is_a_copy() {
+    let s = named(minus(
+        &extrude_at(rect(0.0, 0.0, 10.0, 10.0), 0.0, 10.0),
+        &extrude_at(rect(2.0, 2.0, 8.0, 8.0), 2.0, 6.0),
+    ));
+    let all: Vec<_> = s.faces.iter().map(|(f, _)| f).collect();
+    let groups = face_groups(&s, &all);
+    assert_eq!(groups.len(), 1);
+    let tool = paste_tool(&s, &groups[0], &[far()], &TOL).unwrap();
+    assert!(tool.whole().is_some());
+}
+
+/// Eine gespiegelte Kopie verschmilzt mit bündigen Flächen wie eine verschobene.
+#[test]
+fn a_mirrored_copy_merges_flush_faces() {
+    let peg = extrude_at(rect(10.0, 10.0, 20.0, 30.0), 10.0, 5.0);
+    let s = named(union(&plate(), &peg));
+    let f = faces_where(&s, |p, _| p.z > 10.001);
+    assert_eq!(f.len(), 5);
+    let mirror = shift(110.0, 0.0, 0.0) * DMat4::from_scale(v3(-1.0, 1.0, 1.0));
+    for by in [shift(80.0, 0.0, 0.0), mirror] {
+        want("bündig", paste_at(&s, &f, &[by]), 42000.0, 15);
+    }
+}

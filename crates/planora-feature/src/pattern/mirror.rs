@@ -1,7 +1,8 @@
 //! Schritt „Spiegeln“ für Körper.
 
 use planora_i18n::tr;
-use planora_kernel::{AnalyticKernel, Face, Solid, Surface, merge_split_faces_at};
+use planora_kernel::face_ops::upright;
+use planora_kernel::{AnalyticKernel, Solid, merge_split_faces_at};
 use planora_math::{DMat4, DVec3, Frame};
 
 use super::bodies::placed_copy;
@@ -39,41 +40,6 @@ pub fn mirror_matrix(plane: &Frame) -> DMat4 {
         column(DVec3::Z),
         shift.extend(1.0),
     )
-}
-
-/// Beschreibt eine gespiegelte Fläche wieder so wie das Original. Der Kern hält Rahmen
-/// rechtshändig und dreht dafür beim Spiegeln z um. Fläche und Außenseite bleiben hier gleich, aber
-/// z zeigt wie beim Original; nur dann erkennt „Verbinden“ bündige Flächen als eine.
-pub(super) fn upright(face: &mut Face) {
-    let turned = |f: &Frame, angle: f64| {
-        let (sin, cos) = angle.sin_cos();
-        let x = f.x * cos + f.y * sin;
-        Frame {
-            origin: f.origin,
-            x,
-            y: x.cross(f.z),
-            z: -f.z,
-        }
-    };
-    // Der Winkel läuft danach andersherum; der Bereich beginnt wie üblich bei 0.
-    let end = face.patch.map_or(0.0, |p| p.u1);
-    match &mut face.surface {
-        Surface::Plane { frame } => {
-            *frame = turned(frame, 0.0);
-            face.same_sense = !face.same_sense;
-            return;
-        }
-        Surface::Cylinder { frame, .. } => *frame = turned(frame, end),
-        Surface::Cone { frame, slope, .. } => {
-            *frame = turned(frame, end);
-            *slope = -*slope;
-        }
-        _ => return,
-    }
-    if let Some(p) = &mut face.patch {
-        (p.u0, p.u1) = (0.0, p.u1 - p.u0);
-        (p.v0, p.v1) = (-p.v1, -p.v0);
-    }
 }
 
 impl MirrorStep {

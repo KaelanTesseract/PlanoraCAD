@@ -38,7 +38,8 @@ const RIM_STEPS: usize = 16;
 /// Ab diesem Kosinus zwischen Achse und Deckel wird längs der Achse verlängert.
 const ALONG_AXIS: f64 = 0.2;
 
-/// Flächen, die sich eine Kante teilen, je Gruppe zusammen.
+/// Flächen, die sich eine Kante teilen, je Gruppe zusammen. Alle Flächen des Körpers sind immer eine
+/// Gruppe, auch wenn ein Hohlraum für sich steht.
 pub fn face_groups(solid: &Solid, faces: &[Id<Face>]) -> Vec<Vec<Id<Face>>> {
     let mut near: HashMap<Id<Face>, Vec<Id<Face>>> = HashMap::new();
     for uses in edge_uses(solid) {
@@ -54,6 +55,9 @@ pub fn face_groups(solid: &Solid, faces: &[Id<Face>]) -> Vec<Vec<Id<Face>>> {
             left.push(*f);
         }
     }
+    if left.len() == solid.faces.len() {
+        return vec![left];
+    }
     let mut out = Vec::new();
     while !left.is_empty() {
         let mut group = vec![left.remove(0)];
@@ -68,6 +72,54 @@ pub fn face_groups(solid: &Solid, faces: &[Id<Face>]) -> Vec<Vec<Id<Face>>> {
         out.push(group);
     }
     out
+}
+
+/// Beschreibt eine gespiegelte Fläche wieder so wie das Original. Der Kern hält Rahmen
+/// rechtshändig und dreht dafür beim Spiegeln z um. Fläche und Außenseite bleiben hier gleich, aber
+/// z zeigt wie beim Original; nur dann erkennt „Verbinden“ bündige Flächen als eine.
+pub fn upright(face: &mut Face) {
+    let turned = |f: &Frame, angle: f64| {
+        let (sin, cos) = angle.sin_cos();
+        let x = f.x * cos + f.y * sin;
+        Frame {
+            origin: f.origin,
+            x,
+            y: x.cross(f.z),
+            z: -f.z,
+        }
+    };
+    // Der Winkel läuft danach andersherum; der Bereich beginnt wie üblich bei 0.
+    let end = face.patch.map_or(0.0, |p| p.u1);
+    match &mut face.surface {
+        Surface::Plane { frame } => {
+            *frame = turned(frame, 0.0);
+            face.same_sense = !face.same_sense;
+            return;
+        }
+        Surface::Cylinder { frame, .. } => *frame = turned(frame, end),
+        Surface::Cone { frame, slope, .. } => {
+            *frame = turned(frame, end);
+            *slope = -*slope;
+        }
+        _ => return,
+    }
+    if let Some(p) = &mut face.patch {
+        (p.u0, p.u1) = (0.0, p.u1 - p.u0);
+        (p.v0, p.v1) = (-p.v1, -p.v0);
+    }
+}
+
+/// Der Körper an der Lage `motion`; gespiegelt mit Flächen wie beim Original.
+fn moved(s: &Solid, motion: &DMat4) -> Result<Solid, FaceOpError> {
+    let mut out = s
+        .transformed(motion)
+        .map_err(|e| FaceOpError::Unsupported(e.to_string()))?;
+    if motion.determinant() < 0.0 {
+        for f in face_ids(&out) {
+            upright(&mut out.faces[f]);
+        }
+    }
+    Ok(out)
 }
 
 /// Wohin ein offener Rand verlängert wird.
@@ -87,6 +139,8 @@ struct RimRound {
     /// Marke der Rundung selbst.
     own: FaceTag,
     radius: f64,
+    /// Außennormale des Nachbarn: unterscheidet die beiden Enden einer Wand.
+    side: DVec3,
 }
 
 #[derive(Clone, Debug)]
@@ -97,6 +151,9 @@ enum Shape {
         cut: bool,
         /// Bis zum alten Rand, samt Rundungen.
         short: Solid,
+        /// Ohne die Randrundungen, falls es welche gibt: Ihre Flächen berühren den Untergrund nur
+        /// tangential, das lässt sich nicht verrechnen.
+        core: Option<Box<Solid>>,
         /// Verlängert; `None`: Das ging nicht.
         long: Option<Solid>,
         ways: Vec<Way>,
@@ -457,9 +514,17 @@ impl Source {
             .then_some(out)
     }
 
+    /// Außennormale des Nachbarn `other` mitten auf der Randkante `e`.
+    fn beyond(&self, e: Id<Edge>, other: Id<Face>) -> DVec3 {
+        let e = &self.solid.edges[e];
+        let p = e.curve.point(0.5 * (e.t0 + e.t1));
+        outward_normal(&self.solid.faces[other], p)
+    }
+
     /// Schiebt jeden Deckel um `reach` hinaus.
     fn lengthened(&self, cut: bool, short: Solid, reach: f64, tol: &Tolerance) -> Shape {
         let mut long = self.squared(&short, tol);
+        let core = long.clone();
         let mut ways = Vec::new();
         if let Some(s) = long.clone() {
             let lids: Vec<Id<Face>> = face_ids(&s)
@@ -477,7 +542,7 @@ impl Source {
         }
         let mut rounds: Vec<RimRound> = Vec::new();
         let mut soft: HashSet<Id<Face>> = HashSet::new();
-        for (_, own, other, _) in self.rims.iter().filter(|r| r.3 == Bend::Smooth) {
+        for (edge, own, other, _) in self.rims.iter().filter(|r| r.3 == Bend::Smooth) {
             soft.insert(*other);
             let (Some(Detail::Round { supports, .. }), Some(radius)) = (
                 self.details.get(*own),
@@ -486,11 +551,13 @@ impl Source {
                 continue;
             };
             let tag = |f: &Id<Face>| own_tag(f.index().to_string());
+            let side = self.beyond(*edge, *other);
             for wall in supports.iter().filter(|f| self.group.contains(f)) {
                 let r = RimRound {
                     wall: tag(wall),
                     own: tag(own),
                     radius,
+                    side,
                 };
                 if !rounds.iter().any(|o| o.own == r.own) {
                     rounds.push(r);
@@ -501,15 +568,13 @@ impl Source {
             .rims
             .iter()
             .filter(|(_, _, other, _)| !soft.contains(other))
-            .filter_map(|(e, _, other, _)| {
-                let e = &self.solid.edges[*e];
-                let p = e.curve.point(0.5 * (e.t0 + e.t1));
-                Some(outward_normal(&self.solid.faces[*other], p)).filter(|n| n.is_finite())
-            })
+            .map(|(e, _, other, _)| self.beyond(*e, *other))
+            .filter(|n| n.is_finite())
             .collect();
         Shape::Tool {
             cut,
             short,
+            core: core.filter(|_| !rounds.is_empty()).map(Box::new),
             long,
             ways,
             rounds,
@@ -527,9 +592,12 @@ impl Source {
             if !is_lid(&short.faces[id]) {
                 continue;
             }
+            // Nur was glatt in den Nachbarn läuft; eine gerundete Ecke der Wand steht quer zum Rand.
             let round = |f: &Id<Face>| {
-                number(short.faces[*f].tag.as_ref())
-                    .is_some_and(|n| self.details.is_round(Id::from_index(n)))
+                number(short.faces[*f].tag.as_ref()).is_some_and(|n| {
+                    let smooth = |r: &Rim| r.1 == Id::from_index(n) && r.3 == Bend::Smooth;
+                    self.rims.iter().any(smooth)
+                })
             };
             let mut near: Vec<DVec3> = Vec::new();
             for uses in edge_uses(short) {
@@ -724,11 +792,8 @@ impl PasteTool {
         motion: &DMat4,
         mark: &Marker<'_>,
     ) -> Option<Result<Solid, FaceOpError>> {
-        let s = self.whole()?.transformed(motion);
-        Some(
-            s.map(|s| self.dressed(s, mark))
-                .map_err(|e| FaceOpError::Unsupported(e.to_string())),
-        )
+        let s = moved(self.whole()?, motion);
+        Some(s.map(|s| self.dressed(s, mark)))
     }
 
     /// Was an der Lage `motion` mit `target` zu verrechnen ist; `None`: Das Exemplar fällt weg.
@@ -743,6 +808,7 @@ impl PasteTool {
         let Shape::Tool {
             cut,
             short,
+            core,
             long,
             ways,
             ..
@@ -750,14 +816,14 @@ impl PasteTool {
         else {
             return Ok(None);
         };
-        let moved = |s: &Solid| {
-            s.transformed(motion)
-                .map_err(|e| FaceOpError::Unsupported(e.to_string()))
-        };
-        let short = moved(short)?;
+        let short = moved(short, motion)?;
         let tool = match long {
-            Some(l) => moved(l)?,
+            Some(l) => moved(l, motion)?,
             None => short.clone(),
+        };
+        let core = match core {
+            Some(c) => moved(c, motion)?,
+            None => short,
         };
         let op = if *cut {
             BoolOp::Intersection
@@ -767,7 +833,7 @@ impl PasteTool {
         let parts = lumps(&tool, target, op, tol)?;
         let mut near = Vec::new();
         for p in &parts {
-            near.push(!lumps(p, &short, BoolOp::Intersection, tol)?.is_empty());
+            near.push(!lumps(p, &core, BoolOp::Intersection, tol)?.is_empty());
         }
         if *cut && !near.contains(&true) {
             near = nearest(&parts, ways, motion);
@@ -828,65 +894,99 @@ impl PasteTool {
         else {
             return Ok(body.clone());
         };
-        let copies: HashSet<FaceTag> = if rounds.is_empty() {
-            HashSet::new()
-        } else {
-            self.tags.iter().map(mark).collect()
-        };
-        let mut body = body.clone();
-        for r in rounds {
-            let Some(wall) = self.copied(&r.wall, mark) else {
+        if rounds.is_empty() {
+            return Ok(body.clone());
+        }
+        let copies: HashSet<FaceTag> = self.tags.iter().map(mark).collect();
+        let walls: Vec<Option<FaceTag>> =
+            rounds.iter().map(|r| self.copied(&r.wall, mark)).collect();
+        // Ein glatt umlaufender Rand lässt sich nur in einem Zug runden: alle Kanten eines Radius
+        // zusammen.
+        let mut found: Vec<(f64, Vec<(BlendEdge, FaceTag)>)> = Vec::new();
+        for (i, uses) in edge_uses(body).iter().enumerate() {
+            let [(a, ..), (b, ..)] = uses[..] else {
                 continue;
             };
-            let tag = |s: &Solid, f: Id<Face>| s.faces[f].tag.clone();
-            let mut edges = Vec::new();
-            for (i, uses) in edge_uses(&body).iter().enumerate() {
-                let [(a, ..), (b, ..)] = uses[..] else {
-                    continue;
-                };
-                let (own, other) = if tag(&body, a).as_ref() == Some(&wall) {
-                    (a, b)
-                } else if tag(&body, b).as_ref() == Some(&wall) {
-                    (b, a)
-                } else {
-                    continue;
-                };
-                if tag(&body, other).is_some_and(|t| copies.contains(&t)) {
-                    continue;
-                }
-                let edge = Id::from_index(i);
-                let e = &body.edges[edge];
-                let p = e.curve.point(0.5 * (e.t0 + e.t1));
-                let n = outward_normal(&body.faces[other], p);
-                let plain = |d: &DVec3| motion.transform_vector3(*d).dot(n) > ACROSS;
-                if sharp.iter().any(plain) {
-                    continue;
-                }
-                edges.push(BlendEdge {
-                    edge,
-                    first_face: Some(own),
-                });
-            }
-            if edges.is_empty() {
+            let tag = |f: Id<Face>| body.faces[f].tag.as_ref();
+            let of_wall =
+                |f: Id<Face>| tag(f).is_some_and(|t| walls.iter().flatten().any(|w| w == t));
+            let fresh = |f: Id<Face>| tag(f).is_none_or(|t| !copies.contains(t));
+            let (own, other) = match (of_wall(a) && fresh(b), of_wall(b) && fresh(a)) {
+                (true, _) => (a, b),
+                (_, true) => (b, a),
+                _ => continue,
+            };
+            let edge = Id::from_index(i);
+            let e = &body.edges[edge];
+            let p = e.curve.point(0.5 * (e.t0 + e.t1));
+            let n = outward_normal(&body.faces[other], p);
+            let along = |d: &DVec3| motion.transform_vector3(*d).dot(n);
+            if sharp.iter().any(|d| along(d) > ACROSS) {
                 continue;
             }
-            let request = BlendRequest {
-                edges,
-                kind: BlendKind::Fillet { radius: r.radius },
-                tangent_chain: false,
+            let mine = rounds
+                .iter()
+                .zip(&walls)
+                .filter(|(_, w)| w.as_ref() == tag(own))
+                .max_by(|(a, _), (b, _)| along(&a.side).total_cmp(&along(&b.side)));
+            let Some((round, _)) = mine else {
+                continue;
             };
-            body = blend(&body, &request, tol)
-                .map_err(|e| FaceOpError::Unsupported(e.to_string()))?
-                .solid;
-            let own = self.copied(&r.own, mark);
-            for f in face_ids(&body) {
-                let face = &mut body.faces[f];
-                if face.tag.as_ref().is_none_or(|t| t.origin == 0) {
-                    face.tag = own.clone();
-                }
+            let edge = BlendEdge {
+                edge,
+                first_face: Some(own),
+            };
+            let entry = (edge, round.own.clone());
+            match found
+                .iter_mut()
+                .find(|(r, _)| (r - round.radius).abs() <= tol.linear)
+            {
+                Some((_, list)) => list.push(entry),
+                None => found.push((round.radius, vec![entry])),
             }
         }
-        Ok(body)
+        // Nach einer Rundung zählen die Kanten neu: Der nächste Radius kommt in einem weiteren
+        // Durchgang, die schon gerundeten Ränder grenzen dann an eine Kopie.
+        let more = found.len() > 1;
+        let Some((radius, list)) = found.into_iter().next() else {
+            return Ok(body.clone());
+        };
+        // Zu welcher Rundung die neue Fläche an einer Wand gehört.
+        let owners: Vec<(Option<FaceTag>, Option<FaceTag>)> = list
+            .iter()
+            .map(|(e, own)| {
+                let wall = e.first_face.and_then(|f| body.faces[f].tag.clone());
+                (wall, self.copied(own, mark))
+            })
+            .collect();
+        let request = BlendRequest {
+            edges: list.into_iter().map(|(e, _)| e).collect(),
+            kind: BlendKind::Fillet { radius },
+            tangent_chain: false,
+        };
+        let mut out = blend(body, &request, tol)
+            .map_err(|e| FaceOpError::Unsupported(e.to_string()))?
+            .solid;
+        let uses = edge_uses(&out);
+        for f in face_ids(&out) {
+            if out.faces[f].tag.as_ref().is_some_and(|t| t.origin != 0) {
+                continue;
+            }
+            let beside = uses
+                .iter()
+                .filter(|u| u.iter().any(|(g, ..)| *g == f))
+                .flatten();
+            let own = beside
+                .filter_map(|(g, ..)| out.faces[*g].tag.as_ref())
+                .find_map(|t| owners.iter().find(|(w, _)| w.as_ref() == Some(t)))
+                .or(owners.first())
+                .and_then(|(_, own)| own.clone());
+            out.faces[f].tag = own;
+        }
+        if more {
+            return self.round(&out, motion, mark, tol);
+        }
+        Ok(out)
     }
 }
 

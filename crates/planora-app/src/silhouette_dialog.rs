@@ -146,6 +146,7 @@ impl FaceWindow for SilhouetteForm {
             .body
             .ok_or_else(|| crate::msg!("combine-pick-target"))?;
         Ok(FaceStep {
+            repicked: Vec::new(),
             kind: FeatureKind::SilhouetteSplit(SilhouetteSpec {
                 body,
                 view,

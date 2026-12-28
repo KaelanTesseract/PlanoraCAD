@@ -93,6 +93,7 @@ impl MoveDialog {
         let (motion, formulas) = self.motion(state)?;
         let picks = self.faces.picks();
         Ok(FaceStep {
+            repicked: Vec::new(),
             kind: FeatureKind::MoveFaces(MoveFacesSpec { picks, motion }),
             formulas,
             existing: None,

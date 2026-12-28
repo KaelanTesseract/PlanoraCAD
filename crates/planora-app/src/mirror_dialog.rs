@@ -188,6 +188,7 @@ impl FaceWindow for MirrorForm {
         let plane = self.plane.clone();
         let plane = plane.ok_or_else(|| crate::msg!("mirror-pick-plane"))?;
         Ok(FaceStep {
+            repicked: Vec::new(),
             kind: FeatureKind::Mirror(Box::new(MirrorStep {
                 objects,
                 plane,

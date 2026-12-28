@@ -158,6 +158,7 @@ fn top_of(s: &AppState, body: BodyRef) -> FacePick {
 
 fn face_step(kind: FeatureKind) -> FaceStep {
     FaceStep {
+        repicked: Vec::new(),
         kind,
         formulas: Formulas::default(),
         existing: None,

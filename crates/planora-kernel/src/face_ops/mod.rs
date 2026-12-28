@@ -23,7 +23,7 @@ pub use cutter::Cutter;
 pub use edit::{FaceChange, FaceEdit, ReplaceTarget, edit_faces, replace_faces};
 pub use error::FaceOpError;
 pub use parting::{Parting, SilhouetteKind, parting, silhouette_split};
-pub use paste::{Fitted, PasteTool, face_groups, paste_tool};
+pub use paste::{Fitted, PasteTool, face_groups, paste_tool, upright};
 pub use shell::{ShellRequest, ShellWall};
 pub use skin::{Corner, Side, SkinRule};
 pub use split_body::{BodySplit, split_body};

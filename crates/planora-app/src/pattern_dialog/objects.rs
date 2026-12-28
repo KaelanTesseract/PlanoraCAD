@@ -287,7 +287,14 @@ impl ObjectPicks {
         }
         if self.kind == ObjectType::Faces {
             return match click {
-                PlaneClick::View(Pick::Face(at)) => self.faces.click(state, at, false),
+                PlaneClick::View(Pick::Face(at)) => {
+                    let before = self.faces.len();
+                    self.faces.click(state, at, false)?;
+                    let body = state.bodies.get(at.body).map(|b| b.source);
+                    self.repicked
+                        .extend(body.filter(|_| self.faces.len() > before));
+                    Ok(())
+                }
                 _ => Ok(()),
             };
         }

@@ -845,6 +845,7 @@ impl FaceWindow for PatternForm {
             suppressed.retain(|id| numbers.contains(id));
         }
         Ok(FaceStep {
+            repicked: Vec::new(),
             kind: FeatureKind::Pattern(Box::new(PatternStep {
                 objects,
                 layout,

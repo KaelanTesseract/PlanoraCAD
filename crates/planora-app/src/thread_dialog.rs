@@ -399,6 +399,7 @@ impl FaceWindow for ThreadForm {
             modeled: self.choice.modeled,
         }));
         Ok(FaceStep {
+            repicked: Vec::new(),
             kind,
             formulas,
             existing: None,

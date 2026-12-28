@@ -65,7 +65,7 @@ pub fn shell_on_copy(
     editing: Option<FeatureId>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(Document, FeatureId), String> {
-    kind_on_copy(doc, &step.kind(), &step.formulas, editing, cancelled)
+    kind_on_copy(doc, &step.kind(), &step.formulas, editing, &[], cancelled)
 }
 
 /// Geht die Bearbeitung `kind` des Schritts `id`? Rechnet sie auf einer Kopie, mit den ausdrücklich
@@ -107,6 +107,7 @@ pub(crate) fn kind_on_copy(
     kind: &FeatureKind,
     formulas: &Formulas,
     editing: Option<FeatureId>,
+    repicked: &[BodyRef],
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(Document, FeatureId), String> {
     if cancelled() {
@@ -121,7 +122,7 @@ pub(crate) fn kind_on_copy(
                 .map_err(|e| e.to_string())?
         }
         Some(id) => {
-            edit_kind(&mut doc, id, kind, formulas.clone(), &[])?;
+            edit_kind(&mut doc, id, kind, formulas.clone(), repicked)?;
             id
         }
     };
