@@ -428,6 +428,52 @@ fn kept_place() {
     assert_ne!(d.body_display_name(at(id, 1)), d.body_display_name(q));
 }
 
+/// T-A21 (bewusst so, siehe offene-punkte.md): Die Kennung der abgetrennten Stücke folgt der
+/// Größenfolge, nicht der Lage. Tauschen zwei Stücke ihre Größen, tauschen sie auch die Kennung, und
+/// nach dem Laden ist es genauso wie in der laufenden Sitzung.
+#[test]
+fn keys_follow_the_size_order_also_after_loading() {
+    let mut d = Document::new();
+    let q = quader(&mut d);
+    let slot = |x: f64| cuboid((20.0, 50.0, 30.0), (x, -10.0, 5.0));
+    let tool_body = add(&mut d, slot(12.0));
+    let u = add(
+        &mut d,
+        FeatureKind::Combine(CombineSpec {
+            target: q,
+            tools: vec![at(tool_body, 0)],
+            op: BoolOp::Difference,
+            keep_tools: false,
+        }),
+    );
+    let e = level(&mut d, 10.0);
+    let id = add(&mut d, split(&[at(u, 0)], vec![tool(e)], true));
+    // Je Platz Volumen, Kennung und ob das Stück links liegt.
+    let state = |d: &Document| {
+        let keys: Vec<_> = (0..3).map(|i| d.body_key(at(id, i))).collect();
+        let left: Vec<bool> = (1..3)
+            .map(|i| {
+                let bounds = extent_of(d.body(at(id, i)), &[]).unwrap();
+                bounds.max.x < 20.0
+            })
+            .collect();
+        (volumes(d, id), keys, left)
+    };
+    let (v, keys, left) = state(&d);
+    assert_close("links größer", &v, &[9000.0, 3600.0, 2400.0]);
+    assert_eq!(left, [true, false]);
+    d.update(tool_body, |k| *k = slot(8.0)).unwrap();
+    let now = state(&d);
+    assert_close("rechts größer", &now.0, &[9000.0, 3600.0, 2400.0]);
+    assert_eq!(now.1, keys, "die Kennung gehört zum Platz");
+    assert_eq!(now.2, [false, true], "die Stücke haben getauscht");
+    let mut loaded = Document::from_snapshot(d.snapshot(), 0.05).unwrap();
+    assert_eq!(state(&loaded), now);
+    loaded.update(tool_body, |k| *k = slot(12.0)).unwrap();
+    assert_eq!(state(&loaded).1, keys);
+    assert_eq!(state(&loaded).2, [true, false]);
+}
+
 /// U-Form (Quader mit Nut von oben): Die Zahl der Stücke folgt der Ebene.
 #[test]
 fn count_changes() {
