@@ -303,6 +303,9 @@ impl PlanoraApp {
         Self::setup_context(&cc.egui_ctx);
         // Gleich zu Beginn, damit die Liste möglichst früh da ist; der Start wartet nicht darauf.
         let font_state = crate::fonts_library::start(&cc.egui_ctx);
+        // Ebenso die Laufwerke: Kämen sie erst nach dem Öffnen der ersten Dateiauswahl, bräche deren
+        // Leiste um und die Knöpfe rutschten unter dem Zeiger weg.
+        let _ = crate::places::system_drives();
         // Ob die Analyse (Zebra) genaue Normalen rechnet; der Dialog weist sonst darauf hin.
         let analysis_exact = GpuScene::install(
             render_state,
