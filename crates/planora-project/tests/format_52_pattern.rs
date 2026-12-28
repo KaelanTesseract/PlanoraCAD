@@ -430,7 +430,7 @@ fn with_features(compute: Compute) -> Document {
 
 #[test]
 fn round_trip_keeps_features_and_their_compute_option() {
-    for compute in [Compute::Identical, Compute::Adjusted] {
+    for compute in [Compute::Identical, Compute::Adjusted, Compute::Optimized] {
         let d = with_features(compute);
         assert_eq!(d.visible_bodies().len(), 4);
         let text = encode_version(&d.snapshot()).unwrap();
@@ -469,6 +469,76 @@ fn bad_feature_lists_are_refused() {
         {
             let status = &d.features()[1].status;
             assert_ne!(*status, FeatureStatus::Ok, "{wrong}");
+        }
+    }
+}
+
+/// Die Flächen eines Würfels, an x angeordnet und an YZ gespiegelt.
+fn with_faces() -> Document {
+    let mut d = Document::new();
+    let size = DVec3::splat(10.0);
+    let origin = DVec3::new(5.0, 0.0, 0.0);
+    let cube = d
+        .add_feature("Würfel", FeatureKind::Box { size, origin })
+        .unwrap();
+    let solid = d.body(body(cube, 0)).unwrap();
+    let tol = planora_math::Tolerance::default();
+    let ids = solid.faces.iter().map(|(f, _)| f);
+    let faces = ids.map(|f| FaceRef::from_face(solid, f, &tol).unwrap());
+    let picks = vec![FacePick {
+        body: body(cube, 0),
+        faces: faces.collect(),
+    }];
+    let layout = PatternLayout::Rect {
+        first: row(Some(StdAxis::X), 3.0, Spread::Spacing, Way::One),
+        second: row(None, 1.0, Spread::Spacing, Way::One),
+    };
+    let kind = FeatureKind::Pattern(Box::new(PatternStep {
+        objects: PlacedObjects::Faces(picks.clone()),
+        layout,
+        suppressed: vec![[1, 0]],
+        names: Default::default(),
+    }));
+    d.add_feature("Anordnung", kind).unwrap();
+    let kind = FeatureKind::Mirror(Box::new(MirrorStep {
+        objects: PlacedObjects::Faces(picks),
+        plane: PlaneBase::Standard(StandardPlane::YZ),
+        join: false,
+        names: Default::default(),
+    }));
+    d.add_feature("Spiegeln", kind).unwrap();
+    d
+}
+
+#[test]
+fn round_trip_keeps_faces() {
+    let d = with_faces();
+    assert_eq!(d.visible_bodies().len(), 3);
+    let text = encode_version(&d.snapshot()).unwrap();
+    assert_eq!(value(&text)["format"], 52);
+    let loaded = Document::from_snapshot(decode_version(&text, "x").unwrap(), 0.01).unwrap();
+    for (a, b) in d.features().iter().zip(loaded.features()) {
+        assert_eq!((&a.kind, &a.status), (&b.kind, &b.status));
+        assert_eq!(b.status, FeatureStatus::Ok);
+    }
+    assert_eq!(encode_version(&loaded.snapshot()).unwrap(), text);
+}
+
+#[test]
+fn bad_faces_are_refused() {
+    let good = value(&encode_version(&with_faces().snapshot()).unwrap());
+    let edits: [fn(&mut serde_json::Value); 4] = [
+        |a| a["berechnen"] = "optimiert".into(),
+        |a| a["koerper"] = serde_json::json!([{"feature": 1, "index": 0}]),
+        |a| a["flaechen"][0]["flaechen"] = serde_json::json!([]),
+        |a| a["schritte"] = serde_json::json!([1]),
+    ];
+    for step in [1, 2] {
+        for (n, edit) in edits.iter().enumerate() {
+            let mut v = good.clone();
+            edit(&mut v["features"][step]["art"]);
+            let got = decode_version(&v.to_string(), "x");
+            assert!(matches!(got, Err(ProjectError::Corrupt { .. })), "Fall {n}");
         }
     }
 }

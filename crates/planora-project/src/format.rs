@@ -3235,18 +3235,21 @@ pub enum KindDto {
         kopien: Vec<KopieDto>,
     },
     /// Rechteckige Anordnung, runde oder auf einem Pfad (ab Format 52, TP 12): entweder Körper,
-    /// Arbeitsschritte oder ein Stück Konstruktionsgeometrie.
+    /// Arbeitsschritte, Flächen oder ein Stück Konstruktionsgeometrie.
     Anordnung {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         koerper: Vec<BodyRefDto>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         konstruktion: Option<Box<KonstruktionDto>>,
-        /// Arbeitsschritte statt Körper; dann steht `berechnen` dabei: `identisch` oder
-        /// `angepasst`.
+        /// Arbeitsschritte statt Körper; dann steht `berechnen` dabei: `identisch`,
+        /// `angepasst` oder `optimiert`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         schritte: Vec<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         berechnen: Option<String>,
+        /// Flächen statt Körper, je Körper zusammengefasst.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        flaechen: Vec<FlaechenWahlDto>,
         lage: Box<AnordnungslageDto>,
         /// Abgewählte Exemplare, Nummer je Richtung.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -3256,7 +3259,8 @@ pub enum KindDto {
         #[serde(deserialize_with = "number_keys")]
         namen: BTreeMap<u32, String>,
     },
-    /// Körper, Arbeitsschritte oder ein Stück Konstruktionsgeometrie spiegeln (ab Format 52, TP 12).
+    /// Körper, Arbeitsschritte, Flächen oder ein Stück Konstruktionsgeometrie spiegeln (ab
+    /// Format 52, TP 12).
     Spiegeln {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         koerper: Vec<BodyRefDto>,
@@ -3266,6 +3270,9 @@ pub enum KindDto {
         schritte: Vec<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         berechnen: Option<String>,
+        /// Flächen statt Körper, je Körper zusammengefasst.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        flaechen: Vec<FlaechenWahlDto>,
         ebene: PlaneDto,
         verbinden: bool,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

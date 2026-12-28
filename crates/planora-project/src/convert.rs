@@ -2705,6 +2705,7 @@ fn kind_to(
             konstruktion: construction_to(&p.objects),
             schritte: placed_steps_to(&p.objects),
             berechnen: compute_to(&p.objects),
+            flaechen: p.objects.faces().iter().map(pick_to).collect(),
             lage: Box::new(pattern_layout_to(&p.layout)),
             abgewaehlt: p.suppressed.clone(),
             namen: p.names.clone(),
@@ -2714,6 +2715,7 @@ fn kind_to(
             konstruktion: construction_to(&m.objects),
             schritte: placed_steps_to(&m.objects),
             berechnen: compute_to(&m.objects),
+            flaechen: m.objects.faces().iter().map(pick_to).collect(),
             ebene: base_to(&m.plane),
             verbinden: m.join,
             namen: m.names.clone(),
@@ -4771,6 +4773,7 @@ fn compute_to(o: &PlacedObjects) -> Option<String> {
     let word = match o.features()?.compute {
         Compute::Identical => "identisch",
         Compute::Adjusted => "angepasst",
+        Compute::Optimized => "optimiert",
     };
     Some(word.into())
 }
@@ -4784,13 +4787,14 @@ fn construction_from(origin: &str, name: &str, d: &KonstruktionDto) -> Result<Co
 }
 
 /// Die Originale einer Anordnung oder Spiegelung, entweder Körper, Arbeitsschritte (`steps` mit
-/// der Berechnung) oder Konstruktionsgeometrie; prüft auch die Namen der Kopien.
+/// der Berechnung), Flächen oder Konstruktionsgeometrie; prüft auch die Namen der Kopien.
 fn placed_objects_from(
     origin: &str,
     name: &str,
     bodies: &[BodyRefDto],
     construction: Option<&KonstruktionDto>,
     steps: (&[u64], Option<&str>),
+    faces: &[FlaechenWahlDto],
     names: &BTreeMap<u32, String>,
 ) -> Result<PlacedObjects> {
     check_len(
@@ -4801,6 +4805,13 @@ fn placed_objects_from(
     if names.values().any(|n| n.trim().is_empty()) {
         return Err(feature_corrupt(origin, name, tr!("feature-name-empty")));
     }
+    if !faces.is_empty() {
+        let other = steps.1.is_some() || !steps.0.is_empty() || construction.is_some();
+        if other || !bodies.is_empty() {
+            return Err(feature_corrupt(origin, name, tr!("proj-pattern-mixed")));
+        }
+        return Ok(PlacedObjects::Faces(picks_from(origin, name, faces)?));
+    }
     if let Some(compute) = steps.1 {
         if !bodies.is_empty() || construction.is_some() {
             return Err(feature_corrupt(origin, name, tr!("proj-pattern-mixed")));
@@ -4808,6 +4819,7 @@ fn placed_objects_from(
         let compute = match compute {
             "identisch" => Compute::Identical,
             "angepasst" => Compute::Adjusted,
+            "optimiert" => Compute::Optimized,
             _ => return Err(feature_corrupt(origin, name, tr!("proj-pattern-compute"))),
         };
         check_bodies(origin, name, steps.0.len())?;
@@ -6103,6 +6115,7 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
             konstruktion,
             schritte,
             berechnen,
+            flaechen,
             lage,
             abgewaehlt,
             namen,
@@ -6113,6 +6126,7 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
                 koerper,
                 konstruktion.as_deref(),
                 (schritte, berechnen.as_deref()),
+                flaechen,
                 namen,
             )?,
             layout: pattern_layout_from(origin, name, lage)?,
@@ -6128,6 +6142,7 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
             konstruktion,
             schritte,
             berechnen,
+            flaechen,
             ebene,
             verbinden,
             namen,
@@ -6138,6 +6153,7 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
                 koerper,
                 konstruktion.as_deref(),
                 (schritte, berechnen.as_deref()),
+                flaechen,
                 namen,
             )?,
             plane: base_from(origin, name, ebene)?,
