@@ -630,3 +630,37 @@ fn changing_the_unit_keeps_the_distances() {
         assert!((frame.origin.z - 15.0).abs() < 1e-6, "{frame:?}");
     });
 }
+
+/// 4720: Ein Wechsel zwischen „Proportional“ und „Absolut“ rechnet die Zahl um (Anteil mal
+/// Pfadlänge und zurück), statt bei 0 zu beginnen: dieselbe Ebene vor und nach dem Wechsel.
+#[test]
+fn switching_proportional_and_absolute_converts_the_number() {
+    let mut s = AppState::new();
+    let (sketch, [a, _, _]) = three_lines(&mut s);
+    let mut d = PlaneDialog::new(PlaneCommand::AlongPath);
+    assert!(d.take_click(&s, PlaneClick::View(Pick::SketchCurve { sketch, curve: a })));
+    // Die Kette aus zwei Linien ist 20 mm lang: Anteil 0,25 ist 5 mm.
+    assert_eq!(d.extent(), Some(ExtentChoice::Proportional));
+    d.set_text("0.25");
+    let at = |d: &PlaneDialog| {
+        d.preview(&s)
+            .unwrap_or_else(|e| panic!("{}", e.text()))
+            .1
+            .origin
+    };
+    assert!((at(&d) - DVec3::new(5.0, 0.0, 0.0)).length() < 1e-6);
+    d.set_extent_in(&s, ExtentChoice::Absolute);
+    assert_eq!(d.extent(), Some(ExtentChoice::Absolute));
+    assert!(
+        (at(&d) - DVec3::new(5.0, 0.0, 0.0)).length() < 1e-6,
+        "{}",
+        d.text()
+    );
+    d.set_text("10");
+    d.set_extent_in(&s, ExtentChoice::Proportional);
+    assert!(
+        (at(&d) - DVec3::new(10.0, 0.0, 0.0)).length() < 1e-6,
+        "{}",
+        d.text()
+    );
+}

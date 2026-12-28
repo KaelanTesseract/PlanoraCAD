@@ -113,6 +113,66 @@ impl MethodFields {
         }
     }
 
+    /// Der Wert des Zahlenfelds, wenn die Größe von „Proportional“ zu „Absolut“ (Anteil mal
+    /// Pfadlänge, in mm) oder zurück (Länge geteilt durch Pfadlänge) wechselt, statt bei 0 zu
+    /// beginnen. `None`: kein solcher Wechsel, eine Formel im Feld, kein Pfad aus Kanten (eine
+    /// Achse hat keine Länge) oder keine gültige Zahl. Vor [`Self::set_extent`] aufrufen.
+    /// (Wie Fusion hier rechnet, ist nicht gemessen; das Umrechnen ist die naheliegende Lesart.)
+    pub fn converted_for(
+        &self,
+        state: &AppState,
+        e: ExtentChoice,
+        unit_of: impl Fn(Option<ExtentChoice>) -> Option<ParamUnit>,
+    ) -> Option<f64> {
+        use ExtentChoice::{Absolute, Proportional};
+        let from = self.extent?;
+        if !matches!(
+            (from, e),
+            (Proportional, Absolute) | (Absolute, Proportional)
+        ) {
+            return None;
+        }
+        let Some(SlotValue::Path(path @ PathRef::Edges(_))) = self.slots.first()?.as_ref() else {
+            return None;
+        };
+        let solids = crate::plane_dialog::solids(state);
+        let len = planora_feature::planes::path_length(
+            &state.document,
+            path,
+            &solids,
+            &state.kernel.tolerance,
+        )
+        .ok()??;
+        if len <= 0.0 {
+            return None;
+        }
+        let (v, formula) = number_value(
+            state,
+            &self.text,
+            (self.value, self.formula.as_deref()),
+            unit_of(Some(from))?,
+            "",
+        )
+        .ok()?;
+        if formula.is_some() {
+            return None;
+        }
+        let out = if from == Proportional {
+            v * len
+        } else {
+            v / len
+        };
+        out.is_finite().then_some(out)
+    }
+
+    /// Setzt das Zahlenfeld auf den Wert `v` ohne Formel, in der Einheit `unit`.
+    pub fn set_number(&mut self, v: f64, unit: ParamUnit, scope: &ParamScope) {
+        self.text = stored_text(v, None, unit, scope);
+        self.text_unit = unit;
+        self.value = v;
+        self.formula = None;
+    }
+
     /// Wählt die Größe `e` (nur Einträge aus `extents`; `main` Felder der Methode). „Auf Objekt“
     /// bringt ein Feld für das Objekt, das aktiv wird; die anderen nehmen es wieder weg. `true`,
     /// wenn sich die Größe geändert hat (dann muss das Fenster das Zahlenfeld neu prüfen).
