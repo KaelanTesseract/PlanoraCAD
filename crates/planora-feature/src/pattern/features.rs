@@ -787,7 +787,9 @@ impl Bench<'_> {
         let tol = &self.kernel.tolerance;
         let all = || {
             plays.iter().flat_map(|p| match &p.action {
-                Action::Thread { source, moves } => moves.iter().map(move |m| (source, m)).collect(),
+                Action::Thread { source, moves } => {
+                    moves.iter().map(move |m| (source, m)).collect()
+                }
                 _ => Vec::new(),
             })
         };

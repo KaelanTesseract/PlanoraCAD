@@ -618,11 +618,7 @@ fn volume(d: &Document) -> f64 {
 fn a_countersink_keeps_its_copy_with_the_tip_in_the_material() {
     let sink = [(0.0, 10.0), (4.0, 10.0), (0.0, 4.0)];
     let one = 100.531;
-    for (dz, optimized, same) in [
-        (0.0, one, one),
-        (5.0, 619.475, one),
-        (-3.0, 12.566, 12.566),
-    ] {
+    for (dz, optimized, same) in [(0.0, one, one), (5.0, 619.475, one), (-3.0, 12.566, 12.566)] {
         for (compute, gone) in [
             (OPT, optimized),
             (Compute::Identical, same),

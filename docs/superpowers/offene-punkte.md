@@ -5756,7 +5756,7 @@ Bewusst so:
 
 Lücken gegen Fusion:
 
-- Kosmetische Gewindebohrung mit einem Skizzenpunkt neben dem Körper: Trifft erst die Kopie dieses Punkts den Körper, ist das Loch da, die Gewindelinie fehlt dort. Modelliert stimmt es.
+- ~~Kosmetische Gewindebohrung mit einem Skizzenpunkt neben dem Körper: Trifft erst die Kopie dieses Punkts den Körper, ist das Loch da, die Gewindelinie fehlt dort. Modelliert stimmt es.~~ Erledigt (2026-12-28, M-G1): Die Linie folgt dort der Wand der Kopie (`cosmetic_thread::hole_threads`).
 - Eine Kopie, deren Bohrloch genau am Ende eines anderen modellierten Gewindes aufhört oder eines derselben Größe nur zum Teil überdeckt: Der Kernel kann die Berührung nicht, es kommt eine Meldung mit dem Grund.
 - ~~Modellierter Schritt „Gewinde“ (statt einer Gewindebohrung), dessen Kopie genau auf dem Original liegt: nicht nachgemessen, das Programm erkennt den Fall nicht und kann einen Fehler melden.~~ Erledigt (2026-12-28, M-G3): Der Zapfen bleibt unverändert, das Loch meldet, dass die Kopie auf dem Original liegt. Bei „Optimiert“ gibt es für beide eine Meldung.
 

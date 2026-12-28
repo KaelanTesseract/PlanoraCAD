@@ -1476,8 +1476,7 @@ impl Sketch {
     pub(crate) fn mend_pattern_corners(&mut self, before: Vec<PathBefore>, new: CurveId) {
         let (rings, rest): (Vec<_>, Vec<_>) = before.into_iter().partition(|b| b.closed && b.whole);
         for b in rings {
-            let Some(PatternKind::Path { curves, .. }) =
-                self.pattern(b.id).map(|d| d.kind.clone())
+            let Some(PatternKind::Path { curves, .. }) = self.pattern(b.id).map(|d| d.kind.clone())
             else {
                 continue;
             };

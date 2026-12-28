@@ -316,21 +316,25 @@ fn hole_threads<'d>(
     };
     let visible = visible();
     for d in &drills.all {
-        let Some(depth) = reach(id, d, bodies) else {
-            continue;
-        };
-        let Ok(Some((start, end))) = span(doc, h, d, depth) else {
-            continue;
-        };
-        let Some((expected, ..)) = thread_shape(&h.tap, d, start) else {
-            continue;
-        };
+        // `None`: Neben dem Körper gebohrt, höchstens eine Kopie trifft. Dann zählt deren Wand.
+        let home = reach(id, d, bodies);
         let (origin, dir) = (d.frame.origin, d.frame.z);
         let mark = face_mark(id, d.key, zone);
         for r in visible {
             let Some(solid) = doc.body(*r) else { continue };
             for group in walls.of(*r, id, &mark).iter() {
                 let (placed, back) = (group.placed, group.placed.inverse());
+                let depth = home.or_else(|| {
+                    let (o, z) = placed_axis(placed, back, origin, dir);
+                    let exit = depth_range(solid, group.faces.iter().map(|(_, w)| *w), o, z);
+                    exit.map(|(_, hi)| d.shoulder.unwrap_or(hi))
+                });
+                let Some(Ok(Some((start, end)))) = depth.map(|x| span(doc, h, d, x)) else {
+                    continue;
+                };
+                let Some((expected, ..)) = thread_shape(&h.tap, d, start) else {
+                    continue;
+                };
                 let mut faces = group.faces.clone();
                 faces.retain(|(_, w)| {
                     radius_at(&w.surface, &back, origin, dir, start, eps)
