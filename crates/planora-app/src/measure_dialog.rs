@@ -15,7 +15,7 @@ use crate::jobs::{Job, Poll};
 use crate::measure_format::{SecondaryUnit, ValueKind, copy_text, value_text};
 use crate::measure_overlay::{ArcMark, MeasureView, angle_arc};
 use crate::measure_target::{
-    MeasureFilter, MeasureTarget, PointOrigin, SketchSource, SnapOn, resolve,
+    MeasureFilter, MeasureTarget, PointOrigin, SketchSource, SnapKind, SnapOn, resolve,
 };
 use crate::state::{AppState, IncludePick};
 use crate::workspace::Workspace;
@@ -459,6 +459,43 @@ fn body_of(t: &MeasureTarget) -> Option<usize> {
         },
         _ => None,
     }
+}
+
+/// Die Herkunft eines Punkts am Körper `old` im neuen Körper; `None`, wenn ihre Kante oder Fläche
+/// dort nicht eindeutig zu finden ist.
+pub fn refound_origin(old: &Solid, o: PointOrigin, new: &Solid) -> Option<PointOrigin> {
+    use crate::measure_topo::{refind_edge_end, refind_face};
+    Some(match o {
+        PointOrigin::Vertex { body, edge, end } => {
+            let (edge, end) = refind_edge_end(old, (edge, end), new)?;
+            PointOrigin::Vertex { body, edge, end }
+        }
+        PointOrigin::Snap {
+            on: SnapOn::Edge(r),
+            kind,
+            nth,
+        } => {
+            // `nth` nennt bei Endpunkten das Ende, sonst ist es 0.
+            let (edge, end) = refind_edge_end(old, (r.edge, nth == 1), new)?;
+            let nth = if kind == SnapKind::End {
+                end.into()
+            } else {
+                nth
+            };
+            let on = SnapOn::Edge(EdgeRef { edge, ..r });
+            PointOrigin::Snap { on, kind, nth }
+        }
+        PointOrigin::Snap {
+            on: SnapOn::Face(r),
+            kind,
+            nth,
+        } => {
+            let face = refind_face(old, r.face, new)?;
+            let on = SnapOn::Face(FaceRef { face, ..r });
+            PointOrigin::Snap { on, kind, nth }
+        }
+        other => other,
+    })
 }
 
 /// Körper eines Schnittziels (Kante oder Region der Schnittkontur).
@@ -1105,7 +1142,8 @@ impl MeasureDialog {
 
     /// Die Fläche oder Kante `t` der Auswahl `i` im jetzigen Körper: derselbe Körperstand
     /// (`Arc`) → unverändert; sonst über den Körperstand des Messzeitpunkts wiederfinden
-    /// ([`crate::measure_topo`]). Alles andere (Netz-Körper, Punkte, ...) bleibt, wie es ist.
+    /// ([`crate::measure_topo`]), ebenso Eck- und Fangpunkte über ihre Kante oder Fläche. Alles
+    /// andere (Netz-Körper, Skizzen, ...) bleibt, wie es ist.
     fn refound(&self, state: &AppState, i: usize, t: MeasureTarget) -> Refound {
         let Some(old) = self.chosen[i].as_ref().and_then(|c| c.solid.as_ref()) else {
             return Refound::Target(t);
@@ -1134,6 +1172,21 @@ impl MeasureDialog {
                         None => Refound::Lost,
                     }
                 }
+                _ => Refound::Target(t),
+            },
+            MeasureTarget::Point {
+                at,
+                snap,
+                origin: Some(o),
+            } => match body_of(&t).and_then(new_of) {
+                Some(new) if !Arc::ptr_eq(old, new) => match refound_origin(old, o, new) {
+                    Some(o) => Refound::Target(MeasureTarget::Point {
+                        at,
+                        snap,
+                        origin: Some(o),
+                    }),
+                    None => Refound::Lost,
+                },
                 _ => Refound::Target(t),
             },
             _ => Refound::Target(t),

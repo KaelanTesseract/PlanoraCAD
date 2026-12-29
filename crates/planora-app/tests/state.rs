@@ -92,6 +92,7 @@ fn removing_a_body_clears_references_to_it() {
 
     // Wird ein Körper vor dem ausgewählten entfernt, rückt der Index nach; Auswahl und
     // Hervorhebung bleiben auf dem (weiter sichtbaren) Körper.
+    let face = s.bodies[1].mesh.face_ranges[0].face;
     s.set_selection(Some(Pick::Face(FaceRef { body: 1, face })));
     s.set_hover(Some(Pick::Face(FaceRef { body: 1, face })));
     assert_eq!(s.selected_body, Some(1));

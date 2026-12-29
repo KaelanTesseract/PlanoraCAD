@@ -602,7 +602,23 @@ fn chosen_points_follow_their_origin() {
     )
     .unwrap();
     assert_eq!(point_of(Some(mid)).1, Some(SnapKind::Mid));
+    let old = std::sync::Arc::clone(&s.bodies[0].solid);
     s.move_body(0, DVec3::new(20.0, 0.0, 0.0)).unwrap();
+    // Die alten Kennungen gelten im neuen Körper nicht mehr; das Fenster rechnet sie um.
+    assert!(to_element(&s, &corner).is_none() && to_element(&s, &mid).is_none());
+    let moved = |t| match t {
+        MeasureTarget::Point {
+            at,
+            snap,
+            origin: Some(o),
+        } => MeasureTarget::Point {
+            at,
+            snap,
+            origin: planora_app::measure_dialog::refound_origin(&old, o, &s.bodies[0].solid),
+        },
+        other => panic!("{other:?}"),
+    };
+    let (corner, mid) = (moved(corner), moved(mid));
     let Some(Element::Point(p)) = to_element(&s, &corner) else {
         panic!("Eckpunkt fehlt");
     };
