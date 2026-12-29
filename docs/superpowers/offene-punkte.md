@@ -5401,9 +5401,12 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 - **Querloch mit gerundeter oder gefaster Mündung:** Der Kernel kann die Kante zwischen Querloch und Bolzen nicht runden
   und nicht fasen (Ø 3 durch Ø 10: „An der Ecke treffen 2 Flächen zusammen; unterstützt sind drei“). Ein modelliertes
   Gewinde neben so einem Loch ist deshalb ungeprüft.
-- **Skizze am Körper mit modellierten Gängen:** „Schneiden“ mit dem ganzen Körper geht nicht, sobald die Ebene durch die
-  Gänge läuft, und die Silhouette einer Flanke auch nicht („geht noch nicht“ bei Freiformflächen). Nähte ziehen beide
-  nicht ein, ebenso wenig „Auf Fläche projizieren“ und „Schnittkurve“: Sie nehmen nur gewählte Flächen und Kurven.
+- **Skizze am Körper mit modellierten Gängen:** „Schneiden“ geht seit 2026-12-29 auch durch Gänge und andere
+  Freiformflächen (T-C8): quer, längs und schräg schließen sich die Kurven, der Querschnitt stimmt auf 0,02 mm².
+  Die **Silhouette** einer Flanke geht weiter nicht und sagt es: Sie ist eine Raumkurve auf der Schraubenfläche, für
+  die es keinen Rechenweg gibt; der Umriss der Spitze (Zylinder) geht. Nähte ziehen beide nicht ein, ebenso
+  wenig „Auf Fläche projizieren“ und „Schnittkurve“: Sie nehmen nur gewählte Flächen und Kurven, und eine Naht ist
+  keine Kante der Form.
 - **Aussichtslose Operation an vielen Freiformflächen:** Die Arbeitsgrenze wächst mit der Zahl der Flächen. Bis der Fehler
   kommt, vergehen bei 82 Flächen etwa 8 bis 10 s, bei 402 etwa 40 bis 50 s (Testprofil).
 - **Netz modellierter Gewinde, kleine Faltenreste:** In 6 von 604 Probekörpern bleiben auf Flanken einzelne verkehrt

@@ -151,7 +151,8 @@ fn edge_piece_crosses(
 /// Fläche nur (Berührlinie am Zylinder, Berührpunkt an der Kugel), entsteht nichts
 /// (**Annahme**: Fusion liefert die Berührlinie nicht). Stücke, die als Punktfolge gleich sind
 /// (etwa eine Kante, die zwei Flächen liefern), kommen nur einmal vor; es bleibt das der ersten
-/// Fläche. Freiformflächen ergeben [`SectionError::Freeform`], analytische Lagen ohne Rechenweg
+/// Fläche. Freiformflächen rechnet der numerische Schnittrechner; nur woran er scheitert, ergibt
+/// [`SectionError::Freeform`], analytische Lagen ohne Rechenweg
 /// [`SectionError::Unsupported`]. Der schräge Kegel läuft über [`plane_cone_conic`]; Parabel und
 /// Hyperbel kommen dort als `Curve::Nurbs`, und Kegelschnitte laufen als ein Stück über die Naht.
 /// Übrige Lagen ohne exakten Weg (etwa der Torus allgemein) rechnet der numerische Schnittrechner
@@ -204,12 +205,10 @@ pub fn section_by_plane_partial(
             return None;
         }
         let geom = face_geom(solid, id);
-        // Freiformflächen nur melden, wenn die Ebene ihren Hüllquader trifft; sonst trägt die
-        // Fläche ohnehin nichts bei (etwa eine Rundung weit weg).
-        if matches!(geom.surface, Surface::Nurbs(_)) {
-            if box_meets_plane(bbox(&geom, tol), plane, tol) {
-                failed.push(SectionError::Freeform(id));
-            }
+        // Der Schnittrechner für Freiformflächen läuft nur, wenn die Ebene ihren Hüllquader trifft; sonst
+        // trägt die Fläche ohnehin nichts bei (etwa eine Rundung weit weg).
+        let freeform = matches!(geom.surface, Surface::Nurbs(_));
+        if freeform && !box_meets_plane(bbox(&geom, tol), plane, tol) {
             continue;
         }
         let elliptic = geom.surface.is_elliptic();
@@ -250,6 +249,10 @@ pub fn section_by_plane_partial(
                 (other, _) => other,
             }
         };
+        // Ein abgebrochener Freiformschnitt meldet sich sonst wie ein gescheiterter.
+        if freeform && let Err(BooleanError::Cancelled) = budget::check() {
+            return None;
+        }
         // Allgemeine Lage (C15, etwa der Torus schräg): der numerische Schnittrechner mit der
         // Fläche als exakter NURBS-Fläche; danach gilt die Freiform-Toleranz.
         if matches!(meeting, SurfaceIntersection::Unsupported)
@@ -1239,8 +1242,22 @@ mod tests {
         ));
     }
 
+    /// Lässt jeden Freiformschnitt in der Nähe von `center` scheitern, solange `work` läuft.
+    fn without_freeform<R>(center: DVec3, work: impl FnOnce() -> R) -> R {
+        use crate::boolean::{SsiSabotage, set_ssi_sabotage_for_tests};
+        set_ssi_sabotage_for_tests(Some(SsiSabotage {
+            center,
+            radius: 1.0,
+            cut: true,
+            on_retry: true,
+        }));
+        let done = work();
+        set_ssi_sabotage_for_tests(None);
+        done
+    }
+
     #[test]
-    fn nurbs_face_is_freeform_error() {
+    fn nurbs_face_is_cut_or_a_freeform_error() {
         let t = tol();
         let mut c = make_cylinder(5.0, 20.0, &t).unwrap();
         let line = NurbsCurve::new(
@@ -1259,7 +1276,12 @@ mod tests {
         let side = face_with(&c, |s| matches!(s, Surface::Cylinder { .. }));
         c.faces[side].surface = nurbs;
         let cut = plane(DVec3::new(2.0, 0.0, 0.0), DVec3::X);
-        let err = section_by_plane(&c, &cut, None, &t).unwrap_err();
+        // Zwei Mantellinien und zwei Sehnen.
+        let ps = section_by_plane(&c, &cut, None, &t).unwrap();
+        assert!((total_length(&ps) - (40.0 + 4.0 * 21f64.sqrt())).abs() < 1e-4);
+        let on_line = DVec3::new(2.0, 21f64.sqrt(), 10.0);
+        let err = without_freeform(on_line, || section_by_plane(&c, &cut, None, &t));
+        let err = err.unwrap_err();
         assert_eq!(err, SectionError::Freeform(side));
         assert!(!err.to_string().is_empty());
         // Nur ein ebener Deckel gewählt: kein Fehler, seine Sehne.
@@ -1310,8 +1332,8 @@ mod tests {
         assert!(ps.is_empty(), "{ps:?}");
     }
 
-    /// Fix-Runde 1: Eine Freiformfläche abseits der Ebene stört nicht; wird sie geschnitten, gibt
-    /// es den Freiform-Fehler.
+    /// Fix-Runde 1: Eine Freiformfläche abseits der Ebene stört nicht. Liegt sie in der Ebene, zählen
+    /// wie bei einer Ebene ihre Randkanten.
     #[test]
     fn nurbs_face_away_from_plane_is_skipped() {
         let t = tol();
@@ -1320,9 +1342,10 @@ mod tests {
             section_by_plane(&b, &plane(DVec3::new(0.0, 0.0, 15.0), DVec3::Z), None, &t).unwrap();
         assert_eq!(ps.len(), 4, "{ps:?}");
         assert!((total_length(&ps) - 60.0).abs() < 1e-9);
-        let err = section_by_plane(&b, &plane(DVec3::new(0.0, 0.0, 30.0), DVec3::Z), None, &t)
-            .unwrap_err();
-        assert_eq!(err, SectionError::Freeform(top));
+        let ps =
+            section_by_plane(&b, &plane(DVec3::new(0.0, 0.0, 30.0), DVec3::Z), None, &t).unwrap();
+        assert!((total_length(&ps) - 60.0).abs() < 1e-9, "{ps:?}");
+        assert!(ps.iter().any(|p| p.face == top));
     }
 
     // --- Torus in allgemeiner Lage, Teilergebnis, Abbruch (TP 10 Paket 2, Task 3) ---
@@ -1461,12 +1484,18 @@ mod tests {
         let (b, top) = box_with_nurbs_top(&t);
         // Senkrechte Ebene x = 5 geht durch den Deckel und durch vier weitere Flächen.
         let cut = plane(DVec3::new(5.0, 0.0, 0.0), DVec3::X);
-        let partial = section_by_plane_partial(&b, &cut, None, &t, None).unwrap();
+        let whole = section_by_plane(&b, &cut, None, &t).unwrap();
+        assert!((total_length(&whole) - 100.0).abs() < 1e-4, "{whole:?}");
+        let on_top = DVec3::new(5.0, 10.0, 30.0);
+        let partial = without_freeform(on_top, || {
+            section_by_plane_partial(&b, &cut, None, &t, None)
+        });
+        let partial = partial.unwrap();
         assert_eq!(partial.failed, vec![SectionError::Freeform(top)]);
         assert!(!partial.pieces.is_empty());
         assert!(partial.pieces.iter().all(|p| p.face != top), "{partial:?}");
         assert_eq!(
-            section_by_plane(&b, &cut, None, &t).unwrap_err(),
+            without_freeform(on_top, || section_by_plane(&b, &cut, None, &t)).unwrap_err(),
             SectionError::Freeform(top)
         );
     }

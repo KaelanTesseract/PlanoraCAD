@@ -1,8 +1,9 @@
 //! Schnittkonturen eines Körpers mit einer Ebene: Kanten, Regionen mit Löchern, Fehlerfälle.
 
 use planora_kernel::blend::blend;
-use planora_kernel::boolean::{BoolOp, SectionError};
+use planora_kernel::boolean::{BoolOp, SectionError, SsiSabotage, set_ssi_sabotage_for_tests};
 use planora_kernel::primitives::{make_box, make_cone, make_cylinder};
+use planora_kernel::thread_form::{ThreadCut, ThreadForm, insert_thread};
 use planora_kernel::{
     AnalyticKernel, BlendEdge, BlendKind, BlendRequest, Curve, Kernel, Profile, ProfileLoop,
     Segment, Solid, Surface, extrude,
@@ -168,8 +169,71 @@ fn touching_plane_gives_empty() {
     }
 }
 
+/// Lässt jeden Freiformschnitt in der Nähe von `center` scheitern, solange `work` läuft.
+fn without_freeform<R>(center: DVec3, work: impl FnOnce() -> R) -> R {
+    set_ssi_sabotage_for_tests(Some(SsiSabotage {
+        center,
+        radius: 1.0,
+        cut: true,
+        on_retry: true,
+    }));
+    let done = work();
+    set_ssi_sabotage_for_tests(None);
+    done
+}
+
+/// T-C8: Ebenen durch modellierte Gänge ergeben geschlossene Konturen mit dem richtigen Inhalt.
 #[test]
-fn freeform_body_returns_section_error() {
+fn planes_cut_through_modeled_turns() {
+    let form = ThreadForm {
+        crest: 4.925,
+        root: 4.0705,
+        flank: 4.464,
+        pitch: 1.5,
+        half_angle: 30f64.to_radians(),
+        right_handed: true,
+    };
+    let bolt = make_cylinder(form.crest, 12.0, &tol()).unwrap();
+    let round = |f: &planora_kernel::Face| matches!(f.surface, Surface::Cylinder { .. });
+    let wall = bolt.faces.iter().find(|(_, f)| round(f)).unwrap().0;
+    let cut = ThreadCut {
+        form,
+        start: 0.0,
+        end: 12.0,
+    };
+    let bolt = insert_thread(&bolt, wall, &cut, &tol(), None).unwrap();
+    let inside = |plane: &Frame| {
+        let c = section_contour(&bolt, plane, &tol()).unwrap();
+        assert_eq!(c.regions.len(), 1);
+        let loops: Vec<_> = c.regions[0].loops.clone();
+        profile_area(&loops, plane)
+    };
+    // Quer: der Querschnitt des Gewindes, in jeder Höhe gleich.
+    let (a, b) = (form.half_width(form.crest), form.half_width(form.root));
+    let (r, q) = (form.crest, form.root);
+    let across = r * r * a
+        + q * q * (PI - b)
+        + (q - r).abs() * (r * r + r * q + q * q) / 3.0 * (b - a).abs() / (r - q).abs();
+    for z in [2.0, 5.3, 9.9] {
+        rel(inside(&at_z(z)), across, 1e-4);
+    }
+    // Längs durch die Achse: das Band minus beiderseits acht Nuten (Trapez).
+    let along = Frame::from_origin_normal(DVec3::ZERO, DVec3::X);
+    let depth = r - q;
+    let width = |x: f64| form.pitch * (1.0 - form.half_width(x) / PI);
+    let groove = depth * 0.5 * (width(r) + width(q));
+    rel(inside(&along), 24.0 * r - 16.0 * groove, 2e-3);
+    // Daneben und schräg: geschlossen, mehr ist nicht nachgerechnet.
+    inside(&Frame::from_origin_normal(
+        DVec3::new(0.0, 1.3, 0.0),
+        DVec3::Y,
+    ));
+    let tilt = DVec3::new(0.3, 0.1, 1.0).normalize();
+    inside(&Frame::from_origin_normal(DVec3::new(0.0, 0.0, 6.0), tilt));
+}
+
+#[test]
+fn freeform_body_is_cut_or_returns_section_error() {
     let circle =
         NurbsCurve::elliptic_arc(DVec3::ZERO, DVec3::X * 5.0, DVec3::Y * 5.0, 0.0, TAU).unwrap();
     let profile = Profile {
@@ -177,7 +241,10 @@ fn freeform_body_returns_section_error() {
         holes: vec![],
     };
     let s = extrude(&profile, &Frame::WORLD, 10.0, &tol()).unwrap();
-    let err = section_contour(&s, &at_z(5.0), &tol()).unwrap_err();
+    let whole = section_contour(&s, &at_z(5.0), &tol()).unwrap();
+    assert_eq!(whole.regions.len(), 1);
+    let on_edge = DVec3::new(-5.0, 0.0, 5.0);
+    let err = without_freeform(on_edge, || section_contour(&s, &at_z(5.0), &tol())).unwrap_err();
     assert!(
         matches!(err, ContourError::Section(SectionError::Freeform(_))),
         "{err:?}"
@@ -280,12 +347,20 @@ fn partial_contour_keeps_open_edges() {
     };
     let s = extrude(&profile, &Frame::WORLD, 10.0, &tol()).unwrap();
     let plane = Frame::from_origin_normal(DVec3::new(0.0, 10.0, 0.0), DVec3::Y);
-    let p = section_contour_partial(&s, &plane, &tol(), None).unwrap();
+    let whole = section_contour_partial(&s, &plane, &tol(), None).unwrap();
+    assert!(whole.missing.is_empty());
+    assert_eq!(whole.contour.regions.len(), 1);
+    // Scheitert die Freiformfläche, bleiben die übrigen Kanten.
+    let on_side = DVec3::new(23.75, 10.0, 5.0);
+    let p = without_freeform(on_side, || {
+        section_contour_partial(&s, &plane, &tol(), None)
+    });
+    let p = p.unwrap();
     assert_eq!(p.missing.len(), 1, "{:?}", p.missing);
     assert!(matches!(p.missing[0], SectionError::Freeform(_)));
     assert_eq!(p.contour.edges.len(), 3);
     assert!(p.contour.regions.is_empty());
-    let err = section_contour(&s, &plane, &tol()).unwrap_err();
+    let err = without_freeform(on_side, || section_contour(&s, &plane, &tol())).unwrap_err();
     assert!(
         matches!(err, ContourError::Section(SectionError::Freeform(_))),
         "{err:?}"
