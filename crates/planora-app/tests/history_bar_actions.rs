@@ -457,13 +457,13 @@ fn menu_cases() -> Vec<(&'static str, usize, Vec<&'static str>)> {
             1,
             vec![
                 "Bearbeiten",
-                "Marker hierhin",
+                "Löschen",
                 "Umbenennen",
+                "Marker hierhin",
                 "Unterdrücken",
                 "In Browser suchen",
                 "In Fenster suchen",
                 "Gruppe erstellen",
-                "Löschen",
             ],
         ),
         (
@@ -471,14 +471,14 @@ fn menu_cases() -> Vec<(&'static str, usize, Vec<&'static str>)> {
             0,
             vec![
                 "Skizze bearbeiten",
-                "Marker hierhin",
+                "Löschen",
                 "Umbenennen",
+                "Marker hierhin",
                 "Unterdrücken",
                 "In Browser suchen",
                 "In Fenster suchen",
                 "Gruppe erstellen",
                 "Skizzenebene neu festlegen",
-                "Löschen",
             ],
         ),
     ]
@@ -502,7 +502,7 @@ fn kontextmenue_unterdrueckt_heisst_danach_aktivieren() {
     let s = &mut ws.active_tab_mut().state;
     browser::toggle_suppress(s, e).unwrap();
     let labels = history_bar::step_menu_labels(s, e);
-    assert_eq!(labels[3], "Aktivieren", "{labels:?}");
+    assert_eq!(labels[4], "Aktivieren", "{labels:?}");
 }
 
 #[test]

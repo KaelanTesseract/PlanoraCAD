@@ -1143,13 +1143,7 @@ fn step_label(state: &AppState, v: &StepView) -> String {
 fn step_menu(r: &egui::Response, state: &AppState, id: FeatureId, action: &mut Option<Action>) {
     r.context_menu(|ui| {
         // Die Einträge entstehen erst bei offenem Menü (die Suchzeilen sind teuer, je Schritt und Bild).
-        let items = step_menu_items(state, id);
-        let last = items.len().saturating_sub(1);
-        for (i, item) in items.iter().enumerate() {
-            // „Löschen“ steht als letzter Eintrag hinter einer Trennlinie.
-            if i == last {
-                ui.separator();
-            }
+        for item in &step_menu_items(state, id) {
             menu_entry(ui, item, action);
         }
     });
@@ -1286,10 +1280,12 @@ fn step_menu_items(state: &AppState, id: FeatureId) -> Vec<MenuItem> {
     };
     let mut group = MenuItem::new(tr!("history-group-create"), Action::CreateGroup);
     group.blocked = can_group_ids(&state.document, &acting).err();
+    // Reihenfolge wie in Fusion (gemessen 2026-12-29); danach, was es dort nicht gab.
     let mut items = vec![
         MenuItem::new(edit, Action::Open(id)),
-        MenuItem::new(tr!("history-marker-here"), Action::MarkerHere(id)),
+        MenuItem::new(tr!("history-delete"), Action::Delete(id)),
         MenuItem::new(tr!("history-rename"), Action::Rename(id)),
+        MenuItem::new(tr!("history-marker-here"), Action::MarkerHere(id)),
         MenuItem::new(toggle, Action::ToggleSuppress(id)),
     ];
     // Spec §8: „In Browser suchen“ und „In Fenster suchen“ (Texte und Sperren wie im Browser).
@@ -1318,7 +1314,6 @@ fn step_menu_items(state: &AppState, id: FeatureId) -> Vec<MenuItem> {
             Action::ManageLostProjections(id),
         ));
     }
-    items.push(MenuItem::new(tr!("history-delete"), Action::Delete(id)));
     items
 }
 

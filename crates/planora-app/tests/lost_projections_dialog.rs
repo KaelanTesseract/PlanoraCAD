@@ -183,7 +183,7 @@ fn menu_entry_only_with_lost() {
     r.lose();
     let labels = history_bar::step_menu_labels(r.s(), sketch);
     assert!(labels.iter().any(|l| l == MENU), "{labels:?}");
-    assert_eq!(labels.last().map(String::as_str), Some("Löschen"));
+    assert_eq!(labels[1], "Löschen", "wie in Fusion oben");
     let c = ctx();
     let (menu, item) = tree_menu(&c, r.s(), "Skizze 1", MENU);
     let item = item.unwrap_or_else(|| panic!("Menüeintrag:\n{menu}"));

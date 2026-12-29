@@ -1275,7 +1275,8 @@ enum Command {
     Create(CreateKind),
     /// `true`: Fase, sonst Verrunden.
     Blend(bool),
-    Shell,
+    /// Ein Befehl des Menüs „Bearbeiten“.
+    Modify(Action),
 }
 
 /// Warum Befehlsfeld und Knöpfe Rückgängig/Wiederholen gerade gesperrt sind (wie das Menü).
@@ -1362,7 +1363,6 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
     let lock = edit_lock(&app.ws).or_else(|| app.ws.active_tab().state.insert_lock());
     let boolean_blocked = app.ws.active_tab().state.boolean_blocked();
     let blend_blocked = app.ws.active_tab().state.blend_blocked();
-    let shell_blocked = app.ws.active_tab().state.shell_blocked();
     let mut command = None;
     let mut create_sketch = false;
     // Befehle der Plug-ins in der Leiste: gesperrt wie das Feld und bei gesperrtem Dokument.
@@ -1454,6 +1454,13 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
                             (k.label(), k.icon(), Command::Create(*k), own, k.action())
                         })
                         .collect();
+                    // Wie „Ändern“ in Fusion ab Werk (T-A14): „Kombinieren“ sind die Chips vorn,
+                    // „Fläche versetzen“ und „Fläche ersetzen“ stehen nur im Menü.
+                    let modify = |a: Action, (label, source): (String, icons::IconSource)| {
+                        let own = crate::command_catalog::availability(&app.ws, a).err();
+                        (label, source, Command::Modify(a), own, Some(a))
+                    };
+                    items.push(modify(Action::PressPull, icons::press_pull_entry()));
                     for (label, source, chamfer) in icons::blend_entries() {
                         let action = (!chamfer).then_some(Action::Fillet);
                         items.push((
@@ -1464,14 +1471,9 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
                             action,
                         ));
                     }
-                    let (label, source) = icons::shell_entry();
-                    items.push((
-                        label,
-                        source,
-                        Command::Shell,
-                        shell_blocked.clone(),
-                        Some(Action::Shell),
-                    ));
+                    items.push(modify(Action::Shell, icons::shell_entry()));
+                    items.push(modify(Action::SplitBody, icons::split_body_entry()));
+                    items.push(modify(Action::MoveCopy, icons::move_copy_entry()));
                     for (i, (label, source, cmd, own, action)) in items.into_iter().enumerate() {
                         if i == CreateKind::ALL.len() {
                             // Plug-in-Knöpfe `toolbar.create` hinter den Erstellen-Knöpfen.
@@ -1534,9 +1536,9 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
         }
         Some(Command::Create(kind)) => app::run_create(&mut app.ws, kind),
         Some(Command::Blend(chamfer)) => app::run_blend(&mut app.ws, chamfer),
-        Some(Command::Shell) => {
+        Some(Command::Modify(a)) => {
             use crate::commands::{Origin, run_action_from};
-            run_action_from(&mut app.ws, Action::Shell, Origin::Menu);
+            run_action_from(&mut app.ws, a, Origin::Menu);
         }
         None => {}
     }

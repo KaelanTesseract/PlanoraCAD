@@ -715,7 +715,7 @@ fn kontextmenue_der_gruppe_und_des_schritts() {
     // Der Schritt bekommt als siebten Punkt (nach „In Fenster suchen“, TP 8 E3) „Gruppe
     // erstellen“, auch bei nur einem Schritt.
     let labels = history_bar::step_menu_labels(s, ids[2]);
-    assert_eq!(labels[6], "Gruppe erstellen", "{labels:?}");
+    assert_eq!(labels[7], "Gruppe erstellen", "{labels:?}");
     assert_eq!(history_bar::group_create_blocked(s, ids[2]), None);
 }
 
