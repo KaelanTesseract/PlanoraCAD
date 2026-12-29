@@ -16,13 +16,15 @@ use planora_app::offset_face_dialog::{OffsetFaceForm, OffsetType};
 use planora_app::state::AppState;
 use planora_feature::planes::{AxisRef, PlaneBase, PointRef};
 use planora_feature::{
-    AlignRef, BlendArt, BodyMove, BodyRef, BodyScale, DirRef, ExtrudeOptions, FaceAt, FacePick,
-    FeatureId, FeatureKind, FeatureStatus, FieldKey, LineRef, Motion, ProfileSel, ScaleFactors,
-    SketchPlane, SnapRef, Space, StandardPlane, TaperExtent, TaperSpec, TaperType,
+    AlignRef, BlendArt, BodyMove, BodyRef, BodyScale, DirRef, Extent, ExtrudeDirection2,
+    ExtrudeOptions, FaceAt, FacePick, FeatureId, FeatureKind, FeatureStatus, FieldKey, LineRef,
+    Motion, ProfileSel, ScaleFactors, Side2, SketchPlane, SnapRef, Space, StandardPlane,
+    TaperExtent, TaperSpec, TaperType,
 };
-use planora_kernel::{Face, Id};
+use planora_kernel::{Face, Id, Surface};
 use planora_math::{DQuat, DVec2, DVec3, Tolerance};
 use planora_render::{EdgeRef, FaceRef, Pick};
+use planora_sketch::constraint::ConstraintKind;
 
 const D: FieldKey = FieldKey::Abstand;
 
@@ -382,6 +384,7 @@ fn a_hole_before_the_step_changes_nothing() {
                 extent: HoleExtent::Distance(10.0),
                 flip: false,
                 participants: Participants::Auto,
+                kept: Vec::new(),
             },
             formulas: Formulas::new(),
         };
@@ -827,6 +830,61 @@ fn pocket_floor_changes_its_depth() {
     assert_eq!(height(&mut rig, cut), 8.0);
 }
 
+/// B20, in Fusion gemessen: Ein Zapfen, 5 hoch, auf −8 gezogen, behält seinen Schritt mit dem Maß
+/// −8 und verschwindet ohne Meldung im Körper; „Neuer Versatz“ macht daraus eine Tasche.
+#[test]
+fn a_boss_pulled_below_its_base_vanishes() {
+    let (mut rig, _) = extruded(20.0);
+    let s = rig.st();
+    let solid = &s.bodies[0].solid;
+    fn volume(s: &planora_app::state::AppState) -> f64 {
+        planora_mesh::mass_properties(&s.bodies[0].mesh).volume
+    }
+    let plain = volume(s);
+    let base = planora_feature::FaceRef::from_face(
+        solid,
+        face(s, 0, DVec3::Z),
+        &planora_math::Tolerance::default(),
+    );
+    let sk = s.add_sketch(SketchPlane::OnFace(base.unwrap())).unwrap();
+    s.open_sketch(sk).unwrap();
+    let (_, sketch) = s.session_sketch_mut().unwrap();
+    let (a, b) = (DVec2::splat(10.0), DVec2::splat(20.0));
+    sketch.add_rectangle(a, b).unwrap();
+    s.close_sketch();
+    let options = ExtrudeOptions {
+        op: planora_feature::BodyOp::Join,
+        participants: planora_feature::Participants::Auto,
+        ..ExtrudeOptions::default()
+    };
+    let kind = FeatureKind::Extrude {
+        sketch: sk,
+        profiles: ProfileSel::Index(0),
+        height: 5.0,
+        taper: 0.0,
+        options: Some(Box::new(options)),
+    };
+    let boss = s.document.add_feature("Zapfen", kind).unwrap();
+    s.refresh();
+    s.selected_feature = None;
+    assert!((volume(s) - plain - 500.0).abs() < 1e-6);
+    let solid = &s.bodies[0].solid;
+    let top = solid.faces.iter().find(|(_, f)| {
+        let tag = f.tag.as_ref();
+        tag.is_some_and(|t| t.origin == boss.0 && t.role == "Deckel")
+    });
+    let top = top.unwrap().0;
+    select(&mut rig, 0, top);
+    rig.press(Key::Q);
+    assert_eq!(form(&mut rig).value(D), 5.0);
+    form(&mut rig).set_text(D, "-8");
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none());
+    assert_eq!(height(&mut rig, boss), -8.0);
+    assert_eq!(rig.st().bodies.len(), 1);
+    assert!((volume(rig.st()) - plain).abs() < 1e-6, "Zapfen weg");
+}
+
 /// Liegt der Schritt weiter zurück, zeigt die Vorschau den heutigen Körper samt dem, was danach
 /// kam, und die Zeitleiste bleibt am Ende.
 #[test]
@@ -990,6 +1048,272 @@ fn menu_command_always_offsets() {
     run_action(&mut rig, Action::OffsetFace);
     assert_eq!(form(&mut rig).offset_type(), None);
     assert_eq!(form(&mut rig).value(D), 0.0);
+}
+
+/// Rechteck 40×30 auf XY, extrudiert mit `height`, `taper` und `direction`; mit `width` hat die
+/// Skizze ein Maß an ihrer unteren Linie.
+fn shaped(
+    height: f64,
+    taper: f64,
+    direction: ExtrudeDirection2,
+    width: bool,
+) -> (Rig, FeatureId, FeatureId) {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let xy = SketchPlane::Standard(StandardPlane::XY);
+    let sk = s.add_sketch(xy).unwrap();
+    s.open_sketch(sk).unwrap();
+    let (_, sketch) = s.session_sketch_mut().unwrap();
+    let r = sketch
+        .add_rectangle(DVec2::ZERO, DVec2::new(40.0, 30.0))
+        .unwrap();
+    if width {
+        let [a, b, ..] = r.points;
+        sketch
+            .add_constraint(ConstraintKind::Distance(a, b, 40.0))
+            .unwrap();
+    }
+    s.close_sketch();
+    let options = ExtrudeOptions {
+        direction,
+        ..Default::default()
+    };
+    let kind = FeatureKind::Extrude {
+        sketch: sk,
+        profiles: ProfileSel::Index(0),
+        height,
+        taper,
+        options: Some(Box::new(options)),
+    };
+    let id = s.document.add_feature("Extrusion 1", kind).unwrap();
+    s.refresh();
+    s.set_selection(None);
+    s.selected_body = None;
+    s.selected_feature = None;
+    w.observe_history(false);
+    (Rig::new(w), sk, id)
+}
+
+/// Fläche des ersten Körpers, deren Außennormale am weitesten in Richtung `d` zeigt.
+fn toward(rig: &mut Rig, d: DVec3) -> Id<Face> {
+    let solid = &rig.st().bodies[0].solid;
+    let plane = |f| planora_sketch::plane_of_face(solid, f).map_or(f64::MIN, |p| p.z.dot(d));
+    let ids = solid.faces.iter().map(|(id, _)| id);
+    ids.max_by(|a, b| plane(*a).total_cmp(&plane(*b))).unwrap()
+}
+
+/// Q auf der Fläche in Richtung `d`.
+fn press_q_on(rig: &mut Rig, d: DVec3) {
+    let f = toward(rig, d);
+    select(rig, 0, f);
+    rig.press(Key::Q);
+}
+
+fn steps(rig: &mut Rig) -> usize {
+    rig.st().document.features().len()
+}
+
+/// Messung B15: Q auf eine Fase zeigt ihr Maß und ändert es.
+#[test]
+fn chamfer_face_edits_the_chamfer() {
+    let (mut rig, _) = box_rig();
+    let s = rig.st();
+    let edge = s.bodies[0].solid.edges.iter().next().unwrap().0;
+    s.add_blend(0, &[edge], BlendArt::FaseGleich { abstand: 2.0 }, false)
+        .unwrap();
+    let id = s.document.features().last().unwrap().id;
+    s.set_selection(None);
+    let own = |f: &Face| f.tag.as_ref().is_some_and(|t| t.origin == id.0);
+    let solid = s.bodies[0].solid.clone();
+    let face = solid.faces.iter().find(|(_, f)| own(f)).unwrap().0;
+    rig.settle();
+    let count = steps(&mut rig);
+    select(&mut rig, 0, face);
+    rig.press(Key::Q);
+    assert_eq!(form(&mut rig).value(D), 2.0);
+    form(&mut rig).set_text(D, "3");
+    wait_ready(&mut rig);
+    rig.press(Key::Enter);
+    assert_eq!(steps(&mut rig), count, "kein neuer Schritt");
+    let kind = &rig.st().document.feature(id).unwrap().kind;
+    let FeatureKind::Verrunden { art, .. } = kind else {
+        panic!("{kind:?}")
+    };
+    assert_eq!(*art, BlendArt::FaseGleich { abstand: 3.0 });
+}
+
+/// Messung B16: „Symmetrisch“ zeigt das Gesamtmaß, beide Enden wandern um die Hälfte.
+#[test]
+fn a_symmetric_end_changes_the_whole_length() {
+    for d in [DVec3::Z, -DVec3::Z] {
+        let both = ExtrudeDirection2::Symmetric { full_length: true };
+        let (mut rig, _, id) = shaped(20.0, 0.0, both, false);
+        press_q_on(&mut rig, d);
+        assert_eq!(form(&mut rig).value(D), 20.0);
+        form(&mut rig).set_text(D, "25");
+        rig.press(Key::Enter);
+        assert_eq!(height(&mut rig, id), 25.0);
+        assert_eq!(steps(&mut rig), 2);
+        let (lo, hi) = bounds(rig.st(), 0);
+        assert!((lo.z + 12.5).abs() < 1e-9 && (hi.z - 12.5).abs() < 1e-9);
+    }
+}
+
+/// Messung B16: Bei „Zwei Seiten“ ändert das obere Ende nur die Seite 1.
+#[test]
+fn the_end_of_side_one_changes_only_that_side() {
+    let two = ExtrudeDirection2::TwoSides(Side2 {
+        extent: Extent::Distance,
+        distance: 10.0,
+        taper: 0.0,
+    });
+    let (mut rig, _, id) = shaped(10.0, 0.0, two, false);
+    press_q_on(&mut rig, DVec3::Z);
+    assert_eq!(form(&mut rig).value(D), 10.0);
+    form(&mut rig).set_text(D, "15");
+    rig.press(Key::Enter);
+    assert_eq!(height(&mut rig, id), 15.0);
+    assert_eq!(steps(&mut rig), 2);
+    let (lo, hi) = bounds(rig.st(), 0);
+    assert!((lo.z + 10.0).abs() < 1e-9 && (hi.z - 15.0).abs() < 1e-9);
+}
+
+/// Messung B17: Hat die Fläche schon einen Versatz, zeigt „Automatisch“ ihn und ändert ihn. Der
+/// Versatztyp gilt beim nächsten Öffnen weiter.
+#[test]
+fn an_offset_face_changes_its_offset() {
+    let (mut rig, id) = extruded(20.0);
+    press_q_on(&mut rig, DVec3::Z);
+    form(&mut rig).set_offset_type(OffsetType::New);
+    rig.settle();
+    form(&mut rig).set_text(D, "5");
+    rig.press(Key::Enter);
+    assert_eq!(steps(&mut rig), 3);
+    press_q_on(&mut rig, DVec3::Z);
+    assert_eq!(form(&mut rig).offset_type(), Some(OffsetType::New));
+    form(&mut rig).set_offset_type(OffsetType::Automatic);
+    rig.settle();
+    assert_eq!(form(&mut rig).value(D), 5.0);
+    let g = rig.st().extrude_grip.expect("Pfeil").spec;
+    assert!((g.origin.z + g.side1 * g.dir.z - 25.0).abs() < 1e-9);
+    form(&mut rig).set_text(D, "8");
+    rig.press(Key::Enter);
+    assert_eq!(steps(&mut rig), 3, "kein neuer Schritt");
+    assert_eq!(height(&mut rig, id), 20.0);
+    assert!((bounds(rig.st(), 0).1.z - 28.0).abs() < 1e-9);
+    // Abbrechen merkt sich nichts.
+    press_q_on(&mut rig, DVec3::Z);
+    form(&mut rig).set_offset_type(OffsetType::New);
+    rig.press(Key::Escape);
+    press_q_on(&mut rig, DVec3::Z);
+    assert_eq!(form(&mut rig).offset_type(), Some(OffsetType::Automatic));
+}
+
+/// Messung B22 (T-B27): Nach „Verschieben“ der Deckfläche beginnt Q bei 0 und legt einen neuen
+/// Versatz an; die Extrusion bleibt.
+#[test]
+fn a_moved_end_face_gets_a_new_offset() {
+    let (mut rig, id) = extruded(20.0);
+    let s = rig.st();
+    let solid = s.document.body(whole(id)).unwrap();
+    let up = |f: &Id<Face>| {
+        planora_sketch::plane_of_face(solid, *f).is_some_and(|p| (p.z - DVec3::Z).length() < 1e-9)
+    };
+    let top = solid.faces.iter().map(|(f, _)| f).find(up).unwrap();
+    let face = planora_feature::FaceRef::from_face(solid, top, &Tolerance::default()).unwrap();
+    let kind = FeatureKind::MoveFaces(planora_feature::MoveFacesSpec {
+        picks: vec![FacePick {
+            body: whole(id),
+            faces: vec![face],
+        }],
+        motion: Motion::Free {
+            rotation: DQuat::IDENTITY,
+            translation: DVec3::Z * 5.0,
+        },
+    });
+    s.document.add_feature("Verschieben", kind).unwrap();
+    s.refresh();
+    press_q_on(&mut rig, DVec3::Z);
+    assert_eq!(form(&mut rig).value(D), 0.0);
+    form(&mut rig).set_text(D, "7");
+    rig.press(Key::Enter);
+    assert_eq!(steps(&mut rig), 4);
+    assert_eq!(height(&mut rig, id), 20.0);
+    assert!((bounds(rig.st(), 0).1.z - 32.0).abs() < 1e-9);
+}
+
+/// Messung B19: An einer schrägen Wand ohne Skizzenmaß wandert die Skizzenlinie um
+/// Wert × Kosinus des Winkels, ohne neuen Schritt; mit Maß entsteht ein Versatz.
+#[test]
+fn a_slanted_wall_moves_its_sketch_line() {
+    for angle in [8.0f64, 11.0, 20.0, 45.0] {
+        let (mut rig, sk, _) = shaped(5.0, -angle, ExtrudeDirection2::OneSide, false);
+        press_q_on(&mut rig, DVec3::X);
+        assert_eq!(form(&mut rig).value(D), 0.0);
+        assert!(rig.st().extrude_grip.is_some());
+        form(&mut rig).set_text(D, "1");
+        rig.press(Key::Enter);
+        assert!(rig.tab().dialog.is_none());
+        assert_eq!(steps(&mut rig), 2, "{angle}: kein neuer Schritt");
+        let sketch = rig.st().document.sketch_of(sk).unwrap();
+        let xs = sketch.points().map(|(p, _)| sketch.point_xy(p).unwrap().x);
+        let right = xs.fold(f64::MIN, f64::max);
+        let want = 40.0 + angle.to_radians().cos();
+        assert!((right - want).abs() < 1e-6, "{angle}: {right}");
+        run_action(&mut rig, Action::Undo);
+        let sketch = rig.st().document.sketch_of(sk).unwrap();
+        let xs = sketch.points().map(|(p, _)| sketch.point_xy(p).unwrap().x);
+        assert_eq!(xs.fold(f64::MIN, f64::max), 40.0);
+    }
+    let (mut rig, _, _) = shaped(5.0, -20.0, ExtrudeDirection2::OneSide, true);
+    press_q_on(&mut rig, DVec3::X);
+    form(&mut rig).set_text(D, "1");
+    rig.press(Key::Enter);
+    assert_eq!(steps(&mut rig), 3);
+}
+
+/// Messung B14: Auch der Radius einer Rundung hat einen Pfeil; er sitzt auf der Rundung.
+#[test]
+fn a_fillet_has_an_arrow_on_its_face() {
+    let (mut rig, _, round) = rounded();
+    select(&mut rig, 0, round);
+    rig.press(Key::Q);
+    let g = rig.st().extrude_grip.expect("Pfeil").spec;
+    assert_eq!(g.side1, 5.0);
+    let at = g.origin + g.dir * g.side1;
+    let Surface::Cylinder { frame, radius } = rig.st().bodies[0].solid.faces[round].surface else {
+        panic!()
+    };
+    let d = at - frame.origin;
+    let d = d - frame.z * d.dot(frame.z);
+    assert!((d.length() - radius).abs() < 1e-6);
+    // Mit wachsendem Radius wandert die Fläche zur Achse.
+    assert!(g.dir.dot(d) < 0.0);
+}
+
+/// Messung B14: Fragt „Drücken/Ziehen“ nach der Auswahl, hellt das Profil unter dem Zeiger auf.
+#[test]
+fn asking_lights_the_profile_under_the_pointer() {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let xy = SketchPlane::Standard(StandardPlane::XY);
+    let sk = drawn(s, xy, DVec2::splat(30.0), DVec2::splat(60.0));
+    let mut rig = Rig::new(w);
+    rig.press(Key::Q);
+    let to = |rig: &mut Rig, p: DVec2| {
+        let cam = *rig.st().camera();
+        let size = glam::Vec2::new(SIZE.x, SIZE.y);
+        let frame = planora_math::Frame::WORLD;
+        let v = planora_app::sketch_view::sketch_to_screen(&cam, &frame, size, p).unwrap();
+        rig.frame(vec![egui::Event::PointerMoved(egui::pos2(v.x, v.y))]);
+        rig.settle();
+        rig.st().press_pull_hover.map(|h| (h.sketch, h.index))
+    };
+    assert_eq!(to(&mut rig, DVec2::splat(50.0)), Some((sk, 0)));
+    assert_eq!(to(&mut rig, DVec2::new(-75.0, -45.0)), None);
+    to(&mut rig, DVec2::splat(50.0));
+    rig.press(Key::Escape);
+    assert_eq!(rig.st().press_pull_hover, None);
 }
 
 /// Rechteck auf XY, `height` hoch als eigener Körper.
@@ -1172,6 +1496,20 @@ fn asking_takes_a_click_inside_a_profile() {
     assert!(asks(&mut rig));
     click_plane(&mut rig, DVec2::new(50.0, 50.0), 0.0);
     assert_eq!(profile_of(&mut rig), Some((second, vec![0])));
+    // Das Kreuz neben „Profile“ leert das Feld (E2-005).
+    let seen = rig.settle();
+    let line = label_of(&seen, "Profile");
+    let x = planora_app::icons::glyph(planora_app::icons::Icon::Close).to_string();
+    let beside = |s: &&Seen| (s.rect.center().y - line.center().y).abs() < 6.0;
+    let cross = seen.iter().filter(|s| s.text == x).find(beside);
+    rig.click(
+        cross
+            .unwrap_or_else(|| panic!("{line:?} {seen:?}"))
+            .rect
+            .center(),
+    );
+    let left = profile_of(&mut rig);
+    assert!(left.is_none_or(|(_, v)| v.is_empty()), "geleert");
 }
 
 /// Liegt das Profil auf einer Körperfläche, gilt es vor der Fläche; ist es schon verbraucht

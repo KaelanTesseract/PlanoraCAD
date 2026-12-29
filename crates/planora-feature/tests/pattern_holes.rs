@@ -93,6 +93,7 @@ pub(crate) fn drill(
         extent: HoleExtent::All,
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     };
     change(&mut h);
     let id = add(d, FeatureKind::Hole(Box::new(h)));

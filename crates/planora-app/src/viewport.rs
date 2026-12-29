@@ -1287,6 +1287,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         // Ein Navigationswerkzeug ist aktiv (TP 8 E2): Klicks gehören ihm, nichts wird gewählt
         // oder hervorgehoben.
         hover_plane_click(state, None);
+    } else if !sketching && !grips_busy && crate::hold_menu::input(ui, &response, rect, state) {
+        // Klicken und Halten (4831): Das Fenster mit den Flächen unter dem Zeiger steht offen.
     } else if !sketching && state.material_drag.is_some() {
         // Ein Material aus „Physisches Material“ wird gezogen (10b): Körper unter dem Zeiger
         // hervorheben, Loslassen weist zu; sonst nichts (kein Wählen, kein Messen).
@@ -1450,7 +1452,12 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                 let cursor = Vec2::new(p.x - rect.left(), p.y - rect.top());
                 let viewport = Vec2::new(rect.width(), rect.height());
                 let hit = state.plane_click_at(cursor, viewport, filter);
-                hover_plane_click(state, hit);
+                // Im Fragefenster „Drücken/Ziehen“ hellt das Profil auf, das ein Klick nähme.
+                state.press_pull_hover = (filter == crate::press_pull::FILTER)
+                    .then(|| press_pull_profile(state, &{ *state.camera() }, rect, p, hit))
+                    .flatten();
+                let shown = hit.filter(|_| state.press_pull_hover.is_none());
+                hover_plane_click(state, shown);
                 if response.clicked() {
                     // Trifft der Klick eine Fläche, merkt er sich den Weltpunkt (Strahl und
                     // Abstand des Treffers): „Achse lotrecht an Punkt“ speichert ihn.
@@ -1461,8 +1468,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                         _ => None,
                     };
                     if filter == crate::press_pull::FILTER {
-                        let cam = *state.camera();
-                        state.press_pull_profile = press_pull_profile(state, &cam, rect, p, hit);
+                        state.press_pull_profile = state.press_pull_hover.take();
                     }
                     if let Some(pick) = state.plane_pick.as_mut() {
                         pick.hit = at;
@@ -2066,6 +2072,7 @@ fn paint_pane(
         crate::revolve_grip::paint(painter, rect, state);
         // Griffe des Fensters „Bohrung“ (Tiefe, Durchmesser).
         crate::hole_grip::paint(painter, rect, state);
+        crate::hole_pick::paint_edges(painter, rect, state);
         crate::taper_grip::paint(painter, rect, state);
         // Griffe und Kästchen des Fensters „Anordnung“ (TP 12).
         crate::pattern_grip::paint(painter, rect, state);

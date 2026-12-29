@@ -5795,6 +5795,10 @@ command-box-search = Suchen
 command-box-pin = An Verknüpfungen anheften
 command-box-unpin = Von Verknüpfungen lösen
 command-box-no-hits = Keine Treffer
+list-edit-profile-sketch = Profilskizze bearbeiten
+list-edit-plane = Konstruktionsebene bearbeiten
+list-edit-axis = Konstruktionsachse bearbeiten
+list-edit-point = Konstruktionspunkt bearbeiten
 list-need-selection = Zuerst Kurven oder Punkte wählen
 list-clip-empty = Die Zwischenablage ist leer
 # TP 8 E3: Markierungsmenü in der Ansicht
@@ -6029,6 +6033,10 @@ thread-error-modeled-protrusion = Das Gewinde lässt sich nicht modellieren. { $
 thread-error-modeled-smooth = Das Gewinde lässt sich nicht modellieren. { $cause } „Modelliert“ ausschalten.
 thread-error-modeled-hole-length = Ein modelliertes Gewinde darf nicht über die Wand der Bohrung hinausreichen. Verkleinere Gewindelänge oder Gewindeversatz, oder nimm die volle Länge.
 hole-error-not-cut = Die Bohrung lässt sich an keinem Körper schneiden. { $cause }
+hole-warning-kept = { $n ->
+    [one] Ein gewählter Skizzenpunkt fehlt. Seine Bohrung bleibt an der letzten Stelle stehen; beim Bearbeiten fällt sie weg.
+   *[other] { $n } gewählte Skizzenpunkte fehlen. Ihre Bohrungen bleiben an der letzten Stelle stehen; beim Bearbeiten fallen sie weg.
+}
 hole-warning-missing = { $n ->
     [one] 1 Bohrung fehlt: Ihr Skizzenpunkt ist gelöscht, oder sie lässt sich am Körper nicht schneiden, etwa weil ihre Wand eine Fläche nur tangential berührt.
    *[other] { $n } Bohrungen fehlen: Ihre Skizzenpunkte sind gelöscht, oder sie lassen sich am Körper nicht schneiden, etwa weil ihre Wand eine Fläche nur tangential berührt.
@@ -6060,16 +6068,12 @@ hole-face = Fläche
 hole-point = Punkt
 hole-point-free = Punkt auf der Fläche
 hole-sketch-points = Skizzenpunkte
-hole-points-picked = { $n ->
-    [one] 1 Punkt gewählt
-   *[other] { $n } Punkte gewählt
-}
+hole-faces-or-points = Flächen/Skizzenpunkte
 hole-edges = Bezugskanten
-hole-edges-picked = { $n ->
-    [one] 1 Kante gewählt
-   *[other] { $n } Kanten gewählt
-}
-hole-edge-remove = Entfernen
+hole-edge = Bezugskante { $n }
+hole-edge-clear = Entfernen: { $edge }
+slot-picked = { $n } ausgewählt
+slot-clear = Auswahl leeren
 hole-extents = Grenzen
 hole-extent-to = Bis
 hole-flip = Richtung umkehren
@@ -6398,3 +6402,12 @@ sheet-move-chosen = { $n ->
 }
 sheet-move-transform = Bewegen
 sheet-move-point-to-point = Punkt zu Punkt
+
+# Fenster nach Klicken und Halten in der Ansicht (4831)
+hold-tab-depth = Tiefe
+hold-tab-parents = Übergeordnete Objekte
+hold-face = Fläche
+hold-empty = Hier gibt es nichts zu wählen.
+
+# Beim Ziehen eines Pfeils auf der Höhe eines Körpers (E2-043)
+grip-object-snap = Objektfang: { $value }

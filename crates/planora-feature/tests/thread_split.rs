@@ -116,6 +116,7 @@ fn tapped(d: &mut Document) -> BodyRef {
         extent: HoleExtent::All,
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     }));
     add(d, "Bohrung", kind)
 }

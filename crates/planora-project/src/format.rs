@@ -3545,6 +3545,17 @@ pub struct BohrungDto {
     /// Feste beteiligte Körper (leer bei `automatisch`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beteiligte: Vec<BodyRefDto>,
+    /// Letzte Lage gelöschter Skizzenpunkte (ab Format 54). Leer heißt: fehlt.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verlorene_punkte: Vec<VerlorenerPunktDto>,
+}
+
+/// Ein gelöschter Skizzenpunkt einer Bohrung mit seiner letzten Lage in der Skizze.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct VerlorenerPunktDto {
+    pub skizze: u64,
+    pub punkt: usize,
+    pub lage: [f64; 3],
 }
 
 /// Lage der Bohrungen: „An Punkt“ oder „Aus Skizze“ (je Skizzenpunkt eine).

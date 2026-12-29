@@ -2,8 +2,9 @@
 //! die glatte Wand.
 
 use planora_drawing::BodyKey;
-use planora_kernel::{Curve, Face, Id, Solid, Surface};
-use planora_math::{DMat4, DVec3, Tolerance};
+use planora_kernel::boolean::{Containment, FaceGeom, face_geom, face_polys, point_in_face_at};
+use planora_kernel::{Curve, Edge, Face, Id, Solid, Surface};
+use planora_math::{DMat4, DVec2, DVec3, Tolerance};
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
@@ -42,6 +43,71 @@ pub struct CosmeticThread {
     /// Was spätere Schritte mit dem Körper getan haben (Verschieben, Ausrichten, Maßstab). Die Linie
     /// geht denselben Weg wie die Wand, auch bei ungleicher Streckung.
     pub placed: DMat4,
+}
+
+/// Ein kosmetisches Gewinde mit den Flächen seiner Wand im fertigen Körper.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LineWall {
+    pub thread: CosmeticThread,
+    pub faces: Vec<Id<Face>>,
+}
+
+impl LineWall {
+    /// Prüft Wandpunkte gegen die Flächen, wie sie jetzt sind: Wie die Riefen in Fusion endet die
+    /// Linie genau am Rand der gewählten Wand (Messung A6 bis A8). `None`: Die Wand geht zwischen
+    /// Anfang und Ende ganz herum, dort gibt es nichts zu prüfen.
+    pub fn trim(&self, doc: &Document) -> Option<WallTrim> {
+        let solid = doc.body(self.thread.body)?;
+        let axis = self.thread.placed.transform_vector3(self.thread.dir);
+        let whole = is_whole_round(solid, &self.faces, axis.normalize_or_zero());
+        (!whole).then(|| WallTrim {
+            faces: self
+                .faces
+                .iter()
+                .map(|f| {
+                    let geom = face_geom(solid, *f);
+                    let polys = face_polys(&geom);
+                    (geom, polys)
+                })
+                .collect(),
+            tol: doc.kernel.tolerance,
+        })
+    }
+}
+
+/// Siehe [`LineWall::trim`].
+pub struct WallTrim {
+    faces: Vec<(FaceGeom, Vec<Vec<DVec2>>)>,
+    tol: Tolerance,
+}
+
+impl WallTrim {
+    /// Liegt der Wandpunkt `p` (am fertigen Körper) auf einer der Flächen, auch am Rand?
+    pub fn contains(&self, p: DVec3) -> bool {
+        self.faces.iter().any(|(geom, polys)| {
+            let uv = geom.surface.project(p);
+            point_in_face_at(geom, polys, p, uv, &self.tol) != Containment::Outside
+        })
+    }
+}
+
+/// Begrenzen nur Kreise quer zu `axis` und Mantellinien, die zu zwei der Flächen (oder zweimal zur
+/// selben) gehören, die Wand?
+fn is_whole_round(solid: &Solid, faces: &[Id<Face>], axis: DVec3) -> bool {
+    let mut lines: HashMap<Id<Edge>, usize> = HashMap::new();
+    for f in faces.iter().map(|f| &solid.faces[*f]) {
+        for he in std::iter::once(&f.outer)
+            .chain(&f.inner)
+            .flat_map(|l| &l.half_edges)
+        {
+            match &solid.edges[he.edge].curve {
+                Curve::Line { .. } => *lines.entry(he.edge).or_default() += 1,
+                Curve::Circle { frame, .. } if frame.z.cross(axis).length() < 1e-9 => {}
+                _ => return false,
+            }
+        }
+    }
+    lines.values().all(|n| *n == 2)
 }
 
 /// Kurvenpunkte je Freiformkante für [`depth_range`].
@@ -282,8 +348,14 @@ pub(crate) fn radius_at(
 /// Schritte ein Gewinde auf derselben Fläche, gilt dort das im Verlauf spätere. Unterdrückte und
 /// fehlerhafte Schritte liefern keinen, modellierte Gewinde auch nicht.
 pub fn cosmetic_threads(doc: &Document) -> Vec<CosmeticThread> {
+    let walls = cosmetic_thread_walls(doc);
+    walls.into_iter().map(|w| w.thread).collect()
+}
+
+/// Wie [`cosmetic_threads`], dazu die Flächen, auf denen jede Linie liegt.
+pub fn cosmetic_thread_walls(doc: &Document) -> Vec<LineWall> {
     // Rückwärts, damit jeder Schritt weiß, was spätere überdecken; ausgegeben wird im Verlauf.
-    let mut steps: Vec<Vec<CosmeticThread>> = Vec::new();
+    let mut steps: Vec<Vec<LineWall>> = Vec::new();
     let mut covered = Covered::default();
     let cell: OnceCell<Vec<BodyRef>> = OnceCell::new();
     let visible = || &cell.get_or_init(|| doc.visible_at(doc.features().len()))[..];
@@ -356,7 +428,7 @@ fn hole_threads<'d>(
     visible: impl FnOnce() -> &'d [BodyRef],
     walls: &mut Walls<'d>,
     covered: &mut Covered<'d>,
-    out: &mut Vec<CosmeticThread>,
+    out: &mut Vec<LineWall>,
 ) {
     let eps = doc.kernel.tolerance.linear;
     let id = doc.features()[idx].id;
@@ -411,7 +483,7 @@ fn hole_threads<'d>(
                     else {
                         continue;
                     };
-                    out.push(CosmeticThread {
+                    let thread = CosmeticThread {
                         feature: id,
                         body: *r,
                         internal: true,
@@ -424,6 +496,10 @@ fn hole_threads<'d>(
                         half_angle,
                         right_handed: right_handed != group.keeps_hand,
                         placed,
+                    };
+                    out.push(LineWall {
+                        thread,
+                        faces: wall.faces.iter().map(|(id, _)| *id).collect(),
                     });
                 }
             }
@@ -519,7 +595,7 @@ fn face_threads<'d>(
     visible: &[BodyRef],
     walls: &mut Walls<'d>,
     covered: &mut Covered<'d>,
-    out: &mut Vec<CosmeticThread>,
+    out: &mut Vec<LineWall>,
 ) {
     let tol = &doc.kernel.tolerance;
     let eps = tol.linear;
@@ -593,9 +669,19 @@ fn face_threads<'d>(
                             right_handed: t.thread.right_handed != group.keeps_hand,
                             placed,
                         };
-                        let known = |o: &CosmeticThread| o.body == *r && same_line(o, &new, eps);
-                        if !out.iter().any(known) {
-                            out.push(new);
+                        let ids = wall.faces.iter().map(|(id, _)| *id);
+                        let known = |o: &&mut LineWall| {
+                            o.thread.body == *r && same_line(&o.thread, &new, eps)
+                        };
+                        match out.iter_mut().find(known) {
+                            Some(old) => {
+                                let more: Vec<_> = ids.filter(|i| !old.faces.contains(i)).collect();
+                                old.faces.extend(more);
+                            }
+                            None => out.push(LineWall {
+                                thread: new,
+                                faces: ids.collect(),
+                            }),
                         }
                     }
                 }

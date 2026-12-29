@@ -236,12 +236,32 @@ fn drilled() -> (AppState, FeatureId) {
 // ---- Vorauswahl -----------------------------------------------------------------------------
 
 #[test]
-fn nothing_selected_starts_empty_at_a_point() {
+fn nothing_selected_starts_empty_from_sketch() {
     let rig = Rig::new(quader());
-    assert_eq!(rig.f.placement_kind(), HolePlacementKind::AtPoint);
+    assert_eq!(rig.f.placement_kind(), HolePlacementKind::FromSketch);
     assert_eq!((rig.f.plane(), rig.f.point()), (None, None));
     assert_eq!(rig.f.active(), HoleField::Points);
+    assert!(rig.f.sketch_points().is_empty());
     assert!(rig.s.hole_grip.is_none());
+}
+
+/// Messung A1: Eine vorgewählte Kante wird übergangen, das Fenster öffnet leer.
+#[test]
+fn a_selected_edge_is_ignored() {
+    let mut s = quader();
+    let c = context();
+    for e in click_events(screen(&s, DVec3::new(30.0, 0.0, 40.0))) {
+        view_frame(&c, &mut s, e);
+    }
+    assert!(matches!(s.primary_pick(), Some(Pick::Edge(_))));
+    let mut rig = Rig::new(s);
+    assert_eq!(rig.f.placement_kind(), HolePlacementKind::FromSketch);
+    assert_eq!((rig.f.plane(), rig.f.point()), (None, None));
+    assert!(rig.f.sketch_points().is_empty());
+    // Der erste Klick auf eine Fläche bohrt dort „An Punkt“.
+    rig.click(DVec3::new(8.0, -5.0, 40.0));
+    assert_eq!(rig.f.placement_kind(), HolePlacementKind::AtPoint);
+    near(rig.origin(), DVec3::new(8.0, -5.0, 40.0));
 }
 
 #[test]
@@ -439,6 +459,14 @@ fn edges_become_references_with_the_present_distance() {
     rig.click(DVec3::new(30.0, 5.0, 40.0));
     assert!((d(&rig)[1] - 20.0).abs() < 0.01, "{:?}", rig.edges());
     near(rig.origin(), at);
+    // Je Bezug eine Maßlinie von der Bohrung zur Kante (A3).
+    let lines = rig.s.hole_pick.as_ref().unwrap().edge_lines.clone();
+    assert_eq!(lines.len(), 2);
+    for (l, d) in lines.iter().zip([25.0, 20.0]) {
+        near(l.from, at);
+        assert!((l.from.distance(l.to) - d).abs() < 0.01 && (l.distance - d).abs() < 0.01);
+    }
+    near(lines[0].to, DVec3::new(10.0, -30.0, 40.0));
     let second = rig.edges()[1].edge.clone();
     // Ein geänderter Abstand rückt die Bohrung; die nächste Kante misst von dort.
     assert!(rig.f.set_text(FieldKey::Abstand1, "15"));
@@ -789,7 +817,7 @@ fn a_deleted_sketch_point_is_named_and_can_be_removed() {
     let mut rig = Rig::with(s, f);
     rig.settle_preview();
     assert_eq!(rig.error(), None);
-    rig.f.take_click(&rig.s, PlaneClick::View(gone));
+    // Messung A2: Beim Bearbeiten zählt das Fenster nur noch den vorhandenen Punkt.
     assert_eq!(rig.f.sketch_points(), [(sk, ids[0])]);
     rig.f
         .set_placement(HolePlacement::FromSketch(vec![(sk, ids[1])]));
@@ -1229,7 +1257,8 @@ const POINT_B: DVec3 = DVec3::new(-10.0, 0.0, 40.0);
 fn a_sketch_point_without_a_face_switches_to_from_sketch() {
     let (s, sk, ids) = with_points();
     let mut rig = Rig::new(s);
-    assert_eq!(rig.f.placement_kind(), HolePlacementKind::AtPoint);
+    rig.f.set_placement_kind(HolePlacementKind::AtPoint);
+    rig.window();
     rig.click(POINT_A);
     assert_eq!(rig.f.placement_kind(), HolePlacementKind::FromSketch);
     assert_eq!(rig.f.sketch_points(), [(sk, ids[0])]);
@@ -1257,6 +1286,7 @@ fn remembered_points_do_not_block_the_switch() {
     let (other, po) = sketch(&mut s, xz, &[DVec2::new(3.0, 3.0)]);
     let mut rig = Rig::new(s);
     rig.f.toggle_sketch_point(&rig.s, other, po[0]).unwrap();
+    rig.f.set_placement_kind(HolePlacementKind::AtPoint);
     rig.window();
     let click = |sketch, point| PlaneClick::View(Pick::SketchPoint { sketch, point });
     // Kein Skizzenpunkt: Das erste Feature ist der Quader.

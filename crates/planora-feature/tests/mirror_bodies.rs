@@ -218,6 +218,7 @@ fn a_mirror_image_can_be_rounded_and_drilled() {
         extent: HoleExtent::Distance(3.0),
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     }));
     let h = d.add_feature("Bohrung 1", hole).unwrap();
     assert_eq!(d.feature(h).unwrap().status, FeatureStatus::Ok);

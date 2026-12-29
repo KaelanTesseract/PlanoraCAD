@@ -25,6 +25,21 @@ pub enum OffsetType {
     Automatic,
 }
 
+/// Der Versatztyp des letzten „Drücken/Ziehen“ (Messung B17: Fusion schlägt ihn wieder vor).
+#[derive(Clone, Debug, Default)]
+pub struct OffsetTypeMemory(std::sync::Arc<std::sync::Mutex<Option<OffsetType>>>);
+
+impl OffsetTypeMemory {
+    pub fn get(&self) -> OffsetType {
+        let kept = *self.0.lock().unwrap_or_else(|e| e.into_inner());
+        kept.unwrap_or(OffsetType::Automatic)
+    }
+
+    fn set(&self, t: OffsetType) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(t);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct OffsetFaceForm {
     faces: FaceList,
@@ -73,7 +88,7 @@ impl OffsetFaceForm {
     /// Fenster aus „Drücken/Ziehen“: mit „Versatztyp“, vorgegeben ist „Automatisch“.
     pub fn new_press_pull(state: &mut AppState) -> OffsetFaceForm {
         let mut f = OffsetFaceForm::new_create(state);
-        f.offset_type = Some(OffsetType::Automatic);
+        f.offset_type = Some(state.offset_type_memory.get());
         f.sync_source(state);
         f
     }
@@ -262,15 +277,13 @@ impl FaceWindow for OffsetFaceForm {
         profile_pick_ui::publish_filter(state, PickFilter::FACES);
         state.set_dialog_marks(self.faces.marks_beside_preview(state));
         let value = self.distance.read(&state.document.param_scope());
-        // Ein vorhandener Abstand misst ab der Skizze: Der Pfeil sitzt mit ihm auf der Fläche. Ein
-        // Radius hat keine Richtung, in die die Fläche wandert, also keinen Pfeil.
+        // Ein vorhandenes Maß misst ab der Skizze: Der Pfeil sitzt mit ihm auf der Fläche.
         let anchor = self.faces.anchor().and_then(|(at, n)| match &self.source {
             None => Some((at, n)),
-            Some(s) if s.key == FieldKey::Hoehe => {
-                let dir = if s.against { -n } else { n };
+            Some(s) => {
+                let dir = if s.against? { -n } else { n };
                 Some((at - dir * s.value, dir))
             }
-            Some(_) => None,
         });
         let spec = anchor.zip(value.ok());
         let spec = spec.map(|((origin, dir), (side1, _))| ExtrudeGripSpec {
@@ -282,6 +295,12 @@ impl FaceWindow for OffsetFaceForm {
             taper: 0.0,
         });
         state.extrude_grip = spec.map(|s| ExtrudeGrips::follow(state.extrude_grip, s));
+    }
+
+    fn done(&self, state: &AppState) {
+        if let Some(t) = self.offset_type {
+            state.offset_type_memory.set(t);
+        }
     }
 
     fn rows(

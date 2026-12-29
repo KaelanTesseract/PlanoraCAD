@@ -355,6 +355,24 @@ pub fn request_delete_bodies(state: &mut AppState, bodies: &[BodyRef]) {
     }
 }
 
+/// „Löschen“ für eine gemischte Auswahl aus Körpern und den Schritten `steps` (Ebenen, Achsen,
+/// Punkte, Skizzen …): alles zusammen, ein Rückgängig-Schritt. Wie in Fusion ohne Rückfrage
+/// (4832), solange nichts verschwindet, das nicht gewählt ist.
+pub fn request_delete_mixed(state: &mut AppState, steps: &[FeatureId], bodies: &[BodyRef]) {
+    let Ok(bodies) = leave_edit_to_delete(state, bodies) else {
+        return;
+    };
+    let parts = crate::body_delete::split(state, &bodies);
+    if !parts.remove.is_empty()
+        && let Some(why) = state.insert_lock()
+    {
+        state.message = Some(why);
+        return;
+    }
+    let ids: Vec<FeatureId> = steps.iter().chain(&parts.steps).copied().collect();
+    request_delete_with(state, &ids, &parts.remove);
+}
+
 /// Löschen beendet eine Bearbeitung wie jeder andere Befehl ([`AppState::leave_edit`]) und
 /// liefert `bodies` in ihrem Stand danach. Eine offene Skizze endet erst, wenn feststeht, ob sie
 /// mit gelöscht wird; ein Plug-in behält seine Bearbeitung.
@@ -837,6 +855,9 @@ enum Action {
     Calibrate(FeatureId),
     /// Strg-Klick auf eine Skizzenzeile: in die Mehrfachwahl oder heraus (Skizzen 11b).
     ToggleSketch(FeatureId),
+    /// Strg-Klick auf eine Konstruktionsebene, -achse oder einen -punkt: in die Auswahl oder
+    /// heraus, neben Körpern und Skizzen (4832).
+    ToggleStep(FeatureId),
     /// Klick auf eine Gruppenzeile.
     SelectGroup(SketchGroupId),
     /// Pfeil einer Gruppenzeile: auf- oder zuklappen (nur die Ansicht).
@@ -3548,7 +3569,12 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
         if resp.double_clicked() {
             *action = Some(Action::Edit(id.owner()));
         } else if resp.clicked() {
-            *action = Some(Action::Select(id));
+            let ctrl = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
+            *action = Some(if ctrl {
+                Action::ToggleStep(id)
+            } else {
+                Action::Select(id)
+            });
         }
         if ucs && fold_caret(ui, &resp, EYE_W, ("ucs-caret", id), &name, open) {
             *action = Some(Action::FoldUcs(id));
@@ -4308,6 +4334,7 @@ fn run(state: &mut AppState, action: Action) {
             | Action::SelectBody(..)
             | Action::ToggleBody(_)
             | Action::ToggleSketch(_)
+            | Action::ToggleStep(_)
             | Action::SelectUcsPart(..)
     ) {
         state.timeline_selection.clear();
@@ -4503,7 +4530,12 @@ fn run(state: &mut AppState, action: Action) {
         }
         Action::ToggleBody(j) => {
             state.browser_group = None;
-            state.toggle_body_selected(j, None);
+            let row = state.selected_feature.and_then(|f| state.construct_pick(f));
+            if state.selected_steps().is_empty() && row.is_none() {
+                state.toggle_body_selected(j, None);
+            } else {
+                state.toggle_browser_mixed(Some(Pick::Body(j)), None);
+            }
         }
         Action::OpenProperties(tip, index) => {
             // Wie „Physisches Material …“: Gehört der Körper zur Auswahl, gilt das Fenster ihr.
@@ -4711,7 +4743,29 @@ fn run(state: &mut AppState, action: Action) {
             state.set_body_selection(bodies);
             state.scale_request = true;
         }
-        Action::ToggleSketch(id) => state.toggle_browser_sketch(id),
+        Action::ToggleSketch(id) => {
+            let steps = state.selected_steps();
+            let others = steps.len() > state.browser_sketch_selection().len();
+            let row = state.selected_feature.and_then(|f| state.construct_pick(f));
+            if others || row.is_some() || !state.body_selection().is_empty() {
+                state.browser_group = None;
+                state.toggle_browser_mixed(None, Some(id));
+            } else {
+                state.toggle_browser_sketch(id);
+            }
+        }
+        // Solange ein Fenster wählt, zählt die Zeile wie ohne Strg.
+        Action::ToggleStep(id)
+            if state.plane_pick.is_some()
+                || state.pending_pick.is_some()
+                || crate::pull_pick::picking_direction(state) =>
+        {
+            run(state, Action::Select(id));
+        }
+        Action::ToggleStep(id) => {
+            state.browser_group = None;
+            state.toggle_browser_mixed(state.construct_pick(id), None);
+        }
         Action::SelectGroup(g) => {
             state.selected_feature = None;
             state.browser_sketches.clear();

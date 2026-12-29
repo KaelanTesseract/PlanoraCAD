@@ -413,6 +413,7 @@ fn direct_inserts_land_at_the_end() {
                 extent: HoleExtent::Distance(3.0),
                 flip: false,
                 participants: Participants::Auto,
+                kept: Vec::new(),
             };
             let formulas = Formulas::new();
             let spec = HoleSpec { feature, formulas };

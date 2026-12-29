@@ -5814,6 +5814,10 @@ command-box-search = Search
 command-box-pin = Pin to Shortcuts
 command-box-unpin = Unpin from Shortcuts
 command-box-no-hits = No matches
+list-edit-profile-sketch = Edit Profile Sketch
+list-edit-plane = Edit Construction Plane
+list-edit-axis = Edit Construction Axis
+list-edit-point = Edit Construction Point
 list-need-selection = Select curves or points first
 list-clip-empty = The clipboard is empty
 # TP 8 E3: Marking menu in the view
@@ -6051,6 +6055,10 @@ thread-error-modeled-protrusion = The thread cannot be modeled. { $cause }
 thread-error-modeled-smooth = The thread cannot be modeled. { $cause } Turn off “Modeled”.
 thread-error-modeled-hole-length = A modeled thread must not extend beyond the wall of the hole. Reduce the thread length or thread offset, or use the full length.
 hole-error-not-cut = The hole cannot be cut into any body. { $cause }
+hole-warning-kept = { $n ->
+    [one] One selected sketch point is missing. Its hole stays where it was last; editing the step drops it.
+   *[other] { $n } selected sketch points are missing. Their holes stay where they were last; editing the step drops them.
+}
 hole-warning-missing = { $n ->
     [one] 1 hole is missing: its sketch point was deleted, or the body cannot be cut there, for example because the hole wall only touches a face tangentially.
    *[other] { $n } holes are missing: their sketch points were deleted, or the body cannot be cut there, for example because the hole wall only touches a face tangentially.
@@ -6082,16 +6090,12 @@ hole-face = Face
 hole-point = Point
 hole-point-free = Point on the face
 hole-sketch-points = Sketch Points
-hole-points-picked = { $n ->
-    [one] 1 point selected
-   *[other] { $n } points selected
-}
+hole-faces-or-points = Faces/sketch points
 hole-edges = Reference Edges
-hole-edges-picked = { $n ->
-    [one] 1 edge selected
-   *[other] { $n } edges selected
-}
-hole-edge-remove = Remove
+hole-edge = Reference edge { $n }
+hole-edge-clear = Remove: { $edge }
+slot-picked = { $n } selected
+slot-clear = Clear selection
 hole-extents = Extents
 hole-extent-to = To
 hole-flip = Flip Direction
@@ -6420,3 +6424,12 @@ sheet-move-chosen = { $n ->
 }
 sheet-move-transform = Transform
 sheet-move-point-to-point = Point to point
+
+# Fenster nach Klicken und Halten in der Ansicht (4831)
+hold-tab-depth = Depth
+hold-tab-parents = Parents
+hold-face = Face
+hold-empty = Nothing to select here.
+
+# Beim Ziehen eines Pfeils auf der Höhe eines Körpers (E2-043)
+grip-object-snap = Object snap: { $value }

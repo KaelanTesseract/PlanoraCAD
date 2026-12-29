@@ -48,6 +48,10 @@ fn fehlen(n: usize) -> Option<String> {
     Some(tr!("hole-warning-missing", n = n))
 }
 
+fn bleiben(n: usize) -> Option<String> {
+    Some(tr!("hole-warning-kept", n = n))
+}
+
 fn quader(d: &mut Document, z: f64, height: f64) -> FeatureId {
     d.add_feature(
         "Quader",
@@ -109,6 +113,7 @@ fn bohrung(s: FeatureId, ids: &[PointId]) -> HoleFeature {
         extent: HoleExtent::Distance(25.0),
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     }
 }
 
@@ -362,7 +367,7 @@ fn two_overlapping_visible_bodies_are_both_cut() {
 }
 
 #[test]
-fn a_deleted_point_drops_only_its_hole() {
+fn a_deleted_point_keeps_its_hole() {
     let mut d = Document::new();
     let q = quader(&mut d, 0.0, 40.0);
     let (s, ids) = skizze(&mut d, q, 40.0, &[(15.0, 15.0), (45.0, 15.0), (30.0, 45.0)]);
@@ -394,20 +399,47 @@ fn a_deleted_point_drops_only_its_hole() {
 
     loesche_punkt(&mut d, s, ids[0]);
     assert_ok(&d, id);
-    assert_eq!(warnung(&d, id), fehlen(1));
-    assert_volumen(&d, erster(id), 144_000.0 - 2.0 * PI * 25.0 * 25.0);
+    assert_eq!(warnung(&d, id), bleiben(1));
+    assert_volumen(&d, erster(id), 144_000.0 - 3.0 * PI * 25.0 * 25.0);
     assert_ok(&d, fillet);
-    assert_volumen(&d, erster(fillet), before + PI * 25.0 * 25.0);
+    assert_volumen(&d, erster(fillet), before);
 
+    // Sie bleibt auch, wenn die Skizze sich danach weiter ändert, und wenn kein Punkt übrig ist.
     loesche_punkt(&mut d, s, ids[1]);
-    assert_eq!(warnung(&d, id), fehlen(2));
+    assert_eq!(warnung(&d, id), bleiben(2));
     loesche_punkt(&mut d, s, ids[2]);
+    assert_eq!(warnung(&d, id), bleiben(3));
+    assert_volumen(&d, erster(fillet), before);
+    d.check_invariants().unwrap();
+}
+
+/// Ohne gemerkte Lage (Dateien von früher) fehlt die Bohrung wie bisher.
+#[test]
+fn a_deleted_point_without_a_kept_place_drops_only_its_hole() {
+    let mut d = Document::new();
+    let q = quader(&mut d, 0.0, 40.0);
+    let (s, ids) = skizze(&mut d, q, 40.0, &[(15.0, 15.0), (45.0, 15.0)]);
+    let id = bohre(&mut d, bohrung(s, &ids));
+    let vergiss = |d: &mut Document| {
+        d.update(id, |k| {
+            if let FeatureKind::Hole(h) = k {
+                h.kept.clear();
+            }
+        })
+        .unwrap();
+    };
+    loesche_punkt(&mut d, s, ids[0]);
+    vergiss(&mut d);
+    assert_eq!(warnung(&d, id), fehlen(1));
+    assert_volumen(&d, erster(id), 144_000.0 - PI * 25.0 * 25.0);
+    loesche_punkt(&mut d, s, ids[1]);
+    vergiss(&mut d);
     assert!(fehler(&d, id).contains(&tr!("feature-plane-point-missing")));
 }
 
 #[test]
 fn deleted_and_tangential_points_are_summed() {
-    // Die eine lässt sich nicht schneiden, die andere hat keinen Punkt mehr.
+    // Die eine lässt sich nicht schneiden, der anderen fehlt der Punkt: Sie bleibt stehen.
     let mut d = Document::new();
     let q = quader(&mut d, 0.0, 40.0);
     let kind = FeatureKind::Cylinder {
@@ -424,7 +456,10 @@ fn deleted_and_tangential_points_are_summed() {
     let id = bohre(&mut d, h);
     loesche_punkt(&mut d, s, ids[1]);
     assert_ok(&d, id);
-    assert_eq!(warnung(&d, id), fehlen(2));
+    assert_eq!(
+        warnung(&d, id),
+        Some([fehlen(1), bleiben(1)].map(Option::unwrap).join("; "))
+    );
 }
 
 // --- Gewindelänge ---------------------------------------------------------------------------

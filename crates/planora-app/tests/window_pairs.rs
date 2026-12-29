@@ -332,6 +332,7 @@ fn setup() -> (Rig, Parts) {
         extent: HoleExtent::Distance(4.0),
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     }));
     let hole = s.document.add_feature("Bohrung 1", hole).unwrap();
     let b = BodyRef {

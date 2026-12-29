@@ -85,6 +85,7 @@ fn bohrung(d: &Document, q: FeatureId) -> HoleFeature {
         extent: HoleExtent::Distance(25.0),
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     }
 }
 

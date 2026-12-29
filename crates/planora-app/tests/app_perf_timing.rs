@@ -359,6 +359,7 @@ fn hundred_threaded_holes_timing() {
             extent: HoleExtent::All,
             flip: false,
             participants: Participants::Auto,
+            kept: Vec::new(),
         }));
         let start = Instant::now();
         let id = s.add_feature(Some("Bohrung"), hole).unwrap();

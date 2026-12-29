@@ -962,6 +962,7 @@ mod tests {
             extent: planora_feature::HoleExtent::All,
             flip: false,
             participants: Participants::Auto,
+            kept: Vec::new(),
         };
         let spec = PreviewSpec::Hole {
             spec: HoleSpec {

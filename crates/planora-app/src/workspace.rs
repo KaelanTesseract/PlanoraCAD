@@ -1515,11 +1515,13 @@ impl DocTab {
         let memory = self.state.text_memory_share().clone();
         let holes = self.state.hole_last.clone();
         let threads = self.state.thread_memory.clone();
+        let offset_type = self.state.offset_type_memory.clone();
         let before = self.state.document.plugin_sections().clone();
         self.state = state;
         self.state.share_text_memory(&memory);
         self.state.share_hole_memory(&holes);
         self.state.share_thread_memory(&threads);
+        self.state.offset_type_memory = offset_type;
         (self.history, self.tracker) = fresh_history(&self.state);
         self.count_change(&before);
         self.reshape_due = true;
@@ -1746,6 +1748,8 @@ pub struct Workspace {
     hole_memory: crate::hole_dialog::HoleMemory,
     /// Gemerkte Gewindegröße und Ort von threads.json, ebenso für alle Tabs.
     pub(crate) thread_memory: crate::thread_choice::ThreadMemory,
+    /// Zuletzt benutzter Versatztyp von „Drücken/Ziehen“, bis zum Programmende.
+    offset_type_memory: crate::offset_face_dialog::OffsetTypeMemory,
     /// Die Grafikkarte rechnet die Normalen der Analyse (Zebra) genau aus der Fläche
     /// ([`planora_render::gpu::GpuScene::install`]); sonst nimmt sie die Netznormale.
     pub analysis_exact: bool,
@@ -1822,6 +1826,7 @@ impl Workspace {
             text_memory: Default::default(),
             hole_memory: Default::default(),
             thread_memory: Default::default(),
+            offset_type_memory: Default::default(),
             analysis_exact: true,
             analysis_limits: Default::default(),
         };
@@ -1860,6 +1865,7 @@ impl Workspace {
         state.share_text_memory(&self.text_memory);
         state.share_hole_memory(&self.hole_memory);
         state.share_thread_memory(&self.thread_memory);
+        state.offset_type_memory = self.offset_type_memory.clone();
         state.dark = dark;
         state.rebuild_scene();
         state.frame_all();
@@ -2201,6 +2207,7 @@ impl Workspace {
         tab.state.share_text_memory(&self.text_memory);
         tab.state.share_hole_memory(&self.hole_memory);
         tab.state.share_thread_memory(&self.thread_memory);
+        tab.state.offset_type_memory = self.offset_type_memory.clone();
         if self.replace_empty_start_tab() {
             self.tabs[0] = tab;
             self.active = 0;
@@ -2440,6 +2447,7 @@ impl Workspace {
         tab.state.share_text_memory(&self.text_memory);
         tab.state.share_hole_memory(&self.hole_memory);
         tab.state.share_thread_memory(&self.thread_memory);
+        tab.state.offset_type_memory = self.offset_type_memory.clone();
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
         self.plugins.document.queue(DocumentEvent::Opened);

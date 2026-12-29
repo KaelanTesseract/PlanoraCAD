@@ -123,6 +123,7 @@ fn einfach(s: FeatureId, ids: &[PointId]) -> HoleFeature {
         extent: HoleExtent::Distance(25.0),
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     }
 }
 

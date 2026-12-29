@@ -64,6 +64,7 @@ fn bohrung(s: &AppState, q: FeatureId) -> HoleSpec {
             extent: HoleExtent::Distance(20.0),
             flip: false,
             participants: Participants::Auto,
+            kept: Vec::new(),
         },
         formulas: Formulas::new(),
     }

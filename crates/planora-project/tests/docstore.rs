@@ -70,6 +70,7 @@ fn a_document_with_a_hole_is_saved_and_loads_back() {
             extent: HoleExtent::Distance(20.0),
             flip: false,
             participants: Participants::Auto,
+            kept: Vec::new(),
         })),
     )
     .unwrap();

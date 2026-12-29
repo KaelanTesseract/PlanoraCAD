@@ -148,6 +148,7 @@ fn spec(d: &Document, r: BodyRef, point: HolePoint, extent: HoleExtent) -> HoleF
         extent,
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     }
 }
 

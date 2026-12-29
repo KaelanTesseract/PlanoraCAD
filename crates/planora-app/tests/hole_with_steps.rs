@@ -64,6 +64,7 @@ fn hole(s: &AppState, r: BodyRef, at: f64) -> HoleSpec {
             extent: HoleExtent::Distance(20.0),
             flip: false,
             participants: Participants::Auto,
+            kept: Vec::new(),
         },
         formulas: Formulas::new(),
     }

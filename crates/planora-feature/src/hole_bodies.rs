@@ -136,10 +136,11 @@ pub(crate) fn compute(
         .enumerate()
         .filter(|(i, _)| combined.tangent_tools.iter().any(|u| u.tool == *i));
     let (partial, whole): (Vec<_>, Vec<_>) = failed.partition(|(_, d)| cuts(d.key));
-    let (partial, missing) = (partial.len(), drills.missing + whole.len());
+    let (partial, missing) = (partial.len(), drills.lost.missing + whole.len());
     let unthreaded = thread_holes(doc, id, h, &drills, &mut combined.bodies, cancel)?;
     let warnings: Vec<String> = [
         (missing > 0).then(|| tr!("hole-warning-missing", n = missing)),
+        (drills.lost.kept > 0).then(|| tr!("hole-warning-kept", n = drills.lost.kept)),
         (partial > 0).then(|| tr!("hole-warning-partial", n = partial)),
         combined.warning,
     ]

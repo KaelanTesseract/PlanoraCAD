@@ -125,6 +125,7 @@ fn an_punkt(plane: PlaneBase, point: HolePoint, edges: Vec<HoleEdge>) -> HoleFea
         extent: HoleExtent::Distance(25.0),
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     }
 }
 

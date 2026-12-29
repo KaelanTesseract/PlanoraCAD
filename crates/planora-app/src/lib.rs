@@ -75,6 +75,7 @@ pub mod grip_set;
 pub mod hard_crash;
 pub mod history;
 pub mod history_bar;
+pub mod hold_menu;
 mod hole_choice;
 pub mod hole_dialog;
 pub mod hole_grip;

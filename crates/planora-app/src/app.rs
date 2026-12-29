@@ -4497,6 +4497,8 @@ impl eframe::App for PlanoraApp {
             crate::marking_menu::view::close_on_change(&mut self.ws, windows);
         }
         crate::marking_menu::view::take_escape(&ctx, &mut self.ws.active_tab_mut().state);
+        // Esc schließt das Fenster nach „Klicken und Halten“ und sonst nichts (4831).
+        crate::hold_menu::take_escape(&ctx, &mut self.ws.active_tab_mut().state);
         // Esc einer laufenden Ziehauswahl bricht nur sie ab, vor Tasten und Dialogen (TP 8).
         crate::select_drag::take_escape(&ctx, &mut self.ws.active_tab_mut().state);
         // Esc beendet ein Navigationswerkzeug und lässt einen offenen Befehl stehen (TP 8 E2).

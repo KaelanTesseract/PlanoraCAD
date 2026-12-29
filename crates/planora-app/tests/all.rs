@@ -258,6 +258,8 @@ mod history_bar_actions;
 mod history_bar_ui;
 #[path = "history_perf.rs"]
 mod history_perf;
+#[path = "hold_menu.rs"]
+mod hold_menu;
 #[path = "hole_and_moves.rs"]
 mod hole_and_moves;
 #[path = "hole_command.rs"]

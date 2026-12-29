@@ -1099,6 +1099,18 @@ fn delete_selection(state: &mut AppState) {
         .filter_map(|j| state.bodies.get(j))
         .map(|b| b.source)
         .collect();
+    // 4832: Körper, Skizzen und Konstruktionsobjekte zusammen gehen auf einmal.
+    let steps = state.selected_steps();
+    if !steps.is_empty() && steps.len() + bodies.len() > 1 {
+        if let Some(text) = steps.iter().find_map(|id| state.copy_delete_hint(*id)) {
+            hint(state, &text);
+            return;
+        }
+        crate::background::run(state, move |state| {
+            crate::browser::request_delete_mixed(state, &steps, &bodies);
+        });
+        return;
+    }
     if bodies.len() > 1 {
         crate::browser::request_delete_bodies(state, &bodies);
         return;

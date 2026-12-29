@@ -165,6 +165,7 @@ fn bohrung(
         extent: HoleExtent::Distance(1.0),
         flip: false,
         participants: Participants::Fixed(vec![erster(q)]),
+        kept: Vec::new(),
     };
     // Lage des freien Punkts aus zwei Proben: Ursprung und Achsen der Ebene.
     let mut probe = |x: f64, y: f64| {

@@ -93,6 +93,9 @@ struct Editing {
 pub struct HoleForm {
     editing: Option<Editing>,
     pub(crate) placement: HolePlacementKind,
+    /// Noch nichts gewählt und nichts von Hand umgestellt: Das Fenster steht wie in Fusion auf
+    /// „Aus Skizze“, nimmt aber auch Flächen, Ebenen und Körperpunkte; sie stellen auf „An Punkt“.
+    pub(crate) fresh: bool,
     /// Platzierung „An Punkt“.
     pub(crate) plane: Option<PlaneBase>,
     pub(crate) point: Option<HolePoint>,
@@ -110,6 +113,8 @@ pub struct HoleForm {
     touched: Vec<BodyRef>,
     /// Die Bohrachsen zur gewählten Lage ([`crate::hole_pick`]).
     pub(crate) axes: Option<AxesFor>,
+    /// Fußpunkte der ersten Bohrung auf den Bezugskanten, zu `axes`.
+    pub(crate) edge_feet: Vec<Option<planora_math::DVec3>>,
     /// Das Feld, wie es vor dem laufenden Zug am Griff war.
     pub(crate) grip_backup: Option<Num>,
     /// Die Meldung des letzten Anlegens, Übernehmens oder Klicks; sie gilt für `inputs`.
@@ -125,7 +130,8 @@ impl HoleForm {
         let size = start_size(f64::from(state.camera().visible_extent()));
         HoleForm {
             editing: None,
-            placement: HolePlacementKind::AtPoint,
+            placement: HolePlacementKind::FromSketch,
+            fresh: true,
             plane: None,
             point: None,
             edges: Vec::new(),
@@ -137,6 +143,7 @@ impl HoleForm {
             active: HoleField::Points,
             touched: Vec::new(),
             axes: None,
+            edge_feet: Vec::new(),
             grip_backup: None,
             error: None,
             inputs: None,
@@ -167,6 +174,12 @@ impl HoleForm {
         let num = |key: FieldKey, v: f64| Num::new(key, v, formulas.get(&key).cloned(), &scope);
         let mut f = HoleForm::blank(state);
         f.set_placement_with(h.placement.clone(), &num);
+        // Ein gelöschter Skizzenpunkt fällt beim Bearbeiten weg (Fusion-Messung A2).
+        let there = |(s, p): &(FeatureId, PointId)| {
+            let sketch = state.document.sketch_of(*s);
+            sketch.is_some_and(|s| s.point_xyz(*p).is_ok())
+        };
+        f.points.retain(there);
         let v = &mut f.values;
         v.diameter = num(FieldKey::Durchmesser, h.diameter);
         v.clear_diameter = v.diameter.clone();
@@ -296,6 +309,7 @@ impl HoleForm {
     /// Wechselt die Platzierung; die Auswahl der anderen Art bleibt gemerkt.
     pub fn set_placement_kind(&mut self, k: HolePlacementKind) {
         self.placement = k;
+        self.fresh = false;
         self.active = HoleField::Points;
     }
 
@@ -306,6 +320,7 @@ impl HoleForm {
     }
 
     fn set_placement_with(&mut self, p: HolePlacement, num: &dyn Fn(FieldKey, f64) -> Num) {
+        self.fresh = false;
         match p {
             HolePlacement::AtPoint {
                 plane,
@@ -682,6 +697,7 @@ impl HoleForm {
                 extent,
                 flip: self.flip,
                 participants: Participants::Auto,
+                kept: Vec::new(),
             },
             formulas,
         };
@@ -978,13 +994,34 @@ impl HoleForm {
 
     /// Auswahlfeld: ein Klick darauf macht es zum Feld, das Klicks bekommt.
     fn slot_row(&mut self, ui: &mut egui::Ui, label: String, text: Option<String>, f: HoleField) {
+        self.slot_row_with(ui, label, text, f, None);
+    }
+
+    /// Wie [`HoleForm::slot_row`]; mit `clear` steht neben der Wahl ein Löschkreuz mit diesem Namen.
+    /// `true`: Es wurde angeklickt.
+    fn slot_row_with(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: String,
+        text: Option<String>,
+        f: HoleField,
+        clear: Option<String>,
+    ) -> bool {
         ui.label(label);
+        let clear = clear.filter(|_| text.is_some());
         let text = text.unwrap_or_else(|| tr!("extrude-slot-empty"));
-        let slot = ui.selectable_label(self.active == f, text);
-        if slot.on_hover_text(tr!("extrude-slot-hint")).clicked() {
-            self.active = f;
-        }
+        let mut cleared = false;
+        ui.horizontal(|ui| {
+            let slot = ui.selectable_label(self.active == f, text);
+            if slot.on_hover_text(tr!("extrude-slot-hint")).clicked() {
+                self.active = f;
+            }
+            if let Some(name) = clear {
+                cleared = crate::profile_pick_ui::clear_cross(ui, name);
+            }
+        });
         ui.end_row();
+        cleared
     }
 
     fn placement_rows(
@@ -1019,8 +1056,19 @@ impl HoleForm {
         ui.end_row();
         if self.placement == HolePlacementKind::FromSketch {
             let n = self.points.len();
-            let text = (n > 0).then(|| tr!("hole-points-picked", n = n));
-            self.slot_row(ui, tr!("hole-sketch-points"), text, HoleField::Points);
+            let text = (n > 0).then(|| tr!("slot-picked", n = n));
+            // Solange nichts gewählt ist, nimmt das Feld auch eine Fläche.
+            let label = if n > 0 {
+                tr!("hole-sketch-points")
+            } else {
+                tr!("hole-faces-or-points")
+            };
+            let clear = Some(tr!("slot-clear"));
+            if self.slot_row_with(ui, label, text, HoleField::Points, clear) {
+                self.points.clear();
+                self.active = HoleField::Points;
+                self.error = None;
+            }
             return;
         }
         let plane = self.plane.clone().map(SlotValue::Base);
@@ -1028,31 +1076,32 @@ impl HoleForm {
         self.slot_row(ui, tr!("hole-face"), text, HoleField::Points);
         let text = self.point.as_ref().map(|p| point_text(state, p));
         self.slot_row(ui, tr!("hole-point"), text, HoleField::Points);
-        let text = (!self.edges.is_empty()).then(|| tr!("hole-edges-picked", n = self.edges.len()));
-        self.slot_row(ui, tr!("hole-edges"), text, HoleField::Edges);
         let mut removed = None;
-        for (i, e) in self.edges.iter_mut().enumerate() {
+        for i in 0..self.edges.len() {
+            let edge = SlotValue::Edge(AxisEdgeRef::Body(self.edges[i].edge.clone()));
+            let label = tr!("hole-edge", n = i + 1);
+            let text = Some(tr!("slot-picked", n = 1));
+            let clear = Some(tr!("hole-edge-clear", edge = describe(state, &edge)));
+            if self.slot_row_with(ui, label, text, HoleField::Edges, clear) {
+                removed = Some(i);
+            }
+            let e = &mut self.edges[i];
             let key = e.distance.key;
             let label = field_text(key);
             ui.label(&label);
-            ui.horizontal(|ui| {
-                let out =
-                    FormulaField::new(("hole-field", key), &mut e.distance.text, unit_of(key))
-                        .error_below(false)
-                        .label(&label)
-                        .show(ui, scope);
-                rows.enter |= crate::dialog::left_with_enter(ui, &out.response);
-                if let Some(error) = out.error {
-                    rows.errors
-                        .push(tr!("field-error", label = &label, error = error));
-                }
-                let edge = SlotValue::Edge(AxisEdgeRef::Body(e.edge.clone()));
-                let remove = ui.button(tr!("hole-edge-remove"));
-                if remove.on_hover_text(describe(state, &edge)).clicked() {
-                    removed = Some(i);
-                }
-            });
+            let out = FormulaField::new(("hole-field", key), &mut e.distance.text, unit_of(key))
+                .error_below(false)
+                .label(&label)
+                .show(ui, scope);
+            rows.enter |= crate::dialog::left_with_enter(ui, &out.response);
+            if let Some(error) = out.error {
+                rows.errors
+                    .push(tr!("field-error", label = &label, error = error));
+            }
             ui.end_row();
+        }
+        if self.edges.len() < EDGE_KEYS.len() {
+            self.slot_row(ui, tr!("hole-edges"), None, HoleField::Edges);
         }
         if let Some(i) = removed {
             self.remove_edge(i);
@@ -1261,11 +1310,13 @@ impl HoleForm {
         }
         ui.end_row();
         ui.label(tr!("hole-fit"));
-        let fits = [
+        let mut fits = vec![
             (Fit::Close, tr!("hole-fit-close")),
             (Fit::Normal, tr!("hole-fit-normal")),
             (Fit::Loose, tr!("hole-fit-loose")),
         ];
+        let known = crate::hole_choice::fits(&c);
+        fits.retain(|(f, _)| known.contains(f));
         combo(ui, ("hole-fit", id), &mut c.fit, &fits);
         ui.end_row();
         if c != self.values.clearance {

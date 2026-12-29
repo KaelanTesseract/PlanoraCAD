@@ -12,11 +12,12 @@ use planora_app::commands::{self, Origin};
 use planora_app::find_in::{FindIn, FindRow, row_entries, run_row};
 use planora_app::keymap::{Action, Area, Binding, KeyChord, Keymap, SetResult, dispatch};
 use planora_app::select_tools::NameDialog;
+use planora_app::selection::SelectMode;
 use planora_app::state::*;
 use planora_app::workspace::Workspace;
 use planora_app::{app, history_bar, icons, undo_labels};
 use planora_exchange::ExchangeMesh;
-use planora_feature::planes::{PlaneBase, PointRef};
+use planora_feature::planes::{PlaneBase, PlaneDef, PointRef};
 use planora_feature::{
     BlendArt, BodyMove, BodyOp, BodyRef, ExtrudeOptions, FaceRef, FeatureId, FeatureKind,
     FeatureStatus, Formulas, HoleExtent, HoleFeature, HolePlacement, HolePoint, HoleShape, HoleTap,
@@ -1153,6 +1154,7 @@ fn drill(s: &mut AppState, r: BodyRef, at: f64, participants: Participants) -> F
         extent: HoleExtent::Distance(5.0),
         flip: false,
         participants,
+        kept: Vec::new(),
     }));
     let id = s.document.add_feature("Bohrung", kind).unwrap();
     s.refresh();
@@ -1307,6 +1309,98 @@ fn copy_and_paste_from_the_edit_menu() {
         seen.contains(&tr!("shell-old-version-readonly")),
         "{seen:?}"
     );
+}
+
+/// 4832, in Fusion gemessen: Körper, Skizze und Ebene zusammen gewählt gehen mit Entf ohne
+/// Rückfrage alle weg, ein Strg+Z holt alles zurück.
+#[test]
+fn a_mixed_selection_goes_in_one_step() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let plane = SketchPlane::Standard(StandardPlane::XY);
+    let sketch = s.add_sketch(plane).unwrap();
+    let level = PlaneDef::Offset {
+        base: PlaneBase::Standard(StandardPlane::XY),
+        distance: 30.0,
+        to: None,
+    };
+    let level = s.add_plane(level).unwrap();
+    let all = step_names(s);
+    let before = undo_len(&mut w);
+    // Körper und Ebene in der Ansicht mit Strg, die Skizze im Baum mit Strg; in jeder Folge.
+    let view = |s: &mut AppState, p| s.apply_selection(&[p], SelectMode::Toggle);
+    for sketch_first in [false, true] {
+        let s = st(&mut w);
+        s.selected_feature = None;
+        s.select_single_body(None);
+        s.set_selection(None);
+        if sketch_first {
+            s.toggle_browser_mixed(None, Some(sketch));
+        }
+        view(s, Pick::Body(0));
+        view(s, Pick::Plane(level));
+        if !sketch_first {
+            s.toggle_browser_mixed(None, Some(sketch));
+        }
+        assert_eq!(s.selected_steps().len(), 2, "{sketch_first}");
+        commands::run_action(&mut w, Action::DeleteSelection);
+        let s = st(&mut w);
+        assert_eq!(s.pending_delete, None, "keine Rückfrage");
+        assert_eq!(step_names(s), ["KoerperB"], "{sketch_first}");
+        assert_eq!(undo_len(&mut w), before + 1);
+        commands::run_action(&mut w, Action::Undo);
+        assert_eq!(step_names(st(&mut w)), all);
+        assert_eq!(undo_len(&mut w), before);
+    }
+}
+
+/// Strg-Klicks im Baum sammeln Körper, Skizzen und Ebenen und nehmen sie wieder heraus.
+#[test]
+fn ctrl_clicks_in_the_tree_mix_kinds() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let plane = SketchPlane::Standard(StandardPlane::XY);
+    let sketch = s.add_sketch(plane).unwrap();
+    let level = PlaneDef::Offset {
+        base: PlaneBase::Standard(StandardPlane::XY),
+        distance: 30.0,
+        to: None,
+    };
+    let level = s.add_plane(level).unwrap();
+    // Die Ebene ist nur als Zeile gewählt.
+    s.set_selection(None);
+    s.select_single_body(None);
+    s.selected_feature = Some(level);
+    s.toggle_browser_mixed(Some(Pick::Body(1)), None);
+    s.toggle_browser_mixed(Some(Pick::Body(0)), None);
+    s.toggle_browser_mixed(None, Some(sketch));
+    assert_eq!(s.body_selection(), [1, 0]);
+    assert_eq!(s.selected_steps(), [level, sketch]);
+    s.toggle_browser_mixed(Some(Pick::Body(1)), None);
+    s.toggle_browser_mixed(Some(Pick::Plane(level)), None);
+    assert_eq!(s.body_selection(), [0]);
+    assert_eq!(s.selected_steps(), [sketch]);
+}
+
+/// Hängt ein nicht gewählter Schritt an der Auswahl, fragt „Löschen“ weiter nach.
+#[test]
+fn a_mixed_selection_asks_before_it_takes_others_along() {
+    let mut w = two_boxes();
+    let s = st(&mut w);
+    let level = PlaneDef::Offset {
+        base: PlaneBase::Standard(StandardPlane::XY),
+        distance: 30.0,
+        to: None,
+    };
+    let level = s.add_plane(level).unwrap();
+    s.new_sketch_on_plane(level).unwrap();
+    let n = s.document.features().len();
+    s.set_selection(None);
+    s.apply_selection(&[Pick::Body(0), Pick::Plane(level)], SelectMode::Toggle);
+    commands::run_action(&mut w, Action::DeleteSelection);
+    let s = st(&mut w);
+    assert!(s.pending_delete.is_some());
+    assert_eq!(s.document.features().len(), n);
 }
 
 /// H5: Einträge, die ein Fenster öffnen, enden mit „…“, im Menü und im Rechtsklickmenü.

@@ -5,6 +5,7 @@
 //! Die Fenster behalten ihre Eingaben; hier stehen nur die Schritte, die bei beiden gleich sind.
 
 use crate::extrude_dialog::{ProfileInput, sketch_choice};
+use crate::icons::{Icon, IconSource};
 use crate::msg::Msg;
 use crate::plane_dialog::{PlaneClick, PlanePick};
 use crate::profile_pick;
@@ -30,6 +31,14 @@ pub struct RowsOut {
     pub sketch_changed: bool,
     /// Die Liste hat die Wahl geändert.
     pub list_changed: bool,
+}
+
+/// Das Löschkreuz neben einer Wahl; `name` steht im Hinweis und für Bildschirmleser.
+pub(crate) fn clear_cross(ui: &mut egui::Ui, name: String) -> bool {
+    let icon = IconSource::Font(Icon::Close);
+    let dark = ui.visuals().dark_mode;
+    let button = crate::icons::source_icon_button(ui, icon, &name, dark);
+    button.on_hover_text(name).clicked()
 }
 
 /// Zeile „Profil“ mit Zusammenfassung; bei Skizzenprofilen dazu Skizzenwahl und Liste.
@@ -59,6 +68,21 @@ pub fn profile_rows(
         ui.label(label);
         if ui.selectable_label(active, summary).clicked() {
             out.activated = true;
+        }
+        // Wie in Fusion leert ein Kreuz das ganze Feld (E2-005).
+        let filled = match &*profiles {
+            ProfileInput::Sketch(sel) => !sel.is_empty(),
+            ProfileInput::Faces(v) => !v.is_empty(),
+            ProfileInput::Curves(v) => !v.is_empty(),
+        };
+        if filled && clear_cross(ui, tr!("slot-clear")) {
+            match profiles {
+                ProfileInput::Sketch(sel) => sel.clear(),
+                ProfileInput::Faces(v) => v.clear(),
+                ProfileInput::Curves(v) => v.clear(),
+            }
+            out.activated = true;
+            out.list_changed = true;
         }
     });
     if let ProfileInput::Sketch(sel) = profiles {

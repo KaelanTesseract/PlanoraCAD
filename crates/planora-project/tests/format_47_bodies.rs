@@ -753,6 +753,7 @@ fn a_hole_alone_stays_at_46_and_both_need_47() {
         extent: HoleExtent::Distance(4.0),
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     };
     let kind = FeatureKind::Hole(Box::new(hole));
     let hole = body(d.add_feature("Bohrung 1", kind).unwrap());

@@ -146,6 +146,8 @@ mod format_52_pattern;
 mod format_53_modeled;
 #[path = "format_54_drawing_tools.rs"]
 mod format_54_drawing_tools;
+#[path = "format_54_kept_points.rs"]
+mod format_54_kept_points;
 #[path = "format_54_projected_axis.rs"]
 mod format_54_projected_axis;
 #[path = "format_voll.rs"]

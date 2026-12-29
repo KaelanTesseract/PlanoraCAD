@@ -128,7 +128,9 @@ pub use combine::{combine_runs, one_by_one_for_tests};
 pub use combine::{extrude_tool_bounds, extrude_touched_bodies, revolve_axis_geometry};
 pub use combine_step::{CombineSpec, MAX_COMBINE_TOOLS};
 pub use compute::MAX_COORD_MM;
-pub use cosmetic_thread::{CosmeticThread, cosmetic_threads};
+pub use cosmetic_thread::{
+    CosmeticThread, LineWall, WallTrim, cosmetic_thread_walls, cosmetic_threads,
+};
 pub use dimensions::{
     MAX_DECIMALS, MAX_DIM_TEXT_CHARS, MAX_FIT_CHARS, MAX_HINT_MM, MAX_ROLE_CHARS, MAX_TOL_MM,
     resolve_drawing_dimensions, resolve_drawing_dimensions_keyed, resolve_drawing_dimensions_views,
@@ -160,10 +162,10 @@ pub use georef::{
 };
 pub use hole::{
     HoleEdge, HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap, HoleTarget,
-    ThreadRange, ThreadSpec,
+    KeptPoint, ThreadRange, ThreadSpec,
 };
 pub use hole_bodies::{checked_participants, default_participants, hole_touched};
-pub use hole_build::{HoleAxis, hole_axes, hole_edge_at, hole_tools};
+pub use hole_build::{HoleAxis, hole_axes, hole_edge_at, hole_edge_feet, hole_tools};
 pub use hole_profile::{
     HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile, profile_volume,
 };

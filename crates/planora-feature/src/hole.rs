@@ -4,7 +4,7 @@
 use std::fmt;
 
 use planora_i18n::tr;
-use planora_math::DVec2;
+use planora_math::{DVec2, DVec3};
 use planora_sketch::PointId;
 
 use crate::clearance::{ClearanceStandard, Fastener, Fit};
@@ -193,6 +193,17 @@ pub struct HoleFeature {
     /// Richtung umkehren: mit statt gegen die Normale der Platzierungsebene.
     pub flip: bool,
     pub participants: Participants,
+    /// Letzte Lage gewählter Skizzenpunkte, die seither gelöscht wurden: Ihre Bohrungen bleiben mit
+    /// einer Warnung stehen (Fusion-Messung A2). Leer, solange es alle Punkte gibt.
+    pub kept: Vec<KeptPoint>,
+}
+
+/// Ein gelöschter Skizzenpunkt einer Bohrung, in Koordinaten der Skizze.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KeptPoint {
+    pub sketch: FeatureId,
+    pub point: PointId,
+    pub at: DVec3,
 }
 
 impl HoleFeature {

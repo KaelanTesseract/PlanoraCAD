@@ -119,6 +119,7 @@ pub fn show(ctx: &egui::Context, state: &mut AppState) -> bool {
     profile_pick_ui::publish_filter(state, FILTER);
     let stays = open && !cancel;
     if !stays {
+        state.press_pull_hover = None;
         ExtrudeForm::finish(state);
     }
     stays

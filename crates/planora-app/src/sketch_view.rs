@@ -1359,6 +1359,26 @@ fn shown_planes(state: &AppState) -> Vec<(planora_render::PlaneRect, bool)> {
         .collect()
 }
 
+/// Die gezeigten Ebenen, die im offenen Fenster einen Körper trennen
+/// ([`crate::state::ToolMarks`]).
+fn cutting_planes(state: &AppState) -> Vec<planora_render::PlaneRect> {
+    if !state.tool_marks.planes {
+        return Vec::new();
+    }
+    let marked = |id| state.dialog_marked(&crate::state::IncludePick::Plane(id));
+    let origins = state.origin_plane_rects().into_iter();
+    let origins = origins.filter(|(p, _)| marked(planora_feature::PlaneId::Standard(*p)));
+    let features = state.plane_rects().into_iter();
+    let features = features.filter(|(id, _)| marked(planora_feature::PlaneId::Feature(*id)));
+    let children = state.ucs_plane_rects().into_iter();
+    let children = children.filter(|(id, p, _)| marked(planora_feature::PlaneId::Ucs(*id, *p)));
+    origins
+        .map(|(_, r)| r)
+        .chain(features.map(|(_, r)| r))
+        .chain(children.map(|(_, _, r)| r))
+        .collect()
+}
+
 /// Breite der genauen Querschnittkonturen in Punkten: Kantenstärke der Körper.
 const SECTION_CONTOUR_WIDTH: f32 = 1.0;
 
@@ -1404,8 +1424,15 @@ pub fn plane_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVe
         return;
     }
     let col = colors(state.dark);
+    let cuts = cutting_planes(state);
     for (plane, lit) in shown_planes(state) {
-        let (fill, edge, width) = if lit {
+        let (fill, edge, width) = if cuts.contains(&plane) {
+            (
+                col.plane_fill_cut,
+                col.plane_edge_cut,
+                PLANE_EDGE_WIDTH_ACTIVE,
+            )
+        } else if lit {
             (
                 col.plane_fill_active,
                 col.plane_edge_active,
@@ -1996,7 +2023,8 @@ pub fn finished_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
                 } else if pick.selected.contains(&i) {
                     col.profile_fill_selected
                 } else {
-                    col.profile_fill
+                    // Wählbare Profile hellen wie in Fusion erst unter dem Zeiger auf (E2-006).
+                    continue;
                 };
                 let triangles: Vec<[DVec3; 3]> = extracted
                     .fill(i)
@@ -2012,6 +2040,17 @@ pub fn finished_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
         {
             let triangles: Vec<[DVec3; 3]> = pick
                 .profiles_of(id, sk)
+                .fill(h.index)
+                .iter()
+                .map(|t| t.map(|p| frame.point(p.x, p.y, 0.0)))
+                .collect();
+            push_fill(out, view, &triangles, stroke_rgba(col.profile_fill_hover));
+        }
+        // Ebenso das Profil, das ein Klick im Fragefenster „Drücken/Ziehen“ nähme.
+        if let Some(h) = state.press_pull_hover.filter(|h| h.sketch == id) {
+            let triangles: Vec<[DVec3; 3]> = state
+                .profile_cache
+                .get(sk)
                 .fill(h.index)
                 .iter()
                 .map(|t| t.map(|p| frame.point(p.x, p.y, 0.0)))

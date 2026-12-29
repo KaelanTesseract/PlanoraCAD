@@ -679,6 +679,7 @@ mod tests {
             extent: HoleExtent::Distance(12.0),
             flip: false,
             participants: Participants::Auto,
+            kept: Vec::new(),
         };
         let id = d
             .add_feature("Bohrung", FeatureKind::Hole(Box::new(hole)))

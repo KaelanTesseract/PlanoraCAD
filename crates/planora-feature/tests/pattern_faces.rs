@@ -479,6 +479,7 @@ fn faces_of_a_drilled_hole() {
         extent: HoleExtent::Distance(5.0),
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     };
     let h = add(&mut d, FeatureKind::Hole(Box::new(hole)));
     ok(&d, h);

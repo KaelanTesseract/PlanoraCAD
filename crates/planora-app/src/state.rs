@@ -349,6 +349,8 @@ pub struct AppState {
     /// Laufende Ziehauswahl der Ansicht (Fenster, Freihand, Malen; TP 8). Nicht gespeichert,
     /// nicht im Rückgängig.
     pub drag_select: Option<crate::select_drag::DragSelect>,
+    /// Das Fenster nach „Klicken und Halten“ ([`crate::hold_menu`]).
+    pub hold_menu: Option<crate::hold_menu::HoldMenu>,
     /// Eine Ziehauswahl wurde mit der rechten Taste abgebrochen und die Taste ist noch nicht
     /// losgelassen: Der Rechtsklick, den das Loslassen auslöst, gilt nicht (kein Wählen, kein
     /// Menü).
@@ -640,6 +642,8 @@ pub struct AppState {
     pub thread_problems: Vec<String>,
     /// Gemerkte Größe und Ort der eigenen Gewinde; alle Tabs teilen ihn wie `hole_last`.
     pub thread_memory: crate::thread_choice::ThreadMemory,
+    /// Zuletzt benutzter Versatztyp von „Drücken/Ziehen“; alle Tabs teilen ihn wie oben.
+    pub offset_type_memory: crate::offset_face_dialog::OffsetTypeMemory,
     /// Das Fenster „Gewinde“ möchte den Ordner von threads.json öffnen.
     pub thread_folder: Option<crate::thread_choice::ThreadFolder>,
     /// Griffe des Fensters „Benutzerkoordinatensystem (BKS)“ ([`crate::ucs_grip`]); zugleich die
@@ -651,6 +655,8 @@ pub struct AppState {
     pub press_pull_picked: bool,
     /// Im Fenster „Drücken/Ziehen“ angeklicktes Profil einer Skizze.
     pub press_pull_profile: Option<ProfileHover>,
+    /// Profil unter dem Zeiger, solange „Drücken/Ziehen“ nach der Auswahl fragt.
+    pub press_pull_hover: Option<ProfileHover>,
     /// Letzter Klick auf ein Feature im Browser mit fortlaufender Nummer (auch derselbe Eintrag
     /// zählt erneut): Das Fenster „Extrudieren“ nimmt eine so gewählte Skizze ganz.
     pub browser_select: Option<(u64, FeatureId)>,
@@ -935,6 +941,8 @@ pub struct AppState {
     /// Ebenen und Kurven fertiger Skizzen stehen in der Auswahlfarbe. Setzen nur über
     /// [`AppState::set_dialog_marks`] (baut die Szene neu).
     pub dialog_marks: Vec<IncludePick>,
+    /// Was davon abzieht oder trennt und darum rot erscheint ([`ToolMarks`]).
+    pub tool_marks: ToolMarks,
     /// Offene Rückfrage „Maß löschen“ (Kettenglieder) aus dem Abschnitt „Maße“.
     pub pending_delete_dimension: Option<crate::dimension_browser::DimDeletePlan>,
     /// Name des Dokuments für die Zeichnungsnummer im Schriftfeld („Werkstück-01“); die App setzt
@@ -1786,6 +1794,7 @@ impl AppState {
             tools: SelectionTools::default(),
             tools_changed: false,
             drag_select: None,
+            hold_menu: None,
             drag_right_abort: false,
             panes: ViewPanes::single(OrbitCamera::default()),
             nav_tool: None,
@@ -1895,11 +1904,13 @@ impl AppState {
             thread_library: Default::default(),
             thread_problems: Vec::new(),
             thread_memory: Default::default(),
+            offset_type_memory: Default::default(),
             thread_folder: None,
             ucs_grip: None,
             extrude_preview: None,
             press_pull_picked: false,
             press_pull_profile: None,
+            press_pull_hover: None,
             browser_select: None,
             measure_pick: None,
             measure_view: None,
@@ -2003,6 +2014,7 @@ impl AppState {
             lost_dialog: None,
             sketch_dxf_dialog: None,
             dialog_marks: Vec::new(),
+            tool_marks: ToolMarks::default(),
             pending_delete_dimension: None,
             document_name: tr!("state-unnamed"),
             instance: NEXT_INSTANCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -2480,6 +2492,77 @@ impl AppState {
             .is_some_and(|g| groups.group(g).is_none())
         {
             self.browser_group = None;
+        }
+    }
+
+    /// Die Schritte, die neben Körpern in der Auswahl stehen: Konstruktionsobjekte, Leinwände und
+    /// die im Baum gewählten Skizzen.
+    pub fn selected_steps(&self) -> Vec<FeatureId> {
+        let step = |p: &Pick| match *p {
+            Pick::Plane(id)
+            | Pick::Axis(id)
+            | Pick::Point(id)
+            | Pick::Ucs(id)
+            | Pick::Canvas(id) => Some(id),
+            _ => None,
+        };
+        let mut out: Vec<FeatureId> = self.selection.items().iter().filter_map(step).collect();
+        out.extend(self.browser_sketch_selection());
+        out
+    }
+
+    /// Strg-Klick im Baum, wenn Körper, Skizzen und Konstruktionsobjekte zusammen gewählt sind
+    /// oder werden (4832): `pick` (Körper, Konstruktionsobjekt) oder die Skizze `sketch` kommt
+    /// dazu oder geht heraus.
+    pub fn toggle_browser_mixed(&mut self, pick: Option<Pick>, sketch: Option<FeatureId>) {
+        let mut sketches = self.browser_sketch_selection();
+        let mut picks = self.body_selection();
+        let mut picks: Vec<Pick> = picks.drain(..).map(Pick::Body).collect();
+        let steps = self.selection.items().iter().copied();
+        picks.extend(steps.filter(|p| pick_body(*p).is_none()));
+        // Eine Zeile im Baum wählt nur das Feature, nicht die Ansicht.
+        let row = self.selected_feature.and_then(|id| self.construct_pick(id));
+        if let Some(p) = row.filter(|p| !picks.contains(p)) {
+            picks.push(p);
+        }
+        fn toggle<T: PartialEq>(list: &mut Vec<T>, x: T) {
+            match list.iter().position(|y| *y == x) {
+                Some(i) => drop(list.remove(i)),
+                None => list.push(x),
+            }
+        }
+        if let Some(p) = pick {
+            toggle(&mut picks, p);
+        }
+        if let Some(id) = sketch {
+            toggle(&mut sketches, id);
+        }
+        self.drawing_ui.selected_drawing = None;
+        self.selected_feature = None;
+        self.selected_body = None;
+        self.set_selection(None);
+        self.apply_selection(&picks, SelectMode::Replace);
+        self.selected_body = picks.iter().rev().find_map(|p| pick_body(*p));
+        self.body_anchor = Some(self.selected_body);
+        self.choose_browser_sketches(sketches);
+        self.rebuild_scene();
+    }
+
+    /// Stellt die im Baum gewählten Skizzen wieder neben die Auswahl der Ansicht.
+    fn choose_browser_sketches(&mut self, sketches: Vec<FeatureId>) {
+        if let Some(last) = sketches.last() {
+            self.selected_feature = Some(*last);
+            self.browser_sketches = sketches;
+        }
+    }
+
+    /// Das Konstruktionsobjekt `id` als Auswahl der Ansicht.
+    pub(crate) fn construct_pick(&self, id: FeatureId) -> Option<Pick> {
+        match self.construct_kind(id)? {
+            ConstructKind::Plane => Some(Pick::Plane(id)),
+            ConstructKind::Axis => Some(Pick::Axis(id)),
+            ConstructKind::Point => Some(Pick::Point(id)),
+            ConstructKind::Ucs => Some(Pick::Ucs(id)),
         }
     }
 
@@ -3324,7 +3407,9 @@ impl AppState {
         self.sketch_draft = None;
         self.sketch_history = None;
         let left_sketch = self.sketch_session.take().is_some();
-        let had_marks = !self.marked_edges.is_empty() || !self.dialog_marks.is_empty();
+        let had_marks = !self.marked_edges.is_empty()
+            || !self.dialog_marks.is_empty()
+            || self.tool_marks != ToolMarks::default();
         self.marked_edges.clear();
         self.edge_picking = false;
         self.plane_pick = None;
@@ -3350,6 +3435,7 @@ impl AppState {
         self.lost_dialog = None;
         self.sketch_dxf_dialog = None;
         self.dialog_marks.clear();
+        self.tool_marks = ToolMarks::default();
         self.dimension_tool = crate::dimension_tool::DimensionTool::default();
         self.balloon_tool = crate::balloon_tool::BalloonTool::default();
         self.sheet_tool = crate::sheet_tool::SheetTool::default();
@@ -4276,9 +4362,27 @@ impl AppState {
                         .map(|&e| (e, planora_render::analysis::SHARP_EDGE_COLOR))
                         .collect();
                 }
+                if self.tool_marks.bodies.contains(&b.source) {
+                    let red = crate::theme::sketch_colors(self.dark).cut_tool;
+                    let red = crate::sketch_view::stroke_rgba(red);
+                    style.base = Some((red, 0.0));
+                    style.faces.clear();
+                }
                 if dim { style.dimmed() } else { style }
             })
             .collect()
+    }
+
+    /// Alle Flächen der rot gezeigten Werkzeugkörper: Sie bleiben auch stehen, wo die Vorschau
+    /// den Körper ersetzt.
+    fn tool_faces(&self) -> impl Iterator<Item = Pick> + '_ {
+        let bodies = self.bodies.iter().enumerate();
+        bodies
+            .filter(|(_, b)| self.tool_marks.bodies.contains(&b.source))
+            .flat_map(|(body, b)| {
+                let faces = b.solid.faces.iter();
+                faces.map(move |(face, _)| Pick::Face(planora_render::FaceRef { body, face }))
+            })
     }
 
     /// Baut die Szene neu, wenn sich die Aussehens-Daten des Dokuments (Material-Kopien,
@@ -4390,6 +4494,7 @@ impl AppState {
             .chain(highlight.selected.iter().copied())
             .chain(highlight.previews.iter().copied())
             .chain(marked.iter().copied())
+            .chain(self.tool_faces())
             .collect();
         let only: Vec<Option<Mesh>> = self
             .bodies
@@ -4498,7 +4603,13 @@ impl AppState {
             ) => Some(id),
             _ => None,
         };
+        // Mit Strg oder Umschalt bleiben die im Baum gewählten Skizzen dabei (4832).
+        let sketches = match mode {
+            SelectMode::Replace => Vec::new(),
+            _ => self.browser_sketch_selection(),
+        };
         self.replace_selection(next);
+        self.choose_browser_sketches(sketches);
         if emptied {
             self.selected_body = None;
             self.body_anchor = Some(None);
@@ -4660,8 +4771,14 @@ impl AppState {
     /// Setzt die Hervorhebungsliste der Ansicht ([`AppState::dialog_marks`]); baut die Szene nur
     /// neu, wenn sich etwas geändert hat.
     pub fn set_dialog_marks(&mut self, marks: Vec<IncludePick>) {
-        if self.dialog_marks != marks {
+        self.set_dialog_marks_with(marks, ToolMarks::default());
+    }
+
+    /// Wie [`Self::set_dialog_marks`], dazu die rot gezeigten Werkzeuge.
+    pub fn set_dialog_marks_with(&mut self, marks: Vec<IncludePick>, tools: ToolMarks) {
+        if self.dialog_marks != marks || self.tool_marks != tools {
             self.dialog_marks = marks;
+            self.tool_marks = tools;
             self.rebuild_scene();
         }
     }
@@ -5675,6 +5792,46 @@ impl AppState {
         self.nearest_placed_in(origin, dir, self.active_cuts_for(cam), shown)
     }
 
+    /// Alle Flächen unter dem Zeiger von vorn nach hinten, jede einmal; ausgeblendete, gesperrte
+    /// und weggeschnittene zählen nicht.
+    pub fn faces_under(&self, cursor: Vec2, viewport: Vec2) -> Vec<crate::hold_menu::Layer> {
+        if viewport.x < 1.0 || viewport.y < 1.0 {
+            return Vec::new();
+        }
+        let cam = self.camera();
+        let ndc = Vec2::new(
+            2.0 * cursor.x / viewport.x - 1.0,
+            1.0 - 2.0 * cursor.y / viewport.y,
+        );
+        let (origin, dir) = cam.ray(ndc);
+        let cuts = self.active_cuts_for(cam);
+        let mut found: Vec<(f32, crate::hold_menu::Layer)> = Vec::new();
+        for body in (0..self.bodies.len()).filter(|j| self.is_body_pickable(*j)) {
+            // Jeder Treffer ist der Anfang der Suche nach dem nächsten desselben Körpers.
+            let mut start = 0.0f32;
+            for _ in 0..MAX_LAYERS {
+                let from = origin + dir * start;
+                let Some((_, hit)) = self.nearest_face_in(from, dir, cuts, std::iter::once(body))
+                else {
+                    break;
+                };
+                let distance = start + hit.distance;
+                let face = planora_render::FaceRef {
+                    body,
+                    face: hit.face,
+                };
+                if found.iter().all(|(_, l)| l.face != face) {
+                    let at = (origin + dir * distance).as_dvec3();
+                    let at = DVec3::new(at.x, at.y, at.z);
+                    found.push((distance, crate::hold_menu::Layer { face, at }));
+                }
+                start = distance + (distance * 1e-5).max(1e-3);
+            }
+        }
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found.into_iter().map(|(_, l)| l).collect()
+    }
+
     /// Strahllänge bis zum ersten Körpertreffer des Strahls `origin` + t · `dir` (derselbe Treffer
     /// wie beim Anklicken von Flächen, auch bei Slice und Querschnitt: Was `cuts` wegschneidet,
     /// zählt nicht; ausgeblendete und gesperrte Körper fehlen). `None`, wenn der Strahl keinen
@@ -5829,6 +5986,19 @@ impl From<AxisPick> for IncludePick {
             AxisPick::Construction(id) => IncludePick::ConstructionAxis(id),
         }
     }
+}
+
+/// So viele Treffer je Körper sucht [`AppState::faces_under`] höchstens.
+const MAX_LAYERS: usize = 64;
+
+/// Werkzeuge des offenen Fensters, die etwas wegnehmen oder trennen: „Kombinieren“ beim
+/// Ausschneiden und „Körper teilen“ zeigen sie wie Fusion rot (T-A20).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ToolMarks {
+    /// Körper, die als Ganzes rot sind.
+    pub bodies: Vec<planora_feature::BodyRef>,
+    /// Die Ebenen in [`AppState::dialog_marks`] sind Trennebenen.
+    pub planes: bool,
 }
 
 /// Was „3D-Geometrie einbeziehen“ (Skizzen 10, Spec 5) in die Skizze holt; Körper je mit ihrem

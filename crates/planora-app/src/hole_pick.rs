@@ -72,6 +72,16 @@ pub struct HoleHit {
 /// Wozu gemerkte Fangpunkte gelten: Fläche, Stand des Dokuments und der Körper, Bearbeitung.
 type SnapKey = (planora_render::FaceRef, u64, u64, Option<FeatureId>);
 
+/// Maßlinie eines Abstands zu einer Bezugskante (Messung A3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HoleEdgeLine {
+    pub from: DVec3,
+    /// Fußpunkt auf der Kante.
+    pub to: DVec3,
+    /// Der Abstand wie im Feld (mm).
+    pub distance: f64,
+}
+
 /// Was Ansicht und Fenster „Bohrung“ teilen, solange es offen ist.
 #[derive(Clone, Debug, Default)]
 pub struct HolePick {
@@ -82,6 +92,8 @@ pub struct HolePick {
     faces_only: bool,
     /// Die gewählten Bohrungspunkte (hervorgehoben gezeichnet).
     pub marks: Vec<DVec3>,
+    /// Maßlinien von der Bohrung zu ihren Bezugskanten.
+    pub edge_lines: Vec<HoleEdgeLine>,
     /// Fangpunkte der Fläche unter dem Zeiger.
     pub hits: Arc<[HoleHit]>,
     /// Die Stelle, die ein Klick jetzt nimmt.
@@ -537,6 +549,8 @@ impl HoleForm {
                 Some(HolePoint::Free(flat(&frame, at)))
             });
             self.plane = Some(plane);
+            self.placement = HolePlacementKind::AtPoint;
+            self.fresh = false;
         }
     }
 
@@ -577,7 +591,9 @@ impl HoleForm {
         point: PointId,
     ) -> Result<(), Msg> {
         if self.placement == HolePlacementKind::FromSketch {
-            return self.toggle_sketch_point(state, sketch, point);
+            let taken = self.toggle_sketch_point(state, sketch, point);
+            self.fresh &= taken.is_err();
+            return taken;
         }
         // Früher gewählte Punkte sind nicht zu sehen und zählen nicht mit.
         let old = std::mem::take(&mut self.points);
@@ -588,6 +604,15 @@ impl HoleForm {
             self.points = old;
         }
         taken
+    }
+
+    /// Nach welcher Platzierung sich ein Klick richtet: Im unberührten Fenster geht alles.
+    fn acting(&self) -> HolePlacementKind {
+        if self.fresh {
+            HolePlacementKind::AtPoint
+        } else {
+            self.placement
+        }
     }
 
     /// Zählt ein Klick auf einen Skizzenpunkt für „Aus Skizze“? Auch bei „An Punkt“, solange die
@@ -609,12 +634,13 @@ impl HoleForm {
         {
             return self.take_sketch_point(state, sketch, point);
         }
-        let from_sketch = self.placement == HolePlacementKind::FromSketch;
+        let from_sketch = self.acting() == HolePlacementKind::FromSketch;
         if from_sketch && !(self.wants_face() && matches!(hit.plane, Some(PlaneBase::Face(_)))) {
             return Err(crate::msg!("hole-error-no-point"));
         }
         self.take_point(state, hit)?;
         self.placement = HolePlacementKind::AtPoint;
+        self.fresh = false;
         self.await_target();
         Ok(())
     }
@@ -722,7 +748,7 @@ impl HoleForm {
     /// Ein Klick in Ansicht oder Browser für das aktive Feld; ein unpassender lässt alles, wie es
     /// ist, und hinterlässt die Meldung.
     pub fn take_click(&mut self, state: &AppState, click: PlaneClick) {
-        let result = match (self.active, self.placement) {
+        let result = match (self.active, self.acting()) {
             (HoleField::Points, placement) => match (click, named_point(state, Some(click))) {
                 (PlaneClick::View(Pick::SketchPoint { sketch, point }), _)
                     if self.wants_sketch_point() =>
@@ -745,6 +771,7 @@ impl HoleForm {
                 {
                     self.take_plane(state, click).map(|()| {
                         self.placement = HolePlacementKind::AtPoint;
+                        self.fresh = false;
                     })
                 }
                 _ => Err(crate::msg!("hole-error-no-point")),
@@ -778,7 +805,7 @@ impl HoleForm {
 
     /// Was ein Klick in der Ansicht für das aktive Feld treffen kann.
     fn view_filter(&self) -> PickFilter {
-        match (self.active, self.placement) {
+        match (self.active, self.acting()) {
             (HoleField::Points, HolePlacementKind::AtPoint) => POINT_FILTER,
             (HoleField::Points, _) if self.wants_face() => FACE_FILTER,
             (HoleField::Points, _) => PickFilter {
@@ -806,7 +833,7 @@ impl HoleForm {
         crate::profile_pick_ui::publish_filter(state, self.view_filter());
         let mut pick = state.hole_pick.take().unwrap_or_default();
         pick.active = self.active == HoleField::Points && self.wants_face();
-        pick.faces_only = self.placement == HolePlacementKind::FromSketch;
+        pick.faces_only = self.acting() == HolePlacementKind::FromSketch;
         if !pick.active {
             pick.hits = Arc::default();
             pick.hover = None;
@@ -816,7 +843,26 @@ impl HoleForm {
         pick.editing = self.editing();
         let axes = self.axes.iter().flat_map(|(_, all)| all);
         pick.marks = axes.map(|a| a.origin).collect();
+        pick.edge_lines = self.edge_lines();
         state.hole_pick = Some(pick);
+    }
+
+    fn edge_lines(&self) -> Vec<HoleEdgeLine> {
+        let Some(from) = self.first_axis().map(|a| a.origin) else {
+            return Vec::new();
+        };
+        let line = |(foot, e): (&Option<DVec3>, &crate::hole_dialog::EdgeForm)| {
+            Some(HoleEdgeLine {
+                from,
+                to: (*foot)?,
+                distance: e.distance.value,
+            })
+        };
+        self.edge_feet
+            .iter()
+            .zip(&self.edges)
+            .filter_map(line)
+            .collect()
     }
 
     /// Die gewählte Lage; `None`, solange Fläche oder Punkt fehlt.
@@ -846,6 +892,7 @@ impl HoleForm {
     fn update_axes(&mut self, state: &AppState) {
         let Some(placement) = self.placement_now() else {
             self.axes = None;
+            self.edge_feet.clear();
             return;
         };
         let key = (placement, self.flip, state.document.model_edit_count());
@@ -861,10 +908,18 @@ impl HoleForm {
             extent: HoleExtent::Distance(1.0),
             flip: self.flip,
             participants: Participants::Auto,
+            kept: Vec::new(),
         };
         let before = bodies_before(state, self.editing());
         let axes = planora_feature::hole_axes(&state.document, &probe, &before);
-        self.axes = Some((key, axes.unwrap_or_default()));
+        let axes = axes.unwrap_or_default();
+        self.edge_feet = match (&key.0, axes.first()) {
+            (HolePlacement::AtPoint { plane, edges, .. }, Some(a)) => {
+                planora_feature::hole_edge_feet(&state.document, plane, a.origin, edges, &before)
+            }
+            _ => Vec::new(),
+        };
+        self.axes = Some((key, axes));
     }
 
     fn first_axis(&self) -> Option<&HoleAxis> {
@@ -944,5 +999,42 @@ impl HoleForm {
         let dragging = state.hole_grip.as_ref().is_some_and(|g| g.dragging());
         pv.tick(state, dragging);
         state.extrude_preview = Some(pv);
+    }
+}
+
+/// Zeichnet die Maßlinien zu den Bezugskanten mit ihrem Abstand.
+pub fn paint_edges(painter: &egui::Painter, rect: egui::Rect, state: &AppState) {
+    let Some(pick) = state
+        .hole_pick
+        .as_ref()
+        .filter(|_| state.plane_pick.is_some())
+    else {
+        return;
+    };
+    let col = crate::theme::sketch_colors(state.dark);
+    let map = crate::plane_grip::Map { state, rect };
+    for l in &pick.edge_lines {
+        let (Some(a), Some(b)) = (map.to_screen(l.from), map.to_screen(l.to)) else {
+            continue;
+        };
+        let stroke = egui::Stroke::new(1.0, col.text);
+        painter.line_segment([a, b], stroke);
+        // Querstriche an beiden Enden.
+        let across = (b - a).normalized().rot90() * 5.0;
+        for p in [a, b] {
+            painter.line_segment([p - across, p + across], stroke);
+        }
+        let text =
+            crate::formula_field::value_field_text(l.distance, planora_feature::ParamUnit::Length);
+        let unit = planora_i18n::current_unit().symbol();
+        let font = egui::FontId::proportional(14.0);
+        let galley = painter.layout_no_wrap(format!("{text} {unit}"), font, col.text);
+        let at = a + (b - a) * 0.5 - galley.size() / 2.0;
+        painter.rect_filled(
+            egui::Rect::from_min_size(at, galley.size()).expand(4.0),
+            4.0,
+            col.label_bg,
+        );
+        painter.galley(at, galley, col.text);
     }
 }

@@ -1302,6 +1302,7 @@ fn hole(
         extent: HoleExtent::Distance(12.0),
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     };
     edit(&mut h);
     d.add_feature("Bohrung", FeatureKind::Hole(Box::new(h)))

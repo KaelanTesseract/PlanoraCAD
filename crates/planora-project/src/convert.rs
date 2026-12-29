@@ -91,7 +91,7 @@ use planora_feature::{
 };
 use planora_feature::{
     HoleEdge, HoleExtent, HoleFeature, HolePlacement, HolePoint, HoleShape, HoleTap, HoleTarget,
-    ThreadEnd, ThreadFeature, ThreadPart, ThreadRange, ThreadSpec,
+    KeptPoint, ThreadEnd, ThreadFeature, ThreadPart, ThreadRange, ThreadSpec,
 };
 use planora_i18n::{DisplayUnit, tr};
 use planora_kernel::face_ops::MovingSide;
@@ -346,8 +346,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
 /// Braucht der Stand Format 54? Eine Skizze mit einer projizierten Achse
 /// ([`CopySource::Projected`]), auch wenn die Achse selbst gelöscht ist, mit einem Drehprofil um
 /// die projizierte Achse oder mit einer exakt auf Flächen projizierten Achse; dazu
-/// jede Anordnung auf einem geschlossenen Pfad ([`PathRow::closed`]) und jedes Verbinden ohne Nähte
-/// ([`ExtrudeOptions::merge_whole`]). [`decode_version`]
+/// jede Anordnung auf einem geschlossenen Pfad ([`PathRow::closed`]), jedes Verbinden ohne Nähte
+/// ([`ExtrudeOptions::merge_whole`]) und jede Bohrung, die an einem gelöschten Skizzenpunkt stehen
+/// bleibt ([`HoleFeature::kept`]). [`decode_version`]
 /// prüft damit auch gelesene Dateien.
 pub fn needs_format_54(s: &Snapshot) -> bool {
     s.drawings.iter().any(has_drawing_tools)
@@ -359,6 +360,7 @@ pub fn needs_format_54(s: &Snapshot) -> bool {
                 _ => false,
             }),
             FeatureKind::Pattern(p) => matches!(&p.layout, PatternLayout::Path(p) if p.closed),
+            FeatureKind::Hole(h) => !h.kept.is_empty(),
             FeatureKind::Extrude { options, .. } => options
                 .as_ref()
                 .is_some_and(|o| o.op == BodyOp::Join && o.merge_faces && o.merge_whole),
@@ -5520,6 +5522,15 @@ fn hole_to(h: &HoleFeature) -> BohrungDto {
             Participants::Auto => Vec::new(),
             Participants::Fixed(list) => list.iter().map(body_to).collect(),
         },
+        verlorene_punkte: h
+            .kept
+            .iter()
+            .map(|k| VerlorenerPunktDto {
+                skizze: k.sketch.0,
+                punkt: k.point.index(),
+                lage: [k.at.x, k.at.y, k.at.z],
+            })
+            .collect(),
     }
 }
 
@@ -5528,6 +5539,7 @@ fn hole_to(h: &HoleFeature) -> BohrungDto {
 fn hole_from(origin: &str, name: &str, d: &BohrungDto) -> Result<HoleFeature> {
     let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
     check_len(origin, &|| tr!("proj-l-hole-bodies"), d.beteiligte.len())?;
+    check_len(origin, &|| tr!("proj-l-points"), d.verlorene_punkte.len())?;
     Ok(HoleFeature {
         placement: hole_placement_from(origin, name, &d.platzierung)?,
         shape: match &d.form {
@@ -5572,6 +5584,21 @@ fn hole_from(origin: &str, name: &str, d: &BohrungDto) -> Result<HoleFeature> {
         } else {
             Participants::Fixed(d.beteiligte.iter().map(body_from).collect())
         },
+        kept: d
+            .verlorene_punkte
+            .iter()
+            .map(|k| {
+                let mut at = k.lage;
+                for x in &mut at {
+                    *x = n(|| tr!("hole-point"), *x)?;
+                }
+                Ok(KeptPoint {
+                    sketch: FeatureId(k.skizze),
+                    point: PointId::from_index(sketch_index(origin, name, k.punkt)?),
+                    at: DVec3::new(at[0], at[1], at[2]),
+                })
+            })
+            .collect::<Result<_>>()?,
     })
 }
 

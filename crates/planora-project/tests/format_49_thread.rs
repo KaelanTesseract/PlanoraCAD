@@ -373,6 +373,7 @@ fn with_hole(tap: HoleTap) -> Document {
         extent: HoleExtent::Distance(20.0),
         flip: false,
         participants: Participants::Auto,
+        kept: Vec::new(),
     };
     add(&mut d, "Bohrung 1", FeatureKind::Hole(Box::new(hole)));
     d
