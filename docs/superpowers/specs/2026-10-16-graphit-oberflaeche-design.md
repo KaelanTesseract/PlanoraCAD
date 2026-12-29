@@ -233,7 +233,7 @@ Stand: 2026-10-16, Zweig `feature/graphit-etappe-c`. Plan: `plans/2026-10-16-gra
 - **C2** Home = Isometrisch und „Alles einpassen“.
 - **C3** Klick auf eine Fläche = Ansicht auf diese Fläche (`set_view`); Kante = Blick entlang der Kantennormalen (45° zwischen den beiden Flächen); Ecke = Blick auf die Ecke (Isometrie-Winkel, Pitch ±35,264°, Yaw 45° + k·90°).
 - **C4** Beschriftungsausrichtung: Seitenflächen „oben“ = +Z; Oben-Fläche „oben“ = +Y (nach hinten); Unten-Fläche „oben“ = −Y; „rechts“ = oben × Normale (nie gespiegelt).
-- **C5** Skizzenmodus: linke senkrechte Werkzeugleiste (9 Symbole, vertikal mittig, 44 px) ersetzt das linke Feld; das rechte Feld ersetzt Eigenschaften/Versionen; das Fußfeld ersetzt das Befehlsfeld; das Menü Erzeugen/Bearbeiten bleibt vollständig und beendet die Skizze wie bisher.
+- **C5** Skizzenmodus: linke senkrechte Werkzeugleiste (9 Symbole, vertikal mittig, 44 px) ersetzt das linke Feld; das rechte Feld ersetzt Eigenschaften/Versionen; das Fußfeld ersetzt das Befehlsfeld; das Menü Erzeugen/Bearbeiten bleibt vollständig und beendet die Skizze wie bisher. Seit 2026-12-29 (Handtest dev.10): Der Browser bleibt wie in Fusion links stehen, die Leiste steht rechts daneben.
 - **C6** Zeichnungsmodus: Werkzeugfeld (`TOOL_H` 76) mittig unter dem oberen Feld (verschiebt `free.top`); linke Spalte unverändert; rechtes Feld „Ansicht „Name““ ersetzt Eigenschaften/Versionen; Hinweisfeld ersetzt das Befehlsfeld; das Statusfeld bleibt unten links.
 - **C7** `drawing_view::show_with` und `sketch_panel::show` zeichnen die Modusfelder selbst; liegt kein Shell-Layout im `ctx`, rechnen sie die Rechtecke mit `shell::layout_in_mode` aus `ctx.content_rect()`.
 - **C8** Das Befehlsfeld erscheint nur im Modus Modell.

@@ -1616,6 +1616,7 @@ sketch-project-skipped-other = { $count ->
     [one] Eine Kante ließ sich nicht projizieren und wurde übersprungen
    *[other] { $count } Kanten ließen sich nicht projizieren und wurden übersprungen
 }
+sketch-project-axis-perpendicular = Die Achse steht senkrecht zur Skizzenebene und wäre dort nur ein Punkt.
 sketch-project-nothing-new = Nichts Neues: Diese Kanten sind schon projiziert oder ergeben nur Punkte
 sketch-intersect-unsupported = Die Skizzenebene lässt sich mit dieser Fläche ({ $surface }) in dieser Lage nicht schneiden
 sketch-intersect-freeform = Diese Freiformfläche lässt sich in dieser Lage nicht schneiden. Eine etwas andere Ebene hilft oft.

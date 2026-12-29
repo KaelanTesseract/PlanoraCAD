@@ -1262,12 +1262,13 @@ fn snapped_circle_by_raw_events_takes_the_binding_along() {
 #[test]
 fn circle_2t_by_raw_events_is_one_undo_step() {
     let mut gui = Gui::new();
+    // Auf vollen Millimetern: Die Enden der Linien rasten am Raster ein.
     gui.draw_line(pos2(600.0, 400.0), pos2(1100.0, 400.0));
-    gui.draw_line(pos2(1300.0, 300.0), pos2(1300.0, 800.0));
+    gui.draw_line(pos2(1292.0, 300.0), pos2(1292.0, 800.0));
     gui.choose(ToolKind::Circle2T);
     let done = one_undo_step(&mut gui, |g| {
         g.click(800.0, 400.0);
-        g.click(1300.0, 500.0);
+        g.click(1292.0, 500.0);
         g.frame(vec![Event::PointerMoved(pos2(1150.0, 520.0))]);
         g.settle();
         g.type_text("5");

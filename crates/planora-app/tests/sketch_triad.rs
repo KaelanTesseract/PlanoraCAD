@@ -649,6 +649,9 @@ fn rebound_triad_keys_really_work() {
     assert!(r.z_lock());
     r.frame(Modifiers::NONE, vec![key_up(Key::ArrowUp)]);
     assert!(!r.z_lock());
+    // Pfeil hoch hat den Fokus schon weitergegeben, hier bis ins Winkelfeld (dort gehört Tab ihm).
+    r.ctx
+        .memory_mut(|m| m.surrender_focus(egui::Id::unique("planora-triad-angle").with("edit")));
     // Tab ist frei geworden (zuletzt: ein unverbrauchtes Tab springt im Fokus weiter).
     r.frame(Modifiers::NONE, vec![key_down(Key::Tab, Modifiers::NONE)]);
     assert_eq!(r.handle(), Some(TriadAxis::X), "Tab ist frei geworden");

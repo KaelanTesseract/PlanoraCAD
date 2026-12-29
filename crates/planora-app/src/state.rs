@@ -4109,6 +4109,13 @@ impl AppState {
         self.show_new_names(renamed)
     }
 
+        // Auch die gerade offene Skizze zeigt sofort ihren neuen Namen.
+        if renamed.is_ok()
+            && self.open_sketch_id() == Some(id)
+            && let Some(draft) = self.sketch_draft.as_mut()
+        {
+            draft.sketch.name = self.document.object_name(id).to_string();
+        }
     /// Benennt den Körper `index` um: eine Kopie selbst, sonst das Feature, das den Namen trägt.
     pub fn rename_body(&mut self, index: usize, name: &str) -> Result<(), String> {
         let Some(r) = self.bodies.get(index).map(|b| b.source) else {
@@ -6131,6 +6138,12 @@ fn seam_edges(solid: &Solid) -> std::collections::HashSet<Id<Edge>> {
             faces.entry(he.edge).or_default().push(fid);
         }
     }
+/// Läuft die Strecke `a`–`b` längs des Einheitsvektors `n`?
+pub(crate) fn along(a: DVec3, b: DVec3, n: DVec3) -> bool {
+    let d = b - a;
+    d.length() > 0.0 && d.cross(n).length() <= 1e-9 * d.length()
+}
+
     faces
         .into_iter()
         .filter(|(_, fs)| fs.len() >= 2 && fs.iter().all(|f| *f == fs[0]))
@@ -8345,6 +8358,9 @@ impl AppState {
         let mut skipped_other = 0;
         for e in edges {
             let edge_ref = if link {
+                if along(piece.0.point(piece.1), piece.0.point(piece.2), frame.z) {
+                    return Err(crate::msg!("sketch-project-axis-perpendicular"));
+                }
                 match planora_feature::EdgeRef::from_edge(&solid, e, &tol) {
                     Ok(r) => Some(CopySource::Edge(r)),
                     Err(err) if single => {

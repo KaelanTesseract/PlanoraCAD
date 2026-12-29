@@ -4369,6 +4369,36 @@ fn run(state: &mut AppState, action: Action) {
         }
         Action::SketchOnUcsPlane(id, p) => {
             if let Ok(sketch) = state.add_sketch(SketchPlane::OnUcs(id, p)) {
+/// Der Baum steht auch beim Skizzieren links. Was dort Körper ändert, ein Fenster für Körper oder
+/// eine Analyse öffnet oder eine neue Skizze beginnt, stellt die offene Skizze vorher fertig (wie
+/// die Befehle im Menü). Löschen, Unterdrücken und Bearbeiten regeln das selbst; Auswählen, Augen,
+/// Namen, Gruppen und Ansichten lassen die Skizze offen. `None`: Die Skizze ließ sich nicht
+/// beenden (Grund in der Meldung) oder der gemeinte Körper steht danach nicht mehr da.
+fn leave_sketch_for(state: &mut AppState, mut action: Action) -> Option<Action> {
+    if state.sketch_session.is_none() {
+        return Some(action);
+    }
+    let bodies: &mut [usize] = match &mut action {
+        Action::RemoveBodies(b) | Action::MoveBodies(b) | Action::ScaleBodies(b) => b,
+        Action::AlignBody(j) => std::slice::from_mut(j),
+        Action::SketchOnOrigin(_)
+        | Action::SketchOnUcsPlane(..)
+        | Action::SketchOnPlane(_)
+        | Action::EditAnalysis(_) => &mut [],
+        _ => return Some(action),
+    };
+    // Beim Bearbeiten steht der Marker hinter der Skizze: Danach zählen die Körper anders.
+    let refs: Vec<BodyRef> = bodies
+        .iter()
+        .map(|j| state.bodies.get(*j).map(|b| b.source))
+        .collect::<Option<_>>()?;
+    state.try_close_sketch().ok()?;
+    for (j, r) in bodies.iter_mut().zip(refs) {
+        *j = state.bodies.iter().position(|b| b.source == r)?;
+    }
+    Some(action)
+}
+
                 let _ = state.open_sketch(sketch);
             }
         }
@@ -4384,6 +4414,9 @@ fn run(state: &mut AppState, action: Action) {
         Action::Select(id) if state.pending_pick.is_some() && is_plane_feature(state, id) => {
             state.pick_sketch_plane(PlaneClick::View(Pick::Plane(id)));
         }
+    let Some(action) = leave_sketch_for(state, action) else {
+        return;
+    };
         Action::RedefinePlane(id) => {
             let _ = state.start_redefine_sketch_plane(id);
         }

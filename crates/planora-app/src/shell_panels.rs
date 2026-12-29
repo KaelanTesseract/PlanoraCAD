@@ -3,8 +3,9 @@
 //! Eigenschaften oder Versionen, links unten die Statuszeile und bei alten Versionen ein
 //! schmaler Hinweis unter dem oberen Feld. Jedes Feld ist ein `egui::Area` an der Stelle aus
 //! [`shell::layout_in_mode`]; die Inhalte zeichnen die bisherigen Bereichsfunktionen. Im
-//! Skizzenmodus (Etappe C) entfallen Baum, Eigenschaften und Befehlsfeld; Leiste, Skizzenfeld und
-//! Fuß zeichnet `sketch_panel::show` an den hier berechneten Rechtecken. Im Zeichnungsmodus bleibt
+//! Skizzenmodus (Etappe C) bleibt der Baum links wie in Fusion, Eigenschaften und Befehlsfeld
+//! entfallen; Leiste, Skizzenfeld und Fuß zeichnet `sketch_panel::show` an den hier berechneten
+//! Rechtecken. Im Zeichnungsmodus bleibt
 //! der Baum links; Werkzeugfeld, Ansichtsfeld (statt Eigenschaften) und Hinweisfeld (statt des
 //! Befehlsfelds) zeichnet `drawing_view::show_with` an den hier berechneten Rechtecken. Im Modell
 //! steht über dem Befehlsfeld die Verlaufsleiste (`history_bar::show_with`).
@@ -591,14 +592,20 @@ pub(crate) fn field<R>(
 
 /// Welche Plätze gerade im eigenen Fenster liegen. Während eines Bilds liegt der Zustand in
 /// `ctx.data` ([`crate::detach::install`]), sonst (Tests) in `app.ws.detach`. Gefragt wird nur
-/// nach den Plätzen, die der Modus zeigt (Skizze: Skizzenfeld, sonst Baum und rechte Spalte):
+/// nach den Plätzen, die der Modus zeigt (Baum, dazu Skizzenfeld oder rechte Spalte):
 /// So prüft [`crate::detach::is_undocked`] den Monitor beim Wechsel in den Modus neu, nicht
 /// laufend.
 pub fn undocked_places(ctx: &egui::Context, app: &PlanoraApp) -> shell::Undocked {
     use crate::detach::{DetachState, Place, is_undocked, with_state};
     let sketch = mode_of(&app.ws.active_tab().state) == ShellMode::Sketch;
+    // Der Baum bleibt beim Wechsel in die Skizze und zurück stehen; seinen Monitor prüft der
+    // Wechsel trotzdem.
+    let last = egui::Id::unique("planora-undocked-mode");
+    if ctx.data_mut(|d| std::mem::replace(d.get_temp_mut_or(last, sketch), sketch)) != sketch {
+        crate::detach::recheck(ctx, Place::Tree);
+    }
     let of = |s: &DetachState| shell::Undocked {
-        tree: !sketch && is_undocked(ctx, s, Place::Tree),
+        tree: is_undocked(ctx, s, Place::Tree),
         right: !sketch && is_undocked(ctx, s, Place::Right),
         sketch_side: sketch && is_undocked(ctx, s, Place::SketchSide),
     };
@@ -673,12 +680,10 @@ pub fn show_fields(ctx: &egui::Context, app: &mut PlanoraApp) -> egui::Rect {
     // Im Skizzenmodus zeichnet `sketch_panel::show` Leiste, Skizzenfeld und Fuß an `rects`, im
     // Zeichnungsmodus `drawing_view::show_with` Werkzeug-, Ansichts- und Hinweisfeld.
     let undocked = undocked_places(ctx, app);
-    if rects.strip.is_none() {
-        if undocked.tree {
-            tree_window(ctx, &rects, app);
-        } else {
-            left_field(ctx, &rects, app);
-        }
+    if undocked.tree {
+        tree_window(ctx, &rects, app);
+    } else if rects.left.width() > 0.0 {
+        left_field(ctx, &rects, app);
     }
     if mode_before == ShellMode::Canvas {
         canvas_tool_field(ctx, &rects, app);

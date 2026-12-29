@@ -107,7 +107,7 @@ impl ShellState {
 }
 
 /// Welche Plätze im eigenen Fenster liegen und deshalb im Hauptfenster keine Spalte belegen.
-/// `tree` und `right` wirken in Modell und Zeichnung, `sketch_side` nur in der Skizze.
+/// `right` wirkt in Modell und Zeichnung, `sketch_side` nur in der Skizze.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Undocked {
     pub tree: bool,
@@ -127,7 +127,7 @@ pub struct ShellRects {
     pub status: Rect,
     pub banner: Option<Rect>,
     pub free: Rect,
-    /// Werkzeugleiste links (nur im Skizzenmodus; dort ist `left` leer).
+    /// Werkzeugleiste rechts neben der linken Spalte (nur im Skizzenmodus).
     pub strip: Option<Rect>,
     /// Werkzeugfeld der Zeichnung (nur im Zeichnungsmodus).
     pub tool: Option<Rect>,
@@ -168,11 +168,12 @@ pub fn top_icon_fits(content_width: f32, base_wanted: f32, lead: f32) -> bool {
 /// unter dem oberen Feld (bzw. unter dem Hinweis einer alten Version), die freie Fläche beginnt
 /// erst darunter. Das untere Feld ist dort das Hinweisfeld (gleiche Regeln wie das Befehlsfeld).
 ///
-/// Im Skizzenmodus entfällt die linke Spalte: an ihrer Stelle steht die
-/// Werkzeugleiste ([`STRIP_W`] breit, senkrecht mittig zur freien Fläche, höchstens so hoch wie
-/// sie), die freie Fläche beginnt links schon nach Leiste und Abstand. Rechte Spalte (Skizzenfeld),
-/// unteres Feld (Fußfeld), Status und Hinweis liegen wie im Modell. `left` ist dann ein leeres
-/// Rechteck an der Ecke der Leiste.
+/// Skizze: Der Browser bleibt links stehen (wie in Fusion), rechts daneben die Werkzeugleiste
+/// ([`STRIP_W`] breit, senkrecht mittig zur freien Fläche, höchstens so hoch wie sie); die freie
+/// Fläche beginnt nach Leiste und Abstand. Rechte Spalte (Skizzenfeld), unteres Feld (Fußfeld),
+/// Status und Hinweis liegen wie im Modell. Ist der Browser abgedockt oder bliebe neben ihm
+/// weniger als [`MIN_FREE`] frei, steht die Leiste am Rand, und `left` ist ein leeres Rechteck an
+/// ihrer Ecke.
 #[allow(clippy::too_many_arguments)]
 pub fn layout_in_mode(
     content: Rect,
@@ -184,10 +185,10 @@ pub fn layout_in_mode(
     read_only: bool,
     undocked: Undocked,
 ) -> ShellRects {
-    // Im Skizzenmodus ersetzt die Leiste die linke Spalte; rechts steht das Skizzenfeld.
+    // Rechts steht im Skizzenmodus das Skizzenfeld.
     let cols = match mode {
         ShellMode::Sketch => Undocked {
-            tree: false,
+            tree: undocked.tree,
             right: undocked.sketch_side,
             sketch_side: false,
         },
@@ -239,10 +240,12 @@ pub fn layout_in_mode(
         }
         ShellMode::Sketch => {}
     }
-    let left = content.left() + SHELL_INSET;
+    let edge = content.left() + SHELL_INSET;
+    let beside = r.left.right() + GAP;
+    let tree = !undocked.tree && r.free.max.x - (beside + STRIP_W + GAP) >= MIN_FREE;
+    let left = if tree { beside } else { edge };
     r.free.min.x = left + STRIP_W + GAP;
-    // Das Fußfeld darf breiter sein als zwischen den Spalten: links steht nur die schmale Leiste,
-    // und die rechte Spalte endet über ihm. So passen Zustand und „Skizze fertig stellen“ auch in
+    // Das Fußfeld darf breiter sein als zwischen den Spalten: Beide enden über ihm. So passen Zustand und „Skizze fertig stellen“ auch in
     // schmalen Fenstern; der Status weicht wie im Modell bis GAP vor dem Fuß zurück.
     let avail = content.width() - 2.0 * (SHELL_INSET + STRIP_W + GAP);
     let foot_w = bottom_width
@@ -261,7 +264,9 @@ pub fn layout_in_mode(
         .min(r.free.bottom() - h)
         .max(r.free.top());
     let strip = Rect::from_min_size(pos2(left, top), vec2(STRIP_W, h));
-    r.left = Rect::from_min_size(strip.min, vec2(0.0, 0.0));
+    if !tree {
+        r.left = Rect::from_min_size(strip.min, vec2(0.0, 0.0));
+    }
     r.strip = Some(strip);
     r
 }

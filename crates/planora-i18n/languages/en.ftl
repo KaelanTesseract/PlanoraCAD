@@ -1633,6 +1633,7 @@ sketch-project-skipped-other = { $count ->
     [one] One edge could not be projected and was skipped
    *[other] { $count } edges could not be projected and were skipped
 }
+sketch-project-axis-perpendicular = The axis is perpendicular to the sketch plane and would only be a point there.
 sketch-project-nothing-new = Nothing new: these edges are already projected or only give points
 sketch-intersect-unsupported = The sketch plane cannot be intersected with this face ({ $surface }) in this position
 sketch-intersect-freeform = This freeform face cannot be intersected in this position. A slightly different plane often helps.

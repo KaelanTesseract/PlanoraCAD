@@ -3941,6 +3941,12 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
                 let m = match kind {
                     ToolKind::Intersect => crate::msg!("sketch-pick-intersect"),
                     ToolKind::Silhouette => crate::msg!("sketch-pick-silhouette"),
+                    // Von vorn gesehen ist sie nur ein Punkt.
+                    _ if settings.filter == ProjectFilter::Entities
+                        && upright_axis_under(state, &map, p) =>
+                    {
+                        crate::msg!("sketch-project-axis-perpendicular")
+                    }
                     _ => crate::msg!("sketch-pick-project"),
                 };
                 if let Some(se) = state.sketch_session.as_mut() {
@@ -3949,6 +3955,18 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
             }
         }
     }
+}
+
+/// Liegt unter dem Zeiger `p` eine Konstruktions- oder BKS-Achse, die senkrecht zur Skizze steht?
+fn upright_axis_under(state: &AppState, map: &Mapper, p: Pos2) -> bool {
+    let world = |q: DVec3| map.to_screen3(map.frame.to_local(q));
+    let axes = state.axis_segments().into_iter().map(|(_, a, b, _)| (a, b));
+    let parts = state.ucs_axis_segments().into_iter();
+    axes.chain(parts.map(|(_, _, a, b)| (a, b))).any(|(a, b)| {
+        crate::state::along(a, b, map.frame.z)
+            && matches!((world(a), world(b)), (Some(a), Some(b))
+                if dist_to_segment(p, a, b) <= PICK_RADIUS_PX)
+    })
 }
 
 /// Die Achse des Ursprungs unter dem Zeiger `p`, über den Bildschirmabstand.

@@ -1154,6 +1154,37 @@ fn project_click_beside_the_axis_takes_nothing() {
     );
 }
 
+/// Handtest dev.10: Steht die Achse senkrecht zur Skizze, nennt „Projizieren“ den Grund statt der
+/// allgemeinen Meldung: schräg gesehen, von vorn (dort ist sie ein Punkt) und über den Browser.
+#[test]
+fn projecting_an_upright_axis_says_why_it_fails() {
+    use planora_app::state::{AxisPick, ProjectTarget};
+    let (mut v, axis) = construction_axis_view(ToolKind::Project);
+    v.s.try_close_sketch().unwrap();
+    // Die Achse läuft längs y; die Skizze auf XZ steht quer dazu.
+    open_new(&mut v.s, StandardPlane::XZ);
+    {
+        let (se, sk) = v.s.session_sketch_mut().unwrap();
+        se.choose_kind(sk, ToolKind::Project);
+    }
+    let want = planora_i18n::tr!("sketch-project-axis-perpendicular");
+    let toward = |v: &View| v.s.session_sketch().unwrap().frame().z.as_vec3();
+    for tilt in [Vec3::new(0.4, 0.0, 0.5), Vec3::ZERO] {
+        let mut cam = *v.s.camera();
+        cam.look_along(toward(&v) + tilt, Vec3::Z);
+        *v.s.camera_mut() = cam;
+        v.s.session_sketch_mut().unwrap().0.message = None;
+        v.frame(vec![]);
+        v.click(v.at3(DVec3::new(-20.0, 0.0, 0.0)));
+        let note = v.s.session_sketch_mut().unwrap().0.message.clone();
+        assert_eq!(note.map(|m| m.text()), Some(want.clone()), "{tilt}");
+    }
+    let target = ProjectTarget::Axis(AxisPick::Construction(axis));
+    let err = v.s.project_into_sketch(target, true).unwrap_err();
+    assert_eq!(err.to_string(), want);
+    assert!(v.s.sketch_draft.as_ref().unwrap().copies.is_empty());
+}
+
 /// Eine Ursprungsachse, wo kein Körper davor liegt: die feste Fusion-Strecke.
 #[test]
 fn project_click_in_view_takes_an_origin_axis() {
