@@ -160,3 +160,71 @@ fn touching_from_inside_as_measured() {
         assert!((v - want).abs() < 6e-4, "{what}: {v} statt {want}");
     }
 }
+
+/// Körper, die sich nur um 0,001 bis 0,00003 mm überlappen, gelten nicht als Berührung. Soll: das
+/// gemeinsame Volumen aus den Maßen, und so viele Flächen wie bei 1 mm Überlappung.
+#[test]
+fn a_tiny_overlap_is_a_cut() {
+    let cube = k().make_box(v3(10.0, 10.0, 10.0)).unwrap();
+    let rod = moved(
+        &k().make_cylinder(5.0, 10.0).unwrap(),
+        &DMat4::from_rotation_z(0.7),
+    );
+    // Abschnitt eines Kreises r 5 mit der Höhe h.
+    let segment = |h: f64| {
+        let half = (h * (10.0 - h)).sqrt();
+        let angle = half.atan2(5.0 - h);
+        25.0 * angle - (5.0 - h) * half
+    };
+    type Common<'a> = &'a dyn Fn(f64) -> f64;
+    let cases: [(&str, &Solid, &Solid, DVec3, DVec3, Common); 4] = [
+        ("Quader", &cube, &cube, v3(10.0, 3.0, 0.0), DVec3::X, &|d| {
+            70.0 * d
+        }),
+        (
+            "Stab an Quader",
+            &cube,
+            &rod,
+            v3(15.0, 5.0, 0.0),
+            DVec3::X,
+            &|d| 10.0 * segment(d),
+        ),
+        (
+            "Stab an Stab",
+            &rod,
+            &rod,
+            v3(10.0, 0.0, 0.0),
+            DVec3::X,
+            &|d| 20.0 * segment(0.5 * d),
+        ),
+        (
+            "Stab auf Stab",
+            &rod,
+            &rod,
+            v3(0.0, 0.0, 10.0),
+            DVec3::Z,
+            &|d| 25.0 * PI * d,
+        ),
+    ];
+    for (what, a, b, place, dir, common) in cases {
+        let put = |d: f64| {
+            let p = place - dir * d;
+            at(b, p.x, p.y, p.z)
+        };
+        let faces = |d: f64, op| k().boolean(a, &put(d), op).unwrap().faces.len();
+        for d in [1e-3, 1e-4, 3e-5] {
+            let label = format!("{what}, {d} mm");
+            all(&label, a, &put(d), common(d));
+            let both = k().boolean(a, &put(d), BoolOp::Intersection).unwrap();
+            let v = volume(&both);
+            assert!(
+                (v / common(d) - 1.0).abs() < 0.01,
+                "{label}: {v} statt {}",
+                common(d)
+            );
+            for op in [BoolOp::Union, BoolOp::Difference, BoolOp::Intersection] {
+                assert_eq!(faces(d, op), faces(1.0, op), "{label} {op:?}");
+            }
+        }
+    }
+}
