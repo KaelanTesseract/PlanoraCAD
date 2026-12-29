@@ -8,8 +8,9 @@ use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, StdAxi
 use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::*;
 use planora_i18n::{t as text_of, tr};
+use planora_kernel::profile::Profile;
 use planora_kernel::{BoolOp, Curve, Face, Id, Solid, Surface};
-use planora_math::{DVec2, DVec3, Frame, Tolerance};
+use planora_math::{DQuat, DVec2, DVec3, Frame, Tolerance};
 use planora_sketch::model::{PointId, Sketch};
 use std::f64::consts::PI;
 use std::time::Instant;
@@ -450,21 +451,36 @@ fn picked_steps_become_one_thread() {
 
 /// Bolzen Ø `diameter` × 30, die Wand bei z = 13 quer geteilt.
 fn split_bolt(d: &mut Document, diameter: f64) -> BodyRef {
-    let b = bolt(d, diameter, 30.0);
+    split_bolt_at(d, diameter, 30.0, 13.0)
+}
+
+fn split_bolt_at(d: &mut Document, diameter: f64, height: f64, at: f64) -> BodyRef {
+    let b = bolt(d, diameter, height);
+    split_wall(d, b, at)
+}
+
+/// Teilt die runde Wand von `b` in der Höhe `at`.
+fn split_wall(d: &mut Document, b: BodyRef, at: f64) -> BodyRef {
     let plane = FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
         base: PlaneBase::Standard(StandardPlane::XY),
-        distance: 13.0,
+        distance: at,
         to: None,
     }));
     let plane = d.add_feature("Ebene", plane).unwrap();
     let faces = FeatureKind::SplitFace(SplitFaceSpec {
-        faces: vec![pick(d, b, is_round)],
+        faces: vec![pick(d, b, is_wall)],
         tools: vec![SplitTool::Plane(PlaneBase::Plane(plane))],
         kind: FaceSplitKind::Surface { extend: true },
     });
+    let count = pick(d, b, is_wall).faces.len();
     let s = add(d, "Fläche teilen", faces);
-    assert_eq!(pick(d, s, is_round).faces.len(), 2);
+    assert_eq!(pick(d, s, is_wall).faces.len(), count + 1);
     s
+}
+
+/// Die runde Wand, aber kein Querloch.
+fn is_wall(f: &Face) -> bool {
+    matches!(f.surface, Surface::Cylinder { radius, .. } if radius > 2.0)
 }
 
 /// Die Wand ist quer geteilt. Beide Hälften gewählt: ein Gewinde; auf Maß lassen sie sich nicht
@@ -561,10 +577,283 @@ fn a_modeled_thread_above_a_cosmetic_one() {
     }
 }
 
-/// Beide Hälften liegen auf demselben Zylinder und kommen zusammen auf Maß; Gänge bekommt die gewählte.
+/// Die runde Wand von `s` zwischen den Höhen `lo` und `hi`.
+fn half(d: &Document, s: BodyRef, lo: f64, hi: f64) -> Vec<FacePick> {
+    let solid = d.body(s).unwrap();
+    let wall = faces(solid, is_wall).into_iter().find(|f| {
+        let edges = solid.faces[*f].outer.half_edges.iter();
+        let z = edges.map(|h| solid.vertices[solid.edges[h.edge].start].point.z);
+        let none = (f64::INFINITY, f64::NEG_INFINITY);
+        let (a, b) = z.fold(none, |(a, b), z| (a.min(z), b.max(z)));
+        (a - lo).abs() < 1e-9 && (b - hi).abs() < 1e-9
+    });
+    let wall = FaceRef::from_face(solid, wall.unwrap(), &Tolerance::default()).unwrap();
+    vec![FacePick {
+        body: s,
+        faces: vec![wall],
+    }]
+}
+
+/// T-D5, in Fusion gemessen: Von einer quer geteilten Wand kommt nur die gewählte Hälfte auf Maß,
+/// modelliert (1448,481) wie kosmetisch (1552,088). Die andere bleibt r 5.
+#[test]
+fn only_the_chosen_half_of_a_split_wall_is_worked() {
+    for (modeled, want) in [(true, 1448.481), (false, 1552.088)] {
+        let mut d = Document::new();
+        let s = split_bolt_at(&mut d, 10.0, 20.0, 8.0);
+        let mut t = step(half(&d, s, 0.0, 8.0), m10(false), false);
+        t.modeled = modeled;
+        let g = add(&mut d, "Gewinde", kind(t));
+        assert_near(volume(&d, g), want, 0.05);
+        let solid = d.body(g).unwrap();
+        let old = faces(solid, |f| is_radius(f, 5.0));
+        assert_eq!(old.len(), 1, "die obere Hälfte");
+        assert!(
+            solid.vertices.iter().any(|(_, v)| v.point.z == 8.0),
+            "die Stufe liegt an der Teilung"
+        );
+        assert_eq!(cosmetic_threads(&d).len(), usize::from(!modeled));
+        // Ein weiterer Schritt findet beide Hälften wieder.
+        assert!(FaceRef::from_face(solid, old[0], &Tolerance::default()).is_ok());
+    }
+}
+
+/// Dasselbe im Loch einer Platte und mit einer Fase am fernen Ende der stehenden Hälfte.
+#[test]
+fn the_other_half_keeps_its_chamfer_and_its_hole() {
+    // Loch: Ø 8,5 durch 20, geteilt bei 8.
+    let mut d = Document::new();
+    let b = block(&mut d, v(-10.0, -10.0, 0.0), v(20.0, 20.0, 20.0));
+    let pin = cylinder_at(&mut d, 8.5, 20.0, DVec3::ZERO);
+    let b = combine(&mut d, b, pin, BoolOp::Difference);
+    let s = split_wall(&mut d, b, 8.0);
+    let mut t = step(half(&d, s, 0.0, 8.0), m10(true), true);
+    t.modeled = false;
+    let minor = t.thread.dims.minor;
+    let g = add(&mut d, "Gewinde", kind(t));
+    let hole = PI / 4.0 * (minor * minor * 8.0 + 8.5 * 8.5 * 12.0);
+    assert_volume(&d, g, 8000.0 - hole);
+    assert_eq!(d.body(g).unwrap().faces.len(), 6 + 2 + 1);
+
+    // Bolzen mit Fase 1 oben: Die Fase bleibt am Ø 10.
+    let mut d = Document::new();
+    let b = bolt(&mut d, 10.0, 20.0);
+    let b = blend(&mut d, b, 5.0, 20.0, BlendArt::FaseGleich { abstand: 1.0 });
+    let whole = volume(&d, b);
+    let s = split_wall(&mut d, b, 8.0);
+    let mut t = step(half(&d, s, 0.0, 8.0), m10(false), false);
+    t.modeled = false;
+    let major = t.thread.dims.major;
+    let g = add(&mut d, "Gewinde", kind(t));
+    assert_volume(&d, g, whole - PI / 4.0 * (100.0 - major * major) * 8.0);
+}
+
+/// Zweimal geteilte Wand: nur die Mitte oder nur die beiden Enden gewählt. Ein Querloch in einem
+/// stehenden Stück bleibt, wie es ist.
+#[test]
+fn pieces_between_and_around_the_thread_stay() {
+    let major = m10(false).dims.major;
+    for drilled in [false, true] {
+        for (middle, modeled) in [(true, false), (false, false), (true, true)] {
+            let mut d = Document::new();
+            let mut b = bolt(&mut d, 10.0, 24.0);
+            if drilled {
+                b = cross_hole(&mut d, b, 3.0, 0.0, if middle { 4.0 } else { 11.0 });
+            }
+            let whole = volume(&d, b);
+            let s = split_wall(&mut d, b, 8.0);
+            let s = split_wall(&mut d, s, 14.0);
+            let picks = if middle {
+                half(&d, s, 8.0, 14.0)
+            } else {
+                let mut ends = half(&d, s, 0.0, 8.0);
+                ends[0]
+                    .faces
+                    .extend(half(&d, s, 14.0, 24.0).remove(0).faces);
+                ends
+            };
+            let mut t = step(picks, m10(false), false);
+            t.modeled = modeled;
+            let g = add(&mut d, "Gewinde", kind(t));
+            let length = if middle { 6.0 } else { 18.0 };
+            let ring = PI / 4.0 * (100.0 - major * major) * length;
+            let want = if modeled {
+                whole - PI * 25.0 * length + 1897.398 * length / 30.0
+            } else {
+                whole - ring
+            };
+            let got = volume(&d, g);
+            let what = format!("Loch {drilled}, Mitte {middle}, modelliert {modeled}");
+            assert!((got - want).abs() < 0.05, "{what}: {got}, erwartet {want}");
+        }
+    }
+}
+
+/// Richtung der Nutmitte am unteren Ende der runden Wand, die bei `end` beginnt: Dort ist der
+/// kürzere Bogen auf dem Grundkreis die Nut.
+fn groove_at(s: &Solid, axis: &Frame, root: f64) -> DVec3 {
+    let mut found = Vec::new();
+    for (_, e) in s.edges.iter() {
+        let mid = e.curve.point(0.5 * (e.t0 + e.t1));
+        let local = axis.to_local(mid);
+        let at_end = [e.t0, e.t1]
+            .iter()
+            .all(|t| axis.to_local(e.curve.point(*t)).z.abs() < 1e-6);
+        if at_end && local.z.abs() < 1e-6 && (local.truncate().length() - root).abs() < 1e-6 {
+            found.push((mid - axis.origin).normalize());
+        }
+    }
+    let [dir] = found[..] else {
+        panic!("{} Bögen am Grund", found.len());
+    };
+    dir
+}
+
+/// T-D5, in Fusion gemessen: Die Nutmitte liegt am Anfang der Wand bei Bezugsrichtung × Achse, die
+/// Bezugsrichtung ist die X-Richtung der Skizze.
+#[test]
+fn the_groove_starts_beside_the_sketch_direction() {
+    for internal in [false, true] {
+        for plane in [StandardPlane::XY, StandardPlane::XZ, StandardPlane::YZ] {
+            let frame = plane.frame();
+            let mut d = Document::new();
+            let spec = m10(internal);
+            let (r, root) = if internal {
+                (4.25, spec.dims.major / 2.0)
+            } else {
+                (5.0, spec.dims.minor / 2.0)
+            };
+            let mut sk = Sketch::new(frame, "Skizze", Tolerance::default());
+            let c = sk.add_point(0.0, 0.0).unwrap();
+            sk.add_circle(c, r).unwrap();
+            if internal {
+                sk.add_circle(c, 12.0).unwrap();
+            }
+            let found = sk.profiles();
+            // Beim Loch der Ring zwischen beiden Kreisen.
+            let ring = |p: &Profile| p.holes.len() == usize::from(internal);
+            let ring = found.profiles.iter().position(ring).unwrap();
+            let profiles = ProfileSel::Refs(vec![found.refs[ring].clone()]);
+            let sketch = sketch(&mut d, sk, SketchPlane::Standard(plane));
+            let solid = FeatureKind::Extrude {
+                sketch,
+                profiles,
+                height: 20.0,
+                taper: 0.0,
+                options: None,
+            };
+            let b = add(&mut d, "Extrusion", solid);
+            let picks = vec![pick(&d, b, |f| is_radius(f, r))];
+            let g = add(&mut d, "Gewinde", kind(step(picks, spec, internal)));
+            let got = groove_at(d.body(g).unwrap(), &frame, root);
+            let want = frame.x.cross(frame.z);
+            assert!(
+                got.distance(want) < 1e-6,
+                "{plane:?} innen {internal}: {got}"
+            );
+        }
+    }
+}
+
+/// Der Winkel hängt an der Wand, nicht am Gewinde und nicht am Körper: am Drehkörper, nach einer
+/// Drehung um 37° und bei „12 lang ab oben“ (T-D5).
+#[test]
+fn the_groove_follows_the_wall() {
+    let root = m10(false).dims.minor / 2.0;
+    let mut d = Document::new();
+    let mut sk = Sketch::new(StandardPlane::XZ.frame(), "Skizze", Tolerance::default());
+    let p = [(0.0, 0.0), (5.0, 0.0), (5.0, 20.0), (0.0, 20.0)];
+    let p = p.map(|(x, y)| sk.add_point(x, y).unwrap());
+    let lines = [0, 1, 2, 3].map(|i| sk.add_line(p[i], p[(i + 1) % 4]).unwrap());
+    let profiles = ProfileSel::Refs(sk.profiles().refs);
+    let sketch = sketch(&mut d, sk, SketchPlane::Standard(StandardPlane::XZ));
+    let turned = FeatureKind::Revolve {
+        sketch,
+        profiles,
+        axis: lines[3],
+        options: None,
+    };
+    let b = add(&mut d, "Drehung", turned);
+    let axis = |d: &Document, r: BodyRef| {
+        let solid = d.body(r).unwrap();
+        let wall = faces(solid, |f| is_radius(f, 5.0))[0];
+        let Surface::Cylinder { frame, .. } = solid.faces[wall].surface else {
+            unreachable!()
+        };
+        frame
+    };
+    let up = Frame::WORLD;
+    let of_wall = axis(&d, b);
+    let t = kind(m10_on(&d, b, false));
+    let g = add(&mut d, "Gewinde", t);
+    let got = groove_at(d.body(g).unwrap(), &of_wall, root);
+    let want = of_wall.x.cross(of_wall.z);
+    assert!(got.distance(want) < 1e-6, "Drehkörper: {got}");
+    assert!(
+        (want.y.abs() - 1.0).abs() < 1e-9,
+        "Bezug ist X: {of_wall:?}"
+    );
+
+    let mut d = Document::new();
+    let b = bolt(&mut d, 10.0, 20.0);
+    let turn = FeatureKind::MoveBodies(BodyMove {
+        bodies: vec![b],
+        motion: Motion::Free {
+            rotation: DQuat::from_rotation_z(37f64.to_radians()),
+            translation: DVec3::ZERO,
+        },
+    });
+    let b = add(&mut d, "Verschieben", turn);
+    let t = kind(m10_on(&d, b, false));
+    let g = add(&mut d, "Gewinde", t);
+    let got = groove_at(d.body(g).unwrap(), &up, root);
+    assert!(got.distance(v(0.602, -0.799, 0.0)) < 1e-3, "gedreht: {got}");
+
+    let mut d = Document::new();
+    let b = bolt(&mut d, 10.0, 20.0);
+    let mut t = m10_on(&d, b, false);
+    t.part = part(ThreadEnd::High, 12.0, 0.0);
+    let g = add(&mut d, "Gewinde", kind(t));
+    let top = Frame {
+        origin: DVec3::Z * 20.0,
+        ..up
+    };
+    let got = groove_at(d.body(g).unwrap(), &top, root);
+    let angle = got.y.atan2(got.x).to_degrees();
+    assert_near(angle, 30.0, 1e-3);
+}
+
+/// T-D5: Zwei Körper übereinander bekommen je ihren eigenen Anfang; eine Fase nach dem kosmetischen
+/// Gewinde geht.
+#[test]
+fn stacked_bodies_and_a_later_chamfer_match_fusion() {
+    let mut d = Document::new();
+    let low = cylinder_at(&mut d, 10.0, 8.0, DVec3::ZERO);
+    let high = cylinder_at(&mut d, 10.0, 12.0, DVec3::Z * 8.0);
+    let picks = [low, high].map(|b| pick(&d, b, is_round)).to_vec();
+    let g = add(&mut d, "Gewinde", kind(step(picks, m10(false), false)));
+    assert_volume(&d, g, 505.972);
+    assert_volume(&d, BodyRef { index: 1, ..g }, 758.958);
+
+    let mut d = Document::new();
+    let b = bolt(&mut d, 10.0, 20.0);
+    let mut t = m10_on(&d, b, false);
+    t.modeled = false;
+    let g = add(&mut d, "Gewinde", kind(t));
+    let radius = m10(false).dims.major / 2.0;
+    let c = blend(
+        &mut d,
+        g,
+        radius,
+        20.0,
+        BlendArt::FaseGleich { abstand: 1.0 },
+    );
+    assert_volume(&d, c, 1509.601);
+}
+
+/// Gänge bekommt die gewählte Hälfte bis genau an die Teilung; die andere bleibt, wie sie war.
 #[test]
 fn one_half_of_a_wall_split_across() {
-    let major = m10(false).dims.major;
     for diameter in [10.0, 12.0] {
         for (half, turns) in [((0.0, 13.0), 13.0), ((13.0, 30.0), 17.0)] {
             let mut d = Document::new();
@@ -583,7 +872,8 @@ fn one_half_of_a_wall_split_across() {
                 faces: vec![wall],
             }];
             let g = add(&mut d, "Gewinde", kind(step(picks, m10(false), false)));
-            let smooth = PI / 4.0 * major * major * (30.0 - turns);
+            // Die andere Hälfte bleibt, wie sie war (Fusion, T-D5).
+            let smooth = PI / 4.0 * diameter * diameter * (30.0 - turns);
             assert_volume(&d, g, smooth + 1897.398 * turns / 30.0);
             assert_turns(&d, g, half);
         }

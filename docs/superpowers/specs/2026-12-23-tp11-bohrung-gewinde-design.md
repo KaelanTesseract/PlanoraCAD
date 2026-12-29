@@ -305,8 +305,8 @@ Offen ist nur die Rechenzeit: Längsschnitte brauchen bei 20 Gängen 45 bis 50 M
 sind heute 15 Millionen; eine Längsnut braucht mehr als das Doppelte davon. Das löst Aufgabe 3 im Plan.
 
 **Abweichungen von Fusion:** Eine Flanke besteht aus zwei Flächen je Gang statt aus einer; die Nähte werden
-nicht gezeichnet. Höchstens 200 Gänge je Wand, darüber ein Fehler mit Grund. Der Startwinkel des Gangs kann
-abweichen. Kegelige Gewinde gibt es nicht modelliert, wie in Fusion.
+nicht gezeichnet. Höchstens 200 Gänge je Wand, darüber ein Fehler mit Grund. Der Startwinkel des Gangs folgt
+Fusion (Messung T-D5). Kegelige Gewinde gibt es nicht modelliert, wie in Fusion.
 An Wänden mit Querloch oder Nut rückt der Kernel die Wand für den Schnitt weg. Eine zur Wand hin gerundete Kante
 und eine geteilte ebene Fläche an der Wand gehen deshalb nur, wenn die Wand mindestens 0,1 % des Radius über der
 Spitze steht und an Ebenen quer zur Achse oder an Kegeln um sie endet (Stirn, Kopf, Fase, Senkung, Bohrgrund);

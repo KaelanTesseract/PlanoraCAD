@@ -26,8 +26,9 @@ pub const WALL_INSET: f64 = 0.02;
 /// Weniger Punkte je Gang zeichnet auch ein gekürzter Linienzug nicht; er bekommt dann weniger
 /// Gänge.
 pub const MIN_POINTS_PER_TURN: usize = 8;
-/// Höchstens so viele Schritte hat ein Linienzug.
-pub const MAX_LINE_STEPS: usize = 20_000;
+/// Höchstens so viele Schritte hat ein Linienzug: alle, die das Dokument hat. Eine einzelne lange
+/// Gewindestange wird so nicht gröber, solange die übrigen Gewinde Platz lassen.
+pub const MAX_LINE_STEPS: usize = MAX_TOTAL_STEPS;
 /// Höchstens so viele Schritte haben alle Gewinde eines Dokuments zusammen (je Linie bleibt
 /// mindestens einer): Jeder Schritt wird in jedem Bild gezeichnet.
 pub const MAX_TOTAL_STEPS: usize = 100_000;

@@ -5242,8 +5242,9 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 - **Langloch, Linie am anderen Ende:** Das Gewinde an einem Ende bringt beide Enden auf das Maß, die Linie
   liegt nur auf den gewählten. Ob Fusion sie auch am nicht gewählten Ende zeichnet, ist nicht gemessen.
 - **Stufen, die erst ein späterer Schritt verschmilzt:** Bekommt erst ein weiterer Schritt den Nachbarn auf
-  dasselbe Maß, behält die gemeinsame Fläche nur eine Marke. Die Linie der anderen Stufe fehlt dann.
-  In einem gemeinsamen Schritt gewählt, tragen beide die Linie.
+  dasselbe Maß, behält die gemeinsame Fläche nur eine Marke. ~~Die Linie der anderen Stufe fehlt dann.~~ Erledigt
+  (2026-12-29, T-B2): Beide Linien bleiben. Ausnahme: Zwischen den beiden Gewinden wurde der Körper verschoben,
+  gedreht oder gestreckt. Wie Fusion das zeichnet, ist nicht gemessen.
 - **Teilen und Kombinieren (TP 13):** Jedes Stück zeigt die Linie, soweit seine Wand reicht; beim Kombinieren
   auch an der Wand, die vom Werkzeug kommt, mit und ohne „Werkzeuge beibehalten“. Ein abgezogener Gewindebolzen
   hinterlässt keine Linie im Loch, ein abgezogenes Teil mit Gewindeloch keine am Zapfen. An einer halben Wand
@@ -5254,11 +5255,9 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   Schraubenlinie kann dort versetzt sein. In Fusion nicht gemessen.
 - **Zwei Gewinde auf derselben Fläche (eigene Entscheidung):** Wo sie sich überdecken, zeigt die Ansicht nur
   das im Verlauf spätere; vom älteren bleibt der Rest. In Fusion nicht gemessen.
-  Besteht die Wand aus Flächen mit verschiedenen Marken (vor allem zwei Halbschalen aus einer STEP-Datei) und
-  trägt nur eine davon das spätere Gewinde, bleibt die ältere Linie ganz stehen; beide liegen dann übereinander.
-  Grund: Die Überdeckung zählt je Fläche (`Covered` in `cosmetic_thread.rs`), nicht je Achse und Durchmesser.
-  Mit „Fläche teilen“ geteilte Wände sind nicht betroffen: Beide Hälften behalten ihre Marke, und das spätere
-  Gewinde gilt für beide. Ob Fusion bei der Wahl einer Hälfte auch die andere mitnimmt, ist nicht gemessen.
+  ~~Besteht die Wand aus Flächen mit verschiedenen Marken (vor allem zwei Halbschalen aus einer STEP-Datei) und
+  trägt nur eine davon das spätere Gewinde, bleibt die ältere Linie ganz stehen; beide liegen dann übereinander.~~
+  Erledigt (2026-12-29, T-B3): Die Überdeckung zählt je Achse, Durchmesser und Seite (`Cover` in `cosmetic_thread.rs`).
 
 ### Grenzen der Bohrung
 
@@ -5268,7 +5267,8 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   nichts weg und warnt nicht.
 - **Austritt an Freiformkanten genähert:** Bei „Alle“ endet das Gewinde an der tiefsten von 65
   Stellen je Freiformkante. Eine Länge genau am Austritt kann knapp abgelehnt werden.
-- **Sehr viele Gewindelinien:** Eine Linie hat höchstens 20 000 Schritte, alle zusammen 100 000.
+- **Sehr viele Gewindelinien:** Alle Linien zusammen haben höchstens 100 000 Schritte; eine einzelne darf sie seit
+  dem 29.12.2026 allein ausschöpfen (T-A10, vorher 20 000). Bis 12 500 Gänge im Dokument stimmt die Zahl der Gänge.
   Darüber wird sie gröber und zeigt weniger Gänge als das Gewinde hat. Maße und Körper bleiben gleich.
 - **Modelliertes Gewinde an einer Wand mit Aussparung:** Eine gerundete Kante zwischen Querloch oder Nut und der
   Wand und eine geteilte ebene Fläche an der Wand gehen nur, wenn die Wand mindestens 0,1 % des Radius über der
@@ -5309,8 +5309,8 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   gerundeten Kante eines Quaders kommt bei jedem Ausgangsmaß ein Fehler mit Grund; kosmetisch geht es. Die
   Nachbarn müssten beim Zuschneiden der Gänge mitwandern, das kann der Kernel nicht. In Fusion ist nur gemessen, dass
   sie beim Aufmaß mitwandern.
-- **Quer geteilte Wand:** Ist nur eine Hälfte gewählt, kommen beide auf das Maß des Gewindes. In Fusion ist das nicht
-  gemessen.
+- ~~**Quer geteilte Wand:** Ist nur eine Hälfte gewählt, kommen beide auf das Maß des Gewindes.~~ Erledigt (2026-12-29,
+  T-D5, gemessen): Nur die gewählte Hälfte kommt auf Maß (`offset_wall_parts`). Schräg geteilte Wände wandern weiter ganz.
 - **Modelliertes Gewinde knapp unter einer schrägen Stirn:** Endet es kurz vor der höchsten Stelle der Wand und
   läuft die Nut darunter durch, bleibt der Rest darüber als loser Splitter stehen (Beispiel M10, Stirn 17° schräg,
   Ende 0,033 mm darunter: 0,002 mm³). Das ist geometrisch richtig, deshalb wirft das Programm ihn nicht weg.
@@ -5345,14 +5345,14 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 - ~~**Vormerkung, Größe:** `thread_form/trimmed.rs` hat über 1300 Zeilen (Umgebung, Hindernisse, Schnitt, Marken). Bei der
   nächsten Änderung aufteilen.~~ Erledigt (2026-12-28): aufgeteilt in `thread_form/trimmed/` (`mod.rs`, `wall.rs`, `trimmer.rs`, `parts.rs`).
 - **Modellierte Gewinde, Grenzen des Programms:** Steigung ab 0,2 mm, kleinstes Maß im Profil 0,01 mm, Radius bis
-  400 mm, höchstens 200 Gänge je Wand. Darüber und darunter ein Fehler mit Grund. Der Startwinkel des Gangs kann von
-  Fusion abweichen; jede Gewindefläche besteht aus zwei Abschnitten je Gang, die Nähte sind weder in der Ansicht
+  400 mm, höchstens 200 Gänge je Wand. Darüber und darunter ein Fehler mit Grund. Der Startwinkel des Gangs folgt seit dem
+  29.12.2026 Fusions Regel (T-D5: Nutmitte am Anfang der Wand bei Bezugsrichtung × Achse); jede Gewindefläche besteht aus zwei Abschnitten je Gang, die Nähte sind weder in der Ansicht
   noch in der Zeichnung noch bei „Körper projizieren“ Kanten. Projizierst du eine einzelne Gewindefläche, zählt ihr
   ganzer Rand, also auch die Nähte.
 - **Gänge zweier Körper übereinander:** Jeder Teil der Wand hat seinen eigenen Anfang, an der Fuge laufen die Gänge
-  nicht durch. In Fusion ist das nicht gemessen.
-- **„Modelliert“ in den Eigenschaften:** Die Eigenschaften von „Gewinde“ und „Bohrung“ nennen den Haken nicht; man
-  sieht ihn nur beim Bearbeiten.
+  nicht durch. Fusion macht es ebenso (gemessen, T-D5).
+- ~~**„Modelliert“ in den Eigenschaften:** Die Eigenschaften von „Gewinde“ und „Bohrung“ nennen den Haken nicht; man
+  sieht ihn nur beim Bearbeiten.~~ Erledigt (2026-12-29, T-A8): Beide haben die Zeile „Modelliert“ (an oder aus).
 - **„Gewinde“ merkt sich „Modelliert“ nicht, „Bohrung“ schon** (mit ihren übrigen Startwerten).
 - ~~**OK und Übernehmen rechnen im Oberflächen-Thread** (alle Fenster über `finish_run`): Das Fenster steht so lange. Bei
   modellierten Gewinden ist das spürbar. Schritt samt Netz im Release unter Windows (27.12.2026, Messtests

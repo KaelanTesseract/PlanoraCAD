@@ -67,7 +67,6 @@ fn with(s: &Solid, cutouts: &[Cutout]) -> Solid {
 /// Inhalt der Nut von `start` bis `end`, der nicht schon in einer Aussparung liegt. Die Wand
 /// beginnt in der Höhe `low`. Nur aus den Formeln des Gewindes, ohne den Kernel.
 fn removed(f: &ThreadForm, low: f64, [start, end]: [f64; 2], cutouts: &[Cutout]) -> f64 {
-    let internal = f.crest < f.root;
     let (rings, around) = (24, 720);
     let layers = ((end - start) / f.pitch * 48.0).ceil() as u32;
     let dr = (f.root - f.crest).abs() / f64::from(rings);
@@ -76,8 +75,8 @@ fn removed(f: &ThreadForm, low: f64, [start, end]: [f64; 2], cutouts: &[Cutout])
     let mut sum = 0.0;
     for layer in 0..layers {
         let up = start + (f64::from(layer) + 0.5) * dz;
-        // Auf +Y liegt unten außen die Mitte der Spitze, innen die der Nut.
-        let middle = FRAC_PI_2 + hand * TAU * up / f.pitch + if internal { 0.0 } else { PI };
+        // Die Mitte der Nut liegt unten auf −Y (Fusion, T-D5).
+        let middle = -FRAC_PI_2 + hand * TAU * up / f.pitch;
         for ring in 0..rings {
             let r = f.crest.min(f.root) + (f64::from(ring) + 0.5) * dr;
             let half = PI - f.half_width(r);
@@ -342,9 +341,12 @@ fn thread_keeps_its_place() {
                 } else {
                     f.half_width(r)
                 };
-                let turn = p.y.atan2(p.x) - FRAC_PI_2 - hand * TAU * (p.z - low) / f.pitch;
+                // Unten liegt außen die Spitze auf +Y, innen die Nut auf −Y.
+                let base = if internal { -FRAC_PI_2 } else { FRAC_PI_2 };
+                let turn = p.y.atan2(p.x) - base - hand * TAU * (p.z - low) / f.pitch;
                 let turn = (turn + PI).rem_euclid(TAU) - PI;
-                let near_hole = p.distance(DVec3::new(0.0, r, low + 6.0)) < 0.5;
+                // Das Querloch geht ganz durch.
+                let near_hole = p.distance(DVec3::new(0.0, r * p.y.signum(), low + 6.0)) < 0.5;
                 if !near_hole {
                     worst = (worst.0.max((turn.abs() - half).abs() * r), worst.1 + 1);
                 }
@@ -858,10 +860,14 @@ fn assert_faces_stay_whole(s: &Solid, f: ThreadForm, span: [f64; 2], what: &str)
     }
 }
 
-/// Das Querloch läuft über das Ende der Wand hinaus.
+/// Das Querloch läuft über das Ende der Wand hinaus. Es liegt neben der Nut, innen also um eine
+/// halbe Drehung versetzt: Träfe es dort auf ihre Stirn, trennte sie wirklich einen Zwickel ab.
 #[test]
 fn cross_hole_over_the_end_of_the_wall_stays_whole() {
-    let hole = |z: f64, tilt: f64| [cross_hole(1.2, z, 0.3, tilt, 0.2)];
+    let hole = |z: f64, tilt: f64, internal: bool| {
+        let turn = if internal { 0.3 + PI } else { 0.3 };
+        [cross_hole(1.2, z, turn, tilt, 0.2)]
+    };
     let head = union(&cylinder(8.0, -5.0, 5.0), &bolt(12.0));
     let chamfer = turned(&[
         (0.0, 0.0),
@@ -886,7 +892,12 @@ fn cross_hole_over_the_end_of_the_wall_stays_whole() {
             ("Senkung", &sunk, inner, 11.8),
         ] {
             let what = format!("{what}, Neigung {tilt}");
-            assert_faces_stay_whole(&with(s, &hole(z, tilt)), f, [0.0, 12.0], &what);
+            assert_faces_stay_whole(
+                &with(s, &hole(z, tilt, f.crest < f.root)),
+                f,
+                [0.0, 12.0],
+                &what,
+            );
         }
     }
 }

@@ -54,8 +54,8 @@ pub(super) struct ThreadFaces {
 }
 
 /// Freier Gewindekörper von `z0` bis `z1` in `frame`. Beim Innengewinde ist es der Kern, der im
-/// Loch steckt. In der Höhe `anchor` liegt außen die Mitte der Spitze, innen die Mitte der Nut auf
-/// der +Y-Achse.
+/// Loch steckt. In der Höhe `anchor` liegt die Mitte der Nut auf der −Y-Achse, außen also die Mitte
+/// der Spitze auf der +Y-Achse (Fusion, T-D5).
 pub fn thread_body(
     form: &ThreadForm,
     frame: &Frame,
@@ -230,7 +230,13 @@ impl Builder<'_> {
     }
 
     fn section(&self, solid: &mut Solid, z: f64) -> Result<Section, ThreadFormError> {
-        let angle = (FRAC_PI_2 + self.turn(z - self.anchor)).rem_euclid(TAU);
+        // Beim Winkel 0 liegt außen die Spitze auf der X-Achse, innen die Nut.
+        let base = if self.form.is_internal() {
+            -FRAC_PI_2
+        } else {
+            FRAC_PI_2
+        };
+        let angle = (base + self.turn(z - self.anchor)).rem_euclid(TAU);
         let o = &self.outline;
         let corners = o
             .corners()

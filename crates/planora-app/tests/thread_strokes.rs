@@ -139,7 +139,7 @@ fn a_tapered_thread_follows_the_shrinking_wall() {
 /// gekürzte Linie läuft weiter von Anfang bis Ende auf der Wand, mit weniger, aber runden Gängen.
 #[test]
 fn a_tiny_pitch_or_a_very_long_thread_stays_within_the_limit() {
-    for (pitch, end) in [(1e-3, 12.0), (0.25, 5_000.0), (1.5, 1_300.0)] {
+    for (pitch, end) in [(1e-3, 12.0), (0.25, 5_000.0), (1.5, 6_500.0)] {
         let mut t = thread(true, 0.0);
         (t.pitch, t.end) = (pitch, end);
         let line = thread_polyline(&t);
@@ -157,6 +157,19 @@ fn a_tiny_pitch_or_a_very_long_thread_stays_within_the_limit() {
     let mut t = thread(true, 0.0);
     t.pitch = 1e-300;
     assert_eq!(thread_polyline(&t).len(), MAX_LINE_STEPS + 1);
+}
+
+/// T-A10: Eine lange Gewindestange (M3, 1 m, 2000 Gänge) zeigt alle Gänge fein, solange das Dokument
+/// Schritte übrig hat.
+#[test]
+fn a_long_rod_keeps_its_fine_line() {
+    let mut t = thread(true, 0.0);
+    (t.pitch, t.start, t.end) = (0.5, 0.0, 1000.0);
+    assert_eq!(thread_polyline(&t).len(), 2000 * POINTS_PER_TURN + 1);
+    let [line] = &thread_polylines(&[t])[..] else {
+        panic!("eine Linie erwartet");
+    };
+    assert_eq!(line.len(), 2000 * POINTS_PER_TURN + 1);
 }
 
 #[test]
