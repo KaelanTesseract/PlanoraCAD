@@ -378,16 +378,19 @@ fn split_plane_at_the_end_of_the_wall() {
 
 // --- Kein Platz ---
 
+/// Die Nut endet unter der Stufe, das Material darüber bleibt (wie in Fusion unter einem schmalen Kopf).
 #[test]
-fn counterbore_smaller_than_the_root_is_refused() {
+fn a_counterbore_smaller_than_the_root_covers_the_groove() {
     let f = form(M10_INNER);
     let sunk = |r: f64| minus(&plate(20.0), &cylinder(r, 15.0, 9.0));
+    // Was die Nut wegnimmt, hängt nicht von der Senkung ab.
+    let groove = volume(&sunk(5.2)) - volume(&threaded(&sunk(5.2), f, 0.0, 15.0));
     for r in [4.4, 4.8, 5.099] {
-        assert_refused(&sunk(r), f, 0.0, 15.0, ThreadFormError::Neighbour);
+        let t = threaded(&sunk(r), f, 0.0, 15.0);
+        assert_volume(&t, volume(&sunk(r)) - groove, 1e-6);
         // Mit Abstand zur Senkung bleibt der Körper heil.
         threaded(&sunk(r), f, 0.0, 14.0);
     }
-    threaded(&sunk(5.2), f, 0.0, 15.0);
 }
 
 #[test]
@@ -403,7 +406,7 @@ fn head_smaller_than_the_root_is_refused() {
 }
 
 #[test]
-fn undercut_shallower_than_the_thread_is_refused() {
+fn an_undercut_shallower_than_the_thread_covers_the_groove() {
     let f = form(M10);
     let undercut = |r: f64| {
         turned(&[
@@ -417,8 +420,9 @@ fn undercut_shallower_than_the_thread_is_refused() {
             (0.0, 20.0),
         ])
     };
-    assert_refused(&undercut(4.5), f, 0.0, 13.0, ThreadFormError::Neighbour);
-    threaded(&undercut(3.5), f, 0.0, 13.0);
+    let groove = volume(&undercut(3.5)) - volume(&threaded(&undercut(3.5), f, 0.0, 13.0));
+    let t = threaded(&undercut(4.5), f, 0.0, 13.0);
+    assert_volume(&t, volume(&undercut(4.5)) - groove, 1e-6);
 }
 
 #[test]

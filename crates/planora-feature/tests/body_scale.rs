@@ -38,13 +38,6 @@ fn error(d: &Document, id: FeatureId) -> String {
     }
 }
 
-/// Meldung der Schale an einem ovalen Zylinder.
-fn oval_refused() -> String {
-    let surface = tr!("kernel-surface-elliptic-cylinder");
-    let detail = tr!("kernel-elliptic-unsupported", surface = surface);
-    tr!("feature-err-kernel", detail = detail)
-}
-
 /// Fügt den Schritt hinzu; er muss sich berechnen lassen.
 #[track_caller]
 fn add(d: &mut Document, name: &str, kind: FeatureKind) -> FeatureId {
@@ -815,7 +808,7 @@ fn an_oval_body_goes_through_the_other_steps() {
 }
 
 #[test]
-fn a_scaled_box_can_be_shelled_an_oval_roll_not() {
+fn a_scaled_box_and_an_oval_roll_can_be_shelled() {
     let (mut d, a, _) = two_boxes();
     let s = add_scale(&mut d, &[a], axes(2.0, 1.0, 1.0));
     let h = shell(&mut d, body(s, 0));
@@ -830,8 +823,11 @@ fn a_scaled_box_can_be_shelled_an_oval_roll_not() {
     let r = roll(&mut d);
     let s = add_scale(&mut d, &[r], axes(2.0, 1.0, 1.0));
     let h = shell(&mut d, body(s, 0));
-    assert_eq!(error(&d, h), oval_refused());
-    assert_eq!(visible(&d), vec![body(s, 0)]);
+    ok(&d, h);
+    // Innen 2 mm weniger ringsum; 48,442… ist der Umfang des Ovals 10 × 5.
+    let hollow = 50.0 * PI - 2.0 * 48.442_241_1 + 4.0 * PI;
+    has_volume(&d, body(h, 0), 500.0 * PI - 6.0 * hollow);
+    assert_eq!(visible(&d), vec![body(h, 0)]);
 }
 
 #[test]

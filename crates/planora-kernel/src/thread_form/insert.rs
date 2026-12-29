@@ -8,9 +8,11 @@
 //! Wände mit Aussparungen bearbeitet [`insert_trimmed`].
 
 use super::build::{END_ROLE, Skin, add_thread_faces, check_length, raised, tag};
+use super::open_side::insert_open;
 use super::profile::MIN_SIZE;
 use super::room::Room;
 use super::trimmed::{insert_trimmed, resized};
+use super::under::insert_under;
 use super::{ThreadForm, ThreadFormError};
 use crate::geometry::{Curve, Surface, UvRect};
 use crate::ids::Id;
@@ -68,6 +70,33 @@ pub fn insert_thread(
         return Err(ThreadFormError::Cancelled);
     }
     cut.form.check()?;
+    match insert_in_front(solid, wall, cut, tol, cancel) {
+        Err(
+            blocked @ (ThreadFormError::Protrusion
+            | ThreadFormError::Neighbour
+            | ThreadFormError::Smooth),
+        ) => match insert_under(solid, wall, cut, tol, cancel) {
+            Err(ThreadFormError::Cancelled) => Err(ThreadFormError::Cancelled),
+            Err(_) if blocked == ThreadFormError::Smooth => {
+                match insert_open(solid, wall, cut, tol, cancel) {
+                    Err(ThreadFormError::Cancelled) => Err(ThreadFormError::Cancelled),
+                    open => open.map_err(|_| blocked),
+                }
+            }
+            under => under.map_err(|_| blocked),
+        },
+        done => done,
+    }
+}
+
+/// [`insert_thread`], ohne unter vorstehendem Material durchzuschneiden.
+pub(super) fn insert_in_front(
+    solid: &Solid,
+    wall: Id<Face>,
+    cut: &ThreadCut,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Result<Solid, ThreadFormError> {
     let Some(smooth) = SmoothWall::new(solid, wall, tol) else {
         return insert_trimmed(solid, wall, cut, tol, cancel);
     };

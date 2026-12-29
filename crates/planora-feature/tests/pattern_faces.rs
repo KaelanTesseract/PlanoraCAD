@@ -8,7 +8,6 @@ use planora_feature::pattern::mirror::MirrorStep;
 use planora_feature::pattern::step::*;
 use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature};
 use planora_feature::*;
-use planora_i18n::tr;
 use planora_math::{DVec3, Tolerance};
 
 const OPT: Compute = Compute::Optimized;
@@ -576,7 +575,21 @@ fn uneven_plate(d: &mut Document, dz: f64) {
 
 /// Dreht das Halbprofil `half` (Abstand von der Achse, Höhe) um die Achse (20 | 20) und zieht es ab.
 fn turned_cut(d: &mut Document, half: &[(f64, f64)]) -> FeatureId {
-    use planora_feature::revolve_options::RevolveOptions;
+    spun_cut(d, half, 0.0, 360.0)
+}
+
+/// Wie [`turned_cut`], nur um `angle` Grad gedreht.
+fn turned_cut_by(d: &mut Document, half: &[(f64, f64)], angle: f64) -> FeatureId {
+    spun_cut(d, half, 0.0, angle)
+}
+
+/// Wie [`turned_cut`], die Achse aber um `tilt` Grad gegen die Senkrechte geneigt.
+fn tilted_cut(d: &mut Document, half: &[(f64, f64)], tilt: f64) -> FeatureId {
+    spun_cut(d, half, tilt, 360.0)
+}
+
+fn spun_cut(d: &mut Document, half: &[(f64, f64)], tilt: f64, angle: f64) -> FeatureId {
+    use planora_feature::revolve_options::{RevolveExtent, RevolveOptions};
     use planora_sketch::model::Sketch;
     let plane = PlaneDef::Offset {
         base: PlaneBase::Standard(StandardPlane::XZ),
@@ -591,7 +604,9 @@ fn turned_cut(d: &mut Document, half: &[(f64, f64)]) -> FeatureId {
     let points: Vec<_> = half
         .iter()
         .map(|(r, z)| {
-            let p = frame.to_local(DVec3::new(20.0 + r, 20.0, *z));
+            let (sin, cos) = tilt.to_radians().sin_cos();
+            let (x, z) = (r * cos + z * sin, z * cos - r * sin);
+            let p = frame.to_local(DVec3::new(20.0 + x, 20.0, z));
             sk.add_point(p.x, p.y).unwrap()
         })
         .collect();
@@ -615,6 +630,12 @@ fn turned_cut(d: &mut Document, half: &[(f64, f64)]) -> FeatureId {
         options: Some(Box::new(RevolveOptions {
             op: BodyOp::Cut,
             participants: planora_feature::extrude_options::Participants::Auto,
+            extent: if angle == 360.0 {
+                RevolveExtent::Full
+            } else {
+                RevolveExtent::Angle
+            },
+            angle,
             ..Default::default()
         })),
     };
@@ -660,15 +681,16 @@ fn a_countersink_keeps_its_copy_with_the_tip_in_the_material() {
 }
 
 /// Durchgangsloch als Kegel, r 4 bei z 0, r 1 bei z 10. „Identisch“ und „Angepasst“ enden wie
-/// gemessen bei z 10. „Optimiert“ läuft in Fusion bei +5 in der Spitze (z 13,333) aus; das kann das
-/// Einsetzen von Flächen noch nicht und sagt es, statt die Kopie wegzulassen.
+/// gemessen bei z 10. „Optimiert“ läuft bei +5 in der Spitze (z 13,333) aus (gemessen: 223,403 mm³).
+/// Ein geteilter Kegel kann das noch nicht und sagt es, statt die Kopie still wegzulassen.
 #[test]
-fn a_conical_through_hole_ends_in_the_material_or_says_why() {
+fn a_conical_through_hole_ends_in_the_material() {
     let through = [(0.0, 0.0), (4.0, 0.0), (1.0, 10.0), (0.0, 10.0)];
     for (dz, compute, gone) in [
         (2.0, OPT, 223.179),
         (2.0, Compute::Identical, 219.912),
         (2.0, Compute::Adjusted, 219.912),
+        (5.0, OPT, 223.403),
         (5.0, Compute::Identical, 219.912),
         (5.0, Compute::Adjusted, 219.912),
     ] {
@@ -681,14 +703,26 @@ fn a_conical_through_hole_ends_in_the_material_or_says_why() {
         let got = before - volume(&d);
         assert!((got - gone).abs() < 0.1, "{dz} {compute:?}: {got}");
     }
-    // Eine Kopie allein: Fehler. Mit einer zweiten, die geht: Warnung.
+    // Auch schräg, um 5° geneigt (nachgerechnet: schiefer Kegel über einer Ellipse).
     let mut d = Document::new();
     uneven_plate(&mut d, 5.0);
-    let c = turned_cut(&mut d, &through);
+    let tilted = [(0.0, -2.0), (4.6, -2.0), (0.7, 11.0), (0.0, 11.0)];
+    let c = tilted_cut(&mut d, &tilted, 5.0);
     let p = add(&mut d, pattern(&[c], 2.0, 55.0, OPT));
-    error(&d, p, "pattern-error-cone-tip");
-    d.update(p, |k| *k = pattern(&[c], 3.0, 17.5, OPT)).unwrap();
     ok(&d, p);
-    let warning = d.feature(p).unwrap().warning().map(str::to_string);
-    assert_eq!(warning, Some(tr!("pattern-warning-cone-tip", n = 1)));
+    let exact = |feature| {
+        let body = d.body(BodyRef { feature, index: 0 }).unwrap();
+        planora_measure::mass_properties(body, 1e-9, &|| false)
+            .unwrap()
+            .volume
+    };
+    let got = exact(c) - exact(p);
+    assert!((got - 223.633_190).abs() < 1e-4, "geneigt: {got}");
+    // Ein Kegel aus zwei Hälften geht nicht; der Schritt sagt es.
+    let mut d = Document::new();
+    uneven_plate(&mut d, 5.0);
+    let half = turned_cut_by(&mut d, &through, 180.0);
+    let c = turned_cut(&mut d, &through);
+    let p = add(&mut d, pattern(&[half, c], 2.0, 55.0, OPT));
+    error(&d, p, "kernel-face-op-paste-gap");
 }

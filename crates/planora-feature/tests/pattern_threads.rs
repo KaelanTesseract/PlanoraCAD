@@ -863,6 +863,22 @@ fn meeting_another_thread_has_a_clear_error() {
     assert!(text.contains("anderes modelliertes Gewinde"), "{text}");
 }
 
+/// M-G2: Die Kopie endet genau dort, wo das andere Gewinde endet. Ihre Gänge liegen anders, zwischen
+/// beiden bliebe kein Material; auch das sagt die Meldung.
+#[test]
+fn ending_at_the_end_of_another_thread_has_a_clear_error() {
+    for mode in NEW {
+        let mut d = Document::new();
+        plate(&mut d);
+        let h = tapped_at(&mut d, &HERE, true, Some((5.0, 0.0)));
+        let m = upside_down(&mut d, h, mode);
+        let FeatureStatus::Error(text) = &d.feature(m).unwrap().status else {
+            panic!("{mode:?}: Fehler erwartet");
+        };
+        assert!(text.contains("anderes modelliertes Gewinde"), "{text}");
+    }
+}
+
 /// Kosmetisch und ohne Gewinde geht es genauso: Die Kopie auf sich selbst ist kein Fehler.
 #[test]
 fn a_smooth_hole_is_mirrored_onto_itself() {

@@ -6,8 +6,9 @@ use crate::face_ops::detail::Details;
 use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
 use crate::lumps::{gather_lumps, split_lumps};
-use crate::thread_form::resize::offset_walls;
+use crate::thread_form::resize::offset_marked;
 use crate::thread_form::room::LazyFace;
+use crate::thread_form::seams::has_flanks;
 use crate::thread_form::{ThreadForm, ThreadFormError};
 use crate::topology::{Edge, EdgeUse, Face, Solid, edge_uses};
 use planora_i18n::tr;
@@ -17,12 +18,12 @@ use std::sync::atomic::AtomicBool;
 
 /// Alle Stücke einer Zylinderwand.
 pub(in crate::thread_form) struct CutWall<'a> {
-    pub(super) solid: &'a Solid,
+    pub(in crate::thread_form) solid: &'a Solid,
     pub(in crate::thread_form) frame: Frame,
     pub(in crate::thread_form) radius: f64,
     /// Lochwand: Die Normale zeigt zur Achse.
     pub(in crate::thread_form) inward: bool,
-    pub(super) pieces: Vec<Id<Face>>,
+    pub(in crate::thread_form) pieces: Vec<Id<Face>>,
     pub(in crate::thread_form) low: f64,
     pub(in crate::thread_form) high: f64,
 }
@@ -257,6 +258,8 @@ impl<'a> CutWall<'a> {
         cancel: Option<&AtomicBool>,
     ) -> Result<Solid, ThreadFormError> {
         let is_chosen = |f: &Face| own_index(f).is_some_and(|i| chosen.contains(&i));
+        // Den Marken von `work` sieht man es nicht mehr an.
+        let has_flanks = has_flanks(self.solid);
         // Lose Stücke im Loch gehen den Vorgang nichts an.
         let (with_wall, mut lumps): (Vec<Solid>, Vec<Solid>) = split_lumps(work, tol)
             .into_iter()
@@ -267,7 +270,8 @@ impl<'a> CutWall<'a> {
         for lump in &with_wall {
             let moving = lump.faces.iter().filter(|(_, f)| is_chosen(f));
             let moving: Vec<Id<Face>> = moving.map(|(id, _)| id).collect();
-            let moved = offset_walls(lump, &moving, distance, tol, cancel).map_err(from_face_op)?;
+            let moved = offset_marked(lump, &moving, distance, has_flanks, tol, cancel);
+            let moved = moved.map_err(from_face_op)?;
             check_moved(lump, &moved, (chosen, followers), tol)?;
             lumps.extend(moved);
         }

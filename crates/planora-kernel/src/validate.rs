@@ -4,8 +4,8 @@ use crate::topology::{
     Corners, Edge, EdgeUse, Face, Solid, UnionFind, Vertex, edge_pairs, edge_uses,
 };
 use planora_i18n::tr;
-use planora_math::Tolerance;
 use planora_math::nurbs::NurbsCurve;
+use planora_math::{DVec2, DVec3, Tolerance};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
@@ -109,6 +109,10 @@ pub enum ValidationError {
     ShellMembership(usize),
     EdgeOffSurface(usize, usize),
     HoleAcrossSeam(usize),
+    /// Kante, deren Kurve nicht an ihren Eckpunkten endet.
+    EdgeEnd(usize),
+    /// Fläche, deren Ränder verkehrt herum laufen oder nicht ineinander liegen.
+    LoopLayout(usize),
 }
 
 impl fmt::Display for ValidationError {
@@ -132,12 +136,113 @@ impl fmt::Display for ValidationError {
                 tr!("kernel-validate-edge-off-surface", edge = *e, face = *fc)
             }
             ValidationError::HoleAcrossSeam(fc) => tr!("kernel-validate-hole-seam", face = *fc),
+            ValidationError::EdgeEnd(e) => tr!("kernel-validate-edge-end", edge = *e),
+            ValidationError::LoopLayout(fc) => tr!("kernel-validate-loop-layout", face = *fc),
         };
         f.write_str(&text)
     }
 }
 
 impl std::error::Error for ValidationError {}
+
+/// So weit (mm) darf das Ende einer Kurve neben seinem Eckpunkt liegen. Der STEP-Leser verschweißt
+/// Lücken bis 1e-3 mm; eigene Körper bleiben unter 1e-5 mm.
+const EDGE_END_TOL: f64 = 2e-3;
+
+/// Jede Kante beginnt und endet an ihren Eckpunkten. Ungültige Zahlen (NaN) sind nicht Sache dieser
+/// Prüfung; sie meldet der STEP-Schreiber mit ihrem Ort.
+fn check_ends(solid: &Solid) -> Result<(), ValidationError> {
+    for (id, e) in solid.edges.iter() {
+        let meets = |t: f64, v: Id<Vertex>| {
+            let corner = solid.vertices.get(v);
+            corner.is_some_and(|v| {
+                let gap = e.curve.point(t).distance(v.point);
+                gap <= EDGE_END_TOL || gap.is_nan()
+            })
+        };
+        if !meets(e.t0, e.start) || !meets(e.t1, e.end) {
+            return Err(ValidationError::EdgeEnd(id.index()));
+        }
+    }
+    Ok(())
+}
+
+/// So viele Punkte je Kurve braucht der erste Blick auf die Ränder in [`check_loops`].
+const FIRST_LOOK_POINTS: usize = 8;
+
+/// Ränder ebener Flächen: Die äußere Schleife läuft gegen den Uhrzeigersinn, jedes Loch im Uhrzeigersinn.
+/// Jedes Loch liegt in der äußeren Schleife und keines ganz in einem anderen.
+///
+/// Geprüft wird an abgetasteten Rändern, zuerst grob. Ein Befund gilt nur, wenn ihn die feinste Teilung
+/// bestätigt: Dünne Gebilde liegen dichter beieinander als der Sehnenfehler der groben.
+fn check_loops(solid: &Solid) -> Result<(), ValidationError> {
+    use crate::boolean::uv::{MAX_ARC_REFINE, loop_points_refined};
+    use crate::boolean::{Seg, face_geom, points_to_uv};
+    let coarse = |lp: &Vec<Seg>| -> Vec<DVec3> {
+        let points = |s: &Seg| match s.curve {
+            Curve::Line { .. } => 1,
+            _ => FIRST_LOOK_POINTS,
+        };
+        lp.iter()
+            .flat_map(|s| (0..points(s)).map(|k| s.at(k as f64 / points(s) as f64)))
+            .collect()
+    };
+    for (fid, face) in solid.faces.iter() {
+        if !matches!(face.surface, Surface::Plane { .. }) {
+            continue;
+        }
+        let g = face_geom(solid, fid);
+        let wrong = |points: &dyn Fn(&Vec<Seg>) -> Vec<DVec3>| {
+            let polys: Vec<Vec<DVec2>> = g
+                .loops
+                .iter()
+                .map(|lp| points_to_uv(&g.surface, g.same_sense, &points(lp)))
+                .collect();
+            wrong_way(&polys, g.same_sense) || wrong_place(&polys)
+        };
+        if wrong(&coarse) && wrong(&|lp| loop_points_refined(lp, MAX_ARC_REFINE)) {
+            return Err(ValidationError::LoopLayout(fid.index()));
+        }
+    }
+    Ok(())
+}
+
+/// Umschließt eine Schleife ihre Fläche verkehrt herum? Schlitze ohne Inhalt haben keine Richtung.
+fn wrong_way(polys: &[Vec<DVec2>], same_sense: bool) -> bool {
+    use crate::boolean::uv::oriented_area;
+    polys.iter().enumerate().any(|(i, p)| {
+        let length: f64 = (0..p.len())
+            .map(|k| p[k].distance(p[(k + 1) % p.len()]))
+            .sum();
+        let area = oriented_area(p, same_sense);
+        let inward = if i == 0 { area } else { -area };
+        inward < -length * EDGE_END_TOL
+    })
+}
+
+/// Liegt ein Loch ganz außerhalb der äußeren Schleife oder ganz in einem anderen Loch?
+fn wrong_place(polys: &[Vec<DVec2>]) -> bool {
+    use crate::boolean::uv::winding;
+    let Some((outer, holes)) = polys.split_first() else {
+        return false;
+    };
+    let boxes: Vec<(DVec2, DVec2)> = holes
+        .iter()
+        .map(|p| {
+            p.iter()
+                .fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(lo, hi), q| {
+                    (lo.min(*q), hi.max(*q))
+                })
+        })
+        .collect();
+    holes.iter().enumerate().any(|(i, hole)| {
+        !hole.iter().any(|q| winding(outer, *q) != 0)
+            || holes.iter().enumerate().any(|(j, other)| {
+                let fits = boxes[i].0.cmpgt(boxes[j].0).all() && boxes[i].1.cmplt(boxes[j].1).all();
+                i != j && fits && hole.iter().all(|q| winding(other, *q) != 0)
+            })
+    })
+}
 
 /// Spielraum (Anteil der Periode), um den ein Loch über den Nahtrand der äußeren Schleife ragen
 /// darf, ohne als „über die Naht“ zu gelten: deckt Rundungsfehler der Rückrechnung auf Parameter
@@ -501,6 +606,8 @@ pub fn validate_with(solid: &Solid, tol: &Tolerance) -> Result<ValidationReport,
         total_genus += shell_genus(solid, faces, &mut used_all)?;
     }
 
+    check_ends(solid)?;
+    check_loops(solid)?;
     check_holes_within_seams(solid)?;
 
     Ok(ValidationReport {

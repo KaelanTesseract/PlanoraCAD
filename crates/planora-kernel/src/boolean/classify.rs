@@ -674,7 +674,16 @@ fn interior_point_refined(
     let by_box = polyline.is_none() && shortcuts();
     let sorted: Option<Vec<&Seg>> = by_box.then(|| segs().collect());
     let order = std::cell::RefCell::new(Vec::<(f64, usize)>::new());
+    // Auch der Streckenzug: benachbarte Strecken bekommen einen gemeinsamen Quader. Bei Hunderten
+    // Freiformlöchern liegt fast alles weit weg von `q`.
+    let groups: Option<Vec<LineGroup>> = polyline
+        .as_deref()
+        .filter(|_| shortcuts())
+        .map(|lines| lines.chunks(LINES_PER_GROUP).map(LineGroup::new).collect());
     let boundary_distance = |q: DVec3, floor: f64| match (&polyline, &sorted) {
+        (Some(_), _) if groups.is_some() => {
+            polyline_distance(groups.as_deref().unwrap_or_default(), q, floor)
+        }
         (Some(lines), _) => lines
             .iter()
             .map(|(a, b)| segment_distance(q, *a, *b))
@@ -797,7 +806,27 @@ fn interior_point_refined(
     }
     if polyline.is_some() {
         // genauer Abstand des gewählten Punkts
-        best = best.map(|(q, _)| (q, segs().map(|s| s.closest(q).1).fold(f64::MAX, f64::min)));
+        let exact = |q: DVec3| {
+            if !shortcuts() {
+                return segs().map(|s| s.closest(q).1).fold(f64::MAX, f64::min);
+            }
+            // Das Minimum hängt nicht von der Reihenfolge ab: nahe Stücke zuerst, bis der Quader des
+            // nächsten weiter weg ist.
+            let mut near: Vec<(f64, &Seg)> = segs()
+                .zip(&boxes)
+                .map(|(s, (lo, hi))| (box_distance(*lo, *hi, q), s))
+                .collect();
+            near.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut m = f64::MAX;
+            for (d, s) in near {
+                if d > m + SOUND_BOX_SLACK {
+                    break;
+                }
+                m = m.min(s.closest(q).1);
+            }
+            m
+        };
+        best = best.map(|(q, _)| (q, exact(q)));
     }
     best.filter(|(_, d)| *d > tol.linear * 2.0)
 }
@@ -805,6 +834,55 @@ fn interior_point_refined(
 /// Verfeinerung des Streckenzugs, mit dem `interior_point` den Randabstand bei Freiformkurven
 /// schätzt (Vielfaches der gewöhnlichen Abtastung `samples`).
 const INTERIOR_POLYLINE_REFINE: usize = 4;
+
+/// So viele aufeinanderfolgende Strecken teilen sich einen Quader.
+const LINES_PER_GROUP: usize = 16;
+
+/// Aufeinanderfolgende Strecken eines Streckenzugs mit ihrem Hüllquader.
+struct LineGroup<'a> {
+    lines: &'a [(DVec3, DVec3)],
+    lo: DVec3,
+    hi: DVec3,
+}
+
+impl<'a> LineGroup<'a> {
+    fn new(lines: &'a [(DVec3, DVec3)]) -> LineGroup<'a> {
+        let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
+        for (a, b) in lines {
+            (lo, hi) = (lo.min(*a).min(*b), hi.max(*a).max(*b));
+        }
+        LineGroup { lines, lo, hi }
+    }
+
+    fn distance(&self, q: DVec3) -> f64 {
+        self.lines
+            .iter()
+            .map(|(a, b)| segment_distance(q, *a, *b))
+            .fold(f64::MAX, f64::min)
+    }
+}
+
+/// Kleinster Abstand von `q` zu allen Strecken, bitgleich mit der Suche über alle. Liegt er nicht über
+/// `floor`, darf ein anderer Wert herauskommen, der es auch nicht tut.
+fn polyline_distance(groups: &[LineGroup], q: DVec3, floor: f64) -> f64 {
+    let away: Vec<f64> = groups.iter().map(|g| box_distance(g.lo, g.hi, q)).collect();
+    let nearest = (0..groups.len()).min_by(|a, b| away[*a].total_cmp(&away[*b]));
+    let Some(nearest) = nearest else {
+        return f64::MAX;
+    };
+    let mut m = groups[nearest].distance(q);
+    for (g, d) in groups.iter().zip(&away) {
+        if m <= floor {
+            break;
+        }
+        // Mit NaN (unbrauchbares `q`) wird nichts übersprungen.
+        if *d > m + SOUND_BOX_SLACK {
+            continue;
+        }
+        m = m.min(g.distance(q));
+    }
+    m
+}
 
 /// Abstand von `q` zur Strecke `ab`.
 fn segment_distance(q: DVec3, a: DVec3, b: DVec3) -> f64 {
@@ -1160,6 +1238,30 @@ pub(super) mod tests {
         }
     }
 
+    /// Deckfläche einer Platte mit `n` mal `n` ovalen Freiformlöchern, versetzt und verschieden groß.
+    fn freeform_holes(n: usize) -> FaceGeom {
+        use crate::{Profile, ProfileLoop, extrude};
+        use planora_math::nurbs::NurbsCurve;
+        let hole = |k: usize| {
+            let (i, j) = ((k / n) as f64, (k % n) as f64);
+            let size = 1.0 + 0.3 * (k as f64).sin();
+            let c = DVec3::new(7.0 + 6.0 * i + 0.4 * j.sin(), 7.0 + 6.0 * j, 0.0);
+            let (x, y) = (DVec3::X * size, DVec3::Y * 1.3 * size);
+            let curve = NurbsCurve::elliptic_arc(c, x, y, 0.0, std::f64::consts::TAU).unwrap();
+            ProfileLoop::nurbs_loop(curve).unwrap()
+        };
+        let side = 6.0 * n as f64 + 8.0;
+        let profile = Profile {
+            outer: ProfileLoop::rectangle(DVec2::ZERO, DVec2::splat(side)),
+            holes: (0..n * n).map(hole).collect(),
+        };
+        let plate = extrude(&profile, &Frame::WORLD, 5.0, &Tolerance::default()).unwrap();
+        let ids = plate.faces.iter().map(|(id, _)| id);
+        ids.map(|id| super::super::uv::face_geom(&plate, id))
+            .find(|g| g.loops.len() == n * n + 1)
+            .expect("Deckfläche")
+    }
+
     /// Randabstand mit den nächsten Stücken zuerst gleich dem alten Weg: Deckfläche mit 36 Löchern
     /// (ganz und nur mit einem Teil der Löcher), Zylinder- und Kegelmantel. `interior_point`
     /// liefert mit und ohne Abkürzungen bitgleich denselben Punkt (oder beide keinen).
@@ -1178,12 +1280,15 @@ pub(super) mod tests {
             .find(|g| matches!(g.surface, Surface::Cone { .. }))
             .expect("Kegelmantel");
         let platte = deckflaeche();
+        let freiform = freeform_holes(9);
         let mut faelle: Vec<(&str, FaceGeom, Region)> = Vec::new();
         for (name, f, loecher) in [
             ("Deckfläche", platte.clone(), 36),
             ("Deckfläche, 7 Löcher", platte, 7),
             ("Zylindermantel", zylindermantel(), usize::MAX),
             ("Kegelmantel", kegelmantel, usize::MAX),
+            ("Freiformlöcher", freiform.clone(), usize::MAX),
+            ("Freiformlöcher, 30", freiform, 30),
         ] {
             let region = Region {
                 outer: f.loops[0].clone(),

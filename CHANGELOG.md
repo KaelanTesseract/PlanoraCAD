@@ -14,7 +14,8 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Durchgangslöcher für metrische Schrauben und Zollschrauben: Du wählst Schraube, Größe und Passung, das Programm nimmt den Durchmesser und, wo es sie kennt, auch die Maße der Senkung aus der Norm.
 - Gewindebohrungen: metrisch, Zoll (UNC, UNF, UNEF) und Rohrgewinde (G, NPT, Rc). Das Programm schlägt die Größe vor, deren Kernloch zu deinem Durchmesser passt. Das Loch bekommt den passenden Durchmesser, die Ansicht zeichnet das Gewinde als Linie. Der Körper selbst bleibt glatt, auch in STEP und STL, solange „Modelliert“ aus ist.
 - „Gewinde“ wie in Fusion, für Bolzen und schon vorhandene Löcher: Du wählst zylindrische Flächen, das Programm schlägt die Größe vor und bringt den Durchmesser auf das richtige Maß. Volle Länge oder ein Teil davon, rechts oder links (Menü „Erzeugen“ → „Gewinde …“).
-- Modellierte Gewinde: Mit dem Haken „Modelliert“ in „Gewinde“ und „Bohrung“ entstehen echte Gänge im Körper, auch in STEP, STL, 3MF und in der Zeichnung, höchstens 200 Gänge je Fläche. Eine Zeichnungsansicht mit 20 Gängen rechnet etwa 2 bis 6 Sekunden, mit 200 Gängen rund eine Minute, und auch der Blick genau längs der Gewindeflanke geht.
+- Modellierte Gewinde: Mit dem Haken „Modelliert“ in „Gewinde“ und „Bohrung“ entstehen echte Gänge im Körper, auch in STEP, STL, 3MF und in der Zeichnung, höchstens 200 Gänge je Fläche. Das geht auch in Langlöchern und an ovalen Zapfen. Eine Zeichnungsansicht mit 20 Gängen rechnet etwa 2 bis 6 Sekunden, mit 200 Gängen rund eine Minute, und auch der Blick genau längs der Gewindeflanke geht.
+- „Schneiden“ in der Skizze und die Querschnittanalyse gehen jetzt auch durch Freiformflächen und modellierte Gewindegänge.
 - Eigene Gewinde: Fehlt eine Größe, trägst du sie in die Datei `threads.json` ein. Sie steht dann bei „Gewinde“ und „Bohrung“ zur Wahl.
 - „Objektsichtbarkeit“ kann Gewinde aus- und einblenden.
 - Zeichnung, „Mittelpunktmarke“ (Taste C) wie in Fusion: Klick auf einen Kreis, eine Bohrung oder eine Rundung, und in der Mitte steht ein Achsenkreuz. Jede der vier Linien lässt sich danach mit der Maus länger oder kürzer ziehen.
@@ -22,9 +23,9 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Zeichnung, „Text“ (Taste T) wie in Fusion: Feld aufziehen, schreiben, fertig. Höhe und Ausrichtung sind wählbar, ein Doppelklick ändert den Text später. Er kommt mit in PDF, SVG und DXF.
 - Zeichnung, „Verschieben“ (Taste M) wie in Fusion: mehrere Ansichten, Maße, Positionsnummern und Texte auf einmal von Punkt zu Punkt verschieben.
 - Zeichnung: Wer den Maßstab einer Ansicht ändert, ändert ihn jetzt auch für die von ihr abgeleiteten Ansichten, solange sie keinen eigenen haben.
-- Schale (Wandstärke) wie in Fusion: Körper mit gleichmäßiger Wand aushöhlen, zum Beispiel Gehäuse für den 3D-Druck. Flächen zum Öffnen oder ganze Körper wählen, Wand nach innen, außen oder beiden Seiten, Ecken scharfkantig oder abgerundet, mit Vorschau und Pfeil zum Ziehen (Menü „Bearbeiten“ → „Schale …“).
+- Schale (Wandstärke) wie in Fusion: Körper mit gleichmäßiger Wand aushöhlen, zum Beispiel Gehäuse für den 3D-Druck. Flächen zum Öffnen oder ganze Körper wählen, Wand nach innen, außen oder beiden Seiten, Ecken scharfkantig oder abgerundet, mit Vorschau und Pfeil zum Ziehen (Menü „Bearbeiten“ → „Schale …“). Geht auch an ovalen und freien Flächen.
 - Drücken/Ziehen mit Q wie in Fusion, auch im Markierungsmenü: Je nach Auswahl extrudierst du eine Skizze, rundest eine Kante oder versetzt eine Fläche. An der Endfläche einer Extrusion ändert es deren Abstand, an einer Rundung den Radius.
-- Fläche versetzen: Flächen, Bohrungen und Zapfen eines fertigen Körpers um einen Abstand verschieben. Rundungen und Fasen am Rand wandern mit.
+- Fläche versetzen: Flächen, Bohrungen und Zapfen eines fertigen Körpers um einen Abstand verschieben. Rundungen und Fasen am Rand wandern mit. Geht auch an ovalen und freien Flächen.
 - Fläche ersetzen: Flächen eines Körpers auf eine andere Fläche oder Ebene setzen.
 - Verschieben/Kopieren (Taste M): Du kannst jetzt einen oder mehrere Körper auf einmal bewegen und drehen und siehst die neue Lage sofort. Zieh an den Griffen, tippe Abstände und Winkel ein, dreh um eine Achse oder setz einen Punkt genau auf einen anderen. Mit „Kopie erstellen“ bleibt das Original stehen.
 - Flächen verschieben: Stell in „Verschieben/Kopieren“ (Taste M) „Objekt verschieben“ auf „Flächen“, und du bewegst einzelne Flächen statt des ganzen Körpers. Zieh einen Deckel höher, setz eine Bohrung an eine andere Stelle oder kipp eine Wand; der Rest des Körpers passt sich an, und die Vorschau zeigt es gleich.
@@ -35,14 +36,14 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - „Entfernen“ nimmt einen Körper weg, den du nicht mehr brauchst, ohne die Schritte davor zu löschen.
 - Ein Verschieben lässt sich später ändern: Doppelklick auf den Schritt in der Zeitleiste öffnet das Fenster mit seinen Werten, auch bei Dokumenten aus älteren Versionen. Körper, Typ und Werte sind änderbar; spätere Schritte wie Rundungen bleiben an ihrem Körper.
 - Körper teilen: Körper mit Ebenen, Flächen, Skizzenkurven oder anderen Körpern in Stücke zerlegen.
-- Fläche teilen: neue Kanten auf Flächen ziehen, ohne die Form zu ändern, auch als Projektion einer Skizzenkurve.
+- Fläche teilen: neue Kanten auf Flächen ziehen, ohne die Form zu ändern, auch als Projektion einer Skizzenkurve. Als Werkzeug dient hier und bei „Körper teilen“ jede Fläche, auch eine frei geformte.
 - „Verjüngung“ wie in Fusion: Wände schräg stellen, zum Beispiel damit ein Gussteil aus der Form geht. Du wählst eine Ebene als Zugrichtung, dann die Flächen und den Winkel, als Zahl oder mit dem Drehpfeil. Auf Wunsch kippen die Wände an einer Trennfuge, nach einer oder nach beiden Seiten.
 - „Rechteckige Anordnung“ und „Runde Anordnung“ für Körper wie in Fusion: Du legst Kopien in Reihen oder rund um eine Achse an, mit Anzahl und Abstand, Pfeilen zum Ziehen und einem Kästchen an jeder Kopie, um einzelne wegzulassen (Menü „Erzeugen“).
 - „Spiegeln“ für Körper: Kopien an einer Fläche oder Ebene spiegeln, als neue Körper oder gleich mit dem Original verbunden.
 - „Anordnung auf Pfad“ wie in Fusion, für Körper und in Skizzen: Kopien folgen Kanten oder Skizzenkurven und drehen sich auf Wunsch mit.
 - Auch Ebenen, Achsen und Punkte lassen sich anordnen und spiegeln. Auf den Kopien kannst du zeichnen.
 - **Arbeitsschritte anordnen und spiegeln:** Ein Loch, ein Zapfen mit Rundung oder eine ganze Anordnung lässt sich mit einem Schritt wiederholen. „Angepasst“ rechnet jede Kopie an ihrem Ort neu, „Identisch“ kopiert die fertige Form.
-- Silhouette geteilt: einen Körper an seinem Umriss teilen, gesehen aus einer Richtung deiner Wahl.
+- Silhouette geteilt: einen Körper an seinem Umriss teilen, gesehen aus einer Richtung deiner Wahl. Das geht auch an ovalen und freien Flächen.
 
 ### Geändert
 
@@ -86,6 +87,8 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - An großen Freiformkörpern gehen Schritte, die den Körper nicht ändern (Achse, Punkt, Skizze), samt Rückgängig sofort. Vorher wurde jedes Mal das ganze Netz neu gerechnet, rund eine Sekunde.
 - „Exportieren“ mit „Alle sichtbaren Körper“ lässt ausgeblendete Körper jetzt wirklich weg und sagt, wie viele es sind. Vorher kamen sie mit in die Datei.
 - STEP-Dateien: Ovale Zylinder und Kegel bleiben beim Lesen ovale Flächen und werden nicht mehr zu Freiformflächen. Angeschnittene Ringe und Schnitte dicht am Pol einer Kugel lehnt das Programm nicht mehr ab.
+- Verknüpfen klappt jetzt auch, wenn eine runde Wand eine andere von innen genau berührt, zum Beispiel ein Zapfen im Rohr.
+- Verknüpfen klappt jetzt auch, wenn die Spitze eines Kegels genau auf der Wand eines Zylinders liegt und wenn ein Körper extrem flach gedrückt ist.
 - „Messen“ zeigt Volumen und Fläche jetzt auch dann richtig, wenn eine geschlossene Freiformfläche eine Bohrung hat.
 - Esc bei offener Auswahlliste schließt nur noch die Liste. Vorher schloss sich das ganze Fenster.
 - Dünne Wände an sehr flachen Bögen lassen sich jetzt ausschneiden. Vorher brach das Programm zum Beispiel bei Radius 1000 mm und 1 mm Wand mit einer Fehlermeldung ab.
@@ -96,7 +99,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 ### Hinweise
 
 - Neue Tasten im Modell: Q, H, M, Strg+C und Strg+V. Du kannst sie wie alle anderen in „Datei → Einstellungen …“ ändern.
-- Bekannte Grenzen: Netz-Körper lassen sich mit den neuen Befehlen nicht bewegen (das geht nur im Eigenschaftenfenster) und nicht skalieren. Runden, Fasen, „Fläche ersetzen“ und „Flächen verschieben“ gehen auch an ovalen Flächen, und ihre Nachbarn lassen sich versetzen. Schalen, Verjüngen und das Versetzen einer ovalen Fläche selbst gehen nicht. Aus STEP-Dateien kommen ovale Flächen als Freiformflächen zurück, Form und Volumen bleiben gleich. Ausrichten geht nicht an Kugel-, Torus- und Freiformflächen und nicht an Ebenen und Achsen. Analysen sind ausgeblendet, solange die Vorschau läuft.
+- Bekannte Grenzen: Netz-Körper lassen sich mit den neuen Befehlen nicht bewegen (das geht nur im Eigenschaftenfenster) und nicht skalieren. Verjüngen geht an ovalen Flächen nicht. Aus STEP-Dateien kommen ovale Flächen als Freiformflächen zurück, Form und Volumen bleiben gleich. Ausrichten geht nicht an Kugel-, Torus- und Freiformflächen und nicht an Ebenen und Achsen. Analysen sind ausgeblendet, solange die Vorschau läuft.
 
 ## 0.0.2-dev.9
 

@@ -105,7 +105,7 @@ pub(super) struct Node {
 /// Kegel von Richtungen: Achse (Einheitsvektor) und halber Öffnungswinkel.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Cone {
-    axis: DVec3,
+    pub(super) axis: DVec3,
     half: f64,
 }
 
@@ -277,8 +277,17 @@ fn cone_of(v: &[DVec3]) -> Option<Cone> {
     Some(Cone { axis, half })
 }
 
-/// Sichere Schranke der Normalenrichtungen `S_u × S_v` aus den Tangentenkegeln (Binet–Cauchy):
-/// `cos ∠(n, a_u × a_v) ≥ (cos θ_u cos θ_v − c_uv c_vu) / sin φ`.
+/// Sichere Schranke der Normalenrichtungen `S_u × S_v` um `n = a_u × a_v`, die engere von zweien.
+///
+/// Aus den Tangentenkegeln (Binet–Cauchy):
+/// `cos ∠(N, n) ≥ (cos θ_u cos θ_v − c_uv c_vu) / (sin φ · s)`, mit `s` als größtem Sinus des Winkels
+/// zwischen den Tangenten. Ohne `s` bliebe der Kegel an schräg gezogenen Flächen (Flanke eines
+/// Gewindes, gestreckte Kugel) weit offen, so klein der Flicken auch ist.
+///
+/// Aus der Neigung der Tangenten gegen die Ebene senkrecht zu `n`: Dreht sich das Netz nur in ihr, wie
+/// neben dem Pol einer Kugel, sind die Tangentenkegel weit, die Normalen aber kaum verschieden. Mit
+/// `|S_u · n| ≤ e_u`, `|S_v · n| ≤ e_v` und dem Winkel `ψ` zwischen den Tangenten ist
+/// `sin² ∠(N, n) ≤ (e_u² + e_v² + 2 e_u e_v |cos ψ|) / sin² ψ`.
 fn normal_cone_from(du: &[DVec3], dv: &[DVec3]) -> Option<Cone> {
     let (cu, cv) = (cone_of(du)?, cone_of(dv)?);
     if cu.half >= FRAC_PI_2 || cv.half >= FRAC_PI_2 {
@@ -290,12 +299,35 @@ fn normal_cone_from(du: &[DVec3], dv: &[DVec3]) -> Option<Cone> {
         let hi = (phi + th).min(PI);
         lo.cos().abs().max(hi.cos().abs())
     };
-    let l = (cu.half.cos() * cv.half.cos() - max_cos(cu.half) * max_cos(cv.half)) / phi.sin();
     let axis = cu.axis.cross(cv.axis).normalize_or_zero();
-    (l > 0.0 && l.is_finite() && axis != DVec3::ZERO).then(|| Cone {
-        axis,
-        half: l.min(1.0).acos(),
-    })
+    if axis == DVec3::ZERO {
+        return None;
+    }
+    let spread = cu.half + cv.half;
+    let (least, most) = ((phi - spread).max(0.0), (phi + spread).min(PI));
+    let max_sin = if least <= FRAC_PI_2 && most >= FRAC_PI_2 {
+        1.0
+    } else {
+        least.sin().max(most.sin())
+    };
+    let l = (cu.half.cos() * cv.half.cos() - max_cos(cu.half) * max_cos(cv.half))
+        / (phi.sin() * max_sin);
+    let by_cones = (l > 0.0 && l.is_finite()).then(|| l.min(1.0).acos());
+    // Eine Summe von Vektoren aus einem Kegel ist mindestens `cos θ` mal so lang wie alle zusammen.
+    let tilt = |d: &[DVec3], c: &Cone| {
+        let most = d.iter().map(|d| d.normalize().dot(axis).abs());
+        most.fold(0.0, f64::max) / c.half.cos()
+    };
+    let (eu, ev) = (tilt(du, &cu), tilt(dv, &cv));
+    let min_sin = least.sin().min(most.sin());
+    let most_cos = least.cos().abs().max(most.cos().abs());
+    let sine = (eu * eu + ev * ev + 2.0 * eu * ev * most_cos).sqrt() / min_sin;
+    let by_tilt = (sine < 1.0).then(|| sine.asin());
+    let half = match (by_cones, by_tilt) {
+        (Some(a), Some(b)) => a.min(b),
+        (a, b) => a.or(b)?,
+    };
+    Some(Cone { axis, half })
 }
 
 /// Liegen alle Vektoren echt auf einer Seite jeder Ebene senkrecht zu einer Richtung im Kegel?
@@ -732,8 +764,10 @@ impl Ssi<'_> {
                 // Bewertung: Spannweite der Skalarprodukte (Teilen dieser Richtung trennt die
                 // Vorzeichen) plus Kegelweite der anderen Seite, anteilig zur Ausdehnung in dieser
                 // Richtung (Teilen der langen Richtung verkleinert den Hüllquader und verengt so
-                // den Kegel; ohne Kegel zählt nur die Ausdehnung).
-                let gamma = oc.map_or(FRAC_PI_2, |c| c.half.min(FRAC_PI_2));
+                // den Kegel; ohne Kegel zählt nur die Ausdehnung). Zwischen zwei Freiformflächen
+                // verengt das Teilen den eigenen Kegel, der andere bleibt, wie er ist.
+                let narrowed = if other.is_some() { own.cone } else { oc };
+                let gamma = narrowed.map_or(FRAC_PI_2, |c| c.half.min(FRAC_PI_2));
                 let (eu, ev) = (extent(&own.piece.p, true), extent(&own.piece.p, false));
                 let ext = if along_u { eu } else { ev } / eu.max(ev).max(f64::MIN_POSITIVE);
                 options.push(Opt {

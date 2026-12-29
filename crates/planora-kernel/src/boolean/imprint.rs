@@ -592,7 +592,16 @@ fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeti
             SurfaceIntersection::UnsupportedBecause(_) => true,
             _ => false,
         };
-        found
+        // Verlässt die Kurve die Kegelspitze längs der Nahtkante, entscheidet ihre Richtung dort, und
+        // die ist auf dem Umweg über den runden Raum zu ungenau.
+        match super::apex_section::apex_section(&ga.surface, &pa, &gb.surface, &pb, tol) {
+            Some(s) if s.along_seam && matches!(found, SurfaceIntersection::Curves(_)) => {
+                freeform = true;
+                crossings = s.stops;
+                s.found
+            }
+            _ => found,
+        }
     } else {
         intersect_surfaces(&ga.surface, &gb.surface, tol)
     };
@@ -642,6 +651,23 @@ fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeti
         )
     {
         meeting = general;
+        freeform = true;
+    }
+    // Kegelspitze auf dem Mantel eines Zylinders, wo die anderen Wege abgelehnt haben.
+    if matches!(
+        meeting,
+        SurfaceIntersection::Unsupported | SurfaceIntersection::UnsupportedBecause(_)
+    ) && super::compare::shortcuts()
+        && let Some(s) = super::apex_section::apex_section(
+            &ga.surface,
+            &rim_points(ga),
+            &gb.surface,
+            &rim_points(gb),
+            tol,
+        )
+    {
+        meeting = s.found;
+        crossings = s.stops;
         freeform = true;
     }
     let ptol = pipeline_tol(tol, freeform);

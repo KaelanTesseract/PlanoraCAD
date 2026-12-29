@@ -413,6 +413,32 @@ impl<'a> Cutter<'a> {
     }
 }
 
+impl Cutter<'_> {
+    /// Die gewählte Freiformfläche. Aus ihr lässt sich kein Hilfskörper bilden.
+    pub(super) fn free_face(&self) -> Option<FaceGeom> {
+        let Cutter::Face { solid, face } = self else {
+            return None;
+        };
+        let f = solid.faces.get(*face)?;
+        matches!(f.surface, Surface::Nurbs(_)).then(|| face_geom(solid, *face))
+    }
+}
+
+/// Um diese Länge verlängert reicht eine Fläche nahe `solid` in gerader Richtung durch ihn.
+pub(super) fn reach_past(solid: &Solid, sheet: &FaceGeom, tol: &Tolerance) -> f64 {
+    let room = Room::around(solid, tol);
+    let (lo, hi) = bbox(sheet, tol);
+    2.0 * room.reach + room.center.distance((lo + hi) / 2.0) + (hi - lo).length()
+}
+
+/// Marke der Schnittflächen eines Freiformwerkzeugs, wie sie [`clear_marks`] hinterlässt.
+pub(super) fn cut_tag() -> FaceTag {
+    FaceTag {
+        origin: 0,
+        role: CUT_ROLE.to_owned(),
+    }
+}
+
 impl Filled<'_> {
     /// Liegt das Stück ganz in der gewählten Werkzeugfläche (ohne Verlängerung)?
     pub(super) fn covers(&self, s: &Seg, tol: &Tolerance) -> bool {

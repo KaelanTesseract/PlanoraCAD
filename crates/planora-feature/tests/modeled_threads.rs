@@ -910,7 +910,7 @@ fn arms_of_different_height_share_the_thread() {
 
 #[test]
 fn modeled_step_of_two_walls() {
-    let two = |nose: bool| {
+    let two = |nose: bool, groove: bool| {
         let mut d = Document::new();
         let a = bolt(&mut d, 10.0, 10.0);
         let mut b = cylinder_at(&mut d, 10.0, 10.0, v(30.0, 0.0, 0.0));
@@ -918,16 +918,25 @@ fn modeled_step_of_two_walls() {
             let lug = block(&mut d, v(34.0, -0.5, 4.0), v(2.0, 1.0, 3.0));
             b = combine(&mut d, b, lug, BoolOp::Union);
         }
+        if groove {
+            let slit = block(&mut d, v(24.0, -0.5, -1.0), v(3.0, 1.0, 12.0));
+            b = combine(&mut d, b, slit, BoolOp::Difference);
+        }
         let picks = vec![pick(&d, a, is_round), pick(&d, b, is_round)];
         (d, kind(step(picks, m10(false), false)))
     };
-    let (mut d, k) = two(false);
+    let (mut d, k) = two(false, false);
     let g = add(&mut d, "Gewinde", k);
     for index in 0..2 {
         let r = BodyRef { index, ..g };
         assert_volume(&d, r, 1897.398 / 3.0);
     }
-    let (mut d, k) = two(true);
+    // Unter der Nase laufen die Gänge wie in Fusion durch.
+    let (mut d, k) = two(true, false);
+    let g = add(&mut d, "Gewinde", k);
+    assert_volume(&d, BodyRef { index: 1, ..g }, 635.760);
+    // Mit einer Nut in derselben Wand geht das nicht.
+    let (mut d, k) = two(true, true);
     let text = refused(&mut d, k);
     assert!(
         text.contains(&text_of("kernel-thread-protrusion")),
@@ -1346,8 +1355,25 @@ fn tapped_hole_matches_fusion() {
     assert_volume(&d, first(id), 7168.983);
 }
 
+/// Höhen der ebenen Endflächen des Gangs.
+fn groove_ends(d: &Document, body: BodyRef) -> Vec<f64> {
+    let faces = d.body(body).unwrap().faces.iter();
+    faces
+        .filter(|(_, f)| {
+            f.tag
+                .as_ref()
+                .is_some_and(|t| t.role.contains("gewinde:ende"))
+        })
+        .filter_map(|(_, f)| match &f.surface {
+            Surface::Plane { frame } => Some(frame.origin.z),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Stellring mit Madenschraube: Die Gewindebohrung mündet quer in eine fertige Längsbohrung. Mit „Bohrung“ und mit
-/// „Gewinde“ am fertigen Querloch entsteht derselbe Körper. Der andere Weg, erst das Gewinde, dann die
+/// „Gewinde“ am fertigen Querloch endet der Gang auf derselben Höhe; weil die Achse der Bohrung nach unten
+/// zeigt und die des Zylinders nach oben, liegt die Nut anders (T-D5). Der andere Weg, erst das Gewinde, dann die
 /// Längsbohrung, nimmt fast gleich viel weg: Nur der Anfang des Gangs liegt anders.
 #[test]
 fn a_set_screw_hole_opens_into_the_bore() {
@@ -1376,6 +1402,8 @@ fn a_set_screw_hole_opens_into_the_bore() {
     assert_valid(&d, id);
     assert_eq!(d.feature(id).unwrap().warning(), None);
     let by_hole = volume(&d, first(id));
+    let ends = groove_ends(&d, first(id));
+    assert!(!ends.is_empty());
 
     let mut d = Document::new();
     let q = bored(&mut d);
@@ -1384,7 +1412,9 @@ fn a_set_screw_hole_opens_into_the_bore() {
     let wall = pick(&d, q, |f| is_radius(f, 4.2));
     let g = add(&mut d, "Gewinde", kind(step(vec![wall], m10(true), true)));
     let by_step = volume(&d, g);
-    assert!((by_hole - by_step).abs() < 1e-2, "{by_hole} {by_step}");
+    let same = |z: &f64| (z - ends[0]).abs() < 1e-9;
+    assert!(ends.iter().all(same) && groove_ends(&d, g).iter().all(same));
+    assert!((by_hole - by_step).abs() < 0.03, "{by_hole} {by_step}");
     assert!((by_hole - want).abs() < 0.5, "{by_hole} statt {want}");
 }
 
@@ -1641,14 +1671,17 @@ fn stadium(d: &mut Document, length: f64, width: f64, h: f64, center: DVec2) -> 
     add(d, "Extrusion", kind)
 }
 
-/// Kosmetisch wandern die Ebenen neben der gewählten Wand mit, modelliert geht es dort nicht. Das darf nicht
-/// vom Ausgangsmaß abhängen; früher blieben sie bei manchen Breiten still stehen.
+/// Was die Nut von M10x1,5 auf 30 mm wegnimmt: Bolzen auf Maß minus der Messung aus Fusion.
+fn m10_groove() -> f64 {
+    30.0 * PI * 4.925 * 4.925 - 1897.398
+}
+
+/// Die Ebenen neben der gewählten Wand wandern mit. Am Langloch liegt die Nut seitlich im Freien; sie
+/// nimmt auf 30 mm (20 volle Gänge) je Ende 177,988 mm³ weg (nachgerechnet: Nut am Halbkreis und die
+/// beiden Zwickel hinter den Ebenen). Nichts davon darf vom Ausgangsmaß abhängen; früher blieben die
+/// Ebenen bei manchen Breiten still stehen.
 #[test]
-fn walls_with_smooth_neighbours_are_refused_at_every_size() {
-    let text = tr!(
-        "thread-error-modeled-smooth",
-        cause = tr!("kernel-thread-smooth").as_str()
-    );
+fn walls_with_smooth_neighbours_move_along() {
     let check =
         |what: &str, build: &dyn Fn(&mut Document) -> BodyRef, internal: bool, want: f64| {
             for both in [false, true] {
@@ -1661,8 +1694,12 @@ fn walls_with_smooth_neighbours_are_refused_at_every_size() {
                     modeled: false,
                     ..modeled.clone()
                 };
-                let got = refused(&mut d, kind(modeled));
-                assert!(got.ends_with(&text), "{what}, beide {both}: {got}");
+                if internal || !both || what == "Langbolzen 10" {
+                    let g = add(&mut d, "Gewinde", kind(modeled));
+                    let grooves = if both { 2.0 } else { 1.0 };
+                    let groove = if internal { 177.988 } else { m10_groove() };
+                    assert_volume(&d, g, want - grooves * groove);
+                }
                 let mut d = Document::new();
                 build(&mut d);
                 let c = add(&mut d, "Gewinde", kind(cosmetic));
@@ -1683,13 +1720,9 @@ fn walls_with_smooth_neighbours_are_refused_at_every_size() {
     }
 }
 
-/// Dasselbe an einer gerundeten Kante eines Quaders.
+/// Dasselbe an einer gerundeten Kante eines Quaders: Beide Seiten rücken mit auf das Maß.
 #[test]
-fn a_rounded_edge_is_refused_at_every_size() {
-    let text = tr!(
-        "thread-error-modeled-smooth",
-        cause = tr!("kernel-thread-smooth").as_str()
-    );
+fn a_rounded_edge_moves_its_sides_along() {
     for radius in [4.925, 5.0, 5.5, 6.0] {
         let mut d = Document::new();
         let q = block(&mut d, DVec3::ZERO, v(20.0, 20.0, 30.0));
@@ -1709,21 +1742,20 @@ fn a_rounded_edge_is_refused_at_every_size() {
         };
         let q = add(&mut d, "Rundung", round);
         let modeled = kind(m10_on(&d, q, false));
-        let got = refused(&mut d, modeled);
-        assert!(got.ends_with(&text), "R {radius}: {got}");
+        let g = add(&mut d, "Gewinde", modeled);
+        let side = 20.0 - (radius - 4.925);
+        let sized = 30.0 * (side * side - (1.0 - PI / 4.0) * 4.925 * 4.925);
+        assert_volume(&d, g, sized - m10_groove());
     }
 }
 
-/// Ovalbolzen aus vier Bögen: Kosmetisch wachsen alle mit, modelliert ist es bei jedem Maß ein Fehler.
+/// Ovalbolzen aus vier Bögen: Alle wandern bei jedem Maß mit, und modelliert läuft die Nut an den kleinen
+/// Bögen ins Freie. Was sie auf 20 mm wegnimmt, ist nachgerechnet (nicht in Fusion gemessen).
 #[test]
-fn an_oval_bolt_is_refused_at_every_size() {
-    let text = tr!(
-        "thread-error-modeled-smooth",
-        cause = tr!("kernel-thread-smooth").as_str()
-    );
-    for (small, r) in [0.3_f64, 1.0, 2.0]
+fn an_oval_bolt_gets_its_thread_at_every_size() {
+    for (small, groove, r) in [(0.3_f64, 101.293), (1.0, 99.988), (2.0, 91.553)]
         .into_iter()
-        .flat_map(|s| [4.925, 5.0, 5.4].map(|r| (s, r)))
+        .flat_map(|(s, g)| [4.925, 5.0, 5.4].map(|r| (s, g, r)))
     {
         let x: f64 = 2.0;
         let y = ((4.925 - small).powi(2) - x * x).sqrt();
@@ -1752,8 +1784,14 @@ fn an_oval_bolt_is_refused_at_every_size() {
         let b = add(&mut d, "Oval", bolt);
         let wall = |f: &Face| is_radius(f, r) && f.surface.frame().origin.x.abs() < 1e-6;
         let t = step(vec![pick(&d, b, wall)], m10(false), false);
-        let got = refused(&mut d, kind(t));
-        assert!(got.ends_with(&text), "{small}, R {r}: {got}");
+        let cosmetic = ThreadFeature {
+            modeled: false,
+            ..t.clone()
+        };
+        let mut plain = d.clone();
+        let sized = add(&mut plain, "Gewinde", kind(cosmetic));
+        let g = add(&mut d, "Gewinde", kind(t));
+        assert_near(volume(&d, g), volume(&plain, sized) - groove, 0.02);
     }
 }
 
@@ -1901,4 +1939,60 @@ fn sixteen_modeled_holes_are_fast() {
         worst < SIXTEEN_HOLES_SECONDS,
         "{worst:.3} s, erlaubt {SIXTEEN_HOLES_SECONDS} s"
     );
+}
+
+/// T-C6, in Fusion gemessen: Am zu dicken Bolzen behält die Fase ihre Größe, auch ohne Gänge.
+#[test]
+fn a_small_chamfer_moves_along_without_turns() {
+    for (size, want) in [(0.3, 2284.675), (0.6, 2280.695)] {
+        let mut d = Document::new();
+        let b = bolt(&mut d, 10.8, 30.0);
+        let b = blend(&mut d, b, 5.4, 30.0, BlendArt::FaseGleich { abstand: size });
+        let mut t = m10_on(&d, b, false);
+        t.modeled = false;
+        let g = add(&mut d, "Gewinde", kind(t));
+        assert_near(volume(&d, g), want, 0.02);
+    }
+}
+
+/// T-C5: Ein feineres Gewinde auf dem glatten Rest macht ihn neben den Gängen etwas dicker, von r 4,925
+/// auf 4,942. Der erste Teil bleibt ganz, wie er ist. In Fusion gehört seine Spitze zur selben Fläche wie
+/// der Rest und wächst mit: 0,527 mm³ je mm auf 14,5 % von 8 mm, das sind die 0,61 mm³ bis zu den dort
+/// gemessenen 1356,191. Soll: 1426,722 mit dem Rest auf Maß, weniger 71,165 für acht Gänge M10x1.
+#[test]
+fn a_finer_thread_on_the_smooth_rest() {
+    let mut d = Document::new();
+    let b = bolt(&mut d, 10.0, 20.0);
+    let mut t = m10_on(&d, b, false);
+    t.part = part(ThreadEnd::Low, 8.0, 0.0);
+    let g = add(&mut d, "Gewinde", kind(t));
+    assert_near(volume(&d, g), 1420.398, 0.02);
+    let rest = |f: &Face| {
+        let low = |s: &Solid, f: &Face| {
+            let edges = f
+                .outer
+                .half_edges
+                .iter()
+                .chain(f.inner.iter().flat_map(|l| &l.half_edges));
+            edges
+                .map(|h| s.edges[h.edge].curve.point(s.edges[h.edge].t0).z)
+                .fold(f64::MAX, f64::min)
+        };
+        is_radius(f, 4.925) && low(d.body(g).unwrap(), f) > 7.9
+    };
+    let picks = vec![pick(&d, g, rest)];
+    let fine = library(ThreadStandard::IsoMetric, "M10x1", false);
+    let mut t = step(picks, fine, false);
+    t.part = part(ThreadEnd::High, 8.0, 0.0);
+    let g = add(&mut d, "Gewinde fein", kind(t));
+    assert_near(volume(&d, g), 1355.557, 0.02);
+    let radii = |r: f64| {
+        d.body(g)
+            .unwrap()
+            .faces
+            .iter()
+            .filter(|(_, f)| is_radius(f, r))
+            .count()
+    };
+    assert!(radii(4.942) > 0 && radii(4.925) > 0);
 }

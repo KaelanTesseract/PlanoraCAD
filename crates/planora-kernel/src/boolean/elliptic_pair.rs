@@ -287,7 +287,7 @@ fn rounded(shape: &EllipticShape, frame: Frame) -> Surface {
 }
 
 /// Zylinder und Kegel, rund oder elliptisch, in gemeinsamer Form.
-fn mantle(s: &Surface) -> Option<EllipticShape> {
+pub(super) fn mantle(s: &Surface) -> Option<EllipticShape> {
     match s {
         Surface::Cylinder { frame, radius } => Some(EllipticShape::cone(frame, *radius, 0.0, 1.0)),
         Surface::Cone {

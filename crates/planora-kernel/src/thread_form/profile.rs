@@ -12,13 +12,10 @@ const ACROSS_SPANS: usize = 3;
 /// Kleinstes Maß (mm) für Tiefe, halbe Breite von Spitze und Nutgrund und für die Länge. Weit unter
 /// jedem echten Gewinde (das kleinste ist M1) und weit über [`NURBS_EDGE_TOL`](crate::validate::NURBS_EDGE_TOL).
 pub(super) const MIN_SIZE: f64 = 0.01;
-/// Kleinste Steigung (mm), das ist M1x0,2: Darunter verfehlt die Punktsuche ([`Surface::project`])
-/// auf den langen, sehr schmalen Flanken großer Radien den nächsten Punkt, und der Validator lehnt
-/// den richtigen Körper ab (Stichprobe: Steigung 0,05 161 von 2160, 0,1 73 von 2448, 0,15 8 von
-/// 864, 0,2 0 von 864).
-///
-/// [`Surface::project`]: crate::geometry::Surface::project
-const MIN_PITCH: f64 = 0.2;
+/// Kleinste Steigung (mm), ein Viertel von M1x0,2: Darunter blieben an der Spitze weniger als
+/// [`MIN_SIZE`]. Auf den langen, sehr schmalen Flanken großer Radien (100 bis 395) sind 0,05, 0,1 und 0,15
+/// mit je 80 Körpern geprüft, alle gültig.
+const MIN_PITCH: f64 = 0.05;
 /// Größter Radius (mm). Die Abweichung der Schraubenkanten wächst mit dem Radius und erreicht
 /// [`NURBS_EDGE_TOL`](crate::validate::NURBS_EDGE_TOL) bei etwa 450 mm.
 const MAX_RADIUS: f64 = 400.0;

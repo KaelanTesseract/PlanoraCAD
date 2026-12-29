@@ -51,6 +51,29 @@ pub(super) struct Edge {
     fixed: f64,
 }
 
+/// Liegt zwischen dem Randstück und dem Flicken eine Ebene? Beide liegen in der Hülle ihrer
+/// Kontrollpunkte. Geprüft längs der Normale des Flickens, quer zum Randstück und an ihm entlang:
+/// An einer schräg liegenden Flanke überlappen die Quader noch lange, wenn das Stück schon klar
+/// darüber oder daneben verläuft.
+fn passes_by(e: &Edge, q: &BezierPatch, cone: &Cone, tangents: &[DVec3]) -> bool {
+    let normal = cone.axis;
+    let along = tangents.iter().sum::<DVec3>().normalize_or_zero();
+    let points = e.control();
+    let range = |axis: DVec3, points: &[DVec3]| {
+        points
+            .iter()
+            .map(|p| p.dot(axis))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), x| {
+                (l.min(x), h.max(x))
+            })
+    };
+    [normal, normal.cross(along), along].iter().any(|axis| {
+        let (a0, a1) = range(*axis, &points);
+        let (b0, b1) = range(*axis, &q.control);
+        b0 > a1 || a0 > b1
+    })
+}
+
 impl Edge {
     /// Linke und rechte Hälfte sowie der Punkt bei `t` (homogen).
     fn casteljau(&self, t: f64) -> (Vec<Hom>, Vec<Hom>, Hom) {
@@ -510,6 +533,9 @@ impl Ssi<'_> {
             }
             let te = e.tangents();
             let cone = patch_cone(d, &q, &tangents(&q, true), &tangents(&q, false));
+            if cone.is_some_and(|c| passes_by(&e, &q, &c, &te)) {
+                continue;
+            }
             let separated = cone.is_some_and(|c| separates(&te, &c).0);
             let found = if separated {
                 self.curve_patch_newton(&e, &q, d)?
@@ -569,13 +595,20 @@ impl Ssi<'_> {
                 // der anderen Fläche, ist es eine Annäherung innerhalb der Modelltoleranz
                 // (Kandidat für eine Berührung am Rand, siehe `edge_seeds`); sonst benannt ablehnen.
                 let hint = Some((0.5 * (q.u.0 + q.u.1), 0.5 * (q.v.0 + q.v.1)));
-                let mut near = true;
+                let center = (qb.0 + qb.1) * 0.5;
+                let (mut near, mut apart) = (true, true);
                 for t in [0.0, 0.5, 1.0] {
                     let f = self.eval_side(self.other_side(side_a), e.point(t), hint)?;
-                    if !f.is_some_and(|f| f.f.abs() <= EDGE_ROOT_FACTOR * self.tol.linear) {
-                        near = false;
-                        break;
-                    }
+                    let away = f.as_ref().map_or(0.0, |f| f.f.abs());
+                    near &= f.is_some() && away <= EDGE_ROOT_FACTOR * self.tol.linear;
+                    // Der Abstand ändert sich längs des Stücks höchstens um seine Länge.
+                    apart &= away > le + self.eps
+                        && f.and_then(|f| f.foot)
+                            .is_some_and(|(u, v)| d.point(u, v).distance(center) <= 2.0 * lq);
+                }
+                if apart && !near {
+                    // Eine Randkurve, die die Fläche fast streift, geht hier daran vorbei.
+                    continue;
                 }
                 if !near {
                     return Err(msg_near_tangent());

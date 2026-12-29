@@ -545,8 +545,8 @@ fn radius_limit_inner() {
 
 #[test]
 fn pitch_limit() {
-    let with_pitch = |pitch: f64| form([5.0, 4.98, 4.99, pitch]);
-    check_limit(&with_pitch(0.199), &with_pitch(0.2));
+    let with_pitch = |pitch: f64| form([5.0, 4.989, 4.9945, pitch]);
+    check_limit(&with_pitch(0.0499), &with_pitch(0.05));
 }
 
 /// Gewinde mit dem größeren Radius `radius`; die Flanke liegt in der Mitte.

@@ -7,12 +7,13 @@ mod shell_common;
 
 use face_common::*;
 use planora_kernel::face_ops::{
-    FaceChange, FaceEdit, FaceOpError, ReplaceTarget, TaperKind, TaperMode, TaperRequest,
-    TaperSides, edit_faces, replace_faces, taper_faces,
+    FaceChange, FaceEdit, FaceOpError, ReplaceTarget, ShellWall, TaperKind, TaperMode,
+    TaperRequest, TaperSides, edit_faces, replace_faces, taper_faces,
 };
 use planora_kernel::*;
 use planora_math::{DMat4, DVec3, Frame, Tolerance};
 use shell_common::*;
+use std::collections::HashSet;
 
 type Got = Result<Vec<Solid>, FaceOpError>;
 
@@ -226,10 +227,37 @@ fn a_shell_follows_leaning_corner_rounds() {
             assert_eq!(inner, hollow.faces.len(), "{what}");
         }
     }
-    // Der Versatz einer Fase an gekippten Wänden hat keine gleichen Schenkel mehr.
-    let cut = blend(&bare, 1.0, true, lid(20.0));
-    let got = shell(&cut, &inside(&[], 1.5));
-    assert!(matches!(got, Err(FaceOpError::Freeform(_))), "{got:?}");
+}
+
+/// Fase am stehenden Deckel: Innen hat sie an den Ecken ungleiche Schenkel. Das Volumen der Wand
+/// ist ein Polynom dritten Grades in der Dicke (nicht in Fusion gemessen).
+#[test]
+fn a_shell_follows_a_chamfer_over_leaning_corners() {
+    let bare = round_corners(&leaning_block(), 5.0);
+    let cut = blend(&bare, 1.0, true, |p| (p.z - 20.0).abs() < 1e-6);
+    let part = |t: f64| {
+        let got = single("Fase", shell(&cut, &inside(&[], t)));
+        assert_eq!(got.faces.len(), 2 * cut.faces.len());
+        volume(&got) / t
+    };
+    let [a, b, c, d] = [0.6, 0.9, 1.2, 1.5].map(part);
+    assert!((d - 3.0 * c + 3.0 * b - a).abs() < 2e-3, "{a} {b} {c} {d}");
+}
+
+/// Außen abgerundet: Über den gekippten Ecken sind die Kanten Ellipsen (nicht in Fusion gemessen).
+#[test]
+fn a_round_shell_follows_leaning_corners() {
+    let bare = round_corners(&leaning_block(), 5.0);
+    let closed = steiner(&bare);
+    // Die Wände neigen sich zu beiden Öffnungen hin: Dort endet die Wand eben.
+    for (lid, z) in [(top(&bare), 20.0), (bottom(&bare), -50.0)] {
+        let block = k().make_box(v3(100.0, 100.0, 50.0)).unwrap();
+        let block = moved(&block, &DMat4::from_translation(v3(-30.0, -30.0, z)));
+        let want = volume(&minus(&closed, &block));
+        let open = round(request(&[lid], ShellWall::Outside(1.0)));
+        let got = volume(&single("offen", shell(&bare, &open)));
+        assert!((got - want).abs() < 2e-3, "{got} {want}");
+    }
 }
 
 /// Nur eine Wand noch einmal neigen: Die Knicke der übrigen Eckrundungen stören dabei nicht.
@@ -257,4 +285,31 @@ fn an_unknown_freeform_face_is_refused() {
     }
     let got = shift(&s, top(&s), 3.0);
     assert!(matches!(got, Err(FaceOpError::Unsupported(_))), "{got:?}");
+}
+
+/// Eine Wand versetzen nach ungleich geteilter Verjüngung: An den Ecken liegen die Fugen danach
+/// 0,0175 mm je mm auseinander, zu kurz für die Eckrundung r 5. Jede Kante nimmt dann für sich weg, was
+/// außerhalb ihrer Rundung liegt. Volumen unabhängig in Scheiben längs z gerechnet, nicht in Fusion gemessen.
+#[test]
+fn one_wall_moves_over_a_split_taper() {
+    let bare = round_corners(&leaning_block(), 5.0);
+    let wall = faces_where(&bare, |_, n| n.x > 0.98);
+    assert_eq!(wall.len(), 2);
+    let close = |s: &Solid, want: f64, what: &str| {
+        let v = volume(s);
+        assert!((v - want).abs() < 2e-3, "{what}: {v} statt {want}");
+    };
+    close(&bare, 22476.8510, "vorher");
+    for (d, want) in [(1.0, 23062.4880), (0.5, 22769.6413), (-1.0, 21891.0906)] {
+        let what = format!("Versatz {d}");
+        let got = single(&what, offset(&bare, &wall, d));
+        close(&got, want, &what);
+        // Zwei Ecken bekommen je ein kleines Stück zwischen den beiden Rundungen dazu, mit der Marke
+        // einer davon.
+        assert_eq!(got.faces.len(), bare.faces.len() + 2, "{what}");
+        let names = |s: &Solid| roles(s).into_iter().collect::<HashSet<_>>();
+        assert_eq!(names(&got), names(&bare), "{what}");
+        let back = offset(&got, &faces_where(&got, |_, n| n.x > 0.98), -d);
+        close(&single(&what, back), 22476.8510, "zurück");
+    }
 }

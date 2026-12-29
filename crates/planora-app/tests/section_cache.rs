@@ -202,15 +202,16 @@ fn replace(s: &mut AppState, j: usize, solid: Solid, bounds: (DVec3, DVec3)) {
 }
 
 /// Körper aus `partial_contour_keeps_open_edges` (planora-measure): 20 × 20 in xy, die rechte
-/// Seite eine NURBS-Kurve von (20, 0) nach (20, 20), 10 hoch extrudiert.
+/// Seite eine NURBS-Kurve von (20, 0) nach (20, 20), 10 hoch extrudiert. In y = 10 hat die Kurve einen
+/// Wendepunkt mit waagrechter Tangente: Dort berührt die Ebene die Fläche, und der Schnitt scheitert.
 fn open_side_body(s: &AppState) -> Solid {
     let curve = NurbsCurve::new(
         3,
         vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
         vec![
             DVec3::new(20.0, 0.0, 0.0),
-            DVec3::new(25.0, 5.0, 0.0),
-            DVec3::new(25.0, 15.0, 0.0),
+            DVec3::new(24.0, 20.0, 0.0),
+            DVec3::new(28.0, 0.0, 0.0),
             DVec3::new(20.0, 20.0, 0.0),
         ],
         vec![1.0; 4],

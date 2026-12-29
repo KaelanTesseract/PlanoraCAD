@@ -4,7 +4,6 @@
 
 use planora_feature::planes::{PlaneBase, PointRef};
 use planora_feature::*;
-use planora_i18n::tr;
 use planora_kernel::blend::topo::face_name;
 use planora_kernel::{Solid, base_role, validate};
 use planora_math::{DVec3, Tolerance};
@@ -309,10 +308,10 @@ fn the_target_body_is_read_by_the_replace_step() {
     );
 }
 
-/// Ungleichmäßig gestreckte Rolle: Ihr Deckel lässt sich versetzen und ersetzen wie in Fusion. Der
-/// ovale Mantel selbst nicht; dieser Schritt nennt ihn.
+/// Ungleichmäßig gestreckte Rolle: Deckel und Mantel lassen sich versetzen, der Deckel auch
+/// ersetzen, wie in Fusion.
 #[test]
-fn an_oval_body_names_its_face() {
+fn faces_of_an_oval_body_are_offset() {
     let mut d = Document::new();
     let kind = FeatureKind::Cylinder {
         radius: 5.0,
@@ -324,9 +323,6 @@ fn an_oval_body_names_its_face() {
         scaled(&mut d, roll, ScaleFactors::Axes(v(2.0, 1.0, 1.0))),
         0,
     );
-    let surface = tr!("kernel-surface-elliptic-cylinder");
-    let detail = tr!("kernel-elliptic-unsupported", surface = surface);
-    let want = tr!("feature-err-kernel", detail = detail);
     let side = {
         let solid = d.body(s).unwrap();
         let mut faces = solid.faces.iter();
@@ -342,7 +338,11 @@ fn an_oval_body_names_its_face() {
     };
     let kind = FeatureKind::OffsetFaces(spec);
     let id = d.add_feature("Fläche 1", kind).unwrap();
-    assert_eq!(d.feature(id).unwrap().status, FeatureStatus::Error(want));
+    ok(&d, id);
+    let got = volume(d.body(body(id, 0)).unwrap());
+    // 48,442… ist der Umfang des Ovals 10 × 5.
+    let want = 10.0 * (51.0 * std::f64::consts::PI + 48.442_241_1);
+    assert!((got - want).abs() < 2e-3, "{got} {want}");
     d.delete(id).unwrap();
 
     let area = 50.0 * std::f64::consts::PI;

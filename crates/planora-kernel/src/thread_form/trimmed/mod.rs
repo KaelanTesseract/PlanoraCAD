@@ -26,7 +26,8 @@ mod trimmer;
 mod wall;
 
 pub(super) use parts::{
-    mark, origin, own_index, prism, provisional, raise_cones, rejoined, without_split_edges,
+    mark, origin, own_index, prism, provisional, raise_cones, rejoined, same_plane, source,
+    without_split_edges,
 };
 pub(super) use trimmer::{CLEARANCE, MARGIN, SEAM_ANGLE, Trimmer};
 pub(super) use wall::{CutWall, face_heights, points};
@@ -58,7 +59,7 @@ const MAX_ROUNDED_SURPLUS: f64 = 0.105;
 pub(super) const OWN: u64 = u64::MAX;
 pub(super) const CUT: u64 = u64::MAX - 1;
 /// Neue Spitze und glatter Rest, mit der Nummer des Wandstücks.
-const CREST: u64 = u64::MAX - 2;
+pub(super) const CREST: u64 = u64::MAX - 2;
 
 /// Gewinde an der Wand, zu der `face` gehört; sonst wie [`insert_thread`](crate::thread_form::insert_thread).
 pub(super) fn insert_trimmed(
@@ -87,7 +88,8 @@ pub(super) fn insert_trimmed(
         span,
         reaches,
         range: [wall.low, wall.high],
-        exits: [None; 2],
+        flush: [false; 2],
+        crest_ahead: false,
         anchor: wall.low,
         tol,
         cancel: cancel.unwrap_or(&never),
@@ -176,11 +178,24 @@ pub(super) fn resized(
     tol: &Tolerance,
     cancel: Option<&AtomicBool>,
 ) -> Result<(Solid, Id<Face>, ThreadCut), ThreadFormError> {
+    resized_with(solid, face, cut, tol, |wall, marked, distance| {
+        wall.moved(marked, distance, false, tol, cancel)
+    })
+}
+
+/// [`resized`] mit eigenem Weg: `size` versetzt die Wand im markierten Körper um den Abstand.
+pub(super) fn resized_with(
+    solid: &Solid,
+    face: Id<Face>,
+    cut: &ThreadCut,
+    tol: &Tolerance,
+    size: impl FnOnce(&CutWall<'_>, &Solid, f64) -> Result<Solid, ThreadFormError>,
+) -> Result<(Solid, Id<Face>, ThreadCut), ThreadFormError> {
     let crest = cut.form.crest;
     let wall = CutWall::new(solid, face, tol).ok_or(ThreadFormError::Wall)?;
     let mut marked = solid.clone();
     mark(&mut marked, |i, _| Some(provisional(OWN, i)));
-    let mut sized = wall.moved(&marked, -(wall.radius - crest).abs(), false, tol, cancel)?;
+    let mut sized = size(&wall, &marked, -(wall.radius - crest).abs())?;
     let new = sized
         .faces
         .iter()

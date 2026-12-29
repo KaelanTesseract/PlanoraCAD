@@ -176,9 +176,9 @@ impl Details {
                     .any(|g| supports(&list[g.index()]).contains(&Id::from_index(i)))
             })
             .collect();
-        for (d, m) in list.iter_mut().zip(mutual) {
-            if m {
-                *d = None;
+        for (i, m) in mutual.into_iter().enumerate() {
+            if m || encloses(solid, Id::from_index(i), &list[i]) {
+                list[i] = None;
             }
         }
         let balls: Vec<_> = solid
@@ -513,6 +513,28 @@ fn round(
         center,
         across,
         sides: [side(a), side(b)],
+    })
+}
+
+/// Umschließt der Bogen eine seiner runden Stützflächen von außen (gebogenes Langloch)? So rollt er an
+/// keiner Kante ab und gehört zur glatten Kette.
+fn encloses(solid: &Solid, id: Id<Face>, round: &Option<Detail>) -> bool {
+    let (
+        Surface::Cylinder { radius, .. },
+        Some(Detail::Round {
+            supports, center, ..
+        }),
+    ) = (&solid.faces[id].surface, round)
+    else {
+        return false;
+    };
+    supports.iter().any(|f| match &solid.faces[*f].surface {
+        // Berührt er sie von innen her, ist die Mitte weiter von ihrer Wand weg als ihr Radius.
+        s @ Surface::Cylinder { radius: r, .. } => {
+            let away = s.implicit(*center);
+            radius > r && (away - radius).abs() > (away + 2.0 * r - radius).abs()
+        }
+        _ => false,
     })
 }
 

@@ -1,8 +1,9 @@
 //! Flächen teilen (Teilprojekt 13, Etappe 3): Schnittkurven in die gewählten Flächen prägen, ohne
 //! den Körper zu verändern. Alle Stücke behalten die Marke der alten Fläche.
 
-use super::cutter::{Cutter, Filled};
+use super::cutter::{Cutter, reach_past};
 use super::error::FaceOpError;
+use super::free_split::lengthened;
 use crate::boolean::budget;
 use crate::boolean::{
     Class, Containment, FaceGeom, PairKind, Piece, Region, Seg, Side, face_geom, mutual_sections,
@@ -69,16 +70,28 @@ pub fn split_faces(
                 work.apply(&|g, _| on_face(g, &curves, tol))?;
             }
             FaceCutter::Surface { cutter, extend } => {
+                if let Some(sheet) = cutter.free_face() {
+                    let reach = reach_past(&work.solid, &sheet, tol);
+                    let long = extend.then(|| lengthened(&sheet, reach)).flatten();
+                    let covers = |s: &Seg| {
+                        let at = |i| point_in_face(&sheet, s.at(f64::from(i) / 8.0), tol);
+                        *extend || (0..=8).all(|i| at(i) != Containment::Outside)
+                    };
+                    work.cut_with(&covers, &[long.unwrap_or(sheet.clone())])?;
+                    continue;
+                }
                 let tool = cutter.fill(&work.solid, tol)?;
+                let all = |_: &Seg| true;
+                let covered = |s: &Seg| tool.covers(s, tol);
                 let drawn = tool.cutting_faces(false);
                 let long = tool.cutting_faces(true);
                 if *extend {
-                    work.cut_with(&tool, &long, true)?;
+                    work.cut_with(&all, &long)?;
                     continue;
                 }
-                match work.cut_with(&tool, &drawn, false) {
+                match work.cut_with(&covered, &drawn) {
                     Err(FaceOpError::NoIntersection) => {
-                        work.cut_with(&tool, &long, true)?;
+                        work.cut_with(&all, &long)?;
                         return Err(FaceOpError::ToolTooShort);
                     }
                     other => other?,
@@ -116,9 +129,8 @@ struct Marks {
 impl Work<'_> {
     fn cut_with(
         &mut self,
-        tool: &Filled<'_>,
+        covers: &dyn Fn(&Seg) -> bool,
         cut: &[FaceGeom],
-        extended: bool,
     ) -> Result<(), FaceOpError> {
         let tol = self.tol;
         self.apply(&|g, _| {
@@ -129,7 +141,7 @@ impl Work<'_> {
                 _ => PairKind::Apart,
             };
             let mut sections = mutual_sections(&list, &kind, tol)?.swap_remove(0);
-            sections.retain(|s| extended || tool.covers(s, tol));
+            sections.retain(covers);
             let on_tool = |p: DVec3| cut.iter().any(|c| on(c, p, tol));
             let touching = g
                 .loops

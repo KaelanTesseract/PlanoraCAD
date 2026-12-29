@@ -10,13 +10,16 @@
 //! bleibt. Dann heben sich die Schnittflächen beider Stücke beim Vereinigen vollständig auf. Bleibt
 //! etwas von ihnen übrig, oder ragt das Stück aus dem Rohr, gilt der Versuch als gescheitert.
 
+use super::ThreadFormError;
 use super::build::raised;
 use super::rejoin::{rejoin, same_carrier};
 use super::room::LazyFace;
+use super::seams::has_flanks;
 use super::trimmed::{
     OWN, SEAM_ANGLE, mark, origin, own_index, points, prism, provisional, raise_cones,
     without_split_edges,
 };
+use super::under::resized_beside;
 use crate::boolean::{BoolOp, BooleanError, boolean_cancellable, face_probe_point};
 use crate::bounds::{ExactBounds, exact_bounds};
 use crate::face_ops::detail::Details;
@@ -53,6 +56,18 @@ pub fn offset_walls(
     tol: &Tolerance,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Solid>, FaceOpError> {
+    offset_marked(solid, faces, distance, has_flanks(solid), tol, cancel)
+}
+
+/// Wie [`offset_walls`]; `flanks` sagt, ob der Körper Gänge hat, falls seine Marken es nicht mehr tun.
+pub(super) fn offset_marked(
+    solid: &Solid,
+    faces: &[Id<Face>],
+    distance: f64,
+    flanks: bool,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Solid>, FaceOpError> {
     let edit = |solid: &Solid, faces: Vec<Id<Face>>| {
         let change = FaceChange::Offset(distance);
         edit_faces(solid, &FaceEdit { faces, change }, tol, cancel)
@@ -71,20 +86,64 @@ pub fn offset_walls(
     let mut current = solid.clone();
     mark(&mut current, |i, _| Some(provisional(OWN, i)));
     raise_cones(&mut current);
-    let mut current = Shift::new(&current, faces, distance, tol)?.run(&edit, tol, cancel)?;
-    for id in current.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
-        let i = own_index(&current.faces[id]).ok_or_else(out_of_reach)?;
-        current.faces[id].tag = solid.faces[Id::from_index(i)].tag.clone();
+    let mut current = match Shift::new(&current, faces, distance, tol)?.run(&edit, tol, cancel) {
+        Err(FaceOpError::Cancelled) => return Err(FaceOpError::Cancelled),
+        // Mündet die Wand selbst in eine Freiformfläche, hilft kein Rohr. An Körpern ohne Gänge baut
+        // [`edit_faces`] solche Nachbarn mit um.
+        Err(e) if !flanks => {
+            return edit(solid, faces.to_vec()).map_err(|whole| match whole {
+                FaceOpError::Cancelled => whole,
+                _ => e,
+            });
+        }
+        // Grenzt die Wand an Gänge, bleiben die stehen, und sie bekommt eine Stufe.
+        Err(e) => match resized_beside(&current, faces, distance, tol, cancel) {
+            Err(ThreadFormError::Cancelled) => return Err(FaceOpError::Cancelled),
+            done => done.map_err(|_| e)?,
+        },
+        moved => moved?,
+    };
+    finished(solid, &mut current, tol)
+}
+
+/// Gibt den Flächen von `done` die Marken ihrer Quellen in `solid` zurück, prüft und trennt den Körper.
+fn finished(solid: &Solid, done: &mut Solid, tol: &Tolerance) -> Result<Vec<Solid>, FaceOpError> {
+    for id in done.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
+        let i = own_index(&done.faces[id]).ok_or_else(out_of_reach)?;
+        done.faces[id].tag = solid.faces[Id::from_index(i)].tag.clone();
     }
-    validate_with(&current, tol).map_err(|e| FaceOpError::Unsupported(e.to_string()))?;
-    Ok(split_lumps(&current, tol))
+    validate_with(done, tol).map_err(|e| FaceOpError::Unsupported(e.to_string()))?;
+    Ok(split_lumps(done, tol))
 }
 
 /// Wie [`offset_walls`], aber ein nicht gewähltes Stück einer quer geteilten Wand bleibt, wie es ist
 /// (in Fusion gemessen, T-D5). [`edit_faces`] führt solche Stücke zusammen und versetzt sie gemeinsam;
 /// deshalb kommt dort, wo das Stück liegt, danach der alte Körper wieder hinein. Dazwischen bleibt
-/// eine Stufe. Schräg geteilte Wände wandern weiter ganz.
+/// eine Stufe. Schräg geteilte Wände wandern weiter ganz. Am glatten Rest neben Gängen ist deren Spitze
+/// das andere Stück; geht es dort so nicht, hilft [`resized_beside`].
 pub fn offset_wall_parts(
+    solid: &Solid,
+    faces: &[Id<Face>],
+    distance: f64,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Solid>, FaceOpError> {
+    let failed = match offset_parts(solid, faces, distance, tol, cancel) {
+        Err(e) if e != FaceOpError::Cancelled && has_flanks(solid) => e,
+        done => return done,
+    };
+    let never = AtomicBool::new(false);
+    let mut body = solid.clone();
+    mark(&mut body, |i, _| Some(provisional(OWN, i)));
+    raise_cones(&mut body);
+    match resized_beside(&body, faces, distance, tol, cancel.unwrap_or(&never)) {
+        Err(ThreadFormError::Cancelled) => Err(FaceOpError::Cancelled),
+        Err(_) => Err(failed),
+        Ok(mut done) => finished(solid, &mut done, tol),
+    }
+}
+
+fn offset_parts(
     solid: &Solid,
     faces: &[Id<Face>],
     distance: f64,

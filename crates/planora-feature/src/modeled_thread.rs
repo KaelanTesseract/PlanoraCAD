@@ -295,7 +295,13 @@ impl Setting<'_> {
         } else {
             size
         };
-        let first = match self.insert_at(job, &piece, radius) {
+        // Hat das Gewinde davor den ganzen Umriss auf Maß gebracht, etwa am Langbolzen, steht auch diese
+        // Wand schon dort.
+        let found = match self.insert_at(job, &piece, radius) {
+            Ok(None) if fits => self.insert_at(job, &piece, size),
+            found => found,
+        };
+        let first = match found {
             Ok(Some((solid, thread))) => return Ok(vec![(solid, Some(thread))]),
             Ok(None) => return Ok(vec![(piece, None)]),
             Err(e @ ThreadFormError::Trim(_)) if fits => e,

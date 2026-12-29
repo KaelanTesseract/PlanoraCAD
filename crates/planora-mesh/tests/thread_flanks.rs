@@ -2,8 +2,8 @@
 //! berechnet die Normale aus dem Umlauf, ein verkehrtes Dreieck ist dort also wirklich verkehrt.
 
 use super::coarse_outline::{
-    M3, M3_INNER, M10, M10_INNER, M64, M64_INNER, bolts_with_cutouts, chamfered_bolt, mesh, nut,
-    partly_threaded_bolt,
+    M3, M3_INNER, M10, M10_INNER, M24, M64, M64_INNER, bolts_with_cutouts, chamfered_bolt,
+    cross_drilled, drilled_after_the_thread, mesh, nut, partly_threaded_bolt,
 };
 use planora_kernel::{Solid, Surface};
 use planora_mesh::{Mesh, is_watertight};
@@ -92,5 +92,44 @@ fn view_meshes_stay_small() {
         let count = m.indices.len() / 3;
         assert!(count <= 40_000, "{name}: {count} Dreiecke");
         assert!(m.inexact_faces.is_empty(), "{name}");
+    }
+}
+
+/// T-B15: Querlöcher verschiedener Lage und Größe, auf Flanken und auf den Flächen daneben.
+#[test]
+fn cross_drilled_bolts_face_outward() {
+    let mut bad = Vec::new();
+    for (name, size) in [("M3", M3), ("M10", M10), ("M24", M24)] {
+        for i in 0..4 {
+            let bolt = cross_drilled(size, i);
+            for chord in CHORDS {
+                let m = mesh(&bolt, chord).unwrap();
+                assert!(is_watertight(&m, 1e-6), "{name} {i}, Sehne {chord}: offen");
+                let [flanks, others] = inverted(&bolt, &m);
+                if flanks > 1e-6 || others > 1e-6 {
+                    bad.push(format!(
+                        "{name} {i}, Sehne {chord}: {flanks:.6} / {others:.6} mm²"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// T-B15, bekannte Grenze: Das Loch streift den Rand einer Flanke, dazwischen bleibt ein Streifen unter
+/// 0,001 mm. Die Sehnen seiner beiden Ränder kreuzen sich im Raum, das lässt sich innerhalb der Fläche
+/// nicht lösen. Das Netz bleibt geschlossen, und verkehrt steht nur ein Hauch.
+#[test]
+fn a_hole_grazing_a_flank_leaves_a_trace() {
+    let s = drilled_after_the_thread();
+    for chord in CHORDS {
+        let m = mesh(&s, chord).unwrap();
+        assert!(is_watertight(&m, 1e-6), "Sehne {chord}: offen");
+        let [flanks, others] = inverted(&s, &m);
+        assert!(
+            flanks < 3e-4 && others <= 1e-6,
+            "Sehne {chord}: {flanks} / {others}"
+        );
     }
 }

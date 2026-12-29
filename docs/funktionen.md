@@ -217,7 +217,7 @@ Ist so eine Abhängigkeit schon erfüllt und überflüssig, steht das in der Mel
 
 *Verknüpfung aufheben:* Eine gewählte projizierte Kurve wird mit dem Knopf „Verknüpfung aufheben“ im Abschnitt „Bearbeiten“ des Skizzenfelds zu normaler fester Geometrie; sie folgt dem Körper nicht mehr und ist nicht mehr lila. Ein Rückgängig-Schritt. Der Befehl lässt sich auch in den Einstellungen auf eine Taste legen.
 
-*Schneiden:* Im Klappmenü „Schneiden“, dann eine Fläche oder mit dem Filter „Körper“ einen Körper anklicken. Die Skizzenebene schneidet ihn, und die Schnittkurven erscheinen als verknüpfte, feste, lila Kurven. Es geht mit analytischen Flächen (Ebene, Zylinder, Kegel, Kugel, Torus) in den Lagen, die der Kernel berechnen kann; am schrägen Kegel entstehen Ellipse, Parabel oder Hyperbel (Parabel und Hyperbel als feste Splines, sehr große oder sehr schlanke Ellipsen meist ebenfalls); ein Torus in allgemeiner Lage (etwa schräg geschnitten) ergibt ebenfalls feste Splines. Ändert ein Maß die Zahl der Stücke des Schnitts, folgt die Kurve nur noch einem Teil davon, ohne Warnung. Freiformflächen werden abgelehnt, sobald die Ebene in ihre Nähe kommt; liegt die Ebene weit weg von ihnen, schadet die Fläche nicht.
+*Schneiden:* Im Klappmenü „Schneiden“, dann eine Fläche oder mit dem Filter „Körper“ einen Körper anklicken. Die Skizzenebene schneidet ihn, und die Schnittkurven erscheinen als verknüpfte, feste, lila Kurven. Es geht mit analytischen Flächen (Ebene, Zylinder, Kegel, Kugel, Torus) in den Lagen, die der Kernel berechnen kann; am schrägen Kegel entstehen Ellipse, Parabel oder Hyperbel (Parabel und Hyperbel als feste Splines, sehr große oder sehr schlanke Ellipsen meist ebenfalls); ein Torus in allgemeiner Lage (etwa schräg geschnitten) ergibt ebenfalls feste Splines. Ändert ein Maß die Zahl der Stücke des Schnitts, folgt die Kurve nur noch einem Teil davon, ohne Warnung. Auch durch Freiformflächen und modellierte Gewindegänge geht der Schnitt; dort entstehen feste Splines. Kann das Programm eine Freiformfläche in einer Lage nicht schneiden, sagt es das.
 
 *Silhouette:* Im Klappmenü „Silhouette“, dann eine gekrümmte Fläche anklicken. Ihr Umriss in Blickrichtung der Skizze (senkrecht zur Ebene) wird als verknüpfte Kurven übernommen: zwei Linien bei Zylinder und Kegel (rund oder oval, auch schräg zur Skizzenebene), ein Kreis bei der Kugel, zwei Kreise beim Torus mit Achse senkrecht zur Ebene. Andere Lagen lehnt der Befehl mit einer Meldung ab.
 
@@ -376,7 +376,7 @@ Skizzen kopieren, als DXF speichern, im Baum ordnen und Texte und Kurven aus Kö
 - Ellipsen- und Splineprofile werden seit Teilprojekt 7 zu Körpern (siehe „Freiformflächen“). Splines durch Stützpunkte lassen sich stutzen, aber nicht dehnen; Splines mit Kontrollpunkten und Kegelschnitte gehen beides.
 - Drehen (Körper): Teilwinkel, Löcher im Profil und Profile ohne Kante auf der Achse gehen jetzt (siehe „Drehen“). Ein Profil, das auf beiden Seiten der Achse liegt, lehnt das Programm ab.
 - Skizzen auf den Grundebenen, auf ebenen Körperflächen und auf Konstruktionsebenen.
-- Schneiden geht nicht mit allgemeinem Torus und Freiformflächen, die die Ebene treffen. Die Booleschen Operationen kennen den schrägen Kegel weiter nicht.
+- Die Silhouette geht nicht mit Freiformflächen, zum Beispiel Gewindeflanken. Die Booleschen Operationen kennen den schrägen Kegel weiter nicht.
 - Fang und Ausrichtungslinien gibt es nur in den Zeichenwerkzeugen, nicht beim Ziehen im Auswahlwerkzeug. Für die Richtung zählen alle Linien als Vorbild, nicht nur die zuletzt überfahrenen.
 - Mehrdeutige Lagen (z. B. ein Winkel um 180° gedreht) entscheidet der nächstgelegene Zustand; es gibt keine Auswahl der Lösung.
 - Der Solver rechnet je zusammenhängender Gruppe; ab 30 Variablen mit dünnen Matrizen (siehe „Zeichnen und Prüfen“), darunter mit dichten. Unveränderte Gruppen werden nicht neu gerechnet (auch beim Ziehen nicht); große Gruppen ziehen sich flüssig (500 Bögen aus einer DXF-Datei: etwa 0,015 s je Zugschritt im Release-Build). Widersprüchliche Gruppen sind langsamer: Beim Ziehen sucht der Solver dort nicht nach der Ursache, das holt er am Ende des Ziehens nach; hat eine Gruppe mehr als 48 Abhängigkeiten, meldet er statt der genauen Ursache „nicht lösbar“ mit den verletzten Abhängigkeiten.
@@ -472,13 +472,14 @@ Mit dem Haken „Modelliert“ in „Gewinde“ oder „Bohrung“ entstehen ech
 - **Maße:** Zuerst kommt die Wand auf das Maß des Gewindes, dann entstehen die Gänge. Die Flanken haben 60°, beim Rohrgewinde G 55°. In eine Fase, einen Kopf oder den Bohrgrund läuft das Gewinde nicht hinein.
 - **Danach weiterarbeiten:** Bohren, Schneiden, Kopieren, Anordnen und Spiegeln gehen auch mit Gängen.
 - **Erst das Gewinde, dann die Nut:** Querloch oder Nut dürfen schon da sein. Meldet das Programm dort einen Fehler, lege zuerst das Gewinde an und schneide Nut oder Loch danach.
-- **Quer in eine Bohrung (Madenschraube im Stellring):** Die Reihenfolge ist egal, die Gewindegänge laufen in die Bohrung aus. Ist sie enger als das Gewinde, enden sie knapp hinter ihrer Wand.
+- **Quer in eine Bohrung (Madenschraube im Stellring):** Beide Reihenfolgen gehen. Kommt das Gewinde nach der Querbohrung, endet der Gang wie in Fusion genau dort, wo die Lochwand endet; kommt die Querbohrung danach, läuft er ganz hinein.
 - **Erst fasen, dann das Gewinde:** Eine Fase oder Rundung am Ende des Gewindes geht nur vorher. Danach meldet „Fase“ oder „Abrunden“ einen Fehler.
 - **Ein- und ausschalten:** Der Haken lässt sich beim Bearbeiten jederzeit ändern.
 
 Grenzen:
-- Höchstens 200 Gänge je Fläche, Steigung ab 0,2 mm, Radius bis 400 mm. Darüber oder darunter nennt das Programm den Grund.
-- An Langlöchern, Ovalen und gerundeten Kanten, die glatt in die Nachbarfläche übergehen, geht es nicht, ebenso wenig, wenn im Bereich des Gewindes Material vor der Wand steht (Feder, Nase, D-Loch).
+- Höchstens 200 Gänge je Fläche, Steigung ab 0,05 mm, Radius bis 400 mm. Darüber oder darunter nennt das Programm den Grund.
+- Auch an Langlöchern, ovalen Zapfen, Langbolzen, gerundeten Quaderkanten und ovalen Löchern geht es. Die glatt anschließenden Flächen rücken dabei mit auf das Maß des Gewindes.
+- Steht im Bereich des Gewindes Material vor der Wand (Feder, Nase, D-Loch, schmaler Kopf), laufen die Gänge wie in Fusion unsichtbar darunter durch. Hat dieselbe Wand auch eine Nut oder ein Querloch, meldet das Programm einen Fehler.
 - „Fläche versetzen“, „Fläche ersetzen“, „Flächen verschieben“ und „Schale“ gehen an einem Körper mit Gängen nicht. Ändere die Fläche oder höhle den Körper vor dem Gewinde aus.
 - Die Vorschau rechnet im Hintergrund. Beim Bestätigen steht das Fenster, bis alles gerechnet ist, bei vielen Gängen auch länger. Zeichnungsansichten mit modellierten Gängen brauchen einen Moment: bei vier Gängen etwa eine Sekunde (mit Querloch bis drei), bei zwanzig etwa 2 bis 6 Sekunden, bei 200 Gängen von oben rund eine Minute.
 - Liegt die Gewindeachse schräg zum Blatt, dauert die Ansicht länger, bei vier Gängen meist 1 bis 7 Sekunden, bei zwanzig bis etwa eine halbe Minute. Am längsten rechnet der Blick genau längs der Gewindeflanke (M-Gewinde um 30° gekippt, Rohrgewinde G um 27,5°): bei vier Gängen etwa 15 Sekunden. „Abbrechen“ geht jederzeit. Ist der Körper mit dem Gewinde quer zur Achse ungleich skaliert, kann so eine Ansicht nach etwa einer Minute mit einer Meldung enden.
@@ -554,8 +555,8 @@ Die Schale steht in der Zeitleiste und lässt sich dort bearbeiten, unterdrücke
 **Grenzen**
 
 - Ist die Wand so dick, dass kein Hohlraum bleibt, meldet das Programm das und ändert keinen Körper.
-- Freiformflächen (etwa aus STEP-Dateien) lassen sich noch nicht aushöhlen.
-- „Abgerundet“ geht nur an geraden Kanten und Kreiskanten.
+- Auch ovale und freie Flächen lassen sich aushöhlen. Die Wand muss dann so dünn sein, dass innen keine Fläche und keine Kante verschwindet; sonst kommt eine Meldung. Die Spitze eines ovalen Kegels geht nicht.
+- „Abgerundet“ geht auch an Ellipsen und freien Kurven. Nur an manchen verwinkelten Körpern mit freien Kanten kommt eine Meldung; dann „Scharfkantig“ wählen.
 - Ein Körper, der schon einen geschlossenen Hohlraum hat, wird abgelehnt. Ein offener lässt sich nochmals aushöhlen.
 - Elliptische Flächen (ungleichmäßig gestreckte Zylinder und Kegel) lassen sich noch nicht aushöhlen; die Meldung nennt die Fläche.
 
@@ -595,7 +596,7 @@ Ein Faktor muss größer als 0 sein; Formeln und Parameter gehen auch. Du kannst
 
 Die Ansicht zeigt das Ergebnis sofort, das Dokument ändert erst „OK“. Lässt sich ein Körper nicht so strecken, bleibt das Fenster offen und nennt den Grund. Ein Doppelklick auf den Schritt in der Zeitleiste öffnet das Fenster wieder: Körper, Punkt, Typ und Faktoren sind änderbar, spätere Schritte bleiben an ihrem Körper.
 
-Streckst du runde Körper je Achse verschieden, werden aus Zylindern und Kegeln ovale. Damit kannst du weiterarbeiten wie mit runden, zum Beispiel bohren, vereinigen, runden, fasen, messen, zeichnen und als STEP speichern. Ist der Radius größer als die engste Stelle des Ovals, nennt die Meldung den größten möglichen. Ovale Flächen lassen sich verschieben und durch Ebenen ersetzen, und ihre Nachbarn kannst du versetzen; sie bleiben dabei genau oval. Eine Schale, eine Verjüngung und das Versetzen einer ovalen Fläche selbst gehen nicht; die Meldung nennt die Fläche. Netz-Körper lassen sich nicht skalieren.
+Streckst du runde Körper je Achse verschieden, werden aus Zylindern und Kegeln ovale. Damit kannst du weiterarbeiten wie mit runden, zum Beispiel bohren, vereinigen, runden, fasen, messen, zeichnen und als STEP speichern. Ist der Radius größer als die engste Stelle des Ovals, nennt die Meldung den größten möglichen. Ovale Flächen lassen sich verschieben und durch Ebenen ersetzen, und ihre Nachbarn kannst du versetzen; sie bleiben dabei genau oval. Versetzt du eine ovale Fläche selbst oder höhlst du den Körper aus, wird die neue Fläche eine freie. Eine Verjüngung geht nicht; die Meldung nennt die Fläche. Netz-Körper lassen sich nicht skalieren.
 
 **Kopieren und Einfügen (Strg+C, Strg+V).** Strg+C merkt sich die gewählten Körper. Strg+V legt Kopien davon an derselben Stelle an und öffnet „Verschieben/Kopieren“, damit du sie gleich wegziehen kannst. Brichst du das Fenster ab, bleiben die Kopien an ihrem Platz; Strg+Z nimmt sie zurück. Eine Kopie hängt am Original: Ändert sich das Original vor dem Kopieren im Verlauf, ändert sie sich mit. Kopierte Körper lassen sich nur in ihrem eigenen Dokument einfügen, nicht in einem anderen Tab (anders als Kurven einer Skizze).
 
@@ -656,7 +657,7 @@ Was nicht geht, meldet das Fenster und ändert nichts: Kugeln, Ringe, ovale Flä
 
 **Grenzen**
 
-- Körper mit Freiformflächen (etwa aus STEP-Dateien) lassen sich so noch nicht ändern. Ausnahme sind Rundungen und Fasen, die du hier im Programm gesetzt hast. Eine ovale Fläche selbst lässt sich nicht versetzen, ihre Nachbarn schon.
+- „Fläche versetzen“ geht auch an ovalen und freien Flächen; die neue Fläche ist dann eine freie. Der Körper behält dabei alle seine Flächen und Kanten: Würde eine davon verschwinden, kommt eine Meldung. „Fläche ersetzen“ und „Flächen verschieben“ gehen an Körpern mit freien Flächen (etwa aus STEP-Dateien) noch nicht. Ausnahme sind Rundungen und Fasen, die du hier im Programm gesetzt hast.
 - Passt eine Rundung nach dem Versetzen nicht mehr, meldet das Programm das und ändert nichts.
 - Bei Extrusionen „Symmetrisch“ oder „Zwei Seiten“, bei Fasen und an skalierten Körpern ändert „Automatisch“ nicht den vorhandenen Schritt, sondern versetzt die Fläche neu. Das gilt auch, wenn ein späteres Verschieben oder Ausrichten seinen Bezug auf der gezogenen Fläche hat.
 - Hast du einen runden Körper je Achse verschieden skaliert, sind seine Seiten oval, und auch der neue Versatz an der Endfläche geht nicht. Ändere dann die Extrusion direkt in der Zeitleiste.
@@ -677,13 +678,14 @@ Diese Befehle zerlegen und verrechnen fertige Körper, wie in Fusion. Sie stehen
 
 „Kette auswählen“ gilt für die nächsten Klicks auf Skizzenkurven: an für den ganzen Linienzug, aus für eine einzelne Kurve.
 
-**Silhouette geteilt** teilt einen Körper dort, wo aus einer Ansichtsrichtung gesehen sein Umriss liegt, etwa für eine Gussform. Die Richtung kommt aus einer Achse, einer Kante, einer Fläche oder einer Ebene. „Nur Flächen teilen“ zieht nur Kanten. „Körper mit Wandung teilen“ braucht einen hohlen Körper, „Volumenkörper teilen“ einen vollen. Ovale Zylinder und Kegel gehen auch. Körper mit Freiformflächen lassen sich so noch nicht teilen.
+**Silhouette geteilt** teilt einen Körper dort, wo aus einer Ansichtsrichtung gesehen sein Umriss liegt, etwa für eine Gussform. Die Richtung kommt aus einer Achse, einer Kante, einer Fläche oder einer Ebene. „Nur Flächen teilen“ zieht nur Kanten. „Körper mit Wandung teilen“ braucht einen hohlen Körper, „Volumenkörper teilen“ einen vollen. Ovale und freie Flächen gehen auch.
 
 Alle vier Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 48 (mit „Gewinde“ oder eigenen Gewinden im Format 49, mit verschobenen Flächen im Format 50, mit „Verjüngung“ im Format 51), alle anderen bleiben im bisherigen Format. Gewindelinien bleiben an jedem Stück stehen, soweit dort noch Gewindewand ist. Ein „Kombinieren“ aus einer älteren Datei bleibt darin unverändert.
 
 **Grenzen**
 
-- Freiformflächen lassen sich weder teilen noch als Werkzeug nehmen. Splines in Skizzen gehen als Werkzeug.
+- Eine Freiformfläche als Werkzeug verlängert „Erweitern“ in ihrer geraden Richtung beliebig weit, in der gebogenen nur ein kurzes Stück. Reicht das nicht durch den Körper, kommt eine Meldung. Nimm dann eine größere Fläche oder eine Skizzenkurve.
+- Kreuzen sich die Umrisslinien auf einer Freiformfläche, etwa an einem Sattel, geht „Silhouette geteilt“ dort nicht.
 - „Körper mit Wandung teilen“ geht nur an geschlossenen Hohlkörpern, nicht an offenen Kisten.
 - Liegt die Trennlinie einer Silhouette in keiner Ebene, meldet das Programm das und ändert nichts.
 - „Neue Komponente“ beim Kombinieren gibt es noch nicht.

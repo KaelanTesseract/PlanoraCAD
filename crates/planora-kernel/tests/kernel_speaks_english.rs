@@ -124,6 +124,8 @@ fn validation_errors() -> Vec<ValidationError> {
         ValidationError::ShellMembership(6),
         ValidationError::EdgeOffSurface(7, 8),
         ValidationError::HoleAcrossSeam(9),
+        ValidationError::EdgeEnd(9),
+        ValidationError::LoopLayout(9),
     ]
 }
 

@@ -229,7 +229,9 @@ pub(super) fn classify_seg(
 
 /// Hüllquader einer Fläche. Kugel- und Torusflächen werden von ihren Randkurven nicht umschlossen
 /// (ihr Rand kann allein aus Nähten bestehen): dort gilt der Hüllquader der ganzen Trägerfläche.
-/// Die Randpunkte sind Abtastpunkte; der Zuschlag deckt die Sehnenabweichung der Bögen ab.
+/// Die Randpunkte sind Abtastpunkte; der Zuschlag deckt die Sehnenabweichung der Bögen ab (alle 5°,
+/// höchstens 0,55 % der Diagonale). Freiformkurven mit geballten Knoten können zwischen zwei
+/// Abtastpunkten weiter ausholen; dort kommen feinere Punkte dazu ([`spikes`]).
 pub(crate) fn bbox(g: &FaceGeom, tol: &Tolerance) -> (DVec3, DVec3) {
     let mut pts: Vec<DVec3> = g.loops.iter().flat_map(|l| loop_points(l)).collect();
     match &g.surface {
@@ -259,5 +261,104 @@ pub(crate) fn bbox(g: &FaceGeom, tol: &Tolerance) -> (DVec3, DVec3) {
         |(lo, hi), p| (lo.min(*p), hi.max(*p)),
     );
     let margin = (hi - lo).length() * BBOX_MARGIN_FRACTION + tol.linear * 10.0;
-    (lo - DVec3::splat(margin), hi + DVec3::splat(margin))
+    let found = (lo - DVec3::splat(margin), hi + DVec3::splat(margin));
+    if matches!(g.surface, Surface::Nurbs(_)) {
+        return found;
+    }
+    g.loops
+        .iter()
+        .flatten()
+        .filter_map(|s| spikes(s, found))
+        .fold(found, |(lo, hi), (a, b)| {
+            (lo.min(a - margin), hi.max(b + margin))
+        })
+}
+
+/// Hülle feinerer Punkte einer Freiformkante, wenn sie über `known` hinausragt. Nur wo es die
+/// Kontrollpunkte überhaupt zulassen, wird gesucht; alle anderen Hüllquader bleiben, wie sie sind.
+fn spikes(s: &Seg, known: (DVec3, DVec3)) -> Option<(DVec3, DVec3)> {
+    const PER_PIECE: usize = 32;
+    let Curve::Nurbs(c) = &s.curve else {
+        return None;
+    };
+    let outside = |lo: DVec3, hi: DVec3| lo.cmplt(known.0).any() || hi.cmpgt(known.1).any();
+    if !s.piece_boxes()?.iter().any(|(lo, hi)| outside(*lo, *hi)) {
+        return None;
+    }
+    // Je Knotenabschnitt gleich viele Punkte, auch wo die Knoten geballt liegen.
+    let (from, to) = (s.t0.min(s.t1), s.t0.max(s.t1));
+    let mut knots = vec![from];
+    knots.extend(c.knots().knots().iter().filter(|k| **k > from && **k < to));
+    knots.push(to);
+    let points = knots.windows(2).flat_map(|w| {
+        (0..=PER_PIECE).map(move |i| w[0] + (w[1] - w[0]) * i as f64 / PER_PIECE as f64)
+    });
+    let (lo, hi) = points
+        .map(|t| s.curve.point(t))
+        .fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(lo, hi), p| {
+            (lo.min(p), hi.max(p))
+        });
+    outside(lo, hi).then_some((lo, hi))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boolean::seg::Seg;
+    use planora_math::Frame;
+    use planora_math::nurbs::NurbsCurve;
+
+    /// T-B14: Eine Freiformkante holt zwischen zwei geballten Knoten 5 mm aus. Die Abtastpunkte
+    /// liegen gleichmäßig im Parameter und treffen die Spitze nicht.
+    #[test]
+    fn a_spike_between_crowded_knots_is_inside_the_box() {
+        let (a, w) = (0.4371, 1e-4);
+        let knots = vec![
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            a,
+            a + w,
+            a + 2.0 * w,
+            a + 3.0 * w,
+            a + 4.0 * w,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+        ];
+        let spike = |i: usize| if i == 4 { -5.0 } else { 0.0 };
+        let control: Vec<DVec3> = (0..9)
+            .map(|i| DVec3::new(1.25 * i as f64, spike(i), 0.0))
+            .collect();
+        let curve = NurbsCurve::new(3, knots, control, vec![1.0; 9]).unwrap();
+        let tip = curve.point(a + 2.0 * w);
+        assert!(tip.y < -2.0, "Spitze bei {tip}");
+        let line = |p: DVec3, q: DVec3| {
+            let dir = (q - p).normalize();
+            Seg::new(Curve::Line { origin: p, dir }, 0.0, (q - p).length())
+        };
+        let (right, top) = (DVec3::new(10.0, 0.0, 0.0), DVec3::new(10.0, 3.0, 0.0));
+        let left = DVec3::new(0.0, 3.0, 0.0);
+        let g = FaceGeom {
+            surface: Surface::Plane {
+                frame: Frame::WORLD,
+            },
+            same_sense: true,
+            domain: None,
+            loops: vec![vec![
+                Seg::new(Curve::Nurbs(curve.into()), 0.0, 1.0),
+                line(right, top),
+                line(top, left),
+                line(left, DVec3::ZERO),
+            ]],
+            tag: None,
+        };
+        let sampled = loop_points(&g.loops[0]);
+        assert!(sampled.iter().all(|p| p.y > -0.5), "abgetastet {sampled:?}");
+        let (lo, hi) = bbox(&g, &Tolerance::default());
+        assert!(lo.y < tip.y && lo.cmple(tip).all() && hi.cmpge(tip).all());
+        assert!(lo.y > -5.5, "nicht über die Kontrollpunkte hinaus: {lo}");
+    }
 }

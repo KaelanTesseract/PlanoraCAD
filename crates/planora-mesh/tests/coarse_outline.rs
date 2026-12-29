@@ -13,6 +13,7 @@ use planora_mesh::{
 pub(crate) const M3: [f64; 4] = [1.4635, 1.1775, 1.30875, 0.5];
 pub(crate) const M5: [f64; 4] = [2.4505, 1.9945, 2.20425, 0.8];
 pub(crate) const M10: [f64; 4] = [4.925, 4.0705, 4.464, 1.5];
+pub(crate) const M24: [f64; 4] = [11.7635, 10.0535, 10.8415, 3.0];
 pub(crate) const M64: [f64; 4] = [31.81, 28.3, 29.9, 6.0];
 pub(crate) const M3_INNER: [f64; 4] = [1.2645, 1.543, 1.3625, 0.5];
 pub(crate) const M10_INNER: [f64; 4] = [4.263, 5.099, 4.558, 1.5];
@@ -286,6 +287,43 @@ fn bolts_with_cutouts_stay_closed() {
     for (what, bolt) in bolts_with_cutouts() {
         assert_meshes(&bolt, &[0.05, 0.1, 0.5], &what);
     }
+}
+
+/// Bolzen mit Querloch, dessen Lage und Größe mit `i` wandert.
+pub(crate) fn cross_drilled(size: [f64; 4], i: u32) -> Solid {
+    let [r, _, _, p] = size;
+    let (h, x) = (4.0 * p, f64::from(i));
+    let blank = kernel().make_cylinder(r, h + 1.2 * p).unwrap();
+    let place = DMat4::from_rotation_z(0.4 + 0.7 * x)
+        * DMat4::from_translation(DVec3::new(
+            0.0,
+            0.1 * r * (1.3 * x).sin(),
+            (0.5 + 0.03 * x) * h,
+        ))
+        * DMat4::from_rotation_y(0.5 * PI)
+        * DMat4::from_translation(DVec3::new(0.0, 0.0, -5.0 * r));
+    let bore = r * (0.12 + 0.05 * f64::from(i % 5));
+    let drill = kernel().make_cylinder(bore, 10.0 * r).unwrap();
+    let drilled = minus(&blank, &kernel().transform(&drill, &place).unwrap());
+    threaded(&drilled, form(size, i.is_multiple_of(2)), 0.0, h)
+}
+
+/// Bolzen M3 mit einem Querloch, das erst nach dem Gewinde gebohrt ist und die Gänge schräg streift.
+pub(crate) fn drilled_after_the_thread() -> Solid {
+    let [r, _, _, p] = M3;
+    let (h, x) = (4.0 * p, 33.0);
+    let blank = kernel().make_cylinder(r, h + 1.2 * p).unwrap();
+    let bolt = threaded(&blank, form(M3, false), 0.0, h);
+    let place = DMat4::from_rotation_z(0.4 + 0.7 * x)
+        * DMat4::from_translation(DVec3::new(
+            0.0,
+            0.1 * r * (1.3 * x).sin(),
+            (0.3 + 0.013 * x) * h,
+        ))
+        * DMat4::from_rotation_y(0.5 * PI)
+        * DMat4::from_translation(DVec3::new(0.0, 0.0, -5.0 * r));
+    let drill = kernel().make_cylinder(0.27 * r, 10.0 * r).unwrap();
+    minus(&bolt, &kernel().transform(&drill, &place).unwrap())
 }
 
 /// Eine kleine Nase in einem Sackloch: Der Bogen auf ihrer Stirn ist bei jeder üblichen Sehne ein

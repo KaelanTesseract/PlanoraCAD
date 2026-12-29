@@ -104,6 +104,8 @@ mod face_edit_review;
 mod face_edit_sharp;
 #[path = "face_merge.rs"]
 mod face_merge;
+#[path = "face_offset_free.rs"]
+mod face_offset_free;
 #[path = "face_ops_arrange.rs"]
 mod face_ops_arrange;
 #[path = "face_ops_skin.rs"]
@@ -156,6 +158,8 @@ mod nurbs_ssi_stress;
 mod offset_fit;
 #[path = "parting.rs"]
 mod parting;
+#[path = "parting_free.rs"]
+mod parting_free;
 #[path = "profile.rs"]
 mod profile;
 #[path = "properties.rs"]
@@ -184,6 +188,8 @@ mod scale;
 mod section_cone;
 #[path = "seg_closest.rs"]
 mod seg_closest;
+#[path = "shell_free.rs"]
+mod shell_free;
 #[path = "shell_fusion.rs"]
 mod shell_fusion;
 #[path = "shell_guard.rs"]
@@ -202,6 +208,8 @@ mod split_body;
 mod split_faces;
 #[path = "split_oval.rs"]
 mod split_oval;
+#[path = "stretched_corner_cases.rs"]
+mod stretched_corner_cases;
 #[path = "surface_ops.rs"]
 mod surface_ops;
 #[path = "surfsurf.rs"]
@@ -212,6 +220,8 @@ mod tags;
 mod tags_boolean;
 #[path = "thread_form.rs"]
 mod thread_form;
+#[path = "thread_fusion.rs"]
+mod thread_fusion;
 #[path = "thread_insert.rs"]
 mod thread_insert;
 #[path = "thread_later_cuts.rs"]
@@ -222,10 +232,14 @@ mod thread_resize;
 mod thread_trimmed;
 #[path = "topology.rs"]
 mod topology;
+#[path = "touching_curved.rs"]
+mod touching_curved;
 #[path = "transform.rs"]
 mod transform;
 #[path = "uv.rs"]
 mod uv;
+#[path = "validate_layout.rs"]
+mod validate_layout;
 // --- END Testliste ---
 
 /// Schlägt fehl, wenn eine Datei in `tests/` nicht in der Liste oben steht (sie liefe sonst

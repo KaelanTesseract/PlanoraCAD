@@ -5,6 +5,7 @@
 //! Der Körper wird nur so umgebaut, wenn sich seine Rundungen am unveränderten scharfen Körper
 //! genau wiederherstellen lassen. Alles andere bleibt beim alten Weg.
 
+use super::bar_round::round_with_bars;
 use super::detail::{Detail, Details, radius_of};
 use super::edit::fill;
 use super::error::FaceOpError;
@@ -470,8 +471,16 @@ impl Sharp {
                     });
                 found.extend(near.filter(|k| group.contains(k)).map(|k| (id, k)));
             }
-            // Eine verschwundene Kante kann keine Rundung mehr tragen.
-            if !group.clone().all(|k| found.iter().any(|(_, f)| *f == k)) {
+            // Eine verschwundene Kante kann keine Rundung mehr tragen. Das kurze Stück zwischen zwei
+            // Fugen ([`round_with_bars`]) darf fehlen.
+            let link = |k: usize| {
+                let e = &self.rounds[k].edge;
+                e.curve.point(e.t0).distance(e.curve.point(e.t1)) < 0.1 * self.rounds[k].size
+            };
+            if !group
+                .clone()
+                .all(|k| link(k) || found.iter().any(|(_, f)| *f == k))
+            {
                 return None;
             }
             let request = BlendRequest {
@@ -485,7 +494,15 @@ impl Sharp {
                 kind: first.kind.clone(),
                 tangent_chain: false,
             };
-            let mut next = blend(&body, &request, tol).ok()?.solid;
+            let mut next = match (blend(&body, &request, tol), &first.kind) {
+                (Ok(done), _) => done.solid,
+                (Err(_), BlendKind::Fillet { radius }) => {
+                    let edges: Vec<Id<Edge>> = found.iter().map(|(e, _)| *e).collect();
+                    let tag = |i: usize| mark(self.rounds[found[i].1].face);
+                    round_with_bars(&body, &edges, *radius, &tag, tol)?
+                }
+                _ => return None,
+            };
             self.name(&body, &found, &mut next, tol)?;
             body = next;
         }

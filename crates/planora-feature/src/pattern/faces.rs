@@ -63,7 +63,7 @@ impl FaceSource {
     }
 
     /// Läge die Spitze eines Kegellochs an der Lage `motion` im Material von `body`? Der Kegel
-    /// endet dort, bevor er die Oberfläche erreicht; das Einsetzen kann das nicht (M-F3).
+    /// endet dort, bevor er die Oberfläche erreicht; das Einsetzen kann das nur mit einem ganzen Kegel (M-F3).
     fn tip_in(&self, body: &Solid, motion: &DMat4, tol: &Tolerance) -> bool {
         let tip = |f: &Id<Face>| {
             let face = &self.solid.faces[*f];

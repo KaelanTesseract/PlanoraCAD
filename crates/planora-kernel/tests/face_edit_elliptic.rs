@@ -28,24 +28,25 @@ fn side(s: &Solid, kind: SurfaceKind) -> Id<Face> {
     found.unwrap().0
 }
 
-#[track_caller]
-fn refused(got: Result<Vec<Solid>, FaceOpError>, name: &str) {
-    match got {
-        Err(FaceOpError::Unsupported(msg)) => assert!(msg.contains(name), "{msg}"),
-        Err(e) => panic!("{e:?}"),
-        Ok(_) => panic!("gerechnet"),
-    }
-}
-
-/// Der Versatz einer ovalen Fläche ist keine ovale mehr. Ihre Nachbarn dürfen wandern; das prüft
-/// `face_oval`.
+/// Der Versatz einer ovalen Fläche ist eine Freiformfläche mit derselben Marke; die Volumen prüft
+/// `face_offset_free`. Die Spitze eines Kegels hat keine Richtung: Meldung.
 #[test]
-fn an_oval_side_is_not_offset() {
+fn an_oval_side_becomes_freeform() {
     for (s, kind) in oval_cylinder_and_cone() {
         let side = side(&s, kind);
-        let name = boolean::surface_label(boolean::surface_name(&s.faces[side].surface));
         for d in [1.0, -1.0] {
-            refused(offset(&s, &[side], d), &name);
+            let got = offset(&s, &[side], d);
+            if kind == SurfaceKind::EllipticCone {
+                assert!(matches!(
+                    got,
+                    Err(FaceOpError::Unsupported(_) | FaceOpError::Topology)
+                ));
+                continue;
+            }
+            let got = got.unwrap();
+            let new =
+                |f: &Face| matches!(f.surface, Surface::Nurbs(_)) && f.tag == s.faces[side].tag;
+            assert_eq!(got[0].faces.iter().filter(|(_, f)| new(f)).count(), 1);
         }
         assert!(tangent_faces(&s, side, &Tolerance::default()).contains(&side));
     }
