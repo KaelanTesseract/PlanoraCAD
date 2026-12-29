@@ -281,6 +281,7 @@ fn every_variant() -> Base {
             op: BodyOp::Cut,
             participants: Participants::Auto,
             merge_faces: false,
+            merge_whole: false,
         }),
     );
     b.extrude(
@@ -304,6 +305,7 @@ fn every_variant() -> Base {
                 },
             ]),
             merge_faces: false,
+            merge_whole: false,
         }),
     );
     b.extrude(

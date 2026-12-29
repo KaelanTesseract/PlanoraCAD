@@ -4,7 +4,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ## 0.0.2-dev.10
 
-**Wichtig vor dem Update:** Diese Version liest und schreibt die Dateiformate bis 53, die Version 0.0.2-dev.9 nur die Formate bis 43. Ein Dokument mit einer Schale (Format 44), mit „Fläche versetzen“ oder „Fläche ersetzen“ (Format 45), mit einer Bohrung (Format 46), mit Körpern, die du mit den neuen Befehlen verschoben, ausgerichtet, skaliert, kopiert oder entfernt hast (Format 47), mit einem neuen Schritt „Kombinieren“, „Körper teilen“, „Fläche teilen“ oder „Silhouette geteilt“ (Format 48), mit einem Schritt „Gewinde“ oder eigenen Gewinden (Format 49), mit verschobenen Flächen (Format 50), mit „Verjüngung“ (Format 51), mit angeordneten oder gespiegelten Körpern, Ebenen, Achsen und Punkten oder einer „Anordnung auf Pfad“ (Format 52) oder mit modellierten Gewinden (Format 53) lässt sich in 0.0.2-dev.9 nicht mehr öffnen. Alle anderen Dateien bleiben unverändert im alten Format. Sichere wichtige Projekte vor dem Update.
+**Wichtig vor dem Update:** Diese Version liest und schreibt die Dateiformate bis 54, die Version 0.0.2-dev.9 nur die Formate bis 43. Ein Dokument mit einer Schale (Format 44), mit „Fläche versetzen“ oder „Fläche ersetzen“ (Format 45), mit einer Bohrung (Format 46), mit Körpern, die du mit den neuen Befehlen verschoben, ausgerichtet, skaliert, kopiert oder entfernt hast (Format 47), mit einem neuen Schritt „Kombinieren“, „Körper teilen“, „Fläche teilen“ oder „Silhouette geteilt“ (Format 48), mit einem Schritt „Gewinde“ oder eigenen Gewinden (Format 49), mit verschobenen Flächen (Format 50), mit „Verjüngung“ (Format 51), mit angeordneten oder gespiegelten Körpern, Ebenen, Achsen und Punkten oder einer „Anordnung auf Pfad“ (Format 52), mit modellierten Gewinden (Format 53) oder mit einer projizierten Achse, einer Anordnung auf einem geschlossenen Pfad oder einem neuen „Extrudieren“ oder „Drehen“, das mit einem Körper verbindet (Format 54), lässt sich in 0.0.2-dev.9 nicht mehr öffnen. Alle anderen Dateien bleiben unverändert im alten Format. Sichere wichtige Projekte vor dem Update.
 
 **Plattformen:** Windows (64 Bit) mit Installer und Updates aus dem Programm. Ubuntu wird auch unterstützt: Dort baust du das Programm selbst und holst neue Versionen von Hand, Updates aus dem Programm gibt es dort nicht.
 
@@ -41,6 +41,10 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Geändert
 
+- Lange Rechnungen halten das Fenster nicht mehr an: „OK“, die Zeitleiste, Rückgängig und das Öffnen rechnen im Hintergrund. Unten steht „Wird berechnet …“, mit „Abbrechen“ oder Esc hörst du auf, und das Dokument bleibt, wie es war.
+- Viele Löcher auf einmal anordnen geht viel schneller, bei 256 Löchern etwa fünfzehn- bis fünfunddreißigmal so schnell wie vorher.
+- „Projekte“ zeigt jetzt auch bei Teilen mit modellierten Gewinden ein Bild, sobald du sie einmal gespeichert oder geöffnet hast.
+- Verbindest du mit „Extrudieren“ oder „Drehen“ zwei Körper zugleich, bleiben auf der gemeinsamen Fläche keine Linien mehr stehen. Schritte in älteren Dokumenten ändern sich nicht.
 - Die „Kreisförmige Anordnung“ in Skizzen heißt jetzt „Runde Anordnung“, wie in Fusion.
 - „Verschieben/Kopieren“ ist im Markierungsmenü jetzt auch im Modell frei.
 - Fenster öffnen in der Mitte und bleiben dann stehen: Wird ihr Inhalt größer, wachsen sie nach unten und rechts. Vorher rutschten die Knöpfe unter dem Zeiger weg.

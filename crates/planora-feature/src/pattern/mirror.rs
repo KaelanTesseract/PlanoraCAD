@@ -115,7 +115,7 @@ impl MirrorStep {
                 vec![copy],
                 &own,
                 visible,
-                false,
+                crate::combine::Seams::Kept,
             )?;
             let kept = c.participants.len();
             out.participants.extend(c.participants);

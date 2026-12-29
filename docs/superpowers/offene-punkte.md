@@ -256,7 +256,7 @@ Freiformkurven und -flächen werden nur mit geprüften Werten angelegt, auch bei
 - Eine Boolesche Operation mit Freiformfläche braucht im Release-Build meist etwa 0,5 bis 1 s (im Debug-Build 2 bis 7 s), vor allem für die Suche nach Kantentreffern und Fußpunkten. Bei zwei Freiformkörpern brauchen Fälle, die am Ende abgelehnt werden, bis zur Arbeitsgrenze des Schnittrechners 3 bis 5 s (Release).
 - *Körper aus Splines mit vielen Punkten sind langsam:* Ein gedrehter Spline mit 39 Punkten (die Skizze erlaubt 64), mit einem Zylinder verschnitten, brauchte im Release-Build 11 bis 14 s, in der Abschlussprüfung auch 68 bis 100 s. Die Abschlussnachbesserung macht die Abstandsprüfungen beim Teilen der Flächen billiger (sichere Hüllquader der Freiformkurven statt Suche); der 11–14-s-Fall braucht jetzt knapp 4 s. Bei eigenen Messungen brauchten andere Lagen 1 bis 7 s (die langsamste war schon vorher so langsam). Im Review brauchten 24 zufällige Lagen eines gedrehten Splines mit 39 Punkten gegen einen Zylinder 0,02 bis 16,4 s (Release); gültige Ergebnisse brauchten dabei bis 11,8 Millionen Auswertungen (etwa 13 s) bei einer Grenze von 15 Millionen. Manche lösbare Lage kann deshalb mit „zu aufwendig“ enden. Die 68–100-s-Fälle der Abschlussprüfung lagen nicht vor.
 - *Arbeitsgrenze:* Jede Boolesche Operation mit Freiformflächen hat eine Obergrenze an Auswertungen von Freiformkurven und -flächen (`evaluation_limit`; gezählt, nicht gestoppt, daher bei jedem Lauf gleich): 15 Millionen bis 14 Freiformflächen, darüber 1,03 Millionen je Fläche. Danach endet sie mit der Meldung „Die Berechnung ist zu aufwendig …; bitte weniger Spline-Punkte oder eine einfachere Form verwenden“. Bei 15 Millionen entspricht das bis etwa 16 s im Release-Build (geprüft wird an festen Stellen; die letzte Stufe läuft über die Grenze hinaus). In den eigenen Tests brauchte die aufwendigste Operation gut 6 Millionen (gemessen, bevor der Aufbau der Zwischenspeicher aus der Zählung genommen wurde); im Review brauchten gültige Ergebnisse bis 11,8 Millionen. Der Abstand zur Grenze ist also klein. Nicht gezählt werden Bézier-Flicken (Strahlschnitt) und der Aufbau dauerhafter Zwischenspeicher. Hochgerechnet (nicht gemessen) dauert es bis zur Grenze bei 82 Freiformflächen (modelliertes Gewinde mit 20 Gängen) etwa 8 bis 10 s mit 8 Threads (seriell etwa 23 s), bei 402 Flächen (100 Gänge) etwa 40 bis 50 s (seriell knapp 2 min). Kombinieren und Extrusion geben kein Abbruchflag weiter; das Fenster steht so lange.
-- *Fenster friert ein:* Die App rechnet im Fenster-Thread. Bis die Rechnung oder die Arbeitsgrenze fertig ist, reagiert das Fenster nicht, auch beim Öffnen eines Dokuments mit solchen Schritten. Abhilfe wäre eine Rechnung im Hintergrund (eigene Aufgabe).
+- ~~*Fenster friert ein:* Die App rechnet im Fenster-Thread. Bis die Rechnung oder die Arbeitsgrenze fertig ist, reagiert das Fenster nicht, auch beim Öffnen eines Dokuments mit solchen Schritten. Abhilfe wäre eine Rechnung im Hintergrund (eigene Aufgabe).~~ Erledigt (2026-12-29, T-B7): OK, Zeitleiste, Rückgängig und Öffnen rechnen im Hintergrund und lassen sich abbrechen (`background.rs`, `opening.rs`).
 - Die Suche nach dem nächsten Punkt ist für Punkte etwas abseits der Fläche (0,3 mm) bei kleinen Beulenflächen bis etwa dreimal langsamer als in einer früheren Fassung; nahe an der Fläche ist sie gleich schnell.
 - Körper mit Freiformflächen werden feiner vernetzt (etwa 1,8-mal so viele Dreiecke), damit Volumen und Schwerpunkt genau genug sind.
 - Mehrere Testreihen laufen wegen ihrer Dauer nur mit `cargo test --release -- --ignored`: `seeded_shallow_rim_crossings_40` (etwa 15 s), `random_pairs_are_never_wrong_and_rarely_refused` (etwa 3 bis 6 min), `a_very_large_plate_with_a_small_nurbs_hole_is_cut_again`, `a_box_cutting_a_nurbs_sphere_near_its_pole_gives_results_in_all_placements` (etwa 30 s), `hostile_tilts_do_not_panic` (etwa 30 s), `thin_features_give_valid_results_or_named_errors` (etwa 3 min), `a_spline_with_39_points_ends_within_the_real_limit` (etwa 35 s). Dazu der Netz-Dauertest `tilted_boxes_on_a_nurbs_cylinder_mesh_closed` (etwa 13 min).
@@ -5327,11 +5327,11 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   vor dem Gewinde ändern. „Schale“ lehnt solche Körper aus demselben Grund ab.
 - **Fase oder Rundung am Ende eines modellierten Gewindes** geht nur vor dem Gewinde. Danach scheitert sie; die Meldung
   nennt seit dem Handtest vom 2026-12-27 die Reihenfolge, die geht (erst Fase oder Rundung, dann das Gewinde).
-- **Miniatur im Fenster „Projekte“:** Rechnet ein Dokument mit modellierten Gewinden länger als 3 s (M10 × 20 mit Querloch:
+- ~~**Miniatur im Fenster „Projekte“:** Rechnet ein Dokument mit modellierten Gewinden länger als 3 s (M10 × 20 mit Querloch:
   rund 4 s), steht dort „Miniatur zu aufwendig“. Grund: Die Grenze `MAX_BUILD` gilt für alle Dokumente. Abhilfe wäre, beim
-  Speichern das schon fertige Netz der Ansicht zu nehmen.
-- **OK bei sehr langen Gewinden:** M3 auf 100 mm (200 Gänge) hält das Fenster rund 17 s an (Release, Handtest 2026-12-27);
-  die Vorschau davor rechnet im Hintergrund.
+  Speichern das schon fertige Netz der Ansicht zu nehmen.~~ Erledigt (2026-12-29, T-B6): Beim Speichern und Öffnen entsteht das Bild aus den Netzen der Ansicht (`DocTab::keep_preview`). Offen: Ein Dokument, das nur in „Projekte“ liegt und nie geöffnet wird, unterliegt weiter der Grenze.
+- ~~**OK bei sehr langen Gewinden:** M3 auf 100 mm (200 Gänge) hält das Fenster rund 17 s an (Release, Handtest 2026-12-27);
+  die Vorschau davor rechnet im Hintergrund.~~ Erledigt (2026-12-29, T-B7): Die Rechnung dauert gleich lang, das Fenster bleibt aber bedienbar.
 - **Gewindeloch quer in eine Bohrung:** Ist die Bohrung enger als der Grund des Gewindes (etwa Ø 6 mit M6), kommt die Nut
   nicht ringsum ins Freie. Sie endet dann 0,3 Steigungen hinter der Wand, nicht am Rand der Bohrung; das macht höchstens
   etwa 0,3 mm³ aus. In Fusion ist das nicht gemessen. Trifft die Querbohrung die Längsbohrung fast mit gleichem Durchmesser
@@ -5354,14 +5354,19 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 - **„Modelliert“ in den Eigenschaften:** Die Eigenschaften von „Gewinde“ und „Bohrung“ nennen den Haken nicht; man
   sieht ihn nur beim Bearbeiten.
 - **„Gewinde“ merkt sich „Modelliert“ nicht, „Bohrung“ schon** (mit ihren übrigen Startwerten).
-- **OK und Übernehmen rechnen im Oberflächen-Thread** (alle Fenster über `finish_run`): Das Fenster steht so lange. Bei
+- ~~**OK und Übernehmen rechnen im Oberflächen-Thread** (alle Fenster über `finish_run`): Das Fenster steht so lange. Bei
   modellierten Gewinden ist das spürbar. Schritt samt Netz im Release unter Windows (27.12.2026, Messtests
   `twenty_modeled_turns_with_mesh_are_fast` und `sixteen_modeled_holes_are_fast`): 20 Gänge M10x1,5 1,2 bis 1,4 s,
   davon 0,2 bis 0,3 s der Schritt (Grenzwert 3 s); Platte mit 16 Bohrungen M6, 10 tief, 14,1 bis 14,9 s, davon rund 6,5 s der Schritt
   (Grenzwert 30 s). „Übernehmen“ beim Bearbeiten fragt zuerst die Vorschau und rechnet dann nur einmal; das gilt für die
   Bohrung und die Fenster über `face_edit_step.rs` (Gewinde, „Fläche versetzen“, „Fläche ersetzen“, „Flächen
   verschieben“, Teilen, Kombinieren), nicht für Extrusion, Drehung und Schale. Wer schneller bestätigt, als die
-  Vorschau fertig ist, wartet doppelt und erfährt nicht, wenn nur das Netz scheitert.
+  Vorschau fertig ist, wartet doppelt und erfährt nicht, wenn nur das Netz scheitert.~~ Erledigt (2026-12-29, T-B7, Entwurf
+  `specs/2026-12-29-rechnen-im-hintergrund-design.md`). Offen:
+  - Parameterfenster, Verschieben, Ausrichten und Maßstab rechnen weiter im Fenster, ebenso eine alte Version öffnen und
+    eine Sperre übernehmen.
+  - Legt ein Befehl selbst eine Skizze an, rechnet er nach dem Hintergrundlauf noch einmal im Fenster.
+  - Vernetzen lässt sich nicht unterbrechen; nach „Abbrechen“ läuft der Thread unsichtbar kurz nach.
 - **Zeichnungsansicht mit modellierten Gängen** (M10x1,5, Release unter Windows, Einzelmessungen vom 27.12.2026; von
   vorn, von oben und isometrisch; in Klammern vor der Beschleunigung):
 
@@ -5440,8 +5445,8 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   verloren und ändert man danach eine Taste, steht der Verlust dauerhaft in der Datei.~~ Erledigt (2026-12-28): Wer eine Aktion ändert, die eine Taste an ein Plug-in verliehen hat, behält diese Taste, auch in der Datei (`keymap::note_edit`; `keymap_plugins::editing_a_lending_action_keeps_the_lent_key`).
 - ~~**Frei gewordene Taste:** Ein Plug-in, dessen Vorschlag an einer belegten Taste scheiterte, bekommt
   sie erst beim nächsten Anmelden.~~ Erledigt (2026-12-28): Jede Änderung an einer Taste stimmt neu mit den Plug-ins ab; eine frei gewordene Taste kommt ohne neue Anmeldung an (`keymap_plugins::freed_key_reaches_the_plugin_without_a_new_login`).
-- **Kernelmeldungen auf Englisch** (`blend/build.rs`, `blend/error.rs`) nennen Flächen einer Bohrung
-  mit ihrem deutschen Namen. Überall sonst sind die Namen übersetzt.
+- ~~**Kernelmeldungen auf Englisch** (`blend/build.rs`, `blend/error.rs`) nennen Flächen einer Bohrung
+  mit ihrem deutschen Namen. Überall sonst sind die Namen übersetzt.~~ Erledigt (2026-12-29, M-A6): `role_label` im Kernel nennt Bohrungsflächen in der gewählten Sprache.
 - ~~**Knöpfe springen im Querschnitt-Fenster:** Verschwindet der Hinweis „Genaue Kontur wird berechnet …“, rutschen
   OK und Abbrechen hoch. Ein Klick genau in diesem Moment geht daneben. Zwei Tests waren deshalb unter
   Last manchmal rot; sie warten jetzt auf die Rechnung.~~ Erledigt (2026-12-28): Der Platz des Hinweises bleibt frei, die Knöpfe stehen still (`section_dialog::buttons_do_not_jump_when_the_contour_hint_disappears`).
@@ -5687,7 +5692,7 @@ Stand: 2026-12-26. Spec `specs/2026-12-26-tp12-muster-design.md`, Messwerte `spe
 - ~~Flächen, Schritte, Berechnungsart, Bohrungen und Gewinde. (Pfad und Konstruktionselemente: Etappe 2.)~~ erledigt mit den Etappen 2 bis 5 (`pattern/features.rs`, `pattern/faces.rs`, `pattern/threads.rs`).
 - ~~Gewindelinien an Kopien (`hole_wall.rs`, Etappe mit den Bohrungen).~~ erledigt mit Etappe 5.
 - ~~Die Grenze von 900 Exemplaren gilt je Körper; eine Gesamtgrenze für viele Körper zugleich fehlt.~~ Erledigt (2026-12-28, M-C3): 10 000 Exemplare bei Körpern und Konstruktion, 1024 bei Arbeitsschritten und Flächen (so weit in Fusion gemessen), dazu eine Gesamtgrenze in Flächen über alle Körper (`pattern/layout.rs`). Die Skizze behält 900, dort nicht nachgemessen.
-- **Viele Löcher als Arbeitsschritt sind langsam:** Jede Kopie rechnet am ganzen Körper, die Zeit wächst mit dem Quadrat. Im Testbau 256 Löcher 13 s, 484 Löcher 50 s, „Optimiert“ 256 Löcher 71 s; Fusion braucht für 1024 Löcher 0,1 s. Das Fenster steht so lange. Abhilfe: Werkzeuge, die sich nicht berühren, zusammen abziehen, oder die Rechnung abbrechbar im Hintergrund.
+- ~~**Viele Löcher als Arbeitsschritt sind langsam:** Jede Kopie rechnet am ganzen Körper, die Zeit wächst mit dem Quadrat. Im Testbau 256 Löcher 13 s, 484 Löcher 50 s, „Optimiert“ 256 Löcher 71 s; Fusion braucht für 1024 Löcher 0,1 s. Das Fenster steht so lange. Abhilfe: Werkzeuge, die sich nicht berühren, zusammen abziehen, oder die Rechnung abbrechbar im Hintergrund.~~ Erledigt (2026-12-29): Werkzeuge, die sich nicht berühren, gehen zusammen ab (`combine.rs`, `Subtract`; `pattern/faces.rs`, `paste_together`). Testbau: 256 Löcher 1,0 s, 484 Löcher 2,9 s, 1024 Löcher 12 s, „Optimiert“ 256 Löcher 5,1 s. Offen: Die eine Boolesche Operation wächst weiter mit dem Quadrat (1024 Löcher rund 10,6 s); bei „Optimiert“ braucht `PasteTool::fit` (`face_ops/paste.rs`) 15 ms je Lage. Verbinden rechnet weiter einzeln, ebenso Löcher, die sich berühren.
 - Komponenten kommen mit TP 17.
 
 ## TP 12 Etappe 2 – Anordnung auf Pfad, Ebenen, Achsen und Punkte (Zweig `feature/tp12-muster`)
@@ -5728,7 +5733,7 @@ Lücken gegen Fusion:
 - ~~Fußrundung an einem Zapfen, der halb über die Plattenkante steht: Der Rundungskern kann eine Kante nicht, die an der Körperkante endet. Das gilt auch ohne Anordnung.~~ Erledigt (Restpunkte vor dev.10, Aufgabe 4.4; `tests/blend_open_end.rs`). Offen: Endet eine Rundung mit Freiformfläche oder ein Ende mit mehreren konkaven Anschlüssen an einer Ecke mit mehr als drei Flächen, kommt weiter eine Meldung.
 - Nicht nachgemessen: eine Grenze an einer Konstruktionsebene, die auf einem mit angeordneten Körper liegt. „Angepasst“ nimmt sie als fest.
 - ~~Nehmen in einer Anordnung zwei getrennte Kopien je einen anderen Körper auf, folgen Bezüge auf den ersten dem zuletzt verbundenen Körper.~~ Erledigt (2026-12-28, M-E3): Jeder aufgegangene Körper folgt seinem eigenen Erben (`FeatureResult::heir_of`). Wie Fusion einen späteren Bezug auf den aufgegangenen Körper behandelt, ist nicht messbar; hier folgt er seinem Paar.
-- Verbindet eine Extrusion zwei Körper zugleich, bleiben am Original zwei Nähte in der gemeinsamen Ebene stehen; die Kopie hat keine. Das Original verhielt sich schon vor TP 12 so.
+- ~~Verbindet eine Extrusion zwei Körper zugleich, bleiben am Original zwei Nähte in der gemeinsamen Ebene stehen; die Kopie hat keine. Das Original verhielt sich schon vor TP 12 so.~~ Erledigt (2026-12-29, M-E4) für neue Schritte (`merge_whole`, Format 54). Gespeicherte Schritte behalten ihre Flächen.
 
 ## TP 12 Etappe 4 – Flächen und „Optimiert“ (Zweig `feature/tp12-muster`)
 
@@ -5785,3 +5790,5 @@ Zusammengefasst aus allen älteren Handlisten; dort steht am Punkt, was erledigt
 - [ ] 13. **Ausgabe ansehen:** PDF-Proben (`zeichnung-proben/pdf` und `schnitt`) in zwei Betrachtern, eine A0-Probe auf A4 drucken, die DXF-Schnittproben in Fusion öffnen (Ebenen „SCHRAFFUR“ und „SCHNITTLINIE“, Strich in „A–A“).
 - [ ] 14. **Installer und Update** (echter Installer): helles Design, „Für alle Benutzer“ mit Admin-Abfrage, Ordnerwahl, englische Fassung; Update aus dem veröffentlichten dev.9 über GitHub.
 - [ ] 15. **Start und Ende:** Programm schließen, während die Analyse zum ersten Mal vorbereitet wird (Windows und WSLg, leerer Zwischenspeicher); Start mit DX12 und mit OpenGL; Start unter WSLg.
+- [ ] 16. **Rechnen im Hintergrund** (fern): Gewinde M3 auf 100 mm mit „Modelliert“ bestätigen. Unten steht „Wird berechnet …“, die Ansicht dreht sich weiter; Esc bricht ab, das Fenster bleibt mit seinen Werten offen. Danach fertig rechnen lassen, ein Strg+Z nimmt genau diesen Schritt zurück. Dasselbe Dokument öffnen und das Öffnen einmal abbrechen.
+- [ ] 17. **Miniatur bei Gewinden** (fern): Dieses Dokument speichern, „Projekte“ öffnen: Das Bild ist da.

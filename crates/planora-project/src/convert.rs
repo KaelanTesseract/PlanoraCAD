@@ -344,7 +344,8 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
 /// Braucht der Stand Format 54? Eine Skizze mit einer projizierten Achse
 /// ([`CopySource::ProjectedAxis`]), auch wenn die Achse selbst gelöscht ist, mit einem Drehprofil um
 /// die projizierte Achse oder mit einer exakt auf Flächen projizierten Achse; dazu
-/// jede Anordnung auf einem geschlossenen Pfad ([`PathRow::closed`]). [`decode_version`]
+/// jede Anordnung auf einem geschlossenen Pfad ([`PathRow::closed`]) und jedes Verbinden ohne Nähte
+/// ([`ExtrudeOptions::merge_whole`]). [`decode_version`]
 /// prüft damit auch gelesene Dateien.
 pub fn needs_format_54(s: &Snapshot) -> bool {
     s.features.iter().any(|f| match &f.kind {
@@ -355,6 +356,12 @@ pub fn needs_format_54(s: &Snapshot) -> bool {
             _ => false,
         }),
         FeatureKind::Pattern(p) => matches!(&p.layout, PatternLayout::Path(p) if p.closed),
+        FeatureKind::Extrude { options, .. } => options
+            .as_ref()
+            .is_some_and(|o| o.op == BodyOp::Join && o.merge_faces && o.merge_whole),
+        FeatureKind::Revolve { options, .. } => options
+            .as_ref()
+            .is_some_and(|o| o.op == BodyOp::Join && o.merge_faces && o.merge_whole),
         _ => false,
     })
 }
@@ -2380,6 +2387,7 @@ fn options_to(o: &ExtrudeOptions) -> ExtrusionOptionenDto {
         automatisch: matches!(o.participants, Participants::Auto),
         // Nur beim Verbinden von Bedeutung.
         flaechen_zusammenfuehren: o.merge_faces && o.op == BodyOp::Join,
+        naehte_entfernen: o.merge_faces && o.merge_whole && o.op == BodyOp::Join,
         beteiligte: match &o.participants {
             Participants::Auto => Vec::new(),
             Participants::Fixed(list) => list.iter().map(body_to).collect(),
@@ -2483,6 +2491,7 @@ fn revolve_options_to(o: &RevolveOptions) -> RotationOptionenDto {
         automatisch: matches!(o.participants, Participants::Auto),
         // Nur beim Verbinden von Bedeutung.
         flaechen_zusammenfuehren: o.merge_faces && o.op == BodyOp::Join,
+        naehte_entfernen: o.merge_faces && o.merge_whole && o.op == BodyOp::Join,
         beteiligte: match &o.participants {
             Participants::Auto => Vec::new(),
             Participants::Fixed(list) => list.iter().map(body_to).collect(),
@@ -2538,6 +2547,7 @@ fn revolve_options_from(
             Participants::Fixed(d.beteiligte.iter().map(body_from).collect())
         },
         merge_faces: d.flaechen_zusammenfuehren,
+        merge_whole: d.naehte_entfernen,
     })
 }
 
@@ -2592,6 +2602,7 @@ fn options_from(origin: &str, name: &str, d: &ExtrusionOptionenDto) -> Result<Ex
             Participants::Fixed(d.beteiligte.iter().map(body_from).collect())
         },
         merge_faces: d.flaechen_zusammenfuehren,
+        merge_whole: d.naehte_entfernen,
     })
 }
 

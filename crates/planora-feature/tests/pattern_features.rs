@@ -54,6 +54,7 @@ pub(crate) fn pin(
         op,
         start: ExtrudeStart::Offset(z),
         merge_faces: true,
+        merge_whole: false,
         participants: Participants::Auto,
         ..Default::default()
     };
@@ -609,6 +610,30 @@ fn a_bridge_joins_the_copies_of_both_bodies() {
     }
 }
 
+/// Neue Schritte lassen auch am Original keine Naht; gespeicherte behalten ihre Flächen (M-E4).
+#[test]
+fn a_new_bridge_between_two_bodies_has_no_seams() {
+    let build = |whole: bool| {
+        let mut d = Document::new();
+        let cube = DVec3::splat(10.0);
+        block(&mut d, 0.0, cube);
+        block(&mut d, 20.0, cube);
+        let bridge = pin(&mut d, (15.0, 5.0), 6.0, 0.0, 5.0, BodyOp::Join);
+        d.update(bridge, |k| {
+            if let FeatureKind::Extrude { options, .. } = k {
+                options.as_mut().unwrap().merge_whole = whole;
+            }
+        })
+        .unwrap();
+        ok(&d, bridge);
+        bodies(&d)
+    };
+    let (old, new) = (build(false), build(true));
+    assert_eq!((old.len(), new.len()), (1, 1));
+    assert_eq!(new[0].1, old[0].1 - 2);
+    assert!((new[0].0 - old[0].0).abs() < 1e-6);
+}
+
 /// Der gebohrte Körper geht danach in einem anderen auf und trägt dessen Kennung.
 #[test]
 fn a_hole_follows_its_body_into_a_union() {
@@ -1000,6 +1025,7 @@ fn adjusted_cuts_go_through_everything_in_their_own_direction() {
         op: BodyOp::Cut,
         extent: Extent::All { flip: false },
         merge_faces: true,
+        merge_whole: false,
         participants: Participants::Auto,
         ..Default::default()
     };
@@ -1055,6 +1081,7 @@ fn bar(d: &mut Document) -> FeatureId {
         op: BodyOp::Join,
         start: ExtrudeStart::Offset(2.0),
         merge_faces: true,
+        merge_whole: false,
         participants: Participants::Fixed(all),
         ..Default::default()
     };

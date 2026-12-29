@@ -1783,6 +1783,9 @@ pub struct ExtrusionOptionenDto {
     /// fehlt bei älteren Dateien: Sie rechnen wie bisher ohne Zusammenführen.
     #[serde(default, skip_serializing_if = "is_false")]
     pub flaechen_zusammenfuehren: bool,
+    /// Dabei keine Naht stehen lassen (ab Format 54, M-E4).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub naehte_entfernen: bool,
 }
 
 /// Start der Extrusion (ab Format 35).
@@ -1950,6 +1953,9 @@ pub struct RotationOptionenDto {
     /// fehlt bei älteren Dateien: Sie rechnen wie bisher ohne Zusammenführen.
     #[serde(default, skip_serializing_if = "is_false")]
     pub flaechen_zusammenfuehren: bool,
+    /// Dabei keine Naht stehen lassen (ab Format 54, M-E4).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub naehte_entfernen: bool,
 }
 
 /// Grenztyp der Seite 1 einer Rotation (ab Format 35).

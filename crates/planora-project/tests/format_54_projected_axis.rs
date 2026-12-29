@@ -242,3 +242,47 @@ fn a_pattern_on_a_closed_path_needs_it_and_comes_back() {
     v["format"] = 53.into();
     assert!(decode_version(&v.to_string(), "x.json").is_err());
 }
+
+/// Verbinden ohne Nähte (M-E4): neue Schritte brauchen 54, gespeicherte behalten Nummer und Text.
+#[test]
+fn joining_without_seams_needs_it() {
+    use planora_feature::{BodyOp, ExtrudeOptions};
+    let mut sk = Sketch::new(planora_math::Frame::WORLD, "Kreis", Tolerance::default());
+    let c = sk.add_point(0.0, 0.0).unwrap();
+    sk.add_circle(c, 5.0).unwrap();
+    let refs = sk.profiles().refs;
+    let mut d = Document::new();
+    let sketch = SketchFeature {
+        sketch: sk,
+        plane: SketchPlane::Standard(StandardPlane::XY),
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    };
+    let sketch = d.add_feature("Kreis", FeatureKind::Sketch(sketch)).unwrap();
+    let kind = FeatureKind::Extrude {
+        sketch,
+        profiles: planora_feature::ProfileSel::Refs(refs),
+        height: 5.0,
+        taper: 0.0,
+        options: Some(Box::new(ExtrudeOptions {
+            op: BodyOp::Join,
+            merge_faces: true,
+            ..Default::default()
+        })),
+    };
+    let id = d.add_feature("Extrusion", kind).unwrap();
+    let old = encode_version(&d.snapshot()).unwrap();
+    assert!(value(&old)["format"].as_u64().unwrap() < 54);
+    assert!(!old.contains("naehte_entfernen"));
+    d.update(id, |k| {
+        if let FeatureKind::Extrude { options, .. } = k {
+            options.as_mut().unwrap().merge_whole = true;
+        }
+    })
+    .unwrap();
+    let text = encode_version(&d.snapshot()).unwrap();
+    assert_eq!(value(&text)["format"], 54);
+    let back = decode_version(&text, "x.json").unwrap();
+    assert_eq!(encode_version(&back).unwrap(), text);
+}

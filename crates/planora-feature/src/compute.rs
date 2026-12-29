@@ -500,7 +500,7 @@ fn compute_unchecked(
                     tools,
                     &o.participants,
                     visible,
-                    o.merge_faces,
+                    crate::combine::Seams::of(o.merge_faces, o.merge_whole),
                 )?;
                 return Ok(Computed {
                     bodies: combined.bodies,
@@ -553,7 +553,7 @@ fn compute_unchecked(
                 tools,
                 &o.participants,
                 visible,
-                o.merge_faces,
+                crate::combine::Seams::of(o.merge_faces, o.merge_whole),
             )?;
             Ok(Computed {
                 bodies: combined.bodies,

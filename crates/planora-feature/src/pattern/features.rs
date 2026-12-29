@@ -25,7 +25,8 @@ use super::mirror::mirror_matrix;
 use super::step::{PatternStep, PlacedObjects, too_many};
 use super::threads::{Tap, ThreadSource, ThreadedWall, moved_frame};
 use crate::combine::{
-    Candidate, Refused, combine_candidates, no_target, piece_key, piece_owners, tools_for, tools_of,
+    Candidate, Refused, Seams, combine_candidates, no_target, piece_key, piece_owners, tools_for,
+    tools_of,
 };
 use crate::compute::Computed;
 use crate::error::FeatureError;
@@ -998,7 +999,7 @@ impl Bench<'_> {
             tools,
             offered,
             true,
-            merge,
+            Seams::of(merge, false),
             refused,
         );
         let done = match done {

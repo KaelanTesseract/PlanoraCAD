@@ -241,7 +241,7 @@ pub fn extrude_touched_bodies(
         tools,
         &Participants::Auto,
         &visible,
-        false,
+        Seams::Kept,
         refused,
     ) {
         Ok(c) => c,
@@ -270,6 +270,28 @@ pub fn revolve_axis_geometry(
     let visible = doc.visible_at(end_before(doc, before));
     let id = before.unwrap_or(FeatureId(u64::MAX));
     crate::revolve_build::axis_geometry(doc, &doc.kernel, id, kind, &visible)
+}
+
+/// Was beim Verbinden mit gleichen Flächen an der Berührung geschieht.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Seams {
+    /// Sie bleiben getrennt.
+    Kept,
+    /// Ein Durchgang.
+    Once,
+    /// Bis keine Naht bleibt.
+    Gone,
+}
+
+impl Seams {
+    /// Aus den Merkern `merge_faces` und `merge_whole` eines Schritts.
+    pub(crate) fn of(merge: bool, whole: bool) -> Seams {
+        match (merge, whole) {
+            (false, _) => Seams::Kept,
+            (true, false) => Seams::Once,
+            (true, true) => Seams::Gone,
+        }
+    }
 }
 
 /// Ausgang je Kandidat.
@@ -306,7 +328,7 @@ pub(crate) fn combine(
     tools: Vec<Solid>,
     participants: &Participants,
     visible: &[BodyRef],
-    merge_faces: bool,
+    seams: Seams,
 ) -> Result<Combined, FeatureError> {
     combine_with(
         doc,
@@ -316,7 +338,7 @@ pub(crate) fn combine(
         tools,
         participants,
         visible,
-        merge_faces,
+        seams,
         Refused::Error,
     )
 }
@@ -480,7 +502,7 @@ pub(crate) fn combine_with(
     tools: Vec<Solid>,
     participants: &Participants,
     visible: &[BodyRef],
-    merge_faces: bool,
+    seams: Seams,
     refused: Refused,
 ) -> Result<Combined, FeatureError> {
     let auto = matches!(participants, Participants::Auto);
@@ -513,17 +535,7 @@ pub(crate) fn combine_with(
             }
         }
     }
-    combine_candidates(
-        doc,
-        kernel,
-        id,
-        op,
-        tools,
-        candidates,
-        auto,
-        merge_faces,
-        refused,
-    )
+    combine_candidates(doc, kernel, id, op, tools, candidates, auto, seams, refused)
 }
 
 /// Ein Körper, der an einer Verrechnung teilnimmt. Er muss keinen Platz im Dokument haben: Die
@@ -547,7 +559,7 @@ pub(crate) fn combine_candidates(
     tools: Vec<Solid>,
     offered: Vec<Candidate>,
     auto: bool,
-    merge_faces: bool,
+    seams: Seams,
     refused: Refused,
 ) -> Result<Combined, FeatureError> {
     COMBINE_RUNS.with(|n| n.set(n.get() + 1));
@@ -654,14 +666,23 @@ pub(crate) fn combine_candidates(
                 results.push(Outcome::Joined);
             }
             // Gleiche Flächen an der Berührung von Werkzeug und Körper werden wie in Fusion eine
-            // (keine Naht, Handtest Drehen Befund 5); nur bei neuen Features (`merge_faces`) und
+            // (keine Naht, Handtest Drehen Befund 5); nur bei neuen Features (`seams`) und
             // nur an der Berührung (Fix-Runde 1, I1). Lässt sich das nicht sauber machen, bleibt
             // die Vereinigung, wie sie ist.
             let merged = |s: Solid| {
-                if !merge_faces {
-                    return s;
+                let mut whole = s;
+                // Liegt ein Werkzeug auf der Ebene zweier Körper, tragen ihre gemeinsamen Stücke
+                // seine Marke: Der erste Durchgang nimmt sie zu den Körpern, der nächste die Mitte.
+                while seams != Seams::Kept
+                    && let Some(next) =
+                        planora_kernel::merge_same_faces_at(&whole, &kernel.tolerance, Some(id.0))
+                {
+                    whole = next;
+                    if seams == Seams::Once {
+                        break;
+                    }
                 }
-                planora_kernel::merge_same_faces_at(&s, &kernel.tolerance, Some(id.0)).unwrap_or(s)
+                whole
             };
             united = Some(merged(match pieces {
                 Some(p) => {

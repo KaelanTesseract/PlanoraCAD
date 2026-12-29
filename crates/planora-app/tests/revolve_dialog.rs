@@ -1170,6 +1170,7 @@ fn new_join_merges_faces_and_a_stored_join_keeps_its_marker() {
     open(&mut rig);
     rig.form().set_op(BodyOp::Join);
     assert!(rig.spec().unwrap().options.merge_faces);
+    assert!(rig.spec().unwrap().options.merge_whole);
     rig.form().set_op(BodyOp::Cut);
     assert!(!rig.spec().unwrap().options.merge_faces);
 
@@ -1207,6 +1208,7 @@ fn new_join_merges_faces_and_a_stored_join_keeps_its_marker() {
     let spec = form.spec(&rig.tab().state).unwrap();
     assert_eq!(spec.options.op, BodyOp::Join);
     assert!(!spec.options.merge_faces);
+    assert!(!spec.options.merge_whole);
 }
 
 /// Handtest 2, Befund 1: Ein Klick auf eine Zylinderfläche im Profilfeld (Skizzenprofil gewählt)

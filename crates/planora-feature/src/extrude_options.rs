@@ -135,6 +135,10 @@ pub struct ExtrudeOptions {
     /// Drehen Befund 5). Neue Features setzen das; gespeicherte ohne Merker rechnen wie bisher
     /// ohne Zusammenführen (Fix-Runde 1, I1).
     pub merge_faces: bool,
+    /// Mit [`Self::merge_faces`]: so lange, bis keine Naht an der Berührung bleibt. Verbindet ein
+    /// Schritt zwei Körper, stehen sonst zwei. Schritte bis 0.0.2-dev.9 haben den Merker nicht und
+    /// behalten ihre Flächen (Restpunkte M-E4).
+    pub merge_whole: bool,
 }
 
 impl Default for ExtrudeOptions {
@@ -147,6 +151,7 @@ impl Default for ExtrudeOptions {
             op: BodyOp::NewBody,
             participants: Participants::default(),
             merge_faces: false,
+            merge_whole: false,
         }
     }
 }
