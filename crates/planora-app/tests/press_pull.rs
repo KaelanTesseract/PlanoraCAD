@@ -439,6 +439,55 @@ fn a_hole_before_the_step_changes_nothing() {
     }
 }
 
+/// T-B26, in Fusion gemessen: Nach „Ausrichten“ an einer Ecke der Deckfläche ändert Q auf der
+/// Deckfläche die Extrusion (kein neuer Schritt). Die Ecke bleibt am Ziel, die Unterseite wandert.
+#[test]
+fn an_aligned_corner_stays_at_its_target() {
+    let (mut rig, id) = extruded(20.0);
+    let s = rig.st();
+    let solid = s.document.body(whole(id)).unwrap();
+    let at = |v: Id<planora_kernel::Vertex>| solid.vertices[v].point;
+    let corner = DVec3::new(40.0, 30.0, 20.0);
+    let hit = |p: DVec3| p.distance(corner) < 1e-9;
+    let (k, e) = solid
+        .edges
+        .iter()
+        .find(|(_, e)| hit(at(e.start)) || hit(at(e.end)))
+        .unwrap();
+    let from = AlignRef::Point(PointRef::EdgeEnd {
+        edge: planora_feature::EdgeRef::from_edge(solid, k, &Tolerance::default()).unwrap(),
+        end: hit(at(e.end)),
+    });
+    let kind = FeatureKind::MoveBodies(BodyMove {
+        bodies: vec![whole(id)],
+        motion: Motion::Align {
+            from,
+            to: AlignRef::Point(PointRef::Origin),
+            flip: false,
+            quarter_turns: 0,
+        },
+    });
+    rig.st().add_feature(None, kind).unwrap();
+    let span = |rig: &mut Rig| {
+        let (lo, hi) = rig.st().bodies[0].bounds;
+        (lo.z, hi.z)
+    };
+    let near = |(a, b): (f64, f64), (c, d): (f64, f64)| {
+        assert!((a - c).abs() < 1e-6 && (b - d).abs() < 1e-6, "{a}..{b}");
+    };
+    near(span(&mut rig), (-20.0, 0.0));
+    let top = face(rig.st(), 0, DVec3::Z);
+    select(&mut rig, 0, top);
+    rig.press(Key::Q);
+    assert_eq!(form(&mut rig).value(D), 20.0);
+    form(&mut rig).set_text(D, "10");
+    rig.settle();
+    rig.press(Key::Enter);
+    assert_eq!(height(&mut rig, id), 10.0);
+    assert_eq!(rig.st().document.features().len(), 3, "kein neuer Schritt");
+    near(span(&mut rig), (-10.0, 0.0));
+}
+
 /// Bewegungen, die ihren Bezug von der gezogenen Fläche nehmen: Sie bliebe beim Ändern der
 /// Extrusion stehen, und die Gegenseite wanderte. Q legt dann einen neuen Versatz an. Alle
 /// anderen Bezüge ändern weiter die Extrusion.
@@ -470,7 +519,8 @@ fn a_move_held_by_the_pulled_face_gets_a_new_offset() {
     };
     type Make<'a> = &'a dyn Fn(&AppState, FeatureId) -> Motion;
     let cases: [(&str, bool, Make); 7] = [
-        ("Ausrichten an der Oberseite", true, &|s, id| {
+        // Ausrichten zählt nicht dazu, siehe `an_aligned_corner_stays_at_its_target`.
+        ("Ausrichten an der Oberseite", false, &|s, id| {
             align(face_ref(s, id, DVec3::Z))
         }),
         ("Ausrichten an der Unterseite", false, &|s, id| {

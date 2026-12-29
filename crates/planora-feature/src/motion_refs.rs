@@ -4,7 +4,6 @@
 use planora_kernel::{FaceTag, Solid, Surface};
 use planora_math::Tolerance;
 
-use crate::align::AlignRef;
 use crate::axes::AxisEdgeRef;
 use crate::model::Document;
 use crate::placement::{LineRef, Motion, snap_point};
@@ -14,11 +13,16 @@ use crate::ucs::{FaceAt, SnapRef};
 
 impl Motion {
     /// Liegt ein Bezug der Bewegung auf der Fläche `tag` von `solid` (Stand vor der Bewegung)?
-    /// Richtungen zählen nicht: Sie ändern sich beim Ziehen nicht.
+    /// Richtungen zählen nicht: Sie ändern sich beim Ziehen nicht. „Ausrichten“ hält nie: In Fusion
+    /// bleibt die gewählte Stelle am Ziel, und die Gegenseite wandert (T-B26, gemessen an einer
+    /// Ecke der Deckfläche und an einer Kantenmitte; für Fläche und ganze Kante abgeleitet).
     pub fn is_held_by(&self, doc: &Document, solid: &Solid, tag: &FaceTag) -> bool {
         let held = Held { doc, solid, tag };
         match self {
-            Motion::Free { .. } | Motion::Translate { .. } | Motion::Along { .. } => false,
+            Motion::Free { .. }
+            | Motion::Translate { .. }
+            | Motion::Along { .. }
+            | Motion::Align { .. } => false,
             Motion::Rotate { axis, .. } => match axis {
                 LineRef::Axis(AxisRef::Edge(e)) => held.edge(e),
                 LineRef::Axis(_) => false,
@@ -26,12 +30,6 @@ impl Motion {
             },
             Motion::PointToPoint { from, to } => held.snap(from) || held.snap(to),
             Motion::PointToPosition { point, .. } => held.snap(point),
-            Motion::Align { from, to, .. } => [from, to].into_iter().any(|r| match r {
-                AlignRef::Point(p) => held.snap(&SnapRef::Point(p.clone())),
-                AlignRef::Edge(e) => held.edge(e),
-                AlignRef::Face(f) => held.face(f),
-                AlignRef::Snap(s) => held.snap(s),
-            }),
         }
     }
 }
