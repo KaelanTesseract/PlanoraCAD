@@ -5132,6 +5132,10 @@ trotzdem das Durchgangsloch. Die Senkfelder sind dann nicht grau: Sie beginnen m
 - **Zoll, zylindrische Senkung** fehlt für #1 und #3 (nur eine Quelle).
 - **Zoll, Größen über 1 Zoll** fehlen ganz: Die Durchgangslöcher haben nur eine Quelle.
   Ebenso fehlen #12 und 9/16 (keine zwei übereinstimmenden Quellen).
+- **Noch einmal gesucht am 2026-12-29:** Für die fehlenden Größen gibt es weiter keine zwei übereinstimmenden,
+  frei nutzbaren Quellen. Freie Tabellen decken nur M3 bis M20 und #4 bis 3/4 ab, eine einzelne nennt 7/8 und 1 Zoll,
+  andere geben nur Faustregeln; DIN und ASME selbst sind kostenpflichtig. Die Felder bleiben frei. Ablesen in Fusion:
+  Fragen 10 bis 12 in `plans/2026-12-29-fusion-fensterfragen.md`.
 
 ### Weggelassene Normen und spätere Etappen
 
