@@ -6378,5 +6378,14 @@ center-mark-lost-note = { $n ->
     [one] 1 center mark has lost its circle.
    *[other] { $n } center marks have lost their circle.
 }
+sheet-tools-more = More drawing tools
 sheet-tool-read-only = An old version can only be viewed.
 sheet-tool-parts-sheet = This does not work on a parts list sheet.
+
+projected-view-tool = Projected View
+projected-view-tool-tip = Derives more views from one: a side view straight next to it, an isometric view diagonally.
+projected-view-hint-parent = Click the view to start from. Esc ends the tool.
+projected-view-hint-place = Click to place the view, as many as you like. Enter keeps them, Esc discards them.
+projected-view-missed = There is no view here.
+projected-view-isometric = Nothing can be derived from an isometric view.
+projected-view-no-views = There is no view on the sheet yet.

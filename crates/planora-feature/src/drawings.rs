@@ -105,8 +105,14 @@ pub fn validate_drawing(d: &Drawing) -> Result<(), String> {
                     return Err(tr!("feature-view-position"));
                 }
             }
-            (Placement::Free { .. }, Some(_)) => {
-                return Err(tr!("feature-view-derived-aligned"));
+            // Eine projizierte Isometrie liegt frei, gehört aber zu ihrer Ausgangsansicht.
+            (Placement::Free { x, y }, Some(p)) => {
+                if v.kind.is_normal() || !seen.contains(&p) {
+                    return Err(tr!("feature-view-derived-aligned"));
+                }
+                if !ok(x) || !ok(y) {
+                    return Err(tr!("feature-view-position"));
+                }
             }
             (Placement::Aligned { .. }, None) => {
                 return Err(tr!("feature-view-no-parent-aligned"));

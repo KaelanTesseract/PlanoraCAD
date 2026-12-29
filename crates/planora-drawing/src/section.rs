@@ -57,7 +57,7 @@ impl SectionPlane {
     /// Achse `a` der Ebene und Vorzeichen `d[a]` der Blickrichtung; `None` für die
     /// isometrische Ansicht oder einen nicht endlichen Versatz.
     pub fn axis(&self) -> Option<(usize, f64)> {
-        if self.kind == ViewKind::Isometric || !self.offset.is_finite() {
+        if !self.kind.is_normal() || !self.offset.is_finite() {
             return None;
         }
         let d = Basis::of(self.kind).d;

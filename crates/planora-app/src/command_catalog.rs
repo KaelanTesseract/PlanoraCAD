@@ -32,6 +32,10 @@ pub const NOT_IN_CATALOG: &[(Action, &str)] = &[
     (Action::ViewZoom, "mouse gesture (wheel)"),
     (Action::DrawingDimension, "drawing tool, not in the model"),
     (Action::DrawingBalloon, "drawing tool, not in the model"),
+    (
+        Action::DrawingProjectedView,
+        "drawing tool, not in the model",
+    ),
     (Action::DrawingCenterMark, "drawing tool, not in the model"),
     (Action::CanvasToggleGridSnap, "key of the plug-in canvas"),
     (Action::CanvasFit, "key of the plug-in canvas"),

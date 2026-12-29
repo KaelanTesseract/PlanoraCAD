@@ -548,8 +548,8 @@ pub fn set_spacing_text(
     })
 }
 
-/// Setzt den Maßstab der Ansicht `view` und überträgt ihn in derselben Änderung auf ihre
-/// Schnittansichten (sie folgen der Ausgangsansicht).
+/// Setzt den Maßstab der Ansicht `view` und überträgt ihn in derselben Änderung auf die
+/// Ansichten, die ihn erben ([`Drawing::set_view_scale`]).
 pub fn set_scale(
     state: &mut AppState,
     drawing: DrawingId,
@@ -559,11 +559,7 @@ pub fn set_scale(
     state
         .document
         .update_drawing(drawing, |d| {
-            for v in &mut d.views {
-                if v.id == view || (v.parent == Some(view) && v.section.is_some()) {
-                    v.scale = scale;
-                }
-            }
+            d.set_view_scale(view, scale);
         })
         .map_err(feature_text)
 }

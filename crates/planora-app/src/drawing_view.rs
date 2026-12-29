@@ -457,7 +457,7 @@ pub fn view_kind_msg(kind: ViewKind) -> Msg {
         ViewKind::Right => crate::msg!("drawing-view-right"),
         ViewKind::Top => crate::msg!("drawing-view-top"),
         ViewKind::Bottom => crate::msg!("drawing-view-bottom"),
-        ViewKind::Isometric => crate::msg!("drawing-view-isometric"),
+        ViewKind::Isometric | ViewKind::Corner(_) => crate::msg!("drawing-view-isometric"),
     }
 }
 
@@ -1132,7 +1132,7 @@ pub(crate) fn toggle_dimension_tool(state: &mut AppState) {
     if state.dimension_tool.is_active() {
         state.balloon_tool.set_active(false);
         state.section_tool.set_active(false);
-        state.sheet_tool.set(None);
+        sheet_tool::finish(state);
     }
 }
 
@@ -1144,7 +1144,7 @@ pub(crate) fn toggle_balloon_tool(state: &mut AppState) {
     if on {
         state.dimension_tool.set_mode(ToolMode::Off);
         state.section_tool.set_active(false);
-        state.sheet_tool.set(None);
+        sheet_tool::finish(state);
     }
 }
 
@@ -1254,6 +1254,7 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
     let view_action = view_field(&ctx, rects.right, state, &drawing, editable);
     match tool_action.or(view_action) {
         Some(Action::ToModel) => {
+            sheet_tool::finish(state);
             state.drawing_ui.area = WorkArea::Model;
             ctx.request_repaint();
             return;
@@ -1294,7 +1295,7 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
             state.dimension_tool.set_mode(m);
             state.balloon_tool.set_active(false);
             state.section_tool.set_active(false);
-            state.sheet_tool.set(None);
+            sheet_tool::finish(state);
         }
         Some(Action::BalloonTool) => toggle_balloon_tool(state),
         Some(Action::SheetTool(kind)) => sheet_tool::toggle(state, kind),
@@ -1304,7 +1305,7 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
             if on {
                 state.dimension_tool.set_mode(ToolMode::Off);
                 state.balloon_tool.set_active(false);
-                state.sheet_tool.set(None);
+                sheet_tool::finish(state);
             }
         }
         Some(Action::Section(edit)) => {
@@ -1721,10 +1722,8 @@ fn tool_field(
                     {
                         action = Some(Action::BalloonTool);
                     }
-                    for kind in SheetToolKind::ALL {
-                        if sheet_tool_button(ui, state, drawing, kind, editable) {
-                            action = Some(Action::SheetTool(kind));
-                        }
+                    if let Some(kind) = sheet_tool_buttons(ui, state, drawing, editable) {
+                        action = Some(Action::SheetTool(kind));
                     }
                 });
                 ui.add_space(below);
@@ -1743,6 +1742,57 @@ fn tool_field(
         },
     );
     action
+}
+
+/// Ab dieser Fensterbreite (Punkte) hat jedes Blattwerkzeug seinen eigenen Schalter; darunter
+/// stehen alle in einem Menü, sonst passt die Zeile nicht ins Feld.
+const SHEET_TOOLS_MIN_WIDTH: f32 = 1300.0;
+
+/// Die Blattwerkzeuge der zweiten Zeile; liefert das angeklickte.
+fn sheet_tool_buttons(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    drawing: &Drawing,
+    editable: bool,
+) -> Option<SheetToolKind> {
+    let mut clicked = None;
+    if ui.ctx().content_rect().width() >= SHEET_TOOLS_MIN_WIDTH {
+        for kind in SheetToolKind::ALL {
+            if sheet_tool_button(ui, state, drawing, kind, editable) {
+                clicked = Some(kind);
+            }
+        }
+        return clicked;
+    }
+    let p = theme::palette(state.dark);
+    let name = tr!("sheet-tools-more");
+    let on = state.sheet_tool.active();
+    let (icon, color) = match on {
+        Some(k) => (k.icon(), p.accent),
+        None => (Icon::MoreTools, ui.visuals().text_color()),
+    };
+    let saved = ui.style().clone();
+    theme::frameless(ui.style_mut());
+    let r = ui
+        .menu_button(icons::text(icon, icons::LABEL_ICON_SIZE, color), |ui| {
+            for kind in SheetToolKind::ALL {
+                let why = sheet_tool::blocked(kind, drawing, editable);
+                let entry = icons::button(kind.icon(), kind.label()).selected(on == Some(kind));
+                let r = theme::entry(ui, why.is_none(), entry)
+                    .on_hover_ui(|ui| tool_tip(ui, kind.action(), &kind.label(), &kind.tip()))
+                    .on_disabled_hover_text(why.unwrap_or_default());
+                if r.clicked() {
+                    clicked = Some(kind);
+                    ui.close();
+                }
+            }
+        })
+        .response;
+    ui.set_style(saved);
+    theme::focus_ring(ui, &r);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+    r.on_hover_text(name);
+    clicked
 }
 
 /// Schalter eines Blattwerkzeugs: nur das Symbol, damit die Zeile kurz bleibt; Name und Taste
@@ -2805,6 +2855,20 @@ fn canvas_ui(
         } else if section_on {
             let at = screen_to_sheet(canvas, sheet_mm, zoom0, pan0, pos);
             section_tool::click(state, id, at, k0);
+        } else if let Some(SheetToolKind::ProjectedView) = sheet_on {
+            let at = screen_to_sheet(canvas, sheet_mm, zoom0, pan0, pos);
+            let r = match state.sheet_tool.parent() {
+                None => match hit(pos) {
+                    Some(v) => sheet_tool::choose_parent(state, id, v),
+                    None => Err(crate::msg!("projected-view-missed")),
+                },
+                // Auf der Ausgangsansicht selbst ist kein Platz.
+                Some(p) if over_view(&placed, p, at) => Ok(()),
+                Some(_) => sheet_tool::place_view(state, id, at),
+            };
+            if let Err(m) = r {
+                state.sheet_tool.set_message(Some(m));
+            }
         } else if let Some(SheetToolKind::CenterMark) = sheet_on {
             let at = screen_to_sheet(canvas, sheet_mm, zoom0, pan0, pos);
             let polys = polylines_cached(&ctx, &sheet, lines_gen, k0);
@@ -2879,6 +2943,9 @@ fn canvas_ui(
             state.drawing_ui.selected_balloon = None;
             state.drawing_ui.picked = None;
         }
+    }
+    if sheet_on.is_some() && !typing && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        sheet_tool::finish(state);
     }
     // Entf löscht den gewählten Nummernkreis – nur, wenn die Taste dem Blatt gilt.
     let sheet_keys = keys_for_sheet(&ctx, response);
@@ -3056,6 +3123,32 @@ fn canvas_ui(
     }
     if sheet_on.is_some() && response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    }
+    // Projizierte Ansichten vor dem Übernehmen: Rahmen in der geschätzten Größe mit Namen.
+    if let Some(parent) = state.sheet_tool.parent().and_then(|p| drawing.view(p)) {
+        let over = response
+            .hover_pos()
+            .map(|hp| screen_to_sheet(canvas, sheet_mm, zoom, pan, hp))
+            .filter(|at| !over_view(&placed, parent.id, *at))
+            .and_then(|at| sheet_tool::projected_at(state, id, at));
+        for n in state.sheet_tool.placed().iter().chain(&over) {
+            let (w, h) = estimate_view_size(&state.bodies, n.kind);
+            let half = DVec2::new(w, h) * (parent.scale.factor() / 2.0);
+            let r = Rect::from_two_pos(to_screen(n.center - half), to_screen(n.center + half));
+            painter.rect_stroke(
+                r,
+                0.0,
+                Stroke::new(1.5, theme::SHEET_SELECTED),
+                StrokeKind::Middle,
+            );
+            painter.text(
+                r.center(),
+                egui::Align2::CENTER_CENTER,
+                view_kind_label(n.kind),
+                FontId::proportional(SHEET_FONT),
+                theme::SHEET_SELECTED,
+            );
+        }
     }
     // Vorschau des Werkzeugs „Maß“ am Zeiger (dieselben Markierungen wie das gesetzte Maß).
     let mut preview_drawn = 0;
@@ -3470,6 +3563,13 @@ fn paint_mark(
             }
         }
     }
+}
+
+/// Liegt `at` (Blatt-mm) über der Ansicht `view`?
+fn over_view(placed: &[Placed], view: ViewId, at: DVec2) -> bool {
+    placed
+        .iter()
+        .any(|p| p.id == view && at.cmpge(p.min).all() && at.cmple(p.max).all())
 }
 
 /// Fangweite (Pixel) eines Griffs um das Ende eines Arms.

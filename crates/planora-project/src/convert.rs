@@ -368,9 +368,13 @@ pub fn needs_format_54(s: &Snapshot) -> bool {
         })
 }
 
-/// Enthält die Zeichnung etwas aus den Werkzeugen von O-A9 (Mittelpunktmarken)?
+/// Enthält die Zeichnung etwas aus den Werkzeugen von O-A9 (Mittelpunktmarken, projizierte
+/// Isometrien)?
 fn has_drawing_tools(d: &Drawing) -> bool {
     !d.center_marks.is_empty()
+        || d.views.iter().any(|v| {
+            matches!(v.kind, ViewKind::Corner(_)) || (!v.kind.is_normal() && v.parent.is_some())
+        })
 }
 
 /// Braucht der Stand Format 53? Mindestens ein Schritt „Gewinde“ oder eine Bohrung mit Gewinde, in
@@ -8185,6 +8189,15 @@ fn step_forms_from(
 
 // ---- Zeichnungen (Format 4 und 5) -------------------------------------------------------------
 
+/// Isometrie aus einer Ecke (rechts, vorn, oben).
+const fn corner(right: bool, front: bool, above: bool) -> ViewKind {
+    ViewKind::Corner(planora_drawing::model::Corner {
+        right,
+        front,
+        above,
+    })
+}
+
 const PAPERS: [(Paper, &str); 5] = [
     (Paper::A4, "A4"),
     (Paper::A3, "A3"),
@@ -8194,7 +8207,7 @@ const PAPERS: [(Paper, &str); 5] = [
 ];
 const PROJECTIONS: [(Projection, &str); 2] =
     [(Projection::First, "erst"), (Projection::Third, "dritt")];
-const VIEW_KINDS: [(ViewKind, &str); 7] = [
+const VIEW_KINDS: [(ViewKind, &str); 14] = [
     (ViewKind::Front, "vorne"),
     (ViewKind::Back, "hinten"),
     (ViewKind::Left, "links"),
@@ -8202,6 +8215,14 @@ const VIEW_KINDS: [(ViewKind, &str); 7] = [
     (ViewKind::Top, "oben"),
     (ViewKind::Bottom, "unten"),
     (ViewKind::Isometric, "iso"),
+    // Ecke des Auges: links/rechts, vorn/hinten, oben/unten (ab Format 54).
+    (corner(false, false, false), "iso-links-hinten-unten"),
+    (corner(false, false, true), "iso-links-hinten-oben"),
+    (corner(false, true, false), "iso-links-vorn-unten"),
+    (corner(false, true, true), "iso-links-vorn-oben"),
+    (corner(true, false, false), "iso-rechts-hinten-unten"),
+    (corner(true, false, true), "iso-rechts-hinten-oben"),
+    (corner(true, true, false), "iso-rechts-vorn-unten"),
 ];
 
 fn name_of<T: PartialEq + Copy>(table: &[(T, &'static str)], x: T) -> String {
@@ -9182,7 +9203,7 @@ fn drawing_from(origin: &str, d: &ZeichnungDto) -> Result<Drawing> {
     // Stücklistenblätter und Nummernkreise prüft dieselbe Regel wie beim Anlegen im Dokument;
     // die Meldung nennt die Zeichnung.
     if drawing.balloons.is_empty()
-        && drawing.center_marks.is_empty()
+        && !has_drawing_tools(&drawing)
         && drawing.kind == DrawingKind::Views
         && drawing.views.iter().all(|v| v.section.is_none())
     {

@@ -134,6 +134,10 @@ pub enum Icon {
     SheetInfo,
     /// Phosphor `number-circle-one`.
     PositionTool,
+    /// Phosphor `projector-screen`.
+    ProjectedViewTool,
+    /// Phosphor `dots-three`.
+    MoreTools,
     /// Phosphor `crosshair`.
     CenterMarkTool,
     /// Phosphor `scissors`.
@@ -261,6 +265,8 @@ pub const ALL: &[Icon] = &[
     Icon::Home,
     Icon::SheetInfo,
     Icon::PositionTool,
+    Icon::ProjectedViewTool,
+    Icon::MoreTools,
     Icon::CenterMarkTool,
     Icon::SectionTool,
     Icon::Undo,
@@ -357,6 +363,8 @@ const TABLE: &[(Icon, char, &str)] = &[
     (Icon::Home, '\u{e2c6}', "house-simple"),
     (Icon::SheetInfo, '\u{e34c}', "note-pencil"),
     (Icon::PositionTool, '\u{e36a}', "number-circle-one"),
+    (Icon::ProjectedViewTool, '\u{e658}', "projector-screen"),
+    (Icon::MoreTools, '\u{e1fe}', "dots-three"),
     (Icon::CenterMarkTool, '\u{e1d6}', "crosshair"),
     (Icon::SectionTool, '\u{eae0}', "scissors"),
     (Icon::Undo, '\u{e038}', "arrow-counter-clockwise"),

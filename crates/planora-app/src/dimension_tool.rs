@@ -47,7 +47,7 @@ use planora_drawing::sheet::{SheetTransform, dimension_marks, view_transform};
 use planora_drawing::stroke::{StrokeOrigin, extent_of};
 use planora_drawing::{
     Anchor, Basis, CandidateOrigin, DrawBody, DrawError, Drawing, DrawingId, Measured, ViewId,
-    ViewKind, ViewLines, ViewSpec, measure,
+    ViewLines, ViewSpec, measure,
 };
 use planora_feature::{RefCache, resolve_geo_cached};
 use planora_i18n::tr;
@@ -252,7 +252,7 @@ impl<'a> Ctx<'a> {
     fn new(state: &'a AppState, drawing: DrawingId, view: ViewId) -> Result<Ctx<'a>, Msg> {
         let d = state.document.drawing(drawing).ok_or_else(no_drawing)?;
         let v = d.view(view).ok_or_else(no_view)?.clone();
-        if v.kind == ViewKind::Isometric {
+        if !v.kind.is_normal() {
             return Err(no_isometric());
         }
         if state.bodies.is_empty() {

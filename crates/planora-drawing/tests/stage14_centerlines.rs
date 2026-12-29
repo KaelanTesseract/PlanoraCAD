@@ -32,7 +32,7 @@ fn depth_axis(kind: ViewKind) -> usize {
         ViewKind::Front | ViewKind::Back => 1,
         ViewKind::Left | ViewKind::Right => 0,
         ViewKind::Top | ViewKind::Bottom => 2,
-        ViewKind::Isometric => panic!("keine Normansicht"),
+        ViewKind::Isometric | ViewKind::Corner(_) => panic!("keine Normansicht"),
     }
 }
 

@@ -6356,5 +6356,14 @@ center-mark-lost-note = { $n ->
     [one] 1 Mittelpunktmarke hat ihren Kreis verloren.
    *[other] { $n } Mittelpunktmarken haben ihren Kreis verloren.
 }
+sheet-tools-more = Weitere Zeichnungswerkzeuge
 sheet-tool-read-only = Eine alte Version lässt sich nur ansehen.
 sheet-tool-parts-sheet = Auf einem Stücklistenblatt geht das nicht.
+
+projected-view-tool = Projizierte Ansicht
+projected-view-tool-tip = Leitet aus einer Ansicht weitere ab: gerade daneben eine Seitenansicht, schräg daneben eine Isometrie.
+projected-view-hint-parent = Klick auf die Ansicht, von der du ausgehen willst. Esc beendet.
+projected-view-hint-place = Klick setzt die Ansicht, mehrere hintereinander gehen auch. Enter übernimmt, Esc verwirft.
+projected-view-missed = Hier liegt keine Ansicht.
+projected-view-isometric = Von einer isometrischen Ansicht lässt sich nichts ableiten.
+projected-view-no-views = Auf dem Blatt ist noch keine Ansicht.

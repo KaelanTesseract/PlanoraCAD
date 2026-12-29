@@ -506,7 +506,7 @@ pub fn measure(
     view_kind: ViewKind,
     extent: f64,
 ) -> Result<Measured, DimError> {
-    if view_kind == ViewKind::Isometric {
+    if !view_kind.is_normal() {
         return Err(DimError::NotAllowedInIsometric);
     }
     let (lo, hi) = ref_count(kind);

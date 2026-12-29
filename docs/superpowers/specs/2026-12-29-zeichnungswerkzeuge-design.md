@@ -16,6 +16,7 @@ dazu nichts; die Frage steht in `plans/2026-12-29-fusion-fensterfragen.md`, Bloc
 - Tasten nur im Bereich Zeichnung: C, P, T, M (`DWG-REF-DRAWING-TAB.htm`, Tastenliste), in den Einstellungen änderbar.
 - Ein Werkzeug schließt die anderen aus, auch „Maß“, „Position“ und „Schnitt“. Auf Stücklistenblättern
   sind alle vier gesperrt **[V]**.
+- Im Werkzeugfeld hat jedes Werkzeug ein eigenes Symbol. Unter 1300 Punkten Fensterbreite stehen sie in einem Menü.
 - Ein Befehl ist ein Rückgängig-Schritt. Esc hinterlässt nichts.
 - Marken und Texte stehen im Blattmodell (`SheetModel`), aus dem Bildschirm, PDF, SVG und DXF zeichnen.
 - Dateiformat 54, nur wenn das Dokument eine Marke, einen Text oder eine Eckansicht enthält.

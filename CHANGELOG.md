@@ -18,6 +18,8 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Eigene Gewinde: Fehlt eine Größe, trägst du sie in die Datei `threads.json` ein. Sie steht dann bei „Gewinde“ und „Bohrung“ zur Wahl.
 - „Objektsichtbarkeit“ kann Gewinde aus- und einblenden.
 - Zeichnung, „Mittelpunktmarke“ (Taste C) wie in Fusion: Klick auf einen Kreis, eine Bohrung oder eine Rundung, und in der Mitte steht ein Achsenkreuz. Jede der vier Linien lässt sich danach mit der Maus länger oder kürzer ziehen.
+- Zeichnung, „Projizierte Ansicht“ (Taste P) wie in Fusion: Klick auf eine Ansicht, dann daneben. Gerade daneben entsteht die passende Seitenansicht, schräg daneben eine Isometrie aus dieser Ecke. Enter übernimmt, Esc verwirft.
+- Zeichnung: Wer den Maßstab einer Ansicht ändert, ändert ihn jetzt auch für die von ihr abgeleiteten Ansichten, solange sie keinen eigenen haben.
 - Schale (Wandstärke) wie in Fusion: Körper mit gleichmäßiger Wand aushöhlen, zum Beispiel Gehäuse für den 3D-Druck. Flächen zum Öffnen oder ganze Körper wählen, Wand nach innen, außen oder beiden Seiten, Ecken scharfkantig oder abgerundet, mit Vorschau und Pfeil zum Ziehen (Menü „Bearbeiten“ → „Schale …“).
 - Drücken/Ziehen mit Q wie in Fusion, auch im Markierungsmenü: Je nach Auswahl extrudierst du eine Skizze, rundest eine Kante oder versetzt eine Fläche. An der Endfläche einer Extrusion ändert es deren Abstand, an einer Rundung den Radius.
 - Fläche versetzen: Flächen, Bohrungen und Zapfen eines fertigen Körpers um einen Abstand verschieben. Rundungen und Fasen am Rand wandern mit.

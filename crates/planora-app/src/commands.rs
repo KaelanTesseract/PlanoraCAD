@@ -954,11 +954,12 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 return run_action(ws, last);
             }
         }
-        Action::DrawingCenterMark => {
+        Action::DrawingCenterMark | Action::DrawingProjectedView => {
             let tab = ws.active_tab_mut();
             let editable = !tab.read_only;
-            let kind = crate::sheet_tool::SheetToolKind::CenterMark;
-            crate::sheet_tool::key(&mut tab.state, kind, editable);
+            if let Some(kind) = crate::sheet_tool::SheetToolKind::of_action(a) {
+                crate::sheet_tool::key(&mut tab.state, kind, editable);
+            }
         }
         Action::DrawingDimension | Action::DrawingBalloon => {
             let tab = ws.active_tab_mut();

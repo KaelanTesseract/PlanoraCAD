@@ -702,12 +702,13 @@ fn drawing_tool_keys_select_the_tools() {
         (Action::DrawingDimension, Key::D),
         (Action::DrawingBalloon, Key::B),
         (Action::DrawingCenterMark, Key::C),
+        (Action::DrawingProjectedView, Key::P),
     ] {
         assert_eq!(a.area(), Area::Drawing, "{a:?}");
         assert_eq!(km.bindings(a), [plain(k)], "{a:?}");
     }
-    // Verschieben M, Projizierte Ansicht P, Text T: gibt es (noch) nicht. Entf behält in der Zeichnung sein festes Verhalten (nicht in der Tabelle).
-    for k in [Key::M, Key::P, Key::T, Key::Delete] {
+    // Verschieben M, Text T: gibt es (noch) nicht. Entf behält in der Zeichnung sein festes Verhalten (nicht in der Tabelle).
+    for k in [Key::M, Key::T, Key::Delete] {
         assert_eq!(
             km.action_for_key(Area::Drawing, &chord(k, false)),
             None,
@@ -736,17 +737,23 @@ fn drawing_tool_keys_select_the_tools() {
     rig.press(Key::Escape, NONE);
     assert!(!rig.st().balloon_tool.is_active());
     // Die Blattwerkzeuge (O-A9) ebenso, und sie schließen die anderen aus.
-    let (k, kind) = (Key::C, SheetToolKind::CenterMark);
-    rig.press(Key::B, NONE);
-    rig.press(k, NONE);
-    assert!(rig.st().sheet_tool.is(kind), "{k:?}");
-    assert!(!rig.st().balloon_tool.is_active());
-    rig.press(Key::D, NONE);
-    assert_eq!(rig.st().sheet_tool.active(), None);
-    rig.press(k, NONE);
-    assert!(!rig.st().dimension_tool.is_active());
-    rig.press(k, NONE);
-    assert_eq!(rig.st().sheet_tool.active(), None);
+    for (k, kind) in [
+        (Key::C, SheetToolKind::CenterMark),
+        (Key::P, SheetToolKind::ProjectedView),
+    ] {
+        rig.press(Key::B, NONE);
+        rig.press(k, NONE);
+        assert!(rig.st().sheet_tool.is(kind), "{k:?}");
+        assert!(!rig.st().balloon_tool.is_active());
+        rig.press(Key::D, NONE);
+        assert_eq!(rig.st().sheet_tool.active(), None);
+        rig.press(k, NONE);
+        assert!(!rig.st().dimension_tool.is_active());
+        rig.press(k, NONE);
+        assert_eq!(rig.st().sheet_tool.active(), None);
+        rig.press(Key::D, NONE);
+        rig.press(Key::D, NONE);
+    }
 
     // Tooltip des Schalters mit Taste.
     let seen = rig.settle();

@@ -633,6 +633,8 @@ action_table! {
     DrawingBalloon, "zeichnung.position", "action-drawing-balloon", Drawing, [key(Key::B)];
     /// Werkzeug „Mittelpunktmarke“ ein/aus.
     DrawingCenterMark, "zeichnung.mittelpunktmarke", "center-mark-tool", Drawing, [key(Key::C)];
+    /// Werkzeug „Projizierte Ansicht“ ein/aus.
+    DrawingProjectedView, "zeichnung.projizierte_ansicht", "projected-view-tool", Drawing, [key(Key::P)];
     // Zeichenfläche eines Plug-in-Arbeitsbereichs (Plug-ins Etappe 3): die Bedienung der Fläche
     // selbst; Löschen und alles Weitere sind Befehle des Plug-ins.
     /// Fang auf das Gitter ein/aus (wie in der Skizze).

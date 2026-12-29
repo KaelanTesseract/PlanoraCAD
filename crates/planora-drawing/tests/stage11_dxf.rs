@@ -56,6 +56,7 @@ fn axes(kind: ViewKind) -> (DVec3, DVec3) {
         ViewKind::Right => (v3(-1.0, 0.0, 0.0), v3(0.0, 0.0, 1.0)),
         ViewKind::Top => (v3(0.0, 0.0, -1.0), v3(0.0, 1.0, 0.0)),
         ViewKind::Bottom => (v3(0.0, 0.0, 1.0), v3(0.0, -1.0, 0.0)),
+        ViewKind::Corner(_) => panic!("hier nicht gebraucht"),
         ViewKind::Isometric => {
             let (s3, s6) = (3f64.sqrt(), 6f64.sqrt());
             (

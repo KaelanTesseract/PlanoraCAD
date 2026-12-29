@@ -363,3 +363,55 @@ fn removing_an_unknown_or_a_removed_view_changes_nothing() {
     );
     assert_eq!(g, ViewId(2));
 }
+
+#[test]
+fn projected_views_follow_the_projection_method() {
+    use ViewKind::*;
+    // Vorderansicht nach ISO 5456-2: erste Winkelprojektion rechts die Ansicht von links.
+    for (p, right, up) in [
+        (Projection::First, Left, Bottom),
+        (Projection::Third, Right, Top),
+    ] {
+        assert_eq!(Front.projected(p, 1, 0), Some(right));
+        assert_eq!(Front.projected(p, 0, 1), Some(up));
+        let eye = if p == Projection::First {
+            planora_math::DVec3::new(-1.0, -1.0, -1.0)
+        } else {
+            planora_math::DVec3::new(1.0, -1.0, 1.0)
+        };
+        assert_eq!(Front.projected(p, 1, 1), Some(ViewKind::corner(eye)));
+        assert_eq!(Front.projected(p, 0, 0), None);
+        assert_eq!(Isometric.projected(p, 1, 0), None);
+        // Die geraden Nachbarn sind dieselben wie bei „Ansicht hinzufügen“: Hin und zurück
+        // ergibt wieder die Ausgangsansicht.
+        for k in ViewKind::ALL.into_iter().filter(|k| k.is_normal()) {
+            let back = k.projected(p, 1, 0).unwrap();
+            assert_ne!(back, k);
+            assert!(back.is_normal());
+        }
+    }
+}
+
+#[test]
+fn a_changed_scale_reaches_children_that_still_have_the_old_one() {
+    let mut d = Drawing::new(
+        DrawingId(1),
+        "Z".into(),
+        Sheet {
+            paper: Paper::A3,
+            landscape: true,
+        },
+        Projection::First,
+    );
+    let s = |den| Scale { num: 1, den };
+    let free = Placement::Free { x: 100.0, y: 100.0 };
+    let side = Placement::Aligned { distance: 50.0 };
+    let a = d.add_view(ViewKind::Front, s(1), free, None);
+    let b = d.add_view(ViewKind::Left, s(1), side, Some(a));
+    let c = d.add_view(ViewKind::Top, s(5), side, Some(a));
+    let e = d.add_view(ViewKind::Back, s(1), side, Some(b));
+    let f = d.add_view(ViewKind::Front, s(1), free, None);
+    d.set_view_scale(a, s(2));
+    let den = |v| d.view(v).unwrap().scale.den;
+    assert_eq!([a, b, c, e, f].map(den), [2, 2, 5, 2, 1]);
+}

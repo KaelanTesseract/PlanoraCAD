@@ -1,5 +1,6 @@
 //! Werkzeuge des Zeichnungsblatts nach Fusion (O-A9, Entwurf
-//! `docs/superpowers/specs/2026-12-29-zeichnungswerkzeuge-design.md`): Mittelpunktmarke (C).
+//! `docs/superpowers/specs/2026-12-29-zeichnungswerkzeuge-design.md`): Mittelpunktmarke (C) und
+//! Projizierte Ansicht (P).
 //! Höchstens eines ist an; „Maß“, „Position“ und „Schnitt“ schließen sie aus.
 
 use crate::dimension_state::{no_drawing, views_pending};
@@ -10,8 +11,8 @@ use planora_drawing::annotate::{Mark, ResolvedDims};
 use planora_drawing::center_mark::{
     ARMS, CenterMarkId, MAX_CENTER_MARKS, MIN_ARM_MM, MarkSpot, layout_center_mark,
 };
-use planora_drawing::sheet::{SheetTransform, view_transform};
-use planora_drawing::{Drawing, DrawingId, DrawingKind, ViewId, ViewLines};
+use planora_drawing::sheet::{SheetTransform, view_center, view_transform};
+use planora_drawing::{Drawing, DrawingId, DrawingKind, Placement, ViewId, ViewKind, ViewLines};
 use planora_i18n::tr;
 use planora_math::DVec2;
 use std::collections::BTreeMap;
@@ -19,15 +20,22 @@ use std::collections::BTreeMap;
 /// Ein Werkzeug des Blatts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SheetToolKind {
+    ProjectedView,
     CenterMark,
 }
 
 impl SheetToolKind {
-    pub const ALL: [SheetToolKind; 1] = [SheetToolKind::CenterMark];
+    pub const ALL: [SheetToolKind; 2] = [SheetToolKind::ProjectedView, SheetToolKind::CenterMark];
+
+    /// Werkzeug zu einer Tastenaktion.
+    pub fn of_action(a: crate::keymap::Action) -> Option<SheetToolKind> {
+        SheetToolKind::ALL.into_iter().find(|k| k.action() == a)
+    }
 
     /// Name am Schalter.
     pub fn label(self) -> String {
         match self {
+            SheetToolKind::ProjectedView => tr!("projected-view-tool"),
             SheetToolKind::CenterMark => tr!("center-mark-tool"),
         }
     }
@@ -35,18 +43,21 @@ impl SheetToolKind {
     /// Erklärung unter dem Namen.
     pub fn tip(self) -> String {
         match self {
+            SheetToolKind::ProjectedView => tr!("projected-view-tool-tip"),
             SheetToolKind::CenterMark => tr!("center-mark-tool-tip"),
         }
     }
 
     pub fn action(self) -> crate::keymap::Action {
         match self {
+            SheetToolKind::ProjectedView => crate::keymap::Action::DrawingProjectedView,
             SheetToolKind::CenterMark => crate::keymap::Action::DrawingCenterMark,
         }
     }
 
     pub fn icon(self) -> crate::icons::Icon {
         match self {
+            SheetToolKind::ProjectedView => crate::icons::Icon::ProjectedViewTool,
             SheetToolKind::CenterMark => crate::icons::Icon::CenterMarkTool,
         }
     }
@@ -72,6 +83,18 @@ impl Picked {
 pub struct SheetTool {
     active: Option<SheetToolKind>,
     message: Option<Msg>,
+    /// Projizierte Ansicht: Ausgangsansicht und die bisher gesetzten, noch nicht im Dokument.
+    parent: Option<ViewId>,
+    placed: Vec<NewView>,
+}
+
+/// Eine projizierte Ansicht vor dem Übernehmen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NewView {
+    pub kind: ViewKind,
+    pub placement: Placement,
+    /// Mitte auf dem Blatt.
+    pub center: DVec2,
 }
 
 impl SheetTool {
@@ -99,9 +122,23 @@ impl SheetTool {
         self.message = m;
     }
 
+    /// Ausgangsansicht der projizierten Ansichten.
+    pub fn parent(&self) -> Option<ViewId> {
+        self.parent
+    }
+
+    /// Bisher gesetzte projizierte Ansichten.
+    pub fn placed(&self) -> &[NewView] {
+        &self.placed
+    }
+
     /// Nächster Schritt für die Hinweiszeile.
     pub fn hint(&self) -> Option<String> {
         Some(match self.active? {
+            SheetToolKind::ProjectedView if self.parent.is_none() => {
+                tr!("projected-view-hint-parent")
+            }
+            SheetToolKind::ProjectedView => tr!("projected-view-hint-place"),
             SheetToolKind::CenterMark => tr!("center-mark-hint"),
         })
     }
@@ -116,6 +153,11 @@ pub fn blocked(kind: SheetToolKind, d: &Drawing, editable: bool) -> Option<Strin
         return Some(tr!("sheet-tool-parts-sheet"));
     }
     match kind {
+        SheetToolKind::ProjectedView if d.views.is_empty() => Some(tr!("projected-view-no-views")),
+        SheetToolKind::ProjectedView if !d.views.iter().any(|v| v.kind.is_normal()) => {
+            Some(tr!("projected-view-isometric"))
+        }
+        SheetToolKind::ProjectedView => None,
         SheetToolKind::CenterMark if d.views.is_empty() => {
             Some(crate::dimension_tool::no_views_tip())
         }
@@ -129,15 +171,125 @@ pub fn blocked(kind: SheetToolKind, d: &Drawing, editable: bool) -> Option<Strin
 /// Schalter (Klick oder Taste): ein oder aus; eingeschaltet sind alle übrigen Werkzeuge aus.
 pub fn toggle(state: &mut AppState, kind: SheetToolKind) {
     if state.sheet_tool.is(kind) {
-        state.sheet_tool.set(None);
+        finish(state);
         return;
     }
+    finish(state);
     state
         .dimension_tool
         .set_mode(crate::dimension_tool::ToolMode::Off);
     state.balloon_tool.set_active(false);
     state.section_tool.set_active(false);
     state.sheet_tool.set(Some(kind));
+    // Eine passende gewählte Ansicht ist gleich die Ausgangsansicht.
+    if kind == SheetToolKind::ProjectedView
+        && let crate::drawing_state::WorkArea::Drawing(id) = state.drawing_ui.area
+        && let Some(v) = state.drawing_ui.selected_view
+    {
+        choose_parent(state, id, v).ok();
+    }
+}
+
+/// Beendet das Werkzeug und übernimmt, was es bis dahin gesetzt hat (ein Schritt).
+pub fn finish(state: &mut AppState) {
+    let tool = std::mem::take(&mut state.sheet_tool);
+    let crate::drawing_state::WorkArea::Drawing(id) = state.drawing_ui.area else {
+        return;
+    };
+    let Some(parent) = tool.parent.filter(|_| !tool.placed.is_empty()) else {
+        return;
+    };
+    let r = state.document.update_drawing(id, |d| {
+        let Some(p) = d.view(parent).cloned() else {
+            return;
+        };
+        for n in &tool.placed {
+            let new = d.add_view(n.kind, p.scale, n.placement, Some(parent));
+            // Sichtbare verdeckte Kanten und Mittellinien wie die Ausgangsansicht.
+            if n.kind.is_normal()
+                && p.section.is_none()
+                && let Some(v) = d.views.iter_mut().find(|v| v.id == new)
+            {
+                v.show_hidden = p.show_hidden;
+                v.centerlines = p.centerlines;
+            }
+        }
+    });
+    if let Err(e) = r {
+        state.message = Some(e.to_string());
+    }
+}
+
+/// Wählt die Ausgangsansicht der projizierten Ansichten.
+pub fn choose_parent(state: &mut AppState, drawing: DrawingId, view: ViewId) -> Result<(), Msg> {
+    let d = state.document.drawing(drawing).ok_or_else(no_drawing)?;
+    if !d.view(view).is_some_and(|v| v.kind.is_normal()) {
+        return Err(crate::msg!("projected-view-isometric"));
+    }
+    state.sheet_tool.parent = Some(view);
+    state.sheet_tool.message = None;
+    Ok(())
+}
+
+/// Projizierte Ansicht für den Zeiger bei `at` (Blatt-mm): Die Richtung ist die nächste der acht.
+/// Gerade liegt sie auf der Achse der Ausgangsansicht, diagonal frei am Zeiger. `None` über der
+/// Mitte der Ausgangsansicht.
+pub fn projected_at(state: &AppState, drawing: DrawingId, at: DVec2) -> Option<NewView> {
+    let d = state.document.drawing(drawing)?;
+    let parent = d.view(state.sheet_tool.parent?)?;
+    let owned = state
+        .drawing_ui
+        .results_for(d, state.document.model_edit_count());
+    let refs: BTreeMap<ViewId, &ViewLines> = owned.iter().map(|(k, l)| (*k, l.as_ref())).collect();
+    let c = view_center(d, parent.id, &refs)?;
+    let by = at - c;
+    if by.length() < 1e-6 {
+        return None;
+    }
+    let sector = (by.y.atan2(by.x) / std::f64::consts::FRAC_PI_4).round() as i32;
+    let (dx, dy) = match sector.rem_euclid(8) {
+        0 => (1, 0),
+        1 => (1, 1),
+        2 => (0, 1),
+        3 => (-1, 1),
+        4 => (-1, 0),
+        5 => (-1, -1),
+        6 => (0, -1),
+        _ => (1, -1),
+    };
+    let kind = parent.kind.projected(d.projection, dx, dy)?;
+    Some(if kind.is_normal() {
+        let dir = DVec2::new(f64::from(dx), f64::from(dy));
+        let distance = by.dot(dir);
+        NewView {
+            kind,
+            placement: Placement::Aligned { distance },
+            center: c + dir * distance,
+        }
+    } else {
+        NewView {
+            kind,
+            placement: Placement::Free { x: at.x, y: at.y },
+            center: at,
+        }
+    })
+}
+
+/// Setzt die Ansicht am Zeiger; ins Dokument kommt sie erst mit [`finish`].
+pub fn place_view(state: &mut AppState, drawing: DrawingId, at: DVec2) -> Result<(), Msg> {
+    let Some(n) = projected_at(state, drawing, at) else {
+        return Ok(());
+    };
+    let d = state.document.drawing(drawing).ok_or_else(no_drawing)?;
+    if d.views.len() + state.sheet_tool.placed.len() >= planora_feature::MAX_VIEWS {
+        return Err(crate::msg!(
+            "feature-drawing-views-max",
+            max = planora_feature::MAX_VIEWS
+        ));
+    }
+    state.sheet_tool.placed.push(n);
+    state.sheet_tool.message = None;
+    Ok(())
 }
 
 /// Taste eines Werkzeugs: wie der Klick auf den Schalter, gesperrt also nichts.

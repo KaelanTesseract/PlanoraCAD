@@ -1,4 +1,4 @@
-//! Zeichnungswerkzeuge nach Fusion (O-A9): Mittelpunktmarke – mit echten egui-Ereignissen über
+//! Zeichnungswerkzeuge nach Fusion (O-A9) – mit echten egui-Ereignissen über
 //! dem Blatt wie `tests/balloon_tool.rs`.
 
 use egui::epaint::Shape;
@@ -302,4 +302,98 @@ fn a_center_mark_follows_the_model_and_goes_with_its_view() {
         })
         .unwrap();
     assert!(r.drawing().center_marks.is_empty());
+}
+
+// ---- Projizierte Ansicht ----------------------------------------------------------------------
+
+#[test]
+fn projected_views_are_placed_with_the_mouse_and_kept_with_enter_in_one_step() {
+    let (mut r, _, front) = Rig::cylinder();
+    let before = r.edits();
+    r.st.document
+        .update_drawing(r.d, |d| {
+            let v = d.views.iter_mut().find(|v| v.id == front).unwrap();
+            v.show_hidden = false;
+        })
+        .unwrap();
+    assert_eq!(r.edits(), before + 1);
+    toggle(&mut r.st, SheetToolKind::ProjectedView);
+    r.idle();
+    assert!(r.sees(&tr!("projected-view-hint-parent")), "{:?}", r.texts);
+    r.click(20.0, 60.0);
+    assert!(r.sees(&tr!("projected-view-missed")), "{:?}", r.texts);
+    r.click(250.0, 180.0);
+    assert_eq!(r.st.sheet_tool.parent(), Some(front));
+    assert!(r.sees(&tr!("projected-view-hint-place")), "{:?}", r.texts);
+    r.click(330.0, 183.0);
+    r.click(253.0, 100.0);
+    r.click(330.0, 100.0);
+    assert_eq!(r.st.sheet_tool.placed().len(), 3);
+    assert_eq!(r.edits(), before + 1, "bis Enter steht nichts im Dokument");
+    r.key(Key::Enter);
+    assert_eq!(r.edits(), before + 2, "ein Schritt");
+    assert_eq!(r.st.sheet_tool.active(), None);
+
+    let v = &r.drawing().views[2..];
+    // Erste Winkelprojektion: rechts steht die Ansicht von links, unten die Draufsicht.
+    assert_eq!(v[0].kind, ViewKind::Left);
+    assert_eq!(v[1].kind, ViewKind::Top);
+    let Placement::Aligned { distance } = v[0].placement else {
+        panic!("{:?}", v[0]);
+    };
+    assert!((distance - 80.0).abs() < 0.2, "{distance}");
+    let Placement::Aligned { distance } = v[1].placement else {
+        panic!("{:?}", v[1]);
+    };
+    assert!((distance + 80.0).abs() < 0.2 || (distance - 80.0).abs() < 0.2);
+    // Diagonal: Isometrie aus der Ecke links vorn oben, frei am Zeiger.
+    assert_eq!(v[2].kind, ViewKind::corner(DVec3::new(-1.0, -1.0, 1.0)));
+    let Placement::Free { x, y } = v[2].placement else {
+        panic!("{:?}", v[2]);
+    };
+    assert!(close(DVec2::new(x, y), 330.0, 100.0));
+    assert!(v.iter().all(|v| v.parent == Some(front) && v.scale == ONE));
+    assert!(
+        !v[0].show_hidden && !v[1].show_hidden,
+        "Eigenschaften geerbt"
+    );
+
+    // Auf dem Blatt liegen sie dort, wo geklickt wurde.
+    let ids: Vec<ViewId> = v.iter().map(|v| v.id).collect();
+    let sheet = r.sheet();
+    for id in ids {
+        assert!(sheet.views.iter().any(|v| v.id == id), "{id:?} fehlt");
+    }
+}
+
+#[test]
+fn escape_drops_projected_views_and_a_selected_view_is_the_parent() {
+    let (mut r, _, front) = Rig::cylinder();
+    r.st.drawing_ui.selected_view = Some(front);
+    let before = r.edits();
+    r.key(Key::Escape);
+    r.st.drawing_ui.selected_view = Some(front);
+    toggle(&mut r.st, SheetToolKind::ProjectedView);
+    r.idle();
+    assert_eq!(r.st.sheet_tool.parent(), Some(front));
+    r.click(330.0, 180.0);
+    assert_eq!(r.st.sheet_tool.placed().len(), 1);
+    r.key(Key::Escape);
+    assert_eq!(r.st.sheet_tool.active(), None);
+    assert_eq!(r.edits(), before);
+    assert_eq!(r.drawing().views.len(), 2);
+}
+
+#[test]
+fn an_isometric_view_is_no_parent() {
+    let (mut r, _, _) = Rig::cylinder();
+    let at = Placement::Free { x: 330.0, y: 80.0 };
+    r.st.document
+        .add_view(r.d, ViewKind::Isometric, ONE, at, None)
+        .unwrap();
+    r.idle();
+    toggle(&mut r.st, SheetToolKind::ProjectedView);
+    r.click(330.0, 80.0);
+    assert_eq!(r.st.sheet_tool.parent(), None);
+    assert!(r.sees(&tr!("projected-view-isometric")), "{:?}", r.texts);
 }

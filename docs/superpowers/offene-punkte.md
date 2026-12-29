@@ -1880,7 +1880,7 @@ Hat Fusion für eine neue Funktion ein Kürzel, gilt: **Taste eintragen, sobald 
 - Modell: H Bohrung, Strg+B Alles neu berechnen, 1 / 2 / 3 Auswahlarten.
 - Überall: ~~Strg+C / Strg+X / Strg+V (Kopieren, Ausschneiden, Einfügen)~~ (erledigt, auch für Körper, siehe CHANGELOG dev.10), Strg+Umschalt+S (Wiederherstellungs-Sicherung, offen).
 - ~~Skizze: D Bemaßung.~~ Erledigt, D ist belegt. (T Stutzen ist seit Skizzen 1 belegt. Skizzen 4 belegt O Versatz, F Skizzenrundung und M Verschieben/Kopieren im Bereich Skizze; M im Modellbereich ist seit TP 9 belegt. Der Skizzenmaßstab hat keine Taste.)
-- Zeichnung: C Mittelpunktmarke, M Verschieben, P Projizierte Ansicht, T Text. Die Belegung steht so in Autodesks Tastenliste (O-A9, 2026-12-29). Die Mittelpunktmarke gibt es seit dem 29.12.2026 (Entwurf `specs/2026-12-29-zeichnungswerkzeuge-design.md`, offene Fusion-Fragen 44 bis 47).
+- Zeichnung: C Mittelpunktmarke, M Verschieben, P Projizierte Ansicht, T Text. Die Belegung steht so in Autodesks Tastenliste (O-A9, 2026-12-29). Mittelpunktmarke und Projizierte Ansicht gibt es seit dem 29.12.2026 (Entwurf `specs/2026-12-29-zeichnungswerkzeuge-design.md`, offene Fusion-Fragen 44 bis 47).
 - Maus: „Um Punkt drehen“ (Umschalt+Klick, dann mittlere Taste halten) ist nicht gebaut.
 
 ### Offene Punkte und bekannte Eigenheiten
