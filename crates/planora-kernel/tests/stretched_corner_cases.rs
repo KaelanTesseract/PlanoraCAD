@@ -123,9 +123,9 @@ fn extremely_flat_bodies_can_be_cut() {
     }
 }
 
-const ROD_CUT: f64 = 5484.520_65;
-const CONE_CUT: f64 = 1699.499_52;
-const ROD_BORE: f64 = 46.996_662;
+const ROD_CUT: f64 = 5484.52065;
+const CONE_CUT: f64 = 1699.49952;
+const ROD_BORE: f64 = 46.996662;
 
 /// Bei der Kugel zählt eine Verknüpfung: Das Volumen so flacher Freiformflächen rechnet lange.
 #[test]
@@ -135,7 +135,7 @@ fn an_extremely_flat_ball_can_be_cut() {
     let bore = at(&k().make_cylinder(3.0, 40.0).unwrap(), 200.0, 0.0, -20.0);
     let got = k().boolean(&ball, &bore, BoolOp::Intersection).unwrap();
     validate(&got).unwrap();
-    assert!((volume(&got) - 36.171_722).abs() < 1e-5, "{}", volume(&got));
+    assert!((volume(&got) - 36.171722).abs() < 1e-5, "{}", volume(&got));
     let cut = k().make_box(v3(4000.0, 40.0, 40.0)).unwrap();
     let cut = at(&cut, 100.0, -20.0, -20.0);
     let got = k().boolean(&ball, &cut, BoolOp::Intersection).unwrap();
