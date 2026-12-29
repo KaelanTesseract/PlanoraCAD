@@ -132,6 +132,8 @@ mod isocurves;
 mod isoparametric;
 #[path = "lost_projections.rs"]
 mod lost_projections;
+#[path = "many_holes.rs"]
+mod many_holes;
 #[path = "materials.rs"]
 mod materials;
 #[path = "mesh_bodies.rs"]

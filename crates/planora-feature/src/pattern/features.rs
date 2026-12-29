@@ -684,6 +684,7 @@ pub(super) enum Stock {
     Loose,
 }
 
+#[derive(Clone)]
 pub(super) struct BenchBody {
     pub(super) solid: Solid,
     pub(super) key: BodyKey,

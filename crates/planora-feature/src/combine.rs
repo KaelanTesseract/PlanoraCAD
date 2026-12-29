@@ -6,7 +6,9 @@
 //! seinem Platz, die übrigen kommen als neue Körper mit eigener, fester Kennung hinten an.
 //! Spätere Bezüge folgen der Kennung ([`Document::follow_body_keys`]), nie still dem Platz.
 
-use crate::compute::{boolean_error, check_volume, visible_body, volume};
+use crate::compute::{
+    VOLUME_REL_TOL, boolean_error, check_volume, is_freeform, visible_body, volume,
+};
 use crate::error::FeatureError;
 use crate::extrude_options::{BodyOp, Participants};
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
@@ -14,10 +16,10 @@ use planora_drawing::parts::BodyKey;
 use planora_i18n::tr;
 use planora_kernel::boolean::BooleanError;
 use planora_kernel::bounds::exact_bounds;
-use planora_kernel::{AnalyticKernel, BoolOp, Kernel, Solid, gather_lumps, split_lumps};
+use planora_kernel::{AnalyticKernel, BoolOp, FaceTag, Kernel, Solid, gather_lumps, split_lumps};
 use planora_math::DVec3;
-use planora_mesh::{TessellationOptions, mass_properties, tessellate};
-use std::collections::HashMap;
+use planora_mesh::{TessellationOptions, boolean_volume_plausible, mass_properties, tessellate};
+use std::collections::{HashMap, HashSet};
 
 /// Oberes Bit des Index: Kennung eines abgetrennten Stücks (nie ein Ergebnis-Index).
 pub(crate) const PIECE_KEY_BIT: u32 = 0x8000_0000;
@@ -320,6 +322,144 @@ pub(crate) fn combine(
 }
 
 thread_local! {
+    static ONE_BY_ONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Zieht in diesem Thread jedes Werkzeug einzeln ab, wie vor 0.0.2-dev.10 (für Prüfungen: Das
+/// Ergebnis muss dasselbe sein).
+#[doc(hidden)]
+pub fn one_by_one_for_tests(on: bool) {
+    ONE_BY_ONE.with(|o| o.set(on));
+}
+
+pub(crate) fn one_by_one() -> bool {
+    ONE_BY_ONE.with(std::cell::Cell::get)
+}
+
+/// Teilt die Werkzeuge `hit` in aufeinanderfolgende Gruppen, in denen sich keine zwei Hüllen
+/// treffen: Die lassen sich zusammen abziehen.
+fn apart(hit: &[usize], hulls: &[Hull]) -> Vec<Vec<usize>> {
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for &i in hit {
+        match groups.last_mut() {
+            Some(g) if !one_by_one() && !g.iter().any(|k| hulls[*k].meets(&hulls[i])) => g.push(i),
+            _ => groups.push(vec![i]),
+        }
+    }
+    groups
+}
+
+/// Zieht Werkzeuge von einem Körper ab. Jede Boolesche Operation und jede Prüfung des Volumens
+/// kostet den ganzen Körper; einzeln wächst die Zeit bei vielen Löchern mit dem Quadrat.
+struct Subtract<'a> {
+    doc: &'a Document,
+    kernel: &'a AnalyticKernel,
+    id: FeatureId,
+    refused: Refused,
+    tools: &'a [Solid],
+}
+
+impl Subtract<'_> {
+    /// Zieht die `groups` nacheinander ab. Geht es zusammen nicht glatt, wird die Gruppe halbiert,
+    /// am Ende bis zum einzelnen Werkzeug: Nur das entscheidet über Fehler und Auslassen.
+    fn run(
+        &self,
+        s: &Solid,
+        body: BodyRef,
+        mut groups: Vec<Vec<usize>>,
+        tangent_tools: &mut Vec<Uncut>,
+    ) -> Result<Outcome, FeatureError> {
+        let mut current: Option<Solid> = None;
+        groups.reverse();
+        while let Some(mut group) = groups.pop() {
+            let before = current.as_ref().unwrap_or(s);
+            let [i] = group[..] else {
+                if let Some(cut) = self.together(before, &group) {
+                    current = Some(cut);
+                } else {
+                    let rest = group.split_off(group.len() / 2);
+                    groups.extend([rest, group]);
+                }
+                continue;
+            };
+            let t = &self.tools[i];
+            let mut uncut = |cause: FeatureError| {
+                tangent_tools.push(Uncut {
+                    tool: i,
+                    body,
+                    cause,
+                })
+            };
+            let cut = match self.kernel.boolean(before, t, BoolOp::Difference) {
+                Ok(cut) => cut,
+                // Ganz verschluckt: berührt und entfernt (Handtest F2).
+                Err(BooleanError::EmptyResult) => return Ok(Outcome::Removed),
+                // Gekrümmt tangential: nichts weggenommen, keine Berührung.
+                Err(e @ BooleanError::AmbiguousContact) => {
+                    uncut(boolean_error(before, t, &e));
+                    continue;
+                }
+                Err(e @ BooleanError::ResultInvalid(_)) if self.refused == Refused::Skip => {
+                    uncut(boolean_error(before, t, &e));
+                    continue;
+                }
+                Err(e) => return Err(boolean_error(before, t, &e)),
+            };
+            // Ohne Fläche des Werkzeugs im Ergebnis hat es den Körper nicht berührt
+            // (nur Fläche an Fläche oder gar nicht); auch ein winziger Schnitt zählt.
+            if current.is_none() && !has_origin(&cut, self.id) {
+                continue;
+            }
+            match check_volume(self.doc, BoolOp::Difference, before, t, &cut) {
+                Ok(()) => current = Some(cut),
+                // An der Berührlinie entartet, das Ergebnis lässt sich nicht vernetzen.
+                Err(e @ FeatureError::Kernel(_)) if self.refused == Refused::Skip => uncut(e),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(current.map_or(Outcome::Untouched, Outcome::Changed))
+    }
+
+    /// Wie [`check_volume`], ohne unnötige Netze: Das Abgezogene darf höchstens so groß sein wie die
+    /// Werkzeuge zusammen, meist reichen dafür schon die ersten („Optimiert“ baut sehr lange).
+    fn plausible(&self, before: &Solid, tools: &[Solid], cut: &Solid) -> bool {
+        if is_freeform(before) || tools.iter().any(is_freeform) {
+            let all = gather_lumps(tools);
+            return check_volume(self.doc, BoolOp::Difference, before, &all, cut).is_ok();
+        }
+        let (Ok(old), Ok(new)) = (volume(self.doc, before), volume(self.doc, cut)) else {
+            return false;
+        };
+        let mut taken = 0.0;
+        tools.iter().any(|t| {
+            taken += volume(self.doc, t).unwrap_or(0.0);
+            boolean_volume_plausible(BoolOp::Difference, old, taken, new, VOLUME_REL_TOL)
+        })
+    }
+
+    /// Die Gruppe in einem Zug; `None`, wenn das nicht geht oder ein Werkzeug keine Fläche
+    /// hinterlässt.
+    fn together(&self, before: &Solid, group: &[usize]) -> Option<Solid> {
+        let tools: Vec<Solid> = group.iter().map(|i| self.tools[*i].clone()).collect();
+        let all = gather_lumps(&tools);
+        let cut = self.kernel.boolean(before, &all, BoolOp::Difference).ok()?;
+        let left: HashSet<&FaceTag> = cut
+            .faces
+            .iter()
+            .filter_map(|(_, f)| f.tag.as_ref())
+            .collect();
+        let touched = |t: &Solid| {
+            let mut tags = t.faces.iter().filter_map(|(_, f)| f.tag.as_ref());
+            tags.any(|t| left.contains(t))
+        };
+        if !tools.iter().all(touched) {
+            return None;
+        }
+        self.plausible(before, &tools, &cut).then_some(cut)
+    }
+}
+
+thread_local! {
     static COMBINE_RUNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -451,51 +591,19 @@ pub(crate) fn combine_candidates(
     let mut tangent_tools: Vec<Uncut> = Vec::new();
     match bool_op {
         BoolOp::Difference => {
-            'candidate: for (c, s, hull) in &candidates {
-                let mut current: Option<Solid> = None;
-                for (i, (t, th)) in tools.iter().zip(&tool_hulls).enumerate() {
-                    if !hull.meets(th) {
-                        continue;
-                    }
-                    let before = current.as_ref().unwrap_or(s);
-                    let mut uncut = |cause: FeatureError| {
-                        tangent_tools.push(Uncut {
-                            tool: i,
-                            body: c.body,
-                            cause,
-                        })
-                    };
-                    let cut = match kernel.boolean(before, t, BoolOp::Difference) {
-                        Ok(cut) => cut,
-                        // Ganz verschluckt: berührt und entfernt (Handtest F2).
-                        Err(BooleanError::EmptyResult) => {
-                            results.push(Outcome::Removed);
-                            continue 'candidate;
-                        }
-                        // Gekrümmt tangential: nichts weggenommen, keine Berührung.
-                        Err(e @ BooleanError::AmbiguousContact) => {
-                            uncut(boolean_error(before, t, &e));
-                            continue;
-                        }
-                        Err(e @ BooleanError::ResultInvalid(_)) if refused == Refused::Skip => {
-                            uncut(boolean_error(before, t, &e));
-                            continue;
-                        }
-                        Err(e) => return Err(boolean_error(before, t, &e)),
-                    };
-                    // Ohne Fläche des Werkzeugs im Ergebnis hat es den Körper nicht berührt
-                    // (nur Fläche an Fläche oder gar nicht); auch ein winziger Schnitt zählt.
-                    if current.is_none() && !has_origin(&cut, id) {
-                        continue;
-                    }
-                    match check_volume(doc, BoolOp::Difference, before, t, &cut) {
-                        Ok(()) => current = Some(cut),
-                        // An der Berührlinie entartet, das Ergebnis lässt sich nicht vernetzen.
-                        Err(e @ FeatureError::Kernel(_)) if refused == Refused::Skip => uncut(e),
-                        Err(e) => return Err(e),
-                    }
-                }
-                results.push(current.map_or(Outcome::Untouched, Outcome::Changed));
+            for (c, s, hull) in &candidates {
+                let hit: Vec<usize> = (0..tools.len())
+                    .filter(|i| hull.meets(&tool_hulls[*i]))
+                    .collect();
+                let groups = apart(&hit, &tool_hulls);
+                let cut = Subtract {
+                    doc,
+                    kernel,
+                    id,
+                    refused,
+                    tools: &tools,
+                };
+                results.push(cut.run(s, c.body, groups, &mut tangent_tools)?);
             }
         }
         BoolOp::Intersection => {

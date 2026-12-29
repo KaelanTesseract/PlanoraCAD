@@ -18,13 +18,28 @@ use super::features::{
 };
 use super::smooth::{guests, origins, smooth, thread_play, thread_steps, wall_under};
 use super::step::PatternStep;
-use crate::combine::Refused;
+use crate::combine::{Hull, Refused, one_by_one};
 use crate::compute::{Computed, visible_body};
 use crate::error::FeatureError;
 use crate::extrude_options::BodyOp;
 use crate::face_edit::{FacePick, kernel_error};
 use crate::model::{BodyRef, Document, FeatureId};
 use crate::refs::find_face;
+
+/// Die ganze Bewegung eines Exemplars.
+fn whole(m: &Moves) -> DMat4 {
+    m.iter().fold(DMat4::IDENTITY, |all, m| m.matrix * all)
+}
+
+/// Marke einer Fläche am Exemplar `m`.
+fn marker(m: &Moves) -> impl Fn(&FaceTag) -> FaceTag + '_ {
+    |t| {
+        m.iter().fold(t.clone(), |t, m| FaceTag {
+            role: copy_role(&t.role, m.place, t.origin),
+            origin: m.id.0,
+        })
+    }
+}
 
 /// Flächen eines Körpers, so wie er vor der Anordnung aussieht.
 pub(super) struct FaceSource {
@@ -357,7 +372,6 @@ impl Bench<'_> {
         changed: &[BodyKey],
     ) -> Result<(), FeatureError> {
         let tol = self.kernel.tolerance;
-        let whole = |m: &Moves| m.iter().fold(DMat4::IDENTITY, |all, m| m.matrix * all);
         let places: Vec<DMat4> = moves.iter().map(whole).collect();
         let tools = |faces: &[Id<Face>]| -> Result<Vec<PasteTool>, FaceOpError> {
             face_groups(&source.solid, faces)
@@ -376,13 +390,23 @@ impl Bench<'_> {
             }
         });
         let tools = tools.map_err(kernel_error)?;
-        for (m, matrix) in moves.iter().zip(&places) {
-            let mark = |t: &FaceTag| {
-                m.iter().fold(t.clone(), |t, m| FaceTag {
-                    role: copy_role(&t.role, m.place, t.origin),
-                    origin: m.id.0,
-                })
-            };
+        let alone = |t: &PasteTool| t.whole().is_some() || t.rounds_rims();
+        let bulk = !one_by_one() && !tools.iter().any(alone);
+        // Lagen, die zusammen dran sind; geht es nicht glatt, halbiert, am Ende einzeln.
+        let size = if bulk { moves.len() } else { 1 };
+        let ranges = (0..moves.len()).step_by(size.max(1));
+        let mut ranges: Vec<_> = ranges.map(|a| a..(a + size).min(moves.len())).collect();
+        ranges.reverse();
+        while let Some(range) = ranges.pop() {
+            if range.len() > 1 {
+                if !self.paste_together(source, &tools, &moves[range.clone()], changed) {
+                    let mid = range.start + range.len() / 2;
+                    ranges.extend([mid..range.end, range.start..mid]);
+                }
+                continue;
+            }
+            let (m, matrix) = (&moves[range.start], &places[range.start]);
+            let mark = marker(m);
             for tool in &tools {
                 if let Some(copy) = tool.whole_at(matrix, &mark) {
                     let key = self.copy_key(source.key, m);
@@ -404,6 +428,87 @@ impl Bench<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Schneidet die Exemplare an den Lagen `moves` in einem Zug aus. `false`, und nichts ist
+    /// geändert, wenn sie sich treffen könnten, eines nicht nur schneidet oder sich die Zahl der
+    /// Körper ändert: Dann hängt das Ergebnis an der Reihenfolge.
+    fn paste_together(
+        &mut self,
+        source: &FaceSource,
+        tools: &[PasteTool],
+        moves: &[Moves],
+        changed: &[BodyKey],
+    ) -> bool {
+        let tol = self.kernel.tolerance;
+        let with = self.bodies.iter().filter(|b| Self::takes_part(b, changed));
+        let with: Vec<BodyRef> = with.map(|b| b.handle).collect();
+        let solid_of = |bodies: &[BenchBody], h: &BodyRef| {
+            let mut bodies = bodies.iter();
+            bodies.find(|b| b.handle == *h).map(|b| b.solid.clone())
+        };
+        let (mut cuts, mut missed, mut tips) = (Vec::new(), Vec::new(), 0);
+        let mut hulls: Vec<Vec<Hull>> = vec![Vec::new(); with.len()];
+        let mut solids = Vec::with_capacity(with.len());
+        for h in &with {
+            let Some(s) = solid_of(&self.bodies, h) else {
+                return false;
+            };
+            solids.push(s);
+            cuts.push(Vec::new());
+        }
+        for m in moves {
+            let (matrix, mark) = (whole(m), marker(m));
+            for tool in tools {
+                let mut fits = false;
+                for (n, solid) in solids.iter().enumerate() {
+                    match tool.fit(solid, &matrix, &mark, &tol) {
+                        Ok(Some(fit)) if fit.cut => {
+                            let own = fit.tools.iter().map(|t| Hull::of(self.doc, self.kernel, t));
+                            let Ok(own) = own.collect::<Result<Vec<_>, _>>() else {
+                                return false;
+                            };
+                            if own.iter().any(|a| hulls[n].iter().any(|b| a.meets(b))) {
+                                return false;
+                            }
+                            hulls[n].extend(own);
+                            cuts[n].extend(fit.tools);
+                            fits = true;
+                        }
+                        Ok(None) => missed.push((n, tool, m)),
+                        _ => return false,
+                    }
+                }
+                if !fits && solids.iter().any(|s| source.tip_in(s, &matrix, &tol)) {
+                    tips += 1;
+                    missed.extend((0..with.len()).map(|n| (n, tool, m)));
+                }
+            }
+        }
+        let before = self.bodies.clone();
+        let mut same = true;
+        for (h, tools) in with.iter().zip(cuts) {
+            if !tools.is_empty() {
+                let done = self.apply_to(BodyOp::Cut, true, Refused::Error, tools, &[*h]);
+                same &= done.is_ok() && self.bodies.len() == before.len();
+            }
+        }
+        // Wo eines nicht passte, darf es auch neben den Ausschnitten der anderen nicht passen.
+        same = same
+            && missed.iter().all(|(n, tool, m)| {
+                let (matrix, mark) = (whole(m), marker(m));
+                let tip = |s: &Solid| source.tip_in(s, &matrix, &tol);
+                solid_of(&self.bodies, &with[*n]).is_some_and(|s| {
+                    matches!(tool.fit(&s, &matrix, &mark, &tol), Ok(None))
+                        && tip(&s) == tip(&solids[*n])
+                })
+            });
+        if same {
+            self.tips += tips;
+        } else {
+            self.bodies = before;
+        }
+        same
     }
 
     /// Setzt ein Exemplar in den Körper `handle` ein, falls es dort passt. Hat es gepasst?

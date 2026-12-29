@@ -889,7 +889,7 @@ pub(crate) fn boolean_error(a: &Solid, b: &Solid, e: &BooleanError) -> FeatureEr
 }
 
 /// Hat der Körper eine Freiformfläche?
-fn is_freeform(s: &Solid) -> bool {
+pub(crate) fn is_freeform(s: &Solid) -> bool {
     s.faces
         .iter()
         .any(|(_, f)| f.surface.kind() == SurfaceKind::Nurbs)
