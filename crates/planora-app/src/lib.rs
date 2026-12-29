@@ -237,6 +237,7 @@ pub mod thumbnail;
 pub mod thumbnail_cache;
 pub mod thumbnail_worker;
 pub mod tool_picks;
+mod touch_probe;
 pub mod ucs_dialog;
 pub mod ucs_grip;
 pub mod ucs_part;

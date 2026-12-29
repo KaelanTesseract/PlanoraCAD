@@ -12,6 +12,7 @@
 //! Das Fenster „Bohrung“ (TP 11) nutzt dieselbe Vorschau: Werkzeug sind dort die Bohrkörper, dazu
 //! kommen die Linien der kosmetischen Gewinde.
 
+use crate::background::Stop;
 use crate::face_edit_step::{FaceStep, face_step_on_copy};
 use crate::hole_state::{HoleBodies, HoleRun, HoleSpec, hole_run};
 use crate::jobs::{Job, Poll};
@@ -25,11 +26,14 @@ use planora_feature::pattern::construct::{ConstructionGeom, ConstructionRef};
 use planora_feature::{
     BodyOp, BodyRef, Document, FeatureId, FeatureKind, Participants, ShellTarget, resolve_face,
 };
+use planora_kernel::boolean::with_cancel;
 use planora_kernel::face_ops::tangent_faces;
 use planora_kernel::{Face, FaceTag, Id, Solid};
 use planora_math::{DMat4, DVec3, Tolerance};
 use planora_mesh::{Mesh, TessellationOptions, tessellate};
 use planora_render::{OverlayDraw, Palette, overlay_edges, overlay_triangles};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 /// Deckkraft der Flächen des Werkzeugs.
@@ -275,6 +279,8 @@ pub struct ExtrudePreview {
     /// Die zuletzt gerechneten getroffenen Körper einer Bohrung.
     touched: Option<(TouchKey, Vec<BodyRef>)>,
     started: usize,
+    /// Bricht auch eine laufende Boolesche Operation des Auftrags ab.
+    stop: Option<Stop>,
 }
 
 impl ExtrudePreview {
@@ -325,6 +331,21 @@ impl ExtrudePreview {
             .then(|| self.error.clone().map_or(Ok(()), Err))
     }
 
+    /// Steht das Ergebnis zu genau diesen Eingaben noch aus?
+    pub(crate) fn awaits(
+        &self,
+        state: &AppState,
+        spec: &PreviewSpec,
+        editing: Option<FeatureId>,
+    ) -> bool {
+        self.busy()
+            || self.key.as_ref().is_none_or(|k| {
+                k.spec != *spec
+                    || k.editing != editing
+                    || k.model != state.document.model_edit_count()
+            })
+    }
+
     /// Die Gewinde, die statt derer des Dokuments gelten ([`Shown::threads`]).
     pub fn threads(&self) -> Option<&PreviewThreads> {
         self.shown.threads.as_ref()
@@ -347,6 +368,7 @@ impl ExtrudePreview {
 
     /// Bricht den laufenden Auftrag ab; sein Thread läuft aus, bevor ein neuer startet.
     fn retire_run(&mut self) {
+        self.stop = None;
         if let Some(job) = self.run.take() {
             job.cancel();
             // Ein noch auslaufender älterer Auftrag fällt hier weg (auch er ist abgebrochen).
@@ -438,8 +460,12 @@ impl ExtrudePreview {
             let known = known.map(|(_, list)| list.clone());
             self.run_op = Some(spec.op());
             self.started += 1;
+            let flag = Arc::new(AtomicBool::new(false));
+            self.stop = Some(Stop(Arc::clone(&flag)));
             self.run = Some(Job::spawn(move |progress| {
-                compute(&doc, tol, &spec, editing, known, progress)
+                with_cancel(&flag, || {
+                    compute(&doc, tol, &spec, editing, known, progress)
+                })
             }));
         }
         changed

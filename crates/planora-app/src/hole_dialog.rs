@@ -59,6 +59,45 @@ pub enum HoleField {
 }
 
 /// Bezeichnung eines Zahlenfelds; die Abstände zählen nach der Stelle der Bezugskante.
+/// Die Eingaben beim Bestätigen des Fensters.
+#[derive(Clone)]
+enum HoleCommand {
+    /// Von der Vorschau geprüft, mit den Körpern, die sie trifft.
+    Ready(HoleSpec),
+    /// Noch nicht gerechnet; `known`: die getroffenen Körper, wenn sie zu `spec` schon bekannt sind,
+    /// `touched`: die zuletzt bekannten.
+    Unchecked {
+        spec: HoleSpec,
+        bodies: Box<HoleBodies>,
+        known: Option<Vec<BodyRef>>,
+        touched: Vec<BodyRef>,
+    },
+}
+
+impl HoleCommand {
+    /// Die vollständigen Eingaben; ungeprüfte rechnet es zuerst auf einer Kopie. Teuer, läuft darum
+    /// im Hintergrund ([`crate::background`]).
+    fn checked(self, state: &mut AppState, editing: Option<FeatureId>) -> Result<HoleSpec, String> {
+        let (mut spec, bodies, known, touched) = match self {
+            HoleCommand::Ready(spec) => return Ok(spec),
+            HoleCommand::Unchecked {
+                spec,
+                bodies,
+                known,
+                touched,
+            } => (spec, bodies, known, touched),
+        };
+        let run = hole_run(&state.document, &spec, &bodies, editing, known, &|| false);
+        if let Err(e) = run.result {
+            state.message = Some(e.clone());
+            return Err(e);
+        }
+        let touched = run.touched.unwrap_or(touched);
+        spec.feature.participants = bodies.participants(&state.document, &touched);
+        Ok(spec)
+    }
+}
+
 fn field_text(key: FieldKey) -> String {
     match key {
         FieldKey::Abstand1 => tr!("blend-field-distance-1"),
@@ -778,25 +817,34 @@ impl HoleForm {
         p.touched(state, base, self.editing()).map(<[_]>::to_vec)
     }
 
-    /// Lässt sich die Bohrung rechnen? Aus der Vorschau, wenn sie zu diesen Eingaben fertig ist;
-    /// sonst (Enter kam schneller) hier gerechnet, samt den getroffenen Körpern. So kommt nie eine
-    /// fehlerhafte Bohrung ins Dokument, auch nicht beim Übernehmen.
-    fn check(&mut self, state: &AppState) -> Result<(), Msg> {
+    /// Was „Erzeugen“ bzw. „Übernehmen“ ausführt. Ist die Vorschau zu diesen Eingaben fertig, sagt
+    /// sie, ob sich die Bohrung rechnen lässt und welche Körper sie trifft; sonst (Enter kam
+    /// schneller) klärt das der Befehl selbst ([`HoleCommand::checked`]), im Hintergrund. So kommt
+    /// nie eine fehlerhafte Bohrung ins Dokument, auch nicht beim Übernehmen.
+    fn command(&self, state: &AppState) -> Result<HoleCommand, Msg> {
         let wanted = self.preview_spec(state)?;
         let editing = self.editing();
         let known = state.extrude_preview.as_ref();
         if let Some(v) = known.and_then(|p| p.verdict(state, &wanted, editing)) {
-            return v.map_err(Msg::Raw);
+            v.map_err(Msg::Raw)?;
+            return self.spec(state).map(HoleCommand::Ready);
         }
-        let PreviewSpec::Hole { spec, bodies } = &wanted else {
-            return Ok(());
+        let spec = self.base_spec(state)?;
+        Ok(HoleCommand::Unchecked {
+            known: self.known_touched(state, &spec),
+            spec,
+            bodies: Box::new(self.bodies(state)),
+            touched: self.touched.clone(),
+        })
+    }
+
+    /// Rechnet die Vorschau noch aus, welche Körper die Bohrung trifft?
+    fn bodies_pending(&self, state: &AppState) -> bool {
+        let Ok(wanted) = self.preview_spec(state) else {
+            return false;
         };
-        let known = self.known_touched(state, spec);
-        let run = hole_run(&state.document, spec, bodies, editing, known, &|| false);
-        if let Some(list) = run.touched {
-            self.touched = list;
-        }
-        run.result.map(|_| ()).map_err(Msg::Raw)
+        let preview = state.extrude_preview.as_ref();
+        preview.is_none_or(|p| p.awaits(state, &wanted, self.editing()))
     }
 
     /// Räumt auf, was das Fenster in der Ansicht hinterlässt (geschlossen).
@@ -809,9 +857,8 @@ impl HoleForm {
     pub fn run(&mut self, state: &mut AppState) -> bool {
         self.refresh(state);
         state.message = None;
-        // Erst prüfen: Danach passen die getroffenen Körper zu den Eingaben.
-        let spec = match self.check(state).and_then(|()| self.spec(state)) {
-            Ok(s) => s,
+        let command = match self.command(state) {
+            Ok(c) => c,
             Err(e) => {
                 state.message = Some(e.text());
                 self.error = Some(e);
@@ -822,12 +869,18 @@ impl HoleForm {
         let repicked = self.choice.repicked();
         let done = profile_pick_ui::finish_run(
             state,
-            spec,
+            command,
             &mut self.error,
             editing,
             repicked,
-            |st, spec| st.create_hole(spec).map(|_| ()),
-            |st, spec, id, picked| st.apply_hole_edit(id, spec, picked).map(|_| ()),
+            |st, c| {
+                let spec = c.checked(st, None)?;
+                st.create_hole(spec).map(|_| ())
+            },
+            |st, c, id, picked| {
+                let spec = c.checked(st, Some(id))?;
+                st.apply_hole_edit(id, spec, picked).map(|_| ())
+            },
         );
         if done {
             self.done(state);
@@ -894,6 +947,7 @@ impl HoleForm {
                 // Abgedockt läuft der Inhalt mehrmals je Bild: neu sammeln.
                 rows = Rows::default();
                 let editing = self.editing();
+                let pending = self.bodies_pending(st);
                 let grid = egui::Grid::new(("hole-grid", editing))
                     .num_columns(2)
                     .spacing([8.0, 6.0])
@@ -912,6 +966,7 @@ impl HoleForm {
                         editing.is_some(),
                         &mut self.choice,
                         &bodies,
+                        pending,
                     );
                 });
                 used = used.max(list.response.rect.width());

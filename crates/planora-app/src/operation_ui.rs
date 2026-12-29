@@ -233,13 +233,15 @@ pub fn operation_row(ui: &mut egui::Ui, choice: &mut OpChoice) -> bool {
 }
 
 /// Objekte zum Verbinden, Ausschneiden bzw. für die Schnittmenge: beim Bearbeiten (`editing`) der Umschalter, dann die Körper mit
-/// Häkchen (`salt` trennt die Liste je Fenster).
+/// Häkchen (`salt` trennt die Liste je Fenster). `pending`: Welche Körper es sind, wird noch
+/// gerechnet.
 pub fn body_rows(
     ui: &mut egui::Ui,
     salt: impl std::hash::Hash + std::fmt::Debug,
     editing: bool,
     choice: &mut OpChoice,
     bodies: &[(BodyRef, String, bool)],
+    pending: bool,
 ) {
     ui.add_space(4.0);
     // Die Überschrift nennt die gewählte Operation (wie in Fusion).
@@ -256,6 +258,10 @@ pub fn body_rows(
         if choice.auto {
             return;
         }
+    }
+    if bodies.is_empty() && pending {
+        ui.weak(tr!("background-running"));
+        return;
     }
     // Verbinden ohne Körper ergibt wie in Fusion einen neuen Körper: sagen (Handtest A7).
     if choice.op == BodyOp::Join && !bodies.iter().any(|(_, _, on)| *on) {
