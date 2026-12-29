@@ -223,7 +223,7 @@ Stand: 2026-10-12. Ellipsen und Splines aus Skizzen werden zu Körpern mit Freif
 
 **Fälle, die das Programm meldet statt rechnet**
 Die Meldung steht am Feature (dort mit dem Vorsatz „Der Kernel hat die Operation abgelehnt:“) und enthält den Hinweis „Bei Körpern mit Freiformflächen: <Ursache>; bitte Lage oder Maße eines Körpers leicht ändern“, wenn die Ursache aus einem Freiform-Weg des Programms stammt oder eine mehrdeutige Berührung ist; andere Fehler (etwa Ebene gegen Kegel) behalten ihren gewohnten Text. Schlägt die Volumenprobe fehl, beginnt die Meldung mit „Bei Körpern mit Freiformflächen: Das Ergebnis ist unplausibel …“. Das Dokument bleibt unverändert, abhängige Schritte werden übersprungen.
-- *Berührung statt Schnitt:* Flächen, die sich nur berühren oder tangential eintauchen, werden immer abgelehnt. Zwei gleich dicke Zylinder auf derselben Achse, die sich um 0,0001 bis 0,001 mm überlappen, gelten als Berührung.
+- *Berührung statt Schnitt:* Flächen, die sich nur berühren oder tangential eintauchen, werden immer abgelehnt. ~~Zwei gleich dicke Zylinder auf derselben Achse, die sich um 0,0001 bis 0,001 mm überlappen, gelten als Berührung.~~ Überholt (2026-12-29, nachgemessen in Paket 6c), siehe „Sehr kleine Überlappung“.
 - *Gleich große Querzylinder:* Zwei gleich dicke Freiform-Walzen, deren Achsen sich kreuzen, haben zwei Schnittkurven, die sich an einer Stelle treffen, an der sich die Flächen tangential berühren. Das wird benannt abgelehnt (Test `equal_radius_crossing_reports_a_named_error_and_keeps_the_inputs`). Verschieden dicke Walzen gehen. Gemeint sind nur Walzen mit Freiformfläche (etwa aus einem Spline extrudiert). Echte Zylinder gleicher Dicke, also T-Stück und Kreuzstück aus Rohren, rechnet das Programm seit TP 6 genau (siehe Abschnitt „TP 6 – Kernel-Raumkurven“).
 - *Teilweise aufeinanderliegende Freiformflächen* (etwa zwei Flächen in derselben Ebene, die sich halb überdecken): „teilweise zusammen“, abgelehnt. Liegen zwei Körper ganz deckungsgleich aufeinander (Freiformzylinder und sein einfacher Zwilling), gibt es ein Ergebnis.
 - *Selbstdurchdringung:* Ein Profil, dessen Spline sich selbst oder die übrige Schleife schneidet, wird abgelehnt (`ProfileSelfIntersects`). Flächen, die sich selbst durchdringen, entstehen aus Skizzen nicht; der Schnittrechner rechnet sie nicht.
@@ -5081,7 +5081,7 @@ Stand: 2026-12-22. Spec: `specs/2026-12-22-tp7-achsstrecken-design.md`. Die Stre
 - ~~**Auf eine Körperfläche projizierte Achse** wird eine angenäherte Kurve (Spline), keine exakte Linie.~~ Erledigt (2026-12-28, M-B7): Linie, Kreis oder Ellipse auf Ebene, Zylinder und Kegel, bei „Entlang Vektor“ vorn und hinten (`surface_exact.rs`). „Nächster Punkt“ quer oder schräg bleibt wie in Fusion ein Spline. Skizzenlinien und Kanten als Quelle rechnen wie bisher, nicht nachgemessen.
 - **Schnittkurve** nimmt Achsen nicht als Quelle (Fusion-Verhalten ungeprüft).
 - **Tempo an Freiformkörpern (Handtest):** Die Länge der Achse wird ohne ganzes Netz gerechnet (`SolidExtents`; Freiformplatte mit 490 Flächen: 1,8 s → 0,06 s). Vernetzt wird nur noch eine gekrümmte Fläche, deren Hülle über den Körperrand ragt. Weiter so lange wie ein Netz dauert der Klick, wenn viele Hüllen hinausragen: Freiformflächen, deren Kontrollpunkte weit über den Körper reichen, oder viele Kugelmulden (256 Mulden: 0,2 s). Dann hülfe eine auf den Flächenrand begrenzte Hülle.
-- **Jede Modelländerung an der Freiformplatte hält das Fenster rund 1 s an (Nachtest):** OK bei „Achse lotrecht an Punkt“ 1,2 s, „Punkt an Scheitelpunkt“ 1,0 s, Rückgängig und Wiederholen je 1,0 s. Es hängt nicht an der Achse; Ursache nicht untersucht. Die Vorschau je Klick braucht noch 0,25 s, der Großteil davon ist vermutlich der Prüfpunkt des Flächenverweises (`FaceRef::from_face`).
+- **Jede Modelländerung an der Freiformplatte hält das Fenster rund 1 s an (Nachtest):** OK bei „Achse lotrecht an Punkt“ 1,2 s, „Punkt an Scheitelpunkt“ 1,0 s, Rückgängig und Wiederholen je 1,0 s. Es hängt nicht an der Achse; Ursache nicht untersucht. Die Vorschau je Klick braucht noch 0,25 s, der Großteil davon ist vermutlich der Prüfpunkt des Flächenverweises (`FaceRef::from_face`). Der Prüfpunkt ist seit Paket 6c schneller: Fläche mit 484 Freiformlöchern 0,10 statt 0,52 s (Testprofil, bitgleich; `boolean/classify.rs`).
 - ~~**Klick auf den Lochrand (Handtest, schon vorher so):** „Achse lotrecht an Punkt“ meldet „Der Punkt liegt nicht auf der Fläche“, obwohl die Fläche markiert ist (vermutlich trifft der Klick das Sehnennetz knapp innerhalb des Lochs).~~ Erledigt (2026-12-28). Ein Klickpunkt bis zur Sehnentoleranz (0,05 mm) im Loch rückt auf den Rand; weiter innen bleibt es ein Fehler.
 - ~~**Verdeckte Skizzenlinie (Handtest, schon vorher so):** Bei „Auf Fläche projizieren“ fängt eine Linie einer früheren Skizze hinter der Fläche den Klick auf die Fläche ab.~~ Erledigt (2026-12-28). Gilt für alle Werkzeuge, die Kurven früherer Skizzen wählen (auch „Projizieren“, „Schneiden“, „Einbeziehen“); eine Linie genau auf der Fläche bleibt wählbar.
 
@@ -5266,7 +5266,8 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 - ~~**Berührung von innen:** Berührt das Loch eine vorhandene Wand genau, schneidet der Kernel nicht.~~ Erledigt
   (2026-12-29, T-B10, gemessen T-C11): Es wird gebohrt wie in Fusion, an ebenen und runden Wänden und an anderen Löchern.
   Offen bleibt der Fall, dass vom Körper nur eine Sichel übrig bliebe (Zylinder Ø 10,02 um ein Loch Ø 10): Das Loch fehlt
-  dort, das Feature warnt. Ab Ø 12 geht es. Berührung von außen nimmt nichts weg und warnt nicht.
+  dort, das Feature warnt. Der Kernel schneidet richtig (Paket 6c: Ø 10,001 bis Ø 12, Volumen auf 1e-7), es scheitert das
+  Netz: Die Sehnen der beiden fast gleichen Kreise kreuzen sich neben der Berührung. Ab Ø 11 geht es bei jeder Sehne. Berührung von außen nimmt nichts weg und warnt nicht.
 - ~~**Austritt an Freiformkanten genähert**~~ Erledigt am 29.12.2026 (Restpunkte 6a, T-B11): Neben der besten von 65
   Stellen je Freiformkante wird jetzt genau gesucht. Modelliert reicht das Gewinde bis zur äußersten Stelle der Wand:
   gestreckte Kugel mit M10 gerade 38095,200 (Fusion 38095,080), 8 mm daneben 38173,048 mm³. Dort hängt das
@@ -5411,7 +5412,15 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   wenig „Auf Fläche projizieren“ und „Schnittkurve“: Sie nehmen nur gewählte Flächen und Kurven, und eine Naht ist
   keine Kante der Form.
 - **Aussichtslose Operation an vielen Freiformflächen:** Die Arbeitsgrenze wächst mit der Zahl der Flächen. Bis der Fehler
-  kommt, vergehen bei 82 Flächen etwa 8 bis 10 s, bei 402 etwa 40 bis 50 s (Testprofil).
+  kommt, vergehen bei 82 Flächen etwa 8 bis 10 s, bei 402 etwa 40 bis 50 s (Testprofil). Bleibt so (T-C9, Paket 6c): Die
+  Grenze liegt knapp über dem, was lösbare Schnitte brauchen (`EVALUATIONS_PER_FACE`); niedriger angesetzt lehnt sie
+  Schnitte ab, die heute gelingen. Das Fenster bleibt dabei bedienbar, die Rechnung lässt sich abbrechen (T-B7).
+- **Querlöcher durch fertige Gewinde** (Paket 6c): Von 1440 zufälligen Querlöchern (M3 bis M64) scheiterten 21, jetzt 6.
+  Behoben: Endet eine Schnittkurve weniger als 1e-4 mm vor dem Rand einer Flanke, blieb die Suche 1e-13 vor dem Rand
+  stehen und erkannte ihn nicht (`a_curve_ends_just_before_the_rim_of_a_flank`). Die übrigen sechs melden sich weiter:
+  dreimal bliebe ein Gebilde unter der Toleranz oder eine fast tangentiale Berührung, zweimal liegt eine Kante knapp
+  neben ihrer Flanke, einmal schließt sich das Ergebnis nicht; die letzten drei sind nicht einzeln geklärt. Das Loch ein
+  wenig zu drehen oder zu verschieben hilft.
 - **Netz modellierter Gewinde, kleine Faltenreste** (T-B15, bleibt als bekannte Grenze, neu untersucht 2026-12-29): Von
   545 Bolzen M3 bis M64 mit Querloch oder Nut, je vier Sehnen, hatte einer verkehrt stehende Dreiecke, 0,00027 mm²
   auf einer Flanke. Dort streift das Loch den Rand der Flanke, der Streifen dazwischen ist unter 0,001 mm breit, und
@@ -5425,13 +5434,18 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   Steigung gleich (R 290: 4,4e-5 mm; M10: unter 1e-6 mm; gemessen am Rauminhalt gegen die Formel, 2026-12-29).
   Der Kommentar an `ALONG_SPANS` nennt 2,2e-8 für die Kante; woher der Unterschied kommt, ist nicht geklärt.
 - **Kernel, Schnitte an Gewindeflächen:** Ein Schnitt genau am krummen Ende des Trägers (0,02685 Steigungen hinter dem
-  Gewindeende) scheitert in 26 von 80 Fällen; Ursache ungeklärt. Neben der Wandnaht können kurze Bogenstücke
+  Gewindeende) kann scheitern. Ursache geklärt (T-C10, Paket 6c): Die Ebene berührt dort den Rand der Trägerfläche, ihr
+  Schnitt mit ihm ist nicht bestimmt; die Meldung sagt „nahezu tangential“. Es trifft nur diese eine Höhe, quer zur
+  Achse. 0,00005 Steigungen daneben, geneigt, vor dem Gewinde oder innerhalb der Gänge gingen alle Schnitte (M3, M10, M24).
+  Bleibt so: Eine Verschiebung im Stillen würde das Maß ändern. Neben der Wandnaht können kurze Bogenstücke
   (1e-5 bis 3e-3 mm) entstehen, an denen spätere Schnitte teils scheitern (selten, etwa 1 zu 10 000).
 - ~~**Kernel, `Surface::project` auf sehr schmalen Flächen.**~~ Überholt (2026-12-29, T-B13): Die Suche auf dünnen
   Flächen trifft inzwischen. 240 Körper mit Steigung 0,05, 0,1 und 0,15 an Radien von 100 bis 395 sind alle gültig;
   die Grenze liegt jetzt bei 0,05 mm Steigung. Darunter wäre die Spitze schmaler als das kleinste Maß 0,01 mm.
 - **Kernel, `overlaps` und `BoxIndex`** prüfen nur den Quader der Abtastpunkte. Liegt die Gegenfläche ganz in der Wölbung
-  dazwischen, entfällt das Paar. War schon vor den Gewinden so.
+  dazwischen, entfällt das Paar. War schon vor den Gewinden so. Erledigt (2026-12-29, T-B14, Paket 6c): Bei Bögen deckt
+  der Zuschlag die Wölbung ab (alle 5°, höchstens 0,55 % der Diagonale gegen 1 %). An Freiformkanten, die zwischen eng
+  liegenden Knoten weiter ausholen, kommen jetzt feinere Punkte dazu; alle anderen Quader bleiben bitgleich.
 - **Tangentiale Bohrung:** Die Bohrung erkennt „berührt nur“ daran, dass das Netz scheitert. Das ist wacklig: In 6 von 54
   Lagen gelang das Netz trotz Berührung. Erledigt (2026-12-29, T-B10): Das Netz teilt den äußeren Kreis an der
   Berührstelle feiner und gelingt; Fusion erlaubt die Berührung (T-C11).
@@ -5543,7 +5557,7 @@ Sie entstehen, wenn ein Körper je Achse verschieden gestreckt wird. Achse, Rich
 - **Umriss in die Skizze** nur quer oder längs zur Achse, wie bei runden Flächen. Schräge Lagen meldet das Programm mit dem Namen der Fläche.
 - **Drehprofil ableiten** geht nicht: Eine elliptische Fläche ist keine Drehfläche.
 - **Kegel schräg zu seiner Achse gestreckt:** Er wird als Freiformfläche geschnitten, weil er dann keine einfache Form mehr hat. Berührt er einen anderen Körper nur, kann das Programm ablehnen. Bleibt so (T-C13): Eine reine Berührung an einer Freiformfläche ist mit deren Genauigkeit nicht von einer kleinen Überlappung zu unterscheiden.
-- **Sehr kleine Überlappung:** Überlappen sich zwei Körper um höchstens 1e-4 mm, kann das Programm ablehnen, wie bei runden Flächen. So dünne Reste lassen sich nicht sicher von einer Berührung unterscheiden. Gehört zu Etappe 6 (Toleranzen).
+- ~~**Sehr kleine Überlappung:** Überlappen sich zwei Körper um höchstens 1e-4 mm, kann das Programm ablehnen, wie bei runden Flächen.~~ Überholt (2026-12-29, Paket 6c): Quader, Stab, Kugel, ovaler Stab und Ei, je zwei gegeneinander, gehen ab 3e-5 mm Überlappung in allen Verknüpfungen, Quader und runder Stab ab 1e-5 mm (`a_tiny_overlap_is_a_cut`). Darunter kommt eine Meldung oder es gilt als Berührung: Bei 1e-6 mm liegt die Überlappung in der Modelltoleranz.
 - ~~**Kegelspitze genau auf einem Zylindermantel:** kann abgelehnt werden. In der Spitze hat der Kegel keine Normale, der Schnitt hat dort keine klare Richtung.~~ Erledigt am 29.12.2026 (T-C13, Restpunkte 5.10, `boolean/apex_section.rs`, `tests/stretched_corner_cases.rs`), rund und oval, neben und unter der Spitze. Fast genau an der Berührung (die Kurve verlässt die Spitze in einem sehr schmalen Fächer) bleibt die Meldung.
 - ~~**Extreme Faktoren** wie (100; 0,02; 1): Verknüpfungen können abgelehnt werden. Die flachen Enden sind dann feiner gekrümmt, als die Suche auflöst.~~ Erledigt am 29.12.2026 (T-C13, `boolean/flat.rs`) für Zylinder, Kegel und Kugel: Scheitert der Schnitt, rechnet das Programm im gestreckten Raum noch einmal. Offen: ein so gestreckter Ring mit einer Bohrung; dort bleibt die Meldung. Das Volumen so flacher Freiformflächen zu messen dauert bis zu einer Minute (Testbau).
 - **Sehr flach gedrückte Körper in der Zeichnung:** Liegen zwei Kanten näher zusammen, als die Sichtbarkeit unterscheiden kann, kommt die vorhandene Meldung (Beispiel: Quader mit schräger Bohrung, auf 0,28 mm gedrückt). Bleibt so (T-C13): Die Ursache liegt in der Sichtbarkeit der Zeichnung, nicht im Kernel.
@@ -5583,7 +5597,7 @@ Bekannte Grenzen, älter als TP 9 (dieselben Körper scheitern ohne die neuen Sc
 - **M2, dünne Spitze im Netz:** Eine sehr dünne Spitze kann im Anzeigenetz fehlen; Netz geschlossen, exakter Körper richtig. Beispiel: Kegel (6,702361; 3,7255704) minus Kugel r 4,439 bei (2,34052; -0,58374; -0,14121): Netzvolumen 75,59 statt 75,71.
 - **M3, STEP lesen:** „Kante läuft falsch herum“ bei einem von 520 Zufallskörpern.
 - **M4, Masseneigenschaften:** Einer von 520 gültigen Zufallskörpern meldet „nicht messbar“.
-- **M5, Randkurve am Torus:** Die Randkurve einer Booleschen Operation an einem Torus ist eine Näherung innerhalb der Modelltoleranz; angezeigte Maße können deshalb um einige 1e-6 mm abweichen. Beispiel: Torus (200; 50) minus Quader ab x = 20 zeigt 100,0000045 statt 100.
+- **M5, Randkurve am Torus:** Die Randkurve einer Booleschen Operation an einem Torus ist eine Näherung innerhalb der Modelltoleranz; angezeigte Maße können deshalb um einige 1e-6 mm abweichen. Beispiel: Torus (200; 50) minus Quader ab x = 20 zeigt 100,0000045 statt 100. Bleibt so (T-C12, 2026-12-29): Der Schnitt eines Rings mit einer Ebene ist im Allgemeinen eine Kurve vierten Grades ohne geschlossene Form, auch als NURBS nicht genau darstellbar. Kreise (Ebene quer zur Achse oder durch sie) sind genau. Gemessen am Ring 200/50 für x = 20 bis 220: höchstens 7e-6 mm neben beiden Flächen, erlaubt sind 1e-5 mm. Genau an der inneren Berührung (x = 150) kommt eine Meldung.
 
 ## TP 9 zusammen mit TP 11 – Bohrung an bewegten, kopierten und skalierten Körpern (2026-12-25)
 
