@@ -558,10 +558,14 @@ Das Dateiformat ändert sich nicht. In Dateien aus dev.9 gibt es von den betroff
 | Muster und Spiegeln von Flächen | Loch mit gerundetem Rand, dessen Kopie über die Körperkante ragt | 4.5 |
 | Bohrung „Bis“ | an Ring, ovaler und freier Fläche | 5.8 |
 | Körper teilen, Fläche teilen, Silhouette geteilt | mit ovalen und freien Flächen | 5.7, 5.9 |
+| Verknüpfen, Extrusion, Drehung u. a. mit Schnitt zweier Freiformflächen | Flächen, die nur knapp nebeneinander liegen oder stark schräg gezogen sind (bisher „nahezu tangential“ oder Arbeitsgrenze) | 6a.1 |
+| Gewinde, modelliert | quer in eine enge Bohrung, Austritt an einer Freiformfläche | 6a.1 |
 
 **Schritte, die schon gelangen und jetzt etwas anderes ergeben:**
 
 - **Verjüngung neben einer Fase:** Die Fase wird mit gleichem Abstand neu gesetzt, wie in Fusion. Bisher blieb sie liegen (T-D2, 23340,582 mm³).
+- **Schnitte zweier Freiformflächen:** Die Startpunktsuche teilt in anderer Reihenfolge. Die Schnittkurven bleiben innerhalb der Toleranz, sind aber nicht mehr Ziffer für Ziffer dieselben (6a.1).
+- **Modelliertes Gewindeloch in eine weite Querbohrung:** Der Gang endet in der Höhe des Wandendes, nicht erst am Rand der Bohrung (T-B9). Betrifft nur Zwischenstände, dev.9 kennt keine Gewinde.
 - **Muster und Spiegeln von Flächen, „Optimiert“:** Die Kopie eines Kegellochs, dessen Spitze im Material liegt, fiel bisher ohne Hinweis weg. Jetzt ist sie da (M-F3).
 
 **Geänderte Meldungen:** Beim Versetzen neben einer Rundung, die sich nicht mehr bilden lässt, nennt sie die Rundung.

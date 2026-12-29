@@ -45,13 +45,15 @@ pub struct CosmeticThread {
 
 /// Kurvenpunkte je Freiformkante für [`depth_range`].
 const NURBS_SAMPLES: usize = 65;
+/// So oft wird der Bereich um den äußersten davon auf zwei Drittel verkürzt.
+const REFINEMENTS: usize = 60;
 /// Mantellinien rund um eine Wand für [`radius_at`].
 const RADIUS_SAMPLES: usize = 8;
 
 /// Kleinste und größte Tiefe der Flächen `faces` von `s` ab `origin` entlang `dir` (bei gestreckten
 /// Körpern nicht unbedingt der Länge 1). Wand, Kegel und ebene Böden erreichen beide am Rand:
-/// Geraden an den Enden, Kreis und Ellipse auch im Scheitel, Freiformkanten an Kurvenpunkten (von
-/// innen genähert).
+/// Geraden an den Enden, Kreis und Ellipse auch im Scheitel, Freiformkanten neben dem äußersten von
+/// [`NURBS_SAMPLES`] Kurvenpunkten genau eingegrenzt.
 pub(crate) fn depth_range<'a>(
     s: &Solid,
     faces: impl Iterator<Item = &'a Face>,
@@ -86,7 +88,23 @@ pub(crate) fn depth_range<'a>(
             } => vertices(major * frame.x.dot(dir), minor * frame.y.dot(dir)),
             Curve::Nurbs(_) => {
                 let n = NURBS_SAMPLES - 1;
-                at.extend((1..n).map(|i| t0 + (t1 - t0) * i as f64 / n as f64));
+                let nth = |i: usize| t0 + (t1 - t0) * i as f64 / n as f64;
+                at.extend((1..n).map(nth));
+                for sign in [-1.0, 1.0] {
+                    let height = |t: f64| sign * e.curve.point(t).dot(dir);
+                    let best = (0..=n).max_by(|a, b| height(nth(*a)).total_cmp(&height(nth(*b))));
+                    let best = best.unwrap_or(0);
+                    let (mut a, mut b) = (nth(best.saturating_sub(1)), nth((best + 1).min(n)));
+                    for _ in 0..REFINEMENTS {
+                        let third = (b - a) / 3.0;
+                        if height(a + third) >= height(b - third) {
+                            b -= third;
+                        } else {
+                            a += third;
+                        }
+                    }
+                    at.push(0.5 * (a + b));
+                }
             }
         }
         for t in at {
@@ -500,4 +518,34 @@ fn same_line(a: &CosmeticThread, b: &CosmeticThread, eps: f64) -> bool {
     let ([a0, a1], [b0, b1]) = (ends(a), ends(b));
     let near = |p: DVec3, q: DVec3| p.distance(q) <= eps;
     near(a0, b0) && near(a1, b1) || near(a0, b1) && near(a1, b0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use planora_kernel::{AnalyticKernel, BoolOp, Kernel, Surface};
+
+    /// Senkrechtes Loch neben der Mitte einer gestreckten Kugel: Seine Wand endet auf Freiformkanten,
+    /// deren höchste Stelle zwischen den Kurvenpunkten liegt. Sollwert aus der Formel der Fläche.
+    #[test]
+    fn a_wall_that_ends_on_a_free_face_is_measured_exactly() {
+        let k = AnalyticKernel::default();
+        let ball = k.make_sphere(20.0).unwrap();
+        let ball = ball.scaled(DVec3::ZERO, DVec3::new(1.5, 1.0, 0.8)).unwrap();
+        let (x, y, r) = (7.3, 1.1, 4.25);
+        let to = DMat4::from_translation(DVec3::new(x, y, -30.0));
+        let drill = k.make_cylinder(r, 60.0).unwrap().transformed(&to).unwrap();
+        let s = k.boolean(&ball, &drill, BoolOp::Difference).unwrap();
+        let is_wall = |f: &&Face| matches!(f.surface, Surface::Cylinder { .. });
+        let walls = s.faces.iter().map(|(_, f)| f).filter(is_wall);
+        let (low, high) = depth_range(&s, walls, DVec3::ZERO, DVec3::Z).unwrap();
+        let height = |i: u32| {
+            let (sin, cos) = (TAU * f64::from(i) / 1e6).sin_cos();
+            let (a, b) = ((x + r * cos) / 30.0, (y + r * sin) / 20.0);
+            16.0 * (1.0 - a * a - b * b).sqrt()
+        };
+        let want = (0..1_000_000).map(height).fold(0.0, f64::max);
+        assert!((high - want).abs() < 1e-7, "{high} statt {want}");
+        assert!((low + want).abs() < 1e-7, "{low} statt {}", -want);
+    }
 }

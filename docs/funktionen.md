@@ -471,7 +471,7 @@ Mit dem Haken „Modelliert“ in „Gewinde“ oder „Bohrung“ entstehen ech
 - **Maße:** Zuerst kommt die Wand auf das Maß des Gewindes, dann entstehen die Gänge. Die Flanken haben 60°, beim Rohrgewinde G 55°. In eine Fase, einen Kopf oder den Bohrgrund läuft das Gewinde nicht hinein.
 - **Danach weiterarbeiten:** Bohren, Schneiden, Kopieren, Anordnen und Spiegeln gehen auch mit Gängen.
 - **Erst das Gewinde, dann die Nut:** Querloch oder Nut dürfen schon da sein. Meldet das Programm dort einen Fehler, lege zuerst das Gewinde an und schneide Nut oder Loch danach.
-- **Quer in eine Bohrung (Madenschraube im Stellring):** Die Reihenfolge ist egal, die Gewindegänge laufen in die Bohrung aus. Ist sie enger als das Gewinde, enden sie knapp hinter ihrer Wand.
+- **Quer in eine Bohrung (Madenschraube im Stellring):** Beide Reihenfolgen gehen. Kommt das Gewinde nach der Querbohrung, endet der Gang wie in Fusion genau dort, wo die Lochwand endet; kommt die Querbohrung danach, läuft er ganz hinein.
 - **Erst fasen, dann das Gewinde:** Eine Fase oder Rundung am Ende des Gewindes geht nur vorher. Danach meldet „Fase“ oder „Abrunden“ einen Fehler.
 - **Ein- und ausschalten:** Der Haken lässt sich beim Bearbeiten jederzeit ändern.
 

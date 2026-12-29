@@ -5250,8 +5250,9 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 - **Berührung von innen:** Liegt das Loch im Material und berührt es eine vorhandene Wand genau,
   schneidet der Kernel nicht. Dieses Loch fehlt dann, das Feature warnt. Berührung von außen nimmt
   nichts weg und warnt nicht.
-- **Austritt an Freiformkanten genähert:** Bei „Alle“ endet das Gewinde an der tiefsten von 65
-  Stellen je Freiformkante. Eine Länge genau am Austritt kann knapp abgelehnt werden.
+- ~~**Austritt an Freiformkanten genähert**~~ Erledigt am 29.12.2026 (Restpunkte 6a, T-B11): Neben der besten von 65
+  Stellen je Freiformkante wird jetzt genau gesucht. Modelliert reicht das Gewinde bis zur äußersten Stelle der Wand:
+  gestreckte Kugel mit M10 gerade 38095,200 (Fusion 38095,080), 8 mm daneben 38174,902 mm³ (Fusion 38174,824).
 - **Sehr viele Gewindelinien:** Eine Linie hat höchstens 20 000 Schritte, alle zusammen 100 000.
   Darüber wird sie gröber und zeigt weniger Gänge als das Gewinde hat. Maße und Körper bleiben gleich.
 - **Modelliertes Gewinde an einer Wand mit Aussparung:** Eine gerundete Kante zwischen Querloch oder Nut und der
@@ -5316,9 +5317,10 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   Speichern das schon fertige Netz der Ansicht zu nehmen.
 - **OK bei sehr langen Gewinden:** M3 auf 100 mm (200 Gänge) hält das Fenster rund 17 s an (Release, Handtest 2026-12-27);
   die Vorschau davor rechnet im Hintergrund.
-- **Gewindeloch quer in eine Bohrung:** Ist die Bohrung enger als der Grund des Gewindes (etwa Ø 6 mit M6), kommt die Nut
-  nicht ringsum ins Freie. Sie endet dann 0,3 Steigungen hinter der Wand, nicht am Rand der Bohrung; das macht höchstens
-  etwa 0,3 mm³ aus. In Fusion ist das nicht gemessen. Trifft die Querbohrung die Längsbohrung fast mit gleichem Durchmesser
+- **Gewindeloch quer in eine Bohrung:** ~~Ende der Nut~~ Erledigt am 29.12.2026 (Restpunkte 6a, T-B9): Wie in Fusion
+  endet die Nut genau in der Höhe, in der die Wand endet, an zwei ebenen Flächen, bei enger wie bei weiter Bohrung (M6 in
+  Ø 6 / 7 / 10: 46575,344 / 46180,391 / 44616,186 mm³, Fusion 46575,228 / 46180,360 / 44616,219). Erst das Gewinde und
+  dann die Bohrung ergibt deshalb wie dort etwas weniger Material. Offen: Trifft die Querbohrung die Längsbohrung fast mit gleichem Durchmesser
   (5,02 in 5,03 mm), geht es nicht; die Meldung rät, zuerst das Gewinde anzulegen.
 - **Gewinde quer durch ein modelliertes Gewinde** (M6 in M10): Die Ablehnung kommt in drei von vier Fällen erst nach 15 bis
   17 s. Abbrechen geht.

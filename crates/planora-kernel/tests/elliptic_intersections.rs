@@ -1476,11 +1476,11 @@ fn a_touching_cylinder_gives_no_curves() {
     }
 }
 
-/// Sehr flache Ellipsen (Krümmungsradius am Scheitel weit unter einem Hundertstel). Abgelehnt ist
-/// nur der äußerste Kegel mit einer Bohrung flach entlang der großen Halbachse; Zylinder haben immer
-/// eine gemeinsame Streckung.
+/// Sehr flache Ellipsen (Krümmungsradius am Scheitel weit unter einem Hundertstel). Auch der äußerste
+/// Kegel mit einer Bohrung flach entlang der großen Halbachse geht, seit die Normalenkegel der
+/// Startpunktsuche an schräg gezogenen Flächen eng bleiben (Restpunkte 6a).
 #[test]
-fn extreme_ratios_are_complete_or_refused() {
+fn extreme_ratios_are_complete() {
     let f = frame();
     for k in [0.1, 0.03, 0.01, 1e-3] {
         for s in [cylinder(5.0, 5.0 * k), cone(6.0, -0.5, k)] {
@@ -1488,13 +1488,6 @@ fn extreme_ratios_are_complete_or_refused() {
             for axis in [f.x, f.y, dir(&f, 1.0, 1.0, 0.2), lengthwise] {
                 let b = round(f.point(0.1, 0.0, 1.0), axis, 1.0);
                 let r = intersect_bounded(&s, &rims(&s, -3.0, 8.0), &b, &rims(&b, -9.0, 9.0), &TOL);
-                if k == 1e-3 && axis == lengthwise && matches!(s, Surface::EllipticCone { .. }) {
-                    assert!(
-                        matches!(&r, SurfaceIntersection::UnsupportedBecause(m) if !m.is_empty()),
-                        "{r:?}"
-                    );
-                    continue;
-                }
                 let cs = curves(r);
                 assert_on(&cs, [&s, &b]);
                 assert_complete(&cs, &s, (-3.0, 8.0), &b);

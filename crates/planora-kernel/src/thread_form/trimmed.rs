@@ -26,8 +26,9 @@ use super::direct::insert_direct;
 use super::insert::SmoothWall;
 use super::profile::MIN_SIZE;
 use super::rejoin::rejoin;
-use super::resize::offset_walls;
+use super::resize::offset_marked;
 use super::room::{LazyFace, Room};
+use super::seams::has_flanks;
 use super::{ThreadCut, ThreadForm, ThreadFormError};
 use crate::boolean::sew::{merge_collinear_at, without_unused};
 use crate::boolean::{
@@ -63,8 +64,6 @@ pub(super) const CLEARANCE: f64 = 2e-3;
 const TIGHT: f64 = 0.05;
 /// So weit (in Steigungen) steht der Gewindekörper über die Enden des Gewindes hinaus.
 const OVERRUN: f64 = 0.3;
-/// So weit (Anteil der Gewindetiefe) neben Spitze und Grund sucht [`Trimmer::exit`] das Material der Nut.
-const EXIT_GAP: f64 = 0.05;
 /// Außenrand des abgetrennten Stücks neben einer Lochwand, ab dem Grund in Gewindetiefen.
 const SLEEVE: f64 = 0.3;
 /// Drehung der Naht des Trennzylinders. Krumm, damit sie nicht auf einer Aussparung liegt.
@@ -104,7 +103,7 @@ pub(super) fn insert_trimmed(
         span,
         reaches,
         range: [wall.low, wall.high],
-        exits: [None; 2],
+        flush: [false; 2],
         anchor: wall.low,
         tol,
         cancel: cancel.unwrap_or(&never),
@@ -447,6 +446,8 @@ impl<'a> CutWall<'a> {
         cancel: Option<&AtomicBool>,
     ) -> Result<Solid, ThreadFormError> {
         let is_chosen = |f: &Face| own_index(f).is_some_and(|i| chosen.contains(&i));
+        // Den Marken von `work` sieht man es nicht mehr an.
+        let has_flanks = has_flanks(self.solid);
         // Lose Stücke im Loch gehen den Vorgang nichts an.
         let (with_wall, mut lumps): (Vec<Solid>, Vec<Solid>) = split_lumps(work, tol)
             .into_iter()
@@ -457,7 +458,8 @@ impl<'a> CutWall<'a> {
         for lump in &with_wall {
             let moving = lump.faces.iter().filter(|(_, f)| is_chosen(f));
             let moving: Vec<Id<Face>> = moving.map(|(id, _)| id).collect();
-            let moved = offset_walls(lump, &moving, distance, tol, cancel).map_err(from_face_op)?;
+            let moved = offset_marked(lump, &moving, distance, has_flanks, tol, cancel);
+            let moved = moved.map_err(from_face_op)?;
             check_moved(lump, &moved, (chosen, followers), tol)?;
             lumps.extend(moved);
         }
@@ -656,9 +658,10 @@ pub(super) struct Trimmer<'a> {
     /// Bereich längs der Achse, den der Schnitt bearbeitet: die ganze Wand, oder weniger, wenn neben
     /// dem Gewinde Material vorsteht, oder mehr, wenn sie in einen Kegel hinein länger wird.
     pub(super) range: [f64; 2],
-    /// So weit läuft die Nut an diesem Ende noch im Material, wenn sie dahinter ins Freie kommt
-    /// ([`Trimmer::exit`]), etwa an einer Bohrung quer zur Wand; samt Überstand des Schnitts.
-    pub(super) exits: [Option<f64>; 2],
+    /// Endet die Wand hier in einzelnen Punkten, etwa an einer Bohrung quer zu ihr
+    /// ([`Trimmer::ends_in_points`])? Dann hört der Schnitt wie in Fusion genau dort auf, statt
+    /// überzustehen, und die Nut endet daneben an einer ebenen Fläche im Material.
+    pub(super) flush: [bool; 2],
     /// Höhe, in der der Gang beginnt: das untere Ende der fertigen Wand.
     pub(super) anchor: f64,
     pub(super) tol: &'a Tolerance,
@@ -715,31 +718,15 @@ impl Trimmer<'_> {
             // Neben dem Vorsprung bliebe die Wand sonst auf ihrem alten Maß.
             return Err(trim(""));
         }
-        let mut at_bore = [false; 2];
         if raise > 0.0 {
-            for (end, at_bore) in at_bore.iter_mut().enumerate() {
-                *at_bore = this.ends_in_points(end) && !this.is_free(end, raise)?;
-                if *at_bore {
-                    this.exits[end] = this.exit(end)?;
-                }
+            for end in 0..2 {
+                this.flush[end] = this.ends_in_points(end) && !this.is_free(end, raise)?;
             }
         }
-        if this.exits != [None; 2] {
-            match this.cut_through(raise, self.range, around) {
-                // Sonst der Weg mit Säule: Die Nut hört dann in der Höhe auf, in der die Wand endet.
-                Err(ThreadFormError::Trim(_)) => this.exits = [None; 2],
-                done => return done,
-            }
-        }
-        let with_column = this.cut_through(raise, self.range, around);
-        if !matches!(with_column, Err(ThreadFormError::Trim(_))) || at_bore == [false; 2] {
-            return with_column;
-        }
-        // Ist die Bohrung quer zur Wand enger als der Grund des Gewindes, kommt die Nut nie ins
-        // Freie. Sie endet dann im Material, knapp hinter der Wand.
-        this.exits = at_bore.map(|at_bore| at_bore.then_some(OVERRUN * self.form.pitch));
         match this.cut_through(raise, self.range, around) {
-            Err(ThreadFormError::Trim(_)) => Err(trim(tr!("kernel-thread-into-bore"))),
+            Err(ThreadFormError::Trim(_)) if this.flush != [false; 2] => {
+                Err(trim(tr!("kernel-thread-into-bore")))
+            }
             done => done,
         }
     }
@@ -889,7 +876,7 @@ impl Trimmer<'_> {
     fn tool(&self, raise: f64) -> Result<Solid, ThreadFormError> {
         let wall = self.wall;
         let over = OVERRUN * self.form.pitch;
-        let [below, above] = self.exits.map(|exit| exit.unwrap_or(over));
+        let [below, above] = self.flush.map(|flush| if flush { 0.0 } else { over });
         let (low, high) = (self.range[0] - below, self.range[1] + above);
         let outer = 2.0 * self.form.root;
         let crest = self.form.crest;
@@ -939,14 +926,21 @@ impl Trimmer<'_> {
         let mut marked = self.wall.solid.clone();
         mark(&mut marked, |i, _| Some(provisional(OWN, i)));
         raise_cones(&mut marked);
-        // Kommt die Nut hinter dem Ende ins Freie, gehört auch ihr Auslauf zum bearbeiteten Stück.
-        let [below, above] = self.exits.map(Option::unwrap_or_default);
+        // Trennte es genau dort, wo die Wand in Punkten endet, träfen an ihnen zu viele Flächen zusammen.
+        let over = OVERRUN * self.form.pitch;
+        let [below, above] = self.flush.map(|flush| if flush { over } else { 0.0 });
         let [z0, z1] = [self.range[0] - below, self.range[1] + above];
         let depth = (self.form.crest - self.form.root).abs();
         let sleeve = self.form.root + SLEEVE * depth;
-        // `edit_faces` nimmt nur Körper ohne solche Flächen, auch wenn sie weit weg liegen.
+        let mut is_open = [false; 2];
+        for (end, open) in is_open.iter_mut().enumerate() {
+            *open = self.flush[end] || self.is_free(end, raise)?;
+        }
+        // Gänge und ovale Flächen nimmt `edit_faces` nicht, auch wenn sie weit weg liegen. An anderen
+        // Freiformflächen kommt es mit dem ganzen Körper zurecht, mit einem Stück davon oft nicht.
         let special = |f: &Face| matches!(f.surface, Surface::Nurbs(_)) || f.surface.is_elliptic();
-        let special = marked.faces.iter().any(|(_, f)| special(f))
+        let whole = is_open == [true; 2] && !has_flanks(self.wall.solid);
+        let special = !whole && marked.faces.iter().any(|(_, f)| special(f))
             // Geteilte Flächen führte es zusammen, auch weit weg.
             || merge_same_faces(&marked, self.tol).is_some();
         if !self.wall.inward || special {
@@ -968,7 +962,7 @@ impl Trimmer<'_> {
         let far = (bounds.max - bounds.min).length() + 1.0;
         let mut columns = Vec::new();
         for (end, a, b) in [(0, z0 - far, z0), (1, z1, z1 + far)] {
-            if self.exits[end].is_none() && !self.is_free(end, raise)? {
+            if !is_open[end] {
                 columns.push(self.cylinder(sleeve, a, b, SEAM_ANGLE)?);
             }
         }
@@ -1060,52 +1054,6 @@ impl Trimmer<'_> {
                 .rim()
                 .iter()
                 .any(|(edge, _)| edge_heights(edge, &self.wall.frame).into_iter().all(near))
-    }
-
-    /// Wie weit muss der Schnitt über dieses Ende der Wand hinaus, damit die Nut dort ganz ins Freie
-    /// läuft? An einer Bohrung quer zur Wand endet die Wand auf einer Sattellinie: Neben ihrem tiefsten
-    /// Punkt steht in der Nut noch Material. `None`, wenn dort nichts steht oder wenn das Material nicht
-    /// aufhört. Nur für Enden nach [`Self::ends_in_points`].
-    fn exit(&self, end: usize) -> Result<Option<f64>, ThreadFormError> {
-        let (wall, form) = (self.wall, &self.form);
-        let from = [wall.low, wall.high][end];
-        let sign = [-1.0, 1.0][end];
-        let gap = EXIT_GAP * (form.root - form.crest);
-        let reach = form.root;
-        let far = from + sign * reach;
-        let zone = self.tube(
-            [form.crest + gap, form.root + gap],
-            [from.min(far), from.max(far)],
-        )?;
-        let found = match boolean_cancellable(
-            wall.solid,
-            &zone,
-            BoolOp::Intersection,
-            self.tol,
-            self.cancel,
-        ) {
-            Err(BooleanError::EmptyResult) => return Ok(None),
-            found => found.map_err(from_boolean)?,
-        };
-        // Abstand jedes Stücks vom Ende der Wand: Anfang und Ende.
-        let lumps = split_lumps(&found, self.tol).into_iter().map(|lump| {
-            lump.faces
-                .iter()
-                .map(|(_, f)| face_heights(&lump, f, &wall.frame))
-                .map(|[a, b]| [sign * (a - from), sign * (b - from)])
-                .fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], [a, b]| {
-                    [lo.min(a.min(b)), hi.max(a.max(b))]
-                })
-        });
-        let (at_wall, beyond): (Vec<_>, Vec<_>) = lumps.partition(|[a, _]| *a <= CLEARANCE);
-        let depth = at_wall.iter().map(|[_, b]| *b).fold(0.0, f64::max);
-        if depth == 0.0 || depth >= reach - CLEARANCE {
-            return Ok(None);
-        }
-        // Zur nächsten Wand gegenüber bleibt der halbe Abstand.
-        let next = beyond.iter().map(|[a, _]| *a).fold(f64::INFINITY, f64::min);
-        let free = 0.5 * (next - depth);
-        Ok((free > MIN_SIZE).then(|| depth + free.min(OVERRUN * form.pitch)))
     }
 
     /// Endet die Wand hier, und liegt neben ihr weit genug nichts, wo der Gewindekörper übersteht?

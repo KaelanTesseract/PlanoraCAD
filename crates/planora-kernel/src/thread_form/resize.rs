@@ -13,6 +13,7 @@
 use super::build::raised;
 use super::rejoin::{rejoin, same_carrier};
 use super::room::LazyFace;
+use super::seams::has_flanks;
 use super::trimmed::{
     OWN, SEAM_ANGLE, mark, origin, own_index, points, prism, provisional, raise_cones,
     without_split_edges,
@@ -50,6 +51,18 @@ pub fn offset_walls(
     tol: &Tolerance,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Solid>, FaceOpError> {
+    offset_marked(solid, faces, distance, has_flanks(solid), tol, cancel)
+}
+
+/// Wie [`offset_walls`]; `flanks` sagt, ob der Körper Gänge hat, falls seine Marken es nicht mehr tun.
+pub(super) fn offset_marked(
+    solid: &Solid,
+    faces: &[Id<Face>],
+    distance: f64,
+    flanks: bool,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Solid>, FaceOpError> {
     let edit = |solid: &Solid, faces: Vec<Id<Face>>| {
         let change = FaceChange::Offset(distance);
         edit_faces(solid, &FaceEdit { faces, change }, tol, cancel)
@@ -68,7 +81,18 @@ pub fn offset_walls(
     let mut current = solid.clone();
     mark(&mut current, |i, _| Some(provisional(OWN, i)));
     raise_cones(&mut current);
-    let mut current = Shift::new(&current, faces, distance, tol)?.run(&edit, tol, cancel)?;
+    let mut current = match Shift::new(&current, faces, distance, tol)?.run(&edit, tol, cancel) {
+        Err(FaceOpError::Cancelled) => return Err(FaceOpError::Cancelled),
+        // Mündet die Wand selbst in eine Freiformfläche, hilft kein Rohr. An Körpern ohne Gänge baut
+        // [`edit_faces`] solche Nachbarn mit um.
+        Err(e) if !flanks => {
+            return edit(solid, faces.to_vec()).map_err(|whole| match whole {
+                FaceOpError::Cancelled => whole,
+                _ => e,
+            });
+        }
+        moved => moved?,
+    };
     for id in current.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
         let i = own_index(&current.faces[id]).ok_or_else(out_of_reach)?;
         current.faces[id].tag = solid.faces[Id::from_index(i)].tag.clone();

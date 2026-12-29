@@ -167,8 +167,8 @@ fn cross_hole_through_a_tapped_hole() {
 }
 
 /// Gewindeloch, das in eine Bohrung quer dazu mündet (Madenschraube im Stellring): Die Wand endet dort auf
-/// einer Sattellinie. Die Nut läuft in die Bohrung aus. Ist diese enger als der Grund des Gewindes,
-/// endet die Nut 0,3 Steigungen hinter der Wand.
+/// einer Sattellinie. Wie in Fusion gemessen (T-B9), hört die Nut in der Höhe ihrer tiefsten Stelle auf,
+/// auch wenn die Bohrung weiter ist als der Grund des Gewindes.
 #[test]
 fn tapped_hole_into_a_bore() {
     let f = form(M10_INNER);
@@ -180,17 +180,8 @@ fn tapped_hole_into_a_bore() {
         let s = with(&block, &bore);
         let low = (r.powi(2) - (aside + f.crest).powi(2)).sqrt();
         let t = threaded(&s, f, [0.0, high - low]);
-        let start = if r < f.root { -0.3 * f.pitch } else { -low };
-        let groove = removed(&f, low, [start, high - low], &bore);
+        let groove = removed(&f, low, [0.0, high - low], &bore);
         assert_volume(&t, volume(&s) - groove, 2e-5);
-        // Der andere Weg: erst das Gewinde, dann die Bohrung.
-        if r > f.root + aside {
-            let turns = (low / f.pitch).ceil() * f.pitch;
-            let deep = extrude_at(rect(-12.0, -12.0, 12.0, 12.0), -12.0, 12.0 + high);
-            let deep = minus(&deep, &cylinder(f.crest, low - turns, high + 3.0));
-            let first = threaded(&deep, f, [0.0, high - low + turns]);
-            assert_volume(&with(&first, &bore), volume(&t), 1e-7);
-        }
     }
 }
 
@@ -1310,18 +1301,18 @@ fn oversized_stub_on_a_pipe() {
     assert_volume(&t, volume(&s) - shaved - groove, 2e-5);
 }
 
-/// Was Rundung oder Fase `size` an den beiden Kanten der Nut `y` = ±1 am Bolzen `r` wegnimmt.
-fn off_the_groove_edges(r: f64, size: f64, chamfer: bool) -> impl Fn(DVec3) -> bool {
-    let corner = DVec3::new((r * r - 1.0).sqrt(), 1.0, 0.0);
-    let turn = 2.0 * (0.5 * size / r).asin() + (1.0 / r).asin();
+/// Was Rundung oder Fase `size` an den beiden Kanten der Nut `y` = ±`half` am Bolzen `r` wegnimmt.
+fn off_the_groove_edges(r: f64, half: f64, size: f64, chamfer: bool) -> impl Fn(DVec3) -> bool {
+    let corner = DVec3::new((r * r - half * half).sqrt(), half, 0.0);
+    let turn = 2.0 * (0.5 * size / r).asin() + (half / r).asin();
     let on_wall = DVec3::new(r * turn.cos(), r * turn.sin(), 0.0);
     let on_side = corner - DVec3::X * size;
     let across = on_wall - on_side;
-    let y = 1.0 + size;
+    let y = half + size;
     let center = DVec3::new(((r - size).powi(2) - y * y).sqrt(), y, 0.0);
     move |p| {
         let p = DVec3::new(p.x, p.y.abs(), 0.0);
-        if p.x < 0.0 || p.y < 1.0 {
+        if p.x < 0.0 || p.y < half {
             false
         } else if chamfer {
             across.cross(p - on_side).z < 0.0
@@ -1361,7 +1352,7 @@ fn groove_on_a_chamfered_bolt(chamfer: bool) {
     let s = with(&cylinder(5.0, 0.0, 12.0), &[groove()]);
     let around_end = minus(&cylinder(7.0, 11.0, 2.0), &bolt);
     let s = minus(&blend(&s, 0.3, chamfer, long), &around_end);
-    let gone = off_the_groove_edges(5.0, 0.3, chamfer);
+    let gone = off_the_groove_edges(5.0, 1.0, 0.3, chamfer);
     // Abstand unter der Fase am Ende.
     let under = |p: DVec3| 5.0 - (p.z - 11.0).max(0.0) - p.truncate().length();
     // Die Formel stimmt schon am Körper vor dem Gewinde.
@@ -1388,7 +1379,7 @@ fn groove_on_a_chamfered_bolt(chamfer: bool) {
         assert_heights(&t, &ends, &what);
         let edge = Cutout {
             tool: groove().tool,
-            contains: Box::new(off_the_groove_edges(5.0, 0.3, chamfer)),
+            contains: Box::new(off_the_groove_edges(5.0, 1.0, 0.3, chamfer)),
         };
         let want = volume(&s) - shaved - removed(&f, 0.0, span, &[groove(), edge]);
         println!("{what}: {} gerechnet {want}", volume(&t));
@@ -1489,11 +1480,47 @@ fn a_post_beside_the_chamfer_stays() {
     assert_volume(&t, volume(&alone) + volume(&foot), 1e-9);
 }
 
+/// Auch neben mehreren gerundeten Nuten mit einer Fase am Ende läuft das Gewinde aus wie gerechnet.
+#[test]
+fn three_rounded_grooves_and_a_chamfer() {
+    let f = form(M10);
+    let (turn, half) = (0.1, 0.6);
+    let s = grooved_and_chamfered(&three_grooves(turn, half), true);
+    let edges = three_grooves(turn, half)
+        .into_iter()
+        .enumerate()
+        .map(|(i, groove)| {
+            let back = DMat4::from_rotation_z(-turn - i as f64 * TAU / 3.0);
+            let rounded = off_the_groove_edges(5.0, half, 0.3, false);
+            Cutout {
+                tool: groove.tool,
+                contains: Box::new(move |p| rounded(back.transform_point3(p))),
+            }
+        });
+    let mut cutouts: Vec<Cutout> = edges.collect();
+    cutouts.extend(three_grooves(turn, half));
+    let free = |p: DVec3| !cutouts.iter().any(|c| (c.contains)(p));
+    let step = 0.05;
+    let end = (0..20).map(|i| (f64::from(i) + 0.5) * step).map(|up| {
+        let z = [11.0 + up - 0.5 * step, 11.0 + up + 0.5 * step];
+        ring([f.crest - up, 5.0 - up], z, free)
+    });
+    let shaved = ring([f.crest, 5.0], [0.0, 11.0], free) + end.sum::<f64>();
+    let t = insert_at(&s, cylinder_r(&s, 5.0)[0], f, [0.0, 8.0]).unwrap();
+    assert_sound(&t, "drei gerundete Nuten");
+    let want = volume(&s) - shaved - removed(&f, 0.0, [0.0, 8.0], &cutouts);
+    assert_volume(&t, want, 5e-5);
+}
+
 /// Scheitern beide Wege, nennt der Fehler, woran der Schnitt selbst scheitert (hier am Aufwand), nicht
 /// das Versetzen der Wand, das mit gerundeten Kanten nie geht.
 #[test]
 fn the_reason_comes_from_the_cut_itself() {
-    let s = grooved_and_chamfered(&three_grooves(0.1, 0.6), true);
+    let four = [0, 1, 2, 3].map(|i| {
+        let turn = 0.1 + f64::from(i) * FRAC_PI_2;
+        slot([3.5, -0.6, -1.0], [6.5, 0.6, 13.0], turn)
+    });
+    let s = grooved_and_chamfered(&four, true);
     let got = reason(insert_at(&s, cylinder_r(&s, 5.0)[0], form(M10), [0.0, 8.0]));
     assert!(!got.is_empty());
     assert_ne!(got, tr!("kernel-face-op-no-contact"));

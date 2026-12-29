@@ -220,6 +220,8 @@ mod tags;
 mod tags_boolean;
 #[path = "thread_form.rs"]
 mod thread_form;
+#[path = "thread_fusion.rs"]
+mod thread_fusion;
 #[path = "thread_insert.rs"]
 mod thread_insert;
 #[path = "thread_later_cuts.rs"]
