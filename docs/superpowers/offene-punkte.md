@@ -5287,14 +5287,14 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   scharf; bei M10 höchstens rund 0,04 mm³). Auf Nennmaß bleibt eine kleine Abweichung (M10 an einer Nut, Rundung 0,3: 603,993 statt 603,894 mm³ in
   Fusion). Alle 842 Bibliotheksgewinde liegen auf Nennmaß unter der Grenze (höchstens 0,103 Steigungen). Gefaste
   Kanten prüft der Kernel nicht: Er kann sie nicht von einer schrägen Nutwand unterscheiden. An einem zu dicken
-  Bolzen wird die Fase deshalb kleiner oder fällt weg, einzelne scheitern mit einem Fehler (0,6 bei R 5,4). Das
-  kosmetische Gewinde verliert eine kleine Fase genauso (0,3 bei R 5,4: 1448,388 mm³ wie scharf). Fusion ist dazu
-  nicht gemessen.
-- **Modelliertes Gewinde, mehrere gerundete Nuten mit Fase:** Drei gerundete Nuten, die auch die Fase am Ende
-  teilen, lehnt das Programm oft ab (Bolzen Ø 10, Fase 1 × 45°, Rundung 0,3: in einer Probe 11 von 52, bei
-  gleichmäßig verteilten Nuten 39 von 48). Meist ist dann die Arbeitsgrenze für Freiformflächen erreicht; der
-  Fehler nennt den Grund. Mit wenigen scharfen Nuten (geprüft: drei) geht es; ab etwa acht scharfen Nuten scheitert
-  auch das oft an der Arbeitsgrenze.
+  Bolzen wurden sie deshalb kleiner. Die Fase am **Ende** des Bolzens bleibt dagegen in voller Größe (T-C6, gemessen,
+  2026-12-29): 0,6 an R 5,4 modelliert 1899,876 (Fusion 1899,824), mit einer Nut 1775,108 (1775,073), kosmetisch
+  mit 0,3 / 0,6 2284,675 / 2280,695.
+- ~~**Modelliertes Gewinde, mehrere gerundete Nuten mit Fase.**~~ Erledigt (2026-12-29, T-C6, gemessen): Der Zuschnitt
+  der Gänge darf achtmal so viel rechnen wie eine gewöhnliche Operation (`boolean_patient`), er läuft im
+  Hintergrund und lässt sich abbrechen. Drei Nuten mit Rundung 0,3: 1521,377 (Fusion 1520,430), mit Fase 1520,385
+  (1519,462), sechs mit Fase 1144,794 (1142,988). Je gerundeter Nut bleiben wir rund 0,3 mm³ darüber, die
+  bekannte Abweichung an gerundeten Kanten. Eine aussichtslose Lage meldet sich entsprechend später.
 - ~~**Modelliertes Gewinde, Material vor der Wand; Nase mit Hohlkehle; schmaler Kopf.**~~ Erledigt (2026-12-29, T-B12,
   gemessen): Die Gänge laufen wie in Fusion unsichtbar unter Nase, Feder, D-Loch und schmalem Kopf durch
   (`thread_form/under.rs`, ohne Volumenschnitt zusammengenäht). Nase über die ganze Länge 1935,275 (Fusion 1935,225),

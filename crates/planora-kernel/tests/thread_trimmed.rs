@@ -1532,18 +1532,17 @@ fn three_rounded_grooves_and_a_chamfer() {
     assert_volume(&t, want, 5e-5);
 }
 
-/// Scheitern beide Wege, nennt der Fehler, woran der Schnitt selbst scheitert (hier am Aufwand), nicht
-/// das Versetzen der Wand, das mit gerundeten Kanten nie geht.
+/// Vier gerundete Nuten mit Fase: früher über der Arbeitsgrenze.
 #[test]
-fn the_reason_comes_from_the_cut_itself() {
+fn four_rounded_grooves_and_a_chamfer() {
     let four = [0, 1, 2, 3].map(|i| {
         let turn = 0.1 + f64::from(i) * FRAC_PI_2;
         slot([3.5, -0.6, -1.0], [6.5, 0.6, 13.0], turn)
     });
     let s = grooved_and_chamfered(&four, true);
-    let got = reason(insert_at(&s, cylinder_r(&s, 5.0)[0], form(M10), [0.0, 8.0]));
-    assert!(!got.is_empty());
-    assert_ne!(got, tr!("kernel-face-op-no-contact"));
+    let t = insert_at(&s, cylinder_r(&s, 5.0)[0], form(M10), [0.0, 8.0]);
+    let t = t.unwrap_or_else(|e| panic!("{e:?}"));
+    assert_sound(&t, "vier Nuten");
 }
 
 /// Eine Nase auf der Fase, die über die Spitze des Gewindes ragt, aber nicht über den Schaft, wird nicht

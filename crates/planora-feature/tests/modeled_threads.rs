@@ -1941,3 +1941,48 @@ fn sixteen_modeled_holes_are_fast() {
         "{worst:.3} s, erlaubt {SIXTEEN_HOLES_SECONDS} s"
     );
 }
+
+/// T-C6, in Fusion gemessen: Am zu dicken Bolzen behält die Fase ihre Größe, auch ohne Gänge.
+#[test]
+fn a_small_chamfer_moves_along_without_turns() {
+    for (size, want) in [(0.3, 2284.675), (0.6, 2280.695)] {
+        let mut d = Document::new();
+        let b = bolt(&mut d, 10.8, 30.0);
+        let b = blend(&mut d, b, 5.4, 30.0, BlendArt::FaseGleich { abstand: size });
+        let mut t = m10_on(&d, b, false);
+        t.modeled = false;
+        let g = add(&mut d, "Gewinde", kind(t));
+        assert_near(volume(&d, g), want, 0.02);
+    }
+}
+
+/// T-C5: Ein feineres Gewinde auf dem glatten Rest müsste ihn neben den Gängen dicker machen (Fusion:
+/// 1356,191). Das geht nicht; die Meldung sagt, was hilft.
+#[test]
+fn a_finer_thread_on_the_smooth_rest_names_the_way_out() {
+    let mut d = Document::new();
+    let b = bolt(&mut d, 10.0, 20.0);
+    let mut t = m10_on(&d, b, false);
+    t.part = part(ThreadEnd::Low, 8.0, 0.0);
+    let g = add(&mut d, "Gewinde", kind(t));
+    assert_near(volume(&d, g), 1420.398, 0.02);
+    let rest = |f: &Face| {
+        let low = |s: &Solid, f: &Face| {
+            let edges = f
+                .outer
+                .half_edges
+                .iter()
+                .chain(f.inner.iter().flat_map(|l| &l.half_edges));
+            edges
+                .map(|h| s.edges[h.edge].curve.point(s.edges[h.edge].t0).z)
+                .fold(f64::MAX, f64::min)
+        };
+        is_radius(f, 4.925) && low(d.body(g).unwrap(), f) > 7.9
+    };
+    let picks = vec![pick(&d, g, rest)];
+    let fine = library(ThreadStandard::IsoMetric, "M10x1", false);
+    let mut t = step(picks, fine, false);
+    t.part = part(ThreadEnd::High, 8.0, 0.0);
+    let text = refused(&mut d, kind(t));
+    assert!(text.contains("vor dem modellierten Gewinde"), "{text}");
+}

@@ -6,9 +6,10 @@ mod shell_common;
 mod thread_common;
 
 use face_common::*;
+use planora_kernel::face_ops::{Cutter, FaceCutter, split_faces};
 use planora_kernel::thread_form::{ThreadCut, ThreadForm, ThreadFormError, insert_thread};
 use planora_kernel::*;
-use planora_math::{DVec2, DVec3, Frame, PI, Tolerance};
+use planora_math::{DMat4, DVec2, DVec3, Frame, PI, TAU, Tolerance};
 use shell_common::*;
 use thread_common::*;
 
@@ -216,4 +217,99 @@ fn a_slot_is_refused_with_its_reason() {
     );
     let got = full(&q, cylinder_r(&q, 4.25)[0], form(M10_INNER));
     assert_eq!(got.err(), Some(ThreadFormError::Smooth));
+}
+
+/// Bolzen 30 lang mit `n` Nuten (3 breit, Grund bei Abstand 3), oben gefast, senkrechte Nutkanten mit
+/// `soft` gerundet.
+fn splined(n: usize, r: f64, soft: f64, chamfer: f64) -> Solid {
+    let mut q = cylinder(r, 0.0, 30.0);
+    if chamfer > 0.0 {
+        q = blend(&q, chamfer, true, |p| (p.z - 30.0).abs() < 1e-9);
+    }
+    for i in 0..n {
+        let turn = DMat4::from_axis_angle(DVec3::Z, i as f64 * TAU / n as f64);
+        let groove = extrude_at(rect(3.0, -1.5, 9.0, 1.5), -1.0, 32.0);
+        q = minus(&q, &moved(&groove, &turn));
+    }
+    if soft > 0.0 {
+        q = blend(&q, soft, false, |p| {
+            (p.truncate().length() - r).abs() < 1e-6 && p.z > 0.01 && p.z < 29.99 - chamfer + 1e-3
+        });
+    }
+    q
+}
+
+/// T-C6: Nuten, scharf und gerundet, mit und ohne Fase. Je gerundeter Nut bleiben wir bis 0,36 mm³
+/// darüber (bekannte Abweichung an gerundeten Kanten, 0,02 %).
+#[test]
+fn a_thread_across_grooves() {
+    for (n, soft, chamfer, want) in [
+        (1, 0.3, 0.0, 1771.737),
+        (1, 0.0, 1.0, 1771.516),
+        (3, 0.3, 0.0, 1520.430),
+        (3, 0.3, 1.0, 1519.462),
+    ] {
+        let q = splined(n, 5.0, soft, chamfer);
+        let got = full(&q, cylinder_r(&q, 5.0)[0], form(M10));
+        let gap = if soft > 0.0 { 0.36 * n as f64 } else { 0.03 };
+        like_fusion(&format!("{n} Nuten r{soft} f{chamfer}"), got, want, gap);
+    }
+}
+
+/// T-C6: Sechs gerundete Nuten mit Fase brauchen viel mehr Arbeit als eine gewöhnliche Operation.
+#[test]
+fn a_thread_across_six_grooves() {
+    let q = splined(6, 5.0, 0.3, 1.0);
+    let got = full(&q, cylinder_r(&q, 5.0)[0], form(M10));
+    like_fusion("6 Nuten", got, 1142.988, 6.0 * 0.36);
+}
+
+/// T-C6: Am zu dicken Bolzen wandert die Fase in voller Größe mit.
+#[test]
+fn a_chamfer_keeps_its_size_on_a_thick_bolt() {
+    for (n, want) in [(0, 1899.824), (1, 1775.073)] {
+        let q = splined(n, 5.4, 0.0, 0.6);
+        let got = full(&q, cylinder_r(&q, 5.4)[0], form(M10));
+        like_fusion(&format!("dick, {n} Nuten"), got, want, 0.07);
+    }
+}
+
+/// T-C6: Eine geteilte Deckfläche bleibt geteilt.
+#[test]
+fn a_split_top_stays_split() {
+    let q = cylinder(5.0, 0.0, 20.0);
+    let tops = |s: &Solid| faces_where(s, |p, n| (p.z - 20.0).abs() < 1e-9 && n.z > 0.9);
+    let through_axis = Frame {
+        origin: DVec3::ZERO,
+        x: DVec3::Z,
+        y: DVec3::X,
+        z: DVec3::Y,
+    };
+    let cutter = FaceCutter::Surface {
+        cutter: Cutter::Plane(through_axis),
+        extend: false,
+    };
+    let q = split_faces(&q, &tops(&q), &[cutter], &Tolerance::default(), None);
+    let q = q.unwrap().solid;
+    assert_eq!(tops(&q).len(), 2);
+    let got = full(&q, cylinder_r(&q, 5.0)[0], form(M10));
+    let got = like_fusion("geteilte Stirn", got, 1264.964, 0.01);
+    assert_eq!(tops(&got).len(), 2);
+}
+
+/// T-C5: Rundung und Fase vor dem Gewinde, und eine Fase am freien Ende danach.
+#[test]
+fn chamfers_before_and_beside_the_thread() {
+    let top = |p: DVec3| (p.z - 20.0).abs() < 1e-9;
+    let plain = cylinder(5.0, 0.0, 20.0);
+    let q = blend(&plain, 1.0, true, top);
+    let got = full(&q, cylinder_r(&q, 5.0)[0], form(M10));
+    like_fusion("erst Fase", got, 1263.469, 0.03);
+    let part = put(&plain, cylinder_r(&plain, 5.0)[0], form(M10), [0.0, 12.0]).unwrap();
+    like_fusion(
+        "Fase am Rest",
+        Ok(blend(&part, 1.0, true, top)),
+        1354.150,
+        0.02,
+    );
 }

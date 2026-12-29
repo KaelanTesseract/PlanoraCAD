@@ -7,7 +7,8 @@ use super::parts::{
 use super::wall::{CutWall, SAMPLES, Surroundings, edge_heights, face_heights, points};
 use super::{CREST, CUT, OWN, from_boolean, trim};
 use crate::boolean::{
-    BoolOp, BooleanError, Location, boolean_cancellable, solid_contains, solid_faces,
+    BoolOp, BooleanError, Location, boolean_cancellable, boolean_patient, solid_contains,
+    solid_faces,
 };
 use crate::bounds::exact_bounds;
 use crate::face_merge::merge_same_faces;
@@ -269,7 +270,7 @@ impl Trimmer<'_> {
     }
 
     fn boolean(&self, a: &Solid, b: &Solid, op: BoolOp) -> Result<Solid, ThreadFormError> {
-        boolean_cancellable(a, b, op, self.tol, self.cancel).map_err(from_boolean)
+        boolean_patient(a, b, op, self.tol, self.cancel).map_err(from_boolean)
     }
 
     /// Gewindekörper für den ganzen Bereich, innen sein Kern: neben dem Gewinde glatt, an beiden Enden

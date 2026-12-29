@@ -213,6 +213,22 @@ pub fn boolean_limited(
     run(a, b, op, tol, max_evaluations, None)
 }
 
+/// So viel mehr als üblich darf ein Zuschnitt modellierter Gänge kosten ([`boolean_patient`]).
+const PATIENCE: u64 = 8;
+
+/// Wie [`boolean_cancellable`], mit [`PATIENCE`]-facher Arbeitsgrenze: für Schritte, die im Hintergrund
+/// rechnen und bei denen viele kleine Flächen an vielen Gängen liegen.
+pub(crate) fn boolean_patient(
+    a: &Solid,
+    b: &Solid,
+    op: BoolOp,
+    tol: &Tolerance,
+    cancel: &AtomicBool,
+) -> Result<Solid, BooleanError> {
+    let limit = limit_for(a, b).saturating_mul(PATIENCE);
+    run(a, b, op, tol, limit, Some(cancel))
+}
+
 /// Wie [`boolean`], aber abbrechbar: Ist `cancel` `true` (vor dem Start oder währenddessen, etwa
 /// von einem anderen Thread gesetzt), endet die Operation an der nächsten Prüfstelle mit
 /// `Cancelled`. Die Arbeitsgrenze [`evaluation_limit`] gilt wie bei [`boolean`].
