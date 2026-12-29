@@ -109,3 +109,49 @@ pub(crate) fn any_later(state: &AppState, edit: Option<&StepEdit>, deps: &[Featu
     let id = edit.map(|e| e.id);
     deps.iter().any(|dep| is_later(state, id, *dep))
 }
+
+/// Ein Fenster, dessen „OK“ im Hintergrund rechnet ([`crate::background`]): „Verschieben“,
+/// „Ausrichten“ und „Maßstab“. „OK“ läuft an einer Kopie des Fensters; was davon am Fenster
+/// bleibt, trägt [`StepWindow::settle`] nach.
+pub(crate) trait StepWindow: Clone + Send + 'static {
+    fn confirm(&mut self, state: &mut AppState) -> Result<Vec<BodyRef>, String>;
+    fn error_slot(&mut self) -> &mut Option<Msg>;
+    fn step_edit(&mut self) -> Option<&mut StepEdit>;
+
+    /// „OK“; `true`: ausgeführt, das Fenster schließt.
+    fn run(&mut self, state: &mut AppState) -> bool {
+        let mut this = self.clone();
+        self.settle(state, |state, error| {
+            crate::background::in_window(state, error, move |state, error| {
+                let done = this.confirm(state).is_ok();
+                *error = this.error_slot().clone();
+                done
+            })
+        })
+    }
+
+    /// Holt jedes Bild ein „OK“ ab, das noch rechnete; `true`: ausgeführt, das Fenster schließt.
+    fn poll(&mut self, state: &mut AppState) -> bool {
+        self.settle(state, crate::background::window_done)
+    }
+
+    fn settle(
+        &mut self,
+        state: &mut AppState,
+        work: impl FnOnce(&mut AppState, &mut Option<Msg>) -> bool,
+    ) -> bool {
+        let fresh = self
+            .step_edit()
+            .is_some_and(|e| e.check_version(state).is_ok());
+        let done = work(state, self.error_slot());
+        // Eine abgelehnte Änderung gibt dem Schritt einen neuen Stand; der Inhalt ist der alte.
+        if fresh
+            && !done
+            && let Some(e) = self.step_edit()
+            && let Some(f) = state.document.feature(e.id)
+        {
+            e.version = f.version();
+        }
+        done
+    }
+}

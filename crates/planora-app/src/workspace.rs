@@ -15,6 +15,7 @@ use crate::insert::dxf_dialog::DxfDialog;
 use crate::insert::svg_dialog::SvgDialog;
 use crate::keymap::Keymap;
 use crate::move_dialog::MoveDialog;
+use crate::opening::What;
 use crate::parameter_dialog::ParameterDialog;
 use crate::places::{FavoriteChange, Places};
 use crate::scale_dialog::ScaleDialog;
@@ -2371,11 +2372,17 @@ impl Workspace {
 
     /// Öffnet Version `n` schreibgeschützt (ein zweites Mal: nur dorthin springen).
     pub fn open_version(&mut self, path: &NodePath, n: u32) -> ProjectResult<usize> {
-        if let Some(i) = self
-            .tabs
-            .iter()
-            .position(|t| t.read_only && t.path.as_ref() == Some(path) && t.based_on == Some(n))
-        {
+        self.open_version_with(path, n, None)
+    }
+
+    /// Wie [`Workspace::open_version`]; `loaded`: die Version ist schon gelesen.
+    pub(crate) fn open_version_with(
+        &mut self,
+        path: &NodePath,
+        n: u32,
+        loaded: Option<crate::opening::Loaded>,
+    ) -> ProjectResult<usize> {
+        if let Some(i) = self.version_tab(path, n) {
             self.active = i;
             return Ok(i);
         }
@@ -2384,12 +2391,13 @@ impl Workspace {
             .as_ref()
             .ok_or_else(|| ProjectError::Invalid(no_root()))?;
         let dir = lib.document_dir(path)?;
-        let (mut snapshot, mut notes) = match self
+        let store = self
             .tab_for_path(path)
-            .and_then(|i| self.tabs[i].store.as_ref())
-        {
-            Some(store) => store.load_version_noted(n)?,
-            None => read_version_noted(&dir, n)?,
+            .and_then(|i| self.tabs[i].store.as_ref());
+        let (mut snapshot, mut notes) = match (loaded, store) {
+            (Some(l), _) if l.version == n => (l.snapshot, l.notes),
+            (_, Some(store)) => store.load_version_noted(n)?,
+            (_, None) => read_version_noted(&dir, n)?,
         };
         let prepared = crate::plugin_document::prepare_sections(
             &mut self.plugins.host,
@@ -2785,7 +2793,26 @@ impl Workspace {
 
     /// Öffnet `path` im Hintergrund ([`crate::opening`]); `false`: nicht nötig oder abgeschaltet.
     pub(crate) fn open_ahead(&mut self, path: &NodePath) -> bool {
-        self.background_on && self.tab_for_path(path).is_none() && crate::opening::start(self, path)
+        self.background_on
+            && self.tab_for_path(path).is_none()
+            && crate::opening::start(self, path, What::Latest)
+    }
+
+    /// Wie [`Workspace::open_ahead`] für eine alte Version; eine offene Ansicht davon braucht es
+    /// nicht.
+    pub(crate) fn open_version_ahead(&mut self, path: &NodePath, what: What) -> bool {
+        let open = match what {
+            What::Version(n) | What::Branch(n) => self.version_tab(path, n).is_some(),
+            What::Latest | What::TakeOver(_) => false,
+        };
+        self.background_on && !open && crate::opening::start(self, path, what)
+    }
+
+    /// Der Tab, der Version `n` schreibgeschützt zeigt.
+    fn version_tab(&self, path: &NodePath, n: u32) -> Option<usize> {
+        self.tabs
+            .iter()
+            .position(|t| t.read_only && t.path.as_ref() == Some(path) && t.based_on == Some(n))
     }
 
     pub fn serve_compound_builds(&mut self, ctx: &egui::Context) {

@@ -12,6 +12,7 @@
 //! - Bei offener Skizze ist alles gesperrt ([`sketch_open_lock`]), in einer alten Version ebenso
 //!   (Hinweis „In einer alten Version lässt sich nichts ändern“).
 
+use crate::background::{self, Owner};
 use crate::dialog::{Dialog, DialogSize};
 use crate::formula_field::{
     FieldInput, FormulaField, classify, formula_text, leave_signal, stored_formula, unit_value,
@@ -24,6 +25,7 @@ use crate::workspace::DocTab;
 use planora_feature::expr::{ParamDef, evaluate_table};
 use planora_feature::{FeatureError, ParamEdit, ParamId, ParamScope, ParamUnit, Parameter};
 use planora_i18n::{DisplayUnit, current_unit, tr};
+use std::collections::VecDeque;
 
 /// Titel des Fensters.
 pub fn title() -> String {
@@ -198,6 +200,21 @@ pub struct ParameterDialog {
     pub last_rect: Option<egui::Rect>,
     /// Anzeigeeinheit der Zeilen; nach dem Umstellen lädt das Fenster neu.
     unit: DisplayUnit,
+    /// Eine Übernahme, die im Hintergrund rechnet ([`crate::background`]).
+    pending: Option<Pending>,
+    /// Feld, das beim Sperren die Tastatur hatte.
+    refocus: Option<egui::Id>,
+    /// Aktionen, die auf das Ende einer Rechnung warten.
+    queue: VecDeque<Action>,
+    /// Geschlossen, während die letzte Übernahme noch rechnet: Sie wird zu Ende gebracht, das
+    /// Fenster ist nicht mehr zu sehen.
+    closing: bool,
+}
+
+/// Siehe [`ParameterDialog::pending`].
+struct Pending {
+    /// Zeile, deren Entwurf damit übernommen ist.
+    done: Option<ParamId>,
 }
 
 impl ParameterDialog {
@@ -215,6 +232,10 @@ impl ParameterDialog {
             focus_waited: false,
             last_rect: None,
             unit: current_unit(),
+            pending: None,
+            refocus: None,
+            queue: VecDeque::new(),
+            closing: false,
         };
         d.reload(state);
         d
@@ -302,8 +323,7 @@ impl ParameterDialog {
             unit,
             comment: row.comment.clone(),
         };
-        let result = state.edit_parameter(id, edit);
-        self.finish(state, result, Some(id))
+        self.change(state, Some(id), move |s| s.edit_parameter(id, edit))
     }
 
     /// Ändert die Art einer Zeile sofort (Name, Formel und Kommentar wie im Dokument).
@@ -322,8 +342,7 @@ impl ParameterDialog {
             unit,
             comment: p.comment,
         };
-        let result = state.edit_parameter(id, edit);
-        self.finish(state, result, None)
+        self.change(state, None, move |s| s.edit_parameter(id, edit))
     }
 
     /// „Zeile hinzufügen“: neue Zeile mit Vorgaben (Plan P13).
@@ -353,8 +372,7 @@ impl ParameterDialog {
             self.confirm = Some((id, Msg::Raw(text)));
             return Ok(());
         }
-        let result = state.delete_parameter(id);
-        self.finish(state, result, None)
+        self.change(state, None, move |s| s.delete_parameter(id))
     }
 
     /// Meldung der offenen Rückfrage.
@@ -368,8 +386,7 @@ impl ParameterDialog {
         let Some((id, _)) = self.confirm.take() else {
             return Ok(());
         };
-        let result = state.replace_parameter(id);
-        self.finish(state, result, None)
+        self.change(state, None, move |s| s.replace_parameter(id))
     }
 
     /// „Abbrechen“ in der Rückfrage: nichts ändert sich.
@@ -380,6 +397,59 @@ impl ParameterDialog {
     /// Meldung unter der Tabelle (zuletzt abgelehnte Änderung).
     pub fn error(&self) -> Option<String> {
         self.error.as_ref().map(Msg::text)
+    }
+
+    /// Führt eine Änderung aus, die neu rechnet, im Programm im Hintergrund. Rechnet sie noch,
+    /// ist das Ergebnis `Ok`, und [`ParameterDialog::poll`] bringt sie zu Ende.
+    fn change(
+        &mut self,
+        state: &mut AppState,
+        done: Option<ParamId>,
+        act: impl FnOnce(&mut AppState) -> Result<(), String> + Clone + Send + 'static,
+    ) -> Result<(), String> {
+        let mut error = None;
+        let finished =
+            background::in_window_as(Owner::Parameters, state, &mut error, move |s, error| {
+                *error = act(s).err().map(Msg::Raw);
+                error.is_none()
+            });
+        self.pending = Some(Pending { done });
+        self.settle(state, finished, error)
+    }
+
+    /// Holt eine Übernahme ab, die noch rechnete.
+    fn poll(&mut self, state: &mut AppState) {
+        if self.pending.is_some() {
+            let mut error = None;
+            let finished = background::window_done_as(Owner::Parameters, state, &mut error);
+            let _ = self.settle(state, finished, error);
+        }
+    }
+
+    fn settle(
+        &mut self,
+        state: &AppState,
+        finished: bool,
+        error: Option<Msg>,
+    ) -> Result<(), String> {
+        if !finished && error.is_none() && background::running(state) {
+            return Ok(());
+        }
+        let done = self.pending.take().and_then(|p| p.done);
+        match error {
+            Some(e) => self.finish(state, Err(e.text()), None),
+            None if finished => self.finish(state, Ok(()), done),
+            // Abgebrochen: nichts geändert, die Entwürfe bleiben, Wartendes entfällt.
+            None => {
+                self.queue.clear();
+                Ok(())
+            }
+        }
+    }
+
+    /// Ist nach diesem Bild noch etwas zu tun?
+    fn busy(&self) -> bool {
+        self.pending.is_some() || !self.queue.is_empty()
     }
 
     /// Nach einer Aktion: gelungen → Zeilen aus dem neuen Stand (Umbenennen schreibt auch andere
@@ -473,6 +543,13 @@ impl ParameterDialog {
             self.reload(state);
         }
         self.locked = lock.is_some();
+        // Solange etwas rechnet, ist das Fenster gesperrt. Das Feld mit der Tastatur bekommt sie
+        // danach zurück.
+        let running = background::running(state);
+        if let Some(id) = self.refocus.take_if(|_| !running) {
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
+        let free = lock.is_none() && !running;
         let mut open = true;
         let mut actions = Vec::new();
         let mut footer_actions = Vec::new();
@@ -494,14 +571,14 @@ impl ParameterDialog {
                         );
                         ui.add_space(SPACE_2);
                     }
-                    ui.add_enabled_ui(lock.is_none(), |ui| {
+                    ui.add_enabled_ui(free, |ui| {
                         self.table(ui, state, table_h, &mut actions);
                     });
                 },
                 |ui| {
                     footer(
                         ui,
-                        lock.is_none(),
+                        free,
                         confirm.as_deref(),
                         live.as_deref(),
                         error.as_deref(),
@@ -519,7 +596,10 @@ impl ParameterDialog {
 
     /// Führt die Aktionen eines Bildes aus; Meldungen stehen danach im Fenster (`error`).
     fn apply(&mut self, actions: Vec<Action>, state: &mut AppState) {
-        for a in actions {
+        self.queue.extend(actions);
+        while !background::running(state)
+            && let Some(a) = self.queue.pop_front()
+        {
             let _ = match a {
                 Action::Commit(id) => self.commit(id, state),
                 Action::Unit(id, unit) => self.set_unit(id, unit, state),
@@ -745,15 +825,25 @@ pub fn show_in_tab(ctx: &egui::Context, tab: &mut DocTab) {
     let Some(mut dialog) = tab.parameter_dialog.take() else {
         return;
     };
-    let (open, actions) = dialog.draw(ctx, &tab.state, tab.read_only);
-    if !actions.is_empty() {
+    let (mut open, actions) = if dialog.closing {
+        (false, Vec::new())
+    } else {
+        dialog.draw(ctx, &tab.state, tab.read_only)
+    };
+    if !actions.is_empty() || dialog.busy() {
         tab.observe_history(false);
         let before = tab.state.document.edit_count();
+        dialog.poll(&mut tab.state);
         dialog.apply(actions, &mut tab.state);
+        if dialog.pending.is_some() && dialog.refocus.is_none() {
+            dialog.refocus = ctx.memory(|m| m.focused());
+        }
         if tab.state.document.edit_count() != before {
             tab.after_parameter_change();
         }
     }
+    dialog.closing = !open;
+    open |= dialog.busy();
     if open {
         tab.parameter_dialog = Some(dialog);
     }
@@ -762,8 +852,9 @@ pub fn show_in_tab(ctx: &egui::Context, tab: &mut DocTab) {
 /// Bearbeiten → Parameter …: öffnet das Fenster (ein offenes bleibt, wie es ist, samt
 /// Entwürfen).
 pub fn open(tab: &mut DocTab) {
-    if tab.parameter_dialog.is_none() {
-        tab.parameter_dialog = Some(ParameterDialog::new(&tab.state));
+    match &mut tab.parameter_dialog {
+        Some(d) => d.closing = false,
+        None => tab.parameter_dialog = Some(ParameterDialog::new(&tab.state)),
     }
 }
 

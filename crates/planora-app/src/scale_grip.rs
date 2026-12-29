@@ -202,6 +202,10 @@ fn drag_to(rect: Rect, state: &AppState, d: &mut ScaleDrag, p: Pos2) -> Option<f
 /// `true`, solange ein Pfeil den Zeiger nimmt: Dann wählt ein Klick nichts und die Ansicht dreht
 /// nicht.
 pub(crate) fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2>) -> bool {
+    // Rechnet „OK“ gerade ([`crate::background`]), nimmt das Fenster nichts an.
+    if crate::background::running(state) {
+        return false;
+    }
     let Some(before) = state.scale_dialog.as_ref().map(|d| d.grip) else {
         return false;
     };

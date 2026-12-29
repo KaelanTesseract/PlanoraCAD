@@ -3,8 +3,9 @@
 //! `2026-12-29-rechnen-im-hintergrund-design.md`).
 //!
 //! Neuberechnen hängt nur vom Dokument ab. Ein Ergebnis gilt darum genau dann, wenn das Dokument
-//! am Anfang der Rechnung dasselbe war: gleiches Modell und gleiche Versionen ([`Start`]). Passt
-//! es nicht, rechnet das Dokument selbst; ein veraltetes Ergebnis kommt so nie hinein.
+//! am Anfang der Rechnung dasselbe war: gleiches Modell und gleiche Versionen ([`Start`]).
+//! Skizzen zählen dabei nach ihrem Inhalt: Ein Befehl, der seine Skizze selbst anlegt, gibt ihr in
+//! jedem Lauf einen neuen Stand. Passt es nicht, rechnet das Dokument selbst; ein veraltetes Ergebnis kommt so nie hinein.
 //!
 //! Beides gilt je Thread und nur für die Dauer eines Aufrufs. So erreicht es auch Rechnungen tief
 //! in einem Befehl (Rückgängig baut ein neues Dokument), ohne dass jede Stelle davon weiß.
@@ -46,7 +47,7 @@ impl Start {
             && self.rewire_after == doc.rewire_after
             && self.chord_tolerance == doc.chord_tolerance
             && self.versions.iter().copied().eq(versions(doc))
-            && self.model.same_model(&doc.snapshot())
+            && self.model.same_model_rebuilt(&doc.snapshot())
     }
 }
 

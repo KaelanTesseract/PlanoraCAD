@@ -478,6 +478,16 @@ impl SketchFeature {
         self.copies.len() != before
     }
 
+    /// Wie `==`, aber zwei getrennt gebaute Skizzen mit gleichem Inhalt sind gleich
+    /// ([`Sketch::same_content`]).
+    pub(crate) fn same_content(&self, other: &Self) -> bool {
+        self.sketch.same_content(&other.sketch)
+            && self.plane == other.plane
+            && self.copies == other.copies
+            && self.formulas == other.formulas
+            && self.text_formulas == other.text_formulas
+    }
+
     /// Entfernt Projektionen, deren Kurve in der Skizze nicht mehr lebt; `true`, wenn sich
     /// etwas änderte.
     pub fn prune_copies(&mut self) -> bool {

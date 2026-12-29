@@ -99,10 +99,23 @@ impl Done {
 type Command = Box<dyn FnOnce(&mut AppState)>;
 type WindowCommand = Box<dyn FnOnce(&mut AppState, &mut Option<Msg>) -> bool>;
 
+/// Das Fenster, dem eine Rechnung gehört; nur dieses holt sie ab ([`window_done_as`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Owner {
+    /// Das Fenster des laufenden Befehls; davon ist höchstens eins offen.
+    Command,
+    /// Das Fenster „Parameter“, das neben einem Befehl offen sein kann.
+    Parameters,
+}
+
 /// Wer den Befehl zu Ende bringt.
 enum Then {
     /// Ein Befehlsfenster ([`in_window`]); `seen`: Es hat in diesem Bild nachgesehen.
-    Window { command: WindowCommand, seen: bool },
+    Window {
+        command: WindowCommand,
+        owner: Owner,
+        seen: bool,
+    },
     /// Ein Befehl ohne Fenster ([`run`]).
     Command(Command),
     /// Rückgängig (`undo`) oder Wiederholen ([`jump`]).
@@ -201,6 +214,16 @@ pub fn in_window(
     error: &mut Option<Msg>,
     command: impl FnOnce(&mut AppState, &mut Option<Msg>) -> bool + Clone + Send + 'static,
 ) -> bool {
+    in_window_as(Owner::Command, state, error, command)
+}
+
+/// Wie [`in_window`] für das Fenster `owner`.
+pub(crate) fn in_window_as(
+    owner: Owner,
+    state: &mut AppState,
+    error: &mut Option<Msg>,
+    command: impl FnOnce(&mut AppState, &mut Option<Msg>) -> bool + Clone + Send + 'static,
+) -> bool {
     if !state.background_on {
         return command(state, error);
     }
@@ -210,6 +233,7 @@ pub fn in_window(
     let ahead = command.clone();
     let then = Then::Window {
         command: Box::new(command),
+        owner,
         seen: true,
     };
     let ahead = move |st: &mut AppState| {
@@ -217,17 +241,27 @@ pub fn in_window(
     };
     start(state, ahead, then);
     *error = None;
-    finish_window(state, error, PATIENCE)
+    finish_window(owner, state, error, PATIENCE)
 }
 
 /// Fragt im Fenster nach seinem laufenden Befehl; `true`: ausgeführt, das Fenster schließt.
 pub fn window_done(state: &mut AppState, error: &mut Option<Msg>) -> bool {
-    finish_window(state, error, Duration::ZERO)
+    window_done_as(Owner::Command, state, error)
 }
 
-fn finish_window(state: &mut AppState, error: &mut Option<Msg>, wait: Duration) -> bool {
+/// Wie [`window_done`] für das Fenster `owner`.
+pub(crate) fn window_done_as(owner: Owner, state: &mut AppState, error: &mut Option<Msg>) -> bool {
+    finish_window(owner, state, error, Duration::ZERO)
+}
+
+fn finish_window(
+    owner: Owner,
+    state: &mut AppState,
+    error: &mut Option<Msg>,
+    wait: Duration,
+) -> bool {
     match state.background.as_mut().map(|r| &mut r.then) {
-        Some(Then::Window { seen, .. }) => *seen = true,
+        Some(Then::Window { seen, owner: o, .. }) if *o == owner => *seen = true,
         _ => return false,
     }
     match ended(state, wait) {

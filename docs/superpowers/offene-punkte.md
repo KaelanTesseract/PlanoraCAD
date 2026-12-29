@@ -5363,8 +5363,9 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   verschieben“, Teilen, Kombinieren), nicht für Extrusion, Drehung und Schale. Wer schneller bestätigt, als die
   Vorschau fertig ist, wartet doppelt und erfährt nicht, wenn nur das Netz scheitert.~~ Erledigt (2026-12-29, T-B7, Entwurf
   `specs/2026-12-29-rechnen-im-hintergrund-design.md`). Offen:
-  - Parameterfenster, Verschieben, Ausrichten und Maßstab rechnen weiter im Fenster, ebenso eine alte Version öffnen und
-    eine Sperre übernehmen.
+  - ~~Parameterfenster, Verschieben, Ausrichten und Maßstab rechnen weiter im Fenster, ebenso eine alte Version öffnen und
+    eine Sperre übernehmen.~~ Erledigt (2026-12-29, Rest von T-B7). „Version wiederherstellen“ und das Wiederherstellen
+    nach einem Absturz rechnen noch im Fenster.
   - Legt ein Befehl selbst eine Skizze an, rechnet er nach dem Hintergrundlauf noch einmal im Fenster.
   - Vernetzen lässt sich nicht unterbrechen; nach „Abbrechen“ läuft der Thread unsichtbar kurz nach.
 - **Zeichnungsansicht mit modellierten Gängen** (M10x1,5, Release unter Windows, Einzelmessungen vom 27.12.2026; von

@@ -10,7 +10,7 @@ Paket 3b vor 0.0.2-dev.10. Ziel wie in Fusion: Eine lange Rechnung lässt sich a
 | Zeitleiste: Marker, Unterdrücken, Löschen, Umordnen | alles hinter der Stelle | steht |
 | Rückgängig und Wiederholen | das ganze Dokument neu | steht |
 | Öffnen | Datei lesen, das ganze Dokument, Netze | steht |
-| Parameter, Verschieben, Ausrichten, Maßstab | alles hinter der Änderung | steht, bleibt vorerst so |
+| Parameter, Verschieben, Ausrichten, Maßstab | alles hinter der Änderung | rechnet im Hintergrund |
 | Vorschau, Export, Verbund-Körper, Miniaturen | | schon im Hintergrund |
 
 ## Gedanke: erst auf einer Kopie, dann nachspielen
@@ -19,7 +19,7 @@ Ein Befehl besteht aus Prüfen, Anlegen, Neuberechnen, Aufräumen bei Fehlern un
 1. **Voraus:** Ein Arbeitsthread führt genau denselben Befehl auf einer Kopie aus (`AppState::rehearsal`). `planora_feature::ahead::record` hält jede Neuberechnung mit ihrem Anfangsstand fest.
 2. **Nachspielen:** Das Fenster führt den Befehl am richtigen Dokument aus. Trifft eine Neuberechnung auf einen bekannten Anfangsstand, übernimmt sie das fertige Ergebnis (`ahead::replay`). Die Netze kommen ebenfalls von der Kopie.
 
-Ein Ergebnis gilt nur, wenn Modell, Versionen und Ergebnisstände gleich sind. Neuberechnen hängt nur davon ab. Passt etwas nicht, rechnet das Dokument selbst. Ein veraltetes Ergebnis kann so nicht hineingeraten, auch nicht durch einen vergessenen Sonderfall.
+Ein Ergebnis gilt nur, wenn Modell, Versionen und Ergebnisstände gleich sind. Neuberechnen hängt nur davon ab. Legt ein Befehl selbst eine Skizze an, bekommt sie in jedem Lauf einen eigenen Stand; dann zählt ihr Inhalt (`Sketch::same_content`). Passt etwas nicht, rechnet das Dokument selbst. Ein veraltetes Ergebnis kann so nicht hineingeraten, auch nicht durch einen vergessenen Sonderfall.
 
 ## Zustände
 ```
@@ -35,7 +35,7 @@ ruht ── Befehl ──> rechnet ── fertig ──> nachspielen ──> ruh
 ## Verhalten der Fenster
 - Unten im Hauptfenster steht „Wird berechnet …“ mit „Abbrechen“. Esc bricht ebenfalls ab.
 - Das Befehlsfenster bleibt offen und ist gesperrt. Nach Erfolg schließt es. Nach Abbruch oder Fehler ist es wieder frei, alle Eingaben stehen noch da.
-- Schließt der Nutzer das Fenster am Kreuz, endet die Rechnung.
+- Schließt der Nutzer das Fenster am Kreuz, endet die Rechnung. Nur im Parameterfenster gilt die letzte Eingabe schon als bestätigt: Sie wird noch zu Ende gerechnet und übernommen.
 - Ansicht drehen, zoomen, auswählen und andere Tabs gehen weiter.
 - Rückgängig und Wiederholen sind so lange gesperrt.
 - Ändert etwas das Modell (zum Beispiel ein Plug-in), endet die Rechnung mit „Das Dokument hat sich geändert“. Zeichnungen und Ansichten zählen nicht dazu.
@@ -47,8 +47,6 @@ Das Flag gilt für den ganzen Arbeitsthread. Die Neuberechnung prüft es vor jed
 Scheitert der Schritt auf der Kopie, scheitert er beim Nachspielen genauso, mit derselben Meldung im Fenster und ohne neue Rechnung. Endet der Thread ohne Ergebnis, meldet das Fenster es und ändert nichts.
 
 ## Grenzen
-- Legt ein Befehl eine Skizze erst selbst an, bekommt sie in jedem Lauf einen eigenen Stand. Das Ergebnis passt dann nicht, und das Fenster rechnet wie bisher.
-- Beim Öffnen gilt dasselbe, wenn ein Plug-in seine Daten umstellt.
-- Parameterfenster, Verschieben, Ausrichten und Maßstab haben eigene Wege ohne `finish_run` und rechnen weiter im Fenster.
-- Beim Öffnen einer alten Version (Versionen) und beim Übernehmen einer Sperre rechnet ebenfalls das Fenster.
+- Stellt ein Plug-in beim Öffnen seine Daten um, passt das Ergebnis nicht, und das Fenster rechnet wie bisher.
+- „Version wiederherstellen“ und das Wiederherstellen nach einem Absturz rechnen weiter im Fenster.
 - Tests und Abläufe ohne Fenster rechnen wie bisher sofort. Nur das Programm schaltet den Hintergrund ein.

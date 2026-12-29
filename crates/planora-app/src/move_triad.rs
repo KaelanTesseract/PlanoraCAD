@@ -295,6 +295,10 @@ fn drag_to(
 /// `true`, solange ein Griff den Zeiger nimmt: Dann wählt ein Klick nichts und die Ansicht dreht
 /// nicht.
 pub(crate) fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2>) -> bool {
+    // Rechnet „OK“ gerade ([`crate::background`]), nimmt das Fenster nichts an.
+    if crate::background::running(state) {
+        return false;
+    }
     let Some(mut dialog) = state.move_dialog.take() else {
         return false;
     };

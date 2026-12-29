@@ -70,6 +70,31 @@ fn a_finished_run_is_taken_over() {
     assert_eq!(state(&d), state(&plain));
 }
 
+/// Legt der Befehl seine Skizze erst selbst an, hat sie in jedem Lauf einen anderen Stand
+/// ([`planora_sketch::model::Sketch::revision`]), aber denselben Inhalt.
+#[test]
+fn a_command_with_its_own_sketch_is_taken_over() {
+    let mut d = Document::new();
+    plate(&mut d);
+    let mut copy = d.clone();
+    let (_, done) = ahead::record(&flag(), || hole(&mut copy, 20.0)).unwrap();
+    let mut plain = d.clone();
+    hole(&mut plain, 20.0);
+    let work = effort(|| {
+        ahead::replay(done, || hole(&mut d, 20.0));
+    });
+    assert_eq!(work, 0, "das Dokument rechnet nicht noch einmal");
+    assert_eq!(state(&d), state(&plain));
+
+    // Eine Skizze mit anderem Inhalt ist ein anderes Modell.
+    let mut copy = d.clone();
+    let (_, done) = ahead::record(&flag(), || hole(&mut copy, 50.0)).unwrap();
+    let mut plain = d.clone();
+    hole(&mut plain, 51.0);
+    ahead::replay(done, || hole(&mut d, 51.0));
+    assert_eq!(state(&d), state(&plain));
+}
+
 #[test]
 fn a_run_for_another_state_is_not_taken_over() {
     let mut d = Document::new();

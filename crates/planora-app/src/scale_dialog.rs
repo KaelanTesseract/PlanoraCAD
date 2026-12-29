@@ -35,7 +35,7 @@ use crate::snap_pick::{
     SnapHit, SnapPick, face_snap_at, on_ucs_center, only_too_late, snap_candidates,
 };
 use crate::state::{AppState, PickFilter};
-use crate::step_edit::{StepEdit, any_later, body_lost};
+use crate::step_edit::{StepEdit, StepWindow as _, any_later, body_lost};
 
 /// Die Auswahlfelder des Fensters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -788,8 +788,16 @@ impl ScaleDialog {
 
     /// Zeigt das Fenster; `true`, solange es offen bleiben soll.
     pub fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
+        if self.poll(state) {
+            ScaleDialog::finish(state);
+            return false;
+        }
+        // Rechnet der Schritt noch, ist das Fenster gesperrt ([`crate::background`]).
+        let busy = crate::background::running(state);
         let before = state.move_preview.clone();
-        let _ = self.sync(state);
+        if !busy {
+            let _ = self.sync(state);
+        }
         request_preview_frame(ctx, state, before.as_ref());
         let mut open = true;
         let (mut ok, mut cancel, mut escape) = (false, false, false);
@@ -800,6 +808,9 @@ impl ScaleDialog {
             .id(egui::Id::unique("scale_dialog"))
             .open(&mut open)
             .show(ctx, |ui| {
+                if busy {
+                    ui.disable();
+                }
                 // Abgedockt kann die Closure mehrmals je Bild laufen: Ergebnisse neu sammeln.
                 ok = false;
                 cancel = false;
@@ -835,8 +846,14 @@ impl ScaleDialog {
                 cancel = true;
             }
         }
+        if busy && open {
+            if cancel {
+                crate::background::cancel(state);
+            }
+            return true;
+        }
         let keep = if ok {
-            self.ok(state).is_err()
+            !self.run(state)
         } else {
             let editing = self.editing();
             open && !cancel && editing.is_none_or(|id| state.document.feature(id).is_some())
@@ -987,6 +1004,10 @@ fn point_under(state: &AppState, cursor: glam::Vec2, viewport: glam::Vec2) -> Op
 /// Eingaben der Ansicht, solange das Feld „Punkt“ wartet: hervorheben, was der Klick nähme, und ihn
 /// nehmen. Über einer Fläche stehen ihre Ecken da.
 pub(crate) fn view_input(response: &egui::Response, rect: egui::Rect, state: &mut AppState) {
+    // Rechnet „OK“ gerade ([`crate::background`]), nimmt das Fenster nichts an.
+    if crate::background::running(state) {
+        return;
+    }
     let Some(mut dialog) = state.scale_dialog.take() else {
         return;
     };
@@ -1080,5 +1101,19 @@ impl AppState {
                 self.fail(e)
             }
         }
+    }
+}
+
+impl crate::step_edit::StepWindow for ScaleDialog {
+    fn confirm(&mut self, state: &mut AppState) -> Result<Vec<BodyRef>, String> {
+        self.ok(state)
+    }
+
+    fn error_slot(&mut self) -> &mut Option<Msg> {
+        &mut self.error
+    }
+
+    fn step_edit(&mut self) -> Option<&mut StepEdit> {
+        self.editing.as_mut()
     }
 }
