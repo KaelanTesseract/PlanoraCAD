@@ -1152,6 +1152,8 @@ fn invalid(solid: &Solid, e: &ValidationError) -> Skip {
             face = face_name(solid, f)
         ),
         V::HoleAcrossSeam(f) => tr!("step-r-hole-seam", face = face_name(solid, f)),
+        V::EdgeEnd(k) => tr!("step-r-edge-end", place = edge_place(solid, k)),
+        V::LoopLayout(f) => tr!("step-r-loop-layout", face = face_name(solid, f)),
     };
     Skip(tr!("step-r-body-invalid", why = why))
 }
@@ -2234,7 +2236,17 @@ pub fn build_solid(
     stop()?;
     // Erst prüfen, dann vernetzen: Das Netz für das Volumen setzt gültige Topologie voraus. Die
     // Prüfung am Ende (nach dem Umdrehen) verlangt der Ablauf des Plans; sie ist billig.
-    validate(&solid).map_err(|e| invalid(&solid, &e))?;
+    if let Err(e) = validate(&solid) {
+        // Dafür haben die eigenen Prüfungen unten genauere Meldungen.
+        if matches!(
+            e,
+            ValidationError::EdgeEnd(_) | ValidationError::LoopLayout(_)
+        ) {
+            check_face_loops(&solid)?;
+            check_edges(&solid, tol)?;
+        }
+        return Err(invalid(&solid, &e));
+    }
     check_face_loops(&solid)?;
     check_open_seams(&solid)?;
     stop()?;

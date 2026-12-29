@@ -238,6 +238,8 @@ mod touching_curved;
 mod transform;
 #[path = "uv.rs"]
 mod uv;
+#[path = "validate_layout.rs"]
+mod validate_layout;
 // --- END Testliste ---
 
 /// Schlägt fehl, wenn eine Datei in `tests/` nicht in der Liste oben steht (sie liefe sonst
