@@ -44,8 +44,8 @@ fn perp_at_point_on_the_freeform_plate() {
     let mut s = AppState::new();
     let shape = Arc::new(StepShape::with_solid(text, 1e-6, solid));
     s.import_step(vec![("Platte".into(), shape)]).unwrap();
-    let solid = s.bodies[0].solid.clone();
-    let solid = &*solid;
+    let shared = s.bodies[0].solid.clone();
+    let solid = &*shared;
     let tol = Tolerance::default();
     // Die Deckfläche ist die ebene Fläche mit den meisten Innenschleifen.
     let (id, f) = solid
@@ -76,4 +76,27 @@ fn perp_at_point_on_the_freeform_plate() {
         "{strecke:?}"
     );
     assert!(achse < 0.1 * netz, "Achse {achse:.1} ms, Netz {netz:.0} ms");
+    // Anlegen und Rückgängig ändern den Körper nicht: Das Netz bleibt (M-B10).
+    let probe = median_ms(|| {
+        FaceRef::from_face(solid, id, &tol).unwrap();
+    });
+    let keep = s.bodies[0].solid.clone();
+    let def = af.def.clone();
+    let before = s.document.snapshot();
+    let add = median_ms(|| {
+        s.add_axis(def.clone()).unwrap();
+    });
+    // Abwechselnd ohne und mit den Achsen, wie Rückgängig und Wiederholen.
+    let after = s.document.snapshot();
+    let mut back = false;
+    let undo = median_ms(|| {
+        back = !back;
+        let to = if back { &before } else { &after };
+        s.restore_document(to.clone()).unwrap();
+    });
+    eprintln!("Prüfpunkt {probe:.0} ms, OK {add:.0} ms, zurück {undo:.0} ms");
+    assert!(Arc::ptr_eq(&keep, &s.bodies[0].solid));
+    for (what, ms) in [("OK", add), ("zurück", undo)] {
+        assert!(ms < 0.6 * netz, "{what} {ms:.0} ms, Netz {netz:.0} ms");
+    }
 }

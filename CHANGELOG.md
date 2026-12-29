@@ -62,6 +62,8 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Behoben
 
+- Zeichnung: Eine Platte mit hunderten Freiformlöchern lässt sich jetzt auch genau von der Seite zeichnen. Vorher kam nach langem Rechnen „zu aufwendig“.
+- An großen Freiformkörpern gehen Schritte, die den Körper nicht ändern (Achse, Punkt, Skizze), samt Rückgängig sofort. Vorher wurde jedes Mal das ganze Netz neu gerechnet, rund eine Sekunde.
 - STEP-Dateien: Ovale Zylinder und Kegel bleiben beim Lesen ovale Flächen und werden nicht mehr zu Freiformflächen. Angeschnittene Ringe und Schnitte dicht am Pol einer Kugel lehnt das Programm nicht mehr ab.
 - „Messen“ zeigt Volumen und Fläche jetzt auch dann richtig, wenn eine geschlossene Freiformfläche eine Bohrung hat.
 - Esc bei offener Auswahlliste schließt nur noch die Liste. Vorher schloss sich das ganze Fenster.

@@ -169,6 +169,7 @@ pub mod replace_face_dialog;
 pub mod revolve_dialog;
 pub mod revolve_grip;
 pub mod running_command;
+mod same_solid;
 pub mod scale_dialog;
 pub mod scale_grip;
 pub mod section_analysis;

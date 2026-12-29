@@ -117,6 +117,8 @@ struct Ev<'a> {
     samples: OnceCell<(Vec<f64>, Vec<DVec2>)>,
     /// Kreis, auf dem das Bild liegt (siehe [`arc_of`]).
     arc: OnceCell<Option<(DVec2, f64, f64)>>,
+    /// Strecke, auf der das Bild liegt (siehe [`straight_of`]).
+    straight: OnceCell<Option<(DVec2, DVec2, f64)>>,
     /// Obere Schranke der Bildgeschwindigkeit |dp/dt|.
     speed: OnceCell<f64>,
 }
@@ -199,6 +201,7 @@ impl<'a> Ev<'a> {
             kind,
             samples: OnceCell::new(),
             arc: OnceCell::new(),
+            straight: OnceCell::new(),
             speed: OnceCell::new(),
         })
     }
@@ -366,6 +369,10 @@ fn cross_in(ctx: &Ctx, a: &Ev, b: &Ev) -> Result<Vec<Cross>, DrawError> {
         // Dieselbe Kreislinie mit Freiformkurven (Schraubenkanten längs der Achse gesehen).
         (Kind::Free { .. }, _) | (_, Kind::Free { .. }) if same_arc(a, b) => Vec::new(),
         (Kind::Line { .. }, Kind::Line { .. }) => line_line(a, b),
+        // Dieselbe Gerade (ebene Ränder genau von der Seite, etwa die Lochränder einer Platte).
+        _ if same_straight(ctx, a, b) => Vec::new(),
+        // Zwei gleiche Freiformkurven hintereinander (etwa ein Muster gleicher Löcher).
+        (Kind::Free { .. }, Kind::Free { .. }) if same_net(ctx, a, b) => Vec::new(),
         (Kind::Line { .. }, Kind::Conic { .. }) => line_conic(ctx, a, b),
         (Kind::Conic { .. }, Kind::Line { .. }) => line_conic(ctx, b, a)
             .into_iter()
@@ -460,6 +467,95 @@ fn arc_of(e: &Ev, near: f64) -> Option<(DVec2, f64, f64)> {
         // Ohne Bézier-Stücke gibt es keine Schranke.
         Kind::Free { .. } => None,
     }
+}
+
+/// Liegen beide Bilder auf derselben Geraden, zusammen höchstens [`Ctx::near`] daneben? Wo sie sich
+/// überdecken, gibt es dann keine querende Kreuzung; ihre Enden teilen über die Fußpunkte.
+/// Die Zerlegung liefe sonst überall bis zu den kleinsten Stücken hinab: 484 Lochränder einer
+/// Platte genau von der Seite brauchten so mehr als [`MAX_PAIR_TESTS`] Schritte.
+fn same_straight(ctx: &Ctx, a: &Ev, b: &Ev) -> bool {
+    let near = ctx.near();
+    let line = |e: &Ev| *e.straight.get_or_init(|| straight_of(e, near));
+    let (Some((pa, qa, da)), Some((pb, qb, db))) = (line(a), line(b)) else {
+        return false;
+    };
+    // An der längeren Strecke messen: Deren Richtung ist genauer.
+    let (p, q, x, y) = if pa.distance(qa) >= pb.distance(qb) {
+        (pa, qa, pb, qb)
+    } else {
+        (pb, qb, pa, qa)
+    };
+    let n = (q - p).normalize().perp();
+    n.dot(x - p).abs().max(n.dot(y - p).abs()) + da + db <= near
+}
+
+/// Strecke, von der das ganze Bild höchstens `near` abweicht: ihre Enden und eine Schranke der
+/// Abweichung. Freiform: Die Kurve liegt in der Hülle ihrer Kontrollpunkte (Gewichte positiv).
+fn straight_of(e: &Ev, near: f64) -> Option<(DVec2, DVec2, f64)> {
+    let pts: Vec<DVec2> = match &e.kind {
+        Kind::Line { .. } => {
+            let (a, b) = range(&e.s);
+            vec![e.p(a), e.p(b)]
+        }
+        Kind::Conic { c, u, v } => {
+            let (long, short) = if u.length() >= v.length() {
+                (*u, *v)
+            } else {
+                (*v, *u)
+            };
+            // Das Bild liegt im Parallelogramm c ± u ± v.
+            vec![
+                *c - long - short,
+                *c - long + short,
+                *c + long - short,
+                *c + long + short,
+            ]
+        }
+        Kind::Free { segs, ex, ey, .. } => segs
+            .iter()
+            .flat_map(|g| &g.control)
+            .map(|q| DVec2::new(q.dot(*ex), q.dot(*ey)))
+            .collect(),
+    };
+    let first = *pts.first()?;
+    let far = |from: DVec2| {
+        pts.iter()
+            .copied()
+            .max_by(|x, y| x.distance(from).total_cmp(&y.distance(from)))
+    };
+    let p = far(first)?;
+    let q = far(p)?;
+    // Zu kurz für eine Richtung.
+    if !exceeds(p.distance(q), 1e3 * near) {
+        return None;
+    }
+    let n = (q - p).normalize().perp();
+    let dev = pts.iter().map(|x| n.dot(*x - p).abs()).fold(0.0, f64::max);
+    (dev <= near).then_some((p, q, dev))
+}
+
+/// Haben beide Freiformkurven dasselbe Bild, Stück für Stück (gleiche Gewichte, Kontrollpunkte im
+/// Bild höchstens [`Ctx::near`] auseinander), vorwärts oder rückwärts durchlaufen? Bei gleichen
+/// Gewichten liegen die Kurven dann überall höchstens so weit auseinander.
+fn same_net(ctx: &Ctx, a: &Ev, b: &Ev) -> bool {
+    let (Kind::Free { segs: sa, .. }, Kind::Free { segs: sb, .. }) = (&a.kind, &b.kind) else {
+        return false;
+    };
+    if sa.is_empty() || sa.len() != sb.len() {
+        return false;
+    }
+    let same = |x: &BezierSegment, y: &BezierSegment, back: bool| {
+        let n = x.control.len();
+        n == y.control.len()
+            && (0..n).all(|i| {
+                let j = if back { n - 1 - i } else { i };
+                (x.weights[i] - y.weights[j]).abs() <= 1e-12 * x.weights[i]
+                    && proj(ctx.basis, x.control[i] - y.control[j]).length() <= ctx.near()
+            })
+    };
+    let m = sa.len();
+    (0..m).all(|i| same(&sa[i], &sb[i], false))
+        || (0..m).all(|i| same(&sa[i], &sb[m - 1 - i], true))
 }
 
 /// Liegen zwei projizierte Kegelschnitte auf derselben Kurve? Die Bildkurve
@@ -1607,6 +1703,50 @@ mod tests {
         let ev = |s| Ev::new(s, &top, DVec3::ZERO).unwrap();
         assert!(cross_in(&ctx, &ev(&a), &ev(&b)).unwrap().is_empty());
         assert_eq!(pairs.get(), MAX_PAIR_TESTS, "keine Zerlegung");
+    }
+
+    /// Ebene Ränder genau von der Seite liegen auf einer Geraden, gleiche Freiformkurven
+    /// hintereinander auf demselben Bild: keine Zerlegung. Knapp daneben gilt beides nicht.
+    #[test]
+    fn copies_and_flat_rims_seen_from_the_side_need_no_subdivision() {
+        let front = Basis::of(ViewKind::Front);
+        let rim = |x: f64, y: f64, z: f64, lift: f64| {
+            let p: Vec<DVec3> = [(0.0, 0.0), (1.0, 2.0), (3.0, 2.5), (4.0, -1.0), (6.0, 0.5)]
+                .iter()
+                .enumerate()
+                .map(|(i, q)| DVec3::new(x + q.0, y + q.1, z + lift * (i % 3) as f64))
+                .collect();
+            stroke(spline(&p, &[1.0; 5]), 0.0, 1.0)
+        };
+        let circle = |x: f64, z: f64| {
+            let frame = planora_math::Frame {
+                origin: DVec3::new(x, 0.0, z),
+                ..planora_math::Frame::WORLD
+            };
+            stroke(Curve::Circle { frame, radius: 2.0 }, 0.0, 6.0)
+        };
+        let steps = |a: &Stroke, b: &Stroke| {
+            let pairs = Cell::new(0);
+            let c = ctx(&front, &pairs);
+            let ev = |s| Ev::new(s, &front, DVec3::ZERO).unwrap();
+            let roots = cross_in(&c, &ev(a), &ev(b)).unwrap();
+            (roots.iter().filter(|c| c.transversal).count(), pairs.get())
+        };
+        let a = rim(0.0, 0.0, 5.0, 0.0);
+        assert_eq!(steps(&a, &rim(1.3, 7.0, 5.0, 0.0)), (0, 0), "versetzt");
+        assert_eq!(steps(&a, &circle(1.0, 5.0)), (0, 0), "Kreis");
+        assert_eq!(steps(&circle(0.0, 5.0), &circle(1.0, 5.0)), (0, 0));
+        let edge = line(DVec3::new(-5.0, 1.0, 5.0), DVec3::X, 0);
+        assert_eq!(steps(&edge, &a), (0, 0), "Kante");
+        // Gleiche räumliche Ränder hintereinander.
+        let wavy = rim(0.0, 0.0, 5.0, 0.7);
+        assert_eq!(steps(&wavy, &rim(0.0, 9.0, 5.0, 0.7)), (0, 0), "Muster");
+        // Etwas tiefer ist es weder dasselbe Bild noch dieselbe Gerade.
+        assert!(steps(&a, &rim(1.3, 7.0, 5.0 - 1e-3, 0.0)).1 > 0);
+        assert!(steps(&wavy, &rim(1e-3, 9.0, 5.0, 0.7)).1 > 0);
+        // Eine querende Kante bleibt eine Kreuzung.
+        let across = line(DVec3::new(2.0, 0.0, 0.0), DVec3::Z, 0);
+        assert_eq!(steps(&across, &a).0, 1);
     }
 
     /// Das Zusammenfassen über Fächer liefert dasselbe wie der Vergleich mit allen bisherigen

@@ -219,6 +219,8 @@ pub struct Body {
     /// Flächenmarken unverändert.
     pub stamp: u64,
     pub mesh: Mesh,
+    /// Sehnentoleranz, mit der `mesh` gerechnet ist (Netz-Körper: 0).
+    pub(crate) mesh_tolerance: f64,
     /// Suchbaum der Dreiecke und Hüllboxen der Kanten für die Auswahl (aus `mesh`); bei gleichem
     /// [`Body::stamp`] geteilt mit dem alten Körper.
     pub pick_index: Arc<planora_render::PickBvh>,
@@ -2136,7 +2138,21 @@ impl AppState {
                 .body_display_name(v.body)
                 .unwrap_or_else(|| v.name.clone());
             let kind = body_kind(&self.document, v.body);
-            let make = || self.make_body(kind, name.clone(), v.body, v.solid.clone());
+            // Derselbe Körper wie vorher: Netz, Masse und Auswahlhilfen weiter nutzen (M-B10).
+            let before = self.bodies.iter().find(|b| {
+                b.source == v.body
+                    && b.kind != BodyKind::Mesh
+                    && b.mesh_tolerance == self.chord_tolerance
+                    && crate::same_solid::same_solid(&b.solid, v.solid)
+            });
+            let make = || match before {
+                Some(b) => Ok(Body {
+                    name: name.clone(),
+                    kind,
+                    ..b.clone()
+                }),
+                None => self.make_body(kind, name.clone(), v.body, v.solid.clone()),
+            };
             match crate::background::body(&self.document, v.body, make) {
                 Ok(b) => bodies.push(b),
                 Err(e) => failed.push(tr!("tree-status-line", name = &name, error = e)),
@@ -4138,6 +4154,7 @@ impl AppState {
             solid: Arc::new(solid),
             stamp,
             mesh,
+            mesh_tolerance: self.chord_tolerance,
             pick_index,
             edge_boxes,
             mass,

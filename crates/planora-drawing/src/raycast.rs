@@ -146,7 +146,8 @@ pub trait Caster {
         None
     }
 
-    /// Flicken, die streifende Strahlen bisher untersucht haben (Maß für die Rechenzeit).
+    /// Flicken, die streifende Strahlen bisher untersucht haben (Maß für die Rechenzeit):
+    /// an Gewindeflanken alle, an anderen Freiformflächen im Mittel je Körper.
     fn patch_visits(&self) -> u64 {
         0
     }
@@ -357,8 +358,10 @@ pub struct Scene {
     /// Gemerkte Unterteilungen aller Freiformflächen, zusammen begrenzt; mit der Szene (also
     /// nach der Ansicht, auch nach Abbruch oder Fehler) wieder frei.
     store: RayStore,
-    /// Siehe [`Caster::patch_visits`].
-    patch_visits: Cell<u64>,
+    /// Flicken an Gewindeflanken, siehe [`Caster::patch_visits`].
+    flank_visits: Cell<u64>,
+    /// Flicken an den übrigen Freiformflächen aller Körper.
+    free_visits: Cell<u64>,
     /// Derselbe Aufwand je Körper (Nummern wie [`FaceData::body`]).
     body_visits: Vec<Cell<u64>>,
     /// Hüllbox-Baum über den (aufgeblähten) Flächenboxen: Strahlen und Durchstoßsuche prüfen
@@ -426,7 +429,8 @@ impl Scene {
         Ok(Scene {
             faces,
             store: RayStore::new(RAY_STORE_BYTES),
-            patch_visits: Cell::new(0),
+            flank_visits: Cell::new(0),
+            free_visits: Cell::new(0),
             body_visits: vec![Cell::new(0); bodies.len()],
             bvh,
             reach: diameter + extent,
@@ -624,14 +628,19 @@ impl Scene {
                     t > enough && self.classify(f, o + d * t, uv).is_some()
                 };
                 let tests = (&on_face as _, &near_rim as _, &done as _);
+                let visits = if f.flank {
+                    &self.flank_visits
+                } else {
+                    &self.free_visits
+                };
                 let search = Search {
-                    visits: &self.patch_visits,
+                    visits,
                     flank: f.flank,
                 };
-                let before = self.patch_visits.get();
+                let before = visits.get();
                 let hits = nurbs_hits(n, tree, o, d, (start, end), e, min_s, tests, search);
                 let own = &self.body_visits[f.body];
-                own.set(own.get() + self.patch_visits.get() - before);
+                own.set(own.get() + visits.get() - before);
                 return hits;
             }
         };
@@ -779,7 +788,7 @@ impl Scene {
     /// Der Aufwand für streifende Strahlen je Körper, wenn er die Grenze der Ansicht
     /// ([`crate::limits::MAX_PATCH_VISITS`]) überschritten hat.
     pub(crate) fn exhausted_by(&self) -> Option<Vec<u64>> {
-        (self.patch_visits.get() > crate::limits::MAX_PATCH_VISITS)
+        (Caster::patch_visits(self) > crate::limits::MAX_PATCH_VISITS)
             .then(|| self.body_visits.iter().map(Cell::get).collect())
     }
 
@@ -880,7 +889,8 @@ impl Caster for Scene {
     }
 
     fn patch_visits(&self) -> u64 {
-        self.patch_visits.get()
+        let bodies = self.body_visits.len().max(1) as u64;
+        self.flank_visits.get().max(self.free_visits.get() / bodies)
     }
 }
 
@@ -2051,6 +2061,32 @@ mod tests {
         // Newton-Treffer am Gipfel selbst ordnet erst die Einordnung ein).
         let r = run(false);
         assert!(r.is_ok(), "{r:?}");
+    }
+
+    /// Freiformflächen vieler Körper teilen sich die Grenze nicht (T-B18), Gewindeflanken schon.
+    #[test]
+    fn the_patch_limit_grows_with_the_bodies_but_not_for_threads() {
+        let bodies: Vec<_> = (0..10)
+            .map(|_| {
+                planora_kernel::primitives::make_box(DVec3::ONE, &Tolerance::default()).unwrap()
+            })
+            .collect();
+        let refs: Vec<DrawBody> = bodies
+            .iter()
+            .map(|solid| DrawBody {
+                name: "K".into(),
+                solid,
+            })
+            .collect();
+        let limit = crate::limits::MAX_PATCH_VISITS;
+        let s = Scene::new(&refs, 10.0, &Progress::new()).unwrap();
+        s.free_visits.set(10 * limit);
+        assert!(s.exhausted_by().is_none());
+        s.free_visits.set(10 * (limit + 1));
+        assert!(s.exhausted_by().is_some());
+        s.free_visits.set(0);
+        s.flank_visits.set(limit + 1);
+        assert!(s.exhausted_by().is_some());
     }
 
     #[test]

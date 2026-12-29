@@ -94,6 +94,7 @@ pub fn make_body(
         solid: Arc::new(Solid::default()),
         stamp,
         mesh: display,
+        mesh_tolerance: 0.0,
         pick_index,
         edge_boxes,
         mass,
