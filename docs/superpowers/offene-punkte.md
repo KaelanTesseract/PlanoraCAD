@@ -5640,7 +5640,7 @@ Stand: 2026-12-24. Plan: `plans/2026-12-24-tp13-etappe2-flaechen.md`, Messwerte:
 - ~~**Rundung oder Fase um eine gekippte Bohrung.**~~ Erledigt (Restpunkte 4.2). Seit 28.12.2026 lassen sich die Flächen daran auch versetzen, ersetzen und verschieben.
 - **Fenster „Drücken/Ziehen“ ohne Auswahl:** Ein Klick in eine Profilfläche wählt das Profil (seit dem Handtest vom 24.12.2026). Über einer Körperfläche gilt das nur für Profile, die auf ihr liegen und noch keinen Schritt haben, weil fertige Skizzen hier sichtbar bleiben (Fusion blendet sie aus). Das Profil unter dem Zeiger wird noch nicht hervorgehoben.
 - **Radius an einer Rundung:** kein Pfeil in der Ansicht, nur das Zahlenfeld.
-- **Vorschau** rechnet Schritte, die an Körpern hinter der geänderten Extrusion hängen, mit den alten Bezügen; das Übernehmen hängt sie um. Ändert sich die Zahl der Körper, kann beides kurz abweichen.
+- ~~**Vorschau** rechnet Schritte, die an Körpern hinter der geänderten Extrusion hängen, mit den alten Bezügen.~~ Trifft nicht mehr zu (geprüft 2026-12-29, T-B28): Vorschau und Übernehmen rechnen gleich, auch wenn sich die Zahl der Körper ändert.
 
 ### Nachzumessen in Fusion
 - „Automatisch“ bei Fasen und bei Extrusionen „Symmetrisch“ und „Zwei Seiten“: Hier entsteht ein neuer Versatz.
@@ -5672,7 +5672,7 @@ Stand: 2026-12-25. Plan: `plans/2026-12-24-tp13-etappe3-teilen-kombinieren.md`, 
 - **„Neue Komponente“** beim Kombinieren fehlt bis TP 17.
 
 ### Kleinigkeiten aus der Gesamtprüfung (2026-12-25)
-- Werden mehrere Körper ohne „Teilungswerkzeug(e) erweitern“ geteilt und das Werkzeug geht nur durch einen davon ganz durch, bleibt der andere ohne Hinweis ganz.
+- ~~Werden mehrere Körper ohne „Teilungswerkzeug(e) erweitern“ geteilt und das Werkzeug geht nur durch einen davon ganz durch, bleibt der andere ohne Hinweis ganz.~~ Erledigt (2026-12-29, T-A19): Er bleibt ganz, der Schritt warnt. Fusion leert ihn dort (Volumen 0, gemessen); das ist ein Fehler und nicht nachgebaut.
 - ~~Tauschen zwei Stücke desselben Körpers ihre Größenfolge, tauschen sie auch ihre Kennung (wie bei Extrusionen).~~ Bewusst so (2026-12-28): Ein Stück hat keine andere Identität, die eine Änderung und das Laden übersteht; eine Zuordnung nach der Vorgeschichte ergäbe nach dem Laden etwas anderes. Abgesichert durch `split::keys_follow_the_size_order_also_after_loading`.
 - Die Vorschau färbt die Stücke, das Werkzeug aber nicht rot wie Fusion; es ist als Auswahl hervorgehoben.
 

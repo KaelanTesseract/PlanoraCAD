@@ -9,6 +9,8 @@ use egui::Key;
 use planora_app::command_catalog::availability;
 use planora_app::commands;
 use planora_app::create_dialog::CreateDialog;
+use planora_app::extrude_preview::ExtrudePreview;
+use planora_app::face_edit_step::FaceStep;
 use planora_app::keymap::Action;
 use planora_app::offset_face_dialog::{OffsetFaceForm, OffsetType};
 use planora_app::state::AppState;
@@ -856,6 +858,92 @@ fn later_steps_stay_in_the_preview() {
     assert_eq!((doc.features().len(), doc.marker()), (3, 3));
     let (_, max) = bounds(rig.st(), 0);
     assert!((max - DVec3::new(50.0, 30.0, 25.0)).length() < 1e-9);
+}
+
+/// Rauminhalt und Grenzen aller Netze zusammen.
+fn extent<'a>(meshes: impl Iterator<Item = &'a planora_mesh::Mesh>) -> (f64, DVec3, DVec3) {
+    let mut out = (0.0, DVec3::INFINITY, DVec3::NEG_INFINITY);
+    for m in meshes {
+        for t in m.indices.chunks(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| m.positions[i as usize]);
+            out.0 += a.dot(b.cross(c)) / 6.0;
+            out.1 = out.1.min(a).min(b).min(c);
+            out.2 = out.2.max(a).max(b).max(c);
+        }
+    }
+    out
+}
+
+/// T-B28: Ändert sich mit der Tasche die Zahl der Körper, zeigt die Vorschau auch den Schritt dahinter
+/// so, wie das Übernehmen ihn rechnet.
+#[test]
+fn preview_equals_the_result_when_the_number_of_bodies_changes() {
+    for (from, to, moved, count) in [(5.0, 25.0, 0, 2), (25.0, 5.0, 1, 1), (25.0, 5.0, 0, 1)] {
+        let (mut rig, _) = extruded(20.0);
+        let s = rig.st();
+        let slot = SketchPlane::Standard(StandardPlane::XY);
+        let sk = s.add_sketch(slot).unwrap();
+        s.open_sketch(sk).unwrap();
+        let (_, sketch) = s.session_sketch_mut().unwrap();
+        let (a, b) = (DVec2::new(15.0, -1.0), DVec2::new(28.0, 31.0));
+        sketch.add_rectangle(a, b).unwrap();
+        s.close_sketch();
+        let kind = FeatureKind::Extrude {
+            sketch: sk,
+            profiles: ProfileSel::Index(0),
+            height: from,
+            taper: 0.0,
+            options: Some(Box::new(ExtrudeOptions {
+                op: planora_feature::BodyOp::Cut,
+                participants: planora_feature::Participants::Auto,
+                ..ExtrudeOptions::default()
+            })),
+        };
+        let cut = s.document.add_feature("Nut", kind.clone()).unwrap();
+        let kind_move = FeatureKind::MoveBodies(BodyMove {
+            bodies: vec![BodyRef {
+                feature: cut,
+                index: moved,
+            }],
+            motion: Motion::Translate {
+                space: Space::Design,
+                delta: DVec3::new(0.0, 50.0, 0.0),
+            },
+        });
+        s.document.add_feature("Verschieben", kind_move).unwrap();
+        s.refresh();
+        let mut kind = kind;
+        if let FeatureKind::Extrude { height, .. } = &mut kind {
+            *height = to;
+        }
+        let step = FaceStep {
+            kind,
+            formulas: Default::default(),
+            existing: Some((cut, Vec::new())),
+            repicked: Vec::new(),
+        };
+        let mut pv = ExtrudePreview::new();
+        pv.request(s, step.clone(), None);
+        pv.settle(s);
+        assert_eq!(pv.error(), None);
+        let kept = s.bodies.iter().filter(|b| !pv.hides(b.source)).count();
+        assert_eq!(kept, 0, "{from} → {to}: alle Körper ändern sich");
+        let shown = extent(pv.result().iter().chain(pv.marks()));
+        s.add_face_step(step).unwrap();
+        assert_eq!(s.bodies.len(), count);
+        let meshes: Vec<_> = s
+            .bodies
+            .iter()
+            .map(|b| planora_mesh::tessellate(&b.solid, &Default::default()).unwrap())
+            .collect();
+        let real = extent(meshes.iter());
+        assert!(
+            (shown.0 - real.0).abs() < 1e-3,
+            "{from} → {to}: {shown:?} {real:?}"
+        );
+        assert!((shown.1 - real.1).length() < 1e-6, "{shown:?} {real:?}");
+        assert!((shown.2 - real.2).length() < 1e-6, "{shown:?} {real:?}");
+    }
 }
 
 /// „Letzten Befehl wiederholen“ merkt sich Drücken/Ziehen, auch ohne neuen Schritt.

@@ -3,6 +3,7 @@
 
 use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, StdAxis};
 use planora_feature::*;
+use planora_i18n::tr;
 use planora_kernel::face_ops::SilhouetteKind;
 use planora_kernel::{BoolOp, Face, Id, Kernel, Solid};
 use planora_math::{DVec3, Frame, Tolerance};
@@ -583,6 +584,31 @@ fn order_of_tools_does_not_matter() {
         assert_eq!(volumes(&d, id).len(), 4);
         d.update(id, |k| *k = split(&[q], tools, false)).unwrap();
         error(&d, id);
+    }
+}
+
+/// T-A19: Das Werkzeug geht durch den ersten Körper ganz, durch den zweiten nur halb. Ohne
+/// „erweitern“ bleibt der zweite ganz (Fusion leert ihn dort, ein Fehler), der Schritt sagt es aber.
+#[test]
+fn a_tool_too_short_for_one_body_is_named() {
+    for (extend, reach, want, warned) in [
+        (false, 40.0, &[4000.0, 4000.0, 8000.0][..], true),
+        (true, 40.0, &[4000.0; 4][..], false),
+        (false, 55.0, &[4000.0; 4][..], false),
+        // Es kommt gar nicht bis zum zweiten; auch dort hilft „erweitern“.
+        (false, 25.0, &[4000.0, 4000.0, 8000.0][..], true),
+    ] {
+        let mut d = Document::new();
+        let a = block(&mut d, "A", (20.0, 20.0, 20.0), (0.0, 0.0, 0.0));
+        let b = block(&mut d, "B", (20.0, 20.0, 20.0), (30.0, 0.0, 0.0));
+        let line = sketch(&mut d, polyline(&[(-5.0, 10.0), (reach, 10.0)]));
+        let id = add(&mut d, split(&[a, b], vec![curve(line, false)], extend));
+        let mut got = volumes(&d, id);
+        got.sort_by(f64::total_cmp);
+        assert_close("Würfel", &got, want);
+        let warning = d.feature(id).unwrap().warning().map(String::from);
+        let hint = warned.then(|| tr!("feature-split-body-whole", n = 1));
+        assert_eq!(warning, hint, "erweitern {extend}, bis {reach}");
     }
 }
 

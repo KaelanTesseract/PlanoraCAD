@@ -360,7 +360,10 @@ pub(crate) fn compute_split_body(
         ..Computed::default()
     };
     let mut extra = Vec::new();
+    // Körper, die ganz bleiben, weil ein Werkzeug nur ein Stück weit hineinreicht.
+    let mut whole_bodies = 0;
     for body in &spec.bodies {
+        let mut too_short = false;
         // `true`: liegt bisher auf der Innenseite aller Werkzeuge.
         let whole = visible_body(env.doc, env.visible, *body)?.clone();
         let mut pieces = vec![(whole.clone(), true)];
@@ -384,6 +387,7 @@ pub(crate) fn compute_split_body(
                         next.extend(cut.outside.into_iter().map(|s| (s, false)));
                     }
                     Err(e) if is_miss(&e) => {
+                        too_short |= matches!(e, FaceOpError::ToolTooShort);
                         hits.miss(n, e);
                         next.push((piece, inner));
                     }
@@ -392,6 +396,7 @@ pub(crate) fn compute_split_body(
             }
             pieces = next;
         }
+        whole_bodies += i32::from(too_short && pieces.len() == 1);
         let (inner, outer): (Vec<_>, Vec<_>) = pieces.into_iter().partition(|p| p.1);
         let solids = |v: Vec<(Solid, bool)>| v.into_iter().map(|p| p.0).collect::<Vec<_>>();
         let mut inner = ordered(env.doc, solids(inner))?.into_iter();
@@ -401,6 +406,7 @@ pub(crate) fn compute_split_body(
         push_pieces(env, *body, first, rest, &mut out, &mut extra);
     }
     hits.check()?;
+    out.warning = (whole_bodies > 0).then(|| tr!("feature-split-body-whole", n = whole_bodies));
     out.bodies.extend(extra);
     Ok(out)
 }

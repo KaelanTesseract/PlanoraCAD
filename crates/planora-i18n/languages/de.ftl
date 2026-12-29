@@ -3020,6 +3020,10 @@ feature-label-split-face = Fläche teilen
 feature-label-silhouette-split = Silhouette geteilt
 feature-split-no-body = Mindestens einen Körper wählen.
 feature-split-no-tool = Mindestens ein Teilungswerkzeug wählen.
+feature-split-body-whole = { $n ->
+    [one] Ein Körper bleibt
+   *[other] { $n } Körper bleiben
+} ganz, weil ein Teilungswerkzeug nicht ganz hindurchgeht. Das Erweitern des Werkzeugs einschalten.
 feature-split-curves-only = Dieser Teilungstyp braucht Skizzenkurven als Werkzeug.
 feature-split-curve-lost = Die Skizzenkurve des Teilungswerkzeugs gibt es nicht mehr.
 feature-split-curve-branches = Der Linienzug des Teilungswerkzeugs verzweigt sich.

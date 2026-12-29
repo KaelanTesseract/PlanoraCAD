@@ -3037,6 +3037,10 @@ feature-label-split-face = Split Face
 feature-label-silhouette-split = Silhouette Split
 feature-split-no-body = Select at least one body.
 feature-split-no-tool = Select at least one splitting tool.
+feature-split-body-whole = { $n ->
+    [one] One body stays
+   *[other] { $n } bodies stay
+} whole because a splitting tool does not go all the way through. Turn on extending the tool.
 feature-split-curves-only = This split type needs sketch curves as the tool.
 feature-split-curve-lost = The sketch curve of the splitting tool no longer exists.
 feature-split-curve-branches = The curve chain of the splitting tool branches.
