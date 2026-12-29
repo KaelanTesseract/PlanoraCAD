@@ -350,14 +350,15 @@ impl Ssi<'_> {
     }
 
     /// Liegt `x` jenseits des Rands einer Freiformseite (Fußpunkt auf einem offenen Rand und
-    /// nicht auf der Fläche)?
+    /// nicht auf der Fläche)? Die Fußpunktsuche nähert sich dem Rand oft nur an und hört ein paar
+    /// Rundungsschritte davor auf; auch das ist der Rand.
     fn beyond_edge(&self, x: DVec3, hints: Hints) -> Result<bool, String> {
         for (side, hint) in [(&self.a, hints.a), (&self.b, hints.b)] {
             if side.nurbs.is_none() {
                 continue;
             }
             if let Some(e) = self.eval_side(side, x, hint)?
-                && e.edge
+                && (e.edge || side.close_to_open_edge(e.foot))
                 && e.f.abs() > self.eps
             {
                 return Ok(true);
