@@ -16,6 +16,43 @@ pub struct FaceHit {
 pub struct EdgeHit {
     pub edge: Id<Edge>,
     pub pixel_distance: f32,
+    /// Tiefe der getroffenen Stelle entlang des Mausstrahls, ab seinem Ursprung.
+    pub depth: f32,
+}
+
+/// Bis zu so vielen Pixeln Unterschied gelten zwei Kanten oder Ecken unter dem Zeiger als
+/// deckungsgleich: Dann entscheidet die Tiefe. Gezeichnet sind Kanten als Streckenzüge, darum
+/// liegen auch deckungsgleiche Bögen im Bild bis zu etwa einem Pixel auseinander.
+const SAME_SPOT_PX: f32 = 1.5;
+/// So viele Pixelgrößen muss die vordere näher am Auge liegen, damit sie gewinnt. Was in derselben
+/// Tiefe liegt (zwei Kanten an ihrer gemeinsamen Ecke), entscheidet der Bildabstand.
+const SAME_DEPTH_PX: f32 = 2.0;
+
+/// Der Treffer, der unter dem Zeiger gilt: der nächste im Bild; liegen mehrere übereinander
+/// (von oben gesehen Kanten, die sich genau decken), der vorderste. `spot` liefert Bildabstand und
+/// Tiefe eines Treffers; bei Gleichstand gilt der erste.
+pub fn frontmost<T>(
+    hits: impl IntoIterator<Item = T>,
+    spot: impl Fn(&T) -> (f32, f32),
+    camera: &OrbitCamera,
+    viewport: Vec2,
+) -> Option<T> {
+    let mut near: Vec<T> = Vec::new();
+    let mut least = f32::INFINITY;
+    for hit in hits {
+        let (dist, _) = spot(&hit);
+        if dist <= least + SAME_SPOT_PX {
+            least = least.min(dist);
+            near.push(hit);
+        }
+    }
+    near.retain(|h| spot(h).0 <= least + SAME_SPOT_PX);
+    let front = near.iter().map(|h| spot(h).1).reduce(f32::min)?;
+    let eye = camera.eye_depth(f64::from(front)) as f32;
+    let same = SAME_DEPTH_PX * camera.world_per_pixel(eye, viewport.y);
+    near.into_iter()
+        .filter(|h| spot(h).1 <= front + same)
+        .min_by(|a, b| spot(a).0.total_cmp(&spot(b).0))
 }
 
 pub(crate) fn to_vec3(p: DVec3) -> Vec3 {
@@ -241,7 +278,8 @@ fn pick_edge_impl(
     );
     let (ray_origin, ray_dir) = camera.ray(ndc);
     let view_proj = camera.view_proj();
-    let mut best: Option<EdgeHit> = None;
+    let mut hits: Vec<EdgeHit> = Vec::new();
+    let mut least = f32::INFINITY;
     for (li, line) in mesh.edge_lines.iter().enumerate() {
         if boxes.is_some_and(|b| b.rejects(li, &view_proj, viewport, cursor, max_px)) {
             continue;
@@ -257,29 +295,31 @@ fn pick_edge_impl(
             };
             let (closest, s) = closest_on_segment(cursor, a, b);
             let dist = (cursor - closest).length();
-            if dist > max_px || best.is_some_and(|h| dist >= h.pixel_distance) {
+            if dist > max_px || dist > least + SAME_SPOT_PX {
                 continue;
             }
-            if let Some(od) = occluder {
-                // Tiefe aus der echten 3D-Geometrie: der Punkt der Kante, der dem Mausstrahl am
-                // nächsten liegt (`s` aus dem Bildschirm ist nicht perspektivisch korrekt).
-                let world = ray_segment_closest(ray_origin, ray_dir, wa, wb)
-                    .unwrap_or_else(|| wa + (wb - wa) * s);
-                let along = (world - ray_origin).dot(ray_dir);
-                // Toleranz: relativ (Tessellierung, f32) plus die Verschiebung, die entsteht, weil der
-                // Cursor bis zu `max_px` Pixel neben der Kante liegen darf (Pixelgröße in der Tiefe `od`,
-                // doppelt gerechnet für schräg verlaufende Kanten) plus ein kleiner absoluter Anteil.
-                if along > od + occlusion_tolerance(camera, od, viewport, max_px) {
-                    continue;
-                }
+            // Tiefe aus der echten 3D-Geometrie: der Punkt der Kante, der dem Mausstrahl am
+            // nächsten liegt (`s` aus dem Bildschirm ist nicht perspektivisch korrekt).
+            let world = ray_segment_closest(ray_origin, ray_dir, wa, wb)
+                .unwrap_or_else(|| wa + (wb - wa) * s);
+            let along = (world - ray_origin).dot(ray_dir);
+            // Toleranz: relativ (Tessellierung, f32) plus die Verschiebung, die entsteht, weil der
+            // Cursor bis zu `max_px` Pixel neben der Kante liegen darf (Pixelgröße in der Tiefe `od`,
+            // doppelt gerechnet für schräg verlaufende Kanten) plus ein kleiner absoluter Anteil.
+            if occluder
+                .is_some_and(|od| along > od + occlusion_tolerance(camera, od, viewport, max_px))
+            {
+                continue;
             }
-            best = Some(EdgeHit {
+            least = least.min(dist);
+            hits.push(EdgeHit {
                 edge: line.edge,
                 pixel_distance: dist,
+                depth: along,
             });
         }
     }
-    best
+    frontmost(hits, |h| (h.pixel_distance, h.depth), camera, viewport)
 }
 
 /// Spielraum, um den eine Kante oder Ecke hinter dem Verdecker in der Strahltiefe `od` liegen
@@ -527,8 +567,9 @@ fn pick_vertex_impl<'a>(
         1.0 - 2.0 * cursor.y / viewport.y,
     );
     let (ray_origin, ray_dir) = camera.ray(ndc);
-    // Bester Treffer: Körper, Kante, Ende und Abstand in Pixeln.
-    let mut best: Option<(usize, Id<Edge>, bool, f32)> = None;
+    // Treffer: Körper, Kante, Ende, Abstand in Pixeln und Tiefe.
+    let mut hits: Vec<(usize, Id<Edge>, bool, f32, f32)> = Vec::new();
+    let mut least = f32::INFINITY;
     let view_proj = camera.view_proj();
     for (body, mesh, boxes) in meshes {
         for (li, line) in mesh.edge_lines.iter().enumerate() {
@@ -547,20 +588,21 @@ fn pick_vertex_impl<'a>(
                     continue;
                 };
                 let dist = (cursor - at).length();
-                if dist.is_nan() || dist > max_px || best.is_some_and(|b| dist >= b.3) {
+                if dist.is_nan() || dist > max_px || dist > least + SAME_SPOT_PX {
                     continue;
                 }
-                if let Some(od) = occluder {
-                    // Gleiche Toleranz wie bei `pick_edge`: Der Zeiger darf bis `max_px` neben
-                    // der Ecke liegen, der Strahl trifft dann eine Fläche etwas davor oder dahinter.
-                    let along = (world - ray_origin).dot(ray_dir);
-                    if along > od + occlusion_tolerance(camera, od, viewport, max_px) {
-                        continue;
-                    }
+                // Gleiche Toleranz wie bei `pick_edge`: Der Zeiger darf bis `max_px` neben der
+                // Ecke liegen, der Strahl trifft dann eine Fläche etwas davor oder dahinter.
+                let along = (world - ray_origin).dot(ray_dir);
+                if occluder.is_some_and(|od| {
+                    along > od + occlusion_tolerance(camera, od, viewport, max_px)
+                }) {
+                    continue;
                 }
-                best = Some((body, line.edge, end, dist));
+                least = least.min(dist);
+                hits.push((body, line.edge, end, dist, along));
             }
         }
     }
-    best.map(|(body, edge, end, _)| (body, edge, end))
+    frontmost(hits, |h| (h.3, h.4), camera, viewport).map(|(body, edge, end, ..)| (body, edge, end))
 }

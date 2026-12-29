@@ -146,7 +146,7 @@ pub(crate) fn held() -> impl FnOnce(&AtomicBool) + Send + 'static {
 }
 
 /// Setzt das Flag, wenn der Befehl wegfällt (Tab oder Fenster geschlossen).
-struct Stop(Arc<AtomicBool>);
+pub(crate) struct Stop(pub(crate) Arc<AtomicBool>);
 
 impl Drop for Stop {
     fn drop(&mut self) {

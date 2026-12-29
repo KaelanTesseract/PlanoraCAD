@@ -21,6 +21,7 @@ use crate::plane_dialog::{PlaneClick, SlotValue, base_of_click, describe};
 use crate::profile_pick;
 use crate::profile_pick_ui;
 use crate::state::{AppState, ExtrudeSpec, PickFilter, affected_later_steps, suggest_op_with};
+use crate::touch_probe::TouchProbe;
 use crate::ucs_part::check_click;
 use planora_feature::UcsPart;
 use planora_feature::planes::{PlaneBase, PointRef, resolve_plane_base};
@@ -372,6 +373,8 @@ pub struct ExtrudeForm {
     /// Lage der Fläche, die beim Öffnen als Profil gewählt war (für den Griff).
     face_frame: Option<Frame>,
     touch: Option<Touch>,
+    /// Rechnet [`Self::touch`] zu neuen Eingaben.
+    probe: TouchProbe,
     /// Lage der Profilebene zum letzten Stand ([`ExtrudeForm::grip`]).
     frame: Option<Frame>,
     /// Mitte der gewählten Profile (Griff, Handtest A1); ohne: Ursprung der Profilebene.
@@ -447,6 +450,7 @@ impl ExtrudeForm {
             seen_body: state.selected_body,
             face_frame: None,
             touch: None,
+            probe: TouchProbe::default(),
             frame: None,
             center: None,
             center_key: None,
@@ -1069,6 +1073,7 @@ impl ExtrudeForm {
             _ => None,
         };
         let Ok(base) = self.base_spec(state) else {
+            self.probe.clear();
             return;
         };
         // Berührt wird je nach gewählter Operation geprüft: Ausschneiden und Schnittmenge
@@ -1094,8 +1099,10 @@ impl ExtrudeForm {
             t.suggestion = suggest_op_with(state, &base, || touched);
         } else if stale {
             let editing = self.editing();
-            match planora_feature::extrude_touched_bodies(&state.document, &key.0, editing) {
-                Ok(touched) => {
+            match self.probe.ask(state, &key, editing) {
+                // Rechnet noch: Liste und Vorschlag bleiben vom letzten Stand.
+                None => return,
+                Some(Ok(touched)) => {
                     let suggestion = suggest_op_with(state, &base, || touched.clone());
                     self.touch = Some(Touch {
                         key,
@@ -1106,7 +1113,7 @@ impl ExtrudeForm {
                 // Das Werkzeug lässt sich nicht bauen (etwa Konus zu groß): Liste und Vorschlag
                 // bleiben vom letzten Stand, statt still auf „Neuer Körper“ zu springen
                 // (Handtest F1); die Meldung zeigt die Vorschau.
-                Err(_) => match self.touch.as_mut() {
+                Some(Err(_)) => match self.touch.as_mut() {
                     Some(t) => t.key = key,
                     None => {
                         let suggestion = suggest_op_with(state, &base, Vec::new);
@@ -1119,6 +1126,7 @@ impl ExtrudeForm {
                 },
             }
         }
+        self.probe.settled();
         if let Some(t) = &self.touch {
             self.choice.follow(t.suggestion);
         }
@@ -1288,6 +1296,8 @@ impl ExtrudeForm {
     pub fn sync_preview(&self, state: &mut AppState) {
         let mut pv = state.extrude_preview.take().unwrap_or_default();
         match self.spec(state) {
+            // Die Körper stehen noch nicht fest: Die alte Vorschau bleibt so lange.
+            Ok(_) if self.probe.pending() => {}
             Ok(spec) => {
                 pv.request(state, spec, self.editing());
             }
@@ -1482,6 +1492,9 @@ impl ExtrudeForm {
     pub fn run(&mut self, state: &mut AppState) -> bool {
         self.refresh(state);
         state.message = None;
+        if self.probe.defer_confirm() {
+            return false;
+        }
         let spec = match self.spec(state) {
             Ok(s) => s,
             Err(e) => {
@@ -1529,6 +1542,7 @@ impl ExtrudeForm {
             self.take_grip(state);
         }
         self.refresh(state);
+        self.probe.request_frames(ctx);
         let later = self.later_steps(state);
         let bodies: Vec<(BodyRef, String, bool)> = self
             .body_list(state)
@@ -1536,7 +1550,7 @@ impl ExtrudeForm {
             .map(|(r, on)| (r, state.body_ref_name(r), on))
             .collect();
         let mut open = true;
-        let (mut run, mut cancel) = (false, false);
+        let (mut run, mut cancel) = (self.probe.take_confirm(), false);
         let mut errors: Vec<String> = Vec::new();
         let mut field_enter = false;
         let mut ready = false;
@@ -1659,12 +1673,15 @@ impl ExtrudeForm {
                                 editing.is_some(),
                                 &mut self.choice,
                                 &bodies,
+                                self.probe.pending(),
                             );
                         })
                         .response
                         .rect
                         .width(),
                     );
+                } else if self.probe.pending() {
+                    ui.weak(tr!("background-running"));
                 }
                 if let Some(hint) = names_hint(&scope) {
                     ui.add_space(4.0);

@@ -30,6 +30,7 @@ use crate::state::suggest_op_revolve_with;
 use crate::state::{
     AppState, PickFilter, RevolveSpec, affected_later_steps_revolve, check_revolve,
 };
+use crate::touch_probe::TouchProbe;
 use crate::ucs_part::check_click;
 use planora_feature::planes::{AxisRef, StdAxis};
 use planora_feature::{
@@ -140,6 +141,8 @@ pub struct RevolveForm {
     /// Zuletzt gesehene Körperwahl: Nur eine neu getroffene Wahl zählt als Ziel.
     seen_body: Option<usize>,
     touch: Option<Touch>,
+    /// Rechnet [`Self::touch`] zu neuen Eingaben.
+    probe: TouchProbe,
     /// Lage der Achse und Profilseite für die Griffe, gerechnet zum Stand von `geo_key`.
     geo: Option<RevolveAxisGeometry>,
     geo_key: Option<GeoKey>,
@@ -205,6 +208,7 @@ impl RevolveForm {
             seen_select: state.browser_select,
             seen_body: state.selected_body,
             touch: None,
+            probe: TouchProbe::default(),
             geo: None,
             geo_key: None,
             shown: [None; 2],
@@ -747,6 +751,7 @@ impl RevolveForm {
             .map(|r| r.0)
             .or(self.shown[1]);
         let Ok(base) = self.base_spec(state) else {
+            self.probe.clear();
             self.geo = None;
             self.geo_key = None;
             return;
@@ -776,8 +781,10 @@ impl RevolveForm {
         let key = (probe.kind(), state.document.model_edit_count());
         if self.touch.as_ref().is_none_or(|t| t.key != key) {
             let editing = self.editing();
-            match planora_feature::extrude_touched_bodies(&state.document, &key.0, editing) {
-                Ok(touched) => {
+            match self.probe.ask(state, &key, editing) {
+                // Rechnet noch: Liste und Vorschlag bleiben vom letzten Stand.
+                None => return,
+                Some(Ok(touched)) => {
                     let suggestion =
                         suggest_op_revolve_with(state, &base, editing, || touched.clone());
                     self.touch = Some(Touch {
@@ -788,7 +795,7 @@ impl RevolveForm {
                 }
                 // Das Werkzeug lässt sich nicht bauen: Liste und Vorschlag bleiben vom letzten
                 // Stand, statt still auf „Neuer Körper“ zu springen.
-                Err(_) => match self.touch.as_mut() {
+                Some(Err(_)) => match self.touch.as_mut() {
                     Some(t) => t.key = key,
                     None => {
                         let suggestion = suggest_op_revolve_with(state, &base, editing, Vec::new);
@@ -801,6 +808,7 @@ impl RevolveForm {
                 },
             }
         }
+        self.probe.settled();
         if let Some(t) = &self.touch {
             self.choice.follow(t.suggestion);
         }
@@ -884,6 +892,8 @@ impl RevolveForm {
     pub fn sync_preview(&self, state: &mut AppState) {
         let mut pv = state.extrude_preview.take().unwrap_or_default();
         match self.spec(state) {
+            // Die Körper stehen noch nicht fest: Die alte Vorschau bleibt so lange.
+            Ok(_) if self.probe.pending() => {}
             Ok(spec) => {
                 pv.request(state, spec, self.editing());
             }
@@ -1152,6 +1162,9 @@ impl RevolveForm {
     pub fn run(&mut self, state: &mut AppState) -> bool {
         self.refresh(state);
         state.message = None;
+        if self.probe.defer_confirm() {
+            return false;
+        }
         let spec = match self.spec(state) {
             Ok(s) => s,
             Err(e) => {
@@ -1212,6 +1225,7 @@ impl RevolveForm {
             self.take_grip(state);
         }
         self.refresh(state);
+        self.probe.request_frames(ctx);
         let later = self.later_steps(state);
         let bodies: Vec<(BodyRef, String, bool)> = self
             .body_list(state)
@@ -1219,7 +1233,7 @@ impl RevolveForm {
             .map(|(r, on)| (r, state.body_ref_name(r), on))
             .collect();
         let mut open = true;
-        let (mut run, mut cancel) = (false, false);
+        let (mut run, mut cancel) = (self.probe.take_confirm(), false);
         let mut errors: Vec<String> = Vec::new();
         let mut field_enter = false;
         let mut ready = false;
@@ -1303,12 +1317,15 @@ impl RevolveForm {
                                 editing.is_some(),
                                 &mut self.choice,
                                 &bodies,
+                                self.probe.pending(),
                             );
                         })
                         .response
                         .rect
                         .width(),
                     );
+                } else if self.probe.pending() {
+                    ui.weak(tr!("background-running"));
                 }
                 if let Some(hint) = names_hint(&scope) {
                     ui.add_space(4.0);

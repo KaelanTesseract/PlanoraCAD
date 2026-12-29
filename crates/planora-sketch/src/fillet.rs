@@ -47,7 +47,8 @@ pub struct CurvePick {
 pub enum EndMove {
     /// Das Ende wandert auf den Berührpunkt (Linie, Bogen, Ellipsenbogen).
     Replace(PointId),
-    /// Die Kurve bleibt, wie sie ist (Kreis, Ellipse, Spline, Ende mit `Fixed`).
+    /// Die Kurve bleibt, wie sie ist (Kreis, Ellipse, Spline, Ende mit `Fixed` außerhalb des
+    /// Ursprungs).
     Whole,
     /// Spline mit Kontrollpunkten: Das Ende `end` fällt samt dem Stück bis zum Parameter `at` weg,
     /// gekürzt wie beim Stutzen; der Berührpunkt wird das neue Ende.
@@ -362,7 +363,7 @@ struct Side {
     g: Geom,
     /// Anfang und Ende offener Kurven (Linie, Bogen, Ellipsenbogen, Spline mit Kontrollpunkten).
     ends: Option<[PointId; 2]>,
-    /// `Fixed` an Anfang und Ende.
+    /// Anfang und Ende, die `Fixed` an der Kurve hält (sie lässt sich dort nicht kürzen).
     fixed: [bool; 2],
     /// Linie, Kreis oder Bogen (analytisch gerechnet).
     exact: bool,
@@ -442,13 +443,20 @@ impl Sketch {
         };
         // Der feste Spline bleibt, wie er ist, auch ohne `Fixed` an seinen Enden (Spec E).
         let pinned = matches!(self.curve(pick.curve)?.kind, CurveKind::FixedSpline { .. });
-        let is_fixed = |p: PointId| {
-            pinned
-                || self
-                    .constraints()
-                    .any(|(_, d)| d.enabled && !d.driven && d.kind.fixed_point() == Some(p))
+        // Die Bindung an den Ursprung (`Fixed` bei 0|0, von selbst gesetzt, wenn ein Rechteck dort
+        // beginnt) hält nur den Punkt: Die Kurve wird gekürzt, er bleibt als Konstruktionspunkt
+        // auf ihr. Sind beide Enden fest (Projektion), bleibt sie ganz.
+        let held = |p: PointId, by: fn(&ConstraintKind) -> bool| {
+            self.constraints().any(|(_, d)| {
+                d.enabled && !d.driven && d.kind.fixed_point() == Some(p) && by(&d.kind)
+            })
         };
-        let fixed = ends.map_or([false; 2], |e| [is_fixed(e[0]), is_fixed(e[1])]);
+        let blocks = |near: PointId, far: PointId| {
+            pinned
+                || held(near, |k| !k.holds_at_origin())
+                || (held(near, |_| true) && held(far, |_| true))
+        };
+        let fixed = ends.map_or([false; 2], |[a, b]| [blocks(a, b), blocks(b, a)]);
         let exact = matches!(
             g,
             Geom::Line { .. } | Geom::Circle { .. } | Geom::Arc { .. }

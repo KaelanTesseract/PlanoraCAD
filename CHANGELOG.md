@@ -92,6 +92,10 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Behoben
 
+- An Körpern mit modelliertem Gewinde blockiert „Ausrichten“ das Fenster nicht mehr.
+- „Bohrung“, „Extrudieren“ und „Drehen“ rechnen auch dann im Hintergrund und abbrechbar, wenn du bestätigst, bevor die Vorschau fertig ist. Solange noch gerechnet wird, steht dort nicht mehr „Das Werkzeug berührt keinen Körper“.
+- Liegen Kanten in der Ansicht übereinander, wählt der Klick die vordere.
+- Rundung und Fase an einer Skizzenecke auf dem Ursprung kürzen die Linien.
 - Zeichnung: Modellierte Gewinde zeichnet das Programm jetzt auch, wenn du genau längs der Gewindeflanke blickst. Vorher kam nach langem Rechnen eine Meldung.
 - Zeichnung: Eine Platte mit hunderten Freiformlöchern lässt sich jetzt auch genau von der Seite zeichnen. Vorher kam nach langem Rechnen „zu aufwendig“.
 - An großen Freiformkörpern gehen Schritte, die den Körper nicht ändern (Achse, Punkt, Skizze), samt Rückgängig sofort. Vorher wurde jedes Mal das ganze Netz neu gerechnet, rund eine Sekunde.

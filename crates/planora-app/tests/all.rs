@@ -244,6 +244,8 @@ mod fonts;
 mod formula_dialogs;
 #[path = "formula_sketch_ui.rs"]
 mod formula_sketch_ui;
+#[path = "gewinde_bedienung.rs"]
+mod gewinde_bedienung;
 #[path = "graphit_style.rs"]
 mod graphit_style;
 #[path = "grip_steps.rs"]

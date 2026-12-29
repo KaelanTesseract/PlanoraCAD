@@ -5888,6 +5888,13 @@ Zusammengefasst aus allen älteren Handlisten; dort steht am Punkt, was erledigt
 - **Befehlsfenster:** öffnen seit Commit 8a15a73d wie in Fusion rechts unter dem Navigationswürfel, alle übrigen Fenster in der Mitte. Eine verschobene Stelle gilt nur bis zum Programmende.
 - **Startpunkt der Pfad-Anordnung:** Zahl von 0 bis 1 wie in Fusion (F34). Der Hinweis dazu steht schon am Feldnamen.
 
+## Handtest dev.10, Nachprüfung am Gewinde (Stand 2026-12-29)
+
+- **Klick auf einen modellierten Gewindegang:** In „Fläche versetzen“, „Fläche ersetzen“, „Schale“ und „Fläche teilen“ kostet der Klick einmal 0,4 bis 0,7 s (Testprofil, M3x30 mit 486 Flächen). Alle Gänge tragen denselben Namen, darum werden viele Flächen verglichen. Kein Bild danach ist langsam; bleibt so.
+- **Bohrung nach fertiger Vorschau:** „Erzeugen“ rechnet die Bohrung noch einmal, im Hintergrund und abbrechbar (Ø5 quer durch M10x30: rund 9 s im Testprofil). Das Ergebnis der Vorschau zu übernehmen wäre schneller, ist aber nicht gebaut.
+- **„Punkt 2“ in der Probe zu Format 39:** meldet „Kante nicht mehr vorhanden“. Das war in dev.9 genauso und liegt an der Probe: Sie nennt Flächen, die der Quader nicht hat. Der Test `only_the_invented_edge_of_the_probe_is_missing` hält es fest.
+- **Feste Ecke außerhalb des Ursprungs:** Rundung und Fase kürzen dort weiterhin nicht. Nur die Bindung an den Ursprung, die beim Zeichnen von selbst entsteht, lässt das Kürzen zu. In Fusion nicht nachgemessen.
+
 ## Handtest dev.10, Nachprüfung Teil 1 und 2 (Paket 3j, Stand 2026-12-29)
 
 Alle 15 Funde sind behoben. Eigene Festlegungen dabei:
