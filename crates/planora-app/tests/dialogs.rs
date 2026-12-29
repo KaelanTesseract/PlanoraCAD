@@ -800,18 +800,47 @@ fn every_dialog_has_its_size_class() {
     });
 }
 
+/// Die Befehlsfenster unter den Fällen: Sie öffnen rechts wie in Fusion, alle anderen mittig.
+const COMMANDS: &[&str] = &[
+    "Quader",
+    "Zylinder",
+    "Extrudieren",
+    "Drehen",
+    "Kombinieren",
+    "Feature bearbeiten",
+    "Rundung",
+    "Fase",
+];
+
 #[test]
-fn every_dialog_is_centred_and_inside_the_window() {
+fn commands_open_at_the_right_all_others_centred_inside_the_window() {
     for_all(|case, rig, _, rect, _| {
         let content = rig.content();
-        let c = content.center();
-        assert!(
-            (rect.center() - c).abs().max_elem() <= 1.0,
-            "{}: Mitte {:?} statt {c:?} ({:?})",
-            case.name,
-            rect.center(),
-            rig.size
-        );
+        if COMMANDS.contains(&case.name) {
+            let want = planora_app::dialog::command_corner(&rig.ctx, rect.size());
+            assert!(
+                (rect.min - want).abs().max_elem() <= 1.0,
+                "{}: Ecke {:?} statt {want:?} ({:?})",
+                case.name,
+                rect.min,
+                rig.size
+            );
+            // Bei 800 × 600 lassen die Felder rechts und links keinen Platz neben der Mitte.
+            assert!(
+                rig.size == SMALL || rect.center().x > content.center().x + 50.0,
+                "{}: nicht rechts: {rect:?}",
+                case.name
+            );
+        } else {
+            let c = content.center();
+            assert!(
+                (rect.center() - c).abs().max_elem() <= 1.0,
+                "{}: Mitte {:?} statt {c:?} ({:?})",
+                case.name,
+                rect.center(),
+                rig.size
+            );
+        }
         assert!(
             content.shrink(16.0).expand(0.5).contains_rect(rect),
             "{}: {rect:?} nicht in {:?}",
@@ -1129,6 +1158,34 @@ fn app_windows_open_centred_again_after_moving() {
     }
 }
 
+/// In Full HD steht ein Befehlsfenster unter dem Navigationswürfel und lässt die Bildmitte frei;
+/// wohin der Nutzer es schiebt, dort öffnet es wieder.
+#[test]
+fn a_command_leaves_cube_and_middle_free_and_remembers_its_place() {
+    let case = case_named("Fase");
+    let (mut rig, _, rect) = opened(&case, vec2(1920.0, 1080.0), true);
+    let id = case.id(&rig);
+    assert!(!rect.contains(rig.content().center()), "{rect:?}");
+    // Würfel: 100 px hoch mit 12 px Rand unter der freien Fläche, darunter der Name der Ansicht.
+    assert!(rect.top() > 128.0, "unter dem Würfel: {rect:?}");
+    let grab = pos2(rect.left() + rect.width() * 0.6, rect.top() + 14.0);
+    rig.drag(grab, vec2(-500.0, 60.0));
+    let moved = rig.area(id).expect("Fenster");
+    assert!(
+        (moved.min - rect.min - vec2(-500.0, 60.0)).length() < 2.0,
+        "{moved:?}"
+    );
+    rig.app.ws_mut().active_tab_mut().blend_dialog = None;
+    rig.settle(3);
+    (case.open)(&mut rig);
+    rig.settle(6);
+    let again = rig.area(id).expect("Fenster wieder da");
+    assert!(
+        (again.min - moved.min).length() < 2.0,
+        "{again:?} statt {moved:?}"
+    );
+}
+
 #[test]
 fn blend_dialog_can_be_moved_and_edges_stay_clickable() {
     let mut rig = Rig::new(BIG, true);
@@ -1136,6 +1193,10 @@ fn blend_dialog_can_be_moved_and_edges_stay_clickable() {
     rig.app.ws_mut().active_tab_mut().blend_dialog = Some(BlendDialog::fillet());
     rig.settle(6);
     let id = BlendDialog::fillet().window_id();
+    // Das Fenster öffnet rechts neben dem Bauteil; hier liegt es zuerst mitten darüber.
+    let rect = rig.area(id).expect("Dialog");
+    let grab = pos2(rect.left() + rect.width() * 0.6, rect.top() + 14.0);
+    rig.drag(grab, rig.content().center() - rect.center());
     let rect = rig.area(id).expect("Dialog");
 
     // Eine Kante des Quaders, deren Mitte unter dem Dialog liegt und die man sonst anklicken könnte.

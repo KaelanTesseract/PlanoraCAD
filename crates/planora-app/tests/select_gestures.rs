@@ -829,7 +829,8 @@ fn escape_during_field_window_keeps_the_dialog() {
     };
     let before = bodies(&mut r).expect("Schwerpunkt offen");
     assert_eq!(before.len(), 1);
-    let (from, to) = (pos2(700.0, 250.0), pos2(900.0, 450.0));
+    // Links in der freien Fläche: Das Fenster „Schwerpunkt“ steht rechts.
+    let (from, to) = (pos2(420.0, 250.0), pos2(620.0, 450.0));
     let press = |down| Event::PointerButton {
         pos: from,
         button: PointerButton::Primary,

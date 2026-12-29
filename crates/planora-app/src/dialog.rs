@@ -1,7 +1,7 @@
 //! Dialog-Rahmen im Graphit-Stil: schwebendes Fenster im Rahmen der Felder ([`theme::panel_frame`]),
-//! drei feste Breiten, mittig im Fenster, eigene Kopfzeile mit Titel und Schließen-Symbol. Der
-//! Dialog ist so hoch wie sein Inhalt; nur zu hoher Inhalt scrollt (unter der stehenden
-//! Kopfzeile). Der Dialog bleibt ganz im Fenster.
+//! drei feste Breiten, eigene Kopfzeile mit Titel und Schließen-Symbol. Befehlsfenster öffnen
+//! rechts wie in Fusion ([`command_corner`]), alle anderen mittig im Fenster. Der Dialog ist so
+//! hoch wie sein Inhalt; nur zu hoher Inhalt scrollt (unter der stehenden Kopfzeile). Er bleibt ganz im Fenster.
 
 use crate::detach::{self, Place, WindowEvent, WindowSpec};
 use crate::icons::{self, Icon};
@@ -263,6 +263,32 @@ pub fn shown_detached(ctx: &egui::Context, id: egui::Id) -> bool {
         .is_some_and(|m| m.detached && m.frame + 1 >= frame)
 }
 
+fn view_area_id() -> egui::Id {
+    egui::Id::unique("planora-dialog-view-area")
+}
+
+/// Merkt die freie Fläche der Ansicht (zwischen den angedockten Feldern): An ihrem rechten Rand
+/// öffnen die Befehlsfenster.
+pub fn set_view_area(ctx: &egui::Context, free: egui::Rect) {
+    ctx.data_mut(|d| d.insert_temp(view_area_id(), free));
+}
+
+/// Obere linke Ecke eines frisch geöffneten Befehlsfensters der Größe `size`: wie in Fusion am
+/// rechten Rand der freien Fläche, unter dem Navigationswürfel. Ist es dafür zu hoch, rückt es so
+/// weit nach oben wie nötig. Ohne gemerkte Fläche zählt das ganze Fenster.
+pub fn command_corner(ctx: &egui::Context, size: egui::Vec2) -> egui::Pos2 {
+    let content = ctx.content_rect().shrink(SHELL_INSET);
+    let free = ctx
+        .data(|d| d.get_temp::<egui::Rect>(view_area_id()))
+        .map_or(content, |free| free.intersect(content));
+    let cube = crate::viewport::cube_rect(free);
+    let below_cube = crate::viewport::name_rect(cube).bottom() + SPACE_2;
+    egui::pos2(
+        (free.right() - size.x).max(content.left()),
+        below_cube.min(free.bottom() - size.y).max(content.top()),
+    )
+}
+
 impl<'a> Dialog<'a> {
     /// Neuer Dialog; die Id hängt wie bei `egui::Window::new` am Titel.
     pub fn new(title: impl Into<String>, size: DialogSize) -> Self {
@@ -486,7 +512,10 @@ impl<'a> Dialog<'a> {
         // hin. Ändert sich die Höhe des Inhalts, stünde der Dialog ein Bild lang versetzt (ein
         // fester ragte beim Wachsen sogar aus dem Fenster).
         let before = ctx.memory(|m| m.area_rect(id)).map(|r| r.size());
-        // Stelle: Beim Öffnen steht der Dialog mittig (oder dort, wohin ihn der Nutzer zuletzt
+        // Befehlsfenster öffnen rechts wie in Fusion, damit das Bauteil frei bleibt; Dateifenster
+        // (`center_on_open`) und alles andere mittig.
+        let at_right = command.is_some() && !center_on_open;
+        // Stelle: Beim Öffnen steht der Dialog dort (oder dort, wohin ihn der Nutzer zuletzt
         // geschoben hat), bis er seine Größe hat. Danach bleibt die obere linke Ecke stehen; er
         // wächst nach unten und rechts, damit nichts unter dem Zeiger wegwandert (Handtest TP 9,
         // H1). Nur wenn er sonst aus dem Bild ragt, rückt egui ihn herein.
@@ -528,9 +557,12 @@ impl<'a> Dialog<'a> {
         } else if placing {
             // Ohne bekannte Größe misst dieser Durchgang nur (unsichtbar).
             let size = before.unwrap_or(egui::Vec2::ZERO);
-            window
-                .pivot(Align2::LEFT_TOP)
-                .current_pos(content.center() - size / 2.0)
+            let corner = if at_right {
+                command_corner(ctx, size)
+            } else {
+                content.center() - size / 2.0
+            };
+            window.pivot(Align2::LEFT_TOP).current_pos(corner)
         } else {
             window.pivot(Align2::LEFT_TOP)
         };

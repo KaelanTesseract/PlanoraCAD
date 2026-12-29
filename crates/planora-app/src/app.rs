@@ -4583,6 +4583,7 @@ impl eframe::App for PlanoraApp {
         // deren Stelle die Skizzenfelder von `sketch_panel::show` (weiter unten) einnehmen. Menü und Tabs sind bei
         // offener Rückfrage gesperrt, Baum und Eigenschaften in alten Versionen.
         let free = shell_panels::show_fields(&ctx, self);
+        crate::dialog::set_view_area(&ctx, free);
         // Darunter der Arbeitsbereich über das ganze Fenster: das Modell mit der Bildmitte in der
         // freien Fläche, ebenso das Blatt der Zeichnung (über das ganze Fenster gemalt, in die
         // freie Fläche eingepasst; Werkzeug-, Ansichts- und Hinweisfeld zeichnet `show_with`).
