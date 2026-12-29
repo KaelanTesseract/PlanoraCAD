@@ -248,6 +248,7 @@ mod tests {
                 landscape: true,
             },
             frame: None,
+            texts: Vec::new(),
             views: vec![SheetView {
                 id: ViewId(1),
                 name: "Vorne".into(),

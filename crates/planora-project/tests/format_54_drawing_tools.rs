@@ -1,5 +1,5 @@
-//! Format 54 (O-A9): Mittelpunktmarken und projizierte
-//! Isometrien einer Zeichnung. Nur ein Dokument mit so etwas wird als
+//! Format 54 (O-A9): Mittelpunktmarken, projizierte
+//! Isometrien und Texte einer Zeichnung. Nur ein Dokument mit so etwas wird als
 //! Format 54 geschrieben; dieselbe Zeichnung ohne bleibt Byte für Byte wie bisher.
 
 use planora_drawing::dimension::{GeoRef, GeoRefData, TagData};
@@ -123,4 +123,49 @@ fn projected_isometric_views_survive_and_need_format_54() {
         file["format"] = 53.into();
         assert!(decode_version(&file.to_string(), "alt").is_err());
     }
+}
+
+#[test]
+fn sheet_texts_survive_and_need_format_54() {
+    use planora_drawing::sheet_text::{SheetText, TextAlign, TextId};
+    let (mut d, dr, _) = with_drawing();
+    let plain = text(&d.snapshot());
+    for align in [TextAlign::Left, TextAlign::Center, TextAlign::Right] {
+        d.update_drawing(dr, |x| {
+            x.add_text(SheetText {
+                id: TextId(0),
+                pos: planora_math::DVec2::new(20.5, 60.0),
+                width: 45.25,
+                text: "Erste Zeile\nzweite „Zeile“".into(),
+                height: 3.5,
+                align,
+            });
+        })
+        .unwrap();
+    }
+    let snap = d.snapshot();
+    assert_eq!(required_format(&snap), 54);
+    let written = text(&snap);
+    let back = decode_version(&written, "neu").unwrap();
+    assert_eq!(back.drawings, snap.drawings);
+    assert_eq!(text(&back), written);
+
+    let mut file: serde_json::Value = serde_json::from_str(&written).unwrap();
+    let texts = file["zeichnungen"][0]["texte"].clone();
+    for (key, bad) in [
+        ("ausrichtung", serde_json::json!("quer")),
+        ("breite", serde_json::json!(-1.0)),
+        ("text", serde_json::json!("")),
+        ("id", serde_json::json!(0)),
+    ] {
+        file["zeichnungen"][0]["texte"] = texts.clone();
+        file["zeichnungen"][0]["texte"][0][key] = bad;
+        assert!(
+            decode_version(&file.to_string(), "falsch").is_err(),
+            "{key}"
+        );
+    }
+
+    d.update_drawing(dr, |x| x.texts.clear()).unwrap();
+    assert_eq!(text(&d.snapshot()), plain);
 }

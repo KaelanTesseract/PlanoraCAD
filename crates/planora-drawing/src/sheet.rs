@@ -65,6 +65,8 @@ pub struct SheetModel {
     /// Aufrufer zu).
     pub frame: Option<SheetFrame>,
     pub views: Vec<SheetView>,
+    /// Freie Texte, über den Ansichten.
+    pub texts: Vec<Mark>,
 }
 
 /// Mitte der Ansicht auf dem Blatt: frei platziert `(x, y)`, abgeleitet Mitte des Elternbildes
@@ -189,6 +191,7 @@ pub fn build_sheet_with(
         sheet: drawing.sheet,
         frame: None,
         views,
+        texts: drawing.texts.iter().flat_map(|t| t.marks()).collect(),
     }
 }
 

@@ -102,6 +102,7 @@ pub fn manual_sheet(paper: Paper, views: Vec<(&str, Vec<Mark>)>) -> SheetModel {
         landscape: true,
     };
     SheetModel {
+        texts: Vec::new(),
         sheet,
         frame: None,
         views: views

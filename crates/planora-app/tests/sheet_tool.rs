@@ -5,7 +5,7 @@ use egui::epaint::Shape;
 use egui::{Color32, Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, vec2};
 use planora_app::drawing_view;
 use planora_app::fonts;
-use planora_app::sheet_tool::{Picked, SheetToolKind, toggle};
+use planora_app::sheet_tool::{self, Picked, SheetToolKind, toggle};
 use planora_app::state::AppState;
 use planora_drawing::annotate::{Mark, MarkKind};
 use planora_drawing::sheet::SheetModel;
@@ -168,6 +168,11 @@ impl Rig {
                 }],
             );
         }
+        self.idle();
+    }
+
+    fn type_text(&mut self, text: &str) {
+        self.frame(0.1, vec![Event::Text(text.into())]);
         self.idle();
     }
 
@@ -396,4 +401,141 @@ fn an_isometric_view_is_no_parent() {
     r.click(330.0, 80.0);
     assert_eq!(r.st.sheet_tool.parent(), None);
     assert!(r.sees(&tr!("projected-view-isometric")), "{:?}", r.texts);
+}
+
+// ---- Text -------------------------------------------------------------------------------------
+
+/// Text „Hallo“ im Feld (30, 60) bis (90, 40), fertig übernommen.
+fn with_text() -> Rig {
+    let (mut r, _, _) = Rig::cylinder();
+    toggle(&mut r.st, SheetToolKind::Text);
+    r.idle();
+    r.drag(DVec2::new(30.0, 40.0), DVec2::new(90.0, 60.0), |_| {});
+    r.type_text("Hallo");
+    r.click(20.0, 20.0);
+    r
+}
+
+#[test]
+fn a_dragged_box_takes_the_typed_text_and_a_click_beside_keeps_it() {
+    let (mut r, _, _) = Rig::cylinder();
+    let before = r.edits();
+    toggle(&mut r.st, SheetToolKind::Text);
+    r.idle();
+    assert!(r.sees(&tr!("sheet-text-hint")), "{:?}", r.texts);
+    r.drag(DVec2::new(30.0, 40.0), DVec2::new(90.0, 60.0), |_| {});
+    assert!(r.st.sheet_tool.draft().is_some());
+    r.type_text("Hallo");
+    assert_eq!(r.st.sheet_tool.draft().unwrap().text.text, "Hallo");
+    assert!(r.drawing().texts.is_empty(), "erst beim Übernehmen");
+    r.click(20.0, 20.0);
+    assert_eq!(r.edits(), before + 1, "ein Schritt");
+    assert_eq!(r.st.sheet_tool.active(), None);
+    let t = &r.drawing().texts[0];
+    assert_eq!(t.text, "Hallo");
+    assert!(close(t.pos, 30.0, 60.0), "{:?}", t.pos);
+    assert!((t.width - 60.0).abs() < 0.2, "{}", t.width);
+    assert_eq!(r.st.drawing_ui.picked, Some(Picked::Text(t.id)));
+    assert_eq!(r.sheet().texts.len(), 1);
+}
+
+#[test]
+fn two_corners_open_the_window_and_escape_leaves_nothing() {
+    let (mut r, _, _) = Rig::cylinder();
+    let before = r.edits();
+    toggle(&mut r.st, SheetToolKind::Text);
+    r.click(30.0, 60.0);
+    assert!(r.st.sheet_tool.corner().is_some());
+    assert!(r.st.sheet_tool.draft().is_none());
+    r.click(90.0, 40.0);
+    r.type_text("weg");
+    assert!(r.st.sheet_tool.draft().is_some());
+    r.key(Key::Escape);
+    assert!(r.st.sheet_tool.draft().is_none());
+    assert_eq!(r.st.sheet_tool.active(), None);
+    assert_eq!(r.edits(), before);
+
+    // Ohne Inhalt entsteht auch beim Übernehmen nichts.
+    toggle(&mut r.st, SheetToolKind::Text);
+    r.click(30.0, 60.0);
+    r.click(90.0, 40.0);
+    r.type_text("  ");
+    r.click(20.0, 20.0);
+    assert_eq!(r.edits(), before);
+}
+
+#[test]
+fn a_text_is_moved_widened_edited_and_deleted() {
+    let mut r = with_text();
+    let id = r.drawing().texts[0].id;
+    let get = |r: &Rig| r.drawing().sheet_text(id).cloned();
+    let start = r.edits();
+    let mid_y = |r: &Rig| {
+        let (lo, hi) = get(r).unwrap().bounds();
+        (lo.y + hi.y) / 2.0
+    };
+    let y = mid_y(&r);
+    r.drag(DVec2::new(40.0, y), DVec2::new(60.0, y + 10.0), |_| {});
+    assert_eq!(r.edits(), start + 1);
+    assert!(close(get(&r).unwrap().pos, 50.0, 70.0));
+    // Griff in der Mitte des rechten Rands.
+    let y = mid_y(&r);
+    r.drag(DVec2::new(110.0, y), DVec2::new(130.0, y), |_| {});
+    assert_eq!(r.edits(), start + 2);
+    let t = get(&r).unwrap();
+    assert!(close(t.pos, 50.0, 70.0) && (t.width - 80.0).abs() < 0.3);
+
+    sheet_tool::edit_text(&mut r.st, r.d, id);
+    r.idle();
+    r.type_text(" Welt");
+    r.click(20.0, 20.0);
+    assert_eq!(r.edits(), start + 3);
+    assert!(get(&r).unwrap().text.contains(" Welt"));
+
+    // Nur ansehen: nichts lässt sich ändern.
+    r.editable = false;
+    let y = mid_y(&r);
+    r.drag(DVec2::new(60.0, y), DVec2::new(60.0, y + 10.0), |_| {});
+    r.key(Key::Delete);
+    assert_eq!(r.edits(), start + 3);
+    r.editable = true;
+    r.idle();
+    r.st.drawing_ui.picked = Some(Picked::Text(id));
+    r.key(Key::Delete);
+    assert_eq!(r.edits(), start + 4);
+    assert!(get(&r).is_none());
+}
+
+#[test]
+fn a_double_click_opens_the_text() {
+    let mut r = with_text();
+    let (lo, hi) = r.drawing().texts[0].bounds();
+    let p = r.at((lo + hi) / 2.0);
+    r.frame(1.0, vec![Event::PointerMoved(p)]);
+    for _ in 0..2 {
+        r.frame(0.05, vec![button(p, true)]);
+        r.frame(0.05, vec![button(p, false)]);
+    }
+    r.idle();
+    let draft = r.st.sheet_tool.draft().expect("Fenster „Text“");
+    assert_eq!(draft.id, Some(r.drawing().texts[0].id));
+}
+
+#[test]
+fn a_text_stays_in_its_drawing_when_another_one_is_opened() {
+    let (mut r, _, _) = Rig::cylinder();
+    let sheet = r.drawing().sheet;
+    let other =
+        r.st.document
+            .add_drawing("Blatt 2", sheet, Projection::First)
+            .unwrap();
+    toggle(&mut r.st, SheetToolKind::Text);
+    r.idle();
+    r.drag(DVec2::new(30.0, 40.0), DVec2::new(90.0, 60.0), |_| {});
+    r.type_text("Hallo");
+    r.st.drawing_ui.open(other);
+    r.idle();
+    assert_eq!(r.st.sheet_tool.active(), None);
+    assert_eq!(r.drawing().texts.len(), 1);
+    assert!(r.st.document.drawing(other).unwrap().texts.is_empty());
 }

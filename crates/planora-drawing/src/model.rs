@@ -423,6 +423,9 @@ pub struct Drawing {
     /// Einzeln gesetzte Mittelpunktmarken.
     pub center_marks: Vec<crate::center_mark::CenterMark>,
     pub next_center_mark: u64,
+    /// Freie Texte.
+    pub texts: Vec<crate::sheet_text::SheetText>,
+    pub next_text: u64,
     /// Maßeinheit der Zeichnung (Maßzahlen, Toleranzen, Vermerk im Schriftfeld). Gehört zur
     /// Zeichnung, nicht zur Einstellung: dieselbe Zeichnung sieht überall gleich aus. Blatt,
     /// Strichstärken und Schriftfeld bleiben in mm.
@@ -447,6 +450,8 @@ impl Drawing {
             next_balloon: 1,
             center_marks: Vec::new(),
             next_center_mark: 1,
+            texts: Vec::new(),
+            next_text: 1,
             unit: planora_i18n::DisplayUnit::Millimeter,
         }
     }

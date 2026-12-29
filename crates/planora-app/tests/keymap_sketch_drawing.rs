@@ -703,12 +703,13 @@ fn drawing_tool_keys_select_the_tools() {
         (Action::DrawingBalloon, Key::B),
         (Action::DrawingCenterMark, Key::C),
         (Action::DrawingProjectedView, Key::P),
+        (Action::DrawingText, Key::T),
     ] {
         assert_eq!(a.area(), Area::Drawing, "{a:?}");
         assert_eq!(km.bindings(a), [plain(k)], "{a:?}");
     }
-    // Verschieben M, Text T: gibt es (noch) nicht. Entf behält in der Zeichnung sein festes Verhalten (nicht in der Tabelle).
-    for k in [Key::M, Key::T, Key::Delete] {
+    // Verschieben M: gibt es (noch) nicht. Entf behält in der Zeichnung sein festes Verhalten (nicht in der Tabelle).
+    for k in [Key::M, Key::Delete] {
         assert_eq!(
             km.action_for_key(Area::Drawing, &chord(k, false)),
             None,
@@ -740,6 +741,7 @@ fn drawing_tool_keys_select_the_tools() {
     for (k, kind) in [
         (Key::C, SheetToolKind::CenterMark),
         (Key::P, SheetToolKind::ProjectedView),
+        (Key::T, SheetToolKind::Text),
     ] {
         rig.press(Key::B, NONE);
         rig.press(k, NONE);

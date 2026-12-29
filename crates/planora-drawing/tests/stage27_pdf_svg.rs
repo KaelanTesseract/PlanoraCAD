@@ -418,6 +418,7 @@ fn spline_sheet() -> SheetModel {
     SheetModel {
         sheet: sheet(Paper::A3, true),
         frame: None,
+        texts: Vec::new(),
         views: vec![SheetView {
             id: ViewId(1),
             name: "Kurven".into(),

@@ -89,6 +89,7 @@ fn sheet_of(paper: Paper, landscape: bool) -> Sheet {
 /// Blattmodell von Hand: Ansichten mit Namen und Linien (sichtbar/verdeckt), ohne Blattrahmen.
 fn manual(sheet: Sheet, views: Vec<(&str, Vec<(Visibility, Out2d)>)>) -> SheetModel {
     SheetModel {
+        texts: Vec::new(),
         sheet,
         frame: None,
         views: views

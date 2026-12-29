@@ -56,6 +56,7 @@ use planora_drawing::sheet_info::{
     ProjectInfo, SheetContext, TitleTexts, main_scale, resolve_texts,
 };
 use planora_drawing::sheet_marks::sheet_frame;
+use planora_drawing::sheet_text::{MIN_TEXT_BOX_MM, SheetText, TextId};
 use planora_drawing::stroke::StrokeOrigin;
 use planora_drawing::{
     Anchor, BalloonId, Drawing, DrawingId, DrawingKind, PartsCells, Placement, Projection, Scale,
@@ -1070,6 +1071,17 @@ enum Drag {
         mark: PlacedMark,
         arm: usize,
     },
+    /// Freier Text: verschieben oder (am rechten Rand) breiter und schmaler ziehen; ins Dokument
+    /// erst beim Loslassen.
+    Text {
+        origin: Pos2,
+        id: TextId,
+        widen: bool,
+    },
+    /// Feld eines neuen Textes aufziehen.
+    TextBox {
+        origin: Pos2,
+    },
 }
 
 /// Aktion aus der Werkzeugleiste.
@@ -1228,6 +1240,10 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
     {
         state.balloon_tool.set_active(false);
     }
+    // Inzwischen eine andere Zeichnung offen: Begonnenes in seiner Zeichnung übernehmen.
+    if state.sheet_tool.is_foreign(id) {
+        sheet_tool::finish(state);
+    }
     if let Some(kind) = state.sheet_tool.active()
         && (sheet_tool::blocked(kind, &drawing, editable).is_some()
             || state.sketch_session.is_some())
@@ -1246,6 +1262,7 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
         state.section_tool.set_active(false);
     }
     let ctx = ui.ctx().clone();
+    sheet_tool::windows(&ctx, state);
     let paint = ui.max_rect();
     let rects = drawing_rects(&ctx, editable);
     let canvas = rects.free;
@@ -2644,6 +2661,18 @@ fn canvas_ui(
     let center_marks = sheet_tool::placed_marks(state, &drawing, &dims);
     let hit_mark = |pos: Pos2| mark_hit(&center_marks, &to_screen0, pos);
     let picked = state.drawing_ui.picked;
+    // Text unter dem Zeiger und ob am rechten Rand des gewählten (dort ändert Ziehen die Breite).
+    let hit_text = |pos: Pos2| {
+        drawing.texts.iter().rev().find_map(|t| {
+            let (lo, hi) = t.bounds();
+            let r = Rect::from_two_pos(to_screen0(lo), to_screen0(hi));
+            let edge = Rect::from_center_size(r.right_center(), egui::Vec2::splat(2.0 * GRIP_PX));
+            if picked == Some(Picked::Text(t.id)) && edge.contains(pos) {
+                return Some((t.id, true));
+            }
+            r.contains(pos).then_some((t.id, false))
+        })
+    };
     let grip_at = |pos: Pos2| {
         let m = center_marks
             .iter()
@@ -2680,6 +2709,12 @@ fn canvas_ui(
                     start: state.drawing_ui.pan,
                 })
             } else if response.dragged_by(PointerButton::Primary)
+                && sheet_on == Some(SheetToolKind::Text)
+                && state.sheet_tool.draft().is_none()
+                && state.sheet_tool.corner().is_none()
+            {
+                Some(Drag::TextBox { origin })
+            } else if response.dragged_by(PointerButton::Primary)
                 && !tool_on
                 && !section_on
                 && sheet_on.is_none()
@@ -2687,6 +2722,14 @@ fn canvas_ui(
                 let grip = grip_at(origin).filter(|_| editable);
                 if let Some((mark, arm)) = grip {
                     Some(Drag::MarkArm { origin, mark, arm })
+                } else if let Some((t, widen)) = hit_text(origin) {
+                    state.drawing_ui.clear_selection();
+                    state.drawing_ui.picked = Some(Picked::Text(t));
+                    editable.then_some(Drag::Text {
+                        origin,
+                        id: t,
+                        widen,
+                    })
                 } else if let Some(b) = hit_balloon(origin) {
                     select_balloon(state, b);
                     let at = balloons0.iter().find(|x| x.id == b).map(|x| x.centre);
@@ -2741,6 +2784,8 @@ fn canvas_ui(
     // Versatz des gezogenen Kreises in diesem Bild (das Dokument ändert sich erst beim Loslassen).
     let mut live: Option<(BalloonId, (f64, f64))> = None;
     let mut live_mark: Option<PlacedMark> = None;
+    let mut live_text: Option<SheetText> = None;
+    let mut text_box: Option<(DVec2, DVec2)> = None;
     if let Some(drag) = drag
         && (response.dragged() || response.drag_stopped())
         && let Some(pos) = response
@@ -2783,6 +2828,43 @@ fn canvas_ui(
                                 if let Some(m) = d.dimensions.iter_mut().find(|m| m.id == next.id) {
                                     *m = next;
                                 }
+                            }
+                        });
+                        if let Err(e) = r {
+                            state.message = Some(e.to_string());
+                        }
+                    }
+                }
+            }
+            Drag::TextBox { origin } => {
+                let at = |p| screen_to_sheet(canvas, sheet_mm, zoom0, pan0, p);
+                let (a, b) = (at(origin), at(pos));
+                if response.drag_stopped() {
+                    sheet_tool::new_text(state, id, a, b);
+                } else {
+                    text_box = Some((a, b));
+                }
+            }
+            Drag::Text {
+                origin,
+                id: text,
+                widen,
+            } => {
+                let delta = pos - origin;
+                let by = DVec2::new(f64::from(delta.x) / k0, -f64::from(delta.y) / k0);
+                if let Some(mut t) = drawing.sheet_text(text).cloned() {
+                    if widen {
+                        t.width = (t.width + by.x).max(MIN_TEXT_BOX_MM);
+                    } else {
+                        t.pos += by;
+                    }
+                    if !response.drag_stopped() {
+                        live_text = Some(t);
+                    } else {
+                        // Ein Schritt je Ziehen.
+                        let r = state.document.update_drawing(id, |d| {
+                            if let Some(x) = d.texts.iter_mut().find(|x| x.id == text) {
+                                *x = t;
                             }
                         });
                         if let Err(e) = r {
@@ -2855,6 +2937,14 @@ fn canvas_ui(
         } else if section_on {
             let at = screen_to_sheet(canvas, sheet_mm, zoom0, pan0, pos);
             section_tool::click(state, id, at, k0);
+        } else if let Some(SheetToolKind::Text) = sheet_on {
+            if state.sheet_tool.draft().is_some() {
+                // Ein Klick neben das Fenster übernimmt den Text.
+                sheet_tool::finish(state);
+            } else {
+                let at = screen_to_sheet(canvas, sheet_mm, zoom0, pan0, pos);
+                sheet_tool::text_corner(state, id, at);
+            }
         } else if let Some(SheetToolKind::ProjectedView) = sheet_on {
             let at = screen_to_sheet(canvas, sheet_mm, zoom0, pan0, pos);
             let r = match state.sheet_tool.parent() {
@@ -2895,6 +2985,12 @@ fn canvas_ui(
             let polys = polylines_cached(&ctx, &sheet, lines_gen, k0);
             let found = tool_hit(&sheet, &polys, &to_screen0, pos);
             balloon_click(state, id, found, at);
+        } else if let Some((t, _)) = hit_text(pos) {
+            state.drawing_ui.clear_selection();
+            state.drawing_ui.picked = Some(Picked::Text(t));
+            if editable && response.double_clicked() {
+                sheet_tool::edit_text(state, id, t);
+            }
         } else if let Some(m) = hit_mark(pos) {
             state.drawing_ui.clear_selection();
             state.drawing_ui.picked = Some(Picked::Mark(m));
@@ -3089,6 +3185,7 @@ fn canvas_ui(
                 | MarkKind::CenterLine
                 | MarkKind::Sheet(_)
                 | MarkKind::Position(_)
+                | MarkKind::Note
                 | MarkKind::Hatch
                 | MarkKind::SectionLine(_) => theme::SHEET_DIM,
             };
@@ -3123,6 +3220,43 @@ fn canvas_ui(
     }
     if sheet_on.is_some() && response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    }
+    // Freie Texte: der gewählte, gezogene oder bearbeitete in der Akzentfarbe mit seinem Feld.
+    let draft = state.sheet_tool.draft().map(|t| t.text.clone());
+    let draft_id = state.sheet_tool.draft().and_then(|t| t.id);
+    let active = live_text
+        .or(draft)
+        .or_else(|| match state.drawing_ui.picked {
+            Some(Picked::Text(t)) => drawing.sheet_text(t).cloned(),
+            _ => None,
+        });
+    let hide = draft_id.or(active.as_ref().map(|t| t.id));
+    for t in drawing.texts.iter().filter(|t| Some(t.id) != hide) {
+        for m in &t.marks() {
+            paint_mark(&painter, m, theme::SHEET_INK, &to_screen, k, f_sheet);
+        }
+    }
+    if let Some(t) = &active {
+        for m in &t.marks() {
+            paint_mark(&painter, m, theme::SHEET_SELECTED, &to_screen, k, f_sheet);
+        }
+        let (lo, hi) = t.bounds();
+        text_box = Some((lo, hi));
+        if editable && sheet_on.is_none() {
+            let r = Rect::from_two_pos(to_screen(lo), to_screen(hi));
+            let grip = Rect::from_center_size(r.right_center(), vec2(8.0, 8.0));
+            painter.rect_filled(grip, 1.0, theme::SHEET_GRIP);
+        }
+    } else if let (Some(a), Some(hp)) = (state.sheet_tool.corner(), response.hover_pos()) {
+        text_box = Some((a, screen_to_sheet(canvas, sheet_mm, zoom, pan, hp)));
+    }
+    if let Some((a, b)) = text_box {
+        painter.rect_stroke(
+            Rect::from_two_pos(to_screen(a), to_screen(b)),
+            0.0,
+            Stroke::new(1.0, theme::SHEET_SELECTED),
+            StrokeKind::Middle,
+        );
     }
     // Projizierte Ansichten vor dem Übernehmen: Rahmen in der geschätzten Größe mit Namen.
     if let Some(parent) = state.sheet_tool.parent().and_then(|p| drawing.view(p)) {

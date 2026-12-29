@@ -29,6 +29,7 @@ pub mod sheet;
 pub mod sheet_frame;
 pub mod sheet_info;
 pub mod sheet_marks;
+pub mod sheet_text;
 pub mod silhouette;
 pub mod stroke;
 pub mod suggest;

@@ -8,6 +8,7 @@ use planora_drawing::center_mark::MAX_CENTER_MARKS;
 use planora_drawing::model::{Balloon, BalloonId};
 use planora_drawing::parts::{BodyKey, MAX_BALLOONS};
 use planora_drawing::sheet_info::{ProjectInfo, SheetInfo, Stamp, validate_project_info};
+use planora_drawing::sheet_text::MAX_TEXTS;
 use planora_drawing::{
     Drawing, DrawingId, DrawingKind, MAX_SECTIONS, Placement, Projection, SECTION_LETTERS, Scale,
     Sheet, ViewId, ViewKind, align_dir, sections_ok_on,
@@ -61,6 +62,7 @@ pub fn validate_drawing(d: &Drawing) -> Result<(), String> {
                 || !d.dimensions.is_empty()
                 || !d.balloons.is_empty()
                 || !d.center_marks.is_empty()
+                || !d.texts.is_empty()
             {
                 return Err(tr!("feature-parts-sheet-empty"));
             }
@@ -146,6 +148,7 @@ pub fn validate_drawing(d: &Drawing) -> Result<(), String> {
     sections_ok_on(d, d.sheet)?;
     validate_balloons(d)?;
     validate_center_marks(d)?;
+    validate_texts(d)?;
     if let Some(info) = &d.info {
         planora_drawing::sheet_info::validate_sheet_info(info)?;
     }
@@ -184,6 +187,23 @@ fn validate_section(
     }
     if !sec.offset.is_finite() || sec.offset.abs() > MAX_POS_MM {
         return Err(tr!("feature-section-offset"));
+    }
+    Ok(())
+}
+
+/// Prüft die freien Texte: Anzahl, Kennungen, Lage, Größe und Länge.
+fn validate_texts(d: &Drawing) -> Result<(), String> {
+    if d.texts.len() > MAX_TEXTS {
+        return Err(tr!("feature-texts-max", max = MAX_TEXTS.to_string()));
+    }
+    let mut ids = HashSet::with_capacity(d.texts.len());
+    for t in &d.texts {
+        if t.id.0 == 0 || t.id.0 >= d.next_text || !ids.insert(t.id) {
+            return Err(tr!("feature-text-id"));
+        }
+        if !t.is_valid() {
+            return Err(tr!("feature-text-invalid"));
+        }
     }
     Ok(())
 }

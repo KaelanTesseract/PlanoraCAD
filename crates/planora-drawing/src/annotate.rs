@@ -163,6 +163,8 @@ pub enum MarkKind {
     Sheet(SheetPen),
     /// Nummernkreis (Positionsnummer) in der Linienstärke des Stifts.
     Position(PositionPen),
+    /// Freier Text auf dem Blatt.
+    Note,
     /// Schraffurlinie einer Schnittfläche (dünn wie Maßlinien, durchgezogen).
     Hatch,
     /// Schnittlinie, Pfeile, Buchstaben und Titel einer Schnittansicht, je nach Stift.

@@ -1,8 +1,9 @@
 //! Werkzeuge des Zeichnungsblatts nach Fusion (O-A9, Entwurf
-//! `docs/superpowers/specs/2026-12-29-zeichnungswerkzeuge-design.md`): Mittelpunktmarke (C) und
-//! Projizierte Ansicht (P).
+//! `docs/superpowers/specs/2026-12-29-zeichnungswerkzeuge-design.md`): Mittelpunktmarke (C),
+//! Projizierte Ansicht (P) und Text (T).
 //! Höchstens eines ist an; „Maß“, „Position“ und „Schnitt“ schließen sie aus.
 
+use crate::dialog::{Dialog, DialogSize};
 use crate::dimension_state::{no_drawing, views_pending};
 use crate::dimension_tool::{Hit, round_reference};
 use crate::msg::Msg;
@@ -12,6 +13,10 @@ use planora_drawing::center_mark::{
     ARMS, CenterMarkId, MAX_CENTER_MARKS, MIN_ARM_MM, MarkSpot, layout_center_mark,
 };
 use planora_drawing::sheet::{SheetTransform, view_center, view_transform};
+use planora_drawing::sheet_text::{
+    DEFAULT_TEXT_HEIGHT, MAX_SHEET_TEXT_CHARS, MAX_TEXTS, MIN_TEXT_BOX_MM, SheetText, TEXT_HEIGHTS,
+    TextAlign, TextId,
+};
 use planora_drawing::{Drawing, DrawingId, DrawingKind, Placement, ViewId, ViewKind, ViewLines};
 use planora_i18n::tr;
 use planora_math::DVec2;
@@ -22,10 +27,15 @@ use std::collections::BTreeMap;
 pub enum SheetToolKind {
     ProjectedView,
     CenterMark,
+    Text,
 }
 
 impl SheetToolKind {
-    pub const ALL: [SheetToolKind; 2] = [SheetToolKind::ProjectedView, SheetToolKind::CenterMark];
+    pub const ALL: [SheetToolKind; 3] = [
+        SheetToolKind::ProjectedView,
+        SheetToolKind::CenterMark,
+        SheetToolKind::Text,
+    ];
 
     /// Werkzeug zu einer Tastenaktion.
     pub fn of_action(a: crate::keymap::Action) -> Option<SheetToolKind> {
@@ -37,6 +47,7 @@ impl SheetToolKind {
         match self {
             SheetToolKind::ProjectedView => tr!("projected-view-tool"),
             SheetToolKind::CenterMark => tr!("center-mark-tool"),
+            SheetToolKind::Text => tr!("sheet-text-tool"),
         }
     }
 
@@ -45,6 +56,7 @@ impl SheetToolKind {
         match self {
             SheetToolKind::ProjectedView => tr!("projected-view-tool-tip"),
             SheetToolKind::CenterMark => tr!("center-mark-tool-tip"),
+            SheetToolKind::Text => tr!("sheet-text-tool-tip"),
         }
     }
 
@@ -52,6 +64,7 @@ impl SheetToolKind {
         match self {
             SheetToolKind::ProjectedView => crate::keymap::Action::DrawingProjectedView,
             SheetToolKind::CenterMark => crate::keymap::Action::DrawingCenterMark,
+            SheetToolKind::Text => crate::keymap::Action::DrawingText,
         }
     }
 
@@ -59,6 +72,7 @@ impl SheetToolKind {
         match self {
             SheetToolKind::ProjectedView => crate::icons::Icon::ProjectedViewTool,
             SheetToolKind::CenterMark => crate::icons::Icon::CenterMarkTool,
+            SheetToolKind::Text => crate::icons::Icon::SheetTextTool,
         }
     }
 }
@@ -67,6 +81,7 @@ impl SheetToolKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Picked {
     Mark(CenterMarkId),
+    Text(TextId),
 }
 
 impl Picked {
@@ -74,6 +89,7 @@ impl Picked {
     pub fn exists(self, d: &Drawing) -> bool {
         match self {
             Picked::Mark(m) => d.center_mark(m).is_some(),
+            Picked::Text(t) => d.sheet_text(t).is_some(),
         }
     }
 }
@@ -82,10 +98,27 @@ impl Picked {
 #[derive(Debug, Default)]
 pub struct SheetTool {
     active: Option<SheetToolKind>,
+    /// Zeichnung, in der das Werkzeug eingeschaltet wurde; Begonnenes gehört zu ihr.
+    drawing: Option<DrawingId>,
     message: Option<Msg>,
     /// Projizierte Ansicht: Ausgangsansicht und die bisher gesetzten, noch nicht im Dokument.
     parent: Option<ViewId>,
     placed: Vec<NewView>,
+    /// Text: erste Ecke des Felds, danach der Entwurf im Fenster.
+    corner: Option<DVec2>,
+    draft: Option<TextDraft>,
+}
+
+/// Text im Fenster „Text“, noch nicht im Dokument.
+#[derive(Clone, Debug)]
+pub struct TextDraft {
+    /// Bearbeiteter Text; `None`: ein neuer.
+    pub id: Option<TextId>,
+    pub text: SheetText,
+    /// Eingabefeld der Schrifthöhe.
+    height: String,
+    /// Das Textfeld bekommt im nächsten Bild die Tastatur.
+    focus: bool,
 }
 
 /// Eine projizierte Ansicht vor dem Übernehmen.
@@ -106,6 +139,11 @@ impl SheetTool {
         self.active == Some(kind)
     }
 
+    /// Gehört das Werkzeug zu einer anderen Zeichnung als `id` (sie wurde inzwischen gewechselt)?
+    pub fn is_foreign(&self, id: DrawingId) -> bool {
+        self.drawing.is_some_and(|d| d != id)
+    }
+
     /// Schaltet ein Werkzeug ein (`None`: aus); Begonnenes und die Meldung verfallen.
     pub fn set(&mut self, kind: Option<SheetToolKind>) {
         *self = SheetTool {
@@ -120,6 +158,16 @@ impl SheetTool {
 
     pub fn set_message(&mut self, m: Option<Msg>) {
         self.message = m;
+    }
+
+    /// Text im Fenster „Text“.
+    pub fn draft(&self) -> Option<&TextDraft> {
+        self.draft.as_ref()
+    }
+
+    /// Erste Ecke eines neuen Textfelds.
+    pub fn corner(&self) -> Option<DVec2> {
+        self.corner
     }
 
     /// Ausgangsansicht der projizierten Ansichten.
@@ -140,6 +188,9 @@ impl SheetTool {
             }
             SheetToolKind::ProjectedView => tr!("projected-view-hint-place"),
             SheetToolKind::CenterMark => tr!("center-mark-hint"),
+            SheetToolKind::Text if self.draft.is_some() => tr!("sheet-text-hint-type"),
+            SheetToolKind::Text if self.corner.is_some() => tr!("sheet-text-hint-corner"),
+            SheetToolKind::Text => tr!("sheet-text-hint"),
         })
     }
 }
@@ -164,7 +215,7 @@ pub fn blocked(kind: SheetToolKind, d: &Drawing, editable: bool) -> Option<Strin
         SheetToolKind::CenterMark if !d.views.iter().any(|v| v.kind.is_normal()) => {
             Some(tr!("center-mark-isometric"))
         }
-        SheetToolKind::CenterMark => None,
+        SheetToolKind::CenterMark | SheetToolKind::Text => None,
     }
 }
 
@@ -181,6 +232,9 @@ pub fn toggle(state: &mut AppState, kind: SheetToolKind) {
     state.balloon_tool.set_active(false);
     state.section_tool.set_active(false);
     state.sheet_tool.set(Some(kind));
+    if let crate::drawing_state::WorkArea::Drawing(id) = state.drawing_ui.area {
+        state.sheet_tool.drawing = Some(id);
+    }
     // Eine passende gewählte Ansicht ist gleich die Ausgangsansicht.
     if kind == SheetToolKind::ProjectedView
         && let crate::drawing_state::WorkArea::Drawing(id) = state.drawing_ui.area
@@ -193,9 +247,13 @@ pub fn toggle(state: &mut AppState, kind: SheetToolKind) {
 /// Beendet das Werkzeug und übernimmt, was es bis dahin gesetzt hat (ein Schritt).
 pub fn finish(state: &mut AppState) {
     let tool = std::mem::take(&mut state.sheet_tool);
-    let crate::drawing_state::WorkArea::Drawing(id) = state.drawing_ui.area else {
+    let Some(id) = tool.drawing else {
         return;
     };
+    if let Some(draft) = tool.draft {
+        store_text(state, id, draft);
+        return;
+    }
     let Some(parent) = tool.parent.filter(|_| !tool.placed.is_empty()) else {
         return;
     };
@@ -217,6 +275,171 @@ pub fn finish(state: &mut AppState) {
     });
     if let Err(e) = r {
         state.message = Some(e.to_string());
+    }
+}
+
+/// Schreibt den Entwurf ins Dokument (ein Schritt). Ein leerer neuer Text entsteht nicht, ein leer
+/// gemachter verschwindet.
+fn store_text(state: &mut AppState, drawing: DrawingId, draft: TextDraft) {
+    let mut t = draft.text;
+    // Eingefügtes: Tabulator als Leerzeichen, andere Steuerzeichen weg.
+    let clean = t.text.trim_end().replace('\t', " ");
+    t.text = clean
+        .chars()
+        .filter(|c| *c == '\n' || !c.is_control())
+        .collect();
+    let empty = t.text.trim().is_empty();
+    let mut new = None;
+    let r = state.document.update_drawing(drawing, |d| match draft.id {
+        None if empty => {}
+        None => new = Some(d.add_text(t)),
+        Some(id) if empty => {
+            d.remove_text(id);
+        }
+        Some(id) => {
+            if let Some(x) = d.texts.iter_mut().find(|x| x.id == id) {
+                *x = t;
+            }
+        }
+    });
+    match r {
+        Ok(()) => {
+            if let Some(id) = new
+                && state.drawing_ui.area == crate::drawing_state::WorkArea::Drawing(drawing)
+            {
+                state.drawing_ui.clear_selection();
+                state.drawing_ui.picked = Some(Picked::Text(id));
+            }
+        }
+        Err(e) => state.message = Some(e.to_string()),
+    }
+}
+
+/// Eine Ecke des neuen Textfelds; nach der zweiten öffnet das Fenster „Text“.
+pub fn text_corner(state: &mut AppState, drawing: DrawingId, at: DVec2) {
+    match state.sheet_tool.corner.take() {
+        None => state.sheet_tool.corner = Some(at),
+        Some(a) => new_text(state, drawing, a, at),
+    }
+}
+
+/// Neuer Text im Feld zwischen zwei Ecken. Seine Höhe folgt später dem Text.
+pub fn new_text(state: &mut AppState, drawing: DrawingId, a: DVec2, b: DVec2) {
+    let full = |d: &Drawing| d.texts.len() >= MAX_TEXTS;
+    if state.document.drawing(drawing).is_some_and(full) {
+        let m = crate::msg!("feature-texts-max", max = MAX_TEXTS);
+        state.sheet_tool.message = Some(m);
+        return;
+    }
+    let text = SheetText {
+        id: TextId(0),
+        pos: DVec2::new(a.x.min(b.x), a.y.max(b.y)),
+        width: (a.x - b.x).abs().max(MIN_TEXT_BOX_MM),
+        text: String::new(),
+        height: DEFAULT_TEXT_HEIGHT,
+        align: TextAlign::Left,
+    };
+    open_draft(state, None, text);
+}
+
+fn open_draft(state: &mut AppState, id: Option<TextId>, text: SheetText) {
+    state.sheet_tool.corner = None;
+    state.sheet_tool.message = None;
+    state.sheet_tool.draft = Some(TextDraft {
+        id,
+        height: field_number(text.height),
+        text,
+        focus: true,
+    });
+}
+
+/// Öffnet einen vorhandenen Text im Fenster „Text“.
+pub fn edit_text(state: &mut AppState, drawing: DrawingId, id: TextId) {
+    let Some(t) = state
+        .document
+        .drawing(drawing)
+        .and_then(|d| d.sheet_text(id))
+        .cloned()
+    else {
+        return;
+    };
+    state.sheet_tool.set(Some(SheetToolKind::Text));
+    state.sheet_tool.drawing = Some(drawing);
+    open_draft(state, Some(id), t);
+}
+
+/// Zahl für ein Eingabefeld, mit dem Dezimalzeichen der Sprache.
+fn field_number(v: f64) -> String {
+    planora_i18n::localize_decimal(&format!("{}", (v * 1000.0).round() / 1000.0))
+}
+
+/// Schrifthöhe aus dem Eingabefeld; `None`, wenn sie keine erlaubte Zahl ist.
+fn height_of(field: &str) -> Option<f64> {
+    let v: f64 = field.trim().replace(',', ".").parse().ok()?;
+    (TEXT_HEIGHTS.0..=TEXT_HEIGHTS.1).contains(&v).then_some(v)
+}
+
+/// Fenster der Blattwerkzeuge. Vor dem Blatt aufrufen: Ein Esc gilt dann nur dem Fenster.
+pub fn windows(ctx: &egui::Context, state: &mut AppState) {
+    let Some(mut draft) = state.sheet_tool.draft.take() else {
+        return;
+    };
+    let (mut open, mut done, mut cancel) = (true, false, false);
+    let shown = Dialog::new(tr!("sheet-text-tool"), DialogSize::Wide)
+        .dock_key("drawing_text")
+        .open(&mut open)
+        .show(ctx, |ui| {
+            let r = crate::theme::field(
+                ui,
+                egui::TextEdit::multiline(&mut draft.text.text)
+                    .desired_rows(4)
+                    .desired_width(f32::INFINITY)
+                    .char_limit(MAX_SHEET_TEXT_CHARS),
+            );
+            if std::mem::take(&mut draft.focus) {
+                r.request_focus();
+            }
+            ui.horizontal(|ui| {
+                let label = ui.label(tr!("sheet-text-height"));
+                crate::theme::text_field(
+                    ui,
+                    egui::TextEdit::singleline(&mut draft.height).desired_width(60.0),
+                )
+                .labelled_by(label.id);
+                ui.label("mm");
+                for (align, text) in [
+                    (TextAlign::Left, tr!("sheet-text-left")),
+                    (TextAlign::Center, tr!("sheet-text-center")),
+                    (TextAlign::Right, tr!("sheet-text-right")),
+                ] {
+                    ui.selectable_value(&mut draft.text.align, align, text);
+                }
+            });
+            let height = height_of(&draft.height);
+            match height {
+                Some(h) => draft.text.height = h,
+                None => {
+                    let red = crate::browser::error_color(ui.visuals().dark_mode);
+                    ui.colored_label(red, tr!("sheet-text-height-range"));
+                }
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                done |= ui
+                    .add_enabled(height.is_some(), egui::Button::new(tr!("common-ok")))
+                    .clicked();
+                cancel |= ui.button(tr!("common-cancel")).clicked();
+            });
+            cancel |= crate::dialog::escape_pressed(ui, true);
+        });
+    if cancel {
+        state.sheet_tool.set(None);
+        return;
+    }
+    state.sheet_tool.draft = Some(draft);
+    // Das Kreuz des Fensters übernimmt wie „OK“.
+    if done || !open || shown.is_none() {
+        finish(state);
     }
 }
 
@@ -403,6 +626,9 @@ pub fn delete_picked(state: &mut AppState, drawing: DrawingId) {
     let r = state.document.update_drawing(drawing, |d| match p {
         Picked::Mark(m) => {
             d.remove_center_mark(m);
+        }
+        Picked::Text(t) => {
+            d.remove_text(t);
         }
     });
     if let Err(e) = r {

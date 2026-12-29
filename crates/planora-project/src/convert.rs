@@ -18,6 +18,7 @@ use planora_drawing::sheet_info::{
     FieldValue, NotesValue, ProjectInfo, Revision, SheetInfo, validate_project_info,
     validate_sheet_info,
 };
+use planora_drawing::sheet_text::{SheetText, TextAlign, TextId as SheetTextId};
 use planora_drawing::{
     Balloon, BalloonId, BodyKey, Drawing, DrawingId, DrawingKind, HatchSpec, Paper, Placement,
     Projection, RowOverride, Scale, SectionSpec, Sheet, ViewId, ViewKind, ViewSpec,
@@ -368,10 +369,11 @@ pub fn needs_format_54(s: &Snapshot) -> bool {
         })
 }
 
-/// Enthält die Zeichnung etwas aus den Werkzeugen von O-A9 (Mittelpunktmarken, projizierte
-/// Isometrien)?
+/// Enthält die Zeichnung etwas aus den Werkzeugen von O-A9 (Mittelpunktmarken, Texte,
+/// projizierte Isometrien)?
 fn has_drawing_tools(d: &Drawing) -> bool {
     !d.center_marks.is_empty()
+        || !d.texts.is_empty()
         || d.views.iter().any(|v| {
             matches!(v.kind, ViewKind::Corner(_)) || (!v.kind.is_normal() && v.parent.is_some())
         })
@@ -8189,6 +8191,13 @@ fn step_forms_from(
 
 // ---- Zeichnungen (Format 4 und 5) -------------------------------------------------------------
 
+/// Ausrichtung freier Texte.
+const TEXT_ALIGNS: [(TextAlign, &str); 3] = [
+    (TextAlign::Left, "links"),
+    (TextAlign::Center, "mitte"),
+    (TextAlign::Right, "rechts"),
+];
+
 /// Isometrie aus einer Ecke (rechts, vorn, oben).
 const fn corner(right: bool, front: bool, above: bool) -> ViewKind {
     ViewKind::Corner(planora_drawing::model::Corner {
@@ -9039,6 +9048,19 @@ fn drawing_to(d: &Drawing, with_marks: bool, with_parts: bool) -> Result<Zeichnu
         } else {
             d.next_center_mark
         },
+        texte: d
+            .texts
+            .iter()
+            .map(|t| BlatttextDto {
+                id: t.id.0,
+                ecke: [t.pos.x, t.pos.y],
+                breite: t.width,
+                text: t.text.clone(),
+                hoehe: t.height,
+                ausrichtung: name_of(&TEXT_ALIGNS, t.align),
+            })
+            .collect(),
+        naechster_text: if d.texts.is_empty() { 0 } else { d.next_text },
         einheit: match d.unit {
             DisplayUnit::Millimeter => None,
             u => Some(u.id().to_string()),
@@ -9166,6 +9188,27 @@ fn drawing_from(origin: &str, d: &ZeichnungDto) -> Result<Drawing> {
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    let next_text = counter(
+        origin,
+        &tr!("proj-w-text-counter", name = d.name.as_str()),
+        d.naechster_text,
+        d.texte.iter().map(|t| t.id),
+    )?;
+    let texts = d
+        .texte
+        .iter()
+        .map(|t| {
+            Ok(SheetText {
+                id: SheetTextId(t.id),
+                pos: DVec2::new(t.ecke[0], t.ecke[1]),
+                width: t.breite,
+                text: t.text.clone(),
+                height: t.hoehe,
+                align: value_of(&TEXT_ALIGNS, &t.ausrichtung)
+                    .ok_or_else(|| ctx(tr!("feature-text-invalid")))?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
     // Fehlt die Einheit (Dateien bis Format 11, Zeichnungen in mm), gilt Millimeter.
     let unit = match d.einheit.as_deref() {
         None => DisplayUnit::Millimeter,
@@ -9198,6 +9241,8 @@ fn drawing_from(origin: &str, d: &ZeichnungDto) -> Result<Drawing> {
         next_balloon,
         center_marks,
         next_center_mark,
+        texts,
+        next_text,
         unit,
     };
     // Stücklistenblätter und Nummernkreise prüft dieselbe Regel wie beim Anlegen im Dokument;

@@ -334,6 +334,9 @@ fn page_content(model: &SheetModel) -> Result<String, DrawError> {
             }
         }
     }
+    for m in &model.texts {
+        mark_element(&mut lines, m, 1.0)?;
+    }
     Ok(lines.join("\n"))
 }
 
@@ -417,6 +420,7 @@ fn color(kind: MarkKind) -> &'static str {
         | MarkKind::CenterLine
         | MarkKind::Sheet(_)
         | MarkKind::Position(_)
+        | MarkKind::Note
         | MarkKind::Hatch
         | MarkKind::SectionLine(_) => BLACK,
     }
@@ -433,7 +437,9 @@ fn mark_stroke(
         MarkKind::CenterLine => (CENTER_W, &CENTER_PATTERN),
         MarkKind::SectionLine(SectionPen::Chain) => (DIM_LINE_W, &CENTER_PATTERN),
         MarkKind::SectionLine(SectionPen::End) => (SECTION_END_W, &[]),
-        MarkKind::Dimension | MarkKind::Lost | MarkKind::Hatch => (DIM_LINE_W, &[]),
+        MarkKind::Dimension | MarkKind::Lost | MarkKind::Hatch | MarkKind::Note => {
+            (DIM_LINE_W, &[])
+        }
         MarkKind::Sheet(pen) => (pen.width_at(sheet_scale), &[]),
         MarkKind::Position(pen) => (pen.width_at(sheet_scale), &[]),
     };

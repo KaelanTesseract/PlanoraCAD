@@ -635,6 +635,8 @@ action_table! {
     DrawingCenterMark, "zeichnung.mittelpunktmarke", "center-mark-tool", Drawing, [key(Key::C)];
     /// Werkzeug „Projizierte Ansicht“ ein/aus.
     DrawingProjectedView, "zeichnung.projizierte_ansicht", "projected-view-tool", Drawing, [key(Key::P)];
+    /// Werkzeug „Text“ ein/aus.
+    DrawingText, "zeichnung.text", "sheet-text-tool", Drawing, [key(Key::T)];
     // Zeichenfläche eines Plug-in-Arbeitsbereichs (Plug-ins Etappe 3): die Bedienung der Fläche
     // selbst; Löschen und alles Weitere sind Befehle des Plug-ins.
     /// Fang auf das Gitter ein/aus (wie in der Skizze).

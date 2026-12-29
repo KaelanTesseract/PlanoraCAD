@@ -127,6 +127,7 @@ pub const DIALOG_KEYS: &[&str] = &[
     "drawing_delete",
     "dimension_delete",
     "dimension_edit",
+    "drawing_text",
     "drawing_new",
     "sheet_info",
     // Austausch

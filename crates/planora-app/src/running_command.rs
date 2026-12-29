@@ -81,6 +81,7 @@ pub const NOT_COMMANDS: &[(&str, &str)] = &[
     ("drawing_delete", "drawing (spec non-goals)"),
     ("dimension_delete", "drawing (spec non-goals)"),
     ("dimension_edit", "drawing (spec non-goals)"),
+    ("drawing_text", "drawing (spec non-goals)"),
     ("drawing_new", "drawing (spec non-goals)"),
     ("sheet_info", "drawing (spec non-goals)"),
 ];

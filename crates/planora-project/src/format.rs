@@ -1246,6 +1246,10 @@ const MAX_FILE_POSITIONS: usize = planora_drawing::parts::MAX_BALLOONS + 1;
 /// Höchstzahl der Zeilentexte beim Lesen; mehr bricht das Lesen ab.
 const MAX_FILE_OVERRIDES: usize = planora_drawing::parts::MAX_OVERRIDES;
 
+fn de_texts<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<BlatttextDto>, D::Error> {
+    de_capped(d, planora_drawing::sheet_text::MAX_TEXTS + 1)
+}
+
 fn de_center_marks<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Vec<MittelpunktmarkeDto>, D::Error> {
@@ -1421,6 +1425,18 @@ fn de_refs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<BezugDto>, D::E
     de_bounded(d, MAX_FILE_DIM_REFS, || tr!("proj-l-references"))
 }
 
+/// Freier Text (ab Format 54): obere linke Ecke, Breite und Schrifthöhe in Blatt-mm;
+/// `ausrichtung`: `"links"`, `"mitte"`, `"rechts"`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct BlatttextDto {
+    pub id: u64,
+    pub ecke: [f64; 2],
+    pub breite: f64,
+    pub text: String,
+    pub hoehe: f64,
+    pub ausrichtung: String,
+}
+
 /// Mittelpunktmarke einer Ansicht (ab Format 54). `ueberstand`: rechts, oben, links, unten in
 /// Blatt-mm.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -1485,6 +1501,17 @@ pub struct ZeichnungDto {
     /// Kennungen ableiten“.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub naechste_mittelpunktmarke: u64,
+    /// Freie Texte (ab Format 54). Leer heißt: fehlt.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_texts"
+    )]
+    pub texte: Vec<BlatttextDto>,
+    /// Nächste Kennung eines Textes (ab Format 54); 0 oder fehlend heißt „aus den Kennungen
+    /// ableiten“.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub naechster_text: u64,
     /// Maßeinheit der Zeichnung (ab Format 12): `"in"` für Zoll. Fehlt bei Millimeter, damit
     /// Zeichnungen in mm Byte für Byte bleiben wie bisher.
     #[serde(default, skip_serializing_if = "Option::is_none")]
