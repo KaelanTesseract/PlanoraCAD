@@ -3,7 +3,7 @@
 //! Quellen:
 //! - Durchmesser und Steigungen: ISO 261:1998, Tabelle 2, als IS 4218 (Part 2):2001,
 //!   https://law.resource.org/pub/in/bis/S01/is.4218.2.2001.pdf
-//! - 3. Wahl (M5.5, M15, M25, M28, M32, M35, M40, M50, M55, M58, M62; Zugriff 2026-12-29): nur
+//! - Dritte Wahl (M5.5, M15, M25, M28, M32, M35, M40, M50, M55, M58, M62; Zugriff 2026-12-29): nur
 //!   Steigungen, die beide Tabellen nennen,
 //!   https://www.engineeringtoolbox.com/metric-threads-d_777.html und
 //!   https://de.wikipedia.org/wiki/Metrisches_ISO-Gewinde. M17, M26, M38 und M35x2 stehen nur in

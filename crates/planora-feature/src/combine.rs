@@ -58,7 +58,7 @@ pub(crate) struct Uncut {
 }
 
 /// Was gilt, wenn ein Schnitt wegen zu knapper Berührung keinen gültigen Körper ergibt, etwa eine
-/// Bohrung von innen genau an einer runden Wand (`ResultInvalid` oder ein Ergebnis, das sich
+/// Bohrung, die von einem Zylinder nur eine hauchdünne Sichel ließe (`ResultInvalid` oder ein Ergebnis, das sich
 /// nicht vernetzen lässt)? Ein unplausibles Volumen bleibt in jedem Fall ein Fehler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Refused {

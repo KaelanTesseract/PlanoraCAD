@@ -1651,6 +1651,20 @@ impl AppState {
     }
 }
 
+impl crate::step_edit::StepWindow for MoveDialog {
+    fn confirm(&mut self, state: &mut AppState) -> Result<Vec<BodyRef>, String> {
+        self.ok(state)
+    }
+
+    fn error_slot(&mut self) -> &mut Option<Msg> {
+        &mut self.error
+    }
+
+    fn step_edit(&mut self) -> Option<&mut StepEdit> {
+        self.editing.as_mut().map(|e| &mut e.step)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1668,19 +1682,5 @@ mod tests {
         d.numbers.remove(&FieldKey::Y);
         assert_eq!(d.text(&s, FieldKey::Y), "");
         assert!(d.preview(&s).is_err() && !d.ready(&s));
-    }
-}
-
-impl crate::step_edit::StepWindow for MoveDialog {
-    fn confirm(&mut self, state: &mut AppState) -> Result<Vec<BodyRef>, String> {
-        self.ok(state)
-    }
-
-    fn error_slot(&mut self) -> &mut Option<Msg> {
-        &mut self.error
-    }
-
-    fn step_edit(&mut self) -> Option<&mut StepEdit> {
-        self.editing.as_mut().map(|e| &mut e.step)
     }
 }

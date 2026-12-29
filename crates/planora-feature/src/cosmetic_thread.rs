@@ -214,7 +214,7 @@ impl<'a> Wall<'a> {
             let ends = [lo, hi].map(|x| self.placed.transform_point3(self.origin + self.dir * x));
             let cover = Cover {
                 id: *id,
-                face: *face,
+                face,
                 ends,
             };
             covered.own.push((self.body, cover));
