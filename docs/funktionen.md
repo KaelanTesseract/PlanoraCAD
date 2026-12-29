@@ -473,7 +473,7 @@ Mit dem Haken „Modelliert“ in „Gewinde“ oder „Bohrung“ entstehen ech
 - **Danach weiterarbeiten:** Bohren, Schneiden, Kopieren, Anordnen und Spiegeln gehen auch mit Gängen.
 - **Erst das Gewinde, dann die Nut:** Querloch oder Nut dürfen schon da sein. Meldet das Programm dort einen Fehler, lege zuerst das Gewinde an und schneide Nut oder Loch danach.
 - **Quer in eine Bohrung (Madenschraube im Stellring):** Beide Reihenfolgen gehen. Kommt das Gewinde nach der Querbohrung, endet der Gang wie in Fusion genau dort, wo die Lochwand endet; kommt die Querbohrung danach, läuft er ganz hinein.
-- **Fase oder Rundung am Gewindeende:** Beide Reihenfolgen gehen. Kommt „Fase“ oder „Abrunden“ nach dem Gewinde, wähle alle vier Kanten der Stirnfläche. Das Maß muss kleiner als die Gangtiefe sein (M10x1,5: bis 0,85 mm), sonst nennt das Programm die Grenze. Für eine größere Fase lege sie vor dem Gewinde an. Danach gehen nur Fasen mit Abständen und Rundungen mit festem Radius, und nicht an kegeligen Gewinden (NPT, Rc).
+- **Fase oder Rundung am Gewindeende:** Beide Reihenfolgen gehen. Kommt „Fase“ oder „Abrunden“ nach dem Gewinde, wähle alle vier Kanten der Stirnfläche. Das Maß muss kleiner als die Gangtiefe sein (M10x1,5: bis 0,85 mm), sonst nennt das Programm die Grenze. Für eine größere Fase lege sie vor dem Gewinde an. Danach gehen nur Fasen mit Abständen und Rundungen mit festem Radius. Kegelige Gewinde (NPT, Rc) sind im Körper glatte Löcher, an ihrer Mündung gehen Fase und Rundung wie an jedem anderen Loch.
 - **Ein- und ausschalten:** Der Haken lässt sich beim Bearbeiten jederzeit ändern.
 
 Grenzen:

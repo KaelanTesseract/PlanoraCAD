@@ -15,7 +15,10 @@ Stand: 2026-10-10 (Teilprojekt 5 siehe eigener Abschnitt weiter unten). Teilproj
 ## Aus der Liste „Vor Teilprojekt 3“ noch offen
 Erledigt mit Teilprojekt 3: beliebig berandete gekrümmte Flächen (beschnittene Flächen samt Vernetzung); exakte Prädikate (`orient2d`) gibt es bisher nur für die Windungszahl (Punkt-in-Fläche). Weiterhin offen:
 - ~~Exakte Prädikate auch im ebenen Graphen: Die Sortierung der Kanten an einer Ecke in `boolean/split.rs` nutzt `atan2` mit festen Schwellen.~~ Erledigt (2026-12-29, Paket 6d): `boolean/around.rs` ordnet nach dem exakten Vorzeichen (`orient2d`). Fast gleiche Richtungen trennt die Lage ein Stück entlang der Kurve, gemessen am bekannten Fehler (Abstand zum Knoten, Näherung von Freiformkurven), danach Krümmung und Winkel. Die Ordnung ist immer widerspruchsfrei; der alte paarweise Vergleich konnte im Kreis laufen. Ehrlich dazu: An Ecken fand sich kein Körper, der dadurch erst geht (ganze Kernel-Reihe und 1500 Zufallspaare, jede Entscheidung gleich). Gewonnen hat dieselbe Ordnung für Flächen rund um eine Kante (`topology::edge_wedges`): Zwei Körper, deren Wände sich an einer gemeinsamen Kante tangential berühren, lassen sich jetzt vereinigen (Zufallspaare: 1314 statt 1243 von 1500). Nicht in Fusion gemessen. Offen: Die übrigen 186 enden weiter mit einer Meldung. Ein Teil davon sind Linien, die 2 bis 4 µm nebeneinander liegen; der Rest ist nicht einzeln untersucht.
-- Arena-getaggte IDs (IDs verschiedener Körper sind heute austauschbar). Zurückgestellt mit Zahlen (Paket 6c): Ein Versuch mit Stempel je Arena fand 65 Stellen in 22 Dateien, die mit Absicht Kennungen eines gleich nummerierten Körpers benutzen (Kopie, umgebauter Körper). Jede müsste einzeln umgestellt werden; außerhalb des Kernels stehen weitere 1092 Stellen mit solchen Kennungen. Dazu wird jede Kennung doppelt so groß, und zehn Tests auf bitgleiche Körper schlagen fehl. Kurz vor einem Release zu viel Risiko.
+- ~~Arena-getaggte IDs (IDs verschiedener Körper sind heute austauschbar).~~ Erledigt (2026-12-29, Paket 6e): Jede Kennung trägt den Stempel ihres Körpers (`ids.rs`). Eine fremde gilt als „nicht gefunden“; wer mit ihr rechnet, bricht nur den einen Schritt ab (`foreign.rs`, Meldung `feature-err-foreign-id`), statt ein anderes Element zu treffen. Umgebaute Körper rechnen ausdrücklich um (`Arena::counterpart`), eine Kopie teilt die Elemente, die es beim Kopieren schon gab. Dateien, Reihenfolgen und Vergleiche sehen den Stempel nicht. Einzelheiten: [Entwurf, Abschnitt 8](specs/2026-12-28-restpunkte-kernel-design.md). Grenzen:
+  - Kennungen ohne Stempel (`Id::from_index`: Skizzen, Dateien, Platzhalter) prüft das Programm weiter nur auf ihren Bereich.
+  - Eine Kennung braucht 8 statt 4 Byte.
+  - Wiedergesucht wird zuerst nach dem Namen der Fläche. Fällt eine Kante aus einer Rundung weg, rücken deren Namen nach („Rundung 2“ wird „Rundung 1“); war „Rundung 1“ gewählt und ist sie weg, wandert die Auswahl auf die nächste. „Messen“ macht das seit TP 10 so.
 - ~~Validator: Kantenendpunkte gegen Eckpositionen prüfen (`curve.point(t0/t1)`).~~ Erledigt (2026-12-29, Paket 6c): `EdgeEnd`, erlaubt sind 2e-3 mm, weil der STEP-Leser Lücken bis 1e-3 mm verschweißt. Eigene Körper liegen höchstens 7e-6 mm daneben (25 360 Prüfungen).
 - Schwellen aus `Tolerance` ableiten (es gibt noch feste Werte wie 1e-12 und 1e-9 im Kernel).
 - **Benannte Toleranzen:** Feste Epsilon-Werte ohne Bezug zu `Tolerance` stehen noch in `boolean/split.rs`, `boolean/roots.rs`, `boolean/uv.rs` (Polerkennung 1e-7, Polsprung 1e-9), `boolean/imprint.rs`, `boolean/seg.rs`, `boolean/surfsurf.rs`, `geometry.rs` (`pole_vs`/Projektion) und `planora-mesh/src/trimmed.rs` (Beschnitt-Erkennung 1e-6 relativ, Verschweißen 1e-12, Unterlauf). Ziel: benannte Konstanten bzw. Ableitung aus `Tolerance`. Stand Paket 6c: `split.rs`, `roots.rs` und die Polerkennung in `uv.rs` haben Namen, die Werte sind unverändert. Es sind Bruchteile von Kurven oder Winkel, keine Längen; aus `Tolerance` ableiten ließe sich nur, was in mm zählt. In `imprint.rs`, `seg.rs`, `surfsurf.rs`, `geometry.rs` und `trimmed.rs` bleiben einzelne Werte gegen Rundung und Teilen durch null.
@@ -5351,8 +5354,9 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   Fusion: Schon das Gewinde ohne Fase ist dort 0,034 kleiner als nach seinen Maßen gerechnet. Grenzen, je mit Meldung:
   - Alle vier Kanten der Stirn müssen gewählt sein.
   - Das Maß muss kleiner als die Gangtiefe sein. Fusion scheitert bei Rundung 1 und zerstört den Körper ab Fase 1.
-  - Keine Fase mit Winkel und keine veränderliche Rundung an der Stirn, nichts an kegeligen Gewinden (NPT, Rc) und an
-    Stirnen, die schräg liegen oder von einer Bohrung angeschnitten sind.
+  - Keine Fase mit Winkel und keine veränderliche Rundung an der Stirn, nichts an Stirnen, die schräg liegen oder
+    von einer Bohrung angeschnitten sind. Kegelige Gewinde (NPT, Rc) betrifft das nicht: Sie sind im Körper glatte
+    Kegel, Fase und Rundung an ihrer Mündung gehen (`the_mouth_of_a_tapered_hole_takes_chamfers_and_fillets`).
   - Sehr ungleiche Abstände (gefunden: 0,83 zu 0,05 an M20 innen) kann das Programm vereinzelt ablehnen.
 - ~~**Miniatur im Fenster „Projekte“:** Rechnet ein Dokument mit modellierten Gewinden länger als 3 s (M10 × 20 mit Querloch:
   rund 4 s), steht dort „Miniatur zu aufwendig“. Grund: Die Grenze `MAX_BUILD` gilt für alle Dokumente. Abhilfe wäre, beim
@@ -5449,6 +5453,14 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   kommt, vergehen bei 82 Flächen etwa 8 bis 10 s, bei 402 etwa 40 bis 50 s (Testprofil). Bleibt so (T-C9, Paket 6c): Die
   Grenze liegt knapp über dem, was lösbare Schnitte brauchen (`EVALUATIONS_PER_FACE`); niedriger angesetzt lehnt sie
   Schnitte ab, die heute gelingen. Das Fenster bleibt dabei bedienbar, die Rechnung lässt sich abbrechen (T-B7).
+- **Netzprüfung an hauchdünnen Zungen** (untersucht 2026-12-29, Paket 6e, bleibt so): Kreuzen sich zwei gebogene Wände im
+  Winkel von 1e-8 bis 3e-6 und gleich daneben noch einmal, bleibt an der Kante eine Zunge stehen, 8e-6 bis 2e-4 mm breit und
+  viel dünner als jede Toleranz. Ihre beiden Seiten bekommen dieselben Dreiecke. Die Netzprüfung (`is_watertight`) nennt
+  doppelte Dreiecke mit Absicht nie dicht, der Körper trägt dann den Hinweis auf ein ungenaues Netz. Volumen, Prüfer und
+  Flächenränder stimmen, keine Kante ist offen. Von 1500 Zufallspaaren (`random_tangent_corners`) trifft es 30, auf dem
+  Stand `5d713ab5` dieselben 30, also nicht erst seit 6d. Die Prüfung zu lockern hieße, auch echte Flossen ohne Dicke
+  durchzulassen; die Zunge wegzulassen ist ein Eingriff in jede Verknüpfung. Ein weiteres Paar meldet nur das
+  Verschweißen auf 1e-6 (Sehne 0,01), und zwei Paare (528, 1002) lassen sich bei Sehne 0,1 nicht vernetzen.
 - **Querlöcher durch fertige Gewinde** (Paket 6c): Von 1440 zufälligen Querlöchern (M3 bis M64) scheiterten 21, jetzt 6.
   Behoben: Endet eine Schnittkurve weniger als 1e-4 mm vor dem Rand einer Flanke, blieb die Suche 1e-13 vor dem Rand
   stehen und erkannte ihn nicht (`a_curve_ends_just_before_the_rim_of_a_flank`). Die übrigen sechs melden sich weiter:
