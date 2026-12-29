@@ -274,10 +274,14 @@ fn a_profile_revolves_about_an_elliptic_cylinder() {
     ok(&d, id);
 }
 
-/// Der Umriss kommt als zwei Strecken in die Skizze.
+/// Der Umriss kommt als zwei Strecken in die Skizze, auch auf einer schräg liegenden Ebene (T-B20).
 #[test]
 fn outlines_of_elliptic_faces_go_into_a_sketch() {
-    for cone in [false, true] {
+    let tilted = Frame::from_origin_normal(DVec3::ZERO, DVec3::new(0.0, 0.8, 0.6));
+    for (cone, frame) in [false, true]
+        .into_iter()
+        .flat_map(|c| [(c, StandardPlane::XZ.frame()), (c, tilted)])
+    {
         let s = body(cone, false);
         let face = s
             .faces
@@ -285,7 +289,6 @@ fn outlines_of_elliptic_faces_go_into_a_sketch() {
             .find(|(_, f)| is_mantle(&f.surface))
             .unwrap()
             .0;
-        let frame = StandardPlane::XZ.frame();
         let pieces = planora_kernel::silhouette(&s, face, frame.z, &tol()).unwrap();
         assert_eq!(pieces.len(), 2);
         let mut sk = Sketch::new(frame, "Skizze", tol());

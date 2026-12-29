@@ -5524,7 +5524,7 @@ Sie entstehen, wenn ein Körper je Achse verschieden gestreckt wird. Achse, Rich
 
 - ~~**Keine Rundung und keine Fase** an Kanten einer elliptischen Fläche (Festlegung F6): Die Kugelbahn ist dort keine einfache Kurve. Die Meldung nennt die Fläche.~~ Erledigt (Restpunkte vor dev.10, Aufgabe 5.1; `tests/blend_oval.rs`). Offen: Über dem kleinsten Krümmungsradius kommt eine Meldung mit dem größten Radius; Fusion baut dort teils noch eine Fläche aus mehreren Stücken (Oval 32 × 20, r 7).
 - **Kein Radius, Durchmesser oder Kreismittelpunkt** an einer elliptischen Fläche oder Kante: Es gibt keinen einzelnen Wert. Die Zeichnung schlägt auch keinen vor. „Mittelpunkt“ einer Ellipse geht weiter als Fangpunkt.
-- **Umriss in die Skizze** nur quer oder längs zur Achse, wie bei runden Flächen. Schräge Lagen meldet das Programm mit dem Namen der Fläche.
+- ~~**Umriss in die Skizze** nur quer oder längs zur Achse, wie bei runden Flächen.~~ Erledigt (T-B20, 2026-12-29): Zylinder und Kegel, rund und oval, gehen in jeder Lage und exakt (zwei Mantellinien; beim Blick innerhalb des Kegelwinkels keine). Längen gegen die Fusion-Messung geprüft (`oblique_outlines_match_fusion`). Ein schräg liegender Torus meldet weiter seinen Namen.
 - **Drehprofil ableiten** geht nicht: Eine elliptische Fläche ist keine Drehfläche.
 - **Kegel schräg zu seiner Achse gestreckt:** Er wird als Freiformfläche geschnitten, weil er dann keine einfache Form mehr hat. Berührt er einen anderen Körper nur, kann das Programm ablehnen.
 - **Sehr kleine Überlappung:** Überlappen sich zwei Körper um höchstens 1e-4 mm, kann das Programm ablehnen, wie bei runden Flächen. So dünne Reste lassen sich nicht sicher von einer Berührung unterscheiden.
@@ -5532,7 +5532,7 @@ Sie entstehen, wenn ein Körper je Achse verschieden gestreckt wird. Achse, Rich
 - **Extreme Faktoren** wie (100; 0,02; 1): Verknüpfungen können abgelehnt werden. Die flachen Enden sind dann feiner gekrümmt, als die Suche auflöst.
 - **Sehr flach gedrückte Körper in der Zeichnung:** Liegen zwei Kanten näher zusammen, als die Sichtbarkeit unterscheiden kann, kommt die vorhandene Meldung (Beispiel: Quader mit schräger Bohrung, auf 0,28 mm gedrückt).
 - **STEP-Import:** Beim Zurücklesen werden elliptische Flächen zu Freiformflächen, wie bei jeder gezogenen Ellipse aus einem anderen Programm. Form und Volumen bleiben gleich.
-- **Achsenkreuz eines schräg liegenden Ovals:** Das Kreuz in der Zeichnung steht immer waagrecht und senkrecht. Liegt das Oval schräg im Blatt (zum Beispiel um 45° gedreht), reichen beide Linien bis zum Rechteck um das Oval und nicht genau bis zu seinem Rand. Ein mitgedrehtes Kreuz gibt es noch nicht.
+- **Achsenkreuz eines schräg liegenden Ovals:** Das Kreuz in der Zeichnung steht immer waagrecht und senkrecht. Liegt das Oval schräg im Blatt (zum Beispiel um 45° gedreht), reichen beide Linien bis zum Rechteck um das Oval und nicht genau bis zu seinem Rand. Ein mitgedrehtes Kreuz gibt es noch nicht. Über die Schnittstelle von Fusion nicht messbar (T-B19); steht in der Liste der Fensterfragen (`plans/2026-12-29-fusion-fensterfragen.md`). Bis dahin bleibt es so.
 - **Lotrechte Ebene und Tangentialebene** an elliptischen Flächen sind nach den gemessenen Regeln der runden Fläche gerechnet (Normale der Fläche, Bogenlänge auf der Ellipse), nicht in Fusion gemessen.
 
 ### Fenster „Maßstab“ (Task 16)

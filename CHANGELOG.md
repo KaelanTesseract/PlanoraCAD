@@ -41,6 +41,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Geändert
 
+- „Silhouette“ in der Skizze geht an Zylindern und Kegeln jetzt aus jeder Richtung, auch an ovalen.
 - „Projizieren“ in der Skizze nimmt jetzt auch Körperecken und Konstruktionspunkte.
 - Hängt der Abstand eines Versatzes an einem Parameter oder einer Formel, bleibt die Vorlage beim Ändern stehen, und nur die Kopie wandert.
 - Lange Rechnungen halten das Fenster nicht mehr an: „OK“, die Zeitleiste, Rückgängig, das Öffnen und das Wiederherstellen einer Version oder nach einem Absturz rechnen im Hintergrund. Unten steht „Wird berechnet …“, mit „Abbrechen“ oder Esc hörst du auf, und das Dokument bleibt, wie es war.
