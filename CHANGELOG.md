@@ -72,11 +72,14 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Gewindelinien enden sauber an schrägen Schnitten und Fasen.
 - Drücken/Ziehen ändert jetzt auch Fasen, schon versetzte Flächen und schräge Wände, deren Skizzenlinie kein Maß hat. Wartet Q auf deine Wahl, leuchtet das Profil unter dem Zeiger.
 - „Drücken/Ziehen“, „Schale“ und „Verschieben/Kopieren“ stehen in der Leiste unter „Ändern“.
-- „Kombinieren“ und „Körper teilen“ zeigen das Werkzeug in Rot.
+- „Kombinieren“ und „Körper teilen“ zeigen das Werkzeug in Rot. Bei „Fläche teilen“ ist es hell violett, und die zu teilende Fläche ist blau.
 - „Ausrichten“ geht jetzt auch an Kugeln, Ringen und ovalen Kanten.
 - „Drehen“ nimmt eine Linie neben dem Profil gleich als Achse. „Anordnung auf Pfad“ belegt den Startpunkt neben dem Original vor.
 - Klicken und Halten öffnet eine Liste aller Flächen unter dem Zeiger, auch der verdeckten.
 - Körper, Skizzen und Ebenen lassen sich zusammen wählen und mit Entf auf einmal löschen.
+- Pfeile für Längen rasten beim Ziehen auf runde Werte ein, die zum Zoom passen: weit weg in 10-mm-Schritten, nah dran in 1-mm-Schritten oder feiner. Eintippen kannst du weiter jeden Wert.
+- Ist ein Körper an einer Ecke oder Fläche ausgerichtet und du ziehst mit Q an dieser Fläche, ändert sich die Extrusion selbst. Die ausgerichtete Stelle bleibt am Ziel.
+- Bearbeitest du einen Schnitt, stehen ausgeblendete Körper nicht mehr in der Liste. Ein inzwischen eingeblendeter Körper steht ohne Haken da.
 - „Extrudieren“: Der Pfeil ist kleiner und rastet auf der Höhe anderer Körper ein. Profile leuchten erst unter dem Zeiger, und ein Kreuz leert das Profilfeld.
 - Die Listen im Rechtsklickmenü der 3D-Ansicht und der Zeitleiste haben die Reihenfolge von Fusion.
 - Rechtsklick ins Leere bietet „Orbitmittelpunkt festlegen“ und „Orbitmittelpunkt zurücksetzen“. Nach „festlegen“ klickst du den Punkt an, um den sich die Ansicht drehen soll.

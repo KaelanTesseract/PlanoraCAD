@@ -77,7 +77,7 @@ Mit „Extrudieren“ (Taste E) machst du aus einer Skizze, einer Fläche oder e
 
 - **Typ:** „Volumenkörper“ ist die Voreinstellung. Mit „Dünne Extrusion“ entsteht nur eine Wand mit der Stärke, die du einträgst („Wandstärke“, vorgegeben 1 mm). Die Wand legst du auf Seite 1, auf Seite 2 oder in die Mitte.
 - **Profile, Flächen, Kurven:** Du wählst, was extrudiert wird, durch Anklicken in der Ansicht oder in der Liste. Das können die Flächen einer Skizze sein, ebene Flächen eines Körpers oder, bei „Dünne Extrusion“, auch offene Linien und Bögen einer Skizze. Flächen, die aneinanderstoßen, werden ein Körper; getrennte Flächen werden eigene Körper. Ist die Skizze im Baum gewählt, wenn du E drückst, sind alle ihre Profile gewählt. Gemischt (zum Beispiel ein Profil und eine Fläche zugleich) geht es noch nicht: Wähle erst die Skizzenprofile ab, dann kannst du eine Fläche oder Kurve anklicken.
-- **Pfeil:** Ziehst du am Pfeil, rastet er in der Nähe der Höhe eines sichtbaren Körpers genau dort ein; am Zeiger steht dann „Objektfang“ mit dem Wert.
+- **Pfeil:** Ziehst du am Pfeil, rastet er in der Nähe der Höhe eines sichtbaren Körpers genau dort ein; am Zeiger steht dann „Objektfang“ mit dem Wert. Sonst springt er auf runde Werte, die zum Zoom passen: weit weg etwa 10 mm, nah dran 1 mm oder feiner, bei Zoll runde Zollwerte. Das gilt für alle Längenpfeile an Körpern, Ebenen und beim Verschieben. Im Feld kannst du jeden Wert eintippen.
 - **Start:** Die Extrusion beginnt in der Ebene der Skizze („Profilebene“), in einem festen Abstand davon („Versatz“) oder an einer Ebene oder ebenen Fläche, die du wählst („Objekt“). Liegt das Objekt schräg, beginnt jede Stelle des Profils auf ihm (dann nur mit „Abstand“ und ohne Konus). Schaltest du später wieder auf „Objekt“, ist die Auswahl leer.
 - **Richtung:** „Eine Seite“, „Zwei Seiten“ (je Seite eigene Länge und eigener Winkel) oder „Symmetrisch“ (gleich weit nach beiden Seiten). Mit „Umkehren“ drehst du die Richtung um. Ein negativer Abstand wirkt wie eine umgekehrte Richtung. „Symmetrisch“ geht nur mit dem Grenztyp „Abstand“.
 - **Grenztyp:** „Abstand“ (eine Länge), „Auf Objekt“ (bis zu einer Ebene, einer ebenen Fläche oder einem Eckpunkt, mit „Versatz“ zum Ziel) oder „Alle“ (durch alles hindurch). Liegt das Ziel hinter dem Start, dreht die Richtung von selbst um. Körper und gewölbte Flächen als Ziel gehen noch nicht; das Programm sagt es. Das Feld „Dehnen“ ist da, ändert bei ebenen Zielen aber nichts.
@@ -659,7 +659,7 @@ Was nicht geht, meldet das Fenster und ändert nichts: Kugeln, Ringe, ovale Flä
 
 - „Fläche versetzen“ geht auch an ovalen und freien Flächen; die neue Fläche ist dann eine freie. Der Körper behält dabei alle seine Flächen und Kanten: Würde eine davon verschwinden, kommt eine Meldung. „Fläche ersetzen“ und „Flächen verschieben“ gehen an Körpern mit freien Flächen (etwa aus STEP-Dateien) noch nicht. Ausnahme sind Rundungen und Fasen, die du hier im Programm gesetzt hast.
 - Passt eine Rundung nach dem Versetzen nicht mehr, meldet das Programm das und ändert nichts.
-- Bei Extrusionen „Symmetrisch“ oder „Zwei Seiten“, bei Fasen und an skalierten Körpern ändert „Automatisch“ nicht den vorhandenen Schritt, sondern versetzt die Fläche neu. Das gilt auch, wenn ein späteres Verschieben oder Ausrichten seinen Bezug auf der gezogenen Fläche hat.
+- Bei Extrusionen „Symmetrisch“ oder „Zwei Seiten“, bei Fasen und an skalierten Körpern ändert „Automatisch“ nicht den vorhandenen Schritt, sondern versetzt die Fläche neu. Das gilt auch, wenn ein späteres Verschieben seinen Bezug auf der gezogenen Fläche hat. Nach „Ausrichten“ ändert sich dagegen die Extrusion: Die ausgerichtete Stelle bleibt am Ziel, die Gegenseite wandert.
 - Hast du einen runden Körper je Achse verschieden skaliert, sind seine Seiten oval, und auch der neue Versatz an der Endfläche geht nicht. Ändere dann die Extrusion direkt in der Zeitleiste.
 
 ## Teilen und Kombinieren
@@ -670,7 +670,7 @@ Diese Befehle zerlegen und verrechnen fertige Körper, wie in Fusion. Sie stehen
 
 **Körper teilen** zerlegt Körper in Stücke. Als Werkzeug dienen Ebenen, Flächen, Skizzenkurven und ganze Körper, auch mehrere zugleich. Eine Skizzenkurve bringt ihren ganzen Linienzug mit. „Teilungswerkzeug(e) erweitern“ verlängert ein zu kurzes Werkzeug, bis es ganz durchgeht. In der Vorschau hat jedes Stück eine eigene Farbe. Auch ovale Zylinder und Kegel gehen als Werkzeug. Freiformflächen gehen nicht; das Programm meldet das. Das Werkzeug ist rot, damit du es vom Körper unterscheiden kannst; ebenso bei „Kombinieren“ mit „Ausschneiden“. Klickst du eine Körperkante an, gilt ihre Fläche.
 
-**Fläche teilen** zieht neue Kanten auf Flächen, der Körper behält seine Form. Der „Teilungstyp“ bestimmt, wie das Werkzeug auf die Fläche trifft:
+**Fläche teilen** zieht neue Kanten auf Flächen, der Körper behält seine Form. Die zu teilende Fläche ist blau, das Werkzeug hell violett. Der „Teilungstyp“ bestimmt, wie das Werkzeug auf die Fläche trifft:
 
 - **Mit Fläche trennen:** Das Werkzeug schneidet die Fläche. „Teilungswerkzeug dehnen“ verlängert es bei Bedarf.
 - **Entlang eines Vektors:** Eine Skizzenkurve wird in einer gewählten Richtung auf die Fläche projiziert.

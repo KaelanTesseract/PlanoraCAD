@@ -96,32 +96,33 @@ wie es ist.
 | 3 | Maßlinie mit Feld je Kante. Farbe der Kante offen. |
 | 4 | Gemerkt in der Sitzung. Nach Neustart offen. |
 | 5 | Metrisch, M10x1.5, 6H, rechts, volle Länge, nicht modelliert. |
-| 6 | Riefen nur auf der gewählten Wand, die andere bleibt glatt. |
+| 6 | Riefen nur auf der gewählten Wand, die andere bleibt glatt. Auf das Kernmaß gehen beide Rundungen. |
 | 7, 8 | Riefen enden an der Schnittkante bzw. an der Fase. |
 | 9 | Riefen bleiben, die Steigung skaliert nicht mit. |
 | 10 bis 12 | Maße abgelesen, stehen in `clearance.rs`. |
 | 13 | Leiste „Ändern“: Drücken/Ziehen, Abrunden, Schale, Kombinieren, Körper teilen, Verschieben/Kopieren. |
 | 14 | Profil unter dem Zeiger wird heller; an der Rundung Radius und Pfeil. |
 | 15 bis 20 | „Automatisch“ ändert Fase, Versatz, Tasche, Zapfen und die Skizzenlinie schräger Wände; Symmetrisch zählt ganz, bei Zwei Seiten nur Seite 1. |
-| 21, 22 | Nach „Ausrichten“ ändert Q die Extrusion, nach „Flächen verschieben“ entsteht ein neuer Schritt. Punkt, Achse und BKS offen. |
-| 23 | Werkzeug rot. „Fläche teilen“ offen. |
+| 21, 22 | Nach „Ausrichten“ ändert Q die Extrusion, nach „Flächen verschieben“ entsteht ein neuer Schritt. Auch an einer Ecke der Deckfläche: Die Ecke bleibt am Ziel, die Unterseite wandert. Liegt an der Stelle ein Konstruktionspunkt oder eine Achse, nimmt der Klick Ecke bzw. Kante des Körpers. BKS offen. |
+| 23 | Werkzeug rot. Bei „Fläche teilen“ hell violett, die zu teilende Fläche blau. |
 | 24 | Ein Klick auf die Kante nimmt die Fläche. |
 | 25 | Fehler, kein leerer Körper. |
-| 26 | Kugel, Ring, ovale Kante: Mittelpunkt; ovaler Mantel: Mitte der Achse; Freiform: keiner. Pfeilrichtung offen. |
-| 27 | Der ausgeblendete Körper bleibt ungeschnitten, auch nach „Auge an“. Ausdrücklich gesetztes „Automatisch auswählen“ offen. |
+| 26 | Kugel, Ring, ovale Kante: Mittelpunkt; ovaler Mantel: Mitte der Achse; Freiform: keiner. Bei Kugel, Ring und ovalem Mantel steht nur das Fangzeichen, kein Pfeil. |
+| 27 | Der ausgeblendete Körper bleibt ungeschnitten, auch nach „Auge an“. Beim Bearbeiten steht je getroffenem, sichtbarem Körper ein Haken; ein später eingeblendeter steht ohne Haken da. Ausdrücklich gesetztes „Automatisch auswählen“ offen. |
 | 28 | Die Linie neben dem Profil wird von selbst Achse. |
 | 29 | Achse in keinem Feld wählbar. |
 | 30 | Es entsteht eine Skizzenlinie. |
-| 31, 32 | Offen. |
+| 31 | Überstand je Ende: „durch zwei Punkte“ (60 mm) rund 12 mm, Kante (100 mm) rund 11 mm. Ursprungsachsen X und Z rund 62 mm, nur positiv. Fehler etwa 1 mm. Leeres Dokument offen. |
+| 32 | Fusion legt die Ebene in den Ursprung, auch bei Abstand 5: ein Fehler, kein Vorbild. |
 | 33 | „Skizzenraster“ und „Fang“. |
-| 34 | „Startpunkt“ 0 bis 1, vorbelegt nahe am Objekt, egal wo man klickt. |
+| 34 | „Startpunkt“ 0 bis 1, vorbelegt nahe am Objekt, egal wo man klickt. 0 ist das nähere Pfadende. |
 | 35 | Ein Klick nimmt den ganzen Linienzug samt Ecke. |
 | 36 | Listen übernommen, soweit es die Befehle gibt; „Orbitmittelpunkt festlegen/zurücksetzen“ gibt es seit 2026-12-29. Was Fusion nach dem Klick auf „festlegen“ genau tut und wie lange der Punkt gilt, ist nicht gemessen (eigene Festlegung in `offene-punkte.md`). |
 | 37 | Nach rund einer Sekunde „Tiefe“ und „Übergeordnete Objekte“; Esc schließt; auch im laufenden Befehl. |
 | 38 | Keine Rückfrage, ein Strg+Z. |
 | 39 | Nur in der Zeitleiste. |
 | 40 | Profilfeld mit Kreuz; Profile leuchten erst unter dem Zeiger. |
-| 41 | Pfeil rund 30 px, fängt an Körperhöhen. Zweite Zoomstufe offen. |
+| 41 | Pfeil rund 30 px, fängt an Körperhöhen. Schritt je nach Zoom: 10 mm bei 1,9 Bildpunkten je mm, 5 mm bei 3,9, 1 mm bei 16. |
 | 42 | Offen. |
 | 43 | STEP lässt ausgeblendete Körper weg. „Isolieren“ offen. |
 | 44 bis 47 | Offen. |
