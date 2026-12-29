@@ -69,6 +69,17 @@ fn iso_counterbore() {
         ("M6", (11.0, 6.4)),
         ("M10", (18.0, 10.6)),
         ("M24", (40.0, 24.8)),
+        ("M14", (24.0, 15.0)),
+        ("M18", (30.0, 19.5)),
+        ("M22", (36.0, 23.5)),
+        ("M27", (43.0, 28.5)),
+        ("M30", (50.0, 32.0)),
+        ("M33", (53.0, 35.0)),
+        ("M36", (58.0, 38.0)),
+        ("M42", (68.0, 44.0)),
+        ("M48", (77.0, 50.0)),
+        ("M56", (89.0, 60.0)),
+        ("M64", (101.0, 68.0)),
     ] {
         let d = clearance(Iso, SocketHead, size, Normal).unwrap();
         near(d.counterbore.unwrap(), want, size);
@@ -95,6 +106,12 @@ fn iso_hex_counterbore() {
         ("M42", (98.0, 28.0)),
         ("M48", (112.0, 32.0)),
         ("M56", (125.0, 38.0)),
+        ("M14", (36.0, 10.0)),
+        ("M18", (43.0, 13.5)),
+        ("M22", (50.0, 15.5)),
+        ("M27", (61.0, 18.5)),
+        ("M33", (76.0, 23.0)),
+        ("M64", (140.0, 43.0)),
     ] {
         for fit in FITS {
             let d = clearance(Iso, HexHead, size, fit).unwrap();
@@ -128,23 +145,81 @@ fn asme_counterbore_and_countersink() {
     }
 }
 
-/// Ohne zwei Quellen bleibt das Senkfeld leer, das Loch selbst gibt es trotzdem.
+fn near_mm(got: (f64, f64), want: (f64, f64), what: &str) {
+    assert!(
+        (got.0 - want.0).abs() < 1e-3 && (got.1 - want.1).abs() < 1e-3,
+        "{what}: {got:?} statt {want:?}"
+    );
+}
+
+/// Zoll, abgelesen in Fusion (mm): Senkung und Loch der großen Zylinderschrauben.
+#[test]
+fn asme_large_socket_heads() {
+    for (size, bore, depth, hole) in [
+        ("1-1/8", 46.038, 28.575, 29.367),
+        ("1-1/4", 50.8, 31.75, 32.542),
+        ("1-3/8", 55.563, 34.925, 35.717),
+        ("1-1/2", 60.325, 38.1, 38.892),
+    ] {
+        let d = clearance(Asme, SocketHead, size, Normal).unwrap();
+        near_mm(d.counterbore.unwrap(), (bore, depth), size);
+        assert!((d.diameter - hole).abs() < 1e-3, "{size}: {}", d.diameter);
+        // Nur eine Passung ist abgelesen, die anderen werden nicht erfunden.
+        assert_eq!(clearance(Asme, SocketHead, size, Close), None);
+        assert_eq!(clearance(Asme, SocketHead, size, Loose), None);
+    }
+}
+
+/// #12 und 9/16 gibt es nur mit Senkkopf.
+#[test]
+fn asme_sizes_only_for_countersunk_heads() {
+    for (size, sink, hole) in [("#12", 11.125, 5.791), ("9/16", 25.4, 15.08)] {
+        let d = clearance(Asme, Countersunk, size, Normal).unwrap();
+        near_mm(d.countersink.unwrap(), (sink, 82.0), size);
+        assert!((d.diameter - hole).abs() < 1e-3, "{size}: {}", d.diameter);
+        for f in [SocketHead, HexHead] {
+            assert_eq!(clearance(Asme, f, size, Normal), None);
+            assert!(!clearance_sizes(Asme, f).contains(&size));
+        }
+        assert!(clearance_sizes(Asme, Countersunk).contains(&size));
+    }
+}
+
+#[test]
+fn asme_hex_counterbore() {
+    for (size, bore, depth) in [
+        ("1/4", 19.05, 4.775),
+        ("5/16", 20.638, 5.969),
+        ("3/8", 22.225, 6.807),
+        ("7/16", 25.4, 8.026),
+        ("1/2", 28.575, 9.246),
+        ("5/8", 34.925, 11.278),
+        ("3/4", 41.275, 13.31),
+        ("7/8", 50.8, 15.342),
+        ("1", 57.15, 17.78),
+        ("1-1/8", 64.287, 19.812),
+        ("1-1/4", 71.438, 22.25),
+        ("1-3/8", 78.588, 23.876),
+        ("1-1/2", 85.725, 26.314),
+    ] {
+        let d = clearance(Asme, HexHead, size, Normal).unwrap();
+        near_mm(d.counterbore.unwrap(), (bore, depth), size);
+    }
+}
+
+/// Ohne Quelle bleibt das Senkfeld leer, das Loch selbst gibt es trotzdem.
 #[test]
 fn unsourced_sinks_are_none() {
     for (s, f, size) in [
         (Iso, SocketHead, "M1.6"),
         (Iso, SocketHead, "M2"),
         (Iso, SocketHead, "M2.5"),
-        (Iso, SocketHead, "M14"),
-        (Iso, SocketHead, "M18"),
-        (Iso, SocketHead, "M30"),
+        (Iso, SocketHead, "M39"),
+        (Iso, HexHead, "M39"),
         (Iso, Countersunk, "M1.6"),
         (Iso, Countersunk, "M12"),
         (Iso, HexHead, "M2"),
-        (Iso, HexHead, "M14"),
-        (Iso, HexHead, "M64"),
         (Asme, SocketHead, "#1"),
-        (Asme, HexHead, "1/4"),
     ] {
         let d = clearance(s, f, size, Normal).unwrap();
         assert_eq!((d.counterbore, d.countersink), (None, None), "{size}");
@@ -156,7 +231,7 @@ fn unknown_size() {
     assert_eq!(clearance(Iso, SocketHead, "M9.5", Normal), None);
     assert_eq!(clearance(Iso, SocketHead, "1/4", Normal), None);
     assert_eq!(clearance(Asme, SocketHead, "M3", Normal), None);
-    assert_eq!(clearance(Asme, SocketHead, "1-1/4", Normal), None);
+    assert_eq!(clearance(Asme, SocketHead, "1-3/4", Normal), None);
 }
 
 #[test]
@@ -168,7 +243,10 @@ fn sinks_wider_than_hole() {
             let mut last = 0.0;
             for size in sizes {
                 for fit in FITS {
-                    let d = clearance(s, f, size, fit).unwrap();
+                    // Eine Passung kann fehlen, `Normal` gibt es immer (unten geprüft).
+                    let Some(d) = clearance(s, f, size, fit) else {
+                        continue;
+                    };
                     for sink in [d.counterbore, d.countersink].into_iter().flatten() {
                         assert!(sink.0 > d.diameter, "{size} {fit:?}: {d:?}");
                     }
