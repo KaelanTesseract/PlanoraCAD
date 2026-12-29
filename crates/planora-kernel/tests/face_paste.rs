@@ -9,6 +9,7 @@ use planora_kernel::face_ops::{FaceOpError, face_groups, paste_tool};
 use planora_kernel::*;
 use planora_math::{DMat4, DVec2, DVec3, Frame, Tolerance};
 use shell_common::*;
+use std::f64::consts::PI;
 
 const TOL: Tolerance = Tolerance {
     linear: 1e-6,
@@ -608,6 +609,55 @@ fn cones_keep_their_slope() {
     let r = 8.0 - 8.0 * tan;
     let want_mm3 = 32000.0 + stump(r, 8.0) + stump(r, 12.0);
     want("e6b", paste_at(&s, &f, &[far()]), want_mm3, 12);
+}
+
+/// Kegeliges Durchgangsloch, r 4 bei z 0 und r 1 bei z 10, Spitze gedacht bei z 13,333. In Fusion
+/// gemessen (M-F3): Liegt die Spitze der Kopie im Material, läuft das Loch in ihr aus.
+#[test]
+fn a_cone_hole_ends_in_its_tip() {
+    let frame = Frame {
+        origin: v3(20.0, 20.0, 0.0),
+        ..Frame::WORLD
+    };
+    let disc = Profile {
+        outer: ProfileLoop::circle(DVec2::ZERO, 4.0),
+        holes: vec![],
+    };
+    let bit = k()
+        .extrude_tapered(&disc, &frame, 10.0, -0.3f64.atan().to_degrees())
+        .unwrap();
+    for (top, volume, faces) in [
+        (12.0, 43556.910, 10),
+        (15.0, 49556.686, 10),
+        (30.0, 79556.686, 10),
+        // Niedriger (nicht in Fusion gemessen): bis zur neuen Oberseite, r 1,9 bei z 7.
+        (
+            7.0,
+            34000.0 - 219.911 - 7.0 * PI / 3.0 * (16.0 + 7.6 + 3.61),
+            10,
+        ),
+    ] {
+        let s = named(minus(&stepped(top), &bit));
+        let f = faces_where(&s, |p, n| {
+            (p.x - 20.0).hypot(p.y - 20.0) < 4.1 && n.z.abs() < 0.9
+        });
+        assert_eq!(f.len(), 1);
+        want(
+            &format!("bis {top}"),
+            paste_at(&s, &f, &[far()]),
+            volume,
+            faces,
+        );
+        // Dasselbe überkopf.
+        let turn = DMat4::from_axis_angle(DVec3::X, PI);
+        let (s, by) = (moved(&s, &turn), turn * far() * turn.inverse());
+        want(
+            &format!("überkopf {top}"),
+            paste_at(&s, &f, &[by]),
+            volume,
+            faces,
+        );
+    }
 }
 
 /// Drei Exemplare, die einander und das Original überlappen, in jeder Reihenfolge dasselbe.
