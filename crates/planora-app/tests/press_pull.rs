@@ -351,7 +351,7 @@ fn a_failed_later_step_does_not_count() {
 }
 
 /// Mit einer Bohrung im Körper und einem Schritt dahinter entscheidet dasselbe wie ohne: Die
-/// Oberseite führt zur Extrusion, außer der Schritt hängt an ihr oder skaliert.
+/// Oberseite führt zur Extrusion, außer der Schritt skaliert.
 #[test]
 fn a_hole_before_the_step_changes_nothing() {
     use planora_app::hole_state::HoleSpec;
@@ -360,7 +360,8 @@ fn a_hole_before_the_step_changes_nothing() {
     for (what, new_offset) in [
         ("nur die Bohrung", false),
         ("frei verschoben", false),
-        ("an der Oberseite ausgerichtet", true),
+        // T-B26: „Ausrichten“ hält die Fläche nicht fest.
+        ("an der Oberseite ausgerichtet", false),
         ("skaliert", true),
     ] {
         let (mut rig, id) = extruded(20.0);
