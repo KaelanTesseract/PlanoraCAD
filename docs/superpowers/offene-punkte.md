@@ -5508,7 +5508,7 @@ Stand: 2026-12-23. Spec: `specs/2026-12-23-tp13-direkt-aendern-design.md`, Plan:
 - **Fläche auf Linie oder Achse:** nur Drehung um den Ursprung der Fläche, keine Verschiebung; die Linie steht danach quer zur Fläche und schneidet sie immer. Gemessen ist nur eine Lage („L Oberseite → A senkrechte Kante“, schon rechtwinklig); für schräge Flächen und Achsen ist es aus O18 abgeleitet. Prüfpunkt Handtest.
 - **Messung, Zeile „B Vorderseite → A Oberseite“:** gemessen mit B = 30 mm, nicht 50 mm; in der Messung berichtigt.
 - **Richtung einer Kante** ist die des Kernels (Anfang → Ende). Neurechnen, Laden und eine andere Höhe des Ziels ändern sie nicht (Test `align::an_edge_keeps_its_direction`). Ein Boolescher Schritt kann sie umdrehen; dann kommt der Körper um 180° gedreht an, und „Umkehren“ behebt das. Wie Fusion die Richtung wählt, ist nicht gemessen.
-- **Kein Ausrichten** an Kugel-, Torus- und Freiformflächen sowie an Ellipsen- und Freiformkanten: nicht gemessen, darum ein Fehler mit Grund.
+- **Kein Ausrichten** an Kugel-, Torus- und Freiformflächen sowie an Ellipsen- und Freiformkanten: nicht gemessen, darum ein Fehler mit Grund. Die Autodesk-Hilfe zu „Ausrichten“ (nachgesehen am 2026-12-29) nennt nur Punkt, Linie, Ebene, Kreis und Koordinatensystem; die Schnittstelle hat den Befehl nicht. Deshalb bleibt es begründet so (T-B21), Frage 26 in `plans/2026-12-29-fusion-fensterfragen.md`.
 - **Eigene Festlegungen, nicht gemessen:** „Umkehren“ dreht um die mitgedrehte X-Richtung von „Von“, „Winkel“ um die Achse von „Nach“, auch nach dem Umkehren. X folgt auch bei Fangpunkten F8 und nicht der X-Richtung des Benutzerkoordinatensystems. „Von“ muss am bewegten Körper liegen, „Nach“ darf es nicht.
 
 ### Fenster „Ausrichten“ (Task 10)
