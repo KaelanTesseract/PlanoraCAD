@@ -817,7 +817,8 @@ fn a_cut_without_a_target_has_no_row_when_the_base_body_is_suppressed() {
         .add_feature("Grundkörper", extrude(sk, 20.0, BodyOp::NewBody))
         .unwrap();
     let sk2 = rectangle(&mut s, DVec2::splat(10.0), DVec2::splat(20.0));
-    s.document
+    let auto = s
+        .document
         .add_feature("Tasche", extrude(sk2, 5.0, BodyOp::Cut))
         .unwrap();
     s.refresh();
@@ -837,6 +838,39 @@ fn a_cut_without_a_target_has_no_row_when_the_base_body_is_suppressed() {
     assert!(
         !text2.contains("Tasche"),
         "keine eigene Zeile für die Tasche:\n{text2}"
+    );
+
+    // Das Fenster „Extrusion“ nennt den Körper ausdrücklich: Der Schritt ist dann übersprungen
+    // statt fehlgeschlagen. Auch ein zweites Ausschneiden dahinter ändert nichts.
+    browser::toggle_suppress(&mut s, base).unwrap();
+    let mut target = planora_feature::BodyRef {
+        feature: base,
+        index: 0,
+    };
+    for name in ["Nut", "Schlitz"] {
+        let mut kind = extrude(sk2, 5.0, BodyOp::Cut);
+        if let FeatureKind::Extrude {
+            options: Some(o), ..
+        } = &mut kind
+        {
+            o.participants = Participants::Fixed(vec![target]);
+        }
+        let id = s.document.add_feature(name, kind).unwrap();
+        target.feature = id;
+    }
+    s.document.delete(auto).unwrap();
+    s.refresh();
+    browser::toggle_suppress(&mut s, base).unwrap();
+    assert!(matches!(
+        s.document.feature(target.feature).unwrap().status,
+        planora_feature::FeatureStatus::Skipped(_)
+    ));
+    frame(&c, &mut s, vec![], "");
+    let (text, _) = frame(&c, &mut s, vec![], "");
+    assert!(text.contains("Grundkörper"), "Zeile des Körpers:\n{text}");
+    assert!(
+        !text.contains("Nut") && !text.contains("Schlitz"),
+        "keine Zeile für die Schritte:\n{text}"
     );
 }
 

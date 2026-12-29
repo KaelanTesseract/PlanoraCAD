@@ -981,6 +981,35 @@ struct RowPlugin {
     hint: Option<String>,
 }
 
+/// Extrusion oder Drehung, die an vorhandenen Körpern arbeitet. Eine Bohrung zählt nicht: Ihre
+/// Zeile steht immer für den gebohrten Körper und trägt seinen Namen.
+fn is_cut_step(kind: &FeatureKind) -> bool {
+    kind.combine_data().is_some() && !matches!(kind, FeatureKind::Hole(_))
+}
+
+/// Die unterdrückten Körper, an denen der übersprungene Schritt `step` arbeiten soll (auch über
+/// weitere übersprungene Schritte dazwischen). Leer, wenn `step` nicht deshalb übersprungen ist.
+fn suppressed_bases(doc: &planora_feature::Document, step: FeatureId) -> Vec<BodyRef> {
+    let mut found = Vec::new();
+    let mut open = vec![step];
+    let mut seen = HashSet::new();
+    while let Some(id) = open.pop() {
+        let skipped = doc
+            .feature(id)
+            .is_some_and(|f| matches!(f.status, FeatureStatus::Skipped(_)) && is_cut_step(&f.kind));
+        if !skipped || !seen.insert(id) {
+            continue;
+        }
+        for r in doc.consumed_by(id) {
+            match doc.feature(r.feature).map(|f| &f.status) {
+                Some(FeatureStatus::Suppressed) if !found.contains(&r) => found.push(r),
+                _ => open.push(r.feature),
+            }
+        }
+    }
+    found
+}
+
 /// Die Körperzeilen in der Reihenfolge des Entstehens ([`planora_feature::Document::body_birthplace`]:
 /// spätere Schritte ändern den Platz nicht, „Kombinieren“ steht am Platz des Zielkörpers): je
 /// sichtbarem Körper eine Zeile (nach einem zurückgesetzten Vereinigen also beide
@@ -1024,15 +1053,30 @@ fn body_rows(state: &AppState, dark: bool) -> Vec<BodyRow> {
             step.is_some_and(|f| matches!(f.kind, FeatureKind::Pattern(_) | FeatureKind::Mirror(_)))
                 && (elsewhere() || doc.consumed_by(end.feature).is_empty())
         };
-        // Ein Ausschneiden oder Schneiden, das scheitert, weil davor gar kein Körper steht (der
-        // Grundkörper ist unterdrückt), hat nichts, wofür es eine Zeile bräuchte.
+        // Ein Ausschneiden oder Schneiden, das scheitert oder übersprungen wird, weil davor gar
+        // kein Körper steht (der Grundkörper ist unterdrückt), hat nichts, wofür es eine Zeile
+        // bräuchte.
         let no_target = || {
             doc.feature(end.feature).is_some_and(|f| {
-                matches!(f.status, FeatureStatus::Error(_))
-                    && f.kind.combine_data().is_some()
-                    && doc.visible_bodies_before(end.feature).is_empty()
+                let stuck = match f.status {
+                    FeatureStatus::Error(_) => f.kind.combine_data().is_some(),
+                    FeatureStatus::Skipped(_) => is_cut_step(&f.kind),
+                    _ => false,
+                };
+                stuck && doc.visible_bodies_before(end.feature).is_empty()
             })
         };
+        // Nennt das übersprungene Ausschneiden seinen Körper ausdrücklich, endet dessen Linie bei
+        // ihm: Die Zeile steht für den unterdrückten Körper selbst.
+        let bases = suppressed_bases(doc, end.feature);
+        if !bases.is_empty() && !shown.contains(&end.feature) {
+            for base in bases {
+                if hidden_tips.insert(base.feature) {
+                    lines.push((base, None));
+                }
+            }
+            continue;
+        }
         if !shown.contains(&end.feature)
             && !hidden_tips.contains(&end.feature)
             && !(idle && elsewhere())
@@ -4325,50 +4369,6 @@ pub(crate) fn delete_analysis(state: &mut AppState, id: u32) {
     }
 }
 
-fn run(state: &mut AppState, action: Action) {
-    // Ein Klick auf eine Baumzeile löst die Zeitleistenwahl ab; sonst löschte Entf später die
-    // unsichtbare Zeitleistenwahl statt der angeklickten Zeile.
-    if matches!(
-        action,
-        Action::Select(_)
-            | Action::SelectBody(..)
-            | Action::ToggleBody(_)
-            | Action::ToggleSketch(_)
-            | Action::ToggleStep(_)
-            | Action::SelectUcsPart(..)
-    ) {
-        state.timeline_selection.clear();
-        state.timeline_anchor = None;
-    }
-    match action {
-        Action::ToggleFolder(f) => state.toggle_folder_hidden(f),
-        Action::SelectOrigin(p) => state.select_origin_plane(p),
-        Action::SketchOnOrigin(p) => {
-            if let Ok(sketch) = state.add_sketch(SketchPlane::Standard(p)) {
-                let _ = state.open_sketch(sketch);
-            }
-        }
-        Action::ToggleFeatureHidden(id) => {
-            let hidden = state.own_feature_hidden(id);
-            state.set_feature_hidden(id, !hidden);
-        }
-        Action::FoldUcs(id) => {
-            if !state.tree_ucs_open.remove(&id) {
-                state.tree_ucs_open.insert(id);
-            }
-        }
-        // Wartet ein Feld auf ein solches Kind, füllt der Klick es; sonst wählt er das Kind.
-        Action::SelectUcsPart(id, part) => {
-            if !crate::ucs_part::fill_from_tree(state, id, part) {
-                state.select_ucs_part(id, part);
-            }
-        }
-        Action::ToggleUcsPart(id, part) => {
-            let shown = state.is_ucs_part_shown(id, part);
-            state.set_ucs_part_shown(id, part, !shown);
-        }
-        Action::SketchOnUcsPlane(id, p) => {
-            if let Ok(sketch) = state.add_sketch(SketchPlane::OnUcs(id, p)) {
 /// Der Baum steht auch beim Skizzieren links. Was dort Körper ändert, ein Fenster für Körper oder
 /// eine Analyse öffnet oder eine neue Skizze beginnt, stellt die offene Skizze vorher fertig (wie
 /// die Befehle im Menü). Löschen, Unterdrücken und Bearbeiten regeln das selbst; Auswählen, Augen,
@@ -4399,6 +4399,53 @@ fn leave_sketch_for(state: &mut AppState, mut action: Action) -> Option<Action> 
     Some(action)
 }
 
+fn run(state: &mut AppState, action: Action) {
+    // Ein Klick auf eine Baumzeile löst die Zeitleistenwahl ab; sonst löschte Entf später die
+    // unsichtbare Zeitleistenwahl statt der angeklickten Zeile.
+    if matches!(
+        action,
+        Action::Select(_)
+            | Action::SelectBody(..)
+            | Action::ToggleBody(_)
+            | Action::ToggleSketch(_)
+            | Action::ToggleStep(_)
+            | Action::SelectUcsPart(..)
+    ) {
+        state.timeline_selection.clear();
+        state.timeline_anchor = None;
+    }
+    let Some(action) = leave_sketch_for(state, action) else {
+        return;
+    };
+    match action {
+        Action::ToggleFolder(f) => state.toggle_folder_hidden(f),
+        Action::SelectOrigin(p) => state.select_origin_plane(p),
+        Action::SketchOnOrigin(p) => {
+            if let Ok(sketch) = state.add_sketch(SketchPlane::Standard(p)) {
+                let _ = state.open_sketch(sketch);
+            }
+        }
+        Action::ToggleFeatureHidden(id) => {
+            let hidden = state.own_feature_hidden(id);
+            state.set_feature_hidden(id, !hidden);
+        }
+        Action::FoldUcs(id) => {
+            if !state.tree_ucs_open.remove(&id) {
+                state.tree_ucs_open.insert(id);
+            }
+        }
+        // Wartet ein Feld auf ein solches Kind, füllt der Klick es; sonst wählt er das Kind.
+        Action::SelectUcsPart(id, part) => {
+            if !crate::ucs_part::fill_from_tree(state, id, part) {
+                state.select_ucs_part(id, part);
+            }
+        }
+        Action::ToggleUcsPart(id, part) => {
+            let shown = state.is_ucs_part_shown(id, part);
+            state.set_ucs_part_shown(id, part, !shown);
+        }
+        Action::SketchOnUcsPlane(id, p) => {
+            if let Ok(sketch) = state.add_sketch(SketchPlane::OnUcs(id, p)) {
                 let _ = state.open_sketch(sketch);
             }
         }
@@ -4414,9 +4461,6 @@ fn leave_sketch_for(state: &mut AppState, mut action: Action) -> Option<Action> 
         Action::Select(id) if state.pending_pick.is_some() && is_plane_feature(state, id) => {
             state.pick_sketch_plane(PlaneClick::View(Pick::Plane(id)));
         }
-    let Some(action) = leave_sketch_for(state, action) else {
-        return;
-    };
         Action::RedefinePlane(id) => {
             let _ = state.start_redefine_sketch_plane(id);
         }
