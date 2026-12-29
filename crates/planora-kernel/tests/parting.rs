@@ -246,3 +246,37 @@ fn shells() {
     assert!(got.iter().all(|v| (v - 4512.0).abs() < 1e-6), "{got:?}");
     assert_eq!(got.len(), 2);
 }
+
+/// Die Kugelfläche steht am Rand der Halbkugel längs der Ansicht; ihre Seite folgt aus der Stelle
+/// daneben. Ein Teil der Randkanten läuft rückwärts (`t1 < t0`). Sollwert aus der Form: Der Umriss
+/// ist der Grundkreis bei z = 0, und durch ihn lässt sich der Körper nicht teilen.
+#[test]
+fn half_balls_part_at_their_rim() {
+    let b = ball(0.0, 0.0, 0.0, 10.0);
+    let below = slab((60.0, 60.0, 30.0), (-30.0, -30.0, -30.0));
+    let above = slab((60.0, 60.0, 30.0), (-30.0, -30.0, 0.0));
+    let over = DMat4::from_axis_angle(DVec3::X, PI);
+    let mut backward = 0;
+    for (name, half) in [("oben", minus(&b, &below)), ("unten", minus(&b, &above))] {
+        for (place, s) in [
+            ("", half.clone()),
+            (" gewendet", half.transformed(&over).unwrap()),
+        ] {
+            backward += s.edges.iter().filter(|(_, e)| e.t1 < e.t0).count();
+            for view in [DVec3::Z, -DVec3::Z] {
+                let what = format!("{name}{place}, Ansicht {view}");
+                let f = plane_of(&what, &s, view).unwrap_or_else(|| panic!("{what}: nicht eben"));
+                assert!(f.origin.z.abs() < 1e-7, "{what}: {}", f.origin.z);
+                assert_eq!(
+                    split(&s, view, SilhouetteKind::Solid).unwrap_err(),
+                    FaceOpError::NoIntersection,
+                    "{what}"
+                );
+            }
+        }
+    }
+    assert!(
+        backward > 0,
+        "keine Kante läuft rückwärts, der Test prüft nichts"
+    );
+}

@@ -358,9 +358,8 @@ impl<'a> Body<'a> {
         if up.abs() > if free { 1e-4 } else { 1e-7 } {
             return up.signum();
         }
-        // Eine Kante kann ihre Kurve rückwärts durchlaufen. An den übrigen Flächen bleibt die
-        // Rechnung, wie sie war, damit alte Modelle ihren Schnitt behalten (offene-punkte.md).
-        let back = free && e.t1 < e.t0;
+        // Eine Kante kann ihre Kurve rückwärts durchlaufen.
+        let back = e.t1 < e.t0;
         let forward = if self.solid.half_edge_at(u).forward != back {
             1.0
         } else {
