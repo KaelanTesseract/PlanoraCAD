@@ -15,11 +15,52 @@ use crate::validate::validate_with;
 use planora_math::{DVec3, Tolerance};
 
 /// Ein Stück einer Fläche: `face` zählt in der Liste, aus der sie stammt.
-struct Part {
-    face: usize,
-    region: Region,
+#[derive(Clone)]
+pub(super) struct Part {
+    pub(super) face: usize,
+    pub(super) region: Region,
     /// Je Randstück, ob es auf dem Schnitt liegt.
-    edges: Vec<(Seg, bool)>,
+    pub(super) edges: Vec<(Seg, bool)>,
+}
+
+impl Part {
+    /// Das Stück der Fläche `g` zum Nähen, mit `flip` umgedreht.
+    pub(super) fn piece(&self, g: &FaceGeom, flip: bool, tag: Option<FaceTag>) -> Piece {
+        let run = |l: &Vec<Seg>| if flip { reverse_loop(l) } else { l.clone() };
+        Piece {
+            surface: g.surface.clone(),
+            same_sense: g.same_sense != flip,
+            domain: g.domain,
+            outer: run(&self.region.outer),
+            holes: self.region.holes.iter().map(run).collect(),
+            tag,
+            source: None,
+        }
+    }
+}
+
+/// Zerlegt jede Fläche an ihren Schnittkurven.
+pub(super) fn cut_up(
+    all: &[FaceGeom],
+    sections: Vec<Vec<Seg>>,
+    gap: f64,
+    tol: &Tolerance,
+) -> Result<Vec<Part>, FaceOpError> {
+    let mut parts = Vec::new();
+    for (face, (g, cuts)) in all.iter().zip(sections).enumerate() {
+        let cuts = joined(cuts, g, tol);
+        for region in split_face(g, &cuts, tol)? {
+            let rim = region.outer.iter().chain(region.holes.iter().flatten());
+            let on_cut = |s: &Seg| cuts.iter().any(|c| c.closest(s.at(0.5)).1 <= gap);
+            let edges = rim.map(|s| (s.clone(), on_cut(s))).collect();
+            parts.push(Part {
+                face,
+                region,
+                edges,
+            });
+        }
+    }
+    Ok(parts)
 }
 
 /// Der Teil von `body` mit der Stelle `keep` seiner Oberfläche, abgeschnitten an den Flächen `sheet`; sie
@@ -62,26 +103,7 @@ pub fn trim_by_sheet(
     }
     // Schnittkurven gekrümmter Flächen sind angenähert.
     let gap = pipeline_tol(tol, true).linear * 2.0;
-    let mut parts = Vec::new();
-    for (face, (g, cuts)) in all.iter().zip(sections).enumerate() {
-        let cuts = joined(cuts, g, tol);
-        for region in split_face(g, &cuts, tol)? {
-            let rim = region.outer.iter().chain(region.holes.iter().flatten());
-            let edges = rim
-                .map(|s| {
-                    (
-                        s.clone(),
-                        cuts.iter().any(|c| c.closest(s.at(0.5)).1 <= gap),
-                    )
-                })
-                .collect();
-            parts.push(Part {
-                face,
-                region,
-                edges,
-            });
-        }
-    }
+    let parts = cut_up(&all, sections, gap, tol)?;
     let (body_parts, sheet_parts) = {
         let at = parts.iter().position(|p| p.face >= count);
         parts.split_at(at.unwrap_or(parts.len()))
@@ -139,19 +161,7 @@ pub fn trim_by_sheet(
             .any(|r| same(s, r, gap) && s.at(0.25).distance(r.at(0.25)) <= gap)
     });
 
-    let piece = |p: &Part, flip: bool, tag: Option<FaceTag>| {
-        let g = &all[p.face];
-        let run = |l: &Vec<Seg>| if flip { reverse_loop(l) } else { l.clone() };
-        Piece {
-            surface: g.surface.clone(),
-            same_sense: g.same_sense != flip,
-            domain: g.domain,
-            outer: run(&p.region.outer),
-            holes: p.region.holes.iter().map(run).collect(),
-            tag,
-            source: None,
-        }
-    };
+    let piece = |p: &Part, flip, tag| p.piece(&all[p.face], flip, tag);
     let mut pieces: Vec<Piece> = kept
         .iter()
         .map(|p| piece(p, false, all[p.face].tag.clone()))
@@ -171,7 +181,7 @@ pub fn trim_by_sheet(
 }
 
 /// Dieselbe Strecke, gleich in welcher Richtung?
-fn same(a: &Seg, b: &Seg, gap: f64) -> bool {
+pub(super) fn same(a: &Seg, b: &Seg, gap: f64) -> bool {
     let along = |f: &dyn Fn(f64) -> f64| {
         [0.0, 0.25, 0.75, 1.0]
             .iter()
@@ -181,7 +191,11 @@ fn same(a: &Seg, b: &Seg, gap: f64) -> bool {
 }
 
 /// Alle Stücke, die man von denen in `first` über Kanten abseits des Schnitts erreicht.
-fn reached<'p>(parts: &'p [Part], first: &dyn Fn(&Part) -> bool, gap: f64) -> Vec<&'p Part> {
+pub(super) fn reached<'p>(
+    parts: &'p [Part],
+    first: &dyn Fn(&Part) -> bool,
+    gap: f64,
+) -> Vec<&'p Part> {
     let mut seen: Vec<bool> = parts.iter().map(first).collect();
     let mut open: Vec<usize> = (0..parts.len()).filter(|&i| seen[i]).collect();
     while let Some(i) = open.pop() {

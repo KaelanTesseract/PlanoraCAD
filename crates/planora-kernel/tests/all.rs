@@ -158,6 +158,8 @@ mod nurbs_ssi_stress;
 mod offset_fit;
 #[path = "parting.rs"]
 mod parting;
+#[path = "parting_free.rs"]
+mod parting_free;
 #[path = "profile.rs"]
 mod profile;
 #[path = "properties.rs"]

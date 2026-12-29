@@ -7,6 +7,8 @@ pub mod cutter;
 pub(crate) mod detail;
 pub mod edit;
 pub mod error;
+mod free_outline;
+mod free_split;
 mod hull;
 mod motion;
 pub mod offset_fit;

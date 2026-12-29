@@ -3402,6 +3402,7 @@ kernel-face-op-extend-freeform = A freeform face cannot be extended far enough. 
 kernel-face-op-no-intersection = The splitting tool does not intersect the target.
 kernel-face-op-tool-too-short = The splitting tool does not go all the way through. Turn on extending the tool.
 kernel-face-op-cutter-freeform = This face cannot be used as a splitting tool yet.
+kernel-face-op-cutter-freeform-short = This freeform face ends inside the body and cannot be extended far enough to split it completely. Choose a larger face or a plane as the splitting tool.
 kernel-face-op-parting-not-planar = The parting line of this body does not lie in a plane. Choose another view direction or "Split Faces Only".
 kernel-face-op-no-shell = This only works for bodies with a closed cavity. Choose "Split Solid Body".
 kernel-face-op-silhouette-surface = The outline of one face of this body cannot be computed in this direction yet.

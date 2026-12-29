@@ -3385,6 +3385,7 @@ kernel-face-op-extend-freeform = Eine Freiformfläche lässt sich nicht weit gen
 kernel-face-op-no-intersection = Das Teilungswerkzeug schneidet das Ziel nicht.
 kernel-face-op-tool-too-short = Das Teilungswerkzeug geht nicht ganz durch. Das Erweitern des Werkzeugs einschalten.
 kernel-face-op-cutter-freeform = Diese Fläche lässt sich noch nicht als Teilungswerkzeug verwenden.
+kernel-face-op-cutter-freeform-short = Diese Freiformfläche endet im Körper und lässt sich nicht weit genug verlängern, um ihn ganz zu teilen. Eine größere Fläche oder eine Ebene als Werkzeug wählen.
 kernel-face-op-parting-not-planar = Die Trennlinie dieses Körpers liegt in keiner Ebene. Eine andere Ansichtsrichtung oder „Nur Flächen teilen“ wählen.
 kernel-face-op-no-shell = Das geht nur bei Körpern mit geschlossenem Hohlraum. „Volumenkörper teilen“ wählen.
 kernel-face-op-silhouette-surface = Für eine Fläche dieses Körpers lässt sich der Umriss in dieser Richtung noch nicht berechnen.
