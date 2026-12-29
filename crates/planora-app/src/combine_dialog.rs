@@ -7,7 +7,7 @@ use crate::face_edit_step::{Editing, FaceStep, FaceWindow, slot_row};
 use crate::msg::Msg;
 use crate::plane_dialog::PlaneClick;
 use crate::profile_pick_ui;
-use crate::state::{AppState, PickFilter};
+use crate::state::{AppState, PickFilter, ToolMarks};
 use planora_feature::{BodyRef, CombineSpec, FeatureId, FeatureKind, Formulas};
 use planora_i18n::tr;
 use planora_kernel::BoolOp;
@@ -211,9 +211,18 @@ impl FaceWindow for CombineForm {
 
     fn publish(&mut self, state: &mut AppState) {
         profile_pick_ui::publish_filter(state, PickFilter::FACES);
-        let bodies = self.target.iter().chain(&self.tools);
+        // Was abgezogen wird, ist wie in Fusion rot statt in der Auswahlfarbe (T-A20).
+        let cut = self.op == BoolOp::Difference;
+        let bodies = self
+            .target
+            .iter()
+            .chain((!cut).then_some(&self.tools).into_iter().flatten());
         let marks = bodies.flat_map(|b| body_picks::marks_of(state, *b));
-        state.set_dialog_marks(marks.collect());
+        let tools = ToolMarks {
+            bodies: if cut { self.tools.clone() } else { Vec::new() },
+            planes: false,
+        };
+        state.set_dialog_marks_with(marks.collect(), tools);
         state.extrude_grip = None;
     }
 

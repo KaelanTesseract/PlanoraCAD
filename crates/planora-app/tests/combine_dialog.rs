@@ -187,6 +187,39 @@ fn preview_and_one_undo_step() {
     );
 }
 
+/// Wie viele Ecken der Szene die Farbe eines abgezogenen Körpers haben.
+fn red_corners(rig: &mut Rig) -> usize {
+    let s = rig.st();
+    let red = planora_app::theme::sketch_colors(s.dark).cut_tool;
+    let red = planora_app::sketch_view::stroke_rgba(red);
+    let corners = s.scene.face_vertices.iter();
+    corners.filter(|v| v.color == red).count()
+}
+
+/// T-A20: Beim Ausschneiden sind die Werkzeuge rot, auch neben der Vorschau; das Ziel und die
+/// übrigen Vorgänge behalten ihre Farbe. Nach dem Fenster ist nichts mehr rot.
+#[test]
+fn cutting_tools_are_red() {
+    let (mut rig, [a, b, c]) = picked(Action::BooleanSubtract);
+    wait_ready(&mut rig);
+    assert_eq!(rig.st().tool_marks.bodies, [b, c]);
+    let two = red_corners(&mut rig);
+    assert_eq!(two, 48, "zwei Quader");
+    click_view(&mut rig, 2);
+    rig.settle();
+    assert_eq!(rig.st().tool_marks.bodies, [b]);
+    assert_eq!(red_corners(&mut rig), 24);
+    assert_eq!(rig.form().target(), Some(a));
+    rig.press(Key::Escape);
+    assert_eq!(red_corners(&mut rig), 0);
+
+    for action in [Action::BooleanUnion, Action::BooleanIntersect] {
+        let (mut rig, _) = picked(action);
+        wait_ready(&mut rig);
+        assert_eq!(red_corners(&mut rig), 0);
+    }
+}
+
 #[test]
 fn kept_tools_stay() {
     let (mut rig, _) = picked(Action::BooleanSubtract);

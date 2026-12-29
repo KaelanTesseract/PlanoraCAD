@@ -252,6 +252,38 @@ fn split_body_fields_and_defaults() {
     assert!(rig.body_form().bodies().is_empty(), "zweiter Klick");
 }
 
+/// T-A20: Die gewählte Trennebene ist rot, der geteilte Körper nicht.
+#[test]
+fn the_cutting_plane_is_red() {
+    let mut plane = FeatureId(0);
+    let (mut rig, _) = body_rig(|r| plane = r.add("Ebene 1", level(8.0)));
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
+    let red = |rig: &mut Rig| {
+        let s = rig.st();
+        let col = planora_app::theme::sketch_colors(s.dark);
+        let red = planora_app::sketch_view::stroke_rgba(col.plane_fill_cut);
+        let strokes = planora_app::testing::plane_strokes(s, rect);
+        strokes.iter().filter(|v| v.color == red).count()
+    };
+    assert_eq!(red(&mut rig), 0);
+    rig.hit(plane_click(plane));
+    rig.settle();
+    assert!(red(&mut rig) > 0);
+    assert!(rig.st().tool_marks.bodies.is_empty());
+    rig.press(Key::Escape);
+    assert_eq!(red(&mut rig), 0);
+}
+
+/// Wie in Fusion (C24): Über einer Körperkante nimmt der Klick die Fläche, eine Kante ist kein
+/// Teilungswerkzeug; „Teilungswerkzeug(e) erweitern“ ist vorbelegt.
+#[test]
+fn a_click_on_an_edge_takes_the_face() {
+    let (mut rig, _) = body_rig(|_| {});
+    let filter = rig.st().plane_pick.expect("Fenster offen").filter;
+    assert!(!filter.edges && filter.faces);
+    assert!(rig.body_form().extend);
+}
+
 #[test]
 fn a_plane_splits_the_body() {
     let mut plane = FeatureId(0);
