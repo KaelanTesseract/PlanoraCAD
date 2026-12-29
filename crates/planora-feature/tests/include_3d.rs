@@ -835,7 +835,7 @@ fn projected_axis_sketch(
             },
         )
         .unwrap();
-    let copies = vec![EdgeCopy::new(line, CopySource::ProjectedAxis(r))];
+    let copies = vec![EdgeCopy::new(line, CopySource::Projected(r))];
     let s = d
         .add_feature("Skizze", sketch_kind(sk, plane, copies))
         .unwrap();
@@ -897,4 +897,49 @@ fn a_projected_origin_axis_is_the_fixed_segment() {
     let (p0, p1) = line_ends3(&d, s, line);
     assert!(close3(p0, DVec3::new(0.0, 1.75, 0.0)), "{p0}");
     assert!(close3(p1, DVec3::new(0.0, 22.5, 0.0)), "{p1}");
+}
+
+// --- Punkte projizieren (Restpunkte O-A7) -------------------------------------------------------
+
+/// Die obere Ecke eines Quaders fällt senkrecht in die Skizzenebene und folgt dem Körper; sie
+/// bleibt ein ebener Punkt.
+#[test]
+fn a_projected_corner_lies_in_the_sketch_plane_and_follows() {
+    let mut d = Document::new();
+    let b = add_box(&mut d, "Quader", DVec3::new(10.0, 20.0, 5.0), DVec3::ZERO);
+    let solid = body(&d, b);
+    let edge = vertical_edge(&solid);
+    let at = |end: bool| {
+        let r = IncludeRef::Vertex(VertexRef {
+            edge: edge.clone(),
+            end,
+        });
+        let p = projected_point(&d, d.features().len(), &Frame::WORLD, &r).unwrap();
+        (r, p)
+    };
+    // Beide Enden der senkrechten Kante liegen über demselben Punkt.
+    let ((_, low), (r, high)) = (at(false), at(true));
+    assert!(close3(low, high) && high.z == 0.0, "{low} {high}");
+    assert!((high.x - 10.0).abs() < 1e-9, "{high}");
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", tol());
+    let ids = sk.add_included(&Included::Point(high)).unwrap();
+    let p = ids.points[0];
+    let copy = EdgeCopy {
+        target: CopyTarget::Point(p),
+        source: CopySource::Projected(r),
+        piece: 0,
+        of: 1,
+    };
+    let s = d
+        .add_feature("Skizze", sketch_kind(sk, StandardPlane::XY, vec![copy]))
+        .unwrap();
+    ok(&d, s);
+    assert!(warning(&d, s).is_empty(), "{}", warning(&d, s));
+    set_box_x(&mut d, b, 30.0);
+    ok(&d, s);
+    let sk = d.sketch_of(s).unwrap();
+    assert!(!sk.is_3d_point(p));
+    let v = sk.point_xyz(p).unwrap();
+    assert!((v.x - 30.0).abs() < 1e-9 && v.z == 0.0, "{v}");
+    d.check_invariants().unwrap();
 }

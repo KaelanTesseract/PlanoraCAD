@@ -1436,7 +1436,7 @@ sketch-not-dimension = This is not a dimension
 sketch-only-dimension-driven = Only dimensions can be driven
 sketch-stays-driven = This dimension is already determined by other constraints and stays driven
 sketch-enter-number = Please enter a number
-sketch-pick-project = Please click an edge or face of a body, a curve of an earlier sketch or an axis (filter "Bodies": anywhere on the body)
+sketch-pick-project = Please click an edge or face of a body, a corner, a construction point, an axis or a curve of an earlier sketch (filter "Bodies": anywhere on the body)
 sketch-pick-intersect = Please click a face of a body (filter "Bodies": anywhere on the body)
 sketch-pick-silhouette = Please click a face of a body
 sketch-pick-include-3d = Please click an edge, face, vertex, plane, axis, the origin or a curve of an earlier sketch
@@ -2797,6 +2797,7 @@ feature-sketch-reference-mismatch = { $count ->
     [one] Reference no longer matches: the source of a curve gives a different number of pieces; the curve stays where it was.
    *[other] Reference no longer matches: the source of { $count } curves gives a different number of pieces; the curves stay where they were.
 }
+feature-sketch-offset-moved = The offset could not be solved without moving its source curves. Check the dimensions of the source and the distance.
 feature-sketch-too-slow = { $count ->
     [one] Recomputing a curve on faces or an intersection curve takes too long (over { $seconds } s); the curve stays where it was.
    *[other] Recomputing { $count } curves on faces or intersection curves takes too long (over { $seconds } s); the curves stay where they were.
@@ -6278,7 +6279,7 @@ pattern-error-too-big = That would be { $count } new bodies with too many faces 
 mirror-warning-not-joined = Join not possible, multiple bodies were created.
 proj-l-pattern = A pattern or mirror
 proj-l-modeled-thread = Modeled threads
-proj-l-projected-axis = Projected axes
+proj-l-projected-axis = Projected axes and points
 proj-pattern-mixed = The step contains different kinds of objects at the same time.
 proj-pattern-compute = The features have no valid compute option.
 proj-pattern-spread-unknown = unknown distribution “{ $value }”

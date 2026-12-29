@@ -28,7 +28,7 @@ fn projected(axis: IncludeRef) -> (Document, FeatureId) {
         construction: false,
     };
     let line = sketch.add_projected_curve(&c, t0, t1, style).unwrap();
-    let copies = vec![EdgeCopy::new(line, CopySource::ProjectedAxis(axis))];
+    let copies = vec![EdgeCopy::new(line, CopySource::Projected(axis))];
     let id = d
         .add_feature(
             "Skizze1",
@@ -67,6 +67,47 @@ fn old_files_stay_the_same() {
     }
 }
 
+/// O-A7: ein in die Skizzenebene projizierter Punkt.
+#[test]
+fn a_projected_point_needs_it_and_comes_back() {
+    let mut d = Document::new();
+    let mut sketch = Sketch::new(StandardPlane::XY.frame(), "S", Tolerance::default());
+    let p = sketch.add_point(0.0, 0.0).unwrap();
+    let copies = vec![EdgeCopy {
+        target: planora_feature::CopyTarget::Point(p),
+        source: CopySource::Projected(IncludeRef::Origin),
+        piece: 0,
+        of: 1,
+    }];
+    d.add_feature(
+        "S",
+        FeatureKind::Sketch(SketchFeature {
+            sketch,
+            plane: SketchPlane::Standard(StandardPlane::XY),
+            copies,
+            formulas: Default::default(),
+            text_formulas: Default::default(),
+        }),
+    )
+    .unwrap();
+    let snap = d.snapshot();
+    assert_eq!(required_format(&snap), 54);
+    let text = encode_version(&snap).unwrap();
+    let back = decode_version(&text, "x.json").unwrap();
+    assert_eq!(encode_version(&back).unwrap(), text);
+    let FeatureKind::Sketch(sf) = &back.features[0].kind else {
+        panic!("keine Skizze")
+    };
+    assert_eq!(
+        sf.copies[0].source,
+        CopySource::Projected(IncludeRef::Origin)
+    );
+    // Eine Achse unter dem Schlüssel des Punkts ist beschädigt.
+    let wrong = text.replace("projizierter_punkt", "projizierte_achse");
+    assert_ne!(wrong, text);
+    assert!(decode_version(&wrong, "x.json").is_err());
+}
+
 #[test]
 fn a_projected_axis_needs_it_and_comes_back() {
     let (d, id) = projected(IncludeRef::Axis(StdAxis::X));
@@ -79,7 +120,7 @@ fn a_projected_axis_needs_it_and_comes_back() {
     let FeatureKind::Sketch(sf) = &back.features[0].kind else {
         panic!("keine Skizze")
     };
-    let want = CopySource::ProjectedAxis(IncludeRef::Axis(StdAxis::X));
+    let want = CopySource::Projected(IncludeRef::Axis(StdAxis::X));
     assert_eq!(sf.copies[0].source, want);
     // Ohne die Verknüpfung bleibt eine gewöhnliche Skizze mit ihrer alten Nummer.
     let mut d = d;

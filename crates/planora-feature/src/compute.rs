@@ -22,7 +22,8 @@ use planora_mesh::{
     mass_properties, tessellate, tessellate_with,
 };
 use planora_sketch::{
-    ExtractedProfiles, Sketch, SolveStatus, extrude_profile, extrude_profile_tapered, plane_of_face,
+    ConstraintId, ExtractedProfiles, PointId, Sketch, SolveStatus, extrude_profile,
+    extrude_profile_tapered, plane_of_face,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -1119,6 +1120,76 @@ pub(crate) fn check_volume(
     }
 }
 
+/// Löst eine Skizze mit Formeln; `true`: Ein Versatzmaß ging nur auf, indem die Vorlage mitwanderte.
+///
+/// Treibt eine Formel ein Versatzmaß, bleibt die Vorlage stehen wie beim Ändern von Hand: Zuerst
+/// lösen die übrigen Maße mit dem alten Abstand, sie dürfen die Vorlage bewegen, danach geht jeder
+/// Abstand mit festgehaltener Vorlage auf seinen Wert.
+fn solve_formulas(sketch: &mut Sketch, sf: &SketchFeature) -> (SolveStatus, bool) {
+    let tol = sketch.tolerance().linear;
+    let offsets: Vec<(ConstraintId, f64, f64)> = sf
+        .formulas
+        .keys()
+        .filter_map(|&id| {
+            let kind = &sketch.constraint(id)?.kind;
+            let (from, to) = (sketch.measure(kind)?, kind.length_value()?);
+            sketch.offset_hold_points(id)?;
+            ((from - to).abs() > tol).then_some((id, from, to))
+        })
+        .collect();
+    if offsets.is_empty() {
+        return (solve_formula_values(sketch, sf), false);
+    }
+    if let Some(held) = solve_offsets_holding(sketch, sf, &offsets) {
+        *sketch = held;
+        return (SolveStatus::Solved, false);
+    }
+    let status = solve_formula_values(sketch, sf);
+    (status, status == SolveStatus::Solved)
+}
+
+/// Die Skizze mit den Versatzmaßen `offsets` (Maß, alter und neuer Wert) und stehender Vorlage.
+fn solve_offsets_holding(
+    sketch: &Sketch,
+    sf: &SketchFeature,
+    offsets: &[(ConstraintId, f64, f64)],
+) -> Option<Sketch> {
+    use planora_sketch::shapes::{folded_over, sweep_crossed_half_turn};
+    let tol = sketch.tolerance().linear;
+    let mut trial = sketch.clone();
+    for &(id, from, _) in offsets {
+        trial.set_constraint_value(id, from).ok()?;
+    }
+    if solve_formula_values(&mut trial, sf) != SolveStatus::Solved {
+        return None;
+    }
+    for &(id, from, to) in offsets {
+        let before = trial.clone();
+        let hold = trial.offset_hold_points(id)?;
+        if before.offset_problem_at(id, to).is_some() {
+            return None;
+        }
+        trial.set_constraint_value(id, to).ok()?;
+        trial.prepare_dimension_change(id, to);
+        if !trial.solve_holding_in_steps(id, &hold, from, to)
+            || trial.solve().status != SolveStatus::Solved
+        {
+            return None;
+        }
+        let moved = |p: &PointId| match (before.point_xy(*p), trial.point_xy(*p)) {
+            (Ok(a), Ok(b)) => a.distance(b) > tol,
+            _ => true,
+        };
+        if hold.iter().any(moved)
+            || folded_over(&before, &trial)
+            || sweep_crossed_half_turn(&before, &trial)
+        {
+            return None;
+        }
+    }
+    Some(trial)
+}
+
 /// Löst eine Skizze mit Formeln. Scheitert das direkte Lösen, weil ein neuer Formelwert ein großer
 /// Sprung ist, geht es von den bisherigen Werten in Schritten dorthin; gelingt das auch nicht, bleibt
 /// es beim Status des direkten Lösens. Gelingt das direkte Lösen, entsteht keine Mehrarbeit.
@@ -1126,7 +1197,7 @@ pub(crate) fn check_volume(
 /// Ändert eine Formel einen Radius, geht das wie beim Maß in der Oberfläche: tangentiale Bögen neu
 /// legen, wenn es geht, und jedes Ergebnis auf Falten und Bögen über 180° prüfen, gegen den Stand
 /// davor. Von diesem Stand gehen auch die Schritte aus. Ohne geänderten Radius gibt es all das nicht.
-fn solve_formulas(sketch: &mut Sketch, sf: &SketchFeature) -> SolveStatus {
+fn solve_formula_values(sketch: &mut Sketch, sf: &SketchFeature) -> SolveStatus {
     use planora_sketch::shapes::{folded_over, sweep_crossed_half_turn};
     let tol = sketch.tolerance().linear;
     let radius_changes = sf.formulas.keys().any(|&id| {
@@ -1188,7 +1259,7 @@ fn solve_formulas(sketch: &mut Sketch, sf: &SketchFeature) -> SolveStatus {
 /// dem alten Radius. Passt er auch dann nicht, bleibt die Skizze, und es entscheidet das normale
 /// Lösen.
 fn refit_formula_arcs(sketch: &mut Sketch, sf: &SketchFeature) {
-    use planora_sketch::{ConstraintId, DimensionChange};
+    use planora_sketch::DimensionChange;
     let targets: Vec<(ConstraintId, f64)> = sf
         .formulas
         .keys()
@@ -1263,6 +1334,7 @@ fn compute_sketch(
     };
     let followed = follow_copies(&mut sketch, sf, &ctx, previous);
     let copies = followed.copies;
+    let mut template_moved = false;
     let report = if sf.formulas.is_empty() {
         // Ohne Formeln wird der Lösungsstatus bewusst nicht ausgewertet (wie bisher): eine
         // unterbestimmte oder vom Nutzer ungelöst gelassene Skizze ist gültig.
@@ -1272,7 +1344,9 @@ fn compute_sketch(
         // Skizze schon vorher ungelöst war: Ein Parameter kann sie still in eine andere Lage
         // kippen lassen, das Modell darf dann nicht still falsch werden. Eine unterbestimmte
         // Skizze gilt als gelöst.
-        match solve_formulas(&mut sketch, sf) {
+        let (status, moved) = solve_formulas(&mut sketch, sf);
+        template_moved = moved;
+        match status {
             SolveStatus::Solved => {}
             SolveStatus::Conflicting => {
                 return Err(FeatureError::Sketch(tr!("sketch-formula-conflict")));
@@ -1286,6 +1360,10 @@ fn compute_sketch(
     };
     let locked = sketch.is_locked(&report);
     let mut warning = sketch_warning(&followed.counts, &sketch);
+    if template_moved {
+        let line = tr!("feature-sketch-offset-moved");
+        warning = Some(warning.map_or_else(|| line.clone(), |w| format!("{w}\n{line}")));
+    }
     // Parameter im Text (Skizzen 11b): Unbekannte Namen bleiben wörtlich stehen und warnen, der
     // Status bleibt Ok. Ersetzt wird in `Document::reshape_texts`.
     // Den `ParamScope` nur für Skizzen mit Text bauen (Skizzen 12, Task 12).

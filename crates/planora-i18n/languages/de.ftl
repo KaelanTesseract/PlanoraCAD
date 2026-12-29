@@ -1419,7 +1419,7 @@ sketch-not-dimension = Das ist kein Maß
 sketch-only-dimension-driven = Nur Maße können nur anzeigend sein
 sketch-stays-driven = Dieses Maß ist bereits durch andere Abhängigkeiten bestimmt und bleibt nur anzeigend
 sketch-enter-number = Bitte eine Zahl eingeben
-sketch-pick-project = Bitte eine Kante oder Fläche eines Körpers, eine Kurve einer früheren Skizze oder eine Achse anklicken (Filter „Körper“: irgendwo auf den Körper)
+sketch-pick-project = Bitte eine Kante oder Fläche eines Körpers, eine Ecke, einen Konstruktionspunkt, eine Achse oder eine Kurve einer früheren Skizze anklicken (Filter „Körper“: irgendwo auf den Körper)
 sketch-pick-intersect = Bitte eine Fläche eines Körpers anklicken (Filter „Körper“: irgendwo auf den Körper)
 sketch-pick-silhouette = Bitte eine Fläche eines Körpers anklicken
 sketch-pick-include-3d = Bitte eine Kante, Fläche, Ecke, Ebene, Achse, den Ursprung oder eine Kurve einer früheren Skizze anklicken
@@ -2780,6 +2780,7 @@ feature-sketch-reference-mismatch = { $count ->
     [one] Bezug passt nicht mehr: Die Quelle einer Kurve ergibt eine andere Zahl von Stücken; die Kurve bleibt an ihrer letzten Stelle.
    *[other] Bezug passt nicht mehr: Die Quelle von { $count } Kurven ergibt eine andere Zahl von Stücken; die Kurven bleiben an ihrer letzten Stelle.
 }
+feature-sketch-offset-moved = Der Versatz ging nicht auf, ohne die Vorlage zu bewegen. Prüfe das Maß der Vorlage und den Abstand.
 feature-sketch-too-slow = { $count ->
     [one] Die Neuberechnung einer Kurve auf Flächen oder einer Schnittkurve dauert zu lange (über { $seconds } s); die Kurve bleibt an ihrer letzten Stelle.
    *[other] Die Neuberechnung von { $count } Kurven auf Flächen oder Schnittkurven dauert zu lange (über { $seconds } s); die Kurven bleiben an ihrer letzten Stelle.
@@ -6256,7 +6257,7 @@ pattern-error-too-big = Das wären { $count } neue Körper mit zusammen zu viele
 mirror-warning-not-joined = Verbinden nicht möglich, es wurden mehrere Körper erstellt.
 proj-l-pattern = Eine Anordnung oder Spiegelung
 proj-l-modeled-thread = Ein modelliertes Gewinde
-proj-l-projected-axis = Eine projizierte Achse
+proj-l-projected-axis = Eine projizierte Achse oder ein projizierter Punkt
 proj-pattern-mixed = Der Schritt enthält verschiedene Arten von Objekten zugleich.
 proj-pattern-compute = Zu den Arbeitsschritten fehlt eine gültige Berechnung.
 proj-pattern-spread-unknown = unbekannte Verteilung „{ $value }“

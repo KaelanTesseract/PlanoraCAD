@@ -634,7 +634,7 @@ fn tree_click_feeds_include_and_project() {
 
     let (mut s, axis, _) = sketch_with_axis_and_point(ToolKind::Project);
     Tree::new().click_row(&mut s, "Achse 1");
-    let projected = CopySource::ProjectedAxis(IncludeRef::ConstructionAxis(axis));
+    let projected = CopySource::Projected(IncludeRef::ConstructionAxis(axis));
     assert_eq!(sources(&s), vec![projected]);
 
     // Ohne passendes Werkzeug bleibt der Klick eine gewöhnliche Wahl im Baum.

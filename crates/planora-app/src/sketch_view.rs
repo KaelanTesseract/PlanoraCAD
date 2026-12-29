@@ -8,7 +8,7 @@ use crate::sketch_handles::HandlePart;
 use crate::sketch_kinds::ToolKind;
 use crate::sketch_pattern::{self, PatternGrip, PatternGripLayout};
 use crate::sketch_state::{Item, ProjectFilter, SketchSession, Snap, Tool};
-use crate::state::{AppState, AxisPick, PickFilter, ProjectTarget};
+use crate::state::{AppState, AxisPick, PickFilter, PointPick, ProjectTarget};
 use crate::theme::{self, lighten as lighter, sketch_colors as colors};
 use crate::view_panes::PaneView;
 use crate::viewport;
@@ -4247,9 +4247,8 @@ fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
 }
 
 /// Was ein Klick mit „Projizieren“ auf `pick` projiziert: mit „Angegebene Elemente“ die Kante
-/// oder Fläche, mit „Körper“ deren ganzen Körper. eine Konstruktions- oder BKS-Achse wird selbst
-/// projiziert. Ebenen und Eckpunkte (Skizzen 6) projiziert
-/// es nicht: `None`.
+/// oder Fläche, mit „Körper“ deren ganzen Körper. Eine Konstruktions- oder BKS-Achse, eine Körperecke und
+/// ein Konstruktionspunkt werden selbst projiziert. Ebenen projiziert es nicht: `None`.
 pub fn project_target(pick: Pick, filter: ProjectFilter) -> Option<ProjectTarget> {
     Some(match (filter, pick) {
         (ProjectFilter::Entities, Pick::Edge(EdgeRef { body, edge })) => {
@@ -4265,6 +4264,15 @@ pub fn project_target(pick: Pick, filter: ProjectFilter) -> Option<ProjectTarget
         }
         (ProjectFilter::Entities, Pick::UcsPart(id, UcsPart::Axis(a))) => {
             ProjectTarget::Axis(AxisPick::Ucs(id, a))
+        }
+        (ProjectFilter::Entities, Pick::Vertex { body, edge, end }) => {
+            ProjectTarget::Point(PointPick::Vertex { body, edge, end })
+        }
+        (ProjectFilter::Entities, Pick::Point(id)) => {
+            ProjectTarget::Point(PointPick::Construction(id))
+        }
+        (ProjectFilter::Entities, Pick::UcsPart(id, UcsPart::Origin)) => {
+            ProjectTarget::Point(PointPick::Ucs(id))
         }
         (
             _,

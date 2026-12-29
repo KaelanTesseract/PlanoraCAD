@@ -11,7 +11,9 @@ use crate::icons::{FeatureIcon, Icon, IconSource, paint_feature_icon, paint_sour
 use crate::plane_dialog::PlaneClick;
 use crate::selection::SelectMode;
 use crate::sketch_state::ProjectFilter;
-use crate::state::{AppState, AxisPick, IncludePick, PickFilter, ProjectTarget, SketchRequest};
+use crate::state::{
+    AppState, AxisPick, IncludePick, PickFilter, PointPick, ProjectTarget, SketchRequest,
+};
 use crate::theme;
 use egui::{Color32, Sense, vec2};
 use planora_drawing::BodyKey;
@@ -3407,8 +3409,8 @@ fn is_axis_feature(state: &AppState, id: FeatureId) -> bool {
 }
 
 /// Die Konstruktionsachse oder der Konstruktionspunkt `id` als Wahl für das Werkzeug der offenen
-/// Skizze, wenn es gerade danach fragt: „3D-Geometrie einbeziehen“, „Projizieren“ (nur Achsen,
-/// Filter „Objekte“) oder das aktive Feld eines Dialogs („Auf Fläche projizieren“, Achse des
+/// Skizze, wenn es gerade danach fragt: „3D-Geometrie einbeziehen“, „Projizieren“ (Achsen und
+/// Punkte, Filter „Objekte“) oder das aktive Feld eines Dialogs („Auf Fläche projizieren“, Achse des
 /// Drehprofils). Dieselben Regeln wie in der Ansicht.
 fn sketch_tool_pick(state: &AppState, id: FeatureId) -> Option<IncludePick> {
     use crate::sketch_kinds::ToolKind;
@@ -3446,6 +3448,10 @@ fn take_sketch_tool_pick(state: &mut AppState, pick: IncludePick) {
         (ToolKind::Project, IncludePick::ConstructionAxis(id)) => {
             let _ =
                 state.project_into_sketch(ProjectTarget::Axis(AxisPick::Construction(id)), link);
+        }
+        (ToolKind::Project, IncludePick::ConstructionPoint(id)) => {
+            let target = ProjectTarget::Point(PointPick::Construction(id));
+            let _ = state.project_into_sketch(target, link);
         }
         (ToolKind::Include3d, pick) => {
             let _ = state.include_into_sketch(pick);

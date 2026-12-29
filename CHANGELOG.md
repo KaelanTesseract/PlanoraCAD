@@ -41,6 +41,8 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Geändert
 
+- „Projizieren“ in der Skizze nimmt jetzt auch Körperecken und Konstruktionspunkte.
+- Hängt der Abstand eines Versatzes an einem Parameter oder einer Formel, bleibt die Vorlage beim Ändern stehen, und nur die Kopie wandert.
 - Lange Rechnungen halten das Fenster nicht mehr an: „OK“, die Zeitleiste, Rückgängig, das Öffnen und das Wiederherstellen einer Version oder nach einem Absturz rechnen im Hintergrund. Unten steht „Wird berechnet …“, mit „Abbrechen“ oder Esc hörst du auf, und das Dokument bleibt, wie es war.
 - Viele Löcher auf einmal anordnen geht viel schneller, bei 256 Löchern etwa fünfzehn- bis fünfunddreißigmal so schnell wie vorher.
 - „Projekte“ zeigt jetzt auch bei Teilen mit modellierten Gewinden ein Bild, sobald du sie einmal gespeichert oder geöffnet hast.

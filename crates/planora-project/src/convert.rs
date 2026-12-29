@@ -342,7 +342,7 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
 }
 
 /// Braucht der Stand Format 54? Eine Skizze mit einer projizierten Achse
-/// ([`CopySource::ProjectedAxis`]), auch wenn die Achse selbst gelöscht ist, mit einem Drehprofil um
+/// ([`CopySource::Projected`]), auch wenn die Achse selbst gelöscht ist, mit einem Drehprofil um
 /// die projizierte Achse oder mit einer exakt auf Flächen projizierten Achse; dazu
 /// jede Anordnung auf einem geschlossenen Pfad ([`PathRow::closed`]) und jedes Verbinden ohne Nähte
 /// ([`ExtrudeOptions::merge_whole`]). [`decode_version`]
@@ -350,7 +350,7 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
 pub fn needs_format_54(s: &Snapshot) -> bool {
     s.features.iter().any(|f| match &f.kind {
         FeatureKind::Sketch(sf) => sf.copies.iter().any(|c| match &c.source {
-            CopySource::ProjectedAxis(_) => true,
+            CopySource::Projected(_) => true,
             CopySource::SpunProfile(p) => p.project,
             CopySource::OnSurface(p) => p.exact,
             _ => false,
@@ -3668,6 +3668,7 @@ fn copy_to(c: &EdgeCopy) -> EdgeCopyDto {
         drehprofil: None,
         isokurve: None,
         projizierte_achse: None,
+        projizierter_punkt: None,
     };
     match &c.source {
         CopySource::Edge(e) => d.kante = Some(edge_to(e)),
@@ -3684,7 +3685,8 @@ fn copy_to(c: &EdgeCopy) -> EdgeCopyDto {
             });
         }
         CopySource::Include(r) => d.einbezug = Some(include_to(r)),
-        CopySource::ProjectedAxis(r) => d.projizierte_achse = Some(include_to(r)),
+        CopySource::Projected(r) if r.is_point() => d.projizierter_punkt = Some(include_to(r)),
+        CopySource::Projected(r) => d.projizierte_achse = Some(include_to(r)),
         CopySource::SketchCurve { sketch, curve } => {
             d.skizzenkurve = Some(SkizzenkurveDto {
                 skizze: sketch.0,
@@ -4130,6 +4132,7 @@ fn copy_from(origin: &str, name: &str, d: &EdgeCopyDto) -> Result<EdgeCopy> {
         d.drehprofil.is_some(),
         d.isokurve.is_some(),
         d.projizierte_achse.is_some(),
+        d.projizierter_punkt.is_some(),
     ];
     if sources.iter().filter(|s| **s).count() != 1 {
         return Err(corrupt());
@@ -4166,7 +4169,13 @@ fn copy_from(origin: &str, name: &str, d: &EdgeCopyDto) -> Result<EdgeCopy> {
         if !axis.is_axis() {
             return Err(corrupt());
         }
-        CopySource::ProjectedAxis(axis)
+        CopySource::Projected(axis)
+    } else if let Some(r) = &d.projizierter_punkt {
+        let point = include_from(origin, name, r)?;
+        if !point.is_point() || d.punkt.is_none() {
+            return Err(corrupt());
+        }
+        CopySource::Projected(point)
     } else {
         return Err(corrupt());
     };

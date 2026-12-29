@@ -57,7 +57,7 @@ pub fn included_pieces(
 }
 
 /// Die Achse `r` einer Skizze an der Stelle `at` des Verlaufs als Kurvenstück in
-/// Weltkoordinaten, Grundlage für „Projizieren“ einer Achse (`CopySource::ProjectedAxis`),
+/// Weltkoordinaten, Grundlage für „Projizieren“ einer Achse (`CopySource::Projected`),
 /// dieselbe Rechnung wie die Neuberechnung. `None`, wenn `r` keine Achse vor `at` ist.
 pub fn axis_piece(
     doc: &Document,
@@ -69,6 +69,26 @@ pub fn axis_piece(
         let (p0, p1) = axis_segment(ctx, r)?;
         segment_curve(p0, p1)
     })
+}
+
+/// Der Punkt `r` (siehe [`IncludeRef::is_point`]) senkrecht in die Skizzenebene `frame` geworfen,
+/// in Skizzenkoordinaten (z = 0): Grundlage für „Projizieren“ einer Ecke, dieselbe Rechnung wie
+/// die Neuberechnung. `None`, wenn `r` kein Punkt vor `at` ist.
+pub fn projected_point(doc: &Document, at: usize, frame: &Frame, r: &IncludeRef) -> Option<DVec3> {
+    with_ctx(doc, at, frame, |ctx| {
+        projected_point_of(ctx, r).map(|(_, p)| p)
+    })
+}
+
+fn projected_point_of(ctx: &IncludeCtx<'_>, r: &IncludeRef) -> Option<(IncludeRef, DVec3)> {
+    if !r.is_point() {
+        return None;
+    }
+    let (r, pieces) = include_ref_pieces(ctx, r)?;
+    match pieces[..] {
+        [Included::Point(p)] => Some((r, DVec3::new(p.x, p.y, 0.0))),
+        _ => None,
+    }
 }
 
 /// Rechnet `f` mit den sichtbaren Körpern vor der Stelle `at` des Verlaufs.
@@ -154,7 +174,14 @@ pub(crate) fn source_pieces(
                 pieces.into_iter().map(Piece::Include).collect(),
             ))
         }
-        CopySource::ProjectedAxis(r) => {
+        CopySource::Projected(r) if r.is_point() => {
+            let (r, p) = projected_point_of(ctx, r).ok_or(lost)?;
+            Ok((
+                CopySource::Projected(r),
+                vec![Piece::Include(Included::Point(p))],
+            ))
+        }
+        CopySource::Projected(r) => {
             let (p0, p1) = axis_segment(ctx, r).ok_or(lost)?;
             let (c, t0, t1) = segment_curve(p0, p1).ok_or(lost)?;
             Ok((source.clone(), vec![Piece::Project(c, t0, t1)]))

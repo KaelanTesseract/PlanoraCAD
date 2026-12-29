@@ -1131,7 +1131,7 @@ fn project_click_in_view_takes_a_construction_axis() {
     assert_eq!(copies.len(), 1, "{note:?}");
     assert_eq!(
         copies[0].source,
-        CopySource::ProjectedAxis(IncludeRef::ConstructionAxis(axis))
+        CopySource::Projected(IncludeRef::ConstructionAxis(axis))
     );
     assert_eq!(undo_len(&v.s), n + 1, "ein Schritt");
     let line = copies[0].curve().unwrap();
@@ -1164,7 +1164,7 @@ fn project_click_in_view_takes_an_origin_axis() {
     assert_eq!(copies.len(), 1);
     assert_eq!(
         copies[0].source,
-        CopySource::ProjectedAxis(IncludeRef::Axis(AxisId::X))
+        CopySource::Projected(IncludeRef::Axis(AxisId::X))
     );
 }
 
@@ -1182,13 +1182,10 @@ fn a_projected_axis_relinks_to_another_axis_only() {
     v.s.relink_include_pick(IncludePick::Axis(AxisId::Y))
         .unwrap();
     let source = v.s.sketch_draft.as_ref().unwrap().copies[0].source.clone();
-    assert_eq!(
-        source,
-        CopySource::ProjectedAxis(IncludeRef::Axis(AxisId::Y))
-    );
+    assert_eq!(source, CopySource::Projected(IncludeRef::Axis(AxisId::Y)));
     assert_ne!(
         source,
-        CopySource::ProjectedAxis(IncludeRef::ConstructionAxis(axis))
+        CopySource::Projected(IncludeRef::ConstructionAxis(axis))
     );
 }
 
@@ -1277,4 +1274,58 @@ fn the_visible_part_of_a_partly_hidden_line_stays_pickable() {
         copies[0].source,
         CopySource::Include(IncludeRef::SketchCurve { sketch, curve })
     );
+}
+
+// ---- Punkte projizieren (Restpunkte O-A7) --------------------------------------------------------
+
+/// „Projizieren“ auf eine Körperecke legt einen verknüpften, ebenen Punkt senkrecht darunter an, in
+/// einem Schritt; ein zweiter Klick legt keinen weiteren an. „Neu verknüpfen“ nimmt nur Punkte.
+#[test]
+fn project_click_in_view_takes_a_body_corner() {
+    let (a, b) = (DVec3::new(60.0, 7.0, 0.0), DVec3::new(60.0, 13.0, 0.0));
+    let (mut v, ..) = line_and_box_view(ToolKind::Project, a, b);
+    let corner = {
+        let s = &v.s.bodies[0].solid;
+        s.vertices
+            .iter()
+            .map(|(_, p)| p.point)
+            .filter(|p| p.z > 1.0)
+            .max_by(|p, q| (p.x + p.y).total_cmp(&(q.x + q.y)))
+            .unwrap()
+    };
+    let n = undo_len(&v.s);
+    v.click(v.at3(corner));
+    let copies = v.s.sketch_draft.as_ref().unwrap().copies.clone();
+    let note = v.s.session_sketch_mut().unwrap().0.message.clone();
+    assert_eq!(copies.len(), 1, "{note:?}");
+    assert!(
+        matches!(
+            copies[0].source,
+            CopySource::Projected(IncludeRef::Vertex(_))
+        ),
+        "{:?}",
+        copies[0]
+    );
+    assert_eq!(undo_len(&v.s), n + 1, "ein Schritt");
+    let p = copies[0].point().unwrap();
+    assert!(!sk(&v.s).is_3d_point(p));
+    let at = sk(&v.s).point_xyz(p).unwrap();
+    assert!(
+        at.distance(DVec3::new(corner.x, corner.y, 0.0)) < 1e-9,
+        "{at}"
+    );
+    v.click(v.at3(corner));
+    assert_eq!(v.s.sketch_draft.as_ref().unwrap().copies.len(), 1);
+    // Neu verknüpfen.
+    let sketch = v.s.open_sketch_id().unwrap();
+    v.s.start_relink(sketch, copies[0].target).unwrap();
+    let axis = IncludePick::Axis(planora_feature::AxisId::Y);
+    assert!(v.s.relink_include_pick(axis).is_err());
+    v.s.relink_include_pick(IncludePick::Origin).unwrap();
+    let draft = v.s.sketch_draft.as_ref().unwrap();
+    assert_eq!(
+        draft.copies[0].source,
+        CopySource::Projected(IncludeRef::Origin)
+    );
+    assert!(sk(&v.s).point_xyz(p).unwrap().length() < 1e-9);
 }
