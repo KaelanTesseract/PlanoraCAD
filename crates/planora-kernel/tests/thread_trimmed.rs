@@ -583,16 +583,25 @@ fn protrusions() -> Vec<(&'static str, Solid, ThreadForm, f64)> {
 }
 
 #[test]
-fn protruding_material_is_refused() {
-    // Aus Fusion; die letzte Nase ist nicht gemessen.
-    let volumes = [10178.1707, 10129.9261, 10118.6473, 788.4232, 785.7232];
+fn a_thread_runs_on_below_protruding_material() {
+    // Aus Fusion, vorher und nachher; die letzte Nase ist nicht gemessen.
+    let volumes = [
+        (10178.1707, 10061.385),
+        (10129.9261, 10013.140),
+        (10118.6473, 10001.861),
+        (788.4232, 635.760),
+        (785.7232, 633.060),
+    ];
     for (i, (what, s, f, length)) in protrusions().into_iter().enumerate() {
-        if let Some(before) = volumes.get(i) {
-            assert_volume(&s, *before, 1e-5);
-        }
         let wall = wall_nearest(&s, &f);
-        let got = insert_at(&s, wall, f, [0.0, length]).map(|t| volume(&t));
-        assert_eq!(got, Err(ThreadFormError::Protrusion), "{what}");
+        let t = insert_at(&s, wall, f, [0.0, length]).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+        assert_sound(&t, what);
+        let Some((before, after)) = volumes.get(i) else {
+            continue;
+        };
+        assert_volume(&s, *before, 1e-5);
+        let got = volume(&t);
+        assert!((got - after).abs() < 0.03, "{what}: {got} statt {after}");
     }
 }
 
@@ -1848,10 +1857,11 @@ fn stadium(r: f64, gap: f64, z: f64, h: f64) -> Solid {
     extrude_at(chain, z, h)
 }
 
-/// Langloch, Langbolzen und gerundete Quaderkante: Die Ebenen neben der Wand müssten mitwandern. Bei
-/// jedem Maß der Wand kommt derselbe Fehler, nie ein Körper, in dem sie stehen geblieben sind.
+/// Langbolzen und gerundete Quaderkante: Die Ebenen neben der Wand wandern mit, das Ergebnis hängt nicht
+/// vom Ausgangsmaß ab (nachgerechnet: Körper auf Maß minus Nut am runden Bolzen). Am Langloch läge die
+/// Nut im Freien; dort kommt bei jedem Maß derselbe Fehler.
 #[test]
-fn smooth_neighbours_are_refused_at_every_size() {
+fn smooth_neighbours_move_along_or_are_refused() {
     let (inner, outer) = (form(M10_INNER), form(M10));
     let slotted = |r: f64| {
         let block = extrude_at(rect(-12.0, -15.0, 28.0, 15.0), 0.0, 30.0);
@@ -1862,18 +1872,34 @@ fn smooth_neighbours_are_refused_at_every_size() {
         let near = |p: DVec3| (p.x + r).abs() < 1e-9 && (p.y + r).abs() < 1e-9;
         blend(&block, r, false, near)
     };
+    let long = |r: f64| stadium(r, 16.0, 0.0, 30.0);
     let mut cases = Vec::new();
     for r in [4.263, 4.255, 4.2, 4.0, 3.5] {
         cases.push((format!("Langloch {r}"), slotted(r), inner, r));
     }
     for r in [4.925, 4.93, 5.0, 5.5] {
-        cases.push((
-            format!("Langbolzen {r}"),
-            stadium(r, 16.0, 0.0, 30.0),
-            outer,
-            r,
-        ));
-        cases.push((format!("Kante {r}"), edge(r), outer, r));
+        for (what, body) in [
+            ("Langbolzen", &long as &dyn Fn(f64) -> Solid),
+            ("Kante", &edge),
+        ] {
+            let s = body(r);
+            for wall in cylinder_r(&s, r)
+                .into_iter()
+                .take(if r == 5.0 { 2 } else { 1 })
+            {
+                for span in [[0.0, 30.0], [5.0, 20.0]] {
+                    if span[0] == 0.0 && r != 5.0 {
+                        continue;
+                    }
+                    let what = format!("{what} {r} {span:?}");
+                    let t = insert_at(&s, wall, outer, span);
+                    let t = t.unwrap_or_else(|e| panic!("{what}: {e:?}"));
+                    assert_sound(&t, &what);
+                    let groove = (span[1] - span[0]) * (disc(outer.crest) - area(&outer));
+                    assert_volume(&t, volume(&body(outer.crest)) - groove, 1e-6);
+                }
+            }
+        }
     }
     for (what, s, f, r) in cases {
         for wall in cylinder_r(&s, r) {
@@ -1940,25 +1966,45 @@ fn oval(r: f64, crest: f64, small: f64) -> ProfileLoop {
 
 /// Kosmetisch wachsen alle vier Bögen mit. Früher blieben die kleinen still stehen.
 #[test]
-fn ovals_are_refused_at_every_size() {
+fn ovals_go_inside_and_are_refused_outside() {
     let mut wrong = Vec::new();
+    // Im Loch steckt die Nut überall im Vollen und nimmt so viel weg wie am runden Loch. Außen läge sie
+    // an den kleinen Bögen im Freien.
+    let plate = |hole: ProfileLoop| {
+        let plate = Profile {
+            outer: rect(-12.0, -12.0, 16.0, 12.0),
+            holes: vec![hole],
+        };
+        k().extrude(&plate, &Frame::WORLD, 20.0).unwrap()
+    };
+    let round = plate(ProfileLoop::circle(DVec2::ZERO, 4.263));
+    let wall = cylinder_r(&round, 4.263)[0];
+    let threaded = insert_at(&round, wall, form(M10_INNER), [4.0, 14.0]).unwrap();
+    let groove = volume(&round) - volume(&threaded);
     for small in [0.3, 1.0, 2.0, 2.4, 2.8] {
         let bolts =
             [4.925, 5.0, 5.4].map(|r| (extrude_at(oval(r, 4.925, small), 0.0, 20.0), form(M10), r));
         let holes = [4.263, 4.2, 4.0].map(|r| {
-            let plate = Profile {
-                outer: rect(-12.0, -12.0, 16.0, 12.0),
-                holes: vec![oval(r, 4.263, (0.8 * small).max(0.3))],
-            };
-            let plate = k().extrude(&plate, &Frame::WORLD, 20.0).unwrap();
-            (plate, form(M10_INNER), r)
+            let hole = |r| plate(oval(r, 4.263, (0.8 * small).max(0.3)));
+            (hole(r), form(M10_INNER), r)
         });
         for (s, f, r) in bolts.into_iter().chain(holes) {
             let walls = cylinder_r(&s, r);
             let near = |w: &Id<Face>| s.faces[*w].surface.frame().origin.x.abs() < 1e-9;
             let wall = walls.into_iter().find(near).unwrap();
-            let got = insert_at(&s, wall, f, [4.0, 14.0]).map(|t| volume(&t));
-            if got != Err(ThreadFormError::Smooth) {
+            let got = insert_at(&s, wall, f, [4.0, 14.0]);
+            let right = if f == form(M10_INNER) {
+                let sized = plate(oval(4.263, 4.263, (0.8 * small).max(0.3)));
+                let want = volume(&sized) - groove;
+                got.as_ref().is_ok_and(|t| {
+                    assert_sound(t, "Oval");
+                    (volume(t) - want).abs() < 1e-3
+                })
+            } else {
+                got.as_ref().err() == Some(&ThreadFormError::Smooth)
+            };
+            if !right {
+                let got = got.map(|t| volume(&t));
                 wrong.push(format!("{small}, Wand {r}: {got:?}"));
             }
         }

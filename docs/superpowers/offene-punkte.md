@@ -5295,25 +5295,21 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   gleichmäßig verteilten Nuten 39 von 48). Meist ist dann die Arbeitsgrenze für Freiformflächen erreicht; der
   Fehler nennt den Grund. Mit wenigen scharfen Nuten (geprüft: drei) geht es; ab etwa acht scharfen Nuten scheitert
   auch das oft an der Arbeitsgrenze.
-- **Modelliertes Gewinde, Material vor der Wand (Abweichung von Fusion):** Steht im Bereich des Gewindes Material
-  von der Wand vor (D-Loch, Feder, Nase), kommt ein Fehler mit Grund. Fusion schneidet dahinter eine von außen
-  unsichtbare Nut. Grund: Eine Schraube passt dort nicht hinein, und den Hohlraum sähe niemand. Neben dem Gewinde
-  bleibt das Material stehen, ebenso ein Zapfen oder Stift ohne Berührung. Steht er näher als etwa 3 % des Radius
-  vor der Wand, kommt ein Fehler, weil der Schnitt so viel Platz braucht. Dasselbe gilt oft, wenn eine Nase
-  direkt am Ende des Gewindes beginnt; etwa 0,2 mm Abstand genügen. Auf einer Fase am Gewinde ist eine Nase, die in
-  den Schnitt ragt, ebenso ein Fehler; steht sie dort weniger als etwa 0,004 mm vor, geht dieser Rest ohne Meldung weg.
-- **Modelliertes Gewinde, Nase mit Hohlkehle:** Steht neben dem Gewinde eine Nase, deren Übergang zur Wand
-  ausgerundet ist, scheitert das Gewinde bei einer Wand mit Überstand. Auf Maß geht es.
-- **Modelliertes Gewinde, schmaler Kopf:** Ist ein Kopf oder Vierkant am Ende der Wand stellenweise schmaler als
-  der Schaft, kommt die Meldung, eine andere Fläche lasse dem Gewinde keinen Platz.
+- ~~**Modelliertes Gewinde, Material vor der Wand; Nase mit Hohlkehle; schmaler Kopf.**~~ Erledigt (2026-12-29, T-B12,
+  gemessen): Die Gänge laufen wie in Fusion unsichtbar unter Nase, Feder, D-Loch und schmalem Kopf durch
+  (`thread_form/under.rs`, ohne Volumenschnitt zusammengenäht). Nase über die ganze Länge 1935,275 (Fusion 1935,225),
+  Vierkantkopf 8 / 7: 1648,965 / 1558,965 (1648,957 / 1558,964), D-Loch 10061,406 (10061,385).
+- **Modelliertes Gewinde unter Material, Grenze:** Das Material muss zwischen Spitze und Nutgrund ringsum voll sein.
+  Hat dieselbe Wand auch eine Nut oder ein Querloch, kommt weiter ein Fehler mit Grund. Der Nutgrund braucht 1 %
+  des Radius Abstand zu einer Wand dahinter (dünnes Rohr).
 - **Modelliertes Gewinde an mehreren Stücken derselben Wand (Abweichung von Fusion):** Alle Stücke auf demselben
   Zylinder, die nebeneinander liegen, bekommen das Gewinde, auch wenn nur eines gewählt ist (zwei Arme mit
   Schlitz). Fusion schneidet nur das gewählte und lässt unter den anderen Hohlräume. Grund: Diese Hohlräume will
   niemand, und eine Mutter passt nur, wenn beide Arme das Gewinde tragen.
-- **Modelliertes Gewinde an einer Wand, die glatt in Nachbarn übergeht:** Am Langloch, am Langbolzen, am Oval und an der
-  gerundeten Kante eines Quaders kommt bei jedem Ausgangsmaß ein Fehler mit Grund; kosmetisch geht es. Die
-  Nachbarn müssten beim Zuschneiden der Gänge mitwandern, das kann der Kernel nicht. In Fusion ist nur gemessen, dass
-  sie beim Aufmaß mitwandern.
+- **Modelliertes Gewinde an einer Wand, die glatt in Nachbarn übergeht:** Langbolzen (1617,483, Fusion 1617,490),
+  gerundete Quaderkante (7576,946, Fusion 7576,747) und ovales Loch gehen seit 2026-12-29 (T-C5); die Nachbarn wandern
+  beim Aufmaß mit. Am **Langloch** (Fusion 13518,080) und am ovalen Zapfen kommt weiter ein Fehler mit Grund: Die Nut
+  läge seitlich im Freien und müsste an Flächen enden, die den Spitzenzylinder nur berühren. Kosmetisch geht es.
 - ~~**Quer geteilte Wand:** Ist nur eine Hälfte gewählt, kommen beide auf das Maß des Gewindes.~~ Erledigt (2026-12-29,
   T-D5, gemessen): Nur die gewählte Hälfte kommt auf Maß (`offset_wall_parts`). Schräg geteilte Wände wandern weiter ganz.
 - **Modelliertes Gewinde knapp unter einer schrägen Stirn:** Endet es kurz vor der höchsten Stelle der Wand und

@@ -129,7 +129,7 @@ pub(in crate::thread_form) fn rejoined(solid: Solid, tol: &Tolerance) -> Solid {
 }
 
 /// Fläche des Körpers, zu der diese am Ende gehört.
-pub(super) fn source(face: &Face) -> Option<Id<Face>> {
+pub(in crate::thread_form) fn source(face: &Face) -> Option<Id<Face>> {
     let tag = face.tag.as_ref();
     let tag = tag.filter(|t| t.origin == OWN || t.origin == CREST)?;
     tag.role.parse().ok().map(Id::from_index)
@@ -146,7 +146,7 @@ pub(in crate::thread_form) fn own_index(face: &Face) -> Option<usize> {
 }
 
 /// Liegen beide Flächen in einer Ebene, das Material auf derselben Seite?
-pub(super) fn same_plane(a: &Face, b: &Face, tol: &Tolerance) -> bool {
+pub(in crate::thread_form) fn same_plane(a: &Face, b: &Face, tol: &Tolerance) -> bool {
     let (Surface::Plane { frame: fa }, Surface::Plane { frame: fb }) = (&a.surface, &b.surface)
     else {
         return false;

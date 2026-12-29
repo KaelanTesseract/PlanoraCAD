@@ -75,7 +75,10 @@ pub fn edit_faces(
         direct,
         Err(FaceOpError::SmoothNeighbour | FaceOpError::Topology)
     );
-    if !(matches!(direct, Err(FaceOpError::Boolean(_))) || free && torn) {
+    // Eine Hohlkehle zu einem Teil, das schmaler ist als die Wand, reicht nach dem Versetzen nicht mehr
+    // an ihre Nachbarn.
+    let missed = matches!(&direct, Err(e) if *e == no_contact());
+    if !(matches!(direct, Err(FaceOpError::Boolean(_))) || missed || free && torn) {
         return direct;
     }
     let change = |sharp: &Solid, faces: &[Id<Face>]| {

@@ -18,12 +18,12 @@ use std::sync::atomic::AtomicBool;
 
 /// Alle Stücke einer Zylinderwand.
 pub(in crate::thread_form) struct CutWall<'a> {
-    pub(super) solid: &'a Solid,
+    pub(in crate::thread_form) solid: &'a Solid,
     pub(in crate::thread_form) frame: Frame,
     pub(in crate::thread_form) radius: f64,
     /// Lochwand: Die Normale zeigt zur Achse.
     pub(in crate::thread_form) inward: bool,
-    pub(super) pieces: Vec<Id<Face>>,
+    pub(in crate::thread_form) pieces: Vec<Id<Face>>,
     pub(in crate::thread_form) low: f64,
     pub(in crate::thread_form) high: f64,
 }

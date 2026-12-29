@@ -11,6 +11,7 @@ mod resize;
 mod room;
 mod seams;
 mod trimmed;
+mod under;
 
 pub use build::thread_body;
 pub use insert::{ThreadCut, insert_thread};

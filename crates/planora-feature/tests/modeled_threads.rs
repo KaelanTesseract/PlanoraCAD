@@ -910,7 +910,7 @@ fn arms_of_different_height_share_the_thread() {
 
 #[test]
 fn modeled_step_of_two_walls() {
-    let two = |nose: bool| {
+    let two = |nose: bool, groove: bool| {
         let mut d = Document::new();
         let a = bolt(&mut d, 10.0, 10.0);
         let mut b = cylinder_at(&mut d, 10.0, 10.0, v(30.0, 0.0, 0.0));
@@ -918,16 +918,25 @@ fn modeled_step_of_two_walls() {
             let lug = block(&mut d, v(34.0, -0.5, 4.0), v(2.0, 1.0, 3.0));
             b = combine(&mut d, b, lug, BoolOp::Union);
         }
+        if groove {
+            let slit = block(&mut d, v(24.0, -0.5, -1.0), v(3.0, 1.0, 12.0));
+            b = combine(&mut d, b, slit, BoolOp::Difference);
+        }
         let picks = vec![pick(&d, a, is_round), pick(&d, b, is_round)];
         (d, kind(step(picks, m10(false), false)))
     };
-    let (mut d, k) = two(false);
+    let (mut d, k) = two(false, false);
     let g = add(&mut d, "Gewinde", k);
     for index in 0..2 {
         let r = BodyRef { index, ..g };
         assert_volume(&d, r, 1897.398 / 3.0);
     }
-    let (mut d, k) = two(true);
+    // Unter der Nase laufen die Gänge wie in Fusion durch.
+    let (mut d, k) = two(true, false);
+    let g = add(&mut d, "Gewinde", k);
+    assert_volume(&d, BodyRef { index: 1, ..g }, 635.760);
+    // Mit einer Nut in derselben Wand geht das nicht.
+    let (mut d, k) = two(true, true);
     let text = refused(&mut d, k);
     assert!(
         text.contains(&text_of("kernel-thread-protrusion")),
@@ -1661,10 +1670,16 @@ fn stadium(d: &mut Document, length: f64, width: f64, h: f64, center: DVec2) -> 
     add(d, "Extrusion", kind)
 }
 
-/// Kosmetisch wandern die Ebenen neben der gewählten Wand mit, modelliert geht es dort nicht. Das darf nicht
-/// vom Ausgangsmaß abhängen; früher blieben sie bei manchen Breiten still stehen.
+/// Was die Nut von M10x1,5 auf 30 mm wegnimmt: Bolzen auf Maß minus der Messung aus Fusion.
+fn m10_groove() -> f64 {
+    30.0 * PI * 4.925 * 4.925 - 1897.398
+}
+
+/// Die Ebenen neben der gewählten Wand wandern mit, am Langbolzen auch modelliert. Am Langloch läge die Nut
+/// im Freien, dort kommt ein Fehler. Nichts davon darf vom Ausgangsmaß abhängen; früher blieben die Ebenen
+/// bei manchen Breiten still stehen.
 #[test]
-fn walls_with_smooth_neighbours_are_refused_at_every_size() {
+fn walls_with_smooth_neighbours_move_along_or_are_refused() {
     let text = tr!(
         "thread-error-modeled-smooth",
         cause = tr!("kernel-thread-smooth").as_str()
@@ -1681,8 +1696,14 @@ fn walls_with_smooth_neighbours_are_refused_at_every_size() {
                     modeled: false,
                     ..modeled.clone()
                 };
-                let got = refused(&mut d, kind(modeled));
-                assert!(got.ends_with(&text), "{what}, beide {both}: {got}");
+                if internal {
+                    let got = refused(&mut d, kind(modeled));
+                    assert!(got.ends_with(&text), "{what}, beide {both}: {got}");
+                } else if !both || what == "Langbolzen 10" {
+                    let g = add(&mut d, "Gewinde", kind(modeled));
+                    let grooves = if both { 2.0 } else { 1.0 };
+                    assert_volume(&d, g, want - grooves * m10_groove());
+                }
                 let mut d = Document::new();
                 build(&mut d);
                 let c = add(&mut d, "Gewinde", kind(cosmetic));
@@ -1703,13 +1724,9 @@ fn walls_with_smooth_neighbours_are_refused_at_every_size() {
     }
 }
 
-/// Dasselbe an einer gerundeten Kante eines Quaders.
+/// Dasselbe an einer gerundeten Kante eines Quaders: Beide Seiten rücken mit auf das Maß.
 #[test]
-fn a_rounded_edge_is_refused_at_every_size() {
-    let text = tr!(
-        "thread-error-modeled-smooth",
-        cause = tr!("kernel-thread-smooth").as_str()
-    );
+fn a_rounded_edge_moves_its_sides_along() {
     for radius in [4.925, 5.0, 5.5, 6.0] {
         let mut d = Document::new();
         let q = block(&mut d, DVec3::ZERO, v(20.0, 20.0, 30.0));
@@ -1729,8 +1746,10 @@ fn a_rounded_edge_is_refused_at_every_size() {
         };
         let q = add(&mut d, "Rundung", round);
         let modeled = kind(m10_on(&d, q, false));
-        let got = refused(&mut d, modeled);
-        assert!(got.ends_with(&text), "R {radius}: {got}");
+        let g = add(&mut d, "Gewinde", modeled);
+        let side = 20.0 - (radius - 4.925);
+        let sized = 30.0 * (side * side - (1.0 - PI / 4.0) * 4.925 * 4.925);
+        assert_volume(&d, g, sized - m10_groove());
     }
 }
 

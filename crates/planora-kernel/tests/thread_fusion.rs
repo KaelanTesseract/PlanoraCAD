@@ -8,7 +8,7 @@ mod thread_common;
 use face_common::*;
 use planora_kernel::thread_form::{ThreadCut, ThreadForm, ThreadFormError, insert_thread};
 use planora_kernel::*;
-use planora_math::{DVec2, DVec3, Frame, Tolerance};
+use planora_math::{DVec2, DVec3, Frame, PI, Tolerance};
 use shell_common::*;
 use thread_common::*;
 
@@ -109,4 +109,111 @@ fn a_tapped_hole_leaves_through_a_free_face() {
         let got = full(&s, cylinder_r(&s, 4.25)[0], form(M10_INNER));
         like_fusion(&format!("Kugel {x}"), got, want, gap);
     }
+}
+
+/// Bolzen M10 mit einer Nase 3 x 4, die bis 8 mm neben die Achse reicht; `soft`: Hohlkehle 0,5.
+fn nosed(r: f64, soft: bool) -> Solid {
+    let q = union(
+        &cylinder(r, 0.0, 30.0),
+        &extrude_at(rect(0.0, -1.5, 8.0, 1.5), 20.0, 4.0),
+    );
+    if !soft {
+        return q;
+    }
+    blend(&q, 0.5, false, |p| {
+        (p.truncate().length() - r).abs() < 1e-6
+            && p.x > 0.0
+            && p.y.abs() < 1.5 + 1e-6
+            && p.z > 19.9
+            && p.z < 24.1
+    })
+}
+
+fn slot(r: f64, gap: f64) -> ProfileLoop {
+    let arc = |x: f64| Segment::Arc {
+        center: DVec2::new(x, 0.0),
+        sweep: PI,
+    };
+    let line = |x: f64, y: f64| Segment::Line {
+        to: DVec2::new(x, y),
+    };
+    ProfileLoop {
+        start: DVec2::new(0.0, -r),
+        segments: vec![line(gap, -r), arc(gap), line(0.0, r), arc(0.0)],
+    }
+}
+
+/// T-B12: Das Gewinde endet unter der Nase. Die Nase bleibt, auch wenn die Wand erst auf Maß kommt.
+#[test]
+fn a_thread_ends_below_a_nose() {
+    for (r, soft, want) in [
+        (4.984, false, 2129.553),
+        (5.2, false, 2129.553),
+        (4.984, true, 2130.079),
+        (5.2, true, 2130.079),
+    ] {
+        let q = nosed(r, soft);
+        let got = put(&q, cylinder_r(&q, r)[0], form(M10), [0.0, 15.0]);
+        like_fusion(&format!("Nase {r} {soft}"), got, want, 0.03);
+    }
+}
+
+/// T-B12: Über die ganze Länge laufen die Gänge unsichtbar unter der Nase durch.
+#[test]
+fn a_thread_runs_on_below_a_nose() {
+    for (r, soft, want) in [(4.984, false, 1935.225), (5.2, true, 1935.751)] {
+        let q = nosed(r, soft);
+        let got = full(&q, cylinder_r(&q, r)[0], form(M10));
+        like_fusion(&format!("Nase {r} {soft}"), got, want, 0.07);
+    }
+}
+
+/// T-B12: Vierkantkopf, schmaler als das Gewinde (7) oder nur an den Ecken breiter (8).
+#[test]
+fn a_thread_reaches_a_narrow_head() {
+    for (w, r, want) in [(8.0, 5.2, 1648.957), (7.0, 4.984, 1558.964)] {
+        let h = w / 2.0;
+        let head = extrude_at(rect(-h, -h, h, h), 20.0, 6.0);
+        let q = union(&cylinder(r, 0.0, 20.0), &head);
+        let got = full(&q, cylinder_r(&q, r)[0], form(M10));
+        like_fusion(&format!("Kopf {w} {r}"), got, want, 0.02);
+    }
+}
+
+/// T-C5: Wo die Wand glatt weiterläuft, wandert der ganze Umriss auf das Maß der Spitze.
+#[test]
+fn a_thread_on_a_slotted_bolt_and_a_rounded_edge() {
+    let q = extrude_at(slot(5.0, 10.0), 0.0, 10.0);
+    let got = full(&q, cylinder_r(&q, 5.0)[0], form(M10));
+    like_fusion("Langbolzen", got, 1617.490, 0.02);
+    let q = extrude_at(rect(0.0, 0.0, 20.0, 20.0), 0.0, 20.0);
+    let q = blend(&q, 5.0, false, |p| p.x.abs() < 1e-9 && p.y.abs() < 1e-9);
+    let got = full(&q, cylinder_r(&q, 5.0)[0], form(M10));
+    like_fusion("Quaderkante", got, 7576.747, 0.25);
+}
+
+/// Dasselbe im Loch, nicht in Fusion gemessen: Was die Nut wegnimmt, hängt nicht davon ab, ob eine
+/// Rippe durch das Loch geht.
+#[test]
+fn a_rib_in_a_tapped_hole_keeps_its_volume() {
+    let r = M6_INNER[0];
+    let block = extrude_at(rect(-10.0, -10.0, 10.0, 10.0), 0.0, 12.0);
+    let plain = minus(&block, &circle_at(0.0, 0.0, r, -1.0, 14.0));
+    let ribbed = union(&plain, &extrude_at(rect(1.0, -5.0, 1.8, 5.0), 4.0, 3.0));
+    let threaded = full(&plain, cylinder_r(&plain, r)[0], form(M6_INNER)).unwrap();
+    let want = volume(&ribbed) - volume(&plain) + volume(&threaded);
+    let got = full(&ribbed, cylinder_r(&ribbed, r)[0], form(M6_INNER));
+    like_fusion("Rippe", got, want, 1e-3);
+}
+
+/// Am Langloch steht die Nut seitlich im Freien. Das geht nicht (Fusion: 13518,080); die Meldung nennt
+/// den Grund.
+#[test]
+fn a_slot_is_refused_with_its_reason() {
+    let q = minus(
+        &extrude_at(rect(-20.0, -15.0, 30.0, 15.0), 0.0, 10.0),
+        &extrude_at(slot(4.25, 10.0), -1.0, 12.0),
+    );
+    let got = full(&q, cylinder_r(&q, 4.25)[0], form(M10_INNER));
+    assert_eq!(got.err(), Some(ThreadFormError::Smooth));
 }
