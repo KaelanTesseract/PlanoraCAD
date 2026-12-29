@@ -27,6 +27,16 @@ use crate::geometry::{Curve, Surface};
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3, PI, TAU, Tolerance};
 
+/// Näher am Ende eines Stücks (Bruchteil seiner Länge im Parameter) wird nicht geteilt. Den Abstand im
+/// Raum prüft vorher `tol.linear`; dies fängt nur Rundung.
+const END_FRACTION: f64 = 1e-9;
+/// Teilstellen eines Stücks, die näher beieinander liegen, sind eine.
+const SAME_SPLIT: f64 = 1e-7;
+/// Abstand (rad) zur Nahtebene, unter dem eine Stützstelle auf der Naht liegt.
+const ON_SEAM: f64 = 1e-12;
+/// Kreuzungen näher an den Enden eines Stücks (Bruchteil) sind dessen gemeinsames Ende.
+const CROSSING_FRACTION: f64 = 1e-6;
+
 /// Ein zusammenhängendes Flächenstück: eine äußere Schleife und beliebig viele Löcher.
 #[derive(Clone, Debug)]
 pub struct Region {
@@ -83,9 +93,9 @@ fn split_at_points(
             }
             let (f, d) = s.closest(*p);
             if d <= tol.linear
-                && f > 1e-9
-                && f < 1.0 - 1e-9
-                && !fs.iter().any(|x| (x - f).abs() < 1e-7)
+                && f > END_FRACTION
+                && f < 1.0 - END_FRACTION
+                && !fs.iter().any(|x| (x - f).abs() < SAME_SPLIT)
             {
                 fs.push(f);
             }
@@ -176,7 +186,7 @@ fn seam_crossings(surface: &Surface, s: &Seg, seam: &Seg, tol: &Tolerance) -> Ve
         .collect();
     for i in 0..=n {
         let along = (i > 0 && on[i - 1]) || (i < n && on[i + 1]);
-        if gs[i].abs() < 1e-12 && !along {
+        if gs[i].abs() < ON_SEAM && !along {
             push(s.at(fs[i]));
         }
     }
@@ -622,7 +632,7 @@ pub fn split_face(
     let node_gap = tol.linear * NODE_MERGE_FACTOR;
     for (i, a) in unique.iter().enumerate() {
         for b in &unique[i + 1..] {
-            let inner = |f: f64| f > 1e-6 && f < 1.0 - 1e-6;
+            let inner = |f: f64| f > CROSSING_FRACTION && f < 1.0 - CROSSING_FRACTION;
             let inner_at = |s: &Seg, f: f64| {
                 inner(f)
                     && (!freeform || {

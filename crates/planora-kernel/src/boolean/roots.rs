@@ -8,6 +8,17 @@ use crate::validate::edge_surface_tol;
 use planora_math::{DVec3, TAU, Tolerance};
 use std::cell::Cell;
 
+/// Nullstellen, deren Parameter näher beieinander liegen, sind eine.
+const SAME_ROOT: f64 = 1e-7;
+/// Dasselbe für Berührungen: Ein Extremum ist nur auf die Wurzel der Rechengenauigkeit bestimmt.
+const SAME_TOUCH: f64 = 1e-6;
+/// Ein Extremum so nah am Rand seines Bereichs (Anteil) liegt auf dem Rand.
+const ON_BORDER: f64 = 1e-9;
+/// Treffer zweier Kurven, die näher beieinander liegen (Bruchteil der ersten Kurve), sind einer.
+const SAME_HIT: f64 = 1e-6;
+/// Dasselbe, bevor ein Berührpunkt neben vorhandenen Treffern zählt.
+const NEAR_HIT: f64 = 1e-4;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Root {
     pub t: f64,
@@ -122,7 +133,7 @@ pub fn curve_surface_roots(
 
     let mut roots: Vec<Root> = Vec::new();
     let add = |roots: &mut Vec<Root>, t: f64, touching: bool| {
-        let eps = if touching { 1e-6 } else { 1e-7 };
+        let eps = if touching { SAME_TOUCH } else { SAME_ROOT };
         if !roots.iter().any(|r| (r.t - t).abs() < eps) {
             roots.push(Root { t, touching });
         }
@@ -142,8 +153,8 @@ pub fn curve_surface_roots(
             // Randintervall: liegt das Extremum am Rand (g monoton), gibt es hier nichts zu tun;
             // Randstellen innerhalb der Toleranz behandelt die Randstellenregel unten.
             if edge
-                && ((te - lo).abs() < 1e-9 * (hi - lo).abs()
-                    || (hi - te).abs() < 1e-9 * (hi - lo).abs())
+                && ((te - lo).abs() < ON_BORDER * (hi - lo).abs()
+                    || (hi - te).abs() < ON_BORDER * (hi - lo).abs())
             {
                 return false;
             }
@@ -154,7 +165,7 @@ pub fn curve_surface_roots(
                     if (te - t0) * dir < 0.0 {
                         te += dir * period;
                     }
-                    if (te - t1).abs() < 1e-6 {
+                    if (te - t1).abs() < SAME_TOUCH {
                         te = t0;
                     }
                 }
@@ -378,7 +389,7 @@ fn one_way(
     let mut out: Vec<(f64, f64)> = Vec::new();
     let push = |out: &mut Vec<(f64, f64)>, fa: f64| {
         let fb = b.closest(a.at(fa)).0;
-        if !out.iter().any(|(x, _)| (x - fa).abs() < 1e-6) {
+        if !out.iter().any(|(x, _)| (x - fa).abs() < SAME_HIT) {
             out.push((fa, fb));
         }
     };
@@ -432,7 +443,7 @@ fn one_way(
                 1.0
             };
             let (fa, m) = golden_min(lo, hi, dist);
-            if m <= near && !out.iter().any(|(x, _)| (x - fa).abs() < 1e-4) {
+            if m <= near && !out.iter().any(|(x, _)| (x - fa).abs() < NEAR_HIT) {
                 push(&mut out, fa);
             }
         }
