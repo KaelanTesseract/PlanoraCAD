@@ -42,6 +42,7 @@ fn range(body: usize, lo: [f32; 3], hi: [f32; 3], cap: bool) -> BodyRange {
         bounds: (Vec3::from(lo), Vec3::from(hi)),
         color: [0.5, 0.5, 0.5, 1.0],
         cap,
+        front: false,
     }
 }
 

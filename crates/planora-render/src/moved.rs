@@ -127,6 +127,7 @@ mod tests {
             bounds: (Vec3::ZERO, Vec3::ONE),
             color: [1.0; 4],
             cap: true,
+            front: false,
         }
     }
 

@@ -535,6 +535,7 @@ fn face_draw_ranges_skip_analysed_bodies() {
         bounds: (glam_zero(), glam_zero()),
         color: [1.0; 4],
         cap: true,
+        front: false,
     };
     let bodies = [range(0, 0, 6), range(1, 6, 6), range(2, 12, 18)];
     assert_eq!(face_draw_ranges(&bodies, &[1]), vec![0..6, 12..30]);

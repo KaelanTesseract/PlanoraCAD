@@ -267,6 +267,8 @@ pub struct BodyStyle {
     /// Offener oder gekürzt angezeigter Netzkörper: der Querschnitt blendet ihn nur aus und füllt
     /// ihn nie ([`BodyRange::cap`]).
     pub no_cap: bool,
+    /// Bei bündigen Flächen vor den anderen Körpern (das rote Werkzeug beim Abziehen).
+    pub front: bool,
     /// Kantenfarbe je Kante (etwa rote scharfe Kanten der Minimalradius-Analyse). Auswahl,
     /// Markierung und Hover gehen vor; ohne Eintrag gilt `palette.edge_base`.
     pub edges: Vec<(Id<Edge>, [f32; 4])>,
@@ -292,6 +294,7 @@ impl BodyStyle {
             base: body.or(material),
             faces,
             no_cap: false,
+            front: false,
             edges: Vec::new(),
             marks: Vec::new(),
         }
@@ -312,6 +315,7 @@ impl BodyStyle {
                 })
                 .collect(),
             no_cap: self.no_cap,
+            front: self.front,
             // Kantenfarben bleiben auch im Skizzen-Modus unverändert.
             edges: self.edges.clone(),
             marks: self.marks.clone(),
@@ -511,6 +515,7 @@ pub fn build_scene_view(
                     bounds: bounds(&mesh.positions),
                     color: face_base,
                     cap: !style.no_cap,
+                    front: style.front,
                 });
             }
         }

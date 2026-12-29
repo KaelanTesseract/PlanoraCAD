@@ -466,6 +466,16 @@ fn face_depth_stencil() -> wgpu::DepthStencilState {
     }
 }
 
+/// Wie [`face_depth_stencil`], aber mit weniger Versatz: Bei bündigen Flächen gewinnt dieser
+/// Körper ([`BodyRange::front`]). Kanten liegen weiter davor: [`crate::stroke::STROKE_DEPTH_BIAS`]
+/// ist ein Vielfaches dieser 32 Schritte der Tiefe.
+fn front_depth_stencil() -> wgpu::DepthStencilState {
+    let mut state = face_depth_stencil();
+    state.bias.constant = -32;
+    state.bias.slope_scale = crate::stroke::FACE_SLOPE_SCALE / 2.0;
+    state
+}
+
 /// Eintrag eines Speicherpuffers der Analyse (nur lesend, im Fragment-Shader).
 fn analysis_storage_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
@@ -1772,6 +1782,8 @@ pub struct GpuScene {
     /// erst beim ersten Fenster im Drahtkörper gebaut.
     contour_edges: Option<(u64, Vec<crate::silhouette::ContourEdge>)>,
     face_pipeline: wgpu::RenderPipeline,
+    /// Körper, die bei bündigen Flächen vorn liegen ([`front_depth_stencil`]).
+    front_pipeline: wgpu::RenderPipeline,
     line_pipeline: wgpu::RenderPipeline,
     grid_pipeline: wgpu::RenderPipeline,
     stroke_pipeline: wgpu::RenderPipeline,
@@ -2206,40 +2218,44 @@ impl GpuScene {
             ..Default::default()
         };
 
-        let face_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("planora-faces"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_face"),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<FaceVertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![
-                        0 => Float32x3,
-                        1 => Float32x3,
-                        2 => Float32x4,
-                        3 => Float32
-                    ],
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_face"),
-                targets: &[Some(target_format.into())],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(face_depth_stencil()),
-            multisample,
-            multiview_mask: None,
-            cache: cache_ref,
-        });
+        let face_pipeline_with = |label, depth| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_face"),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<FaceVertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![
+                            0 => Float32x3,
+                            1 => Float32x3,
+                            2 => Float32x4,
+                            3 => Float32
+                        ],
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_face"),
+                    targets: &[Some(target_format.into())],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(depth),
+                multisample,
+                multiview_mask: None,
+                cache: cache_ref,
+            })
+        };
+        let face_pipeline = face_pipeline_with("planora-faces", face_depth_stencil());
+        let front_pipeline = face_pipeline_with("planora-front-faces", front_depth_stencil());
 
         // Analyse: Gruppe 1 mit den Parametern, bei `exact` dazu die drei Speicherpuffer der
         // Flächenauswertung, immer die Tiefenkarten der Zugänglichkeit
@@ -2381,6 +2397,7 @@ impl GpuScene {
 
         Self {
             face_pipeline,
+            front_pipeline,
             line_pipeline,
             grid_pipeline,
             stroke_pipeline,
@@ -3458,12 +3475,20 @@ impl GpuScene {
             &self.face_index_buffer,
             style_kind.hidden_edges() != HiddenEdges::Solid,
         ) {
-            render_pass.set_pipeline(face_pipeline);
             render_pass.set_vertex_buffer(0, vb.slice(..));
             render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
             let skip = analysed.unwrap_or(&[]);
-            for (range, i) in face_draws(&self.bodies, skip, pane.moved.as_ref()) {
-                render_pass.draw_indexed(range, 0, i..i + 1);
+            let front = |b: &BodyRange| b.front && style_kind.faces_colored();
+            let (ahead, others): (Vec<_>, Vec<_>) = self.bodies.iter().partition(|b| front(b));
+            for (bodies, pipeline) in [(others, face_pipeline), (ahead, &self.front_pipeline)] {
+                let draws = face_draws(&bodies, skip, pane.moved.as_ref());
+                if draws.is_empty() {
+                    continue;
+                }
+                render_pass.set_pipeline(pipeline);
+                for (range, i) in draws {
+                    render_pass.draw_indexed(range, 0, i..i + 1);
+                }
             }
         }
         if let (Some(a), Some(bind_group)) = (&self.analysis, analysis_bind)

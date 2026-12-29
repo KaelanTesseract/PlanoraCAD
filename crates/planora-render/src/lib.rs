@@ -30,7 +30,7 @@ pub use grid::{
     axis_half_length, axis_lines, exact_step, grid_lines, grid_radius, grid_step, line_weight,
 };
 pub use moved::MovedBodies;
-pub use overlay::{OverlayDraw, overlay_edges, overlay_triangles};
+pub use overlay::{OverlayDraw, overlay_edges, overlay_edges_by, overlay_triangles};
 pub use pick::{
     EdgeHit, FaceHit, PlaneRect, Ray, edges_near, pick_axis, pick_edge, pick_edge_boxed,
     pick_edge_sliced, pick_face, pick_face_indexed, pick_plane, pick_vertex, pick_vertex_boxed,

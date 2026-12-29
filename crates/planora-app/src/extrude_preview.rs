@@ -26,10 +26,11 @@ use planora_feature::{
     BodyOp, BodyRef, Document, FeatureId, FeatureKind, Participants, ShellTarget, resolve_face,
 };
 use planora_kernel::face_ops::tangent_faces;
-use planora_kernel::{Face, FaceTag, Id, Solid};
+use planora_kernel::{Edge, Face, FaceTag, Id, Solid};
 use planora_math::{DMat4, DVec3, Tolerance};
 use planora_mesh::{Mesh, TessellationOptions, tessellate};
-use planora_render::{OverlayDraw, Palette, overlay_edges, overlay_triangles};
+use planora_render::{OverlayDraw, Palette, overlay_edges, overlay_edges_by, overlay_triangles};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 /// Deckkraft der Flächen des Werkzeugs.
@@ -67,6 +68,9 @@ pub struct Shown {
     pub pieces: bool,
     /// Die geänderten Flächen in `marks` sind zu teilende Flächen: blau wie im Fenster (T-A20).
     pub split_faces: bool,
+    /// Die neuen Trennkanten von „Fläche teilen“, je Netz in `result` seine Kanten: Sie liegen
+    /// genau auf dem Werkzeug und bekommen dessen Farbe.
+    pub split_edges: Vec<Vec<Id<Edge>>>,
     /// Warnung des gerechneten Schritts ([`planora_feature::Feature::warning`]).
     pub warning: Option<String>,
     /// Die Ebenen, Achsen oder Punkte, die „Anordnung“ oder „Spiegeln“ anlegen würde.
@@ -573,8 +577,14 @@ impl ExtrudePreview {
         for m in &self.shown.tool {
             out.lines.extend(overlay_edges(m, tool));
         }
-        for m in &self.shown.result {
-            out.lines.extend(overlay_edges(m, body));
+        let cut =
+            crate::sketch_view::stroke_rgba(crate::theme::sketch_colors(dark).split_tool_line);
+        for (i, m) in self.shown.result.iter().enumerate() {
+            let new = self.shown.split_edges.get(i);
+            out.lines.extend(overlay_edges_by(m, |e| {
+                let cuts = new.is_some_and(|new| new.contains(&e));
+                if cuts { cut } else { body }
+            }));
         }
         out
     }
@@ -749,6 +759,10 @@ fn shown_of(
             return gone();
         };
         let marks = split_changed(doc, &real, &shown, step, &mut result);
+        let split_edges = match &step.kind {
+            FeatureKind::SplitFace(s) => new_split_edges(doc, &real, &shown, s, &result),
+            _ => Vec::new(),
+        };
         // An den Kopien einer Anordnung oder Spiegelung liegen auch Gewinde.
         let threaded = matches!(
             step.kind,
@@ -758,7 +772,11 @@ fn shown_of(
             feature: id,
             lines: thread_lines(&real),
         });
+        // Etwa ein Gewinde, das an der neuen Stelle keine Wand findet.
+        let placed = matches!(step.kind, FeatureKind::Pattern(_) | FeatureKind::Mirror(_));
+        let warning = real.feature(id).filter(|_| placed);
         return Ok(Shown {
+            warning: warning.and_then(|f| f.warning()).map(str::to_string),
             result,
             hidden,
             marks,
@@ -768,15 +786,12 @@ fn shown_of(
                 FeatureKind::SplitBody(_) | FeatureKind::SilhouetteSplit(_)
             ),
             split_faces: matches!(step.kind, FeatureKind::SplitFace(_)),
+            split_edges,
             copies: copies_of(&real, id),
             ..Shown::default()
         });
     }
-        // Etwa ein Gewinde, das an der neuen Stelle keine Wand findet.
-        let placed = matches!(step.kind, FeatureKind::Pattern(_) | FeatureKind::Mirror(_));
-        let warning = real.feature(id).filter(|_| placed);
     let mut threads = None;
-            warning: warning.and_then(|f| f.warning()).map(str::to_string),
     let (result, tool) = if new_body {
         let Some(t) = meshes_of(&real, id, progress)? else {
             return gone();
@@ -920,6 +935,57 @@ fn split_changed(
         out.push(marks);
     }
     out
+}
+
+/// Je Netz in `result` (Körper `shown`) die Kanten, die der Schritt `step` neu in seine Flächen
+/// zieht: Beide Nachbarn tragen dieselbe Flächenmarke, und davor lief dort noch keine solche Kante.
+fn new_split_edges(
+    doc: &Document,
+    real: &Document,
+    shown: &[BodyRef],
+    step: &planora_feature::SplitFaceSpec,
+    result: &[Mesh],
+) -> Vec<Vec<Id<Edge>>> {
+    let inner = |solid: &Solid, faces: &[Id<Face>]| match faces {
+        [a, b] => {
+            let tag = |f| solid.faces.get(f).and_then(|f| f.tag.as_ref());
+            tag(*a).is_some() && tag(*a) == tag(*b)
+        }
+        _ => false,
+    };
+    let tol = Tolerance::default();
+    let mut old = Vec::new();
+    for solid in step.faces.iter().filter_map(|p| doc.body(p.body)) {
+        let mut at: HashMap<Id<Edge>, Vec<Id<Face>>> = HashMap::new();
+        for (f, face) in solid.faces.iter() {
+            let loops = std::iter::once(&face.outer).chain(&face.inner);
+            for h in loops.flat_map(|l| &l.half_edges) {
+                at.entry(h.edge).or_default().push(f);
+            }
+        }
+        let same = at
+            .iter()
+            .filter(|(_, faces)| faces[0] != *faces.last().unwrap_or(&faces[0]));
+        let same = same.filter(|(_, faces)| inner(solid, faces));
+        old.extend(same.map(|(e, _)| solid.edges[*e].curve.clone()));
+    }
+    let was_there = |p: DVec3| {
+        let near = |c: &planora_kernel::Curve| c.point(c.project(p)).distance(p) <= tol.linear;
+        old.iter().any(near)
+    };
+    shown
+        .iter()
+        .zip(result)
+        .map(|(body, mesh)| {
+            let Some(solid) = real.body(*body) else {
+                return Vec::new();
+            };
+            let lines = mesh.edge_lines.iter().filter(|l| inner(solid, &l.faces));
+            // Ein Endpunkt eines Stücks liegt auf der Kurve, die Mitte der Sehne nicht immer.
+            let fresh = lines.filter(|l| !l.points.iter().all(|p| was_there(*p)));
+            fresh.map(|l| l.edge).collect()
+        })
+        .collect()
 }
 
 fn opened_of(solid: &Solid, target: &ShellTarget, chain: bool) -> Vec<Id<Face>> {

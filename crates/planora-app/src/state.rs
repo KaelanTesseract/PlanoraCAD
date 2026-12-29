@@ -4434,6 +4434,8 @@ impl AppState {
                     let red = crate::sketch_view::stroke_rgba(red);
                     style.base = Some((red, 0.0));
                     style.faces.clear();
+                    // Bündig zum Ziel bliebe sonst dessen Auswahlfarbe stehen.
+                    style.front = true;
                 }
                 style.marks = self.tool_face_colors(j);
                 if dim { style.dimmed() } else { style }
@@ -6136,14 +6138,14 @@ pub enum IncludePick {
     SketchCurve { sketch: FeatureId, curve: CurveId },
 }
 
-/// Meldung zu einem Fehler des Ebenenschnitts (`section`) oder der Silhouette, mit dem Text des
-/// Befehls statt dem des Rechners.
 /// Läuft die Strecke `a`–`b` längs des Einheitsvektors `n`?
 pub(crate) fn along(a: DVec3, b: DVec3, n: DVec3) -> bool {
     let d = b - a;
     d.length() > 0.0 && d.cross(n).length() <= 1e-9 * d.length()
 }
 
+/// Meldung zu einem Fehler des Ebenenschnitts (`section`) oder der Silhouette, mit dem Text des
+/// Befehls statt dem des Rechners.
 fn section_error(e: &planora_kernel::SectionError, section: bool) -> Msg {
     use planora_kernel::SectionError;
     match (e, section) {
@@ -8356,11 +8358,11 @@ impl AppState {
                 let (idx, frame) = self.open_sketch_place()?;
                 let piece = planora_feature::axis_piece(&self.document, idx, &frame, &r)
                     .ok_or_else(|| crate::msg!("sketch-include-failed"))?;
-                let source = link.then_some(CopySource::Projected(r));
-                return self.place_projection(
                 if along(piece.0.point(piece.1), piece.0.point(piece.2), frame.z) {
                     return Err(crate::msg!("sketch-project-axis-perpendicular"));
                 }
+                let source = link.then_some(CopySource::Projected(r));
+                return self.place_projection(
                     &[piece],
                     &[source],
                     true,
