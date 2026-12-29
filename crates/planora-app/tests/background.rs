@@ -386,6 +386,15 @@ fn taking_over_a_lock_leaves_a_preview() {
     let mut other = planora_app::workspace::Workspace::new(Some(library), Default::default());
     open_node(&mut other, &path);
     let key = ThumbKey::current(&dir, rig.st().dark).unwrap();
+    // Erst das Bild vom Speichern abwarten, sonst käme es noch nach.
+    let image = || {
+        let start = Instant::now();
+        while !matches!(load_cached(&dir, &key), Some(Thumb::Image(_))) {
+            assert!(start.elapsed() < Duration::from_secs(20), "kein Bild");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    image();
     store(&dir, &key, &Thumb::TooComplex).unwrap();
     rig.app.ws_mut().prompt = Some(planora_app::workspace::Prompt::TakeOver {
         path: path.clone(),
@@ -394,11 +403,7 @@ fn taking_over_a_lock_leaves_a_preview() {
     rig.settle();
     rig.click_text(&tr!("prompt-locked-title"), &tr!("prompt-take-over"));
     wait_tab(&mut rig, |r| r.tab().path.is_some());
-    let start = Instant::now();
-    while !matches!(load_cached(&dir, &key), Some(Thumb::Image(_))) {
-        assert!(start.elapsed() < Duration::from_secs(20), "kein Bild");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    image();
 }
 
 /// Die Leiste „… wird geöffnet“ liegt über dem Fenster „Projekte“, und ihr Knopf geht.
