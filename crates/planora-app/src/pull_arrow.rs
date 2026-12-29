@@ -1,15 +1,17 @@
 //! Pfeil der Zugrichtung in der Ansicht (Entformung 10g, Task 8): Solange ein Fenster mit
 //! Richtung offen ist und die Richtung sich auflöst, zeigt ein Pfeil an der Mitte der gewählten
-//! Körper die Zugrichtung, gleich lang auf dem Bildschirm wie der Griff des Ebenen-Fensters
-//! ([`crate::plane_grip::ARROW_PX`]).
+//! Körper die Zugrichtung, auf dem Bildschirm immer gleich lang.
 
 use crate::mass_cache::body_index;
-use crate::plane_grip::{ARROW_PX, screen_of};
+use crate::plane_grip::screen_of;
 use crate::state::AppState;
 use crate::theme::sketch_colors;
 use egui::{Pos2, Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
 use planora_math::DVec3;
+
+/// Länge des Pfeils in Pixeln.
+const ARROW_PX: f32 = 70.0;
 
 /// Mitte der gemeinsamen Hülle der vorhandenen Körper unter `bodies`; `None` ohne Körper (oder
 /// nur mit leeren Hüllen).

@@ -10,12 +10,17 @@ use crate::grip_set::{GripSet, paint_value};
 use crate::plane_grip::{ARROW_PX, GripDrag, GripShape, Map, dragged, grab, paint_one};
 use crate::state::AppState;
 use egui::{Pos2, Rect};
+use planora_i18n::tr;
 use planora_math::DVec3;
 
 pub use crate::grip_set::Pointer;
 
 /// Raster gezogener Längen (mm).
 pub const LENGTH_STEP: f64 = 0.1;
+/// So nah (in Pixeln) springt ein gezogener Abstand auf eine Körperhöhe.
+const LEVEL_CATCH_PX: f32 = 8.0;
+/// So genau trifft ein Abstand eine Körperhöhe (mm).
+const LEVEL_TOL: f64 = 1e-6;
 /// Raster gezogener Winkel (Grad).
 pub const ANGLE_STEP: f64 = 0.5;
 /// Abstand des Drehgriffs vom Ende der Extrusion zur Seite in Pixeln.
@@ -178,6 +183,40 @@ fn move_of(i: usize, v: f64) -> GripMove {
     }
 }
 
+/// Höhen der Ecken aller sichtbaren Körper über der Profilebene in Richtung der Seite `i`; die
+/// Profilebene selbst zählt nicht.
+fn levels<'a>(
+    state: &'a AppState,
+    spec: &'a ExtrudeGripSpec,
+    i: usize,
+) -> impl Iterator<Item = f64> + 'a {
+    let dir = if i == 0 { spec.dir } else { -spec.dir };
+    let bodies = state.bodies.iter().enumerate();
+    bodies
+        .filter(move |(j, _)| i < 2 && !state.is_body_hidden(*j))
+        .flat_map(|(_, b)| b.solid.vertices.iter())
+        .map(move |(_, p)| (p.point - spec.origin).dot(dir))
+        .filter(|h| h.abs() > LEVEL_TOL)
+}
+
+/// Objektfang des gezogenen Abstands `v` (E2-043): die nächste Körperhöhe, wenn sie auf dem
+/// Bildschirm höchstens [`LEVEL_CATCH_PX`] entfernt ist.
+fn caught_level(map: &Map, spec: &ExtrudeGripSpec, i: usize, v: f64) -> Option<f64> {
+    if i > 1 {
+        return None;
+    }
+    let dir = if i == 0 { spec.dir } else { -spec.dir };
+    let reach = map.world_len(spec.origin + dir * v, dir, LEVEL_CATCH_PX)?;
+    let near = levels(map.state, spec, i).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()))?;
+    ((near - v).abs() <= reach).then(|| snap(near, LEVEL_TOL))
+}
+
+/// Steht der Abstand der Seite `i` genau auf einer Körperhöhe?
+fn on_level(state: &AppState, spec: &ExtrudeGripSpec, i: usize) -> bool {
+    let v = if i == 0 { Some(spec.side1) } else { spec.side2 };
+    v.is_some_and(|v| levels(state, spec, i).any(|h| (h - v).abs() <= LEVEL_TOL))
+}
+
 /// Winkel (Grad) des Bildschirmpunkts `q` um den Drehpunkt des Konusgriffs, gemessen gegen den
 /// Arm bei 0° und mit dem Vorzeichen des Konuswinkels (wie in Fusion: der Winkel folgt der
 /// Zeigerlage relativ zum Arm, nicht der Pixelstrecke). `None`, wenn der Griff auf dem Bildschirm
@@ -269,7 +308,14 @@ pub fn grip_input(
             p,
             |_, i, shape, q| grip_start(&map, i, shape, q),
             |_, i, d, q| drag_value(&map, i, d, q),
-            |spec, i, d, v| move_of(i, v * flip_sign(spec, i, d.shape)),
+            |spec, i, d, v| {
+                let v = v * flip_sign(spec, i, d.shape);
+                match caught_level(&map, spec, i, v) {
+                    Some(h) if i == 0 => GripMove::Side1(h),
+                    Some(h) => GripMove::Side2(h),
+                    None => move_of(i, v),
+                }
+            },
         )
     };
     state.extrude_grip = Some(eg);
@@ -301,7 +347,14 @@ pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState) {
             paint_one(painter, rect, state, g);
         }
     }
-    if let Some(text) = eg.drag_index().and_then(|i| value_label(&eg.spec, i)) {
+    if let Some(i) = eg.drag_index()
+        && let Some(text) = value_label(&eg.spec, i)
+    {
+        // Wie in Fusion „Objektfang: 20“ (E2-043).
+        let text = match i < 2 && on_level(state, &eg.spec, i) {
+            true => tr!("grip-object-snap", value = text),
+            false => text,
+        };
         paint_value(painter, state, text);
     }
 }

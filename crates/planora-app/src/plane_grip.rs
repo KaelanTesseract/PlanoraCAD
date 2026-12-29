@@ -13,8 +13,8 @@ use egui::{PointerButton, Pos2, Rect, Shape, Stroke, pos2};
 use glam::Vec2;
 use planora_math::DVec3;
 
-/// Länge des Abstandspfeils in Pixeln.
-pub const ARROW_PX: f32 = 70.0;
+/// Länge des Abstandspfeils in Pixeln, wie in Fusion gemessen (E2-060).
+pub const ARROW_PX: f32 = 30.0;
 /// Fangweite um Pfeil und Drehgriff in Pixeln.
 pub const HIT_PX: f32 = 9.0;
 /// Halber Öffnungswinkel des Drehpfeils (Grad).

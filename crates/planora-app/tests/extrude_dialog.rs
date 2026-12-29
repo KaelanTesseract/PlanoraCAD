@@ -630,6 +630,38 @@ fn hidden_body_starts_unchecked_in_cut_list() {
     assert_eq!(o.participants, Participants::Fixed(vec![b1, b2]));
 }
 
+/// 4444, in Fusion gemessen: Ein Schnitt, der mit einem ausgeblendeten Körper entsteht, lässt ihn
+/// stehen, auch wenn man den Körper wieder einblendet und alles neu berechnet.
+#[test]
+fn a_new_cut_leaves_a_hidden_body_alone_for_good() {
+    let (w, q1, q2, _) = two_boxes_ws();
+    let mut rig = Rig::new(w);
+    rig.press(Key::E);
+    rig.choose(TITLE, "Verbinden", "Ausschneiden");
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
+    let (_, kind, _) = rig.last_feature();
+    let only = BodyRef {
+        feature: q1,
+        index: 0,
+    };
+    assert_eq!(options(&kind).participants, Participants::Fixed(vec![only]));
+    let s = rig.st();
+    let second = |s: &AppState| {
+        s.bodies
+            .iter()
+            .position(|b| b.source.feature == q2)
+            .unwrap()
+    };
+    let j = second(s);
+    let faces = s.bodies[j].solid.faces.len();
+    s.set_body_hidden(j, false);
+    s.document.recompute();
+    s.refresh();
+    assert_eq!(s.bodies[second(s)].solid.faces.len(), faces);
+    assert_eq!(faces, 6);
+}
+
 #[test]
 fn edit_dialog_shows_saved_values_and_toggle_auto() {
     let (mut w, q1, _, sk) = two_boxes_ws();

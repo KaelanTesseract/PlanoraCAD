@@ -164,6 +164,29 @@ fn dragging_arrow_changes_distance_field() {
     assert!(!f.take_grip(&mut s), "nichts mehr abzuholen");
 }
 
+/// E2-043, in Fusion gemessen: In der Nähe einer Körperhöhe springt der Pfeil genau dorthin und
+/// meldet „Objektfang: 20“; ausgeblendete Körper zählen nicht.
+#[test]
+fn the_arrow_catches_the_height_of_a_body() {
+    let (mut s, mut f, _) = on_face();
+    let kind = FeatureKind::Box {
+        size: DVec3::new(10.0, 10.0, 30.04),
+        origin: DVec3::new(20.0, 0.0, 0.0),
+    };
+    let tall = s.document.add_feature("Hoch", kind).unwrap();
+    s.refresh();
+    look_at(&mut s, glam::Vec3::new(5.0, 5.0, 10.0));
+    f.publish_grip(&mut s);
+    let Some(GripMove::Side1(v)) = drag(&mut s, 0, 20.2) else {
+        panic!("Pfeil")
+    };
+    assert!((v - 20.04).abs() < 1e-9, "{v}");
+    assert_eq!(drag(&mut s, 0, 14.32), Some(GripMove::Side1(14.3)));
+    let j = s.bodies.iter().position(|b| b.source.feature == tall);
+    s.set_body_hidden(j.unwrap(), true);
+    assert_eq!(drag(&mut s, 0, 20.2), Some(GripMove::Side1(20.2)));
+}
+
 #[test]
 fn dragging_into_body_switches_suggested_op_to_cut() {
     let (mut s, mut f, _) = on_face();

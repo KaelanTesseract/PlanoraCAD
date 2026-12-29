@@ -144,11 +144,15 @@ fn profile_pick_adds_fills() {
         clicked: None,
         window: None,
     });
+    // Beim Öffnen ist wie in Fusion nichts gefüllt, erst unter dem Zeiger (E2-006).
     let out = strokes(&s, 1.0);
-    assert!(
-        fill_triangles(&out, col.profile_fill) >= 2,
-        "Rechteck gefüllt"
-    );
+    for c in [col.profile_fill, col.profile_fill_hover] {
+        assert_eq!(fill_triangles(&out, c), 0);
+    }
+    s.profile_pick.as_mut().unwrap().hover = vec![0];
+    let out = strokes(&s, 1.0);
+    assert!(fill_triangles(&out, col.profile_fill_hover) >= 2);
+    s.profile_pick.as_mut().unwrap().hover.clear();
     s.profile_pick.as_mut().unwrap().selected = vec![0];
     let out = strokes(&s, 1.0);
     assert!(fill_triangles(&out, col.profile_fill_selected) >= 2);
