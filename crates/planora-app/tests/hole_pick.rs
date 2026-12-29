@@ -623,16 +623,14 @@ fn grips_change_depth_and_diameter_and_replace_the_formula() {
     assert!(rig.f.set_text(FieldKey::Durchmesser, "4+4"));
     rig.window();
     assert_eq!(rig.f.spec(&rig.s).unwrap().formulas.len(), 2);
-    rig.drag(DEPTH, 22.0, Pointer::default());
+    rig.drag(DEPTH, 22.4, Pointer::default());
     let HoleExtent::Distance(depth) = rig.feature().extent else {
         panic!()
     };
-    assert!((depth - 22.0).abs() < 0.11, "{depth}");
-    let steps = depth * 10.0;
-    assert!((steps - steps.round()).abs() < 1e-6, "gerastert: {depth}");
+    // Schritt an diesem Zoom: 2 mm in der Tiefe, 5 mm im Durchmesser.
+    assert_eq!(depth, 22.0);
     rig.drag(DIAMETER, 14.0, Pointer::default());
-    let d = rig.feature().diameter;
-    assert!((d - 14.0).abs() < 0.11, "{d}");
+    assert_eq!(rig.feature().diameter, 15.0);
     assert!(rig.f.spec(&rig.s).unwrap().formulas.is_empty());
 }
 
@@ -645,7 +643,7 @@ fn esc_takes_back_only_the_drag() {
     let before = rig.f.spec(&rig.s).unwrap();
     // Zuerst nur ziehen: Die Tiefe hat sich wirklich geändert.
     let from = hole_grip::grip_point(&rig.s, SCREEN, DEPTH).unwrap();
-    let to = hole_grip::screen_for(&rig.s, SCREEN, DEPTH, from, 25.0).unwrap();
+    let to = hole_grip::screen_for(&rig.s, SCREEN, DEPTH, from, 24.0).unwrap();
     let held = |p, pressed| Pointer {
         down: true,
         pressed,
@@ -659,7 +657,7 @@ fn esc_takes_back_only_the_drag() {
     let HoleExtent::Distance(depth) = rig.feature().extent else {
         panic!()
     };
-    assert!((depth - 25.0).abs() < 0.11, "{depth}");
+    assert_eq!(depth, 24.0);
     let esc = Pointer {
         esc: true,
         ..held(to, false)
@@ -1108,7 +1106,7 @@ fn the_diameter_grip_never_points_at_the_camera() {
         assert!(dir.dot(DVec3::Z).abs() < 1e-9, "quer zur Bohrung: {dir}");
         rig.drag(DIAMETER, 14.0, Pointer::default());
         let d = rig.feature().diameter;
-        assert!((d - 14.0).abs() < 0.11, "{yaw}/{pitch}: {d}");
+        assert_eq!(d, 15.0, "{yaw}/{pitch}: Schritt 5 mm");
         // Im Zug hält die Richtung.
         rig.window();
         let from = hole_grip::grip_point(&rig.s, SCREEN, DIAMETER).unwrap();
@@ -1236,7 +1234,8 @@ fn measured_distances_are_stored_as_shown() {
             };
             assert!((depth - shown(&rig, FieldKey::Tiefe)).abs() < 1e-12);
             assert!((h.diameter - shown(&rig, FieldKey::Durchmesser)).abs() < 1e-12);
-            assert!((h.diameter - 13.3).abs() < 0.12, "{}", h.diameter);
+            let unit = planora_i18n::current_unit().mm_per_unit();
+            assert!((h.diameter - 13.3).abs() < 2.6, "{} ({unit})", h.diameter);
         });
     }
 }

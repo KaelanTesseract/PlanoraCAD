@@ -5,7 +5,7 @@
 //! ([`input`]), zeichnet ([`paint`]) und legt den gezogenen Wert als [`HoleGripMove`] ab, den das
 //! Fenster in sein Feld übernimmt.
 
-use crate::extrude_grip::{LENGTH_STEP, Pointer, snap};
+use crate::extrude_grip::{Pointer, snap};
 use crate::grip_set::{GripSet, paint_value};
 use crate::plane_grip::{GripShape, Map, arrow, dragged, grab, paint_one};
 use crate::state::AppState;
@@ -105,12 +105,13 @@ fn shape_of(spec: &HoleGripSpec, side: DVec3, i: usize) -> Option<GripShape> {
     })
 }
 
-fn move_of(i: usize, v: f64) -> HoleGripMove {
-    let size = |v: f64| snap(v, LENGTH_STEP).max(LENGTH_STEP);
+fn move_of(map: &Map, i: usize, shape: GripShape, v: f64) -> HoleGripMove {
+    let size = |v: f64, step: f64| snap(v, step).max(step);
     if i == DEPTH {
-        HoleGripMove::Depth(size(v))
+        HoleGripMove::Depth(size(v, map.step_of(shape, 1.0)))
     } else {
-        HoleGripMove::Diameter(size(2.0 * v))
+        // Der Pfeil steht am Radius: Ein Schritt im Durchmesser ist am Zeiger halb so breit.
+        HoleGripMove::Diameter(size(2.0 * v, map.step_of(shape, 2.0)))
     }
 }
 
@@ -147,7 +148,7 @@ pub fn grip_input(
         p,
         |_, _, shape, q| grab(&map, shape, q),
         |_, _, d, q| dragged(&map, d, q),
-        |_, i, _, v| move_of(i, v),
+        |_, i, d, v| move_of(&map, i, d.shape, v),
     );
     state.hole_grip = Some(hg);
     found

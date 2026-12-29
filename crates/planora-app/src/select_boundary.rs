@@ -25,7 +25,9 @@ use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_grip::{LENGTH_STEP, Pointer, snap};
 use crate::keymap::Action;
 use crate::min_radius_dialog::{length_from_unit, length_in_unit};
-use crate::plane_grip::{GripDrag, GripShape, Map, PlaneGrip, dragged, grab, nearest, paint_one};
+use crate::plane_grip::{
+    GripDrag, GripShape, Map, PlaneGrip, clean_length, dragged, grab, nearest, paint_one,
+};
 use crate::select_tools::{Saved, SelectWindow, begin, pickable_bodies};
 use crate::selection::SelectMode;
 use crate::state::AppState;
@@ -40,7 +42,7 @@ use planora_render::{Pick, StrokeVertex, StrokeView};
 /// Platz des Fensters ([`crate::detach::DIALOG_KEYS`]).
 pub const DOCK_KEY: &str = "select_by_boundary";
 
-/// Kleinstes Maß der Form (mm): ein Raster der Griffe.
+/// Kleinstes Maß der Form (mm).
 const MIN_SIZE: f64 = LENGTH_STEP;
 
 /// Strichstärke der Form in der Ansicht (logische Punkte).
@@ -329,9 +331,9 @@ impl BoundaryDialog {
         if moved.iter().any(Option::is_some) {
             let kind = self.kind;
             // Griffwerte sind halbe Maße bzw. Radien; die Felder halten volle Maße und Radien,
-            // gerastert wie die übrigen Griffe.
-            let full = |v: f64| snap(2.0 * v, LENGTH_STEP);
-            let radius = |v: f64| snap(v, LENGTH_STEP);
+            // schon beim Ziehen gerastet ([`grip_input`]).
+            let full = |v: f64| clean_length(2.0 * v);
+            let radius = clean_length;
             self.edit(state, |d| match kind {
                 ShapeKind::Box => {
                     for (i, m) in moved.iter().enumerate() {
@@ -673,7 +675,13 @@ pub fn grip_input(state: &mut AppState, rect: Rect, hover: Option<Pos2>, p: Poin
                     // Ein bloßer Klick ändert nichts: erst eine Bewegung setzt den Wert.
                     && (v - d.start_value).abs() > 1e-9
                 {
-                    g.moved = Some(v.max(MIN_SIZE / 2.0));
+                    // Gerastet wird das Maß im Feld: ganze Kante und Länge, sonst der Radius.
+                    let per = match (&view.shape, i) {
+                        (BoundShape::Box { .. }, _) | (BoundShape::Cylinder { .. }, 0) => 2.0,
+                        _ => 1.0,
+                    };
+                    let step = map.step_of(d.shape, per);
+                    g.moved = Some(snap(v * per, step).max(step) / per);
                 }
             } else {
                 g.drag = None;

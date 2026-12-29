@@ -4,7 +4,7 @@
 //! liest Zeiger und Tasten ([`input`]), zeichnet ([`paint`]) und legt das Ergebnis als
 //! [`PatternGripMove`] ab.
 
-use crate::extrude_grip::{ANGLE_STEP, LENGTH_STEP, Pointer, snap};
+use crate::extrude_grip::{ANGLE_STEP, Pointer, snap};
 use crate::formula_field::value_field_text;
 use crate::grip_set::paint_value;
 use crate::plane_grip::{
@@ -169,7 +169,7 @@ fn moved_value(map: &Map, grip: &ValueGrip, d: GripDrag, q: Pos2) -> Option<f64>
         return None;
     }
     Some(match d.shape {
-        GripShape::Distance { dir, .. } => snap(v * dir.dot(grip.dir).signum(), LENGTH_STEP),
+        GripShape::Distance { dir, .. } => map.stepped(d.shape, v * dir.dot(grip.dir).signum()),
         GripShape::Angle { .. } => match snap(v, ANGLE_STEP).clamp(-360.0, 360.0) {
             0.0 => ANGLE_STEP,
             v => v,

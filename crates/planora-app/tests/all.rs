@@ -246,6 +246,8 @@ mod formula_dialogs;
 mod formula_sketch_ui;
 #[path = "graphit_style.rs"]
 mod graphit_style;
+#[path = "grip_steps.rs"]
+mod grip_steps;
 #[path = "hard_crash.rs"]
 mod hard_crash;
 #[path = "history.rs"]

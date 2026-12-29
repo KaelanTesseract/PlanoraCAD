@@ -254,10 +254,11 @@ fn grip_drag_sets_distance() {
     let g = rig.st().extrude_grip.expect("Pfeil");
     assert!((g.spec.dir - DVec3::Z).length() < 1e-9);
     assert!((g.spec.origin.z - 20.0).abs() < 1e-9);
-    drag_grip(&mut rig, &[5.0]);
-    assert_eq!(rig.form().value(D), 5.0);
-    drag_grip(&mut rig, &[-3.0]);
-    assert_eq!(rig.form().value(D), -3.0);
+    // Schritt an diesem Zoom: 2 mm.
+    drag_grip(&mut rig, &[6.0]);
+    assert_eq!(rig.form().value(D), 6.0);
+    drag_grip(&mut rig, &[-4.0]);
+    assert_eq!(rig.form().value(D), -4.0);
 }
 
 /// Schnell gezogen zählt der letzte Wert, auch ohne Zwischenbild.

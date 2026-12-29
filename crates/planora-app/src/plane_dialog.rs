@@ -1371,7 +1371,7 @@ impl PlaneDialog {
             .and_then(|p| p.second.as_mut())
             .and_then(|g| g.moved.take())
         {
-            let v = (v * 100.0).round() / 100.0;
+            let v = crate::plane_grip::clean_length(v);
             self.offset = v;
             self.offset_formula = None;
             self.offset_text =
@@ -1430,14 +1430,13 @@ impl PlaneDialog {
             return;
         };
         let scope = state.document.param_scope();
-        // Wie Fusion: Ein gezogener Wert springt auf die Anzeigegenauigkeit (Längen 0,01 mm,
-        // Winkel 0,1°), statt mit allen Nachkommastellen im Feld zu stehen.
-        let step = if matches!(unit, ParamUnit::Angle) {
-            10.0
+        // Längen hat der Griff schon auf den Schritt des Zooms gerastet; Winkel springen auf 0,1°,
+        // statt mit allen Nachkommastellen im Feld zu stehen.
+        let v = if matches!(unit, ParamUnit::Angle) {
+            (v * 10.0).round() / 10.0
         } else {
-            100.0
+            crate::plane_grip::clean_length(v)
         };
-        let v = (v * step).round() / step;
         self.f.value = v;
         self.f.formula = None;
         self.f.text = stored_text(v, None, unit, &scope);

@@ -7,8 +7,9 @@
 //! abgebrochener stellt sie wieder her. Beim Wählen des Drehpunkts treffen Klicks die bewegten
 //! Körper dort, wo die Vorschau sie zeigt ([`PlacedPick`]).
 
+use crate::extrude_grip::snap;
 use crate::move_dialog::MoveSlot;
-use crate::plane_grip::{GripDrag, GripShape, Map, dragged, signed_deg};
+use crate::plane_grip::{GripDrag, GripShape, Map, drag_step_mm, dragged, signed_deg};
 use crate::sketch_triad::{
     TRIAD_SIZE_PX, Triad, TriadAxis, TriadLayout, TriadPart, TriadPlane, triad_hit, triad_layout,
     triad_paint, units_per_px_at,
@@ -22,47 +23,10 @@ use planora_math::{DMat3, DMat4, DQuat, DVec3, Frame};
 
 /// Raster der Drehgriffe in Grad (O7).
 pub const ANGLE_STEP_DEG: f64 = 5.0;
-/// So breit ist eine Stufe des Abstands auf dem Bildschirm mindestens (Pixel).
-const MIN_STEP_PX: f64 = 6.0;
 
 /// Felder „Abstand X/Y/Z“ und „X-/Y-/Z-Winkel“ in der Reihenfolge der Achsen.
 const DISTANCES: [FieldKey; 3] = [FieldKey::X, FieldKey::Y, FieldKey::Z];
 const ANGLES: [FieldKey; 3] = [FieldKey::WinkelX, FieldKey::WinkelY, FieldKey::WinkelZ];
-
-/// Raster des Abstands beim Ziehen: die kleinste Zahl aus 1-2-5·10ⁿ mm, die bei `units_per_px`
-/// mm je Bildpunkt mindestens 6 Pixel breit ist.
-pub fn drag_step_mm(units_per_px: f64) -> f64 {
-    let min = units_per_px * MIN_STEP_PX;
-    if !min.is_finite() || min <= 0.0 {
-        return 1.0;
-    }
-    let exp = min.log10().floor() as i32;
-    // Als Bruch, damit aus 0,1 mm genau diese Zahl wird.
-    let power = |n: i32| {
-        if n < 0 {
-            1.0 / 10f64.powi(-n)
-        } else {
-            10f64.powi(n)
-        }
-    };
-    [1.0, 2.0, 5.0]
-        .into_iter()
-        .map(|m| m * power(exp))
-        .find(|s| *s >= min * (1.0 - 1e-9))
-        .unwrap_or_else(|| power(exp + 1))
-}
-
-/// `value` auf das nächste Vielfache von `step`.
-fn snapped(value: f64, step: f64) -> f64 {
-    let n = (value / step).round();
-    let out = if step < 1.0 {
-        n / (1.0 / step).round()
-    } else {
-        n * step
-    };
-    // Aus −0 wird 0: Das Feld zeigt kein „-0“.
-    out + 0.0
-}
 
 /// Triade und Bewegung der freien Verschiebung. Die Körper stehen bei `live · done`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -259,7 +223,7 @@ fn drag_to(
     let values = match d.part {
         TriadPart::Axis(a) => {
             let v = dragged(&Map { state, rect }, d.grip?, p)?;
-            vec![(DISTANCES[a.index()], snapped(v, step()?))]
+            vec![(DISTANCES[a.index()], snap(v, step()?))]
         }
         TriadPart::Plane(plane) => {
             let normal = d.base.axis(plane.normal_axis());
@@ -267,7 +231,7 @@ fn drag_to(
             let step = step()?;
             let (u, v) = plane.axes();
             [u, v]
-                .map(|a| (DISTANCES[a.index()], snapped(by.dot(d.base.axis(a)), step)))
+                .map(|a| (DISTANCES[a.index()], snap(by.dot(d.base.axis(a)), step)))
                 .to_vec()
         }
         TriadPart::Handle(a) => {
@@ -275,10 +239,7 @@ fn drag_to(
             let now = grab_at(rect, state, grip.shape, p)?;
             let raw = signed_deg(grip.start, now, d.base.axis(a)).to_radians();
             d.raw = crate::sketch_grips::unwrapped_angle(d.raw, raw);
-            vec![(
-                ANGLES[a.index()],
-                snapped(d.raw.to_degrees(), ANGLE_STEP_DEG),
-            )]
+            vec![(ANGLES[a.index()], snap(d.raw.to_degrees(), ANGLE_STEP_DEG))]
         }
     };
     if values

@@ -17,8 +17,45 @@ use planora_math::DVec3;
 pub const ARROW_PX: f32 = 30.0;
 /// Fangweite um Pfeil und Drehgriff in Pixeln.
 pub const HIT_PX: f32 = 9.0;
+/// So breit ist ein Schritt gezogener Längen auf dem Bildschirm mindestens (Pixel). In Fusion am
+/// Abstandspfeil gemessen (E2-066): 10 mm bei 1,9 Bildpunkten je mm, 5 mm bei 3,9, 1 mm bei 16;
+/// das lässt 9,5 bis 16 zu. 12 trifft alle drei auch dann, wenn der Pfeil dabei schräg stand.
+pub const MIN_STEP_PX: f64 = 12.0;
+/// Rundung gezogener Längen gegen Rechenrauschen (mm).
+const LENGTH_NOISE: f64 = 1e-6;
 /// Halber Öffnungswinkel des Drehpfeils (Grad).
 const ARC_HALF_DEG: f64 = 18.0;
+
+/// Schritt gezogener Längen in mm: die kleinste Zahl aus 1-2-5·10ⁿ der Dokumenteinheit, die bei
+/// `mm_per_px` mm je Bildpunkt mindestens [`MIN_STEP_PX`] breit ist.
+pub fn drag_step_mm(mm_per_px: f64) -> f64 {
+    let unit = planora_i18n::current_unit().mm_per_unit();
+    let min = mm_per_px * MIN_STEP_PX / unit;
+    if !min.is_finite() || min <= 0.0 {
+        return unit;
+    }
+    let exp = min.log10().floor() as i32;
+    // Als Bruch, damit aus 0,1 mm genau diese Zahl wird.
+    let power = |n: i32| {
+        if n < 0 {
+            1.0 / 10f64.powi(-n)
+        } else {
+            10f64.powi(n)
+        }
+    };
+    let step = [1.0, 2.0, 5.0]
+        .into_iter()
+        .map(|m| m * power(exp))
+        .find(|s| *s >= min * (1.0 - 1e-9))
+        .unwrap_or_else(|| power(exp + 1));
+    step * unit
+}
+
+/// Gezogene Länge ohne Rechenrauschen (und ohne „−0“): So kommt sie ins Feld. Auf den Schritt des
+/// Zooms hat sie schon der Griff gebracht.
+pub(crate) fn clean_length(v: f64) -> f64 {
+    crate::extrude_grip::snap(v, LENGTH_NOISE)
+}
 
 /// Form des Griffs, in Weltkoordinaten (Millimeter).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -122,6 +159,30 @@ impl Map<'_> {
         );
         let (o, d) = self.state.camera().ray(ndc);
         (o.as_dvec3(), d.as_dvec3())
+    }
+
+    /// Schritt des Felds zu einem Abstandsgriff (mm, [`drag_step_mm`]), dessen Feld das `per`-fache
+    /// des Zeigerwegs zählt (2: Durchmesser am Radius gezogen). Es zählt der Maßstab quer zum
+    /// Blick: Beim Drehen der Ansicht bleibt der Schritt gleich.
+    pub(crate) fn step_of(&self, shape: GripShape, per: f64) -> f64 {
+        let (GripShape::Distance { at, .. } | GripShape::Angle { center: at, .. }) = shape;
+        drag_step_mm(self.mm_per_px(at).unwrap_or(0.0) * per)
+    }
+
+    fn mm_per_px(&self, at: DVec3) -> Option<f64> {
+        let camera = self.state.camera();
+        let depth = (at.as_vec3() - camera.eye()).dot(camera.view_dir());
+        let len = camera.world_per_pixel(depth, self.rect.height());
+        (len.is_finite() && len > 0.0).then_some(f64::from(len))
+    }
+
+    /// Wert `v` eines Griffs der Form `shape`, auf den Schritt des Zooms gerastet; Winkel bleiben,
+    /// wie sie sind.
+    pub(crate) fn stepped(&self, shape: GripShape, v: f64) -> f64 {
+        match shape {
+            GripShape::Distance { .. } => crate::extrude_grip::snap(v, self.step_of(shape, 1.0)),
+            GripShape::Angle { .. } => v,
+        }
     }
 
     /// Weltlänge, die an `at` in Richtung `dir` `px` Pixel lang erscheint.
@@ -296,8 +357,10 @@ pub fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2
             } else if down {
                 if let Some(v) = latest.and_then(|p| dragged(&map, d, p))
                     && v.is_finite()
+                    // Ein bloßer Klick ändert nichts: erst eine Bewegung setzt den Wert.
+                    && (v - d.start_value).abs() > 1e-9
                 {
-                    g.moved = Some(v);
+                    g.moved = Some(map.stepped(d.shape, v));
                 }
             } else {
                 g.drag = None;

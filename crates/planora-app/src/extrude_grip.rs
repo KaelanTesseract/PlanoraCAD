@@ -15,7 +15,8 @@ use planora_math::DVec3;
 
 pub use crate::grip_set::Pointer;
 
-/// Raster gezogener Längen (mm).
+/// Kleinste Länge, auf die ein Griff ein Maß zieht, das nicht 0 sein darf (mm). Gerastert wird auf
+/// den Schritt des Zooms ([`crate::plane_grip::drag_step_mm`]).
 pub const LENGTH_STEP: f64 = 0.1;
 /// So nah (in Pixeln) springt ein gezogener Abstand auf eine Körperhöhe.
 const LEVEL_CATCH_PX: f32 = 8.0;
@@ -48,7 +49,7 @@ pub struct ExtrudeGripSpec {
     pub taper: f64,
 }
 
-/// Ein gezogener Wert, schon auf 0,1 mm bzw. 0,5° gerastert.
+/// Ein gezogener Wert, schon auf den Schritt des Zooms bzw. 0,5° gerastert.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GripMove {
     Side1(f64),
@@ -173,10 +174,10 @@ fn shape_of(map: &Map, spec: &ExtrudeGripSpec, i: usize) -> Option<GripShape> {
 }
 
 /// Der gezogene Wert `v` des Griffs `i`, gerastert.
-fn move_of(i: usize, v: f64) -> GripMove {
+fn move_of(map: &Map, i: usize, shape: GripShape, v: f64) -> GripMove {
     match i {
-        0 => GripMove::Side1(snap(v, LENGTH_STEP)),
-        1 => GripMove::Side2(snap(v, LENGTH_STEP)),
+        0 => GripMove::Side1(map.stepped(shape, v)),
+        1 => GripMove::Side2(map.stepped(shape, v)),
         _ => GripMove::Taper(
             snap(v, ANGLE_STEP).clamp(-(TAPER_LIMIT - ANGLE_STEP), TAPER_LIMIT - ANGLE_STEP),
         ),
@@ -313,7 +314,7 @@ pub fn grip_input(
                 match caught_level(&map, spec, i, v) {
                     Some(h) if i == 0 => GripMove::Side1(h),
                     Some(h) => GripMove::Side2(h),
-                    None => move_of(i, v),
+                    None => move_of(&map, i, d.shape, v),
                 }
             },
         )

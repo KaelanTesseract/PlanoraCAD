@@ -428,11 +428,11 @@ impl SectionDialog {
     }
 
     /// Übernimmt den gezogenen Wert `v` (Millimeter oder Grad) als Zahl ins Feld `field`; er
-    /// springt auf 0,01 mm bzw. 0,1° (wie Fusion).
+    /// steht schon auf dem Schritt des Zooms (Länge) bzw. springt auf 0,1°.
     fn set_dragged(&mut self, state: &AppState, field: SectionField, v: f64) {
         let scope = state.document.param_scope();
         match field {
-            SectionField::Offset => self.offset.set((v * 100.0).round() / 100.0, &scope),
+            SectionField::Offset => self.offset.set(crate::plane_grip::clean_length(v), &scope),
             SectionField::Angle => {
                 // Über ±180° hinaus dreht der Bogen weiter: derselbe Winkel, andere Schreibweise.
                 let w = (v + 180.0).rem_euclid(360.0) - 180.0;

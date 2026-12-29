@@ -157,17 +157,17 @@ fn end_face_changes_the_extrusion() {
     let g = rig.st().extrude_grip.expect("Pfeil").spec;
     assert!((g.origin.z).abs() < 1e-9 && (g.dir - DVec3::Z).length() < 1e-9);
     assert_eq!(g.side1, 20.0);
-    drag_grip(&mut rig, &[27.0]);
-    assert_eq!(form(&mut rig).value(D), 27.0);
+    drag_grip(&mut rig, &[28.0]);
+    assert_eq!(form(&mut rig).value(D), 28.0);
     wait_ready(&mut rig);
     rig.settle();
     let pv = rig.st().extrude_preview.as_ref().unwrap();
     assert_eq!(pv.error(), None);
-    assert!((mesh_top(pv.marks()) - 27.0).abs() < 1e-6);
+    assert!((mesh_top(pv.marks()) - 28.0).abs() < 1e-6);
     assert_eq!(height(&mut rig, id), 20.0, "die Vorschau ändert nichts");
     rig.press(Key::Enter);
     assert!(rig.tab().dialog.is_none());
-    assert_eq!(height(&mut rig, id), 27.0);
+    assert_eq!(height(&mut rig, id), 28.0);
     assert_eq!(rig.st().document.features().len(), 2, "kein neuer Schritt");
     assert_eq!(rig.tab().history().undo_len(), steps + 1);
     run_action(&mut rig, Action::Undo);
@@ -202,10 +202,10 @@ fn end_face_of_a_moved_body_changes_the_extrusion() {
     assert_eq!(form(&mut rig).value(D), 20.0);
     let g = rig.st().extrude_grip.expect("Pfeil").spec;
     assert!((g.dir - DVec3::X).length() < 1e-9 && g.origin.x.abs() < 1e-9);
-    drag_grip(&mut rig, &[27.0]);
+    drag_grip(&mut rig, &[28.0]);
     wait_ready(&mut rig);
     rig.press(Key::Enter);
-    assert_eq!(height(&mut rig, id), 27.0);
+    assert_eq!(height(&mut rig, id), 28.0);
     assert_eq!(rig.st().document.features().len(), 3, "kein neuer Schritt");
 }
 
@@ -224,7 +224,7 @@ fn end_face_of_a_scaled_body_gets_a_new_offset() {
     select(&mut rig, 0, top);
     rig.press(Key::Q);
     assert_eq!(form(&mut rig).value(D), 0.0);
-    drag_grip(&mut rig, &[7.0]);
+    drag_grip(&mut rig, &[8.0]);
     wait_ready(&mut rig);
     rig.press(Key::Enter);
     assert_eq!(height(&mut rig, id), 20.0);
@@ -236,7 +236,7 @@ fn end_face_of_a_scaled_body_gets_a_new_offset() {
     let solid = &rig.st().bodies[0].solid;
     let top = solid.vertices.iter().map(|(_, v)| v.point.z);
     let top = top.fold(f64::MIN, f64::max);
-    assert!((top - 47.0).abs() < 1e-6, "{top}");
+    assert!((top - 48.0).abs() < 1e-6, "{top}");
 }
 
 /// Die Tangentenkette der Verjüngung lässt den Deckel hinter einer Rundung stehen: Q ändert dort
@@ -590,9 +590,9 @@ fn negative_extrusion_ends_below() {
     select(&mut rig, 0, bottom);
     rig.press(Key::Q);
     assert_eq!(form(&mut rig).value(D), -20.0);
-    drag_grip(&mut rig, &[-12.0]);
+    drag_grip(&mut rig, &[-10.0]);
     rig.press(Key::Enter);
-    assert_eq!(height(&mut rig, id), -12.0);
+    assert_eq!(height(&mut rig, id), -10.0);
 }
 
 #[test]

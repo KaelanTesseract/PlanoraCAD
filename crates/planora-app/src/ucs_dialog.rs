@@ -462,14 +462,13 @@ impl UcsDialog {
                 TriadPart::Plane(_) => return,
             };
             let unit = NUMBERS[i].1;
-            // Anzeigegenauigkeit wie bei den Ebenen (Längen 0,01 mm, Winkel 0,1°).
-            let step = if unit == ParamUnit::Angle {
-                10.0
-            } else {
-                100.0
-            };
+            // Wie bei den Ebenen: Längen auf dem Schritt des Zooms, Winkel auf 0,1°.
             // `+ 0.0` macht aus −0 eine 0.
-            let value = (v * step).round() / step + 0.0;
+            let value = if unit == ParamUnit::Angle {
+                (v * 10.0).round() / 10.0 + 0.0
+            } else {
+                crate::plane_grip::clean_length(v)
+            };
             let number = Number {
                 text: stored_text(value, None, unit, &state.document.param_scope()),
                 value,
