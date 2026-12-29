@@ -5887,3 +5887,10 @@ Zusammengefasst aus allen älteren Handlisten; dort steht am Punkt, was erledigt
 - **Pfeil an Fase und Rundung** (eigene Festlegung, in Fusion nur an der Rundung gesehen, die Stelle nicht gemessen): Er sitzt in der Mitte der Fläche und steht senkrecht auf ihr. Er zeigt dorthin, wohin die Fläche mit wachsendem Wert wandert: an einer Außenkante in den Körper, in einer Innenecke heraus. Der Pfeil wandert um den Wert, die Fläche selbst etwas weniger (Fase an rechtwinkliger Kante: Faktor 0,71).
 - **Befehlsfenster öffnen in der Mitte:** Absicht (Entscheidung D1 des Nutzers, D3), darum nicht geändert. In Fusion stehen sie rechts. Ob sie dorthin sollen, entscheidet der Nutzer; eine verschobene Stelle gilt nur bis zum Programmende.
 - **Startpunkt der Pfad-Anordnung:** Zahl von 0 bis 1 wie in Fusion (F34). Der Hinweis dazu steht schon am Feldnamen.
+
+## Handtest dev.10, Nachprüfung am Gewinde (Stand 2026-12-29)
+
+- **Klick auf einen modellierten Gewindegang:** In „Fläche versetzen“, „Fläche ersetzen“, „Schale“ und „Fläche teilen“ kostet der Klick einmal 0,4 bis 0,7 s (Testprofil, M3x30 mit 486 Flächen). Alle Gänge tragen denselben Namen, darum werden viele Flächen verglichen. Kein Bild danach ist langsam; bleibt so.
+- **Bohrung nach fertiger Vorschau:** „Erzeugen“ rechnet die Bohrung noch einmal, im Hintergrund und abbrechbar (Ø5 quer durch M10x30: rund 9 s im Testprofil). Das Ergebnis der Vorschau zu übernehmen wäre schneller, ist aber nicht gebaut.
+- **„Punkt 2“ in der Probe zu Format 39:** meldet „Kante nicht mehr vorhanden“. Das war in dev.9 genauso und liegt an der Probe: Sie nennt Flächen, die der Quader nicht hat. Der Test `only_the_invented_edge_of_the_probe_is_missing` hält es fest.
+- **Feste Ecke außerhalb des Ursprungs:** Rundung und Fase kürzen dort weiterhin nicht. Nur die Bindung an den Ursprung, die beim Zeichnen von selbst entsteht, lässt das Kürzen zu. In Fusion nicht nachgemessen.
