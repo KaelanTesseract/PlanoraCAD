@@ -72,8 +72,8 @@ pub use uv::{
 pub(crate) use uv::{on_face_boundary, winding_containment};
 
 use crate::geometry::{Curve, Surface, curve_is_freeform};
-use crate::topology::Solid;
-use crate::validate::{NURBS_EDGE_TOL, validate_with};
+use crate::topology::{Solid, edge_uses};
+use crate::validate::{NURBS_EDGE_TOL, ValidationError, validate_with};
 use planora_i18n::tr;
 use planora_math::{DVec3, Frame, Tolerance};
 use std::sync::atomic::AtomicBool;
@@ -380,11 +380,26 @@ fn run_once(
     {
         solid = merged;
     }
-    validate_with(&solid, tol).map_err(|e| BooleanError::ResultInvalid(e.to_string()))?;
+    validate_with(&solid, tol).map_err(|e| match e {
+        // Eine Bohrung, die von innen genau an eine runde Wand stößt, ließe dort eine Wand der
+        // Dicke 0 stehen.
+        ValidationError::EdgeWedges(edge) if beside_curved(&solid, edge) => {
+            BooleanError::AmbiguousContact
+        }
+        e => BooleanError::ResultInvalid(e.to_string()),
+    })?;
     if freeform {
         check_freeform_result(&solid, tol)?;
     }
     Ok(solid)
+}
+
+/// Liegt an der Kante mit der Nummer `edge` eine gekrümmte Fläche?
+fn beside_curved(s: &Solid, edge: usize) -> bool {
+    let curved = |f| !matches!(s.faces[f].surface, Surface::Plane { .. });
+    edge_uses(s)
+        .get(edge)
+        .is_some_and(|uses| uses.iter().any(|u| curved(u.0)))
 }
 
 /// Eine Seite der Lagebestimmung in `run` (Flächen eines Körpers gegen den anderen).

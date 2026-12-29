@@ -230,6 +230,8 @@ mod thread_resize;
 mod thread_trimmed;
 #[path = "topology.rs"]
 mod topology;
+#[path = "touching_curved.rs"]
+mod touching_curved;
 #[path = "transform.rs"]
 mod transform;
 #[path = "uv.rs"]
