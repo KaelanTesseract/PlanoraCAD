@@ -5,7 +5,7 @@ use egui::epaint::Shape;
 use egui::{Color32, Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, vec2};
 use planora_app::drawing_view;
 use planora_app::fonts;
-use planora_app::sheet_tool::{self, Picked, SheetToolKind, toggle};
+use planora_app::sheet_tool::{self, Movable, MoveStep, Picked, SheetToolKind, toggle};
 use planora_app::state::AppState;
 use planora_drawing::annotate::{Mark, MarkKind};
 use planora_drawing::sheet::SheetModel;
@@ -538,4 +538,116 @@ fn a_text_stays_in_its_drawing_when_another_one_is_opened() {
     assert_eq!(r.st.sheet_tool.active(), None);
     assert_eq!(r.drawing().texts.len(), 1);
     assert!(r.st.document.drawing(other).unwrap().texts.is_empty());
+}
+
+// ---- Verschieben ------------------------------------------------------------------------------
+
+fn free_at(r: &Rig, v: ViewId) -> DVec2 {
+    match r.drawing().view(v).unwrap().placement {
+        Placement::Free { x, y } => DVec2::new(x, y),
+        p => panic!("{p:?}"),
+    }
+}
+
+#[test]
+fn a_window_takes_what_is_fully_inside_and_point_to_point_moves_it_in_one_step() {
+    let (mut r, top, front) = Rig::cylinder();
+    let side = Placement::Aligned { distance: 60.0 };
+    r.st.document
+        .add_view(r.d, ViewKind::Left, ONE, side, Some(front))
+        .unwrap();
+    r.idle();
+    let before = r.edits();
+    toggle(&mut r.st, SheetToolKind::Move);
+    r.idle();
+    assert!(r.sees(&tr!("sheet-move-hint-select")), "{:?}", r.texts);
+    // Das Fenster schneidet die Draufsicht nur an.
+    r.drag(DVec2::new(100.0, 140.0), DVec2::new(350.0, 215.0), |_| {});
+    assert_eq!(
+        r.st.sheet_tool.chosen().len(),
+        2,
+        "{:?}",
+        r.st.sheet_tool.chosen()
+    );
+    assert!(!r.st.sheet_tool.chosen().contains(&Movable::View(top)));
+    // Ein Klick nimmt dazu und wieder heraus.
+    r.click(100.0, 180.0);
+    assert!(r.st.sheet_tool.chosen().contains(&Movable::View(top)));
+    r.click(100.0, 180.0);
+    assert_eq!(r.st.sheet_tool.chosen().len(), 2);
+    r.key(Key::Enter);
+    assert_eq!(r.st.sheet_tool.step(), MoveStep::Base);
+    r.click(20.0, 60.0);
+    r.click(30.0, 45.0);
+    assert_eq!(r.edits(), before + 1, "ein Schritt");
+    assert_eq!(r.st.sheet_tool.active(), None, "danach Schluss");
+    assert!(close(free_at(&r, front), 260.0, 165.0));
+    assert!(close(free_at(&r, top), 100.0, 180.0));
+    // Die ausgerichtete Ansicht geht mit und behält ihren Abstand.
+    assert_eq!(r.drawing().views[2].placement, side);
+}
+
+#[test]
+fn escape_during_a_move_changes_nothing_and_the_selection_is_taken_over() {
+    let (mut r, top, _) = Rig::cylinder();
+    let before = r.edits();
+    r.st.drawing_ui.selected_view = Some(top);
+    toggle(&mut r.st, SheetToolKind::Move);
+    assert_eq!(r.st.sheet_tool.chosen(), [Movable::View(top)]);
+    r.key(Key::Enter);
+    r.click(20.0, 60.0);
+    assert!(matches!(r.st.sheet_tool.step(), MoveStep::Target(_)));
+    r.key(Key::Escape);
+    assert_eq!(r.st.sheet_tool.active(), None);
+    assert_eq!(r.edits(), before);
+    // Ohne Auswahl geht es nicht weiter.
+    toggle(&mut r.st, SheetToolKind::Move);
+    r.st.sheet_tool.start_transform();
+    r.st.drawing_ui.clear_selection();
+    toggle(&mut r.st, SheetToolKind::Move);
+    toggle(&mut r.st, SheetToolKind::Move);
+    r.key(Key::Enter);
+    assert_eq!(r.st.sheet_tool.step(), MoveStep::Select);
+}
+
+#[test]
+fn dimensions_and_texts_move_too_but_never_twice() {
+    let mut r = with_text();
+    let front = r.drawing().views[1].id;
+    drawing_view::suggest_dimensions(&mut r.st, r.d);
+    r.idle();
+    let text = r.drawing().texts[0].clone();
+    let dims: Vec<_> = r.drawing().dimensions.clone();
+    let dim = dims
+        .iter()
+        .find(|d| d.view == front && d.chain.is_none())
+        .expect("ein Maß der Vorderansicht")
+        .clone();
+    let go = |r: &mut Rig, all: Vec<Movable>| {
+        r.st.drawing_ui.clear_selection();
+        toggle(&mut r.st, SheetToolKind::Move);
+        r.st.sheet_tool.choose_all(all);
+        r.idle();
+        r.key(Key::Enter);
+        r.click(20.0, 60.0);
+        r.click(28.0, 68.0);
+        assert_eq!(r.st.sheet_tool.active(), None);
+    };
+    let before = r.edits();
+    go(&mut r, vec![Movable::Dim(dim.id), Movable::Text(text.id)]);
+    assert_eq!(r.edits(), before + 1);
+    let t = r.drawing().sheet_text(text.id).unwrap().pos;
+    assert!(close(t, text.pos.x + 8.0, text.pos.y + 8.0));
+    let new = r.drawing().dimension(dim.id).unwrap().clone();
+    assert!(
+        ((new.offset - dim.offset).abs() - 8.0).abs() < 0.3,
+        "quer zur Messrichtung: {} -> {}",
+        dim.offset,
+        new.offset
+    );
+    // Zusammen mit seiner Ansicht wandert das Maß nur einmal.
+    let at = free_at(&r, front);
+    go(&mut r, vec![Movable::Dim(dim.id), Movable::View(front)]);
+    assert!(close(free_at(&r, front), at.x + 8.0, at.y + 8.0));
+    assert_eq!(r.drawing().dimension(dim.id).unwrap(), &new);
 }

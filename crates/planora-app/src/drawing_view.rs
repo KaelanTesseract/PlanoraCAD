@@ -28,7 +28,7 @@ use crate::export_dialog::{REPAINT, shorten_for_display};
 use crate::icons::{self, Icon};
 use crate::msg::{Msg, MsgArg};
 use crate::section_tool;
-use crate::sheet_tool::{self, Picked, PlacedMark, SheetToolKind};
+use crate::sheet_tool::{self, Movable, MoveStep, Picked, PlacedMark, SheetToolKind};
 use crate::shell::{self, ShellMode, ShellRects, ShellState};
 use crate::state::AppState;
 use crate::{shell_panels, theme, viewport};
@@ -1078,8 +1078,8 @@ enum Drag {
         id: TextId,
         widen: bool,
     },
-    /// Feld eines neuen Textes aufziehen.
-    TextBox {
+    /// Feld eines neuen Textes oder Auswahlfenster von „Verschieben“ aufziehen.
+    Box {
         origin: Pos2,
     },
 }
@@ -2709,11 +2709,15 @@ fn canvas_ui(
                     start: state.drawing_ui.pan,
                 })
             } else if response.dragged_by(PointerButton::Primary)
-                && sheet_on == Some(SheetToolKind::Text)
-                && state.sheet_tool.draft().is_none()
-                && state.sheet_tool.corner().is_none()
+                && match sheet_on {
+                    Some(SheetToolKind::Text) => {
+                        state.sheet_tool.draft().is_none() && state.sheet_tool.corner().is_none()
+                    }
+                    Some(SheetToolKind::Move) => state.sheet_tool.step() == MoveStep::Select,
+                    _ => false,
+                }
             {
-                Some(Drag::TextBox { origin })
+                Some(Drag::Box { origin })
             } else if response.dragged_by(PointerButton::Primary)
                 && !tool_on
                 && !section_on
@@ -2836,10 +2840,17 @@ fn canvas_ui(
                     }
                 }
             }
-            Drag::TextBox { origin } => {
+            Drag::Box { origin } => {
                 let at = |p| screen_to_sheet(canvas, sheet_mm, zoom0, pan0, p);
                 let (a, b) = (at(origin), at(pos));
-                if response.drag_stopped() {
+                if response.drag_stopped() && sheet_on == Some(SheetToolKind::Move) {
+                    // Nur, was ganz im Fenster liegt.
+                    let (lo, hi) = (a.min(b), a.max(b));
+                    let inside = |(l, h): (DVec2, DVec2)| l.cmpge(lo).all() && h.cmple(hi).all();
+                    let all = movable_boxes(&drawing, &placed, &dim_marks, &balloons0);
+                    let all = all.into_iter().filter(|(_, r)| inside(*r));
+                    state.sheet_tool.choose_all(all.map(|(o, _)| o));
+                } else if response.drag_stopped() {
                     sheet_tool::new_text(state, id, a, b);
                 } else {
                     text_box = Some((a, b));
@@ -2937,6 +2948,30 @@ fn canvas_ui(
         } else if section_on {
             let at = screen_to_sheet(canvas, sheet_mm, zoom0, pan0, pos);
             section_tool::click(state, id, at, k0);
+        } else if let Some(SheetToolKind::Move) = sheet_on {
+            let at = screen_to_sheet(canvas, sheet_mm, zoom0, pan0, pos);
+            match state.sheet_tool.step() {
+                MoveStep::Select => {
+                    let o = hit_balloon(pos)
+                        .map(Movable::Balloon)
+                        .or_else(|| hit_text(pos).map(|(t, _)| Movable::Text(t)))
+                        .or_else(|| hit_dim(pos).map(|(i, _)| Movable::Dim(dim_marks[i].id)))
+                        .or_else(|| hit(pos).map(Movable::View));
+                    if let Some(o) = o {
+                        state.sheet_tool.toggle_chosen(o);
+                    }
+                }
+                MoveStep::Base => state.sheet_tool.set_base(at),
+                MoveStep::Target(base) => {
+                    let chosen = state.sheet_tool.chosen().to_vec();
+                    let shown = (&dim_marks[..], &balloons0[..]);
+                    let next = moved_all(state, &drawing, &dims, shown, &chosen, at - base);
+                    if let Err(e) = state.document.update_drawing(id, |d| *d = next) {
+                        state.message = Some(e.to_string());
+                    }
+                    state.sheet_tool.set(None);
+                }
+            }
         } else if let Some(SheetToolKind::Text) = sheet_on {
             if state.sheet_tool.draft().is_some() {
                 // Ein Klick neben das Fenster übernimmt den Text.
@@ -3041,7 +3076,11 @@ fn canvas_ui(
         }
     }
     if sheet_on.is_some() && !typing && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-        sheet_tool::finish(state);
+        if sheet_on == Some(SheetToolKind::Move) {
+            state.sheet_tool.start_transform();
+        } else {
+            sheet_tool::finish(state);
+        }
     }
     // Entf löscht den gewählten Nummernkreis – nur, wenn die Taste dem Blatt gilt.
     let sheet_keys = keys_for_sheet(&ctx, response);
@@ -3257,6 +3296,35 @@ fn canvas_ui(
             Stroke::new(1.0, theme::SHEET_SELECTED),
             StrokeKind::Middle,
         );
+    }
+    // „Verschieben“: Rahmen um alles Gewählte, nach dem Basispunkt auch an der neuen Stelle.
+    if sheet_on == Some(SheetToolKind::Move) && state.sheet_tool.is(SheetToolKind::Move) {
+        let to = response
+            .hover_pos()
+            .map(|hp| screen_to_sheet(canvas, sheet_mm, zoom, pan, hp));
+        let by = match (state.sheet_tool.step(), to) {
+            (MoveStep::Target(base), Some(to)) => {
+                let stroke = Stroke::new(1.0, theme::SHEET_SELECTED);
+                painter.line_segment([to_screen(base), to_screen(to)], stroke);
+                Some(to - base)
+            }
+            _ => None,
+        };
+        let chosen = state.sheet_tool.chosen();
+        for (_, (lo, hi)) in movable_boxes(&drawing, &placed, &dim_marks, &balloons)
+            .into_iter()
+            .filter(|(o, _)| chosen.contains(o))
+        {
+            for by in [Some(DVec2::ZERO), by].into_iter().flatten() {
+                let r = Rect::from_two_pos(to_screen(lo + by), to_screen(hi + by));
+                painter.rect_stroke(
+                    r.expand(3.0),
+                    0.0,
+                    Stroke::new(1.5, theme::SHEET_SELECTED),
+                    StrokeKind::Middle,
+                );
+            }
+        }
     }
     // Projizierte Ansichten vor dem Übernehmen: Rahmen in der geschätzten Größe mit Namen.
     if let Some(parent) = state.sheet_tool.parent().and_then(|p| drawing.view(p)) {
@@ -3697,6 +3765,116 @@ fn paint_mark(
             }
         }
     }
+}
+
+/// Alles, was „Verschieben“ bewegt, mit seiner Hüllbox auf dem Blatt (mm).
+fn movable_boxes(
+    drawing: &Drawing,
+    placed: &[Placed],
+    dims: &[DimMarks],
+    balloons: &[BalloonMarks],
+) -> Vec<(Movable, (DVec2, DVec2))> {
+    let views = placed.iter().map(|p| (Movable::View(p.id), (p.min, p.max)));
+    let dims = dims.iter().filter_map(|d| {
+        let ends = d.marks.iter().flat_map(|m| match m {
+            Mark::Line { a, b, .. } => vec![*a, *b],
+            Mark::Arrow { tip, .. } => vec![*tip],
+            Mark::Arc { center, r, .. } => {
+                vec![*center - DVec2::splat(*r), *center + DVec2::splat(*r)]
+            }
+            Mark::Text { pos, height, .. } => vec![*pos, *pos + DVec2::splat(*height)],
+        });
+        let r = ends
+            .map(|p| (p, p))
+            .reduce(|(l, h), (p, _)| (l.min(p), h.max(p)))?;
+        Some((Movable::Dim(d.id), r))
+    });
+    let balloons = balloons.iter().map(|b| {
+        let r = DVec2::splat(b.radius);
+        (Movable::Balloon(b.id), (b.centre - r, b.centre + r))
+    });
+    let texts = drawing
+        .texts
+        .iter()
+        .map(|t| (Movable::Text(t.id), t.bounds()));
+    views.chain(dims).chain(balloons).chain(texts).collect()
+}
+
+/// Die Zeichnung, nachdem alles Gewählte um `by` (Blatt-mm) gewandert ist. Was an einer gewählten
+/// Ansicht hängt, wandert schon mit ihr und zählt nicht noch einmal.
+fn moved_all(
+    state: &AppState,
+    drawing: &Drawing,
+    dims: &ResolvedDims,
+    (dim_marks, balloons): (&[DimMarks], &[BalloonMarks]),
+    chosen: &[Movable],
+    by: DVec2,
+) -> Drawing {
+    let model = state.document.model_edit_count();
+    let mut out = drawing.clone();
+    let has = |v: ViewId| chosen.contains(&Movable::View(v));
+    // Trägt eine gewählte Ansicht `v` schon mit? Ausgerichtete folgen ihrer Ausgangsansicht.
+    let carried = |mut v: ViewId| {
+        while let Some(s) = drawing.view(v) {
+            match (s.placement, s.parent) {
+                (Placement::Aligned { .. }, Some(p)) if has(p) => return true,
+                (Placement::Aligned { .. }, Some(p)) => v = p,
+                _ => return false,
+            }
+        }
+        false
+    };
+    for o in chosen {
+        match *o {
+            Movable::View(v) => {
+                let start = drawing.view(v).map(|s| s.placement);
+                if !carried(v)
+                    && let Some(p) = start.and_then(|s| moved(drawing, v, s, by))
+                    && let Some(s) = out.views.iter_mut().find(|s| s.id == v)
+                {
+                    s.placement = p;
+                }
+            }
+            Movable::Dim(m) => {
+                let Some(spec) = drawing.dimension(m) else {
+                    continue;
+                };
+                if has(spec.view) || carried(spec.view) {
+                    continue;
+                }
+                let part = dim_marks.iter().find(|d| d.id == m).and_then(|dm| {
+                    // Angefasst am Maßtext, wie beim Ziehen der Maßlinie dort.
+                    let from = dm.marks.iter().find_map(|m| match m {
+                        Mark::Text { pos, .. } => Some(*pos),
+                        _ => None,
+                    })?;
+                    dim_part(state, drawing, model, dims, dm, false, from)
+                });
+                for next in part.map_or_else(Vec::new, |p| dragged_group(drawing, spec, p, by)) {
+                    if let Some(x) = out.dimensions.iter_mut().find(|x| x.id == next.id) {
+                        *x = next;
+                    }
+                }
+            }
+            Movable::Balloon(b) => {
+                let at = balloons.iter().find(|x| x.id == b).map(|x| x.centre);
+                if let (Some(x), Some(c)) = (out.balloons.iter_mut().find(|x| x.id == b), at)
+                    && !has(x.view)
+                    && !carried(x.view)
+                {
+                    let anchor = c - DVec2::new(x.offset.0, x.offset.1);
+                    let to = (x.offset.0 + by.x, x.offset.1 + by.y);
+                    x.offset = balloon_tool::clamp_offset(anchor, to, drawing.sheet.size_mm());
+                }
+            }
+            Movable::Text(t) => {
+                if let Some(x) = out.texts.iter_mut().find(|x| x.id == t) {
+                    x.pos += by;
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Liegt `at` (Blatt-mm) über der Ansicht `view`?

@@ -20,6 +20,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Zeichnung, „Mittelpunktmarke“ (Taste C) wie in Fusion: Klick auf einen Kreis, eine Bohrung oder eine Rundung, und in der Mitte steht ein Achsenkreuz. Jede der vier Linien lässt sich danach mit der Maus länger oder kürzer ziehen.
 - Zeichnung, „Projizierte Ansicht“ (Taste P) wie in Fusion: Klick auf eine Ansicht, dann daneben. Gerade daneben entsteht die passende Seitenansicht, schräg daneben eine Isometrie aus dieser Ecke. Enter übernimmt, Esc verwirft.
 - Zeichnung, „Text“ (Taste T) wie in Fusion: Feld aufziehen, schreiben, fertig. Höhe und Ausrichtung sind wählbar, ein Doppelklick ändert den Text später. Er kommt mit in PDF, SVG und DXF.
+- Zeichnung, „Verschieben“ (Taste M) wie in Fusion: mehrere Ansichten, Maße, Positionsnummern und Texte auf einmal von Punkt zu Punkt verschieben.
 - Zeichnung: Wer den Maßstab einer Ansicht ändert, ändert ihn jetzt auch für die von ihr abgeleiteten Ansichten, solange sie keinen eigenen haben.
 - Schale (Wandstärke) wie in Fusion: Körper mit gleichmäßiger Wand aushöhlen, zum Beispiel Gehäuse für den 3D-Druck. Flächen zum Öffnen oder ganze Körper wählen, Wand nach innen, außen oder beiden Seiten, Ecken scharfkantig oder abgerundet, mit Vorschau und Pfeil zum Ziehen (Menü „Bearbeiten“ → „Schale …“).
 - Drücken/Ziehen mit Q wie in Fusion, auch im Markierungsmenü: Je nach Auswahl extrudierst du eine Skizze, rundest eine Kante oder versetzt eine Fläche. An der Endfläche einer Extrusion ändert es deren Abstand, an einer Rundung den Radius.

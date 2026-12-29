@@ -704,18 +704,16 @@ fn drawing_tool_keys_select_the_tools() {
         (Action::DrawingCenterMark, Key::C),
         (Action::DrawingProjectedView, Key::P),
         (Action::DrawingText, Key::T),
+        (Action::DrawingMove, Key::M),
     ] {
         assert_eq!(a.area(), Area::Drawing, "{a:?}");
         assert_eq!(km.bindings(a), [plain(k)], "{a:?}");
     }
-    // Verschieben M: gibt es (noch) nicht. Entf behält in der Zeichnung sein festes Verhalten (nicht in der Tabelle).
-    for k in [Key::M, Key::Delete] {
-        assert_eq!(
-            km.action_for_key(Area::Drawing, &chord(k, false)),
-            None,
-            "{k:?}"
-        );
-    }
+    // Entf behält in der Zeichnung sein festes Verhalten (nicht in der Tabelle).
+    assert_eq!(
+        km.action_for_key(Area::Drawing, &chord(Key::Delete, false)),
+        None
+    );
 
     let mut rig = Rig::new(drawing_ws());
     // D schaltet „Maß“ ein und wieder aus (wie der Schalter).
@@ -742,6 +740,7 @@ fn drawing_tool_keys_select_the_tools() {
         (Key::C, SheetToolKind::CenterMark),
         (Key::P, SheetToolKind::ProjectedView),
         (Key::T, SheetToolKind::Text),
+        (Key::M, SheetToolKind::Move),
     ] {
         rig.press(Key::B, NONE);
         rig.press(k, NONE);

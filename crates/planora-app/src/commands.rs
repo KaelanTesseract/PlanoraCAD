@@ -954,7 +954,10 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 return run_action(ws, last);
             }
         }
-        Action::DrawingCenterMark | Action::DrawingProjectedView | Action::DrawingText => {
+        Action::DrawingCenterMark
+        | Action::DrawingProjectedView
+        | Action::DrawingText
+        | Action::DrawingMove => {
             let tab = ws.active_tab_mut();
             let editable = !tab.read_only;
             if let Some(kind) = crate::sheet_tool::SheetToolKind::of_action(a) {

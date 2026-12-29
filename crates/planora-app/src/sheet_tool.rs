@@ -1,6 +1,6 @@
 //! Werkzeuge des Zeichnungsblatts nach Fusion (O-A9, Entwurf
 //! `docs/superpowers/specs/2026-12-29-zeichnungswerkzeuge-design.md`): Mittelpunktmarke (C),
-//! Projizierte Ansicht (P) und Text (T).
+//! Projizierte Ansicht (P), Text (T) und Verschieben (M).
 //! Höchstens eines ist an; „Maß“, „Position“ und „Schnitt“ schließen sie aus.
 
 use crate::dialog::{Dialog, DialogSize};
@@ -12,12 +12,15 @@ use planora_drawing::annotate::{Mark, ResolvedDims};
 use planora_drawing::center_mark::{
     ARMS, CenterMarkId, MAX_CENTER_MARKS, MIN_ARM_MM, MarkSpot, layout_center_mark,
 };
+use planora_drawing::dimension::DimId;
 use planora_drawing::sheet::{SheetTransform, view_center, view_transform};
 use planora_drawing::sheet_text::{
     DEFAULT_TEXT_HEIGHT, MAX_SHEET_TEXT_CHARS, MAX_TEXTS, MIN_TEXT_BOX_MM, SheetText, TEXT_HEIGHTS,
     TextAlign, TextId,
 };
-use planora_drawing::{Drawing, DrawingId, DrawingKind, Placement, ViewId, ViewKind, ViewLines};
+use planora_drawing::{
+    BalloonId, Drawing, DrawingId, DrawingKind, Placement, ViewId, ViewKind, ViewLines,
+};
 use planora_i18n::tr;
 use planora_math::DVec2;
 use std::collections::BTreeMap;
@@ -28,13 +31,15 @@ pub enum SheetToolKind {
     ProjectedView,
     CenterMark,
     Text,
+    Move,
 }
 
 impl SheetToolKind {
-    pub const ALL: [SheetToolKind; 3] = [
+    pub const ALL: [SheetToolKind; 4] = [
         SheetToolKind::ProjectedView,
         SheetToolKind::CenterMark,
         SheetToolKind::Text,
+        SheetToolKind::Move,
     ];
 
     /// Werkzeug zu einer Tastenaktion.
@@ -48,6 +53,7 @@ impl SheetToolKind {
             SheetToolKind::ProjectedView => tr!("projected-view-tool"),
             SheetToolKind::CenterMark => tr!("center-mark-tool"),
             SheetToolKind::Text => tr!("sheet-text-tool"),
+            SheetToolKind::Move => tr!("sheet-move-tool"),
         }
     }
 
@@ -57,6 +63,7 @@ impl SheetToolKind {
             SheetToolKind::ProjectedView => tr!("projected-view-tool-tip"),
             SheetToolKind::CenterMark => tr!("center-mark-tool-tip"),
             SheetToolKind::Text => tr!("sheet-text-tool-tip"),
+            SheetToolKind::Move => tr!("sheet-move-tool-tip"),
         }
     }
 
@@ -65,6 +72,7 @@ impl SheetToolKind {
             SheetToolKind::ProjectedView => crate::keymap::Action::DrawingProjectedView,
             SheetToolKind::CenterMark => crate::keymap::Action::DrawingCenterMark,
             SheetToolKind::Text => crate::keymap::Action::DrawingText,
+            SheetToolKind::Move => crate::keymap::Action::DrawingMove,
         }
     }
 
@@ -73,6 +81,7 @@ impl SheetToolKind {
             SheetToolKind::ProjectedView => crate::icons::Icon::ProjectedViewTool,
             SheetToolKind::CenterMark => crate::icons::Icon::CenterMarkTool,
             SheetToolKind::Text => crate::icons::Icon::SheetTextTool,
+            SheetToolKind::Move => crate::icons::Icon::Move,
         }
     }
 }
@@ -107,6 +116,30 @@ pub struct SheetTool {
     /// Text: erste Ecke des Felds, danach der Entwurf im Fenster.
     corner: Option<DVec2>,
     draft: Option<TextDraft>,
+    /// Verschieben: Auswahl und Schritt.
+    chosen: Vec<Movable>,
+    step: MoveStep,
+}
+
+/// Was „Verschieben“ bewegt. Mittelpunktmarken gehören fest zu ihrer Ansicht.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Movable {
+    View(ViewId),
+    Dim(DimId),
+    Balloon(BalloonId),
+    Text(TextId),
+}
+
+/// Schritt von „Verschieben“.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum MoveStep {
+    /// Objekte wählen.
+    #[default]
+    Select,
+    /// Basispunkt anklicken.
+    Base,
+    /// Zielpunkt anklicken; der Basispunkt steht fest.
+    Target(DVec2),
 }
 
 /// Text im Fenster „Text“, noch nicht im Dokument.
@@ -160,6 +193,47 @@ impl SheetTool {
         self.message = m;
     }
 
+    /// Auswahl von „Verschieben“.
+    pub fn chosen(&self) -> &[Movable] {
+        &self.chosen
+    }
+
+    /// Schritt von „Verschieben“.
+    pub fn step(&self) -> MoveStep {
+        self.step
+    }
+
+    /// Klick beim Wählen: nimmt das Objekt dazu oder wieder heraus.
+    pub fn toggle_chosen(&mut self, o: Movable) {
+        match self.chosen.iter().position(|x| *x == o) {
+            Some(i) => {
+                self.chosen.remove(i);
+            }
+            None => self.chosen.push(o),
+        }
+    }
+
+    /// Nimmt alles aus einem Auswahlfenster dazu.
+    pub fn choose_all(&mut self, all: impl IntoIterator<Item = Movable>) {
+        for o in all {
+            if !self.chosen.contains(&o) {
+                self.chosen.push(o);
+            }
+        }
+    }
+
+    /// „Punkt zu Punkt“: weiter zum Basispunkt, sobald etwas gewählt ist.
+    pub fn start_transform(&mut self) {
+        if !self.chosen.is_empty() && self.step == MoveStep::Select {
+            self.step = MoveStep::Base;
+        }
+    }
+
+    /// Basispunkt setzen.
+    pub fn set_base(&mut self, at: DVec2) {
+        self.step = MoveStep::Target(at);
+    }
+
     /// Text im Fenster „Text“.
     pub fn draft(&self) -> Option<&TextDraft> {
         self.draft.as_ref()
@@ -191,6 +265,11 @@ impl SheetTool {
             SheetToolKind::Text if self.draft.is_some() => tr!("sheet-text-hint-type"),
             SheetToolKind::Text if self.corner.is_some() => tr!("sheet-text-hint-corner"),
             SheetToolKind::Text => tr!("sheet-text-hint"),
+            SheetToolKind::Move => match self.step {
+                MoveStep::Select => tr!("sheet-move-hint-select"),
+                MoveStep::Base => tr!("sheet-move-hint-base"),
+                MoveStep::Target(_) => tr!("sheet-move-hint-target"),
+            },
         })
     }
 }
@@ -215,7 +294,10 @@ pub fn blocked(kind: SheetToolKind, d: &Drawing, editable: bool) -> Option<Strin
         SheetToolKind::CenterMark if !d.views.iter().any(|v| v.kind.is_normal()) => {
             Some(tr!("center-mark-isometric"))
         }
-        SheetToolKind::CenterMark | SheetToolKind::Text => None,
+        SheetToolKind::Move if d.views.is_empty() && d.texts.is_empty() => {
+            Some(tr!("sheet-move-nothing"))
+        }
+        SheetToolKind::CenterMark | SheetToolKind::Text | SheetToolKind::Move => None,
     }
 }
 
@@ -234,6 +316,23 @@ pub fn toggle(state: &mut AppState, kind: SheetToolKind) {
     state.sheet_tool.set(Some(kind));
     if let crate::drawing_state::WorkArea::Drawing(id) = state.drawing_ui.area {
         state.sheet_tool.drawing = Some(id);
+    }
+    // Was gewählt ist, steht gleich in der Auswahl von „Verschieben“.
+    if kind == SheetToolKind::Move {
+        let ui = &state.drawing_ui;
+        let text = match ui.picked {
+            Some(Picked::Text(t)) => Some(Movable::Text(t)),
+            _ => None,
+        };
+        state.sheet_tool.chosen = [
+            ui.selected_view.map(Movable::View),
+            ui.selected_dim.map(Movable::Dim),
+            ui.selected_balloon.map(Movable::Balloon),
+            text,
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
     }
     // Eine passende gewählte Ansicht ist gleich die Ausgangsansicht.
     if kind == SheetToolKind::ProjectedView
@@ -379,8 +478,40 @@ fn height_of(field: &str) -> Option<f64> {
     (TEXT_HEIGHTS.0..=TEXT_HEIGHTS.1).contains(&v).then_some(v)
 }
 
+/// Fenster „Verschieben“: Zahl der gewählten Objekte und „Punkt zu Punkt“.
+fn move_window(ctx: &egui::Context, state: &mut AppState) {
+    let tool = &mut state.sheet_tool;
+    let n = tool.chosen.len();
+    let (mut open, mut start, mut cancel) = (true, false, false);
+    Dialog::new(tr!("sheet-move-tool"), DialogSize::Prompt)
+        .dock_key("drawing_move")
+        .open(&mut open)
+        .show(ctx, |ui| {
+            ui.label(tr!("sheet-move-chosen", n = n as i64));
+            ui.horizontal(|ui| {
+                ui.label(tr!("sheet-move-transform"));
+                let on = tool.step != MoveStep::Select;
+                let b = egui::Button::new(tr!("sheet-move-point-to-point")).selected(on);
+                start |= ui.add_enabled(n > 0, b).clicked();
+            });
+            ui.separator();
+            cancel |= ui.button(tr!("common-cancel")).clicked();
+            cancel |= crate::dialog::escape_pressed(ui, true);
+        });
+    if start {
+        tool.start_transform();
+    }
+    if cancel || !open {
+        tool.set(None);
+    }
+}
+
 /// Fenster der Blattwerkzeuge. Vor dem Blatt aufrufen: Ein Esc gilt dann nur dem Fenster.
 pub fn windows(ctx: &egui::Context, state: &mut AppState) {
+    if state.sheet_tool.is(SheetToolKind::Move) {
+        move_window(ctx, state);
+        return;
+    }
     let Some(mut draft) = state.sheet_tool.draft.take() else {
         return;
     };

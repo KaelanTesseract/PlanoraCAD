@@ -6384,3 +6384,17 @@ sheet-text-height-range = Die Höhe liegt zwischen 1 und 100 mm.
 sheet-text-left = Links
 sheet-text-center = Mitte
 sheet-text-right = Rechts
+
+sheet-move-tool = Verschieben
+sheet-move-tool-tip = Verschiebt mehrere Ansichten, Maße, Positionsnummern und Texte auf einmal.
+sheet-move-hint-select = Klick an, was du verschieben willst, oder zieh ein Fenster darum. Enter geht weiter, Esc bricht ab.
+sheet-move-hint-base = Klick auf den Punkt, von dem aus du verschieben willst.
+sheet-move-hint-target = Klick auf den Punkt, an den er soll. Esc bricht ab.
+sheet-move-nothing = Auf dem Blatt ist noch nichts zum Verschieben.
+sheet-move-chosen = { $n ->
+    [0] Noch nichts gewählt
+    [one] 1 Objekt gewählt
+   *[other] { $n } Objekte gewählt
+}
+sheet-move-transform = Bewegen
+sheet-move-point-to-point = Punkt zu Punkt

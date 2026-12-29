@@ -6406,3 +6406,17 @@ sheet-text-height-range = The height is between 1 and 100 mm.
 sheet-text-left = Left
 sheet-text-center = Center
 sheet-text-right = Right
+
+sheet-move-tool = Move
+sheet-move-tool-tip = Moves several views, dimensions, balloons and texts at once.
+sheet-move-hint-select = Click what you want to move, or drag a window around it. Enter continues, Esc cancels.
+sheet-move-hint-base = Click the point to move from.
+sheet-move-hint-target = Click the point to move to. Esc cancels.
+sheet-move-nothing = There is nothing to move on the sheet yet.
+sheet-move-chosen = { $n ->
+    [0] Nothing selected yet
+    [one] 1 object selected
+   *[other] { $n } objects selected
+}
+sheet-move-transform = Transform
+sheet-move-point-to-point = Point to point
