@@ -367,6 +367,69 @@ fn saving_and_opening_leave_a_preview() {
         rig.frame(vec![]);
     }
     wait(&dir);
+    // „Version wiederherstellen“ legt eine neue Version an: auch sie bekommt ihr Bild.
+    planora_app::versions_panel::restore(rig.app.ws_mut(), 1);
+    wait_tab(&mut rig, |r| r.tab().based_on == Some(2));
+    wait(&dir);
+    assert!(rig.st().background_on, "rechnet weiter im Hintergrund");
+}
+
+/// Auch „Sperre übernehmen“ holt das fehlende Bild nach.
+#[test]
+fn taking_over_a_lock_leaves_a_preview() {
+    use planora_app::thumbnail_cache::*;
+    let (mut rig, path) = saved();
+    let library = rig.app.ws_mut().library.as_ref().unwrap();
+    let dir = library.document_dir(&path).unwrap();
+    let root = library.root().path().to_path_buf();
+    let library = planora_project::library::Library::open(&root).unwrap();
+    let mut other = planora_app::workspace::Workspace::new(Some(library), Default::default());
+    open_node(&mut other, &path);
+    let key = ThumbKey::current(&dir, rig.st().dark).unwrap();
+    store(&dir, &key, &Thumb::TooComplex).unwrap();
+    rig.app.ws_mut().prompt = Some(planora_app::workspace::Prompt::TakeOver {
+        path: path.clone(),
+        version: None,
+    });
+    rig.settle();
+    rig.click_text(&tr!("prompt-locked-title"), &tr!("prompt-take-over"));
+    wait_tab(&mut rig, |r| r.tab().path.is_some());
+    let start = Instant::now();
+    while !matches!(load_cached(&dir, &key), Some(Thumb::Image(_))) {
+        assert!(start.elapsed() < Duration::from_secs(20), "kein Bild");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Die Leiste „… wird geöffnet“ liegt über dem Fenster „Projekte“, und ihr Knopf geht.
+#[test]
+fn the_opening_banner_works_over_the_projects_window() {
+    let (mut rig, path) = saved();
+    let _hold = Hold::new();
+    rig.frame(vec![key(Key::O, egui::Modifiers::COMMAND)]);
+    rig.settle();
+    open_node(rig.app.ws_mut(), &path);
+    let seen = rig.settle();
+    let text = tr!("background-opening", name = "Teil");
+    let at = seen.iter().find(|s| s.text == text).expect("Leiste").rect;
+    let cancel = seen
+        .iter()
+        .filter(|s| s.text == tr!("common-cancel"))
+        .find(|s| (s.rect.center().y - at.center().y).abs() < 4.0)
+        .expect("Knopf „Abbrechen“")
+        .rect
+        .center();
+    let window = egui::Id::unique("planora_projects_window");
+    let window = rig.ctx.memory(|m| m.area_rect(window)).expect("Projekte");
+    assert!(
+        window.contains(cancel),
+        "Fenster {window:?} unter {cancel:?}"
+    );
+    let top = rig.ctx.layer_id_at(cancel).expect("Ebene");
+    assert_eq!(top.order, egui::Order::Tooltip, "{top:?}");
+    rig.click(cancel);
+    assert!(!has(&rig.settle(), &text));
+    assert_eq!(rig.tab().path, None);
 }
 
 #[test]
@@ -714,6 +777,34 @@ fn taking_over_a_lock_computes_in_the_background() {
         work,
         "das Hauptfenster schneidet nicht selbst"
     );
+}
+
+/// Handtest dev.10: Bei einem gesperrten Dokument kommt die Rückfrage gleich, nicht erst nach der
+/// Rechnung; gerechnet wird einmal, nach „Sperre übernehmen“.
+#[test]
+fn a_locked_document_asks_before_computing() {
+    use planora_app::workspace::Prompt;
+    let (mut rig, path) = saved();
+    let root = {
+        let library = rig.app.ws_mut().library.as_ref().unwrap();
+        library.root().path().to_path_buf()
+    };
+    let library = planora_project::library::Library::open(&root).unwrap();
+    let mut other = planora_app::workspace::Workspace::new(Some(library), Default::default());
+    open_node(&mut other, &path);
+    let _hold = Hold::new();
+    open_node(rig.app.ws_mut(), &path);
+    let asked = matches!(
+        &rig.app.ws_mut().prompt,
+        Some(Prompt::TakeOver { path: p, version: None }) if *p == path
+    );
+    assert!(asked, "Rückfrage gleich");
+    let seen = rig.settle();
+    let text = tr!("background-opening", name = "Teil");
+    assert!(!has(&seen, &text), "keine Rechnung: {}", all(&seen));
+    // Die Frage selbst nimmt die Sperre nicht und lässt sie stehen.
+    let dir = other.tabs[0].store.as_ref().unwrap().dir().to_path_buf();
+    assert!(planora_project::fsutil::DocLock::is_locked(&dir));
 }
 
 /// Ein Dokument mit den Versionen 1 (ein Körper) und 2 (zwei Körper), offen und unverändert.

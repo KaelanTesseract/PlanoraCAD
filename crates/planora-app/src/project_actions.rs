@@ -163,8 +163,15 @@ fn may_change(ws: &mut Workspace, path: &NodePath) -> bool {
 }
 
 /// Öffnet ein Dokument in einem Tab (ein offenes wird nur nach vorn geholt). Ist es gesperrt,
-/// fragt `Prompt::TakeOver` nach.
+/// fragt `Prompt::TakeOver` nach, noch bevor etwas gerechnet wird.
 pub fn open_node(ws: &mut Workspace, path: &NodePath) {
+    if ws.locked_elsewhere(path) {
+        ws.prompt = Some(Prompt::TakeOver {
+            path: path.clone(),
+            version: None,
+        });
+        return;
+    }
     if !ws.open_ahead(path) {
         opened(ws, path, None);
     }
@@ -175,12 +182,7 @@ pub fn open_node(ws: &mut Workspace, path: &NodePath) {
 pub(crate) fn opened(ws: &mut Workspace, path: &NodePath, loaded: Option<crate::opening::Loaded>) {
     match ws.open_document_with(path, LockMode::Acquire, loaded) {
         Ok(r) => {
-            let on = ws.background_on;
-            let tab = &mut ws.tabs[r.tab];
-            tab.state.background_on = on;
-            if !tab.is_dirty() {
-                tab.keep_preview();
-            }
+            ws.preview_opened(r.tab);
             if !r.notes.is_empty() {
                 let text = r.notes.join("\n");
                 if r.autosave_offered {

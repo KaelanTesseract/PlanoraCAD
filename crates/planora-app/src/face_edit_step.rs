@@ -331,6 +331,10 @@ pub fn show<F: FaceWindow>(f: &mut F, ctx: &egui::Context, state: &mut AppState)
                     preview: st.extrude_preview.as_ref().and_then(|p| p.error()),
                 },
             );
+            if let Some(text) = st.extrude_preview.as_ref().and_then(|p| p.warning()) {
+                let color = crate::mesh_body::warning_color(ui.visuals().dark_mode);
+                ui.colored_label(color, text);
+            }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let label = if editing.is_some() {

@@ -911,3 +911,53 @@ fn check_placed_body(matrix: glam::DMat4, keep_original: bool, far: i32) {
         }
     }
 }
+
+/// Handtest dev.10: Schließt das Werkzeug bündig mit dem Zielkörper ab, liegt seine Farbe an der
+/// gemeinsamen Fläche vorn, egal in welcher Reihenfolge die Körper stehen; seine Kanten bleiben.
+#[test]
+fn a_front_body_wins_at_flush_faces() {
+    use planora_render::{BodyStyle, build_scene_styled};
+    let target = cube();
+    let mut tool = cube();
+    let inside = |p: &mut DVec3| *p = DVec3::new(0.5 + p.x / 2.0, 0.5 + p.y / 2.0, p.z);
+    tool.positions.iter_mut().for_each(inside);
+    let lines = tool.edge_lines.iter_mut();
+    lines.flat_map(|l| &mut l.points).for_each(inside);
+    let red = BodyStyle {
+        base: Some(([0.9, 0.1, 0.1, 1.0], 0.0)),
+        front: true,
+        ..BodyStyle::default()
+    };
+    let plain = BodyStyle::default();
+    let orders = [
+        ([&target, &tool], [plain.clone(), red.clone()]),
+        ([&tool, &target], [red, plain]),
+    ];
+    for (meshes, styles) in orders {
+        let palette = Palette {
+            face_base: BLUE,
+            edge_base: BLACK,
+            ..Palette::light()
+        };
+        let none = Highlight::default();
+        let scene = build_scene_styled(&meshes, &none, &[], &styles, &palette);
+        let shot = shoot_with(VisualStyle::default(), &target, 256, 256, |cb, _| {
+            cb.scene = std::sync::Arc::new(scene);
+        });
+        let Some(shot) = shot else {
+            return;
+        };
+        // Quer über die gemeinsame Deckfläche, nicht nur ein Bildpunkt.
+        for (x, y) in [(0.7, 0.7), (1.0, 1.0), (1.3, 0.8), (0.8, 1.3)] {
+            let p = at(&shot.img, shot.pixel_of(Vec3::new(x, y, 2.0)));
+            assert!(
+                p[0] > 100 && p[0] > p[2].saturating_add(60),
+                "{x} {y}: {p:?}"
+            );
+        }
+        let beside = at(&shot.img, shot.pixel_of(Vec3::new(0.25, 1.0, 2.0)));
+        assert!(is_blue(beside), "{beside:?}");
+        let edge = shot.pixel_of(Vec3::new(1.0, 0.5, 2.0));
+        assert!(sum(darkest(&shot.img, edge)) < 250, "Kante des Werkzeugs");
+    }
+}

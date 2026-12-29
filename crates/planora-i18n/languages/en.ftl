@@ -1633,6 +1633,7 @@ sketch-project-skipped-other = { $count ->
     [one] One edge could not be projected and was skipped
    *[other] { $count } edges could not be projected and were skipped
 }
+sketch-project-axis-perpendicular = The axis is perpendicular to the sketch plane and would only be a point there.
 sketch-project-nothing-new = Nothing new: these edges are already projected or only give points
 sketch-intersect-unsupported = The sketch plane cannot be intersected with this face ({ $surface }) in this position
 sketch-intersect-freeform = This freeform face cannot be intersected in this position. A slightly different plane often helps.
@@ -6306,6 +6307,7 @@ pattern-error-thread-meets = One of the copies meets another modeled thread. Cha
 pattern-error-thread-depth = On one of the copies the thread is longer than the hole is deep. Enter a thread length or change the distance.
 pattern-error-no-instance-hits = None of the copies touches the body. Change the distance or the direction.
 pattern-error-cone-tip = The tip of the cone lies inside the material at the copy. Choose “Identical” or “Adjust”.
+pattern-warning-thread-without-wall = The thread is not repeated: there is no matching wall at the new positions. Also select the hole or stud it belongs to.
 pattern-warning-cone-tip = { $n ->
     [one] 1 copy is missing: the tip of its cone lies inside the material. Choose “Identical” or “Adjust”.
    *[other] { $n } copies are missing: the tips of their cones lie inside the material. Choose “Identical” or “Adjust”.

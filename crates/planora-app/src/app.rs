@@ -1499,6 +1499,7 @@ impl PlanoraApp {
             if viewport::draw_field_has_keyboard(ctx) {
                 self.undo_keys(ctx);
             }
+            self.fit_key_while_typing(ctx);
             return;
         }
         // Nur mit dem Feature `absturz-test` (nie in Release-Builds, nicht in der Übersicht der
@@ -1531,7 +1532,9 @@ impl PlanoraApp {
             !is_history_key(a)
                 && a != Action::SketchLockZ
                 && (!is_triad_cycle(a) || triad_shown)
-                && !(windows && a.area() != keymap::Area::All)
+                && (!windows
+                    || a.area() == keymap::Area::All
+                    || (is_fit(a) && self.only_tab_windows_open()))
         };
         let extra_area = keymap::dispatch::extra_area(&self.ws.active_tab().state);
         // Offene Skizze im Tab einer Plug-in-Fläche: Eingepasst wird die Fläche (ihr eigenes
@@ -1560,6 +1563,31 @@ impl PlanoraApp {
         let plugin_keys = keymap::dispatch::pressed_plugin(ctx, &self.ws.keymap, scope.as_deref());
         crate::plugins::run_keys(&mut self.ws, &plugin_keys);
         self.undo_keys(ctx);
+    }
+
+    /// Sind höchstens Fenster des aktiven Tabs offen (Befehlsfenster), also keines, das vor dem
+    /// Modell steht? Dann passt F6 die Ansicht ein, wie der Knopf der Navigationsleiste.
+    fn only_tab_windows_open(&self) -> bool {
+        !(self.update_dialog.open || self.projects.is_open() || self.app_windows_open())
+    }
+
+    /// Einpassen auch, während ein Feld eines Befehlsfensters die Tastatur hat (es öffnet mit dem
+    /// Zeiger im ersten Feld): nur mit einer Funktionstaste, die nie Text ist.
+    fn fit_key_while_typing(&mut self, ctx: &egui::Context) {
+        // Im Tab einer Plug-in-Fläche ist die 3D-Kamera nicht zu sehen.
+        let extra = keymap::dispatch::extra_area(&self.ws.active_tab().state);
+        if !self.only_tab_windows_open() || extra == Some(keymap::Area::Canvas) {
+            return;
+        }
+        let area = keymap::dispatch::current_area(&self.ws.active_tab().state);
+        let pressed = keymap::dispatch::pressed_if(ctx, &self.ws.keymap, area, |a| {
+            is_fit(a)
+                && self.ws.keymap.bindings(a).iter().all(|b| match b {
+                    keymap::Binding::Key(c) => (egui::Key::F1..=egui::Key::F35).contains(&c.key),
+                    _ => true,
+                })
+        });
+        self.run_pressed(ctx, &pressed, false);
     }
 
     /// Führt die gedrückten Aktionen in der Reihenfolge der Tabelle aus. `strip_text`: Öffnet
@@ -1893,6 +1921,11 @@ fn is_history_key(a: Action) -> bool {
     matches!(a, Action::Undo | Action::Redo)
 }
 
+/// Einpassen in Modell und Skizze (F6): ändert nur die Kamera.
+fn is_fit(a: Action) -> bool {
+    matches!(a, Action::ViewFit | Action::SketchFit)
+}
+
 /// Rückgängig im aktiven Tab (bei offener Skizze in der Skizze). Die Statuszeile nennt danach
 /// den Schritt als Hinweis in normaler Farbe (`state.info`, „Rückgängig: Quader anlegen“) oder
 /// sagt als Meldung, warum es nicht geht (etwa „Es gibt nichts rückgängig zu machen.“).
@@ -1982,6 +2015,7 @@ pub(crate) fn jump_history(tab: &mut crate::workspace::DocTab, undo: bool) {
     // (etwa „Rückgängig ist nicht möglich.“) und bleibt.
     tab.state.message = None;
     tab.state.info = None;
+    tab.state.info_until = None;
     let (label, done, word) = if undo {
         (tab.undo_label(), tab.undo(), Action::Undo.label())
     } else {

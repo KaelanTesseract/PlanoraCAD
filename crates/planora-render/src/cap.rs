@@ -26,6 +26,8 @@ pub struct BodyRange {
     /// `false`: Körper, der nur ausgeblendet und nie gefüllt wird (offene oder gekürzt angezeigte
     /// Netzkörper; offene Netze füllten falsch).
     pub cap: bool,
+    /// Liegt bei bündigen Flächen vor den anderen Körpern ([`crate::BodyStyle::front`]).
+    pub front: bool,
 }
 
 /// Farbe der Schnittflächen.

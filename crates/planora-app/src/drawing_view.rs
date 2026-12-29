@@ -1345,6 +1345,9 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
         ui.painter()
             .rect_filled(paint, 0.0, theme::drawing_surround(state.dark));
     }
+    if let Some((layout, _)) = &views {
+        compute_buttons(ui, state, &drawing, layout);
+    }
 
     let note = state.drawing_ui.note(&state.bodies);
     let dims = resolve_in(state, id);
@@ -3491,6 +3494,62 @@ fn canvas_ui(
         balloons: live_balloons,
     };
     Some((layout, pending))
+}
+
+/// „Abbrechen“ an jeder Ansicht, die gerade rechnet, und „Neu berechnen“ an jeder abgebrochenen:
+/// im Rahmen unter dem Balken, bei kleinem Rahmen darunter, immer im sichtbaren Teil des Blatts.
+fn compute_buttons(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    drawing: &Drawing,
+    layout: &DrawingLayout,
+) {
+    const GAP: f32 = 8.0;
+    let model = state.document.model_edit_count();
+    for v in &layout.views {
+        let Some(spec) = drawing.view(v.id) else {
+            continue;
+        };
+        let running = matches!(v.state, DrawnState::Pending(_));
+        if (!running && !state.drawing_ui.is_cancelled(spec, model))
+            || !v.rect.intersects(layout.canvas)
+        {
+            continue;
+        }
+        let text = if running {
+            tr!("common-cancel")
+        } else {
+            tr!("export-recompute")
+        };
+        let galley = egui::WidgetText::from(text.as_str()).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            egui::TextStyle::Button,
+        );
+        let size = (galley.size() + 2.0 * ui.spacing().button_padding)
+            .max(vec2(0.0, ui.spacing().interact_size.y));
+        let middle = v.bar.map_or(v.rect.center().y, |(outer, _)| outer.bottom());
+        let mut min = pos2(v.rect.center().x - size.x / 2.0, middle + GAP);
+        if min.y + size.y > v.rect.bottom() {
+            min.y = v.rect.bottom() + GAP;
+        }
+        let most = (layout.canvas.max - size).max(layout.canvas.min);
+        let rect = Rect::from_min_size(min.clamp(layout.canvas.min, most), size);
+        let button = ui
+            .push_id(("drawing-compute", v.id), |ui| {
+                ui.put(rect, egui::Button::new(text))
+            })
+            .inner;
+        if button.clicked() {
+            if running {
+                state.drawing_ui.cancel(spec);
+            } else {
+                state.drawing_ui.recompute(spec);
+            }
+            ui.ctx().request_repaint();
+        }
+    }
 }
 
 /// Text des Platzhalters einer Ansicht, die berechnet wird.

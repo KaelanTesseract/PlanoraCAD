@@ -1157,6 +1157,7 @@ impl ExtrudeForm {
                 .flatten(),
             taper_handle: true,
             taper: self.shown_taper,
+            catch: true,
         })
     }
 

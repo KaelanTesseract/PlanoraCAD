@@ -111,6 +111,7 @@ fn range(body: usize, first_index: u32, index_count: u32) -> BodyRange {
         bounds: (glam::Vec3::ZERO, glam::Vec3::ZERO),
         color: [1.0; 4],
         cap: true,
+        front: false,
     }
 }
 

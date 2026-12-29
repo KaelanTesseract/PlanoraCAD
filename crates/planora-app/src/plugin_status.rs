@@ -19,6 +19,9 @@ pub const HISTORY: usize = 50;
 /// So viele Balken hat ein Plug-in höchstens; ein weiterer verdrängt seinen ältesten.
 pub const MAX_BARS: usize = 16;
 
+/// So lange (Sekunden) steht eine Meldung des Programms, wenn nichts anderes angegeben ist.
+pub const SHOWN_S: f64 = 10.0;
+
 /// So lange (Sekunden) bleibt eine Meldung nach dem Verlassen der Statuszeile mindestens stehen
 /// ([`StatusLog::hover`]).
 pub const HOLD_S: f64 = 1.0;

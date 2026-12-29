@@ -1249,6 +1249,38 @@ fn pending_progress_bar_shows_the_fraction() {
     );
 }
 
+/// Handtest dev.10: Eine lange rechnende Ansicht lässt sich auf dem Blatt abbrechen und danach neu
+/// berechnen.
+#[test]
+fn a_computing_view_can_be_cancelled_and_restarted_on_the_sheet() {
+    let mut st = box_state();
+    st.drawing_ui.set_compute(wait_for_cancel);
+    let (id, front) = with_front(&mut st);
+    let mut h = Harness::new();
+    h.idle(&mut st);
+    let kind = st.document.drawing(id).unwrap().view(front).unwrap().kind;
+    let progress = st.drawing_ui.progress_of(kind).expect("rechnet");
+    h.idle(&mut st);
+    let button = |shot: &Shot, text: &str| {
+        let t = shot.texts.iter().find(|t| t.text == text);
+        t.unwrap_or_else(|| panic!("„{text}“ fehlt: {}", shot.text))
+            .rect
+    };
+    let cancel = button(&h.idle(&mut st), "Abbrechen");
+    h.click(&mut st, cancel.center());
+    assert!(progress.is_cancelled(), "Rechnung beendet");
+    let shot = h.idle(&mut st);
+    assert!(shot.text.contains("Abgebrochen."), "{}", shot.text);
+    assert_eq!(st.drawing_ui.spawned(), 1, "nicht von selbst neu");
+    assert!(st.drawing_ui.progress_of(kind).is_none());
+
+    let again = button(&shot, "Neu berechnen");
+    h.click(&mut st, again.center());
+    h.idle(&mut st);
+    assert_eq!(st.drawing_ui.spawned(), 2);
+    assert!(st.drawing_ui.progress_of(kind).is_some());
+}
+
 /// Einheitswürfel als Netz.
 fn cube_mesh() -> ExchangeMesh {
     ExchangeMesh {

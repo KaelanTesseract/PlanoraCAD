@@ -57,7 +57,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Verbindest du mit „Extrudieren“ oder „Drehen“ zwei Körper zugleich, bleiben auf der gemeinsamen Fläche keine Linien mehr stehen. Schritte in älteren Dokumenten ändern sich nicht.
 - Die „Kreisförmige Anordnung“ in Skizzen heißt jetzt „Runde Anordnung“, wie in Fusion.
 - „Verschieben/Kopieren“ ist im Markierungsmenü jetzt auch im Modell frei.
-- Fenster öffnen in der Mitte und bleiben dann stehen: Wird ihr Inhalt größer, wachsen sie nach unten und rechts. Vorher rutschten die Knöpfe unter dem Zeiger weg.
+- Befehlsfenster wie „Extrudieren“ öffnen rechts unter dem Navigationswürfel und verdecken das Modell nicht mehr. Alle übrigen Fenster öffnen in der Mitte. Beide bleiben dann stehen: Wird ihr Inhalt größer, wachsen sie nach unten und rechts. Vorher rutschten die Knöpfe unter dem Zeiger weg.
 - „Kopieren“ und „Einfügen“ im Menü „Bearbeiten“ gelten jetzt auch für Körper, nicht nur für Skizzen.
 - Körper behalten im Baum ihren Platz, auch wenn du sie verschiebst, verbindest oder anders änderst.
 - „In Browser suchen“ und „In Fenster suchen“ finden jetzt auch Körper aus Schritten, die mehrere Körper haben. Die Suche an einem Schritt zeigt immer dessen eigene Körper in ihrem letzten Stand, nicht mehr einen anderen Körper, der davon abhängt.
@@ -84,6 +84,11 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - „Extrudieren“: Der Pfeil ist kleiner und rastet auf der Höhe anderer Körper ein. Profile leuchten erst unter dem Zeiger, und ein Kreuz leert das Profilfeld.
 - Die Listen im Rechtsklickmenü der 3D-Ansicht und der Zeitleiste haben die Reihenfolge von Fusion.
 - Rechtsklick ins Leere bietet „Orbitmittelpunkt festlegen“ und „Orbitmittelpunkt zurücksetzen“. Nach „festlegen“ klickst du den Punkt an, um den sich die Ansicht drehen soll.
+- Der Baum bleibt beim Skizzieren links stehen, die Werkzeugleiste steht daneben. So kannst du zum Beispiel eine Achse im Baum anklicken und projizieren.
+- Kurze Meldungen wie „Öffnen abgebrochen.“ verschwinden nach etwa zehn Sekunden von selbst.
+- Das Mausrad rollt die Tabs, wenn nicht alle in die Zeile passen.
+- Zeichnung: Solange eine Ansicht rechnet, steht „Abbrechen“ auf dem Blatt, danach „Neu berechnen“. Überholte Rechnungen enden sofort, zum Beispiel nach Strg+Z.
+- Plug-ins: Die Lizenzangabe „MIT/Apache-2.0“ gilt wie „MIT OR Apache-2.0“.
 
 ### Behoben
 
@@ -106,6 +111,13 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Nimmst du beim Bearbeiten einer Extrusion oder Drehung einen weiteren Körper auf, bleiben spätere Schritte an diesem Körper heil. Vorher meldeten sie „Körper … ist nicht vorhanden“.
 - Die Vorschau in „Extrudieren“ und „Drehen“ erscheint jetzt sofort, wenn sie fertig gerechnet ist. Vorher blieb manchmal die alte stehen, bis du die Maus bewegt hast.
 - Stellst du die Maßeinheit um, während ein Fenster offen ist, bleiben die eingetippten Längen gleich und werden in der neuen Einheit angezeigt. Vorher wurden zum Beispiel aus 5 mm beim Wechsel auf Zoll 127 mm. Das betraf „Extrudieren“, Rundung und Fase, Konstruktionsebenen und -punkte, Benutzerkoordinatensysteme, „Verschieben/Kopieren“, die Querschnittanalyse, das Einfügen von DXF, SVG und Leinwänden, das Kalibrieren und die Felder beim Zeichnen von Skizzen.
+- Nach „Version wiederherstellen“ und nach dem Übernehmen einer Sperre hat das Dokument wieder ein Vorschaubild.
+- Ist ein Dokument gesperrt, kommt die Frage jetzt sofort. Vorher rechnete das Programm erst das ganze Dokument und danach noch einmal.
+- Die Leiste „… wird geöffnet“ mit „Abbrechen“ liegt jetzt vor dem Fenster „Projekte“.
+- Unterdrückst du einen Körper, zeigt der Baum weiter seine Zeile. Vorher stand dort der Schritt, der aus ihm ausschneidet.
+- „Projizieren“ nennt den Grund, wenn eine Achse senkrecht zur Skizze steht.
+- F6 passt die Ansicht auch bei offenem Befehlsfenster ein.
+- Der Pfeil an Rundung und Fase bleibt auf runden Werten und springt nicht mehr auf krumme.
 
 ### Hinweise
 

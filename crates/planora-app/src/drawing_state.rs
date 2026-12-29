@@ -130,6 +130,12 @@ struct Entry {
 
 /// Gleicher Schlüssel? Die Lage der Schnittebene zählt bitgleich (ein nicht endlicher Wert
 /// bliebe mit `==` ewig „fehlend“ und würde in jedem Bild neu gerechnet).
+impl Entry {
+    fn is_running(&self) -> bool {
+        matches!(self.state, EntryState::Running { .. })
+    }
+}
+
 fn same_key(a: &ViewKey, b: &ViewKey) -> bool {
     match (a, b) {
         (ViewKey::Plain(x), ViewKey::Plain(y)) => x == y,
@@ -361,7 +367,8 @@ impl DrawingUi {
     /// Startet fehlende oder veraltete Berechnungen für die Ansichtsarten der aktuellen
     /// Zeichnung; holt fertige ab (mit `block` wartend).
     ///
-    /// Ohne geöffnete Zeichnung geschieht nichts. Gibt es die geöffnete Zeichnung nicht (mehr),
+    /// Ohne geöffnete Zeichnung enden nur Berechnungen, deren Ergebnis niemand mehr braucht (die
+    /// Zeichnung, ihre Ansicht oder der Modellstand ist weg, etwa nach Rückgängig). Gibt es die geöffnete Zeichnung nicht (mehr),
     /// geht der Bereich zurück zum Modell. Einträge eines älteren Modellstands werden verworfen
     /// (laufende Berechnungen dadurch abgebrochen); ebenso laufende Berechnungen für Arten, die
     /// die geöffnete Zeichnung nicht braucht. Fertige Ergebnisse des aktuellen Stands bleiben
@@ -374,9 +381,11 @@ impl DrawingUi {
     /// werden Auswahl, Zoom und Verschiebung hier zurückgesetzt.
     pub fn tick(&mut self, state_bodies: &[Body], document: &Document, block: bool) {
         let WorkArea::Drawing(id) = self.area else {
+            self.drop_outdated_jobs(state_bodies, document);
             return;
         };
         let Some(drawing) = document.drawing(id) else {
+            self.cache.retain(|e| !e.is_running());
             self.area = WorkArea::Model;
             self.selected_view = None;
             self.selected_dim = None;
@@ -463,6 +472,51 @@ impl DrawingUi {
                 Self::fetch(e, true);
             }
         }
+    }
+
+    /// Bricht im Hintergrund laufende Berechnungen ab, die zum jetzigen Stand nicht mehr passen,
+    /// während keine Zeichnung zu sehen ist. Die übrigen laufen für die Rückkehr weiter.
+    fn drop_outdated_jobs(&mut self, bodies: &[Body], document: &Document) {
+        if !self.cache.iter().any(Entry::is_running) {
+            return;
+        }
+        let drawing = self.last_drawing.and_then(|id| document.drawing(id));
+        let model = document.model_edit_count();
+        let shown = shown_bodies(bodies, document);
+        self.cache.retain(|e| {
+            !e.is_running()
+                || (e.model == model
+                    && e.shown == shown
+                    && drawing.is_some_and(|d| {
+                        let mut keys = d.views.iter().map(ViewKey::of);
+                        keys.any(|k| same_key(&k, &e.key))
+                    }))
+        });
+    }
+
+    /// „Abbrechen“ auf dem Blatt: beendet die laufende Berechnung der Ansicht `spec` (und aller
+    /// mit derselben Blickrichtung); sie steht dann als abgebrochen da, bis sich das Modell
+    /// ändert oder [`DrawingUi::recompute`] sie neu startet.
+    pub fn cancel(&mut self, spec: &ViewSpec) {
+        let key = ViewKey::of(spec);
+        for e in &mut self.cache {
+            if e.is_running() && same_key(&e.key, &key) {
+                // `Drop` des Auftrags bricht ab.
+                e.state = EntryState::Failed(draw_error_msg(&DrawError::Cancelled));
+            }
+        }
+    }
+
+    /// Wurde die Berechnung der Ansicht `spec` abgebrochen?
+    pub fn is_cancelled(&self, spec: &ViewSpec, model: u64) -> bool {
+        self.result_of(spec, model) == ViewResult::Failed(draw_error_msg(&DrawError::Cancelled))
+    }
+
+    /// „Neu berechnen“ nach [`DrawingUi::cancel`]: Der nächste [`DrawingUi::tick`] startet sie.
+    pub fn recompute(&mut self, spec: &ViewSpec) {
+        let key = ViewKey::of(spec);
+        self.cache
+            .retain(|e| e.is_running() || !same_key(&e.key, &key));
     }
 
     /// Startet die Berechnung eines Schlüssels (Ansichtsart oder Schnittebene); ohne exakte

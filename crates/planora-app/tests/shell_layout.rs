@@ -307,7 +307,7 @@ fn sketch_rects(w: f32, h: f32, read_only: bool) -> ShellRects {
     )
 }
 
-/// Alle Felder des Skizzenmodus mit Namen (ohne das leere linke Rechteck).
+/// Alle Felder des Skizzenmodus mit Namen; der Browser nur, wo er Platz hat.
 fn sketch_named(r: &ShellRects) -> Vec<(&'static str, Rect)> {
     let mut v = vec![
         ("top", r.top),
@@ -317,6 +317,9 @@ fn sketch_named(r: &ShellRects) -> Vec<(&'static str, Rect)> {
         ("status", r.status),
         ("free", r.free),
     ];
+    if r.left.width() > 0.0 {
+        v.push(("left", r.left));
+    }
     if let Some(b) = r.banner {
         v.push(("banner", b));
     }
@@ -357,9 +360,17 @@ fn sketch_mode_rects_do_not_overlap_at_five_sizes() {
                     );
                 }
             }
-            // Die Leiste steht links am Rand und senkrecht mittig zur freien Fläche.
+            // Die Leiste steht rechts neben dem Browser, ohne Platz für ihn am Rand, und
+            // senkrecht mittig zur freien Fläche.
             let strip = r.strip.unwrap();
-            assert_eq!(strip.left(), SHELL_INSET);
+            let tree = w > 800.0;
+            assert_eq!(r.left.width() > 0.0, tree, "Browser bei {w}x{h}");
+            let edge = if tree {
+                r.left.right() + GAP
+            } else {
+                SHELL_INSET
+            };
+            assert_eq!(strip.left(), edge);
             assert_eq!(strip.width(), STRIP_W);
             // Mittig, oben auf ganze Pixel gerundet.
             assert!((strip.center().y - r.free.center().y).abs() <= 0.5);
@@ -380,8 +391,8 @@ fn sketch_mode_rects_do_not_overlap_at_five_sizes() {
 #[test]
 fn sketch_free_rect_margins() {
     let r = sketch_rects(1400.0, 900.0, false);
-    assert_eq!(r.free.left(), 16.0 + 44.0 + 12.0);
-    assert_eq!(r.free.left(), 72.0);
+    // Browser (250), Leiste (44) und je ein Abstand.
+    assert_eq!(r.free.left(), 16.0 + 250.0 + 12.0 + 44.0 + 12.0);
     assert_eq!(r.free.right(), 1400.0 - 278.0);
     assert_eq!(r.free.top(), 76.0);
     assert_eq!(r.free.bottom(), 900.0 - 84.0);
@@ -405,6 +416,7 @@ fn sketch_free_rect_margins() {
     assert_eq!(r.status, model.status);
     assert_eq!(r.right, model.right);
     assert_eq!(r.top, model.top);
+    assert_eq!(r.left, model.left, "Browser steht wie im Modell");
     assert!(model.strip.is_none() && model.tool.is_none());
     assert_eq!(model.free.left(), 278.0);
 }
@@ -693,7 +705,7 @@ fn sketch_side_undocked_widens_free_area_sketch() {
     assert_eq!(r.right.size(), vec2(0.0, 0.0));
     assert_eq!(r.free.right(), content.right() - SHELL_INSET - GAP);
     assert_eq!(r.free.left(), docked.free.left());
-    // `tree` und `right` ändern in der Skizze nichts.
+    // `right` ändert in der Skizze nichts; ohne Baum rückt die Leiste an den Rand.
     let other = in_mode(
         1920.0,
         1080.0,
@@ -704,7 +716,11 @@ fn sketch_side_undocked_widens_free_area_sketch() {
             sketch_side: false,
         },
     );
-    assert_eq!(other.free, docked.free);
+    assert_eq!(other.left.width(), 0.0);
+    assert_eq!(other.strip.unwrap().left(), content.left() + SHELL_INSET);
+    assert_eq!(other.free.right(), docked.free.right());
+    let tree_column = docked.left.width() + GAP;
+    assert_eq!(other.free.left(), docked.free.left() - tree_column);
 }
 
 #[test]

@@ -1616,6 +1616,7 @@ sketch-project-skipped-other = { $count ->
     [one] Eine Kante ließ sich nicht projizieren und wurde übersprungen
    *[other] { $count } Kanten ließen sich nicht projizieren und wurden übersprungen
 }
+sketch-project-axis-perpendicular = Die Achse steht senkrecht zur Skizzenebene und wäre dort nur ein Punkt.
 sketch-project-nothing-new = Nichts Neues: Diese Kanten sind schon projiziert oder ergeben nur Punkte
 sketch-intersect-unsupported = Die Skizzenebene lässt sich mit dieser Fläche ({ $surface }) in dieser Lage nicht schneiden
 sketch-intersect-freeform = Diese Freiformfläche lässt sich in dieser Lage nicht schneiden. Eine etwas andere Ebene hilft oft.
@@ -6285,6 +6286,7 @@ pattern-error-thread-meets = Eine Kopie trifft auf ein anderes modelliertes Gewi
 pattern-error-thread-depth = Das Gewinde ist an einer Kopie länger als die Bohrung tief ist. Gib eine Gewindelänge an oder ändere den Abstand.
 pattern-error-no-instance-hits = Keine der Kopien trifft den Körper. Ändere Abstand oder Richtung.
 pattern-error-cone-tip = Die Spitze des Kegels liegt an der Kopie im Material. Wähle „Identisch“ oder „Angepasst“.
+pattern-warning-thread-without-wall = Das Gewinde wird nicht wiederholt: An den neuen Stellen gibt es keine passende Wand. Wähle auch die Bohrung oder den Zapfen dazu.
 pattern-warning-cone-tip = { $n ->
     [one] 1 Kopie fehlt: Die Spitze ihres Kegels liegt im Material. Wähle „Identisch“ oder „Angepasst“.
    *[other] { $n } Kopien fehlen: Die Spitze ihres Kegels liegt im Material. Wähle „Identisch“ oder „Angepasst“.

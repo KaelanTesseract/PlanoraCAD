@@ -1369,3 +1369,71 @@ fn sketch_status_label_for_screen_readers_contains_the_hint() {
     );
     assert!(labels.contains(&want), "{labels:?}");
 }
+
+/// Das Mausrad allein rollt die Tabs waagerecht, wenn der Zeiger über ihnen steht.
+#[test]
+fn the_wheel_alone_scrolls_the_tabs() {
+    let c = context(true);
+    let mut app = app_with_box();
+    for _ in 0..25 {
+        app.ws_mut().new_tab();
+    }
+    let first = app.ws_mut().tabs[0].title();
+    let size = vec2(1920.0, 1080.0);
+    app.ws_mut().activate(0);
+    let mut shot = settle(&c, &mut app, size).0;
+    let head = |shot: &Shot| {
+        let shown = |t: &&Seen| t.text.starts_with(&first) && t.rect.top() < 80.0;
+        shot.texts.iter().find(shown).map(|t| t.rect)
+    };
+    let at = head(&shot).expect("erster Tab");
+    run(&c, &mut app, size, vec![moved(at.center())], false);
+    run(&c, &mut app, size, vec![wheel(-600.0)], false);
+    for _ in 0..30 {
+        shot = run(&c, &mut app, size, vec![], false).0;
+    }
+    let after = head(&shot).map_or(f32::NEG_INFINITY, |r| r.left());
+    assert!(after < at.left() - 50.0, "{} -> {after}", at.left());
+}
+
+/// Kurze Hinweise verschwinden nach einer Weile von selbst, unter dem Zeiger bleiben sie;
+/// Fehler bleiben stehen.
+#[test]
+fn a_short_notice_goes_away_by_itself() {
+    let c = context(true);
+    let mut app = app_with_box();
+    let size = vec2(1920.0, 1080.0);
+    let mut at = 100.0;
+    let mut wait = |app: &mut PlanoraApp, seconds: f64, events: Vec<Event>| {
+        at += seconds;
+        let mut raw = input(size, events);
+        raw.time = Some(at);
+        let out = c.run_ui(raw, |ui| {
+            shell_panels::show_fields(ui.ctx(), app);
+        });
+        out.drop_without_applying_deltas();
+        app.ws_mut().active_tab().state.info.clone()
+    };
+    let notice = Some("Öffnen abgebrochen.".to_string());
+    app.ws_mut().active_tab_mut().state.info = notice.clone();
+    assert_eq!(wait(&mut app, 0.1, vec![]), notice);
+    assert_eq!(wait(&mut app, 9.0, vec![]), notice);
+    assert_eq!(wait(&mut app, 1.5, vec![]), None);
+
+    // Unter dem Zeiger bleibt er.
+    app.ws_mut().active_tab_mut().state.info = notice.clone();
+    let on_status = pos2(40.0, 1080.0 - 30.0);
+    wait(&mut app, 0.1, vec![moved(on_status)]);
+    assert_eq!(wait(&mut app, 0.1, vec![]), notice);
+    for _ in 0..30 {
+        assert_eq!(wait(&mut app, 0.9, vec![]), notice);
+    }
+    wait(&mut app, 0.1, vec![moved(pos2(900.0, 500.0))]);
+    assert_eq!(wait(&mut app, 1.5, vec![]), None);
+
+    // Ein Fehler bleibt.
+    app.ws_mut().active_tab_mut().state.message = Some("Fehler".into());
+    wait(&mut app, 60.0, vec![]);
+    let state = &app.ws_mut().active_tab().state;
+    assert_eq!(state.message.as_deref(), Some("Fehler"));
+}

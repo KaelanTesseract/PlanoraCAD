@@ -566,7 +566,7 @@ impl Plugins {
             level: planora_plugin_host::runtime::StatusLevel::Warning,
             text,
             at: self.now,
-            expires_s: 10,
+            expires_s: crate::plugin_status::SHOWN_S as u32,
             button: None,
         });
         self.status_newest = true;

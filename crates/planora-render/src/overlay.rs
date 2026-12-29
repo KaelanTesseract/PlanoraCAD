@@ -3,6 +3,7 @@
 //! Szene), die Kanten in voller Farbe.
 
 use crate::scene::LineVertex;
+use planora_kernel::{Edge, Id};
 use planora_math::DVec3;
 use planora_mesh::Mesh;
 
@@ -50,8 +51,14 @@ pub fn overlay_triangles(meshes: &[(&Mesh, [f32; 4])], eye: DVec3) -> Vec<LineVe
 
 /// Kantenlinien des Netzes als Liniensegmente in der gegebenen Farbe.
 pub fn overlay_edges(mesh: &Mesh, color: [f32; 4]) -> Vec<LineVertex> {
+    overlay_edges_by(mesh, |_| color)
+}
+
+/// Wie [`overlay_edges`], die Farbe bestimmt `color` je Kante.
+pub fn overlay_edges_by(mesh: &Mesh, color: impl Fn(Id<Edge>) -> [f32; 4]) -> Vec<LineVertex> {
     let mut out = Vec::new();
     for line in &mesh.edge_lines {
+        let color = color(line.edge);
         for seg in line.points.windows(2) {
             out.push(vertex(seg[0], color));
             out.push(vertex(seg[1], color));

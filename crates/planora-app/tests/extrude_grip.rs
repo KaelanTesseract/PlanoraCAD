@@ -365,6 +365,7 @@ fn grips_follow_keeps_drag_between_frames() {
         side2: None,
         taper_handle: true,
         taper: 0.0,
+        catch: true,
     };
     let a = ExtrudeGrips::follow(None, spec);
     assert!(a.grip(0).is_some() && a.grip(2).is_some() && a.grip(1).is_none());
@@ -699,6 +700,7 @@ fn value_label_shows_number_and_unit() {
         side2: Some(4.0),
         taper_handle: true,
         taper: 7.5,
+        catch: true,
     };
     assert_eq!(value_label(&spec, 0).as_deref(), Some("12,3 mm"));
     assert_eq!(value_label(&spec, 1).as_deref(), Some("4 mm"));
