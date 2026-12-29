@@ -482,7 +482,7 @@ Grenzen:
 - Steht im Bereich des Gewindes Material vor der Wand (Feder, Nase, D-Loch, schmaler Kopf), laufen die Gänge wie in Fusion unsichtbar darunter durch. Hat dieselbe Wand auch eine Nut oder ein Querloch, meldet das Programm einen Fehler.
 - „Fläche versetzen“, „Fläche ersetzen“, „Flächen verschieben“ und „Schale“ gehen an einem Körper mit Gängen nicht. Ändere die Fläche oder höhle den Körper vor dem Gewinde aus.
 - Die Vorschau rechnet im Hintergrund. Beim Bestätigen steht das Fenster, bis alles gerechnet ist, bei vielen Gängen auch länger. Zeichnungsansichten mit modellierten Gängen brauchen einen Moment: bei vier Gängen etwa eine Sekunde (mit Querloch bis drei), bei zwanzig etwa 2 bis 6 Sekunden, bei 200 Gängen von oben rund eine Minute.
-- Liegt die Gewindeachse schräg zum Blatt, dauert die Ansicht länger, bei vier Gängen meist 1 bis 7 Sekunden, bei zwanzig bis etwa eine halbe Minute. Am längsten rechnet der Blick genau längs der Gewindeflanke (M-Gewinde um 30° gekippt, Rohrgewinde G um 27,5°): bei vier Gängen etwa 15 Sekunden. „Abbrechen“ geht jederzeit. Ist der Körper mit dem Gewinde quer zur Achse ungleich skaliert, kann so eine Ansicht nach etwa einer Minute mit einer Meldung enden.
+- Liegt die Gewindeachse schräg zum Blatt, dauert die Ansicht länger, bei vier Gängen meist 1 bis 7 Sekunden, bei zwanzig bis etwa eine halbe Minute. Am längsten rechnet der Blick genau längs der Gewindeflanke (M-Gewinde um 30° gekippt, Rohrgewinde G um 27,5°): bei vier Gängen etwa 15 Sekunden. Solange die Ansicht rechnet, steht mitten in ihr auf dem Blatt „Abbrechen“, danach dort „Neu berechnen“. Ist der Körper mit dem Gewinde quer zur Achse ungleich skaliert, kann so eine Ansicht nach etwa einer Minute mit einer Meldung enden.
 
 ### Eigene Gewinde
 
@@ -733,7 +733,8 @@ Die Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrü
 - Ein Loch mit gerundetem Rand, das als Fläche oder mit „Optimiert“ halb über die Körperkante kopiert würde, meldet einen Fehler.
 - Eine Konstruktionsachse geht wie in Fusion nicht als Pfad.
 - Das Original lässt sich nicht abwählen.
-- Eine Anordnung hat höchstens 900 Exemplare je Körper.
+- Eine Anordnung hat höchstens 10 000 Exemplare je Körper oder Konstruktionselement und höchstens 1024 bei Flächen und Arbeitsschritten. Bei Körpern mit vielen Flächen ist früher Schluss: Alle Kopien zusammen dürfen höchstens eine Million Flächen haben.
+- Ordnest du nur den Schritt „Gewinde“ ohne seine Bohrung an oder spiegelst ihn, fehlt an der neuen Stelle die Wand für das Gewinde. Der Schritt ändert dann nichts und sagt das mit einem Hinweis. Wähle die Bohrung mit aus.
 
 ## Netz-Austausch (Export und Import)
 
@@ -1386,6 +1387,8 @@ Alles, was du baust, steht als Liste von Schritten im Dokument: Quader, Skizze, 
 - Löschen mit Folgen: Beim Löschen zeigt das Programm, welche weiteren Schritte davon betroffen sind, und fragt nach.
 - Fehler stehen an dem Schritt, der sie auslöst. Alles davor bleibt benutzbar; Schritte, die davon abhängen, werden übersprungen.
 
+- Beim Skizzieren: Der Baum bleibt bedienbar. Ein Klick auf eine Achse, einen Punkt oder eine Skizze projiziert sie, wenn „Projizieren“ gewählt ist. Ändert eine Aktion die Körper (Entfernen, Verschieben, Skalieren, Ausrichten) oder legt sie eine neue Skizze an, stellt das Programm die offene Skizze vorher fertig.
+
 **Was (noch) nicht geht**
 - Keine benannten Maße oder Gleichungen.
 - Die Ebene einer Skizze lässt sich mit „Skizzenebene neu festlegen“ ändern (nicht auf Features nach der Skizze).
@@ -1437,7 +1440,7 @@ Deine Arbeit bleibt jetzt erhalten. Gespeichert wird die Liste der Schritte aus 
 - Ein Doppelklick auf ein Dokument öffnet es in einem Tab; das Fenster bleibt offen. Ist es schon offen, wird sein Tab nur nach vorn geholt. Mit der Tab-Taste kommst du auf jede Kachel (ein Rahmen zeigt, wo du bist), Enter öffnet. Ein Rechtsklick auf eine Kachel bietet Umbenennen, Verschieben (nicht bei Projekten) und Löschen, mit den gewohnten Rückfragen.
 - „Neues Projekt“ legt ein Projekt an. Innerhalb eines Projekts oder Ordners gibt es „Neuer Ordner“ und „Neues Dokument“. Ein neues Dokument ist sofort da: Es wird als Version 1 gespeichert und in einem Tab geöffnet. „Aktualisieren“ unten liest alles noch einmal ein. „Projektverzeichnis …“ führt zu den Einstellungen.
 - **Miniaturen:** Das Programm malt sie im Hintergrund, die sichtbaren zuerst. Bis eine fertig ist, steht „Wird gerade erzeugt …“, das Fenster bleibt dabei bedienbar. Dafür legt es neben `dokument.json` zwei Zusatzdateien an: `vorschau.png` und `vorschau.json`. Es gibt nur eine Miniatur je Dokument, für die aktuelle Version und das aktuelle Design (hell oder dunkel). Die beiden Dateien gehören nicht zu den Versionen. Du kannst sie jederzeit löschen oder beim Sichern weglassen; das Programm macht sie wieder neu. Ist ein Dokument zu groß für eine Miniatur, steht „Miniatur zu aufwendig“. Ist das Malen früher einmal abgestürzt, steht „Miniatur nicht möglich“, bis es eine neue Version gibt.
-- Ein Dokument kann nur von einem Programm zur gleichen Zeit geändert werden. Ist es schon gesperrt, fragt PlanoraCAD, ob du die Sperre übernehmen willst.
+- Ein Dokument kann nur von einem Programm zur gleichen Zeit geändert werden. Ist es schon gesperrt, fragt PlanoraCAD sofort, noch vor dem Rechnen, ob du die Sperre übernehmen willst.
 - Alle zwei Minuten sichert das Programm geänderte, schon gespeicherte Dokumente automatisch (das ist keine neue Version). Nach einem Absturz bietet es beim nächsten Öffnen an, diesen Stand zurückzuholen oder zu verwerfen. Wählst du beim Schließen oder Beenden in der Frage „Änderungen speichern?“ „Verwerfen“, löscht das Programm auch diese Sicherung; beim nächsten Öffnen wird dann nichts angeboten.
 - Beschädigte oder zu neue Dateien werden mit einer Meldung abgelehnt; das geöffnete Dokument bleibt dabei unverändert.
 
@@ -1558,11 +1561,14 @@ Das Programm hat ein neues, ruhigeres Aussehen bekommen: dunkelgraue Flächen, d
 **Neuer Aufbau des Fensters (Modell-Ansicht):** Die Felder schweben jetzt frei über dem 3D-Bereich, der das ganze Fenster füllt.
 
 - Oben in der Mitte: das kleine Programmzeichen, das Menü und die Tabs. Unter „Hilfe“ → „Über PlanoraCAD“ stehen Version, Lizenz und die Herkunft der mitgelieferten Schriften und Symbole.
-- Links: der Baum mit den Arbeitsschritten (deine Projekte stehen im Fenster „Projekte“, Strg+O).
+- Links: der Baum mit den Arbeitsschritten (deine Projekte stehen im Fenster „Projekte“, Strg+O). Er bleibt auch beim Skizzieren stehen, die Werkzeugleiste der Skizze steht dann rechts daneben. Ist das Fenster zu schmal für beides, weicht der Baum.
 - Rechts: Eigenschaften und Versionen. Ein Umschalter im Feld wechselt zwischen beiden.
 - Unten: das Befehlsfeld mit Abkürzungen zu den Menüeinträgen, daneben Meldungen.
 - Die Felder lassen sich nicht verschieben oder andocken. Den Reiter Versionen blendest du im Menü Ansicht ein oder aus.
 - Klicken, Ziehen und das Mausrad auf einem Feld bewegen das Modell nicht. Dialoge liegen immer über den Feldern.
+- Befehlsfenster wie „Extrudieren“ oder „Bohrung“ öffnen rechts unter dem Navigationswürfel, damit sie das Modell nicht verdecken. Alle übrigen Fenster öffnen in der Mitte.
+- Kurze Meldungen verschwinden nach etwa zehn Sekunden von selbst, lange etwas später. Liegt der Zeiger darauf, bleiben sie stehen.
+- Passen nicht alle Tabs in die Zeile, rollst du sie mit dem Mausrad.
 - „Alles anpassen“ zentriert das Modell in dem Bereich, der zwischen den Feldern frei bleibt.
 - Das Fenster ist mindestens 800 × 600 groß. Kleiner lässt es sich nicht ziehen.
 
@@ -1618,7 +1624,7 @@ Die Tasten sind ab Werk wie in gängigen CAD-Programmen: zum Beispiel E extrudie
 - **Nachschlagen:** „Ansicht → Tastenkürzel …“ öffnet eine Übersicht mit Suchfeld. Man kann nach dem Namen oder nach der Taste suchen. Eine Taste dafür kannst du in den Einstellungen vergeben. Die Taste S öffnet dagegen die Befehlsbox (siehe „Bedienung: Markierungsmenü, Befehlsbox und Auswahlwerkzeuge“).
 - **Maus in der 3D-Ansicht:** Die mittlere Taste schwenkt, Umschalt und mittlere Taste drehen, das Rad zoomt. Ein Doppelklick mit der mittleren Taste oder F6 passt ein (siehe [Ansicht und Navigation](#ansicht-und-navigation)). Die linke Taste wählt (Klick, Fenster, Freihand oder Malen, siehe [3D-Auswahl](#3d-auswahl)) und dreht nur noch am Navigationswürfel; auch Umschalt und linke Taste schwenken nicht mehr. In der Skizze mit dem Auswahlwerkzeug zieht Umschalt und linke Taste auf freier Fläche einen Rahmen. Auch die Mausbewegungen lassen sich in den Einstellungen ändern.
 - **Esc bei offener Auswahlliste:** schließt nur die Liste. Das Fenster dahinter bleibt offen, erst ein zweites Esc schließt es.
-- Während du in ein Feld tippst oder ein Fenster offen ist, lösen die Tasten für Modell, Skizze und Zeichnung nichts aus.
+- Während du in ein Feld tippst oder ein Fenster offen ist, lösen die Tasten für Modell, Skizze und Zeichnung nichts aus. Ausnahme ist F6: Einpassen geht auch bei offenem Befehlsfenster.
 
 Welche üblichen Kürzel noch fehlen, weil es die Funktion noch nicht gibt, steht in `docs/superpowers/offene-punkte.md`, Abschnitt „Tastenkürzel“.
 

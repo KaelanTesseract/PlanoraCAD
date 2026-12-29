@@ -795,7 +795,7 @@ Stand: 2026-10-16. Zeichnung und Skizze haben den neuen Aufbau mit schwebenden F
 - C2 Home = Isometrisch und „Alles einpassen“.
 - C3 Klick: Fläche = Ansicht auf diese Fläche; Kante = Blick entlang der Kantennormalen; Ecke = Blick auf die Ecke im Isometrie-Winkel.
 - C4 Beschriftungsausrichtung: Seitenflächen „oben“ = +Z, Oben-Fläche „oben“ = +Y, Unten-Fläche „oben“ = −Y, „rechts“ = oben × Normale (nie gespiegelt).
-- C5 Skizzenmodus: Leiste links ersetzt das linke Feld, Feld rechts ersetzt Eigenschaften/Versionen, Fußfeld ersetzt das Befehlsfeld.
+- C5 Skizzenmodus: Leiste links ersetzt das linke Feld, Feld rechts ersetzt Eigenschaften/Versionen, Fußfeld ersetzt das Befehlsfeld. (Seit 2026-12-29 bleibt der Browser links stehen, die Leiste steht rechts daneben.)
 - C6 Zeichnungsmodus: Werkzeugfeld (`TOOL_H` 76) unter dem oberen Feld, Ansichtsfeld ersetzt Eigenschaften/Versionen, Hinweisfeld ersetzt das Befehlsfeld.
 - C7 `drawing_view::show_with` und `sketch_panel::show` zeichnen ihre Felder selbst; ohne Shell im `ctx` rechnen sie das Layout aus `ctx.content_rect()`.
 - C8 Das Befehlsfeld gibt es nur im Modell; in Skizze und Zeichnung erreichen Befehle den Nutzer über das Menü.
@@ -1334,7 +1334,7 @@ Stand: 2026-10-20 (Zweig `feature/rueckgaengig`, Basis `master` @ `6685f3e`). Je
 - **Auswahl nach Rückgängig:** Der gewählte Körper bleibt gewählt und folgt dem Körper durch Verschieben, Verrunden und Boolesche Operationen (vorwärts und rückwärts); gibt es ihn nicht mehr, wird er abgewählt. Flächen- und Kantenwahl und Hervorhebung werden beim vollen Zurückladen geleert; bei Schritten nur an der Zeichnung bleiben sie. Kamera und Hell/Dunkel bleiben immer.
 - **Fenster:** Nach jedem gelungenen Rückgängig/Wiederholen schließen alle offenen Fenster und Rückfragen des Tabs (sie halten Kennungen des alten Standes). Ein Export, der gerade schreibt, wird nicht geschlossen (dann ist Rückgängig gesperrt).
 - **Tastenschutz:** Strg+Z und Strg+Y wirken nicht, wenn getippt wird (dort gilt das Rückgängig des Feldes), bei offenem Fenster, bei offener Rückfrage, im Fenster „Über“, bei offenen Rückfragen der Felder Projekte und Versionen, bei gedrückter Maustaste und während ein Export schreibt. Gesperrt heißt: die Taste bleibt unverbraucht, es gibt keine Meldung. Menü und Knöpfe gehen auch bei offenem Fenster und schließen es; ungespeicherte Eingaben darin gehen verloren. In alten Versionen (nur lesbar), bei offener Rückfrage und während ein Export schreibt, sind sie gesperrt, mit Grund im Hinweis.
-- **Hinweis in der Statuszeile:** `AppState::info` (neu, getrennt von `message`) zeigt „Rückgängig: <Aktion>“ bzw. „Wiederholen: <Aktion>“ in der normalen Textfarbe (nicht in der Fehlerfarbe). Er bleibt stehen, bis ein neuer Schritt entsteht oder eine Meldung kommt; in der Skizze steht er hinter „Skizzen-Modus: <Name> ·“. Eine Meldung hat Vorrang.
+- **Hinweis in der Statuszeile:** `AppState::info` (neu, getrennt von `message`) zeigt „Rückgängig: <Aktion>“ bzw. „Wiederholen: <Aktion>“ in der normalen Textfarbe (nicht in der Fehlerfarbe). Er bleibt stehen, bis ein neuer Schritt entsteht oder eine Meldung kommt; in der Skizze steht er hinter „Skizzen-Modus: <Name> ·“. Eine Meldung hat Vorrang. Seit 2026-12-29 blendet sie sich nach zehn Sekunden aus (lange Texte später, unter dem Zeiger gar nicht).
 - **Namen** der Schritte (`planora-app/src/undo_labels.rs`) werden aus dem Unterschied von vorher und nachher abgeleitet, nicht an den Aufrufstellen gesetzt; die Reihenfolge der Regeln steht im Quelltext. Ohne passende Regel heißt der Schritt „Ändern“. Netz-Körper: „Netz importieren“, bei Lageänderung „Verschieben“.
 - **Dateien:** neu `history.rs`, `undo_labels.rs` (beide `planora-app`); `Document::restore`, `Snapshot::same_content/same_model`, `RestoreKind`, `PartialEq` für Skizzen (`planora-feature`); `AppState::restore_document`; `DocTab` mit Verlauf. Kernel, Netz, STEP, Austausch, Projekt, Skizze, Zeichnung, Render, Mathe, Abhängigkeiten, `deny.toml` und das Dateiformat sind unverändert.
 
@@ -5885,5 +5885,16 @@ Zusammengefasst aus allen älteren Handlisten; dort steht am Punkt, was erledigt
 - **Klicken und Halten, zweite Zeile wählt die vordere Fläche:** nicht nachstellbar. In fünf Blickrichtungen, Bild für Bild und mit Drücken und Loslassen in einem Bild, wählt die zweite Zeile die hintere Fläche, und nur sie ist als gewählt gefärbt (Tests in `tests/hold_menu.rs`). Der Klick kommt nicht noch einmal in der Ansicht an. Irreführend war die Anzeige: Die hintere Fläche ist von vorn verdeckt, und sofort nach der Wahl leuchtete die Fläche unter dem ruhenden Zeiger auf. Jetzt liegt der Umriss der gezeigten Zeile über dem Modell, und nach der Wahl leuchtet erst wieder etwas, wenn sich der Zeiger bewegt. Prüfpunkt Handtest.
 - **Zwei Zeilen „Fläche“:** wie in Fusion gemessen (G37), bleibt.
 - **Pfeil an Fase und Rundung** (eigene Festlegung, in Fusion nur an der Rundung gesehen, die Stelle nicht gemessen): Er sitzt in der Mitte der Fläche und steht senkrecht auf ihr. Er zeigt dorthin, wohin die Fläche mit wachsendem Wert wandert: an einer Außenkante in den Körper, in einer Innenecke heraus. Der Pfeil wandert um den Wert, die Fläche selbst etwas weniger (Fase an rechtwinkliger Kante: Faktor 0,71).
-- **Befehlsfenster öffnen in der Mitte:** Absicht (Entscheidung D1 des Nutzers, D3), darum nicht geändert. In Fusion stehen sie rechts. Ob sie dorthin sollen, entscheidet der Nutzer; eine verschobene Stelle gilt nur bis zum Programmende.
+- **Befehlsfenster:** öffnen seit Commit 8a15a73d wie in Fusion rechts unter dem Navigationswürfel, alle übrigen Fenster in der Mitte. Eine verschobene Stelle gilt nur bis zum Programmende.
 - **Startpunkt der Pfad-Anordnung:** Zahl von 0 bis 1 wie in Fusion (F34). Der Hinweis dazu steht schon am Feldnamen.
+
+## Handtest dev.10, Nachprüfung Teil 1 und 2 (Paket 3j, Stand 2026-12-29)
+
+Alle 15 Funde sind behoben. Eigene Festlegungen dabei:
+
+- **Browser beim Skizzieren:** Er bleibt links, die Werkzeugleiste steht rechts daneben. Bleibt dann zu wenig freie Fläche, weicht der Browser wie bisher. Entfernen, Verschieben, Skalieren, Ausrichten von Körpern und eine neue Skizze aus dem Baum stellen die offene Skizze vorher fertig. Augen, Namen und Auswahl lassen sie offen.
+- **Abgedockter Baum:** Er bleibt auch beim Skizzieren in seinem Fenster. Ob es noch auf einem Monitor liegt, prüft das Programm weiter bei jedem Wechsel zwischen Modell und Skizze.
+- **Unterdrückter Grundkörper:** Die Zeile des Körpers bleibt bei Extrudieren und Drehen auf dem unterdrückten Schritt. Eine Bohrung trägt ohnehin den Namen ihres Körpers, ihre Zeile bleibt wie bisher (H3).
+- **Kurzmeldungen:** zehn Sekunden wie die Meldungen der Plug-ins, lange Texte 0,08 s je Zeichen, unter dem Zeiger bleiben sie stehen. Fehlermeldungen bleiben, bis etwas Neues geschieht.
+- **F6 bei offenem Fenster:** Während ein Feld tippt, gilt nur eine Funktionstaste. Ist „Einpassen“ auf einen Buchstaben gelegt, gehört er dem Feld.
+- **Bündiges Werkzeug:** Es liegt nur an gemeinsamen Flächen vorn. Liegt es ganz im Zielkörper, bleibt es verdeckt.
