@@ -2015,6 +2015,7 @@ pub(crate) fn begin_save(ws: &mut Workspace, as_new: bool) {
             parent: Vec::new(),
             name,
             comment: String::new(),
+    tab.state.info_until = None;
         }
     } else {
         Prompt::SaveComment {

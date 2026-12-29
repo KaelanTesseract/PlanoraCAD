@@ -404,6 +404,8 @@ pub struct AppState {
     /// in der normalen Textfarbe. Eine Meldung in `message` hat Vorrang; der Hinweis endet mit
     /// dem nächsten Verlaufsschritt oder einer Meldung ([`crate::workspace::DocTab::observe_history`]).
     pub info: Option<String>,
+    /// Bis wann (egui-Zeit) der genannte Hinweis steht ([`AppState::expire_info`]).
+    pub(crate) info_until: Option<(String, f64)>,
     /// Der Hinweis `info` beschreibt die Änderung, aus der der nächste Verlaufsschritt wird (etwa
     /// die Zusammenfassung von „STEP importieren“): dieser eine Schritt beendet ihn nicht.
     pub info_outlives_step: bool,
@@ -1818,6 +1820,7 @@ impl AppState {
             chord_tolerance,
             message: None,
             info: None,
+            info_until: None,
             info_outlives_step: false,
             list_request: None,
             list_grey: Vec::new(),
@@ -4106,9 +4109,6 @@ impl AppState {
     /// Benennt ein Feature um (leere Namen sind ungültig) und aktualisiert die Körpernamen.
     pub fn rename_feature(&mut self, id: FeatureId, name: &str) -> Result<(), String> {
         let renamed = self.document.rename(id, name);
-        self.show_new_names(renamed)
-    }
-
         // Auch die gerade offene Skizze zeigt sofort ihren neuen Namen.
         if renamed.is_ok()
             && self.open_sketch_id() == Some(id)
@@ -4116,6 +4116,37 @@ impl AppState {
         {
             draft.sketch.name = self.document.object_name(id).to_string();
         }
+        self.show_new_names(renamed)
+    }
+
+    /// Lässt den Hinweis `info` nach derselben Zeit verschwinden wie die Meldung eines Plug-ins
+    /// ohne eigene Angabe, lange Texte nach ihrer Lesezeit. Liegt der Zeiger auf der Statuszeile
+    /// (`held`), bleibt er stehen. Liefert die Sekunden bis dahin. Fehler (`message`) bleiben.
+    pub(crate) fn expire_info(&mut self, now: f64, held: bool) -> Option<f64> {
+        /// Lesezeit je Zeichen.
+        const READ_S: f64 = 0.08;
+        let Some(info) = &self.info else {
+            self.info_until = None;
+            return None;
+        };
+        let until = match &self.info_until {
+            Some((text, until)) if text == info => *until,
+            _ => now + (info.chars().count() as f64 * READ_S).max(crate::plugin_status::SHOWN_S),
+        };
+        let until = if held {
+            until.max(now + crate::plugin_status::HOLD_S)
+        } else {
+            until
+        };
+        if until <= now {
+            self.info = None;
+            self.info_until = None;
+            return None;
+        }
+        self.info_until = Some((info.clone(), until));
+        Some(until - now)
+    }
+
     /// Benennt den Körper `index` um: eine Kopie selbst, sonst das Feature, das den Namen trägt.
     pub fn rename_body(&mut self, index: usize, name: &str) -> Result<(), String> {
         let Some(r) = self.bodies.get(index).map(|b| b.source) else {
@@ -6107,6 +6138,12 @@ pub enum IncludePick {
 
 /// Meldung zu einem Fehler des Ebenenschnitts (`section`) oder der Silhouette, mit dem Text des
 /// Befehls statt dem des Rechners.
+/// Läuft die Strecke `a`–`b` längs des Einheitsvektors `n`?
+pub(crate) fn along(a: DVec3, b: DVec3, n: DVec3) -> bool {
+    let d = b - a;
+    d.length() > 0.0 && d.cross(n).length() <= 1e-9 * d.length()
+}
+
 fn section_error(e: &planora_kernel::SectionError, section: bool) -> Msg {
     use planora_kernel::SectionError;
     match (e, section) {
@@ -6138,12 +6175,6 @@ fn seam_edges(solid: &Solid) -> std::collections::HashSet<Id<Edge>> {
             faces.entry(he.edge).or_default().push(fid);
         }
     }
-/// Läuft die Strecke `a`–`b` längs des Einheitsvektors `n`?
-pub(crate) fn along(a: DVec3, b: DVec3, n: DVec3) -> bool {
-    let d = b - a;
-    d.length() > 0.0 && d.cross(n).length() <= 1e-9 * d.length()
-}
-
     faces
         .into_iter()
         .filter(|(_, fs)| fs.len() >= 2 && fs.iter().all(|f| *f == fs[0]))
@@ -8327,6 +8358,9 @@ impl AppState {
                     .ok_or_else(|| crate::msg!("sketch-include-failed"))?;
                 let source = link.then_some(CopySource::Projected(r));
                 return self.place_projection(
+                if along(piece.0.point(piece.1), piece.0.point(piece.2), frame.z) {
+                    return Err(crate::msg!("sketch-project-axis-perpendicular"));
+                }
                     &[piece],
                     &[source],
                     true,
@@ -8358,9 +8392,6 @@ impl AppState {
         let mut skipped_other = 0;
         for e in edges {
             let edge_ref = if link {
-                if along(piece.0.point(piece.1), piece.0.point(piece.2), frame.z) {
-                    return Err(crate::msg!("sketch-project-axis-perpendicular"));
-                }
                 match planora_feature::EdgeRef::from_edge(&solid, e, &tol) {
                     Ok(r) => Some(CopySource::Edge(r)),
                     Err(err) if single => {

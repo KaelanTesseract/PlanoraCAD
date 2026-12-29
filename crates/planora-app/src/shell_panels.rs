@@ -729,6 +729,10 @@ pub fn show_fields(ctx: &egui::Context, app: &mut PlanoraApp) -> egui::Rect {
     // des Programms).
     let shown = plugin_status_shown(app, now).is_some();
     app.ws.plugins.status.hover(now, clicks.hovered && shown);
+    let state = &mut app.ws.active_tab_mut().state;
+    if let Some(left) = state.expire_info(now, clicks.hovered) {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+    }
     // Ein Klick auf den Text zeigt den Verlauf der Plug-in-Meldungen.
     let mut chosen = clicks.extra;
     if let Some(text) = &clicks.text {
@@ -977,6 +981,8 @@ fn top_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
                     .max_rect(area_rect)
                     .layout(egui::Layout::left_to_right(egui::Align::Min)),
             );
+            // Das Mausrad rollt die Tabs auch ohne Umschalt.
+            strip.style_mut().always_scroll_the_only_direction = true;
             let area = egui::ScrollArea::horizontal()
                 .id_salt("planora-field-tabs")
                 .auto_shrink([true, true]);

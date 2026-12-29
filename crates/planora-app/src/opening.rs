@@ -201,7 +201,9 @@ fn finish(ws: &mut Workspace, wait: Duration) {
             tr!("background-opening-cancelled")
         };
         ws.opening = None;
-        ws.active_tab_mut().state.info = Some(text);
+        let state = &mut ws.active_tab_mut().state;
+        state.info = Some(text);
+        state.info_until = None;
         return;
     }
     let result = match o.job.wait_for(wait) {
