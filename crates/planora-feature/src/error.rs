@@ -79,7 +79,7 @@ impl fmt::Display for FeatureError {
             FeatureError::ForwardReference => tr!("feature-err-forward-reference"),
             FeatureError::FaceNotFound { origin, role } => {
                 let (role, dropped) = crate::face_refs::strip_dropped(role);
-                let role = crate::role_label::role_label(role);
+                let role = crate::role_label(role);
                 if dropped {
                     tr!(
                         "feature-err-face-profile-dropped",
@@ -95,8 +95,8 @@ impl fmt::Display for FeatureError {
                 }
             }
             FeatureError::EdgeNotFound { a, b } => {
-                let a = crate::role_label::role_label(crate::face_refs::strip_dropped(a).0);
-                let b = crate::role_label::role_label(crate::face_refs::strip_dropped(b).0);
+                let a = crate::role_label(crate::face_refs::strip_dropped(a).0);
+                let b = crate::role_label(crate::face_refs::strip_dropped(b).0);
                 tr!("feature-err-edge-not-found", a = a.as_str(), b = b.as_str())
             }
             FeatureError::UntaggedFace => tr!("feature-err-untagged-face"),

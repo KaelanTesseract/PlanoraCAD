@@ -278,10 +278,29 @@ fn numbered_role(role: &str) -> Option<String> {
     })
 }
 
+/// Marke einer Bohrung („Bohrung 3.7 Wand“: Kennung und Zone); `None` für alles andere.
+fn bore_role(role: &str) -> Option<String> {
+    let (key, zone) = role.strip_prefix("Bohrung ")?.split_once(' ')?;
+    if key.is_empty() || !key.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    let zone = match zone {
+        "Wand" => tr!("kernel-role-bore-wall"),
+        "Senkung" => tr!("kernel-role-bore-sink"),
+        "Senkboden" => tr!("kernel-role-bore-sink-floor"),
+        "Verjüngung" => tr!("kernel-role-bore-taper"),
+        "Spitze" => tr!("kernel-role-bore-tip"),
+        "Boden" => tr!("kernel-role-bore-floor"),
+        "Deckel" => tr!("kernel-role-bore-top"),
+        _ => return None,
+    };
+    Some(tr!("kernel-role-bore", key = key, zone = zone))
+}
+
 /// Anzeigename einer Flächenmarke (`FaceTag.role`) in der aktuellen Sprache. Die Marke selbst
 /// ist ein gespeicherter Bezeichner und bleibt deutsch („Deckel“, „Boden“, „Anfang“, „Ende“
 /// (Stirnflächen einer Teildrehung), „Wand n“, „Fläche n“, „Ecke n“, „STEP-Fläche n“,
-/// „Rundung n“, „Fase n“, „Loch k, Wand n“); nur wo sie angezeigt
+/// „Rundung n“, „Fase n“, „Loch k, Wand n“, „Bohrung k Wand“); nur wo sie angezeigt
 /// wird, geht sie durch diese Funktion. Der Zusatz einer Kopie ([`copy_role`]) fällt weg; unbekannte
 /// Marken bleiben sonst unverändert.
 pub fn role_label(role: &str) -> String {
@@ -298,7 +317,7 @@ pub fn role_label(role: &str) -> String {
     if let Some(label) = numbered_role(role) {
         return label;
     }
-    if let Some(label) = shell_role(role) {
+    if let Some(label) = bore_role(role).or_else(|| shell_role(role)) {
         return label;
     }
     // Verbund-Marke „korpus/Deckel“ oder „magnete#3/Wand 1“: Schlüssel und Rest einzeln.

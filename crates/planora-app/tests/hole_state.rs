@@ -305,7 +305,11 @@ fn errors_name_their_field() {
     };
     assert_eq!(
         named_error(&to_side, &target(&partial)),
-        tr!("field-error", label = tr!("revolve-target"), error = partial)
+        tr!(
+            "field-error",
+            label = tr!("revolve-target"),
+            error = partial
+        )
     );
     // Ohne Feld bleibt die Meldung, wie sie ist.
     let other = HoleError {

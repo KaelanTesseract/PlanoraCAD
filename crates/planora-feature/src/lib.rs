@@ -64,7 +64,6 @@ pub mod recompute;
 pub mod refs;
 mod revolve_build;
 pub mod revolve_options;
-mod role_label;
 pub mod selection_sets;
 pub mod shell;
 mod sketch_display;
@@ -194,6 +193,7 @@ pub use parts_sheets::{
     parts_sheet_rename,
 };
 pub use placement::{BodyMove, LineRef, Motion, Space};
+pub use planora_kernel::blend::topo::role_label;
 pub use plugin_bodies::{
     CompoundBuild, DocumentMeshLimitGuard, ExtrudeDirection, MAX_BODY_OPS,
     MAX_DOCUMENT_PLUGIN_MESH_BYTES, MAX_FOLDER_CHARS, MAX_NOTE_CHARS, MAX_PARAMS_BYTES,
@@ -218,7 +218,6 @@ pub use revolve_build::{ROTATION_SIGN, RevolveAxisGeometry};
 pub use revolve_options::{
     RevolveAxisRef, RevolveDirection, RevolveExtent, RevolveOptions, RevolveSide2,
 };
-pub use role_label::role_label;
 pub use selection_sets::{
     MAX_SELECTION_SET_NAME_CHARS, SelectionSet, SelectionSetId, SelectionSets, SetItem,
 };
