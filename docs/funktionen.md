@@ -553,8 +553,8 @@ Die Schale steht in der Zeitleiste und lässt sich dort bearbeiten, unterdrücke
 **Grenzen**
 
 - Ist die Wand so dick, dass kein Hohlraum bleibt, meldet das Programm das und ändert keinen Körper.
-- Freiformflächen (etwa aus STEP-Dateien) lassen sich noch nicht aushöhlen.
-- „Abgerundet“ geht nur an geraden Kanten und Kreiskanten.
+- Auch ovale und freie Flächen lassen sich aushöhlen. Die Wand muss dann so dünn sein, dass innen keine Fläche und keine Kante verschwindet; sonst kommt eine Meldung. Die Spitze eines ovalen Kegels geht nicht.
+- „Abgerundet“ geht auch an Ellipsen und freien Kurven. Nur an manchen verwinkelten Körpern mit freien Kanten kommt eine Meldung; dann „Scharfkantig“ wählen.
 - Ein Körper, der schon einen geschlossenen Hohlraum hat, wird abgelehnt. Ein offener lässt sich nochmals aushöhlen.
 - Elliptische Flächen (ungleichmäßig gestreckte Zylinder und Kegel) lassen sich noch nicht aushöhlen; die Meldung nennt die Fläche.
 
@@ -594,7 +594,7 @@ Ein Faktor muss größer als 0 sein; Formeln und Parameter gehen auch. Du kannst
 
 Die Ansicht zeigt das Ergebnis sofort, das Dokument ändert erst „OK“. Lässt sich ein Körper nicht so strecken, bleibt das Fenster offen und nennt den Grund. Ein Doppelklick auf den Schritt in der Zeitleiste öffnet das Fenster wieder: Körper, Punkt, Typ und Faktoren sind änderbar, spätere Schritte bleiben an ihrem Körper.
 
-Streckst du runde Körper je Achse verschieden, werden aus Zylindern und Kegeln ovale. Damit kannst du weiterarbeiten wie mit runden, zum Beispiel bohren, vereinigen, runden, fasen, messen, zeichnen und als STEP speichern. Ist der Radius größer als die engste Stelle des Ovals, nennt die Meldung den größten möglichen. Ovale Flächen lassen sich verschieben und durch Ebenen ersetzen, und ihre Nachbarn kannst du versetzen; sie bleiben dabei genau oval. Eine Schale, eine Verjüngung und das Versetzen einer ovalen Fläche selbst gehen nicht; die Meldung nennt die Fläche. Netz-Körper lassen sich nicht skalieren.
+Streckst du runde Körper je Achse verschieden, werden aus Zylindern und Kegeln ovale. Damit kannst du weiterarbeiten wie mit runden, zum Beispiel bohren, vereinigen, runden, fasen, messen, zeichnen und als STEP speichern. Ist der Radius größer als die engste Stelle des Ovals, nennt die Meldung den größten möglichen. Ovale Flächen lassen sich verschieben und durch Ebenen ersetzen, und ihre Nachbarn kannst du versetzen; sie bleiben dabei genau oval. Versetzt du eine ovale Fläche selbst oder höhlst du den Körper aus, wird die neue Fläche eine freie. Eine Verjüngung geht nicht; die Meldung nennt die Fläche. Netz-Körper lassen sich nicht skalieren.
 
 **Kopieren und Einfügen (Strg+C, Strg+V).** Strg+C merkt sich die gewählten Körper. Strg+V legt Kopien davon an derselben Stelle an und öffnet „Verschieben/Kopieren“, damit du sie gleich wegziehen kannst. Brichst du das Fenster ab, bleiben die Kopien an ihrem Platz; Strg+Z nimmt sie zurück. Eine Kopie hängt am Original: Ändert sich das Original vor dem Kopieren im Verlauf, ändert sie sich mit. Kopierte Körper lassen sich nur in ihrem eigenen Dokument einfügen, nicht in einem anderen Tab (anders als Kurven einer Skizze).
 

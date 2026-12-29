@@ -17,9 +17,9 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Modellierte Gewinde: Mit dem Haken „Modelliert“ in „Gewinde“ und „Bohrung“ entstehen echte Gänge im Körper, auch in STEP, STL, 3MF und in der Zeichnung, höchstens 200 Gänge je Fläche. Eine Zeichnungsansicht mit 20 Gängen rechnet etwa 5 bis 8 Sekunden, mit sehr vielen Gängen Minuten.
 - Eigene Gewinde: Fehlt eine Größe, trägst du sie in die Datei `threads.json` ein. Sie steht dann bei „Gewinde“ und „Bohrung“ zur Wahl.
 - „Objektsichtbarkeit“ kann Gewinde aus- und einblenden.
-- Schale (Wandstärke) wie in Fusion: Körper mit gleichmäßiger Wand aushöhlen, zum Beispiel Gehäuse für den 3D-Druck. Flächen zum Öffnen oder ganze Körper wählen, Wand nach innen, außen oder beiden Seiten, Ecken scharfkantig oder abgerundet, mit Vorschau und Pfeil zum Ziehen (Menü „Bearbeiten“ → „Schale …“).
+- Schale (Wandstärke) wie in Fusion: Körper mit gleichmäßiger Wand aushöhlen, zum Beispiel Gehäuse für den 3D-Druck. Flächen zum Öffnen oder ganze Körper wählen, Wand nach innen, außen oder beiden Seiten, Ecken scharfkantig oder abgerundet, mit Vorschau und Pfeil zum Ziehen (Menü „Bearbeiten“ → „Schale …“). Geht auch an ovalen und freien Flächen.
 - Drücken/Ziehen mit Q wie in Fusion, auch im Markierungsmenü: Je nach Auswahl extrudierst du eine Skizze, rundest eine Kante oder versetzt eine Fläche. An der Endfläche einer Extrusion ändert es deren Abstand, an einer Rundung den Radius.
-- Fläche versetzen: Flächen, Bohrungen und Zapfen eines fertigen Körpers um einen Abstand verschieben. Rundungen und Fasen am Rand wandern mit.
+- Fläche versetzen: Flächen, Bohrungen und Zapfen eines fertigen Körpers um einen Abstand verschieben. Rundungen und Fasen am Rand wandern mit. Geht auch an ovalen und freien Flächen.
 - Fläche ersetzen: Flächen eines Körpers auf eine andere Fläche oder Ebene setzen.
 - Verschieben/Kopieren (Taste M): Du kannst jetzt einen oder mehrere Körper auf einmal bewegen und drehen und siehst die neue Lage sofort. Zieh an den Griffen, tippe Abstände und Winkel ein, dreh um eine Achse oder setz einen Punkt genau auf einen anderen. Mit „Kopie erstellen“ bleibt das Original stehen.
 - Flächen verschieben: Stell in „Verschieben/Kopieren“ (Taste M) „Objekt verschieben“ auf „Flächen“, und du bewegst einzelne Flächen statt des ganzen Körpers. Zieh einen Deckel höher, setz eine Bohrung an eine andere Stelle oder kipp eine Wand; der Rest des Körpers passt sich an, und die Vorschau zeigt es gleich.
@@ -65,7 +65,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 ### Hinweise
 
 - Neue Tasten im Modell: Q, H, M, Strg+C und Strg+V. Du kannst sie wie alle anderen in „Datei → Einstellungen …“ ändern.
-- Bekannte Grenzen: Netz-Körper lassen sich mit den neuen Befehlen nicht bewegen (das geht nur im Eigenschaftenfenster) und nicht skalieren. Runden, Fasen, „Fläche ersetzen“ und „Flächen verschieben“ gehen auch an ovalen Flächen, und ihre Nachbarn lassen sich versetzen. Schalen, Verjüngen und das Versetzen einer ovalen Fläche selbst gehen nicht. Aus STEP-Dateien kommen ovale Flächen als Freiformflächen zurück, Form und Volumen bleiben gleich. Ausrichten geht nicht an Kugel-, Torus- und Freiformflächen und nicht an Ebenen und Achsen. Analysen sind ausgeblendet, solange die Vorschau läuft.
+- Bekannte Grenzen: Netz-Körper lassen sich mit den neuen Befehlen nicht bewegen (das geht nur im Eigenschaftenfenster) und nicht skalieren. Verjüngen geht an ovalen Flächen nicht. Aus STEP-Dateien kommen ovale Flächen als Freiformflächen zurück, Form und Volumen bleiben gleich. Ausrichten geht nicht an Kugel-, Torus- und Freiformflächen und nicht an Ebenen und Achsen. Analysen sind ausgeblendet, solange die Vorschau läuft.
 
 ## 0.0.2-dev.9
 

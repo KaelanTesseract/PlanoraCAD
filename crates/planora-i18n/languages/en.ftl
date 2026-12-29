@@ -3366,7 +3366,6 @@ kernel-boolean-not-closed = The result is not closed
 kernel-boolean-result-invalid = The result is invalid: { $msg }
 kernel-boolean-empty-result = The result is empty
 kernel-boolean-invalid-input = An input body is invalid: { $msg }
-kernel-face-op-freeform = Bodies with freeform faces cannot be shelled yet.
 kernel-face-op-round-edge = “Rounded” does not work at one of the edges of this body. Choose “Sharp”.
 kernel-face-op-too-thick = The wall is too thick for this body. Choose a smaller thickness or other faces.
 kernel-face-op-thickness = The thickness must be greater than 0.

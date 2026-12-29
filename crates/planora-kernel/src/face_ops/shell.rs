@@ -782,7 +782,7 @@ impl Job<'_> {
         let slack = DISTANCE_SLACK * self.tol.linear;
         // Weiter Entferntes ändert an den Vergleichen unten nichts.
         let near = t + 4.0 * slack;
-        let kept: Vec<(FaceGeom, Vec<Seg>, f64, (DVec3, DVec3))> = solid
+        let kept: Vec<_> = solid
             .faces
             .iter()
             .filter(|(id, _)| !self.is_removed(*id))

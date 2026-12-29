@@ -455,9 +455,9 @@ Größe: **S** eine Stelle, **M** mehrere Funktionen, **L** neues Modul mit eige
 | 5.1 | Ovale runden und fasen | M | 4.2 | Tabelle 3.4 ohne Schale, Meldung bei r 7 |
 | 5.2 | Ovale in der Hülle: Ersetzen, Verschieben, Deckel | M | – | T-C2 Nachtrag, Deckel +2 |
 | 5.3 | `offset_fitted`, `least_radius`, `extended` | L | – | **fertig**, siehe Abschnitt 8 |
-| 5.4 | Mantel und Freiform versetzen, `Track`, strenger Umbau | L | 5.2, 5.3 | T-C1, T-C2 Versetzen; dazu die erste Lücke aus Abschnitt 8 |
-| 5.5 | Schale an Oval und Freiform, scharf | L | 5.3 | T-C1, T-C2 Schale, Splinequader innen; dazu die zweite Lücke aus Abschnitt 8 |
-| 5.6 | Schale „Abgerundet“ | M | 5.5 | T-C3; dazu die dritte Lücke aus Abschnitt 8 |
+| 5.4 | Mantel und Freiform versetzen, `Track`, strenger Umbau | L | 5.2, 5.3 | **fertig** ohne die erste Lücke, siehe Abschnitt 8 |
+| 5.5 | Schale an Oval und Freiform, scharf | L | 5.3 | **fertig**, siehe Abschnitt 8 |
+| 5.6 | Schale „Abgerundet“ | M | 5.5 | **fertig**, siehe Abschnitt 8 |
 | 5.7 | Ovale teilen, Silhouette für Ovale | M | – | **fertig**, siehe Abschnitt 8 |
 | 5.8 | `trim_by_sheet`, „Bis“ | M | – | **fertig**, siehe Abschnitt 8 |
 | 5.9 | Umriss von Freiform, Freiform als Werkzeug | L | 5.8 | Halbellipsoid 5 F, Ellipsoid Z |
@@ -475,11 +475,34 @@ Größe: **S** eine Stelle, **M** mehrere Funktionen, **L** neues Modul mit eige
 
 ## 8. Nach dem Bau: Abweichungen und offene Lücken (28.12.2026)
 
-**Lücken gegen Fusion, die 5.3 bis 5.6 mitlösen sollen, soweit möglich** (5.3 hat nur die Fläche gebracht, darum bei 5.4 bis 5.6):
+**Feste Regel: Eine Versatzfläche entsteht immer aus der ursprünglichen Fläche, nie aus einer schon versetzten.** Hin und zurück um dasselbe Maß trifft sonst nur auf bis zu 6e-4 mm (siehe 5.3). Innerhalb eines Schritts hält der Umbau das ein. Zwei Schritte „Fläche versetzen“ hintereinander gehen weiter von der Fläche des ersten Schritts aus; ein Merker dafür ist bewusst nicht eingebaut.
 
-1. Eine einzelne Wand versetzen, wenn ihre Nachbarn ungleich geneigt sind (5.4).
-2. Schale an einem Körper mit einer Fase am stehenden Deckel (5.5).
-3. Schale „Abgerundet“ über einer elliptischen Kante (5.6).
+**Die drei Lücken aus 4.7:**
+
+1. Eine einzelne Wand versetzen, wenn oben und unten ungleich geneigt ist: **bleibt eine Meldung.** Nach dem Versatz liegen die beiden Fugen an der Ecke auseinander, etwa 0,018 mm je mm Versatz. Die Rundung r 5 müsste über dieses Kantenstück rollen: drei Zylinder, deren Trennkurven sich innerhalb der Rundung kreuzen. Test: `one_wall_over_a_split_taper_is_refused`.
+2. Schale an einem Körper mit einer Fase am stehenden Deckel: **gelöst** (5.5).
+3. Schale „Abgerundet“ über einer elliptischen Kante: **gelöst** (5.6), auch an einem schrägen Schnitt.
+
+**5.4 Versetzen** (`face_ops/rebuild.rs`, `tests/face_offset_free.rs`):
+- Statt `Track` in der Hülle gibt es einen eigenen „strengen Umbau“: dieselben Ecken, Kanten und Flächen, jede Fläche mit ihrem Versatz, keine Boolesche Rechnung. Ecken und Kantenpunkte wandern auf dem genauen Abstand zur alten Fläche; erst danach entsteht die genäherte Fläche. Verschwindet eine Kante oder laufen zwei Flächen ineinander, kommt die neue Meldung `kernel-face-op-topology`, wie in Fusion.
+- Zum Schluss wird an bis zu 64 Stellen je Fläche nachgemessen, dass sie überall um ihr Maß neben der alten liegt (Spielraum 2e-5 mm).
+- Eine Freiformfläche ohne Marke, die glatt an die gewählte Fläche anschließt, könnte eine Rundung sein: Meldung.
+- Der Abbruch wirkt während der Rechnung (Test `cancelling_stops_the_offset`).
+- **Laufzeit** (Testbau, `opt-level 1`): Versetzen eines Ovals etwa 0,1 s, des Ellipsoids 0,9 bis 1,5 s. Weitere Boolesche Schnitte an der versetzten Fläche (Bohrung längs und quer, Quader): Oval 0,06 bis 0,2 s, Splinequader 0,06 bis 0,4 s, Ellipsoid mit 128×64 Stücken 0,4 bis 1,0 s. Eine gröbere Teilung war nicht nötig, die Fehlergrenze ist unverändert.
+- **Ausnahme:** Fast gleich gekrümmte Flächen in festem Abstand (Rohr um die alte Kante gegen den alten Mantel) überschreiten die Arbeitsgrenze des Flächenschnitts. Darum baut die Schale den Körper ohne Schnitt zusammen.
+
+**5.5 Schale scharf** (`Job::skin_rebuilt`, `Job::join`, `tests/shell_free.rs`):
+- Hohlraum und gewachsener Körper sind strenge Umbauten; entfernte Flächen haben den Versatz 0. Der Rand des Hohlraums wird zum Loch in der geöffneten Fläche. Berühren sich die Ränder (zwei benachbarte Öffnungen) oder hat die Öffnung Löcher, rechnet der Boolesche Schnitt.
+- Körper ohne ovale und freie Flächen gehen weiter den alten Weg. Nur wo er bisher scheiterte, folgt der Umbau. So gelingt jetzt auch die Wand außen an einem runden Kegelstumpf mit offener schmaler Seite.
+- `check_distance` misst beim Umbau zusätzlich an Rand und Innerem jeder neuen Fläche.
+- Eine Spitze eines ovalen Kegels bleibt eine Meldung.
+
+**5.6 Schale abgerundet** (`face_ops/round_out.rs`):
+- Zuerst wird der scharf gewachsene Körper mit der Wanddicke gerundet; das ist genau das Rohr um die alte Kante. Kann das Runden eine Ecke nicht (Freiformkante trifft Freiformkante oder Gerade), entsteht die Haut Stück für Stück: Flächen, Rohre, Kugeln. Alle Kanten müssen dafür nach außen zeigen; sonst Meldung.
+- Bei Öffnungen wächst der Körper dort erst um 2·t weiter und wird danach in der Ebene der Öffnung abgeschnitten. Gekrümmte Öffnungen und Körper, die über die Ebene hinausreichen, bleiben bei der Meldung.
+- Das geschlossene Halbellipsoid hat 5 Flächen, in Fusion 6: Fusion teilt eine Fläche. Das Volumen stimmt.
+
+**Nicht in Fusion gemessen**, sondern unabhängig gerechnet: alle Werte am Splinequader (sein Spline ist ein natürlicher und verläuft anders als der von Fusion: 14693,312 statt 14900,945), die Schale beidseitig, mit Querloch, mit Deckelrundung, an gekippten Eckrundungen, am schrägen Schnitt und am runden Kegelstumpf. Bei abgerundeten Wänden dient die Steiner-Formel V + S·t + M·t² + 4π/3·t³ als Gegenprobe.
 
 **5.7 Teilen und Silhouette:**
 - Das ovale Werkzeug entsteht rund in den Koordinaten seiner Fläche und wird mit `Solid::stretched` gestaucht. Seine Naht zählt bei der Frage „reicht das Werkzeug?“ nicht als Loch (`is_seam`).

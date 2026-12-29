@@ -2,16 +2,12 @@
 
 use super::offset_fit::OffsetError;
 use crate::boolean::BooleanError;
-use crate::ids::Id;
-use crate::topology::Face;
 use planora_i18n::tr;
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum FaceOpError {
-    /// Der Körper hat eine Freiformfläche.
-    Freeform(Id<Face>),
-    /// „Abgerundet“ an einer Kante, die weder gerade noch ein Kreis ist.
+    /// „Abgerundet“ gelingt an einer Kante nicht.
     RoundEdge,
     /// Die Wand lässt keinen Hohlraum.
     TooThick,
@@ -74,7 +70,6 @@ impl From<OffsetError> for FaceOpError {
 impl fmt::Display for FaceOpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&match self {
-            FaceOpError::Freeform(_) => tr!("kernel-face-op-freeform"),
             FaceOpError::RoundEdge => tr!("kernel-face-op-round-edge"),
             FaceOpError::TooThick => tr!("kernel-face-op-too-thick"),
             FaceOpError::Cavity => tr!("kernel-face-op-cavity"),

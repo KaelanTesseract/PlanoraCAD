@@ -3349,7 +3349,6 @@ kernel-boolean-not-closed = Das Ergebnis ist nicht geschlossen
 kernel-boolean-result-invalid = Das Ergebnis ist ungültig: { $msg }
 kernel-boolean-empty-result = Das Ergebnis ist leer
 kernel-boolean-invalid-input = Ein Eingangskörper ist ungültig: { $msg }
-kernel-face-op-freeform = Körper mit Freiformflächen lassen sich noch nicht aushöhlen.
 kernel-face-op-round-edge = „Abgerundet“ gelingt an einer Kante dieses Körpers nicht. „Scharfkantig“ wählen.
 kernel-face-op-too-thick = Die Wand ist zu dick für diesen Körper. Kleinere Dicke oder andere Flächen wählen.
 kernel-face-op-thickness = Die Dicke muss größer als 0 sein.
