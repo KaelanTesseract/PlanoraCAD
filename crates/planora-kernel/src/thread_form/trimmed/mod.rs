@@ -89,6 +89,7 @@ pub(super) fn insert_trimmed(
         reaches,
         range: [wall.low, wall.high],
         flush: [false; 2],
+        crest_ahead: false,
         anchor: wall.low,
         tol,
         cancel: cancel.unwrap_or(&never),

@@ -5,6 +5,7 @@ mod build;
 mod direct;
 mod extent;
 mod insert;
+mod open_side;
 mod profile;
 mod rejoin;
 mod resize;

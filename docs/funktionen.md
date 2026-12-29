@@ -477,7 +477,7 @@ Mit dem Haken „Modelliert“ in „Gewinde“ oder „Bohrung“ entstehen ech
 
 Grenzen:
 - Höchstens 200 Gänge je Fläche, Steigung ab 0,05 mm, Radius bis 400 mm. Darüber oder darunter nennt das Programm den Grund.
-- An Langlöchern und ovalen Zapfen geht es nicht. An Langbolzen, gerundeten Quaderkanten und ovalen Löchern geht es; die glatt anschließenden Flächen rücken dabei mit auf das Maß des Gewindes.
+- Auch an Langlöchern, ovalen Zapfen, Langbolzen, gerundeten Quaderkanten und ovalen Löchern geht es. Die glatt anschließenden Flächen rücken dabei mit auf das Maß des Gewindes.
 - Steht im Bereich des Gewindes Material vor der Wand (Feder, Nase, D-Loch, schmaler Kopf), laufen die Gänge wie in Fusion unsichtbar darunter durch. Hat dieselbe Wand auch eine Nut oder ein Querloch, meldet das Programm einen Fehler.
 - „Fläche versetzen“, „Fläche ersetzen“, „Flächen verschieben“ und „Schale“ gehen an einem Körper mit Gängen nicht. Ändere die Fläche oder höhle den Körper vor dem Gewinde aus.
 - Die Vorschau rechnet im Hintergrund. Beim Bestätigen steht das Fenster, bis alles gerechnet ist, bei vielen Gängen auch länger. Zeichnungsansichten mit modellierten Gängen brauchen einen Moment: bei vier Gängen etwa eine Sekunde (mit Querloch bis drei), bei zwanzig etwa 5 bis 8 Sekunden, bei sehr vielen Gängen Minuten (200 Gänge von oben: etwa fünf).

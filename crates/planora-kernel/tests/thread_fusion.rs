@@ -207,16 +207,30 @@ fn a_rib_in_a_tapped_hole_keeps_its_volume() {
     like_fusion("Rippe", got, want, 1e-3);
 }
 
-/// Am Langloch steht die Nut seitlich im Freien. Das geht nicht (Fusion: 13518,080); die Meldung nennt
-/// den Grund.
+/// T-C5: Am Langloch steht die Nut seitlich im Freien. Was sie wegnimmt, hängt hier davon ab, bei welchem
+/// Winkel sie beginnt, und den hält die Messung nicht fest: Nachgerechnet sind es je nach Lage 13515,554
+/// bis 13518,563 mm³ (Mittel 13517,145), bei unserer Lage (Nutmitte unten auf −Y) 13515,804 rechts und
+/// 13518,406 links. Fusion liegt mit 13518,080 darin, mit beiden Gewinden bei 13459,686.
 #[test]
-fn a_slot_is_refused_with_its_reason() {
+fn a_thread_in_a_slot() {
     let q = minus(
         &extrude_at(rect(-20.0, -15.0, 30.0, 15.0), 0.0, 10.0),
         &extrude_at(slot(4.25, 10.0), -1.0, 12.0),
     );
-    let got = full(&q, cylinder_r(&q, 4.25)[0], form(M10_INNER));
-    assert_eq!(got.err(), Some(ThreadFormError::Smooth));
+    let wall = |s: &Solid, x: f64| {
+        let near = |w: &Id<Face>| (s.faces[*w].surface.frame().origin.x - x).abs() < 1e-9;
+        let r = [4.25, 4.263];
+        let mut all = r.iter().flat_map(|r| cylinder_r(s, *r));
+        all.find(near).unwrap()
+    };
+    for (first, want) in [(10.0, 13515.804), (0.0, 13518.406)] {
+        let one = full(&q, wall(&q, first), form(M10_INNER));
+        let one = like_fusion("Langloch", one, want, 0.005);
+        assert!((volume(&one) - 13518.080).abs() < 2.6);
+        let both = full(&one, wall(&one, 10.0 - first), form(M10_INNER));
+        let both = like_fusion("beide", both, 13457.737, 0.01);
+        assert!((volume(&both) - 13459.686).abs() < 2.0);
+    }
 }
 
 /// Bolzen 30 lang mit `n` Nuten (3 breit, Grund bei Abstand 3), oben gefast, senkrechte Nutkanten mit

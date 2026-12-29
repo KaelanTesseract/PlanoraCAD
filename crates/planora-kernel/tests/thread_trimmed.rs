@@ -6,7 +6,7 @@ mod face_common;
 mod shell_common;
 mod thread_common;
 
-use face_common::{blend, circle_at, cylinder_r, faces_where};
+use face_common::{blend, circle_at, curved_slot, cylinder_r, faces_where};
 use planora_i18n::tr;
 use planora_kernel::boolean::{cancel_at_check_for_tests, checks_for_tests};
 use planora_kernel::face_ops::{Cutter, FaceCutter, split_faces};
@@ -57,6 +57,14 @@ fn slot(lo: [f64; 3], hi: [f64; 3], turn: f64) -> Cutout {
             let q = back.transform_point3(p);
             q.cmpgt(lo).all() && q.cmplt(hi).all()
         }),
+    }
+}
+
+/// Leerer Raum, den es im Körper schon gibt, gesehen von einer Wand um `center`.
+fn void(center: DVec3, empty: impl Fn(DVec3) -> bool + 'static) -> Cutout {
+    Cutout {
+        tool: Solid::default(),
+        contains: Box::new(move |p| empty(p + center)),
     }
 }
 
@@ -1532,6 +1540,19 @@ fn three_rounded_grooves_and_a_chamfer() {
     assert_volume(&t, want, 5e-5);
 }
 
+/// Scheitern beide Wege, nennt der Fehler, woran der Schnitt selbst scheitert, nicht das Versetzen der
+/// Wand davor, das mit gerundeten Kanten nie geht. Hier bliebe über einer Tasche ein Steg von 0,005 mm.
+#[test]
+fn the_reason_comes_from_the_cut_itself() {
+    let f = form(M10);
+    let groove = slot([3.5, -0.6, -1.0], [6.5, 0.6, 13.0], 0.1);
+    let s = grooved_and_chamfered(&[groove], true);
+    let insert = |s: &Solid| insert_at(s, cylinder_r(s, 5.0)[0], f, [0.0, 8.0]);
+    insert(&s).unwrap_or_else(|e| panic!("ohne Tasche: {e:?}"));
+    let s = minus(&s, &slot([4.0, -0.8, 0.005], [6.5, 0.8, 5.0], 3.0).tool);
+    assert_eq!(reason(insert(&s)), tr!("kernel-thread-cutout-thin"));
+}
+
 /// Vier gerundete Nuten mit Fase: früher über der Arbeitsgrenze.
 #[test]
 fn four_rounded_grooves_and_a_chamfer() {
@@ -1857,10 +1878,10 @@ fn stadium(r: f64, gap: f64, z: f64, h: f64) -> Solid {
 }
 
 /// Langbolzen und gerundete Quaderkante: Die Ebenen neben der Wand wandern mit, das Ergebnis hängt nicht
-/// vom Ausgangsmaß ab (nachgerechnet: Körper auf Maß minus Nut am runden Bolzen). Am Langloch läge die
-/// Nut im Freien; dort kommt bei jedem Maß derselbe Fehler.
+/// vom Ausgangsmaß ab (nachgerechnet: Körper auf Maß minus Nut am runden Bolzen). Am Langloch liegt die
+/// Nut seitlich im Freien; dort zählt nur, was von ihr im Vollen liegt.
 #[test]
-fn smooth_neighbours_move_along_or_are_refused() {
+fn smooth_neighbours_move_along() {
     let (inner, outer) = (form(M10_INNER), form(M10));
     let slotted = |r: f64| {
         let block = extrude_at(rect(-12.0, -15.0, 28.0, 15.0), 0.0, 30.0);
@@ -1903,38 +1924,54 @@ fn smooth_neighbours_move_along_or_are_refused() {
     for (what, s, f, r) in cases {
         for wall in cylinder_r(&s, r) {
             for span in [[0.0, 30.0], [5.0, 20.0]] {
-                let got = insert_at(&s, wall, f, span).map(|t| volume(&t));
-                assert_eq!(got, Err(ThreadFormError::Smooth), "{what} {span:?}");
+                // Vor der Wand und zwischen den beiden Enden ist das Langloch schon leer.
+                let c = f.crest;
+                let empty = move |p: DVec3| p.x > 0.0 && p.x < 16.0 && p.y.abs() < c;
+                let center = s.faces[wall].surface.frame().origin.with_z(0.0);
+                let want = volume(&slotted(c)) - removed(&f, 0.0, span, &[void(center, empty)]);
+                let what = format!("{what} {span:?}");
+                let t = insert_at(&s, wall, f, span).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+                assert_sound(&t, &what);
+                assert_volume(&t, want, 2e-5);
             }
         }
     }
 }
 
 /// Gebogenes Langloch: Neben dem runden Ende liegen Bögen statt Ebenen, der innere kleiner als die Wand.
+/// Auch sie wandern auf das Maß der Spitze mit (nachgerechnet, nicht in Fusion gemessen).
 #[test]
-fn curved_slot_is_refused_at_every_size() {
+fn curved_slot_gets_its_thread_at_every_size() {
     let f = form(M10_INNER);
-    for r in [4.263, 4.2, 3.5] {
-        let middle = 6.0;
-        let center = DVec2::new(middle, 0.0);
-        let arc = |center: DVec2, sweep: f64| Segment::Arc { center, sweep };
-        // Von der Wand um die Z-Achse eine Vierteldrehung um `center`.
-        let chain = ProfileLoop {
-            start: DVec2::new(-r, 0.0),
-            segments: vec![
-                arc(DVec2::ZERO, PI),
-                arc(center, -FRAC_PI_2),
-                arc(DVec2::new(middle, middle), PI),
-                arc(center, FRAC_PI_2),
-            ],
-        };
+    let middle = 6.0;
+    let center = DVec2::new(middle, 0.0);
+    let slotted = |r: f64, inner: f64| {
         let block = extrude_at(rect(-15.0, -15.0, 25.0, 25.0), 0.0, 30.0);
-        let s = minus(&block, &extrude_at(chain, -1.0, 32.0));
+        minus(&block, &extrude_at(curved_slot(r, inner).0, -1.0, 32.0))
+    };
+    // Leer ist das Viertel eines Rings mit den beiden runden Enden.
+    for r in [4.263, 4.2, 3.5] {
+        let inner = middle - r;
+        let c = curved_slot(f.crest, inner).1;
+        let empty = move |p: DVec3| {
+            let q = p.truncate();
+            let round = [DVec2::ZERO, DVec2::splat(middle)];
+            let ring = q.distance(center) < middle + f.crest && q.distance(c) > inner;
+            // Zwischen den Strahlen von der Mitte des inneren Bogens zu den beiden Enden.
+            let between = c.perp_dot(q - c) > 0.0 && (round[1] - c).perp_dot(q - c) > 0.0;
+            round.iter().any(|c| q.distance(*c) < f.crest) || ring && between
+        };
+        let s = slotted(r, inner);
         let walls = cylinder_r(&s, r);
         assert_eq!(walls.len(), 2);
         for wall in walls {
-            let got = insert_at(&s, wall, f, [0.0, 30.0]).map(|t| volume(&t));
-            assert_eq!(got, Err(ThreadFormError::Smooth), "{r}");
+            let center = s.faces[wall].surface.frame().origin.with_z(0.0);
+            let groove = removed(&f, 0.0, [0.0, 30.0], &[void(center, empty)]);
+            let what = format!("{r} um {center}");
+            let t = insert_at(&s, wall, f, [0.0, 30.0]);
+            let t = t.unwrap_or_else(|e| panic!("{what}: {e:?}"));
+            assert_sound(&t, &what);
+            assert_volume(&t, volume(&slotted(f.crest, inner)) - groove, 2e-5);
         }
     }
 }
@@ -1963,12 +2000,29 @@ fn oval(r: f64, crest: f64, small: f64) -> ProfileLoop {
     }
 }
 
+/// Liegt `p` neben dem Oval [`oval`] mit den Radien `crest` und `small`?
+fn beside_oval(p: DVec2, crest: f64, small: f64) -> bool {
+    let x: f64 = 2.0;
+    let y = ((crest - small).powi(2) - x * x).sqrt();
+    let a = y.atan2(x);
+    let mirrored = DVec2::new(2.0 * x - p.x, p.y);
+    let big: Vec<DVec2> = [p, mirrored]
+        .into_iter()
+        .filter(|q| q.y.atan2(q.x).abs() <= a)
+        .collect();
+    if big.is_empty() {
+        p.distance(DVec2::new(x, y.copysign(p.y))) > small
+    } else {
+        big.iter().any(|q| q.length() > crest)
+    }
+}
+
 /// Kosmetisch wachsen alle vier Bögen mit. Früher blieben die kleinen still stehen.
 #[test]
-fn ovals_go_inside_and_are_refused_outside() {
+fn ovals_inside_and_outside() {
     let mut wrong = Vec::new();
-    // Im Loch steckt die Nut überall im Vollen und nimmt so viel weg wie am runden Loch. Außen läge sie
-    // an den kleinen Bögen im Freien.
+    // Im Loch steckt die Nut überall im Vollen und nimmt so viel weg wie am runden Loch. Außen liegt sie
+    // an den kleinen Bögen im Freien (nachgerechnet, nicht in Fusion gemessen).
     let plate = |hole: ProfileLoop| {
         let plate = Profile {
             outer: rect(-12.0, -12.0, 16.0, 12.0),
@@ -2000,7 +2054,16 @@ fn ovals_go_inside_and_are_refused_outside() {
                     (volume(t) - want).abs() < 1e-3
                 })
             } else {
-                got.as_ref().err() == Some(&ThreadFormError::Smooth)
+                let sized = extrude_at(oval(4.925, 4.925, small), 0.0, 20.0);
+                let empty = move |p: DVec3| beside_oval(p.truncate(), 4.925, small);
+                let free = [void(DVec3::ZERO, empty)];
+                let want = volume(&sized) - removed(&f, 0.0, [4.0, 14.0], &free);
+                got.as_ref().is_ok_and(|t| {
+                    assert_sound(t, "Oval");
+                    // Mit den 24 Ringen von `removed` ist der Sollwert bis 0,027 mm³ zu klein (mit 2000
+                    // Ringen nachgerechnet).
+                    (volume(t) - want).abs() < 0.03
+                })
             };
             if !right {
                 let got = got.map(|t| volume(&t));
@@ -2134,11 +2197,14 @@ fn grooves_with_rounded_edges_need_a_wall_near_the_size() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// Eine Rundung aus zwei glatten Bögen erkennt der Kernel nicht: Das ist ein Fehler, kein Körper.
+/// Eine Rundung aus zwei glatten Bögen erkennt der Kernel nicht als gerundete Kante. Sie wandert mit der
+/// Wand auf Maß wie jeder glatte Nachbar (nachgerechnet, nicht in Fusion gemessen).
 #[test]
-fn an_edge_rounded_by_two_arcs_is_refused() {
-    for r in [4.925, 5.0, 5.4] {
-        let (a, b, s1, s2) = (0.8_f64, 0.4_f64, 1.5, 0.7);
+fn an_edge_rounded_by_two_arcs_moves_along() {
+    let f = form(M10);
+    let bolt = |r: f64| {
+        let extra = r - f.crest;
+        let (a, b, s1, s2) = (0.8_f64, 0.4_f64, 1.0 + extra, 0.3 + extra);
         let c1 = DVec2::from_angle(a) * (r - s1);
         let c2 = c1 + DVec2::from_angle(b) * (s1 - s2);
         let line = Segment::Line {
@@ -2155,10 +2221,39 @@ fn an_edge_rounded_by_two_arcs_is_refused() {
                 arc(c2.x, -c2.y, b),
             ],
         };
-        let s = extrude_at(chain, 0.0, 20.0);
-        let got = insert_at(&s, cylinder_r(&s, r)[0], form(M10), [4.0, 14.0]);
-        let got = got.map(|t| volume(&t));
-        assert_eq!(got, Err(ThreadFormError::Smooth), "{r}");
+        extrude_at(chain, 0.0, 20.0)
+    };
+    // Rand des Umrisses, von der Achse aus gesehen: Winkel und Abstand.
+    let sized = bolt(f.crest);
+    let low = |e: &&Edge| {
+        [e.t0, e.t1]
+            .iter()
+            .all(|t| e.curve.point(*t).z.abs() < 1e-9)
+    };
+    let mut rim: Vec<(f64, f64)> = sized
+        .edges
+        .iter()
+        .map(|(_, e)| e)
+        .filter(low)
+        .flat_map(|e| {
+            (0..4000).map(|i| e.curve.point(e.t0 + (e.t1 - e.t0) * f64::from(i) / 4000.0))
+        })
+        .map(|p| (p.y.atan2(p.x), p.truncate().length()))
+        .collect();
+    rim.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let outside = move |p: DVec3| {
+        let angle = p.y.atan2(p.x);
+        let i = rim.partition_point(|(a, _)| *a < angle).min(rim.len() - 1);
+        p.truncate().length() > rim[i].1
+    };
+    let free = [void(DVec3::ZERO, outside)];
+    let want = volume(&sized) - removed(&f, 0.0, [4.0, 14.0], &free);
+    for r in [4.925, 5.0, 5.4] {
+        let s = bolt(r);
+        let t = insert_at(&s, cylinder_r(&s, r)[0], f, [4.0, 14.0]);
+        let t = t.unwrap_or_else(|e| panic!("{r}: {e:?}"));
+        assert_sound(&t, "zwei Bögen");
+        assert_volume(&t, want, 5e-5);
     }
 }
 

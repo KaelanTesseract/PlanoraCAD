@@ -1675,15 +1675,12 @@ fn m10_groove() -> f64 {
     30.0 * PI * 4.925 * 4.925 - 1897.398
 }
 
-/// Die Ebenen neben der gewählten Wand wandern mit, am Langbolzen auch modelliert. Am Langloch läge die Nut
-/// im Freien, dort kommt ein Fehler. Nichts davon darf vom Ausgangsmaß abhängen; früher blieben die Ebenen
-/// bei manchen Breiten still stehen.
+/// Die Ebenen neben der gewählten Wand wandern mit. Am Langloch liegt die Nut seitlich im Freien; sie
+/// nimmt auf 30 mm (20 volle Gänge) je Ende 177,988 mm³ weg (nachgerechnet: Nut am Halbkreis und die
+/// beiden Zwickel hinter den Ebenen). Nichts davon darf vom Ausgangsmaß abhängen; früher blieben die
+/// Ebenen bei manchen Breiten still stehen.
 #[test]
-fn walls_with_smooth_neighbours_move_along_or_are_refused() {
-    let text = tr!(
-        "thread-error-modeled-smooth",
-        cause = tr!("kernel-thread-smooth").as_str()
-    );
+fn walls_with_smooth_neighbours_move_along() {
     let check =
         |what: &str, build: &dyn Fn(&mut Document) -> BodyRef, internal: bool, want: f64| {
             for both in [false, true] {
@@ -1696,13 +1693,11 @@ fn walls_with_smooth_neighbours_move_along_or_are_refused() {
                     modeled: false,
                     ..modeled.clone()
                 };
-                if internal {
-                    let got = refused(&mut d, kind(modeled));
-                    assert!(got.ends_with(&text), "{what}, beide {both}: {got}");
-                } else if !both || what == "Langbolzen 10" {
+                if internal || !both || what == "Langbolzen 10" {
                     let g = add(&mut d, "Gewinde", kind(modeled));
                     let grooves = if both { 2.0 } else { 1.0 };
-                    assert_volume(&d, g, want - grooves * m10_groove());
+                    let groove = if internal { 177.988 } else { m10_groove() };
+                    assert_volume(&d, g, want - grooves * groove);
                 }
                 let mut d = Document::new();
                 build(&mut d);
@@ -1753,16 +1748,13 @@ fn a_rounded_edge_moves_its_sides_along() {
     }
 }
 
-/// Ovalbolzen aus vier Bögen: Kosmetisch wachsen alle mit, modelliert ist es bei jedem Maß ein Fehler.
+/// Ovalbolzen aus vier Bögen: Alle wandern bei jedem Maß mit, und modelliert läuft die Nut an den kleinen
+/// Bögen ins Freie. Was sie auf 20 mm wegnimmt, ist nachgerechnet (nicht in Fusion gemessen).
 #[test]
-fn an_oval_bolt_is_refused_at_every_size() {
-    let text = tr!(
-        "thread-error-modeled-smooth",
-        cause = tr!("kernel-thread-smooth").as_str()
-    );
-    for (small, r) in [0.3_f64, 1.0, 2.0]
+fn an_oval_bolt_gets_its_thread_at_every_size() {
+    for (small, groove, r) in [(0.3_f64, 101.293), (1.0, 99.988), (2.0, 91.553)]
         .into_iter()
-        .flat_map(|s| [4.925, 5.0, 5.4].map(|r| (s, r)))
+        .flat_map(|(s, g)| [4.925, 5.0, 5.4].map(|r| (s, g, r)))
     {
         let x: f64 = 2.0;
         let y = ((4.925 - small).powi(2) - x * x).sqrt();
@@ -1791,8 +1783,14 @@ fn an_oval_bolt_is_refused_at_every_size() {
         let b = add(&mut d, "Oval", bolt);
         let wall = |f: &Face| is_radius(f, r) && f.surface.frame().origin.x.abs() < 1e-6;
         let t = step(vec![pick(&d, b, wall)], m10(false), false);
-        let got = refused(&mut d, kind(t));
-        assert!(got.ends_with(&text), "{small}, R {r}: {got}");
+        let cosmetic = ThreadFeature {
+            modeled: false,
+            ..t.clone()
+        };
+        let mut plain = d.clone();
+        let sized = add(&mut plain, "Gewinde", kind(cosmetic));
+        let g = add(&mut d, "Gewinde", kind(t));
+        assert_near(volume(&d, g), volume(&plain, sized) - groove, 0.02);
     }
 }
 
@@ -1956,10 +1954,12 @@ fn a_small_chamfer_moves_along_without_turns() {
     }
 }
 
-/// T-C5: Ein feineres Gewinde auf dem glatten Rest müsste ihn neben den Gängen dicker machen (Fusion:
-/// 1356,191). Das geht nicht; die Meldung sagt, was hilft.
+/// T-C5: Ein feineres Gewinde auf dem glatten Rest macht ihn neben den Gängen etwas dicker, von r 4,925
+/// auf 4,942. Der erste Teil bleibt ganz, wie er ist. In Fusion gehört seine Spitze zur selben Fläche wie
+/// der Rest und wächst mit: 0,527 mm³ je mm auf 14,5 % von 8 mm, das sind die 0,61 mm³ bis zu den dort
+/// gemessenen 1356,191. Soll: 1426,722 mit dem Rest auf Maß, weniger 71,165 für acht Gänge M10x1.
 #[test]
-fn a_finer_thread_on_the_smooth_rest_names_the_way_out() {
+fn a_finer_thread_on_the_smooth_rest() {
     let mut d = Document::new();
     let b = bolt(&mut d, 10.0, 20.0);
     let mut t = m10_on(&d, b, false);
@@ -1983,6 +1983,15 @@ fn a_finer_thread_on_the_smooth_rest_names_the_way_out() {
     let fine = library(ThreadStandard::IsoMetric, "M10x1", false);
     let mut t = step(picks, fine, false);
     t.part = part(ThreadEnd::High, 8.0, 0.0);
-    let text = refused(&mut d, kind(t));
-    assert!(text.contains("vor dem modellierten Gewinde"), "{text}");
+    let g = add(&mut d, "Gewinde fein", kind(t));
+    assert_near(volume(&d, g), 1355.557, 0.02);
+    let radii = |r: f64| {
+        d.body(g)
+            .unwrap()
+            .faces
+            .iter()
+            .filter(|(_, f)| is_radius(f, r))
+            .count()
+    };
+    assert!(radii(4.942) > 0 && radii(4.925) > 0);
 }

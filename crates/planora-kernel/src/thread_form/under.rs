@@ -149,7 +149,7 @@ pub(super) fn insert_under(
 
 /// Bringt die Wand auf Maß. Was glatt an sie anschließt, wandert mit, am Langbolzen der ganze Umriss.
 /// Geht das nicht, weil am Ende der Wand ein Kopf übersteht, wird sie abgedreht.
-fn outline_moved(
+pub(super) fn outline_moved(
     wall: &CutWall<'_>,
     marked: &Solid,
     distance: f64,
@@ -177,6 +177,73 @@ fn outline_moved(
         Err(e) => turned_down(wall, marked, distance, tol, cancel)?.ok_or(e),
         done => done,
     }
+}
+
+/// Bringt eine glatte Wand neben Gängen auf Maß, ohne diese anzufassen: Ein Ring trägt auf oder nimmt
+/// weg, um `distance` aus dem Körper heraus. An den Gängen bleibt eine Stufe (Fusion, gemessen an M10x1
+/// neben M10x1,5, T-C5). Nur für Wände, die ringsum laufen und an Ebenen quer zur Achse oder an der
+/// Spitze eines Gangs enden.
+pub(super) fn resized_beside(
+    marked: &Solid,
+    faces: &[Id<Face>],
+    distance: f64,
+    tol: &Tolerance,
+    cancel: &AtomicBool,
+) -> Result<Solid, ThreadFormError> {
+    let first = faces.first().ok_or(ThreadFormError::Wall)?;
+    let wall = CutWall::new(marked, *first, tol).ok_or(ThreadFormError::Wall)?;
+    let unsuitable = || trim("");
+    if !faces.iter().all(|f| wall.pieces.contains(f)) {
+        return Err(unsuitable());
+    }
+    let ends = [wall.low, wall.high];
+    for (edge, at) in wall.rim() {
+        let level = ends.iter().any(|z| wall.is_at(edge, *z, tol));
+        let beside = &marked.faces[at.0];
+        let same = matches!(beside.surface, Surface::Cylinder { radius, .. }
+            if (radius - wall.radius).abs() <= tol.linear);
+        if !level || !(same || wall.is_across(beside, tol)) {
+            return Err(unsuitable());
+        }
+    }
+    let [low, high] = ends;
+    let size = wall.beyond(distance);
+    let margin = MARGIN * wall.radius;
+    let grows = distance > 0.0;
+    let other = wall.beyond(if grows { -margin } else { margin });
+    let ring = |[a, b]: [f64; 2], [z0, z1]: [f64; 2]| {
+        prism(vec![a.max(b), a.min(b)], &turned(&wall, z0), z1 - z0, tol)
+    };
+    if size.min(other) <= tol.linear {
+        return Err(unsuitable());
+    }
+    // Im neuen Material oder in dem, was wegfällt, darf nichts anderes stehen.
+    let clear = wall.beyond(BESIDE.min(0.1 * distance.abs()));
+    let far = if grows { size } else { other };
+    let zone = ring([clear, far], [low + BESIDE, high - BESIDE])?;
+    match boolean_cancellable(marked, &zone, BoolOp::Intersection, tol, cancel) {
+        Err(BooleanError::EmptyResult) => {}
+        Err(e) => return Err(from_boolean(e)),
+        Ok(_) => return Err(unsuitable()),
+    }
+    let mut ring = ring([size, other], [low, high])?;
+    let own = wall.pieces[0].index();
+    for id in ring.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
+        // Was der Ring an einer Stirn freilegt oder anfügt, setzt die Fläche fort, die dort schon liegt.
+        let mut new = ring.faces[id].clone();
+        new.same_sense ^= !grows;
+        let level = |f: &Face| same_plane(f, &new, tol);
+        let beside = marked.faces.iter().find(|(_, f)| level(f));
+        let index = beside.and_then(|(_, f)| own_index(f)).unwrap_or(own);
+        ring.faces[id].tag = Some(provisional(OWN, index));
+    }
+    let op = if grows {
+        BoolOp::Union
+    } else {
+        BoolOp::Difference
+    };
+    let done = boolean_cancellable(marked, &ring, op, tol, cancel).map_err(from_boolean)?;
+    Ok(rejoined(done, tol))
 }
 
 /// Dreht die Wand eines Zapfens ab. `None`, wenn in ihrer Höhe etwas vorsteht.

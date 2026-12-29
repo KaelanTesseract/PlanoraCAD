@@ -8,6 +8,7 @@
 //! Wände mit Aussparungen bearbeitet [`insert_trimmed`].
 
 use super::build::{END_ROLE, Skin, add_thread_faces, check_length, raised, tag};
+use super::open_side::insert_open;
 use super::profile::MIN_SIZE;
 use super::room::Room;
 use super::trimmed::{insert_trimmed, resized};
@@ -76,6 +77,12 @@ pub fn insert_thread(
             | ThreadFormError::Smooth),
         ) => match insert_under(solid, wall, cut, tol, cancel) {
             Err(ThreadFormError::Cancelled) => Err(ThreadFormError::Cancelled),
+            Err(_) if blocked == ThreadFormError::Smooth => {
+                match insert_open(solid, wall, cut, tol, cancel) {
+                    Err(ThreadFormError::Cancelled) => Err(ThreadFormError::Cancelled),
+                    open => open.map_err(|_| blocked),
+                }
+            }
             under => under.map_err(|_| blocked),
         },
         done => done,

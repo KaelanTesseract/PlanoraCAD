@@ -10,6 +10,7 @@
 //! bleibt. Dann heben sich die Schnittflächen beider Stücke beim Vereinigen vollständig auf. Bleibt
 //! etwas von ihnen übrig, oder ragt das Stück aus dem Rohr, gilt der Versuch als gescheitert.
 
+use super::ThreadFormError;
 use super::build::raised;
 use super::rejoin::{rejoin, same_carrier};
 use super::room::LazyFace;
@@ -18,6 +19,7 @@ use super::trimmed::{
     OWN, SEAM_ANGLE, mark, origin, own_index, points, prism, provisional, raise_cones,
     without_split_edges,
 };
+use super::under::resized_beside;
 use crate::boolean::{BoolOp, BooleanError, boolean_cancellable, face_probe_point};
 use crate::bounds::{ExactBounds, exact_bounds};
 use crate::face_ops::detail::Details;
@@ -94,21 +96,54 @@ pub(super) fn offset_marked(
                 _ => e,
             });
         }
+        // Grenzt die Wand an Gänge, bleiben die stehen, und sie bekommt eine Stufe.
+        Err(e) => match resized_beside(&current, faces, distance, tol, cancel) {
+            Err(ThreadFormError::Cancelled) => return Err(FaceOpError::Cancelled),
+            done => done.map_err(|_| e)?,
+        },
         moved => moved?,
     };
-    for id in current.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
-        let i = own_index(&current.faces[id]).ok_or_else(out_of_reach)?;
-        current.faces[id].tag = solid.faces[Id::from_index(i)].tag.clone();
+    finished(solid, &mut current, tol)
+}
+
+/// Gibt den Flächen von `done` die Marken ihrer Quellen in `solid` zurück, prüft und trennt den Körper.
+fn finished(solid: &Solid, done: &mut Solid, tol: &Tolerance) -> Result<Vec<Solid>, FaceOpError> {
+    for id in done.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
+        let i = own_index(&done.faces[id]).ok_or_else(out_of_reach)?;
+        done.faces[id].tag = solid.faces[Id::from_index(i)].tag.clone();
     }
-    validate_with(&current, tol).map_err(|e| FaceOpError::Unsupported(e.to_string()))?;
-    Ok(split_lumps(&current, tol))
+    validate_with(done, tol).map_err(|e| FaceOpError::Unsupported(e.to_string()))?;
+    Ok(split_lumps(done, tol))
 }
 
 /// Wie [`offset_walls`], aber ein nicht gewähltes Stück einer quer geteilten Wand bleibt, wie es ist
 /// (in Fusion gemessen, T-D5). [`edit_faces`] führt solche Stücke zusammen und versetzt sie gemeinsam;
 /// deshalb kommt dort, wo das Stück liegt, danach der alte Körper wieder hinein. Dazwischen bleibt
-/// eine Stufe. Schräg geteilte Wände wandern weiter ganz.
+/// eine Stufe. Schräg geteilte Wände wandern weiter ganz. Am glatten Rest neben Gängen ist deren Spitze
+/// das andere Stück; geht es dort so nicht, hilft [`resized_beside`].
 pub fn offset_wall_parts(
+    solid: &Solid,
+    faces: &[Id<Face>],
+    distance: f64,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Solid>, FaceOpError> {
+    let failed = match offset_parts(solid, faces, distance, tol, cancel) {
+        Err(e) if e != FaceOpError::Cancelled && has_flanks(solid) => e,
+        done => return done,
+    };
+    let never = AtomicBool::new(false);
+    let mut body = solid.clone();
+    mark(&mut body, |i, _| Some(provisional(OWN, i)));
+    raise_cones(&mut body);
+    match resized_beside(&body, faces, distance, tol, cancel.unwrap_or(&never)) {
+        Err(ThreadFormError::Cancelled) => Err(FaceOpError::Cancelled),
+        Err(_) => Err(failed),
+        Ok(mut done) => finished(solid, &mut done, tol),
+    }
+}
+
+fn offset_parts(
     solid: &Solid,
     faces: &[Id<Face>],
     distance: f64,

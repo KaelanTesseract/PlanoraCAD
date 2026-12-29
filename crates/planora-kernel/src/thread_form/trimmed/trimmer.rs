@@ -64,6 +64,8 @@ pub(in crate::thread_form) struct Trimmer<'a> {
     /// ([`Trimmer::ends_in_points`])? Dann hört der Schnitt wie in Fusion genau dort auf, statt
     /// überzustehen, und die Nut endet daneben an einer ebenen Fläche im Material.
     pub(in crate::thread_form) flush: [bool; 2],
+    /// Steht die Spitze des Gewindekörpers im Freien vor der Wand? Dann bleibt die Wand als Spitze stehen.
+    pub(in crate::thread_form) crest_ahead: bool,
     /// Höhe, in der der Gang beginnt: das untere Ende der fertigen Wand.
     pub(in crate::thread_form) anchor: f64,
     pub(in crate::thread_form) tol: &'a Tolerance,
@@ -178,7 +180,13 @@ impl Trimmer<'_> {
 
     /// So weit reicht der Schnitt über die Wand hinaus.
     fn limit(&self, raise: f64) -> f64 {
-        self.wall.beyond((raise + MARGIN) * self.wall.radius)
+        let ahead = if self.crest_ahead {
+            (self.form.crest - self.wall.radius).abs()
+        } else {
+            0.0
+        };
+        self.wall
+            .beyond((raise + MARGIN) * self.wall.radius + ahead)
     }
 
     /// Material vor der Wand, das der Schnitt beim Wegrücken um `raise` mitnähme.
@@ -567,6 +575,14 @@ impl Trimmer<'_> {
     /// Merkt sich an Spitze und glattem Rest, zu welchem Stück der Wand sie gehören.
     fn mark_crest(&self, cut: &mut Solid) -> Result<(), ThreadFormError> {
         let wall = self.wall;
+        if self.crest_ahead {
+            let is_crest = |f: &Face| f.tag.as_ref().is_some_and(|t| t.role == CREST_ROLE);
+            return if cut.faces.iter().any(|(_, f)| is_crest(f)) {
+                Err(trim(tr!("kernel-thread-cutout-leftover")))
+            } else {
+                Ok(())
+            };
+        }
         let pieces: Vec<LazyFace> = wall
             .pieces
             .iter()
