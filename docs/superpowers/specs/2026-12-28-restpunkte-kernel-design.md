@@ -564,4 +564,4 @@ Das Dateiformat ändert sich nicht. In Dateien aus dev.9 gibt es von den betroff
 - **Verjüngung neben einer Fase:** Die Fase wird mit gleichem Abstand neu gesetzt, wie in Fusion. Bisher blieb sie liegen (T-D2, 23340,582 mm³).
 - **Muster und Spiegeln von Flächen, „Optimiert“:** Die Kopie eines Kegellochs, dessen Spitze im Material liegt, fiel bisher ohne Hinweis weg. Jetzt ist sie da (M-F3).
 
-**Geänderte Meldungen:** Berühren sich gekrümmte Körper zu knapp, nennt die Meldung jetzt einen Ausweg (0,01 mm verschieben). Beim Versetzen neben einer Rundung, die sich nicht mehr bilden lässt, nennt sie die Rundung.
+**Geänderte Meldungen:** Beim Versetzen neben einer Rundung, die sich nicht mehr bilden lässt, nennt sie die Rundung.

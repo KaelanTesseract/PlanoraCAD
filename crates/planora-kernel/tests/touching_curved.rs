@@ -8,7 +8,7 @@ use face_common::ellipsoid;
 use planora_kernel::BooleanError;
 use planora_kernel::primitives::make_torus;
 use planora_kernel::*;
-use planora_math::{DMat4, DVec3, PI};
+use planora_math::{DMat4, DVec3, PI, Tolerance};
 use shell_common::*;
 
 fn at(s: &Solid, x: f64, y: f64, z: f64) -> Solid {
@@ -102,10 +102,8 @@ fn a_hole_touching_a_round_wall_from_inside() {
         all("gedreht", &rod, &pin, inner);
     }
     let on_seam = at(&pin, 2.0, 0.0, -10.0);
-    let error = k()
-        .boolean(&rod, &on_seam, BoolOp::Difference)
-        .unwrap_err()
-        .to_string();
-    assert_eq!(error, BooleanError::AmbiguousContact.to_string());
+    // Nicht `AmbiguousContact`: „Kombinieren“ hielte das Werkzeug dann für unbeteiligt.
+    let error = boolean::boolean(&rod, &on_seam, BoolOp::Difference, &Tolerance::default());
+    assert!(matches!(error, Err(BooleanError::ResultInvalid(_))));
     all("knapp innen", &rod, &at(&pin, 1.99, 0.0, -10.0), inner);
 }
