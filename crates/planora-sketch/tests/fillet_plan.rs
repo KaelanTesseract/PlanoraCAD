@@ -675,13 +675,38 @@ fn chamfer_on_a_crossing_picks_the_clicked_side() {
 
 #[test]
 fn a_fixed_end_keeps_the_line_whole_and_blocks_the_chamfer() {
+    // Neben dem Ursprung: Dort hält `Fixed` das Ende der Linie selbst.
+    let mut s = sketch();
+    let [a, p, b] = [(-33.0, 3.0), (7.0, 3.0), (7.0, 43.0)].map(|(x, y)| pt(&mut s, x, y));
+    let (l1, l2) = (line_pts(&mut s, a, p), line_pts(&mut s, p, b));
+    s.add_constraint(planora_sketch::ConstraintKind::Fixed(p, 7.0, 3.0))
+        .unwrap();
+    let (p1, p2) = (pick(l1, -13.0, 3.0), pick(l2, 7.0, 23.0));
+    let plan = s.fillet_plan(p1, p2, 5.0).unwrap();
+    assert_eq!(plan.moves, [EndMove::Whole, EndMove::Whole]);
+    assert_eq!(plan.corner, Some(p));
+    assert!(close(plan.touch[0], DVec2::new(2.0, 3.0)));
+    assert!(s.chamfer_plan(p1, p2, ChamferKind::Equal(6.0)).is_none());
+}
+
+/// Die Bindung an den Ursprung hält nur den Punkt (Handtest dev.10): Beide Linien werden gekürzt,
+/// auch von der Fase. Ist auch das andere Ende fest (Projektion), bleibt die Linie ganz.
+#[test]
+fn a_corner_on_the_origin_is_trimmed() {
     let (mut s, l1, l2, p) = right_angle();
     s.add_constraint(planora_sketch::ConstraintKind::Fixed(p, 0.0, 0.0))
         .unwrap();
     let (p1, p2) = (pick(l1, -20.0, 0.0), pick(l2, 0.0, 20.0));
     let plan = s.fillet_plan(p1, p2, 5.0).unwrap();
-    assert_eq!(plan.moves, [EndMove::Whole, EndMove::Whole]);
-    assert_eq!(plan.corner, Some(p));
-    assert!(close(plan.touch[0], DVec2::new(-5.0, 0.0)));
-    assert!(s.chamfer_plan(p1, p2, ChamferKind::Equal(6.0)).is_none());
+    assert_eq!(plan.moves, [EndMove::Replace(p), EndMove::Replace(p)]);
+    let chamfer = s.chamfer_plan(p1, p2, ChamferKind::Equal(6.0)).unwrap();
+    assert_eq!(chamfer.moves, [p, p]);
+
+    let CurveKind::Line { a, .. } = s.curve(l1).unwrap().kind else {
+        panic!("Linie");
+    };
+    s.add_constraint(planora_sketch::ConstraintKind::Fixed(a, -40.0, 0.0))
+        .unwrap();
+    let plan = s.fillet_plan(p1, p2, 5.0).unwrap();
+    assert_eq!(plan.moves, [EndMove::Whole, EndMove::Replace(p)]);
 }

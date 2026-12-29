@@ -227,6 +227,15 @@ impl ConstraintKind {
         }
     }
 
+    /// Bindet es einen Punkt an den Ursprung (`Fixed` bei 0|0)?
+    pub(crate) fn holds_at_origin(&self) -> bool {
+        match *self {
+            ConstraintKind::Fixed(_, x, y) => x == 0.0 && y == 0.0,
+            ConstraintKind::Fixed3(_, x, y, z) => x == 0.0 && y == 0.0 && z == 0.0,
+            _ => false,
+        }
+    }
+
     /// Ist das ein Radius oder Durchmesser?
     pub fn is_radius(&self) -> bool {
         matches!(

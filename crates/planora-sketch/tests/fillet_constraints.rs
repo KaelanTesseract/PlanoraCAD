@@ -73,10 +73,15 @@ struct Vee {
 }
 
 fn vee(phi: f64) -> Vee {
+    vee_at(DVec2::ZERO, phi)
+}
+
+/// Wie [`vee`], mit der Ecke in `o`.
+fn vee_at(o: DVec2, phi: f64) -> Vee {
     let mut s = sketch();
-    let p = pt(&mut s, 0.0, 0.0);
-    let a = pt(&mut s, 40.0, 0.0);
-    let b = pt(&mut s, 40.0 * phi.cos(), 40.0 * phi.sin());
+    let p = pt(&mut s, o.x, o.y);
+    let a = pt(&mut s, o.x + 40.0, o.y);
+    let b = pt(&mut s, o.x + 40.0 * phi.cos(), o.y + 40.0 * phi.sin());
     let l1 = s.add_line(a, p).unwrap();
     let l2 = s.add_line(p, b).unwrap();
     Vee { s, a, p, b, l1, l2 }
@@ -86,11 +91,11 @@ fn picks(v: &Vee) -> (CurvePick, CurvePick) {
     (
         CurvePick {
             curve: v.l1,
-            at: at(&v.s, v.a) * 0.5,
+            at: (at(&v.s, v.p) + at(&v.s, v.a)) * 0.5,
         },
         CurvePick {
             curve: v.l2,
-            at: at(&v.s, v.b) * 0.5,
+            at: (at(&v.s, v.p) + at(&v.s, v.b)) * 0.5,
         },
     )
 }
@@ -837,9 +842,9 @@ fn a_corner_bound_to_a_fixed_origin_stays_bound() {
 
 #[test]
 fn a_fixed_corner_leaves_both_lines_whole() {
-    let mut v = vee(1.0);
+    let mut v = vee_at(DVec2::new(7.0, 3.0), 1.0);
     let fix =
-        v.s.add_constraint(ConstraintKind::Fixed(v.p, 0.0, 0.0))
+        v.s.add_constraint(ConstraintKind::Fixed(v.p, 7.0, 3.0))
             .unwrap();
     let kinds = (
         v.s.curve(v.l1).unwrap().kind.clone(),
@@ -859,6 +864,75 @@ fn a_fixed_corner_leaves_both_lines_whole() {
         let next = change(&v.s, radius, 5.0, r).unwrap_or_else(|| panic!("r {r}"));
         assert!(tangent_error(&next, &ids, [v.l1, v.l2]) < 1e-6, "r {r}");
     }
+}
+
+/// Beginnt ein Rechteck im Ursprung, bindet `Fixed` seine Ecke dort von selbst. Rundung und Fase
+/// kürzen die Linien trotzdem (Handtest dev.10); die Ecke bleibt als Konstruktionspunkt auf
+/// beiden, das Rechteck also am Ursprung.
+#[test]
+fn a_corner_on_the_origin_is_trimmed_and_stays_there() {
+    for round_it in [true, false] {
+        let mut v = vee(1.0);
+        let fix =
+            v.s.add_constraint(ConstraintKind::Fixed(v.p, 0.0, 0.0))
+                .unwrap();
+        let before = dof(&v.s);
+        let (touch, corner, size) = if round_it {
+            let (plan, ids) = round(&mut v, 5.0);
+            assert_eq!(plan.moves, [EndMove::Replace(v.p); 2]);
+            (ids.touch, ids.corner, ids.radius_dim.unwrap())
+        } else {
+            let (_, ids) = chamfer(&mut v, ChamferKind::Equal(5.0));
+            (ids.touch, Some(ids.corner), ids.dims[0])
+        };
+        assert_eq!(corner, Some(v.p));
+        assert_eq!(line_ends(&v.s, v.l1), (v.a, touch[0]));
+        assert_eq!(line_ends(&v.s, v.l2), (touch[1], v.b));
+        assert!(v.s.constraint(fix).is_some());
+        assert!(v.s.points().any(|(id, d)| id == v.p && d.construction));
+        assert_eq!(assert_still(&v.s).dof, before);
+        for i in 1..=60 {
+            let r = 0.2 * f64::from(i);
+            let next = change(&v.s, size, 5.0, r).unwrap_or_else(|| panic!("{r}"));
+            assert!(at(&next, v.p).length() < 1e-6, "{r}");
+        }
+    }
+}
+
+/// Alle vier Ecken eines Rechtecks ab dem Ursprung: Der Umriss bleibt ein geschlossenes Profil.
+#[test]
+fn a_rectangle_from_the_origin_can_be_rounded_all_around() {
+    let mut s = sketch();
+    let p = [(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)].map(|(x, y)| pt(&mut s, x, y));
+    let l: [CurveId; 4] = std::array::from_fn(|i| s.add_line(p[i], p[(i + 1) % 4]).unwrap());
+    for (i, line) in l.iter().enumerate() {
+        let kind = if i % 2 == 0 {
+            ConstraintKind::Horizontal(LineOrPoints::Line(*line))
+        } else {
+            ConstraintKind::Vertical(LineOrPoints::Line(*line))
+        };
+        s.add_constraint(kind).unwrap();
+    }
+    s.add_constraint(ConstraintKind::Fixed(p[0], 0.0, 0.0))
+        .unwrap();
+    let before = dof(&s);
+    let mid = [(20.0, 0.0), (40.0, 10.0), (20.0, 20.0), (0.0, 10.0)];
+    for i in 0..4 {
+        let j = (i + 3) % 4;
+        let (a, b) = (
+            pick(l[j], mid[j].0, mid[j].1),
+            pick(l[i], mid[i].0, mid[i].1),
+        );
+        let plan = s.fillet_plan(a, b, 3.0).unwrap();
+        s.add_fillet(&plan, None).unwrap();
+        assert_still(&s);
+    }
+    assert_eq!(dof(&s), before);
+    let profiles = s.profiles();
+    assert_eq!(profiles.profiles.len(), 1);
+    let area = profiles.profiles[0].outer.signed_area().abs();
+    let want = 800.0 - (4.0 - std::f64::consts::PI) * 9.0;
+    assert!((area - want).abs() < 0.3, "{area}, erwartet {want}");
 }
 
 #[test]
