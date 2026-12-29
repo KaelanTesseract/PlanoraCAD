@@ -185,10 +185,12 @@ impl FaceWindow for SplitBodyForm {
             let all = self.bodies.iter();
             marks.extend(all.flat_map(|b| body_picks::marks_of(state, *b)));
         }
-        marks.extend(self.tools.marks(state));
-        // Die Trennebene ist wie in Fusion rot, der geteilte Körper blau (T-A20).
+        let cut = self.tools.marks(state);
+        marks.extend(cut.iter().cloned());
+        // Das Werkzeug (Ebene, Fläche, Körper, Skizzenkurve) ist wie in Fusion rot (T-A20).
         let tools = ToolMarks {
             planes: true,
+            cut,
             ..ToolMarks::default()
         };
         state.set_dialog_marks_with(marks, tools);

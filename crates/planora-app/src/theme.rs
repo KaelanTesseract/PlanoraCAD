@@ -898,6 +898,8 @@ pub struct SketchColors {
     pub split_target: Color32,
     /// Teilungswerkzeug bei „Fläche teilen“ (T-A20, in Fusion hell violett, nicht rot).
     pub split_tool: Color32,
+    /// Dasselbe als Linie (Skizzenkurve, Rand einer Ebene): auf hellem Grund kräftiger.
+    pub split_tool_line: Color32,
     /// Fläche einer Ebene als Teilungswerkzeug bei „Fläche teilen“.
     pub plane_fill_split: Color32,
     /// Linie einer Konstruktionsachse in der 3D-Ansicht (TP 5c), wie die Ebenen orange.
@@ -947,6 +949,7 @@ pub fn sketch_colors(dark: bool) -> SketchColors {
             cut_tool: rgb(0xd9534f),
             split_target: rgb(0x3f7fe8),
             split_tool: rgb(0xe3a6ea),
+            split_tool_line: rgb(0xe3a6ea),
             plane_fill_split: with_alpha(rgb(0xe3a6ea), 0xa0),
             axis_line: rgb(0xe8963c),
             axis_line_active: rgb(0xffe2b8),
@@ -985,6 +988,7 @@ pub fn sketch_colors(dark: bool) -> SketchColors {
             cut_tool: rgb(0xd9443f),
             split_target: rgb(0x2f6fdc),
             split_tool: rgb(0xd68fdf),
+            split_tool_line: rgb(0xa02fb0),
             plane_fill_split: with_alpha(rgb(0xd68fdf), 0x90),
             axis_line: rgb(0xd06e00),
             axis_line_active: rgb(0xa84f00),

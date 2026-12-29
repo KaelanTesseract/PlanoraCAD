@@ -4372,19 +4372,25 @@ impl AppState {
                     style.base = Some((red, 0.0));
                     style.faces.clear();
                 }
-                style.marks = self.split_face_colors(j);
+                style.marks = self.tool_face_colors(j);
                 if dim { style.dimmed() } else { style }
             })
             .collect()
     }
 
-    /// Farben der bei „Fläche teilen“ gewählten Flächen des Körpers `body` (T-A20): zu teilende
-    /// blau, Werkzeuge hell violett. Eine Fläche in beiden Feldern bleibt blau.
-    fn split_face_colors(&self, body: usize) -> Vec<(Id<Face>, [f32; 4])> {
-        let Some(targets) = &self.tool_marks.split_faces else {
-            return Vec::new();
-        };
+    /// Farben der bei „Fläche teilen“ und „Körper teilen“ gewählten Flächen des Körpers `body`
+    /// (T-A20): zu teilende Flächen blau, ihre Werkzeuge hell violett (eine Fläche in beiden
+    /// Feldern bleibt blau); Werkzeuge, die einen Körper trennen, rot.
+    fn tool_face_colors(&self, body: usize) -> Vec<(Id<Face>, [f32; 4])> {
         let col = crate::theme::sketch_colors(self.dark);
+        let Some(targets) = &self.tool_marks.split_faces else {
+            let red = crate::sketch_view::stroke_rgba(col.cut_tool);
+            let cut = self.tool_marks.cut.iter().filter_map(|m| match *m {
+                IncludePick::Face(b, face) if b == body => Some((face, red)),
+                _ => None,
+            });
+            return cut.collect();
+        };
         let marks = self.dialog_marks.iter().filter_map(|m| match *m {
             IncludePick::Face(b, face) if b == body => {
                 let own = targets.contains(m);
@@ -6027,6 +6033,9 @@ pub struct ToolMarks {
     pub bodies: Vec<planora_feature::BodyRef>,
     /// Die Ebenen in [`AppState::dialog_marks`] sind Trennebenen.
     pub planes: bool,
+    /// „Körper teilen“: die Werkzeuge aus [`AppState::dialog_marks`]; ihre Flächen und
+    /// Skizzenkurven sind rot.
+    pub cut: Vec<IncludePick>,
     /// „Fläche teilen“: die zu teilenden Flächen (blau). Alles andere in
     /// [`AppState::dialog_marks`] ist dann Werkzeug (hell violett).
     pub split_faces: Option<Vec<IncludePick>>,

@@ -1426,7 +1426,7 @@ pub fn plane_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVe
     let col = colors(state.dark);
     let cuts = cutting_planes(state);
     let cut = match state.tool_marks.split_faces {
-        Some(_) => (col.plane_fill_split, col.split_tool),
+        Some(_) => (col.plane_fill_split, col.split_tool_line),
         None => (col.plane_fill_cut, col.plane_edge_cut),
     };
     for (plane, lit) in shown_planes(state) {
@@ -2093,10 +2093,11 @@ pub fn finished_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
                 FINISHED_WIDTH
             };
             // Von einem offenen Dialog gewählt (Task H3): in der Auswahlfarbe.
-            let marked = state.dialog_marked(&crate::state::IncludePick::SketchCurve {
+            let mark = crate::state::IncludePick::SketchCurve {
                 sketch: id,
                 curve: c,
-            });
+            };
+            let marked = state.dialog_marked(&mark);
             // Angeklickt (Auswahl) oder unter dem Zeiger (Skizzen 12, Task 8).
             let this = Pick::SketchCurve {
                 sketch: id,
@@ -2104,7 +2105,9 @@ pub fn finished_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
             };
             let chosen = state.selection.contains(&this);
             let base = if marked && state.tool_marks.split_faces.is_some() {
-                col.split_tool
+                col.split_tool_line
+            } else if marked && state.tool_marks.cut.contains(&mark) {
+                col.cut_tool
             } else if marked || chosen {
                 col.selected
             } else if state.is_hovered(&this) {
