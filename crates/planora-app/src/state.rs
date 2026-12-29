@@ -4368,9 +4368,32 @@ impl AppState {
                     style.base = Some((red, 0.0));
                     style.faces.clear();
                 }
+                style.marks = self.split_face_colors(j);
                 if dim { style.dimmed() } else { style }
             })
             .collect()
+    }
+
+    /// Farben der bei „Fläche teilen“ gewählten Flächen des Körpers `body` (T-A20): zu teilende
+    /// blau, Werkzeuge hell violett. Eine Fläche in beiden Feldern bleibt blau.
+    fn split_face_colors(&self, body: usize) -> Vec<(Id<Face>, [f32; 4])> {
+        let Some(targets) = &self.tool_marks.split_faces else {
+            return Vec::new();
+        };
+        let col = crate::theme::sketch_colors(self.dark);
+        let marks = self.dialog_marks.iter().filter_map(|m| match *m {
+            IncludePick::Face(b, face) if b == body => {
+                let own = targets.contains(m);
+                let c = if own {
+                    col.split_target
+                } else {
+                    col.split_tool
+                };
+                Some((face, crate::sketch_view::stroke_rgba(c)))
+            }
+            _ => None,
+        });
+        marks.collect()
     }
 
     /// Alle Flächen der rot gezeigten Werkzeugkörper: Sie bleiben auch stehen, wo die Vorschau
@@ -5992,13 +6015,17 @@ impl From<AxisPick> for IncludePick {
 const MAX_LAYERS: usize = 64;
 
 /// Werkzeuge des offenen Fensters, die etwas wegnehmen oder trennen: „Kombinieren“ beim
-/// Ausschneiden und „Körper teilen“ zeigen sie wie Fusion rot (T-A20).
+/// Ausschneiden und „Körper teilen“ zeigen sie wie Fusion rot, „Fläche teilen“ hell violett
+/// (T-A20).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ToolMarks {
     /// Körper, die als Ganzes rot sind.
     pub bodies: Vec<planora_feature::BodyRef>,
     /// Die Ebenen in [`AppState::dialog_marks`] sind Trennebenen.
     pub planes: bool,
+    /// „Fläche teilen“: die zu teilenden Flächen (blau). Alles andere in
+    /// [`AppState::dialog_marks`] ist dann Werkzeug (hell violett).
+    pub split_faces: Option<Vec<IncludePick>>,
 }
 
 /// Was „3D-Geometrie einbeziehen“ (Skizzen 10, Spec 5) in die Skizze holt; Körper je mit ihrem

@@ -220,7 +220,7 @@ impl FaceWindow for CombineForm {
         let marks = bodies.flat_map(|b| body_picks::marks_of(state, *b));
         let tools = ToolMarks {
             bodies: if cut { self.tools.clone() } else { Vec::new() },
-            planes: false,
+            ..ToolMarks::default()
         };
         state.set_dialog_marks_with(marks.collect(), tools);
         state.extrude_grip = None;

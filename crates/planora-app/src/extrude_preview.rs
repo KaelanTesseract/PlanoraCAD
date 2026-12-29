@@ -65,6 +65,8 @@ pub struct Shown {
     pub marks: Vec<Mesh>,
     /// Das Ergebnis sind Stücke eines geteilten Körpers: jedes in seiner Farbe, wie in Fusion.
     pub pieces: bool,
+    /// Die geänderten Flächen in `marks` sind zu teilende Flächen: blau wie im Fenster (T-A20).
+    pub split_faces: bool,
     /// Warnung des gerechneten Schritts ([`planora_feature::Feature::warning`]).
     pub warning: Option<String>,
     /// Die Ebenen, Achsen oder Punkte, die „Anordnung“ oder „Spiegeln“ anlegen würde.
@@ -561,7 +563,10 @@ impl ExtrudePreview {
         } else {
             out.triangles = overlay_triangles(&faces, eye);
         }
-        let picked = palette(dark).face_selected;
+        let picked = match self.shown.split_faces {
+            true => crate::sketch_view::stroke_rgba(crate::theme::sketch_colors(dark).split_target),
+            false => palette(dark).face_selected,
+        };
         let picked = [picked[0], picked[1], picked[2], FACE_ALPHA];
         let marks: Vec<_> = self.shown.marks.iter().map(|m| (m, picked)).collect();
         out.triangles.extend(overlay_triangles(&marks, eye));
@@ -762,6 +767,7 @@ fn shown_of(
                 step.kind,
                 FeatureKind::SplitBody(_) | FeatureKind::SilhouetteSplit(_)
             ),
+            split_faces: matches!(step.kind, FeatureKind::SplitFace(_)),
             copies: copies_of(&real, id),
             ..Shown::default()
         });

@@ -894,6 +894,12 @@ pub struct SketchColors {
     pub plane_edge_cut: Color32,
     /// Körper, der von einem anderen abgezogen wird (T-A20).
     pub cut_tool: Color32,
+    /// Zu teilende Fläche bei „Fläche teilen“ (T-A20, in Fusion blau).
+    pub split_target: Color32,
+    /// Teilungswerkzeug bei „Fläche teilen“ (T-A20, in Fusion hell violett, nicht rot).
+    pub split_tool: Color32,
+    /// Fläche einer Ebene als Teilungswerkzeug bei „Fläche teilen“.
+    pub plane_fill_split: Color32,
     /// Linie einer Konstruktionsachse in der 3D-Ansicht (TP 5c), wie die Ebenen orange.
     pub axis_line: Color32,
     /// Linie einer gewählten Achse oder der Achse unter dem Mauszeiger (heller).
@@ -939,6 +945,9 @@ pub fn sketch_colors(dark: bool) -> SketchColors {
             plane_fill_cut: with_alpha(rgb(0xe05050), 0xa0),
             plane_edge_cut: rgb(0xff8a80),
             cut_tool: rgb(0xd9534f),
+            split_target: rgb(0x3f7fe8),
+            split_tool: rgb(0xe3a6ea),
+            plane_fill_split: with_alpha(rgb(0xe3a6ea), 0xa0),
             axis_line: rgb(0xe8963c),
             axis_line_active: rgb(0xffe2b8),
             thread: rgb(0x6cc3b4),
@@ -974,6 +983,9 @@ pub fn sketch_colors(dark: bool) -> SketchColors {
             plane_fill_cut: with_alpha(rgb(0xd93636), 0x90),
             plane_edge_cut: rgb(0xa31515),
             cut_tool: rgb(0xd9443f),
+            split_target: rgb(0x2f6fdc),
+            split_tool: rgb(0xd68fdf),
+            plane_fill_split: with_alpha(rgb(0xd68fdf), 0x90),
             axis_line: rgb(0xd06e00),
             axis_line_active: rgb(0xa84f00),
             thread: rgb(0x1d7f72),

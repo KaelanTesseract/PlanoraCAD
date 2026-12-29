@@ -504,6 +504,45 @@ fn split_face_fields_follow_the_type() {
     assert!(!has(&seen, "Projektionsrichtung") && !has(&seen, "Teilungswerkzeug dehnen"));
 }
 
+/// T-A20, in Fusion gemessen: Bei „Fläche teilen“ ist die zu teilende Fläche blau und das Werkzeug
+/// hell violett, nicht rot; auch neben und in der Vorschau und mit einem Körper als Werkzeug.
+#[test]
+fn split_face_shows_the_target_blue_and_the_tool_violet() {
+    use planora_app::sketch_view::stroke_rgba;
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
+    let mut plane = FeatureId(0);
+    let mut rig = face_rig(|r| plane = r.add("Ebene 1", level(8.0)), &[DVec3::X]);
+    let col = planora_app::theme::sketch_colors(rig.st().dark);
+    let corners = |rig: &mut Rig, c| {
+        let all = rig.st().scene.face_vertices.iter();
+        all.filter(|v| v.color == stroke_rgba(c)).count()
+    };
+    let planes = |rig: &mut Rig, c| {
+        let strokes = planora_app::testing::plane_strokes(rig.st(), rect);
+        strokes.iter().filter(|v| v.color == stroke_rgba(c)).count()
+    };
+    rig.settle();
+    assert_eq!(corners(&mut rig, col.split_target), 4, "eine Seite");
+    assert_eq!(corners(&mut rig, col.split_tool), 0);
+    // Eine andere Fläche als Werkzeug.
+    let top = face(rig.st(), 0, DVec3::Z);
+    rig.pick(0, top);
+    rig.settle();
+    assert_eq!(corners(&mut rig, col.split_tool), 4);
+    rig.pick(0, top);
+    // Eine Ebene als Werkzeug; die geteilte Fläche zeigt dann die Vorschau.
+    rig.hit(plane_click(plane));
+    rig.settle();
+    assert!(planes(&mut rig, col.plane_fill_split) > 0);
+    assert_eq!(planes(&mut rig, col.plane_fill_cut), 0, "nicht rot");
+    let drawn = drawn_colors(&mut rig, DVec3::new(80.0, -60.0, 90.0));
+    let blue = stroke_rgba(col.split_target);
+    assert!(drawn.iter().any(|c| c[..3] == blue[..3]), "{drawn:?}");
+    rig.press(Key::Escape);
+    assert_eq!(planes(&mut rig, col.plane_fill_split), 0);
+    assert_eq!(corners(&mut rig, col.split_target), 0);
+}
+
 #[test]
 fn a_plane_splits_four_sides() {
     let mut plane = FeatureId(0);

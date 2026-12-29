@@ -1425,13 +1425,13 @@ pub fn plane_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVe
     }
     let col = colors(state.dark);
     let cuts = cutting_planes(state);
+    let cut = match state.tool_marks.split_faces {
+        Some(_) => (col.plane_fill_split, col.split_tool),
+        None => (col.plane_fill_cut, col.plane_edge_cut),
+    };
     for (plane, lit) in shown_planes(state) {
         let (fill, edge, width) = if cuts.contains(&plane) {
-            (
-                col.plane_fill_cut,
-                col.plane_edge_cut,
-                PLANE_EDGE_WIDTH_ACTIVE,
-            )
+            (cut.0, cut.1, PLANE_EDGE_WIDTH_ACTIVE)
         } else if lit {
             (
                 col.plane_fill_active,
@@ -2103,7 +2103,9 @@ pub fn finished_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
                 curve: c,
             };
             let chosen = state.selection.contains(&this);
-            let base = if marked || chosen {
+            let base = if marked && state.tool_marks.split_faces.is_some() {
+                col.split_tool
+            } else if marked || chosen {
                 col.selected
             } else if state.is_hovered(&this) {
                 col.preview

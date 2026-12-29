@@ -270,9 +270,17 @@ pub struct BodyStyle {
     /// Kantenfarbe je Kante (etwa rote scharfe Kanten der Minimalradius-Analyse). Auswahl,
     /// Markierung und Hover gehen vor; ohne Eintrag gilt `palette.edge_base`.
     pub edges: Vec<(Id<Edge>, [f32; 4])>,
+    /// Eigene Hervorhebungsfarbe gewählter oder markierter Flächen statt
+    /// `palette.face_selected` (Teilungswerkzeug und zu teilende Flächen bei „Fläche teilen“).
+    /// Ohne Markierung wirkt sie nicht.
+    pub marks: Vec<(Id<Face>, [f32; 4])>,
 }
 
 impl BodyStyle {
+    fn mark_of(&self, face: Id<Face>) -> Option<[f32; 4]> {
+        self.marks.iter().find(|m| m.0 == face).map(|m| m.1)
+    }
+
     /// Stil aus den Quellen in ihrem Vorrang: Flächen-Überschreibungen vor der Körper-
     /// Überschreibung `body` vor dem Material `material` vor dem Graublau der Palette.
     pub fn layered(
@@ -285,6 +293,7 @@ impl BodyStyle {
             faces,
             no_cap: false,
             edges: Vec::new(),
+            marks: Vec::new(),
         }
     }
 
@@ -305,6 +314,7 @@ impl BodyStyle {
             no_cap: self.no_cap,
             // Kantenfarben bleiben auch im Skizzen-Modus unverändert.
             edges: self.edges.clone(),
+            marks: self.marks.clone(),
         }
     }
 }
@@ -372,7 +382,7 @@ fn bounds(points: &[planora_math::DVec3]) -> (Vec3, Vec3) {
 
 /// Aussehen der Fläche `face` von Körper `body` ohne Hervorhebung (Flächen-Überschreibung vor
 /// `style.base` vor `palette.face_base` ohne Glanz) und die Hervorhebungsfarbe, falls die Fläche
-/// gewählt, markiert (beides `face_selected`) oder unter dem Mauszeiger ist (`face_hover`).
+/// gewählt, markiert (beides `face_selected` bzw. [`BodyStyle::marks`]) oder unter dem Mauszeiger ist (`face_hover`).
 pub(crate) fn face_look(
     body: usize,
     face: Id<Face>,
@@ -386,7 +396,7 @@ pub(crate) fn face_look(
     };
     let this = Pick::Face(FaceRef { body, face });
     let mark = if sets.is_selected(&this) || sets.is_selected(&Pick::Body(body)) {
-        Some(palette.face_selected)
+        Some(style.mark_of(face).unwrap_or(palette.face_selected))
     } else if sets.is_hovered(&this) || sets.is_hovered(&Pick::Body(body)) {
         Some(palette.face_hover)
     } else {
@@ -403,6 +413,7 @@ fn face_highlight_edges(
     body: usize,
     mesh: &Mesh,
     sets: &HighlightSets,
+    style: &BodyStyle,
     palette: &Palette,
 ) -> std::collections::HashMap<Id<Edge>, [f32; 4]> {
     let whole = Pick::Body(body);
@@ -410,8 +421,10 @@ fn face_highlight_edges(
     let mut out = std::collections::HashMap::new();
     for line in &mesh.edge_lines {
         let of = |f: &Id<Face>| Pick::Face(FaceRef { body, face: *f });
-        let color = if body_selected || line.faces.iter().any(|f| sets.is_selected(&of(f))) {
-            palette.edge_selected
+        let chosen = line.faces.iter().find(|f| sets.is_selected(&of(f)));
+        let color = if body_selected || chosen.is_some() {
+            let own = chosen.and_then(|f| style.mark_of(*f));
+            own.unwrap_or(palette.edge_selected)
         } else if body_hovered || line.faces.iter().any(|f| sets.is_hovered(&of(f))) {
             palette.edge_hover
         } else {
@@ -521,7 +534,9 @@ pub fn build_scene_view(
             };
             if mark.is_some() && wireframe {
                 // Auswahl vor Hover, wie bei den Kanten.
-                let outline = if mark == Some(palette.face_selected) {
+                let outline = if let Some(own) = style.mark_of(range.face) {
+                    own
+                } else if mark == Some(palette.face_selected) {
                     palette.edge_selected
                 } else {
                     palette.edge_hover
@@ -547,7 +562,7 @@ pub fn build_scene_view(
         let edge_colors: std::collections::HashMap<Id<Edge>, [f32; 4]> =
             style.edges.iter().copied().collect();
         let face_edge_colors = if wireframe {
-            face_highlight_edges(body, mesh, &sets, palette)
+            face_highlight_edges(body, mesh, &sets, style, palette)
         } else {
             std::collections::HashMap::new()
         };

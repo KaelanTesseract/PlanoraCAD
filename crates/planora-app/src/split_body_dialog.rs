@@ -188,8 +188,8 @@ impl FaceWindow for SplitBodyForm {
         marks.extend(self.tools.marks(state));
         // Die Trennebene ist wie in Fusion rot, der geteilte Körper blau (T-A20).
         let tools = ToolMarks {
-            bodies: Vec::new(),
             planes: true,
+            ..ToolMarks::default()
         };
         state.set_dialog_marks_with(marks, tools);
         state.extrude_grip = None;
