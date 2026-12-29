@@ -646,6 +646,53 @@ fn entry_cases() -> Vec<(String, Case)> {
         }),
     );
 
+    // Mittelpunktmarken und Texte.
+    let x = drawing();
+    let (mut st, d, front) = (x.st, x.d, x.front);
+    let geo = width_spec(&st, front, 10.0).refs[0].clone();
+    let mut edit = |name, want, f: &dyn Fn(&mut planora_drawing::Drawing)| {
+        let got = label(&mut st, |s| {
+            s.document.update_drawing(d, |dr| f(dr)).unwrap();
+        });
+        add(name, want, got);
+    };
+    edit(
+        "Mittelpunktmarke setzen",
+        "Mittelpunktmarke setzen",
+        &|dr| {
+            dr.add_center_mark(front, geo.clone());
+        },
+    );
+    edit(
+        "Mittelpunktmarke ziehen",
+        "Mittelpunktmarke ändern",
+        &|dr| {
+            dr.center_marks[0].over[1] = 9.0;
+        },
+    );
+    edit(
+        "Mittelpunktmarke löschen",
+        "Mittelpunktmarke löschen",
+        &|dr| dr.center_marks.clear(),
+    );
+    edit("Text setzen", "Text einfügen", &|dr| {
+        dr.add_text(planora_drawing::sheet_text::SheetText {
+            id: planora_drawing::sheet_text::TextId(0),
+            pos: DVec2::new(20.0, 20.0),
+            width: 60.0,
+            text: "Hinweis".into(),
+            height: 3.5,
+            align: planora_drawing::sheet_text::TextAlign::Left,
+        });
+    });
+    edit("Text ziehen", "Text verschieben", &|dr| {
+        dr.texts[0].pos.x = 40.0;
+    });
+    edit("Text bearbeiten", "Text ändern", &|dr| {
+        dr.texts[0].text = "Neu".into();
+    });
+    edit("Text löschen", "Text löschen", &|dr| dr.texts.clear());
+
     // Angaben.
     let x = drawing();
     let (mut st, d) = (x.st, x.d);

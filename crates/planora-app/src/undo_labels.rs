@@ -4,6 +4,7 @@
 
 use planora_drawing::Drawing;
 use planora_drawing::model::{Balloon, DrawingKind, ViewSpec};
+use planora_drawing::sheet_text::SheetText;
 use planora_feature::pattern::mirror::MirrorStep;
 use planora_feature::pattern::step::PatternStep;
 use planora_feature::{FeatureKind, Parameter, Snapshot, SnapshotFeature};
@@ -733,6 +734,33 @@ fn inside_drawings(pairs: &[(&Drawing, &Drawing)]) -> Option<String> {
     {
         return Some(tr!("undo-balloon-move"));
     }
+    let marks = list_change(pairs, |d| &d.center_marks, |m| m.id);
+    if let Some(change) = marks {
+        return Some(match change {
+            ListChange::Added => tr!("undo-center-mark-add"),
+            ListChange::Removed => tr!("undo-center-mark-delete"),
+            ListChange::Changed => tr!("undo-center-mark-change"),
+        });
+    }
+    if let Some(change) = list_change(pairs, |d| &d.texts, |t| t.id) {
+        // Nur die Stelle anders: verschoben.
+        let moved = pairs.iter().all(|(b, a)| {
+            let same = |(x, y): (&SheetText, &SheetText)| {
+                let at = SheetText {
+                    pos: y.pos,
+                    ..x.clone()
+                };
+                at == *y
+            };
+            b.texts.iter().zip(&a.texts).all(same)
+        });
+        return Some(match change {
+            ListChange::Added => tr!("undo-sheet-text-add"),
+            ListChange::Removed => tr!("undo-sheet-text-delete"),
+            ListChange::Changed if moved => tr!("undo-sheet-text-move"),
+            ListChange::Changed => tr!("undo-sheet-text-change"),
+        });
+    }
     if pairs
         .iter()
         .any(|(b, a)| b.sheet != a.sheet || b.projection != a.projection || b.info != a.info)
@@ -740,6 +768,34 @@ fn inside_drawings(pairs: &[(&Drawing, &Drawing)]) -> Option<String> {
         return Some(tr!("undo-sheet-info"));
     }
     None
+}
+
+/// Was mit einer Liste (Mittelpunktmarken, Texte) einer Zeichnung geschah.
+enum ListChange {
+    Added,
+    Removed,
+    Changed,
+}
+
+/// Unterschied der Liste `list` in den Zeichnungen `pairs`; `None`, wenn sie gleich blieb.
+fn list_change<T: PartialEq, I: PartialEq>(
+    pairs: &[(&Drawing, &Drawing)],
+    list: impl Fn(&Drawing) -> &Vec<T>,
+    id: impl Fn(&T) -> I,
+) -> Option<ListChange> {
+    let missing = |from: &Drawing, to: &Drawing| {
+        let mut all = list(from).iter();
+        all.any(|x| list(to).iter().all(|y| id(y) != id(x)))
+    };
+    if pairs.iter().any(|(b, a)| missing(a, b)) {
+        Some(ListChange::Added)
+    } else if pairs.iter().any(|(b, a)| missing(b, a)) {
+        Some(ListChange::Removed)
+    } else {
+        let mut all = pairs.iter();
+        all.any(|(b, a)| list(b) != list(a))
+            .then_some(ListChange::Changed)
+    }
 }
 
 fn balloons_differ(b: &[Balloon], a: &[Balloon]) -> bool {
