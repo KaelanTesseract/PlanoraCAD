@@ -7,7 +7,7 @@ use crate::error::DrawError;
 use crate::limits::{MAX_RAW_STROKES, SMOOTH_ANGLE, geom_tol};
 use planora_i18n::tr;
 use planora_kernel::thread_form::thread_seams;
-use planora_kernel::{Curve, Edge, Face, Id, Solid, Surface};
+use planora_kernel::{Curve, Edge, Face, Solid, Surface};
 use planora_math::{DVec2, DVec3};
 
 /// Zahl der Stützstellen, an denen die Flächennormalen einer Kante verglichen werden.
@@ -213,8 +213,8 @@ fn outward_normal(face: &Face, p: DVec3, hint: &mut Option<(f64, f64)>) -> DVec3
 /// Ist die Kante glatt: Winkel der Normalen beider Flächen an allen Stützstellen höchstens
 /// `SMOOTH_ANGLE`?
 fn is_smooth(solid: &Solid, edge: &Edge, fa: usize, fb: usize) -> bool {
-    let a = &solid.faces[Id::<Face>::from_index(fa)];
-    let b = &solid.faces[Id::<Face>::from_index(fb)];
+    let a = &solid.faces[solid.faces.nth(fa)];
+    let b = &solid.faces[solid.faces.nth(fb)];
     let (mut ha, mut hb) = (None, None);
     for i in 0..SMOOTH_SAMPLES {
         let t = edge.t0 + (edge.t1 - edge.t0) * i as f64 / (SMOOTH_SAMPLES - 1) as f64;

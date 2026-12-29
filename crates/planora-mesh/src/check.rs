@@ -1,5 +1,5 @@
 use crate::mesh::Mesh;
-use planora_kernel::{Id, Solid};
+use planora_kernel::Solid;
 use planora_math::DVec3;
 use std::collections::HashMap;
 
@@ -128,7 +128,7 @@ impl PointIndex {
 /// zweier Flächen erkennt sie nicht. `Err` nennt die erste Fläche, für die sie nicht gilt.
 pub fn check_face_boundaries(solid: &Solid, mesh: &Mesh) -> Result<(), String> {
     let polyline =
-        |e: usize| -> Option<&Vec<DVec3>> { mesh.line(Id::from_index(e)).map(|l| &l.points) };
+        |e: usize| -> Option<&Vec<DVec3>> { mesh.line(solid.edges.nth(e)).map(|l| &l.points) };
     for range in &mesh.face_ranges {
         let fid = range.face;
         let Some(face) = solid.faces.get(fid) else {

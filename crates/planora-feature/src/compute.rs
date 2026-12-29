@@ -105,12 +105,23 @@ pub(crate) fn compute_feature(
     cancel: Option<&AtomicBool>,
 ) -> Result<Computed, FeatureError> {
     check_parameters(&doc.features[idx].kind)?;
-    let computed = compute_unchecked(doc, idx, visible, cancel)
+    let computed = without_foreign_ids(|| compute_unchecked(doc, idx, visible, cancel))
         .map_err(|e| crate::placement::name_missing_body(doc, idx, e))?;
     for body in &computed.bodies {
         check_extent(body)?;
     }
     Ok(computed)
+}
+
+/// Rechnet einen Schritt. Meint er eine Fläche, Kante oder Ecke, die nicht zu seinem Körper
+/// gehört, scheitert nur dieser Schritt mit einer Meldung, nie das Programm.
+fn without_foreign_ids<R>(
+    step: impl FnOnce() -> Result<R, FeatureError>,
+) -> Result<R, FeatureError> {
+    planora_kernel::catch_foreign(step).unwrap_or_else(|e| {
+        let text = tr!("feature-err-foreign-id", place = e.0.as_str());
+        Err(FeatureError::Kernel(text))
+    })
 }
 
 /// Endlich und betragsmäßig höchstens [`MAX_COORD_MM`]?
@@ -1784,6 +1795,20 @@ fn follow_copy(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Restpunkt 18: Eine Kennung aus einem anderen Körper lässt den Schritt mit Meldung scheitern.
+    #[test]
+    fn a_foreign_id_fails_the_step_with_a_message() {
+        use planora_kernel::Kernel;
+        let k = planora_kernel::AnalyticKernel::default();
+        let [a, b] = [1.0, 2.0].map(|x| k.make_box(DVec3::splat(x)).unwrap());
+        let face = a.faces.iter().next().unwrap().0;
+        assert!(without_foreign_ids(|| Ok(a.faces[face].same_sense)).is_ok());
+        match without_foreign_ids(|| Ok(b.faces[face].same_sense)) {
+            Err(FeatureError::Kernel(text)) => assert!(text.contains("compute.rs"), "{text}"),
+            other => panic!("{other:?}"),
+        }
+    }
 
     /// Nur die Grenzen des Rechners bekommen den Freiform-Hinweis; andere Kernfehler behalten
     /// ihren Text, auch wenn ein Freiformkörper beteiligt ist.

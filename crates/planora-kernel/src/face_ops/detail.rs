@@ -154,7 +154,7 @@ impl Details {
             if a == b {
                 continue;
             }
-            let e = Id::from_index(i);
+            let e = solid.edges.nth(i);
             let list = if smooth_between(solid, e, a, b, tol) {
                 &mut smooth
             } else {
@@ -173,11 +173,11 @@ impl Details {
             .map(|i| {
                 supports(&list[i])
                     .iter()
-                    .any(|g| supports(&list[g.index()]).contains(&Id::from_index(i)))
+                    .any(|g| supports(&list[g.index()]).contains(&solid.faces.nth(i)))
             })
             .collect();
         for (i, m) in mutual.into_iter().enumerate() {
-            if m || encloses(solid, Id::from_index(i), &list[i]) {
+            if m || encloses(solid, solid.faces.nth(i), &list[i]) {
                 list[i] = None;
             }
         }

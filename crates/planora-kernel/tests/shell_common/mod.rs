@@ -198,6 +198,12 @@ pub fn check(s: &Solid, r: &ShellRequest, want: &[(f64, usize)]) {
     }
 }
 
+/// Dieselben Flächen im Körper `s`, der aus ihrem Körper durch Bewegen entstanden ist: Die Nummern
+/// bleiben dabei gleich, die Kennungen gehören aber nur zu ihrem eigenen Körper.
+pub fn same_faces(s: &Solid, faces: &[Id<Face>]) -> Vec<Id<Face>> {
+    faces.iter().map(|&f| s.faces.counterpart(f)).collect()
+}
+
 pub fn moved(s: &Solid, m: &DMat4) -> Solid {
     k().transform(s, m).unwrap()
 }

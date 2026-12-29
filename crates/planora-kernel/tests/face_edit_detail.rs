@@ -412,26 +412,29 @@ fn far_and_tilted() {
     let far = |s: &Solid| s.transformed(&m).unwrap();
     // Die Nummern der Flächen bleiben beim Bewegen gleich.
     let s = quader_r(5.0, false);
+    let there = far(&s);
     each(
         "O4",
-        &far(&s),
-        &[plane_at(&s, X, 40.0)],
+        &there,
+        &same_faces(&there, &[plane_at(&s, X, 40.0)]),
         &[(3.0, 25370.7963, 10)],
     );
     let s = blend(&bored(20.0), 1.0, false, |m| {
         near(m.z, 20.0) && m.x > 15.0 && m.x < 25.0 && m.y > 10.0 && m.y < 20.0
     });
+    let there = far(&s);
     each(
         "N9",
-        &far(&s),
-        &cylinder_r(&s, 4.0),
+        &there,
+        &same_faces(&there, &cylinder_r(&s, 4.0)),
         &[(1.0, 23430.1670, 8)],
     );
     let s = pyramid(10.0);
+    let there = far(&s);
     each(
         "N3",
-        &far(&s),
-        &faces_where(&s, |_, n| n.z > 0.1 && n.y > 0.1),
+        &there,
+        &same_faces(&there, &faces_where(&s, |_, n| n.z > 0.1 && n.y > 0.1)),
         &[(1.0, 1474.7547, 5)],
     );
 }

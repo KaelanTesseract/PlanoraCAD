@@ -537,6 +537,15 @@ Größe: **S** eine Stelle, **M** mehrere Funktionen, **L** neues Modul mit eige
 
 Alle Werte zu 5.10 und T-C14 und die Werkzeugfälle aus 5.9 sind **nicht in Fusion gemessen**, sondern nachgerechnet.
 
+**Punkt 18 (Paket 6e), eindeutige Kennungen je Körper:**
+
+- **Stempel:** `Id` trägt Nummer und Stempel. Jede `Arena` zieht ihren Stempel aus einem Zähler, der im ganzen Programm läuft; er steht je Abschnitt, nicht je Element. `clone()` übernimmt die Abschnitte: Was es beim Kopieren gab, gilt in beiden Körpern, später Angehängtes nur in seinem. `truncate` macht die Kennungen der abgeschnittenen Elemente für immer ungültig.
+- **Unsichtbar:** Vergleich, Hash, Ordnung und Ausgabe kennen nur die Nummer. Dateien (Format 54), Reihenfolgen und die Tests auf bitgleiche Körper bleiben, wie sie sind. `Id::is_same` vergleicht mit Stempel.
+- **Umrechnung:** `counterpart` nennt das Element gleicher Nummer im anderen Körper, `nth` und `id_at` die Kennung zu einer hier gezählten Nummer. Benutzt beim Bewegen, Strecken und Wegräumen.
+- **Fremde Kennung:** `get` und `contains` finden sie nicht. Der direkte Zugriff `arena[id]` bricht ab, mit Ort. `compute_feature` fängt das ab (`catch_foreign`, auch über Rechenfäden): Der Schritt scheitert mit Meldung, alles andere läuft weiter. Im ausgelieferten Programm entsteht dabei kein Absturzbericht.
+- **Gefunden:** Nach einer Neuberechnung behielt die App Auswahl und Hervorhebung unter der alten Nummer, auch wenn dort jetzt eine andere Fläche lag. Beim Messen galt das für Eck- und Fangpunkte. Beides sucht jetzt das Element wieder (`measure_topo`). Im Kernel gab es keine Verwechslung, nur gewollte Nutzung gleicher Nummern.
+- **Verworfen:** Stempel je Element (Speicher), Körper als Typparameter (jede Signatur), Prüfung nur im Testbau (im Programm bliebe die Verwechslung still).
+
 ## 9. Änderungen an alten Dateien (für die Versionshinweise)
 
 Das Dateiformat ändert sich nicht. In Dateien aus dev.9 gibt es von den betroffenen Schritten nur Runden, Fase und das Verknüpfen von Körpern. Alle anderen Schritte sind neu in dev.10 und betreffen nur Dateien aus Zwischenständen.

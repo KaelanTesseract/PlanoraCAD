@@ -236,16 +236,19 @@ fn turned_and_shifted_bodies_give_the_same_volume() {
         * DMat4::from_rotation_y(0.7)
         * DMat4::from_rotation_x(-0.4);
     let (o, d) = (m.transform_point3(DVec3::ZERO), m.transform_vector3(Z));
-    let turned = |s: &Solid| moved(s, &m);
+    let relative = |s: &Solid, faces: &[Id<Face>]| {
+        let s = moved(s, &m);
+        relative(&s, &same_faces(&s, faces), o, d, 5.0)
+    };
     let s = quader();
     let r = [right(&s)];
-    expect("A1", relative(&turned(&s), &r, o, d, 5.0), 23475.0680, 6);
+    expect("A1", relative(&s, &r), 23475.0680, 6);
     let s = quader_r(5.0, false);
     let all = sides(&s);
-    expect("D5", relative(&turned(&s), &all, o, d, 5.0), 21207.0828, 10);
+    expect("D5", relative(&s, &all), 21207.0828, 10);
     let s = bore();
     let wall = cylinder_r(&s, 5.0);
-    expect("G1", relative(&turned(&s), &wall, o, d, 5.0), 21815.3720, 7);
+    expect("G1", relative(&s, &wall), 21815.3720, 7);
 }
 
 /// Langloch: glatte Kette aus Ebenen und halben Zylindern, die zu Kegeln werden.

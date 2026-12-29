@@ -238,8 +238,9 @@ fn faces() {
 fn shells() {
     let shell = |s: &Solid| split(s, DVec3::Z, SilhouetteKind::Shell);
     assert_eq!(shell(&quader()).unwrap_err(), FaceOpError::NoShell);
-    let top = face_at(&quader(), v3(20.0, 15.0, 20.0), DVec3::Z);
-    let open = shell_common::shell(&quader(), &inside(&[top], 2.0)).unwrap();
+    let block = quader();
+    let top = face_at(&block, v3(20.0, 15.0, 20.0), DVec3::Z);
+    let open = shell_common::shell(&block, &inside(&[top], 2.0)).unwrap();
     assert_eq!(shell(&open[0]).unwrap_err(), FaceOpError::NoShell);
     let halves = shell(&hollow()).unwrap();
     let got: Vec<f64> = halves.iter().map(volume).collect();

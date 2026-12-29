@@ -74,15 +74,16 @@ impl Solid {
         }
         for (_, e) in self.edges.iter() {
             let (curve, t0, t1) = edge_image(e, m)?;
-            out.add_edge(curve, t0, t1, e.start, e.end);
+            let (start, end) = out.counterpart_ends(e);
+            out.add_edge(curve, t0, t1, start, end);
         }
-        out.shells = self.shells.clone();
         for (id, f) in self.faces.iter() {
             let old = face_geom(self, id);
+            let face = out.counterpart_face(f);
             let id = out.add_face(Face {
                 surface: surface_image(&old, m, tol)?,
                 patch: None,
-                ..f.clone()
+                ..face
             });
             if matches!(f.surface, Surface::Plane { .. }) {
                 continue;
@@ -98,6 +99,7 @@ impl Solid {
             out.faces[id].patch =
                 Some(rim_range(&new).ok_or(KernelError::ScaleMisfit("face without a rim".into()))?);
         }
+        out.shells = out.counterpart_shells(&self.shells);
         Ok(out)
     }
 }

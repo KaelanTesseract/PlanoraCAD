@@ -440,7 +440,7 @@ impl Sketch {
         check_patterns(&d)?;
         check_texts(&d)?;
 
-        let mut points = Arena::new();
+        let mut points = Arena::unstamped();
         for p in d.points {
             points.push(PointData {
                 x: p.x,
@@ -450,7 +450,7 @@ impl Sketch {
                 alive: p.alive,
             });
         }
-        let mut curves = Arena::new();
+        let mut curves = Arena::unstamped();
         for c in d.curves {
             curves.push(CurveData {
                 kind: c.kind,
@@ -462,7 +462,7 @@ impl Sketch {
                 alive: c.alive,
             });
         }
-        let mut constraints = Arena::new();
+        let mut constraints = Arena::unstamped();
         for c in d.constraints {
             constraints.push(ConstraintData {
                 kind: c.kind,
@@ -476,7 +476,7 @@ impl Sketch {
                 alive: c.alive,
             });
         }
-        let mut patterns = Arena::new();
+        let mut patterns = Arena::unstamped();
         for m in d.patterns {
             patterns.push(PatternData {
                 kind: m.kind,
@@ -488,7 +488,7 @@ impl Sketch {
                 alive: m.alive,
             });
         }
-        let mut texts = Arena::new();
+        let mut texts = Arena::unstamped();
         for t in d.texts {
             texts.push(TextData {
                 content: t.content,

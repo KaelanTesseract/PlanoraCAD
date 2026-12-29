@@ -267,6 +267,41 @@ impl Solid {
         self.faces.push(face)
     }
 
+    /// Anfang und Ende der Kante `e` eines gleich nummerierten Körpers, als Ecken dieses Körpers
+    /// ([`Arena::counterpart`]).
+    pub(crate) fn counterpart_ends(&self, e: &Edge) -> (Id<Vertex>, Id<Vertex>) {
+        let here = |v| self.vertices.counterpart(v);
+        (here(e.start), here(e.end))
+    }
+
+    /// Schleife `lp` eines gleich nummerierten Körpers mit den Kanten dieses Körpers.
+    pub(crate) fn counterpart_loop(&self, lp: &Loop) -> Loop {
+        let half_edges = lp.half_edges.iter().map(|he| HalfEdge {
+            edge: self.edges.counterpart(he.edge),
+            forward: he.forward,
+        });
+        Loop {
+            half_edges: half_edges.collect(),
+        }
+    }
+
+    /// Fläche `f` eines gleich nummerierten Körpers mit den Kanten dieses Körpers.
+    pub(crate) fn counterpart_face(&self, f: &Face) -> Face {
+        Face {
+            outer: self.counterpart_loop(&f.outer),
+            inner: f.inner.iter().map(|l| self.counterpart_loop(l)).collect(),
+            ..f.clone()
+        }
+    }
+
+    /// Schalen eines gleich nummerierten Körpers mit den Flächen dieses Körpers.
+    pub(crate) fn counterpart_shells(&self, shells: &[Shell]) -> Vec<Shell> {
+        let here = |s: &Shell| Shell {
+            faces: s.faces.iter().map(|&f| self.faces.counterpart(f)).collect(),
+        };
+        shells.iter().map(here).collect()
+    }
+
     /// Fasst alle Flächen in einer einzigen Schale zusammen.
     pub fn seal(&mut self) {
         self.shells = vec![Shell {
@@ -332,7 +367,7 @@ pub fn nonmanifold_edges(s: &Solid) -> Vec<Id<Edge>> {
         .iter()
         .enumerate()
         .filter(|(_, u)| u.len() > 2)
-        .map(|(i, _)| Id::from_index(i))
+        .map(|(i, _)| s.edges.nth(i))
         .collect()
 }
 
@@ -375,7 +410,7 @@ pub fn nonmanifold_vertices(s: &Solid) -> Vec<Id<Vertex>> {
         .iter()
         .enumerate()
         .filter(|(_, g)| g.len() > 1)
-        .map(|(i, _)| Id::from_index(i))
+        .map(|(i, _)| s.vertices.nth(i))
         .collect()
 }
 

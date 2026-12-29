@@ -110,9 +110,11 @@ fn check_fit(old: &Solid, new: &Solid, tol: &Tolerance) -> Result<(), KernelErro
     }
     let uses = edge_uses(new);
     for ((id, b), faces) in new.edges.iter().zip(&uses) {
-        let a = &old.edges[id];
+        // `new` ist `old` nach dem Strecken, gleich nummeriert.
+        let a = &old.edges[old.edges.counterpart(id)];
         for f in faces.iter().map(|u| u.0) {
-            let (sa, sb) = (&old.faces[f].surface, &new.faces[f].surface);
+            let was = &old.faces[old.faces.counterpart(f)];
+            let (sa, sb) = (&was.surface, &new.faces[f].surface);
             let now = surface_gap(b, sb);
             if grew(now, edge_surface_tol(&b.curve, sb, tol), &|| {
                 surface_gap(a, sa)
@@ -335,7 +337,7 @@ impl<'a> Refit<'a> {
     }
 
     fn surface(&self, f: usize) -> &'a Surface {
-        &self.source.faces[Id::from_index(f)].surface
+        &self.source.faces[self.source.faces.nth(f)].surface
     }
 
     /// Liegt die Kante nicht mehr sicher auf ihren Flächen?

@@ -2984,6 +2984,7 @@ iso-lost = Die Fläche der Isokurve ist nicht mehr vorhanden.
 feature-err-body-not-found = Körper { $index } von Feature { $feature } ist nicht vorhanden
 feature-body-key-lost = Der Körper ‚{ $name }‘ ist an dieser Stelle nicht mehr vorhanden; bitte den Körper neu wählen
 feature-err-kernel = So lässt sich die Form nicht bilden: { $detail }
+feature-err-foreign-id = Ein Bezug gehört zu einem anderen Körper ({ $place }).
 feature-err-sketch = Fehler in der Skizze: { $detail }
 feature-err-implausible = Das Ergebnis ist unplausibel (Volumenprobe fehlgeschlagen)
 feature-err-implausible-freeform = Bei Körpern mit Freiformflächen: Das Ergebnis ist unplausibel (Volumenprobe fehlgeschlagen); bitte Lage oder Maße eines Körpers leicht ändern

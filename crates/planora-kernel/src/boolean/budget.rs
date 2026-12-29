@@ -393,6 +393,7 @@ where
     #[cfg(not(target_arch = "wasm32"))]
     {
         use rayon::prelude::*;
+        let f = crate::foreign::carried(f);
         items
             .par_iter()
             .map(|item| counted(handle, || f(item)))

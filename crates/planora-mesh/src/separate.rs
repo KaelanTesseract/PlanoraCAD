@@ -17,7 +17,7 @@
 use crate::tessellate::line_points;
 use crate::trimmed::uv_map;
 use planora_kernel::boolean::points_to_uv_indexed;
-use planora_kernel::{Edge, Face, Id, Solid, Surface};
+use planora_kernel::{Face, Id, Solid, Surface};
 use planora_math::{DVec2, DVec3};
 
 /// Höchstzahl der Runden. Je Runde halbiert sich ein beteiligter Abschnitt, seine Pfeilhöhe fällt auf
@@ -177,7 +177,7 @@ impl<'a> Separator<'a> {
 
     /// Parameter der Punkte einer Kante. Beim ersten Mal ist sie noch gleichmäßig geteilt.
     fn params_of(&mut self, polylines: &[Vec<DVec3>], edge: usize) -> &mut Vec<f64> {
-        let e = &self.solid.edges[Id::<Edge>::from_index(edge)];
+        let e = &self.solid.edges[self.solid.edges.nth(edge)];
         self.params[edge].get_or_insert_with(|| {
             let n = polylines[edge].len() - 1;
             (0..=n)
@@ -190,7 +190,7 @@ impl<'a> Separator<'a> {
     fn middle(&mut self, polylines: &[Vec<DVec3>], (edge, i): Piece) -> (f64, DVec3) {
         let ts = self.params_of(polylines, edge);
         let t = 0.5 * (ts[i] + ts[i + 1]);
-        let e = &self.solid.edges[Id::<Edge>::from_index(edge)];
+        let e = &self.solid.edges[self.solid.edges.nth(edge)];
         (t, e.curve.point(t))
     }
 

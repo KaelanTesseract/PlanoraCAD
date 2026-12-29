@@ -28,12 +28,13 @@ pub struct Mesh {
 }
 
 impl Mesh {
-    /// Der Linienzug der Kante `edge`, auch wenn sie eine Naht ist.
+    /// Der Linienzug der Kante `edge`, auch wenn sie eine Naht ist. `None` für eine Kante eines
+    /// anderen Körpers.
     pub fn line(&self, edge: Id<Edge>) -> Option<&EdgeLine> {
         let at_index = self.edge_lines.get(edge.index());
-        at_index.filter(|l| l.edge == edge).or_else(|| {
+        at_index.filter(|l| l.edge.is_same(edge)).or_else(|| {
             let mut all = self.edge_lines.iter().chain(&self.seam_lines);
-            all.find(|l| l.edge == edge)
+            all.find(|l| l.edge.is_same(edge))
         })
     }
 }

@@ -575,7 +575,7 @@ pub fn validate_with(solid: &Solid, tol: &Tolerance) -> Result<ValidationReport,
     // Materialkeilen ordnen (keine aufeinanderliegenden Flächen, keine überlappenden Keile,
     // keine lose Fläche).
     for (e, us) in edge_uses(solid).iter().enumerate() {
-        if us.len() > 2 && edge_pairs(solid, Id::from_index(e), us).is_none() {
+        if us.len() > 2 && edge_pairs(solid, solid.edges.nth(e), us).is_none() {
             return Err(ValidationError::EdgeWedges(e));
         }
     }

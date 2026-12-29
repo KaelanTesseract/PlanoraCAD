@@ -74,7 +74,8 @@ fn skin(
             [(a, ..), (b, ..)] if b == id && a != id => a,
             _ => continue,
         };
-        let e = &solid.edges[Id::from_index(i)];
+        let edge = solid.edges.nth(i);
+        let e = &solid.edges[edge];
         let across = [0.25, 0.5, 0.75].map(|x| {
             let (_, v) = f.surface.project(at(e, x));
             (v - v0) / (v1 - v0)
@@ -88,9 +89,9 @@ fn skin(
         };
         let len = at(e, 0.0).distance(at(e, 0.5)) + at(e, 0.5).distance(at(e, 1.0));
         match beside[side].iter_mut().find(|(g, ..)| *g == other) {
-            Some(b) if len > b.1 => (b.1, b.2) = (len, Id::from_index(i)),
+            Some(b) if len > b.1 => (b.1, b.2) = (len, edge),
             Some(_) => {}
-            None => beside[side].push((other, len, Id::from_index(i))),
+            None => beside[side].push((other, len, edge)),
         }
     }
     let long = |s: &[Beside]| s.iter().max_by(|x, y| x.1.total_cmp(&y.1)).copied();

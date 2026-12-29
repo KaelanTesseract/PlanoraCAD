@@ -155,7 +155,7 @@ enum Shape {
         /// tangential, das lässt sich nicht verrechnen.
         core: Option<Box<Solid>>,
         /// Verlängert; `None`: Das ging nicht.
-        long: Option<Solid>,
+        long: Option<Box<Solid>>,
         ways: Vec<Way>,
         rounds: Vec<RimRound>,
         /// Richtungen der offenen Ränder ohne Rundung.
@@ -285,7 +285,7 @@ impl Source {
                 && group.contains(&a)
                 && !group.contains(&b)
             {
-                let e = Id::from_index(i);
+                let e = solid.edges.nth(i);
                 rims.push((e, a, b, bend(solid, e, a)));
             }
         }
@@ -399,7 +399,7 @@ impl Source {
         let mut lids: Vec<(Id<Face>, Loop)> = Vec::new();
         let mut bare: HashSet<Id<Edge>> = HashSet::new();
         for (i, uses) in edge_uses(s).iter().enumerate() {
-            if gaps.contains(&Id::from_index(i)) {
+            if gaps.contains(&s.edges.nth(i)) {
                 continue;
             }
             let inside = uses.iter().filter(|(f, ..)| set.contains(f)).count();
@@ -407,7 +407,7 @@ impl Source {
                 (0, _) => {}
                 (n, all) if n == all => {}
                 (1, 2) => {
-                    bare.insert(Id::from_index(i));
+                    bare.insert(s.edges.nth(i));
                 }
                 _ => return None,
             }
@@ -503,7 +503,7 @@ impl Source {
             self.solid.clone()
         };
         let in_group = |f: &Face| {
-            number(f.tag.as_ref()).is_some_and(|n| self.group.contains(&Id::from_index(n)))
+            number(f.tag.as_ref()).is_some_and(|n| self.group.contains(&self.solid.faces.nth(n)))
         };
         let holds_group = |s: &Solid| s.faces.iter().any(|(_, f)| in_group(f));
         let mut pieces = split_lumps(&base, tol);
@@ -638,7 +638,7 @@ impl Source {
             cut,
             short,
             core: core.filter(|_| !rounds.is_empty()).map(Box::new),
-            long,
+            long: long.map(Box::new),
             ways,
             rounds,
             sharp,
@@ -658,7 +658,7 @@ impl Source {
             // Nur was glatt in den Nachbarn läuft; eine gerundete Ecke der Wand steht quer zum Rand.
             let round = |f: &Id<Face>| {
                 number(short.faces[*f].tag.as_ref()).is_some_and(|n| {
-                    let smooth = |r: &Rim| r.1 == Id::from_index(n) && r.3 == Bend::Smooth;
+                    let smooth = |r: &Rim| r.1.index() == n && r.3 == Bend::Smooth;
                     self.rims.iter().any(smooth)
                 })
             };
@@ -1058,7 +1058,7 @@ impl PasteTool {
                 (_, true) => (b, a),
                 _ => continue,
             };
-            let edge = Id::from_index(i);
+            let edge = body.edges.nth(i);
             let e = &body.edges[edge];
             let p = e.curve.point(0.5 * (e.t0 + e.t1));
             let n = outward_normal(&body.faces[other], p);

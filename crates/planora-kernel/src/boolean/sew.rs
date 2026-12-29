@@ -668,7 +668,7 @@ pub(crate) fn without_unused(solid: &Solid) -> Solid {
             ..f.clone()
         });
     }
-    out.shells = solid.shells.clone();
+    out.shells = out.counterpart_shells(&solid.shells);
     out
 }
 

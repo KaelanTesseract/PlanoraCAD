@@ -27,7 +27,7 @@ use planora_feature::{
     HoleExtent, HoleFeature, HolePlacement, HolePoint, HoleShape, HoleTap, HoleTarget,
     Participants, RefCache, curve_center,
 };
-use planora_kernel::{Curve, Face, Id, Solid};
+use planora_kernel::{Curve, Edge, Face, Id, Solid};
 use planora_math::{DVec2, DVec3, Frame};
 use planora_render::Pick;
 use planora_sketch::model::PointId;
@@ -315,7 +315,7 @@ impl HolePick {
                 loops.any(|l| l.half_edges.iter().any(|h| h.edge == e.edge))
             });
             faces.extend(at_edge.map(|(face, _)| planora_render::FaceRef { body: e.body, face }));
-            center = curve_center(&solid.edges[e.edge].curve);
+            center = solid.edges.get(e.edge).and_then(|x| curve_center(&x.curve));
         }
         let mut seen = Vec::new();
         for f in faces {
@@ -714,8 +714,8 @@ impl HoleForm {
             return Err(crate::msg!("hole-pick-edge"));
         };
         let solid = solid_of(state, e.body).ok_or_else(|| crate::msg!("plane-mesh"))?;
-        let straight = matches!(solid.edges[e.edge].curve, Curve::Line { .. });
-        if !straight {
+        let straight = |x: &Edge| matches!(x.curve, Curve::Line { .. });
+        if !solid.edges.get(e.edge).is_some_and(straight) {
             return Err(crate::msg!("hole-pick-edge"));
         }
         let raw = |e: planora_feature::FeatureError| Msg::Raw(e.to_string());

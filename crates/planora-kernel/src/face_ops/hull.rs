@@ -311,7 +311,7 @@ impl Hull {
             .enumerate()
             .map(|(i, pair)| {
                 pair.is_some_and(|(a, b)| {
-                    a != b && smooth_between(solid, Id::from_index(i), a, b, tol)
+                    a != b && smooth_between(solid, solid.edges.nth(i), a, b, tol)
                 })
             })
             .collect();

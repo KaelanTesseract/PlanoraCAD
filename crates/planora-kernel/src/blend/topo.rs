@@ -51,6 +51,9 @@ pub struct EdgeAngle {
 /// Alle Verwendungen der Kante, nach Fläche, Schleife und Stelle geordnet.
 pub fn edge_uses(solid: &Solid, edge: Id<Edge>) -> Vec<EdgeUse> {
     let mut out = Vec::new();
+    if !solid.edges.contains(edge) {
+        return out;
+    }
     for (fid, f) in solid.faces.iter() {
         for (li, lp) in std::iter::once(&f.outer).chain(f.inner.iter()).enumerate() {
             for (position, he) in lp.half_edges.iter().enumerate() {

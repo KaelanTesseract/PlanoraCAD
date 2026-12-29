@@ -502,7 +502,7 @@ impl Glue<'_> {
         };
         let new: Vec<FaceGeom> = new
             .iter()
-            .map(|i| face_geom(threaded, Id::from_index(*i)))
+            .map(|i| face_geom(threaded, threaded.faces.nth(*i)))
             .collect();
         let on_new = |p: DVec3| {
             let on = |g: &FaceGeom| point_in_face(g, p, self.tol) != Containment::Outside;

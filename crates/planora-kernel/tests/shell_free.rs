@@ -256,7 +256,8 @@ fn more_shapes_are_shelled() {
         * DMat4::from_axis_angle(v3(1.0, 2.0, -0.5).normalize(), 0.8);
     let s = oval_cylinder();
     let floor = |s: &Solid| vec![plane_at(s, -DVec3::Z, 0.0)];
-    let tilted = shell(&moved(&s, &turn), &inside(&lid(&s), 1.0));
+    let there = moved(&s, &turn);
+    let tilted = shell(&there, &inside(&same_faces(&there, &lid(&s)), 1.0));
     is("gedreht", tilted, 2811.95265, NEAR, 5);
     // Mantel offen: Boden und Deckel bleiben als zwei Scheiben.
     let discs = shell(&s, &inside(&curved(&s), 1.0)).unwrap();

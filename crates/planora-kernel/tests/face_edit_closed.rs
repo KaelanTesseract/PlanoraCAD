@@ -80,9 +80,10 @@ fn poses(n: usize) -> impl Iterator<Item = DMat4> {
 /// Derselbe Versatz in vielen Lagen; die Nummern der Flächen bleiben beim Bewegen gleich.
 fn everywhere(name: &str, s: &Solid, faces: &[Id<Face>], d: f64, v: f64, count: usize) {
     for (i, m) in poses(24).enumerate() {
+        let s = moved(s, &m);
         expect(
             &format!("{name} {d:+} Lage {i}"),
-            offset(&moved(s, &m), faces, d),
+            offset(&s, &same_faces(&s, faces), d),
             v,
             count,
         );
@@ -186,7 +187,8 @@ fn lens_vanishes() {
         .unwrap();
     let cap = faces_where(&s, |p, _| p.z > 1e-3);
     for m in poses(24) {
-        expect_vanished("Linse", offset(&moved(&s, &m), &cap, -8.9));
+        let s = moved(&s, &m);
+        expect_vanished("Linse", offset(&s, &same_faces(&s, &cap), -8.9));
     }
 }
 

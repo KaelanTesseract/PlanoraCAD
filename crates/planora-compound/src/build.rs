@@ -9,7 +9,7 @@ use planora_i18n::tr;
 use planora_kernel::boolean::{boolean, boolean_cancellable};
 use planora_kernel::{
     AnalyticKernel, BlendEdge, BlendError, BlendKind, BlendRequest, Blended, BoolOp, BooleanError,
-    Curve, Face, HalfEdge, Kernel, KernelError, Loop, Profile, Shell, Solid, Surface,
+    Curve, Face, HalfEdge, Id, Kernel, KernelError, Loop, Profile, Shell, Solid, Surface,
     revolve_about_line, split_lumps,
 };
 use planora_math::{DMat4, DVec2, DVec3, Frame};
@@ -706,47 +706,45 @@ fn append(dst: &mut Solid, src: &Solid) {
         dst.add_vertex(v.point);
     }
     for (_, e) in src.edges.iter() {
-        let start = shift_id(e.start, dv);
-        let end = shift_id(e.end, dv);
+        let [start, end] = [e.start, e.end].map(|v| dst.vertices.nth(v.index() + dv));
         dst.add_edge(e.curve.clone(), e.t0, e.t1, start, end);
     }
-    let shift_loop = |l: &Loop| Loop {
+    let shift_loop = |dst: &Solid, l: &Loop| Loop {
         half_edges: l
             .half_edges
             .iter()
             .map(|he| HalfEdge {
-                edge: shift_id(he.edge, de),
+                edge: dst.edges.nth(he.edge.index() + de),
                 forward: he.forward,
             })
             .collect(),
     };
     for (_, f) in src.faces.iter() {
+        let outer = shift_loop(dst, &f.outer);
+        let inner = f.inner.iter().map(|l| shift_loop(dst, l)).collect();
         dst.add_face(Face {
             surface: f.surface.clone(),
             same_sense: f.same_sense,
-            outer: shift_loop(&f.outer),
-            inner: f.inner.iter().map(shift_loop).collect(),
+            outer,
+            inner,
             patch: f.patch,
             tag: f.tag.clone(),
         });
     }
+    let shifted = |f: Id<Face>| dst.faces.nth(f.index() + df);
     let shells: Vec<Shell> = if src.shells.iter().all(|sh| sh.faces.is_empty()) {
         // Ohne Schalenliste gelten alle Flächen als eine Schale (wie `shell_count`).
         vec![Shell {
-            faces: src.faces.iter().map(|(id, _)| shift_id(id, df)).collect(),
+            faces: src.faces.iter().map(|(id, _)| shifted(id)).collect(),
         }]
     } else {
         src.shells
             .iter()
             .filter(|sh| !sh.faces.is_empty())
             .map(|sh| Shell {
-                faces: sh.faces.iter().map(|&id| shift_id(id, df)).collect(),
+                faces: sh.faces.iter().map(|&id| shifted(id)).collect(),
             })
             .collect()
     };
     dst.shells.extend(shells);
-}
-
-fn shift_id<T>(id: planora_kernel::Id<T>, by: usize) -> planora_kernel::Id<T> {
-    planora_kernel::Id::from_index(id.index() + by)
 }

@@ -133,9 +133,8 @@ fn holes_and_rounds_in_the_wall_follow() {
         .map(|(id, _)| id)
         .collect();
     for d in [2.0, -2.0] {
-        let whole = offset(&oval_cylinder(), &curved(&oval_cylinder()), d)
-            .unwrap()
-            .remove(0);
+        let plain = oval_cylinder();
+        let whole = offset(&plain, &curved(&plain), d).unwrap().remove(0);
         is(
             "Querbohrung",
             offset(&s, &walls, d),
