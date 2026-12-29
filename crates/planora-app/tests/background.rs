@@ -330,6 +330,45 @@ fn opening_computes_in_the_background() {
     );
 }
 
+/// Die Miniatur entsteht beim Speichern und beim Öffnen aus den Netzen der Ansicht, auch wenn
+/// der Aufbau für das Fenster „Projekte“ zu lange dauert (T-B6: Gewinde).
+#[test]
+fn saving_and_opening_leave_a_preview() {
+    use planora_app::thumbnail_cache::*;
+    let (mut rig, path) = saved();
+    let library = rig.app.ws_mut().library.as_ref().unwrap();
+    let dir = library.document_dir(&path).unwrap();
+    let dark = rig.st().dark;
+    let wait = |dir: &std::path::Path| {
+        let key = ThumbKey::current(dir, dark).unwrap();
+        let start = Instant::now();
+        loop {
+            if let Some(Thumb::Image(img)) = load_cached(dir, &key) {
+                return img;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "kein Bild");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let made = wait(&dir);
+    // Dasselbe Motiv wie beim Aufbau aus der Datei.
+    let key = ThumbKey::current(&dir, dark).unwrap();
+    let Thumb::Image(built) = build(&dir, &key, &BuildLimits::default()) else {
+        panic!("kein Aufbau")
+    };
+    let off = made.rgba.iter().zip(&built.rgba);
+    let off = off.filter(|(a, b)| a.abs_diff(**b) > 40).count();
+    assert!(off * 100 < made.rgba.len(), "{off} Punkte anders");
+    // Eine ältere Datei steht als „zu aufwendig“ da; Öffnen holt das Bild nach.
+    store(&dir, &key, &Thumb::TooComplex).unwrap();
+    open_node(rig.app.ws_mut(), &path);
+    let start = Instant::now();
+    while rig.tab().path.is_none() && start.elapsed() < Duration::from_secs(60) {
+        rig.frame(vec![]);
+    }
+    wait(&dir);
+}
+
 #[test]
 fn a_broken_document_names_the_reason() {
     let (mut rig, path) = saved();

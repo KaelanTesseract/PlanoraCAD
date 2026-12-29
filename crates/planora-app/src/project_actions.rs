@@ -175,6 +175,12 @@ pub fn open_node(ws: &mut Workspace, path: &NodePath) {
 pub(crate) fn opened(ws: &mut Workspace, path: &NodePath, loaded: Option<crate::opening::Loaded>) {
     match ws.open_document_with(path, LockMode::Acquire, loaded) {
         Ok(r) => {
+            let on = ws.background_on;
+            let tab = &mut ws.tabs[r.tab];
+            tab.state.background_on = on;
+            if !tab.is_dirty() {
+                tab.keep_preview();
+            }
             if !r.notes.is_empty() {
                 let text = r.notes.join("\n");
                 if r.autosave_offered {

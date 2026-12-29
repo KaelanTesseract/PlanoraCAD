@@ -1048,6 +1048,28 @@ impl DocTab {
         }
     }
 
+    /// Macht aus den fertigen Netzen der Ansicht die Miniatur der gespeicherten Version, in einem
+    /// eigenen Thread ([`crate::thumbnail_cache::store_meshes`]). Nur im Programm.
+    pub(crate) fn keep_preview(&self) {
+        use crate::thumbnail_cache::{ThumbKey, store_meshes};
+        let (Some(store), Some(version)) = (&self.store, self.based_on) else {
+            return;
+        };
+        let state = &self.state;
+        if !state.background_on || self.read_only {
+            return;
+        }
+        let info = store.info();
+        let key = ThumbKey::new(&info.id, version, &info.active_branch, state.dark);
+        let dir = store.dir().to_path_buf();
+        let shown = state.bodies.iter();
+        let shown = shown.filter(|b| state.document.body_shown(b.source));
+        let meshes: Vec<_> = shown.map(|b| b.mesh.clone()).collect();
+        let home = state.document.named_views().home.as_ref();
+        let view = crate::thumbnail::ThumbView::from_home(home);
+        std::thread::spawn(move || store_meshes(&dir, &key, &meshes, view));
+    }
+
     /// Rechnet Rückgängig (`undo`) oder Wiederholen im Hintergrund ([`crate::background`]).
     /// `true`: Der Sprung ist damit erledigt oder kommt später; sonst geht es ohne weiter.
     pub(crate) fn jump_ahead(&mut self, undo: bool) -> bool {
@@ -2022,6 +2044,7 @@ impl Workspace {
                 tab.mark_clean();
                 crate::diag::step(SAVE_STEP);
                 crate::diag::info(&format!("Saved: {} (version {n})", tab.name));
+                tab.keep_preview();
                 Ok(SaveOutcome::Saved(n))
             }
             Err(ProjectError::NeedsBranch) => Ok(SaveOutcome::NeedsBranch),
@@ -2087,6 +2110,7 @@ impl Workspace {
         crate::diag::step(SAVE_STEP);
         crate::diag::info(&format!("Saved: {} (version 1)", tab.name));
         tab.mark_clean();
+        tab.keep_preview();
         self.library_revision += 1;
         self.content_revision += 1;
         Ok(path)
