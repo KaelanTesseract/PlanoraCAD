@@ -36,6 +36,8 @@ mod axis_state;
 mod axis_timing;
 #[path = "axis_use.rs"]
 mod axis_use;
+#[path = "background.rs"]
+mod background;
 #[path = "balloon_browser.rs"]
 mod balloon_browser;
 #[path = "balloon_tool.rs"]

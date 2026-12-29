@@ -927,6 +927,8 @@ impl DocTab {
     fn history_locked(&self) -> Option<String> {
         if self.compound_build.is_some() {
             Some(planora_i18n::tr!("compound-build-locked"))
+        } else if crate::background::running(&self.state) {
+            Some(planora_i18n::tr!("background-locked"))
         } else if self.read_only {
             Some(crate::drawing_browser::read_only_hint())
         } else if self
@@ -1044,6 +1046,27 @@ impl DocTab {
                 Err(e)
             }
         }
+    }
+
+    /// Rechnet Rückgängig (`undo`) oder Wiederholen im Hintergrund ([`crate::background`]).
+    /// `true`: Der Sprung ist damit erledigt oder kommt später; sonst geht es ohne weiter.
+    pub(crate) fn jump_ahead(&mut self, undo: bool) -> bool {
+        if !self.state.background_on || self.history_locked().is_some() || self.in_sketch() {
+            return false;
+        }
+        self.observe_history(false);
+        let target = if undo {
+            self.history.peek_undo()
+        } else {
+            self.history.peek_redo()
+        };
+        let Some(target) = target.cloned() else {
+            return false;
+        };
+        if let Some(done) = crate::background::jump(&mut self.state, undo, target) {
+            done.replay(|| crate::app::jump_history(self, undo));
+        }
+        true
     }
 
     /// Stellt den zuletzt zurückgenommenen Schritt wieder her (Gegenstück zu [`DocTab::undo`];
@@ -1677,6 +1700,11 @@ pub struct Workspace {
     /// Zählt Änderungen an der Bibliothek auf der Festplatte, die über den Arbeitsbereich laufen
     /// (Speichern unter, Wurzelwechsel); das Fenster Projekte liest danach den Baum neu.
     pub library_revision: u64,
+    /// Dürfen Befehle und das Öffnen im Hintergrund rechnen ([`crate::background`])? Nur im
+    /// Programm; Prüfungen und Abläufe ohne Fenster rechnen sofort.
+    pub background_on: bool,
+    /// Das Dokument, das gerade im Hintergrund öffnet.
+    pub(crate) opening: Option<crate::opening::Opening>,
     /// Zählt neue Stände von Dokumenten über den Arbeitsbereich (jedes gelungene Speichern,
     /// Speichern unter, neues Dokument, Wiederherstellen, Version oder Zweig löschen, Zweig
     /// wechseln). Das Fenster Projekte liest danach neu (Version, Datum, Miniatur), lässt aber
@@ -1709,7 +1737,7 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 /// Anzeigename eines Dokuments aus seinem Pfad (letzter Teil ohne `.pcad`).
-fn display_name(path: &NodePath) -> String {
+pub(crate) fn display_name(path: &NodePath) -> String {
     path.last()
         .map(|p| p.strip_suffix(".pcad").unwrap_or(p).to_string())
         .unwrap_or_default()
@@ -1761,6 +1789,8 @@ impl Workspace {
             quit_for_update: false,
             about_open: false,
             library_revision: 0,
+            background_on: false,
+            opening: None,
             content_revision: 0,
             autosave_interval: AUTOSAVE_INTERVAL,
             exchange_dir: None,
@@ -2147,6 +2177,17 @@ impl Workspace {
     }
 
     pub fn open_document(&mut self, path: &NodePath, mode: LockMode) -> ProjectResult<OpenResult> {
+        self.open_document_with(path, mode, None)
+    }
+
+    /// Wie [`Workspace::open_document`]; `loaded` ist der schon gelesene Stand, falls er noch der
+    /// neueste ist.
+    pub(crate) fn open_document_with(
+        &mut self,
+        path: &NodePath,
+        mode: LockMode,
+        loaded: Option<crate::opening::Loaded>,
+    ) -> ProjectResult<OpenResult> {
         if let Some(i) = self.tab_for_path(path) {
             self.active = i;
             return Ok(OpenResult {
@@ -2168,7 +2209,10 @@ impl Workspace {
                 tr!("project-no-readable-version"),
             )
         })?;
-        let (mut snapshot, mut notes) = store.load_version_noted(v)?;
+        let (mut snapshot, mut notes) = match loaded {
+            Some(l) if l.version == v => (l.snapshot, l.notes),
+            _ => store.load_version_noted(v)?,
+        };
         // Vor dem Verlauf (Spec): ältere Plug-in-Daten umstellen, fehlende Plug-ins nennen.
         let prepared = crate::plugin_document::prepare_sections(
             &mut self.plugins.host,
@@ -2676,6 +2720,50 @@ impl Workspace {
 
     /// Startet und erledigt die Vorbauten von Verbund-Körpern aller Tabs und zeigt das Fenster
     /// des aktiven Tabs ([`crate::compound_build`]); vor [`Workspace::observe_history`] je Bild.
+    /// Bringt Befehle zu Ende, die im Hintergrund rechnen ([`crate::background`]), und zeigt den
+    /// des aktiven Tabs mit „Abbrechen“.
+    pub fn serve_background(&mut self, ctx: &egui::Context) {
+        let active = self.active;
+        for (i, t) in self.tabs.iter_mut().enumerate() {
+            t.state.background_on = self.background_on;
+            if let Some((undo, done)) = crate::background::serve(&mut t.state, i == active) {
+                done.replay(|| crate::app::jump_history(t, undo));
+            }
+        }
+        crate::opening::serve(self);
+        if let Some(o) = &self.opening {
+            crate::background::banner(ctx, &tr!("background-opening", name = o.name()), || {
+                o.cancel();
+            });
+        } else if crate::background::running(&self.active_tab().state) {
+            let state = &self.active_tab().state;
+            crate::background::banner(ctx, &tr!("background-running"), || {
+                crate::background::cancel(state);
+            });
+        }
+    }
+
+    /// Esc bricht ab, was gerade im Hintergrund rechnet; vor den Fenstern aufgerufen, damit es
+    /// dort nichts anderes tut.
+    pub(crate) fn take_background_escape(&self, ctx: &egui::Context) {
+        let state = &self.active_tab().state;
+        if (self.opening.is_none() && !crate::background::running(state))
+            || crate::viewport::typing(ctx)
+            || !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            return;
+        }
+        match &self.opening {
+            Some(o) => o.cancel(),
+            None => crate::background::cancel(state),
+        }
+    }
+
+    /// Öffnet `path` im Hintergrund ([`crate::opening`]); `false`: nicht nötig oder abgeschaltet.
+    pub(crate) fn open_ahead(&mut self, path: &NodePath) -> bool {
+        self.background_on && self.tab_for_path(path).is_none() && crate::opening::start(self, path)
+    }
+
     pub fn serve_compound_builds(&mut self, ctx: &egui::Context) {
         for t in &mut self.tabs {
             let repaint = ctx.clone();

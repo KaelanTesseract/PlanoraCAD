@@ -9,6 +9,7 @@
 //! Gespeichert werden die geklickten Flächen und der Schalter „Tangentenkette“, nicht die Kette;
 //! hervorgehoben wird die ganze Kette.
 
+use crate::background;
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::{ExtrudeForm, FieldUnit, Num, named_number_row};
 use crate::extrude_grip::{ExtrudeGripSpec, ExtrudeGrips, GripMove};
@@ -535,13 +536,21 @@ impl ShellForm {
             ExtrudeForm::finish(state);
             return false;
         }
+        if background::window_done(state, &mut self.error) {
+            ExtrudeForm::finish(state);
+            return false;
+        }
+        // Rechnet der Befehl noch, ist das Fenster gesperrt ([`background`]).
+        let busy = background::running(state);
         // Hat Esc in diesem Bild nur einen Zug am Griff abgebrochen, bleibt das Fenster offen.
         let esc_taken = state.extrude_grip.as_ref().is_some_and(|g| g.esc_taken());
         let scope = state.document.param_scope();
         self.unit
             .sync([&mut self.inside, &mut self.outside], &scope);
-        self.take_clicks(state);
-        self.take_grip(state);
+        if !busy {
+            self.take_clicks(state);
+            self.take_grip(state);
+        }
         let mut open = true;
         let (mut run, mut cancel, mut ready) = (false, false, false);
         let mut errors: Vec<String> = Vec::new();
@@ -552,6 +561,9 @@ impl ShellForm {
             .id(self.window_id())
             .open(&mut open)
             .show(ctx, |ui| {
+                if busy {
+                    ui.disable();
+                }
                 // Abgedockt läuft der Inhalt mehrmals je Bild: neu sammeln.
                 errors.clear();
                 field_enter = false;
@@ -594,6 +606,12 @@ impl ShellForm {
         let was_busy = crate::extrude_preview::busy(state);
         self.sync_preview(state);
         crate::extrude_preview::request_frames(ctx, state, was_busy);
+        if busy && open {
+            if cancel {
+                background::cancel(state);
+            }
+            return true;
+        }
         if run {
             let done = self.run(state);
             if done {

@@ -5466,6 +5466,12 @@ compound-build-hint = Abbrechen lässt das Dokument stehen; die Körper zeigen d
 compound-build-hint-command = Abbrechen nimmt den Befehl zurück.
 compound-build-command-cancelled = Befehl abgebrochen: Das Dokument ist unverändert.
 compound-build-locked = Verbund-Körper werden noch berechnet.
+background-running = Wird berechnet …
+background-opening = „{ $name }“ wird geöffnet …
+background-opening-cancelled = Öffnen abgebrochen.
+background-locked = Es wird noch gerechnet. Warte das Ende ab oder brich ab.
+background-changed = Das Dokument hat sich während der Rechnung geändert. Es wurde nichts übernommen.
+background-lost = Die Rechnung endete ohne Ergebnis. Das Dokument ist unverändert.
 interference-results-title = Interferenzergebnisse
 interference-results-count = { $n ->
     [one] 1 Interferenz gefunden

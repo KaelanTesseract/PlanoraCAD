@@ -204,6 +204,7 @@ struct BodyMarkKey {
 }
 
 /// Sichtbarer Körper, abgeleitet aus dem Feature-Dokument (nie direkt verändert).
+#[derive(Clone)]
 pub struct Body {
     pub name: String,
     pub kind: BodyKind,
@@ -292,6 +293,32 @@ pub struct EditMarker {
     /// stellt den Marker vor ihn: So zählen Schritte, die während der Bearbeitung vor `m0`
     /// eingefügt oder gelöscht wurden, mit (Review Focus 2).
     rest: Option<FeatureId>,
+}
+
+/// Was ein Befehl vom Tab braucht, um in einem anderen Thread zu rechnen
+/// ([`AppState::rehearsal`]).
+pub(crate) struct Rehearsal {
+    document: Document,
+    name_counters: BTreeMap<String, u64>,
+    edit_marker: Option<EditMarker>,
+    edit_before: Option<(planora_feature::Snapshot, Option<planora_feature::Snapshot>)>,
+    chord_tolerance: f64,
+    /// Manche Befehle nennen ihren Körper nach dem Platz in dieser Liste.
+    bodies: Vec<Body>,
+}
+
+impl Rehearsal {
+    /// Der Tab für den Lauf auf der Kopie; angezeigt wird er nie.
+    pub(crate) fn into_state(self) -> AppState {
+        let mut s = AppState::new();
+        s.document = self.document;
+        s.name_counters = self.name_counters;
+        s.edit_marker = self.edit_marker;
+        s.edit_before = self.edit_before;
+        s.chord_tolerance = self.chord_tolerance;
+        s.bodies = self.bodies;
+        s
+    }
 }
 
 /// Alles, was die Oberfläche anzeigt. Enthält keine egui-Typen und ist deshalb testbar.
@@ -527,6 +554,11 @@ pub struct AppState {
     /// in die Definitionen zurückschreibt). Gleicht das Dokument beim Ende noch dem zweiten,
     /// wurde nichts geändert: Dann gilt wieder genau das erste (Abbrechen hinterlässt nichts).
     edit_before: Option<(planora_feature::Snapshot, Option<planora_feature::Snapshot>)>,
+    /// Darf ein Befehl im Hintergrund rechnen ([`crate::background`])? Nur im Programm; Prüfungen
+    /// und Abläufe ohne Fenster rechnen sofort.
+    pub background_on: bool,
+    /// Der Befehl, der gerade im Hintergrund rechnet.
+    pub(crate) background: Option<crate::background::Run>,
     /// Markierte Kanten (Mehrfachauswahl im Fenster „Verrunden“/„Fase“), alle aus einem Körper.
     pub marked_edges: Vec<EdgeRef>,
     /// Von Plug-ins hervorgehobene Körper (`model.highlight`, Ersteller-Kennungen, sortiert):
@@ -1823,6 +1855,8 @@ impl AppState {
             edit_marker: None,
             edit_left: false,
             edit_before: None,
+            background_on: false,
+            background: None,
             marked_edges: Vec::new(),
             plugin_highlight: Vec::new(),
             body_clipboard: Vec::new(),
@@ -2042,6 +2076,18 @@ impl AppState {
         }
     }
 
+    /// Kopie des Tabs, auf der ein Befehl im Voraus rechnet ([`crate::background`]).
+    pub(crate) fn rehearsal(&self) -> Rehearsal {
+        Rehearsal {
+            document: self.document.clone(),
+            name_counters: self.name_counters.clone(),
+            edit_marker: self.edit_marker,
+            edit_before: self.edit_before.clone(),
+            chord_tolerance: self.chord_tolerance,
+            bodies: self.bodies.clone(),
+        }
+    }
+
     /// Baut Körperliste, Netze, Maße und Szene aus den sichtbaren Körpern des Dokuments neu
     /// auf. Auswahl, Hervorhebung und gewählter Körper bleiben, solange ihr Körper sichtbar ist
     /// (Indizes werden auf die neue Liste abgebildet); sonst werden sie gelöscht. Die Ansicht
@@ -2087,7 +2133,8 @@ impl AppState {
                 .body_display_name(v.body)
                 .unwrap_or_else(|| v.name.clone());
             let kind = body_kind(&self.document, v.body);
-            match self.make_body(kind, name.clone(), v.body, v.solid.clone()) {
+            let make = || self.make_body(kind, name.clone(), v.body, v.solid.clone());
+            match crate::background::body(&self.document, v.body, make) {
                 Ok(b) => bodies.push(b),
                 Err(e) => failed.push(tr!("tree-status-line", name = &name, error = e)),
             }

@@ -9,6 +9,7 @@
 //! Gewinde und kegelige Gewinde aus einer Datei, die die Bibliothek nicht kennt, stehen mit ihrem
 //! gespeicherten Text im Fenster und behalten ihre Maße, solange niemand sie ändert.
 
+use crate::background;
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::{ExtrudeForm, Num, label_of, number_row, unit_of};
 use crate::extrude_preview::PreviewSpec;
@@ -812,10 +813,17 @@ impl HoleForm {
             |st, spec| st.create_hole(spec).map(|_| ()),
             |st, spec, id, picked| st.apply_hole_edit(id, spec, picked).map(|_| ()),
         );
-        if done && editing.is_none() {
-            state.hole_last.set(self.values.clone());
+        if done {
+            self.done(state);
         }
         done
+    }
+
+    /// Nach dem Übernehmen: Die nächste neue Bohrung beginnt mit diesen Werten.
+    fn done(&self, state: &AppState) {
+        if self.editing.is_none() {
+            state.hole_last.set(self.values.clone());
+        }
     }
 
     // ---- Fenster ----------------------------------------------------------------------------
@@ -828,10 +836,19 @@ impl HoleForm {
             HoleForm::finish(state);
             return false;
         }
+        if background::window_done(state, &mut self.error) {
+            self.done(state);
+            HoleForm::finish(state);
+            return false;
+        }
+        // Rechnet der Befehl noch, ist das Fenster gesperrt ([`background`]).
+        let busy = background::running(state);
         // Hat Esc in diesem Bild nur einen Zug am Griff abgebrochen, bleibt das Fenster offen.
         let esc_taken = state.hole_grip.as_ref().is_some_and(|g| g.esc_taken());
-        self.take_clicks(state);
-        self.take_grip(state);
+        if !busy {
+            self.take_clicks(state);
+            self.take_grip(state);
+        }
         self.refresh(state);
         let later = self.later_steps(state);
         let bodies: Vec<(BodyRef, String, bool)> = self
@@ -855,6 +872,9 @@ impl HoleForm {
             .id(self.window_id())
             .open(&mut open)
             .show(ctx, |ui| {
+                if busy {
+                    ui.disable();
+                }
                 // Abgedockt läuft der Inhalt mehrmals je Bild: neu sammeln.
                 rows = Rows::default();
                 let editing = self.editing();
@@ -932,6 +952,12 @@ impl HoleForm {
         let was_busy = crate::extrude_preview::busy(state);
         self.sync_preview(state);
         crate::extrude_preview::request_frames(ctx, state, was_busy);
+        if busy && open {
+            if cancel {
+                background::cancel(state);
+            }
+            return true;
+        }
         if run {
             if self.run(state) {
                 HoleForm::finish(state);

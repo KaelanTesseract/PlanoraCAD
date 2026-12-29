@@ -10,6 +10,7 @@
 //! [`crate::profile_pick`], Flächen und Kurven als Profil, Start- und Zielobjekt über
 //! [`AppState::plane_pick`] (wie die Felder eines Ebenen-Fensters).
 
+use crate::background;
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_grip::{ExtrudeGripSpec, ExtrudeGrips, GripMove};
 use crate::formula_field::{FormulaField, names_hint, resolve_kept, stored_text};
@@ -1507,14 +1508,22 @@ impl ExtrudeForm {
             ExtrudeForm::finish(state);
             return false;
         }
+        if background::window_done(state, &mut self.error) {
+            ExtrudeForm::finish(state);
+            return false;
+        }
+        // Rechnet der Befehl noch, ist das Fenster gesperrt ([`background`]).
+        let busy = background::running(state);
         // Hat Esc in diesem Bild nur einen Zug am Griff abgebrochen, bleibt das Fenster offen.
         let esc_taken = state
             .extrude_grip
             .as_ref()
             .is_some_and(ExtrudeGrips::esc_taken);
         self.follow_unit(&state.document.param_scope());
-        self.take_clicks(state);
-        self.take_grip(state);
+        if !busy {
+            self.take_clicks(state);
+            self.take_grip(state);
+        }
         self.refresh(state);
         let later = self.later_steps(state);
         let bodies: Vec<(BodyRef, String, bool)> = self
@@ -1541,6 +1550,9 @@ impl ExtrudeForm {
             .id(self.window_id())
             .open(&mut open)
             .show(ctx, |ui| {
+                if busy {
+                    ui.disable();
+                }
                 // Abgedockt läuft der Inhalt mehrmals je Bild: neu sammeln.
                 errors.clear();
                 field_enter = false;
@@ -1701,6 +1713,12 @@ impl ExtrudeForm {
         let was_busy = crate::extrude_preview::busy(state);
         self.sync_preview(state);
         crate::extrude_preview::request_frames(ctx, state, was_busy);
+        if busy && open {
+            if cancel {
+                background::cancel(state);
+            }
+            return true;
+        }
         if run {
             if self.run(state) {
                 ExtrudeForm::finish(state);

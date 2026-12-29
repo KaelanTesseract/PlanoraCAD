@@ -1096,7 +1096,9 @@ fn delete_selection(state: &mut AppState) {
     // Zeitleiste (Spec §4.9): Entf löscht die ganze Auswahl, mit einer gemeinsamen Rückfrage.
     let picked = crate::history_bar::effective_selection(state);
     if picked.len() > 1 {
-        crate::browser::request_delete_many(state, &picked);
+        crate::background::run(state, move |state| {
+            crate::browser::request_delete_many(state, &picked);
+        });
         return;
     }
     let copy = state.selected_feature;
@@ -1108,7 +1110,9 @@ fn delete_selection(state: &mut AppState) {
         .selected_feature
         .filter(|id| state.document.feature(*id).is_some());
     if let Some(id) = step {
-        crate::browser::request_delete(state, id);
+        crate::background::run(state, move |state| {
+            crate::browser::request_delete(state, id);
+        });
         return;
     }
     let body = state.chosen_body().and_then(|j| state.bodies.get(j));

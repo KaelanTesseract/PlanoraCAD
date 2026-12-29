@@ -5485,6 +5485,12 @@ compound-build-hint = Cancel keeps the document; the bodies then show “Computa
 compound-build-hint-command = Cancel reverts the command.
 compound-build-command-cancelled = Command cancelled: the document is unchanged.
 compound-build-locked = Compound bodies are still being computed.
+background-running = Computing…
+background-opening = Opening “{ $name }”…
+background-opening-cancelled = Opening cancelled.
+background-locked = A computation is still running. Wait for it to finish or cancel it.
+background-changed = The document changed during the computation. Nothing was applied.
+background-lost = The computation ended without a result. The document is unchanged.
 interference-results-title = Interference Results
 interference-results-count = { $n ->
     [one] 1 interference found

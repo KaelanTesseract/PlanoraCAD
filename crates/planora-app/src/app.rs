@@ -353,6 +353,8 @@ impl PlanoraApp {
         // Nur hier geht das Programm ins Netz und startet den Installer; Tests bekommen
         // Nachbildungen.
         let source = Arc::new(HttpSource::new(&running));
+        let mut ws = ws;
+        ws.background_on = true;
         let mut app = Self::with_workspace(ws, source);
         app.fonts = font_state;
         app.downloader = Arc::new(HttpDownloader::new(&running));
@@ -1958,6 +1960,14 @@ fn history_step(ws: &mut Workspace, undo: bool) {
 /// Der Schritt im Verlauf des aktiven Tabs ([`history_step`] ohne das Ende der Werkzeuge).
 fn step_history(ws: &mut Workspace, undo: bool) {
     let tab = ws.active_tab_mut();
+    if tab.jump_ahead(undo) {
+        return;
+    }
+    jump_history(tab, undo);
+}
+
+/// Der Sprung selbst; ein lange rechnender kommt erst hierher, wenn er fertig ist.
+pub(crate) fn jump_history(tab: &mut crate::workspace::DocTab, undo: bool) {
     let blocked = if undo {
         tab.undo_blocked()
     } else {
@@ -3979,7 +3989,9 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     .clicked()
     {
         commands::timed("Roll to end of timeline", || {
-            let _ = browser::roll_to_end(&mut tab.state);
+            crate::background::run(&mut tab.state, |state| {
+                let _ = browser::roll_to_end(state);
+            });
         });
         ui.close();
     }
@@ -4459,6 +4471,7 @@ impl eframe::App for PlanoraApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.ws.take_background_escape(&ctx);
         // Der Abdock-Zustand liegt für dieses Bild in `ctx.data`, damit jeder `Dialog` ihn
         // erreicht; am Ende kommt er zurück nach `ws.detach`.
         crate::detach::install(&ctx, &mut self.ws.detach);
@@ -4901,6 +4914,7 @@ impl eframe::App for PlanoraApp {
             ctx.request_repaint();
         }
         self.ws.serve_menu_commands();
+        self.ws.serve_background(&ctx);
         // Verbund-Körper im Hintergrund bauen (vor den Schritten: ein Befehl wird erst danach einer).
         self.ws.serve_compound_builds(&ctx);
         let gesture = ctx.input(|i| i.pointer.any_down())

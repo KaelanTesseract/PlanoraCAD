@@ -221,6 +221,10 @@ impl Document {
     /// Zuerst schreibt der Auswertungsdurchgang die Formelwerte in die Felder (P1).
     pub(crate) fn recompute_features(&mut self, cancel: Option<&AtomicBool>) -> RecomputeReport {
         RECOMPUTE_RUNS.with(|c| c.set(c.get() + 1));
+        if let Some(report) = crate::ahead::adopt(self) {
+            return report;
+        }
+        let recording = crate::ahead::begin(self);
         self.apply_formula_pass();
         self.compound_builds.pending.clear();
         let mut report = RecomputeReport::default();
@@ -308,7 +312,9 @@ impl Document {
                 report.deferred = self.defer_compounds_from(idx);
                 break;
             }
-            match compute_feature(self, idx, &visible, cancel) {
+            let computed = crate::ahead::cancelled()
+                .and_then(|()| compute_feature(self, idx, &visible, cancel));
+            match computed {
                 Ok(computed) => {
                     let result_version = self.bump();
                     self.store(idx, computed, key, result_version);
@@ -356,6 +362,7 @@ impl Document {
                 _ => None,
             };
         }
+        crate::ahead::finish(recording, self, &report);
         report
     }
 

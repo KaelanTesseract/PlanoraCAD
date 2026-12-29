@@ -4685,13 +4685,15 @@ fn run(state: &mut AppState, action: Action) {
             state.rename_draft = Some((r.feature, state.body_ref_name(r)));
             state.rename_copy = Some(r);
         }
-        Action::ToggleSuppress(id) => {
+        Action::ToggleSuppress(id) => crate::background::run(state, move |state| {
             let _ = toggle_suppress(state, id);
-        }
+        }),
         // Körper entstehen außerhalb des Skizzen-Modus: die offene Skizze wird vorher beendet.
         Action::Extrude(id) => state.request_sketch_dialog(SketchRequest::Extrude(id)),
         Action::Revolve(id) => state.request_sketch_dialog(SketchRequest::Revolve(id)),
-        Action::Delete(id) => request_delete(state, id),
+        Action::Delete(id) => {
+            crate::background::run(state, move |state| request_delete(state, id));
+        }
         Action::DeleteBody(r) => request_delete_bodies(state, &[r]),
         Action::RemoveBodies(bodies) => remove_rows(state, bodies),
         Action::MoveBodies(bodies) => {
@@ -4993,7 +4995,10 @@ fn delete_window(ctx: &egui::Context, state: &mut AppState) {
             });
         });
     if confirm {
-        let _ = apply_delete(state, &plan);
+        state.pending_delete = None;
+        crate::background::run(state, move |state| {
+            let _ = apply_delete(state, &plan);
+        });
     } else if cancel || !open {
         state.pending_delete = None;
     }

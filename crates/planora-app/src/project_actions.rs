@@ -165,7 +165,15 @@ fn may_change(ws: &mut Workspace, path: &NodePath) -> bool {
 /// Öffnet ein Dokument in einem Tab (ein offenes wird nur nach vorn geholt). Ist es gesperrt,
 /// fragt `Prompt::TakeOver` nach.
 pub fn open_node(ws: &mut Workspace, path: &NodePath) {
-    match ws.open_document(path, LockMode::Acquire) {
+    if !ws.open_ahead(path) {
+        opened(ws, path, None);
+    }
+}
+
+/// Der zweite Teil von [`open_node`]; ein langes Öffnen kommt erst hierher, wenn sein Dokument
+/// fertig gerechnet ist (`loaded`, [`crate::opening`]).
+pub(crate) fn opened(ws: &mut Workspace, path: &NodePath, loaded: Option<crate::opening::Loaded>) {
+    match ws.open_document_with(path, LockMode::Acquire, loaded) {
         Ok(r) => {
             if !r.notes.is_empty() {
                 let text = r.notes.join("\n");
