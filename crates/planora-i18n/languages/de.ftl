@@ -2079,6 +2079,11 @@ export-scope = Umfang
 export-scope-selected = Gewählter Körper
 export-scope-selected-tip = Dafür zuerst einen Körper wählen.
 export-scope-visible = Alle sichtbaren Körper
+export-all-hidden = Alle Körper sind ausgeblendet. Blende den gewünschten Körper ein oder wähle ihn aus.
+export-scope-hidden = { $n ->
+    [one] 1 ausgeblendeter Körper kommt nicht in die Datei.
+   *[other] { $n } ausgeblendete Körper kommen nicht in die Datei.
+}
 export-scope-note = Unterdrückte Schritte zählen nicht.
 export-format-stl = STL – für den 3D-Druck
 export-format-obj = OBJ – für viele 3D-Programme

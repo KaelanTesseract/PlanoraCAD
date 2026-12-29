@@ -2096,6 +2096,11 @@ export-scope = Scope
 export-scope-selected = Selected body
 export-scope-selected-tip = Select a body first.
 export-scope-visible = All visible bodies
+export-all-hidden = All bodies are hidden. Show the body you want or select it.
+export-scope-hidden = { $n ->
+    [one] 1 hidden body is not included in the file.
+   *[other] { $n } hidden bodies are not included in the file.
+}
 export-scope-note = Suppressed steps are not included.
 export-format-stl = STL – for 3D printing
 export-format-obj = OBJ – for many 3D programs
