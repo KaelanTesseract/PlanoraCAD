@@ -391,11 +391,10 @@ fn coincident_edges_fail_after_bounded_work() {
     assert!(meshed.is_empty(), "kein Fehler bei {meshed:?}");
 }
 
-/// Berührt eine Bohrung den Mantel wirklich (Wanddicke 0), bleibt es beim Fehler: Die Feature-Ebene
-/// erkennt daran Bohrungen, die eine Fläche nur tangential berühren. Bleibt eine dünne Wand stehen,
-/// gelingt das Netz.
+/// Berührt eine Bohrung den Mantel wirklich (Wanddicke 0), gelingt das Netz ebenso wie mit einer dünnen
+/// Wand: Fusion erlaubt diese Bohrung (T-C11).
 #[test]
-fn a_bore_touching_the_wall_stays_an_error() {
+fn a_bore_touching_the_wall_meshes() {
     for r in [2.0, 5.0, 11.0] {
         for turn in [0.123, 0.7, 2.0, 4.4] {
             for chord in [0.05, 0.1, 0.5] {
@@ -406,8 +405,7 @@ fn a_bore_touching_the_wall_stays_an_error() {
                     kernel().boolean(&blank, &tool, BoolOp::Difference)
                 };
                 let what = format!("r {r}, Richtung {turn}, Sehne {chord}");
-                let touching = mesh(&bored(0.0).unwrap(), chord);
-                assert!(touching.is_err(), "{what}: Netz trotz Berührung");
+                assert_meshes(&bored(0.0).unwrap(), &[chord], &what);
                 assert_meshes(&bored(0.01).unwrap(), &[chord], &what);
             }
         }

@@ -16,8 +16,10 @@ use planora_drawing::parts::BodyKey;
 use planora_i18n::tr;
 use planora_kernel::boolean::BooleanError;
 use planora_kernel::bounds::exact_bounds;
-use planora_kernel::{AnalyticKernel, BoolOp, FaceTag, Kernel, Solid, gather_lumps, split_lumps};
-use planora_math::DVec3;
+use planora_kernel::{
+    AnalyticKernel, BoolOp, FaceTag, Kernel, Solid, Surface, gather_lumps, split_lumps,
+};
+use planora_math::{DMat4, DVec3, Tolerance};
 use planora_mesh::{TessellationOptions, boolean_volume_plausible, mass_properties, tessellate};
 use std::collections::{HashMap, HashSet};
 
@@ -371,6 +373,28 @@ fn apart(hit: &[usize], hulls: &[Hull]) -> Vec<Vec<usize>> {
     groups
 }
 
+/// Der Körper um seine Achse gedreht, wenn er dabei dieselbe Form behält (Zylinder, Kegel und ebene
+/// Böden um eine Achse, wie bei einer Bohrung).
+fn turned_about_axis(s: &Solid) -> Option<Solid> {
+    let tol = Tolerance::default();
+    let axis = s.faces.iter().find_map(|(_, f)| match &f.surface {
+        Surface::Cylinder { frame, .. } => Some(*frame),
+        _ => None,
+    })?;
+    let along = |d: DVec3| axis.z.cross(d).length() <= 1e-9;
+    let round = s.faces.iter().all(|(_, f)| match &f.surface {
+        Surface::Plane { frame } => along(frame.z),
+        Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } => {
+            along(frame.z) && axis.to_local(frame.origin).truncate().length() <= tol.linear
+        }
+        _ => false,
+    });
+    let turn = DMat4::from_translation(axis.origin)
+        * DMat4::from_axis_angle(axis.z, 1.0)
+        * DMat4::from_translation(-axis.origin);
+    round.then(|| s.transformed(&turn).ok()).flatten()
+}
+
 /// Zieht Werkzeuge von einem Körper ab. Jede Boolesche Operation und jede Prüfung des Volumens
 /// kostet den ganzen Körper; einzeln wächst die Zeit bei vielen Löchern mit dem Quadrat.
 struct Subtract<'a> {
@@ -404,7 +428,7 @@ impl Subtract<'_> {
                 }
                 continue;
             };
-            let t = &self.tools[i];
+            let mut t = &self.tools[i];
             let mut uncut = |cause: FeatureError| {
                 tangent_tools.push(Uncut {
                     tool: i,
@@ -412,7 +436,21 @@ impl Subtract<'_> {
                     cause,
                 })
             };
-            let cut = match self.kernel.boolean(before, t, BoolOp::Difference) {
+            let mut first = self.kernel.boolean(before, t, BoolOp::Difference);
+            // Berührt eine Bohrung eine runde Wand genau dort, wo beide ihre Naht haben, scheitert der
+            // Kernel. Mit gedrehter Naht ist es dieselbe Bohrung.
+            let turned;
+            if self.refused == Refused::Skip
+                && let Err(BooleanError::AmbiguousContact | BooleanError::ResultInvalid(_)) = first
+                && let Some(other) = turned_about_axis(t)
+                && let Ok(cut) = self.kernel.boolean(before, &other, BoolOp::Difference)
+                && check_volume(self.doc, BoolOp::Difference, before, &other, &cut).is_ok()
+            {
+                first = Ok(cut);
+                turned = other;
+                t = &turned;
+            }
+            let cut = match first {
                 Ok(cut) => cut,
                 // Ganz verschluckt: berührt und entfernt (Handtest F2).
                 Err(BooleanError::EmptyResult) => return Ok(Outcome::Removed),

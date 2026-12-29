@@ -36,10 +36,10 @@ use crate::boolean::BooleanError;
 use crate::face_ops::FaceOpError;
 use crate::face_ops::detail::Details;
 use crate::ids::Id;
-use crate::thread_form::build::check_length;
+use crate::thread_form::build::{FLANK_ROLES, check_length};
 use crate::thread_form::direct::insert_direct;
 use crate::thread_form::{ThreadCut, ThreadForm, ThreadFormError};
-use crate::topology::{Face, Solid};
+use crate::topology::{Face, Solid, edge_uses};
 use planora_i18n::tr;
 use planora_math::Tolerance;
 use std::sync::atomic::AtomicBool;
@@ -77,6 +77,9 @@ pub(super) fn insert_trimmed(
         ..cut.form
     };
     check_length(&form, span)?;
+    if meets_turns(&wall, &form, span, tol) {
+        return Err(trim(tr!("kernel-thread-into-bore")));
+    }
     let never = AtomicBool::new(false);
     let trimmer = Trimmer {
         wall: &wall,
@@ -122,6 +125,43 @@ pub(super) fn insert_trimmed(
         }
         sized => sized,
     }
+}
+
+/// Stößt die Wand im Bereich `span` an Gänge eines anderen Gewindes, das quer zu ihr liegt? Die Nut
+/// müsste deren Flanken schneiden; das gelingt dem Kernel nicht. Eigene frühere Gänge an derselben
+/// Achse reichen höchstens bis zum Grund der Nut.
+fn meets_turns(wall: &CutWall, form: &ThreadForm, span: [f64; 2], tol: &Tolerance) -> bool {
+    let solid = wall.solid;
+    let deep = form.crest.max(form.root).max(wall.radius) + 10.0 * tol.linear;
+    let local = |p| wall.frame.to_local(p);
+    let across = |face: &Face| {
+        let tag = face.tag.as_ref().map(|t| t.role.as_str());
+        let edges = std::iter::once(&face.outer).chain(&face.inner);
+        tag.is_some_and(|t| FLANK_ROLES.iter().any(|r| t.starts_with(r)))
+            && edges.flat_map(|l| &l.half_edges).any(|h| {
+                local(solid.vertices[solid.edges[h.edge].start].point)
+                    .truncate()
+                    .length()
+                    > deep
+            })
+    };
+    solid
+        .edges
+        .iter()
+        .zip(edge_uses(solid))
+        .any(|((_, e), used)| {
+            let [a, b] = used[..] else { return false };
+            let other = match [a.0, b.0].map(|f| wall.pieces.contains(&f)) {
+                [true, false] => b.0,
+                [false, true] => a.0,
+                _ => return false,
+            };
+            across(&solid.faces[other])
+                && points(e, 8).into_iter().any(|p| {
+                    let z = local(p).z;
+                    z > span[0] && z < span[1]
+                })
+        })
 }
 
 /// Bringt die Wand, zu der `face` gehört, auf den Radius der Spitze; Fasen wandern mit. Gibt auch das

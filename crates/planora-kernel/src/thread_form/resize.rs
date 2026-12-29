@@ -134,6 +134,9 @@ pub fn offset_wall_parts(
     Err(first.unwrap_or_else(out_of_reach))
 }
 
+/// Zwei Nachbarn und die Kanten zwischen ihnen.
+type Border = ([Id<Face>; 2], Vec<Id<Edge>>);
+
 /// Nicht gewählte Stücke einer Wand, die aneinanderstoßen und stehen bleiben.
 struct KeptPart {
     faces: Vec<Id<Face>>,
@@ -159,7 +162,7 @@ fn kept_parts(solid: &Solid, chosen: &[Id<Face>], tol: &Tolerance) -> Vec<KeptPa
             && around(&b.surface, frame, tol)
     };
     // Grenzen zwischen Stücken derselben Wand: beide Flächen und die Kanten dazwischen.
-    let mut borders: Vec<([Id<Face>; 2], Vec<Id<Edge>>)> = Vec::new();
+    let mut borders: Vec<Border> = Vec::new();
     for ((edge, _), used) in solid.edges.iter().zip(edge_uses(solid).iter()) {
         let [a, b] = used[..] else { continue };
         if a.0 == b.0 || !same_wall(a.0, b.0) {
@@ -247,10 +250,7 @@ fn kept_parts(solid: &Solid, chosen: &[Id<Face>], tol: &Tolerance) -> Vec<KeptPa
 }
 
 /// Die Stücke, die an `face` grenzen.
-fn neighbours(
-    borders: &[([Id<Face>; 2], Vec<Id<Edge>>)],
-    face: Id<Face>,
-) -> impl Iterator<Item = Id<Face>> {
+fn neighbours(borders: &[Border], face: Id<Face>) -> impl Iterator<Item = Id<Face>> {
     borders.iter().filter_map(move |([a, b], _)| {
         if *a == face {
             Some(*b)

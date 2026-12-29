@@ -166,17 +166,16 @@ fn raster() -> Vec<(f64, f64)> {
 }
 
 #[test]
-fn one_tangential_point_of_ten_is_counted_in_the_warning() {
-    // Von innen genau an der runden Wand; je nach Lage zur Naht lehnt der Kernel anders ab.
-    for p in [(25.0, 0.0), (-25.0, 0.0), (0.0, 25.0), (15.0, 20.0)] {
+fn one_tangential_point_of_ten_is_cut_like_the_others() {
+    // Von innen genau an der runden Wand, in verschiedener Lage zur Naht.
+    for p in [(25.0, 0.0), (-25.0, 0.0), (0.0, 25.0), (24.0, 7.0)] {
         let mut points = raster();
         points.insert(4, p);
         let (mut d, s, ids) = zylinder(&points);
         let id = bohre(&mut d, bohrung(s, &ids));
         assert_ok(&d, id);
-        assert_eq!(warnung(&d, id), fehlen(1), "{p:?}");
-        assert!(warnung(&d, id).unwrap().contains('1'));
-        assert_volumen(&d, erster(id), PI * 900.0 * 40.0 - 9.0 * PI * 25.0 * 25.0);
+        assert_eq!(warnung(&d, id), None, "{p:?}");
+        assert_volumen(&d, erster(id), PI * 900.0 * 40.0 - 10.0 * PI * 25.0 * 25.0);
     }
 }
 
@@ -191,10 +190,33 @@ fn a_point_outside_that_only_grazes_the_wall_lies_beside_the_body() {
     assert_volumen(&d, erster(id), PI * 900.0 * 40.0 - 9.0 * PI * 25.0 * 25.0);
 }
 
+/// Zylinder unter dem Quader, den die Bohrung Ø 10 bei (50, 30) fast ganz ausfüllt und dabei von innen
+/// berührt: Es bliebe eine Sichel, höchstens 0,02 mm dick. Die schneidet der Kernel nicht.
+fn sichel(d: &mut Document) -> FeatureId {
+    let kind = FeatureKind::Cylinder {
+        radius: 5.01,
+        height: 40.0,
+        origin: DVec3::new(49.99, 30.0, -40.0),
+    };
+    d.add_feature("Zylinder", kind).unwrap()
+}
+
+fn sichel_unter_quader() -> (Document, HoleFeature, FeatureId) {
+    let mut d = Document::new();
+    let q = quader(&mut d, 0.0, 40.0);
+    let z = sichel(&mut d);
+    let (s, ids) = skizze(&mut d, q, 40.0, &[(50.0, 30.0)]);
+    let mut h = bohrung(s, &ids);
+    h.extent = HoleExtent::All;
+    (d, h, z)
+}
+
 #[test]
 fn only_tangential_points_are_an_error() {
-    let (mut d, s, ids) = zylinder(&[(25.0, 0.0), (-25.0, 0.0)]);
-    let id = bohre(&mut d, bohrung(s, &ids));
+    let (mut d, h, z) = sichel_unter_quader();
+    let mut only = h;
+    only.participants = Participants::Fixed(vec![erster(z)]);
+    let id = bohre(&mut d, only);
     let e = fehler(&d, id);
     let reason = tr!("hole-error-not-cut", cause = "");
     assert!(e.contains(reason.trim()), "{e}");
@@ -223,28 +245,14 @@ fn a_hole_that_cuts_one_body_and_touches_another_is_not_missing() {
 
 #[test]
 fn a_body_the_kernel_cannot_cut_is_never_skipped_silently() {
-    // Der Quader wird gebohrt, der Zylinder darunter hat seine Wand genau an der Bohrung.
-    let mut d = Document::new();
-    let q = quader(&mut d, 0.0, 40.0);
-    let z = d
-        .add_feature(
-            "Zylinder",
-            FeatureKind::Cylinder {
-                radius: 25.0,
-                height: 40.0,
-                origin: DVec3::new(30.0, 30.0, -40.0),
-            },
-        )
-        .unwrap();
-    let (s, ids) = skizze(&mut d, q, 40.0, &[(50.0, 30.0)]);
-    let mut h = bohrung(s, &ids);
-    h.extent = HoleExtent::All;
+    let (mut d, h, z) = sichel_unter_quader();
+    let q = d.features()[0].id;
     let id = bohre(&mut d, h);
     assert_ok(&d, id);
     assert_eq!(d.consumed_by(id), vec![erster(q)]);
     // Sie fehlt nur dort, nicht ganz.
     assert_eq!(warnung(&d, id), Some(tr!("hole-warning-partial", n = 1)));
-    assert_volumen(&d, erster(z), PI * 625.0 * 40.0);
+    assert_volumen(&d, erster(z), PI * 5.01 * 5.01 * 40.0);
 
     // Als fester Beteiligter gilt er nicht zusätzlich als „nicht berührt“.
     d.update(id, |k| {
@@ -399,8 +407,21 @@ fn a_deleted_point_drops_only_its_hole() {
 
 #[test]
 fn deleted_and_tangential_points_are_summed() {
-    let (mut d, s, ids) = zylinder(&[(0.0, 0.0), (12.0, 0.0), (0.0, 25.0)]);
-    let id = bohre(&mut d, bohrung(s, &ids));
+    // Die eine lässt sich nicht schneiden, die andere hat keinen Punkt mehr.
+    let mut d = Document::new();
+    let q = quader(&mut d, 0.0, 40.0);
+    let kind = FeatureKind::Cylinder {
+        radius: 20.0,
+        height: 10.0,
+        origin: DVec3::new(22.0, 30.0, -10.0),
+    };
+    let under = d.add_feature("Zylinder", kind).unwrap();
+    let z = sichel(&mut d);
+    let (s, ids) = skizze(&mut d, q, 40.0, &[(15.0, 30.0), (30.0, 30.0), (50.0, 30.0)]);
+    let mut h = bohrung(s, &ids);
+    h.extent = HoleExtent::All;
+    h.participants = Participants::Fixed(vec![erster(under), erster(z)]);
+    let id = bohre(&mut d, h);
     loesche_punkt(&mut d, s, ids[1]);
     assert_ok(&d, id);
     assert_eq!(warnung(&d, id), fehlen(2));
@@ -1073,4 +1094,56 @@ fn far_too_many_points_are_refused() {
             other => panic!("{other:?}"),
         }
     }
+}
+
+/// T-C11, in Fusion gemessen: Ein Loch, das eine ebene Wand oder ein anderes Loch von innen genau
+/// berührt, ist erlaubt; das Volumen ist das der einfachen Rechnung, ohne Meldung.
+#[test]
+fn a_hole_touching_a_flat_wall_or_another_hole_is_cut() {
+    for points in [
+        &[(5.0, 20.0)][..],
+        &[(20.0, 5.0)],
+        &[(55.0, 30.0)],
+        &[(4.999, 20.0)],
+        &[(20.0, 30.0), (30.0, 30.0)],
+    ] {
+        let mut d = Document::new();
+        let q = quader(&mut d, 0.0, 10.0);
+        let (s, ids) = skizze(&mut d, q, 10.0, points);
+        let id = bohre(&mut d, bohrung(s, &ids));
+        assert_ok(&d, id);
+        assert_eq!(warnung(&d, id), None, "{points:?}");
+        let count = points.len() as f64;
+        assert_volumen(&d, erster(id), 36_000.0 - count * PI * 250.0);
+    }
+}
+
+/// T-C11: Ebenso an einer runden Außenwand, gleich wo ihre Naht liegt (Fusion: Zylinder r 10, Loch
+/// r 5 → 2356,194).
+#[test]
+fn a_hole_touching_a_round_wall_is_cut() {
+    let mut bad = Vec::new();
+    for p in [
+        (25.0, 0.0),
+        (-25.0, 0.0),
+        (0.0, 25.0),
+        (15.0, 20.0),
+        (17.5, 17.853571071357127),
+    ] {
+        let (mut d, s, ids) = zylinder(&[p]);
+        let id = bohre(&mut d, bohrung(s, &ids));
+        let want = PI * 900.0 * 40.0 - PI * 25.0 * 25.0;
+        let status = d.feature(id).unwrap().status.clone();
+        let volume = d.body(erster(id)).map(|_| volumen(&d, erster(id)));
+        if status != FeatureStatus::Ok
+            || warnung(&d, id).is_some()
+            || volume.is_none_or(|v| (v - want).abs() > 2.0)
+        {
+            bad.push(format!(
+                "{p:?}: {status:?} {:?} {volume:?}",
+                warnung(&d, id)
+            ));
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
 }

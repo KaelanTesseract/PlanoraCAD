@@ -1402,9 +1402,12 @@ pub(crate) fn property_rows(state: &AppState, h: &HoleFeature) -> Vec<(String, S
     match &h.tap {
         HoleTap::None => {}
         HoleTap::Clearance { size, .. } => rows.push((tr!("hole-tap-clearance"), size.clone())),
-        HoleTap::Tapped { thread, .. } => {
+        HoleTap::Tapped {
+            thread, modeled, ..
+        } => {
             let text = format!("{} {}", thread.designation, thread.class);
             rows.push((tr!("hole-tap-tapped"), text.trim_end().to_string()));
+            rows.push(crate::face_edit_info::modeled_line(*modeled));
             rows.push((tr!("hole-minor-diameter"), fmt_len(thread.dims.minor)));
         }
         HoleTap::Tapered {

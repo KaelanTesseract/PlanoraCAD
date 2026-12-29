@@ -2209,3 +2209,30 @@ fn a_sliver_above_the_last_turn_is_real() {
         }
     }
 }
+
+/// T-B8: Ein Gewindeloch M6 quer durch ein modelliertes Gewinde M10 geht nicht. Das steht schon an
+/// den Gängen fest, an die seine Wand stößt, ohne einen einzigen Schnitt (vorher bis über 60 s).
+#[test]
+fn a_hole_across_modeled_turns_is_refused_at_once() {
+    let bolt = threaded(&bolt(20.0), form(M10), [0.0, 20.0]);
+    let small = form([2.459, 3.05, 2.675, 1.0]);
+    let places = [
+        (10.0, 0.0, 0.0),
+        (10.4, 0.0, 0.0),
+        (10.75, 0.5, 0.0),
+        (9.0, 1.7, 0.3),
+        (10.0, 3.0, 1.0),
+        (18.0, 0.0, 0.0),
+    ];
+    for (z, turn, aside) in places {
+        let s = with(&bolt, &[cross_hole(small.crest, z, turn, 0.0, aside)]);
+        let wall = cylinder_r(&s, small.crest)[0];
+        let before = checks_for_tests();
+        let got = insert_at(&s, wall, small, [0.0, 7.0]).map(|t| volume(&t));
+        assert_eq!(
+            got,
+            Err(ThreadFormError::Trim(tr!("kernel-thread-into-bore")))
+        );
+        assert_eq!(checks_for_tests(), before, "{z} {turn} {aside}");
+    }
+}

@@ -5262,9 +5262,10 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 ### Grenzen der Bohrung
 
 - ~~**Ziele von „Bis“:** Torus- und Freiformflächen gehen nicht.~~ Erledigt am 28.12.2026 (Restpunkte 5.8).
-- **Berührung von innen:** Liegt das Loch im Material und berührt es eine vorhandene Wand genau,
-  schneidet der Kernel nicht. Dieses Loch fehlt dann, das Feature warnt. Berührung von außen nimmt
-  nichts weg und warnt nicht.
+- ~~**Berührung von innen:** Berührt das Loch eine vorhandene Wand genau, schneidet der Kernel nicht.~~ Erledigt
+  (2026-12-29, T-B10, gemessen T-C11): Es wird gebohrt wie in Fusion, an ebenen und runden Wänden und an anderen Löchern.
+  Offen bleibt der Fall, dass vom Körper nur eine Sichel übrig bliebe (Zylinder Ø 10,02 um ein Loch Ø 10): Das Loch fehlt
+  dort, das Feature warnt. Ab Ø 12 geht es. Berührung von außen nimmt nichts weg und warnt nicht.
 - **Austritt an Freiformkanten genähert:** Bei „Alle“ endet das Gewinde an der tiefsten von 65
   Stellen je Freiformkante. Eine Länge genau am Austritt kann knapp abgelehnt werden.
 - **Sehr viele Gewindelinien:** Alle Linien zusammen haben höchstens 100 000 Schritte; eine einzelne darf sie seit
@@ -5336,8 +5337,8 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   nicht ringsum ins Freie. Sie endet dann 0,3 Steigungen hinter der Wand, nicht am Rand der Bohrung; das macht höchstens
   etwa 0,3 mm³ aus. In Fusion ist das nicht gemessen. Trifft die Querbohrung die Längsbohrung fast mit gleichem Durchmesser
   (5,02 in 5,03 mm), geht es nicht; die Meldung rät, zuerst das Gewinde anzulegen.
-- **Gewinde quer durch ein modelliertes Gewinde** (M6 in M10): Die Ablehnung kommt in drei von vier Fällen erst nach 15 bis
-  17 s. Abbrechen geht.
+- ~~**Gewinde quer durch ein modelliertes Gewinde** (M6 in M10): Die Ablehnung kommt in drei von vier Fällen erst nach 15 bis
+  17 s. Abbrechen geht.~~ Erledigt (2026-12-29, T-B8): Die Ablehnung kommt sofort, ohne einen Schnitt (`meets_turns`).
 - ~~**Teilweise gescheiterte Gewinde einer Bohrung:** Schlagen bei mehreren Bohrungen nur einige Gewinde fehl, steht die
   Warnung erst nach OK im Baum und in der Zeitachse; das Fenster zeigt vorher nur Fehler.~~ Erledigt (2026-12-28): Das Fenster zeigt die Warnung schon mit der Vorschau (`ExtrudePreview::warning`).
 - ~~**Vormerkung, doppelte Logik:** `thread_form/profile.rs` (Kernel) hat einen eigenen Gleichungslöser neben `solve_dense`
@@ -5414,7 +5415,8 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 - **Kernel, `overlaps` und `BoxIndex`** prüfen nur den Quader der Abtastpunkte. Liegt die Gegenfläche ganz in der Wölbung
   dazwischen, entfällt das Paar. War schon vor den Gewinden so.
 - **Tangentiale Bohrung:** Die Bohrung erkennt „berührt nur“ daran, dass das Netz scheitert. Das ist wacklig: In 6 von 54
-  Lagen gelang das Netz trotz Berührung. Besser wäre eine Prüfung im Kernel.
+  Lagen gelang das Netz trotz Berührung. Erledigt (2026-12-29, T-B10): Das Netz teilt den äußeren Kreis an der
+  Berührstelle feiner und gelingt; Fusion erlaubt die Berührung (T-C11).
 - **Rechenzeit:** 100 Bohrungen M6 in einer Platte 300×300×10 brauchen im Release unter Windows 4,2 bis
   4,4 s (Zeittest `hundred_threaded_holes_timing`, Grenzwert 8,9 s). Fast alles davon ist das Bohren, die
   Gewindelinien brauchen unter 1 ms. Die Vorschau braucht nach jeder Änderung genauso lange (bei

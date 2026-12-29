@@ -1777,14 +1777,25 @@ fn properties_list_the_hole() {
         Formulas::new(),
     );
     let state = rig.st();
-    let kind = state.document.feature(id).unwrap().kind.clone();
+    let mut kind = state.document.feature(id).unwrap().kind.clone();
     let rows = planora_app::properties::parameter_rows(state, &kind);
+    if let FeatureKind::Hole(h) = &mut kind
+        && let HoleTap::Tapped { modeled, .. } = &mut h.tap
+    {
+        *modeled = true;
+    }
+    let modeled = planora_app::properties::parameter_rows(state, &kind);
+    assert!(
+        modeled.contains(&("Modelliert".into(), "an".into())),
+        "{modeled:?}"
+    );
     let value = |label: &str| {
         let row = rows.iter().find(|(l, _)| l == label);
         row.map(|(_, v)| v.as_str())
     };
     assert_eq!(value("Bohrungstyp"), Some("Einfach"), "{rows:?}");
     assert_eq!(value("Gewinde"), Some("M10x1.5 6H"), "{rows:?}");
+    assert_eq!(value("Modelliert"), Some("aus"), "{rows:?}");
     assert_eq!(value("Kerndurchmesser"), Some("8,53 mm"), "{rows:?}");
     assert_eq!(value("Durchmesser"), None, "{rows:?}");
     assert!(value("Tiefe").is_some(), "{rows:?}");
@@ -3024,15 +3035,15 @@ fn an_incomplete_hole_is_announced_before_creating_it() {
     let text = tr!("hole-warning-partial", n = 1);
     let seen = rig.settle();
     assert!(!has(&seen, &text), "{}", all(&seen));
-    // Die Wand der Bohrung (Ø 10) berührt den Zylinder unter dem Quader von innen.
+    // Die Bohrung (Ø 10) ließe vom Zylinder unter dem Quader nur eine Sichel von 0,02 mm stehen.
     let hole = rig.feature();
     let doc = &rig.st().document;
     let visible: Vec<BodyRef> = doc.visible_bodies().iter().map(|v| v.body).collect();
     let at = planora_feature::hole_axes(doc, &hole, &visible).unwrap()[0].origin;
     let kind = FeatureKind::Cylinder {
-        radius: 25.0,
+        radius: 5.01,
         height: 40.0,
-        origin: DVec3::new(at.x - 20.0, at.y, -40.0),
+        origin: DVec3::new(at.x - 0.01, at.y, -40.0),
     };
     rig.st().document.add_feature("Zylinder", kind).unwrap();
     rig.st().refresh();
