@@ -6286,6 +6286,7 @@ pattern-error-thread-meets = Eine Kopie trifft auf ein anderes modelliertes Gewi
 pattern-error-thread-depth = Das Gewinde ist an einer Kopie länger als die Bohrung tief ist. Gib eine Gewindelänge an oder ändere den Abstand.
 pattern-error-no-instance-hits = Keine der Kopien trifft den Körper. Ändere Abstand oder Richtung.
 pattern-error-cone-tip = Die Spitze des Kegels liegt an der Kopie im Material. Wähle „Identisch“ oder „Angepasst“.
+pattern-warning-thread-without-wall = Das Gewinde wird nicht wiederholt: An den neuen Stellen gibt es keine passende Wand. Wähle auch die Bohrung oder den Zapfen dazu.
 pattern-warning-cone-tip = { $n ->
     [one] 1 Kopie fehlt: Die Spitze ihres Kegels liegt im Material. Wähle „Identisch“ oder „Angepasst“.
    *[other] { $n } Kopien fehlen: Die Spitze ihres Kegels liegt im Material. Wähle „Identisch“ oder „Angepasst“.

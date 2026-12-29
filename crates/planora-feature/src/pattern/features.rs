@@ -1407,7 +1407,8 @@ pub(super) fn play(
             }
         }
     }
-    // Nur Gewinde ohne den Schritt mit ihrer Wand: Es geschieht wie in Fusion nichts.
+    // Nur Gewinde ohne den Schritt mit ihrer Wand: Es geschieht wie in Fusion nichts, der Schritt
+    // sagt aber, warum.
     let only_threads = plays
         .iter()
         .all(|p| matches!(p.action, Action::Thread { .. }));
@@ -1416,7 +1417,11 @@ pub(super) fn play(
         return Err(invalid(tr!("pattern-error-bore-on-itself")));
     }
     if idle && (only_threads || bench.settled || !bench.kept.is_empty()) {
-        return Ok(Computed::default());
+        let lost = only_threads && !bench.settled && bench.kept.is_empty();
+        return Ok(Computed {
+            warning: lost.then(|| tr!("pattern-warning-thread-without-wall")),
+            ..Computed::default()
+        });
     }
     bench.finish()
 }

@@ -627,6 +627,38 @@ fn optimized_threads_without_a_place_are_errors() {
     }
 }
 
+/// Handtest dev.10: Nur das Gewinde ohne seine Bohrung ändert wie in Fusion nichts; der Schritt
+/// sagt es aber. Mit der Bohrung oder an einer schon vorhandenen zweiten Bohrung steht nichts da.
+#[test]
+fn a_thread_without_its_bore_says_that_nothing_happens() {
+    use planora_i18n::tr;
+    let want = tr!("pattern-warning-thread-without-wall");
+    for mirrored in [false, true] {
+        for with_bore in [false, true] {
+            let mut d = Document::new();
+            plate(&mut d);
+            let mut steps = bore_and_thread(&mut d);
+            if !with_bore {
+                steps.remove(0);
+            }
+            let before = volume(d.visible_bodies()[0].solid);
+            let p = if mirrored {
+                mirror(&mut d, &steps, Compute::Identical)
+            } else {
+                add(&mut d, pattern(&steps, 2.0, 40.0, Compute::Identical))
+            };
+            ok(&d, p);
+            let warning = d.feature(p).unwrap().warning();
+            if with_bore {
+                assert_eq!(warning, None);
+            } else {
+                assert_eq!(warning, Some(want.as_str()), "gespiegelt {mirrored}");
+                assert_eq!(volume(d.visible_bodies()[0].solid), before);
+            }
+        }
+    }
+}
+
 #[test]
 fn u5_the_faces_of_a_tapped_hole_are_repeated() {
     let mut d = Document::new();

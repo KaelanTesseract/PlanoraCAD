@@ -772,7 +772,11 @@ fn shown_of(
             ..Shown::default()
         });
     }
+        // Etwa ein Gewinde, das an der neuen Stelle keine Wand findet.
+        let placed = matches!(step.kind, FeatureKind::Pattern(_) | FeatureKind::Mirror(_));
+        let warning = real.feature(id).filter(|_| placed);
     let mut threads = None;
+            warning: warning.and_then(|f| f.warning()).map(str::to_string),
     let (result, tool) = if new_body {
         let Some(t) = meshes_of(&real, id, progress)? else {
             return gone();

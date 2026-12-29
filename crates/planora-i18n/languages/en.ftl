@@ -6307,6 +6307,7 @@ pattern-error-thread-meets = One of the copies meets another modeled thread. Cha
 pattern-error-thread-depth = On one of the copies the thread is longer than the hole is deep. Enter a thread length or change the distance.
 pattern-error-no-instance-hits = None of the copies touches the body. Change the distance or the direction.
 pattern-error-cone-tip = The tip of the cone lies inside the material at the copy. Choose “Identical” or “Adjust”.
+pattern-warning-thread-without-wall = The thread is not repeated: there is no matching wall at the new positions. Also select the hole or stud it belongs to.
 pattern-warning-cone-tip = { $n ->
     [one] 1 copy is missing: the tip of its cone lies inside the material. Choose “Identical” or “Adjust”.
    *[other] { $n } copies are missing: the tips of their cones lie inside the material. Choose “Identical” or “Adjust”.
