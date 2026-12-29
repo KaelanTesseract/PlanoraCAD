@@ -663,3 +663,38 @@ fn along_path_point_formula_roundtrips() {
         );
     }
 }
+
+/// Öffnet man die Probe im Programm, steht „Punkt 2“ auf „Kante nicht mehr vorhanden“ (Handtest
+/// dev.10). Das liegt an der Probe, nicht am Lesen: Sie nennt die Flächen „top“ und „front“, der
+/// Quader hat aber „Deckel“ und „Wand 1“. Alle anderen Schritte rechnen.
+#[test]
+fn only_the_invented_edge_of_the_probe_is_missing() {
+    let text = include_str!("probe_format39/ebenen_achsen_punkte.json");
+    let d = Document::from_snapshot(decode_version(text, "x.json").unwrap(), 0.05).unwrap();
+    for f in d.features() {
+        if f.name == "Punkt 2" {
+            let missing = FeatureError::EdgeNotFound {
+                a: "top".into(),
+                b: "front".into(),
+            };
+            assert_eq!(f.status, FeatureStatus::Error(missing.to_string()));
+        } else {
+            assert_eq!(f.status, FeatureStatus::Ok, "{}", f.name);
+        }
+    }
+    let first = d.features()[0].id;
+    let cube = d
+        .body(BodyRef {
+            feature: first,
+            index: 0,
+        })
+        .unwrap();
+    let roles: Vec<&str> = cube
+        .faces
+        .iter()
+        .filter_map(|(_, f)| f.tag.as_ref())
+        .map(|t| t.role.as_str())
+        .collect();
+    assert!(roles.contains(&"Deckel"), "{roles:?}");
+    assert!(!roles.contains(&"top") && !roles.contains(&"front"));
+}
