@@ -42,6 +42,7 @@ pub(crate) enum Detail {
     },
 }
 
+#[derive(Clone)]
 pub(crate) struct Details {
     list: Vec<Option<Detail>>,
     /// Je Fläche ihre glatten Kanten mit dem Nachbarn.
@@ -221,6 +222,23 @@ impl Details {
             }
         }
         self
+    }
+
+    /// Nur Fasen aus einem Fasenschritt: Eine schräge Linie im Profil ergibt dieselbe Form, ist
+    /// aber eine gewöhnliche Fläche. Unterscheiden lässt sich das nur an der Flächenmarke.
+    pub(super) fn without_drawn_chamfers(&self, solid: &Solid) -> Details {
+        let mut own = self.clone();
+        for (id, f) in solid.faces.iter() {
+            let step = f.tag.as_ref().is_some_and(|t| {
+                // Die Schale nennt mehrere Herkunftsflächen: „innen/5/Fase 1|5/Wand 2“.
+                t.role.split(['/', '|']).any(|r| r.starts_with("Fase "))
+            });
+            let d = &mut own.list[id.index()];
+            if !step && matches!(d, Some(Detail::Chamfer { .. })) {
+                *d = None;
+            }
+        }
+        own
     }
 
     pub(crate) fn get(&self, face: Id<Face>) -> Option<&Detail> {

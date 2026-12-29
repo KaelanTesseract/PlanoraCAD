@@ -6,8 +6,10 @@
 use super::analytic::{EdgeGeom, VolumeModel};
 use super::chain::{CHAIN_ANGLE, leaving_direction};
 use super::error::BlendError;
+use super::seam::{LoopSeg, NewLoop, RailPart, cut_passing_seams, replace_rails, split_contact};
 use super::topo::role_label;
-use super::topo::{NEAR_TANGENT_ANGLE, face_name, outward_normal, vertex_faces};
+use super::topo::{NEAR_TANGENT_ANGLE, face_name, outward_normal, vertex_edges, vertex_faces};
+use super::vanish::{replace_rims, vanishing_faces};
 use crate::boolean::{
     Containment, CurveSurface, FaceGeom, Piece, Seg, SurfaceIntersection, curve_surface_roots,
     face_geom, intersect_surfaces, loop_points, oriented_area, pipeline_tol, point_in_face,
@@ -16,10 +18,10 @@ use crate::boolean::{
 use crate::geometry::{Curve, Surface, UvRect, curve_is_freeform};
 use crate::ids::Id;
 use crate::lumps::region_is_void;
-use crate::topology::{Face, FaceTag, Shell, Solid, Vertex, shell_skins};
+use crate::topology::{Edge, Face, FaceTag, Shell, Solid, Vertex, shell_skins};
 use crate::validate::validate_with;
 use planora_i18n::tr;
-use planora_math::{DVec3, PI, Tolerance};
+use planora_math::{DVec3, Frame, PI, Tolerance};
 use std::collections::{BTreeMap, HashMap};
 
 /// Vielfaches der (ggf. erweiterten) Längentoleranz, bis zu dem ein Punkt auf einer Kurve liegt
@@ -42,6 +44,39 @@ const PATCH_SAMPLES_PER_SEG: usize = 64;
 const PERPENDICULAR_SIN: f64 = 1e-9;
 /// Stützstellen, an denen der Endquerschnitt einer Hautfläche in der Abschlussebene liegen muss.
 const CAP_PROBES: usize = 16;
+/// Größte Weite einer tangentialen Berührung am gemeinsamen Ende zweier Stücke, in Schweißweiten.
+const CONTACT_REACH: f64 = 100.0;
+/// Prüfstellen je Berührung.
+const CONTACT_STEPS: usize = 8;
+
+/// Woran ein Stück eines Abschlusses liegt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CapOn {
+    /// Fläche des Körpers; das Stück wird ihre neue Kante.
+    Face(Id<Face>),
+    /// Rundungsfläche dieser Nummer (Gehrung zweier Rundungen).
+    Blend(usize),
+    /// Eigener Querschnitt: Naht, glatter Übergang oder Rand eines Eckstücks.
+    Own,
+}
+
+/// Ein Stück eines Abschlusses.
+#[derive(Clone, Debug)]
+pub struct CapPiece {
+    pub on: CapOn,
+    pub curve: Seg,
+}
+
+/// Neue Kante von der alten Ecke zum Ende einer Berührkurve, wo diese auf keiner vorhandenen
+/// Kante endet (K3).
+#[derive(Clone, Debug)]
+pub struct CapLink {
+    /// Von der Ecke zum Berührpunkt; bei einer Gehrung (K4) vom neuen Ende der dritten Kante.
+    pub seg: Seg,
+    /// Liegt sie auch auf der Nachbarfläche der Rundung? Sonst trennt sie die Abschlussfläche von
+    /// deren Nachbarn, und die Kante gibt es dort schon.
+    pub on_side: bool,
+}
 
 /// Abschluss einer Rundungsfläche an einem Ende.
 #[derive(Clone, Debug)]
@@ -49,11 +84,70 @@ pub struct EndCut {
     /// Parameter der Berührkurven A und B am Abschluss.
     pub sa: f64,
     pub sb: f64,
-    /// Abschlusskurve auf der Rundungsfläche, von A nach B.
-    pub curve: Seg,
-    /// Abschlussfläche und Ecke, an der die Kante endete (`None` bei Naht, glattem Übergang und
-    /// Ecken).
-    pub cap: Option<(Id<Face>, Id<Vertex>)>,
+    /// Abschlusskurve auf der Rundungsfläche, von A nach B: ein oder mehrere aneinander
+    /// anschließende Stücke.
+    pub pieces: Vec<CapPiece>,
+    /// Ecke, an der die Kante endete, wenn Stücke auf Flächen des Körpers liegen ([`CapOn::Face`]).
+    pub at: Option<Id<Vertex>>,
+    /// Neue Kanten an den Enden der Berührkurven A und B.
+    pub links: [Option<CapLink>; 2],
+    /// Läuft die Abschlussfläche von der Seite A her in die Ecke? Nötig nur mit `links`; sonst
+    /// zeigen es die Kanten an der Ecke.
+    pub a_incoming: Option<bool>,
+}
+
+impl EndCut {
+    /// Abschluss aus einem einzigen Stück.
+    pub fn single(sa: f64, sb: f64, on: CapOn, curve: Seg, at: Option<Id<Vertex>>) -> EndCut {
+        EndCut {
+            sa,
+            sb,
+            pieces: vec![CapPiece { on, curve }],
+            at,
+            links: [None, None],
+            a_incoming: None,
+        }
+    }
+
+    /// Die Kurvenstücke von A nach B.
+    pub fn segs(&self) -> impl DoubleEndedIterator<Item = &Seg> {
+        self.pieces.iter().map(|p| &p.curve)
+    }
+
+    /// Neue Kante auf der Nachbarfläche A bzw. B, von der Ecke zum Ende der Berührkurve.
+    pub(super) fn side_link(&self, on_a: bool) -> Option<&Seg> {
+        let link = self.links[usize::from(!on_a)].as_ref()?;
+        link.on_side.then_some(&link.seg)
+    }
+
+    /// Liegt kein Stück auf einer Fläche des Körpers (Naht, glatter Übergang, Gehrung, Ecke)?
+    fn is_free(&self) -> bool {
+        !self.pieces.iter().any(|p| matches!(p.on, CapOn::Face(_)))
+    }
+
+    /// Hüllquader aller Stücke (`None` ohne sicheren Quader).
+    fn bounds(&self) -> Option<Aabb> {
+        self.segs()
+            .map(seg_box)
+            .reduce(|a, b| Some((a?.0.min(b?.0), a?.1.max(b?.1))))?
+    }
+}
+
+/// Rand einer Rundungsfläche: Berührkurve A, Abschluss am Ende, Berührkurve B zurück, Abschluss
+/// am Anfang zurück. Die Berührkurven sind an den Stellen `cuts` geteilt (Fläche A?, Parameter),
+/// wie in den Nachbarflächen.
+fn blend_outline(g: &EdgeGeom, start: &EndCut, end: &EndCut, cuts: &[(bool, f64)]) -> Vec<Seg> {
+    let on = |a: bool| -> Vec<f64> {
+        cuts.iter()
+            .filter(|(side, _)| *side == a)
+            .map(|(_, s)| *s)
+            .collect()
+    };
+    let mut segs = split_contact(&g.contact_a, start.sa, end.sa, &on(true));
+    segs.extend(end.segs().cloned());
+    segs.extend(split_contact(&g.contact_b, end.sb, start.sb, &on(false)));
+    segs.extend(start.segs().rev().map(Seg::reversed));
+    segs
 }
 
 /// Abschlüsse aller Kanten (Reihenfolge wie die Kanten) und Eckstücke.
@@ -123,7 +217,7 @@ fn param_window(curve: &Curve, s: f64, len: f64) -> f64 {
 /// Schnitte gleich weit (innerhalb `ON_CURVE_FACTOR · tol.linear`) vom Kurvenpunkt bei `s_ref`
 /// entfernt (etwa symmetrisch um die Ecke, wenn die Abschlussfläche eine Kantenfläche glatt
 /// fortsetzt), ist die Wahl nicht eindeutig: `None` statt eines Zufallstreffers.
-fn end_param(
+pub(super) fn end_param(
     curve: &Curve,
     s_ref: f64,
     len: f64,
@@ -176,7 +270,13 @@ fn check_transversal_end(
 
 /// Stück einer Schnittkurve von `qa` nach `qb`; bei geschlossenen Kurven der Bogen, dessen
 /// Mitte näher an `near` (der alten Ecke) liegt.
-fn pick_arc(cs: &[Curve], qa: DVec3, qb: DVec3, near: DVec3, tol: &Tolerance) -> Option<Seg> {
+pub(super) fn pick_arc(
+    cs: &[Curve],
+    qa: DVec3,
+    qb: DVec3,
+    near: DVec3,
+    tol: &Tolerance,
+) -> Option<Seg> {
     for c in cs {
         let ta = param_near(c, qa, 0.0);
         let tb = param_near(c, qb, ta);
@@ -202,12 +302,7 @@ fn pick_arc(cs: &[Curve], qa: DVec3, qb: DVec3, near: DVec3, tol: &Tolerance) ->
 /// Abschluss an einer Naht (geschlossene Kante): an beiden Enden derselbe Querschnitt.
 pub fn seam_cut(g: &EdgeGeom, at_end: bool) -> EndCut {
     let s = if at_end { g.range.1 } else { g.range.0 };
-    EndCut {
-        sa: s,
-        sb: s,
-        curve: g.section_start.clone(),
-        cap: None,
-    }
+    EndCut::single(s, s, CapOn::Own, g.section_start.clone(), None)
 }
 
 /// Schnitt der Rundung `g` an ihrem Anfang bzw. Ende mit `surface`: Parameter der
@@ -260,9 +355,14 @@ pub fn cap_cut(
     at_end: bool,
     tol: &Tolerance,
 ) -> Result<EndCut, BlendError> {
-    let e = solid.edges.get(g.edge).ok_or(BlendError::EdgeNotFound)?;
-    let v = if at_end { e.end } else { e.start };
-    let faces = three_faces(solid, v)?;
+    let v = g
+        .rail
+        .tip_vertex(solid, at_end)
+        .ok_or(BlendError::EdgeNotFound)?;
+    let faces = match three_faces(solid, v) {
+        Ok(faces) => faces,
+        Err(e) => return super::cap::cap_chain(solid, g, at_end, v, tol)?.ok_or(e),
+    };
     let others: Vec<Id<Face>> = faces
         .iter()
         .copied()
@@ -279,19 +379,14 @@ pub fn cap_cut(
         return skin_cap(solid, g, at_end, c, v, tol);
     }
     check_transversal_end(solid, g, c, vp)?;
-    let (sa, sb, curve) =
-        cut_with(g, at_end, &solid.faces[c].surface, vp, tol).ok_or_else(|| {
+    let (sa, sb, curve) = super::cap::cut_any(g, at_end, &solid.faces[c].surface, vp, tol)
+        .ok_or_else(|| {
             BlendError::Unsupported(tr!(
                 "kernel-blend-cannot-end-on-face",
                 face = role_label(&face_name(solid, c))
             ))
         })?;
-    Ok(EndCut {
-        sa,
-        sb,
-        curve,
-        cap: Some((c, v)),
-    })
+    Ok(EndCut::single(sa, sb, CapOn::Face(c), curve, Some(v)))
 }
 
 /// Abschluss einer Hautfläche (Task 14, P5) an der dritten Fläche `c` der Ecke `v`: nur an einer
@@ -307,8 +402,14 @@ fn skin_cap(
     tol: &Tolerance,
 ) -> Result<EndCut, BlendError> {
     let vp = solid.vertices[v].point;
-    let d = leaving_direction(solid, g.edge, v);
+    let d = leaving_direction(solid, g.rail.tip_edge(at_end), v);
     let oblique = || BlendError::Unsupported(super::march::oblique_end());
+    if g.free_ends {
+        check_transversal_end(solid, g, c, vp)?;
+        let (sa, sb, curve) =
+            super::cap::cut_skin(g, at_end, &solid.faces[c].surface, tol).ok_or_else(oblique)?;
+        return Ok(EndCut::single(sa, sb, CapOn::Face(c), curve, Some(v)));
+    }
     let Surface::Plane { frame } = &solid.faces[c].surface else {
         return Err(oblique());
     };
@@ -318,32 +419,31 @@ fn skin_cap(
     {
         return Err(oblique());
     }
-    let mut cut = section_cut(g, at_end);
+    let (s, curve) = end_section(g, at_end);
     let weld = ON_CURVE_FACTOR * blend_tol(solid, std::slice::from_ref(g), tol).linear;
     let in_plane = (0..=CAP_PROBES).all(|k| {
-        let p = cut.curve.at(k as f64 / CAP_PROBES as f64);
+        let p = curve.at(k as f64 / CAP_PROBES as f64);
         frame.z.dot(p - frame.origin).abs() <= weld
     });
     if !in_plane {
         return Err(oblique());
     }
-    cut.cap = Some((c, v));
-    Ok(cut)
+    Ok(EndCut::single(s, s, CapOn::Face(c), curve.clone(), Some(v)))
+}
+
+/// Parameter der Berührkurven und Querschnitt am Anfang bzw. Ende der Kante.
+fn end_section(g: &EdgeGeom, at_end: bool) -> (f64, &Seg) {
+    if at_end {
+        (g.range.1, &g.section_end)
+    } else {
+        (g.range.0, &g.section_start)
+    }
 }
 
 /// Querschnitt als Abschluss am Anfang bzw. Ende (glatter Übergang, Task 9).
 pub(crate) fn section_cut(g: &EdgeGeom, at_end: bool) -> EndCut {
-    let s = if at_end { g.range.1 } else { g.range.0 };
-    EndCut {
-        sa: s,
-        sb: s,
-        curve: if at_end {
-            g.section_end.clone()
-        } else {
-            g.section_start.clone()
-        },
-        cap: None,
-    }
+    let (s, curve) = end_section(g, at_end);
+    EndCut::single(s, s, CapOn::Own, curve.clone(), None)
 }
 
 /// Fallen zwei Abschlusskurven zusammen (Enden in beliebiger Reihenfolge, Mitte)? NaN gilt als
@@ -355,11 +455,166 @@ pub(crate) fn same_cut(x: &Seg, y: &Seg, weld: f64) -> bool {
         && x.at(0.5).distance(y.at(0.5)) <= weld
 }
 
+/// Glatter Übergang einer analytischen Rundung oder Fase in die nächste an einer geraden Grenze,
+/// die schräg zur Kante steht (gekippte Eckrundung einer Verjüngung).
+pub(super) struct Join {
+    /// Querschnittsebene, in der beide enden.
+    pub plane: Surface,
+    /// Nachbarfläche der analytischen Rundung hinter der Grenze.
+    pub next: Id<Face>,
+    /// Punkt auf der Grenze und die Richtung quer zu ihr, zu `next` hin.
+    pub at: DVec3,
+    pub toward: DVec3,
+    /// Hat die nächste Rundung dort ihre Seite A?
+    pub on_a: bool,
+    /// Die Grenze.
+    third: Id<Edge>,
+    /// Liegt der Berührpunkt in `plane` noch auf `next`, noch vor der Grenze? Dann läuft die
+    /// nächste Fase dort noch ein Stück auf dieser Fläche.
+    early: bool,
+}
+
+/// Der Übergang der Rundung `g` in `next` an der Ecke `v`.
+///
+/// Eine Rundung geht dort über, wo ihre Berührkurve die Grenze trifft: Die Kugel liegt dann an
+/// beiden Flächen zugleich. Eine Fase misst von der Kante aus. Sie ist nur so lange eben, wie auch
+/// die Kante gerade ist, und endet darum spätestens an der Ecke.
+pub(super) fn smooth_join(
+    solid: &Solid,
+    (g, at_end): (&EdgeGeom, bool),
+    next: &EdgeGeom,
+    v: Id<Vertex>,
+    tol: &Tolerance,
+) -> Option<Join> {
+    let beside = [next.sides.a.face, next.sides.b.face];
+    let (face, common, contact) = match (
+        beside.contains(&g.sides.a.face),
+        beside.contains(&g.sides.b.face),
+    ) {
+        (true, false) => (g.sides.b.face, g.sides.a.face, &g.contact_b),
+        (false, true) => (g.sides.a.face, g.sides.b.face, &g.contact_a),
+        _ => return None,
+    };
+    let on_a = next.sides.b.face == common;
+    let edges: Vec<Id<Edge>> = vertex_edges(solid, v)
+        .into_iter()
+        .filter(|&e| {
+            ![false, true]
+                .iter()
+                .any(|&t| e == g.rail.tip_edge(t) || e == next.rail.tip_edge(t))
+        })
+        .collect();
+    let &[third] = edges.as_slice() else {
+        return None;
+    };
+    let border = &solid.edges[third];
+    let t = if border.start == v {
+        border.t0
+    } else {
+        border.t1
+    };
+    let s_ref = if at_end { g.range.1 } else { g.range.0 };
+    let weld = ON_CURVE_FACTOR * tol.linear;
+    let (s, _) = super::corner::meet(contact, s_ref, &border.curve, t, weld)?;
+    let normal = contact.tangent(s).try_normalize()?;
+    let vp = solid.vertices[v].point;
+    let inward = leaving_direction(solid, g.rail.tip_edge(at_end), v);
+    let chamfer = matches!(g.surface, Surface::Plane { .. } | Surface::Cone { .. });
+    let early = chamfer && (contact.point(s) - vp).dot(inward) < 0.0;
+    let origin = if early { vp } else { contact.point(s) };
+    let (u, w) = solid.faces[face].surface.project(vp);
+    let across = solid.faces[face]
+        .surface
+        .normal(u, w)
+        .cross(border.curve.tangent(t));
+    let across = across.try_normalize()?;
+    Some(Join {
+        plane: Surface::Plane {
+            frame: Frame::from_origin_normal(origin, normal),
+        },
+        next: face,
+        at: vp,
+        toward: if across.dot(inward) < 0.0 {
+            -across
+        } else {
+            across
+        },
+        on_a,
+        third,
+        early,
+    })
+}
+
+/// Beide Rundungen enden an der Ebene ihres [`Join`]. `None`, wenn keine der beiden dafür über das
+/// Kantenende hinausreicht ([`EdgeGeom::free_ends`]).
+fn leaning_pair(
+    solid: &Solid,
+    x: (&EdgeGeom, bool),
+    y: (&EdgeGeom, bool),
+    v: Id<Vertex>,
+    weld: f64,
+    tol: &Tolerance,
+) -> Option<(EndCut, EndCut)> {
+    let swapped = x.0.free_ends;
+    let (exact, skin) = if swapped { (y, x) } else { (x, y) };
+    if !(exact.0.analytic && skin.0.free_ends) {
+        return None;
+    }
+    let join = smooth_join(solid, exact, skin.0, v, tol)?;
+    let vp = solid.vertices[v].point;
+    let (ea, eb, c) = cut_with(exact.0, exact.1, &join.plane, vp, tol)?;
+    let (sa, sb, d) = super::cap::cut_skin(skin.0, skin.1, &join.plane, tol)?;
+    if !same_cut(&c, &d, weld) {
+        return None;
+    }
+    let mut first = EndCut::single(ea, eb, CapOn::Own, c, None);
+    let mut second = EndCut::single(sa, sb, CapOn::Own, d, None);
+    if join.early {
+        // Die Fase läuft noch ein Stück auf der Nachbarfläche der ersten bis zur Grenze. Wie bei
+        // einer Gehrung ist es dort eine neue Kante, und die Grenze wird bis zu ihr gekürzt.
+        let (contact, s) = if join.on_a {
+            (&skin.0.contact_a, sa)
+        } else {
+            (&skin.0.contact_b, sb)
+        };
+        let border = &solid.edges[join.third];
+        let t = if border.start == v {
+            border.t0
+        } else {
+            border.t1
+        };
+        let (stop, _) = super::corner::meet(contact, s, &border.curve, t, weld)?;
+        let rest = Seg::new(contact.clone(), stop, s);
+        if rest.length() <= weld {
+            return None;
+        }
+        let link = Some(CapLink {
+            seg: rest.clone(),
+            on_side: true,
+        });
+        first.links[usize::from(exact.0.sides.b.face == join.next)] = link;
+        let on = CapOn::Face(join.next);
+        if join.on_a {
+            second.sa = stop;
+            second.pieces.insert(0, CapPiece { on, curve: rest });
+        } else {
+            second.sb = stop;
+            let curve = rest.reversed();
+            second.pieces.push(CapPiece { on, curve });
+        }
+    }
+    Some(if swapped {
+        (second, first)
+    } else {
+        (first, second)
+    })
+}
+
 /// Glatter Übergang an `v` zwischen den Enden `(i, ei)` und `(j, ej)`: beide Rundungsflächen
 /// enden an ihrem Querschnitt, der derselbe sein muss. `None`, wenn die Kanten dort nicht glatt
 /// anschließen (Richtungen nicht innerhalb `CHAIN_ANGLE` entgegengesetzt).
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
-fn smooth_pair(
+pub(super) fn smooth_pair(
     solid: &Solid,
     geoms: &[EdgeGeom],
     v: Id<Vertex>,
@@ -369,8 +624,8 @@ fn smooth_pair(
 ) -> Result<Option<(EndCut, EndCut)>, BlendError> {
     let (gi, gj) = (&geoms[i], &geoms[j]);
     let (di, dj) = (
-        leaving_direction(solid, gi.edge, v),
-        leaving_direction(solid, gj.edge, v),
+        leaving_direction(solid, gi.rail.tip_edge(ei), v),
+        leaving_direction(solid, gj.rail.tip_edge(ej), v),
     );
     // NaN oder Nullrichtung zählt als „nicht glatt“.
     if !(di.dot(dj) <= -CHAIN_ANGLE.cos()) {
@@ -380,14 +635,16 @@ fn smooth_pair(
     if gi.convex != gj.convex {
         return Err(BlendError::Unsupported(tr!("kernel-blend-smooth-switch")));
     }
-    let (ci, cj) = (section_cut(gi, ei), section_cut(gj, ej));
     let weld = ON_CURVE_FACTOR * blend_tol(solid, geoms, tol).linear;
-    if !same_cut(&ci.curve, &cj.curve, weld) {
+    if let Some(cuts) = leaning_pair(solid, (gi, ei), (gj, ej), v, weld, tol) {
+        return Ok(Some(cuts));
+    }
+    if !same_cut(end_section(gi, ei).1, end_section(gj, ej).1, weld) {
         return Err(BlendError::Unsupported(tr!(
             "kernel-blend-smooth-no-continue"
         )));
     }
-    Ok(Some((ci, cj)))
+    Ok(Some((section_cut(gi, ei), section_cut(gj, ej))))
 }
 
 /// Zwei gerundete Kanten an einer Ecke: glatter Übergang, sonst Gehrung (Task 11).
@@ -399,6 +656,12 @@ fn vertex_pair(
     y: (usize, bool),
     tol: &Tolerance,
 ) -> Result<Vec<(usize, bool, EndCut)>, BlendError> {
+    if geoms[x.0].analytic
+        && geoms[y.0].analytic
+        && let Some(cuts) = super::corner::kink_pair(solid, geoms, v, x, y, tol)
+    {
+        return cuts;
+    }
     if let Some((cx, cy)) = smooth_pair(solid, geoms, v, x, y, tol)? {
         return Ok(vec![(x.0, x.1, cx), (y.0, y.1, cy)]);
     }
@@ -442,9 +705,13 @@ pub fn end_cuts(solid: &Solid, geoms: &[EdgeGeom], tol: &Tolerance) -> Result<En
             ends[i] = Some(seam_cut(g, true));
             continue;
         }
-        let e = solid.edges.get(g.edge).ok_or(BlendError::EdgeNotFound)?;
-        at.entry(e.start).or_default().push((i, false));
-        at.entry(e.end).or_default().push((i, true));
+        for end in [false, true] {
+            let v = g
+                .rail
+                .tip_vertex(solid, end)
+                .ok_or(BlendError::EdgeNotFound)?;
+            at.entry(v).or_default().push((i, end));
+        }
     }
     let mut plan = EndPlan::default();
     for (v, list) in at {
@@ -545,6 +812,9 @@ fn reconnect(
     Ok(())
 }
 
+/// Stück eines Abschlusses auf einer Fläche des Körpers und der ganze Abschluss.
+type OnFace<'a> = (&'a EndCut, &'a Seg);
+
 /// Setzt die Abschlusskurve `cap` an der Ecke `vp` in eine Schleife der Abschlussfläche ein und
 /// kürzt die beiden Kanten an der Ecke bis zu ihren Enden.
 ///
@@ -555,7 +825,8 @@ fn reconnect(
 fn insert_cap(
     loops: &mut [Vec<Seg>],
     vp: DVec3,
-    cap: &Seg,
+    (cut, cap): OnFace,
+    gone: &[[DVec3; 2]],
     face: &str,
     tol: &Tolerance,
 ) -> Result<(), BlendError> {
@@ -571,6 +842,27 @@ fn insert_cap(
             if lp[j].end().distance(vp) > weld || lp[k].start().distance(vp) > weld {
                 continue;
             }
+            if let Some(a_incoming) = cut.a_incoming {
+                let [link_a, link_b] = &cut.links;
+                let forward = |l: &Option<CapLink>| l.as_ref().map(|l| l.seg.clone());
+                let (first, middle, last) = if a_incoming {
+                    (forward(link_a), cap.clone(), forward(link_b))
+                } else {
+                    (forward(link_b), cap.reversed(), forward(link_a))
+                };
+                if first.is_none() {
+                    lp[j] = retarget(&lp[j], middle.start(), true, face, tol)?;
+                }
+                if last.is_none() {
+                    lp[k] = retarget(&lp[k], middle.end(), false, face, tol)?;
+                }
+                let new = first
+                    .into_iter()
+                    .chain([middle])
+                    .chain(last.map(|l| l.reversed()));
+                lp.splice(j + 1..j + 1, new);
+                return Ok(());
+            }
             let oriented = if on(&lp[j], cap.start(), true) && on(&lp[k], cap.end(), false) {
                 cap.clone()
             } else if on(&lp[j], cap.end(), true) && on(&lp[k], cap.start(), false) {
@@ -581,9 +873,33 @@ fn insert_cap(
                     face = role_label(face)
                 )));
             };
-            lp[j] = retarget(&lp[j], oriented.start(), true, face, tol)?;
-            lp[k] = retarget(&lp[k], oriented.end(), false, face, tol)?;
-            lp.insert(j + 1, oriented);
+            // Kante einer wegfallenden Fläche: Der Abschluss reicht bis zu ihrem anderen Ende.
+            let near = |p: DVec3, q: DVec3| p.distance(q) <= weld;
+            let lost = |s: &Seg, far: DVec3, cap_end: DVec3| {
+                near(far, cap_end)
+                    && gone.iter().any(|&[a, b]| {
+                        (near(a, s.start()) && near(b, s.end()))
+                            || (near(b, s.start()) && near(a, s.end()))
+                    })
+            };
+            let lost_j = lost(&lp[j], lp[j].start(), oriented.start());
+            let lost_k = lost(&lp[k], lp[k].end(), oriented.end());
+            if !lost_j {
+                lp[j] = retarget(&lp[j], oriented.start(), true, face, tol)?;
+            }
+            if !lost_k {
+                lp[k] = retarget(&lp[k], oriented.end(), false, face, tol)?;
+            }
+            // Erst einsetzen, dann die entfallenen Nachbarn herausnehmen.
+            let before = std::mem::take(lp);
+            for (i, s) in before.into_iter().enumerate() {
+                if !(i == j && lost_j || i == k && lost_k) {
+                    lp.push(s);
+                }
+                if i == j {
+                    lp.push(oriented.clone());
+                }
+            }
             return Ok(());
         }
     }
@@ -739,6 +1055,24 @@ fn check_holes(
     Ok(())
 }
 
+/// Gehört der Treffer bei `fa` auf `a` noch zu einem gemeinsamen Ende der beiden Stücke? Laufen
+/// sie dort tangential zusammen (Abschluss einer Rundung am Rand ihrer Nachbarfläche), meldet der
+/// Schnitt die Berührung ein zweites Mal knapp daneben. Es ist dieselbe, wenn `a` vom Ende bis
+/// zum Treffer durchweg auf `b` liegt; höchstens [`CONTACT_REACH`] Schweißweiten weit, damit
+/// aufeinanderliegende Stücke weiter auffallen.
+fn same_contact(a: &Seg, b: &Seg, fa: f64, weld: f64, tol: &Tolerance) -> bool {
+    [0.0, 1.0].into_iter().any(|end| {
+        let p = a.at(end);
+        let joined = b.start().distance(p) <= weld || b.end().distance(p) <= weld;
+        joined
+            && a.at(fa).distance(p) <= CONTACT_REACH * weld
+            && (1..=CONTACT_STEPS).all(|k| {
+                let f = end + (fa - end) * k as f64 / CONTACT_STEPS as f64;
+                b.closest(a.at(f)).1 <= tol.linear
+            })
+    })
+}
+
 /// Kreuzt oder berührt ein neues oder gekürztes Stück einer umgebauten Fläche (Berührkurve,
 /// Abschlusskurve, gekürzte Nachbarkante) irgendein anderes Stück ihrer Schleifen außerhalb einer
 /// gemeinsamen Ecke? Dann liefe die Berührkurve etwa durch eine Aussparung der Fläche (Sackloch,
@@ -782,7 +1116,7 @@ fn check_crossings(
             };
             if seg_intersections(a, b, tol)
                 .iter()
-                .any(|&(fa, _)| !shared(a.at(fa)))
+                .any(|&(fa, _)| !shared(a.at(fa)) && !same_contact(a, b, fa, weld, tol))
             {
                 return Err(in_blend_area(&tr!(
                     "kernel-blend-what-cutout",
@@ -838,7 +1172,7 @@ pub(super) fn seg_box(seg: &Seg) -> Option<Aabb> {
 ///   beiden Enden: der volle Umlauf des Querschnitts um die Achse (`frame.z`, Ursprung auf ihr);
 ///   Höhe und Abstand von der Achse sind längs der Querschnittsstrecke an ihren Enden extrem.
 fn blend_box(g: &EdgeGeom, start: &EndCut, end: &EndCut) -> Option<Aabb> {
-    let sections = start.cap.is_none() && end.cap.is_none();
+    let sections = start.is_free() && end.is_free();
     match (&g.surface, g.volume) {
         // Hautfläche (Task 14): Hülle der Kontrollpunkte; die Fläche liegt bei positiven
         // Gewichten in deren konvexer Hülle, das beschnittene Stück erst recht.
@@ -859,8 +1193,8 @@ fn blend_box(g: &EdgeGeom, start: &EndCut, end: &EndCut) -> Option<Aabb> {
             Some((frame.origin - h, frame.origin + h))
         }
         (_, VolumeModel::Prism { .. }) if sections => {
-            let (a0, a1) = seg_box(&start.curve)?;
-            let (b0, b1) = seg_box(&end.curve)?;
+            let (a0, a1) = start.bounds()?;
+            let (b0, b1) = end.bounds()?;
             Some((a0.min(b0), a1.max(b1)))
         }
         (
@@ -868,9 +1202,13 @@ fn blend_box(g: &EdgeGeom, start: &EndCut, end: &EndCut) -> Option<Aabb> {
             | Surface::Cylinder { frame, .. }
             | Surface::Plane { frame },
             VolumeModel::Pappus { .. },
-        ) if sections && matches!(start.curve.curve, Curve::Line { .. }) => {
+        ) if sections
+            && start.pieces.len() == 1
+            && matches!(start.pieces[0].curve.curve, Curve::Line { .. }) =>
+        {
             let (o, z) = (frame.origin, frame.z);
-            let (pa, pb) = (start.curve.start(), start.curve.end());
+            let line = &start.pieces[0].curve;
+            let (pa, pb) = (line.start(), line.end());
             let height = |p: DVec3| (p - o).dot(z);
             let rho = |p: DVec3| (p - o - z * height(p)).length();
             let (h0, h1) = (height(pa).min(height(pb)), height(pa).max(height(pb)));
@@ -1032,11 +1370,18 @@ pub fn assemble(
     if has_cavity(solid) {
         return Err(BlendError::Unsupported(cavity()));
     }
-    let btol = blend_tol(solid, geoms, tol);
+    // Ein gerechneter Abschluss (`cap::trace`) ist eine Freiformkurve, auch zwischen
+    // analytischen Flächen.
+    let mut caps = plan.starts.iter().chain(&plan.ends).flat_map(EndCut::segs);
+    let btol = if caps.any(|s| curve_is_freeform(&s.curve)) {
+        pipeline_tol(tol, true)
+    } else {
+        blend_tol(solid, geoms, tol)
+    };
     let weld = ON_CURVE_FACTOR * btol.linear;
-    for cut in plan.starts.iter().chain(&plan.ends) {
+    for cap in plan.starts.iter().chain(&plan.ends).flat_map(EndCut::segs) {
         // NaN gilt als zu kurz.
-        if !(cut.curve.length() > weld) {
+        if !(cap.length() > weld) {
             return Err(BlendError::InvalidParameter(tr!(
                 "kernel-blend-cap-too-short",
                 mm = planora_i18n::len_arg(weld, super::show_num(weld)),
@@ -1044,7 +1389,8 @@ pub fn assemble(
             )));
         }
     }
-    let mut repl: HashMap<(Id<Face>, usize, usize), Seg> = HashMap::new();
+    // Stücke der Kantenzüge nach ihrer Stelle im Körper.
+    let mut parts: HashMap<(Id<Face>, usize, usize), RailPart> = HashMap::new();
     for (i, g) in geoms.iter().enumerate() {
         let (s, e) = (&plan.starts[i], &plan.ends[i]);
         for (u, curve, s0, s1) in [
@@ -1057,42 +1403,93 @@ pub fn assemble(
                     face: face_name(solid, u.face),
                 });
             }
-            repl.insert(
-                (u.face, u.loop_index, u.position),
-                if u.forward { seg } else { seg.reversed() },
-            );
+        }
+        for (k, &(_, forward)) in g.rail.parts.iter().enumerate() {
+            let sides = g.rail.sides(solid, k, g.sides.a.face)?;
+            for (u, on_a) in [(sides.a, true), (sides.b, false)] {
+                parts.insert(
+                    (u.face, u.loop_index, u.position),
+                    RailPart {
+                        geom: i,
+                        part: k,
+                        on_a,
+                        along: u.forward == forward,
+                    },
+                );
+            }
         }
     }
-    let mut caps: HashMap<Id<Face>, Vec<(Id<Vertex>, Seg)>> = HashMap::new();
+    let mut caps: HashMap<Id<Face>, Vec<(Id<Vertex>, OnFace)>> = HashMap::new();
     for cut in plan.starts.iter().chain(&plan.ends) {
-        if let Some((f, v)) = cut.cap {
-            caps.entry(f).or_default().push((v, cut.curve.clone()));
+        let Some(v) = cut.at else {
+            continue;
+        };
+        for p in &cut.pieces {
+            if let CapOn::Face(f) = p.on {
+                caps.entry(f).or_default().push((v, (cut, &p.curve)));
+            }
         }
     }
+    let vanishing = vanishing_faces(solid, geoms, plan, &btol, tol);
+    // Teilungen der Berührkurven an Nähten der Nachbarflächen (Rundung, Fläche A?, Parameter).
+    let mut cuts: Vec<(usize, bool, f64)> = Vec::new();
     let mut pieces: Vec<Piece> = Vec::with_capacity(solid.faces.len() + geoms.len());
     let mut names: Vec<String> = Vec::with_capacity(solid.faces.len());
     let mut fids: Vec<Id<Face>> = Vec::with_capacity(solid.faces.len());
     for (fid, face) in solid.faces.iter() {
+        if vanishing.faces.contains(&fid) {
+            continue;
+        }
         fids.push(fid);
         let g = face_geom(solid, fid);
         let name = face_name(solid, fid);
-        let mut loops: Vec<Vec<Seg>> = Vec::with_capacity(g.loops.len());
-        for (li, lp) in g.loops.iter().enumerate() {
-            let replaced: Vec<bool> = (0..lp.len())
-                .map(|k| repl.contains_key(&(fid, li, k)))
-                .collect();
-            let mut segs: Vec<Seg> = lp
-                .iter()
-                .enumerate()
-                .map(|(k, s)| {
-                    repl.get(&(fid, li, k))
-                        .cloned()
-                        .unwrap_or_else(|| s.clone())
+        let mut rebuilt: Vec<NewLoop> = Vec::with_capacity(g.loops.len());
+        let mut on_rim = false;
+        for (li, lp) in loop_indices(solid, face).zip(&g.loops) {
+            let part = |k: usize| parts.get(&(fid, li, k)).copied();
+            let rims: Vec<_> = (0..lp.len())
+                .map(|k| {
+                    let e = half_edge(face, li, k)?;
+                    vanishing.rims.get(&e).copied()
                 })
                 .collect();
-            reconnect(&mut segs, &replaced, &name, &btol)?;
-            loops.push(segs);
+            let old: Vec<LoopSeg> = if rims.iter().any(Option::is_some) {
+                on_rim = true;
+                replace_rims(lp, &rims, geoms, plan, &mut cuts, tol)
+                    .into_iter()
+                    .map(|(seg, k)| LoopSeg {
+                        seg,
+                        part: k.and_then(part),
+                        seam: k.and_then(|k| seam_at(face, li, k)),
+                    })
+                    .collect()
+            } else {
+                lp.iter()
+                    .enumerate()
+                    .map(|(k, s)| LoopSeg {
+                        seg: s.clone(),
+                        part: part(k),
+                        seam: seam_at(face, li, k),
+                    })
+                    .collect()
+            };
+            let mut lp = replace_rails(
+                &old,
+                &face.surface,
+                geoms,
+                (&plan.starts, &plan.ends),
+                &mut cuts,
+                &name,
+                &btol,
+            )?;
+            let replaced = lp.replaced();
+            reconnect(&mut lp.segs, &replaced, &name, &btol)?;
+            for q in shared_link_ends(geoms, plan, fid) {
+                lp.split_other_use(q, weld);
+            }
+            rebuilt.push(lp);
         }
+        let mut loops = cut_passing_seams(rebuilt, &face.surface, geoms, &mut cuts, &btol);
         for (v, cap) in caps.get(&fid).map(Vec::as_slice).unwrap_or(&[]) {
             let vp = solid
                 .vertices
@@ -1104,9 +1501,9 @@ pub fn assemble(
                     ))
                 })?
                 .point;
-            insert_cap(&mut loops, vp, cap, &name, &btol)?;
+            insert_cap(&mut loops, vp, *cap, &vanishing.gone, &name, &btol)?;
         }
-        let touched = caps.contains_key(&fid) || repl.keys().any(|(f, _, _)| *f == fid);
+        let touched = on_rim || caps.contains_key(&fid) || parts.keys().any(|(f, _, _)| *f == fid);
         if touched {
             check_crossings(&g.loops, &loops, &name, &btol)?;
             check_holes(&face.surface, face.same_sense, &loops, &name, &btol)?;
@@ -1127,13 +1524,12 @@ pub fn assemble(
     }
     let kept = pieces.len();
     for (i, g) in geoms.iter().enumerate() {
-        let (s, e) = (&plan.starts[i], &plan.ends[i]);
-        let segs = vec![
-            Seg::new(g.contact_a.clone(), s.sa, e.sa),
-            e.curve.clone(),
-            Seg::new(g.contact_b.clone(), e.sb, s.sb),
-            s.curve.reversed(),
-        ];
+        let own: Vec<(bool, f64)> = cuts
+            .iter()
+            .filter(|(k, _, _)| *k == i)
+            .map(|&(_, a, s)| (a, s))
+            .collect();
+        let segs = blend_outline(g, &plan.starts[i], &plan.ends[i], &own);
         let outer = orient_outer(&g.surface, g.same_sense, segs);
         pieces.push(Piece {
             surface: g.surface.clone(),
@@ -1216,6 +1612,49 @@ pub fn assemble(
     let result = sew(pieces, tol).map_err(|e| BlendError::ResultInvalid(e.to_string()))?;
     validate_with(&result, tol).map_err(|e| BlendError::ResultInvalid(e.to_string()))?;
     Ok(result)
+}
+
+/// Berührpunkte auf `face`, bis zu denen eine Kante der Fläche schon reicht ([`CapLink`] ohne
+/// eigene Kante auf der Seite). Ist sie die Naht der Fläche, wird nur eine ihrer beiden
+/// Verwendungen gekürzt, die andere muss dort geteilt werden.
+fn shared_link_ends(geoms: &[EdgeGeom], plan: &EndPlan, face: Id<Face>) -> Vec<DVec3> {
+    let mut out = Vec::new();
+    for (i, g) in geoms.iter().enumerate() {
+        for cut in [&plan.starts[i], &plan.ends[i]] {
+            for (side, link) in [g.sides.a.face, g.sides.b.face].iter().zip(&cut.links) {
+                if let Some(l) = link.as_ref().filter(|l| *side == face && !l.on_side) {
+                    out.push(l.seg.end());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Nummern (wie `EdgeUse::loop_index`) der Schleifen, die `face_geom` liefert: alle außer den
+/// Eckenschleifen unter den inneren.
+fn loop_indices(solid: &Solid, face: &Face) -> impl Iterator<Item = usize> {
+    let inner = face.inner.iter().enumerate();
+    let real = inner.filter(|(_, l)| !solid.is_vertex_loop(l));
+    std::iter::once(0).chain(real.map(|(k, _)| k + 1))
+}
+
+/// Kante der Halbkante `k` in der Schleife `li`.
+fn half_edge(face: &Face, li: usize, k: usize) -> Option<Id<Edge>> {
+    let lp = std::iter::once(&face.outer).chain(&face.inner).nth(li)?;
+    Some(lp.half_edges.get(k)?.edge)
+}
+
+/// Kante der Halbkante `k` in der Schleife `li`, wenn sie eine Naht der Fläche ist (die Fläche
+/// benutzt sie zweimal).
+fn seam_at(face: &Face, li: usize, k: usize) -> Option<Id<Edge>> {
+    let edge = half_edge(face, li, k)?;
+    let uses = std::iter::once(&face.outer)
+        .chain(&face.inner)
+        .flat_map(|l| &l.half_edges)
+        .filter(|h| h.edge == edge)
+        .count();
+    (uses == 2).then_some(edge)
 }
 
 /// Liegen beide auf derselben Ebene?
@@ -1310,12 +1749,7 @@ mod tests {
                 continue;
             };
             boxed += 1;
-            let segs = vec![
-                Seg::new(g.contact_a.clone(), s.sa, e.sa),
-                e.curve.clone(),
-                Seg::new(g.contact_b.clone(), e.sb, s.sb),
-                s.curve.reversed(),
-            ];
+            let segs = blend_outline(g, s, e, &[]);
             let outer = orient_outer(&g.surface, g.same_sense, segs);
             for p in dense_points(&outer) {
                 assert!(inside_box(&b, p), "Rand {i}: {p} nicht in {b:?}");
@@ -1345,7 +1779,7 @@ mod tests {
                 for a in 0..=GRID {
                     for c in 0..=GRID {
                         let (f, t) = (a as f64 / GRID as f64, c as f64 / GRID as f64);
-                        let p = s.curve.at(t).lerp(e.curve.at(t), f);
+                        let p = s.pieces[0].curve.at(t).lerp(e.pieces[0].curve.at(t), f);
                         hits += 1;
                         assert!(inside_box(&b, p), "Ebene {i}: {p} nicht in {b:?}");
                     }

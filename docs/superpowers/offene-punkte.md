@@ -4636,7 +4636,7 @@ Stand: 2026-12-18, Etappe 1 (Zweig `feature/tp6-raumkurven`). Spec: `docs/superp
 
 ### Offen für später
 
-- **Abrunden r = 1 an der Querbohrungskante:** Noch nicht geprüft (Entscheidung Dennis: „Nur messen, später“). In Fusion gelingt es in den Fällen 1, 2 und 4 bis 7 und scheitert nur in Fall 3 („nicht-mannigfaltige Kante“). Bei uns ist es weder gemessen noch getestet. Hinweis für später: Der Rundungsweg schneidet Flächen über `intersect_surfaces`, nicht über den neuen Weg der Booleschen Operation (`imprint::meeting`); Zylinder mit Zylinder bei gekreuzten Achsen lehnt `intersect_surfaces` weiter benannt ab. Ziel: ein späteres Teilprojekt (Rundungen).
+- **Abrunden r = 1 an der Querbohrungskante:** **Erledigt am 28.12.2026 (Restpunkte 4.2):** Welle Ø 20, Bohrung Ø 8 gelingt mit 11559,017 mm³ und 6 Flächen (Fusion 11559,015). Ob die übrigen Fälle 2 bis 7 gehen, ist nicht eigens geprüft. Früherer Stand: Noch nicht geprüft (Entscheidung Dennis: „Nur messen, später“). In Fusion gelingt es in den Fällen 1, 2 und 4 bis 7 und scheitert nur in Fall 3 („nicht-mannigfaltige Kante“). Bei uns ist es weder gemessen noch getestet. Hinweis für später: Der Rundungsweg schneidet Flächen über `intersect_surfaces`, nicht über den neuen Weg der Booleschen Operation (`imprint::meeting`); Zylinder mit Zylinder bei gekreuzten Achsen lehnt `intersect_surfaces` weiter benannt ab. Ziel: ein späteres Teilprojekt (Rundungen).
 - ~~Etappe 2: Kegel und Kugel mit Zylinder (Fälle 8 und 9 der Spec)~~ erledigt in Etappe 2 (2026-12-19, Fälle 8 bis 13), siehe „Etappe 2: Kegel und Kugel“ unten. Torus in allgemeiner Lage bleibt Folgearbeit.
 
 ### Handtest
@@ -4701,12 +4701,12 @@ Gemessen am 2026-12-19 mit einem Wegwerf-Test (nicht eingecheckt): alle Schnittk
 
 **Für das spätere Teilprojekt „Abrundung an Schnittkanten“** (je Fall, in dem Fusion rundet und wir nicht):
 
-- [ ] Fall 8 (Senkung schräg zur Welle): r = 1 an der geschlossenen Kegel–Zylinder-Kante. Ziel wie Fusion: 5 Flächen, 6 Kanten, etwa 12092,94 mm³.
-- [ ] Fall 9 (Kugel auf der Welle, Vereinigung): r = 1 an der Kugel–Zylinder-Kante. Ziel: 5 Flächen, 5 Kanten, etwa 12910,90 mm³.
-- [ ] Fall 10 (Kegel durch Kegel): r = 1 an beiden geschlossenen Kegel–Kegel-Kanten. Ziel: 6 Flächen, 8 Kanten, etwa 6570,47 mm³.
-- [ ] Fall 11 (Kugel im Kegel, Differenz): r = 1 an der Kugel–Kegel-Kante. Ziel: 5 Flächen, 5 Kanten, etwa 7130,89 mm³.
-- [ ] Fall 13 (Kegelspitze auf dem Mantel): r = 1 an den zwei Kanten, die in der Spitze enden. Ziel: 6 Flächen, 8 Kanten, etwa 11972,17 mm³.
-- Gemeinsame Voraussetzungen: Ecken mit nur zwei Flächen an Nahtteilungen einer glatten Kante (Rundung läuft über die Teilung hinweg), Ecken an einer Kegelspitze, und ein Schnittweg der Rundung, der Quadrikpaare wie `imprint::meeting` exakt rechnet (heute schneidet die Rundung über `intersect_surfaces`).
+- [x] Fall 8 (Senkung schräg zur Welle): r = 1 an der geschlossenen Kegel–Zylinder-Kante. Ziel wie Fusion: 5 Flächen, 6 Kanten, etwa 12092,94 mm³. **Erledigt am 28.12.2026 (Restpunkte 4.2):** 12092,949 mm³, 5 F (Fusion genau gemessen 12092,954).
+- [x] Fall 9 (Kugel auf der Welle, Vereinigung): r = 1 an der Kugel–Zylinder-Kante. Ziel: 5 Flächen, 5 Kanten, etwa 12910,90 mm³. **Erledigt am 28.12.2026 (Restpunkte 4.2):** 12910,982 mm³, 5 F (Fusion 12910,981).
+- [x] Fall 10 (Kegel durch Kegel): r = 1 an beiden geschlossenen Kegel–Kegel-Kanten. Ziel: 6 Flächen, 8 Kanten, etwa 6570,47 mm³. **Erledigt am 28.12.2026 (Restpunkte 4.2):** 6570,458 mm³, 6 F (Fusion 6570,458).
+- [x] Fall 11 (Kugel im Kegel, Differenz): r = 1 an der Kugel–Kegel-Kante. Ziel: 5 Flächen, 5 Kanten, etwa 7130,89 mm³. **Erledigt am 28.12.2026 (Restpunkte 4.2):** 7130,892 mm³, 5 F (Fusion 7130,890).
+- [x] Fall 13 (Kegelspitze auf dem Mantel): r = 1 an den zwei Kanten, die in der Spitze enden. Ziel nach der neuen Messung: 6 Flächen, 11970,952 mm³. **Erledigt am 28.12.2026 (Restpunkte 4.6):** 11970,953 mm³, 6 F, in sechs Nahtlagen gleich; mit r = 0,5 11979,317 mm³ (Fusion 11979,337; ein unabhängiges Integral ergibt unseren Wert). Fasen an der Spitze und eine der beiden Kanten allein bleiben eine Meldung (in Fusion nicht gemessen).
+- Gemeinsame Voraussetzungen: Ecken mit nur zwei Flächen an Nahtteilungen einer glatten Kante (erledigt, `blend/chain.rs` `Rail` und `blend/seam.rs`; Tests in `tests/blend_seams.rs`, auch für das Querloch und die gekippte Bohrung), Ecken an einer Kegelspitze (erledigt, `blend/spine.rs`), und ein Schnittweg der Rundung, der Quadrikpaare wie `imprint::meeting` exakt rechnet (heute schneidet die Rundung über `intersect_surfaces`).
 
 ## TP 7 E1: Fusion-Abgleich unvollständig (2026-12-19)
 
@@ -5262,7 +5262,7 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
 
 ### Grenzen der Bohrung
 
-- **Ziele von „Bis“:** Torus- und Freiformflächen gehen nicht.
+- ~~**Ziele von „Bis“:** Torus- und Freiformflächen gehen nicht.~~ Erledigt am 28.12.2026 (Restpunkte 5.8).
 - **Berührung von innen:** Liegt das Loch im Material und berührt es eine vorhandene Wand genau,
   schneidet der Kernel nicht. Dieses Loch fehlt dann, das Feature warnt. Berührung von außen nimmt
   nichts weg und warnt nicht.
@@ -5512,7 +5512,7 @@ Eigene Entscheidungen, in Fusion nicht gemessen; Prüfpunkte Handtest:
 
 Sie entstehen, wenn ein Körper je Achse verschieden gestreckt wird. Achse, Richtung, Ausrichten, Ebenen, Messen, Zeichnung, Analyse und STEP gehen wie bei runden Flächen.
 
-- **Keine Rundung und keine Fase** an Kanten einer elliptischen Fläche (Festlegung F6): Die Kugelbahn ist dort keine einfache Kurve. Die Meldung nennt die Fläche.
+- ~~**Keine Rundung und keine Fase** an Kanten einer elliptischen Fläche (Festlegung F6): Die Kugelbahn ist dort keine einfache Kurve. Die Meldung nennt die Fläche.~~ Erledigt (Restpunkte vor dev.10, Aufgabe 5.1; `tests/blend_oval.rs`). Offen: Über dem kleinsten Krümmungsradius kommt eine Meldung mit dem größten Radius; Fusion baut dort teils noch eine Fläche aus mehreren Stücken (Oval 32 × 20, r 7).
 - **Kein Radius, Durchmesser oder Kreismittelpunkt** an einer elliptischen Fläche oder Kante: Es gibt keinen einzelnen Wert. Die Zeichnung schlägt auch keinen vor. „Mittelpunkt“ einer Ellipse geht weiter als Fangpunkt.
 - **Umriss in die Skizze** nur quer oder längs zur Achse, wie bei runden Flächen. Schräge Lagen meldet das Programm mit dem Namen der Fläche.
 - **Drehprofil ableiten** geht nicht: Eine elliptische Fläche ist keine Drehfläche.
@@ -5536,7 +5536,7 @@ In Fusion nicht gemessen, eigene Festlegungen; Prüfpunkte Handtest:
 - **OK bei lauter Faktoren 1** ist gesperrt, weil sich nichts ändert. Nur ein vorhandener Schritt mit Faktor 1 lässt sich unverändert bestätigen.
 
 ### Zusammen mit der Schale (Merge mit TP 13, 2026-12-24)
-- **Schale, „Fläche versetzen“ und „Fläche ersetzen“ an elliptischen Flächen** lehnt das Programm mit dem Namen der Fläche ab, auch wenn nur ein Nachbar am Körper elliptisch ist: Die versetzte Fläche ist keine elliptische mehr, gleichmäßig dick ginge es nur genähert (wie bei Freiformflächen).
+- **Schale und „Fläche versetzen“ an einer elliptischen Fläche selbst** lehnt das Programm mit dem Namen der Fläche ab: Die versetzte Fläche ist keine elliptische mehr, gleichmäßig dick ginge es nur genähert (Restpunkte 5.3). ~~„Fläche ersetzen“, „Flächen verschieben“ und das Versetzen ihrer Nachbarn~~ gehen seit 28.12.2026, die Flächen bleiben exakt oval (Restpunkte 5.2, `tests/face_oval.rs`). Verjüngen geht an einem Körper mit ovalen Flächen weiter nicht. Die genäherte Versatzfläche selbst gibt es seit dem 28.12.2026 (5.3, `face_ops/offset_fit.rs`), sie ist noch nicht eingebaut (5.4 bis 5.6).
 - **Dateiformat:** Schale 44, versetzte und ersetzte Flächen 45, die Bohrung 46, die Schritte aus TP 9 47, Teilen und Kombinieren 48, „Gewinde“ und eigene Gewinde 49, „Flächen verschieben“ 50, „Verjüngung“ 51. Es gilt die höchste Nummer, die das Dokument braucht.
 - **Kette eines Körpers:** Eine Schale mit mehreren Körpern zählt je Körper, wie „Verschieben“. Bei einem abgetrennten Stück steht nicht fest, von welchem Körper es stammt; „In Zeitachse suchen“ wählt dann die Schritte aller Körper der Schale.
 - **Menü „Bearbeiten“ in niedrigen Fenstern:** Bei etwa 600 Punkten Höhe passen nicht alle Einträge ins Bild; das Menü rollt dann mit dem Mausrad und folgt den Pfeiltasten.
@@ -5560,7 +5560,7 @@ Bekannte Grenzen, älter als TP 9 (dieselben Körper scheitern ohne die neuen Sc
 
 - **Kosmetische Gewinde gehen mit dem Körper (eigene Entscheidung):** Verschieben, Ausrichten und Maßstab bilden die Linie genauso ab wie den Körper; bei „Nicht einheitlich“ wird sie also oval und ihre Steigung gestreckt. Eine Kopie hat ihr eigenes Gewinde, ein entfernter Körper keines. Das gilt genauso für den Schritt „Gewinde“, auch bei Teillängen. Bezeichnung und Maße in den Schritten „Bohrung“ und „Gewinde“ bleiben unverändert: Ein auf das Doppelte skaliertes M10 heißt dort weiter M10. Ändert ein späterer Schritt die Fläche selbst (etwa „Fläche versetzen“), entfällt die Linie dort. Nach „Flächen verschieben“ geht die Linie des Schritts „Gewinde“ mit einer seitlich verschobenen Wand mit, die einer Gewindebohrung entfällt; gekippt entfallen beide. Wandert nur ein Nachbar wie der Deckel, bleibt die Linie, soweit ihre Wand noch steht. Auch die Vorschau der drei Fenster nimmt die Linie mit. Der kleine Abstand der Linie zur Wand (0,02 mm) bleibt beim Skalieren gleich. In Fusion nicht gemessen.
 - **Drücken/Ziehen an einem ausgerichteten Körper (Bezüge, die nur halb mitwandern):** Hängt die Bewegung an der gezogenen Fläche, ändert Q nicht die Zahl der Extrusion, sondern legt einen neuen Versatz an, damit die Fläche unter der Hand wandert. Erkannt werden Bezüge direkt am Körper (Fläche, Kante, Ende einer Kante, Fangpunkt darauf). Nicht erkannt werden die Mitte einer Kante, die auf der gezogenen Fläche endet (sie wandert nur um die Hälfte mit), und ein Punkt, eine Achse oder ein Benutzerkoordinatensystem, die als eigener Schritt an der Fläche hängen. Dann ändert Q die Zahl der Extrusion, und der Körper verschiebt sich dabei mit seinem Bezug. Das Ergebnis ist gültig und mit Strg+Z zurückzunehmen.
-- **„Bis“ an einer ovalen Fläche:** Geht nicht; die Meldung nennt die Fläche. In einen ovalen Körper bohren geht, auch durch die ovale Seite hinaus („Alle“). Fusion-Verhalten nicht gemessen.
+- ~~**„Bis“ an einer ovalen Fläche:** Geht nicht.~~ Erledigt am 28.12.2026 (T-B4, T-A22, T-C17, Restpunkte 5.8, `tests/hole_any_target.rs`): Torus, ovale Flächen und Freiform sind Ziele. Der Boden ist ein Abdruck der Zielfläche; deckt sie den Querschnitt nicht ganz ab, kommt eine Meldung.
 - **Reihenfolge in der Zeitleiste:** Die Bohrung liest auch die Körper ihrer Platzierung, ihrer Bezugskanten und ihres Ziels. Ein Schritt, der einen davon verbraucht, lässt sich nicht davor ziehen (wie bei „Fläche ersetzen“).
 - **Drücken/Ziehen an der Wand einer Bohrung:** legt wie bisher einen neuen Versatz an und ändert nicht den Durchmesser der Bohrung (Stand aus TP 11, hier nicht geändert).
 
@@ -5575,18 +5575,22 @@ Stand: 2026-12-26. Plan: `plans/2026-12-26-tp13-etappe4-verjuengung.md`, Messwer
 
 ### In Fusion nicht gemessen
 - Winkel von −89° bis 89°.
-- Rundungen zwischen geneigten und stehenden Ebenen behalten ihren Radius, auch am Deckel. Gemessen ist nur die senkrechte Ecke.
-- Eckrundungen längs der Zugrichtung werden an einer Trennfuge zu Kegeln, nur so passen beide Seiten zusammen.
+- ~~Rundungen zwischen geneigten und stehenden Ebenen behalten ihren Radius, auch am Deckel.~~ Am 28.12.2026 gemessen (T-B29): stimmt.
+- ~~Eckrundungen längs der Zugrichtung werden an einer Trennfuge zu Kegeln.~~ Gemessen: Es sind gekippte Zylinder mit dem alten Radius. Umgestellt mit Restpunkte 4.7. Kegel bleiben nur, wo sich die Zylinder an der Fuge um 0,00001 bis 0,0002 mm verfehlen (kleine oder fast gleiche Winkel, bei Radius 5 etwa 0,3° und 0,2°).
 - Eine Kante als Trennwerkzeug neigt die gewählten Flächen, an denen sie liegt, ohne sie zu teilen.
 - Sind bei „Beide“ beide Außenkanten fest, kommt eine Meldung.
 - Vorgaben beim Öffnen: Feste Ebene, Eine Seite, Relativ, Tangentenkette an, 0°.
 - Die Tangentenkette lässt Ebenen quer zur Zugrichtung aus, etwa den Deckel hinter einer runden Kante. Selbst gewählt, geben sie eine Meldung.
 
 ### Lücken gegen Fusion (Meldung, nie ein falscher Körper)
-- Nur eine Seite neigen, wenn der Deckel rundum verrundet ist.
-- Nur eine Seite auf beiden Seiten der Ebene neigen, wenn der Körper Eckrundungen hat und die Tangentenkette aus ist.
-- Ein ganz verrundeter Körper mit Teilung.
-- In diesen Fällen hilft es, die Verjüngung vor die Rundung zu setzen.
+- ~~Nur eine Seite neigen, wenn der Deckel rundum verrundet ist; nur eine Seite beiderseits der Ebene neigen, wenn der Körper Eckrundungen hat; ein ganz verrundeter Körper mit Teilung.~~ Erledigt mit Restpunkte 4.7 (28.12.2026): Alle acht Fälle aus T-B29 und die Fälle mit einzelner Rundung oder Fase aus T-D2 stimmen auf 0,001 mm³ mit Fusion (`tests/face_reblend.rs`).
+- ~~Fase rund um eine Kante über gekippten Eckrundungen (erst runde Ecken, dann Verjüngung, dann Fase am Deckel).~~ Erledigt am 28.12.2026 (`tests/taper_chamfer.rs`): Jeder Randpunkt der Fase liegt auf 0,00001 mm im eingestellten Abstand zur alten Kante.
+- **Spätere Schritte hinter gekippten Eckrundungen:** Schale, „Fläche versetzen“, „Fläche ersetzen“, „Flächen verschieben“ und eine zweite Verjüngung gehen (`tests/face_skins.rs`). **Alte Dateien:** Drei Fälle gingen mit den früheren Kegeln und melden jetzt einen Fehler:
+  - Nur eine Wand versetzen, wenn oben und unten verschieden geneigt ist (5° und 3°): Zwischen den beiden Fugen bliebe ein 0,02 mm langes Kantenstück, zu kurz für die Eckrundung. Mit gleichen Winkeln geht es.
+  - Schale mit einer Fase rund um den Deckel, wenn der Deckel stehen bleibt: Innen hätte die Fase an den Ecken ungleiche Schenkel.
+  - Schale nach außen mit „Abgerundet“: Die Kante über der gekippten Ecke ist eine Ellipse (siehe T-C3).
+- ~~Freiformrundungen an geneigten Flächen (schräger Zylinderrand) werden nicht entfernt und neu gebildet.~~ Erledigt am 28.12.2026 (T-C15), wenn die Fläche aus einem Rundungs- oder Fasenschritt stammt. Ohne Flächenmarke (STEP), mit veränderlichem Radius oder ungleichen Schenkeln bleibt die Meldung.
+- **Gezeichnete Schräge:** Eine schräge Linie im Profil sieht aus wie eine Fase. Beim Verjüngen bleibt sie liegen, eine Fase aus einem Fasenschritt wird neu gesetzt. Unterschieden wird an der Flächenmarke. In Fusion nicht gemessen.
 
 ### Hinweise
 - **Gewinde:** Eine geneigte Gewindewand ist ein Kegel, die Gewindelinie verschwindet dort wie nach „Fläche versetzen“.
@@ -5623,8 +5627,8 @@ Stand: 2026-12-24. Plan: `plans/2026-12-24-tp13-etappe2-flaechen.md`, Messwerte:
 
 ### Lücken gegen Fusion
 - **„Flächen verschieben“:** erledigt am 25.12.2026, siehe den Abschnitt „TP 13 – Flächen verschieben“ darüber.
-- **Freiform** irgendwo am Körper wird abgelehnt, wie bei der Schale.
-- **Rundung oder Fase um eine gekippte Bohrung:** Meldung; die Fläche wäre weder Torus noch Kegel.
+- **Freiform** irgendwo am Körper wird abgelehnt, außer Rundungen und Fasen aus einem eigenen Schritt (28.12.2026, T-C15).
+- ~~**Rundung oder Fase um eine gekippte Bohrung.**~~ Erledigt (Restpunkte 4.2). Seit 28.12.2026 lassen sich die Flächen daran auch versetzen, ersetzen und verschieben.
 - **Fenster „Drücken/Ziehen“ ohne Auswahl:** Ein Klick in eine Profilfläche wählt das Profil (seit dem Handtest vom 24.12.2026). Über einer Körperfläche gilt das nur für Profile, die auf ihr liegen und noch keinen Schritt haben, weil fertige Skizzen hier sichtbar bleiben (Fusion blendet sie aus). Das Profil unter dem Zeiger wird noch nicht hervorgehoben.
 - **Radius an einer Rundung:** kein Pfeil in der Ansicht, nur das Zahlenfeld.
 - **Vorschau** rechnet Schritte, die an Körpern hinter der geänderten Extrusion hängen, mit den alten Bezügen; das Übernehmen hängt sie um. Ändert sich die Zahl der Körper, kann beides kurz abweichen.
@@ -5651,7 +5655,8 @@ Stand: 2026-12-25. Plan: `plans/2026-12-24-tp13-etappe3-teilen-kombinieren.md`, 
 - **Silhouette „Nur Flächen teilen“ (S4, S7):** Fusion scheitert dort. PlanoraCAD teilt an derselben Ebene, die Fusion beim Volumen nimmt.
 - **„Körper mit Wandung teilen“ an offenen Kisten (S11):** Fusion baut einen Falz von 1 mm. PlanoraCAD meldet, dass das nicht geht; am geschlossenen Hohlkörper geht es.
 - **Freiformflächen** als Werkzeug und als zu teilende Fläche: Meldung. Splines in Skizzen gehen als Werkzeug (P17).
-- **Ovale Zylinder und Kegel** (entstehen durch ungleichmäßigen Maßstab, TP 9) gehen nicht als Teilungswerkzeug; „Silhouette geteilt“ geht an Körpern mit solchen Flächen nicht. Beides gibt eine Meldung. Grund: Der Kernel rechnet ihre Schnitte und Silhouetten für das Teilen noch nicht.
+- ~~**Ovale Zylinder und Kegel** gehen nicht als Teilungswerkzeug und nicht bei „Silhouette geteilt“.~~ Erledigt am 28.12.2026 (T-C16, Restpunkte 5.7, `tests/split_oval.rs`); die Schnittflächen bleiben genau oval. Freiformflächen fehlen noch (Restpunkte 5.9).
+- **Silhouette längs eines runden Zylinders mit schrägem Deckel:** Die Höhe der Trennebene kommt aus Proben und kann bei runden Wänden etwas neben der genauen Stelle liegen; bei ovalen wird sie genau gerechnet. Rund bleibt es so, damit sich alte Modelle nicht ändern.
 - **Nächstgelegener Punkt am Zylinder (Q11c, Q17b):** Fusion lehnt manche Kurven ohne erkennbare Regel ab. PlanoraCAD lotet sie auf die Fläche.
 - **Reihenfolge der neuen Körper** im Browser: nach Größe; Fusion hat keine feste Regel (P3, P25). Beim Verbinden behält das Stück mit dem Ziel den Platz.
 - **Aneinandergrenzende Werkzeugflächen** beim Körperteilen lehnt Fusion ab; PlanoraCAD teilt nacheinander.
@@ -5720,7 +5725,7 @@ Bewusst so:
 Lücken gegen Fusion:
 
 - Komponenten (TP 17). Bohrung und Gewinde als Arbeitsschritt kamen mit Etappe 5.
-- Fußrundung an einem Zapfen, der halb über die Plattenkante steht: Der Rundungskern kann eine Kante nicht, die an der Körperkante endet. Das gilt auch ohne Anordnung.
+- ~~Fußrundung an einem Zapfen, der halb über die Plattenkante steht: Der Rundungskern kann eine Kante nicht, die an der Körperkante endet. Das gilt auch ohne Anordnung.~~ Erledigt (Restpunkte vor dev.10, Aufgabe 4.4; `tests/blend_open_end.rs`). Offen: Endet eine Rundung mit Freiformfläche oder ein Ende mit mehreren konkaven Anschlüssen an einer Ecke mit mehr als drei Flächen, kommt weiter eine Meldung.
 - Nicht nachgemessen: eine Grenze an einer Konstruktionsebene, die auf einem mit angeordneten Körper liegt. „Angepasst“ nimmt sie als fest.
 - ~~Nehmen in einer Anordnung zwei getrennte Kopien je einen anderen Körper auf, folgen Bezüge auf den ersten dem zuletzt verbundenen Körper.~~ Erledigt (2026-12-28, M-E3): Jeder aufgegangene Körper folgt seinem eigenen Erben (`FeatureResult::heir_of`). Wie Fusion einen späteren Bezug auf den aufgegangenen Körper behandelt, ist nicht messbar; hier folgt er seinem Paar.
 - Verbindet eine Extrusion zwei Körper zugleich, bleiben am Original zwei Nähte in der gemeinsamen Ebene stehen; die Kopie hat keine. Das Original verhielt sich schon vor TP 12 so.
@@ -5737,8 +5742,8 @@ Bewusst so:
 
 Lücken gegen Fusion:
 
-- Loch mit gerundetem Rand, dessen Kopie halb über die Körperkante ragt (g5b, Fusion 39234,525 mm³): Der Rundungskern kann diese Ecke nicht, der Schritt meldet einen Fehler.
-- Zapfen mit Fußrundung auf einer höheren Stufe, wenn vom Zapfen nur noch genau die Höhe der Rundung übrig bleibt (k2, Fusion 56994,74 mm³): Meldung „Das Maß ist zu groß“.
+- Loch mit gerundetem Rand, dessen Kopie halb über die Körperkante ragt (g5b, Fusion 39234,525 mm³): ~~Der Rundungskern kann diese Ecke nicht~~ erledigt (Restpunkte 4.5, 28.12.2026): 39234,542 mm³, 13 F. Das ist auch der nachgerechnete Wert; Fusion liegt 0,017 mm³ daneben.
+- Zapfen mit Fußrundung auf einer höheren Stufe, wenn vom Zapfen nur noch genau die Höhe der Rundung übrig bleibt (k2, Fusion 56994,74 mm³): ~~Meldung „Das Maß ist zu groß“~~ erledigt (Restpunkte vor dev.10, Aufgabe 4.3; `tests/blend_vanish.rs`).
 - ~~Kegelloch, dessen Spitze an der neuen Stelle im Material läge: Die Kopie fällt ohne Hinweis weg. In Fusion nicht nachgemessen; die Regel stammt von den Zapfen (e5b–d).~~ Erledigt (2026-12-28, M-F3) bis auf einen Fall: „Optimiert“ mit der Spitze eines Durchgangskegels im Material. Fusion lässt ihn in der Spitze auslaufen (49556,686 mm³). `face_ops/paste.rs` schiebt den Deckel nur bis kurz vor die Spitze (`pushed`, `BEFORE_APEX`), `fit` verwirft das Exemplar dann. Vorschlag: Reicht `reach` über die Spitze, das Werkzeug dort als Kegel ohne Deckel schließen. Bis dahin sagt eine Meldung, dass die Kopie fehlt.
 - ~~Browser, älterer Fehler: Ist der Grundkörper unterdrückt, steht eine spätere ausschneidende Extrusion als eigene Zeile unter „Körper“ (Anordnung und Spiegelung nicht mehr).~~ Erledigt (2026-12-28): Ein Ausschneiden ohne Zielkörper bekommt keine eigene Zeile mehr (`tree_ui::a_cut_without_a_target_has_no_row_when_the_base_body_is_suppressed`).
 - ~~Wird eine gewählte Fläche später geteilt, findet der Schritt nur noch ein Stück davon. In den Proben stimmte das Ergebnis trotzdem.~~ Erledigt (2026-12-28): Das Ergebnis stimmte nicht immer (eine geteilte Lochwand ließ den Schritt scheitern). Bilden die gefundenen Flächen keine Form, kommen die übrigen Stücke mit gleicher Marke auf derselben Fläche dazu.

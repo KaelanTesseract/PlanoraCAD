@@ -67,7 +67,7 @@ impl Solid {
     }
 
     /// Bild unter der Streckung `m` (diagonal, alle Faktoren > 0).
-    fn stretched(&self, m: &DMat4, tol: &Tolerance) -> Result<Solid, KernelError> {
+    pub(crate) fn stretched(&self, m: &DMat4, tol: &Tolerance) -> Result<Solid, KernelError> {
         let mut out = Solid::new();
         for (_, v) in self.vertices.iter() {
             out.add_vertex(m.transform_point3(v.point));

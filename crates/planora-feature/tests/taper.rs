@@ -379,3 +379,182 @@ fn chain_leaves_out_the_lid() {
         "{got:?}"
     );
 }
+
+/// Quader mit vier runden Ecken (Radius 5), geteilt verjüngt um XY in Höhe 8.
+fn parted_rounds(d: &mut Document, angle: f64, angle2: f64) -> FeatureId {
+    let kind = FeatureKind::Box {
+        size: v(40.0, 30.0, 20.0),
+        origin: v(0.0, 0.0, -8.0),
+    };
+    let body = of(d.add_feature("Quader 1", kind).unwrap());
+    let posts = [(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (0.0, 30.0)];
+    let edges = posts.map(|(x, y)| edge(d, body, v(x, y, -8.0), v(x, y, 12.0)));
+    let kind = FeatureKind::Verrunden {
+        body,
+        edges: edges.to_vec(),
+        art: BlendArt::Rundung { radius: 5.0 },
+        tangentenkette: true,
+    };
+    let round = of(d.add_feature("Rundung 1", kind).unwrap());
+    let mut s = spec(vec![pick(d, round, "Rechts")], angle);
+    s.tangent_chain = true;
+    s.angle2 = angle2;
+    s.kind = TaperType::Plane {
+        absolute: false,
+        sides: TaperExtent::Two,
+    };
+    add(d, s)
+}
+
+fn set_angles(d: &mut Document, f: FeatureId, angle: f64, angle2: f64) {
+    d.update(f, |k| {
+        let FeatureKind::Taper(s) = k else {
+            unreachable!()
+        };
+        (s.angle, s.angle2) = (angle, angle2);
+    })
+    .unwrap();
+}
+
+/// Bis zum 28.12.2026 wurden Eckrundungen an der Trennfuge zu Kegeln, jetzt sind es gekippte
+/// Zylinder. Mit winzigen ungleichen Winkeln entstehen sie noch so wie früher: Bezüge von dort
+/// finden am neuen Körper dieselben Flächen und Kanten.
+#[test]
+fn references_survive_the_change_from_cones_to_cylinders() {
+    let tol = Tolerance::default();
+    let mut d = Document::new();
+    let f = parted_rounds(&mut d, 0.3, 0.2);
+    let old = d.body(of(f)).unwrap().clone();
+    let cones = |s: &Solid| {
+        let cone =
+            |f: &planora_kernel::Face| matches!(f.surface, planora_kernel::Surface::Cone { .. });
+        s.faces.iter().filter(|(_, f)| cone(f)).count()
+    };
+    assert_eq!(cones(&old), 8);
+    let faces: Vec<_> = old
+        .faces
+        .iter()
+        .map(|(id, _)| (id, FaceRef::from_face(&old, id, &tol).unwrap()))
+        .collect();
+    let edges: Vec<_> = old
+        .edges
+        .iter()
+        .map(|(id, _)| (id, EdgeRef::from_edge(&old, id, &tol).unwrap()))
+        .collect();
+    set_angles(&mut d, f, 5.0, 3.0);
+    assert!((volumes(&d, f)[0] - 22476.851).abs() < 2e-3);
+    let new = d.body(of(f)).unwrap();
+    assert_eq!((cones(new), new.faces.len()), (0, old.faces.len()));
+    let inside = |s: &Solid, f| planora_kernel::boolean::face_probe_point(s, f, &tol).unwrap();
+    for (id, r) in &faces {
+        let hit = resolve_face(&[new], r, &tol).unwrap().face;
+        let (p, q) = (inside(&old, *id), inside(new, hit));
+        assert_eq!(old.faces[*id].tag, new.faces[hit].tag);
+        // Dieselbe Ecke und dieselbe Seite der Fuge.
+        assert!(
+            p.distance(q) < 8.0 && p.z.signum() == q.z.signum(),
+            "{p} {q}"
+        );
+    }
+    for (id, r) in &edges {
+        let e = &old.edges[*id];
+        let p = e.curve.point(0.5 * (e.t0 + e.t1));
+        let hit = resolve_edge(&[new], r, &tol).unwrap_or_else(|e| panic!("{p}: {e}"));
+        let g = &new.edges[hit.edge];
+        let q = g.curve.point(0.5 * (g.t0 + g.t1));
+        assert!(p.distance(q) < 1.5, "{p} {q}");
+    }
+}
+
+/// Vorderes oder (`back`) hinteres Ende der oberen Kante auf der rechten Seite.
+fn top_corner(d: &Document, f: FeatureId, back: bool) -> DVec3 {
+    let s = d.body(of(f)).unwrap();
+    let top = s
+        .vertices
+        .iter()
+        .map(|(_, v)| v.point)
+        .filter(|p| (p.z - 12.0).abs() < 1e-6);
+    let side = top.filter(|p| (p.y > 15.0) == back);
+    side.max_by(|p, q| p.x.total_cmp(&q.x)).unwrap()
+}
+
+/// Spätere Schritte an einem Körper mit gekippten Eckrundungen: Deckel versetzen, obere Kante der
+/// geneigten Seite fasen. Und wer erst verjüngt und danach rundet, bekommt denselben Körper.
+#[test]
+fn later_steps_work_on_leaning_corner_rounds() {
+    let mut d = Document::new();
+    let f = parted_rounds(&mut d, 5.0, 3.0);
+    let lid = OffsetFacesSpec {
+        picks: vec![pick(&d, of(f), "Deckel")],
+        distance: 2.0,
+    };
+    let up = d
+        .add_feature("Versetzen 1", FeatureKind::OffsetFaces(lid))
+        .unwrap();
+    let before = volumes(&d, up)[0];
+    assert!(
+        before > 22476.851 + 1900.0 && before < 22476.851 + 2400.0,
+        "{before}"
+    );
+    set_angles(&mut d, f, 2.0, 4.0);
+    let after = volumes(&d, up)[0];
+    assert!(after > before, "{after}");
+
+    // Rundung rund um den Deckel, die es mit den Kegeln von früher schon gab.
+    let mut d = Document::new();
+    let f = parted_rounds(&mut d, 0.3, 0.2);
+    let rim = edge(&d, of(f), top_corner(&d, f, false), top_corner(&d, f, true));
+    let kind = FeatureKind::Verrunden {
+        body: of(f),
+        edges: vec![rim],
+        art: BlendArt::Rundung { radius: 1.0 },
+        tangentenkette: true,
+    };
+    let r = d.add_feature("Rundung 2", kind).unwrap();
+    let faces = |d: &Document| d.body(of(r)).unwrap().faces.len();
+    assert!(volumes(&d, r)[0] > 23000.0);
+    assert_eq!(faces(&d), 26);
+    set_angles(&mut d, f, 5.0, 3.0);
+    let got = volumes(&d, r)[0];
+    assert!((got - 22455.848).abs() < 0.01, "{got}");
+    assert_eq!(faces(&d), 26);
+
+    let mut d = Document::new();
+    let kind = FeatureKind::Box {
+        size: v(40.0, 30.0, 20.0),
+        origin: v(0.0, 0.0, -8.0),
+    };
+    let b = of(d.add_feature("Quader 1", kind).unwrap());
+    let faces = ["Rechts", "Links", "Vorne", "Hinten"].map(|n| face(&d, b, n));
+    let picks = vec![FacePick {
+        body: b,
+        faces: faces.to_vec(),
+    }];
+    let mut s = spec(picks, 5.0);
+    s.angle2 = 3.0;
+    s.kind = TaperType::Plane {
+        absolute: false,
+        sides: TaperExtent::Two,
+    };
+    let body = of(add(&mut d, s));
+    let solid = d.body(body).unwrap();
+    let steep = |e: &planora_kernel::Edge| {
+        let (p, q) = (solid.vertices[e.start].point, solid.vertices[e.end].point);
+        (p.z - q.z).abs() > 1.0
+    };
+    let edges: Vec<EdgeRef> = solid
+        .edges
+        .iter()
+        .filter(|(_, e)| steep(e))
+        .map(|(id, _)| EdgeRef::from_edge(solid, id, &Tolerance::default()).unwrap())
+        .collect();
+    assert_eq!(edges.len(), 8);
+    let kind = FeatureKind::Verrunden {
+        body,
+        edges,
+        art: BlendArt::Rundung { radius: 5.0 },
+        tangentenkette: true,
+    };
+    let r = d.add_feature("Rundung 1", kind).unwrap();
+    assert!((volumes(&d, r)[0] - 22476.851).abs() < 2e-3);
+}

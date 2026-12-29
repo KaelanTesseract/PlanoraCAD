@@ -312,15 +312,23 @@ fn oversized_and_degenerate_sizes_never_give_a_wrong_body() {
 #[test]
 fn a_radius_beyond_the_face_is_too_large_by_name() {
     let s = k().make_box(DVec3::splat(10.0)).unwrap();
-    for r in [10.0, 12.0] {
+    let round = |r: f64| {
         let (geoms, plan) =
             parts(&s, "Deckel", "Wand 1", SectionKind::Fillet { radius: r }).unwrap();
-        match assemble(&s, &geoms, &plan, &["Rundung 1".into()], &tol()) {
-            // Die Berührkurve auf Wand 1 reicht bis zur Bodenkante oder darüber hinaus.
+        assemble(&s, &geoms, &plan, &["Rundung 1".into()], &tol())
+    };
+    for r in [10.001, 12.0] {
+        match round(r) {
+            // Die Berührkurve auf Wand 1 läuft über die Bodenkante hinaus.
             Err(BlendError::TooLarge { face }) => assert_eq!(face, "Wand 1"),
             other => panic!("{:?}", other.map(|_| ())),
         }
     }
+    // Genau bis zur Bodenkante (seit den Restpunkten vor dev.10, Aufgabe 4.3): Deckel und Wand 1
+    // entfallen, es bleibt ein Viertelzylinder.
+    let quarter = round(10.0).unwrap();
+    validate(&quarter).unwrap();
+    assert_eq!(quarter.faces.len(), 5);
     // Abschlüsse und Rollen müssen zu den Kanten passen (sonst benannt, keine Panik).
     let (geoms, plan) = parts(&s, "Deckel", "Wand 1", SectionKind::Fillet { radius: 1.0 }).unwrap();
     assert!(matches!(

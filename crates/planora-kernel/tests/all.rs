@@ -36,12 +36,24 @@ mod blend_freeform_seam;
 mod blend_freeform_series;
 #[path = "blend_march.rs"]
 mod blend_march;
+#[path = "blend_miter.rs"]
+mod blend_miter;
+#[path = "blend_open_end.rs"]
+mod blend_open_end;
+#[path = "blend_oval.rs"]
+mod blend_oval;
+#[path = "blend_seams.rs"]
+mod blend_seams;
 #[path = "blend_section.rs"]
 mod blend_section;
+#[path = "blend_spine.rs"]
+mod blend_spine;
 #[path = "blend_stage1_fixes.rs"]
 mod blend_stage1_fixes;
 #[path = "blend_topo.rs"]
 mod blend_topo;
+#[path = "blend_vanish.rs"]
+mod blend_vanish;
 #[path = "boolean_basic.rs"]
 mod boolean_basic;
 #[path = "boolean_cancel.rs"]
@@ -96,10 +108,16 @@ mod face_merge;
 mod face_ops_arrange;
 #[path = "face_ops_skin.rs"]
 mod face_ops_skin;
+#[path = "face_oval.rs"]
+mod face_oval;
 #[path = "face_paste.rs"]
 mod face_paste;
 #[path = "face_profile.rs"]
 mod face_profile;
+#[path = "face_reblend.rs"]
+mod face_reblend;
+#[path = "face_skins.rs"]
+mod face_skins;
 #[path = "face_taper.rs"]
 mod face_taper;
 #[path = "geometry.rs"]
@@ -134,6 +152,8 @@ mod nurbs_ray;
 mod nurbs_ssi;
 #[path = "nurbs_ssi_stress.rs"]
 mod nurbs_ssi_stress;
+#[path = "offset_fit.rs"]
+mod offset_fit;
 #[path = "parting.rs"]
 mod parting;
 #[path = "profile.rs"]
@@ -180,6 +200,8 @@ mod split;
 mod split_body;
 #[path = "split_faces.rs"]
 mod split_faces;
+#[path = "split_oval.rs"]
+mod split_oval;
 #[path = "surface_ops.rs"]
 mod surface_ops;
 #[path = "surfsurf.rs"]

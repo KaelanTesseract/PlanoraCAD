@@ -421,21 +421,27 @@ fn an_oblique_ellipse_edge_between_analytic_faces_rounds_on_the_rolling_ball() {
             .expect("schräge Randkante");
         (cut, e)
     };
-    // Um x gekippt: An der Naht steigt die Ellipse, der Endquerschnitt trifft die Nahtkante nicht
-    // (P5: schräger Abschluss) – benannt.
+    // Um x gekippt: An der Naht steigt die Ellipse, der Endquerschnitt trifft die Nahtkante nicht.
+    // Die Naht wird an ihrem Schnitt mit der Berührkurve gekürzt (Restpunkte vor dev.10, K2; bis
+    // dahin abgelehnt). Der Körper ist bis auf die Lage der Naht derselbe wie um y gekippt.
     let (cut, e) = cut_at(DMat4::from_rotation_x(theta));
-    let r1 = k().blend(&cut, &req(e, BlendKind::Fillet { radius: r }));
-    assert!(
-        matches!(&r1, Err(BlendError::Unsupported(_))),
-        "{:?}",
-        r1.map(|_| ())
-    );
+    let about_x = k()
+        .blend(&cut, &req(e, BlendKind::Fillet { radius: r }))
+        .unwrap();
+    validate(&about_x.solid).unwrap();
     let (cut, e) = cut_at(DMat4::from_rotation_y(theta));
     let b = k()
         .blend(&cut, &req(e, BlendKind::Fillet { radius: r }))
         .unwrap();
     validate(&b.solid).unwrap();
     assert!(b.volume_change < 0.0);
+    let volume = |s: &Solid| {
+        planora_measure::mass_properties(s, 1e-9, &|| false)
+            .unwrap()
+            .volume
+    };
+    let (vx, vy) = (volume(&about_x.solid), volume(&b.solid));
+    assert!((vx - vy).abs() < 1e-4, "{vx} / {vy}");
     let center = |phi: f64| {
         let rho = big - r;
         DVec3::new(

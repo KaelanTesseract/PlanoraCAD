@@ -785,6 +785,7 @@ fn pushed(s: Solid, n: usize, way: Way, reach: f64, tol: &Tolerance) -> Option<S
             let plane = Frame::from_origin_normal(from + dir * far, dir);
             let details = Details::find(&s, tol).without_chamfers();
             super::edit::check_input(&s, &lids).ok()?;
+            super::edit::check_round(&s).ok()?;
             replace_with(&s, &lids, ReplaceTarget::Plane(plane), &details, tol, None)
         }
         Way::Ring => {

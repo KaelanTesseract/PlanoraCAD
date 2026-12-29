@@ -255,14 +255,8 @@ fn the_chamfer_angle_is_measured_against_the_tangent_of_face_one() {
         ),
     ];
     for (surface, plane_same_sense, o, wa, wb) in cases {
-        let a = Side {
-            surface,
-            same_sense: true,
-        };
-        let b = Side {
-            surface: &plane_up,
-            same_sense: plane_same_sense,
-        };
+        let a = Side::new(surface, true);
+        let b = Side::new(&plane_up, plane_same_sense);
         let t = DVec3::Y;
         for (d, deg) in [(1.0, 25.0), (0.5, 45.0), (1.5, 60.0)] {
             let alpha = f64::to_radians(deg);

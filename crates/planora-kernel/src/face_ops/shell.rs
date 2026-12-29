@@ -5,7 +5,9 @@
 
 use super::arrange::{Carrier, arrange_in};
 use super::carrier::{feet, offset_surface, smooth_between, tangent_faces};
+use super::detail::Details;
 use super::error::FaceOpError;
+use super::reblend::{Reach, Sharp, marked_source};
 use super::skin::{Corner, Side, SkinRule, closest, rim_band, true_rim};
 use crate::blend::build::has_cavity;
 use crate::blend::topo::outward_normal;
@@ -57,12 +59,11 @@ pub fn shell(
     tol: &Tolerance,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Solid>, FaceOpError> {
-    if let Some((f, _)) = solid
-        .faces
-        .iter()
-        .find(|(_, f)| matches!(f.surface, Surface::Nurbs(_)))
-    {
-        return Err(FaceOpError::Freeform(f));
+    if let Some(f) = freeform(solid) {
+        // Rundungen sind auch als Freiform bekannt (`Job::skin_of_sharp`).
+        if Sharp::without_skins(solid, tol).is_none() {
+            return Err(FaceOpError::Freeform(f));
+        }
     }
     // Der Versatz einer elliptischen Fläche ist keine elliptische Fläche mehr: ablehnen, mit Namen.
     if let Some((_, f)) = solid.faces.iter().find(|(_, f)| f.surface.is_elliptic()) {
@@ -95,13 +96,13 @@ pub fn shell(
         let handle = scope.fork();
         let hollow = match inside {
             Some(t) => Some(
-                job.skin(t, Side::Inside, &handle)?
+                job.skin(t, Side::Inside, &handle, cancel)?
                     .ok_or(FaceOpError::TooThick)?,
             ),
             None => None,
         };
         let grown = match outside {
-            Some(t) => job.skin(t, Side::Outside, &handle)?,
+            Some(t) => job.skin(t, Side::Outside, &handle, cancel)?,
             None => None,
         };
         (hollow, grown)
@@ -120,6 +121,10 @@ pub fn shell(
     job.check_result(&result, inside, outside)?;
     Ok(split_lumps(&result, tol))
 }
+
+/// Vorsilben der Marken: Wand des Hohlraums und gewachsene Haut.
+const INSIDE: &str = "innen";
+const OUTSIDE: &str = "aussen";
 
 /// Kleinste Dicke als Vielfaches von `tol.linear`: Darunter lägen die Proben der Anordnung
 /// jenseits der Wand.
@@ -176,6 +181,75 @@ impl Job<'_> {
         t: f64,
         side: Side,
         handle: &budget::ScopeHandle<'_>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Option<Solid>, FaceOpError> {
+        let direct = match freeform(self.solid) {
+            Some(f) => Err(FaceOpError::Freeform(f)),
+            None => self.skin_directly(t, side, handle),
+        };
+        match direct {
+            Err(FaceOpError::Boolean(_) | FaceOpError::Freeform(_)) => self
+                .skin_of_sharp(t, side, handle, cancel)
+                .map_or(direct, |s| Ok(Some(s))),
+            _ => direct,
+        }
+    }
+
+    /// Wie [`Job::skin`] am Körper ohne seine Rundungen: Der Versatz einer Rundung ist wieder eine,
+    /// mit um die Dicke anderem Radius. Nötig an Freiformrundungen und an gekippten Eckrundungen
+    /// mit einem Knick, deren Versatz sich dort fast nur berührt. `None`: So geht es nicht.
+    fn skin_of_sharp(
+        &self,
+        t: f64,
+        side: Side,
+        handle: &budget::ScopeHandle<'_>,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Solid> {
+        let solid = self.solid;
+        let sharp = if freeform(solid).is_some() {
+            Sharp::without_skins(solid, self.tol)?
+        } else {
+            let details = Details::find(solid, self.tol);
+            Sharp::new(solid, &details, &[], Reach::All, self.tol, cancel)?
+        };
+        let removed: Vec<Id<Face>> = self
+            .removed
+            .iter()
+            .map(|f| sharp.face(*f))
+            .collect::<Option<_>>()?;
+        let job = Job {
+            solid: &sharp.solid,
+            removed: &removed,
+            ..*self
+        };
+        let body = job.skin(t, side, handle, cancel).ok()??;
+        let (prefix, out) = match side {
+            Side::Inside => (INSIDE, -1.0),
+            Side::Outside => (OUTSIDE, 1.0),
+        };
+        sharp.round_shifted(
+            &body,
+            self.removed,
+            &|tag| marked_source(tag.role.strip_prefix(prefix)?.strip_prefix('/')?),
+            &|f| own_tag(prefix, &[&solid.faces[f]]),
+            // Außen wächst der Radius konvexer Kanten, innen schrumpft er; an einspringenden
+            // umgekehrt.
+            &|e, [a, b]| {
+                if opens(&sharp.solid, e, a, b, out) {
+                    t
+                } else {
+                    -t
+                }
+            },
+            self.tol,
+        )
+    }
+
+    fn skin_directly(
+        &self,
+        t: f64,
+        side: Side,
+        handle: &budget::ScopeHandle<'_>,
     ) -> Result<Option<Solid>, FaceOpError> {
         let rule = SkinRule::new(self.solid, self.removed, t, side, self.corner, self.tol);
         let (lo, hi) = self.bounds();
@@ -222,8 +296,8 @@ impl Job<'_> {
             Side::Outside => 1.0,
         };
         let prefix = match side {
-            Side::Inside => "innen",
-            Side::Outside => "aussen",
+            Side::Inside => INSIDE,
+            Side::Outside => OUTSIDE,
         };
         let mut carriers: Vec<Carrier> = Vec::new();
         let mut sources = Vec::new();
@@ -541,6 +615,11 @@ impl Job<'_> {
 
 fn smooth_edge_shape() -> FaceOpError {
     FaceOpError::Unsupported(tr!("kernel-face-op-smooth-edge"))
+}
+
+fn freeform(solid: &Solid) -> Option<Id<Face>> {
+    let nurbs = |(_, f): &(Id<Face>, &Face)| matches!(f.surface, Surface::Nurbs(_));
+    solid.faces.iter().find(nurbs).map(|(id, _)| id)
 }
 
 /// Marke einer neuen Fläche: Vorsilbe und die Marken der Quellen (Entwurf §5.4). Die Herkunft

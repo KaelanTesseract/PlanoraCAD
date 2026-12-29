@@ -36,17 +36,17 @@ use super::analytic::{
     EdgeGeom, SectionKind, VolumeModel, outward_sense, polygon_area_centroid, section_polygon,
     section_seg,
 };
-use super::chain::ChainedEdge;
+use super::chain::{ChainedEdge, Rail};
 use super::error::BlendError;
 use super::section::{
-    ChamferSpec, Section, Side, chamfer_section, check_curvature, check_freeform_curvature,
-    fillet_section,
+    ChamferSpec, FREEFORM_CURVATURE_MARGIN, Section, Side, chamfer_section, check_curvature,
+    check_freeform_curvature, fillet_section, oval_curvature,
 };
 use super::topo::{EdgeSides, face_name, inward_directions};
 use crate::boolean::NURBS_FIT_TOL;
 use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
-use crate::topology::{Edge, Solid};
+use crate::topology::{Edge, Face, Solid};
 use crate::validate::NURBS_EDGE_TOL;
 use planora_i18n::tr;
 use planora_math::nurbs::{
@@ -106,16 +106,16 @@ const LENGTH_SAMPLES: usize = 512;
 const ARC_NEWTON_STEPS: usize = 3;
 /// Schritt der zentralen Differenzen relativ zum Stationsabstand (Fehler ~ (Schritt)², Rauschen
 /// ~ Newton-Rest / Schritt; beide weit unter der Schranke).
-const DERIV_STEP: f64 = 1e-3;
+pub(super) const DERIV_STEP: f64 = 1e-3;
 /// Abstand (Bruchteil der Kantenlänge) zwischen Stützstellen des Radiengesetzes und Stationen:
 /// Stützstellen näher als das an einem Kantenende entfallen (das Ende ist schon Station); liegt
 /// eine innere gleichmäßige Station so nahe an einer Stützstelle, rückt sie genau auf die
 /// Stützstelle, sonst wird die Stützstelle als eigene Station eingefügt.
 const MIN_STATION_GAP: f64 = 1e-6;
 /// Erlaubte Abweichung der Hautfläche vom exakten Querschnitt.
-const SKIN_TOL: f64 = 0.5 * NURBS_FIT_TOL;
+pub(super) const SKIN_TOL: f64 = 0.5 * NURBS_FIT_TOL;
 /// Erlaubter Abstand der Berührkurven von ihren Flächen.
-const CONTACT_TOL: f64 = 0.5 * NURBS_EDGE_TOL;
+pub(super) const CONTACT_TOL: f64 = 0.5 * NURBS_EDGE_TOL;
 /// Stellen je Stationsabstand (Bruchteile), an denen die Hautfläche nachgeprüft wird.
 const CHECK_U: [f64; 3] = [0.25, 0.5, 0.75];
 /// Querstellen der Nachprüfung.
@@ -141,7 +141,7 @@ const AXIS_MARGIN: f64 = 1e-9;
 /// Spielraum der Krümmungsprüfung der Kante: Reichweite des Querschnitts längs der Hauptnormale
 /// mal Kantenkrümmung muss darunter bleiben (Querschnittsebenen benachbarter Stellen schneiden
 /// sich in der Krümmungsachse, im Abstand des Krümmungsradius).
-const EDGE_CURVATURE_LIMIT: f64 = 1.0 - 1e-6;
+pub(super) const EDGE_CURVATURE_LIMIT: f64 = 1.0 - 1e-6;
 /// Parameterschritt (Anteil des Kantenbereichs) der numerischen Kantenkrümmung.
 const CURVATURE_STEP: f64 = 1e-5;
 /// Untergrenze für `1 + nA · nB` beim Verschieben des Startwerts (wie `MIN_BISECTOR` des
@@ -290,17 +290,17 @@ pub(crate) fn arc_length(e: &Edge) -> f64 {
 
 /// Exakter Querschnitt an einer Station.
 #[derive(Clone, Copy, Debug)]
-struct Station {
+pub(super) struct Station {
     /// Bogenlänge ab Kantenanfang (Parameter der Hautfläche längs).
-    x: f64,
+    pub x: f64,
     /// Kantenpunkt und Einheitstangente in Kantenrichtung.
-    o: DVec3,
-    tangent: DVec3,
-    sec: Section,
-    kind: SectionKind,
+    pub o: DVec3,
+    pub tangent: DVec3,
+    pub sec: Section,
+    pub kind: SectionKind,
 }
 
-fn to_skin(st: &Station) -> Result<SkinSection, BlendError> {
+pub(super) fn to_skin(st: &Station) -> Result<SkinSection, BlendError> {
     match st.kind {
         SectionKind::Fillet { .. } => SkinSection::arc(st.sec.center, st.sec.pa, st.sec.pb)
             .map_err(|_| BlendError::Unsupported(section_arc())),
@@ -322,6 +322,92 @@ fn one_sided(s0: &SkinSection, s1: &SkinSection, s2: &SkinSection, d: f64) -> Sk
 
 /// Ableitung mit dem Paar benachbarter Querschnitte und ihrem Abstand (für die Geschwindigkeit).
 type Diff = (SkinTangent, SkinSection, SkinSection, f64);
+
+/// Ein Stück der Bahn: eine Kante des Kantenzugs.
+struct TrackPart<'a> {
+    e: &'a Edge,
+    edge: Id<Edge>,
+    sides: EdgeSides,
+    /// Läuft die Kante in Richtung der Bahn?
+    forward: bool,
+    table: ArcTable<'a>,
+    /// Bogenlänge am Anfang des Stücks.
+    from: f64,
+}
+
+impl TrackPart<'_> {
+    /// Bogenlänge ab Bahnanfang zur Bogenlänge `s` ab Kantenanfang.
+    fn along(&self, s: f64) -> f64 {
+        self.from
+            + if self.forward {
+                s
+            } else {
+                self.table.length() - s
+            }
+    }
+
+    /// Einheitstangente beim Kantenparameter `t` in Richtung der Bahn.
+    fn tangent(&self, t: f64) -> DVec3 {
+        let e = self.e;
+        let d = (e.curve.tangent(t) * (e.t1 - e.t0).signum()).normalize_or_zero();
+        if self.forward { d } else { -d }
+    }
+}
+
+/// Die ganze Bahn über alle Stücke eines Kantenzugs (Parameter: Bogenlänge ab Bahnanfang).
+struct Track<'a> {
+    parts: Vec<TrackPart<'a>>,
+    length: f64,
+}
+
+impl<'a> Track<'a> {
+    fn new(solid: &'a Solid, rail: &Rail, a: Id<Face>) -> Result<Track<'a>, BlendError> {
+        let mut parts = Vec::with_capacity(rail.parts.len());
+        let mut length = 0.0;
+        for (k, &(edge, forward)) in rail.parts.iter().enumerate() {
+            let e = solid.edges.get(edge).ok_or(BlendError::EdgeNotFound)?;
+            let table = ArcTable::new(e);
+            let from = length;
+            length += table.length();
+            parts.push(TrackPart {
+                e,
+                edge,
+                sides: rail.sides(solid, k, a)?,
+                forward,
+                table,
+                from,
+            });
+        }
+        Ok(Track { parts, length })
+    }
+
+    /// Stück und Kantenparameter bei der Bogenlänge `x`.
+    fn at(&self, x: f64) -> (&TrackPart<'a>, f64) {
+        let k = self.parts.partition_point(|p| p.from <= x).max(1) - 1;
+        let p = &self.parts[k];
+        let s = x - p.from;
+        let s = if p.forward { s } else { p.table.length() - s };
+        (p, p.table.param(s))
+    }
+
+    /// Stellen, an denen die Bahn nur endlich oft differenzierbar ist: innere Knoten der
+    /// Freiformkanten und die Ecken zwischen den Stücken.
+    fn knots(&self) -> Vec<f64> {
+        let mut out: Vec<f64> = self
+            .parts
+            .iter()
+            .flat_map(|p| {
+                edge_knots(p.e, &p.table)
+                    .into_iter()
+                    .map(|s| p.along(s))
+                    .chain((p.from > 0.0).then_some(p.from))
+            })
+            .collect();
+        out.sort_by(f64::total_cmp);
+        out.dedup();
+        out
+    }
+}
 
 /// Startwert des Kugelmittelpunkts aus der Nachbarstation `prev`: ihr Mittelpunkt, verschoben um
 /// die Änderung des Radius längs der Winkelhalbierenden (Ebenenformel
@@ -427,7 +513,54 @@ fn true_corner(a: Side, b: Side, o: DVec3, t: DVec3) -> DVec3 {
 }
 
 fn is_freeform(s: &Surface) -> bool {
-    matches!(s, Surface::Nurbs(_))
+    matches!(s, Surface::Nurbs(_)) || s.is_elliptic()
+}
+
+/// Stützstellen der Suche nach der engsten Stelle einer ovalen Fläche längs der Kante.
+const OVAL_PROBES: usize = 256;
+/// Schritte der Verfeinerung an der engsten Stützstelle (Drittelung).
+const OVAL_REFINE: usize = 40;
+
+/// Prüft den Radius vorab gegen die engste Krümmung einer ovalen Fläche längs der Kante und nennt
+/// die Grenze. Ohne diese Prüfung bräche die Bahn erst irgendwo unterwegs ab.
+fn check_oval(
+    side: Side,
+    track: &Track,
+    convex: bool,
+    radius: f64,
+    face: &str,
+) -> Result<(), BlendError> {
+    if !side.surface.is_elliptic() {
+        return Ok(());
+    }
+    let k = |x: f64| {
+        let (part, t) = track.at(x);
+        let p = part.e.curve.point(t);
+        let ball = side.normal_at(p) * if convex { -1.0 } else { 1.0 };
+        oval_curvature(side, p, ball)
+    };
+    let step = track.length / OVAL_PROBES as f64;
+    let best = (0..=OVAL_PROBES)
+        .map(|i| i as f64 * step)
+        .max_by(|x, y| k(*x).total_cmp(&k(*y)))
+        .unwrap_or(0.0);
+    let (mut lo, mut hi) = ((best - step).max(0.0), (best + step).min(track.length));
+    for _ in 0..OVAL_REFINE {
+        let third = (hi - lo) / 3.0;
+        if k(lo + third) < k(hi - third) {
+            lo += third;
+        } else {
+            hi -= third;
+        }
+    }
+    let tight = k(0.5 * (lo + hi)).max(k(best));
+    if tight > 0.0 && radius * tight >= 1.0 - FREEFORM_CURVATURE_MARGIN {
+        return Err(BlendError::RadiusAboveOval {
+            face: face.into(),
+            limit: 1.0 / tight,
+        });
+    }
+    Ok(())
 }
 
 /// Fußpunkt einer Freiformfläche echt? Der Berührpunkt muss auf der Fläche liegen und der
@@ -435,7 +568,12 @@ fn is_freeform(s: &Surface) -> bool {
 /// hat die Fußpunktsuche einen Randpunkt der Fläche geliefert (die Kugel liegt jenseits des
 /// Flächenstücks, `implicit` springt dort) – die Fläche reicht für das Maß nicht aus.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
-fn check_foot(side: Side, center: &DVec3, foot: DVec3, face: &str) -> Result<(), BlendError> {
+pub(super) fn check_foot(
+    side: Side,
+    center: &DVec3,
+    foot: DVec3,
+    face: &str,
+) -> Result<(), BlendError> {
     if !is_freeform(side.surface) {
         return Ok(());
     }
@@ -483,7 +621,7 @@ fn section_area(st: &Station) -> (f64, DVec3) {
 /// des Bogens (von `pa` nach `pb`, kürzerer Weg): `|k|` (Anteil in der Bogenebene), wenn dessen
 /// Richtung im Bogen liegt, sonst der größere Wert an den Enden. Bei entartetem Bogen der
 /// sichere Wert `|k|`.
-fn arc_extent(sec: &Section, k: DVec3) -> f64 {
+pub(super) fn arc_extent(sec: &Section, k: DVec3) -> f64 {
     let (ea, eb) = (
         (sec.pa - sec.center).normalize_or_zero(),
         (sec.pb - sec.center).normalize_or_zero(),
@@ -568,7 +706,7 @@ fn check_spine(e: &Edge, t: f64, st: &Station, curvature: Option<DVec3>) -> Resu
 /// Querschnitt brauchbar? Nicht endliche Punkte ergeben `SpineLost`, zusammenfallende Punkte
 /// eine benannte Ablehnung (wie `analytic::check_section`).
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
-fn check_section(st: &Station, tol: &Tolerance) -> Result<(), BlendError> {
+pub(super) fn check_section(st: &Station, tol: &Tolerance) -> Result<(), BlendError> {
     let s = &st.sec;
     if !(s.center.is_finite() && s.pa.is_finite() && s.pb.is_finite()) {
         return Err(BlendError::SpineLost);
@@ -598,18 +736,29 @@ pub fn march_geom(
 ) -> Result<EdgeGeom, BlendError> {
     let edge = ce.edge.edge;
     let e = solid.edges.get(edge).ok_or(BlendError::EdgeNotFound)?;
+    let rail = Rail::single(edge, e.start == e.end);
+    march_rail(solid, rail, ce, sides, convex, law, tol)
+}
+
+/// [`march_geom`] für einen ganzen Kantenzug: eine Hautfläche über alle seine Kanten. `ce` ist
+/// die Lage des Zugs in seiner Kette, `sides` die Seiten seiner ersten Kante; `range` zählt ab
+/// Zuganfang.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+pub(super) fn march_rail(
+    solid: &Solid,
+    rail: Rail,
+    ce: &ChainedEdge,
+    sides: &EdgeSides,
+    convex: bool,
+    law: SectionLaw,
+    tol: &Tolerance,
+) -> Result<EdgeGeom, BlendError> {
     let (Some(fa), Some(fb)) = (solid.faces.get(sides.a.face), solid.faces.get(sides.b.face))
     else {
         return Err(BlendError::EdgeNotFound);
     };
-    let a = Side {
-        surface: &fa.surface,
-        same_sense: fa.same_sense,
-    };
-    let b = Side {
-        surface: &fb.surface,
-        same_sense: fb.same_sense,
-    };
+    let a = Side::new(&fa.surface, fa.same_sense);
+    let b = Side::new(&fb.surface, fb.same_sense);
     let (name_a, name_b) = (
         face_name(solid, sides.a.face),
         face_name(solid, sides.b.face),
@@ -617,15 +766,23 @@ pub fn march_geom(
     // Freiformbeteiligung: eine Nachbarfläche ist eine Freiformfläche oder die Kante weder Gerade
     // noch Kreis. Dann gelten zusätzlich die Freiform-Prüfungen (Fußpunkte, Krümmung); rein
     // analytische Bahnen (Task 14) bleiben unverändert.
+    let track = Track::new(solid, &rail, sides.a.face)?;
     let freeform = is_freeform(&fa.surface)
         || is_freeform(&fb.surface)
-        || !matches!(e.curve, Curve::Line { .. } | Curve::Circle { .. });
-    let table = ArcTable::new(e);
-    let length = table.length();
+        || track.parts.len() > 1
+        || !matches!(
+            track.parts[0].e.curve,
+            Curve::Line { .. } | Curve::Circle { .. }
+        );
+    let length = track.length;
     if !(length > tol.linear && length.is_finite()) {
         return Err(BlendError::SpineLost);
     }
-    let closed = e.start == e.end;
+    if let SectionLaw::Fillet(radius) = law {
+        check_oval(a, &track, convex, radius, &name_a)?;
+        check_oval(b, &track, convex, radius, &name_b)?;
+    }
+    let closed = rail.closed;
     // Bogenlänge auf der Kante → Abstand längs der Kette. Die Kettenlängen (`ChainedEdge`) sind
     // Schätzungen aus Streckenzügen; die Umrechnung staucht deshalb auf `ce.length`, damit der
     // Anteil am Kantenende genau der am Anfang der nächsten Kante ist (glatte Übergänge).
@@ -685,9 +842,9 @@ pub fn march_geom(
     // Exakter Querschnitt bei der Bogenlänge `x`; `prev` ist eine Nachbarstation (ihr Mittelpunkt,
     // um die Radiusänderung längs der Winkelhalbierenden verschoben, ist der Startwert).
     let section_at = |x: f64, prev: Option<&Station>| -> Result<Station, BlendError> {
-        let t = table.param(x);
-        let o = e.curve.point(t);
-        let curve_tangent = (e.curve.tangent(t) * (e.t1 - e.t0).signum()).normalize_or_zero();
+        let (part, t) = track.at(x);
+        let o = part.e.curve.point(t);
+        let curve_tangent = part.tangent(t);
         // Freiform: Normalen am Kantenpunkt einmal (Flächentangente, Startwert, Krümmung).
         let normals = freeform.then(|| (a.normal_at(o), b.normal_at(o)));
         let tangent = match normals {
@@ -772,7 +929,7 @@ pub fn march_geom(
                 sec
             }
             SectionKind::Chamfer(spec) => {
-                let (wa, wb) = inward_directions(solid, edge, sides, t);
+                let (wa, wb) = inward_directions(solid, part.edge, &part.sides, t);
                 // Freiform: Startrichtungen in die Querschnittsebene legen (sie stehen senkrecht
                 // auf der Kurventangente, die Ebene auf der Flächentangente; Task-2-Hinweis).
                 let (wa, wb) = if freeform {
@@ -804,15 +961,14 @@ pub fn march_geom(
             let h = SPINE_STEP * length;
             let (xl, xh) = ((x - h).max(0.0), (x + h).min(length));
             let at = |y: f64| {
-                let ty = table.param(y);
-                let oy = e.curve.point(ty);
-                let cy = (e.curve.tangent(ty) * (e.t1 - e.t0).signum()).normalize_or_zero();
-                true_tangent(a.normal_at(oy), b.normal_at(oy), cy)
+                let (py, ty) = track.at(y);
+                let oy = py.e.curve.point(ty);
+                true_tangent(a.normal_at(oy), b.normal_at(oy), py.tangent(ty))
             };
             let d = (at(xh) - at(xl)) / (xh - xl);
             d - tangent * d.dot(tangent)
         });
-        check_spine(e, t, &st, curvature)?;
+        check_spine(part.e, t, &st, curvature)?;
         budget()?;
         Ok(st)
     };
@@ -945,16 +1101,14 @@ pub fn march_geom(
             length,
             closed,
             breaks: &breaks,
-            knots: edge_knots(e, &table),
+            knots: track.knots(),
             section_at: &section_at,
             derive: &derive,
             check_span: &check_span,
             skin_of: &skin_of,
         })
         .and_then(|(surface, stations, mids)| {
-            finish(
-                edge, sides, convex, closed, length, surface, &stations, &mids,
-            )
+            finish(rail, sides, convex, length, surface, &stations, &mids)
         });
     }
     let mut n = MIN_STATIONS;
@@ -1025,9 +1179,7 @@ pub fn march_geom(
             }
         }
         if accurate {
-            return finish(
-                edge, sides, convex, closed, length, surface, &stations, &mids,
-            );
+            return finish(rail, sides, convex, length, surface, &stations, &mids);
         }
         if n >= MAX_STATIONS {
             return Err(BlendError::Unsupported(inaccurate()));
@@ -1038,15 +1190,15 @@ pub fn march_geom(
 
 /// Zwischenstand der Bahn für [`march_adaptive`]: Kantenlänge, Naht, Stützstellen des Gesetzes,
 /// Knoten der Kante und die Schritte der Bahn (Querschnitt, Ableitungen, Nachprüfung, Haut).
-struct Adaptive<'a> {
-    length: f64,
-    closed: bool,
-    breaks: &'a [f64],
-    knots: Vec<f64>,
+pub(super) struct Adaptive<'a> {
+    pub length: f64,
+    pub closed: bool,
+    pub breaks: &'a [f64],
+    pub knots: Vec<f64>,
     #[allow(clippy::type_complexity)]
-    section_at: &'a dyn Fn(f64, Option<&Station>) -> Result<Station, BlendError>,
+    pub section_at: &'a dyn Fn(f64, Option<&Station>) -> Result<Station, BlendError>,
     #[allow(clippy::type_complexity)]
-    derive: &'a dyn Fn(
+    pub derive: &'a dyn Fn(
         &[Station],
         &[SkinSection],
         usize,
@@ -1056,10 +1208,10 @@ struct Adaptive<'a> {
         bool,
     ) -> Result<(SkinTangent, SkinTangent), BlendError>,
     #[allow(clippy::type_complexity)]
-    check_span:
+    pub check_span:
         &'a dyn Fn(&NurbsSurface, &[Station], &Station) -> Result<Option<Station>, BlendError>,
     #[allow(clippy::type_complexity)]
-    skin_of: &'a dyn Fn(
+    pub skin_of: &'a dyn Fn(
         &[SkinSection],
         &[SkinTangent],
         &[SkinTangent],
@@ -1085,7 +1237,9 @@ fn tangent_bits(t: &SkinTangent, out: &mut Vec<u64>) {
 /// Ergebnis hängt nur von den Eingaben ab. Die Differenzenschritte sind `DERIV_STEP` mal dem
 /// Abstand zur Nachbarstation (Rauschen des Newton-Rests / Schritt mal Stücklänge bleibt so
 /// unabhängig von der Teilung).
-fn march_adaptive(p: Adaptive) -> Result<(NurbsSurface, Vec<Station>, Vec<Station>), BlendError> {
+pub(super) fn march_adaptive(
+    p: Adaptive,
+) -> Result<(NurbsSurface, Vec<Station>, Vec<Station>), BlendError> {
     use std::collections::HashMap;
     let length = p.length;
     let inside = |x: f64| x > MIN_STATION_GAP * length && x < length * (1.0 - MIN_STATION_GAP);
@@ -1216,19 +1370,38 @@ fn march_adaptive(p: Adaptive) -> Result<(NurbsSurface, Vec<Station>, Vec<Statio
     }
 }
 
+/// Volumen zwischen den Querschnitten `stations` mit ihren Mitten `mids` (Simpson, siehe
+/// [`finish`]).
+pub(super) fn swept_volume(stations: &[Station], mids: &[Station]) -> f64 {
+    let mut volume = 0.0;
+    for (w, mid) in stations.windows(2).zip(mids) {
+        let h = w[1].x - w[0].x;
+        let ((a0, c0), (am, cm), (a1, c1)) =
+            (section_area(&w[0]), section_area(mid), section_area(&w[1]));
+        let d0 = (cm * 4.0 - c0 * 3.0 - c1) / h;
+        let dm = (c1 - c0) / h;
+        let d1 = (c0 - cm * 4.0 + c1 * 3.0) / h;
+        volume += h / 6.0
+            * (a0 * d0.dot(w[0].tangent)
+                + 4.0 * am * dm.dot(mid.tangent)
+                + a1 * d1.dot(w[1].tangent));
+    }
+    volume
+}
+
 /// Baut die Kantengeometrie aus der geprüften Hautfläche: Außenrichtung (an jeder Station und
 /// Mitte gleich, sonst klappt die Fläche um), Berührkurven, Volumen nach Simpson.
 #[allow(clippy::too_many_arguments)]
-fn finish(
-    edge: Id<Edge>,
+pub(super) fn finish(
+    rail: Rail,
     sides: &EdgeSides,
     convex: bool,
-    closed: bool,
     length: f64,
     surface: NurbsSurface,
     stations: &[Station],
     mids: &[Station],
 ) -> Result<EdgeGeom, BlendError> {
+    let closed = rail.closed;
     let contact_a = Curve::nurbs(surface.v_boundary(false).map_err(invalid)?);
     let contact_b = Curve::nurbs(surface.v_boundary(true).map_err(invalid)?);
     let blend_surface = Surface::nurbs(surface, closed, false).map_err(|err| {
@@ -1252,19 +1425,7 @@ fn finish(
     // Volumen = ∫ A(s) · (c′(s) · T(s)) ds (Querschnitte in den Ebenen senkrecht zur Kante,
     // c = Schwerpunkt): je Stationsabstand Simpson, c′ aus der Parabel durch die drei Schwerpunkte.
     // Bei geraden Kanten ist c′ · T = 1, also genau ∫ A ds.
-    let mut volume = 0.0;
-    for (w, mid) in stations.windows(2).zip(mids) {
-        let h = w[1].x - w[0].x;
-        let ((a0, c0), (am, cm), (a1, c1)) =
-            (section_area(&w[0]), section_area(mid), section_area(&w[1]));
-        let d0 = (cm * 4.0 - c0 * 3.0 - c1) / h;
-        let dm = (c1 - c0) / h;
-        let d1 = (c0 - cm * 4.0 + c1 * 3.0) / h;
-        volume += h / 6.0
-            * (a0 * d0.dot(w[0].tangent)
-                + 4.0 * am * dm.dot(mid.tangent)
-                + a1 * d1.dot(w[1].tangent));
-    }
+    let volume = swept_volume(stations, mids);
     if !(volume.is_finite() && volume > 0.0) {
         return Err(BlendError::ResultInvalid(tr!(
             "kernel-blend-volume-estimate-invalid"
@@ -1277,7 +1438,8 @@ fn finish(
         .fold(0.0, f64::max);
     let last = &stations[stations.len() - 1];
     Ok(EdgeGeom {
-        edge,
+        edge: rail.tip_edge(false),
+        rail,
         sides: *sides,
         convex,
         same_sense,
@@ -1291,5 +1453,6 @@ fn finish(
         reach,
         closed,
         analytic: false,
+        free_ends: false,
     })
 }

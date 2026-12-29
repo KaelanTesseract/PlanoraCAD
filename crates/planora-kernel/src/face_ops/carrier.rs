@@ -76,8 +76,7 @@ pub fn offset_surface(s: &Surface, same_sense: bool, d: f64) -> Option<Surface> 
 }
 
 /// Alle Lotfußpunkte von `p` auf der ganzen Trägerfläche (nicht nur der nächste). Punkte auf
-/// einer Achse haben unendlich viele; dann steht einer für alle. Leer bei elliptischen und
-/// Freiformflächen.
+/// einer Achse haben unendlich viele; dann steht einer für alle. Bei Freiformflächen nur der nächste.
 pub(crate) fn feet(s: &Surface, p: DVec3) -> Vec<DVec3> {
     let l = s.frame().to_local(p);
     let u = l.y.atan2(l.x);
@@ -104,9 +103,17 @@ pub(crate) fn feet(s: &Surface, p: DVec3) -> Vec<DVec3> {
                 [s.point(u, v), s.point(u, v + PI)]
             })
             .collect(),
-        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
-            vec![]
+        // Nur der nächste Punkt; am Rand des Parameterbereichs ist er kein Fußpunkt, und dort zählt
+        // die Kante.
+        Surface::Nurbs(_) => {
+            let (u, v) = s.project(p);
+            vec![s.point(u, v)]
         }
+        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => s
+            .elliptic_stationary_points(p)
+            .into_iter()
+            .map(|(u, v)| s.point(u, v))
+            .collect(),
     }
 }
 
@@ -167,7 +174,7 @@ fn parallel(frame: &Frame, r: f64, h: f64) -> Curve {
 
 /// Die Fläche `s`, begrenzt auf den Parameterbereich `r`, mit der natürlichen Normale nach außen.
 /// Drehflächen umfassen den ganzen Umlauf (`u0`, `u1` ohne Bedeutung) und haben eine Naht bei
-/// `u = 0`; `v` endet spätestens an den Polen. Nicht für elliptische Flächen (Ränder sind Kreise).
+/// `u = 0`; `v` endet spätestens an den Polen.
 pub(crate) fn patch_face(s: &Surface, r: UvRect, tag: Option<FaceTag>) -> FaceGeom {
     let line = |a: DVec3, b: DVec3| {
         Seg::new(
@@ -200,7 +207,9 @@ pub(crate) fn patch_face(s: &Surface, r: UvRect, tag: Option<FaceTag>) -> FaceGe
     } else {
         // Der Bereich zwischen den Polen, in dem der Achsabstand positiv ist.
         let mid = match s {
-            Surface::Cone { radius, slope, .. } if radius + slope * 0.5 * (v0 + v1) <= 0.0 => {
+            Surface::Cone { radius, slope, .. } | Surface::EllipticCone { radius, slope, .. }
+                if radius + slope * 0.5 * (v0 + v1) <= 0.0 =>
+            {
                 if *slope > 0.0 {
                     v1
                 } else {
@@ -241,7 +250,15 @@ pub(crate) fn patch_face(s: &Surface, r: UvRect, tag: Option<FaceTag>) -> FaceGe
     };
     let ring = |v: f64| {
         let l = frame.to_local(s.point(0.0, v));
-        Seg::new(parallel(&frame, l.x, l.z), 0.0, TAU)
+        let curve = match parallel(&frame, l.x, l.z) {
+            Curve::Circle { frame, radius } if s.is_elliptic() => Curve::Ellipse {
+                frame,
+                major: radius,
+                minor: radius * s.axis_ratio(),
+            },
+            round => round,
+        };
+        Seg::new(curve, 0.0, TAU)
     };
     let mut outer = Vec::new();
     if !poles.0 {

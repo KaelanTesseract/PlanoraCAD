@@ -38,7 +38,7 @@ fn error(d: &Document, id: FeatureId) -> String {
     }
 }
 
-/// Meldung von Rundung und Schale an einem ovalen Zylinder.
+/// Meldung der Schale an einem ovalen Zylinder.
 fn oval_refused() -> String {
     let surface = tr!("kernel-surface-elliptic-cylinder");
     let detail = tr!("kernel-elliptic-unsupported", surface = surface);
@@ -719,8 +719,8 @@ fn references_to_round_faces_survive_or_name_the_reason() {
     assert!(text.contains(&tr!("feature-plane-tangent-kind")), "{text}");
 }
 
-/// Ein Kreis wird zur Ellipse: Sein Mittelpunkt bleibt als Fangpunkt nutzbar, seine Rundung wird
-/// mit Grund abgelehnt.
+/// Ein Kreis wird zur Ellipse: Sein Mittelpunkt bleibt als Fangpunkt nutzbar, seine Rundung
+/// läuft um das Oval.
 #[test]
 fn a_circle_reference_follows_onto_the_ellipse() {
     let mut d = Document::new();
@@ -753,7 +753,19 @@ fn a_circle_reference_follows_onto_the_ellipse() {
     d.set_marker(5).unwrap();
     ok(&d, m);
     at(lo(&d, body(m, 0)), v(0.0, 0.0, 30.0));
-    assert_eq!(error(&d, f), oval_refused());
+    // Oval 20 × 10, 30 hoch: Die Rundung läuft als Freiform um die Kante (Restpunkte vor dev.10,
+    // Aufgabe 5.1; bis dahin abgelehnt).
+    ok(&d, f);
+    let n = 720;
+    let around: f64 = (0..n)
+        .map(|i| {
+            let (s, c) = (2.0 * PI * i as f64 / n as f64).sin_cos();
+            (10.0 * s).hypot(5.0 * c) * 2.0 * PI / n as f64
+        })
+        .sum();
+    let centroid = (10.0 - 3.0 * PI) / (3.0 * (4.0 - PI));
+    let cut = (1.0 - PI / 4.0) * (around - 2.0 * PI * centroid);
+    has_volume(&d, body(f, 0), PI * 10.0 * 5.0 * 30.0 - cut);
 }
 
 /// Oval, dann Vereinigen, Abziehen, Verschieben, Kopieren, Ausrichten und Entfernen.

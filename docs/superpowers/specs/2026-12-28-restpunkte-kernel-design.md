@@ -114,6 +114,36 @@ Hautfläche, Nachprüfung und Volumen kommen aus `march.rs` (`march_adaptive`, `
 
 K6 läuft nur, wenn der alte Weg an Knick oder schrägem Ende scheitert.
 
+### 1.2a Abweichungen beim Bau von 4.1 und 4.2
+
+- **`EndCut::links`** kam erst mit 4.4 (siehe 1.2b). Die Stücke des Abschlusses (`pieces`) sind da.
+- **`Rail`** trägt zusätzlich `joints` (Bogenlänge der Teilungen). `rails` liefert je Zug auch den `ChainedEdge` für das Maß. Ein geteilter Kreis oder eine geteilte Gerade wird wieder zu einer analytischen Kante. Alle Stücke eines Zugs kommen auch ohne Tangentenkette mit.
+- **`seam_hits`** bekommt die Fläche und liefert alle Treffer ohne Fehler; die Auswahl trifft `trimming_hit`.
+- **Zwei Lagen kamen dazu**, die der Entwurf nicht kennt: Eine Naht läuft neben der Kante durch den abgetragenen Bereich (`cut_passing_seams`), oder sie endet an einem Pol darin (`drop_lost_spurs`, O-A2 Fall 11).
+- **Vergleich mit Fusion (1.6):** Verglichen wird das Volumen mit Rundung, nicht die Differenz. Die Fusion-Volumen der Körper ohne Rundung liegen bis 0,12 mm³ neben dem exakten Integral, mit Rundung stimmen sie. Grenze 0,02 mm³. Nur die Fasen am Querloch (T-C7) weichen bis 0,18 mm³ ab; dort gilt 2e-4 relativ, dazu prüft der Test die Fasenränder auf 2e-5 mm.
+- **T-C15** mit der Naht in der Kippebene ging schon vorher.
+
+### 1.2b Abweichungen beim Bau von 4.3, 4.4 und 5.1
+
+- **K5 (`vanish.rs`)** gilt auch an konvexen Kanten: Ein Würfel 10 mit Radius genau 10 wird ein Viertelzylinder mit fünf Flächen. In Fusion ist das nicht gemessen.
+- **K3 (`cap.rs`)** gilt nur an Ecken mit einer anderen Zahl als drei Flächen; Ecken mit drei gehen den alten Weg. Konvexe Kanten teilen den Abschluss auf mehrere Flächen auf (`cut_end`). Konkave setzen genau eine Fläche fort (`fill_end`); passen mehrere, kommt die Meldung `kernel-blend-end-ambiguous`.
+- **`EndCut::links`** hat zwei Plätze, je Berührkurve einen: die neue Kante von der Ecke zum Berührpunkt. `a_incoming` sagt, auf welcher Seite die Rundung ankommt.
+- **`trace` statt `intersect_general`:** Der Abschluss wird längs des Rundungszugs punktweise genau gerechnet und als Kurve angenähert. Das geht nur bei analytischen Rundungen; Freiformrundungen bekommen an solchen Ecken eine Meldung (Aufgabe 4.6).
+- **Schleifennummern:** `EdgeUse::loop_index` zählt Eckenschleifen mit, `face_geom().loops` nicht. Wer Schleifen nachschlägt, nimmt `loop_indices`.
+- **5.1:** Ovale laufen über den Freiformweg (`march::is_freeform`). `check_oval` prüft den Radius vorab längs der Kante und nennt die Grenze (`BlendError::RadiusAboveOval`); die Prüfung je Station bleibt. Rundung 7 am Oval 32 × 20 bleibt wie geplant eine Meldung.
+
+### 1.2c Abweichungen beim Bau von 4.5, 4.6 und 4.7
+
+- **K4 (`corner.rs`):** `miter_pair` versucht zuerst die winkelhalbierende Ebene, dann `miter_general`. Das Reststück der langen Rundung ist ein `CapLink` der kurzen; die dritte Kante wird dahinter gekürzt (`Source::Miter`). Einspringende Ecken (die dritte Kante hat die andere Art) gehen mit. Trifft eine konvexe Rundung auf eine konkave, bleibt es bei der Meldung. Ein Abzug bei der Volumenschätzung war nicht nötig.
+- **Knick an vier Flächen (`corner.rs`, `kink_pair`):** gab es im Entwurf nur als Satz. Zwei Rundungen setzen sich über eine Trennfuge fort. Die weiter reichende läuft auf beiden Seiten über die Fuge hinaus. Reicht jede auf einer anderen Seite weiter, kommt eine Meldung.
+- **K6 (`spine.rs`):** Die Haut läuft über beide Enden hinaus (`EdgeGeom::free_ends`) und wird mit `cap::cut_skin` abgeschnitten. `chain::join_kinks` verbindet zwei Kanten an einer Ecke mit nur zwei Flächen, nur bei Rundungen. Schräge Enden gehen auch bei Fasen, aber nur, wenn an beiden Enden keine andere Rundung ankommt.
+- **Schräger glatter Übergang (`mod.rs`, `join_leaning`):** Eine Freiformrundung geht neben der Ecke in eine analytische über, wenn die Grenze der Nachbarfläche schräg zur Kante steht (`build::smooth_join`). Eine Fase misst ihren Abstand auf der Fläche, die an der Stelle wirklich liegt: `Side::beyond` nennt dafür die Nachbarfläche hinter der Grenze. Liegt der Berührpunkt an der Ecke noch auf der Nachbarwand, beginnt die Freiformfase schon dort und läuft ein kurzes Stück auf ihr (`Join::early`).
+- **Rundungen neu bilden (`face_ops/reblend.rs`):** Vor dem Neigen wird der scharfe Körper ohne Änderung wieder gerundet. Nur wenn dabei genau der alte Körper entsteht, gilt der neue Weg, sonst der alte samt Meldung. Fasen werden auch neu gesetzt, wo der alte Weg ohne Meldung durchlief: Er ließ sie liegen, Fusion setzt sie mit gleichem Abstand neu (T-D2, 23340,582). Als Fase gilt hier nur eine Fläche mit der Marke eines Fasenschritts (`without_drawn_chamfers`). Der alte Weg erkennt Fasen weiter nur an der Form.
+- **Versetzen, Verschieben, Ersetzen** nehmen den Weg über den scharfen Körper nur, wenn die Boolesche Rechnung scheitert. Nötig war das an den kleinen Reststücken der Trennfuge. Gelingt es nicht, werden alle Rundungen des Körpers entfernt (`Reach::All`): Knicke stehen gebliebener gekippter Eckrundungen sind sonst nicht sicher auszuwerten.
+- **T-C15 beim Ändern (`face_ops/unround.rs`):** Freiformrundungen findet `skins` über ihre Rolle; das Maß folgt aus den Berührpunkten an fünf Querlinien. Die Hülle kann sie nicht auf null laufen lassen. `unround` bildet die scharfe Kante darum unmittelbar aus den Stützflächen. Auch dieser Körper gilt nur, wenn erneutes Runden den alten ergibt.
+- **Schale:** Scheitert der Versatz, entsteht der Hohlraum am scharfen Körper und wird mit r ∓ t gerundet (`Job::skin_of_sharp`).
+- **5.2:** Ovale laufen wie runde Flächen durch die Hülle; Strahlen werden im rund gestreckten Raum geschnitten. Ein Umweg über `round_map` für die Zählung war nicht nötig. Auch eine ovale Zielfläche beim Ersetzen geht.
+
 ### 1.3 Verworfen
 
 - **Rundungskörper bauen und per Boolescher Operation abziehen:** Er berührt beide Nachbarn tangential, genau das kann der Schnittrechner nicht (`Touch`), und M-E1 verlangt trotzdem eine Regel für das Ende.
@@ -424,12 +454,12 @@ Größe: **S** eine Stelle, **M** mehrere Funktionen, **L** neues Modul mit eige
 | 4.7 | Rundungen entfernen und neu bilden, Verjüngung | L | 4.5 | acht Fälle T-B29, T-C15 beim Ändern |
 | 5.1 | Ovale runden und fasen | M | 4.2 | Tabelle 3.4 ohne Schale, Meldung bei r 7 |
 | 5.2 | Ovale in der Hülle: Ersetzen, Verschieben, Deckel | M | – | T-C2 Nachtrag, Deckel +2 |
-| 5.3 | `offset_fitted`, `least_radius`, `extended` | L | – | Eigenschaftstests, Fehler ≤ 5e-6 |
-| 5.4 | Mantel und Freiform versetzen, `Track`, strenger Umbau | L | 5.2, 5.3 | T-C1, T-C2 Versetzen |
-| 5.5 | Schale an Oval und Freiform, scharf | L | 5.3 | T-C1, T-C2 Schale, Splinequader innen |
-| 5.6 | Schale „Abgerundet“ | M | 5.5 | T-C3 |
-| 5.7 | Ovale teilen, Silhouette für Ovale | M | – | T-C16 ohne Freiform |
-| 5.8 | `trim_by_sheet`, „Bis“ | M | – | T-B4, T-C17 |
+| 5.3 | `offset_fitted`, `least_radius`, `extended` | L | – | **fertig**, siehe Abschnitt 8 |
+| 5.4 | Mantel und Freiform versetzen, `Track`, strenger Umbau | L | 5.2, 5.3 | T-C1, T-C2 Versetzen; dazu die erste Lücke aus Abschnitt 8 |
+| 5.5 | Schale an Oval und Freiform, scharf | L | 5.3 | T-C1, T-C2 Schale, Splinequader innen; dazu die zweite Lücke aus Abschnitt 8 |
+| 5.6 | Schale „Abgerundet“ | M | 5.5 | T-C3; dazu die dritte Lücke aus Abschnitt 8 |
+| 5.7 | Ovale teilen, Silhouette für Ovale | M | – | **fertig**, siehe Abschnitt 8 |
+| 5.8 | `trim_by_sheet`, „Bis“ | M | – | **fertig**, siehe Abschnitt 8 |
 | 5.9 | Umriss von Freiform, Freiform als Werkzeug | L | 5.8 | Halbellipsoid 5 F, Ellipsoid Z |
 | 5.10 | Sonderfälle T-C13 | M | 5.7 | Tabelle 4.3 |
 | 5.11 | Texte de/en, `offene-punkte.md`, Abweichungen aus Abschnitt 5 | S | alle | jeder Punkt behoben, veraltet oder begründet |
@@ -442,3 +472,28 @@ Größe: **S** eine Stelle, **M** mehrere Funktionen, **L** neues Modul mit eige
 1. Ein Test je Ursache U1 bis U6, der genau die genannte Meldung zeigt. U1 bis U6 sind am Code gelesen, aber nicht ausgeführt.
 2. Naht am Bolzen in T-C7: Liegt eine Mündung auf der Naht des Bolzens, enden dort zwei Nähte an einer Ecke. K1 muss das als Naht erkennen.
 3. Nachmessen in Fusion, wenn Zeit ist: Fase in Fall 13; Verlängerung einer Freiformfläche, deren Bereich an der Kante endet; Schale am Oval mit Dicke zwischen 6,25 und 10. Bis dahin gilt die Meldung.
+
+## 8. Nach dem Bau: Abweichungen und offene Lücken (28.12.2026)
+
+**Lücken gegen Fusion, die 5.3 bis 5.6 mitlösen sollen, soweit möglich** (5.3 hat nur die Fläche gebracht, darum bei 5.4 bis 5.6):
+
+1. Eine einzelne Wand versetzen, wenn ihre Nachbarn ungleich geneigt sind (5.4).
+2. Schale an einem Körper mit einer Fase am stehenden Deckel (5.5).
+3. Schale „Abgerundet“ über einer elliptischen Kante (5.6).
+
+**5.7 Teilen und Silhouette:**
+- Das ovale Werkzeug entsteht rund in den Koordinaten seiner Fläche und wird mit `Solid::stretched` gestaucht. Seine Naht zählt bei der Frage „reicht das Werkzeug?“ nicht als Loch (`is_seam`).
+- Die genaue Trennhöhe an schrägen Deckeln wird nur bei ovalen Wänden gerechnet. Bei runden bleibt der alte Weg, damit sich alte Modelle nicht ändern.
+
+**5.8 „Bis“:**
+- Ovale Ziele laufen über den alten Hilfskörper (rund gebaut, dann gestaucht), nicht über `trim_by_sheet`. Torus und Freiform nutzen `trim_by_sheet`.
+- Die Funktion hat statt `dir` ein Paar `(keep, facing)`: ein Punkt, dessen Seite bleibt, und die Richtung, zu der die Schnittfläche zeigen muss. Ohne das zweite schnitt bei einem Loch, das teils außen beginnt, die vordere Flächenhälfte mit.
+- Fusions Volumen sind hier nur auf etwa 0,2 mm³ genau (Zylinder 159,176 statt 159,136, Kugel 132,874 statt 132,847). Die Tests prüfen gegen das Integral und gegen Fusion nur auf 0,2.
+
+**5.3 Versatzfläche** (`face_ops/offset_fit.rs`, `tests/offset_fit.rs`):
+- Signatur ohne `tol`: Die Fehlergrenzen sind fest (5e-6 auf 4×4, 7,5e-6 auf 5×5 Stellen je Stück). Die Parameter der neuen Fläche sind die der alten.
+- `OffsetError` hat zusätzlich `Kink` (Knick in der Fläche) und `Range` (Verlängern geht nicht). Die Meldung dazu heißt `kernel-face-op-offset-corner`.
+- **Hin und zurück um `d` trifft nicht auf 2e-5**, sondern auf bis zu 6e-4 mm (200 zufällige Flächen, `d` bis zum Doppelten der Halbachse). Grund: Die Annäherung hält den Ort auf 7,5e-6, ihre Normale aber nur auf bis zu 9e-5 rad, und der Rückweg vergrößert das mit `d`. Der Test prüft genau diesen Zusammenhang. Folge für 5.4 und 5.5: immer von der **ursprünglichen** Fläche aus versetzen, nie eine schon versetzte noch einmal.
+- `least_radius` liefert eine sichere untere Schranke nur, wenn die engste Stelle zur gefragten Seite zeigt und die Schrankensuche in 4096 Schritten fertig wird, sonst den kleinsten gemessenen Wert. `offset_fitted` sucht die Schranke erst ab 95 % des Radius, weil sie bis zu mehrere Sekunden kostet.
+- Bei ovalen Kegeln gehört die Spitze nicht in den Bereich (`Pole`), auch nach außen nicht.
+- Größe: Ovale brauchen je nach Form etwa 10 bis 260 Stücke rundum. Freiform braucht oft 40×40 bis 130×130 Stücke, das Ellipsoid 128×64; der Bau dauert dort im Testbau etwa 2 s. Für Boolesche Schnitte in 5.4 und 5.5 ist das viel, dort zuerst die Laufzeit messen.

@@ -27,6 +27,8 @@ pub(super) enum Motion {
     Replace(HashMap<Id<Face>, Approach>),
     /// Verjüngung: jede Fläche um ihre Drehlinie.
     Tilt(HashMap<Id<Face>, Tilt>),
+    /// Diese Rundungen und Fasen schrumpfen auf null, alles andere bleibt liegen.
+    Sharpen(Vec<Id<Face>>),
 }
 
 /// Starre Bewegung als gleichmäßige Drehung um `pivot` und Verschiebung.
@@ -94,7 +96,6 @@ impl Approach {
         };
         let against = normal(old, from).dot(normal(new, to)) < 0.0;
         let (new, flipped) = match (old, new) {
-            (_, new) if new.is_elliptic() => return None,
             (Surface::Plane { .. }, Surface::Nurbs(_)) => return None,
             (Surface::Plane { .. }, Surface::Plane { frame }) if against => (
                 Surface::Plane {
@@ -211,9 +212,27 @@ fn scaled(s: &Surface, center: DVec3, k: f64) -> Option<Surface> {
             major: major * k,
             minor: minor * k,
         },
-        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
-            return None;
-        }
+        Surface::EllipticCylinder {
+            frame,
+            major,
+            minor,
+        } => Surface::EllipticCylinder {
+            frame: place(frame),
+            major: major * k,
+            minor: minor * k,
+        },
+        Surface::EllipticCone {
+            frame,
+            radius,
+            slope,
+            ratio,
+        } => Surface::EllipticCone {
+            frame: place(frame),
+            radius: radius * k,
+            slope: *slope,
+            ratio: *ratio,
+        },
+        Surface::Nurbs(_) => return None,
     })
 }
 
@@ -224,10 +243,10 @@ fn carried(s: &Surface, m: &DMat4) -> Option<Surface> {
         | Surface::Cylinder { frame, .. }
         | Surface::Cone { frame, .. }
         | Surface::Sphere { frame, .. }
-        | Surface::Torus { frame, .. } => *frame = frame.transformed(m),
-        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
-            return None;
-        }
+        | Surface::Torus { frame, .. }
+        | Surface::EllipticCylinder { frame, .. }
+        | Surface::EllipticCone { frame, .. } => *frame = frame.transformed(m),
+        Surface::Nurbs(_) => return None,
     }
     Some(s)
 }
@@ -245,10 +264,29 @@ pub(super) fn same_place(a: &Surface, b: &Surface) -> bool {
         Surface::Cone { .. } => f.z.distance(g.z) <= SAME_DIRECTION && d.length() <= SAME_PLACE,
         Surface::Torus { .. } => parallel && d.length() <= SAME_PLACE,
         Surface::Sphere { .. } => d.length() <= SAME_PLACE,
-        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } | Surface::Nurbs(_) => {
-            false
+        // Die lange Halbachse liegt fest: Um seine Achse gedreht ist ein Oval ein anderes.
+        Surface::EllipticCylinder { .. } => {
+            let turned = f.x.cross(g.x).length() > SAME_DIRECTION;
+            parallel && !turned && d.cross(f.z).length() <= SAME_PLACE
         }
+        Surface::EllipticCone { .. } => {
+            let turned = f.x.cross(g.x).length() > SAME_DIRECTION;
+            f.z.distance(g.z) <= SAME_DIRECTION && !turned && d.length() <= SAME_PLACE
+        }
+        Surface::Nurbs(_) => false,
     }
+}
+
+/// Eine Rundung, deren Radius bis `s` = 1 auf null sinkt; `None`: Sie ist weg.
+fn shrunk(surface: &Surface, s: f64) -> Option<Surface> {
+    let mut now = surface.clone();
+    if let Surface::Cylinder { radius, .. }
+    | Surface::Sphere { radius, .. }
+    | Surface::Torus { minor: radius, .. } = &mut now
+    {
+        *radius *= 1.0 - s;
+    }
+    (s < 1.0).then_some(now)
 }
 
 /// Träger nach Fläche und `s` (als Bitmuster).
@@ -382,13 +420,17 @@ impl<'a> EditPath<'a> {
             Motion::Offset(d) => offset_surface(&f.surface, f.same_sense, d * s),
             Motion::Rigid(r) => carried(&f.surface, &r.at(s)),
             Motion::Replace(to) => to.get(&face)?.at(s),
-            Motion::Tilt(_) => Some(f.surface.clone()),
+            Motion::Sharpen(gone) if gone.contains(&face) => shrunk(&f.surface, s),
+            Motion::Tilt(_) | Motion::Sharpen(_) => Some(f.surface.clone()),
         }
     }
 
     /// Rundung oder Fase, die ihren Nachbarn folgt. Beim Versetzen ändert eine gewählte Rundung
     /// nur ihren Radius; sonst ist eine gewählte Fläche eine gewöhnliche.
     fn follower(&self, face: Id<Face>) -> Option<&Detail> {
+        if let Motion::Sharpen(gone) = &self.motion {
+            return self.details.get(face).filter(|_| gone.contains(&face));
+        }
         let offset = matches!(self.motion, Motion::Offset(_));
         self.details.get(face).filter(|d| {
             let strip = matches!(d, Detail::Chamfer { .. });
@@ -402,6 +444,9 @@ impl Path for EditPath<'_> {
         let Some(detail) = self.follower(face).filter(|_| self.moves(face)) else {
             return self.plain(face, s);
         };
+        if s >= 1.0 && matches!(self.motion, Motion::Sharpen(_)) {
+            return None;
+        }
         let key = (face, s.to_bits());
         if let Some(found) = self.known.borrow().get(&key) {
             return found.clone();
@@ -427,6 +472,11 @@ impl Path for EditPath<'_> {
     fn sharpened(&self, face: Id<Face>, s: f64) -> Option<[Id<Face>; 2]> {
         match self.follower(face)? {
             Detail::Round { supports, .. } if self.plain(face, s).is_none() => Some(*supports),
+            Detail::Chamfer { supports, .. }
+                if s >= 1.0 && matches!(self.motion, Motion::Sharpen(_)) =>
+            {
+                Some(*supports)
+            }
             _ => None,
         }
     }

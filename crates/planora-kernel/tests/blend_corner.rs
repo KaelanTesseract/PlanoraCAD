@@ -199,9 +199,9 @@ fn pocket_box() -> Solid {
 }
 
 #[test]
-fn a_reentrant_corner_is_named() {
+fn a_reentrant_corner_gets_a_miter() {
     // Zwei konvexe Deckelkanten an der einspringenden Ecke (4, 4, 5), dritte Kante konkav: Die
-    // Gehrung wäre nicht die Schnittmenge der einzeln gerundeten Körper.
+    // Gehrung liegt jenseits der Ecke (bis Aufgabe 4.5 abgelehnt; Volumen: `blend_miter`).
     let l = l_profile();
     let pair = [
         edge_between(&l, "Deckel", "Wand 3"),
@@ -211,12 +211,9 @@ fn a_reentrant_corner_is_named() {
         BlendKind::Fillet { radius: 1.0 },
         BlendKind::ChamferEqual { distance: 1.0 },
     ] {
-        match blend(&l, &pair, kind) {
-            Err(BlendError::Corner(m)) => {
-                assert!(m.contains("konkav") && m.contains("Wand 3"), "{m}")
-            }
-            other => panic!("{:?}", other.map(|b| b.solid.faces.len())),
-        }
+        let r = blend(&l, &pair, kind).unwrap();
+        validate(&r.solid).unwrap();
+        assert_eq!(r.solid.faces.len(), l.faces.len() + 2);
     }
     // Die übrigen (konvexen) Ecken der Deckelschleife bekommen eine Gehrung.
     let outer = [
@@ -238,9 +235,9 @@ fn face_named(s: &Solid, name: &str) -> Id<Face> {
 }
 
 #[test]
-fn a_miter_needs_mirror_images() {
-    // Fase 1 × 2: mit Fläche 1 = Deckel an beiden Kanten spiegelgleich (Gehrung), sonst treffen
-    // sich die Fasen nicht auf der winkelhalbierenden Ebene.
+fn a_miter_works_without_mirror_images() {
+    // Fase 1 × 2: mit Fläche 1 = Deckel an beiden Kanten spiegelgleich, sonst treffen sich die
+    // Fasen neben der winkelhalbierenden Ebene (bis Aufgabe 4.5 abgelehnt).
     let b = k().make_box(DVec3::splat(10.0)).unwrap();
     let e1 = edge_between(&b, "Deckel", "Wand 1");
     let e2 = edge_between(&b, "Deckel", "Wand 2");
@@ -266,15 +263,9 @@ fn a_miter_needs_mirror_images() {
     validate(&ok.solid).unwrap();
     let ok = k().blend(&b, &req("Wand 1", "Wand 2")).unwrap();
     validate(&ok.solid).unwrap();
-    match k().blend(&b, &req("Deckel", "Wand 2")) {
-        Err(BlendError::Corner(m)) => {
-            assert!(
-                m.contains("winkelhalbierenden") && m.contains("Deckel"),
-                "{m}"
-            )
-        }
-        other => panic!("{:?}", other.map(|b| b.solid.faces.len())),
-    }
+    let ok = k().blend(&b, &req("Deckel", "Wand 2")).unwrap();
+    validate(&ok.solid).unwrap();
+    assert_eq!(ok.solid.faces.len(), 8);
 }
 
 #[test]
@@ -508,10 +499,10 @@ fn corners_follow_the_tangent_chain_switch_and_stay_deterministic() {
 }
 
 #[test]
-fn equal_sizes_at_an_oblique_prism_corner_name_the_missing_mirror_image() {
-    // Review Stufe 2: Deckelkante (Kantenwinkel 90°) und senkrechte Kante (Kantenwinkel der
-    // Prismenecke, nicht 90°) mit gleichem Maß. Die Rundungen liegen nicht spiegelbildlich; die
-    // Meldung darf nicht von verschiedenen Maßen oder Winkeln der Eingabe sprechen.
+fn equal_sizes_meet_at_an_oblique_prism_corner() {
+    // Deckelkante (Kantenwinkel 90°) und senkrechte Kante (Kantenwinkel der Prismenecke, nicht
+    // 90°) mit gleichem Maß: nicht spiegelbildlich (bis Aufgabe 4.5 abgelehnt; Volumen:
+    // `blend_miter`).
     let s = triangle_prism();
     let top = edge_between(&s, "Deckel", "Wand 1");
     let vertical = edge_at(&s, DVec3::new(10.0, 0.0, 0.0), DVec3::new(10.0, 0.0, 5.0));
@@ -519,15 +510,9 @@ fn equal_sizes_at_an_oblique_prism_corner_name_the_missing_mirror_image() {
         BlendKind::Fillet { radius: 1.0 },
         BlendKind::ChamferEqual { distance: 1.0 },
     ] {
-        match blend(&s, &[top, vertical], kind.clone()) {
-            Err(BlendError::Corner(m)) => assert!(
-                m.contains("winkelhalbierenden")
-                    && m.contains("spiegelbildlich")
-                    && m.contains("Kantenwinkel"),
-                "{kind:?}: {m}"
-            ),
-            other => panic!("{kind:?}: {:?}", other.map(|b| b.solid.faces.len())),
-        }
+        let r = blend(&s, &[top, vertical], kind).unwrap();
+        validate(&r.solid).unwrap();
+        assert_eq!(r.solid.faces.len(), s.faces.len() + 2);
     }
 }
 

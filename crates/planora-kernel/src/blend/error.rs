@@ -21,6 +21,11 @@ pub enum BlendError {
     TooLarge {
         face: String,
     },
+    /// Der Radius liegt über dem engsten Krümmungsradius `limit` der ovalen Fläche.
+    RadiusAboveOval {
+        face: String,
+        limit: f64,
+    },
     CurvatureTooSmall {
         face: String,
     },
@@ -45,6 +50,16 @@ impl fmt::Display for BlendError {
                 angle = format!("{angle_deg:.1}")
             ),
             BlendError::TooLarge { face } => tr!("kernel-blend-too-large", face = role_label(face)),
+            BlendError::RadiusAboveOval { face, limit } => {
+                // Abgerundet auf drei Stellen, damit der genannte Wert nie zu groß ist.
+                let mm = (limit * 1e3 + 1e-6).floor() / 1e3;
+                tr!(
+                    "kernel-blend-radius-above-oval",
+                    face = role_label(face),
+                    mm = planora_i18n::len_arg(mm, super::show_num(mm)),
+                    unit = planora_i18n::unit_symbol()
+                )
+            }
             BlendError::CurvatureTooSmall { face } => {
                 tr!("kernel-blend-curvature-too-small", face = role_label(face))
             }

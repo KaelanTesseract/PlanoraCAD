@@ -203,10 +203,18 @@ fn nurbs_curvature(d: &NurbsSurfaceData, u: f64, v: f64) -> Curvature {
 /// Krümmung einer NURBS-Fläche aus ihren Ableitungen `s[k][l]` bis zur zweiten Ordnung an einer
 /// Stelle (mit Pol-Test wie [`Surface::curvature`]).
 pub(crate) fn nurbs_curvature_of(d: &NurbsSurfaceData, s: &[Vec<DVec3>]) -> Curvature {
+    nurbs_curvature_scaled(d, pole_scale(d), s)
+}
+
+/// [`nurbs_curvature_of`] mit schon bekanntem Größenmaß `scale` ([`pole_scale`]).
+pub(crate) fn nurbs_curvature_scaled(
+    d: &NurbsSurfaceData,
+    scale: f64,
+    s: &[Vec<DVec3>],
+) -> Curvature {
     let (su, sv) = (s[1][0], s[0][1]);
     // Pol: eine Tangente im Rundungsrauschen (nicht an `S_u × S_v` allein erkennbar).
     let ((u0, u1), (v0, v1)) = d.surface().domain();
-    let scale = pole_scale(d);
     let reach = (su.length() * (u1 - u0)).min(sv.length() * (v1 - v0));
     let regular = reach >= POLE_TANGENT_RATIO * scale;
     if !regular {

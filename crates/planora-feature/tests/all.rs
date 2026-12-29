@@ -104,6 +104,8 @@ mod formulas_sketch;
 mod georef;
 #[path = "hole.rs"]
 mod hole;
+#[path = "hole_any_target.rs"]
+mod hole_any_target;
 #[path = "hole_bodies.rs"]
 mod hole_bodies;
 #[path = "hole_formulas.rs"]
@@ -254,6 +256,8 @@ mod step_bodies;
 mod surface_project;
 #[path = "taper.rs"]
 mod taper;
+#[path = "taper_chamfer.rs"]
+mod taper_chamfer;
 #[path = "text_refs.rs"]
 mod text_refs;
 #[path = "thread_feature.rs"]

@@ -525,12 +525,10 @@ fn holes_with_a_round_rim() {
     };
     let all = (5.0, 0.0, 10.0);
     copy("g5", hole(plate()), all, far(), 38983.301, 10);
-    // Halb über der Kante rundet Fusion auch die senkrechten Kanten (39234,525). Diese Ecke kann
-    // der Kernel nicht: lieber eine Meldung als ein anderes Ergebnis.
-    let s = named(hole(plate()));
-    let f = round_faces(&s, 5.0, 0.0, 10.0);
-    let got = paste_at(&s, &f, &[shift(80.0, 0.0, 0.0)]);
-    assert!(matches!(got, Err(FaceOpError::Unsupported(_))), "g5b");
+    // Halb über der Kante rundet Fusion auch die senkrechten Kanten. Gerechnet sind es
+    // 39234,5422 (Integral wie in `blend_miter`); Fusion zeigt 39234,525.
+    let by = shift(80.0, 0.0, 0.0);
+    copy("g5b", hole(plate()), all, by, 39234.5422, 13);
     copy("g5c", hole(stepped(6.0)), all, far(), 31184.363, 12);
 }
 

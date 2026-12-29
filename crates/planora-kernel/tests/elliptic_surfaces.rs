@@ -756,7 +756,7 @@ fn the_smallest_radius_is_at_the_vertex_of_the_ellipse() {
     assert_eq!(r.hit, MinRadiusHit::Sharp);
 }
 
-/// Was elliptische Flächen noch nicht kann, sagt es mit dem Namen der Fläche.
+/// Was an elliptischen Flächen noch nicht geht, sagt es mit dem Namen der Fläche.
 #[test]
 fn unfinished_operations_name_the_surface() {
     let k = AnalyticKernel::default();
@@ -776,17 +776,27 @@ fn unfinished_operations_name_the_surface() {
             .find(|(_, e)| matches!(e.curve, Curve::Ellipse { .. }))
             .map(|(id, _)| id)
             .unwrap();
-        let request = BlendRequest {
-            edges: vec![BlendEdge {
-                edge,
-                first_face: None,
-            }],
-            kind: BlendKind::Fillet { radius: 0.2 },
-            tangent_chain: false,
+        let round = |radius: f64| {
+            let request = BlendRequest {
+                edges: vec![BlendEdge {
+                    edge,
+                    first_face: None,
+                }],
+                kind: BlendKind::Fillet { radius },
+                tangent_chain: false,
+            };
+            k.blend(&s, &request)
         };
-        match k.blend(&s, &request) {
-            Err(BlendError::Unsupported(m)) => assert!(m.contains(name), "{m}"),
-            other => panic!("{other:?}"),
+        // Runden geht (Restpunkte vor dev.10, Aufgabe 5.1), solange der Radius in die Spitze des
+        // Ovals passt (2²/5 = 0,8 am Zylinder, am Kegel etwas mehr).
+        let out = round(0.2).unwrap();
+        k.validate(&out.solid).unwrap();
+        assert!(out.volume_change < 0.0);
+        match round(1.0) {
+            Err(BlendError::RadiusAboveOval { limit, .. }) => {
+                assert!((0.8 - 1e-6..1.0).contains(&limit), "{limit}")
+            }
+            other => panic!("{:?}", other.map(|b| b.volume_change)),
         }
         // Wie beim runden Mantel nur quer zur Achse.
         let want = SectionError::Unsupported {

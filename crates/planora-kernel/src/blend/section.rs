@@ -5,6 +5,7 @@
 
 use super::error::BlendError;
 use crate::geometry::Surface;
+use crate::topology::Face;
 use planora_i18n::tr;
 use planora_math::DVec3;
 
@@ -32,22 +33,65 @@ const CURVATURE_MARGIN: f64 = 1e-9;
 pub struct Side<'a> {
     pub surface: &'a Surface,
     pub same_sense: bool,
+    /// Flächen, in die sie an ihren Rändern glatt übergeht (nur für Fasen, siehe [`Beyond`]).
+    pub beyond: [Option<Beyond<'a>>; 2],
 }
 
-impl Side<'_> {
-    fn sign(&self) -> f64 {
-        if self.same_sense { 1.0 } else { -1.0 }
+/// Glatte Fortsetzung einer Fläche jenseits einer geraden Grenze. Eine Fase misst ihren Abstand
+/// auf der Fläche, die an der Stelle wirklich liegt; steht die Grenze schräg zur Kante, ist das
+/// für den Kantenpunkt und den Berührpunkt desselben Querschnitts nicht immer dieselbe.
+#[derive(Clone, Copy, Debug)]
+pub struct Beyond<'a> {
+    pub surface: &'a Surface,
+    pub same_sense: bool,
+    /// Punkt auf der Grenze.
+    pub at: DVec3,
+    /// Quer zur Grenze, zur anderen Fläche hin.
+    pub toward: DVec3,
+}
+
+impl<'a> Beyond<'a> {
+    /// Die Fläche `f`, noch ohne Grenze.
+    pub fn of(f: &'a Face) -> Beyond<'a> {
+        Beyond {
+            surface: &f.surface,
+            same_sense: f.same_sense,
+            at: DVec3::ZERO,
+            toward: DVec3::ZERO,
+        }
+    }
+}
+
+impl<'a> Side<'a> {
+    pub fn new(surface: &'a Surface, same_sense: bool) -> Side<'a> {
+        Side {
+            surface,
+            same_sense,
+            beyond: [None, None],
+        }
+    }
+
+    /// Die Fläche, die bei `p` liegt, und das Vorzeichen ihrer Außenrichtung.
+    fn there(&self, p: DVec3) -> (&'a Surface, f64) {
+        let past = |b: &&Beyond| (p - b.at).dot(b.toward) > 0.0;
+        let (surface, same) = match self.beyond.iter().flatten().find(past) {
+            Some(b) => (b.surface, b.same_sense),
+            None => (self.surface, self.same_sense),
+        };
+        (surface, if same { 1.0 } else { -1.0 })
     }
 
     /// Vorzeichenbehafteter Abstand, positiv außerhalb des Materials.
     pub fn outside(&self, p: DVec3) -> f64 {
-        self.surface.implicit(p) * self.sign()
+        let (surface, sign) = self.there(p);
+        surface.implicit(p) * sign
     }
 
     /// Außennormale am Fußpunkt von `p` (Gradient von [`Side::outside`]).
     pub fn normal_at(&self, p: DVec3) -> DVec3 {
-        let (u, v) = self.surface.project(p);
-        self.surface.normal(u, v) * self.sign()
+        let (surface, sign) = self.there(p);
+        let (u, v) = surface.project(p);
+        surface.normal(u, v) * sign
     }
 }
 
@@ -66,6 +110,16 @@ pub enum ChamferSpec {
     Distances { a: f64, b: f64 },
     /// Sehnenabstand auf Fläche A und Winkel der Fase zu Fläche A.
     DistanceAngle { distance: f64, angle: f64 },
+}
+
+impl ChamferSpec {
+    /// Größter Abstand von der Kante auf den Flächen (beim Winkel: das eingegebene Maß).
+    pub fn size(&self) -> f64 {
+        match *self {
+            ChamferSpec::Distances { a, b } => a.max(b),
+            ChamferSpec::DistanceAngle { distance, .. } => distance,
+        }
+    }
 }
 
 /// Löst das 2×2-System `M · (x, y) = (f, g)`; `None` bei fast singulärer Matrix.
@@ -243,8 +297,8 @@ pub fn chamfer_section(
 
 /// Liegt die Kugel auf der gewölbten Innenseite einer gekrümmten Fläche und ist ihr Radius
 /// mindestens so groß wie der Krümmungsradius dort, findet sie keine Lage:
-/// `CurvatureTooSmall` (Spec §3.4). Ebenen und Freiformflächen werden hier nicht geprüft
-/// (Freiformflächen: [`check_freeform_curvature`] in der Bahn, Task 15).
+/// `CurvatureTooSmall` (Spec §3.4). Ebenen, ovale und Freiformflächen werden hier nicht
+/// geprüft (ovale und Freiformflächen: [`check_freeform_curvature`] in der Bahn, Task 15).
 pub fn check_curvature(
     side: Side,
     p: DVec3,
@@ -264,12 +318,10 @@ pub fn check_curvature(
             let l = frame.to_local(p);
             Some((l.x * l.x + l.y * l.y).sqrt() * (1.0 + slope * slope).sqrt())
         }
-        Surface::EllipticCylinder { .. } | Surface::EllipticCone { .. } => {
-            return Err(BlendError::Unsupported(crate::elliptic::unsupported(
-                side.surface,
-            )));
-        }
-        Surface::Plane { .. } | Surface::Nurbs(_) => None,
+        Surface::Plane { .. }
+        | Surface::EllipticCylinder { .. }
+        | Surface::EllipticCone { .. }
+        | Surface::Nurbs(_) => None,
     };
     match rc {
         Some(rc) if radius >= rc * (1.0 - CURVATURE_MARGIN) => {
@@ -292,7 +344,20 @@ pub fn freeform_pole() -> String {
     tr!("kernel-blend-freeform-pole")
 }
 
-/// Krümmungsprüfung für Freiformflächen (Spec §3.4): Am Fußpunkt `p` (Punkt auf der Fläche)
+/// Größte Krümmung einer ovalen Fläche am Punkt `p` zur Seite `toward` hin (positiv: Sie wölbt
+/// sich um eine Kugel dort), aus der geschlossenen Formel.
+pub fn oval_curvature(side: Side, p: DVec3, toward: DVec3) -> f64 {
+    let (u, v) = side.surface.project(p);
+    let c = side.surface.curvature(u, v);
+    // Bezogen auf die natürliche Normale ist nach außen gewölbt positiv.
+    if side.surface.normal(u, v).dot(toward) >= 0.0 {
+        -c.k2
+    } else {
+        c.k1
+    }
+}
+
+/// Krümmungsprüfung für ovale und Freiformflächen (Spec §3.4): Am Fußpunkt `p` (Punkt auf der Fläche)
 /// werden aus erster und zweiter Fundamentalform die Hauptkrümmungen zur Kugel hin (`toward`,
 /// Richtung von der Fläche zum Kugelmittelpunkt) bestimmt. Ist die größte positiv (die Fläche
 /// wölbt sich um die Kugel) und der Radius nicht deutlich kleiner als ihr Kehrwert, findet die
@@ -306,6 +371,17 @@ pub fn check_freeform_curvature(
     radius: f64,
     face: &str,
 ) -> Result<(), BlendError> {
+    if side.surface.is_elliptic() {
+        let k_max = oval_curvature(side, p, toward);
+        if !k_max.is_finite() {
+            return Err(BlendError::Unsupported(freeform_pole()));
+        }
+        return if k_max > 0.0 && radius * k_max >= 1.0 - FREEFORM_CURVATURE_MARGIN {
+            Err(BlendError::CurvatureTooSmall { face: face.into() })
+        } else {
+            Ok(())
+        };
+    }
     let Surface::Nurbs(d) = side.surface else {
         return Ok(());
     };

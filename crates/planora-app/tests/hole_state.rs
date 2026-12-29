@@ -268,10 +268,10 @@ fn errors_name_their_field() {
         tr!(
             "field-error",
             label = tr!("revolve-target"),
-            error = partial
+            error = partial.clone()
         )
     );
-    // Eine ovale Zielfläche (aus „Nicht einheitlich“) ebenso; ihre Meldung nennt die Fläche.
+    // Eine Zielfläche am Körper ebenso.
     let side = FaceRef {
         origin: 1,
         role: "Mantel".into(),
@@ -297,7 +297,6 @@ fn errors_name_their_field() {
         )
         .unwrap()
     };
-    let oval = tr!("hole-error-target-elliptic", face = role_label(&side.role));
     let to_side = HoleFeature {
         extent: HoleExtent::To {
             target: HoleTarget::Base(PlaneBase::Face(side)),
@@ -305,8 +304,8 @@ fn errors_name_their_field() {
         ..grund.clone()
     };
     assert_eq!(
-        named_error(&to_side, &target(&oval)),
-        tr!("field-error", label = tr!("revolve-target"), error = oval)
+        named_error(&to_side, &target(&partial)),
+        tr!("field-error", label = tr!("revolve-target"), error = partial)
     );
     // Ohne Feld bleibt die Meldung, wie sie ist.
     let other = HoleError {

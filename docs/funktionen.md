@@ -435,12 +435,12 @@ Mit „Bohrung“ setzt du Löcher in vorhandene Körper: einfach, mit Senkung, 
 - **Vorschau und Griffe:** Solange das Fenster offen ist, zeigt die Ansicht das Ergebnis samt Gewindelinien. An Pfeilen ziehst du die Tiefe (bei „Abstand“) und den Durchmesser (bei „Einfach“). In die Felder kannst du auch Formeln mit Parametern schreiben.
 - **Startwerte:** Beim ersten Mal richten sich Tiefe und Durchmesser nach dem Ausschnitt, den du siehst. Danach beginnt das Fenster mit den Werten der letzten angelegten Bohrung, in allen Tabs und bis du das Programm beendest. „Abbrechen“ merkt sich nichts.
 - **Bearbeiten:** Ein Doppelklick in der Zeitleiste oder im Baum öffnet dasselbe Fenster. Fehlt später ein Skizzenpunkt oder lässt sich ein Loch nicht schneiden, bleiben die anderen Löcher stehen, und der Schritt zeigt eine Warnung. Bleibt kein Loch übrig, ist es ein Fehler.
-- **Mit den Körperbefehlen:** Verschiebst, kopierst, ausrichtest oder skalierst du einen gebohrten Körper, geht die Bohrung mit, und auch die Gewindelinie folgt ihm. Streckst du ihn ungleich, wird sie mitgestreckt; die Bezeichnung des Gewindes im Schritt „Bohrung“ bleibt. Bis zu einer ovalen Fläche („Bis“) lässt sich nicht bohren, in einen ovalen Körper hinein schon.
+- **Mit den Körperbefehlen:** Verschiebst, kopierst, ausrichtest oder skalierst du einen gebohrten Körper, geht die Bohrung mit, und auch die Gewindelinie folgt ihm. Streckst du ihn ungleich, wird sie mitgestreckt; die Bezeichnung des Gewindes im Schritt „Bohrung“ bleibt. Bohren geht auch in einen ovalen Körper hinein und bis zu einer ovalen Fläche („Bis“).
 - **Datei:** Ein Dokument mit einer Bohrung hat das Dateiformat 46; ältere Programmversionen können es nicht öffnen. Enthält es auch einen Schritt zum Verschieben/Kopieren, Ausrichten, Skalieren oder Entfernen von Körpern, gilt das Dateiformat 47, mit und ohne Bohrung; mit einem Schritt zum Teilen oder dem neuen „Kombinieren“ das Dateiformat 48. Mit einem Schritt „Gewinde“ oder einem eigenen Gewinde gilt das Dateiformat 49, mit verschobenen Flächen das Dateiformat 50, mit einem modellierten Gewinde das Dateiformat 53. Dokumente ohne diese Schritte bleiben im alten Format. Das gilt für Windows und Ubuntu gleich.
 
 **Grenzen**
 - Für Bolzen und schon vorhandene Löcher gibt es den Befehl „Gewinde“ (nächster Abschnitt). Kegelige Gewinde werden nur gezeichnet.
-- „Bis“ geht nicht zu Ringflächen (Torus), nicht zu Freiformflächen und nicht zu Ebenen, die fast in Richtung des Lochs liegen (unter 1°).
+- „Bis“ geht zu allen Flächen, auch zu Ringflächen (Torus), ovalen und freien Flächen. Die Zielfläche muss den ganzen Querschnitt des Lochs abdecken. Es geht nicht zu Ebenen, die fast in Richtung des Lochs liegen (unter 1°).
 - Endet eine Senkung fast genau dort, wo das schräge oder runde Ziel von „Bis“ beginnt, kann die Bohrung mit einer Meldung scheitern. Dann hilft eine etwas flachere Senkung: meist genügen 0,001 mm, bei einer konischen Senkung können es einige Hundertstel sein.
 - Berührt die Wand eines Lochs eine vorhandene Fläche genau von innen, lehnt das Programm dieses Loch unter Umständen ab.
 - Nicht jede Schraube hat Senkmaße: Was sich nicht belegen ließ, fehlt, zum Beispiel die Senkung für Sechskantschrauben in Zoll und für einige metrische Größen wie M14 oder M18.
@@ -594,7 +594,7 @@ Ein Faktor muss größer als 0 sein; Formeln und Parameter gehen auch. Du kannst
 
 Die Ansicht zeigt das Ergebnis sofort, das Dokument ändert erst „OK“. Lässt sich ein Körper nicht so strecken, bleibt das Fenster offen und nennt den Grund. Ein Doppelklick auf den Schritt in der Zeitleiste öffnet das Fenster wieder: Körper, Punkt, Typ und Faktoren sind änderbar, spätere Schritte bleiben an ihrem Körper.
 
-Streckst du runde Körper je Achse verschieden, werden aus Zylindern und Kegeln ovale. Damit kannst du weiterarbeiten wie mit runden, zum Beispiel bohren, vereinigen, messen, zeichnen und als STEP speichern. Runden, Fasen, Schalen sowie das Versetzen und Ersetzen von Flächen gehen an ovalen Flächen nicht; die Meldung nennt die Fläche. Netz-Körper lassen sich nicht skalieren.
+Streckst du runde Körper je Achse verschieden, werden aus Zylindern und Kegeln ovale. Damit kannst du weiterarbeiten wie mit runden, zum Beispiel bohren, vereinigen, runden, fasen, messen, zeichnen und als STEP speichern. Ist der Radius größer als die engste Stelle des Ovals, nennt die Meldung den größten möglichen. Ovale Flächen lassen sich verschieben und durch Ebenen ersetzen, und ihre Nachbarn kannst du versetzen; sie bleiben dabei genau oval. Eine Schale, eine Verjüngung und das Versetzen einer ovalen Fläche selbst gehen nicht; die Meldung nennt die Fläche. Netz-Körper lassen sich nicht skalieren.
 
 **Kopieren und Einfügen (Strg+C, Strg+V).** Strg+C merkt sich die gewählten Körper. Strg+V legt Kopien davon an derselben Stelle an und öffnet „Verschieben/Kopieren“, damit du sie gleich wegziehen kannst. Brichst du das Fenster ab, bleiben die Kopien an ihrem Platz; Strg+Z nimmt sie zurück. Eine Kopie hängt am Original: Ändert sich das Original vor dem Kopieren im Verlauf, ändert sie sich mit. Kopierte Körper lassen sich nur in ihrem eigenen Dokument einfügen, nicht in einem anderen Tab (anders als Kurven einer Skizze).
 
@@ -649,13 +649,13 @@ Der **Typ** bestimmt, wo die Flächen kippen:
 
 Unter **Verjüngungsseiten** wählst du „Eine Seite“, „Zwei Seiten“ mit eigenen Winkeln oder „Symmetrisch“ mit demselben Winkel. Bei „Eine Seite“ kippt an der festen Ebene die ganze Fläche in einem Stück, an einer Trennfuge nur der Teil in Zugrichtung.
 
-Was nicht geht, meldet das Fenster und ändert nichts: Kugeln, Ringe, ovale Flächen und Freiform, Trennfugen mit Bogen oder Knick und manche Körper mit runden Deckelkanten. Setz die Verjüngung dann in der Zeitleiste vor die Rundung. Dokumente mit diesem Schritt speichert das Programm im Dateiformat 51.
+Was nicht geht, meldet das Fenster und ändert nichts: Kugeln, Ringe, ovale Flächen und Freiform sowie Trennfugen mit Bogen oder Knick. Rundungen und Fasen behalten beim Neigen ihr Maß: Sie entstehen an den neuen Kanten neu. Passt eine Rundung nicht mehr, setz die Verjüngung in der Zeitleiste davor. Dokumente mit diesem Schritt speichert das Programm im Dateiformat 51.
 
 „Fläche versetzen“ und „Fläche ersetzen“ stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 45, alle anderen bleiben im bisherigen Format.
 
 **Grenzen**
 
-- Körper mit Freiformflächen (etwa aus STEP-Dateien) oder ovalen Flächen lassen sich so noch nicht ändern.
+- Körper mit Freiformflächen (etwa aus STEP-Dateien) lassen sich so noch nicht ändern. Ausnahme sind Rundungen und Fasen, die du hier im Programm gesetzt hast. Eine ovale Fläche selbst lässt sich nicht versetzen, ihre Nachbarn schon.
 - Passt eine Rundung nach dem Versetzen nicht mehr, meldet das Programm das und ändert nichts.
 - Bei Extrusionen „Symmetrisch“ oder „Zwei Seiten“, bei Fasen und an skalierten Körpern ändert „Automatisch“ nicht den vorhandenen Schritt, sondern versetzt die Fläche neu. Das gilt auch, wenn ein späteres Verschieben oder Ausrichten seinen Bezug auf der gezogenen Fläche hat.
 - Hast du einen runden Körper je Achse verschieden skaliert, sind seine Seiten oval, und auch der neue Versatz an der Endfläche geht nicht. Ändere dann die Extrusion direkt in der Zeitleiste.
@@ -666,7 +666,7 @@ Diese Befehle zerlegen und verrechnen fertige Körper, wie in Fusion. Sie stehen
 
 **Kombinieren** verrechnet einen Zielkörper mit einem oder mehreren Werkzeugkörpern: „Verbinden“, „Ausschneiden“ oder „Schnittmenge“. Mit „Werkzeuge beibehalten“ bleiben die Werkzeugkörper stehen. Der erste Klick wählt das Ziel, die weiteren wählen die Werkzeuge. In der Befehlsbox (Taste S) findest du den Befehl auch unter „Kombinieren“.
 
-**Körper teilen** zerlegt Körper in Stücke. Als Werkzeug dienen Ebenen, Flächen, Skizzenkurven und ganze Körper, auch mehrere zugleich. Eine Skizzenkurve bringt ihren ganzen Linienzug mit. „Teilungswerkzeug(e) erweitern“ verlängert ein zu kurzes Werkzeug, bis es ganz durchgeht. In der Vorschau hat jedes Stück eine eigene Farbe. Freiformflächen und ovale Zylinder oder Kegel gehen nicht als Werkzeug; das Programm meldet das.
+**Körper teilen** zerlegt Körper in Stücke. Als Werkzeug dienen Ebenen, Flächen, Skizzenkurven und ganze Körper, auch mehrere zugleich. Eine Skizzenkurve bringt ihren ganzen Linienzug mit. „Teilungswerkzeug(e) erweitern“ verlängert ein zu kurzes Werkzeug, bis es ganz durchgeht. In der Vorschau hat jedes Stück eine eigene Farbe. Auch ovale Zylinder und Kegel gehen als Werkzeug. Freiformflächen gehen nicht; das Programm meldet das.
 
 **Fläche teilen** zieht neue Kanten auf Flächen, der Körper behält seine Form. Der „Teilungstyp“ bestimmt, wie das Werkzeug auf die Fläche trifft:
 
@@ -676,7 +676,7 @@ Diese Befehle zerlegen und verrechnen fertige Körper, wie in Fusion. Sie stehen
 
 „Kette auswählen“ gilt für die nächsten Klicks auf Skizzenkurven: an für den ganzen Linienzug, aus für eine einzelne Kurve.
 
-**Silhouette geteilt** teilt einen Körper dort, wo aus einer Ansichtsrichtung gesehen sein Umriss liegt, etwa für eine Gussform. Die Richtung kommt aus einer Achse, einer Kante, einer Fläche oder einer Ebene. „Nur Flächen teilen“ zieht nur Kanten. „Körper mit Wandung teilen“ braucht einen hohlen Körper, „Volumenkörper teilen“ einen vollen. Körper mit ovalen Zylinder- oder Kegelflächen lassen sich so noch nicht teilen.
+**Silhouette geteilt** teilt einen Körper dort, wo aus einer Ansichtsrichtung gesehen sein Umriss liegt, etwa für eine Gussform. Die Richtung kommt aus einer Achse, einer Kante, einer Fläche oder einer Ebene. „Nur Flächen teilen“ zieht nur Kanten. „Körper mit Wandung teilen“ braucht einen hohlen Körper, „Volumenkörper teilen“ einen vollen. Ovale Zylinder und Kegel gehen auch. Körper mit Freiformflächen lassen sich so noch nicht teilen.
 
 Alle vier Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 48 (mit „Gewinde“ oder eigenen Gewinden im Format 49, mit verschobenen Flächen im Format 50, mit „Verjüngung“ im Format 51), alle anderen bleiben im bisherigen Format. Gewindelinien bleiben an jedem Stück stehen, soweit dort noch Gewindewand ist. Ein „Kombinieren“ aus einer älteren Datei bleibt darin unverändert.
 

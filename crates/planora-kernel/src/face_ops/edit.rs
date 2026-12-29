@@ -6,6 +6,7 @@ use super::detail::Details;
 use super::error::FaceOpError;
 use super::hull::{Hull, HullFace, Path, no_contact};
 use super::motion::{Approach, EditPath, Motion, Rigid, inner_point};
+use super::reblend::{Sharp, change_sharp, change_skins};
 use super::shell::patch_around;
 use crate::boolean::{BooleanError, budget, face_probe_point};
 use crate::elliptic::unsupported;
@@ -53,14 +54,46 @@ pub fn edit_faces(
     tol: &Tolerance,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Solid>, FaceOpError> {
+    let with = |faces: &[Id<Face>]| FaceEdit {
+        faces: faces.to_vec(),
+        ..edit.clone()
+    };
+    let sharp = |s: &Sharp, faces: &[Id<Face>]| edit_faces(&s.solid, &with(faces), tol, cancel);
+    if let Some(got) = change_skins(solid, &edit.faces, tol, &sharp) {
+        return got;
+    }
     check_input(solid, &edit.faces)?;
     let details = Details::find(solid, tol);
+    let direct = edit_directly(solid, &details, edit, tol, cancel);
+    if !matches!(direct, Err(FaceOpError::Boolean(_))) {
+        return direct;
+    }
+    let change = |sharp: &Solid, faces: &[Id<Face>]| {
+        edit_directly(sharp, &Details::find(sharp, tol), &with(faces), tol, cancel)
+    };
+    change_sharp(solid, &details, &edit.faces, tol, cancel, &change).map_or(direct, Ok)
+}
+
+/// [`edit_faces`] am Körper mit seinen Rundungen.
+fn edit_directly(
+    solid: &Solid,
+    details: &Details,
+    edit: &FaceEdit,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Solid>, FaceOpError> {
     let (moved, motion) = match &edit.change {
         FaceChange::Offset(d) => {
             if !d.is_finite() || d.abs() <= tol.linear {
                 return Err(FaceOpError::Unsupported(tr!("kernel-face-op-distance")));
             }
-            (details.moved_with(&edit.faces), Motion::Offset(*d))
+            let moved = details.moved_with(&edit.faces);
+            // Der Versatz einer ovalen Fläche ist keine ovale mehr. Ihre Nachbarn dürfen wandern.
+            let mut surfaces = moved.iter().map(|f| &solid.faces[*f].surface);
+            if let Some(s) = surfaces.find(|s| s.is_elliptic()) {
+                return Err(FaceOpError::Unsupported(unsupported(s)));
+            }
+            (moved, Motion::Offset(*d))
         }
         FaceChange::Move(m) => {
             let pivot = inner_point(solid, edit.faces[0], tol)?;
@@ -78,7 +111,7 @@ pub fn edit_faces(
     if moved.is_empty() {
         return Ok(vec![solid.clone()]);
     }
-    let path = EditPath::new(solid, &details, moved, motion);
+    let path = EditPath::new(solid, details, moved, motion);
     path.check_details()?;
     let hull = Hull::new(solid, &path, tol)?;
     let body = fill(&hull, tol, cancel)?.ok_or(FaceOpError::Vanished)?;
@@ -127,15 +160,21 @@ pub fn replace_faces(
     tol: &Tolerance,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Solid>, FaceOpError> {
+    let sharp = |s: &Sharp, faces: &[Id<Face>]| replace_faces(&s.solid, faces, target, tol, cancel);
+    if let Some(got) = change_skins(solid, faces, tol, &sharp) {
+        return got;
+    }
     check_input(solid, faces)?;
-    replace_with(
-        solid,
-        faces,
-        target,
-        &Details::find(solid, tol),
-        tol,
-        cancel,
-    )
+    let details = Details::find(solid, tol);
+    let direct = replace_with(solid, faces, target, &details, tol, cancel);
+    if !matches!(direct, Err(FaceOpError::Boolean(_))) {
+        return direct;
+    }
+    let change = |sharp: &Solid, faces: &[Id<Face>]| {
+        let details = Details::find(sharp, tol);
+        replace_with(sharp, faces, target, &details, tol, cancel)
+    };
+    change_sharp(solid, &details, faces, tol, cancel, &change).map_or(direct, Ok)
 }
 
 /// [`replace_faces`] mit den Rundungen und Fasen, die der neuen Lage folgen sollen.
@@ -162,9 +201,6 @@ pub(super) fn replace_with(
         return Err(FaceOpError::Unsupported(tr!(
             "kernel-face-op-edit-freeform"
         )));
-    }
-    if surface.is_elliptic() {
-        return Err(FaceOpError::Unsupported(unsupported(&surface)));
     }
     let mut ways = HashMap::new();
     for f in faces {
@@ -216,14 +252,18 @@ pub(super) fn check_input(solid: &Solid, faces: &[Id<Face>]) -> Result<(), FaceO
             "kernel-face-op-edit-freeform"
         )));
     }
-    // Elliptische Flächen lassen sich nicht exakt versetzen: ablehnen, mit Namen (wie die Schale).
-    if let Some((_, f)) = solid.faces.iter().find(|(_, f)| f.surface.is_elliptic()) {
-        return Err(FaceOpError::Unsupported(unsupported(&f.surface)));
-    }
     if faces.is_empty() || faces.iter().any(|f| solid.faces.get(*f).is_none()) {
         return Err(FaceOpError::Unsupported(tr!("kernel-face-op-unknown-face")));
     }
     Ok(())
+}
+
+/// Lehnt Körper mit ovalen Flächen ab, mit ihrem Namen.
+pub(super) fn check_round(solid: &Solid) -> Result<(), FaceOpError> {
+    match solid.faces.iter().find(|(_, f)| f.surface.is_elliptic()) {
+        Some((_, f)) => Err(FaceOpError::Unsupported(unsupported(&f.surface))),
+        None => Ok(()),
+    }
 }
 
 /// Beim Ersetzen reißt eine glatte Kante auf, wenn nur eine ihrer Flächen mitkommt; nur Rundungen

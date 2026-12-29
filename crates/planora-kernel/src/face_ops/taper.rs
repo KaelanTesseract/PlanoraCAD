@@ -3,10 +3,11 @@
 
 use super::cutter::Cutter;
 use super::detail::{Detail, Details};
-use super::edit::{check_input, fill};
+use super::edit::{check_input, check_round, fill};
 use super::error::FaceOpError;
 use super::hull::Hull;
 use super::motion::{EditPath, Motion, inner_point, same_place};
+use super::reblend::{Reach, Sharp, change_skins};
 use super::split_faces::{FaceCutter, split_faces};
 use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
@@ -314,19 +315,107 @@ impl Tilt {
 }
 
 /// Flächen neigen. Alles oder nichts: Lässt sich eine nicht neigen, bleibt der Körper, wie er ist.
+///
+/// Rundungen zwischen den geneigten Flächen folgen ihnen mit ihrem Radius. Wo das nicht reicht,
+/// entstehen sie an den neuen Kanten neu ([`Sharp`]): wenn sie sonst nicht passten, an einer
+/// Trennfuge (dort würden sie zu Kegeln) und bei Fasen (sie blieben liegen).
 pub fn taper_faces(
     solid: &Solid,
     req: &TaperRequest<'_>,
     tol: &Tolerance,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Solid>, FaceOpError> {
+    let sharp = |s: &Sharp, faces: &[Id<Face>]| match moved_to(s, solid, req, faces, tol) {
+        Some(req) => taper_faces(&s.solid, &req, tol, cancel),
+        None => Err(FaceOpError::RoundTooBig),
+    };
+    if let Some(got) = change_skins(solid, &req.faces, tol, &sharp) {
+        return got;
+    }
     check_input(solid, &req.faces)?;
-    let pull = req.pull.normalize();
+    check_round(solid)?;
     let details = Details::find(solid, tol);
     let faces = leaning(solid, &details, &req.faces);
     if faces.is_empty() {
         return Err(FaceOpError::TaperSurface);
     }
+    let mut cones = false;
+    let direct = taper_directly(solid, &details, &faces, req, &mut cones, tol, cancel);
+    let flat = |f: &Id<Face>| faces.contains(f);
+    let cut = details.without_drawn_chamfers(solid);
+    let strips = solid.faces.iter().any(|(id, _)| {
+        matches!(cut.get(id), Some(Detail::Chamfer { supports, .. }) if supports.iter().any(flat))
+    });
+    if direct.is_ok() && !cones && !strips {
+        return direct;
+    }
+    [Reach::Edges, Reach::All]
+        .into_iter()
+        .find_map(|reach| taper_sharp(solid, &details, &faces, req, reach, tol, cancel))
+        .map_or(direct, Ok)
+}
+
+/// Die Anfrage für den scharfen Körper; `None`: Eine ihrer Kanten ist mit einer Rundung
+/// verschwunden.
+fn moved_to<'a>(
+    sharp: &Sharp,
+    solid: &Solid,
+    req: &TaperRequest<'a>,
+    faces: &[Id<Face>],
+    tol: &Tolerance,
+) -> Option<TaperRequest<'a>> {
+    let mut req = req.clone();
+    req.faces = faces.to_vec();
+    if let TaperKind::Fixed { edges, .. } | TaperKind::Moving { edges, .. } = &mut req.kind {
+        for e in edges {
+            *e = sharp.edge(solid, *e, tol)?;
+        }
+    }
+    if let TaperKind::Moving { fixed, .. } = &mut req.kind {
+        for e in fixed {
+            *e = sharp.edge(solid, *e, tol)?;
+        }
+    }
+    Some(req)
+}
+
+/// Neigt die Flächen des Körpers ohne seine Rundungen und rundet die neuen Kanten. `None`: So geht
+/// es nicht.
+fn taper_sharp(
+    solid: &Solid,
+    details: &Details,
+    faces: &[Id<Face>],
+    req: &TaperRequest<'_>,
+    reach: Reach,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Option<Vec<Solid>> {
+    let sharp = Sharp::new(solid, details, faces, reach, tol, cancel)?;
+    let own: Vec<Id<Face>> = faces
+        .iter()
+        .map(|f| sharp.face(*f))
+        .collect::<Option<_>>()?;
+    let req = moved_to(&sharp, solid, req, &own, tol)?;
+    let details = Details::find(&sharp.solid, tol);
+    let leant = taper_directly(&sharp.solid, &details, &own, &req, &mut false, tol, cancel);
+    match &leant.ok()?[..] {
+        [body] => Some(vec![sharp.round_again(body, tol)?]),
+        _ => None,
+    }
+}
+
+/// Neigt die Flächen; Rundungen folgen ihnen. `cones`: An der Trennfuge wurden Eckrundungen zu
+/// Kegeln.
+fn taper_directly(
+    solid: &Solid,
+    details: &Details,
+    faces: &[Id<Face>],
+    req: &TaperRequest<'_>,
+    cones: &mut bool,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Solid>, FaceOpError> {
+    let pull = req.pull.normalize();
     let (cutters, edges): (_, &[Id<Edge>]) = match &req.kind {
         TaperKind::Plane {
             frame,
@@ -334,7 +423,7 @@ pub fn taper_faces(
             sides: TaperSides::One(angle),
         } => {
             let mut tilts = HashMap::new();
-            for f in faces {
+            for f in faces.iter().copied() {
                 let tilt = Tilt::new(solid, f, pull, Hinge::Height(frame.origin))?;
                 tilts.insert(f, tilt.turned(*angle, *mode));
             }
@@ -352,15 +441,16 @@ pub fn taper_faces(
         }
     };
     let beside = matches!(req.kind, TaperKind::Plane { .. });
-    let mut parts = Parts::cut(solid, &details, &faces, &cutters, beside, tol, cancel)?;
+    let mut parts = Parts::cut(solid, details, faces, &cutters, beside, tol, cancel)?;
     parts.join_across(solid, edges, tol);
     let mut tilts: HashMap<Id<Face>, Tilt> = HashMap::new();
     for (old, pieces) in &parts.groups {
         // Rundungen, denen eine Stützfläche stehen bleibt, folgen ihren Nachbarn.
         let round = details.is_round(*old);
-        if round && !leans_whole(solid, &details, *old, &faces, pull) {
+        if round && !leans_whole(solid, details, *old, faces, pull) {
             continue;
         }
+        *cones |= round;
         let hinge = match &req.kind {
             TaperKind::Plane { frame, .. } => Hinge::Height(frame.origin),
             _ => match parts.hinge(solid, *old, pieces, edges, tol) {
