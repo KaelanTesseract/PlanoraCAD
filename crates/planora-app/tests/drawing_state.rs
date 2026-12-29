@@ -451,6 +451,53 @@ fn kinds_no_longer_needed_are_cancelled() {
     assert_eq!(ui.spawned(), 2);
 }
 
+/// Handtest dev.10: Rückgängig nimmt die Zeichnung oder den Stand des Modells weg, während die
+/// Ansicht noch rechnet: Die Rechnung endet, auch wenn gerade das Modell zu sehen ist.
+#[test]
+fn outdated_jobs_end_without_an_open_drawing() {
+    let (mut st, _) = box_state(DVec3::splat(10.0));
+    let before = st.document.clone();
+    let a = new_drawing(&mut st, "A");
+    add(&mut st, a, ViewKind::Front, s(1, 1));
+    let mut ui = DrawingUi::default();
+    ui.set_compute(wait_for_cancel);
+    let run = |ui: &mut DrawingUi, st: &AppState| {
+        open(ui, a);
+        tick(ui, st, false);
+        ui.progress_of(ViewKind::Front).expect("rechnet")
+    };
+    // Wechsel zum Modell: Die Rechnung läuft für die Rückkehr weiter.
+    let first = run(&mut ui, &st);
+    ui.area = WorkArea::Model;
+    tick(&mut ui, &st, false);
+    assert!(!first.is_cancelled());
+    // Die Zeichnung verschwindet, erst mit offener Zeichnung, dann vom Modell aus.
+    let with_drawing = std::mem::replace(&mut st.document, before.clone());
+    tick(&mut ui, &st, false);
+    assert!(first.is_cancelled(), "im Modell");
+    st.document = with_drawing;
+    let second = run(&mut ui, &st);
+    st.document = before;
+    tick(&mut ui, &st, false);
+    assert!(second.is_cancelled(), "auf dem Blatt");
+    assert_eq!(ui.area, WorkArea::Model);
+
+    // Nach dem Austausch des Dokuments (Rückgängig) ebenso.
+    let (mut st, body) = box_state(DVec3::splat(10.0));
+    let a = new_drawing(&mut st, "A");
+    add(&mut st, a, ViewKind::Front, s(1, 1));
+    let mut ui = DrawingUi::default();
+    ui.set_compute(wait_for_cancel);
+    open(&mut ui, a);
+    tick(&mut ui, &st, false);
+    let third = ui.progress_of(ViewKind::Front).unwrap();
+    ui.area = WorkArea::Model;
+    st.document.set_suppressed(body, true).unwrap();
+    st.refresh();
+    tick(&mut ui, &st, false);
+    assert!(third.is_cancelled(), "Modell geändert");
+}
+
 // (h)
 #[test]
 fn suggest_scale_fits_the_three_views() {
