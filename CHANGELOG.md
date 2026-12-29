@@ -14,7 +14,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Durchgangslöcher für metrische Schrauben und Zollschrauben: Du wählst Schraube, Größe und Passung, das Programm nimmt den Durchmesser und, wo es sie kennt, auch die Maße der Senkung aus der Norm.
 - Gewindebohrungen: metrisch, Zoll (UNC, UNF, UNEF) und Rohrgewinde (G, NPT, Rc). Das Programm schlägt die Größe vor, deren Kernloch zu deinem Durchmesser passt. Das Loch bekommt den passenden Durchmesser, die Ansicht zeichnet das Gewinde als Linie. Der Körper selbst bleibt glatt, auch in STEP und STL, solange „Modelliert“ aus ist.
 - „Gewinde“ wie in Fusion, für Bolzen und schon vorhandene Löcher: Du wählst zylindrische Flächen, das Programm schlägt die Größe vor und bringt den Durchmesser auf das richtige Maß. Volle Länge oder ein Teil davon, rechts oder links (Menü „Erzeugen“ → „Gewinde …“).
-- Modellierte Gewinde: Mit dem Haken „Modelliert“ in „Gewinde“ und „Bohrung“ entstehen echte Gänge im Körper, auch in STEP, STL, 3MF und in der Zeichnung, höchstens 200 Gänge je Fläche. Eine Zeichnungsansicht mit 20 Gängen rechnet etwa 5 bis 8 Sekunden, mit sehr vielen Gängen Minuten.
+- Modellierte Gewinde: Mit dem Haken „Modelliert“ in „Gewinde“ und „Bohrung“ entstehen echte Gänge im Körper, auch in STEP, STL, 3MF und in der Zeichnung, höchstens 200 Gänge je Fläche. Das geht auch in Langlöchern und an ovalen Zapfen. Eine Zeichnungsansicht mit 20 Gängen rechnet etwa 5 bis 8 Sekunden, mit sehr vielen Gängen Minuten.
 - „Schneiden“ in der Skizze und die Querschnittanalyse gehen jetzt auch durch Freiformflächen und modellierte Gewindegänge.
 - Eigene Gewinde: Fehlt eine Größe, trägst du sie in die Datei `threads.json` ein. Sie steht dann bei „Gewinde“ und „Bohrung“ zur Wahl.
 - „Objektsichtbarkeit“ kann Gewinde aus- und einblenden.
@@ -60,6 +60,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Behoben
 
+- Verknüpfen klappt jetzt auch, wenn eine runde Wand eine andere von innen genau berührt, zum Beispiel ein Zapfen im Rohr.
 - Verknüpfen klappt jetzt auch, wenn die Spitze eines Kegels genau auf der Wand eines Zylinders liegt und wenn ein Körper extrem flach gedrückt ist.
 - „Messen“ zeigt Volumen und Fläche jetzt auch dann richtig, wenn eine geschlossene Freiformfläche eine Bohrung hat.
 - Esc bei offener Auswahlliste schließt nur noch die Liste. Vorher schloss sich das ganze Fenster.

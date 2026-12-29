@@ -8,7 +8,7 @@ use face_common::ellipsoid;
 use planora_kernel::BooleanError;
 use planora_kernel::primitives::make_torus;
 use planora_kernel::*;
-use planora_math::{DMat4, DVec3, PI, Tolerance};
+use planora_math::{DMat4, DVec3, PI};
 use shell_common::*;
 
 fn at(s: &Solid, x: f64, y: f64, z: f64) -> Solid {
@@ -90,8 +90,8 @@ fn bodies_that_only_touch_can_be_combined() {
     }
 }
 
-/// Eine Bohrung, die von innen genau an die Wand stößt. Nur wenn die Nähte beider Mäntel auf der
-/// Berührlinie liegen, bleibt es bei der Meldung; ein Hundertstel daneben geht es.
+/// Eine Bohrung, die von innen genau an die Wand stößt, auch wenn die Nähte beider Mäntel auf der
+/// Berührlinie liegen. Rohr mit Zapfen: in Fusion gemessen (T-C11).
 #[test]
 fn a_hole_touching_a_round_wall_from_inside() {
     let rod = k().make_cylinder(5.0, 20.0).unwrap();
@@ -102,8 +102,61 @@ fn a_hole_touching_a_round_wall_from_inside() {
         all("gedreht", &rod, &pin, inner);
     }
     let on_seam = at(&pin, 2.0, 0.0, -10.0);
-    // Nicht `AmbiguousContact`: „Kombinieren“ hielte das Werkzeug dann für unbeteiligt.
-    let error = boolean::boolean(&rod, &on_seam, BoolOp::Difference, &Tolerance::default());
-    assert!(matches!(error, Err(BooleanError::ResultInvalid(_))));
+    all("auf der Naht", &rod, &on_seam, inner);
+    all(
+        "knapp darunter",
+        &rod,
+        &at(&pin, 1.999_999, 0.0, -10.0),
+        inner,
+    );
     all("knapp innen", &rod, &at(&pin, 1.99, 0.0, -10.0), inner);
+}
+
+/// Die vier in Fusion gemessenen Berührungen (T-C11), alle mit den Nähten auf der Berührlinie oder am
+/// ebenen Rand. Kein Fehler, keine Warnung.
+#[test]
+fn touching_from_inside_as_measured() {
+    let cylinder = |r: f64, h: f64| k().make_cylinder(r, h).unwrap();
+    let drill = |r: f64, x: f64, y: f64| at(&cylinder(r, 40.0), x, y, -10.0);
+    let block = k().make_box(v3(40.0, 40.0, 10.0)).unwrap();
+    let once = minus(&block, &drill(5.0, 15.0, 20.0));
+    let tube = minus(&cylinder(10.0, 10.0), &drill(6.0, 0.0, 0.0));
+    let difference = BoolOp::Difference;
+    for (what, a, b, op, want) in [
+        (
+            "Quader",
+            &block,
+            drill(5.0, 5.0, 20.0),
+            difference,
+            15214.602,
+        ),
+        (
+            "Zylinder",
+            &cylinder(10.0, 10.0),
+            drill(5.0, 5.0, 0.0),
+            difference,
+            2356.194,
+        ),
+        (
+            "Loch an Loch",
+            &once,
+            drill(5.0, 25.0, 20.0),
+            difference,
+            14429.204,
+        ),
+        (
+            "Rohr",
+            &tube,
+            at(&cylinder(2.0, 10.0), 4.0, 0.0, 0.0),
+            BoolOp::Union,
+            2136.283,
+        ),
+    ] {
+        let s = k()
+            .boolean(a, &b, op)
+            .unwrap_or_else(|e| panic!("{what}: {e}"));
+        validate(&s).unwrap();
+        let v = volume(&s);
+        assert!((v - want).abs() < 6e-4, "{what}: {v} statt {want}");
+    }
 }

@@ -4518,7 +4518,7 @@ Stand: 2026-12-15. Plan: `docs/superpowers/plans/2026-12-15-nichtmannigfaltige-k
 - Kollision: Kante an Kante oder Ecke an Ecke ist weder Überschneidung noch Berührfläche; das Paar gilt als frei.
 
 **Offen**
-- ~~**Gekrümmte tangentiale Berührungen** (Zylinder an Zylinder entlang einer Linie, Kugel auf einer Fläche, Pole auf Kanten) bleiben beim Berührungsfehler „Die Körper berühren sich an gekrümmten Flächen nur tangential …“. Kommt später.~~ Weitgehend erledigt (geprüft am 29.12.2026, T-C14, `tests/touching_curved.rs`): Stab an Stab, Kugel, Ring und Ellipsoid auf einer Ebene, an einer Kante, in einer Bohrung oder von innen an einer Wand lassen sich vereinigen, abziehen und schneiden. **Bleibt eine Meldung:** Eine Bohrung stößt von innen genau an eine runde Wand, und die Nähte beider Mäntel liegen auf der Berührlinie. Dort bliebe eine Wand der Dicke 0 stehen, deren vier Flächen sich an einer Kante treffen, ohne einen Winkel zu bilden; welche Seite Material ist, lässt sich an so einer Kante nicht festlegen. Die vorhandene Meldung nennt die knappe Berührung und schlägt vor, Lage oder Maß leicht zu ändern (0,01 mm genügen); „Kombinieren“ braucht dafür den Fehler `ResultInvalid`, weil es `AmbiguousContact` als unbeteiligtes Werkzeug übergeht. In Fusion nicht gemessen.
+- ~~**Gekrümmte tangentiale Berührungen** (Zylinder an Zylinder entlang einer Linie, Kugel auf einer Fläche, Pole auf Kanten) bleiben beim Berührungsfehler „Die Körper berühren sich an gekrümmten Flächen nur tangential …“. Kommt später.~~ Weitgehend erledigt (geprüft am 29.12.2026, T-C14, `tests/touching_curved.rs`): Stab an Stab, Kugel, Ring und Ellipsoid auf einer Ebene, an einer Kante, in einer Bohrung oder von innen an einer Wand lassen sich vereinigen, abziehen und schneiden. Seit Paket 6c geht auch der letzte Fall: Eine Bohrung stößt von innen genau an eine runde Wand, und die Nähte beider Mäntel liegen auf der Berührlinie. Scheitert der Schnitt dort, dreht `boolean/seam_turn.rs` die Naht um die Achse und rechnet noch einmal. Die vier in Fusion gemessenen Fälle stimmen (`touching_from_inside_as_measured`: 15214,602 / 2356,194 / 14429,204 / 2136,283).
 - **Ältere Versionen:** Eine Projektdatei kann jetzt eingelesene STEP-Körper enthalten, deren gespeicherter Text Klemmkanten, Schlitze oder Eckenschleifen hat. Das Dateiformat ist gleich, aber ältere Versionen von PlanoraCAD lehnen solche Körper beim Öffnen ab. Gehört als Hinweis in die Release-Notizen.
 - **STEP-Export, Prüfung der Teile:** Jedes Teil wird vor dem Schreiben noch einmal geprüft; scheitert die Prüfung, wird der Körper mit Grund ausgelassen. Einen Fall, in dem das Trennen gelingt, die Prüfung aber scheitert, gibt es bisher nicht als Test.
 - Verrunden und Fasen an einer Klemmkante oder an einer Kante, die an einer Berührstelle endet, ergeben eine eigene Fehlermeldung statt eines Ergebnisses.
@@ -5308,8 +5308,10 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   niemand, und eine Mutter passt nur, wenn beide Arme das Gewinde tragen.
 - **Modelliertes Gewinde an einer Wand, die glatt in Nachbarn übergeht:** Langbolzen (1617,483, Fusion 1617,490),
   gerundete Quaderkante (7576,946, Fusion 7576,747) und ovales Loch gehen seit 2026-12-29 (T-C5); die Nachbarn wandern
-  beim Aufmaß mit. Am **Langloch** (Fusion 13518,080) und am ovalen Zapfen kommt weiter ein Fehler mit Grund: Die Nut
-  läge seitlich im Freien und müsste an Flächen enden, die den Spitzenzylinder nur berühren. Kosmetisch geht es.
+  beim Aufmaß mit. Seit Paket 6c gehen auch **Langloch** (ein Ende 13515,804 oder 13518,406 je nach Seite, beide 13457,737;
+  Fusion 13518,080 und 13459,686), gebogenes Langloch und ovaler Zapfen (`thread_form/open_side.rs`). Die Abweichung kommt
+  aus der Drehlage der Nut: Je nach Lage liegt ein Ende rechnerisch zwischen 13515,554 und 13518,563; Fusions Lage ist nicht
+  mitgemessen. Gebogenes Langloch und ovaler Zapfen sind nachgerechnet, nicht in Fusion gemessen.
 - ~~**Quer geteilte Wand:** Ist nur eine Hälfte gewählt, kommen beide auf das Maß des Gewindes.~~ Erledigt (2026-12-29,
   T-D5, gemessen): Nur die gewählte Hälfte kommt auf Maß (`offset_wall_parts`). Schräg geteilte Wände wandern weiter ganz.
 - **Modelliertes Gewinde knapp unter einer schrägen Stirn:** Endet es kurz vor der höchsten Stelle der Wand und
@@ -5317,9 +5319,10 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   Ende 0,033 mm darunter: 0,002 mm³). Das ist geometrisch richtig, deshalb wirft das Programm ihn nicht weg.
   Reicht das Gewinde bis zum Ende der Wand, entsteht er nicht.
 - **Weiteres Gewinde an einem Körper mit Gängen:** Das Gewinde bringt seine Wand auch dann auf Maß, wenn der
-  Körper schon Gänge oder andere Freiformflächen hat. Grenzen sie direkt an diese Wand (glatter Rest neben einem
-  Gewinde, oder eine Fase, die bis an die Nut des Nachbarn reicht), kommt ein Fehler mit Grund. Dann zuerst das Maß
-  ändern. Dasselbe gilt, wenn eine Fläche neben der Wand (etwa eine Kugel) beim Zusammenfügen geteilt bliebe.
+  Körper schon Gänge oder andere Freiformflächen hat. Auch der glatte Rest neben einem Gewinde bekommt sein Maß, mit einer
+  Stufe an den Gängen (Paket 6c, M10x1 auf dem Rest von M10x1,5: 1355,565). Fusion hat 1356,191: Dort wächst die Spitze
+  der alten Gänge mit auf r 4,942 (nachgerechnet 0,61 mm³). Bei uns behält das erste Gewinde sein Normmaß. Reicht eine Fase bis an die Nut des
+  Nachbarn, kommt weiter ein Fehler mit Grund. Dann zuerst das Maß ändern. Dasselbe gilt, wenn eine Fläche neben der Wand (etwa eine Kugel) beim Zusammenfügen geteilt bliebe.
   Vereinzelt kann es auch an gerundeten Nutkanten scheitern, die ohne Gänge gehen (erste Zufallsprobe: 1 von
   449 Körpern, zweite: keiner von 526).
 - **„Fläche versetzen“, „Fläche ersetzen“ und „Flächen verschieben“ an einem Körper mit modellierten Gängen**

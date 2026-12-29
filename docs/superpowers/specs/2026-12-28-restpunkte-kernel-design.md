@@ -429,7 +429,7 @@ Risiken: Der Umriss einer Freiformfläche kann sich kreuzen (Sattel); dort Meldu
 | Fall | Was geschieht |
 |---|---|
 | Rundung am Oval über dem kleinsten Krümmungsradius (r 7, T-C4) | Meldung mit größtem Radius |
-| T-C14, O-A-II 4505: gekrümmte Flächen berühren sich, ohne Nachbarn zu sein | geht; nur Bohrung von innen an runder Wand mit beiden Nähten auf der Berührlinie bleibt eine Meldung (Abschnitt 8) |
+| T-C14, O-A-II 4505: gekrümmte Flächen berühren sich, ohne Nachbarn zu sein | geht; auch die Bohrung von innen an runder Wand mit beiden Nähten auf der Berührlinie (6c) |
 | Ecke aus drei Rundungen mit Freiform oder verschiedenen Radien | Meldung |
 | Ecke mit konvexer und konkaver Rundung zugleich | Meldung |
 | Fase über die Kegelspitze (Fall 13) | Meldung; in Fusion nicht gemessen |
@@ -479,7 +479,7 @@ Größe: **S** eine Stelle, **M** mehrere Funktionen, **L** neues Modul mit eige
 
 **Die drei Lücken aus 4.7:**
 
-1. Eine einzelne Wand versetzen, wenn oben und unten ungleich geneigt ist: **bleibt eine Meldung.** Nach dem Versatz liegen die beiden Fugen an der Ecke auseinander, etwa 0,018 mm je mm Versatz. Die Rundung r 5 müsste über dieses Kantenstück rollen: drei Zylinder, deren Trennkurven sich innerhalb der Rundung kreuzen. Test: `one_wall_over_a_split_taper_is_refused`. Die Meldung nennt jetzt den Grund (`kernel-face-op-rounds-miss`).
+1. Eine einzelne Wand versetzen, wenn oben und unten ungleich geneigt ist: **erledigt in Paket 6c** (`face_ops/bar_round.rs`). Nach dem Versatz liegen die beiden Fugen an der Ecke auseinander, 0,0175 mm je mm Versatz; die Trennkurven der drei Zylinder kreuzen sich innerhalb der Rundung r 5. Ist die Ecke ringsum nach außen gewölbt, nimmt jede Kante für sich weg, was außerhalb ihrer Rundung liegt. Test `one_wall_moves_over_a_split_taper`: 23062,488 / 22769,641 / 21891,091 mm³ bei +1 / +0,5 / −1 mm, unabhängig in Scheiben nachgerechnet, nicht in Fusion gemessen. Läuft eine der Wände nach innen gewölbt, bleibt die Meldung `kernel-face-op-rounds-miss`.
 2. Schale an einem Körper mit einer Fase am stehenden Deckel: **gelöst** (5.5).
 3. Schale „Abgerundet“ über einer elliptischen Kante: **gelöst** (5.6), auch an einem schrägen Schnitt.
 
@@ -554,17 +554,20 @@ Das Dateiformat ändert sich nicht. In Dateien aus dev.9 gibt es von den betroff
 | Verknüpfen | Kegelspitze auf der Wand eines Zylinders, extrem flach gedrückte Körper | 5.10 |
 | Verjüngung | neben Rundungen und Fasen | 4.7 |
 | Fläche versetzen, verschieben, ersetzen | neben schrägen Rundungen, an ovalen und (nur versetzen) freien Flächen | 4.7, 5.2, 5.4 |
+| Fläche versetzen | eine einzelne Wand nach geteilter Verjüngung mit ungleichen Winkeln und runden Ecken | 6c |
 | Schale | an ovalen und freien Flächen, mit Fase am Deckel, abgerundet über ovale Kanten, nach außen am runden Kegelstumpf mit offener schmaler Seite | 5.5, 5.6 |
 | Muster und Spiegeln von Flächen | Loch mit gerundetem Rand, dessen Kopie über die Körperkante ragt | 4.5 |
 | Bohrung „Bis“ | an Ring, ovaler und freier Fläche | 5.8 |
 | Körper teilen, Fläche teilen, Silhouette geteilt | mit ovalen und freien Flächen | 5.7, 5.9 |
 | Verknüpfen, Extrusion, Drehung u. a. mit Schnitt zweier Freiformflächen | Flächen, die nur knapp nebeneinander liegen oder stark schräg gezogen sind (bisher „nahezu tangential“ oder Arbeitsgrenze) | 6a.1 |
 | Gewinde, modelliert | quer in eine enge Bohrung, Austritt an einer Freiformfläche | 6a.1 |
+| Gewinde, modelliert | im Langloch, am ovalen Zapfen, auf dem glatten Rest neben einem anderen Gewinde | 6c, T-C5 |
 
 **Schritte, die schon gelangen und jetzt etwas anderes ergeben:**
 
 - **Verjüngung neben einer Fase:** Die Fase wird mit gleichem Abstand neu gesetzt, wie in Fusion. Bisher blieb sie liegen (T-D2, 23340,582 mm³).
 - **Schnitte zweier Freiformflächen:** Die Startpunktsuche teilt in anderer Reihenfolge. Die Schnittkurven bleiben innerhalb der Toleranz, sind aber nicht mehr Ziffer für Ziffer dieselben (6a.1).
+- **„Fläche versetzen“ am gebogenen Langloch:** Bisher verschwand das Loch ohne Meldung. Jetzt wandern beide Enden und der äußere Bogen mit, der innere Bogen behält seinen Radius (6c). Nicht in Fusion gemessen.
 - **Modelliertes Gewindeloch in eine weite Querbohrung:** Der Gang endet in der Höhe des Wandendes, nicht erst am Rand der Bohrung (T-B9). Betrifft nur Zwischenstände, dev.9 kennt keine Gewinde.
 - **Muster und Spiegeln von Flächen, „Optimiert“:** Die Kopie eines Kegellochs, dessen Spitze im Material liegt, fiel bisher ohne Hinweis weg. Jetzt ist sie da (M-F3).
 

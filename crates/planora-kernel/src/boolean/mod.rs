@@ -17,6 +17,7 @@ mod propagate;
 mod quadric_pair;
 mod remerge;
 mod roots;
+mod seam_turn;
 mod section;
 mod seg;
 mod select;
@@ -263,7 +264,19 @@ fn run(
     max_evaluations: u64,
     cancel: Option<&AtomicBool>,
 ) -> Result<Solid, BooleanError> {
-    let found = run_once(a, b, op, tol, max_evaluations, cancel);
+    let mut found = run_once(a, b, op, tol, max_evaluations, cancel);
+    if matches!(found, Err(BooleanError::ResultInvalid(_))) {
+        // Liegt eine Naht genau auf der Berührlinie zweier runder Wände, stört nur sie.
+        let seams = seam_turn::turned(b, a, tol)
+            .map(|b| run_once(a, &b, op, tol, max_evaluations, cancel))
+            .or_else(|| {
+                let a = seam_turn::turned(a, b, tol)?;
+                Some(run_once(&a, b, op, tol, max_evaluations, cancel))
+            });
+        if let Some(Ok(solid)) = seams {
+            found = Ok(solid);
+        }
+    }
     match &found {
         Err(e) if flat::may_help(e) => {
             let again = |a: &Solid, b: &Solid| run_once(a, b, op, tol, max_evaluations, cancel);
