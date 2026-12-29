@@ -287,6 +287,11 @@ impl FaceWindow for OffsetFaceForm {
             }
         });
         let spec = anchor.zip(value.ok());
+        let blend = |s: &FaceSource| {
+            let step = state.document.feature(s.feature);
+            step.is_some_and(|f| matches!(f.kind, planora_feature::FeatureKind::Verrunden { .. }))
+        };
+        let catch = !self.source.as_ref().is_some_and(blend);
         let spec = spec.map(|((origin, dir), (side1, _))| ExtrudeGripSpec {
             origin,
             dir,
@@ -294,6 +299,7 @@ impl FaceWindow for OffsetFaceForm {
             side2: None,
             taper_handle: false,
             taper: 0.0,
+            catch,
         });
         state.extrude_grip = spec.map(|s| ExtrudeGrips::follow(state.extrude_grip, s));
     }

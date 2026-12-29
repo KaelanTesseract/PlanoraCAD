@@ -1342,6 +1342,56 @@ fn a_fillet_has_an_arrow_on_its_face() {
     assert!(g.dir.dot(d) < 0.0);
 }
 
+/// Handtest dev.10: Der Pfeil einer Rundung springt nicht auf Ecken von Körpern (7,06066 …),
+/// sondern geht in denselben runden Schritten wie die anderen Pfeile. Bei einer Fläche ohne
+/// Rundung bleibt der Objektfang.
+#[test]
+fn the_arrow_of_a_fillet_moves_in_round_steps() {
+    use planora_app::extrude_grip::Pointer;
+    use planora_app::extrude_grip::{GripMove, grip_input, grip_point, world_for};
+    let (mut rig, _, round) = rounded();
+    select(&mut rig, 0, round);
+    rig.press(Key::Q);
+    let s = rig.st();
+    let g = s.extrude_grip.expect("Pfeil").spec;
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0));
+    let mut heights: Vec<f64> = s.bodies[0]
+        .solid
+        .vertices
+        .iter()
+        .map(|(_, v)| (v.point - g.origin).dot(g.dir))
+        .filter(|h| *h > 0.5 && *h < 40.0)
+        .collect();
+    heights.sort_by(f64::total_cmp);
+    assert!(!heights.is_empty(), "Ecken in Reichweite des Pfeils");
+    for h in heights {
+        let from = grip_point(s, rect, 0).expect("Griff im Bild");
+        let to = world_for(s, rect, 0, from, h).expect("Ziel im Bild");
+        let held = |p| Pointer {
+            down: true,
+            pos: Some(p),
+            ..Pointer::default()
+        };
+        let press = Pointer {
+            pressed: true,
+            ..held(from)
+        };
+        grip_input(s, rect, Some(from), press);
+        let moved = grip_input(s, rect, Some(to), held(to));
+        grip_input(s, rect, Some(to), Pointer::default());
+        let Some(GripMove::Side1(v)) = moved else {
+            panic!("{moved:?} bei {h}");
+        };
+        let tenths = v * 10.0;
+        assert!((tenths - tenths.round()).abs() < 1e-6, "{v} bei Ecke {h}");
+    }
+    rig.press(Key::Escape);
+    let top = face(rig.st(), 0, DVec3::Z);
+    select(&mut rig, 0, top);
+    rig.press(Key::Q);
+    assert!(rig.st().extrude_grip.expect("Pfeil").spec.catch);
+}
+
 /// Der Pfeil einer Rundung sitzt in der Mitte der Fläche, nicht an ihrem Fuß (Handtest dev.10).
 #[test]
 fn the_arrow_of_a_fillet_sits_in_the_middle_of_its_face() {

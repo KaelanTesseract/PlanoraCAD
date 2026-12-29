@@ -47,6 +47,9 @@ pub struct ExtrudeGripSpec {
     pub taper_handle: bool,
     /// Konuswinkel der Seite 1 in Grad (Wert des Drehgriffs).
     pub taper: f64,
+    /// Der Abstand rastet auf Höhen von Körperecken („Objektfang“). Ein Radius oder Fasenabstand
+    /// ist keine Lage im Raum: Dort gelten nur die runden Schritte.
+    pub catch: bool,
 }
 
 /// Ein gezogener Wert, schon auf den Schritt des Zooms bzw. 0,5° gerastert.
@@ -203,7 +206,7 @@ fn levels<'a>(
 /// Objektfang des gezogenen Abstands `v` (E2-043): die nächste Körperhöhe, wenn sie auf dem
 /// Bildschirm höchstens [`LEVEL_CATCH_PX`] entfernt ist.
 fn caught_level(map: &Map, spec: &ExtrudeGripSpec, i: usize, v: f64) -> Option<f64> {
-    if i > 1 {
+    if i > 1 || !spec.catch {
         return None;
     }
     let dir = if i == 0 { spec.dir } else { -spec.dir };
@@ -352,7 +355,7 @@ pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState) {
         && let Some(text) = value_label(&eg.spec, i)
     {
         // Wie in Fusion „Objektfang: 20“ (E2-043).
-        let text = match i < 2 && on_level(state, &eg.spec, i) {
+        let text = match i < 2 && eg.spec.catch && on_level(state, &eg.spec, i) {
             true => tr!("grip-object-snap", value = text),
             false => text,
         };

@@ -450,6 +450,7 @@ impl ShellForm {
             side2,
             taper_handle: false,
             taper: 0.0,
+            catch: true,
         })
     }
 
