@@ -562,6 +562,8 @@ Das Dateiformat ändert sich nicht. In Dateien aus dev.9 gibt es von den betroff
 | Verknüpfen, Extrusion, Drehung u. a. mit Schnitt zweier Freiformflächen | Flächen, die nur knapp nebeneinander liegen oder stark schräg gezogen sind (bisher „nahezu tangential“ oder Arbeitsgrenze) | 6a.1 |
 | Gewinde, modelliert | quer in eine enge Bohrung, Austritt an einer Freiformfläche | 6a.1 |
 | Gewinde, modelliert | im Langloch, am ovalen Zapfen, auf dem glatten Rest neben einem anderen Gewinde | 6c, T-C5 |
+| Runden, Fase | an der Stirn eines fertigen modellierten Gewindes, alle vier Kanten gewählt | 6d, T-C5 |
+| Verknüpfen | zwei Körper berühren sich an einer Kante, an der ihre Wände in dieselbe Richtung laufen | 6d |
 | Verknüpfen, Bohrung u. a. | Querloch durch ein fertiges Gewinde, dessen Schnittkurve ganz knapp vor dem Rand einer Flanke endet (15 von 1440 Lagen) | 6c |
 | Verknüpfen | ebene oder runde Fläche mit einer Freiformkante, die zwischen eng liegenden Knoten weit ausholt | 6c, T-B14 |
 

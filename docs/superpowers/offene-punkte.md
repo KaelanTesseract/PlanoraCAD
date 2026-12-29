@@ -14,7 +14,7 @@ Stand: 2026-10-10 (Teilprojekt 5 siehe eigener Abschnitt weiter unten). Teilproj
 
 ## Aus der Liste „Vor Teilprojekt 3“ noch offen
 Erledigt mit Teilprojekt 3: beliebig berandete gekrümmte Flächen (beschnittene Flächen samt Vernetzung); exakte Prädikate (`orient2d`) gibt es bisher nur für die Windungszahl (Punkt-in-Fläche). Weiterhin offen:
-- Exakte Prädikate auch im ebenen Graphen: Die Sortierung der Kanten an einer Ecke in `boolean/split.rs` nutzt `atan2` mit festen Gleichstands-Schwellen (1e-9), nicht `orient2d`. Bleibt so (Paket 6c, gemessen an der ganzen Kernel-Reihe): Von 1910 Vergleichen mit weniger als 1e-5 rad Abstand liegen 1765 unter 1e-12, also Kanten in derselben Richtung, die die Krümmung unterscheidet. Bei den übrigen kommen die Richtungen aus genäherten Schnittkurven (Fehler bis 1,5e-8). Ein exaktes Prädikat auf ungenauen Eingaben entscheidet nicht besser. Die Schwellen haben Namen (`DIR_EPS`, `TANGENT_DIR_SLACK`).
+- ~~Exakte Prädikate auch im ebenen Graphen: Die Sortierung der Kanten an einer Ecke in `boolean/split.rs` nutzt `atan2` mit festen Schwellen.~~ Erledigt (2026-12-29, Paket 6d): `boolean/around.rs` ordnet nach dem exakten Vorzeichen (`orient2d`). Fast gleiche Richtungen trennt die Lage ein Stück entlang der Kurve, gemessen am bekannten Fehler (Abstand zum Knoten, Näherung von Freiformkurven), danach Krümmung und Winkel. Die Ordnung ist immer widerspruchsfrei; der alte paarweise Vergleich konnte im Kreis laufen. Ehrlich dazu: An Ecken fand sich kein Körper, der dadurch erst geht (ganze Kernel-Reihe und 1500 Zufallspaare, jede Entscheidung gleich). Gewonnen hat dieselbe Ordnung für Flächen rund um eine Kante (`topology::edge_wedges`): Zwei Körper, deren Wände sich an einer gemeinsamen Kante tangential berühren, lassen sich jetzt vereinigen (Zufallspaare: 1314 statt 1243 von 1500). Nicht in Fusion gemessen. Offen: Die übrigen 186 enden weiter mit einer Meldung. Ein Teil davon sind Linien, die 2 bis 4 µm nebeneinander liegen; der Rest ist nicht einzeln untersucht.
 - Arena-getaggte IDs (IDs verschiedener Körper sind heute austauschbar). Zurückgestellt mit Zahlen (Paket 6c): Ein Versuch mit Stempel je Arena fand 65 Stellen in 22 Dateien, die mit Absicht Kennungen eines gleich nummerierten Körpers benutzen (Kopie, umgebauter Körper). Jede müsste einzeln umgestellt werden; außerhalb des Kernels stehen weitere 1092 Stellen mit solchen Kennungen. Dazu wird jede Kennung doppelt so groß, und zehn Tests auf bitgleiche Körper schlagen fehl. Kurz vor einem Release zu viel Risiko.
 - ~~Validator: Kantenendpunkte gegen Eckpositionen prüfen (`curve.point(t0/t1)`).~~ Erledigt (2026-12-29, Paket 6c): `EdgeEnd`, erlaubt sind 2e-3 mm, weil der STEP-Leser Lücken bis 1e-3 mm verschweißt. Eigene Körper liegen höchstens 7e-6 mm daneben (25 360 Prüfungen).
 - Schwellen aus `Tolerance` ableiten (es gibt noch feste Werte wie 1e-12 und 1e-9 im Kernel).
@@ -5345,12 +5345,16 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   lehnt das Programm ab, auch wenn die Fläche weit weg liegt (Abweichung von Fusion). Grund: Die
   Flächenbefehle bauen den ganzen Körper neu auf und können das mit Freiformflächen nicht. Abhilfe: die Fläche
   vor dem Gewinde ändern. „Schale“ lehnt solche Körper aus demselben Grund ab.
-- **Fase oder Rundung am Ende eines modellierten Gewindes** geht nur vor dem Gewinde. Danach scheitert sie; die Meldung
-  nennt seit dem Handtest vom 2026-12-27 die Reihenfolge, die geht (erst Fase oder Rundung, dann das Gewinde).
-  Begründete Abweichung (T-C5, Paket 6c): Fusion fast die ganze Kontur der Stirn, also Spitze, beide Flanken und Grund,
-  und nimmt bei 0,2 mm 0,36 mm³ weg; ab 1 mm zerstört es den Körper ohne Meldung. Bei uns verliert die Kantenrundung die
-  Bahn: Die Flanken treffen die Stirn unter rund 30° und 150°, und die Flächenstücke dort sind nur etwa 0,19 mm hoch.
-  Dafür müsste sie über mehrere Freiformstücke laufen und dabei Flächen ganz verschwinden lassen.
+- ~~**Fase oder Rundung am Ende eines modellierten Gewindes** geht nur vor dem Gewinde.~~ Erledigt (2026-12-29, T-C5, Paket 6d):
+  eigener Weg für ebene Stirnen (`blend/thread_end`), außen und innen, rechts und links, mit Fase (ein oder zwei Abstände) und
+  fester Rundung. M10x1,5 auf 20 mm: Fase 0,2 / 0,5 / 0,8 ergibt 1264,591 / 1262,669 / 1259,173 (Fusion 1264,572 / 1262,647 /
+  1259,200), Rundung 0,5 ergibt 1259,282 (Fusion 1259,313). Die Abstände von höchstens 0,031 liegen im eigenen Fehler von
+  Fusion: Schon das Gewinde ohne Fase ist dort 0,034 kleiner als nach seinen Maßen gerechnet. Grenzen, je mit Meldung:
+  - Alle vier Kanten der Stirn müssen gewählt sein.
+  - Das Maß muss kleiner als die Gangtiefe sein. Fusion scheitert bei Rundung 1 und zerstört den Körper ab Fase 1.
+  - Keine Fase mit Winkel und keine veränderliche Rundung an der Stirn, nichts an kegeligen Gewinden (NPT, Rc) und an
+    Stirnen, die schräg liegen oder von einer Bohrung angeschnitten sind.
+  - Sehr ungleiche Abstände (gefunden: 0,83 zu 0,05 an M20 innen) kann das Programm vereinzelt ablehnen.
 - ~~**Miniatur im Fenster „Projekte“:** Rechnet ein Dokument mit modellierten Gewinden länger als 3 s (M10 × 20 mit Querloch:
   rund 4 s), steht dort „Miniatur zu aufwendig“. Grund: Die Grenze `MAX_BUILD` gilt für alle Dokumente. Abhilfe wäre, beim
   Speichern das schon fertige Netz der Ansicht zu nehmen.~~ Erledigt (2026-12-29, T-B6): Beim Speichern und Öffnen entsteht das Bild aus den Netzen der Ansicht (`DocTab::keep_preview`). Offen: Ein Dokument, das nur in „Projekte“ liegt und nie geöffnet wird, unterliegt weiter der Grenze.

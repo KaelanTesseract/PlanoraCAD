@@ -1,6 +1,7 @@
+use crate::boolean::around::{Spoke, Turn, places};
 use crate::geometry::{Curve, Surface, UvRect};
 use crate::ids::{Arena, Id};
-use planora_math::DVec3;
+use planora_math::{DVec2, DVec3};
 
 #[derive(Clone, Debug)]
 pub struct Vertex {
@@ -427,19 +428,102 @@ pub fn connected_shells(s: &Solid) -> Vec<Shell> {
     shells
 }
 
+/// Fläche an einer Kante, quer zur Kante gesehen.
+struct Leaf<'a> {
+    surface: &'a Surface,
+    /// Mitte der Kante.
+    edge: DVec3,
+    /// In die Fläche hinein, senkrecht zur Kante.
+    dir: DVec3,
+    /// Bezugsrichtungen senkrecht zur Kante.
+    axes: [DVec3; 2],
+    width: f64,
+}
+
+/// Flächen, die sich an der Kante in der Richtung weniger unterscheiden, gelten als gleich, wenn
+/// auch die Lage daneben sie nicht trennt.
+const LEAF_DIR_ERROR: f64 = 1e-6;
+/// Bis zur Probe soll sich eine Fläche nur wenig wölben.
+const LEAF_STEPS: usize = 12;
+
+impl Spoke for Leaf<'_> {
+    fn dir(&self) -> DVec2 {
+        DVec2::new(self.dir.dot(self.axes[0]), self.dir.dot(self.axes[1]))
+    }
+
+    fn straight(&self) -> bool {
+        matches!(self.surface, Surface::Plane { .. })
+    }
+
+    /// Unbekannt: Dann entscheidet nur die Lage.
+    fn turn(&self) -> Turn {
+        Turn { k: 0.0, full: 0.0 }
+    }
+
+    fn dir_error(&self) -> f64 {
+        LEAF_DIR_ERROR
+    }
+
+    fn reach(&self) -> f64 {
+        self.width
+    }
+
+    fn blur(&self) -> f64 {
+        let (u, v) = self.surface.project(self.edge);
+        self.surface.point(u, v).distance(self.edge)
+    }
+
+    fn at(&self, far: f64) -> Option<DVec2> {
+        let mut step = far;
+        for _ in 0..LEAF_STEPS {
+            let (u, v) = self.surface.project(self.edge + self.dir * step);
+            let way = self.surface.point(u, v) - self.edge;
+            let flat = DVec2::new(way.dot(self.axes[0]), way.dot(self.axes[1]));
+            let off = far - flat.length();
+            if off.abs() <= 1e-9 * far {
+                // Weiter herum als eine Viertelwendung sagt die Lage nichts über den Anfang.
+                return (flat.dot(self.dir()) > 0.5 * far).then_some(flat);
+            }
+            step += off;
+        }
+        None
+    }
+}
+
+/// So breit ist die Fläche neben der Kante mindestens ungefähr: die kürzere der beiden
+/// Nachbarkanten. 0, wenn die Kante allein eine Schleife bildet.
+fn leaf_width(s: &Solid, (fid, li, hi): EdgeUse) -> f64 {
+    let face = &s.faces[fid];
+    let lp = if li == 0 {
+        &face.outer
+    } else {
+        &face.inner[li - 1]
+    };
+    let n = lp.half_edges.len();
+    if n < 3 {
+        return 0.0;
+    }
+    let long = |k: usize| {
+        let e = &s.edges[lp.half_edges[k % n].edge];
+        let [a, b, c] = [0.0, 0.5, 1.0].map(|f| e.curve.point(e.t0 + (e.t1 - e.t0) * f));
+        a.distance(b) + b.distance(c)
+    };
+    long(hi + 1).min(long(hi + n - 1))
+}
+
 /// Materialkeile um eine Kante: Paare von Benutzungen (Indizes in `uses`), die zusammen einen
 /// Keil begrenzen, also beim gedanklichen Aufschneiden der Kante zusammenbleiben. Die
 /// Benutzungen werden nach ihrem Winkel um die Kante geordnet; zwischen zwei Nachbarn liegt
 /// abwechselnd Material und Leere.
 ///
 /// `None`, wenn das nicht eindeutig geht: Kante ohne Richtung, weniger als zwei oder eine
-/// ungerade Zahl von Benutzungen, zwei Flächen in gleicher Richtung um die Kante, oder Material
-/// und Leere wechseln sich nicht ab.
+/// ungerade Zahl von Benutzungen, zwei Flächen, die neben der Kante nicht zu unterscheiden sind,
+/// oder Material und Leere wechseln sich nicht ab. Flächen, die sich an der Kante nur berühren,
+/// trennt ihre Lage ein Stück daneben ([`places`]).
 ///
 /// Bekannte Grenze: Geprüft wird nur im Mittelpunkt der Kante. Für gerade Kanten zwischen Ebenen
 /// ist das genau; bei gekrümmten Flächen oder Kanten könnten sich Keile, die in der Mitte
-/// getrennt sind, zu den Enden hin überschneiden (gekrümmte Berührungen liegen außerhalb des
-/// Umfangs von TP 5a).
+/// getrennt sind, zu den Enden hin überschneiden.
 pub fn edge_wedges(s: &Solid, eid: Id<Edge>, uses: &[EdgeUse]) -> Option<Vec<[usize; 2]>> {
     if uses.len() < 2 || !uses.len().is_multiple_of(2) {
         return None;
@@ -467,23 +551,25 @@ pub fn edge_wedges(s: &Solid, eid: Id<Edge>, uses: &[EdgeUse]) -> Option<Vec<[us
     }
     let e1 = dirs[0].0;
     let e2 = t.cross(e1);
-    let angle = |d: DVec3| {
-        let a = d.dot(e2).atan2(d.dot(e1));
-        if a < 0.0 {
-            a + std::f64::consts::TAU
-        } else {
-            a
-        }
-    };
-    let mut order: Vec<(f64, usize)> = dirs.iter().map(|(d, _)| angle(*d)).zip(0..).collect();
-    order.sort_by(|a, b| a.0.total_cmp(&b.0));
-    const MIN_GAP: f64 = 1e-6;
-    for i in 0..order.len() {
-        let (a, b) = (order[i].0, order[(i + 1) % order.len()].0);
-        let gap = (b - a).rem_euclid(std::f64::consts::TAU);
-        if gap < MIN_GAP {
-            return None;
-        }
+    let leaves: Vec<Leaf> = uses
+        .iter()
+        .zip(&dirs)
+        .map(|(&u, (d, _))| {
+            let surface = &s.faces[u.0].surface;
+            Leaf {
+                surface,
+                edge: m,
+                dir: *d,
+                axes: [e1, e2],
+                width: leaf_width(s, u),
+            }
+        })
+        .collect();
+    let place = places(&leaves);
+    let mut order: Vec<usize> = (0..place.len()).collect();
+    order.sort_by_key(|&i| place[i]);
+    if order.windows(2).any(|w| place[w[0]] == place[w[1]]) {
+        return None;
     }
     // Material liegt bei −n. Zeigt es in Drehrichtung (wachsender Winkel), begrenzt die Fläche
     // den Keil zur nächsten Fläche in Drehrichtung; die hat ihr Material entgegen der Drehrichtung.
@@ -491,12 +577,12 @@ pub fn edge_wedges(s: &Solid, eid: Id<Edge>, uses: &[EdgeUse]) -> Option<Vec<[us
         let (d, n) = dirs[k];
         (-n).dot(t.cross(d)) > 0.0
     };
-    let start = usize::from(!forward_material(order[0].1));
+    let start = usize::from(!forward_material(order[0]));
     let n = order.len();
     let mut pairs = Vec::with_capacity(n / 2);
     for w in 0..n / 2 {
-        let a = order[(start + 2 * w) % n].1;
-        let b = order[(start + 2 * w + 1) % n].1;
+        let a = order[(start + 2 * w) % n];
+        let b = order[(start + 2 * w + 1) % n];
         if !forward_material(a) || forward_material(b) {
             return None;
         }

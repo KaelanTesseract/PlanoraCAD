@@ -218,6 +218,10 @@ mod surfsurf;
 mod tags;
 #[path = "tags_boolean.rs"]
 mod tags_boolean;
+#[path = "tangent_corners.rs"]
+mod tangent_corners;
+#[path = "thread_end_blend.rs"]
+mod thread_end_blend;
 #[path = "thread_form.rs"]
 mod thread_form;
 #[path = "thread_fusion.rs"]
