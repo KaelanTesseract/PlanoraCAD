@@ -5531,7 +5531,7 @@ Sie entstehen, wenn ein Körper je Achse verschieden gestreckt wird. Achse, Rich
 - **Kegelspitze genau auf einem Zylindermantel:** kann abgelehnt werden. In der Spitze hat der Kegel keine Normale, der Schnitt hat dort keine klare Richtung.
 - **Extreme Faktoren** wie (100; 0,02; 1): Verknüpfungen können abgelehnt werden. Die flachen Enden sind dann feiner gekrümmt, als die Suche auflöst.
 - **Sehr flach gedrückte Körper in der Zeichnung:** Liegen zwei Kanten näher zusammen, als die Sichtbarkeit unterscheiden kann, kommt die vorhandene Meldung (Beispiel: Quader mit schräger Bohrung, auf 0,28 mm gedrückt).
-- **STEP-Import:** Beim Zurücklesen werden elliptische Flächen zu Freiformflächen, wie bei jeder gezogenen Ellipse aus einem anderen Programm. Form und Volumen bleiben gleich.
+- ~~**STEP-Import:** Beim Zurücklesen werden elliptische Flächen zu Freiformflächen.~~ Erledigt (T-B22, 2026-12-29): Eine entlang ihrer Normale gezogene Ellipse und der von uns geschriebene ovale Kegel kommen als ovale Flächen zurück, auch ohne Naht in der Datei. Ein ovaler Kegel aus einem anderen Programm mit anderer Freiform-Einteilung bleibt Freiform. Das gilt auch beim Öffnen alter Dateien mit STEP-Körpern: Form und Verweise bleiben, die Fläche heißt jetzt oval.
 - **Achsenkreuz eines schräg liegenden Ovals:** Das Kreuz in der Zeichnung steht immer waagrecht und senkrecht. Liegt das Oval schräg im Blatt (zum Beispiel um 45° gedreht), reichen beide Linien bis zum Rechteck um das Oval und nicht genau bis zu seinem Rand. Ein mitgedrehtes Kreuz gibt es noch nicht. Über die Schnittstelle von Fusion nicht messbar (T-B19); steht in der Liste der Fensterfragen (`plans/2026-12-29-fusion-fensterfragen.md`). Bis dahin bleibt es so.
 - **Lotrechte Ebene und Tangentialebene** an elliptischen Flächen sind nach den gemessenen Regeln der runden Fläche gerechnet (Normale der Fläche, Bogenlänge auf der Ellipse), nicht in Fusion gemessen.
 
@@ -5560,10 +5560,10 @@ In Fusion nicht gemessen, eigene Festlegungen; Prüfpunkte Handtest:
 - **Körper kopieren gilt je Dokument:** Strg+V fügt Körper nur im Dokument ein, aus dem sie stammen; in einem anderen Tab sagt es das. Grund: Eine Kopie hängt am Original im selben Verlauf. In Fusion nicht gemessen.
 
 Bekannte Grenzen, älter als TP 9 (dieselben Körper scheitern ohne die neuen Schritte genauso):
-- **M1, STEP lesen:** Manche selbst geschriebenen Dateien mit angeschnittenem Torus werden abgelehnt („Parameterbereich … mehr als einen Umlauf“), wenn der abgerollte Rand über mehr als eine Periode reicht (`read/topo.rs`); 4 von 150 Versuchen. Beispiel: Torus (4,432; 1,383) minus Quader bei (-2,060; -5,230; -2,022), Größe (5,650; 8,356; 3,360).
-- **M2, dünne Spitze im Netz:** Eine sehr dünne Spitze kann im Anzeigenetz fehlen; Netz geschlossen, exakter Körper richtig. Beispiel: Kegel (6,702361; 3,7255704) minus Kugel r 4,439 bei (2,34052; -0,58374; -0,14121): Netzvolumen 75,59 statt 75,71.
-- **M3, STEP lesen:** „Kante läuft falsch herum“ bei einem von 520 Zufallskörpern.
-- **M4, Masseneigenschaften:** Einer von 520 gültigen Zufallskörpern meldet „nicht messbar“.
+- ~~**M1, STEP lesen:** Angeschnittener Torus wird abgelehnt („mehr als einen Umlauf“).~~ Erledigt (T-B23, 2026-12-29): Ein Rand, der die Fläche nicht umläuft und sich nicht überdeckt, darf abgerollt über eine Periode hinaus reichen. 600 Zufallskörper: vorher 9 abgelehnt, jetzt keiner; von weiteren 1800 scheitert noch einer (Zylinder, dessen Rand sich knapp überdeckt).
+- ~~**M2, dünne Spitze im Netz.**~~ Nicht mehr nachstellbar (T-B25, 2026-12-29): Im Beispiel liegen alle Ecken im Netz, und das Volumen nähert sich mit der Sehnentoleranz dem unabhängig gerechneten Wert 75,7107 (0,05 mm: 75,637; 0,002 mm: 75,707). Test `a_thin_crescent_of_a_cone_minus_a_sphere_is_not_lost`.
+- **M3, STEP lesen:** „Kante läuft falsch herum“ bei einem von 520 Zufallskörpern. Der Körper von damals ist nicht aufgeschrieben. Unter 2400 neuen (2026-12-29) kam die Meldung nicht vor; ein verwandter Fehler dicht am Pol einer Kugel („verdreht“) ist behoben (T-B24).
+- **M4, Masseneigenschaften:** Einer von 520 gültigen Zufallskörpern meldet „nicht messbar“. Unter 2400 neuen Zufallskörpern (2026-12-29) kein Fall; ohne den Körper von damals nicht weiter zu untersuchen.
 - **M5, Randkurve am Torus:** Die Randkurve einer Booleschen Operation an einem Torus ist eine Näherung innerhalb der Modelltoleranz; angezeigte Maße können deshalb um einige 1e-6 mm abweichen. Beispiel: Torus (200; 50) minus Quader ab x = 20 zeigt 100,0000045 statt 100.
 
 ## TP 9 zusammen mit TP 11 – Bohrung an bewegten, kopierten und skalierten Körpern (2026-12-25)

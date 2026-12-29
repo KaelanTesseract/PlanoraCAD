@@ -159,9 +159,14 @@ fn step_roundtrip_keeps_volume_and_closes() {
         let back = read_normal_body(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
         validate(&back).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(back.faces.len(), s.faces.len(), "{name}");
-        assert!(
-            !has(&back, SurfaceKind::EllipticCylinder) && !has(&back, SurfaceKind::EllipticCone)
-        );
+        // T-B22: Ovale Flächen kommen als ovale Flächen zurück, jede mit ihrer Marke.
+        for kind in [SurfaceKind::EllipticCylinder, SurfaceKind::EllipticCone] {
+            let count = |s: &Solid| {
+                let of_kind = s.faces.iter().filter(|(_, f)| f.surface.kind() == kind);
+                of_kind.count()
+            };
+            assert_eq!(count(&back), count(&s), "{name}: {kind:?}");
+        }
         let (a, b) = (volume(&s), volume(&back));
         assert!((a - b).abs() < 1e-7 * a, "{name}: {b} statt {a}");
         // Der gelesene Körper hat auch ein geschlossenes Netz.
@@ -196,4 +201,52 @@ fn names_stay_with_their_bodies() {
     for b in &got.bodies {
         assert!(b.outcome.is_ok(), "{}", b.name);
     }
+}
+
+/// T-B23: Der Rand einer angeschnittenen Ringfläche läuft abgerollt über mehr als einen Umlauf und
+/// wieder zurück. Beispiel aus der Gesamtprüfung TP 9.
+#[test]
+fn a_cut_torus_whose_rim_runs_beyond_one_turn_comes_back() {
+    let torus = planora_kernel::primitives::make_torus(4.432, 1.383);
+    let size = DVec3::new(5.650, 8.356, 3.360);
+    let tool = k()
+        .transform(&k().make_box(size).unwrap(), &at(-2.060, -5.230, -2.022))
+        .unwrap();
+    let s = cut(&torus, &tool, BoolOp::Difference);
+    validate(&s).unwrap();
+    let (text, _) = export(&[("Körper", &s)]);
+    let back = read_normal_body(&text).unwrap();
+    validate(&back).unwrap();
+    assert_eq!(back.faces.len(), s.faces.len());
+    let (a, b) = (volume(&s), volume(&back));
+    assert!((a - b).abs() < 1e-6 * a, "{b} statt {a}");
+    let options = planora_mesh::TessellationOptions {
+        chord_tolerance: 0.02,
+    };
+    let mesh = planora_mesh::tessellate(&back, &options).unwrap();
+    assert!(planora_mesh::is_watertight(&mesh, 1e-5));
+    let m = planora_mesh::mass_properties(&mesh).volume;
+    assert!((m - a).abs() < 0.02 * a, "{m} statt {a}");
+}
+
+/// T-B24: Der Rand läuft dicht am Pol der Kugel vorbei. Grob abgetastet sah er wie ein Umlauf aus,
+/// und die Fläche galt als verdreht. Gefunden mit 600 zufälligen Körpern.
+#[test]
+fn a_rim_close_to_a_sphere_pole_is_not_twisted() {
+    let torus = planora_kernel::primitives::make_torus(4.413992603990369, 3.0758821556727125);
+    let ball = k()
+        .make_sphere(3.2811245223661287)
+        .unwrap()
+        .transformed(&at(
+            -0.6981477291458216,
+            3.7623312020931454,
+            0.2326777615281772,
+        ))
+        .unwrap();
+    let s = cut(&torus, &ball, BoolOp::Difference);
+    let (text, _) = export(&[("Körper", &s)]);
+    let back = read_normal_body(&text).unwrap();
+    validate(&back).unwrap();
+    let (a, b) = (volume(&s), volume(&back));
+    assert!((a - b).abs() < 1e-6 * a, "{b} statt {a}");
 }

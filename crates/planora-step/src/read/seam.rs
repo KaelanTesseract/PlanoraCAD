@@ -291,8 +291,8 @@ fn kind_name(s: &Surface) -> String {
 
 /// Fügt Flächen ohne Naht eine Naht hinzu (P9). Eine Fläche hat keine Naht, wenn sie keinen Rand
 /// hat oder Ränder, die sich um ihre Achse winden (im Parameterraum nach der Regel des Kernels
-/// aufgerollt: Anfang und Ende liegen eine Periode auseinander). Bei Zylinder, Kegel und Kugel
-/// wird so eingefügt (Torus: [`torus_seam`]):
+/// aufgerollt: Anfang und Ende liegen eine Periode auseinander). Bei Zylinder, Kegel (rund
+/// und elliptisch) und Kugel wird so eingefügt (Torus: [`torus_seam`]):
 /// - zwei Kreisschleifen (die untere läuft in Richtung der Außennormale gegen den Uhrzeigersinn,
 ///   die obere andersherum): Naht entlang der Mantellinie (Kugel: Meridian) beim Winkel `u_s`;
 /// - eine Kreisschleife und auf ihrer Seite ein Pol (Kugelkappe, Kegel mit Spitze): Naht vom
@@ -350,7 +350,7 @@ fn insert_seam(raw: &mut RawBody, i: usize, tol: f64) -> Result<(), Skip> {
             Ok(())
         };
     }
-    let polys: Vec<Vec<DVec2>> = f
+    let mut polys: Vec<Vec<DVec2>> = f
         .loops
         .iter()
         .map(|lp| points_to_uv(&surface, same_sense, &raw.loop_points(lp)))
@@ -376,6 +376,16 @@ fn insert_seam(raw: &mut RawBody, i: usize, tol: f64) -> Result<(), Skip> {
             [wu, winding(p, 1, periods[1])]
         })
         .collect();
+    // Dicht an einem Pol kann die grobe Folge falsch aufgerollt sein (scheinbar ein Umlauf mehr);
+    // dann zählt die feine.
+    for ((poly, w), lp) in polys.iter_mut().zip(&windings).zip(&f.loops) {
+        let through_pole = poly
+            .iter()
+            .any(|q| pole_vs.iter().any(|pv| at_pole(q.y, *pv)));
+        if !through_pole && winding(poly, 0, periods[0]) != w[0] {
+            *poly = points_to_uv(&surface, same_sense, &fine_loop_points(raw, &surface, lp));
+        }
+    }
     let winding_loops: Vec<usize> = (0..windings.len())
         .filter(|&k| windings[k] != [0, 0])
         .collect();
@@ -416,7 +426,11 @@ fn insert_seam(raw: &mut RawBody, i: usize, tol: f64) -> Result<(), Skip> {
     }
     if !matches!(
         surface,
-        Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Sphere { .. }
+        Surface::Cylinder { .. }
+            | Surface::Cone { .. }
+            | Surface::Sphere { .. }
+            | Surface::EllipticCylinder { .. }
+            | Surface::EllipticCone { .. }
     ) {
         if f.loops.is_empty() {
             return Err(no_seam());

@@ -62,6 +62,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Behoben
 
+- STEP-Dateien: Ovale Zylinder und Kegel bleiben beim Lesen ovale Flächen und werden nicht mehr zu Freiformflächen. Angeschnittene Ringe und Schnitte dicht am Pol einer Kugel lehnt das Programm nicht mehr ab.
 - „Messen“ zeigt Volumen und Fläche jetzt auch dann richtig, wenn eine geschlossene Freiformfläche eine Bohrung hat.
 - Esc bei offener Auswahlliste schließt nur noch die Liste. Vorher schloss sich das ganze Fenster.
 - Dünne Wände an sehr flachen Bögen lassen sich jetzt ausschneiden. Vorher brach das Programm zum Beispiel bei Radius 1000 mm und 1 mm Wand mit einer Fehlermeldung ab.

@@ -767,7 +767,8 @@ pub fn edge_params(
 /// Genauigkeit `tol_mm`: Bis `2 · tol_mm / Geschwindigkeit` (kleinste Länge je Parameter an den
 /// Randpunkten, Punkte näher als `10 · tol_mm` an einem Pol ausgenommen; mindestens
 /// [`PERIOD_SLACK`], höchstens [`MAX_PERIOD_SLACK`] der Periode) über eine Periode wird der
-/// Bereich auf genau eine Periode gekappt; darüber oder ohne Ausdehnung ist er kein Bereich.
+/// Bereich auf genau eine Periode gekappt; ein Rand ohne Umlauf darf bis unter zwei Perioden
+/// reichen. Darüber oder ohne Ausdehnung ist er kein Bereich.
 pub fn derive_patch_sensed(
     surface: &Surface,
     same_sense: bool,
@@ -837,6 +838,8 @@ fn derive_patch_impl(
     // Kleinste Länge je Parametereinheit an den Randpunkten, je periodischer Richtung.
     let mut speed = [f64::INFINITY; 2];
     let mut through_pole = false;
+    // Umläuft eine Schleife die Fläche in dieser Richtung oder überdeckt sie sich selbst?
+    let mut winds = [false; 2];
     for lp in loops {
         // Jede weitere Schleife beginnt neben dem schon bestimmten Bereich (Loch nahe der
         // Naht): ihr erster Wert wird um Vielfache der Periode an dessen Mitte gelegt.
@@ -902,6 +905,12 @@ fn derive_patch_impl(
                 }
             }
         }
+        if let (Some(a), Some(b)) = (track.first(), track.last()) {
+            for (k, d) in [b.0 - a.0, b.1 - a.1].into_iter().enumerate() {
+                winds[k] |= periods[k]
+                    .is_some_and(|per| !(d.abs() < 0.5 * per) || overlaps_itself(&track, k, per));
+            }
+        }
         for &(u, v, count_u, at_pole) in &track {
             for (k, x) in [u, v].into_iter().enumerate() {
                 if k == 0 && !count_u {
@@ -935,10 +944,16 @@ fn derive_patch_impl(
             let slack = (2.0 * tol_mm / speed[k]).clamp(PERIOD_SLACK * per, MAX_PERIOD_SLACK * per);
             // Über einen Pol hinweg darf `u` weiter reichen (geschlossene Schleife oben geprüft);
             // der Bereich ist dann genau eine Periode.
-            if !(hi[k] - lo[k] <= per + slack) && !(through_pole && k == 0) {
+            let over = !(hi[k] - lo[k] <= per + slack);
+            // Ein Rand, der die Fläche nicht umläuft und sich nicht überdeckt, darf abgerollt über eine Periode hinaus
+            // und wieder zurück laufen (schräg angeschnittener Ring); der Bereich ist dann wie
+            // im Kernel seine ganze Hülle. Knapp über einer Periode ist es ein ungenauer Umlauf.
+            let wide = (1.0 + MAX_PERIOD_SLACK) * per..2.0 * per;
+            let spread = over && !winds[k] && wide.contains(&(hi[k] - lo[k]));
+            if over && !spread && !(through_pole && k == 0) {
                 return Err(Skip(tr!("step-r-param-range-wraps")).into());
             }
-            if hi[k] - lo[k] > per {
+            if hi[k] - lo[k] > per && (!spread || (through_pole && k == 0)) {
                 hi[k] = lo[k] + per;
             }
             // Rundungsrauschen knapp unter einem Vielfachen der Periode bleibt dort (sonst läge
@@ -953,6 +968,50 @@ fn derive_patch_impl(
         u1: hi[0],
         v0: lo[1],
         v1: hi[1],
+    })
+}
+
+/// Überdeckt das Innere der abgerollten Schleife ihr um eine Periode `per` in Richtung `axis`
+/// verschobenes Bild? Dann läge die Fläche dort doppelt. Geprüft an den Punkten und Kantenmitten
+/// des Bildes, nur wenn die Schleife überhaupt weiter als eine Periode reicht.
+fn overlaps_itself(track: &Track, axis: usize, per: f64) -> bool {
+    let pts: Vec<[f64; 2]> = track.iter().map(|t| [t.0, t.1]).collect();
+    let (lo, hi) = pts
+        .iter()
+        .map(|p| p[axis])
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| {
+            (a.min(x), b.max(x))
+        });
+    if hi - lo <= per {
+        return false;
+    }
+    let edges = || (0..pts.len()).map(|i| (pts[i], pts[(i + 1) % pts.len()]));
+    let inside = |q: [f64; 2]| {
+        edges()
+            .filter(|(a, b)| {
+                (a[1] > q[1]) != (b[1] > q[1])
+                    && q[0] < a[0] + (q[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+            })
+            .count()
+            % 2
+            == 1
+    };
+    // Auf ihrer Naht stößt die Schleife an ihr Bild; solche Punkte sagen nichts.
+    let on_rim = |q: [f64; 2]| {
+        edges().any(|(a, b)| {
+            let (d, r) = ([b[0] - a[0], b[1] - a[1]], [q[0] - a[0], q[1] - a[1]]);
+            let len2 = d[0] * d[0] + d[1] * d[1];
+            let t = ((r[0] * d[0] + r[1] * d[1]) / len2.max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
+            (r[0] - t * d[0]).hypot(r[1] - t * d[1]) <= 1e-7 * per
+        })
+    };
+    edges().any(|(a, b)| {
+        [a, [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])]]
+            .into_iter()
+            .any(|mut q| {
+                q[axis] += per;
+                inside(q) && !on_rim(q)
+            })
     })
 }
 

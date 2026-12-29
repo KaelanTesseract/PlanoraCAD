@@ -247,3 +247,33 @@ fn a_cone_apex_has_no_sliver_triangles() {
         }
     }
 }
+
+/// T-B25: Kegel minus Kugel lässt eine sehr dünne Sichel stehen. Volumen unabhängig gerechnet
+/// (Kreis minus Kreislinse je Höhe).
+#[test]
+fn a_thin_crescent_of_a_cone_minus_a_sphere_is_not_lost() {
+    let k = AnalyticKernel::default();
+    let cone = k.make_cone(6.702361, 3.7255704).unwrap();
+    let ball = k
+        .transform(
+            &k.make_sphere(4.439).unwrap(),
+            &DMat4::from_translation(DVec3::new(2.34052, -0.58374, -0.14121)),
+        )
+        .unwrap();
+    let s = boolean(&cone, &ball, BoolOp::Difference, &Tolerance::default()).unwrap();
+    validate(&s).unwrap();
+    // Das Netz nähert sich dem Körper mit der Sehnentoleranz; fehlte die Spitze, bliebe eine Lücke.
+    for chord in [0.1, 0.05, 0.02, 0.01, 0.005, 0.002] {
+        let options = TessellationOptions {
+            chord_tolerance: chord,
+        };
+        let mesh = tessellate(&s, &options).unwrap();
+        assert!(is_watertight(&mesh, 1e-6), "{chord}");
+        let gap = 75.710_689 - mass_properties(&mesh).volume;
+        assert!((0.0..2.0 * chord).contains(&gap), "{chord}: {gap}");
+        for (id, v) in s.vertices.iter() {
+            let near = mesh.positions.iter().any(|p| p.distance(v.point) < 1e-6);
+            assert!(near, "{chord}: Ecke {} fehlt im Netz", id.index());
+        }
+    }
+}
