@@ -1,5 +1,6 @@
 //! Boolesche Operationen (Vereinigen, Abziehen, Schneiden) für Körper mit analytischen Flächen.
 
+mod apex_section;
 mod breaks;
 pub(crate) mod budget;
 mod classify;
@@ -7,6 +8,7 @@ mod compare;
 mod contact;
 mod elliptic_pair;
 mod error;
+mod flat;
 mod general;
 mod imprint;
 mod index;
@@ -234,8 +236,27 @@ fn limit_for(a: &Solid, b: &Solid) -> u64 {
     evaluation_limit(freeform(a) + freeform(b))
 }
 
-/// Gemeinsamer Ablauf von `boolean_limited` und `boolean_cancellable`.
+/// Gemeinsamer Ablauf von `boolean_limited` und `boolean_cancellable`; was an sehr flachen Körpern
+/// scheitert, geht noch einmal durch den gestreckten Raum ([`flat`]).
 fn run(
+    a: &Solid,
+    b: &Solid,
+    op: BoolOp,
+    tol: &Tolerance,
+    max_evaluations: u64,
+    cancel: Option<&AtomicBool>,
+) -> Result<Solid, BooleanError> {
+    let found = run_once(a, b, op, tol, max_evaluations, cancel);
+    match &found {
+        Err(e) if flat::may_help(e) => {
+            let again = |a: &Solid, b: &Solid| run_once(a, b, op, tol, max_evaluations, cancel);
+            flat::rounder(a, b, tol, &again).unwrap_or(found)
+        }
+        _ => found,
+    }
+}
+
+fn run_once(
     a: &Solid,
     b: &Solid,
     op: BoolOp,

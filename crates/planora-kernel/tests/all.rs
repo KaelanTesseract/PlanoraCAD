@@ -208,6 +208,8 @@ mod split_body;
 mod split_faces;
 #[path = "split_oval.rs"]
 mod split_oval;
+#[path = "stretched_corner_cases.rs"]
+mod stretched_corner_cases;
 #[path = "surface_ops.rs"]
 mod surface_ops;
 #[path = "surfsurf.rs"]
