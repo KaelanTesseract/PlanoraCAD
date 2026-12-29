@@ -911,6 +911,8 @@ pub struct AppState {
     pub dimension_tool: crate::dimension_tool::DimensionTool,
     /// Werkzeug „Position“ im Zeichnungsbereich.
     pub balloon_tool: crate::balloon_tool::BalloonTool,
+    /// Blattwerkzeuge nach Fusion (Mittelpunktmarke …).
+    pub sheet_tool: crate::sheet_tool::SheetTool,
     /// Werkzeug „Schnitt“ im Zeichnungsbereich.
     pub section_tool: crate::section_tool::SectionTool,
     /// Offenes Fenster „Maß bearbeiten“.
@@ -1992,6 +1994,7 @@ impl AppState {
             dimension_ui: crate::dimension_state::DimensionUi::default(),
             dimension_tool: crate::dimension_tool::DimensionTool::default(),
             balloon_tool: crate::balloon_tool::BalloonTool::default(),
+            sheet_tool: crate::sheet_tool::SheetTool::default(),
             section_tool: crate::section_tool::SectionTool::default(),
             dimension_dialog: None,
             sheet_dialog: None,
@@ -3349,6 +3352,7 @@ impl AppState {
         self.dialog_marks.clear();
         self.dimension_tool = crate::dimension_tool::DimensionTool::default();
         self.balloon_tool = crate::balloon_tool::BalloonTool::default();
+        self.sheet_tool = crate::sheet_tool::SheetTool::default();
         self.section_tool = crate::section_tool::SectionTool::default();
         self.message = None;
         if self

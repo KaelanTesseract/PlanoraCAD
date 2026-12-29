@@ -7,6 +7,7 @@ use crate::format::*;
 use crate::plugin_blobs;
 use crate::protokoll;
 use planora_compound as pc;
+use planora_drawing::center_mark::{CenterMark, CenterMarkId};
 use planora_drawing::dimension::{
     ChainMode, ChainSpec, DimId, DimKind, DimSpec, EndSel, GeoRef, GeoRefData, TagData,
     Tolerance as DimTolerance, ref_count,
@@ -348,22 +349,28 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
 /// ([`ExtrudeOptions::merge_whole`]). [`decode_version`]
 /// prüft damit auch gelesene Dateien.
 pub fn needs_format_54(s: &Snapshot) -> bool {
-    s.features.iter().any(|f| match &f.kind {
-        FeatureKind::Sketch(sf) => sf.copies.iter().any(|c| match &c.source {
-            CopySource::Projected(_) => true,
-            CopySource::SpunProfile(p) => p.project,
-            CopySource::OnSurface(p) => p.exact,
+    s.drawings.iter().any(has_drawing_tools)
+        || s.features.iter().any(|f| match &f.kind {
+            FeatureKind::Sketch(sf) => sf.copies.iter().any(|c| match &c.source {
+                CopySource::Projected(_) => true,
+                CopySource::SpunProfile(p) => p.project,
+                CopySource::OnSurface(p) => p.exact,
+                _ => false,
+            }),
+            FeatureKind::Pattern(p) => matches!(&p.layout, PatternLayout::Path(p) if p.closed),
+            FeatureKind::Extrude { options, .. } => options
+                .as_ref()
+                .is_some_and(|o| o.op == BodyOp::Join && o.merge_faces && o.merge_whole),
+            FeatureKind::Revolve { options, .. } => options
+                .as_ref()
+                .is_some_and(|o| o.op == BodyOp::Join && o.merge_faces && o.merge_whole),
             _ => false,
-        }),
-        FeatureKind::Pattern(p) => matches!(&p.layout, PatternLayout::Path(p) if p.closed),
-        FeatureKind::Extrude { options, .. } => options
-            .as_ref()
-            .is_some_and(|o| o.op == BodyOp::Join && o.merge_faces && o.merge_whole),
-        FeatureKind::Revolve { options, .. } => options
-            .as_ref()
-            .is_some_and(|o| o.op == BodyOp::Join && o.merge_faces && o.merge_whole),
-        _ => false,
-    })
+        })
+}
+
+/// Enthält die Zeichnung etwas aus den Werkzeugen von O-A9 (Mittelpunktmarken)?
+fn has_drawing_tools(d: &Drawing) -> bool {
+    !d.center_marks.is_empty()
 }
 
 /// Braucht der Stand Format 53? Mindestens ein Schritt „Gewinde“ oder eine Bohrung mit Gewinde, in
@@ -8992,6 +8999,25 @@ fn drawing_to(d: &Drawing, with_marks: bool, with_parts: bool) -> Result<Zeichnu
         } else {
             0
         },
+        mittelpunktmarken: d
+            .center_marks
+            .iter()
+            .map(|m| {
+                Ok(MittelpunktmarkeDto {
+                    id: m.id.0,
+                    ansicht: m.view.0,
+                    bezug: georef_to(&m.geo)
+                        .ok_or_else(|| ProjectError::Invalid(tr!("feature-dim-ref-invalid")))?,
+                    ueberstand: m.over,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?,
+        // Der Zähler geht mit der letzten Marke verloren: Ohne Marken bleibt die Datei wie bisher.
+        naechste_mittelpunktmarke: if d.center_marks.is_empty() {
+            0
+        } else {
+            d.next_center_mark
+        },
         einheit: match d.unit {
             DisplayUnit::Millimeter => None,
             u => Some(u.id().to_string()),
@@ -9100,6 +9126,25 @@ fn drawing_from(origin: &str, d: &ZeichnungDto) -> Result<Drawing> {
             offset: (b.versatz[0], b.versatz[1]),
         });
     }
+    let mark_label = tr!("proj-w-center-mark-counter", name = d.name.as_str());
+    let next_center_mark = counter(
+        origin,
+        &mark_label,
+        d.naechste_mittelpunktmarke,
+        d.mittelpunktmarken.iter().map(|m| m.id),
+    )?;
+    let center_marks = d
+        .mittelpunktmarken
+        .iter()
+        .map(|m| {
+            Ok(CenterMark {
+                id: CenterMarkId(m.id),
+                view: ViewId(m.ansicht),
+                geo: georef_from(origin, &mark_label, &m.bezug)?,
+                over: m.ueberstand,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
     // Fehlt die Einheit (Dateien bis Format 11, Zeichnungen in mm), gilt Millimeter.
     let unit = match d.einheit.as_deref() {
         None => DisplayUnit::Millimeter,
@@ -9130,11 +9175,14 @@ fn drawing_from(origin: &str, d: &ZeichnungDto) -> Result<Drawing> {
         },
         balloons,
         next_balloon,
+        center_marks,
+        next_center_mark,
         unit,
     };
     // Stücklistenblätter und Nummernkreise prüft dieselbe Regel wie beim Anlegen im Dokument;
     // die Meldung nennt die Zeichnung.
     if drawing.balloons.is_empty()
+        && drawing.center_marks.is_empty()
         && drawing.kind == DrawingKind::Views
         && drawing.views.iter().all(|v| v.section.is_none())
     {
@@ -10451,7 +10499,11 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             origin,
             tr!(
                 "proj-since-format",
-                what = tr!("proj-l-projected-axis"),
+                what = if snapshot.drawings.iter().any(has_drawing_tools) {
+                    tr!("proj-l-drawing-tools")
+                } else {
+                    tr!("proj-l-projected-axis")
+                },
                 format = "54"
             ),
         ));

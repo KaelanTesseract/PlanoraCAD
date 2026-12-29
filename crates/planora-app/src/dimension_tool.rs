@@ -909,6 +909,24 @@ fn preview_marks(ctx: &Ctx, drafts: Vec<(DimSpec, Measured)>) -> Vec<Mark> {
 
 /// Führt `f` mit dem Werkzeug aus `state.dimension_tool` aus (herausgenommen, damit `f` auch
 /// den Zustand ändern kann).
+/// Runder Bezug unter dem Klick für eine Mittelpunktmarke: Bezug und Stelle wie beim Radiusmaß.
+/// Gerade Kanten, Ovale und Isometrien werden abgelehnt.
+pub(crate) fn round_reference(
+    state: &AppState,
+    drawing: DrawingId,
+    view: ViewId,
+    hit: &Hit,
+) -> Result<(GeoRef, planora_drawing::center_mark::MarkSpot), Msg> {
+    let c = Ctx::new(state, drawing, view)?;
+    let not_round = || crate::msg!("center-mark-not-round");
+    let geo = c.reference(hit, true).map_err(|_| not_round())?;
+    let m = c
+        .measure(DimKind::Radius, std::slice::from_ref(&geo))
+        .map_err(|_| not_round())?;
+    let spot = planora_drawing::center_mark::MarkSpot::of(&m.anchor).ok_or_else(not_round)?;
+    Ok((geo, spot))
+}
+
 pub fn with_tool<R>(
     state: &mut AppState,
     f: impl FnOnce(&mut DimensionTool, &mut AppState) -> R,

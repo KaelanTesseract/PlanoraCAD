@@ -3120,6 +3120,10 @@ feature-drawing-name-taken = A drawing with this name already exists
 feature-drawing-id-fixed = The id of a drawing cannot be changed
 feature-drawing-kind-fixed = The type of a drawing cannot be changed
 feature-view-unknown = The view does not exist
+feature-center-marks-max = A drawing can have at most { $max } center marks
+feature-center-mark-id = A center mark has an invalid id
+feature-center-mark-view = A center mark needs a view that looks straight at the part
+feature-center-mark-over = A line of the center mark is too long
 feature-balloon-place = The position of the balloon is invalid
 feature-drawing-counter-invalid = The drawing counter is invalid
 feature-drawing-id-invalid = A drawing has an invalid id
@@ -3912,6 +3916,7 @@ proj-w-quoted = "{ $name }"
 proj-w-dimension = Drawing "{ $drawing }", dimension { $id }
 proj-w-dimension-counter = Drawing "{ $name }", dimension
 proj-w-view-counter = Drawing "{ $name }", view
+proj-w-center-mark-counter = Drawing "{ $name }", center mark
 proj-w-balloon-counter = Drawing "{ $name }", balloon
 proj-w-drawing-counter = Drawing
 proj-w-parameter-counter = Parameter
@@ -6284,6 +6289,7 @@ pattern-error-too-big = That would be { $count } new bodies with too many faces 
 mirror-warning-not-joined = Join not possible, multiple bodies were created.
 proj-l-pattern = A pattern or mirror
 proj-l-modeled-thread = Modeled threads
+proj-l-drawing-tools = Center marks, texts and isometric views from other corners
 proj-l-projected-axis = Projected axes and points
 proj-pattern-mixed = The step contains different kinds of objects at the same time.
 proj-pattern-compute = The features have no valid compute option.
@@ -6360,3 +6366,17 @@ mirror-field-plane = Mirror Plane
 mirror-tip-plane = Planar face, origin plane or construction plane.
 mirror-pick-plane = Select the mirror plane.
 mirror-tip-operation = “Join” merges each copy with its original.
+
+center-mark-tool = Center Mark
+center-mark-tool-tip = Puts a cross at the center of a circle or an arc.
+center-mark-hint = Click the edge of a circle, a hole or a fillet. Esc ends the tool.
+center-mark-missed = There is no line here. Click the edge of a circle or a fillet.
+center-mark-not-round = A center mark only works on a circle or arc that you see straight on.
+center-mark-twice = This circle already has a center mark in this view.
+center-mark-isometric = A center mark needs a view that looks straight at the part.
+center-mark-lost-note = { $n ->
+    [one] 1 center mark has lost its circle.
+   *[other] { $n } center marks have lost their circle.
+}
+sheet-tool-read-only = An old version can only be viewed.
+sheet-tool-parts-sheet = This does not work on a parts list sheet.

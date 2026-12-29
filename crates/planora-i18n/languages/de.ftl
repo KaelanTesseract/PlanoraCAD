@@ -3103,6 +3103,10 @@ feature-drawing-name-taken = Eine Zeichnung mit diesem Namen gibt es schon
 feature-drawing-id-fixed = Die Kennung einer Zeichnung lässt sich nicht ändern
 feature-drawing-kind-fixed = Die Art einer Zeichnung lässt sich nicht ändern
 feature-view-unknown = Die Ansicht gibt es nicht
+feature-center-marks-max = Es sind höchstens { $max } Mittelpunktmarken je Zeichnung möglich
+feature-center-mark-id = Eine Mittelpunktmarke hat eine ungültige Kennung
+feature-center-mark-view = Eine Mittelpunktmarke braucht eine Ansicht, die gerade auf das Teil blickt
+feature-center-mark-over = Eine Linie der Mittelpunktmarke ist zu lang
 feature-balloon-place = Die Stelle der Positionsnummer ist ungültig
 feature-drawing-counter-invalid = Der Zeichnungszähler ist ungültig
 feature-drawing-id-invalid = Eine Zeichnung hat eine ungültige Kennung
@@ -3895,6 +3899,7 @@ proj-w-quoted = „{ $name }“
 proj-w-dimension = Zeichnung „{ $drawing }“, Maß { $id }
 proj-w-dimension-counter = Zeichnung „{ $name }“, Maß
 proj-w-view-counter = Zeichnung „{ $name }“, Ansicht
+proj-w-center-mark-counter = Zeichnung „{ $name }“, Mittelpunktmarke
 proj-w-balloon-counter = Zeichnung „{ $name }“, Positionsnummer
 proj-w-drawing-counter = Zeichnung
 proj-w-parameter-counter = Parameter
@@ -6262,6 +6267,7 @@ pattern-error-too-big = Das wären { $count } neue Körper mit zusammen zu viele
 mirror-warning-not-joined = Verbinden nicht möglich, es wurden mehrere Körper erstellt.
 proj-l-pattern = Eine Anordnung oder Spiegelung
 proj-l-modeled-thread = Ein modelliertes Gewinde
+proj-l-drawing-tools = Mittelpunktmarken, Texte und Isometrien aus anderen Ecken
 proj-l-projected-axis = Eine projizierte Achse oder ein projizierter Punkt
 proj-pattern-mixed = Der Schritt enthält verschiedene Arten von Objekten zugleich.
 proj-pattern-compute = Zu den Arbeitsschritten fehlt eine gültige Berechnung.
@@ -6338,3 +6344,17 @@ mirror-field-plane = Spiegelebene
 mirror-tip-plane = Ebene Fläche, Grundebene oder Konstruktionsebene.
 mirror-pick-plane = Wähle die Spiegelebene.
 mirror-tip-operation = „Verbinden“ vereinigt jede Kopie mit ihrem Original.
+
+center-mark-tool = Mittelpunktmarke
+center-mark-tool-tip = Setzt ein Achsenkreuz in die Mitte eines Kreises oder Bogens.
+center-mark-hint = Klick auf den Rand eines Kreises, einer Bohrung oder einer Rundung. Esc beendet.
+center-mark-missed = Hier liegt keine Linie. Klick auf den Rand eines Kreises oder einer Rundung.
+center-mark-not-round = Eine Mittelpunktmarke geht nur an einem Kreis oder Bogen, den du gerade von vorn siehst.
+center-mark-twice = Dieser Kreis hat in dieser Ansicht schon eine Mittelpunktmarke.
+center-mark-isometric = Eine Mittelpunktmarke braucht eine Ansicht, die gerade auf das Teil blickt.
+center-mark-lost-note = { $n ->
+    [one] 1 Mittelpunktmarke hat ihren Kreis verloren.
+   *[other] { $n } Mittelpunktmarken haben ihren Kreis verloren.
+}
+sheet-tool-read-only = Eine alte Version lässt sich nur ansehen.
+sheet-tool-parts-sheet = Auf einem Stücklistenblatt geht das nicht.

@@ -188,6 +188,7 @@ pub mod shape_targets;
 pub mod shape_view;
 pub mod sharp_edges;
 pub mod sheet_dialog;
+pub mod sheet_tool;
 pub mod shell;
 pub mod shell_dialog;
 pub mod shell_info;

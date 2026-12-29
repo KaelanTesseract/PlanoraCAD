@@ -1259,7 +1259,7 @@ fn prepare_counted(
             keys.push(key);
         }
     }
-    let with_dims = !drawing.dimensions.is_empty();
+    let with_dims = !drawing.dimensions.is_empty() || !drawing.center_marks.is_empty();
     let kinds_empty = keys.is_empty();
     progress.set_total((keys.len() as u64 + u64::from(with_dims)).max(1));
     // Kreise an ausgeblendeten Körpern ruhen: Sie fehlen auf dem Blatt und sind nicht verloren.

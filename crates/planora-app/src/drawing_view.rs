@@ -28,6 +28,7 @@ use crate::export_dialog::{REPAINT, shorten_for_display};
 use crate::icons::{self, Icon};
 use crate::msg::{Msg, MsgArg};
 use crate::section_tool;
+use crate::sheet_tool::{self, Picked, PlacedMark, SheetToolKind};
 use crate::shell::{self, ShellMode, ShellRects, ShellState};
 use crate::state::AppState;
 use crate::{shell_panels, theme, viewport};
@@ -42,6 +43,7 @@ use planora_drawing::annotate::{
     leader_angle,
 };
 use planora_drawing::balloon::{BalloonMarks, add_balloon_marks};
+use planora_drawing::center_mark::{ARMS, CenterMarkId};
 use planora_drawing::dimension::{ArcSpan, DimId, DimSpec};
 use planora_drawing::out2d::Out2d;
 use planora_drawing::parts::{PARTS_ON_SHEET, page_rows};
@@ -1062,6 +1064,12 @@ enum Drag {
         at: DVec2,
         start: (f64, f64),
     },
+    /// Griff am Arm einer Mittelpunktmarke; ins Dokument erst beim Loslassen.
+    MarkArm {
+        origin: Pos2,
+        mark: PlacedMark,
+        arm: usize,
+    },
 }
 
 /// Aktion aus der Werkzeugleiste.
@@ -1083,6 +1091,8 @@ enum Action {
     Tool(ToolMode),
     /// Werkzeug „Position“ ein- oder ausschalten.
     BalloonTool,
+    /// Blattwerkzeug (Mittelpunktmarke …) ein- oder ausschalten.
+    SheetTool(SheetToolKind),
     /// Werkzeug „Schnitt“ ein- oder ausschalten.
     SectionTool,
     /// Eingabe im Ansichtsfeld einer Schnittansicht.
@@ -1122,6 +1132,7 @@ pub(crate) fn toggle_dimension_tool(state: &mut AppState) {
     if state.dimension_tool.is_active() {
         state.balloon_tool.set_active(false);
         state.section_tool.set_active(false);
+        state.sheet_tool.set(None);
     }
 }
 
@@ -1133,6 +1144,7 @@ pub(crate) fn toggle_balloon_tool(state: &mut AppState) {
     if on {
         state.dimension_tool.set_mode(ToolMode::Off);
         state.section_tool.set_active(false);
+        state.sheet_tool.set(None);
     }
 }
 
@@ -1216,6 +1228,12 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
     {
         state.balloon_tool.set_active(false);
     }
+    if let Some(kind) = state.sheet_tool.active()
+        && (sheet_tool::blocked(kind, &drawing, editable).is_some()
+            || state.sketch_session.is_some())
+    {
+        state.sheet_tool.set(None);
+    }
     let selected_spec = state
         .drawing_ui
         .selected_view
@@ -1276,14 +1294,17 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
             state.dimension_tool.set_mode(m);
             state.balloon_tool.set_active(false);
             state.section_tool.set_active(false);
+            state.sheet_tool.set(None);
         }
         Some(Action::BalloonTool) => toggle_balloon_tool(state),
+        Some(Action::SheetTool(kind)) => sheet_tool::toggle(state, kind),
         Some(Action::SectionTool) => {
             let on = !state.section_tool.is_active();
             state.section_tool.set_active(on);
             if on {
                 state.dimension_tool.set_mode(ToolMode::Off);
                 state.balloon_tool.set_active(false);
+                state.sheet_tool.set(None);
             }
         }
         Some(Action::Section(edit)) => {
@@ -1325,6 +1346,12 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
             .insert(0, balloon_tool::lost_note(lost_balloons));
         red += 1;
     }
+    let lost_marks = sheet_tool::lost_marks(&dims);
+    if lost_marks > 0 {
+        let note = crate::msg!("center-mark-lost-note", n = lost_marks);
+        notes.texts.insert(0, note);
+        red += 1;
+    }
     // Ausgeblendete Körper fehlen in der Stückliste (Wunsch von Dennis); nur auf dem Bildschirm.
     if let Some(n) = state
         .document
@@ -1348,7 +1375,8 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
         .dimension_tool
         .message()
         .or(state.balloon_tool.message())
-        .or(state.section_tool.message());
+        .or(state.section_tool.message())
+        .or(state.sheet_tool.message());
     let message = rejected
         .clone()
         .or_else(|| state.dimension_tool.notice())
@@ -1358,6 +1386,7 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
         .hint()
         .or_else(|| state.balloon_tool.is_active().then(balloon_tool::hint))
         .or_else(|| state.section_tool.hint())
+        .or_else(|| state.sheet_tool.hint())
         .or(note)
         .unwrap_or_else(default_hint);
     let note_texts: Vec<String> = notes.texts.iter().map(Msg::text).collect();
@@ -1692,6 +1721,11 @@ fn tool_field(
                     {
                         action = Some(Action::BalloonTool);
                     }
+                    for kind in SheetToolKind::ALL {
+                        if sheet_tool_button(ui, state, drawing, kind, editable) {
+                            action = Some(Action::SheetTool(kind));
+                        }
+                    }
                 });
                 ui.add_space(below);
             });
@@ -1709,6 +1743,38 @@ fn tool_field(
         },
     );
     action
+}
+
+/// Schalter eines Blattwerkzeugs: nur das Symbol, damit die Zeile kurz bleibt; Name und Taste
+/// stehen im Hinweis. Liefert, ob geklickt wurde.
+fn sheet_tool_button(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    drawing: &Drawing,
+    kind: SheetToolKind,
+    editable: bool,
+) -> bool {
+    let p = theme::palette(state.dark);
+    let why = sheet_tool::blocked(kind, drawing, editable);
+    let on = state.sheet_tool.is(kind);
+    let button = if on {
+        egui::Button::new(icons::text(
+            kind.icon(),
+            icons::LABEL_ICON_SIZE,
+            p.on_accent,
+        ))
+        .fill(p.accent)
+        .selected(true)
+    } else {
+        icon_only(kind.icon())
+    };
+    let enabled = why.is_none();
+    let r = ui
+        .add_enabled(enabled, flat(button))
+        .on_hover_ui(|ui| tool_tip(ui, kind.action(), &kind.label(), &kind.tip()))
+        .on_disabled_hover_text(format!("{}: {}", kind.label(), why.unwrap_or_default()));
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, kind.label()));
+    r.clicked()
 }
 
 /// Breite des Auswahlfelds der Maßarten: die längste Bezeichnung mit Pfeil und Rand (so bleibt
@@ -2270,6 +2336,7 @@ fn select_balloon(state: &mut AppState, b: BalloonId) {
     state.drawing_ui.selected_balloon = Some(b);
     state.drawing_ui.selected_view = None;
     state.drawing_ui.selected_dim = None;
+    state.drawing_ui.picked = None;
 }
 
 /// Klick mit eingeschaltetem Werkzeug „Position“ an der Blattstelle `at`: auf einer Linie eines
@@ -2522,6 +2589,18 @@ fn canvas_ui(
     // Mit eingeschaltetem Werkzeug „Schnitt“ setzen zwei Klicks die Schnittlinie; Ansichten, Maße
     // und Kreise lassen sich dabei weder wählen noch ziehen.
     let section_on = editable && state.section_tool.is_active();
+    // Mit einem Blattwerkzeug gehören Klicks dem Werkzeug; ziehen lässt sich dann nichts.
+    let sheet_on = state.sheet_tool.active().filter(|_| editable);
+    let center_marks = sheet_tool::placed_marks(state, &drawing, &dims);
+    let hit_mark = |pos: Pos2| mark_hit(&center_marks, &to_screen0, pos);
+    let picked = state.drawing_ui.picked;
+    let grip_at = |pos: Pos2| {
+        let m = center_marks
+            .iter()
+            .find(|m| Some(Picked::Mark(m.id)) == picked)?;
+        let near = |p: &DVec2| to_screen0(*p).distance(pos) <= GRIP_PX;
+        Some((*m, m.ends().iter().position(near)?))
+    };
 
     // Zoom um den Zeiger (Mausrad, Zwei-Finger-Geste).
     if response.hovered()
@@ -2550,8 +2629,15 @@ fn canvas_ui(
                     origin,
                     start: state.drawing_ui.pan,
                 })
-            } else if response.dragged_by(PointerButton::Primary) && !tool_on && !section_on {
-                if let Some(b) = hit_balloon(origin) {
+            } else if response.dragged_by(PointerButton::Primary)
+                && !tool_on
+                && !section_on
+                && sheet_on.is_none()
+            {
+                let grip = grip_at(origin).filter(|_| editable);
+                if let Some((mark, arm)) = grip {
+                    Some(Drag::MarkArm { origin, mark, arm })
+                } else if let Some(b) = hit_balloon(origin) {
                     select_balloon(state, b);
                     let at = balloons0.iter().find(|x| x.id == b).map(|x| x.centre);
                     let start = drawing.balloon(b).map(|x| x.offset);
@@ -2571,6 +2657,7 @@ fn canvas_ui(
                     state.drawing_ui.selected_dim = Some(dm.id);
                     state.drawing_ui.selected_view = None;
                     state.drawing_ui.selected_balloon = None;
+                    state.drawing_ui.picked = None;
                     let from = screen_to_sheet(canvas, sheet_mm, zoom0, pan0, origin);
                     editable
                         .then(|| dim_part(state, &drawing, model, &dims, dm, on_text, from))
@@ -2585,6 +2672,7 @@ fn canvas_ui(
                         state.drawing_ui.selected_view = Some(view);
                         state.drawing_ui.selected_dim = None;
                         state.drawing_ui.selected_balloon = None;
+                        state.drawing_ui.picked = None;
                         let start = drawing.view(view)?.placement;
                         editable.then_some(Drag::View {
                             origin,
@@ -2602,6 +2690,7 @@ fn canvas_ui(
     let drag: Option<Drag> = ctx.data(|d| d.get_temp(drag_id())).flatten();
     // Versatz des gezogenen Kreises in diesem Bild (das Dokument ändert sich erst beim Loslassen).
     let mut live: Option<(BalloonId, (f64, f64))> = None;
+    let mut live_mark: Option<PlacedMark> = None;
     if let Some(drag) = drag
         && (response.dragged() || response.drag_stopped())
         && let Some(pos) = response
@@ -2652,6 +2741,28 @@ fn canvas_ui(
                     }
                 }
             }
+            Drag::MarkArm {
+                origin,
+                mut mark,
+                arm,
+            } => {
+                let delta = pos - origin;
+                let by = DVec2::new(f64::from(delta.x) / k0, -f64::from(delta.y) / k0);
+                mark.over = mark.dragged(arm, by);
+                if !response.drag_stopped() {
+                    live_mark = Some(mark);
+                } else {
+                    // Ein Schritt je Ziehen.
+                    let r = state.document.update_drawing(id, |d| {
+                        if let Some(x) = d.center_marks.iter_mut().find(|x| x.id == mark.id) {
+                            x.over = mark.over;
+                        }
+                    });
+                    if let Err(e) = r {
+                        state.message = Some(e.to_string());
+                    }
+                }
+            }
             Drag::Balloon {
                 origin,
                 id: b,
@@ -2694,6 +2805,24 @@ fn canvas_ui(
         } else if section_on {
             let at = screen_to_sheet(canvas, sheet_mm, zoom0, pan0, pos);
             section_tool::click(state, id, at, k0);
+        } else if let Some(SheetToolKind::CenterMark) = sheet_on {
+            let at = screen_to_sheet(canvas, sheet_mm, zoom0, pan0, pos);
+            let polys = polylines_cached(&ctx, &sheet, lines_gen, k0);
+            let r = match tool_hit(&sheet, &polys, &to_screen0, pos) {
+                Some((view, origin)) => {
+                    let hit = Hit {
+                        origin,
+                        at,
+                        px_per_mm: k0,
+                    };
+                    sheet_tool::place_mark(state, id, view, &hit).map(|_| ())
+                }
+                None => Err(crate::msg!("center-mark-missed")),
+            };
+            // Der zweite Klick eines Doppelklicks trifft die eben gesetzte Marke.
+            if !response.double_clicked() {
+                state.sheet_tool.set_message(r.err());
+            }
         } else if let Some(b) = hit_balloon(pos) {
             select_balloon(state, b);
             state.balloon_tool.set_message(None);
@@ -2702,11 +2831,15 @@ fn canvas_ui(
             let polys = polylines_cached(&ctx, &sheet, lines_gen, k0);
             let found = tool_hit(&sheet, &polys, &to_screen0, pos);
             balloon_click(state, id, found, at);
+        } else if let Some(m) = hit_mark(pos) {
+            state.drawing_ui.clear_selection();
+            state.drawing_ui.picked = Some(Picked::Mark(m));
         } else if let Some((i, _)) = hit_dim(pos) {
             let dim = dim_marks[i].id;
             state.drawing_ui.selected_dim = Some(dim);
             state.drawing_ui.selected_view = None;
             state.drawing_ui.selected_balloon = None;
+            state.drawing_ui.picked = None;
             // Doppelklick auf ein Maß öffnet „Maß bearbeiten“ (in einer alten Version nur zum Ansehen).
             if response.double_clicked() {
                 crate::dimension_dialog::open(state, id, dim, !editable);
@@ -2723,6 +2856,7 @@ fn canvas_ui(
             state.drawing_ui.selected_view = on_line.flatten().or_else(|| hit(pos));
             state.drawing_ui.selected_dim = None;
             state.drawing_ui.selected_balloon = None;
+            state.drawing_ui.picked = None;
         }
     }
     // Tasten nicht, solange ein Textfeld die Tastatur hat.
@@ -2737,10 +2871,13 @@ fn canvas_ui(
             if !state.section_tool.cancel() {
                 state.section_tool.set_active(false);
             }
+        } else if sheet_on.is_some() {
+            state.sheet_tool.set(None);
         } else {
             state.drawing_ui.selected_view = None;
             state.drawing_ui.selected_dim = None;
             state.drawing_ui.selected_balloon = None;
+            state.drawing_ui.picked = None;
         }
     }
     // Entf löscht den gewählten Nummernkreis – nur, wenn die Taste dem Blatt gilt.
@@ -2752,6 +2889,14 @@ fn canvas_ui(
         && ui.input(|i| i.key_pressed(egui::Key::Delete))
     {
         balloon_tool::delete_selected(state);
+    }
+    if editable
+        && !typing
+        && sheet_keys
+        && state.drawing_ui.picked.is_some()
+        && ui.input(|i| i.key_pressed(egui::Key::Delete))
+    {
+        sheet_tool::delete_picked(state, id);
     }
     // Tooltip mit dem Grund über einem Kreis, dessen Teil fehlt, oder einem Maß, das seinen
     // Bezug verloren hat.
@@ -2858,11 +3003,17 @@ fn canvas_ui(
         .filter(|b| Some(b.id) == accent_balloon)
         .flat_map(|b| b.marks.iter())
         .collect();
+    // Die gewählte Mittelpunktmarke (beim Ziehen mit den neuen Längen) in der Akzentfarbe.
+    let picked_mark = sheet_tool::placed_marks(state, &drawing, &dims)
+        .into_iter()
+        .find(|m| state.drawing_ui.picked == Some(Picked::Mark(m.id)));
+    let picked_lines = picked_mark.map_or_else(Vec::new, |m| m.marks());
+    let shown_mark = live_mark.or(picked_mark);
     let mut marks_drawn = 0;
     let f_sheet = sheet_scale(sheet.sheet);
     for v in &sheet.views {
         for m in &v.marks {
-            if selected.contains(m) || skip.contains(&m) {
+            if selected.contains(m) || skip.contains(&m) || picked_lines.contains(m) {
                 continue;
             }
             let color = match mark_kind(m) {
@@ -2885,6 +3036,26 @@ fn canvas_ui(
     for m in selected.iter().chain(accent_marks) {
         paint_mark(&painter, m, theme::SHEET_SELECTED, &to_screen, k, f_sheet);
         marks_drawn += 1;
+    }
+    if let Some(mark) = shown_mark {
+        for m in &mark.marks() {
+            paint_mark(&painter, m, theme::SHEET_SELECTED, &to_screen, k, f_sheet);
+            marks_drawn += 1;
+        }
+        if editable && sheet_on.is_none() {
+            for (end, dir) in mark.ends().iter().zip(ARMS) {
+                let d = vec2(dir.x as f32, -dir.y as f32);
+                let (p, side) = (to_screen(*end), vec2(-d.y, d.x) * GRIP_HALF_PX);
+                painter.add(Shape::convex_polygon(
+                    vec![p + side, p + d * GRIP_LEN_PX, p - side],
+                    theme::SHEET_GRIP,
+                    Stroke::NONE,
+                ));
+            }
+        }
+    }
+    if sheet_on.is_some() && response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
     }
     // Vorschau des Werkzeugs „Maß“ am Zeiger (dieselben Markierungen wie das gesetzte Maß).
     let mut preview_drawn = 0;
@@ -3299,6 +3470,30 @@ fn paint_mark(
             }
         }
     }
+}
+
+/// Fangweite (Pixel) eines Griffs um das Ende eines Arms.
+const GRIP_PX: f32 = 10.0;
+/// Länge und halbe Breite des Pfeils am Ende eines Arms (Pixel).
+const GRIP_LEN_PX: f32 = 9.0;
+const GRIP_HALF_PX: f32 = 5.0;
+
+/// Mittelpunktmarke unter `pos`: die nächste Linie im Abstand bis [`PICK_PX`].
+fn mark_hit(
+    marks: &[PlacedMark],
+    to_screen: &dyn Fn(DVec2) -> Pos2,
+    pos: Pos2,
+) -> Option<CenterMarkId> {
+    let dist = |m: &PlacedMark| {
+        let [r, t, l, b] = m.ends().map(to_screen);
+        screen_seg_dist(pos, l, r).min(screen_seg_dist(pos, b, t))
+    };
+    marks
+        .iter()
+        .map(|m| (dist(m), m.id))
+        .filter(|(d, _)| *d <= PICK_PX)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, id)| id)
 }
 
 /// Abstand (Pixel) des Punkts `p` vom Dreieck/Viereck `poly` (null innen).

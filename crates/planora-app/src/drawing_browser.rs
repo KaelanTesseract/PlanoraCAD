@@ -573,6 +573,7 @@ fn run(state: &mut AppState, action: Action, read_only: bool) {
             select_drawing(state, id);
             if open_drawing(state, id) {
                 state.drawing_ui.selected_view = Some(view);
+                state.drawing_ui.picked = None;
             }
         }
         _ if read_only => {}

@@ -5,6 +5,7 @@
 pub mod annotate;
 pub mod balloon;
 pub mod basis;
+pub mod center_mark;
 pub mod centerline;
 pub mod dimension;
 pub mod dxf;

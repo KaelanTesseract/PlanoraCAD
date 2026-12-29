@@ -374,6 +374,9 @@ pub struct Drawing {
     /// Nummernkreise (Positionsnummern) der Ansichten.
     pub balloons: Vec<Balloon>,
     pub next_balloon: u64,
+    /// Einzeln gesetzte Mittelpunktmarken.
+    pub center_marks: Vec<crate::center_mark::CenterMark>,
+    pub next_center_mark: u64,
     /// Maßeinheit der Zeichnung (Maßzahlen, Toleranzen, Vermerk im Schriftfeld). Gehört zur
     /// Zeichnung, nicht zur Einstellung: dieselbe Zeichnung sieht überall gleich aus. Blatt,
     /// Strichstärken und Schriftfeld bleiben in mm.
@@ -396,6 +399,8 @@ impl Drawing {
             kind: DrawingKind::Views,
             balloons: Vec::new(),
             next_balloon: 1,
+            center_marks: Vec::new(),
+            next_center_mark: 1,
             unit: planora_i18n::DisplayUnit::Millimeter,
         }
     }
@@ -531,6 +536,7 @@ impl Drawing {
         self.views.retain(|v| !removed.contains(&v.id));
         self.dimensions.retain(|m| !removed.contains(&m.view));
         self.balloons.retain(|b| !removed.contains(&b.view));
+        self.center_marks.retain(|m| !removed.contains(&m.view));
         removed
     }
 

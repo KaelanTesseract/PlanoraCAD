@@ -460,6 +460,7 @@ pub fn create(
     ui.selected_view = Some(id);
     ui.selected_dim = None;
     ui.selected_balloon = None;
+    ui.picked = None;
     Ok(id)
 }
 
@@ -811,4 +812,5 @@ pub fn select(state: &mut AppState, view: ViewId) {
     ui.selected_view = Some(view);
     ui.selected_dim = None;
     ui.selected_balloon = None;
+    ui.picked = None;
 }

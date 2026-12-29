@@ -625,13 +625,14 @@ action_table! {
     /// dann nur entlang der Ebenennormale. Wirkt nur, solange die Taste gehalten wird
     /// ([`super::dispatch::held`]); `run_action` tut nichts.
     SketchLockZ, "skizze.z_sperren", "action-sketch-lock-z", Sketch, [key(Key::ArrowUp)];
-    // Zeichnung: die vorhandenen Werkzeuge (wie ihr Schalter). Mittelpunktmarke C, Verschieben
-    // M, Projizierte Ansicht P und Text T kommen erst mit ihrer Funktion; Entf (Nummernkreis
+    // Zeichnung: die vorhandenen Werkzeuge (wie ihr Schalter). Entf (Gewähltes
     // löschen) ist fest (`drawing_view`).
     /// Werkzeug „Maß“ ein/aus (Fusion „Bemaßung“).
     DrawingDimension, "zeichnung.mass", "action-drawing-dimension", Drawing, [key(Key::D)];
     /// Werkzeug „Position“ ein/aus (Fusion „Ballon“).
     DrawingBalloon, "zeichnung.position", "action-drawing-balloon", Drawing, [key(Key::B)];
+    /// Werkzeug „Mittelpunktmarke“ ein/aus.
+    DrawingCenterMark, "zeichnung.mittelpunktmarke", "center-mark-tool", Drawing, [key(Key::C)];
     // Zeichenfläche eines Plug-in-Arbeitsbereichs (Plug-ins Etappe 3): die Bedienung der Fläche
     // selbst; Löschen und alles Weitere sind Befehle des Plug-ins.
     /// Fang auf das Gitter ein/aus (wie in der Skizze).

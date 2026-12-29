@@ -779,6 +779,8 @@ pub const SHEET_LOST: Color32 = Color32::from_rgb(0xd0, 0x1c, 0x1c);
 /// Gewähltes Maß auf dem Papier: ein kräftiges Blau, das auf Weiß gut lesbar ist (das Papier ist
 /// in beiden Themen weiß).
 pub const SHEET_SELECTED: Color32 = Color32::from_rgb(0x1f, 0x6f, 0xe0);
+/// Pfeilgriffe auf dem Papier (Enden einer gewählten Mittelpunktmarke).
+pub const SHEET_GRIP: Color32 = Color32::from_gray(110);
 /// Leerer Fortschrittsbalken einer Ansicht auf dem Papier.
 pub const SHEET_PROGRESS_TRACK: Color32 = Color32::from_gray(225);
 /// Schatten unter dem Papier.

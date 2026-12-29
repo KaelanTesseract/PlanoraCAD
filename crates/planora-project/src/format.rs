@@ -1246,6 +1246,12 @@ const MAX_FILE_POSITIONS: usize = planora_drawing::parts::MAX_BALLOONS + 1;
 /// Höchstzahl der Zeilentexte beim Lesen; mehr bricht das Lesen ab.
 const MAX_FILE_OVERRIDES: usize = planora_drawing::parts::MAX_OVERRIDES;
 
+fn de_center_marks<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<MittelpunktmarkeDto>, D::Error> {
+    de_capped(d, planora_drawing::center_mark::MAX_CENTER_MARKS + 1)
+}
+
 fn de_positions<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<PositionDto>, D::Error> {
     de_capped(d, MAX_FILE_POSITIONS)
 }
@@ -1415,6 +1421,16 @@ fn de_refs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<BezugDto>, D::E
     de_bounded(d, MAX_FILE_DIM_REFS, || tr!("proj-l-references"))
 }
 
+/// Mittelpunktmarke einer Ansicht (ab Format 54). `ueberstand`: rechts, oben, links, unten in
+/// Blatt-mm.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct MittelpunktmarkeDto {
+    pub id: u64,
+    pub ansicht: u64,
+    pub bezug: BezugDto,
+    pub ueberstand: [f64; 4],
+}
+
 /// Eine Zeichnung (ab Format 4).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct ZeichnungDto {
@@ -1458,6 +1474,17 @@ pub struct ZeichnungDto {
     /// Kennungen ableiten“.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub naechste_position: u64,
+    /// Einzeln gesetzte Mittelpunktmarken (ab Format 54). Leer heißt: fehlt.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_center_marks"
+    )]
+    pub mittelpunktmarken: Vec<MittelpunktmarkeDto>,
+    /// Nächste Kennung einer Mittelpunktmarke (ab Format 54); 0 oder fehlend heißt „aus den
+    /// Kennungen ableiten“.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub naechste_mittelpunktmarke: u64,
     /// Maßeinheit der Zeichnung (ab Format 12): `"in"` für Zoll. Fehlt bei Millimeter, damit
     /// Zeichnungen in mm Byte für Byte bleiben wie bisher.
     #[serde(default, skip_serializing_if = "Option::is_none")]

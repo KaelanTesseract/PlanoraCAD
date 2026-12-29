@@ -44,6 +44,7 @@
 //! außen, tangential und lesbar (gedreht → eine Texthöhe weiter außen).
 
 use crate::balloon::PositionPen;
+use crate::center_mark::{CenterMark, MarkSpot};
 use crate::centerline::CenterLine;
 use crate::dimension::{
     ACROSS_TOL, Anchor, ArcSpan, ChainMode, DimError, DimId, DimKind, DimSpec, Measured, Tolerance,
@@ -206,6 +207,9 @@ pub struct ResolvedDims {
     /// Maße an ausgeblendeten Körpern: Sie ruhen (stehen nicht in `by_view`, sind weder
     /// gemessen noch verloren).
     pub resting: BTreeSet<DimId>,
+    /// Mittelpunktmarken je Ansicht mit ihrer aufgelösten Stelle (`None`: Bezug verloren). Marken
+    /// an ausgeblendeten Körpern fehlen ganz.
+    pub centers: BTreeMap<ViewId, Vec<(CenterMark, Option<MarkSpot>)>>,
 }
 
 /// Text eines Maßes: Haupttext (Höhe `DIM_TEXT_H`) und optional zwei gestapelte Zeilen

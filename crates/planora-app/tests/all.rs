@@ -580,6 +580,8 @@ mod shape_section;
 mod shape_view;
 #[path = "sheet_dialog.rs"]
 mod sheet_dialog;
+#[path = "sheet_tool.rs"]
+mod sheet_tool;
 #[path = "sheet_view.rs"]
 mod sheet_view;
 #[path = "shell_app.rs"]

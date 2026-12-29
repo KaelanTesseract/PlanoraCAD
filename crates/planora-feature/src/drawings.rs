@@ -4,6 +4,7 @@ use crate::error::FeatureError;
 use crate::model::Document;
 use crate::parts_sheets::{follow_page_delete, page_of, parts_sheet_rename};
 use planora_drawing::basis::Basis;
+use planora_drawing::center_mark::MAX_CENTER_MARKS;
 use planora_drawing::model::{Balloon, BalloonId};
 use planora_drawing::parts::{BodyKey, MAX_BALLOONS};
 use planora_drawing::sheet_info::{ProjectInfo, SheetInfo, Stamp, validate_project_info};
@@ -56,7 +57,11 @@ pub fn validate_drawing(d: &Drawing) -> Result<(), String> {
             if page == 0 {
                 return Err(tr!("feature-parts-page-number"));
             }
-            if !d.views.is_empty() || !d.dimensions.is_empty() || !d.balloons.is_empty() {
+            if !d.views.is_empty()
+                || !d.dimensions.is_empty()
+                || !d.balloons.is_empty()
+                || !d.center_marks.is_empty()
+            {
                 return Err(tr!("feature-parts-sheet-empty"));
             }
         }
@@ -134,6 +139,7 @@ pub fn validate_drawing(d: &Drawing) -> Result<(), String> {
     }
     sections_ok_on(d, d.sheet)?;
     validate_balloons(d)?;
+    validate_center_marks(d)?;
     if let Some(info) = &d.info {
         planora_drawing::sheet_info::validate_sheet_info(info)?;
     }
@@ -172,6 +178,36 @@ fn validate_section(
     }
     if !sec.offset.is_finite() || sec.offset.abs() > MAX_POS_MM {
         return Err(tr!("feature-section-offset"));
+    }
+    Ok(())
+}
+
+/// Prüft die Mittelpunktmarken: Anzahl, Kennungen, Ansicht und Überstand.
+fn validate_center_marks(d: &Drawing) -> Result<(), String> {
+    if d.center_marks.len() > MAX_CENTER_MARKS {
+        return Err(tr!(
+            "feature-center-marks-max",
+            max = MAX_CENTER_MARKS.to_string()
+        ));
+    }
+    let mut ids = HashSet::with_capacity(d.center_marks.len());
+    for m in &d.center_marks {
+        if m.id.0 == 0 || m.id.0 >= d.next_center_mark || !ids.insert(m.id) {
+            return Err(tr!("feature-center-mark-id"));
+        }
+        if !d.view(m.view).is_some_and(|v| v.kind.is_normal()) {
+            return Err(tr!("feature-center-mark-view"));
+        }
+        if !crate::dimensions::geo_ref_ok(&m.geo) {
+            return Err(tr!("feature-dim-ref-invalid"));
+        }
+        if !m
+            .over
+            .iter()
+            .all(|x| x.is_finite() && x.abs() <= MAX_POS_MM)
+        {
+            return Err(tr!("feature-center-mark-over"));
+        }
     }
     Ok(())
 }

@@ -148,6 +148,8 @@ pub struct DrawingUi {
     pub selected_dim: Option<DimId>,
     /// Im Zeichnungsbereich gewählter Nummernkreis (schließt Ansicht und Maß aus).
     pub selected_balloon: Option<BalloonId>,
+    /// Gewählte Mittelpunktmarke (schließt die drei anderen aus).
+    pub picked: Option<crate::sheet_tool::Picked>,
     /// Letzte Meldung zu den Maßen (etwa nach „Maße vorschlagen“) für die Hinweiszeile.
     pub dim_message: Option<Msg>,
     /// Stand zur Meldung (Änderungszähler, gewählte Ansicht, gewähltes Maß); weicht der
@@ -173,6 +175,7 @@ impl Default for DrawingUi {
             selected_view: None,
             selected_dim: None,
             selected_balloon: None,
+            picked: None,
             dim_message: None,
             dim_message_key: None,
             selected_drawing: None,
@@ -292,6 +295,7 @@ impl DrawingUi {
             self.selected_view = None;
             self.selected_dim = None;
             self.selected_balloon = None;
+            self.picked = None;
             return;
         };
         if self
@@ -299,6 +303,9 @@ impl DrawingUi {
             .is_some_and(|v| drawing.view(v).is_none())
         {
             self.selected_view = None;
+        }
+        if self.picked.is_some_and(|p| !p.exists(drawing)) {
+            self.picked = None;
         }
         if self
             .selected_dim
@@ -314,10 +321,19 @@ impl DrawingUi {
         }
     }
 
+    /// Auf dem Blatt ist nichts mehr gewählt.
+    pub fn clear_selection(&mut self) {
+        self.selected_view = None;
+        self.selected_dim = None;
+        self.selected_balloon = None;
+        self.picked = None;
+    }
+
     fn reset_sheet_view(&mut self) {
         self.selected_view = None;
         self.selected_dim = None;
         self.selected_balloon = None;
+        self.picked = None;
         self.dim_message = None;
         self.dim_message_key = None;
         self.zoom = 1.0;
@@ -365,6 +381,7 @@ impl DrawingUi {
             self.selected_view = None;
             self.selected_dim = None;
             self.selected_balloon = None;
+            self.picked = None;
             // Die Zeichnung gibt es nicht mehr: eine neue mit derselben Kennung (anderes
             // Dokument) beginnt frisch.
             self.last_drawing = None;
@@ -379,6 +396,9 @@ impl DrawingUi {
             .is_some_and(|v| drawing.view(v).is_none())
         {
             self.selected_view = None;
+        }
+        if self.picked.is_some_and(|p| !p.exists(drawing)) {
+            self.picked = None;
         }
         if self
             .selected_dim
