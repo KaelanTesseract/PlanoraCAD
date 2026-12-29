@@ -112,7 +112,9 @@ impl OpChoice {
 
     /// Alle Körper der Liste mit Häkchen: beim Bearbeiten die gespeicherten (`stored`) in ihrer
     /// Reihenfolge vorn, dazu die berührten (`touched`). Anfangs angehakt: beim Anlegen die mit
-    /// dem Auge eingeblendeten (mit Isolierung), beim Bearbeiten die gespeicherten.
+    /// dem Auge eingeblendeten (mit Isolierung), beim Bearbeiten die gespeicherten. Beim Bearbeiten
+    /// fehlen berührte, aber ausgeblendete Körper, und ein inzwischen eingeblendeter steht ohne
+    /// Häkchen da (4444, in Fusion gemessen).
     pub fn list(
         &self,
         state: &AppState,
@@ -132,7 +134,9 @@ impl OpChoice {
     ) -> Vec<(BodyRef, bool)> {
         let mut list: Vec<BodyRef> = stored.map(<[BodyRef]>::to_vec).unwrap_or_default();
         for r in touched {
-            if !list.contains(r) {
+            let ticked = self.overrides.iter().any(|(b, _)| b == r);
+            let listed = stored.is_none() || ticked || shown(*r);
+            if listed && !list.contains(r) {
                 list.push(*r);
             }
         }
