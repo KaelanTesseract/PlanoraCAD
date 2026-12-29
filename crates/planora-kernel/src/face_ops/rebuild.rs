@@ -32,6 +32,10 @@ use planora_math::{DVec3, Frame, TAU, Tolerance};
 use std::cell::Cell;
 use std::collections::HashMap;
 
+/// So weit (mm) darf der gemessene Abstand einer neuen Fläche vom verlangten abweichen: Annäherung
+/// der Fläche und Fußpunktsuche.
+const OFF: f64 = 2e-5;
+
 /// Schritte, in denen eine Stelle wandert; stimmen zwei aufeinanderfolgende Feinheiten überein, gilt
 /// die Lage.
 const STEPS: [usize; 4] = [4, 8, 32, 128];
@@ -168,20 +172,7 @@ pub(super) fn rebuild(
     tag: &dyn Fn(Id<Face>) -> Option<FaceTag>,
     tol: &Tolerance,
 ) -> Result<Solid, FaceOpError> {
-    let bases = solid
-        .faces
-        .iter()
-        .map(|(id, f)| (id, lengthened(&f.surface)))
-        .collect();
-    Rebuild {
-        solid,
-        shift,
-        tag,
-        tol,
-        bases,
-        uses: edge_uses(solid),
-    }
-    .run()
+    Rebuild::new(solid, shift, tag, tol).run()
 }
 
 /// Freiform an jedem freien Ende so weit verlängert, wie es geht; die Parameter bleiben.
@@ -224,7 +215,24 @@ fn outward(f: &Face, p: DVec3) -> DVec3 {
     crate::blend::topo::outward_normal(f, p)
 }
 
-impl Rebuild<'_> {
+impl<'a> Rebuild<'a> {
+    pub(super) fn new(
+        solid: &'a Solid,
+        shift: &'a dyn Fn(Id<Face>) -> f64,
+        tag: &'a dyn Fn(Id<Face>) -> Option<FaceTag>,
+        tol: &'a Tolerance,
+    ) -> Rebuild<'a> {
+        let bases = solid.faces.iter();
+        Rebuild {
+            solid,
+            shift,
+            tag,
+            tol,
+            bases: bases.map(|(id, f)| (id, lengthened(&f.surface))).collect(),
+            uses: edge_uses(solid),
+        }
+    }
+
     fn run(&self) -> Result<Solid, FaceOpError> {
         let (solid, tol) = (self.solid, self.tol);
         let loose: Vec<Id<Edge>> = solid
@@ -319,6 +327,7 @@ impl Rebuild<'_> {
         {
             check_freeform_result(&out, tol)?;
         }
+        self.check_distance(&out)?;
         Ok(out)
     }
 
@@ -623,7 +632,7 @@ impl Rebuild<'_> {
     }
 
     /// Fertiger Träger der Fläche mit ihrem Parameterbereich.
-    fn carrier(
+    pub(super) fn carrier(
         &self,
         id: Id<Face>,
         rim: &[DVec3],
@@ -980,6 +989,35 @@ impl Rebuild<'_> {
         let curve =
             NurbsCurve::new(3, knots, control, weights).map_err(|_| FaceOpError::Topology)?;
         Ok(vec![Seg::new(Curve::nurbs(curve), e.t0, e.t1)])
+    }
+
+    /// Jede neue Fläche liegt überall genau um ihren Versatz neben ihrer alten, auch neben deren
+    /// übrigen Stücken: Sonst läuft sie in sich selbst.
+    fn check_distance(&self, out: &Solid) -> Result<(), FaceOpError> {
+        const GRID: usize = 8;
+        // `sew` behält die Reihenfolge der Flächen.
+        for ((old, _), (new, f)) in self.solid.faces.iter().zip(out.faces.iter()) {
+            let (want, base) = (self.natural(old, 1.0), &self.bases[&old]);
+            let (Some(r), false) = (&f.patch, want == 0.0) else {
+                continue;
+            };
+            let g = face_geom(out, new);
+            let polys = face_polys(&g);
+            for i in 0..GRID {
+                budget::check()?;
+                for j in 0..GRID {
+                    let at =
+                        |a: f64, b: f64, k: usize| a + (b - a) * (k as f64 + 0.5) / GRID as f64;
+                    let (u, v) = (at(r.u0, r.u1, i), at(r.v0, r.v1, j));
+                    if winding_containment(&g, &polys, (u, v)) == Containment::Inside
+                        && (base.implicit(f.surface.point(u, v)) - want).abs() > OFF
+                    {
+                        return Err(FaceOpError::Topology);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Flächen, die nicht aneinander grenzen, treffen sich nicht. Unveränderte Paare zählen nicht.

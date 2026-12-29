@@ -14,6 +14,7 @@ pub mod parting;
 pub mod paste;
 mod reblend;
 mod rebuild;
+mod round_out;
 pub mod sheet_trim;
 pub mod shell;
 pub mod skin;

@@ -7,8 +7,8 @@ mod shell_common;
 
 use face_common::*;
 use planora_kernel::face_ops::{
-    FaceChange, FaceEdit, FaceOpError, ReplaceTarget, TaperKind, TaperMode, TaperRequest,
-    TaperSides, edit_faces, replace_faces, taper_faces,
+    FaceChange, FaceEdit, FaceOpError, ReplaceTarget, ShellWall, TaperKind, TaperMode,
+    TaperRequest, TaperSides, edit_faces, replace_faces, taper_faces,
 };
 use planora_kernel::*;
 use planora_math::{DMat4, DVec3, Frame, Tolerance};
@@ -226,10 +226,37 @@ fn a_shell_follows_leaning_corner_rounds() {
             assert_eq!(inner, hollow.faces.len(), "{what}");
         }
     }
-    // Der Versatz einer Fase an gekippten Wänden hat keine gleichen Schenkel mehr.
-    let cut = blend(&bare, 1.0, true, lid(20.0));
-    let got = shell(&cut, &inside(&[], 1.5));
-    assert!(matches!(got, Err(FaceOpError::Freeform(_))), "{got:?}");
+}
+
+/// Fase am stehenden Deckel: Innen hat sie an den Ecken ungleiche Schenkel. Das Volumen der Wand
+/// ist ein Polynom dritten Grades in der Dicke (nicht in Fusion gemessen).
+#[test]
+fn a_shell_follows_a_chamfer_over_leaning_corners() {
+    let bare = round_corners(&leaning_block(), 5.0);
+    let cut = blend(&bare, 1.0, true, |p| (p.z - 20.0).abs() < 1e-6);
+    let part = |t: f64| {
+        let got = single("Fase", shell(&cut, &inside(&[], t)));
+        assert_eq!(got.faces.len(), 2 * cut.faces.len());
+        volume(&got) / t
+    };
+    let [a, b, c, d] = [0.6, 0.9, 1.2, 1.5].map(part);
+    assert!((d - 3.0 * c + 3.0 * b - a).abs() < 2e-3, "{a} {b} {c} {d}");
+}
+
+/// Außen abgerundet: Über den gekippten Ecken sind die Kanten Ellipsen (nicht in Fusion gemessen).
+#[test]
+fn a_round_shell_follows_leaning_corners() {
+    let bare = round_corners(&leaning_block(), 5.0);
+    let closed = steiner(&bare);
+    // Die Wände neigen sich zu beiden Öffnungen hin: Dort endet die Wand eben.
+    for (lid, z) in [(top(&bare), 20.0), (bottom(&bare), -50.0)] {
+        let block = k().make_box(v3(100.0, 100.0, 50.0)).unwrap();
+        let block = moved(&block, &DMat4::from_translation(v3(-30.0, -30.0, z)));
+        let want = volume(&minus(&closed, &block));
+        let open = round(request(&[lid], ShellWall::Outside(1.0)));
+        let got = volume(&single("offen", shell(&bare, &open)));
+        assert!((got - want).abs() < 2e-3, "{got} {want}");
+    }
 }
 
 /// Nur eine Wand noch einmal neigen: Die Knicke der übrigen Eckrundungen stören dabei nicht.

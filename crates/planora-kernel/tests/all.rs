@@ -186,6 +186,8 @@ mod scale;
 mod section_cone;
 #[path = "seg_closest.rs"]
 mod seg_closest;
+#[path = "shell_free.rs"]
+mod shell_free;
 #[path = "shell_fusion.rs"]
 mod shell_fusion;
 #[path = "shell_guard.rs"]

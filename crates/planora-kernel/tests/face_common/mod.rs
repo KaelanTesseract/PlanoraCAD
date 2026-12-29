@@ -5,7 +5,8 @@
 use super::shell_common::*;
 use planora_kernel::face_ops::{FaceChange, FaceEdit, FaceOpError, edit_faces};
 use planora_kernel::*;
-use planora_math::{DVec2, DVec3, Tolerance};
+use planora_math::nurbs::NurbsCurve;
+use planora_math::{DMat4, DVec2, DVec3, Tolerance};
 
 pub fn offset(s: &Solid, faces: &[Id<Face>], d: f64) -> Result<Vec<Solid>, FaceOpError> {
     let edit = FaceEdit {
@@ -178,4 +179,119 @@ pub fn blend(s: &Solid, size: f64, chamfer: bool, pick: impl Fn(DVec3) -> bool) 
 
 pub fn near(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-6
+}
+
+/// Spielraum für die Annäherung (mm³): Die Fläche liegt höchstens 7,5e-6 mm neben der genauen.
+pub const NEAR: f64 = 5e-3;
+
+pub fn stretched(s: &Solid) -> Solid {
+    s.scaled(DVec3::ZERO, v3(1.6, 1.0, 1.0)).unwrap()
+}
+
+pub fn oval_cylinder() -> Solid {
+    stretched(&k().make_cylinder(10.0, 30.0).unwrap())
+}
+
+/// Kegelstumpf r 10 → 5, h 30, gestreckt.
+pub fn oval_cone() -> Solid {
+    let cap = k().make_box(v3(100.0, 100.0, 100.0)).unwrap();
+    let cap = moved(&cap, &DMat4::from_translation(v3(-50.0, -50.0, 30.0)));
+    stretched(&minus(&k().make_cone(10.0, 60.0).unwrap(), &cap))
+}
+
+pub fn ellipsoid() -> Solid {
+    let ball = k().make_sphere(20.0).unwrap();
+    ball.scaled(DVec3::ZERO, v3(1.5, 1.0, 0.8)).unwrap()
+}
+
+pub fn half_ellipsoid() -> Solid {
+    let cut = k().make_box(v3(100.0, 100.0, 100.0)).unwrap();
+    let cut = moved(&cut, &DMat4::from_translation(v3(-50.0, -50.0, -100.0)));
+    minus(&ellipsoid(), &cut)
+}
+
+pub fn curved(s: &Solid) -> Vec<Id<Face>> {
+    let bent = |f: &Face| !matches!(f.surface, Surface::Plane { .. });
+    s.faces
+        .iter()
+        .filter(|(_, f)| bent(f))
+        .map(|(id, _)| id)
+        .collect()
+}
+
+#[track_caller]
+pub fn is(
+    what: &str,
+    got: Result<Vec<Solid>, FaceOpError>,
+    want: f64,
+    gap: f64,
+    faces: usize,
+) -> Solid {
+    let mut got = got.unwrap_or_else(|e| panic!("{what}: {e} {e:?}"));
+    assert_eq!(got.len(), 1, "{what}");
+    let b = got.remove(0);
+    validate(&b).unwrap();
+    assert!((volume(&b) - want).abs() < gap, "{what}: {}", volume(&b));
+    assert_eq!(b.faces.len(), faces, "{what}");
+    b
+}
+
+/// Splinequader der Messung: oben Spline durch fünf Punkte, h 15.
+pub fn spline_block() -> Solid {
+    let points = [
+        (0.0, 0.0),
+        (10.0, 6.0),
+        (20.0, 2.0),
+        (30.0, 8.0),
+        (40.0, 0.0),
+    ];
+    let points: Vec<DVec3> = points.iter().map(|(x, y)| v3(*x, *y, 0.0)).collect();
+    let mut at = vec![0.0];
+    for w in points.windows(2) {
+        at.push(at[at.len() - 1] + w[0].distance(w[1]));
+    }
+    let spline = NurbsCurve::natural_cubic(&points, &at).unwrap();
+    let line = |x, y| Segment::Line {
+        to: DVec2::new(x, y),
+    };
+    let outer = ProfileLoop {
+        start: DVec2::new(40.0, 0.0),
+        segments: vec![
+            Segment::Nurbs {
+                curve: std::sync::Arc::new(spline.reversed().unwrap()),
+            },
+            line(0.0, -20.0),
+            line(40.0, -20.0),
+            line(40.0, 0.0),
+        ],
+    };
+    let profile = Profile {
+        outer,
+        holes: vec![],
+    };
+    k().extrude(&profile, &planora_math::Frame::WORLD, 15.0)
+        .unwrap()
+}
+
+pub fn face_of(s: &Solid, role: &str) -> Id<Face> {
+    let named = |f: &Face| f.tag.as_ref().is_some_and(|t| t.role == role);
+    s.faces.iter().find(|(_, f)| named(f)).unwrap().0
+}
+
+/// Die abgerundete Wand außen um einen konvexen Körper folgt für jede Dicke derselben Formel
+/// (Steiner): S·t + M·t² + 4π/3·t³. Liefert die Wand mit t = 1.
+#[track_caller]
+pub fn steiner(s: &Solid) -> Solid {
+    let wall = |t: f64| {
+        let r = round(request(
+            &[],
+            planora_kernel::face_ops::ShellWall::Outside(t),
+        ));
+        shell(s, &r).unwrap().remove(0)
+    };
+    let ball = 4.0 / 3.0 * std::f64::consts::PI;
+    let part = |t: f64| volume(&wall(t)) / t - ball * t * t;
+    let (a, b, c) = (part(0.5), part(1.0), part(2.0));
+    assert!((c - b - 2.0 * (b - a)).abs() < 1e-3, "{a} {b} {c}");
+    wall(1.0)
 }
