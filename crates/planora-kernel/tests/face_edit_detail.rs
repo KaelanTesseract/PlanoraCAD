@@ -379,6 +379,29 @@ fn slot_moves_as_a_whole() {
     expect_vanished("L7 -5", offset(&body, &wall, -5.0));
 }
 
+/// Am gebogenen Langloch wandern beide Enden und der äußere Bogen als glatte Kette; der innere rollt
+/// wie eine Rundung mit. Früher rückte der äußere Bogen auf die falsche Seite und das Loch
+/// verschwand ohne Meldung.
+#[test]
+fn a_curved_slot_moves_along() {
+    let slotted = |r: f64| {
+        let block = extrude_at(rect(-15.0, -15.0, 25.0, 25.0), 0.0, 30.0);
+        minus(&block, &extrude_at(curved_slot(r, 1.8).0, -1.0, 32.0))
+    };
+    let s = slotted(4.2);
+    let ends = cylinder_r(&s, 4.2);
+    assert_eq!(ends.len(), 2);
+    for wall in ends.into_iter().chain(cylinder_r(&s, 10.2)) {
+        for d in [0.5, 0.063, -0.063, -0.3] {
+            let what = format!("{wall:?} {d}");
+            let got = offset(&s, &[wall], d).unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert_eq!((got.len(), got[0].faces.len()), (1, 10), "{what}");
+            let (is, want) = (volume(&got[0]), volume(&slotted(4.2 - d)));
+            assert!((is - want).abs() < 1e-6 * want, "{what}: {is} statt {want}");
+        }
+    }
+}
+
 /// Gedreht und weit weg vom Ursprung kommt dasselbe heraus.
 #[test]
 fn far_and_tilted() {

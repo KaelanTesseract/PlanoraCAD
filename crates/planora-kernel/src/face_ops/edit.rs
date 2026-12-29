@@ -382,7 +382,7 @@ pub(super) fn fill(
             .collect();
         let touching = add_touching_lines(&mut carriers, tol);
         match arrange_in(&carriers, &apart, &|p| hull.winding(p) > 0, tol, &handle) {
-            Ok(Some(body)) if !hull.confirms(&body, tol) => {
+            Ok(Some(body)) if !hull.confirms(&body, tol) || hull.lacks(&body, tol) => {
                 last = FaceOpError::Boolean(BooleanError::AmbiguousClassification);
             }
             Ok(body) => return Ok(body.map(|s| name_by_hull(s, hull, tol))),

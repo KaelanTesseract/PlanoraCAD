@@ -2,7 +2,7 @@
 //! Entwurf §7.1). Jede Kante wird zur Schnittkurve der neuen Träger ihrer beiden Flächen. Die Ringe
 //! dürfen sich dabei umstülpen: Material ist, wo die Umlaufzahl der Hülle positiv ist.
 
-use super::carrier::smooth_between;
+use super::carrier::{feet, smooth_between};
 use super::error::FaceOpError;
 
 use crate::boolean::{
@@ -353,6 +353,54 @@ impl Hull {
                 let agree = |d: &&DVec3| (self.along(*p, d.normalize()) > 0) == *filled;
                 RAYS.iter().filter(agree).count() + 2 >= RAYS.len()
             })
+        })
+    }
+
+    /// Fehlt dem fertigen Körper eine Fläche ganz? Geprüft werden Punkte dicht neben ihrem Rand: Trennt
+    /// sie dort nach fast allen Richtungen innen von außen, muss der Körper sie an einem davon haben.
+    /// [`Hull::confirms`] sieht nur Flächen, die da sind; ein ganz verlorenes Loch fiele nicht auf.
+    pub(crate) fn lacks(&self, body: &Solid, tol: &Tolerance) -> bool {
+        const BESIDE: f64 = 0.01;
+        let made = Hull::of(body, tol);
+        let filled = |p: DVec3| {
+            let n = RAYS
+                .iter()
+                .filter(|d| self.along(p, d.normalize()) > 0)
+                .count();
+            (n + 2 >= RAYS.len())
+                .then_some(true)
+                .or((n <= 2).then_some(false))
+        };
+        self.faces.iter().any(|f| {
+            let normal = |p: DVec3| {
+                let (u, v) = f.surface.project(p);
+                f.surface.normal(u, v)
+            };
+            let beside = f
+                .borders
+                .iter()
+                .flat_map(|b| [(b, 0.5), (b, 0.23), (b, 0.71)]);
+            let beside = beside.filter_map(|(b, at)| {
+                let p = b.seg.at(at);
+                let across = normal(p).cross(b.seg.tangent_at(at)).try_normalize()?;
+                [BESIDE, -BESIDE].iter().find_map(|d| {
+                    let near = p + across * *d;
+                    let q = feet(&f.surface, near)
+                        .into_iter()
+                        .min_by(|a, b| a.distance(near).total_cmp(&b.distance(near)))?;
+                    f.covers(q, tol).then_some(q)
+                })
+            });
+            let mut missed = false;
+            for q in beside {
+                if made.faces.iter().any(|g| g.covers(q, tol)) {
+                    return false;
+                }
+                let n = normal(q) * (100.0 * tol.linear);
+                let sides = (filled(q + n), filled(q - n));
+                missed |= matches!(sides, (Some(a), Some(b)) if a != b);
+            }
+            missed
         })
     }
 
@@ -1941,5 +1989,17 @@ mod tests {
         let b = &mut side.borders[0];
         *b = Border::new(b.seg.reversed(), &side.chart);
         assert!(!hull.confirms(&body, &tol));
+    }
+
+    /// Fehlt dem Ergebnis ein ganzes Loch, passt jede vorhandene Fläche; die Hülle merkt es trotzdem.
+    #[test]
+    fn a_lost_hole_is_noticed() {
+        let tol = Tolerance::default();
+        let block = make_cylinder(20.0, 20.0, &tol).unwrap();
+        let bolt = make_cylinder(5.0, 20.0, &tol).unwrap();
+        let ring = crate::boolean::boolean(&block, &bolt, crate::BoolOp::Difference, &tol).unwrap();
+        let hull = Hull::of(&ring, &tol);
+        assert!(hull.confirms(&ring, &tol) && !hull.lacks(&ring, &tol));
+        assert!(hull.lacks(&block, &tol));
     }
 }

@@ -6,7 +6,7 @@ use super::shell_common::*;
 use planora_kernel::face_ops::{FaceChange, FaceEdit, FaceOpError, edit_faces};
 use planora_kernel::*;
 use planora_math::nurbs::NurbsCurve;
-use planora_math::{DMat4, DVec2, DVec3, Tolerance};
+use planora_math::{DMat4, DVec2, DVec3, PI, Tolerance};
 
 pub fn offset(s: &Solid, faces: &[Id<Face>], d: f64) -> Result<Vec<Solid>, FaceOpError> {
     let edit = FaceEdit {
@@ -294,4 +294,25 @@ pub fn steiner(s: &Solid) -> Solid {
     let (a, b, c) = (part(0.5), part(1.0), part(2.0));
     assert!((c - b - 2.0 * (b - a)).abs() < 1e-3, "{a} {b} {c}");
     wall(1.0)
+}
+
+/// Gebogenes Langloch: zwei runde Enden mit Radius `r` um (0, 0) und (6, 6), dazwischen Bögen um
+/// (6, 0). Der innere behält wie eine Rundung seinen Radius `inner` und bleibt an beiden Enden glatt;
+/// seine Mitte rückt dafür auf der Mittelsenkrechten. Umriss und diese Mitte.
+pub fn curved_slot(r: f64, inner: f64) -> (ProfileLoop, DVec2) {
+    let quarter = 0.5 * PI;
+    let away = (0.5 * (r + inner).powi(2) - 9.0).sqrt();
+    let c = DVec2::new(3.0 + away, 3.0 - away);
+    let to = c.to_angle();
+    let arc = |center: DVec2, sweep: f64| Segment::Arc { center, sweep };
+    let outline = ProfileLoop {
+        start: DVec2::new(-r, 0.0),
+        segments: vec![
+            arc(DVec2::ZERO, PI + to),
+            arc(c, -quarter - 2.0 * to),
+            arc(DVec2::splat(6.0), PI + to),
+            arc(DVec2::new(6.0, 0.0), quarter),
+        ],
+    };
+    (outline, c)
 }
