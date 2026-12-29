@@ -88,6 +88,9 @@ impl Numbers {
     }
 }
 
+/// „Startpunkt“ wird beim Vorbelegen auf vier Stellen gerundet.
+const START_STEPS: f64 = 1e4;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PatternForm {
     kind: PatternType,
@@ -106,6 +109,9 @@ pub struct PatternForm {
     pub ways: [Way; 2],
     pub circle: CircleSpread,
     numbers: Numbers,
+    /// Text, den das Fenster selbst in „Startpunkt“ geschrieben hat: Solange er dort steht, folgt
+    /// das Feld den Objekten (M-D1). `None` beim Bearbeiten eines Schritts.
+    start_text: Option<String>,
     /// „Unterdrückung“: Kästchen zeigen. Ohne Haken bleiben abgewählte Exemplare weg (wie Fusion).
     pub suppress: bool,
     suppressed: Vec<[i32; 2]>,
@@ -135,6 +141,7 @@ impl PatternForm {
             ways: [Way::default(); 2],
             circle: CircleSpread::default(),
             numbers: Numbers::new(&state.document.param_scope()),
+            start_text: Some(value_field_text(0.0, ParamUnit::Number)),
             suppress: false,
             suppressed: Vec::new(),
             names: CopyNames::new(),
@@ -204,6 +211,7 @@ impl PatternForm {
                 f.numbers.path_count = num(FieldKey::Anzahl1, p.count);
                 f.numbers.distance = num(FieldKey::Abstand1, p.value);
                 f.numbers.start = num(FieldKey::Anteil, p.start);
+                f.start_text = None;
             }
         }
         f.suppressed.clone_from(&p.suppressed);
@@ -277,6 +285,12 @@ impl PatternForm {
 
     pub fn reverse_path(&mut self) {
         self.path.reverse();
+    }
+
+    /// Was im Feld „Startpunkt“ steht.
+    #[doc(hidden)]
+    pub fn start_text(&self) -> &str {
+        &self.numbers.start.text
     }
 
     pub fn path_spread(&self) -> Spread {
@@ -429,10 +443,24 @@ impl PatternForm {
         self.error = done.err();
     }
 
-    /// Ein neuer Pfad beginnt am Ende neben den Objekten.
+    /// Ein neuer Pfad läuft vom Ende neben den Objekten los, und „Startpunkt“ nennt wie in Fusion
+    /// die Stelle, die ihnen am nächsten liegt (M-D1), bis man dort selbst etwas einträgt.
     fn aim_path(&mut self, state: &AppState) {
-        if let Some(near) = self.objects.middle(state) {
-            self.path.aim(state, near);
+        let Some(near) = self.objects.middle(state) else {
+            return;
+        };
+        self.path.aim(state, near);
+        if self.grip_backup.is_some() || self.start_text.as_ref() != Some(&self.numbers.start.text)
+        {
+            return;
+        }
+        let path = self.path.resolve(state);
+        let share = path.map_or(0.0, |p| p.closest(near) / p.length());
+        let share = (share * START_STEPS).round() / START_STEPS;
+        if share != self.numbers.start.value {
+            let start = &mut self.numbers.start;
+            start.set_value(share, &state.document.param_scope());
+            self.start_text = Some(start.text.clone());
         }
     }
 

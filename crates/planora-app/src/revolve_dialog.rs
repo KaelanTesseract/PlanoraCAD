@@ -156,17 +156,22 @@ pub struct RevolveForm {
 /// Woran sich die Lage der Achse erkennen lässt: Profilwahl, Achse, Projektion und Modellstand.
 type GeoKey = (ProfileSel, CurveId, Option<RevolveAxisRef>, bool, u64);
 
-/// Die erste Linie der Skizze, die als Achse taugt (Konstruktionslinien zuerst).
+/// Die Achse, die das Fenster vorwählt: wie Fusion eine Linie neben den Profilen (O-A5),
+/// Konstruktions- und Mittellinien zuerst. Eine Kante des Profils nur, wenn es keine andere gibt.
 fn default_axis(state: &AppState, sketch: FeatureId) -> AxisChoice {
-    state
-        .document
-        .sketch_of(sketch)
-        .and_then(|sk| {
-            axis_candidates(sk)
-                .first()
-                .map(|(id, _)| AxisChoice::Sketch(*id))
-        })
-        .unwrap_or(AxisChoice::None)
+    let Some(sk) = state.document.sketch_of(sketch) else {
+        return AxisChoice::None;
+    };
+    let lines = axis_candidates(sk);
+    let found = state.profile_cache.get(sk);
+    let edges = found
+        .refs
+        .iter()
+        .flat_map(|r| r.outer.iter().chain(&r.holes));
+    let edges: Vec<CurveId> = edges.map(|p| p.curve).collect();
+    let beside = lines.iter().find(|(id, _)| !edges.contains(id));
+    let line = beside.or(lines.first());
+    line.map_or(AxisChoice::None, |(id, _)| AxisChoice::Sketch(*id))
 }
 
 impl RevolveForm {
