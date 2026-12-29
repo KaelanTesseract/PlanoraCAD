@@ -5408,6 +5408,9 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   kommt, vergehen bei 82 Flächen etwa 8 bis 10 s, bei 402 etwa 40 bis 50 s (Testprofil).
 - **Netz modellierter Gewinde, kleine Faltenreste:** In 6 von 604 Probekörpern bleiben auf Flanken einzelne verkehrt
   stehende Dreiecke, höchstens 0,088 mm² (M24x3 mit Querloch), auf Nachbarflächen höchstens 0,87 mm² bei Sehne 0,5.
+- **Kopie trifft auf ein anderes modelliertes Gewinde** (M-G2, begründete Abweichung, in Fusion nicht gemessen): Deckt eine
+  Kopie ein Gewinde nur teilweise oder endet sie genau an seinem Ende, kommt eine Meldung mit Abhilfe. Die Gänge
+  beider liegen verschieden, dazwischen bliebe kein Material oder nur eine Haut ohne Dicke.
 - **Gewinde an sehr großen Radien:** Die angenäherte Schraubenfläche weicht im Mittel um 1,5e-7 des Radius ab, bei jeder
   Steigung gleich (R 290: 4,4e-5 mm; M10: unter 1e-6 mm; gemessen am Rauminhalt gegen die Formel, 2026-12-29).
   Der Kommentar an `ALONG_SPANS` nennt 2,2e-8 für die Kante; woher der Unterschied kommt, ist nicht geklärt.
