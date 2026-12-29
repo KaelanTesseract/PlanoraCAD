@@ -116,7 +116,7 @@ wie es ist.
 | 33 | „Skizzenraster“ und „Fang“. |
 | 34 | „Startpunkt“ 0 bis 1, vorbelegt nahe am Objekt, egal wo man klickt. |
 | 35 | Ein Klick nimmt den ganzen Linienzug samt Ecke. |
-| 36 | Listen übernommen, soweit es die Befehle gibt; es fehlen „Orbitmittelpunkt festlegen/zurücksetzen“. |
+| 36 | Listen übernommen, soweit es die Befehle gibt; „Orbitmittelpunkt festlegen/zurücksetzen“ gibt es seit 2026-12-29. Was Fusion nach dem Klick auf „festlegen“ genau tut und wie lange der Punkt gilt, ist nicht gemessen (eigene Festlegung in `offene-punkte.md`). |
 | 37 | Nach rund einer Sekunde „Tiefe“ und „Übergeordnete Objekte“; Esc schließt; auch im laufenden Befehl. |
 | 38 | Keine Rückfrage, ein Strg+Z. |
 | 39 | Nur in der Zeitleiste. |

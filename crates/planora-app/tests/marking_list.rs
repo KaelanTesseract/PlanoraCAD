@@ -105,7 +105,8 @@ fn row_nothing_selected_model() {
     let s = model();
     assert_eq!(
         shape(&list_for(&s, false)),
-        "MarkingOk MarkingCancel ViewPanTool ViewZoomTool ViewOrbitConstrained | ShowAll | Unisolate"
+        "MarkingOk MarkingCancel ViewPanTool ViewZoomTool ViewOrbitConstrained ViewSetOrbitCenter \
+         ViewResetOrbitCenter | ShowAll | Unisolate"
     );
 }
 
@@ -118,8 +119,8 @@ fn row_nothing_selected_ends_with_the_pins() {
     ];
     assert_eq!(
         shape(&list_with_pins(&s, false, &pins)),
-        "MarkingOk MarkingCancel ViewPanTool ViewZoomTool ViewOrbitConstrained | ShowAll | \
-         Unisolate | ExtrudeSketch plugin:plugin.x"
+        "MarkingOk MarkingCancel ViewPanTool ViewZoomTool ViewOrbitConstrained ViewSetOrbitCenter \
+         ViewResetOrbitCenter | ShowAll | Unisolate | ExtrudeSketch plugin:plugin.x"
     );
 }
 
@@ -133,8 +134,8 @@ fn row_nothing_selected_sketch_is_like_the_model_with_sketch_pins() {
     let pins = [HitAction::App(Action::SketchLine)];
     assert_eq!(
         shape(&list_with_pins(&s, true, &pins)),
-        "MarkingOk MarkingCancel ViewPanTool ViewZoomTool ViewOrbitConstrained | ShowAll | \
-         Unisolate | SketchLine"
+        "MarkingOk MarkingCancel ViewPanTool ViewZoomTool ViewOrbitConstrained ViewSetOrbitCenter \
+         ViewResetOrbitCenter | ShowAll | Unisolate | SketchLine"
     );
     assert_eq!(
         shape(&list_for(&s, true)),
@@ -681,6 +682,28 @@ fn locked_commands_are_grey_with_reason_and_do_nothing() {
     assert!(st.list_request.is_none());
     assert!(st.info.as_deref().is_some_and(|m| !m.is_empty()), "Grund");
     assert_eq!(w.active_tab().history().undo_len(), steps);
+}
+
+/// „Orbitmittelpunkt zurücksetzen“ ist grau mit Grund, solange keiner gesetzt ist (O-A8), auch in
+/// der Liste der offenen Skizze; „festlegen“ geht immer.
+#[test]
+fn reset_orbit_center_is_grey_without_a_center() {
+    de();
+    let mut w = tab_ws();
+    let (set, reset) = (Action::ViewSetOrbitCenter, Action::ViewResetOrbitCenter);
+    assert_eq!(plain_label(set), "Orbitmittelpunkt festlegen");
+    assert_eq!(plain_label(reset), "Orbitmittelpunkt zurücksetzen");
+    assert_eq!(availability(&w, set), Ok(()));
+    assert_eq!(
+        availability(&w, reset),
+        Err("Es ist kein Orbitmittelpunkt gesetzt".into())
+    );
+    let st = &mut w.active_tab_mut().state;
+    st.panes_mut().active_mut().pivot = Some(DVec3::splat(5.0));
+    assert_eq!(availability(&w, reset), Ok(()));
+    commands::run_action_from(&mut w, reset, Origin::Menu);
+    assert_eq!(w.active_tab().state.panes().active().pivot, None);
+    assert!(availability(&w, reset).is_err());
 }
 
 #[test]

@@ -5,8 +5,8 @@
 //!
 //! Das Ziel ist das zuletzt gewählte Element. Sind mehrere Arten gewählt, bleiben nur Einträge,
 //! die in der Zeile jeder gewählten Art stehen. Läuft ein Befehl, gelten nur OK und Abbrechen.
-//! Einträge, für die es noch keine Aktion gibt (Orbitmittelpunkt, Gruppen,
-//! Konfigurieren), fehlen; ihre Aktionen bringen spätere Aufgaben.
+//! Einträge, für die es noch keine Aktion gibt (Gruppen, Konfigurieren), fehlen; ihre Aktionen
+//! bringen spätere Aufgaben.
 
 use crate::appearance_dialog::{AppearanceRemoval, any_override, face_ref_of};
 use crate::command_box::{HitAction, pins};
@@ -523,9 +523,8 @@ pub fn list_with_pins(state: &AppState, in_sketch: bool, pinned: &[HitAction]) -
     join(groups)
 }
 
-/// „Nichts gewählt“ (Modell wie Skizze): OK, Abbrechen und die Ansichtswerkzeuge, Alle anzeigen,
-/// Isolierung aufheben und die angehefteten Befehle. „Orbitmittelpunkt festlegen/zurücksetzen“ fehlt, bis
-/// es die Aktionen gibt.
+/// „Nichts gewählt“ (Modell wie Skizze): OK, Abbrechen, die Ansichtswerkzeuge samt
+/// Orbitmittelpunkt, Alle anzeigen, Isolierung aufheben und die angehefteten Befehle.
 fn nothing_selected(pinned: &[HitAction]) -> Vec<ListItem> {
     use Action as A;
     let mut head = ok_cancel();
@@ -533,6 +532,8 @@ fn nothing_selected(pinned: &[HitAction]) -> Vec<ListItem> {
         A::ViewPanTool,
         A::ViewZoomTool,
         A::ViewOrbitConstrained,
+        A::ViewSetOrbitCenter,
+        A::ViewResetOrbitCenter,
     ]));
     let pins: Vec<ListItem> = pinned
         .iter()

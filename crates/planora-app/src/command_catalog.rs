@@ -424,6 +424,10 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
                 Ok(())
             }
         }
+        // Ohne gesetzten Punkt im aktiven Fenster gibt es nichts zurückzusetzen (O-A8).
+        Action::ViewResetOrbitCenter if state.panes().active().pivot.is_none() => {
+            Err(tr!("catalog-no-orbit-center"))
+        }
         // Übrige Befehle des Modells ändern das Dokument: in alten Versionen gesperrt (wie
         // `commands::run_action`), ausgenommen Tasten, Auswahlwerkzeuge und Ansichtsbefehle.
         _ if a.area() == Area::Model => {
@@ -477,7 +481,9 @@ fn icon_of(a: Action) -> Option<IconSource> {
         return match a {
             A::ViewFit | A::SketchFit => font(Icon::FitAll),
             A::ViewHome => font(Icon::Home),
-            A::ViewOrbitFree | A::ViewOrbit => hand(HandIcon::NavOrbit),
+            A::ViewOrbitFree | A::ViewOrbit | A::ViewSetOrbitCenter | A::ViewResetOrbitCenter => {
+                hand(HandIcon::NavOrbit)
+            }
             A::ViewOrbitConstrained => hand(HandIcon::NavOrbitConstrained),
             A::ViewPanTool | A::ViewPan => hand(HandIcon::NavPan),
             A::ViewZoomTool | A::ViewZoom => hand(HandIcon::NavZoom),

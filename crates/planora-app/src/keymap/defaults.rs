@@ -96,6 +96,11 @@ action_table! {
     ViewZoomTool, "ansicht.zoom_werkzeug", "action-view-zoom-tool", All, [];
     ViewWindowZoom, "ansicht.fenster_zoom", "action-view-window-zoom", All, [];
     ViewLookAt, "ansicht.blick_auf", "action-view-look-at", All, [];
+    /// Drehpunkt des Orbits aus dem Markierungsmenü (O-A8); ohne Vorgabe, belegbar.
+    ViewSetOrbitCenter, "ansicht.orbitmittelpunkt_festlegen", "action-view-set-orbit-center",
+        All, [];
+    ViewResetOrbitCenter, "ansicht.orbitmittelpunkt_zuruecksetzen",
+        "action-view-reset-orbit-center", All, [];
     /// Kameraart des aktiven Fensters (Würfelmenü, Menü „Ansicht“); ohne Vorgabe wie Fusion.
     CameraOrthographic, "ansicht.kamera_orthografisch", "camera-orthographic", All, [];
     CameraPerspective, "ansicht.kamera_perspektivisch", "camera-perspective", All, [];
@@ -805,6 +810,8 @@ impl Action {
             Action::ViewZoomTool => ViewCommand::Tool(NavTool::Zoom),
             Action::ViewWindowZoom => ViewCommand::Tool(NavTool::WindowZoom),
             Action::ViewLookAt => ViewCommand::Tool(NavTool::LookAt),
+            Action::ViewSetOrbitCenter => ViewCommand::Tool(NavTool::OrbitCenter),
+            Action::ViewResetOrbitCenter => ViewCommand::ResetOrbitCenter,
             Action::CameraOrthographic => ViewCommand::Camera(CameraMode::Orthographic),
             Action::CameraPerspective => ViewCommand::Camera(CameraMode::Perspective),
             Action::CameraPerspectiveOrthoFaces => {
@@ -867,8 +874,11 @@ pub enum ViewCommand {
     /// Orbit-Werkzeug mit dieser Art starten ([`crate::state::AppState::start_nav_tool`]); die
     /// Art gilt auch für Umschalt+Mitte.
     Orbit(crate::nav_tool::OrbitKind),
-    /// Schwenk-, Zoom-, Fenster-Zoom- oder Blick-auf-Werkzeug starten.
+    /// Schwenk-, Zoom-, Fenster-Zoom- oder Blick-auf-Werkzeug starten oder den Orbitmittelpunkt
+    /// festlegen.
     Tool(crate::nav_tool::NavTool),
+    /// Orbitmittelpunkt zurücksetzen ([`crate::state::AppState::reset_pivot`]).
+    ResetOrbitCenter,
     /// Eine oder vier Ansichten ([`crate::state::AppState::toggle_view_panes`]).
     MultiToggle,
     /// Ansichten synchronisieren ein/aus ([`crate::state::AppState::toggle_sync_views`]).
@@ -894,6 +904,7 @@ impl ViewCommand {
                 state.start_nav_tool(crate::nav_tool::NavTool::Orbit);
             }
             ViewCommand::Tool(tool) => state.start_nav_tool(tool),
+            ViewCommand::ResetOrbitCenter => state.reset_pivot(),
             ViewCommand::MultiToggle => state.toggle_view_panes(),
             ViewCommand::Sync => state.toggle_sync_views(),
             ViewCommand::Reset => state.reset_views(),

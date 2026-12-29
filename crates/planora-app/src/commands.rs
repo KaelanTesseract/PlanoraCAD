@@ -220,6 +220,8 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         | Action::ViewZoomTool
         | Action::ViewWindowZoom
         | Action::ViewLookAt
+        | Action::ViewSetOrbitCenter
+        | Action::ViewResetOrbitCenter
         | Action::CameraOrthographic
         | Action::CameraPerspective
         | Action::CameraPerspectiveOrthoFaces

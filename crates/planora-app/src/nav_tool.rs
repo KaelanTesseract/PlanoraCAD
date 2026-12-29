@@ -31,6 +31,9 @@ pub enum NavTool {
     /// Blick auf: ein Klick auf eine ebene Fläche, Konstruktions- oder Grundebene oder Skizze
     /// blickt senkrecht darauf und passt ein; danach endet das Werkzeug.
     LookAt,
+    /// „Orbitmittelpunkt festlegen“ (O-A8): Der nächste Klick auf Körper, Skizze oder Ebene setzt
+    /// den Drehpunkt des Orbits.
+    OrbitCenter,
 }
 
 /// Das Ziel von „Blick auf“ ([`AppState::look_at`]).
@@ -339,7 +342,8 @@ pub fn take_escape(ctx: &egui::Context, state: &mut AppState) -> bool {
 
 /// Eingabe des aktiven Werkzeugs im Bereich `rect` der 3D-Ansicht (nur Modell, nicht Skizze):
 /// Linksziehen dreht, schwenkt oder zoomt (Fenster-Zoom: zieht ein Rechteck auf, Blick auf: ein
-/// Klick wählt das Ziel); ein Klick ohne Ziehen setzt bei Orbit den Drehpunkt.
+/// Klick wählt das Ziel, Orbitmittelpunkt: ein Klick setzt den Drehpunkt, danach endet es); ein
+/// Klick ohne Ziehen setzt bei Orbit den Drehpunkt.
 /// Esc beendet das Werkzeug (der Rechtsklick öffnet das Markierungsmenü, TP 8 E3). Gehört vor die zweite Projektionsangleichung des
 /// Bildes, weil die Kamera sich ändert. `true`, solange ein Werkzeug aktiv war: Das Bild wählt
 /// und hebt dann nichts hervor.
@@ -362,6 +366,14 @@ pub fn input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mut A
             look_at_input(response, rect, state);
             return true;
         }
+        NavTool::OrbitCenter => {
+            // Ein Klick ins Leere lässt den alten Punkt stehen und wartet weiter (wie „Blick auf“).
+            if let Some(Some(at)) = clicked_pivot(response, rect, state) {
+                state.panes_mut().active_mut().pivot = Some(at);
+                state.end_nav_tool();
+            }
+            return true;
+        }
         _ => {}
     }
     if response.dragged_by(egui::PointerButton::Primary) {
@@ -373,19 +385,27 @@ pub fn input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mut A
             NavTool::Orbit => orbit(state.panes_mut().active_mut(), d.x, d.y, free),
             NavTool::Pan => state.pan_zoom(|c| c.pan(d.x, d.y, height)),
             NavTool::Zoom => state.pan_zoom(|c| c.zoom(-d.y * ZOOM_TOOL_GAIN)),
-            NavTool::WindowZoom | NavTool::LookAt => {}
+            NavTool::WindowZoom | NavTool::LookAt | NavTool::OrbitCenter => {}
         }
     } else if tool == NavTool::Orbit
-        && response.clicked_by(egui::PointerButton::Primary)
-        && let Some(p) = response.interact_pointer_pos()
+        && let Some(at) = clicked_pivot(response, rect, state)
     {
-        let cursor = Vec2::new(p.x - rect.left(), p.y - rect.top());
-        let viewport = Vec2::new(rect.width(), rect.height());
-        let cam = state.panes().active().camera;
-        let at = state.pivot_point_in(&cam, cursor, viewport);
         state.panes_mut().active_mut().pivot = at;
     }
     true
+}
+
+/// Ein Linksklick in diesem Bild: der Punkt darunter als Drehpunkt
+/// ([`AppState::pivot_point_in`]), innen `None` ins Leere; außen `None` ohne Klick.
+fn clicked_pivot(response: &egui::Response, rect: Rect, state: &AppState) -> Option<Option<DVec3>> {
+    if !response.clicked_by(egui::PointerButton::Primary) {
+        return None;
+    }
+    let p = response.interact_pointer_pos()?;
+    let cursor = Vec2::new(p.x - rect.left(), p.y - rect.top());
+    let viewport = Vec2::new(rect.width(), rect.height());
+    let cam = state.panes().active().camera;
+    Some(state.pivot_point_in(&cam, cursor, viewport))
 }
 
 /// Fenster-Zoom: Beim Ziehen steht das Rechteck in `window_zoom_drag`, beim Loslassen zoomt die

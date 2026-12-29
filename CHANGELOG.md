@@ -79,6 +79,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Körper, Skizzen und Ebenen lassen sich zusammen wählen und mit Entf auf einmal löschen.
 - „Extrudieren“: Der Pfeil ist kleiner und rastet auf der Höhe anderer Körper ein. Profile leuchten erst unter dem Zeiger, und ein Kreuz leert das Profilfeld.
 - Die Listen im Rechtsklickmenü der 3D-Ansicht und der Zeitleiste haben die Reihenfolge von Fusion.
+- Rechtsklick ins Leere bietet „Orbitmittelpunkt festlegen“ und „Orbitmittelpunkt zurücksetzen“. Nach „festlegen“ klickst du den Punkt an, um den sich die Ansicht drehen soll.
 
 ### Behoben
 
