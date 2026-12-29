@@ -48,5 +48,5 @@ Scheitert der Schritt auf der Kopie, scheitert er beim Nachspielen genauso, mit 
 
 ## Grenzen
 - Stellt ein Plug-in beim Öffnen seine Daten um, passt das Ergebnis nicht, und das Fenster rechnet wie bisher.
-- „Version wiederherstellen“ und das Wiederherstellen nach einem Absturz rechnen weiter im Fenster.
+- „Version wiederherstellen“ und das Wiederherstellen nach einem Absturz rechnen seit Paket 3d ebenfalls im Hintergrund (`What::Restore`, `What::Recover` in `opening.rs`). Ändert sich das Dokument inzwischen, wird das Ergebnis verworfen und gemeldet.
 - Tests und Abläufe ohne Fenster rechnen wie bisher sofort. Nur das Programm schaltet den Hintergrund ein.

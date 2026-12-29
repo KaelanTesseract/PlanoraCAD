@@ -1944,7 +1944,11 @@ impl Workspace {
     /// kein Angebot verloren, auch wenn mehrere Dokumente mit Autosicherung geöffnet wurden.
     pub fn refresh_prompts(&mut self) {
         if self.prompt.is_none()
-            && let Some(t) = self.tabs.iter().find(|t| t.pending_autosave.is_some())
+            && let Some(t) = self.tabs.iter().find(|t| {
+                // Was gerade übernommen wird, ist beantwortet, bis es fertig ist oder abbricht.
+                t.pending_autosave.is_some()
+                    && !self.opening.as_ref().is_some_and(|o| o.recovers(t.id))
+            })
         {
             self.prompt = Some(Prompt::AutosaveOffer { tab: t.id });
         }
@@ -1953,6 +1957,12 @@ impl Workspace {
     /// Steht (nach `refresh_prompts`) ein Autosicherungs-Angebot an? Dann muss es zuerst
     /// beantwortet werden; Schließen und Beenden warten darauf.
     fn autosave_offer_pending(&mut self) -> bool {
+        // Schließen und Beenden brechen eine laufende Übernahme ab; ihr Angebot kommt zurück.
+        if let Some(o) = &self.opening
+            && self.tabs.iter().any(|t| o.recovers(t.id))
+        {
+            self.opening = None;
+        }
         self.refresh_prompts();
         matches!(self.prompt, Some(Prompt::AutosaveOffer { .. }))
     }
@@ -2310,6 +2320,15 @@ impl Workspace {
     fn close_autosave_offer(&mut self, tab: u64) {
         if matches!(self.prompt, Some(Prompt::AutosaveOffer { tab: t }) if t == tab) {
             self.prompt = None;
+        }
+    }
+
+    /// Die Antwort „Wiederherstellen“: rechnet die Autosicherung im Hintergrund und übernimmt sie
+    /// danach ([`Workspace::apply_autosave`]).
+    pub(crate) fn recover_autosave(&mut self, tab: u64) {
+        self.close_autosave_offer(tab);
+        if !self.background_on || !crate::opening::recover(self, tab) {
+            self.apply_autosave(tab);
         }
     }
 
@@ -2764,7 +2783,7 @@ impl Workspace {
         }
         crate::opening::serve(self);
         if let Some(o) = &self.opening {
-            crate::background::banner(ctx, &tr!("background-opening", name = o.name()), || {
+            crate::background::banner(ctx, &o.text(), || {
                 o.cancel();
             });
         } else if crate::background::running(&self.active_tab().state) {
@@ -2804,8 +2823,23 @@ impl Workspace {
         let open = match what {
             What::Version(n) | What::Branch(n) => self.version_tab(path, n).is_some(),
             What::Latest | What::TakeOver(_) => false,
+            What::Restore { .. } | What::Recover { .. } => false,
         };
         self.background_on && !open && crate::opening::start(self, path, what)
+    }
+
+    /// Rechnet Version `n` für das Wiederherstellen im aktiven Tab; `false`: abgeschaltet oder es
+    /// ginge ohnehin nicht ([`Workspace::restore_version`] nennt dann den Grund).
+    pub(crate) fn restore_ahead(&mut self, n: u32) -> bool {
+        let t = self.active_tab();
+        let (tab, Some(path)) = (t.id, t.path.clone()) else {
+            return false;
+        };
+        let dirty = match self.tab_for_path(&path) {
+            Some(i) => self.tabs[i].is_dirty(),
+            None => t.is_dirty(),
+        };
+        !dirty && self.open_version_ahead(&path, What::Restore { tab, n })
     }
 
     /// Der Tab, der Version `n` schreibgeschützt zeigt.

@@ -396,7 +396,7 @@ fn autosave_offer(ctx: &egui::Context, ws: &mut Workspace, tab: u64) {
         });
     });
     match choice {
-        Some(true) => ws.apply_autosave(tab),
+        Some(true) => ws.recover_autosave(tab),
         Some(false) => ws.discard_autosave(tab),
         None => {}
     }

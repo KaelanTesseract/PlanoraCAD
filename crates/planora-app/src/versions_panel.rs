@@ -132,7 +132,17 @@ pub(crate) fn version_opened(ws: &mut Workspace, path: &NodePath, n: u32, loaded
 }
 
 pub fn restore(ws: &mut Workspace, n: u32) {
-    let i = ws.active;
+    let tab = ws.active_tab().id;
+    if !ws.restore_ahead(n) {
+        version_restored(ws, tab, n);
+    }
+}
+
+/// Der zweite Teil von [`restore`]; ein inzwischen geschlossener Tab lässt alles, wie es ist.
+pub(crate) fn version_restored(ws: &mut Workspace, tab: u64, n: u32) {
+    let Some(i) = ws.tabs.iter().position(|t| t.id == tab) else {
+        return;
+    };
     if let Err(e) = ws.restore_version(i, n) {
         notice(ws, e);
     }

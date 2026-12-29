@@ -41,7 +41,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Geändert
 
-- Lange Rechnungen halten das Fenster nicht mehr an: „OK“, die Zeitleiste, Rückgängig und das Öffnen rechnen im Hintergrund. Unten steht „Wird berechnet …“, mit „Abbrechen“ oder Esc hörst du auf, und das Dokument bleibt, wie es war.
+- Lange Rechnungen halten das Fenster nicht mehr an: „OK“, die Zeitleiste, Rückgängig, das Öffnen und das Wiederherstellen einer Version oder nach einem Absturz rechnen im Hintergrund. Unten steht „Wird berechnet …“, mit „Abbrechen“ oder Esc hörst du auf, und das Dokument bleibt, wie es war.
 - Viele Löcher auf einmal anordnen geht viel schneller, bei 256 Löchern etwa fünfzehn- bis fünfunddreißigmal so schnell wie vorher.
 - „Projekte“ zeigt jetzt auch bei Teilen mit modellierten Gewinden ein Bild, sobald du sie einmal gespeichert oder geöffnet hast.
 - Verbindest du mit „Extrudieren“ oder „Drehen“ zwei Körper zugleich, bleiben auf der gemeinsamen Fläche keine Linien mehr stehen. Schritte in älteren Dokumenten ändern sich nicht.

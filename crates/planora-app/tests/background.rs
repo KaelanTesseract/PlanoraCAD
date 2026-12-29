@@ -715,3 +715,124 @@ fn taking_over_a_lock_computes_in_the_background() {
         "das Hauptfenster schneidet nicht selbst"
     );
 }
+
+/// Ein Dokument mit den Versionen 1 (ein Körper) und 2 (zwei Körper), offen und unverändert.
+fn two_versions() -> (Rig, planora_project::library::NodePath) {
+    let (mut rig, path) = saved();
+    rig.app.ws_mut().background_on = false;
+    open_node(rig.app.ws_mut(), &path);
+    rig.st().create_box(DVec3::splat(3.0)).unwrap();
+    rig.app.ws_mut().save_active("mehr", None).unwrap();
+    rig.app.ws_mut().background_on = true;
+    rig.settle();
+    (rig, path)
+}
+
+#[test]
+fn restoring_a_version_computes_in_the_background() {
+    let (mut rig, _) = two_versions();
+    let versions = |rig: &mut Rig| rig.tab().store.as_ref().unwrap().info().versions.len();
+    let hold = Hold::new();
+    let work = checks_for_tests();
+    planora_app::versions_panel::restore(rig.app.ws_mut(), 1);
+    let seen = rig.settle();
+    let text = tr!("background-restoring", name = "Teil");
+    assert!(has(&seen, &text), "{}", all(&seen));
+    // Abbrechen legt keine Version an und lässt den Stand.
+    rig.press(Key::Escape);
+    assert!(!has(&rig.settle(), &text));
+    assert_eq!((versions(&mut rig), rig.st().bodies.len()), (2, 2));
+    assert_eq!(rig.tab().based_on, Some(2));
+
+    planora_app::versions_panel::restore(rig.app.ws_mut(), 1);
+    hold.release();
+    wait_tab(&mut rig, |r| r.tab().based_on == Some(3));
+    assert_eq!((versions(&mut rig), rig.st().bodies.len()), (3, 1));
+    assert!(!rig.tab().is_dirty());
+    assert_eq!(checks_for_tests(), work, "nicht noch einmal im Fenster");
+}
+
+#[test]
+fn a_version_is_not_restored_over_new_changes() {
+    let (mut rig, _) = two_versions();
+    let hold = Hold::new();
+    planora_app::versions_panel::restore(rig.app.ws_mut(), 1);
+    rig.st().create_box(DVec3::splat(2.0)).unwrap();
+    hold.release();
+    wait_tab(&mut rig, |r| r.app.ws_mut().prompt.is_some());
+    assert_eq!(rig.st().bodies.len(), 3);
+    assert_eq!(rig.tab().based_on, Some(2));
+}
+
+/// Ein offenes Dokument, dem nach einem Absturz seine Autosicherung (zwei Körper) angeboten wird.
+fn offered() -> Rig {
+    let (mut rig, path) = saved();
+    let ws = rig.app.ws_mut();
+    ws.background_on = false;
+    open_node(ws, &path);
+    ws.active_tab_mut()
+        .state
+        .create_box(DVec3::splat(3.0))
+        .unwrap();
+    let (based_on, snapshot) = {
+        let t = ws.active_tab();
+        (t.based_on, t.state.snapshot())
+    };
+    let store = ws.active_tab().store.as_ref().unwrap();
+    store.write_autosave(based_on, &snapshot).unwrap();
+    let kept = std::fs::read(store.dir().join(".autosave.json")).unwrap();
+    let file = store.dir().join(".autosave.json");
+    ws.close_tab(ws.active);
+    std::fs::write(file, kept).unwrap();
+    open_node(ws, &path);
+    assert!(ws.active_tab().pending_autosave.is_some());
+    assert_eq!(ws.active_tab().state.bodies.len(), 1);
+    ws.background_on = true;
+    rig.settle();
+    rig
+}
+
+#[test]
+fn recovering_after_a_crash_computes_in_the_background() {
+    let mut rig = offered();
+    let hold = Hold::new();
+    let work = checks_for_tests();
+    let title = tr!("prompt-autosave-title");
+    let text = tr!("background-restoring", name = "Teil");
+    rig.click_text(&tr!("prompt-autosave-title"), &tr!("prompt-restore"));
+    let seen = rig.settle();
+    assert!(has(&seen, &text) && !has(&seen, &title), "{}", all(&seen));
+    // Abbrechen verwirft die Sicherung nicht: Das Angebot steht wieder da.
+    rig.press(Key::Escape);
+    let seen = rig.settle();
+    assert!(has(&seen, &title) && !has(&seen, &text), "{}", all(&seen));
+    assert_eq!(rig.st().bodies.len(), 1);
+
+    // Schließen bricht die Übernahme ab und fragt wieder.
+    rig.click_text(&tr!("prompt-autosave-title"), &tr!("prompt-restore"));
+    let ws = rig.app.ws_mut();
+    let i = ws.active;
+    assert!(!ws.request_close(i));
+    assert!(has(&rig.settle(), &title));
+
+    rig.click_text(&tr!("prompt-autosave-title"), &tr!("prompt-restore"));
+    hold.release();
+    wait_tab(&mut rig, |r| r.tab().pending_autosave.is_none());
+    assert_eq!(rig.st().bodies.len(), 2);
+    assert!(rig.tab().is_dirty());
+    assert!(rig.app.ws_mut().prompt.is_none());
+    assert_eq!(checks_for_tests(), work, "nicht noch einmal im Fenster");
+}
+
+#[test]
+fn recovering_does_not_overwrite_new_changes() {
+    let mut rig = offered();
+    let hold = Hold::new();
+    rig.click_text(&tr!("prompt-autosave-title"), &tr!("prompt-restore"));
+    rig.st().create_box(DVec3::splat(2.0)).unwrap();
+    rig.st().create_box(DVec3::splat(1.0)).unwrap();
+    hold.release();
+    wait_tab(&mut rig, |r| r.app.ws_mut().prompt.is_some());
+    assert_eq!(rig.st().bodies.len(), 3);
+    assert!(rig.tab().pending_autosave.is_some());
+}
