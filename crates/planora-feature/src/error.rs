@@ -4,6 +4,20 @@ use planora_i18n::tr;
 use std::fmt;
 use thiserror::Error;
 
+/// Woran eine Bohrung scheitert, soweit es zu einem Feld gehört (die Oberfläche nennt das Feld).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoleFault {
+    /// Ein Maß ist nicht positiv.
+    Size,
+    Angle,
+    CounterboreDepth,
+    SinkDiameter,
+    ThreadLength,
+    ThreadOffset,
+    /// Das Ziel von „Bis“.
+    Target,
+}
+
 #[derive(Debug, Clone, PartialEq, Error)]
 pub enum FeatureError {
     UnknownFeature,
@@ -41,6 +55,8 @@ pub enum FeatureError {
     PluginBody(String),
     HasDependents(Vec<u64>),
     InvalidInput(String),
+    /// Wie [`FeatureError::InvalidInput`], zu einem Feld der Bohrung.
+    Hole(HoleFault, String),
     OutOfRange(String),
     /// Ungültige Formel oder Parametertabelle (Meldung fertig für die Oberfläche).
     Formula(String),
@@ -63,7 +79,7 @@ impl fmt::Display for FeatureError {
             FeatureError::ForwardReference => tr!("feature-err-forward-reference"),
             FeatureError::FaceNotFound { origin, role } => {
                 let (role, dropped) = crate::face_refs::strip_dropped(role);
-                let role = crate::role_label::role_label(role);
+                let role = crate::role_label(role);
                 if dropped {
                     tr!(
                         "feature-err-face-profile-dropped",
@@ -79,8 +95,8 @@ impl fmt::Display for FeatureError {
                 }
             }
             FeatureError::EdgeNotFound { a, b } => {
-                let a = crate::role_label::role_label(crate::face_refs::strip_dropped(a).0);
-                let b = crate::role_label::role_label(crate::face_refs::strip_dropped(b).0);
+                let a = crate::role_label(crate::face_refs::strip_dropped(a).0);
+                let b = crate::role_label(crate::face_refs::strip_dropped(b).0);
                 tr!("feature-err-edge-not-found", a = a.as_str(), b = b.as_str())
             }
             FeatureError::UntaggedFace => tr!("feature-err-untagged-face"),
@@ -105,7 +121,9 @@ impl fmt::Display for FeatureError {
             FeatureError::HasDependents(ids) => {
                 tr!("feature-err-dependents", ids = join_ids(ids))
             }
-            FeatureError::InvalidInput(d) => tr!("feature-err-invalid-input", detail = d.as_str()),
+            FeatureError::InvalidInput(d) | FeatureError::Hole(_, d) => {
+                tr!("feature-err-invalid-input", detail = d.as_str())
+            }
             FeatureError::OutOfRange(what) => tr!(
                 "feature-err-out-of-range",
                 what = what.as_str(),

@@ -47,15 +47,25 @@ impl OffsetFaceForm {
     /// Neues Fenster; gewählte Flächen gehen als Vorauswahl hinein.
     pub fn new_create(state: &mut AppState) -> OffsetFaceForm {
         let scope = state.document.param_scope();
+        // Netzkörper haben keine Flächen zum Versetzen: Wer nur solche gewählt hat, bekommt den
+        // Grund gesagt statt eines stillen leeren Fensters.
+        let mesh_picked = state
+            .selection
+            .items()
+            .iter()
+            .any(|p| matches!(p, Pick::Face(at) if state.is_mesh(at.body)));
+        let faces = FaceList::from_selection(state, false);
+        let error =
+            (mesh_picked && faces.is_empty()).then(|| Msg::Raw(crate::state::mesh_locked_hint()));
         OffsetFaceForm {
-            faces: FaceList::from_selection(state, false),
+            faces,
             distance: Num::new(FieldKey::Abstand, 0.0, None, &scope),
             unit: FieldUnit::now(),
             offset_type: None,
             source: None,
             synced: None,
             editing: None,
-            error: None,
+            error,
             grip_backup: None,
         }
     }

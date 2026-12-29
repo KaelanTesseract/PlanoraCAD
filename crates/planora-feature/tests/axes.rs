@@ -270,7 +270,7 @@ fn two_planes_meet_in_a_line() {
     assert_near(l.dir, DVec3::Y);
     assert_near(l.point, DVec3::ZERO);
     // Zwei Grundebenen: feste Strecke entlang der positiven Weltachse.
-    assert_eq!(l.span, Some(ORIGIN_PLANES_AXIS_SPAN_MM));
+    assert_eq!(l.span, Some((-1.0, 23.5)));
 
     // Versetzte Ebene: Der Punkt der Geraden, der dem Ursprung am nächsten liegt.
     let off = d
@@ -1009,6 +1009,7 @@ fn spun_profile_depends_on_the_construction_axis_and_its_order() {
         axis: SpunAxis::Ref(AxisRef::Construction(a)),
         tolerance: 0.01,
         flip: false,
+        project: false,
     };
     let out = CopySource::SpunProfile(spec.clone()).origins();
     assert!(out.contains(&a), "{out:?}");

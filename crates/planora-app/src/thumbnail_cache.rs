@@ -289,17 +289,37 @@ fn build_unguarded(
             return Thumb::TooComplex;
         }
     }
+    // Der Start des Dokuments, wenn einer festgelegt ist (Spec §5.7).
+    let view = ThumbView::from_home(doc.named_views().home.as_ref());
+    paint(&meshes, view, key.dark)
+}
+
+/// Malt fertige Netze.
+fn paint(meshes: &[Mesh], view: ThumbView, dark: bool) -> Thumb {
     if meshes.is_empty() {
         return Thumb::NoBodies;
     }
     let refs: Vec<&Mesh> = meshes.iter().collect();
-    // Der Start des Dokuments, wenn einer festgelegt ist (Spec §5.7).
-    let view = ThumbView::from_home(doc.named_views().home.as_ref());
     if render_cost(&refs, view, PREVIEW_W, PREVIEW_H) > RENDER_COST_BUDGET {
         return Thumb::TooComplex;
     }
-    let img = render(&refs, view, &thumb_colors(key.dark), PREVIEW_W, PREVIEW_H);
+    let img = render(&refs, view, &thumb_colors(dark), PREVIEW_W, PREVIEW_H);
     Thumb::Image(Arc::new(img))
+}
+
+/// Speichert die Miniatur aus den Netzen `meshes` der Ansicht, ohne das Dokument neu zu rechnen:
+/// Bei Gewinden dauert das länger als [`MAX_BUILD`] (T-B6). Ein vorhandenes Bild bleibt; geht es
+/// nicht, baut später der Arbeiter des Fensters „Projekte“.
+pub fn store_meshes(doc_dir: &Path, key: &ThumbKey, meshes: &[Mesh], view: ThumbView) {
+    if let Some(Thumb::Image(_) | Thumb::NoBodies) = load_cached(doc_dir, key) {
+        return;
+    }
+    let run = catch_unwind(AssertUnwindSafe(|| {
+        crate::crash::expected_panics(|| paint(meshes, view, key.dark))
+    }));
+    if let Ok(thumb @ (Thumb::Image(_) | Thumb::NoBodies)) = run {
+        let _ = store(doc_dir, key, &thumb);
+    }
 }
 
 fn failed(reason: String) -> Thumb {

@@ -1083,3 +1083,85 @@ fn many_taken_suggestions_do_not_hide_a_lent_default() {
         assert!(notes.iter().any(|n| n.contains(&name)), "{a:?} {notes:?}");
     }
 }
+
+// ---- Pakete 1b: M-A4 und M-A5 ----------------------------------------------------------------
+
+/// M-A5: Die Taste, an der der Vorschlag eines Befehls scheiterte, wird frei: Der Befehl bekommt
+/// sie beim nächsten Abgleich, nicht erst beim nächsten Anmelden.
+#[test]
+fn freed_key_reaches_the_plugin_without_a_new_login() {
+    let mut km = Keymap::defaults();
+    let list = scoped(&[(CMD_A, Some("Strg+Z"), None)]);
+    km.sync_plugin_commands(&list);
+    assert!(km.plugin_bindings(CMD_A).is_empty(), "Rückgängig hat sie");
+    // Nutzer gibt die Taste frei: Abgleich mit derselben Liste.
+    km.remove(Action::Undo, 0);
+    assert!(km.sync_plugin_commands(&list), "es wird neu gerechnet");
+    assert_eq!(km.plugin_bindings(CMD_A), &[ctrl(Key::Z)]);
+}
+
+/// M-A5: Dasselbe über die anderen Änderer (`set`, `swap`, `reset`).
+#[test]
+fn every_change_of_an_action_triggers_a_new_sync() {
+    let list = scoped(&[(CMD_A, Some("Strg+Z"), None)]);
+    let free = |km: &mut Keymap| {
+        km.sync_plugin_commands(&list);
+        assert!(km.plugin_bindings(CMD_A).is_empty());
+    };
+    // `set` auf eine andere Taste.
+    let mut km = Keymap::defaults();
+    free(&mut km);
+    assert_eq!(
+        km.set(Action::Undo, 0, ctrl_shift(Key::K)),
+        planora_app::keymap::SetResult::Ok
+    );
+    km.sync_plugin_commands(&list);
+    assert_eq!(km.plugin_bindings(CMD_A), &[ctrl(Key::Z)]);
+    // `swap` ebenso.
+    let mut km = Keymap::defaults();
+    free(&mut km);
+    km.swap(Action::Undo, 0, ctrl_shift(Key::K));
+    km.sync_plugin_commands(&list);
+    assert_eq!(km.plugin_bindings(CMD_A), &[ctrl(Key::Z)]);
+}
+
+/// M-A4: Hat „Einpassen (3D)“ F6 an den Befehl abgegeben und ändert der Nutzer danach eine
+/// andere Taste der Aktion, steht F6 weiter in ihrer Liste (und in der Datei): Eine vom Nutzer
+/// angepasste Aktion behält alle ihre Tasten, der Befehl verliert F6 mit Hinweis.
+#[test]
+fn editing_a_lending_action_keeps_the_lent_key() {
+    let f6 = chord(Key::F6, false, false);
+    let (mut km, _) = Keymap::from_overrides(&overrides(&[(CMD_A, &["F6"])]));
+    let list = scoped(&[(CMD_A, None, None)]);
+    km.sync_plugin_commands(&list);
+    let kept: Vec<Binding> = Action::ViewFit
+        .default_bindings()
+        .iter()
+        .copied()
+        .filter(|b| *b != f6)
+        .collect();
+    assert_eq!(km.bindings(Action::ViewFit), kept, "F6 ist verliehen");
+    // Nutzer fügt eine eigene Taste hinzu.
+    assert_eq!(
+        km.set(Action::ViewFit, kept.len(), ctrl(Key::K)),
+        planora_app::keymap::SetResult::Ok
+    );
+    // In der Datei steht F6 mit.
+    let stored = km.to_overrides();
+    let texts = stored.get(Action::ViewFit.id()).expect("Eintrag");
+    assert!(texts.iter().any(|t| t == "F6"), "{texts:?}");
+    // Nach dem nächsten Abgleich hat die Aktion F6 wieder, der Befehl nicht.
+    km.sync_plugin_commands(&list);
+    assert!(km.bindings(Action::ViewFit).contains(&f6));
+    assert!(km.bindings(Action::ViewFit).contains(&ctrl(Key::K)));
+    assert!(km.plugin_bindings(CMD_A).is_empty());
+    assert_eq!(
+        km.to_overrides().get(Action::ViewFit.id()),
+        Some(texts),
+        "gleiche Liste wie vorher"
+    );
+    // Neu geladen ohne das Plug-in: dieselben Tasten.
+    let (km2, _) = Keymap::from_overrides(&km.to_overrides());
+    assert!(km2.bindings(Action::ViewFit).contains(&f6));
+    assert!(km2.bindings(Action::ViewFit).contains(&ctrl(Key::K)));
+}

@@ -383,6 +383,28 @@ impl Path {
         best.0
     }
 
+    /// Ein beim Wählen geschlossener Pfad, der seitdem offen ist (Ecke gerundet oder gefast): Er
+    /// beginnt wie in Fusion am freien Ende der zuerst gewählten Kurve (M-D6). `parts` sind die
+    /// Enden der Kurven in der Reihenfolge der Auswahl.
+    pub fn from_first_free_end(
+        self,
+        parts: impl IntoIterator<Item = [DVec3; 2]>,
+        tol: f64,
+    ) -> Path {
+        if self.closed {
+            return self;
+        }
+        let [head, tail] = [self.at(0.0).0, self.at(self.length).0];
+        let touches = |e: &[DVec3; 2], q: DVec3| e.iter().any(|p| p.distance(q) <= tol);
+        let first = parts
+            .into_iter()
+            .find(|e| touches(e, head) || touches(e, tail));
+        match first {
+            Some(e) if !touches(&e, head) => self.reversed(),
+            _ => self,
+        }
+    }
+
     /// Liegt das Ende näher an `q` als der Anfang? Dann beginnt eine neue Anordnung dort.
     pub fn starts_far_from(&self, q: DVec3) -> bool {
         !self.closed && self.at(self.length).0.distance(q) < self.at(0.0).0.distance(q)

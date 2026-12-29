@@ -29,11 +29,22 @@ pub fn offset_rows(state: &AppState, spec: &OffsetFacesSpec) -> Rows {
     rows
 }
 
+/// Die Zeile „Modelliert“ von „Gewinde“ und „Bohrung“.
+pub(crate) fn modeled_line(modeled: bool) -> (String, String) {
+    let state = if modeled {
+        tr!("props-on")
+    } else {
+        tr!("props-off")
+    };
+    (tr!("hole-modeled"), state)
+}
+
 pub fn thread_rows(state: &AppState, spec: &ThreadFeature) -> Rows {
     let mut rows = pick_rows(state, &spec.picks);
     let t = &spec.thread;
     let name = format!("{} {}", t.designation, t.class);
     rows.push((tr!("feature-label-thread"), name.trim_end().to_string()));
+    rows.push(modeled_line(spec.modeled));
     if !t.right_handed {
         rows.push((tr!("extrude-direction"), tr!("hole-hand-left")));
     }

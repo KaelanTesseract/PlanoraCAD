@@ -114,7 +114,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 53;
+pub const FORMAT_VERSION: u32 = 54;
 
 /// Stammt eine Datei mit dieser Formatnummer aus einem neueren Programm?
 pub(crate) fn is_too_new(format: u32) -> bool {
@@ -131,7 +131,8 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 53
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 54
+/// mit einer projizierten Achse ([`needs_format_54`], Restpunkte M-B1), 53
 /// mit einem modellierten Gewinde ([`needs_format_53`], TP 11 Etappe 3), 52
 /// mit einer Anordnung oder Spiegelung ([`needs_format_52`], TP 12), 51
 /// mit einer Verjüngung ([`needs_format_51`], TP 13 Etappe 4), 50
@@ -212,7 +213,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_53(s) {
+    if needs_format_54(s) {
+        54
+    } else if needs_format_53(s) {
         53
     } else if needs_format_52(s) {
         52
@@ -337,6 +340,32 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         1
     }
 }
+
+/// Braucht der Stand Format 54? Eine Skizze mit einer projizierten Achse
+/// ([`CopySource::ProjectedAxis`]), auch wenn die Achse selbst gelöscht ist, mit einem Drehprofil um
+/// die projizierte Achse oder mit einer exakt auf Flächen projizierten Achse; dazu
+/// jede Anordnung auf einem geschlossenen Pfad ([`PathRow::closed`]) und jedes Verbinden ohne Nähte
+/// ([`ExtrudeOptions::merge_whole`]). [`decode_version`]
+/// prüft damit auch gelesene Dateien.
+pub fn needs_format_54(s: &Snapshot) -> bool {
+    s.features.iter().any(|f| match &f.kind {
+        FeatureKind::Sketch(sf) => sf.copies.iter().any(|c| match &c.source {
+            CopySource::ProjectedAxis(_) => true,
+            CopySource::SpunProfile(p) => p.project,
+            CopySource::OnSurface(p) => p.exact,
+            _ => false,
+        }),
+        FeatureKind::Pattern(p) => matches!(&p.layout, PatternLayout::Path(p) if p.closed),
+        FeatureKind::Extrude { options, .. } => options
+            .as_ref()
+            .is_some_and(|o| o.op == BodyOp::Join && o.merge_faces && o.merge_whole),
+        FeatureKind::Revolve { options, .. } => options
+            .as_ref()
+            .is_some_and(|o| o.op == BodyOp::Join && o.merge_faces && o.merge_whole),
+        _ => false,
+    })
+}
+
 /// Braucht der Stand Format 53? Mindestens ein Schritt „Gewinde“ oder eine Bohrung mit Gewinde, in
 /// dem „Modelliert“ an ist (TP 11 Etappe 3), auch unterdrückt oder hinter der Verlaufsmarke.
 /// Muster und Spiegelungen tragen keine eigenen Schritte, sie verweisen nur auf Körper: Ein Gewinde
@@ -2358,6 +2387,7 @@ fn options_to(o: &ExtrudeOptions) -> ExtrusionOptionenDto {
         automatisch: matches!(o.participants, Participants::Auto),
         // Nur beim Verbinden von Bedeutung.
         flaechen_zusammenfuehren: o.merge_faces && o.op == BodyOp::Join,
+        naehte_entfernen: o.merge_faces && o.merge_whole && o.op == BodyOp::Join,
         beteiligte: match &o.participants {
             Participants::Auto => Vec::new(),
             Participants::Fixed(list) => list.iter().map(body_to).collect(),
@@ -2461,6 +2491,7 @@ fn revolve_options_to(o: &RevolveOptions) -> RotationOptionenDto {
         automatisch: matches!(o.participants, Participants::Auto),
         // Nur beim Verbinden von Bedeutung.
         flaechen_zusammenfuehren: o.merge_faces && o.op == BodyOp::Join,
+        naehte_entfernen: o.merge_faces && o.merge_whole && o.op == BodyOp::Join,
         beteiligte: match &o.participants {
             Participants::Auto => Vec::new(),
             Participants::Fixed(list) => list.iter().map(body_to).collect(),
@@ -2516,6 +2547,7 @@ fn revolve_options_from(
             Participants::Fixed(d.beteiligte.iter().map(body_from).collect())
         },
         merge_faces: d.flaechen_zusammenfuehren,
+        merge_whole: d.naehte_entfernen,
     })
 }
 
@@ -2570,6 +2602,7 @@ fn options_from(origin: &str, name: &str, d: &ExtrusionOptionenDto) -> Result<Ex
             Participants::Fixed(d.beteiligte.iter().map(body_from).collect())
         },
         merge_faces: d.flaechen_zusammenfuehren,
+        merge_whole: d.naehte_entfernen,
     })
 }
 
@@ -3634,6 +3667,7 @@ fn copy_to(c: &EdgeCopy) -> EdgeCopyDto {
         schnittkurve: None,
         drehprofil: None,
         isokurve: None,
+        projizierte_achse: None,
     };
     match &c.source {
         CopySource::Edge(e) => d.kante = Some(edge_to(e)),
@@ -3650,6 +3684,7 @@ fn copy_to(c: &EdgeCopy) -> EdgeCopyDto {
             });
         }
         CopySource::Include(r) => d.einbezug = Some(include_to(r)),
+        CopySource::ProjectedAxis(r) => d.projizierte_achse = Some(include_to(r)),
         CopySource::SketchCurve { sketch, curve } => {
             d.skizzenkurve = Some(SkizzenkurveDto {
                 skizze: sketch.0,
@@ -3737,6 +3772,7 @@ fn spun_to(p: &SpunSpec) -> DrehprofilDto {
         },
         toleranz: p.tolerance,
         umkehren: p.flip,
+        achse_projiziert: p.project,
     }
 }
 
@@ -3782,6 +3818,7 @@ fn spun_from(origin: &str, name: &str, d: &DrehprofilDto) -> Result<SpunSpec> {
         axis,
         tolerance,
         flip: d.umkehren,
+        project: d.achse_projiziert,
     })
 }
 
@@ -4035,6 +4072,7 @@ fn on_surface_to(p: &SurfaceProjection) -> AufFlaecheDto {
             ProjectType::ClosestPoint => ProjektionsartDto::NaechsterPunkt,
             ProjectType::AlongVector(d) => ProjektionsartDto::EntlangVektor { richtung: v3(d) },
         },
+        achsen_exakt: p.exact,
     }
 }
 
@@ -4073,6 +4111,7 @@ fn on_surface_from(origin: &str, name: &str, d: &AufFlaecheDto) -> Result<Surfac
         sources,
         faces,
         kind,
+        exact: d.achsen_exakt,
     })
 }
 
@@ -4090,6 +4129,7 @@ fn copy_from(origin: &str, name: &str, d: &EdgeCopyDto) -> Result<EdgeCopy> {
         d.schnittkurve.is_some(),
         d.drehprofil.is_some(),
         d.isokurve.is_some(),
+        d.projizierte_achse.is_some(),
     ];
     if sources.iter().filter(|s| **s).count() != 1 {
         return Err(corrupt());
@@ -4121,6 +4161,12 @@ fn copy_from(origin: &str, name: &str, d: &EdgeCopyDto) -> Result<EdgeCopy> {
         CopySource::SpunProfile(spun_from(origin, name, p)?)
     } else if let Some(p) = &d.isokurve {
         iso_from(origin, name, p)?
+    } else if let Some(r) = &d.projizierte_achse {
+        let axis = include_from(origin, name, r)?;
+        if !axis.is_axis() {
+            return Err(corrupt());
+        }
+        CopySource::ProjectedAxis(axis)
     } else {
         return Err(corrupt());
     };
@@ -4695,6 +4741,7 @@ fn pattern_layout_to(l: &PatternLayout) -> AnordnungslageDto {
         PatternLayout::Path(p) => AnordnungslageDto::Pfad {
             kanten: p.edges.iter().map(axis_edge_to).collect(),
             umgekehrt: p.flip,
+            geschlossen: p.closed,
             anzahl: p.count,
             verteilung: spread_name(p.spread).to_string(),
             wert: p.value,
@@ -4733,6 +4780,7 @@ fn pattern_layout_from(origin: &str, name: &str, d: &AnordnungslageDto) -> Resul
         AnordnungslageDto::Pfad {
             kanten,
             umgekehrt,
+            geschlossen,
             anzahl,
             verteilung,
             wert,
@@ -4745,6 +4793,7 @@ fn pattern_layout_from(origin: &str, name: &str, d: &AnordnungslageDto) -> Resul
             PatternLayout::Path(PathRow {
                 edges: kanten.iter().map(edge).collect::<Result<_>>()?,
                 flip: *umgekehrt,
+                closed: *geschlossen,
                 count: num(origin, &|| tr!("pattern-field-count"), *anzahl)?,
                 spread: spread_from(origin, name, verteilung)?,
                 value: num(origin, &|| tr!("proj-l-distance"), *wert)?,
@@ -10388,6 +10437,16 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         views,
         plugin_sections,
     };
+    if file.format < 54 && needs_format_54(&snapshot) {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-projected-axis"),
+                format = "54"
+            ),
+        ));
+    }
     if file.format < 53 && needs_format_53(&snapshot) {
         return Err(ProjectError::corrupt(
             origin,

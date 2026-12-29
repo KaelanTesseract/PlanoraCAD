@@ -104,6 +104,13 @@ fn sketch_with_rectangle(s: &mut AppState) -> FeatureId {
     id
 }
 
+/// Bildpunkt mitten auf der Grundebene XY oder einer Versatzebene in der Höhe `z`.
+fn on_plane(s: &AppState, z: f32) -> Vec2 {
+    s.camera()
+        .project(glam::Vec3::new(11.0, 11.0, z), VIEW)
+        .unwrap()
+}
+
 fn offset_plane(s: &mut AppState, z: f64) -> FeatureId {
     s.add_plane(PlaneDef::Offset {
         base: PlaneBase::Standard(StandardPlane::XY),
@@ -138,7 +145,7 @@ fn the_sketch_eye_hides_the_finished_sketch() {
 fn the_plane_eye_hides_the_plane_and_it_cannot_be_picked() {
     let mut s = AppState::new();
     let id = offset_plane(&mut s, 10.0);
-    let center = VIEW / 2.0;
+    let center = on_plane(&s, 10.0);
     assert_eq!(s.plane_rects().len(), 1);
     assert_eq!(s.pick(center, VIEW), Some(Pick::Plane(id)));
     s.set_selection(Some(Pick::Plane(id)));
@@ -176,7 +183,8 @@ fn origin_planes_start_hidden_and_the_eye_shows_them() {
     assert_eq!(rects.len(), 1);
     assert_eq!(rects[0].0, StandardPlane::XY);
     assert!((rects[0].1.frame.z - DVec3::Z).length() < 1e-12);
-    assert!(rects[0].1.frame.origin.length() < 1e-12, "im Ursprung");
+    let center = DVec3::new(11.25, 11.25, 0.0);
+    assert!((rects[0].1.frame.origin - center).length() < 1e-12);
     assert_eq!(plane_count(&s, SCREEN), 1);
     t.toggle(&mut s, "XY-Ebene");
     assert!(s.origin_plane_rects().is_empty());
@@ -185,7 +193,8 @@ fn origin_planes_start_hidden_and_the_eye_shows_them() {
 #[test]
 fn a_shown_origin_plane_can_be_clicked_where_planes_count() {
     let mut s = AppState::new();
-    let center = VIEW / 2.0;
+    // Zwischen beiden Ebenen gezielt, damit der Blick durch beide geht.
+    let center = on_plane(&s, 5.0);
     assert_eq!(s.plane_click_at(center, VIEW, PickFilter::BASES), None);
     s.set_origin_plane_shown(StandardPlane::XY, true);
     assert_eq!(
@@ -432,7 +441,7 @@ fn an_old_version_changes_no_visibility() {
 #[test]
 fn a_shown_origin_plane_can_be_selected_in_the_normal_view() {
     let mut s = AppState::new();
-    let center = VIEW / 2.0;
+    let center = on_plane(&s, 0.0);
     assert_eq!(s.view_click_at(center, VIEW), None);
     s.set_origin_plane_shown(StandardPlane::XY, true);
     assert_eq!(

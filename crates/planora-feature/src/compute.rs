@@ -56,6 +56,8 @@ pub(crate) struct Computed {
     pub(crate) lost: Vec<crate::model::CopyTarget>,
     /// Koordinatensystem einer Konstruktionsebene.
     pub(crate) plane: Option<planora_math::Frame>,
+    /// Rechteck einer Konstruktionsebene.
+    pub(crate) extent: Option<crate::plane_extent::PlaneExtent>,
     /// Gerade einer Konstruktionsachse.
     pub(crate) axis: Option<crate::axes::AxisLine>,
     /// Lage eines Konstruktionspunkts.
@@ -74,6 +76,8 @@ pub(crate) struct Computed {
     pub(crate) absorbed: Vec<BodyRef>,
     /// Platz der Vereinigung (siehe `FeatureResult::joined`).
     pub(crate) joined: Option<usize>,
+    /// Siehe `FeatureResult::heirs`.
+    pub(crate) heirs: Vec<Option<usize>>,
     /// Kennungen der abgetrennten Stücke (siehe `FeatureResult::piece_keys`).
     pub(crate) piece_keys: Vec<planora_drawing::parts::BodyKey>,
     /// Siehe `FeatureResult::piece_sources`.
@@ -496,7 +500,7 @@ fn compute_unchecked(
                     tools,
                     &o.participants,
                     visible,
-                    o.merge_faces,
+                    crate::combine::Seams::of(o.merge_faces, o.merge_whole),
                 )?;
                 return Ok(Computed {
                     bodies: combined.bodies,
@@ -549,7 +553,7 @@ fn compute_unchecked(
                 tools,
                 &o.participants,
                 visible,
-                o.merge_faces,
+                crate::combine::Seams::of(o.merge_faces, o.merge_whole),
             )?;
             Ok(Computed {
                 bodies: combined.bodies,
@@ -700,8 +704,11 @@ fn compute_unchecked(
             }
             let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
             let frame = crate::planes::compute_plane(doc, pf, &solids, &kernel.tolerance)?;
+            let extent =
+                crate::plane_extent::plane_extent(doc, &pf.def, &frame, &solids, &kernel.tolerance);
             Ok(Computed {
                 plane: Some(frame),
+                extent: Some(extent),
                 ..Computed::default()
             })
         }
@@ -882,7 +889,7 @@ pub(crate) fn boolean_error(a: &Solid, b: &Solid, e: &BooleanError) -> FeatureEr
 }
 
 /// Hat der Körper eine Freiformfläche?
-fn is_freeform(s: &Solid) -> bool {
+pub(crate) fn is_freeform(s: &Solid) -> bool {
     s.faces
         .iter()
         .any(|(_, f)| f.surface.kind() == SurfaceKind::Nurbs)

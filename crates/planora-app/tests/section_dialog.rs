@@ -987,3 +987,41 @@ fn changing_the_unit_keeps_the_offset() {
         assert_eq!(def.angle_deg, 30.0);
     });
 }
+
+/// M-A7: Die Knöpfe bleiben an ihrer Stelle, ob der Hinweis „Genaue Kontur wird berechnet …“
+/// steht oder nicht (er belegt immer eine Zeile).
+#[test]
+fn buttons_do_not_jump_when_the_contour_hint_disappears() {
+    let mut a = App::new("planora-querschnitt-knoepfe");
+    a.open_via_menu();
+    a.settle(3);
+    a.state()
+        .plane_pick
+        .as_mut()
+        .expect("Wahlmodus des Fensters")
+        .clicked = Some(xy());
+    let ok = tr("common-ok");
+    let (mut with_hint, mut without_hint) = (Vec::new(), Vec::new());
+    for i in 1..=400 {
+        // Unter Last ist die Kontur manchmal schon im selben Bild fertig: dann noch einmal rechnen.
+        if i % 20 == 0 && with_hint.is_empty() {
+            a.state().section_cache = Default::default();
+        }
+        let f = a.frame(vec![]);
+        let y = f.at(&ok).y;
+        if a.st().section_cache.hint().is_some() {
+            with_hint.push(y);
+        } else {
+            without_hint.push(y);
+        }
+        if !with_hint.is_empty() && without_hint.len() > 3 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(!with_hint.is_empty(), "der Hinweis war nie zu sehen");
+    let want = without_hint[without_hint.len() - 1];
+    for y in with_hint.iter().chain(&without_hint) {
+        assert!((y - want).abs() < 0.5, "OK springt: {y} statt {want}");
+    }
+}

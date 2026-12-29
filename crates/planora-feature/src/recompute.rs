@@ -5,7 +5,8 @@ use crate::compute::{Computed, compute_feature};
 use crate::error::FeatureError;
 use crate::formulas::Formulas;
 use crate::model::{
-    BodyRef, Document, Feature, FeatureId, FeatureKind, FeatureResult, FeatureStatus, SketchPlane,
+    BodyRef, Document, Failed, Feature, FeatureId, FeatureKind, FeatureResult, FeatureStatus,
+    SketchPlane,
 };
 use planora_i18n::tr;
 use planora_kernel::Solid;
@@ -220,6 +221,10 @@ impl Document {
     /// Zuerst schreibt der Auswertungsdurchgang die Formelwerte in die Felder (P1).
     pub(crate) fn recompute_features(&mut self, cancel: Option<&AtomicBool>) -> RecomputeReport {
         RECOMPUTE_RUNS.with(|c| c.set(c.get() + 1));
+        if let Some(report) = crate::ahead::adopt(self) {
+            return report;
+        }
+        let recording = crate::ahead::begin(self);
         self.apply_formula_pass();
         self.compound_builds.pending.clear();
         let mut report = RecomputeReport::default();
@@ -293,8 +298,8 @@ impl Document {
             let failed_before = self.features[idx]
                 .failed
                 .as_ref()
-                .filter(|(k, _)| *k == key)
-                .map(|(_, message)| message.clone());
+                .filter(|f| f.key == key)
+                .map(|f| f.message.clone());
             if let Some(message) = failed_before {
                 // gleiche Eingaben wie beim letzten Fehlschlag: Fehler übernehmen
                 self.features[idx].status = FeatureStatus::Error(message);
@@ -307,7 +312,9 @@ impl Document {
                 report.deferred = self.defer_compounds_from(idx);
                 break;
             }
-            match compute_feature(self, idx, &visible, cancel) {
+            let computed = crate::ahead::cancelled()
+                .and_then(|()| compute_feature(self, idx, &visible, cancel));
+            match computed {
                 Ok(computed) => {
                     let result_version = self.bump();
                     self.store(idx, computed, key, result_version);
@@ -331,7 +338,14 @@ impl Document {
                     let f = &mut self.features[idx];
                     f.result = None;
                     f.status = FeatureStatus::Error(message.clone());
-                    f.failed = Some((key, message));
+                    f.failed = Some(Failed {
+                        key,
+                        message,
+                        hole: match e {
+                            FeatureError::Hole(fault, detail) => Some((fault, detail)),
+                            _ => None,
+                        },
+                    });
                 }
             }
             report.computed.push(id);
@@ -348,6 +362,7 @@ impl Document {
                 _ => None,
             };
         }
+        crate::ahead::finish(recording, self, &report);
         report
     }
 
@@ -635,6 +650,7 @@ impl Document {
             locked,
             lost,
             plane,
+            extent,
             axis,
             point,
             placed,
@@ -644,6 +660,7 @@ impl Document {
             participants,
             absorbed,
             joined,
+            heirs,
             piece_keys,
             piece_sources,
             threads,
@@ -661,6 +678,7 @@ impl Document {
             lost,
             locked,
             plane,
+            extent,
             axis,
             point,
             placed,
@@ -669,6 +687,7 @@ impl Document {
             participants,
             absorbed,
             joined,
+            heirs,
             piece_keys,
             piece_sources,
             threads,

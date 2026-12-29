@@ -141,6 +141,7 @@ fn axis_source_copies(source: CurveSource) -> Vec<CopySource> {
             sources: vec![source.clone()],
             faces: vec![FaceTarget::Plane(PlaneId::Standard(StandardPlane::XY))],
             kind: ProjectType::ClosestPoint,
+            exact: false,
         }),
         CopySource::Intersection(IntersectionSpec {
             curves: vec![source.clone()],
@@ -151,6 +152,7 @@ fn axis_source_copies(source: CurveSource) -> Vec<CopySource> {
             axis: SpunAxis::Ref(AxisRef::Standard(StdAxis::Z)),
             tolerance: 0.1,
             flip: false,
+            project: false,
         }),
     ]
 }

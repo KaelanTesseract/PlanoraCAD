@@ -193,6 +193,36 @@ pub fn check_pair(
     min_volume: f64,
     cancel: &AtomicBool,
 ) -> Option<PairCheck> {
+    check(a, b, include_contacts, mass_tol, min_volume, cancel, true)
+}
+
+/// Das Volumen des gemeinsamen Raums von `a` und `b` nach denselben Regeln wie [`check_pair`], ohne
+/// Netz: Eine Berührung zählt 0. `Err(None)`: abgebrochen; `Err(Some(Text))`: nicht zu rechnen.
+pub fn overlap_volume(
+    a: &Solid,
+    b: &Solid,
+    mass_tol: f64,
+    min_volume: f64,
+    cancel: &AtomicBool,
+) -> Result<f64, Option<String>> {
+    let found = check(a, b, false, mass_tol, min_volume, cancel, false).ok_or(None)?;
+    match found.outcome {
+        PairOutcome::Overlap { volume, .. } => Ok(volume),
+        PairOutcome::Failed(text) => Err(Some(text)),
+        PairOutcome::Clear | PairOutcome::Contact { .. } | PairOutcome::MeshOverlap => Ok(0.0),
+    }
+}
+
+/// [`check_pair`]; ohne `with_mesh` bleibt das Netz einer Überlappung leer.
+fn check(
+    a: &Solid,
+    b: &Solid,
+    include_contacts: bool,
+    mass_tol: f64,
+    min_volume: f64,
+    cancel: &AtomicBool,
+    with_mesh: bool,
+) -> Option<PairCheck> {
     let tol = Tolerance::default();
     let contacts = || -> ContactResult {
         match coincident_contacts_cancellable(a, b, &tol, CHORD_TOLERANCE, cancel) {
@@ -270,6 +300,9 @@ pub fn check_pair(
     if volume < min_volume {
         // Rechenrauschen einer Berührung: wie `EmptyResult` behandeln.
         return outcome_for_error(BooleanError::EmptyResult, include_contacts, contacts);
+    }
+    if !with_mesh {
+        return overlap(volume, Mesh::default());
     }
     match tessellate(
         &common,

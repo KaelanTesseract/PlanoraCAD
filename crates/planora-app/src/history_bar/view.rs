@@ -11,6 +11,7 @@ use super::model::{
     effective_selection, find_in_browser, marker_here, marker_position, move_marker, move_steps,
     status as status_line, step_target, steps,
 };
+use crate::background;
 use crate::icons::{self, Icon, IconSource};
 use crate::shell::{self, ShellMode, ShellState};
 use crate::state::AppState;
@@ -1517,7 +1518,9 @@ fn run(ctx: &egui::Context, state: &mut AppState, bar: &Bar, action: Action) {
         }
         Action::Go(position) => {
             stop_playing(ctx);
-            let _ = move_marker(state, position);
+            background::run(state, move |state| {
+                let _ = move_marker(state, position);
+            });
         }
         Action::Play => {
             // Am Ende beginnt das Abspielen von vorn.
@@ -1546,18 +1549,24 @@ fn run(ctx: &egui::Context, state: &mut AppState, bar: &Bar, action: Action) {
             if ids.len() > 1 {
                 // Alle bekommen den Zustand, der dem geklickten Schritt bevorsteht.
                 let suppress = state.document.feature(id).is_some_and(|f| !f.suppressed);
-                let _ = browser::set_suppressed_many(state, &ids, suppress);
+                background::run(state, move |state| {
+                    let _ = browser::set_suppressed_many(state, &ids, suppress);
+                });
             } else {
-                let _ = browser::toggle_suppress(state, id);
+                background::run(state, move |state| {
+                    let _ = browser::toggle_suppress(state, id);
+                });
             }
         }
         Action::Delete(id) => {
             stop_playing(ctx);
             let ids = acting_ids(state, id);
             if ids.len() > 1 {
-                browser::request_delete_many(state, &ids);
+                background::run(state, move |state| {
+                    browser::request_delete_many(state, &ids)
+                });
             } else {
-                browser::request_delete(state, id);
+                background::run(state, move |state| browser::request_delete(state, id));
             }
         }
         Action::RedefinePlane(id) => {
@@ -1570,7 +1579,9 @@ fn run(ctx: &egui::Context, state: &mut AppState, bar: &Bar, action: Action) {
         }
         Action::MoveSteps(ids, to, group) => {
             stop_playing(ctx);
-            let _ = move_steps(state, &ids, to, group);
+            background::run(state, move |state| {
+                let _ = move_steps(state, &ids, to, group);
+            });
         }
         Action::Hint(text) => state.message = Some(text),
         Action::CreateGroup => {
@@ -1588,7 +1599,9 @@ fn run(ctx: &egui::Context, state: &mut AppState, bar: &Bar, action: Action) {
         Action::CancelGroupRename => cancel_group_rename(state),
         Action::SuppressGroup(g) => {
             stop_playing(ctx);
-            let _ = suppress_group(state, g);
+            background::run(state, move |state| {
+                let _ = suppress_group(state, g);
+            });
         }
         Action::FindGroup(g) => find_group_in_browser(state, g),
         Action::DeleteGroup(g) => {

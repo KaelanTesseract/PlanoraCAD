@@ -10,7 +10,7 @@ use planora_math::{DMat4, DVec3, Frame, Tolerance};
 
 use crate::combine::{Owner, piece_owners};
 use crate::combine_step::{CombineSpec, kept_tool};
-use crate::model::{BodyRef, Document, Feature, FeatureId, FeatureKind, FeatureResult};
+use crate::model::{BodyRef, Document, Feature, FeatureId, FeatureKind};
 use crate::pattern::places::{CopyPlace, CopySource, copy_places};
 
 thread_local! {
@@ -86,6 +86,7 @@ pub(crate) struct WallGroup<'a> {
     pub(crate) homes: Vec<BodyRef>,
     pub(crate) faces: Vec<(Id<Face>, &'a Face)>,
     /// Zu jeder Fläche die Achse am Stand des Schritts, auf die sie zurückgeht (Platz in `axes`).
+    /// Fehlt am Stand des Schritts jede Wand, ist es leer.
     at: Vec<usize>,
     axes: Vec<Axis>,
 }
@@ -207,6 +208,14 @@ impl<'a> Walls<'a> {
                 }
             }
             for (id, face) in tagged(solid, &tag) {
+                // Erst die Kopie hat hier gebohrt: Am Stand des Schritts gibt es keine Wand.
+                for (g, _) in walls
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (own, at_step))| at_step.is_empty() && own.contains(&id))
+                {
+                    groups[g].faces.push((id, face));
+                }
                 // Zwei Hälften derselben Wand können getrennt bewegt und dann vereinigt sein, und
                 // am Stand des Schritts können mehrere Wände die Marke tragen: Jede Fläche gehört zu
                 // dem Weg und der Wand, auf der sie dort liegt.
@@ -395,10 +404,15 @@ impl<'a> Walls<'a> {
             return;
         }
         let bodies = f.result.iter().flat_map(|r| r.bodies.iter().enumerate());
-        for (index, s) in bodies {
-            if tagged(s, tag).next().is_none() {
-                continue;
-            }
+        let mut homes: Vec<usize> = bodies
+            .filter(|(_, s)| tagged(s, tag).next().is_some())
+            .map(|(i, _)| i)
+            .collect();
+        // Eine Bohrung neben dem Körper hat am Original keine Wand, die Kopie kann trotzdem treffen.
+        if homes.is_empty() && tag.origin == step.0 && matches!(f.kind, FeatureKind::Hole(_)) {
+            homes.push(0);
+        }
+        for index in homes {
             WALL_VISITS.with(|c| c.set(c.get() + 1));
             walk.out.entry(step).or_default().push(Path {
                 home: BodyRef {
@@ -438,12 +452,11 @@ impl<'a> Walls<'a> {
             return doc.consumed_by(r.feature);
         };
         let mut out = vec![own];
-        let joined = |res: &&FeatureResult| {
-            let place = res.joined.and_then(|i| res.participants.get(i));
-            place == Some(&own)
-        };
-        if let Some(res) = f.result.as_ref().filter(joined) {
-            out.extend(&res.absorbed);
+        if let Some(res) = &f.result
+            && let Some(place) = res.participants.iter().position(|p| *p == own)
+        {
+            let into = |a: &&BodyRef| res.heir_of(**a) == Some(place);
+            out.extend(res.absorbed.iter().filter(into));
         }
         out
     }

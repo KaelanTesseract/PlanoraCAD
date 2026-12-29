@@ -17,8 +17,7 @@ use crate::hole_dialog::{HoleField, HoleForm, HolePlacementKind};
 use crate::hole_grip::{HoleGripMove, HoleGripSpec, HoleGrips};
 use crate::msg::Msg;
 use crate::plane_dialog::{
-    PlaneClick, PlanePick, SlotKind, SlotValue, base_of_click, convert_raw, is_later,
-    uses_later_geometry,
+    PlaneClick, SlotKind, SlotValue, base_of_click, convert_raw, is_later, uses_later_geometry,
 };
 use crate::state::{AppState, PickFilter};
 use glam::Vec2;
@@ -26,7 +25,7 @@ use planora_feature::planes::{PlaneBase, PointRef};
 use planora_feature::{
     AxisEdgeRef, BodyRef, CenterRef, EdgeRef, FaceRef, FeatureId, FieldKey, HoleAxis, HoleEdge,
     HoleExtent, HoleFeature, HolePlacement, HolePoint, HoleShape, HoleTap, HoleTarget,
-    Participants, RefCache,
+    Participants, RefCache, curve_center,
 };
 use planora_kernel::{Curve, Face, Id, Solid};
 use planora_math::{DVec2, DVec3, Frame};
@@ -304,10 +303,7 @@ impl HolePick {
                 loops.any(|l| l.half_edges.iter().any(|h| h.edge == e.edge))
             });
             faces.extend(at_edge.map(|(face, _)| planora_render::FaceRef { body: e.body, face }));
-            center = match &solid.edges[e.edge].curve {
-                Curve::Circle { frame, .. } | Curve::Ellipse { frame, .. } => Some(frame.origin),
-                _ => None,
-            };
+            center = curve_center(&solid.edges[e.edge].curve);
         }
         let mut seen = Vec::new();
         for f in faces {
@@ -807,18 +803,7 @@ impl HoleForm {
     pub fn publish(&mut self, state: &mut AppState) {
         self.update_axes(state);
         state.profile_pick = None;
-        state.plane_pick = Some(PlanePick {
-            filter: self.view_filter(),
-            clicked: None,
-            hit: None,
-            missed: false,
-            preview: None,
-            axis_preview: None,
-            point_preview: None,
-            grip: None,
-            second: None,
-        });
-        state.extrude_view_pick = true;
+        crate::profile_pick_ui::publish_filter(state, self.view_filter());
         let mut pick = state.hole_pick.take().unwrap_or_default();
         pick.active = self.active == HoleField::Points && self.wants_face();
         pick.faces_only = self.placement == HolePlacementKind::FromSketch;
@@ -956,7 +941,7 @@ impl HoleForm {
             }
             Err(_) => pv.clear(),
         }
-        let dragging = state.hole_grip.as_ref().is_some_and(HoleGrips::dragging);
+        let dragging = state.hole_grip.as_ref().is_some_and(|g| g.dragging());
         pv.tick(state, dragging);
         state.extrude_preview = Some(pv);
     }

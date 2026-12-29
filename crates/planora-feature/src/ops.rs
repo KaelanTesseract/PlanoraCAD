@@ -99,7 +99,7 @@ impl Document {
             &self.param_scope(),
             &self.broken_set(None),
         )?;
-        // Extrusion mit geänderter Operation oder geänderten Beteiligten: spätere Bezüge ohne
+        // Schritt mit geänderter Operation oder geänderten Beteiligten: spätere Bezüge ohne
         // gemerkte Kennung bekommen vorher die bisherige (Spec §6.1, nie still ein anderer Körper).
         if slots_may_move(&self.features[idx].kind, &kind) {
             self.pin_body_keys_before_edit(idx);
@@ -854,17 +854,10 @@ impl OldTexts {
     }
 }
 
-/// Kann die Änderung von `old` auf `new` die Plätze einer Extrusion neu verteilen (Operation
-/// oder Beteiligte anders, mindestens eine Seite mit Operation)?
+/// Kann die Änderung von `old` auf `new` die Plätze der Ergebnisse von „Extrudieren“, „Drehen“ oder
+/// „Bohrung“ neu verteilen (Operation oder Beteiligte anders, mindestens eine Seite mit Operation)?
 fn slots_may_move(old: &FeatureKind, new: &FeatureKind) -> bool {
-    let parts = |k: &FeatureKind| match k {
-        FeatureKind::Extrude {
-            options: Some(o), ..
-        } if k.combines_bodies() => Some((o.op, o.participants.clone())),
-        FeatureKind::Hole(h) => Some((crate::extrude_options::BodyOp::Cut, h.participants.clone())),
-        _ => None,
-    };
-    let (a, b) = (parts(old), parts(new));
+    let (a, b) = (old.combine_data(), new.combine_data());
     (a.is_some() || b.is_some()) && a != b
 }
 

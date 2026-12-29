@@ -7,8 +7,9 @@
 //! zerlegen. Hier bekommen genau die beteiligten Abschnitte zusätzliche Punkte auf der Kurve. Weil sie
 //! in den gemeinsamen Kantenzug kommen, sehen beide Nachbarflächen dieselben Punkte.
 //!
-//! Berühren sich die Kurven wirklich (etwa eine Bohrung, die den Mantel nur tangential trifft), hilft
-//! keine Teilung. Das bleibt ein Fehler, denn die Fläche hat dort die Breite 0.
+//! Berühren sich die Kurven wirklich in einer gemeinsamen Ecke (etwa eine Bohrung, die den Mantel von
+//! innen trifft), gehen beide in derselben Richtung ab. Ihre Sehnen trennen sich, sobald die äußere,
+//! flachere Kurve dort feiner geteilt ist als die innere. Gelingt auch das nicht, bleibt es ein Fehler.
 //!
 //! Das läuft nur, wenn eine Fläche sonst scheitert ([`crate::tessellate_with`]), dann aber bei jedem
 //! Körper, nicht nur bei Gewinden. Netze, die ohne das gelingen, bleiben, wie sie sind.
@@ -117,16 +118,20 @@ impl<'a> Separator<'a> {
         log: &mut Vec<Piece>,
     ) -> bool {
         let mut rounds = 0;
+        // Bei Kreisen durch dieselbe Ecke ist die Pfeilhöhe des äußeren größer, oft nur wenig. Beide zu
+        // teilen, ließe die Sehnen aufeinander.
+        let ratio = if has_tangent_pinch(self.solid, face) {
+            1.0
+        } else {
+            SAG_RATIO
+        };
         loop {
-            let (split, stuck) = self.pieces_to_split(face, polylines);
+            let (split, stuck) = self.pieces_to_split(face, polylines, ratio);
             if stuck && rounds > 0 {
                 return false;
             }
             if split.is_empty() {
                 return true;
-            }
-            if rounds == 0 && has_tangent_pinch(self.solid, face) {
-                return false;
             }
             rounds += 1;
             self.added += split.len();
@@ -144,9 +149,15 @@ impl<'a> Separator<'a> {
         }
     }
 
-    /// Je Schnitt der gröbere der beiden Abschnitte, bei ähnlicher Pfeilhöhe beide; aufsteigend.
+    /// Je Schnitt der gröbere der beiden Abschnitte, bei ähnlicher Pfeilhöhe (bis zum Verhältnis
+    /// `ratio`) beide; aufsteigend.
     /// Dazu, ob ein Schnitt bleibt, an dem es nichts mehr zu teilen gibt.
-    fn pieces_to_split(&mut self, face: &Face, polylines: &[Vec<DVec3>]) -> (Vec<Piece>, bool) {
+    fn pieces_to_split(
+        &mut self,
+        face: &Face,
+        polylines: &[Vec<DVec3>],
+        ratio: f64,
+    ) -> (Vec<Piece>, bool) {
         let mut split: Vec<Piece> = Vec::new();
         let mut stuck = false;
         for (p, q) in conflicts(&sides(self.solid, face, polylines)) {
@@ -154,7 +165,7 @@ impl<'a> Separator<'a> {
             let sag_q = q.map_or(0.0, |x| self.sag(polylines, x));
             stuck |= sag_p.max(sag_q) <= MIN_SAG;
             for (piece, own, other) in [(p, sag_p, sag_q), (q, sag_q, sag_p)] {
-                if own > MIN_SAG && own * SAG_RATIO >= other {
+                if own > MIN_SAG && own * ratio >= other {
                     split.extend(piece);
                 }
             }
@@ -361,7 +372,7 @@ fn touch(s: &Side, o: &Side, slack: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Discretizer, MeshError, TessellationOptions, tessellate};
+    use crate::{Discretizer, TessellationOptions, tessellate};
     use planora_kernel::{AnalyticKernel, BoolOp, Kernel, Profile, ProfileLoop, Segment};
     use planora_math::Frame;
 
@@ -406,10 +417,10 @@ mod tests {
         extruded(outline, 0.0, 2.0)
     }
 
-    /// Eine Fläche, deren Ringe sich wirklich berühren (eine Bohrung am Mantel), bleibt, wie sie ist, und
-    /// hindert die Reparatur der anderen nicht, gleich in welcher Reihenfolge.
+    /// Eine Fläche, deren Ringe sich wirklich berühren (eine Bohrung am Mantel), bekommt am äußeren Ring
+    /// zusätzliche Punkte und hindert die Reparatur der anderen nicht, gleich in welcher Reihenfolge.
     #[test]
-    fn a_touching_face_does_not_stop_the_others() {
+    fn a_touching_face_is_split_like_the_others() {
         let k = AnalyticKernel::default();
         let blank = k.make_cylinder(30.0, 2.0).unwrap();
         let bore = extruded(
@@ -428,19 +439,14 @@ mod tests {
             assert!(Separator::new(&s).separate(s.faces.iter().map(|(id, _)| id), &mut lines));
             for (_, face) in s.faces.iter() {
                 let touching = has_tangent_pinch(&s, face);
-                let left = !conflicts(&sides(&s, face, &lines)).is_empty();
-                assert_eq!(left, touching);
+                assert_eq!(conflicts(&sides(&s, face, &lines)).len(), 0);
                 let own = |lines: &[Vec<DVec3>]| sides(&s, face, lines).len();
-                assert!(!touching || own(&lines) == own(&before));
+                assert!(!touching || own(&lines) > own(&before));
             }
             let coarse = TessellationOptions {
                 chord_tolerance: 0.5,
             };
-            // Der Körper als Ganzes scheitert weiter, und zwar an der Fläche, die sich berührt.
-            let Err(MeshError::Triangulation(failed)) = tessellate(&s, &coarse) else {
-                panic!("die Berührung fällt nicht auf");
-            };
-            assert!(has_tangent_pinch(&s, &s.faces[Id::from_index(failed)]));
+            assert!(tessellate(&s, &coarse).is_ok());
         }
     }
 

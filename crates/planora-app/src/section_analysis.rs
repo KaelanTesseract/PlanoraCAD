@@ -586,10 +586,10 @@ impl SectionDialog {
                     ui.add_space(4.0);
                     ui.colored_label(crate::browser::error_color(dark), e.text());
                 }
-                if let Some(h) = &hint {
-                    ui.add_space(4.0);
-                    ui.weak(h);
-                }
+                // Immer eine Zeile Platz: Verschwindet der Hinweis, rutschen OK und Abbrechen sonst
+                // hoch und ein Klick geht daneben.
+                ui.add_space(4.0);
+                ui.weak(hint.as_deref().unwrap_or(" "));
                 ui.add_space(6.0);
                 let ready = result.is_ok();
                 // Rechtsbündig wie im Schwerpunkt-Fenster: OK ganz rechts, Abbrechen links davon.

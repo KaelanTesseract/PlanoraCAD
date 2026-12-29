@@ -249,12 +249,11 @@ fn the_window_is_centred_720_wide_with_equal_cards_and_plain_texts() {
     assert_eq!(s.document.features().len(), 1, "Zeichnen ändert nichts");
 }
 
-/// Abschluss-Nachbesserung 1: mit offener Dateiauswahl passt der Dialog bei 1400 × 900 ganz ins
-/// Fenster; er ist so hoch wie sein Inhalt und scrollt nicht.
-#[test]
-fn the_window_with_the_chooser_fits_without_scrolling() {
+/// Das Fenster mit offener Dateiauswahl in einem Bild je Eintrag von `drives` (Zahl der bis dahin
+/// gefundenen Laufwerke); liefert sein Rechteck je Bild und den Text des letzten.
+fn chooser_frames(name: &str, drives: &[usize]) -> (Vec<egui::Rect>, String) {
     let mut s = box_state();
-    let dir = temp_dir("passt");
+    let dir = temp_dir(name);
     let mut d = ExportDialog::new(&s);
     d.tick(&s, true);
     d.begin_save(dir.clone(), &s);
@@ -262,28 +261,42 @@ fn the_window_with_the_chooser_fits_without_scrolling() {
     let ctx = context();
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0));
     let mut last_dir = None;
-    let mut heights = Vec::new();
+    let mut rects = Vec::new();
     let mut text = String::new();
-    for _ in 0..3 {
+    for n in drives {
+        let found = ('C'..='Z')
+            .take(*n)
+            .map(|c| PathBuf::from(format!("{c}:\\")));
+        let mut places = planora_app::places::Places {
+            drives: Some(found.collect()),
+            ..Default::default()
+        };
         let out = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(screen),
                 ..Default::default()
             },
             |ui| {
-                assert!(d.show_in(
-                    ui.ctx(),
-                    &mut s,
-                    &mut last_dir,
-                    &mut planora_app::places::Places::default()
-                ));
+                assert!(d.show_in(ui.ctx(), &mut s, &mut last_dir, &mut places));
             },
         );
         text = collect_texts(&out);
         out.drop_without_applying_deltas();
-        heights.push(d.last_rect.unwrap().height());
+        rects.push(d.last_rect.unwrap());
     }
-    let rect = d.last_rect.unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    (rects, text)
+}
+
+/// Abschluss-Nachbesserung 1: mit offener Dateiauswahl passt der Dialog bei 1400 × 900 ganz ins
+/// Fenster; er ist so hoch wie sein Inhalt und scrollt nicht. Die Laufwerke sind vorgegeben: Die
+/// echten kommen aus einem eigenen Faden, irgendwann während des Tests (siehe
+/// [`late_drives_make_the_window_grow_downwards`]).
+#[test]
+fn the_window_with_the_chooser_fits_without_scrolling() {
+    let (rects, text) = chooser_frames("passt", &[12; 3]);
+    let heights: Vec<f32> = rects.iter().map(|r| r.height()).collect();
+    let rect = rects[2];
     // Größte Höhe: 900 − 2 × 16. Darunter heißt: der Inhalt passt, nichts scrollt.
     let max = 900.0 - 32.0;
     assert!(
@@ -300,7 +313,21 @@ fn the_window_with_the_chooser_fits_without_scrolling() {
         heights.windows(2).all(|w| (w[0] - w[1]).abs() < 0.5),
         "Höhe springt: {heights:?}"
     );
-    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Kommen die Laufwerke, während die Auswahl schon offen ist, bricht die Leiste um und das Fenster
+/// wächst nach unten. Seine obere linke Ecke bleibt mit Absicht stehen (Handtest TP 9, H1), also
+/// steht es danach nicht mehr mittig.
+#[test]
+fn late_drives_make_the_window_grow_downwards() {
+    let (rects, _) = chooser_frames("spaet", &[0, 0, 0, 12, 12]);
+    let off = |r: &egui::Rect| (r.center().y - 450.0).abs();
+    assert!(off(&rects[2]) <= 1.0, "{rects:?}");
+    assert!(rects[3].height() > rects[2].height() + 10.0, "{rects:?}");
+    for late in &rects[3..] {
+        assert_eq!(late.min, rects[2].min, "{rects:?}");
+        assert!(off(late) > 1.0, "{rects:?}");
+    }
 }
 
 #[test]

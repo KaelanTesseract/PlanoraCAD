@@ -28,7 +28,7 @@ pub(crate) mod uv;
 pub(crate) use breaks::bbox as face_box;
 pub use budget::{
     CancelAtCheckGuard, MAX_FREEFORM_EVALUATIONS, cancel_at_check_for_tests, cancelled,
-    checks_for_tests, evaluation_limit, too_expensive,
+    checks_for_tests, evaluation_limit, too_expensive, with_cancel,
 };
 pub use classify::{
     Class, Location, classify_region, edge_probe_point, face_probe_point, solid_contains,
@@ -55,6 +55,7 @@ pub use nurbs_ssi::{SsiSabotage, set_ssi_sabotage_for_tests, ssi_restarts_for_te
 #[doc(hidden)]
 pub use quadric_pair::{MAX_EXACT_POINTS, hidden_root_pairs as hidden_root_pairs_for_tests};
 pub use roots::{CurveSurface, Root, curve_surface_roots, seg_intersections};
+pub use section::plane_cone_conic;
 pub use section::{
     SectionError, SectionPartial, SectionPiece, section_by_plane, section_by_plane_partial,
     silhouette,

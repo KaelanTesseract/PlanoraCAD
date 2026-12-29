@@ -106,7 +106,7 @@ pub(crate) fn compute(
         tools_of_drills(doc, kernel, id, &drills)?,
         &h.participants,
         visible,
-        false,
+        crate::combine::Seams::Kept,
         Refused::Skip,
     )?;
     // Schneidet diese Bohrung einen Körper?

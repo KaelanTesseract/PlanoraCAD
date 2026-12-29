@@ -5,7 +5,7 @@ use planora_feature::pattern::step::*;
 use planora_feature::*;
 use planora_kernel::validate;
 use planora_math::{DVec3, Frame, Tolerance};
-use planora_sketch::{CurveId, PointId, Sketch};
+use planora_sketch::{CurveId, CurvePick, PointId, Sketch};
 
 fn v(x: f64, y: f64, z: f64) -> DVec3 {
     DVec3::new(x, y, z)
@@ -70,6 +70,7 @@ fn row(t: &Track, count: f64, value: f64) -> PathRow {
     PathRow {
         edges: vec![curve(t, t.line), curve(t, t.arc)],
         flip: false,
+        closed: false,
         count,
         spread: Spread::Spacing,
         value,
@@ -219,6 +220,7 @@ fn the_distance_counts_from_the_beginning_of_the_path() {
             .map(|curve| AxisEdgeRef::Sketch { sketch, curve })
             .to_vec(),
         flip: false,
+        closed: false,
         count: 3.0,
         spread: Spread::Extent,
         value: 60.0,
@@ -250,7 +252,7 @@ fn wrong_input_is_refused() {
         |r| r.start = 1.2,
         |r| r.start = -0.1,
         |r| r.edges.clear(),
-        |r| r.count = 901.0,
+        |r| r.count = 10_001.0,
         |r| r.value = f64::NAN,
         // Bis zum Startpunkt oder davor bleibt kein Abstand übrig.
         |r| r.value = 0.0,
@@ -351,6 +353,7 @@ fn body_edges_make_a_path() {
     let mut r = PathRow {
         edges,
         flip: false,
+        closed: false,
         count: 6.0,
         spread: Spread::Spacing,
         value: 14.0,
@@ -417,4 +420,79 @@ fn later_steps_and_the_sketch() {
     assert!(!matches!(status(&d, id), FeatureStatus::Ok));
     d.set_suppressed(t.sketch, false).unwrap();
     assert_eq!(status(&d, id), FeatureStatus::Ok);
+}
+
+/// Körperanordnung auf dem Rechteck 40 × 30 ab der Linie (0 | 0)–(40 | 0), 9 Stück im Abstand 12;
+/// Verschiebungen in Fusion gemessen (M-D6). Eine gerundete Ecke öffnet den Pfad: Er beginnt am
+/// freien Ende der ersten Linie. Bei Ecke (0 | 0) springt Fusion nach 35 mm, PlanoraCAD läuft
+/// weiter.
+#[test]
+fn a_closed_path_opens_at_a_rounded_corner() {
+    let corners = [(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (0.0, 30.0)];
+    let pick = |sk: &Sketch, i: usize, lines: &[CurveId; 4]| {
+        let middle = |k: usize| {
+            let (a, b) = (corners[k], corners[(k + 1) % 4]);
+            planora_math::DVec2::new((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5)
+        };
+        let [a, b] = [i, (i + 3) % 4].map(|k| CurvePick {
+            curve: lines[k],
+            at: middle(k),
+        });
+        sk.fillet_plan(a, b, 5.0).unwrap()
+    };
+    let closed = [
+        (12.0, 0.0),
+        (24.0, 0.0),
+        (36.0, 0.0),
+        (40.0, 8.0),
+        (40.0, 20.0),
+        (38.0, 30.0),
+        (26.0, 30.0),
+        (14.0, 30.0),
+    ];
+    let first = [
+        (12.0, 0.0),
+        (24.0, 0.0),
+        (35.0, 1.0),
+        (35.0, 13.0),
+        (35.0, 25.0),
+        (28.0, 30.0),
+        (16.0, 30.0),
+        (4.0, 30.0),
+    ];
+    let second = first.map(|(x, y)| (-x, y));
+    for (corner, want) in [(0, first), (1, second)] {
+        let mut d = Document::new();
+        let mut sk = Sketch::new(Frame::WORLD, "Skizze1", Tolerance::default());
+        let p = corners.map(|(x, y)| sk.add_point(x, y).unwrap());
+        let lines = [0, 1, 2, 3].map(|i| sk.add_line(p[i], p[(i + 1) % 4]).unwrap());
+        let sketch = d.add_feature("Skizze1", on_xy(sk)).unwrap();
+        let a = block(&mut d, DVec3::ZERO);
+        let row = PathRow {
+            edges: lines
+                .map(|curve| AxisEdgeRef::Sketch { sketch, curve })
+                .to_vec(),
+            flip: false,
+            closed: true,
+            count: 9.0,
+            spread: Spread::Spacing,
+            value: 12.0,
+            start: 0.0,
+            way: Way::One,
+            along: false,
+        };
+        let id = add(&mut d, step(&[a], row));
+        let at = |w: [(f64, f64); 8]| w.map(|(x, y)| v(x, y, 0.0));
+        same(&middles(&d, id), &at(closed));
+        d.update(sketch, |k| {
+            let FeatureKind::Sketch(f) = k else {
+                panic!("keine Skizze")
+            };
+            let plan = pick(&f.sketch, corner, &lines);
+            f.sketch.add_fillet(&plan, None).unwrap();
+        })
+        .unwrap();
+        assert_eq!(status(&d, id), FeatureStatus::Ok);
+        same(&middles(&d, id), &at(want));
+    }
 }

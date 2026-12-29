@@ -10,8 +10,7 @@ use planora_app::sketch_view::{self, Mapper};
 use planora_app::state::{AppState, IncludePick, ProjectTarget, StandardPlane};
 use planora_app::{fonts, theme};
 use planora_feature::{
-    CopySource, CopyTarget, FeatureId, FeatureKind, IncludeRef, PlaneId, SketchFeature,
-    SketchPlane, include_plane_half,
+    CopySource, CopyTarget, FeatureId, FeatureKind, IncludeRef, PlaneId, SketchFeature, SketchPlane,
 };
 use planora_math::DVec3;
 use planora_render::OrbitCamera;
@@ -195,9 +194,8 @@ fn include_plane_gives_four_lines() {
     s.observe_sketch(false);
     let ls = lines(sk(&s));
     assert_eq!(ls.len(), 4);
-    // Die Größe misst wie die Neuberechnung (Ecken der sichtbaren Körper).
-    let solid = s.bodies[0].solid.clone();
-    let h = include_plane_half(&[&solid]);
+    // Grundebene: 2,5…20 (Messung M-B3).
+    let h = 8.75;
     for &(_, a, b) in &ls {
         let (pa, pb) = (sk(&s).point_xyz(a).unwrap(), sk(&s).point_xyz(b).unwrap());
         assert!(pa.y.abs() < 1e-9 && pb.y.abs() < 1e-9, "in der Ebene XZ");
@@ -800,19 +798,17 @@ fn include_plane_on_cylinder_face_matches_shown_rectangle() {
         "{center} gegen {}",
         rect.frame.origin
     );
-    // Größe aus den Netzgrenzen: Die Randlinien umschließen den Zylinder.
-    let half = ring
-        .iter()
-        .map(|p| (*p - center).dot(rect.frame.x).abs())
-        .fold(0.0, f64::max);
-    assert!(
-        (half - rect.half.x).abs() < 0.05,
-        "{half} gegen {}",
-        rect.half.x
-    );
-    let along = |p: DVec3, d: DVec3| (p - center).dot(d).abs();
-    for p in &s.bodies[0].mesh.positions {
-        assert!(along(*p, rect.frame.x) <= half && along(*p, rect.frame.y) <= half);
+    // Größe wie die Anzeige: Die Randlinien umschließen den Zylinder.
+    let reach = |d: DVec3| {
+        let along = |p: &DVec3| (*p - center).dot(d).abs();
+        let drawn = ring.iter().map(along).fold(0.0, f64::max);
+        let body = s.bodies[0].mesh.positions.iter().map(along);
+        (drawn, body.fold(0.0, f64::max))
+    };
+    for (d, half) in [(rect.frame.x, rect.half.x), (rect.frame.y, rect.half.y)] {
+        let (drawn, body) = reach(d);
+        assert!((drawn - half).abs() < 1e-6, "{drawn} gegen {half}");
+        assert!(body < drawn);
     }
     // Neuberechnung: dieselbe Lage, keine Warnung.
     s.close_sketch();
@@ -830,23 +826,18 @@ fn include_plane_on_cylinder_face_matches_shown_rectangle() {
 }
 
 #[test]
-fn include_plane_size_counts_a_sphere() {
+fn include_plane_size_ignores_the_bodies() {
     let mut s = AppState::new();
     s.create_sphere(40.0).unwrap();
     open_new(&mut s, StandardPlane::XY);
     s.include_into_sketch(IncludePick::Plane(PlaneId::Standard(StandardPlane::XY)))
         .unwrap();
-    let expected =
-        planora_feature::plane_rect::plane_half_for_bounds(s.bodies.iter().map(|b| b.bounds));
-    let ring = ring_world(sk(&s));
-    let center = ring.iter().copied().sum::<DVec3>() / 8.0;
-    let half = ring
-        .iter()
-        .map(|p| (*p - center).x.abs())
-        .fold(0.0, f64::max);
-    // Die Kugel zählt (0,6 × Diagonale ihres Hüllquaders), nicht nur ihre Ecken.
-    assert!((half - expected).abs() < 0.05, "{half} gegen {expected}");
-    assert!(half > 80.0);
+    // Die Grundebene bleibt 2,5…20, wie groß der Körper auch ist (Messung M-B3).
+    for p in ring_world(sk(&s)) {
+        for c in [p.x, p.y] {
+            assert!((c - 2.5).abs() < 1e-9 || (c - 20.0).abs() < 1e-9, "{p}");
+        }
+    }
 }
 
 /// Gesamtprüfung (I1-App): Blick parallel zur Skizzenebene. Über dem Horizont trifft der
@@ -1123,4 +1114,167 @@ fn relink_of_an_include_picks_construction_axes() {
         curve: CurveId::from_index(0),
     };
     assert_eq!(relink_pick_filter(&edge), PickFilter::GEOMETRY);
+}
+
+// ---- Achsen projizieren (Restpunkte M-B1) --------------------------------------------------------
+
+/// „Projizieren“: Ein Klick in der Ansicht auf eine Konstruktionsachse wirft ihre Strecke in die
+/// Skizzenebene, verknüpft, in einem Schritt; ein zweiter Klick legt keine zweite Linie an.
+#[test]
+fn project_click_in_view_takes_a_construction_axis() {
+    let (mut v, axis) = construction_axis_view(ToolKind::Project);
+    let n = undo_len(&v.s);
+    let at = v.at3(DVec3::new(-20.0, 23.0, 0.0));
+    v.click(at);
+    let copies = v.s.sketch_draft.as_ref().unwrap().copies.clone();
+    let note = v.s.session_sketch_mut().unwrap().0.message.clone();
+    assert_eq!(copies.len(), 1, "{note:?}");
+    assert_eq!(
+        copies[0].source,
+        CopySource::ProjectedAxis(IncludeRef::ConstructionAxis(axis))
+    );
+    assert_eq!(undo_len(&v.s), n + 1, "ein Schritt");
+    let line = copies[0].curve().unwrap();
+    assert!(!sk(&v.s).is_3d_curve(line), "eben");
+    assert!(!sk(&v.s).curve(line).unwrap().construction);
+    v.click(at);
+    assert_eq!(v.s.sketch_draft.as_ref().unwrap().copies.len(), 1);
+}
+
+/// Neben der Achse trifft „Projizieren“ nichts und sagt, was zu wählen ist.
+#[test]
+fn project_click_beside_the_axis_takes_nothing() {
+    let (mut v, _) = construction_axis_view(ToolKind::Project);
+    v.click(v.at3(DVec3::new(-45.0, 23.0, 0.0)));
+    assert!(v.s.sketch_draft.as_ref().unwrap().copies.is_empty());
+    let note = v.s.session_sketch_mut().unwrap().0.message.clone();
+    assert_eq!(
+        note.map(|m| m.text()),
+        Some(planora_i18n::tr!("sketch-pick-project"))
+    );
+}
+
+/// Eine Ursprungsachse, wo kein Körper davor liegt: die feste Fusion-Strecke.
+#[test]
+fn project_click_in_view_takes_an_origin_axis() {
+    use planora_feature::AxisId;
+    let (mut v, _) = construction_axis_view(ToolKind::Project);
+    v.click(v.at3(DVec3::new(12.0, 0.0, 0.0)));
+    let copies = v.s.sketch_draft.as_ref().unwrap().copies.clone();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(
+        copies[0].source,
+        CopySource::ProjectedAxis(IncludeRef::Axis(AxisId::X))
+    );
+}
+
+/// „Neu verknüpfen“ einer projizierten Achse nimmt eine andere Achse und nichts anderes.
+#[test]
+fn a_projected_axis_relinks_to_another_axis_only() {
+    use planora_feature::AxisId;
+    let (mut v, axis) = construction_axis_view(ToolKind::Project);
+    v.click(v.at3(DVec3::new(-20.0, 23.0, 0.0)));
+    let target = v.s.sketch_draft.as_ref().unwrap().copies[0].target;
+    let sketch = v.s.open_sketch_id().unwrap();
+    v.s.start_relink(sketch, target).unwrap();
+    assert!(v.s.relink_include_pick(IncludePick::Origin).is_err());
+    assert!(v.s.sketch_session.as_ref().unwrap().relink.is_some());
+    v.s.relink_include_pick(IncludePick::Axis(AxisId::Y))
+        .unwrap();
+    let source = v.s.sketch_draft.as_ref().unwrap().copies[0].source.clone();
+    assert_eq!(
+        source,
+        CopySource::ProjectedAxis(IncludeRef::Axis(AxisId::Y))
+    );
+    assert_ne!(
+        source,
+        CopySource::ProjectedAxis(IncludeRef::ConstructionAxis(axis))
+    );
+}
+
+// ---- Verdeckte Skizzenlinien (Restpunkte M-B12) --------------------------------------------------
+
+/// Quader 10 × 20 × 5 und eine Linie einer früheren Skizze von `a` nach `b`; offene Skizze auf XY
+/// mit dem Werkzeug `kind`, Kamera schräg von oben auf die Deckfläche.
+fn line_and_box_view(kind: ToolKind, a: DVec3, b: DVec3) -> (View, FeatureId, CurveId) {
+    let mut s = AppState::new();
+    s.create_box(DVec3::new(10.0, 20.0, 5.0)).unwrap();
+    let (first, c) = finished_3d_line(&mut s, a, b);
+    open_new(&mut s, StandardPlane::XY);
+    {
+        let (se, sk) = s.session_sketch_mut().unwrap();
+        se.choose_kind(sk, kind);
+    }
+    let mut cam = OrbitCamera::from_yaw_pitch(
+        Vec3::new(5.0, 10.0, 2.0),
+        80.0,
+        OrbitCamera::DEFAULT_YAW,
+        OrbitCamera::DEFAULT_PITCH,
+    );
+    cam.look_along(Vec3::new(-0.3, -0.2, 1.0), Vec3::Y);
+    cam.set_viewport(W, H);
+    *s.camera_mut() = cam;
+    let mut v = View {
+        ctx: context(),
+        s,
+        time: 0.0,
+    };
+    for _ in 0..3 {
+        v.frame(vec![]);
+    }
+    (v, first, c)
+}
+
+/// Eine Skizzenlinie hinter dem Körper wird durch ihn hindurch nicht mehr gewählt: Der Klick
+/// nimmt die sichtbare Fläche davor.
+#[test]
+fn a_line_hidden_by_the_body_is_not_picked_through_it() {
+    let (a, b) = (DVec3::new(6.0, 7.0, -4.0), DVec3::new(6.0, 13.0, -4.0));
+    for kind in [ToolKind::Include3d, ToolKind::Project] {
+        let (mut v, ..) = line_and_box_view(kind, a, b);
+        v.click(v.at3((a + b) * 0.5));
+        let copies = v.s.sketch_draft.as_ref().unwrap().copies.clone();
+        assert_eq!(copies.len(), 4, "{kind:?}: Rand der Deckfläche, {copies:?}");
+        assert!(
+            copies.iter().all(|c| !matches!(
+                c.source,
+                CopySource::SketchCurve { .. }
+                    | CopySource::Include(IncludeRef::SketchCurve { .. })
+            )),
+            "{copies:?}"
+        );
+    }
+}
+
+/// Eine Linie genau auf der Fläche bleibt wählbar, ebenso eine davor.
+#[test]
+fn a_line_on_the_face_or_in_front_stays_pickable() {
+    for z in [5.0, 8.0] {
+        let (a, b) = (DVec3::new(5.0, 7.0, z), DVec3::new(5.0, 13.0, z));
+        for kind in [ToolKind::Include3d, ToolKind::Project] {
+            let (mut v, sketch, curve) = line_and_box_view(kind, a, b);
+            v.click(v.at3((a + b) * 0.5));
+            let copies = v.s.sketch_draft.as_ref().unwrap().copies.clone();
+            assert_eq!(copies.len(), 1, "{kind:?} z = {z}: {copies:?}");
+            let want = match kind {
+                ToolKind::Project => CopySource::SketchCurve { sketch, curve },
+                _ => CopySource::Include(IncludeRef::SketchCurve { sketch, curve }),
+            };
+            assert_eq!(copies[0].source, want);
+        }
+    }
+}
+
+/// Ragt die Linie über den Körper hinaus, bleibt ihr sichtbares Ende wählbar.
+#[test]
+fn the_visible_part_of_a_partly_hidden_line_stays_pickable() {
+    let (a, b) = (DVec3::new(5.0, 10.0, -4.0), DVec3::new(30.0, 10.0, -4.0));
+    let (mut v, sketch, curve) = line_and_box_view(ToolKind::Include3d, a, b);
+    v.click(v.at3(DVec3::new(25.0, 10.0, -4.0)));
+    let copies = v.s.sketch_draft.as_ref().unwrap().copies.clone();
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(
+        copies[0].source,
+        CopySource::Include(IncludeRef::SketchCurve { sketch, curve })
+    );
 }

@@ -1783,6 +1783,9 @@ pub struct ExtrusionOptionenDto {
     /// fehlt bei älteren Dateien: Sie rechnen wie bisher ohne Zusammenführen.
     #[serde(default, skip_serializing_if = "is_false")]
     pub flaechen_zusammenfuehren: bool,
+    /// Dabei keine Naht stehen lassen (ab Format 54, M-E4).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub naehte_entfernen: bool,
 }
 
 /// Start der Extrusion (ab Format 35).
@@ -1950,6 +1953,9 @@ pub struct RotationOptionenDto {
     /// fehlt bei älteren Dateien: Sie rechnen wie bisher ohne Zusammenführen.
     #[serde(default, skip_serializing_if = "is_false")]
     pub flaechen_zusammenfuehren: bool,
+    /// Dabei keine Naht stehen lassen (ab Format 54, M-E4).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub naehte_entfernen: bool,
 }
 
 /// Grenztyp der Seite 1 einer Rotation (ab Format 35).
@@ -2056,6 +2062,9 @@ pub struct EdgeCopyDto {
     pub drehprofil: Option<DrehprofilDto>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isokurve: Option<IsokurveDto>,
+    /// In die Skizzenebene projizierte Achse (ab Format 54): nur die Achsarten.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projizierte_achse: Option<EinbezugDto>,
 }
 
 /// „Drehprofil“ (ab Format 22): Auswahl (Körper oder Elemente), Achse, Toleranz in mm und
@@ -2067,6 +2076,9 @@ pub struct DrehprofilDto {
     pub toleranz: f64,
     #[serde(default, skip_serializing_if = "is_false")]
     pub umkehren: bool,
+    /// Um die in die Skizzenebene projizierte Achse gedreht (ab Format 54).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub achse_projiziert: bool,
 }
 
 /// Auswahl des Drehprofils (ab Format 22): ganze Körper oder bestimmte Elemente.
@@ -2152,6 +2164,9 @@ pub struct AufFlaecheDto {
     #[serde(default)]
     pub flaechen: Vec<FlaechenzielDto>,
     pub art: ProjektionsartDto,
+    /// Achsen als Linie, Kreis oder Ellipse statt als Spline (ab Format 54).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub achsen_exakt: bool,
 }
 
 /// Quelle von „Auf Fläche projizieren“ (ab Format 20): Kurve einer anderen Skizze, Körperkante,
@@ -3413,6 +3428,9 @@ pub enum AnordnungslageDto {
     Pfad {
         kanten: Vec<AchsKanteDto>,
         umgekehrt: bool,
+        /// Beim Wählen geschlossen (ab Format 54).
+        #[serde(default, skip_serializing_if = "is_false")]
+        geschlossen: bool,
         anzahl: f64,
         verteilung: String,
         wert: f64,

@@ -192,6 +192,47 @@ pub(crate) fn premultiply(rgba: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Zahl der Verkleinerungsstufen samt Original, bis 1×1.
+pub(crate) fn mip_levels(width: u32, height: u32) -> u32 {
+    u32::BITS - width.max(height).max(1).leading_zeros()
+}
+
+/// Hängt an die Bildpunkte `rgba` alle Verkleinerungen an, jede halb so groß wie die davor und
+/// gemittelt (ohne sie flimmern stark verkleinerte Leinwände).
+pub(crate) fn with_mips(mut rgba: Vec<u8>, width: u32, height: u32) -> Vec<u8> {
+    let (mut w, mut h) = (width as usize, height as usize);
+    let mut from = 0;
+    while w > 1 || h > 1 {
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let mut next = Vec::with_capacity(nw * nh * 4);
+        let level = &rgba[from..];
+        // Bei ungerader Größe überlappen sich Nachbarn um einen Bildpunkt.
+        for y in 0..nh {
+            let rows = y * h / nh..((y + 1) * h).div_ceil(nh);
+            for x in 0..nw {
+                let cols = x * w / nw..((x + 1) * w).div_ceil(nw);
+                let mut sum = [0u32; 4];
+                for row in rows.clone() {
+                    for px in level[(row * w + cols.start) * 4..(row * w + cols.end) * 4]
+                        .as_chunks::<4>()
+                        .0
+                    {
+                        for (s, c) in sum.iter_mut().zip(px) {
+                            *s += u32::from(*c);
+                        }
+                    }
+                }
+                let n = u32::try_from(rows.len() * cols.len()).unwrap_or(1);
+                next.extend(sum.map(|s| u8::try_from((s + n / 2) / n).unwrap_or(u8::MAX)));
+            }
+        }
+        from = rgba.len();
+        rgba.extend(next);
+        (w, h) = (nw, nh);
+    }
+    rgba
+}
+
 /// Passt die Textur zur GPU? Kanten 1..=`max_edge` und genau `width × height × 4` Bytes.
 pub(crate) fn texture_fits(tex: &CanvasTexture, max_edge: u32) -> bool {
     let edge_ok = |e: u32| (1..=max_edge).contains(&e);
@@ -327,6 +368,7 @@ impl CanvasGpu {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
         Self {
@@ -376,7 +418,7 @@ impl CanvasGpu {
                         height: tex.height,
                         depth_or_array_layers: 1,
                     },
-                    mip_level_count: 1,
+                    mip_level_count: mip_levels(tex.width, tex.height),
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     // Unorm wie das Ziel: Die Bildwerte gehen unverändert durch (keine
@@ -386,7 +428,7 @@ impl CanvasGpu {
                     view_formats: &[],
                 },
                 wgpu::util::TextureDataOrder::LayerMajor,
-                &premultiply(&tex.rgba),
+                &with_mips(premultiply(&tex.rgba), tex.width, tex.height),
             );
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -712,6 +754,22 @@ mod tests {
             upload_step(&big, false, &mut failed, 4),
             UploadStep::Reject { log: true }
         );
+    }
+
+    #[test]
+    fn mips_halve_down_to_one_pixel_and_average() {
+        assert_eq!(mip_levels(1, 1), 1);
+        assert_eq!(mip_levels(4, 3), 3);
+        assert_eq!(mip_levels(5, 1), 3);
+        // 3×1: 0, 90, 255 → ein Bildpunkt mit dem Mittel aller drei.
+        let px = |v: u8| [v, v, v, 255];
+        let out = with_mips([px(0), px(90), px(255)].concat(), 3, 1);
+        assert_eq!(out.len(), 4 * 4);
+        assert_eq!(out[12..], px(115));
+        // Einfarbig bleibt einfarbig, auch bei ungeraden Größen.
+        let out = with_mips(vec![77; 5 * 7 * 4], 5, 7);
+        assert_eq!(out.len(), 4 * (35 + 2 * 3 + 1));
+        assert!(out.iter().all(|v| *v == 77));
     }
 
     #[test]

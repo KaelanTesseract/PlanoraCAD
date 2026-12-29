@@ -99,13 +99,14 @@ fn a_tapped_hole_ends_where_its_wall_meets_the_bore() {
 }
 
 /// T-B11: Durchgangsloch in einer gestreckten Kugel, gerade und schräg austretend. Der Gang reicht bis
-/// zur äußersten Stelle der Wand. Nachgerechnet je nach Startwinkel 38094,98 bis 38095,22 und 38172,1
-/// bis 38175,4.
+/// zur äußersten Stelle der Wand. Schräg hängt das Volumen an der Nutlage: 38171,74 bis 38175,62,
+/// Fusion 38174,824 bei einer Bezugsrichtung, die nicht festgehalten ist. Verglichen wird deshalb mit
+/// der Nachrechnung für die Nutmitte auf −Y.
 #[test]
 fn a_tapped_hole_leaves_through_a_free_face() {
-    for (x, want) in [(0.0, 38095.080), (8.0, 38174.824)] {
+    for (x, want, gap) in [(0.0, 38095.080, 0.15), (8.0, 38173.044, 0.02)] {
         let s = minus(&ellipsoid(), &circle_at(x, 0.0, 4.25, -30.0, 60.0));
         let got = full(&s, cylinder_r(&s, 4.25)[0], form(M10_INNER));
-        like_fusion(&format!("Kugel {x}"), got, want, 0.15);
+        like_fusion(&format!("Kugel {x}"), got, want, gap);
     }
 }

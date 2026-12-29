@@ -5,7 +5,7 @@ use planora_i18n::tr;
 use planora_kernel::Solid;
 
 use crate::cosmetic_thread::depth_range;
-use crate::error::FeatureError;
+use crate::error::{FeatureError, HoleFault};
 use crate::hole::{HoleFeature, HoleTap};
 use crate::hole_build::{Drill, Drills, hole_faces};
 use crate::hole_profile::HoleZone;
@@ -44,17 +44,17 @@ pub(crate) fn span(
 ) -> Result<Option<(f64, f64)>, FeatureError> {
     let eps = doc.kernel.tolerance.linear;
     let wall = d.profile.wall_start;
-    let invalid = |text: String| Err(FeatureError::InvalidInput(text));
+    let fault = |kind, text: String| Err(FeatureError::Hole(kind, text));
     let (start, end) = match &h.tap {
         HoleTap::None | HoleTap::Clearance { .. } => return Ok(None),
         HoleTap::Tapped { range: None, .. } => (wall, depth),
         HoleTap::Tapped { range: Some(r), .. } => {
             let start = wall + r.offset;
             if r.offset < 0.0 || start >= r.length - eps {
-                return invalid(tr!("hole-error-thread-offset"));
+                return fault(HoleFault::ThreadOffset, tr!("hole-error-thread-offset"));
             }
             if r.length > depth + eps {
-                return invalid(tr!("hole-error-thread-length"));
+                return fault(HoleFault::ThreadLength, tr!("hole-error-thread-length"));
             }
             (start, r.length)
         }

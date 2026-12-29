@@ -377,18 +377,21 @@ fn hash_repo(name: &str) -> PathBuf {
 }
 
 #[test]
-fn source_hash_covers_build_scripts() {
-    let repo = hash_repo("skripte");
+fn source_hash_covers_sources_outside_the_plugin() {
+    let repo = hash_repo("umfang");
     let plugin = repo.join("plugins/p");
     let grund = source_hash::source_hash(&repo, &plugin).unwrap();
-    for skript in ["tools/build-plugins.ps1", "tools/build-plugins.sh"] {
-        std::fs::write(repo.join(skript), "geändert").unwrap();
+    // Zeilenenden zählen nicht.
+    std::fs::write(plugin.join("lib.rs"), "fn main() {}\n").unwrap();
+    assert_eq!(source_hash::source_hash(&repo, &plugin).unwrap(), grund);
+    for quelle in source_hash::ZUSATZ_QUELLEN {
+        std::fs::write(repo.join(quelle), "geändert").unwrap();
         assert_ne!(
             source_hash::source_hash(&repo, &plugin).unwrap(),
             grund,
-            "{skript} muss im Hash stehen"
+            "{quelle} muss im Hash stehen"
         );
-        std::fs::write(repo.join(skript), skript).unwrap();
+        std::fs::write(repo.join(quelle), quelle).unwrap();
         assert_eq!(source_hash::source_hash(&repo, &plugin).unwrap(), grund);
     }
     let _ = std::fs::remove_dir_all(&repo);

@@ -717,6 +717,11 @@ impl SketchSession {
         let PatternKind::Path { curves, flip, .. } = &mut plan.kind else {
             return;
         };
+        // Hat der Nutzer die Richtung von Hand umgekehrt, weicht sie von der selbstgewählten ab:
+        // Dann bleibt sie, auch wenn eine Kurve dazukommt oder herausfällt.
+        let manual = sk
+            .pattern_path(curves, false)
+            .is_ok_and(|p| p.starts_far_from(near) != *flip);
         if let Some(k) = curves.iter().position(|x| *x == c) {
             if curves.len() > 1 {
                 curves.remove(k);
@@ -733,7 +738,7 @@ impl SketchSession {
             let fits = |t: &Vec<CurveId>| sk.pattern_path(t, false).is_ok();
             *curves = tries.into_iter().find(fits).unwrap_or_else(|| vec![c]);
         }
-        if let Ok(path) = sk.pattern_path(curves, false) {
+        if !manual && let Ok(path) = sk.pattern_path(curves, false) {
             *flip = path.starts_far_from(near);
         }
         self.message = None;

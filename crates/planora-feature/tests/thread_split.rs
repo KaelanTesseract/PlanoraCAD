@@ -392,6 +392,43 @@ fn a_new_thread_on_a_divided_wall_replaces_the_line_there() {
     assert!((of_new[0] - 18.0).abs() < 1e-6);
 }
 
+/// T-B3: Die Wand besteht aus zwei Schalen verschiedener Herkunft, das spätere Gewinde liegt nur auf
+/// einer.
+/// Seine Linie läuft trotzdem ganz herum; vom älteren bleibt nur, was darüber hinausreicht.
+#[test]
+fn a_new_thread_on_a_half_shell_replaces_the_line_all_around() {
+    let mut d = Document::new();
+    let core = cylinder(&mut d, 6.0, 0.0, 30.0);
+    let shells = [-9.0, 9.0].map(|x| {
+        let whole = cylinder(&mut d, 10.0, 0.0, 30.0);
+        // 20 breit: Von jedem Zylinder bleibt, was jenseits von x = ±1 liegt.
+        let away = FeatureKind::Box {
+            size: v(20.0, 20.0, 30.0),
+            origin: v(x - 10.0, -10.0, 0.0),
+        };
+        let away = add(&mut d, "Quader", away);
+        combine(&mut d, whole, &[away], BoolOp::Difference, false)
+    });
+    let r = combine(&mut d, core, &shells, BoolOp::Union, false);
+    let outer = |f: &Face| matches!(f.surface, Surface::Cylinder { radius, .. } if radius > 4.0);
+    let both = pick(&d, r, outer);
+    assert_eq!(both.faces.len(), 2);
+    let r = add(&mut d, "Gewinde", thread(vec![both], false, None));
+    assert_lines(&d, "beide Schalen", &[(0.0, 30.0)]);
+    let s = d.body(r).unwrap();
+    let half = s.faces.iter().find(|(_, f)| outer(f)).unwrap().0;
+    let picks = vec![FacePick {
+        body: r,
+        faces: vec![FaceRef::from_face(s, half, &Tolerance::default()).unwrap()],
+    }];
+    add(
+        &mut d,
+        "Gewinde",
+        thread(picks, false, part(ThreadEnd::Low, 12.0)),
+    );
+    assert_lines(&d, "halb neu", &[(0.0, 12.0), (12.0, 30.0)]);
+}
+
 /// Gewindebolzen als Ziel oder als Werkzeug, dazu ein Quader von 10 bis 20.
 #[test]
 fn a_combined_bolt_shows_the_rest_of_its_wall() {

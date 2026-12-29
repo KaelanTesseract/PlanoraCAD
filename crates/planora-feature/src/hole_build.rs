@@ -11,9 +11,11 @@ use std::collections::HashSet;
 
 use crate::combine::body_bounds;
 use crate::compute::{checked, input_sketch};
-use crate::error::FeatureError;
+use crate::error::{FeatureError, HoleFault};
 use crate::extrude_options::Participants;
-use crate::hole::{HoleEdge, HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap};
+use crate::hole::{
+    HoleEdge, HoleExtent, HoleFeature, HoleKey, HolePlacement, HolePoint, HoleTap, MAX_HOLE_POINTS,
+};
 use crate::hole_profile::{HoleProfile, HoleShape, HoleZone, ProfileInput, hole_profile};
 use crate::hole_target::{Floor, OVERLONG, Target, resolve_target};
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
@@ -22,7 +24,7 @@ use crate::planes::{
     PARALLEL_SIN, PlaneBase, base_turn_normal, resolve_plane_base, resolve_point,
     sketch_turn_normal,
 };
-use crate::points::{center, straight_edge};
+use crate::points::{center, curve_center, straight_edge};
 use crate::refs::{EdgeRef, FaceRef, first_face, resolve_edge, resolve_face};
 use crate::ucs::face_normal;
 
@@ -60,6 +62,10 @@ pub(crate) struct Drills {
     pub all: Vec<Drill>,
     /// So viele gewählte Skizzenpunkte gibt es nicht mehr.
     pub missing: usize,
+}
+
+pub(crate) fn fault(kind: HoleFault, text: String) -> FeatureError {
+    FeatureError::Hole(kind, text)
 }
 
 pub(crate) fn invalid(text: String) -> FeatureError {
@@ -182,6 +188,13 @@ fn starts(
     };
     if points.is_empty() {
         return Err(invalid(tr!("hole-error-no-point")));
+    }
+    if points.len() > MAX_HOLE_POINTS {
+        return Err(invalid(tr!(
+            "hole-error-too-many-points",
+            n = points.len().to_string(),
+            max = MAX_HOLE_POINTS.to_string()
+        )));
     }
     let mut out = Vec::with_capacity(points.len());
     let mut missing = 0;
@@ -364,13 +377,10 @@ fn edge_mid(e: &EdgeRef, solids: &[&Solid], tol: &Tolerance) -> Result<DVec3, Fe
     let found = resolve_edge(solids, e, tol)?;
     let solid = solids[found.body];
     let edge = &solid.edges[found.edge];
-    match &edge.curve {
-        Curve::Line { .. } => {
-            Ok((solid.vertices[edge.start].point + solid.vertices[edge.end].point) / 2.0)
-        }
-        Curve::Circle { frame, .. } | Curve::Ellipse { frame, .. } => Ok(frame.origin),
-        Curve::Nurbs(_) => Err(invalid(tr!("hole-error-edge-mid"))),
+    if let Curve::Line { .. } = edge.curve {
+        return Ok((solid.vertices[edge.start].point + solid.vertices[edge.end].point) / 2.0);
     }
+    curve_center(&edge.curve).ok_or_else(|| invalid(tr!("hole-error-edge-mid")))
 }
 
 /// Hülle des bewegten Quaders `b`.
@@ -652,7 +662,7 @@ fn tool_to(kernel: &AnalyticKernel, drill: &Drill, floor: &Floor) -> Result<Soli
             .map_err(|e| FeatureError::Kernel(e.to_string())),
         (Some(one), None) | (None, Some(one)) => Ok(one),
         // Das Ziel liegt vor der Platzierungsebene, `nearest` hat das schon abgewiesen.
-        (None, None) => Err(invalid(tr!("hole-error-target-at-start"))),
+        (None, None) => Err(fault(HoleFault::Target, tr!("hole-error-target-at-start"))),
     }
 }
 

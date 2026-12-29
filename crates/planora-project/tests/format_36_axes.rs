@@ -128,7 +128,7 @@ fn document_without_axis_keeps_its_format() {
 
 #[test]
 fn axis_needs_format_36() {
-    assert_eq!(FORMAT_VERSION, 53);
+    assert_eq!(FORMAT_VERSION, 54);
     let (mut d, _, _, _) = base();
     d.add_feature("Achse 1", axis(xy_xz())).unwrap();
     let snap = d.snapshot();
@@ -232,6 +232,7 @@ fn construction_axis_references_roundtrip() {
                     axis: SpunAxis::Ref(AxisRef::Construction(a)),
                     tolerance: 0.1,
                     flip: false,
+                    project: false,
                 }),
             )],
             formulas: Default::default(),
@@ -406,6 +407,7 @@ fn spun_sketch(a: FeatureId) -> FeatureKind {
                 axis: SpunAxis::Ref(AxisRef::Construction(a)),
                 tolerance: 0.1,
                 flip: false,
+                project: false,
             }),
         )],
         formulas: Default::default(),

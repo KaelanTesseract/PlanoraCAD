@@ -51,6 +51,22 @@ pub struct SnapshotFeature {
     pub body_keys: Vec<(crate::model::BodyRef, planora_drawing::parts::BodyKey)>,
 }
 
+impl SnapshotFeature {
+    /// Wie `==`, aber eine Skizze zählt nach ihrem Inhalt.
+    fn same_rebuilt(&self, other: &SnapshotFeature) -> bool {
+        let kinds = match (&self.kind, &other.kind) {
+            (FeatureKind::Sketch(a), FeatureKind::Sketch(b)) => a.same_content(b),
+            (a, b) => a == b,
+        };
+        kinds
+            && self.id == other.id
+            && self.name == other.name
+            && self.suppressed == other.suppressed
+            && self.formulas == other.formulas
+            && self.body_keys == other.body_keys
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub features: Vec<SnapshotFeature>,
@@ -167,8 +183,25 @@ impl Snapshot {
     /// Eine Änderung nur an Parametern oder Formeln nimmt deshalb in [`Document::restore`] den
     /// vollen Weg.
     pub fn same_model(&self, other: &Snapshot) -> bool {
-        self.features == other.features
-            && self.marker == other.marker
+        self.features == other.features && self.same_tables(other)
+    }
+
+    /// Wie [`Snapshot::same_model`], aber Skizzen zählen nach ihrem Inhalt statt nach ihrem Stand:
+    /// Ein Befehl, der seine Skizze selbst anlegt, ergibt in jedem Lauf dasselbe Modell
+    /// ([`crate::ahead`]).
+    pub(crate) fn same_model_rebuilt(&self, other: &Snapshot) -> bool {
+        self.same_tables(other)
+            && self.features.len() == other.features.len()
+            && self
+                .features
+                .iter()
+                .zip(&other.features)
+                .all(|(a, b)| a.same_rebuilt(b))
+    }
+
+    /// Alles aus [`Snapshot::same_model`] außer den Features.
+    fn same_tables(&self, other: &Snapshot) -> bool {
+        self.marker == other.marker
             && self.next_id == other.next_id
             && same_meshes(&self.meshes, &other.meshes)
             && same_step_shapes(&self.step_shapes, &other.step_shapes)

@@ -40,11 +40,10 @@ fn passed_on(doc: &Document, f: &Feature, known: &[BodyKey]) -> Vec<BodyKey> {
         let joins = *op == BoolOp::Union && knows(tool);
         return joins.then(|| doc.body_key(*target)).into_iter().collect();
     }
-    let into = res.joined.and_then(|n| res.participants.get(n));
-    let mut out: Vec<BodyKey> = into
-        .filter(|_| res.absorbed.iter().any(knows))
+    let gone = res.absorbed.iter().filter(|a| knows(a));
+    let mut out: Vec<BodyKey> = gone
+        .filter_map(|a| res.participants.get(res.heir_of(*a)?))
         .map(|r| doc.body_key(*r))
-        .into_iter()
         .collect();
     let owners: Vec<BodyKey> = res.participants.iter().map(|r| doc.body_key(*r)).collect();
     let copies = matches!(f.kind, FeatureKind::Pattern(_) | FeatureKind::Mirror(_));

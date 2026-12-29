@@ -814,3 +814,76 @@ fn move_preview_is_drawn_without_mouse() {
     rig.frame(vec![]);
     assert_eq!(rig.repaint, std::time::Duration::ZERO);
 }
+
+/// T-A18: Beim Bearbeiten nimmt die Eingabetaste, bevor die Vorschau fertig ist, keine zu dicke
+/// Wand an: Das Fenster bleibt mit dem Fehler offen, die Schale bleibt, wie sie war.
+#[test]
+fn edit_enter_before_the_preview_refuses_a_too_thick_wall() {
+    let (mut rig, _, id) = edit_rig(|_| {});
+    let steps = rig.tab().history().undo_len();
+    edit_form(&mut rig).set_text(FieldKey::InnereDicke, "16");
+    rig.press(Key::Enter);
+    assert!(
+        rig.tab().feature_dialog.is_some(),
+        "mit zu dicker Wand bleibt das Fenster offen"
+    );
+    let f = rig.st().document.feature(id).unwrap();
+    // Beim Bearbeiten steht der Marker vor dem Schritt (nicht berechnet): nur kein Fehler.
+    assert!(!matches!(f.status, FeatureStatus::Error(_)));
+    let FeatureKind::Shell(spec) = &f.kind else {
+        panic!("keine Schale")
+    };
+    assert_eq!(spec.inside, 2.0);
+    assert_eq!(rig.tab().history().undo_len(), steps);
+}
+
+/// T-A17: Beim Bearbeiten nennt das Fenster vor „Übernehmen“, wie viele spätere Schritte sich auf
+/// Körper dieser Schale beziehen und umgehängt werden (wie bei „Extrudieren“).
+#[test]
+fn edit_shows_the_count_of_affected_later_steps() {
+    use planora_feature::ShellTarget;
+    let (mut rig, _) = box_rig();
+    let b = quader(rig.st(), "Quader 2", DVec3::new(50.0, 0.0, 0.0));
+    rig.settle();
+    rig.open();
+    let top = face(rig.st(), 0, DVec3::Z);
+    rig.pick(0, top);
+    rig.form().set_text(FieldKey::InnereDicke, "2");
+    rig.press(Key::Enter);
+    let (id, _) = rig.shell();
+    // Eine spätere Schale am zweiten Körper.
+    let later = ShellSpec {
+        targets: vec![ShellTarget {
+            body: b,
+            faces: Vec::new(),
+        }],
+        tangent_chain: true,
+        kind: ShellKind::Sharp,
+        direction: ShellDirection::Inside,
+        inside: 1.0,
+        outside: 0.0,
+    };
+    let s = rig.st();
+    s.document
+        .add_feature("Schale 2", FeatureKind::Shell(later))
+        .unwrap();
+    s.refresh();
+    rig.settle();
+    planora_app::browser::open_editor(rig.st(), id);
+    rig.settle();
+    let unchanged = edit_form(&mut rig).clone();
+    assert_eq!(unchanged.later_steps(rig.st()), 0, "dieselben Körper");
+    // Den zweiten Körper in die Schale aufnehmen: die spätere Schale hängt um.
+    rig.pick_body(1);
+    let seen = rig.settle();
+    let f = edit_form(&mut rig).clone();
+    assert_eq!(f.later_steps(rig.st()), 1);
+    assert!(
+        has(
+            &seen,
+            "1 späterer Schritt bezieht sich auf Körper dieser Schale und wird umgehängt."
+        ),
+        "{}",
+        all(&seen)
+    );
+}

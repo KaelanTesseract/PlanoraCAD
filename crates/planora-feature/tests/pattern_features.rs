@@ -10,6 +10,7 @@ use planora_feature::pattern::mirror::MirrorStep;
 use planora_feature::pattern::step::*;
 use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, StdAxis};
 use planora_feature::*;
+use planora_i18n::tr;
 use planora_kernel::{Solid, validate};
 use planora_math::{DVec3, Frame, Tolerance};
 use planora_mesh::{TessellationOptions, mass_properties, tessellate};
@@ -53,6 +54,7 @@ pub(crate) fn pin(
         op,
         start: ExtrudeStart::Offset(z),
         merge_faces: true,
+        merge_whole: false,
         participants: Participants::Auto,
         ..Default::default()
     };
@@ -155,6 +157,15 @@ pub(crate) fn error(d: &Document, id: FeatureId, key: &str) {
     };
     let want = planora_i18n::t(key);
     assert!(e.to_string().contains(&want), "{e} statt {want}");
+}
+
+#[track_caller]
+fn says(d: &Document, id: FeatureId, want: &str) {
+    let status = &d.feature(id).unwrap().status;
+    let FeatureStatus::Error(e) = status else {
+        panic!("{status:?}")
+    };
+    assert!(e.to_string().contains(want), "{e} statt {want}");
 }
 
 #[test]
@@ -599,6 +610,30 @@ fn a_bridge_joins_the_copies_of_both_bodies() {
     }
 }
 
+/// Neue Schritte lassen auch am Original keine Naht; gespeicherte behalten ihre Flächen (M-E4).
+#[test]
+fn a_new_bridge_between_two_bodies_has_no_seams() {
+    let build = |whole: bool| {
+        let mut d = Document::new();
+        let cube = DVec3::splat(10.0);
+        block(&mut d, 0.0, cube);
+        block(&mut d, 20.0, cube);
+        let bridge = pin(&mut d, (15.0, 5.0), 6.0, 0.0, 5.0, BodyOp::Join);
+        d.update(bridge, |k| {
+            if let FeatureKind::Extrude { options, .. } = k {
+                options.as_mut().unwrap().merge_whole = whole;
+            }
+        })
+        .unwrap();
+        ok(&d, bridge);
+        bodies(&d)
+    };
+    let (old, new) = (build(false), build(true));
+    assert_eq!((old.len(), new.len()), (1, 1));
+    assert_eq!(new[0].1, old[0].1 - 2);
+    assert!((new[0].0 - old[0].0).abs() < 1e-6);
+}
+
 /// Der gebohrte Körper geht danach in einem anderen auf und trägt dessen Kennung.
 #[test]
 fn a_hole_follows_its_body_into_a_union() {
@@ -990,6 +1025,7 @@ fn adjusted_cuts_go_through_everything_in_their_own_direction() {
         op: BodyOp::Cut,
         extent: Extent::All { flip: false },
         merge_faces: true,
+        merge_whole: false,
         participants: Participants::Auto,
         ..Default::default()
     };
@@ -1020,4 +1056,178 @@ fn adjusted_cuts_go_through_everything_in_their_own_direction() {
     let want = 40000.0 - CIRCLE * 140.0 + 16.0 / 3.0 * 8.0;
     let got = bodies(&d);
     assert!((got[0].0 - want).abs() < 2.0, "{got:?} statt {want}");
+}
+
+// --- M-E3: Jede Kopie verbindet ihr eigenes Paar ---
+
+/// Steg x 10…16, y 5…25, z 2…6, der zwei Blöcke verbindet; alle Körper nehmen teil.
+fn bar(d: &mut Document) -> FeatureId {
+    let all = d.visible_bodies().iter().map(|b| b.body).collect();
+    let mut sk = Sketch::new(Frame::WORLD, "Steg", Tolerance::default());
+    let p = [(10.0, 5.0), (16.0, 5.0), (16.0, 25.0), (10.0, 25.0)]
+        .map(|(x, y)| sk.add_point(x, y).unwrap());
+    for i in 0..4 {
+        sk.add_line(p[i], p[(i + 1) % 4]).unwrap();
+    }
+    let sketch = FeatureKind::Sketch(SketchFeature {
+        sketch: sk,
+        plane: SketchPlane::Standard(StandardPlane::XY),
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    });
+    let sketch = d.add_feature("Steg", sketch).unwrap();
+    let options = ExtrudeOptions {
+        op: BodyOp::Join,
+        start: ExtrudeStart::Offset(2.0),
+        merge_faces: true,
+        merge_whole: false,
+        participants: Participants::Fixed(all),
+        ..Default::default()
+    };
+    let kind = FeatureKind::Extrude {
+        sketch,
+        profiles: ProfileSel::Index(0),
+        height: 4.0,
+        taper: 0.0,
+        options: Some(Box::new(options)),
+    };
+    let id = d.add_feature("Steg", kind).unwrap();
+    ok(d, id);
+    id
+}
+
+/// In Fusion gemessen („Angepasst“): drei Körper, je 4240 mm³ und 16 Flächen, jeder behält den Namen
+/// des zuerst angelegten Blocks. Was auf den aufgegangenen Block zeigt, folgt seinem Paar und nicht
+/// dem zuletzt verbundenen.
+#[test]
+fn every_copy_of_a_bar_joins_its_own_pair() {
+    let mut d = Document::new();
+    let size = DVec3::new(20.0, 10.0, 10.0);
+    let mut row = |name: &str, y: f64| {
+        [0.0, 40.0, 80.0].map(|x| {
+            let origin = DVec3::new(x, y, 0.0);
+            let kind = FeatureKind::Box { size, origin };
+            let feature = d.add_feature(name, kind).unwrap();
+            BodyRef { feature, index: 0 }
+        })
+    };
+    let (b, a) = (row("B", 20.0), row("A", 0.0));
+    let steg = bar(&mut d);
+    // Ein Loch im zweiten Block A, bevor er in B aufgeht.
+    let drill = pin(&mut d, (43.0, 3.0), 1.0, 0.0, 10.0, BodyOp::Cut);
+    let p = add(&mut d, pattern(&[steg], 3.0, 40.0, Compute::Adjusted));
+    ok(&d, p);
+    let hole = std::f64::consts::PI * 10.0;
+    expect(&d, &[(4240.0, 16), (4240.0 - hole, 17), (4240.0, 16)]);
+    let ends = d.body_ends();
+    for (a, b) in a.into_iter().zip(b) {
+        assert_eq!(ends.end(a), ends.end(b), "A folgt seinem B");
+    }
+    assert_ne!(ends.end(b[1]), ends.end(b[2]));
+    // Das Loch angeordnet: Die Kopie bei x = 55 liegt im selben Körper.
+    let more = add(&mut d, pattern(&[drill], 2.0, 12.0, Compute::Adjusted));
+    ok(&d, more);
+    expect(&d, &[(4240.0, 16), (4240.0 - 2.0 * hole, 18), (4240.0, 16)]);
+}
+
+/// Mit einer durchgehenden Leiste statt der Blöcke A wird daraus wie gemessen ein Körper.
+#[test]
+fn bars_on_one_rail_join_everything() {
+    let mut d = Document::new();
+    let size = DVec3::new(20.0, 10.0, 10.0);
+    for x in [0.0, 40.0, 75.0] {
+        let origin = DVec3::new(x, 20.0, 0.0);
+        d.add_feature("B", FeatureKind::Box { size, origin })
+            .unwrap();
+    }
+    block(&mut d, 0.0, DVec3::new(100.0, 10.0, 10.0));
+    let steg = bar(&mut d);
+    let p = add(&mut d, pattern(&[steg], 3.0, 35.0, Compute::Adjusted));
+    ok(&d, p);
+    expect(&d, &[(16720.0, 36)]);
+}
+
+// --- M-C3: Grenze der Exemplare ---
+
+/// `x` mal `y` Exemplare.
+fn grid(objects: PlacedObjects, (x, y): (f64, f64), step: f64) -> PatternStep {
+    let row = |axis, count| Row {
+        axis: Some(AxisRef::Standard(axis)),
+        count,
+        spread: Spread::Spacing,
+        value: step,
+        way: Way::One,
+    };
+    PatternStep {
+        objects,
+        layout: PatternLayout::Rect {
+            first: row(StdAxis::X, x),
+            second: row(StdAxis::Y, y),
+        },
+        suppressed: vec![],
+        names: Default::default(),
+    }
+}
+
+fn cubes(d: &mut Document, count: usize) -> PlacedObjects {
+    let one = |i| {
+        let feature = block(d, -2.0 * i as f64, DVec3::splat(1.0));
+        BodyRef { feature, index: 0 }
+    };
+    PlacedObjects::Bodies((0..count).map(one).collect())
+}
+
+/// In Fusion gemessen: 31 × 31 und 40 × 40 Körper gehen ohne Fehler.
+#[test]
+fn more_than_900_bodies_are_fine() {
+    for n in [31, 40] {
+        let mut d = Document::new();
+        let cube = cubes(&mut d, 1);
+        let step = grid(cube, (f64::from(n), f64::from(n)), 2.0);
+        let p = add(&mut d, FeatureKind::Pattern(Box::new(step)));
+        ok(&d, p);
+        assert_eq!(d.visible_bodies().len(), (n * n) as usize);
+    }
+}
+
+/// 32 × 32 = 1024 Löcher gehen in Fusion. Hier zählen nur vier davon wirklich, die übrigen sind
+/// abgewählt: Alle zu rechnen dauert Minuten.
+#[test]
+fn a_step_may_be_repeated_1024_times() {
+    for mode in MODES {
+        let mut d = Document::new();
+        block(&mut d, 0.0, DVec3::new(128.0, 128.0, 5.0));
+        let h = pin(&mut d, (2.0, 2.0), 1.0, 0.0, 5.0, BodyOp::Cut);
+        let mut step = grid(set(&[h], mode), (32.0, 32.0), 4.0);
+        let used = |at: &[i32; 2]| at.iter().all(|n| [0, 31].contains(n));
+        step.suppressed = step.places().into_iter().filter(|at| !used(at)).collect();
+        let p = add(&mut d, FeatureKind::Pattern(Box::new(step)));
+        ok(&d, p);
+        let holes = 4.0 * std::f64::consts::PI * 5.0;
+        expect(&d, &[(128.0 * 128.0 * 5.0 - holes, 10)]);
+        let more = grid(set(&[h], mode), (33.0, 32.0), 4.0);
+        let p = add(&mut d, FeatureKind::Pattern(Box::new(more)));
+        says(&d, p, &tr!("pattern-error-too-many", max = "1024"));
+    }
+}
+
+/// Viele Körper zugleich und Anordnungen in Anordnungen haben eine Gesamtgrenze.
+#[test]
+fn all_copies_together_have_a_limit() {
+    let mut d = Document::new();
+    let ten = cubes(&mut d, 10);
+    let p = add(
+        &mut d,
+        FeatureKind::Pattern(Box::new(grid(ten, (100.0, 30.0), 2.0))),
+    );
+    says(&d, p, &tr!("pattern-error-too-big", count = "29990"));
+
+    let mut d = Document::new();
+    let one = pin(&mut d, (0.0, 0.0), 1.0, 0.0, 5.0, BodyOp::NewBody);
+    let row = add(&mut d, pattern(&[one], 101.0, 3.0, Compute::Identical));
+    ok(&d, row);
+    let step = grid(set(&[one, row], Compute::Identical), (1.0, 101.0), 3.0);
+    let p = add(&mut d, FeatureKind::Pattern(Box::new(step)));
+    says(&d, p, &tr!("pattern-error-too-many", max = "10000"));
 }

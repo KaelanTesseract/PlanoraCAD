@@ -415,3 +415,52 @@ fn dragging_behind_the_start_point_turns_the_row_round() {
     f.take_input(s);
     assert_eq!(row(&f, s), before);
 }
+
+/// M-D5: Ein von Hand umgekehrter Pfad bleibt umgekehrt, wenn danach eine Kurve dazukommt oder
+/// herausfällt.
+#[test]
+fn a_manual_reverse_survives_another_pick() {
+    let (mut rig, t) = open();
+    assert_eq!(form(&mut rig).path().0.len(), 2, "Linie und Bogen");
+    let auto = form(&mut rig).path().1;
+    rig.click_text(TITLE, "Umkehren");
+    assert_eq!(form(&mut rig).path().1, !auto, "von Hand umgekehrt");
+    // Die Kette hatte die Linie und den Bogen; der Klick auf den Bogen nimmt ihn heraus.
+    click(&mut rig, t.sketch, t.arc);
+    rig.settle();
+    assert_eq!(form(&mut rig).path().0.len(), 1);
+    assert_eq!(
+        form(&mut rig).path().1,
+        !auto,
+        "bleibt, wie der Nutzer es wollte"
+    );
+}
+
+/// Ein geschlossener Pfad wird als solcher im Schritt vermerkt; öffnet ihn später eine gerundete
+/// Ecke, beginnt er am freien Ende der ersten Linie (M-D6).
+#[test]
+fn a_closed_path_is_remembered_in_the_step() {
+    let (mut rig, t) = open();
+    form(&mut rig).set_text(FieldKey::Abstand1, "10");
+    assert!(!made(&mut rig).closed);
+    let mut s = Sketch::new(Frame::WORLD, "Skizze 2", Tolerance::default());
+    let p = [(0.0, -50.0), (40.0, -50.0), (40.0, -90.0), (0.0, -90.0)];
+    let p = p.map(|(x, y)| s.add_point(x, y).unwrap());
+    let lines = [0, 1, 2, 3].map(|i| s.add_line(p[i], p[(i + 1) % 4]).unwrap());
+    let kind = FeatureKind::Sketch(SketchFeature {
+        sketch: s,
+        plane: SketchPlane::Standard(StandardPlane::XY),
+        copies: vec![],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    });
+    let id = rig.st().add_feature(None, kind).unwrap();
+    rig.settle();
+    click(&mut rig, id, lines[0]);
+    assert_eq!(form(&mut rig).path().0.len(), 4);
+    assert!(made(&mut rig).closed);
+    click(&mut rig, id, lines[2]);
+    assert!(!made(&mut rig).closed, "eine Linie herausgenommen");
+    click(&mut rig, t.sketch, t.line);
+    assert!(!made(&mut rig).closed);
+}

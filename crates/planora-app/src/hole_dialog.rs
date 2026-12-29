@@ -9,6 +9,7 @@
 //! Gewinde und kegelige Gewinde aus einer Datei, die die Bibliothek nicht kennt, stehen mit ihrem
 //! gespeicherten Text im Fenster und behalten ihre Maße, solange niemand sie ändert.
 
+use crate::background;
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::{ExtrudeForm, Num, label_of, number_row, unit_of};
 use crate::extrude_preview::PreviewSpec;
@@ -20,7 +21,6 @@ pub use crate::hole_choice::{
     DEFAULT_DIAMETER, DEFAULT_THREAD_LENGTH, DEFAULT_TIP_ANGLE, HoleExtentKind, HoleMemory,
     HoleShapeKind, HoleTapKind, HoleValues, start_size,
 };
-use crate::hole_grip::HoleGrips;
 use crate::hole_pick::AxesFor;
 use crate::hole_state::{HoleBodies, HoleSpec, affected_later_steps_hole, hole_run};
 use crate::icons::{ExtrudeIcon, HoleIcon, IconSource};
@@ -813,10 +813,17 @@ impl HoleForm {
             |st, spec| st.create_hole(spec).map(|_| ()),
             |st, spec, id, picked| st.apply_hole_edit(id, spec, picked).map(|_| ()),
         );
-        if done && editing.is_none() {
-            state.hole_last.set(self.values.clone());
+        if done {
+            self.done(state);
         }
         done
+    }
+
+    /// Nach dem Übernehmen: Die nächste neue Bohrung beginnt mit diesen Werten.
+    fn done(&self, state: &AppState) {
+        if self.editing.is_none() {
+            state.hole_last.set(self.values.clone());
+        }
     }
 
     // ---- Fenster ----------------------------------------------------------------------------
@@ -829,10 +836,19 @@ impl HoleForm {
             HoleForm::finish(state);
             return false;
         }
+        if background::window_done(state, &mut self.error) {
+            self.done(state);
+            HoleForm::finish(state);
+            return false;
+        }
+        // Rechnet der Befehl noch, ist das Fenster gesperrt ([`background`]).
+        let busy = background::running(state);
         // Hat Esc in diesem Bild nur einen Zug am Griff abgebrochen, bleibt das Fenster offen.
-        let esc_taken = state.hole_grip.as_ref().is_some_and(HoleGrips::esc_taken);
-        self.take_clicks(state);
-        self.take_grip(state);
+        let esc_taken = state.hole_grip.as_ref().is_some_and(|g| g.esc_taken());
+        if !busy {
+            self.take_clicks(state);
+            self.take_grip(state);
+        }
         self.refresh(state);
         let later = self.later_steps(state);
         let bodies: Vec<(BodyRef, String, bool)> = self
@@ -856,6 +872,9 @@ impl HoleForm {
             .id(self.window_id())
             .open(&mut open)
             .show(ctx, |ui| {
+                if busy {
+                    ui.disable();
+                }
                 // Abgedockt läuft der Inhalt mehrmals je Bild: neu sammeln.
                 rows = Rows::default();
                 let editing = self.editing();
@@ -897,6 +916,10 @@ impl HoleForm {
                         preview: st.extrude_preview.as_ref().and_then(|p| p.error()),
                     },
                 );
+                if let Some(text) = st.extrude_preview.as_ref().and_then(|p| p.warning()) {
+                    let color = crate::mesh_body::warning_color(ui.visuals().dark_mode);
+                    ui.colored_label(color, text);
+                }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     let label = if editing.is_some() {
@@ -929,6 +952,12 @@ impl HoleForm {
         let was_busy = crate::extrude_preview::busy(state);
         self.sync_preview(state);
         crate::extrude_preview::request_frames(ctx, state, was_busy);
+        if busy && open {
+            if cancel {
+                background::cancel(state);
+            }
+            return true;
+        }
         if run {
             if self.run(state) {
                 HoleForm::finish(state);
@@ -1373,9 +1402,12 @@ pub(crate) fn property_rows(state: &AppState, h: &HoleFeature) -> Vec<(String, S
     match &h.tap {
         HoleTap::None => {}
         HoleTap::Clearance { size, .. } => rows.push((tr!("hole-tap-clearance"), size.clone())),
-        HoleTap::Tapped { thread, .. } => {
+        HoleTap::Tapped {
+            thread, modeled, ..
+        } => {
             let text = format!("{} {}", thread.designation, thread.class);
             rows.push((tr!("hole-tap-tapped"), text.trim_end().to_string()));
+            rows.push(crate::face_edit_info::modeled_line(*modeled));
             rows.push((tr!("hole-minor-diameter"), fmt_len(thread.dims.minor)));
         }
         HoleTap::Tapered {

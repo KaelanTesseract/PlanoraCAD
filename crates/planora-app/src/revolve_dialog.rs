@@ -12,6 +12,7 @@
 //! und das Ziel über [`AppState::plane_pick`] (wie die Felder des Fensters „Extrudieren“). Die
 //! Ursprungsachsen stehen in der Liste der Achse.
 
+use crate::background;
 use crate::create_dialog::axis_candidates;
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::{
@@ -99,6 +100,8 @@ struct Editing {
     /// Merker „gleiche Flächen zusammenführen“ eines gespeicherten Verbindens; `None`, wenn das
     /// Feature nicht verbunden hat (dann gilt wie beim Anlegen: zusammenführen).
     merge_faces: Option<bool>,
+    /// Ebenso [`RevolveOptions::merge_whole`].
+    merge_whole: Option<bool>,
 }
 
 /// Eingaben der Seite 2 bei „Zwei Seiten“: Winkel oder Ziel.
@@ -322,6 +325,7 @@ impl RevolveForm {
             profiles: profiles.clone(),
             stored,
             merge_faces: (o.op == BodyOp::Join).then_some(o.merge_faces),
+            merge_whole: (o.op == BodyOp::Join).then_some(o.merge_whole),
         });
         f.refresh(state);
         Some(f)
@@ -597,6 +601,7 @@ impl RevolveForm {
             participants: Participants::default(),
             // Setzt `spec` zur gewählten Operation.
             merge_faces: false,
+            merge_whole: false,
         };
         let mut spec = RevolveSpec {
             sketch: self.sketch,
@@ -689,12 +694,11 @@ impl RevolveForm {
                 .participants(op, self.editing.is_some(), self.body_list(state));
         // Neues Verbinden führt gleiche Flächen zusammen; ein gespeichertes behält seinen Merker
         // (alte Dateien rechnen wie bisher, Fix-Runde 1 I1).
-        spec.options.merge_faces = op == BodyOp::Join
-            && self
-                .editing
-                .as_ref()
-                .and_then(|e| e.merge_faces)
-                .unwrap_or(true);
+        let kept = |flag: fn(&Editing) -> Option<bool>| {
+            op == BodyOp::Join && self.editing.as_ref().and_then(flag).unwrap_or(true)
+        };
+        spec.options.merge_faces = kept(|e| e.merge_faces);
+        spec.options.merge_whole = kept(|e| e.merge_whole);
         Ok(spec)
     }
 
@@ -1187,13 +1191,21 @@ impl RevolveForm {
             RevolveForm::finish(state);
             return false;
         }
+        if background::window_done(state, &mut self.error) {
+            RevolveForm::finish(state);
+            return false;
+        }
+        // Rechnet der Befehl noch, ist das Fenster gesperrt ([`background`]).
+        let busy = background::running(state);
         // Hat Esc in diesem Bild nur einen Zug am Griff abgebrochen, bleibt das Fenster offen.
         let esc_taken = state
             .revolve_grip
             .as_ref()
             .is_some_and(RevolveGrips::esc_taken);
-        self.take_clicks(state);
-        self.take_grip(state);
+        if !busy {
+            self.take_clicks(state);
+            self.take_grip(state);
+        }
         self.refresh(state);
         let later = self.later_steps(state);
         let bodies: Vec<(BodyRef, String, bool)> = self
@@ -1220,6 +1232,9 @@ impl RevolveForm {
             .id(self.window_id())
             .open(&mut open)
             .show(ctx, |ui| {
+                if busy {
+                    ui.disable();
+                }
                 // Abgedockt läuft der Inhalt mehrmals je Bild: neu sammeln.
                 errors.clear();
                 field_enter = false;
@@ -1345,6 +1360,12 @@ impl RevolveForm {
         let was_busy = crate::extrude_preview::busy(state);
         self.sync_preview(state);
         crate::extrude_preview::request_frames(ctx, state, was_busy);
+        if busy && open {
+            if cancel {
+                background::cancel(state);
+            }
+            return true;
+        }
         if run {
             if self.run(state) {
                 RevolveForm::finish(state);

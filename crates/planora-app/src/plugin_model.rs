@@ -32,17 +32,15 @@
 //! lesen dürfen (auch „Nur diesmal“). Neue und gelöschte Skizzen zählen mit. Ein Tab-Wechsel
 //! meldet kein `on-model` (die Plug-ins bekommen `on-document(switched)`).
 
+use crate::interference_job::{overlap_threshold, overlap_volume};
 use crate::workspace::Workspace;
 use planora_feature::plugin_codes::UNKNOWN_BODY;
 use planora_feature::{BodyExtent, Document, FeatureId, FeatureKind, extent_of};
 use planora_i18n::tr;
-use planora_kernel::boolean::{BoolOp, BooleanError};
-use planora_kernel::{
-    AnalyticKernel, Kernel, ProfileLoop, Segment as KSegment, Solid, segment_end,
-};
+use planora_kernel::{ProfileLoop, Segment as KSegment, Solid, segment_end};
 use planora_math::nurbs::NurbsCurve;
 use planora_math::{DVec2, DVec3, Frame, TAU};
-use planora_measure::{Element, MassError, MeasureError};
+use planora_measure::{Element, MeasureError};
 use planora_mesh::Mesh;
 use planora_plugin_host::PluginHost;
 use planora_plugin_host::manifest::Right;
@@ -54,6 +52,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Größte Sehnenabweichung der Polylinien (mm).
 pub const CHORD_TOL: f64 = 0.01;
@@ -780,31 +779,60 @@ enum Overlap {
     Failed(String),
 }
 
-/// Das Volumen des gemeinsamen Raums aller Körper von `a` mit allen von `b` (mm³).
+/// So oft fragt [`cancellable`] nach dem Abbruch.
+const CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Rechnet `f` in einem eigenen Faden, damit der Abbruch auch mitten in einer Kernelrechnung wirkt:
+/// Der Aufrufer fragt derweil `cancel` und setzt die Marke für `f`.
+fn cancellable<R: Send>(
+    cancel: &dyn Fn() -> bool,
+    f: impl FnOnce(&AtomicBool) -> R + Send,
+) -> Result<R, Overlap> {
+    let stop = AtomicBool::new(false);
+    let lang = planora_i18n::current();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let result = std::thread::scope(|scope| {
+        let stop = &stop;
+        scope.spawn(move || {
+            let _ = tx.send(planora_i18n::with_lang(&lang, || f(stop)));
+        });
+        loop {
+            if cancel() {
+                stop.store(true, Ordering::Relaxed);
+                return None;
+            }
+            match rx.recv_timeout(CANCEL_POLL) {
+                Ok(r) => return Some(r),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                // Der Faden ist mit einer Panik geendet; `scope` reicht sie weiter.
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
+            }
+        }
+    });
+    result.ok_or(Overlap::Cancelled)
+}
+
+/// Das Volumen des gemeinsamen Raums aller Körper von `a` mit allen von `b` (mm³), nach denselben
+/// Regeln wie der Befehl „Kollision“ ([`overlap_volume`]).
 fn solids_overlap(
     a: &[Arc<Solid>],
     b: &[Arc<Solid>],
     cancel: &dyn Fn() -> bool,
 ) -> Result<f64, Overlap> {
-    let kernel = AnalyticKernel::default();
     let mut sum = 0.0;
     for sa in a {
         for sb in b {
             if cancel() {
                 return Err(Overlap::Cancelled);
             }
-            match kernel.boolean(sa, sb, BoolOp::Intersection) {
-                Ok(common) => {
-                    let m = planora_measure::mass_properties(&common, INTERFERENCE_TOL, cancel)
-                        .map_err(|e| match e {
-                            MassError::Cancelled => Overlap::Cancelled,
-                            _ => Overlap::Failed(tr!("plugin-model-not-measurable")),
-                        })?;
-                    sum += m.volume.abs();
-                }
-                Err(BooleanError::EmptyResult) => {}
-                Err(e) => return Err(Overlap::Failed(e.to_string())),
-            }
+            let found = cancellable(cancel, |stop| {
+                let bounds = |s: &Arc<Solid>| {
+                    extent_of([&**s], &[]).map_or((DVec3::ZERO, DVec3::ZERO), |e| (e.min, e.max))
+                };
+                let least = overlap_threshold(bounds(sa), bounds(sb));
+                overlap_volume(sa, sb, INTERFERENCE_TOL, least, stop)
+            })?;
+            sum += found.map_err(|e| e.map_or(Overlap::Cancelled, Overlap::Failed))?;
         }
     }
     Ok(sum)
@@ -1086,6 +1114,9 @@ mod tests {
     use super::*;
     use crate::state::{AppState, StandardPlane};
     use planora_feature::SketchPlane;
+    use planora_kernel::boolean::BoolOp;
+    use planora_kernel::{AnalyticKernel, Kernel};
+    use planora_math::PI;
 
     fn neue_skizze(s: &mut AppState, x: f64) -> planora_feature::FeatureId {
         let id = s
@@ -1210,6 +1241,72 @@ mod tests {
             |_: &[Arc<Solid>], _: &[Arc<Solid>], _: &dyn Fn() -> bool| Err(Overlap::Cancelled);
         let e = c.distance_with(a.0, b.0, &never, &cancelled).unwrap_err();
         assert_eq!(e, format!("cancelled: {}", tr!("plugin-model-cancelled")));
+    }
+
+    fn solid(k: Result<Solid, planora_kernel::KernelError>) -> Vec<Arc<Solid>> {
+        vec![Arc::new(k.unwrap())]
+    }
+
+    /// O-A6: Ein passgenauer Stift berührt sein Loch nur. Das ist keine Überschneidung und kein
+    /// Fehler, wie beim Befehl „Kollision“.
+    #[test]
+    fn a_fitting_pin_has_no_overlap() {
+        let k = AnalyticKernel::default();
+        let at =
+            |x: f64, y: f64, z: f64| planora_math::DMat4::from_translation(DVec3::new(x, y, z));
+        let cyl = |r: f64, h: f64, m: &planora_math::DMat4| {
+            k.transform(&k.make_cylinder(r, h).unwrap(), m).unwrap()
+        };
+        let plate = k.make_box(DVec3::new(40.0, 40.0, 10.0)).unwrap();
+        let hole = cyl(5.0, 30.0, &at(20.0, 20.0, -10.0));
+        let plate = vec![Arc::new(
+            k.boolean(&plate, &hole, BoolOp::Difference).unwrap(),
+        )];
+        for (name, r, h, m) in [
+            ("bündig", 5.0, 10.0, at(20.0, 20.0, 0.0)),
+            ("länger", 5.0, 30.0, at(20.0, 20.0, -10.0)),
+            ("kürzer", 5.0, 4.0, at(20.0, 20.0, 3.0)),
+            ("dünner, an der Wand", 3.0, 10.0, at(22.0, 20.0, 0.0)),
+            ("außen an der Kante", 5.0, 10.0, at(45.0, 20.0, 0.0)),
+        ] {
+            let pin = vec![Arc::new(cyl(r, h, &m))];
+            match solids_overlap(&plate, &pin, &|| false) {
+                Ok(v) => assert_eq!(v, 0.0, "{name}"),
+                Err(Overlap::Failed(e)) => panic!("{name}: {e}"),
+                Err(Overlap::Cancelled) => panic!("{name}: abgebrochen"),
+            }
+        }
+        // Reicht eine Berührung nur im Rahmen des Rechenrauschens hinein, bleibt sie eine.
+        let a = solid(k.make_box(DVec3::splat(10.0)));
+        let b = k.make_box(DVec3::splat(10.0)).unwrap();
+        let b = solid(k.transform(&b, &at(10.0 - 5e-6, 0.0, 0.0)));
+        let Ok(v) = solids_overlap(&a, &b, &|| false) else {
+            panic!("rechnet");
+        };
+        assert_eq!(v, 0.0, "Berührung");
+        // Ein zu dicker Stift überschneidet sich mit dem Ring um das Loch.
+        let thick = vec![Arc::new(cyl(6.0, 10.0, &at(20.0, 20.0, 0.0)))];
+        let Ok(v) = solids_overlap(&plate, &thick, &|| false) else {
+            panic!("rechnet");
+        };
+        assert!((v - PI * 11.0 * 10.0).abs() < 1e-3, "{v}");
+    }
+
+    /// O-A6: Der Abbruch wirkt auch, während der Kern rechnet, nicht erst danach.
+    #[test]
+    fn overlap_stops_while_the_kernel_works() {
+        let k = AnalyticKernel::default();
+        let a = solid(k.make_box(DVec3::splat(10.0)));
+        let b = k.make_box(DVec3::splat(10.0)).unwrap();
+        let far = planora_math::DMat4::from_translation(DVec3::new(50.0, 0.0, 0.0));
+        let b = solid(k.transform(&b, &far));
+        let asked = std::cell::Cell::new(0);
+        let cancel = || {
+            asked.set(asked.get() + 1);
+            asked.get() > 1
+        };
+        let r = solids_overlap(&a, &b, &cancel);
+        assert!(matches!(r, Err(Overlap::Cancelled)), "{:?}", r.ok());
     }
 
     /// Der Abbruch einer Modellrechnung (`distance`, `interference`) hat die feste Kennung

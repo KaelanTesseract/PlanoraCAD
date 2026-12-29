@@ -9,6 +9,8 @@ use egui::Key;
 use planora_app::command_catalog::availability;
 use planora_app::commands;
 use planora_app::create_dialog::CreateDialog;
+use planora_app::extrude_preview::ExtrudePreview;
+use planora_app::face_edit_step::FaceStep;
 use planora_app::keymap::Action;
 use planora_app::offset_face_dialog::{OffsetFaceForm, OffsetType};
 use planora_app::state::AppState;
@@ -858,6 +860,92 @@ fn later_steps_stay_in_the_preview() {
     assert!((max - DVec3::new(50.0, 30.0, 25.0)).length() < 1e-9);
 }
 
+/// Rauminhalt und Grenzen aller Netze zusammen.
+fn extent<'a>(meshes: impl Iterator<Item = &'a planora_mesh::Mesh>) -> (f64, DVec3, DVec3) {
+    let mut out = (0.0, DVec3::INFINITY, DVec3::NEG_INFINITY);
+    for m in meshes {
+        for t in m.indices.chunks(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| m.positions[i as usize]);
+            out.0 += a.dot(b.cross(c)) / 6.0;
+            out.1 = out.1.min(a).min(b).min(c);
+            out.2 = out.2.max(a).max(b).max(c);
+        }
+    }
+    out
+}
+
+/// T-B28: Ändert sich mit der Tasche die Zahl der Körper, zeigt die Vorschau auch den Schritt dahinter
+/// so, wie das Übernehmen ihn rechnet.
+#[test]
+fn preview_equals_the_result_when_the_number_of_bodies_changes() {
+    for (from, to, moved, count) in [(5.0, 25.0, 0, 2), (25.0, 5.0, 1, 1), (25.0, 5.0, 0, 1)] {
+        let (mut rig, _) = extruded(20.0);
+        let s = rig.st();
+        let slot = SketchPlane::Standard(StandardPlane::XY);
+        let sk = s.add_sketch(slot).unwrap();
+        s.open_sketch(sk).unwrap();
+        let (_, sketch) = s.session_sketch_mut().unwrap();
+        let (a, b) = (DVec2::new(15.0, -1.0), DVec2::new(28.0, 31.0));
+        sketch.add_rectangle(a, b).unwrap();
+        s.close_sketch();
+        let kind = FeatureKind::Extrude {
+            sketch: sk,
+            profiles: ProfileSel::Index(0),
+            height: from,
+            taper: 0.0,
+            options: Some(Box::new(ExtrudeOptions {
+                op: planora_feature::BodyOp::Cut,
+                participants: planora_feature::Participants::Auto,
+                ..ExtrudeOptions::default()
+            })),
+        };
+        let cut = s.document.add_feature("Nut", kind.clone()).unwrap();
+        let kind_move = FeatureKind::MoveBodies(BodyMove {
+            bodies: vec![BodyRef {
+                feature: cut,
+                index: moved,
+            }],
+            motion: Motion::Translate {
+                space: Space::Design,
+                delta: DVec3::new(0.0, 50.0, 0.0),
+            },
+        });
+        s.document.add_feature("Verschieben", kind_move).unwrap();
+        s.refresh();
+        let mut kind = kind;
+        if let FeatureKind::Extrude { height, .. } = &mut kind {
+            *height = to;
+        }
+        let step = FaceStep {
+            kind,
+            formulas: Default::default(),
+            existing: Some((cut, Vec::new())),
+            repicked: Vec::new(),
+        };
+        let mut pv = ExtrudePreview::new();
+        pv.request(s, step.clone(), None);
+        pv.settle(s);
+        assert_eq!(pv.error(), None);
+        let kept = s.bodies.iter().filter(|b| !pv.hides(b.source)).count();
+        assert_eq!(kept, 0, "{from} → {to}: alle Körper ändern sich");
+        let shown = extent(pv.result().iter().chain(pv.marks()));
+        s.add_face_step(step).unwrap();
+        assert_eq!(s.bodies.len(), count);
+        let meshes: Vec<_> = s
+            .bodies
+            .iter()
+            .map(|b| planora_mesh::tessellate(&b.solid, &Default::default()).unwrap())
+            .collect();
+        let real = extent(meshes.iter());
+        assert!(
+            (shown.0 - real.0).abs() < 1e-3,
+            "{from} → {to}: {shown:?} {real:?}"
+        );
+        assert!((shown.1 - real.1).length() < 1e-6, "{shown:?} {real:?}");
+        assert!((shown.2 - real.2).length() < 1e-6, "{shown:?} {real:?}");
+    }
+}
+
 /// „Letzten Befehl wiederholen“ merkt sich Drücken/Ziehen, auch ohne neuen Schritt.
 #[test]
 fn repeat_last() {
@@ -1216,4 +1304,101 @@ fn vanished_face_keeps_its_mark() {
     let pv: &ExtrudePreview = rig.st().extrude_preview.as_ref().unwrap();
     assert!(pv.marks().iter().all(|m| m.indices.is_empty()));
     assert_eq!(marked(&mut rig), 1);
+}
+
+/// T-A13: Q ohne Auswahl, dann Klick auf eine Fläche eines Netzkörpers: „Fläche versetzen“ öffnet
+/// sich nicht stumm mit leerer Wahl, sondern nennt den Grund.
+#[test]
+fn mesh_face_from_q_says_why_nothing_is_picked() {
+    let (mut rig, _) = box_rig();
+    let mesh = planora_exchange::ExchangeMesh {
+        positions: vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0],
+        ],
+        indices: vec![
+            0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7,
+            3, 1, 2, 6, 1, 6, 5,
+        ],
+    };
+    rig.st()
+        .import_mesh("Netz", std::sync::Arc::new(mesh), 10.0)
+        .unwrap();
+    rig.settle();
+    let i = rig.st().bodies.len() - 1;
+    assert!(rig.st().is_mesh(i));
+    select(&mut rig, i, Id::from_index(0));
+    rig.press(Key::Q);
+    let f = form(&mut rig);
+    assert_eq!(
+        f.pick_count(),
+        0,
+        "ein Netzkörper hat keine Flächen zum Versetzen"
+    );
+    assert_eq!(f.error(), Some(planora_app::state::mesh_locked_hint()));
+}
+
+/// T-A16: Ein schneller Zug am Pfeil über den Punkt, an dem eine Tasche zum Zapfen wird (Tiefe
+/// über null und darunter), ohne Bild dazwischen: Das Fenster zeigt den letzten Wert, und
+/// „Übernehmen“ legt einen gültigen Schritt mit genau diesem Wert an.
+#[test]
+fn fast_grip_pull_across_the_pocket_tenon_switch() {
+    let (mut rig, _) = extruded(20.0);
+    let s = rig.st();
+    let sk = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(sk).unwrap();
+    let (_, sketch) = s.session_sketch_mut().unwrap();
+    sketch
+        .add_rectangle(DVec2::splat(10.0), DVec2::splat(20.0))
+        .unwrap();
+    s.close_sketch();
+    let options = ExtrudeOptions {
+        op: planora_feature::BodyOp::Cut,
+        participants: planora_feature::Participants::Auto,
+        ..ExtrudeOptions::default()
+    };
+    let kind = FeatureKind::Extrude {
+        sketch: sk,
+        profiles: ProfileSel::Index(0),
+        height: 5.0,
+        taper: 0.0,
+        options: Some(Box::new(options)),
+    };
+    let cut = s.document.add_feature("Tasche", kind).unwrap();
+    s.refresh();
+    s.selected_feature = None;
+    let floor = s.bodies[0]
+        .solid
+        .faces
+        .iter()
+        .find(|(_, f)| {
+            let tag = f.tag.as_ref();
+            tag.is_some_and(|t| t.origin == cut.0 && t.role == "Deckel")
+        })
+        .unwrap()
+        .0;
+    select(&mut rig, 0, floor);
+    rig.press(Key::Q);
+    assert_eq!(form(&mut rig).value(D), 5.0);
+    // Über null hinweg, mehrmals hin und her, ohne Bild dazwischen.
+    drag_grip(&mut rig, &[2.0, -0.5, -3.0, 1.0, 8.0]);
+    assert_eq!(form(&mut rig).value(D), 8.0);
+    wait_ready(&mut rig);
+    let steps = rig.tab().history().undo_len();
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "übernommen");
+    assert_eq!(height(&mut rig, cut), 8.0);
+    assert_eq!(
+        rig.st().document.feature(cut).unwrap().status,
+        FeatureStatus::Ok
+    );
+    assert_eq!(rig.tab().history().undo_len(), steps + 1);
 }

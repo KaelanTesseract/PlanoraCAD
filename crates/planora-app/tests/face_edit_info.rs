@@ -130,6 +130,7 @@ fn a_thread_shows_its_values() {
         ("Körper", name.as_str()),
         ("Flächen", "1"),
         ("Gewinde", "M10x1.5 6g"),
+        ("Modelliert", "aus"),
     ];
     assert_eq!(rows(&s, &thread(None)), own(&first));
     let long = [("Gewindelänge", "10,00 mm"), ("Gewindeversatz", "5,00 mm")];
@@ -164,7 +165,7 @@ fn a_left_hand_thread_and_a_nameless_class_show_cleanly() {
     let (id, _) = solid.faces.iter().find(|(_, f)| is_round(f)).unwrap();
     let face = FaceRef::from_face(solid, id, &Tolerance::default()).unwrap();
     let lib = ThreadLibrary::default();
-    let thread = |standard, designation: &str, class, internal, right| {
+    let made = |standard, designation: &str, class, internal, right, modeled| {
         FeatureKind::Thread(Box::new(ThreadFeature {
             picks: vec![FacePick {
                 body,
@@ -174,8 +175,11 @@ fn a_left_hand_thread_and_a_nameless_class_show_cleanly() {
                 .unwrap(),
             internal,
             part: None,
-            modeled: false,
+            modeled,
         }))
+    };
+    let thread = |standard, designation: &str, class, internal, right| {
+        made(standard, designation, class, internal, right, false)
     };
     let g_size = &thread_sizes(&lib, ThreadStandard::PipeParallel, true)[0];
     let g = &thread_designations(&lib, ThreadStandard::PipeParallel, g_size, true)[0];
@@ -184,6 +188,7 @@ fn a_left_hand_thread_and_a_nameless_class_show_cleanly() {
             ("Körper", name.as_str()),
             ("Flächen", "1"),
             ("Gewinde", last),
+            ("Modelliert", "aus"),
         ])
     };
     let right = thread(ThreadStandard::PipeParallel, g, "", true, true);
@@ -195,5 +200,16 @@ fn a_left_hand_thread_and_a_nameless_class_show_cleanly() {
     let iso = thread(ThreadStandard::IsoMetric, "M10x1.5", "6g", false, false);
     let mut want = base("M10x1.5 6g");
     want.push(("Richtung".into(), "Links".into()));
+    assert_eq!(rows(&s, &iso), want);
+    let iso = made(
+        ThreadStandard::IsoMetric,
+        "M10x1.5",
+        "6g",
+        false,
+        true,
+        true,
+    );
+    let mut want = base("M10x1.5 6g");
+    want.last_mut().unwrap().1 = "an".into();
     assert_eq!(rows(&s, &iso), want);
 }

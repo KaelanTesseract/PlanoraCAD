@@ -105,11 +105,16 @@ pub(crate) fn stud(d: &mut Document) -> FeatureId {
 }
 
 pub(crate) fn mirror(d: &mut Document, steps: &[FeatureId], compute: Compute) -> FeatureId {
+    mirror_at(d, 50.0, steps, compute)
+}
+
+/// Spiegelt an der Ebene x = `x`.
+fn mirror_at(d: &mut Document, x: f64, steps: &[FeatureId], compute: Compute) -> FeatureId {
     let mid = plane(
         d,
         PlaneDef::Offset {
             base: PlaneBase::Standard(StandardPlane::YZ),
-            distance: 50.0,
+            distance: x,
             to: None,
         },
     );
@@ -925,4 +930,54 @@ fn optimized_patterns_do_not_multiply_the_work() {
     .unwrap();
     // Das Dokument selbst und je Anordnung eines.
     assert_eq!(recompute_runs() - before, 4);
+}
+
+// --- M-G3: Schritt „Gewinde“, Kopie genau auf dem Original ---
+
+/// In Fusion gemessen: Das Loch lässt sich dort nicht noch einmal schneiden (Fehler), der Zapfen
+/// bleibt ohne Fehler unverändert. „Optimiert“ zerstört in Fusion das Loch und lehnt den Zapfen ab;
+/// hier ist beides eine Meldung.
+#[test]
+fn a_thread_step_mirrored_onto_itself() {
+    for compute in [OPT, Compute::Identical, Compute::Adjusted] {
+        let mut d = Document::new();
+        plate(&mut d);
+        let steps = bore_and_thread(&mut d);
+        let before = bodies(&d);
+        let m = mirror_at(&mut d, 20.0, &steps, compute);
+        error(&d, m, "pattern-error-bore-on-itself");
+        assert_eq!(bodies(&d), before, "der Körper bleibt");
+
+        let mut d = Document::new();
+        plate(&mut d);
+        let steps = stud_and_thread(&mut d);
+        let before = bodies(&d);
+        let m = mirror_at(&mut d, 20.0, &steps, compute);
+        if compute == OPT {
+            error(&d, m, "pattern-error-thread-on-itself");
+        } else {
+            ok(&d, m);
+        }
+        assert_eq!(bodies(&d), before, "{compute:?}: unverändert");
+    }
+}
+
+/// Geht wenigstens eine Kopie, fällt nur die auf dem Original weg: 20, 50 und 80 an x = 50
+/// gespiegelt liegen auf sich selbst, die Bohrung bei 35 bekommt ihr Gegenstück.
+#[test]
+fn only_the_copy_on_the_original_is_left_out() {
+    for build in [bore_and_thread, stud_and_thread] {
+        let mut d = Document::new();
+        plate(&mut d);
+        let mut steps = build(&mut d);
+        let row = add(&mut d, pattern(&steps, 3.0, 30.0, Compute::Adjusted));
+        ok(&d, row);
+        let other = pin(&mut d, (35.0, 20.0), 2.0, 0.0, 10.0, BodyOp::Cut);
+        let before = volume(d.visible_bodies()[0].solid);
+        steps.extend([row, other]);
+        let m = mirror(&mut d, &steps, Compute::Adjusted);
+        ok(&d, m);
+        let gone = before - volume(d.visible_bodies()[0].solid);
+        assert!((gone - 125.664).abs() < 1e-2, "{gone}");
+    }
 }

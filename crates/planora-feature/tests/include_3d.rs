@@ -8,7 +8,7 @@ use planora_feature::*;
 use planora_i18n::tr;
 use planora_kernel::{BoolOp, Solid};
 use planora_math::{DVec3, Frame, Tolerance};
-use planora_sketch::helpers::Included;
+use planora_sketch::helpers::{Included, ProjectStyle};
 use planora_sketch::model::{CurveId, CurveKind, PointId, Sketch};
 
 fn tol() -> Tolerance {
@@ -558,13 +558,16 @@ fn include_plane_axis_vertex_and_origin() {
     );
     let v = d.sketch_of(s).unwrap().point_xyz(vertex).unwrap();
     assert!((v.x - 30.0).abs() < 1e-9, "{v}");
-    // Das Rechteck der Ebene wächst mit den Körpern (0,6 × Diagonale), die Lage bleibt in XZ.
+    // Das Rechteck der Grundebene XZ bleibt 2,5…20, egal wie groß die Körper sind (M-B3).
     let def = sketch_def(&d, s);
-    let half = include_plane_half(&[&body(&d, b)]);
     for c in &def.copies[..4] {
         let (p0, p1) = line_ends3(&d, s, curve_of(c));
         assert!(p0.y.abs() < 1e-9 && p1.y.abs() < 1e-9);
-        assert!((p0.x.abs() - half).abs() < 1e-9 || (p0.z.abs() - half).abs() < 1e-9);
+        for p in [p0, p1] {
+            for c in [p.x, p.z] {
+                assert!((c - 2.5).abs() < 1e-9 || (c - 20.0).abs() < 1e-9, "{p}");
+            }
+        }
     }
 }
 
@@ -809,4 +812,89 @@ fn deleting_highest_piece_gives_no_mismatch() {
     }
     assert_eq!(sketch_def(&d, s).copies.len(), 3);
     d.check_invariants().unwrap();
+}
+
+// --- Achse projizieren (Restpunkte M-B1) --------------------------------------------------------
+
+/// Skizze auf `plane` mit der projizierten Achse `r`; liefert Skizze und Linie.
+fn projected_axis_sketch(
+    d: &mut Document,
+    plane: StandardPlane,
+    r: IncludeRef,
+) -> (FeatureId, CurveId) {
+    let frame = plane.frame();
+    let mut sk = Sketch::new(frame, "Skizze", tol());
+    let (c, t0, t1) = axis_piece(d, d.features().len(), &frame, &r).unwrap();
+    let line = sk
+        .add_projected_curve(
+            &c,
+            t0,
+            t1,
+            ProjectStyle {
+                construction: false,
+            },
+        )
+        .unwrap();
+    let copies = vec![EdgeCopy::new(line, CopySource::ProjectedAxis(r))];
+    let s = d
+        .add_feature("Skizze", sketch_kind(sk, plane, copies))
+        .unwrap();
+    ok(d, s);
+    (s, line)
+}
+
+/// Die Achse fällt senkrecht in die Skizzenebene (z = 0) und folgt ihren Punkten.
+#[test]
+fn a_projected_axis_lies_in_the_sketch_plane_and_follows() {
+    let mut d = Document::new();
+    let a = two_point_axis(&mut d);
+    let r = IncludeRef::ConstructionAxis(a);
+    let (s, line) = projected_axis_sketch(&mut d, StandardPlane::XY, r);
+    assert!(warning(&d, s).is_empty(), "{}", warning(&d, s));
+    assert!(!d.sketch_of(s).unwrap().is_3d_curve(line));
+    let (p0, p1) = line_ends3(&d, s, line);
+    assert!(close3(p0, DVec3::new(-8.0, -6.0, 0.0)), "{p0}");
+    assert!(close3(p1, DVec3::new(48.0, 36.0, 0.0)), "{p1}");
+    // Die Ebene bei x = 40 rückt auf 80: Die Linie geht mit.
+    let ex = d.features().iter().find(|f| f.name == "EX").unwrap().id;
+    d.update(ex, |k| {
+        if let FeatureKind::Plane(p) = k
+            && let planes::PlaneDef::Offset { distance, .. } = &mut p.def
+        {
+            *distance = 80.0;
+        }
+    })
+    .unwrap();
+    ok(&d, s);
+    let (p0, p1) = line_ends3(&d, s, line);
+    assert!(close3(p0, DVec3::new(-16.0, -6.0, 0.0)), "{p0}");
+    assert!(close3(p1, DVec3::new(96.0, 36.0, 0.0)), "{p1}");
+}
+
+/// Ein schwacher Bezug wie beim Einbeziehen: Löschen der Achse lässt Skizze und Linie stehen.
+#[test]
+fn deleting_a_projected_axis_keeps_the_line_with_a_warning() {
+    let mut d = Document::new();
+    let a = two_point_axis(&mut d);
+    let r = IncludeRef::ConstructionAxis(a);
+    let (s, line) = projected_axis_sketch(&mut d, StandardPlane::XY, r);
+    assert!(d.feature(s).unwrap().kind.weak_dependencies().contains(&a));
+    assert!(!d.feature(s).unwrap().kind.dependencies().contains(&a));
+    d.delete(a).unwrap();
+    ok(&d, s);
+    assert!(warning(&d, s).contains(&tr!("feature-sketch-projection-lost", count = 1)));
+    let (_, p1) = line_ends3(&d, s, line);
+    assert!(close3(p1, DVec3::new(48.0, 36.0, 0.0)), "{p1}");
+    d.check_invariants().unwrap();
+}
+
+/// Eine Ursprungsachse wird die feste Fusion-Strecke, auch auf einer anderen Ebene.
+#[test]
+fn a_projected_origin_axis_is_the_fixed_segment() {
+    let mut d = Document::new();
+    let r = IncludeRef::Axis(planes::StdAxis::Z);
+    let (s, line) = projected_axis_sketch(&mut d, StandardPlane::XZ, r);
+    let (p0, p1) = line_ends3(&d, s, line);
+    assert!(close3(p0, DVec3::new(0.0, 1.75, 0.0)), "{p0}");
+    assert!(close3(p1, DVec3::new(0.0, 22.5, 0.0)), "{p1}");
 }

@@ -317,13 +317,11 @@ impl Document {
                 )
             })
             .collect();
-        if let Some(joined) = res.joined {
-            let into = BodyRef {
-                feature: new.id,
-                index: joined,
-            };
-            map.extend(res.absorbed.iter().map(|a| (*a, into)));
-        }
+        map.extend(res.absorbed.iter().filter_map(|a| {
+            let index = res.heir_of(*a)?;
+            let feature = new.id;
+            Some((*a, BodyRef { feature, index }))
+        }));
         if map.is_empty() {
             return Vec::new();
         }

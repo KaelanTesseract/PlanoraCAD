@@ -469,3 +469,78 @@ fn bodies_are_drawn_while_the_analysis_pipeline_is_missing() {
     );
     assert!(planora_render::gpu::analysis_pipeline_waiting());
 }
+
+/// Eine stark verkleinerte Leinwand mittelt ihre Bildpunkte: Feine Linien (jede achte Spalte schwarz)
+/// geben ein gleichmäßiges Grau statt eines Musters aus zufällig getroffenen Spalten.
+#[test]
+fn a_shrunk_canvas_averages_fine_lines() {
+    let Some((_, device, queue)) = gpu() else {
+        return;
+    };
+    let _g = gpu_lock();
+    let mesh = mesh_of(&k().make_box(DVec3::new(2.0, 3.0, 4.0)).unwrap());
+    let cam = camera(&[&mesh]);
+    let mut cb = frame(&[&mesh], &[blue()], &cam, DVec3::ZERO, DVec3::Z, false);
+    const EDGE: u32 = 1024;
+    let texels: Vec<u8> = (0..EDGE * EDGE)
+        .flat_map(|i| {
+            let v = if (i % EDGE).is_multiple_of(8) { 0 } else { 255 };
+            [v, v, v, 255]
+        })
+        .collect();
+    cb.canvas_textures = vec![CanvasTexture {
+        key: 1,
+        width: EDGE,
+        height: EDGE,
+        rgba: texels.into(),
+    }];
+    let (l, r, b, t) = (-1.0, 3.0, -0.5, 3.5);
+    cb.canvases = vec![CanvasDraw {
+        key: 1,
+        corners: [[l, t, 4.5], [r, t, 4.5], [r, b, 4.5], [l, b, 4.5]],
+        opacity: 1.0,
+        display_through: true,
+    }];
+    let pixels = render(&device, &queue, &cb);
+    let (x0, y0) = pixel_of(&cam, Vec3::new(0.0, 2.5, 4.5));
+    let (x1, y1) = pixel_of(&cam, Vec3::new(2.0, 0.5, 4.5));
+    assert!(x1 > x0 + 8 && y1 > y0 + 8, "{x0} {y0} {x1} {y1}");
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let got = at(&pixels, (x, y))[0];
+            assert!((215..=231).contains(&got), "({x}, {y}): {got}");
+        }
+    }
+}
+
+/// Scheitern die Pipelines der Deckflächen in der Grafikkarte, bleibt das Bild ohne Deckfläche
+/// stehen, statt das Programm abzubrechen; auch die Darstellungsstile fallen auf die Vorgabe zurück.
+#[test]
+fn failed_late_pipelines_leave_the_picture_without_cap() {
+    let Some((_, device, queue)) = gpu() else {
+        return;
+    };
+    let _g = gpu_lock();
+    let mesh = mesh_of(&k().make_box(DVec3::new(2.0, 3.0, 4.0)).unwrap());
+    let cam = camera(&[&mesh]);
+    let mut cb = frame(
+        &[&mesh],
+        &[blue()],
+        &cam,
+        DVec3::new(0.0, 0.0, 2.0),
+        DVec3::Z,
+        false,
+    );
+    cb.style = VisualStyle::Wireframe;
+    let mut scene = GpuScene::new(&device, wgpu::TextureFormat::Rgba8Unorm, false);
+    scene.break_late_pipelines_for_tests();
+    let mut resources = egui_wgpu::CallbackResources::default();
+    resources.insert(scene);
+    for _ in 0..2 {
+        let pixels = render_in(&device, &queue, &cb, &mut resources);
+        let centre = at(&pixels, (SIZE as usize / 2, SIZE as usize / 2));
+        assert!(!red(centre), "no section colour: {centre:?}");
+        assert_ne!(centre, [0, 0, 0, 255], "the body is still drawn");
+    }
+    assert!(!resources.get::<GpuScene>().unwrap().has_cap_pipelines());
+}

@@ -478,6 +478,7 @@ impl PatternForm {
             PatternType::Path => PatternLayout::Path(PathRow {
                 edges: self.path.edges().to_vec(),
                 flip: self.path.flip,
+                closed: self.path.closed(state),
                 count: read(&n.path_count, count_label(None))?,
                 spread: self.path_spread,
                 value: read(&n.distance, tr!("pattern-field-distance"))?,
@@ -516,7 +517,10 @@ impl PatternForm {
                 .filter(|id| id[1 - row] == 0);
             on_row.max_by_key(|id| id[row]).and_then(place)
         };
-        let mut spec = PatternGripSpec::default();
+        let mut spec = PatternGripSpec {
+            most: self.objects.placed().ok()?.max_instances(),
+            ..PatternGripSpec::default()
+        };
         match &layout {
             PatternLayout::Rect { first, second } => {
                 let dirs = rect_directions(first, second, &state.document, &solids, tol).ok()?;

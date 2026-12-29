@@ -944,6 +944,7 @@ tree-show-folder = Alles im Ordner einblenden
 tree-hide-folder = Alles im Ordner ausblenden
 tree-in-progress = { $name } (in Bearbeitung)
 tree-sketch-hint = Doppelklick öffnet die Skizze zum Bearbeiten; Rechtsklick zeigt weitere Befehle.
+tree-edit-step-body = Ein eingelesener STEP-Körper hat kein Fenster zum Bearbeiten.
 tree-edit = Bearbeiten
 tree-rename = Umbenennen
 tree-rename-empty = Der Name darf nicht leer sein.
@@ -1418,7 +1419,7 @@ sketch-not-dimension = Das ist kein Maß
 sketch-only-dimension-driven = Nur Maße können nur anzeigend sein
 sketch-stays-driven = Dieses Maß ist bereits durch andere Abhängigkeiten bestimmt und bleibt nur anzeigend
 sketch-enter-number = Bitte eine Zahl eingeben
-sketch-pick-project = Bitte eine Kante oder Fläche eines Körpers anklicken (Filter „Körper“: irgendwo auf den Körper)
+sketch-pick-project = Bitte eine Kante oder Fläche eines Körpers, eine Kurve einer früheren Skizze oder eine Achse anklicken (Filter „Körper“: irgendwo auf den Körper)
 sketch-pick-intersect = Bitte eine Fläche eines Körpers anklicken (Filter „Körper“: irgendwo auf den Körper)
 sketch-pick-silhouette = Bitte eine Fläche eines Körpers anklicken
 sketch-pick-include-3d = Bitte eine Kante, Fläche, Ecke, Ebene, Achse, den Ursprung oder eine Kurve einer früheren Skizze anklicken
@@ -2661,6 +2662,10 @@ extrude-slot-empty = Auswählen …
 extrude-slot-hint = Feld anklicken, dann in der Ansicht oder im Browser wählen.
 extrude-pick-start-object = Bitte ein Startobjekt wählen (Ebene oder ebene Fläche).
 extrude-pick-target = Bitte das Objekt wählen, an dem die Extrusion endet (Ebene, ebene Fläche oder Eckpunkt).
+shell-later-steps-affected = { $n ->
+    [one] 1 späterer Schritt bezieht sich auf Körper dieser Schale und wird umgehängt.
+   *[other] { $n } spätere Schritte beziehen sich auf Körper dieser Schale und werden umgehängt.
+}
 extrude-later-steps-affected = { $n ->
     [one] 1 späterer Schritt bezieht sich auf Körper dieser Extrusion und wird umgehängt.
    *[other] { $n } spätere Schritte beziehen sich auf Körper dieser Extrusion und werden umgehängt.
@@ -2928,6 +2933,7 @@ surface-curve-not-2d = Nur 2D-Skizzenkurven sind wählbar; diese Kurve liegt nic
 feature-surface-lost = Eine Kurve oder Fläche der Projektion ist nicht mehr vorhanden
 sketch-spun-axis-off-plane = Die Achse muss in der Skizzenebene liegen oder parallel zu ihr sein.
 sketch-spun-not-revolved = Drehprofil geht in dieser Fassung nur für Drehkörper um die gewählte Achse.
+sketch-spun-not-revolved-projected = Um die projizierte Achse ist der Körper kein Drehkörper. Schalte „Achse projizieren“ aus oder wähle eine Achse in der Skizzenebene.
 sketch-spun-lost = Die Achse, ein Körper oder ein Element des Drehprofils ist nicht mehr vorhanden
 sketch-spun-nothing = Die Auswahl ergibt kein Drehprofil
 spun-filter-bodies = Körper
@@ -3014,6 +3020,10 @@ feature-label-split-face = Fläche teilen
 feature-label-silhouette-split = Silhouette geteilt
 feature-split-no-body = Mindestens einen Körper wählen.
 feature-split-no-tool = Mindestens ein Teilungswerkzeug wählen.
+feature-split-body-whole = { $n ->
+    [one] Ein Körper bleibt
+   *[other] { $n } Körper bleiben
+} ganz, weil ein Teilungswerkzeug nicht ganz hindurchgeht. Das Erweitern des Werkzeugs einschalten.
 feature-split-curves-only = Dieser Teilungstyp braucht Skizzenkurven als Werkzeug.
 feature-split-curve-lost = Die Skizzenkurve des Teilungswerkzeugs gibt es nicht mehr.
 feature-split-curve-branches = Der Linienzug des Teilungswerkzeugs verzweigt sich.
@@ -3453,6 +3463,14 @@ kernel-role-outside = { $rest }, außen
 kernel-role-rim = { $rest }, Rand
 kernel-role-edge-of = Kante { $rest }
 kernel-role-corner-of = Ecke { $rest }
+kernel-role-bore = Bohrung { $key } { $zone }
+kernel-role-bore-wall = Wand
+kernel-role-bore-sink = Senkung
+kernel-role-bore-sink-floor = Senkboden
+kernel-role-bore-taper = Verjüngung
+kernel-role-bore-tip = Spitze
+kernel-role-bore-floor = Boden
+kernel-role-bore-top = Deckel
 kernel-quoted = „{ $text }“
 
 ## Fehlermeldungen des STEP-Moduls
@@ -3781,6 +3799,7 @@ update-detail-thread = Thread: { $error }
 update-detail-create-dir = Ordner anlegen: { $error }
 
 ## Fehlermeldungen der Projektdateien
+proj-file-too-large = Die Datei ist zu groß; erlaubt sind höchstens { $max } MB.
 proj-err-io = Dateifehler bei „{ $path }“: { $msg }
 proj-err-corrupt = Die Datei „{ $path }“ ist beschädigt: { $msg }
 proj-err-too-new = Die Datei „{ $path }“ wurde mit einer neueren Programmversion erstellt (Format { $found }).
@@ -5453,6 +5472,12 @@ compound-build-hint = Abbrechen lässt das Dokument stehen; die Körper zeigen d
 compound-build-hint-command = Abbrechen nimmt den Befehl zurück.
 compound-build-command-cancelled = Befehl abgebrochen: Das Dokument ist unverändert.
 compound-build-locked = Verbund-Körper werden noch berechnet.
+background-running = Wird berechnet …
+background-opening = „{ $name }“ wird geöffnet …
+background-opening-cancelled = Öffnen abgebrochen.
+background-locked = Es wird noch gerechnet. Warte das Ende ab oder brich ab.
+background-changed = Das Dokument hat sich während der Rechnung geändert. Es wurde nichts übernommen.
+background-lost = Die Rechnung endete ohne Ergebnis. Das Dokument ist unverändert.
 interference-results-title = Interferenzergebnisse
 interference-results-count = { $n ->
     [one] 1 Interferenz gefunden
@@ -5537,7 +5562,7 @@ draft-angle = Entformschräge
 draft-start = Start
 draft-stop = Stopp
 draft-tolerance = Toleranzzone
-draft-pick-direction = Kante, Fläche, Ebene oder Grundebene in der Ansicht anklicken, oder eine Grundebene bzw. Achse im Ordner „Ursprung“.
+draft-pick-direction = Kante, Fläche, Konstruktionsebene, Konstruktionsachse oder Grundebene in der Ansicht anklicken, oder im Browser eine Konstruktionsebene, eine Konstruktionsachse oder eine Grundebene bzw. Achse im Ordner „Ursprung“.
 tree-draft-hint = Entformschräge-Analyse: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 tree-direction-pick-hint = Ein Klick übernimmt sie als Richtung in das offene Fenster.
 
@@ -5955,16 +5980,9 @@ hole-error-size = Jedes Maß der Bohrung muss größer als 0 sein.
 hole-error-angle = Der Winkel der Bohrung liegt außerhalb des gültigen Bereichs.
 hole-error-counterbore-depth = Die Tiefe der Bohrung muss größer als die Tiefe der zylindrischen Senkung sein.
 hole-error-sink-diameter = Der Durchmesser der Senkung muss größer als der Durchmesser der Bohrung sein.
+hole-error-too-many-points = Die Bohrung hat zu viele Skizzenpunkte ({ $n }); erlaubt sind höchstens { $max }. Verteile sie auf mehrere Bohrungen.
 hole-error-no-point = Wähle mindestens einen Skizzenpunkt für die Bohrung.
 hole-error-face-name = Eine Fläche der Bohrung lässt sich keinem Teil ihres Profils zuordnen. Ändere ein Maß der Bohrung ein wenig und versuche es noch einmal.
-feature-role-hole = Bohrung { $key } { $zone }
-feature-role-hole-wall = Wand
-feature-role-hole-sink = Senkung
-feature-role-hole-sink-floor = Senkboden
-feature-role-hole-taper = Verjüngung
-feature-role-hole-tip = Spitze
-feature-role-hole-floor = Boden
-feature-role-hole-top = Deckel
 hole-error-edges-count = Die Bohrung nimmt höchstens zwei Bezugskanten.
 hole-error-edge-tilted = Die Bezugskante liegt nicht parallel zur Platzierungsebene.
 hole-error-edges-parallel = Die beiden Bezugskanten sind parallel und legen den Punkt nicht fest.
@@ -5974,7 +5992,6 @@ hole-error-target-at-start = Das Ziel von „Bis“ liegt in der Platzierungsebe
 hole-error-target-parallel = Die Zielebene von „Bis“ verläuft fast parallel zur Bohrachse. Wähle eine Ebene in größerem Winkel zur Bohrachse oder ein anderes Ziel.
 hole-error-target-partial = Die Bohrung liegt nicht mit ihrem ganzen Querschnitt über der Zielfläche von „Bis“. Verschiebe sie, wähle einen kleineren Durchmesser oder ein anderes Ziel.
 hole-error-target-surface = Bis zu dieser Fläche kann nicht gebohrt werden. Wähle eine andere Fläche, eine Ebene oder einen Punkt.
-hole-error-target-elliptic = Bis zur ovalen Fläche „{ $face }“ kann nicht gebohrt werden. Wähle eine ebene, zylindrische, konische oder kugelige Fläche, eine Ebene oder einen Punkt.
 hole-error-thread-unknown = Das Gewinde „{ $designation }“ mit der Klasse „{ $class }“ ist nicht in der Gewindebibliothek.
 hole-error-taper-unknown = Das kegelige Gewinde „{ $designation }“ ist nicht in der Gewindebibliothek.
 hole-error-thread-length = Das Gewinde ist länger als die Bohrung tief ist.
@@ -6218,9 +6235,15 @@ pattern-error-intersect = Eine Extrusion oder Drehung mit „Schnittmenge“ lä
 pattern-error-step-kind = „{ $name }“ lässt sich nicht anordnen.
 pattern-error-no-faces = Von den gewählten Arbeitsschritten ist am Körper keine Fläche mehr da. Wähle „Angepasst“ oder „Identisch“.
 pattern-error-thread-on-itself = Eine Kopie liegt genau auf dem Gewinde des Originals. Wähle „Angepasst“ oder lass diese Kopie weg.
+pattern-error-bore-on-itself = Eine Kopie der Bohrung mit Gewinde liegt genau auf dem Original, dort lässt sich nichts mehr schneiden. Lass diese Kopie weg oder ändere Abstand oder Ebene.
 pattern-error-thread-meets = Eine Kopie trifft auf ein anderes modelliertes Gewinde. Ändere den Abstand oder nimm bei einem der Gewinde „Modelliert“ heraus. ({ $cause })
 pattern-error-thread-depth = Das Gewinde ist an einer Kopie länger als die Bohrung tief ist. Gib eine Gewindelänge an oder ändere den Abstand.
 pattern-error-no-instance-hits = Keine der Kopien trifft den Körper. Ändere Abstand oder Richtung.
+pattern-error-cone-tip = Die Spitze des Kegels liegt an der Kopie im Material. Wähle „Identisch“ oder „Angepasst“.
+pattern-warning-cone-tip = { $n ->
+    [one] 1 Kopie fehlt: Die Spitze ihres Kegels liegt im Material. Wähle „Identisch“ oder „Angepasst“.
+   *[other] { $n } Kopien fehlen: Die Spitze ihres Kegels liegt im Material. Wähle „Identisch“ oder „Angepasst“.
+}
 pattern-error-edge-alone = „{ $name }“ geht nur zusammen mit dem Arbeitsschritt, dessen Kante sie bearbeitet.
 pattern-error-no-edge = Für „{ $name }“ fehlt an einer Kopie die Kante.
 pattern-error-shell-alone = „{ $name }“ geht nur zusammen mit dem Arbeitsschritt, der den Körper erzeugt.
@@ -6229,9 +6252,11 @@ pattern-field-start = Startpunkt
 feature-label-mirror = Spiegeln
 pattern-error-no-axis = Es ist keine Achse gewählt.
 pattern-error-too-many = Es sind höchstens { $max } Exemplare möglich.
+pattern-error-too-big = Das wären { $count } neue Körper mit zusammen zu vielen Flächen für den Arbeitsspeicher. Wähle weniger Körper oder eine kleinere Anzahl.
 mirror-warning-not-joined = Verbinden nicht möglich, es wurden mehrere Körper erstellt.
 proj-l-pattern = Eine Anordnung oder Spiegelung
 proj-l-modeled-thread = Ein modelliertes Gewinde
+proj-l-projected-axis = Eine projizierte Achse
 proj-pattern-mixed = Der Schritt enthält verschiedene Arten von Objekten zugleich.
 proj-pattern-compute = Zu den Arbeitsschritten fehlt eine gültige Berechnung.
 proj-pattern-spread-unknown = unbekannte Verteilung „{ $value }“

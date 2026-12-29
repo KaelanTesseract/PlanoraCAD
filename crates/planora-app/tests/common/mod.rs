@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// Löscht den Bibliotheksordner eines Tests, wenn der Test (genauer: sein Thread) endet.
 struct TempRoots(Vec<PathBuf>);
@@ -56,6 +57,18 @@ pub struct Seen {
     pub text: String,
     pub rect: egui::Rect,
     pub clip: egui::Rect,
+}
+
+/// Wartet, bis die Laufwerkssuche (eigener Faden, echte Zeit) fertig ist. Vor jedem Klick in eine
+/// Dateiauswahl der App nötig: Kommen die Laufwerke erst zwischen Suchen und Klicken an, bricht die
+/// Leiste der Schnellzugriffe um, das Fenster wächst und der Klick trifft neben den Knopf.
+#[allow(dead_code)]
+pub fn wait_for_drives() {
+    let drives = planora_app::places::system_drives();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !drives.is_done() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Alle Texte der Formen eines Bilds (mit Rechteck und Ausschnitt).

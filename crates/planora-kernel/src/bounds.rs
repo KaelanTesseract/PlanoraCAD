@@ -115,6 +115,11 @@ pub fn exact_bounds(solid: &Solid, points: &[DVec3], tol: &Tolerance) -> Option<
 /// Kreis und Ellipse über Enden und Scheitel im Bereich (genau), Freiformkurven über
 /// [`NURBS_EDGE_SAMPLES`] Kurvenpunkte (von innen genähert; die Kontrollpunkte lägen außen).
 pub(crate) fn curve_extremes(curve: &Curve, t0: f64, t1: f64) -> Vec<DVec3> {
+    curve_extremes_along(curve, t0, t1, &[DVec3::X, DVec3::Y, DVec3::Z])
+}
+
+/// Wie `curve_extremes`, aber für die Hülle entlang der Richtungen `dirs`.
+pub fn curve_extremes_along(curve: &Curve, t0: f64, t1: f64, dirs: &[DVec3]) -> Vec<DVec3> {
     let mut out = vec![curve.point(t0), curve.point(t1)];
     let (frame, ax, ay) = match curve {
         Curve::Line { .. } => return out,
@@ -130,12 +135,12 @@ pub(crate) fn curve_extremes(curve: &Curve, t0: f64, t1: f64) -> Vec<DVec3> {
             return out;
         }
     };
-    // Koordinate k: o + ax·x[k]·cos t + ay·y[k]·sin t = o + A·cos(t − φ);
+    // Koordinate längs d: o + ax·(x·d)·cos t + ay·(y·d)·sin t = o + A·cos(t − φ);
     // Scheitel bei t = φ + mπ.
     let (tmin, tmax) = (t0.min(t1), t0.max(t1));
     let full = tmax - tmin >= TAU;
-    for k in 0..3 {
-        let (c, s) = (ax * frame.x[k], ay * frame.y[k]);
+    for d in dirs {
+        let (c, s) = (ax * frame.x.dot(*d), ay * frame.y.dot(*d));
         let phi = s.atan2(c);
         let (first, last) = if full {
             (0, 1)

@@ -638,7 +638,7 @@ impl BlendDialog {
     }
 
     /// „Erzeugen“: `true`, wenn das Fenster offen bleiben soll (Fehler stehen dann im Fenster
-    /// und in der Statuszeile).
+    /// und in der Statuszeile, oder der Schritt rechnet noch, [`crate::background`]).
     pub fn execute(&mut self, state: &mut AppState) -> bool {
         state.message = None;
         if let Some(e) = Self::mixed_bodies(state) {
@@ -665,24 +665,27 @@ impl BlendDialog {
         };
         let first_face = self
             .first_face
-            .as_deref()
+            .clone()
             .filter(|_| self.art.uses_first_face());
-        match state.add_blend_with(body, &edges, art, self.tangentenkette, first_face, formulas) {
-            Ok(_) => {
-                self.error = None;
-                false
-            }
-            Err(e) => {
-                self.error = Some(Msg::Raw(e));
-                true
-            }
-        }
+        let chain = self.tangentenkette;
+        !crate::background::in_window(state, &mut self.error, move |state, error| {
+            let first_face = first_face.as_deref();
+            let done = state.add_blend_with(body, &edges, art, chain, first_face, formulas);
+            *error = done.err().map(Msg::Raw);
+            error.is_none()
+        })
     }
 
     /// Zeigt das Fenster; `true`, solange es offen bleiben soll.
     pub fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
+        if crate::background::window_done(state, &mut self.error) {
+            self.finish(state);
+            return false;
+        }
+        // Rechnet der Schritt noch, ist das Fenster gesperrt ([`crate::background`]).
+        let busy = crate::background::running(state);
         self.follow_unit(&state.document.param_scope());
-        state.edge_picking = true;
+        state.edge_picking = !busy;
         state.set_chain_marking(self.tangentenkette);
         if !self.seeded {
             self.seeded = true;
@@ -703,6 +706,9 @@ impl BlendDialog {
             .show(ctx, |ui| {
                 // Abgedockt läuft der Inhalt mehrmals je Aufruf (Durchgänge des Kindfensters): neu sammeln.
                 errors.clear();
+                if busy {
+                    ui.disable();
+                }
                 match self.chosen_edges(state) {
                     Some((_, edges)) => ui.label(tr!("blend-chosen-edges", n = edges.len())),
                     None => ui.weak(tr!("blend-click-edge")),
@@ -845,7 +851,12 @@ impl BlendDialog {
                     cancel = true;
                 }
             });
-        let keep = if run {
+        let keep = if busy && open {
+            if cancel {
+                crate::background::cancel(state);
+            }
+            true
+        } else if run {
             self.execute(state)
         } else {
             open && !cancel

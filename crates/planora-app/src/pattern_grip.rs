@@ -6,13 +6,13 @@
 
 use crate::extrude_grip::{ANGLE_STEP, LENGTH_STEP, Pointer, snap};
 use crate::formula_field::value_field_text;
+use crate::grip_set::paint_value;
 use crate::plane_grip::{
-    ARROW_PX, GripDrag, GripShape, Map, PlaneGrip, arrow, dragged, grab, nearest, paint_one,
+    ARROW_PX, GripDrag, GripShape, Map, PlaneGrip, arrow, dragged, grab, nearest, paint_one, usable,
 };
 use crate::state::AppState;
-use egui::{Align2, FontId, PointerButton, Pos2, Rect, Stroke, StrokeKind, Vec2, vec2};
+use egui::{Align2, FontId, Pos2, Rect, Stroke, StrokeKind, Vec2, vec2};
 use planora_feature::ParamUnit;
-use planora_feature::pattern::layout::MAX_INSTANCES;
 use planora_math::DVec3;
 
 /// Weg des Zeigers für ein Exemplar mehr oder weniger.
@@ -50,6 +50,8 @@ pub struct PatternGripSpec {
     pub values: [Option<ValueGrip>; 2],
     pub counts: [Option<CountGrip>; 2],
     pub boxes: Vec<InstanceBox>,
+    /// So viele Exemplare gehen höchstens (`PlacedObjects::max_instances`).
+    pub most: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -221,7 +223,7 @@ fn step(
             let more = ((way.x - way.y) / COUNT_PX).round() as i64;
             // Ein Zug über die Höchstzahl hinaus bleibt an ihr stehen, statt den Griff zu verlieren.
             let other = g.spec.counts[1 - d.row].map_or(1, |c| c.count.max(1));
-            let most = (MAX_INSTANCES as i64 / i64::from(other)).max(1);
+            let most = (g.spec.most as i64 / i64::from(other)).max(1);
             let count = (i64::from(d.count) + more).clamp(1, most) as u32;
             let now = g.spec.counts[d.row]?.count;
             return (count != now).then_some(PatternGripMove::Count(d.row, count));
@@ -243,9 +245,8 @@ fn step(
         .filter(|_| g.hot_box.is_none())
         .find(|i| g.spec.counts[*i].is_some_and(|c| inside(count_at(map, &c), COUNT_HALF)));
     let free = g.hot_box.is_none() && g.hot_count.is_none();
-    let near = hover
-        .filter(|_| free)
-        .and_then(|q| nearest(map, &g.grips, q));
+    let shown = g.grips.map(|g| g.filter(|g| usable(map, g.shape)));
+    let near = hover.filter(|_| free).and_then(|q| nearest(map, &shown, q));
     for (i, grip) in g.grips.iter_mut().enumerate() {
         let Some(grip) = grip else { continue };
         grip.hot = near == Some(i);
@@ -274,15 +275,7 @@ pub fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2
     if state.pattern_grip.is_none() {
         return false;
     }
-    let typing = crate::viewport::typing(ui.ctx());
-    let p = ui.input(|i| Pointer {
-        down: i.pointer.primary_down(),
-        pressed: i.pointer.primary_pressed(),
-        pos: i.pointer.latest_pos(),
-        secondary: i.pointer.button_pressed(PointerButton::Secondary),
-        esc: i.key_pressed(egui::Key::Escape) && !typing,
-    });
-    grip_input(state, rect, hover, p);
+    grip_input(state, rect, hover, Pointer::read(ui));
     state.pattern_grip.as_ref().is_some_and(PatternGrips::busy)
 }
 
@@ -296,7 +289,9 @@ pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState) {
     for (grip, value) in g.grips.iter().zip(&g.spec.values) {
         if let (Some(mut grip), Some(v)) = (*grip, value) {
             grip.shape = v.shape;
-            paint_one(painter, rect, state, grip);
+            if usable(&map, grip.shape) {
+                paint_one(painter, rect, state, grip);
+            }
         }
     }
     let frame = |at: Rect, hot: bool| {
@@ -327,9 +322,7 @@ pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState) {
         let text = format!("{}×", c.count);
         painter.text(at, Align2::CENTER_CENTER, text, font, col.text);
     }
-    if let Some(v) = g.held().and_then(|i| g.spec.values[i])
-        && let Some(p) = painter.ctx().input(|i| i.pointer.latest_pos())
-    {
+    if let Some(v) = g.held().and_then(|i| g.spec.values[i]) {
         let text = match v.shape {
             GripShape::Angle { value, .. } => {
                 format!("{}°", value_field_text(value, ParamUnit::Angle))
@@ -340,11 +333,7 @@ pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState) {
                 planora_i18n::current_unit().symbol()
             ),
         };
-        let galley = painter.layout_no_wrap(text, FontId::proportional(14.0), col.text);
-        let at = p + vec2(16.0, -26.0);
-        let bg = Rect::from_min_size(at, galley.size()).expand(4.0);
-        painter.rect_filled(bg, 4.0, col.label_bg);
-        painter.galley(at, galley, col.text);
+        paint_value(painter, state, text);
     }
 }
 

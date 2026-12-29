@@ -7,8 +7,8 @@
 use planora_i18n::tr;
 use planora_math::{DVec2, Tolerance};
 
-use crate::FeatureError;
 use crate::thread_library::TaperDims;
+use crate::{FeatureError, HoleFault};
 
 /// Form der Bohrung am Eintritt. Maße in mm, Winkel in Grad (voller Öffnungswinkel).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -128,7 +128,10 @@ pub fn hole_profile(i: &ProfileInput) -> Result<HoleProfile, FeatureError> {
             check_size(diameter)?;
             check_size(depth)?;
             if i.depth <= depth + eps {
-                return Err(invalid(tr!("hole-error-counterbore-depth")));
+                return Err(fault(
+                    HoleFault::CounterboreDepth,
+                    tr!("hole-error-counterbore-depth"),
+                ));
             }
             let outer = diameter / 2.0;
             check_sink(outer, bore(depth))?;
@@ -203,8 +206,8 @@ pub fn profile_volume(p: &HoleProfile) -> f64 {
         .sum()
 }
 
-fn invalid(text: String) -> FeatureError {
-    FeatureError::InvalidInput(text)
+fn fault(kind: HoleFault, text: String) -> FeatureError {
+    FeatureError::Hole(kind, text)
 }
 
 /// Maß: endlich und positiv.
@@ -212,7 +215,7 @@ fn check_size(v: f64) -> Result<(), FeatureError> {
     if v.is_finite() && v > Tolerance::default().linear {
         Ok(())
     } else {
-        Err(invalid(tr!("hole-error-size")))
+        Err(fault(HoleFault::Size, tr!("hole-error-size")))
     }
 }
 
@@ -221,7 +224,7 @@ fn check_angle(v: f64, max: f64) -> Result<(), FeatureError> {
     if v > 0.0 && v < max {
         Ok(())
     } else {
-        Err(invalid(tr!("hole-error-angle")))
+        Err(fault(HoleFault::Angle, tr!("hole-error-angle")))
     }
 }
 
@@ -230,6 +233,9 @@ fn check_sink(outer: f64, bore: f64) -> Result<(), FeatureError> {
     if outer > bore + Tolerance::default().linear {
         Ok(())
     } else {
-        Err(invalid(tr!("hole-error-sink-diameter")))
+        Err(fault(
+            HoleFault::SinkDiameter,
+            tr!("hole-error-sink-diameter"),
+        ))
     }
 }

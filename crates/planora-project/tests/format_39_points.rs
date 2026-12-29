@@ -232,7 +232,7 @@ fn format38_probe_stays_byte_identical() {
 
 #[test]
 fn a_point_needs_format_39() {
-    assert_eq!(FORMAT_VERSION, 53);
+    assert_eq!(FORMAT_VERSION, 54);
     let (mut d, _, _, _) = base();
     assert!(required_format(&d.snapshot()) < 39);
     d.add_feature("Punkt 1", point(PointDef::AtPoint(PointRef::Origin)))
@@ -518,6 +518,7 @@ fn included_construction_points_roundtrip_and_placeholders_stay_old() {
                 sources: vec![CurveSource::ConstructionPoint(p)],
                 faces: vec![FaceTarget::Face(face(cube.0, "top"))],
                 kind: ProjectType::ClosestPoint,
+                exact: false,
             }),
         ]),
     )
@@ -561,9 +562,9 @@ fn a_file_from_the_future_is_too_new() {
     d.add_feature("Punkt 1", point(PointDef::AtPoint(PointRef::Origin)))
         .unwrap();
     let mut v = value(&encode_version(&d.snapshot()).unwrap());
-    v["format"] = 54.into();
+    v["format"] = 55.into();
     match load_err(&v) {
-        ProjectError::TooNew { found, .. } => assert_eq!(found, 54),
+        ProjectError::TooNew { found, .. } => assert_eq!(found, 55),
         e => panic!("{e:?}"),
     }
 }

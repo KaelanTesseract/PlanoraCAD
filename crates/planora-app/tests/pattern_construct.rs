@@ -429,3 +429,19 @@ fn a_button_choice_moves_on_to_the_next_field() {
     assert_eq!(mirror(&mut rig).construction(), Some(&xz));
     assert_eq!(mirror(&mut rig).active(), MirrorSlot::Plane);
 }
+
+/// M-D4: „In Browser suchen“ an der Anordnung einer Ebene öffnet den Ordner „Konstruktion“,
+/// nicht „Körper“.
+#[test]
+fn find_in_browser_opens_the_construction_folder_for_plane_copies() {
+    use planora_app::browser::Folder;
+    let (mut rig, _, _) = made();
+    let pattern = rig.st().document.features().last().unwrap().id;
+    let s = rig.st();
+    s.tree_folders.set_open(Folder::Construction, false);
+    s.tree_folders.set_open(Folder::Bodies, false);
+    planora_app::history_bar::reveal_in_browser(s, &[pattern]);
+    assert!(s.tree_folders.is_open(Folder::Construction));
+    assert!(!s.tree_folders.is_open(Folder::Bodies));
+    assert_eq!(s.tree_reveal, Some(pattern));
+}

@@ -17,9 +17,9 @@ use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 use crate::compute::MAX_COORD_MM;
-use crate::error::FeatureError;
+use crate::error::{FeatureError, HoleFault};
 use crate::hole::HoleTarget;
-use crate::hole_build::{SAME_SLOPE, invalid, turned};
+use crate::hole_build::{SAME_SLOPE, fault, turned};
 use crate::model::Document;
 use crate::pattern::home::Home;
 use crate::planes::{PARALLEL_SIN, PlaneBase, resolve_plane_base, resolve_point};
@@ -324,6 +324,8 @@ impl Target {
                 dq.length_squared(),
                 dq.dot(rq),
                 (rq.length() - radius) * (rq.length() + radius),
+                *radius,
+                tol.linear,
             ),
             Surface::Cone { radius, slope, .. } => {
                 // Radius der Fläche auf der Höhe des Geradenpunkts: r0 + r1·t. Negativ wäre der
@@ -333,19 +335,25 @@ impl Target {
                     dq.length_squared() - r1 * r1,
                     dq.dot(rq) - r0 * r1,
                     (rq.length() - r0) * (rq.length() + r0),
+                    r0.abs(),
+                    tol.linear,
                 );
                 hits.retain(|t| r0 + r1 * t >= -tol.linear);
                 hits
             }
-            Surface::Sphere { radius, .. } => {
-                quadratic(1.0, d.dot(r), (r.length() - radius) * (r.length() + radius))
-            }
+            Surface::Sphere { radius, .. } => quadratic(
+                1.0,
+                d.dot(r),
+                (r.length() - radius) * (r.length() + radius),
+                *radius,
+                tol.linear,
+            ),
             // Ovale Flächen, Torus und Freiform sind oben schon behandelt.
             Surface::Torus { .. }
             | Surface::EllipticCylinder { .. }
             | Surface::EllipticCone { .. }
             | Surface::Nurbs(_) => {
-                return Err(invalid(tr!("hole-error-target-surface")));
+                return Err(fault(HoleFault::Target, tr!("hole-error-target-surface")));
             }
         };
         Ok(hits)
@@ -353,10 +361,19 @@ impl Target {
 }
 
 /// Reelle Lösungen von a·t² + 2b·t + c = 0 im darstellbaren Bereich. Stabil auch für kleines `a`
-/// (Achse fast parallel zu Mantellinie oder Zylinder); eine Berührung zählt als Treffer.
-fn quadratic(a: f64, b: f64, c: f64) -> Vec<f64> {
+/// (Achse fast parallel zu Mantellinie oder Zylinder); eine Berührung zählt als Treffer. `radius` ist
+/// der Radius der Fläche am Start, `linear` die Genauigkeit der Lage.
+fn quadratic(a: f64, b: f64, c: f64, radius: f64, linear: f64) -> Vec<f64> {
     /// Rundungsfehler der Diskriminante bei Berührung, bezogen auf ihre Summanden.
     const TOUCH: f64 = 1e-12;
+    // Berührung im Start selbst: Er liegt auf der Fläche (c = Abstand · 2r) und die Achse läuft an
+    // ihr entlang. Beide Summanden der Diskriminante sind dann nur noch Rundung.
+    if a.abs() > PARALLEL_SIN
+        && b.abs() <= a.abs() * linear
+        && c.abs() <= linear * (2.0 * radius + linear)
+    {
+        return vec![0.0];
+    }
     let disc = b * b - a * c;
     if disc < -TOUCH * (b * b).max((a * c).abs()) {
         return vec![];
@@ -377,11 +394,14 @@ fn nearest(hits: &[f64], linear: f64) -> Result<f64, FeatureError> {
         .min_by(f64::total_cmp)
         .or_else(|| behind.max_by(f64::total_cmp))
         .ok_or_else(|| {
-            invalid(if hits.is_empty() {
-                tr!("hole-error-target-miss")
-            } else {
-                tr!("hole-error-target-at-start")
-            })
+            fault(
+                HoleFault::Target,
+                if hits.is_empty() {
+                    tr!("hole-error-target-miss")
+                } else {
+                    tr!("hole-error-target-at-start")
+                },
+            )
         })
 }
 
@@ -407,7 +427,7 @@ fn is_sheet(s: &Surface) -> bool {
 }
 
 fn partial() -> FeatureError {
-    invalid(tr!("hole-error-target-partial"))
+    fault(HoleFault::Target, tr!("hole-error-target-partial"))
 }
 
 /// Außennormale (nicht normiert) der unbegrenzten Fläche am Punkt `p`, von ihrem Körper weg.
@@ -462,7 +482,7 @@ impl Target {
                     return Ok(None);
                 }
                 if f.z.dot(d).abs() < TOO_FLAT {
-                    return Err(invalid(tr!("hole-error-target-parallel")));
+                    return Err(fault(HoleFault::Target, tr!("hole-error-target-parallel")));
                 }
                 let away = if f.z.dot(d) > 0.0 { -f.z } else { f.z };
                 Surface::Plane {
@@ -861,7 +881,7 @@ impl Floor {
             Surface::Plane { frame: plane } => {
                 half_space(kernel, frame, (from, to), width, plane, role)
             }
-            _ => Err(invalid(tr!("hole-error-target-surface"))),
+            _ => Err(fault(HoleFault::Target, tr!("hole-error-target-surface"))),
         }
     }
 
@@ -1009,6 +1029,37 @@ mod tests {
         // Die Fläche ist unbegrenzt: schräg weit oberhalb des Körpers.
         let d = DVec3::new(1.0, 0.0, 1.0);
         assert_hit(c(), [-30.0, 0.0, 500.0], d, 20.0 * 2.0_f64.sqrt());
+    }
+
+    /// T-A1: Berührt die Achse eine runde Fläche genau am Start, liegt das Ziel dort; es wird nicht
+    /// verfehlt. Rundung darf daran nichts ändern.
+    #[test]
+    fn a_target_touched_at_the_start_lies_in_the_placement_plane() {
+        let frame = Frame::from_origin_normal(DVec3::new(0.3, -0.7, 1.1), DVec3::Z);
+        let (r, slope) = (7.3, -0.4);
+        for k in 0..60 {
+            let (s, c) = (0.1 + 0.1 * f64::from(k)).sin_cos();
+            let (out, along) = (DVec3::new(c, s, 0.0), DVec3::new(-s, c, 0.0));
+            // Genau darauf und um weniger als die Genauigkeit daneben.
+            for off in [0.0, 4e-7, -4e-7] {
+                let o = (frame.origin + out * (r + off)).to_array();
+                for surface in [
+                    Surface::Cylinder { frame, radius: r },
+                    Surface::Sphere { frame, radius: r },
+                    Surface::Cone {
+                        frame,
+                        radius: r,
+                        slope,
+                    },
+                ] {
+                    assert_miss(surface, o, along, tr!("hole-error-target-at-start"));
+                }
+            }
+            // Deutlich daneben bleibt es verfehlt.
+            let o = (frame.origin + out * (r + 1e-3)).to_array();
+            let surface = Surface::Cylinder { frame, radius: r };
+            assert_miss(surface, o, along, tr!("hole-error-target-miss"));
+        }
     }
 
     #[test]

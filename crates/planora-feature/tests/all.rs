@@ -10,6 +10,8 @@
 #![allow(clippy::duplicate_mod)]
 
 // --- BEGIN Testliste (tools/bundle-tests.py) ---
+#[path = "ahead.rs"]
+mod ahead;
 #[path = "align.rs"]
 mod align;
 #[path = "app_perf_timing.rs"]
@@ -130,6 +132,8 @@ mod isocurves;
 mod isoparametric;
 #[path = "lost_projections.rs"]
 mod lost_projections;
+#[path = "many_holes.rs"]
+mod many_holes;
 #[path = "materials.rs"]
 mod materials;
 #[path = "mesh_bodies.rs"]
@@ -176,6 +180,8 @@ mod pattern_thread_lines;
 mod pattern_threads;
 #[path = "placement.rs"]
 mod placement;
+#[path = "plane_size.rs"]
+mod plane_size;
 #[path = "planes.rs"]
 mod planes;
 #[path = "plugin_bodies.rs"]

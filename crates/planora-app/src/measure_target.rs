@@ -11,7 +11,7 @@ use crate::jobs::{Job, Poll};
 use crate::sketch_state::Item;
 use crate::state::{AppState, BodyKind, PICK_EDGE_PX, PICK_VERTEX_PX, PickFilter};
 use glam::Vec2;
-use planora_feature::{BodyRef, FeatureId, StandardPlane, UcsPart};
+use planora_feature::{BodyRef, FeatureId, StandardPlane, UcsPart, curve_center};
 use planora_kernel::{Curve, Edge, Id, ProfileLoop, Segment, Solid, Surface, segment_end};
 use planora_math::{DVec2, DVec3, Frame, TAU, Tolerance};
 use planora_measure::{Element, SectionContour, rings_contain};
@@ -1255,7 +1255,7 @@ pub fn snap_points(state: &AppState, t: &MeasureTarget) -> Vec<(DVec3, SnapKind)
                     SnapKind::Mid,
                 ));
             }
-            out.extend(center_of(&e.curve).map(|c| (c, SnapKind::Center)));
+            out.extend(curve_center(&e.curve).map(|c| (c, SnapKind::Center)));
             out
         }
         MeasureTarget::Face(r) => solid_of(state, r.body)
@@ -1294,16 +1294,8 @@ fn curve_snaps(&(ref c, t0, t1): &(Curve, f64, f64)) -> Vec<(DVec3, SnapKind)> {
         out.push((b, SnapKind::End));
         out.push((c.point(mid_param(c, t0, t1)), SnapKind::Mid));
     }
-    out.extend(center_of(c).map(|p| (p, SnapKind::Center)));
+    out.extend(curve_center(c).map(|p| (p, SnapKind::Center)));
     out
-}
-
-/// Mittelpunkt von Kreis und Ellipse.
-fn center_of(c: &Curve) -> Option<DVec3> {
-    match c {
-        Curve::Circle { frame, .. } | Curve::Ellipse { frame, .. } => Some(frame.origin),
-        _ => None,
-    }
 }
 
 /// Mitte einer ebenen Fläche, deren Außenrand nur aus Kreisstücken um denselben Mittelpunkt mit

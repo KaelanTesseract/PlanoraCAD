@@ -79,6 +79,15 @@ impl<T> Job<T> {
         }
     }
 
+    /// Wie [`Job::poll`], wartet aber höchstens `time` auf das Ergebnis.
+    pub fn wait_for(&self, time: std::time::Duration) -> Poll<T> {
+        match self.rx.recv_timeout(time) {
+            Ok(v) => Poll::Ready(v),
+            Err(mpsc::RecvTimeoutError::Timeout) => Poll::Pending,
+            Err(mpsc::RecvTimeoutError::Disconnected) => Poll::Lost,
+        }
+    }
+
     /// Ergebnis abholen; mit `block` wird gewartet (Tests und Abläufe ohne Fenster).
     /// Nach `Ready` liefert jede weitere Abfrage `Lost`.
     pub fn fetch(&self, block: bool) -> Poll<T> {

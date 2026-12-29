@@ -14,7 +14,9 @@
 //! 5. Jedes Stück wird als Spline (Grad 3) durch die Treffer angenähert; die Abweichung wird an
 //!    den Mittelpunkten geprüft und bis zu viermal verfeinert.
 //! 6. Sonderfälle exakt: Ist das einzige Ziel eine Ebene, wird eine Linie zur Linie, und ein zur
-//!    Ebene paralleler Kreis oder Bogen wird senkrecht projiziert zum Kreis bzw. Bogen.
+//!    Ebene paralleler Kreis oder Bogen wird senkrecht projiziert zum Kreis bzw. Bogen. Achsen auf
+//!    ebenen, zylindrischen und kegeligen Flächen mit [`SurfaceProjection::exact`] ebenfalls
+//!    (`surface_exact`).
 //!
 //! „Schnittkurve“ (Spec 7, [`intersection_curve`]): Die Quellkurve wird entlang der Normale ihrer
 //! Skizze ausgezogen. Gegen Flächen und Ebenen ist das „Entlang Vektor“ mit dieser Normale (derselbe
@@ -102,6 +104,22 @@ pub struct SurfaceProjection {
     pub sources: Vec<CurveSource>,
     pub faces: Vec<FaceTarget>,
     pub kind: ProjectType,
+    /// Achsen exakt projizieren (M-B7): Linie, Kreis oder Ellipse statt Spline, bei „Entlang
+    /// Vektor“ auch auf der Rückseite. Aus bei Projektionen aus älteren Dateien, damit ihre Kurven
+    /// bleiben, wie sie sind.
+    pub exact: bool,
+}
+
+impl CurveSource {
+    /// Eine Achse (Ursprung, Konstruktion, BKS)?
+    pub fn is_axis(&self) -> bool {
+        matches!(
+            self,
+            CurveSource::OriginAxis(_)
+                | CurveSource::ConstructionAxis(_)
+                | CurveSource::UcsAxis(..)
+        )
+    }
 }
 
 impl SurfaceProjection {
@@ -167,6 +185,7 @@ impl SurfaceProjection {
                 })
                 .collect(),
             kind: self.kind.clone(),
+            exact: self.exact,
         }
     }
 }
@@ -397,8 +416,16 @@ pub fn project_to_surface(
     };
     pr.check()?;
     let mut out = Vec::new();
-    for s in &sources {
-        pr.run(s, &mut out)?;
+    for (s, from) in sources.iter().zip(&spec.sources) {
+        match s {
+            Source::Curve(c, t0, t1) if spec.exact && from.is_axis() => {
+                match pr.exact_axis(c, *t0, *t1) {
+                    Some(g) => out.extend(g),
+                    None => pr.run(s, &mut out)?,
+                }
+            }
+            _ => pr.run(s, &mut out)?,
+        }
     }
     // Auch die letzte Annäherung zählt zur Zeitgrenze: Wer darüber liegt, bekommt nichts.
     pr.check()?;
@@ -1133,6 +1160,37 @@ impl Projector {
             }
             _ => None,
         }
+    }
+
+    /// Eine Achse `c(t0 … t1)` auf Körperflächen (`surface_exact`); `None`, wenn es für eine der
+    /// Flächen kein exaktes Bild gibt. „Nächster Punkt“ geht nur mit einer einzigen Fläche, sonst
+    /// wechselt die nächste unterwegs.
+    fn exact_axis(&self, c: &Curve, t0: f64, t1: f64) -> Option<Vec<Included>> {
+        use crate::surface_exact::{FaceTrim, segment_on_face};
+        if self.dir.is_none() && self.targets.len() != 1 {
+            return None;
+        }
+        let ends = (c.point(t0), c.point(t1));
+        let mut out = Vec::new();
+        for t in &self.targets {
+            let Target::Face {
+                geom,
+                polys,
+                bounds,
+            } = t
+            else {
+                return None;
+            };
+            let face = FaceTrim {
+                geom,
+                polys,
+                bounds: *bounds,
+            };
+            for (c, t0, t1) in segment_on_face(&face, ends, self.dir, &self.tol)? {
+                out.push(include_curve(&self.frame, &c, t0, t1).ok()?);
+            }
+        }
+        Some(out)
     }
 
     /// Allgemeiner Weg (Spec 6, Schritte 1, 4 und 5) für das Kurvenstück `c(t0 … t1)`.

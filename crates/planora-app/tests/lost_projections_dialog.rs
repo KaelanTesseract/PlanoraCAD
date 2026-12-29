@@ -773,6 +773,7 @@ fn surface_kinds_stay_locked() {
         sources: Vec::new(),
         faces: Vec::new(),
         kind: ProjectType::AlongVector(DVec3::Z),
+        exact: false,
     });
     let cut = CopySource::Intersection(IntersectionSpec {
         curves: Vec::new(),

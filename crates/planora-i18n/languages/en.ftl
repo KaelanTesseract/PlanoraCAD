@@ -952,6 +952,7 @@ tree-show-folder = Show everything in the folder
 tree-hide-folder = Hide everything in the folder
 tree-in-progress = { $name } (being edited)
 tree-sketch-hint = Double-click opens the sketch for editing; right-click shows more commands.
+tree-edit-step-body = An imported STEP body has no window to edit.
 tree-edit = Edit
 tree-rename = Rename
 tree-rename-empty = The name must not be empty.
@@ -1435,7 +1436,7 @@ sketch-not-dimension = This is not a dimension
 sketch-only-dimension-driven = Only dimensions can be driven
 sketch-stays-driven = This dimension is already determined by other constraints and stays driven
 sketch-enter-number = Please enter a number
-sketch-pick-project = Please click an edge or face of a body (filter "Bodies": anywhere on the body)
+sketch-pick-project = Please click an edge or face of a body, a curve of an earlier sketch or an axis (filter "Bodies": anywhere on the body)
 sketch-pick-intersect = Please click a face of a body (filter "Bodies": anywhere on the body)
 sketch-pick-silhouette = Please click a face of a body
 sketch-pick-include-3d = Please click an edge, face, vertex, plane, axis, the origin or a curve of an earlier sketch
@@ -2678,6 +2679,10 @@ extrude-slot-empty = Select …
 extrude-slot-hint = Click the field, then pick in the view or the browser.
 extrude-pick-start-object = Please pick a start object (plane or planar face).
 extrude-pick-target = Please pick the object where the extrusion ends (plane, planar face or vertex).
+shell-later-steps-affected = { $n ->
+    [one] 1 later step refers to bodies of this shell and will be remapped.
+   *[other] { $n } later steps refer to bodies of this shell and will be remapped.
+}
 extrude-later-steps-affected = { $n ->
     [one] 1 later step refers to bodies of this extrusion and will be remapped.
    *[other] { $n } later steps refer to bodies of this extrusion and will be remapped.
@@ -2945,6 +2950,7 @@ surface-curve-not-2d = Only 2D sketch curves can be selected; this curve does no
 feature-surface-lost = A curve or face of the projection no longer exists
 sketch-spun-axis-off-plane = The axis must lie in the sketch plane or parallel to it.
 sketch-spun-not-revolved = Spun Profile currently works only for bodies of revolution about the chosen axis.
+sketch-spun-not-revolved-projected = The body is not a body of revolution about the projected axis. Turn off “Project Axis” or choose an axis in the sketch plane.
 sketch-spun-lost = The axis, a body or an element of the spun profile no longer exists
 sketch-spun-nothing = The selection gives no spun profile
 spun-filter-bodies = Bodies
@@ -3031,6 +3037,10 @@ feature-label-split-face = Split Face
 feature-label-silhouette-split = Silhouette Split
 feature-split-no-body = Select at least one body.
 feature-split-no-tool = Select at least one splitting tool.
+feature-split-body-whole = { $n ->
+    [one] One body stays
+   *[other] { $n } bodies stay
+} whole because a splitting tool does not go all the way through. Turn on extending the tool.
 feature-split-curves-only = This split type needs sketch curves as the tool.
 feature-split-curve-lost = The sketch curve of the splitting tool no longer exists.
 feature-split-curve-branches = The curve chain of the splitting tool branches.
@@ -3470,6 +3480,14 @@ kernel-role-outside = { $rest }, outside
 kernel-role-rim = { $rest }, rim
 kernel-role-edge-of = Edge { $rest }
 kernel-role-corner-of = Corner { $rest }
+kernel-role-bore = Hole { $key } { $zone }
+kernel-role-bore-wall = Wall
+kernel-role-bore-sink = Recess
+kernel-role-bore-sink-floor = Recess Floor
+kernel-role-bore-taper = Taper
+kernel-role-bore-tip = Tip
+kernel-role-bore-floor = Bottom
+kernel-role-bore-top = Top
 kernel-quoted = "{ $text }"
 
 ## Fehlermeldungen des STEP-Moduls
@@ -3798,6 +3816,7 @@ update-detail-thread = Thread: { $error }
 update-detail-create-dir = Creating folder: { $error }
 
 ## Fehlermeldungen der Projektdateien
+proj-file-too-large = The file is too large; at most { $max } MB are allowed.
 proj-err-io = File error in "{ $path }": { $msg }
 proj-err-corrupt = The file "{ $path }" is damaged: { $msg }
 proj-err-too-new = The file "{ $path }" was created with a newer program version (format { $found }).
@@ -5472,6 +5491,12 @@ compound-build-hint = Cancel keeps the document; the bodies then show “Computa
 compound-build-hint-command = Cancel reverts the command.
 compound-build-command-cancelled = Command cancelled: the document is unchanged.
 compound-build-locked = Compound bodies are still being computed.
+background-running = Computing…
+background-opening = Opening “{ $name }”…
+background-opening-cancelled = Opening cancelled.
+background-locked = A computation is still running. Wait for it to finish or cancel it.
+background-changed = The document changed during the computation. Nothing was applied.
+background-lost = The computation ended without a result. The document is unchanged.
 interference-results-title = Interference Results
 interference-results-count = { $n ->
     [one] 1 interference found
@@ -5556,7 +5581,7 @@ draft-angle = Draft Angle
 draft-start = Start
 draft-stop = Stop
 draft-tolerance = Tolerance Zone
-draft-pick-direction = Click an edge, face, plane or origin plane in the view, or an origin plane or axis in the "Origin" folder.
+draft-pick-direction = Click an edge, face, construction plane, construction axis or origin plane in the view, or a construction plane, a construction axis or an origin plane or axis in the "Origin" folder in the browser.
 tree-draft-hint = Draft analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
 tree-direction-pick-hint = A click takes it as the direction in the open window.
 
@@ -5977,16 +6002,9 @@ hole-error-size = Every size of the hole must be greater than 0.
 hole-error-angle = The angle of the hole is outside the valid range.
 hole-error-counterbore-depth = The hole depth must be greater than the counterbore depth.
 hole-error-sink-diameter = The counterbore or countersink diameter must be greater than the hole diameter.
+hole-error-too-many-points = The hole has too many sketch points ({ $n }); at most { $max } are allowed. Split them across several holes.
 hole-error-no-point = Select at least one sketch point for the hole.
 hole-error-face-name = A face of the hole cannot be matched to a part of its profile. Change a size of the hole slightly and try again.
-feature-role-hole = Hole { $key } { $zone }
-feature-role-hole-wall = Wall
-feature-role-hole-sink = Recess
-feature-role-hole-sink-floor = Recess Floor
-feature-role-hole-taper = Taper
-feature-role-hole-tip = Tip
-feature-role-hole-floor = Bottom
-feature-role-hole-top = Top
 hole-error-edges-count = The hole takes at most two reference edges.
 hole-error-edge-tilted = The reference edge is not parallel to the placement plane.
 hole-error-edges-parallel = The two reference edges are parallel and do not define the point.
@@ -5996,7 +6014,6 @@ hole-error-target-at-start = The "To" target lies in the placement plane.
 hole-error-target-parallel = The "To" target plane is almost parallel to the hole axis. Select a plane at a larger angle or another target.
 hole-error-target-partial = The full cross-section of the hole does not reach the "To" target face. Move the hole, use a smaller diameter or select another target.
 hole-error-target-surface = A hole cannot end at this face. Select another face, a plane or a point.
-hole-error-target-elliptic = A hole cannot end at the oval face “{ $face }”. Select a planar, cylindrical, conical or spherical face, a plane or a point.
 hole-error-thread-unknown = The thread "{ $designation }" with class "{ $class }" is not in the thread library.
 hole-error-taper-unknown = The taper thread "{ $designation }" is not in the thread library.
 hole-error-thread-length = The thread is longer than the hole is deep.
@@ -6239,9 +6256,15 @@ pattern-error-intersect = An extrusion or revolution with “Intersect” cannot
 pattern-error-step-kind = “{ $name }” cannot be patterned.
 pattern-error-no-faces = No face of the selected features is left on the body. Choose "Adjust" or "Identical".
 pattern-error-thread-on-itself = One of the copies lies exactly on the thread of the original. Choose "Adjust" or leave this copy out.
+pattern-error-bore-on-itself = A copy of the threaded hole lies exactly on the original, there is nothing left to cut. Leave this copy out or change the distance or the plane.
 pattern-error-thread-meets = One of the copies meets another modeled thread. Change the distance or clear "Modeled" for one of the threads. ({ $cause })
 pattern-error-thread-depth = On one of the copies the thread is longer than the hole is deep. Enter a thread length or change the distance.
 pattern-error-no-instance-hits = None of the copies touches the body. Change the distance or the direction.
+pattern-error-cone-tip = The tip of the cone lies inside the material at the copy. Choose “Identical” or “Adjust”.
+pattern-warning-cone-tip = { $n ->
+    [one] 1 copy is missing: the tip of its cone lies inside the material. Choose “Identical” or “Adjust”.
+   *[other] { $n } copies are missing: the tips of their cones lie inside the material. Choose “Identical” or “Adjust”.
+}
 pattern-error-edge-alone = “{ $name }” only works together with the feature whose edge it changes.
 pattern-error-no-edge = “{ $name }” has no edge at one of the copies.
 pattern-error-shell-alone = “{ $name }” only works together with the feature that creates the body.
@@ -6251,9 +6274,11 @@ pattern-field-start = Start Point
 feature-label-mirror = Mirror
 pattern-error-no-axis = No axis is selected.
 pattern-error-too-many = At most { $max } instances are possible.
+pattern-error-too-big = That would be { $count } new bodies with too many faces in total for the memory. Select fewer bodies or a smaller quantity.
 mirror-warning-not-joined = Join not possible, multiple bodies were created.
 proj-l-pattern = A pattern or mirror
 proj-l-modeled-thread = Modeled threads
+proj-l-projected-axis = Projected axes
 proj-pattern-mixed = The step contains different kinds of objects at the same time.
 proj-pattern-compute = The features have no valid compute option.
 proj-pattern-spread-unknown = unknown distribution “{ $value }”

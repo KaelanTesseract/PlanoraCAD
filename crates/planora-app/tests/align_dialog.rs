@@ -958,12 +958,12 @@ fn a_click_on_a_plane_or_axis_says_why() {
         ("Ebene", |s| {
             let id = s.add_plane(PlaneDef::Offset {
                 base: PlaneBase::Standard(StandardPlane::XY),
-                distance: 15.0,
+                distance: 45.0,
                 to: None,
             });
             let id = id.unwrap();
             assert!(s.plane_rects().iter().any(|(p, _)| *p == id));
-            v(70.0, 15.0, 15.0)
+            v(10.0, 10.0, 45.0)
         }),
         ("Achse", |s| {
             let from = v(70.0, -10.0, 0.0);

@@ -155,3 +155,26 @@ fn role_label_schale() {
         assert_eq!(role_label("kante/0/Boden|0/Wand 4"), "Edge Bottom / Wall 4");
     });
 }
+
+/// Die Marken der Bohrung („Bohrung 3.7 Wand“) nennen in jeder Meldung Kennung und Zone in der
+/// Sprache des Programms, auch als Kopie, im Verbund und an einer Schale.
+#[test]
+fn role_label_bohrung() {
+    with_lang(&german(), || {
+        assert_eq!(role_label("Bohrung 3.7 Wand"), "Bohrung 3.7 Wand");
+    });
+    with_lang(&english(), || {
+        assert_eq!(role_label("Bohrung 3.7 Wand"), "Hole 3.7 Wall");
+        assert_eq!(role_label("korpus/Bohrung 0 Spitze"), "korpus: Hole 0 Tip");
+        assert_eq!(
+            role_label("kante/0/Boden|3/Bohrung 3.7 Senkung⧉0.5"),
+            "Edge Bottom / Hole 3.7 Recess"
+        );
+        // Keine Zone der Bohrung: Unbekanntes bleibt.
+        assert_eq!(role_label("Bohrung 3.7 Rest"), "Bohrung 3.7 Rest");
+        let too_large = planora_kernel::blend::error::BlendError::TooLarge {
+            face: "Bohrung 3.7 Wand".into(),
+        };
+        assert!(too_large.to_string().contains("Hole 3.7 Wall"));
+    });
+}

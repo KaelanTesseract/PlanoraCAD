@@ -221,6 +221,45 @@ fn every_designation_has_dims() {
     );
 }
 
+/// Größen der 3. Wahl: nur, was zwei öffentliche Tabellen gleich nennen (Adressen im Kopf von
+/// `thread_library/iso.rs`). Jede hat Grenzmaße in allen Klassen.
+#[test]
+fn third_choice_sizes_have_dims() {
+    let want: &[(&str, &[&str])] = &[
+        ("M5.5", &["0.5"]),
+        ("M15", &["1.5", "1"]),
+        ("M25", &["2", "1.5", "1"]),
+        ("M28", &["2", "1.5", "1"]),
+        ("M32", &["2", "1.5"]),
+        ("M35", &["1.5"]),
+        ("M40", &["3", "2", "1.5"]),
+        ("M50", &["3", "2", "1.5"]),
+        ("M55", &["4", "3", "2", "1.5"]),
+        ("M58", &["4", "3", "2", "1.5"]),
+        ("M62", &["4", "3", "2", "1.5"]),
+    ];
+    for (size, pitches) in want {
+        let names: Vec<String> = pitches.iter().map(|p| format!("{size}x{p}")).collect();
+        assert_eq!(designations(IsoMetric, size), names);
+        for name in &names {
+            for internal in [false, true] {
+                for class in classes(IsoMetric, internal) {
+                    assert!(
+                        dims(IsoMetric, name, class, internal).is_some(),
+                        "{name} {class}"
+                    );
+                }
+            }
+        }
+    }
+    // Der Reihe nach, damit die Liste im Fenster sortiert ist.
+    assert!(
+        sizes(IsoMetric)
+            .windows(2)
+            .all(|w| w[0].nominal < w[1].nominal)
+    );
+}
+
 #[test]
 fn suggest_uses_nominal() {
     assert_eq!(suggest(IsoMetric, 8.5, true).as_deref(), Some("M8x1.25"));
@@ -685,7 +724,17 @@ fn a_hole_suggests_the_size_by_its_minor_diameter() {
 fn a_tie_between_two_minor_diameters_takes_the_smaller_size() {
     let coarse = |size: &str| designations(IsoMetric, size).remove(0);
     let minor = |d: &str| dims(IsoMetric, d, "6H", true).unwrap().minor;
-    for w in sizes(IsoMetric).windows(2) {
+    // Vorgeschlagen werden nur Größen mit Regelgewinde.
+    let known: Vec<_> = sizes(IsoMetric)
+        .iter()
+        .filter(|z| {
+            suggest(IsoMetric, z.nominal, true)
+                .unwrap()
+                .starts_with(&format!("{}x", z.label))
+        })
+        .collect();
+    assert_eq!(known.len(), sizes(IsoMetric).len() - 11);
+    for w in known.windows(2) {
         let (small, large) = (coarse(w[0].label), coarse(w[1].label));
         let middle = (minor(&small) + minor(&large)) / 2.0;
         assert_eq!(

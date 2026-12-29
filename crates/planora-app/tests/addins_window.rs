@@ -3021,3 +3021,28 @@ fn detail_packages_keep_last_three() {
     // Die Details selbst bleiben bekannt.
     assert!(c.detail(ids[0], &repo(ids[0])).is_some());
 }
+
+/// Das Installieren schreibt Autor, Rechner (`net-hosts`) und Herkunft in die Konfiguration, damit
+/// gespeicherte Rechte beim nächsten Start nicht neu gefragt werden müssen.
+#[test]
+fn install_writes_author_hosts_and_source() {
+    let places = orte("felder", &[], &[]);
+    let mut h = harness("felder", places, Config::default());
+    h.ws.plugins.offer_install(paket("test-faelle"), None);
+    let seen = bild(&mut h, vec![]);
+    klick(&mut h, &seen, "Installieren");
+    warten(&mut h);
+    // Ein erteiltes Recht macht den Eintrag speicherwürdig (ohne Rechte steht nichts da).
+    h.ws.plugins.host.run_command(FAELLE, "recht");
+    bild(&mut h, vec![]);
+    bild(&mut h, vec![]);
+    h.ws.plugins
+        .answer(planora_plugin_host::rights::Answer::Allow);
+    bild(&mut h, vec![]);
+    bild(&mut h, vec![]);
+    let c = h.ws.config.plugins.get(FAELLE).expect("Eintrag");
+    assert_eq!(c.rights.get("net").map(String::as_str), Some("allowed"));
+    assert_eq!(c.author.as_deref(), Some("Dennis Guse"));
+    assert_eq!(c.net_hosts, vec!["example.org".to_string()]);
+    assert_eq!(c.source.as_deref(), Some("file"));
+}

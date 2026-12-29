@@ -119,6 +119,10 @@ pub enum CopySource {
         sketch: FeatureId,
         curve: CurveId,
     },
+    /// Achse, in die Skizzenebene projiziert (Restpunkte M-B1, Format 54): die Strecke, die auch
+    /// „3D-Geometrie einbeziehen“ holt, als ebene Linie. Es gelten nur die Achsen
+    /// ([`IncludeRef::is_axis`]); ein Stück.
+    ProjectedAxis(IncludeRef),
     /// Auf Fläche projizieren (Skizzen 10, Spec 6; Rechnung in [`crate::project_to_surface`]).
     OnSurface(SurfaceProjection),
     /// Schnittkurve (Skizzen 10, Spec 7; Rechnung in [`crate::intersection_curve`]).
@@ -170,7 +174,7 @@ pub enum IncludeRef {
     FaceBoundary(FaceRef),
     /// Eine Körperecke (ein Punkt).
     Vertex(VertexRef),
-    /// Die vier Randlinien des Rechtecks der Ebene (siehe [`include_plane_half`]).
+    /// Die vier Randlinien des Rechtecks der Ebene (siehe [`crate::plane_extent`]).
     Plane(PlaneId),
     /// Eine Achse des Ursprungs als Linie auf der festen Fusion-Strecke
     /// ([`crate::axes::ORIGIN_AXIS_SPAN_MM`]).
@@ -191,11 +195,10 @@ pub enum IncludeRef {
     SketchCurve { sketch: FeatureId, curve: CurveId },
 }
 
-/// Halbe Kantenlänge des Rechtecks einer einbezogenen Ebene und halbe Länge einer einbezogenen
-/// Konstruktionsachse ohne eigene Strecke ([`crate::axes::display_segment`]): dieselbe Regel wie
-/// die gezeichnete Konstruktionsebene der App ([`crate::plane_rect::plane_half_for_bounds`]),
+/// Halbe Kantenlänge der Kinderebenen eines BKS und halbe Länge einer Konstruktionsachse ohne
+/// eigene Strecke ([`crate::axes::display_segment`]; [`crate::plane_rect::plane_half_for_bounds`]),
 /// gemessen an den Netzen der Körper `solids` (feste Sehnentoleranz, damit auch Zylinder und
-/// Kugeln passen). *(Annahme: die Randlinien des angezeigten Rechtecks, Spec 5.)*
+/// Kugeln passen).
 pub fn include_plane_half(solids: &[&Solid]) -> f64 {
     crate::plane_rect::plane_half_for_bounds(
         solids
@@ -205,6 +208,14 @@ pub fn include_plane_half(solids: &[&Solid]) -> f64 {
 }
 
 impl IncludeRef {
+    /// Eine Achse des Ursprungs, eines BKS oder eine Konstruktionsachse?
+    pub fn is_axis(&self) -> bool {
+        matches!(
+            self,
+            IncludeRef::Axis(_) | IncludeRef::UcsAxis(..) | IncludeRef::ConstructionAxis(_)
+        )
+    }
+
     /// Features, aus denen der Verweis stammt und die vor der Skizze stehen müssen (feste
     /// Verweise wie bei Kanten). Quellskizzen, Konstruktionspunkte und -achsen sind lose Verweise
     /// ([`IncludeRef::loose_origin`]).
@@ -248,7 +259,7 @@ impl CopySource {
             CopySource::Section { face, .. } | CopySource::Silhouette { face, .. } => {
                 vec![FeatureId(face.origin)]
             }
-            CopySource::Include(r) => {
+            CopySource::Include(r) | CopySource::ProjectedAxis(r) => {
                 let mut out = Vec::new();
                 r.origins(&mut out);
                 out
@@ -282,7 +293,9 @@ impl CopySource {
             | CopySource::Section { .. }
             | CopySource::Silhouette { .. }
             | CopySource::Isoparametric { .. } => Vec::new(),
-            CopySource::Include(r) => r.loose_origin().into_iter().collect(),
+            CopySource::Include(r) | CopySource::ProjectedAxis(r) => {
+                r.loose_origin().into_iter().collect()
+            }
             CopySource::SketchCurve { sketch, .. } => vec![*sketch],
             CopySource::OnSurface(p) => p.loose_origins(),
             CopySource::Intersection(p) => p.loose_origins(),
@@ -310,7 +323,8 @@ impl CopySource {
         match self {
             CopySource::Include(
                 IncludeRef::ConstructionPoint(id) | IncludeRef::ConstructionAxis(id),
-            ) => vec![*id],
+            )
+            | CopySource::ProjectedAxis(IncludeRef::ConstructionAxis(id)) => vec![*id],
             CopySource::OnSurface(p) => points(&p.sources),
             CopySource::Intersection(p) => points(&p.curves),
             CopySource::SpunProfile(p) => match &p.selection {
@@ -324,7 +338,8 @@ impl CopySource {
     /// Gleiche Familie für „Neu verknüpfen“ (Skizzen 11a, Fusion „Relink“): Kante ↔ Kante,
     /// Schnitt ↔ Schnitt, Silhouette ↔ Silhouette, Einbeziehen mit gleicher [`IncludeRef`]-Art,
     /// Skizzenkurve ↔ Skizzenkurve, „Auf Fläche projizieren“ ↔ dasselbe, Schnittkurve ↔
-    /// Schnittkurve, Drehprofil ↔ Drehprofil, Isokurve ↔ Isokurve (Skizzen 11b).
+    /// Schnittkurve, Drehprofil ↔ Drehprofil, Isokurve ↔ Isokurve (Skizzen 11b), projizierte
+    /// Achse ↔ jede andere Achse.
     pub fn same_family(&self, other: &CopySource) -> bool {
         use std::mem::discriminant;
         match (self, other) {
@@ -334,7 +349,8 @@ impl CopySource {
     }
 
     /// Eine der Arten aus Skizzen 10 (Format 20) oder Skizzen 11b (Drehprofil, Isokurve, Format
-    /// 22)? Sie werden als Gruppe mit Stückzahl gespeichert (wie „Auf Fläche projizieren“).
+    /// 22) oder eine projizierte Achse (Format 54)? Sie werden als Gruppe mit Stückzahl gespeichert
+    /// (wie „Auf Fläche projizieren“).
     pub fn is_3d_kind(&self) -> bool {
         !matches!(
             self,
@@ -460,6 +476,16 @@ impl SketchFeature {
         let before = self.copies.len();
         self.copies.retain(|c| c.target != target);
         self.copies.len() != before
+    }
+
+    /// Wie `==`, aber zwei getrennt gebaute Skizzen mit gleichem Inhalt sind gleich
+    /// ([`Sketch::same_content`]).
+    pub(crate) fn same_content(&self, other: &Self) -> bool {
+        self.sketch.same_content(&other.sketch)
+            && self.plane == other.plane
+            && self.copies == other.copies
+            && self.formulas == other.formulas
+            && self.text_formulas == other.text_formulas
     }
 
     /// Entfernt Projektionen, deren Kurve in der Skizze nicht mehr lebt; `true`, wenn sich
@@ -1128,6 +1154,8 @@ pub(crate) struct FeatureResult {
     pub(crate) locked: bool,
     /// Koordinatensystem einer Konstruktionsebene (siehe [`Document::plane_frame`]).
     pub(crate) plane: Option<Frame>,
+    /// Rechteck einer Konstruktionsebene (siehe [`Document::plane_extent`]).
+    pub(crate) extent: Option<crate::plane_extent::PlaneExtent>,
     /// Gerade einer Konstruktionsachse (siehe [`Document::axis_line`]).
     pub(crate) axis: Option<crate::axes::AxisLine>,
     /// Lage eines Konstruktionspunkts (siehe [`Document::point_pos`]).
@@ -1148,6 +1176,9 @@ pub(crate) struct FeatureResult {
     pub(crate) absorbed: Vec<BodyRef>,
     /// Platz der Vereinigung beim Verbinden (dorthin folgen Bezüge auf `absorbed`).
     pub(crate) joined: Option<usize>,
+    /// Verbinden mehrere Kopien je ihre eigenen Körper: zu jedem Eintrag von `absorbed` der Platz
+    /// seiner Vereinigung (M-E3). Leer: Alle gehen in `joined` auf.
+    pub(crate) heirs: Vec<Option<usize>>,
     /// Feste Kennungen der neuen Körper hinter den Plätzen (abgetrennte Stücke).
     pub(crate) piece_keys: Vec<planora_drawing::parts::BodyKey>,
     /// Anordnung oder Spiegeln von Arbeitsschritten: zu jeder Kennung der Körper, dessen Namen
@@ -1155,6 +1186,25 @@ pub(crate) struct FeatureResult {
     pub(crate) piece_sources: Vec<Option<BodyRef>>,
     /// Gewindestücke des Schritts „Gewinde“ ([`crate::cosmetic_threads`]).
     pub(crate) threads: Vec<crate::thread::ThreadMark>,
+}
+
+impl FeatureResult {
+    /// Platz der Vereinigung, in der der beteiligte Körper `r` aufging.
+    pub(crate) fn heir_of(&self, r: BodyRef) -> Option<usize> {
+        let n = self.absorbed.iter().position(|a| *a == r);
+        let own = n.and_then(|n| self.heirs.get(n).copied().flatten());
+        own.or(self.joined)
+    }
+}
+
+/// Eine fehlgeschlagene Berechnung.
+#[derive(Clone, Debug)]
+pub(crate) struct Failed {
+    /// Schlüssel der Eingaben.
+    pub(crate) key: Vec<u64>,
+    pub(crate) message: String,
+    /// Bei einer Bohrung das Feld dahinter und die Meldung ohne Einleitung.
+    pub(crate) hole: Option<(crate::HoleFault, String)>,
 }
 
 #[derive(Clone, Debug)]
@@ -1168,9 +1218,9 @@ pub struct Feature {
     /// ergibt).
     pub(crate) version: u64,
     pub(crate) result: Option<FeatureResult>,
-    /// Schlüssel der Eingaben und Meldung der zuletzt fehlgeschlagenen Berechnung. Bei gleichen
-    /// Eingaben wird der Fehler übernommen statt erneut gerechnet.
-    pub(crate) failed: Option<(Vec<u64>, String)>,
+    /// Die zuletzt fehlgeschlagene Berechnung. Bei gleichen Eingaben wird der Fehler übernommen
+    /// statt erneut gerechnet.
+    pub(crate) failed: Option<Failed>,
     /// Formeln der Zahlenfelder (Nebentabelle, Spec §4a.1); die Felder in `kind` tragen den
     /// zuletzt berechneten Wert.
     pub(crate) formulas: crate::formulas::Formulas,
@@ -1190,6 +1240,14 @@ impl Feature {
     /// Die Formeln der Zahlenfelder (Feld → Formeltext).
     pub fn formulas(&self) -> &crate::formulas::Formulas {
         &self.formulas
+    }
+
+    /// Scheitert die Bohrung an einem ihrer Felder: woran, und die Meldung ohne Einleitung.
+    pub fn hole_fault(&self) -> Option<(crate::HoleFault, &str)> {
+        let failed = self.failed.as_ref()?;
+        let (fault, detail) = failed.hole.as_ref()?;
+        let current = matches!(&self.status, FeatureStatus::Error(m) if *m == failed.message);
+        current.then_some((*fault, detail.as_str()))
     }
 
     /// Warnung der letzten Berechnung (nur bei Status `Ok`), etwa verlorene Bezüge projizierter

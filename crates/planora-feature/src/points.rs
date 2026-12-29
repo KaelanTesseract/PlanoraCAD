@@ -279,6 +279,14 @@ fn line_plane_point(
     Ok(p + dir * ((o - p).dot(n) / den))
 }
 
+/// Mittelpunkt eines Kreises oder einer Ellipse; andere Kurven haben keinen.
+pub fn curve_center(c: &Curve) -> Option<DVec3> {
+    match c {
+        Curve::Circle { frame, .. } | Curve::Ellipse { frame, .. } => Some(frame.origin),
+        Curve::Line { .. } | Curve::Nurbs(_) => None,
+    }
+}
+
 /// Mitte einer kreisförmigen Quelle.
 pub(crate) fn center(
     doc: &Document,
@@ -289,10 +297,8 @@ pub(crate) fn center(
     match c {
         CenterRef::Edge(e) => {
             let found = resolve_edge(solids, e, tol)?;
-            match &solids[found.body].edges[found.edge].curve {
-                Curve::Circle { frame, .. } | Curve::Ellipse { frame, .. } => Ok(frame.origin),
-                _ => Err(invalid(tr!("point-error-not-circular"))),
-            }
+            curve_center(&solids[found.body].edges[found.edge].curve)
+                .ok_or_else(|| invalid(tr!("point-error-not-circular")))
         }
         CenterRef::SketchCurve { sketch, curve } => {
             let sk = computed_sketch(doc, *sketch)?;

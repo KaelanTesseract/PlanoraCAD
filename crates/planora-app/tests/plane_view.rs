@@ -7,7 +7,7 @@ use glam::{Vec2, Vec3};
 use planora_app::state::{AppState, PickFilter, StandardPlane};
 use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature};
 use planora_feature::{FaceRef, FeatureId, FeatureKind, FeatureStatus};
-use planora_math::{DVec3, Tolerance};
+use planora_math::{DVec2, DVec3, Tolerance};
 use planora_render::{OrbitCamera, Pick};
 use planora_sketch::plane_of_face;
 
@@ -58,7 +58,7 @@ fn plane_wins_when_in_front() {
     let at = screen(&s, Vec3::new(10.0, 10.0, 30.0));
     assert_eq!(s.pick(at, VIEWPORT), Some(Pick::Plane(plane)));
     // Neben dem Quader, aber im Rechteck der Ebene: ebenfalls die Ebene.
-    let beside = screen(&s, Vec3::new(-15.0, 10.0, 30.0));
+    let beside = screen(&s, Vec3::new(21.2, 10.0, 30.0));
     assert_eq!(s.pick(beside, VIEWPORT), Some(Pick::Plane(plane)));
     // Klick wählt die Ebene und ihr Feature (wie im Browser), keinen Körper.
     s.set_selection(s.pick(at, VIEWPORT));
@@ -75,16 +75,16 @@ fn plane_wins_when_in_front() {
 #[test]
 fn nearer_face_wins_over_plane() {
     // Ebene mitten im Quader: Die Deckfläche liegt näher an der Kamera.
-    let (mut s, plane) = box_and_plane(20.0, 10.0);
+    let (mut s, plane) = box_and_plane(10.0, 5.0);
     look_from_above(&mut s, Vec3::new(10.0, 10.0, 10.0));
-    let at = screen(&s, Vec3::new(10.0, 10.0, 20.0));
+    let at = screen(&s, Vec3::new(5.0, 5.0, 10.0));
     assert!(
         matches!(s.pick(at, VIEWPORT), Some(Pick::Face(_))),
         "{:?}",
         s.pick(at, VIEWPORT)
     );
     // Außerhalb des Quaders trifft der Strahl nur die Ebene.
-    let beside = screen(&s, Vec3::new(-15.0, 10.0, 10.0));
+    let beside = screen(&s, Vec3::new(18.0, 5.0, 5.0));
     assert_eq!(s.pick(beside, VIEWPORT), Some(Pick::Plane(plane)));
 }
 
@@ -103,16 +103,13 @@ fn edge_in_front_of_plane_wins() {
 
 #[test]
 fn plane_rect_size_and_center() {
-    // Kleiner Quader: mindestens 25 mm halbe Kante; Mitte = Fußpunkt des Ursprungs.
-    let (s, plane) = box_and_plane(20.0, 30.0);
-    let r = s.plane_rect(plane).unwrap();
-    assert!((r.half.x - 25.0).abs() < 1e-9 && (r.half.y - 25.0).abs() < 1e-9);
-    assert!((r.frame.origin - DVec3::new(0.0, 0.0, 30.0)).length() < 1e-9);
-    // Großer Quader: 0,6 × Diagonale.
-    let (s, plane) = box_and_plane(100.0, 30.0);
-    let r = s.plane_rect(plane).unwrap();
-    let want = 0.6 * (3.0_f64).sqrt() * 100.0;
-    assert!((r.half.x - want).abs() < 1e-6, "{}", r.half.x);
+    // Versatz von XY: 0,75…21,75 in x und y, egal wie groß der Körper ist (Messung M-B3).
+    for size in [20.0, 100.0] {
+        let (s, plane) = box_and_plane(size, 30.0);
+        let r = s.plane_rect(plane).unwrap();
+        assert!((r.half - DVec2::splat(10.5)).length() < 1e-9, "{}", r.half);
+        assert!((r.frame.origin - DVec3::new(11.25, 11.25, 30.0)).length() < 1e-9);
+    }
 }
 
 #[test]
@@ -158,12 +155,12 @@ fn plane_on_face_is_centered_on_the_face() {
 
 #[test]
 fn suppressed_plane_not_drawn() {
-    let (mut s, plane) = box_and_plane(20.0, 30.0);
-    look_from_above(&mut s, Vec3::new(10.0, 10.0, 10.0));
+    let (mut s, plane) = box_and_plane(10.0, 20.0);
+    look_from_above(&mut s, Vec3::new(5.0, 5.0, 5.0));
     let rect = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(VIEWPORT.x, VIEWPORT.y));
     assert!(s.plane_rect(plane).is_some());
     assert_eq!(planora_app::testing::plane_count(&s, rect), 1);
-    let at = screen(&s, Vec3::new(-15.0, 10.0, 30.0));
+    let at = screen(&s, Vec3::new(18.0, 5.0, 20.0));
 
     // Unterdrückt: nicht gezeichnet, nicht anklickbar.
     s.document.set_suppressed(plane, true).unwrap();
@@ -228,10 +225,10 @@ fn vertex_pick_only_in_point_mode() {
 
 #[test]
 fn edge_behind_a_plane_can_be_marked_in_edge_marking_mode() {
-    // Fix-Runde 1: Ebene 30 mm über dem Quader verdeckt von oben die obere Kante.
-    let (mut s, plane) = box_and_plane(20.0, 30.0);
+    // Fix-Runde 1: Ebene 20 mm über dem Quader verdeckt von oben die obere Kante.
+    let (mut s, plane) = box_and_plane(10.0, 20.0);
     look_from_above(&mut s, Vec3::new(10.0, 10.0, 10.0));
-    let at = screen(&s, Vec3::new(10.0, 0.0, 20.0));
+    let at = screen(&s, Vec3::new(5.0, 10.0, 10.0));
     // Normale Auswahl: Die Ebene liegt davor.
     assert_eq!(s.view_pick(at, VIEWPORT), Some(Pick::Plane(plane)));
     // Kanten markieren (Abrunden/Fase): Ebenen zählen nicht, die Kante ist wählbar.
@@ -246,9 +243,9 @@ fn edge_behind_a_plane_can_be_marked_in_edge_marking_mode() {
 #[test]
 fn point_mode_ignores_planes() {
     // Fix-Runde 1: Bei der Punktwahl verdecken Ebenen keine Ecken und werden selbst nicht gewählt.
-    let (mut s, plane) = box_and_plane(20.0, 30.0);
+    let (mut s, plane) = box_and_plane(10.0, 20.0);
     look_from_above(&mut s, Vec3::new(10.0, 10.0, 10.0));
-    let corner = Vec3::new(20.0, 0.0, 20.0);
+    let corner = Vec3::new(10.0, 10.0, 10.0);
     let at = screen(&s, corner) + Vec2::new(2.0, 1.0);
     assert!(matches!(
         s.pick(at, VIEWPORT),
@@ -265,7 +262,7 @@ fn point_mode_ignores_planes() {
     let p = solid.vertices[if end { e.end } else { e.start }].point;
     assert!((p - corner.as_dvec3()).length() < 1e-9, "{p:?}");
     // Neben dem Quader, nur die Ebene unter dem Zeiger: nichts.
-    let beside = screen(&s, Vec3::new(-15.0, 10.0, 30.0));
+    let beside = screen(&s, Vec3::new(21.2, 10.0, 30.0));
     assert_eq!(s.pick(beside, VIEWPORT), Some(Pick::Plane(plane)));
     assert_eq!(s.pick_with(beside, VIEWPORT, PickFilter::POINTS), None);
 }

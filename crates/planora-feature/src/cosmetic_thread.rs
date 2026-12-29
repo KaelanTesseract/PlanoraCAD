@@ -3,15 +3,16 @@
 
 use planora_drawing::BodyKey;
 use planora_kernel::{Curve, Face, Id, Solid, Surface};
-use planora_math::{DMat4, DVec3};
+use planora_math::{DMat4, DVec3, Tolerance};
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
+use std::rc::Rc;
 
 use crate::hole::{HoleFeature, HoleTap};
 use crate::hole_build::{drills, face_mark};
 use crate::hole_thread::{reach, span, thread_shape, thread_zone};
-use crate::hole_wall::{Copied, Walls};
+use crate::hole_wall::{Copied, WallGroup, Walls};
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, FeatureStatus};
 use crate::thread::{ThreadFeature, ThreadMark};
 
@@ -129,25 +130,60 @@ pub(crate) fn joined_ranges(mut all: Vec<(f64, f64)>, eps: f64) -> Vec<(f64, f64
     out
 }
 
-/// Eine Fläche in einem fertigen Körper.
-type FaceAt = (BodyRef, Id<Face>);
 /// Flächen einer Wand mit ihrer Kennung.
 type WallFaces<'a> = Vec<(Id<Face>, &'a Face)>;
 
-/// Welche Stücke der Flächen spätere Gewinde schon tragen: je Fläche die Enden auf der Achse, im
-/// fertigen Körper gemessen (jeder Schritt zählt seine Tiefen anders).
-#[derive(Default)]
-struct Covered {
-    later: HashMap<FaceAt, Vec<[DVec3; 2]>>,
-    /// Stücke des Schritts, der gerade an der Reihe ist. Er verdeckt sich nicht selbst.
-    own: Vec<(FaceAt, [DVec3; 2])>,
+/// Ein Stück Wand unter einem Gewinde: eine seiner Flächen und die Enden auf der Achse, im fertigen
+/// Körper gemessen (jeder Schritt zählt seine Tiefen anders).
+struct Cover<'a> {
+    id: Id<Face>,
+    face: &'a Face,
+    ends: [DVec3; 2],
 }
 
-impl Covered {
+impl Cover<'_> {
+    /// Liegt `face` auf derselben Wand? Es zählen Achse, Radius und Seite: Eine Wand kann aus
+    /// mehreren Flächen bestehen, die Linie läuft trotzdem ganz herum.
+    fn same_wall(&self, id: Id<Face>, face: &Face, tol: &Tolerance) -> bool {
+        if self.id == id {
+            return true;
+        }
+        let (
+            Surface::Cylinder {
+                frame: a,
+                radius: r,
+            },
+            Surface::Cylinder {
+                frame: b,
+                radius: s,
+            },
+        ) = (&self.face.surface, &face.surface)
+        else {
+            return false;
+        };
+        self.face.same_sense == face.same_sense
+            && (r - s).abs() <= tol.linear
+            && a.z.cross(b.z).length() * r <= tol.linear
+            && (b.origin - a.origin).cross(a.z).length() <= tol.linear
+    }
+}
+
+/// Was spätere Schritte für die früheren bedeuten.
+#[derive(Default)]
+struct Covered<'a> {
+    /// Welche Stücke der Wände spätere Gewinde schon tragen, je Körper.
+    later: HashMap<BodyRef, Vec<Cover<'a>>>,
+    /// Stücke des Schritts, der gerade an der Reihe ist. Er verdeckt sich nicht selbst.
+    own: Vec<(BodyRef, Cover<'a>)>,
+    /// Spätere Schritte „Gewinde“ mit ihren Marken, der letzte zuerst.
+    steps: Vec<(FeatureId, &'a ThreadFeature, &'a [ThreadMark])>,
+}
+
+impl Covered<'_> {
     /// Der Schritt ist fertig: Seine Stücke gelten für die früheren.
     fn finish_step(&mut self) {
-        for (face, ends) in self.own.drain(..) {
-            self.later.entry(face).or_default().push(ends);
+        for (body, cover) in self.own.drain(..) {
+            self.later.entry(body).or_default().push(cover);
         }
     }
 }
@@ -163,10 +199,17 @@ struct Wall<'a> {
     dir: DVec3,
 }
 
-impl Wall<'_> {
+impl<'a> Wall<'a> {
     /// Zusammenhängende Tiefenbereiche der Wand zwischen `start` und `end`, aufsteigend. Dazwischen
     /// fehlt sie, hat ein anderes Maß oder trägt ein späteres Gewinde; dort liegt keine Linie.
-    fn ranges(&self, start: f64, end: f64, eps: f64, covered: &mut Covered) -> Vec<(f64, f64)> {
+    fn ranges(
+        &self,
+        start: f64,
+        end: f64,
+        tol: &Tolerance,
+        covered: &mut Covered<'a>,
+    ) -> Vec<(f64, f64)> {
+        let eps = tol.linear;
         let (at, along) = placed_axis(self.placed, self.back, self.origin, self.dir);
         let mut all = Vec::new();
         for (id, face) in &self.faces {
@@ -177,16 +220,22 @@ impl Wall<'_> {
             if hi <= lo + eps {
                 continue;
             }
-            let key = (self.body, *id);
             let mut open = vec![(lo, hi)];
-            for ends in covered.later.get(&key).into_iter().flatten() {
-                let [a, b] =
-                    ends.map(|p| (self.back.transform_point3(p) - self.origin).dot(self.dir));
+            let later = covered.later.get(&self.body).into_iter().flatten();
+            for cover in later.filter(|c| c.same_wall(*id, face, tol)) {
+                let [a, b] = cover
+                    .ends
+                    .map(|p| (self.back.transform_point3(p) - self.origin).dot(self.dir));
                 open = without(&open, (a.min(b), a.max(b)), eps);
             }
             all.extend(open);
             let ends = [lo, hi].map(|x| self.placed.transform_point3(self.origin + self.dir * x));
-            covered.own.push((key, ends));
+            let cover = Cover {
+                id: *id,
+                face,
+                ends,
+            };
+            covered.own.push((self.body, cover));
         }
         joined_ranges(all, eps)
     }
@@ -290,6 +339,9 @@ pub fn cosmetic_threads(doc: &Document) -> Vec<CosmeticThread> {
             out.clear();
         }
         covered.finish_step();
+        if let FeatureKind::Thread(t) = &f.kind {
+            covered.steps.push((f.id, t, &result.threads));
+        }
         steps.push(out);
     }
     steps.into_iter().rev().flatten().collect()
@@ -321,7 +373,7 @@ fn hole_threads<'d>(
     bodies: &[Solid],
     visible: impl FnOnce() -> &'d [BodyRef],
     walls: &mut Walls<'d>,
-    covered: &mut Covered,
+    covered: &mut Covered<'d>,
     out: &mut Vec<CosmeticThread>,
 ) {
     let eps = doc.kernel.tolerance.linear;
@@ -334,21 +386,25 @@ fn hole_threads<'d>(
     };
     let visible = visible();
     for d in &drills.all {
-        let Some(depth) = reach(id, d, bodies) else {
-            continue;
-        };
-        let Ok(Some((start, end))) = span(doc, h, d, depth) else {
-            continue;
-        };
-        let Some((expected, ..)) = thread_shape(&h.tap, d, start) else {
-            continue;
-        };
+        // `None`: Neben dem Körper gebohrt, höchstens eine Kopie trifft. Dann zählt deren Wand.
+        let home = reach(id, d, bodies);
         let (origin, dir) = (d.frame.origin, d.frame.z);
         let mark = face_mark(id, d.key, zone);
         for r in visible {
             let Some(solid) = doc.body(*r) else { continue };
             for group in walls.of(*r, id, &mark).iter() {
                 let (placed, back) = (group.placed, group.placed.inverse());
+                let depth = home.or_else(|| {
+                    let (o, z) = placed_axis(placed, back, origin, dir);
+                    let exit = depth_range(solid, group.faces.iter().map(|(_, w)| *w), o, z);
+                    exit.map(|(_, hi)| d.shoulder.unwrap_or(hi))
+                });
+                let Some(Ok(Some((start, end)))) = depth.map(|x| span(doc, h, d, x)) else {
+                    continue;
+                };
+                let Some((expected, ..)) = thread_shape(&h.tap, d, start) else {
+                    continue;
+                };
                 let mut faces = group.faces.clone();
                 faces.retain(|(_, w)| {
                     radius_at(&w.surface, &back, origin, dir, start, eps)
@@ -367,7 +423,7 @@ fn hole_threads<'d>(
                 let full = matches!(h.tap, HoleTap::Tapped { range: None, .. });
                 let grown = full && group.copied == Some(Copied::AsFaces);
                 let end = if grown { f64::INFINITY } else { end };
-                for (start, end) in wall.ranges(start, end, eps, covered) {
+                for (start, end) in wall.ranges(start, end, &doc.kernel.tolerance, covered) {
                     let Some((radius, pitch, half_angle, right_handed)) =
                         thread_shape(&h.tap, d, start)
                     else {
@@ -393,6 +449,84 @@ fn hole_threads<'d>(
     }
 }
 
+/// Wandgruppen eines Körpers, die gemeinte darin und ihre Flächen auf der Achse der Marke.
+type WallSource<'d> = (Rc<Vec<WallGroup<'d>>>, usize, WallFaces<'d>);
+
+/// Die Flächen von `r`, die auf die Marke `m` des Körpers `home` zurückgehen.
+fn wall_faces<'d>(
+    walls: &mut Walls<'d>,
+    r: BodyRef,
+    home: BodyRef,
+    m: &ThreadMark,
+    tol: &Tolerance,
+) -> Vec<WallSource<'d>> {
+    let groups = walls.of(r, home.feature, &m.tag);
+    let of_home = |g: &WallGroup| g.homes.contains(&home);
+    (0..groups.len())
+        .filter(|i| of_home(&groups[*i]))
+        .map(|i| (Rc::clone(&groups), i, groups[i].on_axis(&m.frame, tol)))
+        .filter(|(_, _, faces)| !faces.is_empty())
+        .collect()
+}
+
+/// Die Wand der Marke `m`, wenn erst ein späterer Schritt „Gewinde“ sie mit ihrer Nachbarstufe
+/// verschmolzen hat: Die gemeinsame Fläche trägt dann nur dessen Marke. Hat sich der Körper
+/// dazwischen bewegt, steht nicht fest, wo die Stufe lag.
+fn merged_later<'d>(
+    doc: &'d Document,
+    id: FeatureId,
+    t: &ThreadFeature,
+    m: &ThreadMark,
+    r: BodyRef,
+    walls: &mut Walls<'d>,
+    covered: &Covered<'d>,
+) -> Vec<WallSource<'d>> {
+    let tol = &doc.kernel.tolerance;
+    let place = |id: FeatureId| doc.features().iter().position(|f| f.id == id);
+    let Some(own) = place(id) else {
+        return Vec::new();
+    };
+    // Der nächste Schritt zuerst.
+    for (later, spec, marks) in covered.steps.iter().rev() {
+        if spec.internal != t.internal || (spec.radius() - t.radius()).abs() > tol.linear {
+            continue;
+        }
+        let between = &doc.features()[own + 1..place(*later).unwrap_or(own + 1)];
+        if between.iter().any(|f| moves_bodies(&f.kind)) {
+            break;
+        }
+        for mark in marks.iter() {
+            let home = BodyRef {
+                feature: *later,
+                index: mark.body,
+            };
+            let sources: Vec<WallSource> = wall_faces(walls, r, home, mark, tol)
+                .into_iter()
+                .filter(|(groups, i, faces)| {
+                    let back = groups[*i].placed.inverse();
+                    let own_axis = |f: &(Id<Face>, &Face)| {
+                        same_wall(f.1, &back, m, t, tol.linear)
+                            .is_some_and(|o| o.distance(m.frame.origin) <= tol.linear)
+                    };
+                    groups[*i].copied.is_none() && faces.iter().any(own_axis)
+                })
+                .collect();
+            if !sources.is_empty() {
+                return sources;
+            }
+        }
+    }
+    Vec::new()
+}
+
+/// Verschiebt, dreht oder streckt der Schritt Körper?
+fn moves_bodies(kind: &FeatureKind) -> bool {
+    matches!(
+        kind,
+        FeatureKind::Move { .. } | FeatureKind::MoveBodies(_) | FeatureKind::ScaleBodies(_)
+    )
+}
+
 /// Linien des Schritts „Gewinde“ `t` an den Flächen `marks` seines Ergebnisses.
 #[allow(clippy::too_many_arguments)]
 fn face_threads<'d>(
@@ -402,10 +536,11 @@ fn face_threads<'d>(
     marks: &[ThreadMark],
     visible: &[BodyRef],
     walls: &mut Walls<'d>,
-    covered: &mut Covered,
+    covered: &mut Covered<'d>,
     out: &mut Vec<CosmeticThread>,
 ) {
-    let eps = doc.kernel.tolerance.linear;
+    let tol = &doc.kernel.tolerance;
+    let eps = tol.linear;
     let home = |m: &ThreadMark| BodyRef {
         feature: id,
         index: m.body,
@@ -425,14 +560,16 @@ fn face_threads<'d>(
             {
                 continue;
             }
-            for group in walls.of(*r, id, &m.tag).iter() {
-                if !group.homes.contains(&home(m)) {
-                    continue;
-                }
+            let mut sources = wall_faces(walls, *r, home(m), m, tol);
+            if sources.is_empty() && theirs == *key {
+                sources = merged_later(doc, id, t, m, *r, walls, covered);
+            }
+            for (groups, number, faces) in sources {
+                let group = &groups[number];
                 let (placed, back) = (group.placed, group.placed.inverse());
                 // Je Achse eine Wand: Eine Rundung kann ihren Seiten gefolgt sein.
                 let mut axes: Vec<(DVec3, WallFaces)> = Vec::new();
-                for face in group.on_axis(&m.frame, &doc.kernel.tolerance) {
+                for face in faces {
                     let Some(origin) = same_wall(face.1, &back, m, t, eps) else {
                         continue;
                     };
@@ -459,7 +596,7 @@ fn face_threads<'d>(
                     } else {
                         (m.start, m.end)
                     };
-                    for (start, end) in wall.ranges(start, end, eps, covered) {
+                    for (start, end) in wall.ranges(start, end, tol, covered) {
                         let new = CosmeticThread {
                             feature: id,
                             body: *r,

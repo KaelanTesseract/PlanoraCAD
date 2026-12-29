@@ -4,6 +4,7 @@
 
 use crate::dialog::{Dialog, DialogSize};
 use crate::keymap::{self, Action, Keymap};
+use crate::opening::{Loaded, What};
 use crate::theme;
 use crate::workspace::{After, Prompt, SaveOutcome, Workspace};
 use planora_i18n::tr;
@@ -328,30 +329,45 @@ fn take_over(ctx: &egui::Context, ws: &mut Workspace, path: NodePath, version: O
     match done {
         Some(true) => {
             ws.prompt = None;
-            match ws.open_document(&path, LockMode::TakeOver) {
-                Ok(r) => {
-                    let mut notes = r.notes;
-                    if let Some(n) = version
-                        && let Err(e) = ws.open_version(&path, n)
-                    {
-                        notes.push(e.to_string());
-                    }
-                    // Ein Autosicherungs-Angebot hat Vorrang; die Hinweise stehen dann in der
-                    // Statuszeile des Tabs.
-                    if !notes.is_empty() {
-                        let text = notes.join("\n");
-                        if ws.prompt.is_none() {
-                            ws.prompt = Some(Prompt::Notice(text));
-                        } else {
-                            ws.active_tab_mut().state.message = Some(text);
-                        }
-                    }
-                }
-                Err(e) => ws.prompt = Some(Prompt::Notice(e.to_string())),
+            let what = What::TakeOver(version);
+            if !ws.open_version_ahead(&path, what) {
+                crate::opening::open(ws, &path, what, Vec::new());
             }
         }
         Some(false) => ws.prompt = None,
         None => {}
+    }
+}
+
+/// Übernimmt die Sperre von `path` und öffnet dazu Version `version`. Was `loaded` und `view`
+/// enthalten, ist schon gerechnet ([`crate::opening`]).
+pub(crate) fn taken_over(
+    ws: &mut Workspace,
+    path: &NodePath,
+    version: Option<u32>,
+    loaded: Option<Loaded>,
+    view: Option<Loaded>,
+) {
+    match ws.open_document_with(path, LockMode::TakeOver, loaded) {
+        Ok(r) => {
+            let mut notes = r.notes;
+            if let Some(n) = version
+                && let Err(e) = ws.open_version_with(path, n, view)
+            {
+                notes.push(e.to_string());
+            }
+            // Ein Autosicherungs-Angebot hat Vorrang; die Hinweise stehen dann in der
+            // Statuszeile des Tabs.
+            if !notes.is_empty() {
+                let text = notes.join("\n");
+                if ws.prompt.is_none() {
+                    ws.prompt = Some(Prompt::Notice(text));
+                } else {
+                    ws.active_tab_mut().state.message = Some(text);
+                }
+            }
+        }
+        Err(e) => ws.prompt = Some(Prompt::Notice(e.to_string())),
     }
 }
 

@@ -8,7 +8,7 @@ use crate::view_panes::ViewPanes;
 use glam::{Vec2, Vec3};
 use planora_exchange::{ExchangeMesh, MeshReport, MeshTransform, check_mesh};
 use planora_feature::pattern::construct::ConstructionGeom;
-use planora_feature::planes::{PlaneBase, PlaneDef, StdAxis};
+use planora_feature::planes::{PlaneDef, StdAxis};
 use planora_feature::{
     BlendArt, BodyOp, BodyRef, CopySource, CopyTarget, Document, EdgeCopy, ExtrudeOptions,
     FeatureError, FeatureId, FeatureKind, FeatureStatus, FieldKey, Formulas, MeshId, NewStepBody,
@@ -146,6 +146,14 @@ pub fn sketch_open_lock() -> String {
 
 static NEXT_SCENE_VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+/// Das Rechteck einer Ebene für Anzeige und Klick.
+fn rect_of(e: planora_feature::plane_extent::PlaneExtent) -> PlaneRect {
+    PlaneRect {
+        frame: e.frame,
+        half: e.half,
+    }
+}
+
 /// Szenenstände sind über alle Tabs eindeutig, damit ein Tab-Wechsel die GPU-Szene sicher
 /// neu hochlädt (siehe viewport.rs).
 fn next_scene_version() -> u64 {
@@ -196,6 +204,7 @@ struct BodyMarkKey {
 }
 
 /// Sichtbarer Körper, abgeleitet aus dem Feature-Dokument (nie direkt verändert).
+#[derive(Clone)]
 pub struct Body {
     pub name: String,
     pub kind: BodyKind,
@@ -284,6 +293,32 @@ pub struct EditMarker {
     /// stellt den Marker vor ihn: So zählen Schritte, die während der Bearbeitung vor `m0`
     /// eingefügt oder gelöscht wurden, mit (Review Focus 2).
     rest: Option<FeatureId>,
+}
+
+/// Was ein Befehl vom Tab braucht, um in einem anderen Thread zu rechnen
+/// ([`AppState::rehearsal`]).
+pub(crate) struct Rehearsal {
+    document: Document,
+    name_counters: BTreeMap<String, u64>,
+    edit_marker: Option<EditMarker>,
+    edit_before: Option<(planora_feature::Snapshot, Option<planora_feature::Snapshot>)>,
+    chord_tolerance: f64,
+    /// Manche Befehle nennen ihren Körper nach dem Platz in dieser Liste.
+    bodies: Vec<Body>,
+}
+
+impl Rehearsal {
+    /// Der Tab für den Lauf auf der Kopie; angezeigt wird er nie.
+    pub(crate) fn into_state(self) -> AppState {
+        let mut s = AppState::new();
+        s.document = self.document;
+        s.name_counters = self.name_counters;
+        s.edit_marker = self.edit_marker;
+        s.edit_before = self.edit_before;
+        s.chord_tolerance = self.chord_tolerance;
+        s.bodies = self.bodies;
+        s
+    }
 }
 
 /// Alles, was die Oberfläche anzeigt. Enthält keine egui-Typen und ist deshalb testbar.
@@ -519,6 +554,11 @@ pub struct AppState {
     /// in die Definitionen zurückschreibt). Gleicht das Dokument beim Ende noch dem zweiten,
     /// wurde nichts geändert: Dann gilt wieder genau das erste (Abbrechen hinterlässt nichts).
     edit_before: Option<(planora_feature::Snapshot, Option<planora_feature::Snapshot>)>,
+    /// Darf ein Befehl im Hintergrund rechnen ([`crate::background`])? Nur im Programm; Prüfungen
+    /// und Abläufe ohne Fenster rechnen sofort.
+    pub background_on: bool,
+    /// Der Befehl, der gerade im Hintergrund rechnet.
+    pub(crate) background: Option<crate::background::Run>,
     /// Markierte Kanten (Mehrfachauswahl im Fenster „Verrunden“/„Fase“), alle aus einem Körper.
     pub marked_edges: Vec<EdgeRef>,
     /// Von Plug-ins hervorgehobene Körper (`model.highlight`, Ersteller-Kennungen, sortiert):
@@ -1366,6 +1406,12 @@ impl PickFilter {
         axes: true,
         ..PickFilter::INCLUDE
     };
+    /// „Projizieren“ mit dem Filter „Objekte“: Kanten, Flächen und Achsen (Restpunkte M-B1).
+    pub const PROJECT: PickFilter = PickFilter {
+        axes: true,
+        ucs_axes: true,
+        ..PickFilter::GEOMETRY
+    };
     /// „Im Modell wählen“ einer Skizze (Plug-in-Dialog): nur Kurven und Punkte fertiger Skizzen
     /// (Körper verdecken sie weiter).
     pub const SKETCHES: PickFilter = PickFilter {
@@ -1809,6 +1855,8 @@ impl AppState {
             edit_marker: None,
             edit_left: false,
             edit_before: None,
+            background_on: false,
+            background: None,
             marked_edges: Vec::new(),
             plugin_highlight: Vec::new(),
             body_clipboard: Vec::new(),
@@ -2028,6 +2076,18 @@ impl AppState {
         }
     }
 
+    /// Kopie des Tabs, auf der ein Befehl im Voraus rechnet ([`crate::background`]).
+    pub(crate) fn rehearsal(&self) -> Rehearsal {
+        Rehearsal {
+            document: self.document.clone(),
+            name_counters: self.name_counters.clone(),
+            edit_marker: self.edit_marker,
+            edit_before: self.edit_before.clone(),
+            chord_tolerance: self.chord_tolerance,
+            bodies: self.bodies.clone(),
+        }
+    }
+
     /// Baut Körperliste, Netze, Maße und Szene aus den sichtbaren Körpern des Dokuments neu
     /// auf. Auswahl, Hervorhebung und gewählter Körper bleiben, solange ihr Körper sichtbar ist
     /// (Indizes werden auf die neue Liste abgebildet); sonst werden sie gelöscht. Die Ansicht
@@ -2073,7 +2133,8 @@ impl AppState {
                 .body_display_name(v.body)
                 .unwrap_or_else(|| v.name.clone());
             let kind = body_kind(&self.document, v.body);
-            match self.make_body(kind, name.clone(), v.body, v.solid.clone()) {
+            let make = || self.make_body(kind, name.clone(), v.body, v.solid.clone());
+            match crate::background::body(&self.document, v.body, make) {
                 Ok(b) => bodies.push(b),
                 Err(e) => failed.push(tr!("tree-status-line", name = &name, error = e)),
             }
@@ -4939,8 +5000,9 @@ impl AppState {
         (u.is_finite() && u > 0.0).then_some(u)
     }
 
-    /// Halbe Anzeigelänge einer Achse ohne begrenzte Quelle: wie die Ebenen.
-    fn axis_half(&self) -> f64 {
+    /// Halbe Anzeigelänge einer Achse ohne begrenzte Quelle und halbe Kante der Kinderebenen
+    /// eines BKS.
+    pub(crate) fn axis_half(&self) -> f64 {
         planora_feature::plane_rect::plane_half_for_bounds(
             self.bodies
                 .iter()
@@ -5175,7 +5237,8 @@ impl AppState {
     /// Wie [`AppState::ucs_plane_rect`] für das schon bekannte System `ucs` des BKS.
     fn ucs_plane_rect_in(&self, ucs: &Frame, plane: StandardPlane) -> Option<PlaneRect> {
         let frame = planora_feature::ucs::child_plane(ucs, plane);
-        self.plane_rect_anchored(frame, Some(frame.origin))
+        let rect = planora_feature::plane_extent::ucs_plane_extent(&frame, self.axis_half());
+        (frame.origin.is_finite() && rect.half.is_finite()).then_some(rect_of(rect))
     }
 
     /// Wird das Kind `part` des BKS `id` hervorgehoben gezeichnet? Gewählt (Ansicht oder Baum),
@@ -5253,12 +5316,9 @@ impl AppState {
 
     /// Rechteck der Grundebene `p`, auch wenn sie ausgeblendet ist.
     pub(crate) fn origin_plane_rect(&self, p: StandardPlane) -> Option<PlaneRect> {
-        let def = PlaneDef::Offset {
-            base: PlaneBase::Standard(p),
-            distance: 0.0,
-            to: None,
-        };
-        self.plane_rect_for(&def, p.frame())
+        Some(rect_of(planora_feature::plane_extent::origin_plane_extent(
+            p,
+        )))
     }
 
     /// Die vorderste gezeichnete Grundebene unter dem Zeiger, für die `keep` gilt, und die
@@ -5444,9 +5504,7 @@ impl AppState {
 
     /// Rechteck, als das die Konstruktionsebene `id` gezeichnet und angeklickt wird (Skizzen 6);
     /// `None` für unterdrückte, fehlerhafte und zurückgerollte Ebenen und andere Features.
-    /// Halbe Kante: das Größere aus 25 mm und 0,6 × Diagonale der Hüllquader aller sichtbaren
-    /// Körper. Mitte: Mitte der Basisfläche (Versatz von einer Fläche, Tangentialebene) in die
-    /// Ebene gelegt, sonst der Fußpunkt des Ursprungs.
+    /// Lage und Größe wie in Fusion ([`planora_feature::plane_extent`]).
     pub fn plane_rect(&self, id: FeatureId) -> Option<PlaneRect> {
         if id.copy_number().is_some() {
             return self.copied_plane_rect(id);
@@ -5457,8 +5515,8 @@ impl AppState {
         if !self.document.is_active(id) {
             return None;
         }
-        let frame = self.document.plane_frame(id)?;
-        self.plane_rect_sized(&pf.def, frame, pf.size)
+        let rect = self.document.plane_extent(id, &|| self.axis_half())?;
+        Some(self.sized(rect_of(rect), pf.size))
     }
 
     /// Wie [`AppState::plane_rect_for`] mit der Anzeigegröße `size` (TP 7, Spec 5.3):
@@ -5471,48 +5529,33 @@ impl AppState {
         frame: Frame,
         size: planora_feature::planes::PlaneSize,
     ) -> Option<PlaneRect> {
-        let mut rect = self.plane_rect_for(def, frame)?;
+        Some(self.sized(self.plane_rect_for(def, frame)?, size))
+    }
+
+    /// Das Rechteck in der Anzeigegröße `size` (siehe [`AppState::plane_rect_sized`]).
+    fn sized(&self, mut rect: PlaneRect, size: planora_feature::planes::PlaneSize) -> PlaneRect {
         if size == planora_feature::planes::PlaneSize::Extended {
             // Halbe Bildhöhe am Ziel (beide Projektionen: `view_height` wächst mit dem Abstand).
             let c = self.camera();
             let fill = f64::from(c.view_height() * 0.5 * c.aspect.max(1.0));
             if fill.is_finite() {
-                rect.half = DVec2::splat(fill.max(rect.half.x));
+                rect.half = DVec2::splat(fill.max(rect.half.max_element()));
             }
         }
-        Some(rect)
+        rect
     }
 
     /// Rechteck einer Ebene mit der Definition `def` und der Lage `frame` (wie
     /// [`AppState::plane_rect`]; auch für die Vorschau des Fensters, die noch kein Feature ist).
     pub fn plane_rect_for(&self, def: &PlaneDef, frame: Frame) -> Option<PlaneRect> {
-        use planora_feature::plane_rect;
-        // Dieselbe Regel wie „3D-Geometrie einbeziehen“ (Skizzen 10, `plane_rect`).
-        let anchor = plane_rect::plane_base_face(def)
-            .and_then(|r| self.face_outline(r))
-            .and_then(|pts| plane_rect::outline_anchor(&pts));
-        self.plane_rect_anchored(frame, anchor)
-    }
-
-    /// Rechteck der Ebene `frame` um den Anker `anchor` (siehe
-    /// [`planora_feature::plane_rect::plane_rect_center`]) in der Größe der Konstruktionsebenen.
-    fn plane_rect_anchored(&self, frame: Frame, anchor: Option<DVec3>) -> Option<PlaneRect> {
-        use planora_feature::plane_rect;
-        let center = plane_rect::plane_rect_center(&frame, anchor);
-        let half = plane_rect::plane_half_for_bounds(
-            self.bodies
-                .iter()
-                .enumerate()
-                .filter(|(j, _)| !self.is_body_hidden(*j))
-                .map(|(_, b)| b.bounds),
+        let rect = planora_feature::plane_extent::plane_extent(
+            &self.document,
+            def,
+            &frame,
+            &crate::plane_dialog::solids(self),
+            &self.kernel.tolerance,
         );
-        (center.is_finite() && half.is_finite()).then_some(PlaneRect {
-            frame: Frame {
-                origin: center,
-                ..frame
-            },
-            half: DVec2::splat(half),
-        })
+        (rect.frame.origin.is_finite() && rect.half.is_finite()).then_some(rect_of(rect))
     }
 
     /// Wie [`AppState::pick`], aber nur Flächen (Kanten zählen nicht): für Schneiden und
@@ -5717,6 +5760,26 @@ pub enum ProjectTarget {
     Face(usize, Id<Face>),
     Body(usize),
     SketchCurve(FeatureId, CurveId),
+    /// Eine Achse (nur Projizieren): ihre Strecke fällt in die Skizzenebene.
+    Axis(AxisPick),
+}
+
+/// Eine Achse als Wahl von „Projizieren“: Ursprung, BKS oder Konstruktionsachse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AxisPick {
+    Origin(planora_feature::AxisId),
+    Ucs(FeatureId, planora_feature::AxisId),
+    Construction(FeatureId),
+}
+
+impl From<AxisPick> for IncludePick {
+    fn from(a: AxisPick) -> Self {
+        match a {
+            AxisPick::Origin(a) => IncludePick::Axis(a),
+            AxisPick::Ucs(id, a) => IncludePick::UcsAxis(id, a),
+            AxisPick::Construction(id) => IncludePick::ConstructionAxis(id),
+        }
+    }
 }
 
 /// Was „3D-Geometrie einbeziehen“ (Skizzen 10, Spec 5) in die Skizze holt; Körper je mit ihrem
@@ -6652,12 +6715,7 @@ impl AppState {
                 Some((rect.frame, pts(&rect.corners())))
             }
             LookTarget::OriginPlane(p) => {
-                let def = PlaneDef::Offset {
-                    base: PlaneBase::Standard(p),
-                    distance: 0.0,
-                    to: None,
-                };
-                let rect = self.plane_rect_for(&def, p.frame())?;
+                let rect = self.origin_plane_rect(p)?;
                 Some((rect.frame, pts(&rect.corners())))
             }
             LookTarget::Sketch(id) => {
@@ -7204,7 +7262,8 @@ impl AppState {
     /// Wie [`AppState::relink_pick`] für eingezogene 3D-Geometrie (Ruling T18-1): Der Klick
     /// `pick` (dieselbe Auswahl wie „3D-Geometrie einbeziehen“: Ecke, Kante, Fläche, Ebene, Achse,
     /// Ursprung, Kurve einer früheren Skizze) wird über [`AppState::include_ref`] die neue Herkunft.
-    /// Eine andere Art als die verlorene lehnt es ab (die Wahl bleibt).
+    /// Eine projizierte Achse nimmt genauso eine andere Achse. Eine andere Art als die verlorene
+    /// lehnt es ab (die Wahl bleibt).
     pub fn relink_include_pick(&mut self, pick: IncludePick) -> Result<(), String> {
         let r = self.try_relink_include(pick);
         self.report_to_session(r.map(|()| 1)).map(|_| ())
@@ -7216,7 +7275,11 @@ impl AppState {
             .as_ref()
             .and_then(|se| se.relink.clone())
             .ok_or_else(|| crate::msg!("state-no-open-sketch"))?;
-        let source = CopySource::Include(self.include_ref(pick)?);
+        let r = self.include_ref(pick)?;
+        let source = match relink.family {
+            CopySource::ProjectedAxis(_) if r.is_axis() => CopySource::ProjectedAxis(r),
+            _ => CopySource::Include(r),
+        };
         if !relink.family.same_family(&source) {
             return Err(crate::msg!("lost-relink-wrong-pick"));
         }
@@ -7943,6 +8006,22 @@ impl AppState {
                     crate::msg!("undo-edge-project"),
                 );
             }
+            ProjectTarget::Axis(axis) => {
+                // Dieselbe Strecke wie „3D-Geometrie einbeziehen“ und wie die Neuberechnung.
+                let r = self.include_ref(axis.into())?;
+                let (idx, frame) = self.open_sketch_place()?;
+                let piece = planora_feature::axis_piece(&self.document, idx, &frame, &r)
+                    .ok_or_else(|| crate::msg!("sketch-include-failed"))?;
+                let source = link.then_some(CopySource::ProjectedAxis(r));
+                return self.place_projection(
+                    &[piece],
+                    &[source],
+                    true,
+                    0,
+                    crate::msg!("sketch-project-nothing-new"),
+                    crate::msg!("undo-edge-project"),
+                );
+            }
         };
         let solid = self.solid_before_sketch(body)?;
         let tol = self.kernel.tolerance;
@@ -7954,7 +8033,7 @@ impl AppState {
             }
             ProjectTarget::Body(_) => body_edges(&solid),
             // Oben schon abgeschlossen.
-            ProjectTarget::SketchCurve(..) => Vec::new(),
+            ProjectTarget::SketchCurve(..) | ProjectTarget::Axis(_) => Vec::new(),
         };
         // Je Kante Kurvenstück und (mit Verknüpfung) Verweis; eine Kante ohne Verweis wird
         // übersprungen, bei einer einzelnen Kante ist das ein Fehler wie früher.
@@ -7999,7 +8078,9 @@ impl AppState {
 
     fn try_intersect(&mut self, target: ProjectTarget) -> Result<usize, Msg> {
         let (body, faces) = match target {
-            ProjectTarget::Edge(..) => return Err(crate::msg!("sketch-pick-intersect")),
+            ProjectTarget::Edge(..) | ProjectTarget::Axis(_) => {
+                return Err(crate::msg!("sketch-pick-intersect"));
+            }
             ProjectTarget::SketchCurve(sketch, curve) => {
                 return self.try_intersect_curve(sketch, curve);
             }
@@ -8373,7 +8454,8 @@ impl AppState {
     /// offene Skizze. Mit `linked` sind sie violett verknüpft (`CopySource::SpunProfile`, eine
     /// Gruppe), sonst freie Kurven ohne Fixierung und ohne Eintrag in `copies`. Mit
     /// `project_axis` kommt die Achse dazu: eine Kante als `Include(Edge)`, eine Ursprungsachse
-    /// als `Include(Axis)`, eine Linie einer früheren Skizze als `Include(SketchCurve)`; eine
+    /// als `Include(Axis)`, eine Konstruktionsachse als
+    /// `Include(ConstructionAxis)`, eine Linie einer früheren Skizze als `Include(SketchCurve)`; eine
     /// Linie der eigenen Skizze liegt schon da. Ein Rückgängig-Schritt („Drehprofil“); bei einem
     /// Fehler bleibt die Skizze unverändert, die Meldung steht auch in der Sitzung.
     pub fn add_spun_profile(
@@ -8428,6 +8510,7 @@ impl AppState {
         spun_profile(&view, spec, own, &tol).map_err(|e| match e {
             SpunError::AxisNotInPlane => crate::msg!("sketch-spun-axis-off-plane"),
             SpunError::NotRevolved => crate::msg!("sketch-spun-not-revolved"),
+            SpunError::NotRevolvedProjected => crate::msg!("sketch-spun-not-revolved-projected"),
             SpunError::Lost => crate::msg!("sketch-spun-lost"),
             SpunError::Nothing => crate::msg!("sketch-spun-nothing"),
         })
@@ -9635,9 +9718,8 @@ fn spun_axis_include(axis: &planora_feature::SpunAxis) -> Option<planora_feature
             sketch: *sketch,
             curve: *curve,
         }),
-        // Eine Konstruktionsachse wird nicht in die Skizze eingezogen (gewollt, TP 5c Task 10).
-        SpunAxis::Ref(AxisRef::Construction(_)) => None,
-        // Die Achse eines BKS ist, anders als die Konstruktionsachse, einziehbar (TP 7 E3).
+        // Wie die Ursprungsachse (M-B5: Fusion macht keinen Unterschied).
+        SpunAxis::Ref(AxisRef::Construction(id)) => Some(IncludeRef::ConstructionAxis(*id)),
         SpunAxis::Ref(AxisRef::Ucs(id, a)) => Some(IncludeRef::UcsAxis(*id, *a)),
     }
 }
@@ -9656,6 +9738,7 @@ pub fn relink_pickable(source: &CopySource) -> bool {
         | CopySource::Silhouette { .. }
         | CopySource::SketchCurve { .. }
         | CopySource::Isoparametric { .. }
+        | CopySource::ProjectedAxis(_)
         | CopySource::Include(_) => true,
         CopySource::OnSurface(_) | CopySource::Intersection(_) | CopySource::SpunProfile(_) => {
             false
@@ -9664,10 +9747,14 @@ pub fn relink_pickable(source: &CopySource) -> bool {
 }
 
 /// Wählt „Neu verknüpfen“ für die Herkunft `family` über die Auswahl von „3D-Geometrie
-/// einbeziehen“ (Ecken, Ebenen, Achsen, Ursprung; Ruling T18-1)? Sonst über die von
+/// einbeziehen“ (Ecken, Ebenen, Achsen, Ursprung; Ruling T18-1), so auch für eine projizierte
+/// Achse? Sonst über die von
 /// „Projizieren“.
 pub fn relink_picks_like_include(family: &CopySource) -> bool {
-    matches!(family, CopySource::Include(_))
+    matches!(
+        family,
+        CopySource::Include(_) | CopySource::ProjectedAxis(_)
+    )
 }
 
 /// Was ein Klick bei „Neu verknüpfen“ für die Herkunft `family` treffen darf: eingezogene

@@ -31,7 +31,7 @@ use crate::selection::SelectMode;
 use crate::state::AppState;
 use crate::theme;
 use crate::workspace::{DocTab, Workspace};
-use egui::{PointerButton, Pos2, Rect};
+use egui::{Pos2, Rect};
 use planora_i18n::{DisplayUnit, current_unit, parse_num, tr};
 use planora_math::DVec3;
 use planora_mesh::{BoundShape, Inside, classify};
@@ -716,15 +716,7 @@ pub fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2
     if state.boundary_view.is_none() {
         return false;
     }
-    let typing = crate::viewport::typing(ui.ctx());
-    let p = ui.input(|i| Pointer {
-        down: i.pointer.primary_down(),
-        pressed: i.pointer.primary_pressed(),
-        pos: i.pointer.latest_pos(),
-        secondary: i.pointer.button_pressed(PointerButton::Secondary),
-        esc: i.key_pressed(egui::Key::Escape) && !typing,
-    });
-    grip_input(state, rect, hover, p)
+    grip_input(state, rect, hover, Pointer::read(ui))
 }
 
 /// Zeichnet die Griffe (über der Szene).

@@ -240,7 +240,7 @@ fn flacher_boden_in_der_senkung_und_im_gewindekegel() {
 fn ungueltige_eingaben() {
     fn rejects(i: ProfileInput, text: String) {
         match hole_profile(&i) {
-            Err(FeatureError::InvalidInput(t)) => assert_eq!(t, text),
+            Err(FeatureError::Hole(_, t)) => assert_eq!(t, text),
             other => panic!("{other:?}"),
         }
     }

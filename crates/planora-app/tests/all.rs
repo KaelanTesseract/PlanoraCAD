@@ -36,6 +36,8 @@ mod axis_state;
 mod axis_timing;
 #[path = "axis_use.rs"]
 mod axis_use;
+#[path = "background.rs"]
+mod background;
 #[path = "balloon_browser.rs"]
 mod balloon_browser;
 #[path = "balloon_tool.rs"]
@@ -208,6 +210,8 @@ mod feedback;
 mod feedback_dialog;
 #[path = "feedback_shot.rs"]
 mod feedback_shot;
+#[path = "fenster_nacheinander.rs"]
+mod fenster_nacheinander;
 #[path = "field_colors.rs"]
 mod field_colors;
 #[path = "file_chooser_folder.rs"]

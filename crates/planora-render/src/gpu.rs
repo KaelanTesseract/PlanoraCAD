@@ -1805,6 +1805,10 @@ pub struct GpuScene {
     cap_pipelines: Option<CapPipelines>,
     /// Pipelines der Darstellungsstile, im ersten Bild mit einem Stil außer der Vorgabe gebaut.
     style_pipelines: Option<StylePipelines>,
+    /// Der Bau der Querschnitts-Pipelines ist gescheitert: Schnitte bleiben ohne Deckfläche.
+    caps_failed: bool,
+    /// Der Bau der Stil-Pipelines ist gescheitert: Es gilt die Vorgabe.
+    style_failed: bool,
     /// Pipeline-Cache auf der Platte (nur Vulkan, [`PipelineCacheFile`]).
     pipeline_cache: Option<PipelineCacheFile>,
     /// Gruppe 0 (Kamera-Uniform) aller Pipelines; daraus die Bind-Gruppe jedes Fensters.
@@ -1961,9 +1965,7 @@ pub fn analysis_waiting(wants: bool, have: bool, ready: bool, failed: bool) -> b
     wants && !have && !ready && !failed
 }
 
-/// Baut die Analyse-Pipelines im Hintergrund-Faden. Fehler der Grafikkarte fängt ein eigener
-/// Fehlerbereich (sonst bräche der Standard-Fehlerhandler das Programm ab), eine Panik fängt
-/// `catch_unwind`; beides kommt als englischer Text zurück.
+/// Baut die Analyse-Pipelines im Hintergrund-Faden, Fehler wie [`guarded_build`].
 fn build_analysis_guarded(
     source: &LazySource,
     device: &wgpu::Device,
@@ -1976,6 +1978,17 @@ fn build_analysis_guarded(
     if let Some(hold) = hold_for_tests {
         let _ = hold.recv();
     }
+    guarded_build(device, || {
+        if panic_for_tests {
+            panic!("injected analysis build panic (test)");
+        }
+        source.build_analysis_group(device, group, file.map(|c| &c.cache))
+    })
+}
+
+/// Baut Pipelines mit `build` und gibt Fehler der Grafikkarte und Paniken als englischen Text
+/// zurück, statt das Programm abzubrechen.
+fn guarded_build<T>(device: &wgpu::Device, build: impl FnOnce() -> T) -> Result<T, String> {
     // Drei Bereiche: Scheitert die Übersetzung im Treiber oder Shader-Compiler (etwa FXC unter
     // DX12), meldet wgpu das als `Error::Internal`, nicht als Validierungsfehler (der Text
     // beginnt trotzdem mit „Validation Error“); ohne eigenen Bereich ginge es an den
@@ -1983,12 +1996,7 @@ fn build_analysis_guarded(
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
     let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-    let built = catch_analysis_panic(|| {
-        if panic_for_tests {
-            panic!("injected analysis build panic (test)");
-        }
-        source.build_analysis_group(device, group, file.map(|c| &c.cache))
-    });
+    let built = catch_analysis_panic(build);
     // Umgekehrte Reihenfolge des Anlegens.
     let memory = pollster::block_on(memory.pop());
     let internal = pollster::block_on(internal.pop());
@@ -2395,6 +2403,8 @@ impl GpuScene {
             analysis_panic_group_for_tests: None,
             cap_pipelines: None,
             style_pipelines: None,
+            caps_failed: false,
+            style_failed: false,
             pipeline_cache,
             viewport_layout: bind_group_layout,
             panes: Default::default(),
@@ -3045,25 +3055,48 @@ impl GpuScene {
         self.cap_pipelines.is_some()
     }
 
+    /// Nur für Tests: Die späten Pipelines (Querschnitt, Darstellungsstile) lassen sich nicht mehr
+    /// bauen (ein Tiefenformat als Farbziel weist wgpu ab).
+    #[doc(hidden)]
+    pub fn break_late_pipelines_for_tests(&mut self) {
+        self.lazy_source.target_format = DEPTH_FORMAT;
+    }
+
     /// Baut die Querschnitts-Pipelines beim ersten Bild mit Schnitt (billig, im Bild). Ein
-    /// Schnitt wartet nie auf die Analyse-Pipeline.
+    /// Schnitt wartet nie auf die Analyse-Pipeline. Scheitert der Bau, steht es einmal im Protokoll
+    /// und Schnitte bleiben ohne Deckfläche.
     #[doc(hidden)]
     pub fn ensure_caps(&mut self, device: &wgpu::Device) {
-        if self.cap_pipelines.is_some() {
+        if self.cap_pipelines.is_some() || self.caps_failed {
             return;
         }
         let cache = self.pipeline_cache.as_ref().map(|c| &c.cache);
-        self.cap_pipelines = Some(self.lazy_source.build_caps(device, cache));
+        match guarded_build(device, || self.lazy_source.build_caps(device, cache)) {
+            Ok(built) => self.cap_pipelines = Some(built),
+            Err(e) => {
+                crate::protokoll::warn(&format!("section cap pipelines failed: {e}"));
+                self.caps_failed = true;
+                return;
+            }
+        }
         self.save_pipeline_cache();
     }
 
-    /// Baut die Pipelines der Darstellungsstile, falls noch nicht da ([`StylePipelines`]).
+    /// Baut die Pipelines der Darstellungsstile, falls noch nicht da ([`StylePipelines`]). Scheitert
+    /// der Bau, gilt die Vorgabe.
     pub fn ensure_style(&mut self, device: &wgpu::Device) {
-        if self.style_pipelines.is_some() {
+        if self.style_pipelines.is_some() || self.style_failed {
             return;
         }
         let cache = self.pipeline_cache.as_ref().map(|c| &c.cache);
-        self.style_pipelines = Some(self.lazy_source.build_style(device, cache));
+        match guarded_build(device, || self.lazy_source.build_style(device, cache)) {
+            Ok(built) => self.style_pipelines = Some(built),
+            Err(e) => {
+                crate::protokoll::warn(&format!("visual style pipelines failed: {e}"));
+                self.style_failed = true;
+                return;
+            }
+        }
         self.save_pipeline_cache();
     }
 
@@ -3391,7 +3424,7 @@ impl GpuScene {
             return;
         };
         render_pass.set_bind_group(0, &pane.bind_group, &[]);
-        // Darstellungsstil (Spec §5.6); fehlen seine Pipelines (nie nach `update`), wie die
+        // Darstellungsstil (Spec §5.6); fehlen seine Pipelines (Bau gescheitert), wie die
         // Vorgabe.
         let style = self.style_pipelines.as_ref();
         let style_kind = if style.is_none() && style_needs_pipelines(pane.style) {

@@ -193,6 +193,12 @@ pub struct Keymap {
     /// Aktion gilt weiter als unverändert und steht nicht in der Konfiguration; fehlt der Befehl,
     /// hat sie die Taste wieder ([`Keymap::resolve_stored`]).
     plugin_lent: Vec<(Action, Binding, String)>,
+    /// Aktionen mit verliehener Taste, die der Nutzer danach selbst geändert hat, solange sie noch
+    /// andere Tasten hatten (M-A4). Ihre verliehenen Tasten gehören weiter zu ihrer Liste: Sie
+    /// stehen mit in der Konfiguration und gehen beim nächsten Abgleich an die Aktion zurück. Eine
+    /// vom Nutzer angepasste Aktion behält alle ihre Tasten, der Befehl verliert die seine mit
+    /// Hinweis, wie bei jeder ausdrücklich belegten Aktion.
+    lent_owed: Vec<Action>,
 }
 
 impl Default for Keymap {
@@ -215,6 +221,7 @@ impl Keymap {
             plugin_parked: BTreeMap::new(),
             plugin_rejected: BTreeMap::new(),
             plugin_lent: Vec::new(),
+            lent_owed: Vec::new(),
         }
     }
 
@@ -227,6 +234,7 @@ impl Keymap {
             plugin_parked: BTreeMap::new(),
             plugin_rejected: BTreeMap::new(),
             plugin_lent: Vec::new(),
+            lent_owed: Vec::new(),
         }
     }
 
@@ -310,13 +318,25 @@ impl Keymap {
         self.put(a, index, b);
     }
 
+    /// Vermerkt eine Änderung der Belegung von `a` durch den Nutzer: Der nächste Abgleich der
+    /// Plug-in-Befehle rechnet neu (M-A5: eine frei gewordene Taste erreicht einen Befehl, dessen
+    /// Vorschlag an ihr scheiterte, sofort), und eine verliehene Taste bleibt bei `a` (M-A4).
+    fn note_edit(&mut self, a: Action) {
+        self.plugin_seen.clear();
+        if self.lent_state(a) && !self.bindings(a).is_empty() && !self.lent_owed.contains(&a) {
+            self.lent_owed.push(a);
+        }
+    }
+
     fn put(&mut self, a: Action, index: usize, b: Binding) {
+        self.note_edit(a);
         put_in(&mut self.map[a.index()], index, b);
     }
 
     /// Nimmt die Belegung an Stelle `index` von `a` weg (gibt es sie nicht: nichts). Ohne
     /// Belegung bleibt die Aktion in der Liste, löst aber nichts aus.
     pub fn remove(&mut self, a: Action, index: usize) {
+        self.note_edit(a);
         let list = &mut self.map[a.index()];
         if index < list.len() {
             list.remove(index);
@@ -343,6 +363,7 @@ impl Keymap {
             self.unpark_binding(b);
         }
         self.map[a.index()] = a.default_bindings().to_vec();
+        self.plugin_seen.clear();
         taken
     }
 
@@ -685,9 +706,16 @@ impl Keymap {
         // Geliehene Voreinstellungen gehen zurück (hat der Nutzer die Aktion inzwischen selbst
         // geändert, entfällt die Leihe).
         let mut lent = std::mem::take(&mut self.plugin_lent);
-        for (a, _, _) in &lent {
+        let owed = std::mem::take(&mut self.lent_owed);
+        for (a, b, _) in &lent {
             if self.lent_state_with(*a, &lent) {
                 self.map[a.index()] = a.default_bindings().to_vec();
+            } else if owed.contains(a) && !self.map[a.index()].contains(b) {
+                // Der Nutzer hat die Aktion geändert: Die verliehene Taste kehrt an ihre Stelle
+                // zurück (M-A4).
+                let at = a.default_bindings().iter().position(|x| x == b);
+                let list = &mut self.map[a.index()];
+                list.insert(at.unwrap_or(0).min(list.len()), *b);
             }
         }
         lent.clear();
@@ -1137,7 +1165,16 @@ impl Keymap {
             .iter()
             .filter(|&&a| !self.is_default(a))
             .map(|&a| {
-                let texts = self.bindings(a).iter().map(text::stored_text).collect();
+                let mut list = self.bindings(a).to_vec();
+                if self.lent_owed.contains(&a) {
+                    for (x, b, _) in &self.plugin_lent {
+                        if *x == a && !list.contains(b) {
+                            let at = a.default_bindings().iter().position(|d| d == b);
+                            list.insert(at.unwrap_or(0).min(list.len()), *b);
+                        }
+                    }
+                }
+                let texts = list.iter().map(text::stored_text).collect();
                 (a.id().to_string(), texts)
             })
             .collect();

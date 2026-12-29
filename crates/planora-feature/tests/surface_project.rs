@@ -106,6 +106,7 @@ fn line_closest_onto_cylinder_follows_radius() {
         }],
         faces: faces_of(&body(&d, cyl), SurfaceKind::Cylinder),
         kind: ProjectType::ClosestPoint,
+        exact: false,
     };
     let got = run(&d, &spec).unwrap();
     assert_eq!(got.len(), 1, "{got:?}");
@@ -145,6 +146,7 @@ fn along_vector_onto_sphere() {
         }],
         faces: faces_of(&solid, SurfaceKind::Sphere),
         kind: ProjectType::AlongVector(DVec3::Z),
+        exact: false,
     };
     let got = run(&d, &spec).unwrap();
     assert!(!got.is_empty());
@@ -173,6 +175,7 @@ fn plane_target_along_normal_is_exact_line() {
         }],
         faces: vec![FaceTarget::Plane(PlaneId::Standard(StandardPlane::YZ))],
         kind: ProjectType::AlongVector(DVec3::X),
+        exact: false,
     };
     let got = run(&d, &spec).unwrap();
     assert_eq!(got.len(), 1, "{got:?}");
@@ -243,6 +246,7 @@ fn face_with_hole_splits_curve() {
             }],
             faces: vec![FaceTarget::Face(top.clone())],
             kind,
+            exact: false,
         };
         let got = run(&d, &spec).unwrap();
         assert_eq!(got.len(), 2, "{got:?}");
@@ -284,6 +288,7 @@ fn curve_missing_face_is_nohit() {
             .chain(faces_of(&solid, SurfaceKind::Plane))
             .collect(),
         kind: ProjectType::AlongVector(DVec3::Z),
+        exact: false,
     };
     assert_eq!(run(&d, &spec), Err(ProjectError::NoHit));
 }
@@ -311,6 +316,7 @@ fn budget_exceeded_is_tooslow_and_returns_nothing() {
         }],
         faces: faces_of(&body(&d, sph), SurfaceKind::Sphere),
         kind: ProjectType::ClosestPoint,
+        exact: false,
     };
     let got = project_to_surface(
         &DocView::new(&d, d.features().len(), Frame::WORLD),
@@ -378,6 +384,7 @@ fn freeform_face_no_panic() {
             }],
             faces: faces.clone(),
             kind,
+            exact: false,
         };
         match run(&d, &spec) {
             Ok(got) => {
@@ -422,6 +429,7 @@ fn point_source_gives_point() {
         })],
         faces: vec![FaceTarget::Plane(PlaneId::Standard(StandardPlane::XY))],
         kind: ProjectType::ClosestPoint,
+        exact: false,
     };
     let got = run(&d, &spec).unwrap();
     assert_eq!(
@@ -439,6 +447,7 @@ fn lost_source_is_lost() {
         sources: vec![CurveSource::ConstructionPoint(FeatureId(99))],
         faces: vec![FaceTarget::Plane(PlaneId::Standard(StandardPlane::XY))],
         kind: ProjectType::ClosestPoint,
+        exact: false,
     };
     assert_eq!(run(&d, &missing), Err(ProjectError::Lost));
     let pt = construction_point(&mut d);
@@ -510,6 +519,7 @@ fn budget_exceeded_in_fit_is_tooslow() {
         }],
         faces: faces_of(&body(&d, cyl), SurfaceKind::Cylinder),
         kind: ProjectType::ClosestPoint,
+        exact: false,
     };
     let view = DocView::new(&d, d.features().len(), Frame::WORLD);
     // Ohne Verzögerung reicht eine Sekunde sicher.
@@ -554,6 +564,7 @@ fn far_hits_are_dropped() {
             sources: vec![source],
             faces: vec![FaceTarget::Plane(PlaneId::Standard(StandardPlane::XY))],
             kind: along.clone(),
+            exact: false,
         };
         assert_eq!(run(&d, &spec), Err(ProjectError::NoHit));
     }
@@ -643,6 +654,7 @@ fn intersection_with_face_equals_along_sketch_normal() {
             sources: vec![source],
             faces,
             kind: ProjectType::AlongVector(normal),
+            exact: false,
         },
     )
     .unwrap();
@@ -820,6 +832,7 @@ fn on_top(s: FeatureId, c: CurveId, face: FaceRef) -> CopySource {
         }],
         faces: vec![FaceTarget::Face(face)],
         kind: ProjectType::AlongVector(DVec3::Z),
+        exact: false,
     })
 }
 
@@ -1009,6 +1022,7 @@ fn simple_cases_fit_budget_with_document_tolerance() {
             }],
             faces: faces_of(&body(&d, cyl), SurfaceKind::Cylinder),
             kind: kind.clone(),
+            exact: false,
         };
         let view = DocView::new(&d, d.features().len(), Frame::WORLD);
         let got = project_to_surface(&view, &spec, &doc_tol, SURFACE_PROJECT_BUDGET)
@@ -1067,6 +1081,7 @@ fn recompute_curve_and_vertex_projection_follows_as_one_group() {
         ],
         faces: vec![FaceTarget::Face(face)],
         kind: ProjectType::AlongVector(DVec3::Z),
+        exact: false,
     });
     let CopySource::OnSurface(spec) = &source else {
         unreachable!()
@@ -1146,6 +1161,7 @@ fn source_in_symmetry_plane_gives_one_piece() {
         }],
         faces: faces_of(&body(&d, sph), SurfaceKind::Sphere),
         kind: ProjectType::AlongVector(DVec3::Z),
+        exact: false,
     };
     let got = run(&d, &spec).unwrap();
     assert_eq!(got.len(), 1, "{got:?}");
@@ -1184,6 +1200,7 @@ fn axis_spec(source: CurveSource, face: FaceTarget) -> SurfaceProjection {
         sources: vec![source],
         faces: vec![face],
         kind: ProjectType::ClosestPoint,
+        exact: false,
     }
 }
 
@@ -1458,6 +1475,7 @@ fn a_ucs_axis_source_is_a_hard_reference() {
             sources: sources.clone(),
             faces: vec![FaceTarget::Plane(PlaneId::Standard(StandardPlane::XY))],
             kind: ProjectType::ClosestPoint,
+            exact: false,
         }),
         CopySource::Intersection(IntersectionSpec {
             curves: sources.clone(),
@@ -1468,6 +1486,7 @@ fn a_ucs_axis_source_is_a_hard_reference() {
             axis: SpunAxis::Ref(planora_feature::planes::AxisRef::Standard(StdAxis::Z)),
             tolerance: 0.1,
             flip: false,
+            project: false,
         }),
     ];
     for source in all {
@@ -1475,4 +1494,213 @@ fn a_ucs_axis_source_is_a_hard_reference() {
         assert_eq!(source.loose_origins(), vec![a], "{source:?}");
         assert_eq!(source.weak_sources(), vec![a], "{source:?}");
     }
+}
+
+// --- M-B7: Achsen auf Mantelflächen, gemessen an Zylinder r 20 und Kegel r 20 → 5 bei z 60 ---
+
+/// Konstruktionsachse in der Ebene y = −40 über einer Linie (x, z) → (x, z) samt je 10 % Überstand.
+fn axis_in_front(d: &mut Document, a: (f64, f64), b: (f64, f64)) -> CurveSource {
+    use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature};
+    use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature};
+    let plane = d
+        .add_feature(
+            "Ebene",
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XZ),
+                distance: 40.0,
+                to: None,
+            })),
+        )
+        .unwrap();
+    let frame = d.plane_frame(plane).unwrap();
+    assert!((frame.origin.y + 40.0).abs() < 1e-9, "{frame:?}");
+    let mut sk = Sketch::new(frame, "Quelle", Tolerance::default());
+    let [p, q] = [a, b].map(|(x, z)| {
+        let l = frame.to_local(DVec3::new(x, -40.0, z));
+        sk.add_point(l.x, l.y).unwrap()
+    });
+    let curve = sk.add_line(p, q).unwrap();
+    let sketch = d
+        .add_feature(
+            "Quelle",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::OnPlane(plane),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let axis = d
+        .add_feature(
+            "Achse",
+            FeatureKind::Axis(AxisFeature {
+                def: AxisDef::Edge(AxisEdgeRef::Sketch { sketch, curve }),
+            }),
+        )
+        .unwrap();
+    assert_eq!(d.feature(axis).unwrap().status, FeatureStatus::Ok);
+    CurveSource::ConstructionAxis(axis)
+}
+
+/// Zylinder um die Z-Achse und Kegel um x = 100 mit ihren Mantelflächen.
+fn mantles(d: &mut Document) -> (FaceTarget, FaceTarget) {
+    let cylinder = d
+        .add_feature(
+            "Zylinder",
+            FeatureKind::Cylinder {
+                radius: 20.0,
+                height: 60.0,
+                origin: DVec3::ZERO,
+            },
+        )
+        .unwrap();
+    let cone = d
+        .add_feature(
+            "Kegel",
+            FeatureKind::Cone {
+                radius: 20.0,
+                height: 80.0,
+                origin: DVec3::new(100.0, 0.0, 0.0),
+            },
+        )
+        .unwrap();
+    let only = |f: FeatureId, kind| {
+        let mut all = faces_of(&body(d, f), kind);
+        assert_eq!(all.len(), 1);
+        all.remove(0)
+    };
+    (
+        only(cylinder, SurfaceKind::Cylinder),
+        only(cone, SurfaceKind::Cone),
+    )
+}
+
+fn exact_axis(d: &Document, axis: &CurveSource, face: &FaceTarget, vector: bool) -> Vec<Included> {
+    let spec = SurfaceProjection {
+        sources: vec![axis.clone()],
+        faces: vec![face.clone()],
+        kind: if vector {
+            ProjectType::AlongVector(DVec3::Y)
+        } else {
+            ProjectType::ClosestPoint
+        },
+        exact: true,
+    };
+    run(d, &spec).unwrap()
+}
+
+/// Entspricht die Linie der Strecke `a … b` (Richtung egal)?
+fn is_segment(g: &Included, a: DVec3, b: DVec3) -> bool {
+    let Included::Line(p, q) = g else {
+        return false;
+    };
+    let near = |x: DVec3, y: DVec3| x.distance(y) < 1e-3;
+    (near(*p, a) && near(*q, b)) || (near(*p, b) && near(*q, a))
+}
+
+/// „Entlang Vektor“ (Y): quer wird ein voller Kreis (vorn und hinten), längs zwei Linien, schräg
+/// eine Ellipse.
+#[test]
+fn an_axis_along_a_vector_is_exact_on_both_sides_of_a_mantle() {
+    let mut d = Document::new();
+    let (cylinder, cone) = mantles(&mut d);
+    for (face, x, r) in [(&cylinder, 0.0, 20.0), (&cone, 100.0, 12.5)] {
+        let across = axis_in_front(&mut d, (x - 35.0, 30.0), (x + 35.0, 30.0));
+        let got = exact_axis(&d, &across, face, true);
+        let [Included::Circle { c, r: got_r, .. }] = got.as_slice() else {
+            panic!("ein Kreis erwartet: {got:?}")
+        };
+        assert!((got_r - r).abs() < 1e-3, "{got_r} statt {r}");
+        assert!(c.distance(DVec3::new(x, 0.0, 30.0)) < 1e-3, "{c}");
+    }
+
+    // z 4…46 samt Überstand, 5 mm neben der Mitte: y ±√(400 − 25) = ±19,365.
+    let along = axis_in_front(&mut d, (5.0, 7.5), (5.0, 42.5));
+    let got = exact_axis(&d, &along, &cylinder, true);
+    assert_eq!(got.len(), 2, "{got:?}");
+    for y in [-19.365, 19.365] {
+        let (a, b) = (DVec3::new(5.0, y, 4.0), DVec3::new(5.0, y, 46.0));
+        assert!(got.iter().any(|g| is_segment(g, a, b)), "y {y}: {got:?}");
+    }
+    let along = axis_in_front(&mut d, (100.0, 7.5), (100.0, 42.5));
+    let got = exact_axis(&d, &along, &cone, true);
+    assert_eq!(got.len(), 2, "{got:?}");
+    for s in [-1.0, 1.0] {
+        let at = |z: f64| DVec3::new(100.0, s * (20.0 - 0.25 * z), z);
+        assert!(
+            got.iter().any(|g| is_segment(g, at(4.0), at(46.0))),
+            "{got:?}"
+        );
+    }
+
+    let slanted = axis_in_front(&mut d, (-35.0, 15.0), (35.0, 45.0));
+    let got = exact_axis(&d, &slanted, &cylinder, true);
+    let [Included::Ellipse { .. }] = got.as_slice() else {
+        panic!("eine Ellipse erwartet: {got:?}")
+    };
+}
+
+/// „Nächster Punkt“: längs wird genau eine Linie auf der Seite der Achse, quer und schräg bleibt es
+/// ein Spline.
+#[test]
+fn an_axis_to_the_closest_point_is_exact_only_along_the_mantle() {
+    let mut d = Document::new();
+    let (cylinder, cone) = mantles(&mut d);
+    let along = axis_in_front(&mut d, (5.0, 7.5), (5.0, 42.5));
+    let got = exact_axis(&d, &along, &cylinder, false);
+    let at = |z: f64| DVec3::new(2.481, -19.846, z);
+    assert!(
+        got.len() == 1 && is_segment(&got[0], at(4.0), at(46.0)),
+        "{got:?}"
+    );
+    let along = axis_in_front(&mut d, (100.0, 7.5), (100.0, 42.5));
+    let got = exact_axis(&d, &along, &cone, false);
+    let (a, b) = (
+        DVec3::new(100.0, -20.0, 0.0),
+        DVec3::new(100.0, -10.353, 38.588),
+    );
+    assert!(got.len() == 1 && is_segment(&got[0], a, b), "{got:?}");
+
+    for (a, b) in [((-35.0, 30.0), (35.0, 30.0)), ((-35.0, 15.0), (35.0, 45.0))] {
+        let axis = axis_in_front(&mut d, a, b);
+        let got = exact_axis(&d, &axis, &cylinder, false);
+        assert!(
+            matches!(got.as_slice(), [Included::Spline { .. }]),
+            "{got:?}"
+        );
+    }
+}
+
+/// Auf der ebenen Fläche bleibt es bei beiden Arten eine Linie; ohne `exact` (ältere Dateien)
+/// rechnet der Mantel wie bisher nur die Vorderseite als Spline.
+#[test]
+fn an_exact_axis_on_a_plane_is_a_line_and_old_projections_keep_their_curves() {
+    let mut d = Document::new();
+    let (cylinder, _) = mantles(&mut d);
+    let (_, top) = big_box(&mut d);
+    let axis = CurveSource::OriginAxis(planora_feature::planes::StdAxis::X);
+    let mut spec = axis_spec(axis, top);
+    spec.exact = true;
+    let (a, b) = (DVec3::new(1.75, 0.0, 20.0), DVec3::new(22.5, 0.0, 20.0));
+    for kind in [
+        ProjectType::ClosestPoint,
+        ProjectType::AlongVector(DVec3::Z),
+    ] {
+        spec.kind = kind;
+        let got = run(&d, &spec).unwrap();
+        assert!(got.len() == 1 && is_segment(&got[0], a, b), "{got:?}");
+    }
+
+    let across = axis_in_front(&mut d, (-35.0, 30.0), (35.0, 30.0));
+    let spec = SurfaceProjection {
+        kind: ProjectType::AlongVector(DVec3::Y),
+        ..axis_spec(across, cylinder)
+    };
+    let got = run(&d, &spec).unwrap();
+    let [Included::Spline { .. }] = got.as_slice() else {
+        panic!("ein Spline erwartet: {got:?}")
+    };
+    assert!(samples(&got[0]).iter().all(|p| p.y < 1e-3), "nur vorn");
 }
