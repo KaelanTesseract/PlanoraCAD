@@ -281,7 +281,8 @@ impl FaceWindow for OffsetFaceForm {
         let anchor = self.faces.anchor().and_then(|(at, n)| match &self.source {
             None => Some((at, n)),
             Some(s) => {
-                let dir = if s.against? { -n } else { n };
+                let against = s.against.or(self.faces.anchor_sinks())?;
+                let dir = if against { -n } else { n };
                 Some((at - dir * s.value, dir))
             }
         });

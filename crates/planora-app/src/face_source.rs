@@ -23,7 +23,9 @@ pub struct FaceSource {
     pub value: f64,
     pub formula: Option<String>,
     /// Zeigt die Außennormale der Fläche gegen die Richtung, in der der Wert wächst? (Nach unten
-    /// extrudiert, beim Ausschneiden umgekehrt.) `None`: Es gibt keine Richtung, also keinen Pfeil.
+    /// extrudiert, beim Ausschneiden umgekehrt.) `None`: Das steht nicht an der Fläche allein
+    /// (Fase, Rundung mit freier Form), sondern an ihren Nachbarn
+    /// ([`FaceList::anchor_sinks`](crate::face_picks::FaceList::anchor_sinks)).
     pub against: Option<bool>,
     /// Bei einer schrägen Wand: ihre Linie in der Skizze `feature`. Der Wert beginnt bei 0.
     pub line: Option<WallLine>,

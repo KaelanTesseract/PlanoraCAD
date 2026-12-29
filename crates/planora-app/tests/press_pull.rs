@@ -1342,6 +1342,109 @@ fn a_fillet_has_an_arrow_on_its_face() {
     assert!(g.dir.dot(d) < 0.0);
 }
 
+/// Der Pfeil einer Rundung sitzt in der Mitte der Fläche, nicht an ihrem Fuß (Handtest dev.10).
+#[test]
+fn the_arrow_of_a_fillet_sits_in_the_middle_of_its_face() {
+    let (mut rig, _, round) = rounded();
+    select(&mut rig, 0, round);
+    rig.press(Key::Q);
+    let g = rig.st().extrude_grip.expect("Pfeil").spec;
+    let at = g.origin + g.dir * g.side1;
+    assert!((at.z - 10.0).abs() < 1e-6, "Quader 20 hoch: {at}");
+    assert!((g.dir.x.abs() - g.dir.y.abs()).abs() < 1e-3, "{}", g.dir);
+}
+
+/// Kante des ersten Körpers, die bei `(x, y)` senkrecht steht.
+fn upright(s: &AppState, x: f64, y: f64) -> Id<planora_kernel::Edge> {
+    let solid = &s.bodies[0].solid;
+    let on = |v| {
+        let p = solid.vertices[v].point;
+        (p.x - x).abs() < 1e-9 && (p.y - y).abs() < 1e-9
+    };
+    let mut all = solid.edges.iter();
+    all.find(|(_, e)| on(e.start) && on(e.end))
+        .expect("Kante")
+        .0
+}
+
+/// Q auf der Fase (Abstand 2) der senkrechten Kante bei `(x, y)`: der Pfeil des Fensters.
+fn chamfer_arrow(rig: &mut Rig, x: f64, y: f64) -> planora_app::extrude_grip::ExtrudeGripSpec {
+    let s = rig.st();
+    let edge = upright(s, x, y);
+    s.add_blend(0, &[edge], BlendArt::FaseGleich { abstand: 2.0 }, false)
+        .unwrap();
+    let id = s.document.features().last().unwrap().id;
+    s.set_selection(None);
+    let own = |f: &Face| f.tag.as_ref().is_some_and(|t| t.origin == id.0);
+    let solid = s.bodies[0].solid.clone();
+    let face = solid.faces.iter().find(|(_, f)| own(f)).unwrap().0;
+    rig.settle();
+    select(rig, 0, face);
+    rig.press(Key::Q);
+    assert_eq!(form(rig).value(D), 2.0);
+    rig.st().extrude_grip.expect("Pfeil").spec
+}
+
+/// Handtest dev.10: Auch eine Fase hat einen Pfeil, in der Mitte ihrer Fläche und quer zu ihr. An
+/// einer Außenkante weicht sie mit wachsendem Abstand in den Körper zurück.
+#[test]
+fn a_chamfer_has_an_arrow_into_the_body() {
+    let (mut rig, _) = box_rig();
+    let (lo, hi) = bounds(rig.st(), 0);
+    let g = chamfer_arrow(&mut rig, lo.x, lo.y);
+    assert_eq!(g.side1, 2.0);
+    let at = g.origin + g.dir * g.side1;
+    let middle = DVec3::new(lo.x + 1.0, lo.y + 1.0, 0.5 * (lo.z + hi.z));
+    assert!((at - middle).length() < 1e-6, "{at}");
+    let inward = DVec3::new(1.0, 1.0, 0.0).normalize();
+    assert!((g.dir - inward).length() < 1e-6, "{}", g.dir);
+}
+
+/// In einer Innenecke füllt die Fase auf: Mit wachsendem Abstand kommt sie heraus.
+#[test]
+fn a_chamfer_in_an_inner_corner_grows_outward() {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let xy = SketchPlane::Standard(StandardPlane::XY);
+    let sk = s.add_sketch(xy).unwrap();
+    s.open_sketch(sk).unwrap();
+    let (_, sketch) = s.session_sketch_mut().unwrap();
+    let corners = [
+        (0.0, 0.0),
+        (40.0, 0.0),
+        (40.0, 10.0),
+        (10.0, 10.0),
+        (10.0, 30.0),
+        (0.0, 30.0),
+    ];
+    let points = corners.map(|(x, y)| sketch.add_point(x, y).unwrap());
+    for i in 0..points.len() {
+        let next = points[(i + 1) % points.len()];
+        sketch.add_line(points[i], next).unwrap();
+    }
+    s.close_sketch();
+    let kind = FeatureKind::Extrude {
+        sketch: sk,
+        profiles: ProfileSel::Index(0),
+        height: 20.0,
+        taper: 0.0,
+        options: Some(Box::new(ExtrudeOptions::default())),
+    };
+    s.document.add_feature("Winkel", kind).unwrap();
+    s.refresh();
+    s.set_selection(None);
+    s.selected_body = None;
+    s.selected_feature = None;
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    let g = chamfer_arrow(&mut rig, 10.0, 10.0);
+    let at = g.origin + g.dir * g.side1;
+    let middle = DVec3::new(11.0, 11.0, 10.0);
+    assert!((at - middle).length() < 1e-6, "{at}");
+    let outward = DVec3::new(1.0, 1.0, 0.0).normalize();
+    assert!((g.dir - outward).length() < 1e-6, "{}", g.dir);
+}
+
 /// Messung B14: Fragt „Drücken/Ziehen“ nach der Auswahl, hellt das Profil unter dem Zeiger auf.
 #[test]
 fn asking_lights_the_profile_under_the_pointer() {
