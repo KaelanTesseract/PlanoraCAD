@@ -94,6 +94,9 @@ pub fn input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mut A
         show(ui, state);
         return true;
     }
+    if rests(ui, state) {
+        return true;
+    }
     let (Some(target), None) = (target(state), &state.drag_select) else {
         return false;
     };
@@ -138,6 +141,25 @@ pub fn input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mut A
     true
 }
 
+/// Ruht der Zeiger noch dort, wo er in der Liste gewählt hat? Unter ihm liegt dann meist die
+/// vordere Fläche: Leuchtete sie sofort auf, sähe es aus, als wäre sie gewählt.
+fn rests(ui: &egui::Ui, state: &mut AppState) -> bool {
+    let Some(at) = state.hold_menu_rest else {
+        return false;
+    };
+    let still = ui.input(|i| {
+        let p = &i.pointer;
+        let pressed = p.any_down() || p.any_pressed() || p.any_released();
+        // Das Bild der Wahl selbst zeigt noch die Liste; ab dem nächsten zählt jede Taste.
+        !pressed && p.latest_pos() == Some(at)
+    });
+    let still = still && !state.pick_mode_active();
+    if !still {
+        state.hold_menu_rest = None;
+    }
+    still
+}
+
 /// Esc schließt nur dieses Fenster; vor allen Dialogen aufrufen.
 pub fn take_escape(ctx: &egui::Context, state: &mut AppState) -> bool {
     if state.hold_menu.is_none() || !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -155,6 +177,17 @@ pub fn take_escape(ctx: &egui::Context, state: &mut AppState) -> bool {
 fn close(state: &mut AppState) {
     state.hold_menu = None;
     state.set_hover(None);
+}
+
+/// Umriss der Fläche unter der Zeile des Zeigers, über dem Modell: Die hinteren Flächen verdeckt
+/// der Körper sonst, und beide Zeilen heißen wie in Fusion „Fläche“.
+pub fn outlines(state: &AppState, pv: &crate::view_panes::PaneView) -> Vec<egui::Shape> {
+    let (Some(_), Some(Pick::Face(face))) = (&state.hold_menu, state.hover) else {
+        return Vec::new();
+    };
+    let stroke = egui::Stroke::new(2.0, crate::theme::accent(state.dark));
+    let target = crate::measure_target::MeasureTarget::Face(face);
+    crate::material_dialog::target_outline(state, pv, &target, stroke)
 }
 
 fn show(ui: &egui::Ui, state: &mut AppState) {
@@ -212,7 +245,10 @@ fn show(ui: &egui::Ui, state: &mut AppState) {
         let at = menu.depth.get(i).map(|l| l.at);
         close(state);
         match menu.target {
-            Target::Selection => state.apply_selection(&[pick], menu.mode),
+            Target::Selection => {
+                state.apply_selection(&[pick], menu.mode);
+                state.hold_menu_rest = ui.input(|i| i.pointer.latest_pos());
+            }
             Target::Field => {
                 if let Some(p) = state.plane_pick.as_mut() {
                     p.clicked = Some(PlaneClick::View(pick));

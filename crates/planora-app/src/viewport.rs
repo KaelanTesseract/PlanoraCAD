@@ -1283,6 +1283,12 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     {
         state.cancel_drag_select();
     }
+    if sketching {
+        // Eine Skizze öffnet sich über der Liste von „Klicken und Halten“: Die Liste gilt nicht
+        // mehr und nähme sonst das nächste Esc.
+        state.hold_menu = None;
+        state.hold_menu_rest = None;
+    }
     if nav_tool_busy {
         // Ein Navigationswerkzeug ist aktiv (TP 8 E2): Klicks gehören ihm, nichts wird gewählt
         // oder hervorgehoben.
@@ -2040,6 +2046,7 @@ fn paint_pane(
     overlay.extend(crate::access_dialog::pick_outlines(state, &pv));
     overlay.extend(crate::select_boundary::pick_outlines(state, &pv));
     overlay.extend(crate::select_seed::pick_outlines(state, &pv));
+    overlay.extend(crate::hold_menu::outlines(state, &pv));
     overlay.extend(crate::center_of_mass::glyph_shapes(state, &pv));
     // Rahmen, Linienzug oder Weg einer laufenden Ziehauswahl (TP 8) obenauf, nur im Fenster, in
     // dem sie begann (ohne Ziehauswahl der Rahmen des Fenster-Zooms im aktiven).

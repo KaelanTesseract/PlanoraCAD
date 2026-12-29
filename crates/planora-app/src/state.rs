@@ -351,6 +351,9 @@ pub struct AppState {
     pub drag_select: Option<crate::select_drag::DragSelect>,
     /// Das Fenster nach „Klicken und Halten“ ([`crate::hold_menu`]).
     pub hold_menu: Option<crate::hold_menu::HoldMenu>,
+    /// Wo der Zeiger beim Wählen in dieser Liste stand; solange er dort ruht, hellt die Ansicht
+    /// nichts auf.
+    pub hold_menu_rest: Option<egui::Pos2>,
     /// Eine Ziehauswahl wurde mit der rechten Taste abgebrochen und die Taste ist noch nicht
     /// losgelassen: Der Rechtsklick, den das Loslassen auslöst, gilt nicht (kein Wählen, kein
     /// Menü).
@@ -1795,6 +1798,7 @@ impl AppState {
             tools_changed: false,
             drag_select: None,
             hold_menu: None,
+            hold_menu_rest: None,
             drag_right_abort: false,
             panes: ViewPanes::single(OrbitCamera::default()),
             nav_tool: None,
