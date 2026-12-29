@@ -5094,7 +5094,8 @@ nicht genormt ist, fehlt oder ist hier vermerkt:
   es ISO 965-2), heißen in der Liste aber 6H und 6g.
 - **Metrisch, Steigung 0,2** (M1 bis M1,8) fehlt: Innen ist nur Grad 4 genormt, Td2(6) ist nicht
   belegt.
-- **Metrisch, 3. Wahl:** Nur M9 und M11 stehen in der Reihe (die mit Regelgewinde).
+- **Metrisch, 3. Wahl:** M9 und M11, seit dem 29.12.2026 auch M5.5, M15, M25, M28, M32, M35x1.5, M40, M50, M55, M58
+  und M62 (zwei öffentliche Tabellen, Adressen in `iso.rs`). M17, M26, M38 und M35x2 stehen nur in einer und fehlen.
 - **Unified, Abweichungen zur Tabelle:** #12-32 UNEF 2A (Tabelle rechnet mit LE = D statt 9 P,
   0,0001 bis 0,0002 Zoll) und 1 1/2-18 UNEF 2B Kern max (Tabelle 1,452, Formel 1,453 Zoll). Sonst
   höchstens 0,0001 Zoll Rundungsunterschied.

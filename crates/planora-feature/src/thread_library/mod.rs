@@ -132,10 +132,16 @@ pub fn taper_dims(s: ThreadStandard, designation: &str) -> Option<TaperDims> {
     }
 }
 
+/// Größen, die als Vorschlag taugen: metrisch nur die mit Regelgewinde.
+fn suggested(s: ThreadStandard) -> impl Iterator<Item = &'static ThreadSize> {
+    let fits = move |z: &&ThreadSize| s != ThreadStandard::IsoMetric || iso::has_coarse(z.label);
+    sizes(s).iter().filter(fits)
+}
+
 /// Regelgewinde der Größe, deren Nenndurchmesser `diameter` am nächsten liegt. Bei gleichem
 /// Abstand gewinnt innen die kleinere, außen die größere Größe.
 pub fn suggest(s: ThreadStandard, diameter: f64, internal: bool) -> Option<String> {
-    let list = sizes(s).iter().map(|z| (z.label, z.nominal));
+    let list = suggested(s).map(|z| (z.label, z.nominal));
     let size = nearest(list, diameter, !internal)?;
     designations(s, size).into_iter().next()
 }
@@ -144,7 +150,7 @@ pub fn suggest(s: ThreadStandard, diameter: f64, internal: bool) -> Option<Strin
 /// diesem Durchmesser; bei Gleichstand die kleinere Größe. Der Kerndurchmesser ist die Mitte des
 /// Toleranzfelds wie in [`dims`]: Zu Ø 10 gehört M12, zu Ø 8,5 M10.
 pub fn suggest_for_hole(s: ThreadStandard, drill: f64) -> Option<String> {
-    let list = sizes(s).iter().filter_map(|size| {
+    let list = suggested(s).filter_map(|size| {
         let designation = designations(s, size.label).into_iter().next()?;
         // Kegelige Gewinde haben nur das Kernloch.
         let core = classes(s, true)

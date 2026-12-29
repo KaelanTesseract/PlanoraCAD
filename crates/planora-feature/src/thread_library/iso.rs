@@ -3,6 +3,11 @@
 //! Quellen:
 //! - Durchmesser und Steigungen: ISO 261:1998, Tabelle 2, als IS 4218 (Part 2):2001,
 //!   https://law.resource.org/pub/in/bis/S01/is.4218.2.2001.pdf
+//! - 3. Wahl (M5.5, M15, M25, M28, M32, M35, M40, M50, M55, M58, M62; Zugriff 2026-12-29): nur
+//!   Steigungen, die beide Tabellen nennen,
+//!   https://www.engineeringtoolbox.com/metric-threads-d_777.html und
+//!   https://de.wikipedia.org/wiki/Metrisches_ISO-Gewinde. M17, M26, M38 und M35x2 stehen nur in
+//!   einer davon und fehlen. Die Maße folgen aus denselben Formeln und Toleranzen wie bei den anderen.
 //! - es (Lage g), TD1, Td: ISO 965-1:2013, Tabellen 1 bis 3, öffentliche Vorschau
 //!   https://standards.iteh.ai/catalog/standards/sist/7569b74a-66b1-4c25-b2d4-70cac97b2741/iso-965-1-2013
 //!   (Katalogseite, Inhalt per Skript geladen; die frühere Adresse unter cdn.standards.iteh.ai
@@ -67,6 +72,7 @@ series! {
     "M4" 4.0: [0.7, 0.5];
     "M4.5" 4.5: [0.75, 0.5];
     "M5" 5.0: [0.8, 0.5];
+    "M5.5" 5.5: [0.5];
     "M6" 6.0: [1.0, 0.75];
     "M7" 7.0: [1.0, 0.75];
     "M8" 8.0: [1.25, 1.0, 0.75];
@@ -75,22 +81,32 @@ series! {
     "M11" 11.0: [1.5, 1.0, 0.75];
     "M12" 12.0: [1.75, 1.5, 1.25, 1.0];
     "M14" 14.0: [2.0, 1.5, 1.25, 1.0];
+    "M15" 15.0: [1.5, 1.0];
     "M16" 16.0: [2.0, 1.5, 1.0];
     "M18" 18.0: [2.5, 2.0, 1.5, 1.0];
     "M20" 20.0: [2.5, 2.0, 1.5, 1.0];
     "M22" 22.0: [2.5, 2.0, 1.5, 1.0];
     "M24" 24.0: [3.0, 2.0, 1.5, 1.0];
+    "M25" 25.0: [2.0, 1.5, 1.0];
     "M27" 27.0: [3.0, 2.0, 1.5, 1.0];
+    "M28" 28.0: [2.0, 1.5, 1.0];
     "M30" 30.0: [3.5, 3.0, 2.0, 1.5, 1.0];
+    "M32" 32.0: [2.0, 1.5];
     "M33" 33.0: [3.5, 3.0, 2.0, 1.5];
+    "M35" 35.0: [1.5];
     "M36" 36.0: [4.0, 3.0, 2.0, 1.5];
     "M39" 39.0: [4.0, 3.0, 2.0, 1.5];
+    "M40" 40.0: [3.0, 2.0, 1.5];
     "M42" 42.0: [4.5, 4.0, 3.0, 2.0, 1.5];
     "M45" 45.0: [4.5, 4.0, 3.0, 2.0, 1.5];
     "M48" 48.0: [5.0, 4.0, 3.0, 2.0, 1.5];
+    "M50" 50.0: [3.0, 2.0, 1.5];
     "M52" 52.0: [5.0, 4.0, 3.0, 2.0, 1.5];
+    "M55" 55.0: [4.0, 3.0, 2.0, 1.5];
     "M56" 56.0: [5.5, 4.0, 3.0, 2.0, 1.5];
+    "M58" 58.0: [4.0, 3.0, 2.0, 1.5];
     "M60" 60.0: [5.5, 4.0, 3.0, 2.0, 1.5];
+    "M62" 62.0: [4.0, 3.0, 2.0, 1.5];
     "M64" 64.0: [6.0, 4.0, 3.0, 2.0, 1.5];
 }
 
@@ -187,6 +203,15 @@ fn external_pitch_tolerance(nominal: f64, pitch: f64, td2_6: u16) -> Option<u16>
 
 fn label_of(size: &ThreadSize, pitch: f64) -> String {
     format!("{}x{pitch}", size.label)
+}
+
+/// Größen ohne Regelgewinde (3. Wahl): Man wählt sie von Hand, vorgeschlagen werden sie nicht.
+const FINE_ONLY: &[&str] = &[
+    "M5.5", "M15", "M25", "M28", "M32", "M35", "M40", "M50", "M55", "M58", "M62",
+];
+
+pub(super) fn has_coarse(size: &str) -> bool {
+    !FINE_ONLY.contains(&size)
 }
 
 pub(super) fn designations(size: &str) -> Vec<String> {
