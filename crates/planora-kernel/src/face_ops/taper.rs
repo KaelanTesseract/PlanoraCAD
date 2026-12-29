@@ -694,7 +694,7 @@ impl Parts {
                 };
                 let old = from[a.index()];
                 (a != b && old == from[b.index()])
-                    .then(|| (old, solid.edges[Id::from_index(i)].curve.clone()))
+                    .then(|| (old, solid.edges[solid.edges.nth(i)].curve.clone()))
             })
             .collect();
         Ok(Parts {
@@ -712,7 +712,7 @@ impl Parts {
             let mid = e.curve.point(0.5 * (e.t0 + e.t1));
             for (i, u) in edge_uses(&self.solid).iter().enumerate() {
                 let [(a, ..), (b, ..)] = u[..] else { continue };
-                let c = &self.solid.edges[Id::from_index(i)];
+                let c = &self.solid.edges[self.solid.edges.nth(i)];
                 let q = c.curve.point(c.curve.project(mid));
                 let on = q.distance(mid) <= tol.linear * 10.0;
                 let surface = |f: Id<Face>| &self.solid.faces[f].surface;

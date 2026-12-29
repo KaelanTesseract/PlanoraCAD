@@ -204,7 +204,7 @@ pub(super) fn resized_with(
         .ok_or_else(|| trim(tr!("kernel-thread-cutout-lost")))?;
     for id in sized.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
         let face = &mut sized.faces[id];
-        face.tag = own_index(face).and_then(|i| solid.faces[Id::from_index(i)].tag.clone());
+        face.tag = own_index(face).and_then(|i| solid.faces[solid.faces.nth(i)].tag.clone());
     }
     let (span, reaches) = cut.on_wall([wall.low, wall.high], tol)?;
     let after = CutWall::new(&sized, new, tol).ok_or(ThreadFormError::Wall)?;

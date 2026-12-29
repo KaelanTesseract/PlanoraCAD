@@ -145,7 +145,7 @@ impl BodyPoints {
     fn new(solid: &Solid) -> Self {
         let disc = Discretizer::new(solid, TessellationOptions::default().chord_tolerance);
         let edges = (0..solid.edges.len())
-            .flat_map(|i| disc.edge_polyline(solid, Id::from_index(i)))
+            .flat_map(|i| disc.edge_polyline(solid, solid.edges.nth(i)))
             .collect();
         let curved = solid
             .faces

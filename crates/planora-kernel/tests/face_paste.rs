@@ -653,7 +653,7 @@ fn a_cone_hole_ends_in_its_tip() {
         let (s, by) = (moved(&s, &turn), turn * far() * turn.inverse());
         want(
             &format!("überkopf {top}"),
-            paste_at(&s, &f, &[by]),
+            paste_at(&s, &same_faces(&s, &f), &[by]),
             volume,
             faces,
         );

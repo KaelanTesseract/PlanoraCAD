@@ -765,3 +765,50 @@ fn a_hole_inserted_before_a_later_feature_is_carried_along() {
     );
     assert_eq!(d.body_creator(bodies[0]), q);
 }
+
+/// Kegelige Gewinde (NPT, Rc) sind im Körper glatte Kegel. Fase und Rundung gehen an ihrer Mündung
+/// wie an jeder Kegelbohrung; ein Maß, das nicht passt, bekommt eine Meldung.
+#[test]
+fn the_mouth_of_a_tapered_hole_takes_chamfers_and_fillets() {
+    use planora_kernel::{AnalyticKernel, BlendEdge, BlendKind, BlendRequest, Kernel};
+    let names = [
+        (ThreadStandard::RcTaper, "Rc 1/4"),
+        (ThreadStandard::Npt, "1/4 - 18 NPT"),
+    ];
+    for (standard, name) in names {
+        let (mut d, _, s, ids) = mit_punkten(&[(30.0, 30.0)]);
+        let mut h = einfach(s, &ids);
+        h.tap = HoleTap::tapered(standard, name).unwrap();
+        let (_, r) = bohre(&mut d, h);
+        let body = d.body(r).unwrap();
+        let mouth = body.edges.iter().find(|(_, e)| {
+            matches!(&e.curve, planora_kernel::Curve::Circle { frame, .. }
+                if (frame.origin.z - 40.0).abs() < 1e-9)
+        });
+        let edge = mouth.expect("Rand der Mündung").0;
+        let blend = |kind: BlendKind| {
+            AnalyticKernel::default().blend(
+                body,
+                &BlendRequest {
+                    edges: vec![BlendEdge {
+                        edge,
+                        first_face: None,
+                    }],
+                    kind,
+                    tangent_chain: true,
+                },
+            )
+        };
+        for kind in [
+            BlendKind::ChamferEqual { distance: 0.5 },
+            BlendKind::Fillet { radius: 0.5 },
+        ] {
+            let done = blend(kind.clone()).unwrap_or_else(|e| panic!("{name} {kind:?}: {e}"));
+            planora_kernel::validate(&done.solid).unwrap();
+            let less = volume(body) - volume(&done.solid);
+            assert!(less > 0.5 && less < 10.0, "{name} {kind:?}: {less}");
+        }
+        let error = blend(BlendKind::ChamferEqual { distance: 60.0 }).unwrap_err();
+        assert!(!error.to_string().is_empty());
+    }
+}

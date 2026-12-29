@@ -1397,6 +1397,17 @@ fn shuffled_edges(s: &planora_kernel::Solid) -> planora_kernel::Solid {
 /// Der Körper `body` wird durch `solid` ersetzt, als wäre er neu berechnet worden.
 fn replace_solid(r: &mut Rig, body: usize, solid: planora_kernel::Solid) {
     let s = r.state();
+    // Das Netz gehört dazu: Seine Flächen und Kanten sind die des neuen Körpers.
+    let mesh = planora_mesh::tessellate(
+        &solid,
+        &planora_mesh::TessellationOptions {
+            chord_tolerance: s.chord_tolerance,
+        },
+    )
+    .unwrap();
+    s.bodies[body].pick_index = Arc::new(planora_render::PickBvh::build(&mesh));
+    s.bodies[body].edge_boxes = Arc::new(planora_render::EdgeBoxes::build(&mesh));
+    s.bodies[body].mesh = mesh;
     s.bodies[body].solid = Arc::new(solid);
     s.bodies[body].stamp += 1;
     s.bodies_revision += 1;
@@ -1527,6 +1538,22 @@ fn edge_is_refound_by_geometry() {
     };
     assert!(same(pa, pb) || same(pa, [pb[1], pb[0]]));
     assert!(r.state().info.is_none());
+}
+
+/// Restpunkt 18: Eine gewählte Ecke bleibt an ihrem Ort, wenn die Kanten neue Nummern bekommen.
+/// Vorher sprang sie an die Kante mit der alten Nummer.
+#[test]
+fn corner_stays_when_edges_are_renumbered() {
+    let mut r = Rig::new("planora-messen-ecke-nummern", false);
+    let corner = choose_corner(&mut r);
+    let old = Arc::clone(&r.state().bodies[1].solid);
+    replace_solid(&mut r, 1, shuffled_edges(&old));
+    r.settle();
+    match r.sel()[0] {
+        Some(MeasureTarget::Point { at, .. }) => assert_eq!(at, corner),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(shown_x(&r), Some(corner.x));
 }
 
 #[test]

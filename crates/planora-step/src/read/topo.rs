@@ -208,21 +208,24 @@ impl RawBody {
                 e.curve.clone(),
                 e.t0,
                 e.t1,
-                Id::from_index(e.start),
-                Id::from_index(e.end),
+                solid.vertices.nth(e.start),
+                solid.vertices.nth(e.end),
             );
         }
-        let kernel_loop = |lp: &[RawHalfEdge]| Loop {
+        let kernel_loop = |solid: &Solid, lp: &[RawHalfEdge]| Loop {
             half_edges: lp
                 .iter()
                 .map(|he| HalfEdge {
-                    edge: Id::from_index(he.edge),
+                    edge: solid.edges.nth(he.edge),
                     forward: he.forward,
                 })
                 .collect(),
         };
         for f in &self.faces {
-            let mut inner: Vec<Loop> = f.loops.iter().skip(1).map(|l| kernel_loop(l)).collect();
+            let mut inner: Vec<Loop> = {
+                let holes = f.loops.iter().skip(1);
+                holes.map(|l| kernel_loop(&solid, l)).collect()
+            };
             if let Surface::Plane { frame } = &f.surface {
                 for &m in &f.pole_marks {
                     let Some(v) = self.vertices.iter().position(|p| p.distance(m) <= tol) else {
@@ -233,7 +236,7 @@ impl RawBody {
                         origin: p,
                         dir: frame.x,
                     };
-                    let v = Id::from_index(v);
+                    let v = solid.vertices.nth(v);
                     let edge = solid.add_edge(line, 0.0, 0.0, v, v);
                     inner.push(Loop {
                         half_edges: vec![HalfEdge {
@@ -243,13 +246,12 @@ impl RawBody {
                     });
                 }
             }
+            let outer = f.loops.first();
+            let outer = outer.map_or(Loop { half_edges: vec![] }, |l| kernel_loop(&solid, l));
             solid.add_face(Face {
                 surface: f.surface.clone(),
                 same_sense: f.same_sense,
-                outer: f
-                    .loops
-                    .first()
-                    .map_or(Loop { half_edges: vec![] }, |l| kernel_loop(l)),
+                outer,
                 inner,
                 patch: f.patch,
                 tag: Some(f.tag.clone()),
@@ -259,7 +261,7 @@ impl RawBody {
             .shells
             .iter()
             .map(|s| Shell {
-                faces: s.faces.iter().map(|&f| Id::from_index(f)).collect(),
+                faces: s.faces.iter().map(|&f| solid.faces.nth(f)).collect(),
             })
             .collect();
         solid
@@ -1172,7 +1174,7 @@ pub fn count_faces(file: &StepFile, items: &[u64]) -> Result<usize, Skip> {
 fn face_name(solid: &Solid, i: usize) -> String {
     match solid
         .faces
-        .get(Id::from_index(i))
+        .get(solid.faces.nth(i))
         .and_then(|f| f.tag.as_ref())
     {
         Some(t) => tr!("step-quoted", text = role_label(&t.role)),
@@ -1182,7 +1184,7 @@ fn face_name(solid: &Solid, i: usize) -> String {
 
 /// Ort der Kante mit dem Kernel-Index `i` (Mitte) für Meldungen.
 fn edge_place(solid: &Solid, i: usize) -> String {
-    match solid.edges.get(Id::from_index(i)) {
+    match solid.edges.get(solid.edges.nth(i)) {
         Some(e) => place(e.curve.point(0.5 * (e.t0 + e.t1))),
         None => "(?)".into(),
     }

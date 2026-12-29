@@ -242,7 +242,7 @@ fn opened(s: &Solid) -> Option<Solid> {
         if us.len() <= 2 {
             continue;
         }
-        let eid: Id<Edge> = Id::from_index(i);
+        let eid = t.edges.nth(i);
         let pairs = edge_pairs(&t, eid, us)?;
         for pair in &pairs[1..] {
             let e = &t.edges[eid];
@@ -297,7 +297,7 @@ fn opened(s: &Solid) -> Option<Solid> {
         let Some(&u) = us.first() else {
             continue;
         };
-        let eid: Id<Edge> = Id::from_index(i);
+        let eid = t.edges.nth(i);
         let (at_start, at_end) = (corners.at_start(u), corners.at_end(u));
         let (s0, s1) = if t.half_edge_at(u).forward {
             (at_start, at_end)

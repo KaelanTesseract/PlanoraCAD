@@ -13,6 +13,7 @@ pub mod extrude_taper;
 pub mod face_merge;
 pub mod face_ops;
 pub mod face_profile;
+pub mod foreign;
 pub mod geometry;
 pub mod ids;
 pub mod kernel;
@@ -46,6 +47,7 @@ pub use extrude::extrude;
 pub use extrude_taper::extrude_tapered;
 pub use face_merge::{merge_same_faces, merge_same_faces_at, merge_split_faces_at};
 pub use face_profile::planar_face_profile;
+pub use foreign::{ForeignId, catch_foreign};
 pub use geometry::{
     Curve, CurveKind, Surface, SurfaceKind, UvRect, curve_is_freeform, nurbs_divisions,
 };

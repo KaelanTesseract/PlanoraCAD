@@ -645,7 +645,8 @@ fn edit_dialog_errors_speak_english() {
 fn blend_dialog_speaks_english() {
     with_lang(&english(), || {
         let mut d = Draw::new();
-        let (mut s, _, e) = box_with_fillet();
+        let (mut s, _, _) = box_with_fillet();
+        let e = edge_between(&s.bodies[0].solid, "Deckel", "Wand 3");
         s.set_selection(Some(Pick::Edge(EdgeRef { body: 0, edge: e })));
         let mut fillet = BlendDialog::fillet();
         let seen = d.show(&mut |ctx| {

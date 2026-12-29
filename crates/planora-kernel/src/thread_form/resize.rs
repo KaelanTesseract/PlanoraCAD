@@ -110,7 +110,7 @@ pub(super) fn offset_marked(
 fn finished(solid: &Solid, done: &mut Solid, tol: &Tolerance) -> Result<Vec<Solid>, FaceOpError> {
     for id in done.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
         let i = own_index(&done.faces[id]).ok_or_else(out_of_reach)?;
-        done.faces[id].tag = solid.faces[Id::from_index(i)].tag.clone();
+        done.faces[id].tag = solid.faces[solid.faces.nth(i)].tag.clone();
     }
     validate_with(done, tol).map_err(|e| FaceOpError::Unsupported(e.to_string()))?;
     Ok(split_lumps(done, tol))
@@ -176,7 +176,7 @@ fn offset_parts(
             Ok(mut done) => {
                 for id in done.faces.iter().map(|(id, _)| id).collect::<Vec<_>>() {
                     done.faces[id].tag = match own_index(&done.faces[id]) {
-                        Some(i) => solid.faces[Id::from_index(i)].tag.clone(),
+                        Some(i) => solid.faces[solid.faces.nth(i)].tag.clone(),
                         None => Some(FaceTag {
                             origin: 0,
                             role: STEP_ROLE.into(),

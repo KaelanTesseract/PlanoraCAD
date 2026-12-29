@@ -56,7 +56,7 @@ pub fn tessellate(solid: &Solid, options: &TessellationOptions) -> Result<Mesh, 
 /// daran eine Fläche, bekommen die beteiligten Kanten dort mehr Punkte (`separate`).
 pub fn tessellate_with(solid: &Solid, disc: &Discretizer) -> Result<Mesh, MeshError> {
     let mut polylines: Vec<Vec<DVec3>> = (0..solid.edges.len())
-        .map(|i| disc.edge_polyline(solid, Id::from_index(i)))
+        .map(|i| disc.edge_polyline(solid, solid.edges.nth(i)))
         .collect();
     let mut mesh = separating(
         solid,
@@ -89,7 +89,7 @@ pub fn tessellate_with(solid: &Solid, disc: &Discretizer) -> Result<Mesh, MeshEr
         .zip(adjacent)
         .enumerate()
         .map(|(i, (points, faces))| EdgeLine {
-            edge: Id::from_index(i),
+            edge: solid.edges.nth(i),
             points,
             faces,
         })
@@ -145,7 +145,8 @@ pub fn tessellate_face(
     face: Id<Face>,
     disc: &Discretizer,
 ) -> Result<Mesh, MeshError> {
-    let f = &solid.faces[face];
+    let fail = || MeshError::Triangulation(face.index());
+    let f = solid.faces.get(face).ok_or_else(fail)?;
     // Nur die eigenen Kantenzüge; die übrigen Einträge bleiben leer (werden nie gelesen).
     let mut polylines: Vec<Vec<DVec3>> = vec![Vec::new(); solid.edges.len()];
     let mut own: Vec<Id<Edge>> = Vec::new();

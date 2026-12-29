@@ -1,5 +1,6 @@
 use crate::construct_object::ConstructKind;
 use crate::history::{History, sketch_bytes};
+use crate::measure_topo::{refind_edge, refind_edge_end, refind_face};
 use crate::msg::Msg;
 use crate::select_filter::SelectionTools;
 use crate::selection::{SelectMode, Selection};
@@ -2210,7 +2211,7 @@ impl AppState {
             }
         }
         drop(kept);
-        self.bodies = bodies;
+        let before = std::mem::replace(&mut self.bodies, bodies);
         self.bodies_revision += 1;
         self.forget_gone_timeline_ids();
         let new: Vec<BodyRef> = self.bodies.iter().map(|b| b.source).collect();
@@ -2230,22 +2231,24 @@ impl AppState {
             .selection
             .items()
             .iter()
-            .filter_map(|&p| self.remap_pick(p, map))
+            .filter_map(|&p| self.remap_pick(p, &before, map))
             .collect();
         self.selection.apply(&picks, SelectMode::Replace);
-        self.hover = self.hover.and_then(|p| self.remap_pick(p, map));
+        self.hover = self.hover.and_then(|p| self.remap_pick(p, &before, map));
         // Markierungen bleiben nur, wenn jede Kante im selben Körper mit derselben Geometrie
         // wieder da ist; sonst ändert sich der Körper und die Markierung entfällt ganz.
         let marks: Option<Vec<EdgeRef>> = self
             .marked_edges
             .iter()
             .zip(&mark_keys)
-            .map(|(m, key)| match self.remap_pick(Pick::Edge(*m), map) {
-                Some(Pick::Edge(x)) => (edge_key(&self.bodies[x.body].solid, x.edge) == *key
-                    && key.is_some())
-                .then_some(x),
-                _ => None,
-            })
+            .map(
+                |(m, key)| match self.remap_pick(Pick::Edge(*m), &before, map) {
+                    Some(Pick::Edge(x)) => (edge_key(&self.bodies[x.body].solid, x.edge) == *key
+                        && key.is_some())
+                    .then_some(x),
+                    _ => None,
+                },
+            )
             .collect();
         self.marked_edges = marks.unwrap_or_default();
         if !failed.is_empty() {
@@ -2257,26 +2260,48 @@ impl AppState {
         }
     }
 
-    /// Bildet eine Auswahl auf den neuen Körperindex ab; gibt es die Fläche oder Kante im
-    /// neuen Körper nicht mehr, entfällt sie.
-    fn remap_pick(&self, pick: Pick, map: impl Fn(usize) -> Option<usize>) -> Option<Pick> {
+    /// Bildet eine Auswahl in den Körpern `before` auf die jetzigen ab. Fläche und Kante werden
+    /// im neuberechneten Körper wiedergesucht ([`crate::measure_topo`]); sind sie dort nicht
+    /// eindeutig zu finden, entfallen sie. Ihre alte Nummer kann dort etwas anderes sein.
+    fn remap_pick(
+        &self,
+        pick: Pick,
+        before: &[Body],
+        map: impl Fn(usize) -> Option<usize>,
+    ) -> Option<Pick> {
+        let solids = |old: usize| -> Option<(usize, &Arc<Solid>, &Arc<Solid>)> {
+            let new = map(old)?;
+            Some((new, &before.get(old)?.solid, &self.bodies.get(new)?.solid))
+        };
         match pick {
             Pick::Face(FaceRef { body, face }) => {
-                let body = map(body)?;
+                let (body, was, now) = solids(body)?;
                 // Ein Netz-Körper hat eine einzige Fläche ohne Kernel-Gegenstück.
-                if self.bodies[body].kind != BodyKind::Mesh {
-                    self.bodies[body].solid.faces.get(face)?;
-                }
+                let face = if self.bodies[body].kind == BodyKind::Mesh {
+                    face
+                } else if Arc::ptr_eq(was, now) {
+                    now.faces.contains(face).then_some(face)?
+                } else {
+                    refind_face(was, face, now)?
+                };
                 Some(Pick::Face(FaceRef { body, face }))
             }
             Pick::Edge(EdgeRef { body, edge }) => {
-                let body = map(body)?;
-                self.bodies[body].solid.edges.get(edge)?;
+                let (body, was, now) = solids(body)?;
+                let edge = if Arc::ptr_eq(was, now) {
+                    now.edges.contains(edge).then_some(edge)?
+                } else {
+                    refind_edge(was, edge, now)?
+                };
                 Some(Pick::Edge(EdgeRef { body, edge }))
             }
             Pick::Vertex { body, edge, end } => {
-                let body = map(body)?;
-                self.bodies[body].solid.edges.get(edge)?;
+                let (body, was, now) = solids(body)?;
+                let (edge, end) = if Arc::ptr_eq(was, now) {
+                    now.edges.contains(edge).then_some((edge, end))?
+                } else {
+                    refind_edge_end(was, (edge, end), now)?
+                };
                 Some(Pick::Vertex { body, edge, end })
             }
             // Eine Ebene hängt an keinem Körper; sie bleibt, solange sie gezeichnet wird.

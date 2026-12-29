@@ -147,15 +147,20 @@ pub fn curve_length(curve: &Curve, t0: f64, t1: f64) -> f64 {
     }
 }
 
+/// Länge der Kante; NaN, wenn sie nicht zum Körper gehört.
 pub fn edge_length(solid: &Solid, edge: Id<Edge>) -> f64 {
-    let e = &solid.edges[edge];
+    let Some(e) = solid.edges.get(edge) else {
+        return f64::NAN;
+    };
     curve_length(&e.curve, e.t0, e.t1)
 }
 
 /// Gesamte Randlänge einer Fläche (alle Ränder). Kanten, die in der Fläche zweimal vorkommen
 /// (Nähte), sind keine Ränder und zählen nicht.
 pub fn loop_length(solid: &Solid, face: Id<Face>) -> f64 {
-    let f = &solid.faces[face];
+    let Some(f) = solid.faces.get(face) else {
+        return f64::NAN;
+    };
     // Reihenfolge der Halbkanten: äußere Schleife, dann die inneren (feste Summationsreihenfolge,
     // damit das Ergebnis von Lauf zu Lauf bitgleich bleibt). Die Zählung dient nur zum
     // Entdoppeln nach `he.edge`, ihre Reihenfolge geht nie in die Summe ein.
@@ -245,7 +250,7 @@ pub fn profile_length(loops: &[Vec<(Curve, f64, f64)>]) -> f64 {
 /// Kreiskante (voll oder Bogen); andere Kurven sind keine Kreise.
 /// Eine NURBS-Kurve zählt, wenn sie innerhalb der Kerntoleranz ein Kreis ist (P1-5).
 pub fn edge_circle(solid: &Solid, edge: Id<Edge>) -> Option<Circle> {
-    let e = &solid.edges[edge];
+    let e = solid.edges.get(edge)?;
     match &e.curve {
         Curve::Nurbs(n) => nurbs_circle(n, e.t0, e.t1, Tolerance::default().linear),
         c => curve_arc(c, e.t0, e.t1).map(|(c, _)| c),
@@ -273,7 +278,7 @@ fn curve_arc(curve: &Curve, t0: f64, t1: f64) -> Option<(Circle, f64)> {
 /// Ebene Kreisfläche: eine Ebene, deren einziger Rand aus Stücken eines Kreises besteht, die
 /// zusammen den ganzen Kreis ergeben (Stücke auch als NURBS-Kreise, siehe [`edge_circle`]).
 pub fn face_circle(solid: &Solid, face: Id<Face>) -> Option<Circle> {
-    let f = &solid.faces[face];
+    let f = solid.faces.get(face)?;
     if !matches!(f.surface, Surface::Plane { .. }) || !f.inner.is_empty() {
         return None;
     }
@@ -312,7 +317,7 @@ fn is_fillet(tag: &Option<FaceTag>) -> bool {
 /// NURBS-Fläche, die innerhalb der Kerntoleranz ein Zylinder ist (P1-5), und Torus einer Rundung
 /// (dort der kleine Radius, die Achse ist die Torusachse).
 pub fn face_radius(solid: &Solid, face: Id<Face>) -> Option<(f64, DVec3, DVec3)> {
-    let f = &solid.faces[face];
+    let f = solid.faces.get(face)?;
     match &f.surface {
         Surface::Cylinder { frame, radius } => Some((*radius, frame.origin, frame.z)),
         Surface::Nurbs(_) => nurbs_cylinder(&face_geom(solid, face), Tolerance::default().linear),
@@ -331,6 +336,9 @@ pub fn face_radius(solid: &Solid, face: Id<Face>) -> Option<(f64, DVec3, DVec3)>
 /// Freiformfläche ließ sich nicht zerlegen, oder ein Zwischenwert war nicht endlich); das Fenster
 /// zeigt dann „nicht messbar“ statt eines falschen Werts.
 pub fn face_area(solid: &Solid, face: Id<Face>) -> f64 {
+    if !solid.faces.contains(face) {
+        return f64::NAN;
+    }
     let geom = face_geom(solid, face);
     match &geom.surface {
         Surface::Plane { frame } => plane_area(&geom, frame),

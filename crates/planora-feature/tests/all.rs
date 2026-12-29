@@ -94,6 +94,8 @@ mod face_edit;
 mod face_move;
 #[path = "feature_speaks_english.rs"]
 mod feature_speaks_english;
+#[path = "foreign_ids.rs"]
+mod foreign_ids;
 #[path = "formulas.rs"]
 mod formulas;
 #[path = "formulas_blend.rs"]

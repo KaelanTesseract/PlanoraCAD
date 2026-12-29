@@ -117,7 +117,7 @@ fn check(cases: Vec<Case>) {
             * DMat4::from_translation(DVec3::new(7.0, -3.0, 11.0));
         for (place, m) in [("", DMat4::IDENTITY), (", gedreht", turned)] {
             let s = k().transform(&c.body, &m).unwrap();
-            let line = match lean(&s, &faces, c.height, c.sides, &m) {
+            let line = match lean(&s, &same_faces(&s, &faces), c.height, c.sides, &m) {
                 Ok(b) => {
                     let (v, f) = (b.iter().map(volume).sum::<f64>(), b[0].faces.len());
                     let good = b.len() == 1 && f == c.faces && (v - c.volume).abs() < 2e-3;
