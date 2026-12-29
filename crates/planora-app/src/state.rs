@@ -5000,7 +5000,7 @@ impl AppState {
                 return Some((pick, false));
             }
         }
-        let mut best_edge: Option<(usize, bool, planora_render::EdgeHit)> = None;
+        let mut edge_hits: Vec<(usize, bool, planora_render::EdgeHit)> = Vec::new();
         for (body, b) in shown().filter(|_| filter.edges) {
             for (moved, cam, cuts) in &views {
                 if !at_place(body, *moved) {
@@ -5015,12 +5015,13 @@ impl AppState {
                     edge_px,
                     occluder,
                     *cuts,
-                ) && best_edge.is_none_or(|(_, _, h)| hit.pixel_distance < h.pixel_distance)
-                {
-                    best_edge = Some((body, *moved, hit));
+                ) {
+                    edge_hits.push((body, *moved, hit));
                 }
             }
         }
+        let spot = |(_, _, h): &(usize, bool, planora_render::EdgeHit)| (h.pixel_distance, h.depth);
+        let best_edge = planora_render::frontmost(edge_hits, spot, cam, viewport);
         if let Some((body, moved, hit)) = best_edge {
             let edge = hit.edge;
             return Some((Pick::Edge(EdgeRef { body, edge }), moved));

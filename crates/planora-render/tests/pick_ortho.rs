@@ -117,3 +117,42 @@ fn vertex_pick_ortho_same_as_perspective_at_front() {
         }
     }
 }
+
+/// Genau von oben und von unten gesehen decken sich obere und untere Kanten: Es gilt die vordere,
+/// auch wenn die hintere um Bruchteile eines Pixels näher am Zeiger liegt (Handtest dev.10,
+/// Stirnkante am Gewinde). Ebenso bei den Ecken.
+#[test]
+fn of_edges_on_top_of_each_other_the_front_one_wins() {
+    let size = 10.0_f64;
+    let mesh = cube_mesh(size);
+    let viewport = Vec2::new(1280.0, 800.0);
+    for (pitch, front) in [
+        (std::f32::consts::FRAC_PI_2, size),
+        (-std::f32::consts::FRAC_PI_2, 0.0),
+    ] {
+        let mut cam = OrbitCamera::from_yaw_pitch(Vec3::splat(5.0), 60.0, 0.3, pitch);
+        cam.projection = Projection::Orthographic;
+        cam.set_viewport(viewport.x, viewport.y);
+        let mut seen = 0;
+        for (edge, p, at) in edge_samples(&mesh, &cam, viewport, 0.0) {
+            if (f64::from(p.z) - front).abs() > 1e-4 {
+                continue;
+            }
+            for off in [-3.0_f32, -0.4, 0.0, 0.4, 3.0] {
+                let cursor = at + Vec2::splat(off);
+                let occluder = cursor_hit(&mesh, &cam, viewport, cursor).map(|h| h.0);
+                for occluder in [None, occluder] {
+                    let hit = pick_edge(&mesh, &cam, viewport, cursor, 6.0, occluder);
+                    assert_eq!(hit.unwrap().edge, edge, "von {front}, {off} px daneben");
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 0);
+        let corner = cam.project(Vec3::new(0.0, 0.0, front as f32), viewport);
+        let cursor = corner.unwrap() + Vec2::splat(0.4);
+        let hit = pick_vertex(&[(0, &mesh)], &cam, viewport, cursor, 6.0, None);
+        let p = vertex_point(&mesh, hit).unwrap();
+        assert!((f64::from(p.z) - front).abs() < 1e-4, "{p}");
+    }
+}
