@@ -65,6 +65,20 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - „Drehen“ aus dem Kontextmenü des Baums lässt sich jetzt mit der Leertaste wiederholen.
 - Einzelne Punkte einer fertigen Skizze bleiben in der Ansicht sichtbar. Vorher erschienen sie erst, wenn du mit der Maus darüberfuhrst.
 
+- „Bohrung“: Eine vorher gewählte Fläche wird mit der Klickstelle übernommen, die Zahl der Skizzenpunkte lässt sich mit einem Kreuz leeren, und Maßlinien zeigen die Abstände zu den Bezugskanten. Löschst du einen Skizzenpunkt, bleibt die Bohrung mit einer Warnung stehen.
+- „Bohrung“ und „Gewinde“ merken sich deine letzte Wahl, bis du das Programm beendest, auch den Haken „Modelliert“.
+- Mehr Senkmaße für Durchgangslöcher: metrisch bis M64, dazu Sechskantschrauben in Zoll und Zollgrößen bis 1 1/2.
+- Gewindelinien enden sauber an schrägen Schnitten und Fasen.
+- Drücken/Ziehen ändert jetzt auch Fasen, schon versetzte Flächen und schräge Wände, deren Skizzenlinie kein Maß hat. Wartet Q auf deine Wahl, leuchtet das Profil unter dem Zeiger.
+- „Drücken/Ziehen“, „Schale“ und „Verschieben/Kopieren“ stehen in der Leiste unter „Ändern“.
+- „Kombinieren“ und „Körper teilen“ zeigen das Werkzeug in Rot.
+- „Ausrichten“ geht jetzt auch an Kugeln, Ringen und ovalen Kanten.
+- „Drehen“ nimmt eine Linie neben dem Profil gleich als Achse. „Anordnung auf Pfad“ belegt den Startpunkt neben dem Original vor.
+- Klicken und Halten öffnet eine Liste aller Flächen unter dem Zeiger, auch der verdeckten.
+- Körper, Skizzen und Ebenen lassen sich zusammen wählen und mit Entf auf einmal löschen.
+- „Extrudieren“: Der Pfeil ist kleiner und rastet auf der Höhe anderer Körper ein. Profile leuchten erst unter dem Zeiger, und ein Kreuz leert das Profilfeld.
+- Die Listen im Rechtsklickmenü der 3D-Ansicht und der Zeitleiste haben die Reihenfolge von Fusion.
+
 ### Behoben
 
 - Zeichnung: Modellierte Gewinde zeichnet das Programm jetzt auch, wenn du genau längs der Gewindeflanke blickst. Vorher kam nach langem Rechnen eine Meldung.

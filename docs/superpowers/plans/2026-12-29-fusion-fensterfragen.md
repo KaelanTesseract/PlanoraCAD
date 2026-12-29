@@ -83,3 +83,45 @@ Stand: 29.12.2026. Alles hier zeigt weder die Schnittstelle von Fusion noch die 
 45. **O-A9 Projizierte Ansicht:** Eine Ansicht wählen, dann P: Gilt sie gleich als Ausgangsansicht? Diagonal nach rechts oben ziehen, einmal im Erst- und einmal im Drittwinkel: Aus welcher Ecke blickt die Isometrie? Dasselbe von einer Draufsicht aus. Lässt sich eine Isometrie als Ausgangsansicht anklicken? Zwei Ansichten setzen, dann Esc: Bleiben sie? Ausgangsansicht ziehen und löschen: Was macht die Isometrie?
 46. **O-A9 Text:** T, Feld aufziehen: Welche Höhe und Ausrichtung stehen voreingestellt? Bricht langer Text an der Feldbreite um? Was passiert mit einem leeren Text? Esc nach dem Tippen: Ist der Text weg?
 47. **O-A9 Verschieben:** Ansicht wählen, dann M: Steht sie schon in der Auswahl? Fenster von links und von rechts aufziehen: Zählt nur, was ganz darin liegt? Endet der Befehl nach dem Zielpunkt? Eine projizierte Ansicht schräg verschieben: Bleibt sie auf ihrer Achse?
+
+## Antworten (im Fenster gemessen am 2026-12-29)
+
+Nur eigene Beobachtungen in kurzen Worten. „Offen“ heißt: nicht oder nicht ganz geprüft, PlanoraCAD bleibt dort,
+wie es ist.
+
+| Frage | Ergebnis |
+|---|---|
+| 1 | Fläche: übernommen, Punkt an der Klickstelle. Kante: zählt nicht. |
+| 2 | Zahl und Kreuz; zweiter Klick wählt ab. Gelöschter Punkt: Bohrung bleibt, mit Warnung. |
+| 3 | Maßlinie mit Feld je Kante. Farbe der Kante offen. |
+| 4 | Gemerkt in der Sitzung. Nach Neustart offen. |
+| 5 | Metrisch, M10x1.5, 6H, rechts, volle Länge, nicht modelliert. |
+| 6 | Riefen nur auf der gewählten Wand, die andere bleibt glatt. |
+| 7, 8 | Riefen enden an der Schnittkante bzw. an der Fase. |
+| 9 | Riefen bleiben, die Steigung skaliert nicht mit. |
+| 10 bis 12 | Maße abgelesen, stehen in `clearance.rs`. |
+| 13 | Leiste „Ändern“: Drücken/Ziehen, Abrunden, Schale, Kombinieren, Körper teilen, Verschieben/Kopieren. |
+| 14 | Profil unter dem Zeiger wird heller; an der Rundung Radius und Pfeil. |
+| 15 bis 20 | „Automatisch“ ändert Fase, Versatz, Tasche, Zapfen und die Skizzenlinie schräger Wände; Symmetrisch zählt ganz, bei Zwei Seiten nur Seite 1. |
+| 21, 22 | Nach „Ausrichten“ ändert Q die Extrusion, nach „Flächen verschieben“ entsteht ein neuer Schritt. Punkt, Achse und BKS offen. |
+| 23 | Werkzeug rot. „Fläche teilen“ offen. |
+| 24 | Ein Klick auf die Kante nimmt die Fläche. |
+| 25 | Fehler, kein leerer Körper. |
+| 26 | Kugel, Ring, ovale Kante: Mittelpunkt; ovaler Mantel: Mitte der Achse; Freiform: keiner. Pfeilrichtung offen. |
+| 27 | Der ausgeblendete Körper bleibt ungeschnitten, auch nach „Auge an“. Ausdrücklich gesetztes „Automatisch auswählen“ offen. |
+| 28 | Die Linie neben dem Profil wird von selbst Achse. |
+| 29 | Achse in keinem Feld wählbar. |
+| 30 | Es entsteht eine Skizzenlinie. |
+| 31, 32 | Offen. |
+| 33 | „Skizzenraster“ und „Fang“. |
+| 34 | „Startpunkt“ 0 bis 1, vorbelegt nahe am Objekt, egal wo man klickt. |
+| 35 | Ein Klick nimmt den ganzen Linienzug samt Ecke. |
+| 36 | Listen übernommen, soweit es die Befehle gibt; es fehlen „Orbitmittelpunkt festlegen/zurücksetzen“. |
+| 37 | Nach rund einer Sekunde „Tiefe“ und „Übergeordnete Objekte“; Esc schließt; auch im laufenden Befehl. |
+| 38 | Keine Rückfrage, ein Strg+Z. |
+| 39 | Nur in der Zeitleiste. |
+| 40 | Profilfeld mit Kreuz; Profile leuchten erst unter dem Zeiger. |
+| 41 | Pfeil rund 30 px, fängt an Körperhöhen. Zweite Zoomstufe offen. |
+| 42 | Offen. |
+| 43 | STEP lässt ausgeblendete Körper weg. „Isolieren“ offen. |
+| 44 bis 47 | Offen. |
