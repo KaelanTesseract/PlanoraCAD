@@ -424,6 +424,12 @@ impl DocLock {
         }
     }
 
+    /// Ist der Ordner gerade gesperrt? Nimmt die Sperre nicht: Zwischen dieser Frage und
+    /// [`DocLock::acquire`] kann sich das ändern.
+    pub fn is_locked(dir: &Path) -> bool {
+        fs::symlink_metadata(dir.join(LOCK_FILE)).is_ok()
+    }
+
     /// Übernimmt eine vorhandene Sperre (nach Rückfrage des Nutzers).
     pub fn take_over(dir: &Path) -> Result<DocLock> {
         let file = dir.join(LOCK_FILE);

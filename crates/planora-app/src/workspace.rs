@@ -2550,10 +2550,23 @@ impl Workspace {
         if !notes.is_empty() {
             tab.state.message = Some(notes.join("\n"));
         }
+        self.preview_opened(target);
         self.active = target;
         self.content_revision += 1;
         self.plugins.document.queue(DocumentEvent::Opened);
         Ok(())
+    }
+
+    /// Nach dem Laden eines Stands in den Tab `i`: Er rechnet künftig wie eingestellt im
+    /// Hintergrund, und seine Miniatur entsteht aus den Netzen der Ansicht
+    /// ([`DocTab::keep_preview`]).
+    pub(crate) fn preview_opened(&mut self, i: usize) {
+        let on = self.background_on;
+        let tab = &mut self.tabs[i];
+        tab.state.background_on = on;
+        if !tab.is_dirty() {
+            tab.keep_preview();
+        }
     }
 
     /// Löscht Version `n` über den beschreibbaren Tab `i`. Beruht der Tab auf dieser Version,
@@ -2825,6 +2838,17 @@ impl Workspace {
             && crate::opening::start(self, path, What::Latest)
     }
 
+    /// Hält ein anderes Programm oder Fenster die Sperre von `path`? Vor einer langen Rechnung
+    /// gefragt, damit die Rückfrage gleich kommt. Ein hier beschreibbar offenes Dokument zählt
+    /// nicht.
+    pub(crate) fn locked_elsewhere(&self, path: &NodePath) -> bool {
+        self.tab_for_path(path).is_none()
+            && self.library.as_ref().is_some_and(|l| {
+                l.document_dir(path)
+                    .is_ok_and(|d| planora_project::fsutil::DocLock::is_locked(&d))
+            })
+    }
+
     /// Wie [`Workspace::open_ahead`] für eine alte Version; eine offene Ansicht davon braucht es
     /// nicht.
     pub(crate) fn open_version_ahead(&mut self, path: &NodePath, what: What) -> bool {
@@ -2847,7 +2871,10 @@ impl Workspace {
             Some(i) => self.tabs[i].is_dirty(),
             None => t.is_dirty(),
         };
-        !dirty && self.open_version_ahead(&path, What::Restore { tab, n })
+        // Gesperrt: [`Workspace::restore_version`] scheitert gleich mit dem Grund.
+        !dirty
+            && !self.locked_elsewhere(&path)
+            && self.open_version_ahead(&path, What::Restore { tab, n })
     }
 
     /// Der Tab, der Version `n` schreibgeschützt zeigt.

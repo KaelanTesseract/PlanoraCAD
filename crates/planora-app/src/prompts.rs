@@ -350,6 +350,7 @@ pub(crate) fn taken_over(
 ) {
     match ws.open_document_with(path, LockMode::TakeOver, loaded) {
         Ok(r) => {
+            ws.preview_opened(r.tab);
             let mut notes = r.notes;
             if let Some(n) = version
                 && let Err(e) = ws.open_version_with(path, n, view)

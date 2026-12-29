@@ -368,10 +368,11 @@ pub fn serve(state: &mut AppState, shown: bool) -> Option<(bool, Done)> {
     None
 }
 
-/// `text` mit „Abbrechen“ unten im Hauptfenster. Sperrt nichts.
+/// `text` mit „Abbrechen“ unten im Hauptfenster, auch über offenen Fenstern (etwa „Projekte“).
+/// Sperrt nichts.
 pub(crate) fn banner(ctx: &egui::Context, text: &str, cancel: impl FnOnce()) {
     egui::Area::new(egui::Id::unique("planora_background"))
-        .order(egui::Order::Foreground)
+        .order(egui::Order::Tooltip)
         .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -96.0])
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
