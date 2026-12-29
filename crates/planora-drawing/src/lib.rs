@@ -11,6 +11,7 @@ pub mod dxf;
 pub mod error;
 pub mod file;
 pub mod hatch;
+mod helicoid;
 pub mod isect;
 pub mod layout;
 pub mod limits;

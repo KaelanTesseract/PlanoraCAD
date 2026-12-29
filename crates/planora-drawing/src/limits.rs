@@ -25,10 +25,10 @@ pub const MAX_OUTLINE_POINTS: u64 = 400_000;
 pub const MAX_PAIR_TESTS: u64 = 50_000_000;
 /// Höchstzahl an Sichtprüfungen (Strahltests).
 pub const MAX_RAY_TESTS: u64 = 20_000_000;
-/// Höchstzahl an Flicken, die streifende Strahlen je Ansicht untersuchen. Blickt man genau längs der
-/// Flanke eines modellierten Gewindes, läuft jeder Strahl dicht an ihr entlang und braucht Tausende.
-/// Gemessen: M10 mit 4 Gängen, 15° gekippt 2 Millionen, 28° 7 Millionen (10 s); genau 30° ein
-/// Vielfaches der Grenze (14 min). Die Grenze ist nach etwa 40 s erreicht.
+/// Höchstzahl an Flicken, die streifende Strahlen je Ansicht untersuchen. Läuft ein Strahl dicht an einer
+/// Freiformfläche entlang, braucht er Tausende. Gewindeflanken zählen hier nur noch, wenn sie keine
+/// Schraubenflächen mehr sind (etwa ungleich skaliert, siehe `helicoid.rs`): Blickt man genau längs so
+/// einer Flanke, ist die Grenze nach etwa 40 s erreicht.
 /// Für andere Freiformflächen gilt sie je Körper der Ansicht im Mittel: Eine Platte mit 484 Freiformlöchern
 /// braucht mit zwei gleichen darunter knapp 20 Millionen; zehn Platten sind kein aussichtsloser Fall.
 pub const MAX_PATCH_VISITS: u64 = 60_000_000;

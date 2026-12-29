@@ -66,8 +66,8 @@ Etwa 130 Einzelpunkte. Davon sind rund 40 entschieden (Abschnitt E). Rund 90 sin
 | B13 | Kernel `Surface::project` auf schmalen Flächen, daher 0,2 mm Steigung (5390) | Ja [G] `K/thread_form/profile.rs:21` (`MIN_PITCH = 0.2`) | `Surface::project` verbessern, dann Grenze senken | Nein |
 | B14 | Kernel `overlaps`/`BoxIndex` prüfen nur den Quader der Abtastpunkte (5392) | [V] | Kernel-Boolean | Nein |
 | B15 | Netz modellierter Gewinde: Faltenreste bis 0,88 mm² (5385) | [V] | `planora-mesh` | Nein |
-| B16 | Zeichnung: Blick längs der Flanke braucht Tausende Flicken, Abbruch nach rund 40 s (5366-5372) | Ja [G] `planora-drawing/src/limits.rs:32` (`MAX_PATCH_VISITS = 60_000_000`), `visibility.rs:333` | Eigener Schnitt Strahl–Schraubenfläche (1D-Gleichung im Drehwinkel) in `raycast.rs`, laut Text ein Umbau | Nein |
-| B17 | Zeichnung 200 Gänge von oben: etwa 5 min, 400 MB (5365) | Ja [V] | gleiche Stelle wie B16 | Nein |
+| ~~B16~~ | Erledigt (2026-12-29, `helicoid.rs`): 30° in 13 s. Zeichnung: Blick längs der Flanke braucht Tausende Flicken, Abbruch nach rund 40 s (5366-5372) | Ja [G] `planora-drawing/src/limits.rs:32` (`MAX_PATCH_VISITS = 60_000_000`), `visibility.rs:333` | Eigener Schnitt Strahl–Schraubenfläche (1D-Gleichung im Drehwinkel) in `raycast.rs`, laut Text ein Umbau | Nein |
+| ~~B17~~ | Erledigt (2026-12-29): 53 s. Zeichnung 200 Gänge von oben: etwa 5 min, 400 MB (5365) | Ja [V] | gleiche Stelle wie B16 | Nein |
 | B18 | Zehn Freiformplatten brechen mit „zu aufwendig“ ab (5373) | Ja [G] gleiche Grenze `limits.rs:32` | Grenze nur bei Gewinden anwenden | Nein |
 | B19 | Achsenkreuz eines schräg liegenden Ovals steht waagrecht/senkrecht (5509) | Ja [G] `planora-drawing/src/centerline.rs:7-9` beschreibt genau das | Kreuz mitdrehen | Fusion messen (Verhalten) |
 | B20 | Umriss in die Skizze bei elliptischen Flächen nur quer/längs (5501) | Ja [V] | `F/` Umriss, `K/elliptic.rs` | Fusion messen |

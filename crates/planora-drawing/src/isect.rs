@@ -25,6 +25,7 @@ use planora_math::nurbs::BezierSegment;
 use planora_math::{DVec2, DVec3};
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell};
+use std::collections::HashSet;
 
 /// Vielfaches von `geom_tol`, bis zu dem zwei Punkte als derselbe gelten (Duplikate, Endpunkt
 /// auf Strich, Annahme einer Newton-Wurzel).
@@ -368,6 +369,8 @@ fn cross_in(ctx: &Ctx, a: &Ev, b: &Ev) -> Result<Vec<Cross>, DrawError> {
         (Kind::Conic { .. }, Kind::Conic { .. }) if same_conic(ctx, a, b) => Vec::new(),
         // Dieselbe Kreislinie mit Freiformkurven (Schraubenkanten längs der Achse gesehen).
         (Kind::Free { .. }, _) | (_, Kind::Free { .. }) if same_arc(a, b) => Vec::new(),
+        // Ein Kreis im anderen (Kanten an Spitze und Grund): Die Bilder begegnen sich nie.
+        (Kind::Free { .. }, _) | (_, Kind::Free { .. }) if nested_arcs(ctx, a, b) => Vec::new(),
         (Kind::Line { .. }, Kind::Line { .. }) => line_line(a, b),
         // Dieselbe Gerade (ebene Ränder genau von der Seite, etwa die Lochränder einer Platte).
         _ if same_straight(ctx, a, b) => Vec::new(),
@@ -394,11 +397,23 @@ fn cross_in(ctx: &Ctx, a: &Ev, b: &Ev) -> Result<Vec<Cross>, DrawError> {
 /// entsteht keine Teilstelle. Einen Wechsel der Sichtbarkeit dort sucht die Sichtprüfung selbst; bliebe
 /// er unentdeckt, läge der Fehler höchstens `ARC_TOL` neben der anderen Linie.
 fn same_arc(a: &Ev, b: &Ev) -> bool {
-    let arc = |e: &Ev| *e.arc.get_or_init(|| arc_of(e, ARC_TOL));
     let (Some((ca, ra, da)), Some((cb, rb, db))) = (arc(a), arc(b)) else {
         return false;
     };
     ca.distance(cb) + (ra - rb).abs() + da + db <= ARC_TOL
+}
+
+fn arc(e: &Ev) -> Option<(DVec2, f64, f64)> {
+    *e.arc.get_or_init(|| arc_of(e, ARC_TOL))
+}
+
+/// Liegt der Kreis des einen Bilds ganz im Kreis des anderen, samt den Abweichungen beider und
+/// deutlich weiter weg als der Gleichheitsabstand?
+fn nested_arcs(ctx: &Ctx, a: &Ev, b: &Ev) -> bool {
+    let (Some((ca, ra, da)), Some((cb, rb, db))) = (arc(a), arc(b)) else {
+        return false;
+    };
+    (ra - rb).abs() > ca.distance(cb) + da + db + 2.0 * ctx.near()
 }
 
 /// Kreis, von dem das ganze Bild höchstens `near` abweicht: Mitte, Radius und eine Schranke der
@@ -1059,6 +1074,9 @@ fn finish(ctx: &Ctx, a: &Ev, b: &Ev, roots: Vec<(f64, f64)>) -> Vec<Cross> {
     v
 }
 
+/// Endpunkte, die sich in diesem Bruchteil der Toleranz gleichen, sind derselbe (Rundung).
+const FOOT_CELL: f64 = 1e-3;
+
 /// Parameter auf `s`, an denen der Punkt `q` (2D) höchstens `near` vom Strich entfernt liegt
 /// (Fußpunkte). Gerade geschlossen; sonst Probe und Goldener Schnitt um jedes örtliche Minimum.
 fn foot_params(ctx: &Ctx, ev: &Ev, q: DVec2) -> Vec<f64> {
@@ -1230,6 +1248,7 @@ pub fn split_params_counted(
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&i, &j| boxes[i].0.x.total_cmp(&boxes[j].0.x));
     let mut cand: Vec<Vec<f64>> = vec![Vec::new(); n];
+    let mut seen: Vec<HashSet<(i64, i64)>> = vec![HashSet::new(); n];
     for (k, &i) in order.iter().enumerate() {
         progress.check()?;
         for &j in &order[k + 1..] {
@@ -1253,13 +1272,19 @@ pub fn split_params_counted(
                 let pad = DVec2::splat(ctx.near());
                 q.cmpge(boxes[k].0 - pad).all() && q.cmple(boxes[k].1 + pad).all()
             };
+            // Bei einem Gewinde längs der Achse enden die Kanten aller Gänge an denselben Stellen: Jede
+            // braucht je Strich nur eine Suche, ihre Fußpunkte stehen danach schon in `cand`.
+            let mut searched = |k: usize, q: DVec2| {
+                let cell = (q / (ctx.tol * FOOT_CELL)).round();
+                !seen[k].insert((cell.x as i64, cell.y as i64))
+            };
             for q in ends(&b.s).into_iter().map(|t| b.p(t)) {
-                if inside(q, i) {
+                if inside(q, i) && !searched(i, q) {
                     cand[i].extend(foot_params(&ctx, a, q));
                 }
             }
             for q in ends(&a.s).into_iter().map(|t| a.p(t)) {
-                if inside(q, j) {
+                if inside(q, j) && !searched(j, q) {
                     cand[j].extend(foot_params(&ctx, b, q));
                 }
             }

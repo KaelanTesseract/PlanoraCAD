@@ -5391,7 +5391,10 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   Prüfstrahl teilte die Freiformflächen neu auf. Jetzt gilt dieselbe Kreislinie als deckungsgleich, und die
   Unterteilung wird je Ansicht gemerkt, für alle Flächen zusammen höchstens 256 MB (20 Gänge: bis 106 MB). Die
   Ansichten sind dieselben wie vorher (15 Ansichten mit 2 bis 20 Gängen und die mit Querloch bytegleich verglichen).
-  Offen: 200 Gänge von oben brauchen noch etwa fünf Minuten und rund 400 MB; der Aufwand wächst dort stärker als die Zahl der Gänge.
+  ~~Offen: 200 Gänge von oben brauchen noch etwa fünf Minuten und rund 400 MB; der Aufwand wächst dort stärker als die Zahl der Gänge.~~
+  Erledigt (2026-12-29, T-B17): 20, 50, 100 und 200 Gänge von oben brauchen jetzt 2,3, 6,4, 16,5 und 53 s (vorher 4,5, 21, 79 s und
+  etwa 5 min) und keinen Flickenspeicher mehr. Dieselben Endpunkte werden je Strich nur einmal gesucht, ineinander liegende
+  Kreise nicht mehr zerlegt, und ein Strahl endet am ersten Treffer. Die Ansichten bis 100 Gänge sind bytegleich.
 - **Zeichnungsansicht mit geneigter Gewindeachse:** Bolzen, Mutter, Zoll- und Rohrgewinde mit 4 bis 5 Gängen gehen in
   Sekunden, auch im Schnitt (M10 ohne andere Last: 15° 3,4 s, 28° 6,7 s; 20 Gänge bei 15° auf belastetem Rechner 35 bis 45 s). Ausnahme: Blickt man genau längs der
   Flanke (Achse um den halben Flankenwinkel gekippt, 30° oder 27,5°, je nach Ansicht auch 60°), läuft jeder Prüfstrahl µm-nah
@@ -5399,6 +5402,10 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   `MAX_PATCH_VISITS` Flicken (rund 40 s) endet die Ansicht mit einer Meldung, die „Modelliert“ nennt. Besser ginge es nur mit
   einem eigenen Schnitt von Strahl und Schraubenfläche (eindimensionale Gleichung im Drehwinkel) statt der allgemeinen
   Flickenteilung; das wäre ein Umbau von `raycast.rs`.
+  Erledigt (2026-12-29, T-B16): Genau das macht jetzt `helicoid.rs`. M10 mit 4 Gängen von vorn: 29,9° 16 s und 30° 13 s (vorher
+  Abbruch nach 60 und 50 s), 28° 4,6 s (vorher 8,2 s), 15° 2,2 s (vorher 4,2 s). 6000 Teststrahlen treffen dieselben Stellen wie mit der
+  Flickenteilung. Unter 27,5° und 28° weichen einzelne Teilstellen um unter 1e-4 mm ab, sonst sind die Ansichten bytegleich.
+  Die Grenze gilt nur noch für Flanken, die keine Schraubenflächen mehr sind (quer zur Achse ungleich skaliert).
   Zwei Folgen (Nachprüfung der Etappe 3): ~~Die Grenze gilt für jede Ansicht, auch ohne Gewinde. Zehn Freiformplatten mit
   Loch enden so nach 76 s mit „zu aufwendig“.~~ Erledigt (2026-12-29, T-B18): Die Grenze zählt nur noch Gewindeflanken; an anderen
   Freiformflächen wächst sie mit der Zahl der Körper. Platte mit 484 Freiformlöchern und einer Bohrung (oben, vorn, isometrisch):

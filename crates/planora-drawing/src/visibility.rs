@@ -201,7 +201,12 @@ fn sample_raw(
             {
                 continue;
             }
-            let ray = caster.cast(p, dir, min_s);
+            // An Freiformkanten entscheidet der erste Treffer ([`vote`]).
+            let ray = if freeform {
+                caster.cast_front(p, dir, min_s, own_eps.max(near_eps(extent)))
+            } else {
+                caster.cast(p, dir, min_s)
+            };
             let v = vote(&ray, own, body, own_eps, near_eps(extent));
             if matches!(v, RayVote::Blocked)
                 && blocker.is_none()

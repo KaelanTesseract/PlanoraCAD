@@ -264,10 +264,12 @@ fn asking_the_blocking_face_first_changes_no_answer() {
 }
 
 /// Die gemerkten Flickenunterteilungen leben nur in der Ansicht: Nach Erfolg und nach Abbruch ist
-/// nichts mehr belegt. Der Abbruch greift zügig, auch mitten in der Rechnung.
+/// nichts mehr belegt. Der Abbruch greift zügig, auch mitten in der Rechnung. Quer zur Achse ungleich
+/// skaliert sind die Flanken keine Schraubenflächen mehr; nur dann teilt die Ansicht noch Flicken.
 #[test]
 fn a_view_frees_its_memory_also_when_cancelled() {
-    let s = bolt(8);
+    let factors = DVec3::new(1.3, 1.0, 1.0);
+    let s = bolt(8).scaled(DVec3::ZERO, factors).unwrap();
     let before = live_bytes().0;
     compute_view(&[body(&s)], ViewKind::Top, &Progress::new()).unwrap();
     assert_eq!(live_bytes().0, before);
@@ -430,4 +432,71 @@ fn twenty_turns_are_drawn_in_seconds() {
     println!("gemerkte Unterteilungen: höchstens {} MB", peak >> 20);
     assert!(peak <= STORE_LIMIT);
     assert!(slow.is_empty(), "{slow:?}");
+}
+
+/// Blick genau längs der Flanke (T-B16): Die Achse ist um den halben Flankenwinkel gekippt, die Flanke
+/// steht an einer Stelle jedes Gangs genau auf der Kante. Die Ansicht geht, sichtbare Schraubenkanten
+/// und Umrisse sind da.
+#[test]
+fn a_view_along_the_flank_is_drawn() {
+    let straight = bolt(1);
+    for degrees in [30.0, -30.0] {
+        let s = tilted(&straight, degrees);
+        let v = compute_view(&[body(&s)], ViewKind::Front, &Progress::new())
+            .unwrap_or_else(|e| panic!("{degrees}°: {e:?}"));
+        for vis in [Visibility::Visible, Visibility::Hidden] {
+            let (seams, helices) = seams_and_helices(&s, shown(&v, vis));
+            assert_eq!(seams, 0, "{degrees}° {vis:?}");
+            assert!(helices > 0, "{degrees}° {vis:?}");
+        }
+    }
+}
+
+/// Messtest zu T-B16 und T-B17: Ansichten längs der Flanke und viele Gänge. Mit `PLANORA_VIEWS=<Ordner>`
+/// schreibt er die Stücke jeder Ansicht als Text dorthin (zum Vergleich zweier Fassungen).
+#[test]
+#[ignore = "Messtest: --release -- --ignored"]
+fn views_along_the_flank_and_of_many_turns_are_timed() {
+    let out = std::env::var_os("PLANORA_VIEWS").map(std::path::PathBuf::from);
+    let only = std::env::var("PLANORA_ONLY").unwrap_or_default();
+    let mut cases = Vec::new();
+    for degrees in [0.0, 0.5, 15.0, 27.5, 28.0, 29.9, 30.0, 45.0, 60.0] {
+        cases.push((4, degrees, ViewKind::Front));
+    }
+    for turns in [4, 20, 50, 100, 200] {
+        cases.push((turns, 0.0, ViewKind::Top));
+    }
+    for turns in [4, 20] {
+        cases.push((turns, 0.0, ViewKind::Isometric));
+    }
+    cases.push((20, 0.0, ViewKind::Front));
+    for (turns, degrees, kind) in cases {
+        let name = format!("{turns}-{degrees}-{kind:?}");
+        if !only.is_empty() && !only.split(',').any(|o| o == name) {
+            continue;
+        }
+        let s = tilted(&bolt(turns), degrees);
+        let start = std::time::Instant::now();
+        let v = compute_view(&[body(&s)], kind, &Progress::new());
+        let used = start.elapsed().as_secs_f64();
+        match v {
+            Ok(v) => {
+                println!("{name}: {used:.2} s, {} Stücke", v.pieces.len());
+                if let Some(dir) = &out {
+                    let mut text = String::new();
+                    for p in &v.pieces {
+                        let st = &v.strokes[p.stroke];
+                        let q = |t: f64| v.basis.project(st.point(t));
+                        let (a, m, b) = (q(p.t0), q(0.5 * (p.t0 + p.t1)), q(p.t1));
+                        text += &format!(
+                            "{:?} {:?} {:.6} {:.6} | {:.4} {:.4} | {:.4} {:.4} | {:.4} {:.4}\n",
+                            p.vis, st.origin, p.t0, p.t1, a.x, a.y, m.x, m.y, b.x, b.y
+                        );
+                    }
+                    std::fs::write(dir.join(format!("{name}.txt")), text).unwrap();
+                }
+            }
+            Err(e) => println!("{name}: {used:.2} s, {e:?}"),
+        }
+    }
 }
