@@ -85,9 +85,12 @@ pub fn mesh_face_points(mesh: &Mesh, face: Id<Face>) -> Option<Vec<DVec3>> {
     (!pts.is_empty()).then_some(pts)
 }
 
-/// Die Punkte der Fläche `face` des Körpers `solid` im Netz mit fester Sehnentoleranz.
+/// Die Punkte der Fläche `face` des Körpers `solid` im Netz mit fester Sehnentoleranz. Vernetzt nur
+/// diese Fläche: Die Fenster fragen je Bild danach, und an einem modellierten Gewinde mit
+/// hunderten Flächen kostet das ganze Netz Sekunden.
 pub(crate) fn solid_face_points(solid: &Solid, face: Id<Face>) -> Option<Vec<DVec3>> {
-    mesh_face_points(&fixed_mesh(solid)?, face)
+    let disc = Discretizer::new(solid, TessellationOptions::default().chord_tolerance);
+    face_points(solid, face, &disc)
 }
 
 /// So weit (mm) darf die Hülle einer Fläche über die Randpunkte ragen, ohne dass sie vernetzt wird
@@ -563,6 +566,18 @@ mod tests {
                     want.0.abs_diff_eq(got.0, 1e-8) && want.1.abs_diff_eq(got.1, 1e-8),
                     "{name}: {got:?} statt {want:?}"
                 );
+            }
+        }
+    }
+
+    /// Die Punkte einer einzelnen Fläche sind die aus dem Netz des ganzen Körpers.
+    #[test]
+    fn face_points_match_the_whole_mesh() {
+        for (name, s) in bodies() {
+            let mesh = fixed_mesh(&s).unwrap();
+            for (face, _) in s.faces.iter() {
+                let want = mesh_face_points(&mesh, face);
+                assert_eq!(solid_face_points(&s, face), want, "{name}, {face:?}");
             }
         }
     }
