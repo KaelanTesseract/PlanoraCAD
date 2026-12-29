@@ -5409,8 +5409,12 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   keine Kante der Form.
 - **Aussichtslose Operation an vielen Freiformflächen:** Die Arbeitsgrenze wächst mit der Zahl der Flächen. Bis der Fehler
   kommt, vergehen bei 82 Flächen etwa 8 bis 10 s, bei 402 etwa 40 bis 50 s (Testprofil).
-- **Netz modellierter Gewinde, kleine Faltenreste:** In 6 von 604 Probekörpern bleiben auf Flanken einzelne verkehrt
-  stehende Dreiecke, höchstens 0,088 mm² (M24x3 mit Querloch), auf Nachbarflächen höchstens 0,87 mm² bei Sehne 0,5.
+- **Netz modellierter Gewinde, kleine Faltenreste** (T-B15, bleibt als bekannte Grenze, neu untersucht 2026-12-29): Von
+  545 Bolzen M3 bis M64 mit Querloch oder Nut, je vier Sehnen, hatte einer verkehrt stehende Dreiecke, 0,00027 mm²
+  auf einer Flanke. Dort streift das Loch den Rand der Flanke, der Streifen dazwischen ist unter 0,001 mm breit, und
+  die Sehnen seiner Ränder kreuzen sich im Raum. Seiten zwischen Dreiecken zu tauschen half nicht (0,000271 auf
+  0,000271). Die Werte der ersten Untersuchung (6 von 604, bis 0,088 mm², daneben bis 0,87 mm² bei Sehne 0,5) ließen sich
+  nicht nachstellen, ihre Körper sind nicht überliefert. Alle Netze sind geschlossen.
 - **Kopie trifft auf ein anderes modelliertes Gewinde** (M-G2, begründete Abweichung, in Fusion nicht gemessen): Deckt eine
   Kopie ein Gewinde nur teilweise oder endet sie genau an seinem Ende, kommt eine Meldung mit Abhilfe. Die Gänge
   beider liegen verschieden, dazwischen bliebe kein Material oder nur eine Haut ohne Dicke.
