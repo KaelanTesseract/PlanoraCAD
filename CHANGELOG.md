@@ -30,14 +30,14 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - „Entfernen“ nimmt einen Körper weg, den du nicht mehr brauchst, ohne die Schritte davor zu löschen.
 - Ein Verschieben lässt sich später ändern: Doppelklick auf den Schritt in der Zeitleiste öffnet das Fenster mit seinen Werten, auch bei Dokumenten aus älteren Versionen. Körper, Typ und Werte sind änderbar; spätere Schritte wie Rundungen bleiben an ihrem Körper.
 - Körper teilen: Körper mit Ebenen, Flächen, Skizzenkurven oder anderen Körpern in Stücke zerlegen.
-- Fläche teilen: neue Kanten auf Flächen ziehen, ohne die Form zu ändern, auch als Projektion einer Skizzenkurve.
+- Fläche teilen: neue Kanten auf Flächen ziehen, ohne die Form zu ändern, auch als Projektion einer Skizzenkurve. Als Werkzeug dient hier und bei „Körper teilen“ jede Fläche, auch eine frei geformte.
 - „Verjüngung“ wie in Fusion: Wände schräg stellen, zum Beispiel damit ein Gussteil aus der Form geht. Du wählst eine Ebene als Zugrichtung, dann die Flächen und den Winkel, als Zahl oder mit dem Drehpfeil. Auf Wunsch kippen die Wände an einer Trennfuge, nach einer oder nach beiden Seiten.
 - „Rechteckige Anordnung“ und „Runde Anordnung“ für Körper wie in Fusion: Du legst Kopien in Reihen oder rund um eine Achse an, mit Anzahl und Abstand, Pfeilen zum Ziehen und einem Kästchen an jeder Kopie, um einzelne wegzulassen (Menü „Erzeugen“).
 - „Spiegeln“ für Körper: Kopien an einer Fläche oder Ebene spiegeln, als neue Körper oder gleich mit dem Original verbunden.
 - „Anordnung auf Pfad“ wie in Fusion, für Körper und in Skizzen: Kopien folgen Kanten oder Skizzenkurven und drehen sich auf Wunsch mit.
 - Auch Ebenen, Achsen und Punkte lassen sich anordnen und spiegeln. Auf den Kopien kannst du zeichnen.
 - **Arbeitsschritte anordnen und spiegeln:** Ein Loch, ein Zapfen mit Rundung oder eine ganze Anordnung lässt sich mit einem Schritt wiederholen. „Angepasst“ rechnet jede Kopie an ihrem Ort neu, „Identisch“ kopiert die fertige Form.
-- Silhouette geteilt: einen Körper an seinem Umriss teilen, gesehen aus einer Richtung deiner Wahl.
+- Silhouette geteilt: einen Körper an seinem Umriss teilen, gesehen aus einer Richtung deiner Wahl. Das geht auch an ovalen und freien Flächen.
 
 ### Geändert
 
@@ -55,6 +55,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Behoben
 
+- Verknüpfen klappt jetzt auch, wenn die Spitze eines Kegels genau auf der Wand eines Zylinders liegt und wenn ein Körper extrem flach gedrückt ist.
 - „Messen“ zeigt Volumen und Fläche jetzt auch dann richtig, wenn eine geschlossene Freiformfläche eine Bohrung hat.
 - Esc bei offener Auswahlliste schließt nur noch die Liste. Vorher schloss sich das ganze Fenster.
 - Dünne Wände an sehr flachen Bögen lassen sich jetzt ausschneiden. Vorher brach das Programm zum Beispiel bei Radius 1000 mm und 1 mm Wand mit einer Fehlermeldung ab.

@@ -429,14 +429,14 @@ Risiken: Der Umriss einer Freiformfläche kann sich kreuzen (Sattel); dort Meldu
 | Fall | Was geschieht |
 |---|---|
 | Rundung am Oval über dem kleinsten Krümmungsradius (r 7, T-C4) | Meldung mit größtem Radius |
-| T-C14, O-A-II 4505: gekrümmte Flächen berühren sich, ohne Nachbarn zu sein | Meldung wie heute, außer die Fläche entfällt ganz (K5) |
+| T-C14, O-A-II 4505: gekrümmte Flächen berühren sich, ohne Nachbarn zu sein | geht; nur Bohrung von innen an runder Wand mit beiden Nähten auf der Berührlinie bleibt eine Meldung (Abschnitt 8) |
 | Ecke aus drei Rundungen mit Freiform oder verschiedenen Radien | Meldung |
 | Ecke mit konvexer und konkaver Rundung zugleich | Meldung |
 | Fase über die Kegelspitze (Fall 13) | Meldung; in Fusion nicht gemessen |
 | Versatz mit geänderter Topologie an Freiform | Meldung, wie Fusion |
 | Freiform weit über ihren Rand verlängern | Meldung; wie weit Fusion geht, ist nicht gemessen |
 | Rundungen aus STEP ohne Rolle beim Versetzen neu bilden | Zylinder, Torus und Kugel ja, Freiform Meldung |
-| Überlappung ≤ 1e-4 mm, extreme Faktoren, sehr flache Körper | Meldung, teils Etappe 6 |
+| Überlappung ≤ 1e-4 mm, sehr flache Körper in der Zeichnung, extrem gestreckter Ring mit Bohrung | Meldung, teils Etappe 6 |
 | Volumen von Schalen an Ovalen | wir rechnen genauer als Fusion (bis 0,044 mm³ Unterschied) |
 
 ## 6. Aufgaben
@@ -460,9 +460,9 @@ Größe: **S** eine Stelle, **M** mehrere Funktionen, **L** neues Modul mit eige
 | 5.6 | Schale „Abgerundet“ | M | 5.5 | **fertig**, siehe Abschnitt 8 |
 | 5.7 | Ovale teilen, Silhouette für Ovale | M | – | **fertig**, siehe Abschnitt 8 |
 | 5.8 | `trim_by_sheet`, „Bis“ | M | – | **fertig**, siehe Abschnitt 8 |
-| 5.9 | Umriss von Freiform, Freiform als Werkzeug | L | 5.8 | Halbellipsoid 5 F, Ellipsoid Z |
-| 5.10 | Sonderfälle T-C13 | M | 5.7 | Tabelle 4.3 |
-| 5.11 | Texte de/en, `offene-punkte.md`, Abweichungen aus Abschnitt 5 | S | alle | jeder Punkt behoben, veraltet oder begründet |
+| 5.9 | Umriss von Freiform, Freiform als Werkzeug | L | 5.8 | **fertig**, siehe Abschnitt 8 |
+| 5.10 | Sonderfälle T-C13 | M | 5.7 | **fertig**, siehe Abschnitt 8 |
+| 5.11 | Texte de/en, `offene-punkte.md`, Abweichungen aus Abschnitt 5 | S | alle | **fertig**, siehe Abschnitt 8 und 9 |
 
 **Reihenfolge:** 4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 4.7, dann 5.1. Unabhängig davon können 5.2, 5.3, 5.7 und 5.8 laufen, sie berühren `blend/` nicht. Den größten Nutzen für wenig Arbeit bringen 4.2, 5.1, 5.7 und 5.8.
 **Abbruchregel:** Besteht 4.6 oder 5.9 die Messwerte nicht, bleibt dort die heutige Meldung. Alle übrigen Aufgaben hängen nicht daran.
@@ -479,7 +479,7 @@ Größe: **S** eine Stelle, **M** mehrere Funktionen, **L** neues Modul mit eige
 
 **Die drei Lücken aus 4.7:**
 
-1. Eine einzelne Wand versetzen, wenn oben und unten ungleich geneigt ist: **bleibt eine Meldung.** Nach dem Versatz liegen die beiden Fugen an der Ecke auseinander, etwa 0,018 mm je mm Versatz. Die Rundung r 5 müsste über dieses Kantenstück rollen: drei Zylinder, deren Trennkurven sich innerhalb der Rundung kreuzen. Test: `one_wall_over_a_split_taper_is_refused`.
+1. Eine einzelne Wand versetzen, wenn oben und unten ungleich geneigt ist: **bleibt eine Meldung.** Nach dem Versatz liegen die beiden Fugen an der Ecke auseinander, etwa 0,018 mm je mm Versatz. Die Rundung r 5 müsste über dieses Kantenstück rollen: drei Zylinder, deren Trennkurven sich innerhalb der Rundung kreuzen. Test: `one_wall_over_a_split_taper_is_refused`. Die Meldung nennt jetzt den Grund (`kernel-face-op-rounds-miss`).
 2. Schale an einem Körper mit einer Fase am stehenden Deckel: **gelöst** (5.5).
 3. Schale „Abgerundet“ über einer elliptischen Kante: **gelöst** (5.6), auch an einem schrägen Schnitt.
 
@@ -520,3 +520,48 @@ Größe: **S** eine Stelle, **M** mehrere Funktionen, **L** neues Modul mit eige
 - `least_radius` liefert eine sichere untere Schranke nur, wenn die engste Stelle zur gefragten Seite zeigt und die Schrankensuche in 4096 Schritten fertig wird, sonst den kleinsten gemessenen Wert. `offset_fitted` sucht die Schranke erst ab 95 % des Radius, weil sie bis zu mehrere Sekunden kostet.
 - Bei ovalen Kegeln gehört die Spitze nicht in den Bereich (`Pole`), auch nach außen nicht.
 - Größe: Ovale brauchen je nach Form etwa 10 bis 260 Stücke rundum. Freiform braucht oft 40×40 bis 130×130 Stücke, das Ellipsoid 128×64; der Bau dauert dort im Testbau etwa 2 s. Für Boolesche Schnitte in 5.4 und 5.5 ist das viel, dort zuerst die Laufzeit messen.
+
+**M-F3, Kegelspitze im Material** (`face_ops/paste.rs` `tipped`, 29.12.2026): Liegt die Spitze vor dem Ende des verlängerten Werkzeugs, schrumpft sein Deckelkreis auf sie und der Deckel entfällt. Der Umweg über einen angesetzten Kegel ging nicht, weil eine Naht am alten Kreis stehen blieb. Gilt nur für Löcher.
+
+**5.9 Freiform teilen** (`face_ops/free_outline.rs`, `face_ops/free_split.rs`, `tests/parting_free.rs`):
+- Der Umriss entsteht nicht auf Bézier-Stücken, sondern auf einem Raster über den Parameterbereich (mindestens 32 Zellen je Richtung, bis 512). Vorzeichenwechsel werden genau nachgerechnet und zu Kurven verbunden, die höchstens 5e-6 mm neben dem Umriss liegen. Knickt eine Kette, wird das Raster feiner; bleibt der Knick, kreuzen sich dort zwei Umrisse: Meldung.
+- Eine gezogene Fläche längs der Ansicht zählt als Wand.
+- Als Werkzeug dient das Flächenstück selbst (`split_by_sheet`), nicht `trim_by_sheet`: Beide Seiten entstehen in einem Gang, auch wenn das Werkzeug ganz im Körper liegt oder der Körper Hohlräume hat. Innen ist die Gegenseite der Außennormale.
+- Das Halbellipsoid hat nach „Silhouette X, nur Flächen“ 4 Flächen, in Fusion 5: Fusion teilt eine Fläche des Körpers von sich aus (siehe 5.6). Das Ellipsoid in Z ergibt 2 × 20106,193.
+
+**5.10 Sonderfälle** (`boolean/apex_section.rs`, `boolean/flat.rs`, `tests/stretched_corner_cases.rs`):
+- Kegelspitze auf dem Zylindermantel: Jede Mantellinie des Kegels trifft den Zylinder in der Spitze und noch einmal; die zweite Stelle folgt aus einer linearen Gleichung. Die Kurve ist damit eine genaue rationale vierten Grades. Der Weg kommt nur zum Zug, wo die anderen ablehnen, und dort, wo die Kurve die Spitze längs der Kegelnaht verlässt. Er löst auch runde Paare, die bisher eine Meldung gaben.
+- Extreme Faktoren: Statt einzelner Schnitte geht die ganze Verknüpfung in einen Raum, in dem der flache Körper in allen Richtungen gleich groß ist. Das geschieht nur nach einem Fehler und nur, wenn ein ovaler oder freier Körper mehr als 50-mal so lang wie dick ist.
+
+**T-C14:** Die meisten Lagen gingen schon; die Einträge waren veraltet. `tests/touching_curved.rs` hält 13 davon fest.
+
+Alle Werte zu 5.10 und T-C14 und die Werkzeugfälle aus 5.9 sind **nicht in Fusion gemessen**, sondern nachgerechnet.
+
+## 9. Änderungen an alten Dateien (für die Versionshinweise)
+
+Das Dateiformat ändert sich nicht. In Dateien aus dev.9 gibt es von den betroffenen Schritten nur Runden, Fase und das Verknüpfen von Körpern. Alle anderen Schritte sind neu in dev.10 und betreffen nur Dateien aus Zwischenständen.
+
+**Schritte, die bisher einen Fehler trugen und nach dem Öffnen gelingen können** (danach folgende Schritte rechnen dann mit):
+
+| Schritt | Lage | Aufgabe |
+|---|---|---|
+| Runden, Fase | geteilte Kanten und Kanten über eine Naht, Querloch, gekippte Bohrung | 4.2 |
+| Runden | der Radius ist genau so groß wie die Fläche daneben; sie verschwindet | 4.3 |
+| Runden, Fase | die Kante endet an einer Ecke mit mehr als drei Flächen, etwa ein Zapfen über der Plattenkante | 4.4 |
+| Runden, Fase | zwei Kanten treffen sich schräg, auch in einer Innenecke | 4.5 |
+| Runden | an einer Kegelspitze und an freien Kanten mit schrägem Ende | 4.6 |
+| Runden, Fase | an ovalen Flächen | 5.1 |
+| Verknüpfen | Kegelspitze auf der Wand eines Zylinders, extrem flach gedrückte Körper | 5.10 |
+| Verjüngung | neben Rundungen und Fasen | 4.7 |
+| Fläche versetzen, verschieben, ersetzen | neben schrägen Rundungen, an ovalen und (nur versetzen) freien Flächen | 4.7, 5.2, 5.4 |
+| Schale | an ovalen und freien Flächen, mit Fase am Deckel, abgerundet über ovale Kanten, nach außen am runden Kegelstumpf mit offener schmaler Seite | 5.5, 5.6 |
+| Muster und Spiegeln von Flächen | Loch mit gerundetem Rand, dessen Kopie über die Körperkante ragt | 4.5 |
+| Bohrung „Bis“ | an Ring, ovaler und freier Fläche | 5.8 |
+| Körper teilen, Fläche teilen, Silhouette geteilt | mit ovalen und freien Flächen | 5.7, 5.9 |
+
+**Schritte, die schon gelangen und jetzt etwas anderes ergeben:**
+
+- **Verjüngung neben einer Fase:** Die Fase wird mit gleichem Abstand neu gesetzt, wie in Fusion. Bisher blieb sie liegen (T-D2, 23340,582 mm³).
+- **Muster und Spiegeln von Flächen, „Optimiert“:** Die Kopie eines Kegellochs, dessen Spitze im Material liegt, fiel bisher ohne Hinweis weg. Jetzt ist sie da (M-F3).
+
+**Geänderte Meldungen:** Berühren sich gekrümmte Körper zu knapp, nennt die Meldung jetzt einen Ausweg (0,01 mm verschieben). Beim Versetzen neben einer Rundung, die sich nicht mehr bilden lässt, nennt sie die Rundung.

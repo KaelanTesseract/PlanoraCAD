@@ -676,13 +676,14 @@ Diese Befehle zerlegen und verrechnen fertige Körper, wie in Fusion. Sie stehen
 
 „Kette auswählen“ gilt für die nächsten Klicks auf Skizzenkurven: an für den ganzen Linienzug, aus für eine einzelne Kurve.
 
-**Silhouette geteilt** teilt einen Körper dort, wo aus einer Ansichtsrichtung gesehen sein Umriss liegt, etwa für eine Gussform. Die Richtung kommt aus einer Achse, einer Kante, einer Fläche oder einer Ebene. „Nur Flächen teilen“ zieht nur Kanten. „Körper mit Wandung teilen“ braucht einen hohlen Körper, „Volumenkörper teilen“ einen vollen. Ovale Zylinder und Kegel gehen auch. Körper mit Freiformflächen lassen sich so noch nicht teilen.
+**Silhouette geteilt** teilt einen Körper dort, wo aus einer Ansichtsrichtung gesehen sein Umriss liegt, etwa für eine Gussform. Die Richtung kommt aus einer Achse, einer Kante, einer Fläche oder einer Ebene. „Nur Flächen teilen“ zieht nur Kanten. „Körper mit Wandung teilen“ braucht einen hohlen Körper, „Volumenkörper teilen“ einen vollen. Ovale und freie Flächen gehen auch.
 
 Alle vier Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 48 (mit „Gewinde“ oder eigenen Gewinden im Format 49, mit verschobenen Flächen im Format 50, mit „Verjüngung“ im Format 51), alle anderen bleiben im bisherigen Format. Gewindelinien bleiben an jedem Stück stehen, soweit dort noch Gewindewand ist. Ein „Kombinieren“ aus einer älteren Datei bleibt darin unverändert.
 
 **Grenzen**
 
-- Freiformflächen lassen sich weder teilen noch als Werkzeug nehmen. Splines in Skizzen gehen als Werkzeug.
+- Eine Freiformfläche als Werkzeug verlängert „Erweitern“ in ihrer geraden Richtung beliebig weit, in der gebogenen nur ein kurzes Stück. Reicht das nicht durch den Körper, kommt eine Meldung. Nimm dann eine größere Fläche oder eine Skizzenkurve.
+- Kreuzen sich die Umrisslinien auf einer Freiformfläche, etwa an einem Sattel, geht „Silhouette geteilt“ dort nicht.
 - „Körper mit Wandung teilen“ geht nur an geschlossenen Hohlkörpern, nicht an offenen Kisten.
 - Liegt die Trennlinie einer Silhouette in keiner Ebene, meldet das Programm das und ändert nichts.
 - „Neue Komponente“ beim Kombinieren gibt es noch nicht.
