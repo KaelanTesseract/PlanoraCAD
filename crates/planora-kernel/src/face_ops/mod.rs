@@ -2,7 +2,8 @@
 //! verschieben und Verjüngung. Gemeinsam sind die versetzten Träger ([`carrier`]).
 
 pub mod arrange;
-pub mod carrier;
+pub mod bar_round;
+mod carrier;
 pub mod cutter;
 pub(crate) mod detail;
 pub mod edit;

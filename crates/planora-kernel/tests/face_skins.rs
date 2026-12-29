@@ -13,6 +13,7 @@ use planora_kernel::face_ops::{
 use planora_kernel::*;
 use planora_math::{DMat4, DVec3, Frame, Tolerance};
 use shell_common::*;
+use std::collections::HashSet;
 
 type Got = Result<Vec<Solid>, FaceOpError>;
 
@@ -287,14 +288,28 @@ fn an_unknown_freeform_face_is_refused() {
 }
 
 /// Eine Wand versetzen nach ungleich geteilter Verjüngung: An den Ecken liegen die Fugen danach
-/// 0,02 mm auseinander, zu kurz für die Eckrundung r 5. Meldung statt eines falschen Körpers.
+/// 0,0175 mm je mm auseinander, zu kurz für die Eckrundung r 5. Jede Kante nimmt dann für sich weg, was
+/// außerhalb ihrer Rundung liegt. Volumen unabhängig in Scheiben längs z gerechnet, nicht in Fusion gemessen.
 #[test]
-fn one_wall_over_a_split_taper_is_refused() {
+fn one_wall_moves_over_a_split_taper() {
     let bare = round_corners(&leaning_block(), 5.0);
     let wall = faces_where(&bare, |_, n| n.x > 0.98);
     assert_eq!(wall.len(), 2);
-    assert_eq!(
-        offset(&bare, &wall, 1.0).unwrap_err(),
-        FaceOpError::RoundsMiss
-    );
+    let close = |s: &Solid, want: f64, what: &str| {
+        let v = volume(s);
+        assert!((v - want).abs() < 2e-3, "{what}: {v} statt {want}");
+    };
+    close(&bare, 22476.8510, "vorher");
+    for (d, want) in [(1.0, 23062.4880), (0.5, 22769.6413), (-1.0, 21891.0906)] {
+        let what = format!("Versatz {d}");
+        let got = single(&what, offset(&bare, &wall, d));
+        close(&got, want, &what);
+        // Zwei Ecken bekommen je ein kleines Stück zwischen den beiden Rundungen dazu, mit der Marke
+        // einer davon.
+        assert_eq!(got.faces.len(), bare.faces.len() + 2, "{what}");
+        let names = |s: &Solid| roles(s).into_iter().collect::<HashSet<_>>();
+        assert_eq!(names(&got), names(&bare), "{what}");
+        let back = offset(&got, &faces_where(&got, |_, n| n.x > 0.98), -d);
+        close(&single(&what, back), 22476.8510, "zurück");
+    }
 }
