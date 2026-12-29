@@ -293,5 +293,8 @@ fn one_wall_over_a_split_taper_is_refused() {
     let bare = round_corners(&leaning_block(), 5.0);
     let wall = faces_where(&bare, |_, n| n.x > 0.98);
     assert_eq!(wall.len(), 2);
-    assert!(offset(&bare, &wall, 1.0).is_err());
+    assert_eq!(
+        offset(&bare, &wall, 1.0).unwrap_err(),
+        FaceOpError::RoundsMiss
+    );
 }

@@ -3393,6 +3393,7 @@ kernel-face-op-not-rigid = Faces can only be moved and rotated, not distorted.
 kernel-face-op-tilted-detail = An adjacent fillet or chamfer cannot be rebuilt at the tilted position yet.
 kernel-face-op-corner-radii = Fillets with different radii would meet at this corner. This is not supported yet.
 kernel-face-op-round-too-big = An adjacent fillet no longer fits at the new position. Choose a smaller distance, angle or fillet.
+kernel-face-op-rounds-miss = An adjacent fillet cannot be formed at the new position, for example because the walls lean at different angles above and below. Use the same angle for both or remove the fillet.
 kernel-face-op-offset-curvature = The face is curved more tightly than the distance; it must stay below { $mm } { $unit }.
 kernel-face-op-offset-corner = The face has a tip or a crease and therefore cannot be offset.
 kernel-face-op-offset-inaccurate = The offset face cannot be computed accurately enough. Choose a smaller distance.

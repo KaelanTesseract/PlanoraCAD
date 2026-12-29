@@ -3376,6 +3376,7 @@ kernel-face-op-not-rigid = Flächen lassen sich nur verschieben und drehen, nich
 kernel-face-op-tilted-detail = Eine angrenzende Rundung oder Fase lässt sich an der schrägen Lage noch nicht neu bilden.
 kernel-face-op-corner-radii = An dieser Ecke träfen Rundungen mit verschiedenen Radien zusammen. Das geht noch nicht.
 kernel-face-op-round-too-big = Eine angrenzende Rundung hat an der neuen Lage keinen Platz mehr. Den Abstand, den Winkel oder die Rundung kleiner wählen.
+kernel-face-op-rounds-miss = Eine angrenzende Rundung lässt sich an der neuen Lage nicht bilden, etwa weil die Wände oben und unten verschieden geneigt sind. Beide Winkel gleich wählen oder die Rundung entfernen.
 kernel-face-op-offset-curvature = Die Fläche ist enger gekrümmt als der Abstand; er muss unter { $mm } { $unit } bleiben.
 kernel-face-op-offset-corner = Die Fläche hat eine Spitze oder einen Knick und lässt sich deshalb nicht versetzen.
 kernel-face-op-offset-inaccurate = Die versetzte Fläche lässt sich nicht genau genug berechnen. Einen kleineren Abstand wählen.

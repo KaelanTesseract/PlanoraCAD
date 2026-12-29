@@ -17,6 +17,8 @@ pub enum FaceOpError {
     Vanished,
     /// Eine Rundung neben der Fläche hat an der neuen Lage keinen Platz mehr.
     RoundTooBig,
+    /// Eine angrenzende Rundung lässt sich an der neuen Lage nicht mehr bilden.
+    RoundsMiss,
     /// Die Zielfläche schneidet die Nachbarn nicht, oder die Fläche geht glatt in sie über.
     SmoothNeighbour,
     /// Die neue Fläche ragt über die Zielfläche hinaus.
@@ -75,6 +77,7 @@ impl fmt::Display for FaceOpError {
             FaceOpError::Cavity => tr!("kernel-face-op-cavity"),
             FaceOpError::Vanished => tr!("kernel-face-op-vanished"),
             FaceOpError::RoundTooBig => tr!("kernel-face-op-round-too-big"),
+            FaceOpError::RoundsMiss => tr!("kernel-face-op-rounds-miss"),
             FaceOpError::SmoothNeighbour => tr!("kernel-face-op-smooth-neighbour"),
             FaceOpError::TargetTooSmall => tr!("kernel-face-op-target-too-small"),
             FaceOpError::NoIntersection => tr!("kernel-face-op-no-intersection"),

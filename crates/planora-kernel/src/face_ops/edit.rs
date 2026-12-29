@@ -81,7 +81,22 @@ pub fn edit_faces(
     let change = |sharp: &Solid, faces: &[Id<Face>]| {
         edit_directly(sharp, &Details::find(sharp, tol), &with(faces), tol, cancel)
     };
-    change_sharp(solid, &details, &edit.faces, tol, cancel, &change).map_or(direct, Ok)
+    if let Some(done) = change_sharp(solid, &details, &edit.faces, tol, cancel, &change) {
+        return Ok(done);
+    }
+    // Die Schnittrechnung nennt nur Berührungen. Der Grund ist die Rundung neben der Fläche: Ihre
+    // Kanten laufen an der neuen Lage knapp aneinander vorbei.
+    let uses = crate::topology::edge_uses(solid);
+    let beside_round = uses.iter().any(|u| {
+        u.iter().any(|(f, ..)| edit.faces.contains(f))
+            && u.iter().any(|(f, ..)| details.is_round(*f))
+    });
+    match direct {
+        Err(FaceOpError::Boolean(e)) if beside_round && e != BooleanError::Cancelled => {
+            Err(FaceOpError::RoundsMiss)
+        }
+        _ => direct,
+    }
 }
 
 /// [`edit_faces`] am Körper mit seinen Rundungen.
