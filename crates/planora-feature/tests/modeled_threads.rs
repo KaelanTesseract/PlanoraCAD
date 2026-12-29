@@ -266,7 +266,55 @@ fn thread_step_cuts_real_turns() {
     }
 }
 
-/// Eine Fase am Gewindeende geht nicht; die Meldung nennt die Reihenfolge, die geht.
+/// Alle Kanten der Stirn von `body` in der Höhe `z`.
+fn end_edges(d: &Document, body: BodyRef, z: f64) -> Vec<EdgeRef> {
+    let s = d.body(body).unwrap();
+    let on_end = |t: f64, e: &planora_kernel::Edge| (e.curve.point(t).z - z).abs() < 1e-9;
+    s.edges
+        .iter()
+        .filter(|(_, e)| on_end(e.t0, e) && on_end(0.5 * (e.t0 + e.t1), e) && on_end(e.t1, e))
+        .map(|(id, _)| EdgeRef::from_edge(s, id, &Tolerance::default()).unwrap())
+        .collect()
+}
+
+fn at_end(d: &Document, body: BodyRef, z: f64, art: BlendArt) -> FeatureKind {
+    FeatureKind::Verrunden {
+        body,
+        edges: end_edges(d, body, z),
+        art,
+        tangentenkette: true,
+    }
+}
+
+/// T-C5: Fase und Rundung an der Stirn des fertigen Gewindes wie in Fusion, dazu spätere
+/// Schritte und eine Änderung davor.
+#[test]
+fn chamfer_and_fillet_after_the_thread() {
+    let mut d = Document::new();
+    let b = bolt(&mut d, 10.0, 20.0);
+    let t = kind(m10_on(&d, b, false));
+    let g = add(&mut d, "Gewinde", t);
+    let before = volume(&d, g);
+    let chamfer = at_end(&d, g, 20.0, BlendArt::FaseGleich { abstand: 0.5 });
+    let f = add(&mut d, "Fase", chamfer);
+    assert_near(volume(&d, f), 1262.647, 0.035);
+    // Neue Flächen gehören zur Fase, die übrigen behalten ihre Herkunft.
+    let s = d.body(f).unwrap();
+    let mine = |face: &Face| face.tag.as_ref().is_some_and(|t| t.origin == f.feature.0);
+    assert_eq!(faces(s, mine).len(), 4);
+    let fillet = at_end(&d, f, 0.0, BlendArt::Rundung { radius: 0.5 });
+    let r = add(&mut d, "Rundung", fillet);
+    assert_near(
+        volume(&d, r),
+        before - (1264.965 - 1262.669) - (1264.965 - 1259.282),
+        0.01,
+    );
+    let h = cross_hole(&mut d, r, 3.0, 0.0, 10.0);
+    assert!(volume(&d, h) < volume(&d, r) - 40.0);
+    assert_valid(&d, h.feature);
+}
+
+/// Eine einzelne Kante der Stirn geht nicht; die Meldung nennt den Weg.
 #[test]
 fn a_chamfer_at_the_turns_names_the_way_out() {
     let mut d = Document::new();
@@ -293,8 +341,7 @@ fn a_chamfer_at_the_turns_names_the_way_out() {
         art: BlendArt::FaseGleich { abstand: 1.0 },
         tangentenkette: true,
     };
-    let cause = tr!("kernel-blend-spine-lost");
-    let text = tr!("feature-blend-at-thread", cause = cause.as_str());
+    let text = tr!("kernel-blend-thread-all-edges");
     let got = refused(&mut d, chamfer);
     assert!(got.ends_with(&text), "{got}");
 }

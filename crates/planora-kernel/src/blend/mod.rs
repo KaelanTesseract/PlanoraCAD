@@ -11,6 +11,7 @@ pub mod march;
 pub(crate) mod overlap;
 mod seam;
 mod spine;
+mod thread_end;
 mod vanish;
 pub(crate) use overlap::coincident_overlap;
 pub mod section;
@@ -634,6 +635,32 @@ pub fn blend_limited(
     max_evaluations: u64,
 ) -> Result<Blended, BlendError> {
     let _scope = march::BudgetScope::start(max_evaluations);
+    let direct = blend_edges(solid, request, tol);
+    let geometric = !matches!(
+        direct,
+        Ok(_)
+            | Err(BlendError::InvalidParameter(_)
+                | BlendError::InvalidInput(_)
+                | BlendError::NoEdges
+                | BlendError::EdgeNotFound)
+    );
+    // Was die allgemeine Rundung schafft, bleibt wie es ist; nur wo sie aufgibt, übernimmt der
+    // eigene Weg die Stirn eines Gewindes.
+    if geometric
+        && let Some(done) =
+            thread_end::blend_thread_ends(solid, request, tol, |r| blend_edges(solid, r, tol))
+    {
+        return done;
+    }
+    direct
+}
+
+/// [`blend`] über Leitkurven und Querschnitte.
+fn blend_edges(
+    solid: &Solid,
+    request: &BlendRequest,
+    tol: &Tolerance,
+) -> Result<Blended, BlendError> {
     check_request_min(request, min_blend_size_request(solid, &request.kind, tol))?;
     let law = match &request.kind {
         BlendKind::VariableFillet { points } => {

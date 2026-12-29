@@ -5344,12 +5344,16 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   lehnt das Programm ab, auch wenn die Fläche weit weg liegt (Abweichung von Fusion). Grund: Die
   Flächenbefehle bauen den ganzen Körper neu auf und können das mit Freiformflächen nicht. Abhilfe: die Fläche
   vor dem Gewinde ändern. „Schale“ lehnt solche Körper aus demselben Grund ab.
-- **Fase oder Rundung am Ende eines modellierten Gewindes** geht nur vor dem Gewinde. Danach scheitert sie; die Meldung
-  nennt seit dem Handtest vom 2026-12-27 die Reihenfolge, die geht (erst Fase oder Rundung, dann das Gewinde).
-  Begründete Abweichung (T-C5, Paket 6c): Fusion fast die ganze Kontur der Stirn, also Spitze, beide Flanken und Grund,
-  und nimmt bei 0,2 mm 0,36 mm³ weg; ab 1 mm zerstört es den Körper ohne Meldung. Bei uns verliert die Kantenrundung die
-  Bahn: Die Flanken treffen die Stirn unter rund 30° und 150°, und die Flächenstücke dort sind nur etwa 0,19 mm hoch.
-  Dafür müsste sie über mehrere Freiformstücke laufen und dabei Flächen ganz verschwinden lassen.
+- ~~**Fase oder Rundung am Ende eines modellierten Gewindes** geht nur vor dem Gewinde.~~ Erledigt (2026-12-29, T-C5, Paket 6d):
+  eigener Weg für ebene Stirnen (`blend/thread_end`), außen und innen, rechts und links, mit Fase (ein oder zwei Abstände) und
+  fester Rundung. M10x1,5 auf 20 mm: Fase 0,2 / 0,5 / 0,8 ergibt 1264,591 / 1262,669 / 1259,173 (Fusion 1264,572 / 1262,647 /
+  1259,200), Rundung 0,5 ergibt 1259,282 (Fusion 1259,313). Die Abstände von höchstens 0,031 liegen im eigenen Fehler von
+  Fusion: Schon das Gewinde ohne Fase ist dort 0,034 kleiner als nach seinen Maßen gerechnet. Grenzen, je mit Meldung:
+  - Alle vier Kanten der Stirn müssen gewählt sein.
+  - Das Maß muss kleiner als die Gangtiefe sein. Fusion scheitert bei Rundung 1 und zerstört den Körper ab Fase 1.
+  - Keine Fase mit Winkel und keine veränderliche Rundung an der Stirn, nichts an kegeligen Gewinden (NPT, Rc) und an
+    Stirnen, die schräg liegen oder von einer Bohrung angeschnitten sind.
+  - Sehr ungleiche Abstände (gefunden: 0,83 zu 0,05 an M20 innen) kann das Programm vereinzelt ablehnen.
 - ~~**Miniatur im Fenster „Projekte“:** Rechnet ein Dokument mit modellierten Gewinden länger als 3 s (M10 × 20 mit Querloch:
   rund 4 s), steht dort „Miniatur zu aufwendig“. Grund: Die Grenze `MAX_BUILD` gilt für alle Dokumente. Abhilfe wäre, beim
   Speichern das schon fertige Netz der Ansicht zu nehmen.~~ Erledigt (2026-12-29, T-B6): Beim Speichern und Öffnen entsteht das Bild aus den Netzen der Ansicht (`DocTab::keep_preview`). Offen: Ein Dokument, das nur in „Projekte“ liegt und nie geöffnet wird, unterliegt weiter der Grenze.
