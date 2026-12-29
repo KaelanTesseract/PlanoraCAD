@@ -313,3 +313,33 @@ fn chamfers_before_and_beside_the_thread() {
         0.02,
     );
 }
+
+/// T-B13: Feine Steigungen an großen Radien. Früher verfehlte die Punktsuche dort die Flanke. Die
+/// angenäherte Schraubenfläche weicht bei jeder Steigung im Mittel um 1,5e-7 des Radius ab.
+#[test]
+fn very_fine_pitches_on_large_radii() {
+    for (pitch, crest, side) in [(0.05, 100.0, -1.0), (0.1, 290.0, 1.0), (0.15, 395.0, -1.0)] {
+        let f = form([
+            crest,
+            crest + side * 0.6 * pitch,
+            crest + side * 0.325 * pitch,
+            pitch,
+        ]);
+        let length = 7.5 * pitch;
+        let q = if side < 0.0 {
+            cylinder(crest, 0.0, length + 1.0)
+        } else {
+            let bore = cylinder(crest, -1.0, length + 3.0);
+            minus(&cylinder(crest + 3.0, 0.0, length + 1.0), &bore)
+        };
+        let got = put(&q, cylinder_r(&q, crest)[0], f, [0.0, length]);
+        let groove = side * length * (area(&f) - disc(crest));
+        let what = format!("{pitch} an {crest}");
+        like_fusion(
+            &what,
+            got,
+            volume(&q) - groove,
+            2e-7 * crest * TAU * crest * length,
+        );
+    }
+}

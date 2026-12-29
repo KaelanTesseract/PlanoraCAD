@@ -476,7 +476,7 @@ Mit dem Haken „Modelliert“ in „Gewinde“ oder „Bohrung“ entstehen ech
 - **Ein- und ausschalten:** Der Haken lässt sich beim Bearbeiten jederzeit ändern.
 
 Grenzen:
-- Höchstens 200 Gänge je Fläche, Steigung ab 0,2 mm, Radius bis 400 mm. Darüber oder darunter nennt das Programm den Grund.
+- Höchstens 200 Gänge je Fläche, Steigung ab 0,05 mm, Radius bis 400 mm. Darüber oder darunter nennt das Programm den Grund.
 - An Langlöchern und ovalen Zapfen geht es nicht. An Langbolzen, gerundeten Quaderkanten und ovalen Löchern geht es; die glatt anschließenden Flächen rücken dabei mit auf das Maß des Gewindes.
 - Steht im Bereich des Gewindes Material vor der Wand (Feder, Nase, D-Loch, schmaler Kopf), laufen die Gänge wie in Fusion unsichtbar darunter durch. Hat dieselbe Wand auch eine Nut oder ein Querloch, meldet das Programm einen Fehler.
 - „Fläche versetzen“, „Fläche ersetzen“, „Flächen verschieben“ und „Schale“ gehen an einem Körper mit Gängen nicht. Ändere die Fläche oder höhle den Körper vor dem Gewinde aus.

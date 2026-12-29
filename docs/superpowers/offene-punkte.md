@@ -5346,7 +5346,7 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   in `planora-math`. Bei der nächsten Änderung zusammenlegen.~~ Erledigt (2026-12-28): Das Profil nutzt `planora_math::nurbs::solve_dense`; ein Vergleichstest hält die Zahlen fest (Abstand unter 1e-14 mm).
 - ~~**Vormerkung, Größe:** `thread_form/trimmed.rs` hat über 1300 Zeilen (Umgebung, Hindernisse, Schnitt, Marken). Bei der
   nächsten Änderung aufteilen.~~ Erledigt (2026-12-28): aufgeteilt in `thread_form/trimmed/` (`mod.rs`, `wall.rs`, `trimmer.rs`, `parts.rs`).
-- **Modellierte Gewinde, Grenzen des Programms:** Steigung ab 0,2 mm, kleinstes Maß im Profil 0,01 mm, Radius bis
+- **Modellierte Gewinde, Grenzen des Programms:** Steigung ab 0,05 mm, kleinstes Maß im Profil 0,01 mm, Radius bis
   400 mm, höchstens 200 Gänge je Wand. Darüber und darunter ein Fehler mit Grund. Der Startwinkel des Gangs folgt seit dem
   29.12.2026 Fusions Regel (T-D5: Nutmitte am Anfang der Wand bei Bezugsrichtung × Achse); jede Gewindefläche besteht aus zwei Abschnitten je Gang, die Nähte sind weder in der Ansicht
   noch in der Zeichnung noch bei „Körper projizieren“ Kanten. Projizierst du eine einzelne Gewindefläche, zählt ihr
@@ -5408,11 +5408,15 @@ innen, Senkmaße je Schraube, Aussehen der Schraubenlinie und Schalten über „
   kommt, vergehen bei 82 Flächen etwa 8 bis 10 s, bei 402 etwa 40 bis 50 s (Testprofil).
 - **Netz modellierter Gewinde, kleine Faltenreste:** In 6 von 604 Probekörpern bleiben auf Flanken einzelne verkehrt
   stehende Dreiecke, höchstens 0,088 mm² (M24x3 mit Querloch), auf Nachbarflächen höchstens 0,87 mm² bei Sehne 0,5.
+- **Gewinde an sehr großen Radien:** Die angenäherte Schraubenfläche weicht im Mittel um 1,5e-7 des Radius ab, bei jeder
+  Steigung gleich (R 290: 4,4e-5 mm; M10: unter 1e-6 mm; gemessen am Rauminhalt gegen die Formel, 2026-12-29).
+  Der Kommentar an `ALONG_SPANS` nennt 2,2e-8 für die Kante; woher der Unterschied kommt, ist nicht geklärt.
 - **Kernel, Schnitte an Gewindeflächen:** Ein Schnitt genau am krummen Ende des Trägers (0,02685 Steigungen hinter dem
   Gewindeende) scheitert in 26 von 80 Fällen; Ursache ungeklärt. Neben der Wandnaht können kurze Bogenstücke
   (1e-5 bis 3e-3 mm) entstehen, an denen spätere Schnitte teils scheitern (selten, etwa 1 zu 10 000).
-- **Kernel, `Surface::project` auf sehr schmalen Flächen:** verfehlt auf langen, schmalen Flanken (Radius ab 100 mm,
-  Steigung bis 0,15) den nächsten Punkt um bis zu 0,09 mm. Deshalb die Grenze von 0,2 mm Steigung.
+- ~~**Kernel, `Surface::project` auf sehr schmalen Flächen.**~~ Überholt (2026-12-29, T-B13): Die Suche auf dünnen
+  Flächen trifft inzwischen. 240 Körper mit Steigung 0,05, 0,1 und 0,15 an Radien von 100 bis 395 sind alle gültig;
+  die Grenze liegt jetzt bei 0,05 mm Steigung. Darunter wäre die Spitze schmaler als das kleinste Maß 0,01 mm.
 - **Kernel, `overlaps` und `BoxIndex`** prüfen nur den Quader der Abtastpunkte. Liegt die Gegenfläche ganz in der Wölbung
   dazwischen, entfällt das Paar. War schon vor den Gewinden so.
 - **Tangentiale Bohrung:** Die Bohrung erkennt „berührt nur“ daran, dass das Netz scheitert. Das ist wacklig: In 6 von 54
