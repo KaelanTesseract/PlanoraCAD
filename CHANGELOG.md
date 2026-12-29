@@ -91,6 +91,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - STEP-Dateien: Ovale Zylinder und Kegel bleiben beim Lesen ovale Flächen und werden nicht mehr zu Freiformflächen. Angeschnittene Ringe und Schnitte dicht am Pol einer Kugel lehnt das Programm nicht mehr ab.
 - Verknüpfen klappt jetzt auch, wenn eine runde Wand eine andere von innen genau berührt, zum Beispiel ein Zapfen im Rohr.
 - Verknüpfen klappt jetzt auch, wenn die Spitze eines Kegels genau auf der Wand eines Zylinders liegt und wenn ein Körper extrem flach gedrückt ist.
+- Vereinigen klappt jetzt auch, wenn sich zwei Körper nur an einer Kante berühren und ihre Wände dort in dieselbe Richtung laufen.
 - „Messen“ zeigt Volumen und Fläche jetzt auch dann richtig, wenn eine geschlossene Freiformfläche eine Bohrung hat.
 - Esc bei offener Auswahlliste schließt nur noch die Liste. Vorher schloss sich das ganze Fenster.
 - Dünne Wände an sehr flachen Bögen lassen sich jetzt ausschneiden. Vorher brach das Programm zum Beispiel bei Radius 1000 mm und 1 mm Wand mit einer Fehlermeldung ab.

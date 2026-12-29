@@ -1,6 +1,7 @@
 //! Boolesche Operationen (Vereinigen, Abziehen, Schneiden) für Körper mit analytischen Flächen.
 
 mod apex_section;
+pub(crate) mod around;
 mod breaks;
 pub(crate) mod budget;
 mod classify;
