@@ -1231,3 +1231,41 @@ fn all_copies_together_have_a_limit() {
     let p = add(&mut d, FeatureKind::Pattern(Box::new(step)));
     says(&d, p, &tr!("pattern-error-too-many", max = "10000"));
 }
+
+// ---- Verbundener Zapfen mit geändertem Abstand (T-D4) ------------------------------------------
+
+/// Quader 40 × 30 × 20, darauf ein verbundener Zapfen r 4; in Fusion gemessen (T-D4): Wird sein
+/// Abstand negativ, verschwindet er ohne Tasche und ohne Teilflächen, ragt er unten heraus, bleibt
+/// oben die ganze Fläche. Das gilt auch für gespeicherte Schritte ohne den Merker aus M-E4.
+#[test]
+fn a_joined_pin_with_a_negative_distance_leaves_no_partial_faces() {
+    for whole in [false, true] {
+        let mut d = Document::new();
+        block(&mut d, 0.0, DVec3::new(40.0, 30.0, 20.0));
+        let pin = pin(&mut d, (20.0, 15.0), 4.0, 20.0, 5.0, BodyOp::Join);
+        let set = |d: &mut Document, h: f64| {
+            d.update(pin, |k| {
+                if let FeatureKind::Extrude {
+                    height, options, ..
+                } = k
+                {
+                    *height = h;
+                    options.as_mut().unwrap().merge_whole = whole;
+                }
+            })
+            .unwrap();
+            ok(d, pin);
+        };
+        expect(&d, &[(24251.327, 8)]);
+        for (h, volume, faces) in [
+            (-3.0, 24000.0, 6),
+            (-20.0, 24000.0, 6),
+            (-25.0, 24251.327, 8),
+            (5.0, 24251.327, 8),
+        ] {
+            set(&mut d, h);
+            assert_eq!(bodies(&d)[0].1, faces, "{h}, {whole}");
+            expect(&d, &[(volume, faces)]);
+        }
+    }
+}

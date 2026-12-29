@@ -5648,7 +5648,7 @@ Stand: 2026-12-24. Plan: `plans/2026-12-24-tp13-etappe2-flaechen.md`, Messwerte:
 - „Automatisch“ an einer schon versetzten oder ersetzten Fläche: Hier entsteht ein weiterer Versatz.
 - Oberseite mit einer Tasche durch eine Ebene unterhalb des Taschenbodens ersetzen.
 - Schräg gekippte Bohrung ab etwa 8,9 Grad an schrägen Nachbarn.
-- Verbundener Zapfen, dessen Extrusionsabstand mit Q negativ wird: Hier verschwindet der Zapfen ohne Meldung, es entsteht keine Tasche, und an der Oberseite bleiben zusätzliche Teilflächen.
+- ~~Verbundener Zapfen, dessen Extrusionsabstand mit Q negativ wird: Teilflächen an der Oberseite.~~ Veraltet (T-D4, 2026-12-29): Seit dem Verschmelzen der Nähte (M-E4) bleiben keine Teilflächen. Volumen und Flächenzahl stimmen mit der Messung in Fusion überein (Quader 40 × 30 × 20, Zapfen r 4: Abstand −3 ergibt 24000 mm³ und 6 Flächen, −25 ergibt 24251,327 und 8), auch bei gespeicherten Schritten aus alten Dateien; Test `a_joined_pin_with_a_negative_distance_leaves_no_partial_faces`. Dass der Zapfen ohne Tasche verschwindet, ist in Fusion genauso.
 
 ### Kleinigkeiten aus der Gesamtprüfung (2026-12-24)
 - ~~„Fläche ersetzen“ weist eine Zielfläche am selben Körper nur beim Wählen des Ziels ab. Wird danach eine Quellfläche an diesem Körper gewählt, kommt erst „Die Zielfläche ist zu klein“.~~ Erledigt (2026-12-28): Auch eine Quellfläche am Körper des Ziels wird schon beim Wählen abgewiesen (`replace_face_dialog::source_on_the_body_of_the_target_is_refused_when_picked`).
