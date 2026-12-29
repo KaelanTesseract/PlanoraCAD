@@ -18,7 +18,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - „Schneiden“ in der Skizze und die Querschnittanalyse gehen jetzt auch durch Freiformflächen und modellierte Gewindegänge.
 - Eigene Gewinde: Fehlt eine Größe, trägst du sie in die Datei `threads.json` ein. Sie steht dann bei „Gewinde“ und „Bohrung“ zur Wahl.
 - „Objektsichtbarkeit“ kann Gewinde aus- und einblenden.
-- Zeichnung, „Mittelpunktmarke“ (Taste C) wie in Fusion: Klick auf einen Kreis, eine Bohrung oder eine Rundung, und in der Mitte steht ein Achsenkreuz. Jede der vier Linien lässt sich danach mit der Maus länger oder kürzer ziehen.
+- Zeichnung, „Mittelpunktmarke“ (Taste C) wie in Fusion: Klick auf einen Kreis, eine Bohrung oder eine Rundung, und in der Mitte steht ein Achsenkreuz. Jede der vier Linien lässt sich danach mit der Maus länger oder kürzer ziehen. Rückgängig nennt Marken und Texte beim Namen.
 - Zeichnung, „Projizierte Ansicht“ (Taste P) wie in Fusion: Klick auf eine Ansicht, dann daneben. Gerade daneben entsteht die passende Seitenansicht, schräg daneben eine Isometrie aus dieser Ecke. Enter übernimmt, Esc verwirft.
 - Zeichnung, „Text“ (Taste T) wie in Fusion: Feld aufziehen, schreiben, fertig. Höhe und Ausrichtung sind wählbar, ein Doppelklick ändert den Text später. Er kommt mit in PDF, SVG und DXF.
 - Zeichnung, „Verschieben“ (Taste M) wie in Fusion: mehrere Ansichten, Maße, Positionsnummern und Texte auf einmal von Punkt zu Punkt verschieben.
@@ -70,12 +70,12 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - „Bohrung“ und „Gewinde“ merken sich deine letzte Wahl, bis du das Programm beendest, auch den Haken „Modelliert“.
 - Mehr Senkmaße für Durchgangslöcher: metrisch bis M64, dazu Sechskantschrauben in Zoll und Zollgrößen bis 1 1/2.
 - Gewindelinien enden sauber an schrägen Schnitten und Fasen.
-- Drücken/Ziehen ändert jetzt auch Fasen, schon versetzte Flächen und schräge Wände, deren Skizzenlinie kein Maß hat. Wartet Q auf deine Wahl, leuchtet das Profil unter dem Zeiger.
+- Drücken/Ziehen ändert jetzt auch Fasen, schon versetzte Flächen und schräge Wände, deren Skizzenlinie kein Maß hat. Wartet Q auf deine Wahl, leuchtet das Profil unter dem Zeiger. An einer Fase ziehst du den Abstand jetzt auch am Pfeil; an Rundungen und Fasen sitzt er in der Mitte der Fläche.
 - „Drücken/Ziehen“, „Schale“ und „Verschieben/Kopieren“ stehen in der Leiste unter „Ändern“.
-- „Kombinieren“ und „Körper teilen“ zeigen das Werkzeug in Rot. Bei „Fläche teilen“ ist es hell violett, und die zu teilende Fläche ist blau.
+- „Kombinieren“ und „Körper teilen“ zeigen das Werkzeug in Rot. Das gilt auch für Flächen und Skizzenkurven als Werkzeug. Bei „Fläche teilen“ ist es hell violett, und die zu teilende Fläche ist blau; Linien sind im hellen Design kräftiger violett.
 - „Ausrichten“ geht jetzt auch an Kugeln, Ringen und ovalen Kanten.
 - „Drehen“ nimmt eine Linie neben dem Profil gleich als Achse. „Anordnung auf Pfad“ belegt den Startpunkt neben dem Original vor.
-- Klicken und Halten öffnet eine Liste aller Flächen unter dem Zeiger, auch der verdeckten.
+- Klicken und Halten öffnet eine Liste aller Flächen unter dem Zeiger, auch der verdeckten. Zeigst du auf eine Zeile, siehst du den Umriss ihrer Fläche über dem Modell.
 - Körper, Skizzen und Ebenen lassen sich zusammen wählen und mit Entf auf einmal löschen.
 - Pfeile für Längen rasten beim Ziehen auf runde Werte ein, die zum Zoom passen: weit weg in 10-mm-Schritten, nah dran in 1-mm-Schritten oder feiner. Eintippen kannst du weiter jeden Wert.
 - Ist ein Körper an einer Ecke oder Fläche ausgerichtet und du ziehst mit Q an dieser Fläche, ändert sich die Extrusion selbst. Die ausgerichtete Stelle bleibt am Ziel.

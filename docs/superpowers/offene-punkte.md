@@ -5705,7 +5705,7 @@ Stand: 2026-12-24. Plan: `plans/2026-12-24-tp13-etappe2-flaechen.md`, Messwerte:
 - **Freiform** irgendwo am Körper wird abgelehnt, außer Rundungen und Fasen aus einem eigenen Schritt (28.12.2026, T-C15).
 - ~~**Rundung oder Fase um eine gekippte Bohrung.**~~ Erledigt (Restpunkte 4.2). Seit 28.12.2026 lassen sich die Flächen daran auch versetzen, ersetzen und verschieben.
 - **Fenster „Drücken/Ziehen“ ohne Auswahl:** Ein Klick in eine Profilfläche wählt das Profil (seit dem Handtest vom 24.12.2026). Über einer Körperfläche gilt das nur für Profile, die auf ihr liegen und noch keinen Schritt haben, weil fertige Skizzen hier sichtbar bleiben (Fusion blendet sie aus). Das Profil unter dem Zeiger wird noch nicht hervorgehoben.
-- **Radius an einer Rundung:** kein Pfeil in der Ansicht, nur das Zahlenfeld.
+- ~~**Radius an einer Rundung:** kein Pfeil in der Ansicht, nur das Zahlenfeld.~~ Erledigt; Rundung und Fase haben einen Pfeil (2026-12-29).
 - ~~**Vorschau** rechnet Schritte, die an Körpern hinter der geänderten Extrusion hängen, mit den alten Bezügen.~~ Trifft nicht mehr zu (geprüft 2026-12-29, T-B28): Vorschau und Übernehmen rechnen gleich, auch wenn sich die Zahl der Körper ändert.
 
 ### Nachzumessen in Fusion
@@ -5863,3 +5863,11 @@ Zusammengefasst aus allen älteren Handlisten; dort steht am Punkt, was erledigt
 - [ ] 15. **Start und Ende:** Programm schließen, während die Analyse zum ersten Mal vorbereitet wird (Windows und WSLg, leerer Zwischenspeicher); Start mit DX12 und mit OpenGL; Start unter WSLg.
 - [ ] 16. **Rechnen im Hintergrund** (fern): Gewinde M3 auf 100 mm mit „Modelliert“ bestätigen. Unten steht „Wird berechnet …“, die Ansicht dreht sich weiter; Esc bricht ab, das Fenster bleibt mit seinen Werten offen. Danach fertig rechnen lassen, ein Strg+Z nimmt genau diesen Schritt zurück. Dasselbe Dokument öffnen und das Öffnen einmal abbrechen.
 - [ ] 17. **Miniatur bei Gewinden** (fern): Dieses Dokument speichern, „Projekte“ öffnen: Das Bild ist da.
+
+## Handtest dev.10, Teil 1 – Nacharbeit (Stand 2026-12-29)
+
+- **Klicken und Halten, zweite Zeile wählt die vordere Fläche:** nicht nachstellbar. In fünf Blickrichtungen, Bild für Bild und mit Drücken und Loslassen in einem Bild, wählt die zweite Zeile die hintere Fläche, und nur sie ist als gewählt gefärbt (Tests in `tests/hold_menu.rs`). Der Klick kommt nicht noch einmal in der Ansicht an. Irreführend war die Anzeige: Die hintere Fläche ist von vorn verdeckt, und sofort nach der Wahl leuchtete die Fläche unter dem ruhenden Zeiger auf. Jetzt liegt der Umriss der gezeigten Zeile über dem Modell, und nach der Wahl leuchtet erst wieder etwas, wenn sich der Zeiger bewegt. Prüfpunkt Handtest.
+- **Zwei Zeilen „Fläche“:** wie in Fusion gemessen (G37), bleibt.
+- **Pfeil an Fase und Rundung** (eigene Festlegung, in Fusion nur an der Rundung gesehen, die Stelle nicht gemessen): Er sitzt in der Mitte der Fläche und steht senkrecht auf ihr. Er zeigt dorthin, wohin die Fläche mit wachsendem Wert wandert: an einer Außenkante in den Körper, in einer Innenecke heraus. Der Pfeil wandert um den Wert, die Fläche selbst etwas weniger (Fase an rechtwinkliger Kante: Faktor 0,71).
+- **Befehlsfenster öffnen in der Mitte:** Absicht (Entscheidung D1 des Nutzers, D3), darum nicht geändert. In Fusion stehen sie rechts. Ob sie dorthin sollen, entscheidet der Nutzer; eine verschobene Stelle gilt nur bis zum Programmende.
+- **Startpunkt der Pfad-Anordnung:** Zahl von 0 bis 1 wie in Fusion (F34). Der Hinweis dazu steht schon am Feldnamen.
