@@ -1167,10 +1167,7 @@ fn saved_text_with_two_solids_in_one_representation_loads_as_one_body() {
     let imp = import(&data("void_box.step"));
     let names: Vec<&str> = imp.bodies.iter().map(|b| b.name.as_str()).collect();
     assert_eq!(
-        names
-            .iter()
-            .filter(|n| n.starts_with("Zwei Quader"))
-            .count(),
+        names.iter().filter(|n| n.starts_with("Stück ")).count(),
         2,
         "{names:?}"
     );

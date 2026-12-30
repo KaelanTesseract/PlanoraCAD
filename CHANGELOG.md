@@ -127,6 +127,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 **Körper und STEP**
 
+- Enthält eine STEP-Datei mehrere Körper mit eigenen Namen, etwa aus Fusion, behält jeder Körper beim Einlesen seinen Namen.
 - Verknüpfen klappt jetzt auch, wenn eine runde Wand eine andere von innen genau berührt, wenn eine Kegelspitze genau auf einem Zylinder liegt, wenn sich zwei Körper nur an einer Kante berühren und bei sehr flach gedrückten Körpern.
 - Dünne Wände an sehr flachen Bögen lassen sich ausschneiden, zum Beispiel 1 mm Wand bei Radius 1000 mm.
 - STEP-Dateien, deren Kanten ein wenig neben den Flächen liegen, lassen sich einlesen (mindestens bis 0,001 mm, höchstens bis 0,01 mm). Auch angeschnittene Ringe und Schnitte dicht am Pol einer Kugel werden gelesen.

@@ -809,7 +809,7 @@ Teile aus anderen CAD-Programmen lassen sich als echte Volumenkörper einlesen: 
 - Kanten: Geraden, Kreise, Ellipsen und Freiformkurven.
 - Jeder gelesene Körper wird einmal mit dem eigenen STEP-Schreiber des Programms geschrieben und wieder gelesen; benutzt wird genau dieses Ergebnis. Körper, die der Schreiber nicht ausgeben kann (zum Beispiel Kegel, die über ihre Spitze hinausreichen), werden mit Grund ausgelassen.
 - Jede Fläche bekommt eine Marke „STEP-Fläche 1“, „STEP-Fläche 2“ … in der Reihenfolge des eigenen, geprüften STEP-Texts des Körpers (nicht unbedingt in der Reihenfolge der Originaldatei). Damit gehören Skizzen und Rundungen auch nach dem Speichern und Öffnen zur selben Fläche.
-- Der Name ist der Produktname aus der Datei, sonst der Name der Darstellung. Gleiche Namen werden zu „Name (2)“, „Name (3)“ …; fehlt ein Name, heißt der Körper „STEP-Körper 1“, „STEP-Körper 2“ …
+- Der Name ist der Produktname aus der Datei, sonst der Name der Darstellung. Hat ein Teil mehrere Körper mit eigenen, verschiedenen Namen (so exportiert Fusion), behält jeder Körper seinen Namen. Gleiche Namen werden zu „Name (2)“, „Name (3)“ …; fehlt ein Name, heißt der Körper „STEP-Körper 1“, „STEP-Körper 2“ …
 
 **Baugruppen**
 - Jeder Körper einer Baugruppe wird einzeln übernommen, und zwar an der Stelle (Lage und Drehung), die in der Datei steht. Die Gliederung der Baugruppe (Unterbaugruppen, Stücklistenstruktur) wird nicht übernommen.
