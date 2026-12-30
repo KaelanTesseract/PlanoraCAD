@@ -284,6 +284,55 @@ fn tapped(rig: &mut Rig, modeled: bool) {
     hold.release();
 }
 
+/// „OK“, solange noch gesucht wird, welche Körper das Werkzeug berührt: „Wird berechnet …“ mit
+/// „Abbrechen“ steht sofort da; Esc nimmt nur das „OK“ zurück.
+#[test]
+fn a_waiting_ok_says_so_and_can_be_taken_back() {
+    for revolve in [false, true] {
+        let (mut rig, sketch) = circle_beside_box(if revolve { 5.0 } else { 0.0 });
+        let before = steps(&mut rig);
+        let hold = Hold::new();
+        let st = rig.st();
+        let dialog = match revolve {
+            false => CreateDialog::extrude_whole_sketch(st, sketch),
+            true => CreateDialog::revolve_whole_sketch(st, sketch),
+        };
+        rig.tab().dialog = Some(dialog);
+        if let Some(CreateDialog::Revolve(form)) = rig.tab().dialog.as_mut() {
+            form.set_axis(origin_axis(StdAxis::X));
+        }
+        rig.settle();
+        let cancels = |seen: &[Seen]| {
+            let cancel = tr!("common-cancel");
+            seen.iter().filter(|s| s.text == cancel).count()
+        };
+        let seen = rig.settle();
+        let usual = cancels(&seen);
+        rig.frame(vec![key(Key::Enter, NONE)]);
+        assert!(!background::running(rig.st()), "wartet erst auf die Körper");
+        assert!(
+            rig.repaint <= Duration::from_millis(50),
+            "{:?}",
+            rig.repaint
+        );
+        // Das erste Bild misst die Anzeige nur aus.
+        rig.frame(vec![]);
+        let seen = rig.frame(vec![]);
+        assert!(has(&seen, &tr!("background-running")), "{}", all(&seen));
+        assert_eq!(cancels(&seen), usual + 1, "„Abbrechen“ an der Anzeige");
+        rig.press(Key::Escape);
+        assert!(rig.tab().dialog.is_some(), "das Fenster bleibt offen");
+        assert_eq!(cancels(&rig.settle()), usual);
+        hold.release();
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(500) {
+            rig.frame(vec![]);
+        }
+        assert_eq!(steps(&mut rig), before, "nichts angelegt");
+        assert!(rig.tab().dialog.is_some());
+    }
+}
+
 /// Welche Körper eine Extrusion berührt, rechnet das Fenster im Hintergrund; „OK“ davor wartet.
 #[test]
 fn extruding_finds_the_touched_bodies_in_the_background() {
