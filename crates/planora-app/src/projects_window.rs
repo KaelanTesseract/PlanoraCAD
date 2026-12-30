@@ -711,6 +711,17 @@ impl ProjectsWindow {
     /// einer Kachel noch ihr Ergebnis?): das ist strenger als „der Arbeiter ist beschäftigt“ und
     /// verpasst kein ungelesenes Ergebnis.
     fn collect(&mut self) {
+        // Die offene Ansicht hat ein Bild geschrieben: Was die Kachel bisher zeigt, ist überholt
+        // (etwa „zu aufwendig“); der Arbeiter liest die neue Datei.
+        for dir in crate::thumbnail_cache::take_written(self.repaint.as_ref()) {
+            if let Some(s) = self.slots.get_mut(&dir)
+                && !matches!(s.thumb, None | Some(Thumb::Image(_)))
+            {
+                s.thumb = None;
+                self.last_queue = Default::default();
+                self.queue_dirty = true;
+            }
+        }
         let Some(w) = &self.worker else { return };
         let now = Instant::now();
         let results = w.poll();

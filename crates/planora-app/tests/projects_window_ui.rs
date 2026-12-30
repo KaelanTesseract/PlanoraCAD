@@ -1644,3 +1644,33 @@ fn finishing_the_scan_requests_a_repaint_without_any_input() {
     let shot = h.settle(3);
     assert!(!shot.has(&reading()), "{}", shot.texts());
 }
+
+/// Handtest dev.10, Teil 3: Das Bild, das die offene Ansicht nach „Sperre übernehmen“ schreibt,
+/// ersetzt den Hinweis in der Kachel ohne Neustart.
+#[test]
+fn a_preview_written_by_the_open_view_replaces_the_note_in_the_tile() {
+    use planora_app::thumbnail::ThumbView;
+    use planora_app::thumbnail_cache::{ThumbKey, store, store_meshes};
+    let ws = workspace();
+    let p = project(&ws, "P");
+    let (_, dir) = box_doc(&ws, &p, "Teil");
+    let dark = ws.active_tab().state.dark;
+    let key = ThumbKey::current(&dir, dark).unwrap();
+    store(&dir, &key, &Thumb::TooComplex).unwrap();
+    let mut h = H::new(ws);
+    h.ready();
+    assert!(h.w.wait_for_thumbnails(WAIT));
+    assert!(matches!(h.w.thumb_state(&dir), Some(Thumb::TooComplex)));
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    let meshes: Vec<_> = s.bodies.iter().map(|b| b.mesh.clone()).collect();
+    store_meshes(&dir, &key, &meshes, ThumbView::from_home(None));
+    h.settle(2);
+    assert!(h.w.wait_for_thumbnails(WAIT));
+    assert!(
+        matches!(h.w.thumb_state(&dir), Some(Thumb::Image(_))),
+        "neues Bild"
+    );
+    let shot = h.settle(3);
+    assert!(shot.texture_in(h.image_area("P")), "Bild in der Kachel");
+}

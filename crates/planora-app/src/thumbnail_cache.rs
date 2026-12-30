@@ -30,10 +30,11 @@ use planora_kernel::Solid;
 use planora_mesh::{Mesh, TessellationOptions, tessellate};
 use planora_project::docstore::{peek, read_version};
 use planora_project::fsutil::{atomic_write_unique, now_iso};
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 pub const PREVIEW_PNG: &str = "vorschau.png";
@@ -317,9 +318,47 @@ pub fn store_meshes(doc_dir: &Path, key: &ThumbKey, meshes: &[Mesh], view: Thumb
     let run = catch_unwind(AssertUnwindSafe(|| {
         crate::crash::expected_panics(|| paint(meshes, view, key.dark))
     }));
-    if let Ok(thumb @ (Thumb::Image(_) | Thumb::NoBodies)) = run {
-        let _ = store(doc_dir, key, &thumb);
+    if let Ok(thumb @ (Thumb::Image(_) | Thumb::NoBodies)) = run
+        && store(doc_dir, key, &thumb).is_ok()
+    {
+        announce_written(doc_dir);
     }
+}
+
+/// Dokumentordner, deren Miniatur [`store_meshes`] geschrieben hat, seit das Fenster „Projekte“
+/// zuletzt nachgesehen hat, und was dann neu zu zeichnen ist.
+#[derive(Default)]
+struct Written {
+    dirs: BTreeSet<PathBuf>,
+    wake: Option<egui::Context>,
+}
+
+static WRITTEN: Mutex<Option<Written>> = Mutex::new(None);
+
+fn with_written<R>(f: impl FnOnce(&mut Written) -> R) -> R {
+    let mut w = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+    f(w.get_or_insert_default())
+}
+
+fn announce_written(doc_dir: &Path) {
+    let wake = with_written(|w| {
+        w.dirs.insert(doc_dir.to_path_buf());
+        w.wake.clone()
+    });
+    if let Some(ctx) = wake {
+        ctx.request_repaint();
+    }
+}
+
+/// Holt die Ordner der neu geschriebenen Miniaturen ab; `wake` wird bei der nächsten neu
+/// gezeichnet.
+pub fn take_written(wake: Option<&egui::Context>) -> BTreeSet<PathBuf> {
+    with_written(|w| {
+        if w.wake.is_none() {
+            w.wake = wake.cloned();
+        }
+        std::mem::take(&mut w.dirs)
+    })
 }
 
 fn failed(reason: String) -> Thumb {
@@ -463,6 +502,12 @@ pub fn thumbnail_for_with(
     };
     let marked = begin_build(doc_dir, key, attempt);
     let thumb = build_with(doc_dir, key, limits, after_step);
+    // Inzwischen kann die offene Ansicht das Bild geschrieben haben ([`store_meshes`]): Es gilt.
+    if !matches!(thumb, Thumb::Image(_) | Thumb::NoBodies)
+        && let Some(better @ (Thumb::Image(_) | Thumb::NoBodies)) = load_cached(doc_dir, key)
+    {
+        return outcome(better, true, true);
+    }
     let stored = store(doc_dir, key, &thumb).is_ok();
     if !stored && marked {
         clear_own_marker(doc_dir, key);
