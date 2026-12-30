@@ -34,7 +34,7 @@
 PlanoraCAD is a free program for designing parts in 3D on your computer: brackets, housings, spare parts or parts for 3D printing. You draw a sketch with dimensions, turn it into a solid and derive a technical drawing from it. Every step is recorded. If you change a dimension later, the program recalculates everything that builds on it.
 
 > [!NOTE]
-> **Early test version.** The current version is `0.0.2-dev.9` (developer channel). Windows (64-bit) gets a ready-made installer; on Ubuntu you build the program yourself. It is meant for trying out, not yet for everyday work. Expect bugs and keep extra copies of important projects. All [feedback](#reporting-bugs-and-wishes) is welcome.
+> **Early test version.** The current version is `0.0.2-dev.10` (developer channel). Windows (64-bit) gets a ready-made installer; on Ubuntu you build the program yourself. It is meant for trying out, not yet for everyday work. Expect bugs and keep extra copies of important projects. All [feedback](#reporting-bugs-and-wishes) is welcome.
 
 ## Contents
 
@@ -58,7 +58,7 @@ PlanoraCAD is a free program for designing parts in 3D on your computer: bracket
 - Round corners, trim, extend and offset curves, connect two ends smoothly, move, rotate and mirror parts of a sketch.
 - Copy, cut and paste, also into another sketch.
 - The program shows whether a sketch is fully defined and finds what can still move.
-- Rectangular and circular patterns that you can still change later.
+- Patterns in rows, in a circle or along a path that you can still change later.
 - Text in a frame or along a curve, using the fonts on your computer. Height and content can use parameters.
 - Project edges of a solid into the sketch, insert DXF and SVG files and place a photo as a template. Sketches can also be saved as DXF.
 - 3D sketches: draw curves freely in space, for example a cable route.
@@ -67,11 +67,17 @@ PlanoraCAD is a free program for designing parts in 3D on your computer: bracket
 **Solids**
 - Extrude (key E) like in Fusion: Start (profile plane, offset or object), direction (one side, two sides, symmetric) and extent type (distance, to object, all), with its own taper angle per side. Besides sketch profiles you can extrude flat faces and, with thin extrude, open curves. The operation is Join, Cut, Intersect or New Body; you drag the length on an arrow in the view and the preview shows the result.
 - Revolve like in Fusion: The axis is a sketch line, a body edge, an origin axis, a construction axis or a round face. The type is Full, Angle (with an angle) or To Object, with direction and operation as in Extrude. Profiles with holes give bodies with a cavity; you drag the angle on a handle. Box, cylinder, sphere and cone are built in.
-- Combine solids: join them, subtract one from another or keep only the overlap.
+- Combine solids: join them, subtract one from another or keep only the overlap, also with several tool bodies at once. "Split Body", "Split Face" and "Silhouette Split" divide solids and faces.
+- Move, rotate and copy solids (key M, or Ctrl+C and Ctrl+V), align them with other solids, make them larger or smaller with "Scale" and remove them. You can change the step later with a double-click.
+- Arrange solids, faces and steps in rows, in a circle or along a path, and mirror them.
+- "Shell": hollow out a solid into a housing with an even wall.
+- Change faces of a finished solid: "Press Pull" (key Q), "Offset Face", "Replace Face", move faces and tilt them with "Draft".
 - Round or chamfer edges.
 - Parameters with formulas: dimensions get a name such as "Width = 40", and other dimensions calculate with it.
 - Construction planes for sketches anywhere on the part.
 - Construction planes can also be perpendicular, through two edges or along a path; there are also six kinds of construction points and your own coordinate systems (UCS).
+- Hole (key H) like in Fusion: at a point or at many sketch points, simple or with a counterbore or countersink, as a clearance hole for a screw or with a thread (metric, inch and pipe threads). Threads are drawn or, if you like, modeled as real turns, for example for 3D printing.
+- Thread like in Fusion on bolts and existing holes, plus your own threads from a text file.
 - Construction axes (Construct): six kinds, namely through cylinder, cone or torus, perpendicular at a point, through two planes, through two points, through an edge and perpendicular to a face. You can pick them wherever the program needs an axis, for example when revolving.
 - View like in Fusion: navigation bar with orbit (free or constrained, also around a chosen point), look at, pan, zoom and zoom window; mouse wheel zoom at the pointer; camera type (orthographic, perspective, perspective with ortho faces), six visual styles down to wireframe, fit with F6 or a double-click on the middle button, view cube menu, named views and up to four viewports.
 - Select like in Fusion: with a window, freeform or by painting, with filters and priority, by name, size or boundary. A selection can be saved as a selection set.
@@ -94,7 +100,8 @@ PlanoraCAD is a free program for designing parts in 3D on your computer: bracket
 
 **Drawings**
 - Front, top, side and isometric views, plus section views.
-- Dimensions, center lines, title block, parts list and balloons.
+- Derive more views from an existing one with "Projected View".
+- Dimensions, center lines, center marks, free text, title block, parts list and balloons.
 - Output as PDF, SVG or DXF.
 
 **Exchange with other programs**
@@ -105,12 +112,13 @@ PlanoraCAD is a free program for designing parts in 3D on your computer: bracket
 - Projects with versions: every save creates a new version. You can go back to an old one or branch off from it.
 - A timeline shows every step of the document. You can jump back to any step, reorder steps and combine them into groups.
 - Undo and redo for every change.
+- Long calculations run in the background and can be cancelled.
 - Keyboard shortcuts like in common CAD programs, all changeable in the settings.
 - Light or dark, millimeters, centimeters, meters or inches, German or English.
 - Undock panels and columns into their own windows, for example on a second screen. The program opens at the size and position you closed it in.
 - Extend it with add-ins (plug-ins), for example from the catalog inside the program. Add-ins bring their own commands, windows and workspaces and can put solids into the model, such as a gear. An add-in may only do what you allow.
 
-All the details are in the [manual](https://dennis-guse.de/en/planoracad/wiki/).
+All the details are in the [manual](https://dennis-guse.de/en/planoracad/wiki/) and under [Features in detail](docs/funktionen.md) (in German).
 
 **Why PlanoraCAD?**
 - **Free and open:** anyone may read, change and share the source code (GPL-3.0).
@@ -226,13 +234,16 @@ Issues on GitHub are public. Please do not write anything private in them.
 
 - A ready-made installer exists only for Windows (64-bit). On Ubuntu you build the program yourself, and there are no updates from within the program.
 - No assemblies. From STEP assemblies, every solid is imported on its own.
-- No loft and no sweep. Patterns and mirroring work on solids, planes, axes and points and in sketches, but not yet on single faces or steps.
+- No loft and no sweep. Patterns and mirroring work on solids, faces, steps (also holes and threads), planes, axes and points and in sketches, but not yet on components.
 - When extruding and revolving, solids and curved faces cannot yet be the target, nor can "New Component" or extruding up to a face. Revolve cannot use open curves as a profile, and an axis outside the profile plane only works for profiles made of lines parallel or perpendicular to the axis.
 - In some cases the program refuses fillets, chamfers and combining solids. It would rather give no result than a wrong one.
-- Complex calculations, especially with freeform surfaces, can take a few seconds. During that time the window does not respond.
+- Complex calculations, especially with freeform surfaces, can take a few seconds, and drawings with long modeled threads about a minute. The program calculates in the background, and you can cancel.
 - Colors and materials are not exchanged with other programs.
+- Appearances show only color and a simple finish: no reflections, no image textures and no see-through glass. The full look will come later with rendering.
 - Branches cannot be merged again.
-- New versions sometimes save in a newer file format. Older versions then cannot open those files. `0.0.2-dev.9` goes up to file format 43, `0.0.2-dev.8` only up to 36: a file that contains new features from dev.9 (for example construction points or selection sets) cannot be opened in dev.8.
+- New versions sometimes save in a newer file format. Older versions then cannot open those files. `0.0.2-dev.10` goes up to file format 54, `0.0.2-dev.9` up to 43, `0.0.2-dev.8` only up to 36. A file that contains something new from dev.10 (for example a hole or a shell) cannot be opened in dev.9. The [changelog](CHANGELOG.md) (in German) lists which feature needs which format and what can change in old files.
+
+The limits of each feature are listed under [Features in detail](docs/funktionen.md) (in German).
 
 The limits of each feature are described in the [manual](https://dennis-guse.de/en/planoracad/wiki/).
 
@@ -273,7 +284,7 @@ After `cargo build --release -p planora-app`, build the installer with `tools\bu
 
 ### Structure
 
-The workspace has 16 crates under `crates/`:
+The workspace has 21 crates under `crates/`:
 
 | Crate | Purpose |
 |---|---|
@@ -285,10 +296,15 @@ The workspace has 16 crates under `crates/`:
 | `planora-sketch` | Sketches, constraints and solver |
 | `planora-text` | Read fonts and lay out text as curves |
 | `planora-drawing` | Technical drawings: views, sheet, dimensions, output |
+| `planora-compound` | Build a solid from several shapes in one step (for plug-ins) |
+| `planora-material` | Physical materials: library and mass units |
+| `planora-measure` | Measuring: distances, angles, lengths and areas |
 | `planora-feature` | Feature tree, stable references, recalculation |
 | `planora-project` | Projects, versions, file format, settings |
 | `planora-render` | Camera, picking in the viewport, rendering with wgpu |
 | `planora-update` | Find, download and verify new versions |
+| `planora-plugin-api` | Interface for plug-ins |
+| `planora-plugin-host` | Load plug-ins and run them in the sandbox |
 | `planora-i18n` | Language files (Fluent) and number format |
 | `planora-style` | Colors and fonts for the program and the installer |
 | `planora-setup` | Installer front end that drives the Inno Setup engine |
