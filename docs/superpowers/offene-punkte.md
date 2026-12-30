@@ -5921,3 +5921,21 @@ Eigene Festlegungen:
 
 - **Modelliertes Gewinde auf dem Blatt bei 1:1:** M10x1,5 mit 50 Gängen, 30° gekippt, ist fast schwarz. Die Linienbreiten stimmen (sichtbar 0,5 mm, verdeckt 0,25 mm, auf dem Bildschirm mit dem Blatt skaliert, mindestens ein Bildpunkt; im PDF dieselben Werte). Je Steigung liegen einfach mehrere Linien dicht nebeneinander. Bleibt so; größerer Maßstab und ausgeschaltete verdeckte Kanten helfen.
 - **„Mitte“ der Stirnfläche am modellierten Gewinde:** liegt 0,14 mm neben der Bolzenachse, weil der Gangauslauf die Fläche anschneidet und die Mitte aus ihrem Umriss kommt. Der Rand besteht dort aus offenen Bögen; einen Mittelpunkt als Fangpunkt gibt es nur an geschlossenen Kreisen. Ein Punkt in der Mitte offener Bögen käme an jeder Fläche mit gerundeten Ecken dazu und wäre auch ein neuer Bezug für Koordinatensysteme. Erst in Fusion nachmessen, ob es ihn dort gibt.
+
+## Handtest dev.10, Nachprüfung Teil 5 (Paket 3o, Stand 2026-12-30)
+
+Festlegungen:
+
+- **STEP heilen (`planora-step/src/read/heal.rs`):** Liegt mindestens eine Kante eines Körpers weiter neben ihren Flächen, als der Kern erlaubt, bestimmt das Einlesen Ecken und Kanten neu aus den Flächen. Kein Punkt wandert weiter als die Genauigkeit, die die Datei nennt (fehlt sie: 0,001 mm), höchstens 0,01 mm. Körper, die schon genau genug sind, bleiben unverändert. Die Prüfung im Kern bleibt gleich streng. Der Import nennt die Zahl der Kanten und die größte Abweichung.
+- **Nicht heilbar, weiter mit Meldung abgelehnt:** Kanten, die weiter danebenliegen als die genannte Genauigkeit (auch wenn die Datei eine feinere nennt, als sie einhält), und Freiform-Verrundungen, die ihre Nachbarfläche selbst um mehr als 0,00001 mm verfehlen. Dort müsste die Fläche geändert werden.
+- **Netz schmaler Streifen:** Flächen mit Seitenverhältnis ab 25 und mehr als 1000 Rasterpunkten bekommen längs gestreckte Zellen, soweit die Sehne es erlaubt. Alle anderen Netze bleiben gleich.
+- **Grundebene vor einem Körper:** Nur bei der Wahl der Skizzenebene gewinnt eine Grundebene, die vor der Fläche liegt. Liegt eine Fläche genau in der Ebene, gewinnt die Fläche.
+- **Überzählig in 3D-Skizzen:** Eine 3D-Abhängigkeit mit mehreren Richtungen gilt erst als überzählig, wenn keine ihrer Richtungen mehr etwas bestimmt.
+- **Esc in „Projekte“, „Einstellungen“ und den Import-Fenstern:** Das Fenster bekommt Esc vor einem laufenden Werkzeug. Reihenfolge: Eingabefeld, dann inneres Fenster, laufendes Lesen oder Ordnerauswahl, dann das Fenster.
+- **Unbekannte Teile eines Dokuments:** Geprüft werden die Bereiche der obersten Ebene der Versionsdatei. Unbekannte Felder tiefer in bekannten Bereichen fallen weiter ohne Hinweis weg.
+- **OpenGL ohne Kantenglättung (`planora-app/src/gl_start.rs`):** egui-wgpu 0.37 und wgpu-hal 30.0.2 können zusammen keine mehrfach abgetastete, lesbare Tiefe anlegen; jeder Zeichenbefehl scheiterte, das Fenster blieb schwarz. Wählt eframe OpenGL, startet das Fenster deshalb noch einmal mit einer Abtastung je Bildpunkt. Bei jedem Update von wgpu oder egui prüfen, ob das noch nötig ist.
+
+Offen:
+
+- **OpenGL:** Fehler von wgpu bei OpenGL landen nicht im Protokoll, weil PlanoraCAD die Meldungen der Bibliotheken nicht mitschreibt. Sichtbar prüfen: Start auf einem Rechner ohne Vulkan und DirectX 12.
+- **Rückgängig mit großem Netz (720 000 Dreiecke, 1,6 bis 1,8 s):** `AppState::refresh_with` verwendet nur exakte Körper weiter (`same_solid`), Netz-Körper baut es bei jedem Schritt neu: Normalen, Masse, Auswahlbaum, Kantenkästen. Das geschieht zweimal, erst im Hintergrund, dann noch einmal im Fenster, weil `background::body` nur für exakte Körper gilt. Vorschlag: den vorigen Netz-Körper übernehmen, wenn dasselbe geteilte Netz (`Arc::ptr_eq`), dieselbe Lage und dieselbe Obergrenze der Dreiecke gelten; dazu im `Body` Netz und Lage merken. Zusätzlich das Ergebnis über `background::body` weiterreichen.
