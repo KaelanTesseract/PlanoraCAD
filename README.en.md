@@ -62,7 +62,7 @@ PlanoraCAD is a free program for designing parts in 3D on your computer: bracket
 - Text in a frame or along a curve, using the fonts on your computer. Height and content can use parameters.
 - Project edges of a solid into the sketch, insert DXF and SVG files and place a photo as a template. Sketches can also be saved as DXF.
 - 3D sketches: draw curves freely in space, for example a cable route.
-- Organize sketches in groups and choose per sketch what is shown. Solids hide the sketch behind them, and "Slice" cuts away what is in front.
+- Organize sketches in groups and choose per sketch what is shown. Solids hide the sketch behind them, and "Slice" cuts away what lies in front of the sketch plane and fills the cut faces.
 
 **Solids**
 - Extrude (key E) like in Fusion: Start (profile plane, offset or object), direction (one side, two sides, symmetric) and extent type (distance, to object, all), with its own taper angle per side. Besides sketch profiles you can extrude flat faces and, with thin extrude, open curves. The operation is Join, Cut, Intersect or New Body; you drag the length on an arrow in the view and the preview shows the result.

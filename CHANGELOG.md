@@ -40,6 +40,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Die Listen im Rechtsklickmenü der 3D-Ansicht und der Zeitleiste sind neu sortiert, wie in Fusion.
 - Neue Tasten im Modell: Q, H, M, Strg+C und Strg+V. In der Zeichnung: C, P, T und M. Du kannst sie in „Datei → Einstellungen …“ ändern. Hattest du H schon selbst belegt, bleibt deine Belegung.
 - Die „Kreisförmige Anordnung“ in Skizzen heißt jetzt „Runde Anordnung“.
+- „Slice“ in der Skizze schneidet jetzt immer die Vorderseite der Skizzenebene weg, auch wenn du von hinten schaust. Die Schnittflächen sind gefüllt und schraffiert. Beides ist wie in Fusion.
 
 ### Neu: Bohrung und Gewinde
 

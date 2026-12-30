@@ -3281,10 +3281,10 @@ Für Dennis, am Rechner mit Fusion zu prüfen. Jeder Punkt ist heute eine Annahm
 
 Annahmen aus Task 3 bis 6, die der Handtest gegen Fusion prüfen muss:
 
-- [ ] Schnittflächen bei Slice sind nicht gefüllt (Annahme; ist es bei Fusion genauso?).
+- [x] ~~Schnittflächen bei Slice sind nicht gefüllt (Annahme; ist es bei Fusion genauso?).~~ Gemessen 2026-12-30 und umgesetzt: hellgelb mit schwarzer 45-Grad-Schraffur und dunklem Umriss, Löcher frei (Deckel und Umriss der Querschnittanalyse).
 - [ ] Punkte, Zeichen und Maße der Skizze bleiben obenauf und werden nicht von Körpern verdeckt (Annahme).
 - [x] ~~Raster und Achsenkreuz der geöffneten Skizze bleiben im Overlay, unverdeckt und ungeschnitten (Annahme).~~ Berichtigt nach Handtest 1 (Fund 1): Fusion verdeckt das Raster durch Körper; Raster und Achsenkreuz liegen jetzt in den GPU-Linien mit Tiefenprüfung, weiter ohne Slice-Schnitt (siehe „Handtest 1 (Skizzen 12): Funde“).
-- [ ] Slice schneidet die Kameraseite, folgt also der Kamera und nicht der Skizzennormalen (Annahme).
+- [x] ~~Slice schneidet die Kameraseite, folgt also der Kamera und nicht der Skizzennormalen (Annahme).~~ Gemessen 2026-12-30: Weg fällt immer die Seite der positiven Skizzennormalen, gleich woher die Kamera blickt.
 - [x] ~~Der Haken „Slice“ sitzt vorläufig in der Statuszeile; die Anordnung aller Haken wird in Task 7 neu entschieden.~~ Task 7: alle Haken als ein Block in Fusions Reihenfolge unter der Namenszeile.
 - [ ] Das Umschalten von Slice und Profil ist ein Rückgängig-Schritt, wie das Auge (Annahme).
 - [ ] `SLICE_EPS` = 1e-3 mm; die Genauigkeit von `d` in f32 weit weg vom Ursprung (ab etwa 10 m) ist ungeprüft.
@@ -3360,8 +3360,8 @@ Stand Task 14 (2026-11-19): **Härtungen nach Skizzen 5 erledigt** (Task 13, Sch
 Alle offenen Annahmen, die Handtest 3 gegen Fusion prüft (jede in der Reihenfolge der Abschnitte oben; angekreuzt wird erst nach dem Test):
 
 *Anzeige und Tiefe*
-- [ ] Schnittflächen bei Slice sind nicht gefüllt.
-- [ ] Slice schneidet die Kameraseite (folgt der Kamera, nicht der Skizzennormalen); Raster und Achsenkreuz werden nicht mitgeschnitten.
+- [x] ~~Schnittflächen bei Slice sind nicht gefüllt.~~ Gefüllt wie in Fusion (2026-12-30).
+- [x] ~~Slice schneidet die Kameraseite (folgt der Kamera, nicht der Skizzennormalen);~~ feste Seite der Skizzennormalen (2026-12-30). Raster, Achsenkreuz und Skizzenkurven werden nicht mitgeschnitten, das ist in Fusion genauso.
 - [ ] `SLICE_EPS` = 1e-3 mm; Genauigkeit von `d` in f32 weit vom Ursprung (ab etwa 10 m) ungeprüft.
 - [ ] Das Umschalten von Slice und Profil ist ein Rückgängig-Schritt, wie das Auge (so auch alle anderen Anzeigehaken).
 - [ ] Punkte, Zeichen und Maße der Skizze bleiben obenauf und werden nicht von Körpern verdeckt.
@@ -4933,7 +4933,7 @@ Weiter ungeklärt (in Fusion noch nicht gesehen): ziehbare Trenner, ob Umschalt+
 - **Benannte Ansichten (§5.7):** Eine Ansicht speichert Ziel, Abstand, Ausrichtung und Kameraart und stellt die Kameraart im aktiven Fenster wieder her. Oben, Vorne, Rechts und Start sind fest und nicht löschbar. Namenszählung „kleinste freie Zahl“ wie bei Auswahlsätzen. Fusion prüfen.
 - **Schreibschutz (§5.7, Task 17):** Bei schreibgeschützter Version sind die ändernden Einträge im Würfelmenü und im Ordner gesperrt, „Anwenden“ bleibt möglich. Beim Bearbeitungs-Sperrzustand (`edit_lock`) bleiben die Einträge aktiv und melden den Fehler beim Ausführen. Grund: Die Sperre soll das Dokument schützen, nicht die Ansicht.
 - **Dateiformat 40 (§5.7):** Es wird nur geschrieben, wenn es benannte Ansichten, einen Start oder einen Rahmen „Vorne“ gibt (`needs_format_40`); sonst bleiben Dateien im alten Format bytegleich. Grund: Projektregel für Dateiformate. Die Projektvorschau nutzt die Startansicht, wenn eine gesetzt ist.
-- **Skizze und Fenster (§5.8, Plan P14, P15):** Beim Öffnen einer Skizze passt die Ansicht im aktiven Fenster ein und merkt sich das Fenster; nach dem Skizzenende kehrt die Kamera in dasselbe Fenster zurück. Die offene Skizze erscheint in allen Fenstern (je Fenster projiziert), „Slice“ gilt je Fenster. Fusion prüfen.
+- **Skizze und Fenster (§5.8, Plan P14, P15):** Beim Öffnen einer Skizze passt die Ansicht im aktiven Fenster ein und merkt sich das Fenster; nach dem Skizzenende kehrt die Kamera in dasselbe Fenster zurück. Die offene Skizze erscheint in allen Fenstern (je Fenster projiziert), „Slice“ schneidet in allen Fenstern dieselbe Seite (gemessen 2026-12-30).
 - **Material und Erscheinungsbild ziehen (Task 20, 21):** Ein Ablegen gilt für das Fenster unter dem Zeiger. Grund: Treffer werden je Fenster berechnet.
 - **Messbudget (§5.8):** Vier Fenster brauchen höchstens das 4,5-fache der Zeit eines Fensters; gemessen etwa das 1,17-fache (Task 22). Kein Fusion-Punkt, nur Merkpunkt.
 
@@ -5987,3 +5987,7 @@ Offen:
 - **„Verrunden“ und „Fase“:** Ein Klick ohne Umschalt ersetzt die Vorauswahl (Verhalten in Fusion nachmessen).
 - **Sehr kleine Ansichten (1:50):** „Abbrechen“ kann auf der Ecke eines Nachbarrahmens liegen; überstehende Mittellinien füllen schmale Ansichten schwarz.
 - **„Maße vorschlagen“:** Bei eng stehenden Ansichten kann ein Maß auf der Kante der Nachbaransicht liegen.
+
+## Messung gegen Fusion (Stand 2026-12-30)
+
+- **Slice, Umriss:** Die Füllung kommt aus dem Bild und steht sofort, der dunkle Umriss aus dem Kernel im Hintergrund. Lässt sich ein Körper dort nicht schneiden, fehlt wie bei der Querschnittanalyse nur sein Umriss. Farbe und Abstand der Schraffur sind nach Augenmaß gewählt.

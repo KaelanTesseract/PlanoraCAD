@@ -62,7 +62,7 @@ PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstr
 - Text im Rahmen oder entlang einer Kurve, mit den Schriften deines Rechners. Höhe und Inhalt können Parameter nutzen.
 - Kanten eines Körpers in die Skizze projizieren, DXF- und SVG-Dateien einfügen und ein Foto als Vorlage hinterlegen. Skizzen lassen sich auch als DXF speichern.
 - 3D-Skizzen: Kurven frei im Raum zeichnen, zum Beispiel einen Kabelweg.
-- Skizzen in Gruppen ordnen und je Skizze wählen, was angezeigt wird. Körper verdecken die Skizze, und „Slice“ schneidet weg, was davor liegt.
+- Skizzen in Gruppen ordnen und je Skizze wählen, was angezeigt wird. Körper verdecken die Skizze, und „Slice“ schneidet weg, was vor der Skizzenebene liegt, und füllt die Schnittflächen.
 
 **Körper**
 - Extrudieren (Taste E) wie in Fusion: Start (Profilebene, Versatz oder Objekt), Richtung (eine Seite, zwei Seiten, symmetrisch) und Grenztyp (Abstand, Auf Objekt, Alle), je Seite mit eigenem Konuswinkel. Außer Skizzenprofilen gehen ebene Flächen und bei der dünnen Extrusion auch offene Kurven. Als Operation wählst du Verbinden, Ausschneiden, Schnittmenge oder Neuer Körper; die Länge ziehst du an einem Pfeil in der Ansicht, die Vorschau zeigt das Ergebnis.
