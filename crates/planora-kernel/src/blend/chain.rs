@@ -66,7 +66,7 @@ fn is_seam(solid: &Solid, edge: Id<Edge>) -> bool {
 /// Kante zwischen zwei Flächen, die tangential ineinander übergehen (Kantenwinkel nahe 180°,
 /// etwa zwei nicht zusammengefasste Stücke derselben Ebene nach einer Vereinigung)? Sie ist
 /// keine echte Kante: Eine Kette läuft nicht über sie weiter (Review Stufe 2, M1).
-fn is_flat(solid: &Solid, edge: Id<Edge>) -> bool {
+pub fn is_flat(solid: &Solid, edge: Id<Edge>) -> bool {
     /// Halbe Breite des Bereichs um 180°, in dem ein fast tangentialer Kantenwinkel als glatter
     /// Übergang gilt; außerhalb liegen die Schneiden (konvex nahe 0°, konkav nahe 360°).
     const FLAT_HALF_WIDTH_DEG: f64 = 90.0;

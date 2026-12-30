@@ -5977,17 +5977,18 @@ Offen:
 - **Große STEP-Körper in der Zeichnung:** Ansichten brauchen je nach Körper lange. Gemessen an einer fremden Datei mit 494 Flächen: „Oben“ rund 4 Minuten, „Unten“ knapp 3 (vorher Abbruch nach über 10), an einer mit 572 Flächen je knapp 1 Minute. Die Zeit liegt in der Sichtprüfung, dem Teilen und der Umrissbildung.
 - **Vorschauen** liegen absichtlich ohne Tiefentest über dem Modell und scheinen durch davor liegende Körper.
 - **„Verrunden“ und „Fase“:** keine Vorschau und kein Pfeil am Maß (neue Funktion).
-- **Verrunden:** Vorab gewählte Flächen werden nicht als ihre Kanten übernommen (in Fusion nachmessen).
+- **Verrunden:** ~~Vorab gewählte Flächen werden nicht als ihre Kanten übernommen (in Fusion nachmessen).~~ *Erledigt 2026-12-30:* Eine vorab gewählte Fläche bringt ihre Kanten mit, das Fenster nennt sie „1 Fläche“. Gespeichert werden die Kanten.
 - **Ausgeblendete Ebenen,** die im Browser gewählt sind, zeigen nur „Körper teilen“ und „Fläche teilen“, nicht etwa „Spiegeln“.
 
 ## Handtest dev.10, Teil 8 (Stand 2026-12-30)
 
 - **Abgebrochene Ansicht:** Ansichten mit gleicher Blickrichtung und gleichem Modell teilen sich die Rechnung über Zeichnungen hinweg. Nach „Abbrechen“ steht dieselbe Ansicht in einer neuen Zeichnung deshalb auch auf „Abgebrochen“, mit „Neu berechnen“.
 - **„Körper teilen“:** Das rote Feld einer Ursprungsebene ist klein und steckt ohne gewählten Körper im Modell.
-- **„Verrunden“ und „Fase“:** Ein Klick ohne Umschalt ersetzt die Vorauswahl (Verhalten in Fusion nachmessen).
+- **„Verrunden“ und „Fase“:** ~~Ein Klick ohne Umschalt ersetzt die Vorauswahl (Verhalten in Fusion nachmessen).~~ *Erledigt 2026-12-30:* Ein einfacher Klick nimmt die Kante samt Tangentenkette dazu oder wieder heraus, ein Klick ins Leere ändert nichts.
 - **Sehr kleine Ansichten (1:50):** „Abbrechen“ kann auf der Ecke eines Nachbarrahmens liegen; überstehende Mittellinien füllen schmale Ansichten schwarz.
 - **„Maße vorschlagen“:** Bei eng stehenden Ansichten kann ein Maß auf der Kante der Nachbaransicht liegen.
 
 ## Messung gegen Fusion (Stand 2026-12-30)
 
 - **Slice, Umriss:** Die Füllung kommt aus dem Bild und steht sofort, der dunkle Umriss aus dem Kernel im Hintergrund. Lässt sich ein Körper dort nicht schneiden, fehlt wie bei der Querschnittanalyse nur sein Umriss. Farbe und Abstand der Schraffur sind nach Augenmaß gewählt.
+- **„Verrunden“ und „Fase“, noch nicht gemessen:** Was ein Klick auf eine Fläche bei schon offenem Fenster tut und ob ein Auswahlrahmen ohne Taste die Auswahl ersetzt (bei uns ja). Gemessen ist „Verrunden“, „Fase“ verhält sich bei uns gleich.

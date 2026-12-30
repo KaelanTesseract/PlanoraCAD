@@ -1067,7 +1067,15 @@ blend-position-range = „Position { $n }“ muss zwischen 0 und 100 % liegen
 blend-body-n = Körper { $n }
 blend-mixed-bodies = Die Kanten gehören zu verschiedenen Körpern ({ $names }); es geht nur ein Körper auf einmal
 blend-chosen-edges = Gewählte Kanten: { $n }
-blend-click-edge = Kante im Fenster anklicken (Umschalt: mehrere).
+blend-chosen-faces = Gewählt: { $n ->
+    [one] 1 Fläche
+   *[other] { $n } Flächen
+}
+blend-chosen-faces-edges = { $faces }, { $n ->
+    [one] 1 Kante
+   *[other] { $n } Kanten
+}
+blend-click-edge = Kanten in der Ansicht anklicken; ein zweiter Klick nimmt eine Kante wieder heraus.
 blend-point-n = Punkt { $n }
 blend-remove = Entfernen
 blend-add-point = Punkt hinzufügen

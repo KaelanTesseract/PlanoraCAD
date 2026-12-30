@@ -712,7 +712,7 @@ fn blend_dialog_speaks_english() {
         check(
             "Ohne Kante",
             &seen,
-            &["Click an edge in the view (Shift: several)."],
+            &["Click edges in the view; a second click takes an edge out again."],
         );
         assert!(none.execute(&mut empty));
         assert_eq!(

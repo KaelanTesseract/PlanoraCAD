@@ -262,7 +262,7 @@ fn picks_of_another_body_do_nothing() {
     assert!(to_element(&s, &MeasureTarget::Face(at_face)).is_none());
     assert!(to_element(&s, &MeasureTarget::Edge(at_edge)).is_none());
     s.edge_picking = true;
-    s.toggle_edge_mark(at_edge, false);
+    s.toggle_edge_mark(at_edge);
     assert!(s.marked_edges.is_empty());
     let steps = s.document.features().len();
     assert!(s.new_sketch_on_face(0, face).is_err());

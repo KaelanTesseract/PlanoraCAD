@@ -236,7 +236,7 @@ fn edge_behind_a_plane_can_be_marked_in_edge_marking_mode() {
     let Some(Pick::Edge(e)) = s.view_pick(at, VIEWPORT) else {
         panic!("Kante erwartet: {:?}", s.view_pick(at, VIEWPORT));
     };
-    s.toggle_edge_mark(e, false);
+    s.toggle_edge_mark(e);
     assert_eq!(s.marked_edges, vec![e]);
 }
 

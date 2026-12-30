@@ -4933,34 +4933,37 @@ impl AppState {
         self.body_anchor = Some(self.selected_body);
     }
 
-    /// Markiert die Kante `e` (mit `chain_marking` ihre Tangentenkette). Ohne `extend` ersetzt
-    /// die Gruppe die Markierung (dieselbe Gruppe noch einmal: leeren); mit `extend` kommt sie
-    /// dazu oder wird entfernt, wenn sie schon ganz markiert ist. Kanten eines anderen Körpers
-    /// ersetzen die Markierung.
-    pub fn toggle_edge_mark(&mut self, e: EdgeRef, extend: bool) {
-        // Unbekannter Körper oder unbekannte Kante: nichts ändern (bestehende Markierung bleibt).
+    /// Die Kanten, die eine Wahl von `e` markiert: mit `chain_marking` ihre Tangentenkette, sonst
+    /// sie allein. Leer bei unbekanntem Körper oder unbekannter Kante.
+    pub(crate) fn edge_group(&self, e: EdgeRef) -> Vec<EdgeRef> {
         let Some(b) = self.bodies.get(e.body) else {
-            return;
+            return Vec::new();
         };
         if b.solid.edges.get(e.edge).is_none() {
+            return Vec::new();
+        }
+        if !self.chain_marking {
+            return vec![e];
+        }
+        planora_kernel::blend::chain::tangent_chain(&b.solid, e.edge)
+            .into_iter()
+            .map(|edge| EdgeRef { body: e.body, edge })
+            .collect()
+    }
+
+    /// Klick auf die Kante `e` in „Verrunden“ und „Fase“: Sie kommt samt Tangentenkette
+    /// ([`AppState::edge_group`]) zur Markierung dazu; ist die Gruppe schon ganz markiert, geht
+    /// sie heraus. Eine Umschalttaste braucht es nicht (gemessen 2026-12-30). Kanten eines
+    /// anderen Körpers ersetzen die Markierung.
+    pub fn toggle_edge_mark(&mut self, e: EdgeRef) {
+        let group = self.edge_group(e);
+        // Unbekannter Körper oder unbekannte Kante: nichts ändern (bestehende Markierung bleibt).
+        if group.is_empty() {
             return;
         }
-        let group: Vec<EdgeRef> = if self.chain_marking {
-            planora_kernel::blend::chain::tangent_chain(&b.solid, e.edge)
-                .into_iter()
-                .map(|edge| EdgeRef { body: e.body, edge })
-                .collect()
-        } else {
-            vec![e]
-        };
-        let all_marked = group.iter().all(|g| self.marked_edges.contains(g));
-        if !extend || self.marked_edges.iter().any(|m| m.body != e.body) {
-            self.marked_edges = if all_marked && self.marked_edges.len() == group.len() {
-                Vec::new()
-            } else {
-                group
-            };
-        } else if all_marked {
+        if self.marked_edges.iter().any(|m| m.body != e.body) {
+            self.marked_edges = group;
+        } else if group.iter().all(|g| self.marked_edges.contains(g)) {
             self.marked_edges.retain(|m| !group.contains(m));
         } else {
             for g in group {
@@ -6406,7 +6409,7 @@ fn skipped_edges(solid: &Solid) -> std::collections::HashSet<Id<Edge>> {
 
 /// Die Kanten der Schleifen von `face` (außen, dann die Löcher), ohne Nähte, Kanten der Länge 0
 /// und Wiederholung; `None`, wenn es die Fläche nicht gibt.
-fn face_edges(solid: &Solid, face: Id<Face>) -> Option<Vec<Id<Edge>>> {
+pub(crate) fn face_edges(solid: &Solid, face: Id<Face>) -> Option<Vec<Id<Edge>>> {
     let f = solid.faces.get(face)?;
     let skipped = skipped_edges(solid);
     let mut out: Vec<Id<Edge>> = Vec::new();

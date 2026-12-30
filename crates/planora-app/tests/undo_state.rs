@@ -248,7 +248,7 @@ fn transient_ui_is_cleared() {
     assert!(st.drag_move().is_some());
     let e = edge_between(&st.bodies[1].solid, "Deckel", "Wand 1");
     st.edge_picking = true;
-    st.toggle_edge_mark(EdgeRef { body: 1, edge: e }, false);
+    st.toggle_edge_mark(EdgeRef { body: 1, edge: e });
     assert!(!st.marked_edges.is_empty());
     st.set_selection(Some(Pick::Face(FaceRef {
         body: 1,
@@ -420,7 +420,7 @@ fn transient_ui_is_cleared_on_the_drawing_path_too() {
     let picture = st.snapshot();
     let v = add_view(&mut st, d, ViewKind::Front, 100.0, 100.0);
     let e = edge_between(&st.bodies[0].solid, "Deckel", "Wand 1");
-    st.toggle_edge_mark(EdgeRef { body: 0, edge: e }, false);
+    st.toggle_edge_mark(EdgeRef { body: 0, edge: e });
     st.edge_picking = true;
     st.dimension_dialog = Some(DimensionDialog::new(d, &dim_spec(v), false));
     st.section_tool.set_active(true);

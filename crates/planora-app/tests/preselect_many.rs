@@ -58,19 +58,63 @@ fn fillet_and_chamfer_take_every_preselected_edge() {
         assert!(rig.st().selection.is_empty());
         for p in &four {
             let Pick::Edge(e) = *p else { unreachable!() };
-            rig.st().toggle_edge_mark(e, true);
+            rig.st().toggle_edge_mark(e);
         }
         let d = blend(&mut rig);
         assert_eq!(d.chosen_edges(rig.st()), None, "alle abgewählt");
         for p in &four {
             let Pick::Edge(e) = *p else { unreachable!() };
-            rig.st().toggle_edge_mark(e, true);
+            rig.st().toggle_edge_mark(e);
         }
         let mut d = blend(&mut rig);
         assert!(!d.execute(rig.st()), "{:?}", d.error());
         let last = rig.st().document.features().last().unwrap().kind.clone();
         let FeatureKind::Verrunden { edges, .. } = last else {
             panic!("{last:?}");
+        };
+        assert_eq!(edges.len(), 4);
+    }
+}
+
+/// Gemessen in Fusion 2707.1.38 (2026-12-30): Eine vorab gewählte Fläche steht als „1 Fläche“ im
+/// Fenster und rundet ihre Kanten; einzelne Kanten zählen daneben.
+#[test]
+fn fillet_and_chamfer_take_a_preselected_face() {
+    for action in [Action::Fillet, Action::Chamfer] {
+        let (mut rig, _) = box_rig();
+        let top = faces(&mut rig, &[DVec3::Z]);
+        choose(&mut rig, &top);
+        run_action(&mut rig, action);
+        let seen = rig.settle();
+        let one = planora_i18n::tr!("blend-chosen-faces", n = 1);
+        assert!(has(&seen, &one), "{}", all(&seen));
+        let marks = rig.st().marked_edges.clone();
+        assert_eq!(marks.len(), 4, "{action:?}");
+        assert!(rig.st().selection.is_empty());
+        // Eine weitere Kante kommt dazu.
+        let other = edges(&mut rig, 0)
+            .into_iter()
+            .find_map(|p| match p {
+                Pick::Edge(e) if !marks.contains(&e) => Some(e),
+                _ => None,
+            })
+            .unwrap();
+        rig.st().toggle_edge_mark(other);
+        let seen = rig.settle();
+        let both = planora_i18n::tr!("blend-chosen-faces-edges", faces = one, n = 1);
+        assert!(has(&seen, &both), "{}", all(&seen));
+        // Fehlt der Fläche eine Kante, zählen die übrigen einzeln.
+        rig.st().toggle_edge_mark(marks[0]);
+        let seen = rig.settle();
+        assert!(has(&seen, &count_text(4)), "{}", all(&seen));
+        rig.st().toggle_edge_mark(marks[0]);
+        rig.st().toggle_edge_mark(other);
+        let mut d = blend(&mut rig);
+        assert!(!d.execute(rig.st()), "{:?}", d.error());
+        let FeatureKind::Verrunden { edges, .. } =
+            rig.st().document.features().last().unwrap().kind.clone()
+        else {
+            panic!("Verrunden erwartet");
         };
         assert_eq!(edges.len(), 4);
     }
@@ -95,7 +139,7 @@ fn preselected_edges_of_two_bodies_keep_one_body_and_say_so() {
         "{error}"
     );
     // Der nächste Kantenklick räumt die Meldung weg.
-    rig.st().toggle_edge_mark(marks[0], true);
+    rig.st().toggle_edge_mark(marks[0]);
     rig.settle();
     assert_eq!(blend(&mut rig).error(), None);
 }

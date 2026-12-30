@@ -18,11 +18,12 @@ use planora_feature::{
     ParamUnit,
 };
 use planora_i18n::{DisplayUnit, current_unit, tr};
+use planora_kernel::blend::chain::is_flat;
 use planora_kernel::blend::topo::{edge_uses, face_name};
 use planora_kernel::blend::{MAX_RADIUS_POINTS, min_blend_size_request};
 use planora_kernel::{BlendKind, Edge, Id, Solid};
 use planora_math::Tolerance;
-use planora_render::{EdgeRef, Pick};
+use planora_render::{EdgeRef, FaceRef, Pick};
 
 /// Meldung, solange keine Kante angeklickt ist.
 pub fn no_edge() -> Msg {
@@ -257,8 +258,11 @@ pub struct BlendDialog {
     /// Rolle der gewählten Fläche 1 (nur bei „zwei Abstände“ und „Abstand und Winkel“);
     /// `None`: die erste Fläche der Kante.
     pub first_face: Option<String>,
-    /// Die beim Öffnen gewählten Kanten sind schon in die Markierung übernommen.
+    /// Die beim Öffnen gewählten Kanten und Flächen sind schon in die Markierung übernommen.
     seeded: bool,
+    /// Je beim Öffnen gewählter Fläche ihre markierten Kanten (samt Ketten): Solange alle markiert
+    /// sind, zählt das Fenster sie als eine Fläche.
+    faces: Vec<Vec<EdgeRef>>,
     /// Beim Öffnen blieben Kanten anderer Körper weg: der Hinweis dazu und die Markierung, für die
     /// er gilt (ändert sie sich, geht er).
     left_out: Option<(Vec<EdgeRef>, Msg)>,
@@ -351,6 +355,7 @@ impl BlendDialog {
             points: Vec::new(),
             first_face: None,
             seeded: false,
+            faces: Vec::new(),
             left_out: None,
             error: None,
             opened_as_fillet: true,
@@ -367,6 +372,7 @@ impl BlendDialog {
             points: Vec::new(),
             first_face: None,
             seeded: false,
+            faces: Vec::new(),
             left_out: None,
             error: None,
             opened_as_fillet: false,
@@ -558,18 +564,25 @@ impl BlendDialog {
         state.clear_edge_marks();
     }
 
-    /// Übernimmt beim Öffnen alle in der Ansicht gewählten Kanten (wie Fusion), jede mit
-    /// `chain_marking` samt ihrer Tangentenkette; danach gilt nur noch die Wahl des Fensters. Eine
-    /// Rundung gehört zu einem Körper: Es gilt der Körper der zuletzt gewählten Kante, und das
+    /// Übernimmt beim Öffnen alle in der Ansicht gewählten Kanten und Flächen (wie Fusion), jede
+    /// Kante mit `chain_marking` samt ihrer Tangentenkette; eine Fläche steht für ihre Kanten
+    /// außer Nähten und glatten Übergängen. Danach gilt nur noch die Wahl des Fensters. Eine
+    /// Rundung gehört zu einem Körper: Es gilt der Körper des zuletzt gewählten Elements, und das
     /// Fenster sagt, dass die anderen Kanten nicht dabei sind.
-    fn take_selected_edges(&mut self, state: &mut AppState) {
-        let picks = state.selection.items().iter();
-        let all: Vec<EdgeRef> = picks
-            .filter_map(|p| match p {
-                Pick::Edge(e) => Some(*e),
-                _ => None,
-            })
-            .collect();
+    fn take_selection(&mut self, state: &mut AppState) {
+        let mut all: Vec<EdgeRef> = Vec::new();
+        let mut faces: Vec<Vec<EdgeRef>> = Vec::new();
+        for p in state.selection.items() {
+            match p {
+                Pick::Edge(e) => all.push(*e),
+                Pick::Face(f) => {
+                    let edges = Self::edges_of_face(state, *f);
+                    all.extend(&edges);
+                    faces.push(edges);
+                }
+                _ => {}
+            }
+        }
         let Some(body) = all.last().map(|e| e.body) else {
             return;
         };
@@ -577,7 +590,47 @@ impl BlendDialog {
         state.set_selection(None);
         state.window_edge_marks(&own, SelectMode::Replace);
         state.selected_body = Some(body);
+        faces.retain(|f| f.first().is_some_and(|e| e.body == body));
+        self.faces = faces
+            .iter()
+            .map(|f| f.iter().flat_map(|e| state.edge_group(*e)).collect())
+            .collect();
         self.left_out = Self::mixed_bodies(state, &all).map(|m| (state.marked_edges.clone(), m));
+    }
+
+    /// Die Kanten der Fläche `f`, die sich verrunden lassen: ohne Nähte und ohne Kanten, über die
+    /// sie glatt in die Nachbarfläche übergeht.
+    fn edges_of_face(state: &AppState, f: FaceRef) -> Vec<EdgeRef> {
+        let Some(b) = state.bodies.get(f.body) else {
+            return Vec::new();
+        };
+        crate::state::face_edges(&b.solid, f.face)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|&e| !is_flat(&b.solid, e))
+            .map(|edge| EdgeRef { body: f.body, edge })
+            .collect()
+    }
+
+    /// Zeile zur Auswahl: „Gewählte Kanten: 3“ oder, mit einer vorab gewählten Fläche,
+    /// „Gewählt: 1 Fläche, 2 Kanten“; `None` ohne Auswahl.
+    fn chosen_text(&self, state: &AppState) -> Option<String> {
+        let (_, edges) = self.chosen_edges(state)?;
+        let marks = &state.marked_edges;
+        let whole: Vec<_> = self
+            .faces
+            .iter()
+            .filter(|f| f.iter().all(|e| marks.contains(e)))
+            .collect();
+        if whole.is_empty() {
+            return Some(tr!("blend-chosen-edges", n = edges.len()));
+        }
+        let single = |e: &&EdgeRef| !whole.iter().any(|f| f.contains(e));
+        let faces = tr!("blend-chosen-faces", n = whole.len());
+        Some(match marks.iter().filter(single).count() {
+            0 => faces,
+            n => tr!("blend-chosen-faces-edges", faces = faces, n = n),
+        })
     }
 
     /// Meldung, wenn `marks` Kanten mehrerer Körper enthält (Körper mit Namen).
@@ -718,7 +771,7 @@ impl BlendDialog {
         state.set_chain_marking(self.tangentenkette);
         if !self.seeded {
             self.seeded = true;
-            self.take_selected_edges(state);
+            self.take_selection(state);
         }
         let stale = |(marks, _): &(Vec<EdgeRef>, Msg)| *marks != state.marked_edges;
         if self.left_out.as_ref().is_some_and(stale) {
@@ -740,8 +793,8 @@ impl BlendDialog {
                 if busy {
                     ui.disable();
                 }
-                match self.chosen_edges(state) {
-                    Some((_, edges)) => ui.label(tr!("blend-chosen-edges", n = edges.len())),
+                match self.chosen_text(state) {
+                    Some(text) => ui.label(text),
                     None => ui.weak(tr!("blend-click-edge")),
                 };
                 ui.add_space(4.0);

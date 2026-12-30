@@ -523,7 +523,7 @@ Die Datei liegt unter Windows in `%APPDATA%\PlanoraCAD\threads.json`, unter Ubun
 
 ## Rundungen und Fasen
 
-Kanten eines Körpers lassen sich runden oder abschrägen (Menü „Bearbeiten“ → „Verrunden …“ bzw. „Fase …“). Im Fenster die Kante in der Ansicht anklicken; mit gedrückter Umschalttaste kommen weitere Kanten dazu, ein zweiter Klick nimmt eine Kante wieder heraus. Ist „Tangentenkette“ eingeschaltet, werden Kanten, die glatt anschließen (etwa rund um ein Langloch), automatisch mitgenommen.
+Kanten eines Körpers lassen sich runden oder abschrägen (Menü „Bearbeiten“ → „Verrunden …“ bzw. „Fase …“). Bei offenem Fenster klickst du die Kanten in der Ansicht an: Jeder Klick nimmt eine Kante dazu, ein zweiter Klick nimmt sie wieder heraus, ein Klick ins Leere ändert nichts. Hast du vorher schon Kanten oder Flächen gewählt, übernimmt das Fenster sie; bei einer Fläche zählen alle ihre Kanten. Ist „Tangentenkette“ eingeschaltet, werden Kanten, die glatt anschließen (etwa rund um ein Langloch), automatisch mitgenommen.
 
 - **Rundung:** fester Radius oder variabler Radius über Punkte entlang der Kante (Position in Prozent, Radius); dazwischen ändert sich der Radius glatt und ohne Überschwingen.
 - **Fase:** gleicher Abstand auf beiden Flächen, zwei Abstände (Fläche 1 und Fläche 2) oder Abstand und Winkel.

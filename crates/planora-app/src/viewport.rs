@@ -1533,8 +1533,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                     use crate::plane_dialog::PlaneClick;
                     match hit {
                         Some(PlaneClick::View(Pick::Edge(e))) if state.edge_picking => {
-                            let extend = ui.input(|i| i.modifiers.shift);
-                            state.toggle_edge_mark(e, extend);
+                            state.toggle_edge_mark(e);
                         }
                         Some(PlaneClick::Standard(p)) => {
                             let (ctrl, shift) = click_modifiers(ui);
@@ -1555,16 +1554,12 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                             state.apply_selection(&[h], SelectMode::from_modifiers(ctrl, shift));
                         }
                         // Ein Klick ins Leere hebt die Auswahl nur ohne Strg und Umschalt auf;
-                        // wie in Fusion samt aktivem Körper (Baum, „Eigenschaften“), außer beim
-                        // Markieren von Kanten (dort bleibt alles wie bisher).
+                        // wie in Fusion samt aktivem Körper (Baum, „Eigenschaften“). Beim
+                        // Markieren von Kanten ändert er nichts (gemessen 2026-12-30).
                         None => {
                             let (ctrl, shift) = click_modifiers(ui);
-                            if !ctrl && !shift {
-                                if state.edge_picking {
-                                    state.set_selection(None);
-                                } else {
-                                    state.apply_selection(&[], SelectMode::Replace);
-                                }
+                            if !ctrl && !shift && !state.edge_picking {
+                                state.apply_selection(&[], SelectMode::Replace);
                             }
                         }
                     }

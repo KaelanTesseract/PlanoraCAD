@@ -1075,7 +1075,15 @@ blend-position-range = "Position { $n }" must be between 0 and 100 %
 blend-body-n = Body { $n }
 blend-mixed-bodies = The edges belong to different bodies ({ $names }); only one body at a time
 blend-chosen-edges = Chosen edges: { $n }
-blend-click-edge = Click an edge in the view (Shift: several).
+blend-chosen-faces = Chosen: { $n ->
+    [one] 1 face
+   *[other] { $n } faces
+}
+blend-chosen-faces-edges = { $faces }, { $n ->
+    [one] 1 edge
+   *[other] { $n } edges
+}
+blend-click-edge = Click edges in the view; a second click takes an edge out again.
 blend-point-n = Point { $n }
 blend-remove = Remove
 blend-add-point = Add point

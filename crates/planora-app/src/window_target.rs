@@ -422,25 +422,10 @@ impl AppState {
             _ => found.first().map(|e| e.body),
         };
         let mut group: Vec<EdgeRef> = Vec::new();
-        if let Some(body) = body
-            && let Some(b) = self.bodies.get(body)
-        {
-            for e in found.iter().filter(|e| e.body == body) {
-                if b.solid.edges.get(e.edge).is_none() {
-                    continue;
-                }
-                let chain: Vec<EdgeRef> = if self.chain_marking {
-                    planora_kernel::blend::chain::tangent_chain(&b.solid, e.edge)
-                        .into_iter()
-                        .map(|edge| EdgeRef { body, edge })
-                        .collect()
-                } else {
-                    vec![*e]
-                };
-                for g in chain {
-                    if !group.contains(&g) {
-                        group.push(g);
-                    }
+        for e in found.iter().filter(|e| Some(e.body) == body) {
+            for g in self.edge_group(*e) {
+                if !group.contains(&g) {
+                    group.push(g);
                 }
             }
         }

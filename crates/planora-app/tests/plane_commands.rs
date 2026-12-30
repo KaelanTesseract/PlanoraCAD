@@ -499,7 +499,7 @@ fn plane_and_fillet_windows_exclude_each_other() {
         tab.state.edge_picking = true;
         let s = &mut tab.state;
         let edge = s.bodies[0].solid.edges.iter().next().unwrap().0;
-        s.toggle_edge_mark(planora_render::EdgeRef { body: 0, edge }, false);
+        s.toggle_edge_mark(planora_render::EdgeRef { body: 0, edge });
         assert!(!s.marked_edges.is_empty());
     }
     app::open_construct(
