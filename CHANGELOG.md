@@ -168,7 +168,19 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Dateiformate im Einzelnen
 
-Ein Dokument bekommt das höchste Format, das es braucht: Schale (44), „Fläche versetzen“ und „Fläche ersetzen“ (45), Bohrung (46), Körper verschieben, ausrichten, skalieren, kopieren oder entfernen (47), Körper oder Fläche teilen, „Silhouette geteilt“ und ein neues „Kombinieren“ (48), „Gewinde“ und eigene Gewinde (49), verschobene Flächen (50), „Verjüngung“ (51), Anordnen und Spiegeln, auch „Anordnung auf Pfad“ in Skizzen (52), modellierte Gewinde (53). Format 54 brauchen projizierte Achsen, Anordnungen auf einem geschlossenen Pfad, ein neues „Extrudieren“ oder „Drehen“, das Körper verbindet, eine Bohrung an einem gelöschten Skizzenpunkt, ein eingeblendeter Ursprungspunkt oder eine eingeblendete Ursprungsachse sowie Zeichnungen mit Mittelpunktmarke, freiem Text oder projizierter Isometrie.
+Ein Dokument bekommt das höchste Format, das es braucht:
+
+- 44: Schale
+- 45: „Fläche versetzen“ und „Fläche ersetzen“
+- 46: Bohrung
+- 47: Körper verschieben, ausrichten, skalieren, kopieren oder entfernen
+- 48: Körper oder Fläche teilen, „Silhouette geteilt“ und ein neues „Kombinieren“
+- 49: „Gewinde“ und eigene Gewinde
+- 50: verschobene Flächen
+- 51: „Verjüngung“
+- 52: Anordnen und Spiegeln, auch „Anordnung auf Pfad“ in Skizzen
+- 53: modellierte Gewinde
+- 54: projizierte Achsen, Anordnungen auf einem geschlossenen Pfad, ein neues „Extrudieren“ oder „Drehen“, das Körper verbindet, eine Bohrung an einem gelöschten Skizzenpunkt, ein eingeblendeter Ursprungspunkt oder eine eingeblendete Ursprungsachse sowie Zeichnungen mit Mittelpunktmarke, freiem Text oder projizierter Isometrie
 
 ## 0.0.2-dev.9
 
