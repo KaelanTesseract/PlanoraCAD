@@ -109,7 +109,7 @@ fn main() -> eframe::Result {
             .parent()
             .map(|d| planora_app::crash::marker_path(d, std::process::id()))
     });
-    let result = eframe::run_native(
+    let result = planora_app::gl_start::run(
         "PlanoraCAD",
         options,
         Box::new(move |cc| {

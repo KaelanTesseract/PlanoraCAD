@@ -1,6 +1,6 @@
 //! Leinwände (Skizzen 9): Bild-Rechtecke in der 3D-Ansicht und ihr Treffertest.
 
-use crate::gpu::{DEPTH_FORMAT, MSAA_SAMPLES, no_stencil};
+use crate::gpu::{DEPTH_FORMAT, msaa_samples, no_stencil};
 use crate::pick::Ray;
 use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu;
@@ -353,7 +353,7 @@ impl CanvasGpu {
                     },
                 }),
                 multisample: wgpu::MultisampleState {
-                    count: MSAA_SAMPLES,
+                    count: msaa_samples(),
                     ..Default::default()
                 },
                 multiview_mask: None,
