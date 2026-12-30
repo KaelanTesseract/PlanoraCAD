@@ -832,7 +832,7 @@ impl BlendDialog {
                 // Wie in Fusion: ohne Kante gibt es nichts zu übernehmen; Knopf, Enter und OK im
                 // Rad sind dann gesperrt (TP 8 E3).
                 let ready = errors.is_empty() && self.chosen_edges(state).is_some();
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     if ui
                         .add_enabled(ready, egui::Button::new(tr!("create-create")))
                         .clicked()

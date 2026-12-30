@@ -593,7 +593,7 @@ impl SectionDialog {
                 ui.add_space(6.0);
                 let ready = result.is_ok();
                 // Rechtsbündig wie im Schwerpunkt-Fenster: OK ganz rechts, Abbrechen links davon.
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .add_enabled(ready, egui::Button::new(tr!("common-ok")))

@@ -570,7 +570,7 @@ impl CreateDialog {
                 // Ohne gewähltes Profil gibt es nichts zu erzeugen (Hinweis unter der Liste).
                 let ready = errors.is_empty()
                     && self.profile_choice().is_none_or(|(_, sel)| !sel.is_empty());
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     if ui
                         .add_enabled(ready, egui::Button::new(tr!("create-create")))
                         .clicked()

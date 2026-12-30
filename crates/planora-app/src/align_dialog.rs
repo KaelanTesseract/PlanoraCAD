@@ -733,7 +733,7 @@ impl AlignDialog {
                 self.rows(ui, state);
                 let ready = self.ready(state);
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     let button = egui::Button::new(tr!("common-ok"));
                     let button = ui.add_enabled(ready, button);
                     ok = button.clicked();

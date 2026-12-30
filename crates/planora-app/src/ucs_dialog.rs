@@ -597,7 +597,7 @@ impl UcsDialog {
                 cancel = false;
                 let (ready, field_enter) = self.fields(ui, state);
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     if ui
                         .add_enabled(ready, egui::Button::new(tr!("common-ok")))
                         .clicked()

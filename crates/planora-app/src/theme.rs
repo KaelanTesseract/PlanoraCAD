@@ -297,6 +297,8 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
         s.window_margin = Margin::same(SPACE_3 as i8);
         s.menu_margin = Margin::same(SPACE_4 as i8);
         s.scroll = scroll_style();
+        // Auswahllisten zeigen alle Einträge, solange der Platz reicht (ab Werk 200 Punkte).
+        s.combo_height = f32::INFINITY;
     });
 }
 

@@ -210,6 +210,8 @@ mod feedback;
 mod feedback_dialog;
 #[path = "feedback_shot.rs"]
 mod feedback_shot;
+#[path = "fenster_knoepfe.rs"]
+mod fenster_knoepfe;
 #[path = "fenster_nacheinander.rs"]
 mod fenster_nacheinander;
 #[path = "field_colors.rs"]
@@ -322,6 +324,8 @@ mod keymap_plugins;
 mod keymap_settings;
 #[path = "keymap_sketch_drawing.rs"]
 mod keymap_sketch_drawing;
+#[path = "koerper_nach_schritten.rs"]
+mod koerper_nach_schritten;
 #[path = "kontext_sperre.rs"]
 mod kontext_sperre;
 #[path = "language.rs"]
@@ -870,6 +874,8 @@ mod viewport_shell;
 mod visibility;
 #[path = "visual_style.rs"]
 mod visual_style;
+#[path = "vorschau_am_gewinde.rs"]
+mod vorschau_am_gewinde;
 #[path = "wide_dialogs.rs"]
 mod wide_dialogs;
 #[path = "window_escape.rs"]

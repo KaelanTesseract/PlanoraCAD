@@ -288,6 +288,15 @@ pub fn body_rows(
     }
 }
 
+/// „Wird berechnet …“ neben „Abbrechen“, solange die Ansicht statt des Ergebnisses nur das Werkzeug
+/// zeigt.
+pub fn computing_note(ui: &mut egui::Ui, state: &AppState) {
+    let preview = state.extrude_preview.as_ref();
+    if preview.is_some_and(crate::extrude_preview::ExtrudePreview::drafted) {
+        ui.weak(tr!("background-running"));
+    }
+}
+
 /// Rote Meldung unter den Eingaben, auf die Breite des Inhalts `width` umgebrochen (sonst
 /// schnitte der Fensterrand eine lange Meldung ab, Handtest Drehen Befund 2).
 pub fn error_text(ui: &mut egui::Ui, width: f32, text: &str) {

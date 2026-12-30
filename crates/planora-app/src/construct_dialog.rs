@@ -466,7 +466,7 @@ impl ConstructDialog {
                     Body::Point(d) => d.body_ui(ui, state),
                 };
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     if ui
                         .add_enabled(body.ready, egui::Button::new(tr!("common-ok")))
                         .clicked()

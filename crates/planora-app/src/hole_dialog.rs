@@ -1003,7 +1003,7 @@ impl HoleForm {
                     ui.colored_label(color, text);
                 }
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     let label = if editing.is_some() {
                         tr!("tree-apply")
                     } else {
@@ -1015,6 +1015,7 @@ impl HoleForm {
                     if ui.button(tr!("common-cancel")).clicked() {
                         cancel = true;
                     }
+                    operation_ui::computing_note(ui, st);
                 });
                 // Wie in Fusion: Eingabe übernimmt (wenn bereit), Esc bricht ab, solange kein
                 // Feld tippt.

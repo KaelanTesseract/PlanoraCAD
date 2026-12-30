@@ -1258,7 +1258,7 @@ impl MoveDialog {
                 let mut keys = crate::dialog_enter::begin(ui);
                 let (ready, field_enter) = self.rows(ui, state);
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     let button = egui::Button::new(tr!("common-ok"));
                     let mut button = ui.add_enabled(ready, button);
                     // Andere Gründe stehen schon an oder unter den Feldern.

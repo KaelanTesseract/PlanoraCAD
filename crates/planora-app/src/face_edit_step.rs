@@ -336,7 +336,7 @@ pub fn show<F: FaceWindow>(f: &mut F, ctx: &egui::Context, state: &mut AppState)
                 ui.colored_label(color, text);
             }
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
+            crate::dialog::button_row(ui, |ui| {
                 let label = if editing.is_some() {
                     tr!("tree-apply")
                 } else {

@@ -697,10 +697,16 @@ impl RevolveForm {
         let op = self
             .choice
             .effective(self.touch.as_ref().map(|t| t.suggestion));
-        spec.options.op = op;
         spec.options.participants =
             self.choice
                 .participants(op, self.editing.is_some(), self.body_list(state));
+        self.set_op_of(&mut spec, op);
+        Ok(spec)
+    }
+
+    /// Setzt die Operation und ihre Merker.
+    fn set_op_of(&self, spec: &mut RevolveSpec, op: BodyOp) {
+        spec.options.op = op;
         // Neues Verbinden führt gleiche Flächen zusammen; ein gespeichertes behält seinen Merker
         // (alte Dateien rechnen wie bisher, Fix-Runde 1 I1).
         let kept = |flag: fn(&Editing) -> Option<bool>| {
@@ -708,7 +714,22 @@ impl RevolveForm {
         };
         spec.options.merge_faces = kept(|e| e.merge_faces);
         spec.options.merge_whole = kept(|e| e.merge_whole);
-        Ok(spec)
+    }
+
+    /// Der vermutliche Schritt, solange die berührten Körper noch nicht feststehen: `spec`, beim
+    /// ersten Mal mit dem Vorschlag, als berührte das Werkzeug alle Körper.
+    fn guess(&self, state: &AppState, mut spec: RevolveSpec) -> RevolveSpec {
+        if self.choice.is_chosen() || self.touch.is_some() {
+            return spec;
+        }
+        let all = state.document.visible_bodies();
+        let all: Vec<BodyRef> = all.iter().map(|v| v.body).collect();
+        let op = suggest_op_revolve_with(state, &spec, self.editing(), || all.clone());
+        if op != BodyOp::NewBody {
+            self.set_op_of(&mut spec, op);
+            spec.options.participants = Participants::Fixed(all);
+        }
+        spec
     }
 
     /// Meldung zum Stand des Fensters: der Fehler des letzten Anlegens bzw. Übernehmens, sonst
@@ -782,8 +803,15 @@ impl RevolveForm {
         if self.touch.as_ref().is_none_or(|t| t.key != key) {
             let editing = self.editing();
             match self.probe.ask(state, &key, editing) {
-                // Rechnet noch: Liste und Vorschlag bleiben vom letzten Stand.
-                None => return,
+                // Rechnet noch: Die Liste bleibt vom letzten Stand, der Vorschlag folgt schon den
+                // Eingaben.
+                None => {
+                    if let Some(t) = self.touch.as_mut() {
+                        let touched = t.touched.clone();
+                        t.suggestion = suggest_op_revolve_with(state, &base, editing, || touched);
+                    }
+                    return;
+                }
                 Some(Ok(touched)) => {
                     let suggestion =
                         suggest_op_revolve_with(state, &base, editing, || touched.clone());
@@ -892,8 +920,10 @@ impl RevolveForm {
     pub fn sync_preview(&self, state: &mut AppState) {
         let mut pv = state.extrude_preview.take().unwrap_or_default();
         match self.spec(state) {
-            // Die Körper stehen noch nicht fest: Die alte Vorschau bleibt so lange.
-            Ok(_) if self.probe.pending() => {}
+            // Die Körper stehen noch nicht fest.
+            Ok(spec) if self.probe.pending() => {
+                pv.wait(state, self.guess(state, spec), self.editing());
+            }
             Ok(spec) => {
                 pv.request(state, spec, self.editing());
             }
@@ -1352,7 +1382,7 @@ impl RevolveForm {
                     },
                 );
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     let label = if self.editing.is_some() {
                         tr!("tree-apply")
                     } else {
@@ -1364,6 +1394,7 @@ impl RevolveForm {
                     if ui.button(tr!("common-cancel")).clicked() {
                         cancel = true;
                     }
+                    operation_ui::computing_note(ui, st);
                 });
                 // Wie in Fusion: Eingabe übernimmt (wenn bereit), Esc bricht ab, solange kein
                 // Feld tippt; abgedockt zählt auch Esc im Hauptfenster.

@@ -5939,3 +5939,12 @@ Offen:
 
 - **OpenGL:** Fehler von wgpu bei OpenGL landen nicht im Protokoll, weil PlanoraCAD die Meldungen der Bibliotheken nicht mitschreibt. Sichtbar prüfen: Start auf einem Rechner ohne Vulkan und DirectX 12.
 - **Rückgängig mit großem Netz (720 000 Dreiecke, 1,6 bis 1,8 s):** `AppState::refresh_with` verwendet nur exakte Körper weiter (`same_solid`), Netz-Körper baut es bei jedem Schritt neu: Normalen, Masse, Auswahlbaum, Kantenkästen. Das geschieht zweimal, erst im Hintergrund, dann noch einmal im Fenster, weil `background::body` nur für exakte Körper gilt. Vorschlag: den vorigen Netz-Körper übernehmen, wenn dasselbe geteilte Netz (`Arc::ptr_eq`), dieselbe Lage und dieselbe Obergrenze der Dreiecke gelten; dazu im `Body` Netz und Lage merken. Zusätzlich das Ergebnis über `background::body` weiterreichen.
+
+## Handtest dev.10, Teil 4 und 5 (Paket 3m, Stand 2026-12-30)
+
+- **Vorschau, solange gerechnet wird:** Dauert eine Rechnung in „Extrudieren“, „Drehen“ oder „Bohrung“ länger als 0,1 s, zeigt die Ansicht das neue Werkzeug allein, in der Farbe der Operation, bis das Ergebnis da ist. War schon die letzte Rechnung so lang, kommt es ohne diese Wartezeit. Schale und die Flächenbefehle zeigen weiter den letzten Stand.
+- **Beim Bearbeiten eines Schritts** steht unter dem neuen Werkzeug so lange der Körper mit dem alten Ergebnis. Der Körper vor dem Schritt müsste erst vernetzt werden.
+- **Berührte Körper und Vorschau** rechnen gleichzeitig, die Vorschau mit der bisherigen Körperliste (beim ersten Mal mit allen sichtbaren Körpern). Ändert sich die Liste, beginnt nur die Vorschau neu. Bei sehr vielen Körpern ist die erste Vermutung dann umsonst gerechnet; sie bricht ab, sobald die Liste steht.
+- **Rückgängig und Wiederholen** übernehmen die Ergebnisse unveränderter Schritte; ob sie noch gelten, entscheidet derselbe Schlüssel wie nach jeder Änderung. Haben sich die Parameter geändert, rechnen Schritte mit Formeln neu. Haben sich eingefügte Netze oder STEP-Formen geändert, rechnet alles neu. „Version wiederherstellen“ und Öffnen rechnen wie bisher alles.
+- **Kennungen nach einer Neuberechnung:** Die Ansicht übernimmt immer den Körper des Dokuments; vom alten bleibt nur das Netz. Zwischenspeicher am Körper selbst (Messen, Masse) rechnen nach einer echten Neuberechnung einmal neu.
+- **Knöpfe unten fest:** gilt für die Befehlsfenster. Kurze Rückfragen (Speichern, Löschen, Versionen, Plug-ins) sind unverändert.

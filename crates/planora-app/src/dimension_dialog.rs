@@ -517,7 +517,7 @@ impl DimensionDialog {
                     ui.weak(read_only_hint());
                 }
                 ui.separator();
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     let apply_label = tr!("tree-apply");
                     let r = ui.add_enabled(apply_ok, egui::Button::new(&apply_label));
                     note(&apply_label, &r);

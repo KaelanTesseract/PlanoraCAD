@@ -256,7 +256,7 @@ impl NewDrawingDialog {
                     ui.colored_label(error_color(ui.visuals().dark_mode), e);
                 }
                 ui.separator();
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     if ui
                         .add_enabled(error.is_none(), egui::Button::new(tr!("projects-create")))
                         .clicked()

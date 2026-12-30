@@ -125,7 +125,7 @@ pub use canvas::{
 pub use clipboard::{ClipFormula, ClipSlot, FeatureClip, PasteReport, copy_selection, paste_clip};
 #[doc(hidden)]
 pub use combine::{combine_runs, one_by_one_for_tests};
-pub use combine::{extrude_tool_bounds, extrude_touched_bodies, revolve_axis_geometry};
+pub use combine::{extrude_tool_bounds, extrude_touched_bodies, revolve_axis_geometry, step_tools};
 pub use combine_step::{CombineSpec, MAX_COMBINE_TOOLS};
 pub use compute::MAX_COORD_MM;
 pub use cosmetic_thread::{
