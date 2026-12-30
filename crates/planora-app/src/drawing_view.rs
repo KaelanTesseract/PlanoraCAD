@@ -3411,7 +3411,10 @@ fn canvas_ui(
                 );
                 let gap = 4.0;
                 let bar_h = 6.0;
-                let total = name.size().y + text.size().y + bar_h + 2.0 * gap;
+                // Ein leerer Balken behauptete ebenso einen Stand, den es nicht gibt.
+                let known = *f > 0.0;
+                let total =
+                    name.size().y + gap + text.size().y + if known { gap + bar_h } else { 0.0 };
                 let mut y = inner.center().y - total / 2.0;
                 painter.galley(
                     pos2(inner.center().x - name.size().x / 2.0, y),
@@ -3425,13 +3428,15 @@ fn canvas_ui(
                     theme::SHEET_PENDING,
                 );
                 y += text.size().y + gap;
-                let outer =
-                    Rect::from_min_size(pos2(inner.left(), y), vec2(inner.width().max(0.0), bar_h));
-                let fill =
-                    Rect::from_min_size(outer.min, vec2(outer.width() * f.clamp(0.0, 1.0), bar_h));
-                painter.rect_filled(outer, 3.0, theme::SHEET_PROGRESS_TRACK);
-                painter.rect_filled(fill, 3.0, accent);
-                bar = Some((outer, fill));
+                if known {
+                    let width = inner.width().max(0.0);
+                    let outer = Rect::from_min_size(pos2(inner.left(), y), vec2(width, bar_h));
+                    let done = vec2(width * f.clamp(0.0, 1.0), bar_h);
+                    let fill = Rect::from_min_size(outer.min, done);
+                    painter.rect_filled(outer, 3.0, theme::SHEET_PROGRESS_TRACK);
+                    painter.rect_filled(fill, 3.0, accent);
+                    bar = Some((outer, fill));
+                }
             }
             DrawnState::Failed(m) => {
                 painter.rect_stroke(
@@ -3552,8 +3557,12 @@ fn compute_buttons(
     }
 }
 
-/// Text des Platzhalters einer Ansicht, die berechnet wird.
+/// Text des Platzhalters einer Ansicht, die berechnet wird. Ohne bekannten Fortschritt (er zählt
+/// nur fertige Körper, bei einem einzigen steht er bis zum Schluss auf 0) ohne Zahl.
 pub fn pending_text(fraction: f32) -> String {
+    if fraction <= 0.0 {
+        return tr!("drawing-pending-unknown");
+    }
     tr!(
         "drawing-pending",
         percent = (fraction.clamp(0.0, 1.0) * 100.0).round() as i32

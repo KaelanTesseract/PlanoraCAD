@@ -1876,6 +1876,7 @@ drawing-views-failed-no-dims = { $count ->
    *[other] Die Ansichten { $names } ließen sich nicht berechnen und bekamen keine Maße.
 }
 drawing-pending = wird berechnet … { $percent } %
+drawing-pending-unknown = wird berechnet …
 
 ## Maße
 dim-views-pending = Die Ansichten werden noch berechnet.

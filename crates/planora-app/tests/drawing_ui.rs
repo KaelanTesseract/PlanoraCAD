@@ -1249,6 +1249,28 @@ fn pending_progress_bar_shows_the_fraction() {
     );
 }
 
+fn silent_until_cancel(_: &[DrawBody], _: ViewKind, p: &Progress) -> Result<ViewLines, DrawError> {
+    p.set_total(1);
+    while !p.is_cancelled() {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    Err(DrawError::Cancelled)
+}
+
+/// Handtest dev.10, Teil 3: Bei einem Körper gibt es keinen Zwischenstand; „0 %“ bis zum Schluss
+/// wäre falsch.
+#[test]
+fn a_view_without_known_progress_shows_no_number() {
+    let mut st = box_state();
+    st.drawing_ui.set_compute(silent_until_cancel);
+    with_front(&mut st);
+    let mut h = Harness::new();
+    h.idle(&mut st);
+    let shot = h.idle(&mut st);
+    assert!(shot.text.contains("wird berechnet …"), "{}", shot.text);
+    assert!(!shot.text.contains("0 %"), "{}", shot.text);
+}
+
 /// Handtest dev.10: Eine lange rechnende Ansicht lässt sich auf dem Blatt abbrechen und danach neu
 /// berechnen.
 #[test]
