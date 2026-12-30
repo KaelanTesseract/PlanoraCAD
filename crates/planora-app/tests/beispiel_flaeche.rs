@@ -2060,3 +2060,34 @@ fn beispiel_flaeche_recovered_clears_selection() {
     assert_eq!(gesamt(&ws), 1, "nichts zurückgeholt");
     assert_eq!(schritte(&ws), schritte_vorher);
 }
+
+/// Handtest dev.10: Mit zwei Gruppen in der Leiste reichte der Trennstrich dazwischen bis zum
+/// unteren Rand des Fensters, und die Zeichenfläche bekam keinen Platz.
+#[test]
+fn detached_canvas_keeps_its_place_below_a_toolbar_with_groups() {
+    let mut a = App::neu("leiste");
+    wechseln(a.ws_mut(), "flaeche-b");
+    a.settle();
+    let ctx = a.screen.ctx.clone();
+    canvas_window::detach(&ctx, a.ws_mut(), bereich_ref("flaeche-b"));
+    a.settle();
+    let id = fenster("flaeche-b");
+    let size = a
+        .screen
+        .child_builder(id)
+        .and_then(|b| b.inner_size)
+        .expect("Fenster offen");
+    // Knapp unter der Leiste, in der Mitte und unten: überall liegt die Fläche unter dem Zeiger.
+    for y in [140.0, size.y / 2.0, size.y - 60.0] {
+        a.ws_mut().active_tab_mut().state.canvas_ui.status = None;
+        let at = egui::pos2(size.x / 2.0, y);
+        a.screen
+            .queue_child(id, vec![egui::Event::PointerMoved(at)]);
+        a.frame();
+        a.frame();
+        assert!(
+            a.ws().active_tab().state.canvas_ui.status.is_some(),
+            "keine Fläche bei y = {y} (Fenster {size:?})"
+        );
+    }
+}

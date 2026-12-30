@@ -386,6 +386,9 @@ fn contents(ui: &mut egui::Ui, state: &mut AppState, page: &Page) -> Option<Stri
         .id_salt(("planora-canvas-window-toolbar", page.w))
         .auto_shrink([false, true])
         .show(ui, |ui| {
+            // Sonst reichten die Trennstriche zwischen den Gruppen bis zum unteren Rand des
+            // Fensters und nähmen der Zeichenfläche den ganzen Platz.
+            ui.set_max_height(toolbar::height(ui));
             chosen = toolbar::show(ui, page.space, page.cmds, page.icons, page.free);
         });
     ui.separator();

@@ -112,6 +112,11 @@ fn tool_button(
     response
 }
 
+/// Höhe der Leiste: Knöpfe und darunter die Namen der Gruppen.
+pub fn height(ui: &egui::Ui) -> f32 {
+    BUTTON_H + ui.spacing().interact_size.y
+}
+
 /// Zeichnet die Leiste in `ui` (eine waagerechte Reihe von Gruppen). Liefert die Kennung des
 /// Befehls (im Plug-in), den der Nutzer gewählt hat. `icons`: die Symbole der Befehle
 /// ([`command_icons`]). `enabled = false` (alte Version) sperrt alle Knöpfe.
