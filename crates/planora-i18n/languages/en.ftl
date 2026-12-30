@@ -576,6 +576,7 @@ project-untitled = Untitled { $n }
 project-read-only-save = This version is read-only. Branch off or restore it first.
 project-pick-target = Please choose a project or a folder as the target.
 project-no-readable-version = There is no readable version.
+proj-unknown-parts = This document contains parts that this version of PlanoraCAD does not know: { $list }. They are not shown. A newly saved version no longer contains them; older versions of the document keep them.
 project-note-orphans = Found and ignored leftovers of an interrupted save: { $list }.
 project-note-missing = Version files are missing: { $list }.
 project-note-tip-unreadable = The newest version cannot be read; v{ $v } was loaded.

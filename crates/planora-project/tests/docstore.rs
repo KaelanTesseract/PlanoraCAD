@@ -32,6 +32,28 @@ fn count(s: &Snapshot) -> usize {
     s.features.len()
 }
 
+/// Handtest dev.10, Teil 5: Ein Dokument aus einem anderen Programmzweig (Platinen) öffnete
+/// ohne Hinweis leer; Speichern ließ seine Teile weg.
+#[test]
+fn parts_of_another_program_are_reported_when_reading() {
+    let p = dir();
+    drop(DocStore::create(&p, &snap(1), "").unwrap());
+    assert_eq!(read_version_noted(&p, 1).unwrap().1, Vec::<String>::new());
+    let file = std::fs::read_dir(p.join("versionen"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|f| f.extension().is_some_and(|x| x == "json"))
+        .unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    let foreign = text.replacen('{', r#"{"bauteile":[{"id":1}],"entwuerfe":[{"id":2}],"#, 1);
+    std::fs::write(&file, foreign).unwrap();
+    let (s, notes) = read_version_noted(&p, 1).unwrap();
+    assert_eq!(count(&s), 1);
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("bauteile, entwuerfe"), "{notes:?}");
+    std::fs::remove_dir_all(&p).unwrap();
+}
+
 #[test]
 fn create_save_and_load_back_versions() {
     let p = dir();

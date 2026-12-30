@@ -568,6 +568,7 @@ project-untitled = Unbenannt { $n }
 project-read-only-save = Diese Version ist schreibgeschützt. Zuerst abzweigen oder wiederherstellen.
 project-pick-target = Bitte ein Projekt oder einen Ordner als Ziel wählen.
 project-no-readable-version = Es gibt keine lesbare Version.
+proj-unknown-parts = Dieses Dokument enthält Teile, die diese Version von PlanoraCAD nicht kennt: { $list }. Sie werden nicht angezeigt. Eine neu gespeicherte Version enthält sie nicht mehr; ältere Versionen des Dokuments behalten sie.
 project-note-orphans = Reste eines abgebrochenen Speicherns gefunden und ignoriert: { $list }.
 project-note-missing = Versionsdateien fehlen: { $list }.
 project-note-tip-unreadable = Die neueste Version ist nicht lesbar; v{ $v } wurde geladen.
