@@ -114,6 +114,24 @@ pub const TOOLBAR_H: f32 = 48.0;
 /// Höhe des unteren Werkzeugfelds.
 pub const DOCK_H: f32 = 56.0;
 
+/// Neutraler Grund hinter Symbolen von Zusatzmodulen, die sich vom Fenster kaum abheben.
+pub const SYMBOL_GROUND_LIGHT: Color32 = Color32::from_gray(225);
+pub const SYMBOL_GROUND_DARK: Color32 = Color32::from_gray(45);
+
+/// Die mittlere Farbe der deckenden Teile eines Bildes (nach Deckkraft gewichtet).
+pub fn mean_color(image: &egui::ColorImage) -> Color32 {
+    let (mut sum, mut alpha) = ([0u64; 3], 0u64);
+    for p in &image.pixels {
+        // Die Farben sind schon mit der Deckkraft malgenommen.
+        for (s, c) in sum.iter_mut().zip([p.r(), p.g(), p.b()]) {
+            *s += u64::from(c);
+        }
+        alpha += u64::from(p.a());
+    }
+    let [r, g, b] = sum.map(|s| (s * 255 / alpha.max(1)).min(255) as u8);
+    Color32::from_rgb(r, g, b)
+}
+
 /// WCAG-Kontrast zweier deckender Farben, von 1,0 (gleich) bis 21,0 (Schwarz auf Weiß).
 pub fn contrast_ratio(a: Color32, b: Color32) -> f32 {
     fn channel(c: u8) -> f32 {

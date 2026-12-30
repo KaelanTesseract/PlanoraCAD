@@ -97,21 +97,26 @@ fn harness(name: &str, places: Places, config: Config) -> H {
 }
 
 fn bild(h: &mut H, events: Vec<Event>) -> Vec<Seen> {
+    collect_seen(&bild_formen(h, events))
+}
+
+/// Wie [`bild`]; liefert die gezeichneten Formen.
+fn bild_formen(h: &mut H, events: Vec<Event>) -> Vec<egui::epaint::ClippedShape> {
     let raw = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, h.size)),
         events,
         ..Default::default()
     };
     let (ws, w) = (&mut h.ws, &mut h.w);
-    let out = h.ctx.run_ui(raw, |ui| {
+    let mut out = h.ctx.run_ui(raw, |ui| {
         let ctx = ui.ctx().clone();
         prompts::show(&ctx, ws);
         w.show_in(&ctx, ws);
         plugins::show(&ctx, ws);
     });
-    let seen = collect_seen(&out.shapes);
+    let shapes = std::mem::take(&mut out.shapes);
     out.drop_without_applying_deltas();
-    seen
+    shapes
 }
 
 /// Bilder, bis kein Plug-in mehr lädt und kein Paket mehr gelesen wird (höchstens 60 s).
@@ -1965,6 +1970,36 @@ fn png_1x1(rgba: [u8; 4]) -> Vec<u8> {
     enc.set_depth(png::BitDepth::Eight);
     enc.write_header().unwrap().write_image_data(&rgba).unwrap();
     out
+}
+
+/// Handtest dev.10, Teil 5: Ein dunkles Symbol verschwand im dunklen Design. Es bekommt einen
+/// hellen Grund, ein weißes im hellen Design einen dunklen; was sich abhebt, bleibt ohne.
+#[test]
+fn a_symbol_close_to_the_window_color_gets_a_ground() {
+    use egui::Color32;
+    use planora_app::{addins_window::symbol_ground, theme};
+    for panel in [true, false].map(|d| theme::palette(d).bg_panel) {
+        for c in [20, 60, 128, 200, 255].map(Color32::from_gray) {
+            let ground = symbol_ground(c, panel);
+            let seen = theme::contrast_ratio(c, ground.unwrap_or(panel));
+            assert!(seen >= 2.5, "{c:?} auf {panel:?}: {seen}");
+        }
+    }
+    let _g = netz_anfang();
+    katalog_mit_symbol(&png_1x1([20, 22, 26, 255]));
+    let mut h = katalog_harness("kat-dunkel", leere_orte("kat-dunkel"));
+    let grounds = |h: &mut H| {
+        let mut n = 0;
+        for s in &bild_formen(h, vec![]) {
+            if let egui::Shape::Rect(r) = &s.shape
+                && r.fill == Color32::from_gray(225)
+            {
+                n += 1;
+            }
+        }
+        n
+    };
+    assert_eq!(grounds(&mut h), 1);
 }
 
 /// Fix-Runde 2: zwei verschiedene PNG gleicher Länge unter demselben Namen und demselben
