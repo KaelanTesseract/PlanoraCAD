@@ -148,6 +148,9 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Eine neue Ansicht liegt nie mehr auf einer vorhandenen. „Hinten“ steht jetzt neben der Seitenansicht.
 - Das Ausgabedatum im Schriftfeld ist das Datum deiner Uhr. Kurz nach Mitternacht stand dort noch der Vortag.
 - Eine Platte mit hunderten Freiformlöchern lässt sich auch genau von der Seite zeichnen.
+- Ein Körper aus vielen gleichen Schichten lässt sich auch von oben und unten zeichnen. Vorher brach die Ansicht nach langer Zeit ab.
+- Ziehst du am Text eines Durchmessers oder Radius, geht die Hinweislinie mit.
+- Die Schnittlinie rastet auf Mittelpunkte und Endpunkte ein. Kleine Kreise sehen auf dem Blatt rund aus.
 
 **Projekte und Baum**
 
