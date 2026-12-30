@@ -4506,6 +4506,13 @@ impl eframe::App for PlanoraApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.ws.take_background_escape(&ctx);
+        // Esc räumt am Bildende auch die Meldung unten links weg, die schon vorher dort stand.
+        let dismiss = (!crate::viewport::typing(&ctx)
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape)))
+        .then(|| {
+            let tab = self.ws.active_tab();
+            (tab.id, tab.state.message.clone())
+        });
         // Der Abdock-Zustand liegt für dieses Bild in `ctx.data`, damit jeder `Dialog` ihn
         // erreicht; am Ende kommt er zurück nach `ws.detach`.
         crate::detach::install(&ctx, &mut self.ws.detach);
@@ -4977,6 +4984,13 @@ impl eframe::App for PlanoraApp {
             self.first_frame = Some(ctx.cumulative_frame_nr());
         }
         crate::detach::uninstall(&ctx, &mut self.ws.detach);
+        if let Some((id, Some(old))) = dismiss {
+            let tab = self.ws.active_tab_mut();
+            if tab.id == id && tab.state.message.as_ref() == Some(&old) {
+                tab.state.message = None;
+                ctx.request_repaint();
+            }
+        }
         // Abdock-Zustand nur bei Änderung schreiben; ein Fehler bricht nichts ab, die Änderung
         // bleibt aber vorgemerkt.
         self.ws.detach.save_if_dirty(&self.ws.config_path);

@@ -703,6 +703,39 @@ fn status_stays_readable_with_the_real_bottom_field() {
     );
 }
 
+/// Handtest dev.10, Teil 3: Eine lange Meldung verkürzt die Werkzeugleiste nicht, und Esc räumt
+/// sie weg.
+#[test]
+fn a_long_message_keeps_the_toolbar_whole_and_escape_clears_it() {
+    let size = vec2(1920.0, 1080.0);
+    let c = context(true);
+    let mut app = app_with(1, false);
+    let bottom = |c: &egui::Context, app: &mut PlanoraApp| {
+        let (shot, _) = settle(c, app, size);
+        fields_of(&shot, true, size).bottom.expect("Befehlsfeld")
+    };
+    let before = bottom(&c, &mut app);
+    let long =
+        "Die Bohrung lässt sich nicht erzeugen, weil sie den Körper nicht berührt. ".repeat(6);
+    app.ws_mut().active_tab_mut().state.message = Some(long.clone());
+    assert_eq!(bottom(&c, &mut app), before, "alle Knöpfe bleiben");
+    let mut f = eframe::Frame::_new_kittest();
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+        events: vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+        ..Default::default()
+    };
+    c.run_ui(raw, |ui| eframe::App::ui(&mut app, ui, &mut f))
+        .drop_without_applying_deltas();
+    assert_eq!(app.ws_mut().active_tab().state.message, None);
+}
+
 /// Bei 800 × 600 steht das Befehlsfeld mit der ganzen verfügbaren Breite zwischen den Spalten
 /// (die Lage der oberen Leiste ist dort die bekannte Grenze von Aufgabe 2).
 #[test]

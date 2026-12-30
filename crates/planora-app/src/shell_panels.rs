@@ -209,6 +209,9 @@ const MAX_ROWS: usize = 2;
 
 /// Höchstzahl der Zeilen im Status: bei schmalem Platz (Befehlsfeld daneben) bis zu drei.
 const STATUS_ROWS: usize = 3;
+/// So viel Breite behält der Text der Statuszeile neben der ganzen Knopfleiste mindestens: genug
+/// für rund 160 Zeichen in [`STATUS_ROWS`] Zeilen.
+const STATUS_MIN_W: f32 = 360.0;
 
 /// Bricht `text` (Textstil `Body`) bei `max_width` um, höchstens `rows` Zeilen.
 pub(crate) fn wrapped(
@@ -643,6 +646,18 @@ pub fn show_fields(ctx: &egui::Context, app: &mut PlanoraApp) -> egui::Rect {
         };
         // Das Feld bleibt immer da: mindestens die drei Chips mit Trennstrich; der Status nimmt
         // den Rest links davon (bis zu drei Zeilen, sonst gekürzt mit vollem Text beim Überfahren).
+        // Im Modell verkürzt eine lange Meldung die Knopfleiste nicht, solange neben der ganzen
+        // Leiste [`STATUS_MIN_W`] für den Text bleiben: Dann kürzt die Meldung (Handtest dev.10).
+        let status_least = STATUS_MIN_W + extra + margin;
+        let bottom_cap = if mode == ShellMode::Model {
+            let whole = content.width() - 2.0 * (shell::SHELL_INSET + shell::GAP + status_least);
+            match stored(ctx, wanted_key) {
+                Some(wanted) if wanted <= whole => bottom_cap.max(wanted),
+                _ => bottom_cap,
+            }
+        } else {
+            bottom_cap
+        };
         let bottom_w = match stored(ctx, wanted_key) {
             // Das Hinweisfeld der Zeichnung nimmt die ganze Breite, die der Status ihm lässt,
             // mindestens aber [`DRAWING_HINT_MIN_W`].
