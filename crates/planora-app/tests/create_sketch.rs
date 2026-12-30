@@ -293,6 +293,50 @@ fn create_sketch_pick_curved_face_keeps_mode() {
     assert_eq!(feature_count(&s), before);
 }
 
+/// Die Absage zu einer gekrümmten Fläche gilt nur dem Wahlmodus: Wählt der nächste Klick eine Ebene
+/// oder endet der Modus mit Esc, verschwindet sie.
+#[test]
+fn refused_face_message_goes_with_the_pick_mode() {
+    use planora_app::plane_dialog::PlaneClick;
+    let mut s = AppState::new();
+    s.create_cylinder(10.0, 20.0).unwrap();
+    let side = {
+        let b = &s.bodies[0].solid;
+        let curved = |f: &Face| !matches!(f.surface, planora_kernel::Surface::Plane { .. });
+        b.faces.iter().find(|(_, f)| curved(f)).unwrap().0
+    };
+    let refused = PlaneClick::View(Pick::Face(FaceRef {
+        body: 0,
+        face: side,
+    }));
+    let planar_only = Some(planora_i18n::t("state-sketch-planar-only"));
+
+    s.start_create_sketch().unwrap();
+    s.pick_sketch_plane(refused);
+    assert_eq!(s.message, planar_only);
+    s.pick_sketch_plane(PlaneClick::Standard(StandardPlane::XZ));
+    assert!(s.sketch_session.is_some(), "Skizze offen");
+    assert_eq!(s.message, None);
+    let sketch = s.sketch_features()[0].0;
+    s.try_close_sketch().unwrap();
+
+    s.start_create_sketch().unwrap();
+    s.pick_sketch_plane(refused);
+    assert_eq!(s.message, planar_only);
+    s.cancel_pending_pick();
+    assert_eq!(s.message, None, "Esc");
+
+    s.start_redefine_sketch_plane(sketch).unwrap();
+    s.pick_sketch_plane(refused);
+    assert_eq!(s.message, planar_only);
+    s.cancel_pending_pick();
+    assert_eq!(s.message, None, "Esc beim Neufestlegen");
+    // Ohne Wahlmodus bleibt eine fremde Meldung stehen.
+    s.message = Some("andere".into());
+    s.cancel_pending_pick();
+    assert_eq!(s.message.as_deref(), Some("andere"));
+}
+
 #[test]
 fn create_sketch_cancel_leaves_nothing() {
     let mut s = AppState::new();

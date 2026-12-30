@@ -6921,8 +6921,12 @@ impl AppState {
 
     /// Beendet einen Wahlmodus ohne Änderung (Esc, Rechtsklick), auch „Kalibrieren“: Wer ein
     /// Fenster öffnet, das in der Ansicht wählt, beendet damit jeden Klickmodus.
+    /// Die Meldung des Modus („nur auf ebenen Flächen“) geht mit ihm; auch die Wahl einer Ebene beendet
+    /// ihn hier.
     pub fn cancel_pending_pick(&mut self) {
-        self.pending_pick = None;
+        if self.pending_pick.take().is_some() {
+            self.message = None;
+        }
         self.calibrate = None;
         self.set_hover(None);
     }
