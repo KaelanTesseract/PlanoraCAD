@@ -181,7 +181,7 @@ PlanoraCAD läuft auch unter Ubuntu. Jede Änderung wird dort automatisch geprü
 
    ```sh
    sudo apt-get update
-   sudo apt-get install -y build-essential pkg-config libclang-dev libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev
+   sudo apt-get install -y build-essential pkg-config libclang-dev libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-0 libssl-dev
    ```
 
 3. Lade den Quelltext und starte das Programm:
