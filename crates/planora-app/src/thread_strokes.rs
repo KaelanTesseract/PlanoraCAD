@@ -241,8 +241,8 @@ pub fn thread_lines(doc: &Document) -> Vec<ThreadLine> {
 }
 
 /// Wozu ein Eintrag gilt: Stand der Körper des Dokuments.
-#[derive(Debug, PartialEq, Eq)]
-struct Key {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Key {
     model_edits: u64,
     /// Je Feature Ergebnisstand und ob es fehlerfrei ist: Nur solche Bohrungen haben ein Gewinde.
     results: Vec<(FeatureId, u64, bool)>,
@@ -264,10 +264,13 @@ impl Key {
     }
 }
 
+/// Linien und der Stand, zu dem sie gelten.
+pub(crate) type ThreadEntry = (Key, Arc<Vec<ThreadLine>>);
+
 /// Zwischenspeicher der Gewinde; liegt im [`AppState`], nicht im Dokument (je Tab).
 #[derive(Debug, Default)]
 pub struct ThreadCache {
-    entry: RefCell<Option<(Key, Arc<Vec<ThreadLine>>)>>,
+    entry: RefCell<Option<ThreadEntry>>,
     computed: Cell<usize>,
 }
 
@@ -284,6 +287,17 @@ impl ThreadCache {
         self.computed.set(self.computed.get() + 1);
         *self.entry.borrow_mut() = Some((key, Arc::clone(&data)));
         data
+    }
+
+    /// Der Eintrag zu `doc`, gerechnet, wenn er fehlt.
+    pub(crate) fn computed_entry(&self, doc: &Document) -> ThreadEntry {
+        (Key::of(doc), self.get(doc))
+    }
+
+    /// Nimmt einen Eintrag, den ein anderer Thread zum selben Stand gerechnet hat; ein fremder
+    /// Stand schadet nicht, [`ThreadCache::get`] vergleicht ihn.
+    pub(crate) fn adopt(&self, entry: ThreadEntry) {
+        *self.entry.borrow_mut() = Some(entry);
     }
 
     /// Wie oft bisher tatsächlich gerechnet wurde (für Tests).

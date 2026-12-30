@@ -254,7 +254,7 @@ fn disc_touches_polygon(poly: &[DVec2], r: f64) -> bool {
 }
 
 /// Nächster Punkt des Dreiecks `t` zu `p` (Ericson, „Real-Time Collision Detection“, 5.1.5).
-fn closest_on_triangle(p: DVec3, t: [DVec3; 3]) -> DVec3 {
+pub fn closest_on_triangle(p: DVec3, t: [DVec3; 3]) -> DVec3 {
     let [a, b, c] = t;
     let (ab, ac, ap) = (b - a, c - a, p - a);
     let (d1, d2) = (ab.dot(ap), ac.dot(ap));

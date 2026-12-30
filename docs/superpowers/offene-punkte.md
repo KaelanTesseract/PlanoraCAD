@@ -5916,3 +5916,8 @@ Eigene Festlegungen:
 - **Lange Meldung im Modell:** Die Knopfleiste bleibt ganz, solange daneben 360 Punkte für den Text bleiben. Dann kürzt die Meldung, der volle Text steht beim Überfahren. In einem schmaleren Fenster und beim Skizzieren gilt die alte Aufteilung.
 - **Punkt und Achsen im Ordner „Ursprung“:** anfangs aus wie die Ebenen, so lang gezeichnet wie Konstruktionsachsen. „Objektsichtbarkeit“ behandelt sie wie Konstruktionspunkte und Konstruktionsachsen. Sind sie eingeblendet, wird das Dokument als Format 54 gespeichert, sonst bleibt die Datei unverändert.
 - **Offen dazu:** kein Rechtsklickmenü an diesen Zeilen. „Bohrung“ und „Auf Fläche projizieren“ nehmen den Ursprungspunkt nicht.
+
+## Handtest dev.10, Nachprüfung Teil 3 (Paket 3l, Stand 2026-12-30)
+
+- **Modelliertes Gewinde auf dem Blatt bei 1:1:** M10x1,5 mit 50 Gängen, 30° gekippt, ist fast schwarz. Die Linienbreiten stimmen (sichtbar 0,5 mm, verdeckt 0,25 mm, auf dem Bildschirm mit dem Blatt skaliert, mindestens ein Bildpunkt; im PDF dieselben Werte). Je Steigung liegen einfach mehrere Linien dicht nebeneinander. Bleibt so; größerer Maßstab und ausgeschaltete verdeckte Kanten helfen.
+- **„Mitte“ der Stirnfläche am modellierten Gewinde:** liegt 0,14 mm neben der Bolzenachse, weil der Gangauslauf die Fläche anschneidet und die Mitte aus ihrem Umriss kommt. Der Rand besteht dort aus offenen Bögen; einen Mittelpunkt als Fangpunkt gibt es nur an geschlossenen Kreisen. Ein Punkt in der Mitte offener Bögen käme an jeder Fläche mit gerundeten Ecken dazu und wäre auch ein neuer Bezug für Koordinatensysteme. Erst in Fusion nachmessen, ob es ihn dort gibt.

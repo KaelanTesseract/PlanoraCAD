@@ -6,6 +6,7 @@ use crate::background::{self, Stop};
 use crate::jobs::{Job, Poll};
 use crate::state::AppState;
 use planora_feature::{BodyRef, FeatureError, FeatureId, FeatureKind, extrude_touched_bodies};
+use planora_i18n::tr;
 use planora_kernel::boolean::with_cancel;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -93,6 +94,20 @@ impl TouchProbe {
     /// Ist ein verschobenes „OK“ jetzt dran?
     pub(crate) fn take_confirm(&mut self) -> bool {
         !self.pending() && std::mem::take(&mut self.confirm)
+    }
+
+    /// Wartet ein „OK“ auf die Körper, steht „Wird berechnet …“ mit „Abbrechen“ da wie bei einem
+    /// laufenden Befehl; „Abbrechen“ und Esc nehmen nur das „OK“ zurück. Vor dem Fenster aufrufen,
+    /// damit Esc es nicht schließt.
+    pub(crate) fn show_waiting(&mut self, ctx: &egui::Context) {
+        if !self.confirm || !self.pending() {
+            return;
+        }
+        let esc =
+            |i: &mut egui::InputState| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+        let mut stop = !crate::viewport::typing(ctx) && ctx.input_mut(esc);
+        background::banner(ctx, &tr!("background-running"), || stop = true);
+        self.confirm = !stop;
     }
 
     /// Verlangt das nächste Bild, solange gerechnet wird.

@@ -12,7 +12,7 @@ mod volume;
 
 pub use check::{check_face_boundaries, is_watertight};
 pub use discretize::{Discretizer, MAX_NURBS_DIVISIONS};
-pub use inside::{BoundShape, Inside, classify, classify_counted};
+pub use inside::{BoundShape, Inside, classify, classify_counted, closest_on_triangle};
 pub use mass::{MassProperties, mass_properties};
 pub use mesh::{EdgeLine, FaceRange, Mesh, TessellationOptions};
 pub use tessellate::{MeshError, tessellate, tessellate_face, tessellate_with};

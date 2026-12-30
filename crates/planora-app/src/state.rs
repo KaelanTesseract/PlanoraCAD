@@ -2270,6 +2270,7 @@ impl AppState {
             self.message = Some(failed.join("; "));
         }
         self.rebuild_scene();
+        crate::background::threads(&self.document, &self.thread_cache);
         if fit && self.bodies.len() != count_before {
             self.frame_all();
         }

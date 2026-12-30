@@ -103,6 +103,9 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Eine lange Meldung unten links verkürzt die Werkzeugleiste nicht mehr, und Esc räumt sie weg.
 - An Körpern mit modelliertem Gewinde blockiert „Ausrichten“ das Fenster nicht mehr.
 - „Bohrung“, „Extrudieren“ und „Drehen“ rechnen auch dann im Hintergrund und abbrechbar, wenn du bestätigst, bevor die Vorschau fertig ist. Solange noch gerechnet wird, steht dort nicht mehr „Das Werkzeug berührt keinen Körper“.
+- Am Ende einer langen Bohrung bleibt das Fenster nicht mehr stehen, auch nicht, wenn die Bohrung abgelehnt wird.
+- „Extrudieren“ und „Drehen“ zeigen nach „OK“ sofort „Wird berechnet …“ mit „Abbrechen“, auch solange das Programm noch die berührten Körper sucht.
+- In der roten Vorschau runder Löcher gibt es keine Streifen mehr.
 - Liegen Kanten in der Ansicht übereinander, wählt der Klick die vordere.
 - Rundung und Fase an einer Skizzenecke auf dem Ursprung kürzen die Linien.
 - Zeichnung: Modellierte Gewinde zeichnet das Programm jetzt auch, wenn du genau längs der Gewindeflanke blickst. Vorher kam nach langem Rechnen eine Meldung.

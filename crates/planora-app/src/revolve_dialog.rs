@@ -1228,6 +1228,7 @@ impl RevolveForm {
         }
         self.refresh(state);
         self.probe.request_frames(ctx);
+        self.probe.show_waiting(ctx);
         let later = self.later_steps(state);
         let bodies: Vec<(BodyRef, String, bool)> = self
             .body_list(state)
@@ -1395,6 +1396,7 @@ impl RevolveForm {
                 RevolveForm::finish(state);
                 return false;
             }
+            self.probe.request_frames(ctx);
             return true;
         }
         let stays = open && !cancel;
