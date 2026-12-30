@@ -1015,6 +1015,7 @@ impl HoleForm {
                     if ui.button(tr!("common-cancel")).clicked() {
                         cancel = true;
                     }
+                    operation_ui::computing_note(ui, st);
                 });
                 // Wie in Fusion: Eingabe übernimmt (wenn bereit), Esc bricht ab, solange kein
                 // Feld tippt.

@@ -14,6 +14,8 @@ pub enum MeshError {
     MissingPatch(usize),
     TooLarge,
     OffSurface(usize),
+    /// Abgebrochen ([`planora_kernel::boolean::with_cancel`]).
+    Cancelled,
 }
 
 impl fmt::Display for MeshError {
@@ -23,6 +25,7 @@ impl fmt::Display for MeshError {
             MeshError::MissingPatch(n) => tr!("mesh-missing-patch", face = *n),
             MeshError::TooLarge => tr!("mesh-too-large"),
             MeshError::OffSurface(n) => tr!("mesh-off-surface", face = *n),
+            MeshError::Cancelled => planora_kernel::boolean::cancelled(),
         };
         f.write_str(&text)
     }
@@ -65,6 +68,9 @@ pub fn tessellate_with(solid: &Solid, disc: &Discretizer) -> Result<Mesh, MeshEr
         |polylines| {
             let mut mesh = Mesh::default();
             for (fid, face) in solid.faces.iter() {
+                if planora_kernel::boolean::stop_requested() {
+                    return Err(MeshError::Cancelled);
+                }
                 mesh_face(solid, fid, face, disc, polylines, &mut mesh)?;
             }
             Ok(mesh)

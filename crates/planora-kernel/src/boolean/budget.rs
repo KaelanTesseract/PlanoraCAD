@@ -95,6 +95,15 @@ pub fn with_cancel<R>(cancel: &Arc<AtomicBool>, work: impl FnOnce() -> R) -> R {
     work()
 }
 
+/// Hat der Aufrufer mit [`with_cancel`] den Abbruch verlangt? Für lange Arbeit neben den Booleschen
+/// Operationen (Vernetzen).
+pub fn stop_requested() -> bool {
+    AMBIENT.with(|a| {
+        let flag = a.borrow();
+        flag.as_ref().is_some_and(|f| f.load(Ordering::Relaxed))
+    })
+}
+
 /// Wie viele Prüfstellen dieser Thread bisher durchlaufen hat (nur für Prüfungen: so lässt sich
 /// ein Abbruch mitten in einer Operation unabhängig von der Laufzeit auslösen).
 #[doc(hidden)]

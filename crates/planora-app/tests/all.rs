@@ -324,10 +324,10 @@ mod keymap_plugins;
 mod keymap_settings;
 #[path = "keymap_sketch_drawing.rs"]
 mod keymap_sketch_drawing;
-#[path = "kontext_sperre.rs"]
-mod kontext_sperre;
 #[path = "koerper_nach_schritten.rs"]
 mod koerper_nach_schritten;
+#[path = "kontext_sperre.rs"]
+mod kontext_sperre;
 #[path = "language.rs"]
 mod language;
 #[path = "language_global.rs"]
@@ -874,6 +874,8 @@ mod viewport_shell;
 mod visibility;
 #[path = "visual_style.rs"]
 mod visual_style;
+#[path = "vorschau_am_gewinde.rs"]
+mod vorschau_am_gewinde;
 #[path = "wide_dialogs.rs"]
 mod wide_dialogs;
 #[path = "window_pairs.rs"]

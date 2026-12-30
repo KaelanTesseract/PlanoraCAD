@@ -1358,6 +1358,7 @@ fn shell_volumes(solid: &Solid) -> Result<ShellMesh, Skip> {
                 tr!("step-r-face-triangulate", face = face_name(solid, f))
             }
             MeshError::TooLarge => tr!("step-r-body-too-large"),
+            MeshError::Cancelled => e.to_string(),
         })
     })?;
     let mut shell_of = vec![0usize; solid.faces.len()];

@@ -30,7 +30,7 @@ pub(crate) mod uv;
 pub(crate) use breaks::bbox as face_box;
 pub use budget::{
     CancelAtCheckGuard, MAX_FREEFORM_EVALUATIONS, cancel_at_check_for_tests, cancelled,
-    checks_for_tests, evaluation_limit, too_expensive, with_cancel,
+    checks_for_tests, evaluation_limit, stop_requested, too_expensive, with_cancel,
 };
 pub use classify::{
     Class, Location, classify_region, edge_probe_point, face_probe_point, solid_contains,

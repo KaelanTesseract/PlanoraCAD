@@ -7,7 +7,9 @@
 //! verrechnete Ergebnis (die Körper nach der Operation), während die beteiligten Körper
 //! ausgeblendet sind ([`ExtrudePreview::hides`]). Höchstens ein Auftrag läuft zugleich: Neue
 //! Eingaben brechen ihn ab und überschreiben nur den nächsten Wunsch, der startet, sobald der
-//! alte beendet ist (beim Ziehen erst nach einer kurzen Ruhe). Lässt sich die Extrusion nicht
+//! alte beendet ist (beim Ziehen erst nach einer kurzen Ruhe). Dauert das länger als
+//! [`DRAFT_AFTER`], steht bis zum Ergebnis das Werkzeug allein da ([`ExtrudePreview::drafted`]),
+//! nicht der Stand zu alten Eingaben. Lässt sich die Extrusion nicht
 //! rechnen, steht dieselbe Meldung wie beim Übernehmen im Fenster ([`ExtrudePreview::error`]).
 //! Das Fenster „Bohrung“ (TP 11) nutzt dieselbe Vorschau: Werkzeug sind dort die Bohrkörper, dazu
 //! kommen die Linien der kosmetischen Gewinde.
@@ -54,6 +56,11 @@ const PIECE_RGB: [[f32; 3]; 4] = [
 ];
 /// Ruhe nach der letzten Eingabe, ehe beim Ziehen ein Auftrag startet.
 pub const QUIET: Duration = Duration::from_millis(120);
+/// So lange darf das Bild den Stand zu alten Eingaben zeigen; danach zeigt es das Werkzeug allein.
+/// Kürzere Rechnungen wechseln ohne Zwischenbild.
+pub const DRAFT_AFTER: Duration = Duration::from_millis(100);
+/// So lange wartet das Bild auf das Werkzeug allein.
+const DRAFT_PATIENCE: Duration = Duration::from_millis(30);
 
 /// Was ein Auftrag liefert: Netze des Werkzeugs und des Ergebnisses, dazu die Körper, die
 /// solange nicht gezeichnet werden.
@@ -212,6 +219,16 @@ impl PreviewSpec {
         }
     }
 
+    /// Der Schritt zu Eingaben mit Werkzeug; `None` bei Schale und Flächen.
+    fn step_kind(&self) -> Option<FeatureKind> {
+        match self {
+            PreviewSpec::Extrude(s) => Some(s.kind()),
+            PreviewSpec::Revolve(s) => Some(s.kind()),
+            PreviewSpec::Hole { spec, .. } => Some(spec.kind()),
+            PreviewSpec::Shell(_) | PreviewSpec::Faces(_) => None,
+        }
+    }
+
     /// Dieselben Eingaben als „Neuer Körper“ ohne Vorgaben: das Werkzeug allein.
     fn tool_only(&self) -> PreviewSpec {
         let mut alone = self.clone();
@@ -268,6 +285,13 @@ struct Wish {
     at: Instant,
 }
 
+/// Das Werkzeug allein zu Eingaben, deren Ergebnis noch rechnet.
+struct Draft {
+    key: PreviewKey,
+    /// `None`: fertig, das Bild zeigt es.
+    job: Option<Job<Vec<Mesh>>>,
+}
+
 /// Die Vorschau samt laufendem Auftrag.
 #[derive(Default)]
 pub struct ExtrudePreview {
@@ -290,6 +314,19 @@ pub struct ExtrudePreview {
     started: usize,
     /// Bricht auch eine laufende Boolesche Operation des Auftrags ab.
     stop: Option<Stop>,
+    /// Eingaben, deren berührte Körper noch nicht feststehen ([`ExtrudePreview::wait`]).
+    waiting: Option<PreviewKey>,
+    /// Das fertige Ergebnis zu `key`, solange `waiting` gilt.
+    held: Option<Outcome>,
+    /// Seit wann das Bild nicht zu den Eingaben passt.
+    stale_since: Option<Instant>,
+    /// Start des laufenden Auftrags.
+    run_since: Option<Instant>,
+    /// Der letzte Auftrag dauerte länger als [`DRAFT_AFTER`]: Der nächste zeigt das Werkzeug sofort.
+    slow: bool,
+    draft: Option<Draft>,
+    /// `shown` ist nur das Werkzeug aus `draft` (oder leer, bis es fertig ist).
+    drafted: bool,
 }
 
 impl ExtrudePreview {
@@ -311,19 +348,61 @@ impl ExtrudePreview {
             editing,
             model: state.document.model_edit_count(),
         };
+        self.waiting = None;
         if self.key.as_ref() == Some(&key) {
             return false;
         }
+        self.start(key);
+        // Die alte Meldung gehört zu alten Eingaben.
+        self.error = None;
+        self.lost = false;
+        true
+    }
+
+    /// Die Eingaben gelten, ihre berührten Körper stehen aber noch nicht fest. `guess` ist der
+    /// vermutliche Schritt: Er rechnet schon, sein Ergebnis zeigt erst
+    /// [`ExtrudePreview::request`] mit denselben Eingaben. Bis dahin bekommt das Bild das
+    /// Werkzeug allein.
+    pub(crate) fn wait(
+        &mut self,
+        state: &AppState,
+        guess: impl Into<PreviewSpec>,
+        editing: Option<FeatureId>,
+    ) {
+        let key = PreviewKey {
+            spec: guess.into(),
+            editing,
+            model: state.document.model_edit_count(),
+        };
+        if self.waiting.as_ref() == Some(&key) {
+            return;
+        }
+        self.waiting = Some(key.clone());
+        self.error = None;
+        if self.key.as_ref() != Some(&key) {
+            self.start(key);
+        }
+    }
+
+    fn start(&mut self, key: PreviewKey) {
         self.retire_run();
+        self.held = None;
+        self.mark_stale();
         self.key = Some(key.clone());
         self.wanted = Some(Wish {
             key,
             at: Instant::now(),
         });
-        // Die alte Meldung gehört zu alten Eingaben.
-        self.error = None;
-        self.lost = false;
-        true
+    }
+
+    fn mark_stale(&mut self) {
+        self.stale_since.get_or_insert_with(Instant::now);
+    }
+
+    /// Zeigt das Bild statt des Ergebnisses nur das Werkzeug, weil noch gerechnet wird? Dann sagt
+    /// es auch das Fenster.
+    pub fn drafted(&self) -> bool {
+        self.drafted
     }
 
     /// Was die Vorschau zu genau diesen Eingaben am jetzigen Modellstand weiß; `None`, solange
@@ -394,8 +473,12 @@ impl ExtrudePreview {
         work: impl FnOnce(&Progress) -> Outcome + Send + 'static,
     ) {
         self.retire_run();
+        self.mark_stale();
+        self.waiting = None;
+        self.held = None;
         self.wanted = None;
         self.key = Some(key);
+        self.run_since = Some(Instant::now());
         self.run_op = Some(op);
         self.started += 1;
         self.run = Some(Job::spawn(|progress: &Progress| Done::from(work(progress))));
@@ -405,12 +488,88 @@ impl ExtrudePreview {
     /// Meldung fallen weg.
     pub fn clear(&mut self) {
         self.retire_run();
+        self.settled();
+        self.waiting = None;
+        self.held = None;
         self.wanted = None;
         self.key = None;
         self.shown = Shown::default();
         self.run_op = None;
         self.op = None;
         self.error = None;
+    }
+
+    /// Das Bild passt wieder zu den Eingaben.
+    fn settled(&mut self) {
+        self.stale_since = None;
+        self.draft = None;
+        self.drafted = false;
+    }
+
+    /// Ersetzt den Stand zu alten Eingaben durch das Werkzeug allein, sobald er zu lange steht.
+    /// `true`, wenn sich die Anzeige geändert hat.
+    fn tick_draft(&mut self, state: &AppState) -> bool {
+        let running = self.run.is_some() || self.retiring.is_some();
+        let since = match running {
+            true => self.run_since,
+            false => self.stale_since.filter(|_| self.waiting.is_some()),
+        };
+        let long = since.is_some_and(|t| t.elapsed() >= DRAFT_AFTER);
+        // Beim Ziehen an einem schnellen Modell bleibt das Ergebnis bis zur nächsten Ruhe stehen.
+        if self.stale_since.is_none() || !(self.slow || long) {
+            return false;
+        }
+        let Some(key) = self.waiting.as_ref().or(self.key.as_ref()) else {
+            return false;
+        };
+        let Some(kind) = key.spec.tool_only().step_kind() else {
+            return false;
+        };
+        let mut wait = Duration::ZERO;
+        if self.draft.as_ref().is_none_or(|d| d.key != *key) {
+            let (doc, editing) = (state.document.clone(), key.editing);
+            let job = Job::spawn(move |progress: &Progress| {
+                let tools = planora_feature::step_tools(&doc, &kind, editing);
+                let tools = tools.unwrap_or_default();
+                let live = tools.iter().take_while(|_| !progress.is_cancelled());
+                live.filter_map(|t| mesh_of(t).ok()).collect()
+            });
+            self.draft = Some(Draft {
+                key: key.clone(),
+                job: Some(job),
+            });
+            wait = DRAFT_PATIENCE;
+        }
+        let Some(draft) = self.draft.as_mut() else {
+            return false;
+        };
+        let Some(job) = &draft.job else {
+            return false;
+        };
+        let tool = match job.wait_for(wait) {
+            // Der alte Stand geht auch, ehe das Werkzeug da ist.
+            Poll::Pending if self.drafted => return false,
+            Poll::Pending => Vec::new(),
+            Poll::Lost => {
+                draft.job = None;
+                Vec::new()
+            }
+            Poll::Ready(tool) => {
+                draft.job = None;
+                tool
+            }
+        };
+        let op = draft.key.spec.op();
+        // Beim Bearbeiten eines neuen Körpers ist er selbst der alte Stand.
+        let own = draft.key.editing.filter(|_| op == BodyOp::NewBody);
+        self.shown = Shown {
+            tool,
+            hidden: own.map_or_else(Vec::new, |id| bodies_of(&state.document, id)),
+            ..Shown::default()
+        };
+        self.op = Some(op);
+        self.drafted = true;
+        true
     }
 
     /// Einmal je Bild: holt ein fertiges Ergebnis ab und startet den nächsten Wunsch, wenn
@@ -429,27 +588,35 @@ impl ExtrudePreview {
                 Poll::Lost => {
                     self.run = None;
                     self.lost = true;
+                    self.settled();
                 }
                 Poll::Ready(done) => {
                     self.run = None;
                     self.lost = false;
-                    changed = true;
+                    self.slow = self.run_since.is_some_and(|t| t.elapsed() >= DRAFT_AFTER);
                     // Der laufende Auftrag gehört immer zu `key` (ein neuer Wunsch bricht ihn ab).
                     let key = self.key.as_ref().and_then(TouchKey::of);
                     if let Some(found) = key.zip(done.touched) {
                         self.touched = Some(found);
                     }
-                    match done.outcome {
-                        Ok(shown) => {
-                            self.shown = shown;
-                            self.op = self.run_op;
-                            self.error = None;
-                        }
-                        Err(e) => {
-                            self.shown = Shown::default();
-                            self.error = Some(e);
-                        }
-                    }
+                    self.held = Some(done.outcome);
+                }
+            }
+        }
+        if self.waiting.is_none()
+            && let Some(outcome) = self.held.take()
+        {
+            changed = true;
+            self.settled();
+            match outcome {
+                Ok(shown) => {
+                    self.shown = shown;
+                    self.op = self.run_op;
+                    self.error = None;
+                }
+                Err(e) => {
+                    self.shown = Shown::default();
+                    self.error = Some(e);
                 }
             }
         }
@@ -468,6 +635,7 @@ impl ExtrudePreview {
             let known = known.filter(|(k, _)| TouchKey::of(&w.key).as_ref() == Some(k));
             let known = known.map(|(_, list)| list.clone());
             self.run_op = Some(spec.op());
+            self.run_since = Some(Instant::now());
             self.started += 1;
             let flag = Arc::new(AtomicBool::new(false));
             self.stop = Some(Stop(Arc::clone(&flag)));
@@ -477,7 +645,7 @@ impl ExtrudePreview {
                 })
             }));
         }
-        changed
+        self.tick_draft(state) || changed
     }
 
     /// Wartet, bis alles gerechnet ist (Tests und Abläufe ohne Fenster).
@@ -485,7 +653,7 @@ impl ExtrudePreview {
         let start = Instant::now();
         loop {
             self.tick(state, false);
-            if !self.busy() || start.elapsed() > Duration::from_secs(60) {
+            if !self.computing() || start.elapsed() > Duration::from_secs(60) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(2));
@@ -494,6 +662,10 @@ impl ExtrudePreview {
 
     /// Läuft oder wartet noch etwas?
     pub fn busy(&self) -> bool {
+        self.computing() || self.waiting.is_some() || self.held.is_some()
+    }
+
+    fn computing(&self) -> bool {
         self.run.is_some() || self.retiring.is_some() || self.wanted.is_some()
     }
 
@@ -526,6 +698,11 @@ impl ExtrudePreview {
     /// Die gezeigten Kopien von Konstruktionsgeometrie.
     pub fn copies(&self) -> &[ShownCopy] {
         &self.shown.copies
+    }
+
+    /// Die Netze des Werkzeugs.
+    pub fn tool(&self) -> &[Mesh] {
+        &self.shown.tool
     }
 
     /// Die Netze des Ergebnisses.

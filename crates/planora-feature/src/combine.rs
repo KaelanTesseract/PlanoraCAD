@@ -184,6 +184,19 @@ fn tool_hulls(
         .collect()
 }
 
+/// Die Werkzeugkörper der Extrusion, Drehung oder Bohrung `kind`, gerechnet an der Stelle vor dem
+/// Feature `before` (ohne: am Marker). Mit keinem Körper verrechnet, darum auch an einem
+/// modellierten Gewinde schnell: für die Vorschau, solange das Ergebnis noch rechnet.
+pub fn step_tools(
+    doc: &Document,
+    kind: &FeatureKind,
+    before: Option<FeatureId>,
+) -> Result<Vec<Solid>, FeatureError> {
+    let visible = doc.visible_at(end_before(doc, before));
+    let id = before.unwrap_or(FeatureId(u64::MAX));
+    tools_of(doc, &doc.kernel, id, kind, &visible)
+}
+
 /// Achsparallele Hülle `(min, max)` der Werkzeugkörper der Extrusion oder Drehung `kind`, gerechnet
 /// an der Stelle vor dem Feature `before` (beim Bearbeiten die Extrusion oder Drehung selbst), ohne
 /// `before` am Marker. Für den Vorschlag der Operation (Spec §6).
