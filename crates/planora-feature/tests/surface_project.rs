@@ -973,6 +973,79 @@ fn a_stored_single_branch_keeps_following() {
     assert!((max - 15.0).abs() < 1e-3, "{max}");
 }
 
+/// Alte Datei, in der der nächste Treffer mitten auf der Quelle das Ziel wechselt: zwei halbe
+/// Stücke. Alle Äste sind ebenfalls zwei Stücke, aber ganze. Die gespeicherten Hälften bleiben.
+#[test]
+fn stored_halves_are_not_replaced_by_whole_branches() {
+    let mut d = Document::new();
+    let mut top = Sketch::new(Frame::WORLD, "Oben", Tolerance::default());
+    let mut at = |x: f64, y: f64| top.add_point(x, y).unwrap();
+    let ends_of = [
+        (at(-20.0, 23.0), at(20.0, 27.0)),
+        (at(-20.0, -27.0), at(20.0, -23.0)),
+    ];
+    let lines = ends_of.map(|(a, b)| top.add_line(a, b).unwrap());
+    let targets = add_sketch(&mut d, top);
+    let mut source = |a: f64, b: f64| {
+        let mut sk = Sketch::new(StandardPlane::XZ.frame(), "Quelle", Tolerance::default());
+        let p = sk.add_point(a, 1.0).unwrap();
+        let q = sk.add_point(b, 1.0).unwrap();
+        let curve = sk.add_line(p, q).unwrap();
+        let sketch = add_sketch_on(&mut d, sk, StandardPlane::XZ);
+        CurveSource::SketchCurve { sketch, curve }
+    };
+    let (whole, left, right) = (source(-10.0, 10.0), source(-10.0, 0.0), source(0.0, 10.0));
+    let spec = |c: &CurveSource, lines: &[CurveId]| IntersectionSpec {
+        curves: vec![c.clone()],
+        targets: lines
+            .iter()
+            .map(|l| IntersectTarget::SketchCurve {
+                sketch: targets,
+                curve: *l,
+            })
+            .collect(),
+    };
+    let mut halves = run_intersection(&d, &spec(&left, &lines[..1])).unwrap();
+    halves.extend(run_intersection(&d, &spec(&right, &lines[1..])).unwrap());
+    assert_eq!(halves.len(), 2);
+    let whole = spec(&whole, &lines);
+    assert_eq!(run_intersection(&d, &whole).unwrap().len(), 2);
+    let mut sk = Sketch::new(Frame::WORLD, "Ziel", Tolerance::default());
+    let mut copies = Vec::new();
+    for (piece, g) in (0..).zip(&halves) {
+        copies.push(EdgeCopy {
+            target: CopyTarget::Curve(sk.add_included(g).unwrap().curves[0]),
+            source: CopySource::Intersection(whole.clone()),
+            piece,
+            of: 2,
+        });
+    }
+    let t = d
+        .add_feature(
+            "Ziel",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: copies.clone(),
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    assert_eq!(warning_of(&d, t), "");
+    let sk = d.sketch_of(t).unwrap();
+    for (copy, g) in copies.iter().zip(&halves) {
+        let CopyTarget::Curve(c) = copy.target else {
+            unreachable!()
+        };
+        let (curve, t0, t1) = sk.curve_world(c).unwrap();
+        let (a, b) = ends(g);
+        let (from, to) = (curve.point(t0), curve.point(t1));
+        assert!(from.distance(a) < 1e-3, "{from:?} statt {a:?}");
+        assert!(to.distance(b) < 1e-3, "{to:?} statt {b:?}");
+    }
+}
+
 #[test]
 fn curve_from_active_sketch_refused() {
     let mut d = Document::new();

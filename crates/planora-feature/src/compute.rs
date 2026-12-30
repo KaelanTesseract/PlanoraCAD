@@ -1496,12 +1496,19 @@ fn follow_copies(
             .unwrap_or(0);
         let mut got = crate::include::source_pieces(ctx, &c.source, points, Some(&*sketch));
         // Schnittkurven aus älteren Dateien haben nur einen Schnittast: Sie folgen ihm weiter.
+        // Passen beide Rechnungen, gilt die, deren Stücke näher an den gespeicherten liegen.
         if let CopySource::Intersection(spec) = &c.source {
             let group: Vec<&EdgeCopy> = group.iter().map(|&j| &sf.copies[j]).collect();
-            let fits = |got: &Result<(CopySource, Vec<crate::include::Piece>), _>| matches!(got, Ok((_, p)) if p.len() == expected && same_shape(sketch, &group, p));
-            if !fits(&got) && !matches!(got, Err(crate::include::Unfollowed::Lost)) {
+            let off = |got: &Result<(CopySource, Vec<crate::include::Piece>), _>| match got {
+                Ok((_, p)) if p.len() == expected => stored_distance(sketch, ctx.frame, &group, p),
+                _ => None,
+            };
+            let all = off(&got);
+            if all.is_none_or(|d| d > SAME_BRANCH_MM)
+                && !matches!(got, Err(crate::include::Unfollowed::Lost))
+            {
                 let nearest = crate::include::nearest_pieces(ctx, spec);
-                if fits(&nearest) {
+                if off(&nearest).is_some_and(|d| all.is_none_or(|a| d < a)) {
                     got = nearest;
                 }
             }
@@ -1626,31 +1633,45 @@ impl Document {
     }
 }
 
-/// Passen die Stücke einer Schnittkurve zu den Kurven der Gruppe: geschlossene zu geschlossenen,
-/// offene zu offenen?
-fn same_shape(sketch: &Sketch, group: &[&EdgeCopy], pieces: &[crate::include::Piece]) -> bool {
+/// Bis zu dieser Summe (mm) gelten die Stücke einer Schnittkurve als die gespeicherten.
+const SAME_BRANCH_MM: f64 = 1e-2;
+
+/// Wie weit Anfang, Mitte und Ende der Stücke einer Schnittkurve von den gespeicherten Kurven der
+/// Gruppe entfernt sind (Summe). `None`, wenn eine geschlossene Kurve offen würde oder umgekehrt.
+fn stored_distance(
+    sketch: &Sketch,
+    frame: &planora_math::Frame,
+    group: &[&EdgeCopy],
+    pieces: &[crate::include::Piece],
+) -> Option<f64> {
     use crate::include::Piece;
     use planora_sketch::helpers::Included;
     /// Enden näher als das gelten als eines (mm).
     const CLOSED_MM: f64 = 1e-3;
-    group.iter().all(|copy| {
-        let crate::model::CopyTarget::Curve(c) = copy.target else {
-            return true;
+    let mut sum = 0.0;
+    for copy in group {
+        let (crate::model::CopyTarget::Curve(c), Some(Piece::Include(Included::Spline { curve }))) =
+            (copy.target, pieces.get(copy.piece as usize))
+        else {
+            continue;
         };
-        let Some((curve, t0, t1)) = sketch.curve_world(c) else {
-            return true;
+        let Some((old, t0, t1)) = sketch.curve_world(c) else {
+            continue;
         };
-        let was_closed = curve.point(t0).distance(curve.point(t1)) <= CLOSED_MM;
-        let closed = match pieces.get(copy.piece as usize) {
-            Some(Piece::Include(Included::Spline { curve })) => {
-                let (a, b) = curve.domain();
-                curve.point(a).distance(curve.point(b)) <= CLOSED_MM
-            }
-            Some(Piece::Include(Included::Circle { .. } | Included::Ellipse { .. })) => true,
-            _ => false,
-        };
-        was_closed == closed
-    })
+        let (a, b) = curve.domain();
+        let old = [t0, 0.5 * (t0 + t1), t1].map(|t| frame.to_local(old.point(t)));
+        let new = [a, 0.5 * (a + b), b].map(|t| curve.point(t));
+        let closed = |p: &[planora_math::DVec3; 3]| p[0].distance(p[2]) <= CLOSED_MM;
+        if closed(&old) != closed(&new) {
+            return None;
+        }
+        sum += old
+            .iter()
+            .zip(&new)
+            .map(|(o, n)| o.distance(*n))
+            .sum::<f64>();
+    }
+    Some(sum)
 }
 
 /// Gibt der Kopie ihr neu gerechnetes Stück; geliefert wird die Zahl der dabei entfallenen
