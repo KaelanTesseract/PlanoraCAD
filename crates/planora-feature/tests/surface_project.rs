@@ -658,8 +658,16 @@ fn intersection_with_face_equals_along_sketch_normal() {
         },
     )
     .unwrap();
-    assert!(!got.is_empty());
-    assert_eq!(got, want);
+    // Die Linie durchstößt die Kugel vorn und hinten gleich weit: zwei ganze Äste, wo der
+    // nächste Treffer allein nur Teile davon ergibt.
+    assert!(!want.is_empty());
+    assert_eq!(got.len(), 2, "{got:?}");
+    let side = |g: &Included| samples(g).iter().all(|p| p.y > 0.0);
+    assert_ne!(side(&got[0]), side(&got[1]));
+    for p in got.iter().flat_map(samples) {
+        let r = p.distance(DVec3::new(0.0, 0.0, -3.0));
+        assert!((r - 10.0).abs() <= tol().linear, "Kugel: {p:?}");
+    }
     // Gegen eine Ebene quer zur Normale: die exakte Linie wie „Entlang Vektor“ (hier die Ebene
     // der Quelle selbst, also die Linie an ihrer Stelle).
     let plane = |p: StandardPlane| IntersectionSpec {
@@ -719,6 +727,250 @@ fn two_sketch_curves_from_top_and_front_make_3d_curve() {
     assert!(s.distance(e) < 1e-6, "geschlossen: {s:?} {e:?}");
     let zmax = pts.iter().map(|p| p.z).fold(f64::MIN, f64::max);
     assert!((zmax - 10.0).abs() < 1e-2, "{zmax}");
+}
+
+/// Kreis mit Radius `r1` auf XY und Kreis mit `r2` auf XZ, gleiche Mitte bei (400, 0, 0).
+fn crossing_circles(d: &mut Document, r1: f64, r2: f64) -> IntersectionSpec {
+    let mut circle = |plane: StandardPlane, r: f64| {
+        let mut sk = Sketch::new(plane.frame(), "Kreis", Tolerance::default());
+        let at = plane.frame().to_local(DVec3::new(400.0, 0.0, 0.0));
+        let m = sk.add_point(at.x, at.y).unwrap();
+        let c = sk.add_circle(m, r).unwrap();
+        (add_sketch_on(d, sk, plane), c)
+    };
+    let (s1, c1) = circle(StandardPlane::XY, r1);
+    let (s2, c2) = circle(StandardPlane::XZ, r2);
+    IntersectionSpec {
+        curves: vec![CurveSource::SketchCurve {
+            sketch: s1,
+            curve: c1,
+        }],
+        targets: vec![IntersectTarget::SketchCurve {
+            sketch: s2,
+            curve: c2,
+        }],
+    }
+}
+
+/// Alle Punkte von `got` liegen auf beiden Zylindern der Kreise.
+fn assert_on_both(got: &[Included], r1: f64, r2: f64) {
+    for p in got.iter().flat_map(samples) {
+        let x = p.x - 400.0;
+        assert!((x.hypot(p.y) - r1).abs() <= tol().linear, "Quelle: {p:?}");
+        assert!((x.hypot(p.z) - r2).abs() <= tol().linear, "Ziel: {p:?}");
+    }
+}
+
+/// Gemessen in Fusion 2707.1.38 (2026-12-30): Kreis r = 10 auf XY gegen Kreis r = 15 auf XZ ergibt
+/// beide geschlossenen Schlaufen, oben und unten.
+#[test]
+fn crossing_circles_give_both_loops() {
+    let mut d = Document::new();
+    let spec = crossing_circles(&mut d, 10.0, 15.0);
+    let got = run_intersection(&d, &spec).unwrap();
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert_on_both(&got, 10.0, 15.0);
+    let mut sides = Vec::new();
+    for g in &got {
+        let (s, e) = ends(g);
+        assert!(s.distance(e) < 1e-6, "geschlossen: {s:?} {e:?}");
+        let zs: Vec<f64> = samples(g).iter().map(|p| p.z).collect();
+        let (lo, hi) = zs
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(l, h), z| (l.min(*z), h.max(*z)));
+        assert_eq!(lo.signum(), hi.signum(), "bleibt auf einer Seite");
+        assert!((lo.abs().max(hi.abs()) - 15.0).abs() < 1e-3, "{lo} {hi}");
+        sides.push(lo.signum());
+    }
+    assert_ne!(sides[0], sides[1], "eine oben, eine unten");
+}
+
+/// Umgekehrt groß: Die Quelle ragt über das Ziel hinaus. Zwei Schlaufen (vorn und hinten), jede
+/// aus einer oberen und einer unteren Hälfte mit gemeinsamen Enden.
+#[test]
+fn branches_meet_where_the_direction_only_touches() {
+    let mut d = Document::new();
+    let spec = crossing_circles(&mut d, 15.0, 10.0);
+    let got = run_intersection(&d, &spec).unwrap();
+    assert_eq!(got.len(), 4);
+    assert_on_both(&got, 15.0, 10.0);
+    let all: Vec<DVec3> = got
+        .iter()
+        .flat_map(|g| {
+            let (a, b) = ends(g);
+            [a, b]
+        })
+        .collect();
+    for (i, p) in all.iter().enumerate() {
+        let off = (p.x - 400.0).abs() - 10.0;
+        assert!(off.abs() <= tol().linear, "Ende {p:?}");
+        let mates = (0..all.len()).filter(|&j| j != i && all[j].distance(*p) < 1e-9);
+        assert_eq!(mates.count(), 1, "Ende {p:?} in {all:?}");
+    }
+    let quarter = |y: bool, z: bool| {
+        got.iter().filter(move |g| {
+            let p = samples(g);
+            let m = p[p.len() / 2];
+            (m.y > 0.0) == y && (m.z > 0.0) == z
+        })
+    };
+    for (y, z) in [(true, true), (true, false), (false, true), (false, false)] {
+        assert_eq!(quarter(y, z).count(), 1);
+    }
+}
+
+/// Gleich große Kreise: Die Äste kreuzen sich an zwei Stellen und laufen dort glatt durch, es sind
+/// zwei ganze Ellipsen, auch mit der Toleranz des Dokuments.
+#[test]
+fn equal_circles_give_two_ellipses() {
+    let mut d = Document::new();
+    let spec = crossing_circles(&mut d, 10.0, 10.0);
+    let view = DocView::new(&d, d.features().len(), Frame::WORLD);
+    for tol in [tol(), Tolerance::default()] {
+        let got = intersection_curve(&view, &spec, &tol, SURFACE_PROJECT_BUDGET).unwrap();
+        for g in &got {
+            // Jede liegt in einer Ebene durch die X-Achse: z = y oder z = −y.
+            let side = |p: &DVec3| p.z * p.y > 0.0;
+            let mut off = samples(g).into_iter().filter(|p| p.y.abs() > 0.1);
+            let first = side(&off.next().unwrap());
+            assert!(off.all(|p| side(&p) == first), "{:?}", ends(g));
+        }
+        assert_eq!(got.len(), 2);
+        assert_on_both(&got, 10.0, 10.0);
+        let zs: Vec<f64> = got.iter().flat_map(samples).map(|p| p.z).collect();
+        assert!(zs.iter().any(|z| *z > 9.9) && zs.iter().any(|z| *z < -9.9));
+    }
+}
+
+/// Zwei Zielgeraden in V-Form und eine dritte dahinter: Der vordere Ast knickt an der Spitze und
+/// wird dort geteilt, der hintere bleibt ganz.
+#[test]
+fn branches_split_at_a_sharp_corner() {
+    let mut d = Document::new();
+    let mut top = Sketch::new(Frame::WORLD, "Oben", Tolerance::default());
+    let mut at = |x: f64, y: f64| top.add_point(x, y).unwrap();
+    let (left, tip, right) = (at(-20.0, 23.0), at(1.0, 2.0), at(20.0, 21.0));
+    let (far_a, far_b) = (at(-20.0, 40.0), at(20.0, 40.0));
+    let lines = [(left, tip), (tip, right), (far_a, far_b)].map(|(a, b)| top.add_line(a, b));
+    let sketch = add_sketch(&mut d, top);
+    let targets = lines
+        .into_iter()
+        .map(|c| IntersectTarget::SketchCurve {
+            sketch,
+            curve: c.unwrap(),
+        })
+        .collect();
+    let mut sk = Sketch::new(StandardPlane::XZ.frame(), "Quelle", Tolerance::default());
+    let p = sk.add_point(-10.0, 1.0).unwrap();
+    let q = sk.add_point(9.0, 4.0).unwrap();
+    let curve = sk.add_line(p, q).unwrap();
+    let source = add_sketch_on(&mut d, sk, StandardPlane::XZ);
+    let spec = IntersectionSpec {
+        curves: vec![CurveSource::SketchCurve {
+            sketch: source,
+            curve,
+        }],
+        targets,
+    };
+    let view = DocView::new(&d, d.features().len(), Frame::WORLD);
+    for tol in [tol(), Tolerance::default()] {
+        let got = intersection_curve(&view, &spec, &tol, SURFACE_PROJECT_BUDGET).unwrap();
+        assert_eq!(got.len(), 3, "{got:?}");
+        for p in got.iter().flat_map(samples) {
+            let near = (p.y - 2.0 - (p.x - 1.0).abs()).abs();
+            assert!(near.min((p.y - 40.0).abs()) <= 2.0 * tol.linear, "{p:?}");
+        }
+    }
+}
+
+/// Dieselben Fälle halten die Zeitgrenze auch mit der feineren Toleranz des Dokuments ein.
+#[test]
+fn all_branches_fit_the_budget_with_document_tolerance() {
+    for (r1, r2, n) in [(10.0, 15.0, 2), (15.0, 10.0, 4)] {
+        let mut d = Document::new();
+        let spec = crossing_circles(&mut d, r1, r2);
+        let view = DocView::new(&d, d.features().len(), Frame::WORLD);
+        let got = intersection_curve(&view, &spec, &Tolerance::default(), SURFACE_PROJECT_BUDGET)
+            .unwrap();
+        assert_eq!(got.len(), n);
+        assert_on_both(&got, r1, r2);
+    }
+}
+
+/// Mehr als zwei Äste: Linie quer durch zwei Kugeln hintereinander (zwei Körperflächen als Ziele).
+#[test]
+fn a_line_through_two_spheres_gives_four_branches() {
+    let mut d = Document::new();
+    let targets: Vec<_> = [0.0, 40.0]
+        .into_iter()
+        .map(|y| {
+            let origin = DVec3::new(0.0, y, 0.0);
+            let id = d
+                .add_feature(
+                    "Kugel",
+                    FeatureKind::Sphere {
+                        radius: 10.0,
+                        origin,
+                    },
+                )
+                .unwrap();
+            let faces = faces_of(&body(&d, id), SurfaceKind::Sphere);
+            let FaceTarget::Face(face) = faces[0].clone() else {
+                unreachable!()
+            };
+            IntersectTarget::Face(face)
+        })
+        .collect();
+    let mut sk = Sketch::new(StandardPlane::XZ.frame(), "Quelle", Tolerance::default());
+    let p = sk.add_point(-4.0, 1.0).unwrap();
+    let q = sk.add_point(5.0, 2.0).unwrap();
+    let curve = sk.add_line(p, q).unwrap();
+    let sketch = add_sketch_on(&mut d, sk, StandardPlane::XZ);
+    let spec = IntersectionSpec {
+        curves: vec![CurveSource::SketchCurve { sketch, curve }],
+        targets,
+    };
+    let got = run_intersection(&d, &spec).unwrap();
+    assert_eq!(got.len(), 4, "{got:?}");
+    let mut ys: Vec<i32> = got
+        .iter()
+        .map(|g| (samples(g)[3].y / 10.0).round() as i32)
+        .collect();
+    ys.sort_unstable();
+    assert_eq!(ys, [-1, 1, 3, 5]);
+}
+
+/// Eine Schnittkurve aus einer älteren Datei hat nur eine der beiden Schlaufen (Stückzahl 1): Sie
+/// folgt ihrem Ast weiter, ohne Warnung.
+#[test]
+fn a_stored_single_branch_keeps_following() {
+    let mut d = Document::new();
+    let spec = crossing_circles(&mut d, 10.0, 15.0);
+    let got = run_intersection(&d, &spec).unwrap();
+    let mut sk = Sketch::new(Frame::WORLD, "Ziel", Tolerance::default());
+    let curve = sk.add_included(&got[0]).unwrap().curves[0];
+    let copy = EdgeCopy {
+        target: CopyTarget::Curve(curve),
+        source: CopySource::Intersection(spec.clone()),
+        piece: 0,
+        of: 1,
+    };
+    let t = d
+        .add_feature(
+            "Ziel",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![copy],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    assert_eq!(warning_of(&d, t), "");
+    let h = heights(&d, t, curve);
+    let max = h.iter().fold(0.0f64, |m, z| m.max(z.abs()));
+    assert!((max - 15.0).abs() < 1e-3, "{max}");
 }
 
 #[test]

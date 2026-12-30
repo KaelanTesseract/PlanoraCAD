@@ -1494,7 +1494,19 @@ fn follow_copies(
             .map(|&j| (sf.copies[j].piece as usize + 1).max(sf.copies[j].of as usize))
             .max()
             .unwrap_or(0);
-        match crate::include::source_pieces(ctx, &c.source, points, Some(&*sketch)) {
+        let mut got = crate::include::source_pieces(ctx, &c.source, points, Some(&*sketch));
+        // Schnittkurven aus älteren Dateien haben nur einen Schnittast: Sie folgen ihm weiter.
+        if let CopySource::Intersection(spec) = &c.source {
+            let group: Vec<&EdgeCopy> = group.iter().map(|&j| &sf.copies[j]).collect();
+            let fits = |got: &Result<(CopySource, Vec<crate::include::Piece>), _>| matches!(got, Ok((_, p)) if p.len() == expected && same_shape(sketch, &group, p));
+            if !fits(&got) && !matches!(got, Err(crate::include::Unfollowed::Lost)) {
+                let nearest = crate::include::nearest_pieces(ctx, spec);
+                if fits(&nearest) {
+                    got = nearest;
+                }
+            }
+        }
+        match got {
             Err(why) => {
                 for &j in &group {
                     restore_copy(sketch, &sf.copies[j], previous);
@@ -1612,6 +1624,33 @@ impl Document {
         out.extend(followed.unfollowed);
         Ok(out)
     }
+}
+
+/// Passen die Stücke einer Schnittkurve zu den Kurven der Gruppe: geschlossene zu geschlossenen,
+/// offene zu offenen?
+fn same_shape(sketch: &Sketch, group: &[&EdgeCopy], pieces: &[crate::include::Piece]) -> bool {
+    use crate::include::Piece;
+    use planora_sketch::helpers::Included;
+    /// Enden näher als das gelten als eines (mm).
+    const CLOSED_MM: f64 = 1e-3;
+    group.iter().all(|copy| {
+        let crate::model::CopyTarget::Curve(c) = copy.target else {
+            return true;
+        };
+        let Some((curve, t0, t1)) = sketch.curve_world(c) else {
+            return true;
+        };
+        let was_closed = curve.point(t0).distance(curve.point(t1)) <= CLOSED_MM;
+        let closed = match pieces.get(copy.piece as usize) {
+            Some(Piece::Include(Included::Spline { curve })) => {
+                let (a, b) = curve.domain();
+                curve.point(a).distance(curve.point(b)) <= CLOSED_MM
+            }
+            Some(Piece::Include(Included::Circle { .. } | Included::Ellipse { .. })) => true,
+            _ => false,
+        };
+        was_closed == closed
+    })
 }
 
 /// Gibt der Kopie ihr neu gerechnetes Stück; geliefert wird die Zahl der dabei entfallenen

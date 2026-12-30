@@ -271,6 +271,21 @@ fn own_axis(own: Option<&Sketch>, c: planora_sketch::CurveId) -> Option<(DVec3, 
     }
 }
 
+/// Die Stücke einer Schnittkurve, wie sie vor dem 30.12.2026 entstand (nur ein Schnittast,
+/// [`crate::surface_project::nearest_intersection`]).
+pub(crate) fn nearest_pieces(
+    ctx: &IncludeCtx<'_>,
+    spec: &crate::surface_project::IntersectionSpec,
+) -> Result<(CopySource, Vec<Piece>), Unfollowed> {
+    use crate::surface_project::{DocView, nearest_intersection, recompute_budget};
+    let view = DocView::new(ctx.doc, ctx.idx, *ctx.frame);
+    surface_pieces(
+        &CopySource::Intersection(spec.clone()),
+        nearest_intersection(&view, spec, ctx.tol, recompute_budget()),
+        || CopySource::Intersection(spec.with_hints(ctx.solids, ctx.tol)),
+    )
+}
+
 /// Stücke aus „Auf Fläche projizieren“ oder „Schnittkurve“: bei Erfolg mit nachgeführten
 /// Hinweispunkten (`refreshed`); trifft nichts mehr, null Stücke; zu lange gerechnet oder Bezug
 /// verloren als Grund.

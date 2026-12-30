@@ -22,7 +22,10 @@
 //! Skizze ausgezogen. Gegen Flächen und Ebenen ist das „Entlang Vektor“ mit dieser Normale (derselbe
 //! Weg); gegen die Kurve einer anderen Skizze wird auch diese entlang ihrer Normale ausgezogen, und
 //! je Abtastpunkt sucht ein Newton-Verfahren den Punkt auf dem zweiten Auszug (Start aus einem
-//! groben Raster von 64 Werten). Abtasten, Teilen und Annähern wie oben.
+//! groben Raster von 64 Werten). Abtasten, Teilen und Annähern wie oben. Trifft der Auszug
+//! mehrfach (Kreis gegen Kreis: oben und unten), entstehen wie in Fusion alle Äste: Jeder
+//! Durchgang verfolgt einen Treffer je Punkt stetig weiter, die schon verfolgten zählen nicht mehr
+//! ([`Projector::all_branches`]).
 //!
 //! Die Rechnung ist rein und hält eine Zeitgrenze ein; wird sie überschritten, gibt es
 //! [`ProjectError::TooSlow`] und kein Ergebnis.
@@ -56,6 +59,14 @@ const START_INTERVALS: usize = 16;
 /// Ein Treffer springt, wenn er weiter als dieses Vielfache des Abtastabstands vom vorigen
 /// liegt (Spec 6, Schritt 4).
 const JUMP_FACTOR: f64 = 10.0;
+/// Anteil der Zeitgrenze für alle Schnittäste; der Rest bleibt für den nächsten allein.
+const ALL_BRANCHES_SHARE: f64 = 0.7;
+/// Winkel (Bogenmaß) zwischen zwei Sehnen, ab dem beim Verfolgen aller Äste weiter geteilt wird.
+const KINK_ANGLE: f64 = 0.1;
+/// Höchstzahl Verfeinerungen der Annäherung beim Verfolgen aller Äste, deren Netz gröber beginnt.
+const MAX_REFINE_BRANCH: usize = 12;
+/// Höchstzahl Halbierungen, um die Mitte eines Abschnitts auf dem Schnittast zu treffen.
+const MID_STEPS: usize = 4;
 /// Höchstzahl Verfeinerungen der Annäherung (Spec 6, Schritt 5).
 const MAX_REFINE: usize = 4;
 /// Höchstzahl Halbierungen beim Eingrenzen einer Abriss- oder Sprungstelle.
@@ -409,10 +420,11 @@ pub fn project_to_surface(
         dir,
         tol: *tol,
         start,
-        budget,
+        budget: Cell::new(budget),
         frame: view.frame,
         cache: RefCell::new(HashMap::new()),
         used: Cell::new(0),
+        branch: RefCell::new(None),
     };
     pr.check()?;
     let mut out = Vec::new();
@@ -439,13 +451,35 @@ pub fn project_to_surface(
 /// Schnittkurve (Spec 7): Jede Quellkurve wird entlang der Normale ihrer Skizze ausgezogen und mit
 /// den Zielen geschnitten; Flächen und Ebenen wie „Entlang Vektor“ mit dieser Normale, Kurven
 /// anderer Skizzen über ihren eigenen Auszug. Ergebnis, Fehler und Zeitgrenze wie
-/// [`project_to_surface`]. Quell- und Zielkurven müssen aus Skizzen vor `view.at` stammen (nie aus
-/// der aktiven Skizze), sonst [`ProjectError::Lost`].
+/// [`project_to_surface`], aber mit allen Schnittästen ([`Projector::all_branches`]). Quell- und
+/// Zielkurven müssen aus Skizzen vor `view.at` stammen (nie aus der aktiven Skizze), sonst
+/// [`ProjectError::Lost`].
 pub fn intersection_curve(
     view: &DocView<'_>,
     spec: &IntersectionSpec,
     tol: &Tolerance,
     budget: Duration,
+) -> Result<Vec<Included>, ProjectError> {
+    intersect(view, spec, tol, budget, true)
+}
+
+/// Wie [`intersection_curve`], aber nur mit dem nächsten Treffer je Punkt der Quelle: So sind
+/// Schnittkurven aus Dateien vor dem 30.12.2026 entstanden, sie folgen beim Neuberechnen weiter.
+pub(crate) fn nearest_intersection(
+    view: &DocView<'_>,
+    spec: &IntersectionSpec,
+    tol: &Tolerance,
+    budget: Duration,
+) -> Result<Vec<Included>, ProjectError> {
+    intersect(view, spec, tol, budget, false)
+}
+
+fn intersect(
+    view: &DocView<'_>,
+    spec: &IntersectionSpec,
+    tol: &Tolerance,
+    budget: Duration,
+    all: bool,
 ) -> Result<Vec<Included>, ProjectError> {
     let start = Instant::now();
     let doc = view.doc;
@@ -495,14 +529,22 @@ pub fn intersection_curve(
             dir: Some(dir),
             tol: *tol,
             start,
-            budget,
+            budget: Cell::new(budget),
             frame: view.frame,
             cache: RefCell::new(HashMap::new()),
             used: Cell::new(0),
+            branch: RefCell::new(None),
         };
         pr.check()?;
-        pr.run(&Source::Curve(c, t0, t1), &mut out)?;
-        pr.check()?;
+        match pr.exact(&c, t0, t1) {
+            Some(g) => out.extend(g),
+            None if all => out.extend(pr.all_branches(&c, t0, t1)?),
+            None => out.extend(pr.project_curve(&c, t0, t1)?),
+        }
+        // Reichte die Zeit nur für den nächsten Ast, bleibt es bei ihm.
+        if !all {
+            pr.check()?;
+        }
         targets = pr.targets;
     }
     if out.is_empty() {
@@ -553,6 +595,8 @@ struct Extrusion {
     /// Periode, wenn die Kurve über eine volle Periode läuft (Parameter werden umgebrochen).
     period: Option<f64>,
     grid: Vec<(f64, DVec3)>,
+    /// Tangenten zu `grid`: finden zwei Schnitte zwischen denselben Rasterwerten.
+    tangents: Vec<DVec3>,
 }
 
 impl Extrusion {
@@ -561,13 +605,15 @@ impl Extrusion {
         let period = curve
             .period()
             .filter(|p| ((hi - lo) - p).abs() < 1e-9 * p.max(1.0));
-        let grid = (0..EXTRUSION_GRID)
+        let grid: Vec<(f64, DVec3)> = (0..EXTRUSION_GRID)
             .map(|i| {
                 let s = lo + (hi - lo) * i as f64 / (EXTRUSION_GRID - 1) as f64;
                 (s, curve.point(s))
             })
             .collect();
+        let tangents = grid.iter().map(|(s, _)| curve.tangent(*s)).collect();
         Self {
+            tangents,
             curve,
             lo,
             hi,
@@ -650,10 +696,70 @@ impl Extrusion {
         None
     }
 
+    /// Verbessert die Nullstelle `s` von `gap` mit Newton-Schritten, solange der Rest kleiner wird.
+    fn polish(&self, mut s: f64, q: DVec3, m: DVec3) -> f64 {
+        let mut g = self.gap(s, q, m).abs();
+        for _ in 0..NEWTON_STEPS {
+            let step = self.gap(s, q, m) / self.curve.tangent(s).dot(m);
+            let Some(next) = self.fold(s - step).filter(|n| n.is_finite()) else {
+                break;
+            };
+            let gn = self.gap(next, q, m).abs();
+            if gn.is_nan() || gn >= g {
+                break;
+            }
+            (s, g) = (next, gn);
+        }
+        s
+    }
+
+    /// Liegt `s` dicht neben dem zuletzt gefundenen Schnitt (weniger als eine Rasterweite), also
+    /// nicht am anderen Ende einer geschlossenen Kurve?
+    fn beside(&self, out: &[(f64, DVec3, f64)], s: f64) -> bool {
+        let cell = (self.hi - self.lo).abs() / (EXTRUSION_GRID - 1) as f64;
+        out.last().is_some_and(|o| (o.0 - s).abs() <= cell)
+    }
+
+    /// Das Raster mit den Werten `gap`, ergänzt um die Stelle, an der `gap` zwischen zwei
+    /// Rasterwerten umkehrt: Dort lägen sonst zwei Schnitte ohne Vorzeichenwechsel.
+    fn turning_grid(&self, q: DVec3, m: DVec3) -> Vec<(f64, f64)> {
+        let mut out = Vec::with_capacity(self.grid.len() + 4);
+        for (i, (s, p)) in self.grid.iter().enumerate() {
+            out.push((*s, (*p - q).dot(m)));
+            let Some((next, _)) = self.grid.get(i + 1) else {
+                break;
+            };
+            let (da, db) = (self.tangents[i].dot(m), self.tangents[i + 1].dot(m));
+            if da * db >= 0.0 {
+                continue;
+            }
+            let (mut a, mut b) = (*s, *next);
+            for _ in 0..EDGE_BISECTIONS {
+                let mid = 0.5 * (a + b);
+                if (self.curve.tangent(mid).dot(m) < 0.0) == (da < 0.0) {
+                    a = mid;
+                } else {
+                    b = mid;
+                }
+            }
+            let turn = 0.5 * (a + b);
+            out.push((turn, self.gap(turn, q, m)));
+        }
+        out
+    }
+
     /// Schnittpunkte der Geraden `q + v·d` mit dem Auszug: Parameter `s`, Punkt und `v`. Mit
     /// `hint` (Parameter eines Nachbarpunkts) zuerst Newton von dort, sonst aus dem Raster.
-    /// Laufen Gerade und Auszug parallel, gibt es keinen eindeutigen Schnitt.
-    fn roots(&self, q: DVec3, d: DVec3, hint: Option<f64>, lin: f64) -> Vec<(f64, DVec3, f64)> {
+    /// Laufen Gerade und Auszug parallel, gibt es keinen eindeutigen Schnitt. Mit `all` ohne
+    /// Newton vorab und mit den Umkehrstellen ([`Extrusion::turning_grid`]): alle Schnitte.
+    fn roots(
+        &self,
+        q: DVec3,
+        d: DVec3,
+        hint: Option<f64>,
+        lin: f64,
+        all: bool,
+    ) -> Vec<(f64, DVec3, f64)> {
         let m = d.cross(self.normal);
         let ml = m.length();
         if !ml.is_finite() || ml < PARALLEL_EPS {
@@ -669,27 +775,62 @@ impl Extrusion {
             let p = q + d * v;
             p.is_finite().then_some((s, p, v))
         };
-        if let Some(s) = hint.and_then(|h| self.newton(h, q, m, lin)) {
+        if let Some(s) = hint
+            .filter(|_| !all)
+            .and_then(|h| self.newton(h, q, m, lin))
+        {
             return solve(s).into_iter().collect();
         }
-        let eps = 0.01 * lin;
-        let gs: Vec<f64> = self.grid.iter().map(|(_, p)| (*p - q).dot(m)).collect();
+        // Für alle Äste so genau, wie die Zahlen es hergeben: Wo sich zwei Äste kreuzen oder
+        // treffen, wird aus einem kleinen Rest von `gap` ein großer Weg entlang der Richtung.
+        let eps = if all {
+            1e-12 * (1.0 + q.length())
+        } else {
+            0.01 * lin
+        };
+        let grid: Vec<(f64, f64)> = if all {
+            self.turning_grid(q, m)
+        } else {
+            self.grid
+                .iter()
+                .map(|(s, p)| (*s, (*p - q).dot(m)))
+                .collect()
+        };
         let mut out: Vec<(f64, DVec3, f64)> = Vec::new();
-        for i in 0..self.grid.len() {
-            let (sa, ga) = (self.grid[i].0, gs[i]);
+        for (i, &(sa, ga)) in grid.iter().enumerate() {
             let found = if ga.abs() <= eps {
                 Some(sa)
-            } else if i + 1 < self.grid.len()
-                && gs[i + 1].abs() > eps
-                && (ga < 0.0) != (gs[i + 1] < 0.0)
+            } else if let Some(&(sb, gb)) = grid.get(i + 1)
+                && gb.abs() > eps
+                && (ga < 0.0) != (gb < 0.0)
             {
-                self.bracketed((sa, self.grid[i + 1].0), ga, q, m, lin)
+                self.bracketed((sa, sb), ga, q, m, lin)
             } else {
                 None
             };
-            if let Some(r) = found.and_then(solve)
-                && out.iter().all(|o| o.1.distance(r.1) > lin)
-            {
+            let found = if all {
+                found.map(|s| self.polish(s, q, m))
+            } else {
+                found
+            };
+            let Some(r) = found.and_then(solve) else {
+                continue;
+            };
+            let known = out.iter().any(|o| o.1.distance(r.1) <= lin);
+            if !all {
+                if !known {
+                    out.push(r);
+                }
+                continue;
+            }
+            // Berührt die Gerade die Kurve nur, zählt der Schnitt doppelt: Dort laufen zwei Äste
+            // durch denselben Punkt. Anfang und Ende einer geschlossenen Kurve sind einer.
+            let slope = self.curve.tangent(r.0).dot(m).abs();
+            let double = slope <= (4.0 * eps).sqrt() * self.curve.tangent(r.0).length();
+            if double && !known {
+                out.push(r);
+                out.push(r);
+            } else if !known || (!double && self.beside(&out, r.0)) {
                 out.push(r);
             }
         }
@@ -841,13 +982,87 @@ struct Projector {
     dir: Option<DVec3>,
     tol: Tolerance,
     start: Instant,
-    budget: Duration,
+    budget: Cell<Duration>,
     frame: Frame,
     /// Schon gerechnete Abtastpunkte der laufenden Quellkurve, nach den Bits des Parameters
     /// (Mittelpunkte aus dem Abtasten werden bei der Prüfung der Annäherung wieder gebraucht).
     cache: RefCell<HashMap<u64, Sample>>,
     /// Abtastpunkte der laufenden Quellkurve in den Stücken (höchstens [`MAX_SURFACE_SAMPLES`]).
     used: Cell<usize>,
+    /// `Some`: Es wird ein weiterer Schnittast verfolgt, nicht der nächste Treffer.
+    branch: RefCell<Option<Branches>>,
+}
+
+/// Verfolgen aller Schnittäste ([`Projector::all_branches`]).
+struct Branches {
+    /// Anfang und Ende der Quellkurve.
+    t0: f64,
+    t1: f64,
+    /// Größe von Quelle und Treffern zusammen (Diagonale des Kastens).
+    size: f64,
+    /// Schon verfolgte Äste als Paare aus Parameter (0 bis 1) und Weg entlang der Richtung,
+    /// nach dem Parameter geordnet.
+    done: Vec<Vec<(f64, f64)>>,
+}
+
+impl Branches {
+    /// Wege der verfolgten Äste bei `t`.
+    fn taken(&self, t: f64) -> Vec<f64> {
+        let f = (t - self.t0) / (self.t1 - self.t0);
+        self.done
+            .iter()
+            .filter_map(|run| {
+                let k = run.partition_point(|r| r.0 < f);
+                let b = *run.get(k)?;
+                if b.0 == f {
+                    return Some(b.1);
+                }
+                let a = *run.get(k.checked_sub(1)?)?;
+                Some(a.1 + (b.1 - a.1) * (f - a.0) / (b.0 - a.0))
+            })
+            .collect()
+    }
+
+    /// Merkt sich das Stück `p`. Über die Naht verbundene Stücke beginnen dort neu: Das Ende der
+    /// Quelle ist ihr Anfang.
+    fn add(&mut self, p: &[Sample], dir: DVec3) {
+        let mut run: Vec<(f64, f64)> = Vec::with_capacity(p.len());
+        for s in p {
+            let Some(h) = s.hp() else { continue };
+            let at = ((s.t - self.t0) / (self.t1 - self.t0), (h - s.q).dot(dir));
+            if let Some(&last) = run.last()
+                && at.0 < last.0
+            {
+                self.done.push(std::mem::take(&mut run));
+                run.push((0.0, last.1));
+            }
+            if run.last().is_none_or(|l| at.0 > l.0) {
+                run.push(at);
+            }
+        }
+        if run.len() > 1 {
+            self.done.push(run);
+        }
+    }
+}
+
+/// Winkel, um den der Weg `a`, `m`, `b` in `m` abbiegt.
+fn turn(a: DVec3, m: DVec3, b: DVec3) -> f64 {
+    let (u, v) = (m - a, b - m);
+    if u.length_squared() > 0.0 && v.length_squared() > 0.0 {
+        u.angle_between(v)
+    } else {
+        0.0
+    }
+}
+
+/// Die Stücke eines Durchgangs mit dem Stand, in dem sie entstanden: Zwischenspeicher und Zahl
+/// der damals schon verfolgten Äste. Das Annähern fragt weitere Punkte nach.
+struct Pass {
+    pieces: Vec<Vec<Sample>>,
+    cache: HashMap<u64, Sample>,
+    done: usize,
+    used: usize,
 }
 
 /// Liegt der Punkt im Rechenbereich (endlich, Beträge höchstens [`crate::MAX_COORD_MM`])?
@@ -954,7 +1169,7 @@ impl Projector {
     }
 
     fn check(&self) -> Result<(), ProjectError> {
-        if self.start.elapsed() > self.budget {
+        if self.start.elapsed() > self.budget.get() {
             Err(ProjectError::TooSlow)
         } else {
             Ok(())
@@ -964,14 +1179,62 @@ impl Projector {
     /// Der nächste gültige Treffer des Punkts `q` über alle Ziele (Spec 6, Schritte 2 und 3).
     /// `hint` ist der Treffer eines Nachbarpunkts (Startwert auf Freiformflächen).
     fn hit(&self, q: DVec3, hint: Option<Hit>) -> Result<Option<Hit>, ProjectError> {
+        let mut best: Option<(f64, Hit)> = None;
+        self.each_hit(q, hint, false, &mut |dist, h| {
+            if best.is_none_or(|(b, _)| dist < b) {
+                best = Some((dist, h));
+            }
+        })?;
+        Ok(best.map(|(_, h)| h))
+    }
+
+    /// Der Treffer des Punkts `q` (Parameter `t`), der zu keinem schon verfolgten Ast gehört:
+    /// der nächste zu `hint`, ohne ihn der nächste zu `q`.
+    fn branch_hit(
+        &self,
+        b: &Branches,
+        t: f64,
+        q: DVec3,
+        hint: Option<Hit>,
+    ) -> Result<Option<Hit>, ProjectError> {
+        let dir = self.dir.unwrap_or_default();
+        let mut found: Vec<(f64, Hit)> = Vec::new();
+        self.each_hit(q, None, true, &mut |_, h| {
+            found.push(((h.p - q).dot(dir), h))
+        })?;
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Zwei Nachbarflächen treffen ihre gemeinsame Kante beide.
+        found.dedup_by(|a, b| a.1.target != b.1.target && (a.0 - b.0).abs() <= self.tol.linear);
+        for v in b.taken(t) {
+            let near = (0..found.len())
+                .min_by(|&i, &j| (found[i].0 - v).abs().total_cmp(&(found[j].0 - v).abs()));
+            if let Some(i) = near {
+                found.remove(i);
+            }
+        }
+        let far = |x: &(f64, Hit)| hint.map_or(x.0.abs(), |h| h.p.distance(x.1.p));
+        Ok(found
+            .into_iter()
+            .min_by(|a, b| far(a).total_cmp(&far(b)))
+            .map(|(_, h)| h))
+    }
+
+    /// Ruft `found` für jeden gültigen Treffer des Punkts `q` mit seinem Abstand auf. Mit `all`
+    /// wirklich für alle: Sonst genügt je Ziel der, zu dem `hint` führt.
+    fn each_hit(
+        &self,
+        q: DVec3,
+        hint: Option<Hit>,
+        all: bool,
+        found: &mut dyn FnMut(f64, Hit),
+    ) -> Result<(), ProjectError> {
         self.check()?;
         if !q.is_finite() {
-            return Ok(None);
+            return Ok(());
         }
-        let mut best: Option<(f64, Hit)> = None;
         let mut take = |dist: f64, h: Hit| {
-            if in_range(h.p) && best.is_none_or(|(b, _)| dist < b) {
-                best = Some((dist, h));
+            if in_range(h.p) {
+                found(dist, h);
             }
         };
         for (k, t) in self.targets.iter().enumerate() {
@@ -980,7 +1243,7 @@ impl Projector {
                 // Ein Auszug ist nur Ziel der Schnittkurve (immer mit Richtung).
                 (Target::Extrusion(_), None) => {}
                 (Target::Extrusion(e), Some(d)) => {
-                    for (s, p, v) in e.roots(q, d, near.map(|n| n.0), self.tol.linear) {
+                    for (s, p, v) in e.roots(q, d, near.map(|n| n.0), self.tol.linear, all) {
                         take(
                             v.abs(),
                             Hit {
@@ -1074,13 +1337,21 @@ impl Projector {
                 }
             }
         }
-        Ok(best.map(|(_, h)| h))
+        Ok(())
     }
 
     /// Hängen die Treffer `h0`, `h1` der Quellpunkte `q0`, `q1` zusammen (kein Sprung über
     /// 10 × Abtastabstand)?
     fn continuous(&self, h0: DVec3, h1: DVec3, q0: DVec3, q1: DVec3) -> bool {
-        h0.distance(h1) <= JUMP_FACTOR * q0.distance(q1) + 10.0 * self.tol.linear
+        let step = q0.distance(q1);
+        // Wo zwei Äste ineinander übergehen, läuft jeder senkrecht aus: Der Weg wächst dort wie
+        // die Wurzel des Abstands, begrenzt durch die größte Krümmung des Schnitts.
+        let fold = self
+            .branch
+            .borrow()
+            .as_ref()
+            .map_or(0.0, |b| (2.0 * b.size * step).sqrt());
+        h0.distance(h1) <= JUMP_FACTOR * step + 10.0 * self.tol.linear + fold
     }
 
     /// Hängen die Abtastpunkte `a` und `b` zusammen (beide getroffen, kein Sprung)?
@@ -1097,18 +1368,48 @@ impl Projector {
             return Ok(*s);
         }
         let q = c.point(t);
-        let s = Sample {
-            t,
-            q,
-            h: self.hit(q, hint)?,
+        let h = match &*self.branch.borrow() {
+            Some(b) => self.branch_hit(b, t, q, hint)?,
+            None => self.hit(q, hint)?,
         };
+        let s = Sample { t, q, h };
         self.cache.borrow_mut().insert(t.to_bits(), s);
         Ok(s)
     }
 
-    /// Mittelpunkt zwischen `a` und `b`, mit dem Treffer eines Endes als Startwert.
+    /// Mittelpunkt zwischen `a` und `b`, mit dem Treffer eines Endes als Startwert. Beim
+    /// Verfolgen aller Äste liegt er auch auf dem Ast etwa in der Mitte: An einer Umkehrstelle
+    /// läuft der Ast viel schneller als die Quelle.
     fn mid(&self, c: &Curve, a: &Sample, b: &Sample) -> Result<Sample, ProjectError> {
-        self.sample(c, 0.5 * (a.t + b.t), a.h.or(b.h))
+        if self.branch.borrow().is_none() {
+            return self.sample(c, 0.5 * (a.t + b.t), a.h.or(b.h));
+        }
+        // Zwischen beiden Enden: Wo sich Äste kreuzen, wäre ein Ende allein nicht eindeutig.
+        let hint = match (a.h, b.h) {
+            (Some(ha), Some(hb)) => Some(Hit {
+                p: 0.5 * (ha.p + hb.p),
+                ..ha
+            }),
+            (one, other) => one.or(other),
+        };
+        let mut m = self.sample(c, 0.5 * (a.t + b.t), hint)?;
+        let (Some(ha), Some(hb)) = (a.hp(), b.hp()) else {
+            return Ok(m);
+        };
+        let (mut lo, mut hi) = (a.t, b.t);
+        for _ in 0..MID_STEPS {
+            let Some(hm) = m.hp() else { break };
+            let (da, db) = (ha.distance(hm), hm.distance(hb));
+            if da > 2.0 * db {
+                hi = m.t;
+            } else if db > 2.0 * da {
+                lo = m.t;
+            } else {
+                break;
+            }
+            m = self.sample(c, 0.5 * (lo + hi), m.h)?;
+        }
+        Ok(m)
     }
 
     /// Sonderfälle exakt (Spec 6, Schritt 6): einziges Ziel eine Ebene; eine Linie wird zur Linie,
@@ -1195,6 +1496,176 @@ impl Projector {
 
     /// Allgemeiner Weg (Spec 6, Schritte 1, 4 und 5) für das Kurvenstück `c(t0 … t1)`.
     fn project_curve(&self, c: &Curve, t0: f64, t1: f64) -> Result<Vec<Included>, ProjectError> {
+        let pieces = self.trace(c, t0, t1)?;
+        self.fit_pieces(c, pieces)
+    }
+
+    fn fit_pieces(
+        &self,
+        c: &Curve,
+        pieces: Vec<Vec<Sample>>,
+    ) -> Result<Vec<Included>, ProjectError> {
+        let mut out = Vec::new();
+        for p in pieces {
+            out.extend(self.fit_piece(c, p)?);
+        }
+        Ok(out)
+    }
+
+    /// Alle Schnittäste des Kurvenstücks `c(t0 … t1)` („Schnittkurve“, gemessen 2026-12-30). Gibt
+    /// es nur einen Treffer je Punkt, ist das genau [`Projector::project_curve`]. Sonst verfolgt
+    /// jeder Durchgang ([`Projector::trace`]) einen der noch übrigen Treffer stetig weiter, bis
+    /// keiner mehr da ist.
+    fn all_branches(&self, c: &Curve, t0: f64, t1: f64) -> Result<Vec<Included>, ProjectError> {
+        let nearest = self.trace(c, t0, t1)?;
+        let used = self.used.get();
+        // Ein Teil der Zeit bleibt für den Rückfall.
+        let budget = self
+            .budget
+            .replace(self.budget.get().mul_f64(ALL_BRANCHES_SHARE));
+        let all = self.more_branches(c, t0, t1, &nearest);
+        self.budget.set(budget);
+        *self.branch.borrow_mut() = None;
+        if let Ok(Some(all)) = all {
+            return Ok(all);
+        }
+        // Kein weiterer Ast, oder es lassen sich nicht alle annähern: der nächste allein.
+        self.cache.borrow_mut().clear();
+        self.used.set(used);
+        self.fit_pieces(c, nearest)
+    }
+
+    /// Alle Äste, wenn es außer den nächsten Treffern `nearest` weitere gibt.
+    fn more_branches(
+        &self,
+        c: &Curve,
+        t0: f64,
+        t1: f64,
+        nearest: &[Vec<Sample>],
+    ) -> Result<Option<Vec<Included>>, ProjectError> {
+        let Some(dir) = self.dir else {
+            return Ok(None);
+        };
+        let all = nearest.iter().flatten();
+        let (lo, hi) = all
+            .flat_map(|s| [Some(s.q), s.hp()])
+            .flatten()
+            .fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(lo, hi), p| {
+                (lo.min(p), hi.max(p))
+            });
+        let size = if lo.is_finite() { lo.distance(hi) } else { 0.0 };
+        let mut b = Branches {
+            t0,
+            t1,
+            size,
+            done: Vec::new(),
+        };
+        for p in nearest {
+            b.add(p, dir);
+        }
+        *self.branch.borrow_mut() = Some(b);
+        let long = |p: &Vec<Sample>| {
+            let hits: Vec<DVec3> = p.iter().filter_map(Sample::hp).collect();
+            let length: f64 = hits.windows(2).map(|w| w[0].distance(w[1])).sum();
+            length > self.tol.linear
+        };
+        if !self.trace(c, t0, t1)?.iter().any(long) {
+            return Ok(None);
+        }
+        let set_done = |done: Vec<Vec<(f64, f64)>>| {
+            *self.branch.borrow_mut() = Some(Branches { t0, t1, size, done });
+        };
+        set_done(Vec::new());
+        let mut passes: Vec<Pass> = Vec::new();
+        loop {
+            let pieces = self.split_kinks(self.trace(c, t0, t1)?);
+            let mut branch = self.branch.borrow_mut();
+            let Some(b) = branch.as_mut() else { break };
+            let before = b.done.len();
+            for p in &pieces {
+                b.add(p, dir);
+            }
+            // Ohne neuen Ast (höchstens einzelne Punkte) ist alles verfolgt.
+            if b.done.len() == before {
+                break;
+            }
+            passes.push(Pass {
+                pieces,
+                cache: self.cache.take(),
+                done: before,
+                used: self.used.get(),
+            });
+        }
+        self.close_folds(&mut passes);
+        let done = self
+            .branch
+            .borrow_mut()
+            .take()
+            .map_or_else(Vec::new, |b| b.done);
+        let mut out = Vec::new();
+        for pass in passes {
+            set_done(done[..pass.done].to_vec());
+            self.cache.replace(pass.cache);
+            self.used.set(pass.used);
+            out.extend(self.fit_pieces(c, pass.pieces)?);
+        }
+        Ok(Some(out))
+    }
+
+    /// Wo zwei Äste ineinander übergehen (die Richtung berührt das Ziel nur noch), enden beide
+    /// dicht daneben: Sie bekommen denselben Endpunkt dazwischen, damit die Schlaufe schließt.
+    fn close_folds(&self, passes: &mut [Pass]) {
+        // Ende: Durchgang, Stück, am Schluss des Stücks, Abtastpunkt, Länge des Stücks.
+        let mut ends: Vec<(usize, usize, bool, Sample, f64)> = Vec::new();
+        for (i, pass) in passes.iter().enumerate() {
+            for (k, p) in pass.pieces.iter().enumerate() {
+                let hits: Vec<DVec3> = p.iter().filter_map(Sample::hp).collect();
+                let length = hits.windows(2).map(|w| w[0].distance(w[1])).sum();
+                if let ([first, .., last], true) = (p.as_slice(), length > 0.0) {
+                    ends.push((i, k, false, *first, length));
+                    ends.push((i, k, true, *last, length));
+                }
+            }
+        }
+        let lin = self.tol.linear;
+        let mut used = vec![false; ends.len()];
+        for i in 0..ends.len() {
+            for j in i + 1..ends.len() {
+                let (a, b) = (ends[i], ends[j]);
+                let (Some(ha), Some(hb)) = (a.3.h, b.3.h) else {
+                    continue;
+                };
+                // Eingegrenzt ist die Quelle auf `lin`; quer zur Umkehr sind das `√(lin · Länge)`.
+                let reach = 4.0 * (lin * a.4.min(b.4)).sqrt();
+                if used[i]
+                    || used[j]
+                    || (a.0, a.1) == (b.0, b.1)
+                    || a.3.q.distance(b.3.q) > 2.0 * lin
+                    || ha.p.distance(hb.p) > reach
+                {
+                    continue;
+                }
+                (used[i], used[j]) = (true, true);
+                let p = (ha.p + hb.p) * 0.5;
+                for (pass, k, tail, s, _) in [a, b] {
+                    let joint = Sample {
+                        h: s.h.map(|h| Hit { p, ..h }),
+                        ..s
+                    };
+                    let piece = &mut passes[pass].pieces[k];
+                    let at = if tail { piece.len() } else { 0 };
+                    if s.hp().is_some_and(|h| h.distance(p) <= 0.01 * lin) {
+                        piece[at.saturating_sub(1)] = joint;
+                    } else {
+                        piece.insert(at, joint);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ein Durchgang: abtasten und in Stücke teilen (Spec 6, Schritte 1 und 4).
+    fn trace(&self, c: &Curve, t0: f64, t1: f64) -> Result<Vec<Vec<Sample>>, ProjectError> {
         self.cache.borrow_mut().clear();
         let samples = self.adaptive(c, t0, t1)?;
         self.used.set(samples.len());
@@ -1202,12 +1673,58 @@ impl Projector {
             .period()
             .is_some_and(|p| ((t1 - t0).abs() - p).abs() < 1e-9)
             || c.point(t0).distance(c.point(t1)) <= self.tol.linear;
-        let pieces = self.pieces(c, &samples, closed)?;
+        self.pieces(c, &samples, closed)
+    }
+
+    /// Knickt der Ast beim Verfolgen aller Äste zwischen `a` und `b` noch merklich? Glatte Stellen
+    /// werden beim Halbieren flach, an einer Körperkante bleibt der Winkel.
+    fn kinked(&self, a: DVec3, m: DVec3, b: DVec3) -> bool {
+        self.branch.borrow().is_some()
+            && turn(a, m, b) > KINK_ANGLE
+            && seg_distance(m, a, b) > 0.25 * self.tol.linear
+    }
+
+    /// Teilt die Stücke an Knicken (Körperkanten, sich kreuzende Äste): Ein Spline läuft dort
+    /// nicht hindurch. Dort liegen die Punkte nach dem Halbieren dicht beieinander
+    /// ([`Projector::kinked`]), an glatten Stellen nicht.
+    fn split_kinks(&self, pieces: Vec<Vec<Sample>>) -> Vec<Vec<Sample>> {
+        let near = 10.0 * self.tol.linear;
         let mut out = Vec::new();
         for p in pieces {
-            out.extend(self.fit_piece(c, p)?);
+            let angle = |i: usize| match (p[i - 1].hp(), p[i].hp(), p[i + 1].hp()) {
+                (Some(a), Some(m), Some(b)) if a.distance(m).min(m.distance(b)) <= 2.0 * near => {
+                    turn(a, m, b)
+                }
+                _ => 0.0,
+            };
+            let mut start = 0;
+            let mut last: Option<usize> = None;
+            for i in 1..p.len().saturating_sub(1) {
+                let close = last.is_some_and(|l| match (p[l].hp(), p[i].hp()) {
+                    (Some(a), Some(b)) => a.distance(b) <= near,
+                    _ => false,
+                });
+                if angle(i) > 2.0 * KINK_ANGLE && !close {
+                    out.push(p[start..=i].to_vec());
+                    start = i;
+                    last = Some(i);
+                }
+            }
+            out.push(p[start..].to_vec());
         }
-        Ok(out)
+        out
+    }
+
+    /// Zulässige Abweichung der Sehnen beim Abtasten. Beim Verfolgen aller Äste reicht ein
+    /// gröberes Netz: Der Spline (Grad 3) ist zwischen den Punkten viel genauer als die Sehne, und
+    /// [`Projector::fit_refined`] verfeinert, wo es nicht reicht. Mit der Toleranz selbst wäre der
+    /// Deckel der Abtastpunkte schon vor den Umkehrstellen verbraucht.
+    fn chord(&self) -> f64 {
+        let lin = self.tol.linear;
+        match &*self.branch.borrow() {
+            Some(b) => lin.max(0.1 * (lin * b.size).sqrt()),
+            None => lin,
+        }
     }
 
     /// Adaptives Abtasten: Abschnitte werden halbiert, solange die Sehne an der Quelle oder an
@@ -1217,12 +1734,20 @@ impl Projector {
     fn adaptive(&self, c: &Curve, t0: f64, t1: f64) -> Result<Vec<Sample>, ProjectError> {
         let mut s: Vec<Sample> = Vec::with_capacity(START_INTERVALS + 1);
         for i in 0..=START_INTERVALS {
-            let hint = s.last().and_then(|p: &Sample| p.h);
+            let mut hint = s.last().and_then(|p: &Sample| p.h);
+            // Beim Verfolgen aller Äste in der bisherigen Richtung weiter: Wo sich zwei kreuzen,
+            // sind beide gleich nah.
+            if self.branch.borrow().is_some()
+                && let (Some(h), Some(before)) =
+                    (hint.as_mut(), i.checked_sub(2).and_then(|k| s[k].hp()))
+            {
+                h.p = 2.0 * h.p - before;
+            }
             s.push(self.sample(c, t0 + (t1 - t0) * i as f64 / START_INTERVALS as f64, hint)?);
         }
         // `open[i]`: Abschnitt `s[i]`–`s[i + 1]` ist noch zu prüfen.
         let mut open = vec![true; s.len() - 1];
-        let lin = self.tol.linear;
+        let lin = self.chord();
         while open.iter().any(|o| *o) && s.len() < MAX_SURFACE_SAMPLES {
             let mut ns = vec![s[0]];
             let mut no = Vec::new();
@@ -1239,7 +1764,7 @@ impl Projector {
                         (Some(ha), Some(hm), Some(hb)) => {
                             self.continuous(ha, hm, a.q, m.q)
                                 && self.continuous(hm, hb, m.q, b.q)
-                                && seg_distance(hm, ha, hb) > lin
+                                && (seg_distance(hm, ha, hb) > lin || self.kinked(ha, hm, hb))
                         }
                         (Some(_), None, Some(_)) | (None, Some(_), None) => true,
                         _ => false,
@@ -1364,7 +1889,12 @@ impl Projector {
     /// scheitert die Annäherung, ist das Stück zu teilen.
     fn fit_refined(&self, c: &Curve, mut p: Vec<Sample>) -> Result<Fitted, ProjectError> {
         let lin = self.tol.linear;
-        for round in 0..=MAX_REFINE {
+        let rounds = if self.branch.borrow().is_some() {
+            MAX_REFINE_BRANCH
+        } else {
+            MAX_REFINE
+        };
+        for round in 0..=rounds {
             self.check()?;
             let pts: Vec<DVec3> = p
                 .iter()
@@ -1393,7 +1923,7 @@ impl Projector {
                             .is_some_and(|h| near.exceeds(self.frame.to_local(h), lin))
                     {
                         bad = true;
-                        if round < MAX_REFINE && self.used.get() < MAX_SURFACE_SAMPLES {
+                        if round < rounds && self.used.get() < MAX_SURFACE_SAMPLES {
                             np.push(m);
                             self.used.set(self.used.get() + 1);
                             added = true;
@@ -1559,10 +2089,11 @@ mod tests {
             dir: None,
             tol: Tolerance::default(),
             start: Instant::now(),
-            budget: Duration::from_secs(60),
+            budget: Cell::new(Duration::from_secs(60)),
             frame: Frame::WORLD,
             cache: RefCell::new(HashMap::new()),
             used: Cell::new(0),
+            branch: RefCell::new(None),
         }
     }
 
@@ -1624,10 +2155,11 @@ mod tests {
             dir: None,
             tol,
             start: Instant::now(),
-            budget: Duration::from_secs(60),
+            budget: Cell::new(Duration::from_secs(60)),
             frame: Frame::WORLD,
             cache: RefCell::new(HashMap::new()),
             used: Cell::new(0),
+            branch: RefCell::new(None),
         };
         let got = pr.project_curve(&c, 0.0, 1.0).unwrap();
         assert!(!got.is_empty());
