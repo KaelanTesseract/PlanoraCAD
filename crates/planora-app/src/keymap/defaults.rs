@@ -644,6 +644,8 @@ action_table! {
     DrawingText, "zeichnung.text", "sheet-text-tool", Drawing, [key(Key::T)];
     /// Werkzeug „Verschieben“ ein/aus.
     DrawingMove, "zeichnung.verschieben", "sheet-move-tool", Drawing, [key(Key::M)];
+    /// Blatt einpassen (Fusion „Einpassen“, F6).
+    DrawingFit, "zeichnung.einpassen", "action-drawing-fit", Drawing, [key(Key::F6)];
     // Zeichenfläche eines Plug-in-Arbeitsbereichs (Plug-ins Etappe 3): die Bedienung der Fläche
     // selbst; Löschen und alles Weitere sind Befehle des Plug-ins.
     /// Fang auf das Gitter ein/aus (wie in der Skizze).

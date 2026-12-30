@@ -206,6 +206,7 @@ action-drawing-dimension = Maß
 action-drawing-balloon = Position
 action-canvas-toggle-grid-snap = Auf Raster fangen
 action-canvas-fit = Anpassen (Zeichenfläche)
+action-drawing-fit = Anpassen (Zeichnung)
 area-all = Überall
 area-model = Modell
 area-sketch = Skizze

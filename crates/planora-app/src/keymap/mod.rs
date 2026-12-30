@@ -737,13 +737,19 @@ impl Keymap {
                 }
                 // Eine gespeicherte Belegung geht der unveränderten Voreinstellung einer Aktion der
                 // Fläche vor, solange der Befehl angemeldet ist (nur in der Laufzeit-Belegung).
-                // Ebenso dem Einpassen in Modell und Skizze: Sie haben F6 erst seit TP 8 E2 (wie
-                // die Fläche); ein schon gespeichertes F6 eines Befehls sollen sie nicht verdrängen.
+                // Ebenso dem Einpassen in Modell, Skizze und Zeichnung: Sie haben F6 erst seit
+                // TP 8 E2 und dev.10 (wie die Fläche); ein schon gespeichertes F6 eines Befehls sollen sie nicht verdrängen.
                 // Und der Bohrung: Sie hat H erst seit TP 11.
                 for o in self.conflicts(&who, b) {
                     if let Target::Builtin(a) = o
                         && (a.area() == Area::Canvas
-                            || matches!(a, Action::ViewFit | Action::SketchFit | Action::Hole))
+                            || matches!(
+                                a,
+                                Action::ViewFit
+                                    | Action::SketchFit
+                                    | Action::DrawingFit
+                                    | Action::Hole
+                            ))
                         && self.is_default(a)
                         && a.default_bindings().contains(b)
                     {

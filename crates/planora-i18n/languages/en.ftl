@@ -206,6 +206,7 @@ action-drawing-dimension = Dimension
 action-drawing-balloon = Balloon
 action-canvas-toggle-grid-snap = Snap to grid
 action-canvas-fit = Fit (Canvas)
+action-drawing-fit = Fit (drawing)
 area-all = Everywhere
 area-model = Model
 area-sketch = Sketch

@@ -966,6 +966,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 crate::sheet_tool::key(&mut tab.state, kind, editable);
             }
         }
+        Action::DrawingFit => crate::drawing_view::fit(&mut ws.active_tab_mut().state),
         Action::DrawingDimension | Action::DrawingBalloon => {
             let tab = ws.active_tab_mut();
             let editable = !tab.read_only;

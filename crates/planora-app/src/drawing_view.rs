@@ -111,6 +111,13 @@ pub const MIN_DRAG_OFFSET_MM: f64 = 1.0;
 pub fn fit_sheet() -> String {
     tr!("drawing-fit-sheet")
 }
+
+/// Passt das Blatt ins Fenster ein (Knopf „Blatt einpassen“ und F6).
+pub(crate) fn fit(state: &mut AppState) {
+    state.drawing_ui.zoom = 1.0;
+    state.drawing_ui.pan = egui::Vec2::ZERO;
+}
+
 /// Kleinster Radius eines Winkelmaßes beim Ziehen (Blatt-mm).
 const MIN_ANGLE_RADIUS_MM: f64 = 1.0;
 /// Hinweis, wenn es zu den Körpern nichts zu sagen gibt.
@@ -1282,8 +1289,7 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, editable: bool) {
             }
         }
         Some(Action::Fit) => {
-            state.drawing_ui.zoom = 1.0;
-            state.drawing_ui.pan = egui::Vec2::ZERO;
+            fit(state);
         }
         Some(Action::SheetInfo) => crate::sheet_dialog::open(state, id),
         Some(Action::Zoom(f)) => {

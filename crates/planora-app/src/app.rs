@@ -1921,9 +1921,9 @@ fn is_history_key(a: Action) -> bool {
     matches!(a, Action::Undo | Action::Redo)
 }
 
-/// Einpassen in Modell und Skizze (F6): ändert nur die Kamera.
+/// Einpassen in Modell, Skizze und Zeichnung (F6): ändert nur die Ansicht.
 fn is_fit(a: Action) -> bool {
-    matches!(a, Action::ViewFit | Action::SketchFit)
+    matches!(a, Action::ViewFit | Action::SketchFit | Action::DrawingFit)
 }
 
 /// Rückgängig im aktiven Tab (bei offener Skizze in der Skizze). Die Statuszeile nennt danach

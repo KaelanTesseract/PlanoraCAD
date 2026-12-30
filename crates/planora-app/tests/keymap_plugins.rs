@@ -967,15 +967,23 @@ fn saved_f6_wins_over_default() {
         assert_eq!(km.bindings(a).len(), 1, "{a:?}");
         assert!(km.is_default(a), "{a:?}");
     }
+    // „Einpassen (Zeichnung)“ hat F6 seit dev.10 und gibt es ebenso her.
+    assert!(km.bindings(Action::DrawingFit).is_empty());
+    assert!(km.is_default(Action::DrawingFit));
     let notes = km.parked_notes();
-    assert_eq!(notes.len(), 3, "{notes:?}");
+    assert_eq!(notes.len(), 4, "{notes:?}");
     assert!(
         notes.iter().all(|n| n.contains("F6") && n.contains(CMD_A)),
         "{notes:?}"
     );
-    // Je ein Hinweis für das Einpassen der Fläche, im Modell und in der Skizze, unabhängig von
+    // Je ein Hinweis für das Einpassen der Fläche, im Modell, in der Skizze und in der Zeichnung, unabhängig von
     // der Reihenfolge.
-    for a in [Action::CanvasFit, Action::ViewFit, Action::SketchFit] {
+    for a in [
+        Action::CanvasFit,
+        Action::ViewFit,
+        Action::SketchFit,
+        Action::DrawingFit,
+    ] {
         let name = format!("„{}“", a.label());
         assert_eq!(
             notes.iter().filter(|n| n.contains(&name)).count(),
@@ -992,7 +1000,7 @@ fn saved_f6_wins_over_default() {
             id.to_string()
         }
     });
-    assert_eq!(notes.len(), 3, "{notes:?}");
+    assert_eq!(notes.len(), 4, "{notes:?}");
     assert!(
         notes
             .iter()

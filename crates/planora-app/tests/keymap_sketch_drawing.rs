@@ -1034,3 +1034,18 @@ fn dimension_key_does_nothing_on_an_isometric_only_drawing() {
         "Position bleibt eingeschaltet"
     );
 }
+
+/// Handtest dev.10, Teil 3: F6 passt auch das Zeichnungsblatt ein, über die Tastenbelegung.
+#[test]
+fn f6_fits_the_drawing_sheet() {
+    let km = Keymap::defaults();
+    let action = km.action_for_key(Area::Drawing, &chord(Key::F6, false));
+    assert!(action.is_some(), "F6 ist in der Zeichnung belegt");
+    assert_eq!(action.unwrap().area(), Area::Drawing);
+    let mut rig = Rig::new(drawing_ws());
+    rig.st().drawing_ui.zoom = 3.0;
+    rig.st().drawing_ui.pan = egui::vec2(120.0, -40.0);
+    rig.press(Key::F6, NONE);
+    assert_eq!(rig.st().drawing_ui.zoom, 1.0);
+    assert_eq!(rig.st().drawing_ui.pan, egui::Vec2::ZERO);
+}
