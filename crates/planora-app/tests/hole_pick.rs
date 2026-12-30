@@ -5,8 +5,11 @@
 mod common;
 
 use common::mischfarbe::streaks;
+use common::vorschaubild::{Painter, SIZE};
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2};
+use planora_app::extrude_dialog::ExtrudeForm;
 use planora_app::extrude_grip::Pointer;
+use planora_app::extrude_preview::ExtrudePreview;
 use planora_app::hole_dialog::{
     HoleExtentKind, HoleField, HoleForm, HolePlacementKind, HoleShapeKind, HoleTapKind,
 };
@@ -1415,4 +1418,82 @@ fn the_red_preview_of_a_round_hole_has_no_streaks() {
             assert!(gap < 0.01, "{tap:?}, Ansicht {step}: {gap}");
         }
     }
+}
+
+/// Ausschneiden mit der Skizze `draw` auf der Oberseite des Quaders, 25 mm tief.
+fn cut_preview(draw: impl Fn(&mut planora_sketch::Sketch)) -> ExtrudePreview {
+    let mut s = quader();
+    let body = s.document.visible_bodies()[0].body;
+    let solid = s.document.body(body).unwrap();
+    let top = |f: &_| {
+        planora_sketch::plane_of_face(solid, *f).is_some_and(|p| p.z.z > 0.999 && p.origin.z > 1.0)
+    };
+    let (face, _) = solid.faces.iter().find(|(f, _)| top(f)).unwrap();
+    let face = FaceRef::from_face(solid, face, &Default::default()).unwrap();
+    let sk = s.add_sketch(SketchPlane::OnFace(face)).unwrap();
+    s.open_sketch(sk).unwrap();
+    draw(s.session_sketch_mut().unwrap().1);
+    s.close_sketch();
+    let mut spec = ExtrudeForm::new_create(&s, sk, None).spec(&s).unwrap();
+    spec.height = -25.0;
+    spec.options.op = BodyOp::Cut;
+    spec.options.participants = Participants::Fixed(vec![body]);
+    let mut pv = ExtrudePreview::new();
+    pv.request(&s, spec, None);
+    pv.settle(&s);
+    assert_eq!(pv.error(), None);
+    pv
+}
+
+/// Am echt gerenderten Bild: Wo gleich viele Flächen von Körper und Werkzeug liegen, ist die Farbe
+/// überall gleich, in jeder Ansicht, hell und dunkel. Dieselben Körper wie im Handtest.
+#[test]
+fn the_red_preview_has_one_color_per_stack_of_faces() {
+    let Some(mut painter) = Painter::new() else {
+        return;
+    };
+    let mut rig = Rig::new(quader());
+    rig.click(DVec3::new(0.0, 0.0, 40.0));
+    rig.f.set_tap(&rig.s, HoleTapKind::Tapered);
+    assert!(rig.f.set_text(FieldKey::Tiefe, "30"));
+    rig.window();
+    rig.settle_preview();
+    assert_eq!(rig.error(), None);
+    let shapes = [
+        ("NPT", rig.s.extrude_preview.take().unwrap()),
+        (
+            "Zylinder",
+            cut_preview(|k| {
+                let c = k.frame().to_local(DVec3::new(6.0, 4.0, 40.0));
+                let c = k.add_point(c.x, c.y).unwrap();
+                k.add_circle(c, 8.0).unwrap();
+            }),
+        ),
+        (
+            "Tasche",
+            cut_preview(|k| {
+                let corner = |x, y| k.frame().to_local(DVec3::new(x, y, 40.0)).truncate();
+                let (a, b) = (corner(-14.0, -7.0), corner(12.0, 8.0));
+                k.add_rectangle(a, b).unwrap();
+            }),
+        ),
+    ];
+    let mut bad = Vec::new();
+    for (name, pv) in &shapes {
+        for step in 0..12_i8 {
+            let (yaw, pitch) = (0.2 + f32::from(step) * 0.53, -1.1 + f32::from(step) * 0.2);
+            let target = glam::Vec3::new(0.0, 0.0, 25.0);
+            let mut cam = OrbitCamera::from_yaw_pitch(target, 75.0, yaw, pitch);
+            cam.set_viewport(SIZE as f32, SIZE as f32);
+            for (dark, back) in [(true, 0.35), (false, 0.9)] {
+                let o = pv.overlay(dark, cam.shading_eye().as_dvec3());
+                let (gap, compared) = painter.patches(&o, &cam, back);
+                assert!(compared > 5_000, "{name}, Ansicht {step}: {compared}");
+                if gap > 2 {
+                    bad.push(format!("{name}, Ansicht {step}, dunkel {dark}: {gap}"));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
 }
