@@ -240,6 +240,8 @@ pub struct Dialog<'a> {
     close_request: Option<&'a mut bool>,
     fixed: bool,
     center_on_open: bool,
+    /// Liegt immer über allen anderen Fenstern ([`Dialog::on_top`]).
+    on_top: bool,
     /// Fest unten rechts in diesem Bereich statt mittig ([`Dialog::bottom_right_in`]).
     dock: Option<egui::Rect>,
     /// Platz zum Abdocken ([`Dialog::dock_key`]).
@@ -301,6 +303,7 @@ impl<'a> Dialog<'a> {
             close_request: None,
             fixed: false,
             center_on_open: false,
+            on_top: false,
             dock: None,
             dock_key: None,
         }
@@ -332,6 +335,13 @@ impl<'a> Dialog<'a> {
     /// Fenster seither größer oder kleiner geworden ist (danach verschiebbar wie sonst).
     pub fn center_on_open(mut self) -> Self {
         self.center_on_open = true;
+        self
+    }
+
+    /// Liegt in jedem Bild über allen anderen Fenstern, auch nach einem Klick auf eines davon
+    /// (Rückfragen, die alles andere sperren).
+    pub fn on_top(mut self) -> Self {
+        self.on_top = true;
         self
     }
 
@@ -400,6 +410,7 @@ impl<'a> Dialog<'a> {
             close_request,
             fixed,
             center_on_open,
+            on_top,
             dock,
             dock_key,
         } = self;
@@ -609,6 +620,19 @@ impl<'a> Dialog<'a> {
             }
             (clicks, r)
         });
+        // egui holt ein wieder geöffnetes Fenster nur im ersten Durchgang nach vorn. Öffnet es ein
+        // Klick auf ein anderes Fenster, kommt auch dieses im selben Durchgang nach vorn, und
+        // beide behalten ihre alte Reihenfolge: Der Dialog läge dahinter (Handtest dev.10).
+        // Darum holt ihn der Durchgang danach noch einmal, dann allein.
+        let raise_id = id.with("dialog_nach_vorn");
+        let raise = !reopened && flag(raise_id);
+        if reopened || raise {
+            ctx.data_mut(|d| d.insert_temp(raise_id, reopened));
+        }
+        // Eine offene Auswahlliste liegt in derselben Ebene und bleibt vorn.
+        if raise || (on_top && !egui::Popup::is_any_open(ctx)) {
+            ctx.move_to_top(layer);
+        }
         // Größe geändert: dieses Bild verwerfen und mit der neuen Größe wiederholen (egui
         // begrenzt das auf `max_passes`, eine Schleife ist ausgeschlossen).
         if let (Some(before), Some(response)) = (before, closed.as_ref())

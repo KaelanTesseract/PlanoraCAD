@@ -24,7 +24,7 @@ use planora_app::state::{AppState, StandardPlane};
 use planora_app::step_import_dialog::StepImportDialog;
 use planora_app::thumbnail_cache::{Thumb, ThumbKey, ThumbOutcome};
 use planora_app::thumbnail_worker::{DROP_WAIT, ThumbRequest, ThumbWorker};
-use planora_app::workspace::{Prompt, Workspace};
+use planora_app::workspace::{After, Prompt, Workspace};
 use planora_app::{about_dialog, fonts, shell_panels, theme};
 use planora_drawing::sheet::SheetModel;
 use planora_drawing::{
@@ -34,7 +34,7 @@ use planora_exchange::Progress;
 use planora_feature::SketchPlane;
 use planora_math::DVec3;
 use planora_project::config::Config;
-use planora_project::docstore::DocStore;
+use planora_project::docstore::{DocStore, LockMode};
 use planora_project::library::{Library, NodePath};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1088,6 +1088,127 @@ fn opening_a_document_from_the_window_switches_the_tab() {
     let ws = rig.ws();
     assert_eq!(ws.active, ws.tab_for_path(&doc).unwrap(), "wieder vorn");
     assert!(rig.projects_open());
+}
+
+/// Ein in einem anderen Fenster offenes Dokument „Teil“ im Projekt „P“, Projekte offen davor.
+fn rig_with_locked_document() -> (Rig, Workspace) {
+    let ws = workspace();
+    let p = ws.library.as_ref().unwrap().create_project("P").unwrap();
+    let doc = box_doc(&ws, &p, "Teil");
+    let library = Library::open(&lib_root(&ws)).unwrap();
+    let mut other = Workspace::new(Some(library), Config::default());
+    other.open_document(&doc, LockMode::Acquire).unwrap();
+    let mut rig = Rig::new(ws);
+    rig.ctrl(Key::O);
+    rig.wait_scan();
+    let at = rig.tile("P").center();
+    rig.double_click_at(at);
+    rig.settle(2);
+    (rig, other)
+}
+
+/// Oberste Ebene an der Mitte des Fensters „Rückfrage“ `key`.
+fn prompt_is_on_top(rig: &Rig, key: &str) -> bool {
+    let id = egui::Id::unique(("planora_prompt", key));
+    let rect = rig.ctx.memory(|m| m.area_rect(id)).expect("Rückfrage");
+    rig.ctx.layer_id_at(rect.center()).map(|l| l.id) == Some(id)
+}
+
+/// Handtest dev.10, Teil 3: Ab dem zweiten Öffnen lag „Dokument gesperrt“ hinter „Projekte“.
+#[test]
+fn the_lock_question_is_above_projects_every_time_and_takes_escape() {
+    let (mut rig, _other) = rig_with_locked_document();
+    for round in 0..3 {
+        let at = rig.tile("Teil").center();
+        rig.double_click_at(at);
+        assert!(
+            matches!(rig.ws().prompt, Some(Prompt::TakeOver { .. })),
+            "Runde {round}: Rückfrage"
+        );
+        assert!(prompt_is_on_top(&rig, "take_over"), "Runde {round}: oben");
+        // Ein Klick auf „Projekte“ daneben holt das Fenster nicht vor die Frage.
+        let window = rig.ctx.memory(|m| {
+            m.area_rect(egui::Id::unique("planora_projects_window"))
+                .unwrap()
+        });
+        rig.click_at(window.left_top() + vec2(60.0, 14.0));
+        assert!(
+            prompt_is_on_top(&rig, "take_over"),
+            "Runde {round}: nach dem Klick"
+        );
+        rig.press(Key::Escape, Modifiers::NONE);
+        assert!(rig.ws().prompt.is_none(), "Runde {round}: Esc schließt");
+        assert!(rig.projects_open(), "Runde {round}: Esc wirkt nur einmal");
+    }
+}
+
+/// Dasselbe für jede andere Rückfrage aus `prompts.rs`.
+#[test]
+fn every_prompt_is_above_projects_when_it_opens_again() {
+    let (mut rig, _other) = rig_with_locked_document();
+    let tab = rig.ws().active_tab().id;
+    let prompts = [
+        (
+            "save_changes",
+            Prompt::SaveChanges {
+                tab,
+                then: After::Quit,
+            },
+        ),
+        (
+            "save_comment",
+            Prompt::SaveComment {
+                tab,
+                then: None,
+                comment: String::new(),
+                branch: None,
+            },
+        ),
+        (
+            "save_as",
+            Prompt::SaveAs {
+                tab,
+                then: None,
+                parent: vec!["P".into()],
+                name: "Neu".into(),
+                comment: String::new(),
+            },
+        ),
+        ("notice", Prompt::Notice("Hinweis".into())),
+        (
+            "remove_plugin",
+            Prompt::RemovePlugin {
+                id: "x.y".into(),
+                name: "X".into(),
+                dev_twin: false,
+            },
+        ),
+        (
+            "remove_plugin_data",
+            Prompt::RemovePluginData {
+                tab,
+                id: "x.y".into(),
+                size: 1,
+            },
+        ),
+    ];
+    for (key, prompt) in prompts {
+        for round in 0..2 {
+            let at = rig.tile("Teil").center();
+            rig.click_at(at);
+            rig.ws().prompt = Some(prompt.clone());
+            rig.settle(3);
+            assert!(prompt_is_on_top(&rig, key), "{key}, Runde {round}");
+            // Tippt ein Feld, nimmt das erste Esc nur das Feld.
+            rig.press(Key::Escape, Modifiers::NONE);
+            if rig.ws().prompt.is_some() {
+                assert!(key.starts_with("save_"), "{key}: Esc");
+                rig.press(Key::Escape, Modifiers::NONE);
+            }
+            assert!(rig.ws().prompt.is_none(), "{key}: Esc schließt");
+            assert!(rig.projects_open(), "{key}: Projekte bleibt offen");
+        }
+    }
 }
 
 #[test]

@@ -1027,15 +1027,12 @@ fn keyboard_like_before() {
         .clone();
     assert_eq!(comment, "Fertig geprüft");
 
-    // Rückfrage „Änderungen speichern?“: weder Schließen-Symbol noch Escape schließen sie.
+    // Rückfrage „Änderungen speichern?“: kein Schließen-Symbol; Escape wirkt wie „Abbrechen“.
     let case = case_named("Änderungen speichern");
     let (mut rig, shot, rect) = opened(&case, BIG, true);
     assert!(close_icons_in(&shot, rect).is_empty());
     rig.press(Key::Escape);
-    assert!(
-        (case.is_open)(&mut rig),
-        "Escape schließt die Rückfrage nicht"
-    );
+    assert!(!(case.is_open)(&mut rig), "Escape bricht die Rückfrage ab");
 }
 
 #[test]

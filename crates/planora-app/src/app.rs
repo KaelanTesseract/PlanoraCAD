@@ -4506,6 +4506,7 @@ impl eframe::App for PlanoraApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.ws.take_background_escape(&ctx);
+        prompts::take_escape(&ctx, &mut self.ws);
         // Esc räumt am Bildende auch die Meldung unten links weg, die schon vorher dort stand.
         let dismiss = (!crate::viewport::typing(&ctx)
             && ctx.input(|i| i.key_pressed(egui::Key::Escape)))

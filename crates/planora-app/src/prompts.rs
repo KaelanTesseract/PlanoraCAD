@@ -40,11 +40,31 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace) {
     }
 }
 
-/// Mittiges, festes Fenster für eine Rückfrage.
+/// Esc beantwortet die offene Rückfrage wie „Abbrechen“ (den Hinweis wie „OK“) und wird
+/// verbraucht; vor Tasten, Werkzeugen und Fenstern aufrufen. Tippt ein Feld, nimmt Esc nur
+/// das Feld. Das Angebot der Autosicherung hat kein „Abbrechen“: Esc lässt es stehen, erreicht
+/// aber auch nichts dahinter.
+pub fn take_escape(ctx: &egui::Context, ws: &mut Workspace) {
+    let Some(prompt) = &ws.prompt else {
+        return;
+    };
+    if crate::viewport::typing(ctx)
+        || egui::Popup::is_any_open(ctx)
+        || !ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        return;
+    }
+    if !matches!(prompt, Prompt::AutosaveOffer { .. }) {
+        ws.prompt = None;
+    }
+}
+
+/// Mittiges, festes Fenster für eine Rückfrage, immer über allen anderen.
 fn window(ctx: &egui::Context, key: &str, title: &str, add_contents: impl FnMut(&mut egui::Ui)) {
     Dialog::new(title, DialogSize::Prompt)
         .id(egui::Id::unique(("planora_prompt", key)))
         .fixed()
+        .on_top()
         .show(ctx, add_contents);
 }
 
