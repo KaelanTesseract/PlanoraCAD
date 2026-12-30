@@ -739,20 +739,22 @@ fn adding_a_top_view_sits_below_front_in_first_angle() {
     // Isometrisch: ins leere Viertel rechts unten neben „Vorne“ (Erstwinkel), ab (218,5, 65).
     // Der freie Bereich (14,14…289,93 × 46,67…197,98) lässt dort nur 71,4 × 18,3 mm; die
     // Isometrie (113,1 × 98,0 bei 1:1, 56,6 × 49,0 bei 1:2) passt weder in 1:1 noch eine Stufe
-    // kleiner. Nach bestem Wissen: 1:1, bündig in der Ecke rechts unten des freien Bereichs.
+    // kleiner. Sie weicht in 1:2 an die nächste freie Stelle aus.
     let iso = drawing_view::add_view(&mut st, ViewKind::Isometric).unwrap();
     let v = st.document.drawing(d).unwrap().view(iso).unwrap().clone();
     assert_eq!(v.parent, None);
-    assert_eq!(v.scale, s(1, 1));
+    assert_eq!(v.scale, s(1, 2));
     let Placement::Free { x, y } = v.placement else {
         panic!("frei");
     };
     let (iw, ih) = estimate_view_size(&st.bodies, ViewKind::Isometric);
-    assert!(
-        (x - (289.928_571_428_571 - iw / 2.0)).abs() < 1e-9
-            && (y - (46.671_428_571_429 + ih / 2.0)).abs() < 1e-9,
-        "({x}, {y})"
-    );
+    let (iw, ih) = (iw / 2.0, ih / 2.0);
+    // Über „Links“ (bis y = 125) fehlt die Höhe für die Isometrie und 10 mm Lücke; die nächste
+    // Stelle ist links von „Vorne“ (ab x = 98,5).
+    let free = drawing_view::placement_layout(&st, st.document.drawing(d).unwrap()).free;
+    assert!(free.1.y - 125.0 < ih + 10.0, "{free:?}");
+    assert!((x - (88.5 - iw / 2.0)).abs() < 1e-6, "({x}, {y})");
+    assert!((y - (free.0.y + ih)).abs() < 1e-6, "({x}, {y})");
 
     // Gewählte Normansicht ist die Ausgangsansicht; gleiche Art zweimal erlaubt.
     st.drawing_ui.selected_view = Some(top);
@@ -765,11 +767,12 @@ fn adding_a_top_view_sits_below_front_in_first_angle() {
         .unwrap()
         .clone();
     assert_eq!(v.parent, Some(top));
-    // Von „Oben“ aus liegt „Vorne“ im Erstwinkel darüber: 60/2 + 20 + 40/2.
-    assert_eq!(v.placement, Placement::Aligned { distance: 70.0 });
+    // Von „Oben“ aus liegt „Vorne“ im Erstwinkel darüber: 60/2 + 20 + 40/2 = 70. Dort steht schon
+    // „Vorne“, die zweite rückt dahinter: + 40/2 + 10 + 40/2 (mit 20 mm Lücke ragte sie hinaus).
+    assert_eq!(v.placement, Placement::Aligned { distance: 120.0 });
     block(&mut st);
     let f2 = line_center(&st, d, "Vorne 2");
-    assert!((f2 - DVec2::new(148.5, 105.0)).length() < 1e-6, "{f2:?}");
+    assert!((f2 - DVec2::new(148.5, 155.0)).length() < 1e-6, "{f2:?}");
 
     // Gewählte isometrische Ansicht: Ausgangsansicht ist die Grundansicht.
     st.drawing_ui.selected_view = Some(iso);

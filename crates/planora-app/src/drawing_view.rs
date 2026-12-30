@@ -21,8 +21,8 @@ use crate::browser::error_color;
 use crate::dimension_state::{SuggestOutcome, marks_in, notes_in, resolve_in, suggest_for};
 use crate::dimension_tool::{END_PX, Hit, ToolError, ToolMode, with_tool};
 use crate::drawing_state::{
-    FreeArea, ViewResult, WorkArea, block_origin, default_distance, estimate_view_size,
-    iso_placement, keep_in_free, suggest_scale_in,
+    FreeArea, ViewResult, WorkArea, block_origin, estimate_view_size, iso_placement, keep_in_free,
+    suggest_scale_in,
 };
 use crate::export_dialog::{REPAINT, shorten_for_display};
 use crate::icons::{self, Icon};
@@ -31,7 +31,7 @@ use crate::section_tool;
 use crate::sheet_tool::{self, Movable, MoveStep, Picked, PlacedMark, SheetToolKind};
 use crate::shell::{self, ShellMode, ShellRects, ShellState};
 use crate::state::AppState;
-use crate::{shell_panels, theme, viewport};
+use crate::{shell_panels, theme, view_spot, viewport};
 use egui::epaint::TextShape;
 use egui::{
     Color32, FontId, Galley, PointerButton, Pos2, Rect, Sense, Shape, Stroke, StrokeKind,
@@ -2466,7 +2466,8 @@ fn message_key(state: &AppState) -> (u64, Option<ViewId>, Option<DimId>) {
 /// liegende Grundansicht rechts oben (0,75 · Breite, 0,75 · Höhe des freien Bereichs) im
 /// Maßstab der Grundansicht. Freie Ansichten bleiben mit ihrer
 /// geschätzten Ausdehnung im freien Bereich, soweit sie hineinpassen; sonst sitzen sie dort
-/// bündig an der rechten bzw. oberen Kante.
+/// bündig an der rechten bzw. oberen Kante. Liegt dort schon eine Ansicht, weicht die neue aus
+/// ([`view_spot`]).
 pub fn add_view(state: &mut AppState, kind: ViewKind) -> Result<ViewId, String> {
     let WorkArea::Drawing(id) = state.drawing_ui.area else {
         return Err(no_drawing_open().text());
@@ -2516,7 +2517,7 @@ pub fn add_view(state: &mut AppState, kind: ViewKind) -> Result<ViewId, String> 
         );
         Placement::Free { x, y }
     };
-    let (placement, parent, scale) = if !kind.is_normal() {
+    let (mut placement, parent, mut scale) = if !kind.is_normal() {
         // Ins leere Viertel des Blocks um die frei liegende Grundansicht (wenn nötig kleiner);
         // ohne sie rechts oben im Maßstab der Grundansicht.
         match base {
@@ -2551,7 +2552,7 @@ pub fn add_view(state: &mut AppState, kind: ViewKind) -> Result<ViewId, String> 
         match parent {
             Some(p) => (
                 Placement::Aligned {
-                    distance: default_distance(&state.bodies, p.kind, kind, p.scale, p.scale),
+                    distance: view_spot::aligned_distance(state, &d, free, p, kind),
                 },
                 Some(p.id),
                 p.scale,
@@ -2564,6 +2565,12 @@ pub fn add_view(state: &mut AppState, kind: ViewKind) -> Result<ViewId, String> 
             None => (at(0.25, 0.75, base_scale), None, base_scale),
         }
     };
+    // Nie auf eine vorhandene Ansicht.
+    if let Placement::Free { x, y } = placement {
+        let ((x, y), fitting) = view_spot::free_spot(state, &d, free, kind, (x, y), scale);
+        placement = Placement::Free { x, y };
+        scale = fitting;
+    }
     // Grundansicht verschieben und neue Ansicht anlegen in einem Schritt.
     let mut new_id = None;
     state
