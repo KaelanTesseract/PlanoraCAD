@@ -89,8 +89,9 @@ pub const MAX_ZOOM: f32 = 400.0;
 const ZOOM_STEP: f32 = 1.25;
 /// Zoom je Punkt Mausrad.
 const WHEEL_RATE: f32 = 0.0015;
-/// Höchstabweichung der Polylinie von der Kurve (Pixel, unter der Grenze von 1 px).
-const FLATTEN_TOL_PX: f64 = 0.9;
+/// Höchstabweichung der Polylinie von der Kurve (Pixel). Mit fast 1 px war ein kleines Loch sichtbar
+/// ein Achteck.
+const FLATTEN_TOL_PX: f64 = 0.1;
 /// Höchstzahl der Stücke einer Kurve.
 const MAX_SEGMENTS: usize = 4096;
 /// Rand des Auswahlrahmens um die Ansicht (Blatt-mm).
@@ -560,11 +561,18 @@ fn place_views(state: &AppState, drawing: &Drawing, sheet: &SheetModel, model: u
         .map(|v| (v.id, state.drawing_ui.result_of(v, model)))
         .collect();
     let mut out = Vec::new();
+    // Wahre (geschätzte) halbe Größe der Platzhalter.
+    let mut natural: Vec<Option<DVec2>> = Vec::new();
     for (v, (_, result)) in drawing.views.iter().zip(&results) {
         let Some(center) = center_of(drawing, v.id, drawing.views.len()) else {
             continue;
         };
         let drawn = sheet.views.iter().find(|s| s.id == v.id);
+        let mut guess = None;
+        let mut placeholder = |size: (f64, f64)| {
+            guess = Some(DVec2::new(size.0, size.1) * 0.5).filter(|g| g.is_finite());
+            placeholder(size)
+        };
         let (size, st) = match (result, drawn) {
             (ViewResult::Ready(_), Some(s)) => (s.extent_mm, DrawnState::Lines),
             (ViewResult::Ready(lines), None) => {
@@ -584,6 +592,7 @@ fn place_views(state: &AppState, drawing: &Drawing, sheet: &SheetModel, model: u
             ),
         };
         let half = DVec2::new(size.0, size.1) * 0.5;
+        natural.push(guess);
         out.push(Placed {
             id: v.id,
             name: names.get(&v.id).cloned().unwrap_or_default(),
@@ -592,7 +601,27 @@ fn place_views(state: &AppState, drawing: &Drawing, sheet: &SheetModel, model: u
             state: st,
         });
     }
+    shrink_crossing(&mut out, &mut natural);
     out
+}
+
+/// Bei kleinem Maßstab liegen die Ansichten enger, als ein vergrößerter Platzhalter breit ist:
+/// Kreuzen sich zwei Rahmen, bekommen sie ihre wahre Größe. Text und Knopf stehen dann daneben.
+fn shrink_crossing(placed: &mut [Placed], natural: &mut [Option<DVec2>]) {
+    let cross = |a: &Placed, b: &Placed| a.min.cmplt(b.max).all() && b.min.cmplt(a.max).all();
+    loop {
+        let hit = (0..placed.len()).find(|&i| {
+            natural[i].is_some()
+                && (0..placed.len()).any(|j| j != i && cross(&placed[i], &placed[j]))
+        });
+        // Jede Runde nimmt einen Platzhalter aus der Liste, also endet die Schleife.
+        let Some(half) = hit.and_then(|i| natural[i].take().map(|h| (i, h))) else {
+            return;
+        };
+        let (i, half) = half;
+        let center = (placed[i].min + placed[i].max) * 0.5;
+        (placed[i].min, placed[i].max) = (center - half, center + half);
+    }
 }
 
 fn estimated(state: &AppState, kind: ViewKind, scale: Scale) -> (f64, f64) {
@@ -3485,7 +3514,8 @@ fn canvas_ui(
         // Der gemeinsame Hinweis liegt über den Rahmen aller seiner Ansichten.
         if let Some((at, text)) = m.text.as_ref().filter(|_| m.members.len() > 1) {
             painter.rect_filled(at.expand(2.0), 2.0, theme::PAPER);
-            painter.galley(at.min, text.clone(), theme::SHEET_PENDING);
+            // Die Zeilen sind um die Mitte ausgerichtet.
+            painter.galley(at.center_top(), text.clone(), theme::SHEET_PENDING);
             drawn[m.members[0]].note = Some(*at);
         }
         let ids = m.members.iter().map(|i| placed[*i].id).collect();
@@ -3510,6 +3540,8 @@ fn canvas_ui(
     Some((layout, pending))
 }
 
+/// Breite (Pixel), ab der die Namen im gemeinsamen Hinweis mehrerer Ansichten umbrechen.
+const NAMES_MAX_W: f32 = 220.0;
 /// Abstand (Pixel) zwischen Text, Balken und Knopf des Platzhalters.
 const NOTICE_GAP: f32 = 8.0;
 
@@ -3670,9 +3702,20 @@ fn compute_notices(
             return None;
         }
         let button = button_rect(canvas, rect, look, button_size(look.is_some()));
+        // Eine abgebrochene Ansicht belegt den Platz, den sie rechnend braucht. So bleibt die Aufteilung
+        // gleich, und keine abgebrochene gerät unter das „Abbrechen“ einer rechnenden.
+        let idle;
+        let full = match look {
+            Some(l) => l,
+            None => {
+                idle = pending_look(ui.painter(), canvas, rect, &placed[n].name, 0.0);
+                &idle
+            }
+        };
+        let place = button_rect(canvas, rect, Some(full), button_size(true));
         Some(Notice {
             members: vec![n],
-            area: look.map_or(button, |l| button.union(l.block)),
+            area: button.union(place).union(full.block),
             text: None,
             button,
         })
@@ -3693,13 +3736,20 @@ fn compute_notices(
             .fold(Rect::NOTHING, |r, i| r.union(rects[*i]));
         let running = members.iter().any(|i| looks[*i].is_some());
         let button = button_size(running);
-        let text = running.then(|| {
-            let font = FontId::proportional(SHEET_FONT);
-            ui.painter()
-                .layout_no_wrap(pending_text(0.0), font, theme::SHEET_PENDING)
-        });
-        let above = text.as_ref().map_or(0.0, |t| t.size().y + NOTICE_GAP);
-        let width = text.as_ref().map_or(0.0, |t| t.size().x).max(button.x);
+        let text = {
+            // Für welche Ansichten er gilt, steht darüber; viele Namen brechen um.
+            let names: Vec<&str> = members.iter().map(|i| placed[*i].name.as_str()).collect();
+            let mut job = egui::text::LayoutJob::simple(
+                format!("{}\n{}", names.join(", "), pending_text(0.0)),
+                FontId::proportional(SHEET_FONT),
+                theme::SHEET_PENDING,
+                NAMES_MAX_W,
+            );
+            job.halign = egui::Align::Center;
+            ui.painter().layout_job(job)
+        };
+        let above = text.size().y + NOTICE_GAP;
+        let width = text.size().x.max(button.x);
         let min = pos2(
             frames.center().x - width / 2.0,
             frames.bottom() + NOTICE_GAP,
@@ -3713,7 +3763,7 @@ fn compute_notices(
             members,
             area,
             button: centred(area.top() + above, button),
-            text: text.map(|t| (centred(area.top(), t.size()), t)),
+            text: running.then(|| (centred(area.top(), text.size()), text)),
         };
     }
     all
@@ -3758,6 +3808,9 @@ fn compute_buttons(
             continue;
         };
         let running = ids.iter().any(|id| runs(*id));
+        // Das Blatt ist immer weiß, die Schrift des Knopfs folgt dem Design: eigener Grund.
+        ui.painter()
+            .rect_filled(*rect, 4.0, theme::palette(state.dark).bg_panel);
         let button = ui
             .push_id(("drawing-compute", v.id), |ui| {
                 ui.put(*rect, egui::Button::new(compute_button_text(running)))
@@ -4306,17 +4359,21 @@ fn dim_part(
     from: DVec2,
 ) -> Option<DimPart> {
     let spec = drawing.dimension(dm.id)?;
-    if on_text {
-        return Some(DimPart::Text {
-            shift: spec.text_shift,
-        });
-    }
+    let text = on_text.then_some(DimPart::Text {
+        shift: spec.text_shift,
+    });
     let measured = dims
         .by_view
         .get(&dm.view)
         .and_then(|l| l.iter().find(|(s, _)| s.id == dm.id))
         .and_then(|(_, r)| r.as_ref().ok().map(|m| m.anchor.clone()));
-    let anchor = measured.or_else(|| dims.last_known.get(&dm.id).cloned())?;
+    let Some(anchor) = measured.or_else(|| dims.last_known.get(&dm.id).cloned()) else {
+        return text;
+    };
+    // Durchmesser und Radius: Am Text gezogen, geht die Linie mit (wie Fusion).
+    if text.is_some() && !matches!(anchor, Anchor::Round { .. }) {
+        return text;
+    }
     let arrows: Vec<DVec2> = dm
         .marks
         .iter()
@@ -4569,6 +4626,36 @@ pub(crate) fn screen_seg_dist(p: Pos2, a: Pos2, b: Pos2) -> f32 {
         0.0
     };
     (p - (a + ab * t)).length()
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+
+    /// Ein Loch Ø6,6 bei 1:1 (Handtest dev.10) war am Bildschirm ein Achteck.
+    #[test]
+    fn a_small_circle_looks_round() {
+        for (r, k) in [(3.3, 3.0), (3.3, 12.0), (0.5, 3.0), (60.0, 4.0)] {
+            let c = Out2d::Arc {
+                c: DVec2::ZERO,
+                r,
+                start: 0.0,
+                end: 2.0 * PI,
+            };
+            let p = flatten(&c, k);
+            let sag = p
+                .windows(2)
+                .map(|w| (r - ((w[0] + w[1]) * 0.5).length()) * k)
+                .fold(0.0, f64::max);
+            assert!(sag <= 0.1 + 1e-9, "r {r} bei {k}: {sag} px");
+        }
+    }
+
+    #[test]
+    fn pending_text_is_readable_on_paper() {
+        let r = theme::contrast_ratio(theme::SHEET_PENDING, theme::PAPER);
+        assert!(r >= 5.5, "{r}");
+    }
 }
 
 /// Tests der Malregeln für Schnittmarken und des Linienvergleichs (private Hilfen).

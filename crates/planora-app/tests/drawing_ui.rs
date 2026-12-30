@@ -1357,6 +1357,45 @@ fn a_small_computing_view_keeps_text_and_button_readable() {
     }
 }
 
+/// Nachprüfung dev.10: Bei 1:50 kreuzten sich die Rahmen von sieben rechnenden Ansichten, und der
+/// gemeinsame Hinweis nannte nicht, für welche er gilt.
+#[test]
+fn frames_of_small_computing_views_stay_apart_and_keep_their_names() {
+    let mut st = box_state();
+    st.drawing_ui.set_compute(silent_until_cancel);
+    let d = st
+        .document
+        .add_drawing("Blatt 1", A4_QUER, Projection::First)
+        .unwrap();
+    let places = [
+        (ViewKind::Front, 100.0, 100.0),
+        (ViewKind::Left, 122.0, 100.0),
+        (ViewKind::Right, 78.0, 100.0),
+        (ViewKind::Back, 144.0, 100.0),
+        (ViewKind::Top, 100.0, 78.0),
+        (ViewKind::Bottom, 100.0, 122.0),
+        (ViewKind::Isometric, 122.0, 78.0),
+    ];
+    for (kind, x, y) in places {
+        let at = Placement::Free { x, y };
+        st.document.add_view(d, kind, s(1, 50), at, None).unwrap();
+    }
+    st.drawing_ui.open(d);
+    let mut h = Harness::new();
+    h.idle(&mut st);
+    let shot = h.idle(&mut st);
+    let layout = h.layout();
+    for (i, a) in layout.views.iter().enumerate() {
+        for b in &layout.views[i + 1..] {
+            assert!(!a.rect.intersects(b.rect), "{:?} auf {:?}", a.rect, b.rect);
+        }
+    }
+    for name in ["Vorne", "Links", "Rechts", "Hinten", "Oben", "Unten"] {
+        let shown = shot.texts.iter().filter(|t| t.text.contains(name)).count();
+        assert_eq!(shown, 1, "{name}");
+    }
+}
+
 /// Handtest dev.10, Teil 6: Auf einem stark verkleinerten Blatt lagen „wird berechnet …“ und
 /// „Abbrechen“ benachbarter Ansichten übereinander.
 #[test]
@@ -1390,7 +1429,7 @@ fn neighbouring_small_computing_views_share_one_note() {
         std::thread::sleep(Duration::from_millis(50));
         let shot = h.idle(&mut st);
         let found = |shot: &Shot, starts: &[&str]| -> Vec<(String, Rect)> {
-            let hit = |t: &&Seen| starts.iter().any(|s| t.text.starts_with(s));
+            let hit = |t: &&Seen| starts.iter().any(|s| t.text.contains(s));
             let all = shot.texts.iter().filter(hit);
             all.map(|t| (t.text.clone(), t.rect)).collect()
         };
