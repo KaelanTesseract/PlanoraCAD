@@ -24,8 +24,10 @@ use planora_kernel::Curve;
 use planora_math::nurbs::BezierSegment;
 use planora_math::{DVec2, DVec3};
 use std::borrow::Cow;
-use std::cell::{Cell, OnceCell};
-use std::collections::HashSet;
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::{HashMap, HashSet};
+
+mod covered;
 
 /// Vielfaches von `geom_tol`, bis zu dem zwei Punkte als derselbe gelten (Duplikate, Endpunkt
 /// auf Strich, Annahme einer Newton-Wurzel).
@@ -84,7 +86,12 @@ struct Ctx<'a> {
     tol: f64,
     pairs: &'a Cell<u64>,
     progress: Option<&'a Progress>,
+    /// Wurzeln aufliegender Paare je Klassenpaar ([`Ev::class`]); `None`: liegt nicht auf.
+    covered: RefCell<HashMap<(usize, usize), Option<Roots>>>,
 }
+
+/// Parameterpaare (auf a, auf b) der Wurzeln.
+type Roots = Vec<(f64, f64)>;
 
 impl Ctx<'_> {
     /// Abstand, bis zu dem zwei Punkte als derselbe gelten.
@@ -122,8 +129,11 @@ struct Ev<'a> {
     straight: OnceCell<Option<(DVec2, DVec2, f64)>>,
     /// Obere Schranke der Bildgeschwindigkeit |dp/dt|.
     speed: OnceCell<f64>,
+    /// Klasse gleicher Bilder ([`covered::classes`]), wenn bestimmt.
+    class: Option<usize>,
 }
 
+#[derive(Clone)]
 enum Kind {
     Line {
         o: DVec2,
@@ -204,6 +214,7 @@ impl<'a> Ev<'a> {
             arc: OnceCell::new(),
             straight: OnceCell::new(),
             speed: OnceCell::new(),
+            class: None,
         })
     }
 
@@ -217,6 +228,36 @@ impl<'a> Ev<'a> {
                 DVec2::new(q.dot(*ex), q.dot(*ey))
             }
         }
+    }
+
+    /// Das Stück dieses Strichs über `(t0, t1)`.
+    fn part(&self, (t0, t1): (f64, f64)) -> Ev<'static> {
+        let s = Stroke {
+            t0,
+            t1,
+            ..self.s.clone().into_owned()
+        };
+        Ev {
+            s: Cow::Owned(s),
+            kind: self.kind.clone(),
+            samples: OnceCell::new(),
+            arc: OnceCell::new(),
+            straight: OnceCell::new(),
+            speed: OnceCell::new(),
+            class: None,
+        }
+    }
+
+    /// `FOOT_SAMPLES + 1` gleichmäßig verteilte Parameter des Strichs und ihre Bildpunkte.
+    fn samples(&self) -> &(Vec<f64>, Vec<DVec2>) {
+        self.samples.get_or_init(|| {
+            let (lo, hi) = range(&self.s);
+            let ts: Vec<f64> = (0..=FOOT_SAMPLES)
+                .map(|i| lo + (hi - lo) * i as f64 / FOOT_SAMPLES as f64)
+                .collect();
+            let pts = ts.iter().map(|&t| self.p(t)).collect();
+            (ts, pts)
+        })
     }
 
     /// Obere Schranke der Bildgeschwindigkeit `|dp/dt|` im ganzen Kurvenbereich: Zwei Bildpunkte
@@ -358,6 +399,7 @@ pub fn stroke_cross(
         tol: geom_tol(extent),
         pairs: &pairs,
         progress: None,
+        covered: RefCell::default(),
     };
     cross_in(&ctx, &Ev::new(a, basis, r)?, &Ev::new(b, basis, r)?)
 }
@@ -559,18 +601,22 @@ fn same_net(ctx: &Ctx, a: &Ev, b: &Ev) -> bool {
     if sa.is_empty() || sa.len() != sb.len() {
         return false;
     }
-    let same = |x: &BezierSegment, y: &BezierSegment, back: bool| {
-        let n = x.control.len();
-        n == y.control.len()
-            && (0..n).all(|i| {
-                let j = if back { n - 1 - i } else { i };
-                (x.weights[i] - y.weights[j]).abs() <= 1e-12 * x.weights[i]
-                    && proj(ctx.basis, x.control[i] - y.control[j]).length() <= ctx.near()
-            })
-    };
     let m = sa.len();
-    (0..m).all(|i| same(&sa[i], &sb[i], false))
-        || (0..m).all(|i| same(&sa[i], &sb[m - 1 - i], true))
+    same_net_forward(ctx, sa, sb) || (0..m).all(|i| same_segment(ctx, &sa[i], &sb[m - 1 - i], true))
+}
+
+fn same_net_forward(ctx: &Ctx, a: &[BezierSegment], b: &[BezierSegment]) -> bool {
+    a.iter().zip(b).all(|(x, y)| same_segment(ctx, x, y, false))
+}
+
+fn same_segment(ctx: &Ctx, x: &BezierSegment, y: &BezierSegment, back: bool) -> bool {
+    let n = x.control.len();
+    n == y.control.len()
+        && (0..n).all(|i| {
+            let j = if back { n - 1 - i } else { i };
+            (x.weights[i] - y.weights[j]).abs() <= 1e-12 * x.weights[i]
+                && proj(ctx.basis, x.control[i] - y.control[j]).length() <= ctx.near()
+        })
 }
 
 /// Liegen zwei projizierte Kegelschnitte auf derselben Kurve? Die Bildkurve
@@ -877,14 +923,66 @@ fn halves(ctx: &Ctx, s: &Ev, p: &Piece) -> [Piece; 2] {
     [piece(ctx, s, p.lo, m), piece(ctx, s, m, p.hi)]
 }
 
-/// Alle übrigen Paare: Zerlegung beider Bereiche, Newton je überlebendem Abschnittspaar.
-fn generic(ctx: &Ctx, a: &Ev, b: &Ev) -> Result<Vec<(f64, f64)>, DrawError> {
-    let (alo, ahi) = range(&a.s);
-    let (blo, bhi) = range(&b.s);
+/// Alle übrigen Paare. Liegt eine Freiformkurve ganz auf der anderen Kurve oder die andere auf ihr
+/// ([`covered::cover`]), dann gibt es dort nur Rauschen statt Kreuzungen, und zerlegt wird nur, was
+/// von der längeren übrig bleibt; sonst beide Bereiche ganz.
+fn generic(ctx: &Ctx, a: &Ev, b: &Ev) -> Result<Roots, DrawError> {
+    let (ra, rb) = (range(&a.s), range(&b.s));
+    if matches!(
+        (&a.kind, &b.kind),
+        (Kind::Free { .. }, _) | (_, Kind::Free { .. })
+    ) {
+        if covered::is_dot(a) || covered::is_dot(b) {
+            return Ok(Vec::new());
+        }
+        let key = a.class.zip(b.class);
+        let known = key.and_then(|k| ctx.covered.borrow().get(&k).cloned());
+        let roots = match known {
+            Some(roots) => roots,
+            None => {
+                let roots = covered_roots(ctx, a, b)?;
+                if let Some(k) = key {
+                    ctx.covered.borrow_mut().insert(k, roots.clone());
+                }
+                roots
+            }
+        };
+        if let Some(roots) = roots {
+            // Gemerkte Wurzeln stammen von einem Strich derselben Klasse, dessen Enden um Rundungen
+            // anders liegen.
+            let own = |(s, t): (f64, f64)| (s.clamp(ra.0, ra.1), t.clamp(rb.0, rb.1));
+            return Ok(roots.into_iter().map(own).collect());
+        }
+    }
+    roots_in(ctx, a, ra, b, rb)
+}
+
+/// Wurzeln eines Paars, bei dem ein Bild ganz auf dem anderen liegt; sonst `None`.
+fn covered_roots(ctx: &Ctx, a: &Ev, b: &Ev) -> Result<Option<Roots>, DrawError> {
+    let mut roots = Vec::new();
+    if let Some(on_a) = covered::cover(ctx, b, a)? {
+        for part in covered::beside(ctx, b, a, on_a)? {
+            roots.extend(roots_in(ctx, a, part, b, range(&b.s))?);
+        }
+    } else if let Some(on_b) = covered::cover(ctx, a, b)? {
+        for part in covered::beside(ctx, a, b, on_b)? {
+            roots.extend(roots_in(ctx, a, range(&a.s), b, part)?);
+        }
+    } else {
+        return Ok(None);
+    }
+    Ok(Some(roots))
+}
+
+/// Zerlegung der Bereiche `ra` und `rb`, Newton je überlebendem Abschnittspaar.
+fn roots_in(ctx: &Ctx, a: &Ev, ra: (f64, f64), b: &Ev, rb: (f64, f64)) -> Result<Roots, DrawError> {
     // Ganzer Strich: die konservative Hüllbox des Strichs (exakte Kegelschnitt-Extrema,
     // Kontrollpunkte bei Freiformkurven) zusammen mit der Probe.
-    let top = |s: &Ev, lo: f64, hi: f64| {
+    let top = |s: &Ev, (lo, hi): (f64, f64)| {
         let p = piece(ctx, s, lo, hi);
+        if (lo, hi) != range(&s.s) {
+            return p;
+        }
         let (bmin, bmax) = s.s.bbox2(ctx.basis, ctx.near());
         Piece {
             lo,
@@ -894,14 +992,14 @@ fn generic(ctx: &Ctx, a: &Ev, b: &Ev) -> Result<Vec<(f64, f64)>, DrawError> {
             flat: p.flat,
         }
     };
-    let pa = top(a, alo, ahi);
-    let pb = top(b, blo, bhi);
-    let leaf = (LEAF_REL * (ahi - alo), LEAF_REL * (bhi - blo));
+    let pa = top(a, ra);
+    let pb = top(b, rb);
+    let leaf = (LEAF_REL * a.s.param_len(), LEAF_REL * b.s.param_len());
     let mut leaves = Vec::new();
     subdivide(ctx, a, pa, b, pb, leaf, 0, &mut leaves)?;
     let mut roots = Vec::new();
-    for (s, t) in leaves {
-        if let Some(r) = newton(ctx, a, b, s, t) {
+    for start in leaves {
+        if let Some(r) = newton(ctx, (a, ra), (b, rb), start) {
             roots.push(r);
         }
     }
@@ -953,9 +1051,12 @@ fn subdivide(
 /// Ableitungen (Berührung) über gedämpfte Normalgleichungen. Iterierte bleiben im Bereich;
 /// höchstens `NEWTON_STEPS` Schritte, Abbruch bei `|F| < geom_tol` (gut gestellt) bzw. wenn kein
 /// Schritt `|F|` mehr verkleinert (nahe Berührung). Angenommen, wenn `|F| ≤ 16·geom_tol`.
-fn newton(ctx: &Ctx, a: &Ev, b: &Ev, s0: f64, t0: f64) -> Option<(f64, f64)> {
-    let (alo, ahi) = range(&a.s);
-    let (blo, bhi) = range(&b.s);
+fn newton(
+    ctx: &Ctx,
+    (a, (alo, ahi)): (&Ev, (f64, f64)),
+    (b, (blo, bhi)): (&Ev, (f64, f64)),
+    (s0, t0): (f64, f64),
+) -> Option<(f64, f64)> {
     let f_at = |s: f64, t: f64| a.p(s) - b.p(t);
     let (mut s, mut t) = (s0, t0);
     let mut f = f_at(s, t);
@@ -1021,7 +1122,7 @@ fn finish(ctx: &Ctx, a: &Ev, b: &Ev, roots: Vec<(f64, f64)>) -> Vec<Cross> {
     let mut out: Vec<(Cross, f64)> = Vec::new();
     // Fächer der Breite `LEAF_REL · wa` über `ta`: Duplikate liegen im selben oder im Nachbarfach.
     let slot_of = |t: f64| ((t - range(&a.s).0) / (LEAF_REL * wa)).floor() as i64;
-    let mut slots: std::collections::HashMap<i64, Vec<usize>> = std::collections::HashMap::new();
+    let mut slots: HashMap<i64, Vec<usize>> = HashMap::new();
     let laps = a.s.curve.period().map(|p| p / (LEAF_REL * wa));
     for (s, t) in roots {
         let (qa, qb) = (a.p(s), b.p(t));
@@ -1103,13 +1204,7 @@ fn feet_search(ctx: &Ctx, ev: &Ev, q: DVec2, any: bool) -> Vec<f64> {
             .collect();
     }
     let n = FOOT_SAMPLES;
-    let (ts, pts) = ev.samples.get_or_init(|| {
-        let ts: Vec<f64> = (0..=n)
-            .map(|i| lo + (hi - lo) * i as f64 / n as f64)
-            .collect();
-        let pts = ts.iter().map(|&t| ev.p(t)).collect();
-        (ts, pts)
-    });
+    let (ts, pts) = ev.samples();
     let dist: Vec<f64> = pts.iter().map(|p| p.distance(q)).collect();
     let mut out: Vec<f64> = Vec::new();
     let speed = ev.max_speed();
@@ -1230,11 +1325,15 @@ pub fn split_params_counted(
         tol: geom_tol(extent),
         pairs,
         progress: Some(progress),
+        covered: RefCell::default(),
     };
     let mut evs = Vec::with_capacity(n);
     for s in strokes {
         progress.check()?;
         evs.push(Ev::new(s, basis, r)?);
+    }
+    for (class, e) in covered::classes(&ctx, &evs).into_iter().zip(&mut evs) {
+        e.class = Some(class);
     }
     let mut boxes = Vec::with_capacity(n);
     for s in strokes {
@@ -1341,6 +1440,7 @@ impl<'a> Images<'a> {
             tol: self.tol,
             pairs: &pairs,
             progress: None,
+            covered: RefCell::default(),
         };
         !feet_search(&ctx, &s.0, q, true).is_empty()
     }
@@ -1355,6 +1455,7 @@ impl<'a> Images<'a> {
             tol: self.tol,
             pairs: &pairs,
             progress: None,
+            covered: RefCell::default(),
         };
         foot_params(&ctx, &s.0, q)
     }
@@ -1492,6 +1593,7 @@ mod tests {
             tol: geom_tol(20.0),
             pairs: &pairs,
             progress: None,
+            covered: RefCell::default(),
         };
         let a = line(DVec3::ZERO, DVec3::new(1.0, 0.0, 1.0), 0);
         let circ = Stroke {
@@ -1538,6 +1640,7 @@ mod tests {
             tol: geom_tol(20.0),
             pairs,
             progress: None,
+            covered: RefCell::default(),
         }
     }
 
@@ -1774,6 +1877,275 @@ mod tests {
         assert_eq!(steps(&across, &a).0, 1);
     }
 
+    /// Dieselbe Kurve mit anderen Kontrollpunkten und anderen Enden: das Stück `from…to` von
+    /// `spline(points, [1; n])`, in Bézier-Stücke bei `cuts` geteilt, um `off` verschoben und in den
+    /// Kontrollpunkten um bis zu `noise` verbeult.
+    fn recut(c: &Curve, at: &[f64], off: DVec3, noise: f64) -> Stroke {
+        let Curve::Nurbs(c) = c else { unreachable!() };
+        let segs = c.bezier_segments();
+        let mut cuts: Vec<f64> = at.to_vec();
+        let (from, to) = (at[0], at[at.len() - 1]);
+        cuts.extend(segs.iter().map(|g| g.u.0).filter(|u| *u > from && *u < to));
+        cuts.sort_by(f64::total_cmp);
+        let (mut points, mut knots) = (Vec::new(), vec![0.0; 4]);
+        for (k, w) in cuts.windows(2).enumerate() {
+            let m = 0.5 * (w[0] + w[1]);
+            let g = segs.iter().find(|g| g.u.0 <= m && m <= g.u.1).unwrap();
+            let wide = g.u.1 - g.u.0;
+            let part = bezier_part(g, (w[0] - g.u.0) / wide, (w[1] - g.u.0) / wide);
+            points.extend(&part[usize::from(k > 0)..]);
+            knots.extend([k as f64 + 1.0; 3]);
+        }
+        knots.push(knots[knots.len() - 1]);
+        let end = cuts.len() as f64 - 1.0;
+        for (i, p) in points.iter_mut().enumerate() {
+            *p += off + DVec3::Y * noise * [1.0, -1.0, 0.3][i % 3];
+        }
+        let n = points.len();
+        let c = planora_math::nurbs::NurbsCurve::new(3, knots, points, vec![1.0; n]);
+        stroke(Curve::nurbs(c.unwrap()), 0.0, end)
+    }
+
+    fn crossings(basis: &Basis, a: &Stroke, b: &Stroke) -> (Vec<Cross>, u64) {
+        let pairs = Cell::new(0);
+        let c = ctx(basis, &pairs);
+        let ev = |s| Ev::new(s, basis, DVec3::ZERO).unwrap();
+        let mut roots = cross_in(&c, &ev(a), &ev(b)).unwrap();
+        roots.retain(|c| c.transversal);
+        (roots, pairs.get())
+    }
+
+    fn wave() -> Curve {
+        let p = [
+            (0.0, 0.0),
+            (1.0, 2.0),
+            (3.0, 2.5),
+            (4.0, -1.0),
+            (6.0, 0.5),
+            (8.0, 3.0),
+            (9.0, 1.0),
+        ];
+        spline(&p.map(|(x, y)| DVec3::new(x, y, 0.0)), &[1.0; 7])
+    }
+
+    /// Obere und untere Kanten senkrechter Wände von oben: Das eine Bild liegt ganz auf dem anderen,
+    /// hat aber andere Kontrollpunkte und andere Enden. Das kostet wenige Schritte und ergibt keine
+    /// Teilstellen, auch wenn die Kurven um die Genauigkeit des Kernels voneinander abweichen.
+    #[test]
+    fn a_curve_lying_on_a_longer_one_is_not_ground_down() {
+        let top = Basis::of(ViewKind::Top);
+        let long = stroke(wave(), 0.0, 4.0);
+        let up = DVec3::Z * 3.0;
+        for (at, noise) in [
+            (&[0.7, 1.4, 2.2, 3.1][..], 0.0),
+            (&[0.7, 1.4, 2.2, 3.1], 1e-6),
+            (&[0.0, 0.3, 4.0], 1e-6),
+            (&[0.0, 2.5], 3e-8),
+        ] {
+            let short = recut(&wave(), at, up, noise);
+            for (a, b) in [(&long, &short), (&short, &long)] {
+                let (roots, steps) = crossings(&top, a, b);
+                assert!(roots.is_empty(), "{at:?} {noise:e}: {roots:?}");
+                assert!(steps < 1500, "{at:?} {noise:e}: {steps} Schritte");
+            }
+        }
+        // Rückwärts durchlaufen.
+        let mut back = recut(&wave(), &[0.7, 1.9, 3.1], up, 1e-6);
+        std::mem::swap(&mut back.t0, &mut back.t1);
+        assert!(crossings(&top, &long, &back).0.is_empty());
+    }
+
+    /// Beginnt das Bild mit einem winzigen Haken (die Kante steigt dort fast senkrecht), gilt dasselbe:
+    /// Die kurze Kurve beginnt mit ihm oder erst dahinter, wo die lange den Anfang zum zweiten Mal
+    /// trifft.
+    #[test]
+    fn a_hook_at_the_common_end_does_not_matter() {
+        let top = Basis::of(ViewKind::Top);
+        let p = [
+            (0.0, 0.0),
+            (-0.002, 0.0),
+            (-0.002, 0.0),
+            (0.0, 0.0),
+            (1.0, 2.0),
+            (3.0, 2.5),
+            (4.0, -1.0),
+        ]
+        .map(|(x, y)| DVec3::new(x, y, 0.0));
+        // Der Haken nimmt nur ein Hundertstel des Bereichs ein.
+        let k = [0.0, 0.0, 0.0, 0.0, 0.01, 0.01, 0.01, 1.0, 1.0, 1.0, 1.0];
+        let c = planora_math::nurbs::NurbsCurve::new(3, k.to_vec(), p.to_vec(), vec![1.0; 7]);
+        let c = Curve::nurbs(c.unwrap());
+        let long = stroke(c.clone(), 0.0, 1.0);
+        for at in [[0.0, 0.004, 0.4], [0.01, 0.2, 0.4]] {
+            let short = recut(&c, &at, DVec3::Z, 1e-7);
+            for (a, b) in [(&long, &short), (&short, &long)] {
+                let (roots, steps) = crossings(&top, a, b);
+                assert!(
+                    roots.len() <= 1 && steps < 1500,
+                    "{at:?} {steps}: {roots:?}"
+                );
+            }
+        }
+    }
+
+    /// Die Kante eines schrägen Schnitts läuft im Bild hin und auf derselben Linie zurück; eine andere
+    /// Kante liegt auf beiden Wegen.
+    #[test]
+    fn a_curve_that_runs_back_over_itself_is_covered_both_ways() {
+        let top = Basis::of(ViewKind::Top);
+        let c = wave();
+        let Curve::Nurbs(there) = recut(&c, &[0.3, 1.7, 3.6], DVec3::Z, 1e-7).curve else {
+            unreachable!()
+        };
+        let there = there.bezier_segments();
+        let back = there.iter().rev().map(|g| {
+            let up = g.control.iter().rev().map(|p| *p + DVec3::Z);
+            up.collect::<Vec<_>>()
+        });
+        let mut points = vec![there[0].control[0]];
+        let mut knots = vec![0.0; 4];
+        let all = there.iter().map(|g| g.control.clone()).chain(back);
+        for (k, g) in all.enumerate() {
+            points.extend(&g[1..]);
+            knots.extend([k as f64 + 1.0; 3]);
+        }
+        let end = knots[knots.len() - 1];
+        knots.push(end);
+        let n = points.len();
+        let long = planora_math::nurbs::NurbsCurve::new(3, knots, points, vec![1.0; n]);
+        let long = stroke(Curve::nurbs(long.unwrap()), 0.0, end);
+        // Gleich lang wie ein Weg, und ein Stück aus der Mitte.
+        for at in [[0.3, 2.2, 3.6], [0.9, 2.2, 3.1]] {
+            let short = recut(&c, &at, DVec3::ZERO, 1e-7);
+            for (a, b) in [(&long, &short), (&short, &long)] {
+                let (roots, steps) = crossings(&top, a, b);
+                assert!(
+                    roots.len() <= 4 && steps < 3000,
+                    "{at:?} {steps}: {} {roots:?}",
+                    roots.len()
+                );
+            }
+        }
+    }
+
+    /// Eine senkrechte Kante von oben, um 2e-8 mm schief: Sie wird nicht verworfen (kein Punkt), kreuzt
+    /// die Freiformkante an ihrem Ende aber auch nicht an vielen Stellen.
+    #[test]
+    fn an_edge_seen_as_a_dot_does_not_cross_a_curve() {
+        let top = Basis::of(ViewKind::Top);
+        let curve = stroke(wave(), 0.0, 4.0);
+        let at = curve.point(1.3);
+        let d = curve.curve.tangent(1.3).normalize();
+        let edge = line(at - d * 1e-8, DVec3::Z + d * 1e-9, 0);
+        for (a, b) in [(&curve, &edge), (&edge, &curve)] {
+            let (roots, steps) = crossings(&top, a, b);
+            assert!(roots.is_empty() && steps < 10, "{steps}: {roots:?}");
+        }
+        // Das Ende der Kante teilt die Kurve weiterhin.
+        let splits = split_params(&[curve, edge], &top, 20.0, &Progress::new()).unwrap();
+        assert!(
+            splits[0].iter().any(|t| (t - 1.3).abs() < 1e-6),
+            "{splits:?}"
+        );
+    }
+
+    /// Was neben dem aufliegenden Teil liegt, wird weiter gefunden: Die lange Kurve schneidet die
+    /// kurze später noch einmal. Und eine Kurve, die nur fast aufliegt, gilt nicht als aufliegend.
+    #[test]
+    fn crossings_beside_the_common_part_survive() {
+        let top = Basis::of(ViewKind::Top);
+        // Eine Schleife, die ihren eigenen Anfang kreuzt.
+        let p = [
+            (0.0, 0.0),
+            (3.0, 0.0),
+            (6.0, 0.5),
+            (8.0, 4.0),
+            (4.0, 6.0),
+            (2.0, 3.0),
+            (2.0, -4.0),
+        ];
+        let c = spline(&p.map(|(x, y)| DVec3::new(x, y, 0.0)), &[1.0; 7]);
+        let long = stroke(c.clone(), 0.0, 4.0);
+        let short = recut(&c, &[0.0, 0.4, 1.0], DVec3::Z, 1e-7);
+        for (a, b, flip) in [(&long, &short, false), (&short, &long, true)] {
+            let (roots, _) = crossings(&top, a, b);
+            assert_eq!(roots.len(), 1, "{roots:?}");
+            let on_long = if flip { roots[0].tb } else { roots[0].ta };
+            assert!(on_long > 3.0, "{on_long}");
+        }
+        // Um 1e-3 mm gekippt: eine echte Kreuzung.
+        let long = stroke(wave(), 0.0, 4.0);
+        let mut tilted = recut(&wave(), &[0.7, 2.0, 3.1], DVec3::Z, 0.0);
+        if let Curve::Nurbs(c) = &tilted.curve {
+            let m = c
+                .transformed(|p| p + DVec3::Y * 1e-3 * (p.x - 4.0))
+                .unwrap();
+            tilted.curve = Curve::nurbs(m);
+        }
+        assert_eq!(crossings(&top, &long, &tilted).0.len(), 1);
+    }
+
+    /// Eine geschlossene Kurve: Das aufliegende Stück darf über ihre Naht laufen.
+    #[test]
+    fn a_piece_across_the_seam_lies_on_the_closed_curve() {
+        let top = Basis::of(ViewKind::Top);
+        // Glatt geschlossen: gleichmäßige Knoten, die ersten drei Punkte wiederholt, dann eingespannt.
+        let ring: Vec<DVec3> = (0..10)
+            .map(|i| {
+                let w = std::f64::consts::TAU * (i % 7) as f64 / 7.0;
+                DVec3::new((5.0 + (i % 7 % 2) as f64) * w.cos(), 4.0 * w.sin(), 0.0)
+            })
+            .collect();
+        let at = |u: f64| {
+            // Gleichmäßiger kubischer B-Spline, Stück `floor(u)`.
+            let k = (u.floor() as usize).min(6);
+            let x = u - k as f64;
+            let b = [
+                (1.0 - x).powi(3),
+                3.0 * x.powi(3) - 6.0 * x * x + 4.0,
+                -3.0 * x.powi(3) + 3.0 * x * x + 3.0 * x + 1.0,
+                x.powi(3),
+            ];
+            (0..4).map(|j| ring[k + j] * (b[j] / 6.0)).sum::<DVec3>()
+        };
+        let bezier = |from: f64, pieces: usize, wide: f64| {
+            let (mut points, mut knots) = (vec![at(from)], vec![0.0; 4]);
+            let slope = |u: f64, side: f64| {
+                let h = 1e-4;
+                // Genau genug: Das Rauschen bleibt weit unter 1e-6.
+                let f = |d: f64| at((u + side * d).rem_euclid(7.0));
+                (f(h) * 4.0 - f(2.0 * h) - f(0.0) * 3.0) * (side / (2.0 * h))
+            };
+            for k in 0..pieces {
+                let (u0, u1) = (from + k as f64 * wide, from + (k + 1) as f64 * wide);
+                let (p0, p1) = (at(u0.rem_euclid(7.0)), at(u1.rem_euclid(7.0)));
+                points.extend([
+                    p0 + slope(u0, 1.0) * (wide / 3.0),
+                    p1 - slope(u1, -1.0) * (wide / 3.0),
+                    p1,
+                ]);
+                knots.extend([k as f64 + 1.0; 3]);
+            }
+            knots.push(pieces as f64);
+            let n = points.len();
+            let c = planora_math::nurbs::NurbsCurve::new(3, knots, points, vec![1.0; n]).unwrap();
+            stroke(Curve::nurbs(c), 0.0, pieces as f64)
+        };
+        let whole = bezier(0.0, 7, 1.0);
+        assert!(is_closed(&whole));
+        for other in [
+            bezier(5.5, 6, 0.5),
+            bezier(5.0, 4, 1.0),
+            bezier(3.0, 7, 1.0),
+        ] {
+            for (a, b) in [(&whole, &other), (&other, &whole)] {
+                let (roots, steps) = crossings(&top, a, b);
+                assert!(roots.is_empty(), "{roots:?}");
+                assert!(steps < 2500, "{steps} Schritte");
+            }
+        }
+    }
+
     /// Das Zusammenfassen über Fächer liefert dasselbe wie der Vergleich mit allen bisherigen
     /// Wurzeln, auch über die Naht einer geschlossenen Kurve.
     #[test]
@@ -1833,6 +2205,7 @@ mod tests {
             tol: geom_tol(20.0),
             pairs: &pairs,
             progress: None,
+            covered: RefCell::default(),
         };
         let circ = |z: f64, a: f64, flip: bool, r: f64, dx: f64| {
             let x = DVec3::new(a.cos(), a.sin(), 0.0);
@@ -1905,6 +2278,7 @@ mod tests {
             tol: geom_tol(20.0),
             pairs: &pairs,
             progress: None,
+            covered: RefCell::default(),
         };
         let circ = |t0: f64, t1: f64, edge: usize| Stroke {
             curve: Curve::Circle {
