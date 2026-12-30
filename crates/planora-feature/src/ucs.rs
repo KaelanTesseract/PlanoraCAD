@@ -239,7 +239,7 @@ pub fn child_plane(ucs: &Frame, plane: StandardPlane) -> Frame {
 }
 
 /// Richtung der Kinderachse `axis` des Systems `ucs`.
-pub(crate) fn child_axis(ucs: &Frame, axis: StdAxis) -> DVec3 {
+pub fn child_axis(ucs: &Frame, axis: StdAxis) -> DVec3 {
     match axis {
         StdAxis::X => ucs.x,
         StdAxis::Y => ucs.y,

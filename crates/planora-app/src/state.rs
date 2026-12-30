@@ -2819,12 +2819,29 @@ impl AppState {
     /// Steht das Auge des Kinds `part` des Benutzerkoordinatensystems `id` auf „an“ (Vorgabe:
     /// aus)? Zu sehen ist es nur, solange auch das BKS zu sehen ist.
     pub fn is_ucs_part_shown(&self, id: FeatureId, part: UcsPart) -> bool {
-        self.document.visibility().ucs_parts.contains(&(id, part))
+        let v = self.document.visibility();
+        if id == crate::ucs_part::ORIGIN {
+            let at = planora_feature::origin_part_index(part);
+            return at.is_some_and(|i| v.origin_parts[i] && !self.layer_hides_origin_part(i));
+        }
+        v.ucs_parts.contains(&(id, part))
     }
 
     /// Schaltet das Auge des Kinds `part` des Benutzerkoordinatensystems `id`; andere Features
     /// ändern nichts.
     pub fn set_ucs_part_shown(&mut self, id: FeatureId, part: UcsPart, shown: bool) {
+        if id == crate::ucs_part::ORIGIN {
+            // Verlässt wie eine Grundebene die Schicht einer Isolierung.
+            if let Some(i) = planora_feature::origin_part_index(part) {
+                let mut v = self.document.visibility().clone();
+                if let Some(iso) = &mut v.isolation {
+                    iso.hidden_origin_parts[i] = false;
+                }
+                v.origin_parts[i] = shown;
+                self.apply_visibility(v);
+            }
+            return;
+        }
         let ucs = self.document.feature(id).map(|f| &f.kind);
         if !matches!(ucs, Some(FeatureKind::Ucs(_))) {
             return;
@@ -2859,7 +2876,7 @@ impl AppState {
         self.apply_visibility(v);
     }
 
-    /// Zeigt das Auge des Ordners `f` „aus“? „Ursprung“: keine Grundebene ist eingeblendet;
+    /// Zeigt das Auge des Ordners `f` „aus“? „Ursprung“: nichts darin ist eingeblendet;
     /// „Zeichnungen“ hat kein Auge.
     pub fn is_folder_hidden(&self, f: crate::browser::Folder) -> bool {
         use crate::browser::Folder;
@@ -2875,16 +2892,21 @@ impl AppState {
                 let list = &self.document.materials().analyses;
                 !list.is_empty() && list.iter().all(|a| !a.visible)
             }
-            Folder::Origin => [StandardPlane::XY, StandardPlane::XZ, StandardPlane::YZ]
-                .into_iter()
-                .all(|p| !self.is_origin_plane_shown(p)),
+            Folder::Origin => {
+                [StandardPlane::XY, StandardPlane::XZ, StandardPlane::YZ]
+                    .into_iter()
+                    .all(|p| !self.is_origin_plane_shown(p))
+                    && UcsPart::ALL
+                        .into_iter()
+                        .all(|p| !self.is_ucs_part_shown(crate::ucs_part::ORIGIN, p))
+            }
             Folder::Drawings | Folder::SelectionSets | Folder::NamedViews => false,
         }
     }
 
     /// Auge am Ordner `f`. Körper, Skizzen und Konstruktion: Alles darin geht aus oder an, die
-    /// Augen der Zeilen bleiben stehen (wie in Fusion). „Ursprung“: Ist eine Grundebene an, gehen
-    /// alle aus, sonst alle an.
+    /// Augen der Zeilen bleiben stehen (wie in Fusion). „Ursprung“: Ist etwas darin an, geht
+    /// alles aus, sonst alles an (Punkt, Achsen und Ebenen).
     pub fn toggle_folder_hidden(&mut self, f: crate::browser::Folder) {
         use crate::browser::Folder;
         let mut v = self.document.visibility().clone();
@@ -2920,9 +2942,12 @@ impl AppState {
             }
             // Wirksamer Stand (Isolierung); das Auge nimmt die Ebenen aus der Schicht.
             Folder::Origin => {
-                v.origin_planes = [self.is_folder_hidden(Folder::Origin); 3];
+                let show = self.is_folder_hidden(Folder::Origin);
+                v.origin_planes = [show; 3];
+                v.origin_parts = [show; 4];
                 if let Some(iso) = &mut v.isolation {
                     iso.hidden_origin = [false; 3];
+                    iso.hidden_origin_parts = [false; 4];
                 }
             }
             Folder::Drawings | Folder::SelectionSets | Folder::NamedViews => return,
@@ -5410,10 +5435,16 @@ impl AppState {
     /// Die eingeblendeten Kinder der sichtbaren Benutzerkoordinatensysteme mit der Lage des BKS;
     /// die Objektsichtbarkeit behandelt sie wie Konstruktionsebenen, -achsen und -punkte.
     fn shown_ucs_parts(&self) -> Vec<(FeatureId, UcsPart, Frame)> {
+        // Dazu Punkt und Achsen des Ursprungs.
+        let world = |part: &UcsPart| {
+            self.is_ucs_part_shown(crate::ucs_part::ORIGIN, *part) && self.ucs_part_allowed(*part)
+        };
+        let world = UcsPart::ALL.into_iter().filter(world);
+        let world = world.map(|part| (crate::ucs_part::ORIGIN, part, Frame::WORLD));
         // Je Bild gerufen: ohne eingeschaltetes Kind nichts suchen.
         let shown = &self.document.visibility().ucs_parts;
         if shown.is_empty() {
-            return Vec::new();
+            return world.collect();
         }
         self.ucs_markers()
             .into_iter()
@@ -5423,6 +5454,7 @@ impl AppState {
                     .filter(move |(of, part)| *of == id && self.ucs_part_allowed(*part));
                 parts.map(move |(_, part)| (id, *part, frame))
             })
+            .chain(world)
             .collect()
     }
 
@@ -5441,11 +5473,16 @@ impl AppState {
     pub fn ucs_axis_segments(&self) -> Vec<(FeatureId, StdAxis, DVec3, DVec3)> {
         self.shown_ucs_parts()
             .into_iter()
-            .filter_map(|(id, part, _)| {
+            .filter_map(|(id, part, frame)| {
                 let UcsPart::Axis(axis) = part else {
                     return None;
                 };
-                let (a, b) = self.axis_display(&self.document.ucs_axis(id, axis)?)?;
+                let line = planora_feature::AxisLine {
+                    point: frame.origin,
+                    dir: planora_feature::ucs::child_axis(&frame, axis),
+                    span: None,
+                };
+                let (a, b) = self.axis_display(&line)?;
                 Some((id, axis, a, b))
             })
             .collect()
@@ -6057,6 +6094,8 @@ pub enum PointPick {
     },
     Construction(FeatureId),
     Ucs(FeatureId),
+    /// Der Ursprung.
+    Origin,
 }
 
 impl From<PointPick> for IncludePick {
@@ -6065,6 +6104,7 @@ impl From<PointPick> for IncludePick {
             PointPick::Vertex { body, edge, end } => IncludePick::Vertex { body, edge, end },
             PointPick::Construction(id) => IncludePick::ConstructionPoint(id),
             PointPick::Ucs(id) => IncludePick::UcsOrigin(id),
+            PointPick::Origin => IncludePick::Origin,
         }
     }
 }

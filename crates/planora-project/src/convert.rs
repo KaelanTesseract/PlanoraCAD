@@ -348,10 +348,12 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
 /// die projizierte Achse oder mit einer exakt auf Flächen projizierten Achse; dazu
 /// jede Anordnung auf einem geschlossenen Pfad ([`PathRow::closed`]), jedes Verbinden ohne Nähte
 /// ([`ExtrudeOptions::merge_whole`]) und jede Bohrung, die an einem gelöschten Skizzenpunkt stehen
-/// bleibt ([`HoleFeature::kept`]). [`decode_version`]
+/// bleibt ([`HoleFeature::kept`]), sowie ein eingeblendeter Ursprungspunkt oder eine eingeblendete
+/// Ursprungsachse ([`Visibility::origin_parts`]). [`decode_version`]
 /// prüft damit auch gelesene Dateien.
 pub fn needs_format_54(s: &Snapshot) -> bool {
     s.drawings.iter().any(has_drawing_tools)
+        || shows_origin_parts(&s.visibility)
         || s.features.iter().any(|f| match &f.kind {
             FeatureKind::Sketch(sf) => sf.copies.iter().any(|c| match &c.source {
                 CopySource::Projected(_) => true,
@@ -369,6 +371,29 @@ pub fn needs_format_54(s: &Snapshot) -> bool {
                 .is_some_and(|o| o.op == BodyOp::Join && o.merge_faces && o.merge_whole),
             _ => false,
         })
+}
+
+/// Ist der Ursprungspunkt oder eine Ursprungsachse eingeblendet (oder nur durch die Isolierung aus)?
+fn shows_origin_parts(v: &Visibility) -> bool {
+    let layer = v.isolation.as_ref().map(|i| i.hidden_origin_parts);
+    v.origin_parts.contains(&true) || layer.is_some_and(|l| l.contains(&true))
+}
+
+/// Ursprungspunkt und Ursprungsachsen in der Reihenfolge von [`Visibility::origin_parts`].
+const ORIGIN_PARTS: [BksTeilArtDto; 4] = [
+    BksTeilArtDto::Ursprung,
+    BksTeilArtDto::X,
+    BksTeilArtDto::Y,
+    BksTeilArtDto::Z,
+];
+
+fn origin_parts_dto(parts: [bool; 4]) -> Vec<BksTeilArtDto> {
+    let all = ORIGIN_PARTS.into_iter().zip(parts);
+    all.filter(|(_, on)| *on).map(|(d, _)| d).collect()
+}
+
+fn origin_parts_from(list: &[BksTeilArtDto]) -> [bool; 4] {
+    ORIGIN_PARTS.map(|d| list.contains(&d))
 }
 
 /// Enthält die Zeichnung etwas aus den Werkzeugen von O-A9 (Mittelpunktmarken, Texte,
@@ -8823,6 +8848,7 @@ fn visibility_to(v: &Visibility) -> Option<SichtbarkeitDto> {
             .filter(|(p, _)| v.origin_shown(*p))
             .map(|(_, d)| d)
             .collect(),
+        ursprung: origin_parts_dto(v.origin_parts),
         bks_teile: v
             .ucs_parts
             .iter()
@@ -8860,6 +8886,7 @@ fn visibility_to(v: &Visibility) -> Option<SichtbarkeitDto> {
                 .filter(|(p, _)| i.hidden_origin[origin_slot(*p)])
                 .map(|(_, d)| d)
                 .collect(),
+            ursprung: origin_parts_dto(i.hidden_origin_parts),
         }),
     })
 }
@@ -8923,8 +8950,10 @@ fn visibility_from(d: Option<&SichtbarkeitDto>) -> Visibility {
             hidden_features: i.features.iter().map(|f| FeatureId(*f)).collect(),
             hidden_groups: i.gruppen.iter().map(|g| SketchGroupId(*g)).collect(),
             hidden_origin,
+            hidden_origin_parts: origin_parts_from(&i.ursprung),
         })
     });
+    v.origin_parts = origin_parts_from(&d.ursprung);
     v.ucs_parts = d
         .bks_teile
         .iter()
@@ -10594,6 +10623,8 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
                 "proj-since-format",
                 what = if snapshot.drawings.iter().any(has_drawing_tools) {
                     tr!("proj-l-drawing-tools")
+                } else if shows_origin_parts(&snapshot.visibility) {
+                    tr!("proj-l-origin-parts")
                 } else {
                     tr!("proj-l-projected-axis")
                 },

@@ -327,3 +327,33 @@ fn joining_without_seams_needs_it() {
     let back = decode_version(&text, "x.json").unwrap();
     assert_eq!(encode_version(&back).unwrap(), text);
 }
+
+/// Handtest dev.10, Teil 3: Punkt und Achsen des Ursprungs haben ein Auge. Nur eingeblendet stehen
+/// sie in der Datei und brauchen Format 54.
+#[test]
+fn a_visible_origin_axis_needs_it_and_comes_back() {
+    let mut d = Document::new();
+    let plain = encode_version(&d.snapshot()).unwrap();
+    assert!(!needs_format_54(&d.snapshot()));
+    assert!(!plain.contains("ursprung"), "ohne Auge fehlt das Feld");
+    let mut v = d.visibility().clone();
+    v.origin_parts = [true, false, true, false];
+    d.set_visibility(v.clone());
+    let snap = d.snapshot();
+    assert_eq!(required_format(&snap), 54);
+    let text = encode_version(&snap).unwrap();
+    let back = decode_version(&text, "v").unwrap();
+    assert_eq!(back.visibility, v);
+    assert_eq!(encode_version(&back).unwrap(), text);
+    // In einer älteren Datei hat das Feld nichts zu suchen.
+    let mut old = value(&text);
+    old["format"] = 53.into();
+    assert!(decode_version(&old.to_string(), "v").is_err());
+    v.origin_parts = [false; 4];
+    d.set_visibility(v);
+    assert_eq!(
+        encode_version(&d.snapshot()).unwrap(),
+        plain,
+        "wieder wie zuvor"
+    );
+}

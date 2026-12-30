@@ -985,6 +985,8 @@ tree-revolve = Revolve …
 tree-redefine-plane = Redefine Sketch Plane
 tree-delete = Delete
 tree-plane-hint = Base plane; "Create Sketch" creates a sketch on it when it is selected.
+tree-origin-point-hint = Click selects the origin point; the eye shows or hides it.
+tree-origin-axis-hint = Click selects the origin axis; the eye shows or hides it.
 tree-apply = Apply
 tree-confirm-title = Confirm
 
@@ -6328,6 +6330,7 @@ mirror-warning-not-joined = Join not possible, multiple bodies were created.
 proj-l-pattern = A pattern or mirror
 proj-l-modeled-thread = Modeled threads
 proj-l-drawing-tools = Center marks, texts and isometric views from other corners
+proj-l-origin-parts = Visible origin point or origin axes
 proj-l-projected-axis = Projected axes and points
 proj-pattern-mixed = The step contains different kinds of objects at the same time.
 proj-pattern-compute = The features have no valid compute option.

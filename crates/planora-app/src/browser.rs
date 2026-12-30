@@ -818,8 +818,6 @@ enum Action {
     /// Grundebene für das aktive Feld eines Ebenen-Fensters oder für „Skizzenebene neu
     /// festlegen“.
     PickStandard(StandardPlane),
-    /// Ursprungsachse als Richtung eines Fensters mit Richtung (Entformschräge, 10g).
-    PickAxis(StdAxis),
     /// „Skizzenebene neu festlegen“ für diese Skizze (Wahlmodus).
     RedefinePlane(FeatureId),
     /// „Verlorene Projektionen verwalten“ dieser Skizze (Skizzen 11a).
@@ -3368,14 +3366,15 @@ fn named_views(ui: &mut egui::Ui, state: &mut AppState, action: &mut Option<Acti
     state.named_view_rename = rename;
 }
 
-/// Ordner „Ursprung“: die drei Grundebenen. Ist ein Ebenen-Fenster offen, füllt ein Klick
+/// Ordner „Ursprung“: Punkt, Achsen ([`origin_parts`]) und die drei Grundebenen. Ist ein Ebenen-Fenster offen, füllt ein Klick
 /// dessen aktives Feld; im Wahlmodus „Skizzenebene neu festlegen“ setzt er die Skizze auf die
-/// Grundebene; wählt ein Fenster eine Richtung, wird sie die Richtung (dazu stehen dann die
-/// Ursprungsachsen im Ordner); sonst nur zur Anzeige.
+/// Grundebene; wählt ein Fenster eine Richtung, wird sie die Richtung; sonst nur zur
+/// Anzeige.
 fn origin(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut Option<Action>) {
     let redefining = state.pending_pick.is_some();
     let direction = crate::pull_pick::picking_direction(state);
     let picking = redefining || direction || state.plane_pick.is_some();
+    origin_parts(ui, state, read_only, action);
     for (plane, std) in
         planes()
             .into_iter()
@@ -3439,31 +3438,51 @@ fn origin(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut Opt
             }
         });
     }
-    origin_axes(ui, state, action);
 }
 
-/// Ursprungsachsen im Ordner „Ursprung“: nur solange ein Fenster eine Richtung wählt
-/// (Entformschräge, 10g); ein Klick übernimmt die Achse als Richtung.
-fn origin_axes(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
-    if !crate::pull_pick::picking_direction(state) {
-        return;
-    }
-    for a in [StdAxis::X, StdAxis::Y, StdAxis::Z] {
-        let name = crate::plane_dialog::axis_label(a);
+/// Punkt und Achsen des Ursprungs als Zeilen über den Grundebenen (Reihenfolge wie in Fusion),
+/// jede mit eigenem Auge (Vorgabe: aus). Ein Klick füllt das Feld, das gerade auf einen Punkt oder
+/// eine Achse wartet, sonst wählt er sie.
+fn origin_parts(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut Option<Action>) {
+    use crate::ucs_part::ORIGIN;
+    let direction = crate::pull_pick::picking_direction(state);
+    let parts = UcsPart::ALL
+        .into_iter()
+        .filter(|p| !matches!(p, UcsPart::Plane(_)));
+    for part in parts {
+        let name = ucs_part_name(part);
+        let shown = state.is_ucs_part_shown(ORIGIN, part);
+        let icon = FeatureIcon::UcsPart(part);
         let resp = row_lead(
             ui,
             0.0,
             EYE_W,
-            false,
+            state.primary_pick() == Some(Pick::UcsPart(ORIGIN, part)),
             &name,
+            (!shown).then(|| ui.visuals().weak_text_color()),
             None,
             None,
-            None,
-            |p, rect, c| paint_source(p, rect, IconSource::Font(Icon::ToolLine), c),
+            |p, rect, c| paint_feature_icon(p, rect, icon, c),
         )
-        .on_hover_text(tr!("tree-direction-pick-hint"));
-        if resp.clicked() {
-            *action = Some(Action::PickAxis(a));
+        .on_hover_text(match part {
+            UcsPart::Axis(_) if direction => tr!("tree-direction-pick-hint"),
+            UcsPart::Origin => tr!("tree-origin-point-hint"),
+            _ => tr!("tree-origin-axis-hint"),
+        });
+        let texts = (tr!("tree-show-item"), tr!("tree-hide-item"));
+        let key = ("eye-origin-part", part);
+        let eye = eye_button(
+            ui,
+            resp.rect,
+            key,
+            &name,
+            (!shown, !shown || read_only),
+            texts,
+        );
+        if eye && !read_only {
+            *action = Some(Action::ToggleUcsPart(ORIGIN, part));
+        } else if !eye && resp.clicked() {
+            *action = Some(Action::SelectUcsPart(ORIGIN, part));
         }
     }
 }
@@ -4632,13 +4651,6 @@ fn run(state: &mut AppState, action: Action) {
                 p.clicked = Some(DirectionRef::Plane(PlaneBase::Standard(plane)));
             }
         }
-        Action::PickAxis(a) if crate::pull_pick::picking_direction(state) => {
-            if let Some(p) = state.pull_pick.as_mut() {
-                p.clicked = Some(DirectionRef::Axis(a));
-            }
-        }
-        // Ohne Richtungswahl (Fenster gerade geschlossen) ohne Wirkung.
-        Action::PickAxis(_) => {}
         // Konstruktionsachse des Baums: Sie wird die Richtung bzw. füllt das aktive Achsfeld des
         // offenen Fensters (Ebene unter Winkel, Drehen).
         Action::Select(id)

@@ -977,6 +977,8 @@ tree-revolve = Drehen …
 tree-redefine-plane = Skizzenebene neu festlegen
 tree-delete = Löschen
 tree-plane-hint = Grundebene; „Skizze erstellen“ legt darauf eine Skizze an, wenn sie gewählt ist.
+tree-origin-point-hint = Klick wählt den Ursprungspunkt; das Auge blendet ihn ein oder aus.
+tree-origin-axis-hint = Klick wählt die Ursprungsachse; das Auge blendet sie ein oder aus.
 tree-apply = Übernehmen
 tree-confirm-title = Rückfrage
 
@@ -6306,6 +6308,7 @@ mirror-warning-not-joined = Verbinden nicht möglich, es wurden mehrere Körper 
 proj-l-pattern = Eine Anordnung oder Spiegelung
 proj-l-modeled-thread = Ein modelliertes Gewinde
 proj-l-drawing-tools = Mittelpunktmarken, Texte und Isometrien aus anderen Ecken
+proj-l-origin-parts = eingeblendeter Ursprungspunkt oder Ursprungsachsen
 proj-l-projected-axis = Eine projizierte Achse oder ein projizierter Punkt
 proj-pattern-mixed = Der Schritt enthält verschiedene Arten von Objekten zugleich.
 proj-pattern-compute = Zu den Arbeitsschritten fehlt eine gültige Berechnung.

@@ -1719,10 +1719,10 @@ pub(crate) fn convert_raw(
                     SlotValue::Base(PlaneBase::Ucs(id, p))
                 }
                 (K::Axis | K::Line | K::Direction, UcsPart::Axis(a)) => {
-                    SlotValue::Axis(AxisRef::Ucs(id, a))
+                    SlotValue::Axis(ucs_part::axis_ref(id, a))
                 }
                 (K::Point | K::ReferencePoint, UcsPart::Origin) => {
-                    SlotValue::Point(PointRef::Ucs(id))
+                    SlotValue::Point(ucs_part::point_ref(id))
                 }
                 _ => return Err(wrong()),
             };
@@ -2025,9 +2025,8 @@ pub(crate) fn path_of_click(
                 Err(crate::msg!("axis-pick-failed"))
             }
         }
-        PlaneClick::View(Pick::UcsPart(id, UcsPart::Axis(a))) => {
-            ucs_part::check(state, id).map(|()| SlotValue::Path(PathRef::Axis(AxisRef::Ucs(id, a))))
-        }
+        PlaneClick::View(Pick::UcsPart(id, UcsPart::Axis(a))) => ucs_part::check(state, id)
+            .map(|()| SlotValue::Path(PathRef::Axis(ucs_part::axis_ref(id, a)))),
         _ => Err(wrong()),
     }
 }

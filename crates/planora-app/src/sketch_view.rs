@@ -4023,7 +4023,9 @@ pub fn include_pick(
         // Ein Konstruktionspunkt (TP 7 E2) geht wie eine Ecke vor Kurven früherer Skizzen.
         Some(Pick::Point(id)) => return Some(IncludePick::ConstructionPoint(id)),
         // Ebenso der Ursprung eines BKS (TP 7 E3).
-        Some(Pick::UcsPart(id, UcsPart::Origin)) => return Some(IncludePick::UcsOrigin(id)),
+        Some(Pick::UcsPart(id, part @ UcsPart::Origin)) => {
+            return Some(crate::ucs_part::include_pick(id, part));
+        }
         _ => {}
     }
     if let Some((sketch, curve)) = sketch_curve_under(state, map, p) {
@@ -4034,8 +4036,8 @@ pub fn include_pick(
         return Some(IncludePick::Origin);
     }
     // Die Achse eines BKS verdeckt keine Skizzenkurve und geht den Achsen des Ursprungs vor.
-    if let Some(Pick::UcsPart(id, UcsPart::Axis(a))) = picked {
-        return Some(IncludePick::UcsAxis(id, a));
+    if let Some(Pick::UcsPart(id, part @ UcsPart::Axis(_))) = picked {
+        return Some(crate::ucs_part::include_pick(id, part));
     }
     if let Some(axis) = origin_axis_under(state, map, p) {
         return Some(IncludePick::Axis(axis));
@@ -4324,17 +4326,14 @@ pub fn project_target(pick: Pick, filter: ProjectFilter) -> Option<ProjectTarget
         (ProjectFilter::Entities, Pick::Axis(id)) => {
             ProjectTarget::Axis(AxisPick::Construction(id))
         }
-        (ProjectFilter::Entities, Pick::UcsPart(id, UcsPart::Axis(a))) => {
-            ProjectTarget::Axis(AxisPick::Ucs(id, a))
+        (ProjectFilter::Entities, Pick::UcsPart(id, part)) => {
+            return crate::ucs_part::project_target(id, part);
         }
         (ProjectFilter::Entities, Pick::Vertex { body, edge, end }) => {
             ProjectTarget::Point(PointPick::Vertex { body, edge, end })
         }
         (ProjectFilter::Entities, Pick::Point(id)) => {
             ProjectTarget::Point(PointPick::Construction(id))
-        }
-        (ProjectFilter::Entities, Pick::UcsPart(id, UcsPart::Origin)) => {
-            ProjectTarget::Point(PointPick::Ucs(id))
         }
         (
             _,

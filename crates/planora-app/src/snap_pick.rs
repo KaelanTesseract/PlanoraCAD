@@ -222,7 +222,7 @@ fn candidates(state: &AppState, editing: Option<FeatureId>, pick: &Pick) -> Vec<
             .unwrap_or_default(),
         Pick::SketchPoint { sketch, point: p } => point(PointRef::SketchPoint { sketch, point: p }),
         Pick::Point(id) => point(PointRef::Construction(id)),
-        Pick::Ucs(id) | Pick::UcsPart(id, UcsPart::Origin) => point(PointRef::Ucs(id)),
+        Pick::Ucs(id) | Pick::UcsPart(id, UcsPart::Origin) => point(crate::ucs_part::point_ref(id)),
         Pick::Edge(e) => edge_ref(e.body, e.edge)
             .map(|edge| {
                 on_curve(&|at| SnapRef::Curve {

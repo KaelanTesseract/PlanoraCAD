@@ -5,12 +5,49 @@
 use crate::msg::Msg;
 use crate::plane_dialog::{PlaneClick, is_later};
 use crate::sketch_kinds::ToolKind;
+use crate::sketch_state::ProjectFilter;
 use crate::spun_profile_dialog::SpunField;
-use crate::state::{AppState, IncludePick};
+use crate::state::{AppState, AxisPick, IncludePick, PointPick, ProjectTarget};
 use crate::surface_project_dialog::{Field, SurfaceDialog, deliver, feature_name};
+use planora_feature::planes::{AxisRef, PointRef, StdAxis};
 use planora_feature::{FeatureId, PlaneId, UcsPart};
 use planora_i18n::tr;
 use planora_render::Pick;
+
+/// Steht in [`Pick::UcsPart`] für das Weltsystem: sein Punkt und seine Achsen (Ordner „Ursprung“)
+/// werden gezeigt, gewählt und in Felder übernommen wie die Kinder eines BKS. Kein Feature trägt
+/// diese Kennung (sie zählen ab 1), und kein Bezug speichert sie: [`axis_ref`], [`point_ref`] und
+/// [`include_pick`] übersetzen sie. Seine Ebenen bleiben [`Pick::OriginPlane`].
+pub const ORIGIN: FeatureId = FeatureId(0);
+
+/// Achse `a` des BKS `id` oder des Ursprungs als Bezug.
+pub(crate) fn axis_ref(id: FeatureId, a: StdAxis) -> AxisRef {
+    if id == ORIGIN {
+        AxisRef::Standard(a)
+    } else {
+        AxisRef::Ucs(id, a)
+    }
+}
+
+/// Punkt des BKS `id` oder des Ursprungs als Bezug.
+pub(crate) fn point_ref(id: FeatureId) -> PointRef {
+    if id == ORIGIN {
+        PointRef::Origin
+    } else {
+        PointRef::Ucs(id)
+    }
+}
+
+/// Achse oder Punkt als Ziel von „Projizieren“; `None` für eine Ebene.
+pub(crate) fn project_target(id: FeatureId, part: UcsPart) -> Option<ProjectTarget> {
+    Some(match part {
+        UcsPart::Origin if id == ORIGIN => ProjectTarget::Point(PointPick::Origin),
+        UcsPart::Origin => ProjectTarget::Point(PointPick::Ucs(id)),
+        UcsPart::Axis(a) if id == ORIGIN => ProjectTarget::Axis(AxisPick::Origin(a)),
+        UcsPart::Axis(a) => ProjectTarget::Axis(AxisPick::Ucs(id, a)),
+        UcsPart::Plane(_) => return None,
+    })
+}
 
 /// Text eines Kinds in Feldern und Eigenschaften: Name des BKS und Name des Kinds („BKS 1, XY“).
 pub fn part_label(state: &AppState, id: FeatureId, part: UcsPart) -> String {
@@ -29,7 +66,7 @@ pub(crate) fn label(ucs: String, part: UcsPart) -> String {
 /// Ist das BKS `id` berechnet? Nur dann haben seine Kinder eine Lage; ohne Fehler, nicht
 /// unterdrückt und nicht hinter dem Marker der Verlaufsleiste.
 pub(crate) fn check(state: &AppState, id: FeatureId) -> Result<(), Msg> {
-    if state.document.is_active(id) && state.document.ucs_frame(id).is_some() {
+    if id == ORIGIN || state.document.is_active(id) && state.document.ucs_frame(id).is_some() {
         Ok(())
     } else {
         Err(crate::msg!("ucs-part-failed"))
@@ -42,7 +79,7 @@ pub(crate) fn check_before(
     id: FeatureId,
     editing: Option<FeatureId>,
 ) -> Result<(), Msg> {
-    if is_later(state, editing, id) {
+    if id != ORIGIN && is_later(state, editing, id) {
         return Err(crate::msg!("ucs-part-later"));
     }
     check(state, id)
@@ -64,6 +101,8 @@ pub(crate) fn check_click(
 /// Das Kind als Klick in der offenen Skizze.
 pub(crate) fn include_pick(id: FeatureId, part: UcsPart) -> IncludePick {
     match part {
+        UcsPart::Origin if id == ORIGIN => IncludePick::Origin,
+        UcsPart::Axis(a) if id == ORIGIN => IncludePick::Axis(a),
         UcsPart::Origin => IncludePick::UcsOrigin(id),
         UcsPart::Axis(a) => IncludePick::UcsAxis(id, a),
         UcsPart::Plane(p) => IncludePick::Plane(PlaneId::Ucs(id, p)),
@@ -133,6 +172,15 @@ fn fill_sketch_field(state: &mut AppState, id: FeatureId, part: UcsPart) -> bool
     };
     if takes {
         deliver(state, pick);
+        return true;
+    }
+    // „Projizieren“ (Filter „Objekte“) nimmt Punkt und Achsen auch aus dem Baum.
+    let project = state.surface_dialog.is_none()
+        && se.kind_of(se.tool) == Some(ToolKind::Project)
+        && se.project.filter == ProjectFilter::Entities;
+    if let (true, Some(target)) = (project, project_target(id, part)) {
+        let link = se.project.link;
+        let _ = state.project_into_sketch(target, link);
         return true;
     }
     let include =

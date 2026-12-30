@@ -259,4 +259,4 @@ pub use timeline_groups::{
 pub use views::{
     CameraMode, HomeView, MAX_NAMED_VIEW_NAME_CHARS, NamedView, NamedViewId, NamedViews, ViewCam,
 };
-pub use visibility::{HiddenFolders, Isolation, LockedSet, Visibility};
+pub use visibility::{HiddenFolders, Isolation, LockedSet, Visibility, origin_part_index};

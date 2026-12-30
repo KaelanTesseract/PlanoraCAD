@@ -7,6 +7,7 @@
 use crate::construct_object::ConstructKind;
 use crate::selection::SelectMode;
 use crate::state::{AppState, BodyKind};
+use planora_feature::UcsPart;
 use planora_feature::{
     EdgeRef, FaceRef, FeatureError, FeatureKind, SelectionSetId, SetItem, VertexRef, resolve_edge,
     resolve_face,
@@ -97,6 +98,9 @@ impl AppState {
             // unverändert; offener Punkt): Sie zählen bei „Auswahlmenge anlegen“ als ausgelassen.
             Pick::Point(_) => None,
             // Ebenso Benutzerkoordinatensysteme und ihre Kinder (TP 7 E3).
+            Pick::UcsPart(crate::ucs_part::ORIGIN, UcsPart::Axis(a)) => {
+                Some(SetItem::OriginAxis(a))
+            }
             Pick::Ucs(_) | Pick::UcsPart(..) => None,
             Pick::OriginPlane(p) => Some(SetItem::OriginPlane(p)),
             Pick::Canvas(id) => Some(SetItem::Canvas(id)),
@@ -337,7 +341,9 @@ impl AppState {
                 matches!(kind(*id), Some(FeatureKind::Canvas(_))).then_some(Pick::Canvas(*id))
             }
             SetItem::OriginPlane(p) => Some(Pick::OriginPlane(*p)),
-            SetItem::OriginAxis(_) => None,
+            SetItem::OriginAxis(a) => {
+                Some(Pick::UcsPart(crate::ucs_part::ORIGIN, UcsPart::Axis(*a)))
+            }
         }
     }
 

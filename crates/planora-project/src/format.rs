@@ -996,6 +996,10 @@ pub struct SichtbarkeitDto {
     /// Eingeblendete Grundebenen.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grundebenen: Vec<GrundebeneDto>,
+    /// Eingeblendeter Ursprungspunkt und eingeblendete Ursprungsachsen (ab Format 54); fehlt,
+    /// solange keines davon an ist.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ursprung: Vec<BksTeilArtDto>,
     /// Eingeblendete Kinder der Benutzerkoordinatensysteme (ab Format 41).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bks_teile: Vec<BksTeilDto>,
@@ -1040,6 +1044,9 @@ pub struct IsolierungDto {
     /// Durch die Isolierung ausgeblendete Grundebenen.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grundebenen: Vec<GrundebeneDto>,
+    /// Durch die Isolierung ausgeblendeter Ursprungspunkt und Ursprungsachsen (ab Format 54).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ursprung: Vec<BksTeilArtDto>,
 }
 
 /// Ein Kind eines Benutzerkoordinatensystems (ab Format 41): das Feature und welches Kind.

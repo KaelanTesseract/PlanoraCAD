@@ -180,6 +180,7 @@ fn convert(state: &AppState, pick: Pick) -> Option<DirectionRef> {
         Pick::UcsPart(id, part) => {
             crate::ucs_part::check(state, id).ok()?;
             match part {
+                UcsPart::Axis(a) if id == crate::ucs_part::ORIGIN => Some(DirectionRef::Axis(a)),
                 UcsPart::Axis(a) => Some(DirectionRef::UcsAxis(id, a)),
                 UcsPart::Plane(p) => Some(DirectionRef::Plane(PlaneBase::Ucs(id, p))),
                 UcsPart::Origin => None,

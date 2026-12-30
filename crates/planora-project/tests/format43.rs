@@ -129,6 +129,7 @@ fn isolation_round_trips() {
         hidden_features: BTreeSet::from([s]),
         hidden_groups: BTreeSet::from([g]),
         hidden_origin: [false, true, false],
+        hidden_origin_parts: [false; 4],
     });
     d.set_visibility(v);
     let snap = d.snapshot();
@@ -195,6 +196,7 @@ fn empty_layers_fall_back() {
         hidden_features: BTreeSet::new(),
         hidden_groups: BTreeSet::new(),
         hidden_origin: [false; 3],
+        hidden_origin_parts: [false; 4],
     });
     d.set_visibility(v);
     assert_eq!(format_of(&encode_version(&d.snapshot()).unwrap()), 43);
@@ -243,6 +245,7 @@ fn ucs_alone_stays_41_and_a_lock_moves_it_to_43() {
         hidden_features: BTreeSet::from([u]),
         hidden_groups: BTreeSet::new(),
         hidden_origin: [false; 3],
+        hidden_origin_parts: [false; 4],
     });
     d.set_visibility(v);
     let snap = d.snapshot();
@@ -276,6 +279,7 @@ fn an_empty_isolation_is_never_written() {
         hidden_features: BTreeSet::new(),
         hidden_groups: BTreeSet::new(),
         hidden_origin: [false; 3],
+        hidden_origin_parts: [false; 4],
     });
     assert!(!needs_format_43(&snap));
     let text = encode_version(&snap).unwrap();
@@ -351,6 +355,7 @@ fn axis_alone_stays_42_and_a_lock_moves_it_to_43() {
         hidden_features: BTreeSet::from([s]),
         hidden_groups: BTreeSet::new(),
         hidden_origin: [false; 3],
+        hidden_origin_parts: [false; 4],
     });
     d.set_visibility(v);
     let snap = d.snapshot();

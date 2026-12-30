@@ -1036,7 +1036,9 @@ impl RevolveForm {
             }
             PlaneClick::View(Pick::UcsPart(id, UcsPart::Axis(a))) => {
                 check_click(state, click, self.editing())?;
-                Ok(AxisChoice::Other(RevolveAxisRef::Axis(AxisRef::Ucs(id, a))))
+                Ok(AxisChoice::Other(RevolveAxisRef::Axis(
+                    crate::ucs_part::axis_ref(id, a),
+                )))
             }
             _ => Err(wrong()),
         }

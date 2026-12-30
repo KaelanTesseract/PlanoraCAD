@@ -196,6 +196,7 @@ fn target_feature(state: &AppState, t: Target) -> Option<FeatureId> {
                 Some(id.owner())
             }
             // Ein Kind eines BKS hat keinen eigenen Schritt: Es gilt das BKS.
+            Pick::UcsPart(crate::ucs_part::ORIGIN, _) => None,
             Pick::Ucs(id) | Pick::UcsPart(id, _) => Some(id),
             Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. } => Some(sketch),
             Pick::OriginPlane(_) => None,
@@ -331,6 +332,11 @@ fn target_points(state: &AppState, t: Target) -> Vec<DVec3> {
             Pick::Canvas(id) => canvas_points(state, id),
             // BKS: der Ursprung wie ein Konstruktionspunkt (das Dreibein hat Bildschirmgröße);
             // seine Kinder wie Punkt, Achse und Ebene.
+            Pick::UcsPart(crate::ucs_part::ORIGIN, UcsPart::Origin) => vec![DVec3::ZERO],
+            Pick::UcsPart(crate::ucs_part::ORIGIN, UcsPart::Axis(a)) => {
+                let (a, b) = planora_feature::axes::origin_axis_segment(a);
+                vec![a, b]
+            }
             Pick::Ucs(id) | Pick::UcsPart(id, UcsPart::Origin) => state
                 .document
                 .is_active(id)

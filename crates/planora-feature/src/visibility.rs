@@ -10,6 +10,7 @@
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, StandardPlane};
 use crate::pattern::construct::construction_source;
 use crate::pattern::copy_names;
+use crate::planes::StdAxis;
 use crate::sketch_groups::SketchGroupId;
 use crate::ucs::UcsPart;
 use planora_drawing::BodyKey;
@@ -55,10 +56,12 @@ pub struct Isolation {
     pub hidden_groups: BTreeSet<SketchGroupId>,
     /// Durch die Isolierung ausgeblendete Grundebenen (XY, XZ, YZ).
     pub hidden_origin: [bool; 3],
+    /// Durch die Isolierung ausgeblendeter Ursprungspunkt und Ursprungsachsen (O, X, Y, Z).
+    pub hidden_origin_parts: [bool; 4],
 }
 
 /// Was im Browser ausgeblendet ist. Der Grundzustand zeigt alle Körper, Skizzen und
-/// Konstruktionsebenen, aber keine Grundebene und kein Kind eines Benutzerkoordinatensystems (wie
+/// Konstruktionsebenen, aber nichts vom Ursprung und kein Kind eines Benutzerkoordinatensystems (wie
 /// Fusion); nur Abweichungen stehen in der Datei.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Visibility {
@@ -68,6 +71,8 @@ pub struct Visibility {
     pub features: BTreeSet<FeatureId>,
     /// Eingeblendete Grundebenen (XY, XZ, YZ).
     pub origin_planes: [bool; 3],
+    /// Eingeblendeter Ursprungspunkt und eingeblendete Ursprungsachsen (O, X, Y, Z).
+    pub origin_parts: [bool; 4],
     /// Eingeblendete Kinder (O, X, Y, Z, XY, XZ, YZ) der Benutzerkoordinatensysteme.
     pub ucs_parts: BTreeSet<(FeatureId, UcsPart)>,
     pub folders: HiddenFolders,
@@ -82,6 +87,17 @@ fn origin_index(p: StandardPlane) -> usize {
         StandardPlane::XY => 0,
         StandardPlane::XZ => 1,
         StandardPlane::YZ => 2,
+    }
+}
+
+/// Platz des Ursprungspunkts oder einer Ursprungsachse in `[O, X, Y, Z]`; `None` für eine Ebene.
+pub fn origin_part_index(part: UcsPart) -> Option<usize> {
+    match part {
+        UcsPart::Origin => Some(0),
+        UcsPart::Axis(StdAxis::X) => Some(1),
+        UcsPart::Axis(StdAxis::Y) => Some(2),
+        UcsPart::Axis(StdAxis::Z) => Some(3),
+        UcsPart::Plane(_) => None,
     }
 }
 
