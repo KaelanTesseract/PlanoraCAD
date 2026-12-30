@@ -5847,6 +5847,8 @@ impl AppState {
         // Eine nur für den Wahlmodus eingeblendete Grundebene (im Baum ausgeblendet) steht hinter
         // jedem anderen Treffer zurück, auch hinter einer sichtbaren Grundebene: Sie geht durch
         // das Modell und soll nichts dahinter verdecken. Sie zählt nur ohne anderen Treffer.
+        // Ausnahme ist die Wahl der Skizzenebene (wie Fusion): Dort sind die Grundebenen das
+        // Angebot, und die vordere gewinnt gegen Fläche oder Ebene dahinter.
         let shown = filter
             .planes
             .then(|| {
@@ -5855,16 +5857,8 @@ impl AppState {
                 })
             })
             .flatten();
-        let Some((plane, t)) = shown else {
-            if hit.is_some() || !filter.planes {
-                return hit.map(PlaneClick::View);
-            }
-            return self
-                .nearest_origin_hit_where(cam, cursor, viewport, |p| !self.origin_plane_in_view(p))
-                .map(|(p, _)| PlaneClick::Standard(p));
-        };
         // Abstand des anderen Treffers; Ecken und Kanten liegen vorn.
-        let front = match hit {
+        let front = || match hit {
             None => None,
             Some(Pick::Face(_)) => self
                 .nearest_face_hit(cam, cursor, viewport)
@@ -5874,7 +5868,22 @@ impl AppState {
                 .map(|(_, d)| d),
             Some(_) => Some(f64::NEG_INFINITY),
         };
-        match (hit, front) {
+        let Some((plane, t)) = shown else {
+            if !filter.planes || hit.is_some() && self.pending_pick.is_none() {
+                return hit.map(PlaneClick::View);
+            }
+            let offered = self
+                .nearest_origin_hit_where(cam, cursor, viewport, |p| !self.origin_plane_in_view(p));
+            // Liegt eine Fläche in der Grundebene, bleibt es bei der Fläche.
+            return match (offered, hit) {
+                (Some((_, t)), Some(h)) if front().is_none_or(|d| d <= t + 1e-4 * t.abs()) => {
+                    Some(PlaneClick::View(h))
+                }
+                (Some((p, _)), _) => Some(PlaneClick::Standard(p)),
+                (None, h) => h.map(PlaneClick::View),
+            };
+        };
+        match (hit, front()) {
             (Some(h), Some(d)) if d <= t => Some(PlaneClick::View(h)),
             _ => Some(PlaneClick::Standard(plane)),
         }
