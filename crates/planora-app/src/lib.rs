@@ -249,6 +249,7 @@ pub mod update_install;
 pub mod versions_panel;
 pub mod view_panes;
 pub mod viewport;
+pub(crate) mod window_escape;
 pub mod window_select;
 pub mod window_target;
 pub mod workarea_switcher;

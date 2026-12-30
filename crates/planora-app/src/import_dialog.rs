@@ -280,6 +280,14 @@ impl ImportDialog {
             .show_with_footer(
                 ctx,
                 |ui| {
+                    // Esc wie „Abbrechen“: beim Lesen endet das Lesen, sonst schließt das Fenster.
+                    if crate::window_escape::pressed(ui) {
+                        if loading.is_some() {
+                            cancel = true;
+                        } else {
+                            close = true;
+                        }
+                    }
                     ui.strong(tr!("meshimport-choose"));
                     body_action = chooser.borrow_mut().show_body(ui, places);
                     if let Some(f) = loading {

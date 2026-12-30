@@ -872,6 +872,8 @@ mod visibility;
 mod visual_style;
 #[path = "wide_dialogs.rs"]
 mod wide_dialogs;
+#[path = "window_escape.rs"]
+mod window_escape;
 #[path = "window_pairs.rs"]
 mod window_pairs;
 #[path = "window_select.rs"]
