@@ -3,12 +3,13 @@
 
 use crate::state::{Body, BodyKind, mesh_stamp};
 use planora_exchange::{ExchangeMesh, MeshReport, MeshTransform, SMOOTH_ANGLE_DEG, shade};
-use planora_feature::BodyRef;
+use planora_feature::{BodyRef, VisibleMesh};
 use planora_i18n::tr;
 use planora_kernel::{Id, Solid};
 use planora_math::{DQuat, DVec3, EulerRot};
 use planora_mesh::{FaceRange, Mesh, mass_properties};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Ab so vielen Dreiecken zeigt die Ansicht nur jedes k-te Dreieck (Spec §11); gespeichert und
 /// exportiert wird immer das ganze Netz.
@@ -67,16 +68,52 @@ pub fn display_mesh(mesh: &ExchangeMesh, t: &MeshTransform, max_triangles: usize
     (out, stride > 1)
 }
 
+/// Woraus ein Netz-Körper gebaut ist. Stimmt alles überein, ist er derselbe und wird übernommen
+/// ([`AppState::refresh`](crate::state::AppState::refresh)).
+#[derive(Clone, Debug)]
+pub struct MeshOrigin {
+    mesh: Arc<ExchangeMesh>,
+    transform: MeshTransform,
+    max_triangles: usize,
+}
+
+impl MeshOrigin {
+    pub(crate) fn new(v: &VisibleMesh<'_>, max_triangles: usize) -> MeshOrigin {
+        MeshOrigin {
+            mesh: Arc::clone(v.mesh),
+            transform: v.transform,
+            max_triangles,
+        }
+    }
+
+    /// Dasselbe geteilte Netz (nicht nur ein gleiches) in derselben Lage mit derselben
+    /// Obergrenze der Dreiecke?
+    pub(crate) fn same(&self, other: &MeshOrigin) -> bool {
+        Arc::ptr_eq(&self.mesh, &other.mesh)
+            && self.transform == other.transform
+            && self.max_triangles == other.max_triangles
+    }
+}
+
+/// Zahl der seit Programmstart gebauten Netz-Körper.
+static BUILT: AtomicUsize = AtomicUsize::new(0);
+
+/// So viele Netz-Körper hat [`make_body`] bisher gebaut (nur für die Tests).
+#[doc(hidden)]
+pub fn built_meshes() -> usize {
+    BUILT.load(Ordering::Relaxed)
+}
+
 /// Körper der Oberfläche für einen Netz-Körper: Anzeige-Netz, Volumen, Oberfläche und Hülle
 /// aus dem ganzen Netz, leeres `Solid`.
-pub fn make_body(
+pub(crate) fn make_body(
     name: String,
     source: BodyRef,
-    mesh: &ExchangeMesh,
-    t: &MeshTransform,
+    origin: MeshOrigin,
     report: MeshReport,
-    max_triangles: usize,
 ) -> Body {
+    BUILT.fetch_add(1, Ordering::Relaxed);
+    let (mesh, t, max_triangles) = (&*origin.mesh, &origin.transform, origin.max_triangles);
     let placed = mesh.placed(t);
     let mass = mass_properties(&placed);
     let bounds = placed.positions.iter().fold(
@@ -102,6 +139,7 @@ pub fn make_body(
         exact_bounds: None,
         mesh_inexact: false,
         mesh_report: Some(report),
+        mesh_origin: Some(origin),
         preview,
     }
 }

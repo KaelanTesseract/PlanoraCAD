@@ -239,6 +239,8 @@ pub struct Body {
     pub mesh_inexact: bool,
     /// Prüfbericht des Netzes; nur bei Netz-Körpern (Spec §6).
     pub mesh_report: Option<MeshReport>,
+    /// Woraus er gebaut ist; nur bei Netz-Körpern.
+    pub(crate) mesh_origin: Option<crate::mesh_body::MeshOrigin>,
     /// Die Ansicht zeigt nur einen Teil der Dreiecke (Netz-Körper über `display_triangles`).
     pub preview: bool,
 }
@@ -2202,18 +2204,33 @@ impl AppState {
             }
         }
         for v in self.document.visible_meshes() {
-            let report = *self
-                .mesh_reports
-                .entry(v.mesh_id)
-                .or_insert_with(|| check_mesh(v.mesh));
-            bodies.push(crate::mesh_body::make_body(
-                v.name.clone(),
-                v.body,
-                v.mesh,
-                &v.transform,
-                report,
-                self.display_triangles,
-            ));
+            // Dasselbe Netz in derselben Lage: der Körper von vorher, sonst der aus dem
+            // Hintergrund. Ein großes Netz neu zu bauen dauert Sekunden.
+            let origin = crate::mesh_body::MeshOrigin::new(&v, self.display_triangles);
+            let same = |b: &&Body| {
+                b.source == v.body && b.mesh_origin.as_ref().is_some_and(|o| o.same(&origin))
+            };
+            let before = self.bodies.iter().find(same).cloned();
+            let ready = before.or_else(|| crate::background::mesh_body(v.body, &origin));
+            let body = match ready {
+                Some(body) => Body {
+                    name: v.name.clone(),
+                    ..body
+                },
+                None => {
+                    let report = *self
+                        .mesh_reports
+                        .entry(v.mesh_id)
+                        .or_insert_with(|| check_mesh(v.mesh));
+                    let body = crate::mesh_body::make_body(v.name.clone(), v.body, origin, report);
+                    crate::background::keep_mesh_body(&body);
+                    body
+                }
+            };
+            if let Some(report) = body.mesh_report {
+                self.mesh_reports.insert(v.mesh_id, report);
+            }
+            bodies.push(body);
         }
         self.mesh_reports
             .retain(|id, _| self.document.mesh(*id).is_some());
@@ -4479,6 +4496,7 @@ impl AppState {
             exact_bounds,
             mesh_inexact,
             mesh_report: None,
+            mesh_origin: None,
             preview: false,
         })
     }

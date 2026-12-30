@@ -7,6 +7,7 @@
 //! hinterlässt nichts, und der Befehl bleibt ein Rückgängig-Schritt.
 
 use crate::jobs::{Job, Poll};
+use crate::mesh_body::MeshOrigin;
 use crate::msg::Msg;
 use crate::state::{AppState, Body};
 use crate::thread_strokes::{ThreadCache, ThreadEntry};
@@ -30,6 +31,8 @@ type Bodies = HashMap<(BodyRef, u64), Body>;
 #[derive(Default)]
 struct Extras {
     bodies: Bodies,
+    /// Neu gebaute Netz-Körper; jeder gilt nur für sein Netz in seiner Lage.
+    meshes: HashMap<BodyRef, Body>,
     /// Die Gewindelinien nach dem Befehl.
     threads: Option<ThreadEntry>,
 }
@@ -77,6 +80,27 @@ pub(crate) fn body<E>(
         }
     });
     Ok(body)
+}
+
+/// Der im Voraus gebaute Netz-Körper `r`, wenn er aus genau `origin` gebaut ist.
+pub(crate) fn mesh_body(r: BodyRef, origin: &MeshOrigin) -> Option<Body> {
+    STORE.with(|s| match &mut *s.borrow_mut() {
+        Store::Replay(all) => all
+            .meshes
+            .get(&r)
+            .is_some_and(|b| b.mesh_origin.as_ref().is_some_and(|o| o.same(origin)))
+            .then(|| all.meshes.remove(&r))?,
+        _ => None,
+    })
+}
+
+/// Hebt einen neu gebauten Netz-Körper beim Vorausrechnen auf.
+pub(crate) fn keep_mesh_body(body: &Body) {
+    STORE.with(|s| {
+        if let Store::Record(all) = &mut *s.borrow_mut() {
+            all.meshes.insert(body.source, body.clone());
+        }
+    });
 }
 
 /// Die Gewindelinien des neu gerechneten Dokuments: Das Vorausrechnen füllt `cache` und hebt den

@@ -386,6 +386,8 @@ mod named_views_ui;
 mod nav_bar;
 #[path = "nav_tools.rs"]
 mod nav_tools;
+#[path = "netz_nach_schritten.rs"]
+mod netz_nach_schritten;
 #[path = "no_hard_coded_colors.rs"]
 mod no_hard_coded_colors;
 #[path = "no_raw_text_edits.rs"]
