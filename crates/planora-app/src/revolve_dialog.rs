@@ -238,6 +238,14 @@ impl RevolveForm {
             f.profiles = ProfileInput::Faces(vec![r]);
             f.axis = AxisChoice::None;
             f.active = RevolveField::Axis;
+            // Die übrigen gewählten ebenen Flächen gehören dazu (wie Fusion).
+            if picked == state.primary_pick() {
+                for other in state.selection.items() {
+                    if matches!(other, Pick::Face(_)) && Some(*other) != picked {
+                        let _ = f.toggle_profile(state, PlaneClick::View(*other));
+                    }
+                }
+            }
         }
         f.refresh(state);
         f

@@ -1579,7 +1579,7 @@ fn stored_messages_follow_the_language() {
     let mut d = Draw::new();
 
     // Bearbeiten: veraltetes Fenster.
-    let (mut s, id, e) = box_with_fillet();
+    let (mut s, id, _) = box_with_fillet();
     let mut a = FeatureDialog::new(&s, id).unwrap();
     let mut b = FeatureDialog::new(&s, id).unwrap();
     with_lang(&german(), || {
@@ -1626,7 +1626,9 @@ fn stored_messages_follow_the_language() {
             &["Please click an edge in the view first."],
         );
     });
-    s.set_selection(Some(Pick::Edge(EdgeRef { body: 0, edge: e })));
+    // Die Kante des jetzigen Körpers: Die der Rundung gibt es nicht mehr.
+    let edge = s.bodies[0].solid.edges.iter().next().unwrap().0;
+    s.set_selection(Some(Pick::Edge(EdgeRef { body: 0, edge })));
     let mut small = BlendDialog::fillet();
     small.first = "0,00001".into();
     with_lang(&german(), || {
