@@ -5976,3 +5976,6 @@ Offen:
 
 - **Große STEP-Körper in der Zeichnung:** Ansichten brauchen je nach Körper lange. Gemessen an einer fremden Datei mit 494 Flächen: „Oben“ rund 4 Minuten, „Unten“ knapp 3 (vorher Abbruch nach über 10), an einer mit 572 Flächen je knapp 1 Minute. Die Zeit liegt in der Sichtprüfung, dem Teilen und der Umrissbildung.
 - **Vorschauen** liegen absichtlich ohne Tiefentest über dem Modell und scheinen durch davor liegende Körper.
+- **„Verrunden“ und „Fase“:** keine Vorschau und kein Pfeil am Maß (neue Funktion).
+- **Verrunden:** Vorab gewählte Flächen werden nicht als ihre Kanten übernommen (in Fusion nachmessen).
+- **Ausgeblendete Ebenen,** die im Browser gewählt sind, zeigen nur „Körper teilen“ und „Fläche teilen“, nicht etwa „Spiegeln“.

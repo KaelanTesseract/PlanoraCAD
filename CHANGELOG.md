@@ -143,6 +143,9 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Steht eine Achse senkrecht zur Skizze, nennt „Projizieren“ den Grund.
 - F6 passt die Ansicht auch bei offenem Befehlsfenster ein. Esc bricht das Ziehen an einem Griff auch ab, wenn ein Zahlenfeld aktiv war.
 - Eine lange Meldung unten links verkürzt die Werkzeugleiste nicht mehr. Der rote Hinweis beim Ziehen in der Zeitleiste ist breit genug zum Lesen.
+- Hast du vorher mehrere Kanten, Flächen oder Kurven gewählt, übernehmen „Verrunden“, „Fase“, „Extrudieren“, „Drehen“ und der Krümmungskamm alle davon, nicht nur die letzte.
+- Dokumente beginnen genau mit der Ansicht, die auch der Haus-Knopf zeigt.
+- Viele offene Tabs verdrängen das Programmzeichen nicht mehr.
 
 **Zeichnung**
 
