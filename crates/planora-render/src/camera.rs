@@ -65,8 +65,9 @@ impl Default for OrbitCamera {
 impl OrbitCamera {
     /// Vorgabewerte der Umlaufkamera.
     pub const DEFAULT_DISTANCE: f32 = 150.0;
-    pub const DEFAULT_YAW: f32 = -0.8;
-    pub const DEFAULT_PITCH: f32 = 0.5;
+    /// Der Blick beim Start ist der des Haus-Knopfs ([`Self::home`]).
+    pub const DEFAULT_YAW: f32 = ISO_VIEW.0;
+    pub const DEFAULT_PITCH: f32 = ISO_VIEW.1;
 
     /// Kamera mit Ziel, Abstand und Winkeln; alle übrigen Werte wie bei `Default`.
     pub fn from_yaw_pitch(target: Vec3, distance: f32, yaw: f32, pitch: f32) -> Self {
