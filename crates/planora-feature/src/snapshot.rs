@@ -440,6 +440,7 @@ impl Document {
             1,
             HashMap::new(),
             compound,
+            None,
         )?;
         doc.edits = 0;
         doc.drawing_edits = 0;
@@ -519,6 +520,7 @@ impl Document {
             self.next_version,
             carry,
             compound,
+            Some(self),
         )?;
         doc.edits = self.edits + 1;
         doc.drawing_edits = self.drawing_edits + 1;
@@ -531,10 +533,41 @@ impl Document {
         Ok(RestoreKind::Full)
     }
 
+    /// Gibt Schritten, die in `earlier` mit demselben Inhalt stehen, dessen Version und Ergebnis.
+    /// Ob es noch gilt, entscheidet danach die Neuberechnung wie nach jeder Änderung am Schlüssel
+    /// der Eingaben ([`Document::cache_key`]): Eine Version steht nie für zwei Inhalte, ein Ergebnis
+    /// aus anderen Eingaben passt also nicht.
+    fn carry_results(&mut self, earlier: &Document) {
+        // Gleiche Kennung heißt gleiches Netz bzw. gleiche STEP-Form; sonst gilt nichts mehr.
+        fn agree<K: Ord, V>(a: &BTreeMap<K, Arc<V>>, b: &BTreeMap<K, Arc<V>>) -> bool {
+            a.iter()
+                .all(|(k, v)| b.get(k).is_none_or(|w| Arc::ptr_eq(v, w)))
+        }
+        if !agree(&self.meshes, &earlier.meshes) || !agree(&self.step_shapes, &earlier.step_shapes)
+        {
+            return;
+        }
+        let same_parameters = self.parameters == earlier.parameters;
+        let old: HashMap<FeatureId, &Feature> =
+            earlier.features.iter().map(|f| (f.id, f)).collect();
+        for f in &mut self.features {
+            let Some(o) = old.get(&f.id).filter(|o| o.issue.is_none()) else {
+                continue;
+            };
+            let free = same_parameters || !crate::formulas::has_formulas(&f.kind, &f.formulas);
+            if free && o.kind == f.kind && o.formulas == f.formulas {
+                f.version = o.version;
+                f.result = o.result.clone();
+                f.failed = o.failed.clone();
+            }
+        }
+    }
+
     /// Baut und berechnet ein Dokument aus einem Snapshot. Netze, die als derselbe `Arc` in
     /// `known` liegen, gelten als geprüft; Versionen beginnen bei `first_version`. `carry`: die
     /// Ergebnis-Skizzen vor dem Neubau je Feature, Rückfall für die erste Berechnung
-    /// ([`Document::carried_sketches`]).
+    /// ([`Document::carried_sketches`]). `earlier`: das Dokument vor dem Neubau, dessen Ergebnisse
+    /// unveränderte Schritte behalten.
     fn build(
         s: Snapshot,
         chord_tolerance: f64,
@@ -542,6 +575,7 @@ impl Document {
         first_version: u64,
         carry: HashMap<FeatureId, Sketch>,
         compound: crate::plugin_bodies::CompoundBuilds,
+        earlier: Option<&Document>,
     ) -> Result<Document, FeatureError> {
         let bad = |m: String| FeatureError::InvalidInput(m);
         // Ab 2³² beginnen die Kennungen der Kopien.
@@ -665,6 +699,9 @@ impl Document {
         }
         for idx in 0..doc.features.len() {
             doc.check_references(&doc.features[idx].kind, idx)?;
+        }
+        if let Some(earlier) = earlier {
+            doc.carry_results(earlier);
         }
         doc.set_drawings(s.drawings, s.next_drawing)?;
         if let Some(p) = &s.project_info {

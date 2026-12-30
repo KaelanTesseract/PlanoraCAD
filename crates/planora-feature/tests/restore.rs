@@ -14,6 +14,7 @@ use planora_feature::*;
 use planora_kernel::Solid;
 use planora_math::{DVec3, Tolerance};
 use planora_sketch::Sketch;
+use planora_sketch::helpers::ProjectStyle;
 use std::sync::Arc;
 
 const A4: Sheet = Sheet {
@@ -314,6 +315,10 @@ fn restore_full_roundtrip() {
     assert_eq!(next.0, a.next_id);
 }
 
+fn versions(d: &Document) -> Vec<(FeatureId, u64)> {
+    d.features().iter().map(|f| (f.id, f.version())).collect()
+}
+
 #[test]
 fn counters_keep_rising() {
     let mut r = rich();
@@ -332,14 +337,23 @@ fn counters_keep_rising() {
     let c2 = counters(&r.doc);
     assert!(c2.0 > c1.0 && c2.1 > c1.1, "{c1:?} → {c2:?}");
     assert!(c0 != c1 && c1 != c2 && c0 != c2);
-    // Feature-Versionen werden nicht wiederverwendet (Dialoge erkennen veraltete Kopien).
-    let v_before: Vec<u64> = r.doc.features().iter().map(|f| f.version()).collect();
+    // Eine Feature-Version steht nie für zwei Inhalte (Dialoge erkennen veraltete Kopien): Ein
+    // unveränderter Schritt behält seine, jeder andere bekommt eine neue.
+    let before: Vec<(FeatureId, u64)> = versions(&r.doc);
     assert_eq!(r.doc.restore(b.clone()), Ok(RestoreKind::Full));
+    let after = versions(&r.doc);
+    assert_eq!(after.len(), before.len() + 1);
+    assert_eq!(after[..before.len()], before);
+    let highest = before.iter().map(|(_, v)| *v).max().unwrap();
+    assert!(after[before.len()].1 > highest);
+    let changed = before[0].0;
+    r.doc.update(changed, |k| *k = bx(9.0)).unwrap();
+    let edited = r.doc.feature(changed).unwrap().version();
+    assert_eq!(r.doc.restore(b.clone()), Ok(RestoreKind::Full));
+    let back = r.doc.feature(changed).unwrap().version();
     assert!(
-        r.doc
-            .features()
-            .iter()
-            .all(|f| v_before.iter().all(|v| f.version() > *v))
+        back > edited && edited > highest,
+        "{highest} {edited} {back}"
     );
 
     // Gegenprobe: aus dem Bild neu gebaut wären beide Zähler 0.
@@ -485,7 +499,7 @@ fn known_meshes_not_revalidated() {
     assert_eq!(mesh_validations(), n0 + 1, "neuer Arc wird geprüft");
 
     let n1 = mesh_validations();
-    Document::from_snapshot(a.clone(), 0.05).unwrap();
+    Document::from_snapshot(a.clone(), CHORD).unwrap();
     assert_eq!(mesh_validations(), n1 + 1, "Laden prüft wie bisher");
 
     // Ein neuer, kaputter Arc wird abgewiesen.
@@ -584,4 +598,166 @@ fn renamed_sketch_with_same_revision_is_restored() {
     assert_eq!(sf.sketch.name, "Umbenannt");
     assert_eq!(sf.sketch.revision(), revision);
     assert!(r.doc.snapshot().same_content(&renamed));
+}
+
+/// Sehnentoleranz von [`Document::new`].
+const CHORD: f64 = 0.05;
+
+/// Alles, was ein Neurechnen ergibt: Zustand, Warnung, Körper und Skizzen.
+fn computed(d: &Document) -> Vec<String> {
+    let bodies = d.visible_bodies();
+    let bodies = bodies.iter().map(|b| format!("{:?} {:?}", b.body, b.solid));
+    let steps = d.features().iter().map(|f| {
+        // Ohne Änderungszähler und Löserspeicher: Sie hängen vom Weg ab, nicht vom Ergebnis.
+        let sketch = d.sketch_of(f.id).map(|sk| {
+            let text = format!("{sk:?}");
+            let (head, rest) = text.split_once(" revision: ").unwrap();
+            let (_, tail) = rest.split_once("solver_path").unwrap();
+            format!("{head}{tail}")
+        });
+        format!(
+            "{:?} {:?} {:?} {sketch:?}",
+            f.id,
+            f.status,
+            f.warning().map(str::to_string)
+        )
+    });
+    bodies.chain(steps).collect()
+}
+
+/// Quader mit Formel, Skizze mit projizierter Kante daraus, Verschieben, zweiter Quader und
+/// Verbinden beider.
+fn chained() -> (Document, [FeatureId; 5], ParamId) {
+    let mut d = Document::new();
+    let p = d
+        .add_parameter("Breite", "10", ParamUnit::Length, "")
+        .unwrap();
+    let formulas = Formulas::from([(FieldKey::Breite, "Breite".to_string())]);
+    let a = d
+        .add_feature_with_formulas("Quader 1", bx(10.0), formulas)
+        .unwrap();
+    let first = |feature| BodyRef { feature, index: 0 };
+    let solid = d.body(first(a)).unwrap();
+    let on_axis = |p: DVec3| p.y.abs() < 1e-9 && p.z.abs() < 1e-9;
+    let (edge, e) = solid
+        .edges
+        .iter()
+        .find(|(_, e)| {
+            on_axis(solid.vertices[e.start].point) && on_axis(solid.vertices[e.end].point)
+        })
+        .unwrap();
+    let source = CopySource::Edge(EdgeRef::from_edge(solid, edge, &Tolerance::default()).unwrap());
+    let mut sf = sketch_feature();
+    let style = ProjectStyle {
+        construction: false,
+    };
+    let c = sf
+        .sketch
+        .add_projected_curve(&e.curve, e.t0, e.t1, style)
+        .unwrap();
+    sf.copies.push(EdgeCopy::new(c, source));
+    let sk = d.add_feature("Skizze 1", FeatureKind::Sketch(sf)).unwrap();
+    let delta = DVec3::new(0.0, 0.0, 5.0);
+    let moved = FeatureKind::Move {
+        body: first(a),
+        delta,
+    };
+    let m = d.add_feature("Verschieben", moved).unwrap();
+    let b = d.add_feature("Quader 2", bx(6.0)).unwrap();
+    let cut = FeatureKind::Boolean {
+        op: planora_kernel::BoolOp::Difference,
+        target: first(m),
+        tool: first(b),
+    };
+    let u = d.add_feature("Abzug", cut).unwrap();
+    for id in [a, sk, m, b, u] {
+        assert_eq!(d.feature(id).unwrap().status, FeatureStatus::Ok);
+    }
+    (d, [a, sk, m, b, u], p)
+}
+
+/// Strg+Z nach einer leeren Skizze: Kein Schritt davor rechnet neu, seine Körper bleiben dieselben.
+#[test]
+fn unchanged_steps_keep_their_result() {
+    let (mut d, ids, _) = chained();
+    let before = d.snapshot();
+    let versions = |d: &Document| ids.map(|id| d.result_version(id));
+    let old = versions(&d);
+    d.add_feature("Leer", FeatureKind::Sketch(sketch_feature()))
+        .unwrap();
+    assert_eq!(d.restore(before).unwrap(), RestoreKind::Full);
+    assert_eq!(versions(&d), old);
+    // Eine Änderung am Anfang rechnet nur, was davon abhängt.
+    let [a, sk, m, b, u] = ids;
+    let before = d.snapshot();
+    d.update(m, |k| {
+        if let FeatureKind::Move { delta, .. } = k {
+            *delta = DVec3::new(0.0, 0.0, 4.0);
+        }
+    })
+    .unwrap();
+    d.restore(before).unwrap();
+    let new = versions(&d);
+    assert_eq!((new[0], new[1], new[3]), (old[0], old[1], old[3]));
+    assert_ne!(
+        (new[2], new[4]),
+        (old[2], old[4]),
+        "{a:?} {sk:?} {b:?} {u:?}"
+    );
+}
+
+/// Von jedem Stand in jeden: Das Ergebnis ist genau das eines vollen Neurechnens.
+#[test]
+fn kept_results_equal_a_full_rebuild() {
+    let (mut d, [a, sk, m, b, u], p) = chained();
+    let mut states = vec![d.snapshot()];
+    let width = |formula: &str| ParamEdit {
+        name: "Breite".into(),
+        formula: formula.into(),
+        unit: ParamUnit::Length,
+        comment: String::new(),
+    };
+    d.set_parameter(p, width("12")).unwrap();
+    states.push(d.snapshot());
+    // Mit Breite 0 ist der erste Schritt fehlerhaft, die übrigen stehen still.
+    d.set_parameter(p, width("0")).unwrap();
+    states.push(d.snapshot());
+    d.set_parameter(p, width("10")).unwrap();
+    d.set_suppressed(b, true).unwrap();
+    states.push(d.snapshot());
+    d.set_suppressed(b, false).unwrap();
+    d.update(b, |k| *k = bx(7.0)).unwrap();
+    states.push(d.snapshot());
+    d.set_marker(3).unwrap();
+    states.push(d.snapshot());
+    d.set_marker(5).unwrap();
+    d.move_steps(&[b], DropTarget::Before(sk), DropGroup::Outside)
+        .unwrap();
+    states.push(d.snapshot());
+    d.delete(u).unwrap();
+    states.push(d.snapshot());
+    d.update(m, |k| {
+        if let FeatureKind::Move { delta, .. } = k {
+            *delta = DVec3::X;
+        }
+    })
+    .unwrap();
+    states.push(d.snapshot());
+    d.add_feature("Leer", FeatureKind::Sketch(sketch_feature()))
+        .unwrap();
+    states.push(d.snapshot());
+    assert!(d.feature(a).is_some());
+    let full: Vec<Vec<String>> = states
+        .iter()
+        .map(|s| computed(&Document::from_snapshot(s.clone(), CHORD).unwrap()))
+        .collect();
+    for i in 0..states.len() {
+        for j in 0..states.len() {
+            let mut doc = Document::from_snapshot(states[i].clone(), CHORD).unwrap();
+            doc.restore(states[j].clone()).unwrap();
+            assert_eq!(computed(&doc), full[j], "von {i} nach {j}");
+            doc.restore(states[i].clone()).unwrap();
+            assert_eq!(computed(&doc), full[i], "von {j} zurück nach {i}");
+        }
+    }
 }
