@@ -10,6 +10,7 @@ pub mod assembly;
 pub mod error;
 pub mod extent;
 pub mod geom;
+pub mod heal;
 pub mod import;
 pub mod index;
 pub mod lex;

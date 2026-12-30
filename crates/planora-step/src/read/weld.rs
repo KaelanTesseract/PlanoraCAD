@@ -514,6 +514,13 @@ pub fn tighten_vertices(raw: &mut RawBody, tol: f64) {
             moved[v] = Some(p);
         }
     }
+    apply_moves(raw, moved, tol);
+}
+
+/// Setzt verschobene Ecken: Geraden laufen danach durch ihre neuen Ecken (wenn beide höchstens
+/// `tol` neben der alten Geraden liegen), die Parameter der übrigen Kanten werden neu bestimmt.
+pub(crate) fn apply_moves(raw: &mut RawBody, moved: Vec<Option<DVec3>>, tol: f64) {
+    let linear = Tolerance::default().linear;
     for e in &mut raw.edges {
         let (a, b) = (moved[e.start], moved[e.end]);
         if a.is_none() && b.is_none() {

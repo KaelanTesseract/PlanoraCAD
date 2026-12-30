@@ -130,6 +130,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - „Projizieren“ nennt den Grund, wenn eine Achse senkrecht zur Skizze steht.
 - F6 passt die Ansicht auch bei offenem Befehlsfenster ein.
 - Der Pfeil an Rundung und Fase bleibt auf runden Werten und springt nicht mehr auf krumme.
+- STEP-Dateien aus anderen Programmen, deren Kanten ein wenig neben den Flächen liegen, lassen sich jetzt einlesen (bis zur Genauigkeit der Datei, höchstens 0,01 mm). Vorher kam „Die Kante … liegt nicht auf der Fläche“.
 
 ### Hinweise
 

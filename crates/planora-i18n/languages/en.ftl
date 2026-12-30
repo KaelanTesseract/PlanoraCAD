@@ -3726,6 +3726,10 @@ step-r-face-side-unclear = The side of the face { $face } is not clear: it has n
 step-r-edge-off-faces = The edge at { $place } does not lie on its faces.
 step-r-accuracy-unknown = File accuracy unknown (assumed { $mm } { $unit }): calculating with this body may fail.
 step-r-accuracy-coarse = File accuracy { $mm } { $unit }: calculating with this body may fail.
+step-r-healed = { $count ->
+    [one] One edge was up to { $mm } { $unit } off its faces and was corrected while reading.
+   *[other] { $count } edges were up to { $mm } { $unit } off their faces and were corrected while reading.
+}
 step-r-body-far = The body lies more than 1,000 km from the origin.
 step-r-gap = Gap of { $gap } { $unit } at the edge at { $at }.
 step-r-body-invalid-edge = The body is invalid: the edge at { $at } belongs to only one face.
