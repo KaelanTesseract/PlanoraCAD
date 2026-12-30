@@ -1,37 +1,20 @@
-//! Slice (Skizzen 12): Schnittebene an der Skizzenebene, Seite nach der Kamera.
+//! Slice (Skizzen 12): Schnittebene an der Skizzenebene, weggeschnitten wird die Seite der Normalen.
 
 use glam::DVec3;
 use planora_render::{SLICE_EPS, slice_cuts, slice_plane};
 
 #[test]
-fn slice_side_follows_camera() {
-    // Ebene z = 2 mit Normale +z; der Punkt liegt über der Ebene.
+fn slice_side_is_the_positive_normal() {
+    // Ebene z = 2 mit Normale +z: Der Teil über der Ebene fällt weg, gleich woher man blickt.
     let origin = DVec3::new(0.0, 0.0, 2.0);
-    let p = DVec3::new(3.0, -1.0, 4.0);
-    let above = slice_plane(origin, DVec3::Z, DVec3::new(0.0, 0.0, 50.0));
-    assert!(
-        slice_cuts(above, p),
-        "Kamera oben: der Teil über der Ebene fällt weg"
-    );
-    assert!(
-        !slice_cuts(above, DVec3::new(3.0, -1.0, 0.0)),
-        "der Teil hinter der Ebene bleibt"
-    );
-    // Kamera unter der Ebene: dieselbe Normale, die andere Seite wird geschnitten.
-    let below = slice_plane(origin, DVec3::Z, DVec3::new(0.0, 0.0, -50.0));
-    assert!(!slice_cuts(below, p), "Kamera unten: der obere Teil bleibt");
-    assert!(slice_cuts(below, DVec3::new(3.0, -1.0, 0.0)));
-    // Die Richtung der übergebenen Normalen spielt keine Rolle, nur die Kamera.
-    assert_eq!(
-        slice_plane(origin, -DVec3::Z, DVec3::new(0.0, 0.0, 50.0)),
-        above
-    );
-    // Kameraseite positiv: n·eye + d > 0.
-    let eye = DVec3::new(0.0, 0.0, 50.0);
-    let [nx, ny, nz, d] = above;
-    assert!(
-        f64::from(nx) * eye.x + f64::from(ny) * eye.y + f64::from(nz) * eye.z + f64::from(d) > 0.0
-    );
+    let (above, below) = (DVec3::new(3.0, -1.0, 4.0), DVec3::new(3.0, -1.0, 0.0));
+    let plane = slice_plane(origin, DVec3::Z);
+    assert!(slice_cuts(plane, above));
+    assert!(!slice_cuts(plane, below));
+    // Umgekehrte Skizzennormale: die andere Seite.
+    let plane = slice_plane(origin, -DVec3::Z);
+    assert!(!slice_cuts(plane, above));
+    assert!(slice_cuts(plane, below));
 }
 
 #[test]
@@ -40,8 +23,7 @@ fn slice_keeps_faces_in_the_plane() {
     // bleiben, damit die Fläche unter einer Skizze auf einer Körperfläche nicht verschwindet.
     let n = DVec3::new(1.0, 2.0, 2.0).normalize();
     let origin = DVec3::new(400.0, -250.0, 120.0);
-    let eye = origin + n * 300.0;
-    let plane = slice_plane(origin, n, eye);
+    let plane = slice_plane(origin, n);
     let along = DVec3::new(2.0, -1.0, 0.0).normalize();
     for k in [-300.0, 0.0, 300.0] {
         let q = origin + along * k;

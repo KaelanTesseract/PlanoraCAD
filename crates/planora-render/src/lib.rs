@@ -22,8 +22,8 @@ pub mod world_stroke;
 pub use camera::{OrbitCamera, Projection};
 pub use canvas::{CanvasDraw, CanvasTexture, CanvasVertex, canvas_hit, quad_vertices};
 pub use cap::{
-    BodyRange, CapVertex, HATCH_DARKEN, HATCH_SPACING_PX, SECTION_DARKEN, SectionDraw, SectionFill,
-    cap_bodies, cap_quad, cap_vertices, hatch_on,
+    BodyRange, CapCut, CapVertex, HATCH_DARKEN, HATCH_SPACING_PX, SECTION_DARKEN, SLICE_FILL,
+    SectionDraw, SectionFill, cap_bodies, cap_quad, cap_vertices, hatch_on,
 };
 pub use gpu::{ExitMode, analysis_build_running, prepare_exit};
 pub use grid::{

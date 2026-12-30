@@ -1387,13 +1387,22 @@ const SECTION_CONTOUR_WIDTH: f32 = 1.0;
 /// damit sie auch bei schrägem Blick nicht mit der Füllung flimmern.
 const SECTION_CONTOUR_DEPTH_BIAS: f32 = 2.0 * planora_render::STROKE_DEPTH_BIAS;
 
-/// Genaue Konturen des aktiven Querschnitts ([`crate::section_cache`]) als dunkle Linien mit
-/// Tiefenprüfung; solange der Auftrag läuft oder gezogen wird, fehlen sie.
+/// Genaue Konturen des aktiven Querschnitts und der Schnittflächen von Slice
+/// ([`crate::section_cache`]) als dunkle Linien mit Tiefenprüfung; solange der Auftrag läuft oder
+/// gezogen wird, fehlen sie. Schneiden beide, endet jede Kontur an der Ebene des anderen.
 pub fn section_contour_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVertex>) {
-    let paths = state.section_cache.contour_paths();
-    if paths.is_empty() || !view_usable(view) {
+    let (section, slice) = (
+        state.section_cache.contour_paths(),
+        state.slice_cache.contour_paths(),
+    );
+    if (section.is_empty() && slice.is_empty()) || !view_usable(view) {
         return;
     }
+    let cuts = state.active_cuts();
+    let paths = section
+        .iter()
+        .flat_map(|p| kept_parts(p, cuts.slice))
+        .chain(slice.iter().flat_map(|p| kept_parts(p, cuts.section)));
     let view = StrokeView {
         depth_bias: SECTION_CONTOUR_DEPTH_BIAS,
         // Parallel derselbe doppelte Versatz, linear.
@@ -1407,12 +1416,43 @@ pub fn section_contour_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
         push_stroke(
             out,
             &view,
-            path,
+            &path,
             SECTION_CONTOUR_WIDTH * view.pixels_per_point,
             color,
             None,
         );
     }
+}
+
+/// Die Teile des Linienzugs `path`, die `plane` nicht wegschneidet; an der Ebene genau getrennt.
+fn kept_parts(path: &[DVec3], plane: Option<[f32; 4]>) -> Vec<Vec<DVec3>> {
+    let Some(plane) = plane else {
+        return vec![path.to_vec()];
+    };
+    let [a, b, c, d] = plane.map(f64::from);
+    let limit = f64::from(planora_render::SLICE_EPS);
+    let side = |p: DVec3| a * p.x + b * p.y + c * p.z + d - limit;
+    let mut parts = Vec::new();
+    let mut part = Vec::new();
+    let mut last: Option<(DVec3, f64)> = None;
+    for &p in path {
+        let s = side(p);
+        if let Some((q, r)) = last
+            && (r > 0.0) != (s > 0.0)
+        {
+            part.push(q + (p - q) * (r / (r - s)));
+            if s > 0.0 {
+                parts.push(std::mem::take(&mut part));
+            }
+        }
+        if s <= 0.0 {
+            part.push(p);
+        }
+        last = Some((p, s));
+    }
+    parts.push(part);
+    parts.retain(|p| p.len() > 1);
+    parts
 }
 
 /// Konstruktionsebenen (Skizzen 6) als halbdurchsichtige orange Rechtecke mit Rand für die GPU
@@ -4297,7 +4337,7 @@ pub fn sketch_curve_under(state: &AppState, map: &Mapper, p: Pos2) -> Option<(Fe
         }
     }
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let cuts = state.active_cuts_for(&map.camera);
+    let cuts = state.active_cuts();
     found
         .into_iter()
         .find(|(.., at)| !covered_by_body(state, map, *at, cuts))

@@ -33,13 +33,10 @@ pub const FACE_SLOPE_SCALE: f32 = 2.0;
 pub const SLICE_EPS: f32 = 1e-3;
 
 /// Schnittebene von Slice (Skizzen 12) als `[n.x, n.y, n.z, d]` mit `n·x + d = 0`, `n`
-/// normiert. Das Vorzeichen folgt der Kamera: Die Seite von `eye` ist positiv, dort schneidet der
-/// Shader weg (`n·p + d > SLICE_EPS`). Dreht man die Kamera hinter die Ebene, wechselt die Seite.
-pub fn slice_plane(origin: DVec3, normal: DVec3, eye: DVec3) -> [f32; 4] {
-    let mut n = normal.normalize_or_zero();
-    if n.dot(eye - origin) < 0.0 {
-        n = -n;
-    }
+/// normiert. Weggeschnitten wird immer die Seite der Skizzennormalen `normal`
+/// (`n·p + d > SLICE_EPS`), gleich woher die Kamera blickt (gemessen 2026-12-30).
+pub fn slice_plane(origin: DVec3, normal: DVec3) -> [f32; 4] {
+    let n = normal.normalize_or_zero();
     let d = -n.dot(origin);
     [n.x as f32, n.y as f32, n.z as f32, d as f32]
 }
@@ -51,7 +48,7 @@ pub fn slice_cuts(plane: [f32; 4], p: DVec3) -> bool {
 }
 
 /// Schnittebene der Querschnittanalyse als `[n.x, n.y, n.z, d]` mit `n·x + d = 0`, `n` normiert.
-/// Anders als [`slice_plane`] hat die Ebene eine feste Seite: `hidden_normal` zeigt zur
+/// `hidden_normal` zeigt zur
 /// ausgeblendeten Seite, dort schneidet der Shader weg (`n·p + d > SLICE_EPS`). Die Ebene liegt
 /// dazu um `SLICE_EPS` in die ausgeblendete Seite versetzt, damit Flächen in der Ebene bleiben.
 pub fn section_plane(origin: DVec3, hidden_normal: DVec3) -> [f32; 4] {

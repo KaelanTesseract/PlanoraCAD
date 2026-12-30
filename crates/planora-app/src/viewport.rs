@@ -1971,8 +1971,7 @@ fn paint_pane(
                     }
                 }),
                 // Slice und Querschnitt schneiden nur die Körper (Skizzen 12, Spec 3; 10c).
-                // Slice je Fenster für dessen Kameraseite (Spec §5.8).
-                slice: state.active_slice(&cam),
+                slice: crate::section_analysis::slice_draw(state),
                 section: crate::section_analysis::section_draw(state),
                 // Überschneidungen der Interferenz: durchscheinend über dem Modell.
                 overlay: overlay_with_extrude(state, cam.shading_eye().as_dvec3()),

@@ -800,31 +800,6 @@ fn sketch_opens_in_active_pane_only() {
 }
 
 #[test]
-fn slice_uses_each_panes_camera_side() {
-    let (mut s, _r) = split_model();
-    let id = open_xy_sketch(&mut s);
-    let mut d = s.document.sketch_display(id);
-    d.slice = true;
-    s.document.set_sketch_display(id, d);
-    // Fenster 0 blickt von oben, Fenster 1 von unten.
-    assert_eq!(back_axis(&s, 0), DVec3::Z);
-    s.activate_pane(2);
-    s.set_view(ViewFace::Bottom);
-    assert_eq!(back_axis(&s, 2), -DVec3::Z);
-    let p0 = s
-        .active_slice(&pane_cam(&s, 0))
-        .expect("Slice in Fenster 0");
-    let p1 = s
-        .active_slice(&pane_cam(&s, 2))
-        .expect("Slice in Fenster 1");
-    let n = |p: [f32; 4]| glam::Vec3::new(p[0], p[1], p[2]).normalize();
-    assert!(
-        n(p0).dot(n(p1)) < -0.99,
-        "entgegengesetzte Normalen: {p0:?} {p1:?}"
-    );
-}
-
-#[test]
 fn viewport_menu_entries_toggle() {
     // Menü „Ansicht“ ▸ Ansichtsfenster.
     let mut ws = Workspace::new(None, Config::default());
@@ -1064,10 +1039,10 @@ fn inactive_pane_paints_points_and_dimensions() {
     );
 }
 
-/// Picks mit der Kamera eines Fensters schneiden mit dessen Slice-Seite, nicht mit der des
-/// aktiven Fensters.
+/// Slice nimmt in jedem Fenster dieselbe Seite weg, die der positiven Skizzennormalen, gleich
+/// woher das Fenster blickt (gemessen 2026-12-30).
 #[test]
-fn picks_in_pane_use_its_slice_side() {
+fn slice_cuts_the_same_side_in_every_pane() {
     // Ein Quader ganz über der Skizzenebene z = 0 (ohne Fläche in der Ebene).
     let mut s = AppState::new();
     quader(&mut s, DVec3::new(0.0, 0.0, 10.0), 100.0);
@@ -1079,8 +1054,7 @@ fn picks_in_pane_use_its_slice_side() {
     let mut d = s.document.sketch_display(id);
     d.slice = true;
     s.document.set_sketch_display(id, d);
-    // Fenster 1 blickt von unten (schneidet unten weg,
-    // der Quader bleibt), Fenster 0 von oben (schneidet oben weg, der Quader verschwindet).
+    // Fenster 2 blickt von unten, Fenster 0 von oben: Der Quader verschwindet in beiden.
     s.activate_pane(2);
     s.set_view(ViewFace::Bottom);
     s.frame_all();
@@ -1091,9 +1065,10 @@ fn picks_in_pane_use_its_slice_side() {
         (c, v)
     };
     let (c1, v1) = mid(&pv1);
-    assert!(
-        s.pick_face_under_in(&pv1.camera, c1, v1).is_some(),
-        "von unten bleibt der Quader"
+    assert_eq!(
+        s.pick_face_under_in(&pv1.camera, c1, v1),
+        None,
+        "auch von unten ist der Quader weggeschnitten"
     );
     let (c0, v0) = mid(&pv0);
     assert_eq!(
@@ -1105,6 +1080,11 @@ fn picks_in_pane_use_its_slice_side() {
         s.pick_with_in(&pv0.camera, c0, v0, PickFilter::SELECT),
         None
     );
+    // Ohne Slice treffen beide: Die Klicks oben gehen also nicht einfach vorbei.
+    d.slice = false;
+    s.document.set_sketch_display(id, d);
+    assert!(s.pick_face_under_in(&pv0.camera, c0, v0).is_some());
+    assert!(s.pick_face_under_in(&pv1.camera, c1, v1).is_some());
 }
 
 /// Rücksprung nach Skizzenende, wenn sich die Fensterzahl geändert hat: aus der Einzelansicht

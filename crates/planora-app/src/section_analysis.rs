@@ -52,6 +52,15 @@ pub struct ActiveSection {
     pub def: SectionDef,
 }
 
+/// Der wirksame Schnitt der offenen Skizze ([`AppState::active_slice`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ActiveSlice {
+    /// Skizzenebene; ihre Normale zeigt zur ausgeblendeten Seite.
+    pub frame: Frame,
+    /// [`planora_render::slice_plane`].
+    pub plane: [f32; 4],
+}
+
 /// Gemerkte Bezugsrahmen: gültig für einen Stand (`bodies_revision`, `edit_count`), je Bezug.
 /// Die teure Flächenmitte ([`planora_feature::section_face_anchor`], zerlegt den Körper) hängt
 /// nur an den Körpern und am Flächenverweis: Sie gilt je `bodies_revision` und überlebt
@@ -180,16 +189,10 @@ impl AppState {
     }
 
     /// Beide Schnitte der Ansicht ([`AppState::active_slice`] und [`AppState::active_section`])
-    /// im aktiven Fenster: die eine Quelle für Anzeige und alle Pick-Wege.
+    /// in allen Fenstern: die eine Quelle für Anzeige und alle Pick-Wege.
     pub fn active_cuts(&self) -> Cuts {
-        self.active_cuts_for(self.camera())
-    }
-
-    /// Wie [`Self::active_cuts`] für die Kamera `cam` eines Ansichtsfensters: Slice schneidet je
-    /// Fenster dessen Kameraseite weg (Spec §5.8).
-    pub fn active_cuts_for(&self, cam: &planora_render::OrbitCamera) -> Cuts {
         Cuts {
-            slice: self.active_slice(cam),
+            slice: self.active_slice().map(|s| s.plane),
             section: self.active_section().map(|a| a.plane),
         }
     }
@@ -244,6 +247,18 @@ pub fn section_draw(state: &AppState) -> Option<SectionDraw> {
         origin: a.frame.origin,
         fill,
         hatch: a.def.hatch,
+    })
+}
+
+/// Was die Ansicht für Slice zeichnet: Ebene und Schnittflächen in Hellgelb mit schwarzer
+/// Schraffur, wie in Fusion auch im Skizzen-Modus ungedämpft.
+pub fn slice_draw(state: &AppState) -> Option<SectionDraw> {
+    let s = state.active_slice()?;
+    Some(SectionDraw {
+        plane: s.plane,
+        origin: s.frame.origin,
+        fill: SectionFill::Custom(planora_render::SLICE_FILL),
+        hatch: true,
     })
 }
 

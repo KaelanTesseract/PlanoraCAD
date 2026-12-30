@@ -186,12 +186,21 @@ fn hatch_on(p: vec2<f32>) -> bool {
     return s - HATCH_SPACING_PX * floor(s / HATCH_SPACING_PX) < 1.0;
 }
 
-// Markieren (Pipeline `cap_mark`, Flächenecken): nur die Querschnittseite fällt weg, Slice
-// nicht. Sonst begänne die gezählte Strecke an der Slice-Ebene und die Parität im Stencil wäre
-// falsch. Schreibt keine Farbe.
+// Markieren (Pipeline `cap_mark`, Flächenecken): nur die Seite des eigenen Schnitts fällt weg
+// (hier Querschnitt), der andere nicht. Sonst begänne die gezählte Strecke an der Slice-Ebene und
+// die Parität im Stencil wäre falsch. Schreibt keine Farbe.
 @fragment
 fn fs_cap_mark(input: FaceOut) -> @location(0) vec4<f32> {
     if sectioned(input.world) {
+        discard;
+    }
+    return input.color;
+}
+
+// Dasselbe für die Schnittflächen von Slice (Pipeline `cap_mark_slice`).
+@fragment
+fn fs_cap_mark_slice(input: FaceOut) -> @location(0) vec4<f32> {
+    if sliced(input.world) {
         discard;
     }
     return input.color;
@@ -202,6 +211,7 @@ struct CapOut {
     @location(0) color: vec4<f32>,
     @location(1) world: vec3<f32>,
     @location(2) hatch: f32,
+    @location(3) slice: f32,
 };
 
 @vertex
@@ -209,23 +219,28 @@ fn vs_cap(
     @location(0) position: vec3<f32>,
     @location(1) color: vec4<f32>,
     @location(2) hatch: f32,
+    @location(3) slice: f32,
 ) -> CapOut {
     var out: CapOut;
     out.clip = u.view_proj * vec4<f32>(position, 1.0);
     out.color = color;
     out.world = position;
     out.hatch = hatch;
+    out.slice = slice;
     return out;
 }
 
 @fragment
 fn fs_cap(input: CapOut) -> @location(0) vec4<f32> {
-    if sliced(input.world) {
+    // Nur der andere Schnitt nimmt Teile weg: In der eigenen Ebene entschiede der Rundungsfehler.
+    let of_slice = input.slice > 0.5;
+    if (of_slice && sectioned(input.world)) || (!of_slice && sliced(input.world)) {
         discard;
     }
     var rgb = input.color.rgb;
     if input.hatch > 0.5 && hatch_on(input.clip.xy) {
-        rgb = rgb * HATCH_DARKEN;
+        // Slice: schwarze Linien; Querschnitt: abgedunkelte Füllfarbe.
+        rgb = select(rgb * HATCH_DARKEN, vec3<f32>(0.0), of_slice);
     }
     return vec4<f32>(rgb, 1.0);
 }

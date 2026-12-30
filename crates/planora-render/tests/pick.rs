@@ -428,11 +428,7 @@ fn edge_boxes_match_unfiltered() {
     let cuts_list = [
         Cuts::default(),
         Cuts {
-            slice: Some(slice_plane(
-                DVec3::new(0.0, 0.0, 0.5),
-                DVec3::Z,
-                DVec3::new(5.0, 5.0, 5.0),
-            )),
+            slice: Some(slice_plane(DVec3::new(0.0, 0.0, 0.5), DVec3::Z)),
             section: None,
         },
     ];

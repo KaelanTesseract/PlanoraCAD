@@ -734,6 +734,8 @@ pub struct AppState {
     /// Genaue Konturen des aktiven Querschnitts, im Hintergrund gerechnet (10c); je Bild von
     /// der Ansicht nachgeführt, nie im Dokument.
     pub section_cache: crate::section_cache::SectionCache,
+    /// Dasselbe für die Schnittflächen von Slice ([`AppState::active_slice`]): ihr Umriss.
+    pub slice_cache: crate::section_cache::SectionCache,
     /// Vorschau des offenen Fensters „Zebra-Analyse“ (setzt das Fenster); geht vor den
     /// Zebra-Analysen des Dokuments ([`crate::zebra::assignment`]).
     pub zebra_preview: Option<crate::zebra::ZebraPreview>,
@@ -1954,6 +1956,7 @@ impl AppState {
             section_live: None,
             section_frames: Default::default(),
             section_cache: Default::default(),
+            slice_cache: Default::default(),
             zebra_preview: None,
             curvature_preview: None,
             min_radius_preview: None,
@@ -5116,7 +5119,7 @@ impl AppState {
         let nearest_face = self.nearest_face_placed(cam, cursor, viewport);
         // Slice und Querschnitt: weggeschnittene Kanten(-teile) und Ecken zählen nicht und
         // verdrängen keine sichtbaren (die Flächen schon in `nearest_face_hit`).
-        let cuts = self.active_cuts_for(cam);
+        let cuts = self.active_cuts();
         let nearest_plane = if filter.planes {
             self.nearest_plane_hit(cam, cursor, viewport)
         } else {
@@ -5541,7 +5544,7 @@ impl AppState {
         let ndc = Vec2::new(2.0 * s.x / viewport.x - 1.0, 1.0 - 2.0 * s.y / viewport.y);
         let (origin, dir) = cam.ray(ndc);
         let t = (p - origin.as_dvec3()).dot(dir.as_dvec3());
-        self.nearest_face_along(origin, dir, self.active_cuts_for(cam))
+        self.nearest_face_along(origin, dir, self.active_cuts())
             .is_none_or(|(_, h)| self.axis_in_front(cam, t, f64::from(h.distance), viewport))
     }
 
@@ -6055,7 +6058,7 @@ impl AppState {
         );
         let (origin, dir) = cam.ray(ndc);
         let shown = (0..self.bodies.len()).filter(|j| !self.is_body_hidden(*j));
-        self.nearest_face_in(origin, dir, self.active_cuts_for(cam), shown)
+        self.nearest_face_in(origin, dir, self.active_cuts(), shown)
     }
 
     /// Die vorderste wählbare Fläche unter dem Zeiger (Index des Körpers und Treffer): Gesperrte
@@ -6071,7 +6074,7 @@ impl AppState {
             1.0 - 2.0 * cursor.y / viewport.y,
         );
         let (origin, dir) = cam.ray(ndc);
-        self.nearest_face_along(origin, dir, self.active_cuts_for(cam))
+        self.nearest_face_along(origin, dir, self.active_cuts())
     }
 
     /// Wie [`Self::nearest_face_hit`]; dazu, ob der Körper an seiner Stelle in der Vorschau
@@ -6088,7 +6091,7 @@ impl AppState {
         );
         let (origin, dir) = cam.ray(ndc);
         let shown = (0..self.bodies.len()).filter(|j| self.is_body_pickable(*j));
-        self.nearest_placed_in(origin, dir, self.active_cuts_for(cam), shown)
+        self.nearest_placed_in(origin, dir, self.active_cuts(), shown)
     }
 
     /// Alle Flächen unter dem Zeiger von vorn nach hinten, jede einmal; ausgeblendete, gesperrte
@@ -6103,7 +6106,7 @@ impl AppState {
             1.0 - 2.0 * cursor.y / viewport.y,
         );
         let (origin, dir) = cam.ray(ndc);
-        let cuts = self.active_cuts_for(cam);
+        let cuts = self.active_cuts();
         let mut found: Vec<(f32, crate::hold_menu::Layer)> = Vec::new();
         for body in (0..self.bodies.len()).filter(|j| self.is_body_pickable(*j)) {
             // Jeder Treffer ist der Anfang der Suche nach dem nächsten desselben Körpers.
@@ -6549,28 +6552,19 @@ impl AppState {
         self.sketch_session.as_ref().map(|s| s.sketch)
     }
 
-    /// Schnittebene von Slice (Skizzen 12, [`planora_render::slice_plane`]) für die Kamera `cam`
-    /// eines Ansichtsfensters: nur bei geöffneter Skizze mit Haken `SketchDisplay::slice`. Die
-    /// Ebene ist die Skizzenebene (`frame`, auch bei 3D-Skizzen); die Seite folgt der Kamera
-    /// dieses Augenblicks, je Fenster für dessen Kameraseite (Spec §5.8). Weggeschnitten wird die
-    /// Seite der Kamera: perspektivisch die des Auges, parallel die, auf die `back()` zeigt (das
-    /// virtuelle Auge kann dort hinter der Ebene liegen, obwohl die Kamera auf ihre Vorderseite
-    /// blickt).
-    pub fn active_slice(&self, cam: &OrbitCamera) -> Option<[f32; 4]> {
+    /// Schnitt von Slice (Skizzen 12): nur bei geöffneter Skizze mit Haken `SketchDisplay::slice`.
+    /// Die Ebene ist die Skizzenebene (`frame`, auch bei 3D-Skizzen), weggeschnitten wird immer
+    /// die Seite ihrer positiven Normalen, gleich woher die Kamera blickt (gemessen 2026-12-30).
+    pub fn active_slice(&self) -> Option<crate::section_analysis::ActiveSlice> {
         let id = self.open_sketch_id()?;
         if !self.document.sketch_display(id).slice {
             return None;
         }
         let frame = *self.sketch_draft.as_ref()?.sketch.frame();
-        let camera_side = match cam.projection {
-            planora_render::Projection::Perspective => cam.eye().as_dvec3(),
-            planora_render::Projection::Orthographic => frame.origin + cam.back().as_dvec3(),
-        };
-        Some(planora_render::slice_plane(
-            frame.origin,
-            frame.z,
-            camera_side,
-        ))
+        Some(crate::section_analysis::ActiveSlice {
+            frame,
+            plane: planora_render::slice_plane(frame.origin, frame.z),
+        })
     }
 
     /// Legt ein leeres Skizzen-Feature „Skizze N“ auf der Ebene `plane` am Marker an. Bei

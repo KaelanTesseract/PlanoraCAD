@@ -15,7 +15,6 @@
 //! App-Zustand, nie im Dokument.
 
 use crate::jobs::{Job, Poll};
-use crate::section_analysis::ActiveSection;
 use crate::state::{AppState, BodyKind};
 use planora_exchange::Progress;
 use planora_i18n::tr;
@@ -218,7 +217,7 @@ fn bits(v: DVec3) -> [u64; 3] {
 }
 
 /// Schlüssel des gewünschten Schnitts am Stand von `state`.
-fn key_of(state: &AppState, want: &ActiveSection) -> Key {
+fn key_of(state: &AppState, want: &Frame) -> Key {
     let tol = state.kernel.tolerance.linear;
     let bodies = state
         .bodies
@@ -227,13 +226,13 @@ fn key_of(state: &AppState, want: &ActiveSection) -> Key {
         .filter(|(j, b)| {
             b.kind != BodyKind::Mesh
                 && !state.is_body_hidden(*j)
-                && bounds_meet(&want.frame, b.bounds, tol)
+                && bounds_meet(want, b.bounds, tol)
         })
         .map(|(j, _)| j)
         .collect();
     Key {
-        origin: bits(want.frame.origin),
-        normal: bits(want.frame.z),
+        origin: bits(want.origin),
+        normal: bits(want.z),
         revision: state.bodies_revision,
         marker: state.document.marker(),
         bodies,
@@ -351,13 +350,7 @@ impl Work {
 
 impl SectionCache {
     /// Je Bild: gewünschter Schnitt (`None` = keiner), `dragging` = ein Griff wird gezogen.
-    pub fn update(
-        &mut self,
-        state: &AppState,
-        want: Option<&ActiveSection>,
-        dragging: bool,
-        now: Instant,
-    ) {
+    pub fn update(&mut self, state: &AppState, want: Option<&Frame>, dragging: bool, now: Instant) {
         let Some(want) = want else {
             self.want = None;
             self.dragging = false;
@@ -398,9 +391,9 @@ impl SectionCache {
 
     /// Startet für die geschnittenen Körper einen Auftrag; ohne Körper gibt es sofort ein leeres
     /// Ergebnis.
-    fn start(&mut self, state: &AppState, want: &ActiveSection, key: Key) {
+    fn start(&mut self, state: &AppState, want: &Frame, key: Key) {
         self.due = None;
-        let frame = want.frame;
+        let frame = *want;
         if key.bodies.is_empty() {
             self.finish(key, frame, BTreeMap::new());
             return;
@@ -564,7 +557,8 @@ impl SectionCache {
     }
 }
 
-/// Je Bild aus der Ansicht: den Cache auf den aktiven Querschnitt nachführen. `true` = ein
+/// Je Bild aus der Ansicht: die Caches auf den aktiven Querschnitt und auf Slice
+/// der offenen Skizze nachführen. `true` = ein
 /// Auftrag läuft oder ein Start steht aus, die Ansicht soll bald neu zeichnen.
 ///
 /// Gezogen wird, solange ein Griff des Querschnitt-Fensters im Zug ist: dann startet kein
@@ -579,8 +573,13 @@ pub fn update_view(state: &mut AppState, now: Instant) -> bool {
                 .any(|g| g.drag.is_some())
         });
     let mut cache = std::mem::take(&mut state.section_cache);
-    cache.update(state, want.as_ref(), dragging, now);
-    let busy = cache.busy();
+    cache.update(state, want.as_ref().map(|w| &w.frame), dragging, now);
+    let mut busy = cache.busy();
     state.section_cache = cache;
+    let slice = state.active_slice();
+    let mut cache = std::mem::take(&mut state.slice_cache);
+    cache.update(state, slice.as_ref().map(|s| &s.frame), false, now);
+    busy |= cache.busy();
+    state.slice_cache = cache;
     busy
 }

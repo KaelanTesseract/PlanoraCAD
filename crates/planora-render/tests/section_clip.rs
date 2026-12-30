@@ -47,7 +47,7 @@ fn side_does_not_follow_camera() {
 #[test]
 fn cuts_combine_slice_and_section() {
     // Slice schneidet x > 0 weg, der Schnitt z > 5: sichtbar bleibt nur x <= 0 und z <= 5.
-    let slice = slice_plane(DVec3::ZERO, DVec3::X, DVec3::new(10.0, 0.0, 0.0));
+    let slice = slice_plane(DVec3::ZERO, DVec3::X);
     let both = Cuts {
         slice: Some(slice),
         section: Some(plane_z5()),
@@ -60,12 +60,8 @@ fn cuts_combine_slice_and_section() {
 
 #[test]
 fn ray_start_takes_the_later_plane() {
-    // Strahl von oben nach unten durch z = 5 (Schnitt, +Z weg) und z = 2 (Slice, Kamera oben).
-    let slice = slice_plane(
-        DVec3::new(0.0, 0.0, 2.0),
-        DVec3::Z,
-        DVec3::new(0.0, 0.0, 50.0),
-    );
+    // Strahl von oben nach unten durch z = 5 (Schnitt, +Z weg) und z = 2 (Slice, +Z weg).
+    let slice = slice_plane(DVec3::new(0.0, 0.0, 2.0), DVec3::Z);
     let cuts = Cuts {
         slice: Some(slice),
         section: Some(plane_z5()),

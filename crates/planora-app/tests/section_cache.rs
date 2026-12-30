@@ -8,7 +8,6 @@
 mod common;
 
 use planora_app::history_bar;
-use planora_app::section_analysis::ActiveSection;
 use planora_app::section_cache::{BodyContour, SECTION_DEBOUNCE, SectionCache, section_workers};
 use planora_app::state::{AppState, StandardPlane};
 use planora_feature::planes::PlaneBase;
@@ -38,8 +37,8 @@ fn add(s: &mut AppState, def: SectionDef) -> u32 {
     s.document.add_section(def)
 }
 
-fn want(s: &AppState) -> ActiveSection {
-    s.active_section().expect("Querschnitt aktiv")
+fn want(s: &AppState) -> Frame {
+    s.active_section().expect("Querschnitt aktiv").frame
 }
 
 fn ms(n: u64) -> Duration {
@@ -251,7 +250,7 @@ fn partial_body_keeps_other_faces_and_names_missing() {
         },
     );
     let tol = s.kernel.tolerance;
-    let plane = want(&s).frame;
+    let plane = want(&s);
     assert!((plane.origin.y - 10.0).abs() < 1e-9, "{plane:?}");
 
     // Körper mit Freiformseite neben dem Quader.
@@ -301,7 +300,7 @@ fn partial_body_keeps_other_faces_and_names_missing() {
             ..xy(5.0)
         },
     );
-    let plane = want(&s).frame;
+    let plane = want(&s);
     let chain = ProfileLoop {
         start: DVec2::new(0.0, -2.0),
         segments: vec![
@@ -507,7 +506,7 @@ fn rapid_key_changes_never_show_stale_contours_or_exceed_pool() {
     assert_eq!(cache.started, 120);
     cache.settle();
     let r = cache.result().expect("Ergebnis");
-    assert_eq!(r.frame, want(&s).frame, "Kontur des letzten Wunschs");
+    assert_eq!(r.frame, want(&s), "Kontur des letzten Wunschs");
     assert!((r.frame.origin.z - last).abs() < 1e-9);
     let peak = cache.peak.load(Ordering::SeqCst);
     assert!(peak <= workers as u32, "peak {peak} über {workers}");
