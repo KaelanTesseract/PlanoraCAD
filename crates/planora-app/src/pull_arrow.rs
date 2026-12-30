@@ -3,8 +3,9 @@
 //! Körper die Zugrichtung, auf dem Bildschirm immer gleich lang.
 
 use crate::mass_cache::body_index;
-use crate::plane_grip::screen_of;
+use crate::plane_grip::{RIM_PX, paint_rim, screen_of};
 use crate::state::AppState;
+use crate::theme::rim_color;
 use crate::theme::sketch_colors;
 use egui::{Pos2, Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
@@ -80,6 +81,8 @@ pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState, origin: DVec
         let Some((a, b)) = arrow_ends(state, rect, origin, dir) else {
             continue;
         };
+        paint_rim(painter, a, b, (2.0, 12.0, 6.0), color);
+        painter.circle_filled(a, 3.5 + RIM_PX, rim_color(color));
         painter.line_segment([a, b], stroke);
         let v = (b - a).normalized();
         let n = egui::vec2(-v.y, v.x);

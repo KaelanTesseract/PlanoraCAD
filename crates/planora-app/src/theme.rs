@@ -132,6 +132,17 @@ pub fn mean_color(image: &egui::ColorImage) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
+/// Rand eines Pfeils der Farbe `color`: Schwarz oder Weiß, was sich stärker abhebt. So bleibt er auch auf
+/// einer gewählten Fläche in fast derselben Farbe zu sehen.
+pub(crate) fn rim_color(color: Color32) -> Color32 {
+    let against = |c: Color32| contrast_ratio(c, color);
+    if against(Color32::BLACK) >= against(Color32::WHITE) {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    }
+}
+
 /// WCAG-Kontrast zweier deckender Farben, von 1,0 (gleich) bis 21,0 (Schwarz auf Weiß).
 pub fn contrast_ratio(a: Color32, b: Color32) -> f32 {
     fn channel(c: u8) -> f32 {
@@ -790,7 +801,7 @@ pub const SHEET_INK: Color32 = Color32::from_rgb(0x14, 0x16, 0x1a);
 /// Blattkante.
 pub const SHEET_FRAME: Color32 = Color32::from_rgb(0x50, 0x55, 0x60);
 /// Rahmen und Text einer Ansicht, die noch berechnet wird.
-pub const SHEET_PENDING: Color32 = Color32::from_rgb(0x8a, 0x90, 0x9c);
+pub const SHEET_PENDING: Color32 = Color32::from_rgb(0x5a, 0x60, 0x6c);
 /// Maße und Mittellinien auf dem Papier: schwarz wie die Linien der Ansichten, auch im dunklen
 /// Thema.
 pub const SHEET_DIM: Color32 = SHEET_INK;

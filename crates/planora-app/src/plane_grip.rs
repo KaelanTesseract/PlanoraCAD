@@ -8,8 +8,8 @@
 
 use crate::sketch_view::MIN_PICK_ANGLE;
 use crate::state::AppState;
-use crate::theme::{lighten, sketch_colors, with_alpha};
-use egui::{PointerButton, Pos2, Rect, Shape, Stroke, pos2};
+use crate::theme::{lighten, rim_color, sketch_colors, with_alpha};
+use egui::{Color32, PointerButton, Pos2, Rect, Shape, Stroke, pos2};
 use glam::Vec2;
 use planora_math::DVec3;
 
@@ -453,6 +453,30 @@ pub fn grip_look(busy: bool) -> GripLook {
     }
 }
 
+/// Breite des Rands um Pfeile in der Ansicht (Pixel).
+pub(crate) const RIM_PX: f32 = 1.5;
+
+/// Zeichnet den Rand unter einen Pfeil von `a` nach `b` mit `(Strichbreite, Länge, halbe Breite)` der
+/// Spitze.
+pub(crate) fn paint_rim(
+    painter: &egui::Painter,
+    a: Pos2,
+    b: Pos2,
+    (width, head_len, head_half): (f32, f32, f32),
+    color: Color32,
+) {
+    let rim = rim_color(color);
+    let v = (b - a).normalized();
+    let n = egui::vec2(-v.y, v.x);
+    let back = b - v * head_len;
+    painter.line_segment([a, back], Stroke::new(width + 2.0 * RIM_PX, rim));
+    painter.add(Shape::convex_polygon(
+        vec![b, back + n * head_half, back - n * head_half],
+        rim,
+        Stroke::new(2.0 * RIM_PX, rim),
+    ));
+}
+
 pub(crate) fn paint_one(painter: &egui::Painter, rect: Rect, state: &AppState, g: PlaneGrip) {
     let map = Map { state, rect };
     let col = sketch_colors(state.dark);
@@ -482,6 +506,14 @@ pub(crate) fn paint_one(painter: &egui::Painter, rect: Rect, state: &AppState, g
                 if busy {
                     painter.line_segment([a, b], halo);
                 }
+                paint_rim(
+                    painter,
+                    a,
+                    b,
+                    (look.width, look.head_len, look.head_half),
+                    color,
+                );
+                painter.circle_filled(a, look.disc + RIM_PX, rim_color(color));
                 painter.line_segment([a, b], stroke);
                 head(painter, b, a);
                 painter.circle_filled(a, look.disc, color);
@@ -539,6 +571,16 @@ pub fn screen_of(state: &AppState, rect: Rect, p: DVec3) -> Option<Pos2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Der Pfeil von „Fläche versetzen“ steht auf der gewählten Fläche in fast derselben Farbe.
+    #[test]
+    fn the_rim_of_an_arrow_stands_out_in_both_themes() {
+        for dark in [false, true] {
+            let c = sketch_colors(dark).selected;
+            let r = crate::theme::contrast_ratio(rim_color(c), c);
+            assert!(r >= 4.5, "{dark}: {r}");
+        }
+    }
 
     /// O-A4: Ein Schnitt hinter der Kamera und ein Strahl flacher als 5° geben keine Lage.
     #[test]
