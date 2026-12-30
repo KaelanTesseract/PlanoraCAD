@@ -5930,3 +5930,11 @@ Eigene Festlegungen:
 - **Rückgängig und Wiederholen** übernehmen die Ergebnisse unveränderter Schritte; ob sie noch gelten, entscheidet derselbe Schlüssel wie nach jeder Änderung. Haben sich die Parameter geändert, rechnen Schritte mit Formeln neu. Haben sich eingefügte Netze oder STEP-Formen geändert, rechnet alles neu. „Version wiederherstellen“ und Öffnen rechnen wie bisher alles.
 - **Kennungen nach einer Neuberechnung:** Die Ansicht übernimmt immer den Körper des Dokuments; vom alten bleibt nur das Netz. Zwischenspeicher am Körper selbst (Messen, Masse) rechnen nach einer echten Neuberechnung einmal neu.
 - **Knöpfe unten fest:** gilt für die Befehlsfenster. Kurze Rückfragen (Speichern, Löschen, Versionen, Plug-ins) sind unverändert.
+
+## Handtest dev.10, Teil 6 (Paket 3p, Stand 2026-12-30)
+
+- **Platz einer neuen Ansicht:** Abgeleitete Ansichten bleiben auf ihrer Ausrichtungsachse und rücken dort hinter vorhandene. „Hinten“ lässt den Platz der Seitenansicht frei, auch wenn sie noch fehlt; so ergibt jede Reihenfolge dieselbe Anordnung. Reicht der Platz dort nicht, wird die Lücke halb so breit, oder „Hinten“ kommt auf die andere Seite.
+- **Volles Blatt:** Passt eine abgeleitete Ansicht auch so nicht, ragt sie über den freien Bereich hinaus (auch auf das Schriftfeld oder über den Blattrand), statt eine Ansicht zu verdecken oder ihre Achse zu verlassen. Dann hilft ein kleinerer Maßstab oder ein größeres Blatt. Eine Isometrie sucht sich die nächste freie Stelle und wird, wenn nötig, kleiner.
+- **Schon vorhandene Zeichnungen** behalten ihre Lage; auch eine von Hand verschobene Ansicht darf weiter auf einer anderen liegen. Gemessen wird mit der geschätzten Größe der Ansichten, ohne Maße und Texte.
+- **Kleine rechnende Ansichten:** Lägen Text und Knopf benachbarter Ansichten übereinander, teilen sie sich einen Hinweis ohne Namen. „Abbrechen“ und „Neu berechnen“ gelten dann für alle diese Ansichten; einzeln geht es nach dem Vergrößern.
+- **Verschieben, Maßstab und Ausrichten bei Innenhöhe 521:** kein Fehler der App. Die Einträge stehen im Menü „Bearbeiten“ dort unter dem sichtbaren Teil, das Menü rollt mit dem Mausrad. Das Prüfskript muss vor dem Klick rollen.

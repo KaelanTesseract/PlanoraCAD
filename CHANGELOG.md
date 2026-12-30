@@ -135,6 +135,8 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Die Knöpfe unten in den Befehlsfenstern bleiben immer zu sehen. Ist das Programmfenster niedrig, rollt nur der Inhalt darüber.
 - Auswahllisten zeigen alle Einträge, solange der Platz reicht. Beim Maßstab in „Neue Zeichnung“ waren es vorher nur sieben von zehn.
 - „wird berechnet …“ und „Abbrechen“ sind auf dem Blatt auch in sehr kleinen Ansichten lesbar.
+- Eine neue Ansicht liegt auf dem Zeichnungsblatt nie mehr auf einer vorhandenen. „Hinten“ steht jetzt neben der Seitenansicht; vorher lag es genau auf „Links“ (im Drittwinkel auf „Rechts“).
+- Im hellen Design sind die Körperkanten in der Vorschau von „Extrudieren“, „Drehen“, „Bohrung“ und den anderen Befehlen mit Vorschau dunkel und gut zu sehen. Vorher waren sie hellblau auf hellblau.
 
 ### Hinweise
 
