@@ -1359,24 +1359,24 @@ fn shown_planes(state: &AppState) -> Vec<(planora_render::PlaneRect, bool)> {
         .collect()
 }
 
-/// Die gezeigten Ebenen, die im offenen Fenster einen Körper trennen
-/// ([`crate::state::ToolMarks`]).
+/// Die Ebenen, die im offenen Fenster einen Körper trennen ([`crate::state::ToolMarks`]), auch
+/// ausgeblendete: Im Browser lassen sie sich trotzdem wählen (die Ebenen im Ordner „Ursprung“ sind
+/// von Haus aus aus), und ohne Bild wäre die Wahl nicht zu sehen.
 fn cutting_planes(state: &AppState) -> Vec<planora_render::PlaneRect> {
     if !state.tool_marks.planes {
         return Vec::new();
     }
-    let marked = |id| state.dialog_marked(&crate::state::IncludePick::Plane(id));
-    let origins = state.origin_plane_rects().into_iter();
-    let origins = origins.filter(|(p, _)| marked(planora_feature::PlaneId::Standard(*p)));
-    let features = state.plane_rects().into_iter();
-    let features = features.filter(|(id, _)| marked(planora_feature::PlaneId::Feature(*id)));
-    let children = state.ucs_plane_rects().into_iter();
-    let children = children.filter(|(id, p, _)| marked(planora_feature::PlaneId::Ucs(*id, *p)));
-    origins
-        .map(|(_, r)| r)
-        .chain(features.map(|(_, r)| r))
-        .chain(children.map(|(_, _, r)| r))
-        .collect()
+    let rect = |mark: &crate::state::IncludePick| {
+        let crate::state::IncludePick::Plane(id) = mark else {
+            return None;
+        };
+        match id {
+            planora_feature::PlaneId::Standard(p) => state.origin_plane_rect(*p),
+            planora_feature::PlaneId::Feature(id) => state.plane_rect(*id),
+            planora_feature::PlaneId::Ucs(id, p) => state.ucs_plane_rect(*id, *p),
+        }
+    };
+    state.dialog_marks.iter().filter_map(rect).collect()
 }
 
 /// Breite der genauen Querschnittkonturen in Punkten: Kantenstärke der Körper.
@@ -1429,7 +1429,13 @@ pub fn plane_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVe
         Some(_) => (col.plane_fill_split, col.split_tool_line),
         None => (col.plane_fill_cut, col.plane_edge_cut),
     };
-    for (plane, lit) in shown_planes(state) {
+    let mut planes = shown_planes(state);
+    for cut in &cuts {
+        if !planes.iter().any(|(p, _)| p == cut) {
+            planes.push((*cut, true));
+        }
+    }
+    for (plane, lit) in planes {
         let (fill, edge, width) = if cuts.contains(&plane) {
             (cut.0, cut.1, PLANE_EDGE_WIDTH_ACTIVE)
         } else if lit {

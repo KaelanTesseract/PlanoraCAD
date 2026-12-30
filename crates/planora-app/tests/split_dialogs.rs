@@ -274,6 +274,33 @@ fn the_cutting_plane_is_red() {
     assert_eq!(red(&mut rig), 0);
 }
 
+/// Auch eine Ebene aus dem Ordner „Ursprung“ ist als Werkzeug rot. Dort sind die Ebenen meist
+/// ausgeblendet: Als Werkzeug erscheint sie trotzdem, danach ist sie wieder weg.
+#[test]
+fn a_cutting_origin_plane_is_red_even_when_hidden() {
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
+    for shown in [true, false] {
+        let (mut rig, _) = body_rig(|r| {
+            r.st().set_origin_plane_shown(StandardPlane::XZ, shown);
+        });
+        assert_eq!(rig.st().is_origin_plane_shown(StandardPlane::XZ), shown);
+        let red = |rig: &mut Rig| {
+            let s = rig.st();
+            let col = planora_app::theme::sketch_colors(s.dark);
+            let red = planora_app::sketch_view::stroke_rgba(col.plane_fill_cut);
+            let strokes = planora_app::testing::plane_strokes(s, rect);
+            strokes.iter().filter(|v| v.color == red).count()
+        };
+        assert_eq!(red(&mut rig), 0);
+        rig.hit(PlaneClick::Standard(StandardPlane::XZ));
+        rig.settle();
+        assert!(red(&mut rig) > 0, "eingeblendet: {shown}");
+        rig.press(Key::Escape);
+        assert_eq!(red(&mut rig), 0);
+        assert_eq!(rig.st().is_origin_plane_shown(StandardPlane::XZ), shown);
+    }
+}
+
 /// Handtest dev.10: Auch eine Fläche und eine Skizzenkurve als Teilungswerkzeug sind rot wie die
 /// Ebene, nicht gelb wie eine Auswahl.
 #[test]
