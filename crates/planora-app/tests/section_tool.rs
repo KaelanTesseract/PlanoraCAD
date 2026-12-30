@@ -453,6 +453,49 @@ fn two_clicks_make_a_section() {
     assert_eq!(sections(&st, d).len(), 3);
 }
 
+/// Wie in Fusion fängt der Klick Mittelpunkte und Endpunkte: Die Schnittlinie geht genau durch die Mitte
+/// des Zylinders bzw. genau durch das Ende einer Kante, nicht durch den Bildpunkt daneben.
+#[test]
+fn the_first_click_snaps_to_centres_and_ends() {
+    // `None`: neben die Mitte des Zylinders geklickt, sonst neben diese Ecke des Quaders.
+    for corner in [None, Some(DVec2::new(50.0, 0.0))] {
+        let mut st = AppState::new();
+        // Der Zylinder steht rechts neben dem Quader, weit weg von der Mitte der Ansicht.
+        st.create_box(DVec3::new(50.0, 40.0, 10.0)).unwrap();
+        st.create_cylinder(3.3, 20.0).unwrap();
+        let d = st
+            .document
+            .add_drawing("Blatt 1", A3_QUER, Projection::First)
+            .unwrap();
+        let at = Placement::Free { x: 150.0, y: 200.0 };
+        let top = st
+            .document
+            .add_view(d, ViewKind::Top, s11(), at, None)
+            .unwrap();
+        let mut h = open(&mut st, d, BIG);
+        compute(&mut st, &mut h);
+        let model = st.document.model_edit_count();
+        let lines = st.drawing_ui.results_for(&drawing(&st, d), model)[&top].clone();
+        let centre = lines.strokes.iter().find_map(|s| match &s.curve {
+            planora_kernel::Curve::Circle { frame, .. } => Some(lines.basis.project(frame.origin)),
+            _ => None,
+        });
+        let goal = corner.or(centre).expect("Kreis");
+        let ((x0, _), (x1, _)) = lines.bbox;
+        assert!((goal.x - 0.5 * (x0 + x1)).abs() > 5.0, "nicht die Mitte");
+        // Eine senkrechte Linie, 0,4 mm daneben begonnen.
+        st.section_tool.set_active(true);
+        h.idle(&mut st);
+        click_v(&mut h, &mut st, d, top, (goal.x - 0.4, goal.y + 0.4));
+        click_v(&mut h, &mut st, d, top, (goal.x - 0.4, goal.y + 15.0));
+        assert_eq!(st.section_tool.message(), None);
+        let made = sections(&st, d);
+        assert_eq!(made.len(), 1);
+        let offset = made[0].section.unwrap().offset;
+        assert!(near(offset, goal.x, 1e-9), "{offset} statt {}", goal.x);
+    }
+}
+
 /// Das Einrasten gilt nur innerhalb von `SNAP_PX`, auf der quer liegenden Achse.
 #[test]
 fn snap_rules() {

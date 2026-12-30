@@ -30,10 +30,12 @@ use planora_drawing::sheet::{SheetTransform, view_transform};
 use planora_drawing::sheet_frame::sheet_scale;
 use planora_drawing::{
     Basis, Drawing, DrawingId, DrawingKind, GAP_MM, MAX_SECTIONS, Placement, ViewId, ViewKind,
-    ViewLines, ViewSpec, align_dir, plane_offset_from_view, section_kind, section_line_coord,
+    ViewLines, ViewSpec, Visibility, align_dir, plane_offset_from_view, section_kind,
+    section_line_coord,
 };
 use planora_feature::FeatureError;
 use planora_i18n::tr;
+use planora_kernel::Curve;
 use planora_math::DVec2;
 use std::collections::BTreeMap;
 
@@ -230,6 +232,50 @@ pub fn line_for(
     };
     let near = (coord - mid).abs() * px_per_unit < f64::from(SNAP_PX);
     (horizontal, if near { mid } else { coord })
+}
+
+/// Wie [`line_for`], aber zuerst fängt ein Klick Mittelpunkte und Endpunkte ([`snap_point`]): Die
+/// Linie geht genau durch den gefangenen Punkt des ersten Klicks, sonst durch den des zweiten, wenn
+/// er auf ihrer Höhe liegt. Punkte am Rand der Ansicht zählen nicht: Dort schnitte sie nichts.
+fn snapped_line(start: DVec2, end: DVec2, lines: &ViewLines, px_per_unit: f64) -> (bool, f64) {
+    let horizontal = snap(start, end);
+    let ((x0, y0), (x1, y1)) = lines.bbox;
+    let across = |p: DVec2| if horizontal { p.y } else { p.x };
+    let (lo, hi) = if horizontal { (y0, y1) } else { (x0, x1) };
+    let edge = 1e-6 * (hi - lo);
+    let near = |c: &f64| (c - across(start)).abs() * px_per_unit < f64::from(SNAP_PX);
+    let inside = |c: &f64| *c > lo + edge && *c < hi - edge;
+    [start, end]
+        .into_iter()
+        .filter_map(|p| snap_point(lines, p, px_per_unit))
+        .map(across)
+        .find(|c| inside(c) && near(c))
+        .map_or_else(
+            || line_for(start, end, lines.bbox, px_per_unit),
+            |c| (horizontal, c),
+        )
+}
+
+/// Der nächste sichtbare Mittelpunkt (Kreis, Ellipse) oder Endpunkt einer Linie, näher als
+/// [`SNAP_PX`] an `p`; ein Mittelpunkt geht vor.
+fn snap_point(lines: &ViewLines, p: DVec2, px_per_unit: f64) -> Option<DVec2> {
+    let (mut centre, mut end): (Option<DVec2>, Option<DVec2>) = (None, None);
+    let take = |best: &mut Option<DVec2>, q: DVec2| {
+        let d = q.distance(p);
+        if d * px_per_unit < f64::from(SNAP_PX) && best.is_none_or(|b| d < b.distance(p)) {
+            *best = Some(q);
+        }
+    };
+    for piece in lines.pieces.iter().filter(|q| q.vis == Visibility::Visible) {
+        let s = &lines.strokes[piece.stroke];
+        if let Curve::Circle { frame, .. } | Curve::Ellipse { frame, .. } = &s.curve {
+            take(&mut centre, lines.basis.project(frame.origin));
+        }
+        for t in [piece.t0, piece.t1] {
+            take(&mut end, lines.basis.project(s.point(t)));
+        }
+    }
+    centre.or(end)
 }
 
 /// Ansichtskoordinaten des Blattpunkts `at`.
@@ -674,7 +720,7 @@ fn try_click(state: &mut AppState, id: DrawingId, at: DVec2, px_per_mm: f64) -> 
     if (end - p0).length() * s.xf.scale < MIN_LENGTH_MM {
         return Err(too_short());
     }
-    let (horizontal, coord) = line_for(p0, end, s.lines.bbox, s.xf.scale * px_per_mm);
+    let (horizontal, coord) = snapped_line(p0, end, s.lines, s.xf.scale * px_per_mm);
     state.section_tool.start = None;
     create(state, id, view, horizontal, coord).map(|_| ())
 }
@@ -697,7 +743,7 @@ pub fn preview(state: &AppState, id: DrawingId, at: DVec2, px_per_mm: f64) -> Ve
         return Vec::new();
     };
     let end = to_view(&s.xf, at);
-    let (horizontal, coord) = line_for(p0, end, s.lines.bbox, s.xf.scale * px_per_mm);
+    let (horizontal, coord) = snapped_line(p0, end, s.lines, s.xf.scale * px_per_mm);
     let f = sheet_scale(d.sheet);
     let Some(kind) = section_kind(s.spec.kind, horizontal, false) else {
         return Vec::new();
