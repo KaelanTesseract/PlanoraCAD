@@ -481,8 +481,9 @@ Grenzen:
 - Auch an Langlöchern, ovalen Zapfen, Langbolzen, gerundeten Quaderkanten und ovalen Löchern geht es. Die glatt anschließenden Flächen rücken dabei mit auf das Maß des Gewindes.
 - Steht im Bereich des Gewindes Material vor der Wand (Feder, Nase, D-Loch, schmaler Kopf), laufen die Gänge wie in Fusion unsichtbar darunter durch. Hat dieselbe Wand auch eine Nut oder ein Querloch, meldet das Programm einen Fehler.
 - „Fläche versetzen“, „Fläche ersetzen“, „Flächen verschieben“ und „Schale“ gehen an einem Körper mit Gängen nicht. Ändere die Fläche oder höhle den Körper vor dem Gewinde aus.
-- Die Vorschau rechnet im Hintergrund. Beim Bestätigen steht das Fenster, bis alles gerechnet ist, bei vielen Gängen auch länger. Zeichnungsansichten mit modellierten Gängen brauchen einen Moment: bei vier Gängen etwa eine Sekunde (mit Querloch bis drei), bei zwanzig etwa 2 bis 6 Sekunden, bei 200 Gängen von oben rund eine Minute.
+- Die Vorschau rechnet im Hintergrund. Auch nach dem Bestätigen rechnet sie im Hintergrund weiter; unten steht „Wird berechnet …“ mit „Abbrechen“. Zeichnungsansichten mit modellierten Gängen brauchen einen Moment: bei vier Gängen etwa eine Sekunde (mit Querloch bis drei), bei zwanzig etwa 2 bis 6 Sekunden, bei 200 Gängen von oben rund eine Minute.
 - Liegt die Gewindeachse schräg zum Blatt, dauert die Ansicht länger, bei vier Gängen meist 1 bis 7 Sekunden, bei zwanzig bis etwa eine halbe Minute. Am längsten rechnet der Blick genau längs der Gewindeflanke (M-Gewinde um 30° gekippt, Rohrgewinde G um 27,5°): bei vier Gängen etwa 15 Sekunden. Solange die Ansicht rechnet, steht mitten in ihr auf dem Blatt „Abbrechen“, danach dort „Neu berechnen“. Ist der Körper mit dem Gewinde quer zur Achse ungleich skaliert, kann so eine Ansicht nach etwa einer Minute mit einer Meldung enden.
+- Viele feine Gänge laufen auf dem Blatt schnell zu einer dunklen Fläche zusammen: Bei M10x1,5 im Maßstab 1:1 liegen je 1,5 mm Steigung mehrere Linien von 0,5 mm Breite nebeneinander. Besser lesbar wird es mit einem größeren Maßstab (etwa 2:1) und ausgeschalteten verdeckten Kanten.
 
 ### Eigene Gewinde
 

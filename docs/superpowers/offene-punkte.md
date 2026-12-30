@@ -5905,3 +5905,8 @@ Alle 15 Funde sind behoben. Eigene Festlegungen dabei:
 - **Kurzmeldungen:** zehn Sekunden wie die Meldungen der Plug-ins, lange Texte 0,08 s je Zeichen, unter dem Zeiger bleiben sie stehen. Fehlermeldungen bleiben, bis etwas Neues geschieht.
 - **F6 bei offenem Fenster:** Während ein Feld tippt, gilt nur eine Funktionstaste. Ist „Einpassen“ auf einen Buchstaben gelegt, gehört er dem Feld.
 - **Bündiges Werkzeug:** Es liegt nur an gemeinsamen Flächen vorn. Liegt es ganz im Zielkörper, bleibt es verdeckt.
+
+## Handtest dev.10, Nachprüfung Teil 3 (Paket 3l, Stand 2026-12-30)
+
+- **Modelliertes Gewinde auf dem Blatt bei 1:1:** M10x1,5 mit 50 Gängen, 30° gekippt, ist fast schwarz. Die Linienbreiten stimmen (sichtbar 0,5 mm, verdeckt 0,25 mm, auf dem Bildschirm mit dem Blatt skaliert, mindestens ein Bildpunkt; im PDF dieselben Werte). Je Steigung liegen einfach mehrere Linien dicht nebeneinander. Bleibt so; größerer Maßstab und ausgeschaltete verdeckte Kanten helfen.
+- **„Mitte“ der Stirnfläche am modellierten Gewinde:** liegt 0,14 mm neben der Bolzenachse, weil der Gangauslauf die Fläche anschneidet und die Mitte aus ihrem Umriss kommt. Der Rand besteht dort aus offenen Bögen; einen Mittelpunkt als Fangpunkt gibt es nur an geschlossenen Kreisen. Ein Punkt in der Mitte offener Bögen käme an jeder Fläche mit gerundeten Ecken dazu und wäre auch ein neuer Bezug für Koordinatensysteme. Erst in Fusion nachmessen, ob es ihn dort gibt.
