@@ -134,6 +134,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Ein Rechteck in einer 3D-Skizze ist nicht mehr sofort „1 überzählig“.
 - „Skizze erstellen“: Eine Grundebene lässt sich auch anklicken, wenn hinter ihr ein Körper liegt.
 - Esc bricht das Ziehen an einem Griff auch ab, wenn gerade noch ein Zahlenfeld aktiv war.
+- Löschst du den Körper eines Plug-ins, verschwindet er sofort aus dem Baum des Plug-ins.
 - Mit OpenGL bleibt das Fenster nicht mehr schwarz. Die Kanten sind dort etwas stufiger als mit Vulkan oder DirectX.
 
 ### Hinweise

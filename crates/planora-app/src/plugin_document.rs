@@ -1103,6 +1103,19 @@ pub fn publish_tab(ws: &mut Workspace, tab: u64) {
         } else {
             Vec::new()
         };
+        // Hat der Nutzer Körper eines Plug-ins gelöscht, umbenannt oder zurückgeholt, ist dessen
+        // Baum veraltet.
+        if let Some(old) = pd.tab_bodies.get(&tab.id) {
+            let before = body_names(&old.plugin_bodies, &old.own);
+            let now = body_names(&plugin_bodies, &own);
+            let owners: std::collections::BTreeSet<&str> = before
+                .symmetric_difference(&now)
+                .map(|(o, ..)| *o)
+                .collect();
+            for owner in owners {
+                pd.tree.invalidate(tab.id, owner);
+            }
+        }
         pd.tab_bodies.insert(
             tab.id,
             TabBodies {
@@ -1145,6 +1158,20 @@ pub fn publish_tab(ws: &mut Workspace, tab: u64) {
     } else {
         b.model.clear();
     }
+}
+
+/// Besitzer, Kennung und Name der Plug-in-Körper eines Tabs.
+fn body_names<'a>(
+    bodies: &'a [BodyTarget],
+    own: &'a [BodyInfo],
+) -> std::collections::BTreeSet<(&'a str, u64, Option<&'a str>)> {
+    bodies
+        .iter()
+        .map(|b| {
+            let name = own.iter().find(|i| i.id == b.id).map(|i| i.name.as_str());
+            (b.owner.as_str(), b.id, name)
+        })
+        .collect()
 }
 
 /// Die Angaben für `bodies.own` im Tab `tab`: die sichtbaren Körper aus `bodies`
