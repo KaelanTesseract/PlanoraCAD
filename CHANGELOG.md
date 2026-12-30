@@ -48,6 +48,9 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Geändert
 
+- Im Browser stehen unter „Ursprung“ jetzt auch der Ursprungspunkt und die Achsen X, Y und Z, jeweils mit Auge. Ein Klick darauf füllt das Feld, das gerade auf einen Punkt oder eine Achse wartet, auch bei „Projizieren“ in der Skizze. Das Auge am Ordner schaltet alles darin.
+- F6 („Anpassen“) passt auch das Zeichnungsblatt ein. Die Taste änderst du in den Einstellungen.
+- Esc schließt Rückfragen wie „Dokument gesperrt“ oder „Änderungen speichern?“, als hättest du „Abbrechen“ gewählt.
 - „Silhouette“ in der Skizze geht an Zylindern und Kegeln jetzt aus jeder Richtung, auch an ovalen.
 - „Projizieren“ in der Skizze nimmt jetzt auch Körperecken und Konstruktionspunkte.
 - Hängt der Abstand eines Versatzes an einem Parameter oder einer Formel, bleibt die Vorlage beim Ändern stehen, und nur die Kopie wandert.
@@ -92,6 +95,12 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Behoben
 
+- Rückfragen liegen immer vor allen anderen Fenstern. „Dokument gesperrt“ verschwand ab dem zweiten Mal hinter „Projekte“.
+- Strg+Z nimmt ein Umbenennen auch bei offener Skizze zurück, in der Reihenfolge, in der du gearbeitet hast. Umbenennen und „Entfernen“ sind immer zwei Schritte.
+- „Projekte“ zeigt das neue Vorschaubild sofort, statt weiter „Miniatur zu aufwendig“ zu melden.
+- Zeichnung: Das Ausgabedatum im Schriftfeld ist jetzt das Datum deiner Uhr. Kurz nach Mitternacht stand dort noch der Vortag.
+- Zeichnung: Ist nicht bekannt, wie weit die Berechnung einer Ansicht ist, steht dort nur „wird berechnet …“ statt dauernd „0 %“.
+- Eine lange Meldung unten links verkürzt die Werkzeugleiste nicht mehr, und Esc räumt sie weg.
 - An Körpern mit modelliertem Gewinde blockiert „Ausrichten“ das Fenster nicht mehr.
 - „Bohrung“, „Extrudieren“ und „Drehen“ rechnen auch dann im Hintergrund und abbrechbar, wenn du bestätigst, bevor die Vorschau fertig ist. Solange noch gerechnet wird, steht dort nicht mehr „Das Werkzeug berührt keinen Körper“.
 - Liegen Kanten in der Ansicht übereinander, wählt der Klick die vordere.

@@ -5905,3 +5905,14 @@ Alle 15 Funde sind behoben. Eigene Festlegungen dabei:
 - **Kurzmeldungen:** zehn Sekunden wie die Meldungen der Plug-ins, lange Texte 0,08 s je Zeichen, unter dem Zeiger bleiben sie stehen. Fehlermeldungen bleiben, bis etwas Neues geschieht.
 - **F6 bei offenem Fenster:** Während ein Feld tippt, gilt nur eine Funktionstaste. Ist „Einpassen“ auf einen Buchstaben gelegt, gehört er dem Feld.
 - **Bündiges Werkzeug:** Es liegt nur an gemeinsamen Flächen vorn. Liegt es ganz im Zielkörper, bleibt es verdeckt.
+
+## Handtest dev.10, Teil 3 (Paket 3k, Stand 2026-12-30)
+
+Eigene Festlegungen:
+
+- **Esc in Rückfragen:** wirkt wie „Abbrechen“, beim Hinweis wie „OK“. Das Angebot, eine Autosicherung wiederherzustellen, hat kein „Abbrechen“: Esc lässt es stehen, erreicht aber auch nichts dahinter. Tippt gerade ein Feld, verlässt das erste Esc nur das Feld.
+- **Rückgängig bei offener Skizze:** Schritte am Dokument, die das Modell nicht ändern (Umbenennen, Augen, Ordner), reihen sich unter die Schritte der Skizze ein. Ein Schritt, der das Modell ändert (etwa ein Parameter), bleibt wie bisher bis zum Fertigstellen stehen. In Fusion nicht nachgemessen.
+- **Entfernen bei offener Skizze:** Das Fertigstellen der Skizze ist ein eigener Schritt vor dem Entfernen.
+- **Lange Meldung im Modell:** Die Knopfleiste bleibt ganz, solange daneben 360 Punkte für den Text bleiben. Dann kürzt die Meldung, der volle Text steht beim Überfahren. In einem schmaleren Fenster und beim Skizzieren gilt die alte Aufteilung.
+- **Punkt und Achsen im Ordner „Ursprung“:** anfangs aus wie die Ebenen, so lang gezeichnet wie Konstruktionsachsen. „Objektsichtbarkeit“ behandelt sie wie Konstruktionspunkte und Konstruktionsachsen. Sind sie eingeblendet, wird das Dokument als Format 54 gespeichert, sonst bleibt die Datei unverändert.
+- **Offen dazu:** kein Rechtsklickmenü an diesen Zeilen. „Bohrung“ und „Auf Fläche projizieren“ nehmen den Ursprungspunkt nicht.
