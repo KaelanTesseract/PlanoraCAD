@@ -821,7 +821,7 @@ impl ScaleDialog {
                 // Andere Gründe stehen schon an oder unter den Feldern.
                 let idle = !ready && self.step(state).is_ok();
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     let button = egui::Button::new(tr!("common-ok"));
                     let mut button = ui.add_enabled(ready, button);
                     if idle {

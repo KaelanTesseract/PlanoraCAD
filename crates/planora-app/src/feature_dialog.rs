@@ -1277,7 +1277,7 @@ impl FeatureDialog {
                 }
                 ui.add_space(6.0);
                 let ready = errors.is_empty() && self.profiles.problem().is_none();
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     if ui
                         .add_enabled(ready, egui::Button::new(tr!("tree-apply")))
                         .clicked()

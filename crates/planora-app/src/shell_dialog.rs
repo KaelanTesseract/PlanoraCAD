@@ -589,7 +589,7 @@ impl ShellForm {
                     },
                 );
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                crate::dialog::button_row(ui, |ui| {
                     let label = if self.editing.is_some() {
                         tr!("tree-apply")
                     } else {

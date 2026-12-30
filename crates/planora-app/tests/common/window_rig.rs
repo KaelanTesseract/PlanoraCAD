@@ -93,6 +93,8 @@ pub struct Rig {
     pub time: f64,
     /// Wann die App nach dem letzten Bild wieder zeichnen will.
     pub repaint: std::time::Duration,
+    /// Größe des Programmfensters.
+    pub size: Vec2,
 }
 
 impl Rig {
@@ -106,6 +108,7 @@ impl Rig {
             app: PlanoraApp::for_tests(w),
             time: 0.0,
             repaint: std::time::Duration::MAX,
+            size: SIZE,
         };
         rig.settle();
         rig
@@ -135,7 +138,7 @@ impl Rig {
     fn draw(&mut self, events: Vec<Event>) -> Vec<egui::epaint::Shape> {
         self.time += 1.0 / 60.0;
         let raw = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.time),
             events,
             ..Default::default()

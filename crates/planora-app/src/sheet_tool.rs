@@ -495,7 +495,8 @@ fn move_window(ctx: &egui::Context, state: &mut AppState) {
                 start |= ui.add_enabled(n > 0, b).clicked();
             });
             ui.separator();
-            cancel |= ui.button(tr!("common-cancel")).clicked();
+            let button = |ui: &mut egui::Ui| ui.button(tr!("common-cancel"));
+            cancel |= crate::dialog::button_row(ui, button).clicked();
             cancel |= crate::dialog::escape_pressed(ui, true);
         });
     if start {
@@ -555,7 +556,7 @@ pub fn windows(ctx: &egui::Context, state: &mut AppState) {
                 }
             }
             ui.separator();
-            ui.horizontal(|ui| {
+            crate::dialog::button_row(ui, |ui| {
                 done |= ui
                     .add_enabled(height.is_some(), egui::Button::new(tr!("common-ok")))
                     .clicked();

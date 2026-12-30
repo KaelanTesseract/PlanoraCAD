@@ -210,6 +210,8 @@ mod feedback;
 mod feedback_dialog;
 #[path = "feedback_shot.rs"]
 mod feedback_shot;
+#[path = "fenster_knoepfe.rs"]
+mod fenster_knoepfe;
 #[path = "fenster_nacheinander.rs"]
 mod fenster_nacheinander;
 #[path = "field_colors.rs"]

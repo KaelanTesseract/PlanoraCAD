@@ -631,7 +631,7 @@ pub(crate) fn footer(ui: &mut egui::Ui, error: Option<String>, ready: bool) -> (
     }
     ui.add_space(6.0);
     let (mut ok, mut cancel) = (false, false);
-    ui.horizontal(|ui| {
+    crate::dialog::button_row(ui, |ui| {
         if ui
             .add_enabled(ready, egui::Button::new(tr!("common-ok")))
             .clicked()

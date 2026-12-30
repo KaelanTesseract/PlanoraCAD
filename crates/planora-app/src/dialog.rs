@@ -248,6 +248,106 @@ pub struct Dialog<'a> {
     dock_key: Option<&'static str>,
 }
 
+/// Wo die Knöpfe eines Fensters stehen, das sie aus seinem Inhalt heraus zeichnet ([`footer`]).
+#[derive(Clone, Copy)]
+struct FooterSlot {
+    /// Sichtbare Fläche des Rahmens, nicht nur des rollenden Teils.
+    clip: egui::Rect,
+    /// Oberkante und größte Höhe des rollenden Teils.
+    view_top: f32,
+    max_h: f32,
+    /// Oberkante des Inhalts (mit dem Rollen verschoben).
+    content_top: f32,
+    /// Höhe der gezeichneten Fußzeile samt Abstand darüber.
+    drawn: Option<f32>,
+}
+
+impl FooterSlot {
+    fn id() -> egui::Id {
+        egui::Id::unique("planora-dialog-footer-slot")
+    }
+
+    /// Vor dem rollenden Teil aufrufen.
+    fn new(ui: &egui::Ui, max_h: f32) -> FooterSlot {
+        FooterSlot {
+            clip: ui.clip_rect(),
+            view_top: ui.cursor().top(),
+            max_h,
+            content_top: 0.0,
+            drawn: None,
+        }
+    }
+
+    /// Zeichnet den Inhalt; dazu die Höhe seiner Fußzeile, wenn er eine hat.
+    fn around<R>(
+        mut self,
+        ui: &mut egui::Ui,
+        add_contents: &mut impl FnMut(&mut egui::Ui) -> R,
+    ) -> (R, Option<f32>) {
+        self.content_top = ui.cursor().top();
+        let ctx = ui.ctx().clone();
+        // Ein Fenster kann beim Zeichnen ein weiteres zeigen.
+        let outer = ctx.data_mut(|d| {
+            let outer = d.get_temp::<FooterSlot>(Self::id());
+            d.insert_temp(Self::id(), self);
+            outer
+        });
+        let r = add_contents(ui);
+        let own = ctx.data_mut(|d| {
+            let own = d.get_temp::<FooterSlot>(Self::id());
+            match outer {
+                Some(outer) => {
+                    d.insert_temp(Self::id(), outer);
+                }
+                None => d.remove::<FooterSlot>(Self::id()),
+            }
+            own
+        });
+        (r, own.and_then(|s| s.drawn))
+    }
+}
+
+/// Zeichnet die Knöpfe eines Fensters unter den rollenden Teil: Sie bleiben immer zu sehen. Als
+/// Letztes im Inhalt aufrufen, direkt auf dessen `ui`. Wie [`Dialog::show_with_footer`], wenn
+/// Inhalt und Knöpfe dieselben Werte ändern.
+pub fn footer<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let slot = ui.data(|d| d.get_temp::<FooterSlot>(FooterSlot::id()));
+    let Some(mut slot) = slot else {
+        return add(ui);
+    };
+    let spacing = ui.spacing().item_spacing.y;
+    let content_h = (ui.cursor().top() - spacing - slot.content_top).max(0.0);
+    let top = slot.view_top + content_h.min(slot.max_h) + spacing;
+    let left = ui.max_rect().left();
+    let area = egui::Rect::from_min_size(
+        egui::pos2(left, top),
+        egui::vec2(ui.available_width(), slot.clip.height()),
+    );
+    let builder = egui::UiBuilder::new()
+        .id_salt("dialog_fusszeile")
+        .max_rect(area)
+        .layout(egui::Layout::top_down(egui::Align::Min));
+    let mut own = ui.new_child(builder);
+    own.set_clip_rect(slot.clip);
+    let r = add(&mut own);
+    slot.drawn = Some(own.min_rect().height() + spacing);
+    ui.data_mut(|d| d.insert_temp(FooterSlot::id(), slot));
+    r
+}
+
+/// Die Zeile mit „Erzeugen“ und „Abbrechen“ eines Fensters ([`footer`]).
+pub fn button_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    footer(ui, |ui| ui.horizontal(add).inner)
+}
+
+/// Merkt sich die Höhe der Fußzeile; weicht sie ab, wird das Bild mit ihr neu gezeichnet.
+fn keep_footer_height(ui: &egui::Ui, id: egui::Id, h: f32, before: f32) {
+    if (h - before).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(id, h));
+        ui.request_discard("Dialog: footer measured");
+    }
+}
+
 /// Ob ein abdockbarer Dialog in diesem Öffnen abgedockt steht (Bild der letzten Anzeige,
 /// abgedockt). Entschieden beim Öffnen (Monitorprüfung), danach durch die Symbole.
 #[derive(Clone, Copy, Debug)]
@@ -595,28 +695,32 @@ impl<'a> Dialog<'a> {
             // Höhe der Fußzeile aus dem vorigen Bild (ändert sie sich, wird das Bild unten
             // verworfen und wiederholt).
             let footer_id = id.with("dialog_fusszeile");
-            let footer_h = match footer {
-                Some(_) => ui
-                    .ctx()
-                    .data(|d| d.get_temp::<f32>(footer_id))
-                    .unwrap_or(0.0),
-                None => 0.0,
-            };
+            let footer_h = ui.data(|d| d.get_temp::<f32>(footer_id)).unwrap_or(0.0);
+            let max_h = (height - frame_h - used - footer_h).max(0.0);
+            let slot = FooterSlot::new(ui, max_h);
             let r = egui::ScrollArea::vertical()
                 .id_salt("dialog_inhalt")
                 .auto_shrink([false, true])
-                .max_height((height - frame_h - used - footer_h).max(0.0))
-                .show(ui, &mut add_contents)
-                .inner;
+                .max_height(max_h)
+                .show(ui, |ui| slot.around(ui, &mut add_contents));
+            let r = match r.inner {
+                (r, None) if footer.is_none() && footer_h > 0.0 => {
+                    keep_footer_height(ui, footer_id, 0.0, footer_h);
+                    r
+                }
+                (r, None) => r,
+                (r, Some(h)) => {
+                    ui.allocate_space(egui::vec2(0.0, h - ui.spacing().item_spacing.y));
+                    keep_footer_height(ui, footer_id, h, footer_h);
+                    r
+                }
+            };
             if let Some(mut footer) = footer {
                 // Ab der Unterkante des Inhalts: mit dem Abstand zur Fußzeile.
                 let start = ui.min_rect().bottom();
                 footer(ui);
                 let h = ui.min_rect().bottom() - start;
-                if (h - footer_h).abs() > 0.5 {
-                    ui.ctx().data_mut(|d| d.insert_temp(footer_id, h));
-                    ui.ctx().request_discard("Dialog: footer measured");
-                }
+                keep_footer_height(ui, footer_id, h, footer_h);
             }
             (clicks, r)
         });
@@ -766,24 +870,25 @@ fn show_own_window<R>(
         // Fensterrand. Oben beginnt sie an der Kopfzeile.
         let top = ui.max_rect().top();
         let spacing = ui.spacing().item_spacing.y;
-        let footer_h = match footer {
-            Some(_) => child.data(|m| m.get_temp::<f32>(footer_id)).unwrap_or(0.0),
-            None => 0.0,
-        };
+        let footer_h = child.data(|m| m.get_temp::<f32>(footer_id)).unwrap_or(0.0);
         let max_h = (ui.available_height() - footer_h).max(0.0);
+        let slot = FooterSlot::new(ui, max_h);
         let out = egui::ScrollArea::vertical()
             .id_salt("dialog_inhalt")
             .auto_shrink([false, true])
             .max_height(max_h)
-            .show(ui, &mut add_contents);
-        if let Some(footer) = footer.as_mut() {
+            .show(ui, |ui| slot.around(ui, &mut add_contents));
+        let (inner, own) = out.inner;
+        if let Some(h) = own {
+            ui.allocate_space(egui::vec2(0.0, h - spacing));
+            keep_footer_height(ui, footer_id, h, footer_h);
+        } else if let Some(footer) = footer.as_mut() {
             let start = ui.cursor().top();
             footer(ui);
             let h = ui.cursor().top() - start;
-            if (h - footer_h).abs() > 0.5 {
-                child.data_mut(|m| m.insert_temp(footer_id, h));
-                child.request_discard("Dialog: footer measured");
-            }
+            keep_footer_height(ui, footer_id, h, footer_h);
+        } else if footer_h > 0.0 {
+            keep_footer_height(ui, footer_id, 0.0, footer_h);
         }
         // Höhe, die das Fenster ohne Rollen bräuchte: alles Gezeichnete (ohne den Abstand
         // nach dem letzten Element), mit dem Inhalt in voller statt in sichtbarer Höhe.
@@ -800,7 +905,7 @@ fn show_own_window<R>(
             ui.scope_id().with("dialog_abgedockt_flaeche"),
             egui::Sense::hover(),
         );
-        (out.inner, area)
+        (inner, area)
     };
     let size = egui::vec2(d.width, height);
     let shown = match d.kind {
