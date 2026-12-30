@@ -3419,6 +3419,7 @@ dependencies = [
 name = "planora-drawing"
 version = "0.0.2-dev.9"
 dependencies = [
+ "jiff",
  "planora-exchange",
  "planora-i18n",
  "planora-kernel",
