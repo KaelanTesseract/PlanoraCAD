@@ -233,6 +233,86 @@ fn a_hole_with_a_modeled_thread_shows_the_new_tool_at_once() {
     ready(&mut rig);
 }
 
+/// Die gewählte Operation im offenen Fenster.
+fn shown_op(rig: &mut Rig) -> BodyOp {
+    match rig.tab().dialog.as_ref() {
+        Some(CreateDialog::Extrude(f)) => f.op(),
+        Some(CreateDialog::Revolve(f)) => f.op(),
+        _ => panic!("kein Fenster"),
+    }
+}
+
+/// Zeichnet, bis die Vorschau steht: „Operation“ zeigt vom ersten Bild an `want`, ohne Wechsel,
+/// und die Rechnung lief dabei wirklich noch.
+fn op_stays(rig: &mut Rig, want: BodyOp) {
+    let t = Instant::now();
+    let mut waited = 0;
+    loop {
+        let seen = rig.frame(vec![]);
+        assert_eq!(shown_op(rig), want, "nach {:?}", t.elapsed());
+        let busy = rig.st().extrude_preview.as_ref().unwrap().busy();
+        if !busy && !has(&seen, "Wird berechnet …") {
+            break;
+        }
+        waited += 1;
+        assert!(t.elapsed().as_secs() < 120);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(waited > 3, "die Rechnung war sofort fertig");
+    ready(rig);
+    assert_eq!(shown_op(rig), want);
+}
+
+/// Handtest dev.10, Teil 6: Nach „-20“ stand rund 4,5 s noch „Verbinden“, obwohl die Ansicht schon
+/// rot zeichnete.
+#[test]
+fn the_operation_follows_the_direction_while_the_bodies_are_searched() {
+    let (mut rig, sketch) = threaded_box();
+    let dialog = CreateDialog::extrude_whole_sketch(rig.st(), sketch);
+    rig.tab().dialog = Some(dialog);
+    ready(&mut rig);
+    assert_eq!(shown_op(&mut rig), BodyOp::Join);
+    let height = |rig: &mut Rig, text: &str| {
+        let Some(CreateDialog::Extrude(f)) = rig.tab().dialog.as_mut() else {
+            unreachable!()
+        };
+        assert!(f.set_text(FieldKey::Hoehe, text));
+    };
+    height(&mut rig, "-20");
+    op_stays(&mut rig, BodyOp::Cut);
+    // Von Hand gewählt: bleibt auch bei anderer Richtung.
+    let Some(CreateDialog::Extrude(f)) = rig.tab().dialog.as_mut() else {
+        unreachable!()
+    };
+    f.set_op(BodyOp::Join);
+    height(&mut rig, "-10");
+    op_stays(&mut rig, BodyOp::Join);
+}
+
+#[test]
+fn the_operation_of_revolve_follows_the_direction_while_the_bodies_are_searched() {
+    let (mut rig, sketch) = threaded_box();
+    let dialog = CreateDialog::revolve_whole_sketch(rig.st(), sketch);
+    rig.tab().dialog = Some(dialog);
+    let angle = |rig: &mut Rig, text: &str| {
+        let Some(CreateDialog::Revolve(f)) = rig.tab().dialog.as_mut() else {
+            unreachable!()
+        };
+        f.set_kind(planora_app::revolve_dialog::RevolveKind::Angle);
+        assert!(f.set_text(FieldKey::Winkel, text));
+    };
+    angle(&mut rig, "90");
+    ready(&mut rig);
+    let first = shown_op(&mut rig);
+    let other = match first {
+        BodyOp::Join => BodyOp::Cut,
+        BodyOp::Cut => BodyOp::Join,
+        op => panic!("{op:?}"),
+    };
+    angle(&mut rig, "-90");
+    op_stays(&mut rig, other);
+}
+
 #[test]
 #[ignore = "Messung"]
 fn messung_extrudieren() {

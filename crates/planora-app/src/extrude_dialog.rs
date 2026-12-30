@@ -1121,12 +1121,13 @@ impl ExtrudeForm {
         } else if stale {
             let editing = self.editing();
             match self.probe.ask(state, &key, editing) {
-                // Rechnet noch: Die Liste bleibt vom letzten Stand, der Vorschlag folgt schon den
-                // Eingaben.
+                // Rechnet noch: Die Liste bleibt vom letzten Stand, Vorschlag und Anzeige der
+                // Operation folgen schon den Eingaben wie die Vorschau.
                 None => {
                     if let Some(t) = self.touch.as_mut() {
                         let touched = t.touched.clone();
                         t.suggestion = suggest_op_with(state, &base, || touched);
+                        self.choice.follow(t.suggestion);
                     }
                     return;
                 }
