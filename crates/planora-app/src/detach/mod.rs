@@ -8,6 +8,7 @@ use std::path::Path;
 
 mod contents;
 mod decide;
+mod front;
 mod keys;
 mod monitor;
 mod place;
@@ -17,6 +18,7 @@ mod window;
 
 use contents::*;
 pub use decide::*;
+pub use front::*;
 pub use keys::*;
 pub use monitor::*;
 pub use place::*;

@@ -602,6 +602,7 @@ impl<'a> Dialog<'a> {
                 );
             }
         }
+        detach::shown_in_main(ctx, id);
         let dark = ctx.global_style().visuals.dark_mode;
         let (width, height) = match dock {
             Some(area) => (size.width().min(area.width()), area.height()),

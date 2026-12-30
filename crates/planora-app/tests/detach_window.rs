@@ -855,3 +855,106 @@ fn alt_f4_on_fixed_prompt_over_field_reports_cancel() {
             .contains(&ViewportCommand::CancelClose)
     );
 }
+
+/// Wie oft das Fenster `id` bisher nach vorn geholt wurde.
+fn focused(s: &Screen, id: egui::ViewportId) -> usize {
+    s.child_commands(id)
+        .iter()
+        .filter(|c| **c == ViewportCommand::Focus)
+        .count()
+}
+
+/// Abgedockter Dialog, dessen Knopf „Mehr“ einen zweiten Dialog im Hauptfenster öffnet; dessen
+/// Knopf „Fertig“ schließt ihn. `sub` lässt sich auch von außen setzen.
+fn opener_frame<'a>(
+    state: &'a RefCell<DetachState>,
+    open: &'a RefCell<bool>,
+    sub: &'a RefCell<bool>,
+) -> impl FnMut(&egui::Context) + 'a {
+    move |ctx| {
+        detach::install(ctx, &mut state.borrow_mut());
+        if *open.borrow() {
+            Dialog::new(BLEND_TITLE, DialogSize::Normal)
+                .dock_key(BLEND_KEY)
+                .show(ctx, |ui| {
+                    if ui.button("Mehr").clicked() {
+                        *sub.borrow_mut() = true;
+                    }
+                });
+        }
+        if *sub.borrow() {
+            Dialog::new("Zweiter", DialogSize::Normal).show(ctx, |ui| {
+                if ui.button("Fertig").clicked() {
+                    *sub.borrow_mut() = false;
+                }
+            });
+        }
+        detach::uninstall(ctx, &mut state.borrow_mut());
+    }
+}
+
+fn undocked_state() -> RefCell<DetachState> {
+    let mut state = DetachState::default();
+    state.set(BLEND, on_main_monitor());
+    RefCell::new(state)
+}
+
+#[test]
+fn dialog_opened_from_undocked_dialog_comes_to_front_and_returns() {
+    // Handtest dev.10: Der zweite Dialog stand unsichtbar hinter dem abgedockten Fenster.
+    let (state, open, sub) = (undocked_state(), RefCell::new(true), RefCell::new(false));
+    let mut s = Screen::with_viewports(1920.0, 1080.0);
+    let mut f = opener_frame(&state, &open, &sub);
+    s.settle(3, &mut f);
+    let id = detach::viewport_id(BLEND);
+    let opened = focused(&s, id);
+    let more = find(&s.child_seen(id), "Mehr")
+        .expect("Knopf")
+        .rect
+        .center();
+    s.click_child(id, more, &mut f);
+    let main = s.settle(5, &mut f);
+    assert!(*sub.borrow(), "zweiter Dialog offen");
+    assert_eq!(focused(&s, egui::ViewportId::ROOT), 1, "einmal nach vorn");
+    assert_eq!(focused(&s, id), opened, "abgedockter Dialog bleibt hinten");
+    let done = find(&main, "Fertig").expect("Fertig").rect.center();
+    s.click(done, &mut f);
+    s.settle(3, &mut f);
+    assert!(!*sub.borrow());
+    assert_eq!(focused(&s, id), opened + 1, "zurück zum abgedockten Dialog");
+    assert_eq!(focused(&s, egui::ViewportId::ROOT), 1);
+}
+
+#[test]
+fn main_window_is_not_raised_without_input_in_undocked_dialog() {
+    let (state, open, sub) = (undocked_state(), RefCell::new(true), RefCell::new(false));
+    let mut s = Screen::with_viewports(1920.0, 1080.0);
+    let mut f = opener_frame(&state, &open, &sub);
+    s.settle(3, &mut f);
+    *sub.borrow_mut() = true;
+    s.settle(5, &mut f);
+    *sub.borrow_mut() = false;
+    s.settle(5, &mut f);
+    assert_eq!(focused(&s, egui::ViewportId::ROOT), 0);
+}
+
+#[test]
+fn closed_undocked_dialog_is_not_brought_back() {
+    let (state, open, sub) = (undocked_state(), RefCell::new(true), RefCell::new(false));
+    let mut s = Screen::with_viewports(1920.0, 1080.0);
+    let mut f = opener_frame(&state, &open, &sub);
+    s.settle(3, &mut f);
+    let id = detach::viewport_id(BLEND);
+    let more = find(&s.child_seen(id), "Mehr")
+        .expect("Knopf")
+        .rect
+        .center();
+    s.click_child(id, more, &mut f);
+    s.settle(3, &mut f);
+    let before = focused(&s, id);
+    *open.borrow_mut() = false;
+    s.settle(3, &mut f);
+    *sub.borrow_mut() = false;
+    s.settle(3, &mut f);
+    assert_eq!(focused(&s, id), before, "Fenster gibt es nicht mehr");
+}

@@ -457,11 +457,12 @@ impl Screen {
             .viewport_output
             .get(&egui::ViewportId::ROOT)
             .map_or(std::time::Duration::MAX, |v| v.repaint_delay);
-        // Befehle an Kindfenster gibt egui erst mit dem Bild des Hauptfensters aus.
+        // Befehle an Kindfenster gibt egui erst mit dem Bild des Hauptfensters aus (die an das
+        // Hauptfenster selbst stehen unter `ViewportId::ROOT`).
         if let Some(c) = &self.children {
             let mut c = c.borrow_mut();
             for (id, v) in &mut out.viewport_output {
-                if *id != egui::ViewportId::ROOT && !v.commands.is_empty() {
+                if !v.commands.is_empty() {
                     c.commands.entry(*id).or_default().append(&mut v.commands);
                 }
             }
