@@ -138,6 +138,11 @@ pub enum AddinsTab {
 
 /// Id des Fensters (auch abgedockt).
 const WINDOW_ID: &str = "planora_addins_window";
+
+/// Kennung des Fensters.
+pub(crate) fn window_id() -> egui::Id {
+    egui::Id::unique(WINDOW_ID)
+}
 /// Breite der Liste links.
 pub const LIST_W: f32 = 320.0;
 /// Höhe von Liste und Details (darüber rollen beide).
@@ -360,7 +365,7 @@ impl AddinsWindow {
             ws.plugins.catalog.request(fetch, now_unix(), false);
         }
         let locked = ws.prompt.is_some();
-        let (mut open, mut close) = (true, false);
+        let (mut open, mut close, mut esc) = (true, false, false);
         // Eine gewählte Kategorie, die der geladene Katalog nicht (mehr) hat, wird zu „Alle“.
         if let (Some(c), CatalogState::Ready { entries, .. }) =
             (&self.category, ws.plugins.catalog.state())
@@ -398,7 +403,7 @@ impl AddinsWindow {
         let mut toggles = BTreeMap::new();
         let response = Dialog::new(title(), DialogSize::File)
             .dock_key("addins")
-            .id(egui::Id::unique(WINDOW_ID))
+            .id(window_id())
             .center_on_open()
             .open(&mut open)
             .show_with_footer(
@@ -407,6 +412,7 @@ impl AddinsWindow {
                     // Abgedockt kann dieser Teil in einem Bild mehrmals laufen: es gilt der letzte.
                     let mut actions = Vec::new();
                     toggles.clear();
+                    esc |= !locked && crate::window_escape::pressed_for(ui, window_id());
                     ui.add_enabled_ui(!locked, |ui| {
                         show_tabs(ui, tab, &mut actions);
                         ui.add_space(theme::SPACE_2);
@@ -490,6 +496,16 @@ impl AddinsWindow {
         if !locked {
             for action in actions {
                 self.apply(ws, action);
+            }
+        }
+        // Esc: erst die offene Auswahl, dann ein laufender Download, dann das Fenster.
+        if esc {
+            if choosing {
+                body_action = ChooserAction::Cancel;
+            } else if ws.plugins.is_fetching() {
+                ws.plugins.cancel_fetch();
+            } else {
+                close = true;
             }
         }
         for action in [body_action, footer_action] {

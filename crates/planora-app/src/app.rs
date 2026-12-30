@@ -4510,9 +4510,24 @@ impl eframe::App for PlanoraApp {
         let tab = self.ws.active_tab();
         let front = self.projects.is_open()
             || self.settings.is_open()
+            || tab.export_dialog.is_some()
             || tab.import_dialog.is_some()
             || tab.step_import_dialog.is_some();
-        crate::window_escape::reserve(&ctx, front && self.ws.prompt.is_none());
+        if self.ws.prompt.is_none() {
+            // Das zuletzt geöffnete Protokoll zuerst.
+            let mut beside = Vec::new();
+            if self.ws.about_open {
+                beside.push(about_dialog::window_id());
+            }
+            let logs = self.ws.plugins.log_windows.iter().rev();
+            beside.extend(logs.map(|w| crate::plugin_log_window::window_id(&w.key)));
+            if self.addins.is_open() {
+                beside.push(crate::addins_window::window_id());
+            }
+            let owner = crate::window_escape::owner(&ctx, front, &beside);
+            let held = self.ws.plugins.takes_escape();
+            crate::window_escape::reserve(&ctx, owner, held);
+        }
         // Esc räumt am Bildende auch die Meldung unten links weg, die schon vorher dort stand.
         let dismiss = (!crate::viewport::typing(&ctx)
             && ctx.input(|i| i.key_pressed(egui::Key::Escape)))

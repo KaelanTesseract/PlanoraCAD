@@ -1626,6 +1626,16 @@ impl Plugins {
         }));
     }
 
+    /// Liegt ein Fenster davor, das Esc selbst liest (Rechte-Nachfrage, Dateiwahl, Installieren,
+    /// Aktualisieren, Einstellungen eines Plug-ins)?
+    pub(crate) fn takes_escape(&self) -> bool {
+        !self.prompts.is_empty()
+            || !self.file_requests.is_empty()
+            || self.install.is_some()
+            || self.update_dialog.is_some()
+            || self.settings.is_some()
+    }
+
     /// Läuft „Holen“?
     pub fn is_fetching(&self) -> bool {
         self.fetching.is_some()

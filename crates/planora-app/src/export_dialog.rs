@@ -2910,7 +2910,7 @@ impl ExportDialog {
         let writing_file = self.is_writing_file();
         let (mut open, mut close, mut cancel, mut recompute, mut begin, mut drop_chooser) =
             (true, false, false, false, false, false);
-        let mut cancel_write = false;
+        let (mut cancel_write, mut esc) = (false, false);
         let mut chosen: Option<PathBuf> = None;
         let mut cards = Vec::new();
         // Die Dateiauswahl zeichnet oben (rollt) und in der Fußzeile (Speichern, Abbrechen).
@@ -2923,6 +2923,7 @@ impl ExportDialog {
             .show_with_footer(
                 ctx,
                 |ui| {
+                    esc |= crate::window_escape::pressed(ui);
                     let mut format_card = |ui: &mut egui::Ui| {
                         ui.strong(tr!("export-format"));
                         for f in ExportFormat::ALL {
@@ -3196,6 +3197,18 @@ impl ExportDialog {
                 ChooserAction::Chosen(p) => chosen = Some(p),
                 ChooserAction::Cancel => drop_chooser = true,
                 ChooserAction::None => {}
+            }
+        }
+        // Esc: erst die Dateiauswahl, dann laufendes Schreiben oder Rechnen, dann das Fenster.
+        if esc {
+            if self.chooser.is_some() {
+                drop_chooser = true;
+            } else if writing_file {
+                cancel_write = true;
+            } else if matches!(status, ExportStatus::Computing(_)) {
+                cancel = true;
+            } else {
+                close = true;
             }
         }
         let want_close = !open || close;
