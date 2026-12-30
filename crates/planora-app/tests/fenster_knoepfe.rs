@@ -103,3 +103,60 @@ fn the_scale_list_shows_every_scale() {
         all(&after)
     );
 }
+
+/// Handtest dev.10, Teil 6: „Verschieben“, „Maßstab“ und „Ausrichten“ öffneten sich im Prüfskript
+/// bei Innenhöhe 521 nicht. Das Menü „Bearbeiten“ rollt, die Einträge sind mit der Maus erreichbar.
+#[test]
+fn the_long_edit_menu_reaches_its_entries_in_a_low_window() {
+    let titles = [
+        planora_app::icons::move_copy_entry().0,
+        planora_app::icons::scale_entry().0,
+        planora_app::icons::align_entry().0,
+    ];
+    for height in [681.0, 521.0, 400.0] {
+        for title in &titles {
+            let (mut rig, _) = box_rig();
+            rig.size = vec2(1920.0, height);
+            let seen = rig.settle();
+            let menu = seen.iter().find(|s| s.text == "Bearbeiten").expect("Menü");
+            let bar = menu.rect;
+            rig.click(bar.center());
+            let mut notches = 0;
+            let entry = loop {
+                let seen = rig.settle();
+                let hit = seen.iter().filter(|s| s.text.trim_end() == title.as_str());
+                let hit = hit.max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+                // Unter dem sichtbaren Teil des Menüs zeichnet die App den Eintrag nicht.
+                if let Some(s) = hit.filter(|s| s.rect.bottom() < height - 30.0) {
+                    break s.rect;
+                }
+                notches += 1;
+                assert!(notches < 40, "{height}: „{title}“: {}", all(&seen));
+                let over = seen.iter().filter(|s| s.rect.left() > bar.left());
+                let mut over = over.filter(|s| s.text == "Parameter …" || s.text == "Schale …");
+                let over = over
+                    .next_back()
+                    .map_or(egui::pos2(bar.center().x, 200.0), |s| s.rect.center());
+                rig.frame(vec![egui::Event::PointerMoved(over)]);
+                rig.frame(vec![egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: vec2(0.0, -1.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+                for _ in 0..12 {
+                    rig.frame(vec![]);
+                }
+            };
+            // Ohne Rollen geht es nur im höheren Fenster.
+            assert_eq!(notches > 0, height < 600.0, "{height}: „{title}“");
+            rig.click(entry.center());
+            let seen = rig.settle();
+            assert!(has(&seen, "OK"), "{height}: „{title}“: {}", all(&seen));
+            for r in buttons(&seen, "OK") {
+                assert!(r.bottom() < height - 2.0, "{height}: „{title}“ {r:?}");
+            }
+        }
+    }
+}
