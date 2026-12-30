@@ -12,6 +12,7 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 - [Skizzen](#skizzen)
 - [Freiformflächen](#freiformflächen)
 - [Bohrung](#bohrung)
+- [Gewinde](#gewinde)
 - [Rundungen und Fasen](#rundungen-und-fasen)
 - [Schale (Wandstärke)](#schale-wandstärke)
 - [Körper verschieben, skalieren, kopieren und entfernen](#körper-verschieben-skalieren-kopieren-und-entfernen)
@@ -39,6 +40,7 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 - [Messen](#messen)
 - [Material und physikalische Eigenschaften](#material-und-physikalische-eigenschaften)
 - [3D-Auswahl](#3d-auswahl)
+- [Bedienung: Markierungsmenü, Befehlsbox und Auswahlwerkzeuge](#bedienung-markierungsmenü-befehlsbox-und-auswahlwerkzeuge)
 - [Ansicht und Navigation](#ansicht-und-navigation)
 - [Feature-Baum](#feature-baum)
 - [Zeitleiste](#zeitleiste)
@@ -69,7 +71,7 @@ Bekannte Grenzen: Schnitte mit Raumkurven werden für die Fälle unter „Genaue
 - **T-Stück und Kreuzstück:** Zwei gleich dicke Rohre lassen sich verbinden; vorher lehnte das Programm sie ab. Die Kanten sind Ellipsenbögen, die sich an zwei Punkten kreuzen.
 - **Kegel und Kugel:** Auch Schnitte von Zylinder mit Kegel, Kegel mit Kegel sowie Kugel mit Zylinder oder Kegel werden genau berechnet.
 - **STEP:** Liest das Programm eine STEP-Datei mit solchen Bohrungen ein, erkennt es die Kanten wieder als genau.
-- **Rundungen:** An diesen genau berechneten Schnittkanten lehnt das Programm Rundungen meist noch ab.
+- **Rundungen:** An vielen dieser Schnittkanten gehen jetzt Rundungen und Fasen, zum Beispiel am Rand eines Querlochs in einer Welle. Wo es nicht geht, nennt das Programm den Grund.
 
 ## Extrudieren
 
@@ -86,7 +88,7 @@ Mit „Extrudieren“ (Taste E) machst du aus einer Skizze, einer Fläche oder e
 - **Körperliste:** Unter der Operation steht die Liste der Körper, auf die sich die Extrusion bezieht. Bei „Automatisch auswählen“ nimmt die Extrusion alle Körper, die sie berührt; du kannst die Körper auch von Hand abhaken. Ein Körper, den die Extrusion mit einem anderen vereint, geht in diesem auf. Schneidet eine Extrusion einen Körper ganz weg, verschwindet er.
 - **Griffe in der Ansicht:** Bei „Abstand“ ziehst du die Länge an einem Pfeil in der Mitte der Profile; die Spitze zeigt in die Richtung, in die extrudiert wird; bei zwei Seiten hat jede Seite ihren Pfeil. Beim Ziehen steht der Wert am Mauszeiger. Ein Griff für den Konuswinkel gibt es nur für Seite 1. Zahlen kannst du auch tippen, auch als Formel mit Parametern.
 - **Vorschau:** Solange das Fenster offen ist, zeigt die Ansicht das Ergebnis. Körper, die davon verändert werden, sind in dieser Zeit ausgeblendet.
-- **Bearbeiten:** Ein Doppelklick auf die Extrusion im Baum öffnet dasselbe Fenster. Ändert sich dabei die Operation oder die Körperliste, nennt das Fenster, wie viele spätere Schritte davon betroffen sind. Ein späterer Schritt, der sich auf einen Körper der Extrusion bezieht, folgt ihm auch dann, wenn sich dessen Platz ändert. Wird eine Extrusion von „Verbinden“ wieder auf „Neuer Körper“ gestellt, beziehen sich spätere Schritte wieder auf den ursprünglichen Körper. Die Ansicht bleibt beim Erzeugen und Bearbeiten, wo sie ist. Jede Extrusion hat einen eigenen Namen, etwa „Extrusion: Skizze 1 (2)“. Dateien, die diese neuen Möglichkeiten nutzen, haben das Dateiformat 35; andere Dateien bleiben unverändert.
+- **Bearbeiten:** Ein Doppelklick auf die Extrusion im Baum öffnet dasselbe Fenster. Ändert sich dabei die Operation oder die Körperliste, nennt das Fenster, wie viele spätere Schritte davon betroffen sind. Ein späterer Schritt, der sich auf einen Körper der Extrusion bezieht, folgt ihm auch dann, wenn sich dessen Platz ändert. Wird eine Extrusion von „Verbinden“ wieder auf „Neuer Körper“ gestellt, beziehen sich spätere Schritte wieder auf den ursprünglichen Körper. Die Ansicht bleibt beim Erzeugen und Bearbeiten, wo sie ist. Jede Extrusion hat einen eigenen Namen, etwa „Extrusion: Skizze 1 (2)“. Dateien, die diese neuen Möglichkeiten nutzen, haben das Dateiformat 35; andere Dateien bleiben unverändert. Verbindet ein neuer Schritt mehrere Körper ohne Linien auf der gemeinsamen Fläche, gilt das Dateiformat 54. Schritte aus älteren Dokumenten ändern sich nicht.
 
 Der frühere Befehl „Boolesche Operation“ heißt jetzt „Kombinieren“ und hat ein neues Fenster, siehe [Teilen und Kombinieren](#teilen-und-kombinieren).
 
@@ -101,7 +103,7 @@ Mit „Drehen“ machst du aus einer Skizze oder einer ebenen Fläche einen Kör
 - **Richtung:** „Eine Seite“, „Zwei Seiten“ (je Seite ein eigener Winkel) oder „Symmetrisch“ (der Winkel gilt für jede Seite, die Drehung ist also insgesamt doppelt so weit; geht nur mit dem Typ „Teilweise“). Ab 360° Gesamtdrehung entsteht ein voller Körper, bei „Symmetrisch“ also schon mit 180° je Seite. Eine Schaltfläche zum Umkehren gibt es nicht: Bei „Eine Seite“ und „Zwei Seiten“ dreht ein negativer Winkel in die andere Richtung, und der Griff lässt sich auch auf die andere Seite ziehen. Bei „Symmetrisch“ zählt nur die Größe des Winkels, der Griff bleibt bei 0° stehen.
 - **Operation:** „Verbinden“, „Ausschneiden“, „Schnittmenge“ oder „Neuer Körper“, dazu die Liste der Körper, auf die sich die Drehung bezieht. Beim Öffnen schlägt das Programm eine Operation vor: „Ausschneiden“, wenn das Profil auf der Fläche eines Körpers liegt und die Drehung dort etwas wegnimmt, „Verbinden“, wenn die Drehung einen sichtbaren Körper trifft, sonst „Neuer Körper“. Das ist nur ein Vorschlag, du kannst sie ändern. Das Ergebnis ist ein normaler Körper.
 - **Griffe in der Ansicht:** Bei „Teilweise“ ziehst du den Winkel an einem Pfeil am Ende des Bogens, je Seite einer. Beim Ziehen steht der Wert am Mauszeiger. Zahlen kannst du auch tippen, auch als Formel mit Parametern. Die Vorschau zeigt das Ergebnis, solange das Fenster offen ist.
-- **Bearbeiten:** Ein Doppelklick auf die Drehung im Baum öffnet dasselbe Fenster. Die Drehung folgt der Skizze, wenn sie sich ändert. Dateien, die die neuen Möglichkeiten nutzen, haben das Dateiformat 35; ältere Programmversionen können sie nicht öffnen. Andere Dateien bleiben unverändert. Das gilt für Windows und Ubuntu gleich.
+- **Bearbeiten:** Ein Doppelklick auf die Drehung im Baum öffnet dasselbe Fenster. Die Drehung folgt der Skizze, wenn sie sich ändert. Dateien, die die neuen Möglichkeiten nutzen, haben das Dateiformat 35; ältere Programmversionen können sie nicht öffnen. Andere Dateien bleiben unverändert. Das gilt für Windows und Ubuntu gleich. Verbindet ein neuer Schritt mehrere Körper ohne Linien auf der gemeinsamen Fläche, gilt das Dateiformat 54. Schritte aus älteren Dokumenten ändern sich nicht.
 
 ## Skizzen
 
@@ -245,7 +247,7 @@ Die Ebene wird halbdurchsichtig orange gezeichnet, ohne dass Körper sie verdeck
 
 *Grundebenen:* Sie sind anfangs ausgeblendet (wie in Fusion). Eingeblendet lassen sie sich in der Ansicht anklicken; im Ordner „Ursprung“ geht das auch ausgeblendet. Mit einer gewählten Grundebene legt „Skizze erstellen“ die Skizze darauf, ebenso „Skizze erstellen“ im Kontextmenü der Zeile. In einem Ebenen-Fenster und bei „Skizzenebene neu festlegen“ übernimmt der Klick die Ebene; bei „Skizze erstellen“ und „Skizzenebene neu festlegen“ sind die Grundebenen dafür auch ausgeblendet im Bild zu sehen.
 
-*Datei:* Nur Dateien mit einer Konstruktionsebene, einer Skizze auf einer Ebene, einer Schnitt- oder Silhouettenprojektion oder etwas Aus- oder Eingeblendetem werden im neuen Format 16 gespeichert und lassen sich von älteren Programmversionen nicht öffnen. Alle anderen Dateien bleiben, wie sie waren. Alte Kantenkopien auf Kurven, die es nicht mehr gibt, werden beim Laden verworfen.
+*Datei:* Nur Dateien mit einer Konstruktionsebene, einer Skizze auf einer Ebene, einer Schnitt- oder Silhouettenprojektion oder etwas Aus- oder Eingeblendetem werden im neuen Format 16 gespeichert und lassen sich von älteren Programmversionen nicht öffnen. Alle anderen Dateien bleiben, wie sie waren. Alte Kantenkopien auf Kurven, die es nicht mehr gibt, werden beim Laden verworfen. Ein eingeblendeter Ursprungspunkt, eine eingeblendete Ursprungsachse oder eine in eine Skizze projizierte Achse führt zum Dateiformat 54.
 
 *Konstruktionsachsen* (Menü „Konstruieren“, unter den Ebenen nach einem Trennstrich sechs eigene Einträge, kein Untermenü): Sechs Arten wie in Fusion, jede mit eigenem Befehl, den du in den Einstellungen belegen kannst (eine Standardtaste gibt es nicht):
 - **Achse durch Zylinder/Kegel/Torus:** die Mittellinie einer runden Fläche.
@@ -439,13 +441,13 @@ Mit „Bohrung“ setzt du Löcher in vorhandene Körper: einfach, mit Senkung, 
 - **Startwerte:** Beim ersten Mal richten sich Tiefe und Durchmesser nach dem Ausschnitt, den du siehst. Danach beginnt das Fenster mit den Werten der letzten angelegten Bohrung, in allen Tabs und bis du das Programm beendest. „Abbrechen“ merkt sich nichts.
 - **Bearbeiten:** Ein Doppelklick in der Zeitleiste oder im Baum öffnet dasselbe Fenster. Fehlt später ein Skizzenpunkt oder lässt sich ein Loch nicht schneiden, bleiben die anderen Löcher stehen, und der Schritt zeigt eine Warnung. Bleibt kein Loch übrig, ist es ein Fehler.
 - **Mit den Körperbefehlen:** Verschiebst, kopierst, ausrichtest oder skalierst du einen gebohrten Körper, geht die Bohrung mit, und auch die Gewindelinie folgt ihm. Streckst du ihn ungleich, wird sie mitgestreckt; die Bezeichnung des Gewindes im Schritt „Bohrung“ bleibt. Bohren geht auch in einen ovalen Körper hinein und bis zu einer ovalen Fläche („Bis“).
-- **Datei:** Ein Dokument mit einer Bohrung hat das Dateiformat 46; ältere Programmversionen können es nicht öffnen. Enthält es auch einen Schritt zum Verschieben/Kopieren, Ausrichten, Skalieren oder Entfernen von Körpern, gilt das Dateiformat 47, mit und ohne Bohrung; mit einem Schritt zum Teilen oder dem neuen „Kombinieren“ das Dateiformat 48. Mit einem Schritt „Gewinde“ oder einem eigenen Gewinde gilt das Dateiformat 49, mit verschobenen Flächen das Dateiformat 50, mit einem modellierten Gewinde das Dateiformat 53. Dokumente ohne diese Schritte bleiben im alten Format. Das gilt für Windows und Ubuntu gleich.
+- **Datei:** Ein Dokument mit einer Bohrung hat das Dateiformat 46; ältere Programmversionen können es nicht öffnen. Enthält es auch einen Schritt zum Verschieben/Kopieren, Ausrichten, Skalieren oder Entfernen von Körpern, gilt das Dateiformat 47, mit und ohne Bohrung; mit einem Schritt zum Teilen oder dem neuen „Kombinieren“ das Dateiformat 48. Mit einem Schritt „Gewinde“ oder einem eigenen Gewinde gilt das Dateiformat 49, mit verschobenen Flächen das Dateiformat 50, mit einem modellierten Gewinde das Dateiformat 53. Hängt eine Bohrung an einem gelöschten Skizzenpunkt, gilt das Dateiformat 54. Dokumente ohne diese Schritte bleiben im alten Format. Das gilt für Windows und Ubuntu gleich.
 
 **Grenzen**
 - Für Bolzen und schon vorhandene Löcher gibt es den Befehl „Gewinde“ (nächster Abschnitt). Kegelige Gewinde werden nur gezeichnet.
 - „Bis“ geht zu allen Flächen, auch zu Ringflächen (Torus), ovalen und freien Flächen. Die Zielfläche muss den ganzen Querschnitt des Lochs abdecken. Es geht nicht zu Ebenen, die fast in Richtung des Lochs liegen (unter 1°).
 - Endet eine Senkung fast genau dort, wo das schräge oder runde Ziel von „Bis“ beginnt, kann die Bohrung mit einer Meldung scheitern. Dann hilft eine etwas flachere Senkung: meist genügen 0,001 mm, bei einer konischen Senkung können es einige Hundertstel sein.
-- Berührt die Wand eines Lochs eine vorhandene Fläche genau von innen, lehnt das Programm dieses Loch unter Umständen ab.
+- Die Wand eines Lochs darf eine vorhandene Fläche genau berühren. Bliebe dabei nur ein hauchdünner Rest stehen, fehlt dieses Loch, und der Schritt zeigt eine Warnung.
 - Nicht jede Schraube hat Senkmaße: Was sich nicht belegen ließ, fehlt, zum Beispiel die konische Senkung für metrische Größen über M10.
 
 Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „TP 11 Bohrung“.
@@ -480,7 +482,7 @@ Mit dem Haken „Modelliert“ in „Gewinde“ oder „Bohrung“ entstehen ech
 
 Grenzen:
 - Höchstens 200 Gänge je Fläche, Steigung ab 0,05 mm, Radius bis 400 mm. Darüber oder darunter nennt das Programm den Grund.
-- Auch an Langlöchern, ovalen Zapfen, Langbolzen, gerundeten Quaderkanten und ovalen Löchern geht es. Die glatt anschließenden Flächen rücken dabei mit auf das Maß des Gewindes.
+- Auch an Langlöchern, Langbolzen, gerundeten Quaderkanten und an ovalen Zapfen und Löchern geht es, wenn das Oval aus glatt verbundenen Bögen besteht. An einer echten Ellipse geht es nicht. Die glatt anschließenden Flächen rücken dabei mit auf das Maß des Gewindes.
 - Steht im Bereich des Gewindes Material vor der Wand (Feder, Nase, D-Loch, schmaler Kopf), laufen die Gänge wie in Fusion unsichtbar darunter durch. Hat dieselbe Wand auch eine Nut oder ein Querloch, meldet das Programm einen Fehler.
 - „Fläche versetzen“, „Fläche ersetzen“, „Flächen verschieben“ und „Schale“ gehen an einem Körper mit Gängen nicht. Ändere die Fläche oder höhle den Körper vor dem Gewinde aus.
 - Die Vorschau rechnet im Hintergrund. Auch nach dem Bestätigen rechnet sie im Hintergrund weiter; unten steht „Wird berechnet …“ mit „Abbrechen“. Zeichnungsansichten mit modellierten Gängen brauchen einen Moment: bei vier Gängen etwa eine Sekunde (mit Querloch bis drei), bei zwanzig etwa 2 bis 6 Sekunden, bei 200 Gängen von oben rund eine Minute.
@@ -533,9 +535,9 @@ Rundungen stehen wie alle Schritte in der Zeitleiste, lassen sich nachträglich 
 
 **Grenzen**
 - Körper mit Hohlräumen oder mehreren getrennten Teilen lassen sich noch nicht runden oder fasen.
-- An Ecken ist vieles noch nicht möglich. Zwei gerundete Kanten laufen nur dann sauber ineinander, wenn ihre Seiten spiegelgleich liegen. Drei Rundungen mit gleichem Radius bekommen ein Kugelstück. Nicht möglich sind Ecken mit variablem Radius oder an Freiformflächen, Ecken, die nach innen springen, drei Fasen an einer Ecke und sehr spitze Ecken. Die Ecken-Stile „Setback“ und „glatte Ecke“ gibt es noch nicht.
+- An Ecken geht noch nicht alles. Zwei gerundete Kanten laufen jetzt auch an schrägen und an nach innen springenden Ecken ineinander. Drei Rundungen mit gleichem Radius bekommen ein Kugelstück. Nicht möglich sind Ecken mit variablem Radius oder an Freiformflächen, drei Rundungen mit verschiedenen Radien, drei Fasen an einer Ecke und Ecken, an denen eine Außenkante auf eine Innenkante trifft. Die Ecken-Stile „Setback“ und „glatte Ecke“ gibt es noch nicht.
 - Sehr kleine Maße lehnt das Programm ab: unter 0,0001 mm, bei Freiformflächen oder variablem Radius unter 0,002 mm. Fasenwinkel gehen von 1° bis 179°.
-- Ein Teil der Anfragen wird abgelehnt, auch wenn er sich theoretisch rechnen ließe. In unseren Zufallstests waren es bei Quadern etwa 9 von 100 Anfragen (bei einzelnen Kanten), bei Zylindern etwa 70 von 100, bei Kegeln etwa 84 von 100. Mehrere Kanten, Ecken und Körper mit Löchern werden öfter abgelehnt; es steht immer eine Meldung dabei.
+- Ein Teil der Anfragen wird abgelehnt, auch wenn er sich theoretisch rechnen ließe. Es steht immer eine Meldung dabei. An ovalen Flächen darf der Radius nicht größer sein als die engste Krümmung des Ovals; die Meldung nennt den größten möglichen Radius.
 - Boolesche Operationen (Vereinigen, Abziehen, Schneiden) mit einem gerundeten Körper werden oft abgelehnt, vor allem, wenn dabei Kegel- oder Ringflächen aus einer Rundung getroffen werden.
 - Bei steil verlaufenden variablen Radien kann das Bildschirmnetz sehr kleine Lücken haben (in etwa 1 von 100 Fällen); der Körper selbst ist in Ordnung, die Statuszeile zeigt dann „Netz ungenau“. Bei Rundungen an Freiformflächen ist das Netz bei grober Einstellung bis zu einigen Prozent im Volumen ungenau.
 - Eine kleine Rundung, die ein Teil des Körpers wegnimmt oder hinzufügt, prüft das Programm auf Plausibilität. Fehlt dabei nur die kleinere Art (bis etwa ein Fünftel), fällt das nicht auf; das Ergebnis ist dann geometrisch geprüft, aber nicht zusätzlich über das Volumen.
@@ -553,7 +555,7 @@ Eine Schale macht aus einem vollen Körper ein Gehäuse mit gleichmäßiger Wand
 - **Wandungstyp:** „Scharfkantig“ verlängert die Wände bis zur Ecke. „Abgerundet“ rundet die Ecken, die sich beim Versetzen öffnen: außen an Außenkanten, innen an einspringenden Kanten.
 - **Richtung und Dicke:** „Innen“, „Außen“ oder „Beide“ mit eigener Dicke je Seite. Die Dicke lässt sich eintippen (auch als Formel) oder am Pfeil in der Ansicht ziehen. Die Vorschau zeigt das Ergebnis.
 
-Die Schale steht in der Zeitleiste und lässt sich dort bearbeiten, unterdrücken und löschen. Beim Bearbeiten zeigt die Ansicht den Körper vor der Schale, damit die geöffneten Flächen wieder wählbar sind. Eine Schale kann einen Körper in mehrere Stücke trennen; dann werden es mehrere Körper. STL-, 3MF- und STEP-Ausgabe, Schnittansicht, Masse und Zeichnung berücksichtigen den Hohlraum. Dokumente mit einer Schale speichert das Programm im Dateiformat 44, mit einer Bohrung dazu im Format 45. Dokumente ohne beides bleiben im bisherigen Format.
+Die Schale steht in der Zeitleiste und lässt sich dort bearbeiten, unterdrücken und löschen. Beim Bearbeiten zeigt die Ansicht den Körper vor der Schale, damit die geöffneten Flächen wieder wählbar sind. Eine Schale kann einen Körper in mehrere Stücke trennen; dann werden es mehrere Körper. STL-, 3MF- und STEP-Ausgabe, Schnittansicht, Masse und Zeichnung berücksichtigen den Hohlraum. Dokumente mit einer Schale speichert das Programm im Dateiformat 44, mit einer Bohrung dazu im Format 46. Dokumente ohne beides bleiben im bisherigen Format.
 
 **Grenzen**
 
@@ -561,7 +563,6 @@ Die Schale steht in der Zeitleiste und lässt sich dort bearbeiten, unterdrücke
 - Auch ovale und freie Flächen lassen sich aushöhlen. Die Wand muss dann so dünn sein, dass innen keine Fläche und keine Kante verschwindet; sonst kommt eine Meldung. Die Spitze eines ovalen Kegels geht nicht.
 - „Abgerundet“ geht auch an Ellipsen und freien Kurven. Nur an manchen verwinkelten Körpern mit freien Kanten kommt eine Meldung; dann „Scharfkantig“ wählen.
 - Ein Körper, der schon einen geschlossenen Hohlraum hat, wird abgelehnt. Ein offener lässt sich nochmals aushöhlen.
-- Elliptische Flächen (ungleichmäßig gestreckte Zylinder und Kegel) lassen sich noch nicht aushöhlen; die Meldung nennt die Fläche.
 
 ## Körper verschieben, skalieren, kopieren und entfernen
 
@@ -662,8 +663,7 @@ Was nicht geht, meldet das Fenster und ändert nichts: Kugeln, Ringe, ovale Flä
 
 - „Fläche versetzen“ geht auch an ovalen und freien Flächen; die neue Fläche ist dann eine freie. Der Körper behält dabei alle seine Flächen und Kanten: Würde eine davon verschwinden, kommt eine Meldung. „Fläche ersetzen“ und „Flächen verschieben“ gehen an Körpern mit freien Flächen (etwa aus STEP-Dateien) noch nicht. Ausnahme sind Rundungen und Fasen, die du hier im Programm gesetzt hast.
 - Passt eine Rundung nach dem Versetzen nicht mehr, meldet das Programm das und ändert nichts.
-- Bei Extrusionen „Symmetrisch“ oder „Zwei Seiten“, bei Fasen und an skalierten Körpern ändert „Automatisch“ nicht den vorhandenen Schritt, sondern versetzt die Fläche neu. Das gilt auch, wenn ein späteres Verschieben seinen Bezug auf der gezogenen Fläche hat. Nach „Ausrichten“ ändert sich dagegen die Extrusion: Die ausgerichtete Stelle bleibt am Ziel, die Gegenseite wandert.
-- Hast du einen runden Körper je Achse verschieden skaliert, sind seine Seiten oval, und auch der neue Versatz an der Endfläche geht nicht. Ändere dann die Extrusion direkt in der Zeitleiste.
+- An skalierten Körpern ändert „Automatisch“ nicht den vorhandenen Schritt, sondern versetzt die Fläche neu. Das gilt auch, wenn ein späteres Verschieben seinen Bezug auf der gezogenen Fläche hat. Nach „Ausrichten“ ändert sich dagegen die Extrusion: Die ausgerichtete Stelle bleibt am Ziel, die Gegenseite wandert.
 
 ## Teilen und Kombinieren
 
@@ -671,7 +671,7 @@ Diese Befehle zerlegen und verrechnen fertige Körper, wie in Fusion. Sie stehen
 
 **Kombinieren** verrechnet einen Zielkörper mit einem oder mehreren Werkzeugkörpern: „Verbinden“, „Ausschneiden“ oder „Schnittmenge“. Mit „Werkzeuge beibehalten“ bleiben die Werkzeugkörper stehen. Der erste Klick wählt das Ziel, die weiteren wählen die Werkzeuge. In der Befehlsbox (Taste S) findest du den Befehl auch unter „Kombinieren“.
 
-**Körper teilen** zerlegt Körper in Stücke. Als Werkzeug dienen Ebenen, Flächen, Skizzenkurven und ganze Körper, auch mehrere zugleich. Eine Skizzenkurve bringt ihren ganzen Linienzug mit. „Teilungswerkzeug(e) erweitern“ verlängert ein zu kurzes Werkzeug, bis es ganz durchgeht. In der Vorschau hat jedes Stück eine eigene Farbe. Auch ovale Zylinder und Kegel gehen als Werkzeug. Freiformflächen gehen nicht; das Programm meldet das. Das Werkzeug (Ebene, Fläche, Körper oder Skizzenkurve) ist rot, damit du es vom Körper unterscheiden kannst; ebenso bei „Kombinieren“ mit „Ausschneiden“. Klickst du eine Körperkante an, gilt ihre Fläche.
+**Körper teilen** zerlegt Körper in Stücke. Als Werkzeug dienen Ebenen, Flächen, Skizzenkurven und ganze Körper, auch mehrere zugleich. Eine Skizzenkurve bringt ihren ganzen Linienzug mit. „Teilungswerkzeug(e) erweitern“ verlängert ein zu kurzes Werkzeug, bis es ganz durchgeht. In der Vorschau hat jedes Stück eine eigene Farbe. Auch ovale Zylinder, ovale Kegel und Freiformflächen gehen als Werkzeug. Das Werkzeug (Ebene, Fläche, Körper oder Skizzenkurve) ist rot, damit du es vom Körper unterscheiden kannst; ebenso bei „Kombinieren“ mit „Ausschneiden“. Klickst du eine Körperkante an, gilt ihre Fläche.
 
 **Fläche teilen** zieht neue Kanten auf Flächen, der Körper behält seine Form. Die zu teilende Fläche ist blau, das Werkzeug hell violett. Der „Teilungstyp“ bestimmt, wie das Werkzeug auf die Fläche trifft:
 
@@ -729,11 +729,11 @@ In der Ansicht ziehst du am Pfeil den Abstand oder Winkel und am Schild die Anza
 
 **Flächen:** Mit dem Objekttyp „Flächen“ wiederholst du einzelne Flächen, zum Beispiel die Wand eines Lochs oder alle Flächen eines Zapfens. Das geht auch an eingelesenen STEP-Körpern, die keine Arbeitsschritte haben. Zusammen müssen die Flächen eine geschlossene Form ergeben, also ein Loch, eine Tasche oder einen Zapfen. Wählst du alle Flächen eines Körpers, entsteht ein neuer Körper. Jede Kopie landet nur an dem Körper, von dem die Flächen stammen.
 
-Die Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Änderst du das Original vorher, folgen die Kopien. Anzahl, Abstand und Winkel nehmen auch Formeln und Parameter. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 52, alle anderen bleiben im bisherigen Format.
+Die Schritte stehen in der Zeitleiste und lassen sich dort bearbeiten, unterdrücken und löschen. Änderst du das Original vorher, folgen die Kopien. Anzahl, Abstand und Winkel nehmen auch Formeln und Parameter. Dokumente mit einem dieser Schritte speichert das Programm im Dateiformat 52 (mit einer Anordnung auf einem geschlossenen Pfad im Format 54), alle anderen bleiben im bisherigen Format.
 
 **Grenzen**
 
-- Ein Loch mit gerundetem Rand, das als Fläche oder mit „Optimiert“ halb über die Körperkante kopiert würde, meldet einen Fehler.
+- Ein Loch mit gerundetem Rand lässt sich als Fläche oder mit „Optimiert“ auch halb über die Körperkante kopieren.
 - Eine Konstruktionsachse geht wie in Fusion nicht als Pfad.
 - Das Original lässt sich nicht abwählen.
 - Eine Anordnung hat höchstens 10 000 Exemplare je Körper oder Konstruktionselement und höchstens 1024 bei Flächen und Arbeitsschritten. Bei Körpern mit vielen Flächen ist früher Schluss: Alle Kopien zusammen dürfen höchstens eine Million Flächen haben.
@@ -822,7 +822,7 @@ Teile aus anderen CAD-Programmen lassen sich als echte Volumenkörper einlesen: 
 - Die im Fenster gewählte Einheit ersetzt die der Datei für **alle** Körper. Das hilft, wenn die Datei falsch beschriftet ist.
 
 **Genauigkeit der Datei**
-- STEP-Dateien tragen eine Genauigkeit, oft 0,001 mm. Das Programm selbst rechnet mit 0,000001 mm. Ecken und Kanten, die innerhalb der Genauigkeit der Datei zusammentreffen, werden zusammengezogen. Lücken, die größer sind als die Genauigkeit der Datei, schließt das Programm **nicht**; der Körper wird ausgelassen („Lücke von … mm …“).
+- STEP-Dateien tragen eine Genauigkeit, oft 0,001 mm. Das Programm selbst rechnet mit 0,000001 mm. Ecken und Kanten, die innerhalb der Genauigkeit der Datei zusammentreffen, werden zusammengezogen. Liegen Kanten ein wenig neben ihren Flächen, passt das Programm sie an, bis zur Genauigkeit der Datei und höchstens 0,01 mm. Bis 0,001 mm geht das auch, wenn die Datei eine feinere Genauigkeit nennt, als sie einhält; das kann bei FreeCAD vorkommen. Kleine Teile und kurze Kanten behalten dabei ihre Form. Steht keine Genauigkeit in der Datei, gelten 0,001 mm. Lücken, die größer sind als die Genauigkeit der Datei, schließt das Programm **nicht**; der Körper wird ausgelassen („Lücke von … mm …“).
 - Ist die Genauigkeit gröber als 0,00001 mm oder steht keine in der Datei, wird der Körper übernommen, aber mit der Warnung „Rechnen mit diesem Körper kann scheitern“. Steht keine in der Datei, heißt es „Genauigkeit der Datei unbekannt (angenommen 0,001 mm)“, und gerechnet wird mit 0,001 mm. Sie steht in der Liste und im Eigenschaftenfeld des Körpers. In den Tests der Entwicklung gelangen Abziehen, Verrunden und Schnitte auch mit grober Genauigkeit; wo der Kernel einen Körper nicht rechnen kann, nennt er den Grund und rechnet nichts Falsches aus.
 
 **Was ausgelassen wird und warum**
@@ -847,8 +847,8 @@ Teile aus anderen CAD-Programmen lassen sich als echte Volumenkörper einlesen: 
 - **Laden dauert bei gekrümmten Körpern bis etwa eine halbe Sekunde je Körper** (gemessen: Freiform-Vase 0,07 s, dieselbe Vase 100- und 1000-mal so groß je 0,12 s) und läuft in der Oberfläche; das Programm steht dann kurz. Große Körper prüft das Programm mit einem Netz, dessen Feinheit mit der Größe wächst; bei sehr großen Körpern bleiben darum auch etwas dickere Wände als 0,1 mm ungeprüft (bei 10 m Größe etwa 10 mm). Ungünstige, aber gültige Freiformkörper können auch einige Sekunden brauchen. Das Importieren selbst läuft im Hintergrund.
 - **Rechnen mit Freiformflächen** kann langsam sein oder vom Kernel abgelehnt werden (wie bei selbst gebauten Freiformflächen).
 - Besteht eine Datei aus Körpern mit verschiedenen Einheiten, steht in der Spalte „Einheit“ die Einheit der Datei oder „gemischt“. Jeder Körper wird trotzdem in seiner eigenen Einheit gelesen.
-- Beim Öffnen einer Projektdatei gibt es keine Größengrenze vor dem Lesen (gilt auch für Netze). Eine sehr große oder bösartige Projektdatei kann viel Speicher brauchen.
-- Von Hand im echten Fenster ist der STEP-Import noch nicht geprüft; siehe „Handliste“ in den offenen Punkten.
+- Für Projektdateien gibt es Größengrenzen: höchstens 256 MB für die Versionsliste (`dokument.json`) und höchstens 4 GB für eine einzelne Version oder Autosicherung. Darüber kommt eine Meldung. Auch darunter kann eine sehr große Datei viel Speicher brauchen.
+- Mit echten Dateien aus anderen Programmen ist der STEP-Import erst an wenigen Beispielen ausprobiert. Klappt eine Datei nicht, melde es bitte.
 
 Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Teilprojekt: STEP-Import“.
 
@@ -859,13 +859,13 @@ Aus den Körpern eines Dokuments entsteht eine technische Zeichnung: Menü „Ze
 **Was geht**
 - Ansichten: Vorne, Hinten, Links, Rechts, Oben, Unten und Isometrisch. Die Normansichten legen sich selbst an die richtige Stelle, wahlweise im Erstwinkel (Europa) oder im Dritten Winkel (USA); sie lassen sich nur entlang ihrer Richtung verschieben. Die isometrische Ansicht steht frei auf dem Blatt.
 - Werkzeug „Projizierte Ansicht“ (Taste P): Klick auf eine Ansicht, dann daneben. Rechts, links, oben und unten davon entsteht die passende Seitenansicht, schräg daneben eine Isometrie aus dieser Ecke. Mehrere hintereinander gehen auch; bis zum Übernehmen stehen sie als Rahmen da. Enter übernimmt alle in einem Schritt, Esc verwirft sie. Die neuen Ansichten übernehmen den Maßstab und folgen ihm, bis sie einen eigenen bekommen. Von einer Isometrie lässt sich nichts ableiten.
-- Blatt von A4 bis A0, hoch oder quer, mit Rahmen, Schriftfeld und weiteren Angaben (siehe „Zeichnungsblatt“ unten). Jede Ansicht hat ihren eigenen Maßstab (1:1, 1:2, 1:5, 1:10, 1:20, 1:50, 1:100, 2:1, 5:1, 10:1). Beim Anlegen schlägt das Programm den größten Maßstab vor, bei dem die drei Hauptansichten aufs Blatt passen.
+- Blatt von A4 bis A0, hoch oder quer, mit Rahmen, Schriftfeld und weiteren Angaben (siehe „Zeichnungsblatt“ unten). Jede Ansicht hat ihren eigenen Maßstab (1:1, 1:2, 1:5, 1:10, 1:20, 1:50, 1:100, 2:1, 5:1, 10:1). Beim Anlegen schlägt das Programm den größten Maßstab vor, bei dem die drei Hauptansichten aufs Blatt passen. Änderst du den Maßstab einer Ansicht, ändern sich die davon abgeleiteten Ansichten mit, solange sie denselben Maßstab haben. Schnitte haben immer den Maßstab ihrer Ausgangsansicht.
 - Die Ansichten zeigen nur Körper, die im Baum eingeblendet sind (wie Fusion). Ein Klick auf ein Auge rechnet sie neu; auch das Vorschaubild im Fenster „Projekte“ und der Export (PDF, DXF, SVG) lassen ausgeblendete Körper weg. Maße und Positionsnummern an einem ausgeblendeten Körper ruhen: Sie sind nicht zu sehen und gelten nicht als verloren; eingeblendet sind sie wieder da. Erst ein gelöschter Körper macht sie rot. Auch die Stückliste zählt nur eingeblendete Körper; fehlen welche, steht unter der Zeichnung und im Fenster „Blattangaben“ ein Hinweis (nicht auf dem Blatt selbst).
 - Sichtbare Kanten sind durchgezogen, verdeckte gestrichelt. Das Zeigen der verdeckten Kanten lässt sich je Ansicht ausschalten (Vorgabe: an für die Normansichten, aus für Isometrisch).
 - Kreise bleiben Kreise, Bögen bleiben Bögen, Freiformlinien bleiben glatte Kurven; es werden keine Streckenzüge daraus. Nur die Umrisse von Ringen (Torus) und Freiformflächen sind angenähert (auf 0,0001 mm genau).
 - Im Fenster: Umschalter zwischen 3D-Modell und Zeichnung (im Werkzeugfeld oben), Zoomen mit dem Mausrad, Verschieben mit der mittleren Maustaste, Ansichten anklicken und ziehen. Im Browser stehen die Zeichnungen mit ihren Ansichten. Die Berechnung läuft im Hintergrund mit Fortschrittsbalken; scheitert eine Ansicht, steht der Grund an ihr, und die Zeichnung bleibt erhalten.
 - Schnittansichten (Vollschnitt mit Schraffur, Schnittlinie mit Pfeilen und Buchstaben) legt man mit dem Werkzeug „Schnitt“ an, siehe „Schnittansichten“ weiter unten.
-- Gespeichert wird nur die Beschreibung (Blatt, Ansichten, Maßstab, Lage), nicht die berechneten Linien. Ein Dokument mit Zeichnung bekommt das Dateiformat 4 (mit Maßen oder Mittellinien das Dateiformat 5, mit Blattangaben das Dateiformat 6, mit Stückliste oder Positionsnummern das Dateiformat 7, mit Schnittansichten das Dateiformat 8, siehe „Zeichnungsblatt“, „Stückliste und Positionsnummern“ und „Schnittansichten“); ältere Programmversionen melden dann „zu neu“. Dokumente ohne Zeichnung bleiben unverändert.
+- Gespeichert wird nur die Beschreibung (Blatt, Ansichten, Maßstab, Lage), nicht die berechneten Linien. Ein Dokument mit Zeichnung bekommt das Dateiformat 4 (mit Maßen oder Mittellinien das Dateiformat 5, mit Blattangaben das Dateiformat 6, mit Stückliste oder Positionsnummern das Dateiformat 7, mit Schnittansichten das Dateiformat 8, mit Mittelpunktmarken, freien Texten oder projizierten Isometrien das Dateiformat 54, siehe „Zeichnungsblatt“, „Stückliste und Positionsnummern“ und „Schnittansichten“); ältere Programmversionen melden dann „zu neu“. Dokumente ohne Zeichnung bleiben unverändert.
 
 **Grenzen**
 - Nicht dabei: Halbschnitt, Teilschnitt, Stufen- und Winkelschnitt, Detailansichten und das Einlesen von SVG oder DXF. Vollschnitte gibt es, siehe „Schnittansichten“. Es gibt nur die sechs Normansichten und die acht Isometrien aus den Ecken. Maße und Mittellinien stehen im nächsten Abschnitt.
@@ -1393,7 +1393,6 @@ Alles, was du baust, steht als Liste von Schritten im Dokument: Quader, Skizze, 
 - Beim Skizzieren: Der Baum bleibt bedienbar. Ein Klick auf eine Achse, einen Punkt oder eine Skizze projiziert sie, wenn „Projizieren“ gewählt ist. Ändert eine Aktion die Körper (Entfernen, Verschieben, Skalieren, Ausrichten) oder legt sie eine neue Skizze an, stellt das Programm die offene Skizze vorher fertig.
 
 **Was (noch) nicht geht**
-- Keine benannten Maße oder Gleichungen.
 - Die Ebene einer Skizze lässt sich mit „Skizzenebene neu festlegen“ ändern (nicht auf Features nach der Skizze).
 - Ein Körper lässt sich nicht nachträglich vor eine Skizze setzen, die ihn braucht.
 - Verschiebst du einen Körper im Eigenschaftenfenster, kommt ein neuer Schritt ans Ende; Skizzen und Extrusionen davor ziehen nicht mit. Änderst du dagegen die Maße des Quaders selbst, folgen sie.
@@ -1599,12 +1598,12 @@ Das Programm hat ein neues, ruhigeres Aussehen bekommen: dunkelgraue Flächen, d
 
 **Fase:** Die Fase hat ein eigenes Symbol (eine gerade Schräge). Das Symbol für Verrunden ist unverändert.
 
-**Dialoge:** Alle Fenster, die sich öffnen (zum Beispiel Exportieren, Verrunden, Kombinieren, Umbenennen und die Rückfragen), sehen jetzt gleich aus und erscheinen in der Mitte des Fensters.
+**Dialoge:** Alle Fenster, die sich öffnen (zum Beispiel Exportieren, Verrunden, Kombinieren, Umbenennen und die Rückfragen), sehen jetzt gleich aus. Befehlsfenster wie „Extrudieren“ öffnen rechts unter dem Navigationswürfel, alle übrigen in der Mitte.
 
 - Es gibt drei Breiten: schmal für Rückfragen und Umbenennen, mittel für Körper anlegen, Verrunden und Kombinieren, breit für Exportieren, Netz importieren, Neue Zeichnung und Maß bearbeiten.
 - Oben steht der Titel, rechts ein kleines Kreuz zum Schließen. Kein Kreuz haben die Fragen beim Speichern und Öffnen (zum Beispiel „Änderungen speichern?“, „Speichern unter“, „Dokument gesperrt“), die kleinen Fenster des Fensters „Projekte“ (zum Beispiel „Neuer Ordner“, „Umbenennen“) und im Bereich „Versionen“ („Kommentar ändern“, „Löschen“). Dort schließt du mit den Knöpfen.
 - Die meisten Dialoge lassen sich verschieben, zum Beispiel beim Verrunden, damit du Kanten neben dem Dialog anklicken kannst. Auch am Titel kannst du sie greifen. Die eben genannten Fenster ohne Kreuz bleiben fest in der Mitte. Die Rückfrage beim Löschen im Feature-Baum, in der Maßliste und in der Zeichnungsliste hat dagegen ein Kreuz und lässt sich verschieben.
-- Ein Dialog ist so hoch wie sein Inhalt. Erst wenn der Inhalt nicht ins Fenster passt, lässt er sich innen nach unten rollen; der Titel mit dem Kreuz bleibt dabei oben stehen. Auch bei 800 × 600 bleibt er ganz im Fenster.
+- Ein Dialog ist so hoch wie sein Inhalt. Erst wenn der Inhalt nicht ins Fenster passt, lässt er sich innen nach unten rollen; der Titel mit dem Kreuz bleibt dabei oben stehen, die Knöpfe bleiben unten. Auch bei 800 × 600 bleibt er ganz im Fenster.
 - In „Neuer Ordner“, „Umbenennen“ und „Kommentar ändern“ übernimmt die Eingabetaste jetzt die Eingabe.
 
 **Navigationswürfel, Ergänzungen:** Der Würfel ist jetzt etwas größer (100 Punkte), und die Beschriftung ist besser lesbar.
@@ -1621,7 +1620,7 @@ Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Teilprojekt 13�
 
 ## Tastenkürzel und Maus
 
-Die Tasten sind ab Werk wie in gängigen CAD-Programmen: zum Beispiel E extrudiert, H bohrt, F rundet, Q drückt und zieht, M verschiebt oder kopiert Körper, Strg+C und Strg+V kopieren Körper und fügen sie ein, V blendet einen Körper ein oder aus, Entf löscht, die Leertaste wiederholt den letzten Befehl; in der Skizze wählen L, R und C die Werkzeuge Linie, Rechteck und Kreis; in der Zeichnung setzen D ein Maß und B eine Position. Die bisherigen Kürzel für Dateien und Rückgängig gelten weiter. Nicht jeder Befehl hat eine Taste ab Werk: „Drehen“ hat wie in Fusion keine; in den Einstellungen steht er dann „ohne Belegung“, und du kannst ihm eine Taste geben.
+Die Tasten sind ab Werk wie in gängigen CAD-Programmen: zum Beispiel E extrudiert, H bohrt, F rundet, Q drückt und zieht, M verschiebt oder kopiert Körper, Strg+C und Strg+V kopieren Körper und fügen sie ein, V blendet einen Körper ein oder aus, Entf löscht, die Leertaste wiederholt den letzten Befehl; in der Skizze wählen L, R und C die Werkzeuge Linie, Rechteck und Kreis; in der Zeichnung setzen D ein Maß und B eine Position, C setzt eine Mittelpunktmarke, P leitet eine Ansicht ab, T schreibt einen Text, und M verschiebt. F6 passt Modell oder Blatt ein. Die bisherigen Kürzel für Dateien und Rückgängig gelten weiter. Nicht jeder Befehl hat eine Taste ab Werk: „Drehen“ hat wie in Fusion keine; in den Einstellungen steht er dann „ohne Belegung“, und du kannst ihm eine Taste geben.
 
 - **Ändern:** Menü „Datei → Einstellungen …“, Abschnitt „Tastenkürzel“. In der Zeile „Ändern“ wählen, dann die neue Taste drücken. Ist die Taste schon vergeben, fragt das Programm, ob getauscht werden soll. „Zurücksetzen“ holt die Voreinstellung zurück.
 - **Nachschlagen:** „Ansicht → Tastenkürzel …“ öffnet eine Übersicht mit Suchfeld. Man kann nach dem Namen oder nach der Taste suchen. Eine Taste dafür kannst du in den Einstellungen vergeben. Die Taste S öffnet dagegen die Befehlsbox (siehe „Bedienung: Markierungsmenü, Befehlsbox und Auswahlwerkzeuge“).
@@ -1647,7 +1646,7 @@ Welche üblichen Kürzel noch fehlen, weil es die Funktion noch nicht gibt, steh
 
 ## Updates und Versionen
 
-**Installieren** (Schritt für Schritt steht es auch in der [README](../README.md#herunterladen-und-starten))
+**Installieren** (Schritt für Schritt steht es auch in der [README](../README.md#herunterladen-und-installieren))
 - Du lädst `planoracad-setup-x64.exe` von der Seite der Veröffentlichungen und startest die Datei.
 - Im Installer wählst du „Nur für mich“ (ohne Administratorrechte) oder „Für alle Benutzer“ (Windows fragt nach Administratorrechten). Das Programm landet im Startmenü; ein Häkchen legt zusätzlich eine Verknüpfung auf den Desktop.
 - Deinstallieren geht über „Einstellungen → Apps“ in Windows. Deine Projekte, Einstellungen und Protokolle bleiben dabei erhalten.

@@ -4,153 +4,171 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ## 0.0.2-dev.10
 
-**Wichtig vor dem Update:** Diese Version liest und schreibt die Dateiformate bis 54, die Version 0.0.2-dev.9 nur die Formate bis 43. Ein Dokument mit einer Schale (Format 44), mit „Fläche versetzen“ oder „Fläche ersetzen“ (Format 45), mit einer Bohrung (Format 46), mit Körpern, die du mit den neuen Befehlen verschoben, ausgerichtet, skaliert, kopiert oder entfernt hast (Format 47), mit einem neuen Schritt „Kombinieren“, „Körper teilen“, „Fläche teilen“ oder „Silhouette geteilt“ (Format 48), mit einem Schritt „Gewinde“ oder eigenen Gewinden (Format 49), mit verschobenen Flächen (Format 50), mit „Verjüngung“ (Format 51), mit angeordneten oder gespiegelten Körpern, Ebenen, Achsen und Punkten oder einer „Anordnung auf Pfad“ (Format 52), mit modellierten Gewinden (Format 53) oder mit einer projizierten Achse, einer Anordnung auf einem geschlossenen Pfad oder einem neuen „Extrudieren“ oder „Drehen“, das mit einem Körper verbindet (Format 54), lässt sich in 0.0.2-dev.9 nicht mehr öffnen. Alle anderen Dateien bleiben unverändert im alten Format. Sichere wichtige Projekte vor dem Update.
+**Das Wichtigste in Kürze**
+
+- Löcher bohren mit „Bohrung“ (Taste H): einfach, mit Senkung, als Durchgangsloch für Schrauben oder mit Gewinde.
+- Gewinde an Bolzen und in Löchern, gezeichnet oder als echte Gänge im Körper, zum Beispiel für den 3D-Druck.
+- Körper mit „Schale“ zu einem Gehäuse mit gleichmäßiger Wand aushöhlen.
+- Fertige Körper direkt an ihren Flächen ändern: „Drücken/Ziehen“ (Taste Q), Flächen versetzen, ersetzen, verschieben und schräg stellen.
+- Körper bewegen, drehen, ausrichten, vergrößern, kopieren und entfernen (Taste M, Strg+C, Strg+V).
+- Körper, Flächen und ganze Arbeitsschritte in Reihen, im Kreis oder entlang eines Pfads anordnen und spiegeln.
+- Körper und Flächen teilen, mehrere Körper auf einmal kombinieren.
+- Neue Werkzeuge in der Zeichnung: Mittelpunktmarke, projizierte Ansicht, Text und Verschieben.
+- Lange Rechnungen laufen im Hintergrund und lassen sich abbrechen.
+- Rundungen, Fasen und das Verknüpfen von Körpern gelingen in mehr Fällen als bisher.
+
+**Wichtig vor dem Update:** Projekte, in denen du etwas Neues benutzt, lassen sich in 0.0.2-dev.9 nicht mehr öffnen. Sichere wichtige Projekte vorher. Was sich bei vorhandenen Projekten ändern kann, steht gleich im nächsten Abschnitt.
 
 **Plattformen:** Windows (64 Bit) mit Installer und Updates aus dem Programm. Ubuntu wird auch unterstützt: Dort baust du das Programm selbst und holst neue Versionen von Hand, Updates aus dem Programm gibt es dort nicht.
 
-### Neu
+### Hinweise zu alten Dateien
 
-- „Bohrung“ (Taste H) wie in Fusion: an einem Punkt mit bis zu zwei Bezugskanten oder an vielen Skizzenpunkten auf einmal. Es gibt einfache Bohrungen, zylindrische und konische Senkungen, mit Spitze oder flachem Boden, auf Tiefe, bis zu einem Ziel oder ganz durch. Bei einem schrägen oder runden Ziel endet das Loch genau an der Fläche.
-- Durchgangslöcher für metrische Schrauben und Zollschrauben: Du wählst Schraube, Größe und Passung, das Programm nimmt den Durchmesser und, wo es sie kennt, auch die Maße der Senkung aus der Norm.
-- Gewindebohrungen: metrisch, Zoll (UNC, UNF, UNEF) und Rohrgewinde (G, NPT, Rc). Das Programm schlägt die Größe vor, deren Kernloch zu deinem Durchmesser passt. Das Loch bekommt den passenden Durchmesser, die Ansicht zeichnet das Gewinde als Linie. Der Körper selbst bleibt glatt, auch in STEP und STL, solange „Modelliert“ aus ist.
-- „Gewinde“ wie in Fusion, für Bolzen und schon vorhandene Löcher: Du wählst zylindrische Flächen, das Programm schlägt die Größe vor und bringt den Durchmesser auf das richtige Maß. Volle Länge oder ein Teil davon, rechts oder links (Menü „Erzeugen“ → „Gewinde …“).
-- Modellierte Gewinde: Mit dem Haken „Modelliert“ in „Gewinde“ und „Bohrung“ entstehen echte Gänge im Körper, auch in STEP, STL, 3MF und in der Zeichnung, höchstens 200 Gänge je Fläche. Das geht auch in Langlöchern und an ovalen Zapfen. Eine Zeichnungsansicht mit 20 Gängen rechnet etwa 2 bis 6 Sekunden, mit 200 Gängen rund eine Minute, und auch der Blick genau längs der Gewindeflanke geht.
-- Fase und Rundung an der Stirn eines fertigen modellierten Gewindes, außen und innen: alle Kanten der Stirn wählen, Maß kleiner als die Gangtiefe. Bisher ging das nur vor dem Gewinde.
-- „Schneiden“ in der Skizze und die Querschnittanalyse gehen jetzt auch durch Freiformflächen und modellierte Gewindegänge.
-- Eigene Gewinde: Fehlt eine Größe, trägst du sie in die Datei `threads.json` ein. Sie steht dann bei „Gewinde“ und „Bohrung“ zur Wahl.
-- „Objektsichtbarkeit“ kann Gewinde aus- und einblenden.
-- Zeichnung, „Mittelpunktmarke“ (Taste C) wie in Fusion: Klick auf einen Kreis, eine Bohrung oder eine Rundung, und in der Mitte steht ein Achsenkreuz. Jede der vier Linien lässt sich danach mit der Maus länger oder kürzer ziehen. Rückgängig nennt Marken und Texte beim Namen.
-- Zeichnung, „Projizierte Ansicht“ (Taste P) wie in Fusion: Klick auf eine Ansicht, dann daneben. Gerade daneben entsteht die passende Seitenansicht, schräg daneben eine Isometrie aus dieser Ecke. Enter übernimmt, Esc verwirft.
-- Zeichnung, „Text“ (Taste T) wie in Fusion: Feld aufziehen, schreiben, fertig. Höhe und Ausrichtung sind wählbar, ein Doppelklick ändert den Text später. Er kommt mit in PDF, SVG und DXF.
-- Zeichnung, „Verschieben“ (Taste M) wie in Fusion: mehrere Ansichten, Maße, Positionsnummern und Texte auf einmal von Punkt zu Punkt verschieben.
-- Zeichnung: Wer den Maßstab einer Ansicht ändert, ändert ihn jetzt auch für die von ihr abgeleiteten Ansichten, solange sie keinen eigenen haben.
-- Schale (Wandstärke) wie in Fusion: Körper mit gleichmäßiger Wand aushöhlen, zum Beispiel Gehäuse für den 3D-Druck. Flächen zum Öffnen oder ganze Körper wählen, Wand nach innen, außen oder beiden Seiten, Ecken scharfkantig oder abgerundet, mit Vorschau und Pfeil zum Ziehen (Menü „Bearbeiten“ → „Schale …“). Geht auch an ovalen und freien Flächen.
-- Drücken/Ziehen mit Q wie in Fusion, auch im Markierungsmenü: Je nach Auswahl extrudierst du eine Skizze, rundest eine Kante oder versetzt eine Fläche. An der Endfläche einer Extrusion ändert es deren Abstand, an einer Rundung den Radius.
-- Fläche versetzen: Flächen, Bohrungen und Zapfen eines fertigen Körpers um einen Abstand verschieben. Rundungen und Fasen am Rand wandern mit. Geht auch an ovalen und freien Flächen.
-- Fläche ersetzen: Flächen eines Körpers auf eine andere Fläche oder Ebene setzen.
-- Verschieben/Kopieren (Taste M): Du kannst jetzt einen oder mehrere Körper auf einmal bewegen und drehen und siehst die neue Lage sofort. Zieh an den Griffen, tippe Abstände und Winkel ein, dreh um eine Achse oder setz einen Punkt genau auf einen anderen. Mit „Kopie erstellen“ bleibt das Original stehen.
-- Flächen verschieben: Stell in „Verschieben/Kopieren“ (Taste M) „Objekt verschieben“ auf „Flächen“, und du bewegst einzelne Flächen statt des ganzen Körpers. Zieh einen Deckel höher, setz eine Bohrung an eine andere Stelle oder kipp eine Wand; der Rest des Körpers passt sich an, und die Vorschau zeigt es gleich.
-- Ausrichten (Menü „Bearbeiten“): Klick auf eine Stelle an einem Körper und auf eine Stelle an einem anderen, schon sitzt er genau dort, etwa Ecke auf Ecke oder Fläche an Fläche. Mit „Umkehren“ und „Winkel“ drehst du ihn passend. Ändert sich das Ziel später, wandert der Körper mit.
-- Maßstab (Menü „Bearbeiten“): Mach Körper größer oder kleiner, überall gleich oder in X, Y und Z verschieden. Ein Punkt deiner Wahl bleibt dabei liegen. Zieh an den Pfeilen oder tippe den Faktor ein; du siehst das Ergebnis sofort und kannst den Schritt später per Doppelklick ändern.
-- Ovale Zylinder und Kegel: Sie entstehen, wenn du runde Körper je Achse verschieden streckst. Du kannst sie bohren, vereinigen, teilen, messen, zeichnen und als STEP speichern.
-- Körper kopieren und einfügen: Strg+C merkt sich die gewählten Körper, Strg+V legt Kopien an, die du gleich an ihren Platz ziehen kannst. So baust du ein Teil einmal und benutzt es mehrfach.
-- „Entfernen“ nimmt einen Körper weg, den du nicht mehr brauchst, ohne die Schritte davor zu löschen.
-- Ein Verschieben lässt sich später ändern: Doppelklick auf den Schritt in der Zeitleiste öffnet das Fenster mit seinen Werten, auch bei Dokumenten aus älteren Versionen. Körper, Typ und Werte sind änderbar; spätere Schritte wie Rundungen bleiben an ihrem Körper.
-- Körper teilen: Körper mit Ebenen, Flächen, Skizzenkurven oder anderen Körpern in Stücke zerlegen.
-- Fläche teilen: neue Kanten auf Flächen ziehen, ohne die Form zu ändern, auch als Projektion einer Skizzenkurve. Als Werkzeug dient hier und bei „Körper teilen“ jede Fläche, auch eine frei geformte.
-- „Verjüngung“ wie in Fusion: Wände schräg stellen, zum Beispiel damit ein Gussteil aus der Form geht. Du wählst eine Ebene als Zugrichtung, dann die Flächen und den Winkel, als Zahl oder mit dem Drehpfeil. Auf Wunsch kippen die Wände an einer Trennfuge, nach einer oder nach beiden Seiten.
-- „Rechteckige Anordnung“ und „Runde Anordnung“ für Körper wie in Fusion: Du legst Kopien in Reihen oder rund um eine Achse an, mit Anzahl und Abstand, Pfeilen zum Ziehen und einem Kästchen an jeder Kopie, um einzelne wegzulassen (Menü „Erzeugen“).
-- „Spiegeln“ für Körper: Kopien an einer Fläche oder Ebene spiegeln, als neue Körper oder gleich mit dem Original verbunden.
-- „Anordnung auf Pfad“ wie in Fusion, für Körper und in Skizzen: Kopien folgen Kanten oder Skizzenkurven und drehen sich auf Wunsch mit.
-- Auch Ebenen, Achsen und Punkte lassen sich anordnen und spiegeln. Auf den Kopien kannst du zeichnen.
-- **Arbeitsschritte anordnen und spiegeln:** Ein Loch, ein Zapfen mit Rundung oder eine ganze Anordnung lässt sich mit einem Schritt wiederholen. „Angepasst“ rechnet jede Kopie an ihrem Ort neu, „Identisch“ kopiert die fertige Form.
-- Silhouette geteilt: einen Körper an seinem Umriss teilen, gesehen aus einer Richtung deiner Wahl. Das geht auch an ovalen und freien Flächen.
+- **Dateiformat:** Diese Version liest und schreibt Dateien bis Dateiformat 54, dev.9 nur bis 43. Ein höheres Format bekommt ein Dokument nur, wenn es etwas Neues enthält. Welche Funktion welches Format braucht, steht am Ende dieses Abschnitts zu dev.10.
+- **Schritte mit Fehler:** Rundungen, Fasen und Verknüpfungen, die bisher rot waren, können nach dem Öffnen gelingen. Spätere Schritte rechnen dann mit, und das Teil kann anders aussehen.
+- **Strengere Prüfung:** Das Programm prüft Körper genauer. Ein Körper mit einem Fehler, der bisher nicht auffiel, kann jetzt mit einer Meldung abgelehnt werden.
+- **3D-Skizzen:** Ebenen, Achsen, Punkte und Pfade an einer Kurve, die über oder unter der Skizzenebene liegt, sitzen jetzt auf der richtigen Höhe. Bisher lagen sie auf der Skizzenebene. Was daran hängt, wandert mit.
+- **Größe von Ebenen und Achsen:** Grundebenen, Konstruktionsebenen und Achsen aus zwei Ebenen werden in einer anderen Größe gezeichnet. Hast du sie in eine 3D-Skizze einbezogen, ändern sich dort auch die Linien. Prüfe Maße an ihren Enden.
+- **Versatz in Skizzen:** Hängt der Abstand eines Versatzes an einem Parameter oder einer Formel, bleibt die Vorlage beim Ändern stehen, und nur die Kopie wandert.
+- **Ovale aus STEP-Dateien:** Ovale Zylinder und Kegel bleiben ovale Flächen und werden nicht mehr zu Freiformflächen. Das gilt auch für STEP-Körper in alten Projekten, die Form bleibt gleich. Ist eine Rundung größer als die engste Krümmung des Ovals, nennt eine Meldung den größten möglichen Radius.
+- **Zeichnungen:** Änderst du den Maßstab einer Ansicht, ändern sich die davon abgeleiteten Ansichten mit, solange sie denselben Maßstab haben. Beim bloßen Öffnen ändert sich nichts.
+- **Sehr große Dateien:** Eine einzelne Projektversion darf höchstens 4 GB groß sein, die Versionsliste (`dokument.json`) höchstens 256 MB. Darüber kommt eine Meldung.
 
-### Geändert
+### Umgewöhnen
 
-- Im Browser stehen unter „Ursprung“ jetzt auch der Ursprungspunkt und die Achsen X, Y und Z, jeweils mit Auge. Ein Klick darauf füllt das Feld, das gerade auf einen Punkt oder eine Achse wartet, auch bei „Projizieren“ in der Skizze. Das Auge am Ordner schaltet alles darin.
-- F6 („Anpassen“) passt auch das Zeichnungsblatt ein. Die Taste änderst du in den Einstellungen.
-- Esc schließt Rückfragen wie „Dokument gesperrt“ oder „Änderungen speichern?“, als hättest du „Abbrechen“ gewählt.
-- „Silhouette“ in der Skizze geht an Zylindern und Kegeln jetzt aus jeder Richtung, auch an ovalen.
-- „Projizieren“ in der Skizze nimmt jetzt auch Körperecken und Konstruktionspunkte.
-- Hängt der Abstand eines Versatzes an einem Parameter oder einer Formel, bleibt die Vorlage beim Ändern stehen, und nur die Kopie wandert.
-- Lange Rechnungen halten das Fenster nicht mehr an: „OK“, die Zeitleiste, Rückgängig, das Öffnen und das Wiederherstellen einer Version oder nach einem Absturz rechnen im Hintergrund. Unten steht „Wird berechnet …“, mit „Abbrechen“ oder Esc hörst du auf, und das Dokument bleibt, wie es war.
-- Viele Löcher auf einmal anordnen geht viel schneller, bei 256 Löchern etwa fünfzehn- bis fünfunddreißigmal so schnell wie vorher.
-- „Projekte“ zeigt jetzt auch bei Teilen mit modellierten Gewinden ein Bild, sobald du sie einmal gespeichert oder geöffnet hast.
-- Verbindest du mit „Extrudieren“ oder „Drehen“ zwei Körper zugleich, bleiben auf der gemeinsamen Fläche keine Linien mehr stehen. Schritte in älteren Dokumenten ändern sich nicht.
-- Die „Kreisförmige Anordnung“ in Skizzen heißt jetzt „Runde Anordnung“, wie in Fusion.
-- „Verschieben/Kopieren“ ist im Markierungsmenü jetzt auch im Modell frei.
-- Befehlsfenster wie „Extrudieren“ öffnen rechts unter dem Navigationswürfel und verdecken das Modell nicht mehr. Alle übrigen Fenster öffnen in der Mitte. Beide bleiben dann stehen: Wird ihr Inhalt größer, wachsen sie nach unten und rechts. Vorher rutschten die Knöpfe unter dem Zeiger weg.
-- „Kopieren“ und „Einfügen“ im Menü „Bearbeiten“ gelten jetzt auch für Körper, nicht nur für Skizzen.
-- Körper behalten im Baum ihren Platz, auch wenn du sie verschiebst, verbindest oder anders änderst.
-- „In Browser suchen“ und „In Fenster suchen“ finden jetzt auch Körper aus Schritten, die mehrere Körper haben. Die Suche an einem Schritt zeigt immer dessen eigene Körper in ihrem letzten Stand, nicht mehr einen anderen Körper, der davon abhängt.
-- „Kombinieren“ nimmt mehrere Werkzeugkörper auf einmal und kann sie stehen lassen („Werkzeuge beibehalten“). Die Körper wählst du in der Ansicht oder im Browser, eine Vorschau zeigt das Ergebnis.
-- Die Taste H startet im Modell „Bohrung“. Hattest du H schon selbst belegt, bleibt deine Belegung.
-- In den Einstellungen stehen Hinweise auf Tasten, die ein Plug-in dem Programm abnimmt, jetzt vor den Hinweisen auf bloße Vorschläge. Bei vielen Plug-ins gehen sie nicht mehr in der gekürzten Liste unter.
-- „Drehen“ aus dem Kontextmenü des Baums lässt sich jetzt mit der Leertaste wiederholen.
-- Einzelne Punkte einer fertigen Skizze bleiben in der Ansicht sichtbar. Vorher erschienen sie erst, wenn du mit der Maus darüberfuhrst.
+- Befehlsfenster wie „Extrudieren“ öffnen jetzt rechts unter dem Navigationswürfel und verdecken das Modell nicht mehr. Alle übrigen Fenster öffnen in der Mitte.
+- „Exportieren“ mit „Alle sichtbaren Körper“ lässt ausgeblendete Körper jetzt wirklich weg und nennt ihre Zahl. Bisher kamen sie mit in die Datei.
+- Die Listen im Rechtsklickmenü der 3D-Ansicht und der Zeitleiste sind neu sortiert, wie in Fusion.
+- Neue Tasten im Modell: Q, H, M, Strg+C und Strg+V. In der Zeichnung: C, P, T und M. Du kannst sie in „Datei → Einstellungen …“ ändern. Hattest du H schon selbst belegt, bleibt deine Belegung.
+- Die „Kreisförmige Anordnung“ in Skizzen heißt jetzt „Runde Anordnung“.
 
-- „Bohrung“: Eine vorher gewählte Fläche wird mit der Klickstelle übernommen, die Zahl der Skizzenpunkte lässt sich mit einem Kreuz leeren, und Maßlinien zeigen die Abstände zu den Bezugskanten. Löschst du einen Skizzenpunkt, bleibt die Bohrung mit einer Warnung stehen.
-- „Bohrung“ und „Gewinde“ merken sich deine letzte Wahl, bis du das Programm beendest, auch den Haken „Modelliert“.
-- Mehr Senkmaße für Durchgangslöcher: metrisch bis M64, dazu Sechskantschrauben in Zoll und Zollgrößen bis 1 1/2.
-- Gewindelinien enden sauber an schrägen Schnitten und Fasen.
-- Drücken/Ziehen ändert jetzt auch Fasen, schon versetzte Flächen und schräge Wände, deren Skizzenlinie kein Maß hat. Wartet Q auf deine Wahl, leuchtet das Profil unter dem Zeiger. An einer Fase ziehst du den Abstand jetzt auch am Pfeil; an Rundungen und Fasen sitzt er in der Mitte der Fläche.
-- „Drücken/Ziehen“, „Schale“ und „Verschieben/Kopieren“ stehen in der Leiste unter „Ändern“.
-- „Kombinieren“ und „Körper teilen“ zeigen das Werkzeug in Rot. Das gilt auch für Flächen und Skizzenkurven als Werkzeug. Bei „Fläche teilen“ ist es hell violett, und die zu teilende Fläche ist blau; Linien sind im hellen Design kräftiger violett.
-- „Ausrichten“ geht jetzt auch an Kugeln, Ringen und ovalen Kanten.
-- „Drehen“ nimmt eine Linie neben dem Profil gleich als Achse. „Anordnung auf Pfad“ belegt den Startpunkt neben dem Original vor.
-- Klicken und Halten öffnet eine Liste aller Flächen unter dem Zeiger, auch der verdeckten. Zeigst du auf eine Zeile, siehst du den Umriss ihrer Fläche über dem Modell.
+### Neu: Bohrung und Gewinde
+
+- „Bohrung“ setzt ein Loch an einen Punkt mit bis zu zwei Bezugskanten oder viele Löcher an Skizzenpunkte (höchstens 10 000 je Schritt). Es gibt zylindrische und konische Senkungen, Spitze oder flachen Boden. Das Loch geht auf Tiefe, bis zu einem Ziel oder ganz durch, auch bis zu einer schrägen oder runden Fläche.
+- Durchgangslöcher für metrische Schrauben und Zollschrauben: Du wählst Schraube, Größe und Passung. Durchmesser und Senkung kommen aus einer Tabelle, soweit die Maße bekannt sind.
+- Gewindebohrungen: metrisch, Zoll (UNC, UNF, UNEF) und Rohrgewinde (G, NPT, Rc). Das Programm schlägt die Größe vor, deren Kernloch zu deinem Durchmesser passt.
+- Löschst du später einen Skizzenpunkt, bleibt seine Bohrung stehen, und der Schritt zeigt eine Warnung.
+- „Gewinde“ (Menü „Erzeugen“) für Bolzen und vorhandene Löcher: volle Länge oder ein Teil davon, rechts oder links. Der Durchmesser wird passend zum Gewinde geändert.
+- Ohne den Haken „Modelliert“ ist das Gewinde nur eine Linie in der Ansicht, der Körper bleibt glatt, auch in STEP und STL. Mit dem Haken entstehen echte Gänge, auch in STEP, STL, 3MF und in der Zeichnung.
+- An der Stirn eines modellierten Gewindes gehen auch danach noch Fase und Rundung. Wähle dafür alle Kanten der Stirn; das Maß muss kleiner als die Gangtiefe sein.
+- Fehlt eine Größe, trägst du sie in die Datei `threads.json` ein.
+- „Bohrung“ und „Gewinde“ merken sich deine letzte Wahl, bis du das Programm beendest. „Objektsichtbarkeit“ blendet die Gewindelinien aus.
+
+### Neu: Körper bewegen und vervielfältigen
+
+- „Verschieben/Kopieren“ (Taste M) bewegt und dreht einen oder mehrere Körper, mit Griffen, Zahlen, um eine Achse oder von Punkt zu Punkt. Ein Doppelklick auf den Schritt ändert ihn später, auch in älteren Dokumenten.
+- „Ausrichten“ setzt einen Körper mit einer Stelle genau an einen anderen. Ändert sich das Ziel, wandert er mit. Das geht auch an Kugeln, Ringen und ovalen Kanten.
+- „Maßstab“ macht Körper größer oder kleiner, überall gleich oder in X, Y und Z verschieden. Aus runden Körpern werden dabei ovale. Du kannst sie bohren, vereinigen, runden, teilen, messen, zeichnen und als STEP speichern.
+- Strg+C merkt sich Körper, Strg+V legt Kopien an. „Entfernen“ nimmt einen Körper weg, ohne die Schritte davor zu löschen.
+- „Rechteckige Anordnung“, „Runde Anordnung“, „Anordnung auf Pfad“ und „Spiegeln“ gibt es für Körper, Flächen, Arbeitsschritte, Ebenen, Achsen und Punkte. Einzelne Kopien lassen sich weglassen. „Anordnung auf Pfad“ geht auch in Skizzen.
+- Bei Arbeitsschritten rechnet „Angepasst“ jede Kopie an ihrem Ort neu, „Identisch“ kopiert die fertige Form und „Optimiert“ nur die Flächen.
+
+### Neu: Körper formen und teilen
+
+- „Schale“: Flächen zum Öffnen oder ganze Körper wählen, Wand nach innen, außen oder beiden Seiten, Ecken scharfkantig oder abgerundet.
+- „Drücken/Ziehen“ (Taste Q): Je nach Auswahl extrudierst du eine Skizze, rundest eine Kante oder versetzt eine Fläche. An der Endfläche einer Extrusion ändert es deren Abstand, an Rundungen und Fasen deren Maß.
+- „Fläche versetzen“ und „Fläche ersetzen“ ändern Flächen, Bohrungen und Zapfen eines fertigen Körpers. Rundungen und Fasen am Rand wandern beim Versetzen mit.
+- Flächen verschieben: Stell in „Verschieben/Kopieren“ das Feld „Objekt verschieben“ auf „Flächen“. So rückst du eine Bohrung an eine andere Stelle oder kippst eine Wand.
+- „Verjüngung“ stellt Wände schräg, zum Beispiel für Gussteile, auf Wunsch von einer Trennfuge aus.
+- „Körper teilen“, „Fläche teilen“ und „Silhouette geteilt“ zerlegen Körper und Flächen mit Ebenen, Flächen, Skizzenkurven oder anderen Körpern.
+- „Kombinieren“ nimmt mehrere Werkzeugkörper auf einmal und kann sie stehen lassen („Werkzeuge beibehalten“). Eine Vorschau zeigt das Ergebnis.
+- Schale, „Fläche versetzen“ und die Teilungsbefehle gehen auch an ovalen und freien Flächen.
+
+### Neu: Zeichnung
+
+- „Mittelpunktmarke“ (Taste C) setzt ein Achsenkreuz in einen Kreis, eine Bohrung oder eine Rundung. Die vier Linien lassen sich einzeln länger oder kürzer ziehen.
+- „Projizierte Ansicht“ (Taste P): Klick auf eine Ansicht, dann daneben. Gerade daneben entsteht eine Seitenansicht, schräg daneben eine Isometrie.
+- „Text“ (Taste T): Feld aufziehen und schreiben. Der Text kommt mit in PDF, SVG und DXF.
+- „Verschieben“ (Taste M) bewegt mehrere Ansichten, Maße, Positionsnummern und Texte auf einmal.
+- F6 passt auch das Zeichnungsblatt ein. Solange eine Ansicht rechnet, steht „Abbrechen“ auf dem Blatt.
+
+### Verbessert
+
+**Rechnen und Tempo**
+
+- „OK“, Zeitleiste, Rückgängig, Öffnen und das Wiederherstellen einer Version rechnen im Hintergrund. Unten steht „Wird berechnet …“. Mit „Abbrechen“ oder Esc hörst du auf, das Dokument bleibt, wie es war.
+- Rückgängig hält das Fenster auch bei sehr großen Netzen nicht mehr an.
+- Rückgängig und Wiederholen rechnen nur noch die geänderten Schritte neu.
+- Viele Löcher auf einmal anordnen geht viel schneller, auch in Skizzen gezeichnete.
+- An großen Freiformkörpern gehen Achsen, Punkte und Skizzen ohne spürbare Pause.
+- Rundungen und Fasen gelingen jetzt auch an Querlöchern, an schräg zusammenlaufenden Kanten, an Ecken mit mehr als drei Flächen und an ovalen Flächen.
+- Verbindest du mit „Extrudieren“ oder „Drehen“ zwei Körper zugleich, bleiben auf der gemeinsamen Fläche keine Linien stehen. Schritte in älteren Dokumenten ändern sich nicht.
+
+**Baum, Auswahl und Fenster**
+
+- Unter „Ursprung“ stehen im Baum jetzt auch der Ursprungspunkt und die Achsen X, Y und Z, jeweils mit Auge. Ein Klick füllt das Feld, das gerade auf einen Punkt oder eine Achse wartet.
+- Der Baum bleibt beim Skizzieren links stehen. Körper behalten darin ihren Platz, auch wenn du sie änderst.
+- Klicken und Halten öffnet eine Liste aller Flächen unter dem Zeiger, auch der verdeckten.
 - Körper, Skizzen und Ebenen lassen sich zusammen wählen und mit Entf auf einmal löschen.
-- Pfeile für Längen rasten beim Ziehen auf runde Werte ein, die zum Zoom passen: weit weg in 10-mm-Schritten, nah dran in 1-mm-Schritten oder feiner. Eintippen kannst du weiter jeden Wert.
-- Ist ein Körper an einer Ecke oder Fläche ausgerichtet und du ziehst mit Q an dieser Fläche, ändert sich die Extrusion selbst. Die ausgerichtete Stelle bleibt am Ziel.
-- Bearbeitest du einen Schnitt, stehen ausgeblendete Körper nicht mehr in der Liste. Ein inzwischen eingeblendeter Körper steht ohne Haken da.
-- „Extrudieren“: Der Pfeil ist kleiner und rastet auf der Höhe anderer Körper ein. Profile leuchten erst unter dem Zeiger, und ein Kreuz leert das Profilfeld.
-- Die Listen im Rechtsklickmenü der 3D-Ansicht und der Zeitleiste haben die Reihenfolge von Fusion.
-- Rechtsklick ins Leere bietet „Orbitmittelpunkt festlegen“ und „Orbitmittelpunkt zurücksetzen“. Nach „festlegen“ klickst du den Punkt an, um den sich die Ansicht drehen soll.
-- Der Baum bleibt beim Skizzieren links stehen, die Werkzeugleiste steht daneben. So kannst du zum Beispiel eine Achse im Baum anklicken und projizieren.
-- Kurze Meldungen wie „Öffnen abgebrochen.“ verschwinden nach etwa zehn Sekunden von selbst.
-- Das Mausrad rollt die Tabs, wenn nicht alle in die Zeile passen.
-- Zeichnung: Solange eine Ansicht rechnet, steht „Abbrechen“ auf dem Blatt, danach „Neu berechnen“. Überholte Rechnungen enden sofort, zum Beispiel nach Strg+Z.
-- Plug-ins: Die Lizenzangabe „MIT/Apache-2.0“ gilt wie „MIT OR Apache-2.0“.
+- „In Browser suchen“ und „In Fenster suchen“ finden auch Körper aus Schritten mit mehreren Körpern.
+- Pfeile rasten beim Ziehen auf runde Werte ein, die zum Zoom passen. In „Extrudieren“ rastet der Pfeil auch auf der Höhe anderer Körper ein.
+- Profile leuchten in „Extrudieren“ erst unter dem Zeiger, und ein Kreuz leert das Feld. „Drehen“ nimmt eine Linie neben dem Profil gleich als Achse.
+- Bearbeitest du einen Schnitt, stehen ausgeblendete Körper nicht mehr in der Liste.
+- Rechtsklick ins Leere bietet „Orbitmittelpunkt festlegen“ und „Orbitmittelpunkt zurücksetzen“.
+- Die Knöpfe unten in den Befehlsfenstern bleiben immer zu sehen. Auswahllisten zeigen alle Einträge, solange der Platz reicht.
+- Kurze Meldungen verschwinden nach etwa zehn Sekunden von selbst. Das Mausrad rollt die Tabs, wenn nicht alle in die Zeile passen.
+- Esc schließt Rückfragen wie „Abbrechen“ und schließt auch „Projekte“, „Einstellungen“, „Zusatzmodule“, „Exportieren“ und die Import-Fenster. In einem Eingabefeld verlässt das erste Esc nur das Feld, bei offener Auswahlliste schließt es nur die Liste.
+- „Drehen“ aus dem Kontextmenü des Baums lässt sich mit der Leertaste wiederholen.
+
+**Skizze**
+
+- „Projizieren“ nimmt auch Körperecken, Konstruktionspunkte und Achsen.
+- „Silhouette“ geht an Zylindern und Kegeln aus jeder Richtung.
+- „Schneiden“ und die Querschnittanalyse gehen auch durch Freiformflächen und modellierte Gewinde.
+- Einzelne Punkte einer fertigen Skizze bleiben in der Ansicht sichtbar.
+
+**Plug-ins**
+
+- Hinweise auf Tasten, die ein Plug-in dem Programm abnimmt, stehen in den Einstellungen jetzt ganz vorn.
+- Die Lizenzangabe „MIT/Apache-2.0“ gilt wie „MIT OR Apache-2.0“.
 
 ### Behoben
 
-- Rückfragen liegen immer vor allen anderen Fenstern. „Dokument gesperrt“ verschwand ab dem zweiten Mal hinter „Projekte“.
-- Strg+Z nimmt ein Umbenennen auch bei offener Skizze zurück, in der Reihenfolge, in der du gearbeitet hast. Umbenennen und „Entfernen“ sind immer zwei Schritte.
-- „Projekte“ zeigt das neue Vorschaubild sofort, statt weiter „Miniatur zu aufwendig“ zu melden.
-- Zeichnung: Das Ausgabedatum im Schriftfeld ist jetzt das Datum deiner Uhr. Kurz nach Mitternacht stand dort noch der Vortag.
-- Zeichnung: Ist nicht bekannt, wie weit die Berechnung einer Ansicht ist, steht dort nur „wird berechnet …“ statt dauernd „0 %“.
-- Eine lange Meldung unten links verkürzt die Werkzeugleiste nicht mehr, und Esc räumt sie weg.
-- An Körpern mit modelliertem Gewinde blockiert „Ausrichten“ das Fenster nicht mehr.
-- „Bohrung“, „Extrudieren“ und „Drehen“ rechnen auch dann im Hintergrund und abbrechbar, wenn du bestätigst, bevor die Vorschau fertig ist. Solange noch gerechnet wird, steht dort nicht mehr „Das Werkzeug berührt keinen Körper“.
-- Am Ende einer langen Bohrung bleibt das Fenster nicht mehr stehen, auch nicht, wenn die Bohrung abgelehnt wird.
-- „Extrudieren“ und „Drehen“ zeigen nach „OK“ sofort „Wird berechnet …“ mit „Abbrechen“, auch solange das Programm noch die berührten Körper sucht.
-- Die rote Vorschau beim Ausschneiden und Bohren ist gleichmäßig gefärbt, ohne Streifen, Keile und Flecken, auch beim Drehen der Ansicht.
-- Liegen Kanten in der Ansicht übereinander, wählt der Klick die vordere.
-- Rundung und Fase an einer Skizzenecke auf dem Ursprung kürzen die Linien.
-- Zeichnung: Modellierte Gewinde zeichnet das Programm jetzt auch, wenn du genau längs der Gewindeflanke blickst. Vorher kam nach langem Rechnen eine Meldung.
-- Zeichnung: Eine Platte mit hunderten Freiformlöchern lässt sich jetzt auch genau von der Seite zeichnen. Vorher kam nach langem Rechnen „zu aufwendig“.
-- An großen Freiformkörpern gehen Schritte, die den Körper nicht ändern (Achse, Punkt, Skizze), samt Rückgängig sofort. Vorher wurde jedes Mal das ganze Netz neu gerechnet, rund eine Sekunde.
-- „Exportieren“ mit „Alle sichtbaren Körper“ lässt ausgeblendete Körper jetzt wirklich weg und sagt, wie viele es sind. Vorher kamen sie mit in die Datei.
-- STEP-Dateien: Ovale Zylinder und Kegel bleiben beim Lesen ovale Flächen und werden nicht mehr zu Freiformflächen. Angeschnittene Ringe und Schnitte dicht am Pol einer Kugel lehnt das Programm nicht mehr ab.
-- Verknüpfen klappt jetzt auch, wenn eine runde Wand eine andere von innen genau berührt, zum Beispiel ein Zapfen im Rohr.
-- Verknüpfen klappt jetzt auch, wenn die Spitze eines Kegels genau auf der Wand eines Zylinders liegt und wenn ein Körper extrem flach gedrückt ist.
-- Vereinigen klappt jetzt auch, wenn sich zwei Körper nur an einer Kante berühren und ihre Wände dort in dieselbe Richtung laufen.
-- „Messen“ zeigt Volumen und Fläche jetzt auch dann richtig, wenn eine geschlossene Freiformfläche eine Bohrung hat.
-- Änderst du einen Schritt, bleibt die gewählte Fläche, Kante oder Ecke dieselbe oder ist nicht mehr gewählt. Vorher konnte die Auswahl auf eine andere Fläche springen, auch bei Ecken in „Messen“.
-- Esc bei offener Auswahlliste schließt nur noch die Liste. Vorher schloss sich das ganze Fenster.
-- Dünne Wände an sehr flachen Bögen lassen sich jetzt ausschneiden. Vorher brach das Programm zum Beispiel bei Radius 1000 mm und 1 mm Wand mit einer Fehlermeldung ab.
-- Nimmst du beim Bearbeiten einer Extrusion oder Drehung einen weiteren Körper auf, bleiben spätere Schritte an diesem Körper heil. Vorher meldeten sie „Körper … ist nicht vorhanden“.
-- Die Vorschau in „Extrudieren“ und „Drehen“ erscheint jetzt sofort, wenn sie fertig gerechnet ist. Vorher blieb manchmal die alte stehen, bis du die Maus bewegt hast.
-- Stellst du die Maßeinheit um, während ein Fenster offen ist, bleiben die eingetippten Längen gleich und werden in der neuen Einheit angezeigt. Vorher wurden zum Beispiel aus 5 mm beim Wechsel auf Zoll 127 mm. Das betraf „Extrudieren“, Rundung und Fase, Konstruktionsebenen und -punkte, Benutzerkoordinatensysteme, „Verschieben/Kopieren“, die Querschnittanalyse, das Einfügen von DXF, SVG und Leinwänden, das Kalibrieren und die Felder beim Zeichnen von Skizzen.
-- Nach „Version wiederherstellen“ und nach dem Übernehmen einer Sperre hat das Dokument wieder ein Vorschaubild.
-- Ist ein Dokument gesperrt, kommt die Frage jetzt sofort. Vorher rechnete das Programm erst das ganze Dokument und danach noch einmal.
-- Die Leiste „… wird geöffnet“ mit „Abbrechen“ liegt jetzt vor dem Fenster „Projekte“.
-- Unterdrückst du einen Körper, zeigt der Baum weiter seine Zeile. Vorher stand dort der Schritt, der aus ihm ausschneidet.
-- „Projizieren“ nennt den Grund, wenn eine Achse senkrecht zur Skizze steht.
-- F6 passt die Ansicht auch bei offenem Befehlsfenster ein.
-- Der Pfeil an Rundung und Fase bleibt auf runden Werten und springt nicht mehr auf krumme.
-- STEP-Dateien aus anderen Programmen, deren Kanten ein wenig neben den Flächen liegen, lassen sich jetzt einlesen (bis zur Genauigkeit der Datei, höchstens 0,01 mm). Das gilt bis 0,001 mm auch, wenn die Datei eine feinere Genauigkeit nennt, als sie einhält, wie es bei FreeCAD vorkommen kann. Vorher kam „Die Kante … liegt nicht auf der Fläche“.
-- Ein Rechteck in einer 3D-Skizze ist nicht mehr sofort „1 überzählig“.
-- „Skizze erstellen“: Eine Grundebene lässt sich auch anklicken, wenn hinter ihr ein Körper liegt.
-- Esc bricht das Ziehen an einem Griff auch ab, wenn gerade noch ein Zahlenfeld aktiv war.
-- Esc schließt „STEP importieren“, „Netz importieren“, „Exportieren“, „Projekte“, „Einstellungen“, „Zusatzmodule“, „Protokoll“ und „Über PlanoraCAD“. Tippst du gerade in einem Feld, verlässt das erste Esc nur das Feld. Läuft gerade eine Berechnung oder ist eine Dateiauswahl offen, endet zuerst die.
-- Rückgängig und andere Schritte halten das Fenster bei sehr großen Netzen nicht mehr an. Ein unverändertes Netz wird nicht mehr neu aufgebaut.
-- Löschst du den Körper eines Plug-ins, verschwindet er sofort aus dem Baum des Plug-ins.
-- Dunkle Symbole im Katalog der Plug-ins sind auch im dunklen Design zu sehen.
+**Körper und STEP**
+
+- Verknüpfen klappt jetzt auch, wenn eine runde Wand eine andere von innen genau berührt, wenn eine Kegelspitze genau auf einem Zylinder liegt, wenn sich zwei Körper nur an einer Kante berühren und bei sehr flach gedrückten Körpern.
+- Dünne Wände an sehr flachen Bögen lassen sich ausschneiden, zum Beispiel 1 mm Wand bei Radius 1000 mm.
+- STEP-Dateien, deren Kanten ein wenig neben den Flächen liegen, lassen sich einlesen (mindestens bis 0,001 mm, höchstens bis 0,01 mm). Auch angeschnittene Ringe und Schnitte dicht am Pol einer Kugel werden gelesen.
+- „Messen“ zeigt Volumen und Fläche auch dann richtig, wenn eine geschlossene Freiformfläche eine Bohrung hat.
+- Nimmst du beim Bearbeiten einer Extrusion oder Drehung einen weiteren Körper auf, bleiben spätere Schritte an diesem Körper heil.
+- Änderst du einen Schritt, springt die Auswahl nicht mehr auf eine andere Fläche, Kante oder Ecke.
+
+**Ansicht und Eingabe**
+
 - Mit OpenGL bleibt das Fenster nicht mehr schwarz. Die Kanten sind dort etwas stufiger als mit Vulkan oder DirectX.
-- Der rote Hinweis beim Verschieben eines Schritts in der Zeitleiste ist nicht mehr nur ein Wort breit.
+- Stellst du die Maßeinheit um, während ein Fenster offen ist, bleiben die eingetippten Längen gleich. Vorher wurden aus 5 mm beim Wechsel auf Zoll 127 mm.
+- Die Vorschau erscheint, sobald sie fertig ist, auch ohne Mausbewegung. Die rote Vorschau beim Ausschneiden ist gleichmäßig gefärbt, und im hellen Design sind die Körperkanten darin gut zu sehen.
+- Liegen Kanten übereinander, wählt der Klick die vordere. Bei „Skizze erstellen“ lässt sich eine Grundebene auch vor einem Körper anklicken.
+- Rundung und Fase an einer Skizzenecke auf dem Ursprung kürzen die Linien. Ein Rechteck in einer 3D-Skizze gilt nicht mehr sofort als überzählig bestimmt.
+- Steht eine Achse senkrecht zur Skizze, nennt „Projizieren“ den Grund.
+- F6 passt die Ansicht auch bei offenem Befehlsfenster ein. Esc bricht das Ziehen an einem Griff auch ab, wenn ein Zahlenfeld aktiv war.
+- Eine lange Meldung unten links verkürzt die Werkzeugleiste nicht mehr. Der rote Hinweis beim Ziehen in der Zeitleiste ist breit genug zum Lesen.
+
+**Zeichnung**
+
+- Eine neue Ansicht liegt nie mehr auf einer vorhandenen. „Hinten“ steht jetzt neben der Seitenansicht.
+- Das Ausgabedatum im Schriftfeld ist das Datum deiner Uhr. Kurz nach Mitternacht stand dort noch der Vortag.
+- Eine Platte mit hunderten Freiformlöchern lässt sich auch genau von der Seite zeichnen.
+
+**Projekte und Baum**
+
 - Enthält ein Dokument Teile, die diese Version nicht kennt, sagt PlanoraCAD das beim Öffnen. Vorher fehlten sie ohne Hinweis, auch nach dem Speichern.
-- Dauert die Vorschau in „Extrudieren“, „Drehen“ und „Bohrung“ länger, zeigt die Ansicht sofort das neue Werkzeug und im Fenster steht „Wird berechnet …“. Vorher blieb an einem modellierten Gewinde sekundenlang die alte Vorschau stehen. Das Ergebnis kommt auch früher.
-- Rückgängig und Wiederholen rechnen nur noch die geänderten Schritte neu. Strg+Z nach einer Skizze dauerte an einem modellierten Gewinde vorher rund 6 Sekunden.
-- Die Knöpfe unten in den Befehlsfenstern bleiben immer zu sehen. Ist das Programmfenster niedrig, rollt nur der Inhalt darüber.
-- Auswahllisten zeigen alle Einträge, solange der Platz reicht. Beim Maßstab in „Neue Zeichnung“ waren es vorher nur sieben von zehn.
-- „wird berechnet …“ und „Abbrechen“ sind auf dem Blatt auch in sehr kleinen Ansichten lesbar.
+- Ist ein Dokument gesperrt, kommt die Frage sofort. Rückfragen liegen immer vor allen anderen Fenstern.
+- „Projekte“ zeigt neue Vorschaubilder sofort, auch nach „Version wiederherstellen“ und bei Teilen mit modellierten Gewinden.
+- Strg+Z nimmt ein Umbenennen auch bei offener Skizze zurück. Umbenennen und „Entfernen“ sind zwei Schritte.
+- Unterdrückst du einen Körper, zeigt der Baum weiter seine Zeile.
+- Löschst du den Körper eines Plug-ins, verschwindet er sofort aus dem Baum des Plug-ins. Dunkle Symbole im Plug-in-Katalog sind auch im dunklen Design zu sehen.
 
-### Hinweise
+### Bekannte Grenzen
 
-- Neue Tasten im Modell: Q, H, M, Strg+C und Strg+V. Du kannst sie wie alle anderen in „Datei → Einstellungen …“ ändern.
-- Bekannte Grenzen: Netz-Körper lassen sich mit den neuen Befehlen nicht bewegen (das geht nur im Eigenschaftenfenster) und nicht skalieren. Verjüngen geht an ovalen Flächen nicht. Aus STEP-Dateien kommen ovale Flächen als Freiformflächen zurück, Form und Volumen bleiben gleich. Ausrichten geht nicht an Kugel-, Torus- und Freiformflächen und nicht an Ebenen und Achsen. Analysen sind ausgeblendet, solange die Vorschau läuft.
+- Die neuen Befehle zum Bewegen und Skalieren gehen nicht an Netz-Körpern. Lage und Maßstab änderst du dort weiter im Eigenschaftenfenster.
+- „Verjüngung“ geht nicht an ovalen und freien Flächen. „Ausrichten“ geht nicht an Freiformflächen, Ebenen und Achsen.
+- Modellierte Gewinde haben höchstens 200 Gänge je Fläche. Eine Zeichnungsansicht mit 20 Gängen rechnet etwa 2 bis 6 Sekunden, mit 200 Gängen rund eine Minute, schräg gestellte Gewinde dauern länger.
+- „Schale“ und die Flächenbefehle gehen nicht an einem Körper mit modelliertem Gewinde. Leg das Gewinde danach an.
+- Analysen sind ausgeblendet, solange die Vorschau beim Bewegen läuft.
+
+### Dateiformate im Einzelnen
+
+Ein Dokument bekommt das höchste Format, das es braucht: Schale (44), „Fläche versetzen“ und „Fläche ersetzen“ (45), Bohrung (46), Körper verschieben, ausrichten, skalieren, kopieren oder entfernen (47), Körper oder Fläche teilen, „Silhouette geteilt“ und ein neues „Kombinieren“ (48), „Gewinde“ und eigene Gewinde (49), verschobene Flächen (50), „Verjüngung“ (51), Anordnen und Spiegeln, auch „Anordnung auf Pfad“ in Skizzen (52), modellierte Gewinde (53). Format 54 brauchen projizierte Achsen, Anordnungen auf einem geschlossenen Pfad, ein neues „Extrudieren“ oder „Drehen“, das Körper verbindet, eine Bohrung an einem gelöschten Skizzenpunkt, ein eingeblendeter Ursprungspunkt oder eine eingeblendete Ursprungsachse sowie Zeichnungen mit Mittelpunktmarke, freiem Text oder projizierter Isometrie.
 
 ## 0.0.2-dev.9
 

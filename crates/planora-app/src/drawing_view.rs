@@ -21,8 +21,8 @@ use crate::browser::error_color;
 use crate::dimension_state::{SuggestOutcome, marks_in, notes_in, resolve_in, suggest_for};
 use crate::dimension_tool::{END_PX, Hit, ToolError, ToolMode, with_tool};
 use crate::drawing_state::{
-    FreeArea, ViewResult, WorkArea, block_origin, default_distance, estimate_view_size,
-    iso_placement, keep_in_free, suggest_scale_in,
+    FreeArea, ViewResult, WorkArea, block_origin, estimate_view_size, iso_placement, keep_in_free,
+    suggest_scale_in,
 };
 use crate::export_dialog::{REPAINT, shorten_for_display};
 use crate::icons::{self, Icon};
@@ -31,7 +31,7 @@ use crate::section_tool;
 use crate::sheet_tool::{self, Movable, MoveStep, Picked, PlacedMark, SheetToolKind};
 use crate::shell::{self, ShellMode, ShellRects, ShellState};
 use crate::state::AppState;
-use crate::{shell_panels, theme, viewport};
+use crate::{shell_panels, theme, view_spot, viewport};
 use egui::epaint::TextShape;
 use egui::{
     Color32, FontId, Galley, PointerButton, Pos2, Rect, Sense, Shape, Stroke, StrokeKind,
@@ -189,6 +189,8 @@ pub struct DrawnView {
     pub bar: Option<(Rect, Rect)>,
     /// Name und „wird berechnet …“, solange die Ansicht rechnet.
     pub note: Option<Rect>,
+    /// „Abbrechen“ oder „Neu berechnen“ und die Ansichten, für die der Knopf gilt.
+    pub button: Option<(Rect, Vec<ViewId>)>,
 }
 
 /// Aufteilung und Kennzahlen des zuletzt gezeichneten Zeichnungsbereichs (für Tests).
@@ -2466,7 +2468,8 @@ fn message_key(state: &AppState) -> (u64, Option<ViewId>, Option<DimId>) {
 /// liegende Grundansicht rechts oben (0,75 · Breite, 0,75 · Höhe des freien Bereichs) im
 /// Maßstab der Grundansicht. Freie Ansichten bleiben mit ihrer
 /// geschätzten Ausdehnung im freien Bereich, soweit sie hineinpassen; sonst sitzen sie dort
-/// bündig an der rechten bzw. oberen Kante.
+/// bündig an der rechten bzw. oberen Kante. Liegt dort schon eine Ansicht, weicht die neue aus
+/// ([`view_spot`]).
 pub fn add_view(state: &mut AppState, kind: ViewKind) -> Result<ViewId, String> {
     let WorkArea::Drawing(id) = state.drawing_ui.area else {
         return Err(no_drawing_open().text());
@@ -2516,7 +2519,7 @@ pub fn add_view(state: &mut AppState, kind: ViewKind) -> Result<ViewId, String> 
         );
         Placement::Free { x, y }
     };
-    let (placement, parent, scale) = if !kind.is_normal() {
+    let (mut placement, parent, mut scale) = if !kind.is_normal() {
         // Ins leere Viertel des Blocks um die frei liegende Grundansicht (wenn nötig kleiner);
         // ohne sie rechts oben im Maßstab der Grundansicht.
         match base {
@@ -2551,7 +2554,7 @@ pub fn add_view(state: &mut AppState, kind: ViewKind) -> Result<ViewId, String> 
         match parent {
             Some(p) => (
                 Placement::Aligned {
-                    distance: default_distance(&state.bodies, p.kind, kind, p.scale, p.scale),
+                    distance: view_spot::aligned_distance(state, &d, free, p, kind),
                 },
                 Some(p.id),
                 p.scale,
@@ -2564,6 +2567,12 @@ pub fn add_view(state: &mut AppState, kind: ViewKind) -> Result<ViewId, String> 
             None => (at(0.25, 0.75, base_scale), None, base_scale),
         }
     };
+    // Nie auf eine vorhandene Ansicht.
+    if let Placement::Free { x, y } = placement {
+        let ((x, y), fitting) = view_spot::free_spot(state, &d, free, kind, (x, y), scale);
+        placement = Placement::Free { x, y };
+        scale = fitting;
+    }
     // Grundansicht verschieben und neue Ansicht anlegen in einem Schritt.
     let mut new_id = None;
     state
@@ -3391,12 +3400,29 @@ fn canvas_ui(
     let accent = theme::accent(state.dark);
     let mut drawn = Vec::with_capacity(placed.len());
     let mut pending = false;
-    for v in &placed {
-        let rect = Rect::from_two_pos(to_screen(v.min), to_screen(v.max));
+    let rects: Vec<Rect> = placed
+        .iter()
+        .map(|v| Rect::from_two_pos(to_screen(v.min), to_screen(v.max)))
+        .collect();
+    let looks: Vec<Option<PendingLook>> = placed
+        .iter()
+        .zip(&rects)
+        .map(|(v, rect)| match v.state {
+            DrawnState::Pending(f) => Some(pending_look(&painter, canvas, *rect, &v.name, f)),
+            _ => None,
+        })
+        .collect();
+    let notices = compute_notices(ui, state, id, canvas, (&placed, &rects, &looks));
+    let mut shared = vec![false; placed.len()];
+    for m in notices.iter().filter(|m| m.members.len() > 1) {
+        m.members.iter().for_each(|i| shared[*i] = true);
+    }
+    for (n, v) in placed.iter().enumerate() {
+        let rect = rects[n];
         let (mut bar, mut note) = (None, None);
         match &v.state {
             DrawnState::Lines => {}
-            DrawnState::Pending(f) => {
+            DrawnState::Pending(_) => {
                 pending = true;
                 painter.rect_stroke(
                     rect,
@@ -3404,73 +3430,9 @@ fn canvas_ui(
                     Stroke::new(1.0, theme::SHEET_PENDING),
                     StrokeKind::Inside,
                 );
-                let inner = rect.shrink(6.0);
-                let line = |text: String| {
-                    let color = theme::SHEET_PENDING;
-                    painter.layout_no_wrap(text, font.clone(), color)
-                };
-                let text = line(pending_text(*f));
-                let name = line(v.name.clone());
-                let name = if name.size().x > inner.width().max(NAME_MAX_W) {
-                    // Ein langer Name bricht im großen Rahmen um und endet im kleinen mit „…“.
-                    let mut job = egui::text::LayoutJob::simple(
-                        v.name.clone(),
-                        font.clone(),
-                        theme::SHEET_PENDING,
-                        inner.width().max(NAME_MAX_W),
-                    );
-                    if inner.width() < NAME_MAX_W {
-                        job.wrap.max_rows = 1;
-                    }
-                    painter.layout_job(job)
-                } else {
-                    name
-                };
-                let gap = 4.0;
-                let bar_h = 6.0;
-                // Ein leerer Balken behauptete ebenso einen Stand, den es nicht gibt.
-                let known = *f > 0.0;
-                let total =
-                    name.size().y + gap + text.size().y + if known { gap + bar_h } else { 0.0 };
-                // In einem kleinen Rahmen ragt der Text darüber hinaus, auf eigenem Grund und im
-                // sichtbaren Teil des Blatts: Abgeschnitten sagte er nichts.
-                let size = vec2(name.size().x.max(text.size().x), total);
-                let fits = size.x <= inner.width() && size.y <= inner.height();
-                let mut block = Rect::from_center_size(inner.center(), size);
-                if !fits {
-                    let most = (canvas.max - size).max(canvas.min);
-                    block = Rect::from_min_size(block.min.clamp(canvas.min, most), size);
-                    painter.rect_filled(block.expand(2.0), 2.0, theme::PAPER);
-                }
-                let painter = match fits {
-                    true => painter.with_clip_rect(rect.intersect(paint)),
-                    false => painter.clone(),
-                };
-                note = Some(block);
-                let mut y = block.top();
-                painter.galley(
-                    pos2(block.center().x - name.size().x / 2.0, y),
-                    name.clone(),
-                    theme::SHEET_PENDING,
-                );
-                y += name.size().y + gap;
-                painter.galley(
-                    pos2(block.center().x - text.size().x / 2.0, y),
-                    text.clone(),
-                    theme::SHEET_PENDING,
-                );
-                y += text.size().y + gap;
-                if known {
-                    let (left, width) = match fits {
-                        true => (inner.left(), inner.width()),
-                        false => (block.left(), block.width()),
-                    };
-                    let outer = Rect::from_min_size(pos2(left, y), vec2(width, bar_h));
-                    let done = vec2(width * f.clamp(0.0, 1.0), bar_h);
-                    let fill = Rect::from_min_size(outer.min, done);
-                    painter.rect_filled(outer, 3.0, theme::SHEET_PROGRESS_TRACK);
-                    painter.rect_filled(fill, 3.0, accent);
-                    bar = Some((outer, fill));
+                if let Some(look) = looks[n].as_ref().filter(|_| !shared[n]) {
+                    paint_pending(&painter, (paint, rect), look, accent);
+                    (bar, note) = (look.bar, Some(look.block));
                 }
             }
             DrawnState::Failed(m) => {
@@ -3516,7 +3478,18 @@ fn canvas_ui(
             state: v.state.clone(),
             bar,
             note,
+            button: None,
         });
+    }
+    for m in &notices {
+        // Der gemeinsame Hinweis liegt über den Rahmen aller seiner Ansichten.
+        if let Some((at, text)) = m.text.as_ref().filter(|_| m.members.len() > 1) {
+            painter.rect_filled(at.expand(2.0), 2.0, theme::PAPER);
+            painter.galley(at.min, text.clone(), theme::SHEET_PENDING);
+            drawn[m.members[0]].note = Some(*at);
+        }
+        let ids = m.members.iter().map(|i| placed[*i].id).collect();
+        drawn[m.members[0]].button = Some((m.button, ids));
     }
     let layout = DrawingLayout {
         area: paint,
@@ -3537,64 +3510,266 @@ fn canvas_ui(
     Some((layout, pending))
 }
 
-/// „Abbrechen“ an jeder Ansicht, die gerade rechnet, und „Neu berechnen“ an jeder abgebrochenen:
-/// im Rahmen unter dem Balken, bei kleinem Rahmen darunter, immer im sichtbaren Teil des Blatts.
+/// Abstand (Pixel) zwischen Text, Balken und Knopf des Platzhalters.
+const NOTICE_GAP: f32 = 8.0;
+
+/// Name, „wird berechnet …“ und Balken einer rechnenden Ansicht, fertig gesetzt.
+struct PendingLook {
+    name: Arc<egui::Galley>,
+    text: Arc<egui::Galley>,
+    block: Rect,
+    /// Der Text passt in den Rahmen der Ansicht.
+    fits: bool,
+    /// Fortschrittsbalken: ganzer Balken und gefüllter Teil.
+    bar: Option<(Rect, Rect)>,
+}
+
+fn pending_look(
+    painter: &egui::Painter,
+    canvas: Rect,
+    rect: Rect,
+    name: &str,
+    f: f32,
+) -> PendingLook {
+    let font = FontId::proportional(SHEET_FONT);
+    let inner = rect.shrink(6.0);
+    let line = |text: String| painter.layout_no_wrap(text, font.clone(), theme::SHEET_PENDING);
+    let text = line(pending_text(f));
+    let mut title = line(name.to_owned());
+    if title.size().x > inner.width().max(NAME_MAX_W) {
+        // Ein langer Name bricht im großen Rahmen um und endet im kleinen mit „…“.
+        let mut job = egui::text::LayoutJob::simple(
+            name.to_owned(),
+            font.clone(),
+            theme::SHEET_PENDING,
+            inner.width().max(NAME_MAX_W),
+        );
+        if inner.width() < NAME_MAX_W {
+            job.wrap.max_rows = 1;
+        }
+        title = painter.layout_job(job);
+    }
+    let (gap, bar_h) = (4.0, 6.0);
+    // Ein leerer Balken behauptete ebenso einen Stand, den es nicht gibt.
+    let known = f > 0.0;
+    let texts = title.size().y + gap + text.size().y;
+    // In einem kleinen Rahmen ragt der Text darüber hinaus, auf eigenem Grund und im sichtbaren
+    // Teil des Blatts: Abgeschnitten sagte er nichts.
+    let size = vec2(
+        title.size().x.max(text.size().x),
+        texts + if known { gap + bar_h } else { 0.0 },
+    );
+    let fits = size.x <= inner.width() && size.y <= inner.height();
+    let mut block = Rect::from_center_size(inner.center(), size);
+    if !fits {
+        block = kept_inside(block, canvas);
+    }
+    let bar = known.then(|| {
+        let (left, width) = match fits {
+            true => (inner.left(), inner.width()),
+            false => (block.left(), block.width()),
+        };
+        let min = pos2(left, block.top() + texts + gap);
+        let done = vec2(width * f.clamp(0.0, 1.0), bar_h);
+        (
+            Rect::from_min_size(min, vec2(width, bar_h)),
+            Rect::from_min_size(min, done),
+        )
+    });
+    PendingLook {
+        name: title,
+        text,
+        block,
+        fits,
+        bar,
+    }
+}
+
+/// `r` verschoben, bis es in `canvas` liegt.
+fn kept_inside(r: Rect, canvas: Rect) -> Rect {
+    let most = (canvas.max - r.size()).max(canvas.min);
+    Rect::from_min_size(r.min.clamp(canvas.min, most), r.size())
+}
+
+fn paint_pending(
+    painter: &egui::Painter,
+    (paint, rect): (Rect, Rect),
+    look: &PendingLook,
+    accent: Color32,
+) {
+    let block = look.block;
+    if !look.fits {
+        painter.rect_filled(block.expand(2.0), 2.0, theme::PAPER);
+    }
+    let painter = match look.fits {
+        true => painter.with_clip_rect(rect.intersect(paint)),
+        false => painter.clone(),
+    };
+    let mut y = block.top();
+    for galley in [&look.name, &look.text] {
+        let at = pos2(block.center().x - galley.size().x / 2.0, y);
+        painter.galley(at, galley.clone(), theme::SHEET_PENDING);
+        y += galley.size().y + 4.0;
+    }
+    if let Some((outer, fill)) = look.bar {
+        painter.rect_filled(outer, 3.0, theme::SHEET_PROGRESS_TRACK);
+        painter.rect_filled(fill, 3.0, accent);
+    }
+}
+
+/// Knopf an einer rechnenden oder abgebrochenen Ansicht oder gemeinsam für mehrere, deren Texte und
+/// Knöpfe auf einem stark verkleinerten Blatt übereinander lägen.
+struct Notice {
+    /// Stellen in der Liste der gezeichneten Ansichten.
+    members: Vec<usize>,
+    /// Belegte Fläche: Text und Knopf.
+    area: Rect,
+    /// Der gemeinsame Text; `None`: Jede Ansicht zeigt ihren eigenen.
+    text: Option<(Rect, Arc<egui::Galley>)>,
+    button: Rect,
+}
+
+fn compute_button_text(running: bool) -> String {
+    if running {
+        tr!("common-cancel")
+    } else {
+        tr!("export-recompute")
+    }
+}
+
+/// „Abbrechen“ an jeder Ansicht, die gerade rechnet, und „Neu berechnen“ an jeder abgebrochenen: im
+/// Rahmen unter dem Balken, bei kleinem Rahmen darunter, immer im sichtbaren Teil des Blatts.
+/// Ansichten, bei denen sich das überdeckte, teilen sich einen Text und einen Knopf.
+fn compute_notices(
+    ui: &egui::Ui,
+    state: &AppState,
+    id: DrawingId,
+    canvas: Rect,
+    (placed, rects, looks): (&[Placed], &[Rect], &[Option<PendingLook>]),
+) -> Vec<Notice> {
+    let Some(drawing) = state.document.drawing(id) else {
+        return Vec::new();
+    };
+    let model = state.document.model_edit_count();
+    let button_size = |running: bool| {
+        let galley = egui::WidgetText::from(compute_button_text(running)).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            egui::TextStyle::Button,
+        );
+        (galley.size() + 2.0 * ui.spacing().button_padding)
+            .max(vec2(0.0, ui.spacing().interact_size.y))
+    };
+    let single = |n: usize| {
+        let (rect, look) = (rects[n], looks[n].as_ref());
+        let spec = drawing.view(placed[n].id)?;
+        if (look.is_none() && !state.drawing_ui.is_cancelled(spec, model))
+            || !rect.intersects(canvas)
+        {
+            return None;
+        }
+        let button = button_rect(canvas, rect, look, button_size(look.is_some()));
+        Some(Notice {
+            members: vec![n],
+            area: look.map_or(button, |l| button.union(l.block)),
+            text: None,
+            button,
+        })
+    };
+    let mut all: Vec<Notice> = (0..placed.len()).filter_map(single).collect();
+    let clash = |all: &[Notice]| {
+        (0..all.len())
+            .flat_map(|a| (a + 1..all.len()).map(move |b| (a, b)))
+            .find(|(a, b)| all[*a].area.expand(2.0).intersects(all[*b].area))
+    };
+    // Jede Runde fasst zwei zusammen; der gemeinsame Hinweis kann an den nächsten stoßen.
+    while let Some((a, b)) = clash(&all) {
+        let mut members = all.remove(b).members;
+        members.extend(&all[a].members);
+        members.sort_unstable();
+        let frames = members
+            .iter()
+            .fold(Rect::NOTHING, |r, i| r.union(rects[*i]));
+        let running = members.iter().any(|i| looks[*i].is_some());
+        let button = button_size(running);
+        let text = running.then(|| {
+            let font = FontId::proportional(SHEET_FONT);
+            ui.painter()
+                .layout_no_wrap(pending_text(0.0), font, theme::SHEET_PENDING)
+        });
+        let above = text.as_ref().map_or(0.0, |t| t.size().y + NOTICE_GAP);
+        let width = text.as_ref().map_or(0.0, |t| t.size().x).max(button.x);
+        let min = pos2(
+            frames.center().x - width / 2.0,
+            frames.bottom() + NOTICE_GAP,
+        );
+        let area = Rect::from_min_size(min, vec2(width, above + button.y));
+        let area = kept_inside(area, canvas);
+        let centred = |y: f32, size: egui::Vec2| {
+            Rect::from_min_size(pos2(area.center().x - size.x / 2.0, y), size)
+        };
+        all[a] = Notice {
+            members,
+            area,
+            button: centred(area.top() + above, button),
+            text: text.map(|t| (centred(area.top(), t.size()), t)),
+        };
+    }
+    all
+}
+
+/// Platz des Knopfs an einer einzelnen Ansicht.
+fn button_rect(canvas: Rect, view: Rect, look: Option<&PendingLook>, size: egui::Vec2) -> Rect {
+    let (note, bar) = (look.map(|l| l.block), look.and_then(|l| l.bar));
+    let middle = bar.map_or(view.center().y, |(outer, _)| outer.bottom());
+    let mut min = pos2(view.center().x - size.x / 2.0, middle + NOTICE_GAP);
+    if let Some(n) = note.filter(|_| bar.is_none()) {
+        min.y = min.y.max(n.bottom() + NOTICE_GAP);
+    }
+    if min.y + size.y > view.bottom() {
+        let below = note.map_or(view.bottom(), |n| n.bottom());
+        min.y = view.bottom().max(below) + NOTICE_GAP;
+    }
+    let rect = kept_inside(Rect::from_min_size(min, size), canvas);
+    match note.filter(|n| n.intersects(rect)) {
+        // Am unteren Rand des Blatts: über den Text.
+        Some(n) => {
+            let top = (n.top() - NOTICE_GAP - size.y).max(canvas.top());
+            Rect::from_min_size(pos2(rect.left(), top), size)
+        }
+        None => rect,
+    }
+}
+
+/// Die Knöpfe aus [`compute_notices`]: Gilt einer für mehrere Ansichten, wirkt er auf alle.
 fn compute_buttons(
     ui: &mut egui::Ui,
     state: &mut AppState,
     drawing: &Drawing,
     layout: &DrawingLayout,
 ) {
-    const GAP: f32 = 8.0;
-    let model = state.document.model_edit_count();
+    let runs = |id: ViewId| {
+        let of = layout.views.iter().find(|v| v.id == id);
+        of.is_some_and(|v| matches!(v.state, DrawnState::Pending(_)))
+    };
     for v in &layout.views {
-        let Some(spec) = drawing.view(v.id) else {
+        let Some((rect, ids)) = &v.button else {
             continue;
         };
-        let running = matches!(v.state, DrawnState::Pending(_));
-        if (!running && !state.drawing_ui.is_cancelled(spec, model))
-            || !v.rect.intersects(layout.canvas)
-        {
-            continue;
-        }
-        let text = if running {
-            tr!("common-cancel")
-        } else {
-            tr!("export-recompute")
-        };
-        let galley = egui::WidgetText::from(text.as_str()).into_galley(
-            ui,
-            Some(egui::TextWrapMode::Extend),
-            f32::INFINITY,
-            egui::TextStyle::Button,
-        );
-        let size = (galley.size() + 2.0 * ui.spacing().button_padding)
-            .max(vec2(0.0, ui.spacing().interact_size.y));
-        let middle = v.bar.map_or(v.rect.center().y, |(outer, _)| outer.bottom());
-        let mut min = pos2(v.rect.center().x - size.x / 2.0, middle + GAP);
-        let note = v.note.filter(|_| v.bar.is_none());
-        min.y = note.map_or(min.y, |n| min.y.max(n.bottom() + GAP));
-        if min.y + size.y > v.rect.bottom() {
-            let below = v.note.map_or(v.rect.bottom(), |n| n.bottom());
-            min.y = v.rect.bottom().max(below) + GAP;
-        }
-        let most = (layout.canvas.max - size).max(layout.canvas.min);
-        let mut rect = Rect::from_min_size(min.clamp(layout.canvas.min, most), size);
-        if let Some(n) = v.note.filter(|n| n.intersects(rect)) {
-            // Am unteren Rand des Blatts: über den Text.
-            let top = (n.top() - GAP - size.y).max(layout.canvas.top());
-            rect = Rect::from_min_size(pos2(rect.left(), top), size);
-        }
+        let running = ids.iter().any(|id| runs(*id));
         let button = ui
             .push_id(("drawing-compute", v.id), |ui| {
-                ui.put(rect, egui::Button::new(text))
+                ui.put(*rect, egui::Button::new(compute_button_text(running)))
             })
             .inner;
         if button.clicked() {
-            if running {
-                state.drawing_ui.cancel(spec);
-            } else {
-                state.drawing_ui.recompute(spec);
+            for spec in ids.iter().filter_map(|id| drawing.view(*id)) {
+                match running {
+                    true if runs(spec.id) => state.drawing_ui.cancel(spec),
+                    true => {}
+                    false => state.drawing_ui.recompute(spec),
+                }
             }
             ui.ctx().request_repaint();
         }

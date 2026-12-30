@@ -34,7 +34,7 @@
 PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstruierst: Halterungen, Gehäuse, Ersatzteile oder Teile für den 3D-Druck. Du zeichnest eine Skizze mit Maßen, machst daraus einen Körper und leitest davon eine technische Zeichnung ab. Jeder Schritt wird festgehalten. Änderst du später ein Maß, rechnet das Programm alles neu, was darauf aufbaut.
 
 > [!NOTE]
-> **Frühe Testversion.** Die aktuelle Version ist `0.0.2-dev.9` (Entwicklerkanal). Für Windows (64 Bit) gibt es einen fertigen Installer, unter Ubuntu baust du das Programm selbst. Sie ist zum Ausprobieren gedacht, noch nicht für den Alltag. Rechne mit Fehlern und sichere wichtige Projekte zusätzlich. Über jede [Rückmeldung](#fehler-melden-und-wünsche-äußern) freue ich mich.
+> **Frühe Testversion.** Die aktuelle Version ist `0.0.2-dev.10` (Entwicklerkanal). Für Windows (64 Bit) gibt es einen fertigen Installer, unter Ubuntu baust du das Programm selbst. Sie ist zum Ausprobieren gedacht, noch nicht für den Alltag. Rechne mit Fehlern und sichere wichtige Projekte zusätzlich. Über jede [Rückmeldung](#fehler-melden-und-wünsche-äußern) freue ich mich.
 
 ## Inhalt
 
@@ -58,7 +58,7 @@ PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstr
 - Ecken abrunden, Kurven stutzen, dehnen und versetzen, zwei Enden glatt verbinden, Teile verschieben, drehen und spiegeln.
 - Kopieren, Ausschneiden und Einfügen, auch in eine andere Skizze.
 - Das Programm zeigt, ob eine Skizze ganz bestimmt ist, und findet, was sich noch bewegen lässt.
-- Muster in Reihen oder im Kreis, die sich später noch ändern lassen.
+- Anordnungen in Reihen, im Kreis oder entlang eines Pfads, die sich später noch ändern lassen.
 - Text im Rahmen oder entlang einer Kurve, mit den Schriften deines Rechners. Höhe und Inhalt können Parameter nutzen.
 - Kanten eines Körpers in die Skizze projizieren, DXF- und SVG-Dateien einfügen und ein Foto als Vorlage hinterlegen. Skizzen lassen sich auch als DXF speichern.
 - 3D-Skizzen: Kurven frei im Raum zeichnen, zum Beispiel einen Kabelweg.
@@ -67,8 +67,11 @@ PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstr
 **Körper**
 - Extrudieren (Taste E) wie in Fusion: Start (Profilebene, Versatz oder Objekt), Richtung (eine Seite, zwei Seiten, symmetrisch) und Grenztyp (Abstand, Auf Objekt, Alle), je Seite mit eigenem Konuswinkel. Außer Skizzenprofilen gehen ebene Flächen und bei der dünnen Extrusion auch offene Kurven. Als Operation wählst du Verbinden, Ausschneiden, Schnittmenge oder Neuer Körper; die Länge ziehst du an einem Pfeil in der Ansicht, die Vorschau zeigt das Ergebnis.
 - Drehen wie in Fusion: Die Achse ist eine Skizzenlinie, eine Körperkante, eine Ursprungsachse, eine Konstruktionsachse oder eine runde Fläche. Der Typ ist Vollständig, Teilweise (mit Winkel) oder Auf Objekt, dazu Richtung und Operation wie beim Extrudieren. Profile mit Löchern geben Körper mit Hohlraum; den Winkel ziehst du an einem Griff. Dazu gibt es Quader, Zylinder, Kugel und Kegel.
-- Körper kombinieren: vereinigen, voneinander abziehen oder nur die Überschneidung behalten.
-- Körper verschieben, drehen, skalieren und kopieren (Taste M, oder Strg+C und Strg+V) sowie entfernen; der Schritt lässt sich später mit Doppelklick ändern.
+- Körper kombinieren: vereinigen, voneinander abziehen oder nur die Überschneidung behalten, auch mit mehreren Werkzeugkörpern auf einmal. „Körper teilen“, „Fläche teilen“ und „Silhouette geteilt“ zerlegen Körper und Flächen.
+- Körper verschieben, drehen und kopieren (Taste M, oder Strg+C und Strg+V), an anderen Körpern ausrichten, mit „Maßstab“ vergrößern oder verkleinern und entfernen. Der Schritt lässt sich später mit Doppelklick ändern.
+- Körper, Flächen und Arbeitsschritte in Reihen, im Kreis oder entlang eines Pfads anordnen und spiegeln.
+- „Schale“: einen Körper zu einem Gehäuse mit gleichmäßiger Wand aushöhlen.
+- Flächen eines fertigen Körpers ändern: „Drücken/Ziehen“ (Taste Q), „Fläche versetzen“, „Fläche ersetzen“, Flächen verschieben und mit „Verjüngung“ schräg stellen.
 - Kanten runden oder abschrägen.
 - Parameter mit Formeln: Maße bekommen einen Namen, etwa „Breite = 40“, und andere Maße rechnen damit.
 - Hilfsebenen für Skizzen an jeder Stelle des Bauteils.
@@ -97,7 +100,8 @@ PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstr
 
 **Zeichnungen**
 - Ansichten von vorne, oben, von der Seite und schräg, dazu Schnitte.
-- Maße, Mittellinien, Schriftfeld, Stückliste und Positionsnummern.
+- Weitere Ansichten mit „Projizierte Ansicht“ aus einer vorhandenen ableiten.
+- Maße, Mittellinien, Mittelpunktmarken, freie Texte, Schriftfeld, Stückliste und Positionsnummern.
 - Ausgabe als PDF, SVG oder DXF.
 
 **Austausch mit anderen Programmen**
@@ -108,6 +112,7 @@ PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstr
 - Projekte mit Versionen: Jedes Speichern legt eine neue Version an. Du kannst zu einer alten zurückgehen oder davon abzweigen.
 - Eine Zeitleiste zeigt alle Schritte des Dokuments. Du kannst zu jedem Schritt zurückspringen, Schritte umordnen und in Gruppen zusammenfassen.
 - Rückgängig und Wiederherstellen für jede Änderung.
+- Lange Rechnungen laufen im Hintergrund und lassen sich abbrechen.
 - Tastenkürzel wie in gängigen CAD-Programmen, alle in den Einstellungen änderbar.
 - Hell oder dunkel, Millimeter, Zentimeter, Meter oder Zoll, Deutsch oder Englisch.
 - Felder und Spalten in eigene Fenster lösen, zum Beispiel auf einen zweiten Bildschirm. Das Programm öffnet sich in der Größe und Lage, in der du es geschlossen hast.
@@ -125,7 +130,7 @@ Alles mit Einzelheiten steht im [Handbuch](https://dennis-guse.de/planoracad/wik
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/bilder/skizze-muster.webp" alt="Skizze mit einem großen Kreis und sechs kleinen Kreisen, die kreisförmig um die Mitte angeordnet sind"><br><sub>Kreisförmige Anordnung in einer Skizze</sub></td>
+    <td width="50%"><img src="docs/bilder/skizze-muster.webp" alt="Skizze mit einem großen Kreis und sechs kleinen Kreisen, die kreisförmig um die Mitte angeordnet sind"><br><sub>Runde Anordnung in einer Skizze</sub></td>
     <td width="50%"><img src="docs/bilder/skizze-text.webp" alt="Der Text „GARTENHAUS 2026“ steht im Bogen auf einer Kurve"><br><sub>Text entlang einer Kurve</sub></td>
   </tr>
   <tr>
@@ -230,14 +235,14 @@ Meldungen auf GitHub sind öffentlich. Schreib deshalb nichts Privates hinein.
 
 - Einen fertigen Installer gibt es nur für Windows (64 Bit). Unter Ubuntu baust du das Programm selbst, und es gibt dort keine Updates aus dem Programm.
 - Keine Baugruppen. Aus STEP-Baugruppen wird jeder Körper einzeln übernommen.
-- Kein Loft und kein Sweep. Muster und Spiegeln gibt es für Körper, Flächen, Arbeitsschritte (auch Bohrungen und Gewinde), Ebenen, Achsen und Punkte und in der Skizze, noch nicht für Komponenten.
+- Kein Loft und kein Sweep. Anordnen und Spiegeln gibt es für Körper, Flächen, Arbeitsschritte (auch Bohrungen und Gewinde), Ebenen, Achsen und Punkte und in der Skizze, noch nicht für Komponenten.
 - Beim Extrudieren und Drehen sind Körper und gewölbte Flächen als Ziel noch nicht möglich, ebenso „Neue Komponente“ und das Extrudieren zu einer Fläche. Beim Drehen fehlen offene Kurven als Profil, und eine Achse außerhalb der Profilebene geht nur für Profile aus Linien parallel oder senkrecht zur Achse.
 - Rundungen, Fasen und das Kombinieren von Körpern lehnt das Programm in manchen Fällen ab. Es liefert lieber kein Ergebnis als ein falsches.
-- Aufwendige Rechnungen, vor allem mit Freiformflächen, können einige Sekunden dauern. So lange reagiert das Fenster nicht.
+- Aufwendige Rechnungen, vor allem mit Freiformflächen, können einige Sekunden dauern, Zeichnungen mit langen modellierten Gewinden auch rund eine Minute. Das Programm rechnet im Hintergrund, und du kannst abbrechen.
 - Farben und Materialien gehen beim Austausch mit anderen Programmen nicht mit.
 - Erscheinungsbilder zeigen nur Farbe und einfachen Glanz: keine Spiegelungen, keine Bildtexturen und kein Glas mit Durchsicht. Die volle Optik kommt später mit dem Rendern.
 - Zweige lassen sich nicht wieder zusammenführen.
-- Neue Versionen speichern teils in einem neueren Dateiformat. Ältere Versionen öffnen solche Dateien dann nicht. Der aktuelle Entwicklungsstand geht bis Dateiformat 54 (44: Dokumente mit einer Schale, 45: mit „Fläche versetzen“ oder „Fläche ersetzen“, 46: mit einer Bohrung, 47: mit verschobenen, ausgerichteten, skalierten, kopierten oder entfernten Körpern, 48: mit „Körper teilen“, „Fläche teilen“, „Silhouette geteilt“ oder dem neuen „Kombinieren“, 49: mit „Gewinde“ oder eigenen Gewinden, 50: mit verschobenen Flächen, 51: mit „Verjüngung“, 52: mit Anordnungen oder Spiegelungen von Körpern, 53: mit modellierten Gewinden, 54: mit projizierten Achsen, Anordnungen auf einem geschlossenen Pfad oder einem neuen „Extrudieren“ oder „Drehen“ mit „Verbinden“), `0.0.2-dev.9` bis 43, `0.0.2-dev.8` nur bis 36: Eine Datei, die neue Funktionen aus dev.9 enthält (zum Beispiel Konstruktionspunkte oder Auswahlsätze), lässt sich in dev.8 nicht öffnen.
+- Neue Versionen speichern teils in einem neueren Dateiformat. Ältere Versionen öffnen solche Dateien dann nicht. `0.0.2-dev.10` geht bis Dateiformat 54, `0.0.2-dev.9` bis 43, `0.0.2-dev.8` nur bis 36. Eine Datei, die Neues aus dev.10 enthält (zum Beispiel eine Bohrung oder eine Schale), lässt sich in dev.9 nicht öffnen. Welche Funktion welches Format braucht und was sich bei alten Dateien ändern kann, steht in den [Änderungen](CHANGELOG.md).
 
 Die Grenzen jeder Funktion stehen unter [Funktionen im Detail](docs/funktionen.md).
 
@@ -288,7 +293,7 @@ Den Installer baust du nach `cargo build --release -p planora-app` mit `tools\bu
 
 ### Aufbau
 
-Der Workspace besteht aus 16 Crates unter `crates/`:
+Der Workspace besteht aus 21 Crates unter `crates/`:
 
 | Crate | Aufgabe |
 |---|---|
@@ -300,10 +305,15 @@ Der Workspace besteht aus 16 Crates unter `crates/`:
 | `planora-sketch` | Skizzen, Abhängigkeiten und Löser |
 | `planora-text` | Schriften lesen und Text in Kurven setzen |
 | `planora-drawing` | Technische Zeichnungen: Ansichten, Blatt, Maße, Ausgabe |
+| `planora-compound` | Körper aus mehreren Formteilen in einem Schritt bauen (für Plug-ins) |
+| `planora-material` | Physische Materialien: Bibliothek und Masse-Einheiten |
+| `planora-measure` | Messen: Abstände, Winkel, Längen und Flächen |
 | `planora-feature` | Feature-Baum, stabile Verweise, Neuberechnung |
 | `planora-project` | Projekte, Versionen, Dateiformat, Einstellungen |
 | `planora-render` | Kamera, Auswahl in der Ansicht, Darstellung mit wgpu |
 | `planora-update` | Neue Versionen finden, laden und prüfen |
+| `planora-plugin-api` | Schnittstelle für Plug-ins |
+| `planora-plugin-host` | Plug-ins laden und in der Sandbox ausführen |
 | `planora-i18n` | Sprachdateien (Fluent) und Zahlenformat |
 | `planora-style` | Farben und Schriften für Programm und Installer |
 | `planora-setup` | Installer-Oberfläche, steuert den Inno-Setup-Teil |

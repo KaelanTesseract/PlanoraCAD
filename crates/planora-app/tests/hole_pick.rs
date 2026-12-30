@@ -1497,3 +1497,65 @@ fn the_red_preview_has_one_color_per_stack_of_faces() {
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }
+
+/// Kontrast zweier Farben (1…21, wie bei Text im Web).
+fn contrast(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let linear = |v: f32| match v <= 0.04045 {
+        true => v / 12.92,
+        false => ((v + 0.055) / 1.055).powf(2.4),
+    };
+    let light =
+        |c: [f32; 3]| 0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2]) + 0.05;
+    let (a, b) = (light(a), light(b));
+    a.max(b) / a.min(b)
+}
+
+/// Handtest dev.10, Teil 6: Im hellen Design standen die Körperkanten der Vorschau hellblau auf
+/// hellblau. Am gerenderten Bild: an jeder Körperkante liegt eine Farbe, die sich vom Körper abhebt.
+/// Das dunkle Design und das Rot des Werkzeugs bleiben.
+#[test]
+fn the_body_edges_of_the_preview_stand_out_in_the_light_design() {
+    use planora_app::extrude_preview::color_of;
+    use planora_feature::BodyOp;
+    let pv = cut_preview(|k| {
+        let c = k.frame().to_local(DVec3::new(6.0, 4.0, 40.0));
+        let c = k.add_point(c.x, c.y).unwrap();
+        k.add_circle(c, 8.0).unwrap();
+    });
+    let eye = DVec3::new(90.0, -80.0, 90.0);
+    let red = color_of(BodyOp::Cut, false);
+    let light = pv.overlay(false, eye);
+    let dark = pv.overlay(true, eye);
+    assert!(light.lines.iter().any(|v| v.color == red), "rote Kanten");
+    let plain = color_of(BodyOp::NewBody, true);
+    let kept = |c: [f32; 4]| c == red || c == plain;
+    assert!(
+        dark.lines.iter().all(|v| kept(v.color)),
+        "dunkel unverändert"
+    );
+
+    let Some(mut painter) = Painter::new() else {
+        return;
+    };
+    let target = glam::Vec3::new(0.0, 0.0, 25.0);
+    let mut cam = OrbitCamera::from_yaw_pitch(target, 110.0, 0.7, 0.5);
+    cam.set_viewport(SIZE as f32, SIZE as f32);
+    let with = painter.image(light.clone(), &cam, 0.93);
+    let mut bare = light;
+    bare.lines.clear();
+    let without = painter.image(bare, &cam, 0.93);
+    let rgb = |c: [u8; 4]| [c[0], c[1], c[2]].map(|v| f32::from(v) / 255.0);
+    // Bildpunkte der Körperkanten: wo die Linien etwas ändern, außerhalb des roten Werkzeugs.
+    let mut best: Vec<f32> = Vec::new();
+    for (a, b) in with.iter().zip(&without) {
+        let (a, b) = (rgb(*a), rgb(*b));
+        if b[0] < b[2] && a != b {
+            best.push(contrast(a, b));
+        }
+    }
+    best.sort_by(f32::total_cmp);
+    assert!(best.len() > 200, "{}", best.len());
+    // Die Ränder der Linien sind geglättet: Es zählt das kräftigste Viertel.
+    let strong = best[best.len() * 3 / 4];
+    assert!(strong > 3.0, "Kontrast der Kanten nur {strong}");
+}

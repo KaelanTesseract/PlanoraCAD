@@ -248,6 +248,7 @@ pub mod update_dialog;
 pub mod update_install;
 pub mod versions_panel;
 pub mod view_panes;
+mod view_spot;
 pub mod viewport;
 pub(crate) mod window_escape;
 pub mod window_select;

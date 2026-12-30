@@ -43,6 +43,9 @@ use std::time::{Duration, Instant};
 const FACE_ALPHA: f32 = 0.45;
 /// Deckkraft der Flächen des Ergebnisses.
 const RESULT_ALPHA: f32 = 0.35;
+/// Kanten der Körper in der Vorschau im hellen Design: Die Farbe der Flächen hebt sich dort weder
+/// vom Körper noch vom Grund ab.
+const LIGHT_EDGE: [f32; 4] = [0.24, 0.31, 0.43, 1.0];
 /// Rot des Werkzeugs beim Ausschneiden.
 const CUT_RGB: [f32; 3] = [0.90, 0.22, 0.20];
 /// Farben der Stücke eines geteilten Körpers, der Reihe nach.
@@ -774,8 +777,10 @@ impl ExtrudePreview {
         let picked = [picked[0], picked[1], picked[2], FACE_ALPHA];
         let marks: Vec<_> = self.shown.marks.iter().map(|m| (m, picked)).collect();
         out.triangles.extend(overlay_triangles(&marks, eye));
+        let edge = if dark { body } else { LIGHT_EDGE };
+        let tool_edge = if op == BodyOp::Cut { tool } else { edge };
         for m in &self.shown.tool {
-            out.lines.extend(overlay_edges(m, tool));
+            out.lines.extend(overlay_edges(m, tool_edge));
         }
         let cut =
             crate::sketch_view::stroke_rgba(crate::theme::sketch_colors(dark).split_tool_line);
@@ -783,7 +788,7 @@ impl ExtrudePreview {
             let new = self.shown.split_edges.get(i);
             out.lines.extend(overlay_edges_by(m, |e| {
                 let cuts = new.is_some_and(|new| new.contains(&e));
-                if cuts { cut } else { body }
+                if cuts { cut } else { edge }
             }));
         }
         out
