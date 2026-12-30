@@ -5927,7 +5927,7 @@ Eigene Festlegungen:
 Festlegungen:
 
 - **STEP heilen (`planora-step/src/read/heal.rs`):** Liegt mindestens eine Kante eines Körpers weiter neben ihren Flächen, als der Kern erlaubt, bestimmt das Einlesen Ecken und Kanten neu aus den Flächen. Kein Punkt wandert weiter als die Genauigkeit, die die Datei nennt (fehlt sie: 0,001 mm), höchstens 0,01 mm. Körper, die schon genau genug sind, bleiben unverändert. Die Prüfung im Kern bleibt gleich streng. Der Import nennt die Zahl der Kanten und die größte Abweichung.
-- **Nicht heilbar, weiter mit Meldung abgelehnt:** Kanten, die weiter danebenliegen als die genannte Genauigkeit (auch wenn die Datei eine feinere nennt, als sie einhält), und Freiform-Verrundungen, die ihre Nachbarfläche selbst um mehr als 0,00001 mm verfehlen. Dort müsste die Fläche geändert werden.
+- **Nicht heilbar, weiter mit Meldung abgelehnt:** Kanten, die weiter danebenliegen als die genannte Genauigkeit (seit Paket 3q: mindestens 0,001 mm), und Freiform-Verrundungen, die ihre Nachbarfläche selbst um mehr als 0,00001 mm verfehlen. Dort müsste die Fläche geändert werden.
 - **Netz schmaler Streifen:** Flächen mit Seitenverhältnis ab 25 und mehr als 1000 Rasterpunkten bekommen längs gestreckte Zellen, soweit die Sehne es erlaubt. Alle anderen Netze bleiben gleich.
 - **Grundebene vor einem Körper:** Nur bei der Wahl der Skizzenebene gewinnt eine Grundebene, die vor der Fläche liegt. Liegt eine Fläche genau in der Ebene, gewinnt die Fläche.
 - **Überzählig in 3D-Skizzen:** Eine 3D-Abhängigkeit mit mehreren Richtungen gilt erst als überzählig, wenn keine ihrer Richtungen mehr etwas bestimmt.
@@ -5938,7 +5938,7 @@ Festlegungen:
 Offen:
 
 - **OpenGL:** Fehler von wgpu bei OpenGL landen nicht im Protokoll, weil PlanoraCAD die Meldungen der Bibliotheken nicht mitschreibt. Sichtbar prüfen: Start auf einem Rechner ohne Vulkan und DirectX 12.
-- **Rückgängig mit großem Netz (720 000 Dreiecke, 1,6 bis 1,8 s):** `AppState::refresh_with` verwendet nur exakte Körper weiter (`same_solid`), Netz-Körper baut es bei jedem Schritt neu: Normalen, Masse, Auswahlbaum, Kantenkästen. Das geschieht zweimal, erst im Hintergrund, dann noch einmal im Fenster, weil `background::body` nur für exakte Körper gilt. Vorschlag: den vorigen Netz-Körper übernehmen, wenn dasselbe geteilte Netz (`Arc::ptr_eq`), dieselbe Lage und dieselbe Obergrenze der Dreiecke gelten; dazu im `Body` Netz und Lage merken. Zusätzlich das Ergebnis über `background::body` weiterreichen.
+- **Rückgängig mit großem Netz:** erledigt in Paket 3q (siehe dort).
 
 ## Handtest dev.10, Teil 4 und 5 (Paket 3m, Stand 2026-12-30)
 
@@ -5948,3 +5948,18 @@ Offen:
 - **Rückgängig und Wiederholen** übernehmen die Ergebnisse unveränderter Schritte; ob sie noch gelten, entscheidet derselbe Schlüssel wie nach jeder Änderung. Haben sich die Parameter geändert, rechnen Schritte mit Formeln neu. Haben sich eingefügte Netze oder STEP-Formen geändert, rechnet alles neu. „Version wiederherstellen“ und Öffnen rechnen wie bisher alles.
 - **Kennungen nach einer Neuberechnung:** Die Ansicht übernimmt immer den Körper des Dokuments; vom alten bleibt nur das Netz. Zwischenspeicher am Körper selbst (Messen, Masse) rechnen nach einer echten Neuberechnung einmal neu.
 - **Knöpfe unten fest:** gilt für die Befehlsfenster. Kurze Rückfragen (Speichern, Löschen, Versionen, Plug-ins) sind unverändert.
+
+## Restpunkte Paket 3q: STEP aus OpenCASCADE, Netze nach Rückgängig, Esc (Stand 2026-12-30)
+
+Festlegungen:
+
+- **STEP heilen, feinere Angabe als eingehalten:** OpenCASCADE und FreeCAD nennen meist 1.E-07. Geheilt wird jetzt immer bis 0,001 mm (`MIN_HEAL_TOL_MM`), höchstens weiter bis 0,01 mm, wenn die Datei das nennt. Über die genannte Genauigkeit hinaus wandert ein Punkt höchstens um ein Zehntel der Ausdehnung seiner kürzesten Kante (`SHARE` in `heal.rs`); so behalten kurze Kanten und kleine Teile ihre Form. Die Grenzen gelten in mm, auch bei Dateien in Zoll oder Meter.
+- **Was außerdem heilt:** Ecken, die neben einer genauen Kante liegen, und geschlossene Freiformkurven, deren Enden bis zur selben Grenze klaffen. Beides lehnte das Einlesen bei fein angegebener Genauigkeit vorher ab. Die Prüfung im Kern ist unverändert.
+- **Netz-Körper weiterverwenden:** Ein Netz-Körper der Ansicht merkt sich, woraus er gebaut ist (`MeshOrigin`: geteiltes Netz, Lage, Obergrenze der Dreiecke). Stimmt alles überein, wird er übernommen, sonst der im Hintergrund gebaute.
+- **Esc in den eigenständigen Fenstern:** „Exportieren“, „Zusatzmodule“, „Protokoll“ und „Über PlanoraCAD“ schließen jetzt auch mit Esc. Sind mehrere offen, gilt Esc dem obersten. In „Exportieren“ zuerst die Dateiauswahl, dann laufendes Rechnen oder Schreiben, dann das Fenster.
+
+Offen:
+
+- **Echte Dateien aus FreeCAD oder OpenCASCADE:** Auf dem Rechner lag keine. Geprüft ist mit selbst geschriebenen Texten in deren Schreibweise. Nachholen, sobald echte Dateien da sind.
+- **Freiform-Verrundungen, die ihre Nachbarfläche um mehr als 0,00001 mm verfehlen:** weiter abgelehnt. Eine Schätzung, keine Messung: Verrundungen konstanter Größe an Ebenen, Zylindern und Kegeln schreiben die Programme meist als genaue Zylinder und Ringflächen; betroffen sind Verrundungen mit veränderlichem Radius, an Freiformflächen und an schrägen Durchdringungen, die OpenCASCADE nur auf etwa 0,0001 mm annähert. In den beiden Orca-Dateien kommt der Fall nicht vor. Eine saubere Lösung braucht eine eigene Toleranz je Kante im Kern (Prüfung, Vernetzen, Boolesche Operationen, Verrunden, Export und Dateiformat). Das ist ein eigenes Teilprojekt. Die Alternative, die Fläche beim Einlesen neu anzunähern, ist kleiner, ändert aber die Form und kann die glatten Übergänge verderben.
+- **Fenster ohne Esc (im Code nachgesehen, nicht bedient):** „Neue Zeichnung“, „Maß bearbeiten“, „Blattangaben“, „Parameter“ und die Rückfrage nach einem Absturz. Die Zeichnungsfenster blieben liegen, weil dort gerade ein anderes Paket arbeitet. „Parameter“ und „Blattangaben“ halten getippte Entwürfe; dort zuerst klären, was Esc mit ihnen macht.
