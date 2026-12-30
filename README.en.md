@@ -139,7 +139,7 @@ All the details are in the [manual](https://dennis-guse.de/en/planoracad/wiki/) 
   </tr>
   <tr>
     <td><img src="docs/bilder/zeichnung-uebersicht-en.webp" alt="Technical drawing of the angle bracket with three views, section A–A, dimensions and title block"><br><sub>Technical drawing with section and title block</sub></td>
-    <td><img src="docs/bilder/projekte-fenster-en.webp" alt="“Projects” window with the projects 3D-Druck, Gartenhaus and Werkstatt"><br><sub>Projects with preview and versions</sub></td>
+    <td><img src="docs/bilder/projekte-fenster-en.webp" alt="“Projects” window with the projects 3D printing, Garden shed and Workshop"><br><sub>Projects with preview and versions</sub></td>
   </tr>
 </table>
 
