@@ -414,7 +414,7 @@ fn request_delete_with(state: &mut AppState, ids: &[FeatureId], remove: &[BodyRe
     // beendet (scheitert das, bleibt alles unverändert und die Skizze offen).
     let open = state.open_sketch_id();
     let goes = open.is_some_and(|o| plan.targets.contains(&o) || plan.dependents.contains(&o));
-    if !goes && state.try_close_sketch().is_err() {
+    if !goes && state.close_sketch_as_step().is_err() {
         return;
     }
     let plan = delete_plan_with(state, ids, remove);

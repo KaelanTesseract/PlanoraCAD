@@ -132,6 +132,12 @@ impl<T> History<T> {
         }
     }
 
+    /// Wie [`History::for_each_past_state`], auch das aktuelle Bild (es behält seine Nummer).
+    pub fn for_each_state(&mut self, mut f: impl FnMut(&mut T)) {
+        f(&mut self.current);
+        self.for_each_past_state(f);
+    }
+
     pub fn undo_label(&self) -> Option<&str> {
         self.undo.back().map(|e| e.label.as_str())
     }

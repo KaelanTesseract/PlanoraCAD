@@ -8,7 +8,7 @@ use crate::create_dialog::CreateDialog;
 use crate::drawing_dialog::NewDrawingDialog;
 use crate::export_dialog::ExportDialog;
 use crate::feature_dialog::FeatureDialog;
-use crate::history::{History, Tracker, snapshot_bytes, step_bytes};
+use crate::history::{History, StepId, Tracker, snapshot_bytes, step_bytes};
 use crate::import_dialog::ImportDialog;
 use crate::insert::canvas_dialog::CanvasDialog;
 use crate::insert::dxf_dialog::DxfDialog;
@@ -97,6 +97,23 @@ pub fn export_writing() -> String {
 /// in Fusion ruhen Rückgängig und Wiederholen, solange ein Befehl läuft.
 pub fn pick_running() -> String {
     tr!("project-pick-running")
+}
+
+/// Ein Schritt des Dokuments, der bei offener Skizze entstand und das Modell in Ruhe lässt:
+/// seine Nummer und der Schritt der Skizze, nach dem er kam.
+struct SketchDocStep {
+    doc: StepId,
+    sketch: StepId,
+}
+
+/// Dokumentschritte seit dem Öffnen der Skizze, die Rückgängig und Wiederholen dort in der
+/// Reihenfolge mitnehmen, in der sie geschahen.
+#[derive(Default)]
+struct SketchDocSteps {
+    done: Vec<SketchDocStep>,
+    undone: Vec<SketchDocStep>,
+    /// Änderungszähler, den [`DocTab::observe_labels`] schon geprüft hat.
+    seen: Option<u64>,
 }
 
 pub struct DocTab {
@@ -210,6 +227,8 @@ pub struct DocTab {
     history: History<Snapshot>,
     /// Erkennt Änderungen am Dokument je Bild und fasst Gesten zusammen (R4).
     tracker: Tracker,
+    /// Reihenfolge der Dokumentschritte bei offener Skizze unter den Schritten der Skizze.
+    sketch_doc: SketchDocSteps,
     autosaved_edits: u64,
     /// Seit dem letzten Speichern hat dieser Tab eine Autosicherung geschrieben. Ist der Tab
     /// danach wieder sauber (Rückgängig bis zum gespeicherten Stand), ist sie überholt und wird
@@ -298,6 +317,7 @@ impl DocTab {
             keep_autosave: false,
             history,
             tracker,
+            sketch_doc: SketchDocSteps::default(),
             autosaved_edits: edits,
             autosave_written: false,
             last_autosave: Instant::now(),
@@ -526,8 +546,11 @@ impl DocTab {
             )
         };
         let before = steps(self);
+        if !self.in_sketch() {
+            self.sketch_doc = SketchDocSteps::default();
+        }
         self.observe_document(gesture);
-        self.state.observe_sketch(gesture);
+        self.observe_open_sketch(gesture);
         let new_step = steps(self) != before;
         // Ein Hinweis zur gerade entstehenden Änderung überlebt genau ihren Schritt.
         let kept = new_step && std::mem::take(&mut self.state.info_outlives_step);
@@ -548,8 +571,14 @@ impl DocTab {
         // bleibt offen (der Zähler wird nicht übernommen) und wird nach dem Bestätigen genau ein
         // Schritt; ein Abbrechen stellt das Bild vor dem Öffnen wieder her
         // ([`crate::state::AppState::end_edit_marker`]).
+        // Ausgenommen sind Namen und Beiwerk ([`DocTab::observe_labels`]).
+        let cuts = std::mem::take(&mut self.state.step_cuts);
         if self.state.edit_marker.is_some() {
+            self.observe_labels(cuts, gesture);
             return;
+        }
+        for cut in cuts {
+            self.record_document(cut.state, None);
         }
         if !self
             .tracker
@@ -559,10 +588,18 @@ impl DocTab {
         }
         // Ein Name vom Befehl selbst (etwa „Kalibrieren“) gilt genau für diesen Schritt.
         let hint = self.state.undo_label_hint.take();
-        let after = self.state.snapshot();
+        self.record_document(self.state.snapshot(), hint);
+    }
+
+    /// Macht aus dem Stand `after` einen Schritt des Dokuments, wenn er vom letzten abweicht.
+    fn record_document(&mut self, after: Snapshot, hint: Option<fn() -> String>) {
         if after.same_content(self.history.current()) {
             return;
         }
+        // Lässt der Schritt das Modell in Ruhe, nimmt ihn Rückgängig auch bei offener Skizze zurück.
+        let sketch = self.state.sketch_history().map(|h| h.current_id());
+        let sketch = sketch
+            .filter(|_| self.in_sketch() && self.history.current().differs_only_in_labels(&after));
         let name = |s: &Self| match hint {
             Some(h) => h(),
             None => describe_change(s.history.current(), &after),
@@ -573,6 +610,131 @@ impl DocTab {
         let before = self.history.current().plugin_sections.clone();
         self.history.record(after, bytes, label);
         self.count_change(&before);
+        if let Some(sketch) = sketch {
+            let doc = self.history.current_id();
+            self.sketch_doc.done.push(SketchDocStep { doc, sketch });
+            self.sketch_doc.undone.clear();
+            self.state.discard_sketch_redo();
+        }
+    }
+
+    /// Während einer Bearbeitung mit Markersprung: Ein Umbenennen und, bei offener Skizze, jede
+    /// andere Änderung, die das Modell in Ruhe lässt, wird sofort ein eigener Schritt, der von der
+    /// Bearbeitung nichts enthält. Alles Übrige wartet auf ihr Ende.
+    fn observe_labels(&mut self, cuts: Vec<crate::state::StepCut>, gesture: bool) {
+        for cut in cuts {
+            if let Some(from) = cut.renamed_from {
+                self.record_labels(&from, &cut.state);
+            }
+        }
+        let count = self.state.document.edit_count();
+        if gesture || !self.in_sketch() || self.sketch_doc.seen == Some(count) {
+            return;
+        }
+        self.sketch_doc.seen = Some(count);
+        let now = self.state.snapshot();
+        let from = self.state.edit_jumped().cloned();
+        if let Some(from) = from.filter(|f| f.differs_only_in_labels(&now)) {
+            self.record_labels(&from, &now);
+        }
+    }
+
+    fn record_labels(&mut self, from: &Snapshot, to: &Snapshot) {
+        let mut after = self.history.current().clone();
+        after.carry_labels(from, to);
+        self.state.carry_into_edit(from, to);
+        self.record_document(after, None);
+    }
+
+    /// Die offene Skizze in ihrem Verlauf. Ein neuer Schritt dort beendet, was am Dokument zu
+    /// wiederholen wäre; ein ersetztes Bild behält seinen Platz in der Reihenfolge.
+    fn observe_open_sketch(&mut self, gesture: bool) {
+        let id = |t: &Self| t.state.sketch_history().map(|h| h.current_id());
+        let replacing = self
+            .state
+            .sketch_session
+            .as_ref()
+            .is_some_and(|se| se.replace_step);
+        let before = id(self);
+        self.state.observe_sketch(gesture);
+        let (Some(before), Some(after)) = (before, id(self)) else {
+            return;
+        };
+        if before == after {
+            return;
+        }
+        if replacing {
+            for m in &mut self.sketch_doc.done {
+                if m.sketch == before {
+                    m.sketch = after;
+                }
+            }
+        } else if !self.sketch_doc.undone.is_empty() {
+            self.sketch_doc.undone.clear();
+            while self.history.redo_len() > 0 {
+                self.history.discard_redo();
+            }
+        }
+    }
+
+    /// Ist bei offener Skizze ein Schritt des Dokuments an der Reihe (Rückgängig, wenn `back`,
+    /// sonst Wiederholen)?
+    fn document_step_next(&self, back: bool) -> bool {
+        let Some(sketch) = self.state.sketch_history().map(|h| h.current_id()) else {
+            return false;
+        };
+        if !self.in_sketch() || self.state.sketch_busy() {
+            return false;
+        }
+        if back {
+            let last = self.sketch_doc.done.last();
+            last.is_some_and(|m| m.sketch == sketch && m.doc == self.history.current_id())
+        } else {
+            let next = self.sketch_doc.undone.last();
+            next.is_some_and(|m| m.sketch == sketch) && self.history.redo_len() > 0
+        }
+    }
+
+    /// Nimmt bei offener Skizze den Dokumentschritt zurück, der an der Reihe ist, oder stellt ihn
+    /// wieder her ([`DocTab::document_step_next`]). Die Skizze bleibt offen.
+    fn jump_document_step(&mut self, back: bool) -> Result<(), String> {
+        let target = if back {
+            self.history.peek_undo()
+        } else {
+            self.history.peek_redo()
+        };
+        let Some(target) = target.cloned() else {
+            return Err(nothing_to_undo());
+        };
+        let from = self.history.current().clone();
+        let before = self.state.document.plugin_sections().clone();
+        match self.state.apply_labels(&from, &target) {
+            Ok(true) => {}
+            Ok(false) | Err(_) => {
+                self.sketch_doc = SketchDocSteps::default();
+                let text = if back { undo_failed() } else { redo_failed() };
+                self.state.message = Some(text.clone());
+                return Err(text);
+            }
+        }
+        let steps = &mut self.sketch_doc;
+        if back {
+            self.history.commit_undo();
+            steps.undone.extend(steps.done.pop());
+        } else {
+            self.history.commit_redo();
+            steps.done.extend(steps.undone.pop());
+        }
+        let count = self.state.document.edit_count();
+        steps.seen = Some(count);
+        // In einer Bearbeitung mit Markersprung bleibt deren Änderung offen.
+        if self.state.edit_marker.is_none() {
+            self.tracker.reset(count);
+        }
+        self.state.undo_label_hint = None;
+        self.note_plugin_changes(&before);
+        self.reload_parameter_dialog();
+        Ok(())
     }
 
     /// Warum ein Plug-in das Dokument dieses Tabs gerade nicht ändern darf (`None`: es darf):
@@ -955,8 +1117,9 @@ impl DocTab {
         }
     }
 
-    /// Ist eine Skizze offen? Dann wirken Rückgängig und Wiederholen nur auf ihren Verlauf
-    /// (R10), der Dokumentverlauf ruht.
+    /// Ist eine Skizze offen? Dann wirken Rückgängig und Wiederholen auf ihren Verlauf (R10) und
+    /// auf die Schritte des Dokuments, die seit dem Öffnen dazukamen und das Modell in Ruhe
+    /// lassen (Umbenennen, Augen); der übrige Dokumentverlauf ruht.
     pub(crate) fn in_sketch(&self) -> bool {
         self.state.sketch_session.is_some()
     }
@@ -965,7 +1128,7 @@ impl DocTab {
     pub fn undo_blocked(&self) -> Option<String> {
         self.history_locked().or_else(|| {
             let nothing = if self.in_sketch() {
-                self.state.sketch_undo_label().is_none()
+                !self.document_step_next(true) && self.state.sketch_undo_label().is_none()
             } else {
                 self.history.undo_len() == 0 && self.pending_change().is_none()
             };
@@ -978,7 +1141,7 @@ impl DocTab {
     pub fn redo_blocked(&self) -> Option<String> {
         self.history_locked().or_else(|| {
             let nothing = if self.in_sketch() {
-                self.state.sketch_redo_label().is_none()
+                !self.document_step_next(false) && self.state.sketch_redo_label().is_none()
             } else {
                 self.history.redo_len() == 0 || self.pending_change().is_some()
             };
@@ -989,6 +1152,9 @@ impl DocTab {
     /// Name des Schritts, den Rückgängig zurücknähme (eine noch offene Änderung zählt mit; bei
     /// offener Skizze der Schritt der Skizze).
     pub fn undo_label(&self) -> Option<String> {
+        if self.document_step_next(true) {
+            return self.history.undo_label().map(str::to_string);
+        }
         if self.in_sketch() {
             return self.state.sketch_undo_label();
         }
@@ -1004,6 +1170,9 @@ impl DocTab {
     /// Name des Schritts, den Wiederholen herstellte (bei offener Skizze der Schritt der
     /// Skizze).
     pub fn redo_label(&self) -> Option<String> {
+        if self.document_step_next(false) {
+            return self.history.redo_label().map(str::to_string);
+        }
         if self.in_sketch() {
             return self.state.sketch_redo_label();
         }
@@ -1023,6 +1192,9 @@ impl DocTab {
             return Err(why);
         }
         self.observe_history(false);
+        if self.document_step_next(true) {
+            return self.jump_document_step(true);
+        }
         if self.in_sketch() {
             return if self.state.undo_sketch() {
                 Ok(())
@@ -1099,6 +1271,9 @@ impl DocTab {
             return Err(why);
         }
         self.observe_history(false);
+        if self.document_step_next(false) {
+            return self.jump_document_step(false);
+        }
         if self.in_sketch() {
             return if self.state.redo_sketch() {
                 Ok(())

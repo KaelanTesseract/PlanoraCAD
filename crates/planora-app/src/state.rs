@@ -298,6 +298,15 @@ pub struct EditMarker {
     rest: Option<FeatureId>,
 }
 
+/// Stand des Dokuments an der Grenze zweier Handlungen: Er wird ein eigener Schritt des Verlaufs,
+/// auch wenn die nächste Handlung vor dem Ende der Geste oder des Bildes kommt.
+pub(crate) struct StepCut {
+    pub state: planora_feature::Snapshot,
+    /// Nur nach einem Umbenennen: der Stand davor. Während einer Bearbeitung mit Markersprung
+    /// wird genau dieser Unterschied ein Schritt.
+    pub renamed_from: Option<planora_feature::Snapshot>,
+}
+
 /// Was ein Befehl vom Tab braucht, um in einem anderen Thread zu rechnen
 /// ([`AppState::rehearsal`]).
 pub(crate) struct Rehearsal {
@@ -859,6 +868,8 @@ pub struct AppState {
     /// erkennt (etwa „Kalibrieren“, das sonst wie „Leinwand bearbeiten“ aussähe). Gilt nur für
     /// genau den nächsten Schritt.
     pub undo_label_hint: Option<fn() -> String>,
+    /// Stände zwischen zwei Handlungen, die sonst ein gemeinsamer Schritt würden ([`StepCut`]).
+    pub(crate) step_cuts: Vec<StepCut>,
     /// Knoten der Plug-ins im Modellbrowser (vom Arbeitsbereich je Bild aufgefrischt,
     /// [`crate::plugin_document::sync`]); Task 4: graue Knoten fehlender Plug-ins.
     pub plugin_nodes: Vec<crate::plugin_document::PluginTreeNode>,
@@ -1989,6 +2000,7 @@ impl AppState {
             pending_pick: None,
             calibrate: None,
             undo_label_hint: None,
+            step_cuts: Vec::new(),
             plugin_nodes: Vec::new(),
             plugin_data_request: None,
             plugin_tree_events: Vec::new(),
@@ -3458,6 +3470,7 @@ impl AppState {
         // (Ruling F1).
         self.edit_marker = None;
         self.edit_before = None;
+        self.step_cuts.clear();
         self.forget_gone_groups();
         self.rebuild_name_counters();
         // Eine offene Skizze verwerfen: Ihr Entwurf (samt Verlauf) gehört zum alten Dokument.
@@ -4133,15 +4146,108 @@ impl AppState {
 
     /// Benennt ein Feature um (leere Namen sind ungültig) und aktualisiert die Körpernamen.
     pub fn rename_feature(&mut self, id: FeatureId, name: &str) -> Result<(), String> {
+        let before = self.snapshot();
         let renamed = self.document.rename(id, name);
         // Auch die gerade offene Skizze zeigt sofort ihren neuen Namen.
-        if renamed.is_ok()
-            && self.open_sketch_id() == Some(id)
-            && let Some(draft) = self.sketch_draft.as_mut()
-        {
-            draft.sketch.name = self.document.object_name(id).to_string();
+        self.show_open_sketch_name();
+        self.show_new_names(renamed)?;
+        self.cut_after_rename(before);
+        Ok(())
+    }
+
+    /// Der Name der offenen Skizze gehört zum Dokument: Entwurf und alle Bilder ihres Verlaufs
+    /// folgen ihm, damit er dort kein Schritt wird und Rückgängig in der Skizze ihn nicht ändert.
+    fn show_open_sketch_name(&mut self) {
+        let Some(id) = self.open_sketch_id() else {
+            return;
+        };
+        let name = self.document.object_name(id).to_string();
+        if let Some(draft) = self.sketch_draft.as_mut() {
+            draft.sketch.name.clone_from(&name);
         }
-        self.show_new_names(renamed)
+        if let Some(h) = self.sketch_history.as_mut() {
+            h.for_each_state(|s| s.sketch.name.clone_from(&name));
+        }
+    }
+
+    /// Das Umbenennen seit `before` wird ein eigener Schritt; was davor offen war, auch.
+    fn cut_after_rename(&mut self, before: planora_feature::Snapshot) {
+        let after = self.snapshot();
+        if after.same_content(&before) {
+            return;
+        }
+        self.step_cuts.push(StepCut {
+            state: before.clone(),
+            renamed_from: None,
+        });
+        self.step_cuts.push(StepCut {
+            state: after,
+            renamed_from: Some(before),
+        });
+    }
+
+    /// Stand gleich nach dem Markersprung der laufenden Bearbeitung ([`AppState::edit_before`]).
+    pub(crate) fn edit_jumped(&self) -> Option<&planora_feature::Snapshot> {
+        self.edit_before.as_ref()?.1.as_ref()
+    }
+
+    /// Trägt einen Schritt, der nur Namen und Beiwerk ändert, in die Bilder der laufenden
+    /// Bearbeitung nach: Abbrechen nimmt ihn sonst mit.
+    pub(crate) fn carry_into_edit(
+        &mut self,
+        from: &planora_feature::Snapshot,
+        to: &planora_feature::Snapshot,
+    ) {
+        if let Some((before, jumped)) = self.edit_before.as_mut() {
+            before.carry_labels(from, to);
+            if let Some(j) = jumped {
+                j.carry_labels(from, to);
+            }
+        }
+    }
+
+    /// Rückgängig oder Wiederholen eines Schritts, der nur Namen und Beiwerk ändert, bei offener
+    /// Skizze: Sie bleibt offen, das Modell rechnet nicht. `false`: Der Schritt ändert mehr.
+    pub(crate) fn apply_labels(
+        &mut self,
+        from: &planora_feature::Snapshot,
+        to: &planora_feature::Snapshot,
+    ) -> Result<bool, String> {
+        let visibility = self.document.visibility().clone();
+        let groups = self.document.sketch_groups().clone();
+        let applied = self.document.apply_labels(from, to);
+        if !applied.map_err(|e| e.to_string())? {
+            return Ok(false);
+        }
+        self.carry_into_edit(from, to);
+        self.show_open_sketch_name();
+        let _ = self.show_new_names(Ok(()));
+        self.forget_gone_groups();
+        self.open_marker_group();
+        self.drawing_ui.forget_missing(&self.document);
+        self.message = None;
+        if *self.document.visibility() != visibility || *self.document.sketch_groups() != groups {
+            self.sync_visibility();
+        }
+        Ok(true)
+    }
+
+    /// Läuft in der offenen Skizze etwas, das Rückgängig zuerst zurücknimmt (offene Änderung,
+    /// erster Klick, Zug an einem Griff)?
+    pub(crate) fn sketch_busy(&self) -> bool {
+        let dragging = self.sketch_session.as_ref().is_some_and(|se| {
+            se.grip_drag.is_some() || se.curve_drag.as_ref().is_some_and(|d| d.before.is_some())
+        });
+        dragging || self.sketch_open_change().is_some()
+    }
+
+    /// Verwirft, was in der offenen Skizze zu wiederholen wäre (eine neue Handlung am Dokument).
+    pub(crate) fn discard_sketch_redo(&mut self) {
+        if let Some(h) = self.sketch_history.as_mut() {
+            while h.redo_len() > 0 {
+                h.discard_redo();
+            }
+        }
     }
 
     /// Lässt den Hinweis `info` nach derselben Zeit verschwinden wie die Meldung eines Plug-ins
@@ -4182,8 +4288,11 @@ impl AppState {
 
     /// Wie [`AppState::rename_body`] für einen Körper, der nicht sichtbar sein muss.
     pub fn rename_body_ref(&mut self, r: BodyRef, name: &str) -> Result<(), String> {
+        let before = self.snapshot();
         let renamed = self.document.rename_body(r, name);
-        self.show_new_names(renamed)
+        self.show_new_names(renamed)?;
+        self.cut_after_rename(before);
+        Ok(())
     }
 
     /// Nach einem Umbenennen: die Körpernamen nachziehen oder den Fehler melden.
@@ -4208,7 +4317,21 @@ impl AppState {
         if target.is_some() && target == self.open_sketch_id() {
             return self.fail(tr!("state-end-sketch-first"));
         }
-        self.try_close_sketch()
+        self.close_sketch_as_step()
+    }
+
+    /// Beendet eine offene Skizze vor einer anderen Handlung: Das Fertigstellen ist ein eigener
+    /// Schritt.
+    pub(crate) fn close_sketch_as_step(&mut self) -> Result<(), String> {
+        let open = self.sketch_session.is_some();
+        self.try_close_sketch()?;
+        if open && self.sketch_session.is_none() {
+            self.step_cuts.push(StepCut {
+                state: self.snapshot(),
+                renamed_from: None,
+            });
+        }
+        Ok(())
     }
 
     /// Vor dem Löschen von `id`: Eine offene Skizze, die dabei mitgelöscht wird, wird verworfen
@@ -4220,7 +4343,7 @@ impl AppState {
         {
             return Ok(());
         }
-        self.try_close_sketch()
+        self.close_sketch_as_step()
     }
 
     /// Löscht ein Feature, von dem nichts abhängt. Hängen andere Features davon ab, bleibt
@@ -4285,7 +4408,7 @@ impl AppState {
             return self.fail(tr!("state-body-not-found"));
         };
         // Beim Übernehmen des Entwurfs kann sich die Körperliste ändern.
-        self.try_close_sketch()?;
+        self.close_sketch_as_step()?;
         let Some(id) = self.body_index(r).and_then(|i| self.naming_feature(i)) else {
             return self.fail(tr!("state-body-not-found"));
         };

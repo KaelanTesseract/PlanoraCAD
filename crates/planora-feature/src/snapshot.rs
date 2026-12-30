@@ -199,6 +199,78 @@ impl Snapshot {
                 .all(|(a, b)| a.same_rebuilt(b))
     }
 
+    /// Übernimmt, was sich von `from` nach `to` geändert hat, ohne das Modell zu berühren: Namen
+    /// (Schritte, Körperkopien, Exemplare) und alles, was nicht zum Modell zählt. Der Rest bleibt,
+    /// wie er hier steht.
+    ///
+    /// So wird ein Umbenennen ein eigener Schritt, während eine Bearbeitung läuft, und lässt sich
+    /// zurücknehmen, ohne sie zu beenden.
+    pub fn carry_labels(&mut self, from: &Snapshot, to: &Snapshot) {
+        fn take<T: PartialEq + Clone>(own: &mut T, from: &T, to: &T) {
+            if from != to {
+                *own = to.clone();
+            }
+        }
+        for f in &mut self.features {
+            let of = |s: &'_ Snapshot| s.features.iter().position(|x| x.id == f.id);
+            if let (Some(a), Some(b)) = (of(from), of(to))
+                && from.features[a] != to.features[b]
+            {
+                let (mut a, mut b) = (from.features[a].clone(), to.features[b].clone());
+                carry_names(
+                    (&mut f.name, &mut f.kind),
+                    (&mut a.name, &mut a.kind),
+                    (&mut b.name, &mut b.kind),
+                );
+            }
+        }
+        take(&mut self.drawings, &from.drawings, &to.drawings);
+        // Kennungen werden nie wieder vergeben.
+        self.next_drawing = self.next_drawing.max(to.next_drawing);
+        take(&mut self.project_info, &from.project_info, &to.project_info);
+        take(
+            &mut self.parts_overrides,
+            &from.parts_overrides,
+            &to.parts_overrides,
+        );
+        take(&mut self.materials, &from.materials, &to.materials);
+        take(&mut self.appearances, &from.appearances, &to.appearances);
+        take(&mut self.visibility, &from.visibility, &to.visibility);
+        take(
+            &mut self.sketch_display,
+            &from.sketch_display,
+            &to.sketch_display,
+        );
+        take(
+            &mut self.sketch_groups,
+            &from.sketch_groups,
+            &to.sketch_groups,
+        );
+        take(
+            &mut self.timeline_groups,
+            &from.timeline_groups,
+            &to.timeline_groups,
+        );
+        take(
+            &mut self.selection_sets,
+            &from.selection_sets,
+            &to.selection_sets,
+        );
+        take(&mut self.views, &from.views, &to.views);
+        take(
+            &mut self.plugin_sections,
+            &from.plugin_sections,
+            &to.plugin_sections,
+        );
+    }
+
+    /// Unterscheiden sich die beiden Bilder nur in dem, was [`Snapshot::carry_labels`] übernimmt?
+    pub fn differs_only_in_labels(&self, to: &Snapshot) -> bool {
+        let mut s = self.clone();
+        s.carry_labels(self, to);
+        s.same_model(to)
+    }
+
     /// Alles aus [`Snapshot::same_model`] außer den Features.
     fn same_tables(&self, other: &Snapshot) -> bool {
         self.marker == other.marker
@@ -211,7 +283,80 @@ impl Snapshot {
     }
 }
 
+type Named<'a> = (&'a mut String, &'a mut FeatureKind);
+
+/// Setzt an `own` jeden Namen, der sich von `from` nach `to` geändert hat.
+fn carry_names(own: Named, from: Named, to: Named) {
+    fn slots<'a>((name, kind): Named<'a>) -> BTreeMap<(u8, u64), &'a mut String> {
+        let mut out = BTreeMap::from([((0, 0), name)]);
+        match kind {
+            FeatureKind::CopyBodies(c) => {
+                let items = c.items.iter_mut().enumerate();
+                out.extend(items.map(|(i, item)| ((1, i as u64), &mut item.name)));
+            }
+            FeatureKind::Sketch(s) => {
+                out.insert((2, 0), &mut s.sketch.name);
+            }
+            kind => {
+                if let Some(names) = crate::pattern::copy_names_mut(kind) {
+                    out.extend(names.iter_mut().map(|(n, s)| ((3, u64::from(*n)), s)));
+                }
+            }
+        }
+        out
+    }
+    // Ein Plug-in-Körper merkt sich, ob der Name vom Nutzer stammt.
+    if let (
+        FeatureKind::PluginBody(own),
+        FeatureKind::PluginBody(from),
+        FeatureKind::PluginBody(to),
+    ) = (&mut *own.1, &*from.1, &*to.1)
+        && from.user_set.name != to.user_set.name
+    {
+        own.user_set.name = to.user_set.name;
+    }
+    let (from, to) = (slots(from), slots(to));
+    for (key, name) in slots(own) {
+        if let (Some(a), Some(b)) = (from.get(&key), to.get(&key))
+            && a != b
+        {
+            name.clone_from(b);
+        }
+    }
+}
+
 impl Document {
+    /// Wendet nur die Änderung von `from` nach `to` an ([`Snapshot::carry_labels`]): kein
+    /// Nachrechnen, der Marker und eine laufende Bearbeitung bleiben. `false`, wenn sich auch das
+    /// Modell unterscheidet; dann ändert sich nichts.
+    pub fn apply_labels(&mut self, from: &Snapshot, to: &Snapshot) -> Result<bool, FeatureError> {
+        if !from.differs_only_in_labels(to) {
+            return Ok(false);
+        }
+        let mut s = self.snapshot();
+        s.carry_labels(from, to);
+        let old: Vec<(String, FeatureKind)> = self
+            .features
+            .iter()
+            .map(|f| (f.name.clone(), f.kind.clone()))
+            .collect();
+        for (f, new) in self.features.iter_mut().zip(&s.features) {
+            f.name.clone_from(&new.name);
+            f.kind.clone_from(&new.kind);
+        }
+        self.edits += 1;
+        match self.restore(s) {
+            Ok(_) => Ok(true),
+            Err(e) => {
+                for (f, (name, kind)) in self.features.iter_mut().zip(old) {
+                    f.name = name;
+                    f.kind = kind;
+                }
+                Err(e)
+            }
+        }
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         let used = self.used_meshes();
         let used_shapes = self.used_step_shapes();

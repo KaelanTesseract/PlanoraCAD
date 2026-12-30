@@ -642,6 +642,8 @@ mod sketch_dimension_tool;
 mod sketch_display_menu;
 #[path = "sketch_display_switches.rs"]
 mod sketch_display_switches;
+#[path = "sketch_doc_undo.rs"]
+mod sketch_doc_undo;
 #[path = "sketch_draw_3d.rs"]
 mod sketch_draw_3d;
 #[path = "sketch_draw_timing.rs"]
