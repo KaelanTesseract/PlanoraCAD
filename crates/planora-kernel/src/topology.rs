@@ -136,6 +136,14 @@ pub struct Solid {
 }
 
 impl Solid {
+    /// Gelten die Kennungen von Flächen, Kanten und Ecken des einen Körpers auch im anderen
+    /// ([`Arena::same_ids`])?
+    pub fn same_ids(&self, other: &Solid) -> bool {
+        self.faces.same_ids(&other.faces)
+            && self.edges.same_ids(&other.edges)
+            && self.vertices.same_ids(&other.vertices)
+    }
+
     /// Derselbe Körper mit umgekehrter Orientierung: Jede Fläche kehrt `same_sense` um, jede
     /// Schleife läuft andersherum ([`Loop::reversed`]). Für Schalen, die nach innen gekehrt
     /// gelesen wurden (negatives Volumen); zweimal gedreht ergibt das Original.

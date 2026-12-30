@@ -4,9 +4,38 @@
 //!
 //! Verglichen wird exakt, Feld für Feld. Freiformkurven und -flächen sind geteilt; gleich heißt dort:
 //! dasselbe `Arc`. Im Zweifel ist die Antwort „nein“, dann wird neu gerechnet.
+//!
+//! Ein neu gerechneter Körper hat trotz gleicher Nummern eigene Kennungen ([`planora_kernel::Id`]).
+//! Darum übernimmt die Ansicht den Körper des Dokuments und vom alten nur das Netz, mit dessen
+//! Kennungen ([`adopt_ids`]).
 
 use planora_kernel::{Curve, Edge, Face, Solid, Surface};
+use planora_mesh::Mesh;
 use std::sync::Arc;
+
+/// Gibt dem Netz eines gleich gebauten Körpers die Kennungen von `solid`.
+pub(crate) fn adopt_ids(mesh: &mut Mesh, solid: &Solid) {
+    let Mesh {
+        face_ranges,
+        edge_lines,
+        seam_lines,
+        inexact_faces,
+        positions: _,
+        normals: _,
+        uvs: _,
+        indices: _,
+    } = mesh;
+    let ranges = face_ranges.iter_mut().map(|r| &mut r.face);
+    for face in ranges.chain(inexact_faces) {
+        *face = solid.faces.counterpart(*face);
+    }
+    for line in edge_lines.iter_mut().chain(seam_lines) {
+        line.edge = solid.edges.counterpart(line.edge);
+        for face in &mut line.faces {
+            *face = solid.faces.counterpart(*face);
+        }
+    }
+}
 
 pub(crate) fn same_solid(a: &Solid, b: &Solid) -> bool {
     let Solid {
@@ -143,6 +172,10 @@ mod tests {
         let k = AnalyticKernel::default();
         let a = k.make_cylinder(3.0, 10.0).unwrap();
         assert!(same_solid(&a, &a.clone()));
+        assert!(a.same_ids(&a.clone()));
+        // Dieselbe Rechnung noch einmal: gleiche Geometrie, andere Kennungen.
+        let again = k.make_cylinder(3.0, 10.0).unwrap();
+        assert!(same_solid(&a, &again) && !a.same_ids(&again));
         assert!(!same_solid(&a, &k.make_cylinder(3.0, 10.000001).unwrap()));
         assert!(!same_solid(&a, &k.make_box(DVec3::ONE).unwrap()));
         let first = a.faces.iter().next().unwrap().0;

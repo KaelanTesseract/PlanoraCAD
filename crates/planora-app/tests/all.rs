@@ -324,6 +324,8 @@ mod keymap_settings;
 mod keymap_sketch_drawing;
 #[path = "kontext_sperre.rs"]
 mod kontext_sperre;
+#[path = "koerper_nach_schritten.rs"]
+mod koerper_nach_schritten;
 #[path = "language.rs"]
 mod language;
 #[path = "language_global.rs"]

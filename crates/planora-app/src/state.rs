@@ -212,8 +212,9 @@ pub struct Body {
     /// Verweis auf den Körper im Dokument.
     pub source: BodyRef,
     /// Exakter Körper, geteilt: Bleibt der Körper bei einer Neuberechnung gleich (gleiche
-    /// Quelle, gleicher [`Body::stamp`]), behält er denselben `Arc` (die Zwischenspeicher von
-    /// Messen und Masseneigenschaften greifen weiter). Netz-Körper: leer.
+    /// Quelle, gleicher [`Body::stamp`], dieselben Kennungen), behält er denselben `Arc` (die
+    /// Zwischenspeicher von Messen und Masseneigenschaften greifen weiter). Seine Kennungen gelten
+    /// immer auch im Körper des Dokuments. Netz-Körper: leer.
     pub solid: Arc<Solid>,
     /// Stand des Körpers ([`body_stamp`]: Anzeige-Netz und Flächenmarken; Netz-Körper nur
     /// [`mesh_stamp`]): Gleich heißt Geometrie, Nummerierung von Flächen und Kanten und die
@@ -2181,11 +2182,18 @@ impl AppState {
                     && crate::same_solid::same_solid(&b.solid, v.solid)
             });
             let make = || match before {
-                Some(b) => Ok(Body {
-                    name: name.clone(),
-                    kind,
-                    ..b.clone()
-                }),
+                Some(b) => {
+                    let mut body = Body {
+                        name: name.clone(),
+                        kind,
+                        ..b.clone()
+                    };
+                    if !v.solid.same_ids(&b.solid) {
+                        body.solid = Arc::new(v.solid.clone());
+                        crate::same_solid::adopt_ids(&mut body.mesh, v.solid);
+                    }
+                    Ok(body)
+                }
                 None => self.make_body(kind, name.clone(), v.body, v.solid.clone()),
             };
             match crate::background::body(&self.document, v.body, make) {
@@ -2209,8 +2217,9 @@ impl AppState {
         }
         self.mesh_reports
             .retain(|id, _| self.document.mesh(*id).is_some());
-        // Unveränderte Körper (gleiche Quelle, gleicher Stempel) behalten ihren geteilten exakten
-        // Körper: Zwischenspeicher, die an seiner Identität hängen, gelten weiter.
+        // Unveränderte Körper (gleiche Quelle, gleicher Stempel) behalten ihre Auswahlhilfen, mit
+        // denselben Kennungen auch den geteilten exakten Körper: Zwischenspeicher, die an seiner
+        // Identität hängen, gelten weiter.
         let kept: std::collections::HashMap<BodyRef, (u64, &Body)> = self
             .bodies
             .iter()
@@ -2220,7 +2229,9 @@ impl AppState {
             if let Some(&(stamp, old)) = kept.get(&b.source)
                 && stamp == b.stamp
             {
-                b.solid = Arc::clone(&old.solid);
+                if b.solid.same_ids(&old.solid) {
+                    b.solid = Arc::clone(&old.solid);
+                }
                 b.pick_index = Arc::clone(&old.pick_index);
                 b.edge_boxes = Arc::clone(&old.edge_boxes);
             }

@@ -115,7 +115,7 @@ impl<T> fmt::Debug for Id<T> {
 }
 
 /// Ab der Nummer `from` tragen die Elemente eines Speichers diesen Stempel.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Span {
     from: u32,
     stamp: u32,
@@ -235,6 +235,12 @@ impl<T> Arena<T> {
             let stamp = self.stamp_at(index);
             id.stamp == stamp || id.stamp == NO_STAMP || stamp == NO_STAMP
         }
+    }
+
+    /// Gelten alle Kennungen des einen Speichers auch im anderen? Gleich gebaute Körper aus zwei
+    /// Rechnungen haben gleiche Nummern, aber verschiedene Kennungen.
+    pub fn same_ids(&self, other: &Self) -> bool {
+        self.items.len() == other.items.len() && self.spans == other.spans
     }
 
     /// Element zu `id`, oder `None`, wenn die Id nicht zu dieser Arena gehört.
