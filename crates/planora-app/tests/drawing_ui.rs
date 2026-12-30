@@ -1357,6 +1357,90 @@ fn a_small_computing_view_keeps_text_and_button_readable() {
     }
 }
 
+/// Handtest dev.10, Teil 6: Auf einem stark verkleinerten Blatt lagen „wird berechnet …“ und
+/// „Abbrechen“ benachbarter Ansichten übereinander.
+#[test]
+fn neighbouring_small_computing_views_share_one_note() {
+    for compute in [
+        silent_until_cancel as fn(&[DrawBody], ViewKind, &Progress) -> _,
+        wait_for_cancel,
+    ] {
+        let mut st = box_state();
+        st.drawing_ui.set_compute(compute);
+        let d = st
+            .document
+            .add_drawing("Blatt 1", A4_QUER, Projection::First)
+            .unwrap();
+        // Vier Ansichten dicht beieinander, eine allein in der Ecke.
+        let places = [
+            (ViewKind::Front, 100.0, 100.0),
+            (ViewKind::Left, 122.0, 100.0),
+            (ViewKind::Right, 78.0, 100.0),
+            (ViewKind::Top, 100.0, 78.0),
+            (ViewKind::Isometric, 280.0, 195.0),
+        ];
+        for (kind, x, y) in places {
+            let at = Placement::Free { x, y };
+            let doc = &mut st.document;
+            doc.add_view(d, kind, s(1, 50), at, None).unwrap();
+        }
+        st.drawing_ui.open(d);
+        let mut h = Harness::new();
+        h.idle(&mut st);
+        std::thread::sleep(Duration::from_millis(50));
+        let shot = h.idle(&mut st);
+        let found = |shot: &Shot, starts: &[&str]| -> Vec<(String, Rect)> {
+            let hit = |t: &&Seen| starts.iter().any(|s| t.text.starts_with(s));
+            let all = shot.texts.iter().filter(hit);
+            all.map(|t| (t.text.clone(), t.rect)).collect()
+        };
+        let apart = |all: &[(String, Rect)]| {
+            for (i, a) in all.iter().enumerate() {
+                for b in &all[i + 1..] {
+                    assert!(!a.1.intersects(b.1), "{a:?} auf {b:?}");
+                }
+            }
+        };
+        let seen = found(&shot, &["wird berechnet …", "Abbrechen"]);
+        apart(&seen);
+        let cancels = found(&shot, &["Abbrechen"]);
+        assert_eq!(cancels.len(), 2, "Gruppe und Einzelne: {seen:?}");
+        assert_eq!(seen.len(), 4, "{seen:?}");
+        for (_, r) in &seen {
+            assert!(h.layout().canvas.contains_rect(*r), "{r:?}");
+        }
+        // „Abbrechen“ der Gruppe beendet alle vier, die einzelne rechnet weiter.
+        let left = |a: &&(String, Rect), b: &&(String, Rect)| a.1.left().total_cmp(&b.1.left());
+        let group = cancels.iter().min_by(left).unwrap().1;
+        h.click(&mut st, group.center());
+        let shot = h.idle(&mut st);
+        for (kind, ..) in places {
+            let runs = st.drawing_ui.progress_of(kind).is_some();
+            assert_eq!(runs, kind == ViewKind::Isometric, "{kind:?}");
+        }
+        apart(&found(
+            &shot,
+            &["Neu berechnen", "Abbrechen", "wird berechnet …"],
+        ));
+        // Ohne den Text brauchen die Knöpfe weniger Platz und gelten für weniger Ansichten.
+        let mut shot = shot;
+        let mut clicks = 0;
+        while let Some((_, again)) = found(&shot, &["Neu berechnen"]).first() {
+            h.click(&mut st, again.center());
+            shot = h.idle(&mut st);
+            apart(&found(
+                &shot,
+                &["Neu berechnen", "Abbrechen", "wird berechnet …"],
+            ));
+            clicks += 1;
+            assert!(clicks < 5);
+        }
+        for (kind, ..) in places {
+            assert!(st.drawing_ui.progress_of(kind).is_some(), "{kind:?}");
+        }
+    }
+}
+
 /// Einheitswürfel als Netz.
 fn cube_mesh() -> ExchangeMesh {
     ExchangeMesh {
