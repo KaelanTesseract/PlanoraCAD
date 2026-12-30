@@ -26,14 +26,19 @@ fn vertex(p: DVec3, color: [f32; 4]) -> LineVertex {
 /// Alle Dreiecke der Netze, je Netz in seiner Farbe, nach Abstand des Schwerpunkts vom Auge
 /// absteigend sortiert (hinten zuerst), damit die Alphamischung stimmt.
 pub fn overlay_triangles(meshes: &[(&Mesh, [f32; 4])], eye: DVec3) -> Vec<LineVertex> {
+    let parts = meshes.iter();
+    let parts: Vec<_> = parts
+        .map(|(m, color)| (&m.positions[..], &m.indices[..], *color))
+        .collect();
+    overlay_parts(&parts, eye)
+}
+
+/// Wie [`overlay_triangles`] für Teile von Netzen: Punkte, Ecken der Dreiecke und Farbe.
+pub fn overlay_parts(parts: &[(&[DVec3], &[u32], [f32; 4])], eye: DVec3) -> Vec<LineVertex> {
     let mut tris: Vec<(f64, [LineVertex; 3])> = Vec::new();
-    for (mesh, color) in meshes {
-        for tri in mesh.indices.as_chunks::<3>().0 {
-            let p = [
-                mesh.positions[tri[0] as usize],
-                mesh.positions[tri[1] as usize],
-                mesh.positions[tri[2] as usize],
-            ];
+    for (positions, indices, color) in parts {
+        for tri in indices.as_chunks::<3>().0 {
+            let p = tri.map(|i| positions[i as usize]);
             let centroid = (p[0] + p[1] + p[2]) / 3.0;
             tris.push((
                 (centroid - eye).length_squared(),

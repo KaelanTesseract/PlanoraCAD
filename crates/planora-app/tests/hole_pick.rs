@@ -4,6 +4,7 @@
 
 mod common;
 
+use common::mischfarbe::streaks;
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2};
 use planora_app::extrude_grip::Pointer;
 use planora_app::hole_dialog::{
@@ -1383,4 +1384,35 @@ fn a_refused_click_does_not_switch() {
     rig.f.take_click(&rig.s, PlaneClick::View(wall));
     assert_eq!(rig.f.placement_kind(), HolePlacementKind::FromSketch);
     assert_eq!(rig.error(), Some(tr!("plane-face-not-flat")));
+}
+
+// ---- Handtest dev.10: Streifen in der roten Vorschau ---------------------------------------------
+
+/// Werkzeug und Lochwand liegen aufeinander, mit verschieden feinen Dreiecken: Die Mischfarbe der
+/// Wand ist trotzdem auf ganzer Breite gleich, in jeder Ansicht.
+#[test]
+fn the_red_preview_of_a_round_hole_has_no_streaks() {
+    for tap in [HoleTapKind::Simple, HoleTapKind::Tapered] {
+        let mut rig = Rig::new(quader());
+        rig.click(DVec3::new(0.0, 0.0, 40.0));
+        rig.f.set_extent(HoleExtentKind::All);
+        rig.f.set_tap(&rig.s, tap);
+        rig.window();
+        rig.settle_preview();
+        assert_eq!(rig.error(), None);
+        let o = rig.origin();
+        let pv = rig.s.extrude_preview.as_ref().unwrap();
+        for step in 0..12 {
+            let turn = f64::from(step) * 0.11;
+            let side = DVec3::new(turn.cos(), turn.sin(), 0.0);
+            let eye = o + side * 150.0 + DVec3::Z * 60.0;
+            let across = side.cross(DVec3::Z);
+            // Quer über die Wand, unter der halben Höhe.
+            let points: Vec<DVec3> = (-30..=30)
+                .map(|i| o + across * (f64::from(i) * 0.05) - DVec3::Z * 28.0)
+                .collect();
+            let gap = streaks(&pv.overlay(true, eye), eye, &points);
+            assert!(gap < 0.01, "{tap:?}, Ansicht {step}: {gap}");
+        }
+    }
 }
