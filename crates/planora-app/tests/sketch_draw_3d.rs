@@ -1107,6 +1107,48 @@ fn rect_2p_in_zx_is_four_3d_lines_with_perpendicular() {
     }
 }
 
+/// Handtest dev.10, Teil 5: Ein frisches Rechteck in 3D ist nicht überbestimmt, egal in welcher
+/// Ebene. Eine fünfte Abhängigkeit, die nichts mehr bestimmt, bleibt überzählig.
+#[test]
+fn a_new_3d_rectangle_has_no_redundant_constraint() {
+    for plane in [TriadPlane::Xy, TriadPlane::Yz, TriadPlane::Zx] {
+        for turn in [0.0, 0.3] {
+            let mut v = View::with_kind(ToolKind::Rect2P);
+            v.set_plane(plane);
+            {
+                let (se, _) = v.se_sk();
+                se.triad.rotate(TriadAxis::Y, turn);
+            }
+            v.frame(vec![]);
+            let t = v.triad();
+            let (a, b) = match plane {
+                TriadPlane::Xy => (t.axis(TriadAxis::X), t.axis(TriadAxis::Y)),
+                TriadPlane::Yz => (t.axis(TriadAxis::Y), t.axis(TriadAxis::Z)),
+                TriadPlane::Zx => (t.axis(TriadAxis::Z), t.axis(TriadAxis::X)),
+            };
+            // Eine Lage, deren Ecken die Triade im Bild nicht treffen.
+            let layout = v.layout().expect("Triade");
+            let free = |p: DVec3| triad_hit(&layout, v.at3(p)).is_none();
+            let (p, q) = [[20.0, 25.0, 50.0, 60.0], [10.0, 50.0, 40.0, 80.0]]
+                .map(|[i, j, k, l]| (a * i + b * j, a * k + b * l))
+                .into_iter()
+                .find(|(p, q)| free(*p) && free(*q))
+                .expect("freie Lage");
+            v.click3(p);
+            v.click3(q);
+            let lines = v.lines();
+            assert_eq!(lines.len(), 4, "{plane:?} {turn}");
+            let (_, sk) = v.se_sk();
+            let r = sk.solve();
+            assert_eq!(r.redundant, vec![], "{plane:?} {turn}: {r:?}");
+            let id = sk
+                .add_constraint(ConstraintKind::Perpendicular(lines[1].0, lines[2].0))
+                .unwrap();
+            assert_eq!(sk.solve().redundant, vec![id], "{plane:?} {turn}");
+        }
+    }
+}
+
 #[test]
 fn ellipse_in_yz() {
     let mut v = View::new(Tool::Ellipse);
