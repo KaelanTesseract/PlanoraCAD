@@ -138,6 +138,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Löschst du den Körper eines Plug-ins, verschwindet er sofort aus dem Baum des Plug-ins.
 - Dunkle Symbole im Katalog der Plug-ins sind auch im dunklen Design zu sehen.
 - Mit OpenGL bleibt das Fenster nicht mehr schwarz. Die Kanten sind dort etwas stufiger als mit Vulkan oder DirectX.
+- Der rote Hinweis beim Verschieben eines Schritts in der Zeitleiste ist nicht mehr nur ein Wort breit.
 
 ### Hinweise
 

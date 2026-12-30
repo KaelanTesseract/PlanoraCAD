@@ -24,6 +24,8 @@ struct Rig {
     accesskit: Vec<String>,
     mods: Modifiers,
     focused: bool,
+    /// Zeilen des Hinweises „Hier nicht möglich“ im letzten Bild (0: nicht da).
+    refusal_rows: usize,
 }
 
 impl Rig {
@@ -40,6 +42,7 @@ impl Rig {
             accesskit: Vec::new(),
             mods: Modifiers::NONE,
             focused: true,
+            refusal_rows: 0,
         };
         rig.settle();
         rig
@@ -76,6 +79,16 @@ impl Rig {
                     .collect()
             })
             .unwrap_or_default();
+        fn rows(shape: &egui::Shape) -> usize {
+            match shape {
+                egui::Shape::Vec(v) => v.iter().map(rows).max().unwrap_or(0),
+                egui::Shape::Text(t) if t.galley.text().starts_with("Hier nicht") => {
+                    t.galley.rows.len()
+                }
+                _ => 0,
+            }
+        }
+        self.refusal_rows = out.shapes.iter().map(|s| rows(&s.shape)).max().unwrap_or(0);
         let texts = planora_app::testing::collect_texts(&out)
             .lines()
             .map(str::to_owned)
@@ -324,6 +337,28 @@ fn verbotenes_ziehen_zeigt_grund_und_aendert_nichts() {
         None,
         "ein verbotenes Ziel meldet beim Loslassen nichts"
     );
+}
+
+/// Handtest dev.10, Teil 5: Der Grund stand ein Wort je Zeile, sechs Zeilen hoch.
+#[test]
+fn der_grund_am_verbotenen_ziel_ist_breit_genug() {
+    let (mut rig, [sk, _, m, _, last]) = neu();
+    let from = rig.step_center(m);
+    let allowed = rig.gap_after(last);
+    let refused = rig.gap_before(sk);
+    rig.press(from);
+    // Erst ein erlaubtes Ziel (kurzer Text), dann das verbotene.
+    let text = rig.move_to(from, allowed);
+    assert!(has(&text, "Hier einfügen"), "{text:?}");
+    // Ohne Bild dazwischen: War der Hinweis zu, misst egui ihn neu und der Fehler bleibt aus.
+    rig.frame(vec![Event::PointerMoved(refused)]);
+    rig.frame(vec![]);
+    assert!(
+        (1..=2).contains(&rig.refusal_rows),
+        "{} Zeilen",
+        rig.refusal_rows
+    );
+    rig.release(refused);
 }
 
 #[test]
