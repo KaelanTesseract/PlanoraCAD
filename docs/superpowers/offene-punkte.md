@@ -5979,3 +5979,11 @@ Offen:
 - **„Verrunden“ und „Fase“:** keine Vorschau und kein Pfeil am Maß (neue Funktion).
 - **Verrunden:** Vorab gewählte Flächen werden nicht als ihre Kanten übernommen (in Fusion nachmessen).
 - **Ausgeblendete Ebenen,** die im Browser gewählt sind, zeigen nur „Körper teilen“ und „Fläche teilen“, nicht etwa „Spiegeln“.
+
+## Handtest dev.10, Teil 8 (Stand 2026-12-30)
+
+- **Abgebrochene Ansicht:** Ansichten mit gleicher Blickrichtung und gleichem Modell teilen sich die Rechnung über Zeichnungen hinweg. Nach „Abbrechen“ steht dieselbe Ansicht in einer neuen Zeichnung deshalb auch auf „Abgebrochen“, mit „Neu berechnen“.
+- **„Körper teilen“:** Das rote Feld einer Ursprungsebene ist klein und steckt ohne gewählten Körper im Modell.
+- **„Verrunden“ und „Fase“:** Ein Klick ohne Umschalt ersetzt die Vorauswahl (Verhalten in Fusion nachmessen).
+- **Sehr kleine Ansichten (1:50):** „Abbrechen“ kann auf der Ecke eines Nachbarrahmens liegen; überstehende Mittellinien füllen schmale Ansichten schwarz.
+- **„Maße vorschlagen“:** Bei eng stehenden Ansichten kann ein Maß auf der Kante der Nachbaransicht liegen.
