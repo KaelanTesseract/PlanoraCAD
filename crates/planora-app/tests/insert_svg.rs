@@ -260,6 +260,25 @@ fn overlay(ctx: &egui::Context, s: &mut AppState, events: Vec<Event>) {
     .drop_without_applying_deltas();
 }
 
+/// Wie [`overlay`], daneben ein Zahlenfeld, das die Tastatur hält.
+fn overlay_typing(ctx: &egui::Context, s: &mut AppState, events: Vec<Event>) {
+    let raw = egui::RawInput {
+        screen_rect: Some(SCREEN),
+        events,
+        ..Default::default()
+    };
+    let id = egui::Id::unique("probe-feld");
+    ctx.memory_mut(|m| m.request_focus(id));
+    let mut text = String::from("5");
+    ctx.run_ui(raw, |ui| {
+        ui.add(egui::TextEdit::singleline(&mut text).id(id));
+        sketch_view::show_overlay(ui, SCREEN, s);
+        // Wie die App am Ende jedes Bilds: egui nimmt dem Feld zu Esc gleich den Fokus.
+        planora_app::viewport::remember_keyboard_focus(ui.ctx());
+    })
+    .drop_without_applying_deltas();
+}
+
 fn left(p: Pos2, pressed: bool) -> Event {
     Event::PointerButton {
         pos: p,
@@ -630,7 +649,7 @@ fn esc_or_right_click_aborts_only_the_grip_drag() {
     screen.settle(3, &mut show_on(&mut d, &mut s, &mut last));
     let ctx = context();
     overlay(&ctx, &mut s, vec![]);
-    for abort in ["esc", "rechts"] {
+    for abort in ["esc", "esc im Feld", "rechts"] {
         let (main, _) = sketch_view::insert_grip_layout(&s, SCREEN).expect("Griffe");
         let from = main.center;
         let to = from + egui::vec2(150.0, 60.0);
@@ -652,7 +671,7 @@ fn esc_or_right_click_aborts_only_the_grip_drag() {
             d.offset
         );
         // Abbruch: Ansicht und Fenster sehen dasselbe Ereignis im selben Bild.
-        let event = if abort == "esc" {
+        let event = if abort.starts_with("esc") {
             esc()
         } else {
             Event::PointerButton {
@@ -662,7 +681,13 @@ fn esc_or_right_click_aborts_only_the_grip_drag() {
                 modifiers: Modifiers::NONE,
             }
         };
-        overlay(&ctx, &mut s, vec![event.clone()]);
+        if abort == "esc im Feld" {
+            overlay_typing(&ctx, &mut s, vec![]);
+            assert!(planora_app::viewport::typing(&ctx));
+            overlay_typing(&ctx, &mut s, vec![event.clone()]);
+        } else {
+            overlay(&ctx, &mut s, vec![event.clone()]);
+        }
         assert!(s.insert_grips.as_ref().unwrap().drag.is_none(), "{abort}");
         screen.frame(vec![event], &mut show_on(&mut d, &mut s, &mut last));
         assert_eq!(last, DialogAction::Open, "{abort}: Fenster bleibt offen");

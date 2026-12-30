@@ -568,6 +568,7 @@ project-untitled = Unbenannt { $n }
 project-read-only-save = Diese Version ist schreibgeschützt. Zuerst abzweigen oder wiederherstellen.
 project-pick-target = Bitte ein Projekt oder einen Ordner als Ziel wählen.
 project-no-readable-version = Es gibt keine lesbare Version.
+proj-unknown-parts = Dieses Dokument enthält Teile, die diese Version von PlanoraCAD nicht kennt: { $list }. Sie werden nicht angezeigt. Eine neu gespeicherte Version enthält sie nicht mehr; ältere Versionen des Dokuments behalten sie.
 project-note-orphans = Reste eines abgebrochenen Speicherns gefunden und ignoriert: { $list }.
 project-note-missing = Versionsdateien fehlen: { $list }.
 project-note-tip-unreadable = Die neueste Version ist nicht lesbar; v{ $v } wurde geladen.
@@ -3709,6 +3710,10 @@ step-r-face-side-unclear = Die Seite der Fläche { $face } ist nicht eindeutig: 
 step-r-edge-off-faces = Die Kante bei { $place } liegt nicht auf ihren Flächen.
 step-r-accuracy-unknown = Genauigkeit der Datei unbekannt (angenommen { $mm } { $unit }): Rechnen mit diesem Körper kann scheitern.
 step-r-accuracy-coarse = Genauigkeit der Datei { $mm } { $unit }: Rechnen mit diesem Körper kann scheitern.
+step-r-healed = { $count ->
+    [one] Eine Kante lag bis { $mm } { $unit } neben ihren Flächen und wurde beim Einlesen genau nachgezogen.
+   *[other] { $count } Kanten lagen bis { $mm } { $unit } neben ihren Flächen und wurden beim Einlesen genau nachgezogen.
+}
 step-r-body-far = Der Körper liegt weiter als 1 000 km vom Ursprung entfernt.
 step-r-gap = Lücke von { $gap } { $unit } an der Kante bei { $at }.
 step-r-body-invalid-edge = Der Körper ist ungültig: Die Kante bei { $at } gehört nur zu einer Fläche.

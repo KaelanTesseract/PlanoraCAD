@@ -620,3 +620,43 @@ fn cube_mesh() -> ExchangeMesh {
         ],
     }
 }
+
+/// Handtest dev.10, Teil 5: Beim Wählen der Skizzenebene gewinnt eine Grundebene, die vor einem
+/// Körper liegt; dahinter und in seiner Fläche gewinnt der Körper.
+#[test]
+fn an_origin_plane_in_front_of_a_body_is_picked_for_the_sketch() {
+    use planora_app::plane_dialog::PlaneClick;
+    use planora_app::state::PickFilter;
+    let mut s = AppState::new();
+    s.create_cylinder(15.0, 10.0).unwrap();
+    hide_origin(&mut s);
+    s.camera_mut().set_viewport(VIEWPORT.x, VIEWPORT.y);
+    s.camera_mut()
+        .look_along(glam::Vec3::new(0.0, 1.0, 0.0), glam::Vec3::Z);
+    s.camera_mut().distance = 200.0;
+    s.start_create_sketch().unwrap();
+    // XZ geht durch die Zylinderachse: Von schräg oben liegt sein Rand über dem Deckel vorn.
+    s.camera_mut()
+        .look_along(glam::Vec3::new(0.0, -1.0, 1.0), glam::Vec3::Z);
+    let rects = s.origin_plane_rects();
+    let xz = rects
+        .iter()
+        .find(|(p, _)| *p == StandardPlane::XZ)
+        .unwrap()
+        .1;
+    let top = xz.corners().into_iter().map(|c| c.z).fold(0.0, f64::max);
+    assert!(top > 14.0, "XZ ragt über den Zylinder: {top}");
+    let at = |s: &AppState, p: glam::Vec3| {
+        let p = screen(s, p);
+        s.plane_click_at(glam::Vec2::new(p.x, p.y), VIEWPORT, PickFilter::BASES)
+    };
+    // Dieser Punkt der Ebene liegt vor der hinteren Hälfte des Deckels.
+    let front = glam::Vec3::new(5.0, 0.0, 13.0);
+    assert_eq!(at(&s, front), Some(PlaneClick::Standard(StandardPlane::XZ)));
+    // Auf der vorderen Hälfte des Deckels liegt die Ebene dahinter.
+    let lid = at(&s, glam::Vec3::new(5.0, -8.0, 10.0));
+    assert!(
+        matches!(lid, Some(PlaneClick::View(Pick::Face(_)))),
+        "{lid:?}"
+    );
+}

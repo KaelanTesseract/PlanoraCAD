@@ -341,7 +341,6 @@ pub fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2
             i.key_pressed(egui::Key::Escape),
         )
     });
-    let esc = esc && !crate::viewport::typing(ui.ctx());
     let dragging = grips
         .iter()
         .position(|g| g.is_some_and(|g| g.drag.is_some()));

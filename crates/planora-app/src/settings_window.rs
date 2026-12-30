@@ -593,7 +593,7 @@ impl SettingsWindow {
             settings_ui::set_capturing(ctx, false);
             return SettingsEvent::None;
         }
-        let (mut open, mut close, mut start) = (true, false, false);
+        let (mut open, mut close, mut start, mut esc) = (true, false, false, false);
         // Bei offener Rückfrage (etwa „Dokument gesperrt“, deren Pfad zum aktuellen Verzeichnis
         // gehört) ist der Inhalt gesperrt: kein Wechsel, keine Auswahl, bis sie beantwortet ist.
         // „Schließen“ und ✕ bleiben.
@@ -651,6 +651,9 @@ impl SettingsWindow {
             .show_with_footer(
                 ctx,
                 |ui| {
+                    // Esc bricht die offene Auswahl ab, sonst wirkt es wie das Schließkreuz. Bei
+                    // offener Rückfrage gehört es ihr.
+                    esc |= !locked && crate::window_escape::pressed(ui);
                     ui.add_enabled_ui(!locked, |ui| {
                         let dark = ui.visuals().dark_mode;
                         let mut appearance = |ui: &mut egui::Ui| {
@@ -765,6 +768,13 @@ impl SettingsWindow {
                 },
             );
         self.last_rect = response.map(|r| r.response.rect);
+        if esc {
+            if choosing {
+                footer_action = ChooserAction::Cancel;
+            } else {
+                close = true;
+            }
+        }
         // Wirkt sofort; gespeichert wird, sobald der Regler losgelassen ist (Tastatur sofort).
         if slid && !locked {
             self.preview_transparency(ws, transparency);

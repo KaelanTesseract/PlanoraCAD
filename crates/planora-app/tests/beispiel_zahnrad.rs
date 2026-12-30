@@ -1025,6 +1025,38 @@ fn baum_folgt_loeschen_rueckgaengig_wiederholen_und_bearbeiten() {
     assert_eq!(baum(&mut ws), beide);
 }
 
+/// Handtest dev.10, Teil 5: Wird ein Zahnrad gelöscht, verschwindet sein Eintrag im Browser im
+/// nächsten Bild von selbst, nicht erst nach einem Befehl des Plug-ins oder einem Tab-Wechsel.
+#[test]
+fn browser_folgt_dem_loeschen_eines_zahnrads() {
+    let (mut ws, ctx) = arbeitsbereich("browser");
+    let a = zahnrad(&mut ws, &ctx, werte(20.0, 2.0, 10.0, 8.0));
+    let zeilen = |ws: &mut Workspace| {
+        plugin_document::sync(ws);
+        let nodes = &ws.active_tab().state.plugin_nodes;
+        nodes
+            .iter()
+            .filter(|n| format!("{n:?}").contains("20 Zähne"))
+            .count()
+    };
+    assert_eq!(zeilen(&mut ws), 1);
+    let fragen = ws.plugins.document.tree.fetches();
+    assert_eq!(zeilen(&mut ws), 1);
+    assert_eq!(
+        ws.plugins.document.tree.fetches(),
+        fragen,
+        "ohne Änderung keine Abfrage"
+    );
+    ws.active_tab_mut()
+        .state
+        .delete_feature(FeatureId(a))
+        .unwrap();
+    ws.active_tab_mut().observe_history(false);
+    assert_eq!(zeilen(&mut ws), 0);
+    ws.active_tab_mut().undo().unwrap();
+    assert_eq!(zeilen(&mut ws), 1);
+}
+
 /// L-E7-031 (N1): Ein zweiter „Zahnradsatz aus Liste“, während der erste noch läuft, startet
 /// nichts (kein Datei-Dialog, Meldung `satz-laeuft`); am Ende steht genau ein Schritt.
 #[test]

@@ -399,7 +399,8 @@ pub fn read_version(dir: &Path, n: u32) -> Result<Snapshot> {
     read_version_noted(dir, n).map(|(s, _)| s)
 }
 
-/// Wie [`read_version`]; dazu je beschädigtem Plug-in-Abschnitt ein Hinweis.
+/// Wie [`read_version`]; dazu die Hinweise für den Nutzer: je beschädigtem Plug-in-Abschnitt
+/// einer und einer für unbekannte Teile.
 pub fn read_version_noted(dir: &Path, n: u32) -> Result<(Snapshot, Vec<String>)> {
     let (info, _) = peek(dir)?;
     if info.version(n).is_none() {
@@ -415,10 +416,15 @@ pub fn read_version_noted(dir: &Path, n: u32) -> Result<(Snapshot, Vec<String>)>
 
 /// Liest eine Versionsdatei und lädt ihre Plug-in-Abschnitte aus `dir/plugin-daten`. Ein
 /// fehlender oder falscher Abschnitt bleibt als beschädigt mit seinem Verweis stehen (das
-/// Dokument öffnet trotzdem); dafür kommt je Abschnitt ein Hinweis zurück.
+/// Dokument öffnet trotzdem); dafür kommt je Abschnitt ein Hinweis zurück, ebenso einer für
+/// Teile, die dieser Programmstand nicht kennt ([`crate::unknown_parts`]).
 fn decode_with_blobs(dir: &Path, text: &str, origin: &str) -> Result<(Snapshot, Vec<String>)> {
     let mut s = decode_version(text, origin)?;
-    let notes = plugin_blobs::load_into(dir, &mut s);
+    let mut notes = plugin_blobs::load_into(dir, &mut s);
+    let unknown = crate::unknown_parts::unknown_parts(text);
+    if !unknown.is_empty() {
+        notes.insert(0, tr!("proj-unknown-parts", list = unknown.join(", ")));
+    }
     Ok((s, notes))
 }
 

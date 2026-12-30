@@ -16,20 +16,20 @@ pub struct Pointer {
     pub pos: Option<Pos2>,
     /// Rechte Maustaste in diesem Bild gedrückt.
     pub secondary: bool,
-    /// Esc in diesem Bild (nicht beim Tippen in ein Feld).
+    /// Esc in diesem Bild. Es zählt nur, solange ein Griff zieht: Der Zug hat die Maus, Esc gehört
+    /// ihm auch, wenn noch ein Zahlenfeld die Tastatur hält.
     pub esc: bool,
 }
 
 impl Pointer {
     /// Zeiger und Tasten dieses Bildes aus egui.
     pub(crate) fn read(ui: &egui::Ui) -> Pointer {
-        let typing = crate::viewport::typing(ui.ctx());
         ui.input(|i| Pointer {
             down: i.pointer.primary_down(),
             pressed: i.pointer.primary_pressed(),
             pos: i.pointer.latest_pos(),
             secondary: i.pointer.button_pressed(PointerButton::Secondary),
-            esc: i.key_pressed(egui::Key::Escape) && !typing,
+            esc: i.key_pressed(egui::Key::Escape),
         })
     }
 }

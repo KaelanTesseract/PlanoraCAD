@@ -23,6 +23,7 @@
 use crate::read::error::MAX_STEP_FACES;
 use crate::read::extent::EdgePiece;
 use crate::read::geom::{Resolver, Skip, SurfaceGeom};
+use crate::read::heal;
 use crate::read::index::StepFile;
 use crate::read::seam;
 use crate::read::spline::{close_curve, finish_cone, finish_extrusion};
@@ -2247,7 +2248,8 @@ fn check_edges(solid: &Solid, weld_tol: f64) -> Result<(), Skip> {
 /// Baut aus den Volumen-Einträgen `items` (`MANIFOLD_SOLID_BREP`, `BREP_WITH_VOIDS`; mehrere
 /// ergeben mehrere Schalen eines Körpers) einen geprüften Körper. Ablauf: Rohform lesen, Ecken
 /// zusammenziehen und Kanten paaren ([`crate::read::weld`]), Ecken auf Pole ziehen, entartete
-/// Kanten entfernen, Ecken auf den Schnitt ihrer Flächen nachziehen (P16), fehlende Nähte
+/// Kanten entfernen, Ecken auf den Schnitt ihrer Flächen nachziehen (P16), Kanten neben ihren
+/// Flächen heilen ([`crate::read::heal`]), fehlende Nähte
 /// einfügen ([`crate::read::seam`]), Pole prüfen, je Fläche äußerer Rand und Parameterbereich,
 /// ungenutzte Kanten und Ecken entfernen, jede Kante genau zweimal benutzt (sonst Lücke oder
 /// offene Kante); dann `validate`, Schleifen je Fläche, Außenrichtung je Schale über ihr
@@ -2280,6 +2282,7 @@ pub fn build_solid(
     seam::split_at_poles(&mut raw, tol);
     seam::drop_degenerate(&mut raw, tol)?;
     weld::tighten_vertices(&mut raw, tol);
+    let healed = heal::heal(&mut raw, tol, units.heal_tol_mm());
     stop()?;
     seam::insert_seams(&mut raw, tol)?;
     seam::check_poles(&raw, tol)?;
@@ -2317,6 +2320,9 @@ pub fn build_solid(
     check_edges(&solid, tol)?;
     validate(&solid).map_err(|e| invalid(&solid, &e))?;
     let mut warnings = Vec::new();
+    if let Some(h) = healed.filter(|h| h.edges > 0) {
+        warnings.push(heal::healed_warning(&h));
+    }
     if units.uncertainty_mm.is_none() {
         warnings.push(weld::unknown_accuracy_warning(tol));
     } else if units.is_coarse() {

@@ -1260,6 +1260,17 @@ impl Sketch {
                 redundant.push(id);
             }
         }
+        // In 3D hält eine Abhängigkeit oft zwei Richtungen („Senkrecht“: X und Z). Im geschlossenen
+        // Zug folgt eine davon schon aus den übrigen (die vier Kanten eines Rechtecks liegen in
+        // einer Ebene). Überzählig ist sie erst, wenn keine ihrer Zeilen mehr etwas bestimmt: Ohne
+        // sie wäre die Skizze sonst freier.
+        redundant.retain(|&id| {
+            !self.constraint_is_3d(&self.constraints[id].kind)
+                || !independent
+                    .iter()
+                    .enumerate()
+                    .any(|(row, ind)| *ind && g.constraints[a.owner[row]] == id)
+        });
         let free_vars = g
             .vars
             .iter()

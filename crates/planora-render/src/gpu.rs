@@ -20,7 +20,7 @@ use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu::util::DeviceExt as _;
 use egui_wgpu::{self, wgpu};
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -28,6 +28,21 @@ pub use crate::cap::SectionDraw;
 
 /// Muss zu `NativeOptions::multisampling` passen.
 pub const MSAA_SAMPLES: u32 = 4;
+
+/// Abtastungen je Bildpunkt in diesem Lauf: [`MSAA_SAMPLES`], mit OpenGL 1.
+static SAMPLES: AtomicU32 = AtomicU32::new(MSAA_SAMPLES);
+
+/// Mit so vielen Abtastungen zeichnen die Pipelines der Szene.
+pub fn msaa_samples() -> u32 {
+    SAMPLES.load(Ordering::Relaxed)
+}
+
+/// Legt die Abtastungen fest; vor dem Anlegen der Szene ([`GpuScene`]) aufrufen, passend zu
+/// `NativeOptions::multisampling`.
+pub fn set_msaa_samples(n: u32) {
+    SAMPLES.store(n, Ordering::Relaxed);
+}
+
 /// Tiefe mit Stencil: der Stencil zählt die Füllung der Querschnitte ([`crate::cap_bodies`]).
 /// Muss zu `NativeOptions::depth_buffer` = [`DEPTH_BUFFER_BITS`] und
 /// `NativeOptions::stencil_buffer` = [`STENCIL_BUFFER_BITS`] passen (Test in `section_cap.rs`).
@@ -1209,7 +1224,7 @@ pub fn analysis_pipeline_for_timing(
     });
     let layout = analysis_pipeline_layout(device, &viewport, &analysis);
     let multisample = wgpu::MultisampleState {
-        count: MSAA_SAMPLES,
+        count: msaa_samples(),
         ..Default::default()
     };
     create_analysis_pipeline(
@@ -2214,7 +2229,7 @@ impl GpuScene {
         let canvases = CanvasGpu::new(device, target_format, &bind_group_layout, cache_ref);
 
         let multisample = wgpu::MultisampleState {
-            count: MSAA_SAMPLES,
+            count: msaa_samples(),
             ..Default::default()
         };
 

@@ -10,6 +10,7 @@ pub mod fsutil;
 pub mod library;
 pub mod plugin_blobs;
 pub mod protokoll;
+mod unknown_parts;
 
 pub use convert::{
     CONTAINER_FORMAT, FORMAT_VERSION, decode_version, encode_version, needs_format_43,

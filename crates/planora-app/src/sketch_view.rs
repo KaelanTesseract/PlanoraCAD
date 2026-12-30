@@ -2906,14 +2906,13 @@ pub fn insert_grips_input(
     });
     if let Some(d) = g.drag {
         // Wie bei den Griffen von Verschieben/Kopieren: Rechtsklick oder Esc nimmt nur den Zug
-        // zurück, das Fenster bleibt offen (hat ein Feld die Tastatur, gilt Esc dort).
+        // zurück, das Fenster bleibt offen – auch wenn noch ein Zahlenfeld die Tastatur hält.
         let (secondary, esc) = ui.input(|i| {
             (
                 i.pointer.button_pressed(PointerButton::Secondary),
                 i.key_pressed(egui::Key::Escape),
             )
         });
-        let esc = esc && !viewport::typing(ui.ctx());
         if secondary || esc {
             (g.offset, g.angle, g.factor) = (d.start_offset, d.start_angle, d.start_factor);
             g.moved = true;
@@ -3436,9 +3435,10 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
     // Griffzug: Die rechte Taste und Esc nehmen ihn ganz zurück. Das steht vor dem Ende des Zugs, denn
     // Esc beendet schon hier den Zug von egui, und das hieße Annehmen. Die Taste gilt damit als
     // verbraucht: Sie leert nicht auch noch die Auswahl.
+    // Sie gehört dem Zug auch, wenn noch ein Feld die Tastatur hält.
     let handle_aborted = se.handle_drag_running()
         && (cancel_request
-            || esc_key
+            || ui.input(|i| i.key_pressed(egui::Key::Escape))
             || ui.input(|i| i.pointer.button_pressed(PointerButton::Secondary)))
         && se.abort_handle_drag(&mut sf.sketch);
     let esc = esc && !handle_aborted;
