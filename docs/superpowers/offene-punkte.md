@@ -5971,3 +5971,8 @@ Offen:
 - **Schon vorhandene Zeichnungen** behalten ihre Lage; auch eine von Hand verschobene Ansicht darf weiter auf einer anderen liegen. Gemessen wird mit der geschätzten Größe der Ansichten, ohne Maße und Texte.
 - **Kleine rechnende Ansichten:** Lägen Text und Knopf benachbarter Ansichten übereinander, teilen sie sich einen Hinweis ohne Namen. „Abbrechen“ und „Neu berechnen“ gelten dann für alle diese Ansichten; einzeln geht es nach dem Vergrößern.
 - **Verschieben, Maßstab und Ausrichten bei Innenhöhe 521:** kein Fehler der App. Die Einträge stehen im Menü „Bearbeiten“ dort unter dem sichtbaren Teil, das Menü rollt mit dem Mausrad. Das Prüfskript muss vor dem Klick rollen.
+
+## Handtest dev.10, Teil 7 (Stand 2026-12-30)
+
+- **Große STEP-Körper in der Zeichnung:** Ansichten brauchen je nach Körper lange. Gemessen an einer fremden Datei mit 494 Flächen: „Oben“ rund 4 Minuten, „Unten“ knapp 3 (vorher Abbruch nach über 10), an einer mit 572 Flächen je knapp 1 Minute. Die Zeit liegt in der Sichtprüfung, dem Teilen und der Umrissbildung.
+- **Vorschauen** liegen absichtlich ohne Tiefentest über dem Modell und scheinen durch davor liegende Körper.
