@@ -46,6 +46,11 @@ pub(crate) fn get(
     timeout: Duration,
 ) -> Result<Vec<u8>, String> {
     let (status, body) = fetch(url, max, timeout).map_err(|e| network(&e))?;
+    // Ohne Anmeldung erlaubt GitHub 60 Abfragen je Stunde und Anschluss; danach antwortet es mit
+    // 403 (oder 429) und nennt den Grund im Text.
+    if status == 429 || (status == 403 && String::from_utf8_lossy(&body).contains("rate limit")) {
+        return Err(network(&format!("{}.", tr!("update-net-rate-limited"))));
+    }
     if !(200..300).contains(&status) {
         return Err(network(&tr!(
             "plugin-link-status",

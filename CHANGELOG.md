@@ -141,6 +141,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Mit OpenGL bleibt das Fenster nicht mehr schwarz. Die Kanten sind dort etwas stufiger als mit Vulkan oder DirectX.
 - Öffnet ein abgedocktes Fenster ein weiteres, zum Beispiel „Eigene Farbe …“, liegt das neue Fenster nicht mehr verdeckt dahinter.
 - Dockst du die Zeichenfläche eines Zusatzmoduls ab, ist sie im eigenen Fenster wieder zu sehen. Hatte die Werkzeugleiste mehrere Gruppen, blieb das Fenster leer.
+- Lässt GitHub gerade keine weiteren Abfragen zu, sagt der Katalog der Zusatzmodule, dass du es später noch einmal versuchen sollst. Vorher stand dort nur „Status 403“.
 - Stellst du die Maßeinheit um, während ein Fenster offen ist, bleiben die eingetippten Längen gleich. Vorher wurden aus 5 mm beim Wechsel auf Zoll 127 mm.
 - Die Vorschau erscheint, sobald sie fertig ist, auch ohne Mausbewegung. Die rote Vorschau beim Ausschneiden ist gleichmäßig gefärbt, und im hellen Design sind die Körperkanten darin gut zu sehen.
 - Liegen Kanten übereinander, wählt der Klick die vordere. Bei „Skizze erstellen“ lässt sich eine Grundebene auch vor einem Körper anklicken.
