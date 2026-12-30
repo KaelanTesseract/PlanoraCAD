@@ -99,6 +99,8 @@ const SELECT_PAD_MM: f64 = 3.0;
 const PLACEHOLDER_MIN_MM: f64 = 30.0;
 /// Schriftgröße der Texte auf dem Blatt.
 const SHEET_FONT: f32 = 13.0;
+/// So breit darf der Name einer Ansicht über einem zu kleinen Platzhalter werden.
+const NAME_MAX_W: f32 = 160.0;
 /// Kleinste Texthöhe auf dem Bildschirm, ab der Maßtexte gezeichnet werden (Pixel).
 const MIN_TEXT_PX: f64 = 1.0;
 /// Größte Schriftgröße der Maßtexte (Pixel); bei stärkerer Vergrößerung bleibt der Text so
@@ -185,6 +187,8 @@ pub struct DrawnView {
     pub state: DrawnState,
     /// Fortschrittsbalken: ganzer Balken und gefüllter Teil.
     pub bar: Option<(Rect, Rect)>,
+    /// Name und „wird berechnet …“, solange die Ansicht rechnet.
+    pub note: Option<Rect>,
 }
 
 /// Aufteilung und Kennzahlen des zuletzt gezeichneten Zeichnungsbereichs (für Tests).
@@ -3389,7 +3393,7 @@ fn canvas_ui(
     let mut pending = false;
     for v in &placed {
         let rect = Rect::from_two_pos(to_screen(v.min), to_screen(v.max));
-        let mut bar = None;
+        let (mut bar, mut note) = (None, None);
         match &v.state {
             DrawnState::Lines => {}
             DrawnState::Pending(f) => {
@@ -3400,43 +3404,68 @@ fn canvas_ui(
                     Stroke::new(1.0, theme::SHEET_PENDING),
                     StrokeKind::Inside,
                 );
-                // Texte und Balken bleiben im Rahmen, auch wenn er zu klein ist.
-                let painter = painter.with_clip_rect(rect.intersect(paint));
                 let inner = rect.shrink(6.0);
-                let name = painter.layout(
-                    v.name.clone(),
-                    font.clone(),
-                    theme::SHEET_PENDING,
-                    inner.width().max(1.0),
-                );
-                let text = painter.layout(
-                    pending_text(*f),
-                    font.clone(),
-                    theme::SHEET_PENDING,
-                    inner.width().max(1.0),
-                );
+                let line = |text: String| {
+                    let color = theme::SHEET_PENDING;
+                    painter.layout_no_wrap(text, font.clone(), color)
+                };
+                let text = line(pending_text(*f));
+                let name = line(v.name.clone());
+                let name = if name.size().x > inner.width().max(NAME_MAX_W) {
+                    // Ein langer Name bricht im großen Rahmen um und endet im kleinen mit „…“.
+                    let mut job = egui::text::LayoutJob::simple(
+                        v.name.clone(),
+                        font.clone(),
+                        theme::SHEET_PENDING,
+                        inner.width().max(NAME_MAX_W),
+                    );
+                    if inner.width() < NAME_MAX_W {
+                        job.wrap.max_rows = 1;
+                    }
+                    painter.layout_job(job)
+                } else {
+                    name
+                };
                 let gap = 4.0;
                 let bar_h = 6.0;
                 // Ein leerer Balken behauptete ebenso einen Stand, den es nicht gibt.
                 let known = *f > 0.0;
                 let total =
                     name.size().y + gap + text.size().y + if known { gap + bar_h } else { 0.0 };
-                let mut y = inner.center().y - total / 2.0;
+                // In einem kleinen Rahmen ragt der Text darüber hinaus, auf eigenem Grund und im
+                // sichtbaren Teil des Blatts: Abgeschnitten sagte er nichts.
+                let size = vec2(name.size().x.max(text.size().x), total);
+                let fits = size.x <= inner.width() && size.y <= inner.height();
+                let mut block = Rect::from_center_size(inner.center(), size);
+                if !fits {
+                    let most = (canvas.max - size).max(canvas.min);
+                    block = Rect::from_min_size(block.min.clamp(canvas.min, most), size);
+                    painter.rect_filled(block.expand(2.0), 2.0, theme::PAPER);
+                }
+                let painter = match fits {
+                    true => painter.with_clip_rect(rect.intersect(paint)),
+                    false => painter.clone(),
+                };
+                note = Some(block);
+                let mut y = block.top();
                 painter.galley(
-                    pos2(inner.center().x - name.size().x / 2.0, y),
+                    pos2(block.center().x - name.size().x / 2.0, y),
                     name.clone(),
                     theme::SHEET_PENDING,
                 );
                 y += name.size().y + gap;
                 painter.galley(
-                    pos2(inner.center().x - text.size().x / 2.0, y),
+                    pos2(block.center().x - text.size().x / 2.0, y),
                     text.clone(),
                     theme::SHEET_PENDING,
                 );
                 y += text.size().y + gap;
                 if known {
-                    let width = inner.width().max(0.0);
-                    let outer = Rect::from_min_size(pos2(inner.left(), y), vec2(width, bar_h));
+                    let (left, width) = match fits {
+                        true => (inner.left(), inner.width()),
+                        false => (block.left(), block.width()),
+                    };
+                    let outer = Rect::from_min_size(pos2(left, y), vec2(width, bar_h));
                     let done = vec2(width * f.clamp(0.0, 1.0), bar_h);
                     let fill = Rect::from_min_size(outer.min, done);
                     painter.rect_filled(outer, 3.0, theme::SHEET_PROGRESS_TRACK);
@@ -3486,6 +3515,7 @@ fn canvas_ui(
             rect,
             state: v.state.clone(),
             bar,
+            note,
         });
     }
     let layout = DrawingLayout {
@@ -3542,11 +3572,19 @@ fn compute_buttons(
             .max(vec2(0.0, ui.spacing().interact_size.y));
         let middle = v.bar.map_or(v.rect.center().y, |(outer, _)| outer.bottom());
         let mut min = pos2(v.rect.center().x - size.x / 2.0, middle + GAP);
+        let note = v.note.filter(|_| v.bar.is_none());
+        min.y = note.map_or(min.y, |n| min.y.max(n.bottom() + GAP));
         if min.y + size.y > v.rect.bottom() {
-            min.y = v.rect.bottom() + GAP;
+            let below = v.note.map_or(v.rect.bottom(), |n| n.bottom());
+            min.y = v.rect.bottom().max(below) + GAP;
         }
         let most = (layout.canvas.max - size).max(layout.canvas.min);
-        let rect = Rect::from_min_size(min.clamp(layout.canvas.min, most), size);
+        let mut rect = Rect::from_min_size(min.clamp(layout.canvas.min, most), size);
+        if let Some(n) = v.note.filter(|n| n.intersects(rect)) {
+            // Am unteren Rand des Blatts: über den Text.
+            let top = (n.top() - GAP - size.y).max(layout.canvas.top());
+            rect = Rect::from_min_size(pos2(rect.left(), top), size);
+        }
         let button = ui
             .push_id(("drawing-compute", v.id), |ui| {
                 ui.put(rect, egui::Button::new(text))

@@ -1303,6 +1303,57 @@ fn a_computing_view_can_be_cancelled_and_restarted_on_the_sheet() {
     assert!(st.drawing_ui.progress_of(kind).is_some());
 }
 
+/// Handtest dev.10, Teil 4: Bei einer kleinen Ansicht war „wird berechnet …“ umbrochen und
+/// abgeschnitten.
+#[test]
+fn a_small_computing_view_keeps_text_and_button_readable() {
+    for compute in [
+        silent_until_cancel as fn(&[DrawBody], ViewKind, &Progress) -> _,
+        wait_for_cancel,
+    ] {
+        let mut st = box_state();
+        st.drawing_ui.set_compute(compute);
+        let d = st
+            .document
+            .add_drawing("Blatt 1", A4_QUER, Projection::First)
+            .unwrap();
+        // Oben am Blattrand, in der Mitte und unten in der Ecke.
+        let places = [(20.0, 200.0), (148.5, 105.0), (290.0, 5.0)];
+        for (x, y) in places {
+            let at = Placement::Free { x, y };
+            let doc = &mut st.document;
+            doc.add_view(d, ViewKind::Front, s(1, 50), at, None)
+                .unwrap();
+        }
+        st.drawing_ui.open(d);
+        let mut h = Harness::new();
+        h.idle(&mut st);
+        std::thread::sleep(Duration::from_millis(50));
+        h.idle(&mut st);
+        let shot = h.idle(&mut st);
+        let l = h.layout();
+        assert_eq!(l.views.len(), 3);
+        for v in &l.views {
+            assert!(v.rect.width() < 100.0, "klein: {:?}", v.rect);
+            let near = |t: &&Seen| (t.rect.center() - v.rect.center()).length() < 90.0;
+            let find = |text: &str| -> Rect {
+                let mut all = shot.texts.iter().filter(|t| t.text.starts_with(text));
+                all.find(near).unwrap_or_else(|| panic!("{text}")).rect
+            };
+            let text = find("wird berechnet …");
+            assert!(text.height() < 25.0, "eine Zeile: {text:?}");
+            let button = find("Abbrechen");
+            assert!(!text.intersects(button), "{text:?} {button:?}");
+            for r in [text, button] {
+                assert!(l.canvas.contains_rect(r), "{r:?} in {:?}", l.canvas);
+            }
+            let clips = shot.clips.iter();
+            let mut clips = clips.filter(|(t, _)| t.starts_with("wird berechnet …"));
+            assert!(clips.all(|(_, c)| c.contains_rect(text) || !c.intersects(text)));
+        }
+    }
+}
+
 /// Einheitswürfel als Netz.
 fn cube_mesh() -> ExchangeMesh {
     ExchangeMesh {
