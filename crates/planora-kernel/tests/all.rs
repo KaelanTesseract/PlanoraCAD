@@ -58,6 +58,8 @@ mod blend_vanish;
 mod boolean_basic;
 #[path = "boolean_cancel.rs"]
 mod boolean_cancel;
+#[path = "boolean_chain_freeform.rs"]
+mod boolean_chain_freeform;
 #[path = "boolean_cone_sphere.rs"]
 mod boolean_cone_sphere;
 #[path = "boolean_cross_hole.rs"]

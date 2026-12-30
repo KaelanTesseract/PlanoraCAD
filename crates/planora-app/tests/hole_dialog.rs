@@ -2935,9 +2935,13 @@ fn custom_threads_can_be_chosen() {
     rig.choose("A", "B");
     assert_eq!(tapped_with(&mut rig).class, "B");
     // Die Liste nennt nur Größen mit Innengewinde.
+    // (Eine „14“ kann schon als Tiefe dastehen: Sie folgt dem Ausschnitt der Ansicht.)
+    let fourteens = |seen: &[Seen]| seen.iter().filter(|s| s.text == "14").count();
+    let before = fourteens(&rig.settle());
     rig.click_text("12");
     let seen = rig.frame(vec![]);
-    assert!(has(&seen, "30") && !has(&seen, "14"), "{}", all(&seen));
+    assert!(has(&seen, "30"), "{}", all(&seen));
+    assert_eq!(fourteens(&seen), before, "{}", all(&seen));
     rig.click_text("30");
     rig.settle();
     let t = tapped_with(&mut rig);

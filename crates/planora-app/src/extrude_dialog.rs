@@ -486,8 +486,29 @@ impl ExtrudeForm {
             }
             _ => {}
         }
+        if picked.is_some() && picked == state.primary_pick() {
+            f.take_other_picks(state);
+        }
         f.refresh(state);
         f
+    }
+
+    /// Nimmt zum ersten Profil aus der Auswahl die übrigen gewählten Elemente derselben Art dazu
+    /// (wie Fusion): ebene Flächen bzw. Kurven derselben Skizze. Was nicht passt, bleibt weg.
+    fn take_other_picks(&mut self, state: &AppState) {
+        let first = state.primary_pick();
+        for p in state.selection.items() {
+            let fits = match p {
+                Pick::Face(_) => matches!(self.profiles, ProfileInput::Faces(_)),
+                Pick::SketchCurve { sketch, .. } => {
+                    matches!(self.profiles, ProfileInput::Curves(_)) && *sketch == self.sketch
+                }
+                _ => false,
+            };
+            if fits && Some(*p) != first {
+                let _ = self.toggle_profile(state, PlaneClick::View(*p));
+            }
+        }
     }
 
     /// Fenster zum Anlegen mit genau dem Profil `index` der Skizze `sketch`.

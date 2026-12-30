@@ -3427,9 +3427,10 @@ impl AppState {
         s.rebuild_name_counters();
         s.refresh();
         s.timeline_expanded = crate::history_bar::initial_expanded(&s.document);
-        s.frame_all();
-        // Die frische Kamera kennt das freie Rechteck noch nicht.
-        s.fit_pending = true;
+        // Der Blick des Haus-Knopfs, samt eigenem Start und Vorderseite des Dokuments.
+        s.go_home();
+        // Die frische Kamera kennt das freie Rechteck noch nicht; ein fester Start bleibt.
+        s.fit_pending = s.document.named_views().home.is_none_or(|h| h.fit);
         // Skizzen 5: Muster in einer Schleife hat das Laden aufgelöst; die Meldung sagt es.
         if dissolved > 0 {
             s.message = Some(tr!("state-patterns-dissolved-on-load", n = dissolved));

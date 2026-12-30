@@ -494,6 +494,8 @@ mod plugins_language;
 mod point_dialog;
 #[path = "point_state.rs"]
 mod point_state;
+#[path = "preselect_many.rs"]
+mod preselect_many;
 #[path = "press_pull.rs"]
 mod press_pull;
 #[path = "profile_pick.rs"]

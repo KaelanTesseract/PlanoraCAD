@@ -415,7 +415,7 @@ impl AppState {
     /// Fenster Kanten von ihm fand, sonst der erste gefundene Körper; Kanten anderer Körper fallen
     /// weg. Wechselt der Körper, ersetzen seine Kanten die Markierung (wie ein Klick auf die
     /// Kante eines anderen Körpers). Die Modellauswahl bleibt, wie sie ist.
-    fn window_edge_marks(&mut self, found: &[EdgeRef], mode: SelectMode) {
+    pub(crate) fn window_edge_marks(&mut self, found: &[EdgeRef], mode: SelectMode) {
         let current = self.marked_edges.first().map(|m| m.body);
         let body = match current {
             Some(b) if found.iter().any(|e| e.body == b) => Some(b),

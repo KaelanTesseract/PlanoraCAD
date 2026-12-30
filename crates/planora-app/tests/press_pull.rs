@@ -1514,7 +1514,7 @@ fn asking_lights_the_profile_under_the_pointer() {
         rig.st().press_pull_hover.map(|h| (h.sketch, h.index))
     };
     assert_eq!(to(&mut rig, DVec2::splat(50.0)), Some((sk, 0)));
-    assert_eq!(to(&mut rig, DVec2::new(-75.0, -45.0)), None);
+    assert_eq!(to(&mut rig, DVec2::new(20.0, 20.0)), None);
     to(&mut rig, DVec2::splat(50.0));
     rig.press(Key::Escape);
     assert_eq!(rig.st().press_pull_hover, None);

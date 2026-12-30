@@ -151,11 +151,12 @@ pub fn between_columns(content_width: f32) -> f32 {
     content_width - 2.0 * (side_width(content_width) + SHELL_INSET + GAP)
 }
 
-/// Zeigt das obere Feld das kleine Programmzeichen? Nur wenn das ganze Feld samt Zeichen
-/// (`lead` = Zeichen und Abstand) ohne Rollen zwischen die Seitenspalten passt; `base_wanted` ist
-/// die Wunschbreite des Felds ohne Zeichen. Sonst bleibt das Feld wie ohne Zeichen.
-pub fn top_icon_fits(content_width: f32, base_wanted: f32, lead: f32) -> bool {
-    base_wanted + lead <= between_columns(content_width)
+/// Zeigt das obere Feld das kleine Programmzeichen? Nur wenn das Feld samt Zeichen (`lead` =
+/// Zeichen und Abstand) zwischen die Seitenspalten passt; `base_min` ist die Breite, die das Feld
+/// ohne Zeichen mindestens braucht (Menü, Knöpfe, höchstens zwei Tabs). Weitere Tabs zählen nicht:
+/// Sie rollen, statt das Zeichen zu verdrängen. Sonst bleibt das Feld wie ohne Zeichen.
+pub fn top_icon_fits(content_width: f32, base_min: f32, lead: f32) -> bool {
+    base_min + lead <= between_columns(content_width)
 }
 
 /// Wie [`layout_with_top_min`] für den Modus `mode`.
