@@ -5921,3 +5921,12 @@ Eigene Festlegungen:
 
 - **Modelliertes Gewinde auf dem Blatt bei 1:1:** M10x1,5 mit 50 Gängen, 30° gekippt, ist fast schwarz. Die Linienbreiten stimmen (sichtbar 0,5 mm, verdeckt 0,25 mm, auf dem Bildschirm mit dem Blatt skaliert, mindestens ein Bildpunkt; im PDF dieselben Werte). Je Steigung liegen einfach mehrere Linien dicht nebeneinander. Bleibt so; größerer Maßstab und ausgeschaltete verdeckte Kanten helfen.
 - **„Mitte“ der Stirnfläche am modellierten Gewinde:** liegt 0,14 mm neben der Bolzenachse, weil der Gangauslauf die Fläche anschneidet und die Mitte aus ihrem Umriss kommt. Der Rand besteht dort aus offenen Bögen; einen Mittelpunkt als Fangpunkt gibt es nur an geschlossenen Kreisen. Ein Punkt in der Mitte offener Bögen käme an jeder Fläche mit gerundeten Ecken dazu und wäre auch ein neuer Bezug für Koordinatensysteme. Erst in Fusion nachmessen, ob es ihn dort gibt.
+
+## Handtest dev.10, Teil 4 und 5 (Paket 3m, Stand 2026-12-30)
+
+- **Vorschau, solange gerechnet wird:** Dauert eine Rechnung in „Extrudieren“, „Drehen“ oder „Bohrung“ länger als 0,1 s, zeigt die Ansicht das neue Werkzeug allein, in der Farbe der Operation, bis das Ergebnis da ist. War schon die letzte Rechnung so lang, kommt es ohne diese Wartezeit. Schale und die Flächenbefehle zeigen weiter den letzten Stand.
+- **Beim Bearbeiten eines Schritts** steht unter dem neuen Werkzeug so lange der Körper mit dem alten Ergebnis. Der Körper vor dem Schritt müsste erst vernetzt werden.
+- **Berührte Körper und Vorschau** rechnen gleichzeitig, die Vorschau mit der bisherigen Körperliste (beim ersten Mal mit allen sichtbaren Körpern). Ändert sich die Liste, beginnt nur die Vorschau neu. Bei sehr vielen Körpern ist die erste Vermutung dann umsonst gerechnet; sie bricht ab, sobald die Liste steht.
+- **Rückgängig und Wiederholen** übernehmen die Ergebnisse unveränderter Schritte; ob sie noch gelten, entscheidet derselbe Schlüssel wie nach jeder Änderung. Haben sich die Parameter geändert, rechnen Schritte mit Formeln neu. Haben sich eingefügte Netze oder STEP-Formen geändert, rechnet alles neu. „Version wiederherstellen“ und Öffnen rechnen wie bisher alles.
+- **Kennungen nach einer Neuberechnung:** Die Ansicht übernimmt immer den Körper des Dokuments; vom alten bleibt nur das Netz. Zwischenspeicher am Körper selbst (Messen, Masse) rechnen nach einer echten Neuberechnung einmal neu.
+- **Knöpfe unten fest:** gilt für die Befehlsfenster. Kurze Rückfragen (Speichern, Löschen, Versionen, Plug-ins) sind unverändert.

@@ -130,6 +130,11 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - „Projizieren“ nennt den Grund, wenn eine Achse senkrecht zur Skizze steht.
 - F6 passt die Ansicht auch bei offenem Befehlsfenster ein.
 - Der Pfeil an Rundung und Fase bleibt auf runden Werten und springt nicht mehr auf krumme.
+- Dauert die Vorschau in „Extrudieren“, „Drehen“ und „Bohrung“ länger, zeigt die Ansicht sofort das neue Werkzeug und im Fenster steht „Wird berechnet …“. Vorher blieb an einem modellierten Gewinde sekundenlang die alte Vorschau stehen. Das Ergebnis kommt auch früher.
+- Rückgängig und Wiederholen rechnen nur noch die geänderten Schritte neu. Strg+Z nach einer Skizze dauerte an einem modellierten Gewinde vorher rund 6 Sekunden.
+- Die Knöpfe unten in den Befehlsfenstern bleiben immer zu sehen. Ist das Programmfenster niedrig, rollt nur der Inhalt darüber.
+- Auswahllisten zeigen alle Einträge, solange der Platz reicht. Beim Maßstab in „Neue Zeichnung“ waren es vorher nur sieben von zehn.
+- „wird berechnet …“ und „Abbrechen“ sind auf dem Blatt auch in sehr kleinen Ansichten lesbar.
 
 ### Hinweise
 
