@@ -247,7 +247,7 @@ fn rgba(c: egui::Color32, alpha: f32) -> [f32; 4] {
     ]
 }
 
-/// Die Überlagerung dieses Bildes aus den Ergebnissen des Tabs; `eye` sortiert die Dreiecke nach
+/// Die Überlagerung dieses Bildes aus den Ergebnissen des Tabs; `eye` sortiert die Netze nach
 /// Tiefe. Leer, wenn keine (oder veraltete) Ergebnisse offen sind.
 pub fn overlay_of(state: &AppState, eye: DVec3) -> OverlayDraw {
     let mut out = OverlayDraw::default();

@@ -5,6 +5,8 @@ pub mod mischfarbe;
 #[allow(dead_code)]
 pub mod plugin_rig;
 #[allow(dead_code)]
+pub mod vorschaubild;
+#[allow(dead_code)]
 pub mod window_rig;
 
 use std::cell::RefCell;

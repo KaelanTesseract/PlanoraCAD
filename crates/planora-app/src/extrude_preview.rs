@@ -32,10 +32,8 @@ use planora_kernel::boolean::with_cancel;
 use planora_kernel::face_ops::tangent_faces;
 use planora_kernel::{Edge, Face, FaceTag, Id, Solid};
 use planora_math::{DMat4, DVec3, Tolerance};
-use planora_mesh::{FaceRange, Mesh, TessellationOptions, closest_on_triangle, tessellate};
-use planora_render::{
-    OverlayDraw, Palette, overlay_edges, overlay_edges_by, overlay_parts, overlay_triangles,
-};
+use planora_mesh::{Mesh, TessellationOptions, tessellate};
+use planora_render::{OverlayDraw, Palette, overlay_edges, overlay_edges_by, overlay_triangles};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -84,9 +82,6 @@ pub struct Shown {
     /// Die neuen Trennkanten von „Fläche teilen“, je Netz in `result` seine Kanten: Sie liegen
     /// genau auf dem Werkzeug und bekommen dessen Farbe.
     pub split_edges: Vec<Vec<Id<Edge>>>,
-    /// Je Netz in `result` seine Dreiecke (Eckenlisten), getrennt nach denen auf dem Werkzeug
-    /// (Lochwand) und den übrigen; leer: alle zählen als übrige.
-    pub walls: Vec<[Vec<u32>; 2]>,
     /// Warnung des gerechneten Schritts ([`planora_feature::Feature::warning`]).
     pub warning: Option<String>,
     /// Die Ebenen, Achsen oder Punkte, die „Anordnung“ oder „Spiegeln“ anlegen würde.
@@ -762,34 +757,15 @@ impl ExtrudePreview {
             };
             faces.push((m, [rgb[0], rgb[1], rgb[2], RESULT_ALPHA]));
         }
-        // Nach Dreiecken sortieren geht nur bei einer Farbe gut: Große Dreiecke liegen oft in der
-        // falschen Reihenfolge, und die Mischung wechselte mitten auf einer Fläche. Stücke kommen
-        // deshalb je am Stück, das hintere zuerst, und die Markierung zuletzt.
+        // Verschiedene Farben brauchen eine feste Reihenfolge, sonst wechselte die Mischung mitten
+        // auf einer Fläche: zuerst die Körper, dann das Werkzeug, zuletzt die Markierung. Stücke
+        // haben je eine eigene Farbe, dort kommt das hintere zuerst.
         if self.shown.pieces {
-            let far = |m: &Mesh| (center(m) - eye).length_squared();
-            faces.sort_by(|a, b| far(b.0).total_cmp(&far(a.0)));
-            for piece in &faces {
-                out.triangles
-                    .extend(overlay_triangles(std::slice::from_ref(piece), eye));
-            }
+            out.triangles = overlay_triangles(&faces, eye);
         } else {
-            // Werkzeug und Lochwand liegen aufeinander, mit verschiedenen Dreiecken: Nach Abstand
-            // sortiert läge mal das eine, mal das andere vorn (Streifen). Die Wand kommt zuerst,
-            // das Werkzeug liegt also immer davor.
-            let tools = self.shown.tool.len();
-            let (mut walls, mut others) = (Vec::new(), Vec::new());
-            for (i, (m, color)) in faces.iter().enumerate() {
-                let split = i.checked_sub(tools).and_then(|i| self.shown.walls.get(i));
-                match split {
-                    Some([wall, other]) => {
-                        walls.push((&m.positions[..], &wall[..], *color));
-                        others.push((&m.positions[..], &other[..], *color));
-                    }
-                    None => others.push((&m.positions[..], &m.indices[..], *color)),
-                }
-            }
-            out.triangles = overlay_parts(&walls, eye);
-            out.triangles.extend(overlay_parts(&others, eye));
+            let (tools, bodies) = faces.split_at(self.shown.tool.len());
+            out.triangles = overlay_triangles(bodies, eye);
+            out.triangles.extend(overlay_triangles(tools, eye));
         }
         let picked = match self.shown.split_faces {
             true => crate::sketch_view::stroke_rgba(crate::theme::sketch_colors(dark).split_target),
@@ -812,63 +788,6 @@ impl ExtrudePreview {
         }
         out
     }
-}
-
-fn indices_of<'a>(mesh: &'a Mesh, range: &FaceRange) -> &'a [u32] {
-    let first = range.first_index as usize;
-    &mesh.indices[first..first + range.index_count as usize]
-}
-
-/// Die Dreiecke von `result` auf Flächen, die auf einem der Werkzeuge `tools` liegen, und die
-/// übrigen. Eine Fläche liegt darauf, wenn die Mitten einiger ihrer Dreiecke nicht weiter vom
-/// Werkzeug weg sind, als beide Netze ungenau sind.
-fn split_walls(result: &Mesh, tools: &[Mesh]) -> [Vec<u32>; 2] {
-    const SAMPLES: usize = 5;
-    let near = 2.0 * CHORD_TOLERANCE + 1e-6;
-    let corners = |m: &Mesh, t: &[u32; 3]| t.map(|i| m.positions[i as usize]);
-    let hulls: Vec<_> = tools.iter().map(|m| (m, hull(m))).collect();
-    let on_tool = |p: DVec3| {
-        let tool = |(m, (low, high)): &(&Mesh, (DVec3, DVec3))| {
-            let far = p.cmplt(*low - near).any() || p.cmpgt(*high + near).any();
-            !far && m.indices.as_chunks::<3>().0.iter().any(|t| {
-                let [a, b, c] = corners(m, t);
-                let (low, high) = (a.min(b).min(c) - near, a.max(b).max(c) + near);
-                let close = p.cmpge(low).all() && p.cmple(high).all();
-                close && closest_on_triangle(p, [a, b, c]).distance(p) <= near
-            })
-        };
-        hulls.iter().any(tool)
-    };
-    let mut out = [Vec::new(), Vec::new()];
-    for range in &result.face_ranges {
-        let indices = indices_of(result, range);
-        let all = indices.as_chunks::<3>().0;
-        let step = all.len().div_ceil(SAMPLES).max(1);
-        let wall = all.iter().step_by(step).all(|t| {
-            let [a, b, c] = corners(result, t);
-            on_tool((a + b + c) / 3.0)
-        });
-        out[usize::from(!wall)].extend_from_slice(indices);
-    }
-    out
-}
-
-/// Kleinste und größte Ecke des Netzes.
-fn hull(mesh: &Mesh) -> (DVec3, DVec3) {
-    let points = mesh.positions.iter();
-    points.fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(l, h), p| {
-        (l.min(*p), h.max(*p))
-    })
-}
-
-/// Mitte des Quaders um das Netz.
-fn center(mesh: &Mesh) -> DVec3 {
-    let mut points = mesh.positions.iter();
-    let Some(&first) = points.next() else {
-        return DVec3::ZERO;
-    };
-    let (low, high) = points.fold((first, first), |(l, h), p| (l.min(*p), h.max(*p)));
-    (low + high) / 2.0
 }
 
 fn palette(dark: bool) -> Palette {
@@ -1097,9 +1016,7 @@ fn shown_of(
         PreviewSpec::Hole { .. } => real.feature(id).and_then(|f| f.warning()),
         _ => None,
     };
-    let walls = result.iter().map(|m| split_walls(m, &tool)).collect();
     Ok(Shown {
-        walls,
         tool,
         result,
         hidden,
