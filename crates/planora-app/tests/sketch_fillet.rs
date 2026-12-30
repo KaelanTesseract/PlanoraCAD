@@ -1275,9 +1275,28 @@ fn fixed_corner(x: f64, y: f64) -> AppState {
     })
 }
 
+/// Gemessen in Fusion (2026-12-30): Auch an einer festen Ecke neben dem Ursprung geht die Fase.
 #[test]
-fn a_fixed_near_end_refuses_the_chamfer_with_its_own_message() {
+fn a_fixed_corner_takes_the_chamfer() {
     let mut s = fixed_corner(5.0, 5.0);
+    choose(&mut s, ToolKind::ChamferEqual);
+    click(&mut s, v(25.0, 5.0)).unwrap();
+    click(&mut s, v(5.0, 25.0)).unwrap();
+    assert_eq!(stage(&s), 2);
+}
+
+/// Sind beide Enden einer Linie fest, lässt sie sich nicht kürzen: Die Fase nennt den Grund.
+#[test]
+fn a_line_with_two_fixed_ends_refuses_the_chamfer_with_its_own_message() {
+    let mut s = sketch_with(|sk| {
+        let a = sk.add_point(45.0, 5.0).unwrap();
+        let p = sk.add_point(5.0, 5.0).unwrap();
+        let b = sk.add_point(5.0, 45.0).unwrap();
+        sk.add_line(a, p).unwrap();
+        sk.add_line(p, b).unwrap();
+        sk.add_constraint(K::Fixed(p, 5.0, 5.0)).unwrap();
+        sk.add_constraint(K::Fixed(a, 45.0, 5.0)).unwrap();
+    });
     let revision = sketch(&s).revision();
     choose(&mut s, ToolKind::ChamferEqual);
     click(&mut s, v(25.0, 5.0)).unwrap();
