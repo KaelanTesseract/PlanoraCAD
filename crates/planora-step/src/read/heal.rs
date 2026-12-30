@@ -9,7 +9,9 @@
 //! 3. Jede übrige Kante wird Punkt für Punkt auf den Schnitt ihrer zwei Flächen gezogen und als
 //!    kubische Kurve durch diese Punkte und Schnittrichtungen neu gelegt.
 //!
-//! Kein Punkt wandert weiter als die Genauigkeit der Datei. Was so nicht genau wird, bleibt, wie
+//! Kein Punkt wandert weiter als die Genauigkeit der Datei. Nennt sie eine feinere als 0,001 mm
+//! (OpenCASCADE und FreeCAD schreiben meist 1.E-07, ohne sie überall einzuhalten), sind es bis
+//! 0,001 mm, dann aber höchstens ein Zehntel der Ausdehnung der Kante ([`SHARE`]). Was so nicht genau wird, bleibt, wie
 //! es war; darüber entscheidet danach die strenge Prüfung. Körper, die der Kern ohnehin annimmt,
 //! bleiben unberührt.
 
@@ -23,6 +25,9 @@ use planora_math::{DMat3, DVec3, Tolerance};
 
 /// Prüfstellen je Kante (Abschnitte), so dicht wie die Prüfung des Kerns.
 const SECTIONS: usize = 8;
+/// Prüfstellen je geschlossener Freiformkante: Hat das Lesen ihre klaffenden Enden geschlossen,
+/// liegt nur ein kurzes Stück neben den Flächen.
+const CLOSED_SECTIONS: usize = 64;
 /// Prüfstellen je Kante beim Vergleich mit einer einfachen Schnittkurve.
 const MATCH_SECTIONS: usize = 16;
 /// Dämpfung (Anteil der Spur) beim Ziehen auf die Flächen: Quer zueinander stehende Flächen
@@ -37,6 +42,9 @@ const STEP_DONE: f64 = 1e-14;
 const CROSSING: f64 = 1e-2;
 /// Ziel für den Abstand der neuen Kurve von ihren Flächen, als Anteil der Schranke des Kerns.
 const TARGET: f64 = 0.4;
+/// Anteil der Ausdehnung einer Kante, um den Punkte über die genannte Genauigkeit hinaus wandern
+/// dürfen.
+const SHARE: f64 = 0.1;
 /// Höchstzahl der Stücke einer neuen Kurve.
 const MAX_PIECES: usize = 500;
 
@@ -67,8 +75,13 @@ fn at(e: &RawEdge, s: f64) -> DVec3 {
 /// Größter Abstand der Kante von ihren Flächen.
 fn off(e: &RawEdge, faces: &[&Surface]) -> f64 {
     let mut worst = 0.0f64;
-    for i in 0..=SECTIONS {
-        let p = at(e, i as f64 / SECTIONS as f64);
+    let sections = if e.start == e.end && matches!(e.curve, Curve::Nurbs(_)) {
+        CLOSED_SECTIONS
+    } else {
+        SECTIONS
+    };
+    for i in 0..=sections {
+        let p = at(e, i as f64 / sections as f64);
         for s in faces {
             let d = s.implicit(p).abs();
             // NaN gilt als beliebig weit daneben.
@@ -138,6 +151,22 @@ fn settle(faces: &[&Surface], curves: &[&Curve], p0: DVec3, limit: f64) -> Optio
         }
     }
     Some(p)
+}
+
+/// So weit liegen die Enden der Kurve neben den Ecken der Kante.
+fn end_gap(raw: &RawBody, e: &RawEdge) -> f64 {
+    at(e, 0.0)
+        .distance(raw.vertices[e.start])
+        .max(at(e, 1.0).distance(raw.vertices[e.end]))
+}
+
+/// Ausdehnung der Kante: größter Abstand ihrer Prüfpunkte vom Anfang (beim vollen Kreis der
+/// Durchmesser).
+fn extent(e: &RawEdge) -> f64 {
+    let start = at(e, 0.0);
+    (1..=SECTIONS)
+        .map(|i| at(e, i as f64 / SECTIONS as f64).distance(start))
+        .fold(0.0, f64::max)
 }
 
 /// Größter wirklicher Abstand von `p` zu den Flächen.
@@ -357,9 +386,10 @@ fn through(k: &[Knot]) -> Option<NurbsCurve> {
     NurbsCurve::new(3, knots, control, weights).ok()
 }
 
-/// Heilt die Rohform, wenn mindestens eine Kante zu weit neben ihren Flächen liegt; `limit` ist
-/// die Genauigkeit der Datei (so weit darf jeder Punkt höchstens wandern). `None`: nichts zu tun.
-pub fn heal(raw: &mut RawBody, weld_tol: f64, limit: f64) -> Option<Healed> {
+/// Heilt die Rohform, wenn mindestens eine Kante zu weit neben ihren Flächen oder eine Ecke zu
+/// weit neben ihrer Kante liegt. Bis `stated` (Genauigkeit der Datei) darf jeder Punkt wandern,
+/// darüber hinaus bis `most`, soweit die Größe der Kante es zulässt. `None`: nichts zu tun.
+pub fn heal(raw: &mut RawBody, weld_tol: f64, stated: f64, most: f64) -> Option<Healed> {
     let mut faces_of: Vec<Vec<usize>> = vec![Vec::new(); raw.edges.len()];
     let mut faces_at: Vec<Vec<usize>> = vec![Vec::new(); raw.vertices.len()];
     for (i, f) in raw.faces.iter().enumerate() {
@@ -379,6 +409,7 @@ pub fn heal(raw: &mut RawBody, weld_tol: f64, limit: f64) -> Option<Healed> {
     let of = |k: usize| -> Vec<&Surface> { faces_of[k].iter().map(|&f| &surfaces[f]).collect() };
     let mut healed = Healed::default();
     let mut bad = false;
+    let linear = Tolerance::default().linear;
     let offs: Vec<f64> = (0..raw.edges.len())
         .map(|k| {
             let (e, faces) = (&raw.edges[k], of(k));
@@ -387,10 +418,42 @@ pub fn heal(raw: &mut RawBody, weld_tol: f64, limit: f64) -> Option<Healed> {
             d
         })
         .collect();
+    // Ecken so weit neben ihrer Kante, dass die Prüfung am Ende (`check_edges`) sie ablehnt; 0,
+    // wenn sie passen.
+    let gaps: Vec<f64> = (0..raw.edges.len())
+        .map(|k| {
+            let e = &raw.edges[k];
+            let bound = match e.curve {
+                Curve::Nurbs(_) => NURBS_EDGE_TOL,
+                _ => linear,
+            };
+            let gap = end_gap(raw, e);
+            if !faces_of[k].is_empty() && gap > weld_tol.max(bound) {
+                gap
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    bad |= gaps.iter().any(|g| *g > 0.0);
     if !bad {
         return None;
     }
-    let linear = Tolerance::default().linear;
+    // Über die genannte Genauigkeit hinaus wandert nichts weiter als ein Bruchteil der Kante:
+    // Kurze Kanten und kleine Teile fallen so nicht zusammen.
+    let room: Vec<f64> = raw
+        .edges
+        .iter()
+        .map(|e| (SHARE * extent(e)).max(stated).min(most))
+        .collect();
+    let mut room_at = vec![most; raw.vertices.len()];
+    let mut loose_at = vec![false; raw.vertices.len()];
+    for (k, e) in raw.edges.iter().enumerate() {
+        for v in [e.start, e.end] {
+            room_at[v] = room_at[v].min(room[k]);
+            loose_at[v] |= gaps[k] > 0.0;
+        }
+    }
     let mut touched = vec![false; raw.edges.len()];
     // Einfache Kurven zuerst: Sie halten danach die Ecken.
     for k in 0..raw.edges.len() {
@@ -400,7 +463,7 @@ pub fn heal(raw: &mut RawBody, weld_tol: f64, limit: f64) -> Option<Healed> {
             continue;
         }
         let ends = (raw.vertices[e.start], raw.vertices[e.end]);
-        if let Some(new) = simple(e, ends, &of(k), limit) {
+        if let Some(new) = simple(e, ends, &of(k), room[k]) {
             raw.edges[k] = new;
             touched[k] = true;
         }
@@ -418,21 +481,43 @@ pub fn heal(raw: &mut RawBody, weld_tol: f64, limit: f64) -> Option<Healed> {
     for v in 0..raw.vertices.len() {
         let faces: Vec<&Surface> = faces_at[v].iter().map(|&f| &surfaces[f]).collect();
         let p0 = raw.vertices[v];
-        // Pole zieht schon `seam::snap_poles` genau.
-        let on_pole = faces.iter().any(|s| {
-            s.pole_vs()
-                .iter()
-                .any(|&pv| s.point(0.0, pv).distance(p0) <= limit)
-        });
-        let before = worst(&faces, p0);
-        if faces.is_empty() || on_pole || before <= 0.01 * linear {
+        if faces.is_empty() {
+            continue;
+        }
+        let limit = room_at[v];
+        // Ein Pol ist fest. Bis `weld_tol` hat ihn schon `seam::snap_poles` gesetzt.
+        let pole = faces
+            .iter()
+            .flat_map(|s| s.pole_vs().into_iter().map(|pv| s.point(0.0, pv)))
+            .map(|q| (q.distance(p0), q))
+            .filter(|(d, _)| *d <= limit)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, q)) = pole {
+            if loose_at[v] {
+                moved[v] = Some(q);
+            }
             continue;
         }
         let curves: Vec<&Curve> = lines_at[v].iter().map(|&k| &raw.edges[k].curve).collect();
+        // Eine Ecke neben ihrer Kante muss auch auf die Kante, nicht nur auf die Flächen.
+        let miss = |p: DVec3| {
+            let d = worst(&faces, p);
+            if !loose_at[v] {
+                return d;
+            }
+            curves
+                .iter()
+                .map(|c| c.point(c.project(p)).distance(p))
+                .fold(d, f64::max)
+        };
+        let before = miss(p0);
+        if before <= 0.01 * linear {
+            continue;
+        }
         moved[v] = [curves.as_slice(), &[]]
             .into_iter()
             .filter_map(|c| settle(&faces, c, p0, limit))
-            .map(|p| (worst(&faces, p), p))
+            .map(|p| (miss(p), p))
             .filter(|(d, _)| *d < before)
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, p)| p);
@@ -444,7 +529,7 @@ pub fn heal(raw: &mut RawBody, weld_tol: f64, limit: f64) -> Option<Healed> {
         .collect();
     // Freie Kanten vor dem Verschieben merken: Ihr Verlauf zählt, nicht ihre neuen Enden.
     let before: Vec<RawEdge> = raw.edges.clone();
-    apply_moves(raw, moved, limit);
+    apply_moves(raw, moved, most);
     for (k, old) in before.iter().enumerate() {
         let faces = of(k);
         if faces.is_empty() {
@@ -461,9 +546,7 @@ pub fn heal(raw: &mut RawBody, weld_tol: f64, limit: f64) -> Option<Healed> {
                 Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Sphere { .. }
             )
         });
-        let gap = at(e, 0.0)
-            .distance(raw.vertices[e.start])
-            .max(at(e, 1.0).distance(raw.vertices[e.end]));
+        let gap = end_gap(raw, e);
         let need = off(e, &faces) > bound
             || gap > linear
             || matches!(e.curve, Curve::Nurbs(_))
@@ -481,7 +564,7 @@ pub fn heal(raw: &mut RawBody, weld_tol: f64, limit: f64) -> Option<Healed> {
         let new = straight(e, ends, &faces).or_else(|| {
             targets[usize::from(!exact_pair)..]
                 .iter()
-                .find_map(|&t| refit(old, ends, &faces, limit, t))
+                .find_map(|&t| refit(old, ends, &faces, room[k], t))
         });
         if let Some(new) = new {
             raw.edges[k] = new;
@@ -489,9 +572,11 @@ pub fn heal(raw: &mut RawBody, weld_tol: f64, limit: f64) -> Option<Healed> {
         }
     }
     for (k, t) in touched.iter().enumerate() {
-        if *t && offs[k] > linear {
+        // Eine Kante zählt auch, wenn nur ihre Ecke auf sie gezogen wurde.
+        let corner = gaps[k] > 0.0 && end_gap(raw, &raw.edges[k]) <= NURBS_EDGE_TOL;
+        if *t && offs[k] > linear || corner {
             healed.edges += 1;
-            healed.off_mm = healed.off_mm.max(offs[k]);
+            healed.off_mm = healed.off_mm.max(offs[k]).max(gaps[k]);
         }
     }
     Some(healed)

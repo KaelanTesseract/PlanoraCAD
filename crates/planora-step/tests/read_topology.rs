@@ -1045,18 +1045,18 @@ fn hostile_topology_is_named() {
 
 // --- Nacharbeit 2 (Re-Review Task 3) ---
 
-/// `bore_seam.step` mit Ecken, die um 5e-4 mm in Umfangsrichtung neben der Naht liegen, und der
+/// `bore_seam.step` mit Ecken, die um `off` mm in Umfangsrichtung neben der Naht liegen, und der
 /// Genauigkeit `uncertainty` (Text der Datei).
-fn coarse_bore_seam(uncertainty: &str) -> String {
+fn coarse_bore_seam(off: f64, uncertainty: &str) -> String {
     let mut t = data("bore_seam.step");
     for (from, to) in [
         (
             "#501=CARTESIAN_POINT('',(20.,0.,0.));",
-            "#501=CARTESIAN_POINT('',(20.,0.0005,0.));",
+            &format!("#501=CARTESIAN_POINT('',(20.,{off:.4},0.));"),
         ),
         (
             "#507=CARTESIAN_POINT('',(5.,0.,30.));",
-            "#507=CARTESIAN_POINT('',(5.,-0.0005,30.));",
+            &format!("#507=CARTESIAN_POINT('',(5.,-{off:.4},30.));"),
         ),
         (
             "LENGTH_MEASURE(1.E-06)",
@@ -1072,7 +1072,7 @@ fn coarse_bore_seam(uncertainty: &str) -> String {
 fn coarse_seam_is_taken_within_the_file_tolerance() {
     // Genauigkeit 1e-3: Der Mantel überspannt eine Periode plus den Versatz an der Naht
     // (etwa 2,5e-5 bzw. 1e-4 rad); der Bereich wird auf genau eine Periode gekappt.
-    let built = build(&coarse_bore_seam("1.E-03"));
+    let built = build(&coarse_bore_seam(5e-4, "1.E-03"));
     validate(&built.solid).expect("gültig");
     for (_, f) in built.solid.faces.iter() {
         if let Some(p) = f.patch {
@@ -1093,8 +1093,17 @@ fn coarse_seam_is_taken_within_the_file_tolerance() {
         "Volumen {}",
         mp.volume
     );
-    // Genauigkeit 1e-6: Der Versatz ist größer als die Datei erlaubt.
-    let s = skip_of(&coarse_bore_seam("1.E-06"), &ReadLimits::DEFAULT);
+    // Genannte Genauigkeit 1e-6: Bis 1e-3 zieht das Heilen die Ecken auf die Naht.
+    let built = build(&coarse_bore_seam(5e-4, "1.E-06"));
+    validate(&built.solid).expect("gültig");
+    let mp = mass_properties(&mesh(&built.solid, 0.01));
+    assert!(
+        rel(mp.volume, exact.volume) <= 1e-6,
+        "Volumen {}",
+        mp.volume
+    );
+    // Der Versatz ist größer, als das Heilen reicht.
+    let s = skip_of(&coarse_bore_seam(3e-3, "1.E-06"), &ReadLimits::DEFAULT);
     assert!(s.ends_with("reicht über mehr als einen Umlauf."), "{s}");
 }
 

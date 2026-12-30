@@ -10,9 +10,12 @@ use common::export;
 use planora_exchange::Progress;
 use planora_kernel::blend::{BlendEdge, BlendKind, BlendRequest};
 use planora_kernel::boolean::BoolOp;
-use planora_kernel::{AnalyticKernel, Curve, Edge, Id, Kernel, Solid, Surface, validate};
+use planora_kernel::{
+    AnalyticKernel, Curve, Edge, Id, Kernel, Profile, ProfileLoop, Segment, Solid, Surface,
+    validate,
+};
 use planora_math::nurbs::NurbsCurve;
-use planora_math::{DMat4, DVec3, PI};
+use planora_math::{DMat4, DVec2, DVec3, Frame, PI};
 use planora_mesh::{TessellationOptions, mass_properties, tessellate};
 use planora_step::{ImportOptions, ReadLimits, StepFile, import_bodies};
 
@@ -247,11 +250,30 @@ fn circles_written_as_splines_are_healed_too() {
     check_usable(&body);
 }
 
-/// Weiter als die genannte Genauigkeit wird nichts verschoben; die Meldung bleibt klar.
+/// Wie bei OpenCASCADE: Die Datei nennt eine feinere Genauigkeit, als sie einhält.
+#[test]
+fn a_file_that_claims_too_much_accuracy_is_healed_up_to_a_micron() {
+    for uncertainty in ["1.E-5", "1.E-7"] {
+        for body in [shaft(), with_spline_circles(&shaft())] {
+            let (body, warnings) = read(&sloppy(&text_of(&body, uncertainty), 0.9 * OFF));
+            let body = body.unwrap_or_else(|e| panic!("{uncertainty}: {e}"));
+            assert!(
+                warnings.iter().any(|w| w.contains("nachgezogen")),
+                "{warnings:?}"
+            );
+            assert!(worst_off(&body) < 1e-5, "{}", worst_off(&body));
+            check_usable(&body);
+        }
+    }
+}
+
+/// Weiter als die genannte Genauigkeit (mindestens 0,001 mm) wird nichts verschoben; die Meldung
+/// bleibt klar.
 #[test]
 fn edges_beyond_the_accuracy_of_the_file_are_refused() {
     for (off, uncertainty) in [
-        (OFF, "1.E-5"),
+        (0.005, "1.E-5"),
+        (0.005, "1.E-7"),
         (0.05, "1.E-2"),
         // Eine Datei, die sehr grobe Genauigkeit nennt, bekommt höchstens 0,01 mm.
         (0.05, "1."),
@@ -274,4 +296,106 @@ fn exact_files_are_not_touched() {
     );
     let points = |s: &Solid| -> Vec<DVec3> { s.vertices.iter().map(|(_, v)| v.point).collect() };
     assert_eq!(points(&body.unwrap()), points(&same.unwrap()));
+}
+
+/// Platte mit Bohrung und zwei Kanten von 0,0015 mm Länge.
+fn plate_with_short_edge() -> Solid {
+    let step = 10.0 - 0.0015;
+    let outer = ProfileLoop {
+        start: DVec2::ZERO,
+        segments: [
+            (20.0, 0.0),
+            (20.0, step),
+            (19.0, step),
+            (19.0, 10.0),
+            (0.0, 10.0),
+            (0.0, 0.0),
+        ]
+        .into_iter()
+        .map(|(x, y)| Segment::Line {
+            to: DVec2::new(x, y),
+        })
+        .collect(),
+    };
+    let profile = Profile {
+        outer,
+        holes: vec![ProfileLoop::circle(DVec2::new(8.0, 5.0), 2.0)],
+    };
+    k().extrude(&profile, &Frame::WORLD, 5.0).unwrap()
+}
+
+/// Kurze Kanten behalten ihre Länge, auch wenn der Körper geheilt wird.
+#[test]
+fn short_edges_survive_healing() {
+    let plate = plate_with_short_edge();
+    let probe = text_of(&with_spline_circles(&plate), "1.E-7");
+    let (body, warnings) = read(&sloppy(&probe, 0.8 * OFF));
+    let body = body.expect("eingelesen");
+    assert!(
+        warnings.iter().any(|w| w.contains("nachgezogen")),
+        "{warnings:?}"
+    );
+    validate(&body).unwrap();
+    let short = |s: &Solid| {
+        s.edges
+            .iter()
+            .map(|(_, e)| s.vertices[e.start].point.distance(s.vertices[e.end].point))
+            .filter(|d| (1e-6..0.01).contains(d))
+            .collect::<Vec<f64>>()
+    };
+    let lengths = short(&body);
+    assert_eq!(lengths.len(), 2);
+    assert!(
+        lengths.iter().all(|l| (l - 0.0015).abs() < 1e-6),
+        "{lengths:?}"
+    );
+}
+
+/// Setzt den letzten Kontrollpunkt jeder Freiformkurve um `gap` neben den ersten.
+fn opened(text: &str, gap: f64) -> String {
+    let mut out = text.to_string();
+    let mut id = 900_000;
+    for part in text.split(';').filter(|p| p.contains("B_SPLINE_CURVE")) {
+        let from = part.find("(#").expect("Kontrollpunkte") + 1;
+        let to = from + part[from..].find(')').unwrap();
+        let refs = &part[from..to];
+        let first = refs.split(',').next().unwrap().trim();
+        let key = format!("\n{first}=CARTESIAN_POINT('',(");
+        let at = text.find(&key).expect("Punkt") + key.len();
+        let end = at + text[at..].find(')').unwrap();
+        let c: Vec<f64> = text[at..end]
+            .split(',')
+            .map(|v| v.trim().parse().unwrap())
+            .collect();
+        id += 1;
+        let keep = refs.rfind(',').unwrap();
+        let refs = format!("{},#{id}", &refs[..keep]);
+        out = out.replacen(&part[from..to], &refs, 1);
+        let end = out.rfind("ENDSEC;").unwrap();
+        let point = format!(
+            "#{id}=CARTESIAN_POINT('',({:.9},{:.9},{:.9}));\n",
+            c[0],
+            c[1] + gap,
+            c[2]
+        );
+        out.insert_str(end, &point);
+    }
+    assert!(id > 900_000);
+    out
+}
+
+/// Eine geschlossene Freiformkurve, deren Enden etwas klaffen, wird geschlossen.
+#[test]
+fn loops_that_do_not_quite_close_are_closed() {
+    let plate = plate_with_short_edge();
+    let probe = text_of(&with_spline_circles(&plate), "1.E-7");
+    let (body, _) = read(&opened(&probe, 5e-4));
+    let body = body.expect("eingelesen");
+    validate(&body).unwrap();
+    assert!(worst_off(&body) < 1e-5, "{}", worst_off(&body));
+    let (v, want) = (volume(&body), volume(&plate));
+    assert!((v - want).abs() < 1e-4 * want, "{v} statt {want}");
+    // Weiter offen: abgelehnt wie bisher.
+    let why = read(&opened(&probe, 5e-3)).0.unwrap_err();
+    assert!(why.contains("liegt nicht auf"), "{why}");
 }

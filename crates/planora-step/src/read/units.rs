@@ -18,6 +18,8 @@ pub const DEFAULT_FILE_TOL_MM: f64 = 1e-3;
 pub const MAX_WELD_TOL_MM: f64 = 1e-3;
 /// Obergrenze der Genauigkeit, bis zu der Kanten und Ecken beim Heilen wandern dürfen.
 pub const MAX_HEAL_TOL_MM: f64 = 1e-2;
+/// So weit darf das Heilen mindestens gehen, auch wenn die Datei eine feinere Genauigkeit nennt.
+pub const MIN_HEAL_TOL_MM: f64 = 1e-3;
 /// Kleinste Toleranz für das Zusammenziehen (mm).
 pub const MIN_WELD_TOL_MM: f64 = 1e-6;
 /// Ab dieser Toleranz (mm, ausschließlich) gilt die Datei als grob.
@@ -126,13 +128,19 @@ impl Units {
             .clamp(MIN_WELD_TOL_MM, MAX_WELD_TOL_MM)
     }
 
-    /// So weit dürfen Ecken und Kanten beim Heilen wandern ([`crate::read::heal`]): Unsicherheit
-    /// der Datei (sonst [`DEFAULT_FILE_TOL_MM`]), begrenzt auf [`MIN_WELD_TOL_MM`] …
-    /// [`MAX_HEAL_TOL_MM`].
-    pub fn heal_tol_mm(&self) -> f64 {
+    /// Genauigkeit, die die Datei nennt (sonst [`DEFAULT_FILE_TOL_MM`]), begrenzt auf
+    /// [`MIN_WELD_TOL_MM`] … [`MAX_HEAL_TOL_MM`]: So weit heilt [`crate::read::heal`] immer.
+    pub fn stated_tol_mm(&self) -> f64 {
         self.uncertainty_mm
             .unwrap_or(DEFAULT_FILE_TOL_MM)
             .clamp(MIN_WELD_TOL_MM, MAX_HEAL_TOL_MM)
+    }
+
+    /// So weit dürfen Ecken und Kanten beim Heilen höchstens wandern: [`Units::stated_tol_mm`],
+    /// mindestens [`MIN_HEAL_TOL_MM`]. OpenCASCADE nennt meist 1.E-07, hält das aber nicht je
+    /// Kante und Ecke ein.
+    pub fn heal_tol_mm(&self) -> f64 {
+        self.stated_tol_mm().max(MIN_HEAL_TOL_MM)
     }
 
     /// Grob: keine Unsicherheit genannt oder Toleranz größer als [`COARSE_TOL_MM`].

@@ -467,15 +467,17 @@ impl<'f> TopoReader<'f> {
         let (p, q) = (self.raw.vertices[start], self.raw.vertices[end]);
         let linear = Tolerance::default().linear;
         // Eine Freiformkurve mit einer Ecke an beiden Enden, die sich nur bis zur Genauigkeit
-        // der Datei schließt, wird genau geschlossen (beide Enden auf ihre Mitte); liegen ihre
-        // Enden weiter auseinander, liegt die Ecke nicht auf beiden Enden.
+        // der Datei schließt (oder so weit, wie das Heilen danach reicht), wird genau geschlossen
+        // (beide Enden auf ihre Mitte); liegen ihre Enden weiter auseinander, liegt die Ecke
+        // nicht auf beiden Enden.
         if let Curve::Nurbs(c) = &curve
             && curve.period().is_none()
             && p.distance(q) <= linear
         {
             let (a, b) = c.domain();
             let gap = c.point(a).distance(c.point(b));
-            if let Some(closed) = close_curve(c, self.tol) {
+            let heal_tol = self.res.units().heal_tol_mm();
+            if let Some(closed) = close_curve(c, self.tol).or_else(|| close_curve(c, heal_tol)) {
                 curve = Curve::nurbs(closed);
             } else if gap > self.tol.max(linear) {
                 return Err(Skip(tr!("step-r-vertex-off-edge", place = place(p))));
@@ -2282,7 +2284,7 @@ pub fn build_solid(
     seam::split_at_poles(&mut raw, tol);
     seam::drop_degenerate(&mut raw, tol)?;
     weld::tighten_vertices(&mut raw, tol);
-    let healed = heal::heal(&mut raw, tol, units.heal_tol_mm());
+    let healed = heal::heal(&mut raw, tol, units.stated_tol_mm(), units.heal_tol_mm());
     stop()?;
     seam::insert_seams(&mut raw, tol)?;
     seam::check_poles(&raw, tol)?;
