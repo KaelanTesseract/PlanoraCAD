@@ -40,6 +40,7 @@ use planora_feature::{
 };
 use planora_i18n::{DisplayUnit, current_unit, fmt_len, tr};
 use planora_sketch::model::PointId;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HolePlacementKind {
@@ -71,30 +72,39 @@ enum HoleCommand {
         bodies: Box<HoleBodies>,
         known: Option<Vec<BodyRef>>,
         touched: Vec<BodyRef>,
+        /// Was das Vorausrechnen ergab; der Befehl am richtigen Tab übernimmt es.
+        outcome: Arc<OnceLock<Result<HoleSpec, String>>>,
     },
 }
 
 impl HoleCommand {
     /// Die vollständigen Eingaben; ungeprüfte rechnet es zuerst auf einer Kopie. Teuer, läuft darum
-    /// im Hintergrund ([`crate::background`]).
+    /// einmal im Hintergrund ([`crate::background`]): Der zweite Lauf am richtigen Tab, dessen
+    /// Modell noch dasselbe ist, nimmt dessen Ergebnis, auch eine Ablehnung.
     fn checked(self, state: &mut AppState, editing: Option<FeatureId>) -> Result<HoleSpec, String> {
-        let (mut spec, bodies, known, touched) = match self {
+        let (spec, bodies, known, touched, outcome) = match self {
             HoleCommand::Ready(spec) => return Ok(spec),
             HoleCommand::Unchecked {
                 spec,
                 bodies,
                 known,
                 touched,
-            } => (spec, bodies, known, touched),
+                outcome,
+            } => (spec, bodies, known, touched, outcome),
         };
-        let run = hole_run(&state.document, &spec, &bodies, editing, known, &|| false);
-        if let Err(e) = run.result {
+        let compute = || {
+            let mut spec = spec;
+            let run = hole_run(&state.document, &spec, &bodies, editing, known, &|| false);
+            run.result?;
+            let touched = run.touched.unwrap_or(touched);
+            spec.feature.participants = bodies.participants(&state.document, &touched);
+            Ok(spec)
+        };
+        let checked = outcome.get_or_init(compute).clone();
+        if let Err(e) = &checked {
             state.message = Some(e.clone());
-            return Err(e);
         }
-        let touched = run.touched.unwrap_or(touched);
-        spec.feature.participants = bodies.participants(&state.document, &touched);
-        Ok(spec)
+        checked
     }
 }
 
@@ -835,6 +845,7 @@ impl HoleForm {
             spec,
             bodies: Box::new(self.bodies(state)),
             touched: self.touched.clone(),
+            outcome: Arc::default(),
         })
     }
 

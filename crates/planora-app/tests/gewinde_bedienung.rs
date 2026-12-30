@@ -7,9 +7,11 @@ use common::window_rig::*;
 use egui::{Event, Key};
 use planora_app::background::{self, hold_for_tests};
 use planora_app::create_dialog::CreateDialog;
+use planora_app::hole_dialog::{HoleExtentKind, HoleTapKind};
 use planora_app::keymap::Action;
+use planora_app::revolve_dialog::AxisChoice;
 use planora_app::state::AppState;
-use planora_feature::planes::PlaneBase;
+use planora_feature::planes::{AxisRef, PlaneBase, StdAxis};
 use planora_feature::thread_library::{ThreadLibrary, ThreadStandard};
 use planora_feature::*;
 use planora_i18n::tr;
@@ -238,12 +240,79 @@ fn a_hole_across_a_thread_computes_in_the_background() {
     assert_eq!(made.status, FeatureStatus::Ok);
 }
 
+/// Gewindebohrung quer durch den Bolzen, „Erzeugen“ vor der Vorschau: Am Ende rechnet das
+/// Hauptfenster nichts nach, weder beim Übernehmen (Gewindelinien) noch bei einer Ablehnung.
+#[test]
+fn nothing_is_computed_twice_after_a_tapped_hole() {
+    for modeled in [false, true] {
+        let mut rig = cross_hole(5.0, 9.0);
+        tapped(&mut rig, modeled);
+        let before = steps(&mut rig);
+        let (work, lines) = (checks_for_tests(), rig.st().thread_cache.computations());
+        rig.press(Key::Enter);
+        while background::running(rig.st()) {
+            std::thread::sleep(Duration::from_millis(5));
+            rig.frame(vec![]);
+        }
+        rig.settle();
+        assert_eq!(checks_for_tests(), work, "modelliert {modeled}");
+        let now = rig.st().thread_cache.computations();
+        assert_eq!(now, lines, "Gewindelinien, modelliert {modeled}");
+        // Die modellierten Gänge passen nicht an die Gänge des Bolzens: Meldung, Fenster bleibt.
+        assert_eq!(rig.tab().dialog.is_some(), modeled);
+        assert_eq!(rig.st().message.is_some(), modeled);
+        assert_eq!(steps(&mut rig), before + usize::from(!modeled));
+        if !modeled {
+            let st = rig.st();
+            assert!(!st.thread_cache.get(&st.document).is_empty());
+        }
+    }
+}
+
+/// Stellt das offene Fenster „Bohrung“ auf M6 durch alles.
+fn tapped(rig: &mut Rig, modeled: bool) {
+    let hold = Hold::new();
+    let tab = rig.tab();
+    let Some(CreateDialog::Hole(form)) = tab.dialog.as_mut() else {
+        panic!("kein Fenster „Bohrung“");
+    };
+    form.set_extent(HoleExtentKind::All);
+    form.set_tap(&tab.state, HoleTapKind::Tapped);
+    if modeled {
+        rig.click_text(&tr!("hole-title"), &tr!("hole-modeled"));
+    }
+    hold.release();
+}
+
 /// Welche Körper eine Extrusion berührt, rechnet das Fenster im Hintergrund; „OK“ davor wartet.
 #[test]
 fn extruding_finds_the_touched_bodies_in_the_background() {
+    let (mut rig, sketch) = circle_beside_box(0.0);
+    let before = steps(&mut rig);
+    let hold = Hold::new();
+    let work = checks_for_tests();
+    let dialog = CreateDialog::extrude_whole_sketch(rig.st(), sketch);
+    rig.tab().dialog = Some(dialog);
+    let seen = rig.settle();
+    assert!(has(&seen, &tr!("background-running")), "{}", all(&seen));
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_some(), "wartet auf die Körper");
+    assert_eq!(steps(&mut rig), before);
+    hold.release();
+    until_closed(&mut rig);
+    assert_eq!(steps(&mut rig), before + 1);
+    assert_eq!(checks_for_tests(), work, "das Hauptfenster rechnet nicht");
+}
+
+fn origin_axis(axis: StdAxis) -> AxisChoice {
+    AxisChoice::Other(RevolveAxisRef::Axis(AxisRef::Standard(axis)))
+}
+
+/// Quader und eine Skizze mit einem Kreis bei (`at`, `at`); gerechnet wird im Hintergrund.
+fn circle_beside_box(at: f64) -> (Rig, FeatureId) {
     let (mut rig, _) = box_rig();
     let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
-    let c = sk.add_point(0.0, 0.0).unwrap();
+    let c = sk.add_point(at, at).unwrap();
     sk.add_circle(c, 2.0).unwrap();
     let sketch = rig
         .st()
@@ -262,20 +331,7 @@ fn extruding_finds_the_touched_bodies_in_the_background() {
     rig.st().refresh();
     rig.app.ws_mut().background_on = true;
     rig.settle();
-    let before = steps(&mut rig);
-    let hold = Hold::new();
-    let work = checks_for_tests();
-    let dialog = CreateDialog::extrude_whole_sketch(rig.st(), sketch);
-    rig.tab().dialog = Some(dialog);
-    let seen = rig.settle();
-    assert!(has(&seen, &tr!("background-running")), "{}", all(&seen));
-    rig.press(Key::Enter);
-    assert!(rig.tab().dialog.is_some(), "wartet auf die Körper");
-    assert_eq!(steps(&mut rig), before);
-    hold.release();
-    until_closed(&mut rig);
-    assert_eq!(steps(&mut rig), before + 1);
-    assert_eq!(checks_for_tests(), work, "das Hauptfenster rechnet nicht");
+    (rig, sketch)
 }
 
 const WINDOWS: [Action; 26] = [
@@ -343,6 +399,12 @@ fn cross_hole(diameter: f64, height: f64) -> Rig {
     threaded_bolt(rig.st(), 10.0, "M10x1.5", height);
     rig.app.ws_mut().background_on = true;
     rig.settle();
+    open_cross_hole(&mut rig, diameter, height / 2.0);
+    rig
+}
+
+/// Öffnet „Bohrung“ quer durch den Bolzen in der Höhe `z`.
+fn open_cross_hole(rig: &mut Rig, diameter: f64, z: f64) {
     rig.st().request_hole_dialog();
     rig.settle();
     let tab = rig.tab();
@@ -353,10 +415,9 @@ fn cross_hole(diameter: f64, height: f64) -> Rig {
     form.set_value(&tab.state, FieldKey::Tiefe, 20.0);
     form.set_placement(HolePlacement::AtPoint {
         plane: PlaneBase::Standard(StandardPlane::YZ),
-        point: HolePoint::Free(DVec2::new(0.0, height / 2.0)),
+        point: HolePoint::Free(DVec2::new(0.0, z)),
         edges: Vec::new(),
     });
-    rig
 }
 
 #[test]
@@ -406,4 +467,92 @@ fn ausrichten_stirnflaeche() {
     run_action(&mut rig, Action::Align);
     let p = at(rig.st(), DVec3::new(0.05, 0.0, 30.0));
     println!("zeigen, klicken, danach {:?}", point_and_click(&mut rig, p));
+}
+
+/// Je Fall von Fund 1 (dev.10, Teil 3): jedes Bild über 60 ms vom Enter bis nach dem Übernehmen.
+#[test]
+#[ignore = "Messung"]
+fn uebernehmen_ohne_stillstand() {
+    for (tapped_hole, modeled) in [(false, false), (true, false), (true, true)] {
+        let mut rig = cross_hole(5.0, 30.0);
+        if tapped_hole {
+            tapped(&mut rig, modeled);
+        }
+        println!("== Gewinde {tapped_hole}, modelliert {modeled}");
+        watch(&mut rig);
+        if tapped_hole && !modeled {
+            // Eine glatte Bohrung daneben: Auch die Linien der ersten rechnen neu.
+            open_cross_hole(&mut rig, 5.0, 24.0);
+            println!("== danach Ø5 daneben");
+            watch(&mut rig);
+        }
+    }
+}
+
+/// Dasselbe für Ausschneiden mit „Extrudieren“ und „Drehen“ am Bolzen; `miss`: das Werkzeug liegt
+/// daneben, der Befehl wird abgelehnt.
+#[test]
+#[ignore = "Messung"]
+fn ausschneiden_ohne_stillstand() {
+    for (revolve, miss) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut rig = Rig::new(ws());
+        threaded_bolt(rig.st(), 10.0, "M10x1.5", 30.0);
+        let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+        let far = if miss { 40.0 } else { 0.0 };
+        let c = sk.add_point(4.0 + far, 3.0).unwrap();
+        sk.add_circle(c, 2.0).unwrap();
+        let kind = FeatureKind::Sketch(SketchFeature {
+            sketch: sk,
+            plane: SketchPlane::Standard(StandardPlane::XZ),
+            copies: vec![],
+            formulas: Default::default(),
+            text_formulas: Default::default(),
+        });
+        let sketch = rig.st().document.add_feature("Skizze", kind).unwrap();
+        rig.st().refresh();
+        rig.app.ws_mut().background_on = true;
+        rig.settle();
+        let st = rig.st();
+        let mut dialog = match revolve {
+            false => CreateDialog::extrude_whole_sketch(st, sketch),
+            true => CreateDialog::revolve_whole_sketch(st, sketch),
+        };
+        match &mut dialog {
+            CreateDialog::Extrude(f) => f.set_op(BodyOp::Cut),
+            CreateDialog::Revolve(f) => {
+                f.set_axis(origin_axis(StdAxis::Z));
+                f.set_op(BodyOp::Cut);
+            }
+            _ => unreachable!(),
+        }
+        rig.tab().dialog = Some(dialog);
+        println!("== Drehen {revolve}, daneben {miss}");
+        watch(&mut rig);
+    }
+}
+
+/// Enter, dann Bilder, bis 40-mal nichts mehr rechnet; meldet jedes Bild über 60 ms.
+fn watch(rig: &mut Rig) {
+    // Der Zeiger steht über dem Bolzen.
+    let over = at(rig.st(), DVec3::new(5.0, 0.0, 20.0));
+    rig.frame(vec![Event::PointerMoved(over)]);
+    let (t, mut worst) = (Instant::now(), Duration::ZERO);
+    timed(rig, &mut worst, vec![key(Key::Enter, NONE)]);
+    let mut calm = 0;
+    while calm < 40 && t.elapsed().as_secs() < 200 {
+        std::thread::sleep(Duration::from_millis(5));
+        let f = Instant::now();
+        timed(rig, &mut worst, vec![]);
+        if f.elapsed().as_millis() > 60 {
+            println!("  bei {:?}: Bild {:?}", t.elapsed(), f.elapsed());
+        }
+        let busy = background::running(rig.st())
+            || rig.repaint < Duration::from_millis(200) && rig.tab().dialog.is_some();
+        calm = if busy { 0 } else { calm + 1 };
+    }
+    let (open, message) = (rig.tab().dialog.is_some(), rig.st().message.clone());
+    println!(
+        "Ende {:?}, langsamstes Bild {worst:?}, Fenster offen {open}, {message:?}",
+        t.elapsed()
+    );
 }

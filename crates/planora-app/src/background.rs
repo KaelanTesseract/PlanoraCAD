@@ -9,6 +9,7 @@
 use crate::jobs::{Job, Poll};
 use crate::msg::Msg;
 use crate::state::{AppState, Body};
+use crate::thread_strokes::{ThreadCache, ThreadEntry};
 use planora_feature::ahead::{self, Ahead};
 use planora_feature::{BodyRef, Document};
 use planora_i18n::tr;
@@ -25,12 +26,20 @@ pub(crate) const PATIENCE: Duration = Duration::from_millis(100);
 /// Fertige Körper mit Netz, je Körper und Ergebnisstand seines Schritts.
 type Bodies = HashMap<(BodyRef, u64), Body>;
 
+/// Was ein Befehl außer den Körpern selbst gerechnet hat.
+#[derive(Default)]
+struct Extras {
+    bodies: Bodies,
+    /// Die Gewindelinien nach dem Befehl.
+    threads: Option<ThreadEntry>,
+}
+
 #[derive(Default)]
 enum Store {
     #[default]
     Off,
-    Record(Bodies),
-    Replay(Bodies),
+    Record(Extras),
+    Replay(Extras),
 }
 
 thread_local! {
@@ -55,7 +64,7 @@ pub(crate) fn body<E>(
 ) -> Result<Body, E> {
     let key = (r, doc.result_version(r.feature));
     let ready = STORE.with(|s| match &*s.borrow() {
-        Store::Replay(all) if ahead::all_taken_over() => all.get(&key).cloned(),
+        Store::Replay(all) if ahead::all_taken_over() => all.bodies.get(&key).cloned(),
         _ => None,
     });
     if let Some(body) = ready {
@@ -64,33 +73,50 @@ pub(crate) fn body<E>(
     let body = make()?;
     STORE.with(|s| {
         if let Store::Record(all) = &mut *s.borrow_mut() {
-            all.insert(key, body.clone());
+            all.bodies.insert(key, body.clone());
         }
     });
     Ok(body)
 }
 
+/// Die Gewindelinien des neu gerechneten Dokuments: Das Vorausrechnen füllt `cache` und hebt den
+/// Eintrag auf (Gewinde bohren dafür nach, das dauert an modellierten Gängen Sekunden); danach
+/// bekommt ihn der richtige Tab. Er gilt nur, wenn er genau zu dessen Stand passt.
+pub(crate) fn threads(doc: &Document, cache: &ThreadCache) {
+    let recording = STORE.with(|s| matches!(&*s.borrow(), Store::Record(_)));
+    let entry = recording.then(|| cache.computed_entry(doc));
+    STORE.with(|s| match &mut *s.borrow_mut() {
+        Store::Record(all) => all.threads = entry,
+        Store::Replay(all) if ahead::all_taken_over() => {
+            if let Some(entry) = &all.threads {
+                cache.adopt(entry.clone());
+            }
+        }
+        _ => {}
+    });
+}
+
 /// Was ein Befehl im Voraus gerechnet hat.
 pub struct Done {
     ahead: Ahead,
-    bodies: Bodies,
+    extras: Extras,
 }
 
 impl Done {
     /// Rechnet `command` im Voraus; `None`: abgebrochen.
     pub fn of(cancel: &Arc<AtomicBool>, command: impl FnOnce()) -> Option<Done> {
-        STORE.with(|s| s.replace(Store::Record(Bodies::new())));
+        STORE.with(|s| s.replace(Store::Record(Extras::default())));
         let _reset = Reset;
         let ((), ahead) = ahead::record(cancel, command)?;
         match STORE.with(RefCell::take) {
-            Store::Record(bodies) => Some(Done { ahead, bodies }),
+            Store::Record(extras) => Some(Done { ahead, extras }),
             _ => None,
         }
     }
 
     /// Führt den Befehl am richtigen Tab aus; seine Rechnungen übernehmen das Ergebnis.
     pub fn replay<R>(self, command: impl FnOnce() -> R) -> R {
-        STORE.with(|s| s.replace(Store::Replay(self.bodies)));
+        STORE.with(|s| s.replace(Store::Replay(self.extras)));
         let _reset = Reset;
         ahead::replay(self.ahead, command)
     }
