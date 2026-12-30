@@ -665,11 +665,25 @@ fn fillet_line_and_control_spline() {
 }
 
 #[test]
-fn fillet_with_a_fixed_end_leaves_the_control_spline_whole() {
+fn fillet_with_both_ends_fixed_leaves_the_control_spline_whole() {
     let mut s = sketch();
     let pts = points(&mut s, &WAVE);
     let c = s.add_control_spline(&pts, 3).unwrap();
     s.add_constraint(K::Fixed(pts[8], 20.0, 0.0)).unwrap();
+    // Ein festes Ende allein hält nur den Punkt: Das Stück fällt weg.
+    let mut one = s.clone();
+    let l = line(&mut one, (9.0, 20.0), (9.0, -20.0));
+    let plan = one
+        .fillet_plan(pick(l, 9.0, 15.0), pick(c, 2.0, 2.0), 1.0)
+        .expect("Plan");
+    assert!(matches!(plan.moves[1], EndMove::Cut { end, .. } if end == pts[8]));
+    one.add_fillet(&plan, None).unwrap();
+    assert!(one.point_xy(pts[8]).is_err(), "das alte Ende entfällt");
+    assert_eq!(one.solve().status, SolveStatus::Solved);
+
+    let start = s.point_xy(pts[0]).unwrap();
+    s.add_constraint(K::Fixed(pts[0], start.x, start.y))
+        .unwrap();
     let l = line(&mut s, (9.0, 20.0), (9.0, -20.0));
     let plan = s
         .fillet_plan(pick(l, 9.0, 15.0), pick(c, 2.0, 2.0), 1.0)
@@ -1318,7 +1332,9 @@ fn fillet_at_a_corner_still_in_use_stays_solvable() {
             );
             assert!(rep.conflicting.is_empty(), "{variant}, r = {r}: {rep:?}");
             if matches!(plan.moves[1], EndMove::Cut { .. }) {
-                assert_eq!(ids.corner, Some(pts[5]), "{variant}");
+                // Die feste Ecke entfällt samt ihrer Bindung, die anderen hängen noch an etwas.
+                let stays = (variant != "Linie fest").then_some(pts[5]);
+                assert_eq!(ids.corner, stays, "{variant}");
                 assert_same_shape(&s, c, &old, 1e-6);
             }
         }

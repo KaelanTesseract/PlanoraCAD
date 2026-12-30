@@ -840,29 +840,38 @@ fn a_corner_bound_to_a_fixed_origin_stays_bound() {
     assert_eq!(at(&v.s, v.p), DVec2::ZERO);
 }
 
+/// Gemessen in Fusion 2707.1.38 (2026-12-30): Rundung und Fase an einer festen Ecke außerhalb des
+/// Ursprungs kürzen beide Linien, der feste Eckpunkt entfällt, die neuen Enden sind nicht fest.
 #[test]
-fn a_fixed_corner_leaves_both_lines_whole() {
-    let mut v = vee_at(DVec2::new(7.0, 3.0), 1.0);
-    let fix =
-        v.s.add_constraint(ConstraintKind::Fixed(v.p, 7.0, 3.0))
-            .unwrap();
-    let kinds = (
-        v.s.curve(v.l1).unwrap().kind.clone(),
-        v.s.curve(v.l2).unwrap().kind.clone(),
-    );
-    let before = dof(&v.s);
-    let (plan, ids) = round(&mut v, 5.0);
-    assert_eq!(plan.moves, [EndMove::Whole, EndMove::Whole]);
-    assert_eq!(ids.corner, Some(v.p));
-    assert!(v.s.constraint(fix).is_some());
-    assert_eq!(v.s.curve(v.l1).unwrap().kind, kinds.0);
-    assert_eq!(v.s.curve(v.l2).unwrap().kind, kinds.1);
-    assert_eq!(assert_still(&v.s).dof, before);
-    let radius = ids.radius_dim.unwrap();
-    for i in 1..=100 {
-        let r = 0.1 * f64::from(i);
-        let next = change(&v.s, radius, 5.0, r).unwrap_or_else(|| panic!("r {r}"));
-        assert!(tangent_error(&next, &ids, [v.l1, v.l2]) < 1e-6, "r {r}");
+fn a_fixed_corner_off_the_origin_is_trimmed_and_released() {
+    for round_it in [true, false] {
+        let mut v = vee_at(DVec2::new(7.0, 3.0), 1.0);
+        let fix =
+            v.s.add_constraint(ConstraintKind::Fixed(v.p, 7.0, 3.0))
+                .unwrap();
+        let before = dof(&v.s);
+        let touch = if round_it {
+            let (plan, ids) = round(&mut v, 5.0);
+            assert_eq!(plan.moves, [EndMove::Replace(v.p); 2]);
+            assert_eq!(ids.corner, None);
+            assert!(!v.s.points().any(|(id, _)| id == v.p), "Ecke entfällt");
+            ids.touch
+        } else {
+            // Von der Ecke aus zählen die Maße der Fase: Sie bleibt als Konstruktionspunkt.
+            let (_, ids) = chamfer(&mut v, ChamferKind::Equal(5.0));
+            assert_eq!(ids.corner, v.p);
+            assert!(v.s.points().any(|(id, d)| id == v.p && d.construction));
+            ids.touch
+        };
+        assert_eq!(line_ends(&v.s, v.l1), (v.a, touch[0]));
+        assert_eq!(line_ends(&v.s, v.l2), (touch[1], v.b));
+        assert!(v.s.constraint(fix).is_none());
+        assert!(
+            !v.s.constraints()
+                .any(|(_, d)| d.kind.fixed_point().is_some()),
+            "nichts ist mehr fest"
+        );
+        assert_eq!(assert_still(&v.s).dof, before + 2);
     }
 }
 
