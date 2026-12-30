@@ -140,7 +140,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Stellst du die Maßeinheit um, während ein Fenster offen ist, bleiben die eingetippten Längen gleich. Vorher wurden aus 5 mm beim Wechsel auf Zoll 127 mm.
 - Die Vorschau erscheint, sobald sie fertig ist, auch ohne Mausbewegung. Die rote Vorschau beim Ausschneiden ist gleichmäßig gefärbt, und im hellen Design sind die Körperkanten darin gut zu sehen.
 - Liegen Kanten übereinander, wählt der Klick die vordere. Bei „Skizze erstellen“ lässt sich eine Grundebene auch vor einem Körper anklicken.
-- Rundung und Fase an einer Skizzenecke auf dem Ursprung kürzen die Linien. Ein Rechteck in einer 3D-Skizze gilt nicht mehr sofort als überzählig bestimmt.
+- Rundung und Fase an einer Skizzenecke auf dem Ursprung oder auf einem anderen festen Punkt kürzen die Linien. Ein Rechteck in einer 3D-Skizze gilt nicht mehr sofort als überzählig bestimmt.
 - Steht eine Achse senkrecht zur Skizze, nennt „Projizieren“ den Grund.
 - F6 passt die Ansicht auch bei offenem Befehlsfenster ein. Esc bricht das Ziehen an einem Griff auch ab, wenn ein Zahlenfeld aktiv war.
 - Eine lange Meldung unten links verkürzt die Werkzeugleiste nicht mehr. Der rote Hinweis beim Ziehen in der Zeitleiste ist breit genug zum Lesen.

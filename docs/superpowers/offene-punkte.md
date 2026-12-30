@@ -5893,7 +5893,7 @@ Zusammengefasst aus allen älteren Handlisten; dort steht am Punkt, was erledigt
 - **Klick auf einen modellierten Gewindegang:** In „Fläche versetzen“, „Fläche ersetzen“, „Schale“ und „Fläche teilen“ kostet der Klick einmal 0,4 bis 0,7 s (Testprofil, M3x30 mit 486 Flächen). Alle Gänge tragen denselben Namen, darum werden viele Flächen verglichen. Kein Bild danach ist langsam; bleibt so.
 - **Bohrung nach fertiger Vorschau:** „Erzeugen“ rechnet die Bohrung noch einmal, im Hintergrund und abbrechbar (Ø5 quer durch M10x30: rund 9 s im Testprofil). Das Ergebnis der Vorschau zu übernehmen wäre schneller, ist aber nicht gebaut.
 - **„Punkt 2“ in der Probe zu Format 39:** meldet „Kante nicht mehr vorhanden“. Das war in dev.9 genauso und liegt an der Probe: Sie nennt Flächen, die der Quader nicht hat. Der Test `only_the_invented_edge_of_the_probe_is_missing` hält es fest.
-- **Feste Ecke außerhalb des Ursprungs:** Rundung und Fase kürzen dort weiterhin nicht. Nur die Bindung an den Ursprung, die beim Zeichnen von selbst entsteht, lässt das Kürzen zu. In Fusion nicht nachgemessen.
+- **Feste Ecke außerhalb des Ursprungs:** *Erledigt 2026-12-30.* Rundung und Fase kürzen dort jetzt wie in Fusion, die neuen Enden sind nicht fest. Bei der Rundung entfällt der feste Eckpunkt. Bei der Fase bleibt er als freier Konstruktionspunkt, weil ihre Maße von dort zählen. Sind beide Enden einer Linie fest (etwa eine projizierte Kante), bleibt sie ganz; das ist in Fusion nicht gemessen.
 
 ## Handtest dev.10, Nachprüfung Teil 1 und 2 (Paket 3j, Stand 2026-12-29)
 
