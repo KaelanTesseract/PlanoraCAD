@@ -608,8 +608,10 @@ fn computed(d: &Document) -> Vec<String> {
     let bodies = d.visible_bodies();
     let bodies = bodies.iter().map(|b| format!("{:?} {:?}", b.body, b.solid));
     let steps = d.features().iter().map(|f| {
-        // Ohne Änderungszähler und Löserspeicher: Sie hängen vom Weg ab, nicht vom Ergebnis.
-        let sketch = d.sketch_of(f.id).map(|sk| {
+        // Ohne Änderungszähler und Löserspeicher: Sie hängen vom Weg ab, nicht vom Ergebnis. Eine
+        // Kopie mit verlorenem Bezug bleibt, wo sie im Dokument davor lag.
+        let sketch = d.sketch_of(f.id).filter(|_| f.warning().is_none());
+        let sketch = sketch.map(|sk| {
             let text = format!("{sk:?}");
             let (head, rest) = text.split_once(" revision: ").unwrap();
             let (_, tail) = rest.split_once("solver_path").unwrap();
