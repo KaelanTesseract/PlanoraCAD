@@ -20,6 +20,8 @@ struct Rig {
     s: AppState,
     d: planora_app::construct_dialog::ConstructDialog,
     open: bool,
+    /// Ein Zahlenfeld neben der Ansicht hält die Tastatur.
+    typing: bool,
 }
 
 impl Rig {
@@ -46,6 +48,7 @@ impl Rig {
             s,
             d: d.into(),
             open: true,
+            typing: false,
         };
         r.frame(vec![]);
         r.frame(vec![]);
@@ -59,9 +62,21 @@ impl Rig {
             ..Default::default()
         };
         let (s, d, open) = (&mut self.s, &mut self.d, &mut self.open);
+        let typing = self.typing;
+        let id = egui::Id::unique("probe-feld");
+        if typing {
+            self.ctx.memory_mut(|m| m.request_focus(id));
+        }
         let out = self.ctx.run_ui(raw, |ui| {
+            if typing {
+                let mut text = String::from("5");
+                let r = Rect::from_min_size(pos2(5.0, 5.0), vec2(40.0, 20.0));
+                ui.put(r, egui::TextEdit::singleline(&mut text).id(id));
+            }
             viewport::show_in(ui, s, None);
             *open = d.show(ui.ctx(), s);
+            // Wie die App: egui nimmt dem Feld zu Esc gleich den Fokus.
+            viewport::remember_keyboard_focus(ui.ctx());
         });
         out.drop_without_applying_deltas();
     }
@@ -207,6 +222,24 @@ fn esc_during_a_drag_takes_back_only_the_drag() {
     r.release(p - vec2(0.0, 120.0));
     r.frame(vec![esc()]);
     assert!(!r.open);
+}
+
+/// Hält noch ein Zahlenfeld die Tastatur, gehört Esc trotzdem dem laufenden Zug.
+#[test]
+fn esc_ends_the_drag_even_while_a_field_has_the_keyboard() {
+    let mut r = offset_rig();
+    let p = r.grip_at();
+    r.press(p);
+    r.move_to(p - vec2(0.0, 120.0));
+    assert!(r.value() > 5.0);
+    r.typing = true;
+    r.frame(vec![]);
+    r.frame(vec![esc()]);
+    r.typing = false;
+    r.frame(vec![]);
+    assert!(r.open, "das Fenster bleibt offen");
+    assert_eq!(r.value(), 0.0, "der Zug ist zurück");
+    assert!(r.s.plane_pick.unwrap().grip.unwrap().drag.is_none());
 }
 
 #[test]
