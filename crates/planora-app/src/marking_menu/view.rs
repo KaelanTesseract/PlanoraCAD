@@ -670,7 +670,7 @@ pub fn show(ui: &egui::Ui, state: &mut AppState) {
             let guess = vec2(
                 list_w,
                 m.list_size
-                    .map_or_else(|| items.len() as f32 * ROW_H_GUESS + 12.0, |s| s.y),
+                    .map_or(items.len() as f32 * ROW_H_GUESS + 12.0, |s| s.y),
             );
             let w = fit_slot_width(slot_width(ui, &m, wheel, running), m.rect);
             let (center, wheel_rect, list_rect) = layout_with(center, w, Some(guess), m.rect);

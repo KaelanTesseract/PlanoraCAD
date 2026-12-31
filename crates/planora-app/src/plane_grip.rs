@@ -190,7 +190,7 @@ impl Map<'_> {
         let a = self.to_screen(at)?;
         let b = self.to_screen(at + dir)?;
         let per_mm = a.distance(b) as f64;
-        (per_mm > 1e-6).then(|| px as f64 / per_mm)
+        (per_mm > 1e-6).then_some(px as f64 / per_mm)
     }
 }
 
