@@ -128,11 +128,17 @@ fn extrude_ready(rig: &mut Rig) -> bool {
 
 /// Zeichnet Bilder, bis die Ansicht das Werkzeug allein zeigt; die Zeit bis dahin.
 fn drafted(rig: &mut Rig) -> Duration {
+    drafted_as(rig, |_| true)
+}
+
+/// Wie [`drafted`], aber bis das gezeigte Werkzeug `fits`: Das Werkzeug der vorigen Eingaben bleibt
+/// stehen, bis das neue fertig ist (auf einem langsamen Rechner länger als ein Bild).
+fn drafted_as(rig: &mut Rig, fits: impl Fn(&[planora_mesh::Mesh]) -> bool) -> Duration {
     let t = Instant::now();
     loop {
         let seen = rig.frame(vec![]);
         let p = rig.st().extrude_preview.as_ref().expect("Vorschau");
-        if p.drafted() && !p.tool().is_empty() {
+        if p.drafted() && !p.tool().is_empty() && fits(p.tool()) {
             assert!(
                 p.result().is_empty() && p.hidden().is_empty(),
                 "kein alter Stand"
@@ -140,7 +146,10 @@ fn drafted(rig: &mut Rig) -> Duration {
             assert!(has(&rig.settle(), "Wird berechnet …"), "{}", all(&seen));
             return t.elapsed();
         }
-        assert!(t.elapsed().as_secs() < 20, "nur der alte Stand");
+        assert!(
+            t.elapsed().as_secs() < 20,
+            "nur der alte Stand oder das alte Werkzeug"
+        );
         std::thread::sleep(Duration::from_millis(2));
     }
 }
@@ -181,14 +190,11 @@ fn extruding_at_a_modeled_thread_shows_the_new_tool_at_once() {
         };
         assert!(f.set_text(FieldKey::Hoehe, text));
         f.set_op(op);
-        let after = drafted(&mut rig);
+        let after = drafted_as(&mut rig, |tool| {
+            let (lo, hi) = heights(tool);
+            (lo - want.0).abs() < 1e-6 && (hi - want.1).abs() < 1e-6
+        });
         assert!(after < Duration::from_secs(1), "{after:?}");
-        let p = rig.st().extrude_preview.as_ref().unwrap();
-        let (lo, hi) = heights(p.tool());
-        assert!(
-            (lo - want.0).abs() < 1e-6 && (hi - want.1).abs() < 1e-6,
-            "{lo} {hi}"
-        );
     }
     ready(&mut rig);
 }

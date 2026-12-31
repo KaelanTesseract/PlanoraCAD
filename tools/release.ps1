@@ -204,7 +204,9 @@ if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
 $json = & gh run list --workflow ci.yml --event workflow_dispatch --limit 100 --json headSha,conclusion | Out-String
 if ($LASTEXITCODE -ne 0) { Stop-Release 'gh run list ist fehlgeschlagen (angemeldet? "gh auth status").' }
 $runs = @()
-if ($json.Trim().Length -gt 0) { $runs = @($json | ConvertFrom-Json) }
+# Erst zuweisen: PowerShell 5.1 reicht die Liste sonst als EIN Element weiter, und der Vergleich unten
+# traefe Commit und Ergebnis aus verschiedenen Laeufen.
+if ($json.Trim().Length -gt 0) { $list = ConvertFrom-Json $json; $runs = @($list) }
 $ok = $false
 foreach ($r in $runs) { if ($r.headSha -eq $head -and $r.conclusion -eq 'success') { $ok = $true } }
 if (-not $ok) {
